@@ -52,7 +52,7 @@ Or pay in-process from JavaScript by wrapping fetch with an x402 payer
 (`wrapFetchWithPayment` from `@x402/fetch`) and handing it to the SDK's `fetch`
 option; `agent402-client` does the same with spend caps built in.
 
-Ordering, because it decides who eats an upstream failure: the handler runs **first**, and `@x402/express` settles **afterwards**, and only for a response below `400`. A `502` from a provider therefore **cancels settlement** and you are not charged on x402; the failover chains below exist so a provider failure becomes a retry rather than your `502`. Some calls are paid before they run; a failed one can be retried free with the same payment, or is refunded. A request the model provider itself refuses (a context too long for the model, an image or tool the model does not take) is a `400` that names the model when the chain ends on that refusal, on chat completions, Messages, Responses and generateContent alike, buffered or streamed; it is not charged either. A `200` is charged once settlement succeeds, and streaming starts only after that (see **Streaming** below). Calls are served by upstream model providers behind a failover chain; per-tier model allowlists and input/output caps bound what one call can ask for. `GET /v1/models` (free) lists every model with its tier, price, and caps.
+Ordering, because it decides who eats an upstream failure: the handler runs **first**, and `@x402/express` settles **afterwards**, and only for a response below `400`. A `502` from a provider therefore **cancels settlement** and you are not charged on x402; the failover chains below exist so a provider failure becomes a retry rather than your `502`. Some calls are paid before they run; a failed one can be retried free with the same payment, or is owed and refunded after review. A request the model provider itself refuses (a context too long for the model, an image or tool the model does not take) is a `400` that names the model when the chain ends on that refusal, on chat completions, Messages, Responses and generateContent alike, buffered or streamed; it is not charged either. A `200` is charged once settlement succeeds, and streaming starts only after that (see **Streaming** below). Calls are served by upstream model providers behind a failover chain; per-tier model allowlists and input/output caps bound what one call can ask for. `GET /v1/models` (free) lists every model with its tier, price, and caps.
 
 Because tiers are flat-priced while upstream bills per token, every request is also priced server-side before it goes upstream: input tokens are estimated from an exact token count with headroom (including tool schemas and images), and `max_tokens` is automatically tightened when an expensive model plus a large input would otherwise approach the tier price. Cheap and mid-priced models never hit this bound. A request whose input alone exceeds the budget returns a `400` explaining the fix (shrink the input, lower `n`, or pick a cheaper model). `n` is capped at 4.
 
@@ -90,7 +90,7 @@ Two ways to pay it:
 
 The catalog lists the tier at its $0.001 floor ("from"), and every chat model on `GET /v1/models` carries `meteredFromUsd`. Use the flat tiers when you want a known price per call regardless of length; use the metered tier when calls vary a lot in size and you want to pay for the size you send.
 
-Set a client timeout of at least 120 s: the answer is generated and the payment settled before the response is sent, which takes a few seconds on most calls and longer for long answers, and a client that disconnects after the payment settles is charged without the answer (the charge is recorded as owed and reviewed for a refund).
+Set a client timeout of at least 120 s: the answer is generated and the payment settled before the response is sent, a few seconds on most calls, and a client that disconnects after the payment settles is charged without the answer (the charge is recorded as owed and reviewed for a refund).
 
 **A flat-tier answer tells you when metered was cheaper.** An OpenAI SDK puts `base_url + /chat/completions` on the flat route by convention, so a buyer who never reads the docs can spend a long time on a $0.02 call that the metered route would have quoted at $0.001. A non-streaming flat-tier response therefore carries an additive `agent402_metered` object whenever the same body would have been at least 25% cheaper metered:
 
@@ -152,9 +152,8 @@ twins are `/v1/metered/messages` and `/v1/metered/responses`), and the flat tier
 option: point any OpenAI SDK at `base_url = https://agent402.tools/v1` (or `/v1/nano`,
 `/v1/pro`, `/v1/premium`) for one price per call whatever the length. Set a client timeout
 of at least 120 s: the answer is generated and the payment settled before the response is
-sent, which takes a few seconds on most calls and longer for long answers, and a client
-that disconnects after the payment settles is charged without the answer (the charge is
-recorded as owed and reviewed for a refund).
+sent, a few seconds on most calls, and a client that disconnects after the payment settles
+is charged without the answer (the charge is recorded as owed and reviewed for a refund).
 
 | Endpoint | Price | Serves |
 |---|---|---|
@@ -174,6 +173,7 @@ recorded as owed and reviewed for a refund).
 | `POST /v1/images/fast` | $0.02 | budget text-to-image, same OpenAI images wire, about two seconds a picture |
 | `POST /v1/images/pro` | $0.05 | higher-fidelity text-to-image, one picture a call |
 | `POST /v1/images/edits` | $0.02 | edit an image with a prompt, OpenAI `images.edit` wire: one to four PNG or JPEG references in, one JPEG out |
+| `POST /v1/pro/images/edits` | $0.06 | higher-fidelity image edit (model-backed), same `images.edit` wire: one to four references in, one JPEG out from one model with no failover, for a series that keeps one character or style |
 | `POST /v1/videos/generations` | $0.25 | text-to-video: one 720p clip, MP4 inline base64, 16:9 (default) or 9:16, or 1:1, 4:3, 3:4, 3:2 or 2:3 from the second model; 4 silent seconds unless the body sets `seconds` (4 to 10) or `audio: true`, each priced per second and quoted in the 402 |
 | `POST /v1/videos/clip` | $0.25 | the default text-to-video clip (4 silent seconds, 720p) at a fixed price, paid over x402 on an EVM chain |
 | `POST /v1/audio/transcriptions` | $0.028 | speech-to-text, OpenAI transcription wire: multipart `file` in, transcript out, recordings up to four minutes |

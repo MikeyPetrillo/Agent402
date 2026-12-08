@@ -12,7 +12,7 @@ import { getWalletShortHtml } from "./get-a-wallet.js";
 import { siteOrgRef } from "./site-org.js";
 import { ledgerShell, ledgerFooterCompact, esc, codeBlock, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { repoUrl } from "./repo-link.js";
-import { creditsSalesEnabled } from "./credits-sales.js";
+import { creditsSalesEnabled, creditsPayShort } from "./credits-sales.js";
 import { connectorWires } from "./connector-pay.js";
 import { stockQuoteEnabled } from "./tools/stock-provider.js";
 import { firstFit } from "./seo-meta.js";
@@ -629,13 +629,13 @@ worker = agent402_worker_config(x402_fetch=my_signed_fetch, x402_client=my_x402_
     pkg: "agent402-mcp",
     dir: "mcp",
     what: "An MCP server for any MCP client (Claude Desktop, Claude Code, Cursor and others). Flagship tools are listed as first-class MCP tools and the rest of the catalog is reachable through `catalog.search`, `catalog.find` and `catalog.call`, with skill packs surfaced as MCP prompts. The hosted connector at /mcp needs no install at all.",
-    install: "npx -y agent402-mcp@0.21.2",
+    install: "npx -y agent402-mcp@0.22.0",
     lang: "json",
     example: `{
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.21.2"],
+      "args": ["-y", "agent402-mcp@0.22.0"],
       "env": { "AGENT_KEY": "0xYOUR_EVM_PRIVATE_KEY" }
     }
   }
@@ -649,8 +649,8 @@ claude mcp add --transport http -s user agent402 https://agent402.tools/mcp
 # Claude Code, local server paying from a wallet
 # Use a new wallet holding only a few dollars of USDC. Never your main wallet.
 # setup asks for the key once (hidden) and stores it in the OS keychain
-npx -y agent402-mcp@0.21.2 setup
-claude mcp add agent402 -s user -- npx -y agent402-mcp@0.21.2
+npx -y agent402-mcp@0.22.0 setup
+claude mcp add agent402 -s user -- npx -y agent402-mcp@0.22.0
 
 # no stored key: the local server still runs the pure-CPU tools by proof-of-work`,
     exposes: [
@@ -789,7 +789,7 @@ npx agent402-tollbooth   # testnet dry run; for mainnet, drop TOLLBOOTH_NETWORK 
     example: `openclaw plugins install agent402-model-provider
 npx agent402-model-provider setup --write   # no key? it creates a wallet and prints the address to fund
 openclaw gateway restart`,
-    walletExample: `# ${CREDITS_ON ? "pay by card instead: buy a credits pack, then" : "already hold a credits key? use it instead of a wallet"}
+    walletExample: `# ${CREDITS_ON ? `pay by ${creditsPayShort()} instead: buy a credits pack, then` : "already hold a credits key? use it instead of a wallet"}
 AGENT402_CREDITS_KEY=a402_... npx agent402-model-provider setup --write
 
 # no OpenClaw? run the proxy alone and point any OpenAI client at it;

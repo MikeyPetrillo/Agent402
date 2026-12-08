@@ -57,7 +57,7 @@ import {
   mcpTasksEnabled, clientDeclaresTasks, createTaskStore, createTaskResult, detailedTask, taskAck, isTaskMethod, newRunKey,
 } from "./mcp-tasks.js";
 import { SKILLS_EXTENSION, mcpSkillsEnabled, isSkillMethod, skillUriOf, buildSkillSet, handleSkillsRpc } from "./mcp-skills.js";
-import { EXPENSIVE_COMPOSITE_SLUGS, isLongRunningSlug } from "./composite-spend-guard.js";
+import { isExpensiveCompositeSlug, isLongRunningSlug } from "./composite-spend-guard.js";
 import { registerProgressSink, throttledProgressWriter, progressView } from "./job-progress.js";
 import { tempoEnabled, pushHashOf, tempoOfferedFor, tempoCurrencyPhrase } from "./mpp-tempo.js";
 import { isIdentityBoundRoute } from "./payments.js";
@@ -65,12 +65,14 @@ import { paysThirdParty } from "./third-party-routes.js";
 import { callPriceLabel, quotedFields } from "./quoted-from.js";
 import { mppFlagshipRows, mppFlagshipOffersPhrase } from "./mpp-flagship.js";
 import { stripeEnabled } from "./mpp-stripe.js";
-import { findTools, findRelatedSellers, applyFrontDoorTerms } from "./find.js";
+import { findTools, findRelatedSellers, applyFrontDoorTerms, FIND_STOPWORDS } from "./find.js";
 import { applySynonyms } from "./find-synonyms.js";
+import { phraseAliasHits } from "./phrase-aliases.js";
 import { buildPlanSketch } from "./plan-sketch.js";
 import { partialFields, clampFields } from "./partial-answer.js";
 import { boundAnswer, withAnswerBound, mcpMaxAnswerBytes } from "./mcp-answer-bound.js";
-import { routableSellerSummaries } from "./x402-index.js";
+import { routableSellerSummaries, sellerLookupBlock } from "./x402-index.js";
+import { sellerHint } from "./seller-lookup.js";
 import { serveSellerRow, sellerRowMarker, joinSellerNamesForServe } from "./listing-text.js";
 import { logSafe } from "./log-safe.js";
 import { withoutPaymentRequired } from "./payment-required-body.js";
@@ -151,6 +153,7 @@ export function withCreditsCharge(out, line, { envelope = false } = {}) {
  *  receipt's address under (GET answers the signed receipt). */
 export const MCP_RECEIPT_URL_META = "tools.agent402/receipt-url";
 import { exactUsd, mediaOf } from "./credits-jobs.js";
+import { packCoverageLines } from "./credits-coverage.js";
 import { mppMethodsSummary, mppOfferGateClauseIfOffered } from "./mpp-offers.js";
 import { decideUpgradeOffer } from "./tools/decide-kit.js";
 import { networkFloorUsd, ROBINHOOD_CAIP2 } from "./network-floors.js";
@@ -159,7 +162,7 @@ import { MCP_REQ_DEADLINE_MS, PAID_LOOPBACK_TIMEOUT_MS, isLongConnectorCall } fr
 import { PUSH_EXCEPTION } from "./tempo-push-debts.js";
 import { publicPremiumClause as premiumClause } from "./public-networks.js";
 import { paidPriceUsd } from "./paid-price.js";
-import { creditsSalesEnabled, creditsKeyQualifier, creditsConnectorOn, CREDITS_CONNECTOR_PATH, noSignupSentence } from "./credits-sales.js";
+import { creditsSalesEnabled, creditsKeyQualifier, creditsConnectorOn, CREDITS_CONNECTOR_PATH, noSignupSentence, creditsPayPhrase } from "./credits-sales.js";
 import { connectorNextStep, waitInWords, freeModeServer } from "./next-step-copy.js";
 import { frontDoorLead, cardPaySentence, FEATURED_TOOLS } from "./front-door-copy.js";
 import { attributionOf, notCallersInput, faultAdvice } from "./tool-error-fields.js";
@@ -316,7 +319,7 @@ const MCP_DRAIN_MS = Number(process.env.AGENT402_MCP_DRAIN_MS) || 5_000;
 // (src/hangup-settlement.js); a handler that had not started never runs.
 // Without a ticket (the budget is spent), or for a close that lands while
 // the settle call itself is in flight, the charge goes through and is
-// recorded as owed and refunded. The connector cannot tell which happened at
+// recorded as owed and refunded after review. The connector cannot tell which happened at
 // the moment it gives up, so "not charged" would not be a promise it can keep.
 export const PAID_CUTOFF_TEXT = "The call may still have completed and been charged. If it was, the charge is recorded as owed in our refund ledger and repaid after review. Check any payment by its settlement transaction, free, at GET /api/refunds/lookup?tx=<hash>: it answers whether a refund is recorded and, once sent, our refund transaction. Do not retry blindly: a retry is a new paid call.";
 export const UNPAID_CUTOFF_TEXT = "No payment was presented, so there was nothing to charge.";
@@ -795,16 +798,30 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
     // Read as /api/find reads a task (src/find.js): the first SEARCH_QUERY_MAX
     // characters, each term once, at most SEARCH_TERMS_MAX terms, so the
     // scoring pass (terms x tools) is bounded whatever the caller sends.
-    const { q, terms } = searchTermsOf(query);
+    const { q, terms: written } = searchTermsOf(query);
+    // A function word or a single letter ("a", "is", "the") is found inside
+    // nearly every slug and description, so it is not scored: the same words
+    // /api/find sets aside (src/find.js FIND_STOPWORDS). A query of nothing
+    // else keeps its words, so it still lists what they match.
+    const content = written.filter((t) => t.length > 1 && !FIND_STOPWORDS.has(t));
+    const terms = content.length ? content : written;
     applyFrontDoorTerms(terms, q);
     // The buyer's words the catalog names another way, as /api/find reads
     // them (src/find-synonyms.js): "readclean" reaches the article extractor.
     applySynonyms(terms);
+    // The names a tool also answers to, as /api/find and /api/route read
+    // them: a curated alias's words score like a tag, and a phrase alias
+    // (src/phrase-aliases.js) only where the query writes the phrase whole.
+    const phrases = phraseAliasHits(q);
     const scored = [];
     for (const { def, free } of tools.values()) {
       const slug = def.slug.toLowerCase();
       const tagSet = new Set((def.tags || []).map((tg) => String(tg).toLowerCase()));
-      const hay = `${def.name} ${withoutAttributions(def.description)} ${def.category} ${(def.tags || []).join(" ")}`.toLowerCase();
+      const aliases = Array.isArray(def.aliases) ? def.aliases.map((a) => String(a).toLowerCase()) : [];
+      for (const a of aliases) for (const w of a.split(/[-\s]+/)) if (w.length > 1 && !FIND_STOPWORDS.has(w)) tagSet.add(w);
+      const phraseWords = phrases?.get(def.slug);
+      if (phraseWords) for (const w of phraseWords) tagSet.add(w);
+      const hay = `${def.name} ${withoutAttributions(def.description)} ${def.category} ${(def.tags || []).join(" ")} ${aliases.join(" ")}`.toLowerCase();
       let score = 0;
       for (const term of terms) {
         if (slug === term) score += 10;
@@ -1090,7 +1107,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
     name: ACCOUNT_MCP_NAMES.credits_balance,
     title: "Credits balance",
     annotations: { title: "Credits balance", ...SAFE },
-    description: "[free] This signed-in account's credits: the balance, what this app spent today (UTC) and its daily cap. Read-only; charges nothing. Use it when the person asks what is left, before a costly call, or after a refusal for the cap.",
+    description: "[free] This signed-in account's credits: the balance, what this app spent today (UTC) and its daily cap. Read-only and free. Use it when the person asks what is left, before a costly call, or after a refusal for the cap.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     outputSchema: {
       type: "object",
@@ -1301,7 +1318,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
 
       // The composites, plus every route that runs as a job over HTTP
       // (src/slow-routes.js: the slow ones and the async-capable ones).
-      const taskEligible = Boolean(tasks) && (EXPENSIVE_COMPOSITE_SLUGS.has(entry.def.slug) || Boolean(entry.def.asyncProfile)) && clientDeclaresTasks({ _meta: { [CLIENT_CAPABILITIES_META]: declaredCapabilities } });
+      const taskEligible = Boolean(tasks) && (isExpensiveCompositeSlug(entry.def.slug) || Boolean(entry.def.asyncProfile)) && clientDeclaresTasks({ _meta: { [CLIENT_CAPABILITIES_META]: declaredCapabilities } });
       if (taskEligible) {
         const handle = await runAsTask(entry, meta, params, credentialHeader, ip, isNamed, startedAt, idempotencyKey, notifyEmailArg);
         if (handle) return handle;
@@ -1932,15 +1949,22 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
           // request_tool call (or find_tool's find-miss capture) is the
           // actual demand signal.
           const weak = results.length === 0 || topScore < FIND_WEAK_SCORE;
+          // A seller looking itself up (src/seller-lookup.js): a host or payTo
+          // address on any answer, a name only on a weak match.
+          let seller = null;
+          if (q) { try { seller = sellerLookupBlock(q, { baseUrl, miss: weak }); } catch { seller = null; } }
           if (!results.length && !workflows.length) {
             return mcpJsonResult({
               results: [],
               // A caller that passed no query is told which argument to pass,
               // not shown an empty string in quotes.
-              message: q
-                ? `No tools matched ${quotedEcho(q, 200)}. Full catalog: ${baseUrl}/tools. ${WISH_HINT_TEXT}`
-                : `catalog.search needs a "query" argument: what the tool should do (for example "convert miles to kilometers"). Full catalog: ${baseUrl}/tools. ${WISH_HINT_TEXT}`,
-              hint: WISH_HINT_TEXT,
+              message: !q
+                ? `catalog.search needs a "query" argument: what the tool should do (for example "convert miles to kilometers"). Full catalog: ${baseUrl}/tools. ${WISH_HINT_TEXT}`
+                : seller
+                  ? `No tools matched ${quotedEcho(q, 200)}. It names a seller in the index; its verdict: ${seller.verdict}`
+                  : `No tools matched ${quotedEcho(q, 200)}. Full catalog: ${baseUrl}/tools. ${WISH_HINT_TEXT}`,
+              hint: seller ? sellerHint(seller) : WISH_HINT_TEXT,
+              ...(seller ? { seller } : {}),
             });
           }
           return mcpJsonResult({
@@ -1957,7 +1981,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
             ...partialFields(matched, results.length),
             ...clampFields(args.limit, SEARCH_LIMIT_MAX, "limit"),
             ...(workflows.length ? { workflows, workflowsUsage: "One call: catalog.call { slug: 'skill-' + workflows[i].slug, params: { …promptArgs } } (or POST workflows[i].route) runs every step for the single price in workflows[i].price. To orchestrate the steps yourself instead: prompts/get { name: workflows[i].promptName, arguments: { …promptArgs } } - that bills each underlying tool separately." } : {}),
-            ...(weak ? { hint: WISH_HINT_TEXT } : {}),
+            ...(seller ? { seller, ...(weak ? { hint: sellerHint(seller) } : {}) } : weak ? { hint: WISH_HINT_TEXT } : {}),
             usage: 'catalog.call {"slug": …, "params": …}',
           });
         }
@@ -1965,6 +1989,17 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
           capturePostHogDiscovery({ surface: "mcp:catalog.find" });
           const taskStr = String(args.task ?? args.query ?? "");
           const r = findTools(catalog, taskStr, { k: args.limit, baseUrl, powSlugs: freeSlugs });
+          // A question about how to call a tool names no task (src/find.js
+          // usageQuestion): a worked sample answers it, and it is not a find-miss.
+          if (r.usageQuestion) {
+            const sm = r.usageQuestion.sample;
+            return mcpJsonResult({
+              task: taskStr,
+              results: [],
+              message: "This asks how to call a tool and names no task. Send catalog.find the task itself (what the tool should do): every result carries callWith (the catalog.call arguments), example and required. The sample below is a worked call.",
+              ...(sm ? { sample: { slug: sm.slug, price: sm.price, callWith: { name: META_MCP_NAMES.call_tool, arguments: { slug: sm.slug, params: r.usageQuestion.sample.callExample?.body ?? r.usageQuestion.sample.callExample?.query ?? {} } }, required: sm.required } } : {}),
+            });
+          }
           // Seller bridge (same as /api/find): a seller-name task points at
           // the indexed seller and the router instead of missing silently.
           let relatedSellers;
@@ -2015,8 +2050,15 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
           // of ours does, that an indexed outside seller does, is handed the
           // router link instead of a wish. `externalServes(task)` is the
           // server's own check (src/server.js), absent on a mount without one.
+          // A seller looking itself up (name, host or payTo address; the same
+          // block /api/find carries, src/seller-lookup.js): a name is read
+          // only on a miss, and a lookup is not demand, so it records no wish.
+          let seller = null;
+          if (!plan) { try { seller = sellerLookupBlock(taskStr, { baseUrl, miss: weak }); } catch { seller = null; } }
+          const sellerFields = seller ? { seller, ...(relatedSellers || !weak ? {} : { hint: sellerHint(seller) }) } : null;
+          if (seller && weak && !relatedSellers) for (const row of results) row.weak = true;
           let routeAcross = null;
-          if (weak && !plan && !relatedSellers && taskStr.trim() && typeof externalServes === "function") {
+          if (weak && !plan && !relatedSellers && !seller && taskStr.trim() && typeof externalServes === "function") {
             try { if (await externalServes(taskStr)) routeAcross = `${baseUrl}/api/route?q=${encodeURIComponent(taskStr)}&include=external`; } catch { routeAcross = null; }
           }
           const routeFields = routeAcross ? { weakMatches: true, hint: ROUTE_ACROSS_HINT, routeAcross } : null;
@@ -2027,7 +2069,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
               // An operator's own search (a valid X-Operator-Token) is not demand.
               if (!quiet) try { recordWish({ need: st.task, source: "find-miss", ip }); } catch { /* best-effort */ }
             }
-          } else if (weak && taskStr.trim() && !relatedSellers && !routeAcross && !quiet) {
+          } else if (weak && taskStr.trim() && !relatedSellers && !seller && !routeAcross && !quiet) {
             try { recordWish({ need: taskStr.trim(), source: "find-miss", ip }); } catch { /* best-effort */ }
           }
           if (plan && !results.length && !r.packs?.length) {
@@ -2037,8 +2079,8 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
             return mcpJsonResult({
               task: taskStr,
               results: [],
-              message: routeAcross ? `No tool here does ${quotedEcho(taskStr, 200)}; an indexed outside seller does: ${routeAcross}` : `No tool matched ${quotedEcho(taskStr, 200)}. Browse the catalog: ${baseUrl}/tools. ${WISH_HINT_TEXT}`,
-              ...(routeFields || (weak && !relatedSellers ? { hint: WISH_HINT_TEXT } : {})),
+              message: routeAcross ? `No tool here does ${quotedEcho(taskStr, 200)}; an indexed outside seller does: ${routeAcross}` : seller ? `No tool matched ${quotedEcho(taskStr, 200)}. It names a seller in the index; its verdict: ${seller.verdict}` : `No tool matched ${quotedEcho(taskStr, 200)}. Browse the catalog: ${baseUrl}/tools. ${WISH_HINT_TEXT}`,
+              ...(routeFields || sellerFields || (weak && !relatedSellers ? { hint: WISH_HINT_TEXT } : {})),
             });
           }
           return mcpJsonResult({
@@ -2062,7 +2104,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
             ...(plan ? { plan } : {}),
             // The stated conversion direction and whether any tool serves it (src/find.js).
             ...(r.direction ? { direction: r.direction } : {}),
-            ...(routeFields || (weak && !relatedSellers && !plan ? { hint: WISH_HINT_TEXT } : {})),
+            ...(routeFields || sellerFields || (weak && !relatedSellers && !plan ? { hint: WISH_HINT_TEXT } : {})),
             usage: grant ? "Run catalog.call with the chosen {slug, params}. Paid tools are paid from credits." : `Run catalog.call with the chosen {slug, params}. Free results execute here; paid tools are ${inCallWires ? `payable here, in the call, over ${inCallWires}, or` : "paid"} via the agent402-mcp npm server (a wallet, or a prepaid credits key${creditsKeyQualifier()}).`,
           });
         }
@@ -2135,7 +2177,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
                 tagline: p.tagline,
               })),
             },
-            paidAccess: `${cardPaySentence(baseUrl) ? `${cardPaySentence(baseUrl)} From a wallet: every` : "Every"} tool, no rate limit: pay per call in ${RAILS_PAREN} via the x402 protocol - npx agent402-mcp with AGENT_KEY (EVM) and/or SOLANA_AGENT_KEY (Solana), or a prepaid credits key${creditsKeyQualifier()} (AGENT402_CREDITS_KEY), or any x402 HTTP client - or over MPP (Machine Payments Protocol) with an mppx client, settling USDC on Base/Celo or ${tempoCurrencyPhrase()} natively on Tempo. Paying from a wallet needs no signup and no API key; most tools ${TYPICAL_PRICE_RANGE.text} per call${gatewayRange ? `, LLM gateway tiers ${gatewayRange}` : ""}, multi-tool skill packs ${PACK_PRICE_RANGE.text}.${creditsSalesEnabled() ? ` Prepaid credits are sold by card at ${baseUrl}/credits.` : ""}`,
+            paidAccess: `${cardPaySentence(baseUrl) ? `${cardPaySentence(baseUrl)} From a wallet: every` : "Every"} tool, no rate limit: pay per call in ${RAILS_PAREN} via the x402 protocol - npx agent402-mcp with AGENT_KEY (EVM) and/or SOLANA_AGENT_KEY (Solana), or a prepaid credits key${creditsKeyQualifier()} (AGENT402_CREDITS_KEY), or any x402 HTTP client - or over MPP (Machine Payments Protocol) with an mppx client, settling USDC on Base/Celo or ${tempoCurrencyPhrase()} natively on Tempo. Paying from a wallet needs no signup and no API key; most tools ${TYPICAL_PRICE_RANGE.text} per call${gatewayRange ? `, LLM gateway tiers ${gatewayRange}` : ""}, multi-tool skill packs ${PACK_PRICE_RANGE.text}.${creditsSalesEnabled() ? ` Prepaid credits are sold by ${creditsPayPhrase()} at ${baseUrl}/credits.` : ""}`,
             ...(sellersListed ? { ecosystem: "Call sellers.list to see which x402 sellers (any wallet, not just this host) are settling the most USDC (primarily on Base) in the last 24h, or sellers.list with wire=mpp for MPP sellers ranked by on-chain USDC.e transfers on Tempo - discovers the live economy beyond this catalog." } : {}),
             missingATool: "Call demand.request (or POST /api/wish) with what you needed. We cluster and track demand - repeated requests get built.",
             docs: `${baseUrl}/llms.txt`,
@@ -2257,7 +2299,10 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
             // Every tool's answer contract and its rule (src/paid-answer-contract.js; absent while its switch is off).
             ...((ac) => (ac ? { answerContracts: ac } : {}))(paidAnswerContractsSummary(catalog, { baseUrl })),
             connector: grant ? `signed in to credits: call a paid tool and it is paid from this account's balance, under a daily cap, with no wallet. A tool that takes minutes answers with a link to its result. Balance and caps: ${baseUrl}/credits/account` : "hosted free tier - no wallet is held on this connector (authless)",
-            credits: { onSale: creditsSalesEnabled(), how: `${creditsSalesEnabled() ? `packs are sold by card at ${baseUrl}/credits` : "new credits are not on sale; a key already issued keeps working"}: Authorization: Bearer a402_<key> on any paid HTTP route except the wallet-identity-bound ones and the routes that buy from an outside seller (the router's execute tiers, seller-payability, decide-execute and the flight routes), which take a wallet payment, or AGENT402_CREDITS_KEY on the agent402-mcp npm server; the list price is held before the call and debited only on success`, balance: `${baseUrl}/api/credits/balance`,
+            credits: { onSale: creditsSalesEnabled(), how: `${creditsSalesEnabled() ? `packs are sold by ${creditsPayPhrase()} at ${baseUrl}/credits` : "new credits are not on sale; a key already issued keeps working"}: Authorization: Bearer a402_<key> on any paid HTTP route except the wallet-identity-bound ones and the routes that buy from an outside seller (the router's execute tiers, seller-payability, decide-execute and the flight routes), which take a wallet payment, or AGENT402_CREDITS_KEY on the agent402-mcp npm server; the list price is held before the call and debited only on success`, balance: `${baseUrl}/api/credits/balance`,
+              // What each pack on offer covers, counted from the catalog's list
+              // prices (src/credits-coverage.js), so an agent can advise its owner.
+              ...(creditsSalesEnabled() ? { packsCover: packCoverageLines(catalog), balancePage: `${baseUrl}/credits/account` } : {}),
               // Named only while credits are on sale and the connector sign-in is on.
               ...(creditsConnectorOn() ? { connector: `${baseUrl}${CREDITS_CONNECTOR_PATH}`, connectorHow: "add this address as the connector instead of /mcp: the app asks you to sign in with your email and pays for paid tool calls from your credits balance under a daily cap you set, with no key or wallet" } : {}) },
             // DERIVED, never typed. This block quoted the pre-2026-08-23 ladder

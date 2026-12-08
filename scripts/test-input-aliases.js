@@ -7,7 +7,7 @@
 // that guesses wrong turns a correct call into a wrong one silently, which is
 // far worse than a 400. These are the three rules that make that impossible.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { applyInputAliases, PARAM_ALIASES } from "../src/input-aliases.js";
+import { applyInputAliases, applyShapeAliases, ignoredShapeParams, requiredFieldAliasesOf, PARAM_ALIASES } from "../src/input-aliases.js";
 import { handlerInputOf } from "../src/handler-input.js";
 
 let pass = 0, fail = 0;
@@ -325,6 +325,19 @@ ok(applyInputAliases({ domain: "x" }, { discovery: {} }).length === 0, "a tool w
   const sent2 = { file: "iVBORw0KGgo=" };
   applyInputAliases(sent2, img);
   ok(sent2.image === "iVBORw0KGgo=", "file still fills a missing base64 image field");
+}
+
+// --- the edit route's reference pictures: `images` is `image`'s other name ---
+{
+  const edit = { slug: "v1-images-edit", discovery: { inputSchema: { properties: { prompt: { type: "string" }, image: { type: "string" } }, required: ["prompt", "image"] } } };
+  ok((requiredFieldAliasesOf(edit).image || []).includes("images"), "v1-images-edit publishes images as an accepted name for image (x-agent402-input-aliases)");
+  const one = { prompt: "x", images: ["a", "b"] };
+  ok(applyShapeAliases(one, edit).includes("image") && one.image === one.images && ignoredShapeParams(one, edit).length === 0, "images alone fills image with the same list and is not reported ignored");
+  const both = { prompt: "x", image: "a", images: ["b"] };
+  ok(applyShapeAliases(both, edit).length === 0 && both.image === "a" && ignoredShapeParams(both, edit).includes("images"), "images beside image is not read and is named ignored");
+  const animate = { slug: "image-animate", discovery: { inputSchema: { properties: { prompt: { type: "string" }, image: { type: "string" } }, required: ["prompt", "image"] } } };
+  const ctl = { prompt: "x", images: ["a"] };
+  ok(!(requiredFieldAliasesOf(animate).image || []).includes("images") && applyShapeAliases(ctl, animate).length === 0 && ctl.image === undefined, "control: another tool that requires image gets no images alias");
 }
 
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);

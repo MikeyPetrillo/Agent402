@@ -58,6 +58,7 @@ ok(/\bx402 and MPP\b/.test(CATEGORY_LINE) && categoryLine({ mpp: false }) === "P
   const html = ledgerHomePage("https://agent402.tools", {}, {}, {}, [], { credits: false });
   const h1 = (html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/) || [])[1] || "";
   ok(pageText(h1).trim() === LEAD_H1, `home h1 is the lead's opening (got "${pageText(h1).trim()}")`);
+  ok(LEAD_H1 === "Your AI can read about the world. Agent402 lets it act.", `the lead's opening is the owner's approved headline (got "${LEAD_H1}")`);
   const lede = pageText(stripInlineTags((html.match(/<p class="hm-lede"[^>]*>([\s\S]*?)<\/p>/) || [])[1] || "")).replace(/\s+/g, " ").trim();
   ok(lede === `${LEAD_ACTIONS_LINE} ${LEAD_FRESH}`, `home hero lede is the rest of the lead, word for word ("${lede}")`);
   const support = pageText(stripInlineTags((html.match(/<p class="hm-support"[^>]*>([\s\S]*?)<\/p>/) || [])[1] || "")).replace(/\s+/g, " ").trim();

@@ -41,6 +41,10 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
   ok(pairs("turn markdown into pdf")[0]?.to[0] === "pdf" && pairs("turn markdown into pdf")[0]?.from[0] === "markdown", "pairs: X into Y");
   ok(pairs("render markdown. Convert to pdf").every((p) => !p.from.includes("markdown")), "pairs: a pair never spans a sentence");
   ok(pairs("extract an article").length === 0 && pairs("to").length === 0, "pairs: no direction word, or nothing either side, is no pair");
+  // A removal verb ("strip X from Y") states what is taken out, not a source:
+  // its bare "from" is no pair; the same "from" with no removal verb still is.
+  ok(pairs("strip html tags from text").length === 0, "pairs: strip X from Y is no pair");
+  ok(JSON.stringify(pairs("text from html tags")) === JSON.stringify([{ from: ["html", "tags"], to: ["text"] }]), "control pairs: Y from X with no removal verb is a pair");
 
   for (const q of ["convert markdown to pdf", "markdown to pdf", "turn markdown into pdf", "pdf from markdown", "convert from markdown to pdf", "how to convert a markdown file to a pdf"]) {
     const r = top(q);
@@ -126,7 +130,9 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
 const PINNED = [
   ["extract", "extract"],
   ["convert miles to kilometers", "unit-convert"],
-  ["current time in a timezone", "timezone-convert"],
+  // The phrase "current time" names the clock (src/phrase-aliases.js, 2026-12-07),
+  // which renders the time in a zone too.
+  ["current time in a timezone", "time"],
   ["make a qr code for a url", "qr"],
   ["sha256 checksum", "checksum"],
   ["i would like to extract an article from the web", "extract"],
@@ -207,7 +213,8 @@ const PINNED = [
   ["generate uuid", "uuid"],
   ["spf check", "spf-check"],
   ["earthquakes", "earthquakes"],
-  ["pdf metadata", "pdf"],
+  // "pdf metadata" is the PDF inspector's phrase (2026-12-07).
+  ["pdf metadata", "pdf-info"],
   ["html to markdown", "html-to-markdown"],
   ["markdown to html", "markdown-to-html"],
   ["ocr image", "image-ocr"],
@@ -246,6 +253,16 @@ try {
   // Its control: the direction the catalog serves.
   const back = await find("pdf to markdown");
   ok(back.results[0]?.slug === "pdf-to-markdown" && !back.weakMatches && !back.direction && !back.results.some((x) => x.weak || x.reversed), `control: "pdf to markdown" still ranks pdf-to-markdown first, not weak (${back.results.map((x) => x.slug).join(",")})`);
+
+  // A removal verb: "strip X from Y" asks for the stripper, not a tool that
+  // converts Y into X (src/find.js conversionPairs).
+  if (has("html-strip")) {
+    const strip = await find("strip html tags from text");
+    ok(strip.results[0]?.slug === "html-strip" && !strip.direction, `"strip html tags from text" ranks html-strip first (${strip.results.map((x) => x.slug).join(",")})`);
+  }
+  // Its control: a bare "from" with no removal verb still reads the direction.
+  const fromQ = await find("markdown from pdf");
+  ok(fromQ.results[0]?.slug === "pdf-to-markdown" && !fromQ.direction, `control: "markdown from pdf" still ranks pdf-to-markdown first (${fromQ.results.map((x) => x.slug).join(",")})`);
 
   // The connector's catalog.find reads the same answer.
   {

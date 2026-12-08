@@ -45,6 +45,9 @@ const SLUG_RE = /\bslug:\s*(?:"([a-z0-9][a-z0-9-]*)"|'([a-z0-9][a-z0-9-]*)'|`([a
 const SLUG_CONST_RE = /\bslug:\s*([A-Z][A-Z0-9_]*)\s*[,}\n]/g;
 // A constant holding one literal slug, in any module under src/.
 const CONST_RE = /\bconst\s+([A-Z][A-Z0-9_]*)\s*=\s*(?:"([a-z0-9][a-z0-9-]*)"|'([a-z0-9][a-z0-9-]*)')\s*;/g;
+// A pack step's reference to the tool it runs: a `slug:` whose own line also
+// carries its `mapInput`. Not a definition of that tool.
+const STEP_REF_RE = /\bslug:\s*(?:"[a-z0-9-]+"|'[a-z0-9-]+'|[A-Z][A-Z0-9_]*)[^\n]*\bmapInput\b/g;
 // `slug: \`prefix-${x}-suffix\`` with one placeholder: a slug built from a template.
 const SLUG_TEMPLATE_RE = /\bslug:\s*`([a-z0-9-]*)\$\{[^}`]+\}([a-z0-9-]*)`/g;
 // An inline catalog entry in the server module: the route key, then the
@@ -54,7 +57,11 @@ const INLINE_ENTRY_RE = /"(?:GET|POST|PUT|PATCH|DELETE) \/[^"\n]+":\s*\{[^{}]*?\
 export const CATALOG_FILE = "src/server.js";
 
 const git = (...args) => execFileSync("git", args, { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-const today = () => new Date().toISOString().slice(0, 10);
+// The local calendar day, the same clock git's `%cs` (committer date) reads:
+// a UTC day here would run a day ahead of every commit date west of UTC late
+// in the day, and stamp a page later than the module that carries it.
+const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const today = () => localDay();
 
 export function isShallow() {
   try { return git("rev-parse", "--is-shallow-repository") === "true"; } catch { return false; }
@@ -122,7 +129,10 @@ export function scanToolSources(files = kitFiles(), packFile = PACK_FILE, catalo
     if (file === packFile || file === catalogFile) continue;
     const text = readFileSync(join(ROOT, file), "utf8");
     texts.set(file, text);
-    const named = [...literalSlugs(text), ...[...text.matchAll(SLUG_CONST_RE)].map((m) => constants.get(m[1])).filter(Boolean)];
+    // A pack step (`{ slug: "x", ... mapInput ... }` on one line, in the skill
+    // runner) names a tool the pack runs; it never defines one.
+    const defining = text.replace(STEP_REF_RE, "");
+    const named = [...literalSlugs(defining), ...[...defining.matchAll(SLUG_CONST_RE)].map((m) => constants.get(m[1])).filter(Boolean)];
     for (const slug of named) {
       if (!owners.has(slug)) owners.set(slug, new Set());
       owners.get(slug).add(file);
@@ -216,7 +226,10 @@ export function scanEntryDates(families = ENTRY_FAMILIES, dirty = dirtyFiles()) 
         for (let i = 0; i < commits.length && versions[i].get(slug) === span; i++) modified = commits[i].day;
       }
       for (let i = commits.length - 1; i >= 0; i--) if (versions[i].has(slug)) { published = commits[i].day; break; }
-      if (!modified) modified = today();
+      // A span no single commit wrote (two branches each changed the entry and
+      // a merge joined them) is dated by the module's newest commit, never by
+      // today: a committed tree dates the same whenever it is read.
+      if (!modified) modified = dirty.has(file) ? today() : (commits[0]?.day || today());
       if (!published || published > modified) published = modified;
       out[`${prefix}${slug}`] = { published, modified };
     }

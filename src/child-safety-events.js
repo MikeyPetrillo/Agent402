@@ -160,6 +160,18 @@ export const minorsCategoryOf = (err) => {
   return child ? `child:${child}` : null;
 };
 
+/** A refusal one step of a pack met (src/tools/skill-runner.js reports each
+ *  step's failed attempt): a refusal naming minors is recorded as the route's
+ *  own would be, whether the pack then fails or answers in part, because the
+ *  pack's own error carries no refusal. Any other error records nothing.
+ *  Answers the record's promise, else null. Never throws. */
+export function recordStepMinorsRefusal(err, { route = null, slug = null, payer = null, clientIp = null, input = null } = {}) {
+  try {
+    if (!refusalNamesMinors(err)) return null;
+    return recordChildSafetyEvent({ kind: "provider-refusal-minors", route, slug, payer, clientIp, input, category: minorsCategoryOf(err) });
+  } catch { return null; }
+}
+
 /** The input reference a row keeps: prompt text and https URLs, never media. */
 export function inputReferenceOf(input) {
   if (typeof input === "string") return { text: clip(input, INPUT_TEXT_MAX) };

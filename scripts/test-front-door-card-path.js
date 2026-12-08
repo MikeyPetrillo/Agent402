@@ -54,7 +54,7 @@ const textOf = (html) => pageText(html).replace(/\s+/g, " ");
 // --- offline: the approved lead and the helper -------------------------------------
 {
   const APPROVED = [
-    "Your AI can read about the world. Agent402 lets it act on it: open a live page, pull today's rates and market data, decode a barcode, or make an image or a voice clip, one call at a time.",
+    "Your AI can read about the world. Agent402 lets it act: open a live page, pull today's rates and market data, decode a barcode, or make an image or a voice clip, one call at a time.",
     "Live data comes straight from its source, with the time it was read.",
     "Pay per call by card, or from a wallet over x402 and MPP.",
   ];

@@ -7,6 +7,130 @@ carries its own version on npm.
 Older releases, v2.11.0 and earlier, are in
 [CHANGELOG-archive.md](CHANGELOG-archive.md).
 
+## v2.27.3 - 2026-12-07
+
+### 2026-12-07 (Markdown pages for agents, image options and seller lookups)
+Site:
+- Tool, guide, doc, catalog and category pages each have a markdown copy at
+  the page's own path plus `.md`, also answered at the page URL to a request
+  whose Accept header prefers text/markdown; every such page names its copy
+  in a `<link rel="alternate">` and a Link header. A tool whose slug is also a
+  category's name answers at `/tools/<slug>/index.md`, so
+  `/tools/<category>.md` keeps listing that category's tools.
+
+Tools:
+- `bestsellers` ranks by counts only (distinct buyers, sales or the organic
+  score) and carries no dollar figure per tool; `sort=usd` answers 400,
+  uncharged, naming the accepted values.
+- `csv-schema-map` maps a CSV's headers onto an import schema, one header per
+  field, strongest match first, and names every mapped cell that would fail
+  the import. Pure CPU.
+- `weather-current` keeps a reading for at most 60 seconds, counted from when
+  its data was read, so a reading is served at most about a minute after it was
+  read; the other weather tools keep their own times.
+
+Gateway:
+- The image routes take `failover: false`, to serve only the tier's first
+  model so a series keeps one style, and `format` `png` or `jpeg`, converted
+  on our side at the same size. A paid picture whose conversion cannot run in
+  time is served as the model drew it, with `formatApplied: false` and the reason in
+  `formatNote`.
+- `v1-images-edit` publishes `images` as an accepted name for `image`; when
+  both are sent, `image` is read and `images` is named in `ignoredParams`.
+- When the `v1-images-pro` failover model draws the picture, prepaid credits
+  are charged the fast tier's price, and the answer's `charge` field says what
+  was charged; an x402 payment (`exact`, signed before the model is chosen)
+  pays the list price.
+- `v1-images`, `v1-images-fast`, `v1-images-pro`, `v1-images-edit` and
+  `v1-images-edit-pro` take `upscale` 2, 3 or 4, which resamples the picture on
+  our side, up to 4096 pixels on the long side, at the same price; it adds
+  pixels, not detail. A picture converted to a `format` or upscaled on our side
+  is a new file: the answer says `reencoded: true`, and the file carries our
+  AI-generated mark but not content credentials the model embedded.
+- `v1-images-edit-pro` (`POST /v1/pro/images/edits`, model-backed) edits from
+  up to four reference images at a higher fidelity and a 2K setting, on one
+  model with no failover.
+
+Skill packs:
+- `character-sheet` draws a character reference sheet, then the first page
+  from it, and returns the request for each later page; a sheet or page that
+  fails charges nothing, except a run paid before it ran, which can be retried
+  free with the same payment or is owed and refunded after review.
+- A pack carries the payment guards of the tools it runs, so
+  `character-sheet` is paid with x402 `exact` on EVM chains, like its two
+  image steps, and a hand-built Algorand payment must cover both pictures.
+
+Surfaces:
+- `/api/find`, `/.well-known/search` and the hosted connector's
+  `catalog.search` and `catalog.find` answer a seller looking itself up (by
+  host, payTo address, or name on a weak match) with a `seller` block, and
+  record no demand for it.
+- Search ranks the words buyers commonly write for a capability (a shortened
+  link, a Word document, a mortgage calculator) to the tool that does it, and
+  `/api/find` answers a question about how to call a tool with a worked
+  example.
+- The discovery endpoints apply fair per-caller limits.
+- A host or address that matches no indexed seller is answered like any other
+  query, with the miss recorded and `routeAcross` when an outside seller
+  serves it.
+
+Index:
+- A route the seller's own manifest takes back leaves the index and the
+  router, and stays out until the manifest lists it again.
+
+Payments:
+- A call paid before it ran that then fails can be retried free with the same
+  payment, or is recorded as owed and refunded after review; every copy of that sentence
+  says so.
+- A credits call on the hosted connector that is cut off after its answer
+  started is recorded as owed.
+
+Site:
+- The home headline and every copy of the lead read "Your AI can read about
+  the world. Agent402 lets it act."
+- The transactions page counts card payments once each: card reports, monitor
+  invoices and credit pack purchases, leaving out a charge that was refunded
+  or is disputed and counting what was kept of a partial refund. A call paid
+  from credits is a paid call, never a second payment, and the public sales
+  totals count those calls, never the pack.
+
+Packages:
+- agent402-mcp 0.22.0 reads a local image file named in a field that takes an
+  image (a path or a file:// URL inside the media folder, the working folder
+  or `AGENT402_INPUT_DIRS`) and sends it inline, refused before any payment
+  when the file or the request body would pass its limit; its output schemas
+  carry the `seller` field, and its description opens with the new lead.
+- agent402-mcp 0.22.0 also reads the server's own wallet when a balance tool
+  is called with no address, saves media to the Downloads folder where the
+  system keeps it and says in `payment.info` which folder is in use and why,
+  and adds `npx agent402-mcp upgrade`, which moves the Claude config entry to
+  the running version; `init` sets up Claude Code (including in the desktop
+  app) without the `claude` command, in Claude Code's own `~/.claude.json`
+  when that file exists.
+- agent402-client 0.14.2 says a failed call paid before it ran is owed and
+  refunded after review; agent402-tollbooth 0.14.2 carries the new lead in its
+  README.
+
+Operations:
+- Scheduled checks that install packages hold no token with write access; a
+  separate job with no install files their issue.
+
+### 2026-12-07 (Credits packs, what they cover, and feedback; on a server with credits on sale)
+Credits:
+- The /credits page says what each pack covers, counted from the live
+  catalog's list prices, with a picker for what your agent will do; the
+  balance page reads a balance as calls left; two more pack sizes are on
+  sale, a smaller first pack and one between the middle sizes; a pack above
+  the balance cap is not offered.
+- The balance page and the key email link a feedback email whose subject
+  names the balance by its public key id, never the key, and say how to ask
+  for a tool the catalog lacks.
+
+### 2026-12-07 (Credits by card or USDC; on a server that sets `CREDITS_CRYPTO=on`)
+Credits:
+- On a server that sets `CREDITS_CRYPTO=on`, the pack and top-up checkouts
+  also take USDC, and every page that says how credits are bought names it.
+
 ## v2.27.2 - 2026-12-07
 
 ### 2026-12-07 (Credits screening, tool fixes and a decide-execute starting input)
@@ -25,8 +149,7 @@ Tools:
 - `time-convert` lists `value` as optional, since a call without one is read
   as now; the other names it accepts for `value` still fill it.
 - A skill pack run as a chain stops at its first failed required step and runs
-  none of the steps after it; `skill-room-types` is the one pack with a
-  required step.
+  none of the steps after it; `skill-room-types` has a required step.
 - `decide-execute` runs a paid request within the price read when it was
   paid; a run whose price could not be read then answers 503, uncharged, with
   Retry-After.
@@ -2023,7 +2146,7 @@ Site:
 Payments:
 - On a server that does not set `GATEWAY_SETTLE_FIRST=off`, some calls are
   paid before they run; a failed one can be retried free with the same
-  payment, or is refunded. This covers model calls and web search and
+  payment, or is owed and refunded after review. This covers model calls and web search and
   answers, image generation, speech, transcription, judgment and code runs.
 - On a server that does not set `GATEWAY_SETTLE_FIRST=off`, a payment whose
   settle-first call failed can be sent again at most twice; a third resend
@@ -2036,7 +2159,7 @@ Payments:
   chain shows it, without waiting for the facilitator's answer.
 - A settlement that does not confirm within its network's limit (60 seconds;
   20 seconds on Celo) is answered as unconfirmed rather than held, and a
-  transfer that lands afterwards is booked as owed and refunded.
+  transfer that lands afterwards is booked as owed and refunded after review.
 - Sending the same payment again for the same call after its transfer lands
   returns the call's answer, and any refund booked for it is canceled.
 - A card payment whose capture Stripe answers from an earlier request's

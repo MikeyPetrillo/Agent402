@@ -32,9 +32,10 @@ on:
     - cron: "17 21 * * *"
   workflow_dispatch:
 
+# The jobs that install packages and run their code hold no GitHub token; the
+# page job, which installs nothing, holds issues: write and files.
 permissions:
   contents: read
-  issues: write
 
 jobs:
   # Decide whether this attempt should spend anything. A JOB, not a step: a
@@ -249,8 +250,11 @@ jobs:
     # Wallet/pow secrets are NOT at job scope (audit R-07): job-scope env is in
     # the environment of EVERY step, including the dependency install, where a
     # malicious package lifecycle script could read them. They are scoped to the
-    # buy step only. GH_TOKEN (github.token, issue management) is on the two
-    # issue steps alone; the non-secret TARGET_URL stays job-wide.
+    # buy step only. No GitHub token reaches this job: the issue steps are
+    # the page job's; the non-secret TARGET_URL stays job-wide.
+    outputs:
+      result: ${{ steps.canary.outputs.result }}
+      rails: ${{ steps.canary.outputs.rails }}
     env:
       TARGET_URL: https://agent402.tools
     steps:
@@ -420,6 +424,21 @@ jobs:
             -H "Content-Type: application/json" -H "X-Operator-Token: $OP_TOKEN" \
             -d "$BODY" >/dev/null && echo "settlement + rails recorded (ok=$OK, rails=$(printf '%s' "$RAIL_COMPONENTS" | jq -c 'keys'))" || echo "settlement not recorded (prod unreachable)"
 
+  # Files the issues. No install and no package code: a fresh checkout without
+  # stored credentials, the runner's own node and gh, and the canary's result
+  # from its job outputs, each read against the values it can take.
+  page:
+    needs: canary
+    if: ${{ !cancelled() && needs.canary.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # An open issue this check filed under a previous title gets the current
       # one, so the lookups below find it (scripts/adopt-issue-titles.js).
       - name: Adopt an open issue filed under a previous title
@@ -432,9 +451,11 @@ jobs:
       - name: Alert on failure / clear on recovery
         env:
           GH_TOKEN: ${{ github.token }}
-          RESULT: ${{ steps.canary.outputs.result }}
-          RAILS: ${{ steps.canary.outputs.rails }}
+          CANARY_RESULT: ${{ needs.canary.outputs.result }}
+          CANARY_RAILS: ${{ needs.canary.outputs.rails }}
         run: |
+          case "$CANARY_RESULT" in ok|ok-low|fail|underfunded|partial-rail|noconfig) RESULT="$CANARY_RESULT" ;; *) RESULT="" ;; esac
+          RAILS=$(printf '%s' "$CANARY_RAILS" | tr -cd 'A-Za-z0-9_,. -' | cut -c1-200)
           TITLE="Scheduled check needs review: paid-canary"
           OPEN=$(ISSUE_TITLE="$TITLE" ISSUE_OWNER="${GITHUB_REPOSITORY%%/*}" gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$TITLE\"" --json number,title,author --jq '[.[] | select(.title == env.ISSUE_TITLE) | select((.author.login // "" | ascii_downcase) as $a | $a == "github-actions[bot]" or $a == "app/github-actions" or $a == (env.ISSUE_OWNER | ascii_downcase))][0].number // empty')
           # Funding starvation gets its own issue and CLOSES the outage-class

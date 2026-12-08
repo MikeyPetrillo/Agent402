@@ -361,13 +361,27 @@ document.addEventListener('DOMContentLoaded',function(){
       const longest = await p.evaluate(() => Math.round(Math.max(0, ...window.__first)));
       const edits = await p.evaluate(() => (document.querySelector("main").innerHTML.match(/\u2060|\u00A0|<wbr>/g) || []).length);
       const inTurns = await snap(p);
-      const atOnce = await p.evaluate(() => {
+      const once = await p.evaluate(() => {
         if (typeof a402Undo === "undefined" || typeof a402BindNow !== "function") return null;
         while (a402Undo.length) { try { a402Undo.pop()(); } catch (e) { /* a node the page rewrote */ } }
+        const t0 = performance.now();
         a402BindNow(document.body);
-        return document.querySelector("main").innerHTML.replace(/\s(?:tabindex|style|class|data-wbr)="[^"]*"/g, "");
+        const ms = Math.round(performance.now() - t0);
+        return { ms, html: document.querySelector("main").innerHTML.replace(/\s(?:tabindex|style|class|data-wbr)="[^"]*"/g, "") };
       });
-      ok(edits >= 500 && longest < 150, `/changelog/archive at ${width}px: the first binding of a long page runs in short turns (${edits} edits, the longest task on load ${longest} ms)`);
+      const atOnce = once && once.html;
+      // The longest task on load also holds the browser's own parse, style and
+      // layout of this long page, so a fixed bar reads the runner's speed. The
+      // bar is the unbroken pass timed on the same page and runner (from the
+      // undone page, the relayout it leaves included). A first binding made
+      // one unbroken pass (site-chrome.js mutated so) was a load task of about
+      // 0.6 to 1.3 times this figure across the two widths in local runs, so a
+      // third of it still fails that defect with room, while the shipped
+      // turns' longest load task stays well under it; 150 ms is the floor a
+      // fast runner's short pass cannot push the bar below.
+      const unbrokenMs = once ? once.ms : 0;
+      const bar = Math.max(150, Math.round(unbrokenMs / 3));
+      ok(edits >= 500 && once !== null && longest < bar, `/changelog/archive at ${width}px: the first binding of a long page runs in short turns (${edits} edits; the longest task on load ${longest} ms, under ${bar} ms: a third of the unbroken pass of ${unbrokenMs} ms, at least 150)`);
       ok(atOnce !== null && inTurns === atOnce, `/changelog/archive at ${width}px: bound in turns, the text is bound as one unbroken pass binds it`);
       await p.close();
     }

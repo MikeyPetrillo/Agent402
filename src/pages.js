@@ -106,6 +106,12 @@ export const CATEGORIES = {
 };
 
 /** Flatten the catalog into renderable tool descriptors. */
+/** The path of a tool page's markdown copy: the page path plus .md, except
+ *  for a slug that is also a category key, whose /tools/<key>.md has always
+ *  been that category's markdown catalog (src/category-markdown.js): that
+ *  tool's copy is /tools/<slug>/index.md (every tool answers there too). */
+export const toolMarkdownPath = (slug) => (Object.hasOwn(CATEGORIES, slug) ? `/tools/${slug}/index.md` : `/tools/${slug}.md`);
+
 export function toolList(catalog) {
   return Object.entries(catalog).map(([route, def]) => {
     const [method, path] = route.split(" ");
@@ -409,7 +415,8 @@ const TOOL_RUN_CSS = `
   .tp-run .ml-code pre.err { color:var(--on-panel-bad); }
   `;
 
-function curlExample(baseUrl, tool) {
+/** The page's curl example (the markdown copy prints the same request: src/tool-markdown.js). */
+export function curlExample(baseUrl, tool) {
   const input = tool.discovery?.input ?? {};
   if (tool.method === "GET") {
     return `curl -i "${baseUrl}${tool.path}${exampleQueryString(tool)}"`;
@@ -682,7 +689,7 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   // a pageSummary carries no such note, so the line states both.
   const runStated = /Prefer: wait=/.test(descFlat);
   const waitPart = tool.runSeconds && !runStated
-    ? ` It takes up to ${e(String(tool.runSeconds))} seconds${needsAsyncOrWait(tool.asyncProfile) ? `; or send <code>Prefer: wait=${e(String(tool.runSeconds))}</code> and keep the connection open (a paid call with neither header is answered <code>400</code> before any payment is taken)` : ", or keep the connection open that long"}.`
+    ? ` It takes up to ${e(String(tool.runSeconds))} seconds${needsAsyncOrWait(tool.asyncProfile) ? `; or send <code>Prefer: wait=${e(String(tool.runSeconds))}</code> and keep the connection open (a paid call with neither header is refused <code>400</code>)` : ", or keep the connection open that long"}.`
     : "";
   const jobPart = tool.runSeconds || tool.asyncProfile
     ? ` <code>Prefer: respond-async</code> answers <code>202</code> with a job link to poll (<code>GET /api/jobs/{id}</code>), and its payment settles only when the answer is ready${tempoHere ? JOB_PUSH_EXCEPTION : ""}.${waitPart}`
@@ -726,8 +733,8 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   // --- MCP usage.
   const mcpArgs = JSON.stringify({ slug: tool.slug, params: input }, null, 2);
   const mcpNote = computePayable
-    ? `Hosted connector (<code>${e(baseUrl)}/mcp</code>): free, rate-limited. Stdio package: <code>npx -y agent402-mcp@0.21.2</code>.`
-    : `Hosted connector (<code>${e(baseUrl)}/mcp</code>): paid in the call. Stdio package (<code>npx -y agent402-mcp@0.21.2</code>): pays from a wallet${tool.identityBound || paysThirdParty(tool) ? "" : creditsSalesEnabled() ? " or <code>AGENT402_CREDITS_KEY</code>" : " or an <code>AGENT402_CREDITS_KEY</code> issued earlier"}.`;
+    ? `Hosted connector (<code>${e(baseUrl)}/mcp</code>): free, rate-limited. Stdio package: <code>npx -y agent402-mcp@0.22.0</code>.`
+    : `Hosted connector (<code>${e(baseUrl)}/mcp</code>): paid in the call. Stdio package (<code>npx -y agent402-mcp@0.22.0</code>): pays from a wallet${tool.identityBound || paysThirdParty(tool) ? "" : creditsSalesEnabled() ? " or <code>AGENT402_CREDITS_KEY</code>" : " or an <code>AGENT402_CREDITS_KEY</code> issued earlier"}.`;
 
   const aliases = (Array.isArray(tool.aliases) ? tool.aliases : []).filter((a) => a && a !== tool.slug);
   const tagsLine = (tool.tags || []).length ? (tool.tags || []).slice(0, 8).map((t) => `<code>${e(t)}</code>`).join(" ") : "";
@@ -933,6 +940,8 @@ ${TOOL_RUN_SCRIPT()}`;
     extraCss: TOOL_PAGE_CSS + PAID_CALL_CSS + TOOL_RUN_CSS,
     body,
     mpp,
+    // The page's markdown copy (src/tool-markdown.js, src/markdown-negotiation.js).
+    alternates: [{ type: "text/markdown", href: `${baseUrl}${toolMarkdownPath(tool.slug)}` }],
   });
 }
 
@@ -1003,6 +1012,8 @@ ${ledgerFooterCompact()}`;
     jsonLd: [jsonLd, crumbs.ld],
     extraCss: CAT_CSS,
     body,
+    // The category's markdown catalog (src/category-markdown.js).
+    alternates: [{ type: "text/markdown", href: `${baseUrl}/tools/${catKey}.md` }],
   });
 }
 
@@ -1046,7 +1057,7 @@ export function faqItems({ creditsOnSale = creditsSalesEnabled(), connector = cr
     // before paying, and the same email opens the balance (and connects an app).
     ? `Not to call a tool: payment - USDC, proof-of-work, or a prepaid card-credits key you bought at <a href="/credits">/credits</a> - is the only credential, charged per call. Credits are the one sign-in: you sign in with your email to buy them${connector ? ", to open your balance and to connect an MCP app to it" : " and to open your balance"}.`
     : `No. Nothing here has a signup. Payment - USDC, proof-of-work, or a prepaid card-credits key you already hold - is the only credential, charged per call.` },
-  { g: "paying", q: "Can I pay by card instead of crypto?", a: `Yes: buy a finished report at <a href="/reports">/reports</a> (${cardReportPriceRange(HUMAN_PRODUCTS)?.text || "priced per report"} by card, refunded if it fails)${monitorSalesEnabled() ? ` or subscribe to a monitor at <a href="/monitors">/monitors</a> (${reportLadderProse({ monitorProducts: MONITOR_PRODUCTS }).monthly || "priced per month"} a month, cancel anytime)` : ""}.${creditsOnSale ? ' Prepaid credits at <a href="/credits">/credits</a> pay any paid tool except the wallet-scoped ones and the routes that buy from an outside seller, with <code>Authorization: Bearer a402_…</code>, debited only when a call succeeds; the unspent balance is refunded on request to the payment method that paid.' : " Prepaid card credits are not on sale; a credits key bought earlier still pays any paid tool except the wallet-scoped ones and the routes that buy from an outside seller, with <code>Authorization: Bearer a402_…</code>, debited only when a call succeeds."}` },
+  { g: "paying", q: "Can I pay without a crypto wallet?", a: `Yes: buy a finished report at <a href="/reports">/reports</a> (${cardReportPriceRange(HUMAN_PRODUCTS)?.text || "priced per report"} by card, refunded if it fails)${monitorSalesEnabled() ? ` or subscribe to a monitor at <a href="/monitors">/monitors</a> (${reportLadderProse({ monitorProducts: MONITOR_PRODUCTS }).monthly || "priced per month"} a month, cancel anytime)` : ""}.${creditsOnSale ? ' Prepaid credits at <a href="/credits">/credits</a> pay any paid tool except the wallet-scoped ones and the routes that buy from an outside seller, with <code>Authorization: Bearer a402_…</code>, debited only when a call succeeds; the unspent balance is refunded on request to the payment method that paid.' : " Prepaid credits are not on sale; a credits key bought earlier still pays any paid tool except the wallet-scoped ones and the routes that buy from an outside seller, with <code>Authorization: Bearer a402_…</code>, debited only when a call succeeds."}` },
   // DERIVED. Every figure in this answer was typed once and then outlived two
   // repricings: the pack ceiling was over ten times the real one and the card
   // range was quoted below its own floor, which a reader meets at checkout.
@@ -1247,7 +1258,7 @@ const SKILL_PACK_PROMPT_SCHEMA = Object.freeze({
   },
 });
 
-export function openapiSpec(baseUrl, catalog) {
+export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null } = {}) {
   const geoBlockOn = sanctionsGeoBlockEnabled();
   const paths = {};
   // MPP start-here set (src/mpp-flagship.js), already filtered to routes the
@@ -1427,6 +1438,11 @@ export function openapiSpec(baseUrl, catalog) {
       // JSON for every route but the multipart ones (src/openapi-request.js).
       op.requestBody = openapiRequestBody(discovery);
       op.parameters = headerParams;
+      // The largest JSON body this server's parser reads on the route, in
+      // bytes: a client that reads a local file into a field (agent402-mcp)
+      // refuses a call over it before it pays.
+      const bodyLimit = op.requestBody?.content?.["application/json"] && typeof jsonBodyLimitOf === "function" ? jsonBodyLimitOf(path) : null;
+      if (Number.isInteger(bodyLimit) && bodyLimit > 0) op["x-agent402-max-body-bytes"] = bodyLimit;
     }
     if (tool.asyncProfile && op.responses) op.responses["202"] = { description: "Accepted (Prefer: respond-async): status working, state queued; poll its statusUrl, waiting Retry-After seconds between polls. Nothing has settled yet.", content: { "application/json": { schema: ASYNC_JOB_SCHEMA } } };
     // Machine-readable duration and async advice (src/slow-routes.js): the
@@ -1759,7 +1775,7 @@ export function openapiSpec(baseUrl, catalog) {
         mpp: { type: "http", scheme: "Payment", description: "MPP (Machine Payments Protocol) credential answering the 402's WWW-Authenticate: Payment challenge (evm/charge, tempo/charge, stripe/charge)." },
         // Purchase is offered only while credits are on sale (CREDITS_SALES);
         // a key already issued keeps working either way.
-        creditsKey: { type: "http", scheme: "bearer", bearerFormat: "a402_<key>", description: `Prepaid card credits key (Authorization: Bearer a402_<key>), accepted on any paid operation except the wallet-identity-bound ones and the operations that buy from an outside seller (the router's execute tiers, seller-payability, decide-execute and the flight routes), which are paid with a wallet. The list price is held before the call and debited only on a 200; read the remaining balance at GET /api/credits/balance with the same header.${creditsSalesEnabled() ? " New keys are sold at /credits." : " New credits are not on sale; a key already issued keeps working."}` },
+        creditsKey: { type: "http", scheme: "bearer", bearerFormat: "a402_<key>", description: `Prepaid credits key (Authorization: Bearer a402_<key>), accepted on any paid operation except the wallet-identity-bound ones and the operations that buy from an outside seller (the router's execute tiers, seller-payability, decide-execute and the flight routes), which are paid with a wallet. The list price is held before the call and debited only on a 200; read the remaining balance at GET /api/credits/balance with the same header.${creditsSalesEnabled() ? " New keys are sold at /credits." : " New credits are not on sale; a key already issued keeps working."}` },
       },
     },
     // MPP discovery (paymentauth.org draft-payment-discovery) service-level

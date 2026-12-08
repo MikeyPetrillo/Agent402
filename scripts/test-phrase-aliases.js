@@ -20,6 +20,12 @@
 //
 //   node scripts/test-phrase-aliases.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { readFileSync, readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const { SKILL_PACKS } = await import("../src/skills.js");
+const { EXEC_TIERS } = await import("../src/tools/route-execute.js");
 const { routeQuery, _cacheForTests } = await import("../src/x402-index.js");
 const { findTools } = await import("../src/find.js");
 const { PHRASE_ALIASES, PHRASE_SKIP, phraseAliasHits } = await import("../src/phrase-aliases.js");
@@ -72,6 +78,10 @@ for (const [q, slug, words] of [
   ["nyse holiday calendar", "market-calendar", "calendar holiday nyse"],
   ["the trading holiday calendar for 2027", "market-calendar", "calendar holiday trading"],
   ["stock market holiday calendar", "market-calendar", "calendar holiday market"],
+  ["crypto market summary", "crypto-global", "crypto market summary"],
+  ["summary of the crypto market", "crypto-global", "crypto market summary"],
+  ["crypto market overview", "crypto-global", "crypto market overview"],
+  ["crypto market intelligence summary", "crypto-global", "crypto intelligence market"],
 ]) ok(hit(q, slug) === words, `"${q}" writes a phrase of ${slug} (${hit(q, slug) || "none"})`);
 for (const q of ["current gold price", "current stock price", "current price", "bitcoin price", "current bitcoin", "jpy volatility", "implied volatility", "volatility", "bitcoin",
   // A qualifier between the words is another task.
@@ -84,6 +94,8 @@ for (const q of ["current gold price", "current stock price", "current price", "
   "join tables on zip codes", "sql join on country code", "join two csv files on a code column", "promo codes", "join",
   // A holiday calendar no venue qualifies, or a venue this table does not list.
   "holiday calendar", "bank holiday calendar", "school holiday calendar", "nyse trading calendar", "nyse holiday", "market calendar",
+  // Another market, the words apart, or one coin's market.
+  "stock market overview", "market summary", "crypto summary", "crypto news and stock market overview", "bitcoin market summary", "crypto derivatives market summary",
   "", "   ", "the of a"]) ok(phraseAliasHits(q) === null, `"${q}" writes no phrase`);
 ok(phraseAliasHits(null) === null && phraseAliasHits(undefined) === null && phraseAliasHits({ toString: 1 }) === null, "a value that is no query writes no phrase");
 {
@@ -94,12 +106,39 @@ ok(phraseAliasHits(null) === null && phraseAliasHits(undefined) === null && phra
 
 // ---- the table ----
 ok(Object.keys(PHRASE_ALIASES).length >= 2, `the table lists ${Object.keys(PHRASE_ALIASES).length} tools`);
-ok(JSON.stringify(PHRASE_ALIASES) === JSON.stringify({ "crypto-price": ["current-bitcoin-price", "current-btc-price", "current-ethereum-price", "current-eth-price"], "crypto-history": ["bitcoin-volatility", "btc-volatility", "ethereum-volatility", "eth-volatility"], "base64": ["decode-base64-encoded-string"],
+// The rows these cases cover, as they stand; a new phrase here adds its own case and its neighbors' controls.
+const CASED_HERE = { "crypto-price": ["current-bitcoin-price", "current-btc-price", "current-ethereum-price", "current-eth-price"], "crypto-history": ["bitcoin-volatility", "btc-volatility", "ethereum-volatility", "eth-volatility"], "base64": ["decode-base64-encoded-string"],
   "password": ["join-codes"],
-  "market-calendar": ["market-holiday-calendar", "exchange-holiday-calendar", "trading-holiday-calendar", "nyse-holiday-calendar", "lse-holiday-calendar", "xetra-holiday-calendar", "jpx-holiday-calendar", "hkex-holiday-calendar"] }),
-  "the table is the phrases these cases cover (a new phrase adds its own case and its neighbors' controls here)");
+  "crypto-global": ["crypto-market-summary", "crypto-market-overview", "crypto-market-intelligence"],
+  "market-calendar": ["market-holiday-calendar", "exchange-holiday-calendar", "trading-holiday-calendar", "nyse-holiday-calendar", "lse-holiday-calendar", "xetra-holiday-calendar", "jpx-holiday-calendar", "hkex-holiday-calendar"] };
+ok(Object.entries(CASED_HERE).every(([slug, ps]) => ps.every((p) => PHRASE_ALIASES[slug]?.includes(p))), "the table holds the phrases these cases cover");
+// Every other phrase is a row of the search-quality corpus: some case there whose
+// answers name the phrase's tool writes the phrase whole, so a phrase with no case
+// fails here, and the corpus's other cases (scripts/test-find-quality.js, with
+// its per-area floors) are its neighbors' controls.
+{
+  const corpus = JSON.parse(readFileSync(join(ROOT, "scripts", "fixtures", "find-quality-corpus.json"), "utf8"));
+  const cases = Object.values(corpus.areas || {}).flat();
+  for (const [slug, phrases] of Object.entries(PHRASE_ALIASES)) {
+    for (const p of phrases) {
+      if (CASED_HERE[slug]?.includes(p)) continue;
+      const words = p.split("-");
+      const hit = cases.find(([q, slugs]) => slugs.includes(slug) && words.every((w) => phraseAliasHits(q)?.get(slug)?.has(w)));
+      ok(!!hit, `${slug}: "${p}" has its case in the search-quality corpus${hit ? ` ("${hit[0]}")` : ""}`);
+    }
+  }
+}
+// Every tool the kits define, and every skill pack as its catalog slug.
+const ALL = new Map(TOOLS.map((t) => [t.slug, t]));
+for (const f of readdirSync(join(ROOT, "src", "tools")).filter((f) => f.endsWith(".js") && !f.endsWith("-worker.js")).sort()) {
+  const m = await import(pathToFileURL(join(ROOT, "src", "tools", f)).href);
+  for (const v of Object.values(m)) if (Array.isArray(v)) for (const t of v) if (t && typeof t === "object" && typeof t.route === "string" && typeof t.slug === "string" && !ALL.has(t.slug)) ALL.set(t.slug, t);
+}
+for (const p of SKILL_PACKS) if (!ALL.has(`skill-${p.slug}`)) ALL.set(`skill-${p.slug}`, { slug: `skill-${p.slug}`, aliases: [] });
+// The route-and-execute tiers are built by a factory the server wires.
+for (const t of EXEC_TIERS) if (!ALL.has(t.slug)) ALL.set(t.slug, { slug: t.slug, aliases: [] });
 for (const [slug, phrases] of Object.entries(PHRASE_ALIASES)) {
-  const tool = TOOLS.find((t) => t.slug === slug);
+  const tool = ALL.get(slug);
   ok(!!tool, `${slug} is a catalog tool`);
   for (const p of phrases) {
     const words = p.split("-");
@@ -189,6 +228,15 @@ for (const [q, want] of [["holiday calendar", "public-holidays"], ["holiday cale
   ok(pw("join codes") > 5 * pw("join tables on zip codes") && pw("join tables on zip codes") === pw("join tables on zip"), `find credits the join-codes phrase only where its words stand together (${Math.round(pw("join codes"))} vs ${Math.round(pw("join tables on zip codes"))} and ${Math.round(pw("join tables on zip"))})`);
 }
 for (const q of ["jpy volatility", "implied volatility", "tip calculator dollars"]) ok(find(q).rarestTermCovered === false, `CONTROL find "${q}" stays a weak match`);
+// A summary of the whole crypto market is crypto-global's, read as served: the
+// phrase's words are covered by the name the tool answers to.
+for (const q of ["crypto market intelligence summary", "crypto market overview", "summary of the crypto market"]) {
+  const r = find(q);
+  ok(r.results[0]?.slug === "crypto-global" && r.rarestTermCovered !== false, `find "${q}" picks crypto-global, read as served (${r.results.slice(0, 3).map((x) => x.slug).join(", ")}; rarest ${r.rarestTerm} covered ${r.rarestTermCovered})`);
+}
+for (const [q, notSlug] of [["stock market overview", "crypto-global"], ["crypto market board", "crypto-global"], ["top coins by market cap", "crypto-global"]]) {
+  ok(find(q).results[0]?.slug !== notSlug, `CONTROL find "${q}" is not ${notSlug}'s (${find(q).results.slice(0, 2).map((x) => x.slug).join(", ")})`);
+}
 
 // ---- arithmetic written in words ----
 for (const q of ["5 plus 7", "what is 5 plus 7", "seven plus five", "10 minus 3", "6 times 7", "what is 6 multiplied by 7", "1.5 plus 2"]) {

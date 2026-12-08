@@ -103,5 +103,19 @@ ok(cacheTtlFor(geoPolicy, { source: "photon.komoot.io (ODbL)" }) === geoPolicy.f
 ok(cacheTtlFor(geoPolicy, { source: "primary.example (ODbL)" }) === geoPolicy.ttl, "a primary answer keeps the route ttl");
 ok(cacheTtlFor(CACHEABLE_ROUTES["/api/fx-rate"], { source: "photon" }) === CACHEABLE_ROUTES["/api/fx-rate"].ttl, "a route without a fallback policy keeps its ttl");
 
+// weather-current: an answer is kept only for what is left of a minute after
+// its data was read, so a read the kit already kept never stays here longer.
+{
+  const cur = CACHEABLE_ROUTES["/api/weather-current"];
+  const now = Date.parse("2026-12-07T12:00:00Z");
+  const at = (secsAgo) => ({ fetchedAt: new Date(now - secsAgo * 1000).toISOString(), source: "api.open-meteo.com (CC BY 4.0)" });
+  ok(cur.ttl === 60 && cur.maxAgeSeconds === 60, `weather-current is kept for at most 60 seconds (ttl ${cur.ttl}, maxAgeSeconds ${cur.maxAgeSeconds})`);
+  ok(cacheTtlFor(cur, at(0), now) === 60, "a fresh weather-current answer is kept for the whole minute");
+  ok(cacheTtlFor(cur, at(45), now) === 15, "a weather-current answer read 45 seconds ago is kept for the 15 seconds left");
+  ok(cacheTtlFor(cur, at(300), now) === 1, "an answer older than the minute is kept for one second at most");
+  ok(cacheTtlFor(cur, { source: "x" }, now) === 60, "an answer with no read time is kept for the policy ttl");
+  ok(["/api/weather-daily", "/api/weather-hourly", "/api/weather-air-quality", "/api/weather-probability"].every((r) => CACHEABLE_ROUTES[r].ttl === 600 && !("maxAgeSeconds" in CACHEABLE_ROUTES[r]) && cacheTtlFor(CACHEABLE_ROUTES[r], at(300), now) === 600), "control: the other weather routes keep their ten-minute ttl whatever the answer's age");
+}
+
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);

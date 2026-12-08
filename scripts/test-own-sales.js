@@ -46,7 +46,7 @@ try {
     sl.recordSale({ slug: "echo", priceUsd: 0.5, rail: "credits", network: "stripe", payer: OWN_KEY, tx: null, wire: "credits", creditsKey: OWN_KEY });
     sl.recordSale({ slug: "brief", priceUsd: 2, rail: "card", network: "stripe", payer: null, tx: "pi_before1", wire: "stripe-checkout", buyerEmail: OWN_EMAIL });
     const c1 = card();
-    ok(c1.allTimeCount === c0.allTimeCount + 2 && near(c1.allTimeUsd, c0.allTimeUsd + 2.5) && ext().sales === e0.sales + 2, "unset: a credits call and a card checkout are outside sales (control)");
+    ok(c1.allTimeCount === c0.allTimeCount + 1 && near(c1.allTimeUsd, c0.allTimeUsd + 2) && ext().sales === e0.sales + 2, "unset: a credits call and a card checkout are outside sales; only the checkout is a card payment (control)");
     ok(own.isOwnCreditsKey(OWN_KEY) === false && own.isOwnCardEmail(OWN_EMAIL) === false, "unset: no key or email is ours");
   }
 
@@ -70,7 +70,7 @@ try {
     sl.recordSale({ slug: "brief", priceUsd: 6, rail: "card", network: "stripe", payer: null, tx: "pi_outside", wire: "stripe-checkout", buyerEmail: "someone@else.test" });
     sl.recordSale({ slug: "brief", priceUsd: 7, rail: "card", network: "stripe", payer: null, tx: "pi_noemail", wire: "stripe-checkout" });
     const c2 = card();
-    ok(c2.allTimeCount === c1.allTimeCount + 3 && near(c2.allTimeUsd, c1.allTimeUsd + 13.75), "an unlisted key, another email and no email stay outside sales (control)");
+    ok(c2.allTimeCount === c1.allTimeCount + 2 && near(c2.allTimeUsd, c1.allTimeUsd + 13) && ext().sales === e0.sales + 3, "an unlisted key, another email and no email stay outside sales; the two checkouts are card payments (control)");
     // an own key on a rail it does not name (a wallet payer that happens to match) is untouched
     sl.recordSale({ slug: "echo", priceUsd: 0.01, rail: "usdc", network: "base", payer: "0x" + "1".repeat(40), tx: "0xownkeyonusdc", wire: "x402", creditsKey: OWN_KEY });
     ok(rowsOf("SELECT internal FROM sales WHERE tx = '0xownkeyonusdc'")[0]?.internal === 0, "the credits key is read only on the credits rails");
@@ -98,8 +98,8 @@ try {
     ok(strPrev.changed === 0 && card().allTimeCount === c0.allTimeCount, "confirm as the string \"true\" is still a preview");
     const done = await sl.markOwnSalesInternal(sl.ownMarkRequestOf({ paymentIds: ["pi_before1"], confirm: true }));
     const c1 = card();
-    // marked: OWN_KEY credits $0.50, pi_before1 $2, LATE_KEY credits $1 (cardSales: card + credits) and LATE_KEY's pack load (card-prepaid: the external totals only)
-    ok(done.changed === 4 && c1.allTimeCount === c0.allTimeCount - 3 && near(c1.allTimeUsd, +(c0.allTimeUsd - 3.5).toFixed(2)) && ext().sales === e0.sales - 4, `confirmed: the four rows are internal and leave cardSales and the external totals (${c0.allTimeCount} -> ${c1.allTimeCount}, ${e0.sales} -> ${ext().sales})`);
+    // marked: OWN_KEY credits $0.50, pi_before1 $2, LATE_KEY credits $1 (the external call totals) and LATE_KEY's pack load $5 (cardSales: card + card-prepaid, with pi_before1)
+    ok(done.changed === 4 && c1.allTimeCount === c0.allTimeCount - 2 && near(c1.allTimeUsd, +(c0.allTimeUsd - 7).toFixed(2)) && ext().sales === e0.sales - 3, `confirmed: the four rows are internal and leave cardSales and the external totals (${c0.allTimeCount} -> ${c1.allTimeCount}, ${e0.sales} -> ${ext().sales})`);
     const outside = rowsOf("SELECT internal FROM sales WHERE tx IN ('pi_outside','pi_noemail') OR (rail = 'credits' AND (credits_key = ? OR credits_key IS NULL))", OTHER_KEY);
     ok(outside.length === 4 && outside.every((x) => x.internal === 0), "an unlisted key's call, a keyless credits row and unnamed card rows stay outside sales");
     const again = await sl.markOwnSalesInternal({ paymentIds: ["pi_before1"], confirm: true });

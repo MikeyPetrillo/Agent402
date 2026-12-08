@@ -706,14 +706,14 @@ export const X402_TOOLS = [
   {
     route: "GET /api/bestsellers", name: "Agent402 bestsellers", slug: "bestsellers", category: "research", price: "$0.005",
     description:
-      "What agents actually pay for on a 500+ tool x402 catalog - the paid intelligence layer over Agent402's own sales ledger, the one demand signal that never reaches the chain (settlements are on-chain; WHICH tool was bought is not). Aggregate sales totals are free at /api/sales; this adds the per-tool layer they deliberately omit: pick the window (days 1-90) and the ranking lens with sort: 'buyers' (distinct paying wallets, default - the whale/wash-resistant read), 'sales' (volume), 'usd' (revenue), or 'organic' (buyers-per-sale diversity grade, same metric as x402-trending); every row carries all lenses plus organicScore, avgTicketUsd, revenueShare, and a trend vs the previous same-length window (deltaSales + rising/flat/cooling/new - never faked: a row with no prior-window sales says 'new'). Canary/burner/heartbeat traffic is excluded at the source, and if this tool ranks in its own chart the row is flagged isSelf:true rather than hidden - buying the chart puts you on the chart. ?sort=buyers&days=30&limit=10",
+      "What agents actually pay for on a 500+ tool x402 catalog - the paid intelligence layer over Agent402's own sales ledger, the one demand signal that never reaches the chain (settlements are on-chain; WHICH tool was bought is not). Aggregate sales totals are free at /api/sales; this adds the per-tool layer they deliberately omit: pick the window (days 1-90) and the ranking lens with sort: 'buyers' (distinct paying wallets, default - the whale/wash-resistant read), 'sales' (volume), or 'organic' (buyers-per-sale diversity grade, same metric as x402-trending); every row carries all lenses plus organicScore and a trend vs the previous same-length window (deltaSales + rising/flat/cooling/new - never faked: a row with no prior-window sales says 'new'). Canary/burner/heartbeat traffic is excluded at the source, and if this tool ranks in its own chart the row is flagged isSelf:true rather than hidden - buying the chart puts you on the chart. Rows carry counts, never a dollar figure per tool. ?sort=buyers&days=30&limit=10",
     tags: ["bestsellers", "demand", "market-intelligence", "sales", "x402", "catalog", "trending", "discovery"],
     discovery: {
       input: { days: 30, sort: "buyers", limit: 10 },
       inputSchema: {
         properties: {
           days: { type: "integer", description: "Aggregation window in days, 1-90 (default 30). The trend compares against the same-length window immediately before it." },
-          sort: { type: "string", enum: ["buyers", "sales", "usd", "organic"], description: "Ranking lens: buyers=distinct paying wallets (default, whale-resistant), sales=volume, usd=revenue, organic=organicScore (buyer diversity)" },
+          sort: { type: "string", enum: ["buyers", "sales", "organic"], description: "Ranking lens: buyers=distinct paying wallets (default, whale-resistant), sales=volume, organic=organicScore (buyer diversity)" },
           limit: { type: "integer", description: "How many tools to return (1-50, default 10)" },
         },
       },
@@ -721,10 +721,10 @@ export const X402_TOOLS = [
         example: {
           days: 30, sort: "buyers", limit: 10,
           recordingSince: "2026-07-04T00:00:00.000Z", persistent: true,
-          totals: { sales: 63, revenueUsd: 0.58, distinctTools: 12 },
+          totals: { sales: 63, distinctTools: 12 },
           bestsellers: [{
-            rank: 1, slug: "vin-decode", sales: 14, revenueUsd: 0.056, revenueShare: 0.0966,
-            buyers: 6, organicScore: 0.4286, avgTicketUsd: 0.004,
+            rank: 1, slug: "vin-decode", sales: 14,
+            buyers: 6, organicScore: 0.4286,
             firstAt: "2026-07-05T11:00:00.000Z", lastAt: "2026-07-14T09:30:00.000Z",
             prevSales: 3, deltaSales: 11, trend: "rising",
           }],
@@ -734,6 +734,7 @@ export const X402_TOOLS = [
       },
     },
     handler: async (i) => {
+      assertBestsellerSort(i);
       const { externalSlugWindow, firstRecordedTs, salesPersistent } = await import("../sales-ledger.js");
       const days = clampBestsellerDays(i?.days);
       const now = Date.now();
@@ -1157,6 +1158,19 @@ export function clampBestsellerDays(v) {
   return Math.min(Math.max(parseInt(v, 10) || 30, 1), 90);
 }
 
+// The bestsellers ranking lenses. The answer carries counts only, never a
+// dollar figure per tool: the former 'usd' (revenue) lens is refused with 400
+// (uncharged) naming the accepted values; any other unknown value keeps its
+// fallback to the default lens, answered exactly as before.
+export const BESTSELLER_SORTS = Object.freeze(["buyers", "sales", "organic"]);
+const REMOVED_BESTSELLER_SORTS = new Set(["usd"]);
+export function assertBestsellerSort(input) {
+  const raw = String(input?.sort ?? "").toLowerCase();
+  if (REMOVED_BESTSELLER_SORTS.has(raw)) {
+    throw bad(`"sort" accepts ${BESTSELLER_SORTS.map((v) => `"${v}"`).join(", ")} (default "buyers"); the "usd" lens is not offered: rows carry counts, never a dollar figure per tool`);
+  }
+}
+
 /**
  * Compute the bestsellers response from two externalSlugWindow() row sets —
  * the current window and the same-length window immediately before it. Pure
@@ -1165,7 +1179,7 @@ export function clampBestsellerDays(v) {
  *
  * Analysis the free raw feed (/api/sales) doesn't carry:
  *   - ranking lenses: buyers (default — distinct paying wallets, the
- *     whale/wash-resistant read), sales, usd, organic.
+ *     whale/wash-resistant read), sales, organic. No dollar figure per tool.
  *   - organicScore = buyers / sales clamped to [0,1] — the same buyer-diversity
  *     grade x402-trending applies to sellers, applied to our own tools. SVM/
  *     Stellar settlements carry no server-visible payer, so they count toward
@@ -1175,23 +1189,21 @@ export function clampBestsellerDays(v) {
  *     rising/flat/cooling (±5%-of-prev band, min 1 sale — same convention as
  *     x402-trending) or "new" when the prior window had no sales. Never faked:
  *     an empty prior window is exactly what "new" says.
- *   - revenueShare: the row's slice of the window's external revenue.
  *
  * Honesty: if this tool ranks in its own chart, the row is flagged isSelf:true
  * rather than hidden — buying the chart puts you on the chart.
  */
 export function computeBestsellers(rows, prevRows, input = {}, { recordingSince = null, persistent = false, now = Date.now() } = {}) {
-  const SORTS = new Set(["buyers", "sales", "usd", "organic"]);
+  assertBestsellerSort(input);
+  const SORTS = new Set(BESTSELLER_SORTS);
   const sort = SORTS.has(String(input?.sort || "").toLowerCase()) ? String(input.sort).toLowerCase() : "buyers";
   const limit = Math.min(Math.max(parseInt(input?.limit, 10) || 10, 1), 50);
   const days = clampBestsellerDays(input?.days);
 
   const prevBySlug = new Map((prevRows || []).map((r) => [r?.slug, Number(r?.sales) || 0]));
-  const totalRevenue = (rows || []).reduce((s, r) => s + (Number(r?.revenue) || 0), 0);
 
   const list = (rows || []).map((r) => {
     const sales = Number(r?.sales) || 0;
-    const revenue = Number(r?.revenue) || 0;
     const buyers = Number(r?.buyers) || 0;
     const prevSales = prevBySlug.get(r?.slug) || 0;
     const delta = sales - prevSales;
@@ -1199,11 +1211,8 @@ export function computeBestsellers(rows, prevRows, input = {}, { recordingSince 
     return {
       slug: String(r?.slug || "unknown"),
       sales,
-      revenueUsd: Number(revenue.toFixed(4)),
-      revenueShare: totalRevenue > 0 ? Number((revenue / totalRevenue).toFixed(4)) : 0,
       buyers,
       organicScore: sales > 0 ? Number(Math.min(1, buyers / sales).toFixed(4)) : 0,
-      avgTicketUsd: sales > 0 ? Number((revenue / sales).toFixed(6)) : 0,
       firstAt: r?.first_ts ? new Date(r.first_ts).toISOString() : null,
       lastAt: r?.last_ts ? new Date(r.last_ts).toISOString() : null,
       prevSales,
@@ -1213,12 +1222,12 @@ export function computeBestsellers(rows, prevRows, input = {}, { recordingSince 
     };
   });
 
-  const metric = { buyers: (r) => r.buyers, sales: (r) => r.sales, usd: (r) => r.revenueUsd, organic: (r) => r.organicScore }[sort];
+  const metric = { buyers: (r) => r.buyers, sales: (r) => r.sales, organic: (r) => r.organicScore }[sort];
   list.sort(
     (a, b) =>
       metric(b) - metric(a) ||
       b.sales - a.sales ||
-      b.revenueUsd - a.revenueUsd ||
+      b.buyers - a.buyers ||
       a.slug.localeCompare(b.slug)
   );
 
@@ -1230,7 +1239,6 @@ export function computeBestsellers(rows, prevRows, input = {}, { recordingSince 
     persistent,
     totals: {
       sales: list.reduce((s, r) => s + r.sales, 0),
-      revenueUsd: Number(totalRevenue.toFixed(4)),
       distinctTools: list.length,
     },
     bestsellers: list.slice(0, limit).map((r, i2) => ({ rank: i2 + 1, ...r })),

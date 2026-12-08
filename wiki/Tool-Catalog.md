@@ -73,7 +73,7 @@ Generation priced per picture or per clip rather than per token, on the OpenAI w
 | `POST /v1/videos/clip` | $0.25 | The default text-to-video clip at a fixed price, paid over x402 on an EVM chain: one silent 4-second 720p clip, MP4 inline base64. No length or sound to choose; for those, use the per-second text-to-video route above |
 | `POST /api/image-animate-clip` | $0.25 | Image to video (model-backed) at a fixed price, paid over x402 on an EVM chain: one silent 4-second 720p clip that opens on the picture. No length or sound to choose; for those, use the per-second image-to-video route above |
 
-Some calls are paid before they run; a failed one can be retried free with the same payment, or is refunded.
+Some calls are paid before they run; a failed one can be retried free with the same payment, or is owed and refunded after review.
 
 ## Health and safety data (openFDA)
 

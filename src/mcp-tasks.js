@@ -631,7 +631,7 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
       // loopback, and a request closed before its first byte is not settled
       // while it holds a forgiveness ticket (src/hangup-settlement.js), but one
       // without a ticket, or caught mid-settlement, is: that charge is recorded
-      // as owed and refunded. Which one happened is not known here, so the
+      // as owed and refunded after review. Which one happened is not known here, so the
       // message cannot promise "not charged".
       rec.statusMessage = CANCEL_MESSAGE;
       write(rec);

@@ -14,7 +14,7 @@
 // Exactly 8 catalog flagships so hosted tools/list stays ~15 with meta tools
 // (Glama's well-scoped band is 3–15).
 
-import { CREDITS_CONNECTOR_PATH } from "./credits-sales.js";
+import { CREDITS_CONNECTOR_PATH, creditsPayPhrase, creditsPayShort } from "./credits-sales.js";
 import { frontDoorLead } from "./front-door-copy.js";
 import { leadSentence, SUPPORT_LINE } from "./positioning.js";
 import { stockQuoteEnabled } from "./tools/stock-provider.js";
@@ -344,7 +344,7 @@ export const META_OUTPUT_SCHEMAS = {
     properties: {
       slug: { type: "string", description: "Catalog slug that ran" },
       result: { description: "Native tool output (shape depends on slug)", additionalProperties: true },
-      charge: { type: "string", description: "Present only on a call paid from card credits: what was charged" },
+      charge: { type: "string", description: "Present only on a call paid from prepaid credits: what was charged" },
       answerBound: { type: "object", description: "Present only when a free answer was cut to the connector's size ceiling: unit, maxBytes, returned, matched, complete, truncated, cuts (one entry per cut list, string or object: path, kind, returned, matched, complete, truncated), cutsListed (entries in cuts) and cutsTotal (every cut made)", additionalProperties: true },
     },
     required: ["slug", "result"],
@@ -663,7 +663,7 @@ export function mcpJsonResult(obj, text = JSON.stringify(obj, null, 2)) {
  * Hosted URL is parameterized; npm / Claude Code / Cursor notes
  * match docs/ecosystem-listings.md + wiki/MCP-Connector.md.
  */
-export const AGENT402_MCP_VERSION = "0.21.2";
+export const AGENT402_MCP_VERSION = "0.22.0";
 
 /** A listed MCP tool description, at most `max` characters. Hosts truncate or
  *  skip long descriptions, so the listing keeps the first whole sentences; the
@@ -695,12 +695,12 @@ export function mcpInstallHints(baseUrl) {
       mcpServers: {
         agent402: {
           command: "npx",
-          args: ["-y", "agent402-mcp@0.21.2"],
+          args: ["-y", "agent402-mcp@0.22.0"],
           env: { AGENT_KEY: "0xYOUR_PRIVATE_KEY" },
         },
       },
     },
-    npm: "npx -y agent402-mcp@0.21.2",
+    npm: "npx -y agent402-mcp@0.22.0",
     // One command: the client configs, a wallet only when asked, a free proof call.
     init: `npx -y agent402-mcp@${AGENT402_MCP_VERSION} init`,
     codexHosted: `codex mcp add agent402 --url ${hosted}`,
@@ -759,7 +759,7 @@ export function mcpInitializeInstructions(baseUrl, { decide = false, mpp = false
     `Also: server.describe (connector details), payment.info (wallet and payment setup)${demand ? ", demand.request (report a missing tool)" : ""}.`,
     `Install (npm package, pinned): ${install.claudeCodeNpm}`,
     `Hosted connector (proof-of-work tools free; ${x402 || mpp ? `other tools paid in the call over ${[x402 && "x402", mpp && "MPP"].filter(Boolean).join(" or ")} from a wallet` : "others need a wallet on the npm package"}): ${install.claudeCodeHosted}`,
-    ...(cardConnector ? [`No wallet? Pay by card: connect ${String(baseUrl).replace(/\/$/, "")}${CREDITS_CONNECTOR_PATH} instead and sign in with your email; paid calls spend prepaid credits bought by card.`] : []),
+    ...(cardConnector ? [`No wallet? Pay by ${creditsPayShort()}: connect ${String(baseUrl).replace(/\/$/, "")}${CREDITS_CONNECTOR_PATH} instead and sign in with your email; paid calls spend prepaid credits bought by ${creditsPayPhrase()}.`] : []),
     `Cursor mcp.json: { "mcpServers": { "agent402": { "url": "${hosted}" } } }`,
     `Docs: ${baseUrl}/llms.txt · status ${baseUrl}/status`,
     mcpTermsLine(baseUrl),

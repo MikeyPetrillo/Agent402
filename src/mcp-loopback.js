@@ -253,10 +253,11 @@ export function noteLoopbackCounted(req) {
 }
 /**
  * The route side, registered before the gates: when the answer was written
- * in full (`finish`), `settled(res)` says whether it carries a settled
- * charge; if so and the connector stopped (or stops) waiting,
- * `onSettledCut()` runs once. A response that closes without finishing ends
- * the route's side with nothing to book. No-op off a genuine replay.
+ * in full (`finish`), or cut off after its headers left, `settled(res)` says
+ * whether it carries a settled charge; if so and the connector stopped (or
+ * stops) waiting, `onSettledCut()` runs once. A response that closes before
+ * any header ends the route's side with nothing to book (the hang-up
+ * recorder's). No-op off a genuine replay.
  */
 export function watchLoopbackOutcome(req, res, { settled, onSettledCut }) {
   const id = loopbackCallIdOf(req);
@@ -275,8 +276,15 @@ export function watchLoopbackOutcome(req, res, { settled, onSettledCut }) {
     e.routeEnded = true;
     e.onSettledCut = book ? onSettledCut : null;
   };
-  responseOnce(res, "finish", () => { let book = false; try { book = Boolean(settled(res)); } catch { book = false; } end(book); });
-  responseOnce(res, "close", () => end(false));
+  const settledNow = () => { try { return Boolean(settled(res)); } catch { return false; } };
+  responseOnce(res, "finish", () => end(settledNow()));
+  // A close before the answer finished: before any header it is the hang-up
+  // recorder's (src/hangup-settlement.js). After the headers left, the bytes
+  // went only to the connector, whose fetch was cut mid-body (its caller
+  // left): the charge was taken and nobody received the answer, and the
+  // hang-up recorder reads a partly sent answer as delivered, so it is booked
+  // here as for a settled answer the connector stopped waiting for.
+  responseOnce(res, "close", () => end(Boolean(res.headersSent) && settledNow()));
   return true;
 }
 /** Test seam: the open entries. */

@@ -71,7 +71,7 @@ try {
   // one per address across the covered paths, so each of them now refuses an
   // unparseable body with 429 before any parser reads it; a POST route the
   // guard does not cover still gets its own answer.
-  for (const p of ["/api/buy", "/api/subscribe", "/api/credits/checkout", "/api/mpp/monitors/subscribe"]) {
+  for (const p of ["/api/buy", "/api/subscribe", "/api/credits/checkout", "/api/mpp/monitors/subscribe", "/credits/account/buy", "/credits/account/top-up"]) {
     const status = await post(p, "{not json", true);
     ok(status === 429, `${p} is covered by the pre-parser rate check (${status})`);
   }

@@ -18,7 +18,7 @@
 // in the brand tokens and the live figures.
 
 import { RAILS, railKey } from "./rails.js";
-import { creditsSalesEnabled } from "./credits-sales.js";
+import { creditsSalesEnabled, creditsPayShort } from "./credits-sales.js";
 import { sellablePacks } from "./credits.js";
 import { SKILL_PACKS } from "./skills.js";
 import { kalshiToolsEnabled } from "./kalshi-switch.js";
@@ -120,7 +120,7 @@ function sectionCopy(id, ctx) {
       lines: [["charged-but-failed is a debt, not an alarm", "muted"], ["refunds verified on chain before they leave", "accent"], ["counts only, never addresses", "faint"]], badge: ["x402 · MPP", "measured, not asserted"] },
     status: { h1: "Measured", h2: "from outside.", sub: "Two observers. No data is never uptime. Every percentage carries its count.",
       lines: [["cloudflare cron · github heartbeat", "muted"], ["api · catalog · mcp · paywall · rails", "faint"], ["a daily paid buy over x402 on every chain, MPP on Tempo", "accent"]], badge: ["x402 · MPP", "outside production"] },
-    credits: creditsSalesEnabled() ? { h1: "No wallet?", h2: "Buy credits by card.", sub: `${Object.values(sellablePacks()).map((p) => `$${p.cents / 100}`).join(", ").replace(/, ([^,]*)$/, " or $1")}. A key, pay per call, no fees, refundable on request.`,
+    credits: creditsSalesEnabled() ? { h1: "No wallet?", h2: `Buy credits by ${creditsPayShort()}.`, sub: `${Object.values(sellablePacks()).map((p) => `$${p.cents / 100}`).join(", ").replace(/, ([^,]*)$/, " or $1")}. A key, pay per call, no fees, refundable on request.`,
       lines: [["Authorization: Bearer a402_…", "faint"], ["HTTP/2 200  X-Credits-Balance: 19.99", "accent"], ["our own priced routes, the metered tier included", "muted"]], badge: ["card", "x402 · MPP on the same routes"] }
       : { h1: "Credits keys:", h2: "not on sale.", sub: "A key bought earlier keeps working. New buyers pay per call from a wallet.",
         lines: [["Authorization: Bearer a402_…", "faint"], ["HTTP/2 200  X-Credits-Balance: 19.99", "accent"], ["or pay per call over x402 and MPP", "muted"]], badge: ["existing keys", "x402 · MPP for new buyers"] },

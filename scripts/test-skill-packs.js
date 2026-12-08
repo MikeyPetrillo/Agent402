@@ -45,8 +45,11 @@ try {
     ok(typeof pack.slug === "string" && /^[a-z0-9-]+$/.test(pack.slug), `${pack.slug}: slug is kebab-case`);
     ok(pack.title && pack.tagline && pack.useCase, `${pack.slug}: title/tagline/useCase present`);
     // A pack listed without its stock step (src/skills.js STOCK_TRIMMED_PACK_SLUGS,
-    // not served in full here) may run two tools; every other pack runs three or more.
-    const minTools = STOCK_TRIMMED_PACK_SLUGS.has(pack.slug) && !packServedInFull(pack.slug) ? 2 : 3;
+    // not served in full here) may run two tools, and so may a chain whose answer
+    // is read from a required step (character-sheet: the sheet, then a page drawn
+    // from it); every other pack runs three or more.
+    const requiredChain = PACK_STEPS[pack.slug]?.mode === "chain" && PACK_STEPS[pack.slug].steps.some((st) => st.required === true);
+    const minTools = (STOCK_TRIMMED_PACK_SLUGS.has(pack.slug) && !packServedInFull(pack.slug)) || requiredChain ? 2 : 3;
     ok(Array.isArray(pack.toolSlugs) && pack.toolSlugs.length >= minTools, `${pack.slug}: >=${minTools} toolSlugs`);
     ok(Array.isArray(pack.workflow) && pack.workflow.length >= 3, `${pack.slug}: >=3 workflow steps`);
     ok(typeof pack.claudePrompt === "string" && pack.claudePrompt.length > 50, `${pack.slug}: claudePrompt non-trivial`);

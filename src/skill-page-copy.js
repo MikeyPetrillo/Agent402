@@ -5,6 +5,8 @@
 // /api/skill-packs.json); a field left out here is read from the pack itself.
 // Budgets (scripts/test-pack-page-words.js): a lead or a when-to-use line of
 // at most 40 words, a step of at most 20.
+import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
+
 export const PACK_PAGE_COPY = {
   "room-types": {
     lead: "One row per room or unit type on a hotel or rental page, in the page's own words, and one question answered from its photos.",
@@ -143,6 +145,15 @@ export const PACK_PAGE_COPY = {
       "Decode the function and typed parameters with calldata-decode.",
       "Match the 4-byte selector against known signatures with selector-lookup.",
       "Label the counterparty with address-label.",
+    ],
+  },
+  "character-sheet": {
+    lead: `A character sheet and its first page (model-backed). A failed sheet or page charges nothing. ${SETTLE_FIRST_SENTENCE}`.trim(),
+    use: "Illustrating a series that must keep one character: send the sheet as the reference picture with every later page.",
+    steps: [
+      "Draw the sheet with v1-images-pro on its first model only, as a PNG.",
+      "Draw the first page with v1-images-edit-pro, the sheet as its reference.",
+      "Send the same sheet with each later scene, as nextPage shows.",
     ],
   },
   "locale-brief": {

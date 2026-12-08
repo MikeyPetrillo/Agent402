@@ -171,7 +171,7 @@ sessions and the skill packs built on them. When you use them:</p>
 <section>
 <div class="tm-eyebrow">$ GET /terms</div>
 <h1 class="tm-h1">Terms of Service</h1>
-<p class="tm-updated">Agent402 (agent402.tools) - last updated 2026-12-06.</p>
+<p class="tm-updated">Agent402 (agent402.tools) - last updated 2026-12-08.</p>
 <!--lg-top-->
 </section>
 
@@ -476,7 +476,7 @@ ${ledgerFooterCompact()}`;
   const summary = legalSummaryBox([
     AGE_SENTENCE,
     "Model-backed answers come from third-party AI models and may be inaccurate.",
-    `An x402 payment on our own routes settles only after a successful response.${SETTLE_FIRST_SENTENCE ? ` ${SETTLE_FIRST_SENTENCE}` : ""} Payments and Refunds list when a charge is owed back to the paying wallet.`,
+    `An x402 payment on our own routes settles only after a successful response.${SETTLE_FIRST_SENTENCE ? ` ${SETTLE_FIRST_SENTENCE}` : ""} Payments and Refunds say when a charge is owed back.`,
     "Monitors renew automatically until canceled.",
     "Liability is capped at the greater of what you paid for the call at issue or one U.S. dollar; it does not reduce any refund or repayment these terms say we owe you.",
     "A dispute unresolved informally after 30 days goes to the state and federal courts in North Carolina, or small-claims court; where the law allows, claims are brought individually and not as a class.",

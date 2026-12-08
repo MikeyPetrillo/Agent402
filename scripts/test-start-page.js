@@ -74,7 +74,7 @@ const allOn = plain(startPage(ORIGIN, catalog, { credits: true, connector: true,
     ok((sec.match(/<li\b/g) || []).length === 3, `${label}: New here is the three steps the home page's link promises`);
     ok(/<h2[^>]*>New here\?<\/h2>/.test(sec) && sec.includes(`href="#${START_PHONE_ID}"`) && sec.includes('href="/recipes"') && sec.includes('href="/tools?phone=1#filter"') && sec.includes('href="/faq"'), `${label}: New here links the phone steps, things to try, phone tools and the answers`);
     ok(!/\b(wallet|usdc|x402|mpp|crypto|stablecoins?|blockchain|on-?chain|tokens?|gas)\b/i.test(plain(sec)), `${label}: New here names no payment word (${(plain(sec).match(/\b(wallet|usdc|x402|mpp|crypto)\b/i) || ["none"])[0]})`);
-    ok(opts.credits ? /href="\/credits"[^>]*>card credits</.test(sec) && /sign in to the connector/.test(sec) : !/credit|card/i.test(plain(sec)) && sec.includes('href="#fund"'), `${label}: the pay step reads the credits switch`);
+    ok(opts.credits ? /href="\/credits"[^>]*>credits<\/a> by card\b/.test(sec) && /sign in to the connector/.test(sec) : !/credit|card/i.test(plain(sec)) && sec.includes('href="#fund"'), `${label}: the pay step reads the credits switch`);
   }
 }
 const allOff = plain(startPage(ORIGIN, catalog, { credits: false, connector: false, storefront: false }));
@@ -263,7 +263,7 @@ ok(allOn.includes(BASE_NO_GAS_PLAIN) && allOff.includes(BASE_NO_GAS_PLAIN) && !a
   ok(!/Nothing here has a signup/.test(a(salesOnly, ACCOUNT_Q)) && /you sign in with your email to buy them and to open your balance\./.test(a(salesOnly, ACCOUNT_Q)) && !/MCP app/.test(a(salesOnly, ACCOUNT_Q)), "credits on sale, connector sign-in off: the account answer names no app");
   // A credits key never pays a wallet-scoped route or one that buys from an
   // outside seller (the credits gate refuses both), on sale or not.
-  const CARD_Q = "Can I pay by card instead of crypto?";
+  const CARD_Q = "Can I pay without a crypto wallet?";
   ok([off, on, salesOnly].every((items) => /pays? any paid tool except the wallet-scoped ones and the routes that buy from an outside seller/.test(a(items, CARD_Q)) && !/pays any tool\b/.test(a(items, CARD_Q))), "the card answer names what a credits key does not pay, in every state");
   // Both states of the facilitator public index disclosure: /privacy scopes its
   // no-sale sentence while the disclosure renders, and the FAQ says the same.

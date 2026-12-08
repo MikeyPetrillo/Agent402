@@ -119,7 +119,7 @@ export function ledgerDocsPage(baseUrl, catalog) {
   const main = `
       <section>
       <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.96;margin:0 0 14px;">Docs</h1>
-      <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:76ch;margin:0 0 30px;">Add ${fmtNum(totalCount)} tools, the cross-seller index and router, and an OpenAI-compatible /v1 gateway to your agent. Start free with proof-of-work, then pay per call over ${creditsSalesEnabled() ? `x402, MPP or <a id="docs-credits" href="/credits" style="color:var(--ink);text-decoration:underline;text-underline-offset:3px;">card credits</a>` : "x402 or MPP"}.</p>
+      <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:76ch;margin:0 0 30px;">Add ${fmtNum(totalCount)} tools, the cross-seller index and router, and an OpenAI-compatible /v1 gateway to your agent. Start free with proof-of-work, then pay per call over ${creditsSalesEnabled() ? `x402, MPP or <a id="docs-credits" href="/credits" style="color:var(--ink);text-decoration:underline;text-underline-offset:3px;">prepaid credits</a>` : "x402 or MPP"}.</p>
 
       <div id="quickstart">${codeBlock(`<span style="color:var(--on-panel-faint);"># one file, no install - pays with COMPUTE (no wallet)
 </span>curl -s https://agent402.tools/demo.js -o demo.js
@@ -157,8 +157,8 @@ node demo.js`, { label: "terminal", name: "the terminal commands", html: true, w
 <span style="color:var(--on-panel-faint);"># Claude Code - npm server with a funded EVM key (paid tools settle via x402)
 # Use a new wallet holding only a few dollars of USDC. Never your main wallet.
 # setup asks for the key once (hidden) and stores it in the OS keychain
-</span>npx -y agent402-mcp@0.21.2 setup
-claude mcp add agent402 -s user -- npx -y agent402-mcp@0.21.2
+</span>npx -y agent402-mcp@0.22.0 setup
+claude mcp add agent402 -s user -- npx -y agent402-mcp@0.22.0
 
 <span style="color:var(--on-panel-faint);"># Cursor - ~/.cursor/mcp.json
 </span>{

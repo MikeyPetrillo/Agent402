@@ -1,6 +1,6 @@
 # agent402-mcp
 
-Your AI can read about the world. Agent402 lets it act on it: open a live page, pull today's rates and market data, decode a barcode, or make an image or a voice clip, one call at a time. Live data comes straight from its source, with the time it was read. Pay per call by card, or from a wallet over x402 and MPP.
+Your AI can read about the world. Agent402 lets it act: open a live page, pull today's rates and market data, decode a barcode, or make an image or a voice clip, one call at a time. Live data comes straight from its source, with the time it was read. Pay per call by card, or from a wallet over x402 and MPP.
 
 MCP server for [Agent402](https://agent402.tools), the applied layer of Agentic Finance. Agent402 is the payment and trust layer for agentic commerce: agents find, pay for and verify paid calls to Agent402, across x402 and MPP, with signed receipts on successful direct calls. 500+ ready tools on the same rails. Paid calls settle in USDC over x402 or MPP (Machine Payments Protocol). Pure-CPU tools are free: each call solves a small proof-of-work puzzle on your own machine. Other tools are paid per call in USDC over the [x402 protocol](https://www.x402.org) from a wallet you control. Built by [Havok Holdings LLC](https://github.com/MikeyPetrillo/Agent402).
 
@@ -11,12 +11,20 @@ MCP server for [Agent402](https://agent402.tools), the applied layer of Agentic 
 One command sets it up for Claude Code, Codex, Cursor and OpenCode:
 
 ```
-npx -y agent402-mcp@0.21.2 init
+npx -y agent402-mcp@0.22.0 init
 ```
 
 Requires Node.js 22 or later.
 
 It finds the clients on your computer, shows the exact change for each (a `claude mcp add` command, or the entry it adds to `~/.codex/config.toml`, `~/.cursor/mcp.json` or `~/.config/opencode/opencode.json`), and makes it only when you say yes. It backs up a file before editing it, and an `agent402` entry already there is left as it is. Then it makes one free proof-of-work call through the server to prove the setup. Options: `--yes` makes every change shown without asking, `--clients=codex,cursor` picks the clients, `--no-check` skips the call.
+
+**Claude Code (including in the desktop app) with no `claude` command on the PATH.** `init` writes the user-level `agent402` entry in Claude Code's own `~/.claude.json` itself, when that file exists (on Windows it runs `npx` through `cmd /c`). Run the `init` line above, then quit and restart the app. Claude Desktop's chat reads `claude_desktop_config.json` instead, which `init` and `upgrade` do not edit: add the entry there by hand (see Claude Desktop below). To move an existing entry to a new version, keeping its settings (the wallet key and spend caps in its `env` are kept and never printed):
+
+```
+npx -y agent402-mcp@0.22.0 upgrade
+```
+
+It shows the change, backs up `~/.claude.json`, replaces it in one step, and runs the new version once with `--version` so the first launch after the upgrade has nothing to download (the app waits on that download otherwise; to do it by hand, run `npx -y agent402-mcp@0.22.0 --version` once before restarting). Then quit and restart the app. `--yes` makes the change without asking.
 
 With `--wallet` it also makes a new spending wallet on this computer, stored like `wallet new` below, and prints its address (not its key) and how to fund it with a small USDC balance on Base. It never asks for a key you already have, never replaces one already stored, and gives no funding address for a key it did not make. A key file in a config folder other users can write, or one open to other users, is never read. Without a wallet, the free tools run. The spend caps stay as the package sets them.
 
@@ -25,27 +33,27 @@ Or pick one setup by hand. Both run locally through `npx`.
 **1. Free, no wallet.** Pure-CPU tools (no outbound calls, keys or models) run free. Each call solves a proof-of-work puzzle with your CPU, typically well under a second on a laptop. Tools that reach the network or a model ask for a wallet.
 
 ```
-claude mcp add agent402 -s user -- npx -y agent402-mcp@0.21.2
+claude mcp add agent402 -s user -- npx -y agent402-mcp@0.22.0
 ```
 
-Codex: `codex mcp add agent402 -- npx -y agent402-mcp@0.21.2`, or in `~/.codex/config.toml`:
+Codex: `codex mcp add agent402 -- npx -y agent402-mcp@0.22.0`, or in `~/.codex/config.toml`:
 
 ```toml
 [mcp_servers.agent402]
 command = "npx"
-args = ["-y", "agent402-mcp@0.21.2"]
+args = ["-y", "agent402-mcp@0.22.0"]
 ```
 
 OpenCode, in `~/.config/opencode/opencode.json`:
 
 ```json
-{ "mcp": { "agent402": { "type": "local", "command": ["npx", "-y", "agent402-mcp@0.21.2"], "enabled": true } } }
+{ "mcp": { "agent402": { "type": "local", "command": ["npx", "-y", "agent402-mcp@0.22.0"], "enabled": true } } }
 ```
 
 **2. Paid, with a wallet.** Paid tools are settled in USDC on each call. Run setup once:
 
 ```
-npx -y agent402-mcp@0.21.2 setup
+npx -y agent402-mcp@0.22.0 setup
 ```
 
 It asks for the wallet's private key (the input is hidden), stores it in your OS keychain (the macOS Keychain, Windows Credential Manager, or the Secret Service on Linux through `secret-tool`; elsewhere a file readable only by your user, with a warning), and prints the config for Claude Code, Claude Desktop and Cursor. That config needs no `AGENT_KEY`: the server reads the stored key whenever `AGENT_KEY` is not set. It sets no daily cap: no daily budget is written or applied by default, and setup prints one line showing how to add `AGENT402_MAX_USD_PER_DAY` if you want one. Fund the wallet with USDC on Base. A Base payment needs no ETH: you sign an authorization and the facilitator pays the network fee.
@@ -53,7 +61,7 @@ It asks for the wallet's private key (the input is hidden), stores it in your OS
 No wallet yet? Make one on this computer:
 
 ```
-npx -y agent402-mcp@0.21.2 wallet new
+npx -y agent402-mcp@0.22.0 wallet new
 ```
 
 It makes a new wallet key, stores it the same way (the key is never shown), and prints the wallet's address and the same config. Send a few dollars of USDC on Base to that address, no ETH needed. It never replaces a key already stored.
@@ -65,7 +73,7 @@ Or put the key in the config instead (with or without the `0x` prefix):
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.21.2"],
+      "args": ["-y", "agent402-mcp@0.22.0"],
       "env": { "AGENT_KEY": "0xYOUR_PRIVATE_KEY" }
     }
   }
@@ -76,7 +84,7 @@ Or put the key in the config instead (with or without the `0x` prefix):
 
 Use `SOLANA_AGENT_KEY` instead for USDC on Solana. Each call is capped at $5 by default to protect your wallet (`AGENT402_MAX_PER_CALL`, `0` or `off` turns it off); there is no session budget unless you set `AGENT402_BUDGET`, and no daily or monthly cap unless your config sets `AGENT402_MAX_USD_PER_DAY` or `AGENT402_MAX_USD_PER_MONTH` (these two hold across restarts). No daily budget is written or applied by default, for a new setup or an existing one: the config `setup` and `wallet new` print has no cap, they print one line showing how to set `AGENT402_MAX_USD_PER_DAY`, and a server with no daily cap says so in one line when it starts.
 
-Claude Code with a wallet: run `npx -y agent402-mcp@0.21.2 setup` once, then `claude mcp add agent402 -s user -- npx -y agent402-mcp@0.21.2`. The key stays in the OS keychain (the macOS Keychain, Windows Credential Manager, or the Secret Service on Linux; a file readable only by your user, mode 0600, where none of those is available) and never appears on a command line, so it is not kept in your shell history.
+Claude Code with a wallet: run `npx -y agent402-mcp@0.22.0 setup` once, then `claude mcp add agent402 -s user -- npx -y agent402-mcp@0.22.0`. The key stays in the OS keychain (the macOS Keychain, Windows Credential Manager, or the Secret Service on Linux; a file readable only by your user, mode 0600, where none of those is available) and never appears on a command line, so it is not kept in your shell history.
 Use a new wallet holding only a few dollars of USDC, never your main wallet.
 
 Advanced setup (chains, MPP, error codes, the hosted connector) is in [Advanced](#advanced).
@@ -98,7 +106,8 @@ Every variable the server reads (all optional):
 | `AGENT402_MAX_USD_PER_DAY` | _(unset, no cap; never written by `setup` or `wallet new`)_ | Optional cap on USD spent per UTC day, kept across restarts (and shared by every copy of this server for the same user) in `spend.json` (mode 0600) in the config folder. A call it refuses says what is left and when the day resets. `off` means no cap; a value that is not a USD amount refuses paid calls until fixed. |
 | `AGENT402_MAX_USD_PER_MONTH` | _(unset, no cap)_ | The same per UTC calendar month. |
 | `AGENT402_CONFIG_DIR` | per-user config folder | Where `spend.json` (and, without a keychain, the key file) live: `~/Library/Application Support/agent402` on macOS, `%APPDATA%\agent402` on Windows, `~/.config/agent402` elsewhere. The key file is kept only in a folder no other user can write to. |
-| `AGENT402_OUTPUT_DIR` | `~/Downloads/agent402` | Where media answers are written. A folder you set here is used as you set it, so name one only you can write to. Without it, `~/Downloads/agent402` is used when it is yours and not writable by every user; otherwise `agent402` in the OS temp folder, only when it is a real folder you own that no other user can write to, else a new private `agent402-<random>` folder made there. `server.describe` and `payment.info` name the folder and why without making it; it is made on the first media answer saved. |
+| `AGENT402_OUTPUT_DIR` | `~/Downloads/agent402` | Where media answers are written. A folder you set here is used as you set it, so name one only you can write to. Without it, `agent402` in your Downloads folder is used when it is yours and not writable by every user: on Windows the Downloads folder is read where Windows keeps it (also when it was moved to another drive or a synced folder), on Linux from the `XDG_DOWNLOAD_DIR` line of `user-dirs.dirs` in your config folder (`$XDG_CONFIG_HOME`, else `~/.config`), else `~/Downloads`; otherwise `agent402` in the OS temp folder, only when it is a real folder you own that no other user can write to, else a new private `agent402-<random>` folder made there. `server.describe` and `payment.info` name the folder in use and why without making it (`mediaFolder`, and `payment.info`'s one-line `mediaOutput`); it is made on the first media answer saved. |
+| `AGENT402_INPUT_DIRS` | _(unset)_ | More folders a tool field that takes an image may read a local file from: absolute paths separated by `:` (`;` on Windows). The media folder and the working folder are read without it (see [Local image files](#local-image-files)); the filesystem root is never used. |
 | `AGENT402_MEDIA_INLINE` | _(unset)_ | `1` returns media answers inline (an image or audio content block, or base64) instead of as files. |
 | `AGENT402_MEDIA_INLINE_MAX_BYTES` | `1048576` (1 MB) | An image answer up to this size is also returned inline as an image content block, so the model sees it, beside its file. `0` sends every image to the file only. |
 | `AGENT402_SHOW_ROUTER` | _(unset)_ | `1` lists `router.execute` and `sellers.list` even without a wallet. Both are listed automatically when a wallet key is set; a credits key does not pay `router.execute`, which buys from outside sellers and takes a wallet payment. |
@@ -135,7 +144,7 @@ self-hosted server) every call is sent and the server answers. With no wallet ke
 the server runs in proof-of-work mode (pure-CPU tools stay free). Use dedicated
 low-value wallets for `AGENT_KEY` / `SOLANA_AGENT_KEY`, funded only with what
 you intend to spend. Most tools cost $0.001 to $0.02. The routing tiers top out
-at $3.30 (`route-execute-pro`); multi-tool skill packs run $0.001 to $0.091; and the
+at $3.30 (`route-execute-pro`); multi-tool skill packs run $0.001 to $0.099; and the
 report products run $0.60 to $2.00 per report (domain-audit $0.60 up to the ticker pack at $2.00),
 so the default per-call cap of $5 covers every tool; set `AGENT402_MAX_PER_CALL` lower for a
 tighter ceiling, or `off` for none.
@@ -158,6 +167,54 @@ video, PDFs and larger images go to the file only. File
 names are made by this server (the tool's slug, a time stamp and random
 characters), never taken from the answer.
 
+### Local image files
+
+A tool field that takes an image inline (its `inputSchema` says base64 or a
+data: URL, such as `image` on `v1-images-edit`, `image-ocr` or
+`barcode-decode`) also takes a file on this computer: a `file:///abs/path.png`
+URL or a plain absolute path, alone or in a list. The server reads the file and
+sends it as a data: URL with its media type before the call is priced, signed
+or paid, so a refused file costs nothing and nothing is sent. It reads a file
+only when:
+
+- its real path, with every symbolic link resolved, lies inside an allowed
+  folder: the media folder (`AGENT402_OUTPUT_DIR`, or the folder chosen for
+  media answers, so an image one tool made can go straight into the next), the
+  working folder the server was started in, and each folder in
+  `AGENT402_INPUT_DIRS`. The working folder counts only when it is not the
+  filesystem root or your home folder itself;
+- the path has no `..` segment, and it names a regular file (never a folder,
+  a device, a pipe or a socket);
+- its first bytes are a PNG, JPEG, WebP or GIF image;
+- the request with the file in it fits the body size the route takes (the
+  server publishes it per operation in `/openapi.json` as
+  `x-agent402-max-body-bytes`; without it a file is held to 8 MB).
+
+A refusal names the field and the reason, never another path, and file
+contents are never logged. `server.describe` and `payment.info` list the
+allowed folders under `localFiles`. A Windows path (`C:\...`) is read only on
+Windows.
+
+**Claude Desktop.** A desktop app usually starts the server in the filesystem
+root, so the working folder does not count there: name the folder your images
+are in. In `claude_desktop_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "agent402": {
+      "command": "npx",
+      "args": ["-y", "agent402-mcp@0.22.0"],
+      "env": { "AGENT402_INPUT_DIRS": "/Users/you/Pictures/agent402" }
+    }
+  }
+}
+```
+
+Then ask for the edit with the file's full path, for example "edit
+/Users/you/Pictures/agent402/room.png: make the walls light green". Name a
+folder that holds only what you mean to send, not your whole home folder.
+
 **Held payments.** `payment.info` reports `heldThisSessionUsd`: money a wallet
 call sent a signed payment for without a confirmed answer (an error status, a
 dropped connection, a redirect, a job still running). It is held, not spent: a
@@ -166,7 +223,7 @@ seller that kept the authorization could still redeem it, so it counts against
 (`https://agent402.tools`, matched by exact origin), an error status is never
 settled, so a hold for one ends at the authorization's `validBefore` plus 10
 minutes (15 minutes after the answer when no `validBefore` is readable). A held
-amount whose authorization expires unused is released, never charged. Some calls are paid before they run; a failed one can be retried free with the same payment, or is refunded. A
+amount whose authorization expires unused is released, never charged. Some calls are paid before they run; a failed one can be retried free with the same payment, or is owed and refunded after review. A
 failure whose body says `charged: true` and `retry: "same-payment"` is that case:
 this server sends the same payment once more, as it was signed, and counts the
 amount once against `AGENT402_BUDGET` as spent, never held. A payment
@@ -197,7 +254,7 @@ to the keychain on stdin, never on a command line.
 - The rest of the 500+ tool catalog is reachable via the meta tools `catalog.search` / `catalog.find` + `catalog.call` - keeping your context window small. The same dotted names are listed on the hosted connector; the older snake names (`search_tools`, `find_tool`, `call_tool`, `get_payment_info`, `describe_server`, `list_top_sellers`, and the earlier flagship `search_web` …) remain accepted as CallTool aliases, so existing configs keep working.
 - When a call hits HTTP 402: with a wallet key set (`AGENT_KEY` for the EVM chains, Robinhood Chain included; `SOLANA_AGENT_KEY` for Solana), the server signs an x402 payment on a chain the seller accepts and retries; with only a credits key it sends `Authorization: Bearer a402_…` and the server debits the balance on success; with neither it solves the tool's proof-of-work challenge (~0.2 s of CPU) on the eligible tools. (The service settles USDC on Base, Solana, Polygon, Arbitrum, Monad, Celo, Avalanche, Sei, OP Mainnet, Arc, Ink, Stellar and Algorand, plus USDG on Robinhood Chain - 14 chains total - for callers using a raw x402 client rather than this package. Where the server also offers a Circle Gateway batched accept on Arc or Base, this package pays the plain accept beside it.)
 - Since 0.13.15 the server's requests to the catalog and to sellers (catalog reads, the 402 and the paid retry) refuse a TLS chain through one of the intermediate CAs listed in `networks.js` (keys reported recoverable in Mozilla bug 2083449), keyed on each certificate's SubjectPublicKeyInfo hash, on a dedicated dispatcher. With a proxy or custom dispatcher installed, requests go out through it unchanged.
-- **Slow routes run as jobs** (since 0.13.17): a paid call to a route the catalog marks slow carries `Prefer: respond-async`, answers `202` with a job link, and the server polls `GET /api/jobs/{id}` (free), waiting `Retry-After` seconds between polls, until the answer is ready, reading the job's `state` and falling back to its `status`. The x402 payment settles only on the delivered answer. Some calls are paid before they run; a failed one can be retried free with the same payment, or is refunded. A caller that sends a `progressToken` gets `notifications/progress` from the job's stage, steps and ETA. A job still running when `AGENT402_ASYNC_TIMEOUT_MS` ends comes back with its `jobUrl` instead.
+- **Slow routes run as jobs** (since 0.13.17): a paid call to a route the catalog marks slow carries `Prefer: respond-async`, answers `202` with a job link, and the server polls `GET /api/jobs/{id}` (free), waiting `Retry-After` seconds between polls, until the answer is ready, reading the job's `state` and falling back to its `status`. The x402 payment settles only on the delivered answer. Some calls are paid before they run; a failed one can be retried free with the same payment, or is owed and refunded after review. A caller that sends a `progressToken` gets `notifications/progress` from the job's stage, steps and ETA. A job still running when `AGENT402_ASYNC_TIMEOUT_MS` ends comes back with its `jobUrl` instead.
 - Proof-of-work challenges are solved on a worker thread, so the server keeps answering while it searches, and a challenge asking for more than 28 bits (the most an Agent402 server asks) is refused rather than searched (since 0.14.0).
 - `catalog.search` returns at most 25 results (`limit`, default 10); `catalog.call` and `router.execute` take `params` as an object or as a JSON string of one, for hosts that serialize nested arguments (since 0.14.0).
 - Tool annotations match the hosted connector's: the catalog lookups, `payment.info` and `server.describe` are read-only; `catalog.call` and `router.execute` can run a tool that writes, deletes or buys, so they are marked destructive, as is `memory.write`.

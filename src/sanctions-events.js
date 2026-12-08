@@ -547,6 +547,8 @@ export async function recordSanctionsEvent(ev = {}, { now = Date.now() } = {}) {
       via: clip(ev.via, 80),
       refundId: num(ev.refundId),
       detail: clip(ev.detail, 300),
+      // The payment (or session) the event is about, when the caller names one.
+      ...(ev.paymentRef != null ? { paymentRef: clip(ev.paymentRef, 200) } : {}),
       dueBy: SANCTIONS_EVENT_KINDS[kind] ? new Date(addBusinessDays(now)).toISOString() : null,
       filedAt: null,
       filedRef: null,
@@ -664,6 +666,26 @@ export function sanctionsReportStatus() {
 }
 
 /** The operator view: the unfiled reportable events in full, deadlines, and recent events. */
+/**
+ * The paymentRef of every recorded event of `kind` written `via` a path, read
+ * from the store the events live in (the file or the state database), so a
+ * reader after a restart sees what was recorded before it. A row still
+ * waiting in the journal is read too. Throws when the store cannot be read.
+ */
+export async function sanctionsEventPaymentRefs({ kind, via }) {
+  const out = new Set();
+  const take = (r) => { if (r && r.kind === kind && r.via === via && typeof r.paymentRef === "string" && r.paymentRef) out.add(r.paymentRef); };
+  for (const r of pending) take(r);
+  if (useDb()) {
+    const t = `${stateDbSchema()}.records`;
+    const r = await stateQuery(`SELECT body FROM ${t} WHERE collection = $1 AND body->>'kind' = $2 AND body->>'via' = $3`, [SANCTIONS_EVENTS_COLLECTION, kind, via]);
+    for (const x of r.rows) take(x.body);
+  } else {
+    for (const r of loadFile()) take(r);
+  }
+  return out;
+}
+
 export async function sanctionsEventsOperatorView({ now = Date.now(), recent = 100 } = {}) {
   await replaySanctionsJournal();
   await flushSanctionsEvents();

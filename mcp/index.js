@@ -24,6 +24,9 @@
 //   AGENT402_BUDGET       optional hard cap on total USD spent this session (no cap by default)
 //   AGENT402_MAX_USD_PER_DAY / AGENT402_MAX_USD_PER_MONTH
 //                         optional caps per UTC day / month that hold across restarts (./spend-ledger.js)
+//   AGENT402_INPUT_DIRS   more folders (absolute, path-list separated) a tool field that takes an
+//                         image may read a local file from (./local-files.js); the media folder
+//                         and the working folder are read by default
 //   AGENT402_OUTPUT_DIR   where media answers are written (./media-output.js); AGENT402_MEDIA_INLINE=1
 //                         returns them inline instead; an image up to AGENT402_MEDIA_INLINE_MAX_BYTES
 //                         (default 1 MB) is also inline beside its file
@@ -49,7 +52,8 @@ import { normalizeEvmKey, evmKeyOrNull, walletKeyError } from "./wallet-key.js";
 import { configDir } from "./config-dir.js";
 import { ledgerFromEnv } from "./spend-ledger.js";
 import { keyStoreKind, readStoredKey, keyFileProblem } from "./key-store.js";
-import { missingRequired, inputAliasesOf, inputSchemaOf, requiredCheckOf } from "./required-fields.js";
+import { missingRequired, inputAliasesOf, inputSchemaOf, requiredCheckOf, servedInputOf } from "./required-fields.js";
+import { resolveLocalFiles, inputRoots, localFilesReport } from "./local-files.js";
 import { mediaInline, inlineImageMaxBytes, chooseOutputDir, plannedOutputDir, saveMedia, FOLDER_CHANGED, extractMediaFields, isBinaryBody, bareType, sniffType, savedLine } from "./media-output.js";
 // MCP SDK v2 (@modelcontextprotocol/server, pinned exactly in package.json).
 // Handlers are registered by method name. The server answers the 2024-11-05
@@ -92,6 +96,7 @@ With no command, runs the Agent402 MCP server over stdio for an MCP client.
 
 Commands:
   init           set the server up for Claude Code, Codex, Cursor and OpenCode (init --help)
+  upgrade        move the Claude config entry to this version, keeping its settings (upgrade --help)
   setup          store a wallet key and print the client config
   wallet new     make a new wallet key on this computer and store it (wallet --help)
   --help, -h     print this and exit
@@ -129,6 +134,12 @@ if (process.argv[2] === "setup") {
 if (process.argv[2] === "init") {
   const { runInit } = await import("./init.js");
   process.exit(await runInit({ argv: process.argv.slice(3) }));
+}
+// `npx agent402-mcp upgrade` moves the user-level agent402 entry in
+// ~/.claude.json to this version, keeping its env (./init.js runUpgrade).
+if (process.argv[2] === "upgrade") {
+  const { runUpgrade } = await import("./init.js");
+  process.exit(await runUpgrade({ argv: process.argv.slice(3) }));
 }
 // `npx agent402-mcp wallet new` makes a fresh wallet key here, stores it the
 // same way and prints the address and config (./wallet-new.js); the key is
@@ -391,7 +402,7 @@ async function loadCatalog() {
       method: e.method,
       path: e.path,
       price: e.price,
-      description: e.description,
+      description: ownAddressListed(slug) ? `${e.description} ${OWN_ADDRESS_NOTE}` : e.description,
       category: e.category,
       computePayable: !!e.computePayable,
       quoted: e.quoted === true || Boolean(e.pricedByModel), // priced from each request
@@ -402,6 +413,10 @@ async function loadCatalog() {
       // The other names the service fills a required field from (./required-fields.js).
       inputAliases: inputAliasesOf(op),
       checkRequired,
+      // The largest JSON body the route reads (x-agent402-max-body-bytes), or
+      // null when the server publishes none: a local file read into a field
+      // is refused before payment when the body would pass it (./local-files.js).
+      maxBodyBytes: Number.isInteger(op?.["x-agent402-max-body-bytes"]) && op["x-agent402-max-body-bytes"] > 0 ? op["x-agent402-max-body-bytes"] : null,
     });
   }
   return pricing;
@@ -666,7 +681,45 @@ function withSpend(out) {
   const content = out.isError ? out.content : [...out.content, { type: "text", text: line }];
   return { ...out, content, _meta: { ...out._meta, [SPEND_META_KEY]: s } };
 }
-const callEndpoint = async (tool, args, opts) => withSpend(await sendCall(tool, args, opts));
+// The balance tools read this package's own wallet when called with no
+// address ("what's my balance?" is the common first call): the EVM wallet
+// (AGENT_KEY or the stored key), or for wallet-balances on a Solana network
+// the Solana wallet (SOLANA_AGENT_KEY), which is also what wallet-balances
+// with no network reads when the Solana wallet is the only one (sent with
+// network "solana": the server's own default is Base). With no such wallet the call keeps no
+// address, and the required-field check refuses it before anything is paid.
+const OWN_ADDRESS_SLUGS = new Set(["wallet-balance", "wallet-balances", "usdc-balance", "token-balances"]);
+const OWN_ADDRESS_NOTE = "Called with no address, agent402-mcp reads its own wallet's address.";
+/** True when the wallet a default for `slug` would read is configured. */
+const ownAddressListed = (slug) => OWN_ADDRESS_SLUGS.has(slug) && Boolean(AGENT_KEY || (slug === "wallet-balances" && SOLANA_AGENT_KEY));
+/** `args` with this package's own wallet address filled in as `address`, and
+ *  the line that says so, or null when the call names an address (under any
+ *  accepted name), the tool is not a balance tool, or no matching wallet is set. */
+async function ownAddressDefault(tool, args) {
+  if (!OWN_ADDRESS_SLUGS.has(tool?.slug)) return null;
+  const a = servedInputOf(tool.method, args);
+  const given = (k) => a[k] !== undefined && a[k] !== null && String(a[k]).trim() !== "";
+  if (["address", ...(tool.inputAliases?.address ?? [])].some(given)) return null;
+  const net = String(a.network ?? "").trim();
+  // The server reads Base when the call names no network; with only a Solana
+  // wallet configured that default has nothing to read, so the call is sent
+  // for the Solana wallet with its network named.
+  const solanaOnly = tool.slug === "wallet-balances" && !net && !AGENT_KEY && Boolean(SOLANA_AGENT_KEY);
+  const solana = tool.slug === "wallet-balances" && (/^solana/i.test(net) || solanaOnly);
+  let address = null;
+  try {
+    if (solana) address = SOLANA_AGENT_KEY ? (await solanaSigner()).address : null;
+    else if (AGENT_KEY) { const { privateKeyToAccount } = await import("viem/accounts"); address = evmAccount(privateKeyToAccount).address; }
+  } catch { address = null; }
+  if (!address) return null;
+  const base = args && typeof args === "object" && !Array.isArray(args) ? args : {};
+  return { args: { ...base, address, ...(solanaOnly ? { network: "solana" } : {}) }, note: `No address was given, so this call read this server's own ${solana ? "Solana " : ""}wallet, ${address}${solanaOnly ? ", on Solana" : ""}.` };
+}
+const callEndpoint = async (tool, args, opts) => {
+  const own = await ownAddressDefault(tool, args);
+  const out = await sendCall(tool, own ? own.args : args, opts);
+  return withSpend(own && !out.isError ? { ...out, content: [...(out.content ?? []), { type: "text", text: own.note }] } : out);
+};
 
 /** Most calls one payment.info estimate prices. */
 const MAX_ESTIMATE_CALLS = 200;
@@ -699,7 +752,9 @@ async function estimateCalls(calls) {
     if (!tool.quoted) { rows.push({ slug: tool.slug, usd: listUsd, basis: "list" }); continue; }
     const p = paramsObject(c.params, "payment.info");
     if (!p.ok) throw new Error(p.text);
-    const { url, init } = requestOf(tool, p.value);
+    const local = withLocalFiles(tool, p.value);
+    if (local.refusal) throw new Error(`"${tool.slug}" in "calls": ${local.refusal}`);
+    const { url, init } = requestOf(tool, local.args);
     const q = await unpaidQuote(url, { ...init, redirect: "manual" });
     rows.push(q?.min != null ? { slug: tool.slug, usd: q.min, basis: "quote" } : { slug: tool.slug, usd: listUsd, basis: "list" });
   }
@@ -718,7 +773,31 @@ function missingFieldsResult(tool, missing) {
   };
 }
 
+/** The folders a local file may be read from (./local-files.js): the media
+ *  folder, the working folder and AGENT402_INPUT_DIRS, judged on each call. */
+function localRoots() {
+  return inputRoots({ mediaDir: mediaChoice?.dir ?? plannedOutputDir().dir });
+}
+/** `args` with each local image file named in an image field read in as a
+ *  data: URL, or { refusal }; nothing is sent either way. */
+function withLocalFiles(tool, args) {
+  return resolveLocalFiles(tool, args, { roots: localRoots().roots, maxBodyBytes: tool.maxBodyBytes });
+}
+/** The tool result for a local file this package will not read: nothing was sent. */
+function localFileRefusalResult(tool, why) {
+  return {
+    content: [{ type: "text", text: `Refused without paying: "${tool.slug}" was not sent: ${why}. Nothing was sent, signed, charged or held.` }],
+    isError: true,
+  };
+}
+
 async function sendCall(tool, args = {}, { onProgress = null } = {}) {
+  // A local image file named in a field that takes an image (a file:// URL or
+  // an absolute path) is read and sent as a data: URL, from the allowed
+  // folders only, before anything is priced or paid (./local-files.js).
+  const local = withLocalFiles(tool, args);
+  if (local.refusal) return localFileRefusalResult(tool, local.refusal);
+  args = local.args;
   // A call missing a field the tool's published inputSchema lists as
   // required (that `required` list is the contract) is answered here, before
   // any payment is signed, a credits key is sent or proof of work is solved,
@@ -944,6 +1023,12 @@ function mediaOutputReport() {
   const c = mediaChoice ?? plannedOutputDir();
   return { mode: c.source === "none" ? "inline" : "files", folder: c.dir, source: c.source, reason: c.reason };
 }
+/** The folder in use and why, in one line (payment.info mediaOutput). */
+function mediaOutputLine() {
+  const r = mediaOutputReport();
+  if (r.mode === "inline") return `inline: ${r.reason}`;
+  return r.folder ? `files in ${r.folder}: ${r.reason}` : `files in a new private folder: ${r.reason}`;
+}
 /** Save `buf` for `tool`, or null when inline is asked for or no folder can be written.
  *  The folder is judged again before each write (saveMedia's `check`); one
  *  that no longer passes is chosen again, once, before the answer goes inline. */
@@ -1036,7 +1121,7 @@ function signingRefusal(tool, d) {
 /** The tool result for a job still running when the wait ended. */
 function pendingJobResult(tool, e) {
   return {
-    content: [{ type: "text", text: `${tool.slug}: ${e.message}. The call was paid for as a job; payment settles only if the answer is delivered. Some calls are paid before they run; a failed one can be retried free with the same payment, or is refunded. Poll the job link (free, no payment) for the answer.` }],
+    content: [{ type: "text", text: `${tool.slug}: ${e.message}. The call was paid for as a job; payment settles only if the answer is delivered. Some calls are paid before they run; a failed one can be retried free with the same payment, or is owed and refunded after review. Poll the job link (free, no payment) for the answer.` }],
     structuredContent: { slug: tool.slug, pending: true, jobUrl: e.jobUrl || null, job: e.job || null },
     isError: true,
   };
@@ -1487,8 +1572,9 @@ server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) =
         mode: HAS_WALLET ? "usdc" : HAS_CREDITS ? "credits" : "proof-of-work",
         wallet: address,
         walletKeySource: AGENT_KEY ? (STORED_KEY ? "stored key (npx agent402-mcp setup)" : "AGENT_KEY") : null,
-        mediaOutput: MEDIA_INLINE ? "inline (AGENT402_MEDIA_INLINE)" : "files in AGENT402_OUTPUT_DIR (default ~/Downloads/agent402, else the OS temp folder)",
+        mediaOutput: mediaOutputLine(),
         mediaFolder: mediaOutputReport(),
+        localFiles: localFilesReport(localRoots()),
         packageVersion: AGENT402_MCP_VERSION,
         caps: capsReport(),
         solanaWallet: solanaAddress,
@@ -1526,7 +1612,7 @@ server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) =
           opencodeHosted: { mcp: { agent402: { type: "remote", url: `${BASE}/mcp`, enabled: true } } },
           maintainer: "Havok Holdings LLC",
         },
-        positioning: `Your AI can read about the world. Agent402 lets it act on it: open a live page, pull today's rates and market data, decode a barcode, or make an image or a voice clip, one call at a time. Live data comes straight from its source, with the time it was read. Pay per call by card, or from a wallet over x402 and MPP. Agent402 is the payment and trust layer for agentic commerce: agents find, pay for and verify paid calls to Agent402, across x402 and MPP, with signed receipts on successful direct calls. 500+ ready tools on the same rails. Flagship tools first, the long tail via catalog.find / catalog.search / catalog.call. Agent402 is the applied layer of Agentic Finance: agents that pay and get paid per request over x402 or MPP (Machine Payments Protocol), both on the same 402 - ${BASE}/agentic-finance, ${BASE}/glossary.`,
+        positioning: `Your AI can read about the world. Agent402 lets it act: open a live page, pull today's rates and market data, decode a barcode, or make an image or a voice clip, one call at a time. Live data comes straight from its source, with the time it was read. Pay per call by card, or from a wallet over x402 and MPP. Agent402 is the payment and trust layer for agentic commerce: agents find, pay for and verify paid calls to Agent402, across x402 and MPP, with signed receipts on successful direct calls. 500+ ready tools on the same rails. Flagship tools first, the long tail via catalog.find / catalog.search / catalog.call. Agent402 is the applied layer of Agentic Finance: agents that pay and get paid per request over x402 or MPP (Machine Payments Protocol), both on the same 402 - ${BASE}/agentic-finance, ${BASE}/glossary.`,
         ecosystem: "Call sellers.list to see which x402 sellers (any wallet, not just this host) are settling the most USDC (primarily on Base) in the last 24h, or sellers.list with wire=mpp for MPP sellers ranked by on-chain USDC.e transfers on Tempo - discovers the live economy beyond this catalog.",
       });
     }
@@ -1538,7 +1624,8 @@ server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) =
         maintainer: "Havok Holdings LLC",
         caps: capsReport(),
         mediaFolder: mediaOutputReport(),
-        positioning: `Your AI can read about the world. Agent402 lets it act on it: open a live page, pull today's rates and market data, decode a barcode, or make an image or a voice clip, one call at a time. Live data comes straight from its source, with the time it was read. Pay per call by card, or from a wallet over x402 and MPP. Agent402 is the payment and trust layer for agentic commerce: agents find, pay for and verify paid calls to Agent402, across x402 and MPP, with signed receipts on successful direct calls. 500+ ready tools on the same rails. It is the applied layer of Agentic Finance: software agents that pay and get paid on their own, per request, over x402 or MPP (Machine Payments Protocol) - both answered on the same 402. ${BASE}/agentic-finance, ${BASE}/glossary.`,
+        localFiles: localFilesReport(localRoots()),
+        positioning: `Your AI can read about the world. Agent402 lets it act: open a live page, pull today's rates and market data, decode a barcode, or make an image or a voice clip, one call at a time. Live data comes straight from its source, with the time it was read. Pay per call by card, or from a wallet over x402 and MPP. Agent402 is the payment and trust layer for agentic commerce: agents find, pay for and verify paid calls to Agent402, across x402 and MPP, with signed receipts on successful direct calls. 500+ ready tools on the same rails. It is the applied layer of Agentic Finance: software agents that pay and get paid on their own, per request, over x402 or MPP (Machine Payments Protocol) - both answered on the same 402. ${BASE}/agentic-finance, ${BASE}/glossary.`,
         startHere: {
           firstJob: "Call a flagship tool directly (pdf.markdown, macro.series, weather.current, browser.render), or catalog.find with your task and catalog.call to run any catalog tool by slug.",
           mode: HAS_WALLET ? "usdc" : HAS_CREDITS ? "credits" : "proof-of-work",

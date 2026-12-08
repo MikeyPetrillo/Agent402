@@ -54,7 +54,7 @@
 import { binaryTypesOf } from "./tool-media-type.js";
 import { namesOwnHost } from "./referral-gate.js";
 import { withoutChargeSentences } from "./not-charged.js";
-import { resaleBarredReason, resaleClearanceRefusal, refAnswerOf } from "./resale-terms.js";
+import { resaleBarredReason, resaleClearanceRefusal, resaleRefusedReason, refAnswerOf } from "./resale-terms.js";
 import { createHash } from "node:crypto";
 import { limiterKey } from "./rate-limit.js";
 import { AWS_LISTING_SLUGS } from "./aws-listing.js";
@@ -253,7 +253,8 @@ export function awsIneligibility(def, flags = {}, { ownHosts = [] } = {}) {
   const usd = flatUsdOf(def);
   if (!(usd > 0)) return "no list price";
   if (!/^\$?\d+(\.\d{1,8})?$/.test(String(def.price).trim())) return "its list price is not a plain US dollar amount with at most 8 decimals";
-  return null;
+  // Never listed, whatever a setting or a mark says (src/resale-terms.js).
+  return resaleRefusedReason(def);
 }
 
 /** The listed definitions that pass the boot checks (in listed order), and the refused ones with why. */

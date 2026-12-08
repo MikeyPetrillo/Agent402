@@ -391,6 +391,8 @@ export const IMAGE_GEN_TOOLS = [
     price: "$0.150",
     description:
       "Generate a larger image from a text prompt using GPT Image 2.6 Sunburst (medium quality): 1536x1024 landscape by default, 1024x1536 portrait or 1024x1024 square via orientation. No API key needed; pay per call via x402. Returns base64 PNG. Prompt capped at 4000 chars. A render takes 25 to 50 s; use a client timeout of at least 75 s." + MODERATION_COPY,
+    pageSummary:
+      "A larger image from a text prompt, by GPT Image 2.6 Sunburst at medium quality: 1536x1024 landscape by default, or portrait or square. Returns base64 PNG; prompts up to 4000 chars; a render takes 25 to 50 s, so allow 75 s." + MODERATION_COPY,
     tags: [...SHARED_TAGS, "gpt-image-2.6-sunburst", "premium"],
     discovery: {
       bodyType: "json",

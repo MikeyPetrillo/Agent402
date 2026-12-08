@@ -309,13 +309,23 @@ ok(!redactSecrets(`upstream said ${KEY}`).includes(KEY), "redactSecrets drops th
     await tool("weather-current").handler({ lat: 10.0001, lon: 20 });
     ok(fetched.length === 3, `cache: another parameter or another point is another request (${fetched.length} fetches)`);
     ok(_openMeteoCacheStats().keys.every((k) => !k.includes(KEY) && !k.includes("apikey")), "cache: no key holds the API key");
-    now += OPEN_METEO_CACHE_TTL_MS.forecast - 1000;
+    // weather-current keeps its read for 60 seconds, not the forecast's 5 minutes.
+    now += OPEN_METEO_CACHE_TTL_MS.current - 1000;
     await tool("weather-current").handler({ lat: 10, lon: 20 });
-    ok(fetched.length === 3, "cache: one second before the forecast TTL ends, still kept");
+    ok(fetched.length === 3, "cache: one second before the current-conditions TTL ends, still kept");
     now += 2000;
     await tool("weather-current").handler({ lat: 10, lon: 20 });
-    ok(fetched.length === 4, "cache: past the forecast TTL, read upstream again");
-    ok(OPEN_METEO_CACHE_TTL_MS.forecast === 5 * 60_000 && OPEN_METEO_CACHE_TTL_MS.ensemble === 15 * 60_000 && OPEN_METEO_CACHE_TTL_MS.archive === 60 * 60_000, "cache: TTLs by API (forecast 5, ensemble 15, archive 60 minutes)");
+    ok(fetched.length === 4, "cache: past the current-conditions TTL (60 seconds), read upstream again");
+    // Control: another forecast tool keeps the forecast TTL.
+    fetched.length = 0;
+    await tool("weather-daily").handler({ lat: 13, lon: 23 });
+    now += OPEN_METEO_CACHE_TTL_MS.forecast - 1000;
+    await tool("weather-daily").handler({ lat: 13, lon: 23 });
+    ok(fetched.length === 1, "cache (control): weather-daily still keeps its read for the forecast TTL");
+    now += 2000;
+    await tool("weather-daily").handler({ lat: 13, lon: 23 });
+    ok(fetched.length === 2, "cache (control): past the forecast TTL, weather-daily reads upstream again");
+    ok(OPEN_METEO_CACHE_TTL_MS.current === 60_000 && OPEN_METEO_CACHE_TTL_MS.forecast === 5 * 60_000 && OPEN_METEO_CACHE_TTL_MS.ensemble === 15 * 60_000 && OPEN_METEO_CACHE_TTL_MS.archive === 60 * 60_000, "cache: TTLs by API (current 60 seconds, forecast 5, ensemble 15, archive 60 minutes)");
 
     fetched.length = 0;
     const hist = tool("weather-history");
@@ -352,7 +362,8 @@ ok(!redactSecrets(`upstream said ${KEY}`).includes(KEY), "redactSecrets drops th
     await tool("weather-current").handler({ lat: 1.0004, lon: 2 });
     ok(fetched.length === 1, "cache: OPEN_METEO_READ_CACHE=off reads upstream even on a kept request");
 
-    for (const [slug, mins] of [["weather-current", 5], ["weather-daily", 5], ["weather-hourly", 5], ["weather-history", 60]]) {
+    ok(tool("weather-current").description.includes("Cached for up to 60 seconds.") && !/Cached for up to \d+ minutes/.test(tool("weather-current").description), "weather-current: the listing says answers are cached for up to 60 seconds");
+    for (const [slug, mins] of [["weather-daily", 5], ["weather-hourly", 5], ["weather-history", 60]]) {
       ok(tool(slug).description.includes(`Cached for up to ${mins} minutes.`), `${slug}: the listing says answers are cached for up to ${mins} minutes`);
     }
     ok(!/cached/i.test(tool("weather-air-quality").description), "weather-air-quality: no cache sentence (read fresh)");

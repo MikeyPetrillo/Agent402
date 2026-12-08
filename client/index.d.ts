@@ -250,7 +250,7 @@ export class SpendingLimitError extends Agent402Error {
 /** The fields a call() error carries when the seller settled the payment
  *  before the call ran and the run failed: the amount counts as spent, the
  *  same payment was sent once more when this client could see it (`resent`),
- *  and the charge is owed back, refunded after on-chain proof. */
+ *  and the charge is owed back, refunded after review. */
 export interface ChargedCallFailure extends Error {
   status: number;
   slug: string;

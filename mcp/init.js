@@ -6,7 +6,9 @@
 //      out or replaces a key: one already stored is kept and only its address
 //      is shown. Without a wallet the free proof-of-work tools still run.
 //   2. Clients: adds this package, pinned to its own version, to Claude Code
-//      (through `claude mcp add`), Codex (~/.codex/config.toml), Cursor
+//      (through `claude mcp add`, or, with no `claude` command on the PATH as
+//      for Claude Code in the desktop app, the user-level entry in ~/.claude.json
+//      when that file exists), Codex (~/.codex/config.toml), Cursor
 //      (~/.cursor/mcp.json) and OpenCode (~/.config/opencode/opencode.json).
 //      Each change is shown exactly before it is made and needs a yes (or
 //      --yes); a file it edits is backed up beside itself first. An agent402
@@ -16,7 +18,16 @@
 //      server over stdio, with no wallet (nothing can be paid).
 //   4. Funding: how to put a small USDC balance on the wallet's address.
 // The spend caps stay as the package sets them; init writes none.
-import { readFileSync, writeFileSync, existsSync, copyFileSync, statSync, mkdirSync, renameSync, chmodSync } from "node:fs";
+//
+// `npx agent402-mcp upgrade` (runUpgrade) moves an agent402 entry init would
+// not rewrite to the running version: the user-level entry in ~/.claude.json
+// (Claude Code's own file, including Claude Code in the desktop app; Claude
+// Desktop's chat reads claude_desktop_config.json, never edited here), its pin only. Its
+// env (wallet key, caps) and every other setting are kept and never printed,
+// the file is backed up and replaced atomically, and the new version is run
+// once with --version so the first launch after the upgrade has nothing to
+// download.
+import { readFileSync, writeFileSync, existsSync, copyFileSync, statSync, lstatSync, realpathSync, mkdirSync, renameSync, chmodSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 import { join, dirname } from "node:path";
@@ -74,12 +85,21 @@ export function codexBlock(version = VERSION) {
 }
 export function cursorEntry(version = VERSION) { return { command: "npx", args: npxArgs(version) }; }
 export function opencodeEntry(version = VERSION) { return { type: "local", command: ["npx", ...npxArgs(version)], enabled: true }; }
+/** Claude Code's user-level stdio entry in ~/.claude.json; on Windows npx runs through `cmd /c`. */
+export function claudeJsonEntry(version = VERSION, platform = process.platform) {
+  return platform === "win32" ? { type: "stdio", command: "cmd", args: ["/c", "npx", ...npxArgs(version)], env: {} } : { type: "stdio", command: "npx", args: npxArgs(version), env: {} };
+}
+/** The command and arguments that run `npx -y agent402-mcp@<version> ...rest` here. */
+export function npxCommand(version, rest = [], platform = process.platform) {
+  return platform === "win32" ? ["cmd", ["/c", "npx", ...npxArgs(version), ...rest]] : ["npx", [...npxArgs(version), ...rest]];
+}
 
 /** Where each file-backed client keeps its config. */
 export function clientPaths({ home = homedir(), env = process.env } = {}) {
   const codexHome = String(env.CODEX_HOME || "").trim() || join(home, ".codex");
   const xdg = String(env.XDG_CONFIG_HOME || "").trim() || join(home, ".config");
   return {
+    claudeJson: join(home, ".claude.json"),
     codexDir: codexHome,
     codex: join(codexHome, "config.toml"),
     cursorDir: join(home, ".cursor"),
@@ -94,7 +114,7 @@ export function clientPaths({ home = homedir(), env = process.env } = {}) {
 export function detectClients({ home = homedir(), env = process.env, run = runCommand } = {}) {
   const p = clientPaths({ home, env });
   const found = [];
-  if (!run("claude", ["--version"]).missing) found.push("claude-code");
+  if (!run("claude", ["--version"]).missing || existsSync(p.claudeJson)) found.push("claude-code");
   if (existsSync(p.codexDir)) found.push("codex");
   if (existsSync(p.cursorDir)) found.push("cursor");
   if (existsSync(p.opencodeDir) || !run("opencode", ["--version"]).missing) found.push("opencode");
@@ -128,15 +148,29 @@ function codexTable(text) {
  * agent402 entry that differs: left as is), "unreadable" (left as is),
  * "missing" (the client's command is not installed).
  */
-export function planClient(client, { home = homedir(), env = process.env, run = runCommand, version = VERSION } = {}) {
+export function planClient(client, { home = homedir(), env = process.env, run = runCommand, version = VERSION, platform = process.platform } = {}) {
   const p = clientPaths({ home, env });
   if (client === "claude-code") {
     const cmd = `claude ${claudeCodeArgs(version).join(" ")}`;
-    if (run("claude", ["--version"]).missing) return { client, kind: "command", where: "the claude command", show: cmd, state: "missing" };
+    if (run("claude", ["--version"]).missing) {
+      // No claude command (the desktop app puts none on the PATH): the
+      // user-level entry in ~/.claude.json, when Claude has made that file.
+      if (!existsSync(p.claudeJson)) return { client, kind: "command", where: "the claude command", show: cmd, state: "missing" };
+      const path = p.claudeJson;
+      const entry = claudeJsonEntry(version, platform);
+      const show = JSON.stringify({ mcpServers: { [SERVER_NAME]: entry } }, null, 2);
+      const obj = readJsonObject(path);
+      if (obj == null || (obj.mcpServers != null && (typeof obj.mcpServers !== "object" || Array.isArray(obj.mcpServers)))) return { client, kind: "file", where: path, show, state: "unreadable" };
+      if (obj.mcpServers && Object.prototype.hasOwnProperty.call(obj.mcpServers, SERVER_NAME)) {
+        const got = obj.mcpServers[SERVER_NAME];
+        return { client, kind: "file", where: path, show, state: got && got.command === entry.command && same(got.args, entry.args) ? "same" : "conflict", upgrade: true };
+      }
+      return { client, kind: "file", where: path, show, state: "add", apply: () => setJsonEntry(path, "mcpServers", entry) };
+    }
     const got = run("claude", ["mcp", "get", SERVER_NAME]);
     if (got.status === 0) {
       const state = got.stdout.includes(`agent402-mcp@${version}`) ? "same" : "conflict";
-      return { client, kind: "command", where: "Claude Code (user scope)", show: cmd, state };
+      return { client, kind: "command", where: "Claude Code (user scope)", show: cmd, state, upgrade: true };
     }
     return { client, kind: "command", where: "Claude Code (user scope)", show: cmd, state: "add", apply: () => {
       const r = run("claude", claudeCodeArgs(version));
@@ -149,8 +183,13 @@ export function planClient(client, { home = homedir(), env = process.env, run = 
     const block = codexBlock(version);
     const existing = text == null ? null : codexTable(text);
     if (existing != null) return { client, kind: "file", where: path, show: block.trimEnd(), state: existing === block ? "same" : "conflict" };
-    const next = text == null || !text.trim() ? block : `${text}${text.endsWith("\n") ? "" : "\n"}\n${block}`;
-    return { client, kind: "file", where: path, show: block.trimEnd(), state: "add", apply: () => writeConfig(path, next, text != null) };
+    // Read again at the write, so a change made to the file since is kept.
+    return { client, kind: "file", where: path, show: block.trimEnd(), state: "add", apply: () => {
+      const now = readText(path);
+      if (now != null && codexTable(now) != null) throw new Error(`an "${SERVER_NAME}" table was added to ${path} since it was read`);
+      const next = now == null || !now.trim() ? block : `${now}${now.endsWith("\n") ? "" : "\n"}\n${block}`;
+      return writeConfig(path, next, now != null);
+    } };
   }
   if (client === "cursor" || client === "opencode") {
     const isCursor = client === "cursor";
@@ -162,34 +201,60 @@ export function planClient(client, { home = homedir(), env = process.env, run = 
     const show = JSON.stringify({ [key]: { [SERVER_NAME]: entry } }, null, 2);
     const obj = readJsonObject(path);
     if (obj == null || (obj[key] != null && (typeof obj[key] !== "object" || Array.isArray(obj[key])))) return { client, kind: "file", where: path, show, state: "unreadable" };
-    const had = existsSync(path);
     if (obj[key] && Object.prototype.hasOwnProperty.call(obj[key], SERVER_NAME)) return { client, kind: "file", where: path, show, state: same(obj[key][SERVER_NAME], entry) ? "same" : "conflict" };
-    const next = { ...(!isCursor && !had ? { $schema: "https://opencode.ai/config.json" } : {}), ...obj, [key]: { ...(obj[key] || {}), [SERVER_NAME]: entry } };
-    return { client, kind: "file", where: path, show, state: "add", apply: () => writeConfig(path, `${JSON.stringify(next, null, 2)}\n`, had) };
+    return { client, kind: "file", where: path, show, state: "add", apply: () => setJsonEntry(path, key, entry, { base: isCursor ? {} : { $schema: "https://opencode.ai/config.json" } }) };
   }
   throw new Error(`unknown client ${client}`);
 }
 
-/** A copy of `path` beside it, named for this moment; returns its path. */
-export function backupFile(path, now = new Date()) {
-  const stamp = now.toISOString().replace(/[:.]/g, "-");
-  let dest = `${path}.agent402-backup-${stamp}`;
-  if (existsSync(dest)) dest = `${dest}-${randomBytes(3).toString("hex")}`;
-  copyFileSync(path, dest);
-  try { chmodSync(dest, statSync(path).mode & 0o777); } catch { /* the copy keeps the default mode */ }
+/** The one backup this command keeps of a file it edits: beside it, under
+ *  one name, replaced by each later edit, so copies that may hold a wallet
+ *  key never pile up. */
+export const backupPathOf = (path) => `${path}.agent402-backup-last`;
+/** A copy of `path` beside it (backupPathOf), replacing the previous one,
+ *  with the file's own mode; returns its path. */
+export function backupFile(path) {
+  const dest = backupPathOf(path);
+  const tmp = `${dest}.${randomBytes(6).toString("hex")}.tmp`;
+  copyFileSync(path, tmp);
+  try { chmodSync(tmp, statSync(path).mode & 0o777); } catch { /* the copy keeps the default mode */ }
+  renameSync(tmp, dest);
   return dest;
 }
 
-/** Write `text` to `path` through a temp file and a rename; a file that was there is backed up first. */
+/** Write `text` to `path` through a temp file and a rename; a file that was
+ *  there is backed up first. A `path` that is a symbolic link (a dotfile
+ *  manager's) is written through: the temp file goes beside the file it
+ *  names and replaces that file, so the link stays a link. */
 function writeConfig(path, text, existed) {
+  let target = path;
+  try { if (lstatSync(path).isSymbolicLink()) target = realpathSync(path); } catch { target = path; }
   let backup = null;
   let mode = 0o600;
-  if (existed) { backup = backupFile(path); try { mode = statSync(path).mode & 0o777; } catch { /* keep 0600 */ } }
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const tmp = `${path}.${randomBytes(6).toString("hex")}.tmp`;
+  if (existed) { backup = backupFile(target); try { mode = statSync(target).mode & 0o777; } catch { /* keep 0600 */ } }
+  mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
+  const tmp = `${target}.${randomBytes(6).toString("hex")}.tmp`;
   writeFileSync(tmp, text, { mode, flag: "wx" });
-  renameSync(tmp, path);
+  renameSync(tmp, target);
   return backup;
+}
+
+/**
+ * Set `key`.agent402 to `entry` in the JSON file at `path` as it is NOW. The
+ * file is read again just before the write, so whatever another program wrote
+ * to it since it was planned (Claude Code rewrites ~/.claude.json while it
+ * runs) is kept: only our one entry is set. `expect(entryNow)` false refuses,
+ * with nothing written, when our own entry changed in the meantime. Atomic,
+ * with a backup of the file it replaces.
+ */
+function setJsonEntry(path, key, entry, { expect = (cur) => cur === undefined, base = {} } = {}) {
+  const had = existsSync(path);
+  const obj = readJsonObject(path);
+  if (obj == null || (obj[key] != null && (typeof obj[key] !== "object" || Array.isArray(obj[key])))) throw new Error(`${path} changed and is no longer plain JSON this command can edit`);
+  const now = obj[key] && Object.prototype.hasOwnProperty.call(obj[key], SERVER_NAME) ? obj[key][SERVER_NAME] : undefined;
+  if (!expect(now)) throw new Error(`the "${SERVER_NAME}" entry in ${path} changed since it was read`);
+  const next = { ...(had ? {} : base), ...obj, [key]: { ...(obj[key] || {}), [SERVER_NAME]: entry } };
+  return writeConfig(path, `${JSON.stringify(next, null, 2)}\n`, had);
 }
 
 // --- the proof call ---------------------------------------------------------
@@ -307,11 +372,11 @@ export async function runInit({ argv = [], input = process.stdin, output = proce
   for (const c of targets) {
     const name = CLIENT_NAMES[c];
     let plan;
-    try { plan = planClient(c, { home, env, run }); } catch (e) { say(`${name}: could not read its config (${e?.code || e?.message}); nothing was changed.`); failed = true; continue; }
+    try { plan = planClient(c, { home, env, run, platform }); } catch (e) { say(`${name}: could not read its config (${e?.code || e?.message}); nothing was changed.`); failed = true; continue; }
     const block = plan.show.split("\n").map((l) => `    ${l}`).join("\n");
     if (plan.state === "same") { say(`${name}: already set in ${plan.where}; nothing to change.`); continue; }
     if (plan.state === "missing") { say(`${name}: the claude command was not found. Once it is installed, run:\n    ${plan.show}`); continue; }
-    if (plan.state === "conflict") { say(`${name}: ${plan.where} already has an "${SERVER_NAME}" entry that differs from this one. It was left as it is; to use this setup, replace it with:\n${block}`); continue; }
+    if (plan.state === "conflict") { say(`${name}: ${plan.where} already has an "${SERVER_NAME}" entry that differs from this one. It was left as it is; to use this setup, replace it with:\n${block}${plan.upgrade ? `\n  or move it to this version, keeping its settings: npx -y agent402-mcp@${VERSION} upgrade` : ""}`); continue; }
     if (plan.state === "unreadable") { say(`${name}: ${plan.where} is not plain JSON this setup can edit safely (comments, or an unexpected shape). It was left as it is; add this yourself:\n${block}`); continue; }
     say(plan.kind === "command" ? `${name}: will run\n${block}` : `${name}: will add to ${plan.where}${existsSync(plan.where) ? " (a backup is made first; every other setting is kept)" : " (a new file)"}:\n${block}`);
     if (!(await ask(`Make this change for ${name}?`))) {
@@ -348,5 +413,111 @@ export async function runInit({ argv = [], input = process.stdin, output = proce
   }
   if (pendingWrites) say(`${pendingWrites} change(s) were shown and not made. Run again with --yes to make them.`);
   say("Restart your MCP client to load the server.");
+  return failed ? 1 : 0;
+}
+
+// --- upgrade ----------------------------------------------------------------
+
+export const UPGRADE_USAGE = `Usage: npx -y agent402-mcp@${VERSION} upgrade [options]
+
+Moves the agent402 entry in ~/.claude.json (Claude Code's user-level file,
+including Claude Code in the desktop app) to agent402-mcp ${VERSION}.
+Claude Desktop's chat reads claude_desktop_config.json, which this never edits. Its other settings,
+the wallet key and spend caps in its env among them, are kept and never shown.
+
+  --yes, -y      make the change shown without asking
+  --no-warm      skip running the new version once (it downloads it ahead of the first launch)
+  --help, -h     print this and change nothing`;
+
+const PACKAGE_ARG = /^agent402-mcp(?:@[^\s]+)?$/;
+const launcherName = (c) => String(c ?? "").split(/[\\/]/).pop().toLowerCase().replace(/\.(cmd|exe|bat)$/, "");
+
+/**
+ * `entry` (an existing mcpServers.agent402) pinned to `version`: { entry } or
+ * { why }. Only an entry that runs this package through npx (directly, or
+ * through `cmd /c npx` on Windows) is changed; on Windows a bare npx is
+ * wrapped in `cmd /c`. Every other key, env included, is kept as it is.
+ */
+export function repinClaudeEntry(entry, { version = VERSION, platform = process.platform } = {}) {
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return { why: "it is not an object" };
+  if (typeof entry.command !== "string" || !Array.isArray(entry.args) || !entry.args.every((a) => typeof a === "string")) return { why: "it does not run a command (a hosted or remote entry)" };
+  let npxRest;
+  const cmd = launcherName(entry.command);
+  if (cmd === "npx") npxRest = entry.args;
+  else if (cmd === "cmd" && entry.args.length >= 2 && entry.args[0].toLowerCase() === "/c" && launcherName(entry.args[1]) === "npx") npxRest = entry.args.slice(2);
+  else return { why: `it runs ${entry.command.slice(0, 60)}, not npx` };
+  const at = npxRest.findIndex((a) => PACKAGE_ARG.test(a));
+  if (at < 0) return { why: "its npx arguments name no agent402-mcp package" };
+  const rest = [...npxRest];
+  rest[at] = `agent402-mcp@${version}`;
+  if (!rest.slice(0, at).some((a) => a === "-y" || a === "--yes")) rest.splice(at, 0, "-y");
+  const win = platform === "win32";
+  const command = win ? (cmd === "cmd" ? entry.command : "cmd") : entry.command;
+  const args = win ? ["/c", cmd === "cmd" ? entry.args[1] : "npx", ...rest] : rest;
+  if (!win && cmd === "cmd") return { entry: { ...entry, args: [entry.args[0], entry.args[1], ...rest] } };
+  return { entry: { ...entry, command, args } };
+}
+
+/**
+ * Run `upgrade`. Returns the process exit code.
+ * @param {{argv?: string[], input?: NodeJS.ReadStream, output?: NodeJS.WriteStream, env?: object, home?: string, run?: Function, platform?: string, version?: string}} o
+ */
+export async function runUpgrade({ argv = [], input = process.stdin, output = process.stdout, env = process.env, home = homedir(), run = runCommand, platform = process.platform, version = VERSION } = {}) {
+  const say = (s = "") => output.write(`${s}\n`);
+  const o = { yes: false, warm: true, help: false };
+  for (const a of argv) {
+    if (a === "--help" || a === "-h") o.help = true;
+    else if (a === "--yes" || a === "-y") o.yes = true;
+    else if (a === "--no-warm") o.warm = false;
+    else { say(`unknown option ${String(a).slice(0, 40)}`); say(UPGRADE_USAGE); return 1; }
+  }
+  if (o.help) { say(UPGRADE_USAGE); return 0; }
+  const interactive = !!input.isTTY && !o.yes;
+  const path = clientPaths({ home, env }).claudeJson;
+  say(`Agent402 upgrade (agent402-mcp ${version}).`);
+  if (!existsSync(path)) { say(`No Claude config was found at ${path}. Set the server up with: npx -y agent402-mcp@${version} init`); return 1; }
+  const obj = readJsonObject(path);
+  if (obj == null) { say(`${path} is not plain JSON this command can edit safely. It was left as it is.`); return 1; }
+  const servers = obj.mcpServers;
+  const current = servers && typeof servers === "object" && !Array.isArray(servers) && Object.prototype.hasOwnProperty.call(servers, SERVER_NAME) ? servers[SERVER_NAME] : undefined;
+  if (current === undefined) { say(`${path} has no user-level "${SERVER_NAME}" entry. Set the server up with: npx -y agent402-mcp@${version} init`); return 1; }
+  const r = repinClaudeEntry(current, { version, platform });
+  if (!r.entry) { say(`The "${SERVER_NAME}" entry in ${path} was left as it is: ${r.why}.`); return 1; }
+  // A project (local scope) entry of the same name wins in its project; it is never changed here.
+  const shadows = obj.projects && typeof obj.projects === "object" ? Object.values(obj.projects).filter((pr) => pr && typeof pr === "object" && pr.mcpServers && typeof pr.mcpServers === "object" && Object.prototype.hasOwnProperty.call(pr.mcpServers, SERVER_NAME)).length : 0;
+  const line = (e) => [e.command, ...e.args].join(" ");
+  const kept = current.env && typeof current.env === "object" ? Object.keys(current.env) : [];
+  const changed = line(current) !== line(r.entry);
+  if (changed) {
+    say(`Claude (${path}, user level) will change:`);
+    say(`    from: ${line(current)}`);
+    say(`    to:   ${line(r.entry)}`);
+    say(kept.length ? `Kept as they are (values not shown): ${kept.join(", ")}.` : "Its env is empty; nothing else changes.");
+  } else say(`Claude (${path}, user level) already runs agent402-mcp@${version}; nothing to change.`);
+  let failed = false;
+  if (o.warm) {
+    // The first launch after an upgrade would download the new version while
+    // the client waits on it; one run here puts it in the npx cache first.
+    const [cmd, args] = npxCommand(version, ["--version"], platform);
+    say(`Downloading agent402-mcp@${version} ahead of the first launch (${[cmd, ...args].join(" ")})...`);
+    const w = run(cmd, args, { timeoutMs: 180_000 });
+    if (w.status === 0 && String(w.stdout).trim() === version) say(`Ready: agent402-mcp ${version} is in the npx cache.`);
+    else { say(`That run did not finish (${w.missing ? "npx was not found" : `exit ${w.status ?? "none"}`}). Run it yourself before restarting the app: ${[cmd, ...args].join(" ")}`); failed = true; }
+  }
+  if (changed) {
+    const yes = o.yes || (interactive && (output.write("Make this change? [y/N] "), /^\s*y(es)?\s*$/i.test((await readLine(input)) || "")));
+    if (!yes) {
+      say(interactive ? "Not changed." : "Not changed (no terminal to ask; run again with --yes to make it).");
+      return 1;
+    }
+    try {
+      // Read again now, after the warm-up and the question: Claude Code may
+      // have written the file meanwhile, and only our entry is ours to set.
+      const backup = setJsonEntry(path, "mcpServers", r.entry, { expect: (now) => same(now, current) });
+      say(`Done.${backup ? ` Backup: ${backup}` : ""}`);
+    } catch (e) { say(`The change failed (${String(e?.code || e?.message || e).slice(0, 160)}); ${path} was left as it is.`); return 1; }
+  }
+  if (shadows) say(`${shadows} project entr${shadows === 1 ? "y" : "ies"} named "${SERVER_NAME}" in ${path} ${shadows === 1 ? "was" : "were"} left as ${shadows === 1 ? "it is; it takes" : "they are; each takes"} precedence in its project.`);
+  say("Quit and restart Claude Code (or the desktop app it runs in) to load it.");
   return failed ? 1 : 0;
 }

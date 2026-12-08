@@ -1163,7 +1163,7 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
             // nothing committed, nothing spent, the next candidate is tried,
             // and with none left the buyer gets a 502: not charged on x402,
             // credits or card, while a Tempo push payment (finalized before
-            // the handler) is recorded as owed and refunded.
+            // the handler) is recorded as owed and refunded after review.
             if (paid && !paid.quote && !paid.receipt) {
               const why = unpaidNonAnswerReason(paid.result, ext.guaranteedPaths);
               // Observed like any delivery against what the seller guaranteed

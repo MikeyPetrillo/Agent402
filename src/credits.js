@@ -47,7 +47,7 @@ import { ensurePrivateDir, privateReadFile, privateWriteAtomic } from "./private
 import { join, basename } from "node:path";
 import { createHash, createHmac, randomBytes, createCipheriv, createDecipheriv, timingSafeEqual } from "node:crypto";
 import { sendEmail } from "./email.js";
-import { creditsTopupFields, creditsDailyMaxCents, creditsBalanceMaxCents, creditsTermsVersion, creditsSalesEnabled, purchaseChecks, PURCHASE_REFUSED, CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, personalUseOffered, creditsPersonalUsOn, creditsUsePhrase, personalUseNote, PERSONAL_US_ONLY, PERSONAL_REGION_REFUSED, creditsPersonalAllOn, sanctionedCountry, creditsPromoCodesOn } from "./credits-sales.js";
+import { creditsTopupFields, creditsDailyMaxCents, creditsBalanceMaxCents, creditsTermsVersion, creditsSalesEnabled, purchaseChecks, PURCHASE_REFUSED, CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, personalUseOffered, creditsPersonalUsOn, creditsUsePhrase, personalUseNote, PERSONAL_US_ONLY, PERSONAL_REGION_REFUSED, creditsPersonalAllOn, sanctionedCountry, creditsPromoCodesOn, creditsCheckoutMethodFields, CREDITS_HELP_EMAIL, creditsFeedbackSubject, creditsFeedbackHref } from "./credits-sales.js";
 import { REPORT_TAX_CODE } from "./checkout-tax.js";
 import { shared } from "./shared-limits.js";
 import { creditsGuards } from "./credits-guards.js";
@@ -68,7 +68,7 @@ import { creditCentsOf, paidShareOf, cashValueMicroOf } from "./credits-paid-sha
 import { screenAddresses } from "./sanctions-screen.js";
 import { sanctionsAddressListed } from "./tools/sanctions-kit.js";
 import { blockedWalletAmong } from "./wallet-blocklist-extra.js";
-import { recordSanctionsEvent } from "./sanctions-events.js";
+import { recordSanctionsEvent, sanctionsEventPaymentRefs } from "./sanctions-events.js";
 import { NON_PROGRAM_COUNTRIES } from "./sanctioned-regions.js";
 
 // A credits checkout billed in or started from a country under comprehensive
@@ -104,14 +104,19 @@ export const holdRefreshMaxMs = () => { const n = Number(process.env.CREDITS_HOL
 
 // The packs, smallest first. Every surface that names a pack or its price
 // reads this table (the /credits cards, /api/pricing, the share card, the
-// checkout's product name), so a pack is added or repriced here alone. `note`
-// is the line under the price on /credits.
+// checkout's product name), so a pack is added or repriced here alone. What a
+// pack covers is counted from the catalog (src/credits-coverage.js). A pack
+// above the balance cap (CREDITS_BALANCE_MAX_USD) or the daily purchase limit
+// is neither listed nor sold (sellablePacks below): the $100 pack is offered
+// only while the cap is 100 or more.
 export const CREDIT_PACKS = {
-  "credits-5": { label: "Try", cents: 500, note: "a first key: try the tools before you commit" },
-  "credits-10": { label: "Starter", cents: 1000, note: "wire one agent to the catalog and run it end to end" },
-  "credits-20": { label: "Regular", cents: 2000, note: "everyday calls across the catalog" },
-  "credits-50": { label: "Builder", cents: 5000, note: "try the whole catalog; research, dossiers, audits included" },
-  "credits-100": { label: "Pro", cents: 10000, note: "for a team or an agent fleet" },
+  "credits-2": { label: "Try", cents: 200 },
+  "credits-5": { label: "Starter", cents: 500 },
+  "credits-10": { label: "Basic", cents: 1000 },
+  "credits-15": { label: "Plus", cents: 1500 },
+  "credits-20": { label: "Regular", cents: 2000 },
+  "credits-50": { label: "Builder", cents: 5000 },
+  "credits-100": { label: "Pro", cents: 10000 },
 };
 // What Stripe records a pack or a top-up as: Nontaxable. The pack is a
 // prepayment for our own services, taxed (where a call is taxable) when it is
@@ -174,6 +179,9 @@ export { creditsDailyMaxCents };
 // "refused-personal" is a personal-use purchase billed outside the US, started outside it, or paid with a card issued elsewhere.
 // "refused-pregion" is a personal-use purchase, while personal use is offered
 // everywhere, billed in or started from a region under comprehensive US sanctions.
+// The sanctions event a claim refusal's held refund writes (refuseAndRefund):
+// its paymentRef is the session id, read back by refusalsToRefund.
+const HELD_REFUSAL_VIA = "credits-refusal";
 const REFUSAL_KINDS = { personal: "refused-personal", personalRegion: "refused-pregion", limit: "refused", taxId: "refused-taxid", refunded: "refused-refunded", cap: "refused-cap", topup: "refused-topup", review: "refused-review" };
 // WHAT A KEY WAS BOUGHT FOR: the buyer's answer at checkout, kept on the key.
 // A key with no answer, or bought before personal use was sold, is a business key.
@@ -358,9 +366,33 @@ const walletOfCharge = (details) => {
 // payee. Blocked by this server only (WALLET_BLOCKLIST and the runtime list,
 // src/wallet-blocklist-extra.js): refused and refunded. Read from the raw
 // address at the claim; only a listed one reaches the sanctions event, and
-// none is stored on a key. A list not yet loaded is no hit (on both sets).
+// none is stored on a key. A list not yet loaded is no hit (on both sets) at a
+// claim; a refund reads walletRefundScreen, where it is no answer.
 export const walletListed = (wallet) => typeof wallet === "string" && wallet !== ""
   && (screenAddresses([wallet]).reason === "listed" || sanctionsAddressListed(wallet).reason === "listed");
+// The same screen at a REFUND, where a list not loaded is no answer: a
+// refund goes back to the wallet that paid, so it is sent only on "clear".
+// "listed" when either set names the wallet (as walletListed); "unavailable"
+// when neither does and either set is not held (the refund waits or is held
+// for a person, as scripts/refund-run.js holds one when the list is not
+// loaded); "clear" otherwise, and for a charge with no wallet (a card).
+export const walletRefundScreen = (wallet) => {
+  if (typeof wallet !== "string" || wallet === "") return "clear";
+  const evm = screenAddresses([wallet]).reason, full = sanctionsAddressListed(wallet).reason;
+  if (evm === "listed" || full === "listed") return "listed";
+  return evm === "unavailable" || full === "unavailable" ? "unavailable" : "clear";
+};
+// The refund screen of a charge, from its payment details: a stablecoin
+// charge whose paying address cannot be read (none given, not a string, or
+// too long to be one) is no answer, "unavailable", as a list not loaded is:
+// a refund goes back to the wallet that paid, so one sent unscreened could
+// reach a listed wallet. A charge that is not a stablecoin payment (a card)
+// is "clear", as before.
+export const chargeRefundScreen = (details) => {
+  const wallet = walletOfCharge(details);
+  if (wallet) return walletRefundScreen(wallet);
+  return details?.type === "crypto" ? "unavailable" : "clear";
+};
 export const walletBlockedHere = (wallet) => typeof wallet === "string" && wallet !== "" && blockedWalletAmong([wallet]) != null;
 export const walletRefused = (wallet) => walletListed(wallet) || walletBlockedHere(wallet);
 
@@ -518,7 +550,7 @@ function servedWithoutRun(req, res) {
     || String(res.getHeader?.("X-Idempotent-Replay") || "").toLowerCase() === "true";
 }
 
-export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLowBalance = null, onReceipt = null, onNewKey = null, onSpendLimit = null, onTaxVerified = null, tagSecret = null, recordSanctions = recordSanctionsEvent, now = () => Date.now(), log = console.log }) {
+export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLowBalance = null, onReceipt = null, onNewKey = null, onSpendLimit = null, onTaxVerified = null, tagSecret = null, recordSanctions = recordSanctionsEvent, heldRefusalRefs = () => sanctionsEventPaymentRefs({ kind: "blocked-payment", via: HELD_REFUSAL_VIA }), now = () => Date.now(), log = console.log }) {
   const dir = storeDir || DEFAULT_DIR();
   try { ensurePrivateDir(dir); } catch { /* writes fail loudly below */ }
   const SESSIONS = join(dir, "_sessions.json"); // sessionId -> key hash (claim-once)
@@ -1021,6 +1053,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       mode: "payment",
       ...(email ? { customer_email: email } : {}),
       payment_method_options: guard.payment_method_options,
+      ...creditsCheckoutMethodFields(),
       line_items: [{ quantity: 1, price_data: { currency: "usd", unit_amount: p.cents, ...lineTaxFields(), product_data: creditsProductData(p, { personal, taxedAtSale: creditsPersonalAllOn() }) } }],
       // A billing location sources sales tax (src/nc-sales-tax.js); a business
       // may add its tax ID; the buyer confirms business or builder use and
@@ -1127,7 +1160,13 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     return claimSessionFile(sessionId, pending);
   }
   // The refund outcome ("refunded" or "failed") on a refused session, keeping its kind.
+  // Test seam: the next `n` refusal outcome writes fail (an injected store error).
+  let refusalWriteFailures = 0;
+  // Sessions held as blocked property whose "blocked" outcome could not be
+  // written: never listed as owed from this process, whatever the store reads.
+  const heldRefusals = new Set();
   async function setRefusal(sessionId, outcome) {
+    if (refusalWriteFailures > 0) { refusalWriteFailures--; throw new Error("injected refusal write failure"); }
     if (usePg) {
       await stateQuery(
         `UPDATE ${RT()} SET body = body || jsonb_build_object($2::text, regexp_replace(body->>$2::text, ':[a-z]+(@[0-9]+)?$', ':' || $3::text)), updated_at = now() WHERE collection = $1 AND id = '_sessions' AND body->>$2::text LIKE 'refused%'`,
@@ -1146,7 +1185,19 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     if (usePg) await readyP();
     const idx = usePg ? (await pgGet("_sessions")) || {} : sessionsIdx();
     const t = now();
-    return Object.entries(idx).filter(([, v]) => refusalOutcome(v) === "failed" || (refusalOutcome(v) === "pending" && t - pendingSince(v) > STUCK_MS)).map(([sessionId]) => sessionId);
+    // A session a claim refusal held as blocked property is never owed, even
+    // when its "blocked" outcome could not be written: its sanctions event
+    // (written either way, read from the events' own store) keeps it off this
+    // list after a restart, and this process's own set while it runs.
+    // Fail closed: when those events cannot be read the list cannot say which
+    // rows are held, so it answers no list at all (an error), and nothing
+    // reads a row from it to pay.
+    let heldByEvent;
+    try { heldByEvent = await heldRefusalRefs(); } catch (e) {
+      log(`[credits] the held-refusal sanctions events could not be read (${String(e?.message || e).slice(0, 80)}); the refusals-to-refund list is not answered until they can be`);
+      throw Object.assign(new Error("The refused-purchase refund list cannot be read right now (its sanctions holds are unreadable); no row may be refunded from it."), { statusCode: 503, incomplete: true });
+    }
+    return Object.entries(idx).filter(([sessionId, v]) => !heldRefusals.has(sessionId) && !heldByEvent.has(sessionId) && (refusalOutcome(v) === "failed" || (refusalOutcome(v) === "pending" && t - pendingSince(v) > STUCK_MS))).map(([sessionId]) => sessionId);
   }
   /** After a by-hand refund of a refused session. */
   async function markRefusalRefunded(sessionId) { await setRefusal(String(sessionId), "refunded"); }
@@ -1304,8 +1355,44 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       const theirs = usePg ? (await pgGet("_sessions")) || {} : sessionsIdx();
       return isRefused(theirs[sessionId]) ? refusedAnswer(theirs[sessionId]) : claimedAnswer(theirs[sessionId] ? await readRec(theirs[sessionId]) : null);
     }
+    // The paying wallet is screened again before the refund is sent, as every
+    // refund path does: a refund goes back to the wallet that paid. A wallet
+    // on the sanctions list is held as blocked property (nothing sent, a
+    // sanctions event, never owed); a payment that cannot be read is never
+    // refunded unscreened: nothing is sent and it is listed owed, for a person
+    // to screen and send, and so is one whose wallet cannot be screened
+    // because the sanctions list is not loaded or its paying address cannot
+    // be read (chargeRefundScreen).
+    let screen = null;
+    if (paymentIntent) {
+      try {
+        const pi = await stripe.paymentIntents.retrieve(paymentIntent, { expand: ["latest_charge"] });
+        if (!pi?.latest_charge) throw new Error("the payment shows no completed charge yet");
+        const details = pi.latest_charge.payment_method_details;
+        screen = { wallet: walletOfCharge(details), crypto: details?.crypto || null, cents: Math.max(0, Number(pi.latest_charge.amount) || 0), verdict: chargeRefundScreen(details) };
+      } catch (e) { screen = { unread: true }; }
+    }
+    const verdict = screen?.verdict || "clear";
+    if (verdict === "listed") {
+      // Fail closed: the "blocked" outcome is what keeps this row off the
+      // owed list. It is tried three times; if it still cannot be written the
+      // session is held here (never listed owed from this process) and the
+      // log says to record it by hand. Nothing is ever sent.
+      let written = false;
+      for (let i = 0; i < 3 && !written; i++) { try { await setRefusal(sessionId, "blocked"); written = true; } catch { /* tried again */ } }
+      if (!written) { heldRefusals.add(sessionId); log(`[credits] session ${sessionId}: held as blocked property, but its outcome could NOT be written; it is held from the owed list in this process - record it as blocked by hand and send nothing`); }
+      let row = null;
+      try {
+        row = await recordSanctions({ kind: "blocked-payment", paymentRef: sessionId, address: screen.wallet, rail: "stripe-crypto", network: String(screen.crypto?.network || "") || null, asset: String(screen.crypto?.token_currency || "") || null, amount: (screen.cents / 100).toFixed(2), amountUsd: screen.cents / 100, route: "credits refusal", via: HELD_REFUSAL_VIA, detail: `credits session ${sessionId}, payment ${paymentIntent} refused (${why}): the paying wallet is on a sanctions list; held as blocked property, nothing sent` });
+      } catch { row = null; }
+      log(`[credits] session ${sessionId} refused (${why}): the paying wallet is on a sanctions list; held as blocked property (not refunded)${row ? ", sanctions event recorded" : ", but its sanctions event was NOT recorded; record it by hand"}`);
+      return refusedAnswer(`${REFUSAL_KINDS.review}:blocked`);
+    }
     let refunded = false;
-    try { if (paymentIntent) { await stripe.refunds.create({ payment_intent: paymentIntent, metadata: { credits_refused: why } }); refunded = true; } } catch (e) { log(`[credits] ${why} refund FAILED for session ${sessionId}: ${String(e?.message || e).slice(0, 160)} - refund it by hand, then mark it (creditsRefunds on /api/gateway-status)`); }
+    const screenHadAddress = Boolean(screen?.wallet);
+    if (screen?.unread) log(`[credits] ${why} refund HELD for session ${sessionId}: the payment could not be read to screen its wallet, so nothing was sent - screen it, refund it by hand, then mark it (creditsRefunds on /api/gateway-status)`);
+    else if (verdict === "unavailable") log(`[credits] ${why} refund HELD for session ${sessionId}: ${screenHadAddress ? "the sanctions list is not loaded" : "the paying address could not be read"}, so the paying wallet could not be screened and nothing was sent - screen it, refund it by hand, then mark it (creditsRefunds on /api/gateway-status)`);
+    else try { if (paymentIntent) { await stripe.refunds.create({ payment_intent: paymentIntent, metadata: { credits_refused: why } }); refunded = true; } } catch (e) { log(`[credits] ${why} refund FAILED for session ${sessionId}: ${String(e?.message || e).slice(0, 160)} - refund it by hand, then mark it (creditsRefunds on /api/gateway-status)`); }
     await setRefusal(sessionId, refunded ? "refunded" : "failed").catch((e) => log(`[credits] could not record the refund outcome for session ${sessionId} (${String(e?.message || e).slice(0, 80)}); it is listed as owed after ${STUCK_MS / 60_000} minutes`));
     log(`[credits] session ${sessionId} refused (${why}); ${refunded ? "refunded" : "NOT refunded"}, no key issued`);
     onRefused?.(refunded);
@@ -1666,8 +1753,8 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     await warnedAfterIssue(paymentIntent);
     if (email) {
       sendEmail({ to: email, subject: "Your Agent402 credits key",
-        text: `Your prepaid credits are ready: $${(p.cents / 100).toFixed(2)} loaded.\n\nYour key (keep it secret, it is shown only here and on the thanks page):\n\n${key}\n\nUse it on our paid tools (the wallet-scoped routes and the routes that buy from an outside seller take a wallet):\ncurl -H "Authorization: Bearer ${key}" ${baseUrl}/api/whois?domain=example.com\n\nBalance: GET ${baseUrl}/api/credits/balance with the same header.\nRefund the unspent balance to the payment method that paid: POST ${baseUrl}/api/credits/refund with the same header (the key is then disabled). ${PROMO_REFUND_SENTENCE}\nAnother key: ${baseUrl}/credits${creditsSalesEnabled() ? `\nYour balance, its history, top-ups and a new key if you lose this one: sign in with this email at ${baseUrl}/credits/account` : ""}\n\nAgent402`,
-        html: `<div style="font-family:system-ui,sans-serif;max-width:560px;margin:0 auto;color:#111315"><h2 style="font-weight:700">Your Agent402 credits key</h2><p>$${(p.cents / 100).toFixed(2)} loaded. Keep the key secret - it is shown only here and on the thanks page.</p><pre style="background:#0c0d0f;color:#e9eaec;padding:14px 16px;border-radius:4px;font-size:13px;overflow:auto">${key}</pre><p>Use it on our paid tools (the wallet-scoped routes and the routes that buy from an outside seller take a wallet):</p><pre style="background:#f3f4f5;padding:12px 14px;border-radius:4px;font-size:13px;overflow:auto">curl -H "Authorization: Bearer ${key}" ${baseUrl}/api/whois?domain=example.com</pre><p style="color:#626970;font-size:13px">Balance: <code>GET ${baseUrl}/api/credits/balance</code> with the same header · Refund the unspent balance: <code>POST ${baseUrl}/api/credits/refund</code> with the same header (disables the key). ${PROMO_REFUND_SENTENCE} · Another key at <a href="${baseUrl}/credits">${baseUrl}/credits</a></p></div>` }).catch(() => {}); // design-tokens: literal (email body)
+        text: `Your prepaid credits are ready: $${(p.cents / 100).toFixed(2)} loaded.\n\nYour key (keep it secret, it is shown only here and on the thanks page):\n\n${key}\n\nUse it on our paid tools (the wallet-scoped routes and the routes that buy from an outside seller take a wallet):\ncurl -H "Authorization: Bearer ${key}" ${baseUrl}/api/whois?domain=example.com\n\nBalance: GET ${baseUrl}/api/credits/balance with the same header.\nRefund the unspent balance to the payment method that paid: POST ${baseUrl}/api/credits/refund with the same header (the key is then disabled). ${PROMO_REFUND_SENTENCE}\nAnother key: ${baseUrl}/credits\n\n${creditsSalesEnabled() ? `Your balance, its history, top-ups and a new key if you lose this one: sign in with this email.\nCheck your balance any time at ${baseUrl}/credits/account\n` : ""}Questions or feedback? Write to ${CREDITS_HELP_EMAIL} with the subject "${creditsFeedbackSubject(keyId)}".\n\nAgent402`,
+        html: `<div style="font-family:system-ui,sans-serif;max-width:560px;margin:0 auto;color:#111315"><h2 style="font-weight:700">Your Agent402 credits key</h2><p>$${(p.cents / 100).toFixed(2)} loaded. Keep the key secret - it is shown only here and on the thanks page.</p><pre style="background:#0c0d0f;color:#e9eaec;padding:14px 16px;border-radius:4px;font-size:13px;overflow:auto">${key}</pre><p>Use it on our paid tools (the wallet-scoped routes and the routes that buy from an outside seller take a wallet):</p><pre style="background:#f3f4f5;padding:12px 14px;border-radius:4px;font-size:13px;overflow:auto">curl -H "Authorization: Bearer ${key}" ${baseUrl}/api/whois?domain=example.com</pre><p style="color:#626970;font-size:13px">Balance: <code>GET ${baseUrl}/api/credits/balance</code> with the same header · Refund the unspent balance: <code>POST ${baseUrl}/api/credits/refund</code> with the same header (disables the key). ${PROMO_REFUND_SENTENCE} · Another key at <a href="${baseUrl}/credits">${baseUrl}/credits</a></p>${creditsSalesEnabled() ? `<p style="font-size:15px"><strong>Check your balance any time at <a href="${baseUrl}/credits/account">${baseUrl}/credits/account</a></strong></p>` : ""}<p style="color:#626970;font-size:13px">Questions or feedback? <a href="${creditsFeedbackHref(keyId)}">${CREDITS_HELP_EMAIL}</a></p></div>` }).catch(() => {}); // design-tokens: literal (email body)
     }
     receipt({ kind: "purchase", email, keyId, cents: paidCents, balanceMicro: rec.balanceMicro, paymentIntent, sessionId });
     log(`[credits] minted key ${keyId} ($${(p.cents / 100).toFixed(2)}) for session ${sessionId}`);
@@ -1806,6 +1893,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       mode: "payment",
       customer_email: rec.email,
       payment_method_options: guard.payment_method_options,
+      ...creditsCheckoutMethodFields(),
       line_items: [{ quantity: 1, price_data: { currency: "usd", unit_amount: p.cents, ...lineTaxFields(), product_data: creditsProductData(p, { topup: true, personal, taxedAtSale: creditsPersonalAllOn() }) } }],
       ...saleTaxFields(),
       tax_id_collection: { enabled: true },
@@ -2607,6 +2695,36 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     if ((Number(rec.heldMicro) || 0) > 0) return { status: "in_flight", keyId: rec.keyId };
     return null;
   }
+  // A refund part held as blocked property (the paying wallet was listed at
+  // the send): what was held, and the answer a request gets once it is.
+  const heldAsBlocked = (rr) => Array.isArray(rr?.parts) && rr.parts.some((p) => p?.blockedProperty === true);
+  function blockedAnswer(keyId, rr) {
+    const parts = Array.isArray(rr?.parts) ? rr.parts : [];
+    const held = parts.filter((p) => p.blockedProperty === true).reduce((a, p) => a + (Number(p.cents) || 0), 0);
+    const sent = parts.filter((p) => p.state === "done" && p.blockedProperty !== true && !p.lostToDispute).reduce((a, p) => a + (Number(p.cents) || 0), 0);
+    return { status: "blocked", keyId, heldUsd: held / 100, refundedUsd: sent / 100 };
+  }
+  async function holdPartAsBlocked(keyId, pi, part, charge) {
+    const hash = (await keysByKeyId(keyId))[0]?.hash;
+    if (!hash) return;
+    const held = await mutate(hash, (rec) => {
+      if (!rec?.refundRequest || rec.keyId !== keyId) return { result: null };
+      const parts = partsOf(rec);
+      const p = parts.find((x) => x.pi === pi && x.state !== "done" && !x.refundId);
+      if (!p) return { result: null };
+      Object.assign(p, { state: "done", blockedProperty: true, doneAt: new Date(now()).toISOString() });
+      rec.refundRequest = withPartsState(rec.refundRequest, parts, now);
+      return { rec, result: true };
+    });
+    if (!held) return;
+    let row = null;
+    try {
+      row = await recordSanctions({ kind: "blocked-refund", address: charge.wallet, rail: "stripe-crypto", network: String(charge.crypto?.network || "") || null, asset: String(charge.crypto?.token_currency || "") || null, amount: ((Number(part.cents) || 0) / 100).toFixed(2), amountUsd: (Number(part.cents) || 0) / 100, route: "credits refund", via: "credits-refund", detail: `credits key ${keyId} refund of payment ${pi}: the paying wallet is on a sanctions list; held as blocked property, nothing sent` });
+    } catch { row = null; }
+    log(row
+      ? `[credits] key ${keyId}: refund of ${pi} held as blocked property (the paying wallet is on a sanctions list); nothing sent, sanctions event recorded`
+      : `[credits] key ${keyId}: refund of ${pi} held as blocked property (the paying wallet is on a sanctions list); nothing sent, but its sanctions event was NOT recorded; record it by hand`);
+  }
   async function requestRefund(keyString) {
     if (typeof keyString !== "string" || !KEY_RE.test(keyString)) return { status: "malformed" };
     return requestRefundOf(hashKey(keyString));
@@ -2616,7 +2734,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const start = await mutate(hash, (rec) => {
       if (!rec) return { result: { status: "unknown" } };
       const rr = rec.refundRequest;
-      if (rr && rr.state === "done") return { result: { status: "refunded", keyId: rec.keyId, refundedUsd: (Number(rr.cents) || 0) / 100 } };
+      if (rr && rr.state === "done") return { result: heldAsBlocked(rr) ? blockedAnswer(rec.keyId, rr) : { status: "refunded", keyId: rec.keyId, refundedUsd: (Number(rr.cents) || 0) / 100 } };
       // A wind-down request handed back to the balance (windDownReturn) is
       // closed: a later request starts afresh from the balance.
       if (windDown && rr && rr.state === "returned") return { result: { status: "skipped", keyId: rec.keyId, reason: "returned" } };
@@ -2680,12 +2798,13 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
         try { await report(await stripe.refunds.retrieve(part.refundId), pi); } catch { /* decided later */ }
         continue;
       }
-      // What the charge shows now: its amount and how much of it was refunded.
+      // What the charge shows now: its amount, how much of it was refunded,
+      // and the wallet a stablecoin payment came from.
       let charge = null;
       try {
         const p = await stripe.paymentIntents.retrieve(pi, { expand: ["latest_charge"] });
         const c = p?.latest_charge;
-        if (c && Number.isFinite(Number(c.amount))) charge = { amount: Number(c.amount), refunded: Math.max(0, Number(c.amount_refunded) || 0) };
+        if (c && Number.isFinite(Number(c.amount))) charge = { amount: Number(c.amount), refunded: Math.max(0, Number(c.amount_refunded) || 0), wallet: walletOfCharge(c.payment_method_details), crypto: c.payment_method_details?.crypto || null, screen: chargeRefundScreen(c.payment_method_details) };
       } catch { /* decided below */ }
       // A refund that already landed (a lost reply, a send from another
       // container, or one made by hand) is recorded, never sent again; on a
@@ -2705,7 +2824,26 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
           continue;
         }
       }
-      if (!charge && start.status === "retry") continue;
+      // The wallet is screened again before every send: a stablecoin refund
+      // goes back to the wallet that paid, and a wallet put on the sanctions
+      // list since the purchase is held as blocked property, as the claim
+      // holds a listed wallet's payment (blockListedPayment): the part is
+      // closed with nothing sent (never listed as owed) and a blocked-refund
+      // sanctions event records it. A charge that cannot be read is never
+      // sent unscreened: the part waits for the next request, and so does one
+      // whose wallet cannot be screened because the list is not loaded or
+      // its paying address cannot be read (chargeRefundScreen).
+      if (!charge) continue;
+      const verdict = charge.screen;
+      if (verdict === "listed") {
+        await holdPartAsBlocked(keyId, pi, part, charge);
+        continue;
+      }
+      if (verdict === "unavailable") {
+        const chargeHadAddress = Boolean(charge.wallet);
+        log(`[credits] key ${keyId}: refund on request WAITING: ${chargeHadAddress ? "the sanctions list is not loaded, so the paying wallet could not be screened and nothing was sent; asking again once the list loads sends it" : "the paying address could not be read, so the paying wallet could not be screened and nothing was sent; screen it and refund it by hand (creditsRefunds on /api/gateway-status)"}`);
+        continue;
+      }
       try {
         const r = await stripe.refunds.create({ payment_intent: pi, amount: part.cents, metadata: { credits_refund_request: keyId, ...(rr.cause === "winddown" ? { credits_winddown: "1" } : {}) } }, { idempotencyKey: refundIdemKey(keyId, rr, part, i) });
         await report(r, pi);
@@ -2718,6 +2856,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     }
     const end = await readRec(hash);
     const now_ = end?.refundRequest;
+    if (heldAsBlocked(now_)) return blockedAnswer(keyId, now_);
     if (now_?.state === "done") {
       log(`[credits] key ${keyId}: unspent balance refunded on request ($${((Number(now_.cents) || 0) / 100).toFixed(2)})`);
       return { status: "refunded", keyId, refundedUsd: (Number(now_.cents) || 0) / 100 };
@@ -3327,11 +3466,14 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   // Every balance bought with this email: what the page lists. Never the key
   // or its hash; the key id is the handle the page acts on.
   const capRoomUsd = (rec) => Math.max(0, creditsBalanceMaxCents() - Math.ceil(((Number(rec.balanceMicro) || 0) + (Number(rec.heldMicro) || 0)) / 10_000)) / 100;
+  // The tools a key paid for most often (up to five, by call count), for the
+  // balance page's calls-left line (src/credits-coverage.js callsLeft).
+  const usedMostOf = (rec) => Object.entries(rec?.byTool || {}).map(([tool, v]) => ({ tool, calls: Number(v?.n) || 0 })).filter((t) => t.calls > 0).sort((a, b) => b.calls - a.calls || a.tool.localeCompare(b.tool)).slice(0, 5);
   async function balancesForEmail(email) {
     const e = emailKeyOf(email);
     if (!e) return [];
     return (await keysByEmail(e))
-      .map(({ rec }) => ({ ...balanceOf(rec), roomUsd: rec.disabled || rec.refundRequest ? 0 : capRoomUsd(rec), lowNotice: !rec.lowNoticeOff, disabledReason: rec.disabled ? rec.disabledReason || "operator" : null }))
+      .map(({ rec }) => ({ ...balanceOf(rec), usedMost: usedMostOf(rec), roomUsd: rec.disabled || rec.refundRequest ? 0 : capRoomUsd(rec), lowNotice: !rec.lowNoticeOff, disabledReason: rec.disabled ? rec.disabledReason || "operator" : null }))
       .sort((a, b) => String(b.lastUsedAt || b.createdAt).localeCompare(String(a.lastUsedAt || a.createdAt)));
   }
   // ---- the holder's controls and the freezes ------------------------------------
@@ -3412,6 +3554,8 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     // the dispute, which decides what goes back).
     if (r.status !== "refunded" && r.status !== "pending") {
       await shared.counterAdd("credits-efw-auto", day, -plan.cents, 2 * DAY_MS, { now: now() });
+      // Held as blocked property (a listed wallet): decided, nothing sent.
+      if (r.status === "blocked") { await setReview(hit.hash, { state: "blocked", decidedAt: now() }); return { ...r }; }
       if (r.status === "disputed") await setReview(hit.hash, { state: "disputed" });
       else if (r.status === "nothing_to_refund") await setReview(hit.hash, { state: "nothing", decidedAt: now() });
       log(`[credits] key ${rec.keyId}: fraud-warning refund not sent (${r.status}); ${r.status === "disputed" ? "the dispute decides it" : "owed for approval"}`);
@@ -3430,6 +3574,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     // Only a refund actually sent closes the review; an open dispute holds it
     // (the dispute's close makes it owed again), and anything else leaves it owed.
     if (r.status === "refunded" || r.status === "pending") await setReview(hit.hash, { state: "approved", decidedAt: now() });
+    else if (r.status === "blocked") await setReview(hit.hash, { state: "blocked", decidedAt: now() });
     else if (r.status === "disputed") await setReview(hit.hash, { state: "disputed" });
     else if (r.status === "nothing_to_refund") await setReview(hit.hash, { state: "nothing", decidedAt: now() });
     return r;
@@ -3669,5 +3814,5 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     return { due, reduced, removed };
   }
 
-  return { pruneRetention, migrateBuyerDigests: () => (usePg ? readyP().then(migrateBuyerDigestsPg) : migrateBuyerDigestsFile()), endRun, authorizeGrant, grantSpentToday, grantAccount, sessionOwner, emailOfKey, refundsOwedWord, createCheckout, createTopupCheckout, claim, authorize, settle, release, charge, balance, balanceRecords, balanceRecordsShared, remitDormant, repayDebt, windDownPlan, windDownRefund, windDownSettle, status, setDisabled, disableByPaymentIntent, enableByPaymentIntent, gate, keyIdOf, balanceById, keyDisabledById, billingByKeyId, chargesBetween, refusalsToRefund, markRefusalRefunded, taxIdUpdated, requestRefund, refundRequestsOwed, settleRefund, noteBadKey, balancesForEmail, historyFor, spendView, requestRefundFor, issueNewKey, setLowNotice, fraudWarning, approveFraudRefund, fraudReviews, disputeClosed, disputeLostByPaymentIntent, disputesToReview, resolveDispute, revokeByKey, revokeFor, setLimits, notePaymentFailed, sourceTag, badKeyHeld, badKeyRetryAfter, failedLookup, _internals: { boughtInDayCents, refuseAndRefund, refuseSession, purchasesIn }, badKeyStats: () => ({ ...badKeyStats, clientsTracked: badKeys.size }), _dir: dir, ready: () => readyP(), sweepAbandonedHolds, sweepReveals, backend: usePg ? "pg" : "file" };
+  return { pruneRetention, migrateBuyerDigests: () => (usePg ? readyP().then(migrateBuyerDigestsPg) : migrateBuyerDigestsFile()), endRun, authorizeGrant, grantSpentToday, grantAccount, sessionOwner, emailOfKey, refundsOwedWord, createCheckout, createTopupCheckout, claim, authorize, settle, release, charge, balance, balanceRecords, balanceRecordsShared, remitDormant, repayDebt, windDownPlan, windDownRefund, windDownSettle, status, setDisabled, disableByPaymentIntent, enableByPaymentIntent, gate, keyIdOf, balanceById, keyDisabledById, billingByKeyId, chargesBetween, refusalsToRefund, markRefusalRefunded, taxIdUpdated, requestRefund, refundRequestsOwed, settleRefund, noteBadKey, balancesForEmail, historyFor, spendView, requestRefundFor, issueNewKey, setLowNotice, fraudWarning, approveFraudRefund, fraudReviews, disputeClosed, disputeLostByPaymentIntent, disputesToReview, resolveDispute, revokeByKey, revokeFor, setLimits, notePaymentFailed, sourceTag, badKeyHeld, badKeyRetryAfter, failedLookup, _internals: { boughtInDayCents, refuseAndRefund, refuseSession, purchasesIn, failNextRefusalWrites: (n) => { refusalWriteFailures = Math.max(0, Number(n) || 0); }, heldLocally: (id) => heldRefusals.has(String(id)) }, badKeyStats: () => ({ ...badKeyStats, clientsTracked: badKeys.size }), _dir: dir, ready: () => readyP(), sweepAbandonedHolds, sweepReveals, backend: usePg ? "pg" : "file" };
 }

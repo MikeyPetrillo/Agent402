@@ -27,7 +27,7 @@
 // expectedSeconds is a typical run, from measured run times where one is
 // recorded below; maxSeconds is the run budget. Both are seconds of handler
 // time, not counting the payment round trip.
-import { EVM_RUN_SECONDS } from "./evm-validity.js";
+import { evmRunSecondsFor } from "./evm-validity.js";
 import { JOB_PUSH_EXCEPTION } from "./tempo-push-debts.js";
 import { settleFirstClause } from "./settle-first-copy.js";
 import { needsAsyncOrWait, SLOW_ADVISE_SECONDS } from "./slow-sync-window.js";
@@ -61,7 +61,7 @@ const ASYNC_CAPABLE = Object.freeze({
 export function asyncProfileOf(def) {
   const slug = def?.slug;
   if (typeof slug !== "string") return null;
-  const run = Object.hasOwn(EVM_RUN_SECONDS, slug) ? Number(EVM_RUN_SECONDS[slug]) : 0;
+  const run = Number(evmRunSecondsFor(slug)) || 0;
   if (run > 0) {
     const typical = Object.hasOwn(TYPICAL_SECONDS, slug) ? TYPICAL_SECONDS[slug] : NO_TYPICAL.has(slug) ? null : TYPICAL_REPORT_SECONDS;
     return { slow: run > SLOW_ADVISE_SECONDS, expectedSeconds: typical != null ? Math.min(typical, run) : null, maxSeconds: run };

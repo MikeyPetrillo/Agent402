@@ -1183,6 +1183,20 @@ function withoutPropertyDescriptions(schema) {
   }
   return out;
 }
+/** A discovery block without the optional inputs its tool names in
+ *  `listingOmitsInputs`: options the 402 has no room for (the image tiers'
+ *  failover and format), kept in /openapi.json, the MCP listings and the tool
+ *  page, which read the tool's full inputSchema. A required input is never
+ *  left out, and a name the schema does not carry changes nothing. */
+export function withoutListingOmittedInputs(discovery, omit) {
+  const props = discovery?.inputSchema?.properties;
+  if (!Array.isArray(omit) || !omit.length || !props || typeof props !== "object") return discovery;
+  const required = new Set(Array.isArray(discovery.inputSchema.required) ? discovery.inputSchema.required : []);
+  const drop = omit.filter((k) => typeof k === "string" && !required.has(k) && Object.hasOwn(props, k));
+  if (!drop.length) return discovery;
+  const kept = Object.fromEntries(Object.entries(props).filter(([k]) => !drop.includes(k)));
+  return { ...discovery, inputSchema: { ...discovery.inputSchema, properties: kept } };
+}
 /** Fit one route's discovery block and listing description into the budget.
  *  `declare` turns a slim discovery block into the extension the 402 carries. */
 /** `keepListing`: the route's description and sample output are part of what it
@@ -1564,7 +1578,7 @@ export const BAZAAR_DESCRIPTIONS = Object.freeze({
   // 2026-09-22: the slugs buyers pay for most had catalog fallbacks; these
   // say what comes back and when to pick the tool.
   "crypto-price": `Checked live price for one or many coins in any quote currency: the last price with its age and a staleness flag, the gap to a second source in USD with an agree, drift or diverge word, and the 24h move, turnover and size as bands, answered in under a second. Use it when an agent needs a current crypto price it can trust to size, compare or display, or a cheap read to poll on a schedule. ${COINGECKO_ATTRIBUTION}`,
-  "bestsellers": "What agents actually pay for across a 500+ tool x402 catalog: the tools ranked by settled calls, distinct buyers and dollars over a window you choose, read from the seller's own sales ledger rather than the chain. Use it when an agent is deciding what to build, what to buy, or what paying demand on x402 looks like this week.",
+  "bestsellers": "What agents actually pay for across a 500+ tool x402 catalog: the tools ranked by settled calls or distinct buyers over a window you choose, with each one's trend, read from the seller's own sales ledger rather than the chain. Use it when an agent is deciding what to build, what to buy, or what paying demand on x402 looks like this week.",
   "demand-radar": "What agents keep asking for that nobody serves yet: aggregated, qualified demand clusters from a live agent-demand board, with caller counts and how long each need has persisted. Use it when a seller or an agent is choosing what to build next and wants unmet demand with evidence instead of guesses.",
   "stock-quote": "End-of-day US equity quote from a licensed feed: last close, day range, consolidated volume, previous close and the change between them, from the consolidated end-of-day summary across all US exchanges and ATSs. Use it when an agent needs a current price for a US stock without an exchange account; indices, FX and crypto are not covered here.",
   "random": "Cryptographically secure randomness: N random bytes as hex, a uniform integer in a range, or a batch of up to 100 values in one call. Use it when an agent needs unpredictable values for nonces, sampling, shuffles or test data and cannot trust its own generator.",
@@ -3327,7 +3341,8 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
     Object.entries(catalog).map(([route, item]) => {
       const ext = {};
       const path = route.slice(route.indexOf(" ") + 1);
-      const { keepListing, descriptionFirst, ...discovery } = item.discovery || {};
+      const { keepListing, descriptionFirst, listingOmitsInputs, ...listed } = item.discovery || {};
+      const discovery = withoutListingOmittedInputs(listed, listingOmitsInputs);
       const slimmed = item.bazaar !== false && item.discovery ? slimDiscovery(discovery, path, item) : null;
       const listingText = capDesc(BAZAAR_DESCRIPTIONS[item.slug] || item.description);
       const fitOpts = { keepListing: keepListing === true, descriptionFirst: descriptionFirst === true };

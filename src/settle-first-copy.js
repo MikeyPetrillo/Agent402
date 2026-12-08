@@ -11,8 +11,8 @@
 // other switches. No module under src/ types the words itself.
 
 /** The approved words, whatever the switch (the guard and the markdown copies read these). */
-export const FAILED_CALL_TEXT = "Some calls are paid before they run. If one fails, send the same payment again to retry it free, or it is refunded.";
-export const SETTLE_FIRST_TEXT = "Some calls are paid before they run; a failed one can be retried free with the same payment, or is refunded.";
+export const FAILED_CALL_TEXT = "Some calls are paid before they run. If one fails, send the same payment again to retry it free, or it is owed and refunded after review.";
+export const SETTLE_FIRST_TEXT = "Some calls are paid before they run; a failed one can be retried free with the same payment, or is owed and refunded after review.";
 /** The words every member of the family shares (what the guard reads for). */
 export const SETTLE_FIRST_MARK = "paid before they run";
 

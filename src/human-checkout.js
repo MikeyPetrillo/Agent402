@@ -781,6 +781,11 @@ export function createHumanCheckout({ stripe, generate, baseUrl, storeDir, onSal
       // Promotion codes are created in the Stripe dashboard (a first-report
       // code, a partner code); the one-shot flow accepted none until 2026-08-28.
       allow_promotion_codes: true,
+      // Card reports are sold by card: the account's stablecoin method is
+      // excluded, so no report is paid from an unscreened wallet and no
+      // failed report's refund goes back to one (src/credits-sales.js does
+      // the same for credits while its crypto switch is off).
+      excluded_payment_method_types: ["crypto"],
       // The least billing location, a tax ID field, and a saved Customer and
       // the computed tax only while STRIPE_AUTOMATIC_TAX=true (src/checkout-tax.js).
       ...checkoutTaxFields({ mode: "payment" }),

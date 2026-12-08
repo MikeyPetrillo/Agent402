@@ -46,6 +46,8 @@ LLC: credit the entity, never a personal name.
   `TEMPO_SESSION_OPERATOR_KEY`; a call is held before the route and kept only on a final 200;
   `.claude/rules/payments.md`).
 - `src/credits.js`: prepaid card credits (hold at authorize, debit on a final 200).
+- `src/credits-coverage.js`: what a credits pack covers, the /credits picker and a balance as calls left,
+  counted from listed, credits-paid, fixed-price tools (`.claude/rules/payments.md`).
 - `src/human-checkout.js`, `src/stripe-subscriptions.js`, `src/monitor-scheduler.js`: card
   report products and recurring monitors.
 - `src/seller-reputation.js` (`/api/reputation`): outside sellers' reputation from our own crawl
@@ -358,11 +360,14 @@ request, inside its 8-hour lifetime; a write carrying the session cookie needs S
 - **Flow:** commit to the dev branch with `[test]` only (never `[deploy]` on dev), push, open a
   draft PR, let CI run, merge with `scripts/merge-on-green.sh <pr>` (push-event run, every
   required check green, pinned to the tested SHA, and a clean Snare counts block for that
-  SHA posted as a PR comment by the owner, a member or a collaborator, never the findings; `--no-snare` overrides). It then waits `STRIX_WAIT_SECONDS` (default
-  1800) for Strix's pinned summary of that SHA and merges on a clean one (Strix posts no review
-  on a clean PR). It refuses on changes requested in any review of that SHA, a Critical or High
-  finding, or no current summary by the deadline (Strix may not re-review a push made after the
-  PR opened: the owner re-requests it, or passes `--no-strix`, the owner's explicit override).
+  SHA posted as a PR comment by the owner, a member or a collaborator, never the findings; `--no-snare` overrides).
+  Snare is the review gate. It refuses on changes requested in any review of that SHA, by
+  anyone (no flag skips it), and on an unknown flag. An outside review runs only on request:
+  `--outside-review` waits up to `OUTSIDE_REVIEW_WAIT_SECONDS` (default 1800) for the outside
+  reviewer's pinned summary of that SHA (its login and markers are `OUTSIDE_REVIEW_*` settings,
+  never named in the repo) and refuses on a Critical or High finding, any item its summary lists
+  under "To fix before merging" whatever its severity, a summary in neither known form
+  (`scripts/lib/outside-review-summary.js`), or no current summary.
 - A merge to `main` is not a package release: check `npm view <pkg> version` against the local
   `package.json`.
 - `[publish]` runs npm (the `publish` job, before the deploy) and then the MCP Registry
@@ -596,7 +601,7 @@ answers 415 and no listing or changelog line offers HEIC (image-exif reads its E
 sells credits for personal use to US buyers; unset, credits are sold for business and builder use only. `CREDITS_PERSONAL_ALL=on` (with it)
 offers personal use everywhere outside sanctioned regions, with Stripe Tax computing the tax inside the price at checkout; unset, personal use stays US only. `LINK_IDENTITY_PERK=on`
 (`src/link-identity.js`) lets a verified Link agent attestation token claim the first-call allowance under its own per-address count; unset, the header is not read or moved and no surface mentions it. `CREDITS_PROMO_CODES=on`
-(`src/credits-sales.js`) lets the credits checkouts take a Stripe promotion code (made in the dashboard) while credits are on sale; money figures follow the amount paid. `AWS_MARKETPLACE_LISTING_URL`
+(`src/credits-sales.js`) lets the credits checkouts take a Stripe promotion code (made in the dashboard) while credits are on sale; money figures follow the amount paid. `CREDITS_CRYPTO=on` (`src/credits-sales.js`) lets those checkouts offer the Stripe account's stablecoin method and every surface that says how credits are bought says card or crypto (USDC); unset, the checkouts exclude it and the copy says card. `AWS_MARKETPLACE_LISTING_URL`
 (`src/aws-presence.js`; an https address on aws.amazon.com under `/marketplace/`) names the public AWS Marketplace listing: set, while the /aws gate is on, `/aws/start` is indexed and links it, and the pay surfaces link `/aws/start`; unset or unusable, none of them names it. `UPSTREAM_KEY=on`
 (`src/upstream-key.js`) turns bring your own key on; unset, no route takes a key and no surface mentions it. `PAID_ANSWER_CONTRACT=on`
 (`src/paid-answer-contract.js`) states and enforces the listed tools' answer contracts; unset, no 402, connector answer or handler changes. `COINGECKO_API_TIER` (`demo`, the default, or `pro`) picks the CoinGecko

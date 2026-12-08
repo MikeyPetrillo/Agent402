@@ -1048,7 +1048,7 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     ["src/tools/cdp-kit.js", [1, "SQL_WALK_CHARGE, the walk's billing rule in its description, with the Tempo exception"]],
     ["src/tools/dub-kit.js", [1, POLICY]],
     ["src/tools/image-gen-kit.js", [2, POLICY]],
-    ["src/tools/llm-images-fast-kit.js", [5, POLICY]],
+    ["src/tools/llm-images-fast-kit.js", [6, POLICY]],
     ["src/tools/price-webhook-kit.js", [2, POLICY_AND_SUMMARY]],
     ["src/tools/redact-chat-kit.js", [2, POLICY_AND_SUMMARY]],
     ["src/tools/search.js", [1, POLICY]],
@@ -1109,9 +1109,9 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     "src/tools/dub-kit.js": "1dd69d7461ab",
     "src/tools/image-gen-kit.js": "9d54f4f59a97",
     "src/tools/llm-gateway-kit.js": "71fef294fd20",
-    "src/tools/llm-images-fast-kit.js": "1e3f0eccb5c0",
+    "src/tools/llm-images-fast-kit.js": "28e50891d34d",
     "src/tools/price-webhook-kit.js": "55e2ba78b2cf",
-    "src/tools/redact-chat-kit.js": "ba08a3d3c1a1",
+    "src/tools/redact-chat-kit.js": "7334c25054dd",
     "src/tools/search.js": "aa3228d46d93",
     "src/tools/weather-kit.js": "0b0bfd77c1f2",
     "src/verify-hint.js": "0bdb69dae5ad",
@@ -1350,11 +1350,59 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
       }
     }
   }
-  ok(fam.FAILED_CALL_TEXT === "Some calls are paid before they run. If one fails, send the same payment again to retry it free, or it is refunded."
-    && fam.SETTLE_FIRST_TEXT === "Some calls are paid before they run; a failed one can be retried free with the same payment, or is refunded."
+  ok(fam.FAILED_CALL_TEXT === "Some calls are paid before they run. If one fails, send the same payment again to retry it free, or it is owed and refunded after review."
+    && fam.SETTLE_FIRST_TEXT === "Some calls are paid before they run; a failed one can be retried free with the same payment, or is owed and refunded after review."
     && fam.FAILED_CALL_TEXT.includes(fam.SETTLE_FIRST_MARK) && fam.SETTLE_FIRST_TEXT.includes(fam.SETTLE_FIRST_MARK)
     && ![fam.FAILED_CALL_TEXT, fam.SETTLE_FIRST_TEXT].some((x) => /not charged|automatic/i.test(x)),
     "the shared sentences are the approved wording: which calls are paid first, and what a failure gets (the same payment again, or a refund), with no restated promise and no 'automatically'");
+  // Every "owed and refunded" in the changelogs (the page's source, the
+  // markdown and the archive) ends "after review", the wording the refund run
+  // keeps (human-run and capped), so a history line cannot silently revert.
+  {
+    const bare = [];
+    for (const rel of ["src/changelog.js", "CHANGELOG.md", "CHANGELOG-archive.md"]) {
+      const flat = read(rel).replace(/\s*\n\s*/g, " ");
+      let n = 0;
+      for (const m of flat.matchAll(/owed and refunded\b(?! after review)/g)) bare.push(`${rel}: ...${flat.slice(Math.max(0, m.index - 60), m.index + 40)}`);
+      for (const _m of flat.matchAll(/owed and refunded after review/g)) n++;
+      if (rel !== "CHANGELOG-archive.md" && n === 0) bare.push(`${rel}: no occurrence found (the guard reads nothing)`);
+    }
+    ok(bare.length === 0, `every changelog "owed and refunded" ends "after review" (${bare.slice(0, 3).join(" | ") || "all"})`);
+    ok(/owed and refunded\b(?! after review)/.test("is owed and refunded."), "control: a bare ending is read");
+    // The newest release's entry: a "charges nothing" or "charged nothing"
+    // claim names its paid-first exception in the same sentence (the
+    // character-sheet pack settles first).
+    const newestEntry = (rel) => {
+      const t = read(rel) || "";
+      if (rel === "src/changelog.js") { const a = t.indexOf("const ENTRIES = ["); const b = t.indexOf("\n  {\n    date:", t.indexOf("\n  {\n    date:", a) + 5); return a >= 0 && b > a ? t.slice(a, b) : ""; }
+      const a = t.indexOf("\n## v"); const b = t.indexOf("\n## v", a + 5); return a >= 0 && b > a ? t.slice(a, b) : "";
+    };
+    const unscoped = [];
+    let seen = 0;
+    for (const rel of ["src/changelog.js", "CHANGELOG.md"]) {
+      const flat = newestEntry(rel).replace(/\s*\n\s*/g, " ");
+      for (const m of flat.matchAll(/\bcharge[sd]? nothing\b/gi)) {
+        seen++;
+        const end = flat.indexOf(".", m.index);
+        const sentence = flat.slice(Math.max(flat.lastIndexOf(". ", m.index), flat.lastIndexOf('"', m.index), 0), end < 0 ? flat.length : end + 1);
+        if (!/paid before it ran/.test(sentence)) unscoped.push(`${rel}: ${sentence.slice(-160)}`);
+      }
+    }
+    ok(seen >= 2 && unscoped.length === 0, `the newest changelog entry scopes every "charges nothing" to its paid-first exception (${seen} read; ${unscoped.join(" | ") || "all scoped"})`);
+    // A ceiling's 503 says when to come back, never that nothing was charged:
+    // a Tempo push transfer is final before the handler runs.
+    const conf = JSON.parse(read("docs/configuration.json") || "{}");
+    const purposes = JSON.stringify(conf);
+    const ceilingKeys = ["WALLET_POSITIONS_KEYED_DAILY_MAX", "STOCK_TOKEN_PRICE_KEYED_DAILY_MAX", "WALLET_PNL_KEYED_DAILY_MAX"];
+    const lineOf = (k) => (purposes.match(new RegExp(`"${k}":"((?:[^"\\\\]|\\\\.)*)"`)) || [])[1] || "";
+    ok(ceilingKeys.every((k) => /Retry-After at the next UTC day\./.test(lineOf(k)) && !/payment|charge/i.test(lineOf(k))), "the keyed-share ceilings' 503 lines make no payment claim");
+    // No configuration line claims a refusal comes before any payment is
+    // taken or charges nothing: true on x402, false for a Tempo push transfer.
+    const claims = Object.entries(conf.purposes || conf).flatMap(([, v]) => (v && typeof v === "object" ? Object.entries(v) : [])).concat(Object.entries(conf).filter(([, v]) => typeof v === "string"))
+      .filter(([, v]) => typeof v === "string" && /before (?:any|the) payment (?:is |was )?(?:taken|settled|charged|made|moves|verified)|before any payment\b|nothing (?:is|was) charged|charges? nothing|not charged/i.test(v)).map(([k]) => k);
+    ok(/before any payment\b/i.test("refused with a 429 before any payment is settled.") && !/before any payment\b/i.test("refused with a 429 that says when to retry."), "control: the configuration claim rule reads the settled spelling");
+    ok(lineOf("REPLAY_CLAIM_OP_MS") !== "" && !/payment is taken|charged/i.test(lineOf("REPLAY_CLAIM_OP_MS")) && claims.length === 0, `no configuration line claims a refusal takes no payment (${claims.join(", ") || "none"})`);
+  }
   // The tools that settle first (src/settle-first-tools.js, the lists
   // server.js arms from): a description that says a failure is not charged
   // carries the sentence too.
@@ -1362,7 +1410,7 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     const sft = await import("../src/settle-first-tools.js");
     const tools = [...sft.SETTLE_FIRST_GATEWAY_TOOLS, ...sft.SETTLE_FIRST_SHARED_TOOLS, ...sft.SETTLE_FIRST_CATALOG_TOOLS, ...sft.SETTLE_FIRST_REPORT_TOOLS];
     const srv = serverSource();
-    ok(/const SETTLE_FIRST_SLUGS = settleFirstSlugs\(GATEWAY_TOOLS_ENABLED\);/.test(srv) && /new Set\(SETTLE_FIRST_CATALOG_TOOLS\.map/.test(srv)
+    ok(/const SETTLE_FIRST_SLUGS = settleFirstSlugs\(GATEWAY_TOOLS_ENABLED\);/.test(srv) && /settleFirstCountedSlugs\(GATEWAY_TOOLS_ENABLED\)/.test(srv)
       && ["v1-images-edit", "dub", "research", "dossier", "linkedin-article"].every((slug) => tools.some((t) => t.slug === slug)) && !tools.some((t) => t.slug === "decide-execute"),
       "the description check reads the lists server.js arms settle-first from (images edit, dub and the report products included)");
     const claimers = tools.filter((t) => /\b(?:fail\w*|errors?)\b[^.]{0,160}\bnot charged\b/i.test(String(t.description || "")));

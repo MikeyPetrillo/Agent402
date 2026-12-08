@@ -22,7 +22,7 @@
 // authorization to the x402 middleware, which settles it by its own
 // validBefore and never reads the challenge's expiry again; that window is
 // already the request's settleable window (evmCredentialSettleableMs).
-import { EVM_RUN_SECONDS, presentRunWindow } from "./evm-validity.js";
+import { evmRunSecondsFor, presentRunWindow } from "./evm-validity.js";
 
 /** Seconds kept after the run for the capture or broadcast call to begin
  *  while the challenge is still unexpired. */
@@ -30,7 +30,7 @@ export const CAPTURE_ALLOWANCE_SECONDS = 10;
 
 /** The measured run seconds of a route, or 0 when it has none. */
 export function routeRunSeconds(slug) {
-  return typeof slug === "string" && Object.hasOwn(EVM_RUN_SECONDS, slug) ? EVM_RUN_SECONDS[slug] : 0;
+  return evmRunSecondsFor(slug);
 }
 
 /**

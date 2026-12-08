@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (109 scripts, one process each)
+# @step 1: Offline suites (110 scripts, one process each)
 # Moved here from test-unit-a (2026-08-25 rebalance): the pricing lane was
 # one 4.5-minute test; with that test bounded (see countTokensBounded in
 # llm-gateway-kit.js) it had four minutes of headroom.
@@ -113,6 +113,8 @@ t node scripts/test-shortlinks.js
 t node scripts/test-retired-routes.js
 # Who hits us: per-request classes, the crawler rule, repeat-buyer memory, the operator read (boots a free server)
 t node scripts/test-traffic-classifier.js
+# AI agents and crawlers as named traffic classes (src/ai-agents.js): classing, page reads, bounded per-agent rollups, the 30-day operator trend
+t node scripts/test-ai-traffic.js
 # Hourly budget on unpaid price checks per client: 429 past it, never for payments, named indexers, our probes or discovery (boots paid + FREE_MODE servers, offline)
 t node scripts/test-unpaid-quote-budget.js
 # An address that paid is not held to the unpaid-quote limiters for the trust window; free calls, 4xx and unverified headers still count (paid boot, stub facilitator)

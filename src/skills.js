@@ -104,6 +104,7 @@ export const PACK_PRICE_TABLE = {
   "entity-enrich": 0.01, // 6 tools, parts $0.011
   "feed-watch": 0.005, // 4 tools, parts $0.005
   "subtitle-pipeline": 0.028, // 3 tools, parts $0.031
+  "character-sheet": 0.099, // 2 tools, parts $0.11
   "locale-brief": 0.004, // 4 tools, parts $0.004
   "jwt-toolkit": 0.003, // 3 tools, parts $0.003
   "text-analyze": 0.004, // 3 tools, parts $0.004
@@ -2419,6 +2420,32 @@ const SKILL_PACKS_ALL = [
       "Turn the audio at https://agent402.tools/fixtures/sample-speech.wav into subtitles using Agent402's subtitle-pipeline skill pack. (1) Transcribe the audio, (2) convert the transcript to vtt subtitles, (3) get the text statistics. Return the subtitle file content, the detected language and duration, and the word count.",
   },
   {
+    slug: "character-sheet",
+    title: "Character sheet",
+    tagline:
+      "A character reference sheet for a picture book or any illustrated series, and its first page drawn from it (both model-backed): the sheet and the page in one call, with the next page's request ready to send.",
+    useCase:
+      "An agent illustrating a book, a comic or a set of product scenes needs the same character on every page. It makes one reference sheet, then sends that sheet as the reference picture with every later page, so each page is drawn from the same picture of the character.",
+    searchTags: ["picture-book", "illustration", "character", "consistency", "series"],
+    promptArgs: [
+      { name: "character", description: "Who to draw: looks, clothes, colors, age, anything that must stay the same on every page (up to 1,500 characters)", required: true, substitute: "A small red fox with a blue scarf and round glasses, curious and kind" },
+      { name: "style", description: "Optional: the art style every page shares (up to 500 characters)", required: false, substitute: "soft watercolor children's book illustration" },
+      { name: "scene", description: "The first page's scene, with the character in it (up to 1,500 characters)", required: true, substitute: "The fox reads a book under an oak tree on a sunny afternoon" },
+    ],
+    toolSlugs: ["v1-images-pro", "v1-images-edit-pro"],
+    answerExample: {
+      reference: { step: "v1-images-pro", field: "steps[0].result.data[0].b64_json", mediaType: "image/png" },
+      nextPage: { route: "POST /v1/pro/images/edits", body: { prompt: "<the next scene>. Keep the character exactly as shown in the reference sheet: the same face, proportions, colors and clothes.", image: ["data:image/png;base64,<reference>"] } },
+    },
+    workflow: [
+      "Draw the reference sheet with v1-images-pro on its first model only (failover false), as a PNG: the character from the front, the side, the back and three-quarters, with a row of expressions, on a plain background.",
+      "Draw the first page with v1-images-edit-pro, sending the sheet as the reference picture and the scene as the prompt.",
+      "For every later page, send the same sheet (the reference field names where it is) with the next scene to v1-images-edit-pro; nextPage holds that request with the prompt to fill in.",
+    ],
+    claudePrompt:
+      "Start a picture book using Agent402's character-sheet skill pack. The character: A small red fox with a blue scarf and round glasses, curious and kind. The style: soft watercolor children's book illustration. (1) Make the character reference sheet, (2) draw the first page: The fox reads a book under an oak tree on a sunny afternoon. Keep the sheet, and draw each later page with v1-images-edit-pro, sending the sheet as the reference picture with that page's scene.",
+  },
+  {
     slug: "locale-brief",
     title: "Locale brief",
     tagline:
@@ -3107,7 +3134,7 @@ export function skillsIndex(baseUrl) {
       <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);margin-bottom:14px;">IN CLAUDE</div>
       <h2 style="font-weight:700;font-size:var(--fs-xl);margin:0 0 14px;color:var(--ink);">One tool call, payment handled</h2>
       <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 16px;">Through MCP a pack is a single tool the model can pick. Ask for the job in words - the connector chooses the pack, settles the payment, and returns the ledger.</p>
-      ${codeBlock(`claude mcp add agent402 -s user -- npx -y agent402-mcp@0.21.2
+      ${codeBlock(`claude mcp add agent402 -s user -- npx -y agent402-mcp@0.22.0
 
 <span style="color:var(--on-panel-faint);">"run a security audit on example.com"</span>`, { name: "the install command", html: true, wrap: true, size: "xs", style: "margin:0" })}
     </div>
@@ -3303,7 +3330,7 @@ ${packTool ? `
 ${codeBlock(`${e(packClientSnippet(packTool.slug, Object.fromEntries((pack.promptArgs || []).map((a) => [a.name, a.substitute ?? "..."]))))}`, { name: "the client code", html: true, style: "margin-top:12px" })}` : ""}
 
 <h2 style="font-weight:700;font-size:var(--fs-xl);margin-top:40px;letter-spacing:-.01em;">Run it in Claude</h2>
-${codeBlock(`claude mcp add agent402 -s user -- npx -y agent402-mcp@0.21.2`, { name: "the install command", html: true, style: "margin-top:12px" })}
+${codeBlock(`claude mcp add agent402 -s user -- npx -y agent402-mcp@0.22.0`, { name: "the install command", html: true, style: "margin-top:12px" })}
 <p style="color:var(--muted);font-size:var(--fs-base);margin-top:12px;">Then paste this prompt:</p>
 ${codeBlock(pack.claudePrompt, { name: "the prompt", wrap: true, style: "margin:14px 0" })}
 

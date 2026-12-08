@@ -24,7 +24,7 @@ import { mppEvmDiscoveryRails } from "./mpp-shim.js";
 import { mppOfferGateSentenceIfOffered } from "./mpp-offers.js";
 import { mppSessionsConfigured, mppSessionConfig, MPP_SESSIONS_GUIDE_SLUG } from "./mpp-sessions.js";
 import { FLAGSHIP_SLUGS, FLAGSHIP_MCP_NAMES } from "./mcp-flagship.js";
-import { creditsSalesEnabled, creditsPrepaymentPhrase } from "./credits-sales.js";
+import { creditsSalesEnabled, creditsPrepaymentPhrase, creditsPayPhrase, creditsPayShort } from "./credits-sales.js";
 import { TYPICAL_PRICE_RANGE } from "./typical-price-range.js";
 import { meteredRoutesInline, meteredFromPrice, meteredQuoteSentence, meteredTimeoutSentence, meteredDefaultModel, flatTiersLine, meteredCurl } from "./metered-lead.js";
 // The buying-at-volume guide quotes each limit from the code that enforces it.
@@ -107,7 +107,7 @@ export function evmOnlyStagesText(slugs) {
   return longOnes.length === 1 ? longOnes[0] : `${longOnes.slice(0, -1).join(", ")} and ${longOnes[longOnes.length - 1]}`;
 }
 // Every content-pipeline stage, in the order of its stage table.
-export const PIPELINE_STAGE_SLUGS = ["answer", "research", "v1-chat-metered", "tts-lite", "tts", "tts-hd", "v1-images-fast", "v1-images-pro", "v1-images-edit", "transcribe", "transcribe-pro", "srt-convert", "skill-subtitle-pipeline", "dub", "media-info", "audio-convert", "audio-normalize"];
+export const PIPELINE_STAGE_SLUGS = ["answer", "research", "v1-chat-metered", "tts-lite", "tts", "tts-hd", "v1-images-fast", "v1-images-pro", "v1-images-edit", "v1-images-edit-pro", "transcribe", "transcribe-pro", "srt-convert", "skill-subtitle-pipeline", "dub", "media-info", "audio-convert", "audio-normalize"];
 const PIPELINE_TOKEN = `{{evmOnly:${PIPELINE_STAGE_SLUGS.join(",")}}}`;
 function resolveGuideTokens(text, catalog) {
   const bySlug = catalog ? new Map(Object.values(catalog).filter((d) => d && d.slug).map((d) => [d.slug, d])) : null;
@@ -363,7 +363,7 @@ const res = await fetch("https://agent402.tools/api/hash", {
 
 Or skip all of this: paste \`https://agent402.tools/mcp\` into Claude as a
 custom connector and the free tier just works, or run
-\`npx -y agent402-mcp@0.21.2\` with an \`AGENT_KEY\` for the full catalog with spend
+\`npx -y agent402-mcp@0.22.0\` with an \`AGENT_KEY\` for the full catalog with spend
 caps enforced before any payment is signed.
 
 ## Check it yourself
@@ -949,7 +949,7 @@ The mechanics of how one paywall serves both:
       "Run hundreds or thousands of paid calls in a burst: the limits and their Retry-After, retries that never pay twice, spend caps, job links and the errors to handle.",
     md: `
 An agent that buys a thousand calls in an hour needs what a buyer of one call
-needs, at a larger scale: a price it can check before it pays, a retry that
+needs: a price it can check before it pays, a retry that
 never pays twice, a ceiling on what it spends, and limits it can plan around.
 The limits on this page are rendered from the code that enforces them.
 
@@ -958,7 +958,7 @@ The limits on this page are rendered from the code that enforces them.
 Every route and its list price is in [/api/pricing](https://agent402.tools/api/pricing)
 (free). Each row also names the chains it takes (\`networks\`, null for every
 offered chain) and, on a route that runs as a job, its \`async\` block. Read it
-at the start of each burst rather than from memory: list prices change, and
+at the start of each burst: list prices change, and
 each change is on the [changelog](https://agent402.tools/changelog).
 
 \`\`\`bash
@@ -1275,6 +1275,7 @@ or translates. Subtitle conversion and the media checks are deterministic code.
 | Voiceover | \`tts\`, \`tts-hd\` | quoted from the text, from {{price:tts}} and {{price:tts-hd}} | yes | {{jobs:tts,tts-hd}} |
 | Images | \`v1-images-fast\`, \`v1-images-pro\` | {{price:v1-images-fast}}, {{price:v1-images-pro}} | yes | {{jobs:v1-images-fast,v1-images-pro}} |
 | Image edit | \`v1-images-edit\` | {{price:v1-images-edit}} | yes | {{jobs:v1-images-edit}} |
+| Image edit, pro | \`v1-images-edit-pro\` | {{price:v1-images-edit-pro}} | yes | {{jobs:v1-images-edit-pro}} |
 | Transcription | \`transcribe\`, \`transcribe-pro\` | {{price:transcribe}}, {{price:transcribe-pro}} | yes | {{jobs:transcribe,transcribe-pro}} |
 | Subtitles | \`srt-convert\` | {{price:srt-convert}}, or free with proof-of-work | no | {{jobs:srt-convert}} |
 | Subtitles in one call | \`skill-subtitle-pipeline\` | {{price:skill-subtitle-pipeline}} | yes | {{jobs:skill-subtitle-pipeline}} |
@@ -1468,8 +1469,7 @@ const track = await a.call("audio-convert", { url: "https://agent402.tools/fixtu
 ## End to end
 
 The stages that read a URL (transcription, the media checks) need the audio
-at a public address, so the flow puts each file where your pipeline already
-keeps its media. Stages that need only the script run side by side.
+at a public address, so put each file where your pipeline keeps its media. Stages that need only the script run side by side.
 
 \`\`\`js
 // Your storage: put the bytes somewhere public and return the URL.
@@ -2916,7 +2916,7 @@ Agent402 opens two doors to an agent host:
   which pays wallet-only tools from a wallet when \`AGENT_KEY\` is set (an EVM
   key holding USDC; \`SOLANA_AGENT_KEY\` pays on Solana).
 
-${CREDITS_ON ? `A prepaid credits key works too: buy a pack by card at
+${CREDITS_ON ? `A prepaid credits key works too: buy a pack by ${creditsPayPhrase()} at
 [agent402.tools/credits](https://agent402.tools/credits); the key (\`a402_…\`)
 is shown once and emailed, and it goes in \`AGENT402_CREDITS_KEY\` in place of
 \`AGENT_KEY\` in every stdio block below.` : `Already hold a credits key (\`a402_…\`) from before? It keeps working: put it
@@ -3006,8 +3006,8 @@ claude mcp add --transport http -s user agent402 https://agent402.tools/mcp
 Paid tools from a wallet, through the stdio server:
 
 \`\`\`bash
-npx -y agent402-mcp@0.21.2 setup   # asks for the key once (hidden), stores it in the OS keychain
-claude mcp add agent402 -s user -- npx -y agent402-mcp@0.21.2
+npx -y agent402-mcp@0.22.0 setup   # asks for the key once (hidden), stores it in the OS keychain
+claude mcp add agent402 -s user -- npx -y agent402-mcp@0.22.0
 \`\`\`
 
 Or in \`.mcp.json\` at the project root:
@@ -3017,7 +3017,7 @@ Or in \`.mcp.json\` at the project root:
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.21.2"],
+      "args": ["-y", "agent402-mcp@0.22.0"],
       "env": { "AGENT_KEY": "\${AGENT_KEY}" }
     }
   }
@@ -3039,7 +3039,7 @@ Paid tools from a wallet:
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.21.2"],
+      "args": ["-y", "agent402-mcp@0.22.0"],
       "env": { "AGENT_KEY": "0x..." }
     }
   }
@@ -3257,7 +3257,7 @@ Paid tools from a wallet, the key in a prompted input:
     "agent402": {
       "type": "stdio",
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.21.2"],
+      "args": ["-y", "agent402-mcp@0.22.0"],
       "env": { "AGENT_KEY": "\${input:agent402-key}" }
     }
   }
@@ -3279,7 +3279,7 @@ Paid tools from a wallet, the key read from the environment:
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.21.2"],
+      "args": ["-y", "agent402-mcp@0.22.0"],
       "env": { "AGENT_KEY": "\${env:AGENT_KEY}" }
     }
   }
@@ -3305,7 +3305,7 @@ Paid tools from a wallet:
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.21.2"],
+      "args": ["-y", "agent402-mcp@0.22.0"],
       "env": { "AGENT_KEY": "0x..." },
       "disabled": false,
       "autoApprove": []
@@ -3339,7 +3339,7 @@ Paid tools from a wallet:
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.21.2"],
+      "args": ["-y", "agent402-mcp@0.22.0"],
       "env": { "AGENT_KEY": "0x..." },
       "alwaysAllow": [],
       "disabled": false
@@ -3361,7 +3361,7 @@ Paid tools from a wallet, in \`~/.codex/config.toml\`:
 \`\`\`toml
 [mcp_servers.agent402]
 command = "npx"
-args = ["-y", "agent402-mcp@0.21.2"]
+args = ["-y", "agent402-mcp@0.22.0"]
 env = { AGENT_KEY = "0x..." }
 \`\`\`
 
@@ -3402,7 +3402,7 @@ Paid tools from a wallet, in \`~/.gemini/settings.json\`:
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.21.2"],
+      "args": ["-y", "agent402-mcp@0.22.0"],
       "env": { "AGENT_KEY": "0x..." }
     }
   }
@@ -3420,20 +3420,20 @@ and the router. Why pay here, with the proof links:
   {
     slug: "openclaw-model-provider",
     metaDescription: "Point OpenClaw at Agent402's OpenAI-compatible gateway and pay per call in USDC from a wallet over x402, with a plugin that sets up the provider.",
-    title: CREDITS_ON ? "Use Agent402 as your OpenClaw model provider - pay by card, no wallet" : "Use Agent402 as your OpenClaw model provider - pay per call",
+    title: CREDITS_ON ? `Use Agent402 as your OpenClaw model provider - pay by ${creditsPayShort()}, no wallet` : "Use Agent402 as your OpenClaw model provider - pay per call",
     seoTitle: "Agent402 as your OpenClaw model provider",
     description:
       CREDITS_ON
-        ? "Point OpenClaw at Agent402's OpenAI-compatible gateway with a prepaid credits key: one config block, auto-routed models at a flat per-call price, paid by card. Or pay per call in USDC from a wallet over x402."
+        ? "Point OpenClaw at Agent402's OpenAI-compatible gateway with a prepaid credits key: one config block, auto-routed models at a flat per-call price, paid by " + creditsPayPhrase() + ". Or pay per call in USDC from a wallet over x402."
         : "Point OpenClaw at Agent402's OpenAI-compatible gateway and pay per call in USDC from a wallet over x402: the agent402-model-provider plugin mints the wallet and writes the provider block. A credits key bought earlier still works in the plain config block.",
     md: `
 [OpenClaw](https://openclaw.ai) talks to any OpenAI-compatible provider through
-one block in \`openclaw.json\`. Agent402's LLM gateway is one of those. ${CREDITS_ON ? `It can be paid **by card**, through a prepaid credits key, so an agent
+one block in \`openclaw.json\`. Agent402's LLM gateway is one of those. ${CREDITS_ON ? `It can be paid **by ${creditsPayPhrase()}**, through a prepaid credits key, so an agent
 runs without a crypto wallet. USDC over x402 works too, if you'd rather.
 
-## 1. Get a credits key (card, two minutes)
+## 1. Get a credits key (${creditsPayShort()}, two minutes)
 
-Buy a pack at [agent402.tools/credits](https://agent402.tools/credits) by card.
+Buy a pack at [agent402.tools/credits](https://agent402.tools/credits) by ${creditsPayPhrase()}.
 The key (\`a402_…\`) is shown once on the thanks page and emailed. It spends on
 any paid route, including every gateway tier below, and
 \`GET /api/credits/balance\` (Bearer) reports what is left.` : `New credits keys are not on sale, so the
@@ -3643,6 +3643,19 @@ ${ledgerFooterCompact()}`;
   return ledgerShell({ title, description, canonical, baseUrl, activePath: "__none__", jsonLd: [jsonLd, crumbs.ld], extraCss: GUIDE_INDEX_CSS, body });
 }
 
+/** A guide's markdown copy (/guides/<slug>.md, or /guides/<slug> with an
+ *  Accept that prefers text/markdown): the same text the page renders, tokens
+ *  resolved, with its site-relative links made absolute. Null when the guide is not shown. */
+export function guideMarkdown(baseUrl, slug, catalog = null) {
+  const found = visibleGuides().find((x) => x.slug === slug);
+  if (!found) return null;
+  const md = typeof found.md === "function" ? found.md() : found.md;
+  const title = resolveRailCountTokens(found.title);
+  const description = resolveGuideTokens(found.description, catalog);
+  const body = String(resolveGuideTokens(md, catalog)).replace(/\]\(\/(?!\/)/g, `](${baseUrl}/`).trim();
+  return `# ${title}\n\n${description}\n\n${body}\n\nPage: ${baseUrl}/guides/${found.slug}\n`;
+}
+
 export function guidePage(baseUrl, slug, catalog = null) {
   const found = visibleGuides().find((x) => x.slug === slug);
   if (!found) return null;
@@ -3677,7 +3690,7 @@ export function guidePage(baseUrl, slug, catalog = null) {
 </div>
 ${ledgerFooterCompact()}`;
 
-  return ledgerShell({ title, description: firstFit([g.metaDescription, g.description]) || g.description, canonical, baseUrl, activePath: "__none__", jsonLd: [jsonLd, crumbs.ld], extraCss: GUIDE_PAGE_CSS, body, article: articleDates(`/guides/${g.slug}`) });
+  return ledgerShell({ title, description: firstFit([g.metaDescription, g.description]) || g.description, canonical, baseUrl, activePath: "__none__", jsonLd: [jsonLd, crumbs.ld], extraCss: GUIDE_PAGE_CSS, body, article: articleDates(`/guides/${g.slug}`), alternates: [{ type: "text/markdown", href: `${canonical}.md` }] });
 }
 
 export const guideSlugs = () => visibleGuides().map((g) => g.slug);

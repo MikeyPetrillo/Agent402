@@ -128,6 +128,8 @@ const NETWORK = new Set([
   "/api/summarize",
   // image-describe: one model call a picture; the room-types pack runs it.
   "/api/image-describe", "/api/skill/room-types",
+  // character-sheet: two image tier calls (503 without OPENROUTER_API_KEY, so the pack is refused uncharged).
+  "/api/skill/character-sheet",
   // second-opinion: several model calls (503 without OPENROUTER_API_KEY).
   "/api/second-opinion",
   // document-brief skill pack: same reasoning, one hop up (it calls

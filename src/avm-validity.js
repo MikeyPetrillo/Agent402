@@ -17,6 +17,7 @@ import algosdk from "algosdk";
 import { paymentHeaderOf } from "./payer.js";
 import { ALGORAND_ALGOD_BASES, getJsonAcross } from "./revenue-live.js";
 import { decodePaymentHeader } from "./payment-header.js";
+import { packRunSeconds } from "./pack-step-guards.js";
 
 const AVG_ROUND_SECONDS = 2.8;
 
@@ -42,7 +43,7 @@ export const SLOW_TOOL_SECONDS = {
   "ticker-pack": 300, "token-brief": 300, "recall-report": 300, "contractor-report": 300, "insider-report": 300, "filing-report": 300, "market-brief": 300,
   // Media tiers + the crawler. The media ones are EVM-only (longRunning), but a
   // hand-built AVM payment must still be refused up front rather than burn the run.
-  "v1-images-fast": 240, "v1-images-pro": 240, "v1-images-edit": 240, "v1-videos": 300, "image-animate": 300, "v1-videos-clip": 300, "image-animate-clip": 300,
+  "v1-images-fast": 240, "v1-images-pro": 240, "v1-images-edit": 240, "v1-images-edit-pro": 240, "v1-videos": 300, "image-animate": 300, "v1-videos-clip": 300, "image-animate-clip": 300,
   "site-crawl": 40, "site-map": 20,
   // Pays an outside seller from our Base wallet and runs to its own 55 s
   // deadline (see DEADLINE_MS in seller-payability-kit.js). EVM-exact only via
@@ -58,7 +59,10 @@ export const SLOW_TOOL_SECONDS = {
   "dub": 60,
 };
 
-export const requiredSecondsFor = (slug) => SLOW_TOOL_SECONDS[slug] ?? DEFAULT_REQUIRED_SECONDS;
+// A skill pack needs the window its steps need (src/pack-step-guards.js: a
+// chain's steps one after another, so their sum), never less than the default.
+export const requiredSecondsFor = (slug) => (Object.hasOwn(SLOW_TOOL_SECONDS, slug) ? SLOW_TOOL_SECONDS[slug] : null)
+  ?? Math.max(DEFAULT_REQUIRED_SECONDS, packRunSeconds(slug, (s) => (Object.hasOwn(SLOW_TOOL_SECONDS, s) ? SLOW_TOOL_SECONDS[s] : 0)));
 
 /**
  * Extract lastValid (bigint) of the buyer's payment txn from an x402 payment

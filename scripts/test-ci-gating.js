@@ -263,7 +263,8 @@ for (const [name, j] of Object.entries(jobs)) {
     const own = Object.entries(jobsFor(c).jobs);
     // The listing pass alone also runs on the weekly schedule (asserted above).
     const gate = c === "listing-pass" ? `\\(?inputs\\.job == '${c}' \\|\\| github\\.event_name == 'schedule'\\)?` : `inputs\\.job == '${c}'`;
-    ok(own.length >= 1 && own.every(([, j]) => new RegExp(`^(always\\(\\) && )?${gate}$`).test(String(j.if || ""))), `choice ${c} runs only its own job(s), each gated on the choice`);
+    // A page job also waits on its spending job having started (approval given).
+    ok(own.length >= 1 && own.every(([, j]) => new RegExp(`^(always\\(\\) && )?${gate}( && needs\\.[a-z-]+\\.outputs\\.started == 'true')?$`).test(String(j.if || ""))), `choice ${c} runs only its own job(s), each gated on the choice`);
     ok(own.some(([, j]) => j.environment === "spending"), `choice ${c} keeps the spending environment's approval`);
   }
   ok(Object.values(spend.jobs || {}).every((j) => /inputs\.job == '/.test(String(j.if || ""))), "every spend.yml job is gated on the job choice");
@@ -273,19 +274,24 @@ for (const [name, j] of Object.entries(jobs)) {
   ok(/bazaar-base/.test(String(inputs.legs?.default || "")) && /bazaar-solana/.test(String(inputs.legs?.default || "")) && /payai-solana/.test(String(inputs.legs?.default || "")) && /payai-base/.test(String(inputs.legs?.default || "")), "its default legs cover both registries on both chains");
   const ljobs = listing.jobs || {};
   const spender = Object.values(ljobs).find((j) => (j.steps || []).some((st) => /registry-listing-pass\.js/.test(String(st.run || ""))));
-  ok(Object.values(ljobs).length === 2 && Object.values(ljobs).every((j) => JSON.stringify(j.permissions) === JSON.stringify({ contents: "read", issues: "write", actions: "read" })), "its token can read the tree and artifacts and write issues, nothing else");
+  // Each job's token holds what that job does and no more: the pass (which
+  // installs packages) reads the tree and artifacts, and the report job,
+  // which installs nothing, writes the issue.
+  const perms = Object.fromEntries(Object.entries(ljobs).map(([n, j]) => [n, JSON.stringify(j.permissions)]));
+  ok(Object.keys(ljobs).sort().join() === "listing-pass,listing-pass-report" && perms["listing-pass"] === JSON.stringify({ contents: "read", actions: "read" }) && perms["listing-pass-report"] === JSON.stringify({ contents: "read", issues: "write" }), `its jobs' tokens: the pass reads the tree and artifacts, the report writes issues (${JSON.stringify(perms)})`);
   ok(!!spender?.concurrency?.group && spender?.concurrency?.["cancel-in-progress"] === false, "one run at a time: a second run queues behind the first instead of racing the burner's nonces");
   ok(!!spender, "a job in the listing workflow runs the pass");
   ok(String(spender?.environment || "") === "spending", "that job carries the spending environment");
   const run = (spender?.steps || []).map((st) => String(st.run || "")).join("\n");
   ok(/scripts\/registry-listing-pass\.js --registry "\$REGISTRY" --chain "\$CHAIN" --live --include-upstream --max-spend "\$MAX_SPEND_USD" \$\{MAX_PRICE_USD:\+--max-price "\$MAX_PRICE_USD"\}/.test(run), "it runs each leg live, vendor-calling routes included, under the run ceiling, with the per-route cap only when one is given");
-  // The purchase memory: downloaded before the buy step, with the workflow
-  // token only, and handed to every leg with the 14-day window.
+  // The purchase memory: downloaded before the install and the buy step,
+  // with the workflow token only, and handed to every leg with the 14-day window.
   const steps = spender?.steps || [];
   const memAt = steps.findIndex((st) => /node scripts\/listing-pass-memory\.js --out bought --days 14\b/.test(String(st.run || "")));
   const buyAt = steps.findIndex((st) => /registry-listing-pass\.js/.test(String(st.run || "")));
-  ok(memAt >= 0 && memAt < buyAt, "the purchase memory is downloaded before the step that spends");
-  ok(memAt >= 0 && JSON.stringify(steps[memAt].env || {}) === JSON.stringify({ GH_TOKEN: "${{ github.token }}" }) && !steps[memAt].if && steps[memAt]["continue-on-error"] !== true, "the download carries the workflow token and no wallet secret, and a failed download stops the job");
+  const installAt = steps.findIndex((st) => /\bnpm (ci|install)\b/.test(String(st.run || "")));
+  ok(memAt >= 0 && memAt < installAt && installAt < buyAt, "the purchase memory is downloaded before the install, and the install before the step that spends");
+  ok(memAt >= 0 && JSON.stringify(steps[memAt].env || {}) === JSON.stringify({ GH_TOKEN: "${{ github.token }}" }) && !steps[memAt].if && steps[memAt]["continue-on-error"] !== true && steps.filter((st) => "GH_TOKEN" in (st.env || {})).length === 1, "the download alone carries the workflow token, no wallet secret, and a failed download stops the job");
   ok(/--bought bought --rebuy-after-days 14 /.test(run), "every leg reads the memory with the 14-day window");
   ok(/--inputs scripts\/listing-inputs\.json /.test(run) && existsSync(new URL("./listing-inputs.json", import.meta.url)), "every leg buys with the committed purposeful inputs");
   const uploads = (wf) => Object.values(wf.jobs || {}).flatMap((j) => j.steps || []).filter((st) => /actions\/upload-artifact@/.test(String(st.uses || "")));

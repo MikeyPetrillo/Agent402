@@ -4,6 +4,7 @@
 //   log-timestamps  find the timestamps in log text and write each as ISO UTC
 //   csv-aggregate   count, sum, mean, min, max and distinct per CSV column, optional group-by
 //   json-lint       the first JSON syntax error with line, column, offset and excerpt
+//   csv-schema-map  map a CSV's headers onto an import schema and check every mapped cell
 // All pure CPU: no network, no key, no model -> proof-of-work eligible
 // (src/free-tier.js). Every reader is one pass over a capped input.
 import { gunzipSync, inflateSync } from "node:zlib";
@@ -592,6 +593,431 @@ function csvAggregate(input) {
 }
 
 // ============================================================================
+// csv-schema-map
+// ============================================================================
+// A vendor's CSV, a target import schema: which header feeds which field, and
+// which cells would fail the import. The mapping is one-to-one, strongest
+// match first (exact name, then the same name once case, spaces, underscores
+// and dashes are set aside, then the field's own aliases, then a short list of
+// common header synonyms, then edit distance); every pair is scored and the
+// kind of match is named, so a caller can accept or override each one.
+const MAP_CSV_MAX = 100_000;
+const MAP_COLS = 200;
+const MAP_FIELDS = 100;
+const MAP_NAME_MAX = 200;
+// Edit distance is measured on names of at most this many characters (after
+// normalizing): one machine word per name, so the pair work is bounded.
+const MAP_FUZZY_LEN = 32;
+const MAP_ALIASES_MAX = 20;
+const MAP_ENUM_MAX = 200;
+const MAP_VALUE_SHOWN = 80;
+const MAP_TYPES = new Set(["string", "number", "integer", "boolean", "null", "object", "array"]);
+const MAP_FORMATS = new Set(["date", "date-time", "email", "uri"]);
+const MAP_READ_KEYWORDS = new Set(["type", "format", "enum", "const", "minimum", "maximum", "minLength", "maxLength", "aliases", "x-aliases", "description", "title", "default", "examples"]);
+const MAP_SCORE = { exact: 1, normalized: 0.98, alias: 0.95, synonym: 0.9 };
+
+// Header words read as one word before names are compared.
+const MAP_WORD = new Map(Object.entries({
+  qty: "quantity", amt: "amount", desc: "description", descr: "description", addr: "address", num: "number", no: "number",
+  nbr: "number", nr: "number", "#": "number", tel: "phone", telephone: "phone", ccy: "currency", cust: "customer",
+  acct: "account", dt: "date", ts: "timestamp", pct: "percent", org: "organization", co: "company", ref: "reference",
+  mob: "mobile", cell: "mobile", zipcode: "zip", postcode: "zip", mail: "email",
+}));
+// Names that mean the same field in import files (each group is compared after
+// normalizing, so "E-mail Address" and "email_address" read alike).
+const MAP_SYNONYMS = [
+  ["email", "email address", "e mail", "e mail address", "contact email"],
+  ["phone", "phone number", "mobile", "mobile number", "contact number"],
+  ["first name", "firstname", "given name", "fname", "forename"],
+  ["last name", "lastname", "surname", "family name", "lname"],
+  ["name", "full name", "contact name"],
+  ["company", "company name", "organization", "organization name", "business", "business name", "vendor", "vendor name", "supplier", "supplier name", "employer"],
+  ["address", "street", "street address", "address 1", "address line 1", "address1"],
+  ["address 2", "address line 2", "address2", "suite"],
+  ["city", "town", "locality"],
+  ["state", "province", "region", "state province"],
+  ["zip", "zip code", "postal code", "postal", "post code"],
+  ["country", "country code", "nation"],
+  ["price", "unit price", "unit cost", "cost", "rate"],
+  ["quantity", "units", "count", "pieces"],
+  ["sku", "item number", "item code", "product code", "part number", "product number", "article number"],
+  ["description", "item description", "product description", "details", "memo"],
+  ["amount", "total", "total amount", "grand total", "line total", "net amount"],
+  ["currency", "currency code"],
+  ["tax", "vat", "sales tax", "tax amount"],
+  ["invoice number", "invoice", "invoice id", "bill number"],
+  ["order number", "order id", "po number", "purchase order", "purchase order number"],
+  ["customer id", "client id", "customer number", "account number", "account id"],
+  ["website", "url", "web site", "homepage", "web address", "domain"],
+  ["notes", "note", "comments", "comment", "remarks"],
+  ["date", "transaction date", "invoice date", "order date"],
+  ["due date", "payment due", "due"],
+  ["created at", "created", "creation date", "date created"],
+  ["updated at", "updated", "modified", "last modified", "date modified"],
+  ["date of birth", "dob", "birth date", "birthday"],
+  ["id", "identifier", "record id", "key"],
+  ["status", "stage"],
+  ["title", "job title", "position", "role"],
+];
+
+function mapWords(s) {
+  // camelCase and digits split into words; every other mark is a space.
+  const spaced = String(s).normalize("NFKC").replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/([A-Za-z])([0-9])/g, "$1 $2").toLowerCase();
+  const words = [];
+  let w = "";
+  for (const ch of spaced) {
+    if (ch === "#") { if (w) words.push(w); words.push("#"); w = ""; }
+    else if (/[\p{L}\p{N}]/u.test(ch)) w += ch;
+    else if (w) { words.push(w); w = ""; }
+  }
+  if (w) words.push(w);
+  return words.map((x) => MAP_WORD.get(x) ?? x).filter((x) => x !== "e" || words.length === 1);
+}
+const mapNorm = (s) => mapWords(s).join(" ");
+const MAP_SYNONYM_OF = new Map();
+MAP_SYNONYMS.forEach((group, i) => { for (const n of group) { const k = mapNorm(n); if (!MAP_SYNONYM_OF.has(k)) MAP_SYNONYM_OF.set(k, i); } });
+
+// Levenshtein distance by the bit-parallel method (Myers, as Hyyro writes it
+// for whole strings): one 32-bit word holds a name of up to MAP_FUZZY_LEN
+// characters, so a pair costs one step per character of the other name.
+function patternBits(p) {
+  const peq = new Map();
+  for (let i = 0; i < p.length; i++) { const c = p.charCodeAt(i); peq.set(c, (peq.get(c) || 0) | (1 << i)); }
+  return peq;
+}
+function bitDistance(peq, m, text) {
+  let pv = -1, mv = 0, score = m;
+  const last = 1 << (m - 1);
+  for (let j = 0; j < text.length; j++) {
+    const eq = peq.get(text.charCodeAt(j)) || 0;
+    const xv = eq | mv;
+    const xh = (((eq & pv) + pv) ^ pv) | eq;
+    let ph = mv | ~(xh | pv);
+    let mh = pv & xh;
+    if (ph & last) score++;
+    else if (mh & last) score--;
+    ph = (ph << 1) | 1;
+    mh = mh << 1;
+    pv = mh | ~(xv | ph);
+    mv = ph & xv;
+  }
+  return score;
+}
+
+// A name's normalized form (NFKC, then words) may grow past the name: one
+// character can expand 18 times (U+FDFA). A field name or alias whose
+// normalized form is past this is refused, naming it, so a match never
+// compares long expansions; a header past it matches by its exact text only.
+const MAP_NORM_MAX = 4 * MAP_NAME_MAX;
+function mapNormChecked(v, label, what) {
+  const n = mapNorm(v);
+  if (n.length > MAP_NORM_MAX) throw bad(`"${label}" ${what} "${v.slice(0, 40)}..." expands past ${MAP_NORM_MAX} characters once normalized`);
+  return n;
+}
+function mapNameOf(v, label) {
+  if (typeof v !== "string" || !v.trim()) throw bad(`"${label}" names a field with an empty or non-text name`);
+  if (v.length > MAP_NAME_MAX) throw bad(`"${label}" has a field name over ${MAP_NAME_MAX} characters`);
+  mapNormChecked(v.trim(), label, "has a field name");
+  return v.trim();
+}
+
+// One field spec from either shape (a JSON Schema property or a fields-list
+// entry), checked. Keywords this tool does not apply are listed, never guessed.
+function mapFieldSpec(name, spec, required, label, ignored) {
+  if (spec === undefined || spec === null || spec === true) spec = {};
+  if (typeof spec !== "object" || Array.isArray(spec)) throw bad(`"${label}" field "${name.slice(0, 80)}" must be an object`);
+  const out = { name, required, types: null, format: null, enum: null, aliases: [] };
+  for (const key of Object.keys(spec)) {
+    if (!MAP_READ_KEYWORDS.has(key) && key !== "name" && key !== "required") ignored.add(key);
+  }
+  if (spec.type !== undefined) {
+    const list = Array.isArray(spec.type) ? spec.type : [spec.type];
+    if (!list.length || list.length > 7 || !list.every((t) => typeof t === "string" && MAP_TYPES.has(t))) throw bad(`"${label}" field "${name.slice(0, 80)}" has a type other than string, number, integer, boolean, null, object or array`);
+    out.types = new Set(list);
+  }
+  if (spec.format !== undefined) {
+    if (typeof spec.format !== "string") throw bad(`"${label}" field "${name.slice(0, 80)}" has a format that is not text`);
+    if (MAP_FORMATS.has(spec.format)) out.format = spec.format; else ignored.add(`format:${spec.format.slice(0, 40)}`);
+  }
+  const en = spec.enum !== undefined ? spec.enum : spec.const !== undefined ? [spec.const] : undefined;
+  if (en !== undefined) {
+    if (!Array.isArray(en) || !en.length || en.length > MAP_ENUM_MAX || !en.every((x) => x === null || ["string", "number", "boolean"].includes(typeof x))) throw bad(`"${label}" field "${name.slice(0, 80)}" has an enum that is not a list of 1-${MAP_ENUM_MAX} strings, numbers or booleans`);
+    out.enum = new Set(en.map((x) => (x === null ? "" : String(x).slice(0, 500))));
+  }
+  for (const k of ["minimum", "maximum", "minLength", "maxLength"]) {
+    if (spec[k] === undefined) continue;
+    if (typeof spec[k] !== "number" || !Number.isFinite(spec[k])) throw bad(`"${label}" field "${name.slice(0, 80)}" has a ${k} that is not a number`);
+    out[k] = spec[k];
+  }
+  const al = spec.aliases ?? spec["x-aliases"];
+  if (al !== undefined) {
+    if (!Array.isArray(al) || al.length > MAP_ALIASES_MAX || !al.every((x) => typeof x === "string" && x.length <= MAP_NAME_MAX)) throw bad(`"${label}" field "${name.slice(0, 80)}" has aliases that are not a list of at most ${MAP_ALIASES_MAX} names`);
+    out.aliases = al.map((x) => x.trim()).filter(Boolean);
+    for (const a of out.aliases) mapNormChecked(a, label, `field "${name.slice(0, 80)}" has an alias`);
+  }
+  return out;
+}
+
+function mapSchemaOf(input) {
+  let raw = input?.schema ?? input?.fields;
+  const label = input?.schema !== undefined && input?.schema !== null ? "schema" : "fields";
+  if (raw === undefined || raw === null || raw === "") throw bad('"schema" is required: a JSON Schema object with properties (and required), or a list of fields');
+  if (typeof raw === "string") {
+    if (raw.length > MAP_CSV_MAX) throw bad(`"${label}" exceeds ${MAP_CSV_MAX} characters`);
+    try { raw = JSON.parse(raw); } catch { throw bad(`"${label}" is text that is not JSON`); }
+  }
+  const ignored = new Set();
+  const fields = [];
+  const seen = new Set();
+  const add = (f) => {
+    if (seen.has(f.name)) throw bad(`"${label}" lists the field "${f.name.slice(0, 80)}" twice`);
+    seen.add(f.name);
+    fields.push(f);
+    if (fields.length > MAP_FIELDS) throw bad(`"${label}" has more than ${MAP_FIELDS} fields`);
+  };
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (typeof item === "string") { add(mapFieldSpec(mapNameOf(item, label), {}, false, label, ignored)); continue; }
+      if (!item || typeof item !== "object" || Array.isArray(item)) throw bad(`"${label}" must list fields as names or objects with a name`);
+      const name = mapNameOf(item.name, label);
+      if (item.required !== undefined && typeof item.required !== "boolean") throw bad(`"${label}" field "${name.slice(0, 80)}" has a required that is not true or false`);
+      add(mapFieldSpec(name, item, item.required === true, label, ignored));
+    }
+  } else if (raw && typeof raw === "object") {
+    const props = raw.properties;
+    if (!props || typeof props !== "object" || Array.isArray(props)) throw bad(`"${label}" must be a JSON Schema object with properties, or a list of fields`);
+    const req = raw.required === undefined ? [] : raw.required;
+    if (!Array.isArray(req) || !req.every((x) => typeof x === "string")) throw bad(`"${label}" required must be a list of field names`);
+    for (const key of Object.keys(raw)) if (!["type", "properties", "required", "title", "description", "$schema", "additionalProperties"].includes(key)) ignored.add(key);
+    const keys = Object.keys(props);
+    if (keys.length > MAP_FIELDS) throw bad(`"${label}" has more than ${MAP_FIELDS} fields`);
+    for (const r of req) if (!Object.prototype.hasOwnProperty.call(props, r)) throw bad(`"${label}" requires "${r.slice(0, 80)}", which is not among its properties`);
+    const reqSet = new Set(req);
+    for (const k of keys) add(mapFieldSpec(mapNameOf(k, label), props[k], reqSet.has(k), label, ignored));
+  } else {
+    throw bad(`"${label}" must be a JSON Schema object with properties, or a list of fields`);
+  }
+  if (!fields.length) throw bad(`"${label}" names no fields`);
+  return { fields, ignored: [...ignored].sort() };
+}
+
+// A header as an answer lists it beside each error or alternative: long names
+// are cut, so a repeated header never multiplies the answer past its input.
+const shownHeader = (h) => (h.length > MAP_NAME_MAX ? `${h.slice(0, MAP_NAME_MAX)}...` : h);
+
+// Every header-field pair that matches at all, strongest kind first.
+function mapCandidates(header, fields, minScore) {
+  // Each header is normalized once, with its space-free form, before the
+  // field-by-header loop. A header whose normalized form is past MAP_NORM_MAX
+  // can equal no field name, alias or synonym (each is at most that) and is
+  // past the fuzzy length, so it takes part only by its exact text.
+  const hn = header.map((h) => {
+    const n = mapNorm(h);
+    const norm = n.length > MAP_NORM_MAX ? "" : n;
+    return { raw: h, norm, compact: norm.replace(/ /g, "") };
+  });
+  const out = [];
+  fields.forEach((f, fi) => {
+    const fn = mapNorm(f.name);
+    const aliasNorms = new Set(f.aliases.map(mapNorm));
+    const fSyn = MAP_SYNONYM_OF.get(fn);
+    const fCompact = fn.replace(/ /g, "");
+    const fBits = fCompact && fCompact.length <= MAP_FUZZY_LEN ? patternBits(fCompact) : null;
+    hn.forEach((h, hi) => {
+      let match = null, score = 0;
+      if (h.raw === f.name) { match = "exact"; score = MAP_SCORE.exact; }
+      else if (h.norm && h.norm === fn) { match = "normalized"; score = MAP_SCORE.normalized; }
+      else if (h.norm && (aliasNorms.has(h.norm) || f.aliases.includes(h.raw))) { match = "alias"; score = MAP_SCORE.alias; }
+      else if (h.norm && fSyn !== undefined && MAP_SYNONYM_OF.get(h.norm) === fSyn) { match = "synonym"; score = MAP_SCORE.synonym; }
+      else if (h.norm) {
+        const a = h.compact, b = fCompact;
+        if (a && b && a.length <= MAP_FUZZY_LEN && b.length <= MAP_FUZZY_LEN) {
+          const len = Math.max(a.length, b.length);
+          const cap = Math.floor((1 - minScore) * len);
+          const d = Math.abs(a.length - b.length) > cap ? cap + 1 : bitDistance(fBits, b.length, a);
+          if (d <= cap) {
+            // Below every named kind: an edit-distance pair never outranks a name match.
+            const sim = 1 - d / len;
+            match = "fuzzy"; score = Number((sim * 0.85).toFixed(3));
+          }
+        }
+      }
+      if (match) out.push({ fi, hi, match, score });
+    });
+  });
+  // Strongest first; ties go to the earlier field, then the earlier column.
+  out.sort((x, y) => y.score - x.score || x.fi - y.fi || x.hi - y.hi);
+  return out;
+}
+
+const MAP_BOOL = new Map([["true", true], ["false", false], ["yes", true], ["no", false], ["y", true], ["n", false], ["t", true], ["f", false], ["1", true], ["0", false]]);
+const MAP_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const MAP_DATETIME_RE = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:?\d{2})?$/i;
+const MAP_EMAIL_RE = /^[^\s@]{1,64}@[^\s@.][^\s@]{0,253}\.[^\s@.]{2,63}$/;
+
+function validDate(y, m, d) {
+  const dt = new Date(Date.UTC(+y, +m - 1, +d));
+  return dt.getUTCFullYear() === +y && dt.getUTCMonth() === +m - 1 && dt.getUTCDate() === +d;
+}
+
+// The typed value of one cell under its field, or the reason it fails.
+function mapCell(f, v) {
+  const s = v.trim();
+  if (s === "") {
+    if (f.required) return { error: "required", expected: "a value" };
+    return { value: null };
+  }
+  const types = f.types;
+  let value = s, typed = false;
+  if (types) {
+    const tries = [];
+    if (types.has("integer")) tries.push("integer");
+    if (types.has("number")) tries.push("number");
+    if (types.has("boolean")) tries.push("boolean");
+    if (types.has("object") || types.has("array")) tries.push("json");
+    if (types.has("string")) tries.push("string");
+    for (const t of tries) {
+      if (t === "integer" || t === "number") {
+        const n = numberOf(s);
+        if (n !== null && Number.isFinite(n) && (t === "number" || Number.isInteger(n))) { value = n; typed = true; break; }
+      } else if (t === "boolean") {
+        const b = MAP_BOOL.get(s.toLowerCase());
+        if (b !== undefined) { value = b; typed = true; break; }
+      } else if (t === "json") {
+        if (s[0] === "{" || s[0] === "[") {
+          let j; try { j = JSON.parse(s); } catch { j = undefined; }
+          if (j !== undefined && ((types.has("array") && Array.isArray(j)) || (types.has("object") && j && typeof j === "object" && !Array.isArray(j)))) { value = j; typed = true; break; }
+        }
+      } else { value = s; typed = true; break; }
+    }
+    if (!typed) return { error: "type", expected: [...types].filter((t) => t !== "null").join(" or ") || "an empty cell" };
+  }
+  if (typeof value === "string") {
+    if (f.format === "date") { const m = MAP_DATE_RE.exec(value); if (!m || !validDate(m[1], m[2], m[3])) return { error: "format", expected: "a date as YYYY-MM-DD" }; }
+    else if (f.format === "date-time") { const m = value.length <= 40 ? MAP_DATETIME_RE.exec(value) : null; if (!m || !validDate(m[1], m[2], m[3]) || +m[4] > 23 || +m[5] > 59 || (m[6] !== undefined && +m[6] > 60)) return { error: "format", expected: "an ISO 8601 date-time" }; }
+    else if (f.format === "email") { if (value.length > 320 || !MAP_EMAIL_RE.test(value)) return { error: "format", expected: "an email address" }; }
+    else if (f.format === "uri") { let u = null; try { u = new URL(value); } catch { u = null; } if (!u || !/^[a-z][a-z0-9+.-]*:$/i.test(u.protocol)) return { error: "format", expected: "an absolute URI" }; }
+    if (f.minLength !== undefined && [...value].length < f.minLength) return { error: "minLength", expected: `at least ${f.minLength} characters` };
+    if (f.maxLength !== undefined && [...value].length > f.maxLength) return { error: "maxLength", expected: `at most ${f.maxLength} characters` };
+  }
+  if (typeof value === "number") {
+    if (f.minimum !== undefined && value < f.minimum) return { error: "minimum", expected: `at least ${f.minimum}` };
+    if (f.maximum !== undefined && value > f.maximum) return { error: "maximum", expected: `at most ${f.maximum}` };
+  }
+  if (f.enum && !f.enum.has(typeof value === "object" ? s : String(value)) && !f.enum.has(s)) return { error: "enum", expected: `one of ${[...f.enum].slice(0, 10).map((x) => JSON.stringify(x)).join(", ")}${f.enum.size > 10 ? ", ..." : ""}` };
+  return { value };
+}
+
+function csvSchemaMap(input) {
+  const text = textField(input, "csv", { max: MAP_CSV_MAX });
+  const { delimiter, note: delimiterNote } = csvDelimiterOf(input.delimiter);
+  const grid = parseCsv(text, delimiter).filter((r) => !(r.length === 1 && r[0] === ""));
+  if (!grid.length) throw bad('"csv" is empty');
+  const header = headerNames(grid[0]);
+  if (header.length > MAP_COLS) throw bad(`"csv" has more than ${MAP_COLS} columns`);
+  const { fields, ignored } = mapSchemaOf(input);
+  const minScoreRaw = input?.minScore;
+  let minScore = 0.75;
+  if (minScoreRaw !== undefined && minScoreRaw !== null && minScoreRaw !== "") {
+    const n = typeof minScoreRaw === "number" ? minScoreRaw : typeof minScoreRaw === "string" && /^\s*(?:0(?:\.\d{1,6})?|1(?:\.0{1,6})?)\s*$/.test(minScoreRaw) ? Number(minScoreRaw) : NaN;
+    if (!(n >= 0.5 && n <= 1)) throw bad('"minScore" must be a number from 0.5 to 1 (the least edit-distance similarity a fuzzy match needs; default 0.75)');
+    minScore = n;
+  }
+  const limit = intField(input, "limit", { min: 1, max: 1000, dflt: 100 });
+  const records = flagField(input, "records", false);
+  const rows = grid.slice(1);
+  if (rows.length * Math.max(fields.length, 1) > CSV_CELL_MAX) {
+    throw Object.assign(new Error(`"csv" asks for ${(rows.length * fields.length).toLocaleString("en-US")} row-by-field checks, over this tool's ${CSV_CELL_MAX.toLocaleString("en-US")}; send fewer rows or fewer fields`), { statusCode: 413 });
+  }
+
+  // Overrides first: { field: header } pins a pair before any matching.
+  const fieldIdx = new Map(fields.map((f, i) => [f.name, i]));
+  const colOf = new Array(fields.length).fill(-1);
+  const kindOf = new Array(fields.length).fill(null);
+  const scoreOf = new Array(fields.length).fill(0);
+  const taken = new Set();
+  const ov = input?.map;
+  if (ov !== undefined && ov !== null && ov !== "") {
+    if (typeof ov !== "object" || Array.isArray(ov)) throw bad('"map" must be an object of { field: header } pairs');
+    const keys = Object.keys(ov);
+    if (keys.length > MAP_FIELDS) throw bad(`"map" has more than ${MAP_FIELDS} pairs`);
+    for (const k of keys) {
+      const fi = fieldIdx.get(k);
+      if (fi === undefined) throw bad(`"map" names a field the schema does not have: "${k.slice(0, 80)}"`);
+      const h = ov[k];
+      if (typeof h !== "string" || h.length > MAP_NAME_MAX) throw bad(`"map" must give each field a header name (text of at most ${MAP_NAME_MAX} characters)`);
+      const hi = header.indexOf(h.trim());
+      if (hi < 0) throw bad(`"map" names a header the CSV does not have: "${h.slice(0, 80)}" (headers: ${header.slice(0, 20).join(", ")})`);
+      if (taken.has(hi)) throw bad(`"map" gives the header "${h.slice(0, 80)}" to two fields`);
+      colOf[fi] = hi; kindOf[fi] = "override"; scoreOf[fi] = 1; taken.add(hi);
+    }
+  }
+  const cands = mapCandidates(header, fields, minScore);
+  const alts = fields.map(() => []);
+  for (const c of cands) {
+    if (colOf[c.fi] < 0 && !taken.has(c.hi)) { colOf[c.fi] = c.hi; kindOf[c.fi] = c.match; scoreOf[c.fi] = c.score; taken.add(c.hi); }
+    else if (colOf[c.fi] !== c.hi && alts[c.fi].length < 3) alts[c.fi].push({ header: shownHeader(header[c.hi]), match: c.match, score: c.score });
+  }
+
+  const mapping = [];
+  const unmatchedFields = [];
+  fields.forEach((f, i) => {
+    if (colOf[i] >= 0) mapping.push({ field: f.name, header: header[colOf[i]], column: colOf[i] + 1, match: kindOf[i], score: scoreOf[i], required: f.required, ...(alts[i].length ? { alternatives: alts[i] } : {}) });
+    else unmatchedFields.push({ field: f.name, required: f.required, ...(alts[i].length ? { candidates: alts[i] } : {}) });
+  });
+  const missingRequired = unmatchedFields.filter((u) => u.required).map((u) => u.field);
+  const unmatchedHeaders = header.map((h, i) => (taken.has(i) ? null : { header: h, column: i + 1 })).filter(Boolean);
+
+  // Every mapped cell is checked; the first `limit` failures are listed.
+  const errors = [];
+  let errorCount = 0, invalidRows = 0;
+  const errorsByField = {};
+  const typed = [];
+  const mapped = fields.map((f, i) => [f, colOf[i]]).filter(([, c]) => c >= 0);
+  rows.forEach((r, ri) => {
+    let rowBad = false;
+    const rec = records && typed.length < limit ? {} : null;
+    for (const [f, c] of mapped) {
+      const v = r[c] ?? "";
+      const res = mapCell(f, v);
+      if (res.error) {
+        rowBad = true; errorCount++;
+        errorsByField[f.name] = (errorsByField[f.name] || 0) + 1;
+        if (errors.length < limit) {
+          const shown = v.length > MAP_VALUE_SHOWN ? v.slice(0, MAP_VALUE_SHOWN) : v;
+          errors.push({ row: ri + 2, column: c + 1, header: shownHeader(header[c]), field: f.name, value: shown, ...(v.length > MAP_VALUE_SHOWN ? { valueTruncated: true } : {}), error: res.error, expected: res.expected });
+        }
+      } else if (rec) rec[f.name] = res.value;
+    }
+    if (rowBad) invalidRows++;
+    if (rec) typed.push(rec);
+  });
+  const out = {
+    valid: missingRequired.length === 0 && errorCount === 0,
+    rows: rows.length,
+    columns: header.length,
+    delimiter, ...(delimiterNote ? { delimiterNote } : {}),
+    fields: fields.length,
+    mapped: mapping.length,
+    mapping,
+    unmatchedFields,
+    missingRequired,
+    unmatchedHeaders,
+    validRows: rows.length - invalidRows,
+    invalidRows,
+    errorCount,
+    errorsByField,
+    ...partialFields(errorCount, errors.length),
+    errors,
+    ...(ignored.length ? { ignoredKeywords: ignored } : {}),
+  };
+  if (records) Object.assign(out, { records: typed, recordsReturned: typed.length, recordsTruncated: typed.length < rows.length });
+  const tooLarge = csvAnswerTooLarge(JSON.stringify(out).length, "list fewer errors or records (limit).");
+  if (tooLarge) throw tooLarge;
+  return out;
+}
+
+// ============================================================================
 // json-lint
 // ============================================================================
 const LINT_MAX = 100_000;
@@ -918,6 +1344,48 @@ export const PARSE_TOOLS = [
     handler: (input) => csvAggregate(input),
   },
   {
+    route: "POST /api/csv-schema-map",
+    name: "CSV schema map",
+    slug: "csv-schema-map", aliases: ["csv-header-map", "csv-column-mapping", "csv-import-validate", "csv-field-map"],
+    category: "data",
+    price: "$0.002",
+    description:
+      `Map a vendor CSV's headers onto an import schema and validate every row. Send the CSV and the schema: a JSON Schema object (properties, required) or a list of fields (name, type, required, aliases). Each field takes at most one header, strongest match first: the exact name; the same name with case, spaces, underscores, dashes and common abbreviations (qty, amt, no, #) set aside; the field's aliases; built-in header synonyms (vendor name for company, postal code for zip); then edit-distance similarity at or above minScore (default 0.75). Each pair names its match kind and score, and map pins a pair by hand. Unmatched fields, missing required fields and unused headers are listed. Every mapped cell is checked for required, type, format (date, date-time, email, uri), enum, minimum, maximum, minLength and maxLength; other keywords come back in ignoredKeywords. The first limit errors (default 100, at most 1000) carry row, column, value and rule, with counts per field; records: true also returns the typed rows. Rule-based matching, no model. Comma by default, or delimiter: semicolon, tab, pipe or any single character other than a quote or a line break. CSV up to ${MAP_CSV_MAX.toLocaleString("en-US")} characters (in a request body of at most 100 KB, the schema included; JSON escaping counts, so a newline takes two bytes) and ${MAP_COLS} columns; up to ${MAP_FIELDS} fields.`,
+    tags: ["csv", "import", "schema", "mapping", "header", "headers", "column", "field", "validate", "required", "types", "vendor", "onboarding", "etl", "data-quality", "json-schema"],
+    discovery: {
+      bodyType: "json",
+      input: {
+        csv: "Vendor Name,E-mail,Phone #,Unit Price,Qty,Invoice Dt,Notes\nAcme Supply,ap@acme.example,555-0100,12.50,4,2026-11-02,rush\nBolt Parts,billing(at)bolt.example,555-0101,n/a,2,2026-11-31,\n",
+        schema: {
+          type: "object",
+          properties: {
+            company: { type: "string" },
+            email: { type: "string", format: "email" },
+            phone: { type: "string" },
+            price: { type: "number", minimum: 0 },
+            quantity: { type: "integer", minimum: 1 },
+            invoice_date: { type: "string", format: "date" },
+          },
+          required: ["company", "email", "price", "quantity"],
+        },
+      },
+      inputSchema: {
+        properties: {
+          csv: { type: "string", description: `CSV text with a header row (at most ${MAP_CSV_MAX.toLocaleString("en-US")} characters)` },
+          schema: { type: "object", description: "The import schema: a JSON Schema object { properties, required } (per property: type, format, enum, minimum, maximum, minLength, maxLength, aliases), or a list of fields [{ name, type, required, format, enum, aliases }]; JSON text of either also works" },
+          map: { type: "object", description: "Optional pinned pairs { field: header } applied before any matching" },
+          minScore: { type: "number", description: "Least edit-distance similarity for a fuzzy match, 0.5-1 (default 0.75)" },
+          limit: { type: "number", description: "Errors (and records) to list, 1-1000 (default 100)" },
+          records: { type: "boolean", description: "Also return the mapped rows as typed JSON objects (default false)" },
+          delimiter: { type: "string", description: "comma (default), semicolon, tab, pipe, or any single character other than a quote or a line break" },
+        },
+        required: ["csv", "schema"],
+      },
+      output: { example: { valid: false, rows: 2, columns: 7, delimiter: ",", fields: 6, mapped: 6, mapping: [{ field: "company", header: "Vendor Name", column: 1, match: "synonym", score: 0.9, required: true }, { field: "email", header: "E-mail", column: 2, match: "normalized", score: 0.98, required: true }, { field: "phone", header: "Phone #", column: 3, match: "synonym", score: 0.9, required: false }, { field: "price", header: "Unit Price", column: 4, match: "synonym", score: 0.9, required: true }, { field: "quantity", header: "Qty", column: 5, match: "normalized", score: 0.98, required: true }, { field: "invoice_date", header: "Invoice Dt", column: 6, match: "normalized", score: 0.98, required: false }], unmatchedFields: [], missingRequired: [], unmatchedHeaders: [{ header: "Notes", column: 7 }], validRows: 1, invalidRows: 1, errorCount: 3, errorsByField: { email: 1, price: 1, invoice_date: 1 }, returned: 3, matched: 3, complete: true, truncated: false, errors: [{ row: 3, column: 2, header: "E-mail", field: "email", value: "billing(at)bolt.example", error: "format", expected: "an email address" }, { row: 3, column: 4, header: "Unit Price", field: "price", value: "n/a", error: "type", expected: "number" }, { row: 3, column: 6, header: "Invoice Dt", field: "invoice_date", value: "2026-11-31", error: "format", expected: "a date as YYYY-MM-DD" }] } },
+    },
+    handler: (input) => csvSchemaMap(input),
+  },
+  {
     route: "POST /api/json-lint",
     name: "JSON lint",
     slug: "json-lint", aliases: ["json-syntax-check", "json-error-position", "json-duplicate-keys"],
@@ -941,4 +1409,4 @@ export const PARSE_TOOLS = [
   },
 ];
 
-export const _test = { wordsToDigits, digitsToWords, detectEncodings, logTimestamps, csvAggregate, jsonLint, lintJson };
+export const _test = { wordsToDigits, digitsToWords, detectEncodings, logTimestamps, csvAggregate, csvSchemaMap, patternBits, bitDistance, jsonLint, lintJson };

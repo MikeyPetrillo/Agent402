@@ -1,0 +1,69 @@
+// The markdown copy of a page an agent reads: a tool page, the catalog, a
+// category, a guide or a doc. Each such page has two addresses for the copy,
+// and one rule for each:
+//
+//   - its own `.md` path (/tools/<slug>.md, /guides/<slug>.md, ...): one
+//     representation per URL, cached publicly like the page;
+//   - the page URL itself with an Accept header that prefers text/markdown:
+//     the same bytes, answered `private` with `Vary: Accept` and a
+//     Content-Location naming the `.md` path. A shared cache that keys on the
+//     URL alone (a CDN ignores Vary on a page) therefore never keeps the
+//     markdown where a browser would be served it; the worst it can do is
+//     answer an agent with the HTML, which still names the copy in its
+//     <link rel="alternate"> and its Link header.
+//
+// The HTML page carries `Vary: Accept` and the alternate Link header, and its
+// <head> names the copy (ledgerShell's `alternates`).
+import { createHash } from "node:crypto";
+
+export const MARKDOWN_TYPE = "text/markdown; charset=utf-8";
+/** Seconds a copy is fresh, and served stale while it revalidates: the page's own (htmlCache 300, 900). */
+export const MARKDOWN_MAX_AGE = 300;
+export const MARKDOWN_SWR = 900;
+
+/** True when the request's Accept prefers text/markdown over text/html. A
+ *  header that does not name markdown is never parsed (every browser read). */
+export function prefersMarkdown(req) {
+  const accept = req?.headers?.accept;
+  if (typeof accept !== "string" || !/markdown/i.test(accept)) return false;
+  try { return req.accepts(["text/html", "text/markdown"]) === "text/markdown"; } catch { return false; }
+}
+
+/** The `.md` path a page's copy lives at, from the page path ("/tools/hash" -> "/tools/hash.md"). */
+export const markdownPathOf = (pagePath) => `${String(pagePath).replace(/\/$/, "")}.md`;
+
+/** The one alternate a page's <head> names (ledgerShell `alternates`). */
+export const markdownAlternate = (baseUrl, pagePath) => [{ type: "text/markdown", href: `${baseUrl}${markdownPathOf(pagePath)}` }];
+
+/** On the HTML answer: it varies on Accept, and names its markdown copy. */
+export function markHtmlWithMarkdown(res, pagePath, mdPath = markdownPathOf(pagePath)) {
+  res.vary("Accept");
+  res.append("Link", `<${mdPath}>; rel="alternate"; type="text/markdown"`);
+  return res;
+}
+
+// One strong validator per copy, so a crawler that reads a page daily is
+// answered 304. A caller that keeps its copies (the tool pages) keeps the tag
+// beside each; any other copy is hashed as it is sent.
+export const markdownEtag = (md) => `"md-${createHash("sha256").update(md).digest("base64url").slice(0, 22)}"`;
+
+/**
+ * Send a markdown copy. `negotiated`: answered at the page URL by Accept (so
+ * private, Vary: Accept, Content-Location). `canonical`: the page's absolute
+ * URL, named as the copy's canonical in a Link header. `status`: 200, or a
+ * 410 for a retired page.
+ */
+export function sendMarkdown(req, res, md, { negotiated = false, pagePath = null, mdPath = null, canonical = null, status = 200, etag = null } = {}) {
+  const tag = etag || markdownEtag(md);
+  res.vary("Accept");
+  if (negotiated) {
+    res.set("Cache-Control", `private, max-age=${MARKDOWN_MAX_AGE}`);
+    if (mdPath || pagePath) res.set("Content-Location", mdPath || markdownPathOf(pagePath));
+  } else {
+    res.set("Cache-Control", `public, max-age=${MARKDOWN_MAX_AGE}, stale-while-revalidate=${MARKDOWN_SWR}`);
+  }
+  if (canonical) res.append("Link", `<${canonical}>; rel="canonical"`);
+  res.set("ETag", tag);
+  if (status === 200 && String(req.headers["if-none-match"] || "").includes(tag)) return res.status(304).end();
+  return res.status(status).type(MARKDOWN_TYPE).send(md);
+}

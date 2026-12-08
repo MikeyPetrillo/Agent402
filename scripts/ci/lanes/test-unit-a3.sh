@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (27 scripts, one process each)
+# @step 1: Offline suites (29 scripts, one process each)
 # /api/route neutral cross-seller router envelope (per-row shape, include filter, missing-query)
 t node scripts/test-route-envelope.js
 # Tool correctness regressions (20 wrong-answer bugs from the review; boots free-mode, TZ=UTC)
@@ -15,6 +15,8 @@ t node scripts/test-find-ranking.js
 t node scripts/test-find-direction.js
 # /api/find: past find-misses a catalog tool answers rank it first and read as served (scripts/fixtures/find-misses.json)
 t node scripts/test-find-misses-corpus.js
+# /api/find and catalog.search: top-1 and top-3 hit rates over the search-quality corpus hold their floors, overall and per area (scripts/fixtures/find-quality-corpus.json; booted, free mode)
+t node scripts/test-find-quality.js
 # Tool page text: a page summary fits 120 words with a short first sentence and keeps the description's credits and markings; listings keep the full description (booted, free mode)
 t node scripts/test-description-length.js
 # /api/find and catalog.find: a search with the operator token records no find-miss; Vary and no-store on the header (booted)
@@ -23,6 +25,8 @@ t node scripts/test-find-operator-quiet.js
 t node scripts/test-free-routing-counts.js
 # /.well-known/search: GET and QUERY rank as /api/find, Markdown, 400/405/413/415, wish and limit shared with /api/find, page head tags (booted)
 t node scripts/test-well-known-search.js
+# Seller lookup on /api/find, /.well-known/search, catalog.find and catalog.search: a seller's name, host or payTo gets a seller block (listed or not, verdict link, how to list) and records no wish; tool queries unchanged (offline + booted)
+t node scripts/test-seller-lookup.js
 # /openapi.json coverage (every CATALOG tool has a path + operationId + x-price)
 t node scripts/test-openapi-coverage.js
 # /openapi.json schemas: every operation's request and answer schema present, compiling under 2020-12, examples valid, GET tools declare every input (boots free-mode)

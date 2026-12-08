@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (59 scripts, one process each)
+# @step 1: Offline suites (60 scripts, one process each)
 # "Router Sybil resistance (M6 — Attack IV: per-seller diversity cap, metadata-injection listings dropped)"
 t node scripts/test-router-sybil.js
 # Data-kit tests (barcode-lookup, fx-rate, weather-forecast — live keyless APIs)
@@ -80,6 +80,8 @@ t node scripts/test-per-request-pricing.js
 t node scripts/test-per-request-requote.js
 # A route the seller answers 410 Gone leaves the index and stays out across the Bazaar merge (offline)
 t node scripts/test-gone-routes.js
+# A path the seller's manifest took back leaves the index though a registry row or its OpenAPI carries it; failed, partial and empty reads withdraw nothing (offline)
+t node scripts/test-manifest-withdrawn-routes.js
 # Request/response contracts read through local OpenAPI $refs (FastAPI shape); external, dangling and cyclic refs stay partial (offline)
 t node scripts/test-openapi-local-refs.js
 # Uncached /api/find and /api/route computes are budgeted per client; the seller summary is memoized (boots a server)
@@ -146,7 +148,7 @@ t node scripts/test-operator-seed.js
 # "MPP self-registration probe hint (optional path/method: validated, probed, kept only on success, persisted with the seed - offline)"
 t node scripts/test-mpp-index-hint.js
 
-# @step 3: Offline suites (170 scripts, one process each)
+# @step 3: Offline suites (171 scripts, one process each)
 # Tollbooth CLI settles x402 + MPP from env (real CLI process vs stub facilitator; mppx + @x402/fetch buys settle once each; misconfig fails closed)
 t node scripts/test-tollbooth-cli.js
 # Tollbooth init: one command writes a 0600 config (fresh secret and admin token, refusals for a payTo without a facilitator and a root listing) that boots with --config (bots 402, browsers proxied free, the environment wins); a listed gate serves /.well-known/x402, answers the index probe and router 402, and the index's manifest reader lists it (real CLI process vs stub facilitator)
@@ -306,10 +308,12 @@ t node scripts/test-no-em-dash-shipped.js
 t node scripts/test-public-issue-figures.js
 # No scheduled job prints a sales or payer count, a balance, a spend figure or a strategy sentence in its public log or issue (offline)
 t node scripts/test-public-log-figures.js
-# Dev-branch sync moves the branch only when merging it would change nothing on main (throwaway git repos - offline)
+# Dev-branch sync moves the branch only when merging it would change nothing on main (throwaway git repos - offline); merge-on-green.sh refuses on changes requested on the head SHA and waits for an outside review only with --outside-review (stubbed gh - offline)
 t node scripts/test-sync-dev-branch.js
 # merge-on-green.sh merges only on a clean Snare block posted by the owner, a member or a collaborator for the exact SHA it merges (stubbed gh - offline)
 t node scripts/test-snare-verdict.js
+# merge-on-green.sh --outside-review refuses when the outside reviewer's summary of the SHA it merges lists ANY item under "To fix before merging", any severity; a summary in neither known form refuses (fixture comments - offline)
+t node scripts/test-outside-review-summary.js
 # Free tier is an allowlist: a tool on no list is wallet-only by default (offline)
 t node scripts/test-free-tier-allowlist.js
 # Flagship answers carry an additive next call (search -> answer, plan -> execute) - offline

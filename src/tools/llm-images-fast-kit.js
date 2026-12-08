@@ -63,6 +63,11 @@ import { pictureSourceOf, pictureFromBytes, readPicture } from "./picture-input.
 import { pngChunks } from "./image-headers.js";
 import { EVM_RUN_SECONDS, SETTLE_MARGIN_SECONDS, evmCredentialBudgetMs } from "../evm-validity.js";
 import { inflateSync, constants as zlibConstants } from "node:zlib";
+import { imageOutputOptions, imageOutputOptionProperties, IMAGE_FORMAT_MEDIA_TYPES, CONVERTED_JPEG_QUALITY, IMAGE_LISTING_OMITS, IMAGE_UPSCALE_SENTENCE } from "./image-output-options.js";
+import { sniffFormat } from "./image-ops.js";
+import { markMediaBytes } from "../ai-media-mark.js";
+import { runImageOffThread, LARGE_JOB_TIMEOUT_MS } from "./image-pool.js";
+import { setActualCharge, chargesActualSpend } from "../actual-charge.js";
 
 export const OPENROUTER_IMAGES_URL = "https://openrouter.ai/api/v1/images";
 export const OPENROUTER_VIDEOS_URL = "https://openrouter.ai/api/v1/videos";
@@ -71,6 +76,9 @@ const OPENROUTER_KEY = () => (process.env.OPENROUTER_API_KEY || "").trim();
 export const IMAGES_FAST_PATH = "/v1/images/fast";
 export const IMAGES_PRO_PATH = "/v1/images/pro";
 export const IMAGES_EDIT_PATH = "/v1/images/edits";
+// The pro edit: OpenAI's own edits path under /v1/pro, so an SDK pointed at
+// base_url https://agent402.tools/v1/pro calls it with images.edit() unchanged.
+export const IMAGES_EDIT_PRO_PATH = "/v1/pro/images/edits";
 export const VIDEOS_PATH = "/v1/videos/generations";
 export const ANIMATE_PATH = "/api/image-animate";
 export const IMAGE_MAX_PROMPT_CHARS = 4_000;
@@ -96,6 +104,25 @@ export const editPictureOptions = (label) => ({ label, maxBytes: IMAGE_EDIT_MAX_
 const KLEIN3 = "black-forest-labs/flux-3-image-klein";
 const klein3Link = (params) => ({ model: KLEIN3, provider: "black-forest-labs", params: { resolution: "1K", ...params },
   listed: { unit: "image", variant: "1k" }, output: "jpeg" });
+
+// FLUX 3.1 Image (the pro edit), from the upstream's listing (read
+// 2026-12-07): text-to-image and multi-reference editing with up to ten input
+// pictures, a `resolution` setting (1K to 4K), a `quality` setting (low,
+// high) and `output_format` jpeg or png, billed flat per output picture for
+// each quality and resolution (`output_image` lines by variant). Pinned to
+// high quality at the 2K setting, the one variant its row in the private
+// table bounds; the container is asked for by name, so the output is the one
+// the request names.
+const FLUX31 = "black-forest-labs/flux-3-1-image";
+export const EDIT_PRO_RESOLUTION = "2K";
+const FLUX31_FORMATS = Object.freeze({ png: Object.freeze({ output_format: "png" }), jpeg: Object.freeze({ output_format: "jpeg" }) });
+
+// FLUX.2 Pro makes either container itself, at the same per-megapixel price:
+// the pro tier's request (no output_format) answers JPEG and the
+// /v1/images/generations request (output_format png) answers PNG, both
+// measured. A request's `format` picks one of those two bodies; a link with
+// no `formatParams` is sent its own body and its answer is converted.
+const FLUX2_PRO_FORMATS = Object.freeze({ png: Object.freeze({ output_format: "png" }), jpeg: Object.freeze({}) });
 
 // The container each link answers with (measured, in the table above). A
 // product that post-processes the picture in Jimp (src/tools/image-ops.js)
@@ -140,10 +167,12 @@ export const IMAGE_TIERS = {
     chain: [
       // Per-megapixel pricing, locked 1024x1024.
       { model: "black-forest-labs/flux.2-pro", provider: "black-forest-labs", params: {},
-        listed: { unit: "megapixel" }, output: "jpeg" },
+        listed: { unit: "megapixel" }, output: "jpeg", formatParams: FLUX2_PRO_FORMATS },
       // Replaced qwen-image-3 (66 s per image) 2026-10-17: a few seconds, and
-      // the same 1024x1024 JPEG the primary returns.
-      klein3Link({ aspect_ratio: "1:1" }),
+      // the same 1024x1024 JPEG the primary returns. When it serves, a rail
+      // that settles after the answer pays the fast tier's price, the price
+      // this model is sold at on its own (servedLinkPriceUsd).
+      { ...klein3Link({ aspect_ratio: "1:1" }), priceAsTier: "v1-images-fast" },
     ],
   },
   // Image edit: a prompt plus one to four reference images. One link; no other
@@ -156,6 +185,19 @@ export const IMAGE_TIERS = {
     price: 0.02,
     edit: true,
     chain: [klein3Link({})],
+  },
+  // The pro edit: the same wire and reference rules as v1-images-edit, on
+  // FLUX 3.1 Image at high quality and its 2K resolution setting. One link, so
+  // every picture of a series comes from the one model (an outage is a 503,
+  // not charged); the answer's upscale option resamples past it.
+  "v1-images-edit-pro": {
+    path: IMAGES_EDIT_PRO_PATH,
+    price: 0.06,
+    edit: true,
+    chain: [
+      { model: FLUX31, provider: "black-forest-labs", params: { resolution: EDIT_PRO_RESOLUTION, quality: "high", output_format: "jpeg" },
+        listed: { unit: "image", variant: `high_${EDIT_PRO_RESOLUTION.toLowerCase()}` }, output: "jpeg", formatParams: FLUX31_FORMATS },
+    ],
   },
   // The flagship /v1/images/generations route (tool def in llm-gateway-kit.js,
   // which hands the call to imageTierHandler here). It rode
@@ -170,7 +212,7 @@ export const IMAGE_TIERS = {
     chain: [
       // Per-megapixel pricing; the locked 1024x1024 output bills as 1 MP (PNG).
       { model: "black-forest-labs/flux.2-pro", provider: "black-forest-labs", params: { output_format: "png" },
-        listed: { unit: "megapixel" }, output: "png" },
+        listed: { unit: "megapixel" }, output: "png", formatParams: FLUX2_PRO_FORMATS },
       // Token-priced, about 1024 image tokens per square image plus the text
       // prompt; answers PNG 1024x1024 at 1:1 natively (measured 2026-11-05,
       // 11 s). Replaced gpt-5-image-mini that day, ahead of its 2026-12-01
@@ -191,6 +233,17 @@ export const IMAGE_TIERS = {
     ],
   },
 };
+/** The price a call on `tier` pays when `link` drew the picture, where the
+ *  payment rail can settle less than the list price (prepaid credits, debited
+ *  after the answer; the tiers that use this are long-running, so their x402
+ *  offer is exact only and never upto): the price of the tier
+ *  the link's model is sold at on its own (`priceAsTier`), when that is below
+ *  this tier's. Null when the link serves at the tier's list price. The
+ *  margin table holds the link's bound to that price too. */
+export function servedLinkPriceUsd(tier, link) {
+  const own = link?.priceAsTier ? IMAGE_TIERS[link.priceAsTier]?.price : null;
+  return Number.isFinite(own) && Number.isFinite(tier?.price) && own < tier.price ? own : null;
+}
 /** The links a tier walks on this call: its chain, then each row-gated link
  *  whose bounds are in the table. */
 export function tierLinks(tier) {
@@ -437,7 +490,11 @@ export function cdnLinkTimeoutMs(req, defaultMs, startedLinks, now = Date.now())
 export function mediaMarginTable() {
   const rows = [];
   for (const [tier, t] of Object.entries(IMAGE_TIERS)) {
-    for (const link of tierLinks(t)) rows.push({ tier, price: t.price, model: link.model, worst: linkBounds(link)?.worstCaseUsd ?? null });
+    for (const link of tierLinks(t)) {
+      rows.push({ tier, price: t.price, model: link.model, worst: linkBounds(link)?.worstCaseUsd ?? null });
+      const served = servedLinkPriceUsd(t, link);
+      if (served != null) rows.push({ tier: `${tier} (served by ${link.model})`, price: served, model: link.model, worst: linkBounds(link)?.worstCaseUsd ?? null });
+    }
   }
   rows.push({ tier: "v1-videos", price: VIDEOS_PRICE, model: VIDEOS_MODEL, worst: videosWorstCaseUsd() });
   rows.push({ tier: "image-animate", price: ANIMATE_PRICE, model: ANIMATE_COST_KEY, worst: animateWorstCaseUsd() });
@@ -469,9 +526,10 @@ export function validateImageTierRequest(input, tierSlug) {
   if (input.response_format !== undefined && input.response_format !== "b64_json") {
     throw bad('"response_format" must be "b64_json" - generated images are returned inline, not hosted');
   }
+  const { failover, format, upscale } = imageOutputOptions(input);
   if (tier.edit) {
     if (input.mask !== undefined) throw bad('"mask" is not accepted - describe the change in the prompt; the model edits from the prompt and the reference images');
-    return { prompt, refs: editReferences(input) };
+    return { prompt, refs: editReferences(input), failover, format, upscale };
   }
   if (input.input_references !== undefined || input.image !== undefined || input.images !== undefined) {
     throw bad(`Reference images (image-to-image) are not accepted on this endpoint - it is priced for text-to-image only; send them to ${IMAGES_EDIT_PATH}`);
@@ -479,7 +537,7 @@ export function validateImageTierRequest(input, tierSlug) {
   // size / quality / aspect_ratio / style are ignored, not rejected: the output
   // size is locked to the provider default the price was measured at, and
   // drop-in OpenAI clients send them by habit.
-  return { prompt };
+  return { prompt, failover, format, upscale };
 }
 
 /** One reference image as a data URL, from bytes; the type and size are read
@@ -497,11 +555,13 @@ function decodeReference(v, label) {
   return referenceDataUrl(Buffer.from(b64, b64.includes("-") || b64.includes("_") ? "base64url" : "base64"), label);
 }
 /** The edit route's references from a JSON body: `image` (one, or an array,
- *  as OpenAI's wire allows) or `images`. Each is a data URL, or `{ url }`
+ *  as OpenAI's wire allows) or, when `image` is absent, `images` (its
+ *  published other name, src/input-aliases.js; sent beside `image` it is
+ *  named in ignoredParams and not read). Each is a data URL, or `{ url }`
  *  for a picture the handler reads from its https URL. */
 function editReferences(input) {
-  if (input._editRefs) return input._editRefs;
-  const raw = input.images !== undefined ? input.images : input.image;
+  if (Array.isArray(input[EDIT_REFS])) return input[EDIT_REFS];
+  const raw = input.image !== undefined ? input.image : input.images;
   const list = raw === undefined ? [] : Array.isArray(raw) ? raw : [raw];
   if (!list.length) throw bad('"image" is required - one to four reference images, each an https URL, base64 or a data: URL (or a multipart "image" file)');
   if (list.length > IMAGE_EDIT_MAX_REFS) throw bad(`At most ${IMAGE_EDIT_MAX_REFS} reference images per edit (got ${list.length})`);
@@ -515,6 +575,10 @@ async function resolveEditReferences(refs) {
   if (!OPENROUTER_KEY()) throw bad("LLM gateway not configured (OPENROUTER_API_KEY unset)", 503);
   return Promise.all(refs.map((r, i) => (typeof r === "string" ? r : readPicture(r, editPictureOptions(refs.length > 1 ? `image ${i + 1}` : "image")).then((p) => p.dataUrl))));
 }
+// The references a multipart body's file part made, already judged
+// (referenceDataUrl), handed to the handler under a Symbol: no JSON body can
+// carry this key, so a caller's own field never stands in for checked references.
+const EDIT_REFS = Symbol("editRefs");
 /** OpenAI's images.edit() sends multipart/form-data: an `image` file part plus
  *  `prompt` (and fields it ignores here). One file part, by the parser's
  *  design; send JSON for more than one reference. */
@@ -526,7 +590,7 @@ export function editInputFromMultipart(req) {
   if (!file) throw bad('multipart body has no "image" file part');
   const input = { ...fields };
   delete input.image; delete input["image[]"];
-  input._editRefs = [referenceDataUrl(file.buf, "image")];
+  input[EDIT_REFS] = [referenceDataUrl(file.buf, "image")];
   return input;
 }
 
@@ -584,17 +648,42 @@ function userOf(req) { try { return req ? upstreamUserId(req) : undefined; } cat
 // provider prefs next to the pin, the way the chat wire folds it.
 // `jimpDecodable` (in-process callers only, never a request field) walks only
 // the links whose output Jimp decodes (JIMP_DECODABLE_OUTPUTS).
+/** The links this call may walk, in order. `failover: false` keeps only the
+ *  tier's first link. A `format` keeps the links that make it themselves or
+ *  answer a container the converter reads (a WebP link is left out: it would
+ *  be billed and then could not be converted). */
+export function imageLinksFor(tier, { failover = true, format = null, jimpDecodable = false } = {}) {
+  let links = tierLinks(tier);
+  if (!failover) links = links.slice(0, 1);
+  if (jimpDecodable) links = links.filter((l) => JIMP_DECODABLE_OUTPUTS.has(l.output));
+  if (format) links = links.filter((l) => l.output === format || l.formatParams?.[format] || JIMP_DECODABLE_OUTPUTS.has(l.output));
+  return links;
+}
+/** The upstream body's model parameters for a link under a requested format:
+ *  the link's own, unless it makes the format itself (`formatParams`). */
+function linkParamsFor(link, format) {
+  const own = format && link.formatParams?.[format];
+  if (!own) return link.params;
+  const { output_format: _drop, ...rest } = link.params;
+  return { ...rest, ...own };
+}
+const NO_FAILOVER_NOTE = " The request set failover to false, so no other model was tried; send it without that to let the tier walk to its failover model.";
+
 export async function imageTierHandler(tierSlug, input, req, { zdr = false, jimpDecodable = false } = {}) {
   const user = userOf(req);
   const tier = IMAGE_TIERS[tierSlug];
-  const { prompt, refs: asked } = validateImageTierRequest(input, tierSlug);
+  const { prompt, refs: asked, failover, format, upscale } = validateImageTierRequest(input, tierSlug);
+  // An upscale is decoded in the image pool, so it walks only the links whose
+  // picture that decoder reads, like a format conversion.
+  const links = imageLinksFor(tier, { failover, format, jimpDecodable: jimpDecodable || !!upscale });
   // Pictures named by URL are read before the first link, so a URL that does
   // not serve a picture is the caller's 4xx before anything is bought.
   const refs = asked ? await resolveEditReferences(asked) : asked;
   let lastErr = null;
   let filtered = null;
   let started = 0;
-  for (const link of jimpDecodable ? tierLinks(tier).filter((l) => JIMP_DECODABLE_OUTPUTS.has(l.output)) : tierLinks(tier)) {
+  let served = null;
+  for (const link of links) {
     // Through the CDN proxy the answer must start inside the proxy's wait
     // (src/cdn-sync-window.js): a fallback link that cannot finish in what is
     // left is not started, and the call ends with a 504 (not charged).
@@ -612,7 +701,7 @@ export async function imageTierHandler(tierSlug, input, req, { zdr = false, jimp
     // The answer is read as inline base64 (`data[0].b64_json` below), so the
     // request says so: the upstream also offers a hosted URL, and its default
     // is not ours to rely on.
-    const body = { model: link.model, prompt, n: 1, response_format: "b64_json", ...link.params,
+    const body = { model: link.model, prompt, n: 1, response_format: "b64_json", ...linkParamsFor(link, format),
       ...(refs ? { input_references: refs.map((url) => ({ type: "image_url", image_url: { url } })) } : {}), provider: { only: [link.provider], ...(zdr ? { zdr: true } : {}) }, ...(user ? { user } : {}) };
     try {
       started++;
@@ -641,29 +730,172 @@ export async function imageTierHandler(tierSlug, input, req, { zdr = false, jimp
         }
         try {
           const { capturePostHogGatewayUsage } = await import("../posthog.js");
-          capturePostHogGatewayUsage({ tier: tierSlug, model: link.model, priceUsd: tier.price, upstreamUsd, promptTokens: usage.prompt_tokens, completionTokens: usage.completion_tokens, serviceTier: "default" });
+          const lowered = servedCharge(tier, link, req);
+          capturePostHogGatewayUsage({ tier: tierSlug, model: link.model, priceUsd: lowered?.lowered ? lowered.usd : tier.price, upstreamUsd, promptTokens: usage.prompt_tokens, completionTokens: usage.completion_tokens, serviceTier: "default" });
         } catch { /* telemetry must never fail a served response */ }
       }
-      return {
-        created: Math.floor(Date.now() / 1000),
-        model: link.model,
-        // The model that answered, and whether it is a later link than the
-        // tier's first (a failover), at the top of every image answer.
-        servedBy: link.model,
-        failover: link.model !== tier.chain[0].model,
-        data: [{ b64_json: first.b64_json, ...(first.media_type ? { media_type: first.media_type } : {}) }],
-        ...(usage ? { usage } : {}),
-      };
+      served = { link, first, usage };
+      break;
     } catch (e) {
       if (![502, 503, 504].includes(e?.statusCode)) throw e;
       lastErr = e;
     }
   }
-  // A link's provider said its content filter stopped the prompt and no link
-  // drew it: the prompt is what has to change, so the answer is a 422 the
-  // caller can branch on (reason content_filtered), not a 502.
-  if (filtered != null) throw imageFilteredError(filtered);
-  throw lastErr || bad("No image link available", 503);
+  if (!served) {
+    // A link's provider said its content filter stopped the prompt and no link
+    // drew it: the prompt is what has to change, so the answer is a 422 the
+    // caller can branch on (reason content_filtered), not a 502.
+    if (filtered != null) throw imageFilteredError(filtered);
+    const err = lastErr || bad("No image link available", 503);
+    if (!failover && typeof err.message === "string" && !err.message.includes(NO_FAILOVER_NOTE)) err.message = `${err.message.trimEnd()}${/[.!?]$/.test(err.message.trim()) ? "" : "."}${NO_FAILOVER_NOTE}`;
+    throw err;
+  }
+  const { link, first, usage } = served;
+  const shaped = format ? await pictureInFormat(first, format, req) : null;
+  const shapedPicture = shaped ? shaped.picture : { b64_json: first.b64_json, ...(first.media_type ? { media_type: first.media_type } : {}) };
+  const up = upscale ? await pictureUpscaled(shapedPicture, upscale, format, req) : null;
+  const picture = up ? up.picture : shapedPicture;
+  const charge = servedCharge(tier, link, req);
+  const answer = {
+    created: Math.floor(Date.now() / 1000),
+    model: link.model,
+    // The model that answered, and whether it is a later link than the
+    // tier's first (a failover), at the top of every image answer.
+    servedBy: link.model,
+    failover: link.model !== tier.chain[0].model,
+    // Only when a format was asked for: whether the picture is in it, and,
+    // when not, why (the model's own picture is served, media_type its type).
+    ...(shaped ? { formatApplied: shaped.applied, ...(shaped.note ? { formatNote: shaped.note } : {}) } : {}),
+    // Only when an upscale was asked for: whether it was applied, the size
+    // it made and how (resampling), or why the model's own picture is served.
+    ...(up ? { upscale: up.field } : {}),
+    // Only when the picture served is not the model's own bytes (a format
+    // conversion or an upscale re-encoded it on our side): any content
+    // credentials the model embedded are not carried over; our own
+    // AI-generated mark is written on the served file (src/ai-generated.js).
+    ...(picture.b64_json !== first.b64_json ? { reencoded: true } : {}),
+    // Only when the model that drew it is sold for less than this tier
+    // (servedLinkPriceUsd): what this call is charged, and why.
+    ...(charge ? { charge: charge.field } : {}),
+    data: [picture],
+    ...(usage ? { usage } : {}),
+  };
+  // The lower price rides the answer to the route binder
+  // (src/actual-charge.js): a prepaid-credits call is debited it after the
+  // answer. A fixed amount signed before the handler (x402 exact, the only
+  // x402 scheme these long-running tiers offer, and the other fixed rails) is
+  // not changed.
+  return charge?.lowered ? setActualCharge(answer, charge.usd, req, { credits: true }) : answer;
+}
+
+const usdText = (usd) => `$${usd.toFixed(2)}`;
+/** What a call on `tier` that `link` served is charged, or null when the
+ *  link serves at the list price. `lowered`: the rail settles after the
+ *  answer (prepaid credits; x402 upto is never offered on these long-running
+ *  tiers, and is read here only as the binder reads it), so the call pays the served model's
+ *  price; otherwise the amount was fixed when the payment was signed. The
+ *  rail is read exactly as the route binder reads it (applyActualCharge). */
+export function servedCharge(tier, link, req) {
+  const usd = servedLinkPriceUsd(tier, link);
+  if (usd == null) return null;
+  const rail = req?.creditsSettled === true ? "credits" : chargesActualSpend(req) ? "upto" : "fixed";
+  const lowered = rail !== "fixed";
+  const first = tier.chain[0].model;
+  const note = lowered
+    ? `${link.model} drew this picture, so this ${rail === "credits" ? "prepaid credits call" : "x402 upto payment"} is charged ${usdText(usd)}, the price that model is sold at, not the ${usdText(tier.price)} list price.`
+    : `${link.model} drew this picture. A payment of a fixed amount (such as x402 exact) is signed before the model is chosen, so it pays the ${usdText(tier.price)} list price; prepaid credits pay ${usdText(usd)} when this model serves. Send failover:false to serve only ${first}.`;
+  return { usd, lowered, field: { listPriceUsd: tier.price, servedPriceUsd: usd, basis: lowered ? "served-model-price" : "list-price", ...(lowered ? { chargedUsd: usd } : {}), note } };
+}
+
+// The most a conversion waits for its place and its run before the model's
+// own picture is served instead; shortened to what the CDN wait leaves.
+const FORMAT_CONVERT_MAX_WAIT_MS = 10_000;
+const SNIFFED_MEDIA_TYPES = { png: "image/png", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif", bmp: "image/bmp", tiff: "image/tiff" };
+
+/** The served picture in the requested format, as `{ picture, applied, note }`:
+ *  as it came when the bytes already are that format, else re-encoded off the
+ *  main thread at the same size (the image pool's bounded workers and queue).
+ *  The upstream has answered by now and, on a run settled first, the buyer has
+ *  paid, so the conversion never fails the call: a pool that is busy, a
+ *  conversion past its wait or a picture the converter cannot read serves the
+ *  model's own picture with applied false, its real media_type and why. No
+ *  further link is bought for a conversion. */
+async function pictureInFormat(first, format, req) {
+  const buf = Buffer.from(first.b64_json, "base64");
+  const got = sniffFormat(buf);
+  if (got === format) return { picture: { b64_json: first.b64_json, media_type: IMAGE_FORMAT_MEDIA_TYPES[format] }, applied: true };
+  const left = cdnSyncLeftMs(req);
+  const waitMs = left == null ? FORMAT_CONVERT_MAX_WAIT_MS : Math.max(1_000, Math.min(FORMAT_CONVERT_MAX_WAIT_MS, left - CDN_LINK_TAIL_MS));
+  let timer = null;
+  let out = null, why = null;
+  try {
+    const job = runImageOffThread({ op: "convert", buffer: buf, params: { format, quality: CONVERTED_JPEG_QUALITY }, timeoutMs: LARGE_JOB_TIMEOUT_MS });
+    job.catch(() => {}); // a job outrun by the wait below ends on its own; nobody reads it
+    out = await Promise.race([job, new Promise((resolve) => { timer = setTimeout(() => resolve(null), waitMs); timer.unref?.(); })]);
+    if (!out) why = "the converter did not answer in time";
+  } catch (e) {
+    why = e?.statusCode === 503 ? "the converter was busy" : `the model's ${got === "unknown" ? "picture" : got.toUpperCase()} could not be read by the converter`;
+  } finally {
+    clearTimeout(timer);
+  }
+  const bytes = reencodedBytes(out);
+  if (bytes) return { picture: { b64_json: bytes.toString("base64"), media_type: IMAGE_FORMAT_MEDIA_TYPES[format], converted_from: got }, applied: true };
+  const own = SNIFFED_MEDIA_TYPES[got] || (typeof first.media_type === "string" ? first.media_type : null);
+  return {
+    picture: { b64_json: first.b64_json, ...(own ? { media_type: own } : {}) },
+    applied: false,
+    note: `${format.toUpperCase()} was not applied: ${why || "the converter returned no picture"}. This is the model's own picture${own ? ` (${own})` : ""}; the image-convert tool converts it.`,
+  };
+}
+
+// The most an upscale waits for its place and its run (a 4x resample of a
+// 1024 px picture measured about 6 s) before the picture is served at the
+// model's own size; shortened to what the CDN wait leaves.
+const UPSCALE_MAX_WAIT_MS = 15_000;
+const UPSCALE_METHOD = "bicubic resampling: more pixels from the ones the model drew, no new detail";
+
+/** A picture the image pool re-encoded, as bytes that already carry the
+ *  AI-generated mark (src/ai-media-mark.js), or null. Marked here, before the
+ *  one base64 encode, so the answer's mark pass reads the text's head and
+ *  leaves it (a 4096 px PNG is never decoded and encoded again on the main
+ *  thread); read in place, never copied. */
+function reencodedBytes(out) {
+  const b = out?.__binary;
+  if (!(Buffer.isBuffer(b) || b instanceof Uint8Array)) return null;
+  return markMediaBytes(Buffer.from(b.buffer, b.byteOffset, b.byteLength));
+}
+
+/** The served picture resampled `factor` times on our side, as `{ picture,
+ *  field }`. Like a format conversion it never fails the call (the upstream
+ *  has answered and, on a run settled first, the buyer has paid): a busy
+ *  pool, a run past its wait, a picture already at the cap or one the
+ *  decoder cannot read serves the picture as it was, with applied false and
+ *  why. The container is the requested format, else the picture's own. */
+async function pictureUpscaled(picture, factor, format, req) {
+  const buf = Buffer.from(picture.b64_json, "base64");
+  const got = sniffFormat(buf);
+  const target = format || (got === "png" || got === "jpeg" ? got : null);
+  const own = { picture, field: { applied: false, factor, method: UPSCALE_METHOD } };
+  if (!target) return { ...own, field: { ...own.field, note: `The upscale was not applied: the model's ${got === "unknown" ? "picture" : got.toUpperCase()} cannot be read by the resampler. This is the model's own picture; send format png or jpeg with upscale.` } };
+  const left = cdnSyncLeftMs(req);
+  const waitMs = left == null ? UPSCALE_MAX_WAIT_MS : Math.max(1_000, Math.min(UPSCALE_MAX_WAIT_MS, left - CDN_LINK_TAIL_MS));
+  let timer = null;
+  let out = null, why = null;
+  try {
+    const job = runImageOffThread({ op: "upscale", buffer: buf, params: { factor, format: target, quality: CONVERTED_JPEG_QUALITY }, timeoutMs: LARGE_JOB_TIMEOUT_MS });
+    job.catch(() => {}); // a job outrun by the wait below ends on its own; nobody reads it
+    out = await Promise.race([job, new Promise((resolve) => { timer = setTimeout(() => resolve(null), waitMs); timer.unref?.(); })]);
+    if (!out) why = "the resampler did not answer in time";
+  } catch (e) {
+    why = e?.statusCode === 503 ? "the resampler was busy" : e?.statusCode === 422 ? String(e.message) : "the picture could not be read by the resampler";
+  } finally {
+    clearTimeout(timer);
+  }
+  const bytes = reencodedBytes(out);
+  if (bytes && out.width && out.height) {
+    return { picture: { b64_json: bytes.toString("base64"), media_type: IMAGE_FORMAT_MEDIA_TYPES[target] }, field: { applied: true, factor, width: out.width, height: out.height, method: UPSCALE_METHOD } };
+  }
+  return { ...own, field: { ...own.field, note: `The upscale was not applied: ${why || "the resampler returned no picture"}. This is the model's own picture; the image-resize tool resamples it.` } };
 }
 
 function imageFilteredError(bodyText) {
@@ -1150,6 +1382,7 @@ const SHARED_TAGS = ["ai", "generation", "gateway", "openai-compatible"];
 const imageInputSchema = {
   properties: {
     prompt: { type: "string", maxLength: IMAGE_MAX_PROMPT_CHARS, description: `Text description of the image to generate (up to ${IMAGE_MAX_PROMPT_CHARS.toLocaleString()} chars)` },
+    ...imageOutputOptionProperties(),
   },
   required: ["prompt"],
 };
@@ -1189,12 +1422,13 @@ export const IMAGES_FAST_TOOLS = [
     category: "llm",
     price: "$0.020",
     description:
-      "Budget text-to-image over x402 - OpenAI images wire (prompt in, inline base64 out) at $0.02 per picture, a quarter of the flagship /v1/images/generations price. Served by FLUX.2 Klein 4B (about 2 seconds per image, 1024x1024 JPEG) with FLUX 3 Image Klein, then Recraft V4.1 Flash (WebP), as the failover. The answer names the model that served it in servedBy and sets failover to true when a failover link drew it. n locked to 1, text-to-image only, size and quality fixed. Point any OpenAI SDK's images.generate() at base_url https://agent402.tools/v1 and call /images/fast.",
+      `Budget text-to-image over x402 - OpenAI images wire (prompt in, inline base64 out) at $0.02 per picture, a quarter of the flagship /v1/images/generations price. Served by FLUX.2 Klein 4B (about 2 seconds per image, 1024x1024 JPEG) with FLUX 3 Image Klein, then Recraft V4.1 Flash (WebP), as the failover. The answer names the model that served it in servedBy and sets failover to true when a failover link drew it. Send failover:false to serve only FLUX.2 Klein 4B (the call fails when it cannot answer, so a series keeps one style), and format png or jpeg to choose the container: a JPEG is converted to PNG on our side at the same size, and the WebP link is skipped. ${IMAGE_UPSCALE_SENTENCE} n locked to 1, text-to-image only, size and quality fixed. Point any OpenAI SDK's images.generate() at base_url https://agent402.tools/v1 and call /images/fast.`,
     tags: ["image-generation", "images", "text-to-image", "generate", "generate-image", "create-image", "picture", "cheap", "flux", "budget", "fast", ...SHARED_TAGS],
     discovery: {
       bodyType: "json",
       input: { prompt: "A minimalist line drawing of a lighthouse at dawn" },
       inputSchema: imageInputSchema,
+      listingOmitsInputs: IMAGE_LISTING_OMITS,
       output: { example: imageOutputExample(IMAGE_TIERS["v1-images-fast"].chain[0].model) },
     },
     handler: (input, req) => imageTierHandler("v1-images-fast", input, req),
@@ -1206,12 +1440,13 @@ export const IMAGES_FAST_TOOLS = [
     category: "llm",
     price: "$0.050",
     description:
-      "Higher-fidelity text-to-image over x402 - OpenAI images wire (prompt in, inline base64 out) at $0.05 per picture. Served by FLUX.2 Pro (about 9 seconds per image, 1024x1024 JPEG) with FLUX 3 Image Klein as the failover. The answer names the model that served it in servedBy and sets failover to true when a failover link drew it. n locked to 1, text-to-image only, size and quality fixed. Point any OpenAI SDK's images.generate() at base_url https://agent402.tools/v1 and call /images/pro.",
+      `Higher-fidelity text-to-image over x402 - OpenAI images wire (prompt in, inline base64 out) at $0.05 per picture. Served by FLUX.2 Pro (about 9 seconds per image, 1024x1024 JPEG) with FLUX 3 Image Klein as the failover. The answer names the model that served it in servedBy and sets failover to true when a failover link drew it. When FLUX 3 Image Klein draws it, prepaid credits pay ${usdText(IMAGE_TIERS["v1-images-fast"].price)}, its own price; an x402 payment (exact, signed before the model is chosen) stays at the list price, and the answer's charge field says which. Send failover:false to serve only FLUX.2 Pro (the call fails when it cannot answer, so a series keeps one style), and format png for a PNG (FLUX.2 Pro makes it itself; the failover's JPEG is converted on our side at the same size). ${IMAGE_UPSCALE_SENTENCE} n locked to 1, text-to-image only, size and quality fixed. Point any OpenAI SDK's images.generate() at base_url https://agent402.tools/v1 and call /images/pro.`,
     tags: ["image-generation", "images", "text-to-image", "generate", "generate-image", "create-image", "picture", "flux", "pro", ...SHARED_TAGS],
     discovery: {
       bodyType: "json",
       input: { prompt: "A photorealistic still life of a brass astrolabe on a walnut desk" },
       inputSchema: imageInputSchema,
+      listingOmitsInputs: IMAGE_LISTING_OMITS,
       output: { example: imageOutputExample(IMAGE_TIERS["v1-images-pro"].chain[0].model) },
     },
     handler: (input, req) => imageTierHandler("v1-images-pro", input, req),
@@ -1223,7 +1458,7 @@ export const IMAGES_FAST_TOOLS = [
     category: "llm",
     price: "$0.020",
     description:
-      `Edit an image with a prompt (model-backed) over x402 - OpenAI images.edit wire (reference images and a prompt in, inline base64 out) at $0.02 per picture. Send one to ${IMAGE_EDIT_MAX_REFS} PNG or JPEG reference images (${IMAGE_EDIT_MIN_SIDE} px a side or more, up to ${IMAGE_EDIT_MAX_REF_BYTES / 1048576} MB each) as https URLs, base64 or data: URLs in JSON, or one as a multipart "image" file. Send each picture at its original size, or its https URL: a shrunken copy comes back soft. The output is one JPEG of about one megapixel that follows the first reference's aspect ratio. Served by FLUX 3 Image Klein in about 10 seconds; the answer names it in servedBy. No mask: describe the change in the prompt. n locked to 1; a failed generation is not charged on x402. ${SETTLE_FIRST_SENTENCE} Point any OpenAI SDK's images.edit() at base_url https://agent402.tools/v1.`,
+      `Edit an image with a prompt (model-backed) over x402 - OpenAI images.edit wire (reference images and a prompt in, inline base64 out) at $0.02 per picture. Send one to ${IMAGE_EDIT_MAX_REFS} PNG or JPEG reference images (${IMAGE_EDIT_MIN_SIDE} px a side or more, up to ${IMAGE_EDIT_MAX_REF_BYTES / 1048576} MB each) as https URLs, base64 or data: URLs in JSON, or one as a multipart "image" file. Send each picture at its original size, or its https URL: a shrunken copy comes back soft. The output is one JPEG of about one megapixel that follows the first reference's aspect ratio. Served by FLUX 3 Image Klein in about 10 seconds; the answer names it in servedBy. Send format png for a PNG, converted on our side at the same size. ${IMAGE_UPSCALE_SENTENCE} No mask: describe the change in the prompt. n locked to 1; a failed generation is not charged on x402. ${SETTLE_FIRST_SENTENCE} Point any OpenAI SDK's images.edit() at base_url https://agent402.tools/v1.`,
     tags: ["image-edit", "edit-image", "images", "image-to-image", "inpainting", "retouch", "photo-edit", "flux", "klein", ...SHARED_TAGS],
     discovery: {
       bodyType: "json",
@@ -1235,12 +1470,43 @@ export const IMAGES_FAST_TOOLS = [
             oneOf: [{ type: "string" }, { type: "array", items: { type: "string" }, minItems: 1, maxItems: IMAGE_EDIT_MAX_REFS }],
             description: `One to ${IMAGE_EDIT_MAX_REFS} reference images, each an https URL, base64 or a data: URL (PNG or JPEG, at least ${IMAGE_EDIT_MIN_SIDE}x${IMAGE_EDIT_MIN_SIDE}, up to ${IMAGE_EDIT_MAX_REF_BYTES / 1048576} MB each). Send the original, not a shrunken copy: the edit keeps only the detail it is given.`,
           },
+          ...imageOutputOptionProperties(),
         },
         required: ["prompt", "image"],
       },
+      listingOmitsInputs: IMAGE_LISTING_OMITS,
       output: { example: imageOutputExample(IMAGE_TIERS["v1-images-edit"].chain[0].model) },
     },
     handler: (input, req) => imageTierHandler("v1-images-edit", editInputFromMultipart(req) || input, req),
+  },
+  {
+    route: `POST ${IMAGES_EDIT_PRO_PATH}`,
+    name: "Image edit pro (OpenAI-compatible)",
+    slug: "v1-images-edit-pro", aliases: ["image-edit-pro", "edit-image-pro"],
+    category: "llm",
+    price: "$0.060",
+    modelBacked: true,
+    description:
+      `Higher-fidelity image edit (model-backed) over x402 - OpenAI images.edit wire at ${usdText(IMAGE_TIERS["v1-images-edit-pro"].price)} per picture, for a series that keeps one character or style: send the same reference pictures (a character sheet, earlier pages) with each prompt. One to ${IMAGE_EDIT_MAX_REFS} PNG or JPEG references (${IMAGE_EDIT_MIN_SIDE} px a side or more, up to ${IMAGE_EDIT_MAX_REF_BYTES / 1048576} MB each) as https URLs, base64 or data: URLs in JSON, or one as a multipart "image" file. Served by FLUX 3.1 Image at high quality and its ${EDIT_PRO_RESOLUTION} resolution setting, with no failover model, so every picture comes from the one model; the answer names it in servedBy. Output is one JPEG (format png for a PNG, made by the model) that follows the first reference's aspect ratio. ${IMAGE_UPSCALE_SENTENCE} No mask: describe the change in the prompt. n locked to 1; a failed generation is not charged on x402. ${SETTLE_FIRST_SENTENCE} Point any OpenAI SDK's images.edit() at base_url https://agent402.tools/v1/pro.`,
+    tags: ["image-edit", "edit-image", "images", "image-to-image", "character-consistency", "multi-reference", "print", "flux", ...SHARED_TAGS],
+    discovery: {
+      bodyType: "json",
+      input: { prompt: "Turn the red square into a ripe red apple with a soft shadow", image: EDIT_EXAMPLE_IMAGE },
+      inputSchema: {
+        properties: {
+          prompt: { type: "string", maxLength: 4000, description: `What to draw or change, naming what must stay the same as the references (up to ${IMAGE_MAX_PROMPT_CHARS.toLocaleString()} chars)` },
+          image: {
+            oneOf: [{ type: "string" }, { type: "array", items: { type: "string" }, minItems: 1, maxItems: IMAGE_EDIT_MAX_REFS }],
+            description: `One to ${IMAGE_EDIT_MAX_REFS} reference images, each an https URL, base64 or a data: URL (PNG or JPEG, at least ${IMAGE_EDIT_MIN_SIDE}x${IMAGE_EDIT_MIN_SIDE}, up to ${IMAGE_EDIT_MAX_REF_BYTES / 1048576} MB each). Send the same ones with every picture of a series.`,
+          },
+          ...imageOutputOptionProperties(),
+        },
+        required: ["prompt", "image"],
+      },
+      listingOmitsInputs: IMAGE_LISTING_OMITS,
+      output: { example: imageOutputExample(IMAGE_TIERS["v1-images-edit-pro"].chain[0].model) },
+    },
+    handler: (input, req) => imageTierHandler("v1-images-edit-pro", editInputFromMultipart(req) || input, req),
   },
   {
     route: `POST ${VIDEOS_PATH}`,

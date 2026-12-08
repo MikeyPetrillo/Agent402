@@ -383,7 +383,8 @@ app.use(express.json());
 const pageOf = (name) => (...a) => `<html>${name}:${a.join("|")}</html>`;
 mountCreditsAccount(app, { express, account: acct, credits: cr, baseUrl: "https://agent402.tools", salesOn: () => /^on$/.test(process.env.CREDITS_SALES || ""), clientIp: (req) => req.ip,
   page: { account: pageOf("account"), verify: pageOf("verify"), notice: pageOf("notice"), noticeOff: pageOf("noticeOff") }, writeLimiter: createLimiter("t-w", { perMin: 1000, perHour: 1000 }),
-  packs: () => Object.entries(CREDIT_PACKS).map(([id, p]) => ({ id, usd: p.cents / 100 })), capUsd: () => 100 });
+  packs: () => Object.entries(CREDIT_PACKS).map(([id, p]) => ({ id, usd: p.cents / 100 })), capUsd: () => 100,
+  callsLeftOf: (usd, used) => ({ basis: "seen", text: `calls for ${usd} over ${used.map((u) => `${u.tool}x${u.calls}`).join("+") || "none"}` }) });
 app.use((_req, res) => res.status(404).send("absent"));
 const server = await new Promise((r) => { const s = app.listen(0, "127.0.0.1", () => r(s)); });
 const B = `http://127.0.0.1:${server.address().port}`;
@@ -412,6 +413,30 @@ ok((await req("/credits/account/verify", { method: "POST", body: { t: tok }, for
 const sess = await (await req("/credits/account/session.json", { headers: C })).json();
 ok(sess.email === "k@x.com" && sess.balances.length === 1 && sess.balances[0].keyId === K.keyId && sess.capUsd === 100, "the session lists the balances bought with that email");
 ok((await req("/credits/account/session.json")).status === 401, "without the cookie the page reads nothing");
+{
+  // Each balance carries a feedback mailto whose subject names its public key
+  // id (12 hex characters) and nothing that authenticates.
+  const fb = sess.balances[0].feedback || {};
+  ok(fb.email === "help@agent402.tools" && fb.href === `mailto:help@agent402.tools?subject=${encodeURIComponent(`Credits feedback, key ${K.keyId}`)}` && /^[0-9a-f]{12}$/.test(K.keyId), `each balance offers a feedback mailto with the key id in its subject (${fb.href})`);
+  ok(!fb.href.includes(K.key) && !fb.href.includes("a402_") && !fb.href.includes(hashKey(K.key)) && !fb.href.includes(hashKey(K.key).slice(0, 13)), "the feedback mailto never carries the key, its prefix or its full hash");
+  const { creditsFeedbackHref, CREDITS_HELP_EMAIL } = await import("../src/credits-sales.js");
+  const { COMPANY_MAILBOXES } = await import("../src/company.js");
+  ok(CREDITS_HELP_EMAIL === COMPANY_MAILBOXES.operator, "the feedback address is the company's support mailbox");
+  ok(!/["'`][^"'`\n]*@agent402\.tools/.test(readFileSync(new URL("../src/credits-sales.js", import.meta.url), "utf8")) && /CREDITS_HELP_EMAIL = COMPANY_MAILBOXES\.operator/.test(readFileSync(new URL("../src/credits-sales.js", import.meta.url), "utf8")), "the credits help address is read from the company's mailboxes, never typed");
+  ok(creditsFeedbackHref(K.key) === "mailto:help@agent402.tools?subject=Credits%20feedback" && creditsFeedbackHref(hashKey(K.key)) === "mailto:help@agent402.tools?subject=Credits%20feedback", "given a key or a full hash instead of a key id, the subject names neither");
+  const { creditsAccountPage } = await import("../src/credits-account-page.js");
+  const page = creditsAccountPage("https://agent402.tools");
+  ok(/id="acct-request-tool">Missing a tool\? Your agent can ask for it with the free <span[^>]*>demand\.request<\/span> tool on the connector at <span[^>]*>https:\/\/agent402\.tools\/mcp<\/span>\.<\/p>/.test(page), "the balance page says an agent can ask for a missing tool with demand.request on /mcp");
+  const acctJs = readFileSync(new URL("../assets/credits/account.js", import.meta.url), "utf8");
+  ok(/"Questions or feedback\? ", h\("a", \{ href: b\.feedback\.href, text: b\.feedback\.email \}\)/.test(acctJs), "each balance card shows the server's feedback mailto");
+  // A balance as calls left (src/credits-coverage.js callsLeft, scripts/test-credits-coverage.js):
+  // the route hands the reading the balance and the key's most-used tools, and
+  // the list of tools itself stays off the answer.
+  const b0 = sess.balances[0];
+  ok(b0.callsLeft?.text === `calls for ${b0.balanceUsd} over ${(await cr.historyFor(K.keyId, "k@x.com")).byTool.sort((x, y) => y.calls - x.calls || x.tool.localeCompare(y.tool)).slice(0, 5).map((t) => `${t.tool}x${t.calls}`).join("+") || "none"}` && !("usedMost" in b0), `each balance reads in calls left from its own most-used tools (${b0.callsLeft?.text})`);
+  ok(sess.balancePage === "https://agent402.tools/credits/account", "the session names the balance page");
+  ok(/if \(b\.callsLeft && b\.callsLeft\.text\) card\.appendChild\(h\("p", \{ class: "acct-calls", text: b\.callsLeft\.text \+ "\." \}\)\)/.test(acctJs), "each balance card shows its calls left under the amount");
+}
 const csvR = await req(`/credits/account/history.csv?key=${K.keyId}`, { headers: C });
 ok(csvR.status === 200 && /text\/csv/.test(csvR.headers.get("content-type")) && /attachment; filename="agent402-credits-[0-9a-f]{12}\.csv"/.test(csvR.headers.get("content-disposition")) && (await csvR.text()).includes(",charge,whois,"), "the CSV downloads by key id");
 ok((await req(`/credits/account/history.json?key=${T.keyId}`, { headers: C })).status === 404, "a balance on another email is not found");
@@ -439,6 +464,28 @@ ok(lowOff.status === 200 && (await cr.balancesForEmail("k@x.com"))[0].lowNotice 
 const refundR = await req("/credits/account/refund", { method: "POST", body: { key: K.keyId }, headers: { ...C, ...SAME } });
 const refundJ = await refundR.json();
 ok(refundR.status === 200 && refundJ.status === "refunded" && refundJ.refundedUsd === 18.5, "the refund button refunds the unspent balance without the key");
+// A refund the server holds and does not send (src/credits.js status
+// "blocked"): a 4xx with a neutral message on both refund routes, never a 500,
+// and no word of why. The balance page's route is driven here; the key route
+// answers through the same shared map (keyRefundAnswer).
+{
+  const real = cr.requestRefundFor;
+  cr.requestRefundFor = async () => ({ status: "blocked", keyId: K.keyId, heldUsd: 18.5, refundedUsd: 0 });
+  const held = await req("/credits/account/refund", { method: "POST", body: { key: K.keyId }, headers: { ...C, ...SAME } });
+  const heldJ = await held.json();
+  cr.requestRefundFor = real;
+  const { REFUND_HELD_SENTENCE, keyRefundAnswer } = await import("../src/credits-sales.js");
+  const neutral = (t) => typeof t === "string" && t.length > 0 && !/sanction|list|ofac|screen|block/i.test(t);
+  ok(held.status === 403 && heldJ.status === "blocked" && heldJ.message === REFUND_HELD_SENTENCE && neutral(heldJ.message), `the balance page's refund route answers a held refund 403 with a neutral message (${held.status} ${heldJ.message})`);
+  const key = keyRefundAnswer({ status: "blocked", keyId: "k", heldUsd: 1, refundedUsd: 0 });
+  ok(key.http === 403 && key.body.message === REFUND_HELD_SENTENCE && neutral(key.body.message), `the key route's answer for a held refund is 403 with the same neutral message (${key.http})`);
+  for (const [st, code] of [["refunded", 200], ["nothing_to_refund", 200], ["pending", 202], ["in_flight", 409], ["disputed", 409], ["unknown", 401], ["malformed", 401]]) ok(keyRefundAnswer({ status: st }).http === code && typeof keyRefundAnswer({ status: st }).body.message === "string", `control: the key route still answers ${st} ${code}`);
+  ok(keyRefundAnswer({ status: "something-new" }).http === 500, "control: an unmapped status is still a 500");
+  const { serverSource } = await import("./lib/server-source.js");
+  const srv = serverSource();
+  ok(/const answer = keyRefundAnswer\(r\);\s*res\.status\(answer\.http\)\.json\(answer\.body\);/.test(srv), "POST /api/credits/refund answers through keyRefundAnswer");
+  ok(!/card refund/.test(readFileSync(new URL("../src/credits-account.js", import.meta.url), "utf8").split("\n").filter((l) => !/^\s*(\/\/|\*)/.test(l)).join("\n")), "the balance page's refund words never say card refund");
+}
 const out = await req("/credits/account/sign-out", { method: "POST", headers: { ...C, ...SAME } });
 ok(out.status === 200 && /Max-Age=0/.test(out.headers.get("set-cookie")) && (await req("/credits/account/session.json", { headers: C })).status === 401, "signing out clears the cookie and ends the session");
 // The low-balance email's own link.
@@ -512,6 +559,19 @@ ok(lowMail.textbody.includes("PO Box 1, Test Town, NC 00000") && lowMail.htmlbod
 await real.sendReceipt({ kind: "topup", email: "k@x.com", keyId: K.keyId, amountUsd: 20, balanceUsd: 38.5, at: "2026-11-18T12:00:00.000Z", paymentIntent: "pi_abcdefghijklmnop" });
 const rc = sent.at(-1).body;
 ok(/receipt/.test(rc.subject) && /Amount paid: \$20\.00/.test(rc.textbody) && /Balance now: \$38\.50/.test(rc.textbody) && /Terms accepted: version 2026-11-18/.test(rc.textbody) && rc.textbody.includes("PO Box 1, Test Town, NC 00000") && !/a402_/.test(rc.textbody), "the receipt states the amount, the balance, the terms version and the postal address, and no key");
+{
+  // The email that delivers a key: a feedback mailto with the key id only.
+  paid("cs_fbmail", "credits-5", "pi_fbmail", "fbmail@x.com");
+  const F = await cr.claim("cs_fbmail");
+  await waitUntil(() => sent.some((m) => m.body.subject === "Your Agent402 credits key" && m.body.to[0].email_address.address === "fbmail@x.com"), { deadlineMs: 5000 });
+  const km = sent.find((m) => m.body.subject === "Your Agent402 credits key" && m.body.to[0].email_address.address === "fbmail@x.com")?.body || {};
+  const href = (String(km.htmlbody || "").match(/href="(mailto:[^"]*)"/) || [])[1] || "";
+  ok(F.status === "minted" && href === `mailto:help@agent402.tools?subject=${encodeURIComponent(`Credits feedback, key ${F.keyId}`)}`, `the key email links feedback with the key id in the subject (${href})`);
+  ok(!href.includes(F.key) && !href.includes("a402_") && !href.includes(hashKey(F.key)), "the key email's mailto never carries the key or its hash");
+  ok(String(km.textbody || "").includes(`Questions or feedback? Write to help@agent402.tools with the subject "Credits feedback, key ${F.keyId}".`), "the plain-text key email names the address and the subject");
+  ok(String(km.textbody || "").includes("Check your balance any time at https://agent402.tools/credits/account\nQuestions or feedback?") && /<strong>Check your balance any time at <a href="https:\/\/agent402\.tools\/credits\/account">https:\/\/agent402\.tools\/credits\/account<\/a><\/strong><\/p><p[^>]*>Questions or feedback\?/.test(String(km.htmlbody || "")), "the key email says where to check the balance any time, beside the feedback line");
+  ok((String(km.textbody || "").match(/\/credits\/account\b/g) || []).length === 1 && String(km.textbody || "").includes("Your balance, its history, top-ups and a new key if you lose this one: sign in with this email.\nCheck your balance any time at https://agent402.tools/credits/account"), "the plain-text key email names the balance page once");
+}
 ok(!/—/.test(JSON.stringify(sent)) && !/—/.test(buildLowBalanceEmail({ balanceUsd: 1, keyId: "x", accountUrl: "u", unsubscribeUrl: "v" }).text), "no em dash in our emails");
 
 console.log(`\n${pass} passed, ${fail} failed`);

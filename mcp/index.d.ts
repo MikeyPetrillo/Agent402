@@ -141,6 +141,7 @@ export interface PaymentInfoResult {
   wallet: string | null;
   /** "AGENT_KEY", the stored key, or null without an EVM key. */
   walletKeySource: string | null;
+  /** The media folder in use and why it was chosen, in one line. */
   mediaOutput: string;
   mediaFolder: MediaFolderReport;
   /** This package's version. */

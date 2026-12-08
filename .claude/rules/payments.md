@@ -13,6 +13,7 @@ paths:
   - "src/paid-price.js"
   - "src/credits.js"
   - "src/credits-sales.js"
+  - "src/credits-coverage.js"
   - "src/rails.js"
   - "src/rail-decimals.js"
   - "src/bnb-rail.js"
@@ -109,6 +110,18 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   their limits: `src/credits-sales.js` clamps them to `CREDITS_BALANCE_CEILING_USD` ($1,000 a key) and
   `CREDITS_DAILY_CEILING_USD` ($5,000 a buyer a day) whatever the variables say
   (`scripts/test-credits-sales-gate.js`).
+- **What a credits pack covers:** `src/credits-coverage.js` counts each pack's lines, the `/credits` picker's answer
+  (a GET form answered in the page, the same answer `assets/js/credits.js` gives as boxes change) and a balance's
+  calls left from the catalog's list prices. A job's representative is its first candidate that the catalog lists
+  (a switched-off tool is not in it), that this server can serve (`setCoverageReadiness`, set in server.js: the
+  model-backed ones need their provider key), that credits pay and that has one fixed price; a job with none is left
+  out of the lines, the picker and the agent surfaces (`/api/pricing` `credits.packs[].covers`, payment.info
+  `credits.packsCover`, llms-full.txt) (`scripts/test-credits-coverage.js`).
+- **Packs offered:** `CREDIT_PACKS` (`src/credits.js`) runs $2 to $100; `sellablePacks` offers a pack only while it fits
+  both `CREDITS_BALANCE_MAX_USD` and `CREDITS_DAILY_MAX_USD`, so the $100 pack is listed and sold only when both are 100
+  or more. Every pack is bought on the same checks; the card-testing guards are the checkout limiter (which also covers
+  `/credits/account/buy` and `/top-up`), card authentication on every payment, the failed-payment holds per client and
+  card, and the review signals the private table lists.
 - **Credits key balance cap:** `CREDITS_BALANCE_MAX_USD` (default 100, the largest pack;
   `src/credits-sales.js`) is the most one key may hold: every purchase issues a new key, a pack above
   the cap is not offered, a checkout for it is refused, and a paid session above it is refunded in full
@@ -125,6 +138,9 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   (`wallet_<tag>`, an EVM address lowercased first, any other exactly) stands in for the card fingerprint, its card country reads ""
   (so personal use is refused and refunded), and Stripe refunds it to the paying wallet; a refund Stripe will not send is owed for a
   person like any other. Redemptions are listed on `/__operator/credits.json` (`promoRedemptions`) (`scripts/test-credits-promo.js`).
+  `CREDITS_CRYPTO=on` (default off; read only while credits are on sale, `creditsCryptoOn`) is what offers that method: off, the pack
+  and top-up checkouts send `excluded_payment_method_types: ["crypto"]`; every surface that says how credits are bought reads
+  `creditsPayPhrase()` ("card", or "card or crypto (USDC)" while on), never a typed method (`scripts/test-credits-promo.js`).
 - **Personal-use credits (US only):** `CREDITS_PERSONAL_US=on` (default off; read only while credits are on sale,
   `creditsPersonalUsOn`, `src/credits-sales.js`) adds "Personal use (US only)" to the checkout's use question for a buyer the CDN
   places in the US; every other buyer's checkout is unchanged. A personal purchase or top-up without a US billing address and a card issued in the US

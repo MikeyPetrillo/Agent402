@@ -1182,6 +1182,7 @@ const SOL_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
     const sum3 = blind.c.spendingSummary();
     ok(e3?.paid === true && e3.charged === true && e3.resent === false && /send the same payment again/.test(e3.message) && blind.st.resent.length === 0 && sum3.dailyUsd === 0.01 && sum3.heldUsd === 0,
       `no x402Client: the client cannot resend the payment it did not see; the error says so, and the amount counts as spent, not held (${JSON.stringify(sum3)})`);
+    ok(/recorded as owed and refunded after review/.test(e?.message || "") && /owed and refunded after review/.test(e3?.message || "") && !/on-chain proof/.test(`${e?.message} ${e3?.message}`), "the charged-failure errors say owed and refunded after review, the seller's own words");
     const plain = build({ dailyLimitUsd: 1 });
     plain.st.mode = "500";
     const e4 = await callErr(plain.c);

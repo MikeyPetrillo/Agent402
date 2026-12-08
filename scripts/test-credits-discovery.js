@@ -94,7 +94,7 @@ try {
       ok(link === "Buy credits", `${tag}: the home hero's card door links /credits as its primary action (${link})`);
       ok((hero.match(/class="btn/g) || []).length === 2 && /class="btn btn-secondary" href="\/start">Add to your agent</.test(hero) && hero.indexOf('id="hm-pay-card"') < hero.indexOf('id="hm-pay-wallet"'), `${tag}: the hero's buttons are Buy credits in the card door, then Add to your agent in the wallet door`);
       ok(/<a id="pricing-credits" href="\/credits"[^>]*>Prepaid credits, bought by card<\/a>/.test(r.pricing), `${tag}: /pricing links /credits from its credits line`);
-      ok(/pay per call over x402, MPP or <a id="docs-credits" href="\/credits"[^>]*>card credits<\/a>\./.test(r.docs), `${tag}: the /docs lead names card credits, linking /credits`);
+      ok(/pay per call over x402, MPP or <a id="docs-credits" href="\/credits"[^>]*>prepaid credits<\/a>\./.test(r.docs), `${tag}: the /docs lead names prepaid credits, linking /credits`);
       const card = r.unpaid.body.cardCredits;
       ok(card === CREDITS_URL,`${tag}: an unpaid 402 names the card path (${JSON.stringify(card)})`);
       ok(!("cardCredits" in r.scoped.body), `${tag}: an identity-bound route's 402 does not (a credits key cannot pay it)`);
@@ -104,9 +104,9 @@ try {
       const lede = (r.credits.match(/<p class="lede">([^<]*)<\/p>/) || [])[1] || "";
       ok(/^Buy credits once by card and get a key, for business and builder use: /.test(lede), `${tag}: the /credits lede says credits are for business and builder use (${lede.slice(0, 90)})`);
       const meta = (r.credits.match(/<meta name="description" content="([^"]*)"/) || [])[1] || "";
-      const want = cap === "50" ? "$5, $10, $20 or $50" : "$5, $10, $20, $50 or $100";
-      ok(meta.startsWith(`Buy ${want} by card,`) && meta.length <= 155 && /\.$/.test(meta), `${tag}: the /credits description lists the packs on offer, whole, in ${meta.length} characters ("${meta}")`);
-      const sells100 = /\$100/.test(meta) || r.credits.includes('data-pack-buy="credits-100"') || r.credits.includes("Buy $100 of credits");
+      const want = cap === "50" ? "$2 to $50" : "$2 to $100";
+      ok(meta.startsWith(`Buy ${want} of credits by card,`) && meta.length <= 155 && /\.$/.test(meta), `${tag}: the /credits description names the range of packs on offer, whole, in ${meta.length} characters ("${meta}")`);
+      const sells100 = /\$100/.test(meta) || r.credits.includes('data-pack-buy="credits-100"') || r.credits.includes(">Buy $100<");
       ok(sells100 === (cap === "100"), `${tag}: the $100 pack is ${cap === "100" ? "offered" : "absent from the description and the page"}`);
     } else {
       ok(!/hm-card-path|href="\/credits"/.test(hero), `${tag}: the home hero has no credits link`);

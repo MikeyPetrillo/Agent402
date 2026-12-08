@@ -478,7 +478,10 @@ export async function hollowAnswerVerdict({ slug, input, read = directReadAnswer
 // under a second, the next runs past any deadline) is only compared at the
 // same moment: a sweep starts the runner's read beside each of the tool's own
 // calls (pairedReadUrls) and grades the last call by the read made beside it
-// (pairedReadWithin), never by a read made after the call ended.
+// (pairedReadWithin), never by a read made after the call ended. The same
+// read beside the call grades the tool's other failures too (its 404 or 502):
+// crt.sh's front end refuses one request and answers the next, so a kept read
+// made after the call would grade the tool against a different moment.
 export const RUNNER_SOURCE_READS = Object.freeze({
   // The keyless BLS read SOURCE_ALLOWANCES makes, judged the same way.
   "api.bls.gov": { url: SOURCE_ALLOWANCES[0].url, refuses: SOURCE_ALLOWANCES[0].refuses },
@@ -514,8 +517,13 @@ export function timeoutDeadlineMs(entry, error) {
 }
 /** The verdict on a failed answer of a tool that declares its sources: null
  *  when the rule does not apply (see above), else
- *  { verdict: "upstream", evidence } or { verdict: "fail", reason }. */
-export async function declaredSourceVerdict({ slug, error = null, read = directReadAnswer, readWithin = directReadWithin, root = ROOT, reads = RUNNER_SOURCE_READS }) {
+ *  { verdict: "upstream", evidence } or { verdict: "fail", reason }.
+ *  `paired` (Map url -> { status, text, ms }): the runner's reads made beside
+ *  the graded call (pairedReadUrls). A source that fails one request and
+ *  answers the next (crt.sh's front end) is compared at the same moment for
+ *  every answer, not only a timeout: a host with a read beside the call is
+ *  graded by that read, never by the run's kept read made at another time. */
+export async function declaredSourceVerdict({ slug, error = null, read = directReadAnswer, readWithin = directReadWithin, root = ROOT, reads = RUNNER_SOURCE_READS, paired = null }) {
   if (!declaresUpstreamHosts(slug, root)) return null;
   const hosts = [...upstreamHostsForSlug(slug, root)];
   if (!hosts.length || !hosts.every((h) => Object.hasOwn(reads, h))) return null;
@@ -529,6 +537,14 @@ export async function declaredSourceVerdict({ slug, error = null, read = directR
         return { verdict: "upstream", hosts: [h], evidence: `${slug} declares ${h}, which ${status === 0 ? "gives the runner's direct read of the same request no answer within" : `refuses the runner's direct read of the same request (HTTP ${status}) within`} the tool's ${secs} too${paired ? ", read beside the call" : ""}` };
       }
       seen.push(`${h} HTTP ${status} in ${+(Number(ms || 0) / 1000).toFixed(1)} s, inside the tool's ${secs}${paired ? ", read beside the call" : ""}`);
+      continue;
+    }
+    const beside = paired?.get?.(reads[h].url);
+    if (beside) {
+      if (beside.status === 0 || reads[h].refuses(beside.status, beside.text)) {
+        return { verdict: "upstream", hosts: [h], evidence: `${slug} declares ${h}, which ${beside.status === 0 ? "gives no answer to" : `refuses (HTTP ${beside.status})`} the runner's direct read of the same request too, read beside the call` };
+      }
+      seen.push(`${h} HTTP ${beside.status}, read beside the call`);
       continue;
     }
     const { status, text } = await read(reads[h].url);

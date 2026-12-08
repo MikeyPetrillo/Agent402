@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1267 variables in 124 groups.
+1270 variables in 124 groups.
 
 ## Contents
 
@@ -296,6 +296,7 @@ holds it.
 | --- | --- | --- | --- |
 | `CREDITS_ABANDONED_HOLD_MS` | Credits abandoned hold, in milliseconds. |  | `src/credits.js` |
 | `CREDITS_BALANCE_MAX_USD` | The most one credits key's balance may hold, in USD; a pack or top-up above it is not offered. Never above the code ceiling CREDITS_BALANCE_CEILING_USD (1000): a larger value reads as the ceiling. | `100` | `src/changelog.js`, `src/credits-sales.js` |
+| `CREDITS_CRYPTO` | on lets the credits checkouts and top-up checkouts offer the Stripe account's stablecoin payment method (USDC), while CREDITS_SALES is on, and every surface that says how credits are bought says card or crypto (USDC). Unset, those checkouts exclude it and every surface says card. |  | `src/credits-sales.js` |
 | `CREDITS_DAILY_MAX_USD` | The most one buyer may buy in prepaid credits in any 24 hours, in USD; a pack above it is not offered. Never above the code ceiling CREDITS_DAILY_CEILING_USD (5000): a larger value reads as the ceiling. | `50` | `src/credits-sales.js` |
 | `CREDITS_DEBIT_WAIT_MS` | Credits debit wait, in milliseconds. | `3000` | `src/credits.js` |
 | `CREDITS_DIR` | Card store directories when no state database is set (default <data root>/credits and <data root>/human-checkout). |  | `src/credits.js` |
@@ -382,6 +383,7 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
+| `DISCOVERY_CLIENT_BURST_MS` | Uncached search compute one client may save up and spend at once, in milliseconds (default twice DISCOVERY_CLIENT_CPU_MS). |  | `src/server.js` |
 | `DISCOVERY_CLIENT_CPU_MS` | Discovery client CPU, in milliseconds. |  | `src/server.js` |
 | `DISCOVERY_COMPUTE_DEADLINE_MS` | Discovery compute deadline, in milliseconds. |  | `src/server.js` |
 | `DISCOVERY_COMPUTE_PER_HOUR` | Discovery compute per hour. |  | `src/server.js` |
@@ -872,7 +874,7 @@ holds it.
 | --- | --- | --- | --- |
 | `ONCHAIN_SQL_BUSY_MIN` | Busy refusals of onchain-sql to one top paying buyer, inside the failure window, that raise the onchainSqlBusy status word (1 when unset: the first refusal raises it). |  | `src/top-buyer-failures.js` |
 | `ONCHAIN_SQL_BUSY_SPAN_MS` | Least time between the first and last of those busy refusals for onchainSqlBusy to read alert, in milliseconds (0 when unset: no span is asked for). |  | `src/top-buyer-failures.js` |
-| `ONCHAIN_SQL_INFLIGHT_MAX` | Onchain-sql queries one server runs at once (1 to 16); past it a query waits up to the send-slot reach (about 3 s) for a place, then is refused with a 429 before any payment is settled. |  | `src/tools/cdp-kit.js` |
+| `ONCHAIN_SQL_INFLIGHT_MAX` | Onchain-sql queries one server runs at once (1 to 16); past it a query waits up to the send-slot reach (about 3 s) for a place, then is refused with a 429 that says when to retry. |  | `src/tools/cdp-kit.js` |
 
 ## OPEN
 
@@ -1297,6 +1299,7 @@ holds it.
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
 | `SELLER_DELIVERY_FILE` | File for the seller delivery outcomes behind seller reputation. | `/data/seller-delivery-outcomes.json` | `src/seller-reputation.js` |
+| `SELLER_LOOKUP_REBUILD_MS` | Seller lookup index rebuild interval, in milliseconds. |  | `src/x402-index.js` |
 | `SELLER_PROBE_DAILY_BUDGET` | Seller probe daily budget. | `200` | `src/seller-load.js` |
 | `SELLER_REGISTRATION_HOST_HOURLY_MAX` | Seller registration host hourly maximum. | `200` | `src/seller-load.js` |
 | `SELLER_REGISTRATION_HOURLY_MAX` | Seller registration hourly maximum. | `20` | `src/seller-load.js` |
@@ -1514,7 +1517,7 @@ holds it.
 | `STOCK_SWAP_READER_KEYED_DAILY_MAX` | The stock token swap reader's daily share of the keyed lane's shared call ceiling (getLogs requests; default three hundredths of HARDCAP_ALCHEMY_CALLS, a set value held to at most half of it). The reader also stops for the day's rest once that ceiling's count reaches nine tenths of it. |  | `src/upstream-hard-caps.js` |
 | `STOCK_TOKEN_BARS_FILE` | File holding the stock token swap bars without a state database (default /data/stock-token-swap-bars.json, the temp directory without a volume). |  | `src/stock-swap-reader.js` |
 | `STOCK_TOKEN_HISTORY_READER` | on runs the background stock token swap reader (the bars behind stock-token-history and the 24-hour fields of stock-token-price); off stops it. Unset follows the crawl switch rules: on in a production boot, off under CI and elsewhere. It also needs a lane that serves historical logs on Robinhood Chain (the keyed lane or EVM_RPC_4663). |  | `src/stock-swap-reader.js` |
-| `STOCK_TOKEN_PRICE_KEYED_DAILY_MAX` | The stock-token-price tool's daily share of the keyed lane's shared call ceiling (reads to the keyed host; default one twentieth of HARDCAP_ALCHEMY_CALLS, a set value held to at most half of it). Past it a call answers 503 with Retry-After at the next UTC day and charges nothing. |  | `src/upstream-hard-caps.js` |
+| `STOCK_TOKEN_PRICE_KEYED_DAILY_MAX` | The stock-token-price tool's daily share of the keyed lane's shared call ceiling (reads to the keyed host; default one twentieth of HARDCAP_ALCHEMY_CALLS, a set value held to at most half of it). Past it a call is refused 503 with Retry-After at the next UTC day. |  | `src/upstream-hard-caps.js` |
 
 ## STRIPE
 
@@ -1691,8 +1694,8 @@ holds it.
 | `WALLET_DAILY_LEDGER_FILE` | Wallet daily ledger file path. | `/data/wallet-daily-spend.json` | `src/external-spend-guard.js` |
 | `WALLET_DAILY_LEDGER_LOCK_WAIT_MS` | Without a state database: the longest a chain spend waits for the daily ledger file's lock that another process holds before it is refused (default 250, at least 50); the wait blocks the process while it lasts. |  | `src/external-spend-guard.js` |
 | `WALLET_ENS` | Wallet ENS. | `agent402.base.eth` | `src/server.js` |
-| `WALLET_PNL_KEYED_DAILY_MAX` | The wallet-pnl tool's daily share of the keyed lane's shared call ceiling (reads to the keyed host; default one tenth of HARDCAP_ALCHEMY_CALLS, a set value held to at most half of it). Past it a call answers 503 with Retry-After at the next UTC day and charges nothing. |  | `src/upstream-hard-caps.js` |
-| `WALLET_POSITIONS_KEYED_DAILY_MAX` | The wallet-positions tool's daily share of the keyed lane's shared call ceiling (reads to the keyed host; default one tenth of HARDCAP_ALCHEMY_CALLS, a set value held to at most half of it). Past it a call answers 503 with Retry-After at the next UTC day and charges nothing. |  | `src/upstream-hard-caps.js` |
+| `WALLET_PNL_KEYED_DAILY_MAX` | The wallet-pnl tool's daily share of the keyed lane's shared call ceiling (reads to the keyed host; default one tenth of HARDCAP_ALCHEMY_CALLS, a set value held to at most half of it). Past it a call is refused 503 with Retry-After at the next UTC day. |  | `src/upstream-hard-caps.js` |
+| `WALLET_POSITIONS_KEYED_DAILY_MAX` | The wallet-positions tool's daily share of the keyed lane's shared call ceiling (reads to the keyed host; default one tenth of HARDCAP_ALCHEMY_CALLS, a set value held to at most half of it). Past it a call is refused 503 with Retry-After at the next UTC day. |  | `src/upstream-hard-caps.js` |
 
 ## WISH
 
@@ -1864,7 +1867,7 @@ holds it.
 | `RDAP_REGISTRY_DAILY_MAX` | Lookups whois and domain-availability send to one registry's RDAP service per UTC day, per process (default 1000; off lifts it). A lookup past it answers a retryable 503 and is not sent. |  | `src/tools/rdap-registry-limits.js` |
 | `RECONCILE_GRACE_MS` | Reconcile grace, in milliseconds. |  | `src/settlement-reconcile.js` |
 | `REMOVED_ORIGINS_FILE` | Removed origins file path. |  | `src/x402-index.js` |
-| `REPLAY_CLAIM_OP_MS` | Bound on each shared-store command of a replay claim the route requires, in milliseconds (5000 when unset, never under SHARED_LIMITS_OP_MS): a store that answers inside it is waited for; past it the call is refused 503 before any payment is taken. |  | `src/replay-guard.js` |
+| `REPLAY_CLAIM_OP_MS` | Bound on each shared-store command of a replay claim the route requires, in milliseconds (5000 when unset, never under SHARED_LIMITS_OP_MS): a store that answers inside it is waited for; past it the call is refused 503 with Retry-After. |  | `src/replay-guard.js` |
 | `REPORT_GROUNDING_NOTE` | Report grounding note. |  | `src/report-grounding.js` |
 | `REPRICE_MAX_PER_CALL` | Reprice maximum per call. | `120` | `src/x402-index.js` |
 | `REPUTATION_RECHECK_GLOBAL_HOUR` | Seller reputation re-check requests accepted per hour across all callers. | `300` | `src/server.js` |

@@ -350,6 +350,23 @@ try {
       }
     }
   }
+  // Whole bodies whose cost comes from two fields together, which the
+  // one-field corpora above cannot reach: csv-schema-map compares every field
+  // with every header, and a character NFKC expands 18 times (U+FDFA) made
+  // each name and header long once normalized.
+  const fdfa = "\uFDFA".repeat(150);
+  const WHOLE_BODIES = {
+    "csv-schema-map": {
+      fdfaHeaders: { csv: Array.from({ length: 200 }, () => fdfa).join(",") + "\n" + "1,".repeat(199) + "1\n", schema: Array.from({ length: 100 }, (_, i) => `f${i}`) },
+      fdfaSchemaObject: { csv: Array.from({ length: 200 }, (_, i) => `h${i}`).join(",") + "\n" + "1,".repeat(199) + "1\n", schema: { type: "object", properties: Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`${fdfa.slice(0, 190)}${i}`, { type: "string" }])) } },
+      fdfaAliases: { csv: Array.from({ length: 200 }, (_, i) => `h${i}`).join(",") + "\n" + "1,".repeat(199) + "1\n", schema: Array.from({ length: 5 }, (_, i) => ({ name: `f${i}`, aliases: Array.from({ length: 20 }, () => fdfa) })) },
+    },
+  };
+  for (const e of targets) for (const [pn, body] of Object.entries(WHOLE_BODIES[e.slug] || {})) {
+    const text = JSON.stringify(body);
+    if (Buffer.byteLength(text) > 100_000) throw new Error(`${e.slug} ${pn}: the case is over the 100 KB body limit (${Buffer.byteLength(text)} bytes)`);
+    jobs.push({ slug: e.slug, pure: FREE_TIER_SLUGS.has(e.slug) && !WALLET_ONLY_SLUGS.has(e.slug), method: "POST", url: e.path, body: text, label: `${e.slug} body ${pn}` });
+  }
   // The free discovery routes read a task as text: a long run of spaces and a
   // task that is not text. Not tools, so they ride under their own names.
   for (const [name, path] of [["_find", "/api/find"], ["_route", "/api/route"]]) {

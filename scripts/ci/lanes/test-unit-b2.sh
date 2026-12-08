@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (40 scripts, one process each)
+# @step 1: Offline suites (41 scripts, one process each)
 # Production image carries every script the server needs at runtime (derived from source, not listed)
 t node scripts/test-image-runtime-scripts.js
 # /api/pow/challenge envelope (free-tier gate — full shape + slug scoping + 404s)
@@ -38,6 +38,8 @@ t node scripts/test-crypto-history-stats-page.js
 t node scripts/test-aeo-pages-2026-12.js
 # Machine catalogs in parts: /openapi.json?category= and ?tag= subsets, /tools/<category>.md within its size budget
 t node scripts/test-agent-catalogs.js
+# Agent-readable pages: every live tool's markdown copy (/tools/<slug>.md, Accept: text/markdown) within its budget, catalog prices, Vary and private negotiated caching, retired 410, guides and docs copies (boots FREE_MODE)
+t node scripts/test-tool-markdown.js
 # /api/find envelope + top-1 ranking lock (per-row shape + known queries → known top slugs)
 t node scripts/test-find-envelope.js
 # Settlement-aware idempotency (FR4-01 — a non-200/unsettled response is NOT cached; @x402/express settles AFTER the handler)

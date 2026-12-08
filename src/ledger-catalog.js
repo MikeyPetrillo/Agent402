@@ -261,5 +261,5 @@ ${ledgerFooterCompact()}
 
 <script src="/js/catalog-search.js"></script>`;
 
-  return ledgerShell({ title, description, canonical, baseUrl, activePath: "/tools", jsonLd: [orgLd, crumbs.ld, pageLd, listLd, appLd], extraCss, body });
+  return ledgerShell({ title, description, canonical, baseUrl, activePath: "/tools", jsonLd: [orgLd, crumbs.ld, pageLd, listLd, appLd], extraCss, body, alternates: [{ type: "text/markdown", href: `${baseUrl}/tools.md` }] });
 }

@@ -46,7 +46,7 @@ import { SKIP_UPDATE } from "./json-document.js";
 import { cleanSaleSource } from "./sale-source.js";
 import { escapeHtml, headerText } from "./email-text.js";
 import { creditsGuards } from "./credits-guards.js";
-import { CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, personalUseOffered, personalUseNote, creditsPersonalAllOn } from "./credits-sales.js";
+import { CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, personalUseOffered, personalUseNote, creditsPersonalAllOn, CREDITS_HELP_EMAIL, creditsFeedbackHref, creditsPayPhrase, REFUND_HELD_SENTENCE } from "./credits-sales.js";
 import { saleLocationOf } from "./buyer-location.js";
 import { CREDITS_CLOSED } from "./wind-down.js";
 import { shared, createMemoryLimits } from "./shared-limits.js";
@@ -548,7 +548,7 @@ export function historyCsv(h) {
  * A purchase (buy, top-up) also needs `buyOn()`: while the service winds
  * down the page keeps serving the balances it holds and sells nothing.
  */
-export function mountCreditsAccount(app, { express, account, credits, baseUrl, salesOn, buyOn = salesOn, clientIp, page, writeLimiter, packs, capUsd, log = console.log }) {
+export function mountCreditsAccount(app, { express, account, credits, baseUrl, salesOn, buyOn = salesOn, clientIp, page, writeLimiter, packs, capUsd, callsLeftOf = () => null, log = console.log }) {
   const siteOrigin = (() => { try { return new URL(baseUrl).origin; } catch { return ""; } })();
   const secure = /^https:/i.test(baseUrl);
   const cookie = (v, maxAgeS) => `${ACCOUNT_COOKIE}=${v}; Path=${ACCOUNT_PATH}; HttpOnly; SameSite=Strict; Max-Age=${maxAgeS}${secure ? "; Secure" : ""}`;
@@ -569,6 +569,8 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
     return email;
   };
   const keyIdOf = (v) => (KEY_ID_RE.test(String(v || "")) ? String(v) : null);
+  // A balance as calls left; a reading that fails leaves the line out.
+  const safeCallsLeft = (usd, used) => { try { return callsLeftOf(usd, used || []); } catch { return null; } };
   const limited = (req, res) => {
     const rl = writeLimiter?.check(clientIp(req));
     if (!rl?.limited) return false;
@@ -651,7 +653,7 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
     const list = packs();
     const continuePack = chosen && list.some((p) => p.id === chosen) ? chosen : null;
     const balances = await credits.balancesForEmail(email);
-    noStore(res).json({ email, ...(balances.some((b) => b.use === "personal") ? { use: "personal" } : {}), ...(personalUseOffered(saleLocationOf(req).buyerCountry) ? { useNote: `At checkout, pick business or builder use, or personal use${creditsPersonalAllOn() ? "" : " (US only)"}. ${personalUseNote()}` } : {}), balances, packs: list, capUsd: capUsd(), lowNoticeUsd: lowBalanceUsd(), inactiveNote: CREDITS_INACTIVE_SENTENCE, ...(continuePack ? { continuePack } : {}) });
+    noStore(res).json({ email, ...(balances.some((b) => b.use === "personal") ? { use: "personal" } : {}), ...(personalUseOffered(saleLocationOf(req).buyerCountry) ? { useNote: `At checkout, pick business or builder use, or personal use${creditsPersonalAllOn() ? "" : " (US only)"}. ${personalUseNote()}` } : {}), balances: balances.map(({ usedMost, ...b }) => ({ ...b, ...((c) => (c ? { callsLeft: c } : {}))(b.disabled || b.refund ? null : safeCallsLeft(b.balanceUsd, usedMost)), feedback: { email: CREDITS_HELP_EMAIL, href: creditsFeedbackHref(b.keyId) } })), balancePage: `${baseUrl}${ACCOUNT_PATH}`, packs: list, payPhrase: creditsPayPhrase(), capUsd: capUsd(), lowNoticeUsd: lowBalanceUsd(), inactiveNote: CREDITS_INACTIVE_SENTENCE, ...(continuePack ? { continuePack } : {}) });
   });
   app.get(`${ACCOUNT_PATH}/history.json`, async (req, res, next) => {
     if (!salesOn()) return next();
@@ -746,12 +748,13 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
   const REFUND_SAID = {
     refunded: (r) => `The unspent balance was refunded to the payment method that paid ($${Number(r.refundedUsd || 0).toFixed(2)}); the balance is closed.`,
     nothing_to_refund: () => "This balance holds nothing unspent; nothing was refunded.",
-    pending: (r) => `The refund of $${Number(r.refundUsd || 0).toFixed(2)} is recorded and the balance is closed, but the card refund has not gone through yet. Ask again to retry; if it still cannot be sent, we refund it by hand.`,
+    pending: (r) => `The refund of $${Number(r.refundUsd || 0).toFixed(2)} is recorded and the balance is closed, but the refund has not gone through yet. Ask again to retry; if it still cannot be sent, we refund it by hand.`,
     in_flight: () => "A call on this balance is still running; ask again when it ends. Nothing moved.",
     disputed: () => "The payment for this balance is under a dispute, so the dispute settles what goes back to the card.",
+    blocked: () => REFUND_HELD_SENTENCE,
     unknown: () => "No balance with that id is on this account.",
   };
-  const REFUND_HTTP = { refunded: 200, nothing_to_refund: 200, pending: 202, in_flight: 409, disputed: 409, unknown: 404 };
+  const REFUND_HTTP = { refunded: 200, nothing_to_refund: 200, pending: 202, in_flight: 409, disputed: 409, blocked: 403, unknown: 404 };
   app.post(`${ACCOUNT_PATH}/refund`, async (req, res, next) => {
     if (!salesOn()) return next();
     noStore(res);

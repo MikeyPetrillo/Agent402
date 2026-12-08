@@ -78,6 +78,8 @@ await import("./test-help.js");
 await import("./test-spend-race.js");
 // 0-sellers) sellers.list screens seller-written names (./test-seller-text.js).
 await import("./test-seller-text.js");
+// 0-files) local image files as tool input (./test-local-files.js).
+await import("./test-local-files.js");
 // 0-registry) mcp/server.json records the tools the connector describes, so
 // a change to them is a new registry version (scripts/mcp-registry-tools.js).
 {
@@ -504,6 +506,7 @@ const text = (result) => result.content?.map((c) => (c.type === "text" ? c.text 
           check(info.spendControls?.heldThisSessionUsd === 0 && info.spendControls?.spentThisSessionUsd === 0, `wallet: a refused call holds nothing against the session budget (${JSON.stringify(info.spendControls)})`);
           check(info.packageVersion === version && info.caps?.maxPerCall?.usd === 0.01 && info.caps.maxPerCall.source === "environment variable AGENT402_MAX_PER_CALL" && info.caps.sessionBudget?.usd === "unlimited" && info.caps.sessionBudget.source === "package default", `payment.info names the package version and each cap's value and source (${JSON.stringify(info.caps)})`);
           check(info.mediaFolder?.mode === "files" && info.mediaFolder.folder === outDir && info.mediaFolder.source === "AGENT402_OUTPUT_DIR" && /AGENT402_OUTPUT_DIR is set/.test(info.mediaFolder.reason), `payment.info names the media folder chosen and why (${JSON.stringify(info.mediaFolder)})`);
+          check(info.mediaOutput === `files in ${outDir}: AGENT402_OUTPUT_DIR is set` && !/else the OS temp folder/.test(info.mediaOutput), `payment.info's mediaOutput names the folder in use and why, not the general rule (${info.mediaOutput})`);
           const d = JSON.parse(text(await c.callTool({ name: "server.describe", arguments: {} })));
           check(d.packageVersion === version && JSON.stringify(d.caps) === JSON.stringify(info.caps) && JSON.stringify(d.mediaFolder) === JSON.stringify(info.mediaFolder), "server.describe names the same version, caps and media folder");
         }
@@ -557,6 +560,115 @@ const text = (result) => result.content?.map((c) => (c.type === "text" ? c.text 
     rmSync(outDir, { recursive: true, force: true });
   }
 }
+// A balance tool called with no address reads this package's own wallet:
+// the EVM wallet for wallet-balance, usdc-balance, token-balances and
+// wallet-balances, the Solana wallet for wallet-balances on a Solana network.
+// With no matching wallet the required-field check still refuses it before
+// anything is paid, and a tool that is not a balance tool gets no default.
+{
+  const { createServer } = await import("node:http");
+  const { privateKeyToAccount } = await import("viem/accounts");
+  const { createKeyPairSignerFromBytes } = await import("@solana/kit");
+  const BASE_USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
+  const EVM_KEY = "0x" + "45".repeat(32);
+  const EVM_ADDR = privateKeyToAccount(EVM_KEY).address;
+  const { webcrypto } = await import("node:crypto");
+  const pair = await webcrypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+  const pkcs8 = new Uint8Array(await webcrypto.subtle.exportKey("pkcs8", pair.privateKey));
+  const pub = new Uint8Array(await webcrypto.subtle.exportKey("raw", pair.publicKey));
+  const solBytes = new Uint8Array([...pkcs8.slice(-32), ...pub]);
+  const SOL_ADDR = (await createKeyPairSignerFromBytes(solBytes)).address;
+  const sent = [], probed = [];
+  const addrQ = { parameters: [{ name: "address", in: "query", required: true, schema: { type: "string" } }, { name: "network", in: "query", schema: { type: "string" } }], "x-agent402-input-aliases": { address: ["addr", "wallet", "account"] } };
+  const addrB = (extra = {}) => ({ requestBody: { content: { "application/json": { schema: { type: "object", properties: { address: { type: "string" }, network: { type: "string" }, ...extra }, required: ["address", ...Object.keys(extra)] } } } }, "x-agent402-input-aliases": { address: ["addr", "wallet", "account"] } });
+  const stub = createServer((req, res) => {
+    let body = ""; req.on("data", (d) => { body += d; });
+    req.on("end", () => {
+      const u = new URL(req.url, "http://stub");
+      const send = (status, obj, headers = {}) => { res.writeHead(status, { "content-type": "application/json", ...headers }); res.end(JSON.stringify(obj)); };
+      if (u.pathname === "/api/pricing") return send(200, { endpoints: [
+        { slug: "wallet-balance", method: "POST", path: "/api/wallet-balance", price: "$0.002", description: "Wallet balance.", category: "crypto", computePayable: false },
+        { slug: "usdc-balance", method: "GET", path: "/api/usdc-balance", price: "$0.001", description: "USDC balance.", category: "payments", computePayable: false },
+        { slug: "wallet-balances", method: "GET", path: "/api/wallet-balances", price: "$0.001", description: "Wallet balances.", category: "crypto", computePayable: false },
+        { slug: "token-balances", method: "POST", path: "/api/token-balances", price: "$0.001", description: "Token balances.", category: "crypto", computePayable: false },
+        { slug: "addr-probe", method: "GET", path: "/api/addr-probe", price: "$0.001", description: "probe", category: "util", computePayable: false },
+      ] });
+      if (u.pathname === "/openapi.json") return send(200, { "x-agent402-input-aliases-version": 1, paths: {
+        "/api/wallet-balance": { post: addrB() }, "/api/usdc-balance": { get: addrQ }, "/api/wallet-balances": { get: addrQ },
+        "/api/token-balances": { post: addrB({ contracts: { type: "array" } }) }, "/api/addr-probe": { get: addrQ },
+      } });
+      if (u.pathname === "/api/skill-packs.json") return send(200, { packs: [] });
+      // Every unpaid request too: what a call would have sent before any payment.
+      if (u.pathname.startsWith("/api/") && !req.headers["payment-signature"] && !req.headers["x-payment"] && !req.headers.authorization) probed.push({ path: u.pathname, address: u.searchParams.get("address"), network: u.searchParams.get("network") });
+      if (req.headers["payment-signature"] || req.headers["x-payment"] || req.headers.authorization) {
+        const address = req.method === "GET" ? u.searchParams.get("address") : JSON.parse(body || "{}").address;
+        sent.push({ path: u.pathname, address, network: req.method === "GET" ? u.searchParams.get("network") : JSON.parse(body || "{}").network });
+        return send(200, { ok: true, address });
+      }
+      const doc = { x402Version: 2, resource: { url: `http://127.0.0.1${u.pathname}` }, accepts: [{ scheme: "exact", network: "eip155:8453", asset: BASE_USDC, amount: "1000", payTo: "0x000000000000000000000000000000000000dEaD", maxTimeoutSeconds: 60, extra: { name: "USD Coin", version: "2" } }] };
+      return send(402, {}, { "PAYMENT-REQUIRED": Buffer.from(JSON.stringify(doc)).toString("base64") });
+    });
+  });
+  await new Promise((r) => stub.listen(0, "127.0.0.1", r));
+  const base = { ...process.env, AGENT402_URL: `http://127.0.0.1:${stub.address().port}` };
+  for (const k of ["AGENT_KEY", "SOLANA_AGENT_KEY", "AGENT402_CREDITS_KEY", "AGENT402_BUDGET", "AGENT402_MAX_PER_CALL", "AGENT402_NETWORKS", "AGENT402_TOOLS"]) delete base[k];
+  const check = (c, m) => { if (!c) fail(m); console.log(`${m} ✓`); };
+  const open = async (env) => {
+    const c = new Client({ name: "agent402-mcp-own-address-test", version: "0.0.0" });
+    await c.connect(new StdioClientTransport({ command: process.execPath, args: [join(ROOT, "mcp", "index.js")], env: { ...base, ...env }, stderr: "ignore" }));
+    return c;
+  };
+  const call = (c, slug, params) => c.callTool({ name: "catalog.call", arguments: { slug, params } });
+  try {
+    let c = await open({ AGENT_KEY: EVM_KEY, SOLANA_AGENT_KEY: JSON.stringify([...solBytes]) });
+    try {
+      for (const [slug, params, path] of [["wallet-balance", {}, "/api/wallet-balance"], ["usdc-balance", {}, "/api/usdc-balance"], ["wallet-balances", { network: "base" }, "/api/wallet-balances"], ["token-balances", { contracts: [BASE_USDC] }, "/api/token-balances"]]) {
+        sent.length = 0;
+        const r = await call(c, slug, params);
+        check(!r.isError && sent.length === 1 && sent[0].path === path && sent[0].address === EVM_ADDR && text(r).includes(`own wallet, ${EVM_ADDR}`), `${slug} with no address reads this server's own EVM wallet and says so (${JSON.stringify(sent)})`);
+      }
+      sent.length = 0;
+      const noNet = await call(c, "wallet-balances", {});
+      check(!noNet.isError && sent[0]?.address === EVM_ADDR && sent[0].network == null, `control: with an EVM wallet, wallet-balances with no network reads the EVM wallet on the server's default network (${JSON.stringify(sent)})`);
+      sent.length = 0;
+      const sol = await call(c, "wallet-balances", { network: "solana" });
+      check(!sol.isError && sent[0]?.address === SOL_ADDR && text(sol).includes(`own Solana wallet, ${SOL_ADDR}`), `wallet-balances on Solana reads the Solana wallet (${JSON.stringify(sent)})`);
+      sent.length = 0;
+      const named = await call(c, "wallet-balance", { address: "0x000000000000000000000000000000000000bEEF" });
+      const alias = await call(c, "wallet-balance", { wallet: "0x000000000000000000000000000000000000bEEF" });
+      check(!named.isError && !alias.isError && sent[0]?.address === "0x000000000000000000000000000000000000bEEF" && sent[1]?.address == null && !/own wallet/.test(text(named) + text(alias)), `control: an address given, or an accepted other name for it, is sent as given (${JSON.stringify(sent)})`);
+      sent.length = 0;
+      const other = await call(c, "addr-probe", {});
+      check(other.isError && /requires "address"/.test(text(other)) && sent.length === 0, "control: a tool that is not a balance tool gets no default and is refused before paying");
+      const tok = await call(c, "token-balances", {});
+      check(tok.isError && /requires "contracts"/.test(text(tok)) && !/"address"/.test(text(tok)) && sent.length === 0, "token-balances with no contracts is still refused for that field alone");
+      const listed = JSON.parse(text(await c.callTool({ name: "catalog.search", arguments: { query: "wallet balance" } })));
+      const row = (listed.results ?? listed.tools ?? listed).find?.((t) => t.slug === "wallet-balance");
+      check(row && /with no address, agent402-mcp reads its own wallet's address/i.test(row.description), `the tool's description says a call with no address reads the server's own wallet (${row?.description})`);
+    } finally { await c.close().catch(() => {}); }
+    // Only a Solana wallet: an EVM balance tool has no address to default to.
+    c = await open({ SOLANA_AGENT_KEY: JSON.stringify([...solBytes]) });
+    try {
+      sent.length = 0;
+      const r = await call(c, "wallet-balance", {});
+      check(r.isError && /Refused without paying: "wallet-balance" requires "address"/.test(text(r)) && sent.length === 0, "with no EVM wallet, wallet-balance with no address is refused before anything is signed");
+      // wallet-balances with no network: the server's default is Base, which
+      // a Solana-only package cannot read, so the Solana wallet is sent with
+      // network solana named.
+      probed.length = 0;
+      await call(c, "wallet-balances", {});
+      const wb = probed.find((p) => p.path === "/api/wallet-balances");
+      check(wb?.address === SOL_ADDR && wb.network === "solana", `with only a Solana wallet, wallet-balances with no network reads the Solana wallet and names network solana (${JSON.stringify(probed)})`);
+    } finally { await c.close().catch(() => {}); }
+    // No wallet at all (a credits key): no default, refused before the key is sent.
+    c = await open({ AGENT402_CREDITS_KEY: `a402_${"q".repeat(40)}` });
+    try {
+      sent.length = 0;
+      const r = await call(c, "wallet-balance", {});
+      check(r.isError && /requires "address"/.test(text(r)) && sent.length === 0, "with a credits key and no wallet, wallet-balance with no address is refused before the key is sent");
+    } finally { await c.close().catch(() => {}); }
+  } finally { stub.close(); }
+}
 // The media folder choice and its reason (./media-output.js chooseOutputDir).
 {
   const { chooseOutputDir } = await import("./media-output.js");
@@ -578,6 +690,49 @@ const text = (result) => result.content?.map((c) => (c.type === "text" ? c.text 
     chmodSync(join(locked, "Downloads"), 0o700);
     c = chooseOutputDir({ env: { AGENT402_OUTPUT_DIR: join(root, "own") }, home, tmp });
     check(c.dir === join(root, "own") && c.source === "AGENT402_OUTPUT_DIR", "AGENT402_OUTPUT_DIR wins, named as the reason");
+  } finally { rmSync(root, { recursive: true, force: true }); }
+}
+// The Downloads folder is found where the system keeps it: on Windows the
+// Downloads known folder (moved to another drive or a synced folder, its
+// registry value holding %VARIABLES%), on Linux XDG_DOWNLOAD_DIR; the home
+// folder's Downloads only when neither names a folder that exists.
+{
+  const { chooseOutputDir, plannedOutputDir, downloadsFolder } = await import("./media-output.js");
+  const { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const check = (c, m) => { if (!c) fail(m); console.log(`${m} ✓`); };
+  const root = mkdtempSync(join(tmpdir(), "agent402-mcp-known-"));
+  try {
+    const tmp = join(root, "tmp"); mkdirSync(tmp);
+    const home = join(root, "home"); mkdirSync(home);
+    const moved = join(root, "sync", "Downloads"); mkdirSync(moved, { recursive: true });
+    const env = { A402ROOT: root };
+    const value = "%a402root%/sync/Downloads";
+    const win = (v) => ({ env, home, tmp, platform: "win32", knownFolder: () => v });
+    // The reported case: no Downloads under the home folder, the known folder moved.
+    let plan = plannedOutputDir(win(value));
+    check(plan.dir === join(moved, "agent402") && plan.source === "downloads" && plan.reason.includes("Windows Downloads known folder") && plan.reason.includes(moved) && !existsSync(join(moved, "agent402")), `Windows: a moved Downloads known folder is planned, named with how it was found, and not made (${plan.reason})`);
+    let c = chooseOutputDir(win(value));
+    check(c.dir === join(moved, "agent402") && c.source === "downloads" && existsSync(c.dir), `Windows: media is written to agent402 in the moved Downloads folder (${c.dir})`);
+    // Both exist: the known folder is the one the user sees as Downloads.
+    mkdirSync(join(home, "Downloads"));
+    check(downloadsFolder(win(value)).dir === moved, "Windows: the known folder wins over a Downloads folder left in the home folder");
+    // Controls: no value, a value naming an unset variable, or one naming a missing folder fall back to the home folder.
+    for (const [label, v] of [["no registry value", null], ["an unset variable", "%NOPE_A402%/Downloads"], ["a missing folder", "%a402root%/gone/Downloads"]]) {
+      const d = downloadsFolder(win(v));
+      check(d.dir === join(home, "Downloads") && d.how === "the home folder", `Windows control: ${label} reads the home folder's Downloads`);
+    }
+    // macOS reads no registry and no XDG file.
+    let reads = 0;
+    check(downloadsFolder({ env, home, platform: "darwin", knownFolder: () => { reads++; return value; } }).dir === join(home, "Downloads") && reads === 0, "control: macOS reads the home folder's Downloads only");
+    // Linux: XDG_DOWNLOAD_DIR in user-dirs.dirs, $HOME expanded.
+    const lhome = join(root, "lhome"); const named = join(lhome, "Telechargements");
+    mkdirSync(join(lhome, ".config"), { recursive: true }); mkdirSync(named);
+    writeFileSync(join(lhome, ".config", "user-dirs.dirs"), 'XDG_DESKTOP_DIR="$HOME/Desktop"\nXDG_DOWNLOAD_DIR="$HOME/Telechargements"\n');
+    c = chooseOutputDir({ env: {}, home: lhome, tmp, platform: "linux" });
+    check(c.dir === join(named, "agent402") && c.source === "downloads" && c.reason.includes("XDG_DOWNLOAD_DIR"), `Linux: XDG_DOWNLOAD_DIR names the Downloads folder (${c.reason})`);
+    writeFileSync(join(lhome, ".config", "user-dirs.dirs"), 'XDG_DOWNLOAD_DIR="$HOME/"\n');
+    check(downloadsFolder({ env: {}, home: lhome, platform: "linux" }).how === "the home folder", "Linux control: XDG_DOWNLOAD_DIR set to the home folder itself is not read as Downloads");
   } finally { rmSync(root, { recursive: true, force: true }); }
 }
 // A media folder another local user could have made first, or can write, is

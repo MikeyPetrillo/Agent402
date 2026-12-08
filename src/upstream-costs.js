@@ -60,6 +60,7 @@ const REQUIRED = [
   ["openai", "gpt-image-2.6-flare"], ["openai", "gpt-image-2.6-sunburst"],
   // The image edit route's only link (llm-images-fast-kit.js).
   ["media", "black-forest-labs/flux-3-image-klein"],
+  ["media", "black-forest-labs/flux-3-1-image"],
   // Not listed here on purpose: a `rowGated` image link's row
   // (llm-images-fast-kit.js tierLinks). That row is the link's switch, added
   // after a supervised call has measured the model, so a table without it is

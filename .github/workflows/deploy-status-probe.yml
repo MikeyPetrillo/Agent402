@@ -27,9 +27,10 @@ on:
     # matching, a failed deploy nobody read, a hand-edit in the dashboard).
     - cron: "41 6 * * *"
 
+# Only the drift job, which installs nothing, holds issues: write; the
+# deploy job runs wrangler from the registry and holds no GitHub token.
 permissions:
   contents: read
-  issues: write
 
 concurrency:
   group: status-probe-deploy
@@ -112,6 +113,9 @@ jobs:
     if: github.event_name == 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

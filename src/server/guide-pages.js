@@ -7,8 +7,9 @@
 // lines keep their indentation, so every handler keeps its source text;
 // scripts read them inlined back into server.js through
 // scripts/lib/server-source.js.
-import { docsApi, docsPage } from "../docs.js";
-import { MOVED_GUIDES, guidePage, guidesIndex } from "../guides.js";
+import { docMarkdownCopy, docsApi, docsPage } from "../docs.js";
+import { MOVED_GUIDES, guideMarkdown, guidePage, guidesIndex } from "../guides.js";
+import { markHtmlWithMarkdown, prefersMarkdown, sendMarkdown } from "../markdown-negotiation.js";
 import { ledgerDocsPage } from "../ledger-docs.js";
 import { CATEGORIES } from "../pages.js";
 import { isComputePayable } from "../pow.js";
@@ -28,10 +29,20 @@ for (const alias of ["/router", "/sor", "/smart-order-router"]) {
 }
 app.get("/guides", (_req, res) => htmlCache(res, 300, 900).send(guidesIndex(BASE_URL)));
 app.get("/guides/:slug", (req, res) => {
-  const moved = Object.hasOwn(MOVED_GUIDES, req.params.slug) ? MOVED_GUIDES[req.params.slug] : null;
-  if (moved) { const q = req.originalUrl.indexOf("?"); return res.redirect(301, `/guides/${moved}${q >= 0 ? req.originalUrl.slice(q) : ""}`); }
-  const html = guidePage(BASE_URL, req.params.slug, CATALOG);
+  // A guide's markdown copy: its own path (/guides/<slug>.md), or the page
+  // asked for markdown (private, Vary: Accept; src/markdown-negotiation.js).
+  const asFile = /^([a-z0-9-]+)\.md$/.exec(req.params.slug);
+  const slug = asFile ? asFile[1] : req.params.slug;
+  const moved = Object.hasOwn(MOVED_GUIDES, slug) ? MOVED_GUIDES[slug] : null;
+  if (moved) { const q = req.originalUrl.indexOf("?"); return res.redirect(301, `/guides/${moved}${asFile ? ".md" : ""}${q >= 0 ? req.originalUrl.slice(q) : ""}`); }
+  if (asFile || prefersMarkdown(req)) {
+    const md = guideMarkdown(BASE_URL, slug, CATALOG);
+    if (md) return sendMarkdown(req, res, md, { negotiated: !asFile, pagePath: `/guides/${slug}`, canonical: `${BASE_URL}/guides/${slug}` });
+    if (asFile) return res.status(404).type("text/plain").send(`No such guide. The list: ${BASE_URL}/guides\n`);
+  }
+  const html = guidePage(BASE_URL, slug, CATALOG);
   if (!html) return notFoundPage(res, { what: "Guide", href: "/guides", label: "All guides" });
+  markHtmlWithMarkdown(res, `/guides/${slug}`);
   htmlCache(res, 300, 900).send(html);
 });
 // /skills — curated multi-tool workflows. Index + per-pack detail pages, both
@@ -94,8 +105,17 @@ app.get("/api/skill-packs/:slug/prompt", (req, res) => {
 app.get("/docs", (_req, res) => htmlCache(res, 300, 900).send(ledgerDocsPage(BASE_URL, CATALOG)));
 app.get("/docs/api", (_req, res) => htmlCache(res, 300, 900).send(docsApi(BASE_URL, Object.values(CATALOG), CATEGORIES)));
 app.get("/docs/:slug", (req, res) => {
-  const html = docsPage(BASE_URL, req.params.slug);
+  // A doc's markdown copy, by its own path or by Accept, as for a guide.
+  const asFile = /^([A-Za-z0-9-]+)\.md$/.exec(req.params.slug);
+  const slug = asFile ? asFile[1] : req.params.slug;
+  if (asFile || prefersMarkdown(req)) {
+    const md = docMarkdownCopy(BASE_URL, slug);
+    if (md) return sendMarkdown(req, res, md, { negotiated: !asFile, pagePath: `/docs/${slug}`, canonical: `${BASE_URL}/docs/${slug}` });
+    if (asFile) return res.status(404).type("text/plain").send(`No such doc. The list: ${BASE_URL}/docs\n`);
+  }
+  const html = docsPage(BASE_URL, slug);
   if (!html) return notFoundPage(res, { what: "Doc", href: "/docs", label: "All docs" });
+  markHtmlWithMarkdown(res, `/docs/${slug}`);
   htmlCache(res, 300, 900).send(html);
 });
 // @inline-end

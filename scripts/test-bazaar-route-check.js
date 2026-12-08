@@ -142,20 +142,25 @@ try {
   warnings.length = 0;
   {
     const routes = Object.fromEntries(Array.from({ length: 60 }, (_, i) => [`POST /api/r${i}`, { accepts, extensions: { bazaar: bazaar("x") } }]));
-    // The slicing is pinned as work first: each check burns 4 ms, so a 15 ms
-    // slice holds four of them (five with a late clock read), on any host. A
-    // turn that held more ran past its slice. The time is then the least of
-    // three runs: a host busy with other work stretches one turn of one run.
-    let seen = 0, yields = 0, inTurn = 0, mostInTurn = 0, longest = Infinity;
-    const burn = () => { seen++; inTurn++; mostInTurn = Math.max(mostInTurn, inTurn); const end = performance.now() + 4; while (performance.now() < end) { /* work */ } };
-    for (let k = 0; k < 3 && longest >= 40; k++) {
-      seen = 0; yields = 0; inTurn = 0;
-      const r = await checkBazaarRoutesInSlices(routes, { sliceMs: 15, validate: burn, yieldTurn: () => { yields++; inTurn = 0; return new Promise((res) => setImmediate(res)); } });
-      longest = Math.min(longest, r.longestTurnMs);
-    }
+    // The slicing is pinned as work, never as wall time: each check burns 4 ms
+    // of this thread's CPU, so a 15 ms slice holds four of them (five with a
+    // late clock read). A turn is timed as the thread CPU spent between two
+    // yields: a loaded host that takes the CPU away mid-turn stretches the
+    // turn's wall time, not its CPU, so the bound reads the module's slicing
+    // whatever else the host runs. A turn that held more ran past its slice.
+    const threadCpuMs = () => { const u = process.threadCpuUsage(); return (u.user + u.system) / 1000; };
+    let seen = 0, yields = 0, inTurn = 0, mostInTurn = 0, longestCpu = 0, turnCpu0 = 0;
+    const burn = () => { seen++; inTurn++; mostInTurn = Math.max(mostInTurn, inTurn); const end = threadCpuMs() + 4; while (threadCpuMs() < end) { /* work */ } };
+    const endTurn = () => { const now = threadCpuMs(); longestCpu = Math.max(longestCpu, now - turnCpu0); turnCpu0 = now; };
+    turnCpu0 = threadCpuMs();
+    const r = await checkBazaarRoutesInSlices(routes, { sliceMs: 15, validate: burn, yieldTurn: () => { endTurn(); yields++; inTurn = 0; return new Promise((res) => setImmediate(() => { turnCpu0 = threadCpuMs(); res(); })); } });
+    endTurn();
     ok(seen === 60, `all 60 routes checked (${seen})`);
     ok(yields >= 10 && mostInTurn <= 5, `the work is cut into turns of a slice each (${yields} yields, at most ${mostInTurn} checks in one turn)`);
-    ok(longest < 40, `...and the turns are short (longest ${longest} ms, the least of up to three runs)`);
+    ok(longestCpu < 40, `...and the turns are short (longest ${longestCpu.toFixed(1)} ms of thread CPU in one turn)`);
+    // The module's own figure is wall time over the same span, so it is never
+    // under the CPU the span used (both rounded): it is measured, not made up.
+    ok(Number.isFinite(r.longestTurnMs) && r.longestTurnMs >= Math.floor(longestCpu) - 1, `the module reports its longest turn (${r.longestTurnMs} ms wall, ${longestCpu.toFixed(1)} ms CPU)`);
   }
 } finally {
   console.warn = origWarn;

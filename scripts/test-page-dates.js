@@ -17,7 +17,9 @@ import { entrySpans } from "./gen-page-dates.js";
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
-const today = new Date().toISOString().slice(0, 10);
+// The local calendar day, as git's `%cs` and scripts/gen-page-dates.js read it.
+const now = new Date();
+const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 
 // --- the committed table against history ---------------------------------------
 ok(!isShallow(), "the clone carries full history (a shallow clone cannot date a file)");
@@ -50,6 +52,9 @@ if (!isShallow() && stored) {
   ok(toolSources["market-brief"] === "src/tools/research-deep-kit.js", `the tool market-brief maps to its kit (${toolSources["market-brief"]})`);
   ok(packSources && packSources["market-brief"] === "src/skills.js", `the pack market-brief maps to the pack module (${packSources?.["market-brief"]})`);
   ok(!ambiguous.some((a) => a.startsWith("market-brief ")), "a pack of the same name does not make the tool's slug ambiguous");
+  ok(ambiguous.length === 0, `no tool slug is left undated as ambiguous (got: ${ambiguous.join("; ") || "none"})`);
+  ok(toolSources["v1-images-pro"] === "src/tools/llm-images-fast-kit.js" && toolSources["v1-images-edit-pro"] === "src/tools/llm-images-fast-kit.js",
+    "a tool a pack step runs is dated by the kit that defines it, never left out for the step's mention");
   ok(Object.values(toolSources).every((f) => f.startsWith("src/tools/") || f === "src/server.js"), "every tool slug maps to a kit under src/tools/ or the server module, never to the pack module");
   ok(packSources && Object.keys(packSources).length >= 50 && Object.values(packSources).every((f) => f === "src/skills.js"), `pack slugs map to the pack module (${Object.keys(packSources || {}).length})`);
   const shared = Object.keys(packSources || {}).filter((s) => s in toolSources);

@@ -3,7 +3,7 @@
   "name": "tools.agent402/agent402",
   "title": "Agent402.Tools: payments and trust for AI agents",
   "description": "Agentic Finance: your AI acts on live pages, market data, images and voice, paid over x402 and MPP",
-  "version": "0.21.2",
+  "version": "0.22.0",
   "repository": {
     "url": "https://github.com/MikeyPetrillo/Agent402",
     "source": "github"
@@ -20,7 +20,7 @@
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "agent402-mcp",
-      "version": "0.21.2",
+      "version": "0.22.0",
       "transport": {
         "type": "stdio"
       },
@@ -104,6 +104,12 @@
           "isSecret": false
         },
         {
+          "name": "AGENT402_INPUT_DIRS",
+          "description": "More folders an image field may read a local file from (absolute paths, path-list separated).",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
           "name": "AGENT402_MEDIA_INLINE",
           "description": "1 returns media answers inline instead of as files.",
           "isRequired": false,
@@ -157,7 +163,7 @@
         "server.describe",
         "weather.current"
       ],
-      "toolsDigest": "sha256:087d07172710e6116ba2d22c50e403ac4b238ecaa4013bcfa19aad8553a85096"
+      "toolsDigest": "sha256:25551f5de3e8d81452adcf10e47d1e651b39bbc82297b48372c7a80c6f099387"
     }
   }
 }

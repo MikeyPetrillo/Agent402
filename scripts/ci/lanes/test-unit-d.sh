@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (275 scripts, one process each)
+# @step 1: Offline suites (278 scripts, one process each)
 # The example sweeps wait a browser-pool call out to the pool's own bound (offline)
 t node scripts/test-browser-call-budget.js
 # Buyer contact points by product: counts only, an unread store never reads empty, operator route on the app (offline)
@@ -156,6 +156,8 @@ t node scripts/test-email-unsub-headers.js
 t node scripts/test-credits-sales-gate.js
 # While credits are on sale the home hero, /pricing, /docs, the 402 body and server.describe point at /credits; off, none do
 t node scripts/test-credits-discovery.js
+# What each credits pack covers, the /credits picker (with and without script), a balance as calls left, from listed tools only
+t node scripts/test-credits-coverage.js
 # Every 429 carries Retry-After: a static scan of src/ plus limiters past their bound on a booted FREE_MODE server
 t node scripts/test-retry-after-429.js
 # Every Stripe client sends the pinned API version, never the SDK default
@@ -342,6 +344,8 @@ t node scripts/test-package-integrity.js
 t node scripts/test-package-shed-retry.js
 # Every SOLD skill pack has a real step config (a pack without one answers 200 with 0/N steps and still charges — offline)
 t node scripts/test-skill-pack-steps.js
+# A skill pack is never less guarded than a step it runs (long-running, composite guard, windows, accepts; offline)
+t node scripts/test-pack-step-guards.js
 # Every skill-pack step sends only input keys its tool declares (boots its own FREE_MODE server on port 0)
 t node scripts/test-skill-step-inputs.js
 # The charge sentence prints on a route call and never inside a step (marks offline, then its own FREE_MODE server on port 0)
@@ -407,6 +411,8 @@ t node scripts/test-regex-budget.js
 t node scripts/test-sales-ledger.js
 # Our own credits keys and card emails are booked internal (an unlisted one stays outside); the operator backfill previews, marks only matching rows on confirm and is a no-op the second time; the route refuses without the token (offline)
 t node scripts/test-own-sales.js
+# The /revenue card payments line counts card charges only (reports, invoices, packs) once each; credits calls stay paid calls and never payments; refunds and disputes leave the line, and the operator pack figures agree; the operator backfill is a dry run by default, idempotent, prints no ids and is refused under CI (stub processor); on-chain figures unchanged (offline)
+t node scripts/test-card-payments-line.js
 # x402 sales split into our own wallets and outside wallets per UTC day: provenance only, counts only, read-only on a seeded ledger, refused when the wallet lists cannot be read; the CLI refused under CI; operator-only route (offline)
 t node scripts/test-sales-by-payer-origin.js
 # One settlement, one sale: the writer does not write a second sale for a Solana signature, every counting reader reads a file with repeat rows as the file without them, the operator script's dry run changes nothing (offline)

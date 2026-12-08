@@ -19,7 +19,7 @@ import { join } from "node:path";
 const TMP = mkdtempSync(join(tmpdir(), "credits-promo-"));
 process.on("exit", () => rmSync(TMP, { recursive: true, force: true }));
 Object.assign(process.env, { CREDITS_SALES: "on", SALES_LEDGER_DB: join(TMP, "sales.db"), EMAIL_STATUS_FILE: join(TMP, "mail.json"), SANCTIONS_PAYOUT_FILE: join(TMP, "payout.json") });
-for (const k of ["CREDITS_PROMO_CODES", "CREDITS_PERSONAL_US", "RESEND_API_KEY", "ZEPTOMAIL_TOKEN"]) delete process.env[k];
+for (const k of ["CREDITS_PROMO_CODES", "CREDITS_CRYPTO", "CREDITS_PERSONAL_US", "RESEND_API_KEY", "ZEPTOMAIL_TOKEN"]) delete process.env[k];
 costsOrStandIn("test-credits-promo");
 
 const { createCredits, CREDIT_PACKS, hashKey, paidCentsOf, promoCodeOf } = await import("../src/credits.js");
@@ -33,7 +33,7 @@ const promoSwitch = (on) => { if (on) process.env.CREDITS_PROMO_CODES = "on"; el
 const B = "https://agent402.tools", PACK = "credits-20", CENTS = CREDIT_PACKS[PACK].cents;
 
 // ---- Stripe, stubbed -------------------------------------------------------------
-const creates = [], refunds = [], sessions = {}, charges = {};
+const creates = [], refunds = [], sessions = {}, charges = {}, readFails = {}, piReads = {};
 let refundFails = false;
 // A paid session: `total` is the session's amount_total, `charge` the latest
 // charge's payment method details (a card by default).
@@ -45,7 +45,7 @@ const session = (id, { total = CENTS, promo = null, use = "business", country = 
 };
 const stripe = {
   checkout: { sessions: { create: async (a) => { creates.push(a); return { id: "cs_new", url: "https://checkout.stripe.com/c/x" }; }, retrieve: async (id) => sessions[id] } },
-  paymentIntents: { retrieve: async (pi) => ({ id: pi, latest_charge: charges[pi] ? { ...charges[pi] } : null }) },
+  paymentIntents: { retrieve: async (pi) => { piReads[pi] = (piReads[pi] || 0) + 1; if (readFails[pi] > 0) { readFails[pi]--; throw new Error("stripe read failed"); } return { id: pi, latest_charge: charges[pi] ? { ...charges[pi] } : null }; } },
   refunds: {
     create: async (a) => { if (refundFails) throw new Error("this payment cannot be refunded automatically"); refunds.push(a); if (charges[a.payment_intent]) charges[a.payment_intent].amount_refunded += a.amount ?? charges[a.payment_intent].amount; return { id: `re_${refunds.length}`, status: "succeeded", amount: a.amount }; },
     list: async () => ({ data: [] }),
@@ -72,6 +72,42 @@ ok(creditsPage(B, true).includes(PROMO_CODE_NOTE), "switch on: the credits page 
 delete process.env.CREDITS_SALES;
 ok(!creditsPromoCodesOn(), "switch on with credits off sale: no code is offered");
 process.env.CREDITS_SALES = "on";
+promoSwitch(false);
+
+// ---- crypto (USDC) at checkout: CREDITS_CRYPTO offers it and every surface says so ----
+{
+  const { creditsCryptoOn, creditsPayPhrase } = await import("../src/credits-sales.js");
+  const { consentPage } = await import("../src/mcp-oauth-page.js");
+  const { skillMd } = await import("../src/skill-md.js");
+  const ledeOf = (h) => (h.match(/<p class="lede">([^<]*)<\/p>/) || [])[1] || "";
+  const metaOf = (h) => (h.match(/<meta name="description" content="([^"]*)"/) || [])[1] || "";
+  const consent = () => consentPage(B, { step: "email", client: { name: "App" }, rid: "r", csrf: "c", salesOn: true, packs: [{ id: PACK, usd: CENTS / 100 }] }) + consentPage(B, { step: "approve", client: { name: "App" }, rid: "r", csrf: "c", email: "a@x.com", salesOn: true, packs: [{ id: PACK, usd: CENTS / 100 }] });
+  delete process.env.CREDITS_CRYPTO;
+  await cr.createCheckout(PACK, { email: "a@x.com", ip: "203.0.113.1" });
+  const cOff = creates.pop();
+  ok(!creditsCryptoOn() && creditsPayPhrase() === "card", "crypto switch off: credits are bought by card");
+  same(cOff.excluded_payment_method_types, ["crypto"], "crypto switch off: the pack checkout excludes the stablecoin method");
+  const pageOff = creditsPage(B, true);
+  ok(/^Buy credits once by card and get a key/.test(ledeOf(pageOff)) && / by card, get a key/.test(metaOf(pageOff)) && !/crypto|USDC/.test(ledeOf(pageOff) + metaOf(pageOff)), "crypto switch off: the credits page says card only");
+  ok(/balance by card\./.test(consent()) && />Buy by card</.test(consent()) && !/crypto/.test(consent()), "crypto switch off: the connector sign-in says card only");
+  ok(/new keys are sold by card at /.test(skillMd(B, {})), "crypto switch off: SKILL.md says card");
+  process.env.CREDITS_CRYPTO = "on";
+  await cr.createCheckout(PACK, { email: "a@x.com", ip: "203.0.113.1" });
+  const cOn = creates.pop();
+  ok(creditsCryptoOn() && !("excluded_payment_method_types" in cOn), "crypto switch on: the pack checkout offers the stablecoin method");
+  const { excluded_payment_method_types: _x, ...offRest } = cOff;
+  same(cOn, offRest, "crypto switch on: every other session parameter is the one the switch-off checkout sends");
+  const pageOn = creditsPage(B, true);
+  ok(/^Buy credits once by card or crypto \(USDC\) and get a key/.test(ledeOf(pageOn)), "crypto switch on: the credits lede says card or crypto (USDC)");
+  const meta = metaOf(pageOn);
+  ok(/ by card or crypto \(USDC\), get a key/.test(meta) && meta.length <= 155, `crypto switch on: the description says card or crypto (USDC) and fits the snippet (${meta.length} characters)`);
+  ok(/balance by card or crypto \(USDC\)\./.test(consent()) && />Buy by card or crypto</.test(consent()), "crypto switch on: the connector sign-in says card or crypto");
+  ok(/new keys are sold by card or crypto \(USDC\) at /.test(skillMd(B, {})), "crypto switch on: SKILL.md says card or crypto (USDC)");
+  delete process.env.CREDITS_SALES;
+  ok(!creditsCryptoOn() && creditsPayPhrase() === "card", "crypto switch on with credits off sale: nothing says crypto");
+  process.env.CREDITS_SALES = "on";
+  delete process.env.CREDITS_CRYPTO;
+}
 
 // ---- the refund promise names the promotion-code rule, whatever the switch ------------
 // A discounted key outlives the switch that sold it, so every surface that
@@ -176,6 +212,14 @@ const tuOn = creates.pop();
 const { allow_promotion_codes: tuFlag, ...tuRest } = tuOn;
 ok(!("allow_promotion_codes" in tuOff) && tuFlag === true, "top-up checkout: a code field only with the switch on");
 same(tuRest, tuOff, "top-up checkout: every other parameter is unchanged by the switch");
+same(tuOff.excluded_payment_method_types, ["crypto"], "top-up checkout, crypto switch off: the stablecoin method is excluded");
+process.env.CREDITS_CRYPTO = "on";
+await cr.createTopupCheckout(base.keyId, "tu@x.com", "credits-5", { ip: "203.0.113.2" });
+const tuCrypto = creates.pop();
+delete process.env.CREDITS_CRYPTO;
+const { excluded_payment_method_types: _tuX, ...tuOffRest } = tuOff;
+ok(!("excluded_payment_method_types" in tuCrypto), "top-up checkout, crypto switch on: the stablecoin method is offered");
+same({ ...tuCrypto, allow_promotion_codes: undefined }, { ...tuOffRest, allow_promotion_codes: undefined }, "top-up checkout, crypto switch on: every other parameter is unchanged");
 const T = CREDIT_PACKS["credits-5"].cents;
 sessions.cs_tu = { ...sessions[session("cs_tu", { email: "tu@x.com", total: T / 5, promo: "promo_TOPUP" })], metadata: { credits_pack: "credits-5", credits_topup: base.keyId, credits_account: "tu@x.com", terms: "t" } };
 const tu = await cr.claim("cs_tu");
@@ -212,6 +256,24 @@ delete process.env.CREDITS_PERSONAL_US;
 
 // ---- paid in stablecoins -----------------------------------------------------------------
 const crypto = (addr) => ({ type: "crypto", crypto: { buyer_address: addr, network: "base", token_currency: "usdc" } });
+// A stablecoin refund is sent only once the paying wallet is screened, so the
+// sanctions list fixture is loaded wherever this suite refunds one (the
+// sanctions block below also runs with it not loaded). The shared fixture,
+// plus one Stellar address listed under XLM.
+const STELLAR = "GFIXTURESTELLARADDRESSNOTEVM2222222222222222222222222222";
+const sdnFixture = async () => (await import("node:fs")).readFileSync(new URL("./fixtures/ofac-sdn-sample.xml", import.meta.url), "utf8")
+  .replace("</idList>", `<id><uid>990099</uid><idType>Digital Currency Address - XLM</idType><idNumber>${STELLAR}</idNumber></id></idList>`);
+const loadSdnList = async () => {
+  process.env.SANCTIONS_SCREEN_FILE = join(TMP, "screen.json");
+  const S = await import("../src/sanctions-screen.js");
+  const K = await import("../src/tools/sanctions-kit.js");
+  const { waitUntil } = await import("./lib/wait-until.js");
+  const body = await sdnFixture();
+  const loaded = await S.refreshSanctionsScreen({ fetchImpl: async () => new Response(body, { status: 200, headers: { "content-type": "application/xml" } }), log: () => {} });
+  // The same download feeds the payout map (src/ofac-sdn.js SHARED LOAD).
+  return loaded.ok === true && await waitUntil(() => K.sanctionsStatus().payoutScreen.loaded);
+};
+ok(await loadSdnList(), "the sanctions list fixture loads (both sets) before the stablecoin refunds");
 const c1 = await cr.claim(session("cs_c1", { charge: crypto("0xAbCdEf0000000000000000000000000000000001") }));
 ok(c1.status === "minted" && loads.at(-1).priceUsd === CENTS / 100, "stablecoins: a payment with no card issues the pack and books the USD paid");
 const c1rec = await recOf(c1.key);
@@ -236,21 +298,96 @@ delete process.env.CREDITS_PERSONAL_US;
 {
   const W = await import("../src/wallet-blocklist-extra.js");
   const S = await import("../src/sanctions-screen.js");
-  const { readFileSync } = await import("node:fs");
-  process.env.SANCTIONS_SCREEN_FILE = join(TMP, "screen.json");
   const K = await import("../src/tools/sanctions-kit.js");
-  const { waitUntil } = await import("./lib/wait-until.js");
-  // The shared fixture, plus one Stellar address listed under XLM.
-  const STELLAR = "GFIXTURESTELLARADDRESSNOTEVM2222222222222222222222222222";
-  const sdn = readFileSync(new URL("./fixtures/ofac-sdn-sample.xml", import.meta.url), "utf8")
-    .replace("</idList>", `<id><uid>990099</uid><idType>Digital Currency Address - XLM</idType><idNumber>${STELLAR}</idNumber></id></idList>`);
-  ok(sdn.includes(STELLAR), "the fixture carries a listed Stellar address");
+  const { walletRefundScreen } = await import("../src/credits.js");
+  ok((await sdnFixture()).includes(STELLAR), "the fixture carries a listed Stellar address");
+  // From here, no list held (as a process that has not loaded one yet).
+  S.__resetSanctionsScreenForTests();
+  K.__resetSanctionsForTests();
   ok(K.sanctionsAddressListed("FixtureSo1anaAddressNotEvm11111111111111111").reason === "unavailable", "no address map held yet: the full screen answers unavailable (no hit, as the EVM screen)");
-  const loaded = await S.refreshSanctionsScreen({ fetchImpl: async () => new Response(sdn, { status: 200, headers: { "content-type": "application/xml" } }), log: () => {} });
-  ok(loaded.ok === true, "the sanctions list fixture loads");
-  // The same download feeds the payout map (src/ofac-sdn.js SHARED LOAD).
-  ok(await waitUntil(() => K.sanctionsStatus().payoutScreen.loaded), "the full address map is adopted from the same download");
   const LISTED = "0xBAD0000000000000000000000000000000000001", BLOCKED = "0x00000000000000000000000000000000000000b1";
+  // A refund is never sent to a wallet the screen could not read: with no
+  // list loaded, the holder's refund waits for the next request (pending,
+  // nothing sent) and a claim refusal's refund is held and listed owed for a
+  // person, as refund-run holds one ("list not loaded"). Once the list loads,
+  // an unlisted wallet is refunded and a listed one is held, as before.
+  {
+    ok(walletRefundScreen("0x00000000000000000000000000000000000000a7") === "unavailable" && walletRefundScreen(LISTED) === "unavailable", "no list held: the refund screen answers unavailable, never clear");
+    const u = await cr.claim(session("cs_un1", { charge: crypto("0x00000000000000000000000000000000000000a7"), email: "un1@x.com" }));
+    const l = await cr.claim(session("cs_un2", { charge: crypto("0x00000000000000000000000000000000000000a8"), email: "un2@x.com" }));
+    ok(u.status === "minted" && l.status === "minted", `with no list held, the purchases issue (${u.status}, ${l.status})`);
+    charges.pi_cs_un2.payment_method_details = crypto(LISTED); // listed by the time of the refund
+    session("cs_un3", { charge: crypto("0x00000000000000000000000000000000000000a9"), email: "un3@x.com" });
+    const r0 = refunds.length, e0 = sanctionsEvents.length;
+    const hu = await cr.requestRefund(u.key);
+    const hl = await cr.requestRefund(l.key);
+    const cu = await cr._internals.refuseAndRefund("cs_un3", "pi_cs_un3", "refused-review", "fraud_warning");
+    ok(hu.status === "pending" && hl.status === "pending" && refunds.length === r0 && sanctionsEvents.length === e0, `no list held: the holder's refund waits, nothing sent to either wallet, no event (${hu.status}, ${hl.status}, ${refunds.length - r0} sent)`);
+    ok(cu.status === "not_completed" && cu.refunded === false && refunds.length === r0 && (await cr.refusalsToRefund()).some((x) => JSON.stringify(x).includes("cs_un3")), `no list held: a claim refusal's refund is not sent; it is held and listed owed for a person (${cu.status}, ${refunds.length - r0} sent)`);
+    ok(await loadSdnList(), "the sanctions list fixture loads");
+    // One set held and the other not is still no answer. The kit's whole
+    // state is reset, not only its payout map: the kit adopts a shared fetch
+    // only when it is newer than the one it holds, and two fixture loads can
+    // fall in one millisecond, so a payout-only reset could leave the map
+    // empty after the reload below.
+    K.__resetSanctionsForTests();
+    ok(walletRefundScreen("0x00000000000000000000000000000000000000a7") === "unavailable" && walletRefundScreen(LISTED) === "listed", "the EVM set held and the full map not: an unlisted wallet is unavailable, a listed one listed");
+    ok(await loadSdnList() && walletRefundScreen("0x00000000000000000000000000000000000000a7") === "clear", "both sets held: an unlisted wallet is clear");
+    const hu2 = await cr.requestRefund(u.key);
+    ok(hu2.status === "refunded" && refunds.length === r0 + 1 && refunds.at(-1).payment_intent === "pi_cs_un1", `control: asked again with the list loaded, an unlisted wallet is refunded (${hu2.status})`);
+    const hl2 = await cr.requestRefund(l.key);
+    ok(hl2.status === "blocked" && refunds.length === r0 + 1 && sanctionsEvents.length === e0 + 1 && sanctionsEvents.at(-1).kind === "blocked-refund", `control: asked again with the list loaded, a listed wallet is held, nothing sent (${hl2.status})`);
+    session("cs_un4", { charge: crypto("0x00000000000000000000000000000000000000aa"), email: "un4@x.com" });
+    const cu2 = await cr._internals.refuseAndRefund("cs_un4", "pi_cs_un4", "refused-review", "fraud_warning");
+    ok(cu2.refunded === true && refunds.at(-1).payment_intent === "pi_cs_un4", `control: with the list loaded, a claim refusal refunds an unlisted wallet (${cu2.status})`);
+    session("cs_un5", { charge: crypto(LISTED), email: "un5@x.com" });
+    const r5 = refunds.length;
+    const cu3 = await cr._internals.refuseAndRefund("cs_un5", "pi_cs_un5", "refused-review", "fraud_warning");
+    ok(cu3.refunded === false && refunds.length === r5 && sanctionsEvents.at(-1).kind === "blocked-payment", `control: with the list loaded, a claim refusal holds a listed wallet (${cu3.status})`);
+    // A stablecoin charge whose paying address cannot be read (none given, an
+    // empty string, not a string, longer than any address) is no answer on
+    // the refund screen either, with the list loaded: the holder's refund
+    // waits and a claim refusal's refund is held and listed owed, nothing
+    // sent, as refund-run holds an "address unreadable" row. A card charge and
+    // a readable unlisted address are still refunded (controls).
+    {
+      const { chargeRefundScreen } = await import("../src/credits.js");
+      const noAddr = (v) => ({ type: "crypto", crypto: { ...(v === undefined ? {} : { buyer_address: v }), network: "base", token_currency: "usdc" } });
+      const UNREADABLE = [undefined, "", 12345, null, "0x" + "a".repeat(140)];
+      ok(UNREADABLE.every((v) => chargeRefundScreen(noAddr(v)) === "unavailable") && chargeRefundScreen({ type: "crypto" }) === "unavailable", "list loaded: a stablecoin charge with no readable paying address screens unavailable, never clear");
+      ok(chargeRefundScreen({ type: "card", card: { fingerprint: "fp_x" } }) === "clear" && chargeRefundScreen(crypto("0x00000000000000000000000000000000000000ab")) === "clear" && chargeRefundScreen(crypto(LISTED)) === "listed", "controls: a card charge and a readable unlisted address screen clear, a listed address listed");
+      for (const [i, v] of UNREADABLE.entries()) {
+        const id = `cs_na${i}`;
+        const k = await cr.claim(session(id, { charge: crypto(`0x00000000000000000000000000000000000001${String(i).padStart(2, "0")}`), email: `na${i}@x.com` }));
+        ok(k.status === "minted", `unreadable address ${i}: the purchase issues (${k.status})`);
+        charges[`pi_${id}`].payment_method_details = noAddr(v); // the address is gone from the charge at refund time
+        const rN = refunds.length, eN = sanctionsEvents.length;
+        const h = await cr.requestRefund(k.key);
+        ok(h.status === "pending" && refunds.length === rN && sanctionsEvents.length === eN && !refunds.some((r) => r.payment_intent === `pi_${id}`), `unreadable address ${i} (${JSON.stringify(v)}): the holder's refund waits, nothing sent, no event (${h.status}, ${refunds.length - rN} sent)`);
+        const h2 = await cr.requestRefund(k.key);
+        ok(h2.status === "pending" && refunds.length === rN, `unreadable address ${i}: asked again, still nothing sent (${h2.status})`);
+        const cid = `cs_nc${i}`;
+        session(cid, { charge: noAddr(v), email: `nc${i}@x.com` });
+        const c = await cr._internals.refuseAndRefund(cid, `pi_${cid}`, "refused-review", "fraud_warning");
+        ok(c.status === "not_completed" && c.refunded === false && refunds.length === rN && sanctionsEvents.length === eN && (await cr.refusalsToRefund()).some((x) => JSON.stringify(x).includes(cid)), `unreadable address ${i}: a claim refusal's refund is not sent; it is held and listed owed (${c.status}, ${refunds.length - rN} sent)`);
+        await cr.markRefusalRefunded(cid); // a person screened it and sent it by hand
+      }
+      // Controls on the same paths: a card charge and a readable unlisted address are refunded.
+      const kc = await cr.claim(session("cs_nacard", { email: "nacard@x.com" }));
+      const hc = await cr.requestRefund(kc.key);
+      ok(hc.status === "refunded" && refunds.at(-1).payment_intent === "pi_cs_nacard", `control: a card charge's holder refund is sent (${hc.status})`);
+      const kw = await cr.claim(session("cs_nawal", { charge: crypto("0x00000000000000000000000000000000000000ac"), email: "nawal@x.com" }));
+      const hw = await cr.requestRefund(kw.key);
+      ok(hw.status === "refunded" && refunds.at(-1).payment_intent === "pi_cs_nawal", `control: a readable unlisted address's holder refund is sent (${hw.status})`);
+      session("cs_nccard", { email: "nccard@x.com" });
+      const cc = await cr._internals.refuseAndRefund("cs_nccard", "pi_cs_nccard", "refused-review", "fraud_warning");
+      ok(cc.refunded === true && refunds.at(-1).payment_intent === "pi_cs_nccard", `control: a card charge's claim refusal is refunded (${cc.status})`);
+      session("cs_ncwal", { charge: crypto("0x00000000000000000000000000000000000000ad"), email: "ncwal@x.com" });
+      const cw = await cr._internals.refuseAndRefund("cs_ncwal", "pi_cs_ncwal", "refused-review", "fraud_warning");
+      ok(cw.refunded === true && refunds.at(-1).payment_intent === "pi_cs_ncwal", `control: a readable unlisted address's claim refusal is refunded (${cw.status})`);
+    }
+    await cr.markRefusalRefunded("cs_un3"); // a person screened it and sent it by hand
+  }
   const refundsBeforeListed = refunds.length, eventsBefore = sanctionsEvents.length;
   const listed = await cr.claim(session("cs_sdn", { charge: crypto(LISTED), email: "sdn@x.com" }));
   const keysAfterListed = (await cr.balanceRecords()).length;
@@ -298,10 +435,154 @@ delete process.env.CREDITS_PERSONAL_US;
   const e1 = sanctionsEvents.length;
   const solCase = await cr.claim(session("cs_sol_case", { charge: { type: "crypto", crypto: { buyer_address: SOL.toLowerCase(), network: "solana", token_currency: "usdc" } }, email: "solcase@x.com" }));
   ok(solCase.status === "minted" && sanctionsEvents.length === e1, `control: the listed Solana address in another letter case is not matched (base58 is never case-folded) (${solCase.status})`);
+  // A refund is screened again at the send: a wallet that paid while clean
+  // and is listed by the time of the refund is held as blocked property on
+  // every refund path (the holder's request, the wind-down, an approved fraud
+  // review): nothing sent, never listed owed, one blocked-refund event.
+  {
+    const later = async (id) => {
+      const c = await cr.claim(session(id, { charge: crypto(`0x${id.replace(/[^0-9a-f]/g, "").padStart(40, "0").slice(-40)}`), email: `${id}@x.com` }));
+      ok(c.status === "minted", `${id}: an unlisted wallet buys the pack (${c.status})`);
+      // The wallet is on the list now (the charge is read again at the refund).
+      charges[`pi_${id}`].payment_method_details = crypto(LISTED);
+      return c;
+    };
+    const held = async (label, run, keyId, rerun = run) => {
+      const r0 = refunds.length, e0 = sanctionsEvents.length;
+      const r = await run();
+      const ev = sanctionsEvents[e0];
+      ok(r.status === "blocked" && r.heldUsd === CENTS / 100 && refunds.length === r0, `${label}: a wallet listed since the purchase is not refunded; held as blocked property (${r.status})`);
+      ok(sanctionsEvents.length === e0 + 1 && ev?.kind === "blocked-refund" && ev.address === LISTED.toLowerCase() && ev.amountUsd === CENTS / 100 && ev.network === "base", `${label}: one blocked-refund sanctions event names the listed wallet and the amount (${JSON.stringify(ev)})`);
+      ok(!(await cr.refundRequestsOwed()).includes(keyId), `${label}: the held refund is never listed owed`);
+      const again = await rerun();
+      ok(again.status === "blocked" && refunds.length === r0 && sanctionsEvents.length === e0 + 1, `${label}: asking again sends nothing and records no second event (${again.status})`);
+    };
+    const a = await later("cs_ra1");
+    await held("holder's request", () => cr.requestRefund(a.key), a.keyId);
+    const b = await later("cs_rb2");
+    await held("wind-down", () => cr.windDownRefund(b.keyId), b.keyId);
+    const c = await later("cs_rc3");
+    process.env.CREDITS_EFW_AUTO_REFUND = "off";
+    const fw = await cr.fraudWarning("pi_cs_rc3");
+    delete process.env.CREDITS_EFW_AUTO_REFUND;
+    ok(fw.owed === true, `a fraud warning leaves the refund owed for approval (${fw.status})`);
+    await held("approved fraud review", () => cr.approveFraudRefund(c.keyId), c.keyId, () => cr.requestRefund(c.key));
+    ok((await cr.fraudReviews()).find((x) => x.keyId === c.keyId)?.state === "blocked", "the fraud review is closed as blocked");
+    // Control: the same path with an unlisted wallet refunds as before.
+    const d = await cr.claim(session("cs_rd4", { charge: crypto("0x00000000000000000000000000000000000000d4"), email: "rd4@x.com" }));
+    const r0 = refunds.length, e0 = sanctionsEvents.length;
+    const dr = await cr.requestRefund(d.key);
+    ok(dr.status === "refunded" && refunds.length === r0 + 1 && refunds.at(-1).payment_intent === "pi_cs_rd4" && sanctionsEvents.length === e0, `control: an unlisted wallet is refunded as before, with no event (${dr.status})`);
+    const e = await cr.claim(session("cs_re5", { charge: crypto("0x00000000000000000000000000000000000000e5"), email: "re5@x.com" }));
+    const wd = await cr.windDownRefund(e.keyId);
+    ok(wd.status === "refunded" && refunds.at(-1).payment_intent === "pi_cs_re5", `control: the wind-down refunds an unlisted wallet (${wd.status})`);
+  }
+  // The claim path's refusals that refund (the region, limit, fraud-warning
+  // and screen refusals, all through refuseAndRefund) screen the paying
+  // wallet at the refund, as the refund paths do: the claim's own read may
+  // have failed, so no wallet was screened then. A listed wallet is held as
+  // blocked property; a payment that still cannot be read sends nothing and
+  // is listed owed for a person to screen and send.
+  {
+    const refuse = (id) => cr._internals.refuseAndRefund(id, `pi_${id}`, "refused-review", "fraud_warning");
+    session("cs_rs1", { charge: crypto(LISTED), email: "rl1@x.com" });
+    const r0 = refunds.length, e0 = sanctionsEvents.length;
+    const rl = await refuse("cs_rs1");
+    ok(rl.status === "not_completed" && rl.refunded === false && refunds.length === r0 && sanctionsEvents.length === e0 + 1 && sanctionsEvents.at(-1).kind === "blocked-payment" && sanctionsEvents.at(-1).address === LISTED.toLowerCase(),
+      `a claim refusal screens the wallet at the refund: a listed one is held, nothing sent, one event (${rl.status}, ${refunds.length - r0} sent)`);
+    ok(!(await cr.refusalsToRefund()).some((x) => JSON.stringify(x).includes("cs_rs1")), "...and it is never listed as a refund owed");
+    // Fail closed: the "blocked" outcome cannot be written (an injected store
+    // error on every try). Nothing is sent, and the row is never listed owed,
+    // even after a pending row would be (a day later).
+    session("cs_rs5", { charge: crypto(LISTED), email: "rs5@x.com" });
+    cr._internals.failNextRefusalWrites(3);
+    const r5 = refunds.length;
+    const held5 = await refuse("cs_rs5");
+    cr._internals.failNextRefusalWrites(0);
+    const realNow = Date.now;
+    Date.now = () => realNow() + 24 * 3600 * 1000;
+    const owedLater = await cr.refusalsToRefund();
+    Date.now = realNow;
+    // Two failed writes then one that lands: the outcome is written (the row
+    // reads blocked, so no local-only hold is needed) and nothing is sent.
+    session("cs_rs8", { charge: crypto(LISTED), email: "rs8@x.com" });
+    cr._internals.failNextRefusalWrites(2);
+    const r8 = refunds.length;
+    const held8 = await refuse("cs_rs8");
+    cr._internals.failNextRefusalWrites(0);
+    const rowOf = async (id) => (await import("node:fs")).readFileSync(join(TMP, "credits", "_sessions.json"), "utf8").match(new RegExp(`"${id}":"([^"]*)"`))?.[1] || "";
+    ok(held8.refunded === false && refunds.length === r8 && /:blocked$/.test(await rowOf("cs_rs8")) && !cr._internals.heldLocally("cs_rs8"), `a write that fails twice and then lands is written blocked, with no local-only hold (${await rowOf("cs_rs8")})`);
+    ok(cr._internals.heldLocally("cs_rs5") && !/:blocked$/.test(await rowOf("cs_rs5")), "three failed writes hold the session locally, its row not written");
+    ok(held5.refunded === false && refunds.length === r5 && !owedLater.includes("cs_rs5"), `a held refusal whose blocked outcome cannot be written sends nothing and is never listed owed, even a day later (${owedLater.includes("cs_rs5")})`);
+    // Durable: the same, written through the real sanctions-event store, then
+    // a restart (a fresh credits instance over the same store, the events
+    // module re-read from its file): the row is still never listed owed,
+    // because its sanctions event names the session.
+    {
+      const SE = await import("../src/sanctions-events.js");
+      process.env.SANCTIONS_EVENTS_FILE = join(TMP, "sanctions-events.jsonl");
+      SE.__resetSanctionsEventsForTests();
+      const crA = createCredits({ stripe, baseUrl: B, storeDir: join(TMP, "credits"), log: () => {}, onLoad: () => {}, onDebit: () => {} });
+      session("cs_rs6", { charge: crypto(LISTED), email: "rs6@x.com" });
+      crA._internals.failNextRefusalWrites(3);
+      const r6 = refunds.length;
+      const held6 = await crA._internals.refuseAndRefund("cs_rs6", "pi_cs_rs6", "refused-review", "fraud_warning");
+      crA._internals.failNextRefusalWrites(0);
+      await SE.flushSanctionsEvents();
+      SE.__resetSanctionsEventsForTests();
+      const crB = createCredits({ stripe, baseUrl: B, storeDir: join(TMP, "credits"), log: () => {}, onLoad: () => {}, onDebit: () => {} });
+      const realNow2 = Date.now;
+      Date.now = () => realNow2() + 24 * 3600 * 1000;
+      const owedAfterRestart = await crB.refusalsToRefund();
+      Date.now = realNow2;
+      ok(held6.refunded === false && refunds.length === r6 && !owedAfterRestart.includes("cs_rs6") && (await SE.sanctionsEventPaymentRefs({ kind: "blocked-payment", via: "credits-refusal" })).has("cs_rs6"),
+        `after a restart the held refusal is still not listed owed: its sanctions event names the session (${owedAfterRestart.includes("cs_rs6")})`);
+      // Control: a pending refusal with no such event is listed owed a day later.
+      await crB._internals.refuseSession("cs_rs7", "refused-review");
+      Date.now = () => realNow2() + 24 * 3600 * 1000;
+      const owedControl = await crB.refusalsToRefund();
+      Date.now = realNow2;
+      ok(owedControl.includes("cs_rs7"), "control: a pending refusal with no sanctions event is listed owed after its grace");
+      // Fail closed: when the events cannot be read the list answers nothing
+      // (an error), never a list made from this process's holds alone.
+      const crC = createCredits({ stripe, baseUrl: B, storeDir: join(TMP, "credits"), log: () => {}, onLoad: () => {}, onDebit: () => {}, heldRefusalRefs: async () => { throw new Error("injected read failure"); } });
+      let listed = null, err = null;
+      Date.now = () => realNow2() + 24 * 3600 * 1000;
+      try { listed = await crC.refusalsToRefund(); } catch (e) { err = e; }
+      const word = await crC.refundsOwedWord(0).catch(() => "unread");
+      Date.now = realNow2;
+      ok(listed === null && err?.statusCode === 503 && err.incomplete === true && word === "unread", `with the held-refusal events unreadable the owed list answers an error, never a partial list (${err?.statusCode}, ${listed === null ? "no list" : listed.length})`);
+      delete process.env.SANCTIONS_EVENTS_FILE;
+      SE.__resetSanctionsEventsForTests();
+    }
+    session("cs_rs2", { charge: crypto("0x00000000000000000000000000000000000000f2"), email: "ru2@x.com" });
+    readFails.pi_cs_rs2 = 5;
+    const r1 = refunds.length;
+    const ru = await refuse("cs_rs2");
+    readFails.pi_cs_rs2 = 0;
+    ok(ru.status === "not_completed" && ru.refunded === false && refunds.length === r1 && (await cr.refusalsToRefund()).some((x) => JSON.stringify(x).includes("cs_rs2")),
+      `a payment that cannot be read to screen its wallet is not refunded at a claim refusal; it is held and listed owed for a person (${ru.status}, ${refunds.length - r1} sent)`);
+    session("cs_rs3", { charge: crypto("0x00000000000000000000000000000000000000f3"), email: "rs3@x.com" });
+    const rc = await refuse("cs_rs3");
+    ok(rc.refunded === true && refunds.at(-1)?.payment_intent === "pi_cs_rs3", `control: a readable, unlisted wallet is refunded as before (${rc.status})`);
+  }
+  // A refund request whose payment cannot be read sends nothing (it is never
+  // sent unscreened) and waits; asked again once the read works, it is sent.
+  {
+    const k = await cr.claim(session("cs_rr4", { charge: crypto("0x00000000000000000000000000000000000000f4"), email: "rr4@x.com" }));
+    readFails.pi_cs_rr4 = 1;
+    const r0 = refunds.length;
+    const first = await cr.requestRefund(k.key);
+    ok(first.status === "pending" && refunds.length === r0, `the first refund request, whose payment read fails, sends nothing (${first.status}, ${refunds.length - r0} sent)`);
+    const again = await cr.requestRefund(k.key);
+    ok(again.status === "refunded" && refunds.length === r0 + 1 && refunds.at(-1).payment_intent === "pi_cs_rr4", `asked again with the read working, it is screened and sent (${again.status})`);
+  }
+
   W.__resetRuntimeBlockedWallets();
   S.__resetSanctionsScreenForTests();
   K.__resetSanctionsForTests();
 }
+ok(await loadSdnList(), "the sanctions list fixture loads again for the stablecoin refunds below");
 // A delayed payment still processing (the checkout completed, the payment has
 // not landed): the claim answers processing and issues nothing; once the
 // payment lands the same claim issues the key. An open unpaid session is unpaid.
@@ -333,6 +614,34 @@ const cfr = await cr.requestRefund(cf.key);
 refundFails = false;
 ok(cfr.status === "pending", "a refund Stripe refuses to send answers pending, not refunded");
 ok((await cr.refundRequestsOwed()).includes(cf.keyId), "...and is listed owed for a person to refund by hand");
+
+// ---- every module that says how credits are bought says it through the switch ----
+{
+  const { readFileSync: rd } = await import("node:fs");
+  const { CREDIT_COPY_MODULES, typedCreditPayLines } = await import("./lib/credits-pay-wording.js");
+  const root = new URL("../", import.meta.url);
+  for (const rel of CREDIT_COPY_MODULES) {
+    const hits = typedCreditPayLines(rd(new URL(rel, root), "utf8"));
+    ok(hits.length === 0, `${rel}: no typed "by card" credits phrase${hits.length ? ` (${hits.map((h) => `${h.line}: ${h.text}`).join(" | ")})` : ""}`);
+  }
+  // Controls: the rule reads the phrases this batch moved behind the switch, and passes the switch's own words and card reports.
+  for (const typed of ["which pays from prepaid credits bought by card after an email sign-in", "<li><strong>Credits by card.</strong>", "buy <a href=\"/credits\">card credits</a>", "No wallet? Pay by card: connect", "credits · pay by card, no wallet", "It can be paid **by card**, through a prepaid credits key", "## 1. Get a credits key (card, two minutes)", 'lede.textContent = "Sign in with your email, then pay by card.";', 'h("p", { text: "The whole unspent balance goes back to the card that paid, with no fee." })', 'window.confirm("Refund the unspent balance to your card and close this balance?")', "credits key pays also carries `cardCredits`: the URL of the page that sells them by card. A", "| Prepaid balance by card | credits (hold at authorize, debit on a final 200) | sales off |", "pending: (r) => `The refund is recorded and the balance is closed, but the card refund has not gone through yet.`"]) {
+    ok(typedCreditPayLines(typed).length === 1, `control: the rule reads a typed phrase ("${typed.slice(0, 50)}")`);
+  }
+  // The headings and sentences that typed the card where the switch decides.
+  for (const typed of ["<h2 ${H2}>${viaCredits ? `Add Agent402 and pay by card` : \"Add Agent402 to your app\"}</h2>", "<h1>${salesEnabled ? `One card, <em>500+ tools.</em>` : \"x\"}</h1>", "href=\"/credits\" style=\"color:var(--ink);\">card credits</a>", "Free tools need nothing more; paid ones are paid from card credits after you sign in to the connector.", "no customer key or crypto balance is held; prepaid card credits are a held balance, stated plainly", "Prepaid card credits (${creditsSalesEnabled() ? \"sold at /credits\" : \"x\"}) are the one prepaid balance", "description: `Prepaid card credits key (Authorization: Bearer a402_<key>)"]) {
+    ok(typedCreditPayLines(typed).length === 1, `control: the rule reads a typed card phrase ("${typed.slice(0, 60)}")`);
+  }
+  for (const fine of ["prepaid credits bought by ${creditsPayPhrase()} after", "<li><strong>Reports by card.</strong>", "buy a finished report by card", "// card credits in a comment", "<h2 ${H2}>${viaCredits ? `Add Agent402 and pay by ${creditsPayShort()}` : \"x\"}</h2>", "<h1>${salesEnabled ? `One ${creditsCryptoOn() ? \"balance\" : \"card\"}, <em>500+ tools.</em>` : \"x\"}</h1>", "<h2>Reports you pay for by card</h2>"]) {
+    ok(typedCreditPayLines(fine).length === 0, `control: the rule passes "${fine.slice(0, 50)}"`);
+  }
+  // With the switch on, the moved sentences name crypto.
+  process.env.CREDITS_CRYPTO = "on";
+  const { creditsPayPhrase: cp, creditsPayShort: cs } = await import("../src/credits-sales.js");
+  ok(cp() === "card or crypto (USDC)" && cs() === "card or crypto", "crypto switch on: the long and short purchase phrases both name crypto");
+  delete process.env.CREDITS_CRYPTO;
+  ok(cp() === "card" && cs() === "card", "crypto switch off: both phrases say card");
+}
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

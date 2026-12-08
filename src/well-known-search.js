@@ -125,6 +125,8 @@ export function searchAnswerOf(find, { limit, baseUrl }) {
     results,
     ...(find?.weakMatches ? { weakMatches: true } : {}),
     ...(find?.hint ? { hint: find.hint } : {}),
+    // A seller lookup (its name, host or payTo address; src/seller-lookup.js).
+    ...(find?.seller ? { seller: find.seller } : {}),
     full: `${baseUrl}/api/find?q=${encodeURIComponent(String(find?.query ?? ""))}`,
   };
 }
@@ -153,6 +155,12 @@ export function searchMarkdownOf(answer) {
   });
   lines.push("", `${answer.returned} of ${answer.matched} matching tools${answer.truncated ? " (more with a higher limit)" : ""}.`);
   if (answer.hint) lines.push("", mdText(answer.hint));
+  const seller = answer.seller;
+  if (seller) {
+    lines.push("", `Seller in the index: ${mdCode(seller.host)}. Verdict: ${mdCode(seller.verdict)}`);
+    if (seller.truncated) lines.push(`${seller.returned} of ${seller.matched} matching sellers listed.`);
+    lines.push(`List a seller: ${mdCode(`${seller.submit.method} ${seller.submit.url}`)} with ${mdCode(JSON.stringify(seller.submit.body))}`);
+  }
   return `${lines.join("\n")}\n`;
 }
 

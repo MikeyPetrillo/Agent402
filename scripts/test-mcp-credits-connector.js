@@ -57,7 +57,8 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const BASE = "https://agent402.tools";
-const pack = Object.keys(CREDIT_PACKS)[0];
+// A $5 balance: room for every paid call this suite makes (the smallest pack is smaller).
+const pack = "credits-5";
 const stripe = {
   checkout: { sessions: { retrieve: async (id) => ({ id, mode: "payment", payment_status: "paid", payment_intent: `pi_${id}`, customer_details: { email: "a@x.com" }, metadata: { credits_pack: pack } }) } },
   paymentIntents: { retrieve: async (pi) => ({ id: pi, latest_charge: { amount: CREDIT_PACKS[pack].cents, amount_refunded: 0, payment_method_details: { card: { fingerprint: `fp_${pi}` } } } }) },
@@ -395,14 +396,16 @@ async function leave(slug, params, afterMs, headers = {}) {
   // A caller who leaves a keyed call before any of its answer: one kept for
   // replay is read again free and not owed; any other is owed, and the repeat is
   // a run of its own.
-  for (const [slug, params, usd, kept] of [["paid-json", { q: "keyed" }, 0.03, true], ["paid-image", { q: "keyed" }, 0.03, false], ["paid-big", { q: "keyed" }, 0.03, false], ["slow-video", { prompt: "keyed", wait: 20 }, 0.25, false]]) {
-    const k = { meta: { "org.agent402/idempotency-key": `k-left-${slug}` } }, b0 = bal(), o0 = owed.length;
-    await call(slug, params, { ...k, headers: { "x-test-late": "400" }, signal: AbortSignal.timeout(200) }).catch(() => null);
+  // The last row leaves 5 ms in: the connector's read of the big answer is cut
+  // mid-body after its headers left, which must still be owed.
+  for (const [slug, params, usd, kept, leaveMs = 200] of [["paid-json", { q: "keyed" }, 0.03, true], ["paid-image", { q: "keyed" }, 0.03, false], ["paid-big", { q: "keyed" }, 0.03, false], ["slow-video", { prompt: "keyed", wait: 20 }, 0.25, false], ["paid-big", { q: "keyed-early" }, 0.03, false, 5]]) {
+    const k = { meta: { "org.agent402/idempotency-key": `k-left-${slug}-${leaveMs}` } }, b0 = bal(), o0 = owed.length;
+    await call(slug, params, { ...k, headers: { "x-test-late": "400" }, signal: AbortSignal.timeout(leaveMs) }).catch(() => null);
     await sleep(1300);
     const again = await call(slug, params, k);
     if (linkOf(again)) await untilDone(linkOf(again));
     await sleep(200);
-    ok(!again.isError && near(b0 - bal(), kept ? usd : 2 * usd) && owed.length - o0 === (kept ? 0 : 1), `${slug}: a keyed call left early is ${kept ? "read again, charged once and not owed" : "owed, and its repeat charged as a run of its own"} (spent ${Math.round((b0 - bal()) * 1e4) / 1e4}, owed ${owed.length - o0})`);
+    ok(!again.isError && near(b0 - bal(), kept ? usd : 2 * usd) && owed.length - o0 === (kept ? 0 : 1), `${slug}${leaveMs !== 200 ? ` (left at ${leaveMs} ms)` : ""}: a keyed call left early is ${kept ? "read again, charged once and not owed" : "owed, and its repeat charged as a run of its own"} (spent ${Math.round((b0 - bal()) * 1e4) / 1e4}, owed ${owed.length - o0})`);
   }
   const w = await call("slow-video", { prompt: "i" }, { meta, headers: { authorization: "Bearer t2" } });
   ok(linkOf(w) && linkOf(w) !== linkOf(x), "and another grant a run of its own");

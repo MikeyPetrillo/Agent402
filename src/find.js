@@ -57,12 +57,15 @@ export function isValueTerm(term) {
 // does not go on as the other word; every other word is a plain substring.
 const inText = (str, term) => (Object.hasOwn(TERM_FALSE_FRIENDS, term) ? TERM_FALSE_FRIENDS[term].test(str) : str.includes(term));
 
-const STOPWORDS = new Set([
+// Shared with the connector's catalog.search (src/mcp-http.js), so both read
+// a task's words the same way.
+export const FIND_STOPWORDS = Object.freeze(new Set([
   "a", "an", "the", "of", "in", "on", "to", "for", "with", "by", "and", "or",
   "is", "are", "was", "were", "be", "been", "this", "that", "it", "as", "at",
   "from", "into", "onto", "my", "me", "i", "you", "your", "we", "our",
   "do", "does", "did", "can", "will", "would", "should",
-]);
+]));
+const STOPWORDS = FIND_STOPWORDS;
 
 // Every unit word the retired ~970 pairwise convert-<from>-to-<to> slugs used
 // to lexical-match, derived from the live conversion table (full ids split on
@@ -171,8 +174,10 @@ const THIRD_PARTY_MARKERS = new Set(["external", "another", "other", "others", "
 export function openingDoorTerm(terms, q) {
   const ql = String(q || "").toLowerCase();
   let m;
+  // "search for videos about X" names the kind of search (the video, image and
+  // news searches are tools of their own), so it is not the web search's opening.
   if (!terms.includes("web-search") && !terms.includes("breaking-news")
-    && (m = /^\s*(?:search|look\s+up|lookup)\s+(?:for|the\s+web|web|online|about)\b/.exec(ql))) return openingOf("web-search", ql, m[0]);
+    && (m = /^\s*(?:search|look\s+up|lookup)\s+(?:for|the\s+web|web|online|about)\b(?!\s+(?:(?:some|the|a|an)\s+)?(?:videos?|images?|pictures?|photos?|news|gifs?)\b)/.exec(ql))) return openingOf("web-search", ql, m[0]);
   if (!terms.includes("answer") && (m = /^\s*(?:how\s+(?:does|do|did|can|is|are)|what\s+(?:is|are|was|were)|why\s+(?:does|do|did|is|are)|explain)\s+(?=\S)/.exec(ql))) return openingOf("answer", ql, m[0]);
   return null;
 }
@@ -197,6 +202,35 @@ const OTHER_PICTURE_READS = /\b(?:text|words|ocr|qr|barcodes?|colou?rs?|exif|met
 const PICTURE_QUESTION = /^\s*(?:what|is|are|does|do|how many|which|can you see|describe|tell me)\b.{0,120}\b(?:in|on|about) (?:this|that|the|my|an?|these|those) (?:photos?|pictures?|images?|pics?)\b/;
 /** True when a task asks a question about a picture, or for image understanding by name. */
 export const picturesAsked = (ql) => /\b(?:image|photo|picture|visual) understanding\b/.test(ql) || (PICTURE_QUESTION.test(ql) && !OTHER_PICTURE_READS.test(ql));
+
+// A site status question: a status word ("down", "up", "offline") with a verb
+// of being ("is", "are", "went") and a site word or a host name in the four
+// words before it. "is bitcoin down today", "break down revenue" and "sign up"
+// name no site and stay as they were. Bounded: 64 words, each read at most
+// 100 characters long.
+const STATUS_WORDS = new Set(["down", "up", "offline", "online", "unreachable", "reachable", "responding"]);
+const STATUS_VERBS = new Set(["is", "are", "was", "were", "isnt", "goes", "went", "gone"]);
+const SITE_WORDS = new Set(["site", "sites", "website", "websites", "webpage", "server", "servers", "api", "endpoint", "url", "domain", "host", "app", "service"]);
+const HOST_RE = /^[a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63}){0,6}\.[a-z]{2,24}$/;
+// `w` cut at its path's first "/" (what /\/.*$/ removed: the first "/" after
+// the last line break), in one pass; the pattern retried from every "/".
+function beforePathSlash(w) {
+  let from = 0;
+  for (let i = w.length - 1; i >= 0; i--) if ("\n\r\u2028\u2029".includes(w[i])) { from = i + 1; break; }
+  const k = w.indexOf("/", from);
+  return k < 0 ? w : w.slice(0, k);
+}
+export function siteStatusAsked(ql) {
+  const words = String(ql || "").slice(0, 500).split(/\s+/).slice(0, 64)
+    .map((w) => w.slice(0, 100).replace(/'/g, "").replace(/^[^a-z0-9]+/, "").replace(/[^a-z0-9]+$/, "").replace(/^https?:\/\//, "")).map(beforePathSlash)
+    .filter(Boolean);
+  for (let j = 1; j < words.length; j++) {
+    if (!STATUS_WORDS.has(words[j])) continue;
+    const before = words.slice(Math.max(0, j - 4), j);
+    if (before.some((w) => STATUS_VERBS.has(w)) && before.some((w) => SITE_WORDS.has(w) || HOST_RE.test(w))) return true;
+  }
+  return false;
+}
 
 /**
  * Append curated front-door tags for web-search / answer / news phrasing.
@@ -239,6 +273,9 @@ export function applyFrontDoorTerms(terms, q, { opening = true } = {}) {
   if (!terms.includes("pdf-summarize") && /\bpdfs?\b/.test(ql) && /\bsummar(?:y|ies|ize|izes|izing)\b/.test(ql)) {
     terms.push("pdf-summarize");
   }
+  // A status question about a site ("is my site down", "is example.com up
+  // right now"): the uptime check's job, which no word of the question names.
+  if (!terms.includes("http-check") && siteStatusAsked(ql)) terms.push("http-check");
   const openingDoor = openingDoorTerm(terms, q);
   if (opening && openingDoor) terms.push(openingDoor.term);
   // News: "latest news", "breaking news", "headlines about"
@@ -270,12 +307,19 @@ export function applyFrontDoorTerms(terms, q, { opening = true } = {}) {
 // A pair only ever matters when some tool's own name states it reversed, so
 // "want to convert" or "how to" produce pairs that match nothing.
 const DIRECTION_WORDS = new Set(["to", "into", "from"]);
+// A clause that removes something ("strip html tags from text", "remove
+// duplicates from a list") names what is taken out and what it is taken out
+// of, never a source and a target: its "from" is not a conversion, so it
+// states no pair (html-strip, whose name reads "html strip to text", read as
+// the reverse of that query and ranked last). Its "to" and "into" still read.
+const REMOVAL_VERBS = new Set(["strip", "remove", "delete", "drop", "erase", "trim", "dedupe", "deduplicate"]);
 export function conversionPairs(q, terms) {
   const kept = new Set(terms);
   const pairs = [];
   // One clause at a time: a pair never spans a sentence or a parenthesis.
   for (const clause of String(q || "").toLowerCase().split(/[.;:!?()\n]+/).slice(0, 16)) {
     const tokens = clause.split(/[^\p{L}\p{N}]+/u).filter(Boolean).slice(0, 96);
+    const removal = tokens.some((t) => REMOVAL_VERBS.has(t));
     // Up to two kept terms walking away from i, and the direction word that ended the walk.
     const side = (i, step) => {
       const out = [];
@@ -292,7 +336,7 @@ export function conversionPairs(q, terms) {
       if (!before.out.length || !after.out.length) continue;
       if (tokens[i] !== "from") pairs.push({ from: before.out, to: after.out });
       // "from X to Y" is the "to" pair; only a bare "Y from X" reads the other way round.
-      else if (after.stop !== "to" && after.stop !== "into") pairs.push({ from: after.out, to: before.out });
+      else if (!removal && after.stop !== "to" && after.stop !== "into") pairs.push({ from: after.out, to: before.out });
     }
   }
   return pairs;
@@ -351,6 +395,24 @@ function directionOf(t, pairs, entry) {
   return reverse;
 }
 
+// A question about calling a tool, not a task: "simple example of how to use
+// this tool" names no job, so ranking its words picked whatever tool a word
+// grazed ("simple" is forecast-ses's). Every kept word is a usage word and at
+// least one asks how or for an example; any other word ("how to use
+// csv-to-json") is a task and is ranked as before, and "usage" is left out:
+// "show my usage" is my-usage's.
+const USAGE_CUES = new Set(["example", "examples", "use", "using", "how", "sample", "samples", "demo", "tutorial", "howto"]);
+const USAGE_WORDS = new Set([...USAGE_CUES, "simple", "simplest", "basic", "quick", "minimal", "tool", "tools", "call", "calls", "calling",
+  "show", "give", "request", "requests", "endpoint", "endpoints", "api", "help", "docs", "documentation", "guide",
+  "get", "getting", "started", "start", "quickstart", "code", "snippet", "please", "these", "those", "one", "any", "work", "works"]);
+/** True when every kept term of a query is a usage word and one of them asks how or for an example. */
+export function usageQuestion(terms) {
+  return terms.length > 0 && terms.length <= 12 && terms.every((t) => USAGE_WORDS.has(t)) && terms.some((t) => USAGE_CUES.has(t));
+}
+// The usage answer's worked sample: a free, pure-CPU tool, and the task that finds it.
+export const USAGE_SAMPLE_SLUG = "csv-to-json";
+export const USAGE_SAMPLE_TASK = "convert csv to json";
+
 export const FIND_TOP_MAX = 25;
 export const FIND_TOP_DEFAULT = 5;
 
@@ -364,6 +426,19 @@ export function findTools(catalog, query, { k = 5, baseUrl = "", powSlugs, openi
   // A pasted description's attribution notice is not part of the task.
   const rawTerms = queryTerms(withoutAttributions(q), { max: 64 });
   const terms = rawTerms.filter((t) => t.length > 1 && !STOPWORDS.has(t)).slice(0, 32);
+  if (usageQuestion(terms)) {
+    const row = findTools(catalog, USAGE_SAMPLE_SLUG, { k: 1, baseUrl, powSlugs }).results[0];
+    const sample = row?.slug === USAGE_SAMPLE_SLUG ? row : null;
+    return {
+      query: q, count: 0, topMax: FIND_TOP_MAX, truncated: false, ...partialFields(0, 0), results: [],
+      usageQuestion: {
+        note: "This asks how to call a tool and names no task. Send the task itself (what the tool should do) and every result carries callExample (method, path, and body or query), example, required and docs. The sample below is a worked call.",
+        findExample: `${baseUrl}/api/find?q=${encodeURIComponent(USAGE_SAMPLE_TASK)}`,
+        guide: `${baseUrl}/llms.txt`,
+        ...(sample ? { sample: { slug: sample.slug, route: sample.route, price: sample.price, callExample: sample.callExample, required: sample.required, docs: sample.docs } } : {}),
+      },
+    };
+  }
   // Arithmetic written in words ("5 plus 7", src/query-terms.js): the
   // expression is the value the calculator takes, so its words are set aside
   // and the calculator's own name stands for them. The operator outside an
@@ -398,6 +473,11 @@ export function findTools(catalog, query, { k = 5, baseUrl = "", powSlugs, openi
   // and "layer of encryption" to an L2 tool at high confidence. "layer" is ordinary
   // English; "layer 2" is not.
   if (!terms.includes("l2") && /\blayer[\s-]*2\b/.test(q.toLowerCase())) terms.push("l2");
+  // An SEC form named by its number ("the latest 10-K", "an 8-K", "S-1"): its
+  // digit and its letter are both dropped above, so the form reads as what it
+  // is, a filing (a curated tag on the EDGAR filing tools). Hyphenated only:
+  // "10k" and "8k" are also counts and resolutions.
+  if (!terms.includes("filings") && /(?<![\p{L}\p{N}])(?:10-[kq]|8-k|20-f|s-1)(?![\p{L}\p{N}])/iu.test(q)) terms.push("filings");
   // Front-door bias (search / answer / news): common agent jobs should land on
   // the flagship web tools first. Phrase-gated like "layer 2" so ordinary words
   // ("search" inside "search tools catalog", bare "question") do not hijack
@@ -748,7 +828,9 @@ export function findTools(catalog, query, { k = 5, baseUrl = "", powSlugs, openi
   const top = results.length ? all.find((e) => e.t.slug === results[0].slug) : null;
   // Check the FULL catalog record, tags included: the API response omits
   // `tags`, so a tool whose match lives in a tag would read as a miss there.
-  const coversWord = (term) => !!top && (inText(top.slug, term) || inText(top.hay, term) || top.tagSet.has(term) || (nameForm.has(term) && formNames(top, nameForm.get(term))));
+  // A word of a phrase alias the query writes whole (src/phrase-aliases.js)
+  // is a word of a name the tool answers to, so it is covered too.
+  const coversWord = (term) => !!top && (inText(top.slug, term) || inText(top.hay, term) || top.tagSet.has(term) || (nameForm.has(term) && formNames(top, nameForm.get(term))) || (phraseHits !== null && phraseHits.get(top.slug)?.has(term) === true));
   // A word a synonym stands in for is covered when its catalog word is.
   const covers = (term) => coversWord(term) || (standsFor.get(term) || []).some(coversWord);
   // A web search, a cited answer or the news, asked as such: the rest of the

@@ -332,5 +332,27 @@ ok(rewritePort("sudo dmesg | x || true\n  sudo -n ls", 1) === "sudo -n dmesg | x
   ok(users.length === 2, `the suites that read schedstat themselves follow the same rule (${users.join(", ")})`);
 }
 
+// Each job's steps get a data root of their own under RUNNER_TEMP, as a
+// runner's own /tmp: a server a step boots itself never opens the shared
+// /tmp's SQLite files (another job's, or a stale run's WAL index).
+{
+  const { baseEnv } = await import("./ci/run-test-job.js");
+  const { dataRoot } = await import("../src/data-root.js");
+  const a = mkdtempSync(join(tmpdir(), "rtj-a-")), b = mkdtempSync(join(tmpdir(), "rtj-b-"));
+  const ea = baseEnv(a), eb = baseEnv(b);
+  ok(ea.AGENT402_DATA_DIR === join(a, "data") && eb.AGENT402_DATA_DIR === join(b, "data") && existsSync(ea.AGENT402_DATA_DIR) && dataRoot(ea) === ea.AGENT402_DATA_DIR && dataRoot(ea) !== dataRoot(eb) && dataRoot(ea) !== "/tmp" && ea.AGENT402_JOB_DATA_DIR === ea.AGENT402_DATA_DIR,
+    `each job's steps read a data root of their own (${dataRoot(ea)})`);
+  rmSync(a, { recursive: true, force: true }); rmSync(b, { recursive: true, force: true });
+}
+
+// A step's own boot never takes a fixed port or the shared stores: the
+// tool-count sync (a step that boots its own server) uses the port-0 boot
+// with file stores of its own, and stops it before it exits.
+{
+  const src = readFileSync(new URL("./sync-count.js", import.meta.url), "utf8");
+  ok(/await bootServer\(\{ env: \{ FREE_MODE: "true" \} \}\)/.test(src) && !/PORT = \d+|spawn\(process\.execPath, \["src\/server\.js"\]/.test(src) && !/process\.exit\(\d\);/.test(src.slice(src.indexOf("const BASE = srv.url;"), src.indexOf("await srv.stop();"))),
+    "the tool-count sync boots on port 0 with stores of its own and stops its server before exiting");
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

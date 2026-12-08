@@ -128,8 +128,14 @@ export const DEFAULT_GLOBAL_BUDGET_USD = 2;
 // The list itself lives in src/lasting-effect-slugs.js (no imports), so the
 // keep-alive plan reads it before any install; hasLastingEffect(slug) is
 // "never forgiven" here.
-import { LASTING_EFFECT_SLUG_LIST, hasLastingEffect } from "./lasting-effect-slugs.js";
-export { LASTING_EFFECT_SLUG_LIST, hasLastingEffect };
+// A skill pack that runs one of them as a step has its effect too
+// (src/pack-step-guards.js); every server reader takes it from here.
+import { LASTING_EFFECT_SLUG_LIST, hasLastingEffect as listedLastingEffect } from "./lasting-effect-slugs.js";
+import { packInherits } from "./pack-step-guards.js";
+export { LASTING_EFFECT_SLUG_LIST };
+export function hasLastingEffect(slug) {
+  return listedLastingEffect(slug) || packInherits(slug, listedLastingEffect);
+}
 
 /**
  * The same question asked of a catalog definition: its slug is listed, or its

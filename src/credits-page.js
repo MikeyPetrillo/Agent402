@@ -2,8 +2,10 @@
 // key) and /credits/thanks (claims the key ONCE and shows it). Shared ledger
 // shell + REPORTS_CSS; external JS (site CSP drops inline script).
 import { sellablePacks } from "./credits.js";
-import { creditsBalanceMaxCents, creditsConnectorOn, CREDITS_CONNECTOR_PATH, CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, creditsPersonalUsOn, creditsUsePhrase, personalUseNote, creditsPromoCodesOn, PROMO_CODE_NOTE } from "./credits-sales.js";
+import { coverageJobs, packCoverage, coverageSentence, PACES, DEFAULT_PACE, LAST_AT_LEAST_DAYS, readPick, recommendPack, recommendParts } from "./credits-coverage.js";
+import { creditsBalanceMaxCents, creditsConnectorOn, CREDITS_CONNECTOR_PATH, CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, creditsPersonalUsOn, creditsUsePhrase, personalUseNote, creditsPromoCodesOn, PROMO_CODE_NOTE, creditsPayPhrase, creditsCryptoOn } from "./credits-sales.js";
 import { ledgerShell, ledgerFooterCompact, esc } from "./ledger-chrome.js";
+import { ACCOUNT_PATH } from "./credits-account.js";
 import { REPORTS_CSS } from "./human-reports-page.js";
 
 // The how-it-works example is one real catalog route: its method, path, body
@@ -25,7 +27,33 @@ export function creditsExample(catalog = {}, slug = "whois", startUsd = 20) {
  *  from the balance, with no key to paste. Only while the connector is on. */
 const connectorNote = (baseUrl) => `<p class="note">Using Claude, Cursor or another MCP app? Give it the connector address <span style="font-family:var(--font-mono);overflow-wrap:anywhere;">${esc(baseUrl)}${CREDITS_CONNECTOR_PATH}</span>: it asks for your purchase email, then pays from your balance under a daily cap you set, with no key to paste. Each app's setup is on <a href="/start">the start page</a>.</p>`;
 
-export function creditsPage(baseUrl, salesEnabled = false, catalog = {}, { connector = creditsConnectorOn() } = {}) {
+export const CREDITS_CSS = `
+  .cr-pick{margin-top:8px}
+  .cr-pick h2{font-weight:700;font-size:var(--fs-2xl);letter-spacing:-.02em;margin:0 0 12px;color:var(--ink)}
+  .cr-pick fieldset{border:0;margin:0 0 14px;padding:0;min-width:0}
+  .cr-pick legend{font-size:var(--fs-sm);font-weight:500;color:var(--ink);padding:0;margin:0 0 6px}
+  .cr-opts{display:flex;flex-wrap:wrap;gap:6px 18px}
+  .cr-opt{display:inline-flex;align-items:center;gap:8px;min-height:24px;font-size:var(--fs-base);color:var(--muted);white-space:nowrap;cursor:pointer}
+  .cr-opt input{width:18px;height:18px;margin:0;accent-color:var(--accent)}
+  .cr-result{font-size:var(--fs-lg);line-height:1.5;color:var(--ink);margin:14px 0 0;max-width:76ch}
+  .cr-result:empty{display:none}
+  .cr-packs{list-style:none;margin:0;padding:0;border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card)}
+  .cr-pack{display:grid;grid-template-columns:150px minmax(0,1fr) auto;align-items:center;gap:4px 18px;padding:14px 18px;border-top:1px solid var(--hairline)}
+  .cr-pack:first-child{border-top:0}
+  .cr-pack.sel{box-shadow:inset 3px 0 0 var(--accent);background:var(--card-zebra)}
+  .cr-price{display:flex;align-items:baseline;gap:10px;white-space:nowrap}
+  .cr-usd{font-family:var(--font-mono);font-size:var(--fs-2xl);color:var(--ink);letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+  .cr-label{font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.14em;text-transform:uppercase;color:var(--faint)}
+  .cr-cov{margin:0;font-size:var(--fs-md);line-height:1.5;color:var(--muted)}
+  .cr-buy .btn{white-space:nowrap}
+  .cr-pack .err{grid-column:1/-1;margin:0;min-height:0}
+  .cr-pack .err:empty{display:none}
+  .cr-check{font-size:var(--fs-base);line-height:1.5;color:var(--ink);margin:18px 0 0}
+  .cr-check a{overflow-wrap:anywhere}
+  @media (max-width:600px){.cr-pack{grid-template-columns:minmax(0,1fr) auto;padding:14px}.cr-cov{grid-column:1/-1;grid-row:2}}
+`;
+
+export function creditsPage(baseUrl, salesEnabled = false, catalog = {}, { connector = creditsConnectorOn(), query = {} } = {}) {
   const ex = creditsExample(catalog);
   const exCall = ex
     ? (ex.method === "GET"
@@ -38,14 +66,39 @@ export function creditsPage(baseUrl, salesEnabled = false, catalog = {}, { conne
   // 503s is its own deceptive-practice problem - so it states the position and
   // points at the two ways to pay that are open.
   const packs = sellablePacks();
-  const cards = Object.entries(packs).map(([key, p]) => `
-    <div class="pcard" data-pack="${esc(key)}" style="text-align:center;">
-      <div class="k">${esc(p.label)}</div>
-      <div style="font-family:var(--font-mono);font-size:var(--fs-3xl);color:var(--ink);letter-spacing:-.02em;margin:6px 0 2px;">$${(p.cents / 100).toFixed(0)}</div>
-      <p style="margin:4px 0 16px;">${esc(p.note || "")}</p>
-      <button class="btn btn-primary" style="width:100%;justify-content:center" data-pack-buy="${esc(key)}">Buy $${(p.cents / 100).toFixed(0)} of credits →</button>
-      <div class="err" id="err-${esc(key)}"></div>
-    </div>`).join("");
+  const packList = Object.entries(packs).map(([id, p]) => ({ id, label: p.label, usd: p.cents / 100, cents: p.cents }));
+  // The picker (no script: a GET form whose answer is drawn here; with
+  // script, assets/js/credits.js answers as the boxes change).
+  const pick = readPick(query);
+  const rec = salesEnabled && pick.asked ? recommendPack(catalog, packList, { jobs: pick.jobs, pace: pick.pace || DEFAULT_PACE }) : null;
+  const recParts = recommendParts(rec);
+  const row = (k) => {
+    const cov = coverageSentence(packCoverage(catalog, k.usd));
+    const on = rec?.pack === k.id;
+    return `
+      <li class="cr-pack${on ? " sel" : ""}" id="pack-${esc(k.id)}" data-pack="${esc(k.id)}">
+        <div class="cr-price"><span class="cr-usd">$${k.usd}</span><span class="cr-label">${esc(k.label)}</span></div>
+        <p class="cr-cov">${cov ? esc(cov.charAt(0).toUpperCase() + cov.slice(1)) : ""}</p>
+        <div class="cr-buy"><button class="btn ${on ? "btn-primary" : "btn-secondary"} btn-sm" type="button" data-pack-buy="${esc(k.id)}" aria-describedby="err-${esc(k.id)}">Buy $${k.usd}</button></div>
+        <div class="err" id="err-${esc(k.id)}" aria-live="polite"></div>
+      </li>`;
+  };
+  const cards = packList.length ? `<ul class="cr-packs" aria-label="Packs">${packList.map(row).join("")}</ul>` : "";
+  const jobs = coverageJobs(catalog);
+  const picker = salesEnabled && jobs.length && packList.length ? `
+  <section class="cr-pick" id="pick" aria-labelledby="pick-h">
+    <h2 id="pick-h">What will your agent do?</h2>
+    <form method="get" action="/credits#pick" id="pick-form" data-jobs="${esc(JSON.stringify(jobs.map((j) => ({ id: j.id, priceUsd: j.priceUsd }))))}" data-packs="${esc(JSON.stringify(packList.map((k) => ({ id: k.id, label: k.label, usd: k.usd }))))}" data-paces="${esc(JSON.stringify(PACES.map((x) => ({ id: x.id, perDay: x.perDay }))))}" data-days="${LAST_AT_LEAST_DAYS}">
+      <fieldset><legend>Jobs</legend>
+        <div class="cr-opts">${jobs.map((j) => `<label class="cr-opt"><input type="checkbox" name="jobs" value="${esc(j.id)}"${pick.jobs.includes(j.id) ? " checked" : ""}> ${esc(j.label)}</label>`).join("")}</div>
+      </fieldset>
+      <fieldset><legend>Pace</legend>
+        <div class="cr-opts">${PACES.map((x) => `<label class="cr-opt"><input type="radio" name="pace" value="${esc(x.id)}"${(pick.pace || DEFAULT_PACE) === x.id ? " checked" : ""}> ${esc(x.label)}</label>`).join("")}</div>
+      </fieldset>
+      <button class="btn btn-secondary" type="submit">Recommend a pack</button>
+    </form>
+    <p class="cr-result" id="pick-result" aria-live="polite">${recParts ? `${esc(recParts.lead)}${recParts.link ? `<a href="#pack-${esc(rec.pack)}">${esc(recParts.link)}</a>` : ""}${esc(recParts.tail)}` : ""}</p>
+  </section>` : "";
   const closed = `
     <div class="pcard" style="max-width:720px;margin:0 auto;">
       <div class="k">Not on sale right now</div>
@@ -58,21 +111,21 @@ export function creditsPage(baseUrl, salesEnabled = false, catalog = {}, { conne
 <div class="wrap">
   <section class="hero">
     <div class="eyebrow">Prepaid credits · ${salesEnabled ? "no wallet" : "issued keys"}</div>
-    <h1>${salesEnabled ? "One card, <em>500+ tools.</em>" : "Prepaid credits, <em>for keys already issued.</em>"}</h1>
+    <h1>${salesEnabled ? `One ${creditsCryptoOn() ? "balance" : "card"}, <em>500+ tools.</em>` : "Prepaid credits, <em>for keys already issued.</em>"}</h1>
     <p class="lede">${salesEnabled
-      ? `Buy credits once by card and get a key, ${creditsUsePhrase()}: no wallet, no signature per call. Each paid call is debited at list price only when it succeeds, and the unspent balance is refunded on request to the payment method that paid. Wallet-scoped routes (memory, usage) and routes that buy from an outside seller take a wallet.`
+      ? `Buy credits once by ${creditsPayPhrase()} and get a key, ${creditsUsePhrase()}: no wallet, no signature per call. Each paid call is debited at list price only when it succeeds, and the unspent balance is refunded on request to the payment method that paid. Wallet-scoped routes (memory, usage) and routes that buy from an outside seller take a wallet.`
       : "This page is for holders of a key already issued. Send the key as a Bearer token on a paid route: it is debited per request at list price, only when the call succeeds. Wallet-scoped routes (memory, usage) need a wallet and refuse a key."}</p>
     <div class="trust"><span><span class="dot"></span> Debited only on a successful call</span><span><span class="dot"></span> No expiry date</span>${salesEnabled ? '<span><span class="dot"></span> No fees</span><span><span class="dot"></span> Unspent balance refunded on request</span><span><span class="dot"></span> Secured by Stripe</span>' : ""}</div>
     <p class="note" id="credits-inactive">${CREDITS_INACTIVE_SENTENCE}</p>${salesEnabled ? `
     <p class="note" id="credits-promo-refund">${PROMO_REFUND_SENTENCE}</p>` : ""}${salesEnabled && creditsPersonalUsOn() ? `
     <p class="note" id="credits-personal">${personalUseNote()}</p>` : ""}${salesEnabled && creditsPromoCodesOn() ? `
     <p class="note" id="credits-promo">${PROMO_CODE_NOTE}</p>` : ""}
-  </section>
+  </section>${picker}
   <section>
-    <div class="products">${salesEnabled ? cards : closed}</div>
+    ${salesEnabled ? cards : `<div class="products">${closed}</div>`}
+    ${salesEnabled ? `<p class="cr-check" id="credits-balance-line">Check your balance any time at <a href="${ACCOUNT_PATH}">${esc(baseUrl)}${ACCOUNT_PATH}</a>.</p>` : ""}
     ${salesEnabled && connector ? connectorNote(baseUrl) : ""}
-    ${salesEnabled ? `<p class="note">Already bought credits? <a href="/credits/account">Sign in with your purchase email</a> to see your balance and its history, add to it, ask for the unspent balance back or issue a new key.</p>
-    ` : ""}<p class="note">${salesEnabled ? `You sign in with your email before you pay, and your bank may ask you to confirm the payment · your key is shown once after paying and emailed to you · a balance holds at most $${(creditsBalanceMaxCents() / 100).toFixed(0)} · refund the unspent balance to the payment method that paid with <span style="font-family:var(--font-mono);white-space:nowrap;">POST /api/credits/refund</span> and the key, or from your balance page · ` : ""}keep it secret · balance at <span style="font-family:var(--font-mono);white-space:nowrap;">GET /api/credits/balance</span>${salesEnabled ? ' · <a href="/credits/spend">see a key\'s spend, limits and activity</a>' : ""} · agents with a wallet pay per call over x402 / MPP</p>
+    <p class="note">${salesEnabled ? `You sign in with your email before you pay, and your bank may ask you to confirm the payment · your key is shown once after paying and emailed to you · a balance holds at most $${(creditsBalanceMaxCents() / 100).toFixed(0)} · refund the unspent balance to the payment method that paid with <span style="font-family:var(--font-mono);white-space:nowrap;">POST /api/credits/refund</span> and the key, or from your balance page · ` : ""}keep it secret · balance at <span style="font-family:var(--font-mono);white-space:nowrap;">GET /api/credits/balance</span>${salesEnabled ? ' · <a href="/credits/spend">see a key\'s spend, limits and activity</a>' : ""} · agents with a wallet pay per call over x402 / MPP</p>
   </section>
   <section>
     <div class="hm-obsidian" style="border-radius:var(--radius);background:var(--obsidian-bg);border:1px solid var(--obsidian-border);color:var(--on-panel);padding:26px 28px;">
@@ -81,9 +134,11 @@ export function creditsPage(baseUrl, salesEnabled = false, catalog = {}, { conne
 ${ex ? `${esc(exCall)}
 <span style="color:var(--accent-lit);">HTTP/2 200</span>  X-Credits-Balance: ${esc(ex.after)}   <span style="color:var(--on-panel-faint);"># 20.000 before, less one $${esc(String(ex.price))} call</span>
 ` : ""}
-<span style="color:var(--on-panel-faint);"># a report, the same way</span>
-curl -X POST -H "Authorization: Bearer a402_…" -H "content-type: application/json" \\
-  -d '{"ticker":"AAPL"}' ${esc(baseUrl)}/v1/dossier
+<span style="color:var(--on-panel-faint);"># a report, the same way: it runs as a job (202 with its link)</span>
+curl -X POST -H "Authorization: Bearer a402_…" -H "Prefer: respond-async" -H "content-type: application/json" \\
+  -d '{"query":"How do agent payment protocols differ?"}' ${esc(baseUrl)}/v1/research
+<span style="color:var(--on-panel-faint);"># then read the job until its report is ready</span>
+curl ${esc(baseUrl)}/api/jobs/{id}
 
 <span style="color:var(--on-panel-faint);"># balance</span>
 curl -H "Authorization: Bearer a402_…" ${esc(baseUrl)}/api/credits/balance${salesEnabled ? `
@@ -106,19 +161,19 @@ ${ledgerFooterCompact()}
     robots: "noindex, follow",
   });
   return ledgerShell({
-    title: "Agent402 Credits: prepaid card credits for 500+ tools",
-    // Fits the 155-character snippet whole with every pack listed; no claim
+    title: "Agent402 Credits: prepaid credits for 500+ tools",
+    // Fits the 155-character snippet whole with the packs' range; no claim
     // about accounts (a buyer signs in with an email before paying).
-    description: `Buy ${dollarList(Object.values(packs))} by card, get a key and spend it on 500+ paid tools and reports. Debited only on success; unspent balance refunded on request.`,
-    canonical: `${baseUrl}/credits`, baseUrl, activePath: "/credits", extraCss: REPORTS_CSS, body,
-    jsonLd: { "@context": "https://schema.org", "@type": "Product", "@id": `${baseUrl}/credits#product`, name: "Agent402 prepaid credits", description: "Prepaid card credits for every pay-per-call tool and report, debited per successful call.", image: `${baseUrl}/card.png`, url: `${baseUrl}/credits`, brand: { "@type": "Brand", name: "Agent402" }, offers: Object.entries(packs).map(([key, p]) => ({ "@type": "Offer", name: `${p.label} ($${(p.cents / 100).toFixed(0)})`, price: (p.cents / 100).toFixed(2), priceCurrency: "USD", url: `${baseUrl}/credits`, availability: "https://schema.org/InStock", seller: { "@type": "Organization", name: "Havok Holdings LLC" } })) },
+    description: `Buy ${dollarRange(Object.values(packs))} of credits by ${creditsPayPhrase()}, get a key for 500+ paid tools. Debited only on success; unspent balance refunded on request.`,
+    canonical: `${baseUrl}/credits`, baseUrl, activePath: "/credits", extraCss: REPORTS_CSS + CREDITS_CSS, body,
+    jsonLd: { "@context": "https://schema.org", "@type": "Product", "@id": `${baseUrl}/credits#product`, name: "Agent402 prepaid credits", description: "Prepaid credits for every pay-per-call tool and report, debited per successful call.", image: `${baseUrl}/card.png`, url: `${baseUrl}/credits`, brand: { "@type": "Brand", name: "Agent402" }, offers: Object.entries(packs).map(([key, p]) => ({ "@type": "Offer", name: `${p.label} ($${(p.cents / 100).toFixed(0)})`, price: (p.cents / 100).toFixed(2), priceCurrency: "USD", url: `${baseUrl}/credits`, availability: "https://schema.org/InStock", seller: { "@type": "Organization", name: "Havok Holdings LLC" } })) },
   });
 }
 
-// "$5, $10 or $20" from the packs on offer.
-function dollarList(ps) {
+// "$2 to $50" from the packs on offer (smallest first); one pack reads "$5".
+export function dollarRange(ps) {
   const d = ps.map((p) => `$${(p.cents / 100).toFixed(0)}`);
-  return d.length > 1 ? `${d.slice(0, -1).join(", ")} or ${d[d.length - 1]}` : d[0] || "";
+  return d.length > 1 ? `${d[0]} to ${d[d.length - 1]}` : d[0] || "";
 }
 
 export function creditsThanksPage(sessionId, baseUrl, { connector = creditsConnectorOn() } = {}) {

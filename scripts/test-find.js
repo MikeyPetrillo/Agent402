@@ -773,5 +773,25 @@ JSON.parse(JSON.stringify(findTools(CATALOG, "extract", { baseUrl: "https://agen
   ok(!("keyNouns" in tr), "CONTROL: a sentence carries no key-noun field");
 }
 
+// A question about how to call a tool names no task: it answers a worked
+// sample and no ranked rows, never the tool a stray word grazed.
+{
+  const cat = {
+    ...CATALOG,
+    "POST /api/csv-to-json": { name: "CSV to JSON", slug: "csv-to-json", category: "conversion", price: "$0.002", description: "Parse CSV into a JSON array of objects.", tags: ["csv", "json", "convert"], discovery: { inputSchema: { properties: { csv: { type: "string" } }, required: ["csv"] }, input: { csv: "name,age\nAda,36\n" } } },
+    "POST /api/forecast-ses": { name: "Forecast (simple exponential smoothing)", slug: "forecast-ses", category: "data", price: "$0.001", description: "A simple forecast.", tags: ["forecast"], discovery: { input: { values: [1, 2, 3] } } },
+    "GET /api/my-usage": { name: "My usage", slug: "my-usage", category: "account", price: "$0.005", description: "Your own usage history.", tags: ["usage"], discovery: { input: {} } },
+  };
+  for (const q of ["simple example of how to use this tool", "how to use this tool", "show me an example call", "how do I call the api", "Example?"]) {
+    const r = findTools(cat, q, { baseUrl: "https://agent402.tools", powSlugs: new Set(["csv-to-json"]) });
+    ok(r.count === 0 && r.results.length === 0 && r.usageQuestion?.sample?.slug === "csv-to-json" && r.usageQuestion.sample.callExample?.body?.csv && /callExample/.test(r.usageQuestion.note) && r.usageQuestion.findExample === "https://agent402.tools/api/find?q=convert%20csv%20to%20json", `"${q}" is a usage question answered with a worked sample (${JSON.stringify(r.results.map((x) => x.slug))})`);
+  }
+  ok(!("sample" in (findTools(CATALOG, "how to use this tool").usageQuestion || {})) && findTools(CATALOG, "how to use this tool").usageQuestion, "a catalog without the sample tool still answers the usage question, without a sample");
+  for (const [q, want] of [["example of how to use csv-to-json", "csv-to-json"], ["show my usage", "my-usage"], ["usage example", "my-usage"], ["simple forecast", "forecast-ses"], ["convert miles to kilometers", "unit-convert"]]) {
+    const r = findTools(cat, q);
+    ok(!r.usageQuestion && r.results[0]?.slug === want, `CONTROL: "${q}" names a task and ranks ${want} (${r.results[0]?.slug})`);
+  }
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

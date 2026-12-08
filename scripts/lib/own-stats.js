@@ -58,7 +58,13 @@ if (!String(process.env.SANCTIONS_EVENTS_FILE || "").trim()) {
 // The stores that fall back to the data root (src/data-root.js: followups,
 // alerts, monitors, subscriptions, tasks, memory, PoW and the rest) share the
 // temp directory the same way: a suite gets its own data root beside its
-// stats store unless the caller named one.
-if (!String(process.env.AGENT402_DATA_DIR || "").trim()) {
-  process.env.AGENT402_DATA_DIR = process.env.STATS_DB_DIR;
+// stats store unless the caller named one. The local CI job runner
+// (scripts/ci/run-test-job.js) names a data root for the whole job, as a
+// runner's own /tmp, and marks it AGENT402_JOB_DATA_DIR: that root is the
+// job's, not a choice this suite's caller made, so a suite still gets its own,
+// exactly as it does on a CI runner where the variable is unset.
+{
+  const inherited = String(process.env.AGENT402_DATA_DIR || "").trim();
+  const jobRoot = String(process.env.AGENT402_JOB_DATA_DIR || "").trim();
+  if (!inherited || (jobRoot && inherited === jobRoot)) process.env.AGENT402_DATA_DIR = process.env.STATS_DB_DIR;
 }

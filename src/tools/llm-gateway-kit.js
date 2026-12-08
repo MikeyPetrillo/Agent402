@@ -29,6 +29,7 @@ import { loopbackGrantOf } from "../mcp-loopback.js";
 import { patchFamilyOf, patchFamilyMost, imagePartsOf, partTokens, sentDetailOf, DETAILS, DEFAULT_DETAIL } from "./image-input-tokens.js";
 import { markAiVoice } from "../ai-voice.js";
 import { OPENROUTER_ATTRIBUTION } from "../openrouter-attribution.js";
+import { imageOutputOptions, imageOutputOptionProperties, IMAGE_LISTING_OMITS, IMAGE_UPSCALE_SENTENCE } from "./image-output-options.js";
 import { upstreamCosts, upstreamCostsLoaded, rowRateAt, REQUIRED_MODEL_ROWS } from "../upstream-costs.js";
 export { OPENROUTER_ATTRIBUTION };
 import { meterMarkup, METER_MIN_SETTLE_USD, meteredQuoteRawUsd, setMeterSentinel, recordStreamedUsage } from "../gateway-meter.js";
@@ -4391,16 +4392,22 @@ export function validateImagesRequest(input) {
   // friendliness rather than rejected.
   const body = { prompt };
   if (input.zdr === true || input.provider?.zdr === true) body.zdr = true;
+  // failover and format (src/tools/image-output-options.js): read with the
+  // rest of the body, so a bad value is a 400 before any upstream call.
+  const { failover, format, upscale } = imageOutputOptions(input);
+  if (!failover) body.failover = false;
+  if (format) body.format = format;
+  if (upscale) body.upscale = upscale;
   return body;
 }
 
 async function imagesHandler(input, req) {
   await gatewaySettleBreakerCheck(req);
-  const { prompt, zdr } = validateImagesRequest(input);
+  const { prompt, zdr, failover, format, upscale } = validateImagesRequest(input);
   // Loaded at call time: the images kit imports this module, so a static
   // import here would be a cycle.
   const { imageTierHandler } = await import("./llm-images-fast-kit.js");
-  return imageTierHandler("v1-images", { prompt }, req, { zdr: zdr === true });
+  return imageTierHandler("v1-images", { prompt, ...(failover === false ? { failover } : {}), ...(format ? { format } : {}), ...(upscale ? { upscale } : {}) }, req, { zdr: zdr === true });
 }
 
 // ---------------------------------------------------------------------------
@@ -5435,7 +5442,7 @@ export const LLM_GATEWAY_TOOLS = [
     category: "llm",
     price: "$0.080",
     description:
-      "OpenAI-compatible image generation over x402 - point any OpenAI SDK's images.generate() at base_url https://agent402.tools/v1 and pay $0.08 per image in USDC, no API key, no signup. Served by FLUX.2 Pro with MAI-Image-2.6 Flash as the failover; prompt in (up to 4k chars), one 1024x1024 PNG out as inline base64 (response_format b64_json). One image per call (n locked to 1). Optional zdr:true routes only to zero-data-retention providers.",
+      `OpenAI-compatible image generation over x402 - point any OpenAI SDK's images.generate() at base_url https://agent402.tools/v1 and pay $0.08 per image in USDC, no API key, no signup. Served by FLUX.2 Pro with MAI-Image-2.6 Flash as the failover; prompt in (up to 4k chars), one 1024x1024 PNG out as inline base64 (response_format b64_json). One image per call (n locked to 1). Optional zdr:true routes only to zero-data-retention providers. Optional failover:false pins FLUX.2 Pro; format jpeg for a JPEG. ${IMAGE_UPSCALE_SENTENCE}`,
     tags: ["image-generation", "images", "text-to-image", "flux", "png", ...SHARED_TAGS],
     discovery: {
       bodyType: "json",
@@ -5444,9 +5451,11 @@ export const LLM_GATEWAY_TOOLS = [
         properties: {
           prompt: { type: "string", maxLength: 4000, description: "Text description of the image to generate (up to 4,000 chars)" },
           zdr: { type: "boolean", description: "Optional - true routes only to zero-data-retention providers" },
+          ...imageOutputOptionProperties(),
         },
         required: ["prompt"],
       },
+      listingOmitsInputs: IMAGE_LISTING_OMITS,
       output: { example: { created: 1750000000, model: IMAGES_MODEL, data: [{ b64_json: "iVBORw0KGgoAAAANSUhEUgAA…", media_type: "image/png" }], usage: { prompt_tokens: 14, completion_tokens: 4096, total_tokens: 4110 } } },
     },
     handler: imagesHandler,

@@ -72,7 +72,7 @@ try {
     const { frontDoorLead, NOT_FEATURED } = await import("../src/front-door-copy.js");
     const summary = txt.split("\n").find((l) => l.startsWith("> ")) || "";
     const at = (s) => summary.indexOf(s);
-    ok(/^> Your AI can read about the world\. Agent402 lets it act on it: /.test(summary) && (summary.startsWith(`> ${frontDoorLead({ card: false, mpp: true })}`) || summary.startsWith(`> ${frontDoorLead({ card: false, mpp: false })}`)) && !/by card/i.test(summary), `the summary opens with the front door's lead, no card while credits are off (${summary.slice(0, 160)}...)`);
+    ok(/^> Your AI can read about the world\. Agent402 lets it act: /.test(summary) && (summary.startsWith(`> ${frontDoorLead({ card: false, mpp: true })}`) || summary.startsWith(`> ${frontDoorLead({ card: false, mpp: false })}`)) && !/by card/i.test(summary), `the summary opens with the front door's lead, no card while credits are off (${summary.slice(0, 160)}...)`);
     ok(at("**Start with** a live page (`/api/render`") > 0 && at("a live page") < at("market data (`/api/perp-funding`") && at("market data") < at("barcodes (`/api/barcode-decode`)"), "the featured tools lead with a live page, then market data, then barcodes");
     ok(NOT_FEATURED.every((x) => !summary.includes(x)), `the summary features neither ${NOT_FEATURED.join(" nor ")}`);
   }

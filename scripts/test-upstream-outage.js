@@ -336,6 +336,10 @@ try {
     ok(v?.verdict === "fail" && /crt\.sh HTTP 200 in 12 s, inside the tool's 18 s/.test(v.reason), `(timeout) tool timed out, the runner's same query answers inside the window: FAILS (${v?.reason})`);
     v = await declaredSourceVerdict({ slug: "cert-transparency", error: "crt.sh returned HTTP 404", read: keptRead, readWithin: async () => { throw new Error("timed read for a non-timeout"); } });
     ok(v?.verdict === "upstream" && kept === 1, "(timeout) a non-timeout answer is still judged by the run's kept read");
+    v = await declaredSourceVerdict({ slug: "cert-transparency", error: "crt.sh returned HTTP 404", read: async () => ({ status: 200, text: rowsText }), paired: new Map([[crt.url, { status: 404, text: "", ms: 300 }]]) });
+    ok(v?.verdict === "upstream" && /read beside the call/.test(v.evidence), `(paired) a 404 while crt.sh refuses the read beside the call is excused, whatever a kept read says (${v?.evidence || v?.reason})`);
+    v = await declaredSourceVerdict({ slug: "cert-transparency", error: "crt.sh returned HTTP 502", read: keptRead, paired: new Map([[crt.url, { status: 200, text: rowsText, ms: 300 }]]) });
+    ok(v?.verdict === "fail" && kept === 1 && /crt\.sh HTTP 200, read beside the call/.test(v.reason), `(paired) a 502 while crt.sh answers the read beside the call FAILS, the kept read unused (${v?.reason || v?.evidence})`);
     // The pack path reads the step's timeout the same way.
     timed = [];
     const packV = await packOutageVerdict({ pack: "security-audit", status: 502, body: { pack: "security-audit", failedSteps: [{ slug: "cert-transparency", statusCode: 502, error: LATE }] }, read: keptRead, readWithin: timedRead({ status: 200, text: rowsText, ms: 500 }) });

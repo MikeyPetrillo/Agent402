@@ -10,6 +10,9 @@
   var root = document.getElementById("app");
   if (!root || !root.hasAttribute("data-api")) return;
   var API = root.getAttribute("data-api") || "/credits/account";
+  // The packs on sale now, as the server rendered them on the page.
+  var PACKS = (function () { try { var v = JSON.parse(root.getAttribute("data-packs") || "[]"); return Array.isArray(v) ? v : []; } catch (e) { return []; } })();
+  function listedPack(id) { for (var i = 0; i < PACKS.length; i++) if (PACKS[i] && PACKS[i].id === id && isFinite(PACKS[i].usd)) return PACKS[i]; return null; }
   function h(tag, attrs, kids) {
     var el = document.createElement(tag);
     if (attrs) Object.keys(attrs).forEach(function (k) {
@@ -54,11 +57,12 @@
     root.textContent = "";
     if (tpl) root.appendChild(tpl.content.cloneNode(true));
     bind(root);
-    // A buyer who tapped a pack is still buying it: the page says which one.
-    var pack = /^credits-(5|10|20|50|100)$/.exec(chosenPack), h1 = document.querySelector(".hero h1"), lede = document.querySelector(".hero .lede");
+    // A buyer who tapped a pack is still buying it: the page says which one,
+    // only for a pack on sale now (the list the server put on the page).
+    var pack = listedPack(chosenPack), h1 = document.querySelector(".hero h1"), lede = document.querySelector(".hero .lede");
     if (pack && h1 && lede) {
-      h1.textContent = "Buy $" + pack[1] + " of credits.";
-      lede.textContent = "Sign in with your email, then pay by card.";
+      h1.textContent = "Buy $" + Number(pack.usd) + " of credits.";
+      lede.textContent = "Sign in with your email, then pay by " + (root.getAttribute("data-pay") || "card") + ".";
     }
     var form = document.getElementById("acct-signin-form");
     if (!form) return;
@@ -154,9 +158,9 @@
   function refundSection(b, card) {
     return h("div", { class: "acct-section" }, [
         h("h3", { text: "Refund" }),
-        h("p", { text: "The whole unspent balance (" + usdFine(b.balanceUsd) + ") goes back to the card that paid, with no fee, and the balance closes." }),
+        h("p", { text: "The whole unspent balance (" + usdFine(b.balanceUsd) + ") goes back to the payment method that paid, with no fee, and the balance closes." }),
         h("div", { class: "acct-row" }, [h("button", { class: "btn btn-secondary", type: "button", disabled: b.balanceUsd > 0 ? null : true, onclick: function (e) {
-          if (!window.confirm("Refund the unspent balance to your card and close this balance?")) return;
+          if (!window.confirm("Refund the unspent balance to the payment method that paid and close this balance?")) return;
           var btn = e.currentTarget; btn.disabled = true;
           post("/refund", { key: b.keyId }).then(function (j) { msg(card, j.message || j.error || "", j._status >= 400); if (j._status < 400) setTimeout(load, 1200); else btn.disabled = false; })
             .catch(function () { btn.disabled = false; msg(card, "Could not take the refund request.", true); });
@@ -169,6 +173,8 @@
     var card = h("div", { class: "acct-card", "data-key": b.keyId });
     card.appendChild(h("div", { class: "acct-head" }, [h("h2", { class: "acct-name", text: balanceName(b) }), h("span", { class: "acct-state " + st[1], text: st[0] })]));
     card.appendChild(h("div", { class: "acct-amt", text: usdFine(b.balanceUsd) }));
+    // The balance in calls (src/credits-coverage.js callsLeft): by the tools this key used most, else the typical jobs.
+    if (b.callsLeft && b.callsLeft.text) card.appendChild(h("p", { class: "acct-calls", text: b.callsLeft.text + "." }));
     card.appendChild(h("div", { class: "acct-meta" }, [
       h("span", { text: "Key id " + b.keyId }), b.use === "personal" ? h("span", { text: "Personal use" }) : null, h("span", { text: "Loaded " + usd(b.loadedUsd) }), h("span", { text: "Spent " + usdFine(b.spentUsd) }),
       b.heldUsd > 0 ? h("span", { text: "Held " + usdFine(b.heldUsd) }) : null, h("span", { text: (b.calls || 0) + " calls" }),
@@ -225,7 +231,7 @@
       ]));
       card.appendChild(h("div", { class: "acct-section" }, [
         h("h3", { text: "Revoke the key" }),
-        h("p", { text: "Stop the key working at once, for example if it leaked. Nothing is spent; the balance stays refundable to the card that paid, from this page." }),
+        h("p", { text: "Stop the key working at once, for example if it leaked. Nothing is spent; the balance stays refundable to the payment method that paid, from this page." }),
         h("div", { class: "acct-row" }, [h("button", { class: "btn btn-secondary", type: "button", onclick: function (e) {
           if (!window.confirm("Revoke this key? It stops working at once.")) return;
           var btn = e.currentTarget; btn.disabled = true;
@@ -241,6 +247,8 @@
     var hist = h("div");
     card.appendChild(hist);
     historyBlock(b.keyId, hist);
+    // The mailto the server built: its subject names the public key id only.
+    if (b.feedback && /^mailto:/.test(String(b.feedback.href || ""))) card.appendChild(h("p", { class: "note" }, ["Questions or feedback? ", h("a", { href: b.feedback.href, text: b.feedback.email })]));
     return card;
   }
   // A new balance: each purchase issues its own key, shown once after paying.

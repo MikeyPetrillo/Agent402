@@ -13,6 +13,7 @@ paths:
   - "src/discovery*.js"
   - "src/tool-reliability.js"
   - "src/find.js"
+  - "src/seller-lookup.js"
   - "src/listing-screen.js"
   - "src/dispatch-eligibility.js"
   - "src/own-wallets.js"
@@ -260,6 +261,23 @@ Loaded when an index, discovery, router or buyer file is read.
   (`paywallShapeRefusalHeld`). The per-path back-off (`CRAWL_BACKOFF_STEPS_MS`, in process
   memory) still applies under it (`scripts/test-route-probe-interval.js`, a week of crawls on a
   fake clock).
+- **A route the seller's manifest takes back:** each manifest-branch derivation stamps `manifestListed`
+  on its rows (true where the manifest names the path, false on a row only the OpenAPI declares, no field
+  on the rest). A complete read of the seller's own manifest (served by this origin, every catalogue within
+  the reader's `MANIFEST_CATALOGUE_READ_MAX` of 1000 entries, no next-page marker, at least one route) that
+  no longer names a path a stamped row held marks the path withdrawn when another source (a registry row,
+  the OpenAPI) still carries it: a `withdrawn` gone mark keyed under the verb `*` that hides every row on the
+  path, never lapses on the gone-mark clock, survives a re-registration (`clearGoneMarks` keeps it) and is
+  lifted only when the manifest names the path again (`manifestWithdrawalSteps`). A row stored before the
+  stamp is withdrawn on evidence only: its `provenance: "manifest"` tag, the previous derivation's manifest
+  paths while the process holds them, or no current document (manifest or OpenAPI) declaring it when the
+  OpenAPI read was the seller's own answer; a row with none of these is kept. A failed, oversized,
+  timed-out or non-200 read never reaches the manifest branch, and the fallback read carries the stamps
+  forward (`carryManifestListedSteps`), so the next whole read still withdraws a path removed meanwhile; a
+  read in part, an empty one or another origin's withdraws nothing and keeps the stamps it held. A route the
+  manifest never named (registry-only, OpenAPI-only, agents.json, llms.txt) is never withdrawn
+  (`scripts/test-manifest-withdrawn-routes.js`; the mark's state-database round trip in
+  `scripts/test-index-side-stores-pg.js`).
 - **Sellers the router lists and never buys from (`src/router-listed-only.js`):** a seller on the list keeps its rows in discovery and reads `listed_only` on every chain (first in `REASON_PRECEDENCE`, `src/dispatch-eligibility.js`; the seller's own page says there is nothing to fix on the listing); only route-and-execute, which buys and hands the answer on, refuses it. The list names no one: each entry is a digest of a lowercased registrable domain (the one `scripts/gen-third-party-hashes.js` writes), a host matches by itself or any parent of two labels or more, and `ROUTER_EXCLUDED_SELLER_HASHES` (a comma list of digests) adds entries at runtime (`scripts/test-router-listed-only.js`). Every public surface (the legend, the refusal bodies, `/sell`, the changelog) says only that the router lists the seller and does not buy from it, and that a buyer can pay it directly: no surface gives a reason, and the same suite fails one that does.
 - **A required extension the router cannot fill:** the quote probe judges each route's live 402 by the
   rule the buyer refuses on before signing (`paymentIdentifierPlan`, `src/payment-identifier-buyer.js`,
@@ -385,6 +403,17 @@ Loaded when an index, discovery, router or buyer file is read.
   pay one too (`notCoveredReason`: the index's listings at the URL, else its path and its own 402's text).
   A new family adds `asks`, `covers`, `terms` and a case with controls in
   `scripts/test-capability-gaps.js`.
+- **Seller lookup on the search surfaces (`src/seller-lookup.js`):** `/api/find`, `/.well-known/search`,
+  `catalog.find` and `catalog.search` answer a query that names a held seller with a `seller` block (`host`, `verdict` = `/api/index?seller=<host>`, `matches` with the partial-answer fields, `submit` =
+  `POST /api/index/register` and `/sell`). A host or an EVM/Solana payTo address is read on every answer; a
+  name (1 to 3 words: a host label, the labels joined, or the seller's own display name, matched and never
+  echoed) only on a miss, so a tool answer is unchanged. A lookup records no find-miss wish and skips the
+  outside-seller check; an unmatched name, host or address (a token contract, a mint, a site) has no block
+  and keeps the miss rule (wish recorded, `routeAcross` offered). The Maps (host, parent host,
+  name, payTo) are built over every held seller but our own in event-loop slices (`warmSellerLookup`,
+  `src/x402-index.js`) at most once per `SELLER_LOOKUP_REBUILD_MS` (60 s) after the cache changes, keys kept
+  per entry object; a query reads two Map keys. The block carries nothing `?seller=` does not serve: no
+  dispatch word, reason, reputation, settlement or payer figure (`scripts/test-seller-lookup.js`).
 - **People data at buy time:** route-execute reads `peopleDataVerdict` on every outside candidate
   before any booking or signature. The personal-data rule (`src/route-category.js`) decides first and
   alone refuses. It reads products (people search, a background check, a skip trace ...; a channel

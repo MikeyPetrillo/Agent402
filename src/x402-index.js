@@ -193,6 +193,7 @@ import { safeFetch, probePublicUrl, OUR_EGRESS_CONNECT_CODES } from "./tools/fet
 import { readTextCapped } from "./capped-body.js";
 import { parseRobots, robotsAllows } from "./tools/kit.js";
 import { partialFields, clampFields } from "./partial-answer.js";
+import { sellerLookupShape, sellerLookupBuildSteps, sellerLookupSlot, sellerBlock } from "./seller-lookup.js";
 import { responseContractOf, packResponseContract, responseContractProjection } from "./response-contract.js";
 import { deliveryProjection } from "./response-observation.js";
 import { sellerReputation, sellerDeliveryRoutes, paywallBelowMinimum, reputationSummaryOf, toolReputationSummaryOf, TOOL_REPUTATION_SUMMARY_LEGEND } from "./seller-reputation.js";
@@ -1143,10 +1144,107 @@ const SUCCESSIONS_ADAPTER = {
 // A "miss" mark hides only undeclared rows, so a route the seller declares
 // again is listed again at once; a "410" mark hides the route either way. Both
 // lapse after GONE_ROUTE_TTL_MS, and the route is probed afresh.
+// A "withdrawn" mark is the seller's manifest taking a route back (see
+// manifestWithdrawalSteps): keyed by path under the verb "*", it hides every
+// row on that path whatever its source, never lapses on the clock, outlives a
+// re-registration, and is cleared only when the seller's manifest lists the
+// path again.
 export const GONE_ROUTES_FILE = "/data/x402-gone-routes.json";
 export const GONE_ROUTE_TTL_MS = 30 * 24 * 3600 * 1000;
 const GONE_ROUTES_MAX = 20_000;
-const goneRoutes = new Map(); // "origin METHOD /route" -> { at, kind: "410" | "miss" | "pending" }
+// The most withdrawn marks one party holds (its origins together, keyed on
+// operatorKey: the registrable domain, so subdomains and ports are one
+// party): never more than the rows one seller can list (SELLER_TOOL_CAP), and
+// a tenth of the whole store. A party past it keeps its newest marks (its
+// oldest leaves); a withdrawal is never refused.
+export const GONE_WITHDRAWN_PER_PARTY_MAX = Math.min(SELLER_TOOL_CAP, Math.floor(GONE_ROUTES_MAX / 10));
+// The most withdrawn marks the store holds across every party: half of it, so
+// the expiring 410 and miss marks of every seller always have the other half.
+// When it is full a new withdrawal still lands: the party holding the most
+// withdrawn marks gives up its oldest one.
+export const GONE_WITHDRAWN_TOTAL_MAX = Math.floor(GONE_ROUTES_MAX / 2);
+// The marks, keyed "origin METHOD /route" -> { at, kind: "410" | "miss" | "pending" | "withdrawn" }.
+// Every add, replace and delete goes through the map, so it also keeps the
+// side views right: how many withdrawn marks each origin holds (a row of an
+// origin that holds none skips the withdrawn lookup), each party's withdrawn
+// marks oldest first, and the marks that expire, oldest first (the cap evicts
+// those before any withdrawn mark).
+const originOfGoneKey = (k) => { const i = k.indexOf(" "); return i < 0 ? k : k.slice(0, i); };
+// The party of an origin, remembered (one URL parse per origin, not per
+// mark); the memo is bounded and starts over when full.
+const partyMemo = new Map();
+const partyOfOrigin = (origin) => {
+  const o = String(origin);
+  let p = partyMemo.get(o);
+  if (p === undefined) {
+    try { p = operatorKey(o); } catch { p = o; }
+    if (partyMemo.size >= 50_000) partyMemo.clear();
+    partyMemo.set(o, p);
+  }
+  return p;
+};
+// Counts by key with the largest found in O(1) amortized: each key sits in
+// the bucket of its count, and the largest count only moves one step per
+// change (a key's count changes by one at a time).
+class MaxCounter {
+  constructor() { this.counts = new Map(); this.buckets = new Map(); this.max = 0; }
+  get(k) { return this.counts.get(k) || 0; }
+  add(k, d) {
+    const was = this.get(k), now = was + d;
+    if (was) { const b = this.buckets.get(was); b.delete(k); if (!b.size) this.buckets.delete(was); }
+    if (now > 0) { this.counts.set(k, now); let b = this.buckets.get(now); if (!b) this.buckets.set(now, (b = new Set())); b.add(k); if (now > this.max) this.max = now; }
+    else this.counts.delete(k);
+    while (this.max > 0 && !this.buckets.has(this.max)) this.max--;
+  }
+  /** A key holding the largest count, or null. */
+  maxKey() { const b = this.buckets.get(this.max); if (b) for (const k of b) return k; return null; }
+  clear() { this.counts.clear(); this.buckets.clear(); this.max = 0; }
+}
+class GoneMarks extends Map {
+  constructor() {
+    super();
+    // origin -> its withdrawn keys, oldest first (its oldest is O(1)).
+    this.withdrawnByOrigin = new Map();
+    // party -> withdrawn count; party -> its origins' counts (the biggest holder in O(1)).
+    this.partyCounts = new MaxCounter();
+    this.originCountsOfParty = new Map();
+    this.expiring = new Set();
+    this.withdrawnTotal = 0;
+  }
+  #count(k, m, d) {
+    if (!m) return;
+    if (m.kind !== "withdrawn") { if (d > 0) this.expiring.add(k); else this.expiring.delete(k); return; }
+    const o = originOfGoneKey(k), p = partyOfOrigin(o);
+    this.withdrawnTotal += d;
+    let keys = this.withdrawnByOrigin.get(o);
+    if (d > 0) { if (!keys) this.withdrawnByOrigin.set(o, (keys = new Set())); keys.add(k); }
+    else if (keys) { keys.delete(k); if (!keys.size) this.withdrawnByOrigin.delete(o); }
+    this.partyCounts.add(p, d);
+    let oc = this.originCountsOfParty.get(p);
+    if (!oc) this.originCountsOfParty.set(p, (oc = new MaxCounter()));
+    oc.add(o, d);
+    if (!oc.counts.size) this.originCountsOfParty.delete(p);
+  }
+  set(k, v) { this.#count(k, super.get(k), -1); super.set(k, v); this.#count(k, v, 1); return this; }
+  delete(k) { const m = super.get(k); if (!super.delete(k)) return false; this.#count(k, m, -1); return true; }
+  clear() { super.clear(); this.withdrawnByOrigin.clear(); this.partyCounts.clear(); this.originCountsOfParty.clear(); this.expiring.clear(); this.withdrawnTotal = 0; }
+  /** The key the cap evicts next: the oldest mark that expires, else the oldest withdrawn one. */
+  evictionKey() { for (const k of this.expiring) return k; return this.keys().next().value; }
+  /** How many withdrawn marks a party, or an origin, holds. */
+  partyCount(p) { return this.partyCounts.get(p); }
+  originCount(o) { return this.withdrawnByOrigin.get(`${o}`)?.size || 0; }
+  /** The oldest withdrawn mark of an origin, or null. */
+  oldestOfOrigin(o) { const keys = this.withdrawnByOrigin.get(`${o}`); if (keys) for (const k of keys) return k; return null; }
+  /** The origin of party `p` holding the most withdrawn marks, or null. */
+  biggestOriginOf(p) { return this.originCountsOfParty.get(p)?.maxKey() ?? null; }
+  /** The party holding the most withdrawn marks, or null. */
+  biggestParty() { return this.partyCounts.maxKey(); }
+}
+const goneRoutes = new GoneMarks();
+const GONE_KINDS = ["410", "miss", "pending", "withdrawn"];
+const goneKindOf = (kind) => (GONE_KINDS.includes(kind) ? kind : "miss");
+// The verb a withdrawn mark is keyed under: the path, every verb.
+const WITHDRAWN_VERB = "*";
 export const MISS_CONFIRM_MS = 3600 * 1000;
 export const LIVE_PROOF_MAX_AGE_MS = 7 * 24 * 3600 * 1000;
 const goneKey = (origin, method, route) => `${origin} ${String(method || "GET").toUpperCase()} ${route}`;
@@ -1161,7 +1259,11 @@ function applyGoneRoutes(obj) {
   try {
     for (const [k, v] of Object.entries(obj || {})) {
       if (goneRoutes.size >= GONE_ROUTES_MAX) break;
-      if (typeof k === "string" && v && Number(v.at) > 0) goneRoutes.set(k, { at: Number(v.at), kind: ["410", "miss", "pending"].includes(v.kind) ? v.kind : "miss" });
+      if (typeof k !== "string" || !v || !(Number(v.at) > 0)) continue;
+      // A new withdrawn mark, or a 410 or miss key turned withdrawn by the
+      // merge, takes the same capped path as setGoneMark.
+      if (goneKindOf(v.kind) === "withdrawn" && goneRoutes.get(k)?.kind !== "withdrawn") makeWithdrawnRoom(originOfGoneKey(k));
+      goneRoutes.set(k, { at: Number(v.at), kind: goneKindOf(v.kind) });
     }
   } catch { /* absent file / no volume - in-memory only */ }
 }
@@ -1169,7 +1271,7 @@ function applyGoneRoutes(obj) {
 const GONE_ADAPTER = {
   entries: (b) => (b && typeof b === "object" && !Array.isArray(b) ? Object.entries(b) : [])
     .filter(([, v]) => v && Number(v.at) > 0)
-    .map(([k, v]) => [k, { at: Number(v.at), kind: ["410", "miss", "pending"].includes(v.kind) ? v.kind : "miss" }]),
+    .map(([k, v]) => [k, { at: Number(v.at), kind: goneKindOf(v.kind) }]),
   body: (es) => Object.fromEntries(es),
   local: () => [...goneRoutes],
   set: (k, v) => applyGoneRoutes({ [k]: v }),
@@ -1181,11 +1283,41 @@ function persistGoneRoutes() {
   } catch { /* best-effort - no volume in local/dev */ }
 }
 
-export function markRouteGone(origin, method, route, { at = Date.now(), kind = "410" } = {}) {
+/** Room for one more withdrawn mark of `origin`, never by refusing it: a
+ *  party at GONE_WITHDRAWN_PER_PARTY_MAX gives up its own oldest mark; with
+ *  the store's withdrawn total full, the party holding the most gives up its
+ *  oldest. */
+function makeWithdrawnRoom(origin) {
+  const p = partyOfOrigin(origin);
+  // A party at its bound: the adding origin gives up its own oldest mark;
+  // only an origin that holds none takes room from the party's biggest
+  // holder. The party key is a grouping, so tenants a suffix list does not
+  // name never evict each other's marks while the adding one has its own.
+  if (goneRoutes.partyCount(p) >= GONE_WITHDRAWN_PER_PARTY_MAX) {
+    const from = goneRoutes.originCount(origin) > 0 ? origin : goneRoutes.biggestOriginOf(p);
+    const k = from ? goneRoutes.oldestOfOrigin(from) : null;
+    if (k) goneRoutes.delete(k);
+  }
+  // The store's withdrawn half full: the largest party's largest origin gives up its oldest.
+  if (goneRoutes.withdrawnTotal >= GONE_WITHDRAWN_TOTAL_MAX) {
+    const bp = goneRoutes.biggestParty();
+    const bo = bp ? goneRoutes.biggestOriginOf(bp) : null;
+    const k = bo ? goneRoutes.oldestOfOrigin(bo) : null;
+    if (k) goneRoutes.delete(k);
+  }
+}
+/** Set a mark. A new withdrawn mark is always set: room is made by
+ *  makeWithdrawnRoom. Answers true. */
+function setGoneMark(origin, method, route, at, kind) {
   const k = goneKey(origin, method, route);
+  if (goneKindOf(kind) === "withdrawn" && goneRoutes.get(k)?.kind !== "withdrawn") makeWithdrawnRoom(origin);
   goneRoutes.delete(k);
-  while (goneRoutes.size >= GONE_ROUTES_MAX) goneRoutes.delete(goneRoutes.keys().next().value);
-  goneRoutes.set(k, { at, kind: ["410", "miss", "pending"].includes(kind) ? kind : "miss" });
+  while (goneRoutes.size >= GONE_ROUTES_MAX) goneRoutes.delete(goneRoutes.evictionKey());
+  goneRoutes.set(k, { at, kind: goneKindOf(kind) });
+  return true;
+}
+export function markRouteGone(origin, method, route, { at = Date.now(), kind = "410" } = {}) {
+  setGoneMark(origin, method, route, at, kind);
   persistGoneRoutes();
 }
 
@@ -1194,11 +1326,14 @@ function clearGoneMark(origin, method, route) {
   if (goneRoutes.delete(k)) { noteDeleted(GONE_ROUTES_FILE, k); persistGoneRoutes(); }
 }
 
-/** Clear every mark on an origin (a re-registration). Returns how many. */
+/** Clear every mark on an origin (a re-registration). Returns how many. A
+ *  withdrawn mark stays: it is the seller's own manifest's word, and the
+ *  registration's read of that manifest lifts it when the manifest lists the
+ *  path again. */
 export function clearGoneMarks(origin) {
   const prefix = `${origin} `;
   let n = 0;
-  for (const k of [...goneRoutes.keys()]) if (k.startsWith(prefix)) { goneRoutes.delete(k); noteDeleted(GONE_ROUTES_FILE, k); n++; }
+  for (const [k, m] of [...goneRoutes]) if (k.startsWith(prefix) && m.kind !== "withdrawn") { goneRoutes.delete(k); noteDeleted(GONE_ROUTES_FILE, k); n++; }
   if (n) persistGoneRoutes();
   return n;
 }
@@ -1208,8 +1343,32 @@ export function goneMark(origin, method, route, now = Date.now()) {
   const k = goneKey(origin, method, route);
   const m = goneRoutes.get(k);
   if (!m) return null;
-  if (now - m.at > GONE_ROUTE_TTL_MS) { goneRoutes.delete(k); return null; }
+  if (m.kind !== "withdrawn" && now - m.at > GONE_ROUTE_TTL_MS) { goneRoutes.delete(k); return null; }
   return m;
+}
+let withdrawnLookups = 0;
+/** Test seam: how many times a path was looked up for a withdrawn mark. */
+export function _withdrawnLookups() { return withdrawnLookups; }
+/** Test seam: the count of withdrawn marks an origin holds. */
+export function _withdrawnCount(origin) { return goneRoutes.originCount(origin); }
+/** Test seam: apply stored marks as a load or a merge does. */
+export function _applyGoneRoutesForTest(obj) { applyGoneRoutes(obj); }
+/** Test seam: the count of withdrawn marks the party of an origin holds. */
+export function _withdrawnPartyCount(origin) { return goneRoutes.partyCount(partyOfOrigin(origin)); }
+/** The withdrawn mark on a route's path, or null. An origin that holds no
+ *  withdrawn mark answers null with no lookup. */
+export function withdrawnMark(origin, route) {
+  if (!goneRoutes.withdrawnByOrigin.has(`${origin}`)) return null;
+  withdrawnLookups++;
+  const m = goneRoutes.get(goneKey(origin, WITHDRAWN_VERB, pathOf(route)));
+  return m && m.kind === "withdrawn" ? m : null;
+}
+/** Whether a mark takes `t` out of the listing: a 410, a confirmed miss on a
+ *  row the seller does not declare, or its path withdrawn by the manifest. */
+function rowDropped(origin, t, now) {
+  const m = goneMark(origin, t.method, t.route, now);
+  if (m && (m.kind === "410" || (m.kind === "miss" && t.declared === false))) return true;
+  return withdrawnMark(origin, t.route) != null;
 }
 export function isRouteGone(origin, method, route, now = Date.now()) {
   const m = goneMark(origin, method, route, now);
@@ -1225,8 +1384,7 @@ export function dropGoneRoutes(tools, origin, now = Date.now()) {
   for (let i = tools.length - 1; i >= 0; i--) {
     const t = tools[i];
     if (!t || typeof t.route !== "string") continue;
-    const m = goneMark(origin, t.method, t.route, now);
-    if (m && (m.kind === "410" || (m.kind === "miss" && t.declared === false))) { tools.splice(i, 1); n++; }
+    if (rowDropped(origin, t, now)) { tools.splice(i, 1); n++; }
   }
   return n;
 }
@@ -1269,6 +1427,210 @@ function* stampDeclaredSteps(tools, declaredRoutes = []) {
   return tools;
 }
 
+// WHAT A SELLER'S MANIFEST TAKES BACK. Every crawl rebuilds a seller's rows
+// from its documents, so a route only its manifest named leaves with the
+// manifest's entry. A route another source also carries (a registry row minted
+// by an earlier payment, the seller's OpenAPI) was kept: undeclared, it stayed
+// listed while it answered a live 402, and a seller who took it out of the
+// manifest could not take it out of the index. Now a complete read of the
+// seller's own manifest that no longer names a path the manifest named before
+// marks that path withdrawn (a "withdrawn" gone mark under the verb "*"), and
+// every row on it leaves the listing, whatever its source, until the manifest
+// names the path again.
+//   - "Named before": the row carries `manifestListed: true`, stamped by each
+//     manifest-branch derivation on the rows whose path the manifest names
+//     (`false` on a row only the seller's OpenAPI declares; no field on the
+//     rest). A row stored before the stamp existed has none, so for it the
+//     rule reads the evidence it has, on a manifest-branch entry: the row's
+//     own source tag (`provenance: "manifest"`, a row read from the manifest
+//     alone); the previous derivation's manifest paths, while this process
+//     holds them (derivedFrom's x402Listed); else the seller's documents read
+//     together: a declared row that this read's manifest and OpenAPI both no
+//     longer declare, when the OpenAPI read was the seller's own answer (read,
+//     or refused by the seller, never failed on our side). A row with none of
+//     that (its path still in the OpenAPI, no tag, no held paths: the stored
+//     entry never recorded which document declared it) is kept, since
+//     dropping it could drop a route only the OpenAPI ever named. That
+//     reading ends with the first derivation, which stamps every row.
+//   - A read with no manifest (the fallback) carries the stamps forward
+//     (carryManifestListedSteps), so the next whole manifest read still
+//     withdraws a path removed while the manifest could not be read.
+//   - "Complete": the manifest branch's own read (a 200 or a 304 on the kept
+//     document), served by this origin (no redirect to another), every
+//     catalogue within the reader's MANIFEST_CATALOGUE_READ_MAX entries, no
+//     next-page marker, and at least one route read. A manifest that reads as
+//     no route at all is an anomaly and withdraws nothing. A failed, oversized,
+//     timed-out or non-200 read never reaches this branch. A read that cannot
+//     withdraw keeps the stamps the entry held, so the next whole read still
+//     knows them.
+//   - Only a path another source of this read still carries is marked (a path
+//     nothing else carries leaves with the rebuild), so the marks stay few.
+//   - A route the manifest never named (registry-only, OpenAPI-only, read from
+//     agents.json or llms.txt) is never withdrawn by it; those keep the live
+//     proof and gone rules above.
+// A path is compared without its query, exactly or by an OpenAPI-style
+// template the manifest names; a verb is not compared, so a path the manifest
+// still names under any verb keeps all its rows.
+const MANIFEST_NEXT_PAGE_KEYS = ["next", "nextCursor", "next_cursor", "nextPage", "next_page"];
+/** Whether a parsed manifest was read whole by the catalogue reader. */
+export function manifestReadComplete(manifest) {
+  if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) return false;
+  for (const k of MANIFEST_CATALOGUE_KEYS) {
+    const v = manifest[k];
+    if (Array.isArray(v) && v.length > MANIFEST_CATALOGUE_READ_MAX) return false;
+  }
+  const paths = manifest.paths;
+  if (paths && typeof paths === "object" && !Array.isArray(paths) && Object.keys(paths).length > MANIFEST_CATALOGUE_READ_MAX) return false;
+  for (const k of MANIFEST_NEXT_PAGE_KEYS) if (manifest[k]) return false;
+  const pg = manifest.pagination;
+  if (pg && typeof pg === "object" && (pg.next || pg.nextCursor || pg.next_cursor || pg.hasMore === true || pg.has_more === true)) return false;
+  return true;
+}
+/** A matcher for the paths a list of rows names: exact, or an instance of a
+ *  template one of them is. */
+function namedPathsMatcher(rows) {
+  const exact = new Set();
+  const templates = [];
+  for (const d of rows || []) {
+    const r = pathOf(d?.route);
+    if (!r) continue;
+    exact.add(r);
+    if (r.includes("{")) templates.push(r);
+  }
+  const index = templateIndex(templates);
+  return { exact, named: (route) => { const r = pathOf(route); return exact.has(r) || !templatesMatching(index, r).next().done; } };
+}
+/** Does this read take back the row `t` of the entry `prev`? `named` is the
+ *  manifest's matcher; `declaredNow` the matcher of every route this read's
+ *  documents declare, or null when the OpenAPI read failed on our side. */
+function withdrawnByRead(t, prev, named, declaredNow, prevListed = null) {
+  if (named(t.route)) return false;
+  if (t.manifestListed === true) return true;
+  if (t.manifestListed !== undefined || prev?.discoveryPath !== WELL_KNOWN_PATH || prev?.redirectedTo) return false;
+  // A row stored before the stamp: evidence the manifest named it, else the
+  // seller's documents read together (see "Named before" above).
+  if (t.provenance === "manifest") return true;
+  if (prevListed && prevListed.has(routePathOf(t.route))) return true;
+  return t.declared === true && declaredNow != null && !declaredNow(t.route);
+}
+/** The withdrawal a complete manifest read makes, in steps for the crawl's
+ *  lane: lifts the withdrawn mark of every path the manifest names, and marks
+ *  withdrawn every path of a row of `prev` the read takes back
+ *  (withdrawnByRead). Persists once. Returns { withdrawn, lifted }.
+ *  `declaredRows` is every route this read's documents declare, or null when
+ *  the OpenAPI read failed on our side. `withdraw: false` (a manifest read in
+ *  part) only lifts. `current`, when given, is this read's merged rows: a
+ *  path none of them holds is left unmarked. */
+export function* manifestWithdrawalSteps(originUrl, prev, manifestRows, declaredRows = null, { withdraw = true, current = null, prevListed = null } = {}) {
+  const { exact, named } = namedPathsMatcher(manifestRows);
+  const declaredNow = Array.isArray(declaredRows) ? namedPathsMatcher(declaredRows).named : null;
+  let lifted = 0, withdrawn = 0, i = 0;
+  for (const p of exact) {
+    if (++i % FALLBACK_STEP_ROWS === 0) yield;
+    const k = goneKey(originUrl, WITHDRAWN_VERB, p);
+    if (goneRoutes.get(k)?.kind === "withdrawn") { goneRoutes.delete(k); noteDeleted(GONE_ROUTES_FILE, k); lifted++; }
+  }
+  const rows = withdraw && Array.isArray(prev?.tools) ? prev.tools : [];
+  const candidates = new Set();
+  for (let j = 0; j < rows.length; j++) {
+    if (j && j % FALLBACK_STEP_ROWS === 0) yield;
+    const t = rows[j];
+    if (!t || typeof t.route !== "string" || !withdrawnByRead(t, prev, named, declaredNow, prevListed)) continue;
+    const p = pathOf(t.route);
+    if (p && !withdrawnMark(originUrl, p)) candidates.add(p);
+  }
+  // A path no other source still carries leaves with the rebuild itself, so
+  // only a path some row of this read (`current`, the merged rows) still
+  // holds is marked: the marks stay as few as the conflicts.
+  if (candidates.size && Array.isArray(current)) {
+    const held = new Set();
+    for (let j = 0; j < current.length && held.size < candidates.size; j++) {
+      if (j && j % FALLBACK_STEP_ROWS === 0) yield;
+      const p = typeof current[j]?.route === "string" ? pathOf(current[j].route) : "";
+      if (candidates.has(p)) held.add(p);
+    }
+    for (const p of candidates) if (!held.has(p)) candidates.delete(p);
+  }
+  const now = Date.now();
+  let capped = 0;
+  // Each mark may take room from the biggest holder; the lane yields as it
+  // goes so a long withdrawal never holds the loop in one turn.
+  let n = 0;
+  for (const p of candidates) {
+    if (++n % FALLBACK_STEP_ROWS === 0) yield;
+    if (setGoneMark(originUrl, WITHDRAWN_VERB, p, now, "withdrawn")) withdrawn++; else capped++;
+  }
+  if (lifted || withdrawn) yield;
+  if (lifted || withdrawn) persistGoneRoutes();
+  return { withdrawn, lifted, ...(capped ? { capped } : {}) };
+}
+/** Removes, in place, every row whose path is withdrawn; steps for the lane.
+ *  `named` (the manifest's matcher, when this read's manifest names routes)
+ *  lifts the mark of a path it names by a template, and keeps its rows. */
+function* dropWithdrawnSteps(tools, originUrl, named = null) {
+  if (!Array.isArray(tools) || !goneRoutes.size) return tools;
+  let w = 0, lifted = 0;
+  for (let i = 0; i < tools.length; i++) {
+    if (i && i % FALLBACK_STEP_ROWS === 0) yield;
+    const t = tools[i];
+    if (t && typeof t.route === "string" && withdrawnMark(originUrl, t.route)) {
+      if (!named || !named(t.route)) continue;
+      const k = goneKey(originUrl, WITHDRAWN_VERB, pathOf(t.route));
+      goneRoutes.delete(k); noteDeleted(GONE_ROUTES_FILE, k); lifted++;
+    }
+    tools[w++] = t;
+  }
+  tools.length = w;
+  if (lifted) persistGoneRoutes();
+  return tools;
+}
+/** The paths a row of `prev` was stamped manifest-listed under. */
+function* manifestListedPathsSteps(prev) {
+  const out = new Set();
+  const rows = Array.isArray(prev?.tools) ? prev.tools : [];
+  for (let i = 0; i < rows.length; i++) {
+    if (i && i % FALLBACK_STEP_ROWS === 0) yield;
+    if (rows[i]?.manifestListed === true && typeof rows[i].route === "string") out.add(pathOf(rows[i].route));
+  }
+  return out;
+}
+/** A read with no manifest (the fallback) carries the entry's stamps: a row
+ *  on a path a row of `prev` was stamped manifest-listed under is stamped
+ *  again, so the next whole manifest read can still withdraw a path the
+ *  seller removed while its manifest could not be read. Nothing else is
+ *  written; steps for the lane. */
+function* carryManifestListedSteps(tools, prev) {
+  if (!Array.isArray(tools) || !Array.isArray(prev?.tools) || !prev.tools.length) return tools;
+  const kept = yield* manifestListedPathsSteps(prev);
+  if (!kept.size) return tools;
+  for (let i = 0; i < tools.length; i++) {
+    if (i && i % FALLBACK_STEP_ROWS === 0) yield;
+    const t = tools[i];
+    if (t && typeof t.route === "string" && kept.has(pathOf(t.route))) t.manifestListed = true;
+  }
+  return tools;
+}
+/** Stamps `manifestListed`: true on the rows whose path the manifest names,
+ *  false on the other declared rows (stampDeclared ran first), and no field on
+ *  the rest; steps for the lane. `keep` (a read that could not withdraw: in
+ *  part, no route, another origin's) is the entry the stamps are kept from:
+ *  a path one of its rows was stamped under stays stamped, so the next whole
+ *  read still knows it. */
+function* stampManifestListedSteps(tools, manifestRows, keep = null) {
+  if (!Array.isArray(tools)) return tools;
+  const { named } = namedPathsMatcher(manifestRows);
+  const kept = keep ? yield* manifestListedPathsSteps(keep) : new Set();
+  for (let i = 0; i < tools.length; i++) {
+    if (i && i % FALLBACK_STEP_ROWS === 0) yield;
+    const t = tools[i];
+    if (!t || typeof t.route !== "string") continue;
+    if (named(t.route) || (kept.size && kept.has(pathOf(t.route)))) t.manifestListed = true;
+    else if (t.declared === true) t.manifestListed = false;
+    else if (Object.hasOwn(t, "manifestListed")) delete t.manifestListed;
+  }
+  return tools;
+}
+
 /** When a row last proved it is for sale by answering us: a live 402, a
  *  live-verified chain list, or an observed free answer. 0 when never. */
 export function liveProofAt(t) {
@@ -1281,6 +1643,10 @@ export function needsLiveProof(t, now = Date.now()) {
 }
 
 export function _resetGoneRoutes() { goneRoutes.clear(); }
+/** Test seam: set a mark as markRouteGone does, without the save (a test that fills the cap). */
+export function _setGoneMarkForTest(origin, method, route, at, kind) { setGoneMark(origin, method, route, at, kind); }
+/** Test seam: how many marks are held, and the cap. */
+export function _goneMarksSize() { return { size: goneRoutes.size, max: GONE_ROUTES_MAX }; }
 
 /**
  * Record a VERIFIED succession. Refuses the two shapes that would hide a
@@ -2027,7 +2393,8 @@ async function registerOriginNow(origin, { crawl, replaces = null, deadlineAt = 
       // original job, and free of third-party fetches beyond the seller's own
       // 402s) and still answers listed - it simply does not re-read documents.
       // A re-registration is the seller asking us to look again: every route
-      // this origin had dropped or was about to drop is re-checked from scratch.
+      // this origin had dropped or was about to drop is re-checked from scratch
+      // (a path its manifest withdrew stays out until the manifest lists it).
       clearGoneMarks(origin);
       // The windows another container opened for this origin count here too.
       await refreshOriginCooldowns(origin);
@@ -3448,7 +3815,7 @@ function registryRowsUnderCap(rows, originUrl, prev, meter, cap = SELLER_TOOL_CA
         const t = rows[order[i]];
         if (!t || typeof t.route !== "string") continue;
         const m = goneMark(originUrl, t.method, t.route, now);
-        if (m && (m.kind === "410" || m.kind === "miss")) n--;
+        if ((m && (m.kind === "410" || m.kind === "miss")) || withdrawnMark(originUrl, t.route)) n--;
       }
     }
     meter.add("pick", performance.now() - t0);
@@ -3881,12 +4248,16 @@ function entryPaymentBlockAccepts(p) {
 // Verb keys and $ref mark an OpenAPI path item; `parameters` and `servers` are
 // shared with x402 entries that describe their own query, so they do not.
 const OPENAPI_PATH_ITEM_KEYS = new Set(["get", "put", "post", "delete", "options", "head", "patch", "trace", "$ref"]);
+// The entries read from each of a manifest's catalogues; a longer catalogue is
+// read in part (and a manifest read in part withdraws nothing).
+const MANIFEST_CATALOGUE_READ_MAX = 1000;
+const MANIFEST_CATALOGUE_KEYS = ["tools", "resources", "endpoints", "services", "items", "resourceCatalog"];
 function manifestPathsCatalogue(manifest) {
   const p = manifest?.paths;
   if (!p || typeof p !== "object" || Array.isArray(p)) return null;
   if (manifest.openapi != null || manifest.swagger != null) return null;
   const out = [];
-  for (const [path, e] of Object.entries(p).slice(0, 1000)) {
+  for (const [path, e] of Object.entries(p).slice(0, MANIFEST_CATALOGUE_READ_MAX)) {
     if (!e || typeof e !== "object" || Array.isArray(e)) continue;
     if (Object.keys(e).some((k) => OPENAPI_PATH_ITEM_KEYS.has(k.toLowerCase()))) continue;
     const x402Entry = (e.payment && typeof e.payment === "object") || resourceUrlText(e.resource) !== ""
@@ -4158,7 +4529,7 @@ function manifestRowsPass(manifest, originUrl, exampleOf, wideKeys, seen) {
   // `items` is the discovery-listing shape ({ x402Version, items: [{ resource,
   // accepts }] }), which a seller may serve as their own manifest; its rows
   // are read the same way as any other catalogue's.
-  const catalogues = ["tools", "resources", "endpoints", "services", "items", "resourceCatalog"]
+  const catalogues = MANIFEST_CATALOGUE_KEYS
     .map((k) => manifest[k])
     .filter((v) => Array.isArray(v) && v.length);
   const pathsCatalogue = manifestPathsCatalogue(manifest);
@@ -4185,7 +4556,7 @@ function manifestRowsPass(manifest, originUrl, exampleOf, wideKeys, seen) {
   // said (see pathRecordWith), so a thin sibling method can borrow it.
 
   for (const list of catalogues) {
-    for (const raw of list.slice(0, 1000)) {
+    for (const raw of list.slice(0, MANIFEST_CATALOGUE_READ_MAX)) {
       let ref = "", name = "", description = "", price = null, inputSchema = null;
       const methodList = [];
       let pay = entryPaymentReading(raw, manifestAccepts);
@@ -8187,6 +8558,10 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
     // What the derivation records of the OpenAPI read: "none" (no rows from
     // it), the body's hash, or for a 304 the derived document's key.
     let openapiKey = "none";
+    // Whether this read has the seller's own word on its OpenAPI: read, or
+    // answered 404/410. A read that failed otherwise (ours, a back-off,
+    // robots) is no word, and withdraws no route the stamp does not name.
+    let openapiDefinite = true;
     try {
       const res = await fetchOpenapi({ manifestPublished: true });
       const prevRows = res.notModified ? await previousOpenapiRows(prev, originUrl) : null;
@@ -8220,6 +8595,7 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
       if (e?.landingHeld || e?.keptPrevious) throw e;
       /* manifest-only seller — fine */
       openapiKey = "none";
+      openapiDefinite = e?.upstreamStatus === 404 || e?.upstreamStatus === 410;
     }
 
     // Same Bazaar merge as the fallback path below: a manifest seller whose
@@ -8259,7 +8635,27 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
     // this crawl returns (src/probe-example.js). Manifest first, then OpenAPI.
     const probeExamples = new Map();
     const manifestRows = await manifestPass(() => normaliseManifestTools(manifest, originUrl, { examples: probeExamples }));
+    // Which routes the seller's own manifest names (a fresh reading, never
+    // written by the passes below).
+    const declaredRows = await manifestPass(() => normaliseManifestTools(manifest, originUrl));
     tools = await manifestPass(() => mergeManifestIntoTools(manifestRows, tools));
+    // What the manifest takes back (see manifestWithdrawalSteps): only a
+    // manifest this origin served that names at least one route, and only a
+    // whole read withdraws; then every row on a withdrawn path leaves.
+    // The previous derivation's manifest paths, when this process holds them.
+    const priorListed = prev && typeof prev === "object" ? (derivedFrom.get(prev)?.x402Listed ?? null) : null;
+    const canWithdraw = declaredRows.length > 0 && !redirectedTo && manifestReadComplete(manifest);
+    if (declaredRows.length && !redirectedTo) {
+      const docRows = openapiDefinite ? [...declaredRows, ...(openapiRoutes || []), ...(openapiTools || [])] : null;
+      const withdrawal = await stepsPass("withdraw", (prev?.tools?.length || 0) + declaredRows.length,
+        () => manifestWithdrawalSteps(originUrl, prev, declaredRows, docRows, { withdraw: canWithdraw, current: tools, prevListed: priorListed }),
+        () => runSteps(manifestWithdrawalSteps(originUrl, prev, declaredRows, docRows, { withdraw: canWithdraw, current: tools, prevListed: priorListed })));
+      if (withdrawal?.withdrawn) console.log(`[x402-index] manifest-withdrawn: ${originUrl} no longer lists ${withdrawal.withdrawn} route path(s); dropped`);
+    }
+    const manifestNames = declaredRows.length && !redirectedTo ? namedPathsMatcher(declaredRows).named : null;
+    tools = await stepsPass("withdrawn", tools.length,
+      () => dropWithdrawnSteps(tools, originUrl, manifestNames),
+      () => runSteps(dropWithdrawnSteps(tools, originUrl, manifestNames)));
     // Kept per origin in memory only, for the next 304 and a re-price.
     probeExampleMemo.set(originUrl, "manifest", probeExamples);
     const manifestHadExamples = probeExamples.size > 0;
@@ -8270,10 +8666,13 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
       () => dropUnvouchedNonProductRoutes(dropDeclaredFreeEndpoints(tools, manifest), registryRows.map((t) => t.route)));
     // Which routes the seller's own documents name; the rest must prove
     // themselves live (see stampDeclared / needsLiveProof).
-    const declaredRows = await manifestPass(() => normaliseManifestTools(manifest, originUrl));
     await stepsPass("stamp", tools.length,
       () => stampDeclaredSteps(tools, [...declaredRows, ...(openapiRoutes || []), ...(openapiTools || [])]),
       () => stampDeclared(tools, [...declaredRows, ...(openapiRoutes || []), ...(openapiTools || [])]));
+    // Which of them the manifest names (the memory a later withdrawal reads).
+    await stepsPass("stamp-manifest", tools.length + (canWithdraw ? 0 : (prev?.tools?.length || 0)),
+      () => stampManifestListedSteps(tools, declaredRows, canWithdraw ? null : prev),
+      () => runSteps(stampManifestListedSteps(tools, declaredRows, canWithdraw ? null : prev)));
     // The document rows as the next crawl would derive them, kept (a copy)
     // for the reuse check after the store; a listing past the cap is never
     // reused, so it keeps none.
@@ -8582,6 +8981,9 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
       if (!underCap) {
         const stampSteps = stampDeclaredSteps(tools, [...openapiTools, ...allRoutes]);
         if (laned) await meter.lane("stamp", stampSteps); else meter.sync("stamp", stampSteps);
+        // The manifest-listed stamps the entry held (carryManifestListedSteps).
+        if (laned) await crawlWalkLaned("manifest-marks", { origin: originUrl, doc: `${tools.length}-rows` }, carryManifestListedSteps(tools, prev));
+        else runSteps(carryManifestListedSteps(tools, prev));
         // The document rows as the next read would derive them, kept (a copy)
         // for the reuse check after the store (see the manifest path).
         if (!oursFailed && (openapiPath === "/openapi.json" || openapiPath === "/agents.json" || openapiPath === "/llms.txt" || (!openapiTools.length && !openapi)) && tools.length <= SELLER_TOOL_CAP) {
@@ -8607,6 +9009,7 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
       let listedTotal = 0;
       if (underCap) {
         if (tools.length < SELLER_TOOL_CAP) await runCrawlLaneAsync(underCap.fill(tools), CRAWL_SLICE_MS, meter.slice);
+        await crawlWalkLaned("manifest-marks", { origin: originUrl, doc: `${tools.length}-rows` }, carryManifestListedSteps(tools, prev));
         listedTotal = tools.length + await runCrawlLaneAsync(underCap.countRest(), CRAWL_SLICE_MS, meter.slice);
       }
       {
@@ -11578,6 +11981,58 @@ export function routableSellerSummaries() {
   return routableSummaryMemo.out;
 }
 export function __resetRoutableSummaryMemoForTest() { routableSummaryMemo = null; }
+
+// The seller lookup the search surfaces read (src/seller-lookup.js): Maps over
+// every held seller (host, parent host, name, payTo), rebuilt in slices once
+// the cache has changed and SELLER_LOOKUP_REBUILD_MS has passed since the last
+// build, never on a reader's turn. A reader gets the last built index (a
+// seller stored since reads after the next build) and, until the first build
+// ends, `ready: false`.
+const SELLER_LOOKUP_REBUILD_MS = Math.max(1000, Number(process.env.SELLER_LOOKUP_REBUILD_MS) || 60_000);
+let sellerLookupIdx = null; // { index, version, at }
+let sellerLookupBuild = null;
+/** Start a sliced rebuild of the seller lookup when one is due; the promise of the build in flight. */
+export function warmSellerLookup({ force = false } = {}) {
+  if (sellerLookupBuild) return sellerLookupBuild;
+  if (!removalsKnown()) return Promise.resolve(null);
+  const version = cacheVersion;
+  if (!force && sellerLookupIdx && (sellerLookupIdx.version === version || Date.now() - sellerLookupIdx.at < SELLER_LOOKUP_REBUILD_MS)) return Promise.resolve(sellerLookupIdx);
+  const pairs = [...cache.entries()];
+  sellerLookupBuild = runSlicedAsync(sellerLookupBuildSteps(pairs, { skip: (origin, v) => isSelfSeller(origin, { redirectedTo: v?.redirectedTo }) }))
+    .then((index) => { sellerLookupIdx = { index, version, at: Date.now() }; return sellerLookupIdx; })
+    .catch((e) => { console.warn(`[x402-index] seller lookup build failed: ${String(e?.message || e).slice(0, 120)}`); return sellerLookupIdx; })
+    .finally(() => { sellerLookupBuild = null; });
+  return sellerLookupBuild;
+}
+/**
+ * The `seller` block for a lookup-shaped query that names an indexed seller
+ * (src/seller-lookup.js), or null when the query is not one or no seller
+ * matches. `miss` is
+ * whether the tool answer missed: a name is read only then. Two Map reads;
+ * a due rebuild is started, never awaited.
+ */
+export function sellerLookupBlock(query, { baseUrl = "", miss = true } = {}) {
+  const shape = sellerLookupShape(query);
+  // A host or an address is a lookup whatever the tools answer; a name is
+  // read only when no tool answers it (a word may be a task).
+  if (!shape || (!miss && shape.kind === "name")) return null;
+  if (!removalsKnown()) return null;
+  if (!sellerLookupIdx || sellerLookupIdx.version !== cacheVersion) warmSellerLookup();
+  if (!sellerLookupIdx) return null;
+  // "Not in the index" only from an index that has been read.
+  const found = sellerLookupSlot(sellerLookupIdx.index, shape);
+  // A seller removed or dropped since the build is not named (at most
+  // ORIGINS_PER_KEY reads): the lookup never shows one ?seller= no longer does.
+  const held = found ? found.origins.filter((o) => cache.has(o) && !isRemovedOrigin(o)) : [];
+  const slot = held.length ? { origins: held, count: Math.max(held.length, found.count - (found.origins.length - held.length)) } : null;
+  // A host or address that names no indexed seller (a token contract, a mint,
+  // a site) is answered as any other query: no block, so a miss is recorded
+  // and the outside-route check runs. Only a match is a seller lookup.
+  if (!slot) return null;
+  return sellerBlock({ shape, slot, baseUrl });
+}
+/** Test hook: drop the built lookup. */
+export function _resetSellerLookupForTest() { sellerLookupIdx = null; }
 // One seller's summary row depends only on its origin and its crawl entry, and
 // the crawler replaces an entry object rather than editing it, so the row is
 // kept per entry: a rebuild projects only the sellers re-crawled since the
@@ -11858,7 +12313,7 @@ export function sellerDetail(originOrHost) {
       // otherwise tell a short history from a truncated one.
       history: Array.isArray(v.history) ? v.history.slice(-HEALTH_WINDOW) : [],
       healthWindow: HEALTH_WINDOW,
-      listingLegend: "Per tool: declared = your own manifest, OpenAPI, agents.json or llms.txt names the route; source = manifest, or registry for a row minted by a settled payment (omitted for rows read from your OpenAPI, agents.json or llms.txt); lastVerifiedAt = when the route last answered us live. A route you do not declare must answer a live 402 at least every 7 days, and leaves the listing when its method answers 404 or 405 twice at least an hour apart, or 410 once. A 410 removes even a declared route. Re-registering at /sell re-checks every route now.",
+      listingLegend: "Per tool: declared = your own manifest, OpenAPI, agents.json or llms.txt names the route; source = manifest, or registry for a row minted by a settled payment (omitted for rows read from your OpenAPI, agents.json or llms.txt); lastVerifiedAt = when the route last answered us live. A route you do not declare must answer a live 402 at least every 7 days, and leaves the listing when its method answers 404 or 405 twice at least an hour apart, or 410 once. A 410 removes even a declared route. A route your /.well-known/x402 listed and no longer lists leaves the listing at our next complete read of it, whatever else lists it, and returns when the manifest lists it again. Re-registering at /sell re-checks every route now.",
       historyLegend: `the last ${HEALTH_WINDOW} crawl outcomes, oldest first: 1 = the crawl found routes (the manifest parsed, or an OpenAPI, agents.json or llms.txt read listed them), 0 = it found none. Fewer than ${HEALTH_WINDOW} entries means we have crawled this origin that many times, not that entries were dropped. Paywall liveness is measured separately and reported as \`paywall\`.`,
       // THE CAP HAS TO ANNOUNCE ITSELF. This list has been cut at 500 with
       // nothing saying so, on the one surface we tell a seller to use to check
@@ -14963,6 +15418,7 @@ registerMemoryStore("x402-index.routeIndex", null, {
   },
 });
 registerMemoryStore("x402-index.directory", () => flatCache.rows, { note: "flattened tool directory rows" });
+registerMemoryStore("x402-index.sellerLookup", () => sellerLookupIdx?.index || null, { note: "seller lookup Maps for the search surfaces (host, parent, name, payTo -> origins)" });
 registerMemoryStore("x402-index.tokenIntern", () => tokenIntern, { note: "interned name tokens" });
 // Row-weighted: one registry-only seller can list tens of thousands of rows
 // beside ~1,500 sellers of a few, so an even sample of origins almost never

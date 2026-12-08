@@ -26,8 +26,8 @@ const STORES = new Set(["macos", "windows", "secret-tool", "file", "off"]);
 const RUN_TIMEOUT_MS = 15_000;
 
 /** Run a command with `input` on stdin; never throws. */
-export function runCommand(cmd, args, { input = "" } = {}) {
-  const r = spawnSync(cmd, args, { input, encoding: "utf8", timeout: RUN_TIMEOUT_MS, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+export function runCommand(cmd, args, { input = "", timeoutMs = RUN_TIMEOUT_MS } = {}) {
+  const r = spawnSync(cmd, args, { input, encoding: "utf8", timeout: timeoutMs, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
   return { status: r.error ? null : r.status, stdout: r.stdout || "", missing: r.error?.code === "ENOENT" };
 }
 

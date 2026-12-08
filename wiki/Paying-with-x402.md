@@ -21,7 +21,8 @@ authoritative. The JSON body carries the same PaymentRequired object (`x402Versi
 `resource`, `accepts`, `extensions`) beside our own fields (`altPayment` on tools that take
 proof-of-work, and `reason`, `hint` and `retry` when a payment was refused), so a reader of
 either finds the offer and the two never disagree. While prepaid credits are on sale, a route a
-credits key pays also carries `cardCredits`: the URL of the page that sells them by card. A
+credits key pays also carries `cardCredits`: the URL of the page that sells them, by card or another
+payment method Stripe offers at checkout. A
 first-contact body also carries `payment`: this request's `price` in dollars on the `network` it
 names (each `accepts` entry keeps its own network's amount), one sentence on paying, `noWallet`
 on a tool that takes proof-of-work, `quote` on a route priced from its body (the model, request

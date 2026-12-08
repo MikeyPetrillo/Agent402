@@ -22,9 +22,10 @@ on:
         required: false
         default: "4"
 
+# The probe job installs packages and runs their code, so it holds no GitHub
+# token; the page job, which installs nothing, holds issues: write and files.
 permissions:
   contents: read
-  issues: write
 
 concurrency:
   group: mpp-probe
@@ -34,6 +35,8 @@ jobs:
   probe:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    outputs:
+      code: ${{ steps.probe.outputs.code }}
     env:
       TARGET_URL: https://agent402.tools
     steps:
@@ -60,6 +63,22 @@ jobs:
           set -e
           echo "code=$CODE" >> "$GITHUB_OUTPUT"
           exit 0
+
+  # Files the issue. No install and no package code: a fresh checkout without
+  # stored credentials, the runner's own node and gh, and the probe's exit code
+  # from its job output, read as a number or as a failure.
+  page:
+    needs: probe
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # An open issue this check filed under a previous title gets the current
       # one, so the lookups below find it (scripts/adopt-issue-titles.js).
       - name: Adopt an open issue filed under a previous title
@@ -76,9 +95,10 @@ jobs:
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
+          PROBE_CODE: ${{ needs.probe.outputs.code }}
         run: |
-          CODE="${{ steps.probe.outputs.code }}"
-          [ -n "$CODE" ] || CODE="timeout"
+          CODE="$PROBE_CODE"
+          case "$CODE" in ''|*[!0-9]*) CODE="timeout" ;; esac
           TITLE="Scheduled check needs review: mpp-probe"
           OPEN=$(ISSUE_TITLE="$TITLE" ISSUE_OWNER="${GITHUB_REPOSITORY%%/*}" gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$TITLE\"" --json number,title,author --jq '[.[] | select(.title == env.ISSUE_TITLE) | select((.author.login // "" | ascii_downcase) as $a | $a == "github-actions[bot]" or $a == "app/github-actions" or $a == (env.ISSUE_OWNER | ascii_downcase))][0].number // empty')
           # Public issue body: the script's own summary lines only (route, verdict,

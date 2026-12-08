@@ -714,18 +714,29 @@ function rng(seed) {
   const longest = Math.max(...ordinaryRuns.map((r) => r.ms));
   const movedCount = events.filter((e) => e.type === "moved").length;
   ok(ordinaryRuns.length > 100 && longest < 3 * ORDINARY_BUDGET_MS && movedCount >= 41 && ordinaryRuns.filter((r) => r.how === "moved").length === movedCount, "markdown-to-html: the longest of " + ordinaryRuns.length + " ordinary renders held its worker " + longest.toFixed(0) + "ms against a budget of " + ORDINARY_BUDGET_MS + "ms; " + movedCount + " moved");
-  // The ordinary lane has a started worker the moment one is ended: the
-  // render after each move ran on a worker that was ready before the move.
+  // The ordinary lane takes a spare the moment a worker is ended: the render
+  // after each move runs on a worker started before the move, never one
+  // started for it, and a spare that had loaded is taken before one still
+  // loading. Whether the spare had loaded by then is the host's load time
+  // against the gap between moves; the spares kept for a load slower than
+  // the budget are covered by scripts/test-markdown-spares.js. The count is
+  // printed.
   {
-    let after = 0, warm = 0;
+    let after = 0, before = 0, warm = 0, passedOver = 0;
+    const at = (type, w) => events.find((x) => x.type === type && x.worker === w)?.at ?? Infinity;
     events.forEach((e, k) => {
       if (e.type !== "moved" || e.lane !== 0) return;
       const next = events.slice(k).find((x) => x.type === "started" && x.lane === 0);
       if (!next) return;
       after++;
-      if (events.some((x) => x.type === "ready" && x.worker === next.worker && x.at < e.at)) warm++;
+      if (at("spawned", next.worker) < e.at) before++;
+      if (at("ready", next.worker) < e.at) { warm++; return; }
+      // A spare that had loaded by the move and ran in the ordinary lane only later.
+      const firstOrdinary = (w) => events.find((x) => x.type === "started" && x.worker === w)?.lane === 0 ? at("started", w) : Infinity;
+      if (events.some((x) => x.type === "ready" && x.at < e.at && x.worker !== next.worker && firstOrdinary(x.worker) > e.at && firstOrdinary(x.worker) < Infinity)) passedOver++;
     });
-    ok(after >= 20 && warm === after, "markdown-to-html: after " + after + " moves out of the ordinary lane, the next render there ran on a worker started beforehand " + warm + " times");
+    ok(after >= 20 && before === after, "markdown-to-html: after " + after + " moves out of the ordinary lane, the next render there ran on a worker started before the move " + before + " times (on one already loaded " + warm + " times)");
+    ok(passedOver === 0, "markdown-to-html: no move took a spare still loading while one that had loaded waited (" + passedOver + ")");
   }
   // A document that is only slow is still served: 100,000 characters of
   // unfenced C source, with the costly lane free (up to five attempts: a

@@ -39,6 +39,10 @@ import "./lib/file-mode.js";
 import { EventEmitter } from "node:events";
 import { bootPaidWires, sleep } from "./lib/paid-wires-rig.js";
 import { serverSource } from "./lib/server-source.js";
+import { costsOrStandInFromCatalog } from "./lib/stand-in-costs.js";
+// The character-sheet step is a tier gated on its own cost row: without the
+// private table the suite runs on stand-in costs, so a fork PR runs that path too.
+await costsOrStandInFromCatalog("test-settle-first");
 
 let pass = 0, rig = null;
 const fail = async (m) => { console.error(`FAIL - ${m}`); for (const l of (rig?.log() || "").split("\n").filter(Boolean).slice(-25)) console.error("  server:", l.slice(0, 300)); await rig?.stop().catch(() => {}); process.exit(1); };
@@ -355,6 +359,46 @@ if (ONLY.includes("1")) {
   for (let i = 0; i < 3; i++) { const r = reqOf(PAYER); try { await b.gatewaySettleBreakerCheck(r, { global: false }); } catch { /* refused at its count */ } failed(r, "timeout"); }
   loud();
   await ok((await b.gatewaySettleFirstDue(reqOf(PAYER))) === null, "a failure recorded by the catalog consult alone (not a /v1 run) is not counted toward settle first");
+  // ... except on a route whose unsettled runs count (server.js reads
+  // settleFirstCountedSlugs): the catalog routes, the report products and
+  // every pack on the settle-first list. A pack's step runs under the pack's
+  // route, so an unsettled character-sheet run counts toward naming its wallet;
+  // a pack with no settle-first step does not.
+  {
+    await import("../src/tools/skill-runner.js");
+    const { settleFirstCountedSlugs } = await import("../src/settle-first-tools.js");
+    const counted = settleFirstCountedSlugs([]);
+    // The server's reader, over the routes these runs take.
+    const { IMAGES_FAST_TOOLS } = await import("../src/tools/llm-images-fast-kit.js");
+    const { DUB_TOOLS } = await import("../src/tools/dub-kit.js");
+    const { SETTLE_FIRST_GATEWAY_TOOLS: WIRES, settleFirstSlugs: armable } = await import("../src/settle-first-tools.js");
+    const ROUTES = Object.fromEntries([...IMAGES_FAST_TOOLS, ...DUB_TOOLS].map((t) => [t.route, t.slug]));
+    const slugOfPath = (p) => (p.startsWith("/api/skill/") ? `skill-${p.slice("/api/skill/".length)}` : ROUTES[`POST ${p}`] || null);
+    b.setSettleFirstRouteReader((req) => counted.has(slugOfPath(req.path)));
+    const runs = async (path) => {
+      await b._gatewaySettleBreakerReset();
+      quiet();
+      for (let i = 0; i < 2; i++) { const r = Object.assign(reqOf(PAYER), { path }); try { await b.gatewaySettleBreakerCheck(r, { global: false }); } catch { /* refused at its count */ } failed(r, "timeout"); }
+      loud();
+      return (await b.gatewaySettleFirstDue(reqOf(PAYER)))?.reason || null;
+    };
+    const pack = await runs("/api/skill/character-sheet");
+    const plain = await runs("/api/skill/locale-brief");
+    // The pack's own step tiers and dub, called directly, count the same way;
+    // the counted set is every settle-first slug but the /v1 model wires (derived).
+    const proRoute = IMAGES_FAST_TOOLS.find((t) => t.slug === "v1-images-pro").route.split(" ")[1];
+    const dubRoute = DUB_TOOLS.find((t) => t.slug === "dub").route.split(" ")[1];
+    const pro = await runs(proRoute), dub = await runs(dubRoute);
+    const wires = new Set(WIRES.map((t) => t.slug));
+    const missing = [...armable([])].filter((x) => !wires.has(x) && !counted.has(x));
+    await ok(pro === "unsettled-runs" && dub === "unsettled-runs" && missing.length === 0 && ["v1-images-fast", "v1-images-edit", "v1-images-edit-pro"].every((x) => counted.has(x)) && ![...wires].some((w) => counted.has(w)),
+      `two unsettled v1-images-pro runs and two dub runs each name the wallet (${pro}, ${dub}); every settle-first slug but the /v1 wires is counted (missing: ${missing.join(", ") || "none"})`);
+    b.setSettleFirstRouteReader(null);
+    await ok(counted.has("skill-character-sheet") && counted.has("search") && !counted.has("skill-locale-brief") && pack === "unsettled-runs" && plain === null,
+      `an unsettled character-sheet run counts toward settle first like a catalog route's (${pack}); a pack with no settle-first step does not (${plain})`);
+    await ok(/const SETTLE_FIRST_COUNTED_SLUGS = settleFirstCountedSlugs\(GATEWAY_TOOLS_ENABLED\);\s*setSettleFirstRouteReader\(\(req\) => SETTLE_FIRST_COUNTED_SLUGS\.has\(/.test(serverSource()), "server.js counts the runs of exactly those routes");
+    await b._gatewaySettleBreakerReset();
+  }
 
   // ---- THE RESEND BOUND: a resend of a payment settled first that is not served ----
   // It runs with no new payment: counted toward settling the wallet's next
@@ -464,6 +508,50 @@ if (ONLY.includes("1")) {
     await ok(sf.settledFirstOf(Object.create({ [Symbol.for("x")]: 1 })) === null && sf.settledFirstOf(null) === null, "a request with no state of its own never reads as settled");
     await ok(sf.settleFirstFailedNote(502) === "settle-first-failed: answer http 502" && sf.settleFirstFailedNote(499) === "settle-first-failed: answer not delivered" && sf.isSettleFirstFailedRefund({ note: sf.settleFirstFailedNote(504) }) && !sf.isSettleFirstFailedRefund({ note: "held for review" }) && !sf.isSettleFirstFailedRefund({}),
       "the refund class is the note's first word: settle-first-failed, then how the run ended");
+  }
+  // ---- a skill pack whose step may settle first settles first too --------------
+  // A pack runs its steps' handlers in process under its own route and
+  // payment, so a step's settle-first route would not be armed for a wallet
+  // the plan names: the pack's route is on the list when any step is
+  // (src/settle-first-tools.js), and an armed pack run settles at its step's
+  // settle point, before the step's upstream call (the ambient request, as the
+  // server sets it for an armed run).
+  {
+    await import("../src/tools/skill-runner.js");
+    const { settleFirstSlugs, SETTLE_FIRST_GATEWAY_TOOLS } = await import("../src/settle-first-tools.js");
+    const { packRouteSlugs, packStepsOf } = await import("../src/pack-step-guards.js");
+    const set = settleFirstSlugs(SETTLE_FIRST_GATEWAY_TOOLS);
+    const inheriting = packRouteSlugs().filter((p) => packStepsOf(p).slugs.some((st) => set.has(st)));
+    const plain = packRouteSlugs().filter((p) => !inheriting.includes(p));
+    await ok(inheriting.includes("skill-character-sheet") && inheriting.every((p) => set.has(p)) && plain.length > 0 && plain.every((p) => !set.has(p)),
+      `every pack with a step that may settle first is on the settle-first list (${inheriting.length}, character-sheet among them); a pack with none is not (${plain.length})`);
+    const src = serverSource();
+    await ok(/const SETTLE_FIRST_SLUGS = settleFirstSlugs\(GATEWAY_TOOLS_ENABLED\);/.test(src), "server.js arms runs from that list");
+    // The order, on the pack's own run: settle, then the step's upstream call.
+    const prevKey = process.env.OPENROUTER_API_KEY;
+    process.env.OPENROUTER_API_KEY = "sk-test-pack-settle";
+    const { IMAGES_FAST_TOOLS } = await import("../src/tools/llm-images-fast-kit.js");
+    const { buildSkillTools } = await import("../src/tools/skill-runner.js");
+    const { runAsRouteCall } = await import("../src/not-charged.js");
+    const order = [];
+    const realFetch = globalThis.fetch;
+    const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (/\/images/.test(u) && !/\/models|endpoints/.test(u)) { order.push("upstream"); return new Response(JSON.stringify({ created: 1, data: [{ b64_json: PNG }] }), { status: 200, headers: { "content-type": "application/json" } }); }
+      return new Response(JSON.stringify({ data: [] }), { status: 200, headers: { "content-type": "application/json" } });
+    };
+    const catalog = Object.fromEntries(IMAGES_FAST_TOOLS.map((t) => [t.route, t]));
+    const pack = buildSkillTools({ getCatalog: () => catalog }).find((t) => t.slug === "skill-character-sheet");
+    const armed = {};
+    sf.armSettleFirst(armed, { reason: "never-settled", run: async () => { order.push("settle"); } });
+    sf.setSettleFirstAmbient(() => armed);
+    try { await runAsRouteCall(() => pack.handler({ character: "a small fox", scene: "the fox reads a book" }, null)); } catch { /* the 1 px stub sheet is refused as the page's reference */ }
+    sf.setSettleFirstAmbient(null);
+    sf.disarmSettleFirst(armed);
+    globalThis.fetch = realFetch;
+    if (prevKey === undefined) delete process.env.OPENROUTER_API_KEY; else process.env.OPENROUTER_API_KEY = prevKey;
+    await ok(order[0] === "settle" && order.filter((x) => x === "settle").length === 1 && order.includes("upstream"), `an armed character-sheet run settles once, before its first step's upstream call (${order.join(" > ")})`);
   }
   // ---- what the failure says (src/settle-first-body.js) ------------------------
   {
