@@ -18,15 +18,18 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { performance } from "node:perf_hooks";
 import {
   sellerLookupShape, sellerLookupBuildSteps, sellerLookupSlot, sellerBlock, sellerHint,
   SELLER_REGISTER_PATH, SELLER_MATCHES_MAX, _entryKeyBuildsForTest,
 } from "../src/seller-lookup.js";
 import { bootServer } from "./lib/boot-server.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.log(`FAIL - ${m}`); } };
+// Timings in this suite read this thread's CPU, never wall time: a loaded host
+// that takes the CPU away stretches wall time, not the work being bounded.
+const threadCpuMs = () => { const u = process.threadCpuUsage(); return (u.user + u.system) / 1000; };
 const run = (gen) => { let r = gen.next(), steps = 0; while (!r.done) { steps++; r = gen.next(); } return { value: r.value, steps }; };
 
 const EVM_A = "0x5eA11e7000000000000000000000000000000a11";
@@ -116,15 +119,15 @@ const PAIRS = [
     const gen = sellerLookupBuildSteps([wide]);
     let r, steps = 0, longest = 0;
     for (;;) {
-      const t0 = performance.now();
+      const t0 = threadCpuMs();
       r = gen.next();
-      longest = Math.max(longest, performance.now() - t0);
+      longest = Math.max(longest, threadCpuMs() - t0);
       if (r.done) break;
       steps++;
     }
     ok(_entryKeyBuildsForTest() === keysBefore, "the rebuild reuses the kept keys (no tool walk)");
     ok(steps >= 60_000 / 2000 - 1, `the 60,000 addresses are added in steps of 2,000 (${steps} steps)`);
-    ok(longest < 25, `no single step holds the loop 25 ms or more (longest ${longest.toFixed(1)} ms)`);
+    ok(longest < 25, `no single step holds the loop 25 ms of CPU or more (longest ${longest.toFixed(1)} ms)`);
     ok(sellerLookupSlot(r.value, sellerLookupShape(`0x${(60_000).toString(16).padStart(40, "0")}`))?.count === 1, "the last address is held");
   }
 
@@ -160,11 +163,11 @@ const PAIRS = [
   ];
   let longest = 0;
   for (const q of corpus) {
-    const t = performance.now();
+    const t = threadCpuMs();
     for (let i = 0; i < 200; i++) sellerLookupShape(q);
-    longest = Math.max(longest, (performance.now() - t) / 200);
+    longest = Math.max(longest, (threadCpuMs() - t) / 200);
   }
-  ok(longest < 2, `the shape rule takes under 2 ms on every hostile string (longest ${longest.toFixed(3)} ms)`);
+  ok(longest < 2, `the shape rule takes under 2 ms of CPU on every hostile string (longest ${longest.toFixed(3)} ms)`);
 }
 
 // ------------------------------------------------------------ 4b. the index module's reader
@@ -223,8 +226,12 @@ const PAIRS = [
   };
   try {
     // The lookup is built in slices after the warm start; wait for it.
-    let first = null;
-    for (let i = 0; i < 60 && !first?.seller; i++) { first = await (await fetch(`${base}/api/find?q=${encodeURIComponent("Zantoro Pricing")}&k=${(i % 5) + 1}`)).json(); if (!first.seller) await new Promise((r) => setTimeout(r, 500)); }
+    // Each read varies k, so no answer cache serves an earlier miss again.
+    let first = null, reads = 0;
+    await waitUntil(async () => {
+      first = await (await fetch(`${base}/api/find?q=${encodeURIComponent("Zantoro Pricing")}&k=${(reads++ % 5) + 1}`)).json();
+      return !!first?.seller;
+    }, { stepMs: 500 });
     ok(first?.seller?.listed === true && first.seller.host === "zantoro-labs.example", `/api/find answers a seller's name with its seller block (${JSON.stringify(first?.seller)?.slice(0, 160)})`);
     ok(first.seller.verdict === `${base.replace(/\/$/, "")}/api/index?seller=zantoro-labs.example` || first.seller.verdict.endsWith("/api/index?seller=zantoro-labs.example"), "the block's verdict link is the ?seller= drill-down");
     const verdict = await fetch(first.seller.verdict.replace(/^https?:\/\/[^/]+/, base));
