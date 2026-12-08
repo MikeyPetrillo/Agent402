@@ -1310,8 +1310,33 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       const theirs = usePg ? (await pgGet("_sessions")) || {} : sessionsIdx();
       return isRefused(theirs[sessionId]) ? refusedAnswer(theirs[sessionId]) : claimedAnswer(theirs[sessionId] ? await readRec(theirs[sessionId]) : null);
     }
+    // The paying wallet is screened again before the refund is sent, as every
+    // refund path does: a refund goes back to the wallet that paid. A wallet
+    // on the sanctions list is held as blocked property (nothing sent, a
+    // sanctions event, never owed); a payment that cannot be read is never
+    // refunded unscreened: nothing is sent and it is listed owed, for a person
+    // to screen and send.
+    let screen = null;
+    if (paymentIntent) {
+      try {
+        const pi = await stripe.paymentIntents.retrieve(paymentIntent, { expand: ["latest_charge"] });
+        if (!pi?.latest_charge) throw new Error("no charge on the payment");
+        const details = pi.latest_charge.payment_method_details;
+        screen = { wallet: walletOfCharge(details), crypto: details?.crypto || null, cents: Math.max(0, Number(pi.latest_charge.amount) || 0) };
+      } catch (e) { screen = { unread: true }; }
+    }
+    if (screen?.wallet && walletListed(screen.wallet)) {
+      await setRefusal(sessionId, "blocked").catch(() => {});
+      let row = null;
+      try {
+        row = await recordSanctions({ kind: "blocked-payment", address: screen.wallet, rail: "stripe-crypto", network: String(screen.crypto?.network || "") || null, asset: String(screen.crypto?.token_currency || "") || null, amount: (screen.cents / 100).toFixed(2), amountUsd: screen.cents / 100, route: "credits refusal", via: "credits-claim", detail: `credits session ${sessionId}, payment ${paymentIntent} refused (${why}): the paying wallet is on a sanctions list; held as blocked property, nothing sent` });
+      } catch { row = null; }
+      log(`[credits] session ${sessionId} refused (${why}): the paying wallet is on a sanctions list; held as blocked property (not refunded)${row ? ", sanctions event recorded" : ", but its sanctions event was NOT recorded; record it by hand"}`);
+      return refusedAnswer(`${REFUSAL_KINDS.review}:blocked`);
+    }
     let refunded = false;
-    try { if (paymentIntent) { await stripe.refunds.create({ payment_intent: paymentIntent, metadata: { credits_refused: why } }); refunded = true; } } catch (e) { log(`[credits] ${why} refund FAILED for session ${sessionId}: ${String(e?.message || e).slice(0, 160)} - refund it by hand, then mark it (creditsRefunds on /api/gateway-status)`); }
+    if (screen?.unread) log(`[credits] ${why} refund HELD for session ${sessionId}: the payment could not be read to screen its wallet, so nothing was sent - screen it, refund it by hand, then mark it (creditsRefunds on /api/gateway-status)`);
+    else try { if (paymentIntent) { await stripe.refunds.create({ payment_intent: paymentIntent, metadata: { credits_refused: why } }); refunded = true; } } catch (e) { log(`[credits] ${why} refund FAILED for session ${sessionId}: ${String(e?.message || e).slice(0, 160)} - refund it by hand, then mark it (creditsRefunds on /api/gateway-status)`); }
     await setRefusal(sessionId, refunded ? "refunded" : "failed").catch((e) => log(`[credits] could not record the refund outcome for session ${sessionId} (${String(e?.message || e).slice(0, 80)}); it is listed as owed after ${STUCK_MS / 60_000} minutes`));
     log(`[credits] session ${sessionId} refused (${why}); ${refunded ? "refunded" : "NOT refunded"}, no key issued`);
     onRefused?.(refunded);

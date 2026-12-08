@@ -33,7 +33,7 @@ const promoSwitch = (on) => { if (on) process.env.CREDITS_PROMO_CODES = "on"; el
 const B = "https://agent402.tools", PACK = "credits-20", CENTS = CREDIT_PACKS[PACK].cents;
 
 // ---- Stripe, stubbed -------------------------------------------------------------
-const creates = [], refunds = [], sessions = {}, charges = {};
+const creates = [], refunds = [], sessions = {}, charges = {}, readFails = {}, piReads = {};
 let refundFails = false;
 // A paid session: `total` is the session's amount_total, `charge` the latest
 // charge's payment method details (a card by default).
@@ -45,7 +45,7 @@ const session = (id, { total = CENTS, promo = null, use = "business", country = 
 };
 const stripe = {
   checkout: { sessions: { create: async (a) => { creates.push(a); return { id: "cs_new", url: "https://checkout.stripe.com/c/x" }; }, retrieve: async (id) => sessions[id] } },
-  paymentIntents: { retrieve: async (pi) => ({ id: pi, latest_charge: charges[pi] ? { ...charges[pi] } : null }) },
+  paymentIntents: { retrieve: async (pi) => { piReads[pi] = (piReads[pi] || 0) + 1; if (readFails[pi] > 0) { readFails[pi]--; throw new Error("stripe read failed"); } return { id: pi, latest_charge: charges[pi] ? { ...charges[pi] } : null }; } },
   refunds: {
     create: async (a) => { if (refundFails) throw new Error("this payment cannot be refunded automatically"); refunds.push(a); if (charges[a.payment_intent]) charges[a.payment_intent].amount_refunded += a.amount ?? charges[a.payment_intent].amount; return { id: `re_${refunds.length}`, status: "succeeded", amount: a.amount }; },
     list: async () => ({ data: [] }),
@@ -384,6 +384,43 @@ delete process.env.CREDITS_PERSONAL_US;
     const wd = await cr.windDownRefund(e.keyId);
     ok(wd.status === "refunded" && refunds.at(-1).payment_intent === "pi_cs_re5", `control: the wind-down refunds an unlisted wallet (${wd.status})`);
   }
+  // The claim path's refusals that refund (the region, limit, fraud-warning
+  // and screen refusals, all through refuseAndRefund) screen the paying
+  // wallet at the refund, as the refund paths do: the claim's own read may
+  // have failed, so no wallet was screened then. A listed wallet is held as
+  // blocked property; a payment that still cannot be read sends nothing and
+  // is listed owed for a person to screen and send.
+  {
+    const refuse = (id) => cr._internals.refuseAndRefund(id, `pi_${id}`, "refused-review", "fraud_warning");
+    session("cs_rs1", { charge: crypto(LISTED), email: "rl1@x.com" });
+    const r0 = refunds.length, e0 = sanctionsEvents.length;
+    const rl = await refuse("cs_rs1");
+    ok(rl.status === "not_completed" && rl.refunded === false && refunds.length === r0 && sanctionsEvents.length === e0 + 1 && sanctionsEvents.at(-1).kind === "blocked-payment" && sanctionsEvents.at(-1).address === LISTED.toLowerCase(),
+      `a claim refusal screens the wallet at the refund: a listed one is held, nothing sent, one event (${rl.status}, ${refunds.length - r0} sent)`);
+    ok(!(await cr.refusalsToRefund()).some((x) => JSON.stringify(x).includes("cs_rs1")), "...and it is never listed as a refund owed");
+    session("cs_rs2", { charge: crypto("0x00000000000000000000000000000000000000f2"), email: "ru2@x.com" });
+    readFails.pi_cs_rs2 = 5;
+    const r1 = refunds.length;
+    const ru = await refuse("cs_rs2");
+    readFails.pi_cs_rs2 = 0;
+    ok(ru.status === "not_completed" && ru.refunded === false && refunds.length === r1 && (await cr.refusalsToRefund()).some((x) => JSON.stringify(x).includes("cs_rs2")),
+      `a payment that cannot be read to screen its wallet is not refunded at a claim refusal; it is held and listed owed for a person (${ru.status}, ${refunds.length - r1} sent)`);
+    session("cs_rs3", { charge: crypto("0x00000000000000000000000000000000000000f3"), email: "rs3@x.com" });
+    const rc = await refuse("cs_rs3");
+    ok(rc.refunded === true && refunds.at(-1)?.payment_intent === "pi_cs_rs3", `control: a readable, unlisted wallet is refunded as before (${rc.status})`);
+  }
+  // A refund request whose payment cannot be read sends nothing (it is never
+  // sent unscreened) and waits; asked again once the read works, it is sent.
+  {
+    const k = await cr.claim(session("cs_rr4", { charge: crypto("0x00000000000000000000000000000000000000f4"), email: "rr4@x.com" }));
+    readFails.pi_cs_rr4 = 1;
+    const r0 = refunds.length;
+    const first = await cr.requestRefund(k.key);
+    ok(first.status === "pending" && refunds.length === r0, `the first refund request, whose payment read fails, sends nothing (${first.status}, ${refunds.length - r0} sent)`);
+    const again = await cr.requestRefund(k.key);
+    ok(again.status === "refunded" && refunds.length === r0 + 1 && refunds.at(-1).payment_intent === "pi_cs_rr4", `asked again with the read working, it is screened and sent (${again.status})`);
+  }
+
   W.__resetRuntimeBlockedWallets();
   S.__resetSanctionsScreenForTests();
   K.__resetSanctionsForTests();
