@@ -140,12 +140,13 @@ const PAIRS = [
   const crowd = { count: 40, origins: Array.from({ length: 20 }, (_, i) => `https://s${i}.crowd-pelican.example`) };
   const capped = sellerBlock({ shape: sellerLookupShape("crowd-pelican.example"), slot: crowd, baseUrl: B });
   ok(capped.matches.length === SELLER_MATCHES_MAX && capped.matched === 40 && capped.truncated === true, "a capped block says so in fields");
-  const none = sellerBlock({ shape: sellerLookupShape(UNKNOWN_EVM), slot: null, baseUrl: B });
-  ok(none.listed === false && none.matches.length === 0 && none.matched === 0 && none.submit.url.endsWith(SELLER_REGISTER_PATH), "an unknown address reads not listed, with how to list");
-  const noneHost = sellerBlock({ shape: sellerLookupShape("nobody-here.example"), slot: null, baseUrl: B });
-  ok(noneHost.listed === false && noneHost.submit.body.origin === "https://nobody-here.example", "an unknown host is offered its own origin to list");
+  // Only a held seller gets a block: an unmatched address, host or name is
+  // left to the tool answer and the miss rule (no "not listed" block).
+  ok(sellerBlock({ shape: sellerLookupShape(UNKNOWN_EVM), slot: null, baseUrl: B }) === null, "an unknown address has no block");
+  ok(sellerBlock({ shape: sellerLookupShape("nobody-here.example"), slot: null, baseUrl: B }) === null, "an unknown host has no block");
+  ok(sellerBlock({ shape: sellerLookupShape(SOL_A), slot: { count: 0, origins: [] }, baseUrl: B }) === null, "an empty slot has no block");
   ok(sellerBlock({ shape: sellerLookupShape("nonexistentbrand"), slot: null, baseUrl: B }) === null, "an unmatched name has no block (a word is left to the tool answer)");
-  ok(/verdict/.test(sellerHint(listed)) && /submit/.test(sellerHint(none)), "the hint points at the block's field");
+  ok(/verdict/.test(sellerHint(listed)) && !/submit|no seller/i.test(sellerHint(listed)), "the hint points at the verdict");
   const path = sellerBlock({ shape: { kind: "name", key: "pathy" }, slot: { count: 1, origins: ["https://multi-host.example/sellers/pathy"] }, baseUrl: B });
   ok(path.verdict === `${B}/api/index?seller=${encodeURIComponent("https://multi-host.example/sellers/pathy")}`, "a path seller's verdict link names its prefixed origin");
 }
