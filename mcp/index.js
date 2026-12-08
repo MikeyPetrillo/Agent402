@@ -24,6 +24,9 @@
 //   AGENT402_BUDGET       optional hard cap on total USD spent this session (no cap by default)
 //   AGENT402_MAX_USD_PER_DAY / AGENT402_MAX_USD_PER_MONTH
 //                         optional caps per UTC day / month that hold across restarts (./spend-ledger.js)
+//   AGENT402_INPUT_DIRS   more folders (absolute, path-list separated) a tool field that takes an
+//                         image may read a local file from (./local-files.js); the media folder
+//                         and the working folder are read by default
 //   AGENT402_OUTPUT_DIR   where media answers are written (./media-output.js); AGENT402_MEDIA_INLINE=1
 //                         returns them inline instead; an image up to AGENT402_MEDIA_INLINE_MAX_BYTES
 //                         (default 1 MB) is also inline beside its file
@@ -50,6 +53,7 @@ import { configDir } from "./config-dir.js";
 import { ledgerFromEnv } from "./spend-ledger.js";
 import { keyStoreKind, readStoredKey, keyFileProblem } from "./key-store.js";
 import { missingRequired, inputAliasesOf, inputSchemaOf, requiredCheckOf } from "./required-fields.js";
+import { resolveLocalFiles, inputRoots, localFilesReport } from "./local-files.js";
 import { mediaInline, inlineImageMaxBytes, chooseOutputDir, plannedOutputDir, saveMedia, FOLDER_CHANGED, extractMediaFields, isBinaryBody, bareType, sniffType, savedLine } from "./media-output.js";
 // MCP SDK v2 (@modelcontextprotocol/server, pinned exactly in package.json).
 // Handlers are registered by method name. The server answers the 2024-11-05
@@ -402,6 +406,10 @@ async function loadCatalog() {
       // The other names the service fills a required field from (./required-fields.js).
       inputAliases: inputAliasesOf(op),
       checkRequired,
+      // The largest JSON body the route reads (x-agent402-max-body-bytes), or
+      // null when the server publishes none: a local file read into a field
+      // is refused before payment when the body would pass it (./local-files.js).
+      maxBodyBytes: Number.isInteger(op?.["x-agent402-max-body-bytes"]) && op["x-agent402-max-body-bytes"] > 0 ? op["x-agent402-max-body-bytes"] : null,
     });
   }
   return pricing;
@@ -699,7 +707,9 @@ async function estimateCalls(calls) {
     if (!tool.quoted) { rows.push({ slug: tool.slug, usd: listUsd, basis: "list" }); continue; }
     const p = paramsObject(c.params, "payment.info");
     if (!p.ok) throw new Error(p.text);
-    const { url, init } = requestOf(tool, p.value);
+    const local = withLocalFiles(tool, p.value);
+    if (local.refusal) throw new Error(`"${tool.slug}" in "calls": ${local.refusal}`);
+    const { url, init } = requestOf(tool, local.args);
     const q = await unpaidQuote(url, { ...init, redirect: "manual" });
     rows.push(q?.min != null ? { slug: tool.slug, usd: q.min, basis: "quote" } : { slug: tool.slug, usd: listUsd, basis: "list" });
   }
@@ -718,7 +728,31 @@ function missingFieldsResult(tool, missing) {
   };
 }
 
+/** The folders a local file may be read from (./local-files.js): the media
+ *  folder, the working folder and AGENT402_INPUT_DIRS, judged on each call. */
+function localRoots() {
+  return inputRoots({ mediaDir: mediaChoice?.dir ?? plannedOutputDir().dir });
+}
+/** `args` with each local image file named in an image field read in as a
+ *  data: URL, or { refusal }; nothing is sent either way. */
+function withLocalFiles(tool, args) {
+  return resolveLocalFiles(tool, args, { roots: localRoots().roots, maxBodyBytes: tool.maxBodyBytes });
+}
+/** The tool result for a local file this package will not read: nothing was sent. */
+function localFileRefusalResult(tool, why) {
+  return {
+    content: [{ type: "text", text: `Refused without paying: "${tool.slug}" was not sent: ${why}. Nothing was sent, signed, charged or held.` }],
+    isError: true,
+  };
+}
+
 async function sendCall(tool, args = {}, { onProgress = null } = {}) {
+  // A local image file named in a field that takes an image (a file:// URL or
+  // an absolute path) is read and sent as a data: URL, from the allowed
+  // folders only, before anything is priced or paid (./local-files.js).
+  const local = withLocalFiles(tool, args);
+  if (local.refusal) return localFileRefusalResult(tool, local.refusal);
+  args = local.args;
   // A call missing a field the tool's published inputSchema lists as
   // required (that `required` list is the contract) is answered here, before
   // any payment is signed, a credits key is sent or proof of work is solved,
@@ -1489,6 +1523,7 @@ server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) =
         walletKeySource: AGENT_KEY ? (STORED_KEY ? "stored key (npx agent402-mcp setup)" : "AGENT_KEY") : null,
         mediaOutput: MEDIA_INLINE ? "inline (AGENT402_MEDIA_INLINE)" : "files in AGENT402_OUTPUT_DIR (default ~/Downloads/agent402, else the OS temp folder)",
         mediaFolder: mediaOutputReport(),
+        localFiles: localFilesReport(localRoots()),
         packageVersion: AGENT402_MCP_VERSION,
         caps: capsReport(),
         solanaWallet: solanaAddress,
@@ -1538,6 +1573,7 @@ server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) =
         maintainer: "Havok Holdings LLC",
         caps: capsReport(),
         mediaFolder: mediaOutputReport(),
+        localFiles: localFilesReport(localRoots()),
         positioning: `Your AI can read about the world. Agent402 lets it act: open a live page, pull today's rates and market data, decode a barcode, or make an image or a voice clip, one call at a time. Live data comes straight from its source, with the time it was read. Pay per call by card, or from a wallet over x402 and MPP. Agent402 is the payment and trust layer for agentic commerce: agents find, pay for and verify paid calls to Agent402, across x402 and MPP, with signed receipts on successful direct calls. 500+ ready tools on the same rails. It is the applied layer of Agentic Finance: software agents that pay and get paid on their own, per request, over x402 or MPP (Machine Payments Protocol) - both answered on the same 402. ${BASE}/agentic-finance, ${BASE}/glossary.`,
         startHere: {
           firstJob: "Call a flagship tool directly (pdf.markdown, macro.series, weather.current, browser.render), or catalog.find with your task and catalog.call to run any catalog tool by slug.",

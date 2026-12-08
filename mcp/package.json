@@ -27,6 +27,7 @@
     "spend-ledger.js",
     "key-store.js",
     "media-output.js",
+    "local-files.js",
     "setup.js",
     "wallet-new.js",
     "init.js",

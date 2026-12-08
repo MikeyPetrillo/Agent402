@@ -1258,7 +1258,7 @@ const SKILL_PACK_PROMPT_SCHEMA = Object.freeze({
   },
 });
 
-export function openapiSpec(baseUrl, catalog) {
+export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null } = {}) {
   const geoBlockOn = sanctionsGeoBlockEnabled();
   const paths = {};
   // MPP start-here set (src/mpp-flagship.js), already filtered to routes the
@@ -1438,6 +1438,11 @@ export function openapiSpec(baseUrl, catalog) {
       // JSON for every route but the multipart ones (src/openapi-request.js).
       op.requestBody = openapiRequestBody(discovery);
       op.parameters = headerParams;
+      // The largest JSON body this server's parser reads on the route, in
+      // bytes: a client that reads a local file into a field (agent402-mcp)
+      // refuses a call over it before it pays.
+      const bodyLimit = op.requestBody?.content?.["application/json"] && typeof jsonBodyLimitOf === "function" ? jsonBodyLimitOf(path) : null;
+      if (Number.isInteger(bodyLimit) && bodyLimit > 0) op["x-agent402-max-body-bytes"] = bodyLimit;
     }
     if (tool.asyncProfile && op.responses) op.responses["202"] = { description: "Accepted (Prefer: respond-async): status working, state queued; poll its statusUrl, waiting Retry-After seconds between polls. Nothing has settled yet.", content: { "application/json": { schema: ASYNC_JOB_SCHEMA } } };
     // Machine-readable duration and async advice (src/slow-routes.js): the

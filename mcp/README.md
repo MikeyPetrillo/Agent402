@@ -99,6 +99,7 @@ Every variable the server reads (all optional):
 | `AGENT402_MAX_USD_PER_MONTH` | _(unset, no cap)_ | The same per UTC calendar month. |
 | `AGENT402_CONFIG_DIR` | per-user config folder | Where `spend.json` (and, without a keychain, the key file) live: `~/Library/Application Support/agent402` on macOS, `%APPDATA%\agent402` on Windows, `~/.config/agent402` elsewhere. The key file is kept only in a folder no other user can write to. |
 | `AGENT402_OUTPUT_DIR` | `~/Downloads/agent402` | Where media answers are written. A folder you set here is used as you set it, so name one only you can write to. Without it, `~/Downloads/agent402` is used when it is yours and not writable by every user; otherwise `agent402` in the OS temp folder, only when it is a real folder you own that no other user can write to, else a new private `agent402-<random>` folder made there. `server.describe` and `payment.info` name the folder and why without making it; it is made on the first media answer saved. |
+| `AGENT402_INPUT_DIRS` | _(unset)_ | More folders a tool field that takes an image may read a local file from: absolute paths separated by `:` (`;` on Windows). The media folder and the working folder are read without it (see [Local image files](#local-image-files)); the filesystem root is never used. |
 | `AGENT402_MEDIA_INLINE` | _(unset)_ | `1` returns media answers inline (an image or audio content block, or base64) instead of as files. |
 | `AGENT402_MEDIA_INLINE_MAX_BYTES` | `1048576` (1 MB) | An image answer up to this size is also returned inline as an image content block, so the model sees it, beside its file. `0` sends every image to the file only. |
 | `AGENT402_SHOW_ROUTER` | _(unset)_ | `1` lists `router.execute` and `sellers.list` even without a wallet. Both are listed automatically when a wallet key is set; a credits key does not pay `router.execute`, which buys from outside sellers and takes a wallet payment. |
@@ -157,6 +158,54 @@ returned inline as an image content block, so the model still sees it; audio,
 video, PDFs and larger images go to the file only. File
 names are made by this server (the tool's slug, a time stamp and random
 characters), never taken from the answer.
+
+### Local image files
+
+A tool field that takes an image inline (its `inputSchema` says base64 or a
+data: URL, such as `image` on `v1-images-edit`, `image-ocr` or
+`barcode-decode`) also takes a file on this computer: a `file:///abs/path.png`
+URL or a plain absolute path, alone or in a list. The server reads the file and
+sends it as a data: URL with its media type before the call is priced, signed
+or paid, so a refused file costs nothing and nothing is sent. It reads a file
+only when:
+
+- its real path, with every symbolic link resolved, lies inside an allowed
+  folder: the media folder (`AGENT402_OUTPUT_DIR`, or the folder chosen for
+  media answers, so an image one tool made can go straight into the next), the
+  working folder the server was started in, and each folder in
+  `AGENT402_INPUT_DIRS`. The working folder counts only when it is not the
+  filesystem root or your home folder itself;
+- the path has no `..` segment, and it names a regular file (never a folder,
+  a device, a pipe or a socket);
+- its first bytes are a PNG, JPEG, WebP or GIF image;
+- the request with the file in it fits the body size the route takes (the
+  server publishes it per operation in `/openapi.json` as
+  `x-agent402-max-body-bytes`; without it a file is held to 8 MB).
+
+A refusal names the field and the reason, never another path, and file
+contents are never logged. `server.describe` and `payment.info` list the
+allowed folders under `localFiles`. A Windows path (`C:\...`) is read only on
+Windows.
+
+**Claude Desktop.** A desktop app usually starts the server in the filesystem
+root, so the working folder does not count there: name the folder your images
+are in. In `claude_desktop_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "agent402": {
+      "command": "npx",
+      "args": ["-y", "agent402-mcp@0.21.2"],
+      "env": { "AGENT402_INPUT_DIRS": "/Users/you/Pictures/agent402" }
+    }
+  }
+}
+```
+
+Then ask for the edit with the file's full path, for example "edit
+/Users/you/Pictures/agent402/room.png: make the walls light green". Name a
+folder that holds only what you mean to send, not your whole home folder.
 
 **Held payments.** `payment.info` reports `heldThisSessionUsd`: money a wallet
 call sent a signed payment for without a confirmed answer (an error status, a

@@ -18,6 +18,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { bootServer } from "./lib/boot-server.js";
 import { missingRequired, inputAliasesOf, inputSchemaOf, requiredCheckOf, servedInputOf } from "../mcp/required-fields.js";
 import { handlerInputOf } from "../src/handler-input.js";
+import { imageFieldsOf, resolveLocalFiles } from "../mcp/local-files.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -122,6 +123,29 @@ try {
   }
   const nullRefused = nullServed.filter(([, , m]) => m.length);
   ok(nullTried >= 100 && nullServed.length > 0 && nullRefused.length === 0, `no null POST field the service answers is refused (${nullServed.length} of ${nullTried} served: ${nullServed.slice(0, 4).map(([s, k]) => `${s}.${k}`).join(", ")}; refused ${nullRefused.map(([s, k]) => `${s}.${k}`).join(", ") || "none"})`);
+
+  // Local image files (mcp/local-files.js): the fields that take one are read
+  // from the real catalog's inputSchema shapes, every POST operation with a
+  // JSON body publishes the body limit its parser applies, and no published
+  // example is read as a local path (with no folder allowed, a value read as
+  // one would be refused).
+  const imageFields = (slug) => { const t = tools.get(slug); if (!t) return []; const op = openapi.paths?.[pricing.endpoints.find((e) => (e.slug ?? e.docs?.split("/tools/").pop()) === slug)?.path]?.post; return [...imageFieldsOf({ ...t.tool, inputAliases: inputAliasesOf(op) })].sort(); };
+  ok(JSON.stringify(imageFields("v1-images-edit")) === JSON.stringify(["file", "image", "photo"]), `v1-images-edit: image and its accepted other names take a local file (${imageFields("v1-images-edit")})`);
+  for (const [slug, field] of [["image-animate", "image"], ["barcode-decode", "image"], ["images-to-pdf", "images"], ["image-ocr", "url"], ["image-describe", "image"]]) {
+    ok(imageFields(slug).includes(field), `${slug}: ${field} takes a local file (${imageFields(slug)})`);
+  }
+  ok(!imageFields("image-describe").includes("imageUrl") && !imageFields("linkedin-article").includes("images"), "control: a URL-only image field and an object named images take no file");
+  const withImages = [...tools.values()].filter(({ tool }) => imageFieldsOf(tool).size > 0);
+  const misread = withImages.filter(({ tool, example }) => example && typeof example === "object" && resolveLocalFiles(tool, example, { roots: [] }).refusal).map(({ tool }) => tool.slug);
+  ok(withImages.length >= 10 && misread.length === 0, `no published example of the ${withImages.length} tools with an image field is read as a local file (${misread.join(", ") || "none"})`);
+  const jsonOps = (pricing.endpoints || []).filter((e) => e.method !== "GET").map((e) => [e.method, openapi.paths?.[e.path]?.[e.method.toLowerCase()]]).filter(([, op]) => op?.requestBody?.content?.["application/json"]);
+  const unlabeled = jsonOps.filter(([, op]) => !Number.isInteger(op["x-agent402-max-body-bytes"]));
+  ok(jsonOps.length >= 100 && unlabeled.length === 0, `every catalog operation with a JSON body publishes x-agent402-max-body-bytes (${jsonOps.length} operations, without: ${unlabeled.map(([m, op]) => `${m} ${op.operationId}`).join(", ") || "none"})`);
+  const limitOf = (path) => openapi.paths?.[path]?.post?.["x-agent402-max-body-bytes"];
+  ok(limitOf("/v1/images/edits") === 34 * 1024 * 1024 && limitOf("/api/image-animate") === 9 * 1024 * 1024 && limitOf("/api/image-ocr") === 13 * 1024 * 1024 && limitOf("/api/barcode-decode") === 100 * 1024, `the published limits are the parsers' (${limitOf("/v1/images/edits")}, ${limitOf("/api/image-animate")}, ${limitOf("/api/image-ocr")}, ${limitOf("/api/barcode-decode")})`);
+  const sized = async (n) => { const pad = "A".repeat(Math.max(0, n - 30)); const r = await fetch(`${srv.url}/api/barcode-decode`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ image: pad }) }); await r.arrayBuffer(); return r.status; };
+  const under = await sized(limitOf("/api/barcode-decode") - 200), over = await sized(limitOf("/api/barcode-decode") + 200);
+  ok(under !== 413 && over === 413, `barcode-decode's parser answers 413 just over its published limit and reads a body just under it (${under}, ${over})`);
 
   // Controls.
   const site = tools.get("site-map")?.tool, search = tools.get("search")?.tool, wb = tools.get("wallet-balance")?.tool;

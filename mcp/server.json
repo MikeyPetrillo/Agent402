@@ -104,6 +104,12 @@
           "isSecret": false
         },
         {
+          "name": "AGENT402_INPUT_DIRS",
+          "description": "More folders an image field may read a local file from (absolute paths, path-list separated).",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
           "name": "AGENT402_MEDIA_INLINE",
           "description": "1 returns media answers inline instead of as files.",
           "isRequired": false,
