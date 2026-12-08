@@ -19,6 +19,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createCardReversalHooks } from "../src/card-reversal-hooks.js";
 
 const dir = mkdtempSync(join(tmpdir(), "a402-cardline-"));
 process.env.SALES_LEDGER_DB = join(dir, "sales.db");
@@ -127,12 +128,17 @@ try {
   // ---- the webhook names the invoice a payment paid ----
   {
     const reversed = [], closed = [];
+    const creditsCalls = [];
+    const creditsSeen = { disableByPaymentIntent: (...a) => { creditsCalls.push(["reversed", ...a]); return null; }, disputeClosed: (...a) => { creditsCalls.push(["closed", ...a]); return null; } };
     const stripe = { webhooks: { constructEvent: (body, sig, secret) => { if (sig !== "goodsig" || secret !== "whsec_test") throw new Error("bad signature"); return JSON.parse(body.toString()); } }, subscriptions: { retrieve: async (id) => ({ id, status: "active" }) } };
     process.env.STRIPE_WEBHOOK_SECRET = "whsec_test";
     const subs = createStripeSubscriptions({ stripe, baseUrl: "https://agent402.tools", storePath: join(dir, "subs.json"),
       onInvoicePaid: ({ invoiceId, product, amountUsd }) => sl.recordSale({ slug: product || "monitor", priceUsd: amountUsd, rail: "card", network: "stripe", payer: null, tx: invoiceId, wire: "stripe-subscription" }),
-      onChargeReversed: async (pi, type, reversal) => { reversed.push({ pi, type, reversal }); await sl.markCardChargeReversed([pi, ...(reversal?.invoiceIds || [])], type === "charge.dispute.created" ? { disputed: true } : { refundedUsd: reversal.amountRefundedCents / 100, fullyRefunded: reversal.fullyRefunded === true }); },
-      onDisputeClosed: async (pi, o) => { closed.push({ pi, o }); await sl.markCardDisputeClosed([pi, ...(o?.invoiceIds || [])], { won: o.won === true }); },
+      // The hooks server.js wires (src/card-reversal-hooks.js), with a credits store that records the call.
+      ...((h) => ({
+        onChargeReversed: async (pi, type, reversal) => { reversed.push({ pi, type, reversal }); return h.onChargeReversed(pi, type, reversal); },
+        onDisputeClosed: async (pi, o) => { closed.push({ pi, o }); return h.onDisputeClosed(pi, o); },
+      }))(createCardReversalHooks({ markCardChargeReversed: sl.markCardChargeReversed, markCardDisputeClosed: sl.markCardDisputeClosed, credits: () => creditsSeen })),
     });
     const send = (ev) => subs.handleWebhook(Buffer.from(JSON.stringify(ev)), "goodsig");
     const c0 = card();
@@ -147,6 +153,12 @@ try {
     ok(card().allTimeCount === c0.allTimeCount, "a disputed month leaves the line");
     await send({ id: "evt_d2", type: "charge.dispute.closed", data: { object: { id: "dp_1", charge: "ch_2", payment_intent: "pi_inv2", status: "won" } } });
     ok(closed.length === 1 && closed[0].o.invoiceIds?.includes("in_web2") && card().allTimeCount === c0.allTimeCount + 1, "a won dispute names the invoice and counts it again");
+    {
+      const { readFileSync: rd } = await import("node:fs");
+      const srvSrc = rd(new URL("../src/server.js", import.meta.url), "utf8");
+      ok(/\.\.\.createCardReversalHooks\(\{ markCardChargeReversed, markCardDisputeClosed, credits: \(\) => _credits \}\)/.test(srvSrc) && !/onChargeReversed:\s*async/.test(srvSrc) && !/onDisputeClosed:\s*async/.test(srvSrc), "server.js wires these same hooks into the Stripe webhook, with the ledger's own calls");
+    }
+    ok(creditsCalls.some((c) => c[0] === "reversed" && c[2] === "refunded") && creditsCalls.some((c) => c[0] === "reversed" && c[2] === "disputed") && creditsCalls.some((c) => c[0] === "closed"), `every reversal reaches the credits store after the ledger (${creditsCalls.map((c) => `${c[0]}:${c[2] ?? ""}`).join(", ")})`);
     // A pack payment is matched by its PaymentIntent directly.
     await send({ id: "evt_r2", type: "charge.refunded", data: { object: { id: "ch_3", payment_intent: "pi_pack", amount: 2000, amount_refunded: 500, refunded: false } } });
     ok(near(card().allTimeUsd, c0.allTimeUsd + 9 - 5) && card().allTimeCount === c0.allTimeCount + 1, "a partial pack refund through the webhook takes off what went back");

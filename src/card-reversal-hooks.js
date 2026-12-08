@@ -1,0 +1,36 @@
+// The Stripe webhook's reversal hooks (src/stripe-subscriptions.js
+// onChargeReversed, onDisputeClosed), as server.js wires them. A refunded or
+// disputed payment first marks the card sale it paid for (a report, a monitor
+// invoice or a credit pack) in the sale ledger, so the /revenue card payments
+// line counts only what was kept; then a credits pack's balance follows the
+// reversal. A dispute closed: won counts the sale again and gives back what it
+// alone held; lost takes the disputed payment off the balance. Accounting never
+// breaks the webhook. No store is read at import: the ledger calls and the
+// credits store are passed in (scripts/test-card-payments-line.js drives these
+// same hooks).
+
+/**
+ * @param {object} deps
+ * @param {(ids: string[], o: object) => any} deps.markCardChargeReversed
+ * @param {(ids: string[], o: object) => any} deps.markCardDisputeClosed
+ * @param {() => any} deps.credits the credits store, read at call time (null when off)
+ */
+export function createCardReversalHooks({ markCardChargeReversed, markCardDisputeClosed, credits }) {
+  return {
+    onChargeReversed: async (paymentIntent, type, reversal) => {
+      const disputed = type === "charge.dispute.created";
+      try {
+        await markCardChargeReversed([paymentIntent, ...(reversal?.invoiceIds || [])], disputed
+          ? { disputed: true }
+          : { refundedUsd: reversal?.amountRefundedCents == null ? null : Number(reversal.amountRefundedCents) / 100, fullyRefunded: reversal?.fullyRefunded === true });
+      } catch { /* accounting never breaks the webhook */ }
+      const c = credits();
+      return c ? c.disableByPaymentIntent(paymentIntent, disputed ? "disputed" : "refunded", reversal) : null;
+    },
+    onDisputeClosed: async (paymentIntent, outcome) => {
+      try { await markCardDisputeClosed([paymentIntent, ...(outcome?.invoiceIds || [])], { won: outcome?.won === true }); } catch { /* accounting never breaks the webhook */ }
+      const c = credits();
+      return c ? c.disputeClosed(paymentIntent, outcome) : null;
+    },
+  };
+}

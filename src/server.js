@@ -1072,6 +1072,7 @@ import { usdcDomainVerdict, usdcDomainMismatchDetail, unsignableByStockBuyer } f
 import { acceptsFromLive402 } from "./x402-live-quote.js";
 import { spend as sharedSpend, refund as sharedRefund, sharedLimitEnabled } from "./shared-limit.js";
 import { x402SalesWindow, operatorSalesByToolAsync, operatorSalesByWalletAsync } from "./sales-ledger.js";
+import { createCardReversalHooks } from "./card-reversal-hooks.js";
 import { isOwnCreditsKey } from "./own-sales.js";
 import { topExternalPayersAsync, payerPaidDays, externalReturnRateAsync, answerDigestWindow, recordSale, relabelCreditsTax, externalSalesForSlugs, salesSummary, salesSummaryAsync, salesBySourceAsync, externalByNetwork, externalByNetworkAsync, salesLedgerReady, externalTempoPayments, lightningSales, lightningDailyRevenue, mppSales, cardSales, markCardChargeReversed, markCardDisputeClosed, decideSales, SWEEP_DISTINCT_TOOLS_PER_DAY, mppTxHashes, txFromPaymentResponse, tempoDailyRevenue, tempoDailyRecordingSince, proofFeed, externalDailyRevenue, feedbackByTool, badFeedback, mppLedgerRows, mppAgentsWeekly, mppAgentsThisWeek as mppAgentsThisWeekCount, salesLedgerFlush, salesCohorts, returningBuyersAsync, funnelLedgerAsync, FUNNEL_MAX_DAYS, payerHasPaidSale, salesLedgerLoaded, firstPaidSaleAfterAsync, scoreboardLedgerAsync, buyerScorecardAsync, firstRecordedTs, amendPrivateRailSaleNet, privateRailSaleCount, payerHasPrivateRailSale, privateRailSlugWindow, saleRepeatStats, salesLedgerFilePath, markAwsSalesInternal, awsMarkRequestOf, awsSalesPage } from "./sales-ledger.js";
 import { correctServerLedger, summaryOf as saleRepeatsSummary } from "./sale-repeats-correction.js";
@@ -4167,23 +4168,11 @@ try {
     // _humanCheckout are wired below.
     onPaymentSession: (session) => (session?.metadata?.credits_pack && _credits ? _credits.claim(session.id)
       : session?.metadata?.product && _humanCheckout ? _humanCheckout.fulfill(session.id, { fresh: true }) : null),
-    // A refunded or disputed pack payment: the refunded amount leaves the key's
-    // balance; the key is disabled once the payment is fully reversed.
-    // The card sale it paid for (a report, an invoice or a pack) is marked in
-    // the sale ledger first, so the /revenue card payments line counts only
-    // what was kept.
-    onChargeReversed: async (paymentIntent, type, reversal) => {
-      const disputed = type === "charge.dispute.created";
-      try { await markCardChargeReversed([paymentIntent, ...(reversal?.invoiceIds || [])], disputed ? { disputed: true } : { refundedUsd: reversal?.amountRefundedCents == null ? null : Number(reversal.amountRefundedCents) / 100, fullyRefunded: reversal?.fullyRefunded === true }); } catch { /* accounting never breaks the webhook */ }
-      return _credits ? _credits.disableByPaymentIntent(paymentIntent, disputed ? "disputed" : "refunded", reversal) : null;
-    },
-    // A dispute closed: won gives back what it alone held; lost takes the
-    // disputed payment off the balance and releases the other payments' share.
-    // A won dispute's card sale counts again.
-    onDisputeClosed: async (paymentIntent, outcome) => {
-      try { await markCardDisputeClosed([paymentIntent, ...(outcome?.invoiceIds || [])], { won: outcome?.won === true }); } catch { /* accounting never breaks the webhook */ }
-      return _credits ? _credits.disputeClosed(paymentIntent, outcome) : null;
-    },
+    // A refunded or disputed payment marks its card sale in the ledger (the
+    // /revenue card payments line counts only what was kept), then a pack's
+    // balance follows it; a closed dispute counts a won sale again
+    // (src/card-reversal-hooks.js).
+    ...createCardReversalHooks({ markCardChargeReversed, markCardDisputeClosed, credits: () => _credits }),
     // A refund sent on request settles by its own status (src/credits.js settleRefund).
     onRefundUpdated: (refund) => (_credits ? _credits.settleRefund(refund) : null),
     // An early fraud warning freezes the key that payment loaded and refunds its unspent balance.
