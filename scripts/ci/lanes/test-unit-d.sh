@@ -344,6 +344,8 @@ t node scripts/test-package-integrity.js
 t node scripts/test-package-shed-retry.js
 # Every SOLD skill pack has a real step config (a pack without one answers 200 with 0/N steps and still charges — offline)
 t node scripts/test-skill-pack-steps.js
+# A skill pack is never less guarded than a step it runs (long-running, composite guard, windows, accepts; offline)
+t node scripts/test-pack-step-guards.js
 # Every skill-pack step sends only input keys its tool declares (boots its own FREE_MODE server on port 0)
 t node scripts/test-skill-step-inputs.js
 # The charge sentence prints on a route call and never inside a step (marks offline, then its own FREE_MODE server on port 0)

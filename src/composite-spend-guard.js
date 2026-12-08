@@ -26,6 +26,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 // to), else the Tempo sender, else the credits key, else the client IP (see
 // guardKey in server.js), so every buyer has a key.
 import { shared, sharedLimitsEnabled, sharedWrite, noteSharedLimitsDegraded } from "./shared-limits.js";
+import { packInherits } from "./pack-step-guards.js";
 const WINDOW_MS = Number(process.env.COMPOSITE_GUARD_WINDOW_MS) || 15 * 60_000;
 const MAX_FAILS = Number(process.env.COMPOSITE_GUARD_MAX_FAILS) || 3;
 const BLOCK_MS = Number(process.env.COMPOSITE_GUARD_BLOCK_MS) || 30 * 60_000;
@@ -214,7 +215,17 @@ export const LONG_RUNNING_SLUGS = new Set(["v1-videos", "image-animate", "v1-vid
  *  three of them as a rail that had silently gone away. The sweep was right to
  *  ask; the answer simply lived somewhere it could not reach. */
 export function isLongRunningSlug(slug) {
-  return EXPENSIVE_COMPOSITE_SLUGS.has(slug) || LONG_RUNNING_SLUGS.has(slug);
+  return ownLongRunning(slug) || packInherits(slug, ownLongRunning);
+}
+const ownLongRunning = (slug) => EXPENSIVE_COMPOSITE_SLUGS.has(slug) || LONG_RUNNING_SLUGS.has(slug);
+
+/** True for a route that runs expensive upstream work before settlement: a
+ *  slug in EXPENSIVE_COMPOSITE_SLUGS, or a skill pack that runs one as a step
+ *  (src/pack-step-guards.js), so buying the work through a pack meets the same
+ *  per-buyer bound, drain refusal and abort scope. Read this, never the set,
+ *  to ask whether a route is guarded. */
+export function isExpensiveCompositeSlug(slug) {
+  return EXPENSIVE_COMPOSITE_SLUGS.has(slug) || packInherits(slug, (s) => EXPENSIVE_COMPOSITE_SLUGS.has(s));
 }
 
 /** True when a route's handler spends before the buyer's own payment settles:

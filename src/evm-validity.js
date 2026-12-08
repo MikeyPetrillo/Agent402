@@ -45,6 +45,7 @@ import { EXPENSIVE_COMPOSITE_SLUGS } from "./composite-spend-guard.js";
 import { needsAsyncOrWait, slowSyncWindowSeconds, SLOW_ADVISE_SECONDS } from "./slow-sync-window.js";
 import { decodePaymentHeader } from "./payment-header.js";
 import { settleFirstClause } from "./settle-first-copy.js";
+import { packRunSeconds } from "./pack-step-guards.js";
 
 /** The reference facilitator refuses at verify AND at settle once validBefore < now + 6 s. */
 export const SETTLE_RULE_SECONDS = 6;
@@ -73,6 +74,15 @@ export const EVM_RUN_SECONDS = Object.freeze({
   // LARGE.TOTAL_MS) plus its last pages' parse and the answer.
   "site-crawl-large": 180,
 });
+
+/** A route's run seconds: its own EVM_RUN_SECONDS entry, else, for a skill
+ *  pack, what its steps' entries add up to (src/pack-step-guards.js), else 0.
+ *  Read this, never the table, to size a route's window. */
+export function evmRunSecondsFor(slug) {
+  if (typeof slug !== "string") return 0;
+  if (Object.hasOwn(EVM_RUN_SECONDS, slug)) return EVM_RUN_SECONDS[slug];
+  return packRunSeconds(slug, (s) => (Object.hasOwn(EVM_RUN_SECONDS, s) ? EVM_RUN_SECONDS[s] : 0));
+}
 
 /** The sentence a slow route's description carries (server.js appends it). */
 export function runTimeNote(seconds, { windowSeconds = slowSyncWindowSeconds(), settlesFirst = false } = {}) {
@@ -120,7 +130,7 @@ export function evmCredentialExpiry(headerValue) {
 /** Seconds of validity a payment for `slug` must still carry when it arrives,
  *  or 0 when the route has no floor. */
 export function requiredEvmSecondsFor(slug, maxTimeoutSeconds = DEFAULT_MAX_TIMEOUT_SECONDS) {
-  const run = Object.hasOwn(EVM_RUN_SECONDS, slug) ? EVM_RUN_SECONDS[slug] : 0;
+  const run = evmRunSecondsFor(slug);
   if (!(run > 0)) return 0;
   const cap = (Number(maxTimeoutSeconds) > 0 ? Number(maxTimeoutSeconds) : DEFAULT_MAX_TIMEOUT_SECONDS) - CLIENT_SLACK_SECONDS;
   const required = Math.min(run + SETTLE_RULE_SECONDS, cap);

@@ -57,7 +57,7 @@ import {
   mcpTasksEnabled, clientDeclaresTasks, createTaskStore, createTaskResult, detailedTask, taskAck, isTaskMethod, newRunKey,
 } from "./mcp-tasks.js";
 import { SKILLS_EXTENSION, mcpSkillsEnabled, isSkillMethod, skillUriOf, buildSkillSet, handleSkillsRpc } from "./mcp-skills.js";
-import { EXPENSIVE_COMPOSITE_SLUGS, isLongRunningSlug } from "./composite-spend-guard.js";
+import { isExpensiveCompositeSlug, isLongRunningSlug } from "./composite-spend-guard.js";
 import { registerProgressSink, throttledProgressWriter, progressView } from "./job-progress.js";
 import { tempoEnabled, pushHashOf, tempoOfferedFor, tempoCurrencyPhrase } from "./mpp-tempo.js";
 import { isIdentityBoundRoute } from "./payments.js";
@@ -1318,7 +1318,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
 
       // The composites, plus every route that runs as a job over HTTP
       // (src/slow-routes.js: the slow ones and the async-capable ones).
-      const taskEligible = Boolean(tasks) && (EXPENSIVE_COMPOSITE_SLUGS.has(entry.def.slug) || Boolean(entry.def.asyncProfile)) && clientDeclaresTasks({ _meta: { [CLIENT_CAPABILITIES_META]: declaredCapabilities } });
+      const taskEligible = Boolean(tasks) && (isExpensiveCompositeSlug(entry.def.slug) || Boolean(entry.def.asyncProfile)) && clientDeclaresTasks({ _meta: { [CLIENT_CAPABILITIES_META]: declaredCapabilities } });
       if (taskEligible) {
         const handle = await runAsTask(entry, meta, params, credentialHeader, ip, isNamed, startedAt, idempotencyKey, notifyEmailArg);
         if (handle) return handle;

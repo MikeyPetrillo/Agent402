@@ -26,7 +26,7 @@ import { mppEvmDiscoveryRails } from "./mpp-shim.js";
 import { stripeDiscoveryInfo } from "./mpp-stripe.js";
 import { mppOfferGateClause, mppOfferGateSentence } from "./mpp-offer-gate.js";
 import { mppLightningEnabled, lightningMinPriceUsd, lightningNetwork } from "./lightning-config.js";
-import { hasLastingEffect } from "./lasting-effect-slugs.js";
+import { hasLastingEffect } from "./hangup-forgiveness.js";
 import { mppSessionRouteOffers } from "./mpp-sessions.js";
 
 /** The Lightning method's discovery metadata, or null unless it is switched on

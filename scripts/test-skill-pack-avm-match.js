@@ -49,7 +49,12 @@ ok(packs.length >= 60, `the skill packs are built (${packs.length})`);
 {
   let matched = 0, priced = 0, controls = 0;
   const unmatched = [];
-  for (const pack of packs) {
+  // A pack with a long-running step is long-running itself (src/pack-step-guards.js):
+  // EVM exact only, so it offers no Algorand accept by design.
+  const longPacks = packs.filter((p) => isLongRunningSlug(p.slug));
+  ok(longPacks.length >= 1 && longPacks.every((p) => p.longRunning === true && acceptsForItem(p, rails).every((o) => o.network !== ALGO)), `a long-running pack offers no Algorand accept (${longPacks.map((p) => p.slug).join(", ")})`);
+  const avmPacks = packs.filter((p) => !isLongRunningSlug(p.slug));
+  for (const pack of avmPacks) {
     const options = acceptsForItem(pack, rails).filter((o) => o.network === ALGO);
     if (options.length !== 1) { unmatched.push(`${pack.slug}: ${options.length} Algorand options`); continue; }
     const requirements = await server.buildPaymentRequirementsFromOptions(options, { adapter: { req: {} } });
@@ -66,9 +71,9 @@ ok(packs.length >= 60, `the skill packs are built (${packs.length})`);
     const otherPayer = { ...payment, accepted: { ...payment.accepted, extra: { ...payment.accepted.extra, feePayer: PAYTO } } };
     if (!server.findMatchingRequirements(requirements, offByOne) && !server.findMatchingRequirements(requirements, otherPayer)) controls++;
   }
-  ok(unmatched.length === 0, `every pack's echoed Algorand accept matches the requirement the paid request rebuilds (${matched}/${packs.length})${unmatched.length ? `: ${unmatched.slice(0, 5).join("; ")}` : ""}`);
-  ok(priced === packs.length, `...each at the pack price in micro-USDC, to our payTo, with the facilitator's fee payer (${priced}/${packs.length})`);
-  ok(controls === packs.length, `...and an echo one unit off or naming another fee payer matches nothing (${controls}/${packs.length})`);
+  ok(unmatched.length === 0, `every pack's echoed Algorand accept matches the requirement the paid request rebuilds (${matched}/${avmPacks.length})${unmatched.length ? `: ${unmatched.slice(0, 5).join("; ")}` : ""}`);
+  ok(priced === avmPacks.length, `...each at the pack price in micro-USDC, to our payTo, with the facilitator's fee payer (${priced}/${avmPacks.length})`);
+  ok(controls === avmPacks.length, `...and an echo one unit off or naming another fee payer matches nothing (${controls}/${avmPacks.length})`);
 }
 
 // ---- the five routes with no Algorand accept are expected by design ----

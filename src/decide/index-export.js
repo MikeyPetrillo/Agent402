@@ -21,13 +21,13 @@ import { unpackRequestContract } from "../request-contract.js";
 import { dispatchable } from "../tools/route-execute.js";
 import { routeExcludedCategory } from "../route-category.js";
 import { sellerListedOnly } from "../router-listed-only.js";
-import { EXPENSIVE_COMPOSITE_SLUGS } from "../composite-spend-guard.js";
+import { isExpensiveCompositeSlug } from "../composite-spend-guard.js";
 import { responseOff, responseOnce } from "../response-events.js";
 
 /** Whether POST /api/decide/execute can run this tool as a step: the router's
  *  dispatch rules, and no report product or per-request-priced tier (those
  *  are planned, but called directly). */
-export const executableStep = (def) => dispatchable(def).ok && typeof def?.tierQuote !== "function" && !EXPENSIVE_COMPOSITE_SLUGS.has(def?.slug);
+export const executableStep = (def) => dispatchable(def).ok && typeof def?.tierQuote !== "function" && !isExpensiveCompositeSlug(def?.slug);
 
 export const EXPORT_SLICE_MS = 8;
 const yieldLoop = () => new Promise((r) => setImmediate(r));

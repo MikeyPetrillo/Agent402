@@ -54,7 +54,7 @@
 // never refused, and a wallet already read keeps its quote: one caller naming
 // unused wallets spends its own share, not everyone's.
 import { METERED_SLUGS } from "./metered-slugs.js";
-import { hasLastingEffect } from "./lasting-effect-slugs.js";
+import { hasLastingEffect } from "./hangup-forgiveness.js";
 import { payerFromRequest, paymentHeaderOf, paymentSchemeOf } from "./payer.js";
 import { decodePaymentHeader } from "./payment-header.js";
 import { limiterKey } from "./rate-limit.js";

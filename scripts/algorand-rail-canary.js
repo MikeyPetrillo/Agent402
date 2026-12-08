@@ -89,6 +89,9 @@ import { createHmac } from "node:crypto";
 // from the server's own definition of an identity-bound route.
 import { isIdentityBoundRoute } from "../src/payments.js";
 import { isLongRunningSlug } from "../src/composite-spend-guard.js";
+// The skill packs' step lists, so a pack with a long-running step reads as
+// long-running here as it does on the server (src/pack-step-guards.js).
+import "../src/tools/skill-runner.js";
 import { railsReportSubcentPause } from "../src/avm-sponsorship.js";
 import { openapiReader, resolveReplayableInput } from "./lib/replayable-example.js";
 

@@ -37,6 +37,8 @@ import { capturePostHogPackStep } from "../posthog.js";
 import { callerInputError } from "../caller-input-errors.js";
 import { runAsCallerOf } from "../dispatch-caller.js";
 import { withoutChargeClaim, notChargedHere, runAsStep } from "../not-charged.js";
+import { registerPackSteps, inheritedDefFields } from "../pack-step-guards.js";
+import { isLongRunningSlug } from "../composite-spend-guard.js";
 
 // Cap for the media-pipeline URL→base64 bridge below. Must route through
 // safeFetch (SSRF guard + size cap), never raw fetch — the URL is caller-supplied.
@@ -1963,6 +1965,12 @@ export const PACK_STEPS = {
   // ──────────────────────────────────────────────────────────────────────
 };
 
+// Every pack's route carries the guards of the steps it runs (long-running,
+// the composite spend guard, a lasting effect, the validity windows):
+// src/pack-step-guards.js reads these step lists, registered as this module
+// loads, before any route is built or paid.
+registerPackSteps(PACK_STEPS);
+
 // character-sheet: the prompts and the answer's reuse fields.
 const CHARACTER_MAX_CHARS = 1_500;
 const STYLE_MAX_CHARS = 500;
@@ -2415,7 +2423,15 @@ export function buildSkillTools({ getCatalog, inlineHandlers = {} }) {
     // field is a declared optional output, never a key of the example: a
     // pack whose credited step was refused still answers 200 without it.
     const packCredits = [...new Set(pack.toolSlugs.map((s) => toolBySlug.get(s)?.credit).filter((c) => typeof c === "string" && c))];
+    // What the steps' definitions say of payment (a wallet of ours spent, an
+    // outside seller paid, the only networks served) the pack says too.
+    const stepFields = inheritedDefFields((PACK_STEPS[slug]?.steps || []).map((st) => toolBySlug.get(st.slug)));
+    // A pack with a long-running step is long-running (EVM exact only), as
+    // server.js marks every such route; said here too, so the definition is
+    // whole before the catalog reads it.
+    if (isLongRunningSlug(`skill-${slug}`)) stepFields.longRunning = true;
     return {
+      ...stepFields,
       route,
       name: `Skill: ${pack.title}`,
       slug: `skill-${slug}`,

@@ -94,7 +94,7 @@ import { startSolanaLeaderboard, getSolanaLeaderboardSnapshot, solanaEvidenceByO
 import { creditFromTx as solanaCreditFromTx } from "./solana-buyer.js";
 import { historyAwareRpc, solanaHistoryStatus } from "./solana-history-rpc.js";
 import { evmLogsStatus } from "./evm-logs-rpc.js";
-import { compositeGuardBlocked, compositeGuardRetryAfterSeconds, compositeGuardAlarmStatus, recordCompositeSpendFailure, OWN_GLOBAL_BOUND_SLUGS, recordCompositeSpendSuccess, EXPENSIVE_COMPOSITE_SLUGS, isLongRunningSlug, spendsBeforeSettlement, _compositeGuardState, compositeUsageSnapshot, withCompositeContext } from "./composite-spend-guard.js";
+import { compositeGuardBlocked, compositeGuardRetryAfterSeconds, compositeGuardAlarmStatus, recordCompositeSpendFailure, OWN_GLOBAL_BOUND_SLUGS, recordCompositeSpendSuccess, isExpensiveCompositeSlug, isLongRunningSlug, spendsBeforeSettlement, _compositeGuardState, compositeUsageSnapshot, withCompositeContext } from "./composite-spend-guard.js";
 import { gatewaySettleBreakerCheck, gatewaySettleFailuresStatus, setGatewaySettleBreakerSalesLedger, gatewaySettleFirstPlan, noteSettleFirst, setUnsettledRunListener, setSettleFirstRouteReader } from "./gateway-settle-breaker.js";
 import { armSettleFirst, disarmSettleFirst, settleFirstStarted, markSettledFirst, settledFirstOf, setSettleFirstAmbient, setPaidBeforeRunAmbient, scopePaidBeforeRun, markFinalBeforeHandler, settleFirstRefusal, isSettleFirstRefusal, settleFirstRefusalOf, settleFirstFailedNote, markExactRequired, settledFirstResendOf, markSettledFirstResend, isSettleFirstFailedRefund, SETTLE_FIRST_RESEND_HOLD, resendSpentBody } from "./settle-first.js";
 import { RETRY_SAME_PAYMENT } from "./payment-reject.js";
@@ -594,7 +594,7 @@ import { activeStockAdapter, stockDataEnabled, stockToolServed, selectedStockPro
 import { phaseArrivalMiddleware, markPaidHandlerStart, markCoverRefusalLine, paidPhaseSummary, hangupWaitOf } from "./paid-phase-timing.js";
 import { slowPaidMsFromEnv, slowPaidVerdict, recentSlowPaidCalls } from "./slow-paid-calls.js";
 import { assertAvmValidityCovers } from "./avm-validity.js";
-import { assertEvmValidityCovers, EVM_RUN_SECONDS, runTimeNote } from "./evm-validity.js";
+import { assertEvmValidityCovers, evmRunSecondsFor, runTimeNote } from "./evm-validity.js";
 import { createAsyncJobs, wantsAsync } from "./async-jobs.js";
 import { isOwnReplay } from "./own-replay.js";
 import { providerRegionsMiddleware, providerRegionGate, modelRefusal, outsideProviderRegions, answerBlockedHere, KEPT_ANSWER_REFUSAL } from "./provider-regions.js";
@@ -2967,9 +2967,9 @@ for (const def of Object.values(CATALOG)) {
   // (see acceptsForItem) and no Tempo challenge (see mpp-tempo).
   if (isLongRunningSlug(def.slug)) def.longRunning = true;
   // A slow route says how long it can take, from the same run budget the
-  // payment window is sized to (EVM_RUN_SECONDS), so an agent sets a client
+  // payment window is sized to (evmRunSecondsFor), so an agent sets a client
   // timeout that outlasts it instead of hanging up and losing the answer.
-  const runS = EVM_RUN_SECONDS[def.slug];
+  const runS = evmRunSecondsFor(def.slug);
   if (runS && !def.runSeconds) {
     def.runSeconds = runS;
     // Before a source's attribution, which stays the last sentence (the listing cut keeps a trailing credit whole).
@@ -4854,7 +4854,7 @@ let draining = false;
 // it holds in every mode; the dispatcher carries the same check as a
 // belt for anything that reaches it another way. 503 = never charged.
 const COMPOSITE_METHOD_PATHS = new Set(
-  Object.entries(CATALOG).filter(([, d]) => EXPENSIVE_COMPOSITE_SLUGS.has(d.slug)).map(([route]) => route)
+  Object.entries(CATALOG).filter(([, d]) => isExpensiveCompositeSlug(d.slug)).map(([route]) => route)
 );
 app.use((req, res, next) => {
   if (!draining) return next();
@@ -12937,7 +12937,7 @@ function withToolCallLog(slugOf, handler) {
 async function admitPaidRun(req, res, def) {
   if (FREE_MODE || !def || isComputePayable(def) || !ownTrue(req, "__a402Dispatched")) return null;
   // The resend of a payment already settled first takes no new money: no cover.
-  const release = settledFirstResendOf(req) ? null : await admitCoveredRun(req, { expensive: EXPENSIVE_COMPOSITE_SLUGS.has(def.slug), arrivedAt: req.__a402ArrivedAt });
+  const release = settledFirstResendOf(req) ? null : await admitCoveredRun(req, { expensive: isExpensiveCompositeSlug(def.slug), arrivedAt: req.__a402ArrivedAt });
   if (release && !onResponseEnd(req, res, release)) release();
   await gatewaySettleBreakerCheck(req, { global: false });
   return release;
@@ -13379,7 +13379,7 @@ for (const tool of ALL_KIT) {
       // run; record the outcome on finish (only a genuine spend counts as a fail,
       // a paid 200 is a settled outcome beside it). Registered before the handler so it fires even if
       // the handler throws. Same doctrine as the external-spend guard below.
-      if (EXPENSIVE_COMPOSITE_SLUGS.has(tool.slug)) {
+      if (isExpensiveCompositeSlug(tool.slug)) {
         // Belt for the global drain middleware: a composite that reaches the
         // dispatcher while draining is refused here too (503, not charged).
         if (draining) {
@@ -13538,12 +13538,12 @@ for (const tool of ALL_KIT) {
       // byte AND the run holds a forgiveness ticket): then no new paid
       // upstream call starts and the one in flight is cut off. A run without a
       // ticket is settled whether or not the buyer stays, so it runs to the end.
-      if (EXPENSIVE_COMPOSITE_SLUGS.has(tool.slug)) {
+      if (isExpensiveCompositeSlug(tool.slug)) {
         const ctl = new AbortController();
         clientGoneCtl = ctl;
         responseOnce(res, "close", () => { if (chargeCancelledForClientGone(req)) ctl.abort(clientGoneError()); });
       }
-      const result = EXPENSIVE_COMPOSITE_SLUGS.has(tool.slug)
+      const result = isExpensiveCompositeSlug(tool.slug)
         ? await runInAbortableScope(() => runAsCallerOf(req, () => runAsRouteCall(() => tool.handler(input, req))), { signal: clientGoneCtl.signal })
         : await runAsCallerOf(req, () => runAsRouteCall(() => tool.handler(input, req)));
       coverRelease?.settling?.();

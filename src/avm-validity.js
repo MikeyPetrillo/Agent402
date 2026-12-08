@@ -17,6 +17,7 @@ import algosdk from "algosdk";
 import { paymentHeaderOf } from "./payer.js";
 import { ALGORAND_ALGOD_BASES, getJsonAcross } from "./revenue-live.js";
 import { decodePaymentHeader } from "./payment-header.js";
+import { packRunSeconds } from "./pack-step-guards.js";
 
 const AVG_ROUND_SECONDS = 2.8;
 
@@ -58,7 +59,10 @@ export const SLOW_TOOL_SECONDS = {
   "dub": 60,
 };
 
-export const requiredSecondsFor = (slug) => SLOW_TOOL_SECONDS[slug] ?? DEFAULT_REQUIRED_SECONDS;
+// A skill pack needs the window its steps need (src/pack-step-guards.js: a
+// chain's steps one after another, so their sum), never less than the default.
+export const requiredSecondsFor = (slug) => (Object.hasOwn(SLOW_TOOL_SECONDS, slug) ? SLOW_TOOL_SECONDS[slug] : null)
+  ?? Math.max(DEFAULT_REQUIRED_SECONDS, packRunSeconds(slug, (s) => (Object.hasOwn(SLOW_TOOL_SECONDS, s) ? SLOW_TOOL_SECONDS[s] : 0)));
 
 /**
  * Extract lastValid (bigint) of the buyer's payment txn from an x402 payment
