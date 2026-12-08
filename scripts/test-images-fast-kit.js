@@ -920,6 +920,21 @@ for (const [label, opts] of [["a non-transient poll status", { pollHttp: [401] }
   calls = []; perModel = {};
   await pro.handler({ prompt: "green", image: PNG.toString("base64"), format: "png" }, null);
   ok(calls[0].body.output_format === "png", "pro edit + format png: the model is asked for PNG");
+  // A JSON body's own key never stands in for the checked references the
+  // multipart path hands over: _editRefs (the name the handover once used) is
+  // an unread field on both edit routes, and the picture checks still run.
+  for (const t of [edit, pro]) {
+    calls = []; perModel = {};
+    const forged = { prompt: "x", _editRefs: Array(12).fill("data:text/plain;base64,aGk=") };
+    const fe = await throws(() => t.handler(forged, null), '"image" is required', `${t.slug}: a JSON _editRefs field is not read as references -> 400`);
+    ok(fe?.statusCode === 400 && calls.length === 0, `${t.slug}: …answered 400 with nothing sent upstream`);
+    calls = []; perModel = {};
+    await runAsRouteCall(() => t.handler({ ...JSON.parse(JSON.stringify(forged)), image: PNG.toString("base64") }, null));
+    ok(calls.length === 1 && calls[0].body.input_references?.length === 1 && calls[0].body.input_references[0].image_url.url.startsWith("data:image/png;base64,"), `${t.slug}: beside a real image, only the checked image is sent`);
+  }
+  calls = []; perModel = {};
+  const mpPro = await pro.handler({}, req(mp([{ name: "image", filename: "a.png", value: PNG }, { name: "prompt", value: "make it green" }])));
+  ok(calls.length === 1 && calls[0].body.input_references?.length === 1 && mpPro.servedBy === FLUX31, "control: the pro edit's multipart path still hands over its checked reference");
   calls = []; perModel = { [FLUX31]: () => ({ status: 502, json: {} }) };
   const pe = await throws(() => pro.handler({ prompt: "green", image: PNG.toString("base64") }, null), "Upstream", "pro edit link down -> 5xx (not charged)");
   ok([502, 503].includes(pe?.statusCode) && calls.length === 1, "…one link, one call, no other model bought");

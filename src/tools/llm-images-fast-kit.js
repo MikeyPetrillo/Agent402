@@ -559,7 +559,7 @@ function decodeReference(v, label) {
  *  named in ignoredParams and not read). Each is a data URL, or `{ url }`
  *  for a picture the handler reads from its https URL. */
 function editReferences(input) {
-  if (input._editRefs) return input._editRefs;
+  if (Array.isArray(input[EDIT_REFS])) return input[EDIT_REFS];
   const raw = input.image !== undefined ? input.image : input.images;
   const list = raw === undefined ? [] : Array.isArray(raw) ? raw : [raw];
   if (!list.length) throw bad('"image" is required - one to four reference images, each an https URL, base64 or a data: URL (or a multipart "image" file)');
@@ -574,6 +574,10 @@ async function resolveEditReferences(refs) {
   if (!OPENROUTER_KEY()) throw bad("LLM gateway not configured (OPENROUTER_API_KEY unset)", 503);
   return Promise.all(refs.map((r, i) => (typeof r === "string" ? r : readPicture(r, editPictureOptions(refs.length > 1 ? `image ${i + 1}` : "image")).then((p) => p.dataUrl))));
 }
+// The references a multipart body's file part made, already judged
+// (referenceDataUrl), handed to the handler under a Symbol: no JSON body can
+// carry this key, so a caller's own field never stands in for checked references.
+const EDIT_REFS = Symbol("editRefs");
 /** OpenAI's images.edit() sends multipart/form-data: an `image` file part plus
  *  `prompt` (and fields it ignores here). One file part, by the parser's
  *  design; send JSON for more than one reference. */
@@ -585,7 +589,7 @@ export function editInputFromMultipart(req) {
   if (!file) throw bad('multipart body has no "image" file part');
   const input = { ...fields };
   delete input.image; delete input["image[]"];
-  input._editRefs = [referenceDataUrl(file.buf, "image")];
+  input[EDIT_REFS] = [referenceDataUrl(file.buf, "image")];
   return input;
 }
 
