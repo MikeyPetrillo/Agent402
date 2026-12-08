@@ -98,7 +98,7 @@ const faqs = () => [
 // The paid seller reads: demand, payability and the outside audit. Prices come
 // from the catalog the server passes in, never typed.
 const SELLER_TOOLS = [
-  ["bestsellers", "What agents pay for on this catalog, ranked by buyers, sales or revenue, with each tool's trend, read from our sales ledger."],
+  ["bestsellers", "What agents pay for on this catalog, ranked by buyers, sales or buyer diversity, with each tool's trend, read from our sales ledger."],
   ["demand-radar", "What agents asked this server for and did not find, ranked by cluster."],
   ["seller-payability", "Buys one call from your endpoint and reports every leg, from the 402 to the settlement receipt."],
   ["x402-audit", "Grades any x402 endpoint's payment security from the outside, without paying it."],

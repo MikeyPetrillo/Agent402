@@ -1,7 +1,7 @@
 // Offline unit tests for the bestsellers catalog-demand tool
 // (src/tools/x402-kit.js computeBestsellers + sales-ledger externalSlugWindow)
-// — ranking lenses, trend-vs-previous-window math, organic score, revenue
-// share, clamps, empty-ledger resilience, the isSelf honesty flag, the
+// — ranking lenses (the refused 'usd' lens included), trend-vs-previous-window
+// math, organic score, no dollar figure per tool, clamps, empty-ledger resilience, the isSelf honesty flag, the
 // window query's internal/rail filtering, and the wallet-only (pay-per-call)
 // registration in pow.js. No network; DB tests use a throwaway SQLite file
 // via SALES_LEDGER_DB (set BEFORE import, same pattern as test-sales-ledger).
@@ -15,7 +15,8 @@ import { join } from "node:path";
 const dir = mkdtempSync(join(tmpdir(), "a402-bestsellers-"));
 process.env.SALES_LEDGER_DB = join(dir, "test-bestsellers.db");
 
-const { computeBestsellers, clampBestsellerDays } = await import("../src/tools/x402-kit.js");
+const { computeBestsellers, clampBestsellerDays, BESTSELLER_SORTS } = await import("../src/tools/x402-kit.js");
+const { X402_TOOLS } = await import("../src/tools/x402-kit.js");
 const { recordSale, externalSlugWindow, firstRecordedTs } = await import("../src/sales-ledger.js");
 const { WALLET_ONLY_SLUGS } = await import("../src/pow.js");
 
@@ -43,11 +44,19 @@ const NOW = Date.parse("2026-07-16T00:00:00Z");
   ok(byBuyers.bestsellers[0].slug === "crowd-pick", "sort=buyers ranks the nine-wallet tool over the one-whale tool");
   const bySales = computeBestsellers(rows, [], { sort: "sales" }, { now: NOW });
   ok(bySales.bestsellers[0].slug === "whale-magnet", "sort=sales ranks by volume");
-  const byUsd = computeBestsellers(rows, [], { sort: "usd" }, { now: NOW });
-  ok(byUsd.bestsellers[0].slug === "big-ticket", "sort=usd ranks by revenue");
+  for (const s of ["usd", "USD", "Usd"]) {
+    let err = null;
+    try { computeBestsellers(rows, [], { sort: s }, { now: NOW }); } catch (e) { err = e; }
+    ok(err?.statusCode === 400 && /"sort" accepts "buyers", "sales", "organic"/.test(err.message), `sort=${s} answers 400 naming the accepted values (${err?.statusCode} ${err?.message})`);
+  }
+  ok(BESTSELLER_SORTS.join(",") === "buyers,sales,organic", "the accepted lenses are buyers, sales and organic");
   const byOrganic = computeBestsellers(rows, [], { sort: "organic" }, { now: NOW });
   ok(byOrganic.bestsellers[0].slug === "crowd-pick", "sort=organic ranks by buyer diversity");
-  ok(computeBestsellers(rows, [], { sort: "bogus" }, { now: NOW }).sort === "buyers", "unknown sort falls back to buyers (echoed)");
+  // Controls: every other value is answered exactly as before.
+  ok(computeBestsellers(rows, [], { sort: "bogus" }, { now: NOW }).sort === "buyers", "control: unknown sort falls back to buyers (echoed)");
+  ok(computeBestsellers(rows, [], { sort: "" }, { now: NOW }).sort === "buyers", "control: empty sort falls back to buyers");
+  ok(computeBestsellers(rows, [], { sort: "usdc" }, { now: NOW }).sort === "buyers", "control: a value that only contains usd falls back to buyers");
+  ok(computeBestsellers(rows, [], { sort: "SALES" }, { now: NOW }).sort === "sales", "control: lens names stay case-insensitive");
   ok(byBuyers.bestsellers.every((r, i) => r.rank === i + 1), "rows carry 1-based rank");
 }
 
@@ -56,10 +65,11 @@ const NOW = Date.parse("2026-07-16T00:00:00Z");
   const out = computeBestsellers([row("vin-decode", 14, 0.056, 6), row("hash", 6, 0.006, 6)], [], {}, { now: NOW });
   const vd = out.bestsellers.find((r) => r.slug === "vin-decode");
   ok(vd.organicScore === 0.4286, `organicScore = buyers/sales (got ${vd.organicScore})`);
-  ok(vd.avgTicketUsd === 0.004, `avgTicketUsd = revenue/sales (got ${vd.avgTicketUsd})`);
-  ok(vd.revenueShare === Number((0.056 / 0.062).toFixed(4)), `revenueShare is the slice of window revenue (got ${vd.revenueShare})`);
+  const usdKeys = (o) => Object.keys(o).filter((k) => /usd|revenue|ticket|share|price|amount/i.test(k));
+  ok(out.bestsellers.every((r) => usdKeys(r).length === 0), `no row carries a dollar figure (got ${JSON.stringify(out.bestsellers.map(usdKeys))})`);
   ok(vd.firstAt === "2026-07-05T00:00:00.000Z" && vd.lastAt === "2026-07-14T00:00:00.000Z", "first/last sale timestamps ride each row");
-  ok(out.totals.sales === 20 && out.totals.revenueUsd === 0.062 && out.totals.distinctTools === 2, "totals aggregate over ALL rows, not just the top-N");
+  ok(out.totals.sales === 20 && out.totals.distinctTools === 2, "totals aggregate over ALL rows, not just the top-N");
+  ok(usdKeys(out.totals).length === 0 && usdKeys(out).length === 0, `the envelope carries no dollar figure (${JSON.stringify(out.totals)})`);
   // organicScore clamps at 1 even if buyers somehow exceeds sales.
   const clamped = computeBestsellers([row("odd", 2, 0.01, 5)], [], {}, { now: NOW });
   ok(clamped.bestsellers[0].organicScore === 1, "organicScore clamps to 1");
@@ -112,7 +122,7 @@ const NOW = Date.parse("2026-07-16T00:00:00Z");
   ok(empty.totals.sales === 0 && empty.totals.distinctTools === 0 && empty.bestsellers.length === 0, "empty rows → zero totals, empty list");
   ok(empty.recordingSince === null && typeof empty.note === "string" && typeof empty.generatedAt === "string", "empty envelope keeps recordingSince/note/generatedAt keys");
   const junk = computeBestsellers([{}, null, { slug: "ok", sales: "3", revenue: null, buyers: undefined }], null, {}, { now: NOW });
-  ok(junk.bestsellers.every((r) => Number.isFinite(r.sales) && Number.isFinite(r.revenueUsd)), "malformed rows coerce cleanly (no NaN)");
+  ok(junk.bestsellers.every((r) => Number.isFinite(r.sales) && Number.isFinite(r.buyers) && Number.isFinite(r.organicScore)), "malformed rows coerce cleanly (no NaN)");
 }
 
 // --- externalSlugWindow: the data feed's filtering (throwaway DB) ---------------------
@@ -134,6 +144,20 @@ const NOW = Date.parse("2026-07-16T00:00:00Z");
   ok(Math.abs(rows[0].revenue - 0.016) < 1e-9, `window revenue sums external money rows (got ${rows[0].revenue})`);
   ok(externalSlugWindow(Date.now() + 1000, Date.now() + 2000).length === 0, "out-of-window query → no rows (half-open [since, until))");
   ok(typeof firstRecordedTs() === "number", "firstRecordedTs reports the ledger's first row");
+}
+
+// --- the published definition: no revenue lens on any surface it feeds ------------
+{
+  const def = X402_TOOLS.find((t) => t.slug === "bestsellers");
+  ok(def && def.price === "$0.005", `bestsellers keeps its price (${def?.price})`);
+  ok(JSON.stringify(def.discovery.inputSchema.properties.sort.enum) === JSON.stringify(BESTSELLER_SORTS), "the inputSchema enum is the accepted lenses");
+  const published = JSON.stringify({ d: def.description, p: def.pageSummary || "", s: def.discovery });
+  ok(!/'usd'|"usd"|usd=|revenue|revenueUsd|revenueShare|avgTicketUsd/i.test(published), "description, schema and examples name no usd lens and no per-tool revenue");
+  let err = null;
+  try { await def.handler({ sort: "usd" }); } catch (e) { err = e; }
+  ok(err?.statusCode === 400, `the handler refuses sort=usd before reading the ledger (${err?.statusCode})`);
+  const okRun = await def.handler({ sort: "sales", days: 7 });
+  ok(okRun.sort === "sales" && Array.isArray(okRun.bestsellers), "control: the handler answers sort=sales");
 }
 
 // --- wallet-only registration (paid-intelligence layer, never PoW-farmable) -----------
