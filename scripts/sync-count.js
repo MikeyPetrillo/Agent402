@@ -27,7 +27,7 @@
 //      literal "500+ ready tools" supporting line, and its H1 no tool count
 //      at all: marketing leads with the payment and trust layer, and the
 //      flagship surface can't silently drift back to an exact count.
-import { spawn } from "node:child_process";
+import { bootServer } from "./lib/boot-server.js";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { waitUntil } from "./lib/wait-until.js";
@@ -63,35 +63,41 @@ export function packBrandViolation(packs) {
 }
 
 async function main() {
-  const PORT = 3199;
-
-  const srv = spawn(process.execPath, ["src/server.js"], { env: { ...process.env, FREE_MODE: "true", PORT: String(PORT) }, stdio: "ignore" });
+  // A port-0 boot with file stores of its own (scripts/lib/boot-server.js):
+  // a fixed port collided with another local run, and the shared /tmp
+  // stores held other runs' files; a boot that fails says why.
+  let srv;
+  try { srv = await bootServer({ env: { FREE_MODE: "true" } }); }
+  catch (e) { console.error(`sync-count: the server did not boot: ${String(e?.message || e).slice(0, 600)}`); process.exit(2); }
+  const BASE = srv.url;
+  // A failure sets the exit code and returns, so the server is stopped before exit.
+  let exitCode = 0;
   try {
     let total = 0;
     await waitUntil(async () => {
-      try { total = (await (await fetch(`http://127.0.0.1:${PORT}/health`)).json())?.meta?.toolCount || 0; } catch { /* booting */ }
+      try { total = (await (await fetch(`${BASE}/health`)).json())?.meta?.toolCount || 0; } catch { /* booting */ }
       return total > 0;
     }, { deadlineMs: 120_000, stepMs: 500 });
-    if (!total) { console.error("sync-count: could not read the tool count from /health inside the 120 s deadline"); process.exit(2); }
+    if (!total) { console.error("sync-count: could not read the tool count from /health inside the 120 s deadline"); { exitCode = 2; return; } }
 
     let packs = 0;
     try {
-      const sp = await (await fetch(`http://127.0.0.1:${PORT}/api/skill-packs.json`)).json();
+      const sp = await (await fetch(`${BASE}/api/skill-packs.json`)).json();
       packs = (sp?.packs || []).length;
     } catch {}
-    if (!packs) { console.error("sync-count: could not read the pack count from /api/skill-packs.json"); process.exit(2); }
+    if (!packs) { console.error("sync-count: could not read the pack count from /api/skill-packs.json"); { exitCode = 2; return; } }
 
     // 1. THE FLOOR
     const floor = floorViolation(total);
-    if (floor) { console.error(floor); process.exit(1); }
+    if (floor) { console.error(floor); { exitCode = 1; return; } }
 
     // 2. HONESTY of the evergreen claim
     const brand = brandViolation(total);
-    if (brand) { console.error(brand); process.exit(1); }
+    if (brand) { console.error(brand); { exitCode = 1; return; } }
 
     // 2b. HONESTY of the pack claim, on the same terms as the tool claim.
     const packBrand = packBrandViolation(packs);
-    if (packBrand) { console.error(packBrand); process.exit(1); }
+    if (packBrand) { console.error(packBrand); { exitCode = 1; return; } }
 
     // 3. ANCHOR: the README's lead carries the evergreen "500+ ready tools"
     // supporting line, never an exact count that would rot as the catalog
@@ -102,13 +108,14 @@ async function main() {
     const readmeLead = readme.split(/\n## /)[0];
     if (!readmeLead.includes(claim) || /\d+\+? (ready )?tools/.test(readmeH1)) {
       console.error(`sync-count: the README lead no longer carries the evergreen "${claim}" line, or its H1 names a tool count; restore it (exact counts on marketing surfaces are banned; runtime surfaces derive the real number).`);
-      process.exit(1);
+      { exitCode = 1; return; }
     }
 
     console.log(`sync-count: OK — catalog has ${total.toLocaleString("en-US")} entries (${total - packs} tools + ${packs} skill packs); the "${claim}" claim is honest and above the ${CATALOG_FLOOR}-entry floor. Marketing surfaces are evergreen — nothing to rewrite.`);
   } finally {
-    srv.kill("SIGKILL");
+    await srv.stop();
   }
+  if (exitCode) process.exit(exitCode);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main();
