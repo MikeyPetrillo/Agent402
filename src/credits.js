@@ -68,7 +68,7 @@ import { creditCentsOf, paidShareOf, cashValueMicroOf } from "./credits-paid-sha
 import { screenAddresses } from "./sanctions-screen.js";
 import { sanctionsAddressListed } from "./tools/sanctions-kit.js";
 import { blockedWalletAmong } from "./wallet-blocklist-extra.js";
-import { recordSanctionsEvent } from "./sanctions-events.js";
+import { recordSanctionsEvent, sanctionsEventPaymentRefs } from "./sanctions-events.js";
 import { NON_PROGRAM_COUNTRIES } from "./sanctioned-regions.js";
 
 // A credits checkout billed in or started from a country under comprehensive
@@ -179,6 +179,9 @@ export { creditsDailyMaxCents };
 // "refused-personal" is a personal-use purchase billed outside the US, started outside it, or paid with a card issued elsewhere.
 // "refused-pregion" is a personal-use purchase, while personal use is offered
 // everywhere, billed in or started from a region under comprehensive US sanctions.
+// The sanctions event a claim refusal's held refund writes (refuseAndRefund):
+// its paymentRef is the session id, read back by refusalsToRefund.
+const HELD_REFUSAL_VIA = "credits-refusal";
 const REFUSAL_KINDS = { personal: "refused-personal", personalRegion: "refused-pregion", limit: "refused", taxId: "refused-taxid", refunded: "refused-refunded", cap: "refused-cap", topup: "refused-topup", review: "refused-review" };
 // WHAT A KEY WAS BOUGHT FOR: the buyer's answer at checkout, kept on the key.
 // A key with no answer, or bought before personal use was sold, is a business key.
@@ -523,7 +526,7 @@ function servedWithoutRun(req, res) {
     || String(res.getHeader?.("X-Idempotent-Replay") || "").toLowerCase() === "true";
 }
 
-export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLowBalance = null, onReceipt = null, onNewKey = null, onSpendLimit = null, onTaxVerified = null, tagSecret = null, recordSanctions = recordSanctionsEvent, now = () => Date.now(), log = console.log }) {
+export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLowBalance = null, onReceipt = null, onNewKey = null, onSpendLimit = null, onTaxVerified = null, tagSecret = null, recordSanctions = recordSanctionsEvent, heldRefusalRefs = () => sanctionsEventPaymentRefs({ kind: "blocked-payment", via: HELD_REFUSAL_VIA }), now = () => Date.now(), log = console.log }) {
   const dir = storeDir || DEFAULT_DIR();
   try { ensurePrivateDir(dir); } catch { /* writes fail loudly below */ }
   const SESSIONS = join(dir, "_sessions.json"); // sessionId -> key hash (claim-once)
@@ -1158,7 +1161,13 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     if (usePg) await readyP();
     const idx = usePg ? (await pgGet("_sessions")) || {} : sessionsIdx();
     const t = now();
-    return Object.entries(idx).filter(([sessionId, v]) => !heldRefusals.has(sessionId) && (refusalOutcome(v) === "failed" || (refusalOutcome(v) === "pending" && t - pendingSince(v) > STUCK_MS))).map(([sessionId]) => sessionId);
+    // A session a claim refusal held as blocked property is never owed, even
+    // when its "blocked" outcome could not be written: its sanctions event
+    // (written either way, read from the events' own store) keeps it off this
+    // list after a restart, and this process's own set while it runs.
+    let heldByEvent = new Set();
+    try { heldByEvent = await heldRefusalRefs(); } catch (e) { log(`[credits] the held-refusal sanctions events could not be read (${String(e?.message || e).slice(0, 80)}); only this process's holds are applied`); }
+    return Object.entries(idx).filter(([sessionId, v]) => !heldRefusals.has(sessionId) && !heldByEvent.has(sessionId) && (refusalOutcome(v) === "failed" || (refusalOutcome(v) === "pending" && t - pendingSince(v) > STUCK_MS))).map(([sessionId]) => sessionId);
   }
   /** After a by-hand refund of a refused session. */
   async function markRefusalRefunded(sessionId) { await setRefusal(String(sessionId), "refunded"); }
@@ -1341,7 +1350,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       if (!written) { heldRefusals.add(sessionId); log(`[credits] session ${sessionId}: held as blocked property, but its outcome could NOT be written; it is held from the owed list in this process - record it as blocked by hand and send nothing`); }
       let row = null;
       try {
-        row = await recordSanctions({ kind: "blocked-payment", address: screen.wallet, rail: "stripe-crypto", network: String(screen.crypto?.network || "") || null, asset: String(screen.crypto?.token_currency || "") || null, amount: (screen.cents / 100).toFixed(2), amountUsd: screen.cents / 100, route: "credits refusal", via: "credits-claim", detail: `credits session ${sessionId}, payment ${paymentIntent} refused (${why}): the paying wallet is on a sanctions list; held as blocked property, nothing sent` });
+        row = await recordSanctions({ kind: "blocked-payment", paymentRef: sessionId, address: screen.wallet, rail: "stripe-crypto", network: String(screen.crypto?.network || "") || null, asset: String(screen.crypto?.token_currency || "") || null, amount: (screen.cents / 100).toFixed(2), amountUsd: screen.cents / 100, route: "credits refusal", via: HELD_REFUSAL_VIA, detail: `credits session ${sessionId}, payment ${paymentIntent} refused (${why}): the paying wallet is on a sanctions list; held as blocked property, nothing sent` });
       } catch { row = null; }
       log(`[credits] session ${sessionId} refused (${why}): the paying wallet is on a sanctions list; held as blocked property (not refunded)${row ? ", sanctions event recorded" : ", but its sanctions event was NOT recorded; record it by hand"}`);
       return refusedAnswer(`${REFUSAL_KINDS.review}:blocked`);

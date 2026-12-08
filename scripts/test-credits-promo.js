@@ -411,6 +411,38 @@ delete process.env.CREDITS_PERSONAL_US;
     const owedLater = await cr.refusalsToRefund();
     Date.now = realNow;
     ok(held5.refunded === false && refunds.length === r5 && !owedLater.includes("cs_rs5"), `a held refusal whose blocked outcome cannot be written sends nothing and is never listed owed, even a day later (${owedLater.includes("cs_rs5")})`);
+    // Durable: the same, written through the real sanctions-event store, then
+    // a restart (a fresh credits instance over the same store, the events
+    // module re-read from its file): the row is still never listed owed,
+    // because its sanctions event names the session.
+    {
+      const SE = await import("../src/sanctions-events.js");
+      process.env.SANCTIONS_EVENTS_FILE = join(TMP, "sanctions-events.jsonl");
+      SE.__resetSanctionsEventsForTests();
+      const crA = createCredits({ stripe, baseUrl: B, storeDir: join(TMP, "credits"), log: () => {}, onLoad: () => {}, onDebit: () => {} });
+      session("cs_rs6", { charge: crypto(LISTED), email: "rs6@x.com" });
+      crA._internals.failNextRefusalWrites(3);
+      const r6 = refunds.length;
+      const held6 = await crA._internals.refuseAndRefund("cs_rs6", "pi_cs_rs6", "refused-review", "fraud_warning");
+      crA._internals.failNextRefusalWrites(0);
+      await SE.flushSanctionsEvents();
+      SE.__resetSanctionsEventsForTests();
+      const crB = createCredits({ stripe, baseUrl: B, storeDir: join(TMP, "credits"), log: () => {}, onLoad: () => {}, onDebit: () => {} });
+      const realNow2 = Date.now;
+      Date.now = () => realNow2() + 24 * 3600 * 1000;
+      const owedAfterRestart = await crB.refusalsToRefund();
+      Date.now = realNow2;
+      ok(held6.refunded === false && refunds.length === r6 && !owedAfterRestart.includes("cs_rs6") && (await SE.sanctionsEventPaymentRefs({ kind: "blocked-payment", via: "credits-refusal" })).has("cs_rs6"),
+        `after a restart the held refusal is still not listed owed: its sanctions event names the session (${owedAfterRestart.includes("cs_rs6")})`);
+      // Control: a pending refusal with no such event is listed owed a day later.
+      await crB._internals.refuseSession("cs_rs7", "refused-review");
+      Date.now = () => realNow2() + 24 * 3600 * 1000;
+      const owedControl = await crB.refusalsToRefund();
+      Date.now = realNow2;
+      ok(owedControl.includes("cs_rs7"), "control: a pending refusal with no sanctions event is listed owed after its grace");
+      delete process.env.SANCTIONS_EVENTS_FILE;
+      SE.__resetSanctionsEventsForTests();
+    }
     session("cs_rs2", { charge: crypto("0x00000000000000000000000000000000000000f2"), email: "ru2@x.com" });
     readFails.pi_cs_rs2 = 5;
     const r1 = refunds.length;
