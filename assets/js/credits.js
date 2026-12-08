@@ -1,6 +1,56 @@
-// /credits behavior: start a Stripe Checkout for a credit pack, signed in. External file
-// (site CSP drops inline script).
+// /credits behavior: the "What will your agent do?" picker answers as its
+// boxes change (the same answer the server draws for the form with no script,
+// src/credits-coverage.js recommendPack), and a pack's button starts a Stripe
+// Checkout, signed in. External file (site CSP drops inline script).
 (function () {
+  // The smallest pack that lasts `days` at the pace (calls a day spread evenly
+  // over the jobs picked, every job when none is), else the largest.
+  function recommend(jobs, packs, paces, days, picked, paceId) {
+    var use = jobs.filter(function (j) { return picked.indexOf(j.id) >= 0; });
+    if (!use.length) use = jobs;
+    var pace = paces.filter(function (p) { return p.id === paceId; })[0] || paces.filter(function (p) { return p.id === "dozens"; })[0];
+    if (!use.length || !packs.length || !pace) return null;
+    var mean = use.reduce(function (a, j) { return a + j.priceUsd; }, 0) / use.length;
+    var daily = pace.perDay * mean;
+    var pick = packs.filter(function (k) { return k.usd / daily >= days; })[0] || packs[packs.length - 1];
+    return { pack: pick.id, usd: pick.usd, perDay: pace.perDay, days: pick.usd / daily, lasts: lastsWords(pick.usd / daily) };
+  }
+  function lastsWords(d) {
+    if (!(d > 0)) return "";
+    if (d < 1) return "less than a day";
+    if (d < 14) { var n = Math.floor(d); return "about " + n + " day" + (n === 1 ? "" : "s"); }
+    if (d < 60) return "about " + Math.floor(d / 7) + " weeks";
+    if (d < 365) return "about " + Math.floor(d / 30) + " months";
+    return "over a year";
+  }
+  if (typeof window !== "undefined") window.a402CreditsRecommend = recommend;
+  if (typeof document === "undefined") return;
+
+  var form = document.getElementById("pick-form"), out = document.getElementById("pick-result");
+  if (form && out) {
+    var data = function (k) { try { return JSON.parse(form.getAttribute("data-" + k) || "[]"); } catch (e) { return []; } };
+    var jobs = data("jobs"), packs = data("packs"), paces = data("paces"), days = Number(form.getAttribute("data-days")) || 30;
+    var draw = function () {
+      var picked = [].slice.call(form.querySelectorAll('input[name="jobs"]:checked')).map(function (i) { return i.value; });
+      var paceIn = form.querySelector('input[name="pace"]:checked');
+      var r = recommend(jobs, packs, paces, days, picked, paceIn ? paceIn.value : "dozens");
+      document.querySelectorAll(".cr-pack").forEach(function (li) {
+        var on = !!r && li.getAttribute("data-pack") === r.pack;
+        li.classList.toggle("sel", on);
+        var b = li.querySelector("[data-pack-buy]");
+        if (b) { b.classList.toggle("btn-primary", on); b.classList.toggle("btn-secondary", !on); }
+      });
+      out.textContent = "";
+      if (!r) return;
+      var a = document.createElement("a"); a.href = "#pack-" + r.pack; a.textContent = "$" + r.usd + " pack";
+      out.appendChild(document.createTextNode("The ")); out.appendChild(a);
+      out.appendChild(document.createTextNode(" fits: at about " + r.perDay + " calls a day it lasts " + r.lasts + "."));
+      try { if (window.a402BindWidows) window.a402BindWidows(out); } catch (e) {}
+    };
+    form.addEventListener("change", draw);
+    form.addEventListener("submit", function (e) { e.preventDefault(); draw(); if (history.replaceState) { var q = new URLSearchParams(new FormData(form)).toString(); history.replaceState(null, "", "/credits?" + q + "#pick"); } });
+  }
+
   document.querySelectorAll("[data-pack-buy]").forEach(function (btn) {
     btn.addEventListener("click", async function () {
       var pack = btn.dataset.packBuy;

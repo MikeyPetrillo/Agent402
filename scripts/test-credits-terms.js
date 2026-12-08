@@ -323,12 +323,21 @@ ok(stripe._last.metadata.terms === creditsTermsVersion(), `the checkout records 
   // The starter packs: the two smallest, on offer, each one key's whole balance.
   ok(CREDIT_PACKS["credits-5"]?.cents === 500 && CREDIT_PACKS["credits-10"]?.cents === 1000, "the $5 and $10 starter packs are in the pack table");
   ok(["credits-20", "credits-50", "credits-100"].every((k) => k in CREDIT_PACKS), "the existing packs stay");
+  // The $15 pack: between the $10 and $20 packs, on offer under the default caps,
+  // minting a key that holds exactly $15.
+  const keys = Object.keys(CREDIT_PACKS);
+  ok(CREDIT_PACKS["credits-15"]?.cents === 1500 && keys.indexOf("credits-15") === keys.indexOf("credits-10") + 1 && keys.indexOf("credits-20") === keys.indexOf("credits-15") + 1, "the $15 pack sits between the $10 and $20 packs (smallest first)");
+  ok(keys.every((k, i) => i === 0 || CREDIT_PACKS[keys[i - 1]].cents < CREDIT_PACKS[k].cents), "the pack table stays smallest first");
+  ok("credits-15" in sellablePacks(), "the $15 pack is on offer");
+  paid("cs_s15", "credits-15", "pi_s15", "s15@x.com");
+  const S15 = await cr.claim("cs_s15");
+  ok(S15.status === "minted" && S15.balanceUsd === 15, "the $15 pack mints a key holding exactly $15");
   ok("credits-5" in sellablePacks() && "credits-10" in sellablePacks(), "the starter packs are on offer");
   paid("cs_s5", "credits-5", "pi_s5", "s5@x.com"); paid("cs_s10", "credits-10", "pi_s10", "s10@x.com");
   const S5 = await cr.claim("cs_s5"), S10 = await cr.claim("cs_s10");
   ok(S5.status === "minted" && S5.balanceUsd === 5 && S10.status === "minted" && S10.balanceUsd === 10 && S5.key !== S10.key, "each starter pack mints its own key holding exactly the pack");
   ok((await cr.claim("cs_s5")).key === undefined, "a starter pack's key is shown once");
-  ok(Object.values(CREDIT_PACKS).every((p) => p.cents <= creditsBalanceMaxCents() && typeof p.note === "string" && p.note.length > 10), "every pack fits the $100 cap and carries its own card note");
+  ok(Object.values(CREDIT_PACKS).every((p) => p.cents <= creditsBalanceMaxCents() && typeof p.label === "string" && p.label.length > 2), "every pack fits the $100 cap and carries its own name (what it covers is counted from the catalog, scripts/test-credits-coverage.js)");
 }
 
 // ---- /terms and /privacy: switch-on text matches the code, switch-off unchanged ---

@@ -191,8 +191,11 @@ export function scheduleOpenMeteoBootRead({ freeMode = false, env = process.env,
 // another. Bounded by count and by bytes; the oldest entry leaves first.
 // Geocoding has its own place cache above; air quality is read fresh.
 // OPEN_METEO_READ_CACHE=off reads every request upstream.
-//   forecast  5 minutes: current conditions come from 15-minute data and the
-//             models refresh hourly
+//   forecast  5 minutes: the models refresh hourly
+//   current  60 seconds: weather-current's read of the current conditions
+//             (a forecast read kept under its own life, cacheAs "current"),
+//             so a buyer asking for conditions now gets a read at most about
+//             a minute old
 //   ensemble 15 minutes: the ensemble runs refresh every 6 to 12 hours
 //   archive  60 minutes: the archive gains a day at a time
 //   previousRuns 15 minutes, seasonal and satellite 60 minutes: each gains a
@@ -201,14 +204,17 @@ export function scheduleOpenMeteoBootRead({ freeMode = false, env = process.env,
 //   flood    60 minutes: GloFAS runs once a day
 //   historicalForecast 60 minutes: gains a day at a time
 //   elevation 24 hours: the terrain model does not change
-export const OPEN_METEO_CACHE_TTL_MS = Object.freeze({ forecast: 5 * 60_000, ensemble: 15 * 60_000, archive: 60 * 60_000, previousRuns: 15 * 60_000, seasonal: 60 * 60_000, satellite: 60 * 60_000, marine: 15 * 60_000, flood: 60 * 60_000, historicalForecast: 60 * 60_000, elevation: 24 * 60 * 60_000 });
+export const OPEN_METEO_CACHE_TTL_MS = Object.freeze({ forecast: 5 * 60_000, current: 60_000, ensemble: 15 * 60_000, archive: 60 * 60_000, previousRuns: 15 * 60_000, seasonal: 60 * 60_000, satellite: 60 * 60_000, marine: 15 * 60_000, flood: 60 * 60_000, historicalForecast: 60 * 60_000, elevation: 24 * 60 * 60_000 });
 export const OPEN_METEO_CACHE_MAX = 2000;
 export const OPEN_METEO_CACHE_MAX_BYTES = 32 * 1024 * 1024;
 const readCache = new Map(); // key -> { at, ttl, html }
 let readCacheBytes = 0;
 const readCacheOn = () => String(process.env.OPEN_METEO_READ_CACHE ?? "").trim().toLowerCase() !== "off";
 /** The sentence a cached tool's listing carries: how old an answer can be. */
-export const cacheNote = (api) => `Cached for up to ${Math.round(OPEN_METEO_CACHE_TTL_MS[api] / 60_000)} minutes.`;
+export const cacheNote = (api) => {
+  const ms = OPEN_METEO_CACHE_TTL_MS[api];
+  return ms < 2 * 60_000 ? `Cached for up to ${Math.round(ms / 1000)} seconds.` : `Cached for up to ${Math.round(ms / 60_000)} minutes.`;
+};
 function readCacheKey(api, path, params) {
   const q = [...new URLSearchParams(params)].filter(([k]) => k !== "apikey").sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   return `${api} ${path}?${new URLSearchParams(q)}`;
@@ -219,10 +225,13 @@ function readCacheDrop(key) {
   readCache.delete(key);
   readCacheBytes -= hit.html.length;
 }
-function readCacheGet(key) {
+function readCacheGet(key, maxMs = Infinity) {
   const hit = readCache.get(key);
   if (!hit) return null;
   if (Date.now() - hit.at >= hit.ttl) { readCacheDrop(key); return null; }
+  // A copy kept under a longer life does not answer a read that asks for a
+  // shorter one (it stays for the callers it was kept for).
+  if (Date.now() - hit.at >= maxMs) return null;
   // The answer built from it says when Open-Meteo was read (src/read-time.js).
   noteSourceRead(hit.at);
   return hit.html;
@@ -241,11 +250,14 @@ export function _openMeteoCacheStats() { return { entries: readCache.size, bytes
 // weather-hourly hit exactly this shape live in CI (a plain 15s timeout,
 // zero retries previously; api.open-meteo.com answered fine on a later
 // attempt). retryTransient never retries a deterministic 4xx or a 429.
-export async function openMeteoJson(api, path, params, env = process.env) {
+// `cacheAs` names a shorter cache life than the API's own (a key of
+// OPEN_METEO_CACHE_TTL_MS): the read is kept, and a kept copy answers it, for
+// no longer than that.
+export async function openMeteoJson(api, path, params, env = process.env, { cacheAs = api } = {}) {
   const req = openMeteoRequest(api, path, params, env);
-  const ttl = readCacheOn() ? OPEN_METEO_CACHE_TTL_MS[api] : 0;
+  const ttl = readCacheOn() ? Math.min(OPEN_METEO_CACHE_TTL_MS[api], OPEN_METEO_CACHE_TTL_MS[cacheAs] ?? OPEN_METEO_CACHE_TTL_MS[api]) : 0;
   const cacheKey = ttl ? readCacheKey(api, path, params) : null;
-  const kept = cacheKey ? readCacheGet(cacheKey) : null;
+  const kept = cacheKey ? readCacheGet(cacheKey, ttl) : null;
   if (kept !== null) return JSON.parse(kept);
   let html;
   try {
@@ -472,7 +484,7 @@ export const WEATHER_TOOLS = [
     category: "data",
     price: "$0.002",
     description:
-      `Current weather conditions for any location on Earth: temperature, feels-like, humidity, wind speed/direction/gusts, precipitation, cloud cover, pressure, and human-readable condition. Global coverage by coordinates or place name; no account needed. ${cacheNote("forecast")} ?lat=48.86&lon=2.35 or ?place=Paris. ${OPEN_METEO_ATTRIBUTION}`,
+      `Current weather conditions for any location on Earth: temperature, feels-like, humidity, wind speed/direction/gusts, precipitation, cloud cover, pressure, and human-readable condition. Global coverage by coordinates or place name; no account needed. ${cacheNote("current")} ?lat=48.86&lon=2.35 or ?place=Paris. ${OPEN_METEO_ATTRIBUTION}`,
     tags: ["weather", "current", "temperature", "wind", "global"],
     discovery: {
       input: { lat: 48.8566, lon: 2.3522 },
@@ -511,7 +523,7 @@ export const WEATHER_TOOLS = [
         wind_speed_unit: tempUnit === "fahrenheit" ? "mph" : "kmh",
         timezone: "auto",
       });
-      const data = await openMeteoJson("forecast", "/v1/forecast", params);
+      const data = await openMeteoJson("forecast", "/v1/forecast", params, process.env, { cacheAs: "current" });
       if (!data?.current) throw bad("Open-Meteo returned no current data", 502);
       const c = data.current;
       return {

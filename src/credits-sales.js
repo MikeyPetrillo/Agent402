@@ -60,6 +60,27 @@ export const sanctionedCountry = (country) => typeof country === "string" && san
 // paid (src/credits.js paidCentsOf).
 export const creditsPromoCodesOn = () => creditsSalesEnabled() && String(process.env.CREDITS_PROMO_CODES || "").trim() === "on";
 export const PROMO_CODE_NOTE = "Have a code? Enter it at checkout.";
+// FEEDBACK. The support mailbox (COMPANY_MAILBOXES.operator, src/company.js)
+// and the mailto link the balance page and the key email carry: its subject
+// names the balance by its public key id (the first 12 hex characters of the
+// key's hash, as /credits/account and the operator view show it), never the
+// key. Anything that is not such an id is left out of the subject.
+export const CREDITS_HELP_EMAIL = "help@agent402.tools";
+const SHORT_KEY_ID_RE = /^[0-9a-f]{12}$/;
+export const creditsFeedbackSubject = (keyId) => (SHORT_KEY_ID_RE.test(String(keyId ?? "")) ? `Credits feedback, key ${keyId}` : "Credits feedback");
+export const creditsFeedbackHref = (keyId) => `mailto:${CREDITS_HELP_EMAIL}?subject=${encodeURIComponent(creditsFeedbackSubject(keyId))}`;
+// CRYPTO (USDC) AT CHECKOUT. Off unless CREDITS_CRYPTO=on, and then only while
+// credits are on sale: the pack and top-up checkouts offer the account's
+// stablecoin payment method, and every surface that says how credits are
+// bought names it. Off, those checkouts exclude it and every page says card
+// only. A payment made with it is handled whichever way the switch reads
+// (src/credits.js walletOfCharge).
+export const creditsCryptoOn = () => creditsSalesEnabled() && String(process.env.CREDITS_CRYPTO || "").trim() === "on";
+/** How credits are bought, as every surface that says it words it. */
+export const creditsPayPhrase = () => (creditsCryptoOn() ? "card or crypto (USDC)" : "card");
+/** What a pack or top-up checkout sends Stripe about payment methods: off,
+ *  the stablecoin method is excluded, so no checkout offers what no page says. */
+export const creditsCheckoutMethodFields = () => (creditsCryptoOn() ? {} : { excluded_payment_method_types: ["crypto"] });
 /** Whether a checkout offers personal use: the switch, and a buyer the CDN
  *  places in the US (src/buyer-location.js); with CREDITS_PERSONAL_ALL, any
  *  buyer the CDN does not place in a sanctioned region. */

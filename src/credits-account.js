@@ -46,7 +46,7 @@ import { SKIP_UPDATE } from "./json-document.js";
 import { cleanSaleSource } from "./sale-source.js";
 import { escapeHtml, headerText } from "./email-text.js";
 import { creditsGuards } from "./credits-guards.js";
-import { CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, personalUseOffered, personalUseNote, creditsPersonalAllOn } from "./credits-sales.js";
+import { CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, personalUseOffered, personalUseNote, creditsPersonalAllOn, CREDITS_HELP_EMAIL, creditsFeedbackHref } from "./credits-sales.js";
 import { saleLocationOf } from "./buyer-location.js";
 import { CREDITS_CLOSED } from "./wind-down.js";
 import { shared, createMemoryLimits } from "./shared-limits.js";
@@ -548,7 +548,7 @@ export function historyCsv(h) {
  * A purchase (buy, top-up) also needs `buyOn()`: while the service winds
  * down the page keeps serving the balances it holds and sells nothing.
  */
-export function mountCreditsAccount(app, { express, account, credits, baseUrl, salesOn, buyOn = salesOn, clientIp, page, writeLimiter, packs, capUsd, log = console.log }) {
+export function mountCreditsAccount(app, { express, account, credits, baseUrl, salesOn, buyOn = salesOn, clientIp, page, writeLimiter, packs, capUsd, callsLeftOf = () => null, log = console.log }) {
   const siteOrigin = (() => { try { return new URL(baseUrl).origin; } catch { return ""; } })();
   const secure = /^https:/i.test(baseUrl);
   const cookie = (v, maxAgeS) => `${ACCOUNT_COOKIE}=${v}; Path=${ACCOUNT_PATH}; HttpOnly; SameSite=Strict; Max-Age=${maxAgeS}${secure ? "; Secure" : ""}`;
@@ -569,6 +569,8 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
     return email;
   };
   const keyIdOf = (v) => (KEY_ID_RE.test(String(v || "")) ? String(v) : null);
+  // A balance as calls left; a reading that fails leaves the line out.
+  const safeCallsLeft = (usd, used) => { try { return callsLeftOf(usd, used || []); } catch { return null; } };
   const limited = (req, res) => {
     const rl = writeLimiter?.check(clientIp(req));
     if (!rl?.limited) return false;
@@ -651,7 +653,7 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
     const list = packs();
     const continuePack = chosen && list.some((p) => p.id === chosen) ? chosen : null;
     const balances = await credits.balancesForEmail(email);
-    noStore(res).json({ email, ...(balances.some((b) => b.use === "personal") ? { use: "personal" } : {}), ...(personalUseOffered(saleLocationOf(req).buyerCountry) ? { useNote: `At checkout, pick business or builder use, or personal use${creditsPersonalAllOn() ? "" : " (US only)"}. ${personalUseNote()}` } : {}), balances, packs: list, capUsd: capUsd(), lowNoticeUsd: lowBalanceUsd(), inactiveNote: CREDITS_INACTIVE_SENTENCE, ...(continuePack ? { continuePack } : {}) });
+    noStore(res).json({ email, ...(balances.some((b) => b.use === "personal") ? { use: "personal" } : {}), ...(personalUseOffered(saleLocationOf(req).buyerCountry) ? { useNote: `At checkout, pick business or builder use, or personal use${creditsPersonalAllOn() ? "" : " (US only)"}. ${personalUseNote()}` } : {}), balances: balances.map(({ usedMost, ...b }) => ({ ...b, ...((c) => (c ? { callsLeft: c } : {}))(b.disabled || b.refund ? null : safeCallsLeft(b.balanceUsd, usedMost)), feedback: { email: CREDITS_HELP_EMAIL, href: creditsFeedbackHref(b.keyId) } })), balancePage: `${baseUrl}${ACCOUNT_PATH}`, packs: list, capUsd: capUsd(), lowNoticeUsd: lowBalanceUsd(), inactiveNote: CREDITS_INACTIVE_SENTENCE, ...(continuePack ? { continuePack } : {}) });
   });
   app.get(`${ACCOUNT_PATH}/history.json`, async (req, res, next) => {
     if (!salesOn()) return next();

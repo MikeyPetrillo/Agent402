@@ -55,7 +55,7 @@
     if (tpl) root.appendChild(tpl.content.cloneNode(true));
     bind(root);
     // A buyer who tapped a pack is still buying it: the page says which one.
-    var pack = /^credits-(5|10|20|50|100)$/.exec(chosenPack), h1 = document.querySelector(".hero h1"), lede = document.querySelector(".hero .lede");
+    var pack = /^credits-(\d{1,3})$/.exec(chosenPack), h1 = document.querySelector(".hero h1"), lede = document.querySelector(".hero .lede");
     if (pack && h1 && lede) {
       h1.textContent = "Buy $" + pack[1] + " of credits.";
       lede.textContent = "Sign in with your email, then pay by card.";
@@ -169,6 +169,8 @@
     var card = h("div", { class: "acct-card", "data-key": b.keyId });
     card.appendChild(h("div", { class: "acct-head" }, [h("h2", { class: "acct-name", text: balanceName(b) }), h("span", { class: "acct-state " + st[1], text: st[0] })]));
     card.appendChild(h("div", { class: "acct-amt", text: usdFine(b.balanceUsd) }));
+    // The balance in calls (src/credits-coverage.js callsLeft): by the tools this key used most, else the typical jobs.
+    if (b.callsLeft && b.callsLeft.text) card.appendChild(h("p", { class: "acct-calls", text: b.callsLeft.text + "." }));
     card.appendChild(h("div", { class: "acct-meta" }, [
       h("span", { text: "Key id " + b.keyId }), b.use === "personal" ? h("span", { text: "Personal use" }) : null, h("span", { text: "Loaded " + usd(b.loadedUsd) }), h("span", { text: "Spent " + usdFine(b.spentUsd) }),
       b.heldUsd > 0 ? h("span", { text: "Held " + usdFine(b.heldUsd) }) : null, h("span", { text: (b.calls || 0) + " calls" }),
@@ -241,6 +243,8 @@
     var hist = h("div");
     card.appendChild(hist);
     historyBlock(b.keyId, hist);
+    // The mailto the server built: its subject names the public key id only.
+    if (b.feedback && /^mailto:/.test(String(b.feedback.href || ""))) card.appendChild(h("p", { class: "note" }, ["Questions or feedback? ", h("a", { href: b.feedback.href, text: b.feedback.email })]));
     return card;
   }
   // A new balance: each purchase issues its own key, shown once after paying.

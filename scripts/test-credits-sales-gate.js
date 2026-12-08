@@ -248,19 +248,27 @@ try {
   const pageOnRes = await fetch(`${B}/credits`);
   const pageOn = await pageOnRes.text();
   ok(pageOnRes.status === 200 && !/noindex/.test(robotsMeta(pageOn)), `/credits is 200 and indexable when sales are on (got "${robotsMeta(pageOn)}")`);
-  ok(!/not on sale/.test(descOf(pageOn)) && /\$20/.test(descOf(pageOn)), `/credits describes the purchase when sales are on ("${descOf(pageOn).slice(0, 40)}...")`);
+  ok(!/not on sale/.test(descOf(pageOn)) && /\$2 to \$100/.test(descOf(pageOn)), `/credits describes the purchase when sales are on ("${descOf(pageOn).slice(0, 40)}...")`);
   // The starter packs, read from the pack table on every surface that sells.
   const { CREDIT_PACKS } = await import("../src/credits.js");
   const dollars = Object.values(CREDIT_PACKS).map((p) => `$${p.cents / 100}`);
-  ok(dollars[0] === "$5" && dollars[1] === "$10", "the pack table starts with the $5 and $10 starter packs");
-  ok(/^Buy \$5, \$10, \$20, \$50 or \$100 by card/.test(descOf(pageOn)), `/credits description lists every pack, starters first ("${descOf(pageOn).slice(0, 50)}...")`);
-  for (const [key, p] of Object.entries(CREDIT_PACKS)) ok(pageOn.includes(`data-pack-buy="${key}"`) && pageOn.includes(`Buy $${p.cents / 100} of credits`) && pageOn.includes(p.note), `/credits sells the ${key} pack with its own note`);
+  ok(dollars.join() === "$2,$5,$10,$15,$20,$50,$100", `the pack table is the ladder $2 to $100, smallest first (${dollars.join()})`);
+  ok(/^Buy \$2 to \$100 of credits by card/.test(descOf(pageOn)), `/credits description names the packs' range, smallest first ("${descOf(pageOn).slice(0, 50)}...")`);
+  for (const [key, p] of Object.entries(CREDIT_PACKS)) ok(pageOn.includes(`data-pack-buy="${key}"`) && pageOn.includes(`>Buy $${p.cents / 100}</button>`) && new RegExp(`id="pack-${key}"[\\s\\S]*?<p class="cr-cov">About [0-9,]+ weather checks`).test(pageOn), `/credits sells the ${key} pack with what it covers`);
   const lds = [...pageOn.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].flatMap((m) => { try { const j = JSON.parse(m[1]); return Array.isArray(j["@graph"]) ? j["@graph"] : [j]; } catch { return []; } });
   const offers = lds.find((j) => j && j["@type"] === "Product" && Array.isArray(j.offers)) || {};
-  ok(Array.isArray(offers.offers) && offers.offers.map((o) => o.price).join() === "5.00,10.00,20.00,50.00,100.00", "the /credits structured data offers every pack at its table price");
-  ok(pricingOn.credits.packs.map((p) => `${p.pack}:${p.priceUsd}`).join() === "credits-5:5,credits-10:10,credits-20:20,credits-50:50,credits-100:100" && pricingOn.credits.checkout.body.pack === "credits-5", "/api/pricing lists the starter packs and its example checkout body names the smallest");
+  ok(Array.isArray(offers.offers) && offers.offers.map((o) => o.price).join() === "2.00,5.00,10.00,15.00,20.00,50.00,100.00", "the /credits structured data offers every pack at its table price");
+  ok(pricingOn.credits.packs.map((p) => `${p.pack}:${p.priceUsd}`).join() === "credits-2:2,credits-5:5,credits-10:10,credits-15:15,credits-20:20,credits-50:50,credits-100:100" && pricingOn.credits.checkout.body.pack === "credits-2", "/api/pricing lists the packs and its example checkout body names the smallest");
+  ok(pricingOn.credits.packs.every((p) => /^about [0-9,]+ weather checks, [0-9,]+ page reads, /.test(p.covers) && p.coversCalls.length >= 3) && typeof pricingOn.credits.coversRule === "string", "/api/pricing says what each pack covers, with the rule");
+  {
+    const info = JSON.parse((await rpc("tools/call", { name: "payment.info", arguments: {} }))?.result?.content?.[0]?.text || "{}");
+    const lines = info?.credits?.packsCover || [];
+    ok(lines.length === pricingOn.credits.packs.length && lines.every((l, i) => l === `$${pricingOn.credits.packs[i].priceUsd}: ${pricingOn.credits.packs[i].covers}`) && /\/credits\/account$/.test(info.credits.balancePage), `payment.info says what each pack covers, the same lines as /api/pricing (${lines[0]})`);
+    const llmsOn = await (await fetch(`${B}/llms-full.txt`)).text();
+    ok(lines.every((l) => llmsOn.includes(l)) && llmsOn.includes("Check a balance any time at "), "llms-full.txt carries the same pack lines and the balance page");
+  }
   const ogOn = await (await fetch(`${B}/og/credits.svg`)).text();
-  ok(/\$5, \$10, \$20, \$50 or \$100\./.test(ogOn), "the credits share card lists every pack, starters first, while sales are on");
+  ok(/\$2, \$5, \$10, \$15, \$20, \$50 or \$100\./.test(ogOn), "the credits share card lists every pack, starters first, while sales are on");
   const starter = await fetch(`${B}/credits/account/buy`, { method: "POST", headers: { "content-type": "application/json", "sec-fetch-site": "same-origin" }, body: JSON.stringify({ pack: "credits-5" }) });
   ok(starter.status === 401, `a starter pack purchase needs a signed-in balance page first (got ${starter.status})`);
   ok(/\/credits\/account\/buy$/.test(String(pricingOn.credits.checkout.url)) && /\/credits\/account$/.test(String(pricingOn.credits.checkout.signIn)), "/api/pricing names the signed-in purchase route");

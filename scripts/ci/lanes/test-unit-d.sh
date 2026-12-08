@@ -156,6 +156,8 @@ t node scripts/test-email-unsub-headers.js
 t node scripts/test-credits-sales-gate.js
 # While credits are on sale the home hero, /pricing, /docs, the 402 body and server.describe point at /credits; off, none do
 t node scripts/test-credits-discovery.js
+# What each credits pack covers, the /credits picker (with and without script), a balance as calls left, from listed tools only
+t node scripts/test-credits-coverage.js
 # Every 429 carries Retry-After: a static scan of src/ plus limiters past their bound on a booted FREE_MODE server
 t node scripts/test-retry-after-429.js
 # Every Stripe client sends the pinned API version, never the SDK default
