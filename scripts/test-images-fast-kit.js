@@ -345,6 +345,154 @@ process.env.OPENROUTER_API_KEY = "test-key";
   _resetListingCacheForTest(); listingReply = null;
 }
 
+// ---- failover:false and format (src/tools/image-output-options.js) ----
+// A buyer making a series pins the tier's first model (no style change
+// mid-series); a print buyer asks for PNG. Both are read before anything is
+// bought; neither changes the size or the link bodies a default call sends.
+{
+  const { imageTierHandler, imageLinksFor } = await import("../src/tools/llm-images-fast-kit.js");
+  const { imageOutputOptions, imageOutputOptionProperties } = await import("../src/tools/image-output-options.js");
+  const { validateImagesRequest } = await import("../src/tools/llm-gateway-kit.js");
+  const { sniffFormat, declaredDimensions } = await import("../src/tools/image-ops.js");
+  const { Jimp } = await import("jimp");
+  const PRO = "black-forest-labs/flux.2-pro", K4B = "black-forest-labs/flux.2-klein-4b";
+  // validation: every refusal is a 400 before any call
+  ok(JSON.stringify(imageOutputOptions({ prompt: "x" })) === JSON.stringify({ failover: true, format: null }), "no option: failover on, format unset (the default answer)");
+  ok(imageOutputOptions({ failover: false }).failover === false && imageOutputOptions({ failover: "false" }).failover === false && imageOutputOptions({ failover: "true" }).failover === true, "failover false (or the multipart string) pins the first model");
+  ok(imageOutputOptions({ format: "JPG" }).format === "jpeg" && imageOutputOptions({ format: "png" }).format === "png" && imageOutputOptions({ output_format: "png" }).format === "png", "format png/jpeg (jpg alias, OpenAI's output_format read the same)");
+  ok(imageOutputOptions({ output_format: "webp" }).format === null, "control: an output_format value outside png/jpeg is ignored as before, not refused");
+  calls = [];
+  await throws(() => validateImageTierRequest({ prompt: "a fox", failover: "no" }, "v1-images-pro"), '"failover" must be', "failover not a boolean -> 400");
+  await throws(() => validateImageTierRequest({ prompt: "a fox", format: "webp" }, "v1-images-fast"), '"format" must be "png" or "jpeg"', "format webp -> 400");
+  await throws(() => validateImageTierRequest({ prompt: "a fox", format: 7 }, "v1-images-fast"), '"format" must be', "format not a string -> 400");
+  await throws(() => validateImageTierRequest({ prompt: "a fox", format: "png", output_format: "jpeg" }, "v1-images-fast"), "different formats", "format and output_format disagree -> 400");
+  await throws(() => validateImagesRequest({ prompt: "a fox", failover: 0 }), '"failover" must be', "/v1/images/generations: failover not a boolean -> 400");
+  const e400 = await throws(() => bySlug("v1-images-pro").handler({ prompt: "a fox", format: "gif" }), '"format"', "handler: a bad format is refused");
+  ok(e400?.statusCode === 400 && calls.length === 0, "…400 with nothing fetched (refused before the settle point, never charged)");
+  const g = validateImagesRequest({ prompt: "a fox", failover: false, format: "jpeg" });
+  ok(g.failover === false && g.format === "jpeg" && validateImagesRequest({ prompt: "a fox" }).failover === undefined && validateImagesRequest({ prompt: "a fox" }).format === undefined, "/v1/images/generations reads both, and a plain body carries neither");
+  // every tier's listing documents both
+  for (const t of [...IMAGES_FAST_TOOLS.filter((x) => x.slug.startsWith("v1-images")), LLM_GATEWAY_TOOLS.find((x) => x.slug === "v1-images")]) {
+    const p = t.discovery.inputSchema.properties;
+    ok(p.failover?.type === "boolean" && JSON.stringify(p.format?.enum) === JSON.stringify(["png", "jpeg"]) && !t.discovery.input.failover && !t.discovery.input.format, `${t.slug}: inputSchema lists failover and format; the published example is unchanged`);
+    ok(/failover:false/.test(t.description) || t.slug === "v1-images-edit", `${t.slug}: the description names failover:false`);
+    ok(/format (png|jpeg)/.test(t.description), `${t.slug}: the description names format`);
+  }
+  ok(Object.keys(imageOutputOptionProperties()).join() === "failover,format", "one schema copy for both fields");
+  // The 402 has no room for the two options beside the prompt's own bounds
+  // (scripts/test-bazaar-listing-parity.js): the listing leaves them out and
+  // every other surface reads the full schema.
+  {
+    const { withoutListingOmittedInputs } = await import("../src/payments.js");
+    for (const t of [...IMAGES_FAST_TOOLS.filter((x) => x.slug.startsWith("v1-images")), LLM_GATEWAY_TOOLS.find((x) => x.slug === "v1-images")]) {
+      const d = withoutListingOmittedInputs(t.discovery, t.discovery.listingOmitsInputs);
+      ok(!d.inputSchema.properties.failover && !d.inputSchema.properties.format && d.inputSchema.properties.prompt?.maxLength === 4000 && t.discovery.inputSchema.properties.format, `${t.slug}: the 402 listing leaves out failover and format, the tool's own schema keeps them`);
+    }
+    const req = { inputSchema: { properties: { a: { type: "string" }, b: { type: "string" } }, required: ["a"] } };
+    ok(withoutListingOmittedInputs(req, ["a", "zz"]) === req && withoutListingOmittedInputs(req, undefined) === req, "a required input, or a name the schema lacks, is never left out");
+    ok(JSON.stringify(Object.keys(withoutListingOmittedInputs(req, ["b"]).inputSchema.properties)) === '["a"]' && Object.keys(req.inputSchema.properties).length === 2, "an optional one is left out of a copy, the definition untouched");
+  }
+  // the links a call walks
+  ok(imageLinksFor(IMAGE_TIERS["v1-images-fast"], { failover: false }).map((l) => l.model).join() === K4B, "failover false: the fast tier walks its first link only");
+  ok(imageLinksFor(IMAGE_TIERS["v1-images-fast"], { format: "png" }).map((l) => l.model).join() === [K4B, KLEIN3].join(), "format png: the WebP link (unconvertible) is left out of the walk");
+  ok(imageLinksFor(IMAGE_TIERS["v1-images-fast"], {}).length === 3, "control: the default walk keeps every link");
+
+  const realJpeg = (await new Jimp({ width: 1024, height: 1024, color: 0x3366ffff }).getBuffer("image/jpeg", { quality: 85 })).toString("base64");
+  const realPng = (await new Jimp({ width: 1024, height: 1024, color: 0x22aa44ff }).getBuffer("image/png")).toString("base64");
+  const reply = (b64, mt) => () => ({ status: 200, json: { data: [{ b64_json: b64, media_type: mt }], usage: { cost: PB.worstCaseUsd } } });
+
+  // failover false: the first model down is the call's failure; nothing else is bought
+  calls = []; perModel = { [PRO]: () => ({ status: 502, json: { error: { message: "provider down" } } }) };
+  const ef = await throws(() => bySlug("v1-images-pro").handler({ prompt: "page 7", failover: false }), "failover to false", "failover false, first model down -> the call fails, saying why");
+  ok(ef?.statusCode === 502 && calls.length === 1 && calls[0].body.model === PRO, `…502 after one call to the first model, the failover never bought (${calls.map((c) => c.body.model).join(", ")})`);
+  calls = []; perModel = {};
+  const pinned = await bySlug("v1-images-pro").handler({ prompt: "page 8", failover: false });
+  ok(pinned.servedBy === PRO && pinned.failover === false && calls.length === 1, "failover false, first model up: served by it, failover false");
+  ok(JSON.stringify(Object.keys(calls[0].body).sort()) === JSON.stringify(["model", "n", "prompt", "provider", "response_format"]), "the pinned call's upstream body is the default body (failover never rides upstream)");
+  // the first model repriced above its bound: skipped before any spend; with failover false that is a 503
+  _resetListingCacheForTest();
+  listingReply = () => ({ data: { endpoints: [{ provider_tag: "black-forest-labs", pricing: [{ billable: "output_image", unit: "megapixel", cost_usd: PB.listedMaxUsd * 1.4 }] }] } });
+  calls = [];
+  const er = await throws(() => bySlug("v1-images-pro").handler({ prompt: "page 9", failover: false }), "repriced", "failover false, first model repriced -> refused");
+  ok(er?.statusCode === 503 && calls.length === 0, "…503 with no generation call (nothing ran, so nothing is settled)");
+  _resetListingCacheForTest(); listingReply = null;
+
+  // format png on the pro tier: FLUX.2 Pro is asked for PNG itself
+  calls = []; perModel = { [PRO]: reply(realPng, "image/png") };
+  const pp = await bySlug("v1-images-pro").handler({ prompt: "a desk", format: "png" });
+  ok(calls[0].body.output_format === "png" && pp.data[0].media_type === "image/png" && pp.data[0].converted_from === undefined && pp.data[0].b64_json === realPng, "pro + format png: the model makes PNG (output_format png upstream), served as it came");
+  // the pro failover's JPEG is converted at the same size
+  calls = []; perModel = { [PRO]: () => ({ status: 503, json: {} }), [KLEIN3]: reply(realJpeg, "image/jpeg") };
+  const pc = await bySlug("v1-images-pro").handler({ prompt: "a desk", format: "png" });
+  const pcBuf = Buffer.from(pc.data[0].b64_json, "base64");
+  ok(pc.servedBy === KLEIN3 && calls[1].body.output_format === undefined && sniffFormat(pcBuf) === "png" && pc.data[0].media_type === "image/png" && pc.data[0].converted_from === "jpeg", "pro failover + format png: the JPEG is converted to PNG on our side and says so");
+  const dim = declaredDimensions(pcBuf);
+  ok(dim?.width === 1024 && dim?.height === 1024, `…at the same size (${dim?.width}x${dim?.height})`);
+  // fast tier + png: both Klein links down, the WebP link is never bought
+  calls = []; perModel = { [K4B]: () => ({ status: 502, json: {} }), [KLEIN3]: () => ({ status: 502, json: {} }) };
+  const ew = await throws(() => bySlug("v1-images-fast").handler({ prompt: "a fox", format: "png" }), "", "fast + format png, both Klein links down -> fails");
+  ok(ew?.statusCode >= 500 && calls.length === 2 && !calls.some((c) => c.body.model === RECRAFT), "…without buying the WebP link");
+  ok(pc.formatApplied === true && pp.formatApplied === true && pc.formatNote === undefined, "a format applied reads formatApplied true, no note");
+  // a picture the converter cannot read: the model's own picture is served
+  // (the buyer paid for it), marked not applied, and no second link is bought
+  calls = []; perModel = {};
+  const ec = await bySlug("v1-images-fast").handler({ prompt: "a fox", format: "png" });
+  ok(ec.formatApplied === false && ec.data[0].b64_json === JPEG_B64 && ec.data[0].media_type === "image/jpeg" && /PNG was not applied/.test(ec.formatNote) && calls.length === 1, `an answer the converter cannot read -> 200 with the model's picture, formatApplied false, one upstream call (${ec.formatNote})`);
+  ok(pinned.formatApplied === undefined && pinned.formatNote === undefined, "control: a call with no format carries neither field");
+  // a format already matching: no conversion
+  calls = []; perModel = { [K4B]: reply(realJpeg, "image/jpeg") };
+  const fj = await bySlug("v1-images-fast").handler({ prompt: "a fox", format: "jpeg" });
+  ok(fj.data[0].b64_json === realJpeg && fj.data[0].media_type === "image/jpeg" && !fj.data[0].converted_from, "fast + format jpeg on a JPEG answer: served unchanged");
+
+  // /v1/images/generations: the default body is unchanged; format jpeg asks FLUX.2 Pro for its JPEG body
+  const gen = LLM_GATEWAY_TOOLS.find((x) => x.slug === "v1-images");
+  calls = []; perModel = { [PRO]: reply(realPng, "image/png") };
+  await gen.handler({ prompt: "a fox" });
+  ok(calls[0].body.output_format === "png", "control: /v1/images/generations still sends output_format png by default");
+  calls = []; perModel = { [PRO]: reply(realJpeg, "image/jpeg") };
+  const gj = await gen.handler({ prompt: "a fox", format: "jpeg" });
+  ok(calls[0].body.output_format === undefined && gj.data[0].media_type === "image/jpeg" && !gj.data[0].converted_from, "/v1/images/generations + format jpeg: FLUX.2 Pro's own JPEG body, no conversion");
+  calls = []; perModel = { [PRO]: () => ({ status: 502, json: {} }), [MAI]: reply(realPng, "image/png") };
+  const gm = await gen.handler({ prompt: "a fox", format: "jpeg" });
+  ok(gm.servedBy === MAI && sniffFormat(Buffer.from(gm.data[0].b64_json, "base64")) === "jpeg" && gm.data[0].converted_from === "png", "…its failover's PNG is converted to JPEG");
+  // A run settled first (src/settle-first.js) whose conversion meets a full
+  // image pool: the payment settled before the upstream call, so the answer
+  // must be served, never a charged failure of our own capacity. The pool is
+  // filled by one caller's jobs on a worker that holds each for a while.
+  {
+    const pool = await import("../src/tools/image-pool.js");
+    const sf = await import("../src/settle-first.js");
+    pool.__setImageWorkerForTest(new URL("data:text/javascript," + encodeURIComponent('import { parentPort } from "node:worker_threads"; parentPort.on("message", (m) => { parentPort.postMessage({ id: m.id, started: true }); setTimeout(() => parentPort.postMessage({ id: m.id, error: "held", statusCode: 503 }), 400); });')));
+    const fillers = Array.from({ length: 40 }, () => pool.runImageOffThread({ op: "convert", buffer: Buffer.from(realJpeg, "base64"), params: { format: "png" } }).catch(() => null));
+    const st = pool.imagePoolState();
+    ok(st.busy === 2 && st.waiting >= 30, `the pool is full (${st.busy} busy, ${st.waiting} waiting)`);
+    let refusedBusy = null;
+    try { await pool.runImageOffThread({ op: "convert", buffer: Buffer.from(realJpeg, "base64"), params: { format: "png" } }); } catch (e) { refusedBusy = e; }
+    ok(refusedBusy?.statusCode === 503, `control: a conversion asked now is refused busy (${refusedBusy?.message})`);
+    const req = { headers: {} };
+    let settledAt = null;
+    const order = [];
+    sf.setSettleFirstAmbient(() => req);
+    sf.armSettleFirst(req, { run: async () => { settledAt = order.length; order.push("settle"); } });
+    calls = []; perModel = { [K4B]: (b) => { order.push("upstream"); return reply(realJpeg, "image/jpeg")(b); } };
+    let res = null, err = null;
+    try { res = await bySlug("v1-images-fast").handler({ prompt: "page 12", format: "png", failover: false }, req); } catch (e) { err = e; }
+    ok(sf.settleFirstSucceeded(req) && order.join() === "settle,upstream", `settle-first run: settled before the upstream call (${order.join(" then ")})`);
+    ok(!err && res?.formatApplied === false && res.data[0].b64_json === realJpeg && res.data[0].media_type === "image/jpeg" && /busy/.test(res.formatNote), `…and the full pool is no charged failure: 200 with the model's JPEG, formatApplied false (${err ? err.statusCode + " " + err.message : res?.formatNote})`);
+    sf.disarmSettleFirst(req);
+    sf.setSettleFirstAmbient(null);
+    pool.__setImageWorkerForTest(null);
+    await Promise.all(fillers);
+    calls = []; perModel = { [K4B]: reply(realJpeg, "image/jpeg") };
+    const after = await bySlug("v1-images-fast").handler({ prompt: "page 13", format: "png" });
+    ok(after.formatApplied === true && sniffFormat(Buffer.from(after.data[0].b64_json, "base64")) === "png", "control: with places free again the same call converts");
+  }
+  calls = []; perModel = { [PRO]: () => ({ status: 502, json: {} }) };
+  const gf = await throws(() => gen.handler({ prompt: "a fox", failover: false }), "failover to false", "/v1/images/generations + failover false: first model down -> fails");
+  ok(gf?.statusCode === 502 && calls.length === 1 && calls[0].body.model === PRO, "…with the failover never bought");
+  perModel = {};
+}
+
 // ---- video validation ----
 ok(validateVideosRequest({ prompt: "a boat" }).aspect_ratio === "16:9", "video: aspect defaults to 16:9");
 ok(validateVideosRequest({ prompt: "a boat", aspect_ratio: "9:16" }).aspect_ratio === "9:16" && validateVideosRequest({ prompt: "a boat", size: "720x1280" }).aspect_ratio === "9:16", "video: 9:16 by aspect_ratio or OpenAI-style size");

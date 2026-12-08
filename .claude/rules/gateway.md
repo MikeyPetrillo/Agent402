@@ -326,7 +326,16 @@ Loaded when a gateway, metering, model-catalog or report file is read.
 - **Image links** (`src/tools/llm-images-fast-kit.js`): a tier walks `tierLinks(tier)`: its `chain`, then each
   `rowGated` link whose bounds are in the private table (`media.<id>`; the row is the switch, added after a
   supervised call, and is not a required key); public copy and the wiki name the chain only. Every image call sends `response_format: "b64_json"`. Suite:
-  `scripts/test-images-row-gated-link.js`.
+  `scripts/test-images-row-gated-link.js`. Two optional inputs on every image tier (`src/tools/image-output-options.js`,
+  read with the body, a bad value a 400 before any call): `failover: false` walks only the tier's first link (`imageLinksFor`),
+  so its failure is the call's; `format` png or jpeg asks a link with `formatParams` (FLUX.2 Pro) for that body and converts
+  any other answer in the image pool after the walk ends (never buying another link for a conversion). A conversion never
+  fails the call (a run settled first has paid by then): a busy pool, a wait past `FORMAT_CONVERT_MAX_WAIT_MS` or an
+  unreadable picture serves the model's own picture with `formatApplied: false`, its real `media_type` and `formatNote`.
+  It leaves out a link whose container the converter cannot read
+  (WebP). Neither changes a default call's upstream body, the size or the price. The 402 listing leaves both out
+  (`listingOmitsInputs`, `withoutListingOmittedInputs` in src/payments.js: no room beside the prompt's bounds); every other
+  surface lists them. No size option: a larger output has no cost row or price. Suite: `scripts/test-images-fast-kit.js`.
 - **Live speech list** (`src/speech-live-voices.js`): the upstream's speech model list, read hourly in production
   (`speechListWanted`; `OPENROUTER_SPEECH_MODELS_URL` is a test stub), bounded in bytes, entries and voices. A fresh
   read (under 6 hours old) lets `/v1/audio/speech` and the `/api/tts` backups leave out a link whose model or voice it
