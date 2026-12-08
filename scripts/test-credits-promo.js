@@ -325,8 +325,12 @@ delete process.env.CREDITS_PERSONAL_US;
     ok(hu.status === "pending" && hl.status === "pending" && refunds.length === r0 && sanctionsEvents.length === e0, `no list held: the holder's refund waits, nothing sent to either wallet, no event (${hu.status}, ${hl.status}, ${refunds.length - r0} sent)`);
     ok(cu.status === "not_completed" && cu.refunded === false && refunds.length === r0 && (await cr.refusalsToRefund()).some((x) => JSON.stringify(x).includes("cs_un3")), `no list held: a claim refusal's refund is not sent; it is held and listed owed for a person (${cu.status}, ${refunds.length - r0} sent)`);
     ok(await loadSdnList(), "the sanctions list fixture loads");
-    // One set held and the other not is still no answer.
-    K.__resetPayoutListForTests();
+    // One set held and the other not is still no answer. The kit's whole
+    // state is reset, not only its payout map: the kit adopts a shared fetch
+    // only when it is newer than the one it holds, and two fixture loads can
+    // fall in one millisecond, so a payout-only reset could leave the map
+    // empty after the reload below.
+    K.__resetSanctionsForTests();
     ok(walletRefundScreen("0x00000000000000000000000000000000000000a7") === "unavailable" && walletRefundScreen(LISTED) === "listed", "the EVM set held and the full map not: an unlisted wallet is unavailable, a listed one listed");
     ok(await loadSdnList() && walletRefundScreen("0x00000000000000000000000000000000000000a7") === "clear", "both sets held: an unlisted wallet is clear");
     const hu2 = await cr.requestRefund(u.key);
@@ -340,6 +344,48 @@ delete process.env.CREDITS_PERSONAL_US;
     const r5 = refunds.length;
     const cu3 = await cr._internals.refuseAndRefund("cs_un5", "pi_cs_un5", "refused-review", "fraud_warning");
     ok(cu3.refunded === false && refunds.length === r5 && sanctionsEvents.at(-1).kind === "blocked-payment", `control: with the list loaded, a claim refusal holds a listed wallet (${cu3.status})`);
+    // A stablecoin charge whose paying address cannot be read (none given, an
+    // empty string, not a string, longer than any address) is no answer on
+    // the refund screen either, with the list loaded: the holder's refund
+    // waits and a claim refusal's refund is held and listed owed, nothing
+    // sent, as refund-run holds an "address unreadable" row. A card charge and
+    // a readable unlisted address are still refunded (controls).
+    {
+      const { chargeRefundScreen } = await import("../src/credits.js");
+      const noAddr = (v) => ({ type: "crypto", crypto: { ...(v === undefined ? {} : { buyer_address: v }), network: "base", token_currency: "usdc" } });
+      const UNREADABLE = [undefined, "", 12345, null, "0x" + "a".repeat(140)];
+      ok(UNREADABLE.every((v) => chargeRefundScreen(noAddr(v)) === "unavailable") && chargeRefundScreen({ type: "crypto" }) === "unavailable", "list loaded: a stablecoin charge with no readable paying address screens unavailable, never clear");
+      ok(chargeRefundScreen({ type: "card", card: { fingerprint: "fp_x" } }) === "clear" && chargeRefundScreen(crypto("0x00000000000000000000000000000000000000ab")) === "clear" && chargeRefundScreen(crypto(LISTED)) === "listed", "controls: a card charge and a readable unlisted address screen clear, a listed address listed");
+      for (const [i, v] of UNREADABLE.entries()) {
+        const id = `cs_na${i}`;
+        const k = await cr.claim(session(id, { charge: crypto(`0x00000000000000000000000000000000000001${String(i).padStart(2, "0")}`), email: `na${i}@x.com` }));
+        ok(k.status === "minted", `unreadable address ${i}: the purchase issues (${k.status})`);
+        charges[`pi_${id}`].payment_method_details = noAddr(v); // the address is gone from the charge at refund time
+        const rN = refunds.length, eN = sanctionsEvents.length;
+        const h = await cr.requestRefund(k.key);
+        ok(h.status === "pending" && refunds.length === rN && sanctionsEvents.length === eN && !refunds.some((r) => r.payment_intent === `pi_${id}`), `unreadable address ${i} (${JSON.stringify(v)}): the holder's refund waits, nothing sent, no event (${h.status}, ${refunds.length - rN} sent)`);
+        const h2 = await cr.requestRefund(k.key);
+        ok(h2.status === "pending" && refunds.length === rN, `unreadable address ${i}: asked again, still nothing sent (${h2.status})`);
+        const cid = `cs_nc${i}`;
+        session(cid, { charge: noAddr(v), email: `nc${i}@x.com` });
+        const c = await cr._internals.refuseAndRefund(cid, `pi_${cid}`, "refused-review", "fraud_warning");
+        ok(c.status === "not_completed" && c.refunded === false && refunds.length === rN && sanctionsEvents.length === eN && (await cr.refusalsToRefund()).some((x) => JSON.stringify(x).includes(cid)), `unreadable address ${i}: a claim refusal's refund is not sent; it is held and listed owed (${c.status}, ${refunds.length - rN} sent)`);
+        await cr.markRefusalRefunded(cid); // a person screened it and sent it by hand
+      }
+      // Controls on the same paths: a card charge and a readable unlisted address are refunded.
+      const kc = await cr.claim(session("cs_nacard", { email: "nacard@x.com" }));
+      const hc = await cr.requestRefund(kc.key);
+      ok(hc.status === "refunded" && refunds.at(-1).payment_intent === "pi_cs_nacard", `control: a card charge's holder refund is sent (${hc.status})`);
+      const kw = await cr.claim(session("cs_nawal", { charge: crypto("0x00000000000000000000000000000000000000ac"), email: "nawal@x.com" }));
+      const hw = await cr.requestRefund(kw.key);
+      ok(hw.status === "refunded" && refunds.at(-1).payment_intent === "pi_cs_nawal", `control: a readable unlisted address's holder refund is sent (${hw.status})`);
+      session("cs_nccard", { email: "nccard@x.com" });
+      const cc = await cr._internals.refuseAndRefund("cs_nccard", "pi_cs_nccard", "refused-review", "fraud_warning");
+      ok(cc.refunded === true && refunds.at(-1).payment_intent === "pi_cs_nccard", `control: a card charge's claim refusal is refunded (${cc.status})`);
+      session("cs_ncwal", { charge: crypto("0x00000000000000000000000000000000000000ad"), email: "ncwal@x.com" });
+      const cw = await cr._internals.refuseAndRefund("cs_ncwal", "pi_cs_ncwal", "refused-review", "fraud_warning");
+      ok(cw.refunded === true && refunds.at(-1).payment_intent === "pi_cs_ncwal", `control: a readable unlisted address's claim refusal is refunded (${cw.status})`);
+    }
     await cr.markRefusalRefunded("cs_un3"); // a person screened it and sent it by hand
   }
   const refundsBeforeListed = refunds.length, eventsBefore = sanctionsEvents.length;
