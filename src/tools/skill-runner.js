@@ -32,6 +32,7 @@ import { STOCK_SLUGS, stockDataEnabled } from "./stock-provider.js";
 import { packAttributions, withAttributions } from "../data-attribution.js";
 import { safeFetch } from "./fetch-guard.js";
 import { photosFor, photoQuestion, rememberPageHtml, roomTypesAnswer } from "./room-rows.js";
+import { politeTurnFor } from "./polite-hosts.js";
 import { assertRobotsAllow } from "./robots-gate.js";
 import { capturePostHogPackStep } from "../posthog.js";
 import { callerInputError } from "../caller-input-errors.js";
@@ -1482,10 +1483,17 @@ export const PACK_STEPS = {
     upstreamHosts: ["openrouter.ai"],
     steps: [
       // The rows are read from this step's text: without it there is no answer.
-      { slug: "page-images", required: true, mapInput: (a) => ({ url: a.url, minWidth: 100, includeText: true }) },
+      // A blocked, rate-limited or failed page ends the run here, before any
+      // photo is asked about (so before any settle point), with its pageStatus.
+      { slug: "page-images", required: true, mapInput: (a) => ({ url: a.url, minWidth: 100, includeText: true,
+          ...(a.polite === true || a.polite === "true" ? { polite: true } : {}),
+          ...(a.allowHosts != null && a.allowHosts !== "" ? { allowHosts: a.allowHosts } : {}) }) },
       // The same HTML gives `finish` the booking box's rate options (form
-      // controls are not in page-images' visible text); no second fetch.
-      { slug: "html-meta", mapInput: async (a) => ({ html: rememberPageHtml(a, await fetchPageHtml(a.url)) }) },
+      // controls are not in page-images' visible text); no second render.
+      { slug: "html-meta", mapInput: async (a) => {
+          if (a.polite === true || a.polite === "true") await politeTurnFor(a.url);
+          return { html: rememberPageHtml(a, await fetchPageHtml(a.url)) };
+        } },
       { slug: "image-describe", when: (a) => !!String(a.question ?? "").trim(), skipReason: "no question was asked of the photos",
         mapInput: (a, p) => {
           const imageUrls = photosFor(p["page-images"]?.images).map((i) => i.url);
@@ -2321,6 +2329,8 @@ async function runPack(packSlug, args, ctx) {
       failureFacts.set(failed, {
         ...(typeof err?.attribution === "string" ? { attribution: err.attribution } : {}),
         ...(Number.isInteger(err?.upstreamStatus) ? { upstreamStatus: err.upstreamStatus } : {}),
+        // The page a step read: blocked, rate_limited, server_error... (src/page-status.js).
+        ...(typeof err?.pageStatus === "string" ? { pageStatus: err.pageStatus } : {}),
         // Its input was mapped from the output of earlier steps that had
         // failed (`after`). `blocked`: the input could not be built, so the
         // step's handler was never called. `starved`: the handler was called

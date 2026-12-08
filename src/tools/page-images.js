@@ -18,6 +18,8 @@ import { withPublicPage } from "./render.js";
 import { assertRobotsAllow } from "./robots-gate.js";
 import { partialFields } from "../partial-answer.js";
 import { responseOn } from "../response-events.js";
+import { judgePhotos, allowHostsInput, statusOfAnswer, statusOfLoadError, retryAfterSeconds, challengeCheck } from "../page-status.js";
+import { POLITE, politeTurnFor, noteRefusal, hostOfUrl } from "./polite-hosts.js";
 
 const bad = (message, statusCode = 400, extra = {}) => Object.assign(new Error(message), { statusCode, ...extra });
 
@@ -67,7 +69,7 @@ function pageReader(L) {
   const fromSrcset = (v) => String(v || "").slice(0, 20_000).split(/,\s+/).map((part) => {
     const [u, d] = part.trim().split(/\s+/);
     const n = parseFloat(d);
-    return { url: abs(u), width: /w$/.test(d || "") && n > 0 ? n : null, density: /x$/.test(d || "") ? n : 0 };
+    return { url: u ? abs(u) : null, width: /w$/.test(d || "") && n > 0 ? n : null, density: /x$/.test(d || "") ? n : 0 };
   }).filter((c) => c.url);
   // A lazy loader's placeholder can carry the real address, plain or base64.
   const fromPlaceholder = (src) => {
@@ -78,10 +80,21 @@ function pageReader(L) {
     for (const t of text.match(/aHR0c[A-Za-z0-9+/=]{10,2000}/g) || []) { try { const u = atob(t); if (IMG.test(u)) out.push(u); } catch { /* not base64 */ } }
     return out.slice(0, 4).map(abs).filter(Boolean);
   };
+  // What the photo judgment reads (src/page-status.js judgePhotos): decoded
+  // and declared sizes, class and id, and whether it sits in the page's header
+  // or navigation. Kept beside the row, never answered.
+  const CHROME = "header,nav,[role=banner],[role=navigation]";
+  const factsOf = (el, extra = {}) => ({ cls: `${el.getAttribute("class") || ""} ${el.id || ""}`.slice(0, 200), inChrome: !!el.closest(CHROME), ...extra });
   const add = (url, row) => {
     if (!url) return;
     const had = found.get(url);
-    if (had) { for (const k of ["alt", "width", "height", "position"]) if (had[k] == null && row[k] != null) had[k] = row[k]; had.inGallery ||= row.inGallery; return; }
+    if (had) {
+      for (const k of ["alt", "width", "height", "position"]) if (had[k] == null && row[k] != null) had[k] = row[k];
+      had.inGallery ||= row.inGallery;
+      // One copy outside the header and navigation is a picture of the page.
+      if (row.facts && had.facts) had.facts.inChrome = had.facts.inChrome && row.facts.inChrome;
+      return;
+    }
     if (found.size >= L.maxFound) { state.full = true; return; }
     found.set(url, { url, alt: null, width: null, height: null, position: null, inGallery: false, ...row });
   };
@@ -90,31 +103,51 @@ function pageReader(L) {
     return r.width || r.height ? { x: Math.round(r.x + scrollX), y: Math.round(r.y + scrollY), width: Math.round(r.width), height: Math.round(r.height) } : null;
   };
   const altOf = (el) => (el.getAttribute("alt") || el.getAttribute("aria-label") || el.closest("figure")?.querySelector("figcaption")?.textContent || el.getAttribute("title") || "").trim().slice(0, 300) || null;
+  // A lazy loader's own names for the real address (read whatever the value
+  // looks like); any other data-* attribute counts when its value is an image
+  // address, and, while src is only a placeholder, any attribute at all (a
+  // loader's custom name, such as bv-img-url) holding an absolute one.
+  const LAZY = /^(?:data-(?:src|lazy-src|lazy|original|original-src|full-src|large-src|hi-?res|zoom-src|img|image|bg)|bv-img-url)$/i;
+  const PLAIN = /^(?:src|srcset|sizes|alt|title|class|id|style|width|height|loading|decoding|fetchpriority|crossorigin|referrerpolicy|usemap|ismap|role|aria-[\w-]+)$/i;
   const readImg = (img) => {
     const cands = [];
+    const raw = img.getAttribute("src") || "";
     const src = img.currentSrc || img.src || "";
-    const placeholder = /^data:/i.test(src);
     const nat = img.naturalWidth || null;
-    if (nat && nat <= 2 && !placeholder) return; // a tracking pixel
+    // A 1 or 2 pixel src, or one named as a stand-in, holds the place of the
+    // real address a lazy loader keeps in another attribute.
+    const placeholder = /^data:/i.test(src) || !raw.trim() || (nat && nat <= 2) || /(?:^|[/_.-])(?:blank|spacer|placeholder|lazy|loading|transparent|pixel)[^/]*\.(?:gif|png|svg)(?:[?#]|$)/i.test(raw);
     if (!placeholder) cands.push({ url: abs(src), width: nat, density: 0.5 });
     cands.push(...fromSrcset(img.getAttribute("srcset")));
     for (const s of img.closest("picture")?.querySelectorAll("source[srcset]") || []) cands.push(...fromSrcset(s.getAttribute("srcset")));
     for (const { name, value } of [...img.attributes].slice(0, 60)) {
-      if (!/^data-/i.test(name) || value.length > 20_000) continue;
-      if (/srcset/i.test(name)) cands.push(...fromSrcset(value));
-      else if (IMG.test(value) && !/[{[\s]/.test(value.trim())) cands.push({ url: abs(value), width: null, density: 1 });
+      if (value.length > 20_000 || PLAIN.test(name)) continue;
+      const v = value.trim();
+      if (/srcset/i.test(name)) { if (/^data-/i.test(name)) cands.push(...fromSrcset(value)); continue; }
+      if (/[{[\s]/.test(v) || /^data:/i.test(v)) continue;
+      if (LAZY.test(name) && v) cands.push({ url: abs(v), width: null, density: 1 });
+      else if (/^data-/i.test(name) ? IMG.test(v) : placeholder && /^https?:\/\//i.test(v) && IMG.test(v)) cands.push({ url: abs(v), width: null, density: 1 });
     }
     for (const url of fromPlaceholder(src)) cands.push({ url, width: nat, density: 1 });
     // The page's own link to the full-size picture.
     const link = img.closest("a[href]");
     if (link && IMG.test(link.getAttribute("href"))) cands.push({ url: abs(link.href), width: null, density: 99 });
-    const ok = cands.filter((c) => c.url);
+    let ok = cands.filter((c) => c.url);
+    // Nothing behind the stand-in: the src itself is listed, so a tracking
+    // pixel is named among the skipped images, never dropped unsaid.
+    if (!ok.length && raw.trim() && !/^data:/i.test(src) && abs(src)) ok = [{ url: abs(src), width: nat, density: 0.5 }];
     if (!ok.length) return;
     const best = ok.reduce((a, b) => ((b.density >= 99) !== (a.density >= 99) ? (b.density >= 99 ? b : a) : (b.width || 0) !== (a.width || 0) ? ((b.width || 0) > (a.width || 0) ? b : a) : b.density > a.density ? b : a));
     const declared = parseInt(img.getAttribute("width"), 10);
-    const width = best.width || (best.density < 99 && (nat || (declared > 0 ? declared : null))) || null;
-    const ratio = nat && img.naturalHeight ? img.naturalHeight / nat : null;
-    add(best.url, { alt: altOf(img), width, height: width && ratio ? Math.round(width * ratio) : null, position: place(img), inGallery: !!img.closest(GALLERY), from: "img" });
+    const own = best.url === abs(src);
+    // A stand-in pixel's size says nothing of the picture behind it.
+    const natUse = nat && nat <= 2 && !own ? null : nat;
+    const width = best.width || (best.density < 99 && (natUse || (declared > 0 ? declared : null))) || null;
+    const ratio = natUse && img.naturalHeight ? img.naturalHeight / natUse : null;
+    const declaredH = parseInt(img.getAttribute("height"), 10);
+    // Decoded sizes describe the copy the browser shows.
+    const facts = factsOf(img, own ? { naturalWidth: nat, naturalHeight: img.naturalHeight || null, declaredWidth: declared > 0 ? declared : null, declaredHeight: declaredH > 0 ? declaredH : null } : {});
+    add(best.url, { alt: altOf(img), width, height: width && ratio ? Math.round(width * ratio) : null, position: place(img), inGallery: !!img.closest(GALLERY), from: "img", facts });
   };
   const roots = () => {
     const out = [document];
@@ -127,12 +160,12 @@ function pageReader(L) {
       if (!deep) continue;
       for (const el of [...root.querySelectorAll("*")].slice(0, L.maxElements)) {
         const bg = getComputedStyle(el).backgroundImage;
-        if (bg && bg !== "none") for (const m of bg.slice(0, 8_000).matchAll(/url\(["']?([^"')]{4,2000})["']?\)/g)) if (!/^data:/i.test(m[1])) add(abs(m[1]), { alt: altOf(el), position: place(el), inGallery: !!el.closest(GALLERY), from: "background" });
-        if (el.tagName === "A" && IMG.test(el.getAttribute("href") || "") && !el.querySelector("img")) add(abs(el.href), { alt: (el.getAttribute("title") || el.textContent || "").trim().slice(0, 300) || null, position: place(el), inGallery: true, from: "link" });
+        if (bg && bg !== "none") for (const m of bg.slice(0, 8_000).matchAll(/url\(["']?([^"')]{4,2000})["']?\)/g)) if (!/^data:/i.test(m[1])) add(abs(m[1]), { alt: altOf(el), position: place(el), inGallery: !!el.closest(GALLERY), from: "background", facts: factsOf(el) });
+        if (el.tagName === "A" && IMG.test(el.getAttribute("href") || "") && !el.querySelector("img")) add(abs(el.href), { alt: (el.getAttribute("title") || el.textContent || "").trim().slice(0, 300) || null, position: place(el), inGallery: true, from: "link", facts: factsOf(el) });
         // A gallery's own list, kept in an attribute as JSON.
         if (el.tagName !== "IMG") for (const { name, value } of [...el.attributes].slice(0, 60)) {
           if (!/^data-/i.test(name) || value.length < 12 || value.length > 200_000) continue;
-          for (const u of imagesIn(value)) add(abs(u), { inGallery: !!el.closest(GALLERY), from: "data" });
+          for (const u of imagesIn(value)) add(abs(u), { inGallery: !!el.closest(GALLERY), from: "data", facts: factsOf(el) });
         }
       }
       for (const s of [...root.querySelectorAll('script[type*="json"]')].slice(0, 40)) for (const u of imagesIn(s.textContent.slice(0, 1_000_000))) add(abs(u), { from: "json" });
@@ -207,23 +240,40 @@ const sizeIn = (url) => { const m = /-(\d{2,4})x(\d{2,4})(?=\.[a-z]{3,4}(?:\?|$)
 
 /** The reader's rows as the answer lists them: one row per picture (its
  *  largest copy), narrower than `minWidth` left out. Pure. */
-export function shapeImages(rows, { minWidth = 0, limits = PAGE_IMAGES_LIMITS } = {}) {
+export function shapeImages(rows, { minWidth = 0, limits = PAGE_IMAGES_LIMITS, withFacts = false } = {}) {
   const byFamily = new Map();
   for (const r of rows) {
     if (!r || typeof r.url !== "string" || !/^https?:\/\//.test(r.url)) continue;
     const [w, h] = sizeIn(r.url);
     const row = { url: r.url, alt: r.alt || null, width: r.width || w, height: r.height || h, position: r.position || null, inGallery: r.inGallery === true, foundIn: r.from || "img" };
+    if (withFacts) row.facts = r.facts && typeof r.facts === "object" ? r.facts : {};
     const key = familyOf(r.url);
     const had = byFamily.get(key);
     if (!had) { byFamily.set(key, row); continue; }
     const bigger = r.url === key || (had.url !== key && (row.width || 0) > (had.width || 0));
     const [keep, other] = bigger ? [row, had] : [had, row];
-    byFamily.set(key, { ...keep, alt: keep.alt || other.alt, position: keep.position || other.position, width: keep.width || (keep.url === key ? null : other.width), inGallery: keep.inGallery || other.inGallery });
+    byFamily.set(key, { ...keep, alt: keep.alt || other.alt, position: keep.position || other.position, width: keep.width || (keep.url === key ? null : other.width), inGallery: keep.inGallery || other.inGallery,
+      ...(withFacts ? { facts: { ...keep.facts, inChrome: keep.facts.inChrome === true && other.facts.inChrome === true } } : {}) });
   }
   const all = [...byFamily.values()].filter((r) => !(minWidth > 0 && r.width && r.width < minWidth));
   // Page order; what has no place on the page comes last.
   all.sort((a, b) => (a.position ? a.position.y : Infinity) - (b.position ? b.position.y : Infinity) || 0);
   return { images: all.slice(0, limits.maxImages), matched: all.length };
+}
+
+export const SKIPPED_MAX = 100;
+/** The page's photos from the reader's rows: resized copies folded, then each
+ *  image judged (src/page-status.js judgePhotos), at most maxImages kept and
+ *  SKIPPED_MAX of the left-out ones named with their reason. Pure. */
+export function photoRows(rows, { minWidth = 0, pageUrls = [], allowHosts = [], limits = PAGE_IMAGES_LIMITS } = {}) {
+  const { images: all } = shapeImages(rows, { limits: { maxImages: Infinity }, withFacts: true });
+  const { kept, skipped, cdnHosts } = judgePhotos(all, { pageUrls, minWidth, allowHosts });
+  const strip = ({ facts: _facts, ...row }) => row;
+  return {
+    images: kept.slice(0, limits.maxImages).map(strip), matched: kept.length,
+    skipped: skipped.slice(0, SKIPPED_MAX), skippedPartial: partialFields(skipped.length, Math.min(skipped.length, SKIPPED_MAX)),
+    cdnHosts,
+  };
 }
 
 /** Validate the input. Pure. */
@@ -232,20 +282,35 @@ export function pageImagesInput(input = {}) {
   if (!/^https?:\/\//i.test(url)) throw bad('"url" must be a public http(s) page URL');
   const w = input.minWidth === undefined || input.minWidth === null || input.minWidth === "" ? 0 : Number(input.minWidth);
   if (!Number.isInteger(w) || w < 0 || w > 10_000) throw bad('"minWidth" must be a whole number of pixels from 0 to 10000');
-  const t = input.includeText;
-  return { url, minWidth: w, includeText: t === true || t === "true" };
+  const t = input.includeText, p = input.polite;
+  return { url, minWidth: w, includeText: t === true || t === "true", allowHosts: allowHostsInput(input.allowHosts), polite: p === true || p === "true" };
+}
+
+/** An error with the page's status word, when one can be named. */
+function withPageStatus(err) {
+  if (err && typeof err === "object" && !err.pageStatus) { const ps = statusOfLoadError(err); if (ps) err.pageStatus = ps; }
+  return err;
 }
 
 /** Read one page. `limits` is a test seam. */
 export async function readPageImages(input, { signal, limits = PAGE_IMAGES_LIMITS } = {}) {
   const L = { ...PAGE_IMAGES_LIMITS, ...limits };
-  const { url, minWidth, includeText } = pageImagesInput(input);
-  await assertRobotsAllow(url);
-  let bytes = 0, locked = false, clicking = false, status = null, heldImages = 0, refused = 0;
+  const { url, minWidth, includeText, allowHosts, polite } = pageImagesInput(input);
+  try { await assertRobotsAllow(url); } catch (e) { throw withPageStatus(e); }
+  if (polite) await politeTurnFor(url, signal);
+  let bytes = 0, locked = false, clicking = false, status = null, retryAfter = null, heldImages = 0, refused = 0;
   try {
     return await withPublicPage(url, async (page, { cdp }) => {
       if (!cdp) throw bad("Browser unavailable", 503);
-      if (status >= 400) throw bad(`The page answered HTTP ${status}, so it was not read`, 422, { upstreamStatus: status, attribution: "upstream" });
+      // A bot check answers 200, 403 or 503 alike: read before the status decides.
+      let run = null, challenge = false;
+      try { run = await isolatedWorld(cdp, L); challenge = (await run(challengeCheck())) === true; } catch { /* a page that cannot be asked is judged by its status */ }
+      const pageStatus = statusOfAnswer(status, { challenge, retryAfter });
+      if (pageStatus !== "ok") {
+        noteRefusal([hostOfUrl(url), hostOfUrl(page.url())], pageStatus, status, retryAfter);
+        const why = challenge ? "The page is a bot check" : `The page answered HTTP ${status}`;
+        throw bad(`${why}, so it was not read (${pageStatus})`, 422, { upstreamStatus: status, attribution: "upstream", pageStatus, ...(retryAfter != null ? { retryAfter } : {}), ...(challenge ? { hint: "bot-challenge" } : {}) });
+      }
       // The page the load ended on is the one read: its own robots.txt decides too.
       const finalUrl = page.url();
       if (finalUrl !== url) await assertRobotsAllow(finalUrl);
@@ -253,7 +318,7 @@ export async function readPageImages(input, { signal, limits = PAGE_IMAGES_LIMIT
       const until = Date.now() + L.readMs;
       const left = () => until - Date.now();
       const notReached = [];
-      const run = await isolatedWorld(cdp, L);
+      run ||= await isolatedWorld(cdp, L);
       const gallery = { controls: 0, clicks: 0, stopped: "none found" };
       let text = null, got = null;
       try {
@@ -289,15 +354,16 @@ export async function readPageImages(input, { signal, limits = PAGE_IMAGES_LIMIT
         got = await run("__a402.dump()");
       } catch { got = null; }
       if (!got || !Array.isArray(got.images)) throw bad("The page stopped answering before its images could be read", 504, { attribution: "upstream" });
-      const { images, matched } = shapeImages(got.images, { minWidth, limits: L });
+      const { images, matched, skipped, skippedPartial, cdnHosts } = photoRows(got.images, { minWidth, pageUrls: [url, finalUrl], allowHosts, limits: L });
       if (got.full || matched > images.length) notReached.push(`Images past the first ${images.length}`);
       if (got.skipped) notReached.push(`${got.skipped} image address(es) longer than ${L.maxUrlChars} characters`);
       if (got.frames) notReached.push(`${got.frames} embedded frame(s): another page inside this one is not read`);
       if (heldImages) notReached.push(`The size of ${heldImages} image(s) not downloaded past ${Math.round(L.softBytes / 1048576)} MB`);
       if (refused) notReached.push(`What ${refused} request(s) to this site would have added: a click may only read, never send`);
       return {
-        url, finalUrl, title: String(got.title || "") || null,
+        url, finalUrl, title: String(got.title || "") || null, pageStatus: "ok",
         images, imagesPartial: partialFields(matched, images.length),
+        skipped, skippedPartial, cdnHosts,
         gallery, notReached, complete: notReached.length === 0,
         ...(includeText ? { text: text ?? "" } : {}),
         untrustedContent: true,
@@ -305,7 +371,7 @@ export async function readPageImages(input, { signal, limits = PAGE_IMAGES_LIMIT
     }, {
       signal, waitUntil: "load", navTimeoutMs: L.navTimeoutMs,
       beforeGoto: async ({ page, cdp }) => {
-        page.on("response", (r) => { try { if (r.request().isNavigationRequest() && r.frame() === page.mainFrame()) status = r.status(); } catch { /* frame gone */ } });
+        page.on("response", (r) => { try { if (r.request().isNavigationRequest() && r.frame() === page.mainFrame()) { status = r.status(); retryAfter = retryAfterSeconds(r.headers()["retry-after"]); } } catch { /* frame gone */ } });
         cdp?.on("Network.dataReceived", (e) => { bytes += e.encodedDataLength || e.dataLength || 0; });
         // Falls through to the context's public-address check.
         await page.route("**/*", (route) => {
@@ -324,17 +390,19 @@ export async function readPageImages(input, { signal, limits = PAGE_IMAGES_LIMIT
       },
     });
   } catch (err) {
-    if (err?.statusCode) throw err;
-    throw bad(`page could not be loaded: ${String(err?.message || err).slice(0, 200)}`, 502, { attribution: "upstream" });
+    if (err?.statusCode) throw withPageStatus(err);
+    const pageStatus = statusOfLoadError(err);
+    throw bad(`page could not be loaded: ${String(err?.message || err).slice(0, 200)}`, pageStatus === "timeout" ? 504 : 502, { attribution: "upstream", ...(pageStatus ? { pageStatus } : {}) });
   }
 }
+
 
 const L0 = PAGE_IMAGES_LIMITS;
 export const PAGE_IMAGES_TOOL = {
   route: "POST /api/page-images", name: "Page images (galleries included)", slug: PAGE_IMAGES_SLUG, category: "web", price: "$0.01",
   aliases: ["image-urls", "extract-images", "gallery-images", "page-photos"],
   description:
-    `List every image on a public web page, with sliders and lightbox galleries: the page is loaded in headless Chromium and each image comes back with its largest srcset URL, alt text, size in pixels where known, and position on the page. "Next" buttons and "view photos" buttons are clicked (up to ${L0.maxClicks} clicks), and a gallery's own list in the page is read. minWidth leaves out icons and logos narrower than that; an image of unknown width is kept. includeText: true adds the page's visible text with its headings. notReached says what was left out (an endless gallery, an embedded frame) and complete is true when nothing was. Up to ${L0.maxImages} images. robots.txt is honored. Addresses only: no image is stored or returned. Deterministic code, no model; to ask what a photo shows, send the URLs to image-describe.`,
+    `List the photos on a public web page, sliders and lightbox galleries included: the page is loaded in headless Chromium and each photo comes back with its largest srcset URL, alt text, size in pixels where known, and position on the page. "Next" and "view photos" buttons are clicked (up to ${L0.maxClicks} clicks), a gallery's own list is read, and a lazy loader's real address is read from data-src, data-srcset, data-original and similar attributes. Tracking pixels, beacons, logos, icons, sprites, header and navigation images, images narrower than minWidth (unknown width is kept) and images on hosts that are neither the page's own site nor one it loads most of its pictures from (cdnHosts) are left out, each named in skipped with its reason; allowHosts keeps more hosts. pageStatus is ok on an answer; a blocked (401, 403, bot check), rate_limited (429, Retry-After), server_error, not_found, timeout or dns page is an error naming it. polite: true spaces reads of one host and stops at its first refusal. includeText: true adds the page's visible text with its headings. notReached says what was left out and complete is true when nothing was. Up to ${L0.maxImages} images. robots.txt is honored. Addresses only: no image is stored or returned. Deterministic code, no model; to ask what a photo shows, send the URLs to image-describe.`,
   tags: ["images", "photos", "gallery", "slider", "carousel", "lightbox", "srcset", "alt-text", "browser", "scraping"],
   discovery: {
     bodyType: "json",
@@ -344,18 +412,21 @@ export const PAGE_IMAGES_TOOL = {
         url: { type: "string", description: "Public http(s) URL of the page" },
         minWidth: { type: "integer", description: "Leave out images known to be narrower than this many pixels (default 0)" },
         includeText: { type: "boolean", description: "true adds the page's visible text, headings marked with # (default false)" },
+        allowHosts: { type: "array", items: { type: "string" }, maxItems: 20, description: "Image hosts to keep besides the page's own site and the hosts it loads most of its pictures from; \"*\" keeps every host" },
+        polite: { type: "boolean", description: `true when reading many pages of one site: reads of one host start ${POLITE.gapMs / 1000} seconds apart, and after a host answers 401, 403, 429 or a bot check, reads of it stop until its Retry-After or for ${POLITE.stopMs / 60_000} minutes (default false)` },
       },
       required: ["url"],
     },
     output: {
       example: {
-        url: "https://agent402.tools/fixtures/sample-rooms.html", finalUrl: "https://agent402.tools/fixtures/sample-rooms.html", title: "Sample rooms",
+        url: "https://agent402.tools/fixtures/sample-rooms.html", finalUrl: "https://agent402.tools/fixtures/sample-rooms.html", title: "Sample rooms", pageStatus: "ok",
         // What the example input returns (scripts/test-page-images.js reads the fixture page and compares).
         images: [
           { url: "https://agent402.tools/fixtures/sample-kitchen.png", alt: "Garden Studio kitchen", width: 800, height: 500, position: { x: 8, y: 166, width: 400, height: 250 }, inGallery: true, foundIn: "img" },
           { url: "https://agent402.tools/fixtures/sample-bedroom.png", alt: "Harbor Suite bedroom", width: 800, height: 500, position: { x: 8, y: 522, width: 400, height: 250 }, inGallery: true, foundIn: "img" },
         ],
         imagesPartial: { returned: 2, matched: 2, complete: true, truncated: false },
+        skipped: [], skippedPartial: { returned: 0, matched: 0, complete: true, truncated: false }, cdnHosts: [],
         gallery: { controls: 0, clicks: 0, stopped: "none found" }, notReached: [], complete: true, untrustedContent: true,
       },
       optional: { text: { type: "string", description: "The page's visible text, headings marked with #: present when includeText is true" } },

@@ -2073,6 +2073,8 @@ const SKILL_PACKS_ALL = [
     promptArgs: [
       { name: "url", description: "Page with the room or unit types, or one type's own page", required: true, substitute: `${FIXTURE_BASE}/fixtures/sample-rooms.html` },
       { name: "question", description: "Optional: one question to ask of the page's photos (up to 6); name the place, as in \"Is there a dishwasher in this kitchen?\" A question that names one feature also answers that feature where the text does not list it", required: false, substitute: "Is there a refrigerator?" },
+      { name: "polite", description: "Optional: true when reading many room pages of one site, one call each: reads of one host start a few seconds apart, and after the site answers 401, 403, 429 or a bot check, reads of it stop for a while, each answered at once with its pageStatus and no request sent", required: false },
+      { name: "allowHosts", description: "Optional: image hosts to keep besides the page's own site and the hosts it loads most of its pictures from, comma separated", required: false },
     ],
     toolSlugs: [
       "page-images",

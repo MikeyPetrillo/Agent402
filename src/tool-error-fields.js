@@ -2,6 +2,7 @@
 // shared by every writer of a catalog error so none drops one.
 import { coverReasonOf, spendRuleOf } from "./refusal-reason.js";
 import { redactSecrets } from "./tools/redact.js";
+import { isPageStatus } from "./page-status.js";
 const HINT_RE = /^[a-z][a-z0-9-]{0,39}$/;
 
 /**
@@ -26,6 +27,8 @@ export function toolErrorFields(err) {
     ...(upstreamStatus ? { upstreamStatus } : {}),
     ...(attribution ? { attribution } : {}),
     ...(Number.isInteger(err?.retryAfter) ? { retryAfterSeconds: err.retryAfter } : {}),
+    // What happened to the page a caller named (src/page-status.js): one fixed word.
+    ...(isPageStatus(err?.pageStatus) ? { pageStatus: err.pageStatus } : {}),
     // A short code the caller can branch on (e.g. "narrow-query").
     ...(typeof err?.hint === "string" && HINT_RE.test(err.hint) ? { hint: err.hint } : {}),
     // An uncharged answer that says so in a field (charged is only ever
@@ -116,7 +119,7 @@ const PACK_STEPS_MAX = 40, PACK_STEP_ERROR_CHARS = 400;
 const ATTRIBUTION_RE = /^[a-z][a-z-]{0,23}$/;
 /**
  * { pack, failedSteps } of a skill pack's all-steps-failed error, or null.
- * Each step: { slug, as?, statusCode, error, attribution?, upstreamStatus?,
+ * Each step: { slug, as?, statusCode, error, attribution?, upstreamStatus?, pageStatus?,
  * blocked?, starved?, after? }. `attribution` is the step's tool's own word
  * for whose failure it was (src/upstream-deadline.js). A step whose input was
  * mapped from the output of earlier steps of the chain that had failed
@@ -136,6 +139,7 @@ export function packFailureOf(err) {
     error: String(redactSecrets(String(s.error ?? "")) ?? "").slice(0, PACK_STEP_ERROR_CHARS),
     ...(typeof s.attribution === "string" && ATTRIBUTION_RE.test(s.attribution) ? { attribution: s.attribution } : {}),
     ...(Number.isInteger(s.upstreamStatus) ? { upstreamStatus: s.upstreamStatus } : {}),
+    ...(isPageStatus(s.pageStatus) ? { pageStatus: s.pageStatus } : {}),
     ...(s.blocked === true || s.starved === true ? { [s.blocked === true ? "blocked" : "starved"]: true, after: (Array.isArray(s.after) ? s.after : []).filter(slugOk).slice(0, 8) } : {}),
   }));
   return failedSteps.length ? { pack: err.pack, failedSteps } : null;
