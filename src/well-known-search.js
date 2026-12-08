@@ -157,12 +157,8 @@ export function searchMarkdownOf(answer) {
   if (answer.hint) lines.push("", mdText(answer.hint));
   const seller = answer.seller;
   if (seller) {
-    if (seller.listed) {
-      lines.push("", `Seller in the index: ${mdCode(seller.host)}. Verdict: ${mdCode(seller.verdict)}`);
-      if (seller.truncated) lines.push(`${seller.returned} of ${seller.matched} matching sellers listed.`);
-    } else {
-      lines.push("", "No seller in the index matches this.");
-    }
+    lines.push("", `Seller in the index: ${mdCode(seller.host)}. Verdict: ${mdCode(seller.verdict)}`);
+    if (seller.truncated) lines.push(`${seller.returned} of ${seller.matched} matching sellers listed.`);
     lines.push(`List a seller: ${mdCode(`${seller.submit.method} ${seller.submit.url}`)} with ${mdCode(JSON.stringify(seller.submit.body))}`);
   }
   return `${lines.join("\n")}\n`;

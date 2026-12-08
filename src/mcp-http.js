@@ -1961,7 +1961,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
               message: !q
                 ? `catalog.search needs a "query" argument: what the tool should do (for example "convert miles to kilometers"). Full catalog: ${baseUrl}/tools. ${WISH_HINT_TEXT}`
                 : seller
-                  ? `No tools matched ${quotedEcho(q, 200)}. ${seller.listed ? `It names a seller in the index; its verdict: ${seller.verdict}` : `No seller in the index matches it; list one with ${seller.submit.method} ${seller.submit.url}`}`
+                  ? `No tools matched ${quotedEcho(q, 200)}. It names a seller in the index; its verdict: ${seller.verdict}`
                   : `No tools matched ${quotedEcho(q, 200)}. Full catalog: ${baseUrl}/tools. ${WISH_HINT_TEXT}`,
               hint: seller ? sellerHint(seller) : WISH_HINT_TEXT,
               ...(seller ? { seller } : {}),
@@ -2079,7 +2079,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
             return mcpJsonResult({
               task: taskStr,
               results: [],
-              message: routeAcross ? `No tool here does ${quotedEcho(taskStr, 200)}; an indexed outside seller does: ${routeAcross}` : seller ? `No tool matched ${quotedEcho(taskStr, 200)}. ${seller.listed ? `It names a seller in the index; its verdict: ${seller.verdict}` : `No seller in the index matches it; list one with ${seller.submit.method} ${seller.submit.url}`}` : `No tool matched ${quotedEcho(taskStr, 200)}. Browse the catalog: ${baseUrl}/tools. ${WISH_HINT_TEXT}`,
+              message: routeAcross ? `No tool here does ${quotedEcho(taskStr, 200)}; an indexed outside seller does: ${routeAcross}` : seller ? `No tool matched ${quotedEcho(taskStr, 200)}. It names a seller in the index; its verdict: ${seller.verdict}` : `No tool matched ${quotedEcho(taskStr, 200)}. Browse the catalog: ${baseUrl}/tools. ${WISH_HINT_TEXT}`,
               ...(routeFields || sellerFields || (weak && !relatedSellers ? { hint: WISH_HINT_TEXT } : {})),
             });
           }

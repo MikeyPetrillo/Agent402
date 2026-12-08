@@ -320,6 +320,56 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 ok(idx.manifestReadComplete({ resources: [] }) && !idx.manifestReadComplete(null) && !idx.manifestReadComplete([]) && !idx.manifestReadComplete({ tools: new Array(1001).fill("x") }) && idx.manifestReadComplete({ tools: new Array(1000).fill("x") }),
   "manifestReadComplete reads the reader's cap exactly");
 
+// ---- 8. unit: the per-origin withdrawn count and the cap's eviction order ----------
+{
+  idx._resetGoneRoutes();
+  const W = "https://count-w.example", N = "https://count-none.example";
+  const t0 = Date.now();
+  idx.markRouteGone(W, "*", "/api/a", { kind: "withdrawn", at: t0 });
+  idx.markRouteGone(W, "*", "/api/b", { kind: "withdrawn", at: t0 });
+  idx.markRouteGone(W, "*", "/api/b", { kind: "withdrawn", at: t0 }); // a replace counts once
+  idx.markRouteGone(N, "GET", "/api/x", { kind: "410", at: t0 });
+  ok(idx._withdrawnCount(W) === 2 && idx._withdrawnCount(N) === 0, `add: the origin's count is its withdrawn marks (${idx._withdrawnCount(W)}, ${idx._withdrawnCount(N)})`);
+  // An origin that holds no withdrawn mark reads no withdrawn lookup, for any row.
+  const before = idx._withdrawnLookups();
+  const rows = Array.from({ length: 500 }, (_, i) => ({ route: `/api/r${i}`, method: "GET", declared: true }));
+  const n = idx.dropGoneRoutes(rows, N);
+  ok(n === 0 && rows.length === 500 && idx._withdrawnLookups() === before, `an origin with no withdrawn mark: no lookup on any of its rows (${idx._withdrawnLookups() - before})`);
+  // CONTROL: an origin that holds one is looked up, and its withdrawn row still leaves.
+  const wrows = [{ route: "/api/a", method: "GET" }, { route: "/api/a?x=1", method: "POST" }, { route: "/api/c", method: "GET" }];
+  idx.dropGoneRoutes(wrows, W);
+  ok(idx._withdrawnLookups() > before && wrows.map((t) => t.route).join() === "/api/c", `CONTROL: an origin with withdrawn marks is looked up and its withdrawn rows leave (${wrows.map((t) => t.route)})`);
+  // A re-registration keeps the withdrawn marks and their count; the 410 leaves.
+  idx.clearGoneMarks(W); idx.clearGoneMarks(N);
+  ok(idx._withdrawnCount(W) === 2 && idx.goneMark(N, "GET", "/api/x") == null, "clear: a re-registration leaves the withdrawn count as it was");
+  // Expiry: the gone marks' clock removes a 410, never a withdrawn mark.
+  idx.markRouteGone(W, "GET", "/api/z", { kind: "410", at: t0 });
+  ok(idx.goneMark(W, "GET", "/api/z", t0 + idx.GONE_ROUTE_TTL_MS + 1) == null && idx._withdrawnCount(W) === 2 && idx.withdrawnMark(W, "/api/a") != null, "expire: a lapsed 410 leaves; the withdrawn count stands");
+  // The cap: fill it with withdrawn marks first, then expiring ones; every
+  // later mark evicts the oldest EXPIRING mark, never a withdrawn one.
+  idx._resetGoneRoutes();
+  ok(idx._withdrawnCount(W) === 0, "reset: the count is cleared with the marks");
+  const { max } = idx._goneMarksSize();
+  const C = "https://cap.example";
+  const keepW = 1000;
+  for (let i = 0; i < keepW; i++) idx._setGoneMarkForTest(C, "*", `/w${i}`, t0, "withdrawn");
+  for (let i = 0; i < max - keepW; i++) idx._setGoneMarkForTest(C, "GET", `/m${i}`, t0, i % 2 ? "miss" : "410");
+  ok(idx._goneMarksSize().size === max && idx._withdrawnCount(C) === keepW, `the cap is full (${idx._goneMarksSize().size} of ${max})`);
+  for (let i = 0; i < 1500; i++) idx._setGoneMarkForTest(C, "GET", `/late${i}`, t0, "410");
+  idx.markRouteGone(C, "GET", "/last", { kind: "pending", at: t0 }); // the saving path evicts the same way
+  let survived = 0;
+  for (let i = 0; i < keepW; i++) if (idx.withdrawnMark(C, `/w${i}`)) survived++;
+  ok(survived === keepW && idx._withdrawnCount(C) === keepW, `evict: every withdrawn mark survives the cap (${survived} of ${keepW})`);
+  ok(idx.goneMark(C, "GET", "/m0") == null && idx.goneMark(C, "GET", "/m1500") == null && idx.goneMark(C, "GET", "/m1501") != null && idx.goneMark(C, "GET", "/last") != null, "evict: the oldest expiring marks leave first, oldest first");
+  ok(idx._goneMarksSize().size === max, `evict: the cap holds (${idx._goneMarksSize().size})`);
+  // With only withdrawn marks held, the oldest withdrawn mark is what the cap evicts.
+  idx._resetGoneRoutes();
+  for (let i = 0; i < max; i++) idx._setGoneMarkForTest(C, "*", `/w${i}`, t0, "withdrawn");
+  idx._setGoneMarkForTest(C, "*", "/wlast", t0, "withdrawn");
+  ok(idx.withdrawnMark(C, "/w0") == null && idx.withdrawnMark(C, "/w1") != null && idx._withdrawnCount(C) === max && idx._goneMarksSize().size === max, "evict: with only withdrawn marks held, the oldest one leaves and the count stays right");
+  idx._resetGoneRoutes();
+}
+
 Date.now = realNow;
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

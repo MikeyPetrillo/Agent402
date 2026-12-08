@@ -5,9 +5,10 @@
 // were sellers looking themselves up: their service name, their host, or the
 // wallet they are paid at. Each was answered "no tool does this" and recorded
 // on the demand board as a capability nobody had built. This module answers
-// such a query with a `seller` block instead: whether the index holds a seller
-// by that name, host or payTo address, where its verdict is read
-// (/api/index?seller=<host>), and how a seller is listed.
+// such a query with a `seller` block instead when the index holds a seller by
+// that name, host or payTo address: where its verdict is read
+// (/api/index?seller=<host>), and how a seller is listed. A query that names
+// no held seller gets no block and takes the miss rule.
 //
 // Cost: the index is a set of Maps built over the crawl cache once per index
 // change (in event-loop slices, src/x402-index.js), with each entry's keys kept
@@ -164,8 +165,11 @@ export function* sellerLookupBuildSteps(pairs, { skip = () => false, sellersPerS
     // so a seller searching its registrable name finds its api host.
     const labels = bare.split(".");
     for (let i = 1; i <= labels.length - 2; i++) put(parents, labels.slice(i).join("."), origin);
-    for (const k of kept.keys.names) put(names, k, origin);
-    for (const a of kept.keys.addresses) put(addresses, a, origin);
+    // One seller's keys are added in steps too: a seller that advertises tens
+    // of thousands of payTo addresses never holds the loop for its whole list.
+    let added = 0;
+    for (const k of kept.keys.names) { put(names, k, origin); if (++added % ROW_STEP === 0) yield; }
+    for (const a of kept.keys.addresses) { put(addresses, a, origin); if (++added % ROW_STEP === 0) yield; }
   }
   return { hosts, parents, names, addresses, sellers };
 }
@@ -195,16 +199,15 @@ function submitBlock(baseUrl, host) {
 }
 
 /**
- * The `seller` block for a lookup-shaped query.
+ * The `seller` block for a lookup-shaped query that names a held seller.
  * `slot` is sellerLookupSlot's answer (null = no seller holds the key).
- * Returns null when the answer would say nothing (a name with no match: a
- * word that is not a seller is left to the tool answer and the miss rule).
+ * Returns null when no seller holds the key: a name, host or address that is
+ * not a seller (a word, a site, a token contract, a mint) is left to the tool
+ * answer and the miss rule.
  */
 export function sellerBlock({ shape, slot, baseUrl = "" }) {
-  if (!shape) return null;
-  const listed = Boolean(slot && slot.count > 0);
-  if (!listed && shape.kind === "name") return null;
-  const origins = listed ? slot.origins.slice(0, SELLER_MATCHES_MAX) : [];
+  if (!shape || !(slot && slot.count > 0)) return null;
+  const origins = slot.origins.slice(0, SELLER_MATCHES_MAX);
   const matches = origins.map((origin) => {
     const host = hostOf(origin);
     const key = pathOf(origin) ? origin : host;
@@ -214,20 +217,17 @@ export function sellerBlock({ shape, slot, baseUrl = "" }) {
   return {
     lookup: shape.kind,
     ...(shape.kind === "address" ? { chain: shape.chain } : {}),
-    listed,
-    ...(listed ? { host: matches[0].host, verdict: matches[0].verdict } : {}),
+    listed: true,
+    host: matches[0].host,
+    verdict: matches[0].verdict,
     matches,
-    ...partialFields(listed ? slot.count : 0, matches.length),
+    ...partialFields(slot.count, matches.length),
     submit: submitBlock(baseUrl, submitHost),
-    note: listed
-      ? `this query names ${slot.count === 1 ? "a seller" : "sellers"} in the x402 seller index (by ${shape.kind === "address" ? "a payTo address its routes advertise" : shape.kind === "host" ? "its host" : "its name or host"}); its listing and router verdict are at verdict. This search ranks tools, so the seller's own routes are not in results`
-      : `no seller in the x402 seller index ${shape.kind === "address" ? "advertises this payTo address" : "is at this host"}; a seller is listed with submit (or appears once a public x402 discovery registry lists it), then reads its verdict at ${baseUrl}${SELLER_VERDICT_PATH}?seller=<host>`,
+    note: `this query names ${slot.count === 1 ? "a seller" : "sellers"} in the x402 seller index (by ${shape.kind === "address" ? "a payTo address its routes advertise" : shape.kind === "host" ? "its host" : "its name or host"}); its listing and router verdict are at verdict. This search ranks tools, so the seller's own routes are not in results`,
   };
 }
 
 /** The hint a miss carries when the seller block answers it. */
-export function sellerHint(block) {
-  return block?.listed
-    ? "this looks like a seller lookup - see seller.verdict"
-    : "no seller in the index matches this; see seller.submit to list one";
+export function sellerHint() {
+  return "this looks like a seller lookup - see seller.verdict";
 }
