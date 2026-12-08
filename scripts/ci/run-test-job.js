@@ -354,7 +354,10 @@ function printPlan(plan) {
  *  earlier run, so a server a step boots itself (with no store variables of
  *  its own) would open another job's or a stale run's SQLite files there (a
  *  WAL index left by another process reads as a disk I/O error). Each job
- *  gets its own data root under RUNNER_TEMP (AGENT402_DATA_DIR, src/data-root.js). */
+ *  gets its own data root under RUNNER_TEMP (AGENT402_DATA_DIR, src/data-root.js),
+ *  marked as the job's in AGENT402_JOB_DATA_DIR so a suite's own-stats pin
+ *  (scripts/lib/own-stats.js) still gives each suite a root of its own, as on
+ *  a runner where the variable is unset. */
 export function baseEnv(runnerTemp) {
   const keep = ["PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "SHELL", "TERM"];
   const env = {};
@@ -362,7 +365,7 @@ export function baseEnv(runnerTemp) {
   env.PATH = `${dirname(process.execPath)}:${env.PATH || "/usr/bin:/bin"}`;
   const dataDir = join(runnerTemp, "data");
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-  return { ...env, ...(CI_HOST ? { CI: "true" } : {}), RUNNER_TEMP: runnerTemp, GITHUB_WORKSPACE: ROOT, AGENT402_DATA_DIR: dataDir };
+  return { ...env, ...(CI_HOST ? { CI: "true" } : {}), RUNNER_TEMP: runnerTemp, GITHUB_WORKSPACE: ROOT, AGENT402_DATA_DIR: dataDir, AGENT402_JOB_DATA_DIR: dataDir };
 }
 
 /** True for a step whose script installs a Python package with pip. */

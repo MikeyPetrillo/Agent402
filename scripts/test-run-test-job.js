@@ -340,7 +340,7 @@ ok(rewritePort("sudo dmesg | x || true\n  sudo -n ls", 1) === "sudo -n dmesg | x
   const { dataRoot } = await import("../src/data-root.js");
   const a = mkdtempSync(join(tmpdir(), "rtj-a-")), b = mkdtempSync(join(tmpdir(), "rtj-b-"));
   const ea = baseEnv(a), eb = baseEnv(b);
-  ok(ea.AGENT402_DATA_DIR === join(a, "data") && eb.AGENT402_DATA_DIR === join(b, "data") && existsSync(ea.AGENT402_DATA_DIR) && dataRoot(ea) === ea.AGENT402_DATA_DIR && dataRoot(ea) !== dataRoot(eb) && dataRoot(ea) !== "/tmp",
+  ok(ea.AGENT402_DATA_DIR === join(a, "data") && eb.AGENT402_DATA_DIR === join(b, "data") && existsSync(ea.AGENT402_DATA_DIR) && dataRoot(ea) === ea.AGENT402_DATA_DIR && dataRoot(ea) !== dataRoot(eb) && dataRoot(ea) !== "/tmp" && ea.AGENT402_JOB_DATA_DIR === ea.AGENT402_DATA_DIR,
     `each job's steps read a data root of their own (${dataRoot(ea)})`);
   rmSync(a, { recursive: true, force: true }); rmSync(b, { recursive: true, force: true });
 }
