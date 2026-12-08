@@ -1974,6 +1974,17 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
           capturePostHogDiscovery({ surface: "mcp:catalog.find" });
           const taskStr = String(args.task ?? args.query ?? "");
           const r = findTools(catalog, taskStr, { k: args.limit, baseUrl, powSlugs: freeSlugs });
+          // A question about how to call a tool names no task (src/find.js
+          // usageQuestion): a worked sample answers it, and it is not a find-miss.
+          if (r.usageQuestion) {
+            const sm = r.usageQuestion.sample;
+            return mcpJsonResult({
+              task: taskStr,
+              results: [],
+              message: "This asks how to call a tool and names no task. Send catalog.find the task itself (what the tool should do): every result carries callWith (the catalog.call arguments), example and required. The sample below is a worked call.",
+              ...(sm ? { sample: { slug: sm.slug, price: sm.price, callWith: { name: META_MCP_NAMES.call_tool, arguments: { slug: sm.slug, params: r.usageQuestion.sample.callExample?.body ?? r.usageQuestion.sample.callExample?.query ?? {} } }, required: sm.required } } : {}),
+            });
+          }
           // Seller bridge (same as /api/find): a seller-name task points at
           // the indexed seller and the router instead of missing silently.
           let relatedSellers;

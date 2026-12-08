@@ -466,7 +466,7 @@ const text = [
   },
   {
     route: "POST /api/extract-entities", name: "Extract entities", slug: "extract-entities", category: "text", price: "$0.002",
-    description: "Pull emails, URLs, IPv4s, @mentions, and #hashtags out of free text. Returns deduped lists.",
+    description: "Pull emails, URLs, IPv4s, @mentions, and #hashtags out of free text. Returns deduped lists. Names of people, companies or places are not read here: for those, llm with a response_format json_schema reads them (model-backed).",
     tags: ["extract", "emails", "urls", "entities", "nlp"],
     discovery: { bodyType: "json", input: { text: "ping @ada at ada@x.com see https://x.com #news" }, inputSchema: { properties: { text: { type: "string" } }, required: ["text"] }, output: { example: { emails: ["ada@x.com"], urls: ["https://x.com"], mentions: ["@ada"], hashtags: ["#news"] } } },
     handler: (i) => {
@@ -1538,7 +1538,7 @@ const validation = [
     route: "POST /api/json-schema-infer", name: "JSON Schema infer", slug: "json-schema-infer", category: "validation", price: "$0.001",
     description:
       "Infer a draft-07 JSON Schema from sample JSON document(s). Send one sample as json, or several as samples. Heuristic merge rules: required = keys present in every sample, conflicting types become a type union, integer widens to number, and string formats (date-time, date, email, uri, uuid) are detected from values. Complements json-validate.",
-    tags: ["json", "schema", "infer", "draft-07", "validate", "generate"],
+    tags: ["json", "schema", "infer", "draft-07", "generate", "types", "typed", "type-inference"],
     discovery: {
       bodyType: "json",
       input: { json: { name: "Ada", age: 36, active: true, tags: ["pioneer"], joined: "1843-10-18" } },

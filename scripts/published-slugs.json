@@ -118,6 +118,7 @@
     "crypto-trending",
     "csv-aggregate",
     "csv-lint",
+    "csv-schema-map",
     "csv-to-json",
     "csv-to-md",
     "cve-lookup",

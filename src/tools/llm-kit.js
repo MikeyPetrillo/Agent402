@@ -380,6 +380,11 @@ export const LLM_TOOLS = [
     price: "$0.010",
     description:
       "LLM inference proxy - send an OpenAI-format chat/completions request and get a response from gpt-6-luna (the default; gpt-4o-mini by its id). Supports vision (up to 2 image URLs, low detail) and structured output (response_format: json_object or json_schema). No API key needed; pay per call via x402. Input capped at 16k chars, output at 4096 tokens.",
+    // Named entities (companies, people, places) in free text are a model's
+    // reading, asked for with a json_schema; no deterministic tool here does it
+    // (extract-entities reads emails, URLs, mentions and hashtags only). An
+    // alias counts only when the query writes every word of it.
+    aliases: ["named-entities", "named-entity-extraction", "extract-named-companies", "extract-company-names", "extract-people-names", "extract-person-names"],
     tags: [...SHARED_TAGS, "gpt-6-luna", "vision", "json-mode"],
     discovery: {
       bodyType: "json",

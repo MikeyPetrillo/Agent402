@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Parse kit (src/tools/parse-kit.js) and the two tools it extends in kit.js:
-// number-words, encoding-detect, log-timestamps, csv-aggregate, json-lint,
+// number-words, encoding-detect, log-timestamps, csv-aggregate, json-lint, csv-schema-map,
 // time-convert's zones list and csv-to-json's named delimiters. Known-answer
 // vectors, the 400 that names each bad field, the input caps, and a parity
 // check of json-lint against JSON.parse. Pure functions, no server.
@@ -8,7 +8,7 @@
 //   node scripts/test-parse-kit.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { gzipSync, deflateSync } from "node:zlib";
-import { PARSE_TOOLS } from "../src/tools/parse-kit.js";
+import { PARSE_TOOLS, _test as parseTest } from "../src/tools/parse-kit.js";
 import { KIT } from "../src/tools/kit.js";
 import { FREE_TIER_SLUGS } from "../src/free-tier.js";
 import { WALLET_ONLY_SLUGS } from "../src/pow.js";
@@ -24,7 +24,7 @@ const refuses = async (slug, input, field, label) => {
 };
 
 // ---- registration -----------------------------------------------------------
-for (const slug of ["number-words", "encoding-detect", "log-timestamps", "csv-aggregate", "json-lint"]) {
+for (const slug of ["number-words", "encoding-detect", "log-timestamps", "csv-aggregate", "json-lint", "csv-schema-map"]) {
   const t = tool(slug);
   ok(t && FREE_TIER_SLUGS.has(slug) && !WALLET_ONLY_SLUGS.has(slug), `${slug}: defined and on the proof-of-work tier`);
   ok(/^\$0\.00[12]$/.test(t.price) && !/—/.test(t.description), `${slug}: priced like the utility tools, no em dash in the description`);
@@ -182,6 +182,82 @@ await refuses("csv-aggregate", { csv: "x".repeat(100_001) }, "csv", "CSV past th
 await refuses("csv-aggregate", { csv: Array.from({ length: 201 }, (_, i) => `c${i}`).join(",") + "\n" }, "csv", "more than 200 columns");
 await refuses("csv-aggregate", { csv: "a\n1\n", groupBy: "a", limit: 0 }, "limit", "a limit of 0");
 
+// ---- csv-schema-map ---------------------------------------------------------
+{
+  const t = tool("csv-schema-map");
+  const ex = await call("csv-schema-map", t.discovery.input);
+  ok(JSON.stringify(ex) === JSON.stringify(t.discovery.output.example), "csv-schema-map: the published example answers its published output");
+  const by = Object.fromEntries(ex.mapping.map((m) => [m.field, m]));
+  ok(by.company.header === "Vendor Name" && by.company.match === "synonym" && by.quantity.header === "Qty" && by.quantity.match === "normalized" && by.email.header === "E-mail", "csv-schema-map: synonyms, abbreviations and punctuation map the vendor headers");
+  ok(ex.valid === false && ex.errorCount === 3 && ex.errors.map((e) => e.error).join() === "format,type,format" && ex.unmatchedHeaders[0].header === "Notes", "csv-schema-map: the bad row's email, price and impossible date are each named");
+  // Exact beats everything; fuzzy is scored below every named kind and needs minScore.
+  const fz = await call("csv-schema-map", { csv: "Quantiy,sku\n3,A1\n", schema: [{ name: "quantity", type: "integer", required: true }, { name: "sku" }, { name: "colour_code" }] });
+  const q = fz.mapping.find((m) => m.field === "quantity");
+  ok(q.header === "Quantiy" && q.match === "fuzzy" && q.score < 0.9 && q.score > 0.7, `csv-schema-map: a misspelled header maps by edit distance below the named kinds (${JSON.stringify(q)})`);
+  ok(fz.mapping.find((m) => m.field === "sku").match === "exact" && fz.unmatchedFields.map((u) => u.field).join() === "colour_code" && fz.missingRequired.length === 0, "csv-schema-map: exact names map and an unmatched optional field is listed");
+  const strict = await call("csv-schema-map", { csv: "Quantiy\n3\n", schema: [{ name: "quantity", required: true }], minScore: 0.95 });
+  ok(strict.mapped === 0 && strict.missingRequired.join() === "quantity" && strict.valid === false, "csv-schema-map: a higher minScore drops the fuzzy pair and the required field reads missing");
+  // One header serves one field: the stronger pair wins and the other is an alternative.
+  const one = await call("csv-schema-map", { csv: "email\na@b.co\n", schema: { properties: { email: { type: "string" }, contact_email: { type: "string" } } } });
+  ok(one.mapping.length === 1 && one.mapping[0].field === "email" && one.mapping[0].match === "exact" && one.unmatchedFields[0].field === "contact_email" && one.unmatchedFields[0].candidates?.[0]?.header === "email", "csv-schema-map: a header maps once; the weaker pair is listed as a candidate");
+  // Aliases and pinned pairs.
+  const al = await call("csv-schema-map", { csv: "Lieferant,Betrag\nAcme,12\n", schema: { properties: { vendor: { type: "string", aliases: ["Lieferant"] }, amount: { type: "number" } }, required: ["vendor", "amount"] }, map: { amount: "Betrag" } });
+  ok(al.valid === true && al.mapping.map((m) => `${m.field}:${m.match}`).join() === "vendor:alias,amount:override", `csv-schema-map: a field's aliases and a pinned pair map (${al.mapping.map((m) => `${m.field}:${m.match}`)})`);
+  // Types, formats, ranges, enum, records.
+  const ty = await call("csv-schema-map", {
+    csv: "id,active,joined,site,tier,score,tags,code\n7,yes,2026-02-28T10:00:00Z,https://a.example,gold,0.5,\"[1,2]\",ab\n7.5,maybe,2026-02-30,not a url,tin,-1,x,abcdef\n,no,,,,,,\n",
+    schema: { properties: { id: { type: "integer" }, active: { type: "boolean" }, joined: { type: "string", format: "date-time" }, site: { type: "string", format: "uri" }, tier: { enum: ["gold", "silver"] }, score: { type: "number", minimum: 0, maximum: 1 }, tags: { type: "array" }, code: { type: "string", maxLength: 4, pattern: "^[a-z]+$" } }, required: ["id"] },
+    records: true,
+  });
+  ok(ty.errorCount === 9 && ty.errorsByField.id === 2 && ty.errors.some((e) => e.field === "id" && e.error === "required" && e.row === 4) && ty.errors.some((e) => e.field === "code" && e.error === "maxLength"), `csv-schema-map: integer, boolean, date-time, uri, enum, range, array, maxLength and required are each checked (${ty.errorCount} ${JSON.stringify(ty.errorsByField)})`);
+  ok(ty.records[0].id === 7 && ty.records[0].active === true && ty.records[0].score === 0.5 && Array.isArray(ty.records[0].tags) && ty.records[2].active === false && ty.records[2].tier === null && ty.recordsTruncated === false, `csv-schema-map: records holds the typed rows (${JSON.stringify(ty.records[0])})`);
+  ok(ty.ignoredKeywords?.join() === "pattern", "csv-schema-map: a keyword it does not apply is named, never guessed");
+  // Capped error list says so in fields.
+  const many = await call("csv-schema-map", { csv: "n\n" + "x\n".repeat(500), schema: [{ name: "n", type: "number" }], limit: 10 });
+  ok(many.errors.length === 10 && many.errorCount === 500 && many.matched === 500 && many.truncated === true && many.complete === false && many.invalidRows === 500, "csv-schema-map: a capped error list says so in fields");
+  // Bounded on hostile shapes: the widest header against the most fields, and one long header repeated per error.
+  const wide = Array.from({ length: 200 }, (_, i) => `h${"x".repeat(40)}${i}`).join(",") + "\n" + "1,".repeat(199) + "1\n";
+  const fields = Array.from({ length: 100 }, (_, i) => ({ name: `f${"x".repeat(40)}${i}` }));
+  let best = Infinity;
+  for (let i = 0; i < 3; i++) { const t0 = performance.now(); await call("csv-schema-map", { csv: wide, schema: fields, minScore: 0.5 }); best = Math.min(best, performance.now() - t0); }
+  ok(best < 150, `csv-schema-map: 200 headers against 100 fields at minScore 0.5 in ${best.toFixed(0)} ms (under 150)`);
+  const longH = "a" + " ".repeat(60_000) + "\n" + "z\n".repeat(1000);
+  const lr = await call("csv-schema-map", { csv: longH, schema: Array.from({ length: 5 }, (_, i) => ({ name: "a" + "_".repeat(i), type: "number" })), limit: 1000 });
+  ok(JSON.stringify(lr).length < 400_000 && lr.errors.every((e) => e.header.length <= 203), `csv-schema-map: a long header is cut where it repeats (${JSON.stringify(lr).length} characters)`);
+}
+{
+  // The bit-parallel distance agrees with the textbook table on random names up to 32 characters.
+  const lev = (a, b) => { const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]); for (let j = 1; j <= b.length; j++) d[0][j] = j; for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); return d[a.length][b.length]; };
+  let seed = 7, wrong = 0;
+  const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  const word = (alpha) => Array.from({ length: 1 + Math.floor(rnd() * 32) }, () => alpha[Math.floor(rnd() * alpha.length)]).join("");
+  for (let i = 0; i < 3000; i++) {
+    const alpha = i % 2 ? "ab" : "abcdefghij";
+    const p = word(alpha), t = rnd() < 0.1 ? "" : word(alpha);
+    if (parseTest.bitDistance(parseTest.patternBits(p), p.length, t) !== lev(p, t)) wrong++;
+  }
+  ok(wrong === 0, `csv-schema-map: the bit-parallel distance matches the table on 3,000 random pairs (${wrong} differ)`);
+  // The worst pair work: 200 headers against 100 fields, all 32 characters of two letters, at the loosest minScore.
+  const w2 = () => Array.from({ length: 32 }, () => (rnd() < 0.5 ? "a" : "b")).join("");
+  const csv = Array.from({ length: 200 }, w2).join(",") + "\n";
+  const fl = Array.from({ length: 100 }, w2);
+  let best = Infinity;
+  for (let i = 0; i < 3; i++) { const t0 = performance.now(); await call("csv-schema-map", { csv, schema: fl, minScore: 0.5 }); best = Math.min(best, performance.now() - t0); }
+  ok(best < 60, `csv-schema-map: 20,000 close name pairs scored in ${best.toFixed(0)} ms (under 60)`);
+}
+await refuses("csv-schema-map", { csv: "a\n1\n" }, "schema", "a missing schema");
+await refuses("csv-schema-map", { csv: "a\n1\n", schema: { properties: { a: {} }, required: ["b"] } }, "schema", "required naming a field that is not there");
+await refuses("csv-schema-map", { csv: "a\n1\n", schema: { properties: { a: { type: "date" } } } }, "schema", "an unknown type");
+await refuses("csv-schema-map", { csv: "a\n1\n", schema: ["a", "a"] }, "schema", "a field listed twice");
+await refuses("csv-schema-map", { csv: "a\n1\n", schema: Array.from({ length: 101 }, (_, i) => `f${i}`) }, "schema", "more than 100 fields");
+await refuses("csv-schema-map", { csv: "a\n1\n", schema: "{not json" }, "schema", "schema text that is not JSON");
+await refuses("csv-schema-map", { csv: "a\n1\n", schema: ["a"], map: { a: "zz" } }, "map", "a pinned header the CSV does not have");
+await refuses("csv-schema-map", { csv: "a\n1\n", schema: ["a"], map: { b: "a" } }, "map", "a pinned field the schema does not have");
+await refuses("csv-schema-map", { csv: "a\n1\n", schema: ["a"], minScore: 0.2 }, "minScore", "a minScore under 0.5");
+await refuses("csv-schema-map", { csv: "a\n1\n", schema: ["a"], limit: 0 }, "limit", "a limit of 0");
+await refuses("csv-schema-map", { csv: "x".repeat(100_001), schema: ["a"] }, "csv", "CSV past the cap");
+await refuses("csv-schema-map", { csv: Array.from({ length: 201 }, (_, i) => `c${i}`).join(",") + "\n", schema: ["a"] }, "csv", "more than 200 columns");
+
 // ---- json-lint --------------------------------------------------------------
 const jl = async (json) => call("json-lint", { json });
 {
@@ -286,13 +362,13 @@ await refuses("json-lint", { json: { a: 1 } }, "json", "an object");
   const dupLong = tool("json-lint").handler({ json: `{"${"q".repeat(40_000)}":1,"${"q".repeat(40_000)}":2}` });
   ok(dupLong.duplicateKeys[0].key.length <= 200 && dupLong.duplicateKeys[0].keyTruncated === true && dupLong.duplicateKeys[0].keyLength === 40_000, "json-lint: a long duplicate key is cut to 200 characters, marked, with its length");
   // The request body limit is stated where the text limit is.
-  for (const slug of ["log-timestamps", "csv-aggregate", "json-lint", "encoding-detect"]) {
+  for (const slug of ["log-timestamps", "csv-aggregate", "json-lint", "encoding-detect", "csv-schema-map"]) {
     const d = tool(slug).description;
     if (!/100,000 characters/.test(d)) continue;
     ok(/request body of at most 100 KB/.test(d), `${slug}: the description states the 100 KB request body beside its character limit`);
   }
   // Delimiters: any single character other than a quote or a line break.
-  for (const slug of ["csv-to-json", "csv-aggregate"]) {
+  for (const slug of ["csv-to-json", "csv-aggregate", "csv-schema-map"]) {
     const t = tool(slug);
     ok(t.description.includes("any single character other than a quote or a line break") && t.discovery.inputSchema.properties.delimiter.description.includes("any single character other than a quote or a line break"), `${slug}: the delimiter text names what a delimiter cannot be`);
   }

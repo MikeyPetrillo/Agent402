@@ -72,6 +72,10 @@ for (const [q, slug, words] of [
   ["nyse holiday calendar", "market-calendar", "calendar holiday nyse"],
   ["the trading holiday calendar for 2027", "market-calendar", "calendar holiday trading"],
   ["stock market holiday calendar", "market-calendar", "calendar holiday market"],
+  ["crypto market summary", "crypto-global", "crypto market summary"],
+  ["summary of the crypto market", "crypto-global", "crypto market summary"],
+  ["crypto market overview", "crypto-global", "crypto market overview"],
+  ["crypto market intelligence summary", "crypto-global", "crypto intelligence market"],
 ]) ok(hit(q, slug) === words, `"${q}" writes a phrase of ${slug} (${hit(q, slug) || "none"})`);
 for (const q of ["current gold price", "current stock price", "current price", "bitcoin price", "current bitcoin", "jpy volatility", "implied volatility", "volatility", "bitcoin",
   // A qualifier between the words is another task.
@@ -84,6 +88,8 @@ for (const q of ["current gold price", "current stock price", "current price", "
   "join tables on zip codes", "sql join on country code", "join two csv files on a code column", "promo codes", "join",
   // A holiday calendar no venue qualifies, or a venue this table does not list.
   "holiday calendar", "bank holiday calendar", "school holiday calendar", "nyse trading calendar", "nyse holiday", "market calendar",
+  // Another market, the words apart, or one coin's market.
+  "stock market overview", "market summary", "crypto summary", "crypto news and stock market overview", "bitcoin market summary", "crypto derivatives market summary",
   "", "   ", "the of a"]) ok(phraseAliasHits(q) === null, `"${q}" writes no phrase`);
 ok(phraseAliasHits(null) === null && phraseAliasHits(undefined) === null && phraseAliasHits({ toString: 1 }) === null, "a value that is no query writes no phrase");
 {
@@ -96,6 +102,7 @@ ok(phraseAliasHits(null) === null && phraseAliasHits(undefined) === null && phra
 ok(Object.keys(PHRASE_ALIASES).length >= 2, `the table lists ${Object.keys(PHRASE_ALIASES).length} tools`);
 ok(JSON.stringify(PHRASE_ALIASES) === JSON.stringify({ "crypto-price": ["current-bitcoin-price", "current-btc-price", "current-ethereum-price", "current-eth-price"], "crypto-history": ["bitcoin-volatility", "btc-volatility", "ethereum-volatility", "eth-volatility"], "base64": ["decode-base64-encoded-string"],
   "password": ["join-codes"],
+  "crypto-global": ["crypto-market-summary", "crypto-market-overview", "crypto-market-intelligence"],
   "market-calendar": ["market-holiday-calendar", "exchange-holiday-calendar", "trading-holiday-calendar", "nyse-holiday-calendar", "lse-holiday-calendar", "xetra-holiday-calendar", "jpx-holiday-calendar", "hkex-holiday-calendar"] }),
   "the table is the phrases these cases cover (a new phrase adds its own case and its neighbors' controls here)");
 for (const [slug, phrases] of Object.entries(PHRASE_ALIASES)) {
@@ -189,6 +196,15 @@ for (const [q, want] of [["holiday calendar", "public-holidays"], ["holiday cale
   ok(pw("join codes") > 5 * pw("join tables on zip codes") && pw("join tables on zip codes") === pw("join tables on zip"), `find credits the join-codes phrase only where its words stand together (${Math.round(pw("join codes"))} vs ${Math.round(pw("join tables on zip codes"))} and ${Math.round(pw("join tables on zip"))})`);
 }
 for (const q of ["jpy volatility", "implied volatility", "tip calculator dollars"]) ok(find(q).rarestTermCovered === false, `CONTROL find "${q}" stays a weak match`);
+// A summary of the whole crypto market is crypto-global's, read as served: the
+// phrase's words are covered by the name the tool answers to.
+for (const q of ["crypto market intelligence summary", "crypto market overview", "summary of the crypto market"]) {
+  const r = find(q);
+  ok(r.results[0]?.slug === "crypto-global" && r.rarestTermCovered !== false, `find "${q}" picks crypto-global, read as served (${r.results.slice(0, 3).map((x) => x.slug).join(", ")}; rarest ${r.rarestTerm} covered ${r.rarestTermCovered})`);
+}
+for (const [q, notSlug] of [["stock market overview", "crypto-global"], ["crypto market board", "crypto-global"], ["top coins by market cap", "crypto-global"]]) {
+  ok(find(q).results[0]?.slug !== notSlug, `CONTROL find "${q}" is not ${notSlug}'s (${find(q).results.slice(0, 2).map((x) => x.slug).join(", ")})`);
+}
 
 // ---- arithmetic written in words ----
 for (const q of ["5 plus 7", "what is 5 plus 7", "seven plus five", "10 minus 3", "6 times 7", "what is 6 multiplied by 7", "1.5 plus 2"]) {
