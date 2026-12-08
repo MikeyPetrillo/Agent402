@@ -33,7 +33,7 @@ t node scripts/test-ci-apt-sources.js
 # Gateway settle-failure breaker (per-payer + global refusal before any upstream call, finish-listener outcomes, source pins - offline)
 t node scripts/test-gateway-settle-breaker.js
 
-# @step 2: Offline suites (9 scripts, one process each)
+# @step 2: Offline suites (10 scripts, one process each)
 # Economy history unit tests (daily upsert idempotency + week-over-week math — offline)
 t node scripts/test-x402-economy.js
 # The live CDP check excuses a kit failure only when the runner's direct read of CDP fails too (offline, stub reads)
@@ -50,5 +50,7 @@ t node scripts/test-canonical-host.js
 t node scripts/test-page-dates.js
 # Every route's 402 listing keeps its description and sample output against the merge base with main (two offline paid boots; needs the full-depth checkout above)
 t node scripts/test-bazaar-listing-parity.js
+# A published package whose shipped files changed since the merge base with main has a new version (git diff only, no registry; needs the full-depth checkout above)
+t node scripts/test-package-version-bump.js
 # Bing sitemap registration script: lists then submits only the missing feeds (stubbed, offline)
 t node scripts/test-submit-sitemaps.js

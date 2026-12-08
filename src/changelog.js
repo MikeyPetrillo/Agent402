@@ -107,6 +107,7 @@ const ENTRIES = [
       "Packages: agent402-mcp 0.22.0 reads a local image file named in a field that takes an image (a path or a file:// URL inside the media folder, the working folder or `AGENT402_INPUT_DIRS`) and sends it inline, refused before any payment when the file or the request body would pass its limit; its output schemas carry the `seller` field, and its description opens with the new lead.",
       "Packages: agent402-mcp 0.22.0 also reads the server's own wallet when a balance tool is called with no address, saves media to the Downloads folder where the system keeps it and says in `payment.info` which folder is in use and why, and adds `npx agent402-mcp upgrade`, which moves the Claude config entry to the running version; `init` sets up Claude Code (including in the desktop app) without the `claude` command, in Claude Code's own `~/.claude.json` when that file exists.",
       "Packages: agent402-client 0.14.2 says a failed call paid before it ran is owed and refunded after review; agent402-tollbooth 0.14.2 carries the new lead in its README.",
+      "Packages: agent402-worker-functions 0.2.2 says the same in its README.",
       "Operations: Scheduled checks that install packages hold no token with write access; a separate job with no install files their issue.",
     ],
   },

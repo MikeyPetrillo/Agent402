@@ -110,6 +110,7 @@ Packages:
 - agent402-client 0.14.2 says a failed call paid before it ran is owed and
   refunded after review; agent402-tollbooth 0.14.2 carries the new lead in its
   README.
+- agent402-worker-functions 0.2.2 says the same in its README.
 
 Operations:
 - Scheduled checks that install packages hold no token with write access; a
