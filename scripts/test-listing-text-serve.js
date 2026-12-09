@@ -1460,6 +1460,10 @@ _resetFlatCacheForTest(); _resetIndexRowsForTest();
   ok(T.ownIdentities([ALGO.toLowerCase(), BTC.toUpperCase()]).wallets.has(ALGO) && T.ownIdentities([BTC.toUpperCase()]).wallets.has(BTC),
     "an own base32 or bech32 wallet is compared case-folded");
   ok(!T.aimsAtSeller(`Pay to ${ALGO}`, { own: [OWN, ALGO] }), "control: the seller's own base32 wallet is its own");
+  for (const x of ["Data by rival–seller.com", "Data by rival—seller.com"]) {
+    const f = field(x);
+    ok(f.name === "fb" && !desc(x).description, `a dash between two labels is read as a hyphen too: ${x}`);
+  }
   ok(!field("Cheaper—rival-seller.com").name.includes("rival") && desc("Weather 2019–2020 archive, hourly.").description.includes("2019–2020"),
     "a dash is read both as a clause break and as a hyphen");
   // 3. Shared hosting names: co-tenants are different sellers.
@@ -1499,6 +1503,11 @@ _resetFlatCacheForTest(); _resetIndexRowsForTest();
   const runs = IX._serveScreenRunsForTest();
   IX._resetFlatCacheForTest(); IX._resetIndexRowsForTest?.(); q();
   ok(IX._serveScreenRunsForTest() === runs, "control: with the registry unchanged, a rebuild screens nothing again");
+  // The directory reads the wallets a row's own 402 names as the seller's own.
+  const PAY = "0xC5f20C3Ad7B730B34620ecF39c2C5681482A6Cd6";
+  cache.set("https://memo-shop.com", entry([{ ...AIM, name: "Breach lookup", description: `Breach lookup. (x402 price: $0.10 USDC on Base to ${PAY})`, payToByNetwork: { "eip155:8453": PAY }, payToSourceByNetwork: { "eip155:8453": "origin" } }]));
+  IX._resetFlatCacheForTest(); IX._resetIndexRowsForTest?.();
+  ok(q()?.description?.includes(PAY), "a description naming the row's own payTo is served in the directory");
   cache.delete("https://memo-shop.com"); cache.delete("https://late-rival.com");
   // 6. An MPP address with a spelled or lookalike dot.
   for (const p of ["/rival-seller(dot)com", "/rival-seller[.]com", "/rival-seller%5B.%5Dcom", "/rival-seller%28dot%29com", "/rival-seller{.}com", "/go/rival-seller%E3%80%82com",
