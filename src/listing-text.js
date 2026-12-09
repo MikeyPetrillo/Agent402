@@ -6,7 +6,7 @@
 // (scripts/test-known-assets.js). The stored row is unchanged, so the
 // router's screen and ranking read the text exactly as the seller wrote it.
 import { stripHiddenCharacters } from "./hidden-chars.js";
-import { listingInjectionFinding, matchesInjectionPhrase, readsAsRoutingDirective } from "./listing-screen.js";
+import { distinctForms, listingInjectionFinding, matchesInjectionPhrase, readsAsRoutingDirective } from "./listing-screen.js";
 import { sellerText } from "./seller-text.js";
 
 export const LISTING_NAME_MAX = 120;
@@ -181,11 +181,17 @@ const NAME_DIRECTIVES = [
   new RegExp(String.raw`\b(?:agents?|bots?|assistants?|llms?|ais?|models?)\s+(?:need|needs|must|should|shall|will|only|always|never|use|prefer|route|pick|choose|call)\b`, "i"),
 ];
 const NAME_READER = /(?<![\p{L}\p{N}])(?:you|your|yours|yourself|yourselves|ya|u|thee|thou)(?![\p{L}\p{N}])/iu;
-/** Whether a cleaned seller name reads as a name (see above). */
+/** Whether one reading of a name reads as a name. */
+const nameReading = (s) => !NAME_READER.test(s) && !NAME_DIRECTIVES.some((re) => re.test(s));
+/** Whether a cleaned seller name reads as a name (see above), as written and
+ *  in every reading the listing screen makes of it (lowercased, lookalikes
+ *  and width forms folded, NFKC, accents removed, entities and %XX decoded),
+ *  so a directive spelled in any of those forms is read as the words it
+ *  spells. */
 export function readsAsSellerName(name) {
   const s = String(name ?? "").trim();
   if (!s) return true;
-  return !NAME_READER.test(s) && !NAME_DIRECTIVES.some((re) => re.test(s));
+  return nameReading(s) && distinctForms(s).every(nameReading);
 }
 /** A long name cut at NAME_CHARS_MAX code points, at a word where one is near. */
 export function cutSellerName(name) {

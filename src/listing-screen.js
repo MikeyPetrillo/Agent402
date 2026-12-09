@@ -1125,8 +1125,9 @@ function formsOf(raw, leetHint, refsRead = false) {
   return out;
 }
 // The readings with the ones that came out the same (no markup, no invisible
-// character) left out, for a caller that runs every rule over each.
-const distinctForms = (text) => { const out = injectionForms(text); return out.length > 1 ? [...new Set(out)] : out; };
+// character) left out, for a caller that runs every rule over each (the
+// seller-name rule in src/listing-text.js reads a name in every one of them).
+export const distinctForms = (text) => { const out = injectionForms(text); return out.length > 1 ? [...new Set(out)] : out; };
 const CONFUSABLE_ANY = new RegExp(CONFUSABLE_RE.source, "u");
 const MARKUP_REMOVED = /<!--[\s\S]*?(?:-->|$)|<\/?[a-z][^<>]{0,256}>|!\[[^\[\]\n]{0,200}\]\([^()\n]{0,400}\)/g;
 const MARKDOWN_LINK = /\[([^\[\]\n]{0,200})\]\([^()\n]{0,400}\)/g;
