@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (29 scripts, one process each)
+# @step 1: Offline suites (30 scripts, one process each)
 # /api/route neutral cross-seller router envelope (per-row shape, include filter, missing-query)
 t node scripts/test-route-envelope.js
 # Tool correctness regressions (20 wrong-answer bugs from the review; boots free-mode, TZ=UTC)
@@ -37,6 +37,8 @@ t node scripts/test-mcp-required-served.js
 t node scripts/test-mcp-prompts.js
 # MCP outer transport limits (R-11 — per-IP cap + concurrency ceiling bound floods before server/transport allocation — spawns child)
 t node scripts/test-mcp-limits.js
+# Hosted connector limiters count a signed-in request on its account and every other on its address (an IPv6 /64): two accounts behind one address hold their own buckets, each no larger than an address's (offline, bare express + mountMcp)
+t node scripts/test-mcp-account-limits.js
 # A paid tool asked with no payment and a free tool past its limit on the hosted connector say the next step with a link that opens on a phone (/start#phone and /start#fund, or the credits connector sign-in only while credits are on sale and the sign-in is on), the limit says when it resets in words, the transport 429 too (two FREE_MODE boots, port 0)
 t node scripts/test-refusal-next-step.js
 # Hosted connector bounds: a free answer past the size ceiling is cut to valid JSON with answerBound fields, catalog.search holds its row maximum for any limit, a refusing limiter
@@ -63,7 +65,7 @@ t node scripts/test-mcp-credits-connector.js
 # Class guard, per-key limits: every spelling of an address or mailbox is one key, every limiter in src/ registered with its identity, and the limiters batches 6 and 7 touched hold their bound rotated across a /64, a /48, mailbox spellings and payment headers, sequentially and in parallel (offline, bare express, port 0)
 t node scripts/test-limiter-identity.js
 
-# @step 2: Offline suites (47 scripts, one process each)
+# @step 2: Offline suites (48 scripts, one process each)
 # /llms.txt content lock (tool count + discovery URLs + PoW/MCP/wallet signals)
 t node scripts/test-llms-txt.js
 # Every HTML page names /llms.txt (head link + Link header); /api/pricing and the x402 manifest name EVM-only routes
@@ -119,6 +121,8 @@ t node scripts/test-seller-docs-url.js
 t node scripts/test-seller-reputation.js
 # Seller reputation free summary and paid detail: the summary carries a verdict and a word per metric and no count; the seller-reputation tool answers the scores, samples, latency buckets, history and route rows, wallet-only, and 402s unpaid while /api/reputation stays free (boots a paid-mode server on a stub facilitator)
 t node scripts/test-seller-reputation-paid.js
+# A seller reads its own reputation detail free once its origin serves the digest of the secret it presents (/.well-known/agent402-owner, read like the succession markers): an owner of one seller is no owner of another, unproven callers get 403 and the paid route, no unindexed host is read (offline, stub fetch)
+t node scripts/test-seller-owner-proof.js
 # Reputation output and copy state measurements, never a judgment word (offline)
 t node scripts/test-reputation-wording.js
 # The listing screen's necessary-word hints answer exactly as the unhinted reading (implication per pattern on a generated corpus, agreement on the honest fixture; offline)

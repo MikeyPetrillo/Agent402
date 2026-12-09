@@ -2246,9 +2246,17 @@ export function sharesPayTo(claimant, predecessor) {
 
 /** Fetch one origin's succession marker. Never throws; an unreadable marker is
  *  simply not a proof. */
-async function readMarker(origin, fetchImpl) {
+async function readMarker(origin, fetchImpl) { return readOriginMarker(origin, SUCCESSION_PATH, { fetchImpl }); }
+
+/** Fetch the JSON document an origin serves at `path` (a well-known path), as
+ *  the proof of control over that origin: served by the origin itself (a
+ *  redirect off the origin, or off a path seller's prefix, is never followed
+ *  or accepted), at most 4 KB, through the SSRF-guarded fetcher. The succession
+ *  check and the seller owner proof (src/seller-owner-proof.js) read their
+ *  markers here. Never throws; an unreadable marker is null. */
+export async function readOriginMarker(origin, path, { fetchImpl } = {}) {
   try {
-    const url = `${String(origin).replace(/(?<!\/)\/+$/, "")}${SUCCESSION_PATH}`;
+    const url = `${String(origin).replace(/(?<!\/)\/+$/, "")}${path}`;
     // SSRF: `origin` is caller-supplied, so this goes through safeFetch - the
     // guarded fetcher this file already imports and the rest of the codebase
     // uses for exactly this. It asserts the URL is public, pins the connection

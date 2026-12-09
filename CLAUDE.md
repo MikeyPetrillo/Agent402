@@ -51,7 +51,9 @@ LLC: credit the entity, never a personal name.
 - `src/human-checkout.js`, `src/stripe-subscriptions.js`, `src/monitor-scheduler.js`: card
   report products and recurring monitors.
 - `src/seller-reputation.js` (`/api/reputation`): outside sellers' reputation from our own crawl
-  and the router's own paid calls; never a payment, buyer or settlement count.
+  and the router's own paid calls; never a payment, buyer or settlement count. A seller whose origin
+  serves the digest of its secret at `/.well-known/agent402-owner` reads its own paid detail free at
+  `/api/reputation/owner` (`src/seller-owner-proof.js`, read like the succession markers).
 - `src/find.js` (`/api/find`), `src/discovery.js` (`/.well-known/x402`, `/api/reliability`),
   `src/x402-index.js` (crawled seller index), `src/dispatch-eligibility.js` (router labels).
   Submissions, parts, tool cap and the paywall probe: `.claude/rules/index-router.md`.
@@ -325,7 +327,8 @@ LLC: credit the entity, never a personal name.
 `/health`, `/api/pricing`, `/openapi.json`, `/llms.txt`, `/.well-known/x402`,
 `/api/reliability`, `/api/find?q=<task>`, `/.well-known/search`, `/api/route`, `/api/index`, `/api/reputation?seller=<host>`, `/api/stats`,
 `/api/tool-fingerprints`, `/api/spend-statement` (the caller's own account only),
-`/api/status`, `/api/gateway-status` (bucketed status words only, never numbers), `/robots.txt`,
+`/api/status`, `/api/gateway-status` (bucketed status words only, never numbers; its `legend` is one
+sentence per word from `src/gateway-status-legend.js`, a new field or word adds its line there), `/robots.txt`,
 `/sitemap.xml`, `/.well-known/glama.json`, `/x402-test` (payment-refusal diagnostics).
 Operator-only surfaces live under `/__operator/*` (token-authed); the operator view of a public
 surface reads `X-Operator-Token` only, since `Authorization` there is a buyer's credential.

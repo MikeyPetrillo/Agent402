@@ -11,7 +11,8 @@
 //      wallet-only and off the free tier.
 //   B. A paid-mode boot (stub facilitator, port 0): the detail route answers
 //      402 to an unpaid GET with the payment challenge, while
-//      /api/reputation?seller= stays free (never 402).
+//      /api/reputation?seller= stays free (never 402); the owner route serves an
+//      unproven caller nothing, and a proof header on the paid route still meets the 402.
 import "./lib/offline-stores.js";
 import { waitUntil } from "./lib/wait-until.js";
 import { createServer } from "node:http";
@@ -144,6 +145,13 @@ for (const [name, sh] of Object.entries(shapes)) {
     ok(paid?.status === 402 && !!paid.headers.get("payment-required"), `the detail route refuses an unpaid call: 402 with PAYMENT-REQUIRED (${paid?.status})`);
     const free = await fetch(`${srv.url}/api/reputation?seller=seller.example`);
     ok(free.status !== 402 && [200, 404, 503].includes(free.status), `/api/reputation stays free (${free.status}, never 402)`);
+    // The owner route (src/seller-owner-proof.js) serves the detail only to a
+    // proven owner: an unproven caller is never served it, and the paid route
+    // still asks for payment.
+    const owner = await fetch(`${srv.url}/api/reputation/owner?seller=seller.example`, { headers: { "X-Agent402-Owner-Proof": "x".repeat(40) } });
+    ok([403, 404, 503].includes(owner.status) && /no-store/.test(owner.headers.get("cache-control") || ""), `the owner route serves nothing to an unproven caller (${owner.status})`);
+    const again = await fetch(`${srv.url}/api/seller-reputation?seller=seller.example`, { headers: { "X-Agent402-Owner-Proof": "x".repeat(40) } });
+    ok(again.status === 402, `a proof header on the paid route buys nothing: still 402 (${again.status})`);
   } catch (e) {
     ok(false, `paid-mode boot (${String(e?.message || e).slice(0, 300)})`);
   } finally {

@@ -28,7 +28,8 @@ const PINS = {
   // The refund sentences /terms prints live in src/refund-terms.js (the
   // conformance document reads them too), so that file is hashed with it.
   // Both print the credits figures (src/credits-figures.js), so it is hashed with them.
-  "src/terms.js": { date: "2026-12-09", sha: "203765e219d5f199", with: ["src/refund-terms.js", "src/credits-figures.js", "src/aws-unanswered-copy.js"] },
+  // The router ranking paragraph prints routerRankingSentence (src/routing-proof.js over src/route-order.js).
+  "src/terms.js": { date: "2026-12-09", sha: "e514b3cee6c628c2", with: ["src/refund-terms.js", "src/credits-figures.js", "src/aws-unanswered-copy.js", "src/routing-proof.js", "src/route-order.js"] },
   "src/privacy.js": { date: "2026-12-08", sha: "cb76a294365a36a3", with: ["src/credits-figures.js"] },
 };
 let pass = 0, fail = 0;
