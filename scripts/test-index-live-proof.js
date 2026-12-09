@@ -162,4 +162,17 @@ try {
   Date.now = realNow;
   _resetGoneRoutes();
 }
+// The rule in words: a route is read about once a week, so one that stops
+// answering with a 402 leaves about two weeks or more later; the seller
+// legend and the changelog say that, never a fixed day count past the rule.
+{
+  const { readFileSync } = await import("node:fs");
+  const idx = readFileSync(new URL("../src/x402-index.js", import.meta.url), "utf8");
+  const legend = (idx.match(/listingLegend: "([^"]*)"/) || [])[1] || "";
+  ok(/without a 402 for 7 days leaves the listing \(we read a route about once a week, so that takes about two weeks or more\)/.test(legend), "the seller legend says the leave takes about two weeks or more");
+  for (const f of ["../src/changelog.js", "../CHANGELOG.md"]) {
+    const t = readFileSync(new URL(f, import.meta.url), "utf8").replace(/\s*\n\s*/g, " ");
+    ok(/leaves the index; in practice that takes about two weeks or more\./.test(t) && !/up to about 14 days/.test(t), `${f.slice(3)} says about two weeks or more`);
+  }
+}
 console.log(`test-index-live-proof: ${n} passed`);
