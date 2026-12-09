@@ -12,7 +12,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import { screenSellerNameForServe, NAME_CHARS_MAX } from "./listing-text.js";
+import { screenSellerNameForServe, NAME_CHARS_MAX, SELLER_DATA_LEAD } from "./listing-text.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 let pass = 0;
@@ -62,10 +62,20 @@ const client = new Client({ name: "seller-text-test", version: "1.0.0" });
 try {
   await client.connect(transport);
   const text = (r) => (r.content || []).map((c) => c.text || "").join("");
+  // The text quotes the sellers' words as data: the lead line, then the JSON
+  // inside one fence that no seller string closes.
+  const fenced = (r) => {
+    const t = text(r), nl = t.indexOf("\n");
+    const m = /^(`{3,})json\n([\s\S]*)\n\1$/.exec(t.slice(nl + 1));
+    ok(t.slice(0, nl) === SELLER_DATA_LEAD && m && !m[2].includes(m[1]), `the text content is fenced seller data (${t.slice(0, 120)})`);
+    const body = JSON.parse(m[2]);
+    ok(JSON.stringify(body) === JSON.stringify(r.structuredContent), "the fenced JSON is the structured answer");
+    return body;
+  };
 
   const x = await client.callTool({ name: "sellers.list", arguments: { limit: 10, include: "all" } });
   ok(!x.isError, `sellers.list answers (${text(x).slice(0, 200)})`);
-  const xs = JSON.parse(text(x)).results;
+  const xs = fenced(x).results;
   const byWallet = Object.fromEntries(xs.map((r) => [r.wallet, r]));
   ok(byWallet["0xa1"].name === "evil.example" && byWallet["0xa1"].contentFinding === "instruction-phrase" && byWallet["0xa1"].untrustedContent === true, `an instruction-shaped name is replaced by the homepage host and marked (got ${JSON.stringify(byWallet["0xa1"])})`);
   ok(byWallet["0xa2"].name === "GoodSeller" && byWallet["0xa2"].contentFinding === "hidden-characters", `hidden and control characters are removed and marked (got ${JSON.stringify(byWallet["0xa2"].name)})`);
@@ -81,9 +91,10 @@ try {
 
   const m = await client.callTool({ name: "sellers.list", arguments: { wire: "mpp", limit: 10 } });
   ok(!m.isError, `sellers.list wire=mpp answers (${text(m).slice(0, 200)})`);
-  const ms = Object.fromEntries(JSON.parse(text(m)).results.map((r) => [r.wallet, r]));
+  const ms = Object.fromEntries(fenced(m).results.map((r) => [r.wallet, r]));
   ok(ms["0xb1"].name === "m.example, FineCo" && ms["0xb1"].contentFinding && ms["0xb1"].untrustedContent === true, `joined MPP names are screened one by one and marked (got ${JSON.stringify(ms["0xb1"])})`);
-  ok(ms["0xb2"].name === "Plain Seller" && !ms["0xb2"].contentFinding, "an honest MPP name is served as written");
+  ok(ms["0xb2"].name === "Plain Seller" && !ms["0xb2"].contentFinding && ms["0xb2"].sellerProvided?.name === "Plain Seller" && ms["0xb2"].sellerProvided.untrusted === true, "an honest MPP name is served as written, and in its envelope");
+  ok(byWallet["0xa3"].sellerProvided?.name === "Docs Nice API" && byWallet["0xa3"].sellerProvided.untrusted === true && !("sellerProvided" in byWallet[SELF]), "each outside row carries its seller's own words in sellerProvided; our own row none");
 } finally {
   await client.close().catch(() => {});
   stub.close();

@@ -101,14 +101,24 @@ async function check(name, fn) {
 }
 const assert = (cond, msg) => { if (!cond) throw new Error(msg); };
 
-/** The text answer of a tool result: content[0] is text, the text parses as JSON, no isError. */
-function jsonAnswer(result, name) {
+/** The text answer of a tool result: content[0] is text, the text parses as JSON (or, on an
+ *  answer that quotes outside sellers, a lead line and then the JSON inside one fence, which
+ *  equals structuredContent), no isError. */
+function jsonAnswer(result, name, { sellerData = false } = {}) {
   assert(result && typeof result === "object", `${name}: no result object`);
   assert(result.isError !== true, `${name}: isError=true (${String(result.content?.[0]?.text || "").slice(0, 120)})`);
   assert(Array.isArray(result.content) && result.content.length > 0, `${name}: empty content`);
   assert(result.content[0].type === "text", `${name}: content[0].type is ${result.content[0].type}, not text`);
   let parsed;
-  try { parsed = JSON.parse(result.content[0].text); } catch { throw new Error(`${name}: content[0].text is not JSON (${String(result.content[0].text).slice(0, 80)})`); }
+  const text = String(result.content[0].text);
+  if (sellerData) {
+    const m = /^(`{3,})json\n([\s\S]*)\n\1$/.exec(text.slice(text.indexOf("\n") + 1));
+    assert(m && !m[2].includes(m[1]), `${name}: content[0].text is not a lead line and one fenced JSON block (${text.slice(0, 80)})`);
+    try { parsed = JSON.parse(m[2]); } catch { throw new Error(`${name}: the fenced block is not JSON`); }
+    assert(JSON.stringify(parsed) === JSON.stringify(result.structuredContent), `${name}: the fenced JSON is not structuredContent`);
+  } else {
+    try { parsed = JSON.parse(text); } catch { throw new Error(`${name}: content[0].text is not JSON (${text.slice(0, 80)})`); }
+  }
   assert(parsed && typeof parsed === "object", `${name}: JSON answer is not an object`);
   return parsed;
 }
@@ -228,9 +238,9 @@ await check("catalog.find: a task phrase resolves to a ready catalog.call invoca
 });
 
 // 7. sellers.list (the board may still be warming on a fresh boot: shape only)
-await check("sellers.list: JSON answer with a results array, when the connector lists it", async () => {
+await check("sellers.list: fenced JSON answer with a results array, when the connector lists it", async () => {
   if (!listed.some((t) => t.name === "sellers.list")) return "not listed on this connector (opt-in off)";
-  const j = jsonAnswer(await callTool("sellers.list", { limit: 3 }), "sellers.list");
+  const j = jsonAnswer(await callTool("sellers.list", { limit: 3 }), "sellers.list", { sellerData: true });
   assert(Array.isArray(j.results), "results is not an array");
   return `${j.results.length} rows`;
 });
