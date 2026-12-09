@@ -84,3 +84,14 @@ a318635dbe1ce80ae014442ae03313268befb9af:src/tools/price-webhook-kit.js:generic-
 e85a31fdd905376ae52b46c61e440331a15f2f94:src/tools/price-webhook-kit.js:generic-api-key:51
 b0bb8517733ee43a263267ddd58c2a2b2780fb3a:src/tools/price-webhook-kit.js:generic-api-key:51
 4885d92300e0cef0f85fa573627bf4079d84cb59:src/tools/price-webhook-kit.js:generic-api-key:51
+# A test's made-up owner secrets (scripts/test-seller-owner-proof.js), in the
+# commits that added and carried them (a merge read with -m among them); the
+# test now builds its secrets at run time. Not a credential.
+1b739fd5b7a6f11e92afdbe2dfd42ecaf5a154cd:scripts/test-seller-owner-proof.js:generic-api-key:29
+1b739fd5b7a6f11e92afdbe2dfd42ecaf5a154cd:scripts/test-seller-owner-proof.js:generic-api-key:30
+d702873347ecc610badd431801b7ce202bebc6bb:scripts/test-seller-owner-proof.js:generic-api-key:29
+d702873347ecc610badd431801b7ce202bebc6bb:scripts/test-seller-owner-proof.js:generic-api-key:30
+7be1fe354d7e86dce6532f9f294e1c00da16d18c:scripts/test-seller-owner-proof.js:generic-api-key:29
+7be1fe354d7e86dce6532f9f294e1c00da16d18c:scripts/test-seller-owner-proof.js:generic-api-key:30
+89da1875c9eb8ed3d11fa51bd7b04dac2eb992c3:scripts/test-seller-owner-proof.js:generic-api-key:29
+89da1875c9eb8ed3d11fa51bd7b04dac2eb992c3:scripts/test-seller-owner-proof.js:generic-api-key:30
