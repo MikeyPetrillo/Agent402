@@ -104,7 +104,6 @@ const ENTRIES = [
       "Payments: A v2 payment sent under `X-PAYMENT` alone, or in quotes, is read and verified like any other, and every refused payment names its reason.",
       "Index: A price a seller writes for one verb stays on that verb, so a free GET beside a priced POST is listed free and the paywall check asks the POST.",
       "Index: A route a seller does not declare that answers our reads without a 402 for 7 days leaves the index; in practice that takes up to about 14 days.",
-      "Index: The router lists one more seller and does not buy from it; a buyer can pay it directly.",
       "Index: An outside seller's own failure relayed by the router no longer counts as our tool failing.",
       "Index: A seller that serves its secret's digest at `/.well-known/agent402-owner` reads its own reputation free at `/api/reputation/owner`.",
       "Index: A `?seller=` view past the build limit answers the plain chain page with a busy note and a retry link, not a 503.",

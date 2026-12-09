@@ -275,6 +275,43 @@ const PASSING = { routable: true, networks: ["eip155:8453", "solana:5eykt4UsFv8P
   }
 }
 
+// ------------------------------------------------------------- (g) no seller is singled out
+// The one general sentence the terms carry (the router may decline to buy from
+// a seller; such a seller stays listed) names no seller. A changelog line that
+// announces a newly listed-only seller, or a "stays listed" / "decline to buy"
+// sentence tied to one seller (a host, "this seller", "one more seller"), would
+// point at a named outside business and fails here. A narrow named list, with
+// controls: the general sentence and the original listing-only entry pass.
+{
+  const ANNOUNCES = [
+    /\blists (?:one|another|a new|\d+|two|three) (?:more |new )?(?:outside )?sellers?\b[^.]*\b(?:(?:does not|doesn't|never) buy|without buying)/i,
+    /\b(?:one|another|a further) (?:more )?(?:outside )?seller\b[^.]*\b(?:listed only|listed-only|not buy|stays listed)/i,
+  ];
+  const TIED = /\b(?:stays listed|stay listed|declines? to buy|declined to buy|decline buying)\b/i;
+  const ONE_SELLER = /\b(?:this|that|one more|another|the following) (?:outside )?seller\b|\b[a-z0-9][a-z0-9-]*\.(?:com|ai|io|xyz|net|org|app|dev|tools|co|sh|fun|gg|example|test)\b/i;
+  const badLines = (text) => text.replace(/\s*\n\s*/g, " ").split(/(?<=[.;!?])\s+|",\s*"|\s-\s/).filter((sent) =>
+    ANNOUNCES.some((re) => re.test(sent)) || (TIED.test(sent) && ONE_SELLER.test(sent)));
+  for (const [where, text] of [
+    ["src/changelog.js", readFileSync(new URL("../src/changelog.js", import.meta.url), "utf8")],
+    ["CHANGELOG.md", readChangelogMd()],
+    ["src/terms.js", readFileSync(new URL("../src/terms.js", import.meta.url), "utf8")],
+  ]) {
+    const bad = badLines(text);
+    ok(bad.length === 0, `${where}: no line singles out a seller the router lists and does not buy from (${bad.map((b) => JSON.stringify(b.slice(0, 90))).join(" | ") || "none"})`);
+  }
+  for (const t of [
+    "Index: The router lists one more seller and does not buy from it; a buyer can pay it directly.",
+    "The router lists another outside seller without buying from it.",
+    "The router may decline to buy from seller-x.example for legal reasons; it stays listed.",
+    "This seller stays listed and can still be paid directly.",
+  ]) ok(badLines(t).length > 0, `control: ${JSON.stringify(t.slice(0, 60))} is read as singling out a seller`);
+  for (const t of [
+    "The router may also decline to buy from a seller for legal reasons or because of the terms that govern the seller's data; such a seller stays listed and can still be paid directly.",
+    "Index: The router lists some outside sellers without buying from them (`listed_only`); a buyer can pay them directly.",
+    "Index: A route listed by an outside seller is no longer read as a personal-data product.",
+  ]) ok(badLines(t).length === 0, `control: ${JSON.stringify(t.slice(0, 60))} names no seller and passes`);
+}
+
 assert.ok(pass > 0);
 console.log(`OK: ${pass} passed`);
 process.exit(0);

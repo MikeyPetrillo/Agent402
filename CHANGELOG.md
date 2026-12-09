@@ -68,8 +68,6 @@ Index:
   beside a priced POST is listed free and the paywall check asks the POST.
 - A route a seller does not declare that answers our reads without a 402 for 7
   days leaves the index; in practice that takes up to about 14 days.
-- The router lists one more seller and does not buy from it; a buyer can pay
-  it directly.
 - An outside seller's own failure relayed by the router no longer counts as
   our tool failing.
 - A seller that serves its secret's digest at `/.well-known/agent402-owner`
