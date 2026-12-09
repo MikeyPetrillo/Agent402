@@ -39,13 +39,10 @@ const {
 } = await import("../src/tools/llm-gateway-kit.js");
 const { meterMarkup } = await import("../src/gateway-meter.js");
 
-// FEE_SHARE_OPEN names the routes held under their cost floor (section 5d):
-// each one's worst case plus a settlement sits past MARGIN x the price and
-// stays under the price itself. Declared here because the transcription
-// section below reads it too. transcribe and its OpenAI-wire twin joined by
-// owner decision 2026-12-08 ("cheap front door beats thin margin"): the
-// four-minute tier keeps its cap at the lower price, and still never sells
-// under cost (worst case plus a settlement under the price, checked strictly).
+// FEE_SHARE_OPEN names the routes held to the looser bound (section 5d): each
+// one's worst case plus a settlement stays under the price itself, checked
+// strictly. Declared here because the transcription section below reads it
+// too (transcribe and its OpenAI-wire twin are on it).
 const FEE_SHARE_OPEN = new Set(["x-user", "x-tweet", "search-lite", "transcribe", "v1-audio-transcriptions"]);
 const FEE_SHARE_OPEN_ALLOWED = ["x-user", "x-tweet", "search-lite", "transcribe", "v1-audio-transcriptions"];
 const METER_MARKUP = meterMarkup();

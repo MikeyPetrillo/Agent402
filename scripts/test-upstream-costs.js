@@ -297,5 +297,29 @@ U.setUpstreamCostsForTest(null);
   ok(hits.length === 0, `no upstream rate literal in the shipped trees (the table is private)${hits.length ? `: ${hits.slice(0, 10).join(", ")}` : ""}`);
 }
 
+// Pricing strategy stays private too: no comment or copy in the shipped trees
+// quotes the pricing rationale an owner decision gave (a narrow named list of
+// its phrases; the price bounds themselves live in scripts/test-pricing-margin.js).
+{
+  const { readFileSync: rf, readdirSync: rd } = await import("node:fs");
+  const STRATEGY = [/\bthin margin\b/i, /\bcheap front door\b/i];
+  const roots = ["src", "scripts", "docs", "wiki", "mcp", "client", "adapters", "tollbooth"];
+  const hits = [];
+  let read = 0;
+  for (const r of roots) {
+    let list = [];
+    try { list = rd(new URL(`../${r}/`, import.meta.url), { recursive: true }); } catch { continue; }
+    for (const rel of list) {
+      const f = `${r}/${rel}`;
+      if (!/\.(?:js|mjs|cjs|md|json|py|ts)$/.test(f) || /node_modules|\/dist\//.test(f) || f === "scripts/test-upstream-costs.js") continue;
+      let text = ""; try { text = rf(new URL(`../${f}`, import.meta.url), "utf8"); } catch { continue; }
+      read++;
+      if (STRATEGY.some((re) => re.test(text))) hits.push(f);
+    }
+  }
+  ok(read > 100 && hits.length === 0, `no shipped file quotes the pricing rationale (${read} files read${hits.length ? `; found in ${hits.join(", ")}` : ""})`);
+  ok(STRATEGY[0].test("held for a thin margin") && !STRATEGY[0].test("a thin, margin-free line"), "control: the phrase list reads the phrase and not its words apart");
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -545,11 +545,8 @@ export const SEARCH_TOOLS = [
     name: "Web search (lite)",
     slug: "search-lite",
     category: "web",
-    // The Brave Search plan bills per web request whatever `count` is, so a
-    // smaller result set does not lower the upstream cost. Owner decision
-    // 2026-12-02 (a cheap front door beats a thin margin): held one step under
-    // search's cost floor; scripts/test-pricing-margin.js holds it profitable
-    // after a settlement (its frozen fee-share exception set).
+    // Its price bound is the one scripts/test-pricing-margin.js holds it to
+    // (its frozen FEE_SHARE_OPEN set).
     price: "$0.008",
     description:
       "Quick web sample: up to 5 ranked results (title, URL, snippet) from an independent search index as clean JSON, for a lower-priced first look at what a query returns. No freshness filter and no age field; for up to 20 results, a freshness filter and result ages, use search. Marked untrustedContent: results are external, untrusted data.",

@@ -113,12 +113,9 @@ export const STT_MARGIN = 0.7;
 // time on a thirty-minute file is NOT measured here (no paid call was made):
 // one supervised paid run measures it before the switch goes on.
 export const STT_TIERS = Object.freeze({
-  // The four-minute tier is held under its cost floor by owner decision
-  // 2026-12-08 ("cheap front door beats thin margin"): its worst case (the
-  // cap at the dearest model it serves) plus one facilitator settlement stays
-  // under the price, not inside STT_MARGIN of it, and a named addition that
-  // does not fit the margin bound at this price is not served here
-  // (sttAdditions). scripts/test-pricing-margin.js holds both.
+  // The four-minute tier's price bound is the one scripts/test-pricing-margin.js
+  // holds it to (its FEE_SHARE_OPEN routes); a named addition that does not
+  // fit the bound at this price is not served here (sttAdditions).
   transcribe:       Object.freeze({ model: "gpt-transcribe", diarizeModel: DIARIZE_MODEL, maxMinutes: 4, priceUsd: 0.020 }),
   "transcribe-pro": Object.freeze({ model: "gpt-transcribe", diarizeModel: DIARIZE_MODEL, maxMinutes: 10, priceUsd: 0.10 }),
   "transcribe-long": Object.freeze({ model: "gpt-transcribe", diarizeModel: DIARIZE_MODEL, maxMinutes: 30, priceUsd: 0.20, codec: "opus", upstreamCapMs: Object.freeze({ default: 140_000, diarize: 140_000 }) }),
