@@ -44,6 +44,24 @@ await check("five buyers failed by one seller inside the hour read spreading; th
   assert.equal((await m.status({ fresh: true })).toolFailures.status, "ok");
 });
 
+await check("the seller cap frees aged-out sellers: 200 old sellers, the clock past the day, then a new seller with five buyers reads spreading", async () => {
+  const c = clock();
+  const m = createToolFailureMonitor({ now: c.now, env: {} });
+  for (let i = 0; i < 200; i++) fault(m, `old${i}.example`, "b0");
+  c.t += 3 * 24 * 60 * MIN;
+  for (let i = 0; i < 5; i++) fault(m, "new.example", `buyer${i}`);
+  const w = await word(m);
+  assert.equal(w.status, "spreading");
+  assert.deepEqual(w.sellers, [{ seller: "new.example", buyers: 5, failures: 5 }]);
+  // Control: inside the day the 200 sellers still hold their slots, and a new one is not counted.
+  const c2 = clock();
+  const full = createToolFailureMonitor({ now: c2.now, env: {} });
+  for (let i = 0; i < 200; i++) fault(full, `old${i}.example`, "b0");
+  c2.t += 10 * MIN;
+  for (let i = 0; i < 5; i++) fault(full, "new.example", `buyer${i}`);
+  assert.equal((await word(full)).status, "ok", "the cap still holds while every slot has counts in the day");
+});
+
 await check("controls: four buyers, one buyer many times, and five buyers across two sellers read ok", async () => {
   const c = clock();
   const four = createToolFailureMonitor({ now: c.now, env: {} });
