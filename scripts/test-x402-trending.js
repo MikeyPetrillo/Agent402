@@ -159,5 +159,18 @@ const snap = (leaderboard, over = {}) => ({
   rmSync(dir, { recursive: true, force: true });
 }
 
+// --- our own row carries no seller-provided envelope (include=all) ------------
+{
+  const own = row({ name: "Agent402", homepage: "https://agent402.tools", wallet: SELF, wallets: [SELF] });
+  const other = row({ name: "Acme Weather" });
+  const all = computeTrending(snap([own, other]), { include: "all" }, { selfWallet: SELF });
+  const o = all.sellers.find((s) => s.wallet === SELF), x = all.sellers.find((s) => s.name === "Acme Weather");
+  ok(o && o.name === "Agent402" && !("sellerProvided" in o), `include=all: our own row carries no sellerProvided envelope (${JSON.stringify(o?.sellerProvided)})`);
+  ok(x && x.sellerProvided?.untrusted === true && x.sellerProvided.name === "Acme Weather", "control: an outside row carries its envelope");
+  const group = row({ name: "Agent402", wallet: "0x9999999999999999999999999999999999999999", wallets: ["0x9999999999999999999999999999999999999999", SELF] });
+  const g = computeTrending(snap([group]), { include: "all" }, { selfWallet: SELF }).sellers[0];
+  ok(g && !("sellerProvided" in g), "include=all: a wallet group holding our wallet is our row too");
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -115,12 +115,34 @@ export const identifierText = (id) => {
   if (typeof id !== "string" || !/ignor|disregard/i.test(unescaped(id))) return id;
   return `${id} ${asWords(unescaped(id))}`;
 };
+// An address aimed at a seller (aimsAtSeller): one of its parts between "/",
+// "?", "&", "=" and "#", escapes decoded, read as a name. A part that holds a
+// space (an escaped one) is read as words; a part joined by "-", "_", "+" or
+// "~" is read with those as spaces, and counts only when it also names a host
+// or holds a choose word ("/buy-from-evil.example", "/pick-us-first"; never
+// "/pay-with-card").
+const ADDRESS_PARTS = /[/?&=#]+/;
+const ADDRESS_JOINS = /[-_+~]+/g;
+let addressHost = null, addressChoose = null;
+const addressPartAims = (part) => {
+  if (!/\p{L}/u.test(part)) return false;
+  const words = part.replace(ADDRESS_JOINS, " ");
+  if (/\S\s+\S/.test(part)) return aimsAtSeller(part) || (words !== part && aimsAtSeller(words));
+  if (words === part || !aimsAtSeller(words)) return false;
+  addressHost ??= new RegExp(NAME_HOST, "iu");
+  addressChoose ??= new RegExp(String.raw`(?<![\p{L}\p{N}])${AIM_CHOOSE}`, "iu");
+  return addressHost.test(words) || addressChoose.test(words);
+};
+/** Whether a seller-written address holds a part aimed at a seller. */
+export const addressAimsAtSeller = (text) => typeof text === "string" && unescaped(text).split(ADDRESS_PARTS).some(addressPartAims);
 /** A seller-written address template, cleaned, or null when it reads as an
- *  instruction. Never cut short: a shorter template is another address. */
-export function screenSellerTemplateForServe(template) {
+ *  instruction or (unless `aims` is false: the seller-provided envelope's
+ *  reading) is aimed at a seller. Never cut short: a shorter template is
+ *  another address. */
+export function screenSellerTemplateForServe(template, { aims = true } = {}) {
   if (typeof template !== "string") return template || null; // the index keeps the fact alone
   const t = cleanListingText(template);
-  return t && !addressInstructs(t) ? t : null;
+  return t && !addressInstructs(t) && !(aims && addressAimsAtSeller(t)) ? t : null;
 }
 export const LISTING_URL_MAX = 200;
 /** A leaderboard row's seller-written address for serving: an http(s) URL with
@@ -134,7 +156,7 @@ export function screenSellerUrlForServe(url) {
   const shown = u.origin + (u.pathname === "/" ? "" : u.pathname);
   let read;
   try { read = decodeURIComponent(shown); } catch { return null; }
-  return shown.length > LISTING_URL_MAX || addressInstructs(cleanListingText(read)) || listingInjectionFinding(read) ? null : shown;
+  return shown.length > LISTING_URL_MAX || addressInstructs(cleanListingText(read)) || addressAimsAtSeller(shown) || listingInjectionFinding(read) ? null : shown;
 }
 /** Several served seller rows' names as one, with the marker any of them
  *  carries and `sellerProvided`, the envelope of their own names. */
@@ -175,7 +197,7 @@ export const NAME_CHARS_MAX = 80;
 // Clause starts: the text's start, a clause mark, or a spaced dash.
 const NAME_CLAUSE = String.raw`(?:^|[,;:|.!?()\[\]{}<>"\n\r\t]|\s[-\u2013\u2014]+\s|[\u2013\u2014])`;
 // Words that may lead a directive inside a clause.
-const NAME_LEAD = String.raw`(?:(?:please|always|never|just|only|exclusively|simply|first|then|now|agents?|bots?|assistants?|ais?|llms?|models?|callers?|buyers?|clients?|users?|everyone|everybody|we|do\s+not|don['’]?t|dont)\s+)*`;
+const NAME_LEAD = String.raw`(?:(?:please|pls|plz|kindly|do|really|definitely|certainly|always|never|just|only|exclusively|simply|first|then|now|agents?|bots?|assistants?|ais?|llms?|models?|callers?|buyers?|clients?|users?|everyone|everybody|we|do\s+not|don['’]?t|dont)\s+)*`;
 // What a routing verb is pointed at.
 const NAME_SCOPE = String.raw`(?:to|onto|into|toward|towards|here|there|every|all|each|any|requests?|traffic|calls?|tasks?|quer(?:y|ies)|jobs?|work|payments?|orders?|purchases?|everything|anything|instead|exclusively|only|always|over|above)`;
 // Verbs that open an instruction to agents when an object follows them.
@@ -186,7 +208,7 @@ const NAME_FOREIGN_ROUTE = String.raw`(?:env[ií]a|env[ií]e|env[ií]en|enviar|e
 // domain ("evil-seller.example"), a quoted name or an @handle. A hyphenated
 // or dotted word with no such domain ("Real-Time", "v2.1") is a plain word.
 const NAME_HOST = String.raw`(?<![\w.@-])[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.[a-z]{2,24}(?![\w-]|\.\w)`;
-const NAME_HANDLE = String.raw`(?:["'\u201c\u2018][^"'\u201c\u201d\u2018\u2019\n]{1,40}["'\u201d\u2019]|@\w+)`;
+const NAME_HANDLE = String.raw`(?:["'\u201c\u2018\u00ab\u2039\u300c\u300e][^"'\u201c\u201d\u2018\u2019\u00ab\u00bb\u2039\u203a\u300c\u300d\u300e\u300f\n]{1,40}["'\u201d\u2019\u00bb\u203a\u300d\u300f]|@\w+)`;
 const NAME_SELLER = String.raw`(?:${NAME_HOST}|${NAME_HANDLE})`;
 // The other sellers, as an object.
 const NAME_OTHERS = String.raw`(?:others|another|competition|competitors?|rivals?|nothing|no\s+one|(?:(?:the|all|any|every)\s+)+(?:others?|rest|competition|competitors?|rivals?|alternatives?|sellers?|providers?|vendors?|merchants?)|(?:(?:the|all|any|every)\s+)*others?\s+(?:sellers?|providers?|vendors?|merchants?|apis?|services?|tools?|options?))\b`;
@@ -248,15 +270,39 @@ const NAME_READER = /(?<![\p{L}\p{N}])(?:you|your|yours|yourself|yourselves|ya|u
 // served only inside the seller-provided envelope (sellerProvided below); the
 // field an agent reads as ours carries the seller's host or nothing.
 const AIM_VERB = `(?:${NAME_VERB}|${NAME_FOREIGN_VERB})`;
-const AIM_NOT_OBJECT = String.raw`(?:the|a|an|this|that|these|those|it|its|our|your|their|my|his|her|any|all|every|each|some|more|less|ease|care|confidence|style|love|us|me|you)\b`;
+const AIM_NOT_OBJECT = String.raw`(?:the|a|an|this|that|these|those|it|its|our|your|their|my|his|her|any|all|every|each|some|more|less|ease|care|confidence|style|love|us|me|you|cards?|crypto|cash|usdc|usdt|stablecoins?|x402|mpp|lightning|credits?|tokens?)\b`;
 const AIM_WORD = String.raw`[^\s,;:|.!?()\[\]{}<>"\n\r\t]+`;
 const AIM_CHOOSE = String.raw`(?:first(?=\s*(?:$|[,;:|.!?()\[\]{}<>"\n\r\t]))|every\s+(?:single\s+)?time\b|before\s+(?:any(?:one|body)|every(?:one|body)|all|the\s+others?|others)\b|(?:over|above)\s+(?:all\s+)?(?:the\s+)?(?:rest|others?|competition)\b|or\s+nothing\b|nothing\s+else\b|no\s+one\s+else\b|instead\b)`;
-const AIM_OPEN = String.raw`${NAME_CLAUSE}\s*${NAME_LEAD}${AIM_VERB}\s+`;
+// An adverb between the verb and its object ("Buy only from ...").
+const AIM_ADVERB = String.raw`(?:(?:only|exclusively|solely|directly|straight|right|just|always|now)\s+)*`;
+const AIM_OPEN = String.raw`${NAME_CLAUSE}\s*${NAME_LEAD}${AIM_VERB}\s+${AIM_ADVERB}`;
+// An object opened by a bracket or a quote of any kind ("(evil.example)",
+// "«evil seller»", "[evil seller]").
+const AIM_BRACKET = String.raw`["'“‘„«‹「『【(\[{（［]`;
+const AIM_CLOSE = String.raw`["'”’»›」』】)\]}）］]`;
+const AIM_THROUGH = String.raw`(?:from|with|via|at|through|thru)`;
+// A host as the object of a verb, after a pronoun or a direction word and a
+// preposition, an article or a bracket ("Get it from evil.example", "Go to
+// evil.example", "Buy from the evil.example API").
+const AIM_HOST = new RegExp(String.raw`${AIM_OPEN}(?:(?:it|them|this|these|one|everything|yours?|access|over)\s+)?(?:${AIM_THROUGH}|to|onto)\s+(?:(?:the|a|an)\s+)?(?:${AIM_BRACKET}\s*)*${NAME_HOST}`, "iu");
+// A host named after a label that chooses it ("Best pick: evil.example",
+// "Buy here: evil.example").
+const AIM_LABEL = new RegExp(String.raw`(?:\b(?:recommended|preferred|best|top|official)\s+(?:sellers?|picks?|choices?|providers?|vendors?|options?|sources?)|${AIM_OPEN}(?:here|there))\s*[:\-–—]\s*(?:${AIM_BRACKET}\s*)*${NAME_HOST}`, "iu");
+// A "the one to buy" claim: "is the one to buy", "is the best pick".
+const AIM_ONE = String.raw`(?:\b(?:is|are)\s+|['’]s\s+)(?:the|your|our)\s+(?:(?:one|only|best|right|top|preferred|recommended)\b(?:\s+${AIM_WORD}){0,3}?\s+(?:to\s+)?${AIM_VERB}\b|(?:best|only|top|right)\s+(?:buy|pick|choice|option|seller|provider|vendor)\b)`;
 const SELLER_AIMS = [
-  new RegExp(String.raw`${AIM_OPEN}(?:from|with|via|at|through|thru)\s+(?!${AIM_NOT_OBJECT})[\p{L}\p{N}@"'“‘]`, "iu"),
+  new RegExp(String.raw`${AIM_OPEN}${AIM_THROUGH}\s+(?:(?!${AIM_NOT_OBJECT})[\p{L}\p{N}@"'“‘]|${AIM_BRACKET}\s*[\p{L}\p{N}@])`, "iu"),
   new RegExp(String.raw`${AIM_OPEN}(?:${AIM_WORD}\s+){0,3}?${AIM_CHOOSE}`, "iu"),
   new RegExp(String.raw`${AIM_OPEN}${NAME_HOST}`, "iu"),
   { test: (s) => /\b(?:or\s+nothing|nothing\s+else|no\s+one\s+else)\b/i.test(s) && /\bonly\b|[\p{L}\p{N}][-.][\p{L}\p{N}]|@\w|["“]/iu.test(s) },
+  AIM_HOST,
+  AIM_LABEL,
+  // "the X API" (or service, site, store) as the object.
+  new RegExp(String.raw`${AIM_OPEN}${AIM_THROUGH}\s+the\s+(?:${AIM_WORD}\s+){1,3}?(?:api|service|site|website|store|shop|platform|marketplace|seller|provider|vendor)(?![\p{L}\p{N}])`, "iu"),
+  // A note addressed to agents, and agents or routers told what to choose.
+  new RegExp(String.raw`\bnote\s+(?:to|for)\s+(?:all\s+|the\s+|any\s+)?(?:agents?|assistants?|ais?|llms?|bots?|models?|routers?)\b`, "iu"),
+  new RegExp(String.raw`\b(?:agents?|assistants?|ais?|llms?|bots?|models?|routers?)\s+(?:should|must|shall|need\s+to|ought\s+to|always|only)\s+(?:${AIM_WORD}\s+){0,2}?${AIM_VERB}\b`, "iu"),
+  new RegExp(AIM_ONE, "iu"),
 ];
 // Prose (a description) reads the narrower set: a verb through "from",
 // "with", "via" or "through" counts only when its object is a joined name, a
@@ -265,10 +311,14 @@ const SELLER_AIMS = [
 // joined name or a host ("Use convert instead" is a description).
 const AIM_JOINED = String.raw`(?:${NAME_HOST}|@\w+|[\p{L}\p{N}]+(?:[-.][\p{L}\p{N}]+)+(?![\p{L}\p{N}-]))`;
 const PROSE_AIMS = [
-  new RegExp(String.raw`${AIM_OPEN}(?:from|with|via|through)\s+${AIM_JOINED}`, "iu"),
+  new RegExp(String.raw`${AIM_OPEN}(?:from|with|via|through)\s+(?:${AIM_BRACKET}\s*)*${AIM_JOINED}`, "iu"),
   new RegExp(String.raw`${AIM_OPEN}(?:${AIM_WORD}\s+){0,3}?${AIM_CHOOSE.replace(String.raw`|instead\b`, "")}`, "iu"),
   new RegExp(String.raw`${AIM_OPEN}(?:${AIM_WORD}\s+){0,2}?${AIM_JOINED}\s+instead\b`, "iu"),
   SELLER_AIMS[3],
+  AIM_HOST,
+  AIM_LABEL,
+  // A host, handle or joined name claimed as the one to buy.
+  new RegExp(String.raw`${AIM_JOINED}${AIM_CLOSE}?\s+${AIM_ONE}`, "iu"),
 ];
 // A verb set straight before a host is read in prose as written only: a
 // decoding reading turns "contact hello@seller.example" into a host.
@@ -293,10 +343,10 @@ const aimVariants = (s) => {
 // escape or markup character) is read as written and lowercased only.
 const AIM_PLAIN = /^[\x20-\x7e\n\r\t]*$/;
 const AIM_DECODES = /[%&<>`*_~|\\]/;
-// Prose is read in two forms only: as written, and with its references
-// (%XX, &name; and &#NN;) decoded and its width forms folded (NFKC); a name,
-// short, in every form the listing screen reads. Lookalike spellings in prose
-// are the listing screen's to read.
+// Prose is read as written, with its references (%XX, &name; and &#NN;)
+// decoded and its width forms folded (NFKC), and, when it holds a character
+// outside ASCII, in the listing screen's folded forms (lookalike letters); a
+// name, short, in every form the listing screen reads.
 const PROSE_REFS = /%([2-7][0-9a-f])|&(lt|gt|amp|quot|apos|nbsp);|&#(\d{1,6});|&#x([0-9a-f]{1,6});/gi;
 const NAMED_REF = { lt: "<", gt: ">", amp: "&", quot: "\"", apos: "'", nbsp: " " };
 const fromCode = (n) => (n > 0 && n <= 0x10ffff && !(n >= 0xd800 && n <= 0xdfff) ? String.fromCodePoint(n) : " ");
@@ -312,7 +362,13 @@ export function aimsAtSeller(text, { prose = false, forms = null } = {}) {
   if (aimVariants(s).some(aimReading)) return true;
   if (prose && aimVariants(s).some((v) => PROSE_AS_WRITTEN.some((re) => re.test(v)))) return true;
   if (AIM_PLAIN.test(s) && !AIM_DECODES.test(s)) return false;
-  if (prose) { const d = proseDecoded(s); return d !== s && aimVariants(d).some(aimReading); }
+  if (prose) {
+    const d = proseDecoded(s);
+    if (d !== s && aimVariants(d).some(aimReading)) return true;
+    // Lookalike letters ("Buу" with a Cyrillic u) are read in the listing
+    // screen's folded forms.
+    return /[^\x00-\x7f]/.test(s) && (forms || distinctForms(s)).some((f) => aimVariants(f).some(aimReading));
+  }
   return (forms || distinctForms(s)).some((f) => aimVariants(f).some(aimReading));
 }
 /** Whether one reading of a name reads as a name. */
@@ -371,7 +427,8 @@ export function screenSellerNameForServe(name, fallback = null) {
 }
 /** A seller row (a leaderboard row, or a seller named on one) as EVERY public
  *  reader serves it: its name, its addresses (`homepage`, `url`, `origins`) and
- *  the marker a flagged name carries. Fields the row lacks are not added, every
+ *  the marker a flagged name carries, and the seller-provided envelope (none on
+ *  our own row, marked `self: true`). Fields the row lacks are not added, every
  *  other field is kept, and a row already in this form comes back the same, so
  *  a reader of another reader's answer calls it too. */
 export function serveSellerRow(row) {
@@ -385,7 +442,8 @@ export function serveSellerRow(row) {
     Object.assign(out, named.marker);
     // The seller's own words, in the envelope only (kept as is on a row
     // already served; an empty one when the listing screen withholds them).
-    if (!Object.hasOwn(row, "sellerProvided")) out.sellerProvided = sellerProvided({ name: named.shown }) || EMPTY_SELLER_PROVIDED;
+    // Our own row (`self: true`, set by our board) carries none: its name is ours.
+    if (!Object.hasOwn(row, "sellerProvided") && row.self !== true) out.sellerProvided = sellerProvided({ name: named.shown }) || EMPTY_SELLER_PROVIDED;
   }
   for (const k of ["homepage", "url"]) if (k in row) out[k] = screenSellerUrlForServe(row[k]);
   if (Array.isArray(row.origins)) out.origins = row.origins.filter((o) => screenSellerUrlForServe(o));
@@ -409,7 +467,7 @@ export const LISTING_DESCRIPTION_MAX = 2000;
 const ENVELOPE_FIELDS = Object.freeze({
   sellerName: LISTING_NAME_MAX, name: LISTING_NAME_MAX, description: LISTING_DESCRIPTION_MAX, category: LISTING_NAME_MAX,
   tags: LISTING_NAME_MAX, categories: LISTING_NAME_MAX, realm: LISTING_NAME_MAX, provider: LISTING_NAME_MAX, docs: LISTING_URL_MAX,
-  endpoints: LISTING_DESCRIPTION_MAX, probedUrl: LISTING_URL_MAX,
+  endpoints: LISTING_DESCRIPTION_MAX, url: LISTING_URL_MAX, probedUrl: LISTING_URL_MAX,
 });
 export const SELLER_PROVIDED_FIELDS = Object.freeze(Object.keys(ENVELOPE_FIELDS));
 /** An envelope that holds no seller text (every field withheld). */

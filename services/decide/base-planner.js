@@ -18,7 +18,7 @@ import { validateParams, pruneParams, skeletonParams } from "../../src/decide/pa
 import { DEPTHS } from "../../src/decide/config.js";
 import { opaqueInputs } from "../../src/decide/tool-rows.js";
 import { SETTLE_FIRST_TEXT } from "../../src/settle-first-copy.js";
-import { aimsAtSeller, sellerProvided } from "../../src/listing-text.js";
+import { readsAsSellerName, sellerProvided } from "../../src/listing-text.js";
 
 const DEFAULT_LATENCY_MS = { firstParty: 1500, thirdParty: 4000 };
 const WHOLE_TASK_FIT = 0.85;
@@ -102,9 +102,10 @@ export function parseDecideInput(b) {
  *  one by its row id, so no seller-written word reaches a field of ours. */
 export const whyLabel = (t) => (t?.firstParty ? t.slug || t.id : `tool ${t?.id}`);
 /** An outside tool's name as the plan's name field carries it: as written,
- *  unless it is aimed at a seller (aimsAtSeller), when the endpoint stands in;
- *  the name itself rides in the tool's seller-provided envelope. */
-const outsideName = (row) => (typeof row.name === "string" && aimsAtSeller(row.name) ? row.endpoint || null : row.name);
+ *  unless it does not read as a name (readsAsSellerName, the full name screen:
+ *  aimed at a seller, addressed to the reader or to agents), when the endpoint
+ *  stands in; the name itself rides in the tool's seller-provided envelope. */
+export const outsideName = (row) => (typeof row.name === "string" && !readsAsSellerName(row.name) ? row.endpoint || null : row.name);
 function toolView(row, { routingFeePct }) {
   const fee = row.firstParty ? 0 : Math.round(row.priceUsd * routingFeePct / 100 * 1e6) / 1e6;
   const env = row.firstParty ? null : sellerProvided({ name: row.name, description: row.description || null });

@@ -767,6 +767,8 @@ export const X402_TOOLS = [
  * wallet in the baseline). Without a baseline the envelope's `wow.available`
  * is false and NO delta fields appear — the tool never fakes a WoW number.
  */
+// Whether a trending row is our own: its wallet group holds the self wallet.
+const isOwnTrendingRow = (r, self) => !!self && [r?.wallet, ...(Array.isArray(r?.wallets) ? r.wallets : [])].some((w) => String(w || "").toLowerCase() === self);
 export function computeTrending(snap, input = {}, { selfWallet = "", history = [] } = {}) {
   const SORTS = new Set(["usd", "calls", "organic", "buyers"]);
   const sort = SORTS.has(String(input?.sort || "").toLowerCase()) ? String(input.sort).toLowerCase() : "usd";
@@ -852,7 +854,14 @@ export function computeTrending(snap, input = {}, { selfWallet = "", history = [
     include,
     limit,
     totalSellers: rows.length,
-    sellers: rows.slice(0, limit).map((r, i2) => ({ rank: i2 + 1, ...serveSellerRow(r) })),
+    // Our own row (include=all) carries no seller-provided envelope: its name
+    // is ours, not an outside seller's.
+    sellers: rows.slice(0, limit).map((r, i2) => {
+      const s = serveSellerRow(r);
+      if (!isOwnTrendingRow(r, self)) return { rank: i2 + 1, ...s };
+      const { sellerProvided: _own, ...rest } = s;
+      return { rank: i2 + 1, ...rest };
+    }),
     wow: baseline
       ? { available: true, comparedTo: baseline.day, note: "deltaVsPrevWeek compares this window's aggregates to the persisted snapshot from ~7 days ago" }
       : { available: false, note: "no persisted snapshot ~7 days old yet - week-over-week deltas activate automatically as history accrues" },

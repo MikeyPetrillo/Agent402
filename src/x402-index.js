@@ -9698,15 +9698,21 @@ export function screenListingForServe({ name, description, category, tags, slug,
   // seller-provided envelope only: the name field carries `fallbackName` and
   // the description field nothing. `provided` is then the envelope's source;
   // a row without it builds its envelope from the fields it serves.
+  // A tag aimed at a seller is left out of the served tags, and a category
+  // aimed at one is served as "other"; both ride in the envelope.
   const nameAims = !finding && typeof served.name === "string" && aimsAtSeller(served.name);
   const descAims = !finding && typeof served.description === "string" && aimsAtSeller(served.description, { prose: true });
+  const catAims = !finding && typeof served.category === "string" && aimsAtSeller(served.category);
+  const tagsAim = !finding && served.tags.some((x) => typeof x === "string" && aimsAtSeller(x));
   if (!finding) {
-    if (!nameAims && !descAims) return served;
+    if (!nameAims && !descAims && !catAims && !tagsAim) return served;
     return {
       ...served,
       ...(nameAims ? { name: fallbackName } : {}),
       ...(descAims ? { description: "" } : {}),
-      provided: sellerProvided({ name: served.name, description: served.description || null, tags: served.tags.length ? served.tags : null }) || EMPTY_SELLER_PROVIDED,
+      ...(catAims ? { category: "other" } : {}),
+      ...(tagsAim ? { tags: served.tags.filter((x) => !(typeof x === "string" && aimsAtSeller(x))) } : {}),
+      provided: sellerProvided({ name: served.name, description: served.description || null, category: catAims ? served.category : null, tags: served.tags.length ? served.tags : null }) || EMPTY_SELLER_PROVIDED,
     };
   }
   const nameWithheld = name != null && fieldInstructs(name, served.name);
@@ -9728,7 +9734,8 @@ export function screenListingForServe({ name, description, category, tags, slug,
  *  the seller's text), or the fields it serves, with the seller's own name. */
 export function listingEnvelope(served, sellerName = null) {
   const p = served?.provided || served || {};
-  return sellerProvided({ sellerName, name: p.name, description: p.description || null, tags: Array.isArray(p.tags) && p.tags.length ? p.tags : null });
+  // A category rides in the envelope only when the row served another one.
+  return sellerProvided({ sellerName, name: p.name, description: p.description || null, category: served?.provided ? p.category ?? null : null, tags: Array.isArray(p.tags) && p.tags.length ? p.tags : null });
 }
 /** A seller's display name for serving: screenSellerNameForServe's, or the bare
  *  host when the name is empty or trips the screen. */
