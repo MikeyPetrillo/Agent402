@@ -7,7 +7,9 @@
 //              dispatcher, by class: ok (< 400), buyer (4xx), fail (5xx other
 //              than 504), timeout (504), payment (402 after the handler: a
 //              settle refusal), gone (499: the buyer left), shed (load shed or
-//              drain; never a tool failure). Split by origin: outside (a buyer),
+//              drain; never a tool failure), seller (a 5xx an outside seller's
+//              own answer caused, relayed by route-execute: operator detail
+//              only, never a tool failure). Split by origin: outside (a buyer),
 //              synthetic (heartbeat token, status probe, our own wallets) or
 //              free (an outside call the proof-of-work or trial gate accepted:
 //              shown on the operator view, never read by the toolFailures
@@ -112,7 +114,10 @@ const secondsOfMs = (ms) => String(Math.max(1, Math.round(ms / 1000)));
 export const BUCKET_MS = 5 * 60_000;
 export const DAY_MS = 24 * 3_600_000;
 const HOUR_MS = 3_600_000;
-export const TOOL_CLASSES = ["ok", "buyer", "fail", "timeout", "payment", "gone", "shed"];
+// Appended only (replicas publish positional arrays): seller is a 5xx an
+// outside seller's own answer caused, relayed by the router (route-execute
+// marks it `sellerFault`); operator detail only, never read by a word.
+export const TOOL_CLASSES = ["ok", "buyer", "fail", "timeout", "payment", "gone", "shed", "seller"];
 // Appended only: replicas publish these as positional arrays, so an older
 // replica's snapshot (fewer kinds) still merges.
 export const UPSTREAM_KINDS = ["ok", "s5xx", "timeout", "network", "throttled", "aborted", "deadline", "egress"];
@@ -184,9 +189,10 @@ export function thresholds(env = process.env) {
 }
 
 /** The class of a final tool response. */
-export function toolClassOf(status, { shed = false } = {}) {
+export function toolClassOf(status, { shed = false, sellerFault = false } = {}) {
   const s = Number(status) || 0;
   if (shed) return "shed";
+  if (sellerFault === true && s >= 500) return "seller";
   if (s === 499) return "gone";
   if (s === 402) return "payment";
   if (s === 504) return "timeout";
@@ -332,7 +338,7 @@ export function createToolFailureMonitor({ now = () => Date.now(), store = null,
     } catch { return false; }
   }
 
-  function noteTool(slug, status, { synthetic = false, shed = false, at = now(), path = null, rail = null } = {}) {
+  function noteTool(slug, status, { synthetic = false, shed = false, sellerFault = false, at = now(), path = null, rail = null } = {}) {
     const s = String(slug || "");
     if (!s) return null;
     let m = tools.get(s);
@@ -340,7 +346,7 @@ export function createToolFailureMonitor({ now = () => Date.now(), store = null,
     const b = bucketOf(at);
     let row = m.get(b);
     if (!row) { row = { o: emptyTool(), s: emptyTool(), f: emptyTool() }; m.set(b, row); prune(m, at); }
-    const klass = toolClassOf(status, { shed });
+    const klass = toolClassOf(status, { shed, sellerFault });
     const lane = toolLaneOf({ synthetic, rail });
     (row[lane] ||= emptyTool())[TOOL_CLASSES.indexOf(klass)]++;
     // The same outcome by payment rail (operator detail only).
@@ -715,7 +721,9 @@ export function createToolFailureMonitor({ now = () => Date.now(), store = null,
       else if (fCalls >= th.freeMinCalls && f5 / fCalls >= th.freeFailRate) word = "failing";
       else if (s5 >= th.tool5xxDegraded) word = "degraded";
       if (word === "failing" || (word === "degraded" && toolWord === "ok")) toolWord = word;
-      const anyFail = d.o[2] + d.o[3] + d.s[2] + d.s[3] + d.f[2] + d.f[3] > 0;
+      // A seller-fault outcome lists the slug on the operator view too.
+      const SELLER = TOOL_CLASSES.indexOf("seller");
+      const anyFail = d.o[2] + d.o[3] + d.s[2] + d.s[3] + d.f[2] + d.f[3] + d.o[SELLER] + d.s[SELLER] + d.f[SELLER] > 0;
       if (!anyFail && word === "ok") continue;
       toolRows.push({
         slug, status: word,

@@ -12945,7 +12945,7 @@ function noteToolOutcomeOnClose(req, res, slug, def = null) {
       // already stopped waiting for is counted there, once (onPaidCutoff).
       if (loopbackCallCut(req)) { /* counted by the connector */ }
       else {
-        toolFailureMonitor().noteTool(slug, status, { synthetic, shed: !!res.locals?.shed || drainSignal().aborted, path: salePathOf(req), rail: outcomeRailOf(req, res) });
+        toolFailureMonitor().noteTool(slug, status, { synthetic, shed: !!res.locals?.shed || drainSignal().aborted, sellerFault: res.locals?.sellerFault === true, path: salePathOf(req), rail: outcomeRailOf(req, res) });
         noteLoopbackCounted(req);
       }
       // onchain-sql's busy refusal (the handler marks the request scope),
@@ -13848,6 +13848,9 @@ for (const tool of ALL_KIT) {
       toolErrorRetryAfter(res, err, status);
       // A refusal for capacity (a full worker queue) is shed load, not a tool failure.
       if (err?.shed === true) res.locals.shed = true;
+      // An outside seller's own failure relayed by the router (route-execute
+      // marks it): counted apart from this tool's own 5xx, never paged on.
+      if (err?.sellerFault === true && status >= 500) res.locals.sellerFault = true;
       // A list still loading after a boot (a retry with Retry-After) is warming, not a failure.
       if (err?.warming === true && status === 503) markWarming(res);
       // A provider refusal that names a category about minors is a
