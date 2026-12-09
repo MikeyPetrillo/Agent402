@@ -77,6 +77,14 @@ for (const v of [null, "raw", [1, 2], 7, true]) {
   if (boundedSchemaFromExample(v, 500) !== null) throw new Error(`boundedSchemaFromExample(${JSON.stringify(v)}) should be null`);
 }
 if (boundedSchemaFromExample({ ok: true }, 500)?.type !== "object") throw new Error("boundedSchemaFromExample({ ok: true }) should be an object schema");
+// listingOmitsOutputFields: the 402 sample leaves out the named dotted paths
+// and keeps everything else; a path the sample lacks changes nothing.
+{
+  const { withoutListingOmittedOutputFields } = await import("../src/payments.js");
+  const d = { input: { a: 1 }, output: { example: { a: 1, b: { c: 2, d: 3 } } } };
+  const cut = withoutListingOmittedOutputFields(d, ["b.c", "x.y"]);
+  if (JSON.stringify(cut.output.example) !== JSON.stringify({ a: 1, b: { d: 3 } }) || d.output.example.b.c !== 2 || withoutListingOmittedOutputFields(d, ["z"]) !== d) throw new Error("withoutListingOmittedOutputFields drops only the named paths, in a copy");
+}
 
 // The stub facilitator: answers /supported for Base exact, nothing else.
 const stub = createServer((req, res) => {

@@ -1197,6 +1197,24 @@ export function withoutListingOmittedInputs(discovery, omit) {
   const kept = Object.fromEntries(Object.entries(props).filter(([k]) => !drop.includes(k)));
   return { ...discovery, inputSchema: { ...discovery.inputSchema, properties: kept } };
 }
+/** A discovery block whose sample output leaves out the fields its tool names
+ *  in `listingOmitsOutputFields` (dotted paths, "activity24h.tradesPerTrader"):
+ *  a field added to a route whose 402 has no room for it beside the listing
+ *  text it already carried. /openapi.json, the MCP listings and the tool page
+ *  read the tool's full example. A path the example does not carry changes
+ *  nothing. */
+export function withoutListingOmittedOutputFields(discovery, omit) {
+  const ex = discovery?.output?.example;
+  if (!Array.isArray(omit) || !omit.length || !ex || typeof ex !== "object" || Array.isArray(ex)) return discovery;
+  const drop = (obj, parts) => {
+    if (!obj || typeof obj !== "object" || Array.isArray(obj) || !Object.hasOwn(obj, parts[0])) return obj;
+    if (parts.length === 1) { const { [parts[0]]: _gone, ...rest } = obj; return rest; }
+    return { ...obj, [parts[0]]: drop(obj[parts[0]], parts.slice(1)) };
+  };
+  let out = ex;
+  for (const p of omit) if (typeof p === "string" && p) out = drop(out, p.split("."));
+  return out === ex ? discovery : { ...discovery, output: { ...discovery.output, example: out } };
+}
 /** Fit one route's discovery block and listing description into the budget.
  *  `declare` turns a slim discovery block into the extension the 402 carries. */
 /** `keepListing`: the route's description and sample output are part of what it
@@ -3343,8 +3361,8 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
     Object.entries(catalog).map(([route, item]) => {
       const ext = {};
       const path = route.slice(route.indexOf(" ") + 1);
-      const { keepListing, descriptionFirst, listingOmitsInputs, ...listed } = item.discovery || {};
-      const discovery = withoutListingOmittedInputs(listed, listingOmitsInputs);
+      const { keepListing, descriptionFirst, listingOmitsInputs, listingOmitsOutputFields, ...listed } = item.discovery || {};
+      const discovery = withoutListingOmittedOutputFields(withoutListingOmittedInputs(listed, listingOmitsInputs), listingOmitsOutputFields);
       const slimmed = item.bazaar !== false && item.discovery ? slimDiscovery(discovery, path, item) : null;
       const listingText = capDesc(BAZAAR_DESCRIPTIONS[item.slug] || item.description);
       const fitOpts = { keepListing: keepListing === true, descriptionFirst: descriptionFirst === true };

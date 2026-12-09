@@ -1170,6 +1170,10 @@ const dexPoolHealth = {
     "A 0-100 health score for one DEX pool, by network and pool address. Five stated components: liquidity depth 35%, 24h trade activity 20%, buy/sell balance 15%, wallet spread 15% and pool age 15%. Also liquidity and activity tiers, 24h turnover, buy share, the shape and wallet concentration of the latest trades, price impact for $1,000 and $10,000, and threshold flags. Answers tiers, ratios, shares and the score, never the pool's own liquidity, volume or trade sizes; the `method` field states each formula. Market structure only, with no verdict on any token and no advice. Deterministic code over market data; recent trades refreshed every 5 minutes, the pool's liquidity, 24h volume and 24h counts every 30 minutes.",
   tags: ["crypto", "dex", "pool", "liquidity", "pool-health", "price-impact", "repeat-wallets", "trades", "defi"],
   discovery: {
+    // The 402 has no room for this later field beside the listing text it
+    // carried (scripts/test-bazaar-listing-parity.js); /openapi.json, the MCP
+    // listings and the tool page show it (src/payments.js).
+    listingOmitsOutputFields: ["activity24h.tradesPerTrader"],
     input: { network: "eth", pool: "0x88e6a0c2ddd26feeb64f039a2c41296fcb3f5640" },
     inputSchema: {
       properties: {
