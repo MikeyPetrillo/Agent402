@@ -3246,7 +3246,9 @@ export function packPageCopy(pack, { stock = STOCK_ON } = {}) {
     const own = trimmed && Object.hasOwn(WITHOUT_STOCK_COPY[pack.slug], src) ? alt[field] : base[field];
     return own ?? pack[src];
   };
-  return { lead: pick("lead"), use: pick("use"), steps: pick("steps") };
+  // chargeNote (optional): how a failed run of the pack is charged, printed
+  // beside the price rather than in the lead.
+  return { lead: pick("lead"), use: pick("use"), steps: pick("steps"), chargeNote: base.chargeNote || "" };
 }
 
 // The "Call it directly" snippet on a pack page. agent402-client is a library
@@ -3333,7 +3335,7 @@ ${packTool ? `
   </div>
   <div class="sk-buy-route">${e(packTool.route)}</div>
   <div style="font-family:var(--font-mono);font-size:var(--fs-sm);margin:8px 0 0;"><a href="/tools/skill-${e(pack.slug)}" style="color:var(--muted);">Sample output + API docs &rarr;</a></div>
-  <p class="sk-buy-note">${pack.toolSlugs.length} tools run server-side in one request: one payment, one response, and a partial-success envelope if a step fails. ${isComputePayable(packTool) ? `Free with proof-of-work (no wallet), or ${e(packTool.price)} in USDC over x402${mpp ? " or MPP" : ""}.` : `Paid in USDC over x402${mpp ? " or MPP" : ""}; this pack has no proof-of-work tier.`}</p>
+  <p class="sk-buy-note">${pack.toolSlugs.length} tools run server-side in one request: one payment, one response, and a partial-success envelope if a step fails. ${isComputePayable(packTool) ? `Free with proof-of-work (no wallet), or ${e(packTool.price)} in USDC over x402${mpp ? " or MPP" : ""}.` : `Paid in USDC over x402${mpp ? " or MPP" : ""}; this pack has no proof-of-work tier.`}${copy.chargeNote ? ` ${e(copy.chargeNote)}` : ""}</p>
 </div>` : ""}
 
 <h2 style="font-weight:700;font-size:var(--fs-xl);margin-top:40px;letter-spacing:-.01em;">When to use this pack</h2>

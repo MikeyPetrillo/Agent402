@@ -150,7 +150,9 @@ export const PACK_PAGE_COPY = {
     ],
   },
   "character-sheet": {
-    lead: `A character sheet and its first page (model-backed). A failed sheet or page charges nothing. ${SETTLE_FIRST_SENTENCE}`.trim(),
+    lead: "A character sheet and its first page (model-backed).",
+    // Beside the price, where the page says how the pack is paid.
+    chargeNote: `A failed sheet or page charges nothing. ${SETTLE_FIRST_SENTENCE}`.trim(),
     use: "Illustrating a series that must keep one character: send the sheet as the reference picture with every later page.",
     steps: [
       "Draw the sheet with v1-images-pro on its first model only, as a PNG.",
