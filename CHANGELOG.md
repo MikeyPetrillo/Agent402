@@ -67,7 +67,7 @@ Payments:
 - A v2 payment sent under `X-PAYMENT` alone, or in quotes, is read and
   verified like any other, and every refused payment names its reason.
 - An unread-share payment (`funding-screener`, `onchain-sql`) is repaid at
-  most its charge across its rows,.
+  most its charge across its rows.
 - `onchain-sql` counts its unread share against the days one call reads; a
   range read to the per-call limit owes nothing.
 - The credits checkouts and card payment tokens refuse every buy now, pay

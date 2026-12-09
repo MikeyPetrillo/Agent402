@@ -230,5 +230,12 @@ if (!process.argv[2]) {
   ok(newest.some((t) => t.includes("`room-types`")), "control: the newest release's items are read (room-types is named)");
 }
 
+// No item carries a doubled mark where one sentence ends (",." or ".,").
+{
+  const { CHANGELOG_ENTRIES: all } = await import("../src/changelog.js");
+  const stray = all.flatMap((e) => e.items).filter((t) => /[,;:][.]|[.][,;]/.test(t.replace(/`[^`]*`/g, "").replace(/\d[.,]\d/g, "")));
+  ok(stray.length === 0, `no changelog item ends a clause with a doubled mark (${stray.map((t) => t.slice(0, 60)).join(" | ") || "none"})`);
+}
+
 console.log(`\ntest-changelog-parity: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
