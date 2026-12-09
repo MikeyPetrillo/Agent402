@@ -87,7 +87,7 @@ import {
 } from "./tools/memory.js";
 import { payerFromRequest, payerFromPaymentResponse, paymentHeaderOf, identityPayerOf, FREE_MODE_IDENTITY_NOTE, normalizePayerAddress } from "./payer.js";
 import { paidPriceUsd, quotedOnNetworkUsd, ticketPriceUsd, paidTokenOf, paidToOf } from "./paid-price.js";
-import { otherAssetsByNetwork, cashcatQuoteStatus } from "./cashcat-accept.js";
+import { otherAssetsByNetwork, cashcatQuoteStatus, cashcatBuyerSentence } from "./cashcat-accept.js";
 import { isNonDollarAsset } from "./non-dollar-assets.js";
 import { runInAbortableScope, abortInFlightComposites, installDrainAwareFetch, isDrainAbort, drainSignal } from "./drain-abort.js";
 import { sharedClaimRequired, markListening } from "./replay-topology.js";
@@ -619,6 +619,7 @@ import { recordProbes, statusStoreFlush } from "./status-store.js";
 import { tollboothLandingPage } from "./tollbooth-landing.js";
 import { operatorWishesPage } from "./operator-wishes.js";
 import { operatorRevenueSourcesPage } from "./operator-revenue-sources.js";
+import { publicChainAssetSplit } from "./revenue-sources.js";
 import { initLeadsDb } from "./leads-db.js";
 import { cacheEnabled, cacheGetAnswer, cacheSetAnswer, cacheKeyFor, cacheTtlFor, CACHEABLE_ROUTES, noteCacheOutcome, cacheCounters } from "./cache.js";
 import { fullAnswerMiddleware } from "./full-answer.js";
@@ -5903,7 +5904,8 @@ app.get("/__operator/revenue.json", revenueApi.operatorHandler);
 // with more than one asset, Robinhood Chain's USDG and CASHCAT, split into
 // per-asset sub-rows), MPP, card, prepaid credits, AWS Marketplace and
 // marketplace listings, the all-time and 30-day windows. Operator only: no
-// public surface carries it (publicRevenueBody drops the field). The HTML
+// public JSON carries it (publicRevenueBody drops the field), and /revenue
+// shows only Robinhood Chain's per-token sub-rows from it. The HTML
 // view expands a split chain with details/summary.
 app.get("/__operator/revenue-by-source.json", (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
@@ -5940,7 +5942,12 @@ async function buildRevenuePageLedger() {
   try { daily = await memoSurfaceAsync("revenue:daily", 120_000, buildRevenueDaily, { awaitRebuild: true }); } catch { daily = null; }
   const agents = daily?.concentration || ledgerBuyerConcentration(revenueWallets());
   const partial = totals.partial === true || daily?.partial === true;
-  return { allTime: totals.allTime, mpp: totals.mpp, card, decide, agents, lightning, ...(partial ? { partial: true } : {}) };
+  // Robinhood Chain's USDG and CASHCAT sub-rows (owner decision 2026-12-09):
+  // the operator breakdown's split for that chain, sales and dollars at sale
+  // only (src/revenue-sources.js publicChainAssetSplit). A failed read shows no split.
+  let robinhoodByAsset = null;
+  try { robinhoodByAsset = publicChainAssetSplit(await revenueBySourceMemo(), "robinhood"); } catch { robinhoodByAsset = null; }
+  return { allTime: totals.allTime, mpp: totals.mpp, card, decide, agents, lightning, ...(robinhoodByAsset ? { robinhoodByAsset } : {}), ...(partial ? { partial: true } : {}) };
 }
 // The /revenue series, built across event-loop turns: each figure is one
 // synchronous SQLite pass, and together they held the loop 0.6-1.2 s in one
@@ -8682,7 +8689,9 @@ function chainPageExtras(chainKey) {
   const caip2 = CHAIN_PAGES[chainKey]?.caip2;
   // gatewayBatched: the Circle Gateway batched option is live on this chain
   // (read from the boot offer, so the page says it only while the 402 does).
-  return { premiumUsd: caip2 ? (parseNetworkPremiums().get(caip2) || 0) / 1e6 : 0, floorUsd: caip2 ? networkFloorUsd(caip2) : 0, routerChains: spendChainsConfigured(), gatewayBatched: !!caip2 && gatewayOfferedOn(caip2) };
+  // cashcat: the buyer sentence on /robinhood while the CASHCAT accept is on
+  // ("" otherwise, and on every other chain).
+  return { premiumUsd: caip2 ? (parseNetworkPremiums().get(caip2) || 0) / 1e6 : 0, floorUsd: caip2 ? networkFloorUsd(caip2) : 0, routerChains: spendChainsConfigured(), gatewayBatched: !!caip2 && gatewayOfferedOn(caip2), cashcat: caip2 === "eip155:4663" ? cashcatBuyerSentence(Object.values(CATALOG)) : "" };
 }
 // The ledger reads behind every host entry are the same four whichever page
 // asks: the 30-day and recorded summaries and the per-network split over the

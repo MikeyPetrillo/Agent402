@@ -1157,8 +1157,8 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   the gas breaker holds for everyone), that the heartbeat and the status Worker page on (stale, refused,
   paused) under one fixed-text issue. **Gas floor:** a route priced under `ROBINHOOD_CASHCAT_MIN_PRICE_USD`
   (`src/network-floors.js`, its own default, never the USDG relayer minimum) carries no CASHCAT accept
-  (it keeps USDG); `/api/pricing` names it as `minPriceUsd` beside the token; a per-request price under it
-  gets an unpayable amount; our relayer refuses a Permit2 settle under the floor in CASHCAT units at the
+  (it keeps USDG); `/api/pricing` names it as `minPriceUsd` beside the token; a route priced per request
+  carries none on a 402 whose price is under it (`cashcatOptionsPayable`, never an unpayable amount); our relayer refuses a Permit2 settle under the floor in CASHCAT units at the
   current quote less the band (`cashcatSettleFloorUnits`; no quote: refused), nothing sent.
   **Gas breaker** (`src/cashcat-gas-breaker.js`): gas a mined receipt shows our relayer spent on a
   CASHCAT settle that did not sell (a revert, or no Transfer to the treasury) is booked per payer and in
@@ -1485,7 +1485,11 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   (which a person funds from the treasury: its key is never in the job), under the same caps on the
   row's USD price; off, the row is held unverified with that reason, never repaid in USDG.
   **Surfaces** name CASHCAT only while on: the 402, `/api/rails` (`alsoAccepts`), `/.well-known/x402`,
-  `/llms.txt`, `/api/pricing` (`payment.otherAssetsByNetwork`) and `/openapi.json` (`x-guidance`).
+  `/llms.txt`, `/api/pricing` (`payment.otherAssetsByNetwork`), `/openapi.json` (`x-guidance`), and
+  `/robinhood` and `/docs` (`cashcatBuyerSentence`: the floor and the count of routes whose live 402
+  carries it, read from the paywall's own accept builder). `/revenue` shows Robinhood Chain's USDG and
+  CASHCAT sub-rows (sales and dollars at sale, never a token amount; `publicChainAssetSplit`) whenever
+  the breakdown splits that chain (accept on or a CASHCAT sale on the books).
   Suites: `scripts/test-cashcat-accept.js` (offline), `scripts/test-cashcat-paid.js` (paid boot, stub
   chain, a Permit2 payload signed by a random key with the installed client).
   **The paid canary's CASHCAT leg** (`scripts/canary-cashcat-leg.js`, after the USDG leg, same burner):

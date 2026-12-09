@@ -2742,7 +2742,20 @@ export function revenuePage(baseUrl, snap) {
       <td>${ln?.offered?.["x402-lnbtc"] === true ? `<span style="color:var(--ok);">live</span>` : `<span style="color:var(--muted);">not offered</span>`}</td>
       <td>${lightningHashCell(e.ownHash)}</td>
     </tr>`;
-  const x402Rows = railsSorted.map((r) => ({ n: Number(perChainOf(r)?.inboundCount) || 0, html: railRow(r) }));
+  // Robinhood Chain's outside sales split by token (USDG, and CASHCAT while it
+  // is accepted or has a sale), from our sale records: sales and dollars at
+  // sale only (src/revenue-sources.js publicChainAssetSplit). Present only
+  // when the chain carries more than one token.
+  const rhSplit = Array.isArray(snap.robinhoodByAsset) && snap.robinhoodByAsset.length > 1 ? snap.robinhoodByAsset : null;
+  const assetSubRow = (a) => `<tr data-asset="${esc(a.asset)}">
+      <td style="padding-left:28px;"><span style="color:var(--muted);">${esc(a.asset)}</span></td>
+      <td class="num"><span style="color:var(--muted);">-</span></td>
+      <td class="num">${Number(a.sales || 0).toLocaleString()}</td>
+      <td class="num">${esc(usdCell(a.usd))}</td>
+      <td colspan="3"><span style="color:var(--muted);">${a.usdBasis === "at sale" ? "sale records, dollars at sale" : "sale records"}</span></td>
+    </tr>`;
+  const withSplit = (r) => (rhSplit && chainKeyByLabel[r.rail] === "robinhood" ? railRow(r) + rhSplit.map(assetSubRow).join("") : railRow(r));
+  const x402Rows = railsSorted.map((r) => ({ n: Number(perChainOf(r)?.inboundCount) || 0, html: withSplit(r) }));
   if (lnX402) {
     const at2 = x402Rows.findIndex((x) => x.n < Number(lnX402.count || 0));
     x402Rows.splice(at2 < 0 ? x402Rows.length : at2, 0, { n: Number(lnX402.count || 0), html: lightningRow(lnX402) });
@@ -2823,7 +2836,7 @@ export function revenuePage(baseUrl, snap) {
       <thead><tr><th>Rail</th><th class="num">Transactions</th><th class="num">External</th><th class="num">External $</th><th>Latest settle</th><th>Status</th><th>Wallet</th></tr></thead>
       <tbody>${x402Rows.map((x) => x.html).join("\n")}</tbody>
     </table></div>
-    <p style="font-size:var(--fs-sm);color:var(--muted);margin:8px 0 0;">Transactions count every settlement, ours included, and External only money from others; Latest settle is the rail's newest payment (marked ours for our own runs), linked to our wallet on the chain's explorer.${lnX402 ? " Lightning has no chain to read: its row comes from our sale records, and it shows our own newest payment hash, with no explorer to link." : ""}</p>
+    <p style="font-size:var(--fs-sm);color:var(--muted);margin:8px 0 0;">Transactions count every settlement, ours included, and External only money from others; Latest settle is the rail's newest payment (marked ours for our own runs), linked to our wallet on the chain's explorer.${rhSplit && snap.rails.some((r) => chainKeyByLabel[r.rail] === "robinhood") ? ` The rows under Robinhood Chain split its outside sales by token, from our sale records, each in dollars at the time of sale.` : ""}${lnX402 ? " Lightning has no chain to read: its row comes from our sale records, and it shows our own newest payment hash, with no explorer to link." : ""}</p>
     ${gwBatched ? `<p style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);margin:8px 0 0;">Circle Gateway batched: <strong style="color:var(--ink);">${Number(gwBatched.count).toLocaleString()}</strong> transaction${Number(gwBatched.count) === 1 ? "" : "s"}, ${Number(gwBatched.externalCount).toLocaleString()} external, ${esc(usdCell(gwBatched.externalUsd))} external. Settled off chain at Circle Gateway and withdrawn on chain separately, so they are not in the chain rows above; a withdrawal is not counted again.</p>` : ""}
     ${partialNotes ? `<p style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);margin:8px 0 0;">${partialNotes} rail${partialNotes === 1 ? "" : "s"} read partially from public RPCs this refresh (the rail stays live; detail in <a href="/api/revenue">/api/revenue</a>).</p>` : ""}
     </section>

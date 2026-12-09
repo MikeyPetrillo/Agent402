@@ -1,8 +1,10 @@
 // Revenue by payment source: the one classification of a sales-ledger row into
 // the source the operator view (/__operator/revenue-by-source.json) reads it
 // under. Pure (no store, no network): src/sales-ledger.js salesBySource feeds
-// it grouped rows. No public surface carries the breakdown: /revenue,
-// /api/revenue and /transparency show only the totals it adds up to.
+// it grouped rows. No public surface carries the breakdown: /api/revenue and
+// /transparency show only the totals it adds up to, and /revenue reads one
+// piece of it, Robinhood Chain's per-token sub-rows (sales and dollars at sale,
+// never a token amount; publicChainAssetSplit), under that chain's row.
 //
 // The sources, in the order they are shown:
 //   x402        payments over x402, split by chain. A chain that takes more
@@ -248,4 +250,24 @@ export function buildSourceBreakdown(groups = [], tokens = [], { nonDollarAccept
     return line;
   });
   return { sales: totalSales, usd: nanoToUsd4(totalNano), sources, note: SOURCES_NOTE, creditsNote: CREDITS_NOTE };
+}
+
+/**
+ * The one piece of the breakdown /revenue shows (owner decision 2026-12-09):
+ * one chain's per-token sub-rows in the all-time window, as the operator page
+ * reads them, with sales and dollars only (a non-dollar token's dollars are
+ * at sale, as booked; never its token amount). Null when the chain carries no
+ * split (one asset shown: CASHCAT appears only while its accept is on or a
+ * sale in it is on the books). Pure.
+ */
+export function publicChainAssetSplit(bySource, chain = "robinhood") {
+  const x = (bySource?.allTime?.sources || []).find((s) => s?.source === "x402");
+  const row = (x?.byChain || []).find((c) => c?.chain === chain);
+  if (!row || !Array.isArray(row.byAsset) || row.byAsset.length < 2) return null;
+  return row.byAsset.map((a) => ({
+    asset: String(a.asset),
+    sales: Number(a.sales) || 0,
+    usd: Number(a.usd) || 0,
+    ...(a.usdBasis ? { usdBasis: String(a.usdBasis) } : {}),
+  }));
 }

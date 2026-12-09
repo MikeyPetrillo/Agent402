@@ -870,7 +870,7 @@ export function _marketPageChainStepsForTest(chainKey, baseUrl, opts) { return m
 // PAGE_YIELD_ROWS rows): marketPage runs them back to back and
 // marketPageAsync across turns, so both render the same bytes.
 function* marketPageChainSteps(chainKey, baseUrl, opts = {}) {
-  const { snapshot, rail, activity, selectedSeller, wallet, leaderboardSnap, all = false, host = null, payable = null, premiumUsd = 0, floorUsd = 0, routerChains = null, gatewayBatched = false } = opts;
+  const { snapshot, rail, activity, selectedSeller, wallet, leaderboardSnap, all = false, host = null, payable = null, premiumUsd = 0, floorUsd = 0, routerChains = null, gatewayBatched = false, cashcat = "" } = opts;
   const C = CHAIN_PAGES[chainKey];
   const measured = chainKey === LEADERBOARD_CHAIN;
   const lbWindow = leaderboardSnap?.windowLabel || null;
@@ -1201,6 +1201,7 @@ function* marketPageChainSteps(chainKey, baseUrl, opts = {}) {
     <h2 style="font-size:var(--fs-xl);font-weight:700;margin:40px 0 10px;border-bottom:1px solid var(--hairline);padding-bottom:8px;">Buy tools with ${esc(C.asset)} on ${esc(C.chainName)}</h2>
     <p style="font-size:var(--fs-base);color:var(--muted);margin:0 0 10px;">${payableSentence(payable, C)}, from ${usdExact(low)} to ${usdExact(high)} a call${premiumNote}${groups.length ? `, across ${groups.map((g) => esc(g.label.toLowerCase())).slice(0, 6).join(", ")} and more` : ""}.</p>
     ${C.buyGasSentence ? `<p class="ml-measure" style="font-size:var(--fs-base);color:var(--muted);margin:0 0 10px;">${esc(C.buyGasSentence)}</p>` : ""}
+    ${cashcat ? `<p id="cashcat" class="ml-measure" style="font-size:var(--fs-base);color:var(--muted);margin:0 0 10px;">${esc(cashcat)}</p>` : ""}
     <p style="font-family:var(--font-mono);font-size:var(--fs-sm);background:var(--card-zebra);padding:10px 14px;margin:0;">agents: <code>GET ${esc(baseUrl)}/api/route?q=&lt;task&gt;&amp;network=${esc(C.networkParam)}</code></p>
   </section>
 

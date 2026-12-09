@@ -322,7 +322,46 @@ const plain = { slug: "uuid", price: "$0.01" };
   const fn = A.cashcatOptionFor({ slug: "x", price: under }, { payTo: TREASURY, basePrice: async () => under });
   const req = { headers: {} };
   A.filterCashcatOptions([fn], req);
-  ok(BigInt((await fn.price({ adapter: { req } })).amount) === (1n << 256n) - 1n, "a per-request price under the floor gets an amount no wallet holds");
+  ok(BigInt((await fn.price({ adapter: { req } })).amount) === (1n << 256n) - 1n, "a per-request price under the floor, read directly, gets an amount no wallet holds");
+  // Through the wrapped builder, a route priced per request carries NO
+  // CASHCAT accept on a 402 whose price is under the floor (never an
+  // unpayable amount), exactly like a flat route under it; USDG unchanged.
+  class PerReq { async buildPaymentRequirementsFromOptions(o, ctx) { return Promise.all(o.map(async (x) => ({ network: x.network, cashcat: A.isCashcatOption(x), price: typeof x.price === "function" ? await x.price(ctx) : x.price }))); } }
+  A.installCashcatOptionFilter(PerReq);
+  const savedRw = process.env.RETURNING_WALLET_PRICE;
+  process.env.RETURNING_WALLET_PRICE = "on"; // the per-request EVM exact price (src/returning-wallet.js)
+  const buildFor = async (item) => {
+    const accepts = acceptsForItem(item, rails);
+    const built = await new PerReq().buildPaymentRequirementsFromOptions(accepts, { adapter: { req: { headers: {} } } });
+    return { accepts, built };
+  };
+  const lowUsd = `$${(floor / 5).toFixed(6).replace(/0+$/, "")}`, highUsd = `$${(floor * 2).toFixed(6).replace(/0+$/, "")}`;
+  const low = await buildFor({ slug: "screenshot", price: lowUsd });
+  ok(low.accepts.some(A.isCashcatOption) && typeof low.accepts.find(A.isCashcatOption).price === "function", "the per-request route's accept list holds the CASHCAT option (priced per request)");
+  ok(!low.built.some((r) => r.cashcat) && !low.built.some((r) => r.network === RH && String(r.price?.amount ?? "") === ((1n << 256n) - 1n).toString()), "per-request price under the floor: the 402 carries no CASHCAT accept and no unpayable amount");
+  const lowUsdg = low.built.find((r) => r.network === RH && !r.cashcat);
+  ok(!!lowUsdg && low.built.length === low.accepts.length - 1, "...the USDG accept on 4663 and every other accept stay");
+  const high = await buildFor({ slug: "screenshot", price: highUsd });
+  const highCc = high.built.find((r) => r.cashcat);
+  ok(!!highCc && highCc.price.amount === String(Q.cashcatUnitsFor(highUsd, 0.04)) && highCc.price.asset === CC, "per-request price above the floor with a quote: one CASHCAT accept with the real amount");
+  ok(high.built.some((r) => r.network === RH && !r.cashcat) && high.built.length === high.accepts.length, "...beside its USDG accept, every accept kept");
+  current = null;
+  const noQuote = await buildFor({ slug: "screenshot", price: highUsd });
+  ok(!noQuote.built.some((r) => r.cashcat) && noQuote.built.some((r) => r.network === RH), "per-request route with no quote: no CASHCAT accept, USDG stays");
+  current = { usdPerToken: 0.04, path: "direct", at: Date.now() };
+  if (savedRw === undefined) delete process.env.RETURNING_WALLET_PRICE; else process.env.RETURNING_WALLET_PRICE = savedRw;
+  // A flat route is unchanged: at the floor one CASHCAT accept with its amount, under it none.
+  const flatAt = await buildFor({ slug: "uuid", price: at });
+  ok(flatAt.built.filter((r) => r.cashcat).length === 1 && flatAt.built.find((r) => r.cashcat).price.amount === String(Q.cashcatUnitsFor(at, 0.04)), "control: a flat route at the floor keeps its CASHCAT accept and amount");
+  const flatUnder = await buildFor({ slug: "hash", price: under });
+  ok(!flatUnder.built.some((r) => r.cashcat) && flatUnder.built.some((r) => r.network === RH), "control: a flat route under the floor has none, USDG stays");
+  // A paid request that signed CASHCAT on the under-floor per-request route
+  // matches no accept (a fresh 402, nothing settled), as before.
+  process.env.RETURNING_WALLET_PRICE = "on";
+  const paidReq = { headers: { "payment-signature": encodePaymentHeader({ x402Version: 2, accepted: { scheme: "exact", network: RH, asset: CC, amount: "1000000000000000000", payTo: TREASURY }, payload: { permit2Authorization: { from: SPEND } } }) } };
+  const paidBuilt = await new PerReq().buildPaymentRequirementsFromOptions(acceptsForItem({ slug: "screenshot", price: lowUsd }, rails), { adapter: { req: paidReq } });
+  ok(!paidBuilt.some((r) => r.cashcat), "a CASHCAT payment signed on the under-floor per-request route has no CASHCAT requirement to match");
+  if (savedRw === undefined) delete process.env.RETURNING_WALLET_PRICE; else process.env.RETURNING_WALLET_PRICE = savedRw;
   const fnAt = A.cashcatOptionFor({ slug: "x", price: at }, { payTo: TREASURY, basePrice: async () => at });
   const req2 = { headers: {} };
   A.filterCashcatOptions([fnAt], req2);
@@ -706,12 +745,56 @@ const plain = { slug: "uuid", price: "$0.01" };
   ok(/repaid IN CASHCAT, the exact base\s+\/\/\s+units that transaction moved/.test(runner) && /never repaid in USDG/.test(runner), "the refund runner repays CASHCAT in CASHCAT units and never in USDG, as the sentence says");
 }
 
+// 6e. /robinhood and /docs: one buyer sentence while the accept is on, the
+// floor and the count read from code; nothing with it off.
+{
+  const { marketPage } = await import("../src/market-page.js");
+  const { ledgerDocsPage } = await import("../src/ledger-docs.js");
+  const F = await import("../src/network-floors.js");
+  const { readFileSync } = await import("node:fs");
+  const catalog = { "GET /api/uuid": { slug: "uuid", route: "GET /api/uuid", name: "UUID", price: "$0.02", category: "dev", description: "x", tags: [] }, "GET /api/hash": { slug: "hash", route: "GET /api/hash", name: "Hash", price: "$0.001", category: "dev", description: "y", tags: [] } };
+  A.setCashcatAccept();
+  A.setCashcatRouteCounter(null);
+  ok(A.cashcatBuyerSentence(Object.values(catalog)) === "", "accept off: the buyer sentence is empty");
+  const docsOff = ledgerDocsPage("https://agent402.tools", catalog);
+  ok(!/cashcat/i.test(docsOff), "accept off: /docs names no CASHCAT");
+  const rhOff = marketPage("robinhood", "https://agent402.tools", { snapshot: { sellers: [] }, cashcat: A.cashcatBuyerSentence(Object.values(catalog)) });
+  ok(!/cashcat/i.test(rhOff), "accept off: /robinhood names no CASHCAT");
+  A.setCashcatAccept({ quoter: { current: () => ({ usdPerToken: 0.04, path: "direct", at: Date.now() }), kick: () => null }, treasury: TREASURY });
+  A.setCashcatRouteCounter((d) => d.slug === "uuid");
+  const sentence = A.cashcatBuyerSentence(Object.values(catalog));
+  const floor = F.robinhoodCashcatMinPriceUsd();
+  ok(sentence.includes("CASHCAT beside USDG") && sentence.includes("1 tool takes it") && sentence.includes(`$${floor.toFixed(2)} or more a call`) && /approves Permit2 once/.test(sentence) && /converted at the chain's own pool prices, read from the route's 402/.test(sentence), `accept on: the sentence names CASHCAT, the derived count and floor, the one-time Permit2 approval and the 402's amount (${sentence})`);
+  ok(!/relayer|gas|breaker|—/i.test(sentence), "the sentence names no relayer, gas or breaker, and has no em dash");
+  const saved = process.env.ROBINHOOD_CASHCAT_MIN_PRICE_USD;
+  process.env.ROBINHOOD_CASHCAT_MIN_PRICE_USD = "0.05";
+  ok(A.cashcatBuyerSentence(Object.values(catalog)).includes("$0.05 or more a call"), "the floor in the sentence follows its setting");
+  if (saved === undefined) delete process.env.ROBINHOOD_CASHCAT_MIN_PRICE_USD; else process.env.ROBINHOOD_CASHCAT_MIN_PRICE_USD = saved;
+  A.setCashcatRouteCounter(null);
+  ok(!/tools? takes? it/.test(A.cashcatBuyerSentence(Object.values(catalog))) && /flat-priced tools at/.test(A.cashcatBuyerSentence(Object.values(catalog))), "no paywall to count with: the sentence names no count");
+  A.setCashcatRouteCounter((d) => d.slug === "uuid");
+  const docsOn = ledgerDocsPage("https://agent402.tools", catalog);
+  ok(docsOn.includes('id="cashcat"') && docsOn.includes("CASHCAT beside USDG"), "accept on: /docs carries the sentence");
+  const rhOn = marketPage("robinhood", "https://agent402.tools", { snapshot: { sellers: [] }, cashcat: A.cashcatBuyerSentence(Object.values(catalog)) });
+  ok(rhOn.includes('id="cashcat"') && rhOn.includes("CASHCAT beside USDG"), "accept on: /robinhood carries the sentence");
+  // The callers: the chain page extras pass it for Robinhood Chain only, and the
+  // paywall counts a route by its own live accepts at its list price on 4663.
+  const { serverSource } = await import("./lib/server-source.js");
+  const srv = serverSource();
+  const extras = srv.slice(srv.indexOf("function chainPageExtras"), srv.indexOf("function chainPageExtras") + 1200);
+  ok(/cashcat: caip2 === "eip155:4663" \? cashcatBuyerSentence\(Object\.values\(CATALOG\)\) : ""/.test(extras), "the chain page extras hand /robinhood the sentence, and no other chain");
+  const pay = readFileSync(new URL("../src/payments.js", import.meta.url), "utf8");
+  ok(/setCashcatRouteCounter\(\(def\) => acceptsFor\(def\)\.some\(isCashcatOption\) && !underCashcatFloor\(priceForNetwork\(def\.price, "eip155:4663"\)\)\)/.test(pay), "the count is the paywall's own accept builder, at the list price on Robinhood Chain");
+  A.setCashcatRouteCounter(null);
+  A.__resetCashcat();
+}
+
 // 7. Public surfaces with the switch off (FREE_MODE boot).
 {
   const { bootServer } = await import("./lib/boot-server.js");
   const srv = await bootServer({ env: { FREE_MODE: "true", ROBINHOOD_CASHCAT_ACCEPT: "" } });
   try {
-    for (const path of ["/llms.txt", "/llms-full.txt", "/.well-known/x402", "/api/rails", "/api/pricing", "/openapi.json"]) {
+    for (const path of ["/llms.txt", "/llms-full.txt", "/.well-known/x402", "/api/rails", "/api/pricing", "/openapi.json", "/docs", "/robinhood"]) {
       const r = await fetch(`${srv.url}${path}`);
       const t = await r.text();
       ok(r.status === 200 && !/cashcat/i.test(t), `switch off: ${path} names no CASHCAT`);

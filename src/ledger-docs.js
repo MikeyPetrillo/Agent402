@@ -29,6 +29,7 @@ import { OFFICIAL_PAGE_PATH } from "./official-surfaces.js";
 import { meteredTimeoutSentence } from "./metered-lead.js";
 import { creditsSalesEnabled } from "./credits-sales.js";
 import { lightningAnyEnabled } from "./lightning-config.js";
+import { cashcatBuyerSentence } from "./cashcat-accept.js";
 
 // A link in the docs page's own style (the get-a-wallet step).
 const DOC_LINK = (href, label) => `<a href="${esc(href)}" style="color:var(--ink);text-decoration:underline;text-underline-offset:3px;">${esc(label)}</a>`;
@@ -84,6 +85,8 @@ export function ledgerDocsPage(baseUrl, catalog) {
   const freeCount = tools.filter(isComputePayable).length;
   const gateway = gatewayHtml(catalog);
   const extractPrice = slugPrice(catalog, "extract");
+  // CASHCAT on Robinhood Chain: one sentence while its accept is on, else "".
+  const cashcat = cashcatBuyerSentence(Object.values(catalog || {}));
   const canonical = baseUrl + "/docs";
   const title = "Docs - Agent402 x402 + MCP server";
   const description = `The Agent402 docs: add ${fmtNum(totalCount)} x402 tools, most of them deterministic code, plus an OpenAI-compatible /v1 gateway to your agent. Start free with proof-of-work, then pay per call in USDC over x402 or MPP.`;
@@ -142,7 +145,7 @@ node demo.js`, { label: "terminal", name: "the terminal commands", html: true, w
         ${STEP("02", `An x402 client (<span style="font-family:var(--font-mono);font-size:var(--fs-sm);">@x402/fetch</span> or any adapter) signs the payment and retries.`)}
         ${STEP("03", "It settles on chain and the answer returns: <strong>one extra round trip</strong>.", true)}
       </div>
-      <details class="doc-more" style="margin-top:-30px;"><summary>The chains x402 settles on</summary><p style="font-size:var(--fs-md);line-height:1.55;color:var(--muted);max-width:76ch;margin:0;padding:14px 18px;">x402 settles in ${esc(RAILS_OR)}.</p></details>
+      <details class="doc-more" style="margin-top:-30px;"><summary>The chains x402 settles on</summary><p style="font-size:var(--fs-md);line-height:1.55;color:var(--muted);max-width:76ch;margin:0;padding:14px 18px;">x402 settles in ${esc(RAILS_OR)}.${cashcat ? ` <span id="cashcat">${esc(cashcat)}</span>` : ""}</p></details>
       </section>
 
       <!-- THREE WAYS -->
