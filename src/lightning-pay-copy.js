@@ -74,9 +74,9 @@ export function lightningListing(baseUrl = "") {
   const link = (attrs = "") => `<a href="${LIGHTNING_DOCS_PATH}"${attrs ? ` ${attrs}` : ""}>Lightning</a>`;
   return {
     api: { offered: true, wires: f.wires.map((w) => w.key), minPriceUsd: lightningMinPriceUsd(), notOffered: [...LIGHTNING_NOT_OFFERED], note: LIGHTNING_CHARGE_NOTE, docs: `${baseUrl}${LIGHTNING_DOCS_PATH}` },
-    chipTitle: `Sats over Lightning: ${wiresText}. ${f.where}`,
-    home: (attrs) => `Sats over ${link(attrs)} pay most of our own tools priced ${esc(f.floor)} or more. ${esc(LIGHTNING_CHARGE_NOTE)}`,
-    pricing: (attrs) => `Sats pay over ${link(attrs)} by ${esc(wiresText)}. ${esc(f.where)} ${esc(LIGHTNING_CHARGE_NOTE)}`,
+    chipTitle: `Bitcoin over Lightning, in sats: ${wiresText}. ${f.where}`,
+    home: (attrs) => `Bitcoin over ${link(attrs)}, in sats, pays most of our own tools priced ${esc(f.floor)} or more. ${esc(LIGHTNING_CHARGE_NOTE)}`,
+    pricing: (attrs) => `Bitcoin pays in sats over ${link(attrs)} by ${esc(wiresText)}. ${esc(f.where)} ${esc(LIGHTNING_CHARGE_NOTE)}`,
   };
 }
 
@@ -148,5 +148,5 @@ export function lightningLlmsLine(baseUrl) {
   const f = lightningFacts();
   if (!f) return "";
   const rows = lightningWireRows().map((r) => `${r.wire}: the 402 carries ${r.offer.replace(/^An /, "an ").replace(/\.$/, "")}; send ${r.send.replace(/\.$/, "")}; a 200 carries ${r.receipt.replace(/^No receipt header: /, "no receipt header (").replace(/record\.$/, "record)").replace(/\.$/, "")}.`).join(" ");
-  return `\n\n**Lightning (sats, paid before the run).** This server also takes sats over ${listAnd(f.wires.map((w) => w.name))}. ${f.where} ${f.offer} ${f.final} ${f.payer} ${rows} ${f.missing} ${f.owed} ${f.claim} Clients for each wire: ${baseUrl}/how-to-pay#lightning.`;
+  return `\n\n**Lightning (bitcoin in sats, paid before the run).** This server also takes bitcoin, in sats, over ${listAnd(f.wires.map((w) => w.name))}. ${f.where} ${f.offer} ${f.final} ${f.payer} ${rows} ${f.missing} ${f.owed} ${f.claim} Clients for each wire: ${baseUrl}/how-to-pay#lightning.`;
 }

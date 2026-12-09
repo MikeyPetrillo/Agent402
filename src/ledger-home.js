@@ -195,7 +195,7 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
   const walletDoorHtml = `<div class="hm-card hm-paydoor" id="hm-pay-wallet">
             <h2 class="hm-paydoor-h">${esc(PAY_FROM_WALLET_DOOR)}</h2>
             <p>Your agent pays each call from its own wallet over ${mpp ? "x402 or MPP" : "x402"}, with no API key. An x402 payment settles after a successful answer.${SETTLE_FIRST_SENTENCE ? ` ${SETTLE_FIRST_SENTENCE}` : ""}</p>
-            <div class="hm-paydoor-act"><a class="btn ${lead.card ? "btn-secondary" : "btn-primary"}" href="/start">Add to your agent</a></div>
+            <div class="hm-paydoor-act"><a class="btn btn-primary" href="/start">Add to your agent</a></div>
           </div>`;
   const viaPow = Number(served.viaProofOfWork) || 0;
   const rails = railsByVolume(stats);

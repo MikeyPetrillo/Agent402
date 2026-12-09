@@ -101,7 +101,7 @@ ${crumbs.nav}
 <h1 class="sp-title">SDK Playground</h1>
 <p class="sp-sub">Write code and run it against the live API. Proof-of-work handles payment automatically. Based on <a href="/docs/adapters">agent402-client</a>.</p>
 
-<div class="sp-examples" id="spExamples">
+<div class="sp-examples ml-strip" id="spExamples">
   ${exampleButtons}
 </div>
 

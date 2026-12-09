@@ -227,26 +227,42 @@ token value, so an unstyled control or a bare `<small>` fails as a literal would
 
 ## Wrap
 Measured, not eyeballed: `scripts/test-wrap-quality.js` lays out every page in the sitemap
-plus every `/docs/<wiki page>` in Chromium at 1440, 400, 390 and 360 px, reads each block's line boxes
-and fails on any of these. CI runs every hand-written page and a fixed sample of 25 per
-generated family (tool, category, skill pack and report pages, longest titles and code
-names first, plus the pages its `PINNED` list names for shapes a sample by length misses);
-`WRAP_ALL=1` runs all of them.
-- **No rag**: a block of 2+ lines ends on a line of at least 30% of its widest line and at
-  least 3 words (a heading of 5 words or fewer may split 2 + 2 or 3 + 2; punctuation alone
-  is not a word). Widow control in `assets/js/site-chrome.js` measures each block's tail
-  and binds its last words to about a third of its measure (two words that fit stay
-  together; a short cell of a scrolling table stays whole; a URL, code token or hyphenated name half the
-  measure or wider, too wide to join a short tail, joins it and breaks at its own seams; a block of four or five words gives a word
-  back so it never opens on one word alone); if a block still rags, the copy
-  or the measure is wrong, so shorten the words or widen the column. Text rendered after
-  load calls `window.a402BindWidows(root)`. Every edit is measured at one width and records
-  how to take itself back: when the width changes (a rotated phone) the pass undoes them
-  and binds again (`window.a402Rebind`). That re-measure, and the first binding of the whole
-  document, run in turns of about 12 ms with the browser given the thread between them, so no
-  page holds the main thread for either, however long; a `root` bound after load is bound at once,
-  or when a pass in turns that is running ends. A pass writes only onto text it read: a block the
-  page changed in between is read again, never cut at old offsets.
+plus every `/docs/<wiki page>` in Chromium at 1440, 768, 390 and 360 px, reads each block's line
+boxes (every block that holds text of its own, a div or span caption included) and counts the
+findings below per page, width and rule. CI runs every hand-written page and a fixed sample of 25
+per generated family (tool, category, skill pack and report pages, longest titles and code names
+first, plus the pages its `PINNED` list names for shapes a sample by length misses), and lays
+/revenue out a second time with seeded ledger rows; `WRAP_ALL=1` runs all of them. The counts are
+a ratchet: `scripts/wrap-baseline.json` holds what each page has today, a count over it fails, a
+page it does not name is held to zero, and it only shrinks (`WRAP_BASELINE_WRITE=1` writes the
+lower counts; no count may exceed main's copy).
+- **Lines are shaped by CSS**: every block wraps with `text-wrap-style: pretty` (inherited from
+  the body), and headings, table cells and short labels (buttons, chips, kickers, `th`, `dt`,
+  `label`) with `balance`. No script measures a line or binds a tail to a width, so no line ends short to hold
+  the next one together.
+- **No rag**: a block of 2+ lines never ends on one word alone and its last line holds at least
+  a quarter of its widest line (punctuation alone is not a word). Where pretty still leaves one,
+  `assets/js/site-chrome.js` makes the gap before the last word a no-break space, then the next,
+  reading the block back after each: a try is kept only when the rag is gone, the held words share
+  one line, the block's table is no wider and no other line ends short; otherwise it is taken back.
+  A prose cell of a scrolling table keeps a reading width and a short label cell stays on one
+  line. If a block still rags, shorten the words or widen the column.
+- **No early break**: a line never ends under 60% of its block although the next word would fit
+  on it, and a balanced block never uses more lines than its words need.
+- **Words stay whole**: a hyphenated word of 20 characters or less in prose never splits at its
+  hyphen (site-chrome.js puts a word joiner after each of its hyphens; a copy drops it), and a
+  word or figure never splits inside itself (`$304,196,58|1`): a figure tile steps its size down
+  on a phone instead.
+- **Captions are prose**: a note of more than one line is set in the body face at `--fs-sm`,
+  never small mono (small mono is for one-line labels).
+- **Placeholders fit**: a placeholder is a short example that fits its field at 360 px
+  ("Search by task", "https://api.example.com"), never a sentence.
+- **No cut text**: an ellipsis cuts a text under 60 characters only where the guard's
+  `ELLIPSIS_OK` names the cut and why.
+- Text rendered after load calls `window.a402BindWidows(root)` (the code seams, the held
+  hyphens and last words, a table cell's reading width). Every edit is recorded with how to take
+  itself back: when the width changes (a rotated phone) the passes undo and run again
+  (`window.a402Rebind`), in turns of about 12 ms, so no page holds the main thread.
 - **Code keeps whole words**: a code name in prose or a table cell breaks only at its own
   punctuation, or at a camelCase seam when it is longer than 24 characters (site-chrome.js
   adds a `<wbr>` there), never between two letters. Inline code is `overflow-wrap: break-word`, never `anywhere` (that collapses a
@@ -268,9 +284,13 @@ names first, plus the pages its `PINNED` list names for shapes a sample by lengt
   keeps a row from beginning with its dot (a padded panel such as the tool page's price badge pads an
   inner row, since the clip is the row's own box; the guard's `sep` rule reads every drawn dot); a separator typed in a sentence stays with the
   item before it (`&nbsp;·`). Shorten a label that does not fit; never shrink it below the type scale or clip it.
-- **No stray item**: a row of links or chips does not end on one item under a row of 3+.
-  Long rows become a two-column list or a sideways strip at phone width (`.ml-strip` on any
-  chip row; a grid column holding one is `minmax(0,1fr)` so the strip scrolls in place).
+- **No stray item**: a row of links or chips, and a grid or wrapping flex box of cards, stats,
+  facts or links, never ends on one item while another row holds two or more. A grid sets its
+  columns per width (`repeat(2|3, minmax(0,1fr))`) and a last item left alone takes the whole
+  row (`:last-child:nth-child(odd)` on two columns, `:nth-child(3n+1)` on three); a run of tags
+  or links is whole inline blocks in a balanced line box (`sepRowCss`, the footer link rows), so
+  its lines come out even; a tab bar or chip row on a phone is a sideways strip (`.ml-strip`; a
+  grid column holding one is `minmax(0,1fr)` so the strip scrolls in place).
 - **Nothing past the viewport**: a whole label wider than its column is a finding too.
 - Prose takes its section's width up to a reading measure: `max-width: 76ch`
   (`.ml-measure`), 64ch inside a CTA panel. Section meta goes under its heading.

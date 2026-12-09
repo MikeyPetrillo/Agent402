@@ -293,7 +293,7 @@ function lightningRow(L, { id = "mpp:lightning", protocol = "mpp", scheme = "lig
     // Which requests the row's 402 offers it on, where that is narrower than every priced call.
     ...(requests ? { requests } : {}),
     features: {
-      settleAfterAnswer: cell(false, "A Lightning payment is final before the tool runs (the preimage is the proof of payment); a run that then answers 400 or more, or a buyer who left before the first byte, is recorded as owed and repaid in sats on the buyer's claim.", "src/lightning-rail.js"),
+      settleAfterAnswer: cell(false, "A bitcoin payment over Lightning is final before the tool runs (the preimage is the proof of payment); a run that then answers 400 or more, or a buyer who left before the first byte, is recorded as owed and repaid in sats on the buyer's claim.", "src/lightning-rail.js"),
       idempotencyKey: cell(false, "An Idempotency-Key is not bound to a Lightning proof; a repeat is answered by the invoice claim instead.", "src/lightning-invoices.js"),
       paymentIdentifier: NA("An x402 extension; a Lightning proof carries none."),
       replayGuard: cell(true, "Each invoice pays for exactly one run: one atomic claim on its payment hash in the state database, across containers and restarts. Only invoices this server issued are accepted.", "src/lightning-invoices.js"),

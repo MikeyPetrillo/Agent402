@@ -55,7 +55,7 @@ export function unreadShareRule(unit) {
   // Lightning is named only while a Lightning wire is on (src/lightning-config.js),
   // like every other surface that names it.
   const u = String(unit || "units");
-  return `A partial answer owes back the ${u} it did not read (unreadShare, owedUsd, refundStatusUrl): booked as a refund owed to the paying wallet on an x402 exact payment or a Tempo charge, and on credits only the ${u} read are debited; a card, ${lightningAnyEnabled() ? "Lightning, " : ""}a Tempo session or an x402 channel call keeps the full charge (refund: "${NOT_REPAYABLE}").`;
+  return `A partial answer owes back the ${u} it did not read (unreadShare, owedUsd, refundStatusUrl): booked as a refund owed to the paying wallet on an x402 exact payment or a Tempo charge, and on credits only the ${u} read are debited; a card, ${lightningAnyEnabled() ? "bitcoin over Lightning, " : ""}a Tempo session or an x402 channel call keeps the full charge (refund: "${NOT_REPAYABLE}").`;
 }
 
 /** A catalog price string ("$0.005") as a number of USD, 0 when unreadable. */

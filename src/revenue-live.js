@@ -2798,7 +2798,7 @@ export function revenuePage(baseUrl, snap) {
   // the sale records, named with their share; present only once one exists.
   const awsUsd = Number(at.awsMarketplace?.externalCount) > 0 ? Number(at.awsMarketplace.externalUsd || 0) : 0;
   const awsSold = awsUsd > 0;
-  const extSub = `${gwBatched ? "settled on-chain (x402 rails + Tempo MPP), plus Circle Gateway batched off chain" : "settled on-chain (x402 rails + Tempo MPP)"}${lnSold ? ", plus Lightning paid in sats" : ""}${awsSold ? `, plus ${esc(usdCell(awsUsd))} through AWS Marketplace` : ""}${syncNote}`;
+  const extSub = `${gwBatched ? "settled on-chain (x402 rails + Tempo MPP), plus Circle Gateway batched off chain" : "settled on-chain (x402 rails + Tempo MPP)"}${lnSold ? ", plus bitcoin paid over Lightning" : ""}${awsSold ? `, plus ${esc(usdCell(awsUsd))} through AWS Marketplace` : ""}${syncNote}`;
   // Card payments: each card charge kept (a report, a monitor invoice or a
   // credit pack), counted once (cardSales). A call paid from credits spends a
   // pack already counted here, so it is not a payment on this line.
@@ -2830,7 +2830,7 @@ export function revenuePage(baseUrl, snap) {
     <section data-rv-live="rails">
     <div style="display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:36px 0 6px;">
       <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);letter-spacing:-.01em;margin:0;">x402 rails <span style="color:var(--muted);font-weight:400;">· by chain</span></h2>
-      <span style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);"><strong style="color:var(--ink);">${snap.rails.length}</strong> chains${lnX402 ? " and Lightning" : ""}, ranked by transactions</span>
+      <span style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);"><strong style="color:var(--ink);">${snap.rails.length}</strong> chains${lnX402 ? " and bitcoin over Lightning" : ""}, ranked by transactions</span>
     </div>
     <div class="rv-tablewrap"><table class="rv-table">
       <thead><tr><th>Rail</th><th class="num">Transactions</th><th class="num">External</th><th class="num">External $</th><th>Latest settle</th><th>Status</th><th>Wallet</th></tr></thead>

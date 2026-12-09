@@ -13,7 +13,7 @@ export function webhooksPage(baseUrl) {
 
   const extraCss = `
   @media (max-width: 900px) {
-    .ml-wh-grid { grid-template-columns: 1fr !important; }
+    .ml-wh-grid { grid-template-columns: minmax(0,1fr) !important; }
     .ml-wh-toc  { position: static !important; }
   }
   .ml-wh-cards { display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;margin:14px 0 32px; }`;

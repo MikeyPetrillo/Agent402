@@ -1,5 +1,5 @@
 // Offline contract test: the site chrome names the chains through ONE link,
-// "Marketplace by chain" (/marketplace), in the hover dropdown and the mobile
+// "sellers by chain" (/marketplace), in the hover dropdown and the mobile
 // menu. The per-chain lists were removed from the menus; every rail stays
 // reachable from the marketplace directory. This pins that the menus neither
 // list a chain nor drop the single link, whatever the live index reports.
@@ -31,14 +31,14 @@ const scenarios = [
 for (const [name, provider] of scenarios) {
   const html = shellFor(provider);
   const marketLinks = (html.match(/href="\/marketplace"/g) || []).length;
-  ok(marketLinks >= 2 && html.includes("Marketplace by chain"), `${name}: "Marketplace by chain" is in the dropdown and the mobile menu (found ${marketLinks} /marketplace links)`);
+  ok(marketLinks >= 2 && (html.match(/>sellers by chain</g) || []).length === 2, `${name}: "sellers by chain" is in the dropdown and the mobile menu (found ${marketLinks} /marketplace links)`);
   const chainLinks = RAILS.filter((c) => html.includes(`href="/${c}"`)).length;
   ok(chainLinks === 0 && !html.includes('class="ml-mm-chip'), `${name}: no per-chain link is listed in the site menus (found ${chainLinks})`);
 }
 
 setNavIndexProvider(null);
 
-// The marketplace dropdown names /marketplace once ("x402 marketplace"): no
+// The marketplace dropdown names /marketplace once ("sellers by chain"): no
 // second row to the same page.
 {
   const html = shellFor(null);
@@ -46,6 +46,21 @@ setNavIndexProvider(null);
   const panel = start > 0 ? html.slice(start, html.indexOf("</span>\n            </span>", start)) : "";
   const rows = (panel.match(/href="\/marketplace"/g) || []).length;
   ok(panel && rows === 1, `the marketplace dropdown links /marketplace once (found ${rows})`);
+}
+
+// One label per destination: each catalog the menus link carries the same
+// name in the desktop panel and the mobile menu (the mobile row may add a
+// note after a dot), and the primary action's page is named as the action.
+{
+  const html = shellFor(null);
+  const mobile = html.slice(html.indexOf('id="ml-mobile-menu"'));
+  const desk = html.slice(0, html.indexOf('id="ml-mobile-menu"'));
+  for (const [href, label] of [["/tools", "Agent402 tools"], ["/marketplace/tools", "tool directory"], ["/marketplace", "sellers by chain"], ["/mpp-marketplace", "MPP sellers"], ["/start", "add to your agent"], ["/tools/category/llm", "LLM gateway"], ["/markets", "market data"]]) {
+    const inPanel = new RegExp(`href="${href}" class="mlnav-row[^"]*"><span style="font-weight:700;">${label}</span>`).test(desk);
+    const inMenu = new RegExp(`href="${href}" class="ml-mm-link[^"]*">${label}(?: · [^<]*)?</a>`).test(mobile);
+    ok(inPanel && inMenu, `${href} is named "${label}" in the desktop panel (${inPanel}) and the mobile menu (${inMenu})`);
+  }
+  ok(!/Marketplace by chain|x402 marketplace<|every tool indexed|>all tools|start here</.test(html), "control: no earlier name of a catalog is left in the menus");
 }
 
 // Every section page lights its nav section: /monitors lights Reports, and

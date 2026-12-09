@@ -45,7 +45,7 @@ export const REPORTS_CSS = `
   .wrap{max-width:940px;margin:0 auto;padding:0 26px}
   @media screen{#app[data-api]{min-height:100vh}}
   .eyebrow{font-family:var(--font-mono);font-size:var(--fs-xs);font-weight:500;letter-spacing:.16em;text-transform:uppercase;color:var(--faint)}
-  .eyebrow-tags{display:flex;flex-wrap:wrap;row-gap:4px}.eyebrow-tags>span{white-space:nowrap}${sepRowCss(".eyebrow-tags", 10)}
+  .eyebrow-tags{display:flex;flex-wrap:wrap;row-gap:4px}.eyebrow-tags>span{white-space:nowrap}${sepRowCss(".eyebrow-tags", 10, { balance: true })}
   .samples-list{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:8px 28px;font-size:var(--fs-md);line-height:1.45}
   .samples-list a{color:var(--ink);text-decoration:none;overflow-wrap:anywhere}.samples-list a:hover{color:var(--accent)}.samples-list b{font-weight:600}
   .hero{padding:64px 0 20px}.hero h1{font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-4xl);line-height:1.02;margin:14px 0 0;color:var(--ink);text-wrap:balance}.hero h1 em{font-style:normal;color:var(--faint)}
@@ -181,7 +181,7 @@ export function humanReportsPage(baseUrl) {
         <div class="k">Deep research</div>
         <h3>Ask a hard question</h3>
         <p>Multiple live web searches, ranked sources, a cited report on whatever you ask.</p>
-        <form class="pcard-form" data-kind="research" novalidate>${cardField("research", "Your question", "e.g. How do AI agents pay for APIs in 2026?")}
+        <form class="pcard-form" data-kind="research" novalidate>${cardField("research", "Your question", "e.g. How do agents pay for APIs?")}
         <div class="gets"><b>What you get:</b> a cited answer and the ranked sources with links, delivered in ${REPORT_TURNAROUND}.</div>
         ${cardError("research")}
         ${buyBtn("research", "research", "Get report")}</form>
@@ -262,7 +262,7 @@ ${R["token-brief"] ? `
         <div class="k">Professional article</div>
         <h3>A publish-ready professional article, with the images</h3>
         <p>Grounded research with cited sources, three headline options, a hook-first body with facts linked to their sources, key takeaways, a companion post with hashtags, and generated images in the sizes LinkedIn uses: cover 1920x1080, link-share 1200x627, feed square and portrait. Formatted for posting on LinkedIn; not affiliated with LinkedIn.</p>
-        <form class="pcard-form" data-kind="linkedin" novalidate>${cardField("linkedin", "Topic", "e.g. why AI agents will pay for APIs with stablecoins")}
+        <form class="pcard-form" data-kind="linkedin" novalidate>${cardField("linkedin", "Topic", "e.g. agent payments")}
         <div class="gets"><b>What you get:</b> the article, three headline options, key takeaways, a companion post and cover plus inline images cut to the sizes LinkedIn uses.</div>
         ${cardError("linkedin")}
         ${buyBtn("linkedin", "linkedin-article", "Get the article")}</form>

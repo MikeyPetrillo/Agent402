@@ -55,8 +55,9 @@ const CSS = `
 .sl-wrap a{color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent)}
 .sl-wrap code{font-family:var(--font-mono);font-size:var(--fs-code-inline)}
 .sl-wrap p.sl-credit{color:var(--ink);font-size:var(--fs-base)}
-.sl-links{display:flex;flex-wrap:wrap;gap:8px 20px;list-style:none;padding:0;margin:0}
-.sl-links li{margin:0;font-family:var(--font-mono);font-size:var(--fs-sm)}
+.sl-links{display:block;text-wrap:balance;list-style:none;padding:0;margin:0}
+.sl-links li{display:inline-block;white-space:nowrap;margin:0 20px 8px 0;font-family:var(--font-mono);font-size:var(--fs-sm)}
+.sl-links li:last-child{margin-right:0}
 .sl-table{width:100%;border-collapse:collapse;font-size:var(--fs-md);margin:0 0 14px}
 .sl-table th,.sl-table td{border-bottom:1px solid var(--hairline);padding:10px 12px;text-align:left;vertical-align:top;color:var(--muted);line-height:1.5}
 .sl-table th{font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.08em;text-transform:uppercase;color:var(--faint);font-weight:500}

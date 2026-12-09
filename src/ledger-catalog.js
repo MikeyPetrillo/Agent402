@@ -115,6 +115,12 @@ export function ledgerCatalogPage(baseUrl, catalog, skillPacks, query = {}, { ca
   const appLd = { "@type": "SoftwareApplication", "@id": `${canonical}#app`, name: "Agent402 Tools", applicationCategory: "DeveloperApplication", operatingSystem: "HTTP, MCP (streamable HTTP)", offers: { "@type": "AggregateOffer", offerCount: String(count), lowPrice: "0.001", highPrice: "1.50", priceCurrency: "USD", description: "Per-call micropayments in USDC, or free via single-use sha256 proof-of-work on pure-CPU tools" } };
 
   const extraCss = `
+/* The stat strip: one row of five at full width; under 720px the count spans the row and the other four pair up (1 + 2 + 2), so no figure stands alone. */
+.cat-stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));column-gap:20px;margin-top:30px;border-top:1px dashed var(--dash)}
+.cat-stats>div{padding:16px 0;border-right:1px dashed var(--dash);padding-right:20px}
+.cat-stats>div:last-child{border-right:0;padding-right:0}
+@media (max-width:719px){.cat-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.cat-stats>div:first-child{grid-column:1/-1}.cat-stats>div{border-right:0;padding-right:0}.cat-stats>div:nth-child(2n){border-right:1px dashed var(--dash);padding-right:20px}}
+.cat-note{font-size:var(--fs-sm);line-height:1.55;color:var(--muted);margin:14px 0 0;max-width:76ch}
 .cat-scroll{overflow-x:auto}
 .cat-scroll table{min-width:780px}
 table{border-collapse:collapse;width:100%}
@@ -183,18 +189,18 @@ table{border-collapse:collapse;width:100%}
     <div class="cat-search-wrap" style="display:flex;gap:0;background:var(--card);max-width:760px;margin:22px 0 0;">
       <label for="cat-search" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);">Search tools</label>
       <span style="font-family:var(--font-mono);color:var(--accent);padding:0 12px;display:flex;align-items:center;font-weight:700;">⌕</span>
-      <input id="cat-search" type="text" placeholder="Describe a task: decode a JWT, OCR an image, verify a settlement…" style="flex:1;min-width:0;background:transparent;border:none;outline:none;color:var(--ink);font-family:var(--font-mono);font-size:var(--fs-md);padding:15px 0;" aria-label="Describe a task: decode a JWT, OCR an image, verify a settlement…">
+      <input id="cat-search" type="text" placeholder="Search by task" style="flex:1;min-width:0;background:transparent;border:none;outline:none;color:var(--ink);font-family:var(--font-mono);font-size:var(--fs-md);padding:15px 0;" aria-label="Search tools by task">
     </div>
     <p style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin:11px 0 0;">Searches every tool as you type - same free <span style="color:var(--muted);white-space:nowrap;">GET /api/find</span> agents call, no wallet.</p>
     <p id="cat-find-status" role="status" aria-live="polite" style="display:none;max-width:760px;margin:14px 0 0;font-size:var(--fs-md);line-height:1.5;color:var(--muted);"></p>
     <div id="cat-results" style="display:none;max-width:760px;margin:14px 0 0;border:1px solid var(--hairline);background:var(--card);"></div>
 
-    <div style="display:flex;flex-wrap:wrap;margin-top:30px;border-top:1px dashed var(--dash);">
-      <div style="flex:1 1 140px;padding:16px 20px 16px 0;margin-right:20px;border-right:1px dashed var(--dash);"><div style="font-family:var(--font-mono);font-weight:700;font-size:var(--fs-xl);line-height:1;font-variant-numeric:tabular-nums;">${fmtNum(count)}</div><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin-top:6px;white-space:nowrap;">tools</div></div>
-      <div style="flex:1 1 140px;padding:16px 20px 16px 0;margin-right:20px;border-right:1px dashed var(--dash);"><div style="font-family:var(--font-mono);font-weight:700;font-size:var(--fs-xl);line-height:1;font-variant-numeric:tabular-nums;color:var(--ok);">${fmtNum(freeCount)}</div><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin-top:6px;white-space:nowrap;">free · proof-of-work</div></div>
-      <div style="flex:1 1 140px;padding:16px 20px 16px 0;margin-right:20px;border-right:1px dashed var(--dash);"><div style="font-family:var(--font-mono);font-weight:700;font-size:var(--fs-xl);line-height:1;font-variant-numeric:tabular-nums;"><span style="color:var(--accent);">$</span>${esc(floorLabel)}</div><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin-top:6px;white-space:nowrap;">floor price</div></div>
-      <div style="flex:1 1 140px;padding:16px 20px 16px 0;margin-right:20px;border-right:1px dashed var(--dash);"><div style="font-family:var(--font-mono);font-weight:700;font-size:var(--fs-xl);line-height:1;font-variant-numeric:tabular-nums;">${catData.length}</div><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin-top:6px;white-space:nowrap;">categories</div></div>
-      <div style="flex:1 1 140px;padding:16px 0;"><div style="font-family:var(--font-mono);font-weight:700;font-size:var(--fs-xl);line-height:1;font-variant-numeric:tabular-nums;">0</div><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin-top:6px;white-space:nowrap;">api keys needed</div></div>
+    <div class="cat-stats">
+      <div><div style="font-family:var(--font-mono);font-weight:700;font-size:var(--fs-xl);line-height:1;font-variant-numeric:tabular-nums;">${fmtNum(count)}</div><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin-top:6px;white-space:nowrap;">tools</div></div>
+      <div><div style="font-family:var(--font-mono);font-weight:700;font-size:var(--fs-xl);line-height:1;font-variant-numeric:tabular-nums;color:var(--ok);">${fmtNum(freeCount)}</div><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin-top:6px;white-space:nowrap;">free · proof-of-work</div></div>
+      <div><div style="font-family:var(--font-mono);font-weight:700;font-size:var(--fs-xl);line-height:1;font-variant-numeric:tabular-nums;"><span style="color:var(--accent);">$</span>${esc(floorLabel)}</div><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin-top:6px;white-space:nowrap;">floor price</div></div>
+      <div><div style="font-family:var(--font-mono);font-weight:700;font-size:var(--fs-xl);line-height:1;font-variant-numeric:tabular-nums;">${catData.length}</div><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin-top:6px;white-space:nowrap;">categories</div></div>
+      <div><div style="font-family:var(--font-mono);font-weight:700;font-size:var(--fs-xl);line-height:1;font-variant-numeric:tabular-nums;">0</div><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin-top:6px;white-space:nowrap;">api keys needed</div></div>
     </div>
   </div>
 </header>
@@ -219,7 +225,7 @@ ${filterHtml}
     </table>
   </div>
   <p id="cat-empty" style="display:none;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);padding:20px 0;text-align:center;">No categories match "<span id="cat-empty-q"></span>" - try <a href="/api/find" style="color:var(--accent);">GET /api/find</a> for a task-level search across every tool.</p>
-  <p style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin:14px 0 0;">A tool can appear under more than one category, so the column does not sum to ${fmtNum(count)}. <span style="color:var(--ok);">cpu</span> means every tool in it is payable in compute via proof-of-work; <span style="color:var(--accent);">usdc</span> means all of them cost real money; <span style="color:var(--muted);white-space:nowrap;">cpu + usdc</span> means the category mixes both.</p>
+  <p class="cat-note">A tool can appear under more than one category, so the column does not sum to ${fmtNum(count)}. <span style="color:var(--ok);">cpu</span> means every tool in it is payable in compute via proof-of-work; <span style="color:var(--accent);">usdc</span> means all of them cost real money; <span style="color:var(--muted);white-space:nowrap;">cpu + usdc</span> means the category mixes both.</p>
 </section>
 
 <section style="max-width:1180px;margin:0 auto;padding:52px 30px 0;">

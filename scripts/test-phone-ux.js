@@ -13,8 +13,9 @@
 //     a hyphenated name and a short camelCase field stay whole;
 //   - skill pack step numbers meet AA contrast in both schemes; the home page's
 //     people card ends under its buttons at 1440 px;
-//   - a changed width re-measures the wraps (assets/js/site-chrome.js a402Rebind),
-//     and the re-measure waits for the web fonts.
+//   - a changed width re-measures the wraps (assets/js/site-chrome.js a402Rebind:
+//     the held tails and hyphens, code seams and cell widths), and the
+//     re-measure waits for the web fonts.
 //   - /start at 375 px: the phone card is the first app card, its address and
 //     first prompt each have a copy button of 44 px or more that does not sit
 //     on the text, its Contact link (the footer's target) is a 44 px target on
@@ -228,7 +229,7 @@ try {
   }
   // A name that holds hyphens, and a short camelCase field name, stay whole.
   {
-    const whole = async (path, find) => { const p = await open(path); await p.waitForTimeout(300); const n = await p.evaluate((find) => { const tw = document.createTreeWalker(document.querySelector("main"), NodeFilter.SHOW_TEXT); const out = []; for (let t = tw.nextNode(); t; t = tw.nextNode()) { if (t.parentElement.closest("pre")) continue; let at = -1; while ((at = t.data.indexOf(find, at + 1)) >= 0) { const r = document.createRange(); r.setStart(t, at); r.setEnd(t, at + find.length); out.push(new Set([...r.getClientRects()].map((b) => Math.round(b.top))).size); } } return out; }, find); await p.close(); return n; };
+    const whole = async (path, find) => { const p = await open(path); await p.waitForTimeout(300); const n = await p.evaluate((find) => { const tw = document.createTreeWalker(document.querySelector("main"), NodeFilter.SHOW_TEXT); const out = []; for (let t = tw.nextNode(); t; t = tw.nextNode()) { if (t.parentElement.closest("pre")) continue; /* the wrap pass holds a short hyphenated word with word joiners after its hyphens */ const re = new RegExp(find.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/-/g, "-\u2060?"), "g"); let m; while ((m = re.exec(t.data))) { const r = document.createRange(); r.setStart(t, m.index); r.setEnd(t, m.index + m[0].length); out.push(new Set([...r.getClientRects()].map((b) => Math.round(b.top))).size); } } return out; }, find); await p.close(); return n; };
     const duns = await whole("/company", "D-U-N-S");
     ok(duns.length >= 1 && duns.every((n) => n === 1), `/company at 375px: D-U-N-S sits on one line (${duns.join(",")})`);
     const field = await whole("/insider-trades-api", "primaryDocument");
@@ -325,7 +326,7 @@ document.addEventListener('DOMContentLoaded',function(){
         const clean = (t) => t.replace(/\u2060/g, "").replace(/\u00A0/g, " ");
         const bad = [];
         ps.forEach((el, i) => { const got = clean(el.textContent); if (got !== window.__want[i]) bad.push(`#${i} "${got.slice(-48)}" for "${window.__want[i].slice(-48)}"`); });
-        return { paragraphs: ps.length, changed: bad.length, first: bad[0] || "", bound: (document.getElementById("app").textContent.match(/\u00A0/g) || []).length };
+        return { paragraphs: ps.length, changed: bad.length, first: bad[0] || "", bound: (document.getElementById("app").textContent.match(/\u00A0|\u2060/g) || []).length };
       });
       for (const n of [40, 100, 400]) {
         const p = await openProbe(n, "fonts"); await p.waitForTimeout(1200); await quiet(p);

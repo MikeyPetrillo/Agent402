@@ -1399,7 +1399,7 @@
     "STOCK_TOKEN_PRICE_KEYED_DAILY_MAX": "The stock-token-price tool's daily share of the keyed lane's shared call ceiling (reads to the keyed host; default one twentieth of HARDCAP_ALCHEMY_CALLS, a set value held to at most half of it). Past it a call is refused 503 with Retry-After at the next UTC day.",
     "WALLET_PNL_KEYED_DAILY_MAX": "The wallet-pnl tool's daily share of the keyed lane's shared call ceiling (reads to the keyed host; default one tenth of HARDCAP_ALCHEMY_CALLS, a set value held to at most half of it). Past it a call is refused 503 with Retry-After at the next UTC day.",
     "L402": "on offers L402 (an invoice and a macaroon in WWW-Authenticate) on the routes Lightning pays, over the same wallet and invoice table; anything else: off.",
-    "LIGHTNING_INVOICE_EXPIRY_SECONDS": "How long a Lightning invoice (and its challenge) stays payable, in seconds (120 to 900).",
+    "LIGHTNING_INVOICE_EXPIRY_SECONDS": "How long a Lightning (bitcoin) invoice (and its challenge) stays payable, in seconds (120 to 900).",
     "LIGHTNING_MEMORY_STORE": "on keeps Lightning invoices in memory; honored only with the test wallet outside production (test suites).",
     "LIGHTNING_MINT_MAX_PER_IP_MIN": "Lightning invoices minted per client address per minute; past it only the Lightning option is left out of the 402.",
     "LIGHTNING_MINT_MAX_PER_MIN": "Lightning invoices minted for everyone per minute; past it only the Lightning option is left out of the 402.",

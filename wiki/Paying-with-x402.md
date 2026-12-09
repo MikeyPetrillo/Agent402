@@ -169,11 +169,11 @@ instead - different mechanism, same price.
 
 ## Paying in sats (`lnbtc`)
 
-Where `X402_LNBTC=on`, a GET with no body on a route Lightning pays also gets an
+Where `X402_LNBTC=on`, a GET with no body on a route bitcoin over Lightning pays also gets an
 `exact` accept on `lnbtc:000000000019d6689c085ae165831e93`: a BOLT11 invoice bound
 to that request, paid before the tool runs, with the preimage as the payment. A
 run that then fails is recorded as owed and repaid in sats on your claim. The
-accept, a client and the refund claim are on [[Lightning (sats)|Lightning]].
+accept, a client and the refund claim are on [[Lightning (bitcoin)|Lightning]].
 
 ## The same 402 sells report products
 

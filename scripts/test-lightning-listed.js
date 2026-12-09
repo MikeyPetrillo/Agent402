@@ -49,14 +49,14 @@ const NOTE_HTML = LIGHTNING_CHARGE_NOTE.replace(/&/g, "&amp;");
   const mark = /<a href="\/docs\/Lightning" title="[^"]*">Lightning<\/a>/;
   ok(/settles on<\/span>[^\n]*<a href="\/docs\/Lightning" title="[^"]*">Lightning<\/a><\/div>/.test(homeOn), "on: the homepage's settles-on row has a Lightning mark linking /docs/Lightning");
   const title = (/<a href="\/docs\/Lightning" title="([^"]*)"/.exec(homeOn)?.[1] || "").replace(/&#39;|&#x27;/g, "'");
-  ok(title === "Sats over Lightning: MPP lightning, x402 exact on lnbtc and L402. Lightning pays this server's own tools priced $0.004 or more. It is not offered on identity-bound routes, routes that buy from an outside seller, routes whose effect outlives the answer, routes that spend before their payment settles, long-running or metered routes, or marketplace copies.", "on: the mark names the three wires, the floor read from the setting and the route kinds it is not offered on");
-  ok(homeOn.includes("pay most of our own tools priced $0.004 or more. " + NOTE_HTML), "on: the homepage's agents card states the floor and the shared paid-before-the-run note");
+  ok(title === "Bitcoin over Lightning, in sats: MPP lightning, x402 exact on lnbtc and L402. Lightning pays this server's own tools priced $0.004 or more. It is not offered on identity-bound routes, routes that buy from an outside seller, routes whose effect outlives the answer, routes that spend before their payment settles, long-running or metered routes, or marketplace copies.", "on: the mark names the three wires, the floor read from the setting and the route kinds it is not offered on");
+  ok(homeOn.includes("pays most of our own tools priced $0.004 or more. " + NOTE_HTML), "on: the homepage's agents card states the floor and the shared paid-before-the-run note");
   const pl = /<p id="lightning"[^>]*>([\s\S]*?)<\/p>/.exec(pricingOn)?.[1] || "";
   ok(pl.includes('<a href="/docs/Lightning"') && pl.includes("MPP lightning, x402 exact on lnbtc and L402") && pl.includes("priced $0.004 or more"), "on: /pricing names the wires and the floor and links /docs/Lightning");
   ok(pl.includes("identity-bound routes") && pl.includes("long-running or metered routes") && pl.includes(NOTE_HTML), "on: /pricing names the route kinds it is not offered on and the shared note");
 
   // The only change on: the fragments. Removed, the on page is the off page.
-  const homeStripped = homeOn.replace(/ Sats over <a href="\/docs\/Lightning"[\s\S]*?on your claim\./, "").replace(mark, "");
+  const homeStripped = homeOn.replace(/ Bitcoin over <a href="\/docs\/Lightning"[\s\S]*?on your claim\./, "").replace(mark, "");
   ok(homeStripped === homeOff, "control: the homepage on, less its Lightning fragments, is the off page byte for byte");
   ok(pricingOn.replace(/\n {8}<p id="lightning"[^>]*>[\s\S]*?<\/p>/, "") === pricingOff, "control: /pricing on, less its Lightning paragraph, is the off page byte for byte");
 
@@ -96,7 +96,7 @@ let offRails = null;
     ok(JSON.stringify(restOn) === JSON.stringify(restOff), "on: every other field answers as off");
     const [h, p] = await Promise.all([fetch(`${s.url}/`).then((r) => r.text()), fetch(`${s.url}/pricing`).then((r) => r.text())]);
     ok(/<a href="\/docs\/Lightning" title="[^"]*\$0\.004 or more/.test(h) && h.includes("priced $0.004 or more. " + NOTE_HTML), "on: the served homepage lists Lightning with the floor and the note");
-    ok(/<p id="lightning"[^>]*>Sats pay over <a href="\/docs\/Lightning"/.test(p) && p.includes("$0.004 or more"), "on: the served /pricing lists Lightning with the floor");
+    ok(/<p id="lightning"[^>]*>Bitcoin pays in sats over <a href="\/docs\/Lightning"/.test(p) && p.includes("$0.004 or more"), "on: the served /pricing lists Lightning with the floor");
   } finally { await s.stop(); }
 }
 

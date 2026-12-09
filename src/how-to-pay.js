@@ -48,7 +48,7 @@ const TOC = [
   ["#rule", "One rule on every rail"],
   ["#x402", "x402: a stablecoin from a wallet"],
   ["#mpp", "MPP: Tempo, EVM and card"],
-  ["#lightning", "Lightning: sats, paid first"],
+  ["#lightning", "Lightning: bitcoin, paid first"],
   ["#aws", "On your AWS bill"],
   ["#free", "Free with proof-of-work"],
   ["#mcp", "From an MCP host"],
@@ -156,7 +156,7 @@ console.log(res.status, res.headers.get("payment-receipt"), await res.json());`;
   if (mpp.tempo) mppMethodRows.push(row([tdMono("tempo"), td(`${esc(listOr(mpp.tempo.currencies.map((c) => c.label)))} on Tempo`), td("A key holding the stablecoin on Tempo. The challenge is settled natively through Tempo; withheld on identity-bound and long-running routes.")]));
   if (mpp.evm) mppMethodRows.push(row([tdMono("evm"), td(`USDC on ${esc(listOr(mpp.evm.rails.map((r) => r.chain)))}`), td("The same EVM key as x402: the credential is the same signed EIP-3009 authorization, settled by the same facilitator at the same price.")]));
   if (mpp.stripe) mppMethodRows.push(row([tdMono("stripe"), td(`card, on routes priced $${mpp.stripe.minUsd.toFixed(2)} or more`), td("A shared payment token issued by a card wallet your agent holds. The charge is captured only after a final 200.")]));
-  if (mpp.lightning && ln) mppMethodRows.push(row([tdMono("lightning"), td(`sats over Lightning, on routes priced ${esc(ln.floor)} or more`), td(`A Lightning wallet that pays a BOLT11 invoice and returns its preimage. Paid before the tool runs: ${link("#lightning", "Lightning")}, below.`)]));
+  if (mpp.lightning && ln) mppMethodRows.push(row([tdMono("lightning"), td(`bitcoin in sats over Lightning, on routes priced ${esc(ln.floor)} or more`), td(`A Lightning wallet that pays a BOLT11 invoice and returns its preimage. Paid before the tool runs: ${link("#lightning", "Lightning")}, below.`)]));
   const mppTable = mppMethodRows.length
     ? table(["method", "pays with", "what you need"], mppMethodRows.join(""))
     : p(`This instance has no MPP method switched on, so its 402s carry the x402 offer only. The hosted service lists the methods it takes in ${link("/.well-known/x402", "/.well-known/x402")} under ${code("mpp")}.`);
@@ -172,8 +172,8 @@ console.log(res.status, res.headers.get("payment-receipt"), await res.json());`;
   // A function, so its section number is taken where it renders.
   const lnSection = () => (ln ? section("lightning", `
   ${eyebrow(`${num()} / LIGHTNING`)}
-  ${h2("Lightning: sats, paid before the run.")}
-  ${p(md(`This server also takes sats over ${listAnd(ln.wires.map((w) => w.name))}. ${ln.where} ${ln.offer}`))}
+  ${h2("Lightning: bitcoin, paid before the run.")}
+  ${p(md(`This server also takes bitcoin, in sats, over ${listAnd(ln.wires.map((w) => w.name))}. ${ln.where} ${ln.offer}`))}
   ${p(md(`${ln.final} ${ln.payer} ${ln.missing}`))}
   ${table(["wire", "the 402 carries", "you send", "a 200 carries"], lightningWireRows().map((r) => row([tdMono(esc(r.wire)), td(md(r.offer)), td(md(r.send)), td(md(r.receipt))])).join(""))}
   ${h3("Pay it")}
@@ -195,7 +195,7 @@ console.log(res.status, res.headers.get("payment-receipt"), await res.json());`;
     <div class="hp-2col" style="display:grid;grid-template-columns:1.1fr .9fr;gap:50px;align-items:start;">
       <div>
         <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.94;margin:0 0 24px;color:var(--ink);text-wrap:balance;">How to pay for <span style="color:var(--accent);">one call</span></h1>
-        <p style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0 0 20px;"><strong style="color:var(--ink);font-weight:700;">Every paid route answers an unpaid request with a 402 that names the price and every way to pay it.</strong> Pay with a stablecoin from a wallet over ${link("/what-is-x402", "x402")} or ${link("/what-is-mpp", "MPP")}${ln ? `, in sats over ${link("#lightning", "Lightning")}` : ""}, with a card where the price allows it, with a prepaid key${aws ? `, on your ${link("#aws", "AWS bill")} through AWS Marketplace` : ""}, or with a solved puzzle on the pure-CPU tools. Same URL, same answer, same receipt.</p>
+        <p style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0 0 20px;"><strong style="color:var(--ink);font-weight:700;">Every paid route answers an unpaid request with a 402 that names the price and every way to pay it.</strong> Pay with a stablecoin from a wallet over ${link("/what-is-x402", "x402")} or ${link("/what-is-mpp", "MPP")}${ln ? `, in bitcoin over ${link("#lightning", "Lightning")}` : ""}, with a card where the price allows it, with a prepaid key${aws ? `, on your ${link("#aws", "AWS bill")} through AWS Marketplace` : ""}, or with a solved puzzle on the pure-CPU tools. Same URL, same answer, same receipt.</p>
         <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:0;">New to x402 or MPP? ${guideLink(GUIDE_SITE, GUIDE_SITE_NAME)} explains both.</p>
       </div>
       <div style="border:1px solid var(--hairline);background:var(--panel);">
