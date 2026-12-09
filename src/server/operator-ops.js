@@ -29,7 +29,8 @@ import { decideIndexExportHandler } from "../decide/index-export.js";
 import { egressReport } from "../egress-meter.js";
 import express from "express";
 import { firstCallAllowanceStatus } from "../first-call-allowance.js";
-import { firstPaidSaleAfterAsync, mppLedgerRows, salesLedgerFilePath } from "../sales-ledger.js";
+import { firstPaidSaleAfterAsync, mppLedgerRows, salesByTx, salesLedgerFilePath } from "../sales-ledger.js";
+import { saleSettledUsdFor } from "../refund-settled-amount.js";
 import { hangupForgivenessStatus } from "../hangup-forgiveness.js";
 import { heapSamplingReport } from "../boot-profile.js";
 import { inFlightCount, responseCounts, routeTimings } from "../request-timing.js";
@@ -534,7 +535,10 @@ app.get("/__operator/refunds.json", async (req, res) => {
     // name when it holds none (scripts/refund-run.js GATEWAY_NO_ID_HOLD).
     // A large-crawl remainder row names its base row's status (baseStatus):
     // refund-run pays it only once the base is paid.
-    refunds: listRefunds({ status, limit: Math.min(500, parseInt(req.query.limit, 10) || 200) }).map((r) => { const b = crawlRemainderBaseStatus(r); return b === null ? r : { ...r, baseStatus: b }; }).map((r) => (isGatewayWire(r?.wire)
+    // Each row names what its payment settled (saleSettledUsd, from the sale
+    // it booked; src/refund-settled-amount.js), or null: refund-run repays
+    // that amount, or the row's booked price when it is null.
+    refunds: listRefunds({ status, limit: Math.min(500, parseInt(req.query.limit, 10) || 200) }).map((r) => { const b = crawlRemainderBaseStatus(r); return b === null ? r : { ...r, baseStatus: b }; }).map((r) => ({ ...r, saleSettledUsd: saleSettledUsdFor(r, salesByTx) })).map((r) => (isGatewayWire(r?.wire)
       ? { ...r, settlement: "offchain", proof: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(r.evidence || "")) ? "circle-gateway-transfer (repaid once Gateway reports it confirmed or completed)" : "held: no Gateway transfer id recorded - resolve by hand from Gateway's transfer history" }
       : r)),
     // How much of the hang-up forgiveness budget is in use: once it is spent,
