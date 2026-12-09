@@ -270,6 +270,10 @@ function checkControlsAndFocus() {
   // (a main, pre, nav or footer tag) is read as markup by every HTML reader that slices a page.
   const cssText = (tokenSrc.match(/export const LEDGER_CSS = `([\s\S]*?)`;/) || [, ""])[1];
   ok(cssText.length > 1000 && !/<\/?(main|pre|nav|footer|script|style|body)\b/.test(cssText), "the shared stylesheet names no landmark or block tag as markup");
+  // A printed page never leaves a reveal section faded, and an anchor jumped
+  // to lands below the sticky nav on every page (the shared stylesheet).
+  ok(/@media print \{ \.ml-reveal \{ opacity: 1 !important; transform: none !important;/.test(cssText), "the shared stylesheet shows every .ml-reveal section in print");
+  ok(/\[id\] \{ scroll-margin-top: calc\(var\(--nav-h, 67px\) \+ 16px\); \}/.test(cssText), "the shared stylesheet keeps a jumped-to anchor below the sticky nav");
   const chromeJs = readFileSync(new URL("assets/js/site-chrome.js", ROOT), "utf8");
   // Sideways-scrolling tables on the pages that ship them (the tool page's
   // .tp-tw, the skill pages' .sk-scroll and .sk-tt-wrap) are reached by

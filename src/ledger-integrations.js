@@ -110,5 +110,5 @@ import { agent402Toolkit } from "agent402-function-calling";
 
   ${ledgerFooterCompact()}`;
 
-  return ledgerShell({ title, description, canonical, baseUrl, activePath: "__none__", jsonLd: [jsonLd, crumbs.ld], extraCss, body });
+  return ledgerShell({ title, description, canonical, baseUrl, activePath: "/integrations", jsonLd: [jsonLd, crumbs.ld], extraCss, body });
 }

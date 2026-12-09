@@ -3640,7 +3640,7 @@ export function guidesIndex(baseUrl) {
 </div>
 ${ledgerFooterCompact()}`;
 
-  return ledgerShell({ title, description, canonical, baseUrl, activePath: "__none__", jsonLd: [jsonLd, crumbs.ld], extraCss: GUIDE_INDEX_CSS, body });
+  return ledgerShell({ title, description, canonical, baseUrl, activePath: "/guides", jsonLd: [jsonLd, crumbs.ld], extraCss: GUIDE_INDEX_CSS, body });
 }
 
 /** A guide's markdown copy (/guides/<slug>.md, or /guides/<slug> with an
@@ -3690,7 +3690,7 @@ export function guidePage(baseUrl, slug, catalog = null) {
 </div>
 ${ledgerFooterCompact()}`;
 
-  return ledgerShell({ title, description: firstFit([g.metaDescription, g.description]) || g.description, canonical, baseUrl, activePath: "__none__", jsonLd: [jsonLd, crumbs.ld], extraCss: GUIDE_PAGE_CSS, body, article: articleDates(`/guides/${g.slug}`), alternates: [{ type: "text/markdown", href: `${canonical}.md` }] });
+  return ledgerShell({ title, description: firstFit([g.metaDescription, g.description]) || g.description, canonical, baseUrl, activePath: "/guides", jsonLd: [jsonLd, crumbs.ld], extraCss: GUIDE_PAGE_CSS, body, article: articleDates(`/guides/${g.slug}`), alternates: [{ type: "text/markdown", href: `${canonical}.md` }] });
 }
 
 export const guideSlugs = () => visibleGuides().map((g) => g.slug);

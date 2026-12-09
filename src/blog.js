@@ -433,7 +433,7 @@ ${cards}
 </div>
 ${ledgerFooterCompact()}`;
 
-  return ledgerShell({ title: pageTitle, description: pageDesc, canonical, baseUrl, activePath: "__none__", jsonLd: [jsonLd, crumbs.ld], extraCss, body });
+  return ledgerShell({ title: pageTitle, description: pageDesc, canonical, baseUrl, activePath: "/blog", jsonLd: [jsonLd, crumbs.ld], extraCss, body });
 }
 
 export function blogPost(baseUrl, slug) {
@@ -486,5 +486,5 @@ export function blogPost(baseUrl, slug) {
 </div>
 ${ledgerFooterCompact()}`;
 
-  return ledgerShell({ title: pageTitle, description: firstFit([post.metaDescription, post.excerpt]) || post.excerpt, canonical, baseUrl, activePath: "__none__", jsonLd: [jsonLd, crumbs.ld], extraCss, body, article: articleDates(`/blog/${post.slug}`, { published: post.date }) });
+  return ledgerShell({ title: pageTitle, description: firstFit([post.metaDescription, post.excerpt]) || post.excerpt, canonical, baseUrl, activePath: "/blog", jsonLd: [jsonLd, crumbs.ld], extraCss, body, article: articleDates(`/blog/${post.slug}`, { published: post.date }) });
 }

@@ -131,7 +131,7 @@ export function playgroundPage(baseUrl, catalog, { variant = false, slug = null 
 <section>
 <div class="pg-wrap" data-base="${esc(baseUrl)}"${creditsSalesEnabled() ? ' data-credits="1"' : ""}>
   <div class="pg-left">
-    <input class="pg-search" id="pgSearch" type="text" placeholder="Search tools..." autocomplete="off">
+    <input class="pg-search" id="pgSearch" type="text" placeholder="Search tools..." aria-label="Search tools" autocomplete="off">
     <select class="pg-select" id="pgSelect" aria-label="Tool to try"><option value="">Loading tools...</option></select>
     <div id="pgForm"></div>
   </div>
@@ -151,7 +151,7 @@ ${jsonScriptTag("pg-tools-data", toolsPayload)}
     description,
     canonical,
     baseUrl,
-    activePath: "__none__",
+    activePath: "/playground",
     extraCss,
     jsonLd: crumbs.ld,
     body: pageBody,

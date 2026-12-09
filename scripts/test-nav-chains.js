@@ -37,6 +37,35 @@ for (const [name, provider] of scenarios) {
 }
 
 setNavIndexProvider(null);
+
+// The marketplace dropdown names /marketplace once ("x402 marketplace"): no
+// second row to the same page.
+{
+  const html = shellFor(null);
+  const start = html.indexOf("SELLERS, INDEXED AND VERIFIED");
+  const panel = start > 0 ? html.slice(start, html.indexOf("</span>\n            </span>", start)) : "";
+  const rows = (panel.match(/href="\/marketplace"/g) || []).length;
+  ok(panel && rows === 1, `the marketplace dropdown links /marketplace once (found ${rows})`);
+}
+
+// Every section page lights its nav section: /monitors lights Reports, and
+// the playground, integrations, guides and blog pages pass their own path (a
+// path the nav's groups list), never "__none__".
+{
+  const { readFileSync } = await import("node:fs");
+  const shell = (activePath) => ledgerShell({ title: "t", description: "d", canonical: "https://x/", baseUrl: "https://x", body: "", activePath });
+  ok(/<a class="ml-nav-link ml-nav-link-on" href="\/reports">Reports<\/a>/.test(shell("/monitors")), "/monitors lights the Reports nav link");
+  ok(!/ml-nav-link-on" href="\/reports"/.test(shell("/pricing")), "control: another page does not light Reports");
+  const none = ["src/playground.js", "src/ledger-integrations.js", "src/guides.js", "src/blog.js"].filter((f) => /activePath: "__none__"/.test(readFileSync(new URL(`../${f}`, import.meta.url), "utf8")));
+  ok(none.length === 0, `the section pages pass their own path to the nav (still "__none__": ${none.join(", ") || "none"})`);
+  for (const [path, group] of [["/playground", "Tools"], ["/integrations", "Docs"], ["/guides", "Docs"], ["/blog", "Docs"]]) {
+    const html = shell(path);
+    ok(new RegExp(`<a class="ml-nav-link ml-nav-link-on[^"]*" href="[^"]*"[^>]*>${group} `).test(html), `${path} lights the ${group} section`);
+  }
+  const { playgroundPage } = await import("../src/playground.js");
+  ok(/id="pgSearch"[^>]*aria-label="Search tools"/.test(playgroundPage("https://x", {})), "the playground search box has an accessible name");
+}
+
 if (failed) {
   console.error(`test-nav-chains: ${failed} FAILED`);
   process.exit(1);
