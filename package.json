@@ -86,7 +86,7 @@
     "jimp": "^2.3.0",
     "jpeg-js": "^0.4.4",
     "js-sha3": "^0.16.0",
-    "js-yaml": "^5.5.0",
+    "js-yaml": "^5.5.1",
     "jsdom": "^31.0.1",
     "jsqr": "^1.4.0",
     "libpg-query": "18.3.0",
@@ -112,7 +112,7 @@
     "write-excel-file": "4.1.1"
   },
   "optionalDependencies": {
-    "libheif-js": "1.23.5"
+    "libheif-js": "1.23.7"
   },
   "overrides": {
     "qs": "6.16.1",
