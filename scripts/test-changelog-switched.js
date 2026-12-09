@@ -34,6 +34,7 @@ const { tempoOusdShown } = await import("../src/changelog.js");
 const { upstreamKeyEnabled, upstreamKeyAnyTool, UPSTREAM_KEY_TOOLS } = await import("../src/upstream-key.js");
 const { jobNotifyEnabled } = await import("../src/job-notify.js");
 const cashcat = await import("../src/cashcat-accept.js");
+const { contractorReportEnabled } = await import("../src/contractor-report-switch.js");
 // `offs`: values that leave the switch off (default: unset, empty, off, yes);
 // `also`: settings the switch needs beside it, set for every render.
 const SWITCHED = [
@@ -51,6 +52,8 @@ const SWITCHED = [
   // The credits spend view, sold with credits.
   { route: "/credits/spend", env: "CREDITS_SALES", on: "on", fn: creditsSalesEnabled, offs: [undefined, "", "off", "no"] },
   { route: "CREDITS_PROMO_CODES", env: "CREDITS_PROMO_CODES", on: "on", fn: creditsPromoCodesOn, also: { CREDITS_SALES: "on" } },
+  // The federal contractor report (src/contractor-report-switch.js): off unless CONTRACTOR_REPORT=on.
+  { route: "contractor-report", env: "CONTRACTOR_REPORT", on: "on", fn: contractorReportEnabled },
 ];
 
 for (const s of SWITCHED) {
