@@ -798,16 +798,16 @@ for (const seam of [true, false]) {
 
 // ---- a token not backed by a card is refused before the handler ----
 // Stripe names what backs a granted token in payment_method_details.type
-// (card, link, klarna, affirm). The named list refuses the non-card types;
-// a card token, a card in a wallet, and a token that names no type or a type
-// not on the list are answered exactly as before (the controls).
+// (card, link, klarna, affirm). The named list refuses the pay later types;
+// a card token, a card in a wallet, a `link` token, and a token that names no
+// type or a type not on the list are answered exactly as before (the controls).
 {
   const NOW = Date.parse("2026-10-19T12:00:00Z");
   const base = { id: "spt_1", deactivated_at: null, deactivated_reason: null, usage_limits: { currency: "usd", expires_at: NOW / 1000 + 3600, max_amount: 1000 }, usage_details: { amount_captured: { value: 0, currency: "usd" } } };
   const withPm = (pm) => ({ ...base, payment_method_details: pm });
   const read = (body) => checkGrantedToken("spt_1", 500, { fetchImpl: async () => new Response(JSON.stringify(body), { status: 200 }), secretKey: "sk_test_x", now: NOW });
-  ok(NON_CARD_SPT_TYPES.size === 3 && ["affirm", "klarna", "link"].every((t) => NON_CARD_SPT_TYPES.has(t)), "non-card list: exactly affirm, klarna and link");
-  for (const type of ["klarna", "affirm", "link", "Klarna"]) {
+  ok(NON_CARD_SPT_TYPES.size === 2 && ["affirm", "klarna"].every((t) => NON_CARD_SPT_TYPES.has(t)) && !NON_CARD_SPT_TYPES.has("link"), "non-card list: exactly affirm and klarna (link is not on it)");
+  for (const type of ["klarna", "affirm", "Klarna"]) {
     const r = await read(withPm({ type, [type.toLowerCase()]: {} }));
     ok(r.ok === false && !r.unavailable && r.notCard === type.toLowerCase() && /not backed by a card/.test(r.reason) && /Nothing was charged/.test(r.reason), `non-card: a ${type} token is refused with a clear reason`);
   }
@@ -820,6 +820,8 @@ for (const seam of [true, false]) {
     ["a card in an Apple Pay wallet", { type: "card", card: { brand: "visa", wallet: { type: "apple_pay", apple_pay: {} } } }],
     ["a card in a Google Pay wallet", { type: "card", card: { brand: "mastercard", wallet: { type: "google_pay", google_pay: {} } } }],
     ["a Link card", { type: "card", card: { brand: "visa", wallet: { type: "link", link: {} } } }],
+    ["a link token", { type: "link", link: { email: null } }],
+    ["a Link token in capitals", { type: "Link", link: {} }],
     ["a type not on the list", { type: "some_future_type" }],
     ["a null type", { type: null }],
     ["a non-string type", { type: { toString: () => "klarna" } }],
@@ -860,6 +862,17 @@ for (const seam of [true, false]) {
   const res2 = await fetch(`${l2.url}/paid`, { method: "POST", headers: { Authorization: credFor() } });
   ok(res2.status === 200 && ran2 && settled2, `gate control: a Link card token runs the handler and is captured as before (status ${res2.status})`);
   l2.s.close();
+  // Control through the gate: a token whose type reads `link` runs and is captured, as before.
+  let ran3 = false, settled3 = false;
+  const app3 = express();
+  app3.use(createStripeGate({ ...GATE, validate: async () => ({ ok: true, validation: { spt: "spt_l" } }),
+    checkToken: (spt, cents) => checkGrantedToken(spt, cents, { fetchImpl: async () => new Response(JSON.stringify(withPm({ type: "link", link: {} })), { status: 200 }), secretKey: "sk_test_x", now: NOW }),
+    settle: async () => { settled3 = true; return { ok: true, receipt: { method: "stripe", status: "success", reference: "pi_2", timestamp: new Date().toISOString() } }; } }));
+  app3.post("/paid", (req, res) => { if (req.mppStripeCredential === true) { ran3 = true; return res.status(200).json({ result: "ok" }); } res.status(402).send("{}"); });
+  const l3 = await listen(app3);
+  const res3 = await fetch(`${l3.url}/paid`, { method: "POST", headers: { Authorization: credFor() } });
+  ok(res3.status === 200 && ran3 && settled3, `gate control: a link token runs the handler and is captured as before (status ${res3.status})`);
+  l3.s.close();
 }
 
 // The server's own priceFor for the card gate marks a long-running route, so

@@ -243,15 +243,17 @@ export async function validateStripeCredential(authorizationHeader) {
  *  Fails closed: no answer from Stripe refuses the call, uncharged. */
 const SPT_API_VERSION = "2026-07-29.preview"; // the version mppx's stripe method uses for SPTs
 /** The payment method types, as Stripe names them in a granted token's
- *  `payment_method_details.type`, that are NOT backed by a card: buy now, pay
- *  later (`affirm`, `klarna`) and a `link` payment method, which Stripe uses
- *  for Link's non-card funding (its card funding reads `card`, with the wallet
- *  under `card.wallet`). A token of one of these types is refused before the
- *  handler runs: the capture asks for a card and forbids redirects, so it
- *  would fail after the paid work. A narrow named list: `card` (Apple Pay,
- *  Google Pay and Link cards included) and a type that is absent or not on
- *  the list are answered exactly as before. */
-export const NON_CARD_SPT_TYPES = Object.freeze(new Set(["affirm", "klarna", "link"]));
+ *  `payment_method_details.type`, that are certainly NOT backed by a card:
+ *  buy now, pay later (`affirm`, `klarna`). A token of one of these types is
+ *  refused before the handler runs: the capture asks for a card and forbids
+ *  redirects, so it would fail after the paid work. A narrow named list:
+ *  `card` (Apple Pay, Google Pay and Link cards included), `link`, and a type
+ *  that is absent or not on the list are answered exactly as before.
+ *  `link` stays allowed on purpose: a token issued through a Link wallet may
+ *  read `link` even when a card funds it, and refusing it could turn away the
+ *  proven Link card path. Link funding is revisited once a real Link agent
+ *  token's granted-token read has been seen. */
+export const NON_CARD_SPT_TYPES = Object.freeze(new Set(["affirm", "klarna"]));
 /** The named non-card type of a granted token, or null when the token is
  *  card-backed, names no type, or names a type not on the list. */
 export function nonCardTokenType(token) {
