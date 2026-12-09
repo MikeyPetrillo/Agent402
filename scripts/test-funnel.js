@@ -99,6 +99,7 @@ const sl = await import("../src/sales-ledger.js");
   ok(fn.refusalClassOf(null) === "noReason" && fn.refusalClassOf("") === "noReason", "no reason recorded -> noReason");
   ok(fn.refusalClassOf("something-new") === "unclassified", "a word outside the vocabulary -> unclassified");
   ok(fn.refusalReasonKey("insufficient-funds") === "insufficient-funds" && fn.refusalReasonKey("x<script>") === "other" && fn.refusalReasonKey(null) === "none", "the per-reason key is a vocabulary word, other or none");
+  ok(fn.refusalReasonKey("daily_cap") === "daily-cap" && fn.refusalReasonKey("settle-breaker-wallet") === "settle-breaker-wallet" && fn.refusalReasonKey("1abc") === "other", "a gate's code is kept in the store's key form");
 }
 
 // ---- arrival of a ledger row and of a request -------------------------------------------
@@ -135,6 +136,20 @@ const sl = await import("../src/sales-ledger.js");
   ok(fn.funnelEventOf(req({ "x-pow-solution": "s" }), res(200)).outcome === "free", "proof of work -> free");
   ok(fn.funnelEventOf(req(), res(200)).outcome === "free", "a 200 with no credential (trial) -> free");
   ok(fn.funnelEventOf(req({ "payment-signature": "abc" }), res(200, { "payment-response": "x" }), { ours: true }).outcome === "ours", "our own traffic -> ours");
+  // The refusal record's own reading, when the server passes it: a gate's
+  // code, never "none" for a refused credential.
+  const PR = await import("../src/payment-refusals.js");
+  const { markPaymentRefusal } = await import("../src/refusal-mark.js");
+  const mq = req({ authorization: "Payment abc" });
+  markPaymentRefusal(mq, "mpp-verification-failed.insufficient_funds");
+  const e5 = fn.funnelEventOf(mq, res(402), { reasonOf: PR.refusalReasonOf });
+  ok(e5.reason === "mpp-verification-failed.insufficient_funds" && fn.refusalReasonKey(e5.reason) === "mpp-verification-failed-insufficient-fun", `a gate's mark is the funnel's reason, in key form (${e5.reason})`);
+  const e6 = fn.funnelEventOf(req({ authorization: "Bearer a402_x" }), res(402), { reasonOf: PR.refusalReasonOf });
+  ok(e6.reason === "credential-not-read" && fn.refusalClassOf(e6.reason) === "wrongNetwork", `a credential no gate read is named (${e6.reason})`);
+  const e7 = fn.funnelEventOf(req({ "payment-signature": "abc" }, { __paymentRejectReason: "insufficient-funds" }), res(402), { reasonOf: PR.refusalReasonOf });
+  ok(e7.reason === "insufficient-funds", "control: the classifier's word is read as before");
+  ok(fn.funnelEventOf(req({ authorization: "Bearer a402_x" }), res(402), { reasonOf: () => { throw new Error("x"); } }).reason === null, "a reader that throws leaves the reason unread, never the count");
+  ok(fn.refusalClassOf("insufficient") === "unfundedWallet", "a credits balance short of the price is an unfunded wallet");
 }
 
 // ---- the counter on a real store: windows, caps, persistence -------------------------------

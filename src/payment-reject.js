@@ -25,6 +25,7 @@
 // the payment actually reached it.
 
 import { paymentHeaderShapeOf } from "./payment-header-shape.js";
+import { decodePaymentHeader, parsePaymentHeaderVariant } from "./payment-header.js";
 
 /** The retry verbs a 402 body carries while the payment's settlement is not
  *  decided: same-payment (a payment not checked, a Gateway batched payment
@@ -468,7 +469,10 @@ export function malformedHeaderDetail(paymentHeader) {
 export function classifyPaymentRejection({ paymentHeader, paymentRequiredHeader, nowSec = Math.floor(Date.now() / 1000) } = {}) {
   try {
     if (!paymentHeader) return null;
-    const payload = decodeB64Json(paymentHeader);
+    // Read by the intake's own rules (src/payment-header.js), so a header the
+    // paywall could not read is named malformed here too, never decoded by a
+    // looser reader into a payment that "matched nothing".
+    const payload = decodePaymentHeader(paymentHeader) || parsePaymentHeaderVariant(paymentHeader)?.payload || null;
     if (!payload) {
       return { reason: "malformed-header", retry: "rebuild-payment", headerShape: paymentHeaderShapeOf(paymentHeader),
         detail: malformedHeaderDetail(paymentHeader) };

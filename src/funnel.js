@@ -58,6 +58,10 @@ const CLASS_OF = Object.freeze({
   "facilitator-quota": "ourSide",
   "settlement-unconfirmed": "ourSide",
   unclassified: "unclassified",
+  // A credits balance that cannot cover the call (src/credits.js).
+  insufficient: "unfundedWallet",
+  // A credential of a rail no gate on this route read (src/payment-refusals.js).
+  "credential-not-read": "wrongNetwork",
 });
 
 /** A refusal reason (one of the fixed classifier words, or anything else) as its funnel class. */
@@ -66,9 +70,19 @@ export function refusalClassOf(reason) {
   if (Object.hasOwn(CLASS_OF, reason)) return CLASS_OF[reason];
   return KNOWN_REASONS.has(reason) ? "verifyRefused" : "unclassified";
 }
-/** The stored per-reason key: a classifier word, or "other". Bounded by the vocabulary. */
+/** The stored per-reason key: a classifier word as is; any other gate code
+ *  (an MPP problem, a credits or /ref reason, a gate's mark) in the store's
+ *  key form (dots and underscores as hyphens, at most 40 characters), so the
+ *  operator reads which one it was; "other" for anything that is not a code,
+ *  "none" only when no reason was read at all. Our own codes, never the
+ *  caller's text; the store holds at most 64 keys a day, past which the
+ *  counter folds the rest into "other". */
+const FUNNEL_KEY = /^[A-Za-z][A-Za-z0-9-]{0,39}$/;
 export function refusalReasonKey(reason) {
-  return typeof reason === "string" && KNOWN_REASONS.has(reason) ? reason : (reason ? "other" : "none");
+  if (typeof reason !== "string" || !reason) return "none";
+  if (KNOWN_REASONS.has(reason)) return reason;
+  const k = reason.replace(/[._]/g, "-").slice(0, 40).replace(/-+$/, "");
+  return FUNNEL_KEY.test(k) ? k : "other";
 }
 
 const MCP_GROUPS = new Set(["mcp", "x402-mcp", "agent402-mcp"]);
@@ -117,7 +131,7 @@ export function settledResponse(req, res) {
  * One finished request's funnel event: { arrival, outcome, status, settled, reason }.
  * `ours` is the caller's verdict on our own traffic (signed probe, own wallet).
  */
-export function funnelEventOf(req, res, { ours = false, ownHost = "" } = {}) {
+export function funnelEventOf(req, res, { ours = false, ownHost = "", reasonOf = null } = {}) {
   const arrival = arrivalOfRequest(req);
   const status = res.headersSent || res.writableEnded ? res.statusCode : 499;
   if (ours) return { arrival, outcome: "ours", status };
@@ -129,7 +143,15 @@ export function funnelEventOf(req, res, { ours = false, ownHost = "" } = {}) {
   if (hadCredential(req)) {
     const settled = settledResponse(req, res);
     const step = status === 402 && req && Object.hasOwn(req, "__paymentNextStepState") ? req.__paymentNextStepState : null;
-    return { arrival, outcome: "attempt", status, settled, reason: status === 402 ? (req.__paymentRejectReason ?? null) : null, ua, ref, step };
+    // The refusal record's own reading (src/payment-refusals.js
+    // refusalReasonOf) when the server passes it: a gate's mark, the body's
+    // code and the receipt's are read the same way in both places.
+    let reason = null;
+    if (status === 402) {
+      try { reason = typeof reasonOf === "function" ? reasonOf(req, res) : null; } catch { reason = null; }
+      reason ??= req.__paymentRejectReason ?? null;
+    }
+    return { arrival, outcome: "attempt", status, settled, reason, ua, ref, step };
   }
   if (status >= 200 && status < 300) return { arrival, outcome: "free", status };
   return { arrival, outcome: "probe", status, ua, ref };
@@ -203,7 +225,7 @@ export function createFunnel({ bump, foundVia = null, retryWindowMs = FUNNEL_DEF
       bump(day, a, "challenges", 1);
       bump(day, a, "refused", 1);
       bump(day, a, `refusal.${refusalClassOf(event.reason)}`, 1);
-      bump(day, a, "reasons", 1, refusalReasonKey(event.reason));
+      if (bump(day, a, "reasons", 1, refusalReasonKey(event.reason)) === false) bump(day, a, "reasons", 1, "other");
       if (NEXT_STEP_COUNTED.includes(event.step)) bump(day, a, "nextStep", 1, event.step);
     } else {
       bump(day, a, "errorAnswered", 1);

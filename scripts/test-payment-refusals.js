@@ -113,6 +113,47 @@ const x402Header = (from) => b64({ x402Version: 2, accepted: { scheme: "exact", 
   }
   const credits = none({ authorization: "Bearer a402_" + "x".repeat(20) }, 402);
   ok(credits?.rail === "credits" && credits.payer === null, `a credits key's refusal names the credits rail and no payer (${credits?.rail})`);
+  // Every refusal names a reason: a credential no gate read is named for it,
+  // on the MPP and credits rails; x402 keeps the classifier's word.
+  ok(credits?.reason === PR.CREDENTIAL_NOT_READ, `a credits key no gate read is credential-not-read (${credits?.reason})`);
+  const mppNone = none({ authorization: "Payment abc" }, 402);
+  ok(mppNone?.rail === "mpp" && mppNone.reason === PR.CREDENTIAL_NOT_READ, `an MPP credential no gate read is credential-not-read (${mppNone?.reason})`);
+  ok(none({ "payment-signature": x402Header(EVM_A) }, 402)?.reason === "unclassified", "control: an x402 refusal nothing named stays the classifier's unclassified");
+  {
+    const q = fakeReq({ authorization: "Bearer a402_" + "x".repeat(20) });
+    const res = fakeRes(402); res.json({ error: "nope", reason: "daily_cap" });
+    ok(PR.refusalOfResponse(q, res, { hadCredential })?.reason === "daily_cap", "control: a gate's body reason still wins over the fallback");
+    const rq = fakeReq({ "payment-signature": x402Header(EVM_A) });
+    const rres = fakeRes(402); rres.json({ success: false, errorReason: "invalid_exact_evm_payload_signature" });
+    ok(PR.refusalOfResponse(rq, rres, { hadCredential })?.reason === "invalid_exact_evm_payload_signature", "the /ref gate's errorReason is read as the body's code");
+  }
+  // A header refused unread, or for its version: its structure is kept, held
+  // to its own words, with nothing from inside the payload.
+  {
+    const SIG = "0x" + "ab".repeat(65), FROM = "0x" + "cd".repeat(20);
+    const v1 = b64({ x402Version: 1, scheme: "exact", network: "base", payload: { signature: SIG, authorization: { from: FROM, value: "1000", nonce: "0x99" } } });
+    const q = fakeReq({});
+    Object.defineProperty(q, "__paymentHeaderAsSent", { value: v1, enumerable: false, configurable: true });
+    Object.defineProperty(q, "__paymentHeaderAsSentName", { value: "x-payment", enumerable: false, configurable: true });
+    q.__paymentRejectReason = "version-mismatch";
+    const vr = PR.refusalOfResponse(q, fakeRes(402), { hadCredential, slug: "hash" });
+    ok(vr?.reason === "version-mismatch" && vr.rail === "x402" && !("headerShape" in vr) && vr.headerStructure?.x402Version === 1 && vr.headerStructure.header === "x-payment" && vr.headerStructure.network === "base", `a v1 header's refusal carries its structure and no unread shape (${JSON.stringify(vr)})`);
+    PR.__resetPaymentRefusalsForTests();
+    const T2 = Date.UTC(2026, 10, 18, 9, 0, 0);
+    PR.recordPaymentRefusal(vr, { now: T2 });
+    PR.recordPaymentRefusal({ ...vr, headerStructure: { header: "evil", encoding: "<b>", keys: ["ok", "bad key", "x".repeat(40), "$x"], otherKeys: -1, x402Version: "9", scheme: "EXACT<", network: "base; drop" } }, { now: T2 });
+    PR.recordPaymentRefusal({ ...vr, reason: "insufficient-funds" }, { now: T2 });
+    await PR.flushPaymentRefusals();
+    const rows = fileRows().filter((x) => x.day === "2026-11-18");
+    const good = rows.find((x) => x.headerStructure?.x402Version === 1);
+    const bad = rows.find((x) => x.headerStructure && x.headerStructure.x402Version !== 1);
+    ok(good?.headerStructure.keys === "network,payload,scheme,x402Version" && good.headerStructure.encoding === "base64" && good.headerStructure.scheme === "exact", `the stored structure: keys, encoding, scheme (${JSON.stringify(good?.headerStructure)})`);
+    ok(bad && bad.headerStructure.header === null && bad.headerStructure.encoding === "other" && bad.headerStructure.keys === "ok" && bad.headerStructure.x402Version === null && bad.headerStructure.scheme === null && bad.headerStructure.network === null && bad.headerStructure.otherKeys === 0, `a field outside its pattern is not kept (${JSON.stringify(bad?.headerStructure)})`);
+    ok(rows.some((x) => x.reason === "insufficient-funds" && !("headerStructure" in x)), "control: a reason that is not about the header keeps no structure");
+    const dayText = JSON.stringify(fileRows().filter((x) => x.day === "2026-11-18"));
+    ok(!dayText.includes(SIG.slice(2, 20)) && !dayText.includes(FROM.slice(2)) && !dayText.includes("0x99") && !dayText.includes("\"1000\""), `no signature, address, nonce or amount is stored (${dayText.slice(0, 300)})`);
+    PR.__resetPaymentRefusalsForTests();
+  }
 
   // The cap under a flood of distinct refusals (each a distinct proven payer).
   PR.__resetPaymentRefusalsForTests();
