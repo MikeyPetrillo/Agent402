@@ -65,6 +65,7 @@ import { EVM_RUN_SECONDS, SETTLE_MARGIN_SECONDS, evmCredentialBudgetMs } from ".
 import { inflateSync, constants as zlibConstants } from "node:zlib";
 import { imageOutputOptions, imageOutputOptionProperties, IMAGE_FORMAT_MEDIA_TYPES, CONVERTED_JPEG_QUALITY, IMAGE_LISTING_OMITS, IMAGE_UPSCALE_SENTENCE } from "./image-output-options.js";
 import { sniffFormat } from "./image-ops.js";
+import { markMediaBytes } from "../ai-media-mark.js";
 import { runImageOffThread, LARGE_JOB_TIMEOUT_MS } from "./image-pool.js";
 import { setActualCharge, chargesActualSpend } from "../actual-charge.js";
 
@@ -746,7 +747,7 @@ export async function imageTierHandler(tierSlug, input, req, { zdr = false, jimp
     // caller can branch on (reason content_filtered), not a 502.
     if (filtered != null) throw imageFilteredError(filtered);
     const err = lastErr || bad("No image link available", 503);
-    if (!failover && typeof err.message === "string" && !err.message.includes(NO_FAILOVER_NOTE)) err.message = `${err.message.replace(/\s+$/, "")}${/[.!?]$/.test(err.message.trim()) ? "" : "."}${NO_FAILOVER_NOTE}`;
+    if (!failover && typeof err.message === "string" && !err.message.includes(NO_FAILOVER_NOTE)) err.message = `${err.message.trimEnd()}${/[.!?]$/.test(err.message.trim()) ? "" : "."}${NO_FAILOVER_NOTE}`;
     throw err;
   }
   const { link, first, usage } = served;
@@ -837,7 +838,7 @@ async function pictureInFormat(first, format, req) {
   } finally {
     clearTimeout(timer);
   }
-  const bytes = out && (Buffer.isBuffer(out.__binary) || out.__binary instanceof Uint8Array) ? Buffer.from(out.__binary) : null;
+  const bytes = reencodedBytes(out);
   if (bytes) return { picture: { b64_json: bytes.toString("base64"), media_type: IMAGE_FORMAT_MEDIA_TYPES[format], converted_from: got }, applied: true };
   const own = SNIFFED_MEDIA_TYPES[got] || (typeof first.media_type === "string" ? first.media_type : null);
   return {
@@ -852,6 +853,17 @@ async function pictureInFormat(first, format, req) {
 // model's own size; shortened to what the CDN wait leaves.
 const UPSCALE_MAX_WAIT_MS = 15_000;
 const UPSCALE_METHOD = "bicubic resampling: more pixels from the ones the model drew, no new detail";
+
+/** A picture the image pool re-encoded, as bytes that already carry the
+ *  AI-generated mark (src/ai-media-mark.js), or null. Marked here, before the
+ *  one base64 encode, so the answer's mark pass reads the text's head and
+ *  leaves it (a 4096 px PNG is never decoded and encoded again on the main
+ *  thread); read in place, never copied. */
+function reencodedBytes(out) {
+  const b = out?.__binary;
+  if (!(Buffer.isBuffer(b) || b instanceof Uint8Array)) return null;
+  return markMediaBytes(Buffer.from(b.buffer, b.byteOffset, b.byteLength));
+}
 
 /** The served picture resampled `factor` times on our side, as `{ picture,
  *  field }`. Like a format conversion it never fails the call (the upstream
@@ -879,7 +891,7 @@ async function pictureUpscaled(picture, factor, format, req) {
   } finally {
     clearTimeout(timer);
   }
-  const bytes = out && (Buffer.isBuffer(out.__binary) || out.__binary instanceof Uint8Array) ? Buffer.from(out.__binary) : null;
+  const bytes = reencodedBytes(out);
   if (bytes && out.width && out.height) {
     return { picture: { b64_json: bytes.toString("base64"), media_type: IMAGE_FORMAT_MEDIA_TYPES[target] }, field: { applied: true, factor, width: out.width, height: out.height, method: UPSCALE_METHOD } };
   }

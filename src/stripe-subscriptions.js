@@ -447,6 +447,9 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
     const session = await createWithConsent(stripe, {
       mode: "subscription",
       custom_fields: [autoRenewField(p.price), START_NOW_FIELD],
+      // Monitors are sold by card: the account's stablecoin method is
+      // excluded, as the report and credits checkouts do.
+      excluded_payment_method_types: ["crypto"],
       // The least billing location, a tax ID field, and the computed tax only
       // while STRIPE_AUTOMATIC_TAX=true (src/checkout-tax.js).
       ...checkoutTaxFields({ mode: "subscription" }),

@@ -206,6 +206,19 @@ try {
   if (srv) await srv.stop().catch(() => {});
 }
 
+// A page's text with its markup left out: a scan that keeps every character
+// outside a tag (no pattern replace, so no tag can re-form from what is left),
+// then the entities its shell lines carry, &amp; last.
+function textOutsideTags(html) {
+  let out = "", inTag = false;
+  for (const ch of String(html)) {
+    if (inTag) { if (ch === ">") inTag = false; }
+    else if (ch === "<") inTag = true;
+    else out += ch;
+  }
+  return out;
+}
+const decodeText = (t) => t.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&");
 // ---- the report example on /credits is a request its route accepts ---------------
 // /v1/research runs past the sync window: a paid call needs Prefer:
 // respond-async (or a long Prefer: wait), else it is refused 400
@@ -215,7 +228,7 @@ try {
   const { slowSyncWindowMiddleware } = await import("../src/slow-sync-window.js");
   const { asyncProfileOf, ASYNC_STATUS_PATH } = await import("../src/slow-routes.js");
   const { wantsAsync } = await import("../src/async-jobs.js");
-  const text = creditsPage("https://x.test", true, makeCatalog()).replace(/<[^>]+>/g, "").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&").replace(/\\\n\s*/g, " ");
+  const text = decodeText(textOutsideTags(creditsPage("https://x.test", true, makeCatalog()))).replace(/\\\n\s*/g, " ");
   const line = text.split("\n").find((l) => /^curl -X POST .*\/v1\/research\b/.test(l.trim())) || "";
   const headers = Object.fromEntries([...line.matchAll(/-H "([^:"]+):\s*([^"]*)"/g)].map((m) => [m[1].toLowerCase(), m[2]]));
   const profile = asyncProfileOf({ slug: "research" });

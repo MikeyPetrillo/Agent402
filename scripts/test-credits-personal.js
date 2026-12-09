@@ -76,6 +76,19 @@ const loads = [];
 const sanctionsEvents = [];
 const debits = [];
 const cr = createCredits({ stripe, baseUrl: B, storeDir: join(TMP, "credits"), log: () => {}, onLoad: (l) => loads.push(l), onDebit: (d) => debits.push(d), recordSanctions: async (ev) => { sanctionsEvents.push(ev); return { id: sanctionsEvents.length }; } });
+// A stablecoin refund is sent only once the paying wallet is screened
+// (src/credits.js walletRefundScreen), so the sanctions list fixture is held
+// for the refunds this suite sends (no address in it is one of their wallets).
+{
+  Object.assign(process.env, { SANCTIONS_SCREEN_FILE: join(TMP, "screen.json"), SANCTIONS_PAYOUT_FILE: join(TMP, "payout.json") });
+  const { readFileSync } = await import("node:fs");
+  const S = await import("../src/sanctions-screen.js");
+  const K = await import("../src/tools/sanctions-kit.js");
+  const { waitUntil } = await import("./lib/wait-until.js");
+  const sdn = readFileSync(new URL("./fixtures/ofac-sdn-sample.xml", import.meta.url), "utf8");
+  const loaded = await S.refreshSanctionsScreen({ fetchImpl: async () => new Response(sdn, { status: 200, headers: { "content-type": "application/xml" } }), log: () => {} });
+  if (!loaded.ok || !(await waitUntil(() => K.sanctionsStatus().payoutScreen.loaded))) throw new Error("the sanctions list fixture did not load");
+}
 const checkout = async (country) => { await cr.createCheckout(PACK, { email: "a@x.com", country }); return creates.pop(); };
 const usesOf = (c) => c.custom_fields.find((f) => f.key === "use").dropdown.options.map((o) => o.label);
 

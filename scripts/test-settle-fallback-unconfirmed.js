@@ -562,30 +562,35 @@ try {
   }
 
   // 5b. A report or media route (the composite guard): one wallet through
-  // five unconfirmed settles is never refused 429 by the guard; control: a
-  // settle refusal that is not unconfirmed counts against the wallet, and the
-  // guard refuses it at its bound of 3.
+  // five unconfirmed settles is never refused 429 by the guard. An image
+  // tier's unsettled runs count toward settle first like a /v1 run's
+  // (src/settle-first-tools.js settleFirstCountedSlugs), so once the wallet
+  // holds GATEWAY_SETTLE_FIRST_UNSETTLED_MAX of them its next payments settle
+  // before the upstream call: the first runs are served, the rest are
+  // answered unconfirmed with nothing run. Control: settle refusals that are
+  // not unconfirmed are never served past that count either, and no run is
+  // ever served unpaid beyond it.
   {
     const IMG = "/v1/images/fast";
     const imgBody = () => JSON.stringify({ prompt: "a red fox in the snow" });
+    const SF_MAX = Number(process.env.GATEWAY_SETTLE_FIRST_UNSETTLED_MAX) || 2;
     st.primary = "billing"; st.fallback = "500";
     const signer = signerFor();
     const i0 = counts.images;
     const got = [];
     for (let i = 0; i < 5; i++) got.push(await pay({ signer, path: IMG, body: imgBody() }));
-    // (Under the settle-first budget a new wallet is served first, as
-    // before: each payment's run happens, then its settle ends unconfirmed.)
-    ok(got.every((g) => g.status === 402 && g.body?.reason === "settlement-unconfirmed" && g.receipt?.errorReason === "settlement_unconfirmed") && counts.images - i0 === 5,
-      `a composite route, one wallet, five unconfirmed settles: each ran and was answered unconfirmed, none refused (${got.map((g) => `${g.status}/${g.body?.reason || g.text.slice(0, 60)}`).join(" ")}; ${counts.images - i0} runs)`);
+    ok(got.every((g) => g.status === 402 && g.body?.reason === "settlement-unconfirmed") && counts.images - i0 === SF_MAX,
+      `a composite route, one wallet, five unconfirmed settles: none refused 429; the first ${SF_MAX} ran, the rest settled first and ran nothing (${got.map((g) => `${g.status}/${g.body?.reason || g.text.slice(0, 60)}`).join(" ")}; ${counts.images - i0} runs)`);
     st.fallback = "ok";
     const served = await pay({ signer, path: IMG, body: imgBody() });
     ok(served.status === 200, `after recovery the same wallet is served on the composite route (${served.status} ${served.status === 200 ? "" : served.text.slice(0, 160)})`);
     st.primary = "used"; st.fallback = "billing";
     const ctl = signerFor();
+    const c0 = counts.images;
     const runs = [];
     for (let i = 0; i < 4; i++) runs.push(await pay({ signer: ctl, path: IMG, body: imgBody() }));
-    ok(runs.slice(0, 3).every((r) => r.status === 402 && r.body?.reason !== "settlement-unconfirmed") && runs[3].status === 429 && /from this buyer/.test(runs[3].text),
-      `control: settle refusals that are not unconfirmed count against the wallet, refused at the guard's bound (${runs.map((r) => `${r.status}/${r.body?.reason || ""}`).join(" ")})`);
+    ok(runs.every((r) => r.status === 402 || r.status === 429) && runs.every((r) => r.body?.reason !== "settlement-unconfirmed") && counts.images - c0 === SF_MAX,
+      `control: settle refusals that are not unconfirmed are never served past ${SF_MAX} runs (${runs.map((r) => `${r.status}/${r.body?.reason || ""}`).join(" ")}; ${counts.images - c0} runs)`);
     st.primary = "billing";
   }
 

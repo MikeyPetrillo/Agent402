@@ -568,13 +568,15 @@ process.env.OPENROUTER_API_KEY = "test-key";
     const u4b = Buffer.from(u4.data[0].b64_json, "base64"), u4d = declaredDimensions(u4b);
     ok(u4.upscale?.applied === true && u4d?.width === 4096 && sniffFormat(u4b) === "png" && u4.data[0].media_type === "image/png", `upscale 4 with format png: a 4096 px PNG (${u4d?.width}x${u4d?.height})`);
     // The main thread's share of an upscale 4 answer: the resampled PNG's
-    // base64, the AI mark on it (src/ai-media-mark.js) and the JSON body. The
-    // resample itself runs in the image pool. A model's picture with photo-like
+    // base64, the AI mark pass over it (src/ai-media-mark.js) and the JSON
+    // body. The resample itself runs in the image pool, and the kit marks the
+    // re-encoded bytes before its one encode, so the answer's mark pass reads
+    // the text's head and leaves it (never a second decode and encode). A model's picture with photo-like
     // texture (a flat stub would make a small PNG and prove nothing): its
     // 4096 px PNG is measured on this thread's clock, best of three.
     {
       const { Jimp } = await import("jimp");
-      const { markMediaBase64 } = await import("../src/ai-media-mark.js");
+      const { markMediaBase64, DIGITAL_SOURCE_TYPE } = await import("../src/ai-media-mark.js");
       const { oursMs, bound } = await import("./lib/ours-clock.js");
       const HOLD = bound(50, 4);
       const tex = new Jimp({ width: 1024, height: 1024, color: 0xffffffff });
@@ -585,6 +587,7 @@ process.env.OPENROUTER_API_KEY = "test-key";
       calls = []; perModel = { [PRO]: () => ({ status: 503, json: {} }), [KLEIN3]: reply(photo, "image/png") };
       const big = await bySlug("v1-images-pro").handler({ prompt: "page 2", upscale: 4, format: "png" });
       const bigBytes = Buffer.from(big.data[0].b64_json, "base64");
+      ok(bigBytes.includes(Buffer.from(DIGITAL_SOURCE_TYPE, "latin1")) && markMediaBase64(big.data[0].b64_json) === big.data[0].b64_json, "upscale 4: the kit's answer already carries the AI mark, so the answer's mark pass leaves its text as it is");
       let best = Infinity;
       for (let i = 0; i < 3; i++) {
         const t = oursMs();

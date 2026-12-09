@@ -90,7 +90,7 @@ Two ways to pay it:
 
 The catalog lists the tier at its $0.001 floor ("from"), and every chat model on `GET /v1/models` carries `meteredFromUsd`. Use the flat tiers when you want a known price per call regardless of length; use the metered tier when calls vary a lot in size and you want to pay for the size you send.
 
-Set a client timeout of at least 120 s: the answer is generated and the payment settled before the response is sent, which takes a few seconds on most calls and longer for long answers, and a client that disconnects after the payment settles is charged without the answer (the charge is recorded as owed and reviewed for a refund).
+Set a client timeout of at least 120 s: the answer is generated and the payment settled before the response is sent, a few seconds on most calls, and a client that disconnects after the payment settles is charged without the answer (the charge is recorded as owed and reviewed for a refund).
 
 **A flat-tier answer tells you when metered was cheaper.** An OpenAI SDK puts `base_url + /chat/completions` on the flat route by convention, so a buyer who never reads the docs can spend a long time on a $0.02 call that the metered route would have quoted at $0.001. A non-streaming flat-tier response therefore carries an additive `agent402_metered` object whenever the same body would have been at least 25% cheaper metered:
 
@@ -152,9 +152,8 @@ twins are `/v1/metered/messages` and `/v1/metered/responses`), and the flat tier
 option: point any OpenAI SDK at `base_url = https://agent402.tools/v1` (or `/v1/nano`,
 `/v1/pro`, `/v1/premium`) for one price per call whatever the length. Set a client timeout
 of at least 120 s: the answer is generated and the payment settled before the response is
-sent, which takes a few seconds on most calls and longer for long answers, and a client
-that disconnects after the payment settles is charged without the answer (the charge is
-recorded as owed and reviewed for a refund).
+sent, a few seconds on most calls, and a client that disconnects after the payment settles
+is charged without the answer (the charge is recorded as owed and reviewed for a refund).
 
 | Endpoint | Price | Serves |
 |---|---|---|
@@ -174,6 +173,7 @@ recorded as owed and reviewed for a refund).
 | `POST /v1/images/fast` | $0.02 | budget text-to-image, same OpenAI images wire, about two seconds a picture |
 | `POST /v1/images/pro` | $0.05 | higher-fidelity text-to-image, one picture a call |
 | `POST /v1/images/edits` | $0.02 | edit an image with a prompt, OpenAI `images.edit` wire: one to four PNG or JPEG references in, one JPEG out |
+| `POST /v1/pro/images/edits` | $0.06 | higher-fidelity image edit (model-backed), same `images.edit` wire: one to four references in, one JPEG out from one model with no failover, for a series that keeps one character or style |
 | `POST /v1/videos/generations` | $0.25 | text-to-video: one 720p clip, MP4 inline base64, 16:9 (default) or 9:16, or 1:1, 4:3, 3:4, 3:2 or 2:3 from the second model; 4 silent seconds unless the body sets `seconds` (4 to 10) or `audio: true`, each priced per second and quoted in the 402 |
 | `POST /v1/videos/clip` | $0.25 | the default text-to-video clip (4 silent seconds, 720p) at a fixed price, paid over x402 on an EVM chain |
 | `POST /v1/audio/transcriptions` | $0.028 | speech-to-text, OpenAI transcription wire: multipart `file` in, transcript out, recordings up to four minutes |

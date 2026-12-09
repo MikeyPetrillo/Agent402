@@ -107,7 +107,7 @@ export function evmOnlyStagesText(slugs) {
   return longOnes.length === 1 ? longOnes[0] : `${longOnes.slice(0, -1).join(", ")} and ${longOnes[longOnes.length - 1]}`;
 }
 // Every content-pipeline stage, in the order of its stage table.
-export const PIPELINE_STAGE_SLUGS = ["answer", "research", "v1-chat-metered", "tts-lite", "tts", "tts-hd", "v1-images-fast", "v1-images-pro", "v1-images-edit", "transcribe", "transcribe-pro", "srt-convert", "skill-subtitle-pipeline", "dub", "media-info", "audio-convert", "audio-normalize"];
+export const PIPELINE_STAGE_SLUGS = ["answer", "research", "v1-chat-metered", "tts-lite", "tts", "tts-hd", "v1-images-fast", "v1-images-pro", "v1-images-edit", "v1-images-edit-pro", "transcribe", "transcribe-pro", "srt-convert", "skill-subtitle-pipeline", "dub", "media-info", "audio-convert", "audio-normalize"];
 const PIPELINE_TOKEN = `{{evmOnly:${PIPELINE_STAGE_SLUGS.join(",")}}}`;
 function resolveGuideTokens(text, catalog) {
   const bySlug = catalog ? new Map(Object.values(catalog).filter((d) => d && d.slug).map((d) => [d.slug, d])) : null;
@@ -949,7 +949,7 @@ The mechanics of how one paywall serves both:
       "Run hundreds or thousands of paid calls in a burst: the limits and their Retry-After, retries that never pay twice, spend caps, job links and the errors to handle.",
     md: `
 An agent that buys a thousand calls in an hour needs what a buyer of one call
-needs, at a larger scale: a price it can check before it pays, a retry that
+needs: a price it can check before it pays, a retry that
 never pays twice, a ceiling on what it spends, and limits it can plan around.
 The limits on this page are rendered from the code that enforces them.
 
@@ -958,7 +958,7 @@ The limits on this page are rendered from the code that enforces them.
 Every route and its list price is in [/api/pricing](https://agent402.tools/api/pricing)
 (free). Each row also names the chains it takes (\`networks\`, null for every
 offered chain) and, on a route that runs as a job, its \`async\` block. Read it
-at the start of each burst rather than from memory: list prices change, and
+at the start of each burst: list prices change, and
 each change is on the [changelog](https://agent402.tools/changelog).
 
 \`\`\`bash
@@ -1469,8 +1469,7 @@ const track = await a.call("audio-convert", { url: "https://agent402.tools/fixtu
 ## End to end
 
 The stages that read a URL (transcription, the media checks) need the audio
-at a public address, so the flow puts each file where your pipeline already
-keeps its media. Stages that need only the script run side by side.
+at a public address, so put each file where your pipeline keeps its media. Stages that need only the script run side by side.
 
 \`\`\`js
 // Your storage: put the bytes somewhere public and return the URL.

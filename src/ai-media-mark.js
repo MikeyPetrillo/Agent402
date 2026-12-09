@@ -188,10 +188,56 @@ export function markMediaBytes(buf, { contentType = null } = {}) {
   }
 }
 
-/** The same, for base64 text (an image inside a JSON answer). */
+// The base64 characters a mark decision reads first (48 KB of the file).
+const HEAD_B64 = 65_536;
+/** True when the start of a PNG or JPEG file already shows what makes
+ *  markMediaBytes leave the file as it is (an XMP packet or content
+ *  credentials, in a chunk or segment that ends inside `head`, every one
+ *  before it whole): the same walk as markPng and markJpeg, stopped where the
+ *  head ends. False means undecided, never "mark it". */
+function headKeepsFile(head) {
+  const kind = sniffMedia(head);
+  if (kind === "png") {
+    let off = 8;
+    while (off + 12 <= head.length) {
+      const len = head.readUInt32BE(off);
+      const type = head.toString("latin1", off + 4, off + 8);
+      const end = off + 12 + len;
+      if (end > head.length || type === "IEND") return false;
+      if (type === "caBX") return true;
+      if ((type === "iTXt" || type === "tEXt" || type === "zTXt") && head.toString("latin1", off + 8, off + 8 + Math.min(len, 17)) === "XML:com.adobe.xmp") return true;
+      off = end;
+    }
+    return false;
+  }
+  if (kind === "jpeg") {
+    let off = 2;
+    while (off + 4 <= head.length && head[off] === 0xff) {
+      const marker = head[off + 1];
+      if (marker === 0xda || marker === 0xd9) return false;
+      const len = head.readUInt16BE(off + 2);
+      if (len < 2 || off + 2 + len > head.length) return false;
+      if (marker === 0xeb) return true;
+      if (marker === 0xe1 && head.toString("latin1", off + 4, off + 4 + XMP_NS.length) === XMP_NS) return true;
+      off += 2 + len;
+    }
+  }
+  return false;
+}
+
+/** The same, for base64 text (an image inside a JSON answer). A long text
+ *  whose head already decides "leave it" (a picture the image tiers marked
+ *  before encoding it) is returned without decoding the rest: a 4096 px PNG
+ *  is about 22 MB of text, decoded and re-encoded on the main thread for
+ *  nothing otherwise. */
 export function markMediaBase64(text) {
   if (typeof text !== "string" || text.length < 16) return text;
   try {
+    if (text.length > HEAD_B64) {
+      // A prefix's last bytes can be a partial quantum: only whole ones are read.
+      const head = Buffer.from(text.slice(0, HEAD_B64), "base64");
+      if (headKeepsFile(head.subarray(0, Math.max(0, head.length - 3)))) return text;
+    }
     const bytes = Buffer.from(text, "base64");
     const out = markMediaBytes(bytes);
     return out === bytes ? text : out.toString("base64");

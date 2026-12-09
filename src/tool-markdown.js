@@ -28,8 +28,15 @@ const cut = (s, max) => {
   if (t.length <= max) return t;
   const head = t.slice(0, max + 1);
   const ws = head.lastIndexOf(" ");
-  return `${(ws > max * 0.5 ? head.slice(0, ws) : head.slice(0, max)).replace(/[\s,;:-]+$/, "")}...`;
+  return `${trimEndOf(ws > max * 0.5 ? head.slice(0, ws) : head.slice(0, max), /[\s,;:-]/)}...`;
 };
+// `s` less its trailing characters of one class, in one pass from the end
+// (a `[...]+$` pattern retries from every start inside a long inner run).
+function trimEndOf(s, oneChar) {
+  let end = s.length;
+  while (end > 0 && oneChar.test(s[end - 1])) end--;
+  return s.slice(0, end);
+}
 // Inline text in a list item: a backtick or a bracket would end the span early.
 const inline = (s) => oneLine(s).replace(/([\\`*_[\]<>|])/g, "\\$1");
 // A fence longer than any run of backticks in the code it holds.

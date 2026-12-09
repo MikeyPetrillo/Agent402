@@ -50,6 +50,7 @@ ok(Object.values(MONITOR_PRODUCTS).every((p) => p.price >= 300 && p.kind), "ever
 const c = await subs.createCheckout("domain-monitor", "example.com");
 ok(c.url === "https://checkout.stripe.com/pay/cs_new", "createCheckout returns a Stripe checkout url");
 ok(stripe._lastCreate.mode === "subscription", "checkout is subscription mode");
+ok(JSON.stringify(stripe._lastCreate.excluded_payment_method_types) === JSON.stringify(["crypto"]), "the monitor checkout takes cards only: the stablecoin method is excluded");
 ok(stripe._lastCreate.line_items[0].price_data.recurring.interval === "month", "price is monthly recurring");
 ok(stripe._lastCreate.subscription_data.metadata.target === "example.com", "target rides on subscription metadata");
 {

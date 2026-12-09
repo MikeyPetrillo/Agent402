@@ -17,7 +17,7 @@
     "src/credits-page.js": "2026-12-08",
     "src/decide-page.js": "2026-12-03",
     "src/glossary.js": "2026-12-03",
-    "src/guides.js": "2026-12-07",
+    "src/guides.js": "2026-12-08",
     "src/help-pages.js": "2026-12-03",
     "src/how-to-pay.js": "2026-12-07",
     "src/human-reports-page.js": "2026-12-03",
@@ -426,7 +426,7 @@
     },
     "/guides/agent-hosts": {
       "published": "2026-08-27",
-      "modified": "2026-12-07"
+      "modified": "2026-12-08"
     },
     "/guides/agent-to-agent-payments": {
       "published": "2026-11-27",
@@ -434,7 +434,7 @@
     },
     "/guides/buying-at-volume": {
       "published": "2026-11-07",
-      "modified": "2026-12-02"
+      "modified": "2026-12-08"
     },
     "/guides/charge-ai-crawlers": {
       "published": "2026-12-01",
@@ -458,7 +458,7 @@
     },
     "/guides/openclaw-model-provider": {
       "published": "2026-08-25",
-      "modified": "2026-12-07"
+      "modified": "2026-12-08"
     },
     "/guides/pay-for-an-api-without-signing-up": {
       "published": "2026-12-01",
@@ -1289,7 +1289,7 @@
     "memory-remember": "src/server.js",
     "memory-revoke": "src/server.js",
     "memory-write": "src/server.js",
-    "meta": "src/tools/skill-runner.js",
+    "meta": "src/server.js",
     "mev-block-payment": "src/tools/mev-and-l2-kit.js",
     "mev-builder-share": "src/tools/mev-and-l2-kit.js",
     "mev-recent-blocks": "src/tools/mev-and-l2-kit.js",
@@ -1364,7 +1364,7 @@
     "redact-chat": "src/tools/redact-chat-kit.js",
     "regex": "src/tools/kit.js",
     "relative-time": "src/tools/kit2.js",
-    "render": "src/tools/skill-runner.js",
+    "render": "src/server.js",
     "research": "src/tools/research-deep-kit.js",
     "research-max": "src/tools/research-deep-kit.js",
     "research-pro": "src/tools/research-deep-kit.js",
@@ -1495,7 +1495,9 @@
     "v1-embeddings": "src/tools/llm-gateway-kit.js",
     "v1-images": "src/tools/llm-gateway-kit.js",
     "v1-images-edit": "src/tools/llm-images-fast-kit.js",
+    "v1-images-edit-pro": "src/tools/llm-images-fast-kit.js",
     "v1-images-fast": "src/tools/llm-images-fast-kit.js",
+    "v1-images-pro": "src/tools/llm-images-fast-kit.js",
     "v1-rerank": "src/tools/llm-gateway-kit.js",
     "v1-videos": "src/tools/llm-images-fast-kit.js",
     "v1-videos-clip": "src/tools/llm-images-fast-kit.js",

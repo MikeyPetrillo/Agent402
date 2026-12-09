@@ -996,7 +996,7 @@ export function llmsTxt(baseUrl, catalog) {
       .replace(" (OpenAI chat, Anthropic Messages and OpenAI Responses wires)", "")
       .replace(` ${gatewayProductSentence({ receipts: receiptsServed() })}`, "")
       .replace(" (the input estimated from its tokens with headroom, plus your `max_tokens`, at the model's list price plus a fee)", "")
-      .replace(", which takes a few seconds on most calls and longer for long answers", "")
+      .replace(", a few seconds on most calls,", ",")
       .replace(" the answer is generated and the payment settled before the response is sent, and a client that disconnects after the payment settles is charged without the answer (the charge is recorded as owed and reviewed for a refund)", " the payment settles before the answer is sent, and a client that disconnects after that is charged without the answer (recorded as owed, reviewed for a refund)")
       .replace(", no key and no account,", ",")
       .replace(": an `exact` payer pays the quote, an `upto` payer (where the 402 offers it) pays what the answer used plus the quote's fixed part, a credits key what it used; a card payment adds the processor fee.", "; a card payment adds the processor fee.")

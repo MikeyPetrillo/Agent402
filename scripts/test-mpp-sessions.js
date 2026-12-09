@@ -236,7 +236,9 @@ await test("a call is charged only on a final 200: a 500 gives the hold back and
   const f = await s.buyer.pay(`${s.app.base}/api/fail`);
   assert.equal(f.res.status, 500);
   assert.equal(f.res.headers.get("payment-receipt"), null);
-  await new Promise((r) => setTimeout(r, 80));
+  // The hold goes back once the final answer is sent: wait for that outcome
+  // under a deadline, never a fixed pause (a slow store outlasts one).
+  await waitUntil(async () => (await s.store.holds.list()).length === 0, { deadlineMs: 15_000 });
   const ch = await channelOf(s, id);
   assert.equal(ch.spent, U(0.01), "only the 200 is counted");
   assert.equal(ch.highestVoucherAmount, U(0.02), "the voucher stays accepted; what it authorizes above spend is never collected");
@@ -255,7 +257,7 @@ await test("a stored answer served again (an idempotent replay) is not charged a
   const r = await s.buyer.pay(`${s.app.base}/api/stored`);
   assert.equal(r.res.status, 200);
   assert.equal(r.res.headers.get("payment-receipt"), null);
-  await new Promise((r2) => setTimeout(r2, 80));
+  await waitUntil(async () => (await s.store.holds.list()).length === 0, { deadlineMs: 15_000 });
   assert.equal((await channelOf(s, a.payload.channelId)).spent, U(0.01), "the replay's hold went back");
   assert.equal(s.charged.length, 1);
   assert.deepEqual(await s.store.holds.list(), []);
@@ -313,7 +315,7 @@ await test("two calls at once on one channel: distinct vouchers both land, one v
   const c3 = await s.buyer.credentialFor(`${s.app.base}/api/slow`);
   const same = await Promise.all([1, 2, 3, 4].map(() => s.buyer.send(`${s.app.base}/api/slow`, c3.credential)));
   assert.equal(same.filter((r) => r.status === 200).length, 1, "one voucher, one call");
-  await new Promise((r) => setTimeout(r, 50));
+  await waitUntil(async () => (await s.store.holds.list()).length === 0, { deadlineMs: 15_000 });
   const ch = await channelOf(s, id);
   assert.equal(ch.spent, U(0.01) * BigInt(2 + oks));
   assert.equal(ch.spent, U(0.01) * BigInt(s.charged.length));
@@ -509,7 +511,7 @@ await test("an Idempotency-Key replayed on a session call is refused before any 
   // A call that did not end 200 frees its key: the retry runs.
   const f = await s.buyer.pay(`${s.app.base}/api/fail`, { headers: { "Idempotency-Key": "k-fail" } });
   assert.equal(f.res.status, 500);
-  await new Promise((r) => setTimeout(r, 50));
+  await waitUntil(async () => (await s.store.holds.list()).length === 0, { deadlineMs: 15_000 });
   const f2 = await s.buyer.pay(`${s.app.base}/api/fail`, { headers: { "Idempotency-Key": "k-fail" } });
   assert.equal(f2.res.status, 500, "a failed call's key is free for the retry, and the retry is not charged either");
   assert.equal(s.charged.length, 3);
@@ -531,7 +533,7 @@ await test("the total cap is the service's: another replica's holds in the share
   await shared.counterAdd("mpp-session", "unsettled", -Number(U(0.02)), 60_000);
   const f = await s.buyer.pay(`${s.app.base}/api/fail`);
   assert.equal(f.res.status, 500);
-  await new Promise((r) => setTimeout(r, 50));
+  await waitUntil(async () => (await shared.counterGet("mpp-session", "unsettled")).value === Number(U(0.01)), { deadlineMs: 15_000 });
   assert.equal((await shared.counterGet("mpp-session", "unsettled")).value, Number(U(0.01)), "the failed call's reservation is back");
   // The sweep sets the tally to what the channels say.
   await shared.counterAdd("mpp-session", "unsettled", 999, 60_000);
@@ -549,7 +551,7 @@ await test("the books' guard: only a call whose hold is kept is a sale (mppSessi
   assert.equal((await s.buyer.pay(`${s.app.base}/api/ok`)).res.status, 200);
   assert.equal((await s.buyer.pay(`${s.app.base}/api/fail`)).res.status, 500);
   assert.equal((await s.buyer.pay(`${s.app.base}/api/stored`)).res.status, 200);
-  await new Promise((r) => setTimeout(r, 50));
+  await waitUntil(() => ["/api/ok", "/api/fail", "/api/stored"].every((p) => verdicts.some((v) => v.session && v.path === p)), { deadlineMs: 15_000 });
   const paid = verdicts.filter((v) => v.session);
   const by = (p) => paid.find((v) => v.path === p);
   assert.equal(by("/api/ok")?.kept, true, "a 200 served to the buyer is kept: one sale");
@@ -572,7 +574,7 @@ await test("the sweep settles on its schedule and collects exactly what was spen
   assert.equal(s.chain.paidTo(TREASURY), 0n, "under the settle minimum nothing is sent");
   await s.buyer.pay(`${s.app.base}/api/ok`);
   await s.buyer.pay(`${s.app.base}/api/fail`);
-  await new Promise((r) => setTimeout(r, 50));
+  await waitUntil(async () => (await s.store.holds.list()).length === 0, { deadlineMs: 15_000 });
   pass = await sessions.runMppSessionSweep({ log: () => {} });
   assert.equal(pass.open, 1);
   assert.equal(s.chain.paidTo(TREASURY), U(0.02));

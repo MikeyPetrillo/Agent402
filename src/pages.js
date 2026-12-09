@@ -689,7 +689,7 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   // a pageSummary carries no such note, so the line states both.
   const runStated = /Prefer: wait=/.test(descFlat);
   const waitPart = tool.runSeconds && !runStated
-    ? ` It takes up to ${e(String(tool.runSeconds))} seconds${needsAsyncOrWait(tool.asyncProfile) ? `; or send <code>Prefer: wait=${e(String(tool.runSeconds))}</code> and keep the connection open (a paid call with neither header is answered <code>400</code> before any payment is taken)` : ", or keep the connection open that long"}.`
+    ? ` It takes up to ${e(String(tool.runSeconds))} seconds${needsAsyncOrWait(tool.asyncProfile) ? `; or send <code>Prefer: wait=${e(String(tool.runSeconds))}</code> and keep the connection open (a paid call with neither header is refused <code>400</code>)` : ", or keep the connection open that long"}.`
     : "";
   const jobPart = tool.runSeconds || tool.asyncProfile
     ? ` <code>Prefer: respond-async</code> answers <code>202</code> with a job link to poll (<code>GET /api/jobs/{id}</code>), and its payment settles only when the answer is ready${tempoHere ? JOB_PUSH_EXCEPTION : ""}.${waitPart}`

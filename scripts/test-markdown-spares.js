@@ -7,6 +7,7 @@
 // move runs on a worker that had loaded before the move.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { runMarkdown, markdownPoolEvents, markdownPoolState, sparesWanted, __setMarkdownWorkerForTest, ORDINARY_BUDGET_MS, SPARES_MAX } from "../src/tools/markdown-pool.js";
+import { childJson } from "./lib/child-json.js";
 
 let pass = 0, fail = 0;
 const ok = (cond, msg) => { if (cond) { pass++; console.log(`ok - ${msg}`); } else { fail++; console.error(`FAIL - ${msg}`); } };
@@ -60,7 +61,7 @@ if (CASE) {
 }
 const { execFileSync } = await import("node:child_process");
 const { fileURLToPath } = await import("node:url");
-const inChild = (load) => JSON.parse(execFileSync(process.execPath, [fileURLToPath(import.meta.url)], { env: { ...process.env, MARKDOWN_SPARES_CASE: String(load) }, encoding: "utf8" }).trim().split("\n").pop());
+const inChild = (load) => childJson(execFileSync(process.execPath, [fileURLToPath(import.meta.url)], { env: { ...process.env, MARKDOWN_SPARES_CASE: String(load) }, encoding: "utf8" }));
 ok(sparesWanted(0) === 1 && sparesWanted(ORDINARY_BUDGET_MS - 1) === 1, "one spare while a worker loads inside the budget");
 ok(sparesWanted(ORDINARY_BUDGET_MS) === 2 && sparesWanted(2.5 * ORDINARY_BUDGET_MS) === 3, "one more spare for each budget a load takes");
 ok(sparesWanted(100 * ORDINARY_BUDGET_MS) === SPARES_MAX, "at most " + SPARES_MAX + " spares");

@@ -26,7 +26,7 @@ import { Agent402, evmKeyOrNull } from "agent402-client";
 const DEFAULT_BASE = "https://agent402.tools";
 // Keep in lockstep with package.json: the User-Agent product token that names
 // this package on every call it sends.
-const USER_AGENT = "agent402-worker-functions/0.2.1";
+const USER_AGENT = "agent402-worker-functions/0.2.2";
 
 /** The hosted connector's flagship tools, by catalog slug (src/mcp-flagship.js
  *  FLAGSHIP_SLUGS; the package's test holds the two lists equal). A slug the

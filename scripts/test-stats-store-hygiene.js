@@ -159,6 +159,23 @@ for (const pin of ["own-stats.js", "offline-stores.js", "file-mode.js"]) {
   const { dataRoot } = await import("../src/data-root.js");
   ok(dataRoot({ AGENT402_DATA_DIR: "/x/y" }) === "/x/y" && ["/data", "/tmp"].includes(dataRoot({})), "the data root reads AGENT402_DATA_DIR first, then the volume, then /tmp");
   ok(typeof process.env.AGENT402_DATA_DIR === "string" && process.env.AGENT402_DATA_DIR === process.env.STATS_DB_DIR && process.env.AGENT402_DATA_DIR !== "/tmp", "this suite (own-stats) has a data root of its own");
+  // The local CI job runner names one data root for its whole job (marked
+  // AGENT402_JOB_DATA_DIR): a suite under it still gets a root of its own, and
+  // a root a caller exported without the mark is kept for the suite and its
+  // children.
+  {
+    const PIN = new URL("./lib/own-stats.js", import.meta.url).href;
+    const job = mkdtempSync(join(tmpdir(), "hyg-job-"));
+    const rootsOf = (extra) => {
+      const r = spawnSync(process.execPath, ["--input-type=module", "-e", `await import(${JSON.stringify(PIN)}); process.stdout.write(JSON.stringify({ data: process.env.AGENT402_DATA_DIR, stats: process.env.STATS_DB_DIR }));`], { env: { ...process.env, STATS_DB_DIR: "", AGENT402_DATA_DIR: "", AGENT402_JOB_DATA_DIR: "", ...extra }, encoding: "utf8" });
+      try { return JSON.parse(r.stdout); } catch { return {}; }
+    };
+    const underJob = rootsOf({ AGENT402_DATA_DIR: job, AGENT402_JOB_DATA_DIR: job });
+    ok(underJob.data && underJob.data === underJob.stats && underJob.data !== job, `a suite under the job runner's root gets a data root of its own (${underJob.data})`);
+    const chosen = rootsOf({ AGENT402_DATA_DIR: job });
+    ok(chosen.data === job, "control: a data root the caller exported without the job mark is kept");
+    rmSync(job, { recursive: true, force: true });
+  }
 }
 
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);

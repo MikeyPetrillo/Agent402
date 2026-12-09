@@ -214,6 +214,26 @@ try {
     const dn = await get(`/docs/${wikiDocs[0]}`, MD);
     ok(isMd(dn) && /^private/.test(dn.headers.get("cache-control") || ""), "a doc asked for markdown is answered its copy, privately");
     ok((await get("/docs/No-Such-Doc.md")).status === 404, "an unknown doc copy is a 404");
+
+    // A caller-chosen name never reaches an answer: markup in the path or the
+    // query is not echoed by a copy, a negotiated page or its 404, and every
+    // answer carries nosniff. A markdown answer holds no <script> at all.
+    const PROBE = "<script>x402probe</script>";
+    const enc = encodeURIComponent(PROBE);
+    const echoed = [];
+    for (const [path, accept] of [
+      [`/docs/${enc}`, MD], [`/docs/${enc}.md`, null], [`/docs/${wikiDocs[0]}.md?q=${enc}`, null], [`/docs/${wikiDocs[0]}?q=${enc}`, MD],
+      [`/guides/${enc}`, MD], [`/guides/${enc}.md`, null], [`/tools/category/${enc}`, MD], [`/tools/${enc}`, MD], [`/tools/${enc}.md`, null],
+    ]) {
+      const r = await get(path, accept);
+      const t = await r.text();
+      if (t.includes("x402probe") || (isMd(r) && /<script/i.test(t)) || r.headers.get("x-content-type-options") !== "nosniff") echoed.push(`${path} ${r.status}`);
+    }
+    ok(echoed.length === 0, `markup in a requested path or query is never echoed (${echoed.join(", ") || "none"})`);
+    const { docMarkdownCopy } = await import("../src/docs.js");
+    ok(docMarkdownCopy(SITE, PROBE) === null && docMarkdownCopy(SITE, "constructor") === null && docMarkdownCopy(SITE, "__proto__") === null, "a name the wiki does not hold has no doc copy");
+    const own = docMarkdownCopy(SITE, wikiDocs[0]);
+    ok(typeof own === "string" && own.endsWith(`Page: ${SITE}/docs/${wikiDocs[0]}\n`), "a wiki doc's copy names its own page");
   }
 
   // --- llms.txt ----------------------------------------------------------------------

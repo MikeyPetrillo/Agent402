@@ -12,6 +12,7 @@
 // does, holds the token.
 // Offline: reads the workflow text only.
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { load } from "js-yaml";
 import { expandedDeployWorkflow } from "./lib/ci-workflow.js";
 import { shellCommands, scriptsRun, runsGh, tokenUsersOnPath, installsPackageCode, tokenEntries, writeScopes, stepTokenUse } from "./lib/workflow-token-scan.js";
@@ -332,7 +333,8 @@ const READ_TOKEN_ANYWHERE = new Map([
 const TOKEN_FREE_INVOCATIONS = new Map([
   ["scripts/catalog-buy-examples.js", { when: (args) => args.includes("--file") && !args.includes("--from-run"), why: "--file reads the run's own capture file; only --from-run downloads through gh", source: /arg\("--file"\) \|\| \(arg\("--from-run"\) \? downloadRun\(/ }],
 ]);
-const ROOT_DIR = new URL("../", import.meta.url).pathname;
+// A file path, not a URL pathname (which keeps percent-escapes, e.g. a space as %20).
+const ROOT_DIR = fileURLToPath(new URL("../", import.meta.url));
 function stepUsesToken(st) {
   const why = [];
   const held = [...tokenEntries(st?.env), ...tokenEntries(st?.with)];

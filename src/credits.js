@@ -366,9 +366,33 @@ const walletOfCharge = (details) => {
 // payee. Blocked by this server only (WALLET_BLOCKLIST and the runtime list,
 // src/wallet-blocklist-extra.js): refused and refunded. Read from the raw
 // address at the claim; only a listed one reaches the sanctions event, and
-// none is stored on a key. A list not yet loaded is no hit (on both sets).
+// none is stored on a key. A list not yet loaded is no hit (on both sets) at a
+// claim; a refund reads walletRefundScreen, where it is no answer.
 export const walletListed = (wallet) => typeof wallet === "string" && wallet !== ""
   && (screenAddresses([wallet]).reason === "listed" || sanctionsAddressListed(wallet).reason === "listed");
+// The same screen at a REFUND, where a list not loaded is no answer: a
+// refund goes back to the wallet that paid, so it is sent only on "clear".
+// "listed" when either set names the wallet (as walletListed); "unavailable"
+// when neither does and either set is not held (the refund waits or is held
+// for a person, as scripts/refund-run.js holds one when the list is not
+// loaded); "clear" otherwise, and for a charge with no wallet (a card).
+export const walletRefundScreen = (wallet) => {
+  if (typeof wallet !== "string" || wallet === "") return "clear";
+  const evm = screenAddresses([wallet]).reason, full = sanctionsAddressListed(wallet).reason;
+  if (evm === "listed" || full === "listed") return "listed";
+  return evm === "unavailable" || full === "unavailable" ? "unavailable" : "clear";
+};
+// The refund screen of a charge, from its payment details: a stablecoin
+// charge whose paying address cannot be read (none given, not a string, or
+// too long to be one) is no answer, "unavailable", as a list not loaded is:
+// a refund goes back to the wallet that paid, so one sent unscreened could
+// reach a listed wallet. A charge that is not a stablecoin payment (a card)
+// is "clear", as before.
+export const chargeRefundScreen = (details) => {
+  const wallet = walletOfCharge(details);
+  if (wallet) return walletRefundScreen(wallet);
+  return details?.type === "crypto" ? "unavailable" : "clear";
+};
 export const walletBlockedHere = (wallet) => typeof wallet === "string" && wallet !== "" && blockedWalletAmong([wallet]) != null;
 export const walletRefused = (wallet) => walletListed(wallet) || walletBlockedHere(wallet);
 
@@ -1336,17 +1360,20 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     // on the sanctions list is held as blocked property (nothing sent, a
     // sanctions event, never owed); a payment that cannot be read is never
     // refunded unscreened: nothing is sent and it is listed owed, for a person
-    // to screen and send.
+    // to screen and send, and so is one whose wallet cannot be screened
+    // because the sanctions list is not loaded or its paying address cannot
+    // be read (chargeRefundScreen).
     let screen = null;
     if (paymentIntent) {
       try {
         const pi = await stripe.paymentIntents.retrieve(paymentIntent, { expand: ["latest_charge"] });
         if (!pi?.latest_charge) throw new Error("the payment shows no completed charge yet");
         const details = pi.latest_charge.payment_method_details;
-        screen = { wallet: walletOfCharge(details), crypto: details?.crypto || null, cents: Math.max(0, Number(pi.latest_charge.amount) || 0) };
+        screen = { wallet: walletOfCharge(details), crypto: details?.crypto || null, cents: Math.max(0, Number(pi.latest_charge.amount) || 0), verdict: chargeRefundScreen(details) };
       } catch (e) { screen = { unread: true }; }
     }
-    if (screen?.wallet && walletListed(screen.wallet)) {
+    const verdict = screen?.verdict || "clear";
+    if (verdict === "listed") {
       // Fail closed: the "blocked" outcome is what keeps this row off the
       // owed list. It is tried three times; if it still cannot be written the
       // session is held here (never listed owed from this process) and the
@@ -1362,7 +1389,9 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       return refusedAnswer(`${REFUSAL_KINDS.review}:blocked`);
     }
     let refunded = false;
+    const screenHadAddress = Boolean(screen?.wallet);
     if (screen?.unread) log(`[credits] ${why} refund HELD for session ${sessionId}: the payment could not be read to screen its wallet, so nothing was sent - screen it, refund it by hand, then mark it (creditsRefunds on /api/gateway-status)`);
+    else if (verdict === "unavailable") log(`[credits] ${why} refund HELD for session ${sessionId}: ${screenHadAddress ? "the sanctions list is not loaded" : "the paying address could not be read"}, so the paying wallet could not be screened and nothing was sent - screen it, refund it by hand, then mark it (creditsRefunds on /api/gateway-status)`);
     else try { if (paymentIntent) { await stripe.refunds.create({ payment_intent: paymentIntent, metadata: { credits_refused: why } }); refunded = true; } } catch (e) { log(`[credits] ${why} refund FAILED for session ${sessionId}: ${String(e?.message || e).slice(0, 160)} - refund it by hand, then mark it (creditsRefunds on /api/gateway-status)`); }
     await setRefusal(sessionId, refunded ? "refunded" : "failed").catch((e) => log(`[credits] could not record the refund outcome for session ${sessionId} (${String(e?.message || e).slice(0, 80)}); it is listed as owed after ${STUCK_MS / 60_000} minutes`));
     log(`[credits] session ${sessionId} refused (${why}); ${refunded ? "refunded" : "NOT refunded"}, no key issued`);
@@ -2775,7 +2804,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       try {
         const p = await stripe.paymentIntents.retrieve(pi, { expand: ["latest_charge"] });
         const c = p?.latest_charge;
-        if (c && Number.isFinite(Number(c.amount))) charge = { amount: Number(c.amount), refunded: Math.max(0, Number(c.amount_refunded) || 0), wallet: walletOfCharge(c.payment_method_details), crypto: c.payment_method_details?.crypto || null };
+        if (c && Number.isFinite(Number(c.amount))) charge = { amount: Number(c.amount), refunded: Math.max(0, Number(c.amount_refunded) || 0), wallet: walletOfCharge(c.payment_method_details), crypto: c.payment_method_details?.crypto || null, screen: chargeRefundScreen(c.payment_method_details) };
       } catch { /* decided below */ }
       // A refund that already landed (a lost reply, a send from another
       // container, or one made by hand) is recorded, never sent again; on a
@@ -2801,10 +2830,18 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       // holds a listed wallet's payment (blockListedPayment): the part is
       // closed with nothing sent (never listed as owed) and a blocked-refund
       // sanctions event records it. A charge that cannot be read is never
-      // sent unscreened: the part waits for the next request.
+      // sent unscreened: the part waits for the next request, and so does one
+      // whose wallet cannot be screened because the list is not loaded or
+      // its paying address cannot be read (chargeRefundScreen).
       if (!charge) continue;
-      if (walletListed(charge.wallet)) {
+      const verdict = charge.screen;
+      if (verdict === "listed") {
         await holdPartAsBlocked(keyId, pi, part, charge);
+        continue;
+      }
+      if (verdict === "unavailable") {
+        const chargeHadAddress = Boolean(charge.wallet);
+        log(`[credits] key ${keyId}: refund on request WAITING: ${chargeHadAddress ? "the sanctions list is not loaded, so the paying wallet could not be screened and nothing was sent; asking again once the list loads sends it" : "the paying address could not be read, so the paying wallet could not be screened and nothing was sent; screen it and refund it by hand (creditsRefunds on /api/gateway-status)"}`);
         continue;
       }
       try {
