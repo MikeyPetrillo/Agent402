@@ -20,7 +20,7 @@
 //   8. every page has a status: 403, 429 (Retry-After), 500, 503 with
 //      Retry-After, 404 and a bot check page are errors naming it; polite
 //      mode spaces reads of a host and stops at its first host-wide refusal
-//      (429, Retry-After, a bot check on a polite read; never a 401 or 403 on
+//      (429, Retry-After; a bot check on a polite read stops that page only; never a 401 or 403 on
 //      one path), sending nothing; the room-types pack on a blocked page answers an error with
 //      the status, before any photo is asked about (nothing to settle).
 // Needs Playwright Chromium: under CI a missing browser fails; locally it skips loudly.
@@ -180,10 +180,16 @@ try {
     noteRefusal(["q.example"], "blocked", 401, null, { polite: true });
     noteRefusal(["q.example"], "blocked", 403, null, { challenge: true });
     ok((await thrown(politeTurnFor("https://q.example/room-2"))) === null && !polite.host("q.example")?.stopUntil, "a 401 or 403 on one path, or a bot check on a read that was not polite, stops no polite read of the host");
+    // A bot check met on a polite read stops that page only: any caller picks
+    // the page (a contact form's captcha widget, a title echoing a query), so
+    // it never stops the host's other pages.
     now += POLITE.gapMs;
-    noteRefusal(["q.example"], "blocked", 403, null, { challenge: true, polite: true });
-    const stopped = await thrown(politeTurnFor("https://q.example/room-2"));
-    ok(stopped?.statusCode === 422 && stopped.pageStatus === "blocked" && stopped.hint === "polite-stop" && stopped.retryAfter === POLITE.stopMs / 1000 && toolErrorFields(stopped).pageStatus === "blocked", `after a bot check on a polite read, a polite read of that host stops at once, with its status (${stopped?.message})`);
+    noteRefusal(["q.example"], "blocked", 403, null, { challenge: true, polite: true, urls: ["https://q.example/contact?x=1"] });
+    ok(!polite.host("q.example")?.stopUntil && (await thrown(politeTurnFor("https://q.example/room-2"))) === null, "a bot check on one polite page leaves the host's other pages served");
+    const stopped = await thrown(politeTurnFor("https://q.example/contact?y=2"));
+    ok(stopped?.statusCode === 422 && stopped.pageStatus === "blocked" && stopped.hint === "polite-stop" && stopped.retryAfter === POLITE.stopMs / 1000 && toolErrorFields(stopped).pageStatus === "blocked", `after a bot check on a polite read, a polite read of that page stops at once, with its status (${stopped?.message})`);
+    now += POLITE.stopMs;
+    ok((await thrown(politeTurnFor("https://q.example/contact"))) === null, "the page's stop ends after POLITE.stopMs");
     noteRefusal(["s.example"], "blocked", 403, 60);
     const told = await thrown(politeTurnFor("https://s.example/"));
     ok(told?.hint === "polite-stop" && told.retryAfter === 60, "a 403 that carries a Retry-After stops the host for that long");
@@ -271,13 +277,22 @@ try {
     await statusCase("/challenge", "blocked", (e) => e.hint === "bot-challenge");
     await statusCase("/nope", "not_found");
 
-    // Polite mode stops at the host's first host-wide refusal (here a bot
-    // check met on a polite read): no request is sent.
+    // Polite mode stops at the host's first host-wide refusal (here a 429
+    // with no Retry-After): no request is sent.
     polite.clear();
-    noteRefusal(["127.0.0.1"], "blocked", 403, null, { challenge: true, polite: true });
+    noteRefusal(["127.0.0.1"], "rate_limited", 429, null, { polite: true });
     const beforeStop = hits.length;
     const stoppedRead = await thrown(readPageImages({ url: `${BASE}/resort/suite`, polite: true }));
-    ok(stoppedRead?.pageStatus === "blocked" && stoppedRead.hint === "polite-stop" && hits.length === beforeStop, `a polite read of a host that refused one sends nothing and names the status (${stoppedRead?.message})`);
+    ok(stoppedRead?.pageStatus === "rate_limited" && stoppedRead.hint === "polite-stop" && hits.length === beforeStop, `a polite read of a host that refused one sends nothing and names the status (${stoppedRead?.message})`);
+    // A bot check on one polite page stops that page, never the host's others.
+    polite.clear();
+    const checked = await thrown(readPageImages({ url: `${BASE}/challenge`, polite: true }));
+    const beforeOther = hits.length;
+    const other = await thrown(readPageImages({ url: `${BASE}/resort/suite`, polite: true }));
+    ok(checked?.hint === "bot-challenge" && !polite.host("127.0.0.1")?.stopUntil && other?.hint !== "polite-stop" && hits.length > beforeOther, `a bot check on one polite page leaves the host's other polite reads served (${other?.message || "read"})`);
+    const beforeAgain = hits.length;
+    const again = await thrown(readPageImages({ url: `${BASE}/challenge`, polite: true }));
+    ok(again?.hint === "polite-stop" && again.pageStatus === "blocked" && hits.length === beforeAgain, `a polite read of the page that answered a bot check sends nothing (${again?.message})`);
     // One caller's 403 on one path stops nobody's polite reads of the host.
     polite.clear();
     const pathClosed = await thrown(readPageImages({ url: `${BASE}/s403`, polite: true }));
