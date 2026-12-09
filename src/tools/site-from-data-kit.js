@@ -9,7 +9,10 @@
 // scheme other than http, https, mailto or tel is replaced by "#", and a
 // placeholder where escaping cannot hold (inside a script or style element, an
 // event handler or style attribute, an unquoted attribute value, or a tag
-// itself) refuses the template with a 400. Page paths are built from slugged
+// itself, or inside svg, math, object, template or select) refuses the
+// template with a 400. The template is read where the HTML tokenizer reads it:
+// a comment, a raw-text element and a character reference end where a browser
+// ends them. Page paths are built from slugged
 // values ([a-z0-9-] only), so no zip entry can leave the site's folder.
 //
 // Caps bound the work on any input: rows, fields, value and template sizes,
@@ -48,8 +51,6 @@ const FIELD_NAME = /^[A-Za-z0-9_][A-Za-z0-9_ .-]*$/;
 // Attributes whose value is an address a browser loads or follows.
 const URL_ATTRS = new Set(["href", "src", "action", "formaction", "poster", "cite", "data", "background", "xlink:href", "ping", "manifest", "codebase", "longdesc", "srcset", "imagesrcset", "icon", "lowsrc", "dynsrc", "archive", "classid", "profile", "usemap"]);
 const SAFE_SCHEMES = new Set(["http", "https", "mailto", "tel"]);
-// Elements whose text is not HTML: escaping does not hold inside them.
-const RAW_TEXT = new Set(["script", "style", "iframe", "noembed", "noframes", "noscript", "xmp", "plaintext", "template", "object", "embed", "svg", "math"]);
 
 // Read one {{ name }} at `i` (template[i] === "{"): { name, end } or null.
 function placeholderAt(t, i) {
@@ -63,9 +64,104 @@ function placeholderAt(t, i) {
   return { name, end: close + 2 };
 }
 
-/** The template as segments: literal text, an escaped value in text, or an
- *  attribute value holding values. Refuses a placeholder where escaping
- *  cannot hold. One pass over the template. */
+// The tokenizer's whitespace (a CR is read as a LF).
+const isWs = (c) => c === " " || c === "\n" || c === "\t" || c === "\f" || c === "\r";
+const isAlpha = (c) => c !== undefined && ((c >= "a" && c <= "z") || (c >= "A" && c <= "Z"));
+const asciiLower = (s) => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
+// Elements whose text the tokenizer reads as raw text (no tags, no comments):
+// escaping does not hold inside them, so a placeholder there is refused.
+const RAW_TEXT = new Set(["script", "style", "iframe", "noembed", "noframes", "noscript", "xmp", "plaintext"]);
+// Elements whose text is read with character references but no tags: a value
+// is text there, while the element's own text holds no "<".
+const RCDATA = new Set(["textarea", "title"]);
+// Elements no placeholder may be inside.
+const OPAQUE = new Set(["svg", "math", "object", "template", "select"]);
+// Elements inside which a browser may or may not switch to raw text for the
+// elements above (foreign content reads them as markup; a select ignores some
+// start tags): there, such an element must hold text only, so both readings
+// agree on where it ends.
+const UNCERTAIN = new Set(["svg", "math", "select"]);
+const FOREIGN = new Set(["svg", "math"]);
+// Inside svg or math: start tags that end it for HTML, and elements whose
+// content is read as HTML.
+const BREAKOUT = new Set(["b", "big", "blockquote", "body", "br", "center", "code", "dd", "div", "dl", "dt", "em", "embed", "h1", "h2", "h3", "h4", "h5", "h6", "head", "hr", "i", "img", "li", "listing", "menu", "meta", "nobr", "ol", "p", "pre", "ruby", "s", "small", "span", "strong", "strike", "sub", "sup", "table", "tt", "u", "ul", "var", "font"]);
+const INTEGRATION = new Set(["foreignobject", "desc", "title", "mi", "mo", "mn", "ms", "mtext", "annotation-xml"]);
+
+// "</name" followed by whitespace, "/" or ">" at k: an end tag the tokenizer
+// reads as the end of a raw-text or RCDATA element.
+function isEndTagAt(t, k, name) {
+  if (t[k] !== "<" || t[k + 1] !== "/") return false;
+  if (asciiLower(t.slice(k + 2, k + 2 + name.length)) !== name) return false;
+  const c = t[k + 2 + name.length];
+  return c !== undefined && (isWs(c) || c === "/" || c === ">");
+}
+function isStartNameAt(t, k, name) {
+  if (t[k] !== "<") return false;
+  if (asciiLower(t.slice(k + 1, k + 1 + name.length)) !== name) return false;
+  const c = t[k + 1 + name.length];
+  return c !== undefined && (isWs(c) || c === "/" || c === ">");
+}
+// Where a raw-text or RCDATA element's text ends: the index of its end tag's
+// "<", or the template's end.
+function rawEnd(t, from, tag) {
+  if (tag === "plaintext") return t.length;
+  if (tag === "script") return scriptEnd(t, from);
+  for (let k = t.indexOf("</", from); k >= 0; k = t.indexOf("</", k + 1)) if (isEndTagAt(t, k, tag)) return k;
+  return t.length;
+}
+// A script's text as the tokenizer reads it: "<!--" escapes it, a "<script"
+// inside the escape double-escapes it (a "</script" there does not end the
+// element), and "-->" leaves either escape.
+function scriptEnd(t, from) {
+  const n = t.length;
+  let state = 0; // 0 data, 1 escaped, 2 double escaped
+  for (let k = from; k < n;) {
+    const c = t[k];
+    if (c !== "<" && c !== "-") { k++; continue; }
+    if (state === 0) {
+      if (t.startsWith("<!--", k)) { state = 1; k += 2; continue; } // its dashes are read in the escape
+      if (isEndTagAt(t, k, "script")) return k;
+      k++; continue;
+    }
+    if (t.startsWith("-->", k)) { state = 0; k += 3; continue; }
+    if (state === 1) {
+      if (isEndTagAt(t, k, "script")) return k;
+      if (isStartNameAt(t, k, "script")) { state = 2; k += 7; continue; }
+    } else if (isEndTagAt(t, k, "script")) { state = 1; k += 8; continue; }
+    k++;
+  }
+  return n;
+}
+// Where a comment opened at i ("<!--") ends, as the tokenizer reads it: at the
+// first of "<!-->", "<!--->", "--!>" or "-->" (any run of dashes before it).
+function commentEnd(t, i) {
+  const n = t.length;
+  const a = i + 4;
+  if (t[a] === ">") return a + 1;
+  if (t[a] === "-" && t[a + 1] === ">") return a + 2;
+  for (let k = a; k < n;) {
+    const d = t.indexOf("--", k);
+    if (d < 0) return n;
+    let e = d + 2;
+    while (t[e] === "-") e++;
+    if (t[e] === ">") return e + 1;
+    if (t[e] === "!" && t[e + 1] === ">") return e + 2;
+    k = e > d + 2 ? e - 1 : d + 1;
+  }
+  return n;
+}
+// Text with no "<" up to the element's end tag (or the template's end): read
+// the same whether the element is raw text, RCDATA or markup.
+function textOnlyBody(t, from, tag) {
+  const k = t.indexOf("<", from);
+  if (k < 0) return true;
+  return tag !== "plaintext" && isEndTagAt(t, k, tag);
+}
+
+/** The template as segments: literal text, an escaped value in text or in a
+ *  comment, or an attribute value holding values. It is read the way the HTML
+ *  tokenizer reads it (comment ends, raw-text ends, foreign content), and
+ *  refuses a placeholder where escaping cannot hold. One pass over the template. */
 export function compileTemplate(t) {
   const segs = [];
   let lit = "";
@@ -73,7 +169,20 @@ export function compileTemplate(t) {
   const names = new Set();
   const flush = () => { if (lit) { segs.push({ lit }); lit = ""; } };
   const refuse = (where) => bad(`"template": a {{placeholder}} ${where}, where an escaped value could still run as code. Put values in text or in a quoted attribute value.`);
+  const shape = (what) => bad(`"template": ${what}, where a browser and this tool could read the page differently.`);
   const take = (p) => { if (++count > L.placeholders) throw bad(`"template" holds more than ${L.placeholders} placeholders`); names.add(p.name); return p.name; };
+  // svg, math, object, template and select elements open at this point.
+  const open = [];
+  const openCount = Object.create(null);
+  const isOpen = (set) => { for (const s of set) if (openCount[s]) return true; return false; };
+  const push = (tag) => { open.push(tag); openCount[tag] = (openCount[tag] || 0) + 1; };
+  const popThrough = (tag) => {
+    if (!openCount[tag]) return;
+    const at = open.lastIndexOf(tag);
+    for (let m = at; m < open.length; m++) openCount[open[m]]--;
+    open.length = at;
+  };
+  const inside = () => `is inside a <${open[open.length - 1]}> element`;
   let i = 0;
   const n = t.length;
   while (i < n) {
@@ -81,129 +190,173 @@ export function compileTemplate(t) {
     if (c === "{") {
       const p = placeholderAt(t, i);
       if (p) {
+        if (open.length) throw refuse(inside());
         // Right after "<", "</", "<!" or "<?", a value would open a tag.
         if (/<[/!?]?$/.test(t.slice(Math.max(0, i - 2), i))) throw refuse("comes right after \"<\"");
         flush(); segs.push({ text: take(p) }); i = p.end; continue;
       }
       lit += c; i++; continue;
     }
-    if (c === "<" && t.startsWith("<!--", i)) {
-      const end = t.indexOf("-->", i + 4);
-      const stop = end < 0 ? n : end + 3;
-      // A comment's text is escaped like any text: a value cannot close it.
+    if (c !== "<") { lit += c; i++; continue; }
+    if (t.startsWith("<!--", i)) {
+      const stop = commentEnd(t, i);
+      // A comment's text is escaped, dashes and "!" too: a value cannot close it.
       let from = i;
       for (let j = i; j < stop;) {
         const p = t[j] === "{" ? placeholderAt(t, j) : null;
-        if (p && p.end <= stop) { lit += t.slice(from, j); flush(); segs.push({ text: take(p) }); j = from = p.end; continue; }
+        if (p && p.end <= stop) {
+          if (open.length) throw refuse(inside());
+          lit += t.slice(from, j); flush(); segs.push({ comment: take(p) }); j = from = p.end; continue;
+        }
         j++;
       }
       lit += t.slice(from, stop);
       i = stop;
       continue;
     }
-    if (c === "<" && /[A-Za-z/]/.test(t[i + 1] || "")) {
-      // A tag: its name, then attributes up to ">".
-      const closing = t[i + 1] === "/";
-      let j = i + (closing ? 2 : 1);
-      const nameStart = j;
-      while (j < n && /[A-Za-z0-9:-]/.test(t[j])) j++;
-      const tag = t.slice(nameStart, j).toLowerCase();
-      lit += t.slice(i, j);
-      while (j < n && t[j] !== ">") {
+    if (t.startsWith("<![CDATA[", i)) throw shape('a CDATA section ("<![CDATA[") is not supported');
+    const next = t[i + 1];
+    const endTag = next === "/" && isAlpha(t[i + 2]);
+    if (!isAlpha(next) && !endTag) {
+      if (next === "!" || next === "?" || (next === "/" && i + 2 < n && t[i + 2] !== ">")) {
+        // A declaration or bogus comment: inert up to the first ">".
+        const gt = t.indexOf(">", i + 2);
+        const stop = gt < 0 ? n : gt + 1;
+        for (let j = i + 2; j < stop; j++) {
+          if (t[j] === "{" && placeholderAt(t, j)) throw refuse(j === i + 2 ? "comes right after \"<\"" : "is inside a \"<!\", \"<?\" or \"</\" declaration");
+        }
+        lit += t.slice(i, stop); i = stop; continue;
+      }
+      lit += c; i++; continue;
+    }
+    // A tag: its name up to whitespace, "/" or ">", then attributes up to ">".
+    let j = i + (endTag ? 2 : 1);
+    const nameStart = j;
+    while (j < n && !isWs(t[j]) && t[j] !== "/" && t[j] !== ">") {
+      if (t[j] === "{" && placeholderAt(t, j)) throw refuse("is inside a tag, outside a quoted attribute value");
+      j++;
+    }
+    const tag = asciiLower(t.slice(nameStart, j));
+    lit += t.slice(i, j);
+    let selfClosing = false;
+    while (j < n && t[j] !== ">") {
+      if (t[j] === "{" && placeholderAt(t, j)) throw refuse("is inside a tag, outside a quoted attribute value");
+      if (isWs(t[j]) || t[j] === "/") { selfClosing = t[j] === "/" && t[j + 1] === ">"; lit += t[j]; j++; continue; }
+      // An attribute name (a leading "=" is part of it), then an optional value.
+      const aStart = j;
+      if (t[j] === "=") j++;
+      while (j < n && !isWs(t[j]) && t[j] !== "/" && t[j] !== ">" && t[j] !== "=") {
         if (t[j] === "{" && placeholderAt(t, j)) throw refuse("is inside a tag, outside a quoted attribute value");
-        if (/\s|\//.test(t[j])) { lit += t[j]; j++; continue; }
-        // An attribute name, then an optional value.
-        const aStart = j;
-        while (j < n && !/[\s/>=]/.test(t[j])) {
-          if (t[j] === "{" && placeholderAt(t, j)) throw refuse("is inside a tag, outside a quoted attribute value");
+        j++;
+      }
+      const attr = asciiLower(t.slice(aStart, j));
+      lit += t.slice(aStart, j);
+      let k = j;
+      while (k < n && isWs(t[k])) k++;
+      if (t[k] !== "=") continue;
+      lit += t.slice(j, k + 1);
+      j = k + 1;
+      while (j < n && isWs(t[j])) { lit += t[j]; j++; }
+      const q = t[j];
+      if (q !== '"' && q !== "'") {
+        // Unquoted: a value could add an attribute after a space.
+        const vStart = j;
+        while (j < n && !isWs(t[j]) && t[j] !== ">") {
+          if (t[j] === "{" && placeholderAt(t, j)) throw refuse("is in an unquoted attribute value");
           j++;
         }
-        const attr = t.slice(aStart, j).toLowerCase();
-        lit += t.slice(aStart, j);
-        let k = j;
-        while (k < n && /\s/.test(t[k])) k++;
-        if (t[k] !== "=") continue;
-        lit += t.slice(j, k + 1);
-        j = k + 1;
-        while (j < n && /\s/.test(t[j])) { lit += t[j]; j++; }
-        const q = t[j];
-        if (q !== '"' && q !== "'") {
-          // Unquoted: a value could add an attribute after a space.
-          const vStart = j;
-          while (j < n && !/[\s>]/.test(t[j])) {
-            if (t[j] === "{" && placeholderAt(t, j)) throw refuse("is in an unquoted attribute value");
-            j++;
-          }
-          lit += t.slice(vStart, j);
+        lit += t.slice(vStart, j);
+        continue;
+      }
+      const vEnd = t.indexOf(q, j + 1);
+      const stop = vEnd < 0 ? n : vEnd;
+      const parts = [];
+      let vlit = "";
+      for (let m = j + 1; m < stop;) {
+        const p = t[m] === "{" ? placeholderAt(t, m) : null;
+        if (p && p.end <= stop) {
+          if (open.length) throw refuse(inside());
+          if (/^on/.test(attr)) throw refuse(`is in the event handler attribute ${attr}`);
+          if (attr === "style" || attr === "srcdoc") throw refuse(`is in the ${attr} attribute`);
+          if (vlit) { parts.push({ lit: vlit }); vlit = ""; }
+          parts.push({ value: take(p) });
+          m = p.end;
           continue;
         }
-        const vEnd = t.indexOf(q, j + 1);
-        const stop = vEnd < 0 ? n : vEnd;
-        const parts = [];
-        let vlit = "";
-        for (let m = j + 1; m < stop;) {
-          const p = t[m] === "{" ? placeholderAt(t, m) : null;
-          if (p && p.end <= stop) {
-            if (/^on/.test(attr)) throw refuse(`is in the event handler attribute ${attr}`);
-            if (attr === "style" || attr === "srcdoc") throw refuse(`is in the ${attr} attribute`);
-            if (vlit) { parts.push({ lit: vlit }); vlit = ""; }
-            parts.push({ value: take(p) });
-            m = p.end;
-            continue;
-          }
-          vlit += t[m]; m++;
-        }
-        if (vlit) parts.push({ lit: vlit });
-        if (parts.some((p) => p.value)) {
-          flush();
-          segs.push({ attr, quote: vEnd < 0 ? "" : q, open: q, parts, url: URL_ATTRS.has(attr) });
-        } else lit += t.slice(j, vEnd < 0 ? n : vEnd + 1);
-        j = vEnd < 0 ? n : vEnd + 1;
+        vlit += t[m]; m++;
       }
-      if (j < n) { lit += ">"; j++; }
-      i = j;
-      // Raw text: no placeholder until the element closes.
-      if (!closing && RAW_TEXT.has(tag)) {
-        const closeRe = new RegExp(`</${tag}`, "gi");
-        closeRe.lastIndex = i;
-        const end = closeRe.exec(t)?.index ?? -1;
-        const body = end < 0 ? t.slice(i) : t.slice(i, end);
-        for (let m = 0; m < body.length; m++) if (body[m] === "{" && placeholderAt(body, m)) throw refuse(`is inside a <${tag}> element`);
-        lit += body;
-        i += body.length;
-      }
+      if (vlit) parts.push({ lit: vlit });
+      if (parts.some((p) => p.value)) {
+        flush();
+        segs.push({ attr, quote: vEnd < 0 ? "" : q, open: q, parts, url: URL_ATTRS.has(attr) });
+      } else lit += t.slice(j, vEnd < 0 ? n : vEnd + 1);
+      j = vEnd < 0 ? n : vEnd + 1;
+    }
+    if (j < n) { lit += ">"; j++; }
+    i = j;
+    if (endTag) {
+      if (isOpen(FOREIGN) && (tag === "p" || tag === "br")) throw shape(`a </${tag}> inside <svg> or <math> ends it early`);
+      if (OPAQUE.has(tag)) popThrough(tag);
       continue;
     }
-    lit += c; i++;
+    if (isOpen(FOREIGN) && BREAKOUT.has(tag)) throw shape(`a <${tag}> inside <svg> or <math> ends it early; close the <svg> or <math> element first`);
+    if (isOpen(UNCERTAIN) && (RAW_TEXT.has(tag) || RCDATA.has(tag) || INTEGRATION.has(tag))) {
+      if (!textOnlyBody(t, i, tag)) throw shape(`a <${tag}> inside <${open[open.length - 1]}> holds markup; it may hold text only`);
+      continue; // text only: read the same as markup or as raw text
+    }
+    if (OPAQUE.has(tag)) {
+      // A self-closed <svg/> or <math/> opens nothing.
+      if (!(FOREIGN.has(tag) && selfClosing)) push(tag);
+      continue;
+    }
+    if (RAW_TEXT.has(tag) || RCDATA.has(tag)) {
+      const end = rawEnd(t, i, tag);
+      const body = t.slice(i, end);
+      const raw = RAW_TEXT.has(tag);
+      let from = 0;
+      for (let m = 0; m < body.length;) {
+        const p = body[m] === "{" ? placeholderAt(body, m) : null;
+        if (!p) { m++; continue; }
+        if (raw || open.length) throw refuse(open.length ? inside() : `is inside a <${tag}> element`);
+        if (body.includes("<")) throw refuse(`is inside a <${tag}> element whose text holds "<"`);
+        lit += body.slice(from, m); flush(); segs.push({ text: take(p) }); m = from = p.end;
+      }
+      lit += body.slice(from);
+      i = end;
+      continue;
+    }
   }
   flush();
   return { segs, names };
 }
 
-// A value for a link attribute: the assembled address, judged as a browser
-// reads it (control characters and spaces dropped, character references in
-// the template's own text decoded).
-const decodeRefs = (s) => s.replace(/&#(x[0-9a-f]{1,6}|\d{1,7});?/gi, (_, n) => {
-  const code = n[0] === "x" || n[0] === "X" ? parseInt(n.slice(1), 16) : parseInt(n, 10);
-  return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : "";
-}).replace(/&(colon|tab|newline);/gi, (_, w) => ({ colon: ":", tab: "\t", newline: "\n" })[w.toLowerCase()]);
-function safeAddress(parts, row) {
-  const raw = parts.map((p) => (p.value ? valueOf(row, p.value) : decodeRefs(p.lit))).join("");
-  const seen = raw.replace(/[\u0000- \u007f-\u009f]/g, "").toLowerCase();
+// A value for a link attribute: the address as the page holds it (the
+// template's text with each value escaped), read as a browser reads it:
+// character references decoded once, control characters and spaces dropped.
+const NAMED_REFS = { colon: ":", tab: "\t", newline: "\n", amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+export const decodeRefs = (s) => s.replace(/&(?:#(?:[xX]([0-9a-fA-F]+)|([0-9]+));?|([A-Za-z]+);)/g, (m, hex, dec, name) => {
+  if (name !== undefined) return NAMED_REFS[name.toLowerCase()] ?? m;
+  const code = hex !== undefined ? parseInt(hex, 16) : parseInt(dec, 10);
+  return code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff) ? String.fromCodePoint(code) : "�";
+});
+function safeAddress(held) {
+  const seen = asciiLower(decodeRefs(held).replace(/[\u0000- \u007f-\u009f]/g, ""));
   const scheme = /^([a-z][a-z0-9+.-]*):/.exec(seen);
   return !scheme || SAFE_SCHEMES.has(scheme[1]);
 }
 
 const valueOf = (row, name) => (Object.hasOwn(row, name) ? row[name] : "");
+const escapeComment = (s) => escapeHtml(s).replace(/[-!]/g, (c) => (c === "-" ? "&#45;" : "&#33;"));
 
 function render(compiled, row) {
   let out = "";
   for (const s of compiled.segs) {
     if (s.lit !== undefined) out += s.lit;
     else if (s.text !== undefined) out += escapeHtml(valueOf(row, s.text));
+    else if (s.comment !== undefined) out += escapeComment(valueOf(row, s.comment));
     else {
-      const ok = !s.url || safeAddress(s.parts, row);
-      out += s.open + (ok ? s.parts.map((p) => (p.value ? escapeHtml(valueOf(row, p.value)) : p.lit)).join("") : "#") + s.quote;
+      const held = s.parts.map((p) => (p.value ? escapeHtml(valueOf(row, p.value)) : p.lit)).join("");
+      out += s.open + (!s.url || safeAddress(held) ? held : "#") + s.quote;
     }
   }
   return out;
