@@ -363,7 +363,7 @@ t node scripts/test-tempo-gas-sponsorship.js
 # Tempo buyer: a minted credential must move exactly the capped quote to the checked recipient, refused before it is sent; our paying scripts sign tempo/charge under the per-call
 t node scripts/test-tempo-credential-check.js
 
-# @step 4: Offline suites (50 scripts, one process each)
+# @step 4: Offline suites (51 scripts, one process each)
 # MPP leaderboard (live-offer recipients via mppx codec, one batched Tempo getLogs per chunk, grouping/ranking/priming, split-on-error + stale-keeps-previous, page badges - offline)
 t node scripts/test-mpp-leaderboard.js
 # Agent-kit tests (token-count, text-chunk, json-validate, jsonl)
@@ -430,6 +430,8 @@ t node scripts/test-chain-list-copy.js
 t node scripts/test-package-readme-claims.js
 # Meta-tool adapters: default per-call ceiling, opt-in daily limit, both before the payment fetch; proof-of-work difficulty bound and yielding search (offline stub)
 t node scripts/test-meta-adapter-caps.js
+# Catalog-listing adapters: the default set (three catalog tools and the connector's flagships, under 128), the fullCatalog opt-in, the generated catalog-tools.js copies and the catalog tools' runner (offline stub)
+t node scripts/test-adapter-catalog-tools.js
 # Published packages ship TypeScript declarations: types conditions, strict nodenext consumers compile, runtime and declared exports agree, a misuse fails (offline, typescript)
 t node scripts/test-package-types.js
 # Package renames: each new name at its version, each earlier name's forwarding release exports the same names and warns once, no published name carries another party's mark, the publish job orders them (offline)

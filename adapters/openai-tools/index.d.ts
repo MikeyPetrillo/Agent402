@@ -5,9 +5,11 @@ import type { Agent402, FetchLike } from "agent402-client";
 export interface Agent402ToolOptions {
   /** Default "https://agent402.tools". */
   baseUrl?: string;
-  /** Only these slugs (recommended: every tool is a definition the model reads). */
+  /** Exactly these catalog tools instead of the default set (catalog_search, catalog_find, catalog_call and the flagship tools). */
   slugs?: string[];
-  /** Only the tools that run free with proof of work (default true). */
+  /** Every catalog tool instead of the default set (opt-in: a long list; many model hosts cap or degrade above 128 tools). */
+  fullCatalog?: boolean;
+  /** Only compute-payable tools (no wallet needed). Defaults to true for `slugs` and `fullCatalog` lists; the default set keeps its flagships unless true is passed. */
   freeOnly?: boolean;
   /** An x402- or MPP-wrapped fetch that pays wallet-only tools. */
   fetch?: FetchLike;
@@ -22,7 +24,7 @@ export interface Agent402ToolOptions {
   x402Client?: any;
 }
 
-export type ExecuteOptions = Omit<Agent402ToolOptions, "slugs" | "freeOnly">;
+export type ExecuteOptions = Omit<Agent402ToolOptions, "slugs" | "freeOnly" | "fullCatalog">;
 
 /** Runs a tool by its tool name (or slug) and resolves to its JSON answer. */
 export type Agent402Execute = (name: string, args?: Record<string, unknown>) => Promise<unknown>;
@@ -43,5 +45,9 @@ export const agent402Toolkit: typeof agent402Tools;
 export function agent402Execute(opts?: ExecuteOptions): Agent402Execute;
 
 export default agent402Tools;
-/** The tool count above which a list built without `slugs` is named on stderr. */
+/** The tool count above which a fullCatalog list is named on stderr. */
 export const WHOLE_CATALOG_WARN_AT: number;
+/** The three catalog tools every default set carries. */
+export const CATALOG_TOOL_NAMES: readonly string[];
+/** The hosted connector's flagship tools, by catalog slug: the rest of the default set (those the catalog lists). */
+export const FLAGSHIP_SLUGS: readonly string[];

@@ -24,11 +24,13 @@
 // they all consume the same OpenAI function-calling JSON shape.
 
 import { Agent402 } from "agent402-client";
+import { CATALOG_TOOLS, catalogToolRunner, defaultSlugsOf, isCatalogTool } from "./catalog-tools.js";
+export { CATALOG_TOOL_NAMES, FLAGSHIP_SLUGS } from "./catalog-tools.js";
 
 const DEFAULT_BASE = "https://agent402.tools";
 // Keep in lockstep with package.json: the User-Agent product token that names
 // this package on every call it sends.
-const USER_AGENT = "agent402-function-calling/0.4.1";
+const USER_AGENT = "agent402-function-calling/0.4.2";
 
 // Discovery reads (catalog, find, route, manifest, a proof-of-work challenge)
 // settle nothing, so a 503 the server sheds under load is safe to repeat. It
@@ -103,17 +105,23 @@ const sanitizeName = (s) => String(s).replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 6
  *   - `execute`:  async (name, args) => result, pays under the hood
  *   - `client`:   the underlying Agent402 client (use for find()/clearCache())
  *
+ * By default `tools` is the small default set: catalog_search, catalog_find
+ * and catalog_call, plus the hosted connector's flagship tools the catalog
+ * lists (well under 128 definitions). `slugs` lists exactly those tools;
+ * `fullCatalog: true` lists every catalog tool.
+ *
  * @param {object} [opts]
  * @param {string}   [opts.baseUrl="https://agent402.tools"]
- * @param {string[]} [opts.slugs]    Restrict to these slugs (recommended; smaller tool list = better tool-selection)
- * @param {boolean}  [opts.freeOnly=true]  Default: only include compute-payable tools (no wallet needed)
+ * @param {string[]} [opts.slugs]    Exactly these catalog tools instead of the default set
+ * @param {boolean}  [opts.fullCatalog=false]  Every catalog tool instead of the default set (opt-in: a long list)
+ * @param {boolean}  [opts.freeOnly]  Only compute-payable tools (no wallet needed). Defaults to true for `slugs` and `fullCatalog` lists; the default set keeps its flagships unless freeOnly: true is passed
  * @param {typeof fetch} [opts.fetch]      An x402-wrapped fetch (only needed for wallet-only tools)
  * @param {number} [opts.maxPerCallUsd]   Spending caps passed to agent402-client ($5 per call by default from 0.10.0):
  * @param {number} [opts.dailyLimitUsd]   a paid call over one is refused before anything is signed
  * @param {number} [opts.maxPerHostUsd]
  * @param {object} [opts.x402Client]      The @x402/core client your fetch wraps, so the caps hold at signing
  */
-export async function agent402Tools({ baseUrl = DEFAULT_BASE, slugs, freeOnly = true, fetch: payFetch, maxPerCallUsd, dailyLimitUsd, maxPerHostUsd, x402Client } = {}) {
+export async function agent402Tools({ baseUrl = DEFAULT_BASE, slugs, fullCatalog = false, freeOnly, fetch: payFetch, maxPerCallUsd, dailyLimitUsd, maxPerHostUsd, x402Client } = {}) {
   const client = new Agent402({ userAgent: USER_AGENT, baseUrl, fetch: payFetch, ...capOptions({ maxPerCallUsd, dailyLimitUsd, maxPerHostUsd, x402Client }) });
   // Bounded discovery fetch: caller picks baseUrl, so cap the wait. Node ≥18
   // exposes AbortSignal.timeout() (declared in package.json engines).
@@ -121,7 +129,9 @@ export async function agent402Tools({ baseUrl = DEFAULT_BASE, slugs, freeOnly = 
   const spec = await r.json();
 
   const wanted = slugs ? new Set(slugs) : null;
-  const tools = [];
+  const whole = !wanted && fullCatalog === true;
+  const free = freeOnly ?? Boolean(wanted || whole);
+  let tools = [];
   const slugByName = new Map();
 
   for (const [path, methods] of Object.entries(spec.paths || {})) {
@@ -154,36 +164,51 @@ export async function agent402Tools({ baseUrl = DEFAULT_BASE, slugs, freeOnly = 
     }
   }
 
-  // Authoritative freeOnly filter: /openapi.json doesn't carry computePayable,
-  // but /api/pricing does. One extra HTTP call, cached for the life of the result.
-  if (freeOnly) {
-    const pr = await discoveryFetch(globalThis.fetch, `Could not load ${baseUrl}/api/pricing`, `${baseUrl}/api/pricing`, () => ({ signal: AbortSignal.timeout(15000) }));
-    const pricing = await pr.json();
-    const free = new Set((pricing.endpoints || []).filter((e) => e.computePayable).map((e) => e.slug));
-    const freeTools = tools.filter((t) => free.has(slugByName.get(t.function.name)));
-    warnWholeCatalog(wanted, freeTools.length);
-    return {
-      client,
-      tools: freeTools,
-      execute: makeExecute(client, slugByName),
-    };
+  // The default set: the connector's flagships the catalog lists, in its order.
+  if (!wanted && !whole) {
+    const order = defaultSlugsOf(tools.map((t) => slugByName.get(t.function.name)));
+    tools = order.map((slug) => tools.find((t) => slugByName.get(t.function.name) === slug));
   }
 
-  warnWholeCatalog(wanted, tools.length);
-  return { client, tools, execute: makeExecute(client, slugByName) };
+  // Authoritative freeOnly filter: /openapi.json doesn't carry computePayable,
+  // but /api/pricing does. One extra HTTP call, cached for the life of the result.
+  if (free) {
+    const pr = await discoveryFetch(globalThis.fetch, `Could not load ${baseUrl}/api/pricing`, `${baseUrl}/api/pricing`, () => ({ signal: AbortSignal.timeout(15000) }));
+    const pricing = await pr.json();
+    const payable = new Set((pricing.endpoints || []).filter((e) => e.computePayable).map((e) => e.slug));
+    tools = tools.filter((t) => payable.has(slugByName.get(t.function.name)));
+  }
+
+  if (!wanted && !whole) tools = [...CATALOG_TOOLS.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: structuredClone(t.schema) } })), ...tools];
+  if (whole) warnWholeCatalog(tools.length);
+  return { client, tools, execute: makeExecute(client, slugByName, runnerFor(baseUrl, client)) };
 }
 
-/** The tool count above which a list built without `slugs` is named on
- *  stderr: a model picks worse from a long list, and a chat API refuses a
- *  request carrying more tool definitions than it accepts. */
+/** The tool count above which a fullCatalog list is named on stderr: a
+ *  model picks worse from a long list, and a chat API refuses a request
+ *  carrying more tool definitions than it accepts. */
 export const WHOLE_CATALOG_WARN_AT = 64;
-function warnWholeCatalog(wanted, count) {
-  if (wanted || count <= WHOLE_CATALOG_WARN_AT) return;
-  console.warn(`[agent402-function-calling] Called without slugs: returned ${count} tool definitions. Pass { slugs: [...] } with the tools this agent needs: a model picks better from a short list, and a request carrying this many definitions may be refused.`);
+function warnWholeCatalog(count) {
+  if (count <= WHOLE_CATALOG_WARN_AT) return;
+  console.warn(`[agent402-function-calling] fullCatalog: returned ${count} tool definitions. The default set (catalog_search, catalog_find, catalog_call and the flagship tools) or { slugs: [...] } keeps the list short: a model picks better from a short list, and a request carrying this many definitions may be refused.`);
 }
 
-function makeExecute(client, slugByName) {
+/** The catalog tools' runner: discovery reads through the bounded fetch,
+ *  calls through the client (so its caps hold). */
+function runnerFor(baseUrl, client) {
+  // Linear trailing-slash strip (a regex anchored on repeated slashes is the
+  // polynomial-backtracking shape on caller input).
+  let base = String(baseUrl);
+  while (base.endsWith("/")) base = base.slice(0, -1);
+  return catalogToolRunner({
+    getJSON: async (path) => (await discoveryFetch(globalThis.fetch, `GET ${path}`, `${base}${path}`, () => ({ signal: AbortSignal.timeout(15000) }))).json(),
+    call: (slug, params) => client.call(slug, params),
+  });
+}
+
+function makeExecute(client, slugByName, runCatalogTool) {
   return async function execute(name, args) {
+    if (isCatalogTool(name)) return runCatalogTool(name, args ?? {});
     const slug = slugByName.get(name) || name;
     return client.call(slug, args ?? {});
   };
@@ -192,13 +217,12 @@ function makeExecute(client, slugByName) {
 /**
  * Standalone executor for users who built their tool list a different way
  * (e.g. generated server-side, persisted in a database). Returns an
- * `execute(name, args)` that calls Agent402 with PoW or x402 payment.
+ * `execute(name, args)` that calls Agent402 with PoW or x402 payment, and
+ * runs catalog_search, catalog_find and catalog_call.
  */
 export function agent402Execute({ baseUrl = DEFAULT_BASE, fetch: payFetch, maxPerCallUsd, dailyLimitUsd, maxPerHostUsd, x402Client } = {}) {
   const client = new Agent402({ userAgent: USER_AGENT, baseUrl, fetch: payFetch, ...capOptions({ maxPerCallUsd, dailyLimitUsd, maxPerHostUsd, x402Client }) });
-  return async function execute(name, args) {
-    return client.call(name, args ?? {});
-  };
+  return makeExecute(client, new Map(), runnerFor(baseUrl, client));
 }
 
 function shortDesc(summary, description) {

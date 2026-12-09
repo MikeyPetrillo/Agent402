@@ -18,11 +18,13 @@
 // agent that accepts them.
 
 import { Agent402 } from "agent402-client";
+import { CATALOG_TOOLS, catalogToolRunner, defaultSlugsOf, isCatalogTool } from "./catalog-tools.js";
+export { CATALOG_TOOL_NAMES, FLAGSHIP_SLUGS } from "./catalog-tools.js";
 
 const DEFAULT_BASE = "https://agent402.tools";
 // Keep in lockstep with package.json: the User-Agent product token that names
 // this package on every call it sends.
-const USER_AGENT = "agent402-function-tools/0.4.1";
+const USER_AGENT = "agent402-function-tools/0.4.2";
 
 // Discovery reads (catalog, find, route, manifest, a proof-of-work challenge)
 // settle nothing, so a 503 the server sheds under load is safe to repeat. It
@@ -94,8 +96,15 @@ const sanitizeName = (s) => String(s).replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 6
  *   - `tools`:    FunctionTool[] ready to pass to a LlamaIndex agent
  *   - `execute`:  async (name, args) => result, pays under the hood
  *   - `client`:   the underlying Agent402 client (use for find()/clearCache())
+ *
+ * By default `tools` is the small default set: catalog_search, catalog_find
+ * and catalog_call, plus the hosted connector's flagship tools the catalog
+ * lists (well under 128 tools). `slugs` lists exactly those tools;
+ * `fullCatalog: true` lists every catalog tool. `freeOnly` (only
+ * compute-payable tools) defaults to true for `slugs` and `fullCatalog`
+ * lists; the default set keeps its flagships unless freeOnly: true is passed.
  */
-export async function agent402Tools({ baseUrl = DEFAULT_BASE, slugs, freeOnly = true, fetch: payFetch, maxPerCallUsd, dailyLimitUsd, maxPerHostUsd, x402Client } = {}) {
+export async function agent402Tools({ baseUrl = DEFAULT_BASE, slugs, fullCatalog = false, freeOnly, fetch: payFetch, maxPerCallUsd, dailyLimitUsd, maxPerHostUsd, x402Client } = {}) {
   const llama = await loadLlamaIndex();
   const client = new Agent402({ userAgent: USER_AGENT, baseUrl, fetch: payFetch, ...capOptions({ maxPerCallUsd, dailyLimitUsd, maxPerHostUsd, x402Client }) });
   // Bounded discovery fetch: caller picks baseUrl, so cap the wait. Node ≥18
@@ -104,7 +113,9 @@ export async function agent402Tools({ baseUrl = DEFAULT_BASE, slugs, freeOnly = 
   const spec = await r.json();
 
   const wanted = slugs ? new Set(slugs) : null;
-  const meta = [];
+  const whole = !wanted && fullCatalog === true;
+  const free = freeOnly ?? Boolean(wanted || whole);
+  let meta = [];
 
   for (const [, methods] of Object.entries(spec.paths || {})) {
     for (const [method, op] of Object.entries(methods)) {
@@ -125,12 +136,25 @@ export async function agent402Tools({ baseUrl = DEFAULT_BASE, slugs, freeOnly = 
     }
   }
 
-  if (freeOnly) {
+  // The default set: the connector's flagships the catalog lists, in its order.
+  if (!wanted && !whole) {
+    const order = defaultSlugsOf(meta.map((m) => m.slug));
+    meta = order.map((slug) => meta.find((m) => m.slug === slug));
+  }
+
+  if (free) {
     const pr = await discoveryFetch(globalThis.fetch, `Could not load ${baseUrl}/api/pricing`, `${baseUrl}/api/pricing`, () => ({ signal: AbortSignal.timeout(15000) }));
     const pricing = await pr.json();
-    const free = new Set((pricing.endpoints || []).filter((e) => e.computePayable).map((e) => e.slug));
-    for (let i = meta.length - 1; i >= 0; i--) if (!free.has(meta[i].slug)) meta.splice(i, 1);
+    const payable = new Set((pricing.endpoints || []).filter((e) => e.computePayable).map((e) => e.slug));
+    meta = meta.filter((m) => payable.has(m.slug));
   }
+
+  const runCatalogTool = runnerFor(baseUrl, client);
+  for (const m of meta) m.run = (input) => client.call(m.slug, input ?? {});
+  if (!wanted && !whole) {
+    meta = [...CATALOG_TOOLS.map((t) => ({ name: t.name, slug: null, schema: structuredClone(t.schema), description: t.description, run: (input) => runCatalogTool(t.name, input ?? {}) })), ...meta];
+  }
+  if (whole) warnWholeCatalog(meta.length);
 
   // LlamaIndex's FunctionTool.from() accepts a raw JSON Schema in `parameters`.
   // Use the modern `tool()` helper when available (newer llamaindex), falling
@@ -140,11 +164,11 @@ export async function agent402Tools({ baseUrl = DEFAULT_BASE, slugs, freeOnly = 
     : (fn, metadata) => llama.FunctionTool.from(fn, metadata);
 
   const tools = meta.map((m) => make(
-    async (input) => client.call(m.slug, input ?? {}),
+    async (input) => m.run(input),
     { name: m.name, description: m.description, parameters: m.schema },
   ));
 
-  return { client, tools, execute: makeExecute(client, meta) };
+  return { client, tools, execute: makeExecute(client, meta, runCatalogTool) };
 }
 
 async function loadLlamaIndex() {
@@ -155,9 +179,32 @@ async function loadLlamaIndex() {
   }
 }
 
-function makeExecute(client, meta) {
-  const nameToSlug = new Map(meta.map((m) => [m.name, m.slug]));
+/** The tool count above which a fullCatalog list is named on stderr: a
+ *  model picks worse from a long list, and a chat API refuses a request
+ *  carrying more tool definitions than it accepts. */
+export const WHOLE_CATALOG_WARN_AT = 64;
+function warnWholeCatalog(count) {
+  if (count <= WHOLE_CATALOG_WARN_AT) return;
+  console.warn(`[agent402-function-tools] fullCatalog: returned ${count} tools. The default set (catalog_search, catalog_find, catalog_call and the flagship tools) or { slugs: [...] } keeps the list short: a model picks better from a short list, and a request carrying this many tools may be refused.`);
+}
+
+/** The catalog tools' runner: discovery reads through the bounded fetch,
+ *  calls through the client (so its caps hold). */
+function runnerFor(baseUrl, client) {
+  // Linear trailing-slash strip (a regex anchored on repeated slashes is the
+  // polynomial-backtracking shape on caller input).
+  let base = String(baseUrl);
+  while (base.endsWith("/")) base = base.slice(0, -1);
+  return catalogToolRunner({
+    getJSON: async (path) => (await discoveryFetch(globalThis.fetch, `GET ${path}`, `${base}${path}`, () => ({ signal: AbortSignal.timeout(15000) }))).json(),
+    call: (slug, params) => client.call(slug, params),
+  });
+}
+
+function makeExecute(client, meta, runCatalogTool) {
+  const nameToSlug = new Map(meta.filter((m) => m.slug).map((m) => [m.name, m.slug]));
   return async function execute(name, args) {
+    if (isCatalogTool(name)) return runCatalogTool(name, args ?? {});
     const slug = nameToSlug.get(name) || name;
     return client.call(slug, args ?? {});
   };
@@ -165,13 +212,12 @@ function makeExecute(client, meta) {
 
 /**
  * Standalone executor for users who built their tool list a different way.
- * Returns an `execute(name, args)` that calls Agent402 with PoW or x402 payment.
+ * Returns an `execute(name, args)` that calls Agent402 with PoW or x402
+ * payment, and runs catalog_search, catalog_find and catalog_call.
  */
 export function agent402Execute({ baseUrl = DEFAULT_BASE, fetch: payFetch, maxPerCallUsd, dailyLimitUsd, maxPerHostUsd, x402Client } = {}) {
   const client = new Agent402({ userAgent: USER_AGENT, baseUrl, fetch: payFetch, ...capOptions({ maxPerCallUsd, dailyLimitUsd, maxPerHostUsd, x402Client }) });
-  return async function execute(name, args) {
-    return client.call(name, args ?? {});
-  };
+  return makeExecute(client, [], runnerFor(baseUrl, client));
 }
 
 function shortDesc(summary, description) {
