@@ -39,6 +39,7 @@ import { toolErrorFields } from "../src/tool-error-fields.js";
 import { __test as runner } from "../src/tools/skill-runner.js";
 import { ALL_SKILL_PACKS } from "../src/skills.js";
 import { FREE_TIER_SLUGS } from "../src/free-tier.js";
+import { isHost } from "./lib/url-host.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.log(`FAIL - ${m}`); } };
@@ -148,7 +149,7 @@ try {
       `a beacon, a pixel, a logo by name, by place and by class, an icon by alt, an off-host tracker and a narrow image are each named with their reason (${JSON.stringify(j.skipped.map((x) => [x.url.split("/").pop(), x.reason]))})`);
     ok(j.kept.length + j.skipped.length === rows.length, "nothing is dropped unsaid: every image is kept or named in skipped");
     const wide = judgePhotos(rows, { pageUrls: ["https://www.resort.example/"], allowHosts: allowHostsInput("tracker.example") });
-    ok(wide.kept.some((x) => x.url.includes("ads.tracker.example")) && !wide.kept.some((x) => /star\.gif|collect\/hit/.test(x.url)), "allowHosts keeps a host's photos, never its beacons");
+    ok(wide.kept.some((x) => isHost(x.url, "ads.tracker.example")) && !wide.kept.some((x) => /star\.gif|collect\/hit/.test(x.url)), "allowHosts keeps a host's photos, never its beacons");
     ok(judgePhotos([row("https://a.example/x.jpg")], { pageUrls: ["https://b.example/"], allowHosts: ["*"] }).kept.length === 1 && judgePhotos([row("https://a.example/x.jpg")], { pageUrls: ["https://b.example/"] }).skipped[0]?.reason === "off_host", '"*" keeps every host; one lone image on another site is off_host');
     ok(siteOf("www.hotel.co.uk") === "hotel.co.uk" && siteOf("cdn.hotel.com") === "hotel.com" && siteOf("127.0.0.1") === "127.0.0.1", "a host's site: two labels, three under a country's second level, an address is its own");
     ok((await thrown(Promise.resolve().then(() => allowHostsInput([{}]))))?.statusCode === 400 && (await thrown(Promise.resolve().then(() => pageImagesInput({ url: "https://x", allowHosts: "bad host!" }))))?.statusCode === 400, "a bad allowHosts is a 400");
