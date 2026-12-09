@@ -102,9 +102,15 @@ export const creditsCryptoOn = () => creditsSalesEnabled() && String(process.env
 export const creditsPayPhrase = () => (creditsCryptoOn() ? "card or crypto (USDC)" : "card");
 /** The short form, for labels and headings ("card" or "card or crypto"). */
 export const creditsPayShort = () => (creditsCryptoOn() ? "card or crypto" : "card");
-/** What a pack or top-up checkout sends Stripe about payment methods: off,
- *  the stablecoin method is excluded, so no checkout offers what no page says. */
-export const creditsCheckoutMethodFields = () => (creditsCryptoOn() ? {} : { excluded_payment_method_types: ["crypto"] });
+/** Buy now, pay later methods a credits checkout never offers: stored value
+ *  bought on a pay-later plan is barred by those providers and invites
+ *  disputes. Cards, wallets and every other method the account enables are
+ *  untouched; card report and monitor checkouts do not read this. */
+export const CREDITS_EXCLUDED_PAY_LATER = Object.freeze(["affirm", "klarna"]);
+/** What a pack or top-up checkout sends Stripe about payment methods: the pay
+ *  later methods are always excluded; off, the stablecoin method is excluded
+ *  too, so no checkout offers what no page says. */
+export const creditsCheckoutMethodFields = () => ({ excluded_payment_method_types: [...(creditsCryptoOn() ? [] : ["crypto"]), ...CREDITS_EXCLUDED_PAY_LATER] });
 /** Whether a checkout offers personal use: the switch, and a buyer the CDN
  *  places in the US (src/buyer-location.js); with CREDITS_PERSONAL_ALL, any
  *  buyer the CDN does not place in a sanctioned region. */
