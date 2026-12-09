@@ -25,6 +25,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { randomBytes } from "node:crypto";
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { bootPaidServer } from "./lib/paid-boot.js";
 import { stripScripts, stripTags, decodeEntities } from "./lib/html-text.js";
 
@@ -78,7 +79,7 @@ ok(satsLines("## Paying in bitcoin (`lnbtc`)\nsee [[Lightning (bitcoin)|Lightnin
 
 // /refunds prints src/refund-terms.js, which the /terms pin hashes with it.
 const LEGAL_DATED = new Set(["/terms", "/privacy", "/refunds"]);
-const ROOT = new URL("..", import.meta.url).pathname;
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const pageText = (html) => decodeEntities(stripTags(stripScripts(html)));
 
 // ---- markdown on disk.

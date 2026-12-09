@@ -975,6 +975,7 @@ await rm(dir, { recursive: true, force: true });
     inflightCover: "operator view only: the in-flight coverage counts behind coverageReads, which pages",
     privacyRepresentatives: "operator view only: a setup reading (which representative setting is unset or unreadable, src/privacy-representatives.js); an unset one prints nothing on /privacy and /dpa, so no call or page fails while it reads attention",
     fundingRunway: "operator view only: a forecast from readings the low-water words already take, each of which pages on its own word (src/funding-runway.js)",
+    sellerFaults: "operator view only: one outside seller's relayed failures reaching several distinct buyers (src/tool-failure-monitor.js); its pager is planned for the next batch",
   };
   const server = serverSource();
   const start = server.indexOf('app.get("/api/gateway-status"');

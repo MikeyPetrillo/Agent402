@@ -440,7 +440,7 @@ body { overflow-wrap: break-word; }
 /* A short row of whole links: inline blocks in a balanced line box, so a row that wraps splits evenly (two over one
    becomes one over two) and never leaves one link alone under the others. */
 .ml-linkrow { display: block !important; text-wrap: balance; }
-/* The register-your-API field (chain pages, /sell, the MPP marketplace): the field keeps room for its example origin
+/* The register-your-API field (chain pages, /sell, /mpp-marketplace): the field keeps room for its example origin
    and the submit button moves under it when the row is too narrow for both. */
 :has(> #reg-origin) { flex-wrap: wrap; }
 #reg-origin { flex: 1 1 220px !important; min-width: 0; }
