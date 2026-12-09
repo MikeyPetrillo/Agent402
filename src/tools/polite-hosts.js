@@ -4,9 +4,11 @@ const bad = (message, statusCode, extra = {}) => Object.assign(new Error(message
 // A caller reading many pages of one site asks for `polite: true`: its reads
 // of one host start POLITE.gapMs apart (a read that would wait past
 // POLITE.maxWaitMs is answered 429 at once, nothing sent), and once a host
-// has refused a read of this server (401, 403, a bot check, 429, or a
-// Retry-After), polite reads of it stop: each is answered at once with that
-// status, nothing sent, until its Retry-After or POLITE.stopMs has passed.
+// has said it refuses this server as a whole (a 429, a Retry-After, or a bot
+// check on a polite read), polite reads of it stop: each is answered at once
+// with that status, nothing sent, until its Retry-After or POLITE.stopMs has
+// passed. A 401 or 403 on one path is that path's answer, never the host's:
+// any caller can ask for a closed path, so it stops nobody else's reads.
 // robots.txt is read before every read, polite or not. Kept in this process,
 // per host, at most POLITE.maxHosts (the oldest leaves first).
 export const POLITE = Object.freeze({ gapMs: 5_000, maxWaitMs: 10_000, stopMs: 15 * 60_000, maxHosts: 2_000 });
@@ -21,9 +23,12 @@ function politeEntry(host) {
   politeHosts.set(host, e);
   return e;
 }
-/** A host refused a read: polite reads of it stop for a while. */
-export function noteRefusal(hosts, pageStatus, upstreamStatus, retryAfter) {
+/** A host refused a read: polite reads of it stop for a while, only on a
+ *  host-wide signal (a 429, a Retry-After, or a bot check met on a polite
+ *  read). */
+export function noteRefusal(hosts, pageStatus, upstreamStatus, retryAfter, { challenge = false, polite = false } = {}) {
   if (pageStatus !== "blocked" && pageStatus !== "rate_limited") return;
+  if (!(Number(upstreamStatus) === 429 || retryAfter != null || (challenge === true && polite === true))) return;
   const until = politeNow() + (retryAfter != null ? retryAfter * 1000 : POLITE.stopMs);
   for (const h of new Set(hosts.filter(Boolean))) Object.assign(politeEntry(h), { stopUntil: until, pageStatus, upstreamStatus });
 }
