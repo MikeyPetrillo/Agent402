@@ -14517,7 +14517,7 @@ let drainDeadlineMs = DRAIN_DEADLINE_MS;
 // reads held; the flush round below waits on that write with the others.
 let boardSaveAtDrain = false;
 function flushStateQueues({ timeoutMs = 10_000 } = {}) {
-  const flushes = [salesLedgerFlush, refundLedgerFlush, flushSanctionsEvents, flushPaymentRefusals, flushJournals, statsFlush, statusStoreFlush, economyHistoryFlush, powReplayFlush, () => boardSaveAtDrain, () => Promise.all([flushSqlQueryStats(), flushXSearchStats(), flushDiscoveryRefusals(), flushSolanaActivityStore({ max: 100 }), flushEvmActivityStore({ max: 100 }), flushUpstreamCallDays(), flushAnswerUsage()]).then(() => flushJsonDocuments({ timeoutMs }))]
+  const flushes = [() => TRAFFIC.flush(), salesLedgerFlush, refundLedgerFlush, flushSanctionsEvents, flushPaymentRefusals, flushJournals, statsFlush, statusStoreFlush, economyHistoryFlush, powReplayFlush, () => boardSaveAtDrain, () => Promise.all([flushSqlQueryStats(), flushXSearchStats(), flushDiscoveryRefusals(), flushSolanaActivityStore({ max: 100 }), flushEvmActivityStore({ max: 100 }), flushUpstreamCallDays(), flushAnswerUsage()]).then(() => flushJsonDocuments({ timeoutMs }))]
     .map((fn) => { try { return Promise.resolve(fn()); } catch (e) { return Promise.reject(e); } });
   let timer;
   const deadline = new Promise((resolve) => { timer = setTimeout(resolve, timeoutMs); timer.unref?.(); });
@@ -14536,6 +14536,10 @@ function shutdown(signal, { code = 0, deadlineMs = DRAIN_DEADLINE_MS } = {}) {
   // Keep the hang-up forgiveness record across the restart (no-op when not
   // persisted); runs still in flight are recorded by their own close events.
   try { flushHangupForgiveness(); } catch { /* never blocks the drain */ }
+  // The funnel's price readers live in memory for the day: count the open
+  // day's as a partial day and write the traffic rollup now, so a deploy
+  // does not lose them (src/funnel.js closeOpenDay).
+  try { if (FUNNEL.closeOpenDay()) TRAFFIC.persist(); } catch { /* never blocks the drain */ }
   console.log(`${signal} received - closing listener, draining in-flight requests (exit ${code})`);
   // Cut off every composite in flight NOW: its upstream calls reject, the
   // handler throws, the buyer sees a 503 (never charged) and the replacement

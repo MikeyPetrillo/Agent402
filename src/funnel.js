@@ -11,6 +11,8 @@
 //              canceled on x402, MPP evm and credits; a Tempo push transfer
 //              is final before the call, so there the call is booked owed)
 //   free       answered 2xx without a credential (proof of work, a trial)
+//   replays    a payment sent again and answered from the stored first answer
+//              (X-Replayed-Answer or X-Idempotent-Replay): no new settlement
 // and our own traffic (signed probes, our wallets) is counted apart as `ours`.
 //
 // Why a 402 did not become a payment, where knowable:
@@ -120,9 +122,17 @@ export function hadCredential(req) {
   if (/^(Payment\s|Bearer a402_)/i.test(String(h.authorization || ""))) return true;
   return !!(req && (Object.hasOwn(req, "__paymentHeaderAsSent") && req.__paymentHeaderAsSent)) || !!(req && Object.hasOwn(req, "__droppedPaymentAttempt") && req.__droppedPaymentAttempt === true);
 }
-/** True when the finished response carries a settlement (the traffic classifier's rule). */
+/** True when the finished response is a stored answer replayed for a payment
+ *  sent again (src/idempotency.js): nothing settled on this request. */
+export function replayedResponse(res) {
+  const g = (k) => { try { return res.getHeader(k); } catch { return null; } };
+  return String(g("x-replayed-answer") || "") === "1" || String(g("x-idempotent-replay") || "").toLowerCase() === "true";
+}
+/** True when the finished response carries a settlement (the traffic classifier's rule).
+ *  A replayed answer carries the first answer's receipt and settled nothing. */
 export function settledResponse(req, res) {
   if (!(res.statusCode >= 200 && res.statusCode < 300)) return false;
+  if (replayedResponse(res)) return false;
   const g = (k) => { try { return res.getHeader(k); } catch { return null; } };
   return !!(g("payment-response") || g("x-payment-response") || g("payment-receipt") || g("x-credits-balance") || req?.creditsSettled === true || req?.tempoSettled === true || req?.stripeSettled === true || req?.lightningSettled === true);
 }
@@ -145,6 +155,9 @@ export function funnelEventOf(req, res, { ours = false, ownHost = "", reasonOf =
   const priced = typeof slug === "string" && /^[a-z0-9][a-z0-9._/-]{0,79}$/i.test(slug) ? slug : null;
   const hint = !!h["x-agent402-wallet"];
   if (hadCredential(req)) {
+    // A payment sent again and answered from the stored first answer is
+    // counted apart (replays): it is neither a new attempt nor a settlement.
+    if (status >= 200 && status < 300 && replayedResponse(res)) return { arrival, outcome: "replay", status };
     const settled = settledResponse(req, res);
     const step = status === 402 && req && Object.hasOwn(req, "__paymentNextStepState") ? req.__paymentNextStepState : null;
     // The refusal record's own reading (src/payment-refusals.js
@@ -240,21 +253,37 @@ export function createFunnel({ bump, foundVia = null, retryWindowMs = FUNNEL_DEF
     return r;
   }
   const verdictOf = (r) => ({ prices: r.slugs.size, found: r.found, hint: r.hint, attempted: r.attempted, refusal: r.refusal });
-  /** Count every caller of a closed day once; clears them. */
+  /** Count every caller of a closed day once; clears them. The counts are
+   *  totaled here first, so the store takes one bump per key, not one per
+   *  caller (a day can hold FUNNEL_PRICE_READER_CAP callers). */
   function closeReaders() {
+    const totals = new Map(); // "day|arrival|field|sub" -> n
+    const add = (day, arrival, field, sub) => { const k = `${day}|${arrival}|${field}|${sub}`; totals.set(k, (totals.get(k) || 0) + 1); };
     for (const r of readers.values()) {
       if (r.paid || !r.slugs.size) continue;
       const v = verdictOf(r);
       const klass = classifyPriceReader(v, readerSettings);
-      bump(r.day, r.arrival, "priceReaders", 1, klass);
+      add(r.day, r.arrival, "priceReaders", klass);
       if (klass === "likelyBuyer") {
-        bump(r.day, r.arrival, "buyerLeft", 1, buyerLeftReason(v));
-        if (!r.rails.has("credits") && !r.rails.has("mpp")) bump(r.day, r.arrival, "buyerLeft", 1, "noCardOrCreditsTried");
+        add(r.day, r.arrival, "buyerLeft", buyerLeftReason(v));
+        if (!r.rails.has("credits") && !r.rails.has("mpp")) add(r.day, r.arrival, "buyerLeft", "noCardOrCreditsTried");
       }
     }
+    for (const [k, n] of totals) { const [day, arrival, field, sub] = k.split("|"); bump(day, arrival, field, n, sub); }
     if (readersUntracked && readersDay) bump(readersDay, "direct", "priceReaders", readersUntracked, "untracked");
     readers.clear();
     readersUntracked = 0;
+  }
+  /** A process that stops (a deploy) counts the open day's callers now, as a
+   *  partial day, instead of losing them with its memory; `priceReaderPartials`
+   *  says how many such closes a day's counts hold. A caller seen on both
+   *  sides of the restart is counted on each side, as across replicas. */
+  function closeOpenDay() {
+    if (!readersDay || (!readers.size && !readersUntracked)) return false;
+    const day = readersDay;
+    closeReaders();
+    bump(day, "direct", "priceReaderPartials", 1);
+    return true;
   }
   function noteReader(event, k, day, ip) {
     if (!k) return;
@@ -310,6 +339,7 @@ export function createFunnel({ bump, foundVia = null, retryWindowMs = FUNNEL_DEF
     const a = event.arrival;
     if (event.outcome === "ours") { bump(day, a, "ours", 1); return; }
     if (event.outcome === "free") { bump(day, a, "free", 1); return; }
+    if (event.outcome === "replay") { bump(day, a, "replays", 1); return; }
     const k = ip == null ? null : callerOf(ip);
     try { noteReader(event, k, day, ip); } catch { /* the split never fails a count */ }
     if (event.outcome === "probe") {
@@ -352,6 +382,7 @@ export function createFunnel({ bump, foundVia = null, retryWindowMs = FUNNEL_DEF
   return {
     record, sweep: (now = Date.now(), all = false) => sweep(now, all), size: () => callers.size,
     priceReadersNow,
+    closeOpenDay,
     // A day that ended with no request since: closed by the sweep's caller.
     closeDay: (now = Date.now()) => { if (readersDay && readersDay !== dayOf(now)) { closeReaders(); readersDay = dayOf(now); } },
   };
@@ -360,10 +391,10 @@ export function createFunnel({ bump, foundVia = null, retryWindowMs = FUNNEL_DEF
 /** A zero-filled funnel row (the fields one arrival carries per day). */
 export function emptyFunnelRow() {
   return {
-    probes: 0, challenges: 0, attempts: 0, settled: 0, refused: 0, errorAnswered: 0, free: 0, ours: 0,
+    probes: 0, challenges: 0, attempts: 0, settled: 0, refused: 0, errorAnswered: 0, free: 0, ours: 0, replays: 0,
     refusal: Object.fromEntries(REFUSAL_CLASSES.map((c) => [c, 0])), reasons: {},
     probedCallers: 0, retried: 0, paidAfterProbe: 0, neverRetried: 0, untracked: 0,
     timeouts: 0, nextStep: {}, ua: {}, referrer: {}, found: {}, uaPaid: {}, referrerPaid: {}, foundPaid: {},
-    priceReaders: {}, buyerLeft: {},
+    priceReaders: {}, buyerLeft: {}, priceReaderPartials: 0,
   };
 }
