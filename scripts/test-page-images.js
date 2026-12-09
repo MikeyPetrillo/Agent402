@@ -206,6 +206,9 @@ try {
     noteRefusal(["s.example"], "blocked", 403, 60);
     const told = await thrown(politeTurnFor("https://s.example/"));
     ok(told?.hint === "polite-stop" && told.retryAfter === 60, "a 403 that carries a Retry-After stops the host for that long");
+    noteRefusal(["t.example"], "blocked", null, 45);
+    const toldBare = await thrown(politeTurnFor("https://t.example/"));
+    ok(toldBare?.hint === "polite-stop" && /\(a Retry-After\)/.test(toldBare.message) && !/bot check/.test(toldBare.message), `a host stop with no status names the Retry-After that set it (${toldBare?.message})`);
     noteRefusal(["r.example"], "rate_limited", 429, 30);
     const slow = await thrown(politeTurnFor("https://r.example/"));
     now += 31_000;

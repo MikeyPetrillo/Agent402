@@ -59,7 +59,7 @@ async function politeTurn(host, signal, page = "") {
   const e = politeEntry(host);
   if (e.stopUntil > now) {
     const retryAfter = Math.ceil((e.stopUntil - now) / 1000);
-    throw bad(`Polite mode: ${host} refused an earlier read (${e.upstreamStatus ? `HTTP ${e.upstreamStatus}` : "a bot check"}), so no request is sent to it for ${retryAfter} more second(s)`, 422,
+    throw bad(`Polite mode: ${host} refused an earlier read (${e.upstreamStatus ? `HTTP ${e.upstreamStatus}` : "a Retry-After"}), so no request is sent to it for ${retryAfter} more second(s)`, 422,
       { pageStatus: e.pageStatus, attribution: "upstream", hint: "polite-stop", retryAfter, ...(e.upstreamStatus ? { upstreamStatus: e.upstreamStatus } : {}) });
   }
   const wait = Math.max(0, e.nextAt - now);
