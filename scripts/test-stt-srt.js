@@ -162,7 +162,7 @@ for (const slug of ["transcribe", "transcribe-pro", "transcribe-long"]) {
   ok(!/settleBeforeUpstream|fetch\(/.test(readFileSync(new URL("../src/tools/srt-cues.js", import.meta.url), "utf8").replace(/^\s*\/\/.*$/gm, "")), "the cue builder makes no request and touches no settle point");
   const withSrt = src.slice(src.indexOf("function withSrt("), src.indexOf("function withSrt(") + 400);
   ok(/out\.srt = wordsToSrt\(out\.words/.test(withSrt) && !/await|fetch/.test(withSrt), "srt is added to the served answer from its own words, with no further call");
-  const PRICES = { transcribe: "$0.028", "transcribe-pro": "$0.100", "transcribe-long": "$0.200", "v1-audio-transcriptions": "$0.028", "v1-audio-transcriptions-pro": "$0.100" };
+  const PRICES = { transcribe: "$0.020", "transcribe-pro": "$0.100", "transcribe-long": "$0.200", "v1-audio-transcriptions": "$0.020", "v1-audio-transcriptions-pro": "$0.100" };
   for (const [slug, price] of Object.entries(PRICES)) {
     const t = bySlug[slug];
     ok(t.price === price, `${slug}: the price is unchanged (${t.price})`);

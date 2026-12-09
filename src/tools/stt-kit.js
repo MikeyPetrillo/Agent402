@@ -4,7 +4,7 @@
 // Env-gated: no key for either → 503.
 //
 // Tiers:
-//   transcribe      $0.028 - gpt-transcribe  (4 min max)
+//   transcribe      $0.020 - gpt-transcribe  (4 min max)
 //   transcribe-pro  $0.10  - gpt-transcribe  (10 min max)
 //   transcribe-long $0.20  - gpt-transcribe  (30 min max; listed only with
 //                            TRANSCRIBE_LONG=on, see sttLongEnabled)
@@ -113,11 +113,13 @@ export const STT_MARGIN = 0.7;
 // time on a thirty-minute file is NOT measured here (no paid call was made):
 // one supervised paid run measures it before the switch goes on.
 export const STT_TIERS = Object.freeze({
-  // The four-minute tier is priced at the cost floor rule: the lowest tenth
-  // of a cent at or above (the cap at the dearest model it serves, named
-  // additions included, plus one facilitator settlement) / STT_MARGIN.
-  // scripts/test-pricing-margin.js (the cost floor rule) pins it.
-  transcribe:       Object.freeze({ model: "gpt-transcribe", diarizeModel: DIARIZE_MODEL, maxMinutes: 4, priceUsd: 0.028 }),
+  // The four-minute tier is held under its cost floor by owner decision
+  // 2026-12-08 ("cheap front door beats thin margin"): its worst case (the
+  // cap at the dearest model it serves) plus one facilitator settlement stays
+  // under the price, not inside STT_MARGIN of it, and a named addition that
+  // does not fit the margin bound at this price is not served here
+  // (sttAdditions). scripts/test-pricing-margin.js holds both.
+  transcribe:       Object.freeze({ model: "gpt-transcribe", diarizeModel: DIARIZE_MODEL, maxMinutes: 4, priceUsd: 0.020 }),
   "transcribe-pro": Object.freeze({ model: "gpt-transcribe", diarizeModel: DIARIZE_MODEL, maxMinutes: 10, priceUsd: 0.10 }),
   "transcribe-long": Object.freeze({ model: "gpt-transcribe", diarizeModel: DIARIZE_MODEL, maxMinutes: 30, priceUsd: 0.20, codec: "opus", upstreamCapMs: Object.freeze({ default: 140_000, diarize: 140_000 }) }),
 });
@@ -942,7 +944,7 @@ export const STT_TOOLS_BASE = [
     name: "Speech-to-text",
     slug: "transcribe", aliases: ["speech-to-text", "stt", "transcription"],
     category: "ai",
-    price: "$0.028",
+    price: "$0.020",
     description:
       "Transcribe audio to text with the gpt-transcribe model. Provide a URL to an audio file (mp3, wav, m4a, etc.) and get back the transcript. Add diarize:true for speaker labels, word timestamps and a language confidence score (the scribe-v2 model, same price). No API key needed; pay per call via x402. Max 4 minutes of audio, 25 MB file size; /api/transcribe-pro takes the same models to 10 minutes." + SRT_NOTE + TRIM_NOTE + RETRY_NOTE,
     tags: [...SHARED_TAGS, "gpt-transcribe"],
@@ -1012,7 +1014,7 @@ export const STT_TOOLS_BASE = [
     name: "Transcribe (OpenAI-compatible)",
     slug: "v1-audio-transcriptions",
     category: "ai",
-    price: "$0.028",
+    price: "$0.020",
     description:
       "OpenAI's own transcription wire: POST multipart/form-data with a `file` part and get the transcript back. Point any Whisper-shaped SDK at this gateway and pay per call with USDC, no account and no API key. Same model and same four-minute cap as /api/transcribe, which takes a URL instead of an upload; /v1/pro/audio/transcriptions takes it to ten minutes." + RETRY_NOTE + WIRE_SRT_NOTE,
     tags: [...SHARED_TAGS],

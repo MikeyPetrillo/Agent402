@@ -176,7 +176,7 @@ is charged without the answer (the charge is recorded as owed and reviewed for a
 | `POST /v1/pro/images/edits` | $0.06 | higher-fidelity image edit (model-backed), same `images.edit` wire: one to four references in, one JPEG out from one model with no failover, for a series that keeps one character or style |
 | `POST /v1/videos/generations` | $0.25 | text-to-video: one 720p clip, MP4 inline base64, 16:9 (default) or 9:16, or 1:1, 4:3, 3:4, 3:2 or 2:3 from the second model; 4 silent seconds unless the body sets `seconds` (4 to 10) or `audio: true`, each priced per second and quoted in the 402 |
 | `POST /v1/videos/clip` | $0.25 | the default text-to-video clip (4 silent seconds, 720p) at a fixed price, paid over x402 on an EVM chain |
-| `POST /v1/audio/transcriptions` | $0.028 | speech-to-text, OpenAI transcription wire: multipart `file` in, transcript out, recordings up to four minutes |
+| `POST /v1/audio/transcriptions` | $0.020 | speech-to-text, OpenAI transcription wire: multipart `file` in, transcript out, recordings up to four minutes |
 | `POST /v1/pro/audio/transcriptions` | $0.10 | the same model for recordings up to ten minutes |
 | `POST /v1/audio/speech` | $0.06 | text-to-speech, OpenAI `audio.speech.create()` wire - up to 2,000 chars in, raw mp3 (default) or pcm bytes out, five-model failover chain |
 
