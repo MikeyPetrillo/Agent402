@@ -14008,7 +14008,10 @@ function isMachinePath(path) {
   return p.startsWith("/api") || p.startsWith("/v1") || p.startsWith("/mcp") || p.startsWith("/__operator") || (REFERRAL_GATE !== null && p.startsWith("/ref/"));
 }
 app.use((req, res) => {
-  const wantsJson = isMachinePath(req.path) || req.accepts(["html", "json"]) === "json";
+  const machine = isMachinePath(req.path);
+  // A page path answers HTML or JSON by Accept, so the answer varies on it.
+  if (!machine) res.vary("Accept");
+  const wantsJson = machine || req.accepts(["html", "json"]) === "json";
   if (wantsJson) {
     // An unknown /api path is almost always a retired tool or a guessed slug
     // (four indexers probed soundex, string-similarity, uuid-v5 and ~25 old
@@ -14081,7 +14084,10 @@ app.use((err, req, res, _next) => {
   if (status === 400 && err?.type === "entity.parse.failed" && req.path.startsWith("/mcp")) {
     return res.status(400).json({ jsonrpc: "2.0", error: { code: -32700, message: "Parse error" }, id: null });
   }
-  const wantsJson = isMachinePath(req.path) || req.accepts(["html", "json"]) === "json";
+  const machinePath = isMachinePath(req.path);
+  // A page path answers HTML or JSON by Accept, so the answer varies on it.
+  if (!machinePath) res.vary("Accept");
+  const wantsJson = machinePath || req.accepts(["html", "json"]) === "json";
   if (wantsJson) {
     // A 413 on a flat LLM tier is an agent with a big prompt (one client hit
     // it five times in 30 minutes, 2026-08-28): say where big bodies go.
