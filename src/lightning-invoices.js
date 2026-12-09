@@ -66,6 +66,7 @@ function memoryBackend() {
     async ready() {},
     async insert(r) { if (rows.has(r.payment_hash)) return false; rows.set(r.payment_hash, { ...r }); return true; },
     async get(h) { const r = rows.get(h); return r ? { ...r } : null; },
+    async getMany(hs) { return hs.map((h) => rows.get(h)).filter(Boolean).map((r) => ({ ...r })); },
     async claim(h, { now, country, surface }) {
       const r = rows.get(h);
       if (!r || r.consumed_at != null) return r ? { ...r, __taken: true } : null;
@@ -123,6 +124,7 @@ function pgBackend() {
       return q.rowCount === 1;
     },
     async get(h) { await ensure(); const q = await stateQuery(`SELECT * FROM ${T()} WHERE payment_hash = $1`, [h]); return q.rows[0] || null; },
+    async getMany(hs) { await ensure(); const q = await stateQuery(`SELECT * FROM ${T()} WHERE payment_hash = ANY($1::text[])`, [hs], { idempotent: true }); return q.rows; },
     async claim(h, { now, country, surface }) {
       await ensure();
       const q = await stateQuery(`UPDATE ${T()} SET consumed_at = $2, country = $3, surface = $4 WHERE payment_hash = $1 AND consumed_at IS NULL RETURNING *`, [h, now, country, surface]);
@@ -152,6 +154,11 @@ export function createLightningInvoiceStore({ memory = !stateDbEnabled() } = {})
       return b.insert({ payment_hash: paymentHash, network, challenge_id: challengeId, wallet_id: walletId, invoice, sats: Math.round(sats), usd_quote: usdQuote, rate_usd: rateUsd, rate_at: rateAt, route, slug, request_hash: requestHash, created_at: createdAt, expires_at: expiresAt });
     },
     async get(paymentHash) { return HASH_RE.test(String(paymentHash)) ? rowOf(await b.get(paymentHash)) : null; },
+    /** Several rows in one read (at most 1000 hashes; an unreadable hash is skipped). */
+    async getMany(paymentHashes) {
+      const hs = [...new Set((Array.isArray(paymentHashes) ? paymentHashes : []).map(String).filter((h) => HASH_RE.test(h)))].slice(0, 1000);
+      return hs.length ? (await b.getMany(hs)).map(rowOf) : [];
+    },
     /**
      * Spend an invoice for one run. { ok: true, row } for the one claim that
      * wins; { ok: false, reason: "unknown" | "consumed", row? } otherwise.

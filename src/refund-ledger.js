@@ -218,6 +218,11 @@ const owedNoticeQ = db.prepare("SELECT count(*) AS n, count(DISTINCT payer) AS b
 // A buyer's debt (our own synthetic rows left out) owed past the overdue age:
 // the refundsOwed word reads overdue (src/refunds-owed-word.js).
 const overdueOwedQ = db.prepare("SELECT count(*) AS n, min(createdAt) AS oldest FROM refunds WHERE status = 'owed' AND synthetic = 0 AND createdAt < ?");
+// The Lightning debts among them (network "lightning", keyed on the payment
+// hash): one waiting for its buyer to claim it (no refund invoice on file,
+// src/lightning-refunds.js) is not our delay, so the caller reads the claim
+// store and the alarm leaves those out of the overdue count.
+const overdueLightningQ = db.prepare("SELECT evidence FROM refunds WHERE status = 'owed' AND synthetic = 0 AND network = 'lightning' AND createdAt < ? ORDER BY createdAt ASC LIMIT ?");
 const stuckSendingQ = db.prepare("SELECT count(*) AS n FROM refunds WHERE status = 'sending' AND (claimedAt IS NULL OR claimedAt < ?)");
 const totalsQ = db.prepare(`
   SELECT status, count(*) AS n, sum(priceUsd) AS usd, sum(synthetic) AS synth
@@ -1263,7 +1268,7 @@ export function refundTotals() {
  *    mode, also until the first pull from Postgres has finished).
  * Counts are for the operator view only; the public view is the word.
  */
-export function refundAlarmStatus({ owedHours = 48, stuckMinutes = 30, noticeMinutes = 15, overdueDays = OWED_REFUND_OVERDUE_DAYS, now = Date.now() } = {}) {
+export function refundAlarmStatus({ owedHours = 48, stuckMinutes = 30, noticeMinutes = 15, overdueDays = OWED_REFUND_OVERDUE_DAYS, awaitingClaim = null, now = Date.now() } = {}) {
   if (USE_PG && !loaded) return { status: "unknown" };
   try {
     const owed = oldestOwedQ.get(now - owedHours * 3600_000);
@@ -1271,13 +1276,34 @@ export function refundAlarmStatus({ owedHours = 48, stuckMinutes = 30, noticeMin
     const notice = owedNoticeQ.get(now - noticeMinutes * 60_000);
     // A buyer's debt owed longer than overdueDays: the promise is a review
     // within OWED_REFUND_REVIEW_DAYS (src/settle-first-copy.js), so it pages
-    // as overdue before that passes.
+    // as overdue before that passes. A Lightning debt the claim store says is
+    // waiting on its buyer's claim (`awaitingClaim`: payment hashes, read by
+    // the caller, overdueLightningEvidence) waits on the buyer, not on us: it
+    // stays owed (and aging) but is not overdue.
     const overdue = overdueOwedQ.get(now - overdueDays * 86_400_000);
-    const status = stuck.n > 0 ? "stuck" : overdue.n > 0 ? "overdue" : owed.n > 0 ? "aging" : notice.n > 0 ? "owed" : "ok";
-    return { status, owedHours, stuckMinutes, noticeMinutes, overdueDays, agingCount: owed.n, stuckCount: stuck.n, overdueCount: overdue.n,
+    const waiting = awaitingClaimCount(awaitingClaim, now - overdueDays * 86_400_000);
+    const overdueN = Math.max(0, overdue.n - waiting);
+    const status = stuck.n > 0 ? "stuck" : overdueN > 0 ? "overdue" : owed.n > 0 ? "aging" : notice.n > 0 ? "owed" : "ok";
+    return { status, owedHours, stuckMinutes, noticeMinutes, overdueDays, agingCount: owed.n, stuckCount: stuck.n, overdueCount: overdueN, awaitingClaimCount: waiting,
       owedCount: notice.n, owedBuyers: notice.buyers,
       oldestOwedHours: owed.oldest ? Math.floor((now - owed.oldest) / 3600_000) : null };
   } catch { return { status: "unknown" }; }
+}
+
+/** The overdue Lightning debts' payment hashes (owed, a buyer's, owed longer
+ *  than overdueDays), oldest first, at most `limit`: the hashes the caller
+ *  looks up in the claim store before reading refundAlarmStatus. */
+export function overdueLightningEvidence({ overdueDays = OWED_REFUND_OVERDUE_DAYS, now = Date.now(), limit = 200 } = {}) {
+  if (USE_PG && !loaded) return [];
+  try { return overdueLightningQ.all(now - overdueDays * 86_400_000, Math.max(1, Math.min(1000, Number(limit) || 200))).map((r) => String(r.evidence)); } catch { return []; }
+}
+// How many of the overdue Lightning debts are in `awaiting` (a Set or list of
+// payment hashes): read from the same rows, so a hash that is not an overdue
+// owed Lightning row of a buyer counts for nothing.
+function awaitingClaimCount(awaiting, before) {
+  const set = awaiting instanceof Set ? awaiting : Array.isArray(awaiting) ? new Set(awaiting) : null;
+  if (!set || !set.size) return 0;
+  return overdueLightningQ.all(before, 100_000).filter((r) => set.has(String(r.evidence))).length;
 }
 
 const selectCreatedBetween = db.prepare(

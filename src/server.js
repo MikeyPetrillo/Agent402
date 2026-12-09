@@ -52,7 +52,7 @@ import { loopLagStatus, setStallContext, resetLoopLag, stallsInWindow, recentSta
 import { runAsJob, activeJobs } from "./active-jobs.js";
 import { contained, containedTurnsSummary, containedTurnsStatus } from "./contained-turn.js";
 import { isReadinessRead, readinessHolds, waitMsFrom, sinceProcessStartMs, directoryWaitMsFrom } from "./health-ready.js";
-import { installRequestTimingFetch, requestTimingMiddleware, routeTimings, requestsDuring, inFlightCount, responseCounts, currentRequestScope, markWarming, noteListening } from "./request-timing.js";
+import { installRequestTimingFetch, requestTimingMiddleware, routeTimings, requestsDuring, inFlightCount, responseCounts, currentRequestScope, markWarming, noteListening, buyerKeyOf } from "./request-timing.js";
 import { responseOff, responseOn, responseOnce } from "./response-events.js";
 import { toolFailureMonitor, setIdenticalAnswerReader } from "./tool-failure-monitor.js";
 import { salePathOf, saleRunKeyOf } from "./sale-path.js";
@@ -789,7 +789,7 @@ import { lightningWallet, lightningWalletState, lightningRefundWallet, probeLigh
 import { lightningInvoices } from "./lightning-invoices.js";
 import { btcUsdRate, createBtcUsdRate } from "./btc-usd-rate.js";
 import { mppSettledMethod, mppSettledWire, lightningPaymentOf } from "./mpp-settled-method.js";
-import { mountLightningRefunds } from "./lightning-refunds.js";
+import { mountLightningRefunds, refundsAwaitingClaim } from "./lightning-refunds.js";
 import { confirmTempoSettlement } from "./tempo-confirm.js";
 import { KIT } from "./tools/kit.js";
 import { redactSecrets } from "./tools/redact.js";
@@ -1256,7 +1256,7 @@ import { withBudgetCeiling } from "./upstream-deadline.js";
 import { settleBreakerOtherLane } from "./gateway-settle-breaker.js";
 import { PAID_QUOTE_TRUST_MINUTES } from "./paid-quote-trust.js";
 import { createTempoPushDebts, startTempoHeldClaimSweep, tempoLedgerPayerPending, whenTempoLedgerPayerKnown } from "./tempo-push-debts.js";
-import { refundLedgerBackend, recordRefundOwed, claimRefundForSend, markRefundPaid, releaseStuckSend, refundByEvidence, refundsByTransaction, refundByEvidenceFresh, voidOwedOnClaim, voidOwedOnResend, noteResendAnswerSent, voidOwedForServe, reopenHeldClaim, renoteVoidRefund, renoteOwedRefund, promoteOwedToHangup, restateOwedAsHandlerFailure, receiptProvesCharge, listRefunds, refundAlarmStatus, refundTotals, refundsCreatedBetween, refundLedgerFlush, owedRowsCreatedBy } from "./refund-ledger.js";
+import { refundLedgerBackend, recordRefundOwed, claimRefundForSend, markRefundPaid, releaseStuckSend, refundByEvidence, refundsByTransaction, refundByEvidenceFresh, voidOwedOnClaim, voidOwedOnResend, noteResendAnswerSent, voidOwedForServe, reopenHeldClaim, renoteVoidRefund, renoteOwedRefund, promoteOwedToHangup, restateOwedAsHandlerFailure, receiptProvesCharge, listRefunds, refundAlarmStatus, overdueLightningEvidence, refundTotals, refundsCreatedBetween, refundLedgerFlush, owedRowsCreatedBy } from "./refund-ledger.js";
 import { recordRefundOwedVerdict } from "./refund-ledger.js";
 import { refundsOwedWord } from "./refunds-owed-word.js";
 import { lastReportCutoff, unclaimedReportWordShared } from "./refund-dormancy.js";
@@ -5482,7 +5482,14 @@ app.get("/api/gateway-status", async (req, res) => {
     refundsOwed: await (async () => {
       const noticeMinutes = refundNoticeMinutes();
       const owedHours = Number(process.env.REFUND_OWED_ALARM_HOURS) || 48;
-      const r = refundAlarmStatus({ owedHours, noticeMinutes });
+      // An overdue Lightning debt whose buyer has not claimed it (no refund
+      // invoice on file, src/lightning-refunds.js) waits on the buyer, not on
+      // us: read from the claim store in one read, left out of the overdue
+      // count (still owed and aging). A store that does not answer leaves
+      // every such debt overdue.
+      const lnOverdue = overdueLightningEvidence();
+      const awaitingClaim = lnOverdue.length ? await refundsAwaitingClaim({ store: lightningInvoices(), hashes: lnOverdue }).catch(() => null) : null;
+      const r = refundAlarmStatus({ owedHours, noticeMinutes, awaitingClaim });
       const card = _humanCheckout ? await _humanCheckout.owedRefunds().catch(() => null) : [];
       // An AWS Marketplace payment that bought no answer and can no longer be
       // retried (src/aws-unanswered.js), on the same notice and aging, while
@@ -5689,7 +5696,7 @@ app.get("/api/gateway-status", async (req, res) => {
     // The word publicly; the figures for the operator.
     directUpstreamSpend: statusWord(directUpstreamSpendStatus, { full }),
     directUpstreamBalance: statusWord(directUpstreamBalanceStatus, { full }),
-    ...(await toolFailureMonitor().status({ full }).catch(() => ({ toolFailures: { status: "unknown" }, upstreamHealth: { status: "unknown" }, facilitatorFunds: { status: "unknown" }, solanaFeePayer: { status: "unknown" }, toolAnswers: { status: "unknown" }, buyerRefusals: { status: "unknown" } }))),
+    ...(await toolFailureMonitor().status({ full }).catch(() => ({ toolFailures: { status: "unknown" }, upstreamHealth: { status: "unknown" }, facilitatorFunds: { status: "unknown" }, solanaFeePayer: { status: "unknown" }, toolAnswers: { status: "unknown" }, buyerRefusals: { status: "unknown" }, ...(full ? { sellerFaults: { status: "unknown" } } : {}) }))),
   };
   // The legend: one sentence per word this answer holds, from one table
   // (src/gateway-status-legend.js). A public word the table lacks is logged once.
@@ -12981,6 +12988,17 @@ function noteTopBuyerFailure(req, res, slug, status, answer, sqlBusy = false) {
     if (sqlBusy) noteSqlBusy({ topBuyer: outside && isWatchedTopBuyer(payer), now: at });
   }, () => { if (sqlBusy) noteSqlBusy({ now: at }); });
 }
+// An outside seller's failure relayed by the router: the seller's host (as
+// the index lists it) and the buyer's keyed hash (the verified payer, else
+// the client address; never an address), for the monitor's sellerFaults.
+// Read only for a seller-fault outcome.
+function sellerFaultHostOf(res) {
+  return res.locals?.sellerFault === true && typeof res.locals.sellerHost === "string" ? res.locals.sellerHost : null;
+}
+function sellerFaultBuyerOf(req, res) {
+  if (res.locals?.sellerFault !== true) return null;
+  try { return buyerKeyOf(req, payerFromRequest(req)); } catch { return null; }
+}
 function noteToolOutcomeOnClose(req, res, slug, def = null) {
   if (req.__a402OutcomeNoted) return;
   req.__a402OutcomeNoted = true;
@@ -13006,7 +13024,7 @@ function noteToolOutcomeOnClose(req, res, slug, def = null) {
       // already stopped waiting for is counted there, once (onPaidCutoff).
       if (loopbackCallCut(req)) { /* counted by the connector */ }
       else {
-        toolFailureMonitor().noteTool(slug, status, { synthetic, shed: !!res.locals?.shed || drainSignal().aborted, sellerFault: res.locals?.sellerFault === true, path: salePathOf(req), rail: outcomeRailOf(req, res) });
+        toolFailureMonitor().noteTool(slug, status, { synthetic, shed: !!res.locals?.shed || drainSignal().aborted, sellerFault: res.locals?.sellerFault === true, sellerHost: sellerFaultHostOf(res), buyer: sellerFaultBuyerOf(req, res), path: salePathOf(req), rail: outcomeRailOf(req, res) });
         noteLoopbackCounted(req);
       }
       // onchain-sql's busy refusal (the handler marks the request scope),
@@ -13912,6 +13930,7 @@ for (const tool of ALL_KIT) {
       // An outside seller's own failure relayed by the router (route-execute
       // marks it): counted apart from this tool's own 5xx, never paged on.
       if (err?.sellerFault === true && status >= 500) res.locals.sellerFault = true;
+      if (err?.sellerFault === true && status >= 500 && typeof err.sellerHost === "string") res.locals.sellerHost = err.sellerHost;
       // A list still loading after a boot (a retry with Retry-After) is warming, not a failure.
       if (err?.warming === true && status === 503) markWarming(res);
       // A provider refusal that names a category about minors is a

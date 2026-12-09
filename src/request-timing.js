@@ -144,6 +144,15 @@ export function callerKeyOf(req) {
   const ip = String(req?.ip || req?.socket?.remoteAddress || "");
   return ip ? createHmac("sha256", callerSalt()).update(`caller-key|${ip}`).digest("hex").slice(0, 12) : null;
 }
+/** A buyer's key for counting distinct buyers (the failure monitor's seller
+ *  spread): a keyed hash of the verified payer when the request names one,
+ *  else of the client address (callerKeyOf). Never an address. An EVM payer
+ *  is read in one case; any other address is hashed as given. */
+export function buyerKeyOf(req, payer = null) {
+  const p = typeof payer === "string" ? payer.trim() : "";
+  if (p) return createHmac("sha256", callerSalt()).update(`buyer-key|${/^0x[0-9a-f]{40}$/i.test(p) ? p.toLowerCase() : p}`).digest("hex").slice(0, 12);
+  return callerKeyOf(req);
+}
 /** The current request's caller key, or null outside a request. */
 export function currentCallerKey() { return als.getStore()?.callerKey ?? null; }
 

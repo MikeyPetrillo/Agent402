@@ -813,6 +813,13 @@ function signedMicrosOf({ paymentRequired, selectedRequirements, paymentPayload 
   return Number(micros);
 }
 
+/** The accept the buy signs among those the guard let through: an exact one
+ *  when offered, else the first (an upto-only route). */
+export function preferExactAccept(_version, accepts) {
+  const list = Array.isArray(accepts) ? accepts : [];
+  return list.find((a) => a?.scheme === "exact") || list[0];
+}
+
 // One pay-capable fetch for whichever chain PAY_NETWORK selects. With a
 // `budget` (signedSpendBudget), every signature is capped by it and counted.
 async function buildPayFetch(budget = null) {
@@ -824,7 +831,10 @@ async function buildPayFetch(budget = null) {
 export async function buildPayClient(budget = null, { key = null } = {}) {
   assertOwnPaidTarget(TARGET, "refresh-bazaar");
   const { x402Client } = await import("@x402/core/client");
-  const client = disableVendorSpendControls(new x402Client());
+  // Exact first: a route that offers exact beside upto (a metered route lists
+  // upto first) is paid exact as before; a route that offers only upto
+  // (room-types-batch, which settles what its run spent) is paid upto.
+  const client = disableVendorSpendControls(new x402Client(preferExactAccept));
   const baseUsd = acceptCapUsd();
   const maxUsd = budget ? () => budget.signCapUsd(baseUsd) : baseUsd;
   // Only a refusal by amount marks the attempt (the guard also logs the
@@ -860,9 +870,17 @@ export async function buildPayClient(budget = null, { key = null } = {}) {
   } else {
     const { privateKeyToAccount } = await import("viem/accounts");
     const { registerExactEvmScheme } = await import("@x402/evm/exact/client");
+    const { UptoEvmScheme } = await import("@x402/evm/upto/client");
     const account = privateKeyToAccount(key || loadKey());
     registerExactEvmScheme(client, { signer: account });
-    guardCappedSigning(client, { maxUsd, networks: ["eip155:8453"], log });
+    // x402 upto on Base (a Permit2 signature): its signed maximum is held by
+    // the same guard as an exact signature, to the route's planned list price
+    // and what is left of the pass's cap, and the budget counts that maximum.
+    // Registered under the same network key as exact ("eip155:*"): a key of
+    // its own (eip155:8453) would be read first and hide exact on Base. The
+    // guard holds both schemes to Base.
+    client.register("eip155:*", new UptoEvmScheme(account));
+    guardCappedSigning(client, { maxUsd, networks: ["eip155:8453"], schemes: ["exact", "upto"], log });
     countSigned();
     console.log(`Paying via Base from ${account.address} …`);
   }

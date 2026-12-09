@@ -192,6 +192,8 @@ t node scripts/test-scan-state-version-pg.js
 t node scripts/test-revenue-ledger-pg.js
 t node scripts/test-revenue-ledger-enable-pg.js
 t node scripts/test-refund-ledger-pg.js
+# A Lightning refund waiting on its buyer's claim is owed, never overdue (REAL postgres: ledger and claim store)
+t node scripts/test-refunds-overdue-lightning-pg.js
 t node scripts/test-ledger-retention-pg.js
 # The payment refusal record on REAL postgres: repeats from two processes add to one row, the payer only as verified, a flood held to the day's cap, the operator filters, retention.
 t node scripts/test-payment-refusals-pg.js
