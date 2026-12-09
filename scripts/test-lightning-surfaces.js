@@ -55,7 +55,7 @@ const common = { MPP_SECRET_KEY: randomBytes(16).toString("hex"), AGENT402_OPERA
       ok(!/lightning/i.test(t), `off: ${p} does not name Lightning`);
     }
     const d = await lightningDoc(srv.url);
-    ok(d.status === 404 && !/Lightning \(sats\)<\/h1>/.test(d.body), `off: /docs/Lightning answers the docs not-found (${d.status})`);
+    ok(d.status === 404 && !/Lightning \(bitcoin\)<\/h1>/.test(d.body), `off: /docs/Lightning answers the docs not-found (${d.status})`);
     ok(!d.inSitemap, "off: the sitemap does not list /docs/Lightning");
     ok(!d.linked, "off: no docs page (sidebar or body) links to /docs/Lightning");
     const c = await fetch(`${srv.url}/api/lightning/refund-claim?paymentHash=${"0".repeat(64)}`);
@@ -91,7 +91,7 @@ try {
   }
   {
     const d = await lightningDoc(srv.url);
-    ok(d.status === 200 && /Lightning \(sats\)<\/h1>/.test(d.body), `on: /docs/Lightning is served (${d.status})`);
+    ok(d.status === 200 && /Lightning \(bitcoin\)<\/h1>/.test(d.body), `on: /docs/Lightning is served (${d.status})`);
     ok(d.inSitemap, "on: the sitemap lists /docs/Lightning");
     ok(d.linked, "on: the docs sidebar and pages link to /docs/Lightning");
   }

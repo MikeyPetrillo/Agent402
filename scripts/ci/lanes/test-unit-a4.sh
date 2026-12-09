@@ -57,6 +57,8 @@ t node scripts/test-lightning-phase2.js
 t node scripts/test-lightning-pay-copy.js
 # Lightning beside the other ways to pay: the homepage, /pricing and /api/rails name it only while a wire is on, with the wires, the floor read from the setting, the shared paid-before-the-run note and /docs/Lightning; rails and its counts unchanged; with every wire off each page is the on render less its Lightning fragments, byte for byte (offline, test wallet)
 t node scripts/test-lightning-listed.js
+# Lightning is bitcoin: every page in the sitemap, agent surface (llms, openapi, discovery, rails, conformance, the connector) and markdown file that names Lightning names bitcoin, beside its first mention on a page; JSON only has to name it (offline, test wallet, port 0)
+t node scripts/test-lightning-names-bitcoin.js
 # Lightning wallet service (services/lightning-wallet): unsigned, forged, tampered, stale and replayed requests refused 401 before the wallet, answers signed to their request (a changed or replayed answer is not read), bounded JSON bodies, no CORS, send ceilings, the entry never prints the seed or secret; driven by the main server's own client (offline, port 0)
 t node services/lightning-wallet/test.js
 # The wallet SDK and seed live in the wallet service only: no SDK in the root manifest or lockfile, none named under src/, the main image's context leaves the service out, the service pins the SDK exactly and builds from its lockfile (offline)

@@ -64,7 +64,7 @@ async function runClient(code, url) {
 
     // The wiki page itself is the software's documentation, scoped to the
   // switches like every other off-by-default option the sidebar lists.
-  ok(!docs.includes("To pay in sats"), "off: the /docs landing does not offer paying in sats");
+  ok(!/Bitcoin: <a [^>]*href="\/docs\/Lightning"/.test(docs), "off: the /docs landing does not point at the Lightning page");
     ok(/>01 \/ THE RULE</.test(page) && />04 \/ PREPAID CREDITS</.test(page) && />08 \/ WHERE TO CHECK</.test(page), "off: the sections are numbered as before, without a gap");
   } finally { await s.stop(); }
 }
@@ -79,10 +79,10 @@ try {
   ok(sec.includes("$0.004 or more") && sec.includes("payable for 8 minutes"), "on: the floor and the invoice's life are read from the settings");
   for (const w of ["MPP lightning", "x402 lnbtc", "L402"]) ok(sec.includes(`>${w}<`), `on: the table has the ${w} row`);
   ok(sec.includes("/api/lightning/refund-claim") && sec.includes("the id of the Payment challenge you paid") && sec.includes("extra.refundToken of the accepts entry you paid") && sec.includes("the macaroon you paid with"), "on: the refund claim names each wire's offerProof");
-  ok(/sats over Lightning, on routes priced \$0\.004 or more/.test(page), "on: the MPP methods table lists the lightning method");
+  ok(/bitcoin in sats over Lightning, on routes priced \$0\.004 or more/.test(page), "on: the MPP methods table lists the lightning method");
   ok(/<td[^>]*>[^<]*<span[^>]*>Lightning<\/span><\/td><td[^>]*>Paid before the run/.test(page), "on: the failed-call table has the Lightning row");
-  ok(llms.includes("**Lightning (sats, paid before the run).**") && llms.includes("/api/lightning/refund-claim") && llms.includes("lnbtc:000000000019d6689c085ae165831e93") && llms.includes("Authorization: L402"), "on: /llms-full.txt carries the paragraph");
-  ok(/Sats: <a [^>]*href="\/docs\/Lightning"/.test(docs), "on: the /docs landing points at the Lightning page");
+  ok(llms.includes("**Lightning (bitcoin in sats, paid before the run).**") && llms.includes("/api/lightning/refund-claim") && llms.includes("lnbtc:000000000019d6689c085ae165831e93") && llms.includes("Authorization: L402"), "on: /llms-full.txt carries the paragraph");
+  ok(/Bitcoin: <a [^>]*href="\/docs\/Lightning"/.test(docs), "on: the /docs landing points at the Lightning page");
 
   // The printed clients, run as printed.
   const blocks = preBlocks(sec);

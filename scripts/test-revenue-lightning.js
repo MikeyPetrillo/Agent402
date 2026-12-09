@@ -194,7 +194,7 @@ await check("/revenue: the L402 sale has its own section", () => {
 await check("/revenue: the headline counts the three outside Lightning sales, and no outside hash is on the page", () => {
   const hero = doc.querySelector("#rvExternal").textContent.replace(/\s+/g, " ");
   assert.match(hero, new RegExp(`^ ?${after.summary.allTimeExternalAllCount} external payments · \\$${after.summary.allTimeExternalAllUsd.toFixed(2)} revenue`));
-  assert.match(hero, /plus Lightning paid in sats/);
+  assert.match(hero, /plus bitcoin paid over Lightning/);
   assert.match(doc.querySelector("#rvThroughput").textContent, new RegExp(`${railThroughput({ allTime: after.summary, mpp: after.mpp }).total} settled transactions through our rails \\(x402 \\+ MPP \\+ L402\\)`));
   const html = doc.documentElement.outerHTML;
   for (const h of [HASH_X402, HASH_L402, HASH_MPP]) assert.ok(!html.includes(h.slice(0, 8)), "an outside buyer's payment hash is never shown");

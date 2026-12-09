@@ -61,7 +61,7 @@ export const LIGHTNING_EXPIRY_SKEW_MS = 60_000;
 /** How long the 402 waits for a fresh invoice before it goes out without one. */
 export const LIGHTNING_MINT_WAIT_MS = 1_500;
 /** The text every surface uses when Lightning is offered (the honesty line). */
-export const LIGHTNING_CHARGE_NOTE = "Lightning is paid before the tool runs; a run that then fails is recorded as owed and repaid in sats on your claim.";
+export const LIGHTNING_CHARGE_NOTE = "Lightning is paid in bitcoin before the tool runs; a run that then fails is recorded as owed and repaid in sats on your claim.";
 
 /** Why a route is not offered Lightning, or null when it is. */
 export function lightningOfferRefusal(item, { minUsd = lightningMinPriceUsd(), path = "" } = {}) {

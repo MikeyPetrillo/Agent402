@@ -1,4 +1,4 @@
-# Lightning (sats)
+# Lightning (bitcoin)
 
 > **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402 - see [[Paying with x402]] and [[Paying with MPP]]. Lightning rides on both, and on L402.
 

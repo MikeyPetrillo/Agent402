@@ -147,7 +147,7 @@ export const SWITCHED_RAIL_COMPONENTS = Object.freeze([
   }),
   Object.freeze({
     key: "rail_lightning",
-    label: "Lightning",
+    label: "Lightning (bitcoin)",
     blurb: "Real bitcoin settlement over Lightning, proven daily by the paid canary.",
     asset: "BTC",
     staleAfterMs: DAILY,

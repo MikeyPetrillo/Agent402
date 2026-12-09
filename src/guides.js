@@ -514,7 +514,7 @@ header names the key (\`kid\`) and the type \`${RECEIPT_TYP}\`. The record:
 | \`priceUsd\` | the price paid |
 | \`rail\`, \`network\` | how it was paid: x402, MPP, a credits key or a card |
 | \`payer\`, \`settlement\` | who paid, and the settlement reference (an on-chain transaction for a wallet payment) |
-| \`payTo\` | the address a wallet payment paid; absent for a card, a credits key or Lightning, and on receipts signed before the field was added |
+| \`payTo\` | the address a wallet payment paid; absent for a card, a credits key or bitcoin over Lightning, and on receipts signed before the field was added |
 | \`iat\`, \`id\`, \`replay\` | when it was signed, its id, and whether the answer was a replay of an earlier paid one |
 
 ## Check it with one free call

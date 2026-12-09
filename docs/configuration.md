@@ -724,7 +724,7 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
-| `LIGHTNING_INVOICE_EXPIRY_SECONDS` | How long a Lightning invoice (and its challenge) stays payable, in seconds (120 to 900). |  | `src/lightning-config.js` |
+| `LIGHTNING_INVOICE_EXPIRY_SECONDS` | How long a Lightning (bitcoin) invoice (and its challenge) stays payable, in seconds (120 to 900). |  | `src/lightning-config.js` |
 | `LIGHTNING_MEMORY_STORE` | on keeps Lightning invoices in memory; honored only with the test wallet outside production (test suites). |  | `src/lightning-config.js` |
 | `LIGHTNING_MINT_MAX_PER_IP_MIN` | Lightning invoices minted per client address per minute; past it only the Lightning option is left out of the 402. |  | `src/lightning-config.js` |
 | `LIGHTNING_MINT_MAX_PER_MIN` | Lightning invoices minted for everyone per minute; past it only the Lightning option is left out of the 402. |  | `src/lightning-config.js` |

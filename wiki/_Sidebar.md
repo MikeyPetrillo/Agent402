@@ -15,7 +15,7 @@
 - [[Ink (USDC)|Ink]]
 - [[Circle Gateway (batched USDC)|Circle-Gateway]]
 - [[Sessions and Channels|Sessions-and-Channels]]
-- [[Lightning (sats)|Lightning]]
+- [[Lightning (bitcoin)|Lightning]]
 - [[Credits keys|Credits]]
 - [[Paying with Compute]]
 - [[Buying at Volume|Buying-at-Volume]]
