@@ -8,7 +8,7 @@
 //   node scripts/test-image-gen-kit.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 process.env.OPENAI_API_KEY = "sk-test-not-a-real-key";
-const { IMAGE_GEN_TOOLS, TIERS, imageModerationStats, isModerationParamError, _resetImageModerationMemoForTest, MODERATION_RECHECK_MS } = await import("../src/tools/image-gen-kit.js");
+const { IMAGE_GEN_TOOLS, TIERS, imageModerationStats, isModerationParamError, _resetImageModerationMemoForTest, MODERATION_RECHECK_MS, DEFAULT_MODERATION } = await import("../src/tools/image-gen-kit.js");
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log("ok -", m); } else { fail++; console.log("FAIL -", m); } };
@@ -41,7 +41,7 @@ try {
   const prem = await call("image-gen-premium", { prompt: "apple" });
   ok(gen.req.model === "gpt-image-2.6-flare" && gen.req.quality === "low" && gen.req.size === "1024x1024" && gen.req.n === 1, "image-gen: gpt-image-2.6-flare, low, 1024x1024, n=1");
   ok(hd.req.model === "gpt-image-2.6-flare" && prem.req.model === "gpt-image-2.6-sunburst", "hd renders on flare, premium on sunburst (gpt-image-2's named replacements)");
-  ok([gen, hd, prem].every((x) => x.req.complexity === "low" && x.req.moderation === "low"), 'every tier sends complexity "low" (upstream default "high" plans longer) and moderation "low"');
+  ok([gen, hd, prem].every((x) => x.req.complexity === "low" && x.req.moderation === "auto"), 'every tier sends complexity "low" (upstream default "high" plans longer) and moderation "auto", the provider default');
   ok([gen, hd, prem].every((x) => x.out.model === x.req.model), "the answer names the model that rendered");
   ok(hd.req.quality === "medium" && hd.req.size === "1024x1024", "image-gen-hd: medium, 1024x1024");
   ok(prem.req.quality === "medium" && prem.req.size === "1536x1024", "image-gen-premium defaults to landscape 1536x1024");
@@ -85,14 +85,15 @@ try {
   console.warn = cw;
   ok(over.out.image && warns.length === 1 && /image-gen-premium .* billed above its bound/.test(warns[0]), "over-bound usage is logged once and the image is still returned");
 
-  // ---- moderation: "low" by default, "auto" on request ----
-  for (const t of IMAGE_GEN_TOOLS) ok((await call(t.slug, { prompt: "a" })).req.moderation === "low", `${t.slug}: sends moderation "low" by default`);
-  ok((await call("image-gen", { prompt: "a", moderation: "auto" })).req.moderation === "auto", 'a caller\'s moderation "auto" is sent as "auto"');
-  ok((await call("image-gen-hd", { prompt: "a", moderation: " LOW " })).req.moderation === "low", "moderation is read trimmed and case-insensitive");
-  ok((await call("image-gen", { prompt: "a", moderation: null })).req.moderation === "low", "a null moderation is the default");
+  // ---- moderation: "auto" (the provider default) by default, "low" on request ----
+  ok(DEFAULT_MODERATION === "auto", 'the default moderation level is "auto", the provider default');
+  for (const t of IMAGE_GEN_TOOLS) ok((await call(t.slug, { prompt: "a" })).req.moderation === "auto", `${t.slug}: sends moderation "auto" by default`);
+  ok((await call("image-gen", { prompt: "a", moderation: "low" })).req.moderation === "low", 'a caller\'s moderation "low" is sent as "low"');
+  ok((await call("image-gen-hd", { prompt: "a", moderation: " AUTO " })).req.moderation === "auto", "moderation is read trimmed and case-insensitive");
+  ok((await call("image-gen", { prompt: "a", moderation: null })).req.moderation === "auto" && (await call("image-gen", { prompt: "a", moderation: "" })).req.moderation === "auto", "a null or empty moderation is the default");
   for (const v of ["high", "none", 1, { toString: 5 }, ["auto"]]) {
     const e = await thrown("image-gen", { prompt: "a", moderation: v });
-    ok(e?.statusCode === 400 && e.message.includes('"moderation" must be one of low, auto') && sent.length === 0, `moderation ${JSON.stringify(v)} is a 400 naming the field and values, never sent upstream (${e?.statusCode} ${e?.message?.slice(0, 60)})`);
+    ok(e?.statusCode === 400 && e.message.includes('"moderation" must be one of auto, low') && sent.length === 0, `moderation ${JSON.stringify(v)} is a 400 naming the field and values, never sent upstream (${e?.statusCode} ${e?.message?.slice(0, 60)})`);
   }
 
   // ---- a model that does not take the parameter: one retry without it ----
@@ -102,7 +103,7 @@ try {
     upstream = [openAIError(400, { message: "Unknown parameter: 'moderation'.", type: "invalid_request_error", param: "moderation", code: "unknown_parameter" })];
     _resetImageModerationMemoForTest();
     const r = await call("image-gen", { prompt: "a" });
-    ok(r.out.image && sent.length === 2 && sent[0].body.moderation === "low" && !("moderation" in sent[1].body) && sent[1].body.prompt === "a" && sent[1].body.quality === "low",
+    ok(r.out.image && sent.length === 2 && sent[0].body.moderation === "auto" && !("moderation" in sent[1].body) && sent[1].body.prompt === "a" && sent[1].body.quality === "low",
       `an unknown-parameter 400 sends the same request once more without moderation and serves it (${sent.length} requests)`);
     // The model is remembered: its next request goes once, without the parameter.
     const r2 = await call("image-gen-hd", { prompt: "b" });
@@ -134,7 +135,7 @@ try {
       try {
         upstream = [];
         const r3 = await call("image-gen", { prompt: "c" });
-        ok(r3.out.image && sent.length === 1 && sent[0].body.moderation === "low", `after the recheck period the parameter is sent again (${JSON.stringify(sent[0]?.body?.moderation)})`);
+        ok(r3.out.image && sent.length === 1 && sent[0].body.moderation === "auto", `after the recheck period the parameter is sent again (${JSON.stringify(sent[0]?.body?.moderation)})`);
       } finally { Date.now = realNow; _resetImageModerationMemoForTest(); }
     }
     // Another 400 that names some other field is not a moderation fallback.
@@ -149,7 +150,7 @@ try {
   {
     upstream = [openAIError(400, { message: "Unknown parameter: 'complexity'.", type: "invalid_request_error", param: "complexity", code: "unknown_parameter" })];
     const r = await call("image-gen-premium", { prompt: "a" });
-    ok(r.out.image && sent.length === 2 && sent[0].body.complexity === "low" && !("complexity" in sent[1].body) && sent[1].body.moderation === "low" && sent[1].body.model === "gpt-image-2.6-sunburst",
+    ok(r.out.image && sent.length === 2 && sent[0].body.complexity === "low" && !("complexity" in sent[1].body) && sent[1].body.moderation === "auto" && sent[1].body.model === "gpt-image-2.6-sunburst",
       `a 400 naming complexity sends the same request once more without it and serves it (${sent.length} requests)`);
     upstream = [openAIError(400, { message: "Unknown parameter: 'complexity'.", param: "complexity", code: "unknown_parameter" }), openAIError(400, { message: "Unknown parameter: 'complexity'.", param: "complexity", code: "unknown_parameter" })];
     const e = await thrown("image-gen", { prompt: "a" });
@@ -199,21 +200,21 @@ try {
       upstream = [];
     }
     upstream = [openAIError(400, { message: "Your request was rejected as a result of our safety system.", type: "invalid_request_error", param: null, code: "content_policy_violation" })];
-    const e2 = await thrown("image-gen", { prompt: "a", moderation: "auto" });
-    ok(e2?.statusCode === 422 && sent.length === 1 && sent[0].body.moderation === "auto" && /This call chose moderation "auto", the stricter level; "low" is the default level\./.test(e2.message) && !/filters less strictly|try "low"|send "low"|use "low"/i.test(e2.message), `a "safety system" refusal on an auto call: 422, no retry, states the default and the stricter choice, with no advice to change the level (${e2?.message})`);
+    const e2 = await thrown("image-gen", { prompt: "a", moderation: "low" });
+    ok(e2?.statusCode === 422 && sent.length === 1 && sent[0].body.moderation === "low" && !/"auto"|"low"|filters less strictly|stricter/i.test(e2.message), `a "safety system" refusal on a low call: 422, no retry, with no advice to change the level (${e2?.message})`);
     // Never routed elsewhere: every request in the refusal went to the one images endpoint and model.
     ok(sent.every((x) => new URL(x.url).pathname === "/v1/images/generations" && [TIERS["image-gen-premium"].model, TIERS["image-gen"].model].includes(x.body.model)), "a refused prompt goes to no other model or endpoint");
     upstream = [];
     const after = imageModerationStats().sinceBoot;
-    ok(after.refusals.low - before.refusals.low === 2 && after.refusals.auto - before.refusals.auto === 1, `refusals are counted by level (${JSON.stringify(after.refusals)})`);
+    ok(after.refusals.auto - before.refusals.auto === 2 && after.refusals.low - before.refusals.low === 1, `refusals are counted by level (${JSON.stringify(after.refusals)})`);
     ok(JSON.stringify(imageModerationStats()).length < 200 && !/apple|violence/.test(JSON.stringify(imageModerationStats())), "the counters hold counts only, no prompt or category text");
   }
 
   // ---- published copy says what the handler does ----
   for (const t of IMAGE_GEN_TOOLS) {
     const p = t.discovery.inputSchema.properties.moderation;
-    ok(p?.enum?.join() === "low,auto" && /usage policies/.test(p.description) && /"low"/.test(t.description) && /usage policies still apply/.test(t.description), `${t.slug}: schema and description name moderation, its default and the provider's usage policies`);
-    ok(/"low" content filtering level is sent by default/.test(t.description) && /does not take the setting, the call runs at the provider's standard level/.test(t.description) && /does not take the setting, the call runs at the provider's standard level/.test(p.description), `${t.slug}: description and schema say low is sent by default and a model without the setting runs at the provider's standard level`);
+    ok(p?.enum?.join() === "auto,low" && /usage policies/.test(p.description) && /"low"/.test(t.description) && /"auto"/.test(t.description) && /usage policies still apply/.test(t.description), `${t.slug}: schema and description name moderation, its default and the provider's usage policies`);
+    ok(/default "auto" content filtering level is sent by default/.test(t.description) && /"auto" \(sent by default/.test(p.description) && !/"low" content filtering level is sent by default|"low" \(sent by default/.test(t.description + p.description) && /does not take the setting, the call runs at the provider's standard level/.test(t.description) && /does not take the setting, the call runs at the provider's standard level/.test(p.description), `${t.slug}: description and schema say auto is sent by default and a model without the setting runs at the provider's standard level`);
   }
   const pd = bySlug("image-gen-premium");
   ok(pd.discovery.output.example.size === "1536x1024" && pd.discovery.inputSchema.properties.orientation?.enum?.join() === "landscape,portrait,square", "premium example + schema match the handler (landscape default, three orientations)");

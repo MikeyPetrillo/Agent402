@@ -163,7 +163,7 @@ Every pack is **also a single paid endpoint**, `POST /api/skill/{slug}`, which r
 | Pack | Price | What it solves |
 |---|---|---|
 | [**media-pipeline**](https://agent402.tools/skills/media-pipeline) | $0.028 | "User uploaded a thing, normalize it before storing." Probe → decode → resize → thumbnail → convert. |
-| [**subtitle-pipeline**](https://agent402.tools/skills/subtitle-pipeline) | $0.028 | Audio URL to finished subtitles: transcribe the audio, emit SRT/WebVTT/JSON cues, and report length, reading time, and word count. |
+| [**subtitle-pipeline**](https://agent402.tools/skills/subtitle-pipeline) | $0.021 | Audio URL to finished subtitles: transcribe the audio, emit SRT/WebVTT/JSON cues, and report length, reading time, and word count. |
 | [**character-sheet**](https://agent402.tools/skills/character-sheet) | $0.099 | A character reference sheet for a picture book or any illustrated series, and its first page drawn from it (both model-backed), with the next page's request ready to send. |
 
 ## Search & citations (3)

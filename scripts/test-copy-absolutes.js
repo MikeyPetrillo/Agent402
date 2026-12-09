@@ -1107,7 +1107,7 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     "src/tools/cdp-kit.js": "1f443f83824d",
     "src/tools/decide-kit.js": "c75892754664",
     "src/tools/dub-kit.js": "1dd69d7461ab",
-    "src/tools/image-gen-kit.js": "9d54f4f59a97",
+    "src/tools/image-gen-kit.js": "2b7654c70174",
     "src/tools/llm-gateway-kit.js": "71fef294fd20",
     "src/tools/llm-images-fast-kit.js": "28e50891d34d",
     "src/tools/price-webhook-kit.js": "55e2ba78b2cf",

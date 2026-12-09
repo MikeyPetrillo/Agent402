@@ -26,10 +26,9 @@
 // tier carries its own upstream timeout and callers need a client timeout of
 // at least 60 s (75 s on premium).
 //
-// Moderation: every tier asks the images API for its "low" moderation level
-// (less restrictive filtering; the provider's usage policies still apply)
-// unless the caller sends `moderation: "auto"`, the provider's stricter
-// default. A refusal by the provider's content check is a 422 with reason
+// Moderation: every tier asks the images API for its "auto" moderation level,
+// the provider's default, unless the caller sends `moderation: "low"` (less
+// restrictive filtering; the provider's usage policies still apply). A refusal by the provider's content check is a 422 with reason
 // content_filtered and is never sent to another model or provider. Should the API answer 400
 // naming the `moderation` parameter (a model that does not take it), the same
 // request goes once more without the field, and that fallback is counted.
@@ -89,15 +88,15 @@ function sizeFor(input, tierSlug) {
   return sizes[o];
 }
 
-export const MODERATION_LEVELS = ["low", "auto"];
-export const DEFAULT_MODERATION = "low";
+export const MODERATION_LEVELS = ["auto", "low"];
+export const DEFAULT_MODERATION = "auto";
 
 function moderationFor(input) {
   const v = input.moderation;
   if (v === undefined || v === null || v === "") return DEFAULT_MODERATION;
   const m = typeof v === "string" ? v.trim().toLowerCase() : "";
   if (!MODERATION_LEVELS.includes(m)) {
-    throw bad(`"moderation" must be one of ${MODERATION_LEVELS.join(", ")} (low is the default; auto applies the provider's stricter filtering)`);
+    throw bad(`"moderation" must be one of ${MODERATION_LEVELS.join(", ")} (auto, the provider's default filtering, is the default; low filters less strictly)`);
   }
   return m;
 }
@@ -214,8 +213,7 @@ async function callOpenAI(prompt, size, tierSlug, moderation = DEFAULT_MODERATIO
   // The level the request actually ran under: the provider's default ("auto")
   // once the parameter has been dropped.
   let sentLevel = moderation;
-  let fellBack = false;
-  if (skipsModeration(tier.model)) { delete body.moderation; sentLevel = "auto"; fellBack = true; }
+  if (skipsModeration(tier.model)) { delete body.moderation; sentLevel = "auto"; }
 
   let res = await postImages(body, tier.timeoutMs, req);
   let text = await readUpstreamBody(res);
@@ -231,7 +229,6 @@ async function callOpenAI(prompt, size, tierSlug, moderation = DEFAULT_MODERATIO
       noModerationParam.set(tier.model, Date.now() + MODERATION_RECHECK_MS);
       delete body.moderation;
       sentLevel = "auto";
-      fellBack = true;
       res = await postImages(body, tier.timeoutMs, req);
       text = await readUpstreamBody(res);
     }
@@ -256,8 +253,7 @@ async function callOpenAI(prompt, size, tierSlug, moderation = DEFAULT_MODERATIO
       moderationStats.refusals[sentLevel]++;
       const cats = refusalCategories(msg);
       throw withProviderRefusal(markFiltered(bad(`The model's content check refused this prompt.${notChargedHere()} Rephrase the prompt and try again.`
-        + (cats ? ` Flagged: ${cats}.` : "")
-        + (moderation === "auto" && !fellBack ? ' This call chose moderation "auto", the stricter level; "low" is the default level.' : ""), 422)), text);
+        + (cats ? ` Flagged: ${cats}.` : ""), 422)), text);
     }
     // Reaching here means a remaining 4xx - the REQUEST was invalid (bad
     // temperature, unknown language code, oversized input), not the upstream.
@@ -315,8 +311,8 @@ function makeHandler(tierSlug) {
 
 const SHARED_TAGS = ["image", "ai", "generation", "openai", "text-to-image"];
 
-const MODERATION_PROP = { type: "string", enum: MODERATION_LEVELS, description: 'Content filtering level: "low" (sent by default, less restrictive) or "auto" (stricter). If the model does not take the setting, the call runs at the provider\'s standard level. The model provider\'s usage policies apply at either level; a prompt its content check refuses answers 422 with reason content_filtered and is not charged on x402.' + (SETTLE_FIRST_SENTENCE ? ` ${SETTLE_FIRST_SENTENCE}` : "") };
-const MODERATION_COPY = ` The less restrictive "low" content filtering level is sent by default (send moderation "auto" for stricter filtering); if the model does not take the setting, the call runs at the provider\'s standard level. The model provider\'s usage policies still apply, and a refused prompt answers 422 with reason content_filtered, not charged on x402. ${SETTLE_FIRST_SENTENCE}`;
+const MODERATION_PROP = { type: "string", enum: MODERATION_LEVELS, description: 'Content filtering level: "auto" (sent by default, the provider\'s default filtering) or "low" (less restrictive). If the model does not take the setting, the call runs at the provider\'s standard level. The model provider\'s usage policies apply at either level; a prompt its content check refuses answers 422 with reason content_filtered and is not charged on x402.' + (SETTLE_FIRST_SENTENCE ? ` ${SETTLE_FIRST_SENTENCE}` : "") };
+const MODERATION_COPY = ` The provider's default "auto" content filtering level is sent by default (moderation "low" filters less strictly); if the model does not take the setting, the call runs at the provider\'s standard level. The model provider\'s usage policies still apply, and a refused prompt answers 422 with reason content_filtered, not charged on x402. ${SETTLE_FIRST_SENTENCE}`;
 
 export const IMAGE_GEN_TOOLS = [
   {

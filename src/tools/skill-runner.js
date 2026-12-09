@@ -33,7 +33,7 @@ import { packAttributions, withAttributions } from "../data-attribution.js";
 import { safeFetch } from "./fetch-guard.js";
 import { photosFor, photoQuestion, rememberPageHtml, roomTypesAnswer } from "./room-rows.js";
 import { politeTurnFor } from "./polite-hosts.js";
-import { roomTypesBatchDef, listsPages, ROOM_TYPES_BATCH_SLUG, ROOM_TYPES_BATCH_ROUTE, ROOM_TYPES_BATCH_POINTER } from "./room-types-multi.js";
+import { roomTypesBatchDef, roomTypesBatchListed, listsPages, ROOM_TYPES_BATCH_SLUG, ROOM_TYPES_BATCH_ROUTE, ROOM_TYPES_BATCH_POINTER } from "./room-types-multi.js";
 import { assertRobotsAllow } from "./robots-gate.js";
 import { capturePostHogPackStep } from "../posthog.js";
 import { callerInputError } from "../caller-input-errors.js";
@@ -2535,9 +2535,9 @@ function withPackExtras(pack, def, { getCatalog, inlineHandlers, packIndex, onSt
   const single = def.handler;
   const packDef = {
     ...def,
-    description: `${def.description} ${ROOM_TYPES_BATCH_POINTER}`,
+    description: roomTypesBatchListed() ? `${def.description} ${ROOM_TYPES_BATCH_POINTER}` : def.description,
     handler: async (input, req) => {
-      if (listsPages(input)) throw Object.assign(new Error(`"urls" is taken by ${ROOM_TYPES_BATCH_ROUTE.replace("POST ", "")} (${ROOM_TYPES_BATCH_SLUG}), the multi-page form of this pack; send one page here as "url".${notChargedHere()}`), { statusCode: 400 });
+      if (listsPages(input)) throw Object.assign(new Error(`${roomTypesBatchListed() ? `"urls" is taken by ${ROOM_TYPES_BATCH_ROUTE.replace("POST ", "")} (${ROOM_TYPES_BATCH_SLUG}), the multi-page form of this pack; send` : "This pack reads one room page: send"} one page here as "url".${notChargedHere()}`), { statusCode: 400 });
       return single(input, req);
     },
   };
@@ -2550,7 +2550,8 @@ function withPackExtras(pack, def, { getCatalog, inlineHandlers, packIndex, onSt
       onStepError: typeof onStepError === "function" ? (fact) => onStepError(req, fact) : null,
     })),
   });
-  return [packDef, batch];
+  // Listed only where x402 upto is offered (roomTypesBatchListed).
+  return roomTypesBatchListed() ? [packDef, batch] : [packDef];
 }
 
 // Catalog slugs ("skill-<pack>") of the packs that run at least one
