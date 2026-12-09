@@ -345,10 +345,28 @@ try {
     rowsPerDay = 0;
     const zr = paid();
     const zp = await sql(days(7), zr);
-    const unread = zp.windowed.days - zp.windowed.daysRead;
-    ok(zp.rowCount === 0 && zp.complete === false && unread > 0 && zp.unreadShare?.read === zp.windowed.daysRead && zp.unreadShare.of === zp.windowed.days && zp.unreadShare.unit === "days" && zp.payment === "exact"
-      && Math.abs(zp.owedUsd - Math.round(0.03 * unread / zp.windowed.days * 1e6) / 1e6) < 1e-9 && zp.refund === "owed" && typeof zp.refundStatusUrl === "string" && zr.__onSettled?.length === 1,
-      `a zero-row partial walk owes back the days it did not read (${zp.windowed.daysRead} of ${zp.windowed.days} read, owed ${zp.owedUsd})`);
+    // The share is measured against the days one call can read
+    // (SQL_WINDOW_MAX_QUERIES - 1), never the range the buyer named: a walk
+    // that read every day one call reads owes nothing back, however long the
+    // range (a 7-day range or a 31-day one).
+    const perCall = SQL_WINDOW_MAX_QUERIES - 1;
+    ok(zp.rowCount === 0 && zp.complete === false && zp.windowed.stoppedBy === "query-limit" && zp.windowed.daysRead === perCall && zp.unreadShare?.read === perCall && zp.unreadShare.of === perCall && zp.unreadShare.unit === "days" && zp.payment === "exact"
+      && zp.owedUsd === 0 && !("refund" in zp) && !zr.__onSettled,
+      `a walk stopped at the per-call limit owes nothing back (${zp.windowed.daysRead} of ${zp.windowed.days} days read, share of ${zp.unreadShare?.of}, owed ${zp.owedUsd})`);
+    reset();
+    rowsPerDay = 0;
+    const lr = paid();
+    const lp = await sql(days(31), lr);
+    ok(lp.windowed?.stoppedBy === "query-limit" && lp.windowed.days > 30 && lp.owedUsd === 0 && !lr.__onSettled, `a 31-day range read to the per-call limit owes nothing back either (${lp.windowed?.daysRead} of ${lp.windowed?.days}, owed ${lp.owedUsd})`);
+    // A walk stopped early owes the per-call days it did not reach.
+    reset();
+    rowsPerDay = 0;
+    failDay = new Date(dayWindowPlan(days(7)).spans[1].from).toISOString().slice(0, 10);
+    const er = paid();
+    const ep = await sql(days(7), er);
+    const unread = perCall - ep.windowed.daysRead;
+    ok(ep.windowed.daysRead === 1 && unread > 0 && ep.unreadShare?.of === perCall && Math.abs(ep.owedUsd - Math.round(0.03 * unread / perCall * 1e6) / 1e6) < 1e-9 && ep.refund === "owed" && typeof ep.refundStatusUrl === "string" && er.__onSettled?.length === 1,
+      `a walk the service stopped after ${ep.windowed.daysRead} day owes back the per-call days it did not read (owed ${ep.owedUsd}, share of ${ep.unreadShare?.of})`);
     reset();
     const fr = paid();
     const full = await sql(await twoDayRange(), fr);

@@ -1401,8 +1401,14 @@ async function dayWindowAnswer(plan, body, queries, whole, route = SQL_ROUTE, re
   // A walk that ended early (not one cut at the row cap, which read what it
   // returns) owes back the days it did not read (src/unread-share.js), with
   // or without rows in the days it read.
+  // The share is measured against the days ONE call can read (at most
+  // SQL_WINDOW_DAYS_PER_CALL), never the range the buyer named: a long range
+  // read to the per-call limit was served what the price buys, so it owes
+  // nothing back, and a walk stopped early owes the days of that limit it did
+  // not reach.
   if (complete || cut) return answer;
-  const { fields, apply } = await unreadShare(req, { slug: "onchain-sql", listPriceUsd: listPriceUsdOf(CDP_TOOLS.find((t) => t.slug === "onchain-sql")?.price), read, of: plan.spans.length, unit: "days", note: `walk stopped by ${stopped || "?"}` });
+  const ofDays = Math.min(plan.spans.length, SQL_WINDOW_DAYS_PER_CALL);
+  const { fields, apply } = await unreadShare(req, { slug: "onchain-sql", listPriceUsd: listPriceUsdOf(CDP_TOOLS.find((t) => t.slug === "onchain-sql")?.price), read: Math.min(read, ofDays), of: ofDays, unit: "days", note: `walk stopped by ${stopped || "?"}` });
   return apply({ ...answer, ...fields });
 }
 
