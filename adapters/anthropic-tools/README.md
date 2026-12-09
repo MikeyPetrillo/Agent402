@@ -13,7 +13,7 @@ Formerly `agent402-anthropic-tools`: the same API under a new name. Change the d
 - **Zero new infra.** Get back a ready-to-pass `tools` array for the Messages API.
 - **Free tools need no wallet.** The compute-payable tools settle with a built-in proof-of-work; the flagships in the default set and other wallet-only tools take a payment-wrapped `fetch`.
 - **Wallet-only tools optional.** Pass an `@x402/fetch`-wrapped fetch to use the full catalog.
-- **Small by default.** Three catalog tools and the flagships, well under 128 tools; the rest of the catalog is one `catalog_call` away, and `fullCatalog: true` lists all of it.
+- **Small by default.** Three catalog tools and the flagships, far below the tool-list caps many model hosts set; the rest of the catalog is one `catalog_call` away, and `fullCatalog: true` lists all of it.
 
 ## Install
 
@@ -63,10 +63,10 @@ const { tools, execute } = await agent402Tools({ slugs: ["hash", "uuid", "json-t
 
 ## Default tool set
 
-Called without `slugs`, `agent402Tools()` returns a small default set, well under 128 tools: `catalog_search`, `catalog_find` and `catalog_call`, plus the flagship tools the hosted MCP connector lists (those the catalog serves). `catalog_call` runs any other catalog tool by slug, so the whole catalog stays one call away, and `execute(name, args)` runs the three catalog tools too. Most flagships need a wallet: pass `fetch` to pay them, or `freeOnly: true` to leave them out.
+Called without `slugs`, `agent402Tools()` returns a small default set, far below the tool-list caps many model hosts set: `catalog_search`, `catalog_find` and `catalog_call`, plus the flagship tools the hosted MCP connector lists (those the catalog serves). `catalog_call` runs any other catalog tool by slug, so the whole catalog stays one call away, and `execute(name, args)` runs the three catalog tools too. Most flagships need a wallet: pass `fetch` to pay them, or `freeOnly: true` to leave them out.
 
 - `slugs: [...]` lists exactly those catalog tools.
-- `fullCatalog: true` lists every catalog tool instead. It is opt-in: many model hosts cap or degrade a tool list above 128 tools.
+- `fullCatalog: true` lists every catalog tool instead. It is opt-in: many model hosts cap or degrade a long tool list.
 - `freeOnly` defaults to true for a `slugs` or `fullCatalog` list (only the tools that run free with proof of work); the default set keeps its flagships unless you pass `freeOnly: true`.
 
 ```js

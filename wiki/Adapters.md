@@ -30,7 +30,7 @@ Sources live at [`adapters/`](https://github.com/MikeyPetrillo/Agent402/tree/mai
 
 The adapters come in two shapes.
 
-**Catalog tools** (`agent402-function-calling`, `agent402-messages-tools`, `agent402-function-tools`, `agent402-agent-loop-tools`) turn catalog tools into native tool objects, one per slug. By default they return a small set, well under 128 tools: `catalog_search`, `catalog_find` and `catalog_call`, plus the flagship tools the hosted MCP connector lists. `catalog_call` runs any other catalog tool by slug. `slugs` lists exactly the tools you pick, and `fullCatalog: true` lists every catalog tool (opt-in: many model hosts cap or degrade a list above 128 tools):
+**Catalog tools** (`agent402-function-calling`, `agent402-messages-tools`, `agent402-function-tools`, `agent402-agent-loop-tools`) turn catalog tools into native tool objects, one per slug. By default they return a small set, far below the tool-list caps many model hosts set: `catalog_search`, `catalog_find` and `catalog_call`, plus the flagship tools the hosted MCP connector lists. `catalog_call` runs any other catalog tool by slug. `slugs` lists exactly the tools you pick, and `fullCatalog: true` lists every catalog tool (opt-in: many model hosts cap or degrade a long tool list):
 
 ```ts
 agent402Tools(opts?: {
