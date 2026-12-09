@@ -288,5 +288,16 @@ const A = "0x" + "a".repeat(40), B = "0x" + "b".repeat(40), C = "0x" + "c".repea
   ok(run({ tz: "Europe/Rome", stored: "granted" }).tags() === 1 && run({ stored: "denied" }).tags() === 0, "control: a stored choice is read in either direction");
 }
 
+// The footer's analytics choices button keeps a visible keyboard focus ring:
+// no inline style resets it, and the page's style draws the ring.
+{
+  const { readFileSync } = await import("node:fs");
+  const html = readFileSync(new URL("./public/index.html", import.meta.url), "utf8");
+  const button = /<button[^>]*data-analytics-choices[^>]*>/.exec(html)?.[0] || "";
+  ok(button && !/\bstyle=/.test(button) && /class="choices"/.test(button)
+    && /footer \.choices:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--accent\)[^}]*outline-offset:\s*2px/.test(html),
+    `the analytics choices button shows a focus ring on keyboard focus (${button})`);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
