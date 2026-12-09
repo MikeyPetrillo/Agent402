@@ -308,6 +308,23 @@ const fetchedOff = () => fetched.filter((h) => new URL(h).origin !== SITE);
     await flush();
     ok(rows().length === 3, "control: another settlement books its own row");
   }
+  // A Tempo charge settled the quote too: the pages never requested are owed
+  // to the chain-read sender, keyed <tx>#unread; a card payment keeps the
+  // quote and says so (src/unread-share.js).
+  small();
+  {
+    const TEMPO_TX = `0x${"7e".repeat(32)}`, TEMPO_PAYER = "0x00000000000000000000000000000000000000dd";
+    const tq = { headers: {}, header: () => undefined, tempoSettled: true, mppTempoPushHash: TEMPO_TX, mppTempoLedgerPayer: TEMPO_PAYER, __meteredQuoteUsd: 100 * PER_PAGE_USD };
+    const tr = await tool.handler({ url: SITE, maxPages: 100, sitemapFirst: false }, tq);
+    ok(tr.pricing.payment === "tempo" && tr.pricing.chargedUsd === 100 * PER_PAGE_USD && tr.pricing.owedUsd === owed && tr.pricing.refund === "owed" && tq.__onSettled?.length === 1, `tempo: the pages never requested are owed (${JSON.stringify(tr.pricing)})`);
+    settle(tq, true, { statusCode: 200, getHeader: () => undefined });
+    await flush(); await flush();
+    const trow = listRefunds({ status: "owed" }).find((x) => x.evidence === `${TEMPO_TX}#unread`);
+    ok(trow && Math.abs(trow.priceUsd - owed) < 1e-9 && trow.payer === TEMPO_PAYER && trow.note.startsWith("site-crawl-large-unread: 4 of 100"), `tempo: booked owed to the sender under <tx>#unread (${JSON.stringify(trow)})`);
+    const cq = { headers: {}, header: () => undefined, stripeSettled: true, __meteredQuoteUsd: 100 * PER_PAGE_USD };
+    const cr = await tool.handler({ url: SITE, maxPages: 100, sitemapFirst: false }, cq);
+    ok(cr.pricing.payment === "card" && cr.pricing.owedUsd === 0 && cr.pricing.refund === "not-repayable-on-this-rail" && !cq.__onSettled, `control: a card payment keeps the quote and says so (${JSON.stringify(cr.pricing)})`);
+  }
   // (4) Control: with no payer in the receipt, the signed authorization's signer.
   {
     const q = mkReq({ quote: 100 * PER_PAGE_USD });

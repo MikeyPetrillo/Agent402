@@ -38,7 +38,7 @@ import { attribute, creditAnswers, COINGECKO_CREDIT } from "../data-attribution.
 import { markResaleComputed, markResaleCleared, MARKET_DATA_CLEARANCE } from "../resale-terms.js";
 import { underBudgetAll, PAYMENT_WINDOW_BUDGET_MS, budgetSpent, currentBudget } from "../upstream-deadline.js";
 import { partialFields } from "../partial-answer.js";
-import { unreadShare, listPriceUsdOf } from "../unread-share.js";
+import { unreadShare, listPriceUsdOf, unreadShareRule } from "../unread-share.js";
 
 const SOURCE = "coingecko";
 // How long each tool's upstream documents are kept (the shared response cache
@@ -457,7 +457,7 @@ const fundingScreener = {
   category: "crypto",
   price: "$0.005",
   description:
-    "Perpetual funding for one coin across every listed derivatives venue, computed in one call: open-interest-weighted and median funding, the dispersion between the highest and lowest venue, annualized carry, the share of venues paying positive funding, cross-venue basis, an open-interest size tier and how concentrated open interest is, with the highest and lowest venues ranked against the median: each venue's annualized rate (per-interval rate x 1095, rounded to 0.01), its gap to the median, its percentile among the venues, its share of open interest, its basis against the median basis and flags for extreme funding. Every figure is computed here, and the `method` field states each formula. Omit `coin` for a board of coins ranked by open interest, dispersion or funding. Venues under the open-interest floor are left out. Flags name measured conditions (wide dispersion, a sign split, concentrated open interest, extreme funding). Deterministic code over market data; refreshed every 30 minutes.",
+    "Perpetual funding for one coin across every listed derivatives venue, computed in one call: open-interest-weighted and median funding, the dispersion between the highest and lowest venue, annualized carry, the share of venues paying positive funding, cross-venue basis, an open-interest size tier and how concentrated open interest is, with the highest and lowest venues ranked against the median: each venue's annualized rate (per-interval rate x 1095, rounded to 0.01), its gap to the median, its percentile among the venues, its share of open interest, its basis against the median basis and flags for extreme funding. Every figure is computed here, and the `method` field states each formula. Omit `coin` for a board of coins ranked by open interest, dispersion or funding. Venues under the open-interest floor are left out. Flags name measured conditions (wide dispersion, a sign split, concentrated open interest, extreme funding). Deterministic code over market data; refreshed every 30 minutes. " + unreadShareRule("pages"),
   tags: ["crypto", "derivatives", "perpetuals", "funding", "funding-rate", "basis", "carry", "screener", "cross-exchange"],
   discovery: {
     input: { coin: "ETH" },

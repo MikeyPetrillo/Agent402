@@ -1104,7 +1104,7 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     "src/svm-layout-refusal.js": "3b7cebfee586",
     "src/tempo-buyer.js": "1407c610e202",
     "src/tools/attest-kit.js": "243d4273ba49",
-    "src/tools/cdp-kit.js": "ecc859236b97",
+    "src/tools/cdp-kit.js": "1f443f83824d",
     "src/tools/decide-kit.js": "c75892754664",
     "src/tools/dub-kit.js": "1dd69d7461ab",
     "src/tools/image-gen-kit.js": "9d54f4f59a97",

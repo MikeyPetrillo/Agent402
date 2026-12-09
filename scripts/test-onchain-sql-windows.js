@@ -325,7 +325,7 @@ try {
   }
   // ---- what a buyer reads before buying: the charge rule and the routes' terms ----
   {
-    const CHARGE = "A walk that read at least one day is a served answer, also when it holds no rows; one that ended early owes back the days it did not read: on an x402 exact payment those days are booked as a refund owed to the paying wallet (unreadShare, owedUsd and refundStatusUrl in the answer), a prepaid-credits call is debited the days read, and on any other rail the route's price is charged. A walk that read no day answers 422 and is not charged (a Tempo push payment is final before the call and is booked as owed).";
+    const CHARGE = 'A walk that read at least one day is a served answer, also when it holds no rows. A partial answer owes back the days it did not read (unreadShare, owedUsd, refundStatusUrl): booked as a refund owed to the paying wallet on an x402 exact payment or a Tempo charge, and on credits only the days read are debited; a card, Lightning, a Tempo session or an x402 channel call keeps the full charge (refund: "not-repayable-on-this-rail"). A walk that read no day answers 422 and is not charged (a Tempo push payment is final before the call and is booked as owed).';
     const t = CDP_TOOLS.find((x) => x.slug === "onchain-sql");
     for (const [where, text] of [["description", t.description], ["sql field", t.discovery.inputSchema.properties.sql.description]]) ok(text.includes(CHARGE), `onchain-sql: the ${where} states the charge rule`);
     // The partial note: the charge, and no rows named when there are none.

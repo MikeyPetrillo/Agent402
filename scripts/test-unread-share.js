@@ -26,7 +26,7 @@ const tmp = mkdtempSync(join(tmpdir(), "a402-unread-share-"));
 process.env.REFUND_DB_DIR = tmp;
 process.env.BASE_URL = "https://agent402.example";
 
-const { unreadShare, listPriceUsdOf, unreadPaymentKindOf, UNREAD_MIN_OWED_USD, __test } = await import("../src/unread-share.js");
+const { unreadShare, listPriceUsdOf, unreadPaymentKindOf, unreadShareRule, NOT_REPAYABLE, UNREAD_MIN_OWED_USD, __test } = await import("../src/unread-share.js");
 const ledger = await import("../src/refund-ledger.js");
 const { UNREAD_SHARE_CLASSES, isUnreadShareSlug, crawlUnreadBaseOf, CRAWL_UNREAD_SUFFIX } = await import("../src/tools/crawl-large-price.js");
 const { proofTxOf } = await import("./refund-run.js");
@@ -130,7 +130,7 @@ ok(listPriceUsdOf("$0.005") === 0.005 && listPriceUsdOf("$0.030") === 0.03 && li
 {
   const h = {};
   const req = { headers: h, header: () => undefined, creditsSettled: true, creditsPriceUsd: 0.03 };
-  ok(unreadPaymentKindOf(req) === "credits", "setup: a credits call");
+  ok((await unreadPaymentKindOf(req)) === "credits", "setup: a credits call");
   const { fields, apply } = await unreadShare(req, { slug: "onchain-sql", listPriceUsd: 0.03, read: 2, of: 3, unit: "days" });
   const answer = apply({ ...fields });
   ok(fields.chargedUsd === 0.02 && fields.owedUsd === 0 && answer.__actualChargeUsd === 0.02 && !req.__onSettled, `a credits call is debited the days read (${fields.chargedUsd})`);
@@ -141,6 +141,76 @@ ok(listPriceUsdOf("$0.005") === 0.005 && listPriceUsdOf("$0.030") === 0.03 && li
   const stepped = await runAsStep(() => unreadShare(parent, { slug: "onchain-sql", listPriceUsd: 0.03, read: 1, of: 3, unit: "days" }));
   ok(stepped.fields.owedUsd === 0 && !parent.__onSettled, "a step handed its parent's paid request owes nothing (the parent's payment is not this tool's)");
   ok(UNREAD_MIN_OWED_USD === 0.000001, "the smallest amount owed is one base unit");
+}
+
+// 7. Every rail the refund run repays (scripts/refund-run.js familyOf: evm,
+//    tempo, solana, stellar, algorand) books the unread share; a rail it cannot
+//    repay a share on keeps the full charge and says so.
+{
+  const { familyOf, normalizeNetwork } = await import("./refund-run.js");
+  const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64");
+  const x402On = (network, payer) => {
+    const h = { "payment-signature": b64({ x402Version: 2, accepted: { scheme: "exact", network }, payload: { transaction: "signed" } }) };
+    return { req: { headers: h, header: (n) => h[String(n).toLowerCase()] }, res: (tx) => ({ statusCode: 200, getHeader: (n) => (String(n).toLowerCase() === "payment-response" ? b64({ success: true, transaction: tx, network, payer }) : undefined) }) };
+  };
+  const RAILS = [
+    ["evm (Arbitrum)", "eip155:42161", "0x3333333333333333333333333333333333333333", () => nextTx()],
+    ["solana", "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp", "So1anaPayer11111111111111111111111111111", () => `5${"x".repeat(60)}${++txSeq}`],
+    ["stellar", "stellar:pubnet", "G" + "A".repeat(55), () => `${(++txSeq).toString(16).padStart(64, "d")}`],
+    ["algorand", "algorand:wGHE2Pwdvd7S12BL5FaOP20EGYesN73ktiC1qzkkit8=", "B".repeat(58), () => `ALGOTX${++txSeq}`],
+  ];
+  for (const [label, network, payer, mkTx] of RAILS) {
+    ok(familyOf(normalizeNetwork(network)) !== "unknown", `setup: the refund run repays on ${label} (${familyOf(normalizeNetwork(network))})`);
+    const { req, res } = x402On(network, payer);
+    const prevCharge = __test.setChargeOf(async (list) => list);
+    const { fields } = await unreadShare(req, { slug: "funding-screener", listPriceUsd: 0.005, read: 12, of: 24, unit: "pages" });
+    __test.setChargeOf(prevCharge);
+    ok(fields.payment === "exact" && fields.owedUsd === 0.0025 && fields.refund === "owed", `${label}: half owed in fields`);
+    const tx = mkTx();
+    runHooks(req, true, res(tx));
+    await flushHooks();
+    const row = (await (async () => { await ledger.refundLedgerFlush(); return ledger.listRefunds({ status: "all" }); })()).find((r) => r.slug === "funding-screener" && r.evidence.endsWith("#unread") && r.evidence.toLowerCase().startsWith(String(tx).toLowerCase()));
+    ok(row?.status === "owed" && Math.abs(row.priceUsd - 0.0025) < 1e-9 && row.payer === payer && row.network === network && proofTxOf(row).toLowerCase() === String(tx).toLowerCase(), `${label}: booked owed to the payer, keyed <tx>#unread, proved against the settlement (${JSON.stringify(row)} proof ${row && proofTxOf(row)})`);
+  }
+  // Tempo: a push charge, the payer read after the answer (booked once it is known).
+  {
+    const TX = nextTx();
+    let done;
+    const read = new Promise((r) => { done = r; });
+    const req = { headers: {}, header: () => undefined, tempoSettled: true, mppTempoPushHash: TX, mppTempoLedgerPayerRead: read };
+    const { fields } = await unreadShare(req, { slug: "onchain-sql", listPriceUsd: 0.03, read: 1, of: 3, unit: "days" });
+    ok(fields.payment === "tempo" && fields.owedUsd === 0.02 && fields.refund === "owed", `tempo: two thirds owed in fields (${JSON.stringify(fields)})`);
+    runHooks(req, true, { statusCode: 200, getHeader: () => undefined });
+    await flushHooks();
+    ok(!(await rowFor(`${TX}${CRAWL_UNREAD_SUFFIX}`)), "tempo: nothing booked while the sender read is pending");
+    req.mppTempoLedgerPayer = PAYER; req.mppTempoLedgerPayerReadDone = true; done(PAYER);
+    await flushHooks();
+    const row = await rowFor(`${TX}${CRAWL_UNREAD_SUFFIX}`);
+    ok(row?.status === "owed" && Math.abs(row.priceUsd - 0.02) < 1e-9 && row.payer === PAYER && row.network === "tempo" && row.wire === "mpp-tempo" && familyOf(normalizeNetwork(row.network)) === "tempo", `tempo: booked owed to the chain-read sender once known (${row?.evidence})`);
+    // A pull charge: the transaction is the receipt's reference.
+    const { receiptHeader } = await import("../src/mpp-receipt.js");
+    const PULL = nextTx();
+    const pull = { headers: {}, header: () => undefined, tempoSettled: true, mppTempoLedgerPayer: PAYER };
+    await unreadShare(pull, { slug: "onchain-sql", listPriceUsd: 0.03, read: 1, of: 2, unit: "days" });
+    const rh = receiptHeader({ method: "tempo", status: "success", reference: PULL, timestamp: new Date().toISOString() });
+    runHooks(pull, true, { statusCode: 200, getHeader: (n) => (String(n).toLowerCase() === "payment-receipt" ? rh : undefined) });
+    await flushHooks();
+    ok((await rowFor(`${PULL}${CRAWL_UNREAD_SUFFIX}`))?.priceUsd === 0.015, "tempo pull: keyed on the receipt's reference");
+  }
+  // Controls: rails the refund run cannot repay a share on keep the full charge.
+  {
+    const { lightningPaymentOf } = await import("../src/mpp-settled-method.js");
+    const card = { headers: {}, header: () => undefined, stripeSettled: true };
+    const ln = { headers: {}, header: () => undefined, lightningSettled: true, lightningPayment: { paymentHash: "ab".repeat(32), sats: 30, usdQuote: 0.03 } };
+    const chHdr = { "payment-signature": b64({ x402Version: 2, accepted: { scheme: "batch-settlement", network: "eip155:8453" }, payload: {} }) };
+    const channel = { headers: chHdr, header: (n) => chHdr[String(n).toLowerCase()] };
+    ok(lightningPaymentOf(ln)?.paymentHash, "setup: a Lightning payment");
+    for (const [label, req, word] of [["a card", card, "card"], ["Lightning", ln, "lightning"], ["an x402 channel call", channel, "x402-channel"]]) {
+      const { fields } = await unreadShare(req, { slug: "onchain-sql", listPriceUsd: 0.03, read: 1, of: 2, unit: "days" });
+      ok(fields.payment === word && fields.owedUsd === 0 && fields.refund === NOT_REPAYABLE && !("refundStatusUrl" in fields) && !req.__onSettled, `control: ${label} keeps the full charge and says so (${JSON.stringify(fields)})`);
+    }
+    ok(NOT_REPAYABLE === "not-repayable-on-this-rail" && /keeps the full charge/.test(unreadShareRule("days")) && /Tempo charge/.test(unreadShareRule("days")), "the rule in words names both sides");
+  }
 }
 
 rmSync(tmp, { recursive: true, force: true });

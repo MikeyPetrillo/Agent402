@@ -1397,10 +1397,13 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   Retry-After; reuse sends no payment either way (`scripts/test-mpp-subscription-retired-key.js`).
 - **Unread share of a partial answer:** `UNREAD_SHARE_CLASSES` (`src/tools/crawl-large-price.js`, a named
   list: the large crawl, `funding-screener`, `onchain-sql`) books the share a partial answer did not read by
-  the large crawl's rule (`src/unread-share.js`): on an x402 exact payment, owed once a settlement under
-  `<tx>#unread` beside any whole-charge debt (the two never exceed the charge); a credits or upto call is
-  charged the read share; a step, a `/ref` run and any other rail owe nothing. Fields: `unreadShare`,
-  `payment`, `owedUsd`, `refund`, `refundStatusUrl` (`scripts/test-unread-share.js`).
+  the large crawl's rule (`src/unread-share.js`): on every rail the refund run repays a share on (an x402
+  exact payment on any chain it settles on, a Tempo charge; the Tempo payer is booked once its chain read is
+  done), owed once a settlement under `<tx>#unread` beside any whole-charge debt (the two never exceed the
+  charge); a credits or upto call is charged the read share; a card, Lightning (repaid whole to the buyer's
+  claim invoice), a Tempo session call and an x402 channel call (no transaction to prove) keep the full charge
+  and answer `refund: "not-repayable-on-this-rail"`; a step and a `/ref` run owe nothing. Fields: `unreadShare`,
+  `payment`, `owedUsd`, `refund`, `refundStatusUrl` (`scripts/test-unread-share.js`, one case per rail).
 - **Tempo challenge nonce:** every Tempo challenge carries `_mpp_nonce` in its HMAC-bound opaque
   (`mintTempoChallenge`); mppx 0.22+ refuses a push or proof credential for a challenge without one.
   `src/mppx-store.js` implements the owner-aware `tryClaim(key, expires, owner)` and the atomic

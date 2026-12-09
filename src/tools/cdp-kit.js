@@ -26,7 +26,7 @@
 import { createPrivateKey, createSign, randomBytes, sign as edSign, createHash } from "node:crypto";
 import { redactSecrets } from "./redact.js";
 import { partialFields } from "../partial-answer.js";
-import { unreadShare, listPriceUsdOf } from "../unread-share.js";
+import { unreadShare, listPriceUsdOf, unreadShareRule } from "../unread-share.js";
 import { upstreamFetch, underBudgetAll, PAYMENT_WINDOW_BUDGET_MS, currentBudget, withBudget, isUpstreamFailure, OPTIONAL_READ_FLOOR_MS } from "../upstream-deadline.js";
 import { paymentHeaderOf } from "../payer.js";
 import { decodePaymentHeader } from "../payment-header.js";
@@ -534,7 +534,7 @@ const SQL_WINDOW_SENTENCE = `A plain row select on solana.instructions over more
 // What a day-by-day read is charged, stated wherever a buyer reads before buying.
 // The page's short form of the rule (the full one is in the description).
 export const SQL_WALK_CHARGE_SHORT = "A walk that ends early owes back the days it did not read (unreadShare, owedUsd).";
-export const SQL_WALK_CHARGE = "A walk that read at least one day is a served answer, also when it holds no rows; one that ended early owes back the days it did not read: on an x402 exact payment those days are booked as a refund owed to the paying wallet (unreadShare, owedUsd and refundStatusUrl in the answer), a prepaid-credits call is debited the days read, and on any other rail the route's price is charged. A walk that read no day answers 422 and is not charged (a Tempo push payment is final before the call and is booked as owed).";
+export const SQL_WALK_CHARGE = `A walk that read at least one day is a served answer, also when it holds no rows. ${unreadShareRule("days")} A walk that read no day answers 422 and is not charged (a Tempo push payment is final before the call and is booked as owed).`;
 // The budget also carries how the call's sends are paced: `own` (this
 // server's own read) and `callerGone` (the buyer's connection closed before
 // any byte of the answer).
