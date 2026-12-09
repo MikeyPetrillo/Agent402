@@ -259,7 +259,7 @@ export const ROOM_TYPES_BATCH_POINTER = `For several room pages of one site in o
  *  list price and every eligibility that goes with one. */
 export function roomTypesBatchDef({ perPageUsd, packDef, runOne }) {
   const usd = (pages) => usd6(pages * perPageUsd);
-  const label = (n) => `$${n.toFixed(3).replace(/0+$/, "").replace(/\.$/, "")}`;
+  const label = (n) => `$${n.toFixed(3).replace(/(?<!0)0+$/, "").replace(/\.$/, "")}`;
   const { url: exampleUrl, question: exampleQuestion } = packDef.discovery.input || {};
   const example = { urls: [exampleUrl], ...(exampleQuestion ? { question: exampleQuestion } : {}) };
   const { url: _u, ...packProps } = packDef.discovery.inputSchema.properties || {};

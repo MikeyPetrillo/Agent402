@@ -1313,8 +1313,11 @@ export function sellerViewBusyPage(plainHtml, { chainName, sellerHost, retryHref
   const html = String(plainHtml);
   const header = html.indexOf('<div class="ml-2col"');
   if (header >= 0) return html.slice(0, header) + note + html.slice(header);
-  const main = /<main\b[^>]*>/.exec(html);
-  if (main) return html.slice(0, main.index + main[0].length) + note + html.slice(main.index + main[0].length);
+  // The first <main> tag, found with indexOf: one pass over the page.
+  let at = html.indexOf("<main");
+  while (at >= 0 && !/[\s>]/.test(html[at + 5] || "")) at = html.indexOf("<main", at + 5);
+  const end = at >= 0 ? html.indexOf(">", at) : -1;
+  if (end >= 0) return html.slice(0, end + 1) + note + html.slice(end + 1);
   return note + html;
 }
 /** marketPage across event-loop turns (same bytes). The all-chains view is

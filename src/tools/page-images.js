@@ -115,8 +115,11 @@ function pageReader(L) {
     const src = img.currentSrc || img.src || "";
     const nat = img.naturalWidth || null;
     // A 1 or 2 pixel src, or one named as a stand-in, holds the place of the
-    // real address a lazy loader keeps in another attribute.
-    const placeholder = /^data:/i.test(src) || !raw.trim() || (nat && nat <= 2) || /(?:^|[/_.-])(?:blank|spacer|placeholder|lazy|loading|transparent|pixel)[^/]*\.(?:gif|png|svg)(?:[?#]|$)/i.test(raw);
+    // real address a lazy loader keeps in another attribute. The name is read
+    // from the address's last segment (before any query), in one pass.
+    const lastSeg = raw.split(/[?#]/, 1)[0].split("/").pop();
+    const standIn = /\.(?:gif|png|svg)$/i.test(lastSeg) && /(?:^|[_.-])(?:blank|spacer|placeholder|lazy|loading|transparent|pixel)/i.test(lastSeg);
+    const placeholder = /^data:/i.test(src) || !raw.trim() || (nat && nat <= 2) || standIn;
     if (!placeholder) cands.push({ url: abs(src), width: nat, density: 0.5 });
     cands.push(...fromSrcset(img.getAttribute("srcset")));
     for (const s of img.closest("picture")?.querySelectorAll("source[srcset]") || []) cands.push(...fromSrcset(s.getAttribute("srcset")));

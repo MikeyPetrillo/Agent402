@@ -36,6 +36,21 @@ async function main() {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const mb = (n) => Math.round((n / 1048576) * 10) / 10;
 
+  // ------------------------------------------- the busy note's place (unit)
+  {
+    const { sellerViewBusyPage } = await import("../src/market-page.js");
+    const opts = { chainName: "Base", sellerHost: "seller.example.test", retryHref: "/base?seller=seller.example.test" };
+    const NOTE = '<p class="ml-seller-busy"';
+    const inMain = sellerViewBusyPage('<html><mainland></mainland><main class="m">body</main></html>', opts);
+    ok(inMain.indexOf(NOTE) === inMain.indexOf('<main class="m">') + '<main class="m">'.length, "busy note: a page without the header takes it right after its <main> tag, never after a longer tag name");
+    const bare = sellerViewBusyPage("<html><main>body</main></html>", opts);
+    ok(bare.indexOf(NOTE) === "<html><main>".length, "busy note: a bare <main> tag takes it after the tag");
+    const none = sellerViewBusyPage("<html><body>x</body></html>", opts);
+    ok(none.startsWith(NOTE), "busy note: a page with no <main> takes it at the top");
+    const open = sellerViewBusyPage("<html><main", opts);
+    ok(open.startsWith(NOTE), "busy note: an unclosed <main tag is no place for it");
+  }
+
   // ---------------------------------------------------------------- A. the memo
   {
     const memo = createBoundedMemo({ max: 8, ttlMs: 60_000 });
