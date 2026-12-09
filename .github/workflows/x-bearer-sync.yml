@@ -19,6 +19,9 @@ jobs:
   sync:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    # The Railway token is a deploy secret, kept in the production environment
+    # only (scripts/test-deploy-secrets-environment.js).
+    environment: "agent402 / production"
     env:
       X_API_KEY: ${{ secrets.X_API_KEY }}
       X_API_SECRET: ${{ secrets.X_API_SECRET }}

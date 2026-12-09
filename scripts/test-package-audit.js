@@ -22,7 +22,15 @@
 // evidence about our packages, and the publish that follows needs the same
 // registry anyway.
 //
+// The same checks run as a dry run on every dev-branch push (a step in the
+// test-unit-c2 lane, skipped on main; scripts/test-deploy-release-order.js pins
+// it): PACKAGE_AUDIT_DRY_RUN=1 reads a high or critical advisory as a loud
+// ::warning:: instead of a failure, so an upstream advisory never holds a dev
+// push, while an unbumped README or a tarball that does not install fails there,
+// before the release finds it.
+//
 //   node scripts/test-package-audit.js            # every published package
+//   PACKAGE_AUDIT_DRY_RUN=1 node scripts/test-package-audit.js
 //   PACKAGE_AUDIT_ONLY=mcp,client node scripts/test-package-audit.js
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, readFileSync, writeFileSync, existsSync } from "node:fs";
@@ -46,11 +54,18 @@ function highFindings(auditJson) {
 
 const ACCEPTED_FILE = join(ROOT, "scripts", "package-audit-accepted.json");
 const warn = (msg) => console.log(`\n::warning::${msg}\n[package-audit] ${msg}`);
+export const dryRun = (env = process.env) => env.PACKAGE_AUDIT_DRY_RUN === "1";
 
 // An npm failure that says the registry could not be reached, as opposed to
 // an answer from it (a 404, an ERESOLVE, an audit with findings).
 export function registryUnreachable(text) {
   return /\b(ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONNRESET|ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|socket hang up|network request to .* failed|E50[0-4]|50[0-4] (Internal Server Error|Bad Gateway|Service Unavailable|Gateway Time-?out))\b/i.test(String(text || ""));
+}
+
+// npm's answer when the registry lists a version and its tarball is not
+// served (yet): a 404 on the tarball URL itself, not on the package.
+export function tarballNotServedYet(text) {
+  return /\bE404\b/.test(String(text || "")) && /404 Not Found - GET \S+\/-\/\S+\.tgz\b/.test(String(text || ""));
 }
 
 // The accepted list: { "<package>@<version>:<dependency>": "reason" }.
@@ -83,6 +98,8 @@ async function main() {
     ok(registryUnreachable("npm error code ENOTFOUND\nnpm error network request to https://registry.npmjs.org/x failed") && registryUnreachable("npm error code E503") && !registryUnreachable("npm error code ERESOLVE") && !registryUnreachable("npm error code E404"), "control: a network failure or registry 5xx reads unreachable; ERESOLVE and 404 do not");
     const a = readAccepted({ _note: "x", "a402-example@1.2.3:ws": "held by a pinned dependency with no patched release; drop on the next bump", "client:ws": "a reason that is long enough", "x@1.0.0:y": "" });
     ok(a.accepted.size === 1 && a.accepted.has("a402-example@1.2.3:ws") && a.bad.length === 2, `control: an accepted entry needs an exact version and a reason (${a.accepted.size} kept, ${a.bad.length} refused)`);
+    ok(tarballNotServedYet("npm error code E404\nnpm error 404 Not Found - GET https://registry.npmjs.org/a/-/a-1.0.0.tgz - Not found") && !tarballNotServedYet("npm error code E404\nnpm error 404 Not Found - GET https://registry.npmjs.org/a - Not found") && !tarballNotServedYet("npm error code ERESOLVE"), "control: a 404 on a listed version's tarball reads not served yet; a 404 on the package does not");
+    ok(dryRun({ PACKAGE_AUDIT_DRY_RUN: "1" }) && !dryRun({}) && !dryRun({ PACKAGE_AUDIT_DRY_RUN: "true" }), "control: the dry run is on only for PACKAGE_AUDIT_DRY_RUN=1");
   }
 
   let accepted = new Map();
@@ -152,7 +169,9 @@ async function main() {
       const h = highFindings(audit);
       const open = h.names.filter((n) => !accepted.has(`${pkg.name}@${pkg.version}:${n.replace(/ \((high|critical)\)$/, "")}`));
       const kept = h.names.length - open.length;
-      ok(open.length === 0, `${label}: npm audit --omit=dev finds no high or critical advisory in a consumer install${kept ? ` beyond ${kept} accepted` : ""}${open.length ? ` (${open.length}: ${open.join(", ")})` : ""}`);
+      const auditLine = `${label}: npm audit --omit=dev finds no high or critical advisory in a consumer install${kept ? ` beyond ${kept} accepted` : ""}${open.length ? ` (${open.length}: ${open.join(", ")})` : ""}`;
+      if (open.length && dryRun()) warn(`dry run, not a failure here (the release gate fails on it): ${auditLine}`);
+      else ok(open.length === 0, auditLine);
 
       // 3. A README edited after its version was published never reaches npm.
       let published = false;
@@ -160,7 +179,16 @@ async function main() {
       if (!published) { ok(true, `${label}: not on npm yet; its README ships with this version`); continue; }
       const reg = join(work, "registry");
       execFileSync("mkdir", ["-p", reg]);
-      const regTgz = npm(["pack", "--silent", "--pack-destination", reg, `${pkg.name}@${pkg.version}`], { cwd: reg }).trim().split("\n").filter(Boolean).pop();
+      // A version the registry lists whose tarball it does not serve yet (a
+      // release minutes old, still reaching the registry's edge) is unread,
+      // never a verdict on the README.
+      let regTgz = "";
+      try { regTgz = npm(["pack", "--silent", "--pack-destination", reg, `${pkg.name}@${pkg.version}`], { cwd: reg }).trim().split("\n").filter(Boolean).pop(); }
+      catch (e) {
+        const why = String(e?.stderr || e?.message || e);
+        if (registryUnreachable(why) || tarballNotServedYet(why)) { unread.push(`${label}: published README`); continue; }
+        throw e;
+      }
       execFileSync("tar", ["-xzf", join(reg, regTgz), "-C", reg]);
       const pubReadme = join(reg, "package", "README.md");
       const treeReadme = join(pkgDir, "README.md");

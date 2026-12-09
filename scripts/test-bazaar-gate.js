@@ -1,5 +1,5 @@
-// The deploy job grades its Bazaar validator runs per route
-// (scripts/bazaar-gate.js), and its step is driven here as written: the
+// The deploy job and the heartbeat grade their Bazaar validator runs per route
+// (scripts/bazaar-gate.js), and both steps are driven here as written: the
 // step's own shell is run with a stand-in validator that prints canned runs,
 // so the exit code asserted is the one the deploy job would have.
 //
@@ -85,6 +85,54 @@ if (step) {
   ok(r.code === 0 && r.runs === 3 && /::warning::The Bazaar validator could not read/.test(r.out) && !/::error::/.test(r.out), `step: a route no run could read is a warning, not a failure (exit ${r.code})`);
   r = driveStep([{ code: 2, rows: [] }, { code: 2, rows: [] }, { code: 2, rows: [] }]);
   ok(r.code === 0 && /::warning::/.test(r.out), `step: three runs that read nothing warn (exit ${r.code})`);
+}
+
+// The heartbeat's validation step, as heartbeat.yml writes it: one pass, and
+// before it pages on a route read INVALID, up to two more passes over only the
+// routes still invalid, graded per route by scripts/bazaar-gate.js. Driven with
+// a stand-in validator (canned passes), gh and the issue filer recorded.
+const hb = load(readFileSync(join(ROOT, ".github/workflows/heartbeat.yml"), "utf8"));
+const hbStep = Object.values(hb.jobs).flatMap((j) => j.steps || []).find((st) => st.id === "bazaar_validate");
+ok(hbStep && /node scripts\/bazaar-gate\.js \$RUNS/.test(hbStep.run) && /--routes "\$FAILING"/.test(hbStep.run), "the heartbeat step grades its passes with scripts/bazaar-gate.js and re-reads only the failing routes");
+function driveHeartbeat(passes) {
+  const dir = mkdtempSync(join(tmpdir(), "bazaar-hb-"));
+  try {
+    const bin = join(dir, "bin");
+    spawnSync("mkdir", ["-p", bin]);
+    passes.forEach((r, i) => { writeFileSync(join(dir, `canned-${i + 1}.txt`), run(r.rows)); writeFileSync(join(dir, `canned-${i + 1}.code`), String(r.code)); });
+    writeFileSync(join(bin, "node"), `#!/bin/bash
+if [ "$1" = "scripts/bazaar-validate.js" ]; then
+  n=$(( $(cat "${dir}/count" 2>/dev/null || echo 0) + 1 )); echo "$n" > "${dir}/count"
+  echo "$*" >> "${dir}/validate-args"
+  cat "${dir}/canned-$n.txt"; exit "$(cat "${dir}/canned-$n.code")"
+fi
+if [ "$1" = "scripts/check-issue.js" ]; then echo "$*" >> "${dir}/filed"; exit 0; fi
+exec "${process.execPath}" "$@"
+`);
+    writeFileSync(join(bin, "gh"), `#!/bin/bash
+echo "$*" >> "${dir}/gh"
+exit 0
+`);
+    writeFileSync(join(bin, "sleep"), "#!/bin/bash\nexit 0\n");
+    for (const n of ["node", "gh", "sleep"]) chmodSync(join(bin, n), 0o755);
+    const r = spawnSync("bash", ["-e", "-o", "pipefail", "-c", hbStep.run], { cwd: ROOT, encoding: "utf8", env: { PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: dir, HOME: dir, PROD: "https://prod.example.test", GITHUB_OUTPUT: join(dir, "out"), GITHUB_STEP_SUMMARY: join(dir, "summary"), GITHUB_REPOSITORY: "o/r", GITHUB_SERVER_URL: "https://github.example.test", GITHUB_RUN_ID: "1" } });
+    const read = (n) => { try { return readFileSync(join(dir, n), "utf8"); } catch { return ""; } };
+    return { status: r.status, out: `${r.stdout}${r.stderr}`, passes: Number(read("count") || 0), args: read("validate-args").trim().split("\n").filter(Boolean), filed: read("filed").trim(), code: (/^code=(\d+)$/m.exec(read("out")) || [])[1] };
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+if (hbStep) {
+  let r = driveHeartbeat([{ code: 0, rows: [[A, "valid"], [B, "valid"]] }]);
+  ok(r.code === "0" && r.passes === 1 && !r.filed, `heartbeat: a clean pass reads once and files nothing (code ${r.code}, ${r.passes} pass)`);
+  r = driveHeartbeat([{ code: 1, rows: [[A, "invalid"], [B, "valid"], [C, "valid"]] }, { code: 0, rows: [[A, "valid"]] }]);
+  ok(r.code === "0" && r.passes === 2 && !r.filed && r.args[1] === "scripts/bazaar-validate.js --routes /api/search", `heartbeat: a route INVALID on one pass and valid on the next re-reads only that route and files nothing (code ${r.code}, args ${JSON.stringify(r.args)})`);
+  r = driveHeartbeat([{ code: 1, rows: [[A, "invalid"], [B, "invalid"], [C, "valid"]] }, { code: 1, rows: [[A, "valid"], [B, "invalid"]] }, { code: 1, rows: [[B, "invalid"]] }]);
+  ok(r.code === "1" && r.passes === 3 && /--title Scheduled check needs review: listing-validation --trust-owner/.test(r.filed) && r.args[1] === "scripts/bazaar-validate.js --routes /api/hash,/api/search" && r.args[2] === "scripts/bazaar-validate.js --routes /api/hash", `heartbeat: a route INVALID on all three passes files the issue, each re-read narrowed to the routes still invalid (code ${r.code}, args ${JSON.stringify(r.args)})`);
+  r = driveHeartbeat([{ code: 1, rows: [[A, "invalid"], [B, "valid"]] }, { code: 2, rows: [[A, "unreadable"]] }, { code: 2, rows: [[A, "unreadable"]] }]);
+  ok(r.code === "1" && r.passes === 3 && r.filed, "heartbeat: INVALID on the only pass that read it still files, whatever the unreadable re-reads say");
+  r = driveHeartbeat([{ code: 2, rows: [[A, "valid"], [B, "unreadable"]] }]);
+  ok(r.code === "2" && r.passes === 1 && !r.filed && /::warning::CDP validate endpoint UNREADABLE/.test(r.out), `heartbeat: an unreadable pass is not re-read, warns and hands exit 2 to the streak step (code ${r.code})`);
+  r = driveHeartbeat([{ code: 1, rows: [[A, "invalid"], [B, "unreadable"]] }, { code: 0, rows: [[A, "valid"]] }]);
+  ok(r.code === "2" && r.passes === 2 && !r.filed, `heartbeat: once the invalid route reads valid, a route no pass could read leaves exit 2, not a page (code ${r.code})`);
 }
 
 console.log(`\n${failed ? "FAILED" : "OK"}: ${passed} passed, ${failed} failed`);

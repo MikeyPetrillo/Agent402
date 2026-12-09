@@ -18,6 +18,14 @@
 // that was bumped and not yet published may be bumped again; a skipped number
 // is harmless.
 //
+// The Python packages (every tracked pyproject.toml, published to PyPI by their
+// own workflows) are held the same way: PyPI shows a release's README as it was
+// uploaded, so a shipped file changed with the same version fails. Shipped is
+// pyproject.toml, its `readme` file, README*, LICENSE* and LICENCE*, and every
+// directory the wheel's `packages` list names (the whole directory when no list
+// is written). The version is [project].version, or the `__version__` in the
+// file [tool.hatch.version].path names.
+//
 // The base is PACKAGE_BUMP_BASE (any commit-ish), else the merge base with
 // origin/main, else HEAD's first parent when HEAD is already on main. It needs
 // git history (the lane checks out with fetch-depth 0); under CI a base that
@@ -123,6 +131,67 @@ export function unbumpedPackages({ cwd = ROOT, base, dirs }) {
   return out;
 }
 
+/** One TOML section's `key = "value"` and `key = ["a", "b"]` lines (the subset pyproject.toml uses here). */
+function tomlSection(text, section) {
+  const out = {};
+  let cur = null;
+  for (const line of String(text || "").split("\n")) {
+    const h = /^\s*\[([^\]]+)\]\s*$/.exec(line);
+    if (h) { cur = h[1].trim(); continue; }
+    if (cur !== section) continue;
+    const kv = /^\s*([A-Za-z0-9_.-]+)\s*=\s*(.+?)\s*$/.exec(line);
+    if (!kv) continue;
+    const v = kv[2];
+    if (/^"[^"]*"$/.test(v)) out[kv[1]] = v.slice(1, -1);
+    else if (/^\[.*\]$/.test(v)) out[kv[1]] = [...v.matchAll(/"([^"]*)"/g)].map((m) => m[1]);
+  }
+  return out;
+}
+
+/** A Python package's name, version, readme and wheel package directories; `readRel` reads a file in its directory ("" when absent). */
+export function pyPackage(pyprojectText, readRel) {
+  const project = tomlSection(pyprojectText, "project");
+  let version = typeof project.version === "string" ? project.version : "";
+  const vpath = tomlSection(pyprojectText, "tool.hatch.version").path;
+  if (!version && typeof vpath === "string") version = (/^__version__\s*=\s*["']([^"']+)["']/m.exec(readRel(vpath) || "") || [])[1] || "";
+  const wheel = tomlSection(pyprojectText, "tool.hatch.build.targets.wheel").packages;
+  return { name: project.name || "", version, readme: typeof project.readme === "string" ? project.readme : "", packages: Array.isArray(wheel) ? wheel : null };
+}
+
+/** Whether a Python package ships `rel` (a path inside its directory). */
+export function isPyShipped(rel, py) {
+  const r = String(rel).replace(/^\.\//, "");
+  if (r === "pyproject.toml" || (py.readme && r === py.readme)) return true;
+  if (!r.includes("/") && /^(README|LICENSE|LICENCE)(\.[^/]*)?$/i.test(r)) return true;
+  if (!py.packages) return true; // no wheel list: the build takes the directory
+  return py.packages.some((p) => { const d = String(p).replace(/^\.\//, "").replace(/\/+$/, ""); return d && (r === d || r.startsWith(`${d}/`)); });
+}
+
+/** Every tracked Python package directory (the directory of each pyproject.toml). */
+export function pythonPackageDirs(cwd = ROOT) {
+  return git(cwd, "ls-files", "-z", "--", "*pyproject.toml").split("\0").filter(Boolean)
+    .filter((p) => p === "pyproject.toml" || p.endsWith("/pyproject.toml")).map((p) => p.slice(0, -"/pyproject.toml".length)).filter(Boolean).sort();
+}
+
+/** Every Python package in `dirs` whose shipped files changed since `base` with the same version. */
+export function unbumpedPythonPackages({ cwd = ROOT, base, dirs }) {
+  if (!/^[0-9a-f]{40,64}$/.test(String(base)) || !gitOk(cwd, "cat-file", "-e", `${base}^{commit}`)) throw new Error(`the base ${JSON.stringify(base)} is not a commit`);
+  const out = [];
+  for (const dir of dirs) {
+    if (!/^[A-Za-z0-9_][A-Za-z0-9._-]*(\/[A-Za-z0-9_][A-Za-z0-9._-]*)*$/.test(String(dir)) || String(dir).split("/").some((seg) => seg === "." || seg === "..")) throw new Error(`the package directory ${JSON.stringify(dir)} is not a plain relative path`);
+    const baseText = tryGit(cwd, "show", `${base}:${dir}/pyproject.toml`);
+    if (!baseText) continue; // new package
+    const basePy = pyPackage(baseText, (rel) => tryGit(cwd, "show", `${base}:${dir}/${rel}`));
+    const headPy = pyPackage(readFileSync(join(cwd, dir, "pyproject.toml"), "utf8"), (rel) => { try { return readFileSync(join(cwd, dir, rel), "utf8"); } catch { return ""; } });
+    if (versionAbove(headPy.version, basePy.version)) continue;
+    const changed = git(cwd, "diff", "--name-only", "--no-renames", "-z", base, "--", dir).split("\0").filter(Boolean)
+      .map((p) => p.slice(dir.length + 1))
+      .filter((rel) => isPyShipped(rel, headPy) || isPyShipped(rel, basePy));
+    if (changed.length) out.push({ dir, name: headPy.name, version: headPy.version || "(unreadable)", changed });
+  }
+  return out;
+}
+
 // Offline controls in a scratch repository, so a blind check cannot pass.
 function controls() {
   const dir = mkdtempSync(join(tmpdir(), "pkg-bump-"));
@@ -191,6 +260,57 @@ function controls() {
 
 controls();
 
+// The same controls for a Python package (pyproject.toml, a hatch version file).
+function pyControls() {
+  const dir = mkdtempSync(join(tmpdir(), "py-bump-"));
+  try {
+    const g = (...a) => git(dir, "-c", "user.email=t@example.com", "-c", "user.name=t", ...a);
+    g("init", "-q", "-b", "main");
+    const pkgDir = join(dir, "adapters", "p-py");
+    mkdirSync(join(pkgDir, "p_mod"), { recursive: true });
+    const pyproject = (extra = "") => `[build-system]\nrequires = ["hatchling"]\n\n[project]\nname = "p-example"\ndynamic = ["version"]\nreadme = "README.md"\ndependencies = ["requests>=2.25"]\n${extra}\n[tool.hatch.version]\npath = "p_mod/__init__.py"\n\n[tool.hatch.build.targets.wheel]\npackages = ["p_mod"]\n`;
+    const setVersion = (v) => writeFileSync(join(pkgDir, "p_mod", "__init__.py"), `"""p"""\n__version__ = "${v}"\n`);
+    writeFileSync(join(pkgDir, "pyproject.toml"), pyproject());
+    setVersion("0.1.2");
+    for (const f of ["README.md", "LICENSE", "test.py", "p_mod/core.py"]) writeFileSync(join(pkgDir, f), `${f} one\n`);
+    g("add", "."); g("commit", "-q", "-m", "base");
+    const base = g("rev-parse", "HEAD");
+    const run = () => unbumpedPythonPackages({ cwd: dir, base, dirs: ["adapters/p-py"] });
+    const reset = () => { g("checkout", "-q", "--", "."); };
+
+    ok(pythonPackageDirs(dir).join() === "adapters/p-py", `py control: the package is found by its pyproject.toml (${pythonPackageDirs(dir).join()})`);
+    const meta = pyPackage(readFileSync(join(pkgDir, "pyproject.toml"), "utf8"), (rel) => readFileSync(join(pkgDir, rel), "utf8"));
+    ok(meta.name === "p-example" && meta.version === "0.1.2" && meta.packages.join() === "p_mod", `py control: name, the hatch version file and the wheel list are read (${JSON.stringify(meta)})`);
+    ok(pyPackage('[project]\nname = "s"\nversion = "0.1.7"\n', () => "").version === "0.1.7", "py control: a static [project].version is read");
+    ok(run().length === 0, "py control: an unchanged package passes");
+    writeFileSync(join(pkgDir, "README.md"), "README.md two\n");
+    let r = run();
+    ok(r.length === 1 && r[0].changed.join() === "README.md", `py control: a README edit with the same version fails (${JSON.stringify(r)})`);
+    setVersion("0.1.3");
+    ok(run().length === 0, "py control: the same README edit with a patch bump passes");
+    reset();
+    writeFileSync(join(pkgDir, "p_mod", "core.py"), "changed\n");
+    ok(run().length === 1, "py control: a file in a wheel package fails unbumped");
+    reset();
+    writeFileSync(join(pkgDir, "pyproject.toml"), pyproject('description = "new words"\n'));
+    ok(run().length === 1, "py control: a pyproject.toml edit fails unbumped");
+    reset();
+    writeFileSync(join(pkgDir, "test.py"), "changed\n");
+    ok(run().length === 0, "py control: a file the wheel does not ship passes unbumped");
+    reset();
+    writeFileSync(join(pkgDir, "README.md"), "README.md three\n");
+    setVersion("0.1.1");
+    ok(run().length === 1, "py control: a README edit with a lower version fails");
+    setVersion("not a version");
+    ok(run().length === 1, "py control: an unreadable version is held as not bumped");
+    reset();
+    let threw = false; try { unbumpedPythonPackages({ cwd: dir, base: "0".repeat(40), dirs: ["adapters/p-py"] }); } catch { threw = true; }
+    ok(threw, "py control: a base that is not a commit of this repository is refused");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+pyControls();
+
 const base = baseRef();
 if (!base) {
   if (process.env.CI) ok(false, "a base commit could be read (origin/main, main or HEAD^1); the lane needs fetch-depth 0");
@@ -204,6 +324,13 @@ if (!base) {
     ok(false, `${b.name}@${b.version} (${b.dir}): ${b.changed.join(", ")} changed since ${base.slice(0, 12)} with the same version; bump the patch version so npm shows it`);
   }
   if (!bad.length) ok(true, `every published package whose shipped files changed since ${base.slice(0, 12)} has a new version`);
+  const pyDirs = pythonPackageDirs();
+  ok(pyDirs.length >= 2 && pyDirs.includes("adapters/virtuals-game-py") && pyDirs.includes("adapters/langchain-py"), `the Python packages are found (${pyDirs.join(", ")})`);
+  const pyBad = unbumpedPythonPackages({ base, dirs: pyDirs });
+  for (const b of pyBad) {
+    ok(false, `${b.name} ${b.version} (${b.dir}): ${b.changed.join(", ")} changed since ${base.slice(0, 12)} with the same version; bump the patch version so PyPI shows it`);
+  }
+  if (!pyBad.length) ok(true, `every Python package whose shipped files changed since ${base.slice(0, 12)} has a new version`);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

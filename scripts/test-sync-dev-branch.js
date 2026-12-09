@@ -171,6 +171,7 @@ if (a[0] === "pr" && a[1] === "view") {
   if (j.includes("headRefOid")) out(process.env.STUB_SHA);
   if (j.includes("isCrossRepository")) out("false");
   if (j.includes("headRefName")) out("dev");
+  if (j.includes("author")) out("false");
   if (j.includes("statusCheckRollup")) out("CodeQL=SUCCESS");
   if (j.includes("mergeCommit")) out(fs.existsSync(path.join(D, "merged")) ? process.env.STUB_MERGE : "");
 }
@@ -203,6 +204,12 @@ if (a[0] === "api" && /\\/issues\\/\\d+\\/comments(?:\\?per_page=100)?$/.test(a[
 if (a[0] === "api" && /\\/commits\\/[0-9a-f]{40}$/.test(a[1])) out(process.env.STUB_HEAD_DATE || "2026-11-12T10:00:00Z");
 process.stderr.write("stub gh: unexpected " + j + "\\n"); process.exit(2);
 `;
+  const GIT = (realGit) => `#!/bin/sh
+# The checkout merge-on-green.sh runs from is at the PR's head (STUB_LOCAL_HEAD overrides).
+if [ "$1 $2 $3 $4" = "rev-parse --verify --quiet HEAD" ]; then echo "\${STUB_LOCAL_HEAD:-$STUB_SHA}"; exit 0; fi
+exec "${realGit}" "$@"
+`;
+  const REAL_GIT = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
   const CURL = `#!/bin/sh
 case "$*" in *gateway-status*) echo '{"ledgerDeadLetter":{"status":"ok"}}' ;; *health*) echo '{"build":"${MERGE.slice(0, 7)}"}' ;; esac
 `;
@@ -222,7 +229,7 @@ echo x >> "$STUB_DIR/sleeps"
     for (const lib of ["snare-verdict.js", "outside-review-summary.js"]) copyFileSync(fileURLToPath(new URL(`./lib/${lib}`, import.meta.url)), join(cwd, "scripts", "lib", lib));
     writeFileSync(join(cwd, "package.json"), '{"type":"module"}\n');
     writeFileSync(join(cwd, "scripts", "sync-dev-branch.sh"), "echo dev-sync-stub\n");
-    for (const [n, body] of [["gh", GH], ["curl", CURL], ["sleep", SLEEP]]) { writeFileSync(join(bin, n), body); chmodSync(join(bin, n), 0o755); }
+    for (const [n, body] of [["gh", GH], ["git", GIT(REAL_GIT)], ["curl", CURL], ["sleep", SLEEP]]) { writeFileSync(join(bin, n), body); chmodSync(join(bin, n), 0o755); }
     // Every PR comments list also carries a clean Snare block for the head SHA
     // from a member (scripts/test-snare-verdict.js covers that gate), unless the
     // case asks for the --no-snare path.

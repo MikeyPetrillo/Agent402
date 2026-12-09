@@ -2143,7 +2143,7 @@ jobs:
         if: matrix.shard == 1
         run: X402_INDEX_CRAWL=off node scripts/test-crawl-robots.js
 
-      - name: Offline suites (172 scripts, one process each)
+      - name: Offline suites (174 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-b4 3
 
   test-unit-d:
@@ -3750,6 +3750,46 @@ jobs:
       - name: Offline suites (35 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-c2 1
 
+      # The publish gate's package audit, as a dry run on every dev-branch push
+      # (skipped on main, where the publish gate runs it for real on a release):
+      # each published npm package is packed, installed from the tarball into
+      # an empty directory, audited, and its README compared with the one
+      # published at the same version. An unbumped README or a tarball that does
+      # not install fails here, before the release; a high or critical advisory
+      # is a warning here (PACKAGE_AUDIT_DRY_RUN=1) and fails only the release.
+      # Read-only against the registry; an unreachable registry warns. Every
+      # secret-mapped credential is blanked: it installs from the registry
+      # (scripts/test-ci-secretless-install.js).
+      - name: Publish gate dry run (packed tarball installs, README as published)
+        if: github.ref != 'refs/heads/main'
+        timeout-minutes: 15
+        env:
+          PACKAGE_AUDIT_DRY_RUN: "1"
+          BURNER_KEY: ""
+          POW_SECRET: ""
+          CDP_API_KEY_ID: ""
+          CDP_API_KEY_SECRET: ""
+          ROBINHOOD_FACILITATOR_URL_SECRET: ""
+          SOLANA_BURNER_KEY: ""
+          AGENT_KEY: ""
+          UPSTREAM_COSTS_JSON: ""
+          BRAVE_API_KEY: ""
+          FRED_API_KEY: ""
+          FRED_API_KEY_V2: ""
+          SOCKET_API_TOKEN: ""
+          OPEN_METEO_API_KEY: ""
+          BLS_API_KEY: ""
+          COINGECKO_API_KEY: ""
+          TEST_PAYER_STELLAR_SECRET: ""
+          CLAWHUB_TOKEN: ""
+          RAILWAY_API_TOKEN: ""
+          CDP_KEY_ID: ""
+          CDP_KEY_SECRET: ""
+          MPP_SECRET_KEY: ""
+          INDEXNOW_KEY: ""
+          MCP_REGISTRY_PRIVATE_KEY: ""
+        run: node scripts/test-package-audit.js
+
   publish-gate:
     # Every per-package gate that used to run INSIDE the publish job. It is a
     # separate job for one reason: these gates execute third-party code (a
@@ -4449,6 +4489,10 @@ jobs:
     runs-on: ubuntu-24.04
     # Read-only diagnostics, a few minutes; the bound stops a hung read.
     timeout-minutes: 30
+    # It reads the Railway token, a deploy secret, which lives in the
+    # production environment only (scripts/test-deploy-secrets-environment.js),
+    # so the probe runs where that environment's branch policy admits: main.
+    environment: "agent402 / production"
     env:
       RAILWAY_API_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
       # The project id is KNOWN (repo var). Railway's `projects` listing query
