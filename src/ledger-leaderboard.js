@@ -354,10 +354,10 @@ ${solanaSectionHtml(solana)}
 .lb-row:last-child{border-bottom:none}
 .lb-row.first{background:linear-gradient(90deg,color-mix(in srgb, var(--accent) 13%, transparent),transparent)}
 .lb-rank{color:var(--on-panel-faint);font-weight:700}
-.lb-row.first .lb-rank{color:var(--accent)}
+.lb-row.first .lb-rank{color:var(--accent-lit)}
 .lb-name{color:var(--on-panel);text-decoration:none;border-bottom:1px solid transparent}
 .lb-addr{color:var(--on-panel-faint)}
-.lb-usd{text-align:right;color:var(--accent);font-weight:700;font-variant-numeric:tabular-nums}
+.lb-usd{text-align:right;color:var(--accent-lit);font-weight:700;font-variant-numeric:tabular-nums}
 .lb-num{text-align:right;font-variant-numeric:tabular-nums}
 .lb-buyers{text-align:right;color:var(--on-panel-muted);font-variant-numeric:tabular-nums}
 .lb-avg{text-align:right;color:var(--on-panel-faint);font-variant-numeric:tabular-nums}

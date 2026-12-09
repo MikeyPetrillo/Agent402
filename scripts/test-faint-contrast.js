@@ -56,5 +56,17 @@ if (faint && muted) {
   ok(distinctness > 1.05, `--faint (${faint}) stays visually distinct from --muted (${muted}) (contrast ${distinctness.toFixed(2)}:1)`);
 }
 
+// Text on a dark panel takes the panel's accent (--accent-lit), never the
+// page's --accent (DESIGN.md: panels never borrow page tokens). The
+// leaderboard's rows sit on --panel: its figure and first rank read that way.
+{
+  const lb = readFileSync(new URL("../src/ledger-leaderboard.js", import.meta.url), "utf8");
+  const onPanel = [".lb-usd", ".lb-row.first .lb-rank"];
+  const borrowed = onPanel.filter((sel) => { const m = lb.match(new RegExp(`${sel.replace(/\./g, "\\.")}\\{([^}]*)\\}`)); return !m || !/color:var\(--accent-lit\)/.test(m[1]); });
+  ok(borrowed.length === 0, `the leaderboard's panel text uses --accent-lit (${borrowed.join(", ") || "all"})`);
+  const lit = tokenValue("accent-lit"), panel = tokenValue("panel");
+  ok(lit && panel && contrast(lit, panel) >= 4.5, `--accent-lit on --panel reads ${lit && panel ? contrast(lit, panel).toFixed(2) : "?"}:1, at least 4.5`);
+}
+
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
