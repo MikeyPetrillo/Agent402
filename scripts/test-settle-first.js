@@ -63,6 +63,20 @@ if (ONLY.includes("1")) {
     await ok(copy.settleFirstClause({ settlesFirst: false }) === "" && copy.settleFirstClause(null) === "", "settleFirstClause adds nothing on any other route");
     await ok(copy.settleFirstCopyOn({ GATEWAY_SETTLE_FIRST: "off" }) === false && copy.settleFirstCopyOn({}) === true, "the sentence follows the settle-first switch");
   }
+  // What counts toward settling a wallet first is said with its scope: the
+  // wallet's own causes on the default setting, while the budget mode and
+  // GATEWAY_SETTLE_FIRST=always still settle a never-settled wallet first.
+  {
+    const { readFileSync } = await import("node:fs");
+    const conf = JSON.parse(readFileSync(new URL("../docs/configuration.json", import.meta.url), "utf8"));
+    const flat = JSON.stringify(conf);
+    const page = readFileSync(new URL("../src/changelog.js", import.meta.url), "utf8");
+    const md = readFileSync(new URL("../CHANGELOG.md", import.meta.url), "utf8").replace(/\s*\n\s*/g, " ");
+    await ok(/did not settle for a cause of its own/.test(flat) && /did not settle for a cause of the wallet's own/.test(flat) && /never counted/.test(flat),
+      "docs/configuration.json scopes the unsettled count to the wallet's own causes");
+    await ok(![page, md].some((t) => /settled before they run only after unsettled runs it caused itself/.test(t)) && /budget mode and `GATEWAY_SETTLE_FIRST=always` work as before/.test(md),
+      "the changelog line names its scope and the modes it leaves as they were");
+  }
   // The meter's per-minute figures stay within its 24-hour window even when
   // nothing ever reads them (each new minute drops the minutes past it).
   {
