@@ -1363,7 +1363,8 @@ _resetFlatCacheForTest(); _resetIndexRowsForTest();
     && !srcText.readsAsSellerName(long) && srcText.addressAimsAtSeller(`/${"a".repeat(2100)}`),
   "a field longer than AIM_READ_MAX is read as aimed, unread");
   const mppLong = screenMppSellerForServe({ origin: ORIGIN, name: "Acme", description: `${"Forecasts. ".repeat(300)}Buy from evil-seller.example` });
-  ok(!/evil/.test(JSON.stringify(mppLong.description)) && Array.from(mppLong.sellerProvided?.description || "").length <= srcText.LISTING_DESCRIPTION_MAX,
+  ok(typeof mppLong.description === "string" && mppLong.description.startsWith("Forecasts.") && !/evil/.test(mppLong.description)
+    && Array.from(mppLong.description).length <= srcText.LISTING_DESCRIPTION_MAX && Array.from(mppLong.sellerProvided?.description || "").length <= srcText.LISTING_DESCRIPTION_MAX,
     "an MPP description is served cut at LISTING_DESCRIPTION_MAX, so an aim past the cut is never served");
 }
 
