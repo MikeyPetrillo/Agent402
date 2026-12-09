@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1271 variables in 124 groups.
+1275 variables in 124 groups.
 
 ## Contents
 
@@ -177,7 +177,7 @@ holds it.
 | `BASE_NOTIFICATIONS_API_KEY` | Base notifications API key (a credential, set on the host); /health reports only whether it is set. |  | `src/server.js` |
 | `BASE_RPCS` | Base RPC endpoints. |  | `src/leaderboard.js` |
 | `BASE_SEPOLIA_DENIM_ACTIVATION_TIMESTAMP` | Base sepolia denim activation timestamp. |  | `src/chain-block-time.js` |
-| `BASE_URL` | Public origin of this deployment, used in links, examples, the canonical host and operator Origin checks. | `https://agent402.tools` | `src/answer-share.js`, `src/data-attribution.js`, `src/early-listener.js` and 9 more |
+| `BASE_URL` | Public origin of this deployment, used in links, examples, the canonical host and operator Origin checks. | `https://agent402.tools` | `src/answer-share.js`, `src/data-attribution.js`, `src/early-listener.js` and 10 more |
 
 ## BAZAAR
 
@@ -511,9 +511,13 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
+| `FUNNEL_BUYER_MAX_PRICES` | Most distinct prices a caller that never paid may read in a day, from a direct URL or a lookup, and still be counted a likely buyer in the operator's price-reader view (default 3). |  | `src/funnel.js` |
 | `FUNNEL_CALLER_CAP` | Funnel caller cap. |  | `src/funnel.js` |
+| `FUNNEL_CRAWLER_MIN_PRICES` | Distinct prices read in a day at or past which a caller that never tried to pay is counted a likely crawler in the operator's price-reader view (default 10). |  | `src/funnel.js` |
+| `FUNNEL_DISCOVERY_WALK_PRICES` | Distinct prices read after a discovery document at or past which a caller's day reads as a walk in the operator's price-reader view (default 4). |  | `src/funnel.js` |
 | `FUNNEL_FOUND_CAP` | Most callers the paid-call funnel remembers as having read a discovery document. | `50000` | `src/funnel-sources.js` |
 | `FUNNEL_FOUND_WINDOW_MS` | How long the paid-call funnel links a discovery read to the same caller's later calls, in milliseconds. | `21600000` | `src/funnel-sources.js` |
+| `FUNNEL_PRICE_READER_CAP` | Most callers the operator's price-reader view follows per process per day (default 20000). |  | `src/funnel.js` |
 | `FUNNEL_RETRY_WINDOW_MS` | Funnel retry window, in milliseconds. |  | `src/funnel.js` |
 
 ## GATEWAY
@@ -1752,7 +1756,7 @@ holds it.
 | `X402_UPSTREAM_BUYER_KEY` | Private key of the Base spending wallet route-execute buys with (a credential, set on the host). |  | `src/payee-totals.js`, `src/tools/attest-kit.js`, `src/upstream-buyer-status.js` and 1 more |
 | `X402_UPTO_GAS_REFRESH_MS` | How often the facilitators are read again for the upto gas sponsoring keys the 402s declare, in milliseconds. |  | `src/payments.js` |
 | `X402_UPTO_GAS_SPONSORING` | X402 upto gas sponsoring. |  | `src/upto-gas-sponsoring.js` |
-| `X402_UPTO_NETWORKS` | X402 upto networks. |  | `src/payments.js`, `src/upto-gas-sponsoring.js` |
+| `X402_UPTO_NETWORKS` | X402 upto networks. |  | `src/payments.js`, `src/tools/room-types-multi.js`, `src/upto-gas-sponsoring.js` |
 
 ## Other
 
