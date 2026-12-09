@@ -325,17 +325,35 @@ try {
   }
   // ---- what a buyer reads before buying: the charge rule and the routes' terms ----
   {
-    const CHARGE = "A walk that read at least one day is a served answer and is charged at this route's price, even when it is partial or holds no rows; a walk that read no day answers 422 and is not charged (a Tempo push payment is final before the call and is booked as owed).";
+    const CHARGE = "A walk that read at least one day is a served answer, also when it holds no rows; one that ended early owes back the days it did not read: on an x402 exact payment those days are booked as a refund owed to the paying wallet (unreadShare, owedUsd and refundStatusUrl in the answer), a prepaid-credits call is debited the days read, and on any other rail the route's price is charged. A walk that read no day answers 422 and is not charged (a Tempo push payment is final before the call and is booked as owed).";
     const t = CDP_TOOLS.find((x) => x.slug === "onchain-sql");
     for (const [where, text] of [["description", t.description], ["sql field", t.discovery.inputSchema.properties.sql.description]]) ok(text.includes(CHARGE), `onchain-sql: the ${where} states the charge rule`);
     // The partial note: the charge, and no rows named when there are none.
     reset();
     rowsPerDay = 0;
     const z = await sql(days(7));
-    ok(/This partial answer was charged; sending the rest of the range is a new call\./.test(z.note) && !/these rows cover/.test(z.note) && /the days read cover/.test(z.note), `the partial note states the charge and names the days read, not rows (${z.note})`);
+    ok(/unreadShare and owedUsd say what is owed back for the days not read; sending the rest of the range is a new call\./.test(z.note) && !/these rows cover/.test(z.note) && /the days read cover/.test(z.note), `the partial note states the charge and names the days read, not rows (${z.note})`);
     reset();
     const r1 = await sql(days(7));
-    ok(/This partial answer was charged; sending the rest of the range is a new call\./.test(r1.note) && /these rows cover/.test(r1.note), "a partial answer with rows says so too");
+    ok(/unreadShare and owedUsd say what is owed back for the days not read; sending the rest of the range is a new call\./.test(r1.note) && /these rows cover/.test(r1.note), "a partial answer with rows says so too");
+    // The unread share in fields: a zero-row partial walk on an x402 exact
+    // payment owes back the days it did not read; a complete walk owes nothing.
+    const { __test: unreadTest } = await import("../src/unread-share.js");
+    const prevCharge = unreadTest.setChargeOf(async (list) => list);
+    const paid = () => { const h = { "payment-signature": "e30" }; return { headers: h, header: (n) => h[String(n).toLowerCase()] }; };
+    reset();
+    rowsPerDay = 0;
+    const zr = paid();
+    const zp = await sql(days(7), zr);
+    const unread = zp.windowed.days - zp.windowed.daysRead;
+    ok(zp.rowCount === 0 && zp.complete === false && unread > 0 && zp.unreadShare?.read === zp.windowed.daysRead && zp.unreadShare.of === zp.windowed.days && zp.unreadShare.unit === "days" && zp.payment === "exact"
+      && Math.abs(zp.owedUsd - Math.round(0.03 * unread / zp.windowed.days * 1e6) / 1e6) < 1e-9 && zp.refund === "owed" && typeof zp.refundStatusUrl === "string" && zr.__onSettled?.length === 1,
+      `a zero-row partial walk owes back the days it did not read (${zp.windowed.daysRead} of ${zp.windowed.days} read, owed ${zp.owedUsd})`);
+    reset();
+    const fr = paid();
+    const full = await sql(await twoDayRange(), fr);
+    ok(full.complete === true && !("owedUsd" in full) && !fr.__onSettled, `control: a complete walk owes nothing and arms nothing (${full.windowed?.daysRead} of ${full.windowed?.days})`);
+    unreadTest.setChargeOf(prevCharge);
   }
 
 } finally {

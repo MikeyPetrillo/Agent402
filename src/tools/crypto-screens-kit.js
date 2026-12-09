@@ -38,6 +38,7 @@ import { attribute, creditAnswers, COINGECKO_CREDIT } from "../data-attribution.
 import { markResaleComputed, markResaleCleared, MARKET_DATA_CLEARANCE } from "../resale-terms.js";
 import { underBudgetAll, PAYMENT_WINDOW_BUDGET_MS, budgetSpent, currentBudget } from "../upstream-deadline.js";
 import { partialFields } from "../partial-answer.js";
+import { unreadShare, listPriceUsdOf } from "../unread-share.js";
 
 const SOURCE = "coingecko";
 // How long each tool's upstream documents are kept (the shared response cache
@@ -482,7 +483,18 @@ const fundingScreener = {
       },
     },
   },
-  handler: async (i = {}) => {
+  // A scan that stopped early owes back the pages it did not read
+  // (src/unread-share.js): read of the page cap, at the price paid.
+  handler: async (i = {}, req) => {
+    const answer = await fundingScreenerAnswer(i);
+    const scan = answer?.scan;
+    if (!scan || scan.complete) return answer;
+    const { fields, apply } = await unreadShare(req, { slug: "funding-screener", listPriceUsd: listPriceUsdOf(fundingScreener.price), read: scan.pagesRead, of: scan.pageCap, unit: "pages", note: `scan stopped by ${scan.stoppedBy}` });
+    return apply({ ...answer, ...fields });
+  },
+};
+async function fundingScreenerAnswer(i) {
+  {
     const minOi = takeNumber(i.minOpenInterestUsd, "minOpenInterestUsd", { min: FUNDING_MIN_OI_USD, max: 1e12, dflt: 1_000_000 });
     let coin = null;
     if (i.coin != null && i.coin !== "") {
@@ -574,8 +586,8 @@ const fundingScreener = {
       method: FUNDING_METHOD,
     };
     });
-  },
-};
+  }
+}
 
 // =============================================================================
 // stablecoin-depeg-watch

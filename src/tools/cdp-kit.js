@@ -26,6 +26,7 @@
 import { createPrivateKey, createSign, randomBytes, sign as edSign, createHash } from "node:crypto";
 import { redactSecrets } from "./redact.js";
 import { partialFields } from "../partial-answer.js";
+import { unreadShare, listPriceUsdOf } from "../unread-share.js";
 import { upstreamFetch, underBudgetAll, PAYMENT_WINDOW_BUDGET_MS, currentBudget, withBudget, isUpstreamFailure, OPTIONAL_READ_FLOOR_MS } from "../upstream-deadline.js";
 import { paymentHeaderOf } from "../payer.js";
 import { decodePaymentHeader } from "../payment-header.js";
@@ -531,7 +532,9 @@ const SQL_WINDOW_DAYS_PER_CALL = SQL_WINDOW_MAX_QUERIES - 1;
 // The per-call limit as the tool's descriptions state it.
 const SQL_WINDOW_SENTENCE = `A plain row select on solana.instructions over more than a day whose whole range runs past the query service's time window is read one UTC day at a time and merged in order, at most ${SQL_WINDOW_MAX_QUERIES} queries per call including the whole-range send, so up to ${SQL_WINDOW_DAYS_PER_CALL} ${SQL_WINDOW_DAYS_PER_CALL === 1 ? "day" : "days"} per call; windowed.stoppedBy and the note give the next block_time range to send.`;
 // What a day-by-day read is charged, stated wherever a buyer reads before buying.
-export const SQL_WALK_CHARGE = "A walk that read at least one day is a served answer and is charged at this route's price, even when it is partial or holds no rows; a walk that read no day answers 422 and is not charged (a Tempo push payment is final before the call and is booked as owed).";
+// The page's short form of the rule (the full one is in the description).
+export const SQL_WALK_CHARGE_SHORT = "A walk that ends early owes back the days it did not read (unreadShare, owedUsd).";
+export const SQL_WALK_CHARGE = "A walk that read at least one day is a served answer, also when it holds no rows; one that ended early owes back the days it did not read: on an x402 exact payment those days are booked as a refund owed to the paying wallet (unreadShare, owedUsd and refundStatusUrl in the answer), a prepaid-credits call is debited the days read, and on any other rail the route's price is charged. A walk that read no day answers 422 and is not charged (a Tempo push payment is final before the call and is booked as owed).";
 // The budget also carries how the call's sends are paced: `own` (this
 // server's own read) and `callerGone` (the buyer's connection closed before
 // any byte of the answer).
@@ -582,7 +585,7 @@ function underPaymentLife(req, fn) {
 function countedSqlCall(run) {
   return async (input, ctx, mark) => {
     const own = mark === OWN_READ;
-    const call = { queries: newQueryBudget({ own, callerGone: own ? () => false : () => clientGoneBeforeFirstByte(ctx) }), budgetSpent: false, own };
+    const call = { queries: newQueryBudget({ own, callerGone: own ? () => false : () => clientGoneBeforeFirstByte(ctx) }), budgetSpent: false, own, req: own ? null : ctx };
     try { return await (own ? run(input, call) : underPaymentLife(ctx, () => run(input, call))); }
     catch (e) { if (e?.queryBudgetSpent) call.budgetSpent = true; throw e; }
     finally {
@@ -1335,7 +1338,7 @@ export function dayWindowPlan(sql, now = Date.now()) {
 /** Reads a query one day at a time after its whole-range send ran past the
  *  service's window (`whole` is that uncharged error). Answers the merged
  *  rows with what was read in fields, or throws `whole` when no row came. */
-async function dayWindowAnswer(plan, body, queries, whole, route = SQL_ROUTE) {
+async function dayWindowAnswer(plan, body, queries, whole, route = SQL_ROUTE, req = null) {
   const target = plan.limit !== null && plan.limit <= SQL_MAX_ROWS ? plan.limit : SQL_MAX_ROWS + 1;
   // Each day is one more query, inside the windowed call's query limit.
   queries.max = Math.max(queries.sent, Math.min(queries.sent + plan.spans.length, route.maxQueries));
@@ -1386,8 +1389,8 @@ async function dayWindowAnswer(plan, body, queries, whole, route = SQL_ROUTE) {
     ? `The whole range ran past the query service's window of about 10 s, so it was read one day at a time (${read} of ${plan.spans.length} days, ${plan.direction === "desc" ? "newest" : "oldest"} first); more than ${SQL_MAX_ROWS} rows matched and the first ${SQL_MAX_ROWS} are returned. This partial answer was charged; sending the rest of the range is a new call.`
     : complete
       ? `The whole range ran past the query service's window of about 10 s, so it was read one day at a time (${read} of ${plan.spans.length} days, ${plan.direction === "desc" ? "newest" : "oldest"} first) and the rows merged in order.`
-      : `The whole range ran past the query service's window of about 10 s, so it was read one day at a time, ${plan.direction === "desc" ? "newest" : "oldest"} first, and ${why} after ${read} of ${plan.spans.length} days: ${list.length ? "these rows cover" : "no rows matched; the days read cover"} ${covered.from} to ${covered.to}. This partial answer was charged; sending the rest of the range is a new call. Send the query again with block_time from ${plan.direction === "desc" ? iso(plan.lo) : covered.to} to ${plan.direction === "desc" ? covered.from : iso(plan.hi)} for the rest.`;
-  return {
+      : `The whole range ran past the query service's window of about 10 s, so it was read one day at a time, ${plan.direction === "desc" ? "newest" : "oldest"} first, and ${why} after ${read} of ${plan.spans.length} days: ${list.length ? "these rows cover" : "no rows matched; the days read cover"} ${covered.from} to ${covered.to}. unreadShare and owedUsd say what is owed back for the days not read; sending the rest of the range is a new call. Send the query again with block_time from ${plan.direction === "desc" ? iso(plan.lo) : covered.to} to ${plan.direction === "desc" ? covered.from : iso(plan.hi)} for the rest.`;
+  const answer = {
     rows: list, rowCount: list.length, maxRows: SQL_MAX_ROWS,
     // A partial answer's matched is a floor: the rows found so far, or (with
     // none found) zero, never complete.
@@ -1395,6 +1398,12 @@ async function dayWindowAnswer(plan, body, queries, whole, route = SQL_ROUTE) {
     windowed: { by: "day", days: plan.spans.length, daysRead: read, order: plan.direction, from: iso(plan.lo), to: iso(plan.hi), ...(covered && !complete ? { coveredFrom: covered.from, coveredTo: covered.to } : {}), ...(why && !complete ? { stoppedBy: stopped } : {}) },
     note,
   };
+  // A walk that ended early (not one cut at the row cap, which read what it
+  // returns) owes back the days it did not read (src/unread-share.js), with
+  // or without rows in the days it read.
+  if (complete || cut) return answer;
+  const { fields, apply } = await unreadShare(req, { slug: "onchain-sql", listPriceUsd: listPriceUsdOf(CDP_TOOLS.find((t) => t.slug === "onchain-sql")?.price), read, of: plan.spans.length, unit: "days", note: `walk stopped by ${stopped || "?"}` });
+  return apply({ ...answer, ...fields });
 }
 
 const EVM_ADDR_RE = /^0x[0-9a-fA-F]{40}$/;
@@ -1482,7 +1491,7 @@ function sqlRun(route) {
         // time (dayWindowPlan); anything else answers as before.
         if (e?.pastTimeWindow && !call.own) {
           const plan = dayWindowPlan(sql);
-          if (plan) return await dayWindowAnswer(plan, body, queries, e, route);
+          if (plan) return await dayWindowAnswer(plan, body, queries, e, route, call.req);
         }
         if (!(e?.resultTooLarge && capped.capped)) throw e;
         // A row over the service's per-row limit is the usual cause: the
@@ -1763,7 +1772,7 @@ export const CDP_TOOLS = [
     description:
       `Run read-only SQL against indexed, DECODED blockchain data - base.events (decoded logs with parameters), base.transactions, base.blocks, base.decoded_user_operations, base.transaction_attributions (builder codes), plus solana.instructions (filter it by block_time). ClickHouse-dialect SELECTs, server-side grammar validation, up to 1,000 rows per call (a larger result is cut at 1,000 and says so). ${SQL_WINDOW_SENTENCE} ${SQL_WALK_CHARGE} Ask Base anything - token flows, event analytics, gas studies - in one call, no indexer to run.`,
     pageSummary:
-      `Run read-only SQL against indexed, decoded Base and Solana data: base.events, base.transactions, base.blocks, base.decoded_user_operations, base.transaction_attributions and solana.instructions (filter by block_time). ClickHouse-dialect SELECTs, up to 1,000 rows per call (a larger result is cut and says so). A solana.instructions row select spanning more than a day is read one UTC day at a time, at most ${SQL_WINDOW_MAX_QUERIES} queries per call (${SQL_WINDOW_MAX_QUERIES - 1} days); windowed.stoppedBy names the next range. ${SQL_WALK_CHARGE}`,
+      `Run read-only SQL against indexed, decoded Base and Solana data: base.events, base.transactions, base.blocks, base.decoded_user_operations, base.transaction_attributions and solana.instructions (filter by block_time). ClickHouse-dialect SELECTs, up to 1,000 rows per call (a larger result is cut and says so). A solana.instructions row select spanning more than a day is read one UTC day at a time, at most ${SQL_WINDOW_MAX_QUERIES} queries per call (${SQL_WINDOW_MAX_QUERIES - 1} days); windowed.stoppedBy names the next range. ${SQL_WALK_CHARGE_SHORT}`,
     tags: [...SHARED_TAGS, "sql", "analytics", "onchain-data", "base", "events", "clickhouse", "data-science", "solana", "instructions"],
     discovery: {
       bodyType: "json",
