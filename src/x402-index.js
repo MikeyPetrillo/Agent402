@@ -320,7 +320,7 @@ const readIsUnscheduled = () => unscheduledReads.getStore() === true;
 import { routeTiebreakLabels } from "./route-order.js";
 import { routeExcludedCategory } from "./route-category.js";
 import { withoutAttributions } from "./data-attribution.js";
-import { screenSellerUrlForServe, LISTING_NAME_MAX, cleanListingText, cleanListingName, untrustedMarker, screenSellerNameForServe, listingFieldsFinding, servedFieldsReadAsInstruction, fieldInstructs, identifierText, aimsAtSeller, ownIdentities, AIM_READ_MAX, SellerHosts, registerSellerHosts, sellerProvided, EMPTY_SELLER_PROVIDED } from "./listing-text.js";
+import { screenSellerUrlForServe, LISTING_NAME_MAX, cleanListingText, cleanListingName, untrustedMarker, screenSellerNameForServe, listingFieldsFinding, servedFieldsReadAsInstruction, fieldInstructs, identifierText, aimsAtSeller, ownIdentities, AIM_READ_MAX, SellerHosts, registerSellerHosts, sellerProvided, EMPTY_SELLER_PROVIDED, warmListingScreens } from "./listing-text.js";
 import { looksLikeListingInjection, matchesInjectionPhrase, listingInjectionFinding } from "./listing-screen.js";
 import { sellerDocsUrlFor, sellerDocsFieldOf, storedSellerDocsField, SELLER_DOCS_URL_MAX, SELLER_DOCS_URL_LEGEND } from "./seller-docs-url.js";
 export { sellerDocsUrlFor, SELLER_DOCS_URL_MAX, SELLER_DOCS_URL_LEGEND };
@@ -926,6 +926,9 @@ export function markIndexDirty(origin) { if (typeof origin === "string") persist
 // (src/listing-text.js registerSellerHosts).
 const sellerHosts = new SellerHosts();
 registerSellerHosts(sellerHosts);
+// The screens every served seller row runs, compiled here at import rather
+// inside the first sliced step that serves one (src/listing-text.js).
+warmListingScreens();
 class IndexCache extends Map {
   set(origin, v) {
     if (isRemovedOrigin(origin)) { this.delete(origin); return this; }
