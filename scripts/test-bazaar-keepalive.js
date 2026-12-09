@@ -226,5 +226,45 @@ try {
      "the old always-fails message is gone");
 }
 
+// An upto buy needs the paying wallet's USDC approved to Permit2 on Base, a
+// one-time on-chain approval this script never sends. The pay client reads
+// the allowance before an upto signature: under the amount (or unread) the
+// buy is aborted unsigned, and the route fails once, with that reason, never
+// retried. An exact buy reads nothing.
+{
+  const { generatePrivateKey } = await import("viem/accounts");
+  const { buildPayClient, buyMissingRoute, signedSpendBudget, PERMIT2_ADDRESS, PERMIT2_MISSING } = await import("./refresh-bazaar.js");
+  const USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bda02913";
+  const offer = (scheme) => ({ x402Version: 2, resource: { url: "https://agent402.tools/api/x" }, accepts: [{ scheme, network: "eip155:8453", asset: USDC, amount: "10000", payTo: "0x1111111111111111111111111111111111111111", maxTimeoutSeconds: 300, extra: { name: "USD Coin", version: "2", facilitatorAddress: "0x2222222222222222222222222222222222222222" } }] });
+  const attempt = async (scheme, allowance) => {
+    const reads = [];
+    let signed = 0;
+    const readAllowance = async (a) => { reads.push(a); if (allowance instanceof Error) throw allowance; return allowance; };
+    const client = await buildPayClient(null, { key: generatePrivateKey(), readAllowance });
+    client.onAfterPaymentCreation(async () => { signed++; });
+    try { await client.createPaymentPayload(offer(scheme)); return { ok: true, reads, signed }; }
+    catch (e) { return { ok: false, message: e.message, reads, signed }; }
+  };
+  const none = await attempt("upto", 0n);
+  ok(!none.ok && none.message.includes(PERMIT2_MISSING) && none.signed === 0, `an upto buy with no Permit2 allowance is refused unsigned (${none.message})`);
+  ok(none.reads.length === 1 && none.reads[0].spender === PERMIT2_ADDRESS && none.reads[0].token === USDC && /^0x[0-9a-fA-F]{40}$/.test(none.reads[0].owner), "the allowance read is the paying wallet's USDC to the canonical Permit2 address");
+  const short = await attempt("upto", 9999n);
+  ok(!short.ok && short.message.includes(PERMIT2_MISSING), "an allowance under the accept's amount is refused");
+  const unread = await attempt("upto", new Error("rpc down"));
+  ok(!unread.ok && unread.message.includes(PERMIT2_MISSING) && unread.signed === 0, "an allowance that cannot be read refuses the buy unsigned");
+  const enough = await attempt("upto", 10000n);
+  ok(enough.ok && enough.signed === 1, "CONTROL: an allowance at the amount signs the upto buy");
+  const exact = await attempt("exact", 0n);
+  ok(exact.ok && exact.reads.length === 0, "CONTROL: an exact buy reads no allowance and signs");
+  // The route fails once with the reason: the next attempt would meet the same refusal.
+  const results = { ok: 0, fail: 0, errors: [], bought: new Set(), failedPaths: [] };
+  let buys = 0;
+  await buyMissingRoute({ method: "POST", path: "/api/room-types-batch", slug: "room-types-batch" }, {
+    payFetch: null, examples: new Map(), budget: signedSpendBudget(1), results, warn: () => {}, log: () => {}, sleep: async () => {},
+    buy: async () => { buys++; throw new Error(`Failed to create payment payload: Payment creation aborted: ${PERMIT2_MISSING}`); },
+  });
+  ok(buys === 1 && results.fail === 1 && results.errors[0] === `/api/room-types-batch: ${PERMIT2_MISSING}`, `a route refused for no Permit2 allowance fails once with that reason (${results.errors[0]}, ${buys} attempt)`);
+}
+
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

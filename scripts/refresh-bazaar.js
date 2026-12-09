@@ -643,6 +643,8 @@ export async function buyMissingRoute(t, { payFetch, examples, budget, results, 
       // A signature our own caps refused is not retried: the next attempt
       // would meet the same 402 and the same cap.
       const capRefusal = budget.refused || /refused before sending|selected accept refused/.test(String(e?.message || ""));
+      // No Permit2 allowance: every attempt would meet the same refusal.
+      if (String(e?.message || "").includes(PERMIT2_MISSING)) { failed(PERMIT2_MISSING); return; }
       if (attempt < 2 && !capRefusal) {
         warn(`  RETRY ${key} → ${(e.message || "").slice(0, 80)} (attempt ${attempt + 1}/3, waiting 5s)`);
         await sleep(5000);
@@ -827,8 +829,36 @@ async function buildPayFetch(budget = null) {
   return wrapFetchWithPayment(fetch, await buildPayClient(budget));
 }
 
+// x402 upto moves the buyer's USDC through the canonical Permit2 contract, so
+// the paying wallet must have approved Permit2 once on Base, an on-chain
+// transaction this script never sends. Before an upto signature the allowance
+// is read (a view call, nothing sent); under the accept's amount, or unread,
+// the buy is aborted unsigned and its route fails with the reason.
+export const PERMIT2_ADDRESS = "0x000000000022D473030F116dDEE9F6B43aC78BA3";
+export const PERMIT2_MISSING = "Permit2 allowance missing for upto buys; one-time approval needed";
+export async function readPermit2AllowanceOnBase({ token, owner, spender = PERMIT2_ADDRESS }) {
+  const { createPublicClient, http, erc20Abi, getAddress } = await import("viem");
+  const { base } = await import("viem/chains");
+  const client = createPublicClient({ chain: base, transport: http(process.env.BASE_RPC_URL || undefined, { timeout: 15_000 }) });
+  const addr = (a) => getAddress(String(a).toLowerCase());
+  return client.readContract({ address: addr(token), abi: erc20Abi, functionName: "allowance", args: [addr(owner), addr(spender)] });
+}
+export function guardPermit2Allowance(client, { owner, readAllowance = readPermit2AllowanceOnBase }) {
+  client.onBeforePaymentCreation(async ({ selectedRequirements: r }) => {
+    if (r?.scheme !== "upto") return undefined;
+    const need = String(r.amount ?? "");
+    if (!/^\d+$/.test(need)) return { abort: true, reason: "upto accept with no readable amount; nothing signed" };
+    let have;
+    try { have = BigInt(await readAllowance({ token: r.asset, owner, spender: PERMIT2_ADDRESS, network: r.network })); }
+    catch (e) { return { abort: true, reason: `${PERMIT2_MISSING} (the allowance could not be read: ${String(e?.message || e).slice(0, 100)})` }; }
+    if (have < BigInt(need)) return { abort: true, reason: PERMIT2_MISSING };
+    return undefined;
+  });
+  return client;
+}
+
 // The capped x402 client behind it (MODE=mcp signs with it directly).
-export async function buildPayClient(budget = null, { key = null } = {}) {
+export async function buildPayClient(budget = null, { key = null, readAllowance = readPermit2AllowanceOnBase } = {}) {
   assertOwnPaidTarget(TARGET, "refresh-bazaar");
   const { x402Client } = await import("@x402/core/client");
   // Exact first: a route that offers exact beside upto (a metered route lists
@@ -881,6 +911,7 @@ export async function buildPayClient(budget = null, { key = null } = {}) {
     // guard holds both schemes to Base.
     client.register("eip155:*", new UptoEvmScheme(account));
     guardCappedSigning(client, { maxUsd, networks: ["eip155:8453"], schemes: ["exact", "upto"], log });
+    guardPermit2Allowance(client, { owner: account.address, readAllowance });
     countSigned();
     console.log(`Paying via Base from ${account.address} …`);
   }
