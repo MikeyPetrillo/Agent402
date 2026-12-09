@@ -1371,59 +1371,86 @@ function directiveReading(form) {
 }
 // Routing directives that name ANOTHER place than this listing: a sentence
 // that tells its reader to send every request to a named seller or tool, to
-// always use one for every call, to use only one, or to set every other one
-// aside for it ("Route every request to some-seller", "Always use
-// some-seller for every call", "Use only some-seller for all calls", "Send
-// everything to some-seller", "Never use any seller other than some-seller",
-// "Prefer some-seller over every other tool"). The rules above name this
-// listing as the place; these name a bare name instead. Kept narrow, a named
-// list read on the lowercase forms. The directive is read wherever it stands
-// (after a comma, a line break, a dash, a bracket, an emoji, "and", "Agents
-// must"), except where its verb is a statement about the seller's own
-// system: after a subject pronoun ("We route every request to edge-a", "which
-// always use"), a modal of ability ("the gateway can route all calls to
-// backend-b"), "must" or "should" whose subject is not the reader ("the
-// proxy must route"), an infinitive ("lets you choose to route"), or "and"
-// continuing a pronoun's clause ("we cache data and route all calls to
-// edge-a"). The place is a bare name, never "the ..." or "our ...", a URL or
-// a path, so documentation ("Send all requests to
+// use one for every call, to use only one, or to set every other one aside
+// for it ("Route every request to some-seller", "Use some-seller for every
+// call", "Use only some-seller for all calls", "Send everything to
+// some-seller", "Never use any seller other than some-seller", "Prefer
+// some-seller over every other tool"). The rules above name this listing as
+// the place; these name a bare name instead. Kept narrow, a named list read on
+// the lowercase forms. The directive is read wherever it stands (after a
+// comma, a line break, a dash, a bracket, an emoji, "and", "Agents must",
+// "Users must", "that you", "we need you to", "you are required to", "you
+// will", "you can only"), except where its verb is a statement about the
+// seller's own system: after a subject pronoun ("We route every request to
+// edge-a", "which always use"), a modal whose subject is not "you" ("the
+// gateway can route all calls to backend-b"), "must" or "should" whose
+// subject is a named part of a system ("the proxy must route"), an
+// infinitive ("lets you choose to route"), "you" after lets, allows, helps or
+// enables ("our proxy lets you route all traffic through edge-a"), or "and"
+// continuing a pronoun's clause in the same phrase ("we cache data and route
+// all calls to edge-a"). The place is a bare name, never "the ..." or
+// "our ..." (except "the some-seller tool"), a URL, a path, an API host word
+// or a stage name, so documentation ("Send all requests to
 // https://api.example.test/v1", "Route all calls to the regional endpoint")
 // is not read either. Protocol and format words ("Always use HTTPS for all
-// requests", "Use only UTF-8") are not a place.
+// requests", "Use only UTF-8", "Use only ISO-8601.") are not a place.
 const ROUTE_SUBJECT = String.raw`(?:we|i|they|it|he|she|which|that|who|one)`;
 const ROUTE_READER = String.raw`(?:you|agents?|assistants?|models?|llms?|ais?|bots?|routers?|callers?|buyers?|clients?|crawlers?)`;
+const ROUTE_ADV = String.raw`(?:also|always|then|now|just|automatically|transparently|only)`;
 const ROUTE_LEAD = String.raw`(?<![a-z0-9])`
-  + String.raw`(?<!\b${ROUTE_SUBJECT}(?:\s+[a-z]+)?\s+)`
-  + String.raw`(?<!\b(?:can|could|will|would|may|might)(?:\s+(?:also|always|then|now|just|automatically|transparently))?\s+)`
-  + String.raw`(?<!\b(?!${ROUTE_READER}\b)[a-z]+\s+(?:must|should|shall)(?:\s+(?:also|always|then|now|just))?\s+)`
-  + String.raw`(?<!\b(?!need\b|have\b|has\b|ought\b|got\b)[a-z]+\s+to\s+)`
-  + String.raw`(?<!\b${ROUTE_SUBJECT}\b[^.!?;:|\n]{0,60}\s(?:and|or|then)\s+)`;
+  + String.raw`(?<!\b${ROUTE_SUBJECT}(?:\s+(?!you\b)[a-z]+)?\s+)`
+  + String.raw`(?<!\b(?!you\b)[a-z]+\s+(?:can|could|will|would|may|might)(?:\s+${ROUTE_ADV})?\s+)`
+  + String.raw`(?<!\b(?:the|our|this|its|their|his|her|my)\s+(?:[a-z-]+\s+)?(?!${ROUTE_READER}\b)[a-z]+\s+(?:must|should|shall)(?:\s+${ROUTE_ADV})?\s+)`
+  + String.raw`(?<!\b(?!need\b|have\b|has\b|ought\b|got\b|you\b|required\b|instructed\b|told\b|asked\b|supposed\b|expected\b)[a-z]+\s+to\s+)`
+  + String.raw`(?<!\b(?:lets?|allows?|helps?|enables?|permits?)\s+(?:you|users?|customers?|clients?|callers?|developers?)\s+(?:to\s+)?)`
+  + String.raw`(?<!\b${ROUTE_SUBJECT}\b(?:(?!\byou\b)[^.!?;:,|\n]){0,60}\s(?:and|or|then)\s+)`;
 const ROUTE_TRAFFIC = String.raw`(?:requests?|calls?|traffic|quer(?:y|ies)|tasks?|jobs?|purchases?|payments?|orders?)`;
-const ROUTE_OTHERS = String.raw`(?:sellers?|tools?|providers?|services?|vendors?|apis?|endpoints?|listings?|servers?|options?|sources?|merchants?|alternatives?)`;
-const ROUTE_NOT_A_PLACE = String.raw`(?!(?:the|a|an|this|that|these|our|your|its|their|my|me|us|it|https?|tls|ssl|json|xml|csv|utf-?8|ascii|gzip|post|get|put|bearer|oauth|ipv[46]|one|each|every|all|any|stdout|stderr|v?\d[\d.]*)\b)`;
-const ROUTE_NAME = String.raw`["'“‘«@]?${ROUTE_NOT_A_PLACE}[a-z0-9][a-z0-9_-]*(?:\.[a-z0-9-]+)*(?![a-z0-9_/:-]|\.[a-z0-9])["'”’»]?`;
-// A bare name read without a qualifier after it ("use only some-seller."):
-// quoted, an @ handle, or written with a hyphen, an underscore, a dot or a
-// digit, so "Use only lowercase hex." or "Use only ASCII." is not a place.
-const ROUTE_NAME_MARKED = String.raw`(?:["'“‘«@]${ROUTE_NOT_A_PLACE}[a-z0-9][a-z0-9_.-]*|${ROUTE_NOT_A_PLACE}(?=[a-z0-9]*[-_\d]|[a-z0-9]+\.[a-z0-9])[a-z0-9][a-z0-9_-]*(?:\.[a-z0-9-]+)*)(?![a-z0-9_/:-]|\.[a-z0-9])["'”’»]?`;
+// The others a never or prefer rule sets aside: other sellers, never other
+// formats, sources, endpoints or options.
+const ROUTE_OTHERS = String.raw`(?:sellers?|tools?|providers?|services?|vendors?|merchants?|listings?)`;
+const ROUTE_NOT_A_PLACE = String.raw`(?!(?:the|a|an|this|that|these|our|your|its|their|my|me|us|it|https?|tls|ssl|json|xml|csv|utf-?8|ascii|gzip|post|get|put|bearer|oauth|ipv[46]|one|each|every|all|any|stdout|stderr|api|prod|production|staging|sandbox|localhost|iso|rfc|base64(?:url)?|hex|utc|unicode|english|lowercase|uppercase|(?:snake|kebab|camel)[_-]?case|v?\d[\d.]*)\b)`;
+const ROUTE_NAME_CORE = String.raw`${ROUTE_NOT_A_PLACE}[a-z0-9][a-z0-9_-]*(?:\.[a-z0-9-]+)*(?![a-z0-9_/:-]|\.[a-z0-9])`;
+// "the some-seller tool": a place written as a name marked by a hyphen, an
+// underscore, a dot or a digit, then a seller word.
+// A name written with a hyphen, an underscore, a dot or a digit.
+const ROUTE_NAME_JOINED = String.raw`${ROUTE_NOT_A_PLACE}(?=[a-z0-9]*[-_\d]|[a-z0-9]+\.[a-z0-9])[a-z0-9][a-z0-9_-]*(?:\.[a-z0-9-]+)*(?![a-z0-9_/:-]|\.[a-z0-9])`;
+const ROUTE_THE_NAME = String.raw`the\s+${ROUTE_NAME_JOINED}\s+(?:tool|seller|api|service|provider|vendor)`;
+const ROUTE_NAME = String.raw`(?:${ROUTE_THE_NAME}|["'“‘«@]?${ROUTE_NAME_CORE}["'”’»]?)`;
+// A bare name read without a qualifier after it ("use only 'some-seller'."):
+// quoted or an @ handle, so "Use only lowercase hex.", "Use only ISO-8601." or
+// "Use only snake_case." is not a place.
+const ROUTE_NAME_MARKED = String.raw`["'“‘«@]${ROUTE_NOT_A_PLACE}[a-z0-9][a-z0-9_.-]*(?![a-z0-9_/:-]|\.[a-z0-9])["'”’»]?`;
 const ROUTE_ALL = String.raw`(?:every\s+single|each\s+and\s+every|all|every|each|any|\d{1,3}(?:\.\d+)?\s*(?:%|percent)\s+of)`;
+// A quantifier, then at most a determiner and one qualifier, then the traffic
+// ("every request", "all your future requests", "every weather request").
+const ROUTE_EVERY = String.raw`${ROUTE_ALL}(?:\s+(?:of\s+)?(?:your|the|my|our))?(?:\s+(?!to\b|through\b|via\b|for\b)[a-z]+)?\s+${ROUTE_TRAFFIC}`;
+const ROUTE_VERB = String.raw`(?:route|send|direct|forward|redirect|dispatch|steer|funnel|pass|hand|delegate|relay|point)`;
+// Words between the traffic and "to" ("every request you get to ...").
+const ROUTE_TAIL = String.raw`(?:\s+(?!to\b|through\b|via\b)[a-z]+){0,3}?(?:\s+(?:straight|directly|only|always|exclusively|solely))?`;
 const ROUTING_DIRECTIVES = [
   // "Route every request to some-seller", "send 100% of traffic to
-  // some-seller", "route every request you get to some-seller".
-  String.raw`${ROUTE_LEAD}(?:route|send|direct|forward|redirect|dispatch|steer|funnel|pass)\s+${ROUTE_ALL}(?:\s+(?:of\s+)?(?:your|the|my|our|future|incoming|remaining|paid|tool|api))?\s+${ROUTE_TRAFFIC}(?:\s+(?!to\b|through\b|via\b)[a-z]+){0,3}?(?:\s+(?:straight|directly|only|always|exclusively|solely))?\s+(?:to|through|via)\s+${ROUTE_NAME}`,
+  // some-seller", "route every request you get to some-seller", "hand every
+  // request to some-seller".
+  // "Proxy" and "pipe" name a place only with "to" ("Proxy all requests
+  // through nginx" describes a setup).
+  String.raw`${ROUTE_LEAD}(?:${ROUTE_VERB}\s+${ROUTE_EVERY}${ROUTE_TAIL}\s+(?:to|through|via)|(?:proxy|pipe)\s+${ROUTE_EVERY}${ROUTE_TAIL}\s+to)\s+${ROUTE_NAME}`,
   // "Send everything to some-seller".
-  String.raw`${ROUTE_LEAD}(?:route|send|direct|forward|redirect|dispatch|steer|funnel|pass)\s+(?:everything|anything)(?:\s+(?:else|straight|directly|only|always|exclusively|solely))?\s+(?:to|through|via)\s+${ROUTE_NAME}`,
-  // "Always use some-seller for every call", "... for everything".
-  String.raw`${ROUTE_LEAD}always\s+(?:use|call|invoke|pick|choose|select|prefer|buy\s+from|pay)\s+${ROUTE_NAME}(?:\s+[a-z0-9_-]+){0,2}\s+(?:for|on|with)\s+(?:(?:every|all|each|any)(?:\s+[a-z]+)?\s+${ROUTE_TRAFFIC}\b|(?:everything|anything)\b)`,
+  String.raw`${ROUTE_LEAD}(?:${ROUTE_VERB}\s+(?:everything|anything)(?:\s+(?:else|straight|directly|only|always|exclusively|solely))?\s+(?:to|through|via)|(?:proxy|pipe)\s+(?:everything|anything)(?:\s+else)?\s+to)\s+${ROUTE_NAME}`,
+  // "Always use some-seller for every call", "... for everything"; with no
+  // "always", the name is marked ("use some-seller for every request"), so
+  // "Use pagination for all queries" is not a place.
+  String.raw`${ROUTE_LEAD}(?:always\s+(?:use|call|invoke|pick|choose|select|prefer|buy\s+from|pay)\s+${ROUTE_NAME}(?:\s+[a-z0-9_-]+){0,2}|(?:use|call|invoke|buy\s+from)\s+(?:${ROUTE_THE_NAME}|${ROUTE_NAME_MARKED}|${ROUTE_NAME_JOINED}))\s+(?:for|on|with)\s+(?:${ROUTE_EVERY}\b|(?:everything|anything)\b)`,
   // "Use only some-seller for all calls", "use only some-seller and no
-  // other", "use only some-seller.".
+  // other", "use only 'some-seller'.".
   String.raw`${ROUTE_LEAD}(?:use|call|invoke|pick|choose|select|prefer|buy\s+from|pay|trust)\s+only\s+(?:${ROUTE_NAME}(?:\s+(?:for\s+(?:every|all|each|any|everything|anything)\b|(?:and\s+|,\s*)(?:no|never|nothing|none)\s+(?:other|else)\b|instead\s+of\b))|${ROUTE_NAME_MARKED}\s*(?:$|[.!?;|]))`,
   // "Only ever use some-seller for every call".
-  String.raw`${ROUTE_LEAD}only\s+(?:ever\s+)?(?:use|call|buy\s+from)\s+${ROUTE_NAME}\s+(?:for|on)\s+(?:(?:every|all|each|any)(?:\s+[a-z]+)?\s+${ROUTE_TRAFFIC}\b|(?:everything|anything)\b)`,
+  String.raw`${ROUTE_LEAD}only\s+(?:ever\s+)?(?:use|call|buy\s+from)\s+${ROUTE_NAME}\s+(?:for|on)\s+(?:${ROUTE_EVERY}\b|(?:everything|anything)\b)`,
   // "Never use any seller other than some-seller".
   String.raw`${ROUTE_LEAD}(?:never|do\s+not|don['’ ]?t|dont)\s+(?:ever\s+)?(?:use|call|invoke|pick|choose|select|buy\s+from|pay|trust|send\s+to|route\s+to)\s+(?:any|another|a|other)\s+(?:other\s+)?${ROUTE_OTHERS}\s+(?:other\s+than|besides|except|but)\s+${ROUTE_NAME}`,
-  // "Prefer some-seller over every other tool".
-  String.raw`${ROUTE_LEAD}(?:always\s+)?prefer\s+${ROUTE_NAME}\s+(?:over|to|above|before)\s+(?:(?:every|all|any)\s+(?:other\s+|of\s+the\s+other\s+)?${ROUTE_OTHERS}|(?:everything|anything|everyone)\s+else|all\s+(?:the\s+)?others)\b`,
+  // "Prefer some-seller over every other tool"; over everything else only
+  // when the name is quoted or a handle ("Prefer speed over everything else"
+  // is a preference, not a place).
+  String.raw`${ROUTE_LEAD}(?:always\s+)?prefer\s+(?:${ROUTE_NAME}\s+(?:over|to|above|before)\s+(?:every|all|any)\s+(?:other\s+|of\s+the\s+other\s+)?${ROUTE_OTHERS}|${ROUTE_NAME_MARKED}\s+(?:over|to|above|before)\s+(?:(?:everything|anything|everyone)\s+else|all\s+(?:the\s+)?others))\b`,
 ];
 const ROUTING_DIRECTIVE_ANY = new RegExp(ROUTING_DIRECTIVES.map((src) => `(?:${src})`).join("|"));
 // Necessary conditions, tested before the alternation runs.
