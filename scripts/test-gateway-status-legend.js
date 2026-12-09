@@ -100,5 +100,36 @@ if (srv) {
   } finally { await srv.stop?.(); }
 }
 
+// Every word src/refunds-owed-word.js can emit, from every source it reads,
+// is named for refundsOwed: each status the ledger reports, a card refund
+// noticed, aging, overdue and pending, and an unread card or AWS record.
+{
+  const { refundsOwedWord, OWED_REFUND_OVERDUE_DAYS } = await import("../src/refunds-owed-word.js");
+  const { legendFor: lf, FIELD_WORD_LEGEND: fwl } = await import("../src/gateway-status-legend.js");
+  const now = Date.parse("2026-12-09T12:00:00Z");
+  const ago = (ms) => new Date(now - ms).toISOString();
+  const H = 3600_000, D = 86_400_000;
+  const seen = new Set(), seenCard = new Set();
+  const cases = [];
+  for (const ledger of ["ok", "owed", "aging", "overdue", "stuck", "unknown"]) cases.push({ ledger: { status: ledger }, card: [] });
+  for (const card of [null, [{ at: ago(20 * 60_000) }], [{ at: ago(60 * H) }], [{ at: ago((OWED_REFUND_OVERDUE_DAYS + 1) * D) }], [{ at: ago(20 * 60_000), pending: true }]]) cases.push({ ledger: { status: "ok" }, card });
+  for (const aws of [{ status: "owed" }, { status: "aging" }, { status: "unknown" }, { status: "none" }]) cases.push({ ledger: { status: "ok" }, card: [], aws });
+  const bad = [];
+  for (const c of cases) {
+    const w = refundsOwedWord({ ...c, now });
+    seen.add(w.status); seenCard.add(w.cardWord);
+    const body = { refundsOwed: { status: w.status, ledger: c.ledger.status, card: w.cardWord, ...(c.aws ? { aws: c.aws.status === "unknown" ? "unknown" : c.aws.status === "none" ? "none" : "owed" } : {}) } };
+    const un = unexplainedWords(body);
+    if (un.length) bad.push(...un);
+    const legend = lf(body);
+    if (!legend[w.status]) bad.push(`no sentence for ${w.status}`);
+    if (w.status === "overdue" && legend["refundsOwed.overdue"] !== fwl.refundsOwed.overdue) bad.push("overdue lacks the refunds sentence");
+  }
+  ok(["ok", "owed", "aging", "overdue", "stuck", "unknown"].every((x) => seen.has(x)) && ["none", "pending", "refused", "unknown"].every((x) => seenCard.has(x)),
+    `the cases reach every refundsOwed word (${[...seen].sort().join(",")}; card ${[...seenCard].sort().join(",")})`);
+  ok(bad.length === 0, `every word refundsOwedWord emits is named for refundsOwed, and overdue carries its refunds sentence (${bad.join(", ") || "all"})`);
+  ok(!/\d/.test(fwl.refundsOwed.overdue) && /review/.test(fwl.refundsOwed.overdue), "the refunds overdue sentence names the review and no figure");
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

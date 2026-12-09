@@ -79,7 +79,7 @@ export const STATUS_FIELD_WORDS = Object.freeze({
   speechUpstream: { status: ["ok", "cooling", "probing", "unknown"] },
   email: { status: ["ok", "exhausted", "failing", "unconfigured", "unknown"] },
   chargedFailures: { status: ["ok", "recent", "unknown"] },
-  refundsOwed: { status: ["ok", "owed", "aging", "stuck", "unknown"], ledger: ["ok", "owed", "aging", "stuck", "unknown"], card: ["none", "pending", "refused", "unknown"], aws: ["none", "owed", "unknown"] },
+  refundsOwed: { status: ["ok", "owed", "aging", "overdue", "stuck", "unknown"], ledger: ["ok", "owed", "aging", "overdue", "stuck", "unknown"], card: ["none", "pending", "refused", "unknown"], aws: ["none", "owed", "unknown"] },
   unclaimedReport: { status: ["ok", "due", "overdue", "unknown"] },
   outboundDestinations: { status: ["ok", "new", "burst", "unknown"] },
   creditsRefunds: { status: ["ok", "owed", "unknown"] },
@@ -162,7 +162,7 @@ export const STATUS_WORD_LEGEND = Object.freeze({
   behind: "Catching up on its backlog.",
   stalled: "Has made no progress for a while; we are looking at it.",
   spent: "Today's allowance is used; it renews tomorrow.",
-  unavailable: "Not available right now; nothing is granted or charged while it is.",
+  unavailable: "Not available right now; nothing is granted while it is.",
   near_capacity: "The book is close to its bound.",
   full: "The book reached its bound; new entries wait until there is room.",
   unresolved: "An entry could not be settled either way yet; it is kept and read again.",
@@ -199,6 +199,14 @@ export const STATUS_WORD_LEGEND = Object.freeze({
   demoted: "A settler is resting after recent failures; others settle meanwhile.",
 });
 
+/** A word whose meaning on one field is its own: the legend carries the
+ *  field's sentence under "<field>.<word>" beside the word's general one. */
+export const FIELD_WORD_LEGEND = Object.freeze({
+  refundsOwed: Object.freeze({
+    overdue: "A refund we owe is past the point at which we review it and close to the review time the failed-call sentence promises; it is reviewed before that time passes.",
+  }),
+});
+
 /** Every word an answer holds, field by field: [field, position, word]. */
 export function wordsIn(body) {
   const out = [];
@@ -219,8 +227,10 @@ export function wordsIn(body) {
 
 /** The answer's legend: the sentence of each word it holds, in word order. */
 export function legendFor(body) {
-  const words = [...new Set(wordsIn(body).map((w) => w[2]))].filter((w) => Object.hasOwn(STATUS_WORD_LEGEND, w)).sort();
-  return Object.fromEntries(words.map((w) => [w, STATUS_WORD_LEGEND[w]]));
+  const held = wordsIn(body);
+  const words = [...new Set(held.map((w) => w[2]))].filter((w) => Object.hasOwn(STATUS_WORD_LEGEND, w)).sort();
+  const own = [...new Set(held.filter(([f, , w]) => Object.hasOwn(FIELD_WORD_LEGEND, f) && Object.hasOwn(FIELD_WORD_LEGEND[f], w)).map(([f, , w]) => `${f}.${w}`))].sort();
+  return Object.fromEntries([...words.map((w) => [w, STATUS_WORD_LEGEND[w]]), ...own.map((k) => { const [f, w] = k.split("."); return [k, FIELD_WORD_LEGEND[f][w]]; })]);
 }
 
 /** The words an answer holds that the tables do not name for their field
