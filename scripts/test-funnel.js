@@ -152,6 +152,57 @@ const sl = await import("../src/sales-ledger.js");
   ok(fn.refusalClassOf("insufficient") === "unfundedWallet", "a credits balance short of the price is an unfunded wallet");
 }
 
+// ---- callers who read a price and never paid: a synthetic day -------------------------
+{
+  const counts = {};
+  const bump = (day, arrival, field, n = 1, sub = null) => { const k = `${day}|${arrival}|${field}|${sub}`; counts[k] = (counts[k] || 0) + n; return true; };
+  const found = { "192.0.2.1": "openapi", "192.0.2.4": "find" };
+  const f = fn.createFunnel({ bump, foundVia: (ip) => found[ip] || "none", readerSettings: { ...fn.priceReaderSettings({}), cap: 7 } });
+  const t0 = Date.UTC(2026, 11, 1, 1), day = "2026-12-01";
+  const quote = (ip, slug, extra = {}, dt = 0) => f.record({ arrival: "direct", outcome: "probe", status: 402, slug, hint: false, ...extra }, { ip, now: t0 + dt });
+  // .1 walks the catalog after reading openapi: a crawler.
+  for (let i = 0; i < 6; i++) quote("192.0.2.1", `tool-${i}`, {}, i);
+  // .2 reads 12 prices from direct URLs: a crawler.
+  for (let i = 0; i < 12; i++) quote("192.0.2.2", `tool-${i}`, {}, 100 + i);
+  // .3 reads one price, names a wallet, pays with x402 and is refused for funds: a buyer with no funded wallet.
+  quote("192.0.2.3", "weather-current", { hint: true }, 200);
+  f.record({ arrival: "direct", outcome: "attempt", status: 402, settled: false, reason: "insufficient-funds", rail: "x402", slug: "weather-current" }, { ip: "192.0.2.3", now: t0 + 201 });
+  // .4 looked up a task and read two prices, never tried: a buyer who never tried to pay.
+  quote("192.0.2.4", "pdf-markdown", {}, 300); quote("192.0.2.4", "pdf-to-text", {}, 301);
+  // .5 read a price and paid: not counted.
+  quote("192.0.2.5", "hash", {}, 400);
+  f.record({ arrival: "direct", outcome: "attempt", status: 200, settled: true, rail: "x402" }, { ip: "192.0.2.5", now: t0 + 401 });
+  // .6 read 6 prices from direct URLs: unsure. .7 is refused on the wrong network with credits: a buyer, wrongNetwork.
+  for (let i = 0; i < 6; i++) quote("192.0.2.6", `tool-${i}`, {}, 500 + i);
+  quote("192.0.2.7", "hash", {}, 600);
+  f.record({ arrival: "direct", outcome: "attempt", status: 402, settled: false, reason: "unsupported-network", rail: "credits" }, { ip: "192.0.2.7", now: t0 + 601 });
+  // .8 is past the cap of 7 followed callers.
+  quote("192.0.2.8", "hash", {}, 700);
+  // The same price read again is one price; a free answer is never a quote.
+  quote("192.0.2.4", "pdf-markdown", {}, 800);
+  const now = f.priceReadersNow();
+  ok(now.priceReaders.likelyCrawler === 2 && now.priceReaders.likelyBuyer === 3 && now.priceReaders.unsure === 1 && now.untracked === 1 && now.followed === 7, `today, live: 2 crawlers, 3 buyers, 1 unsure, 1 untracked (${JSON.stringify(now)})`);
+  ok(now.buyerLeft.noFundedWallet === 1 && now.buyerLeft.neverTriedPayment === 1 && now.buyerLeft.wrongNetwork === 1 && now.buyerLeft.noCardOrCreditsTried === 2, `why the buyers left (${JSON.stringify(now.buyerLeft)})`);
+  ok(Object.keys(counts).every((k) => !k.includes("priceReaders") && !k.includes("buyerLeft")), "nothing is counted on the rollup before the day closes");
+  // The next day's first request closes the day: each caller counted once, on its day.
+  f.record({ arrival: "direct", outcome: "probe", status: 402, slug: "hash" }, { ip: "198.51.100.200", now: t0 + 86_400_000 });
+  const c = (field, sub) => counts[`${day}|direct|${field}|${sub}`] || 0;
+  ok(c("priceReaders", "likelyCrawler") === 2 && c("priceReaders", "likelyBuyer") === 3 && c("priceReaders", "unsure") === 1 && c("priceReaders", "untracked") === 1, `the closed day is on the rollup (${JSON.stringify(counts)})`);
+  ok(c("buyerLeft", "noFundedWallet") === 1 && c("buyerLeft", "wrongNetwork") === 1 && c("buyerLeft", "neverTriedPayment") === 1 && c("buyerLeft", "noCardOrCreditsTried") === 2, "with why the buyers left");
+  ok(f.priceReadersNow().followed === 1 && f.priceReadersNow().day === "2026-12-02", "and the new day starts empty but for its first caller");
+  ok(!JSON.stringify(counts).includes("192.0.2") && !JSON.stringify(f.priceReadersNow()).includes("192.0.2"), "no address is in any count");
+  // closeDay with no request since closes too.
+  f.closeDay(t0 + 2 * 86_400_000);
+  ok((counts["2026-12-02|direct|priceReaders|likelyBuyer"] || 0) === 1, "closeDay closes a day no request ended");
+  // Classification controls.
+  const S = fn.priceReaderSettings({});
+  ok(fn.classifyPriceReader({ prices: 50, attempted: true }, S) === "likelyBuyer" && fn.classifyPriceReader({ prices: 50, hint: true }, S) === "likelyBuyer", "trying to pay or naming a wallet is a buyer whatever it read");
+  ok(fn.classifyPriceReader({ prices: 3, found: "openapi" }, S) === "likelyBuyer" && fn.classifyPriceReader({ prices: 4, found: "openapi" }, S) === "likelyCrawler" && fn.classifyPriceReader({ prices: 4, found: "none" }, S) === "unsure", "the discovery walk and the direct-URL bands");
+  ok(fn.priceReaderSettings({ FUNNEL_CRAWLER_MIN_PRICES: "5" }).crawlerMinPrices === 5 && fn.priceReaderSettings({ FUNNEL_CRAWLER_MIN_PRICES: "x" }).crawlerMinPrices === 10, "thresholds come from the environment, defaults otherwise");
+  const e = fn.funnelEventOf({ originalUrl: "/api/hash", headers: { "x-agent402-wallet": "0x" + "ab".repeat(20) } }, { statusCode: 402, headersSent: true, getHeader: () => null }, { slug: "hash" });
+  ok(e.slug === "hash" && e.hint === true && !JSON.stringify(e).includes("abab"), "the event names the route and that a wallet was named, never which");
+}
+
 // ---- the counter on a real store: windows, caps, persistence -------------------------------
 {
   const dir = join(TMP, "store-a");

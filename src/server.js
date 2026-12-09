@@ -3693,8 +3693,9 @@ function noteFunnelOnFinish(req, res, { def = null, slug = null, routeClass = "d
   noteRefusalOnFinish(req, res, { def, slug, routeClass });
   if (Object.hasOwn(req, "__a402FunnelNoted")) return;
   req.__a402FunnelNoted = true;
+  const priced = def?.slug || slug;
   onRouteFinish(req, res, () => {
-    try { FUNNEL.record(funnelEventOf(req, res, { ours: callIsOurs(req), ownHost: FUNNEL_OWN_HOST, reasonOf: refusalReasonOf }), { ip: clientIp(req) }); } catch { /* counting never fails a response */ }
+    try { FUNNEL.record(funnelEventOf(req, res, { ours: callIsOurs(req), ownHost: FUNNEL_OWN_HOST, reasonOf: refusalReasonOf, slug: priced }), { ip: clientIp(req) }); } catch { /* counting never fails a response */ }
   });
 }
 // The payment refusal record (src/payment-refusals.js): a request that carried
@@ -6667,7 +6668,7 @@ app.get("/api/sales", async (_req, res) => {
   }
 });
 // @inline src/server/operator-money.js
-registerOperatorMoney(app, { CATALOG, CATALOG_BY_SLUG_FOR_REFUSALS, SOR_MIN_DISTINCT_PAYERS, SOR_MIN_SETTLED_TX, TRAFFIC, WALLET_ADDRESS, _credits, operatorAuthed, operatorNotFound, sharedPayToStore });
+registerOperatorMoney(app, { CATALOG, CATALOG_BY_SLUG_FOR_REFUSALS, FUNNEL, SOR_MIN_DISTINCT_PAYERS, SOR_MIN_SETTLED_TX, TRAFFIC, WALLET_ADDRESS, _credits, operatorAuthed, operatorNotFound, sharedPayToStore });
 
 // @inline src/server/content-pages.js
 const contentPages = registerContentPages(app, { BASE_URL, CATALOG, getIndexSnapshot, hostEntryFigures, htmlCache, notFoundPage });
