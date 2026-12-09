@@ -1279,25 +1279,54 @@ function applyGoneRoutes(obj) {
       // A new withdrawn mark, or a 410 or miss key turned withdrawn by the
       // merge, takes the same capped path as setGoneMark.
       if (goneKindOf(v.kind) === "withdrawn" && goneRoutes.get(k)?.kind !== "withdrawn") makeWithdrawnRoom(originOfGoneKey(k));
-      goneRoutes.set(k, { at: Number(v.at), kind: goneKindOf(v.kind) });
+      goneRoutes.set(k, goneValueOf(v));
     }
   } catch { /* absent file / no volume - in-memory only */ }
 }
 
+// A miss the live-proof clock set (not a 404 or 405 read twice) carries
+// via: "live-proof", so the two can be told apart in the store.
+const GONE_VIA_LIVE_PROOF = "live-proof";
+function goneValueOf(v) {
+  const m = { at: Number(v.at), kind: goneKindOf(v.kind) };
+  if (v.via === GONE_VIA_LIVE_PROOF && m.kind === "miss") m.via = GONE_VIA_LIVE_PROOF;
+  return m;
+}
 const GONE_ADAPTER = {
   entries: (b) => (b && typeof b === "object" && !Array.isArray(b) ? Object.entries(b) : [])
     .filter(([, v]) => v && Number(v.at) > 0)
-    .map(([k, v]) => [k, { at: Number(v.at), kind: goneKindOf(v.kind) }]),
+    .map(([k, v]) => [k, goneValueOf(v)]),
   body: (es) => Object.fromEntries(es),
   local: () => [...goneRoutes],
   set: (k, v) => applyGoneRoutes({ [k]: v }),
   del: (k) => { goneRoutes.delete(k); },
 };
+let goneSaves = 0;
+let goneSaveTimer = null;
 function persistGoneRoutes() {
+  if (goneSaveTimer) { clearTimeout(goneSaveTimer); goneSaveTimer = null; }
+  goneSaves++;
   try {
     sideMergeSave(GONE_ROUTES_FILE, GONE_ADAPTER);
   } catch { /* best-effort - no volume in local/dev */ }
 }
+// The live-proof clocks change on many rows in one probe pass (a start per
+// undeclared route asked past its window, a drop per clock that ran out), and
+// each whole-store save takes milliseconds at a full store. Their changes are
+// saved together: the first one arms one save GONE_CLOCK_SAVE_DELAY_MS later
+// and the rest ride it (any immediate save on the way takes them too). A
+// process that stops inside the delay loses only clocks, which the next read
+// starts again.
+export const GONE_CLOCK_SAVE_DELAY_MS = 2000;
+function persistGoneRoutesSoon() {
+  if (goneSaveTimer) return;
+  goneSaveTimer = setTimeout(() => { goneSaveTimer = null; persistGoneRoutes(); }, GONE_CLOCK_SAVE_DELAY_MS);
+  goneSaveTimer.unref?.();
+}
+/** Save a pending clock change now (a probe pass's end, a test). */
+export function flushGoneRoutesSave() { if (goneSaveTimer) persistGoneRoutes(); }
+/** Test seam: how many whole-store saves of the gone marks were made. */
+export function _goneSaveCount() { return goneSaves; }
 
 /** Room for one more withdrawn mark of `origin`, never by refusing it: a
  *  party at GONE_WITHDRAWN_PER_PARTY_MAX gives up its own oldest mark; with
@@ -1324,22 +1353,22 @@ function makeWithdrawnRoom(origin) {
 }
 /** Set a mark. A new withdrawn mark is always set: room is made by
  *  makeWithdrawnRoom. Answers true. */
-function setGoneMark(origin, method, route, at, kind) {
+function setGoneMark(origin, method, route, at, kind, via) {
   const k = goneKey(origin, method, route);
   if (goneKindOf(kind) === "withdrawn" && goneRoutes.get(k)?.kind !== "withdrawn") makeWithdrawnRoom(origin);
   goneRoutes.delete(k);
   while (goneRoutes.size >= GONE_ROUTES_MAX) goneRoutes.delete(goneRoutes.evictionKey());
-  goneRoutes.set(k, { at, kind: goneKindOf(kind) });
+  goneRoutes.set(k, goneValueOf({ at, kind, via }));
   return true;
 }
-export function markRouteGone(origin, method, route, { at = Date.now(), kind = "410" } = {}) {
-  setGoneMark(origin, method, route, at, kind);
-  persistGoneRoutes();
+export function markRouteGone(origin, method, route, { at = Date.now(), kind = "410", soon = false, via } = {}) {
+  setGoneMark(origin, method, route, at, kind, via);
+  if (soon) persistGoneRoutesSoon(); else persistGoneRoutes();
 }
 
-function clearGoneMark(origin, method, route) {
+function clearGoneMark(origin, method, route, { soon = false } = {}) {
   const k = goneKey(origin, method, route);
-  if (goneRoutes.delete(k)) { noteDeleted(GONE_ROUTES_FILE, k); persistGoneRoutes(); }
+  if (goneRoutes.delete(k)) { noteDeleted(GONE_ROUTES_FILE, k); if (soon) persistGoneRoutesSoon(); else persistGoneRoutes(); }
 }
 
 /** The live-proof clock of a route, or null (see PROOF_CLOCK_VERB). */
@@ -1347,7 +1376,7 @@ export function proofClockOf(origin, method, route, now = Date.now()) {
   return goneMark(origin, PROOF_CLOCK_VERB(method), route, now);
 }
 function clearProofClock(origin, method, route) {
-  clearGoneMark(origin, PROOF_CLOCK_VERB(method), route);
+  clearGoneMark(origin, PROOF_CLOCK_VERB(method), route, { soon: true });
 }
 /** After an unpaid read of `t` (its own verb `method`) that got no live 402
  *  and no free answer: start the clock on an undeclared row that needs a
@@ -1357,13 +1386,15 @@ export function noteUnprovenRead(origin, method, t, now = Date.now()) {
   if (!t || t.declared !== false || !needsLiveProof(t, now)) return false;
   const clock = proofClockOf(origin, method, t.route, now);
   if (!clock) {
-    if (goneRoutes.proofClocks >= PROOF_CLOCKS_MAX) return false;
-    markRouteGone(origin, PROOF_CLOCK_VERB(method), t.route, { at: now, kind: "unproven" });
+    // A full store starts no clock: a new mark there would evict the oldest
+    // mark, which may be a seller's 410 or a confirmed miss.
+    if (goneRoutes.proofClocks >= PROOF_CLOCKS_MAX || goneRoutes.size >= GONE_ROUTES_MAX) return false;
+    markRouteGone(origin, PROOF_CLOCK_VERB(method), t.route, { at: now, kind: "unproven", soon: true });
     return false;
   }
   if (now - clock.at < LIVE_PROOF_MAX_AGE_MS) return false;
   clearProofClock(origin, method, t.route);
-  markRouteGone(origin, method, t.route, { at: now, kind: "miss" });
+  markRouteGone(origin, method, t.route, { at: now, kind: "miss", soon: true, via: GONE_VIA_LIVE_PROOF });
   return true;
 }
 /** Test seam: how many live-proof clocks are held. */

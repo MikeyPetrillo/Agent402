@@ -28,7 +28,9 @@ process.env.X402_INDEX_CRAWL = "off";
 const {
   enrichLiveQuotes, isRouteGone, _resetGoneRoutes, LIVE_PROOF_MAX_AGE_MS, needsLiveProof, proofClockOf, clearGoneMarks,
   noteUnprovenRead, _proofClockCount, PROOF_CLOCKS_MAX,
+  _goneSaveCount, flushGoneRoutesSave, GONE_CLOCK_SAVE_DELAY_MS, _applyGoneRoutesForTest, _goneMarksSize, goneMark, markRouteGone,
 } = await import("../src/x402-index.js");
+const { waitUntil } = await import("./lib/wait-until.js");
 
 let n = 0;
 const ok = (c, m) => { n++; assert.ok(c, m); console.log(`ok - ${m}`); };
@@ -100,6 +102,9 @@ try {
   rows = await crawl();
   ok(!rows.some((t) => t.route === "/v1/dead"), `seven days without a live 402 takes the undeclared route out (left ${routes(rows)})`);
   ok(isRouteGone(ORIGIN, "POST", "/v1/dead") && proofClockOf(ORIGIN, "POST", "/v1/dead") == null, "it is marked a miss and its clock is cleared");
+  ok(goneMark(ORIGIN, "POST", "/v1/dead")?.via === "live-proof", "the miss the clock set is tagged via live-proof");
+  markRouteGone(ORIGIN, "POST", "/v1/not-found", { kind: "miss" });
+  ok(goneMark(ORIGIN, "POST", "/v1/not-found")?.kind === "miss" && goneMark(ORIGIN, "POST", "/v1/not-found")?.via === undefined, "CONTROL: a miss from two 404 reads carries no via");
   ok(logs.some((l) => /live-proof: .*\/v1\/dead is not in the seller's documents and answered POST no live 402 for 7 days; dropped the row/.test(l)), "and the drop is logged");
   ok(rows.some((t) => t.route === "/v1/documented"), "CONTROL: the declared route answering the same stays");
   ok(rows.some((t) => t.route === "/v1/revives") && proofClockOf(ORIGIN, "POST", "/v1/revives") == null, "CONTROL: a route that answers a live 402 stays and holds no clock");
@@ -123,6 +128,34 @@ try {
   const t = row("/v1/cap", { declared: false, liveProvenAt: stale });
   for (let i = 0; _proofClockCount() < PROOF_CLOCKS_MAX; i++) noteUnprovenRead("https://cap.example.test", "POST", row(`/c/${i}`, { declared: false, liveProvenAt: stale }));
   ok(noteUnprovenRead(ORIGIN, "POST", t) === false && proofClockOf(ORIGIN, "POST", "/v1/cap") == null, `with ${PROOF_CLOCKS_MAX} clocks held, no new clock starts`);
+
+  // Clock changes are saved together: many clock starts (and a drop) in one
+  // pass make one whole-store save, after a short delay or at a flush.
+  _resetGoneRoutes();
+  flushGoneRoutesSave();
+  const before = _goneSaveCount();
+  for (let i = 0; i < 50; i++) noteUnprovenRead("https://batch.example.test", "POST", row(`/b/${i}`, { declared: false, liveProvenAt: stale }));
+  ok(_proofClockCount() === 50 && _goneSaveCount() === before, `50 clock starts in one pass save nothing yet (${_goneSaveCount() - before} saves)`);
+  Date.now = realNow;
+  await waitUntil(() => _goneSaveCount() > before, { deadlineMs: GONE_CLOCK_SAVE_DELAY_MS + 5000 });
+  ok(_goneSaveCount() === before + 1, `and then one save carries them all (${_goneSaveCount() - before})`);
+  flushGoneRoutesSave();
+  ok(_goneSaveCount() === before + 1, "a flush with nothing pending saves nothing");
+  Date.now = () => clock;
+  const later = clock + LIVE_PROOF_MAX_AGE_MS + 1;
+  for (let i = 0; i < 50; i++) noteUnprovenRead("https://batch.example.test", "POST", row(`/b/${i}`, { declared: false, liveProvenAt: stale }), later);
+  flushGoneRoutesSave();
+  ok(_proofClockCount() === 0 && _goneSaveCount() === before + 2, `50 clock drops make one save at the flush (${_goneSaveCount() - before - 1})`);
+
+  // A full store starts no clock: a clock there would evict the oldest mark, a seller's 410.
+  _resetGoneRoutes();
+  const { max } = _goneMarksSize();
+  const fill = {};
+  for (let i = 0; i < max; i++) fill[`https://full.example.test GET /r/${i}`] = { at: clock - 1000 + i, kind: "410" };
+  _applyGoneRoutesForTest(fill);
+  ok(_goneMarksSize().size === max, `precondition: the store is full (${_goneMarksSize().size} of ${max})`);
+  ok(noteUnprovenRead(ORIGIN, "POST", row("/v1/full", { declared: false, liveProvenAt: stale })) === false && proofClockOf(ORIGIN, "POST", "/v1/full") == null, "with the store full, no clock starts");
+  ok(isRouteGone("https://full.example.test", "GET", "/r/0") && _goneMarksSize().size === max, "and the oldest 410 is still held");
 } finally {
   globalThis.fetch = orig;
   console.log = origLog;
