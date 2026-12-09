@@ -53,13 +53,13 @@ await check("the seller cap frees aged-out sellers: 200 old sellers, the clock p
   const w = await word(m);
   assert.equal(w.status, "spreading");
   assert.deepEqual(w.sellers, [{ seller: "new.example", buyers: 5, failures: 5 }]);
-  // Control: inside the day the 200 sellers still hold their slots, and a new one is not counted.
+  // Control: inside the window 200 sellers that each failed two buyers still hold their slots, and a new one is not counted.
   const c2 = clock();
   const full = createToolFailureMonitor({ now: c2.now, env: {} });
-  for (let i = 0; i < 200; i++) fault(full, `old${i}.example`, "b0");
+  for (let i = 0; i < 200; i++) { fault(full, `old${i}.example`, "b0"); fault(full, `old${i}.example`, "b1"); }
   c2.t += 10 * MIN;
   for (let i = 0; i < 5; i++) fault(full, "new.example", `buyer${i}`);
-  assert.equal((await word(full)).status, "ok", "the cap still holds while every slot has counts in the spread window");
+  assert.equal((await word(full)).status, "ok", "the cap still holds while every slot has two buyers in the spread window");
 });
 
 await check("the seller cap frees sellers idle past the spread window: 200 sellers that failed two hours ago, then a new seller with eight buyers reads spreading", async () => {
@@ -70,11 +70,42 @@ await check("the seller cap frees sellers idle past the spread window: 200 selle
   const w = await word(m);
   assert.equal(w.status, "spreading");
   assert.deepEqual(w.sellers, [{ seller: "real-outage.example", buyers: 8, failures: 8 }]);
-  // Control: 200 sellers that failed 30 minutes ago (inside the window) keep their slots.
+  // Control: 200 sellers that failed two buyers 30 minutes ago (inside the window) keep their slots.
   const busy = createToolFailureMonitor({ now: c.now, env: {} });
-  for (let i = 0; i < 200; i++) fault(busy, `filler${i}.example`, "k-filler", { at: T0 - 30 * MIN });
+  for (let i = 0; i < 200; i++) for (const k of ["k-a", "k-b"]) fault(busy, `filler${i}.example`, k, { at: T0 - 30 * MIN });
   for (let i = 0; i < 8; i++) fault(busy, "real-outage.example", `buyer${i}`);
-  assert.equal((await word(busy)).status, "ok", "a slot with a failure inside the window is kept");
+  assert.equal((await word(busy)).status, "ok", "a slot with two buyers inside the window is kept");
+});
+
+await check("the seller cap gives a one-buyer seller's slot to a new seller: 200 sellers one key failed once each ten minutes ago, then a seller failing eight buyers reads spreading", async () => {
+  const c = clock();
+  for (const host of [(i) => `filler${i}.example`, (i) => `s${i}.wild-seller.example`]) {
+    const m = createToolFailureMonitor({ now: c.now, env: {} });
+    for (let i = 0; i < 200; i++) fault(m, host(i), "k-filler", { at: T0 - 10 * MIN });
+    for (let i = 0; i < 8; i++) fault(m, "real-outage.example", `buyer${i}`);
+    const w = await word(m);
+    assert.equal(w.status, "spreading", host(0));
+    assert.deepEqual(w.sellers, [{ seller: "real-outage.example", buyers: 8, failures: 8 }]);
+  }
+  // A seller with more buyers keeps its slot over a one-buyer one.
+  const m = createToolFailureMonitor({ now: c.now, env: {} });
+  for (let i = 0; i < 4; i++) fault(m, "early-outage.example", `buyer${i}`, { at: T0 - 10 * MIN });
+  for (let i = 0; i < 400; i++) fault(m, `filler${i}.example`, "k-filler", { at: T0 - 5 * MIN });
+  fault(m, "early-outage.example", "buyer9");
+  assert.equal((await word(m)).status, "spreading", "a seller with four buyers is never evicted for one-buyer sellers");
+});
+
+await check("one seller's subdomains share one entry, under the name the host is registered under", async () => {
+  const c = clock();
+  const m = createToolFailureMonitor({ now: c.now, env: {} });
+  for (let i = 0; i < 5; i++) fault(m, `s${i}.wild-seller.example`, `buyer${i}`);
+  const w = await word(m);
+  assert.equal(w.status, "spreading");
+  assert.deepEqual(w.sellers, [{ seller: "wild-seller.example", buyers: 5, failures: 5 }]);
+  assert.equal(sellerHostKey("a.b.wild-seller.example"), "wild-seller.example");
+  // Control: two tenants of a shared hosting name are two sellers.
+  assert.equal(sellerHostKey("one.vercel.app"), "one.vercel.app");
+  assert.notEqual(sellerHostKey("one.vercel.app"), sellerHostKey("two.vercel.app"));
 });
 
 await check("controls: four buyers, one buyer many times, and five buyers across two sellers read ok", async () => {
