@@ -302,7 +302,12 @@ try {
         ok(got.header === d.header, `· ${key} (${label}): a header that fits is served as it is`);
       }
       ok(isDeepStrictEqual(gotBody.accepts, full.accepts) && isDeepStrictEqual(gotBody.extensions, full.extensions) && isDeepStrictEqual(gotBody.resource, full.resource), `· ${key} (${label}): the body keeps the full offer`);
-      ok(sameChallenges(got.www, d.www), `· ${key} (${label}): the MPP challenges are the same as the default request's`);
+      // A route that takes upto and credits only for this body (its 402 says
+      // paymentRefused: room-types-batch) offers no MPP challenge on any
+      // request, every MPP payment being final before the run: both absent is
+      // the same. Every other route carries its challenges on each.
+      const uptoOnly = typeof body.paymentRefused === "boolean" && body.charged === false;
+      ok(uptoOnly ? (got.www == null && d.www == null) : sameChallenges(got.www, d.www), `· ${key} (${label}): the MPP challenges are the same as the default request's${uptoOnly ? " (none: upto and credits only)" : ""}`);
       sizes.push(got.header.length);
     }
     for (const v of [d.vary, flag.get(key).vary, aio.get(key).vary]) {
