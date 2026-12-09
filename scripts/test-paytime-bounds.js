@@ -607,7 +607,8 @@ const hangUp = (url, { method = "GET", headers = {}, body = null, abortAfterMs =
   const from = server.indexOf("if (await compositeGuardBlocked(guardKey))");
   const listener = server.slice(from, server.indexOf("let cacheKey = null;", from));
   ok(/onSettleOutcome\(req, res, \(\) => \{/.test(listener) && !/(res\.on\(|responseOn\(res, )"finish"/.test(listener), "the composite guard hears settlement through onSettleOutcome, not finish");
-  ok(/onSettleOutcome\(req, res, \(\) => \{/.test(breaker) && !/(res\.once\(|responseOnce\(res, )"finish"/.test(breaker), "the gateway and catalog breakers hear settlement through onSettleOutcome, not finish");
+  // The breaker's listener reads the outcome's info (via undelivered for a resend whose buyer left).
+  ok(/onSettleOutcome\(req, res, \((?:info)?\) => \{/.test(breaker) && !/(res\.once\(|responseOnce\(res, )"finish"/.test(breaker), "the gateway and catalog breakers hear settlement through onSettleOutcome, not finish");
   const avm = server.indexOf("await assertAvmValidityCovers(req, tool.slug);");
   const evm = server.indexOf("assertEvmValidityCovers(req, tool.slug);");
   const cover = server.indexOf("const coverRelease = await admitPaidRun(req, res, tool);");
