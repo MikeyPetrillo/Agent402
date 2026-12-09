@@ -175,6 +175,13 @@ try {
     ok(first === null && second?.statusCode === 499 && third?.statusCode === 499 && fourth?.statusCode === 429 && fourth.hint === "polite-wait" && fourth.retryAfter === Math.ceil((3 * POLITE.gapMs) / 1000),
       `reads of one host are spaced ${POLITE.gapMs} ms apart; a turn past ${POLITE.maxWaitMs} ms is answered at once (${fourth?.statusCode} ${fourth?.message})`);
     ok((await thrown(politeTurnFor("https://other.example/"))) === null, "another host has its own turns");
+    // The changelog says what stops what: the host on a rate limit or a
+    // Retry-After, only the page on a bot check.
+    for (const rel of ["../CHANGELOG.md", "../src/changelog.js"]) {
+      const text = readFileSync(new URL(rel, import.meta.url), "utf8").replace(/\s*\n\s*/g, " ");
+      ok(!/stops them only on a rate limit, a Retry-After or a bot check/.test(text) && /stops reads of the host only on a rate limit or a Retry-After; a bot check stops only that page/.test(text),
+        `${rel} says a bot check stops only that page, the host only on a rate limit or a Retry-After`);
+    }
     // Only a host-wide signal stops a host: a 401 or 403 on one path is that
     // path's answer (any caller can ask for a closed path), so it stops nobody.
     noteRefusal(["q.example"], "blocked", 403, null);

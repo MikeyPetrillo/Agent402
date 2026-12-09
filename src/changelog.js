@@ -83,7 +83,7 @@ const ENTRIES = [
     title: "Room types, page reading, refunds and index fixes",
     items: [
       "Tools: `render` takes `expand: true`, which opens closed sections, tabs, \"View more\" controls and dialogs before the page is read, and reports what it opened and skipped in `expanded`.",
-      "Tools: `page-images` returns photos only: beacons, pixels, logos, header and navigation images and off-host images are left out and named in `skipped`; a failed page names its `pageStatus`, and `polite: true` spaces reads of one host and stops them only on a rate limit, a Retry-After or a bot check.",
+      "Tools: `page-images` returns photos only: beacons, pixels, logos, header and navigation images and off-host images are left out and named in `skipped`; a failed page names its `pageStatus`, and `polite: true` spaces reads of one host and stops reads of the host only on a rate limit or a Retry-After; a bot check stops only that page (its full address).",
       "Tools: The `render` and `page-images` listings carry their full description again.",
       "Tools: `official-site` finds a business's own website from its name and place, with a confidence; a listing site or a page that names another business is never chosen, and `site` is null when no page names the business in full.",
       "Tools: `room-types` answers typed rows: sleeps and bedrooms as numbers, each feature as a value with its quoted evidence, the size as a range in square feet, resort fee and parking as none, an amount or not posted, and rate options from the booking box; a photo used for another room type is flagged.",
