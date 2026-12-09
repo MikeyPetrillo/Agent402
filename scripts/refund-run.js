@@ -94,7 +94,7 @@ import { ALGORAND_MAINNET_CAIP2, canonicalAvmNetwork } from "../src/avm-network.
 import { withoutUrls, rpc as verifyRpc, evmTransferredInReceipt } from "../src/payment-verify.js";
 import { installPublicLog, isPublicLog } from "./lib/public-log.js";
 import { listedForReport } from "../src/refund-dormancy.js";
-import { isLargeCrawlUnreadRefund, CRAWL_LARGE_MAX_QUOTE_USD, LARGE_CRAWL_UNREAD, crawlRemainderBaseOf, crawlProofBaseOf } from "../src/tools/crawl-large-price.js";
+import { isLargeCrawlUnreadRefund, CRAWL_LARGE_MAX_QUOTE_USD, LARGE_CRAWL_UNREAD, crawlRemainderBaseOf, crawlProofBaseOf, isUnreadShareSlug } from "../src/tools/crawl-large-price.js";
 // Under PUBLIC_LOG=1 (set by the workflow: its log is public) dollar figures print as words.
 installPublicLog();
 
@@ -1285,7 +1285,30 @@ export async function withCashcatProof(row, proof, { payToSet, receiptOf, env = 
   if (proof?.verified || row?.network !== CASHCAT_REFUND_NETWORK) return proof;
   const c = await verifyCashcatInbound(row, { payToSet, receiptOf });
   if (!c.verified) return proof;
-  return cashcatRefundsEnabled(env) ? c : { verified: false, reason: CASHCAT_HELD_REASON };
+  if (!cashcatRefundsEnabled(env)) return { verified: false, reason: CASHCAT_HELD_REASON };
+  const units = cashcatShareUnits(row, c.units);
+  return units === null ? { verified: false, reason: CASHCAT_PART_HELD_REASON } : { ...c, units };
+}
+
+export const CASHCAT_PART_HELD_REASON = "paid in CASHCAT, and this row is a part of its charge whose share of the payment cannot be read (no settled amount on the sale record). Held, still owed: a person repays the share";
+/**
+ * The CASHCAT units a row repays: the payment's units scaled to the row's
+ * share of the sale (its amount over the whole sale, at most all of it), so
+ * a part of a charge (an unread-pages row, a settlement's own row lowered by
+ * it) never repays the whole payment. A row that is a part of its charge with
+ * no whole-sale amount to scale by is null (held). Pure.
+ */
+export function cashcatShareUnits(row, units) {
+  const all = BigInt(units);
+  const evidence = String(row?.evidence || "");
+  const part = evidence.includes("#") || isUnreadShareSlug(row?.slug);
+  const charge = Number(row?.chargeSettledUsd);
+  const share = Number(row?.priceUsd);
+  if (!(row?.chargeSettledUsd != null && Number.isFinite(charge) && charge > 0)) return part ? null : all;
+  if (!(Number.isFinite(share) && share > 0)) return null;
+  const num = BigInt(Math.round(share * 1e6)), den = BigInt(Math.round(charge * 1e6));
+  if (den <= 0n) return null;
+  return num >= den ? all : (all * num) / den;
 }
 
 async function main() {

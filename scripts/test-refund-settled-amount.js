@@ -48,7 +48,7 @@ const debt = (over) => ({ id: 1, status: "owed", slug: "hash", network: "eip155:
   ok(saleSettledUsdFor(debt({ evidence: TX_PREMIUM }), () => { throw new Error("down"); }) === null, "a sale read that throws reads null (the booked price is repaid)");
   // The operator list carries it on every row.
   const ops = readFileSync(new URL("../src/server/operator-ops.js", import.meta.url), "utf8");
-  ok(/\.map\(\(r\) => \(\{ \.\.\.r, saleSettledUsd: saleSettledUsdFor\(r, salesByTx\) \}\)\)/.test(ops), "GET /__operator/refunds.json attaches saleSettledUsd to each row from the sales ledger");
+  ok(/\.map\(\(r\) => \(\{ \.\.\.r, saleSettledUsd: saleSettledUsdFor\(r, salesByTx, \{ unreadUsdOf: unreadShareUsdOf \}\), chargeSettledUsd: chargeSettledUsdFor\(r, salesByTx\) \}\)\)/.test(ops), "GET /__operator/refunds.json attaches saleSettledUsd (less the settlement's unread row, from the refund ledger) and chargeSettledUsd to each row");
 }
 
 // ---- what refund-run repays ---------------------------------------------------
@@ -102,6 +102,62 @@ const rows = [
     log,
   });
   ok(JSON.stringify(proved) === JSON.stringify([0.012, 0.008, LIST]) && JSON.stringify(sent) === JSON.stringify([0.012, 0.008, LIST]), `the inbound proof and the sender read the repaid amounts (${proved.join(", ")})`);
+}
+
+// ---- an unread-share settlement: its own row and its #unread row repay the charge once ----
+// funding-screener and onchain-sql book the pages a payment paid for and never
+// read as `<tx>#unread` and lower the settlement's own row by it. The sale is
+// the whole charge, so the own row's settled amount is the sale less the
+// unread row (void excepted), never the whole sale beside the unread row.
+{
+  const L = await import("../src/refund-ledger.js");
+  const { chargeSettledUsdFor } = await import("../src/refund-settled-amount.js");
+  for (const [slug, fill] of [["funding-screener", "77"], ["onchain-sql", "78"]]) {
+    const tx = "0x" + fill.repeat(32);
+    const charge = 0.04, unread = 0.03;
+    recordSale({ slug, priceUsd: charge, rail: "usdc", network: "base", payer: PAYER, tx, wire: "x402" });
+    L.recordRefundOwed({ slug, network: "eip155:8453", payer: PAYER, priceUsd: unread, tx, crawlPart: "unread", httpStatus: 200, note: `${slug}-unread: 1 of 4 read` });
+    L.recordRefundOwed({ slug, network: "eip155:8453", payer: PAYER, priceUsd: charge, tx, httpStatus: 499, hangupReason: "client disconnected" });
+    await L.refundLedgerFlush();
+    const owed = L.listRefunds({ status: "owed" }).filter((r) => r.slug === slug);
+    // What GET /__operator/refunds.json attaches, through the same reads.
+    const listed = owed.map((r) => ({ ...r, saleSettledUsd: saleSettledUsdFor(r, salesByTx, { unreadUsdOf: L.unreadShareUsdOf }), chargeSettledUsd: chargeSettledUsdFor(r, salesByTx) }));
+    const own = listed.find((r) => !r.evidence.includes("#"));
+    ok(own && Math.abs(own.saleSettledUsd - (charge - unread)) < 1e-9, `${slug}: the settlement's own row reads the sale less its unread row (${own?.saleSettledUsd})`);
+    ok(listed.every((r) => r.chargeSettledUsd === charge), `${slug}: both rows name the whole charge (${listed.map((r) => r.chargeSettledUsd).join(", ")})`);
+    const p = planRefunds(listed, { senders: SENDERS, maxEachUsd: 0.25, maxPerPayerUsd: 0.5, maxTotalUsd: 2 });
+    ok(p.send.length === 2 && Math.abs(p.totalUsd - charge) < 1e-9, `${slug}: its two rows repay the charge exactly once ($${p.totalUsd} of $${charge})`);
+    ok(saleSettledUsdFor(own, salesByTx) === null, `${slug}: with no unread read the own row reads null (the booked share is repaid)`);
+    ok(saleSettledUsdFor(own, salesByTx, { unreadUsdOf: () => { throw new Error("down"); } }) === null, `${slug}: an unread read that fails reads null`);
+    // A void unread row was never owed: the own row then reads the whole sale.
+    const ur = owed.find((r) => r.evidence.endsWith("#unread"));
+    L.markRefundVoid(ur.id, "test: voided");
+    await L.refundLedgerFlush();
+    ok(saleSettledUsdFor(own, salesByTx, { unreadUsdOf: L.unreadShareUsdOf }) === charge, `${slug}: a void unread row takes nothing off the sale`);
+  }
+  // Control: a slug that books no unread share reads its sale as before.
+  ok(saleSettledUsdFor(debt({ evidence: TX_PREMIUM }), salesByTx, { unreadUsdOf: () => 0.011 }) === 0.012, "control: an ordinary route's row reads its whole sale whatever the unread read says");
+}
+
+// ---- CASHCAT: a row repays its share of the payment's units, never the whole payment ----
+{
+  const { cashcatShareUnits, withCashcatProof, CASHCAT_PART_HELD_REASON, CASHCAT_REFUND_NETWORK } = await import("./refund-run.js");
+  const U = 1_000_000n;
+  ok(cashcatShareUnits({ slug: "funding-screener", evidence: "0xab#unread", priceUsd: 0.03, chargeSettledUsd: 0.04 }, U) === 750_000n, "a CASHCAT unread row repays its share of the units (3/4), not all of them");
+  ok(cashcatShareUnits({ slug: "funding-screener", evidence: "0xab", priceUsd: 0.01, chargeSettledUsd: 0.04 }, U) === 250_000n, "the settlement's own row repays the rest (1/4)");
+  ok(cashcatShareUnits({ slug: "funding-screener", evidence: "0xab#unread", priceUsd: 0.03 }, U) === null, "a part with no whole-sale amount is held (null)");
+  ok(cashcatShareUnits({ slug: "uuid", evidence: "0xab", priceUsd: 0.01 }, U) === U && cashcatShareUnits({ slug: "uuid", evidence: "0xab", priceUsd: 0.01, chargeSettledUsd: 0.01 }, U) === U, "control: a whole-charge row repays every unit, as before");
+  ok(cashcatShareUnits({ slug: "uuid", evidence: "0xab", priceUsd: 0.05, chargeSettledUsd: 0.01 }, U) === U, "a share is never more than the units moved");
+  const SPEND = "0x" + "12".repeat(20), TREASURY = "0x" + "34".repeat(20), CC = "0x020bfC650A365f8BB26819deAAbF3E21291018b4";
+  const log = { address: CC, topics: ["0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef", `0x${"0".repeat(24)}${SPEND.slice(2)}`, `0x${"0".repeat(24)}${TREASURY.slice(2)}`], data: `0x${U.toString(16).padStart(64, "0")}` };
+  const receiptOf = async () => ({ status: "0x1", logs: [log] });
+  const TX = "0x" + "9a".repeat(32);
+  const base = { slug: "funding-screener", network: CASHCAT_REFUND_NETWORK, payer: SPEND, status: "owed" };
+  const unreadProof = await withCashcatProof({ ...base, evidence: `${TX}#unread`, priceUsd: 0.03, chargeSettledUsd: 0.04 }, { verified: false }, { payToSet: [TREASURY], receiptOf, env: { REFUND_CASHCAT: "on" } });
+  const ownProof = await withCashcatProof({ ...base, evidence: TX, priceUsd: 0.01, chargeSettledUsd: 0.04 }, { verified: false }, { payToSet: [TREASURY], receiptOf, env: { REFUND_CASHCAT: "on" } });
+  ok(unreadProof.verified && ownProof.verified && unreadProof.units + ownProof.units === U, `through the proof step the two rows repay the payment's units once (${unreadProof.units} + ${ownProof.units} of ${U})`);
+  const held = await withCashcatProof({ ...base, evidence: `${TX}#unread`, priceUsd: 0.03 }, { verified: false }, { payToSet: [TREASURY], receiptOf, env: { REFUND_CASHCAT: "on" } });
+  ok(held.verified === false && held.reason === CASHCAT_PART_HELD_REASON, "a part with no whole-sale amount is held, still owed");
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

@@ -1040,6 +1040,13 @@ export function crawlRemainderBaseStatus(row) {
 export function refundByEvidence(evidence) {
   try { return (typeof evidence === "string" && evidence.trim() && selectByEvidence.get(evidenceKey(evidence))) || null; } catch { return null; }
 }
+/** The USD of a settlement's unread-share row (`<tx>#unread`) unless it is
+ *  void: the part the ledger took off the settlement's own row
+ *  (src/refund-settled-amount.js reads it off the sale). 0 when there is none. */
+export function unreadShareUsdOf(tx) {
+  const row = refundByEvidence(`${tx}${CRAWL_UNREAD_SUFFIX}`);
+  return row && row.status !== "void" ? Number(row.priceUsd) || 0 : 0;
+}
 // Every debt of one settlement transaction: the row keyed on the transaction
 // itself, and the rows keyed `<tx>#<authorization nonce>` (one per payment,
 // where several payments settled in one transaction: src/referral-gate.js
