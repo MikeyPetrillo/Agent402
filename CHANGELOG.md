@@ -63,16 +63,14 @@ Payments:
   daily limit.
 - A Tempo subscription credential signed by a retired original key no longer
   gets its subscription back.
-- A shared payment token backed by buy now, pay later is refused before the
-  call runs, uncharged.
+- A shared payment token backed by any buy now, pay later type is refused
+  before the call runs, uncharged.
 - A v2 payment sent under `X-PAYMENT` alone, or in quotes, is read and
   verified like any other, and every refused payment names its reason.
 - An unread-share payment (`funding-screener`, `onchain-sql`) is repaid at
   most its charge across its rows.
 - `onchain-sql` counts its unread share against the days one call reads; a
   range read to the per-call limit owes nothing.
-- The credits checkouts and card payment tokens refuse every buy now, pay
-  later type.
 Index:
 - A price a seller writes for one verb stays on that verb, so a free GET
   beside a priced POST is listed free and the paywall check asks the POST.
