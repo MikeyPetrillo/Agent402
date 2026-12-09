@@ -12977,6 +12977,17 @@ function noteTopBuyerFailure(req, res, slug, status, answer, sqlBusy = false) {
     if (sqlBusy) noteSqlBusy({ topBuyer: outside && isWatchedTopBuyer(payer), now: at });
   }, () => { if (sqlBusy) noteSqlBusy({ now: at }); });
 }
+// An outside seller's failure relayed by the router: the seller's host (as
+// the index lists it) and the buyer's keyed hash (the verified payer, else
+// the client address; never an address), for the monitor's sellerFaults.
+// Read only for a seller-fault outcome.
+function sellerFaultHostOf(res) {
+  return res.locals?.sellerFault === true && typeof res.locals.sellerHost === "string" ? res.locals.sellerHost : null;
+}
+function sellerFaultBuyerOf(req, res) {
+  if (res.locals?.sellerFault !== true) return null;
+  try { return buyerKeyOf(req, payerFromRequest(req)); } catch { return null; }
+}
 function noteToolOutcomeOnClose(req, res, slug, def = null) {
   if (req.__a402OutcomeNoted) return;
   req.__a402OutcomeNoted = true;
@@ -13002,7 +13013,7 @@ function noteToolOutcomeOnClose(req, res, slug, def = null) {
       // already stopped waiting for is counted there, once (onPaidCutoff).
       if (loopbackCallCut(req)) { /* counted by the connector */ }
       else {
-        toolFailureMonitor().noteTool(slug, status, { synthetic, shed: !!res.locals?.shed || drainSignal().aborted, sellerFault: res.locals?.sellerFault === true, ...(res.locals?.sellerFault === true ? { sellerHost: res.locals.sellerHost ?? null, buyer: (() => { try { return buyerKeyOf(req, payerFromRequest(req)); } catch { return null; } })() } : {}), path: salePathOf(req), rail: outcomeRailOf(req, res) });
+        toolFailureMonitor().noteTool(slug, status, { synthetic, shed: !!res.locals?.shed || drainSignal().aborted, sellerFault: res.locals?.sellerFault === true, sellerHost: sellerFaultHostOf(res), buyer: sellerFaultBuyerOf(req, res), path: salePathOf(req), rail: outcomeRailOf(req, res) });
         noteLoopbackCounted(req);
       }
       // onchain-sql's busy refusal (the handler marks the request scope),
@@ -13907,7 +13918,8 @@ for (const tool of ALL_KIT) {
       if (err?.shed === true) res.locals.shed = true;
       // An outside seller's own failure relayed by the router (route-execute
       // marks it): counted apart from this tool's own 5xx, never paged on.
-      if (err?.sellerFault === true && status >= 500) { res.locals.sellerFault = true; res.locals.sellerHost = typeof err.sellerHost === "string" ? err.sellerHost : null; }
+      if (err?.sellerFault === true && status >= 500) res.locals.sellerFault = true;
+      if (err?.sellerFault === true && status >= 500 && typeof err.sellerHost === "string") res.locals.sellerHost = err.sellerHost;
       // A list still loading after a boot (a retry with Retry-After) is warming, not a failure.
       if (err?.warming === true && status === 503) markWarming(res);
       // A provider refusal that names a category about minors is a

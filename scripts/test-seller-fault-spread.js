@@ -151,8 +151,10 @@ await check("callers: route-execute names the seller's host on a seller fault, a
   const marks = re.match(/sellerFault: true[^}]*\}/g) || [];
   assert.ok(marks.length >= 2 && marks.every((x) => /sellerHost: hostOf\(ext\.seller \|\| ext\.url\) \|\| null/.test(x)), `every seller-fault mark names the host (${marks.length})`);
   const src = serverSource();
-  assert.match(src, /if \(err\?\.sellerFault === true && status >= 500\) \{ res\.locals\.sellerFault = true; res\.locals\.sellerHost = typeof err\.sellerHost === "string" \? err\.sellerHost : null; \}/);
-  assert.match(src, /noteTool\(slug, status, \{[^\n]*sellerHost: res\.locals\.sellerHost \?\? null, buyer: \(\(\) => \{ try \{ return buyerKeyOf\(req, payerFromRequest\(req\)\);/);
+  assert.match(src, /if \(err\?\.sellerFault === true && status >= 500 && typeof err\.sellerHost === "string"\) res\.locals\.sellerHost = err\.sellerHost;/, "the catch keeps the seller's host from the error");
+  assert.match(src, /noteTool\(slug, status, \{[^}]*sellerHost: sellerFaultHostOf\(res\), buyer: sellerFaultBuyerOf\(req, res\)/, "the close hook hands the host and the buyer to noteTool");
+  const fn = src.slice(src.indexOf("function sellerFaultBuyerOf("), src.indexOf("function noteToolOutcomeOnClose("));
+  assert.match(fn, /if \(res\.locals\?\.sellerFault !== true\) return null;\s*try \{ return buyerKeyOf\(req, payerFromRequest\(req\)\); \}/, "the buyer is keyed on the payer, read only for a seller fault");
   assert.match(src, /\.\.\.\(full \? \{ sellerFaults: \{ status: "unknown" \} \} : \{\}\)/, "the fallback names the word only on the operator view");
 });
 
