@@ -1378,18 +1378,25 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
       if (rel === "src/changelog.js") { const a = t.indexOf("const ENTRIES = ["); const b = t.indexOf("\n  {\n    date:", t.indexOf("\n  {\n    date:", a) + 5); return a >= 0 && b > a ? t.slice(a, b) : ""; }
       const a = t.indexOf("\n## v"); const b = t.indexOf("\n## v", a + 5); return a >= 0 && b > a ? t.slice(a, b) : "";
     };
-    const unscoped = [];
-    let seen = 0;
-    for (const rel of ["src/changelog.js", "CHANGELOG.md"]) {
-      const flat = newestEntry(rel).replace(/\s*\n\s*/g, " ");
+    // The unscoped claims in one text (a release need not make any claim, so
+    // the controls below prove the reader, not a count of the newest entry).
+    const unscopedIn = (rel, flat) => {
+      const out = [];
       for (const m of flat.matchAll(/\bcharge[sd]? nothing\b/gi)) {
-        seen++;
         const end = flat.indexOf(".", m.index);
         const sentence = flat.slice(Math.max(flat.lastIndexOf(". ", m.index), flat.lastIndexOf('"', m.index), 0), end < 0 ? flat.length : end + 1);
-        if (!/paid before it ran/.test(sentence)) unscoped.push(`${rel}: ${sentence.slice(-160)}`);
+        if (!/paid before it ran/.test(sentence)) out.push(`${rel}: ${sentence.slice(-160)}`);
       }
+      return out;
+    };
+    const unscoped = [];
+    for (const rel of ["src/changelog.js", "CHANGELOG.md"]) {
+      const entry = newestEntry(rel);
+      if (!entry) unscoped.push(`${rel}: no newest entry read`);
+      unscoped.push(...unscopedIn(rel, entry.replace(/\s*\n\s*/g, " ")));
     }
-    ok(seen >= 2 && unscoped.length === 0, `the newest changelog entry scopes every "charges nothing" to its paid-first exception (${seen} read; ${unscoped.join(" | ") || "all scoped"})`);
+    ok(unscoped.length === 0, `the newest changelog entry scopes every "charges nothing" to its paid-first exception (${unscoped.join(" | ") || "all scoped"})`);
+    ok(unscopedIn("x", "Tools: a step that fails charges nothing. Next.").length === 1 && unscopedIn("x", "A page that fails charges nothing, except a run paid before it ran, which is owed.").length === 0, "control: an unscoped claim is read, a scoped one is not");
     // A ceiling's 503 says when to come back, never that nothing was charged:
     // a Tempo push transfer is final before the handler runs.
     const conf = JSON.parse(read("docs/configuration.json") || "{}");
