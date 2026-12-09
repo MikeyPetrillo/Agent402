@@ -22,7 +22,7 @@ t node scripts/test-bespoke-call-log.js
 # Large-body routes: no compressed body, no unpaid body over 100 KB read unless priced from it, one in-flight byte budget (boots paid-mode on port 0)
 t node scripts/test-large-body-gate.js
 
-# @step 2: Offline suites (6 scripts, one process each)
+# @step 2: Offline suites (7 scripts, one process each)
 # /.well-known/glama.json maintainer email env pass-through (with + without override)
 t node scripts/test-glama-manifest.js
 # Skill-pack invariants (toolSlugs resolve in catalog; substitution renders)
@@ -31,6 +31,8 @@ t node scripts/test-skill-packs.js
 t node scripts/test-health-flags.js
 # /skills/<slug> contract (every pack renders workflow + tools + claudePrompt + JSON-LD)
 t node scripts/test-skill-page-contract.js
+# Pack page snippet: every pack's "Call it directly" arguments pass its own checks (optional args with no example left out)
+t node scripts/test-pack-snippets.js
 # /skills/<slug> reading budget: lead at most 40 prose words, body at most 250, steps at most 20; price, derivation, proof-of-work fact, tool table and attribution kept (port-0 boot)
 t node scripts/test-pack-page-words.js
 # Discovery self-consistency route references: punctuation after a path is not part of it; a failure line says the route is not registered

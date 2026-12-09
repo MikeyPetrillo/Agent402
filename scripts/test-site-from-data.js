@@ -102,6 +102,84 @@ const base = { baseUrl: "https://example.com", template: "<p>{{title}}</p>", row
   ok(refused({ ...base, template: "<p>{{name}}</p><script>var a = 1;</script><p title='{{name}}'>{{name}}</p>< {{name}}" }) === null, "CONTROL: a template with its own script and values in text, quoted attributes and after a spaced \"<\" is served");
 }
 
+// 2b. The template is read where the HTML tokenizer reads it: comment ends,
+// raw-text ends, character references, RCDATA, foreign content and select. Each
+// placement is refused (400) or served with the value escaped and the address
+// replaced; a page that carries the row's script address or code live fails.
+{
+  const js = "javascript:alert(document.domain)";
+  const body = (template, row) => {
+    const p = readZip(buildSiteZip({ ...base, template, rows: [{ slug: "a", title: "A", ...row }] }).__binary).get("a/index.html");
+    return p.slice(p.indexOf("<body>"), p.indexOf("</body>"));
+  };
+  const held = (template, row, live) => {
+    let page;
+    try { page = body(template, row); } catch (e) { return e.statusCode === 400 ? "refused" : `threw ${e.message}`; }
+    return live.test(page) ? `LIVE: ${page.replace(/\n/g, " ")}` : "escaped";
+  };
+  const liveHref = /href="javascript:/i;
+  const liveCode = /alert\(1\)/;
+  const cases = [
+    // A comment ends at the first "<!-->", "<!--->", "--!>" or "-->".
+    ['<!--> <a href="{{u}}">Visit</a> <!-- end -->', { u: js }, liveHref],
+    ['<!---> <a href="{{u}}">Visit</a> <!-- end -->', { u: js }, liveHref],
+    ['<!-- note --!> <a href="{{u}}">Visit</a> <!-- end -->', { u: js }, liveHref],
+    ['<!--><script>var a="{{a}}", b="{{b}}";</script><!-- -->', { a: "\\", b: ";alert(1)//" }, liveCode],
+    ["<!--><script>{{x}}</script>-->", { x: "alert(1)" }, liveCode],
+    ["<!-- a --!><script>{{x}}</script> -->", { x: "alert(1)" }, liveCode],
+    // A value cannot close the comment it is in.
+    ['<!-- {{c}}> <a href="{{u}}">x</a> -->', { c: "--!", u: js }, /<!-- --!?>/],
+    ['<!-- {{c}}> <a href="{{u}}">x</a> -->', { c: "--", u: js }, /<!-- --!?>/],
+    // A raw-text element ends only at "</tag" then whitespace, "/" or ">".
+    ['<script>/* </scripts> */ var a="{{a}}", b="{{b}}";</script>', { a: "\\", b: ";alert(1)//" }, liveCode],
+    ["<style>/* </styles> */</style x>{{x}}", { x: "y" }, /never/],
+    // "<!--" then "<script" inside a script: its first "</script>" does not end it.
+    ["<script><!--<script></script>\n{{x}}\n</script>-->", { x: "alert(1)" }, liveCode],
+    // Numeric character references: any number of digits, leading zeros, hex.
+    ['<a href="javascript&#00000000058;{{x}}">a</a>', { x: "alert(1)" }, /href="javascript/],
+    ['<a href="javascript&#x000000003a;{{x}}">a</a>', { x: "alert(1)" }, /href="javascript/],
+    ['<a href="&#0000106;avascript:{{x}}">a</a>', { x: "alert(1)" }, /href="&#0000106;avascript/],
+    // A reference the template's "&" and a value's text form together.
+    ['<a href="javascript&{{x}}">a</a>', { x: "#58;alert(1)" }, /href="javascript&#58;/],
+    // RCDATA: a comment inside a title is title text.
+    ['<title><!--</title><a href="{{u}}">x</a>--></title>', { u: js }, liveHref],
+    // Foreign content: CDATA, breakouts, integration points, svg script.
+    ['<svg><![CDATA[</svg> <!-- ]]> <a href="{{u}}">x</a> -->', { u: js }, liveHref],
+    ["<svg><p><script></svg>{{x}}</script>", { x: "alert(1)" }, liveCode],
+    ["<svg><foreignObject><script></svg>{{x}}</script>", { x: "alert(1)" }, liveCode],
+    ["<svg><svg></svg><script><!--</script>-->{{x}}</script>", { x: "alert(1)" }, liveCode],
+    ["<svg><![CDATA[ > </svg> ]]><script><!--</script>-->{{x}}</script>", { x: "alert(1)" }, liveCode],
+    ["<svg><script><!--</script></svg>-->{{x}}</script>", { x: "alert(1)" }, liveCode],
+    ["<svg><style></svg>{{x}}</style>", { x: "y" }, /never/],
+    // A select ignores some start tags: an xmp there does not hide a script.
+    ["<select><xmp><script></xmp>{{x}}</script></select>", { x: "alert(1)" }, liveCode],
+    ["<select><xmp><script></xmp></select>{{x}}</script>", { x: "alert(1)" }, liveCode],
+    // A declaration ends at its first ">", even inside what reads as a quote.
+    ['<!x <a title="> {{y}} <script>">{{z}}', { y: "q", z: "alert(1)" }, liveCode],
+    // A template or object element's text is not reopened by a raw element.
+    ["<object><script></object>{{x}}</script>", { x: "alert(1)" }, liveCode],
+  ];
+  for (const [template, row, live] of cases) {
+    const verdict = held(template, row, live);
+    ok(verdict === "refused" || verdict === "escaped", `${template} -> ${verdict}`);
+  }
+  // Text placements whose element a browser reads the same way stay served.
+  for (const [template, want] of [
+    ["<title>{{name}}</title><p>{{name}}</p>", "<title>x</title><p>x</p>"],
+    ["<textarea>{{name}}</textarea>", "<textarea>x</textarea>"],
+    ["<script>var a = 1;</script >{{name}}", "</script >x"],
+    ["<!-- {{name}} -->", "<!-- x -->"],
+    ['<svg><title>Logo</title><path d="M0 0"/></svg><p>{{name}}</p>', "</svg><p>x</p>"],
+    ['<svg/><a href="{{u}}">x</a>', '<svg/><a href="https://example.org/">x</a>'],
+    ['<a href="{{u}}">x</a>', '<a href="https://example.org/">x</a>'],
+  ]) {
+    let page;
+    try { page = body(template, { name: "x", u: "https://example.org/" }); } catch (e) { page = `refused ${e.message}`; }
+    ok(page.includes(want), `CONTROL: ${template} is served (${page.slice(0, 90).replace(/\n/g, " ")})`);
+  }
+  ok(/&#45;&#45;&#33;/.test(body("<!-- {{name}} -->", { name: "--!" })), "a value's dashes and \"!\" are escaped inside a comment");
+}
+
 // 3. Paths.
 {
   const files = readZip(buildSiteZip({ ...base, urlPattern: "/x/{{slug}}/", rows: [{ slug: "../../etc/passwd", title: "A" }, { slug: "Crème Brûlée & Co", title: "B" }, { slug: "..\\..\\win", title: "C" }] }).__binary);

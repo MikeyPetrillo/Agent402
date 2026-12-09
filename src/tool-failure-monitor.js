@@ -411,7 +411,12 @@ export function createToolFailureMonitor({ now = () => Date.now(), store = null,
     const h = sellerHostKey(host);
     if (!h) return;
     let m = sellerFaults.get(h);
-    if (!m) { if (sellerFaults.size >= MAX_SELLERS) return; m = new Map(); sellerFaults.set(h, m); }
+    if (!m) {
+      // A seller whose counts have all aged out holds no slot.
+      if (sellerFaults.size >= MAX_SELLERS) for (const [sk, sm] of sellerFaults) { prune(sm, at); if (!sm.size) sellerFaults.delete(sk); }
+      if (sellerFaults.size >= MAX_SELLERS) return;
+      m = new Map(); sellerFaults.set(h, m);
+    }
     let row = m.get(b);
     if (!row) { row = { n: 0, bk: [] }; m.set(b, row); prune(m, at); }
     row.n++;
