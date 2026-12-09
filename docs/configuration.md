@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1275 variables in 124 groups.
+1278 variables in 124 groups.
 
 ## Contents
 
@@ -1303,6 +1303,9 @@ holds it.
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
 | `SELLER_DELIVERY_FILE` | File for the seller delivery outcomes behind seller reputation. | `/data/seller-delivery-outcomes.json` | `src/seller-reputation.js` |
+| `SELLER_FAULT_SPREAD_CLEAR_BUYERS` | Distinct buyers a seller must fall under before sellerFaults reads ok again (never above the raise mark). |  | `src/tool-failure-monitor.js` |
+| `SELLER_FAULT_SPREAD_MIN_BUYERS` | Distinct buyers one outside seller's relayed failures must reach inside the window before the operator word sellerFaults reads spreading. |  | `src/tool-failure-monitor.js` |
+| `SELLER_FAULT_SPREAD_WINDOW_MS` | Window, in milliseconds, over which the seller-fault spread alarm counts distinct buyers. |  | `src/tool-failure-monitor.js` |
 | `SELLER_LOOKUP_REBUILD_MS` | Seller lookup index rebuild interval, in milliseconds. |  | `src/x402-index.js` |
 | `SELLER_PROBE_DAILY_BUDGET` | Seller probe daily budget. | `200` | `src/seller-load.js` |
 | `SELLER_REGISTRATION_HOST_HOURLY_MAX` | Seller registration host hourly maximum. | `200` | `src/seller-load.js` |
