@@ -56,7 +56,7 @@ Every pack is **also a single paid endpoint**, `POST /api/skill/{slug}`, which r
 | [**content-grade**](https://agent402.tools/skills/content-grade) | $0.004 | Grade a page's content quality - extract the readable content then analyze keyword density. |
 | [**document-brief**](https://agent402.tools/skills/document-brief) | $0.031 | Metadata, an AI-written summary, and a preview of the opening pages of a PDF - understand what a document says without reading the whole thing. |
 
-## SEO & site audit (5)
+## SEO & site audit (6)
 
 | Pack | Price | What it solves |
 |---|---|---|
@@ -65,6 +65,7 @@ Every pack is **also a single paid endpoint**, `POST /api/skill/{slug}`, which r
 | [**room-types**](https://agent402.tools/skills/room-types) | $0.067 | Which room types have what? One row per type from a hotel or rental page, "not listed" where it is silent, and one question asked of its photos. |
 | [**competitor-scan**](https://agent402.tools/skills/competitor-scan) | $0.006 | What's a competitor running? Tech stack, HTTP headers, WHOIS, and page metadata in one call. |
 | [**status-snapshot**](https://agent402.tools/skills/status-snapshot) | $0.007 | "Is this site healthy, addressable, and crawlable - right now?" DNS → HTTP → headers → TLS → robots. |
+| [**launch-pack**](https://agent402.tools/skills/launch-pack) | $0.022 | What should I fix before this site goes live? The launch check, one page-speed load, SEO tags and security headers, merged into one ranked fix list. |
 
 ## Finance (6)
 
