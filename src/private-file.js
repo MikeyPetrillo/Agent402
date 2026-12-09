@@ -368,21 +368,61 @@ function lockCarries(lockPath, token) {
  */
 export function privateLockSync(lockPath, { waitMs = 2000, staleMs = 10_000, stepMs = 2 } = {}) {
   const token = randomBytes(16).toString("hex");
-  const deadline = Date.now() + Math.max(0, Number(waitMs) || 0);
-  for (;;) {
-    if (tryLock(lockPath, token, staleMs)) {
-      let released = false;
-      const release = () => {
-        if (released) return;
-        released = true;
-        try { if (lockCarries(lockPath, token)) unlinkSync(lockPath); } catch { /* gone or not ours */ }
-      };
-      release.held = () => !released && lockCarries(lockPath, token);
-      return release;
+  const wait = Math.max(0, Number(waitMs) || 0);
+  const deadline = Date.now() + wait;
+  // The turn: a taker that found the lock held claims `<lock>.next`, and every
+  // other taker steps aside while a live waiter holds it, so a holder that
+  // releases and takes again at once cannot win every gap and starve a waiter
+  // past its bound. The turn only orders who tries; the lock file alone keeps
+  // two holders out. A turn left by a process that is gone, or older than
+  // twice the wait (at least 100 ms), is passed over.
+  const next = `${lockPath}.next`;
+  const turnStaleMs = Math.min(staleMs, Math.max(100, 2 * wait));
+  let queued = false;
+  const leaveTurn = () => {
+    if (!queued) return;
+    queued = false;
+    try { if (lockCarries(next, token)) unlinkSync(next); } catch { /* gone or not ours */ }
+  };
+  try {
+    for (;;) {
+      if (turnIsOpen(next, token, turnStaleMs) && tryLock(lockPath, token, staleMs)) {
+        leaveTurn();
+        let released = false;
+        const release = () => {
+          if (released) return;
+          released = true;
+          try { if (lockCarries(lockPath, token)) unlinkSync(lockPath); } catch { /* gone or not ours */ }
+        };
+        release.held = () => !released && lockCarries(lockPath, token);
+        return release;
+      }
+      if (Date.now() >= deadline) return null;
+      // A turn just claimed is tried at once: the lock may be free already.
+      if (!queued && (queued = createLock(next, token))) continue;
+      Atomics.wait(LOCK_SLEEP, 0, 0, Math.max(1, Math.min(stepMs, deadline - Date.now())));
     }
-    if (Date.now() >= deadline) return null;
-    Atomics.wait(LOCK_SLEEP, 0, 0, Math.max(1, Math.min(stepMs, deadline - Date.now())));
+  } finally {
+    leaveTurn();
   }
+}
+/** True when no other live waiter holds the turn at `next` (a stale turn is removed). */
+function turnIsOpen(next, token, turnStaleMs) {
+  const text = lockText(next);
+  if (text == null) return true;
+  let held = null;
+  try { held = JSON.parse(text); } catch { held = null; }
+  if (held?.token === token) return true;
+  if (!lockStale(next, text, turnStaleMs)) return false;
+  // Moved aside under a name of our own first, so a fresh turn written in
+  // between is put back rather than removed (as tryLock does for the lock).
+  const moved = `${next}.${token}.stale`;
+  try { renameSync(ownPath(next), ownPath(moved)); } catch { return false; }
+  let movedText = null;
+  try { movedText = privateReadText(moved); } catch { movedText = null; }
+  if (movedText !== text) { try { linkSync(moved, next); } catch { /* another turn is there */ } }
+  try { unlinkSync(moved); } catch { /* gone */ }
+  return movedText === text;
 }
 
 // A SQLite database file is created by the driver, not by this module, and the
