@@ -47,10 +47,23 @@ const myAgent = agent({ tools, llm: openai({ model: "gpt-6-luna" }) });
 const res = await myAgent.run("Search the web for x402 payment protocol adoption, then answer with citations: what is the x402 payment protocol?");
 ```
 
-**No wallet yet?** The pure-CPU tools (hash, uuid, base64, markdown, JSON and more) run free with proof-of-work and no wallet. Leave out `fetch`; the default (`freeOnly: true`) keeps only those tools:
+**No wallet yet?** The pure-CPU tools (hash, uuid, base64, markdown, JSON and more) run free with proof-of-work and no wallet. Leave out `fetch`; with `slugs`, `freeOnly` defaults to true and keeps only those tools:
 
 ```js
 const { tools } = await agent402Tools({ slugs: ["hash", "uuid", "json-to-csv"] });
+```
+
+## Default tool set
+
+Called without `slugs`, `agent402Tools()` returns a small default set, well under 128 tools: `catalog_search`, `catalog_find` and `catalog_call`, plus the flagship tools the hosted MCP connector lists (those the catalog serves). `catalog_call` runs any other catalog tool by slug, so the whole catalog stays one call away, and `execute(name, args)` runs the three catalog tools too. Most flagships need a wallet: pass `fetch` to pay them, or `freeOnly: true` to leave them out.
+
+- `slugs: [...]` lists exactly those catalog tools.
+- `fullCatalog: true` lists every catalog tool instead. It is opt-in: many model hosts cap or degrade a tool list above 128 tools.
+- `freeOnly` defaults to true for a `slugs` or `fullCatalog` list (only the tools that run free with proof of work); the default set keeps its flagships unless you pass `freeOnly: true`.
+
+```js
+const { tools, execute } = await agent402Tools({ fetch: payFetch }); // the default set
+const whole = await agent402Tools({ fullCatalog: true, freeOnly: false, fetch: payFetch }); // every catalog tool
 ```
 
 ## More wallet-only tools
@@ -86,7 +99,7 @@ const { tools, execute } = await agent402Tools({
 ## Self-hosted Agent402
 
 ```js
-const { tools } = await agent402Tools({ baseUrl: "https://agent402.example.com" });
+const { tools } = await agent402Tools({ baseUrl: "https://agent402.example.com", slugs: ["hash", "uuid"] });
 ```
 
 ## Trust & `baseUrl`
