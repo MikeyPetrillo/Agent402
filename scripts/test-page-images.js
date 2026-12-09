@@ -181,13 +181,17 @@ try {
     noteRefusal(["q.example"], "blocked", 401, null, { polite: true });
     noteRefusal(["q.example"], "blocked", 403, null, { challenge: true });
     ok((await thrown(politeTurnFor("https://q.example/room-2"))) === null && !polite.host("q.example")?.stopUntil, "a 401 or 403 on one path, or a bot check on a read that was not polite, stops no polite read of the host");
-    // A bot check met on a polite read stops that page only: any caller picks
-    // the page (a contact form's captcha widget, a title echoing a query), so
-    // it never stops the host's other pages.
+    // A bot check met on a polite read stops that page only, keyed on its
+    // full address (origin, path and query): any caller picks the page (a
+    // contact form's captcha widget, a title echoing a query), so it never
+    // stops the host's other pages or the same path with another query.
     now += POLITE.gapMs;
     noteRefusal(["q.example"], "blocked", 403, null, { challenge: true, polite: true, urls: ["https://q.example/contact?x=1"] });
     ok(!polite.host("q.example")?.stopUntil && (await thrown(politeTurnFor("https://q.example/room-2"))) === null, "a bot check on one polite page leaves the host's other pages served");
-    const stopped = await thrown(politeTurnFor("https://q.example/contact?y=2"));
+    const stopped = await thrown(politeTurnFor("https://q.example/contact?x=1"));
+    now += POLITE.gapMs;
+    const otherQuery = await thrown(politeTurnFor("https://q.example/contact?y=2"));
+    ok(otherQuery === null, `a bot check on one polite page leaves the same path with another query served (${otherQuery?.message || "read"})`);
     ok(stopped?.statusCode === 422 && stopped.pageStatus === "blocked" && stopped.hint === "polite-stop" && stopped.retryAfter === POLITE.stopMs / 1000 && toolErrorFields(stopped).pageStatus === "blocked", `after a bot check on a polite read, a polite read of that page stops at once, with its status (${stopped?.message})`);
     now += POLITE.stopMs;
     ok((await thrown(politeTurnFor("https://q.example/contact"))) === null, "the page's stop ends after POLITE.stopMs");

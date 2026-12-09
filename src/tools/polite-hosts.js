@@ -7,16 +7,17 @@ const bad = (message, statusCode, extra = {}) => Object.assign(new Error(message
 // has said it refuses this server as a whole (a 429 or a Retry-After),
 // polite reads of it stop: each is answered at once with that status, nothing
 // sent, until its Retry-After or POLITE.stopMs has passed. A bot check met on
-// a polite read stops polite reads of that one page (its host and path) for
-// POLITE.stopMs, never the host: any caller picks the page, and a contact
-// form's captcha widget or a title that echoes a query reads as one. A 401 or
+// a polite read stops polite reads of that one page (its full address:
+// origin, path and query) for POLITE.stopMs, never the host or the same path
+// with another query: any caller picks the page, and a contact form's
+// captcha widget or a title that echoes a query reads as one. A 401 or
 // 403 on one path is that path's answer and stops nothing.
 // robots.txt is read before every read, polite or not. Kept in this process,
 // per host, at most POLITE.maxHosts (the oldest leaves first).
 export const POLITE = Object.freeze({ gapMs: 5_000, maxWaitMs: 10_000, stopMs: 15 * 60_000, maxHosts: 2_000 });
 const politeHosts = new Map(); // host -> { nextAt, stopUntil, pageStatus, upstreamStatus }
-const politePages = new Map(); // host + path -> { stopUntil, pageStatus }, at most POLITE.maxHosts
-export const pageOfUrl = (u) => { try { const x = new URL(u); return `${x.hostname.toLowerCase()}${x.pathname}`; } catch { return ""; } };
+const politePages = new Map(); // origin + path + query -> { stopUntil, pageStatus }, at most POLITE.maxHosts
+export const pageOfUrl = (u) => { try { const x = new URL(u); return `${x.origin.toLowerCase()}${x.pathname}${x.search}`; } catch { return ""; } };
 let politeNow = () => Date.now();
 export const hostOfUrl = (u) => { try { return new URL(u).hostname.toLowerCase(); } catch { return ""; } };
 function politeEntry(host) {
