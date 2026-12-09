@@ -1408,7 +1408,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
     async function payOverCredits(entry, reqParams, args, isNamed, ip, signal, grant, declaredCapabilities) {
       const def = entry.def;
       const asked = paidParamsOf(args, isNamed);
-      // A person's chat app gets the model's stricter filter unless it asked for another.
+      // A person's chat app gets the provider's default content filter ("auto") unless it asked for another.
       const params = def.discovery?.inputSchema?.properties?.moderation && asked?.moderation === undefined ? { ...asked, moderation: "auto" } : asked;
       const startedAt = Date.now();
       const idempotencyKey = reqParams?._meta?.["org.agent402/idempotency-key"];
