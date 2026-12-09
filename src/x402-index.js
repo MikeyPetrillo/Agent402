@@ -320,7 +320,7 @@ const readIsUnscheduled = () => unscheduledReads.getStore() === true;
 import { routeTiebreakLabels } from "./route-order.js";
 import { routeExcludedCategory } from "./route-category.js";
 import { withoutAttributions } from "./data-attribution.js";
-import { screenSellerUrlForServe, LISTING_NAME_MAX, cleanListingText, cleanListingName, untrustedMarker, screenSellerNameForServe, listingFieldsFinding, servedFieldsReadAsInstruction, fieldInstructs, identifierText, aimsAtSeller, ownIdentities, AIM_READ_MAX, SellerHosts, registerSellerHosts, sellerProvided, EMPTY_SELLER_PROVIDED, warmListingScreens } from "./listing-text.js";
+import { screenSellerUrlForServe, LISTING_NAME_MAX, cleanListingText, cleanListingName, untrustedMarker, screenSellerNameForServe, listingFieldsFinding, servedFieldsReadAsInstruction, fieldInstructs, identifierText, aimsAtSeller, ownIdentities, AIM_READ_MAX, SellerHosts, registerSellerHosts, sellerProvided, EMPTY_SELLER_PROVIDED, warmListingScreens, sellerRegistryGeneration, sellerRegistryReads } from "./listing-text.js";
 import { looksLikeListingInjection, matchesInjectionPhrase, listingInjectionFinding } from "./listing-screen.js";
 import { sellerDocsUrlFor, sellerDocsFieldOf, storedSellerDocsField, SELLER_DOCS_URL_MAX, SELLER_DOCS_URL_LEGEND } from "./seller-docs-url.js";
 export { sellerDocsUrlFor, SELLER_DOCS_URL_MAX, SELLER_DOCS_URL_LEGEND };
@@ -9690,7 +9690,16 @@ export function cleanListingSlug(slug) { return slug == null ? slug : cleanListi
  *  instruction falls back to `fallbackName` or "other", and a slug that does to
  *  one built from the route. The route is the address a caller needs: it is
  *  never rewritten, and one that reads as an instruction marks the row. */
-export function screenListingForServe({ name, description, category, tags, slug, route } = {}, { fallbackName = null, origin = null } = {}) {
+/** The wallets a crawled row's own 402 names (live or origin payTos, never a
+ *  registry's): the seller's own, as the identity rule reads them. */
+export function ownPayTosOf(row) {
+  const by = row?.payToByNetwork;
+  if (!by || typeof by !== "object") return [];
+  const out = [];
+  for (const [net, addr] of Object.entries(by)) if (typeof addr === "string" && addr && ownPayToSource(payToSourceOf(row, net))) out.push(addr);
+  return out;
+}
+export function screenListingForServe({ name, description, category, tags, slug, route } = {}, { fallbackName = null, origin = null, wallets = null } = {}) {
   const tagList = Array.isArray(tags) ? tags : [];
   const ids = slug != null || route != null ? [slug, route].map(identifierText) : [];
   const cleanTag = (x) => (typeof x === "string" ? cleanListingText(x, LISTING_NAME_MAX) : x);
@@ -9712,7 +9721,8 @@ export function screenListingForServe({ name, description, category, tags, slug,
   // aimed at one is served as "other"; both ride in the envelope.
   // A host, URL, handle or wallet in a name, a tag or a category that is not
   // the seller's own (`origin`) is aimed at another party (aimsAtSeller).
-  const own = ownIdentities(origin);
+  // The seller's own: its origin and the wallets its own 402 names.
+  const own = ownIdentities(Array.isArray(wallets) && wallets.length ? [origin, ...wallets] : origin);
   const nameAims = !finding && typeof served.name === "string" && aimsAtSeller(served.name, { own });
   const descAims = !finding && typeof served.description === "string" && aimsAtSeller(served.description, { prose: true, own });
   const catAims = !finding && typeof served.category === "string" && aimsAtSeller(served.category, { own });
@@ -9789,15 +9799,26 @@ const freezeServed = (v) => {
 /** `compute()` once per (`key`, `slot`) while `inputs` are unchanged. A key
  *  that is not an object is never cached. The result is frozen (plain objects
  *  and their array fields), since every caller shares it. */
+// A screen that read the seller registry (a host the identity rule looked up)
+// is kept only while the registry's generation is the one it read: a seller
+// indexed after a row was screened is read when the row is served next.
+const registryStale = (hit) => hit.gen !== null && hit.gen !== sellerRegistryGeneration();
+/** `compute()` and the registry generation it read, or null when it read none. */
+const screenedWithGen = (compute) => {
+  const gen = sellerRegistryGeneration(), reads = sellerRegistryReads();
+  const value = compute();
+  return { value, gen: sellerRegistryReads() !== reads ? gen : null };
+};
 export function memoServeScreen(key, slot, inputs, compute) {
   if (!key || (typeof key !== "object" && typeof key !== "function")) { serveScreenRuns++; return compute(); }
   let slots = serveScreenMemo.get(key);
   const hit = slots && slots[slot];
-  if (hit && sameServeInputs(hit.inputs, inputs)) return hit.value;
+  if (hit && sameServeInputs(hit.inputs, inputs) && !registryStale(hit)) return hit.value;
   serveScreenRuns++;
-  const value = freezeServed(compute());
+  const run = screenedWithGen(compute);
+  const value = freezeServed(run.value);
   if (!slots) { slots = Object.create(null); serveScreenMemo.set(key, slots); }
-  slots[slot] = { inputs: inputs.map((x) => (Array.isArray(x) ? x.slice() : x)), value };
+  slots[slot] = { inputs: inputs.map((x) => (Array.isArray(x) ? x.slice() : x)), value, gen: run.gen };
   return value;
 }
 /** How many serve-time screens have actually run (a cache hit runs none). */
@@ -9808,15 +9829,17 @@ export function _serveScreenRunsForTest() { return serveScreenRuns; }
 const toolScreenMemo = new WeakMap();
 function screenToolForServe(t, category, fallbackName, origin = null) {
   if (!t || typeof t !== "object") return memoServeScreen(null, "listing", [], () => screenListingForServe({}, { fallbackName, origin }));
-  const name = t.name, description = t.description, tags = t.tags, slug = t.slug ?? null, route = t.route ?? null;
+  const name = t.name, description = t.description, tags = t.tags, slug = t.slug ?? null, route = t.route ?? null, pay = t.payToByNetwork, paySource = t.payToSourceByNetwork;
   const hit = toolScreenMemo.get(t);
-  if (hit && hit.name === name && hit.description === description && hit.category === category && hit.fallbackName === fallbackName && hit.origin === origin && hit.slug === slug && hit.route === route && sameServeInput(hit.tags, tags)) return hit.value;
+  if (hit && hit.name === name && hit.description === description && hit.category === category && hit.fallbackName === fallbackName && hit.origin === origin && hit.slug === slug && hit.route === route
+    && hit.pay === pay && hit.paySource === paySource && sameServeInput(hit.tags, tags) && !registryStale(hit)) return hit.value;
   serveScreenRuns++;
   // The object is frozen but its tag list is not: the build slices it for
   // every row, and slice on a frozen array leaves the fast path. The build
   // never hands that list out, only its slice.
-  const value = Object.freeze(screenListingForServe({ name, description, category, tags, slug, route }, { fallbackName, origin }));
-  toolScreenMemo.set(t, { name, description, category, fallbackName, origin, slug, route, tags: Array.isArray(tags) ? tags.slice() : tags, value });
+  const run = screenedWithGen(() => screenListingForServe({ name, description, category, tags, slug, route }, { fallbackName, origin, wallets: ownPayTosOf(t) }));
+  const value = Object.freeze(run.value);
+  toolScreenMemo.set(t, { name, description, category, fallbackName, origin, slug, route, pay, paySource, tags: Array.isArray(tags) ? tags.slice() : tags, value, gen: run.gen });
   return value;
 }
 /** `servedSellerName`, memoized on the object the name was read from. */
@@ -12704,8 +12727,8 @@ export function screenSellerDetailForServe(d) {
       const category = rawRow?.category ?? t.category;
       // Keyed on the crawled row (the served row is rebuilt per request); the
       // served row's own text is the input, so a mismatch screens it afresh.
-      const s = memoServeScreen(rawRow || t, "detailListing", [t.name, t.description, category, t.tags, t.route || null, t.slug ?? null, d.origin ?? null],
-        () => screenListingForServe({ name: t.name, description: t.description, category, tags: t.tags, slug: t.slug ?? null, route: t.route ?? null }, { fallbackName: t.route || null, origin: d.origin ?? null }));
+      const s = memoServeScreen(rawRow || t, "detailListing", [t.name, t.description, category, t.tags, t.route || null, t.slug ?? null, d.origin ?? null, (rawRow || t).payToByNetwork ?? null, (rawRow || t).payToSourceByNetwork ?? null],
+        () => screenListingForServe({ name: t.name, description: t.description, category, tags: t.tags, slug: t.slug ?? null, route: t.route ?? null }, { fallbackName: t.route || null, origin: d.origin ?? null, wallets: ownPayTosOf(rawRow || t) }));
       const row = { ...t, name: s.name ?? null, description: s.description ? s.description : null };
       if (t.slug !== undefined) row.slug = s.slug ?? null;
       if (t.tags !== undefined) row.tags = s.tags.length ? s.tags : undefined;
@@ -15391,7 +15414,7 @@ function flatRowOf(origin, t, sellerName, { memo = true } = {}) {
     // the rows the crawl has replaced since the last one.
     const served = memo ? screenToolForServe(t, t?.category, route, origin)
       : (t && typeof t === "object"
-        ? Object.freeze(screenListingForServe({ name: t.name, description: t.description, category: t?.category, tags: t.tags, slug: t.slug ?? null, route: t.route ?? null }, { fallbackName: route, origin }))
+        ? Object.freeze(screenListingForServe({ name: t.name, description: t.description, category: t?.category, tags: t.tags, slug: t.slug ?? null, route: t.route ?? null }, { fallbackName: route, origin, wallets: ownPayTosOf(t) }))
         : screenToolForServe(t, t?.category, route, origin));
     const description = String(served.description || "").trim();
     const flatRow = {
