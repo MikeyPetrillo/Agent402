@@ -2084,6 +2084,9 @@ const SKILL_PACKS_ALL = [
       "render",
       "image-describe",
     ],
+    // polite and allowHosts are listed everywhere but the 402: beside them the
+    // url and question inputs no longer kept their descriptions there.
+    listingOmitsInputs: ["polite", "allowHosts"],
     // The photo question is asked of up to PHOTOS_MAX pictures, each one
     // image-describe answer at its per-picture price (scripts/pack-prices.js).
     toolUnits: { "image-describe": PHOTOS_MAX },

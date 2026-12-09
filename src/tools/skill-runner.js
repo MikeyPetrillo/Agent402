@@ -2487,6 +2487,9 @@ export function buildSkillTools({ getCatalog, inlineHandlers = {}, onStepError =
       tags: ["skill-pack", "workflow", slug, ...(Array.isArray(pack.searchTags) ? pack.searchTags : [])],
       discovery: {
         bodyType: "json",
+        // Optional inputs a pack lists everywhere but the 402, where they do
+        // not fit beside its listing text (src/payments.js listingOmitsInputs).
+        ...(Array.isArray(pack.listingOmitsInputs) && pack.listingOmitsInputs.length ? { listingOmitsInputs: [...pack.listingOmitsInputs] } : {}),
         input: exampleArgs,
         inputSchema: {
           properties: Object.fromEntries(
