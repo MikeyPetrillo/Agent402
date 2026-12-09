@@ -718,6 +718,8 @@ import { ROUTER_UA } from "./user-agents.js";
 import { startRouterPool, routerPoolStatus } from "./router-pool.js";
 import { stopCrawlParse, crawlParseStatus } from "./crawl-parse.js";
 import { discoveryKeptPrevious } from "./x402-index.js";
+import { readOriginMarker } from "./x402-index.js";
+import { createOwnerProof, createOwnerDetailRoute, OWNER_DETAIL_PATH } from "./seller-owner-proof.js";
 import { allPayToOriginsAsync, allPayToPricesAsync, indexMemoryFigures, indexSnapshot, indexSnapshotAsync, warmStartSnapshot, indexCacheVersion, crawlInProgress, sellerDetail, sellerEntry, routableSellerSummaries, routeQueryAsync, startCrawler, validateOriginInput, registerOrigin, allIndexedToolsAsync, indexRowsReady, warmRoutableSellerSummaries, indexedToolCategoriesAsync, configureListingsStore, bazaarQualityEntries, bazaarQualityFor, indexWarmStartInProgress, indexReadiness, directoryReadiness, quoteIsStale, priceDisagreesWithOrigin, networksNeedLiveVerify, looksLikeListingInjection, screenSellerDetailForServe, crawlToolsByOrigin, listSuccessions, revokeSuccession, quoteProbeStatsSnapshot, removeOrigin, removalPreview, restoreOrigin, listRemovedOrigins, isRemovedOrigin, REMOVED_ORIGIN_ERROR, brokenListingsSummary, brokenListingsStatus, sellerEntriesForReputation, sellerEntryByKey, sellerLookupBlock, warmSellerLookup } from "./x402-index.js";
 import { reputationStatus, startSellerReputation, sellerReputation, sellerDeliveryRoutes, reputationSummaryOf, toolReputationSummaryOf, sellerReputationDetail, reputationVersion, TOOL_REPUTATION_SUMMARY_LEGEND, requestRecheck, pendingRecheckOrigins, noteOurSideIssue, reputationEnabled, REPUTATION_INTERVAL_MS, RECHECK_PATH } from "./seller-reputation.js";
 import { setCrawlRecheckSource, setOurSideIssueHook, setOurSideControl } from "./x402-index.js";
@@ -827,6 +829,7 @@ import { OCR_TOOLS } from "./tools/ocr-kit.js";
 import { AGENT_TOOLS } from "./tools/agent-kit.js";
 import { SAMPLE_AGENT_CARD, A2A_WELL_KNOWN_PATHS, buildOurAgentCard, buildAgentRegistration, erc8004AgentId } from "./tools/a2a-card.js";
 import { upstreamBuyerStatus, upstreamBuyerEvmStatus, acknowledgeBuyerTrend } from "./upstream-buyer-status.js";
+import { legendFor, noteUnexplained } from "./gateway-status-legend.js";
 import { fundingRunwayStatus } from "./funding-runway.js";
 import { noteWatchedFunding, watchedFundingWallets } from "./funding-watch.js";
 import { enabledEvmBuyerChains, evmBuyerChain, isEvmBuyerChain, evmAcceptDomainCheck } from "./evm-buyer-chains.js";
@@ -2808,6 +2811,9 @@ for (const tier of EXEC_TIERS) {
 // Set by the dossier block below: the same assembly, callable free from the
 // operator route. Declared out here because the block is a scope of its own.
 let operatorDossier = null;
+// The seller-reputation tool's handler, for a seller that proved it controls
+// its origin (GET /api/reputation/owner, src/seller-owner-proof.js).
+let ownerReputationDetail = null;
 
 // Seller dossier - every evidence source the router and the marketplace already
 // keep, assembled for one origin. Same injection discipline as seller-trust:
@@ -2902,6 +2908,7 @@ let operatorDossier = null;
   if (CATALOG[tool.route]) throw new Error(`Duplicate route: ${tool.route}`);
   CATALOG[tool.route] = tool;
   ALL_KIT.push(tool);
+  ownerReputationDetail = (seller) => tool.handler({ seller });
 }
 
 // Seller payability check - the LIVE counterpart to the dossier above. The
@@ -5684,6 +5691,10 @@ app.get("/api/gateway-status", async (req, res) => {
     directUpstreamBalance: statusWord(directUpstreamBalanceStatus, { full }),
     ...(await toolFailureMonitor().status({ full }).catch(() => ({ toolFailures: { status: "unknown" }, upstreamHealth: { status: "unknown" }, facilitatorFunds: { status: "unknown" }, solanaFeePayer: { status: "unknown" }, toolAnswers: { status: "unknown" }, buyerRefusals: { status: "unknown" } }))),
   };
+  // The legend: one sentence per word this answer holds, from one table
+  // (src/gateway-status-legend.js). A public word the table lacks is logged once.
+  if (!full && !probeRead) noteUnexplained(body);
+  body.legend = legendFor(body);
   // An operator-authed read must not land in a shared cache.
   res.set("Cache-Control", full || probeRead ? "private, no-store" : "public, max-age=60").json(body);
 });
@@ -8995,6 +9006,16 @@ app.get(ROUTER_BENCHMARKS_PATH, async (_req, res) => {
     res.status(503).set("Retry-After", "30").set("Cache-Control", "no-store").json({ error: "the benchmark could not be computed on this server right now - retry in 30s", retryAfterSeconds: 30 });
   }
 });
+// A seller's own reputation detail, free once it proves it controls its
+// origin (src/seller-owner-proof.js): the marker the origin serves names the
+// digest of the secret the caller presents. The same answer the paid
+// seller-reputation tool gives; anyone else reads it paid. Never cached.
+const ownerProof = createOwnerProof({ readMarker: (origin, path) => readOriginMarker(origin, path), isIndexed: (key) => Boolean(sellerEntryByKey(key)) });
+app.get(OWNER_DETAIL_PATH, createOwnerDetailRoute({
+  ownerProof, baseUrl: BASE_URL, limiter: createRateLimiter("reputation-owner", { perMin: 6, perHour: 60 }),
+  resolveKey: (raw) => (isSelfSellerQuery(raw, BASE_URL) ? null : reputationKeyOf(raw)),
+  readiness: () => indexReadiness(), detail: (key) => ownerReputationDetail(key), markWarming, redact: redactSecrets,
+}));
 app.get("/api/reputation", (req, res) => {
   const raw = typeof req.query.seller === "string" ? req.query.seller.trim() : "";
   if (!raw) return res.status(400).json({ error: "name one seller: ?seller=<host or origin>", example: `${BASE_URL}/api/reputation?seller=seller.example` });

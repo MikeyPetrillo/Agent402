@@ -8,6 +8,7 @@ import { legalSummaryBox, legalJumpList, LEGAL_SUMMARY_CSS } from "./legal-summa
 import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
 
 import { REPO_URL } from "./repo-link.js";
+import { routerRankingSentence } from "./routing-proof.js";
 import { gatewayOfferPublic } from "./gateway-nanopayments.js";
 import { CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, creditsPersonalAllOn, creditsSalesEnabled, creditsHoldersServed, creditsConnectorOn, CREDITS_CONNECTOR_PATH, creditsDailyMaxCents, creditsBalanceMaxCents, withCreditsSalesDate, creditsUsePhrase, personalUseTerms } from "./credits-sales.js";
 import { answerShareEnabled, sharePagesMayBeLive } from "./answer-share.js";
@@ -171,7 +172,7 @@ sessions and the skill packs built on them. When you use them:</p>
 <section>
 <div class="tm-eyebrow">$ GET /terms</div>
 <h1 class="tm-h1">Terms of Service</h1>
-<p class="tm-updated">Agent402 (agent402.tools) - last updated 2026-12-08.</p>
+<p class="tm-updated">Agent402 (agent402.tools) - last updated 2026-12-09.</p>
 <!--lg-top-->
 </section>
 
@@ -265,6 +266,10 @@ claim our compilation - the selection, arrangement, verification and history of 
 measurements and probe results, and we license them on the terms we publish for whichever surface you
 obtained them from. Measurements made by third parties are attributed where displayed and are not
 redistributed by us.</p>
+<p><b>How the router ranks sellers.</b> When a route buys from an outside seller for you, the router ranks
+the sellers that offer the task. ${esc(routerRankingSentence())} The router may also decline to buy from a
+seller for legal reasons or because of the terms that govern the seller's data; such a seller stays listed
+in the index, and you can still pay it directly.</p>
 
 <h2 id="copyright">Copyright complaints</h2>
 <p>Some material on the service is stored or shown at a caller's request: memory-tool data, shared
