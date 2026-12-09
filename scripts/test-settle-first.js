@@ -86,7 +86,7 @@ if (ONLY.includes("1")) {
     const said = [["docs/configuration.json", (flat.match(REF) || []).length === 2 && !/no longer count/.test(flat)],
       ["../docs/configuration.md", (flatText("../docs/configuration.md").match(REF) || []).length === 2 && !/no longer count/.test(flatText("../docs/configuration.md"))],
       ...["../src/changelog.js", "../CHANGELOG.md", "../CLAUDE.md", "../.claude/rules/payments.md"].map((rel) => [rel, (flatText(rel).match(SAID) || []).length >= 1])];
-    const stale = ["../src/changelog.js", "../CHANGELOG.md", "../CLAUDE.md", "../.claude/rules/payments.md", "../docs/configuration.md", "../docs/configuration.json", "../src/settle-fault.js", "../src/gateway-settle-breaker.js"]
+    const stale = ["../src/changelog.js", "../CHANGELOG.md", "../CLAUDE.md", "../.claude/rules/payments.md", "../docs/configuration.md", "../docs/configuration.json", "../src/settle-fault.js", "../src/gateway-settle-breaker.js", "./test-gateway-settle-breaker.js"]
       .filter((rel) => /a payment (?:that never confirmed|whose settlement did not confirm)|any other facilitator, network or server failure/.test(flatText(rel)));
     await ok(said.every(([, has]) => has) && stale.length === 0,
       `every surface scopes the unsettled count with one wording (${[...said.filter(([, has]) => !has).map(([rel]) => rel), ...stale.map((rel) => `stale: ${rel}`)].join(", ") || "all"})`);

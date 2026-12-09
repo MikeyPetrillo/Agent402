@@ -1568,7 +1568,7 @@ if (process.env.REDIS_URL) {
   paid._resetPaidRecordForTest();
 }
 
-// --- SETTLE FIRST, one named exception: a payment that never confirmed -----
+// --- SETTLE FIRST, one named exception: a settle with no word on the transfer ---
 // settlement_unconfirmed is not the buyer's fault (never counted toward
 // refusing the wallet), but it counts toward settling the wallet's next runs
 // first (src/settle-fault.js SETTLE_FIRST_COUNTED_CODES). Control: a
@@ -1580,8 +1580,8 @@ if (process.env.REDIS_URL) {
     && !fault.countsTowardSettleFirst({ receipt: { success: false, errorReason: "circle_http_503" } })
     && !fault.countsTowardSettleFirst({ receipt: { success: false, errorReason: "timeout" } })
     && !fault.countsTowardSettleFirst({ receipt: { success: false, errorReason: "settlement_failed" }, raw: { errorReason: "settlement_failed", errorMessage: "Facilitator settle failed (503): upstream unavailable" } }),
-    "the settle-first exception is one named code: a payment that never confirmed, and no facilitator, network or server failure");
-  for (const [code, due, what] of [["settlement_unconfirmed", true, "a payment that never confirmed"], ["circle_http_503", false, "control: a facilitator's 5xx"], ["timeout", false, "control: our own time limit"]]) {
+    "the settle-first exception is one named code: a settle that ended without showing whether the transfer was sent, and no facilitator, network or server failure");
+  for (const [code, due, what] of [["settlement_unconfirmed", true, "a settle that ended without showing whether the transfer was sent"], ["circle_http_503", false, "control: a facilitator's 5xx"], ["timeout", false, "control: our own time limit"]]) {
     await b._gatewaySettleBreakerReset();
     const W = "0x" + (due ? "7a" : code === "timeout" ? "7c" : "7b").repeat(20);
     const ok200 = fakeReq({ from: W });
