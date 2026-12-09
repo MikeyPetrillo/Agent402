@@ -155,6 +155,16 @@ export function applyCurrencyTerms(terms, q) {
 // Delegated-purchase intent (see the synthetic "sor" term below). Both sets
 // must hit for the term to be appended - "buy bitcoin price" stays a crypto
 // query, and "pay an EXTERNAL api" becomes a router query.
+// A ROOM THAT IS NOT A PLACE TO STAY: "a hospital room", "a conference
+// room", "an escape room". The room-types pack reads the rooms of a hotel or
+// rental page, so in such a query the word "room" names no tool: it never
+// counts as a word naming the top hit when the rules below decide whether an
+// uncovered word left the query unserved. A narrow named list; every other
+// query reads "room" as before (scripts/test-find.js holds the controls).
+export const NOT_LODGING_ROOMS = Object.freeze(["hospital", "conference", "meeting", "escape", "chat", "server", "operating", "emergency", "waiting", "class", "court", "board", "break", "war", "panic", "locker", "dressing", "fitting", "boiler", "control"]);
+const NOT_LODGING_ROOM_RE = new RegExp(`\\b(?:${NOT_LODGING_ROOMS.join("|")}) rooms?\\b`);
+const ROOM_WORDS = new Set(["room", "rooms"]);
+
 const DELEGATION_VERBS = new Set(["buy", "purchase", "pay", "order", "hire", "rent", "outsource", "delegate", "call"]);
 const THIRD_PARTY_MARKERS = new Set(["external", "another", "other", "others", "someone", "somebody", "seller", "sellers", "vendor", "third", "party", "third-party", "behalf", "elsewhere", "ecosystem", "marketplace"]);
 
@@ -852,10 +862,11 @@ export function findTools(catalog, query, { k = 5, baseUrl = "", powSlugs, openi
     // a pizza" stay misses.
     if (!rarestTermCovered && top) {
       let coveredW = 0, totalW = 0, coveredN = 0, namedN = 0, named = false;
+      const roomNamesNothing = NOT_LODGING_ROOM_RE.test(String(query || "").toLowerCase().replace(/[^a-z0-9]+/g, " "));
       for (const term of own) {
         const w = idf.get(term) || 0;
         totalW += w;
-        if (covers(term)) {
+        if (covers(term) && !(roomNamesNothing && ROOM_WORDS.has(term))) {
           coveredW += w; coveredN++;
           // In its slug or name (a plural by its singular), or in an alias the query writes out whole
           // ("least common multiple" names gcd-lcm by least-common-multiple).
@@ -885,7 +896,7 @@ export function findTools(catalog, query, { k = 5, baseUrl = "", powSlugs, openi
       if (!rarestTermCovered && s1 >= 40) {
         let names = 0;
         for (const term of own) {
-          if (term.length < 3 || !covers(term)) continue;
+          if (term.length < 3 || !covers(term) || (roomNamesNothing && ROOM_WORDS.has(term))) continue;
           const w = nameForm.get(term) || term;
           if (inText(top.slug, w) || inText(top.name, w) || top.tagSet.has(w) || top.aliasWords.some((ws) => ws.includes(w)) || phraseHits?.get(top.slug)?.has(w)) names++;
         }

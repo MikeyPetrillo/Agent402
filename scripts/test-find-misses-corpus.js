@@ -69,6 +69,20 @@ try {
     const miss = j.plan ? j.plan.steps.some((st) => st.match !== "strong") : (!j.count || (top?.score ?? 0) < floor || j.rarestTermCovered === false);
     ok(miss, `gap "${q}" stays a miss (top ${top?.slug || "none"}, rarest ${j.rarestTerm} covered ${j.rarestTermCovered}${j.plan ? ", plan" : ""})`);
   }
+  // A room that is not a place to stay never reads as the room-types pack
+  // (NOT_LODGING_ROOMS, src/find.js), and the rooms of a hotel or rental still
+  // do: the named list and its controls.
+  for (const q of ["book a hospital room", "reserve a conference room", "conference room booking", "escape room near me", "set up a chat room"]) {
+    const j = await (await fetch(`${srv.url}/api/find?q=${encodeURIComponent(q)}&k=3`)).json();
+    const top = j.results?.[0];
+    const miss = !j.plan && (!j.count || (top?.score ?? 0) < FIND_WEAK_SCORE || j.rarestTermCovered === false);
+    ok(!(top?.slug === "skill-room-types" && !miss), `"${q}" does not read as served by the room-types pack (top ${top?.slug || "none"}, covered ${j.rarestTermCovered})`);
+  }
+  for (const q of ["hotel room types", "room types on a hotel page", "list the rooms of a rental", "room amenities for a hotel"]) {
+    const j = await (await fetch(`${srv.url}/api/find?q=${encodeURIComponent(q)}&k=3`)).json();
+    const top = j.results?.[0];
+    ok(top?.slug === "skill-room-types" && j.rarestTermCovered !== false && !j.weakMatches, `CONTROL "${q}" is served by the room-types pack (top ${top?.slug || "none"}, covered ${j.rarestTermCovered})`);
+  }
 } finally {
   await srv.stop();
 }
