@@ -22,7 +22,7 @@ t node scripts/test-bespoke-call-log.js
 # Large-body routes: no compressed body, no unpaid body over 100 KB read unless priced from it, one in-flight byte budget (boots paid-mode on port 0)
 t node scripts/test-large-body-gate.js
 
-# @step 2: Offline suites (6 scripts, one process each)
+# @step 2: Offline suites (7 scripts, one process each)
 # /.well-known/glama.json maintainer email env pass-through (with + without override)
 t node scripts/test-glama-manifest.js
 # Skill-pack invariants (toolSlugs resolve in catalog; substitution renders)
