@@ -42,7 +42,12 @@ Loaded when a connector or front-door file is read.
   offered network) is counted on its own per-IP transport bucket
   (`AGENT402_MCP_PAID_REQ_PER_MIN`/`_HOUR`, default 5x the normal one); unless the call then reaches a
   paywall replay (`reachesPaidReplay`), the handler also holds it to the normal bucket, so a credential
-  on a discovery tool buys nothing. A free tool at its limit offers its route's x402 challenge. A 402
+  on a discovery tool buys nothing. Every connector limiter (the transport buckets and the free-tier
+  tool budget) counts a request signed in through the connector sign-in on its account (the credits key
+  its grant pays from) and every other request on its address, an IPv6 caller as its /64
+  (`connectorLimitKey`): an account's bucket has one address's figures, so the people of an app behind a
+  few shared addresses do not spend each other's (`scripts/test-mcp-account-limits.js`). A free tool at
+  its limit offers its route's x402 challenge. A 402
   whose settlement is undecided (retry same-payment or watch-transaction, or settlement_pending) is the
   pending result: the route's hint, no offer. A settle that failed never gets an offer: any 402 carrying a settle
   receipt marked `success: false`, on either wire, is the route's explanation with no offer and the
