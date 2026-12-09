@@ -1019,8 +1019,8 @@ function* marketPageChainSteps(chainKey, baseUrl, opts = {}) {
   <div id="list-api" style="border:1px solid var(--hairline);background:var(--card);padding:18px 20px;margin-top:16px;">
     <div style="font-weight:800;font-size:var(--fs-base);margin-bottom:8px;">List your API</div>
     <label for="reg-origin" style="display:block;font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);text-transform:uppercase;letter-spacing:.08em;margin-bottom:6px;">Your API's origin</label>
-    <div style="display:flex;flex-wrap:wrap;gap:10px;">
-      <input id="reg-origin" type="url" placeholder="https://api.example.com" style="flex:1 1 220px;min-width:0;font-family:var(--font-mono);font-size:var(--fs-sm);padding:9px 12px;border:1px solid var(--hairline);background:var(--paper);color:var(--ink);">
+    <div style="display:flex;gap:10px;">
+      <input id="reg-origin" type="url" placeholder="https://api.example.com" style="flex:1;font-family:var(--font-mono);font-size:var(--fs-sm);padding:9px 12px;border:1px solid var(--hairline);background:var(--paper);color:var(--ink);">
       <button class="btn btn-primary btn-sm" id="reg-go">Submit</button>
     </div>
     <div id="reg-out" role="status" aria-live="polite" data-listed-note="${esc(C.chainName)} sellers appear on this page; all sellers appear on /marketplace." style="font-size:var(--fs-sm);line-height:1.5;color:var(--muted);margin-top:8px;">We probe your origin's x402 surface and list you if it answers.</div>

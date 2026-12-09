@@ -440,6 +440,10 @@ body { overflow-wrap: break-word; }
 /* A short row of whole links: inline blocks in a balanced line box, so a row that wraps splits evenly (two over one
    becomes one over two) and never leaves one link alone under the others. */
 .ml-linkrow { display: block !important; text-wrap: balance; }
+/* The register-your-API field (chain pages, /sell, the MPP marketplace): the field keeps room for its example origin
+   and the submit button moves under it when the row is too narrow for both. */
+:has(> #reg-origin) { flex-wrap: wrap; }
+#reg-origin { flex: 1 1 220px !important; min-width: 0; }
 .ml-linkrow > * { display: inline-block; white-space: nowrap; margin-right: 16px; }
 .ml-linkrow > :last-child { margin-right: 0; }
 .ml-meta { display: flex; flex-wrap: wrap; row-gap: 4px; margin: 10px 0 0; font-family: var(--font-mono); font-size: var(--fs-sm); color: var(--faint); }

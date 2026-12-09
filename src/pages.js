@@ -972,6 +972,15 @@ function ledgerPriceLine(tool) {
   return `<div class="ml-meta" style="margin:0;font-size:var(--fs-xs);color:var(--accent);">${price}${route}</div>`;
 }
 
+/** The category page's card grid: two columns on a tablet, three on a desktop; a last card left alone takes the
+ *  whole row. Exported so the wrap check lays a grid of every remainder out with it (scripts/test-wrap-quality.js). */
+export const CATEGORY_GRID_CSS = `
+  .cp-grid { display:grid; gap:14px; margin:20px 0; }
+  .cp-grid > div { border-radius:var(--radius); }
+  @media (min-width:640px) and (max-width:1023px){ .cp-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } .cp-grid > :last-child:nth-child(odd) { grid-column:1/-1; } }
+  @media (min-width:1024px){ .cp-grid { grid-template-columns:repeat(3,minmax(0,1fr)); } .cp-grid > :last-child:nth-child(3n+1) { grid-column:1/-1; } }
+  `;
+
 /** Category landing page — /tools/:category shows all tools in one category. */
 export function categoryPage(baseUrl, catalog, catKey) {
   const e = ledgerEsc;
@@ -1006,13 +1015,7 @@ export function categoryPage(baseUrl, catalog, catKey) {
   }).join("\n");
 
   const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Tools", "/tools"], [cat.label, `/tools/category/${catKey}`]]);
-  const CAT_CSS = `
-  .cp-grid { display:grid; gap:14px; margin:20px 0; }
-  .cp-grid > div { border-radius:var(--radius); }
-  /* Two columns on a tablet, three on a desktop; a last card left alone takes the whole row. */
-  @media (min-width:640px) and (max-width:1023px){ .cp-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } .cp-grid > :last-child:nth-child(odd) { grid-column:1/-1; } }
-  @media (min-width:1024px){ .cp-grid { grid-template-columns:repeat(3,minmax(0,1fr)); } .cp-grid > :last-child:nth-child(3n+1) { grid-column:1/-1; } }
-  `;
+  const CAT_CSS = CATEGORY_GRID_CSS;
 
   const body = `<div style="max-width:1180px;margin:0 auto;padding:56px 30px;">
   ${crumbs.nav}

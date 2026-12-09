@@ -540,7 +540,7 @@ export const PROGRAMMATIC_CSS = `
   .pg-table td{padding:11px 14px;border-bottom:1px solid var(--hairline);color:var(--muted);vertical-align:top}
   .pg-table tr:last-child td{border-bottom:0}
   .pg-table td.num{font-family:var(--font-mono);text-align:right;white-space:nowrap;color:var(--ink)}
-  .pg-table td.who{color:var(--ink)}.pg-who-name{display:block;white-space:nowrap}.pg-who-role{display:block;color:var(--muted);font-size:var(--fs-sm);margin-top:2px}.pg-table td.kind{white-space:nowrap}
+  .pg-table td.who{color:var(--ink)}.pg-who-name{display:block;white-space:nowrap}.pg-who-role{display:block;color:var(--muted);font-size:var(--fs-sm);margin-top:2px;min-width:13em}.pg-table td.kind{white-space:nowrap}
   .pg-buy{border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card);padding:26px;margin-top:26px;box-shadow:inset 0 1px 0 var(--card-inset),0 1px 2px rgba(0,0,0,.08)}
   .pg-buy h2{font-weight:700;font-size:var(--fs-xl);letter-spacing:-.02em;margin:0 0 8px;color:var(--ink)}
   .pg-buy p{color:var(--muted);font-size:var(--fs-base);line-height:1.55;margin:0 0 16px;font-weight:300}
@@ -548,8 +548,8 @@ export const PROGRAMMATIC_CSS = `
   @media (max-width:600px){.pg-buy{padding:18px}.pg-buy h2{font-size:var(--fs-lg)}}
   /* The page title carries a filer's or fund's name: on a phone it steps down to the catalog-name size (DESIGN.md "Wrap"). */
   @media (max-width:600px){.hero h1{font-size:var(--fs-2xl)}}
-  .pg-agent{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--muted);background:var(--chip-bg);border:1px solid var(--hairline);border-radius:var(--radius);padding:12px 14px;margin-top:16px;line-height:1.7;overflow-x:auto;display:block;text-wrap:balance}
-  .pg-agent>span{white-space:nowrap;display:inline-block}
+  .pg-agent{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--muted);background:var(--chip-bg);border:1px solid var(--hairline);border-radius:var(--radius);padding:12px 14px;margin-top:16px;line-height:1.7;overflow-x:auto;display:block}
+  .pg-agent>span{white-space:nowrap;display:block}
   .pg-links{display:flex;gap:10px;flex-wrap:wrap;margin-top:22px}
   @media (max-width:1023px){.pg-links{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.pg-links a:last-child:nth-child(odd){grid-column:1/-1}}
   @media (max-width:600px){.pg-links{grid-template-columns:minmax(0,1fr)}}

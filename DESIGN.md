@@ -241,10 +241,12 @@ lower counts; no count may exceed main's copy).
   `label`) with `balance`. No script measures a line or binds a tail to a width, so no line ends short to hold
   the next one together.
 - **No rag**: a block of 2+ lines never ends on one word alone and its last line holds at least
-  a quarter of its widest line (punctuation alone is not a word). `assets/js/site-chrome.js`
-  joins a block's last words with no-break spaces up to about a quarter of a line (never more
-  than a third, read from the block's width and font, never from its lines), so pretty carries a
-  phrase onto the last line. If a block still rags, shorten the words or widen the column.
+  a quarter of its widest line (punctuation alone is not a word). Where pretty still leaves one,
+  `assets/js/site-chrome.js` makes the gap before the last word a no-break space, then the next,
+  reading the block back after each: a try is kept only when the rag is gone, the held words share
+  one line, the block's table is no wider and no other line ends short; otherwise it is taken back.
+  A prose cell of a scrolling table keeps a reading width and a short label cell stays on one
+  line. If a block still rags, shorten the words or widen the column.
 - **No early break**: a line never ends under 60% of its block although the next word would fit
   on it, and a balanced block never uses more lines than its words need.
 - **Words stay whole**: a hyphenated word of 20 characters or less in prose never splits at its
@@ -258,7 +260,7 @@ lower counts; no count may exceed main's copy).
 - **No cut text**: an ellipsis cuts a text under 60 characters only where the guard's
   `ELLIPSIS_OK` names the cut and why.
 - Text rendered after load calls `window.a402BindWidows(root)` (the code seams, the held
-  hyphens and tails, a table cell's reading width). Every edit is recorded with how to take
+  hyphens and last words, a table cell's reading width). Every edit is recorded with how to take
   itself back: when the width changes (a rotated phone) the passes undo and run again
   (`window.a402Rebind`), in turns of about 12 ms, so no page holds the main thread.
 - **Code keeps whole words**: a code name in prose or a table cell breaks only at its own

@@ -67,6 +67,7 @@
 //   WRAP_COOKIE="a402_acct=<sid>;/credits/account" ...  (a signed-in page; with TARGET_URL and WRAP_PAGES)
 //   WRAP_BASELINE_WRITE=1 ...                         (write the lower counts this run measured)
 //   WRAP_DATA=0 ...                                   (skip the seeded-data pass)
+//   WRAP_VERBOSE=1 ...                                (also print the findings the baseline holds)
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readdirSync, readFileSync, writeFileSync, mkdtempSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -696,6 +697,30 @@ try {
         if (!caught || !clean) failures++;
       }
     }
+    // Self-test, the category page's own card grid (CATEGORY_GRID_CSS, read from
+    // src/pages.js) at a tablet and a desktop width with every card count from
+    // 3 to 9: no count leaves one card alone. The control is the same grid
+    // without its last-card rule, which must be flagged (4 and 7 cards at 1440,
+    // 3, 5, 7 and 9 at 768), so the check can fail.
+    {
+      const src = readFileSync(join(ROOT, "src", "pages.js"), "utf8");
+      const css = (src.match(/export const CATEGORY_GRID_CSS = `([\s\S]*?)`;/) || [])[1] || "";
+      const bare = css.replace(/\.cp-grid > :last-child:nth-child\([^)]*\) \{ grid-column:1\/-1; \}/g, "");
+      const lone = async (width, style) => {
+        const page = await browser.newPage({ viewport: { width, height: 900 } });
+        const grids = [3, 4, 5, 6, 7, 8, 9].map((n) => `<div class="cp-grid" id="g${n}">${"<div style=\"border:1px solid;padding:18px\"><h3>Card</h3><p>A tool.</p></div>".repeat(n)}</div>`).join("");
+        await page.setContent(`<!doctype html><style>${style}</style><body style="margin:0 30px"><main>${grids}</main></body>`);
+        const found = await page.evaluate(audit, { exclude: EXCLUDE, width, ragFrac: RAG_MIN_FRACTION, ragWords: RAG_MIN_WORDS, ellipsisOk: ELLIPSIS_OK });
+        await page.close();
+        return found.filter((f) => ruleOf(f) === "lone").map((f) => f.path.match(/#g(\d)/)?.[1]).filter(Boolean).sort().join(",");
+      };
+      for (const [width, want] of [[1440, "4,7"], [768, "3,5,7,9"]]) {
+        const shipped = await lone(width, css), control = await lone(width, bare);
+        const ok = css && shipped === "" && control === want;
+        console.log(`${ok ? "ok" : "FAIL"} - self-test category grid @${width}: no card count from 3 to 9 leaves one card alone (${shipped || "none"}), and without the last-card rule ${want} cards do (${control || "none"})`);
+        if (!ok) failures++;
+      }
+    }
     for (const width of WIDTHS) {
       const ctx = await browser.newContext({ viewport: { width, height: width >= 900 ? 900 : 860 }, reducedMotion: "reduce", colorScheme: SCHEME });
       // The saved theme wins over the device setting (assets/js/theme-init.js),
@@ -780,6 +805,7 @@ for (const key of Object.keys(measured).sort()) {
       console.log(`FAIL - ${key} | ${rule}: ${got} findings, the baseline allows ${cap}`);
       for (const l of (findingLines[key][rule] || [])) console.log(`       ${l}`);
     } else if (got < cap) { under += cap - got; below.push(`${key} | ${rule}: ${got} (baseline ${cap})`); }
+    if (got <= cap && process.env.WRAP_VERBOSE === "1") for (const l of (findingLines[key][rule] || [])) console.log(`  held ${l}`);
   }
   if (!Object.keys(measured[key]).length && !baseline.counts[key]) console.log(`ok - ${key} wraps cleanly`);
 }
