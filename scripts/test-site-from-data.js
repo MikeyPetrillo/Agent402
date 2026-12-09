@@ -1,0 +1,164 @@
+// site-from-data (src/tools/site-from-data-kit.js), offline, pure CPU:
+//   1. the published example answers a zip that a reader opens: one page per
+//      row at <folder>/index.html, index.html, sitemap.xml and robots.txt, each
+//      entry's CRC-32 right, each page with its title, description and
+//      canonical link;
+//   2. a row can never add markup: every value is escaped in text and in
+//      quoted attributes, a link attribute that would get a script address
+//      gets "#", and a template that puts a value inside a script, a style,
+//      an event handler, a style attribute, an unquoted value or a tag itself
+//      is refused (controls: the same values in text are served);
+//   3. page paths are slugged and checked: no entry leaves the site's folder,
+//      two rows on one address and a value with no letters are refused;
+//   4. each cap is refused with its 400 or 413, and CSV rows read like JSON rows;
+//   5. adversarial templates stay linear (a run of "{", many raw elements);
+//   6. the tool is on the free tier, declares its zip type and reaches no network.
+//
+//   node scripts/test-site-from-data.js
+import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import zlib from "node:zlib";
+import { SITE_FROM_DATA_TOOLS, SITE_LIMITS, buildSiteZip, compileTemplate } from "../src/tools/site-from-data-kit.js";
+import { FREE_TIER_SLUGS } from "../src/free-tier.js";
+import { WALLET_ONLY_SLUGS } from "../src/pow.js";
+
+let pass = 0, fail = 0;
+const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
+const tool = SITE_FROM_DATA_TOOLS[0];
+
+// A reader for the stored zips this tool writes: the central directory, then
+// each local entry, its CRC-32 checked against its bytes.
+function readZip(buf) {
+  const eocd = buf.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  if (eocd < 0) throw new Error("no end of central directory");
+  const count = buf.readUInt16LE(eocd + 10);
+  let at = buf.readUInt32LE(eocd + 16);
+  const files = new Map();
+  for (let i = 0; i < count; i++) {
+    if (buf.readUInt32LE(at) !== 0x02014b50) throw new Error("bad central header");
+    const crc = buf.readUInt32LE(at + 16), size = buf.readUInt32LE(at + 24), nameLen = buf.readUInt16LE(at + 28), extra = buf.readUInt16LE(at + 30), comment = buf.readUInt16LE(at + 32), local = buf.readUInt32LE(at + 42);
+    const name = buf.slice(at + 46, at + 46 + nameLen).toString("utf8");
+    if (buf.readUInt32LE(local) !== 0x04034b50 || buf.readUInt16LE(local + 8) !== 0) throw new Error(`bad local header for ${name}`);
+    const start = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28);
+    const data = buf.slice(start, start + size);
+    if ((zlib.crc32(data) >>> 0) !== crc) throw new Error(`CRC mismatch for ${name}`);
+    files.set(name, data.toString("utf8"));
+    at += 46 + nameLen + extra + comment;
+  }
+  return files;
+}
+const refused = (input) => { try { buildSiteZip(input); return null; } catch (e) { return e; } };
+const base = { baseUrl: "https://example.com", template: "<p>{{title}}</p>", rows: [{ slug: "a", title: "A", name: "x" }] };
+
+// 1. The example.
+{
+  const r = tool.handler(tool.discovery.input);
+  ok(Buffer.isBuffer(r.__binary) && r.contentType === "application/zip" && tool.mimeType === "application/zip", "the example answers zip bytes under the declared type");
+  const files = readZip(r.__binary);
+  ok(JSON.stringify([...files.keys()].sort()) === JSON.stringify(["index.html", "resorts/crown-reef/index.html", "resorts/sea-glass/index.html", "robots.txt", "sitemap.xml"]), `one page per row at a clean folder path, plus index, sitemap and robots (${[...files.keys()].join(", ")})`);
+  const page = files.get("resorts/crown-reef/index.html");
+  ok(page.includes("<title>Crown Reef Resort</title>") && page.includes('<meta name="description" content="Oceanfront rooms, two pools and a lazy river.">') && page.includes('<link rel="canonical" href="https://example.com/resorts/crown-reef/">') && page.includes("<h1>Crown Reef</h1>") && page.includes("From $189 a night."), "each page has its title, description, canonical link and filled template");
+  ok(files.get("sitemap.xml").includes("<loc>https://example.com/resorts/sea-glass/</loc>") && files.get("sitemap.xml").includes("<loc>https://example.com/</loc>"), "the sitemap lists the index and every page at the base URL");
+  ok(files.get("robots.txt") === "User-agent: *\nAllow: /\n\nSitemap: https://example.com/sitemap.xml\n", "robots.txt allows crawling and names the sitemap");
+  ok(files.get("index.html").includes('<a href="resorts/crown-reef/">Crown Reef Resort</a>') && files.get("index.html").includes("<title>Resorts</title>"), "the index links every page by its title, with relative links");
+  ok(r.headers["X-Site-Pages"] === "2" && /filename="site\.zip"/.test(r.headers["Content-Disposition"]), "the answer names its file and page count in headers");
+  ok(Buffer.compare(r.__binary, tool.handler(tool.discovery.input).__binary) === 0, "the same input gives the same bytes");
+}
+
+// 2. Rows cannot add markup.
+{
+  const evil = '<script>alert(1)</script>"><img src=x onerror=alert(2)>\'';
+  const files = readZip(buildSiteZip({ ...base, template: '<p>{{name}}</p><a title="{{name}}" href="/r/{{slug}}/">x</a><!-- {{name}} -->', rows: [{ slug: "a", title: evil, description: evil, name: evil }] }).__binary);
+  const page = files.get("a/index.html");
+  ok(!page.includes("<script>alert") && !page.includes("<img src=x") && !/"><img/.test(page) && page.includes("&lt;script&gt;alert(1)&lt;/script&gt;&quot;&gt;&lt;img src=x onerror=alert(2)&gt;&#39;"), "a value is escaped in text, attributes, comments, the title and the description");
+  ok(!files.get("index.html").includes("<script>alert"), "the index escapes the titles it lists");
+  for (const v of ["javascript:alert(1)", " JaVaScRiPt:alert(1)", "java\tscript:alert(1)", "\u0001javascript:x", "data:text/html,<script>", "vbscript:x"]) {
+    const p = readZip(buildSiteZip({ ...base, template: '<a href="{{link}}">go</a><img src="{{link}}">', rows: [{ slug: "a", title: "A", link: v }] }).__binary).get("a/index.html");
+    ok(p.includes('<a href="#">go</a><img src="#">'), `a link attribute that would get ${JSON.stringify(v)} gets "#"`);
+  }
+  const split = readZip(buildSiteZip({ ...base, template: '<a href="java{{rest}}">go</a>', rows: [{ slug: "a", title: "A", rest: "script:alert(1)" }] }).__binary).get("a/index.html");
+  ok(split.includes('<a href="#">go</a>'), "an address assembled from the template's text and a value is judged whole");
+  const encoded = readZip(buildSiteZip({ ...base, template: '<a href="javascript&#58;{{rest}}">go</a>', rows: [{ slug: "a", title: "A", rest: "alert(1)" }] }).__binary).get("a/index.html");
+  ok(encoded.includes('<a href="#">go</a>'), "a character reference in the template's text is decoded before the address is judged");
+  for (const v of ["https://example.com/x?a=1&b=2", "/resorts/a/", "mailto:a@example.com", "tel:+15550100", "#top", "page.html"]) {
+    const p = readZip(buildSiteZip({ ...base, template: '<a href="{{link}}">go</a>', rows: [{ slug: "a", title: "A", link: v }] }).__binary).get("a/index.html");
+    ok(p.includes(`<a href="${v.replace(/&/g, "&amp;")}">go</a>`), `CONTROL: the address ${v} is kept, escaped`);
+  }
+  const contexts = [
+    ["<script>var x = '{{name}}';</script>", /inside a <script> element/],
+    ["<style>p{content:'{{name}}'}</style>", /inside a <style> element/],
+    ['<a onclick="go(\'{{name}}\')">x</a>', /event handler attribute onclick/],
+    ['<p style="color:{{name}}">x</p>', /style attribute/],
+    ["<a href={{name}}>x</a>", /unquoted attribute value/],
+    ["<p {{name}}>x</p>", /inside a tag/],
+    ["<{{name}}>x</p>", /right after "<"/],
+    ["</{{name}}>", /right after "<"|inside a tag/],
+    ['<iframe srcdoc="{{name}}"></iframe>', /srcdoc attribute/],
+    ["<svg><text>{{name}}</text></svg>", /inside a <svg> element/],
+  ];
+  for (const [template, re] of contexts) {
+    const e = refused({ ...base, template });
+    ok(e?.statusCode === 400 && re.test(e.message), `refused: ${template} (${e?.message?.slice(0, 80)})`);
+  }
+  ok(refused({ ...base, template: "<p>{{name}}</p><script>var a = 1;</script><p title='{{name}}'>{{name}}</p>< {{name}}" }) === null, "CONTROL: a template with its own script and values in text, quoted attributes and after a spaced \"<\" is served");
+}
+
+// 3. Paths.
+{
+  const files = readZip(buildSiteZip({ ...base, urlPattern: "/x/{{slug}}/", rows: [{ slug: "../../etc/passwd", title: "A" }, { slug: "Crème Brûlée & Co", title: "B" }, { slug: "..\\..\\win", title: "C" }] }).__binary);
+  const names = [...files.keys()];
+  ok(names.every((n) => !n.includes("..") && !n.startsWith("/") && !n.includes("\\") && /^[a-z0-9/_.-]+$/.test(n)), `no entry leaves the site's folder (${names.join(", ")})`);
+  ok(files.has("x/etc-passwd/index.html") && files.has("x/creme-brulee-co/index.html") && files.has("x/win/index.html"), "values are slugged into folder names");
+  ok(/both give the page address/.test(refused({ ...base, rows: [{ slug: "A b", title: "1" }, { slug: "a-b", title: "2" }] })?.message || ""), "two rows on one address are refused");
+  ok(/gives no usable address/.test(refused({ ...base, rows: [{ slug: "!!!", title: "1" }] })?.message || ""), "a value with no letters or digits is refused");
+  for (const p of ["/{{slug}}", "{{slug}}/", "/../{{slug}}/", "/a.b/{{slug}}/", "/x/", "//{{slug}}/", "/a/b/c/d/e/f/{{slug}}/"]) ok(refused({ ...base, urlPattern: p })?.statusCode === 400, `urlPattern ${p} is refused`);
+  ok(refused({ ...base, urlPattern: "/a_b/{{slug}}/" }) === null, "CONTROL: a pattern of a-z, 0-9, - and _ around a field is served");
+}
+
+// 4. Caps, required fields and CSV.
+{
+  const L = SITE_LIMITS;
+  const many = (n) => Array.from({ length: n }, (_, i) => ({ slug: `p${i}`, title: `P${i}` }));
+  ok(refused({ ...base, rows: many(L.rows + 1) })?.statusCode === 413 && refused({ ...base, rows: many(L.rows) }) === null, `rows: ${L.rows} served, one more refused 413`);
+  ok(refused({ ...base, rows: [{ slug: "a", title: "A", name: "x".repeat(L.valueChars + 1) }] })?.statusCode === 400, "a value over its cap is refused");
+  ok(refused({ ...base, template: "x".repeat(L.templateChars + 1) })?.statusCode === 400, "a template over its cap is refused");
+  ok(refused({ ...base, template: "{{name}}".repeat(L.placeholders + 1) })?.statusCode === 400, "more placeholders than the cap are refused");
+  const big = refused({ ...base, template: "{{name}}".repeat(L.placeholders), rows: Array.from({ length: L.rows }, (_, i) => ({ slug: `p${i}`, title: "T", name: "y".repeat(L.valueChars) })) });
+  ok(big?.statusCode === 413 && /over 8 MB/.test(big.message), `a site over the zip cap is refused 413 (${big?.message})`);
+  ok(/"rows" is required/.test(refused({ baseUrl: "https://example.com", template: "x" })?.message || ""), "no rows: refused, naming the field");
+  ok(/"template" is required/.test(refused({ ...base, template: "" })?.message || ""), "no template: refused");
+  ok(/"baseUrl" is required/.test(refused({ ...base, baseUrl: undefined })?.message || ""), "no baseUrl: refused");
+  for (const u of ["ftp://example.com", "https://u:p@example.com", "https://example.com/?a=1", "example.com"]) ok(refused({ ...base, baseUrl: u })?.statusCode === 400, `baseUrl ${u} is refused`);
+  ok(/No row has the field "nmae"/.test(refused({ ...base, template: "{{nmae}}" })?.message || ""), "a placeholder no row has is named in the refusal");
+  ok(/title field "heading"/.test(refused({ ...base, titleField: "heading" })?.message || ""), "a title field no row has is refused");
+  ok(/is empty, and every page needs a title/.test(refused({ ...base, rows: [{ slug: "a", title: " " }] })?.message || ""), "an empty title is refused");
+  ok(/must be a string, number or boolean/.test(refused({ ...base, rows: [{ slug: "a", title: "A", name: { x: 1 } }] })?.message || ""), "a nested value is refused");
+  ok(refused({ ...base, rows: [{ slug: "a", title: "A", name: { toString: 1 } }] })?.statusCode === 400, "an object whose toString is not a function is the caller's 400");
+  ok(refused({ ...base, rows: [[1, 2]] })?.statusCode === 400 && refused({ ...base, rows: "not,a\n" })?.statusCode === 400, "a row that is not an object, and CSV with no data row, are refused");
+  ok(/"<\/style"/.test(refused({ ...base, css: "p{}</style><script>" })?.message || ""), "css that closes its style element is refused");
+  const csv = 'slug,title,name\ncrown-reef,"Crown Reef, Resort","He said ""hi"""\n';
+  const fromCsv = readZip(buildSiteZip({ ...base, template: "<p>{{name}}</p>", rows: undefined, csv }).__binary);
+  const fromStr = readZip(buildSiteZip({ ...base, template: "<p>{{name}}</p>", rows: csv }).__binary);
+  ok(fromCsv.get("crown-reef/index.html").includes("<title>Crown Reef, Resort</title>") && fromCsv.get("crown-reef/index.html").includes("<p>He said &quot;hi&quot;</p>") && fromStr.get("crown-reef/index.html") === fromCsv.get("crown-reef/index.html"), "CSV rows (in csv or as a rows string) read like JSON rows, quoted cells included");
+  ok(/not both/.test(refused({ ...base, csv }).message), "rows and csv together are refused");
+}
+
+// 5. Linear on adversarial templates.
+{
+  const time = (fn) => { const t0 = performance.now(); try { fn(); } catch { /* refusals are fine */ } return performance.now() - t0; };
+  const n = SITE_LIMITS.templateChars;
+  const cases = { braces: "{".repeat(n), openPh: "{{a".repeat(n / 3), tags: "<a".repeat(n / 2), raw: "<script></script>".repeat(n / 17), comments: "<!--".repeat(n / 4), quotes: '<a b="'.repeat(n / 6), attrs: "<a b=c ".repeat(n / 7) };
+  // Ten times the cap, straight to the compiler: a search that is not windowed goes quadratic here.
+  cases.bracesLong = "{".repeat(10 * n) + "}}";
+  cases.rawLong = "<script></script>".repeat((10 * n) / 17);
+  for (const [k, t] of Object.entries(cases)) {
+    const ms = time(() => compileTemplate(t));
+    ok(ms < 250, `compiling a ${t.length}-character "${k}" template takes ${Math.round(ms)} ms`);
+  }
+}
+
+// 6. Listing facts.
+ok(FREE_TIER_SLUGS.has("site-from-data") && !WALLET_ONLY_SLUGS.has("site-from-data"), "site-from-data is on the free tier (pure CPU)");
+ok(!/model/i.test(tool.description.replace(/no model/i, "")) && /Deterministic, no network/.test(tool.description), "the description marks nothing as model-backed and says it reaches no network");
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

@@ -89,6 +89,7 @@ export const PACK_PRICE_TABLE = {
   "brand-protection": 0.013, // 4 tools, parts $0.014
   "competitor-scan": 0.006, // 4 tools, parts $0.006
   "page-audit": 0.007, // 5 tools, parts $0.007
+  "launch-pack": 0.022, // 4 tools, parts $0.024
   "room-types": 0.067, // 4 tools, parts $0.074, per room page
   "article-digest": 0.089, // 3 tools, parts $0.098
   "pdf-pipeline": 0.007, // 3 tools, parts $0.007
@@ -2062,6 +2063,41 @@ const SKILL_PACKS_ALL = [
     ],
     claudePrompt:
       "Audit the page at https://agent402.tools using Agent402's page-audit skill pack. Get (1) extracted content, (2) metadata, (3) HTTP headers, (4) robots policy, (5) sitemap. Summarize SEO completeness and security posture.",
+  },
+
+  {
+    slug: "launch-pack",
+    title: "Launch pack",
+    tagline:
+      "One fix list for a site about to go live: the launch check, one lab page-speed load, the SEO tags and the security headers of one public URL, merged, deduplicated and ranked high, medium and low.",
+    useCase:
+      "A site is built and public, and you want to know what to fix before you announce it, without reading four reports. One call runs the launch check (https, certificate, robots.txt, sitemap, indexing rules, mail records), a single lab page-speed measurement on a phone viewport, the page's title, description, share card and canonical tags, and its security headers. The answer is one list: each fix names the check that found it, what was found and what to change, ranked by severity, with a finding two checks share listed once. A check that could not be made is listed apart, never as a fix. It reads one page and gives no legal or security clearance.",
+    searchTags: ["launch", "go-live", "website", "fix-list", "seo", "page-speed", "security-headers", "checklist"],
+    promptArgs: [
+      { name: "url", description: "The public page to check (https:// is assumed when left out)", required: true, substitute: "https://agent402.tools" },
+    ],
+    toolSlugs: ["launch-check", "page-speed", "meta", "http-headers"],
+    answerExample: {
+      ready: true,
+      fixCount: { high: 0, medium: 1, low: 2 },
+      fixes: [
+        { severity: "medium", check: "http-headers: CSP", found: "missing", fix: "Add a Content-Security-Policy; start in report-only mode, then enforce it." },
+        { severity: "low", check: "launch-check: share-card", found: "none", fix: "Add og:title and og:image so a shared link shows a card.", alsoFlaggedBy: ["meta: share-card"] },
+        { severity: "low", check: "page-speed: render-blocking-script", found: "Script in <head> without async or defer; the parser waited for it (139 ms to fetch).", fix: "Add defer to scripts in the head, or async when their order does not matter.", where: ["https://example.com/js/app.js"], wherePartial: { returned: 1, matched: 1, complete: true, truncated: false } },
+      ],
+      fixesPartial: { returned: 3, matched: 3, complete: true, truncated: false },
+      notChecked: [],
+      untrustedContent: true,
+    },
+    workflow: [
+      "launch-check with the URL: https redirect, www address, certificate, robots.txt, sitemap, indexing rules, canonical link, title, description, phone layout, share card, icon, leftover test text, SPF and DMARC. A failed check that blocks a launch is a high fix.",
+      "page-speed with the URL on a phone viewport: one lab load in headless Chromium. Largest contentful paint, layout shift and blocking time past their good lines are fixes, and each opportunity kind is one fix with the places it was measured.",
+      "meta with the URL: title, description, OpenGraph, Twitter card and canonical tags. A missing tag or a title past 60 characters is a fix.",
+      "http-headers with the URL: HSTS, CSP, X-Frame-Options, nosniff, Referrer-Policy and Permissions-Policy. A missing header or a weak policy is a fix.",
+      "Merge the four into fixes: one row per finding, the higher severity where two checks found the same thing (alsoFlaggedBy names the other), ranked high, medium, low. notChecked lists every check that could not be made.",
+    ],
+    claudePrompt:
+      "Check https://agent402.tools before launch using Agent402's launch-pack skill pack. Run the launch check, one page-speed load, the SEO tags and the security headers, and return the fixes in order: high first, each with the check that found it and what to change, then anything that could not be checked.",
   },
 
   {

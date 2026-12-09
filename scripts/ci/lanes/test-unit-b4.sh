@@ -152,7 +152,7 @@ t node scripts/test-operator-seed.js
 # "MPP self-registration probe hint (optional path/method: validated, probed, kept only on success, persisted with the seed - offline)"
 t node scripts/test-mpp-index-hint.js
 
-# @step 3: Offline suites (174 scripts, one process each)
+# @step 3: Offline suites (176 scripts, one process each)
 # Tollbooth CLI settles x402 + MPP from env (real CLI process vs stub facilitator; mppx + @x402/fetch buys settle once each; misconfig fails closed)
 t node scripts/test-tollbooth-cli.js
 # Tollbooth init: one command writes a 0600 config (fresh secret and admin token, refusals for a payTo without a facilitator and a root listing) that boots with --config (bots 402, browsers proxied free, the environment wins); a listed gate serves /.well-known/x402, answers the index probe and router 402, and the index's manifest reader lists it (real CLI process vs stub facilitator)
@@ -414,6 +414,10 @@ t node scripts/test-weather-hazard.js
 t node scripts/test-licensed-media.js
 # launch-check: each check from its read, ready true/false/null, a failed read is never a finding, a page robots.txt closes is not read (offline, stubbed readers)
 t node scripts/test-launch-check.js
+# launch-pack: four steps on the caller's URL merged into one ranked, deduplicated fix list; not-checked apart; a bad URL refused (offline, stubbed steps)
+t node scripts/test-launch-pack.js
+# site-from-data: a zip a reader opens, values escaped, script addresses replaced, unsafe placeholder spots refused, slugged paths, caps (offline, pure CPU)
+t node scripts/test-site-from-data.js
 # official-site: an official site found, a redirect to a realty company or a rental listing flagged and never chosen, none when nothing qualifies, candidates without a search, an armed run settles before its web request (offline, stubbed search and port-0 sites)
 t node scripts/test-official-site.js
 # Site climate-risk report (past year, flood outlook, 2050 projection), and the two weather card products removed for good (offline, stubbed fetch)

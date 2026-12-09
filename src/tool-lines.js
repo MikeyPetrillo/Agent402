@@ -490,6 +490,7 @@ export const TOOL_LINES = Object.freeze({
   "room-types-batch": "Room-type rows for up to 25 room pages of one site, per page read.",
   "official-site": "A business's own website from its name and city, with a confidence.",
   "skill-page-audit": "Page SEO and security audit: content, metadata, headers, robots and sitemap.",
+  "skill-launch-pack": "One ranked fix list from a site's launch check, speed, SEO tags and headers.",
   "skill-article-digest": "Web search results plus an AI-generated answer on any topic in one pass.",
   "skill-url-inspector": "Parse a URL, verify it is reachable and pull its page metadata.",
   "skill-world-data": "A nation's GDP and population side by side, year by year.",
