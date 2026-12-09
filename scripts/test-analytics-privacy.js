@@ -340,6 +340,12 @@ for (const [label, opts] of [
   ok(/Global Privacy Control signal, neither counter loads and you are not asked/.test(text), "/privacy states the GPC behavior");
   ok(/"analytics choices" at the foot of the page/.test(text) && /Wherever you are/.test(text), "/privacy says where to change the choice");
   ok(/consent, for the analytics counters/.test(text), "/privacy's rights section names consent as the counters' basis");
+  ok(/_ga and _ga_<id>/.test(text), "/privacy names both Google measurement cookies (_ga and _ga_<id>, as ga-loader.js removes)");
+  ok(/"analytics choices" at the foot of the page, unless your browser sends Global Privacy Control, which turns both off/.test(text), "/privacy scopes the analytics choices control to a browser without Global Privacy Control");
+  // The payment refusal record keeps a refused header's structure
+  // (src/payment-refusals.js STRUCTURE_FIELDS): /privacy names it and what
+  // is never kept.
+  ok(/the names of the fields it was built of, its x402 version, scheme and network \(never the header itself, a signature, an amount or any other value in it\)/.test(text), "/privacy names the refused header's structure the refusal record keeps, and never a signature or amount");
   ok(/not directed at children/.test(text) && /under 13/.test(text) && /18 and older/.test(text), "/privacy has a children statement matching /terms");
 }
 

@@ -168,7 +168,7 @@ export function privacyPage(baseUrl) {
 <section>
 <div class="pv-eyebrow">$ GET /privacy</div>
 <h1 class="pv-h1">Privacy policy</h1>
-<p class="pv-updated">Agent402 (agent402.tools) - last updated 2026-12-08.</p>
+<p class="pv-updated">Agent402 (agent402.tools) - last updated 2026-12-09.</p>
 <!--lg-top-->
 </section>
 
@@ -185,15 +185,15 @@ page view stands alone; our server relays the
 events and forwards only their body and content type, so your IP address is not passed on to the
 analytics provider. It keeps no session
 replay: nothing you click, type or see on a page is recorded. Pages also run
-<b>Google Analytics</b> (advertising features off) to count visits, see how people find the site and count clicks that start a report or monitor checkout (the product name only, never what you type), and count the steps of the phone setup on /start (that a step was shown or a copy button was used, never what was copied). It sets a measurement cookie
-(<code>_ga</code>) and Google receives your IP address and browser details under
+<b>Google Analytics</b> (advertising features off) to count visits, see how people find the site and count clicks that start a report or monitor checkout (the product name only, never what you type), and count the steps of the phone setup on /start (that a step was shown or a copy button was used, never what was copied). It sets two measurement cookies
+(<code>_ga</code> and <code>_ga_&lt;id&gt;</code>, the second named for our measurement id) and Google receives your IP address and browser details under
 <a href="https://policies.google.com/privacy" rel="noopener">Google's privacy policy</a>. Advertising
 features, ad personalization and Google signals are off; Google Analytics keeps its event and user data for 2 months. If you
 are in the European Union, the European Economic Area, the United Kingdom or Switzerland, neither Google Analytics nor the page counter loads until you choose "Allow" in the strip at the bottom of the
 page: nothing is sent to Google and nothing is counted before that. We tell from your browser's time zone, or,
 when that is not European, from the country our network provider reports for the request, which we read once
 for that answer and do not keep. Your choice is kept in your browser. Wherever you are, you can make or
-change that choice at any time with "analytics choices" at the foot of the page. If your browser sends the Global Privacy Control signal,
+change that choice at any time with "analytics choices" at the foot of the page, unless your browser sends Global Privacy Control, which turns both off. If your browser sends the Global Privacy Control signal,
 neither counter loads and you are not asked. We do not read the older Do Not Track setting, which has no agreed meaning; Global Privacy Control is the signal we honor. Pages whose address is itself a private
 link (a paid report, a receipt, a shared answer, a signed alert or manage link) do not load Google Analytics. Free email
 alerts are the form that takes an address, and it
@@ -641,7 +641,7 @@ hourly count of refusals made before a payment was verified, or that name an add
 kept privately for ten years, as US sanctions rules require. A record of each payment we refuse on a paid
 route (the day, the first and last time, the tool, the payment rail and network, the refusal's reason code,
 the HTTP status, the price quoted, how many times it repeated that day, for a payment header we could not read
-a one-word description of its format and a band for its length (never the header or any part of it), and the
+a one-word description of its format and a band for its length, and for one we could not read or refused for its version the names of the fields it was built of, its x402 version, scheme and network (never the header itself, a signature, an amount or any other value in it), and the
 paying wallet only when its payment verified on that request; no IP address, request body or signature) is kept privately for
 ${PAYMENT_REFUSAL_RETENTION_DAYS} days, so we can tell why a payment did not go through after our logs expire. A route-and-execute call's record (the payer's wallet address or credits key id, the outcome and the seller host) is kept privately for ${routerCallKeepDays()} days. The consent a card checkout records (that you accepted
 the terms, asked us to start at once and, for a monitor, agreed to the automatic renewal at the price shown, with the
