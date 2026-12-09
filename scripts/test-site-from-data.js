@@ -147,6 +147,9 @@ const base = { baseUrl: "https://example.com", template: "<p>{{title}}</p>", row
   const time = (fn) => { const t0 = performance.now(); try { fn(); } catch { /* refusals are fine */ } return performance.now() - t0; };
   const n = SITE_LIMITS.templateChars;
   const cases = { braces: "{".repeat(n), openPh: "{{a".repeat(n / 3), tags: "<a".repeat(n / 2), raw: "<script></script>".repeat(n / 17), comments: "<!--".repeat(n / 4), quotes: '<a b="'.repeat(n / 6), attrs: "<a b=c ".repeat(n / 7) };
+  // Ten times the cap, straight to the compiler: a search that is not windowed goes quadratic here.
+  cases.bracesLong = "{".repeat(10 * n) + "}}";
+  cases.rawLong = "<script></script>".repeat((10 * n) / 17);
   for (const [k, t] of Object.entries(cases)) {
     const ms = time(() => compileTemplate(t));
     ok(ms < 250, `compiling a ${t.length}-character "${k}" template takes ${Math.round(ms)} ms`);
