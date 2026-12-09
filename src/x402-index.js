@@ -1320,7 +1320,9 @@ function persistGoneRoutes() {
 export const GONE_CLOCK_SAVE_DELAY_MS = 2000;
 function persistGoneRoutesSoon() {
   if (goneSaveTimer) return;
-  goneSaveTimer = setTimeout(() => { goneSaveTimer = null; persistGoneRoutes(); }, GONE_CLOCK_SAVE_DELAY_MS);
+  // Contained (src/contained-turn.js): a throw in the save is caught and
+  // counted, never thrown into the loop.
+  goneSaveTimer = setTimeout(contained("gone-routes-save", () => { goneSaveTimer = null; persistGoneRoutes(); }), GONE_CLOCK_SAVE_DELAY_MS);
   goneSaveTimer.unref?.();
 }
 /** Save a pending clock change now (a probe pass's end, a test). */
