@@ -16,9 +16,13 @@
 // is never a proof for another).
 //
 // Bounded: a proof is read only for a seller the index holds (never an
-// arbitrary host), at most one read per seller and digest in flight, and a
-// verdict is kept briefly (a pass for OK_TTL_MS, a refusal for BAD_TTL_MS) in
-// a map of at most MAX_ENTRIES, so repeated calls cost the seller no reads.
+// arbitrary host). The marker DOCUMENT is kept per seller, not per secret, and
+// every digest presented is checked against the kept copy: a copy that names
+// the digest passes for OK_TTL_MS, and any copy (or a failed read) answers
+// every other digest for BAD_TTL_MS, so a seller is read at most once a
+// minute however many secrets are tried. One read per seller is in flight at
+// a time, at most MAX_READS_IN_FLIGHT reads across sellers (past it a call is
+// answered busy, never queued), and the map holds at most MAX_ENTRIES sellers.
 import { createHash, timingSafeEqual } from "node:crypto";
 import { limitedWithRetryAfter } from "./rate-limit.js";
 
@@ -32,9 +36,12 @@ const DIGEST_RE = /^[0-9a-f]{64}$/;
 const OK_TTL_MS = 10 * 60_000;
 const BAD_TTL_MS = 60_000;
 const MAX_ENTRIES = 2000;
+export const MAX_READS_IN_FLIGHT = 16;
 
 /** What a seller does to read its detail free, in words (no figure). */
 export const OWNER_PROOF_HOW = `Pick a secret of at least 32 letters, digits or the marks . _ ~ -, serve {"${OWNER_PROOF_FIELD}":"<the SHA-256 of the secret, in hex>"} as JSON at ${OWNER_PROOF_PATH} on the seller's own origin (under its prefix for a path seller), then call GET ${OWNER_DETAIL_PATH}?seller=<origin> with the secret in the X-Agent402-Owner-Proof header.`;
+
+const BUSY = Symbol("busy");
 
 export const digestOf = (secret) => createHash("sha256").update(String(secret), "utf8").digest("hex");
 
@@ -59,33 +66,40 @@ export function markerNames(doc, digest) {
  */
 export function createOwnerProof({ readMarker, isIndexed, now = () => Date.now() } = {}) {
   if (typeof readMarker !== "function" || typeof isIndexed !== "function") throw new Error("owner proof needs readMarker and isIndexed");
-  const verdicts = new Map(); // `${key} ${digest}` -> { ok, at }
-  const inFlight = new Map();
+  const docs = new Map(); // seller key -> { doc, at }: the marker as last read
+  const inFlight = new Map(); // seller key -> the read in flight
+  /** The marker for `key`: the kept copy while it may answer this digest, else one read. */
+  async function markerFor(key, digest) {
+    const held = docs.get(key);
+    if (held) {
+      const age = now() - held.at;
+      if (age < BAD_TTL_MS || (age < OK_TTL_MS && markerNames(held.doc, digest))) return held.doc;
+    }
+    let run = inFlight.get(key);
+    if (!run) {
+      if (inFlight.size >= MAX_READS_IN_FLIGHT) return BUSY;
+      run = (async () => {
+        const doc = await readMarker(key, OWNER_PROOF_PATH).catch(() => null);
+        docs.delete(key);
+        docs.set(key, { doc, at: now() });
+        while (docs.size > MAX_ENTRIES) docs.delete(docs.keys().next().value);
+        return doc;
+      })().finally(() => inFlight.delete(key));
+      inFlight.set(key, run);
+    }
+    return run;
+  }
   /** { ok: true } when `key`'s origin serves the digest of `secret`; else { ok: false, reason }. */
   async function verify(key, secret) {
     const s = presentedSecret(secret);
     if (!s) return { ok: false, reason: "malformed" };
     if (!key || !isIndexed(key)) return { ok: false, reason: "not-indexed" };
     const digest = digestOf(s);
-    const id = `${key} ${digest}`;
-    const t = now();
-    const held = verdicts.get(id);
-    if (held && t - held.at < (held.ok ? OK_TTL_MS : BAD_TTL_MS)) return held.ok ? { ok: true } : { ok: false, reason: "not-served" };
-    let run = inFlight.get(id);
-    if (!run) {
-      run = (async () => {
-        const doc = await readMarker(key, OWNER_PROOF_PATH).catch(() => null);
-        const ok = markerNames(doc, digest);
-        verdicts.delete(id);
-        verdicts.set(id, { ok, at: now() });
-        while (verdicts.size > MAX_ENTRIES) verdicts.delete(verdicts.keys().next().value);
-        return ok;
-      })().finally(() => inFlight.delete(id));
-      inFlight.set(id, run);
-    }
-    return (await run) ? { ok: true } : { ok: false, reason: "not-served" };
+    const doc = await markerFor(key, digest);
+    if (doc === BUSY) return { ok: false, reason: "busy" };
+    return markerNames(doc, digest) ? { ok: true } : { ok: false, reason: "not-served" };
   }
-  return { verify, size: () => verdicts.size };
+  return { verify, size: () => docs.size, reading: () => inFlight.size };
 }
 
 /**
@@ -108,6 +122,7 @@ export function createOwnerDetailRoute({ ownerProof, baseUrl, limiter, resolveKe
     }
     const presented = req.headers?.[OWNER_PROOF_HEADER];
     const v = await ownerProof.verify(key, typeof presented === "string" ? presented : "");
+    if (!v.ok && v.reason === "busy") return res.status(503).set("Retry-After", "5").json({ error: "owner proofs are being read for other sellers right now; retry in 5s", retryAfterSeconds: 5 });
     if (!v.ok) {
       return res.status(403).json({
         error: v.reason === "malformed" ? "no owner proof: send the secret whose digest the seller's origin serves, in the X-Agent402-Owner-Proof header" : "the seller's origin does not serve the digest of this secret, so ownership is not proven",

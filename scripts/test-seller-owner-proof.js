@@ -12,11 +12,14 @@
 //  - a marker served from another host (a redirect off the origin) is no proof;
 //  - a seller the index does not hold is never read (404, no fetch);
 //  - verdicts are kept briefly, so repeated calls cost the seller no reads;
+//  - the marker document is kept per seller, so many secrets cost one read,
+//    and reads across sellers are capped (past the cap: busy, 503);
 //  - the answer is never cached and varies on the proof header.
 //
 //   node scripts/test-seller-owner-proof.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import express from "express";
+import { randomBytes } from "node:crypto";
 
 const { createOwnerProof, createOwnerDetailRoute, digestOf, OWNER_PROOF_PATH, OWNER_DETAIL_PATH, presentedSecret } = await import("../src/seller-owner-proof.js");
 const { readOriginMarker } = await import("../src/x402-index.js");
@@ -26,8 +29,11 @@ let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
 
 const A = "https://a.example", B = "https://b.example", GONE = "https://moved.example";
-const SECRET_A = "a-owner-secret-0123456789abcdefghijklmnop";
-const SECRET_B = "b-owner-secret-0123456789abcdefghijklmnop";
+// Secrets are made at run time (43 base64url characters), never typed.
+const newSecret = () => randomBytes(32).toString("base64url");
+const SECRET_A = newSecret();
+const SECRET_B = newSecret();
+const SECRET_C = newSecret();
 // What each stub origin serves at the owner path.
 const served = {
   [`${A}${OWNER_PROOF_PATH}`]: { body: { reputationProof: digestOf(SECRET_A) }, finalUrl: `${A}${OWNER_PROOF_PATH}` },
@@ -58,8 +64,39 @@ ok((await proof.verify(A, "")).reason === "malformed" && reads.length === 0, "no
 reads.length = 0;
 for (let i = 0; i < 5; i++) await proof.verify(A, SECRET_A);
 ok(reads.length === 0, "a proven verdict is kept: repeated calls read nothing");
-await Promise.all([proof.verify(B, "c-owner-secret-0123456789abcdefghijklmnop"), proof.verify(B, "c-owner-secret-0123456789abcdefghijklmnop")]);
+clock += 2 * 60_000; // past the refusal window, so B is read again
+await Promise.all([proof.verify(B, SECRET_C), proof.verify(B, SECRET_C)]);
 ok(reads.length === 1, `two calls at once with one secret make one read (${reads.length})`);
+// Many secrets for one seller: the document is read once and every digest is
+// checked against the kept copy (a new secret is no reason to read again).
+{
+  clock += 2 * 60_000;
+  reads.length = 0;
+  const results = await Promise.all(Array.from({ length: 30 }, () => proof.verify(B, newSecret())));
+  for (let i = 0; i < 30; i++) results.push(await proof.verify(B, newSecret()));
+  ok(reads.length === 1 && results.length === 60 && results.every((r) => r.ok === false && r.reason === "not-served"), `60 different secrets for one seller make one read (${reads.length})`);
+  ok((await proof.verify(B, SECRET_B)).ok === true && reads.length === 1, "the kept copy still proves the secret it names, with no read");
+  clock += 30_000;
+  for (let i = 0; i < 10; i++) await proof.verify(B, newSecret());
+  ok(reads.length === 1, `inside a minute of the last read, new secrets read nothing (${reads.length})`);
+  clock += 31_000;
+  await proof.verify(B, newSecret());
+  ok(reads.length === 2, `a minute after the last read, an unnamed secret reads once more (${reads.length})`);
+}
+// Reads across sellers are capped: past MAX_READS_IN_FLIGHT a call for another
+// seller is answered busy, never queued, and reads nothing.
+{
+  const { MAX_READS_IN_FLIGHT } = await import("../src/seller-owner-proof.js");
+  const gates = []; let started = 0; let open = false;
+  const slow = createOwnerProof({ readMarker: () => { started++; return open ? Promise.resolve(null) : new Promise((r) => gates.push(r)); }, isIndexed: () => true, now: () => clock });
+  const held = Array.from({ length: MAX_READS_IN_FLIGHT }, (_, i) => slow.verify(`https://s${i}.example`, SECRET_A));
+  const over = await Promise.race([slow.verify("https://over.example", SECRET_A), new Promise((r) => setTimeout(() => r({ ok: false, reason: "queued behind the reads" }), 1000))]);
+  ok(over.ok === false && over.reason === "busy" && started === MAX_READS_IN_FLIGHT && slow.reading() === MAX_READS_IN_FLIGHT, `past ${MAX_READS_IN_FLIGHT} reads in flight another seller is answered busy and not read (${over.reason}, ${started} reads)`);
+  open = true;
+  for (const g of gates) g(null);
+  await Promise.all(held);
+  ok(slow.reading() === 0 && (await slow.verify("https://over.example", SECRET_A)).reason === "not-served" && started === MAX_READS_IN_FLIGHT + 1, "once the reads end, the next seller is read");
+}
 clock += 11 * 60_000;
 reads.length = 0;
 await proof.verify(A, SECRET_A);
