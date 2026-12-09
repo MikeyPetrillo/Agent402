@@ -68,7 +68,7 @@ ok(W({ ledger: { status: "ok" }, card: [{ at: ago(0.0001) }] }).status === "ok",
 
 // The server composes the word with this function.
 const srv = serverSource();
-ok(/refundsOwedWord\(\{ ledger: r, card, aws, noticeMinutes, owedHours \}\)/.test(srv) && /refundAlarmStatus\(\{ owedHours, noticeMinutes \}\)/.test(srv), "server.js reads refundsOwed from refundAlarmStatus and refundsOwedWord");
+ok(/refundsOwedWord\(\{ ledger: r, card, aws, noticeMinutes, owedHours \}\)/.test(srv) && /refundAlarmStatus\(\{ owedHours, noticeMinutes, awaitingClaim \}\)/.test(srv), "server.js reads refundsOwed from refundAlarmStatus and refundsOwedWord");
 // The status Worker and the heartbeat page on overdue.
 const worker = readFileSync(new URL("../workers/status-probe/src/index.js", import.meta.url), "utf8");
 const hb = readFileSync(new URL("../.github/workflows/heartbeat.yml", import.meta.url), "utf8");
