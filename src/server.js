@@ -1394,6 +1394,9 @@ const CATALOG = {
     tags: ["browser", "javascript", "spa", "scraping", "markdown"],
     discovery: {
       bodyType: "json",
+      // expand is listed everywhere but the 402: beside it the curated
+      // listing text no longer fit whole with the full sample output.
+      listingOmitsInputs: ["expand"],
       input: { url: "https://agent402.tools/playground" },
       inputSchema: {
         properties: {
