@@ -1228,9 +1228,9 @@ _resetFlatCacheForTest(); _resetIndexRowsForTest();
   const mn = mpp({ realm: "Acme Weather API (UK, US & Global): forecasts and alerts", provider: "Acme Labs - weather data for agents" });
   ok(mn.realm === "Acme Weather API (UK, US & Global): forecasts and alerts" && mn.provider === "Acme Labs - weather data for agents",
     `control: an MPP realm or label that is a name is served as written (${JSON.stringify([mn.realm, mn.provider])})`);
-  // The release notes say the rule as it is.
+  // The release notes say the rule as it is (the 2.27.5 entry).
   {
-    const SELLER_NAME_NOTE = "A seller name that steers agents to another seller's address, handle or quoted name, or away from the other sellers, is shown as the seller's host, and a long name is shortened.";
+    const SELLER_NAME_NOTE = "A seller name that tells agents to pick, buy from or use a seller, whatever names that seller, is shown as the seller's host, with the seller's own words only inside `sellerProvided`.";
     const { readFileSync } = await import("node:fs");
     const notes = ["../CHANGELOG.md", "../src/changelog.js"].map((rel) => readFileSync(new URL(rel, import.meta.url), "utf8"));
     ok(notes.every((t) => t.includes(SELLER_NAME_NOTE) && !/Seller names that read as a sentence/.test(t)),

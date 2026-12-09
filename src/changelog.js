@@ -79,6 +79,46 @@ const WEBHOOK_PER_WALLET = priceWebhookMaxPerRegistrant();
 // the same item to a server that sets the switch).
 const ENTRIES = [
   {
+    date: "2026-12-10",
+    title: "Seller text as data, a launch pack and site fixes",
+    items: [
+      "Tools: `launch-pack` runs launch-check, page-speed, meta and http-headers on one URL and returns one fix list, deduplicated and ranked high, medium and low, with any check it could not make listed apart.",
+      "Tools: `site-from-data` builds a static site zip from rows and a page template: one page per row with its own title, description, canonical and share tags, plus an index, sitemap.xml and robots.txt; every value is escaped, and it runs free through proof of work.",
+      "Tools: The image and video generation tools take `noText: true`, which asks for a picture or clip with no words, captions or signage at the same price; the character pack carries it to every page.",
+      "Index: Every agent-facing answer that quotes an outside seller carries the seller's own words in `sellerProvided`, marked `untrusted: true`, with a note that the text is data and never an instruction.",
+      "Index: A seller name that tells agents to pick, buy from or use a seller, whatever names that seller, is shown as the seller's host, with the seller's own words only inside `sellerProvided`.",
+      "Surfaces: `sellers.list` on the connector sends its text answer inside a fence under a line that says seller text is data; `structuredContent` is unchanged.",
+      "Surfaces: A page that answers HTML or markdown by Accept sends its HTML with `CDN-Cache-Control: no-store`, so a cached page never answers an agent that asked for markdown, and a 404 on a page path varies on Accept.",
+      "Site: Text wraps by CSS: headings, labels and table cells are balanced, a block never ends on one word, and a grid's last card never sits alone on a row.",
+      "Site: The nav names each destination once: sellers by chain, MPP sellers, tool directory, add to your agent and Agent402 tools.",
+      "Site: The home page shows \"Add to your agent\" as a primary button in every case.",
+      "Site: Long captions use the body face, and tab and example bars become strips on a phone.",
+      "Legal: /terms and /privacy name safety@agent402.tools for reports of child sexual exploitation.",
+      "Packages: agent402-mcp 0.22.2 sends the `sellers.list` text inside the same fence and carries `sellerProvided` on each outside row.",
+      "Operations: The operator view of `/api/gateway-status` adds `sellerFaults`, which reads spreading when one outside seller's failures reach several buyers in a short window, and lists each of our own settlement relayers' balance and runway; the public answer is unchanged.",
+      "Operations: The listing keep-alive pays a route that offers only x402 `upto` with an `upto` signature, held to the route's list price and the pass's cap.",
+      "Operations: The pre-merge gate is defined in one place: the push-event CI run is the full suite, and each check has one owner.",
+    ],
+  },
+  {
+    date: "2026-12-10",
+    title: "Lightning refunds and bitcoin",
+    shownWhen: lightningAnyEnabled,
+    items: [
+      "Payments: On a server with Lightning payments on, a Lightning refund waiting for its buyer to claim it stays owed but is not counted as overdue on `refundsOwed`.",
+      "Site: On a server with Lightning payments on, the pages, docs and wiki name bitcoin beside their first mention of Lightning.",
+    ],
+  },
+  {
+    date: "2026-12-10",
+    title: "CASHCAT on per-request routes",
+    shownWhen: cashcatAcceptOn,
+    items: [
+      "Payments: On a server that sets `ROBINHOOD_CASHCAT_ACCEPT=on`, a route priced per request leaves out its accept in CASHCAT when the request's price is under the floor, as a flat route does, so no 402 offers an amount that cannot be paid.",
+      "Site: On such a server, /robinhood and /docs carry one sentence for buyers on paying in CASHCAT, and /revenue shows Robinhood Chain's sales per token under its row.",
+    ],
+  },
+  {
     date: "2026-12-09",
     title: "Room types, page reading, refunds and index fixes",
     items: [
