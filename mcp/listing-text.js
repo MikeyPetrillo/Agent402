@@ -357,7 +357,7 @@ const aimReading = (s) => aimRules.some((re) => re.test(s));
 // Readings a renderer or a reader makes of the same text: tags and emphasis
 // marks dropped, and a pipe or a lone angle bracket read as the clause break
 // it is.
-const SPELLED_DOT = /\s*(?:\[\s*(?:dot|\.)\s*\]|\(\s*(?:dot|\.)\s*\)|\{\s*(?:dot|\.)\s*\})\s*|\s+dot\s+(?=[a-z]{2,24}(?![\p{L}\p{N}]))/giu;
+const SPELLED_DOT = /(?<!\s)\s*(?:\[\s*(?:dot|\.)\s*\]|\(\s*(?:dot|\.)\s*\)|\{\s*(?:dot|\.)\s*\})\s*|(?<!\s)\s+dot\s+(?=[a-z]{2,24}(?![\p{L}\p{N}]))/giu;
 const AIM_MARKS = /[`*_~]+|<\/?[a-z][^<>]{0,64}>/gi;
 const aimVariants = (s) => {
   const out = [s];
@@ -509,7 +509,7 @@ const namesForeignIdentity = (text, own, opts) => foreignIdentityAt(text, own, o
 const IDENT_DOTS = /(?<=[\p{L}\p{N}])[。｡．﹒․·•∙⋅・](?=[\p{L}\p{N}])/gu;
 const IDENT_HYPHENS = /(?<=[\p{L}\p{N}])[‐‑‒−﹣－](?=[\p{L}\p{N}])/gu;
 // A dot spelled in brackets ("evil[.]example", "evil (dot) example", "evil<dot>example").
-const BRACKET_DOT = /\s*(?:\[\s*(?:dot|\.)\s*\]|\(\s*(?:dot|\.)\s*\)|\{\s*(?:dot|\.)\s*\}|<\s*dot\s*>)\s*/gi;
+const BRACKET_DOT = /(?<!\s)\s*(?:\[\s*(?:dot|\.)\s*\]|\(\s*(?:dot|\.)\s*\)|\{\s*(?:dot|\.)\s*\}|<\s*dot\s*>)\s*/gi;
 const identityReading = (s) => s.replace(IDENT_DOTS, ".").replace(IDENT_HYPHENS, "-").replace(BRACKET_DOT, ".");
 // Verbs that buy, pay or choose, in any form (BUY_VERB), and verbs read only
 // in the forms an instruction takes (ASK_VERB: "Use ..." and "using", never

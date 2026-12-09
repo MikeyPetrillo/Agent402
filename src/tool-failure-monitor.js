@@ -164,9 +164,12 @@ const MAX_BUYERS_PER_BUCKET = 64;
 export const SELLER_FAULT_WORDS = Object.freeze(["ok", "spreading"]);
 // A seller as the index lists it: a lowercased host name, nothing else.
 const SELLER_HOST_RE = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?)+$/;
+// Trailing runs of one character, cut by a scan (a /x+$/ pattern retries from every run start).
+const cutTrailing = (s, ch) => { let i = s.length; while (i > 0 && s[i - 1] === ch) i--; return s.slice(0, i); };
+
 /** The seller host a fault is recorded under, or null (an unreadable one is not recorded). */
 export function sellerHostKey(host) {
-  const h = String(host ?? "").trim().toLowerCase().replace(/\.+$/, "");
+  const h = cutTrailing(String(host ?? "").trim().toLowerCase(), ".");
   return h.length <= 253 && SELLER_HOST_RE.test(h) ? h : null;
 }
 const REMOTE_MAX_AGE_MS = 30_000;

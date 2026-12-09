@@ -380,9 +380,13 @@ function render(compiled, row) {
 
 // Letters NFKD cannot decompose, then marks dropped, then [a-z0-9-] only.
 const TRANSLIT = { "ß": "ss", "æ": "ae", "ø": "o", "œ": "oe", "đ": "d", "ł": "l", "þ": "th", "ð": "d" };
+// Trailing runs of one character, cut by a scan (a /x+$/ pattern retries from every run start).
+const cutTrailing = (s, ch) => { let i = s.length; while (i > 0 && s[i - 1] === ch) i--; return s.slice(0, i); };
+
 export function slugOf(v) {
-  return String(v).toLowerCase().replace(/[ßæøœđłþð]/g, (c) => TRANSLIT[c]).normalize("NFKD")
-    .replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, L.slugChars).replace(/-+$/, "");
+  const slug = String(v).toLowerCase().replace(/[ßæøœđłþð]/g, (c) => TRANSLIT[c]).normalize("NFKD")
+    .replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+/, "");
+  return cutTrailing(cutTrailing(slug, "-").slice(0, L.slugChars), "-");
 }
 
 /** The URL pattern as literal path text and field names. */
@@ -479,7 +483,7 @@ function baseUrlOf(raw) {
   let u;
   try { u = new URL(raw.trim()); } catch { throw bad('"baseUrl" must be an absolute http(s) address, e.g. "https://example.com"'); }
   if (!["http:", "https:"].includes(u.protocol) || u.username || u.password || u.search || u.hash) throw bad('"baseUrl" must be an http(s) address with no user name, query or fragment');
-  return u.href.replace(/\/+$/, "");
+  return cutTrailing(u.href, "/");
 }
 
 // ── the zip: stored entries (no compression), CRC-32 from node:zlib ──────
