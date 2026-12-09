@@ -287,6 +287,7 @@ render.mapInput = realRender;
   await new Promise((r) => facilitator.listen(0, "127.0.0.1", r));
   const FAC = `http://127.0.0.1:${facilitator.address().port}`;
   let srv = null;
+  const OP_TOKEN = (await import("node:crypto")).randomBytes(16).toString("hex");
   try {
     srv = await bootServer({ stores: "room-types-multi", env: {
       FREE_MODE: "", NODE_ENV: "test", STATE_DATABASE_URL: "", REDIS_URL: "", DECIDE_CONFIG: "",
@@ -295,6 +296,7 @@ render.mapInput = realRender;
       OPENROUTER_API_KEY: "test-key-never-called", MPP_SECRET_KEY: "", TEMPO_API_KEY: "", STRIPE_SECRET_KEY: "", POSTHOG_API_KEY: "",
       FACILITATOR_GAS_CHECK: "off", X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", MONITOR_SCHEDULER: "off", FREE_ALERTS: "off", FOLLOWUPS: "off",
       SOLANA_LEADERBOARD: "off", LEADERBOARD_FIRST_REFRESH_DELAY_MS: "3600000", STATS_ALLOW_EPHEMERAL: "true",
+      AGENT402_OPERATOR_TOKEN: OP_TOKEN,
     } });
     const post = async (body, headers = {}, path = "/api/room-types-batch") => {
       const r = await fetch(`${srv.url}${path}`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json", ...headers }, body: JSON.stringify(body) });
@@ -317,6 +319,22 @@ render.mapInput = realRender;
     ok(unpaid.status === 402 && (unpaid.pr?.accepts || []).every((a) => a.scheme === "upto") && unpaid.json?.paymentRefused === false, "an unpaid urls call is offered upto only too");
     const mpp = await post(multi, { authorization: `Payment ${Buffer.from(JSON.stringify({ challenge: { method: "tempo", id: "x" }, payload: {} })).toString("base64url")}` });
     ok(mpp.status === 402 && mpp.json?.paymentRefused === true && !/^\s*Payment\s/i.test(mpp.www || ""), "an MPP credential on a urls call is dropped unread and no MPP challenge is offered");
+    // The refusal record (src/payment-refusals.js) counts each refused paid
+    // attempt under the route's reason, read before the headers were dropped:
+    // the exact one on the x402 rail and the MPP one; the unpaid call is none.
+    {
+      const { waitUntil } = await import("./lib/wait-until.js");
+      let rows = [];
+      await waitUntil(async () => {
+        const r = await fetch(`${srv.url}/__operator/refusals.json`, { headers: { "X-Operator-Token": OP_TOKEN } });
+        rows = r.ok ? ((await r.json()).rows || []) : [];
+        return rows.filter((x) => x.slug === "room-types-batch").length >= 2;
+      }, { deadlineMs: 10_000, stepMs: 100 }).catch(() => {});
+      const mine = rows.filter((x) => x.slug === "room-types-batch");
+      const x402 = mine.find((x) => x.rail === "x402"), viaMpp = mine.find((x) => x.rail === "mpp");
+      ok(x402?.reason === MULTI_PAGE_PAYMENT_ERROR && x402.count === 1 && x402.network === BASE && viaMpp?.reason === MULTI_PAGE_PAYMENT_ERROR && viaMpp.count === 1 && mine.reduce((t, x) => t + x.count, 0) === 2,
+        `a payment the urls call does not take is recorded as a refusal under the route's reason, the unpaid call is not (${JSON.stringify(mine.map((x) => [x.rail, x.reason, x.network, x.count]))})`);
+    }
     // Control: the same exact header on a one-page call reaches the paywall's verify.
     const v0 = calls.verify;
     const single = await post({ url: "https://rooms.coralcrest.example/a/" }, { "payment-signature": exactHdr }, "/api/skill/room-types");

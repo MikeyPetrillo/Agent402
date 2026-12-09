@@ -268,6 +268,10 @@ export function refusalRailOf(req) {
   // An x402 header that did not decode was removed at intake
   // (src/payment-header.js); the value as sent stays on the request.
   if (asSentOf(req)) return { rail: "x402", network: null };
+  // A payment a route does not take for this body (its paymentRefusal: the
+  // room-types batch takes upto and credits only) is dropped before the gates;
+  // the rail it named was kept on the request first.
+  if (req && Object.hasOwn(req, "__droppedPaymentRail") && req.__droppedPaymentRail?.rail) return { rail: req.__droppedPaymentRail.rail, network: req.__droppedPaymentRail.network ?? null };
   return { rail: null, network: null };
 }
 

@@ -13,7 +13,7 @@ import { carriesPaymentAttempt, registerOfferedNetworks } from "./payment-attemp
 import { retiredEntryFor, retiredEntryForSlug, assertRetiredRegistryConsistent, retirementHeaders, RETIRED_CONVERTERS_AT, goneSuggestions } from "./retired-tools.js";
 import { createTrafficStore, trafficMiddleware, indexerFor } from "./traffic-classifier.js";
 import { createFunnel, funnelEventOf, emptyFunnelRow, hadCredential as hadPaymentCredential, ARRIVALS as FUNNEL_ARRIVALS } from "./funnel.js";
-import { recordPaymentRefusal, refusalOfResponse, refusalReasonOf, watchRefusalBody, flushPaymentRefusals, paymentRefusalsView, paymentRefusalsStatus, refusalFiltersOf, REFUSALS_READ_MAX } from "./payment-refusals.js";
+import { recordPaymentRefusal, refusalOfResponse, refusalReasonOf, refusalRailOf, watchRefusalBody, flushPaymentRefusals, paymentRefusalsView, paymentRefusalsStatus, refusalFiltersOf, REFUSALS_READ_MAX } from "./payment-refusals.js";
 import { createDiscoveryTrail, discoveryDocOf, noPaymentReasonsOf, conversionBySource } from "./funnel-sources.js";
 import { createOperatorResolver, payToOperatorOf } from "./payer-operators.js";
 import { summarizeOperators, composeScoreboard } from "./scoreboard.js";
@@ -10622,6 +10622,18 @@ app.use((req, res, next) => {
 });
 /** Drop this request's payment headers and make its 402 offer upto only. */
 function answerUptoOnly(req, res, def, { refused }) {
+  // A payment this route does not take is a refused paid attempt: its rail and
+  // the route's reason are read BEFORE the headers go, so the refusal record
+  // and the funnel count it (src/payment-refusals.js refusalRailOf reads the
+  // kept rail once the headers are gone; src/funnel.js hadCredential the flag).
+  if (refused === true) {
+    const kept = refusalRailOf(req);
+    if (kept.rail) {
+      Object.defineProperty(req, "__droppedPaymentRail", { value: kept, enumerable: false, configurable: true });
+      req.__droppedPaymentAttempt = true;
+      req.__paymentRejectReason = def.paymentRefusalError || "payment_not_accepted";
+    }
+  }
   for (const h of ["payment-signature", "x-payment", "payment-identifier"]) delete req.headers[h];
   if (/^\s*Payment\s/i.test(String(req.headers.authorization || ""))) delete req.headers.authorization;
   req.__paymentRefusal = { refused: refused === true, error: def.paymentRefusalError || "payment_not_accepted" };
