@@ -798,7 +798,7 @@ for (const seam of [true, false]) {
 
 // ---- a token not backed by a card is refused before the handler ----
 // Stripe names what backs a granted token in payment_method_details.type
-// (card, link, klarna, affirm). The named list refuses the pay later types;
+// (card, link, or a buy now, pay later type). The named list refuses the pay later types;
 // a card token, a card in a wallet, a `link` token, and a token that names no
 // type or a type not on the list are answered exactly as before (the controls).
 {
@@ -806,8 +806,9 @@ for (const seam of [true, false]) {
   const base = { id: "spt_1", deactivated_at: null, deactivated_reason: null, usage_limits: { currency: "usd", expires_at: NOW / 1000 + 3600, max_amount: 1000 }, usage_details: { amount_captured: { value: 0, currency: "usd" } } };
   const withPm = (pm) => ({ ...base, payment_method_details: pm });
   const read = (body) => checkGrantedToken("spt_1", 500, { fetchImpl: async () => new Response(JSON.stringify(body), { status: 200 }), secretKey: "sk_test_x", now: NOW });
-  ok(NON_CARD_SPT_TYPES.size === 2 && ["affirm", "klarna"].every((t) => NON_CARD_SPT_TYPES.has(t)) && !NON_CARD_SPT_TYPES.has("link"), "non-card list: exactly affirm and klarna (link is not on it)");
-  for (const type of ["klarna", "affirm", "Klarna"]) {
+  const PAY_LATER = ["affirm", "afterpay_clearpay", "alma", "billie", "klarna", "kriya", "mondu", "scalapay", "sequra", "sunbit", "zip"];
+  ok(NON_CARD_SPT_TYPES.size === PAY_LATER.length && PAY_LATER.every((t) => NON_CARD_SPT_TYPES.has(t)) && !NON_CARD_SPT_TYPES.has("link") && !NON_CARD_SPT_TYPES.has("card"), "non-card list: exactly Stripe's buy now, pay later types (link and card are not on it)");
+  for (const type of [...PAY_LATER, "Klarna", "AFTERPAY_CLEARPAY"]) {
     const r = await read(withPm({ type, [type.toLowerCase()]: {} }));
     ok(r.ok === false && !r.unavailable && r.notCard === type.toLowerCase() && /not backed by a card/.test(r.reason) && /Nothing was charged/.test(r.reason), `non-card: a ${type} token is refused with a clear reason`);
   }

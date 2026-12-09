@@ -244,7 +244,9 @@ export async function validateStripeCredential(authorizationHeader) {
 const SPT_API_VERSION = "2026-07-29.preview"; // the version mppx's stripe method uses for SPTs
 /** The payment method types, as Stripe names them in a granted token's
  *  `payment_method_details.type`, that are certainly NOT backed by a card:
- *  buy now, pay later (`affirm`, `klarna`). A token of one of these types is
+ *  buy now, pay later (every type Stripe lists as one: `affirm`,
+ *  `afterpay_clearpay`, `alma`, `billie`, `klarna`, `kriya`, `mondu`,
+ *  `scalapay`, `sequra`, `sunbit`, `zip`). A token of one of these types is
  *  refused before the handler runs: the capture asks for a card and forbids
  *  redirects, so it would fail after the paid work. A narrow named list:
  *  `card` (Apple Pay, Google Pay and Link cards included), `link`, and a type
@@ -253,7 +255,7 @@ const SPT_API_VERSION = "2026-07-29.preview"; // the version mppx's stripe metho
  *  read `link` even when a card funds it, and refusing it could turn away the
  *  proven Link card path. Link funding is revisited once a real Link agent
  *  token's granted-token read has been seen. */
-export const NON_CARD_SPT_TYPES = Object.freeze(new Set(["affirm", "klarna"]));
+export const NON_CARD_SPT_TYPES = Object.freeze(new Set(["affirm", "afterpay_clearpay", "alma", "billie", "klarna", "kriya", "mondu", "scalapay", "sequra", "sunbit", "zip"]));
 /** The named non-card type of a granted token, or null when the token is
  *  card-backed, names no type, or names a type not on the list. */
 export function nonCardTokenType(token) {
