@@ -149,7 +149,7 @@ ok(!/By payment source|rvSources|rv-src|data-rv-live="sources"/.test(html) && !h
   const page = operatorRevenueSourcesPage("https://example.test", bs);
   const details = page.match(/<details class="rs-chain">[\s\S]*?<\/details>/g) || [];
   ok(details.length === 2 && details.every((d) => /Robinhood Chain/.test(d) && /USDG/.test(d) && /1234\.5 CASHCAT/.test(d)) && !details.some((d) => /Base/.test(d)), `the Robinhood Chain row is a details element holding the USDG and CASHCAT sub-rows, once per window; Base is a plain row (${details.length})`);
-  ok(/<summary class="rs-row">/.test(page) && !(page.match(/<script\b[^>]*>[\s\S]*?<\/script>/g) || []).some((sc) => /rs-chain|details|summary/.test(sc)) && /noindex, nofollow/.test(page), "it expands with no script and is never indexed");
+  ok(/<summary class="rs-row">/.test(page) && !(page.match(/<script\b[^>]*>[\s\S]*?<\/script\b[^>]*>/gi) || []).some((sc) => /rs-chain|details|summary/.test(sc)) && /noindex, nofollow/.test(page), "it expands with no script and is never indexed");
 }
 
 // --- the pure pieces ---

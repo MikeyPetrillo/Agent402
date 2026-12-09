@@ -34,12 +34,16 @@ const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64");
 
 // page-images' answer for a fixture page (visible text with # headings, each image's real address).
 function pageOf(html, url) {
-  const decode = (s) => s.replace(/&amp;/g, "&").replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">");
-  const body = html.replace(/<!--[\s\S]*?-->/g, "").replace(/<(script|style|form|select|head)\b[\s\S]*?<\/\1>/gi, "");
-  const text = decode(body
-    .replace(/<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi, (_, n, t) => `\n${"#".repeat(Number(n))} ${t.replace(/<[^>]+>/g, "").trim()}\n`)
-    .replace(/<\/?(?:p|div|li|ul|ol|section|details|summary|br|tr|table)\b[^>]*>/gi, "\n")
-    .replace(/<[^>]+>/g, "")).split("\n").map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean).join("\n");
+  // One pass over the entities, so "&amp;lt;" reads "&lt;" and is never decoded twice.
+  const ENTITY = { amp: "&", "#39": "'", quot: '"', lt: "<", gt: ">" };
+  const decode = (s) => s.replace(/&(amp|#39|quot|lt|gt);/g, (_, e) => ENTITY[e]);
+  // Each removal runs until the text stops changing, so a removal never leaves a new tag behind.
+  const noTags = (s) => { let prev; do { prev = s; s = s.replace(/<[^>]+>/g, ""); } while (s !== prev); return s; };
+  let body = html, prev;
+  do { prev = body; body = body.replace(/<!--[\s\S]*?-->/g, "").replace(/<(script|style|form|select|head)\b[\s\S]*?<\/\1\s*>/gi, ""); } while (body !== prev);
+  const text = decode(noTags(body
+    .replace(/<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi, (_, n, t) => `\n${"#".repeat(Number(n))} ${noTags(t).trim()}\n`)
+    .replace(/<\/?(?:p|div|li|ul|ol|section|details|summary|br|tr|table)\b[^>]*>/gi, "\n"))).split("\n").map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean).join("\n");
   const images = [...html.matchAll(/<img\b([^>]*)>/gi)].map(([, a]) => {
     const attr = (n) => new RegExp(`\\b${n}="([^"]*)"`, "i").exec(a)?.[1] ?? null;
     const src = [attr("bv-img-url"), attr("data-src"), attr("data-lazy-src"), attr("src")].find((s) => s && !/^data:/i.test(s));

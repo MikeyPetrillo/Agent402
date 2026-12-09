@@ -111,7 +111,7 @@ function mog({ how = "path", env = {}, args = ["77", "--no-snare"] } = {}) {
 // ---- the push run ----
 {
   let r = mog({ env: { STUB_RUNS: "-", STUB_CI_HEAD: OTHER, STUB_HEAD_REF: "b273-wfix" } });
-  ok(r.code === 1 && !r.merged && r.sleeps === 0 && r.runReads === 1 && new RegExp(`push ${SHA} to ${DEV.replace(/\//g, "\\/")} to test it`).test(r.out), `our own PR from another branch with no push run refuses at once, naming the push (exit ${r.code}, ${r.sleeps} waits, ${r.runReads} read)`);
+  ok(r.code === 1 && !r.merged && r.sleeps === 0 && r.runReads === 1 && r.out.includes(`push ${SHA} to ${DEV} to test it`), `our own PR from another branch with no push run refuses at once, naming the push (exit ${r.code}, ${r.sleeps} waits, ${r.runReads} read)`);
   ok(r.calls.some((c) => c.includes(`--branch ${DEV} --event push --commit ${SHA}`)), "its run is looked up as a push run on the dev branch, not a pull_request run on its own branch");
   r = mog({ env: { STUB_RUNS: "-", STUB_CI_HEAD: OTHER } });
   ok(r.code === 1 && !r.merged && r.sleeps === 0 && /push a{40} to claude\/sweet-brown-i99jl3 to test it/.test(r.out), "a dev-branch PR whose head has no push run, the branch having moved on, refuses at once");

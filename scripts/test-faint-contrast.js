@@ -62,7 +62,7 @@ if (faint && muted) {
 {
   const lb = readFileSync(new URL("../src/ledger-leaderboard.js", import.meta.url), "utf8");
   const onPanel = [".lb-usd", ".lb-row.first .lb-rank"];
-  const borrowed = onPanel.filter((sel) => { const m = lb.match(new RegExp(`${sel.replace(/\./g, "\\.")}\\{([^}]*)\\}`)); return !m || !/color:var\(--accent-lit\)/.test(m[1]); });
+  const borrowed = onPanel.filter((sel) => { const m = lb.match(new RegExp(`${sel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\{([^}]*)\\}`)); return !m || !/color:var\(--accent-lit\)/.test(m[1]); });
   ok(borrowed.length === 0, `the leaderboard's panel text uses --accent-lit (${borrowed.join(", ") || "all"})`);
   const lit = tokenValue("accent-lit"), panel = tokenValue("panel");
   ok(lit && panel && contrast(lit, panel) >= 4.5, `--accent-lit on --panel reads ${lit && panel ? contrast(lit, panel).toFixed(2) : "?"}:1, at least 4.5`);
