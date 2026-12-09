@@ -257,14 +257,18 @@ async function signedPass({ routes, cap, maxPrice = "2" }) {
     const sig = req.headers["payment-signature"];
     if (sig) {
       const p = JSON.parse(Buffer.from(sig, "base64").toString());
-      signed.push([slug, Number(p.payload.authorization.value)]);
+      signed.push([slug, Number(p.payload.authorization?.value ?? p.payload.permit2Authorization?.permitted?.amount), p.accepted?.scheme]);
       const n = (seen.get(slug) || 0) + 1;
       seen.set(slug, n);
       if (r.failFirst && n === 1) return res.writeHead(502, { "content-type": "application/json" }).end("{}");
       return res.writeHead(200, { "content-type": "application/json" }).end("{}");
     }
+    // A route that settles what its run spent (room-types-batch) offers x402
+    // upto only (`schemes: ["upto"]`); a metered route lists upto before exact.
+    const exactAccept = { scheme: "exact", network: "eip155:8453", amount: String(r.ask), asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", payTo: "0x000000000000000000000000000000000000dEaD", maxTimeoutSeconds: 60, extra: { name: "USD Coin", version: "2" } };
+    const uptoAccept = { scheme: "upto", network: "eip155:8453", amount: String(r.ask), asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", payTo: "0x000000000000000000000000000000000000dEaD", maxTimeoutSeconds: 240, extra: { name: "USD Coin", version: "2", assetTransferMethod: "permit2", facilitatorAddress: "0x000000000000000000000000000000000000bEEF" } };
     const pr = { x402Version: 2, error: "payment required", resource: { url: `http://127.0.0.1${req.url}`, description: "", mimeType: "application/json" },
-      accepts: [{ scheme: "exact", network: "eip155:8453", amount: String(r.ask), asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", payTo: "0x000000000000000000000000000000000000dEaD", maxTimeoutSeconds: 60, extra: { name: "USD Coin", version: "2" } }] };
+      accepts: (r.schemes || ["exact"]).map((x) => (x === "upto" ? uptoAccept : exactAccept)) };
     res.writeHead(402, { "content-type": "application/json", "payment-required": Buffer.from(JSON.stringify(pr)).toString("base64") }).end("{}");
   });
   await new Promise((r) => srv.listen(0, "127.0.0.1", r));
@@ -305,6 +309,20 @@ async function signedPass({ routes, cap, maxPrice = "2" }) {
   const BASE_UNITS = /\d+\s*base units|\d+ at \d+ decimals|no positive cap \(/;
   ok(left.total === 24_700_000 && !left.signed.some(([s]) => s === "probe") && refusals.length >= 1, `the guard refuses the probe with $0.30 left (signed ${left.signed.length}, refusals ${refusals.length})`);
   ok(!refusals.some((l) => BASE_UNITS.test(l) || /over the cap \(/.test(l)) && !BASE_UNITS.test(left.out) && !DOLLAR_FIGURE.test(left.out), `a budgeted refusal names no amount (${refusals.join(" | ")})`);
+  // An upto-only route (room-types-batch: x402 upto on Base, no exact accept)
+  // is bought through the upto scheme, its signed maximum held to the
+  // route's planned list price and the pass's cap like any signature.
+  const upto = await signedPass({ routes: [{ slug: "room-types-batch", list: "$0.06", ask: 60_000, schemes: ["upto"] }], cap: "1" });
+  ok(upto.code === 0 && JSON.stringify(upto.signed) === JSON.stringify([["room-types-batch", 60_000, "upto"]]) && !/No network\/scheme registered/.test(upto.out), `an upto-only route is signed once over upto at its list price (exit ${upto.code}, signed ${JSON.stringify(upto.signed)})`);
+  // Its maximum asked over the planned price is refused before signing.
+  const uptoOver = await signedPass({ routes: [{ slug: "room-types-batch", list: "$0.06", ask: 2_000_000, schemes: ["upto"] }], cap: "5" });
+  ok(uptoOver.signed.length === 0 && /over the cap/.test(uptoOver.out) && !DOLLAR_FIGURE.test(uptoOver.out), `an upto maximum over the route's planned price is refused, nothing signed (signed ${JSON.stringify(uptoOver.signed)})`);
+  // Its maximum is held to what is left of the pass's cap too.
+  const uptoCap = await signedPass({ routes: [{ slug: "a", list: "$0.60", ask: 600_000 }, { slug: "room-types-batch", list: "$0.50", ask: 500_000, schemes: ["upto"] }], cap: "1.1", maxPrice: "0.6" });
+  ok(uptoCap.signed.every(([, v]) => v <= 600_000) && uptoCap.total <= 1_100_000, `the upto maximum counts toward the pass's cap (signed ${JSON.stringify(uptoCap.signed)})`);
+  // Control: a route offering upto first and exact too is still paid exact.
+  const both = await signedPass({ routes: [{ slug: "metered", list: "$0.06", ask: 60_000, schemes: ["upto", "exact"] }], cap: "1" });
+  ok(JSON.stringify(both.signed) === JSON.stringify([["metered", 60_000, "exact"]]), `control: with an exact accept beside upto, the buy signs exact (signed ${JSON.stringify(both.signed)})`);
 }
 
 // --- the workflows wire it ---------------------------------------------------
