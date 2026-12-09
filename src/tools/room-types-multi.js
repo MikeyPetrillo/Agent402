@@ -250,6 +250,13 @@ export function unsettledWalletRefusal(plan, slug = ROOM_TYPES_BATCH_SLUG) {
   return Object.assign(new Error(`This wallet has ${slug} runs that did not settle, so no further run starts until one of its payments settles; this call was refused before it ran.`), { statusCode: 429, retryAfter: 60, code: "unsettled_runs" });
 }
 export const ROOM_TYPES_BATCH_SLUG = "room-types-batch";
+/** The route is listed only on a server that asks for x402 upto
+ *  (X402_UPTO_NETWORKS): it takes no exact payment, so with no upto accept
+ *  its 402 would offer nothing a buyer can sign (an empty accepts list, which
+ *  the x402 schema refuses). Read when the catalog is built. */
+export function roomTypesBatchListed(env = process.env) {
+  return String(env.X402_UPTO_NETWORKS ?? "").trim() !== "";
+}
 export const ROOM_TYPES_BATCH_ROUTE = "POST /api/room-types-batch";
 /** The sentence the one-page pack's description ends with. */
 export const ROOM_TYPES_BATCH_POINTER = `For several room pages of one site in one call, use ${ROOM_TYPES_BATCH_ROUTE.replace("POST ", "")} (${ROOM_TYPES_BATCH_SLUG}).`;

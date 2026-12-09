@@ -93,9 +93,23 @@ ok(/expand: true/.test(String(realRender)) && /politeTurnFor\(a\.url\)/.test(Str
 meta.mapInput = async () => ({ html: "<html></html>" });
 render.mapInput = async (a) => ({ url: a.url, expand: true });
 
+// The batch route is listed only where x402 upto is offered (X402_UPTO_NETWORKS):
+// it takes no exact payment, so without upto its 402 would offer nothing to sign.
+const hadUpto = process.env.X402_UPTO_NETWORKS;
+delete process.env.X402_UPTO_NETWORKS;
+{
+  const off = buildSkillTools({ getCatalog: () => ({}), inlineHandlers });
+  const offPack = off.find((t) => t.slug === "skill-room-types");
+  ok(!off.some((t) => t.slug === "room-types-batch") && offPack && !/room-types-batch/.test(offPack.description), "without x402 upto the batch route is not listed and the pack's description does not point to it");
+  let e = null;
+  try { await offPack.handler({ urls: ["https://a.example/1", "https://a.example/2"] }, null); } catch (x) { e = x; }
+  ok(e?.statusCode === 400 && !/room-types-batch/.test(e.message) && /send one page here as "url"/.test(e.message), `and a body that lists pages is refused without naming it (${e?.message})`);
+}
+process.env.X402_UPTO_NETWORKS = hadUpto || "eip155:8453";
 const tools = buildSkillTools({ getCatalog: () => ({}), inlineHandlers });
 const pack = tools.find((t) => t.slug === "skill-room-types");
 const def = tools.find((t) => t.slug === "room-types-batch");
+ok(Boolean(def) && /room-types-batch/.test(pack.description), "with x402 upto asked for, the batch route is listed and the pack points to it");
 const call = (input, req = null) => runAsRouteCall(() => def.handler(input, req));
 const callPack = (input, req = null) => runAsRouteCall(() => pack.handler(input, req));
 const urls = (...names) => names.map((n) => `${SITE}/${n}/`);

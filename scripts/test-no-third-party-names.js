@@ -166,6 +166,8 @@ const { data: vdata, vendors: VENDOR_SET, allow: VENDOR_ALLOW } = loadVendorData
   }
   // The packs' own listings end with the attribution sentences of the sources
   // their tools serve (src/data-attribution.js): read them as built.
+  // The batch route is built only where x402 upto is asked for (room-types-multi.js).
+  process.env.X402_UPTO_NETWORKS ||= "eip155:8453";
   const { buildSkillTools } = await import("../src/tools/skill-runner.js");
   const kitTools = [];
   for (const f of readdirSync(toolsDir).filter((f) => f.endsWith(".js") && !/-worker\.js$/.test(f))) {
