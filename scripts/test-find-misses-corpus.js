@@ -10,7 +10,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bootServer } from "./lib/boot-server.js";
-import { loadFindGaps } from "./lib/stand-in-find-gaps.js";
+import { loadFindGaps, defaultFindGapsFile } from "./lib/stand-in-find-gaps.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const { cases, gaps: committedGaps } = JSON.parse(readFileSync(join(ROOT, "scripts", "fixtures", "find-misses.json"), "utf8"));
@@ -22,6 +22,10 @@ const FIND_WEAK_SCORE = 3;
 let pass = 0, fail = 0;
 const ok = (c, m) => { c ? pass++ : fail++; console.log(`${c ? "ok" : "FAIL"} - ${m}`); };
 
+// The private list's default place is derived from the checkout and the home
+// folder, never a machine's path typed in the source.
+ok(defaultFindGapsFile({ root: "/srv/a.b/repo", home: "/home/x" }) === "/home/x/.claude/projects/-srv-a-b-repo/private/fixtures/find-misses-gaps.json"
+  && !/\/(?:Users|home)\/[a-z]/.test(readFileSync(join(ROOT, "scripts", "lib", "stand-in-find-gaps.js"), "utf8")), "the private gap list's default place is derived, not typed");
 ok(Array.isArray(cases) && cases.length >= 50, `fixture has cases (${cases?.length})`);
 const seen = new Set();
 for (const c of cases) {

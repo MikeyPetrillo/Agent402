@@ -11,9 +11,17 @@
 // works; only the private list proves the real gaps stay misses.
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
-export const DEFAULT_FIND_GAPS_FILE = join(homedir(), ".claude", "projects", "-Users-mpetrillo-Agent402", "private", "fixtures", "find-misses-gaps.json");
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+/** Claude Code's project folder name for a checkout path (the rule scripts/scoreboard.js projectSlugOf reads). */
+const projectSlugOf = (path) => String(path).replace(/[^A-Za-z0-9]/g, "-");
+/** The private list's default place, derived from this checkout's path and the home folder (no machine's path is typed). */
+export function defaultFindGapsFile({ root = ROOT, home = homedir() } = {}) {
+  return join(home, ".claude", "projects", projectSlugOf(root), "private", "fixtures", "find-misses-gaps.json");
+}
+export const DEFAULT_FIND_GAPS_FILE = defaultFindGapsFile();
 
 /** Made-up tasks, none of them a recorded request. */
 export const STAND_IN_GAPS = Object.freeze([
