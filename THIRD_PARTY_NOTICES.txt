@@ -790,7 +790,7 @@ Packages: 66. Licenses: MIT 43, BSD-3-Clause 12, Apache-2.0 6, ISC 4, (Apache-2.
 
 Libraries under the GNU LGPL
 ============================
-  libheif-js@1.23.5 is an Emscripten build of libheif 1.23.5 and libde265 1.0.15,
+  libheif-js@1.23.7 is an Emscripten build of libheif 1.23.7 and libde265 1.0.15,
   both under the GNU Lesser General Public License version 3 (LGPL-3.0). The
   server uses it unmodified, through its published interface, to decode HEIC
   images; it is loaded at run time from its own file
@@ -798,10 +798,10 @@ Libraries under the GNU LGPL
   with their own build of the same interface. The LGPL-3.0 text ships in
   node_modules/libheif-js/LICENSE, and with the GPL-3.0 text it incorporates in
   node_modules/libheif-js/libheif-wasm/LICENSE.
-  Source: https://github.com/strukturag/libheif (tag v1.23.5),
+  Source: https://github.com/strukturag/libheif (tag v1.23.7),
   https://github.com/strukturag/libde265 (tag v1.0.15), the build at
-  https://github.com/catdad-experiments/libheif-emscripten (release v1.23.5) and
-  the package at https://github.com/catdad-experiments/libheif-js (v1.23.5).
+  https://github.com/catdad-experiments/libheif-emscripten (release v1.23.7) and
+  the package at https://github.com/catdad-experiments/libheif-js (v1.23.7).
 
 Independent JPEG Group
 ======================
