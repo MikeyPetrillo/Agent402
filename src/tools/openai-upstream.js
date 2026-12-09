@@ -43,16 +43,29 @@ export const OVER_OPENROUTER = Object.freeze([
   "gpt-6-luna", "gpt-6.1-sol", "gpt-5.6-terra",
   "gpt-4o", "gpt-4o-2024-08-06", "gpt-4o-2024-11-20", "gpt-4o-mini", "gpt-4o-mini-2024-07-18",
   "gpt-4.1", "gpt-4.1-2025-04-14", "gpt-4.1-mini", "gpt-4.1-mini-2025-04-14",
-  "o3", "o3-2025-04-16",
   "text-embedding-3-small", "text-embedding-3-large",
   "gpt-transcribe",
   "gpt-image-2.6-flare", "gpt-image-2.6-sunburst",
 ]);
 
+// Ids served as themselves until their retirement date (llm-kit's RETIRING):
+// over OpenRouter like the list above until then; from that date a call naming
+// one is sent as its successor, which the list names.
+const OVER_OPENROUTER_UNTIL = Object.freeze({
+  "o3": { until: "2026-12-11" },
+  "o3-2025-04-16": { until: "2026-12-11" },
+});
+/** True when `model` goes over OpenRouter at `now`: listed, or a retiring id before its date. */
+export function overOpenRouterModel(model, now = Date.now()) {
+  if (OVER_OPENROUTER.includes(model)) return true;
+  const r = Object.hasOwn(OVER_OPENROUTER_UNTIL, String(model)) ? OVER_OPENROUTER_UNTIL[model] : null;
+  return !!r && now < Date.parse(`${r.until}T00:00:00Z`);
+}
+
 /** The routes that can serve `model` on this server, in the order tried. */
-export function openAiRoutes(model, { directOnly = false } = {}) {
+export function openAiRoutes(model, { directOnly = false, now = Date.now() } = {}) {
   return [
-    ...(!directOnly && openAiOverOpenRouter() && OVER_OPENROUTER.includes(model) ? ["openrouter"] : []),
+    ...(!directOnly && openAiOverOpenRouter() && overOpenRouterModel(model, now) ? ["openrouter"] : []),
     ...(openAiKey() ? ["openai"] : []),
   ];
 }

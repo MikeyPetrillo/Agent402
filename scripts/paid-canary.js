@@ -30,6 +30,7 @@ import { subcentAcceptVerdict } from "./avm-canary-classify.js";
 import { runCashcatLeg, cashcatFundingLow, CASHCAT_LEG_PATH } from "./canary-cashcat-leg.js";
 import { readLightningLegResult, LIGHTNING_LEG_PATH } from "./canary-lightning-result.js";
 import { runSessionLeg, SESSION_LEG_PATH } from "./canary-session-leg.js";
+import { STT_TIERS } from "../src/tools/stt-kit.js";
 import { readFileSync, existsSync, appendFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createHmac } from "node:crypto";
@@ -469,7 +470,8 @@ export const TOOLS = [
     path: "/api/transcribe",
     method: "POST",
     body: { url: "https://agent402.tools/fixtures/sample-speech.wav" },
-    priceUsd: 0.028,
+    // The tier's own price, so the leg never drifts from it again.
+    priceUsd: STT_TIERS.transcribe.priceUsd,
     check: (r) =>
       (typeof r.text === "string" && r.text.trim().length > 0 && r.model === "gpt-transcribe") ||
       `expected a non-empty transcript from gpt-transcribe, got ${JSON.stringify(r).slice(0, 120)}`,

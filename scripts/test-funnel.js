@@ -99,6 +99,8 @@ const sl = await import("../src/sales-ledger.js");
   ok(fn.refusalClassOf(null) === "noReason" && fn.refusalClassOf("") === "noReason", "no reason recorded -> noReason");
   ok(fn.refusalClassOf("something-new") === "unclassified", "a word outside the vocabulary -> unclassified");
   ok(fn.refusalReasonKey("insufficient-funds") === "insufficient-funds" && fn.refusalReasonKey("x<script>") === "other" && fn.refusalReasonKey(null) === "none", "the per-reason key is a vocabulary word, other or none");
+  ok(fn.refusalReasonKey(`${"a".repeat(38)}._x`) === "a".repeat(38) && fn.refusalReasonKey("abc--") === "abc", "a key cut at 40 characters loses its trailing hyphens");
+  ok(fn.refusalReasonKey("daily_cap") === "daily-cap" && fn.refusalReasonKey("settle-breaker-wallet") === "settle-breaker-wallet" && fn.refusalReasonKey("1abc") === "other", "a gate's code is kept in the store's key form");
 }
 
 // ---- arrival of a ledger row and of a request -------------------------------------------
@@ -135,6 +137,98 @@ const sl = await import("../src/sales-ledger.js");
   ok(fn.funnelEventOf(req({ "x-pow-solution": "s" }), res(200)).outcome === "free", "proof of work -> free");
   ok(fn.funnelEventOf(req(), res(200)).outcome === "free", "a 200 with no credential (trial) -> free");
   ok(fn.funnelEventOf(req({ "payment-signature": "abc" }), res(200, { "payment-response": "x" }), { ours: true }).outcome === "ours", "our own traffic -> ours");
+  // The refusal record's own reading, when the server passes it: a gate's
+  // code, never "none" for a refused credential.
+  const PR = await import("../src/payment-refusals.js");
+  const { markPaymentRefusal } = await import("../src/refusal-mark.js");
+  const mq = req({ authorization: "Payment abc" });
+  markPaymentRefusal(mq, "mpp-verification-failed.insufficient_funds");
+  const e5 = fn.funnelEventOf(mq, res(402), { reasonOf: PR.refusalReasonOf });
+  ok(e5.reason === "mpp-verification-failed.insufficient_funds" && fn.refusalReasonKey(e5.reason) === "mpp-verification-failed-insufficient-fun", `a gate's mark is the funnel's reason, in key form (${e5.reason})`);
+  const e6 = fn.funnelEventOf(req({ authorization: "Bearer a402_x" }), res(402), { reasonOf: PR.refusalReasonOf });
+  ok(e6.reason === "credential-not-read" && fn.refusalClassOf(e6.reason) === "wrongNetwork", `a credential no gate read is named (${e6.reason})`);
+  const e7 = fn.funnelEventOf(req({ "payment-signature": "abc" }, { __paymentRejectReason: "insufficient-funds" }), res(402), { reasonOf: PR.refusalReasonOf });
+  ok(e7.reason === "insufficient-funds", "control: the classifier's word is read as before");
+  ok(fn.funnelEventOf(req({ authorization: "Bearer a402_x" }), res(402), { reasonOf: () => { throw new Error("x"); } }).reason === null, "a reader that throws leaves the reason unread, never the count");
+  ok(fn.refusalClassOf("insufficient") === "unfundedWallet", "a credits balance short of the price is an unfunded wallet");
+  // A payment sent again and answered from the stored first answer carries
+  // the first answer's receipt, but nothing settled on this request.
+  const r1 = fn.funnelEventOf(req({ "payment-signature": "abc" }), res(200, { "payment-response": "x", "x-replayed-answer": "1" }));
+  const r2 = fn.funnelEventOf(req({ "payment-signature": "abc" }), res(200, { "payment-response": "x", "x-idempotent-replay": "true", "x-replayed-answer": "1" }));
+  ok(r1.outcome === "replay" && r2.outcome === "replay" && r1.settled === undefined, `a replayed answer is a replay, not a settlement (${r1.outcome}, ${r2.outcome})`);
+  ok(fn.settledResponse(req({ "payment-signature": "abc" }), res(200, { "payment-response": "x", "x-idempotent-replay": "true" })) === false, "settledResponse reads a replay as not settled");
+  ok(fn.funnelEventOf(req({ "payment-signature": "abc" }), res(200, { "payment-response": "x" })).settled === true, "CONTROL: the first answer with its receipt is settled");
+  const rc = {};
+  const rf = fn.createFunnel({ bump: (d, a, field, n = 1, sub = null) => { const k = `${field}${sub ? `.${sub}` : ""}`; rc[k] = (rc[k] || 0) + n; return true; } });
+  rf.record(r1, { ip: "203.0.113.9" });
+  ok(rc.replays === 1 && !rc.settled && !rc.attempts && !rc.errorAnswered, `a replay is counted as a replay only (${JSON.stringify(rc)})`);
+}
+
+// ---- callers who read a price and never paid: a synthetic day -------------------------
+{
+  const counts = {};
+  const bump = (day, arrival, field, n = 1, sub = null) => { const k = `${day}|${arrival}|${field}|${sub}`; counts[k] = (counts[k] || 0) + n; return true; };
+  const found = { "192.0.2.1": "openapi", "192.0.2.4": "find" };
+  const f = fn.createFunnel({ bump, foundVia: (ip) => found[ip] || "none", readerSettings: { ...fn.priceReaderSettings({}), cap: 7 } });
+  const t0 = Date.UTC(2026, 11, 1, 1), day = "2026-12-01";
+  const quote = (ip, slug, extra = {}, dt = 0) => f.record({ arrival: "direct", outcome: "probe", status: 402, slug, hint: false, ...extra }, { ip, now: t0 + dt });
+  // .1 walks the catalog after reading openapi: a crawler.
+  for (let i = 0; i < 6; i++) quote("192.0.2.1", `tool-${i}`, {}, i);
+  // .2 reads 12 prices from direct URLs: a crawler.
+  for (let i = 0; i < 12; i++) quote("192.0.2.2", `tool-${i}`, {}, 100 + i);
+  // .3 reads one price, names a wallet, pays with x402 and is refused for funds: a buyer with no funded wallet.
+  quote("192.0.2.3", "weather-current", { hint: true }, 200);
+  f.record({ arrival: "direct", outcome: "attempt", status: 402, settled: false, reason: "insufficient-funds", rail: "x402", slug: "weather-current" }, { ip: "192.0.2.3", now: t0 + 201 });
+  // .4 looked up a task and read two prices, never tried: a buyer who never tried to pay.
+  quote("192.0.2.4", "pdf-markdown", {}, 300); quote("192.0.2.4", "pdf-to-text", {}, 301);
+  // .5 read a price and paid: not counted.
+  quote("192.0.2.5", "hash", {}, 400);
+  f.record({ arrival: "direct", outcome: "attempt", status: 200, settled: true, rail: "x402" }, { ip: "192.0.2.5", now: t0 + 401 });
+  // .6 read 6 prices from direct URLs: unsure. .7 is refused on the wrong network with credits: a buyer, wrongNetwork.
+  for (let i = 0; i < 6; i++) quote("192.0.2.6", `tool-${i}`, {}, 500 + i);
+  quote("192.0.2.7", "hash", {}, 600);
+  f.record({ arrival: "direct", outcome: "attempt", status: 402, settled: false, reason: "unsupported-network", rail: "credits" }, { ip: "192.0.2.7", now: t0 + 601 });
+  // .8 is past the cap of 7 followed callers.
+  quote("192.0.2.8", "hash", {}, 700);
+  // The same price read again is one price; a free answer is never a quote.
+  quote("192.0.2.4", "pdf-markdown", {}, 800);
+  const now = f.priceReadersNow();
+  ok(now.priceReaders.likelyCrawler === 2 && now.priceReaders.likelyBuyer === 3 && now.priceReaders.unsure === 1 && now.untracked === 1 && now.followed === 7, `today, live: 2 crawlers, 3 buyers, 1 unsure, 1 untracked (${JSON.stringify(now)})`);
+  ok(now.buyerLeft.noFundedWallet === 1 && now.buyerLeft.neverTriedPayment === 1 && now.buyerLeft.wrongNetwork === 1 && now.buyerLeft.noCardOrCreditsTried === 2, `why the buyers left (${JSON.stringify(now.buyerLeft)})`);
+  ok(Object.keys(counts).every((k) => !k.includes("priceReaders") && !k.includes("buyerLeft")), "nothing is counted on the rollup before the day closes");
+  // The next day's first request closes the day: each caller counted once, on its day.
+  f.record({ arrival: "direct", outcome: "probe", status: 402, slug: "hash" }, { ip: "198.51.100.200", now: t0 + 86_400_000 });
+  const c = (field, sub) => counts[`${day}|direct|${field}|${sub}`] || 0;
+  ok(c("priceReaders", "likelyCrawler") === 2 && c("priceReaders", "likelyBuyer") === 3 && c("priceReaders", "unsure") === 1 && c("priceReaders", "untracked") === 1, `the closed day is on the rollup (${JSON.stringify(counts)})`);
+  ok(c("buyerLeft", "noFundedWallet") === 1 && c("buyerLeft", "wrongNetwork") === 1 && c("buyerLeft", "neverTriedPayment") === 1 && c("buyerLeft", "noCardOrCreditsTried") === 2, "with why the buyers left");
+  ok(f.priceReadersNow().followed === 1 && f.priceReadersNow().day === "2026-12-02", "and the new day starts empty but for its first caller");
+  ok(!JSON.stringify(counts).includes("192.0.2") && !JSON.stringify(f.priceReadersNow()).includes("192.0.2"), "no address is in any count");
+  // closeDay with no request since closes too.
+  f.closeDay(t0 + 2 * 86_400_000);
+  ok((counts["2026-12-02|direct|priceReaders|likelyBuyer"] || 0) === 1, "closeDay closes a day no request ended");
+  // A stopping process (a deploy) counts the open day's readers as a partial day.
+  quote("192.0.2.9", "hash", {}, 2 * 86_400_000 + 10);
+  ok(f.closeOpenDay() === true && (counts["2026-12-03|direct|priceReaders|likelyBuyer"] || 0) === 1 && (counts["2026-12-03|direct|priceReaderPartials|null"] || 0) === 1, `closeOpenDay writes the open day as a partial day (${JSON.stringify(Object.keys(counts).filter((k) => k.startsWith("2026-12-03")))})`);
+  ok(f.closeOpenDay() === false && f.priceReadersNow().followed === 0, "and a second close writes nothing");
+  // Classification controls.
+  const S = fn.priceReaderSettings({});
+  ok(fn.classifyPriceReader({ prices: 50, attempted: true }, S) === "likelyBuyer" && fn.classifyPriceReader({ prices: 50, hint: true }, S) === "likelyBuyer", "trying to pay or naming a wallet is a buyer whatever it read");
+  ok(fn.classifyPriceReader({ prices: 3, found: "openapi" }, S) === "likelyBuyer" && fn.classifyPriceReader({ prices: 4, found: "openapi" }, S) === "likelyCrawler" && fn.classifyPriceReader({ prices: 4, found: "none" }, S) === "unsure", "the discovery walk and the direct-URL bands");
+  ok(fn.priceReaderSettings({ FUNNEL_CRAWLER_MIN_PRICES: "5" }).crawlerMinPrices === 5 && fn.priceReaderSettings({ FUNNEL_CRAWLER_MIN_PRICES: "x" }).crawlerMinPrices === 10, "thresholds come from the environment, defaults otherwise");
+  const e = fn.funnelEventOf({ originalUrl: "/api/hash", headers: { "x-agent402-wallet": "0x" + "ab".repeat(20) } }, { statusCode: 402, headersSent: true, getHeader: () => null }, { slug: "hash" });
+  ok(e.slug === "hash" && e.hint === true && !JSON.stringify(e).includes("abab"), "the event names the route and that a wallet was named, never which");
+}
+
+// ---- the day's close totals its callers first: one store bump per key -------------------
+{
+  const calls = []; const sums = {};
+  const bump = (day, arrival, field, n = 1, sub = null) => { if (field === "priceReaders" || field === "buyerLeft") { calls.push(field); const k = `${field}.${sub}`; sums[k] = (sums[k] || 0) + n; } return true; };
+  const f = fn.createFunnel({ bump, readerSettings: { ...fn.priceReaderSettings({}), cap: 20_000 } });
+  const t0 = Date.UTC(2026, 11, 5, 1);
+  for (let i = 0; i < 20_000; i++) f.record({ arrival: "direct", outcome: "probe", status: 402, slug: "hash", hint: false }, { ip: `10.${i >> 16 & 255}.${i >> 8 & 255}.${i & 255}`, now: t0 + 1 });
+  f.record({ arrival: "direct", outcome: "probe", status: 402, slug: "hash" }, { ip: "198.51.100.1", now: t0 + 86_400_000 });
+  ok(sums["priceReaders.likelyBuyer"] === 20_000 && sums["buyerLeft.neverTriedPayment"] === 20_000 && sums["buyerLeft.noCardOrCreditsTried"] === 20_000, `20,000 callers are all counted at the close (${JSON.stringify(sums)})`);
+  ok(calls.length === 3, `in 3 store bumps, one per key, not one per caller (${calls.length})`);
 }
 
 // ---- the counter on a real store: windows, caps, persistence -------------------------------
@@ -293,8 +387,12 @@ try {
   ok(wrongNet.status === 402, `a payment on a network the route does not offer -> 402 (${wrongNet.status})`);
   const malformed = await fetch(`${B}/api/uuid`, { headers: { "user-agent": "curl/8.7.1", "payment-signature": "not-base64-json" } });
   ok(malformed.status === 402, `a header that does not decode -> 402 (${malformed.status})`);
-  const paid = await fetch(`${B}/api/uuid`, { headers: { "user-agent": "curl/8.7.1", "payment-signature": credential("0x00000000000000000000000000000000000c0002") } });
+  const paidCredential = credential("0x00000000000000000000000000000000000c0002");
+  const paid = await fetch(`${B}/api/uuid`, { headers: { "user-agent": "curl/8.7.1", "payment-signature": paidCredential } });
   ok(paid.status === 200, `a valid payment -> 200 (${paid.status})`);
+  // The same payment sent again is answered from the stored first answer: a replay, never a second settlement.
+  const again = await fetch(`${B}/api/uuid`, { headers: { "user-agent": "curl/8.7.1", "payment-signature": paidCredential } });
+  ok(again.status === 200 && again.headers.get("x-replayed-answer") === "1", `the same payment sent again is a replayed answer (${again.status}, ${again.headers.get("x-replayed-answer")})`);
   const viaMcp = await fetch(`${B}/api/uuid`, { headers: { "user-agent": "node", "x-agent402-via": MCP_MARKER, "payment-signature": credential("0x00000000000000000000000000000000000c0003") } });
   ok(viaMcp.status === 200, `a connector loopback payment -> 200 (${viaMcp.status})`);
   const bzPaid = await fetch(`${B}/api/uuid`, { headers: { "user-agent": "Coinbase-Bazaar/1.0", "payment-signature": credential("0x00000000000000000000000000000000000c0004") } });
@@ -311,7 +409,7 @@ try {
   ok(booked, `the finish hook and the ledger write land inside the 60 s deadline (${j?.byDay?.[0]?.sales?.sales} sales)`);
   const today = j?.byDay?.[0];
   const dr = today?.requests?.byArrival?.direct, bzr = today?.requests?.byArrival?.bazaar, mr = today?.requests?.byArrival?.mcp;
-  ok(dr && dr.probes >= 2 && dr.attempts === 3 && dr.settled === 1 && dr.refused === 2, `direct: probes, three attempts, one settled, two refused (${JSON.stringify(dr && { p: dr.probes, a: dr.attempts, s: dr.settled, r: dr.refused })})`);
+  ok(dr && dr.probes >= 2 && dr.attempts === 3 && dr.settled === 1 && dr.refused === 2 && dr.replays === 1, `direct: probes, three attempts, one settled, two refused, one replay (${JSON.stringify(dr && { p: dr.probes, a: dr.attempts, s: dr.settled, r: dr.refused, rp: dr.replays })})`);
   ok(dr && dr.refusal.wrongNetwork === 1 && dr.refusal.verifyRefused === 1 && dr.reasons["unsupported-network"] === 1 && dr.reasons["malformed-header"] === 1, `refusal classes from the paywall's own reasons (${JSON.stringify(dr && { c: dr.refusal, r: dr.reasons })})`);
   ok(dr && dr.challenges === dr.probes + dr.refused, "402s served = unpaid 402s + refused attempts");
   ok(bzr && bzr.probes === 1 && bzr.settled === 1 && mr && mr.settled === 1, `bazaar and mcp arrivals counted (${JSON.stringify({ bz: bzr && [bzr.probes, bzr.settled], mcp: mr && mr.settled })})`);
@@ -334,6 +432,16 @@ try {
   if (srv) console.error(srv.log().slice(-3000));
 }
 await srv?.stop();
+// The stop is a SIGTERM: the open day's price readers are written to the
+// traffic rollup as a partial day, not lost (here the one caller paid, so it
+// is followed and closed but counted as no reader).
+if (srv) {
+  const { readFileSync, existsSync } = await import("node:fs");
+  const file = join(TMP, "boot-traffic", `${new Date().toISOString().slice(0, 10)}.json`);
+  const day = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : null;
+  const d = day?.funnel?.direct;
+  ok(d?.priceReaderPartials === 1 && !Object.values(d?.priceReaders || {}).some((n) => n > 0), `a SIGTERM writes the open day's price readers as a partial day (${JSON.stringify(d && { partials: d.priceReaderPartials, readers: d.priceReaders })})`);
+}
 facilitator.close();
 rmSync(TMP, { recursive: true, force: true });
 console.log(`\n${pass} passed, ${failed} failed`);

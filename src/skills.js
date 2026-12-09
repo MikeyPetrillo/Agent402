@@ -89,7 +89,7 @@ export const PACK_PRICE_TABLE = {
   "brand-protection": 0.013, // 4 tools, parts $0.014
   "competitor-scan": 0.006, // 4 tools, parts $0.006
   "page-audit": 0.007, // 5 tools, parts $0.007
-  "room-types": 0.064, // 3 tools, parts $0.071
+  "room-types": 0.067, // 4 tools, parts $0.074, per room page
   "article-digest": 0.089, // 3 tools, parts $0.098
   "pdf-pipeline": 0.007, // 3 tools, parts $0.007
   "url-inspector": 0.003, // 3 tools, parts $0.003
@@ -103,7 +103,7 @@ export const PACK_PRICE_TABLE = {
   "tx-forensics": 0.008, // 5 tools, parts $0.008
   "entity-enrich": 0.01, // 6 tools, parts $0.011
   "feed-watch": 0.005, // 4 tools, parts $0.005
-  "subtitle-pipeline": 0.028, // 3 tools, parts $0.031
+  "subtitle-pipeline": 0.021, // 3 tools, parts $0.023
   "character-sheet": 0.099, // 2 tools, parts $0.11
   "locale-brief": 0.004, // 4 tools, parts $0.004
   "jwt-toolkit": 0.003, // 3 tools, parts $0.003
@@ -135,6 +135,8 @@ export const PACK_PRICES_WITHOUT_STOCK = {
 // (STOCK_SERVED_PACK_SLUGS, below) is back at its full price
 // (src/tools/stock-provider.js).
 export const PACK_PRICES = { ...PACK_PRICE_TABLE, ...PACK_PRICES_WITHOUT_STOCK };
+/** What a pack's price buys: "per call", or "per <unit>" for a pack sold per unit (priceUnit). */
+export const packPriceUnit = (pack) => (pack && typeof pack.priceUnit === "string" && pack.priceUnit ? `per ${pack.priceUnit}` : "per call");
 const fmtPackUsd = (n) => n.toFixed(3).replace(/0+$/, "").replace(/\.$/, ""); // whole milli-dollars, never rounded away
 
 
@@ -2066,29 +2068,59 @@ const SKILL_PACKS_ALL = [
     slug: "room-types",
     title: "Room types",
     tagline:
-      "One row per room or unit type on a hotel or rental page: sleeps, beds, kitchen, appliances and parking in the page's own words, \"not listed\" where it is silent, and one question answered from its photos (model-backed).",
+      "One row per room or unit type on a hotel or rental page, ready to store: sleeps and bedrooms as numbers, each appliance, balcony, whirlpool and view as yes, no or \"not listed\" with the page's words beside it, the size in square feet, the resort fee, parking and special rates as posted, and one question answered from its photos (model-backed).",
     useCase:
-      "A travel, directory or rental agent needs room-level facts that pages word loosely or show only in photos: which suites have a dishwasher, a washer and dryer or free parking. Send a page that lists room types for the whole table, or one type's own page to ask its photos a question. Nothing is guessed: a value is the page's own words or \"not listed\", and every row names its source page.",
+      "A travel, directory or rental agent needs room-level facts that pages word loosely or show only in photos: which suites have a dishwasher, a balcony or free parking. Send a page that lists room types for the whole table, or one type's own page to ask its photos a question. Each row's features object holds one { value, evidence } per feature (evidence listed, photo_yes, photo_no or not_listed, with the quote or the photo): listed text wins over a photo, and a photo answers only what the text does not list. A photo whose file is also used for another room type is flagged photoShared. Nothing is guessed: \"not listed\" and not_posted where the page is silent, and every row names its source page.",
     searchTags: ["hotel", "rooms", "rental", "amenities", "units"],
     promptArgs: [
       { name: "url", description: "Page with the room or unit types, or one type's own page", required: true, substitute: `${FIXTURE_BASE}/fixtures/sample-rooms.html` },
-      { name: "question", description: "Optional: one question to ask of the page's photos (up to 6); name the place, as in \"Is there a dishwasher in this kitchen?\"", required: false, substitute: "Is there a refrigerator?" },
+      { name: "question", description: "Optional: one question to ask of the page's photos (up to 6); name the place, as in \"Is there a dishwasher in this kitchen?\" A question that names one feature also answers that feature where the text does not list it", required: false, substitute: "Is there a refrigerator?" },
+      { name: "polite", description: "Optional: true when reading many room pages of one site, one call each: reads of one host start a few seconds apart, and after the site answers 429 or a Retry-After, reads of it stop for a while (a bot check stops only that page), each answered at once with its pageStatus and no request sent", required: false },
+      { name: "allowHosts", description: "Optional: image hosts to keep besides the page's own site and the hosts it loads most of its pictures from, comma separated", required: false },
     ],
     toolSlugs: [
       "page-images",
       "html-meta",
+      "render",
       "image-describe",
     ],
+    // polite and allowHosts are listed everywhere but the 402: beside them the
+    // url and question inputs no longer kept their descriptions there.
+    listingOmitsInputs: ["polite", "allowHosts"],
     // The photo question is asked of up to PHOTOS_MAX pictures, each one
     // image-describe answer at its per-picture price (scripts/pack-prices.js).
     toolUnits: { "image-describe": PHOTOS_MAX },
+    // Sold per room page: one page is one call at this price, and
+    // room-types-batch (src/tools/room-types-multi.js) charges it for each page it reads.
+    priceUnit: "room page",
     answerExample: {
       rows: [{
-        name: "Garden Studio", sleeps: "Sleeps 2.", bedrooms: "Garden Studio", beds: "One queen bed.", bathrooms: "not listed", size: "not listed",
-        kitchen: "Full kitchen with a refrigerator, stove and oven.", refrigerator: "Full kitchen with a refrigerator, stove and oven.", stove: "Full kitchen with a refrigerator, stove and oven.", microwave: "not listed",
-        dishwasher: "not listed", washerDryer: "not listed", parking: "Free parking.", sourcePage: "https://agent402.tools/fixtures/sample-rooms.html",
+        name: "Garden Studio", sleeps: 2, bedrooms: 0, beds: "One queen bed.", bathrooms: "not listed", size: "not listed",
+        kitchen: "Full kitchen with a refrigerator, stove and oven.", parking: "Free parking.", sqFt: "not listed",
+        refrigerator: "yes", stove: "yes", oven: "yes", microwave: "not listed", dishwasher: "not listed", coffeeMaker: "not listed", washerDryer: "not listed",
+        balcony: "not listed", whirlpool: "not listed", view: "not listed", sourcePage: "https://agent402.tools/fixtures/sample-rooms.html",
+        features: {
+          sleeps: { value: 2, evidence: "listed", quote: "Sleeps 2." },
+          bedrooms: { value: 0, evidence: "listed", quote: "Garden Studio" },
+          sqFt: { value: "not listed", evidence: "not_listed" },
+          refrigerator: { value: "yes", evidence: "listed", quote: "Full kitchen with a refrigerator, stove and oven." },
+          stove: { value: "yes", evidence: "listed", quote: "Full kitchen with a refrigerator, stove and oven." },
+          oven: { value: "yes", evidence: "listed", quote: "Full kitchen with a refrigerator, stove and oven." },
+          microwave: { value: "not listed", evidence: "not_listed" },
+          dishwasher: { value: "not listed", evidence: "not_listed" },
+          coffeeMaker: { value: "not listed", evidence: "not_listed" },
+          washerDryer: { value: "not listed", evidence: "not_listed" },
+          balcony: { value: "not listed", evidence: "not_listed" },
+          whirlpool: { value: "not listed", evidence: "not_listed" },
+          view: { value: "not listed", evidence: "not_listed" },
+        },
         photoAnswer: { answer: "yes", confidence: "high", image: "https://agent402.tools/fixtures/sample-kitchen.png" },
+        photoShared: false,
       }],
+      resortFee: { state: "not_posted" },
+      parking: { state: "none", quote: "Free parking." },
+      rateOptions: [],
+      discounts: [],
       structuredRooms: [
         { name: "Garden Studio", type: "HotelRoom", occupancy: "2", beds: "1 Queen", amenities: ["Full kitchen", "Free parking"] },
         { name: "Harbor Suite", type: "Suite", occupancy: "4", beds: "1 King; 1 Sleeper sofa", rooms: "1" },
@@ -2097,9 +2129,11 @@ const SKILL_PACKS_ALL = [
     },
     workflow: [
       "Call page-images with the page's URL and includeText: true for the page's visible text and every photo, galleries included.",
-      "Read one row per room type from the text: each value in the page's own words, \"not listed\" where it states nothing.",
+      "Read one row per room type from the text: sleeps and bedrooms as numbers, the size as { min, max } square feet, each appliance, balcony, whirlpool and view as a value from a fixed set with the page's words in features, \"not listed\" where it states nothing.",
+      "Read the resort fee and parking (none, amount or not_posted; self and valet apart), the booking box's rate options and any discount posted with an amount.",
       "Call html-meta on the page's HTML and list the room types its schema.org data publishes (occupancy, beds, size, amenities), as stated.",
-      "When a question is given, call image-describe with it on up to 6 of the page's photos; the answer is yes, no, can't tell or a short phrase, per photo.",
+      "Call render with expand: true to open the page's closed sections, tabs, \"View more\" buttons and room dialogs; what they reveal fills a feature or a term the visible text does not state.",
+      "When a question is given, call image-describe with it on up to 6 of the page's photos; the answer is yes, no, can't tell or a short phrase, per photo, and a photo used for another room type is flagged photoShared.",
     ],
     claudePrompt:
       "List the room types on https://agent402.tools/fixtures/sample-rooms.html with Agent402's room-types skill pack, and ask its photos: Is there a refrigerator? Show a table with each type's sleeps, beds, kitchen and parking, keep \"not listed\" where the page says nothing, and name the source page.",
@@ -3134,7 +3168,7 @@ export function skillsIndex(baseUrl) {
       <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);margin-bottom:14px;">IN CLAUDE</div>
       <h2 style="font-weight:700;font-size:var(--fs-xl);margin:0 0 14px;color:var(--ink);">One tool call, payment handled</h2>
       <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 16px;">Through MCP a pack is a single tool the model can pick. Ask for the job in words - the connector chooses the pack, settles the payment, and returns the ledger.</p>
-      ${codeBlock(`claude mcp add agent402 -s user -- npx -y agent402-mcp@0.22.0
+      ${codeBlock(`claude mcp add agent402 -s user -- npx -y agent402-mcp@0.22.1
 
 <span style="color:var(--on-panel-faint);">"run a security audit on example.com"</span>`, { name: "the install command", html: true, wrap: true, size: "xs", style: "margin:0" })}
     </div>
@@ -3215,7 +3249,9 @@ export function packPageCopy(pack, { stock = STOCK_ON } = {}) {
     const own = trimmed && Object.hasOwn(WITHOUT_STOCK_COPY[pack.slug], src) ? alt[field] : base[field];
     return own ?? pack[src];
   };
-  return { lead: pick("lead"), use: pick("use"), steps: pick("steps") };
+  // chargeNote (optional): how a failed run of the pack is charged, printed
+  // beside the price rather than in the lead.
+  return { lead: pick("lead"), use: pick("use"), steps: pick("steps"), chargeNote: base.chargeNote || "" };
 }
 
 // The "Call it directly" snippet on a pack page. agent402-client is a library
@@ -3261,7 +3297,7 @@ export function skillPackPage(baseUrl, slug, catalog, { mpp = mppOffered() } = {
   const members = [...new Set(pack.toolSlugs)].map((s) => ix.get(s)).filter(Boolean);
   const partsUsd = members.reduce((a, t) => a + usd(t.price), 0);
   const priceNote = packTool && members.length
-    ? `Bought one at a time, these ${members.length} tools cost $${fmtPackUsd(Math.round(partsUsd * 1000) / 1000)} together; the pack is that sum less a 10% bundle discount, rounded up to the $0.001 settlement floor, which is ${e(packTool.price)}.`
+    ? `Bought one at a time, these ${members.length} tools cost $${fmtPackUsd(Math.round(partsUsd * 1000) / 1000)} together; the pack is that sum less a 10% bundle discount, rounded up to the $0.001 settlement floor, which is ${e(packTool.price)}${pack.priceUnit ? ` ${e(packPriceUnit(pack))}` : ""}.`
     : "";
 
   const cell = (s) => `<td style="border:1px solid var(--hairline);padding:10px 12px;vertical-align:top;">${s}</td>`;
@@ -3298,11 +3334,11 @@ ${packTool ? `
 <div class="sk-buy">
   <div class="sk-buy-head">
     <span class="sk-buy-price">${e(packTool.price)}</span>
-    <span class="sk-buy-unit">per call &middot; one payment for the whole workflow</span>
+    <span class="sk-buy-unit">${e(packPriceUnit(pack))} &middot; one payment for the whole workflow</span>
   </div>
   <div class="sk-buy-route">${e(packTool.route)}</div>
   <div style="font-family:var(--font-mono);font-size:var(--fs-sm);margin:8px 0 0;"><a href="/tools/skill-${e(pack.slug)}" style="color:var(--muted);">Sample output + API docs &rarr;</a></div>
-  <p class="sk-buy-note">${pack.toolSlugs.length} tools run server-side in one request: one payment, one response, and a partial-success envelope if a step fails. ${isComputePayable(packTool) ? `Free with proof-of-work (no wallet), or ${e(packTool.price)} in USDC over x402${mpp ? " or MPP" : ""}.` : `Paid in USDC over x402${mpp ? " or MPP" : ""}; this pack has no proof-of-work tier.`}</p>
+  <p class="sk-buy-note">${pack.toolSlugs.length} tools run server-side in one request: one payment, one response, and a partial-success envelope if a step fails. ${isComputePayable(packTool) ? `Free with proof-of-work (no wallet), or ${e(packTool.price)} in USDC over x402${mpp ? " or MPP" : ""}.` : `Paid in USDC over x402${mpp ? " or MPP" : ""}; this pack has no proof-of-work tier.`}${copy.chargeNote ? ` ${e(copy.chargeNote)}` : ""}</p>
 </div>` : ""}
 
 <h2 style="font-weight:700;font-size:var(--fs-xl);margin-top:40px;letter-spacing:-.01em;">When to use this pack</h2>
@@ -3330,7 +3366,7 @@ ${packTool ? `
 ${codeBlock(`${e(packClientSnippet(packTool.slug, Object.fromEntries((pack.promptArgs || []).map((a) => [a.name, a.substitute ?? "..."]))))}`, { name: "the client code", html: true, style: "margin-top:12px" })}` : ""}
 
 <h2 style="font-weight:700;font-size:var(--fs-xl);margin-top:40px;letter-spacing:-.01em;">Run it in Claude</h2>
-${codeBlock(`claude mcp add agent402 -s user -- npx -y agent402-mcp@0.22.0`, { name: "the install command", html: true, style: "margin-top:12px" })}
+${codeBlock(`claude mcp add agent402 -s user -- npx -y agent402-mcp@0.22.1`, { name: "the install command", html: true, style: "margin-top:12px" })}
 <p style="color:var(--muted);font-size:var(--fs-base);margin-top:12px;">Then paste this prompt:</p>
 ${codeBlock(pack.claudePrompt, { name: "the prompt", wrap: true, style: "margin:14px 0" })}
 
@@ -3609,6 +3645,7 @@ export function rankSkillPacks(query, { k = 2, baseUrl = "", minScore = 4, toolP
       route: `/api/skill/${p.slug}`,
       callUrl: baseUrl ? `${baseUrl}/api/skill/${p.slug}` : `/api/skill/${p.slug}`,
       price: priceLabel,
+      ...(p.priceUnit ? { priceUnit: packPriceUnit(p) } : {}),
       // Name the trade-off rather than just the headline: the bundle is one
       // payment, one round trip and partial-success handling, but for almost
       // every pack the same tools cost less bought individually. Stating both

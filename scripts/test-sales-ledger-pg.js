@@ -358,7 +358,9 @@ try {
     // The mirror here still holds 0xfile1 ($0.001, x402 on Base), deleted from the table above; every other line is the same.
     const rest = (b) => JSON.stringify(b.sources.filter((s) => s.source !== "x402"));
     ok(rest(fresh.bs.allTime) === rest(here.allTime) && line(here.allTime, "x402").sales - line(all, "x402").sales === 1 && Math.abs(line(here.allTime, "x402").usd - line(all, "x402").usd - 0.001) < 1e-9, "a fresh process reads the same breakdown from the table as this process's mirror, less the row only the mirror holds");
-    ok(line(all, "cashcat").sales === 1 && line(all, "cashcat").tokenAmount === "0.125" && line(all, "aws").sales === 1 && line(all, "aws").usd === 0.003, `the CASHCAT token amount and the AWS line come back from Postgres (${JSON.stringify([line(all, "cashcat"), line(all, "aws")])})`);
+    const rh = line(all, "x402").byChain.find((c) => c.chain === "robinhood");
+    const cc = rh?.byAsset?.find((a) => a.asset === "CASHCAT");
+    ok(!line(all, "cashcat") && cc?.sales === 1 && cc.tokenAmount === "0.125" && cc.usd === 0.005 && rh.byAsset.reduce((n, a) => n + a.sales, 0) === rh.sales && line(all, "aws").sales === 1 && line(all, "aws").usd === 0.003, `the CASHCAT sub-row under Robinhood Chain (token amount, dollars at sale) and the AWS line come back from Postgres (${JSON.stringify([rh, line(all, "aws")])})`);
     ok(line(all, "credits").packsSold.sales === 1 && line(all, "credits").spent.sales === 1 && line(all, "credits").usd === 0.25 && all.usd === fresh.rev, `the pack is shown, not counted, and the total is the summary's external revenue (${all.usd} vs ${fresh.rev})`);
     ok(!JSON.stringify(fresh.bs).includes("awspay-pg-1"), "the breakdown carries no AWS payment id");
   }

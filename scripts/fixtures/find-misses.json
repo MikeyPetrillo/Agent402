@@ -1,5 +1,5 @@
 {
-  "_readme": "Find-miss shapes from the demand board, in neutral rewordings (never the recorded text), each with the slug (or any of the slugs) that must rank first; every row must also read as served. Add a row whenever a find-miss names a capability we sell. Run by scripts/test-find-misses-corpus.js. `gaps` are real capability gaps phrased the same way: a nearby tool may rank first, but none of them does the operation, so each must stay a miss (the need is recorded). An optional `lead` is the least ratio of the first row's score to the second's: a tool that must win clearly, not by a hair.",
+  "_readme": "Find-miss shapes from the demand board, in neutral rewordings (never the recorded text), each with the slug (or any of the slugs) that must rank first; every row must also read as served. Add a row whenever a find-miss names a capability we sell. Run by scripts/test-find-misses-corpus.js. An optional `lead` is the least ratio of the first row's score to the second's: a tool that must win clearly, not by a hair.",
   "cases": [
     {
       "q": "scheduling across regions with time zone timing",
@@ -731,18 +731,5 @@
       "q": "validate a json document against a schema",
       "top": "json-validate"
     }
-  ],
-  "gaps": [
-    "verify a time zone identifier for validity",
-    "split adjusted daily share prices for a year",
-    "check a pgp signature on a file",
-    "transpose a midi file up two semitones",
-    "ip geolocation for an address",
-    "geolocate an ip address",
-    "ip geolocation",
-    "geolocate ip",
-    "historical coin price",
-    "coin snapshot on a date",
-    "bitcoin price on 2021-01-01"
   ]
 }

@@ -12,7 +12,9 @@
 //                relayer, our credentials refused, our requirements, a
 //                facilitator's HTTP error, a billing limit on this server's
 //                account, a settle chain that ended unconfirmed
-//                (settlement_unconfirmed). Never counted against the wallet.
+//                (settlement_unconfirmed). Never counted against the wallet;
+//                one exception toward settling its next runs first below
+//                (SETTLE_FIRST_COUNTED_CODES).
 //   "unknown"    neither: a revert or failed simulation that names no
 //                balance, a bare settlement_failed, a 402 with no receipt, a
 //                settle still pending. Counted against the wallet at a higher
@@ -112,6 +114,24 @@ export function settleFailureFault({ receipt = null, raw = null, network = null 
   if (isFacilitatorBillingRefusal(code) || isFacilitatorBillingRefusal(text)) return "not-buyer";
   if (isBalanceShortfallText(text, net)) return "buyer";
   return "unknown";
+}
+
+// SETTLE FIRST, one named exception: a settle that ended without showing
+// whether the transfer was sent (settlement_unconfirmed: the transfer may
+// still land, and is booked owed when it does) is not the buyer's fault and
+// never counts toward refusing the wallet, but it does count toward settling
+// the wallet's next runs first, as a buyer-caused failure does (owner
+// decision, 2.27.4). Other facilitator, network or server failures (an
+// answer that shows nothing was sent, a relayer or server failure) and an
+// unknown cause do not. Nobody is refused for it: the
+// wallet pays before its next work runs.
+export const SETTLE_FIRST_COUNTED_CODES = Object.freeze(["settlement_unconfirmed"]);
+/** True when a failed settle's receipt (or the facilitator's raw reason)
+ *  names a code on SETTLE_FIRST_COUNTED_CODES. Pure. */
+export function countsTowardSettleFirst({ receipt = null, raw = null } = {}) {
+  const code = String(receipt?.errorReason || "").trim();
+  const rawReason = typeof raw?.errorReason === "string" ? raw.errorReason.trim() : "";
+  return SETTLE_FIRST_COUNTED_CODES.includes(code) || SETTLE_FIRST_COUNTED_CODES.includes(rawReason);
 }
 
 // The Tempo gate's refusal classes (src/mpp-tempo.js TEMPO_REFUSAL_CLASSES),

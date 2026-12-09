@@ -73,6 +73,9 @@ export const EVM_RUN_SECONDS = Object.freeze({
   // The large site crawl: a 150 s crawl budget (src/tools/crawl-large-kit.js
   // LARGE.TOTAL_MS) plus its last pages' parse and the answer.
   "site-crawl-large": 180,
+  // room-types-batch: a 220 s budget of room pages (src/tools/room-types-multi.js
+  // MULTI.TOTAL_MS) plus its answer; capped by the client slack either way.
+  "room-types-batch": 240,
 });
 
 /** A route's run seconds: its own EVM_RUN_SECONDS entry, else, for a skill

@@ -8,7 +8,8 @@
 //   3. an oversized, private, disallowed or non-image address is a named row,
 //      never a model call; a call with no answer at all is an error;
 //   4. a failed picture is not charged on upto or credits;
-//   5. rows carry the page's own words or "not listed", and the source page.
+//   5. rows carry values read from the page's own words or "not listed", and
+//      the source page (their typed fields: scripts/test-room-rows.js).
 // The price against the cost table is test-pricing-margin.js's.
 //
 //   node scripts/test-image-describe.js
@@ -140,8 +141,8 @@ const K = "https://h.example/kitchen.png", B = "https://h.example/bed.png";
   const text = "# Rooms & Suites\nWe have rooms with a dishwasher somewhere.\n### Sea Suite\nSleeps 6. Fully equipped kitchen. No dishwasher. Hair dryer.\n### Garden Room\nTwo queen beds.\nFree parking\n## Real Estate Investment\nOwn a condo with a washer.\n";
   const { rows } = roomRows({ text, title: "Hotel", sourcePage: "https://h.example/rooms" });
   ok(rows.map((r) => r.name).join() === "Sea Suite,Garden Room" && rows.every((r) => r.sourcePage === "https://h.example/rooms" && ROW_FIELDS.every((f) => typeof r[f] === "string" && r[f])), `one row per type, each naming its source page (${rows.map((r) => r.name)})`);
-  ok(rows[0].dishwasher === "No dishwasher." && rows[0].washerDryer === NOT_LISTED && rows[0].parking === NOT_LISTED && rows[1].kitchen === NOT_LISTED && rows[1].parking === "Free parking" && rows[1].washerDryer === NOT_LISTED, `a value is the page's own words, a hair dryer is no dryer, and nothing leaks from another section (${JSON.stringify(rows[0])})`);
-  ok(roomRows({ text: "Lovely place. Dishwasher and washer.", title: "Loft 9", sourcePage: "u" }).rows[0].washerDryer.includes("washer") && roomRows({ text: "", title: "", sourcePage: "u" }).rows[0].kitchen === NOT_LISTED, "a page with no type headings is one row; an empty one lists nothing");
+  ok(rows[0].dishwasher === "no" && rows[0].features.dishwasher.quote === "No dishwasher." && rows[0].washerDryer === NOT_LISTED && rows[0].parking === NOT_LISTED && rows[1].kitchen === NOT_LISTED && rows[1].parking === "Free parking" && rows[1].washerDryer === NOT_LISTED, `a value is read from the page's own words (kept in the feature's quote), a hair dryer is no dryer, and nothing leaks from another section (${JSON.stringify(rows[0])})`);
+  ok(roomRows({ text: "Lovely place. Dishwasher and washer.", title: "Loft 9", sourcePage: "u" }).rows[0].washerDryer === "yes" && roomRows({ text: "", title: "", sourcePage: "u" }).rows[0].kitchen === NOT_LISTED, "a page with no type headings is one row; an empty one lists nothing");
   const t0 = performance.now();
   roomRows({ text: `### Suite\n${"king bed up to ".repeat(2_700)}`, title: "x", sourcePage: "u" }); roomRows({ text: "### King suite\n".repeat(2_600), title: "x", sourcePage: "u" }); roomRows({ text: "9".repeat(40_000), title: "x", sourcePage: "u" });
   ok(performance.now() - t0 < 250, `hostile page text is read in bounded time (${Math.round(performance.now() - t0)} ms)`);
@@ -167,7 +168,7 @@ const K = "https://h.example/kitchen.png", B = "https://h.example/bed.png";
   let deep = {}; for (let i = 0; i < 5_000; i++) deep = { child: deep };
   ok(structuredRooms(deep).rooms.length === 0 && structuredRooms(null).rooms.length === 0 && structuredRooms("x").rooms.length === 0, "a deep or non-object block reads as no rooms");
   const withMeta = roomTypesAnswer({}, { "page-images": { url: "u", finalUrl: "u", title: "t", text: "### Sea Suite\nSleeps 6.", images: [], notReached: [] }, "html-meta": { jsonLd: ld } });
-  ok(withMeta.structuredRooms.length === 2 && withMeta.structuredRoomsPartial.returned === 2 && withMeta.rows[0].sleeps === "Sleeps 6.", "the pack's answer carries the structured rooms beside the text rows");
+  ok(withMeta.structuredRooms.length === 2 && withMeta.structuredRoomsPartial.returned === 2 && withMeta.rows[0].sleeps === 6, "the pack's answer carries the structured rooms beside the text rows");
 }
 // --- findable ----------------------------------------------------------------------------
 ok(["what is in this photo", "is there x in this picture", "image understanding", "what's in the image?", "how many dogs are in this photo"].every(picturesAsked) && !["extract text from this image", "what text is in this image", "what colors are in this picture", "search for photos of cats", "generate a picture of a dog", "what is x402", "crop this image", "convert this photo to png", "image search"].some(picturesAsked), "a question about a picture is read as image understanding; every other picture task is not");

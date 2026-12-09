@@ -121,10 +121,25 @@ for (const name of ["anthropic-tools", "openai-tools", "llamaindex", "strands"])
     ok(typeof m.agent402Toolkit === "function" && m.agent402Toolkit === m.agent402Tools && m.default === m.agent402Tools, `${name}: agent402Toolkit and agent402Tools are one function`);
   }
   {
+    // The whole catalog (fullCatalog) reads both surfaces: /api/pricing keeps
+    // the compute-payable tools, one here.
     const h = stubHost({ "/openapi.json": 1, "/api/pricing": 2 });
-    const out = await withGlobalFetch(h.fetchImpl, () => agent402Tools({ baseUrl: BASE }));
+    const out = await withGlobalFetch(h.fetchImpl, () => agent402Tools({ baseUrl: BASE, fullCatalog: true }));
     ok(out.tools.length === 1 && h.counts["/openapi.json"] === 2 && h.counts["/api/pricing"] === 3,
-      `${name}: tools build through shed 503s on both surfaces (${out.tools.length} tools)`);
+      `${name}: the full catalog builds through shed 503s on both surfaces (${out.tools.length} tools)`);
+  }
+  {
+    // The default set: the three catalog tools (the stub lists no flagship),
+    // built through a shed /openapi.json with no /api/pricing read, and each
+    // catalog tool's own read retries a shed 503 too.
+    const h = stubHost({ "/openapi.json": 1, "/api/find": 1, "/api/pricing": 1 });
+    const out = await withGlobalFetch(h.fetchImpl, () => agent402Tools({ baseUrl: BASE }));
+    ok(out.tools.length === 3 && h.counts["/openapi.json"] === 2 && !h.counts["/api/pricing"],
+      `${name}: the default set builds through a shed 503 and reads no pricing (${out.tools.length} tools)`);
+    const found = await withGlobalFetch(h.fetchImpl, () => out.execute("catalog_find", { task: "hash" }));
+    const searched = await withGlobalFetch(h.fetchImpl, () => out.execute("catalog_search", { query: "hash" }));
+    ok(h.counts["/api/find"] === 2 && h.counts["/api/pricing"] === 2 && found && searched,
+      `${name}: catalog_find and catalog_search answer after one shed 503 each (find ${h.counts["/api/find"]}, pricing ${h.counts["/api/pricing"]})`);
   }
   {
     const h = stubHost({ "/openapi.json": Infinity });

@@ -86,7 +86,7 @@ promoSwitch(false);
   await cr.createCheckout(PACK, { email: "a@x.com", ip: "203.0.113.1" });
   const cOff = creates.pop();
   ok(!creditsCryptoOn() && creditsPayPhrase() === "card", "crypto switch off: credits are bought by card");
-  same(cOff.excluded_payment_method_types, ["crypto"], "crypto switch off: the pack checkout excludes the stablecoin method");
+  same(cOff.excluded_payment_method_types, ["crypto", "affirm", "afterpay_clearpay", "alma", "billie", "klarna", "scalapay", "sequra", "sunbit", "zip"], "crypto switch off: the pack checkout excludes the stablecoin method and the pay later methods");
   const pageOff = creditsPage(B, true);
   ok(/^Buy credits once by card and get a key/.test(ledeOf(pageOff)) && / by card, get a key/.test(metaOf(pageOff)) && !/crypto|USDC/.test(ledeOf(pageOff) + metaOf(pageOff)), "crypto switch off: the credits page says card only");
   ok(/balance by card\./.test(consent()) && />Buy by card</.test(consent()) && !/crypto/.test(consent()), "crypto switch off: the connector sign-in says card only");
@@ -94,9 +94,11 @@ promoSwitch(false);
   process.env.CREDITS_CRYPTO = "on";
   await cr.createCheckout(PACK, { email: "a@x.com", ip: "203.0.113.1" });
   const cOn = creates.pop();
-  ok(creditsCryptoOn() && !("excluded_payment_method_types" in cOn), "crypto switch on: the pack checkout offers the stablecoin method");
+  ok(creditsCryptoOn() && !cOn.excluded_payment_method_types.includes("crypto"), "crypto switch on: the pack checkout offers the stablecoin method");
+  same(cOn.excluded_payment_method_types, ["affirm", "afterpay_clearpay", "alma", "billie", "klarna", "scalapay", "sequra", "sunbit", "zip"], "crypto switch on: the pack checkout still excludes the pay later methods");
   const { excluded_payment_method_types: _x, ...offRest } = cOff;
-  same(cOn, offRest, "crypto switch on: every other session parameter is the one the switch-off checkout sends");
+  const { excluded_payment_method_types: _y, ...onRest } = cOn;
+  same(onRest, offRest, "crypto switch on: every other session parameter is the one the switch-off checkout sends");
   const pageOn = creditsPage(B, true);
   ok(/^Buy credits once by card or crypto \(USDC\) and get a key/.test(ledeOf(pageOn)), "crypto switch on: the credits lede says card or crypto (USDC)");
   const meta = metaOf(pageOn);
@@ -212,14 +214,25 @@ const tuOn = creates.pop();
 const { allow_promotion_codes: tuFlag, ...tuRest } = tuOn;
 ok(!("allow_promotion_codes" in tuOff) && tuFlag === true, "top-up checkout: a code field only with the switch on");
 same(tuRest, tuOff, "top-up checkout: every other parameter is unchanged by the switch");
-same(tuOff.excluded_payment_method_types, ["crypto"], "top-up checkout, crypto switch off: the stablecoin method is excluded");
+same(tuOff.excluded_payment_method_types, ["crypto", "affirm", "afterpay_clearpay", "alma", "billie", "klarna", "scalapay", "sequra", "sunbit", "zip"], "top-up checkout, crypto switch off: the stablecoin method and the pay later methods are excluded");
 process.env.CREDITS_CRYPTO = "on";
 await cr.createTopupCheckout(base.keyId, "tu@x.com", "credits-5", { ip: "203.0.113.2" });
 const tuCrypto = creates.pop();
 delete process.env.CREDITS_CRYPTO;
 const { excluded_payment_method_types: _tuX, ...tuOffRest } = tuOff;
-ok(!("excluded_payment_method_types" in tuCrypto), "top-up checkout, crypto switch on: the stablecoin method is offered");
-same({ ...tuCrypto, allow_promotion_codes: undefined }, { ...tuOffRest, allow_promotion_codes: undefined }, "top-up checkout, crypto switch on: every other parameter is unchanged");
+ok(!tuCrypto.excluded_payment_method_types.includes("crypto"), "top-up checkout, crypto switch on: the stablecoin method is offered");
+same(tuCrypto.excluded_payment_method_types, ["affirm", "afterpay_clearpay", "alma", "billie", "klarna", "scalapay", "sequra", "sunbit", "zip"], "top-up checkout, crypto switch on: the pay later methods are still excluded");
+{
+  // Every buy now, pay later type Stripe's Checkout takes in
+  // excluded_payment_method_types (API 2026-11-18) is excluded from both
+  // credits checkouts; Link and cards never are.
+  const { CREDITS_EXCLUDED_PAY_LATER } = await import("../src/credits-sales.js");
+  const STRIPE_PAY_LATER = ["affirm", "afterpay_clearpay", "alma", "billie", "klarna", "scalapay", "sequra", "sunbit", "zip"];
+  ok(STRIPE_PAY_LATER.every((t) => CREDITS_EXCLUDED_PAY_LATER.includes(t) && tuOff.excluded_payment_method_types.includes(t) && tuCrypto.excluded_payment_method_types.includes(t))
+    && !CREDITS_EXCLUDED_PAY_LATER.includes("link") && !CREDITS_EXCLUDED_PAY_LATER.includes("card"), "every pay later type is excluded from the top-up checkout with the crypto switch off and on (the pack checkout reads the same list, above); link and card are not");
+}
+const { excluded_payment_method_types: _tuY, ...tuCryptoRest } = tuCrypto;
+same({ ...tuCryptoRest, allow_promotion_codes: undefined }, { ...tuOffRest, allow_promotion_codes: undefined }, "top-up checkout, crypto switch on: every other parameter is unchanged");
 const T = CREDIT_PACKS["credits-5"].cents;
 sessions.cs_tu = { ...sessions[session("cs_tu", { email: "tu@x.com", total: T / 5, promo: "promo_TOPUP" })], metadata: { credits_pack: "credits-5", credits_topup: base.keyId, credits_account: "tu@x.com", terms: "t" } };
 const tu = await cr.claim("cs_tu");

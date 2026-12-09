@@ -270,7 +270,7 @@ t node scripts/test-leaderboard-page.js
 # MPP index self-serve registration + snapshot honesty tests (offline)
 t node scripts/test-mpp-index.js
 
-# @step 3: Offline suites (46 scripts, one process each)
+# @step 3: Offline suites (47 scripts, one process each)
 # Ledger-backed rail transfers (empty ledger must fall back, never render zero)
 t node scripts/test-ledger-recent.js
 # The shared HTML escapers escape the single quote; leaderboard notes are escaped per note
@@ -354,6 +354,8 @@ t node scripts/test-mpp-subscription-key-lifetime.js
 t node scripts/test-mpp-subscription-screen.js
 # A settled first subscription payment with no record of ours is booked owed or rebuilt, never lost (offline, real refund ledger)
 t node scripts/test-mpp-subscription-activation-owed.js
+# Subscription reuse refuses a credential signed by an original key Tempo retired (T14); an unreadable chain read refuses (offline, stub chain)
+t node scripts/test-mpp-subscription-retired-key.js
 # Subscription gas sponsor: a rolling 24 h count and fee ceiling refuses a sponsored send past it before the RPC (offline, stub RPC)
 t node scripts/test-tempo-sponsor-ceiling.js
 # Tempo gas sponsorship for per-call payments: decided per challenge, every limit yields the ordinary challenge, unproven senders declined, sends booked (offline, stub RPC)
@@ -361,7 +363,7 @@ t node scripts/test-tempo-gas-sponsorship.js
 # Tempo buyer: a minted credential must move exactly the capped quote to the checked recipient, refused before it is sent; our paying scripts sign tempo/charge under the per-call
 t node scripts/test-tempo-credential-check.js
 
-# @step 4: Offline suites (50 scripts, one process each)
+# @step 4: Offline suites (51 scripts, one process each)
 # MPP leaderboard (live-offer recipients via mppx codec, one batched Tempo getLogs per chunk, grouping/ranking/priming, split-on-error + stale-keeps-previous, page badges - offline)
 t node scripts/test-mpp-leaderboard.js
 # Agent-kit tests (token-count, text-chunk, json-validate, jsonl)
@@ -428,6 +430,8 @@ t node scripts/test-chain-list-copy.js
 t node scripts/test-package-readme-claims.js
 # Meta-tool adapters: default per-call ceiling, opt-in daily limit, both before the payment fetch; proof-of-work difficulty bound and yielding search (offline stub)
 t node scripts/test-meta-adapter-caps.js
+# Catalog-listing adapters: the default set (three catalog tools and the connector's flagships, under 128), the fullCatalog opt-in, the generated catalog-tools.js copies and the catalog tools' runner (offline stub)
+t node scripts/test-adapter-catalog-tools.js
 # Published packages ship TypeScript declarations: types conditions, strict nodenext consumers compile, runtime and declared exports agree, a misuse fails (offline, typescript)
 t node scripts/test-package-types.js
 # Package renames: each new name at its version, each earlier name's forwarding release exports the same names and warns once, no published name carries another party's mark, the publish job orders them (offline)

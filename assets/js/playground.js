@@ -208,10 +208,14 @@
          its own link (never inside a disabled button). */
       var paid=document.createElement('p');
       paid.className='pg-paid';
-      paid.textContent='This tool is paid per call'+(t.price?' ('+t.price+')':'')+' and runs from an agent with a wallet, not in this page. ';
+      /* Credits are named only while the server sells them (data-credits,
+         rendered from creditsSalesEnabled() in src/playground.js). */
+      var wrapEl=document.querySelector('.pg-wrap');
+      var credits=!!(wrapEl&&wrapEl.getAttribute('data-credits')==='1');
+      paid.textContent='This tool is paid per call'+(t.price?' ('+t.price+')':'')+' and runs from an agent with a wallet'+(credits?' or a credits key':'')+', not in this page. ';
       var lnk=document.createElement('a');
-      lnk.href='/integrations';
-      lnk.textContent='Set up a wallet →';
+      lnk.href='/start';
+      lnk.textContent='Add to your agent →';
       paid.appendChild(lnk);
       info.appendChild(paid);
     }

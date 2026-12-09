@@ -264,7 +264,7 @@ jobs:
       reason: ${{ steps.gate.outputs.reason }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
@@ -309,7 +309,7 @@ jobs:
       PUBLIC_LOG: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       - name: Install dependencies
@@ -582,7 +582,7 @@ jobs:
       MAX_SPEND_USD: "8"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       - name: Install dependencies
@@ -607,7 +607,7 @@ jobs:
       TARGET_URL: https://agent402.tools
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       - name: Install dependencies
@@ -645,7 +645,7 @@ jobs:
       SLUGS: ${{ vars.BAZAAR_REGISTER_SLUGS || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       - name: Install dependencies
@@ -679,7 +679,7 @@ jobs:
       MAX_SPEND_USD: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       - name: Install dependencies
@@ -707,7 +707,7 @@ jobs:
       PUBLIC_LOG: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       - name: Install dependencies
@@ -820,7 +820,7 @@ jobs:
       PUBLIC_LOG: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       - name: Install dependencies
@@ -854,7 +854,7 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       - name: Build the SBOMs
@@ -942,7 +942,7 @@ jobs:
         # at the head.
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           # Restores ~/.npm keyed on package-lock.json. `npm ci` still runs and
@@ -1006,7 +1006,7 @@ jobs:
       # this proves it against OpenClaw. It found the manifest refusal
       # (configSchema) and the auto-primary context overflow that 0.1.0-0.2.0
       # shipped with. npm registry only; no money moves.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
       - name: OpenClaw provider plugin against a REAL OpenClaw install
@@ -1032,7 +1032,7 @@ jobs:
         run: node openclaw/test-real-install.js
       # The pinned host (2026.9.x and later) requires Node >= 24.16, the line
       # the lane itself runs, set again here before the steps that follow.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       # agent402-actions-plugin against a REAL elizaOS runtime (2026-09-15): the
@@ -1084,7 +1084,7 @@ jobs:
       # scripts/test-doc-claims.js): their standalone suites run once on that
       # line, and the lane's own Node is restored right after. No install runs
       # here; the suites read the node_modules the lane already has.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - name: Published packages on their Node floor (tollbooth, MCP setup, OpenClaw plugin, receipt verifier, TLS distrust; offline)
@@ -1096,7 +1096,7 @@ jobs:
           node openclaw/test.js
           node receipt-verify/test.js
           node scripts/test-tls-distrust.js
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       - name: Live visualizer tests (services/live, offline)
@@ -1178,7 +1178,7 @@ jobs:
       FRED_API_KEY_V2: ${{ secrets.FRED_API_KEY_V2 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           # Restores ~/.npm keyed on package-lock.json. `npm ci` still runs and
@@ -1266,10 +1266,10 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (29 scripts, one process each)
+      - name: Offline suites (30 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a3 1
 
-      - name: Offline suites (47 scripts, one process each)
+      - name: Offline suites (48 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a3 2
 
   test-unit-a2:
@@ -1328,7 +1328,7 @@ jobs:
       FRED_API_KEY_V2: ${{ secrets.FRED_API_KEY_V2 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           # Restores ~/.npm keyed on package-lock.json. `npm ci` still runs and
@@ -1472,7 +1472,7 @@ jobs:
         if: matrix.shard == 1
         run: node scripts/test-payment-guide.js
 
-      - name: Offline suites (55 scripts, one process each)
+      - name: Offline suites (56 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a2 6
 
   test-unit-a4:
@@ -1520,7 +1520,7 @@ jobs:
       FRED_API_KEY_V2: ${{ secrets.FRED_API_KEY_V2 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           # Restores ~/.npm keyed on package-lock.json. `npm ci` still runs and
@@ -1625,7 +1625,7 @@ jobs:
 
       - name: OCR language data for the OCR suites (pinned, hash-checked; the server never downloads it)
         run: node scripts/fetch-tessdata.js tessdata eng spa fra deu
-      - name: Offline suites (46 scripts, one process each)
+      - name: Offline suites (47 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a4 3
 
       - name: Socket supply-chain scan (dependency behaviour, not just versions)
@@ -1634,7 +1634,7 @@ jobs:
           SOCKET_API_TOKEN: ${{ secrets.SOCKET_API_TOKEN }}
         run: node scripts/socket-check.js
 
-      - name: Offline suites (50 scripts, one process each)
+      - name: Offline suites (51 scripts, one process each)
         env:
           # scripts/test-package-registry-sync.js: an npm version this run publishes is pending, not owed.
           AGENT402_PUBLISH_RUN: ${{ needs.markers.outputs.publish == 'true' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'publish') }}
@@ -1711,7 +1711,7 @@ jobs:
       FRED_API_KEY_V2: ${{ secrets.FRED_API_KEY_V2 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           # Restores ~/.npm keyed on package-lock.json. `npm ci` still runs and
@@ -1860,7 +1860,7 @@ jobs:
       FRED_API_KEY_V2: ${{ secrets.FRED_API_KEY_V2 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           # Restores ~/.npm keyed on package-lock.json. `npm ci` still runs and
@@ -1953,7 +1953,7 @@ jobs:
       FRED_API_KEY_V2: ${{ secrets.FRED_API_KEY_V2 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           # Restores ~/.npm keyed on package-lock.json. `npm ci` still runs and
@@ -2074,7 +2074,7 @@ jobs:
       FRED_API_KEY_V2: ${{ secrets.FRED_API_KEY_V2 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           # Restores ~/.npm keyed on package-lock.json. `npm ci` still runs and
@@ -2120,7 +2120,7 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (60 scripts, one process each)
+      - name: Offline suites (62 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-b4 1
 
       - name: "Redis integration (the REAL client against a REAL server — cap-of-1, refund, cache round trip; the gap that made a redis major bump undecidable)"
@@ -2143,7 +2143,7 @@ jobs:
         if: matrix.shard == 1
         run: X402_INDEX_CRAWL=off node scripts/test-crawl-robots.js
 
-      - name: Offline suites (171 scripts, one process each)
+      - name: Offline suites (174 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-b4 3
 
   test-unit-d:
@@ -2179,7 +2179,7 @@ jobs:
       FRED_API_KEY_V2: ${{ secrets.FRED_API_KEY_V2 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           # Restores ~/.npm keyed on package-lock.json. `npm ci` still runs and
@@ -2228,7 +2228,7 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (278 scripts, one process each)
+      - name: Offline suites (284 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-d 1
 
       - name: Search-kit tests (Brave web/news/images/suggest — validation always runs; live calls opt-in via BRAVE_LIVE_TEST=1, otherwise paid-canary covers post-deploy)
@@ -2237,7 +2237,7 @@ jobs:
         env:
           BRAVE_API_KEY: ${{ secrets.BRAVE_API_KEY }}
 
-      - name: Offline suites (50 scripts, one process each)
+      - name: Offline suites (51 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-d 2
 
       - name: Crawl revalidates instead of re-downloading (ETag/If-None-Match, 304 is success not an upstream error - offline)
@@ -2338,7 +2338,7 @@ jobs:
       FRED_API_KEY_V2: ${{ secrets.FRED_API_KEY_V2 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           # Restores ~/.npm keyed on package-lock.json. `npm ci` still runs and
@@ -2536,7 +2536,7 @@ jobs:
       FRED_API_KEY_V2: ${{ secrets.FRED_API_KEY_V2 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           # Restores ~/.npm keyed on package-lock.json. `npm ci` still runs and
@@ -2817,7 +2817,7 @@ jobs:
       FRED_API_KEY_V2: ${{ secrets.FRED_API_KEY_V2 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           # Restores ~/.npm keyed on package-lock.json. `npm ci` still runs and
@@ -2890,7 +2890,7 @@ jobs:
       FRED_API_KEY_V2: ${{ secrets.FRED_API_KEY_V2 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           # Restores ~/.npm keyed on package-lock.json. `npm ci` still runs and
@@ -3159,7 +3159,7 @@ jobs:
       FRED_API_KEY_V2: ${{ secrets.FRED_API_KEY_V2 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           # Restores ~/.npm keyed on package-lock.json. `npm ci` still runs and
@@ -3345,6 +3345,9 @@ jobs:
       - name: A refused redirect of the page's navigation answers 400; one proxy refusal text (real Chromium)
         run: node scripts/test-render-redirect-refusal.js
 
+      - name: render expand opens sections, tabs, View more and dialogs; never leaves the page or reaches a private host (real Chromium)
+        run: node scripts/test-render-expand.js
+
       - name: Browser sessions bound to the payer, guarded egress, bounds and hang-up close (real Chromium)
         run: node scripts/test-browser-session.js
 
@@ -3486,7 +3489,7 @@ jobs:
       FRED_API_KEY_V2: ${{ secrets.FRED_API_KEY_V2 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
@@ -3564,7 +3567,7 @@ jobs:
       FRED_API_KEY_V2: ${{ secrets.FRED_API_KEY_V2 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
@@ -3708,7 +3711,7 @@ jobs:
       FRED_API_KEY_V2: ${{ secrets.FRED_API_KEY_V2 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
@@ -3747,6 +3750,46 @@ jobs:
       - name: Offline suites (35 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-c2 1
 
+      # The publish gate's package audit, as a dry run on every dev-branch push
+      # (skipped on main, where the publish gate runs it for real on a release):
+      # each published npm package is packed, installed from the tarball into
+      # an empty directory, audited, and its README compared with the one
+      # published at the same version. An unbumped README or a tarball that does
+      # not install fails here, before the release; a high or critical advisory
+      # is a warning here (PACKAGE_AUDIT_DRY_RUN=1) and fails only the release.
+      # Read-only against the registry; an unreachable registry warns. Every
+      # secret-mapped credential is blanked: it installs from the registry
+      # (scripts/test-ci-secretless-install.js).
+      - name: Publish gate dry run (packed tarball installs, README as published)
+        if: github.ref != 'refs/heads/main'
+        timeout-minutes: 15
+        env:
+          PACKAGE_AUDIT_DRY_RUN: "1"
+          BURNER_KEY: ""
+          POW_SECRET: ""
+          CDP_API_KEY_ID: ""
+          CDP_API_KEY_SECRET: ""
+          ROBINHOOD_FACILITATOR_URL_SECRET: ""
+          SOLANA_BURNER_KEY: ""
+          AGENT_KEY: ""
+          UPSTREAM_COSTS_JSON: ""
+          BRAVE_API_KEY: ""
+          FRED_API_KEY: ""
+          FRED_API_KEY_V2: ""
+          SOCKET_API_TOKEN: ""
+          OPEN_METEO_API_KEY: ""
+          BLS_API_KEY: ""
+          COINGECKO_API_KEY: ""
+          TEST_PAYER_STELLAR_SECRET: ""
+          CLAWHUB_TOKEN: ""
+          RAILWAY_API_TOKEN: ""
+          CDP_KEY_ID: ""
+          CDP_KEY_SECRET: ""
+          MPP_SECRET_KEY: ""
+          INDEXNOW_KEY: ""
+          MCP_REGISTRY_PRIVATE_KEY: ""
+        run: node scripts/test-package-audit.js
+
   publish-gate:
     # Every per-package gate that used to run INSIDE the publish job. It is a
     # separate job for one reason: these gates execute third-party code (a
@@ -3780,7 +3823,7 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       # NOTE: this job and the test lanes are the ONLY installs that still run
@@ -3999,7 +4042,7 @@ jobs:
       id-token: write   # GitHub OIDC: npm trusted publishing
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
@@ -4442,10 +4485,16 @@ jobs:
 
   probe:
     needs: markers
-    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'probe' || needs.markers.outputs.probe == 'true'
+    # main only: the production environment admits main, so a [probe] marker
+    # on the dev branch would otherwise start a job its environment refuses.
+    if: (github.event_name == 'workflow_dispatch' && inputs.mode == 'probe' || needs.markers.outputs.probe == 'true') && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     # Read-only diagnostics, a few minutes; the bound stops a hung read.
     timeout-minutes: 30
+    # It reads the Railway token, a deploy secret, which lives in the
+    # production environment only (scripts/test-deploy-secrets-environment.js),
+    # so the probe runs where that environment's branch policy admits: main.
+    environment: "agent402 / production"
     env:
       RAILWAY_API_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
       # The project id is KNOWN (repo var). Railway's `projects` listing query
@@ -5212,7 +5261,7 @@ jobs:
       # imports src/mcp-flagship.js, which imports a package. Removing it passed
       # a first glance and was caught by test-ci-gating's transitive import walk
       # before it shipped (2026-08-25). Cache the fetch instead of skipping it.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
@@ -5741,7 +5790,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       # Read the way the registry reads it (its headers, no redirect followed,
@@ -5862,7 +5911,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       - name: List the earlier name's versions not yet marked moved

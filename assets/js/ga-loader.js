@@ -54,7 +54,12 @@
   window.dataLayer = window.dataLayer || [];
   function gtag() { window.dataLayer.push(arguments); }
   var loaded = false;
+  // Google's own switch for this measurement id: set on a withdrawal, so the
+  // tag sends nothing more from this page (not even a cookieless ping), and
+  // cleared on a later Allow.
+  var DISABLE = "ga-disable-" + cfg.id;
   function load() {
+    window[DISABLE] = false;
     if (loaded) { gtag("consent", "update", { analytics_storage: "granted" }); return; }
     loaded = true;
     window.gtag = gtag;
@@ -83,6 +88,7 @@
   // set (_ga, _ga_<id>), on this host and on the parent domain GA writes them to.
   function withdraw() {
     if (!loaded) return;
+    window[DISABLE] = true;
     gtag("consent", "update", { analytics_storage: "denied" });
     var host = location.hostname.replace(/^www\./, "");
     document.cookie.split(";").forEach(function (c) {

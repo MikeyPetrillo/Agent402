@@ -166,6 +166,8 @@ const { data: vdata, vendors: VENDOR_SET, allow: VENDOR_ALLOW } = loadVendorData
   }
   // The packs' own listings end with the attribution sentences of the sources
   // their tools serve (src/data-attribution.js): read them as built.
+  // The batch route is built only where x402 upto is asked for (room-types-multi.js).
+  process.env.X402_UPTO_NETWORKS ||= "eip155:8453";
   const { buildSkillTools } = await import("../src/tools/skill-runner.js");
   const kitTools = [];
   for (const f of readdirSync(toolsDir).filter((f) => f.endsWith(".js") && !/-worker\.js$/.test(f))) {
@@ -186,7 +188,9 @@ const { data: vdata, vendors: VENDOR_SET, allow: VENDOR_ALLOW } = loadVendorData
   }
   ok(attributed.size >= 4, `the attribution sentences name the sources the vendor list carries (${attributed.size})`);
   ok(outside.length === 0, `a source is named only inside its attribution sentence (${outside.join(", ") || "none outside"})`);
-  ok(packDefs.length === SKILL_PACKS.length, `the vendor check read every pack's own listing (${packDefs.length})`);
+  // buildSkillTools also registers room-types-batch (a tool beside its pack, read above too).
+  const packOnly = packDefs.filter((d) => String(d.slug).startsWith("skill-"));
+  ok(packOnly.length === SKILL_PACKS.length && packDefs.some((d) => d.slug === "room-types-batch"), `the vendor check read every pack's own listing (${packOnly.length}) and the batch route's`);
   ok(seen.size > 0 && SKILL_PACKS.length > 0, `the vendor check read the catalog (${seen.size} tools, ${SKILL_PACKS.length} skill packs)`);
   ok(found.length === 0, `no public tool or skill-pack text names an upstream vendor outside a required attribution${found.length ? ":\n    " + found.join("\n    ") : ""}`);
 }

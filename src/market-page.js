@@ -1303,6 +1303,23 @@ async function runSlicedAsync(gen) {
   }
   return r.value;
 }
+/** The plain chain page with one line saying the asked-for seller view is
+ *  busy and linking to it again: what a ?seller= request gets when the build
+ *  cap is full (server.js). A string edit of an already rendered page, so it
+ *  costs no build. The note goes above the page header; a page without that
+ *  header takes it at the top of <main>. */
+export function sellerViewBusyPage(plainHtml, { chainName, sellerHost, retryHref }) {
+  const note = `<p class="ml-seller-busy" role="status" style="margin:0 0 16px;padding:10px 14px;border:1px solid var(--hairline);background:var(--card);font-size:var(--fs-sm);color:var(--muted);">The seller view for ${esc(sellerHost)} is busy, so this is the plain ${esc(chainName)} page. <a href="${esc(retryHref)}" rel="nofollow">Retry the seller view</a></p>`;
+  const html = String(plainHtml);
+  const header = html.indexOf('<div class="ml-2col"');
+  if (header >= 0) return html.slice(0, header) + note + html.slice(header);
+  // The first <main> tag, found with indexOf: one pass over the page.
+  let at = html.indexOf("<main");
+  while (at >= 0 && !/[\s>]/.test(html[at + 5] || "")) at = html.indexOf("<main", at + 5);
+  const end = at >= 0 ? html.indexOf(">", at) : -1;
+  if (end >= 0) return html.slice(0, end + 1) + note + html.slice(end + 1);
+  return note + html;
+}
 /** marketPage across event-loop turns (same bytes). The all-chains view is
  *  sliced; a chain view renders in one call, as marketPage does. */
 export async function marketPageAsync(chainKey, baseUrl, opts = {}) {

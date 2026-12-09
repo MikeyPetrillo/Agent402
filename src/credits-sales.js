@@ -102,9 +102,19 @@ export const creditsCryptoOn = () => creditsSalesEnabled() && String(process.env
 export const creditsPayPhrase = () => (creditsCryptoOn() ? "card or crypto (USDC)" : "card");
 /** The short form, for labels and headings ("card" or "card or crypto"). */
 export const creditsPayShort = () => (creditsCryptoOn() ? "card or crypto" : "card");
-/** What a pack or top-up checkout sends Stripe about payment methods: off,
- *  the stablecoin method is excluded, so no checkout offers what no page says. */
-export const creditsCheckoutMethodFields = () => (creditsCryptoOn() ? {} : { excluded_payment_method_types: ["crypto"] });
+/** Buy now, pay later methods a credits checkout never offers: stored value
+ *  bought on a pay-later plan is barred by those providers and invites
+ *  disputes. Every pay-later type Stripe's Checkout accepts in
+ *  excluded_payment_method_types at STRIPE_API_VERSION
+ *  (src/stripe-api-version.js); a type that list does not name would make
+ *  Stripe refuse the checkout, so it is not sent. Cards, wallets, Link and
+ *  every other method the account enables are untouched; card report and
+ *  monitor checkouts do not read this. */
+export const CREDITS_EXCLUDED_PAY_LATER = Object.freeze(["affirm", "afterpay_clearpay", "alma", "billie", "klarna", "scalapay", "sequra", "sunbit", "zip"]);
+/** What a pack or top-up checkout sends Stripe about payment methods: the pay
+ *  later methods are always excluded; off, the stablecoin method is excluded
+ *  too, so no checkout offers what no page says. */
+export const creditsCheckoutMethodFields = () => ({ excluded_payment_method_types: [...(creditsCryptoOn() ? [] : ["crypto"]), ...CREDITS_EXCLUDED_PAY_LATER] });
 /** Whether a checkout offers personal use: the switch, and a buyer the CDN
  *  places in the US (src/buyer-location.js); with CREDITS_PERSONAL_ALL, any
  *  buyer the CDN does not place in a sanctioned region. */
@@ -129,7 +139,7 @@ export const personalUseTerms = () => {
 
 // The terms version a credits checkout records (the date printed on /terms;
 // scripts/test-nc-sales-tax.js checks they match).
-export const TERMS_VERSION = "2026-12-08";
+export const TERMS_VERSION = "2026-12-09";
 
 // Hard ceilings in code: credits stay a small, closed-loop balance spent only
 // on our own services whatever the settings say. A setting may lower either

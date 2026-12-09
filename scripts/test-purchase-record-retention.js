@@ -191,7 +191,7 @@ try {
     const { mkdirSync } = await import("node:fs");
     mkdirSync(DIR, { recursive: true });
     writeFileSync(join(DIR, "_failures.json"), JSON.stringify({ [legacy]: [t - 3000, t - 2000, t - 1000] }));
-    const hc = createHumanCheckout({ stripe, generate: async (kind, slug, input) => { gen++; if (input === "FAIL") throw new Error("boom"); return { report: "# ok", title: input, sources: [], tables: [] }; }, baseUrl: "https://agent402.tools", storeDir: DIR, onSale: () => {}, log: () => {}, tagSecret: SECRET });
+    const hc = createHumanCheckout({ stripe, generate: async (kind, slug, input) => { gen++; if (input === "FAIL") throw Object.assign(new Error("Nothing found under that name."), { statusCode: 404 }); /* a buyer-input failure: the only kind the per-buyer count reads (isBuyerInputFailure) */ return { report: "# ok", title: input, sources: [], tables: [] }; }, baseUrl: "https://agent402.tools", storeDir: DIR, onSale: () => {}, log: () => {}, tagSecret: SECRET });
     const settle = async (id) => { let r = null; await hc.fulfill(id); await waitUntil(() => (r = hc.peek(id)) && r.status !== "generating", { deadlineMs: 20_000, stepMs: 10 }); return r; };
     const f1 = await settle("cs_f1");
     const idx = readJson(join(DIR, "_failures.json"));

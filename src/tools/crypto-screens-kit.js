@@ -38,6 +38,7 @@ import { attribute, creditAnswers, COINGECKO_CREDIT } from "../data-attribution.
 import { markResaleComputed, markResaleCleared, MARKET_DATA_CLEARANCE } from "../resale-terms.js";
 import { underBudgetAll, PAYMENT_WINDOW_BUDGET_MS, budgetSpent, currentBudget } from "../upstream-deadline.js";
 import { partialFields } from "../partial-answer.js";
+import { unreadShare, listPriceUsdOf, unreadShareRule } from "../unread-share.js";
 
 const SOURCE = "coingecko";
 // How long each tool's upstream documents are kept (the shared response cache
@@ -456,7 +457,7 @@ const fundingScreener = {
   category: "crypto",
   price: "$0.005",
   description:
-    "Perpetual funding for one coin across every listed derivatives venue, computed in one call: open-interest-weighted and median funding, the dispersion between the highest and lowest venue, annualized carry, the share of venues paying positive funding, cross-venue basis, an open-interest size tier and how concentrated open interest is, with the highest and lowest venues ranked against the median: each venue's annualized rate (per-interval rate x 1095, rounded to 0.01), its gap to the median, its percentile among the venues, its share of open interest, its basis against the median basis and flags for extreme funding. Every figure is computed here, and the `method` field states each formula. Omit `coin` for a board of coins ranked by open interest, dispersion or funding. Venues under the open-interest floor are left out. Flags name measured conditions (wide dispersion, a sign split, concentrated open interest, extreme funding). Deterministic code over market data; refreshed every 30 minutes.",
+    "Perpetual funding for one coin across every listed derivatives venue, computed in one call: open-interest-weighted and median funding, the dispersion between the highest and lowest venue, annualized carry, the share of venues paying positive funding, cross-venue basis, an open-interest size tier and how concentrated open interest is, with the highest and lowest venues ranked against the median: each venue's annualized rate (per-interval rate x 1095, rounded to 0.01), its gap to the median, its percentile among the venues, its share of open interest, its basis against the median basis and flags for extreme funding. Every figure is computed here, and the `method` field states each formula. Omit `coin` for a board of coins ranked by open interest, dispersion or funding. Venues under the open-interest floor are left out. Flags name measured conditions (wide dispersion, a sign split, concentrated open interest, extreme funding). Deterministic code over market data; refreshed every 30 minutes. " + unreadShareRule("pages"),
   tags: ["crypto", "derivatives", "perpetuals", "funding", "funding-rate", "basis", "carry", "screener", "cross-exchange"],
   discovery: {
     input: { coin: "ETH" },
@@ -482,7 +483,18 @@ const fundingScreener = {
       },
     },
   },
-  handler: async (i = {}) => {
+  // A scan that stopped early owes back the pages it did not read
+  // (src/unread-share.js): read of the page cap, at the price paid.
+  handler: async (i = {}, req) => {
+    const answer = await fundingScreenerAnswer(i);
+    const scan = answer?.scan;
+    if (!scan || scan.complete) return answer;
+    const { fields, apply } = await unreadShare(req, { slug: "funding-screener", listPriceUsd: listPriceUsdOf(fundingScreener.price), read: scan.pagesRead, of: scan.pageCap, unit: "pages", note: `scan stopped by ${scan.stoppedBy}` });
+    return apply({ ...answer, ...fields });
+  },
+};
+async function fundingScreenerAnswer(i) {
+  {
     const minOi = takeNumber(i.minOpenInterestUsd, "minOpenInterestUsd", { min: FUNDING_MIN_OI_USD, max: 1e12, dflt: 1_000_000 });
     let coin = null;
     if (i.coin != null && i.coin !== "") {
@@ -574,8 +586,8 @@ const fundingScreener = {
       method: FUNDING_METHOD,
     };
     });
-  },
-};
+  }
+}
 
 // =============================================================================
 // stablecoin-depeg-watch
@@ -1144,7 +1156,7 @@ export function poolHealthScore({ liq, trades, buyTradeShare, recent, ageDays })
   const w = sum(used.map((k) => POOL_SCORE_WEIGHTS[k]));
   return { score: w > 0 ? Math.round(sum(used.map((k) => components[k] * POOL_SCORE_WEIGHTS[k])) / w) : null, components };
 }
-const POOL_METHOD = "healthScore.score is the weighted mean of the components measured (weights: depth 35, activity 20, balance 15, wallets 15, age 15; a component that cannot be measured reads null and the weights of the rest are used): depth = (log10(liquidity in USD) - 4) / 3, so $10K scores 0 and $10M or more 100; activity = log10(1 + the day's trades) / 3, so 999 trades or more score 100; balance = 1 - |buy share of the day's trades - 50%| / 50% (20 trades or more); wallets = 1 - the top wallet's share of the latest trades / 50% (30 trades or more read); age = pool age in days / 90; each clamped to 0-1 and shown x 100. liquidityTier bands the pool's liquidity (thin under $50K, shallow to $500K, moderate to $5M, deep to $50M, very-deep beyond); activity24h.tier bands the day's trade count (none, low under 100, moderate under 1,000, high under 10,000, very-high beyond); turnover24h is the day's volume over liquidity; buySellRatio is buys over sells. recentTrades: p90ToMedian and largestToMedian compare trade sizes with the median trade; largestShareOfLiquidityPct is the largest trade over liquidity; buyVolumeSharePct is buy volume over all recent volume; topWalletTradeSharePct and repeatWalletTradeSharePct are shares of the trades that name a wallet. priceImpactEstimate: d / (liquidity / 2 + d) for a trade of d, a constant-product approximation from total liquidity (a concentrated-liquidity pool trades tighter near the current price). Flags: thin-liquidity (under $50K), new-pool (under 7 days), high-churn (turnover above 5), one-sided-flow (over 80% of 20+ trades on one side), wallet-concentration (one wallet above 25% of 30+ trades), repeat-wallet-flow (wallets trading 3+ times above 60% of 30+ trades), no-recent-trades.";
+const POOL_METHOD = "healthScore.score is the weighted mean of the components measured (weights: depth 35, activity 20, balance 15, wallets 15, age 15; a component that cannot be measured reads null and the weights of the rest are used): depth = (log10(liquidity in USD) - 4) / 3, so $10K scores 0 and $10M or more 100; activity = log10(1 + the day's trades) / 3, so 999 trades or more score 100; balance = 1 - |buy share of the day's trades - 50%| / 50% (20 trades or more); wallets = 1 - the top wallet's share of the latest trades / 50% (30 trades or more read); age = pool age in days / 90; each clamped to 0-1 and shown x 100. liquidityTier bands the pool's liquidity (thin under $50K, shallow to $500K, moderate to $5M, deep to $50M, very-deep beyond); activity24h.tier bands the day's trade count (none, low under 100, moderate under 1,000, high under 10,000, very-high beyond); turnover24h is the day's volume over liquidity; buySellRatio is buys over sells; tradesPerTrader is the day's trades over the day's distinct trading wallets (null when the source names no trader count), so a high figure means few wallets making many trades. recentTrades: p90ToMedian and largestToMedian compare trade sizes with the median trade; largestShareOfLiquidityPct is the largest trade over liquidity; buyVolumeSharePct is buy volume over all recent volume; topWalletTradeSharePct and repeatWalletTradeSharePct are shares of the trades that name a wallet. priceImpactEstimate: d / (liquidity / 2 + d) for a trade of d, a constant-product approximation from total liquidity (a concentrated-liquidity pool trades tighter near the current price). Flags: thin-liquidity (under $50K), new-pool (under 7 days), high-churn (turnover above 5), one-sided-flow (over 80% of 20+ trades on one side), wallet-concentration (one wallet above 25% of 30+ trades), repeat-wallet-flow (wallets trading 3+ times above 60% of 30+ trades), no-recent-trades.";
 const unknownPool = (network, pool) => bad(`No pool "${pool}" is tracked on network "${network}" - check the network id and the pool address`, 422);
 const dexPoolHealth = {
   route: "GET /api/dex-pool-health",
@@ -1158,6 +1170,10 @@ const dexPoolHealth = {
     "A 0-100 health score for one DEX pool, by network and pool address. Five stated components: liquidity depth 35%, 24h trade activity 20%, buy/sell balance 15%, wallet spread 15% and pool age 15%. Also liquidity and activity tiers, 24h turnover, buy share, the shape and wallet concentration of the latest trades, price impact for $1,000 and $10,000, and threshold flags. Answers tiers, ratios, shares and the score, never the pool's own liquidity, volume or trade sizes; the `method` field states each formula. Market structure only, with no verdict on any token and no advice. Deterministic code over market data; recent trades refreshed every 5 minutes, the pool's liquidity, 24h volume and 24h counts every 30 minutes.",
   tags: ["crypto", "dex", "pool", "liquidity", "pool-health", "price-impact", "repeat-wallets", "trades", "defi"],
   discovery: {
+    // The 402 has no room for this later field beside the listing text it
+    // carried (scripts/test-bazaar-listing-parity.js); /openapi.json, the MCP
+    // listings and the tool page show it (src/payments.js).
+    listingOmitsOutputFields: ["activity24h.tradesPerTrader"],
     input: { network: "eth", pool: "0x88e6a0c2ddd26feeb64f039a2c41296fcb3f5640" },
     inputSchema: {
       properties: {
@@ -1172,7 +1188,7 @@ const dexPoolHealth = {
         network: "eth", pool: "0x88e6a0c2ddd26feeb64f039a2c41296fcb3f5640", name: "WETH / USDC 0.05%", dex: "uniswap_v3", ageDays: 1783,
         healthScore: { score: 98, components: { depth: 100, activity: 100, balance: 100, wallets: 87, age: 100 } },
         liquidityTier: "very-deep", turnover24h: 1.36,
-        activity24h: { tier: "high", buyTradeSharePct: 50.18, buyerSharePct: 48.08, buySellRatio: 1.01 },
+        activity24h: { tier: "high", buyTradeSharePct: 50.18, buyerSharePct: 48.08, buySellRatio: 1.01, tradesPerTrader: 3.42 },
         tradesRead: true, recentTrades: { count: 300, windowMinutes: 96, p90ToMedian: 22.39, largestToMedian: 278.18, largestShareOfLiquidityPct: 0.67, buyVolumeSharePct: 47.3, uniqueWallets: 168, topWalletTradeSharePct: 6.33, repeatWalletTradeSharePct: 38.67, anomalous: 0 },
         priceImpactEstimate: { per1kUsdPct: 0.0026, per10kUsdPct: 0.0261, method: "constant product; see method" },
         flags: [],
@@ -1207,7 +1223,7 @@ const dexPoolHealth = {
     return answerOnce(`pool|${poolKey}`, reads, () => {
     const liq = num(a.reserve_in_usd), vol = num(a.volume_usd?.h24);
     const tx = a.transactions?.h24 || {};
-    const buys = num(tx.buys) ?? 0, sells = num(tx.sells) ?? 0, buyers = num(tx.buyers), sellers = num(tx.sellers);
+    const buys = num(tx.buys) ?? 0, sells = num(tx.sells) ?? 0, buyers = num(tx.buyers), sellers = num(tx.sellers), traders = num(tx.unique_traders);
     const created = Date.parse(a.pool_created_at);
     const ageDays = Number.isFinite(created) ? Math.max(0, Math.floor((Date.now() - created) / 86_400_000)) : null;
     const turnover = liq > 0 && vol != null ? vol / liq : null;
@@ -1257,7 +1273,7 @@ const dexPoolHealth = {
       network, pool: a.address ?? pool, name: a.name ?? null, dex: reads[0].data.data.relationships?.dex?.data?.id ?? null, ageDays,
       healthScore: poolHealthScore({ liq, trades: buys + sells, buyTradeShare, recent, ageDays }),
       liquidityTier: tierOf(LIQUIDITY_TIERS, liq), turnover24h: round(turnover, 2),
-      activity24h: { tier: tierOf(ACTIVITY_TIERS, buys + sells), buyTradeSharePct: round(buyTradeShare, 2), buyerSharePct: buyers != null && sellers != null ? round(share(buyers, buyers + sellers), 2) : null, buySellRatio: sells > 0 ? round(buys / sells, 2) : null },
+      activity24h: { tier: tierOf(ACTIVITY_TIERS, buys + sells), buyTradeSharePct: round(buyTradeShare, 2), buyerSharePct: buyers != null && sellers != null ? round(share(buyers, buyers + sellers), 2) : null, buySellRatio: sells > 0 ? round(buys / sells, 2) : null, tradesPerTrader: traders > 0 ? round((buys + sells) / traders, 2) : null },
       tradesRead, recentTrades: recent,
       priceImpactEstimate: { per1kUsdPct: impact(1_000), per10kUsdPct: impact(10_000), method: "constant product; see method" },
       flags,

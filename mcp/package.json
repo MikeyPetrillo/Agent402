@@ -1,6 +1,6 @@
 {
   "name": "agent402-mcp",
-  "version": "0.22.0",
+  "version": "0.22.1",
   "mcpName": "tools.agent402/agent402",
   "author": "Havok Holdings LLC (formerly CardHavok LLC) <mike@agent402.tools> (https://agent402.tools)",
   "homepage": "https://agent402.tools",
@@ -74,7 +74,7 @@
   ],
   "license": "MIT",
   "dependencies": {
-    "@modelcontextprotocol/server": "2.4.0",
+    "@modelcontextprotocol/server": "2.5.0",
     "@solana/kit": "8.6.0",
     "@x402/core": "2.32.0",
     "@x402/evm": "2.32.0",
@@ -104,6 +104,6 @@
   },
   "types": "index.d.ts",
   "devDependencies": {
-    "@modelcontextprotocol/client": "2.4.0"
+    "@modelcontextprotocol/client": "2.5.0"
   }
 }

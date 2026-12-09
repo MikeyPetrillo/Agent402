@@ -1558,6 +1558,24 @@
       "name": "a missing url is a 400",
       "input": {},
       "expect": { "status": 400, "matches": { "error": "url" } }
+    },
+    {
+      "slug": "official-site",
+      "name": "a candidate whose title names the business is chosen, with no search",
+      "input": { "name": "Example Domain", "candidates": ["https://example.com"] },
+      "expect": { "equals": { "mode": "candidates", "site": "https://example.com/", "confidence": "medium", "candidates[0].matched.name": true }, "populated": ["reasons"] }
+    },
+    {
+      "slug": "official-site",
+      "name": "a page that does not name the business answers none",
+      "input": { "name": "Zzqx Harbor Lodge", "candidates": ["https://example.com"] },
+      "expect": { "equals": { "site": null, "confidence": "none" }, "populated": ["candidates", "reasons"] }
+    },
+    {
+      "slug": "official-site",
+      "name": "six candidates is a 400",
+      "input": { "name": "A", "candidates": ["a.example", "b.example", "c.example", "d.example", "e.example", "f.example"] },
+      "expect": { "status": 400, "matches": { "error": "candidates" } }
     }
   ]
 }

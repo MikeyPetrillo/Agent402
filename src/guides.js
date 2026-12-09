@@ -363,7 +363,7 @@ const res = await fetch("https://agent402.tools/api/hash", {
 
 Or skip all of this: paste \`https://agent402.tools/mcp\` into Claude as a
 custom connector and the free tier just works, or run
-\`npx -y agent402-mcp@0.22.0\` with an \`AGENT_KEY\` for the full catalog with spend
+\`npx -y agent402-mcp@0.22.1\` with an \`AGENT_KEY\` for the full catalog with spend
 caps enforced before any payment is signed.
 
 ## Check it yourself
@@ -958,8 +958,8 @@ The limits on this page are rendered from the code that enforces them.
 Every route and its list price is in [/api/pricing](https://agent402.tools/api/pricing)
 (free). Each row also names the chains it takes (\`networks\`, null for every
 offered chain) and, on a route that runs as a job, its \`async\` block. Read it
-at the start of each burst: list prices change, and
-each change is on the [changelog](https://agent402.tools/changelog).
+at the start of each burst: list prices change, each
+on the [changelog](https://agent402.tools/changelog).
 
 \`\`\`bash
 curl -s https://agent402.tools/api/pricing \\
@@ -977,7 +977,7 @@ retry is priced again from its own body, so send the body you were quoted for.
 
 There is no per-wallet rate limit on paid calls. The limits below bound unpaid reads,
 failed settlements and paid calls in flight that a wallet's balance does not
-cover together. Each one answers before any payment is taken.
+cover. Each answers before any payment is taken.
 
 | What is counted | Limit | Answer |
 |---|---|---|
@@ -1006,13 +1006,12 @@ its credits key or, for any other payment, its address. An address has
 paid once a final 200 settled on any rail or a credits debit landed. The
 ${METERED_QUOTE_CREDITS_PER_CALL} quotes a paid \`/v1/metered\` call earns are its own and one retry. A payment credential that is refused still counts. \`Retry-After: 60\` on a \`/v1/metered\` 429 is the
 minute window; an address past the hourly figure waits until its oldest quote in
-the last hour ages out, so a retry loop backs off further after repeated 429s.
+the last hour ages out.
 
 How to plan a burst around them:
 
-- A stock x402 client reads the 402 and then sends the paid retry, so each
-  call is one unpaid read plus one paid request, and only the unpaid read is
-  counted. On \`/v1/metered\` a steady buyer is paced by its own paid calls.
+- A stock x402 client reads the 402, then sends the paid retry: one unpaid
+  read per call, and only that read is counted. On \`/v1/metered\` a steady buyer is paced by its own paid calls.
 - Keep the paying wallet funded above everything in flight. A wallet whose
   balance is moved out while its calls run turns them into failed settlements,
   which is what the per-wallet limit counts.
@@ -1029,7 +1028,7 @@ connection), use the replay rules:
   same signed payment), route, query and body returns the first 200 answer (up
   to ${IDEM_MAX_BODY_LABEL}, kept ${Math.round(IDEM_TTL_MS / 60_000)} minutes) with
   \`X-Idempotent-Replay: true\`: the tool does not run again and nothing settles
-  again. A copy that arrives while the first is still running gets 409
+  again. A copy sent while the first runs gets 409
   \`idempotent_request_in_flight\` with \`Retry-After: 2\`; on x402 it is not charged.
 - **On an EVM payment the signed payment is the key.** Send the same request
   again with the same payment header within ${Math.round(IDEM_TTL_MS / 60_000)} minutes
@@ -1073,8 +1072,8 @@ you start the next. agent402-client and agent402-mcp switch to jobs on their own
 Every cap below is checked before a payment is signed, so a quote above it is
 refused with nothing sent.
 
-**agent402-client.** The caps are constructor options, held in the client
-instance's memory; give each worker its own instance with its own share.
+**agent402-client.** The caps are constructor options, held in the
+instance's memory; give each worker its own instance and share.
 
 \`\`\`js
 import { Agent402 } from "agent402-client";
@@ -1258,8 +1257,8 @@ A worked chain of paid stages is in [content pipelines](/guides/content-pipeline
     md: `
 A content pipeline turns a topic into a finished piece: find the facts, write
 the script, voice it, illustrate it, transcribe it, subtitle it, dub it and
-check the files. Here each stage is one paid call to one service, paid
-from one wallet over x402 or MPP, with no API key and no account.
+check the files. Here each stage is one paid call, paid from
+one wallet over x402 or MPP, with no API key and no account.
 
 Most stages are model-backed: a model answers, writes, speaks, draws, listens
 or translates. Subtitle conversion and the media checks are deterministic code.
@@ -1289,7 +1288,7 @@ this page renders. Each example below is the tool's published example.
 
 ## Set up once
 
-One client pays every stage, with caps checked before each payment is signed.
+One client pays every stage, checking caps before each payment is signed.
 
 \`\`\`js
 import { Agent402 } from "agent402-client";
@@ -1311,8 +1310,8 @@ const a = new Agent402({
 });
 \`\`\`
 
-Over plain HTTP, the same request without a payment answers 402 with the
-quote, and your x402 or MPP client pays it:
+Over plain HTTP, an unpaid request answers 402 with the quote,
+and your x402 or MPP client pays it:
 
 \`\`\`bash
 curl -i -X POST https://agent402.tools/api/tts \\
@@ -3006,8 +3005,8 @@ claude mcp add --transport http -s user agent402 https://agent402.tools/mcp
 Paid tools from a wallet, through the stdio server:
 
 \`\`\`bash
-npx -y agent402-mcp@0.22.0 setup   # asks for the key once (hidden), stores it in the OS keychain
-claude mcp add agent402 -s user -- npx -y agent402-mcp@0.22.0
+npx -y agent402-mcp@0.22.1 setup   # asks for the key once (hidden), stores it in the OS keychain
+claude mcp add agent402 -s user -- npx -y agent402-mcp@0.22.1
 \`\`\`
 
 Or in \`.mcp.json\` at the project root:
@@ -3017,7 +3016,7 @@ Or in \`.mcp.json\` at the project root:
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.22.0"],
+      "args": ["-y", "agent402-mcp@0.22.1"],
       "env": { "AGENT_KEY": "\${AGENT_KEY}" }
     }
   }
@@ -3039,7 +3038,7 @@ Paid tools from a wallet:
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.22.0"],
+      "args": ["-y", "agent402-mcp@0.22.1"],
       "env": { "AGENT_KEY": "0x..." }
     }
   }
@@ -3257,7 +3256,7 @@ Paid tools from a wallet, the key in a prompted input:
     "agent402": {
       "type": "stdio",
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.22.0"],
+      "args": ["-y", "agent402-mcp@0.22.1"],
       "env": { "AGENT_KEY": "\${input:agent402-key}" }
     }
   }
@@ -3279,7 +3278,7 @@ Paid tools from a wallet, the key read from the environment:
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.22.0"],
+      "args": ["-y", "agent402-mcp@0.22.1"],
       "env": { "AGENT_KEY": "\${env:AGENT_KEY}" }
     }
   }
@@ -3305,7 +3304,7 @@ Paid tools from a wallet:
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.22.0"],
+      "args": ["-y", "agent402-mcp@0.22.1"],
       "env": { "AGENT_KEY": "0x..." },
       "disabled": false,
       "autoApprove": []
@@ -3339,7 +3338,7 @@ Paid tools from a wallet:
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.22.0"],
+      "args": ["-y", "agent402-mcp@0.22.1"],
       "env": { "AGENT_KEY": "0x..." },
       "alwaysAllow": [],
       "disabled": false
@@ -3361,7 +3360,7 @@ Paid tools from a wallet, in \`~/.codex/config.toml\`:
 \`\`\`toml
 [mcp_servers.agent402]
 command = "npx"
-args = ["-y", "agent402-mcp@0.22.0"]
+args = ["-y", "agent402-mcp@0.22.1"]
 env = { AGENT_KEY = "0x..." }
 \`\`\`
 
@@ -3402,7 +3401,7 @@ Paid tools from a wallet, in \`~/.gemini/settings.json\`:
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.22.0"],
+      "args": ["-y", "agent402-mcp@0.22.1"],
       "env": { "AGENT_KEY": "0x..." }
     }
   }
@@ -3640,7 +3639,7 @@ export function guidesIndex(baseUrl) {
 </div>
 ${ledgerFooterCompact()}`;
 
-  return ledgerShell({ title, description, canonical, baseUrl, activePath: "__none__", jsonLd: [jsonLd, crumbs.ld], extraCss: GUIDE_INDEX_CSS, body });
+  return ledgerShell({ title, description, canonical, baseUrl, activePath: "/guides", jsonLd: [jsonLd, crumbs.ld], extraCss: GUIDE_INDEX_CSS, body });
 }
 
 /** A guide's markdown copy (/guides/<slug>.md, or /guides/<slug> with an
@@ -3690,7 +3689,7 @@ export function guidePage(baseUrl, slug, catalog = null) {
 </div>
 ${ledgerFooterCompact()}`;
 
-  return ledgerShell({ title, description: firstFit([g.metaDescription, g.description]) || g.description, canonical, baseUrl, activePath: "__none__", jsonLd: [jsonLd, crumbs.ld], extraCss: GUIDE_PAGE_CSS, body, article: articleDates(`/guides/${g.slug}`), alternates: [{ type: "text/markdown", href: `${canonical}.md` }] });
+  return ledgerShell({ title, description: firstFit([g.metaDescription, g.description]) || g.description, canonical, baseUrl, activePath: "/guides", jsonLd: [jsonLd, crumbs.ld], extraCss: GUIDE_PAGE_CSS, body, article: articleDates(`/guides/${g.slug}`), alternates: [{ type: "text/markdown", href: `${canonical}.md` }] });
 }
 
 export const guideSlugs = () => visibleGuides().map((g) => g.slug);

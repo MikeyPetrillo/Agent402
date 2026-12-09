@@ -49,7 +49,7 @@ const agent = new Agent({ tools });
 const out = await agent.invoke("Search the web for x402 payment protocol adoption, then answer with citations: what is the x402 payment protocol?");
 ```
 
-**No wallet yet?** The pure-CPU tools (hash, uuid, base64, markdown, JSON and more) run free with proof-of-work and no wallet. Leave out `fetch`; the default (`freeOnly: true`) keeps only those tools:
+**No wallet yet?** The pure-CPU tools (hash, uuid, base64, markdown, JSON and more) run free with proof-of-work and no wallet. Leave out `fetch`; with `slugs`, `freeOnly` defaults to true and keeps only those tools:
 
 ```ts
 const { tools } = await agent402Tools({
@@ -60,6 +60,19 @@ const { tools } = await agent402Tools({
 That's it. The agent now has those tools available; when it calls one, the
 adapter signs an x402 payment (paid tier) or solves a proof-of-work (free
 tier) under the hood and returns the result as a structured object.
+
+## Default tool set
+
+Called without `slugs`, `agent402Tools()` returns a small default set, far below the tool-list caps many model hosts set: `catalog_search`, `catalog_find` and `catalog_call`, plus the flagship tools the hosted MCP connector lists (those the catalog serves). `catalog_call` runs any other catalog tool by slug, so the whole catalog stays one call away, and `execute(name, args)` runs the three catalog tools too. Most flagships need a wallet: pass `fetch` to pay them, or `freeOnly: true` to leave them out.
+
+- `slugs: [...]` lists exactly those catalog tools.
+- `fullCatalog: true` lists every catalog tool instead. It is opt-in: many model hosts cap or degrade a long tool list.
+- `freeOnly` defaults to true for a `slugs` or `fullCatalog` list (only the tools that run free with proof of work); the default set keeps its flagships unless you pass `freeOnly: true`.
+
+```js
+const { tools, execute } = await agent402Tools({ fetch: payFetch }); // the default set
+const whole = await agent402Tools({ fullCatalog: true, freeOnly: false, fetch: payFetch }); // every catalog tool
+```
 
 ## Spending caps
 
@@ -98,8 +111,9 @@ for the end-to-end recipe.
 ```ts
 agent402Tools(opts?: {
   baseUrl?: string;       // default "https://agent402.tools"
-  slugs?: string[];       // restrict to these tool slugs (recommended)
-  freeOnly?: boolean;     // default true - only compute-payable tools (no wallet)
+  slugs?: string[];       // exactly these catalog tools instead of the default set
+  fullCatalog?: boolean;  // every catalog tool instead of the default set (opt-in)
+  freeOnly?: boolean;     // only compute-payable tools; default true for slugs and fullCatalog lists
   fetch?: typeof fetch;   // an @x402/fetch-wrapped fetch (only for wallet-only tools)
   maxPerCallUsd?: number | string; // per-call ceiling ($5 by default from agent402-client 0.10.0; 0 or "off" turns it off)
   dailyLimitUsd?: number;
@@ -118,8 +132,8 @@ agent402Execute(opts?: {
 }): (name, args) => Promise<unknown>;
 ```
 
-`freeOnly: true` (the default) filters to the compute-payable (pure-CPU)
-tools - every one of them works with no wallet, paid in a fraction of a second
+With `slugs` or `fullCatalog`, `freeOnly: true` (the default there) filters
+to the compute-payable (pure-CPU) tools - every one of them works with no wallet, paid in a fraction of a second
 of CPU via proof-of-work. Set `freeOnly: false` and pass an
 `@x402/fetch`-wrapped `fetch` to reach the wallet-only tools (the network- and
 disk-touching ones, and most skill packs). The live split is on

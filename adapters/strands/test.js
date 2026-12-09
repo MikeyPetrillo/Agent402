@@ -115,4 +115,15 @@ async function main() {
   console.log("ok - spending caps pass through to agent402-client; with none set only its own per-call default holds");
 }
 
+// The default set (the three catalog tools and the flagships, under 128),
+// the fullCatalog opt-in and the catalog tools' runs.
+{
+  const mod = await import("./index.js");
+  for (let i = 0; i < 120; i++) { try { if ((await fetch(`${BASE}/health`)).ok) break; } catch { /* not up yet */ } await new Promise((r) => setTimeout(r, 500)); }
+  const { checkDefaultSet } = await import("../../scripts/lib/adapter-default-set-check.js");
+  try {
+    await checkDefaultSet({ label: "agent402-agent-loop-tools", dir: "strands", base: BASE, mod, build: mod.agent402Tools, nameOf: (t) => t.name , runTool: (t, args) => t.callback(args) });
+  } catch (e) { console.error(`FAIL - ${e.message}`); process.exit(1); }
+}
+
 main().then(() => { if (proc) proc.kill(); process.exit(0); }).catch((e) => { console.error("FAIL:", e); if (proc) proc.kill(); process.exit(1); });

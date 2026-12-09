@@ -22,7 +22,7 @@ import { Challenge, Credential, Method } from "mppx";
 import { stripe as stripeMethods } from "mppx/server";
 import {
   stripeEnabled, mintStripeChallenge, checkStripeCredentialBinding,
-  createStripeGate, createStripeChallengeAppender, validateStripeCredential, checkGrantedToken,
+  createStripeGate, createStripeChallengeAppender, validateStripeCredential, checkGrantedToken, NON_CARD_SPT_TYPES, nonCardTokenType,
   settleStripeCredential, unconfirmedCaptureDebt, STRIPE_UNCONFIRMED_TEXT,
   STRIPE_CAPTURE_TIMEOUT_MS, STRIPE_RESEND_TIMEOUT_MS, scrubStripeErrorText,
 } from "../src/mpp-stripe.js";
@@ -794,6 +794,86 @@ for (const seam of [true, false]) {
   ok(r.ok === false && r.unavailable === true, "token check: a network failure fails closed and says so");
   r = await checkGrantedToken("spt_1", 100, { fetchImpl: tokenRes(good), secretKey: "", now: NOW });
   ok(r.ok === false, "token check: with no secret key nothing passes");
+}
+
+// ---- a token not backed by a card is refused before the handler ----
+// Stripe names what backs a granted token in payment_method_details.type
+// (card, link, or a buy now, pay later type). The named list refuses the pay later types;
+// a card token, a card in a wallet, a `link` token, and a token that names no
+// type or a type not on the list are answered exactly as before (the controls).
+{
+  const NOW = Date.parse("2026-10-19T12:00:00Z");
+  const base = { id: "spt_1", deactivated_at: null, deactivated_reason: null, usage_limits: { currency: "usd", expires_at: NOW / 1000 + 3600, max_amount: 1000 }, usage_details: { amount_captured: { value: 0, currency: "usd" } } };
+  const withPm = (pm) => ({ ...base, payment_method_details: pm });
+  const read = (body) => checkGrantedToken("spt_1", 500, { fetchImpl: async () => new Response(JSON.stringify(body), { status: 200 }), secretKey: "sk_test_x", now: NOW });
+  const PAY_LATER = ["affirm", "afterpay_clearpay", "alma", "billie", "klarna", "kriya", "mondu", "scalapay", "sequra", "sunbit", "zip"];
+  ok(NON_CARD_SPT_TYPES.size === PAY_LATER.length && PAY_LATER.every((t) => NON_CARD_SPT_TYPES.has(t)) && !NON_CARD_SPT_TYPES.has("link") && !NON_CARD_SPT_TYPES.has("card"), "non-card list: exactly Stripe's buy now, pay later types (link and card are not on it)");
+  for (const type of [...PAY_LATER, "Klarna", "AFTERPAY_CLEARPAY"]) {
+    const r = await read(withPm({ type, [type.toLowerCase()]: {} }));
+    ok(r.ok === false && !r.unavailable && r.notCard === type.toLowerCase() && /not backed by a card/.test(r.reason) && /Nothing was charged/.test(r.reason), `non-card: a ${type} token is refused with a clear reason`);
+  }
+  // Controls: each answered exactly as the same token without the field.
+  const plain = await read(base);
+  ok(plain.ok === true, "control: a token with no payment_method_details passes as before");
+  const controls = [
+    ["a card", { type: "card", card: { brand: "visa", funding: "credit", wallet: null } }],
+    ["a prepaid card", { type: "card", card: { brand: "visa", funding: "prepaid", wallet: null } }],
+    ["a card in an Apple Pay wallet", { type: "card", card: { brand: "visa", wallet: { type: "apple_pay", apple_pay: {} } } }],
+    ["a card in a Google Pay wallet", { type: "card", card: { brand: "mastercard", wallet: { type: "google_pay", google_pay: {} } } }],
+    ["a Link card", { type: "card", card: { brand: "visa", wallet: { type: "link", link: {} } } }],
+    ["a link token", { type: "link", link: { email: null } }],
+    ["a Link token in capitals", { type: "Link", link: {} }],
+    ["a type not on the list", { type: "some_future_type" }],
+    ["a null type", { type: null }],
+    ["a non-string type", { type: { toString: () => "klarna" } }],
+  ];
+  for (const [label, pm] of controls) {
+    const r = await read(withPm(pm));
+    ok(JSON.stringify(r) === JSON.stringify(plain), `control: ${label} is answered exactly as before`);
+  }
+  const nullPm = await read({ ...base, payment_method_details: null });
+  ok(JSON.stringify(nullPm) === JSON.stringify(plain), "control: a null payment_method_details is answered exactly as before");
+  // The other checks still run on a card token: a card token over its limit is refused for the limit.
+  const over = await checkGrantedToken("spt_1", 2000, { fetchImpl: async () => new Response(JSON.stringify(withPm({ type: "card", card: {} })), { status: 200 }), secretKey: "sk_test_x", now: NOW });
+  ok(over.ok === false && /remaining limit/.test(over.reason) && !over.notCard, "control: a card token over its limit is refused for the limit, as before");
+  ok(nonCardTokenType(null) === null && nonCardTokenType({}) === null && nonCardTokenType({ payment_method_details: { type: " klarna " } }) === "klarna", "nonCardTokenType: reads only a named string type");
+
+  // Through the gate: the handler never runs, nothing is captured, and the
+  // 402 names the reason and says nothing was charged.
+  let handlerRan = false, settleCalled = false;
+  const app = express();
+  app.use(createStripeGate({ ...GATE, validate: async () => ({ ok: true, validation: { spt: "spt_k" } }),
+    checkToken: (spt, cents) => checkGrantedToken(spt, cents, { fetchImpl: async () => new Response(JSON.stringify(withPm({ type: "klarna", klarna: {} })), { status: 200 }), secretKey: "sk_test_x", now: NOW }),
+    settle: async () => { settleCalled = true; return { ok: true, receipt: {} }; } }));
+  app.post("/paid", (req, res) => { if (req.mppStripeCredential === true || req.stripeSettling === true) { handlerRan = true; return res.status(200).json({ result: "ok" }); } res.status(402).send("{}"); });
+  const { s, url } = await listen(app);
+  const res = await fetch(`${url}/paid`, { method: "POST", headers: { Authorization: credFor() } });
+  const body = await res.json().catch(() => ({}));
+  ok(res.status === 402 && !handlerRan && !settleCalled, `gate: a Klarna token never runs the handler and is never captured (status ${res.status})`);
+  ok(/not backed by a card \(klarna\)/.test(body.detail || "") && body.details?.reason === "token-not-card" && body.details?.charged === false && body.details?.paymentMethodType === "klarna", "gate: the 402 says the token is not card-backed and nothing was charged");
+  s.close();
+  // Control through the gate: a card token runs the handler and is captured, as before.
+  let ran2 = false, settled2 = false;
+  const app2 = express();
+  app2.use(createStripeGate({ ...GATE, validate: async () => ({ ok: true, validation: { spt: "spt_c" } }),
+    checkToken: (spt, cents) => checkGrantedToken(spt, cents, { fetchImpl: async () => new Response(JSON.stringify(withPm({ type: "card", card: { brand: "visa", wallet: { type: "link", link: {} } } })), { status: 200 }), secretKey: "sk_test_x", now: NOW }),
+    settle: async () => { settled2 = true; return { ok: true, receipt: { method: "stripe", status: "success", reference: "pi_1", timestamp: new Date().toISOString() } }; } }));
+  app2.post("/paid", (req, res) => { if (req.mppStripeCredential === true) { ran2 = true; return res.status(200).json({ result: "ok" }); } res.status(402).send("{}"); });
+  const l2 = await listen(app2);
+  const res2 = await fetch(`${l2.url}/paid`, { method: "POST", headers: { Authorization: credFor() } });
+  ok(res2.status === 200 && ran2 && settled2, `gate control: a Link card token runs the handler and is captured as before (status ${res2.status})`);
+  l2.s.close();
+  // Control through the gate: a token whose type reads `link` runs and is captured, as before.
+  let ran3 = false, settled3 = false;
+  const app3 = express();
+  app3.use(createStripeGate({ ...GATE, validate: async () => ({ ok: true, validation: { spt: "spt_l" } }),
+    checkToken: (spt, cents) => checkGrantedToken(spt, cents, { fetchImpl: async () => new Response(JSON.stringify(withPm({ type: "link", link: {} })), { status: 200 }), secretKey: "sk_test_x", now: NOW }),
+    settle: async () => { settled3 = true; return { ok: true, receipt: { method: "stripe", status: "success", reference: "pi_2", timestamp: new Date().toISOString() } }; } }));
+  app3.post("/paid", (req, res) => { if (req.mppStripeCredential === true) { ran3 = true; return res.status(200).json({ result: "ok" }); } res.status(402).send("{}"); });
+  const l3 = await listen(app3);
+  const res3 = await fetch(`${l3.url}/paid`, { method: "POST", headers: { Authorization: credFor() } });
+  ok(res3.status === 200 && ran3 && settled3, `gate control: a link token runs the handler and is captured as before (status ${res3.status})`);
+  l3.s.close();
 }
 
 // The server's own priceFor for the card gate marks a long-running route, so

@@ -885,31 +885,65 @@ export function screenMppSellerForServe(s) {
     () => screenMppSellerText(s, endpoints, tags, categories));
   return { ...s, ...screened };
 }
-const addressForServe = (u) => (/^https?:\/\//i.test(u) ? screenSellerTemplateForServe(u) : null);
+const addressForServe = (u) => (typeof u === "string" && /^https?:\/\//i.test(u) ? screenSellerTemplateForServe(u) : null);
+/** The most string fields of one docs or provider record that are screened and served. */
+export const MPP_LABEL_FIELDS_MAX = 16;
+// The fields an endpoint is served with; any other field a registry row
+// carries is left out, and a description of another shape is null.
+const ENDPOINT_FIELDS = ["method", "path", "description", "payment", "inputExample"];
+const endpointForServe = (e, description) => {
+  if (!e || typeof e !== "object" || Array.isArray(e)) return null;
+  const out = {};
+  for (const k of ENDPOINT_FIELDS) if (k in e) out[k] = e[k];
+  if ("description" in e) out.description = description(e.description);
+  return out;
+};
 function screenMppSellerText(s, endpoints, tags, categories) {
   const text = (xs) => xs.filter((x) => typeof x === "string");
   const short = text([s.name, ...categories, ...tags]), long = text([s.description, ...endpoints.map((e) => e?.description)]);
   const finding = listingFieldsFinding([...short, ...long], [...short.map((x) => cleanListingText(x, LISTING_NAME_MAX)), ...long.map((x) => cleanListingText(x))]);
   const out = { name: servedSellerName(s.name, s.origin) };
   // The seller's own addresses and labels, each served whole or not at all.
-  if (s.url) out.url = addressForServe(s.url) || s.origin;
+  if (s.url) out.url = (typeof s.url === "string" && addressForServe(s.url)) || s.origin;
   if (s.icon) out.icon = addressForServe(s.icon);
-  if (s.realm) out.realm = screenSellerNameForServe(s.realm).name;
+  // A realm or a docs or provider label is screened like the seller's name: one
+  // that carries an instruction is served as the seller's host. A label of any
+  // other shape (an array, an object, a number) is served as null, never as
+  // written; so is a docs or provider record sent as an array.
+  const host = String(s.origin || "").replace(/^https?:\/\//, "") || null;
+  const label = (v) => (typeof v === "string" ? screenSellerNameForServe(v, host).name : null);
+  if (s.realm) out.realm = label(s.realm);
+  // At most MPP_LABEL_FIELDS_MAX string fields of a docs or provider record
+  // are screened and served; the rest are served as null unread, so one
+  // record of many labels costs a bounded screen.
   for (const k of ["docs", "provider"]) {
-    if (s[k] && typeof s[k] === "object") out[k] = Object.fromEntries(Object.entries(s[k]).map(([f, v]) => [f, typeof v !== "string" ? v : /^[a-z][a-z0-9+.-]*:/i.test(v) ? addressForServe(v) : screenSellerNameForServe(v).name]));
-    else if (s[k]) out[k] = screenSellerNameForServe(s[k]).name;
+    if (s[k] && typeof s[k] === "object" && !Array.isArray(s[k])) {
+      const rec = s[k], served = {};
+      let strings = 0;
+      for (const f of Object.keys(rec)) {
+        const v = rec[f];
+        const shown = v == null ? v : typeof v !== "string" || ++strings > MPP_LABEL_FIELDS_MAX ? null : /^[a-z][a-z0-9+.-]*:/i.test(v) ? addressForServe(v) : label(v);
+        // A field named "__proto__" is a field, never the record's prototype.
+        if (f === "__proto__") Object.defineProperty(served, f, { value: shown, enumerable: true, writable: true, configurable: true });
+        else served[f] = shown;
+      }
+      out[k] = served;
+    } else if (s[k]) out[k] = label(s[k]);
   }
+  // The description, tags, categories and endpoint descriptions are served as
+  // strings or not at all: a value of another shape is never read by the
+  // screen above, so it is never served either.
   if (!finding) {
-    if (typeof s.description === "string") out.description = cleanListingText(s.description);
-    out.tags = tags.map((x) => (typeof x === "string" ? cleanListingText(x, LISTING_NAME_MAX) : x));
-    out.categories = categories.map((x) => (typeof x === "string" ? cleanListingText(x, LISTING_NAME_MAX) : x));
-    out.endpoints = endpoints.map((e) => (e && typeof e.description === "string" ? { ...e, description: cleanListingText(e.description) } : e));
+    out.description = typeof s.description === "string" ? cleanListingText(s.description) : null;
+    out.tags = text(tags).map((x) => cleanListingText(x, LISTING_NAME_MAX));
+    out.categories = text(categories).map((x) => cleanListingText(x, LISTING_NAME_MAX));
+    out.endpoints = endpoints.map((e) => endpointForServe(e, (d) => (typeof d === "string" ? cleanListingText(d) : null)));
     return out;
   }
-  if (s.description != null) out.description = null;
+  out.description = null;
   out.tags = [];
   out.categories = [];
-  out.endpoints = endpoints.map((e) => (e && "description" in e ? { ...e, description: null } : e));
+  out.endpoints = endpoints.map((e) => endpointForServe(e, () => null));
   return { ...out, ...untrustedMarker(finding) };
 }
 

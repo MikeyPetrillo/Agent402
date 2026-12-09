@@ -63,6 +63,40 @@ if (ONLY.includes("1")) {
     await ok(copy.settleFirstClause({ settlesFirst: false }) === "" && copy.settleFirstClause(null) === "", "settleFirstClause adds nothing on any other route");
     await ok(copy.settleFirstCopyOn({ GATEWAY_SETTLE_FIRST: "off" }) === false && copy.settleFirstCopyOn({}) === true, "the sentence follows the settle-first switch");
   }
+  // What counts toward settling a wallet first is said with its scope: the
+  // wallet's own causes on the default setting, while the budget mode and
+  // GATEWAY_SETTLE_FIRST=always still settle a never-settled wallet first.
+  {
+    const { readFileSync } = await import("node:fs");
+    const conf = JSON.parse(readFileSync(new URL("../docs/configuration.json", import.meta.url), "utf8"));
+    const flat = JSON.stringify(conf);
+    const page = readFileSync(new URL("../src/changelog.js", import.meta.url), "utf8");
+    const md = readFileSync(new URL("../CHANGELOG.md", import.meta.url), "utf8").replace(/\s*\n\s*/g, " ");
+    // One wording on every surface: the buyer's causes and the one named
+    // exception (src/settle-fault.js SETTLE_FIRST_COUNTED_CODES), a settle
+    // that ended without showing whether the transfer was sent (it may still
+    // land, so "never confirmed" is not said), and the failures that no
+    // longer count. No surface says "any other facilitator ... failure", since
+    // the named exception can itself follow a facilitator's error.
+    const SAID = /caused by the buyer(?: \([^)]*\))?, or a settle that ended without showing whether the transfer was sent(?: \([^)]*\))?; other facilitator, network or server failures no longer count/g;
+    // The reference (docs/configuration) states the rule as it stands, in
+    // brackets after the clause it limits, and never in the changelog's tense.
+    const REF = /caused by the buyer(?: \([^)]*\))?, or a settle that ended without showing whether the transfer was sent \(other facilitator, network or server failures do not count\)/g;
+    const flatText = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8").replace(/\s*\n\s*/g, " ");
+    const said = [["docs/configuration.json", (flat.match(REF) || []).length === 2 && !/no longer count/.test(flat)],
+      ["../docs/configuration.md", (flatText("../docs/configuration.md").match(REF) || []).length === 2 && !/no longer count/.test(flatText("../docs/configuration.md"))],
+      ...["../src/changelog.js", "../CHANGELOG.md", "../CLAUDE.md", "../.claude/rules/payments.md"].map((rel) => [rel, (flatText(rel).match(SAID) || []).length >= 1])];
+    const stale = ["../src/changelog.js", "../CHANGELOG.md", "../CLAUDE.md", "../.claude/rules/payments.md", "../docs/configuration.md", "../docs/configuration.json", "../src/settle-fault.js", "../src/gateway-settle-breaker.js", "./test-gateway-settle-breaker.js"]
+      .filter((rel) => /a payment (?:that never confirmed|whose settlement did not confirm)|any other facilitator, network or server failure/.test(flatText(rel)));
+    await ok(said.every(([, has]) => has) && stale.length === 0,
+      `every surface scopes the unsettled count with one wording (${[...said.filter(([, has]) => !has).map(([rel]) => rel), ...stale.map((rel) => `stale: ${rel}`)].join(", ") || "all"})`);
+    // The window ("with no settled call since") belongs to the runs counted,
+    // not to the failures left out.
+    const windowAt = ["../CLAUDE.md", "../.claude/rules/payments.md"].filter((rel) => !/runs that did not settle, with no settled call since, caused by the buyer/.test(flatText(rel)) || /no longer count \(nor does an unknown cause\), with no settled call since/.test(flatText(rel)));
+    await ok(windowAt.length === 0, `the notes name the window beside the runs counted (${windowAt.join(", ") || "all"})`);
+    await ok(![page, md].some((t) => /settled before they run only after unsettled runs it caused itself/.test(t)) && /budget mode and `GATEWAY_SETTLE_FIRST=always` work as before/.test(md),
+      "the changelog line names its scope and the modes it leaves as they were");
+  }
   // The meter's per-minute figures stay within its 24-hour window even when
   // nothing ever reads them (each new minute drops the minutes past it).
   {
@@ -300,7 +334,7 @@ if (ONLY.includes("1")) {
     await ok(p.due === null && p.neverSettled === true, "under the budget a wallet that has never settled is not due: it is served first, as on main (its price is only put at risk)");
   }
 
-  // ---- a wallet WITH history whose runs do not settle, whatever the cause ----
+  // ---- a wallet WITH history whose runs do not settle: only the buyer's cause counts ----
   const PAYER = "0x" + "ab".repeat(20), NONCE = "0x" + "11".repeat(32);
   paid.add(PAYER);
   async function unsettledRuns(reason, N = 200) {
@@ -319,19 +353,32 @@ if (ONLY.includes("1")) {
   const oursOff = await unsettledRuns("timeout");
   delete process.env.GATEWAY_SETTLE_FIRST;
   const oursOn = await unsettledRuns("timeout");
+  const facilitatorOn = await unsettledRuns("circle_http_503");
+  const unknownOn = await unsettledRuns("settlement_failed");
   const buyerOn = await unsettledRuns("insufficient_funds");
+  const expiredOn = await unsettledRuns("authorization_expired");
   loud();
   await ok(oursOff.served === 200 && oursOff.refusedAt === null, `a wallet with paid history, one authorization, 200 runs that fail to settle for a cause that is ours, the switch off: all ${oursOff.served} are served and none is refused`);
-  await ok(oursOn.served === b.SETTLE_FIRST_UNSETTLED_MAX && oursOn.first === 200 - b.SETTLE_FIRST_UNSETTLED_MAX && oursOn.refusedAt === null,
-    `settle first: ${oursOn.served} are served (the threshold), the other ${oursOn.first} have their payment settled first, and the key is never refused`);
-  await ok(buyerOn.served === 2 && buyerOn.refusedAt === 4,
-    `a verdict on the buyer's payment still refuses the key at its third failure, as before (served ${buyerOn.served}, first refused on call ${buyerOn.refusedAt}): the refusal count is unchanged`);
+  // Settle first counts only the runs the BUYER caused (WHO IS COUNTED,
+  // src/settle-fault.js): our timeout, a facilitator's HTTP error and an
+  // unknown cause never move a wallet to pay first.
+  await ok(oursOn.served === 200 && oursOn.first === 0 && oursOn.refusedAt === null,
+    `settle first, a cause that is ours (our timeout): all ${oursOn.served} are served after the handler, ${oursOn.first} settle first, and the key is never refused`);
+  await ok(facilitatorOn.served === 200 && facilitatorOn.first === 0 && facilitatorOn.refusedAt === null,
+    `settle first, a facilitator's HTTP error: all ${facilitatorOn.served} are served after the handler, ${facilitatorOn.first} settle first, and the key is never refused`);
+  await ok(unknownOn.first === 0 && unknownOn.served === b.UNKNOWN_MAX_FAILS && unknownOn.refusedAt === b.UNKNOWN_MAX_FAILS + 1,
+    `settle first, an unknown cause: none settles first (${unknownOn.first}); the unknown-cause refusal count is unchanged (served ${unknownOn.served}, first refused on call ${unknownOn.refusedAt})`);
+  // Control: a cause that is the buyer's moves the wallet to pay first exactly as before.
+  await ok(buyerOn.served === b.SETTLE_FIRST_UNSETTLED_MAX && buyerOn.first === 1 && buyerOn.refusedAt === 4,
+    `a verdict on the buyer's payment (insufficient funds): ${buyerOn.served} served (the threshold), the next ${buyerOn.first} settles first, and the key is still refused at its third failure, as before (first refused on call ${buyerOn.refusedAt})`);
+  await ok(expiredOn.served === b.SETTLE_FIRST_UNSETTLED_MAX && expiredOn.first === 1 && expiredOn.refusedAt === 4,
+    `an expired authorization is the buyer's: ${expiredOn.served} served, then ${expiredOn.first} settles first, refused on call ${expiredOn.refusedAt}`);
 
   // A settled call ends the run of unsettled runs; the authorization's own
   // count stays with that authorization.
   await b._gatewaySettleBreakerReset();
   quiet();
-  for (let i = 0; i < 2; i++) { const r = reqOf(PAYER); await consult(r); failed(r, "timeout"); }
+  for (let i = 0; i < 2; i++) { const r = reqOf(PAYER); await consult(r); failed(r, "insufficient_funds"); }
   loud();
   const dueAfterTwo = await b.gatewaySettleFirstDue(reqOf(PAYER));
   { const r = reqOf(PAYER); await consult(r); settled(r); }
@@ -341,7 +388,7 @@ if (ONLY.includes("1")) {
   await b._gatewaySettleBreakerReset();
   quiet();
   for (let i = 0; i < 2; i++) {
-    const again = reqOf(PAYER, { nonce: NONCE }); await consult(again); failed(again, "timeout");
+    const again = reqOf(PAYER, { nonce: NONCE }); await consult(again); failed(again, "insufficient_funds");
     const fresh = reqOf(PAYER); await consult(fresh); settled(fresh);
   }
   loud();
@@ -350,13 +397,13 @@ if (ONLY.includes("1")) {
   // Counted per network, like every count of this breaker.
   await b._gatewaySettleBreakerReset();
   quiet();
-  for (let i = 0; i < 2; i++) { const r = reqOf(PAYER, { network: "eip155:137" }); await consult(r); failed(r, "timeout"); }
+  for (let i = 0; i < 2; i++) { const r = reqOf(PAYER, { network: "eip155:137" }); await consult(r); failed(r, "insufficient_funds"); }
   loud();
   await ok((await b.gatewaySettleFirstDue(reqOf(PAYER, { network: "eip155:137" })))?.reason === "unsettled-runs" && (await b.gatewaySettleFirstDue(reqOf(PAYER))) === null, "the count is the wallet's on the network its payment names: another network is not affected");
   // The catalog consult's failures (global: false) are not /v1 runs.
   await b._gatewaySettleBreakerReset();
   quiet();
-  for (let i = 0; i < 3; i++) { const r = reqOf(PAYER); try { await b.gatewaySettleBreakerCheck(r, { global: false }); } catch { /* refused at its count */ } failed(r, "timeout"); }
+  for (let i = 0; i < 3; i++) { const r = reqOf(PAYER); try { await b.gatewaySettleBreakerCheck(r, { global: false }); } catch { /* refused at its count */ } failed(r, "insufficient_funds"); }
   loud();
   await ok((await b.gatewaySettleFirstDue(reqOf(PAYER))) === null, "a failure recorded by the catalog consult alone (not a /v1 run) is not counted toward settle first");
   // ... except on a route whose unsettled runs count (server.js reads
@@ -375,10 +422,10 @@ if (ONLY.includes("1")) {
     const ROUTES = Object.fromEntries([...IMAGES_FAST_TOOLS, ...DUB_TOOLS].map((t) => [t.route, t.slug]));
     const slugOfPath = (p) => (p.startsWith("/api/skill/") ? `skill-${p.slice("/api/skill/".length)}` : ROUTES[`POST ${p}`] || null);
     b.setSettleFirstRouteReader((req) => counted.has(slugOfPath(req.path)));
-    const runs = async (path) => {
+    const runs = async (path, reason = "insufficient_funds") => {
       await b._gatewaySettleBreakerReset();
       quiet();
-      for (let i = 0; i < 2; i++) { const r = Object.assign(reqOf(PAYER), { path }); try { await b.gatewaySettleBreakerCheck(r, { global: false }); } catch { /* refused at its count */ } failed(r, "timeout"); }
+      for (let i = 0; i < 2; i++) { const r = Object.assign(reqOf(PAYER), { path }); try { await b.gatewaySettleBreakerCheck(r, { global: false }); } catch { /* refused at its count */ } failed(r, reason); }
       loud();
       return (await b.gatewaySettleFirstDue(reqOf(PAYER)))?.reason || null;
     };
@@ -388,27 +435,39 @@ if (ONLY.includes("1")) {
     // the counted set is every settle-first slug but the /v1 model wires (derived).
     const proRoute = IMAGES_FAST_TOOLS.find((t) => t.slug === "v1-images-pro").route.split(" ")[1];
     const dubRoute = DUB_TOOLS.find((t) => t.slug === "dub").route.split(" ")[1];
-    const pro = await runs(proRoute), dub = await runs(dubRoute);
+    const pro = await runs(proRoute), dub = await runs(dubRoute), dubOurs = await runs(dubRoute, "timeout");
     const wires = new Set(WIRES.map((t) => t.slug));
     const missing = [...armable([])].filter((x) => !wires.has(x) && !counted.has(x));
+    await ok(dubOurs === null, `two dub runs that did not settle for a cause that is ours do not name the wallet (${dubOurs})`);
     await ok(pro === "unsettled-runs" && dub === "unsettled-runs" && missing.length === 0 && ["v1-images-fast", "v1-images-edit", "v1-images-edit-pro"].every((x) => counted.has(x)) && ![...wires].some((w) => counted.has(w)),
       `two unsettled v1-images-pro runs and two dub runs each name the wallet (${pro}, ${dub}); every settle-first slug but the /v1 wires is counted (missing: ${missing.join(", ") || "none"})`);
     b.setSettleFirstRouteReader(null);
     await ok(counted.has("skill-character-sheet") && counted.has("search") && !counted.has("skill-locale-brief") && pack === "unsettled-runs" && plain === null,
       `an unsettled character-sheet run counts toward settle first like a catalog route's (${pack}); a pack with no settle-first step does not (${plain})`);
-    await ok(/const SETTLE_FIRST_COUNTED_SLUGS = settleFirstCountedSlugs\(GATEWAY_TOOLS_ENABLED\);\s*setSettleFirstRouteReader\(\(req\) => SETTLE_FIRST_COUNTED_SLUGS\.has\(/.test(serverSource()), "server.js counts the runs of exactly those routes");
+    await ok(/const SETTLE_FIRST_COUNTED_SLUGS = settleFirstCountedSlugs\(GATEWAY_TOOLS_ENABLED\);[\s\S]{0,300}?setSettleFirstRouteReader\(\(req\) => \{ const d = CATALOG\[`\$\{req\.method\} \$\{req\.path\}`\]; return SETTLE_FIRST_COUNTED_SLUGS\.has\(d\?\.slug\) \|\| d\?\.countsUnsettledRuns === true; \}\);/.test(serverSource()), "server.js counts the runs of exactly those routes, and of a route that declares countsUnsettledRuns");
     await b._gatewaySettleBreakerReset();
   }
 
   // ---- THE RESEND BOUND: a resend of a payment settled first that is not served ----
-  // It runs with no new payment: counted toward settling the wallet's next
-  // runs first and on the budget meter, like a run that did not settle; never
-  // toward refusing the wallet. A served resend is not.
+  // It runs with no new payment: metered on the budget meter like a run that
+  // did not settle; counted toward settling the wallet's next runs first only
+  // when its buyer left before the answer (the buyer's doing), never for a
+  // failure of the run itself (ours or the upstream's); never toward refusing
+  // the wallet. A served resend is not.
   {
     const { markSettledFirstResend } = await import("../src/settle-first.js");
+    const { createHangupSettlementHook } = await import("../src/hangup-settlement.js");
     let metered = 0;
     b.setUnsettledRunListener(() => { metered++; });
     const resend = (status) => { const r = reqOf(PAYER, { nonce: NONCE }); markSettledFirstResend(r, { tx: "0x" + "ab".repeat(32) }); return { r, end: () => { r.res.statusCode = status; r.res.emit("finish"); } }; };
+    // A buyer who left before the first byte: the gate ends the response on a
+    // socket already gone (src/hangup-settlement.js, via "undelivered").
+    const resendLeft = () => {
+      const r = reqOf(PAYER, { nonce: NONCE }); markSettledFirstResend(r, { tx: "0x" + "ab".repeat(32) });
+      r.res.end = () => {};
+      createHangupSettlementHook({ onUndelivered: () => {} })(r, r.res, () => {});
+      return { r, end: () => { r.res.emit("close"); r.res.statusCode = 502; r.res.end(); } };
+    };
     await b._gatewaySettleBreakerReset();
     quiet();
     for (let i = 0; i < 2; i++) { const { r, end } = resend(200); await consult(r); end(); }
@@ -421,10 +480,19 @@ if (ONLY.includes("1")) {
     loud();
     const dueFailed = await b.gatewaySettleFirstDue(reqOf(PAYER)), dueAuth = await b.gatewaySettleFirstDue(reqOf(PAYER, { nonce: NONCE }));
     const servedAfter = await consult(reqOf(PAYER));
+    const meteredFailed = metered;
+    await b._gatewaySettleBreakerReset();
+    quiet();
+    let refusedLeft = 0;
+    for (let i = 0; i < 2; i++) { const { r, end } = resendLeft(); if (!(await consult(r))) refusedLeft++; end(); }
+    loud();
+    const dueLeft = await b.gatewaySettleFirstDue(reqOf(PAYER)), dueLeftAuth = await b.gatewaySettleFirstDue(reqOf(PAYER, { nonce: NONCE }));
     b.setUnsettledRunListener((req) => { if (!settleFirstRefused.has(req)) meter.noteUnsettledRunCost(req.__cost ?? COST, clock); });
     await ok(dueServed === null && meteredServed === 0, `a resend that is served is the payment's settled call: not an unsettled run, not metered (${dueServed?.reason}, ${meteredServed})`);
-    await ok(dueFailed?.reason === "unsettled-runs" && dueAuth?.reason === "unsettled-runs" && metered === 6 && refused === 0 && servedAfter === true,
-      `each resend that is not served counts like a run that did not settle: the wallet settles first (${dueFailed?.reason}), each is metered (${metered}), and the wallet is never refused for them (${refused} refused)`);
+    await ok(dueFailed === null && dueAuth === null && meteredFailed === 6 && refused === 0 && servedAfter === true,
+      `a resend whose run failed (ours or the upstream's) never moves the wallet to pay first (${dueFailed?.reason ?? null}, ${dueAuth?.reason ?? null}); each is metered (${meteredFailed}) and the wallet is never refused for them (${refused} refused)`);
+    await ok(dueLeft?.reason === "unsettled-runs" && dueLeftAuth?.reason === "unsettled-runs" && metered === 8 && refusedLeft === 0,
+      `a resend whose buyer left before the answer is the buyer's: two of them move the wallet to pay first (${dueLeft?.reason}, ${dueLeftAuth?.reason}), each metered (${metered - meteredFailed}), never refused (${refusedLeft})`);
   }
 
   // ---- where "never settled" comes from ---------------------------------------

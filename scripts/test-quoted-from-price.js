@@ -41,7 +41,7 @@ ok(fromPriceLabel({ price: "$1.00", quoteRange: { minUsd: 0.0125, maxUsd: 2 } })
 facilitator = createServer((req, res) => {
   req.on("data", () => {}); req.on("end", () => {
     const reply = (status, obj) => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify(obj)); };
-    if (req.url === "/supported") return reply(200, { kinds: [{ x402Version: 2, scheme: "exact", network: BASE_NET }], extensions: [], signers: {} });
+    if (req.url === "/supported") return reply(200, { kinds: [{ x402Version: 2, scheme: "exact", network: BASE_NET }, { x402Version: 2, scheme: "upto", network: BASE_NET }], extensions: [], signers: {} });
     return reply(500, { error: "stub facilitator: nothing is paid in this suite" });
   });
 });
@@ -50,7 +50,7 @@ const FAC_PORT = facilitator.address().port;
 
 const SERVER_ENV = {
   FREE_MODE: "", NODE_ENV: "test", STATE_DATABASE_URL: "", REDIS_URL: "", DECIDE_CONFIG: "",
-  WALLET_ADDRESS: TREASURY, NETWORK: "base", PAYMENT_NETWORKS: "base",
+  WALLET_ADDRESS: TREASURY, NETWORK: "base", PAYMENT_NETWORKS: "base", X402_UPTO_NETWORKS: BASE_NET,
   FACILITATOR_URL: `http://127.0.0.1:${FAC_PORT}`,
   CDP_API_KEY_ID: "", CDP_API_KEY_SECRET: "", PAYAI_API_KEY_ID: "", PAYAI_API_KEY_SECRET: "", PAYAI_FACILITATOR_URL: `http://127.0.0.1:${FAC_PORT}`,
   OPENROUTER_API_KEY: "test-key-never-called", MPP_SECRET_KEY: "", TEMPO_API_KEY: "", STRIPE_SECRET_KEY: "",
@@ -66,7 +66,9 @@ const quote402 = async (path, body) => {
   const r = await fetch(`${B}${path}`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify(body) });
   const h = r.headers.get("payment-required");
   let pr = null; try { pr = h ? JSON.parse(Buffer.from(h, "base64").toString("utf8")) : null; } catch { /* not a 402 */ }
-  const a = (pr?.accepts || []).find((x) => x.scheme === "exact" && x.network === BASE_NET && !x.extra?.verifyingContract);
+  // The Base exact accept, or the upto accept on a route that offers only upto
+  // (room-types-batch, src/tools/room-types-multi.js).
+  const a = (pr?.accepts || []).find((x) => x.scheme === "exact" && x.network === BASE_NET && !x.extra?.verifyingContract) || (pr?.accepts || []).find((x) => x.scheme === "upto" && x.network === BASE_NET);
   return { status: r.status, usd: a ? Number(a.amount) / 1e6 : null };
 };
 // Each quoted route's bodies, the cheapest first; every one is quoted and none may come in under the floor.
@@ -82,6 +84,8 @@ const BODIES = {
   "image-describe": ["example", { question: "x", imageUrls: ["https://a.example/1.png", "https://a.example/2.png"] }],
   // site-crawl-large: maxPages times the page price; the example is the floor.
   "site-crawl-large": ["example", { url: "https://a.example", maxPages: 250 }, { url: "https://a.example", maxPages: 500 }],
+  // room-types-batch: one page is the floor (the example); then 5 and 25 pages.
+  "room-types-batch": ["example", { urls: ["https://a.example/1", "https://a.example/2", "https://a.example/3", "https://a.example/4", "https://a.example/5"] }, { urls: Array.from({ length: 25 }, (_, i) => `https://a.example/${i}`) }],
   "tts": [{ text: "" }, { text: "a" }, "example"],
   "tts-hd": [{ text: "" }, { text: "a" }, "example"],
   "dub": ["example", { tier: "hd" }],

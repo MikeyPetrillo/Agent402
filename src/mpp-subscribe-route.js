@@ -58,6 +58,18 @@ export function mppSubscribeHandler({ engine, rateLimited, isCanary, salesOn = m
       // per-call Tempo rail's own refusal, and no fresh challenge (another
       // signature from this wallet would be refused the same way).
       if (e?.screenRejected) return sendMppProblem(res, tempoRefusalProblem("screen-rejected"));
+      // The credential's signer is an original key Tempo retired (T14): a
+      // fresh challenge and the engine's own sentence, whole, with the reason
+      // and whether a settled first payment was booked owed.
+      if (e?.signerRetired === true) {
+        try { res.set("WWW-Authenticate", (await mint()).header); } catch { /* the caller can GET the offer */ }
+        return sendMppProblem(res, mppProblem("verification-failed", String(e.message), { details: e.firstPaymentOwed === true ? { reason: "original-key-retired", firstPaymentOwed: true } : { reason: "original-key-retired", charged: false } }));
+      }
+      // The signer could not be checked on chain: nothing handed back, send again.
+      if (e?.signerUnchecked === true) {
+        res.set("Retry-After", String(Number.isInteger(e.retryAfter) ? e.retryAfter : 3));
+        return res.status(503).json({ error: String(e.message), charged: false });
+      }
       if (e?.statusCode === 402) {
         // Spec shape for a rejected credential: 402 + a FRESH challenge + an
         // RFC 9457 problem saying why, same as the tempo/charge gate answers.

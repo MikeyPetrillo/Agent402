@@ -56,7 +56,10 @@
     if (phEl) n.push("our own page counter (no cookie)");
     return n.join(" and ");
   }
-  function strip() {
+  // `current` (reopened from "analytics choices"): the stored answer is
+  // marked (aria-pressed), nothing is written until a button is pressed, and
+  // Close leaves the stored choice as it was.
+  function strip(current) {
     if (open) return;
     var bar = document.createElement("div");
     bar.setAttribute("role", "region");
@@ -78,6 +81,10 @@
       b.textContent = label;
       b.setAttribute("data-consent", value);
       b.style.cssText = "font:500 var(--fs-sm) Geist,system-ui,sans-serif;border-radius:var(--radius);padding:7px 14px;cursor:pointer;border:1px solid var(--ink);background:transparent;color:inherit;";
+      if (current === "granted" || current === "denied") {
+        b.setAttribute("aria-pressed", current === value ? "true" : "false");
+        if (current === value) b.style.boxShadow = "inset 0 0 0 1px var(--ink)";
+      }
       b.addEventListener("click", function () {
         store.set(KEY, value);
         bar.remove();
@@ -89,6 +96,15 @@
     bar.appendChild(text);
     bar.appendChild(btn("No thanks", "denied"));
     bar.appendChild(btn("Allow", "granted"));
+    if (current === "granted" || current === "denied") {
+      var close = document.createElement("button");
+      close.type = "button";
+      close.textContent = "Close";
+      close.setAttribute("data-consent-close", "");
+      close.style.cssText = "font:500 var(--fs-sm) Geist,system-ui,sans-serif;border-radius:var(--radius);padding:7px 14px;cursor:pointer;border:0;background:transparent;color:inherit;text-decoration:underline;";
+      close.addEventListener("click", function () { bar.remove(); open = null; });
+      bar.appendChild(close);
+    }
     document.body.appendChild(bar);
     open = bar;
   }
@@ -122,8 +138,8 @@
     for (var i = 0; i < links.length; i++) {
       links[i].hidden = false;
       links[i].addEventListener("click", function () {
-        store.set(KEY, null);
-        strip();
+        // The stored choice stays until a button is pressed.
+        strip(store.get(KEY));
         var first = open && open.querySelector("button");
         if (first) first.focus();
       });

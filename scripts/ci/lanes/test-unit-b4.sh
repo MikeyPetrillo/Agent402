@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (60 scripts, one process each)
+# @step 1: Offline suites (62 scripts, one process each)
 # "Router Sybil resistance (M6 — Attack IV: per-seller diversity cap, metadata-injection listings dropped)"
 t node scripts/test-router-sybil.js
 # Data-kit tests (barcode-lookup, fx-rate, weather-forecast — live keyless APIs)
@@ -80,6 +80,10 @@ t node scripts/test-per-request-pricing.js
 t node scripts/test-per-request-requote.js
 # A route the seller answers 410 Gone leaves the index and stays out across the Bazaar merge (offline)
 t node scripts/test-gone-routes.js
+# An undeclared route our reads find without a live 402 for 7 days leaves the index; declared and freshly proven routes stay (offline, fake clock)
+t node scripts/test-index-live-proof.js
+# A price belongs to the verb it was written for: a free GET beside a priced POST stays unpriced and the paywall probe asks the POST (offline, loopback)
+t node scripts/test-index-method-price.js
 # A path the seller's manifest took back leaves the index though a registry row or its OpenAPI carries it; failed, partial and empty reads withdraw nothing (offline)
 t node scripts/test-manifest-withdrawn-routes.js
 # Request/response contracts read through local OpenAPI $refs (FastAPI shape); external, dangling and cyclic refs stay partial (offline)
@@ -148,7 +152,7 @@ t node scripts/test-operator-seed.js
 # "MPP self-registration probe hint (optional path/method: validated, probed, kept only on success, persisted with the seed - offline)"
 t node scripts/test-mpp-index-hint.js
 
-# @step 3: Offline suites (171 scripts, one process each)
+# @step 3: Offline suites (174 scripts, one process each)
 # Tollbooth CLI settles x402 + MPP from env (real CLI process vs stub facilitator; mppx + @x402/fetch buys settle once each; misconfig fails closed)
 t node scripts/test-tollbooth-cli.js
 # Tollbooth init: one command writes a 0600 config (fresh secret and admin token, refusals for a payTo without a facilitator and a root listing) that boots with --config (bots 402, browsers proxied free, the environment wins); a listed gate serves /.well-known/x402, answers the index probe and router 402, and the index's manifest reader lists it (real CLI process vs stub facilitator)
@@ -314,6 +318,10 @@ t node scripts/test-sync-dev-branch.js
 t node scripts/test-snare-verdict.js
 # merge-on-green.sh --outside-review refuses when the outside reviewer's summary of the SHA it merges lists ANY item under "To fix before merging", any severity; a summary in neither known form refuses (fixture comments - offline)
 t node scripts/test-outside-review-summary.js
+# merge-on-green runs only from a checkout at the tested head (its own directory resolved, never /dev/fd), and refuses at once when our PR's head has no push-event run (offline, stubbed gh and git)
+t node scripts/test-merge-on-green-checkout.js
+# Deploy and publish secrets are read only by jobs under the production environment; canary and test keys stay repository-wide (offline)
+t node scripts/test-deploy-secrets-environment.js
 # Free tier is an allowlist: a tool on no list is wallet-only by default (offline)
 t node scripts/test-free-tier-allowlist.js
 # Flagship answers carry an additive next call (search -> answer, plan -> execute) - offline
@@ -406,6 +414,8 @@ t node scripts/test-weather-hazard.js
 t node scripts/test-licensed-media.js
 # launch-check: each check from its read, ready true/false/null, a failed read is never a finding, a page robots.txt closes is not read (offline, stubbed readers)
 t node scripts/test-launch-check.js
+# official-site: an official site found, a redirect to a realty company or a rental listing flagged and never chosen, none when nothing qualifies, candidates without a search, an armed run settles before its web request (offline, stubbed search and port-0 sites)
+t node scripts/test-official-site.js
 # Site climate-risk report (past year, flood outlook, 2050 projection), and the two weather card products removed for good (offline, stubbed fetch)
 t node scripts/test-weather-report.js
 # Weather calculators against published values: sun times, heat index and wind chill, EPA AQI breakpoints, degree days, WMO codes (offline, no fetch)

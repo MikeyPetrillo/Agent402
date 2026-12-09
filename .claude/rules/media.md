@@ -8,6 +8,7 @@ paths:
   - "src/tools/media-kit.js"
   - "src/tools/render.js"
   - "src/tools/render-static.js"
+  - "src/tools/render-expand.js"
   - "src/tools/frame-diff.js"
   - "src/tools/child-env.js"
   - "src/tools/image-*.js"
@@ -112,6 +113,17 @@ Loaded when a media, document or worker-pool tool file is read.
   `STATIC_SCAN_MAX_CHARS` (256 KB) with bounded attribute reads, so a crafted page cannot hold the
   serving thread (`scripts/test-render-static.js` times it). `RENDER_STATIC_READ=off` (unset = on)
   sends every page to the browser.
+- **Render's expand option:** `expand: true` (`src/tools/render-expand.js`) always takes the browser
+  and, before the read, opens closed details, clicks tabs, `aria-expanded="false"` controls and
+  buttons or links named by `EXPAND_WORDS` (whole words), reads each revealed panel (its
+  aria-controls target, a dialog that opened, else the lines that appeared), and closes a dialog
+  it opened (Escape, then its close control). It runs in an isolated world; a link that leaves the
+  page or opens a window and a form's submit are never clicked; while it runs the main frame's
+  navigation is answered 204 (the page stays), a request that is not GET or HEAD is refused, and
+  every other request a click starts still meets the context guard and the egress proxy. Bounds:
+  `EXPAND_LIMITS` (60 clicks, at most 20 s and never past the run's deadline less a 10 s reserve,
+  three scans, a cap per panel and on all revealed text); `expanded` reports clicks, panels,
+  skipped (with reasons) and truncated. Suite: `scripts/test-render-expand.js`.
 - **Markdown:** one renderer configuration (`src/tools/markdown-render.js`: heading ids) serves
   `markdown-to-html`, the guide pages and the docs pages, so a document renders to the same bytes
   everywhere. The tool renders a document of up to `MARKDOWN_INLINE_MAX_CHARS` (2,500) characters

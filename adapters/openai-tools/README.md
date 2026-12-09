@@ -9,9 +9,9 @@ Formerly `agent402-openai-tools`: the same API under a new name. Change the depe
 > **Agent402 is the applied layer of [Agentic Finance](https://agent402.tools/agentic-finance)** - agents that pay and get paid on their own over the two open wires, [x402](https://agent402.tools/what-is-x402) and [MPP](https://agent402.tools/what-is-mpp) (Machine Payments Protocol). Every paid endpoint answers both on the same 402; wallet-only tools take any payment-wrapped fetch (`@x402/fetch`, or a stock `mppx` fetch).
 
 - **Zero new infra.** Get back a ready-to-pass `tools` array for `chat.completions`, Assistants v2, or the Responses API.
-- **Free tier by default.** No wallet needed - the compute-payable tools settle with a built-in proof-of-work (sub-second sha256 puzzle).
+- **Free tools need no wallet.** The compute-payable tools settle with a built-in proof-of-work (sub-second sha256 puzzle); the flagships in the default set and other wallet-only tools take a payment-wrapped `fetch`.
 - **Wallet-only tools optional.** Pass an `@x402/fetch`-wrapped fetch and the model can call any tool in the catalog.
-- **Doesn't burn discovery tokens.** Stop the model from "exploring" the web to find a tool - give it the catalog up front.
+- **Small by default.** Three catalog tools and the flagships, far below the tool-list caps many model hosts set; the rest of the catalog is one `catalog_call` away, and `fullCatalog: true` lists all of it.
 
 ## Install
 
@@ -56,7 +56,7 @@ for (let turn = 0; turn < 4; turn++) {
 }
 ```
 
-**No wallet yet?** The pure-CPU tools (hash, uuid, base64, markdown, JSON and more) run free with proof-of-work and no wallet. Leave out `fetch`; the default (`freeOnly: true`) keeps only those tools:
+**No wallet yet?** The pure-CPU tools (hash, uuid, base64, markdown, JSON and more) run free with proof-of-work and no wallet. Leave out `fetch`; with `slugs`, `freeOnly` defaults to true and keeps only those tools:
 
 ```js
 const { tools, execute } = await agent402Toolkit({ slugs: ["hash", "uuid", "json-to-csv"] });
@@ -67,6 +67,19 @@ const { tools, execute } = await agent402Toolkit({ slugs: ["hash", "uuid", "json
 `agent402Toolkit()` returns a toolkit, `{ tools, execute, client }`: `tools` is the same OpenAI function-calling JSON used by every flavor of the OpenAI API, and `execute(name, args)` runs a tool call the model made. Pass `tools` directly to `assistants.create({ tools })` or to `responses.create({ tools })`.
 
 `agent402Toolkit` is the name from this release on; `agent402Tools`, the earlier name, is the same function and stays exported.
+
+## Default tool set
+
+Called without `slugs`, `agent402Toolkit()` returns a small default set, far below the tool-list caps many model hosts set: `catalog_search`, `catalog_find` and `catalog_call`, plus the flagship tools the hosted MCP connector lists (those the catalog serves). `catalog_call` runs any other catalog tool by slug, so the whole catalog stays one call away, and `execute(name, args)` runs the three catalog tools too. Most flagships need a wallet: pass `fetch` to pay them, or `freeOnly: true` to leave them out.
+
+- `slugs: [...]` lists exactly those catalog tools.
+- `fullCatalog: true` lists every catalog tool instead. It is opt-in: many model hosts cap or degrade a long tool list.
+- `freeOnly` defaults to true for a `slugs` or `fullCatalog` list (only the tools that run free with proof of work); the default set keeps its flagships unless you pass `freeOnly: true`.
+
+```js
+const { tools, execute } = await agent402Toolkit({ fetch: payFetch }); // the default set
+const whole = await agent402Toolkit({ fullCatalog: true, freeOnly: false, fetch: payFetch }); // every catalog tool
+```
 
 ## More wallet-only tools
 

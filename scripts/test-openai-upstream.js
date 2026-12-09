@@ -260,5 +260,15 @@ try {
   ok(named.length > 0 && unexplained.length === 0, `every direct call to api.openai.com is the shared path or says why OpenRouter has no equal (${unexplained.join(", ") || "none unexplained"})`);
 }
 
+// A retiring id goes over OpenRouter while it is served as itself, and not
+// from its date (llm-kit sends its successor then); a listed id at both times.
+{
+  const until = Date.parse("2026-12-11T00:00:00Z");
+  delete process.env.OPENAI_OVER_OPENROUTER;
+  ok(openAiRoutes("o3", { now: until - 1 })[0] === "openrouter" && openAiRoutes("o3-2025-04-16", { now: until - 1 })[0] === "openrouter", "o3 and its snapshot go over OpenRouter before 2026-12-11");
+  ok(!openAiRoutes("o3", { now: until }).includes("openrouter") && !openAiRoutes("o3-2025-04-16", { now: until }).includes("openrouter"), "...and not from that date");
+  ok(openAiRoutes("gpt-6.1-sol", { now: until - 1 })[0] === "openrouter" && openAiRoutes("gpt-6.1-sol", { now: until })[0] === "openrouter", "control: the successor goes over OpenRouter at both times");
+}
+
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

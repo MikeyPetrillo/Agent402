@@ -16,11 +16,13 @@
 // Works with Strands Agents wherever it runs, including on Amazon Bedrock AgentCore.
 
 import { Agent402 } from "agent402-client";
+import { CATALOG_TOOLS, catalogToolRunner, defaultSlugsOf, isCatalogTool } from "./catalog-tools.js";
+export { CATALOG_TOOL_NAMES, FLAGSHIP_SLUGS } from "./catalog-tools.js";
 
 const DEFAULT_BASE = "https://agent402.tools";
 // Keep in lockstep with package.json: the User-Agent product token that names
 // this package on every call it sends.
-const USER_AGENT = "agent402-agent-loop-tools/0.4.1";
+const USER_AGENT = "agent402-agent-loop-tools/0.5.0";
 
 // Discovery reads (catalog, find, route, manifest, a proof-of-work challenge)
 // settle nothing, so a 503 the server sheds under load is safe to repeat. It
@@ -94,17 +96,23 @@ const sanitizeName = (s) => String(s).replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 6
  *   - `execute`:  async (name, args) => result, pays under the hood
  *   - `client`:   the underlying Agent402 client (use for find()/clearCache())
  *
+ * By default `tools` is the small default set: catalog_search, catalog_find
+ * and catalog_call, plus the hosted connector's flagship tools the catalog
+ * lists (well under 128 tools). `slugs` lists exactly those tools;
+ * `fullCatalog: true` lists every catalog tool.
+ *
  * @param {object} [opts]
  * @param {string}   [opts.baseUrl="https://agent402.tools"]
- * @param {string[]} [opts.slugs]    Restrict to these slugs (recommended; smaller tool list = better tool-selection)
- * @param {boolean}  [opts.freeOnly=true]  Default: only include compute-payable tools (no wallet needed)
+ * @param {string[]} [opts.slugs]    Exactly these catalog tools instead of the default set
+ * @param {boolean}  [opts.fullCatalog=false]  Every catalog tool instead of the default set (opt-in: a long list)
+ * @param {boolean}  [opts.freeOnly]  Only compute-payable tools (no wallet needed). Defaults to true for `slugs` and `fullCatalog` lists; the default set keeps its flagships unless freeOnly: true is passed
  * @param {typeof fetch} [opts.fetch]      An x402-wrapped fetch (only needed for wallet-only tools)
  * @param {number} [opts.maxPerCallUsd]   Spending caps passed to agent402-client ($5 per call by default from 0.10.0):
  * @param {number} [opts.dailyLimitUsd]   a paid call over one is refused before anything is signed
  * @param {number} [opts.maxPerHostUsd]
  * @param {object} [opts.x402Client]      The @x402/core client your fetch wraps, so the caps hold at signing
  */
-export async function agent402Tools({ baseUrl = DEFAULT_BASE, slugs, freeOnly = true, fetch: payFetch, maxPerCallUsd, dailyLimitUsd, maxPerHostUsd, x402Client } = {}) {
+export async function agent402Tools({ baseUrl = DEFAULT_BASE, slugs, fullCatalog = false, freeOnly, fetch: payFetch, maxPerCallUsd, dailyLimitUsd, maxPerHostUsd, x402Client } = {}) {
   const [strands, zodMod] = await Promise.all([loadStrands(), loadZod()]);
   const z = zodMod.z || zodMod.default?.z || zodMod;
   const client = new Agent402({ userAgent: USER_AGENT, baseUrl, fetch: payFetch, ...capOptions({ maxPerCallUsd, dailyLimitUsd, maxPerHostUsd, x402Client }) });
@@ -114,7 +122,9 @@ export async function agent402Tools({ baseUrl = DEFAULT_BASE, slugs, freeOnly = 
   const spec = await r.json();
 
   const wanted = slugs ? new Set(slugs) : null;
-  const meta = [];
+  const whole = !wanted && fullCatalog === true;
+  const free = freeOnly ?? Boolean(wanted || whole);
+  let meta = [];
 
   for (const [, methods] of Object.entries(spec.paths || {})) {
     for (const [method, op] of Object.entries(methods)) {
@@ -135,12 +145,25 @@ export async function agent402Tools({ baseUrl = DEFAULT_BASE, slugs, freeOnly = 
     }
   }
 
-  if (freeOnly) {
+  // The default set: the connector's flagships the catalog lists, in its order.
+  if (!wanted && !whole) {
+    const order = defaultSlugsOf(meta.map((m) => m.slug));
+    meta = order.map((slug) => meta.find((m) => m.slug === slug));
+  }
+
+  if (free) {
     const pr = await discoveryFetch(globalThis.fetch, `Could not load ${baseUrl}/api/pricing`, `${baseUrl}/api/pricing`, () => ({ signal: AbortSignal.timeout(15000) }));
     const pricing = await pr.json();
-    const free = new Set((pricing.endpoints || []).filter((e) => e.computePayable).map((e) => e.slug));
-    for (let i = meta.length - 1; i >= 0; i--) if (!free.has(meta[i].slug)) meta.splice(i, 1);
+    const payable = new Set((pricing.endpoints || []).filter((e) => e.computePayable).map((e) => e.slug));
+    meta = meta.filter((m) => payable.has(m.slug));
   }
+
+  const runCatalogTool = runnerFor(baseUrl, client);
+  for (const m of meta) m.run = (input) => client.call(m.slug, input ?? {});
+  if (!wanted && !whole) {
+    meta = [...CATALOG_TOOLS.map((t) => ({ name: t.name, slug: null, schema: structuredClone(t.schema), description: t.description, run: (input) => runCatalogTool(t.name, input ?? {}) })), ...meta];
+  }
+  if (whole) warnWholeCatalog(meta.length);
 
   // Strands `tool({...})` accepts a Zod schema directly. Convert from the
   // simple JSON Schema shapes Agent402 emits, keeps users off needing their
@@ -150,10 +173,10 @@ export async function agent402Tools({ baseUrl = DEFAULT_BASE, slugs, freeOnly = 
     name: m.name,
     description: m.description,
     inputSchema: jsonSchemaToZod(m.schema, z),
-    callback: async (input) => client.call(m.slug, input ?? {}),
+    callback: async (input) => m.run(input),
   }));
 
-  return { client, tools, execute: makeExecute(client, meta) };
+  return { client, tools, execute: makeExecute(client, meta, runCatalogTool) };
 }
 
 async function loadStrands() {
@@ -172,9 +195,32 @@ async function loadZod() {
   }
 }
 
-function makeExecute(client, meta) {
-  const nameToSlug = new Map(meta.map((m) => [m.name, m.slug]));
+/** The tool count above which a fullCatalog list is named on stderr: a
+ *  model picks worse from a long list, and a chat API refuses a request
+ *  carrying more tool definitions than it accepts. */
+export const WHOLE_CATALOG_WARN_AT = 64;
+function warnWholeCatalog(count) {
+  if (count <= WHOLE_CATALOG_WARN_AT) return;
+  console.warn(`[agent402-agent-loop-tools] fullCatalog: returned ${count} tools. The default set (catalog_search, catalog_find, catalog_call and the flagship tools) or { slugs: [...] } keeps the list short: a model picks better from a short list, and a request carrying this many tools may be refused.`);
+}
+
+/** The catalog tools' runner: discovery reads through the bounded fetch,
+ *  calls through the client (so its caps hold). */
+function runnerFor(baseUrl, client) {
+  // Linear trailing-slash strip (a regex anchored on repeated slashes is the
+  // polynomial-backtracking shape on caller input).
+  let base = String(baseUrl);
+  while (base.endsWith("/")) base = base.slice(0, -1);
+  return catalogToolRunner({
+    getJSON: async (path) => (await discoveryFetch(globalThis.fetch, `GET ${path}`, `${base}${path}`, () => ({ signal: AbortSignal.timeout(15000) }))).json(),
+    call: (slug, params) => client.call(slug, params),
+  });
+}
+
+function makeExecute(client, meta, runCatalogTool) {
+  const nameToSlug = new Map(meta.filter((m) => m.slug).map((m) => [m.name, m.slug]));
   return async function execute(name, args) {
+    if (isCatalogTool(name)) return runCatalogTool(name, args ?? {});
     const slug = nameToSlug.get(name) || name;
     return client.call(slug, args ?? {});
   };
@@ -182,13 +228,12 @@ function makeExecute(client, meta) {
 
 /**
  * Standalone executor for users who built their tool list a different way.
- * Returns an `execute(name, args)` that calls Agent402 with PoW or x402 payment.
+ * Returns an `execute(name, args)` that calls Agent402 with PoW or x402
+ * payment, and runs catalog_search, catalog_find and catalog_call.
  */
 export function agent402Execute({ baseUrl = DEFAULT_BASE, fetch: payFetch, maxPerCallUsd, dailyLimitUsd, maxPerHostUsd, x402Client } = {}) {
   const client = new Agent402({ userAgent: USER_AGENT, baseUrl, fetch: payFetch, ...capOptions({ maxPerCallUsd, dailyLimitUsd, maxPerHostUsd, x402Client }) });
-  return async function execute(name, args) {
-    return client.call(name, args ?? {});
-  };
+  return makeExecute(client, [], runnerFor(baseUrl, client));
 }
 
 // Minimal JSON Schema → Zod converter for the shapes Agent402 emits. Object

@@ -211,5 +211,13 @@ rmSync(dir, { recursive: true, force: true });
   ok(!/whatever the User-Agent/.test(text), "with the budget off, no per-address budget is claimed");
 }
 
+// The owner-proof read is made whoever asks for a seller's owner detail (the
+// route is free to call), so the page never says only the seller triggers it.
+{
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync(new URL("../src/crawler-page.js", import.meta.url), "utf8");
+  ok(/When anyone asks for a seller's owner detail, it reads <code>\/\.well-known\/agent402-owner<\/code>/.test(src) && !/When a seller asks for its own reputation detail/.test(src), "the crawler page says any request for a seller's owner detail makes the owner read");
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

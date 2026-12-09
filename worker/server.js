@@ -26,7 +26,7 @@ const TOKEN = (process.env.RENDER_WORKER_TOKEN || "").trim();
 
 // The tools this worker will run, reusing the exact in-process implementations.
 const HANDLERS = {
-  render: (input) => renderArticle(input?.url),
+  render: (input) => renderArticle(input?.url, { expand: input?.expand === true }),
   screenshot: async (input) => {
     const png = await screenshotPage(input?.url, { fullPage: input?.fullPage === true || input?.fullPage === "true" });
     return { __binary: Buffer.from(png).toString("base64"), contentType: "image/png" };

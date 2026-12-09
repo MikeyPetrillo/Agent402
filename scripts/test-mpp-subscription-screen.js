@@ -90,6 +90,7 @@ function makeEngine(name, { screen } = {}) {
   const engine = createMppSubscriptions({
     secretKey: SECRET, realm: REALM, storePath: path, now: () => clock,
     log: (m) => logs.push(String(m)),
+    originalKeyState: async () => "original", // the reuse signer check never reads a chain here
     ...(screen ? { screen: screen(events) } : {}),
     // The stub the first payment's broadcast is counted on.
     activate: async (_header, ctx) => {

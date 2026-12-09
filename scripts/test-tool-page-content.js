@@ -62,6 +62,27 @@ const h1Count = (html) => (html.match(/<h1\b/gi) || []).length;
   }
 }
 
+// "Try in playground" only where the playground can run the tool (a free,
+// proof-of-work tool); a paid tool's page and category card send the reader to
+// add it to an agent, the one label /start carries.
+{
+  const def = { route: "GET /api/fake-pg", method: "GET", path: "/api/fake-pg", slug: "fake-pg", name: "Fake playground tool", category: "chain", price: "$0.002", tags: ["fake"], description: "Returns a thing. Second sentence.", discovery: { inputSchema: { type: "object", properties: {} }, input: {}, output: { example: { a: 1 } } } };
+  const paid = toolPage("https://example.test", def, [], { computePayable: false });
+  const free = toolPage("https://example.test", def, [], { computePayable: true, powDifficulty: 16 });
+  ok(!/\/playground\?slug=/.test(paid) && /<a class="btn btn-secondary btn-sm ml-cta" href="\/start"[^>]*>Add to your agent →<\/a>/.test(paid), "a paid tool's page offers Add to your agent (/start), never the playground");
+  ok(/href="\/playground\?slug=fake-pg"[^>]*>Try in playground →/.test(free), "control: a free tool's page keeps Try in playground");
+  const { isComputePayable } = await import("../src/pow.js");
+  const cat = categoryPage("https://example.test", { "GET /api/fake-pg": def }, "chain") || "";
+  ok(!isComputePayable(def) && !/\/playground\?slug=fake-pg/.test(cat) && /href="\/start"[^>]*>add to your agent →/.test(cat), "a paid tool's category card links /start, not the playground");
+  const { playgroundPage } = await import("../src/playground.js").catch(() => ({}));
+  const js = (await import("node:fs")).readFileSync(new URL("../assets/js/playground.js", import.meta.url), "utf8");
+  ok(/getAttribute\('data-credits'\)==='1'/.test(js) && /credits\?' or a credits key':''/.test(js) && /lnk\.href='\/start'/.test(js), "the playground's paid-tool message names credits only from the page's switch and links /start");
+  if (typeof playgroundPage === "function") {
+    const html = playgroundPage("https://example.test", { "GET /api/fake-pg": def });
+    ok(/data-credits="1"/.test(html) === creditsSalesEnabled(), `the playground page marks credits exactly while they are on sale (${creditsSalesEnabled()})`);
+  }
+}
+
 // The page itself: the response table of a rendered tool page gives an object
 // field that way, in the cell (the helper alone is not the page).
 {

@@ -273,10 +273,14 @@ for (const [label, opts] of [
   ok(!stripOf(w), "outside Europe with a stored choice: no strip on load");
   ok(btn.hidden === false, "the consent module shows the button");
   btn.click();
-  ok(!!stripOf(w) && w.localStorage.getItem("a402-analytics-consent") === null, "clicking it clears the stored choice and opens the strip");
+  ok(!!stripOf(w) && w.localStorage.getItem("a402-analytics-consent") === "granted", "clicking it opens the strip and keeps the stored choice until a button is pressed");
+  ok(button(w, "Allow")?.getAttribute("aria-pressed") === "true" && button(w, "No thanks")?.getAttribute("aria-pressed") === "false", "the reopened strip marks the current choice");
   ok(w.document.activeElement && w.document.activeElement.textContent === "No thanks", "focus moves into the strip");
   btn.click();
   ok(w.document.querySelectorAll('[aria-label="Analytics choice"]').length === 1, "a second click does not stack a second strip");
+  button(w, "Close").click();
+  ok(!stripOf(w) && w.localStorage.getItem("a402-analytics-consent") === "granted", "Close leaves the stored choice as it was");
+  btn.click();
   w.document.cookie = "_ga=GA1.1.123; path=/";
   w.document.cookie = "_ga_TEST1234=GS1.1.1; path=/";
   const send = posthogInit(w)[1].before_send;
@@ -286,6 +290,20 @@ for (const [label, opts] of [
   ok(w.localStorage.getItem("a402-analytics-consent") === "denied" && !stripOf(w), "the denial is stored and the strip closes");
   ok(!/_ga/.test(w.document.cookie), `withdrawing removes the _ga cookies (left: "${w.document.cookie}")`);
   ok(send({ event: "$pageleave", properties: {} }) === null, "withdrawing stops PostHog: later events are dropped before they are sent");
+  ok(w["ga-disable-G-TEST1234"] === true, "withdrawing sets Google's disable switch for the page's own measurement id, so nothing more is sent from this page");
+  btn.click();
+  button(w, "Allow").click();
+  ok(w["ga-disable-G-TEST1234"] === false && w.localStorage.getItem("a402-analytics-consent") === "granted", "a later Allow clears the disable switch");
+}
+// A visitor who said no, reopens the strip and leaves it (closed or the page
+// left): the denial stands and nothing loads on the next page.
+{
+  const w = await run(page({ tz: "America/Chicago", stored: "denied" }));
+  w.document.querySelector("[data-analytics-choices]").click();
+  ok(!!stripOf(w) && button(w, "No thanks")?.getAttribute("aria-pressed") === "true" && w.localStorage.getItem("a402-analytics-consent") === "denied", "a stored denial is marked and kept while the strip is open");
+  const next = await run(page({ tz: "America/Chicago", stored: w.localStorage.getItem("a402-analytics-consent") }));
+  ok(nothingLoaded(next) && !stripOf(next), "the next page after leaving the reopened strip still loads nothing");
+  ok(!/ga-disable-G-[A-Z0-9]+"\s*\]\s*=|"G-[A-Z0-9]{4,}"/.test(GA), "ga-loader names no measurement id of its own: it reads the page's config");
 }
 {
   // No counter islands (none configured, or a bearer page without GA and PostHog off): the button never shows.
@@ -319,9 +337,20 @@ for (const [label, opts] of [
   }
   ok(!/session storage/.test(text) && /keeps nothing in your browser/.test(text), "/privacy says the counter keeps nothing in the browser");
   ok(/European Union, the European Economic Area, the United Kingdom or Switzerland, neither Google Analytics nor the page counter loads until you choose "Allow"/.test(text), "/privacy says neither counter loads in Europe before Allow");
-  ok(/Global Privacy Control signal, neither counter loads and you are not asked/.test(text), "/privacy states the GPC behavior");
+  ok(/Global Privacy Control signal: then neither counter loads and you are not asked/.test(text), "/privacy states the GPC behavior");
   ok(/"analytics choices" at the foot of the page/.test(text) && /Wherever you are/.test(text), "/privacy says where to change the choice");
   ok(/consent, for the analytics counters/.test(text), "/privacy's rights section names consent as the counters' basis");
+  ok(/_ga and _ga_<id>/.test(text), "/privacy names both Google measurement cookies (_ga and _ga_<id>, as ga-loader.js removes)");
+  ok(/"analytics choices" at the foot of the page, unless your browser sends the Global Privacy Control signal/.test(text), "/privacy scopes the analytics choices control to a browser without Global Privacy Control");
+  {
+    // The cookie paragraph states the GPC rule once (one sentence, not two in a row).
+    const para = text.slice(text.indexOf("It sets two measurement cookies"), text.indexOf("older Do Not Track"));
+    ok(para.length > 200 && (para.match(/Global Privacy Control/g) || []).length === 1, `/privacy's analytics paragraph names Global Privacy Control once (${(para.match(/Global Privacy Control/g) || []).length})`);
+  }
+  // The payment refusal record keeps a refused header's structure
+  // (src/payment-refusals.js STRUCTURE_FIELDS): /privacy names it and what
+  // is never kept.
+  ok(/the names of the fields it was built of, its x402 version, scheme and network \(never the header itself, a signature, an amount or any other value in it\)/.test(text), "/privacy names the refused header's structure the refusal record keeps, and never a signature or amount");
   ok(/not directed at children/.test(text) && /under 13/.test(text) && /18 and older/.test(text), "/privacy has a children statement matching /terms");
 }
 

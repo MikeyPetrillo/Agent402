@@ -36,6 +36,7 @@ const X_MAX_USERS_PER_LOOKUP = 10;
 const X_API = "https://api.x.com/2";
 import { upstreamFetch, underBudgetAll, PAYMENT_WINDOW_BUDGET_MS } from "../upstream-deadline.js";
 import { notChargedHere } from "../not-charged.js";
+import { retryAfterSeconds } from "./fetch-guard.js";
 // DEADLINES (src/upstream-deadline.js): one read per handler under its own
 // cap and the handler budget; a read that outlives it is a 503 naming the
 // upstream and the step, never a 504 (the spend reservation is kept, as for
@@ -45,9 +46,17 @@ const USER_AGENT = "Agent402/1.0 (+https://agent402.tools)";
 
 const TWEET_FIELDS = "created_at,public_metrics,author_id,lang,conversation_id,possibly_sensitive";
 const USER_FIELDS = "created_at,description,public_metrics,verified,verified_type,location,url,protected,profile_image_url";
+// The author expansion x-search-recent adds on request (authors: true): each
+// row then carries the author's username, name and verification, and its
+// status URL is built from the username. X bills each expanded user, so the
+// call is quoted at X_SEARCH_AUTHORS_USD.
+const AUTHOR_EXPANSION = Object.freeze({ expansions: "author_id", "user.fields": "username,name,verified" });
 
 const USERNAME_RE = /^[A-Za-z0-9_]{1,15}$/;
 const ID_RE = /^\d{1,20}$/;
+
+// The Retry-After a billing refusal (HTTP 402) carries when X names none.
+const X_BILLING_RETRY_AFTER_S = 3600;
 
 function bad(message, statusCode = 400) {
   return Object.assign(new Error(message), { statusCode });
@@ -193,7 +202,10 @@ export function xToolWorstCases(slug) {
   const userRead = () => estimateXReadUsd("/users/by/username/u", { "user.fields": USER_FIELDS });
   const searchParams = { max_results: X_SEARCH_MAX_RESULTS, "tweet.fields": TWEET_FIELDS };
   switch (slug) {
-    case "x-search-recent": return [{ body: { query: "q" }, usd: estimateXReadUsd("/tweets/search/recent", searchParams) }];
+    case "x-search-recent": return [
+      { body: { query: "q" }, usd: estimateXReadUsd("/tweets/search/recent", searchParams) },
+      { body: { query: "q", authors: true }, usd: estimateXReadUsd("/tweets/search/recent", { ...searchParams, ...AUTHOR_EXPANSION }) },
+    ];
     case "x-user": return [{ body: { username: "u" }, usd: userRead() }];
     case "x-user-tweets": return [
       { body: { id: "1" }, usd: estimateXReadUsd("/users/1/tweets", timeline) },
@@ -274,11 +286,21 @@ async function xGet(path, params = {}) {
     // endpoint. Either way it is our configuration, not the buyer's request.
     throw bad("X data tools are not configured on this deployment", 503);
   }
+  if (res.status === 402) {
+    // X's billing answer: this deployment's usage credits are spent. Our
+    // account's state, not the buyer's query, so a 503 the buyer can retry,
+    // with X's own Retry-After when it sends one.
+    const after = retryAfterSeconds(res.headers?.get?.("retry-after")) ?? X_BILLING_RETRY_AFTER_S;
+    throw Object.assign(bad(`X data tools are temporarily unavailable upstream - retry later.${notChargedHere()}`, 503), { retryAfter: after });
+  }
   if (res.status === 429) {
+    // Retry-After first (X sends it on every 429, a usage cap's too), then
+    // the rate window's reset time.
     const reset = Number(res.headers?.get?.("x-rate-limit-reset"));
-    const inSec = Number.isFinite(reset) && reset > 0 ? Math.max(1, reset - Math.floor(Date.now() / 1000)) : null;
+    const inSec = retryAfterSeconds(res.headers?.get?.("retry-after"))
+      ?? (Number.isFinite(reset) && reset > 0 ? Math.max(1, reset - Math.floor(Date.now() / 1000)) : null);
     const hint = inSec ? ` - the window resets in about ${inSec}s` : " - retry shortly";
-    throw bad(`X API rate cap reached upstream${hint}`, 503);
+    throw Object.assign(bad(`X API rate cap reached upstream${hint}`, 503), inSec ? { retryAfter: inSec } : {});
   }
   if (res.status === 404) throw notFoundOnX(path, res.status, await res.json().catch(() => null));
   if (res.status >= 500) throw bad(`X API upstream error (HTTP ${res.status})`, 502);
@@ -335,6 +357,13 @@ function shapeUser(u) {
   };
 }
 
+/** The expanded users of an answer, by id. */
+function authorIndex(includes) {
+  const map = new Map();
+  for (const u of Array.isArray(includes?.users) ? includes.users : []) if (u?.id) map.set(u.id, u);
+  return map;
+}
+
 function shapeTweet(t, authors) {
   if (!t || typeof t !== "object") return null;
   const a = authors?.get(t.author_id);
@@ -357,13 +386,27 @@ function shapeTweet(t, authors) {
 const nowIso = () => new Date().toISOString();
 /** Posts per x-search-recent call: X's least page, and the most its price covers. */
 export const X_SEARCH_MAX_RESULTS = 10;
+/** x-search-recent with authors: true, priced at the cost floor rule: the
+ *  lowest tenth of a cent at or above (its worst-case reads, one expanded
+ *  author per post included, plus one facilitator settlement) / MARGIN.
+ *  scripts/test-pricing-margin.js pins it to the rule, so a rate change fails
+ *  there instead of selling under cost. */
+export const X_SEARCH_AUTHORS_USD = 0.216;
+/** x-search-recent's listed price: every body without authors. */
+export const X_SEARCH_USD = 0.08;
+/** Whether a body asks for authors. A value that is not a boolean is the
+ *  handler's 400, quoted at the list price (a 400 is never charged). */
+export const wantsAuthors = (body) => !!body && typeof body === "object" && (body.authors === true || body.authors === "true");
+const usd3 = (n) => `$${n.toFixed(3)}`;
 
 // x-tweet and a timeline looked up by id read no author: X bills each object
 // an expansion returns, so they carry authorId, null author fields and an
-// /i/web/status link. Search reads no author either (owner decision
+// /i/web/status link. Search reads no author by default (owner decision
 // 2026-12-02): its worst case plus a settlement must fit the margin share of
-// its price, and X bills every expanded author on top of each post. Its page
-// is held at X_SEARCH_MAX_RESULTS whatever X_MAX_POSTS_PER_CALL says.
+// its price, and X bills every expanded author on top of each post. With
+// authors: true (owner decision 2026-12-08) it reads them, quoted at
+// X_SEARCH_AUTHORS_USD. Its page is held at X_SEARCH_MAX_RESULTS whatever
+// X_MAX_POSTS_PER_CALL says.
 // x-user-tweets and x-users-lookup are priced at the cost floor rule: the
 // lowest tenth of a cent at or above (the tool's worst-case reads from
 // xToolWorstCases plus one facilitator settlement) / MARGIN.
@@ -422,9 +465,16 @@ export const X_DATA_TOOLS = [
     name: "X recent tweet search",
     slug: "x-search-recent",
     category: "web",
-    price: "$0.08",
+    price: `$${X_SEARCH_USD.toFixed(2)}`,
+    // authors: true adds the author expansion, quoted at its own price; every
+    // other body is quoted at the listed price.
+    quote: (body) => (wantsAuthors(body) ? X_SEARCH_AUTHORS_USD : X_SEARCH_USD),
+    quoteBasis: (body) => ({ authors: wantsAuthors(body) }),
+    quoteMaxUsd: X_SEARCH_AUTHORS_USD,
+    // A body quoted at the listed price (no authors); the keep-alive buys it.
+    fromInput: { query: "x402 -is:retweet", max_results: 10 },
     description:
-      "Search public tweets from the last 7 days on X (Twitter) by query, using X API v2 search operators (keywords, from:, #hashtag, lang:, -is:retweet). Returns up to 10 tweets per call with text, created time, language, engagement metrics (likes, retweets, replies, quotes, impressions) and the author's id (authorId; author fields null, link by status id: x-users-lookup resolves the ids' accounts), plus a next_token for paging.",
+      `Search public tweets from the last 7 days on X (Twitter) by query, using X API v2 search operators (keywords, from:, #hashtag, lang:, -is:retweet). Returns up to 10 tweets per call with text, created time, language, engagement metrics (likes, retweets, replies, quotes, impressions) and the author's id (authorId; author fields null, link by status id), plus a next_token for paging. Add authors: true for each author's username, name and verification and a link by username; that call is quoted at ${usd3(X_SEARCH_AUTHORS_USD)} in its 402.`,
     tags: [...SHARED_TAGS, "search", "recent"],
     discovery: {
       bodyType: "json",
@@ -435,6 +485,7 @@ export const X_DATA_TOOLS = [
           max_results: { type: "number", minimum: 10, maximum: X_SEARCH_MAX_RESULTS, description: "Tweets per page: 10 (the only page size; X's least, and the most this price covers)." },
           sort_order: { type: "string", description: "recency (default) or relevancy." },
           next_token: { type: "string", maxLength: 200, description: "Pagination token from a previous response." },
+          authors: { type: "boolean", description: `true adds each author's username, name and verification to every row, and a link by username; that call is quoted at ${usd3(X_SEARCH_AUTHORS_USD)}. Default false (authorId only, at the listed price).` },
         },
         required: ["query"],
       },
@@ -457,6 +508,7 @@ export const X_DATA_TOOLS = [
       const sort = i.sort_order === undefined || i.sort_order === null || i.sort_order === "" ? "recency" : String(i.sort_order);
       if (sort !== "recency" && sort !== "relevancy") throw bad('"sort_order" must be "recency" or "relevancy"');
       const nextToken = takeToken(i.next_token, "next_token");
+      const authors = takeBool(i.authors, "authors");
 
       const data = await xGet("/tweets/search/recent", {
         query,
@@ -464,6 +516,7 @@ export const X_DATA_TOOLS = [
         sort_order: sort,
         next_token: nextToken,
         "tweet.fields": TWEET_FIELDS,
+        ...(authors ? AUTHOR_EXPANSION : {}),
       });
       // Counted in src/x-search-stats.js (counts only). The distinct authors
       // X returned are author reads on X's bill, as the spend meter in xGet
@@ -479,7 +532,8 @@ export const X_DATA_TOOLS = [
         });
         if (!hooked) noteXSearchAuthorReads({ authors: seen.authors });
       } catch { /* bookkeeping only */ }
-      const tweets = (Array.isArray(data.data) ? data.data : []).map((t) => shapeTweet(t, null)).filter(Boolean);
+      const index = authors ? authorIndex(data.includes) : null;
+      const tweets = (Array.isArray(data.data) ? data.data : []).map((t) => shapeTweet(t, index)).filter(Boolean);
       return {
         source: "x-api-v2",
         fetchedAt: nowIso(),

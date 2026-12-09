@@ -24,6 +24,16 @@ ok(r.ok && !r.valid && /returns_402: Endpoint returned HTTP 405/.test(r.failed[0
 r = await validateOne(ep, { fetchImpl: fetchWith([resp(200, { valid: true, statusCode: 402, preflight: [{ check: "bazaar.info.output.example", passed: false, severity: "advisory", detail: "no example" }], simulation: { outcome: "accepted" }, index: { active: true } })]) });
 ok(r.ok && r.valid && r.failed.length === 0 && r.advisory[0] === "bazaar.info.output.example", "advisory-only failures do not make a route invalid but are surfaced");
 
+// The validator could not reach the route: unreadable when endpoint_reachable
+// is the only failed required check; with any other required check failing
+// beside it, invalid as before.
+r = await validateOne(ep, { fetchImpl: fetchWith([resp(200, { valid: false, statusCode: null, preflight: [{ check: "endpoint_reachable", passed: false, severity: "required", detail: "connect timeout" }, { check: "bazaar.info.output.example", passed: false, severity: "advisory" }], simulation: { outcome: "rejected" }, index: null })]) });
+ok(!r.ok && /could not reach the route \(endpoint_reachable: connect timeout\)/.test(r.error), `an endpoint_reachable-only failure is unreadable, not invalid (${r.error})`);
+r = await validateOne(ep, { fetchImpl: fetchWith([resp(200, { valid: false, statusCode: 200, preflight: [{ check: "endpoint_reachable", passed: false, severity: "required" }, { check: "returns_402", passed: false, severity: "required", detail: "HTTP 200" }], simulation: { outcome: "rejected" }, index: null })]) });
+ok(r.ok && !r.valid && r.failed.length === 2, "control: endpoint_reachable beside another failed required check stays invalid");
+r = await validateOne(ep, { fetchImpl: fetchWith([resp(200, { valid: true, statusCode: 402, preflight: [{ check: "endpoint_reachable", passed: false, severity: "advisory" }], simulation: { outcome: "accepted" }, index: { active: true } })]) });
+ok(r.ok && r.valid, "control: an advisory endpoint_reachable on a valid answer stays valid");
+
 // 429 -> retry after Retry-After -> success; exhausted 429 -> unreadable (never a verdict)
 seen.length = 0;
 r = await validateOne(ep, { fetchImpl: fetchWith([resp(429, "", { "retry-after": "0.01" }), resp(200, { valid: true, statusCode: 402, preflight: [], simulation: { outcome: "accepted" }, index: { active: true } })]) });
@@ -54,7 +64,7 @@ ok(!r.ok && /unreachable/.test(r.error), "network error -> unreadable");
 // a stub catalog and a stub validator: a binary listing the validator calls
 // INVALID fails the run, and the same catalog passes when it is valid.
 {
-  const run = async (invalidPath, { throttled = false, answerAfterMs = 0, notIndexed = [], crawled = undefined, env = {} } = {}) => {
+  const run = async (invalidPath, { throttled = false, answerAfterMs = 0, notIndexed = [], crawled = undefined, env = {}, unreachablePath = null } = {}) => {
     const asked = [];
     const stub = createServer((req, res) => {
       let body = "";
@@ -74,6 +84,7 @@ ok(!r.ok && /unreachable/.test(r.error), "network error -> unreadable");
           asked.push(path);
           if (answerAfterMs) return void setTimeout(() => res.end(JSON.stringify({ valid: true, statusCode: 402, preflight: [], simulation: { outcome: "accepted" }, index: { active: true } })), answerAfterMs);
           if (throttled) { res.statusCode = 429; res.setHeader("retry-after", "60"); return res.end(""); }
+          if (path === unreachablePath) return res.end(JSON.stringify({ valid: false, statusCode: null, preflight: [{ check: "endpoint_reachable", passed: false, severity: "required", detail: "timed out" }], simulation: { outcome: "rejected" }, index: { active: true } }));
           const bad = path === invalidPath;
           return res.end(JSON.stringify({ valid: !bad, statusCode: 402, preflight: bad ? [{ check: "resource.mimeType", passed: false, severity: "required", detail: "stub rejection" }] : [], simulation: { outcome: bad ? "rejected" : "accepted" }, index: { active: !notIndexed.includes(path), ...(crawled ? { lastCrawledAt: crawled } : {}) } }));
         }
@@ -110,6 +121,14 @@ ok(!r.ok && /unreachable/.test(r.error), "network error -> unreadable");
   ok(/^WARN not-indexed GET \/api\/qr \(last crawl unknown\)$/m.test(unknown.out), "with no crawl date the WARN line says unknown");
   const droppedJson = await run(null, { notIndexed: ["/api/hash"] });
   ok(droppedJson.code === 0 && !/WARN not-indexed/.test(droppedJson.out) && /^ok {3}GET \/api\/hash - valid · NOT in index$/m.test(droppedJson.out) && /"notIndexed":1/.test(droppedJson.out), `control: a valid, not-indexed JSON route prints no WARN line (exit ${droppedJson.code})`);
+
+  // The validator could not reach a route (its only failed check is
+  // endpoint_reachable): unreadable, exit 2, never INVALID; beside a route that
+  // really is INVALID the run still fails.
+  const blind = await run(null, { unreachablePath: "/api/hash" });
+  ok(blind.code === 2 && /^\?\? {2}GET \/api\/hash - validator could not reach the route/m.test(blind.out) && !/^FAIL /m.test(blind.out), `an endpoint_reachable-only failure reads unreadable, exit 2 (exit ${blind.code})`);
+  const blindAndBad = await run("/api/qr", { unreachablePath: "/api/hash" });
+  ok(blindAndBad.code === 1 && /^FAIL GET \/api\/qr/m.test(blindAndBad.out) && /^\?\? {2}GET \/api\/hash/m.test(blindAndBad.out), `control: an INVALID route beside an unreachable one still fails the run (exit ${blindAndBad.code})`);
 
   const good = await run(null);
   ok(!/WARN not-indexed|NONJSON-INVALID/.test(good.out), "control: an indexed, valid run prints neither line");

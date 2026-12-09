@@ -1630,7 +1630,8 @@
     "gt": {
      "healthScore.score": 0,
      "ageDays": 100,
-     "recentTrades.count": 10
+     "recentTrades.count": 10,
+     "activity24h.tradesPerTrader": 0
     },
     "populated": [
      "name",

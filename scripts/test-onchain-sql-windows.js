@@ -325,17 +325,55 @@ try {
   }
   // ---- what a buyer reads before buying: the charge rule and the routes' terms ----
   {
-    const CHARGE = "A walk that read at least one day is a served answer and is charged at this route's price, even when it is partial or holds no rows; a walk that read no day answers 422 and is not charged (a Tempo push payment is final before the call and is booked as owed).";
+    const { lightningAnyEnabled } = await import("../src/lightning-config.js");
+    // Lightning is named only while a Lightning wire is on (src/unread-share.js).
+    const CHARGE = `A walk that read at least one day is a served answer, also when it holds no rows. A partial answer owes back the days it did not read (unreadShare, owedUsd, refundStatusUrl): booked as a refund owed to the paying wallet on an x402 exact payment or a Tempo charge, and on credits only the days read are debited; a card, ${lightningAnyEnabled() ? "Lightning, " : ""}a Tempo session or an x402 channel call keeps the full charge (refund: "not-repayable-on-this-rail"). A walk that read no day answers 422 and is not charged (a Tempo push payment is final before the call and is booked as owed).`;
     const t = CDP_TOOLS.find((x) => x.slug === "onchain-sql");
     for (const [where, text] of [["description", t.description], ["sql field", t.discovery.inputSchema.properties.sql.description]]) ok(text.includes(CHARGE), `onchain-sql: the ${where} states the charge rule`);
     // The partial note: the charge, and no rows named when there are none.
     reset();
     rowsPerDay = 0;
     const z = await sql(days(7));
-    ok(/This partial answer was charged; sending the rest of the range is a new call\./.test(z.note) && !/these rows cover/.test(z.note) && /the days read cover/.test(z.note), `the partial note states the charge and names the days read, not rows (${z.note})`);
+    ok(/unreadShare and owedUsd say what is owed back for the days not read; sending the rest of the range is a new call\./.test(z.note) && !/these rows cover/.test(z.note) && /the days read cover/.test(z.note), `the partial note states the charge and names the days read, not rows (${z.note})`);
     reset();
     const r1 = await sql(days(7));
-    ok(/This partial answer was charged; sending the rest of the range is a new call\./.test(r1.note) && /these rows cover/.test(r1.note), "a partial answer with rows says so too");
+    ok(/unreadShare and owedUsd say what is owed back for the days not read; sending the rest of the range is a new call\./.test(r1.note) && /these rows cover/.test(r1.note), "a partial answer with rows says so too");
+    // The unread share in fields: a zero-row partial walk on an x402 exact
+    // payment owes back the days it did not read; a complete walk owes nothing.
+    const { __test: unreadTest } = await import("../src/unread-share.js");
+    const prevCharge = unreadTest.setChargeOf(async (list) => list);
+    const paid = () => { const h = { "payment-signature": "e30" }; return { headers: h, header: (n) => h[String(n).toLowerCase()] }; };
+    reset();
+    rowsPerDay = 0;
+    const zr = paid();
+    const zp = await sql(days(7), zr);
+    // The share is measured against the days one call can read
+    // (SQL_WINDOW_MAX_QUERIES - 1), never the range the buyer named: a walk
+    // that read every day one call reads owes nothing back, however long the
+    // range (a 7-day range or a 31-day one).
+    const perCall = SQL_WINDOW_MAX_QUERIES - 1;
+    ok(zp.rowCount === 0 && zp.complete === false && zp.windowed.stoppedBy === "query-limit" && zp.windowed.daysRead === perCall && zp.unreadShare?.read === perCall && zp.unreadShare.of === perCall && zp.unreadShare.unit === "days" && zp.payment === "exact"
+      && zp.owedUsd === 0 && !("refund" in zp) && !zr.__onSettled,
+      `a walk stopped at the per-call limit owes nothing back (${zp.windowed.daysRead} of ${zp.windowed.days} days read, share of ${zp.unreadShare?.of}, owed ${zp.owedUsd})`);
+    reset();
+    rowsPerDay = 0;
+    const lr = paid();
+    const lp = await sql(days(31), lr);
+    ok(lp.windowed?.stoppedBy === "query-limit" && lp.windowed.days > 30 && lp.owedUsd === 0 && !lr.__onSettled, `a 31-day range read to the per-call limit owes nothing back either (${lp.windowed?.daysRead} of ${lp.windowed?.days}, owed ${lp.owedUsd})`);
+    // A walk stopped early owes the per-call days it did not reach.
+    reset();
+    rowsPerDay = 0;
+    failDay = new Date(dayWindowPlan(days(7)).spans[1].from).toISOString().slice(0, 10);
+    const er = paid();
+    const ep = await sql(days(7), er);
+    const unread = perCall - ep.windowed.daysRead;
+    ok(ep.windowed.daysRead === 1 && unread > 0 && ep.unreadShare?.of === perCall && Math.abs(ep.owedUsd - Math.round(0.03 * unread / perCall * 1e6) / 1e6) < 1e-9 && ep.refund === "owed" && typeof ep.refundStatusUrl === "string" && er.__onSettled?.length === 1,
+      `a walk the service stopped after ${ep.windowed.daysRead} day owes back the per-call days it did not read (owed ${ep.owedUsd}, share of ${ep.unreadShare?.of})`);
+    reset();
+    const fr = paid();
+    const full = await sql(await twoDayRange(), fr);
+    ok(full.complete === true && !("owedUsd" in full) && !fr.__onSettled, `control: a complete walk owes nothing and arms nothing (${full.windowed?.daysRead} of ${full.windowed?.days})`);
+    unreadTest.setChargeOf(prevCharge);
   }
 
 } finally {

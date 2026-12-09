@@ -192,5 +192,50 @@ if (!process.argv[2]) {
   ok(recentText.includes(`v${newestArchived?.v} and earlier`) && archiveText.includes(`v${newestArchived?.v} and earlier`), `both leads name the newest archived release (v${newestArchived?.v})`);
 }
 
+// A dated entry keeps the words it was written with: no history item reads a
+// live constant whose words can change (the onchain-sql walk sentences and the
+// settle-first sentence family), so a later wording never rewrites history.
+{
+  const { readFileSync: rf } = await import("node:fs");
+  const page = rf(new URL("../src/changelog.js", import.meta.url), "utf8");
+  const live = ["SQL_WINDOW_MAX_QUERIES", "SQL_WALK_CHARGE", "SETTLE_FIRST_TEXT", "FAILED_CALL_TEXT", "SETTLE_FIRST_SENTENCE", "FAILED_CALL_SENTENCE"];
+  const reads = live.filter((n) => new RegExp(`\\$\\{[^}]*\\b${n}\\b`).test(page));
+  ok(reads.length === 0, `no dated changelog item interpolates a live sentence constant (${reads.join(", ") || "none"})`);
+  const { SETTLE_FIRST_HISTORY_2026_11_22: frozen } = await import("../src/settle-first-copy.js");
+  ok(typeof frozen === "string" && /^some calls are paid before they run/.test(frozen), "the frozen settle-first history words are a literal");
+  // The words each dated item was first published with (2.26 and 2.27.0
+  // renders), so a later release's wording is never written into history.
+  const WRITTEN = {
+    settleFirst2026_11_22: "some calls are paid before they run; a failed one can be retried free with the same payment, or is owed and refunded after review.",
+    sqlWalk: "A walk that read at least one day is a served answer and is charged at this route's price, even when it is partial or holds no rows; a walk that read no day answers 422 and is not charged (a Tempo push payment is final before the call and is booked as owed). A caller who leaves mid-walk gets no further day sent.",
+  };
+  ok(frozen === WRITTEN.settleFirst2026_11_22, "the 2026-11-22 settle-first history words are the words that entry was published with");
+  ok(page.includes(JSON.stringify(`Tools: ${WRITTEN.sqlWalk}`)), "the onchain-sql walk history item keeps the words it was published with");
+  const md = rf(new URL("../CHANGELOG.md", import.meta.url), "utf8").replace(/\s+/g, " ");
+  ok(md.includes(`- ${WRITTEN.sqlWalk}`), "CHANGELOG.md's onchain-sql walk history item keeps its published words");
+  ok(md.includes(`- On a server that does not set \`GATEWAY_SETTLE_FIRST=off\`, ${WRITTEN.settleFirst2026_11_22} This covers model calls`), "CHANGELOG.md's 2026-11-22 settle-first item keeps its published words");
+}
+
+// A route that can settle before it runs (src/settle-first-tools.js) may be
+// charged for a failure, so the newest release never calls one of its failures
+// uncharged unless the item carries the settle-first sentence.
+{
+  const { SETTLE_FIRST_CATALOG_TOOLS, SETTLE_FIRST_REPORT_TOOLS, SETTLE_FIRST_SHARED_TOOLS } = await import("../src/settle-first-tools.js");
+  const { SETTLE_FIRST_MARK: mark } = await import("../src/settle-first-copy.js");
+  const slugs = new Set([...SETTLE_FIRST_CATALOG_TOOLS, ...SETTLE_FIRST_REPORT_TOOLS, ...SETTLE_FIRST_SHARED_TOOLS].map((t) => t.slug));
+  const { CHANGELOG_ENTRIES: entries } = await import("../src/changelog.js");
+  const newest = entries.filter((e) => e.date === entries[0].date).flatMap((e) => e.items);
+  const bad = newest.filter((t) => /\buncharged\b|\bnot charged\b/.test(t) && !t.includes(mark) && [...t.matchAll(/`([a-z0-9-]+)`/g)].some((m) => slugs.has(m[1])));
+  ok(slugs.has("official-site") && bad.length === 0, `no item of the newest release calls a settle-first route's failure uncharged (${bad.map((t) => t.slice(0, 60)).join(" | ") || "none"})`);
+  ok(newest.some((t) => t.includes("`room-types`")), "control: the newest release's items are read (room-types is named)");
+}
+
+// No item carries a doubled mark where one sentence ends (",." or ".,").
+{
+  const { CHANGELOG_ENTRIES: all } = await import("../src/changelog.js");
+  const stray = all.flatMap((e) => e.items).filter((t) => /[,;:][.]|[.][,;]/.test(t.replace(/`[^`]*`/g, "").replace(/\d[.,]\d/g, "")));
+  ok(stray.length === 0, `no changelog item ends a clause with a doubled mark (${stray.map((t) => t.slice(0, 60)).join(" | ") || "none"})`);
+}
+
 console.log(`\ntest-changelog-parity: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

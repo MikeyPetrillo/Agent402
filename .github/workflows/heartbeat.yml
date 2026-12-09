@@ -52,7 +52,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       - name: Probe production (3 attempts before declaring an outage)
@@ -248,10 +248,13 @@ jobs:
       # Bazaar crawler does (402 shape, PAYMENT-REQUIRED, accepts, bazaar
       # extension, simulated accept, index membership). Never called before
       # 2026-08-19; a broken 402 on one route could silently drop its listing
-      # for weeks. Exit 1 = a route is INVALID (our defect) -> issue; exit 2 =
-      # the validator itself unreadable (CDP-side) -> loud warning, no issue.
+      # for weeks. Exit 1 = a route is INVALID (our defect) on every pass that
+      # read it, over up to three passes -> issue; exit 2 = the validator itself
+      # unreadable (CDP-side, or it could not reach the route) -> loud warning,
+      # no issue.
       # The FAIL and unreadable rows print first, so the tail never hides one;
-      # the run ends at the script's own deadline (8 minutes) at the latest.
+      # a pass ends at the script's own deadline (8 minutes for the first, 3 for
+      # each re-read), so the step ends within about 16 minutes.
       # A non-JSON listing that is valid but not in the index is a warning and
       # a job-summary line on every run (no issue: the index lags the
       # validator); an INVALID non-JSON listing adds the listing switch to the
@@ -276,10 +279,41 @@ jobs:
           set +e
           OUT=$(TARGET_URL="$PROD" node scripts/bazaar-validate.js 2>&1); CODE=$?
           set -e
-          if [ -n "${GITHUB_OUTPUT:-}" ]; then echo "code=$CODE" >> "$GITHUB_OUTPUT"; fi
+          echo "--- pass 1: exit $CODE"
           echo "$OUT" | grep -E '^(FAIL|\?\?) |INVALID|UNREADABLE' || true
           echo "$OUT" | tail -40
           echo "$OUT" | grep '^WARN not-indexed ' | while IFS= read -r LINE; do echo "::warning::Bazaar: $LINE"; echo "- Bazaar: $LINE" >> "$GITHUB_STEP_SUMMARY"; done || true
+          # One pass is not a verdict: before it pages, a route read INVALID is
+          # read again up to twice more, a minute apart, only the routes still
+          # invalid each time (a 3-minute deadline per re-read), and the passes
+          # are graded per route by scripts/bazaar-gate.js as the deploy job's
+          # step grades its runs: valid on any pass is valid, INVALID on a pass
+          # and valid on none pages, read by no pass is unreadable (exit 2).
+          printf '%s\n' "$OUT" > "$RUNNER_TEMP/bazaar-hb-1.txt"
+          RUNS="$RUNNER_TEMP/bazaar-hb-1.txt"
+          if [ "$CODE" = "1" ]; then
+            for i in 2 3; do
+              set +e
+              VERDICT=$(node scripts/bazaar-gate.js $RUNS)
+              set -e
+              FAILING=$(printf '%s\n' "$VERDICT" | sed -nE 's/^INVALID on every run that read it: [A-Z]+ (\/[^ ,]*)$/\1/p' | paste -sd, -)
+              [ -n "$FAILING" ] || break
+              sleep 60
+              set +e
+              OUT=$(TARGET_URL="$PROD" BAZAAR_VALIDATE_DEADLINE_MS=180000 node scripts/bazaar-validate.js --routes "$FAILING" 2>&1); RC=$?
+              set -e
+              echo "--- pass $i (the routes still invalid: $FAILING): exit $RC"
+              echo "$OUT" | grep -E '^(FAIL|\?\?) |INVALID|UNREADABLE' || true
+              printf '%s\n' "$OUT" > "$RUNNER_TEMP/bazaar-hb-$i.txt"
+              RUNS="$RUNS $RUNNER_TEMP/bazaar-hb-$i.txt"
+              set +e
+              VERDICT=$(node scripts/bazaar-gate.js $RUNS); CODE=$?
+              set -e
+              echo "$VERDICT"
+              [ "$CODE" = "1" ] || break
+            done
+          fi
+          if [ -n "${GITHUB_OUTPUT:-}" ]; then echo "code=$CODE" >> "$GITHUB_OUTPUT"; fi
           TITLE="Scheduled check needs review: listing-validation"
           OPEN=$(ISSUE_TITLE="$TITLE" ISSUE_OWNER="${GITHUB_REPOSITORY%%/*}" gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$TITLE\"" --json number,title,author --jq '[.[] | select(.title == env.ISSUE_TITLE) | select((.author.login // "" | ascii_downcase) as $a | $a == "github-actions[bot]" or $a == "app/github-actions" or $a == (env.ISSUE_OWNER | ascii_downcase))][0].number // empty')
           if [ "$CODE" = "1" ]; then
@@ -1842,7 +1876,8 @@ jobs:
           esac
 
       # Refunds owed (src/refund-ledger.js): one word on /api/gateway-status.
-      # owed (any buyer's debt past a 15 min grace) / aging / stuck page; ok
+      # owed (any buyer's debt past a 15 min grace) / aging / overdue (a buyer's
+      # refund owed past five days) / stuck page; ok
       # closes; unknown does neither. The status Worker runs the same check
       # every five minutes under the same title. The issue carries counts only
       # (rows, distinct buyers, read from the operator view): never an address
@@ -1856,12 +1891,12 @@ jobs:
         run: |
           GW=$(curl -s --max-time 15 -H "X-Operator-Token: $OP_TOKEN" "$PROD/api/gateway-status" || echo '{}')
           WORD=$(printf '%s' "$GW" | jq -r '.refundsOwed.status // "unknown"' 2>/dev/null || echo unknown)
-          case "$WORD" in owed|aging|stuck|ok|unknown) ;; *) WORD=unknown ;; esac
+          case "$WORD" in owed|aging|overdue|stuck|ok|unknown) ;; *) WORD=unknown ;; esac
           # Where the debt is: the refund ledger and the card report refunds
           # (pending: Stripe has every card refund in hand, nothing to do;
           # refused: one needs a refund by hand). Words only, allowlisted.
           LEDGER=$(printf '%s' "$GW" | jq -r '.refundsOwed.ledger // ""' 2>/dev/null || echo "")
-          case "$LEDGER" in ok|owed|aging|stuck|unknown) ;; *) LEDGER="" ;; esac
+          case "$LEDGER" in ok|owed|aging|overdue|stuck|unknown) ;; *) LEDGER="" ;; esac
           CARD=$(printf '%s' "$GW" | jq -r '.refundsOwed.card // ""' 2>/dev/null || echo "")
           case "$CARD" in none|pending|refused|unknown) ;; *) CARD="" ;; esac
           # The AWS Marketplace record (present while the /aws gate is on).
@@ -1872,7 +1907,7 @@ jobs:
           TITLE="Scheduled check needs review: refunds"
           OPEN=$(ISSUE_TITLE="$TITLE" ISSUE_OWNER="${GITHUB_REPOSITORY%%/*}" gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$TITLE\"" --json number,title,author --jq '[.[] | select(.title == env.ISSUE_TITLE) | select((.author.login // "" | ascii_downcase) as $a | $a == "github-actions[bot]" or $a == "app/github-actions" or $a == (env.ISSUE_OWNER | ascii_downcase))][0].number // empty' 2>/dev/null || echo "")
           case "$WORD" in
-            owed|aging|stuck)
+            owed|aging|overdue|stuck)
               # A debt can stay owed for days (held for review), so an open
               # issue is updated in place rather than commented every run.
               if [ -z "$OPEN" ]; then

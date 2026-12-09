@@ -47,7 +47,7 @@ const READ_FROM_LICENSE_FILE = { "exif-parser@0.1.12": "MIT" };
 // by hand: "name@version": "the reason". Keyed by exact version, so a new
 // version is judged again. Each one also has a paragraph in LGPL_NOTICE or IJG_NOTICE.
 export const LICENSE_EXCEPTIONS = {
-  "libheif-js@1.23.5": "LGPL-3.0: libheif and libde265 compiled to WebAssembly, unmodified, loaded at run time from their own .wasm file (the HEIC decoder, src/tools/image-heif.js), and only on a server that sets HEIC_DECODE=on; an optional dependency, so an install without optional packages carries none of it; the notice below names their sources",
+  "libheif-js@1.23.7": "LGPL-3.0: libheif and libde265 compiled to WebAssembly, unmodified, loaded at run time from their own .wasm file (the HEIC decoder, src/tools/image-heif.js), and only on a server that sets HEIC_DECODE=on; an optional dependency, so an install without optional packages carries none of it; the notice below names their sources",
   "@jimp/jpeg-js@2.3.0": "BSD-3-Clause, Apache-2.0 and the Independent JPEG Group license, which lets anyone use and redistribute the code for any purpose when its README stays with it (README.ijg, in the package) and the documentation carries the sentence below",
 };
 
@@ -57,7 +57,7 @@ export const LICENSE_EXCEPTIONS = {
 const LGPL_NOTICE = [
   "Libraries under the GNU LGPL",
   "============================",
-  "  libheif-js@1.23.5 is an Emscripten build of libheif 1.23.5 and libde265 1.0.15,",
+  "  libheif-js@1.23.7 is an Emscripten build of libheif 1.23.7 and libde265 1.0.15,",
   "  both under the GNU Lesser General Public License version 3 (LGPL-3.0). The",
   "  server uses it unmodified, through its published interface, to decode HEIC",
   "  images; it is loaded at run time from its own file",
@@ -65,10 +65,10 @@ const LGPL_NOTICE = [
   "  with their own build of the same interface. The LGPL-3.0 text ships in",
   "  node_modules/libheif-js/LICENSE, and with the GPL-3.0 text it incorporates in",
   "  node_modules/libheif-js/libheif-wasm/LICENSE.",
-  "  Source: https://github.com/strukturag/libheif (tag v1.23.5),",
+  "  Source: https://github.com/strukturag/libheif (tag v1.23.7),",
   "  https://github.com/strukturag/libde265 (tag v1.0.15), the build at",
-  "  https://github.com/catdad-experiments/libheif-emscripten (release v1.23.5) and",
-  "  the package at https://github.com/catdad-experiments/libheif-js (v1.23.5).",
+  "  https://github.com/catdad-experiments/libheif-emscripten (release v1.23.7) and",
+  "  the package at https://github.com/catdad-experiments/libheif-js (v1.23.7).",
   "",
 ];
 

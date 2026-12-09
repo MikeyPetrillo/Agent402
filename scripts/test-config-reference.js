@@ -226,5 +226,17 @@ try {
   }
 }
 
+// The funnel's settings are each named, with their defaults, in the
+// path-scoped rules the funnel's readers load (.claude/rules/): a narrow
+// named prefix, read from src/funnel.js and src/funnel-sources.js.
+{
+  const { readFileSync: rf, readdirSync: rd } = await import("node:fs");
+  const src = ["src/funnel.js", "src/funnel-sources.js"].map((f) => { try { return rf(new URL(`../${f}`, import.meta.url), "utf8"); } catch { return ""; } }).join("\n");
+  const vars = [...new Set([...src.matchAll(/\benv\.(FUNNEL_[A-Z0-9_]+)/g)].map((m) => m[1]))];
+  const rules = rd(new URL("../.claude/rules/", import.meta.url)).filter((f) => f.endsWith(".md")).map((f) => rf(new URL(`../.claude/rules/${f}`, import.meta.url), "utf8")).join("\n");
+  const missing = vars.filter((v) => !new RegExp(`\`${v}\`[^\\n]{0,40}\\(default`).test(rules));
+  ok(vars.length >= 4 && missing.length === 0, `every FUNNEL_* setting is named with its default in .claude/rules (${vars.length} read${missing.length ? `; missing: ${missing.join(", ")}` : ""})`);
+}
+
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

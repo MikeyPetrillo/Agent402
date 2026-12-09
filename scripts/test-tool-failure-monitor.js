@@ -282,6 +282,47 @@ await check("tool words: 2 outside 5xx ok, 3 degraded, a >25% share over 8 calls
   assert.deepEqual(full.toolFailures.tools.map((r) => r.slug), ["render"]);
 });
 
+await check("seller fault: outside sellers' 5xx relayed by the router never page toolFailures; our own 5xx still does", async () => {
+  const c = clock();
+  assert.equal(toolClassOf(502, { sellerFault: true }), "seller");
+  assert.equal(toolClassOf(504, { sellerFault: true }), "seller");
+  assert.equal(toolClassOf(409, { sellerFault: true }), "buyer", "a 4xx stays the buyer class whatever the mark");
+  assert.equal(toolClassOf(502, { sellerFault: true, shed: true }), "shed");
+  const m = createToolFailureMonitor({ now: c.now, env: {} });
+  for (let i = 0; i < 30; i++) m.noteTool("route-execute-pro", 502, { sellerFault: true, rail: "x402" });
+  assert.equal((await m.status({ fresh: true })).toolFailures.status, "ok", "thirty seller-fault 502s do not page");
+  const r = await m.report();
+  const row = r.tools.find((t) => t.slug === "route-execute-pro");
+  assert.ok(row, "the slug is listed on the operator view");
+  assert.equal(row.hour.outside.seller, 30);
+  assert.equal(row.hour.outside.fail, 0);
+  assert.equal(row.hour.outside5xx, 0);
+  const ctl = createToolFailureMonitor({ now: c.now, env: {} });
+  for (let i = 0; i < 9; i++) ctl.noteTool("route-execute-pro", 502, { rail: "x402" });
+  assert.equal((await ctl.status({ fresh: true })).toolFailures.status, "failing", "CONTROL: nine of our own 502s still fail it");
+  // Seller counts merge across replicas; an older replica's seven-class row still merges.
+  const kv = new Map();
+  const store = {
+    async publish(id, json) { kv.set(id, json); return { ok: true }; },
+    async readAll() { return { ok: true, snapshots: [...kv].map(([id, v]) => ({ id, ...JSON.parse(v) })) }; },
+  };
+  const a = createToolFailureMonitor({ now: c.now, env: {}, store, replicaId: "a" });
+  const b = createToolFailureMonitor({ now: c.now, env: {}, store, replicaId: "b" });
+  a.noteTool("route-execute-pro", 502, { sellerFault: true });
+  b.noteTool("route-execute-pro", 502, { sellerFault: true });
+  await a.publish(); await b.publish();
+  const bucket = String(Math.floor(c.t / BUCKET_MS));
+  kv.set("old", JSON.stringify({ at: c.t, tools: { "route-execute-pro": { [bucket]: { o: [0, 0, 1, 0, 0, 0, 0], s: [0, 0, 0, 0, 0, 0, 0] } } } }));
+  const rr = (await a.report()).tools.find((t) => t.slug === "route-execute-pro");
+  assert.equal(rr.hour.outside.seller, 2, "seller counts merge across replicas");
+  assert.equal(rr.hour.outside.fail, 1, "an older replica's seven-class row merges");
+  // The caller path: the generic binder's catch marks the response from the
+  // thrown error, and the close hook hands that mark to noteTool.
+  const src = serverSource();
+  assert.match(src, /if \(err\?\.sellerFault === true && status >= 500\) res\.locals\.sellerFault = true;/, "the catch marks a seller fault from the error");
+  assert.match(src, /noteTool\(slug, status, \{[^}]*sellerFault: res\.locals\?\.sellerFault === true/, "the close hook passes the mark to noteTool");
+});
+
 await check("free lane: nine free 5xx do not move toolFailures; nine paid 5xx still fail it", async () => {
   const c = clock();
   const m = createToolFailureMonitor({ now: c.now, env: {} });

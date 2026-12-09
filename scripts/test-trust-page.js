@@ -189,7 +189,7 @@ ok(/const staleMs = backupStaleHours\(\) \* 3600_000;/.test(src("src/backup.js")
 
 // ---- incidents and status ---------------------------------------------------------
 ok(/crons = \["\*\/5 \* \* \* \*"\]/.test(src("workers/status-probe/wrangler.toml")) && trust.includes("an outside probe that runs every five minutes"), "the outside probe's five-minute schedule is the Worker's cron");
-ok(/refundsOwed: await/.test(serverSource()) && /if \(w === "owed" \|\| w === "aging" \|\| w === "stuck"\) return "bad";/.test(src("workers/status-probe/src/index.js")), "refundsOwed is a gateway-status word the status Worker pages on");
+ok(/refundsOwed: await/.test(serverSource()) && /if \(w === "owed" \|\| w === "aging" \|\| w === "overdue" \|\| w === "stuck"\) return "bad";/.test(src("workers/status-probe/src/index.js")), "refundsOwed is a gateway-status word the status Worker pages on");
 ok(/export function receiptProvesCharge/.test(src("src/refund-ledger.js")) && /repaid only after the charge is proven on chain/.test(trust), "refunds wait for on-chain proof (src/refund-ledger.js)");
 ok(/workflow_dispatch:/.test(src(".github/workflows/refund.yml")), "the refund run is dispatched by hand");
 

@@ -344,12 +344,17 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   breaker) for a verified x402 payment (`settleFirstPaymentKindOf`: never Tempo, card, credits,
   proof-of-work, a trial, a first-call allowance grant, or the resend of a payment already settled
   first). **Who, always:** `unsettled-runs`, a wallet (per network) holding
-  `GATEWAY_SETTLE_FIRST_UNSETTLED_MAX` (default 2) `/v1` runs that did not settle, whatever the fault
-  class, with no settled call since; `authorization`, one signed authorization holding as many.
+  `GATEWAY_SETTLE_FIRST_UNSETTLED_MAX` (default 2) `/v1` runs that did not settle, with no settled
+  call since, caused by the buyer (WHO IS COUNTED: buyer, `src/gateway-settle-breaker.js`: insufficient funds, an expired or
+  invalid authorization, a hang-up without a ticket), or a settle that ended without showing whether
+  the transfer was sent (`settlement_unconfirmed`, the one named exception, `SETTLE_FIRST_COUNTED_CODES`
+  in `src/settle-fault.js`, still never counted toward refusing the wallet); other facilitator, network
+  or server failures no longer count (nor does an unknown cause);
+  `authorization`, one signed authorization holding as many.
   **Who, only in the budget mode:** `never-settled` (no settled call in the window and no paid sale
   on the books, `payerHasPaidSale`) and `history-unread` (the ledger did not answer).
   **The budget mode** (`src/settle-first-meter.js`): on while the rolling 24-hour upstream cost of
-  `/v1` runs that ended unsettled (the breaker's `setUnsettledRunListener`; priced at the cost the
+  `/v1` runs that ended unsettled, whatever the cause (the breaker's `setUnsettledRunListener`; priced at the cost the
   run noted on its scope, `noteRunUpstreamUsd` from `stripBilling`, else the run's quote; a payment
   refused at its settle point, an option-A answer or a resend ran nothing unpaid) plus the price at
   risk of never-settled wallets' runs served first and still in flight (`admitServedFirst`, decided
@@ -1355,6 +1360,8 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   (`scripts/test-next-step.js`).
 - **Funnel discovery window:** `FUNNEL_FOUND_WINDOW_MS` (default 21600000, 6 hours; at least 1 minute) is how long the funnel links a caller's last discovery read to its later paid-route calls (`src/funnel-sources.js`).
 - **Funnel discovery cap:** `FUNNEL_FOUND_CAP` (default 50000; at least 100) is the most callers that trail holds, in memory per replica, keyed on a per-process hash of the address.
+- **Funnel price readers** (`priceReaderSettings`, `src/funnel.js`; the operator's view of callers that read a price and never paid, each setting a whole number of at least 1): `FUNNEL_CRAWLER_MIN_PRICES` (default 10) distinct prices read in a day at or past which a caller that never tried to pay is counted a likely crawler; `FUNNEL_DISCOVERY_WALK_PRICES` (default 4) distinct prices after a discovery document at or past which its day reads as a walk; `FUNNEL_BUYER_MAX_PRICES` (default 3) the most distinct prices from a direct URL or a lookup that still reads as a likely buyer; `FUNNEL_PRICE_READER_CAP` (default 20000) the callers followed per process per day.
+- **Funnel retries** (`FUNNEL_DEFAULTS`, `src/funnel.js`): `FUNNEL_RETRY_WINDOW_MS` (default 1800000, 30 minutes; at least 1 minute) is how long a caller's first unpaid probe waits for a credential from it before it reads `neverRetried`; `FUNNEL_CALLER_CAP` (default 50000; at least 100) is the most callers that window holds per process, keyed on a per-process hash of the address.
 - **Tempo currencies:** `src/tempo-currencies.js` holds the Tempo dollar tokens (USDC.e, PathUSD,
   OUSD: six decimals, the same address on mainnet 4217 and testnet 42431) and the names
   `TEMPO_CURRENCY` takes for them (`usdc`, `pathusd`, `ousd`). One tempo/charge challenge per entry,
@@ -1390,6 +1397,20 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   (`verifyOriginalKey` in `createTempoGate`, one cached `eth_getCode` on `TEMPO_RPC_URL`, wired in
   server.js). Retired: the pull is refused before any claim or broadcast (`original-key-retired`, or
   `sender-unverified` on a route that spends first). Unreadable: the sender stays unverified (a spending route answers 503).
+  Subscription reuse (an existing subscription handed back to a re-sent credential, `activateFromCredential`
+  in `src/mpp-subscriptions.js`) reads the recovered payer the same way first (`subscriptionSignerState`,
+  bounded by `SUBSCRIPTION_SIGNER_CHECK_MAX_MS`): retired is refused 402 `original-key-retired` (a settled
+  first payment with no record of ours is booked owed instead of rebuilt), unreadable answers 503 with
+  Retry-After; reuse sends no payment either way (`scripts/test-mpp-subscription-retired-key.js`).
+- **Unread share of a partial answer:** `UNREAD_SHARE_CLASSES` (`src/tools/crawl-large-price.js`, a named
+  list: the large crawl, `funding-screener`, `onchain-sql`) books the share a partial answer did not read by
+  the large crawl's rule (`src/unread-share.js`): on every rail the refund run repays a share on (an x402
+  exact payment on any chain it settles on, a Tempo charge; the Tempo payer is booked once its chain read is
+  done), owed once a settlement under `<tx>#unread` beside any whole-charge debt (the two never exceed the
+  charge); a credits or upto call is charged the read share; a card, Lightning (repaid whole to the buyer's
+  claim invoice), a Tempo session call and an x402 channel call (no transaction to prove) keep the full charge
+  and answer `refund: "not-repayable-on-this-rail"`; a step and a `/ref` run owe nothing. Fields: `unreadShare`,
+  `payment`, `owedUsd`, `refund`, `refundStatusUrl` (`scripts/test-unread-share.js`, one case per rail).
 - **Tempo challenge nonce:** every Tempo challenge carries `_mpp_nonce` in its HMAC-bound opaque
   (`mintTempoChallenge`); mppx 0.22+ refuses a push or proof credential for a challenge without one.
   `src/mppx-store.js` implements the owner-aware `tryClaim(key, expires, owner)` and the atomic

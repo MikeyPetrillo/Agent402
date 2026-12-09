@@ -85,7 +85,7 @@ U.setUpstreamCostsForTest({ ...FULL, models: [...FULL.models, ["acme/big-pro", {
 ok(U.upstreamCostsStatus() === "partial" && U.upstreamCostsGaps().join() === "models[acme/big-pro]", "a zero-rate model row (not stealth) is a gap, not a silent fallback to acme/big");
 // The pinned rows by name: dropping one from REQUIRED_MODEL_ROWS would stop
 // a table without it reading partial, so the list itself is pinned here.
-for (const id of ["openai/gpt-6.1-terra", "moonshotai/kimi-k3.1-pro", "google/gemini-4-argon", "google/gemini-3.8-flash", "anthropic/claude-fable-5.2", "openai/gpt-6.2-sol", "openai/gpt-6.2-astra", "google/gemini-4-carbon", "google/gemini-4-hydrogen", "google/gemini-4-neon", "qwen/qwen4-max"]) {
+for (const id of ["openai/gpt-6.1-terra", "moonshotai/kimi-k3.1-pro", "google/gemini-3.8-flash", "anthropic/claude-fable-5.2", "openai/gpt-6.2-sol", "openai/gpt-6.2-astra", "google/gemini-4-carbon", "google/gemini-4-hydrogen", "google/gemini-4-neon", "qwen/qwen4-max"]) {
   ok(U.REQUIRED_MODEL_ROWS.includes(id), `${id} is a required model row`);
   U.setUpstreamCostsForTest({ ...FULL, models: FULL.models.filter(([p]) => p !== id) });
   ok(U.upstreamCostsStatus() === "partial" && U.upstreamCostsGaps().includes(`models[${id}]`), `a table without ${id} reads partial and names it`);
@@ -295,6 +295,30 @@ U.setUpstreamCostsForTest(null);
   }
   ok(files.length > 100, `the scan read the shipped trees (${files.length} files) - a handful would mean it is blind`);
   ok(hits.length === 0, `no upstream rate literal in the shipped trees (the table is private)${hits.length ? `: ${hits.slice(0, 10).join(", ")}` : ""}`);
+}
+
+// Pricing strategy stays private too: no comment or copy in the shipped trees
+// quotes the pricing rationale an owner decision gave (a narrow named list of
+// its phrases; the price bounds themselves live in scripts/test-pricing-margin.js).
+{
+  const { readFileSync: rf, readdirSync: rd } = await import("node:fs");
+  const STRATEGY = [/\bthin margin\b/i, /\bcheap front door\b/i];
+  const roots = ["src", "scripts", "docs", "wiki", "mcp", "client", "adapters", "tollbooth"];
+  const hits = [];
+  let read = 0;
+  for (const r of roots) {
+    let list = [];
+    try { list = rd(new URL(`../${r}/`, import.meta.url), { recursive: true }); } catch { continue; }
+    for (const rel of list) {
+      const f = `${r}/${rel}`;
+      if (!/\.(?:js|mjs|cjs|md|json|py|ts)$/.test(f) || /node_modules|\/dist\//.test(f) || f === "scripts/test-upstream-costs.js") continue;
+      let text = ""; try { text = rf(new URL(`../${f}`, import.meta.url), "utf8"); } catch { continue; }
+      read++;
+      if (STRATEGY.some((re) => re.test(text))) hits.push(f);
+    }
+  }
+  ok(read > 100 && hits.length === 0, `no shipped file quotes the pricing rationale (${read} files read${hits.length ? `; found in ${hits.join(", ")}` : ""})`);
+  ok(STRATEGY[0].test("held for a thin margin") && !STRATEGY[0].test("a thin, margin-free line"), "control: the phrase list reads the phrase and not its words apart");
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

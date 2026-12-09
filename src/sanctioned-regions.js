@@ -80,7 +80,7 @@ const REGION_CODE_BY_NAME = Object.freeze({ crimea: "UA-43", krym: "UA-43", seva
  *  the assets those pages load (the self-hosted fonts, the logo, the icon).
  *  Never a paid route: scripts/test-sanctioned-regions.js holds every paid
  *  route class to that. */
-export const SANCTIONS_EXEMPT_PATHS = Object.freeze(new Set(["/health", "/terms", "/privacy", "/dpa", "/accessibility", "/security", "/company", "/.well-known/security.txt", "/robots.txt", "/logo.svg", "/favicon.svg", "/favicon.ico", "/favicon.png"]));
+export const SANCTIONS_EXEMPT_PATHS = Object.freeze(new Set(["/health", "/terms", "/privacy", "/dpa", "/accessibility", "/security", "/company", "/.well-known/security.txt", "/.well-known/x402list.txt", "/robots.txt", "/logo.svg", "/favicon.svg", "/favicon.ico", "/favicon.png"]));
 // The fonts route serves one flat file name (src/server.js /fonts/:file).
 const EXEMPT_PREFIX_RE = /^\/fonts\/[A-Za-z0-9._-]+\.woff2$/;
 export function sanctionsExemptPath(path) {

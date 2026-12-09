@@ -57,7 +57,11 @@ import { retryingLoad } from "./store-retry.js";
 import { registerSqliteStore } from "./memory-stores.js";
 import { enableWal } from "./sqlite-wal.js";
 import { dormancyStart, forgetUnclaimedReportWord } from "./refund-dormancy.js";
-import { LARGE_CRAWL_UNREAD, CRAWL_LARGE_SLUG, CRAWL_REMAINDER_SUFFIX, CRAWL_UNREAD_SUFFIX, crawlRemainderBaseOf, crawlUnreadBaseOf } from "./tools/crawl-large-price.js";
+import { OWED_REFUND_OVERDUE_DAYS } from "./refunds-owed-word.js";
+import { LARGE_CRAWL_UNREAD, CRAWL_LARGE_SLUG, CRAWL_REMAINDER_SUFFIX, CRAWL_UNREAD_SUFFIX, UNREAD_SHARE_CLASSES, isUnreadShareSlug, crawlRemainderBaseOf, crawlUnreadBaseOf } from "./tools/crawl-large-price.js";
+// The slugs whose debts land by the large crawl's rule (one row a settlement
+// beside its unread share), as SQL: a fixed list of literal slugs.
+const UNREAD_SHARE_SQL = `slug IN (${Object.keys(UNREAD_SHARE_CLASSES).map((k) => `'${k.replace(/[^a-z0-9-]/g, "")}'`).join(", ")})`;
 
 const HAS_DATA_DIR = existsSync("/data");
 const DATA_DIR = process.env.REFUND_DB_DIR || dataRoot();
@@ -123,18 +127,18 @@ const selectByEvidence = db.prepare("SELECT * FROM refunds WHERE evidence = ?");
 // duplicate, never adds to it. Owed rows only; see recordOwed.
 const raiseCrawlOwed = db.prepare(`
   UPDATE refunds SET priceUsd = @priceUsd, httpStatus = @httpStatus, note = @note
-  WHERE evidence = @evidence AND status = 'owed' AND slug = '${CRAWL_LARGE_SLUG}' AND priceUsd < @priceUsd
+  WHERE evidence = @evidence AND status = 'owed' AND ${UNREAD_SHARE_SQL} AND priceUsd < @priceUsd
 `);
 // A settlement's whole-charge row, lowered by its unread-pages row's amount
 // when that row lands after it (guarded on the amount read, so it lowers once),
 // or voided when nothing is left of it. See landCrawlUnread.
 const lowerCrawlBase = db.prepare(`
   UPDATE refunds SET priceUsd = @priceUsd
-  WHERE evidence = @evidence AND status = 'owed' AND slug = '${CRAWL_LARGE_SLUG}' AND priceUsd = @from
+  WHERE evidence = @evidence AND status = 'owed' AND ${UNREAD_SHARE_SQL} AND priceUsd = @from
 `);
 const voidCrawlBase = db.prepare(`
   UPDATE refunds SET status = 'void', note = CASE WHEN note IS NULL OR note = '' THEN @note ELSE note || '; ' || @note END, resolvedAt = @resolvedAt
-  WHERE evidence = @evidence AND status = 'owed' AND slug = '${CRAWL_LARGE_SLUG}' AND priceUsd = @from
+  WHERE evidence = @evidence AND status = 'owed' AND ${UNREAD_SHARE_SQL} AND priceUsd = @from
 `);
 // EVM TRANSACTION HASHES ARE HEX, so two spellings of one hash are one
 // payment. Such a key (and a referral payment's `<tx>#<nonce>`) is written in
@@ -211,6 +215,9 @@ const releaseRow = db.prepare(`
 const oldestOwedQ = db.prepare("SELECT count(*) AS n, min(createdAt) AS oldest FROM refunds WHERE status = 'owed' AND createdAt < ?");
 // Any buyer's debt (our own synthetic rows left out) past the notice grace.
 const owedNoticeQ = db.prepare("SELECT count(*) AS n, count(DISTINCT payer) AS buyers FROM refunds WHERE status = 'owed' AND synthetic = 0 AND createdAt < ?");
+// A buyer's debt (our own synthetic rows left out) owed past the overdue age:
+// the refundsOwed word reads overdue (src/refunds-owed-word.js).
+const overdueOwedQ = db.prepare("SELECT count(*) AS n, min(createdAt) AS oldest FROM refunds WHERE status = 'owed' AND synthetic = 0 AND createdAt < ?");
 const stuckSendingQ = db.prepare("SELECT count(*) AS n FROM refunds WHERE status = 'sending' AND (claimedAt IS NULL OR claimedAt < ?)");
 const totalsQ = db.prepare(`
   SELECT status, count(*) AS n, sum(priceUsd) AS usd, sum(synthetic) AS synth
@@ -340,14 +347,14 @@ const OWED_CHANGES = {
   // The large crawl's one row a settlement, raised to a larger debt for the
   // same transaction (raiseCrawlOwed above, the file mode's twin).
   raise: () => `UPDATE ${T("refunds")} SET price_usd = $2, http_status = $3, note = $4, updated_at = ${PG_NOW_MS}
-         WHERE evidence = $1 AND status = 'owed' AND slug = '${CRAWL_LARGE_SLUG}' AND price_usd < $2 RETURNING *`,
+         WHERE evidence = $1 AND status = 'owed' AND ${UNREAD_SHARE_SQL} AND price_usd < $2 RETURNING *`,
   // The whole-charge row lowered by the unread-pages row that landed after it
   // ($3: the amount read, so it lowers once), or voided when nothing is left
   // (lowerCrawlBase / voidCrawlBase above, the file mode's twins).
   lowerCrawl: () => `UPDATE ${T("refunds")} SET price_usd = $2, updated_at = ${PG_NOW_MS}
-         WHERE evidence = $1 AND status = 'owed' AND slug = '${CRAWL_LARGE_SLUG}' AND price_usd = $3 RETURNING *`,
+         WHERE evidence = $1 AND status = 'owed' AND ${UNREAD_SHARE_SQL} AND price_usd = $3 RETURNING *`,
   voidCrawl: () => `UPDATE ${T("refunds")} SET status = 'void', note = ${NOTE_CASE("$2")}, resolved_at = $4, updated_at = ${PG_NOW_MS}
-         WHERE evidence = $1 AND status = 'owed' AND slug = '${CRAWL_LARGE_SLUG}' AND price_usd = $3 RETURNING *`,
+         WHERE evidence = $1 AND status = 'owed' AND ${UNREAD_SHARE_SQL} AND price_usd = $3 RETURNING *`,
   // The void a claim takes BEFORE it is served (voidOwedForServe). The same
   // guarded UPDATE as "void" but without the evidence mark: the row lock it
   // takes serializes it with a refund send's claim (that UPDATE is guarded on
@@ -424,7 +431,7 @@ async function replayDeadLetters() {
       const isDebt = e.kind === "refund" && v?.evidence;
       // A large-crawl debt lands by the live path's own rule (one row a
       // settlement: insert, else raise, else the remainder), never a bare insert.
-      if (isDebt && v.slug === CRAWL_LARGE_SLUG) {
+      if (isDebt && isUnreadShareSlug(v.slug)) {
         let landedCrawl;
         try { landedCrawl = await landCrawlDebtPg(v); writer.answered(); }
         catch (err) { if (isRowError(err)) { warnOnce("dead-letter row", err); return "keep"; } writer.failed(err); throw err; }
@@ -692,7 +699,7 @@ function recordOwed({ slug, network, payer, priceUsd, tx, httpStatus, synthetic,
     const hasTx = typeof tx === "string" && !!tx.trim();
     // The large crawl's unread pages (crawlPart "unread") are keyed apart
     // from the settlement's whole-charge debt: `<tx>#unread`.
-    const unreadPart = hasTx && slug === CRAWL_LARGE_SLUG && crawlPart === "unread";
+    const unreadPart = hasTx && isUnreadShareSlug(slug) && crawlPart === "unread";
     const evidence = hasTx
       ? `${evidenceKey(tx)}${unreadPart ? CRAWL_UNREAD_SUFFIX : ""}`
       : fallbackEvidence({ payer, slug, requestId });
@@ -712,8 +719,10 @@ function recordOwed({ slug, network, payer, priceUsd, tx, httpStatus, synthetic,
     // A large-crawl debt is always in its refund class (scripts/refund-run.js
     // CLASS_CAPS), whatever path booked it: a lost answer after settlement is
     // the whole charge less the pages delivered (none), owed back under it.
-    const crawl = row.slug === CRAWL_LARGE_SLUG;
-    if (crawl && !(row.note || "").startsWith(`${LARGE_CRAWL_UNREAD}: `)) row.note = `${LARGE_CRAWL_UNREAD}: undelivered (HTTP ${row.httpStatus ?? "?"})${row.note ? `; ${row.note}` : ""}`.slice(0, 200);
+    // The other unread-share slugs land by the same rule; their notes stay
+    // the booking path's own (they meet the ordinary per-refund cap).
+    const crawl = isUnreadShareSlug(row.slug);
+    if (row.slug === CRAWL_LARGE_SLUG && !(row.note || "").startsWith(`${LARGE_CRAWL_UNREAD}: `)) row.note = `${LARGE_CRAWL_UNREAD}: undelivered (HTTP ${row.httpStatus ?? "?"})${row.note ? `; ${row.note}` : ""}`.slice(0, 200);
     if (USE_PG) {
       if (crawl) return writer.write("record", () => landCrawlDebtPg(row), { kind: "refund", payload: row, onError: failed });
       // On local disk BEFORE it is queued, removed once it lands: a debt that
@@ -1031,6 +1040,13 @@ export function crawlRemainderBaseStatus(row) {
 export function refundByEvidence(evidence) {
   try { return (typeof evidence === "string" && evidence.trim() && selectByEvidence.get(evidenceKey(evidence))) || null; } catch { return null; }
 }
+/** The USD of a settlement's unread-share row (`<tx>#unread`) unless it is
+ *  void: the part the ledger took off the settlement's own row
+ *  (src/refund-settled-amount.js reads it off the sale). 0 when there is none. */
+export function unreadShareUsdOf(tx) {
+  const row = refundByEvidence(`${tx}${CRAWL_UNREAD_SUFFIX}`);
+  return row && row.status !== "void" ? Number(row.priceUsd) || 0 : 0;
+}
 // Every debt of one settlement transaction: the row keyed on the transaction
 // itself, and the rows keyed `<tx>#<authorization nonce>` (one per payment,
 // where several payments settled in one transaction: src/referral-gate.js
@@ -1247,14 +1263,18 @@ export function refundTotals() {
  *    mode, also until the first pull from Postgres has finished).
  * Counts are for the operator view only; the public view is the word.
  */
-export function refundAlarmStatus({ owedHours = 48, stuckMinutes = 30, noticeMinutes = 15, now = Date.now() } = {}) {
+export function refundAlarmStatus({ owedHours = 48, stuckMinutes = 30, noticeMinutes = 15, overdueDays = OWED_REFUND_OVERDUE_DAYS, now = Date.now() } = {}) {
   if (USE_PG && !loaded) return { status: "unknown" };
   try {
     const owed = oldestOwedQ.get(now - owedHours * 3600_000);
     const stuck = stuckSendingQ.get(now - stuckMinutes * 60_000);
     const notice = owedNoticeQ.get(now - noticeMinutes * 60_000);
-    const status = stuck.n > 0 ? "stuck" : owed.n > 0 ? "aging" : notice.n > 0 ? "owed" : "ok";
-    return { status, owedHours, stuckMinutes, noticeMinutes, agingCount: owed.n, stuckCount: stuck.n,
+    // A buyer's debt owed longer than overdueDays: the promise is a review
+    // within OWED_REFUND_REVIEW_DAYS (src/settle-first-copy.js), so it pages
+    // as overdue before that passes.
+    const overdue = overdueOwedQ.get(now - overdueDays * 86_400_000);
+    const status = stuck.n > 0 ? "stuck" : overdue.n > 0 ? "overdue" : owed.n > 0 ? "aging" : notice.n > 0 ? "owed" : "ok";
+    return { status, owedHours, stuckMinutes, noticeMinutes, overdueDays, agingCount: owed.n, stuckCount: stuck.n, overdueCount: overdue.n,
       owedCount: notice.n, owedBuyers: notice.buyers,
       oldestOwedHours: owed.oldest ? Math.floor((now - owed.oldest) / 3600_000) : null };
   } catch { return { status: "unknown" }; }

@@ -373,9 +373,10 @@ export const TIERS = {
       // bare gemini-pro left OpenRouter 2026-08-19; gemini-2.5-pro left 2026-09-29
       // ahead of its 2026-10-20 upstream expiration (RETIRING_MODELS).
       "google/gemini-3.1-pro", "google/gemini-3.5-flash", "google/gemini-3.6-flash",
-      // gemini-3.8-flash (GA 2026-09-02) and gemini-4-argon (GA 2026-10-13):
-      // both 1M context with tools, each inside this tier's bound.
-      "google/gemini-3.8-flash", "google/gemini-4-argon",
+      // gemini-3.8-flash (GA 2026-09-02): 1M context with tools, inside this
+      // tier's bound. gemini-4-argon retires 2026-12-15: no longer listed;
+      // RETIRING_MODELS' keepOn keeps it admitted here.
+      "google/gemini-3.8-flash",
       "x-ai/grok",
       // gpt-6-sol (live 2026-09-24): fits this tier's bound at its dearest
       // endpoint; the prefix also admits gpt-6-sol-pro (same price and efforts).
@@ -480,8 +481,8 @@ export const TIERS = {
       // (llm-gemini-kit.js), served here at this tier's caps and price. The
       // bare family id maps to the live -preview id (PREFIX_CANONICAL).
       "google/gemini-3.1-pro",
-      // Gemini 4 Argon (GA 2026-10-13), also on pro, listed below 3.1 Pro.
-      "google/gemini-4-argon",
+      // Gemini 4 Argon retires 2026-12-15: no longer listed; RETIRING_MODELS'
+      // keepOn keeps it admitted here, served by gemini-4-neon from that day.
     ],
   },
   // Auto tier - model chosen server-side (see AUTO_RANKINGS above). Listed
@@ -851,6 +852,13 @@ export const RETIRING_MODELS = Object.freeze({
   "openai/gpt-6-astra-pro": { until: "2026-11-19", use: "openai/gpt-6.2-astra-pro", keepOn: ["v1-chat-premium", "v1-chat-metered"] },
   "meta-llama/llama-3.2-1b-instruct": { until: "2026-11-20", use: "mistralai/ministral-3b-2512", asItselfUntil: true },
   "meta-llama/llama-3.2-3b-instruct": { until: "2026-11-20", use: "mistralai/ministral-3b-2512", asItselfUntil: true },
+  // Gemini 4 Argon retires 2026-12-15 (Google's model deprecations page; the
+  // upstream catalog lists no expiration date yet). SCHEDULED: served as
+  // itself until that day, then by gemini-4-neon, the fast replacement that
+  // page names, priced by its own row. The pro and premium lists no longer
+  // name it; `keepOn` keeps it admitted where it was, and `asItself` holds
+  // its flex endpoint and mandatory reasoning efforts until the date.
+  "google/gemini-4-argon": { until: "2026-12-15", use: "google/gemini-4-neon", asItselfUntil: true, keepOn: ["v1-chat-pro", "v1-chat-premium", "v1-chat-metered"], asItself: { flex: true, efforts: ["low", "medium", "high"], mandatory: true } },
 });
 let retiringClock = () => Date.now();
 /** Tests only: read scheduled retirements against another clock (null resets). */
@@ -1527,8 +1535,6 @@ const IMAGE_TOKENS_BY_MODEL = [
   ["openai/gpt-4o-mini", 2_833 + 8 * 5_667],
   ["openai/gpt-4.1-mini", patchTokens(1.62)],
   ["openai/gpt-4.1-nano", patchTokens(2.46)],
-  ["openai/gpt-5-mini", patchTokens(1.2)],
-  ["openai/gpt-5-nano", patchTokens(1.5)],
   ["openai/o4-mini", patchTokens(1.72)],
   // High-resolution image input is the provider's rule for every current
   // model; the rows after this one name the earlier families that stop lower.
@@ -1540,8 +1546,20 @@ const IMAGE_TOKENS_BY_MODEL = [
   ["anthropic/claude-opus-4.7", HIGH_RES_IMAGE_TOKENS],
   ["anthropic/claude-opus-4.8", HIGH_RES_IMAGE_TOKENS],
 ];
+// Patch rows of ids served as themselves until their retirement date (their
+// RETIRING_MODELS entries): from that date a call naming one is served by its
+// successor, priced by the successor's own row, so the row leaves with it.
+const RETIRING_IMAGE_PATCH = Object.freeze({
+  "openai/gpt-5-mini": { until: "2026-12-11", multiplier: 1.2 },
+  "openai/gpt-5-nano": { until: "2026-12-11", multiplier: 1.5 },
+});
+/** The family rows that apply now: the fixed rows, then each retiring id's row before its date. */
+function imageTokenTable(now = retiringClock()) {
+  const pending = Object.entries(RETIRING_IMAGE_PATCH).filter(([, r]) => now < Date.parse(`${r.until}T00:00:00Z`)).map(([prefix, r]) => [prefix, patchTokens(r.multiplier)]);
+  return [...IMAGE_TOKENS_BY_MODEL, ...pending];
+}
 /** The family rows, for the guard that pins them to the published rules. */
-export const imageTokenRows = () => IMAGE_TOKENS_BY_MODEL.map(([prefix, tokens]) => ({ prefix, tokens }));
+export const imageTokenRows = () => imageTokenTable().map(([prefix, tokens]) => ({ prefix, tokens }));
 export const DEFAULT_IMAGE_TOKENS = IMAGE_TOKENS;
 export function imageTokensFor(model) {
   // A patch family with no budget at the provider's default level: the most
@@ -1552,7 +1570,7 @@ export function imageTokensFor(model) {
   if (family) return patchFamilyMost(family);
   const m = String(model || "");
   let best = null;
-  for (const [prefix, tok] of IMAGE_TOKENS_BY_MODEL) if (m.startsWith(prefix) && (!best || prefix.length > best[0].length)) best = [prefix, tok];
+  for (const [prefix, tok] of imageTokenTable()) if (m.startsWith(prefix) && (!best || prefix.length > best[0].length)) best = [prefix, tok];
   return best ? best[1] : IMAGE_TOKENS;
 }
 const TOKEN_SAFETY = 1.15;   // headroom for BPE drift across vendors
@@ -2653,9 +2671,10 @@ export const FLEX_MODELS = [
   "openai/gpt-6.1-sol",
   // openai/flex endpoint tag on gpt-6.1-terra and -pro (live endpoints 2026-11-01).
   "openai/gpt-6.1-terra",
-  // google-ai-studio/flex (and google-vertex/global/flex on 3.8-flash) endpoint
-  // tags on gemini-3.8-flash and gemini-4-argon (live endpoints 2026-11-12).
-  "google/gemini-3.8-flash", "google/gemini-4-argon",
+  // google-ai-studio/flex (and google-vertex/global/flex) endpoint tags on
+  // gemini-3.8-flash (live endpoints 2026-11-12). gemini-4-argon's flex row is
+  // its RETIRING_MODELS asItself entry until 2026-12-15.
+  "google/gemini-3.8-flash",
   // google-ai-studio/flex endpoint tag on gemini-4-carbon, -hydrogen and -neon
   // (live endpoints 2026-11-18).
   "google/gemini-4-carbon", "google/gemini-4-hydrogen", "google/gemini-4-neon",
@@ -2810,10 +2829,10 @@ export const REASONING_MODELS = [
   { id: "google/gemini-3.5-flash-lite", efforts: ["minimal", "low", "medium", "high"], mandatory: true },
   { id: "google/gemini-3.5-flash", efforts: ["minimal", "low", "medium", "high"], mandatory: true },
   { id: "google/gemini-3.6-flash", efforts: ["minimal", "low", "medium", "high"], mandatory: true },
-  // Gemini 3.8 Flash and Gemini 4 Argon: reasoning MANDATORY, default effort
-  // medium, no "minimal" (live catalog 2026-11-12).
+  // Gemini 3.8 Flash: reasoning MANDATORY, default effort medium, no
+  // "minimal" (live catalog 2026-11-12). Gemini 4 Argon's row (the same) is
+  // its RETIRING_MODELS asItself entry until 2026-12-15.
   { id: "google/gemini-3.8-flash", efforts: ["low", "medium", "high"], mandatory: true },
-  { id: "google/gemini-4-argon", efforts: ["low", "medium", "high"], mandatory: true },
   // Gemini 4 Carbon (low..high) and Hydrogen and Neon (low..xhigh): reasoning
   // MANDATORY, default effort medium (live catalog 2026-11-18).
   { id: "google/gemini-4-carbon", efforts: ["low", "medium", "high"], mandatory: true },

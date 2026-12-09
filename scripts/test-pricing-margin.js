@@ -38,6 +38,13 @@ const {
   meteredQuoteUsd,
 } = await import("../src/tools/llm-gateway-kit.js");
 const { meterMarkup } = await import("../src/gateway-meter.js");
+
+// FEE_SHARE_OPEN names the routes held to the looser bound (section 5d): each
+// one's worst case plus a settlement stays under the price itself, checked
+// strictly. Declared here because the transcription section below reads it
+// too (transcribe and its OpenAI-wire twin are on it).
+const FEE_SHARE_OPEN = new Set(["x-user", "x-tweet", "search-lite", "transcribe", "v1-audio-transcriptions"]);
+const FEE_SHARE_OPEN_ALLOWED = ["x-user", "x-tweet", "search-lite", "transcribe", "v1-audio-transcriptions"];
 const METER_MARKUP = meterMarkup();
 const { countTokens } = await import("gpt-tokenizer/model/gpt-4o");
 const { assertWithinDurationCap, probeDurationSeconds, STT_TIERS, upstreamUsdPerMinute, __setMeasureForTest } = await import("../src/tools/stt-kit.js");
@@ -376,7 +383,10 @@ console.log("\n# STT — cap-before-spend (local duration probe)");
     const rate = upstreamUsdPerMinute(t.model);
     ok(Number.isFinite(rate), `${tier}: per-minute rate known for ${t.model}`);
     const r = { tier, price: t.priceUsd, worst: t.maxMinutes * rate };
-    ok(r.worst <= MARGIN * r.price + 1e-12, `${r.tier} worst-case within the margin bound of $${r.price}`);
+    // A tier in the open set (owner decision 2026-12-08) is held under its
+    // price, a settlement included; every other tier to the margin bound.
+    if (FEE_SHARE_OPEN.has(tier)) ok(r.worst + upstreamCosts().fees.settlementPerCall < r.price, `${r.tier} worst-case plus a settlement under the list price (open set)`);
+    else ok(r.worst <= MARGIN * r.price + 1e-12, `${r.tier} worst-case within the margin bound of $${r.price}`);
     table.push({ ...r, model: `openai ${t.model} (per-minute)` });
   }
 }
@@ -495,13 +505,15 @@ console.log("\n# X data tools: worst-case reads, expansions included, vs price")
   } else {
     for (const t of X_DATA_TOOLS) {
       const price = Number(String(t.price).replace(/[^0-9.]/g, ""));
-      ok(Number.isFinite(price) && price > 0 && t.quote === undefined && t.tierQuote === undefined, `${t.slug}: a fixed list price`);
+      // A fixed list price, but for x-search-recent's authors option, quoted per body.
+      ok(Number.isFinite(price) && price > 0 && (t.slug === "x-search-recent" ? typeof t.quote === "function" : t.quote === undefined) && t.tierQuote === undefined, `${t.slug}: a fixed list price${t.slug === "x-search-recent" ? ", the authors option quoted per body" : ""}`);
       const cases = xToolWorstCases(t.slug);
       ok(cases.length >= 1, `${t.slug}: at least one worst-case body`);
       for (const c of cases) {
-        const within = Number.isFinite(c.usd) && c.usd <= MARGIN * price + 1e-12;
+        const casePrice = t.quote ? t.quote(c.body) : price;
+        const within = Number.isFinite(c.usd) && c.usd <= MARGIN * casePrice + 1e-12;
         ok(within, `${t.slug} ${JSON.stringify(c.body)}: worst-case reads, expansions included, within the margin bound of the list price: ${within ? "PASS" : "FAIL"}`);
-        table.push({ tier: t.slug, price, worst: c.usd, model: `X reads ${JSON.stringify(c.body)}` });
+        table.push({ tier: t.slug, price: casePrice, worst: c.usd, model: `X reads ${JSON.stringify(c.body)}` });
       }
     }
   }
@@ -520,20 +532,20 @@ console.log("\n# X data tools: worst-case reads, expansions included, vs price")
 //     cut fails here so the price follows it down. Figures stay in the
 //     process: only the route and PASS/FAIL print.
 //
-//     FEE_SHARE_OPEN names the routes held under their floor: each one's worst case plus a settlement sits past MARGIN x the price
-//     and stays under the price itself. The set is frozen; a route leaves it
-//     by meeting the share.
+//     FEE_SHARE_OPEN (declared at the top) names the routes held under their
+//     floor: each one's worst case plus a settlement sits past MARGIN x the
+//     price and stays under the price itself. The set is frozen to its owner
+//     decisions; a route leaves it by meeting the share.
 //
 //     answer is held at its price, not derived: the upstream bills the search
 //     context it adds as input tokens, with no documented maximum and no
 //     request option that caps it in single-search mode. The terms we bound
 //     (the request, our input, the output cap) plus a settlement must fit the
 //     share; the price may not move until the context term is bounded.
-const FEE_SHARE_OPEN = new Set(["x-user", "x-tweet", "search-lite"]);
 const ANSWER_HELD_PRICE = 0.08;
 console.log("\n# cost floor rule: worst case plus a settlement, within the margin share");
 {
-  ok(FEE_SHARE_OPEN.size <= 3 && [...FEE_SHARE_OPEN].every((s) => ["x-user", "x-tweet", "search-lite"].includes(s)), "cost floor: the frozen exception set never grows past x-user, x-tweet and search-lite");
+  ok(FEE_SHARE_OPEN.size <= FEE_SHARE_OPEN_ALLOWED.length && [...FEE_SHARE_OPEN].every((s) => FEE_SHARE_OPEN_ALLOWED.includes(s)), `cost floor: the frozen exception set never grows past ${FEE_SHARE_OPEN_ALLOWED.join(", ")} (owner decisions)`);
   const fee = upstreamCosts().fees.settlementPerCall;
   ok(Number.isFinite(fee) && fee > 0, "cost floor: the private table holds the settlement fee");
   const priceOf = (t) => Number(String(t?.price ?? "").replace(/[^0-9.]/g, ""));
@@ -558,7 +570,18 @@ console.log("\n# cost floor rule: worst case plus a settlement, within the margi
   const xWorst = (slug) => Math.max(...xToolWorstCases(slug).map((c) => c.usd));
   const xTool = (slug) => X_DATA_TOOLS.find((t) => t.slug === slug);
   for (const slug of ["x-user-tweets", "x-users-lookup"]) pinned(slug, priceOf(xTool(slug)), xWorst(slug));
-  for (const slug of ["x-search-recent", "x-user", "x-tweet"]) fits(slug, xWorst(slug), priceOf(xTool(slug)));
+  for (const slug of ["x-user", "x-tweet"]) fits(slug, xWorst(slug), priceOf(xTool(slug)));
+  // x-search-recent: the list price covers the body without authors; authors
+  // true is quoted at X_SEARCH_AUTHORS_USD, pinned to its cost floor (owner
+  // decision 2026-12-08: author names on request, priced to cover).
+  {
+    const { X_SEARCH_AUTHORS_USD } = await import("../src/tools/x-data-kit.js");
+    const [plain, named] = xToolWorstCases("x-search-recent");
+    ok(plain.body.authors === undefined && named.body.authors === true, "x-search-recent: a worst case with and without authors");
+    fits("x-search-recent", plain.usd, priceOf(xTool("x-search-recent")));
+    pinned("x-search-recent authors", X_SEARCH_AUTHORS_USD, named.usd);
+    ok(same(xTool("x-search-recent").quote(named.body), X_SEARCH_AUTHORS_USD) && same(xTool("x-search-recent").quote(plain.body), priceOf(xTool("x-search-recent"))), "x-search-recent: each body is quoted at its own price");
+  }
   {
     const { X_SEARCH_MAX_RESULTS } = await import("../src/tools/x-data-kit.js");
     const t = xTool("x-search-recent");
@@ -578,6 +601,14 @@ console.log("\n# cost floor rule: worst case plus a settlement, within the margi
       pinned(slug, priceOf(SEARCH_TOOLS.find((t) => t.slug === slug)), worst);
     }
     fits("search-lite", searchWorstCaseUsd("search-lite"), priceOf(SEARCH_TOOLS.find((t) => t.slug === "search-lite")));
+    // official-site: one web request at most, priced at search's price plus a
+    // page read for each candidate it may read (derived in the kit).
+    {
+      const { OFFICIAL_SITE_TOOLS, OFFICIAL_SITE_LIMITS } = await import("../src/tools/official-site-kit.js");
+      const price = priceOf(OFFICIAL_SITE_TOOLS[0]);
+      ok(same(price, priceOf(SEARCH_TOOLS.find((t) => t.slug === "search")) + OFFICIAL_SITE_LIMITS.maxCandidates * 0.001), "official-site: priced at search's price plus one page read per candidate");
+      fits("official-site", searchWorstCaseUsd("official-site"), price);
+    }
     const answerPrice = priceOf(SEARCH_TOOLS.find((t) => t.slug === "answer"));
     ok(same(answerPrice, ANSWER_HELD_PRICE), "answer: held at its price while the upstream's search context has no bound");
     const bounded = searchWorstCaseUsd("answer") + fee <= MARGIN * answerPrice + 1e-12;
@@ -595,13 +626,18 @@ console.log("\n# cost floor rule: worst case plus a settlement, within the margi
     const legs = [[t.model, t.maxMinutes], [t.diarizeModel, t.maxMinutes], ...admitted.map((m) => [m.id, A.sttMaxMinutesFor(m, "transcribe", t.maxMinutes)])];
     const costs = legs.map(([m, cap]) => cap * S.upstreamUsdPerMinute(m));
     ok(costs.every((r) => Number.isFinite(r) && r > 0), "transcribe: every model the tier serves has a per-minute row");
-    pinned("transcribe", t.priceUsd, Math.max(...costs), S.STT_MARGIN);
-    const allAdditions = A.STT_ADDITIONS.filter((m) => Number.isFinite(S.upstreamUsdPerMinute(m.id))).length;
-    ok(admitted.length === allAdditions, `transcribe: every named addition with a row is still admitted at the price (${admitted.length} of ${allAdditions})`);
+    // In the open set (owner decision 2026-12-08): held under the price, a
+    // settlement included, at the dearest model the tier serves; a named
+    // addition that does not fit the margin bound at this price is not served
+    // on the tier (5a checks it is not admitted, and its listing below).
     for (const slug of ["transcribe", "v1-audio-transcriptions"]) {
       const tool = S.STT_TOOLS.find((x) => x.slug === slug);
       ok(same(priceOf(tool), t.priceUsd), `${slug}: the catalog price is the tier's price`);
+      fits(slug, Math.max(...costs), priceOf(tool), S.STT_MARGIN);
     }
+    const listed = JSON.stringify(S.STT_TOOLS.find((x) => x.slug === "transcribe").discovery.inputSchema);
+    const dropped = A.STT_ADDITIONS.filter((m) => Number.isFinite(S.upstreamUsdPerMinute(m.id)) && !admitted.some((x) => x.id === m.id));
+    ok(dropped.every((m) => !listed.includes(m.id)), `transcribe: a named model the price does not cover is not offered in its schema (${dropped.length} left out)`);
   }
 
   // Nano chat tier and its three wire twins: a flat price under the margin

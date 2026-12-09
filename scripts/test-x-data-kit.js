@@ -138,6 +138,20 @@ globalThis.fetch = async (url, init) => { fetchCalls++; lastUrl = new URL(String
   ok(lastUrl.searchParams.get("max_results") === "10", "search: the page defaults to 10");
   let over = null; try { await h("x-search-recent")({ query: "q", max_results: 11 }); } catch (e) { over = e; }
   ok(over?.statusCode === 400, "search: a page past 10 is refused before any read");
+  // authors: true adds the author expansion, at its own quoted price.
+  const def = X_DATA_TOOLS.find((t) => t.slug === "x-search-recent");
+  const { X_SEARCH_AUTHORS_USD, X_SEARCH_USD } = await import("../src/tools/x-data-kit.js");
+  ok(def.quote({ query: "q" }) === X_SEARCH_USD && def.price === "$0.08" && def.quote({ query: "q", authors: false }) === X_SEARCH_USD && def.quote({ query: "q", authors: "yes" }) === X_SEARCH_USD, "search: no authors is quoted at the listed $0.08 (a value the handler refuses too)");
+  ok(def.quote({ query: "q", authors: true }) === X_SEARCH_AUTHORS_USD && def.quote({ query: "q", authors: "true" }) === X_SEARCH_AUTHORS_USD && X_SEARCH_AUTHORS_USD > X_SEARCH_USD && def.quoteMaxUsd === X_SEARCH_AUTHORS_USD && def.quoteBasis({ authors: true }).authors === true, "search: authors true is quoted at the authors price, the most the route quotes");
+  ok(def.fromInput && !("authors" in def.fromInput) && def.quote(def.fromInput) === X_SEARCH_USD && def.discovery.inputSchema.properties.authors?.type === "boolean", "search: the bought example body has no authors and is quoted at the list price; the schema offers authors");
+  const named = await h("x-search-recent")({ query: "x402", authors: true });
+  ok(lastUrl.searchParams.get("expansions") === "author_id" && lastUrl.searchParams.get("user.fields") === "username,name,verified" && lastUrl.searchParams.get("max_results") === "10", "search authors: the author expansion is on the wire, the page still 10");
+  ok(named.tweets[0].author?.username === "example_dev" && named.tweets[0].author.name === "Example Dev" && named.tweets[0].url === "https://x.com/example_dev/status/1800000000000000001", "search authors: the row carries the author's name and a link by username");
+  ok(named.tweets[1].author === null && named.tweets[1].url === "https://x.com/i/status/1800000000000000002", "search authors: an author the expansion did not return is null");
+  await h("x-search-recent")({ query: "x402", authors: false });
+  ok(lastUrl.searchParams.get("expansions") === null, "search: authors false reads no author");
+  let badAuthors = null; try { await h("x-search-recent")({ query: "x402", authors: "yes" }); } catch (e) { badAuthors = e; }
+  ok(badAuthors?.statusCode === 400 && /"authors"/.test(badAuthors.message), "search: an authors value that is not a boolean is a 400");
 }
 
 // x-user
@@ -187,7 +201,7 @@ globalThis.fetch = async (url) => {
   ok(out.user.id === "574032254" && out.user.username === null && out.user.verified === null && out.tweets[0].authorId === "574032254" && out.tweets[0].author.username === null && out.tweets[0].url === "https://x.com/i/web/status/1800000000000000005", "x-user-tweets by id: authorId kept, username fields null, /i/web/status link");
 }
 // Every X tool is a fixed-price route (router dispatch, the first-call allowance and contract wallets need one).
-ok(X_DATA_TOOLS.every((t) => t.quote === undefined && t.tierQuote === undefined), "every X tool is fixed-price (no per-request quote)");
+ok(X_DATA_TOOLS.every((t) => (t.slug === "x-search-recent" ? typeof t.quote === "function" : t.quote === undefined) && t.tierQuote === undefined), "every X tool is fixed-price (no per-request quote), except x-search-recent's authors option");
 ok(X_DATA_TOOLS.every((t) => !("includeAuthors" in t.discovery.inputSchema.properties)), "no X tool takes an includeAuthors input");
 
 // x-tweet
@@ -238,6 +252,27 @@ globalThis.fetch = async () => jsonRes(429, { title: "Too Many Requests" }, { "x
 await throws(h("x-search-recent")({ query: "x402" }), 503, "429 -> 503 with reset hint", /rate cap.*resets in about 1\d\ds/);
 globalThis.fetch = async () => jsonRes(429, {});
 await throws(h("x-user")({ username: "coinbase" }), 503, "429 without reset header -> 503 retry shortly", /retry shortly/);
+// X's billing answer (402: the deployment's usage credits are spent) is our
+// account's state, never the buyer's query: 503 with a Retry-After.
+const caught = async (p) => { try { await p; return null; } catch (e) { return e; } };
+{
+  globalThis.fetch = async () => jsonRes(402, { title: "Payment Required", detail: "SECRET-UPSTREAM-TEXT" }, { "retry-after": "900" });
+  const e1 = await caught(h("x-search-recent")({ query: "x402" }));
+  ok(e1?.statusCode === 503 && e1.retryAfter === 900 && /retry later/.test(e1.message) && !/query syntax/.test(e1.message) && !e1.message.includes("SECRET-UPSTREAM-TEXT"), `402 -> 503 with X's Retry-After (${e1?.statusCode}, ${e1?.retryAfter})`);
+  globalThis.fetch = async () => jsonRes(402, {});
+  const e2 = await caught(h("x-user")({ username: "coinbase" }));
+  ok(e2?.statusCode === 503 && Number.isInteger(e2.retryAfter) && e2.retryAfter > 0, `402 with no Retry-After -> 503 with the default (${e2?.retryAfter})`);
+  // 429: Retry-After is read before the window's reset time.
+  globalThis.fetch = async () => jsonRes(429, {}, { "retry-after": "42", "x-rate-limit-reset": String(resetAt) });
+  const e3 = await caught(h("x-search-recent")({ query: "x402" }));
+  ok(e3?.statusCode === 503 && e3.retryAfter === 42 && /about 42s/.test(e3.message), `429 with Retry-After -> 503 naming it (${e3?.retryAfter})`);
+  globalThis.fetch = async () => jsonRes(429, { title: "Too Many Requests" }, { "x-rate-limit-reset": String(resetAt) });
+  const e4 = await caught(h("x-search-recent")({ query: "x402" }));
+  ok(e4?.statusCode === 503 && e4.retryAfter >= 100 && e4.retryAfter <= 120, `CONTROL: 429 with only the reset time -> 503 from it (${e4?.retryAfter})`);
+  globalThis.fetch = async () => jsonRes(400, { errors: [{ message: "bad" }] });
+  const e5 = await caught(h("x-search-recent")({ query: "((" }));
+  ok(e5?.statusCode === 400 && e5.retryAfter === undefined, "CONTROL: an upstream 400 is still the buyer's 400, with no Retry-After");
+}
 globalThis.fetch = async () => jsonRes(401, { title: "Unauthorized" });
 await throws(h("x-user")({ username: "coinbase" }), 503, "401 -> 503 not configured", /not configured/);
 globalThis.fetch = async () => jsonRes(403, { title: "Forbidden", detail: "SECRET-UPSTREAM-TEXT" });
@@ -385,7 +420,7 @@ if (fail) process.exit(1);
     const worst = (slug) => xToolWorstCases(slug).map((c) => c.usd);
     ok(near(worst("x-tweet")[0], P), "x-tweet worst case: one post, no expansion");
     const sc = xToolWorstCases("x-search-recent");
-    ok(sc.length === 1 && near(sc[0].usd, 10 * P), "search worst case: the page of posts alone, no expansion");
+    ok(sc.length === 2 && near(sc[0].usd, 10 * P) && sc[1].body.authors === true && near(sc[1].usd, 10 * P + 10 * U), "search worst cases: the page of posts alone, and with authors one expanded author per post");
     ok(near(worst("x-user-tweets")[0], 10 * P) && near(worst("x-user-tweets")[1], 10 * P + U), "timeline worst cases: a page by id, and a page plus the resolve hop by username");
   } finally { globalThis.fetch = realFetch; delete process.env.X_BEARER_TOKEN; delete process.env.X_DATA_DAILY_MAX_USD; delete process.env.X_DATA_DAILY_HARD_MAX_USD; _xSpendReset(); }
   console.log(`expansions: ${p} passed, ${f} failed`); if (f) process.exitCode = 1;

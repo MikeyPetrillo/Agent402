@@ -6,7 +6,7 @@
 // chunking, and that a single-file store beside the directory is not read.
 // Offline, in CI.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { createHumanCheckout, HUMAN_PRODUCTS, humanCheckoutEnabled, chunkInput, unchunkInput, STALE_CLAIM_MS, isReportPurchase } from "../src/human-checkout.js";
+import { createHumanCheckout, HUMAN_PRODUCTS, humanCheckoutEnabled, chunkInput, unchunkInput, STALE_CLAIM_MS, isReportPurchase, isBuyerInputFailure, BUYER_INPUT_FAILURE_STATUSES } from "../src/human-checkout.js";
 import { rmSync, mkdirSync, mkdtempSync, writeFileSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -29,10 +29,16 @@ const sessions = {
   cs_unpaid: { id: "cs_unpaid", payment_status: "unpaid", metadata: { product: "dossier", input: "AAPL" } },
   cs_fail: { id: "cs_fail", payment_status: "paid", payment_intent: "pi_fail", metadata: { product: "research", input: "FAIL" } },
   cs_fail2: { id: "cs_fail2", payment_status: "paid", payment_intent: "pi_fail2", metadata: { product: "research", input: "FAIL" } },
-  // failure breaker: one buyer address, three failed reports, then a fourth that WOULD succeed
-  cs_g1: { id: "cs_g1", payment_status: "paid", payment_intent: "pi_g1", customer_details: { email: "Griefer@Example.com" }, metadata: { product: "research", input: "FAIL" } },
-  cs_g2: { id: "cs_g2", payment_status: "paid", payment_intent: "pi_g2", customer_details: { email: "griefer@example.com" }, metadata: { product: "research", input: "FAIL" } },
-  cs_g3: { id: "cs_g3", payment_status: "paid", payment_intent: "pi_g3", customer_details: { email: "griefer@example.com" }, metadata: { product: "research", input: "FAIL" } },
+  // failure breaker: one buyer address, three failed reports on a bad input, then a fourth that WOULD succeed
+  cs_g1: { id: "cs_g1", payment_status: "paid", payment_intent: "pi_g1", customer_details: { email: "Griefer@Example.com" }, metadata: { product: "dossier", input: "BADTICKER" } },
+  cs_g2: { id: "cs_g2", payment_status: "paid", payment_intent: "pi_g2", customer_details: { email: "griefer@example.com" }, metadata: { product: "research", input: "INVALID" } },
+  cs_g3: { id: "cs_g3", payment_status: "paid", payment_intent: "pi_g3", customer_details: { email: "griefer@example.com" }, metadata: { product: "dossier", input: "BADTICKER" } },
+  // upstream outages and our own failures never count against the buyer
+  cs_u1: { id: "cs_u1", payment_status: "paid", payment_intent: "pi_u1", customer_details: { email: "unlucky@example.com" }, metadata: { product: "research", input: "FAIL" } },
+  cs_u2: { id: "cs_u2", payment_status: "paid", payment_intent: "pi_u2", customer_details: { email: "unlucky@example.com" }, metadata: { product: "research", input: "OUTAGE" } },
+  cs_u3: { id: "cs_u3", payment_status: "paid", payment_intent: "pi_u3", customer_details: { email: "unlucky@example.com" }, metadata: { product: "research", input: "THROTTLED" } },
+  cs_u4: { id: "cs_u4", payment_status: "paid", payment_intent: "pi_u4", customer_details: { email: "unlucky@example.com" }, metadata: { product: "research", input: "OURBUG" } },
+  cs_u5: { id: "cs_u5", payment_status: "paid", payment_intent: "pi_u5", customer_details: { email: "unlucky@example.com" }, metadata: { product: "dossier", input: "AAPL" } },
   cs_g4: { id: "cs_g4", payment_status: "paid", payment_intent: "pi_g4", customer_details: { email: "griefer@example.com" }, metadata: { product: "dossier", input: "AAPL" } },
   cs_g5: { id: "cs_g5", payment_status: "paid", payment_intent: "pi_g5", customer_details: { email: "griefer@example.com" }, metadata: { product: "dossier", input: "AAPL" } },
   cs_other: { id: "cs_other", payment_status: "paid", payment_intent: "pi_other", customer_details: { email: "someone-else@example.com" }, metadata: { product: "dossier", input: "AAPL" } },
@@ -66,6 +72,13 @@ const sales = [];
 const generate = async (kind, slug, input, ctx) => {
   genCalls++;
   if (input === "FAIL") throw new Error("upstream boom");
+  // A kit's own refusals of the buyer's input (edgar-kit's unknown ticker is a 404).
+  if (input === "BADTICKER") throw Object.assign(new Error("Unknown ticker: BADTICKER"), { statusCode: 404 });
+  if (input === "INVALID") throw Object.assign(new Error("query is required"), { statusCode: 400 });
+  // An upstream outage or limit, and our own failure.
+  if (input === "OUTAGE") throw Object.assign(new Error("data source unavailable"), { statusCode: 503 });
+  if (input === "THROTTLED") throw Object.assign(new Error("rate limited"), { statusCode: 429 });
+  if (input === "OURBUG") throw Object.assign(new Error("internal"), { statusCode: 500 });
   return { report: `# REPORT (${slug})\n\nAnalysis of ${input}. [1]`, title: `T:${input}`, sources: [], tables: [], _ctx: ctx };
 };
 const mk = () => createHumanCheckout({ stripe, generate, baseUrl: "https://agent402.tools", storeDir: DIR, onSale: (s) => sales.push(s), now, log: () => {} });
@@ -793,6 +806,35 @@ ok(hc.peek("cs_old") == null && !existsSync(join(DIR, "cs_old.json")) && readFil
   ok(g5?.status === "error" && g5.refundOwed === true && !g5.refundId && /Your refund is being processed\.$/.test(g5.error || "") && !/refunded/.test(g5.error || ""), `at the limit, a refund Stripe refused reads being processed and never says it was refunded (${g5?.error})`);
   await hc.fulfill("cs_other"); const other = await settle("cs_other");
   ok(other?.status === "done" && genCalls === before + 1, "a different address is unaffected by the breaker");
+}
+
+// --- the breaker counts only buyer-input failures: four failures on our side or
+// at a data source, each refunded, and the same buyer's next purchase still runs
+{
+  refundFail = false;
+  ok(BUYER_INPUT_FAILURE_STATUSES.join(",") === "400,404,422", "the named list: 400, 404 and 422 are buyer-input failures");
+  ok(isBuyerInputFailure({ statusCode: 404 }) && isBuyerInputFailure({ statusCode: 400 }) && isBuyerInputFailure({ statusCode: 422 }), "an unknown ticker or company (404) and an invalid input (400, 422) count");
+  ok(![{ statusCode: 500 }, { statusCode: 502 }, { statusCode: 503 }, { statusCode: 504 }, { statusCode: 429 }, { statusCode: 402 }, { statusCode: "404x" }, new Error("x"), null, undefined].some(isBuyerInputFailure), "our failures, upstream outages and limits, and a missing status do not count");
+  // Control: the service-wide breaker (the composite guard's global count,
+  // fed by paid agent runs) is read the same before and after: the card
+  // door's per-buyer count is the only one this change narrows.
+  const { _compositeGuardState } = await import("../src/composite-spend-guard.js");
+  const globalBefore = JSON.stringify({ f: _compositeGuardState().globalFails, a: _compositeGuardState().globalAlarmUntil, t: _compositeGuardState().globalTrips });
+  const refundsBefore = refunds.length;
+  for (const id of ["cs_u1", "cs_u2", "cs_u3", "cs_u4"]) {
+    await hc.fulfill(id); const r = await settle(id);
+    ok(r?.status === "error" && r.refundId, `${id}: a failure on our side or upstream is refunded (${r?.error})`);
+  }
+  ok(refunds.length === refundsBefore + 4, "all four failures were refunded");
+  const before = genCalls;
+  await hc.fulfill("cs_u5"); const u5 = await settle("cs_u5");
+  ok(u5?.status === "done" && genCalls === before + 1, `the same buyer's next purchase runs after four upstream or internal failures (${u5?.status} ${u5?.error || ""})`);
+  ok(JSON.stringify({ f: _compositeGuardState().globalFails, a: _compositeGuardState().globalAlarmUntil, t: _compositeGuardState().globalTrips }) === globalBefore, "control: the global breaker's count is untouched by the card door, as before");
+  const { recordCompositeSpendFailure, _compositeGuardReset } = await import("../src/composite-spend-guard.js");
+  const g0 = _compositeGuardState().globalFails;
+  recordCompositeSpendFailure("0xcontrol", { global: true });
+  ok(_compositeGuardState().globalFails === g0 + 1, "control: the global breaker still counts an unsettled paid run");
+  _compositeGuardReset();
 }
 
 try { rmSync(ROOT, { recursive: true, force: true }); } catch { /* ignore */ }

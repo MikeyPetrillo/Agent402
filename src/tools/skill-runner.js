@@ -31,7 +31,9 @@ import { SKILL_PACKS, PACK_PRICES, STOCK_TRIMMED_PACK_SLUGS, packServedInFull } 
 import { STOCK_SLUGS, stockDataEnabled } from "./stock-provider.js";
 import { packAttributions, withAttributions } from "../data-attribution.js";
 import { safeFetch } from "./fetch-guard.js";
-import { photosFor, photoQuestion, roomTypesAnswer } from "./room-rows.js";
+import { photosFor, photoQuestion, rememberPageHtml, roomTypesAnswer } from "./room-rows.js";
+import { politeTurnFor } from "./polite-hosts.js";
+import { roomTypesBatchDef, roomTypesBatchListed, listsPages, ROOM_TYPES_BATCH_SLUG, ROOM_TYPES_BATCH_ROUTE, ROOM_TYPES_BATCH_POINTER } from "./room-types-multi.js";
 import { assertRobotsAllow } from "./robots-gate.js";
 import { capturePostHogPackStep } from "../posthog.js";
 import { callerInputError } from "../caller-input-errors.js";
@@ -1482,8 +1484,26 @@ export const PACK_STEPS = {
     upstreamHosts: ["openrouter.ai"],
     steps: [
       // The rows are read from this step's text: without it there is no answer.
-      { slug: "page-images", required: true, mapInput: (a) => ({ url: a.url, minWidth: 100, includeText: true }) },
-      { slug: "html-meta", mapInput: async (a) => ({ html: await fetchPageHtml(a.url) }) },
+      // A blocked, rate-limited or failed page ends the run here, before any
+      // photo is asked about (so before any settle point), with its pageStatus.
+      { slug: "page-images", required: true, mapInput: (a) => ({ url: a.url, minWidth: 100, includeText: true,
+          ...(a.polite === true || a.polite === "true" ? { polite: true } : {}),
+          ...(a.allowHosts != null && a.allowHosts !== "" ? { allowHosts: a.allowHosts } : {}) }) },
+      // The same HTML gives `finish` the booking box's rate options (form
+      // controls are not in page-images' visible text); no second render.
+      { slug: "html-meta", mapInput: async (a) => {
+          if (a.polite === true || a.polite === "true") await politeTurnFor(a.url);
+          return { html: rememberPageHtml(a, await fetchPageHtml(a.url)) };
+        } },
+      // The same page in the browser with its closed sections, tabs, "View
+      // more" buttons and room dialogs opened (render's expand: true): what
+      // they reveal fills a row's features and the page's terms that the
+      // visible text does not state. Not required: without it the rows are
+      // read from the visible text alone.
+      { slug: "render", mapInput: async (a) => {
+          if (a.polite === true || a.polite === "true") await politeTurnFor(a.url);
+          return { url: a.url, expand: true };
+        } },
       { slug: "image-describe", when: (a) => !!String(a.question ?? "").trim(), skipReason: "no question was asked of the photos",
         mapInput: (a, p) => {
           const imageUrls = photosFor(p["page-images"]?.images).map((i) => i.url);
@@ -2319,6 +2339,10 @@ async function runPack(packSlug, args, ctx) {
       failureFacts.set(failed, {
         ...(typeof err?.attribution === "string" ? { attribution: err.attribution } : {}),
         ...(Number.isInteger(err?.upstreamStatus) ? { upstreamStatus: err.upstreamStatus } : {}),
+        // The page a step read: blocked, rate_limited, server_error... (src/page-status.js).
+        ...(typeof err?.pageStatus === "string" ? { pageStatus: err.pageStatus } : {}),
+        // A page its robots.txt closes to us (src/tools/robots-gate.js).
+        ...(err?.robotsDisallowed === true ? { robotsDisallowed: true } : {}),
         // Its input was mapped from the output of earlier steps that had
         // failed (`after`). `blocked`: the input could not be built, so the
         // step's handler was never called. `starved`: the handler was called
@@ -2422,7 +2446,7 @@ export function buildSkillTools({ getCatalog, inlineHandlers = {}, onStepError =
   // sources its tools serve (src/data-attribution.js).
   const toolBySlug = new Map(Object.values(getCatalog() || {}).map((t) => [t?.slug, t]));
 
-  return SKILL_PACKS.map((pack) => {
+  return SKILL_PACKS.flatMap((pack) => withPackExtras(pack, (() => {
     const slug = pack.slug;
     const price = PACK_PRICES[slug] ?? 0.05;
     const route = `POST /api/skill/${slug}`;
@@ -2463,6 +2487,9 @@ export function buildSkillTools({ getCatalog, inlineHandlers = {}, onStepError =
       tags: ["skill-pack", "workflow", slug, ...(Array.isArray(pack.searchTags) ? pack.searchTags : [])],
       discovery: {
         bodyType: "json",
+        // Optional inputs a pack lists everywhere but the 402, where they do
+        // not fit beside its listing text (src/payments.js listingOmitsInputs).
+        ...(Array.isArray(pack.listingOmitsInputs) && pack.listingOmitsInputs.length ? { listingOmitsInputs: [...pack.listingOmitsInputs] } : {}),
         input: exampleArgs,
         inputSchema: {
           properties: Object.fromEntries(
@@ -2497,7 +2524,37 @@ export function buildSkillTools({ getCatalog, inlineHandlers = {}, onStepError =
           onStepError: typeof onStepError === "function" ? (fact) => onStepError(req, fact) : null,
         })),
     };
+  })(), { getCatalog, inlineHandlers, packIndex, onStepError }));
+}
+
+// A pack whose definition takes more than the shared shape: room-types reads
+// several room pages of one site in one call, priced per page
+// (src/tools/room-types-multi.js). A body without `urls` reaches the pack's
+// own handler unchanged.
+function withPackExtras(pack, def, { getCatalog, inlineHandlers, packIndex, onStepError }) {
+  if (pack.slug !== "room-types") return [def];
+  // The pack itself stays a fixed list price with every eligibility it had;
+  // a body that lists several pages is refused toward the batch route.
+  const single = def.handler;
+  const packDef = {
+    ...def,
+    description: roomTypesBatchListed() ? `${def.description} ${ROOM_TYPES_BATCH_POINTER}` : def.description,
+    handler: async (input, req) => {
+      if (listsPages(input)) throw Object.assign(new Error(`${roomTypesBatchListed() ? `"urls" is taken by ${ROOM_TYPES_BATCH_ROUTE.replace("POST ", "")} (${ROOM_TYPES_BATCH_SLUG}), the multi-page form of this pack; send` : "This pack reads one room page: send"} one page here as "url".${notChargedHere()}`), { statusCode: 400 });
+      return single(input, req);
+    },
+  };
+  const batch = roomTypesBatchDef({
+    perPageUsd: PACK_PRICES[pack.slug] ?? 0.05,
+    packDef: def,
+    // One page of the run: the pack's own steps, inside the paying caller's key.
+    runOne: (args, req) => runAsCallerOf(req, () => runPack(pack.slug, args, {
+      catalog: getCatalog(), inlineHandlers, packIndex,
+      onStepError: typeof onStepError === "function" ? (fact) => onStepError(req, fact) : null,
+    })),
   });
+  // Listed only where x402 upto is offered (roomTypesBatchListed).
+  return roomTypesBatchListed() ? [packDef, batch] : [packDef];
 }
 
 // Catalog slugs ("skill-<pack>") of the packs that run at least one

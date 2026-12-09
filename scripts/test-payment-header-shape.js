@@ -9,11 +9,15 @@
 //     the canonical base64; a variant of anything else is still dropped;
 //   - control: a standard base64 header is rewritten to the same bytes as
 //     before, and a request with no payment header is untouched;
-//   - the malformed-header 402 detail names the shape and what to send.
+//   - the malformed-header 402 detail names the shape and what to send;
+//   - a quoted payment is read, and a v2 payment under X-PAYMENT alone is
+//     carried under PAYMENT-SIGNATURE too (a v1 one is not);
+//   - the structure of a header refused unread: header, encoding, key names,
+//     version, scheme and network, nothing from inside the payload.
 //
 //   node scripts/test-payment-header-shape.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { paymentHeaderShape, paymentHeaderShapeOf, headerLengthBand, HEADER_SHAPES, HEADER_LENGTH_BANDS } from "../src/payment-header-shape.js";
+import { paymentHeaderShape, paymentHeaderShapeOf, paymentHeaderStructure, headerLengthBand, HEADER_SHAPES, HEADER_LENGTH_BANDS, HEADER_ENCODINGS } from "../src/payment-header-shape.js";
 import { canonicalizePaymentHeaders, parsePaymentHeaderVariant, isWellFormedPayment, encodePaymentHeader, decodePaymentHeader } from "../src/payment-header.js";
 import { classifyPaymentRejection } from "../src/payment-reject.js";
 
@@ -76,6 +80,8 @@ const variants = {
   "url-encoded base64": encodeURIComponent(STD),
   "url-encoded raw JSON": encodeURIComponent(JSON_TEXT),
   "url-encoded padded base64url": encodeURIComponent(Buffer.from(JSON_TEXT).toString("base64").replace(/\+/g, "-").replace(/\//g, "_")),
+  "quoted base64": `"${STD}"`,
+  "quoted url-encoded base64": `"${encodeURIComponent(STD)}"`,
 };
 for (const [name, value] of Object.entries(variants)) {
   ok(decodePaymentHeader(value) === null, `${name} is not the standard encoding (the standard reader does not take it)`);
@@ -99,6 +105,10 @@ const notPayments = {
   hex: Buffer.from(JSON_TEXT).toString("hex"),
   "jwt-like": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2ln",
   "oversized raw JSON": JSON.stringify({ ...PAY, pad: "x".repeat(20_000) }),
+  "quoted non-payment base64": `"${Buffer.from(JSON.stringify({ hello: "world" })).toString("base64")}"`,
+  "quoted raw JSON": `"${JSON_TEXT}"`,
+  "two pairs of quotes": `""${STD}""`,
+  "one quote": `"${STD}`,
 };
 for (const [name, value] of Object.entries(notPayments)) {
   ok(parsePaymentHeaderVariant(value) === null, `${name} is not read as a payment`);
@@ -117,6 +127,20 @@ for (const [name, value] of Object.entries(notPayments)) {
   ok(canonicalizePaymentHeaders(r3) === "none" && JSON.stringify(r3.headers) === JSON.stringify({ accept: "*/*" }), "a request with no payment header is untouched");
 }
 
+// ---- 3b. a v2 payment under X-PAYMENT alone is carried to PAYMENT-SIGNATURE ---------
+{
+  const r = req({ "x-payment": STD });
+  ok(canonicalizePaymentHeaders(r) === "canonical" && r.headers["payment-signature"] === STD && r.headers["x-payment"] === STD, "a v2 payment under X-PAYMENT alone is also carried under PAYMENT-SIGNATURE, the same bytes");
+  const v1 = encodePaymentHeader({ x402Version: 1, scheme: "exact", network: "base", payload: PAY.payload });
+  const r1 = req({ "x-payment": v1 });
+  ok(canonicalizePaymentHeaders(r1) === "canonical" && !("payment-signature" in r1.headers), "control: a v1 payment under X-PAYMENT is left where it is (the version check refuses it)");
+  const other = encodePaymentHeader({ ...PAY, note: "other" });
+  const r2 = req({ "payment-signature": STD, "x-payment": other });
+  ok(canonicalizePaymentHeaders(r2) === "canonical" && r2.headers["payment-signature"] === STD && r2.headers["x-payment"] === other, "control: a request that names both keeps both as sent");
+  const rq = req({ "payment-signature": `"${STD}"` });
+  ok(canonicalizePaymentHeaders(rq) === "canonical" && rq.headers["payment-signature"] === STD, "a quoted payment is rewritten to the canonical bytes");
+}
+
 // ---- 4. the malformed-header detail says what to send ---------------------------------
 {
   const PR = Buffer.from(JSON.stringify({ x402Version: 2, accepts: [PAY.accepted] })).toString("base64");
@@ -127,6 +151,35 @@ for (const [name, value] of Object.entries(notPayments)) {
   ok(!why.detail.includes(hexHeader.slice(0, 16)), "the detail carries no part of the header");
   const good = classifyPaymentRejection({ paymentHeader: STD, paymentRequiredHeader: PR });
   ok(good?.reason !== "malformed-header", `control: a standard header is not called malformed (${good?.reason ?? "no refusal"})`);
+}
+
+// ---- 5. the structure of a header refused unread ---------------------------------------
+{
+  const SIG = PAY.payload.signature, FROM = PAY.payload.authorization.from;
+  const v1 = { x402Version: 1, scheme: "exact", network: "base", payload: PAY.payload };
+  const cases = [
+    [encodePaymentHeader(v1), "base64", "network,payload,scheme,x402Version", 1, "exact", "base"],
+    [JSON.stringify({ x402Version: 2, accepted: { scheme: "exact", network: "eip155:8453" }, payloadd: { signature: SIG } }), "json", "accepted,payloadd,x402Version", 2, "exact", "eip155:8453"],
+    [encodeURIComponent(JSON.stringify({ x402Version: 2, foo: 1 })), "url-encoded", "foo,x402Version", 2, null, null],
+    [`"${encodePaymentHeader({ hello: 1 })}"`, "quoted", "hello", null, null, null],
+    ["deadbeef", "base64", "", null, null, null],
+    ["!!!", "other", "", null, null, null],
+  ];
+  for (const [v, enc, keys, ver, scheme, network] of cases) {
+    const st = paymentHeaderStructure(v, { header: "x-payment" });
+    ok(st.encoding === enc && HEADER_ENCODINGS.includes(st.encoding) && st.keys.join(",") === keys && st.x402Version === ver && st.scheme === scheme && st.network === network && st.header === "x-payment",
+      `structure of a ${enc} header: ${JSON.stringify(st)}`);
+    ok(!JSON.stringify(st).includes(SIG.slice(2, 20)) && !JSON.stringify(st).includes(FROM.slice(2)), `and nothing from inside its payload (${enc})`);
+  }
+  const hostile = paymentHeaderStructure(JSON.stringify({ x402Version: "2; drop", scheme: "<b>", network: "x".repeat(200), ["bad key"]: 1, ["$k"]: 1, ...Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`k${String(i).padStart(2, "0")}`, i])) }), { header: "authorization" });
+  ok(hostile.header === null && hostile.x402Version === "other" && hostile.scheme === null && hostile.network === null && hostile.keys.length === 12 && hostile.otherKeys === 13, `caller-chosen words outside the patterns are not kept (${JSON.stringify(hostile)})`);
+  ok(paymentHeaderStructure(null).encoding === "other" && paymentHeaderStructure({ toString: null }).keys.length === 0, "a value that is not text reads as other, never throws");
+  const t0 = performance.now();
+  for (const v of ["{" + "\"a\":1,".repeat(50_000), "%7B".repeat(50_000), "\"" + "a".repeat(200_000) + "\""]) paymentHeaderStructure(v);
+  ok(performance.now() - t0 < 500, "long hostile values are read in bounded time");
+  // The classifier reads by the intake's rules: a quoted junk value is malformed, not "unclassified".
+  const PRH = Buffer.from(JSON.stringify({ x402Version: 2, accepts: [PAY.accepted] })).toString("base64");
+  ok(classifyPaymentRejection({ paymentHeader: `"${STD}x"`, paymentRequiredHeader: PRH })?.reason === "malformed-header", "a value the intake could not read is malformed-header to the classifier too");
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

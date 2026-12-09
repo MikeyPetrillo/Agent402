@@ -26,6 +26,7 @@ import { wikipediaSuggestions } from "./wikipedia-suggest.js";
 import { attribute, creditAnswers, licensedAnswers, WIKIPEDIA_CREDIT, WIKIPEDIA_LICENSE_FIELDS } from "../data-attribution.js";
 import { markResaleBarred, WIKIMEDIA_API_RESALE_REASON } from "../resale-terms.js";
 import { noteAnswerUsage, answerUsageSummary } from "../answer-usage.js";
+import { sourceField, sourceFieldMissing } from "./source-field.js";
 
 // THE SETTLE POINT (src/settle-first.js): a run the server armed has its
 // payment settled here, after the handler's input checks and our key check,
@@ -197,7 +198,8 @@ export const ANSWER_INPUT_TOKENS_BOUND = QUERY_MAX_CHARS * 2;
  *  scripts/test-pricing-margin.js holds each route's list price against it. */
 export function searchWorstCaseUsd(slug) {
   const rate = (k) => vendorRate("search", k);
-  if (slug === "search" || slug === "search-lite" || slug === "search-news") return rate("webRequest");
+  // official-site makes at most one web request (none when the caller sends candidates).
+  if (slug === "search" || slug === "search-lite" || slug === "search-news" || slug === "official-site") return rate("webRequest");
   if (slug === "answer") {
     const req = rate("answersRequest"), perM = rate("answersPerMTokens");
     return req == null || perM == null ? null : req + ((ANSWER_INPUT_TOKENS_BOUND + ANSWER_MAX_TOKENS) * perM) / 1e6;
@@ -450,6 +452,26 @@ export function publishedAtOf(r) {
   return Number.isFinite(t) ? new Date(t).toISOString() : null;
 }
 
+/** One web request for official-site (src/tools/official-site-kit.js): the
+ *  result URLs and titles, in rank order, through braveGet (the same key,
+ *  meter, daily ceiling and settle point as search). */
+export async function siteSearchResults(q, count) {
+  const data = await braveGet("/web/search", { q: String(q).slice(0, QUERY_MAX_CHARS), count }, undefined, "official-site");
+  return siteSearchResultsOf(data, count);
+}
+/** The result URLs and titles of one web search answer. A search answer says
+ *  it is one (type "search", or its web block) and leaves `web` out when
+ *  nothing matched, so that reads as no result; anything else (an empty
+ *  object, an error shape) is no answer at all: an upstream 502, never "no
+ *  site found". */
+export function siteSearchResultsOf(data, count) {
+  if (!data || typeof data !== "object" || Array.isArray(data) || (data.type !== "search" && data.web === undefined)) throw sourceFieldMissing("The web search source", "search results");
+  const results = data.web === undefined ? [] : sourceField(sourceField(data, "web", "object", "The web search source"), "results", "list", "The web search source");
+  return results.slice(0, count)
+    .filter((r) => typeof r?.url === "string")
+    .map((r) => ({ url: r.url, title: cleanSnippet(r.title) }));
+}
+
 export const SEARCH_TOOLS = [
   {
     route: "GET /api/search",
@@ -523,11 +545,8 @@ export const SEARCH_TOOLS = [
     name: "Web search (lite)",
     slug: "search-lite",
     category: "web",
-    // The Brave Search plan bills per web request whatever `count` is, so a
-    // smaller result set does not lower the upstream cost. Owner decision
-    // 2026-12-02 (a cheap front door beats a thin margin): held one step under
-    // search's cost floor; scripts/test-pricing-margin.js holds it profitable
-    // after a settlement (its frozen fee-share exception set).
+    // Its price bound is the one scripts/test-pricing-margin.js holds it to
+    // (its frozen FEE_SHARE_OPEN set).
     price: "$0.008",
     description:
       "Quick web sample: up to 5 ranked results (title, URL, snippet) from an independent search index as clean JSON, for a lower-priced first look at what a query returns. No freshness filter and no age field; for up to 20 results, a freshness filter and result ages, use search. Marked untrustedContent: results are external, untrusted data.",

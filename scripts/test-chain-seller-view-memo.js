@@ -3,10 +3,13 @@
 //     served from the plain page's memo and never starts a build;
 //   - a view for a listed seller is memoized per (chain, all, seller host),
 //     single-flight, in a bounded LRU (src/bounded-memo.js);
-//   - the build cap applies to cache misses only.
+//   - the build cap applies to cache misses only;
+//   - a miss past the cap gets the plain chain page with a busy note (200,
+//     noindex, no-store), never a 503, and starts no build.
 // Part A drives the memo in process (with --expose-gc for the heap reading);
 // part B boots a FREE_MODE server on a seeded index and counts builds through
-// /__operator/perf.json.
+// /__operator/perf.json; part C boots one whose activity read is slow
+// (scripts/lib/slow-activity-preload.js) and sends a burst past the cap.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -32,6 +35,21 @@ async function main() {
   const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const mb = (n) => Math.round((n / 1048576) * 10) / 10;
+
+  // ------------------------------------------- the busy note's place (unit)
+  {
+    const { sellerViewBusyPage } = await import("../src/market-page.js");
+    const opts = { chainName: "Base", sellerHost: "seller.example.test", retryHref: "/base?seller=seller.example.test" };
+    const NOTE = '<p class="ml-seller-busy"';
+    const inMain = sellerViewBusyPage('<html><mainland></mainland><main class="m">body</main></html>', opts);
+    ok(inMain.indexOf(NOTE) === inMain.indexOf('<main class="m">') + '<main class="m">'.length, "busy note: a page without the header takes it right after its <main> tag, never after a longer tag name");
+    const bare = sellerViewBusyPage("<html><main>body</main></html>", opts);
+    ok(bare.indexOf(NOTE) === "<html><main>".length, "busy note: a bare <main> tag takes it after the tag");
+    const none = sellerViewBusyPage("<html><body>x</body></html>", opts);
+    ok(none.startsWith(NOTE), "busy note: a page with no <main> takes it at the top");
+    const open = sellerViewBusyPage("<html><main", opts);
+    ok(open.startsWith(NOTE), "busy note: an unclosed <main tag is no place for it");
+  }
 
   // ---------------------------------------------------------------- A. the memo
   {
@@ -206,10 +224,93 @@ async function main() {
     const memoCall = loop.slice(loop.indexOf("chainSellerViewMemo.get("));
     ok(/admit: \(\) => chainSellerViewsInFlight\.live\(\) < CHAIN_SELLER_VIEW_MAX_INFLIGHT/.test(memoCall), "admission to a build reads the build cap");
     ok(memoCall.indexOf("chainSellerViewsInFlight.enter(") < memoCall.indexOf("buildChainPage(") && /finally \{ releaseView\(\); \}/.test(memoCall), "only a build enters the gauge, and always leaves it");
-    ok(/if \(html === SHED\) \{ noteShed\("chain-seller-view"\); return shedResponse\(res, 5, \{ reason: "chain-seller-view" \}\); \}/.test(loop), "a refused miss is shed and counted as a chain-seller-view shed");
   } finally {
     if (fail && srv) console.error(srv.log().slice(-3000)); // the server's stderr, which this suite used to inherit
     srv?.child.kill("SIGKILL");
+  }
+
+  // ------------------------------------------- C. a burst past the build cap
+  // Distinct listed sellers, each with a payTo, so every view build waits on
+  // the activity read, which a preload answers slowly and offline
+  // (scripts/lib/slow-activity-preload.js). Past the cap of two builds a
+  // request gets the plain chain page with a one-line busy note: a 200,
+  // never a 503, and nothing built for it.
+  {
+    const SLOW = 50, ACTIVITY_MS = 1500;
+    const dirC = mkdtempSync(join(tmpdir(), "a402-seller-burst-"));
+    const linesC = [];
+    for (let i = 0; i < SLOW; i++) {
+      const origin = `https://burst${i}.example`;
+      const payTo = `0x${(i + 1).toString(16).padStart(40, "0")}`;
+      const tools = [{ seller: origin, method: "GET", route: `/api/b${i}`, slug: `b${i}`, name: `Burst ${i}`, description: "a test tool", category: "data", tags: ["data"], price: 0.001, networks: ["eip155:8453", "eip155:137"], payToByNetwork: { "eip155:8453": payTo, "eip155:137": payTo } }];
+      linesC.push(JSON.stringify([origin, { manifest: { name: `Burst ${i}`, homepage: origin }, tools, fetchedAt: now, source: "manifest", error: null, history: [1, 1, 1, 1, 1] }]));
+    }
+    writeFileSync(join(dirC, "x402-index-cache.ndjson"), [JSON.stringify({ savedAt: now, format: "ndjson-v1", origins: linesC.length }), ...linesC].join("\n") + "\n");
+    let srvC = null;
+    try {
+      srvC = await bootServer({
+        stores: "chain-seller-view-burst",
+        args: ["--import", fileURLToPath(new URL("./lib/slow-activity-preload.js", import.meta.url))],
+        timeoutMs: 60_000,
+        env: {
+          ...bootOpts.env, INDEX_CACHE_FILE: join(dirC, "x402-index-cache.json"), X402_ECONOMY_DB: join(dirC, "econ.db"),
+          SLOW_ACTIVITY_STUB: "1", SLOW_ACTIVITY_MS: String(ACTIVITY_MS), ALCHEMY_API_KEY: "stub-activity-key", CHAIN_SELLER_VIEW_MEMO_MAX: "256",
+        },
+      });
+      const b = srvC.url;
+      const perf = async () => (await (await fetch(`${b}/__operator/perf.json?top=1`, op)).json());
+      let n = 0;
+      await waitUntil(async () => {
+        try { n = (await (await fetch(`${b}/api/index?limit=1`)).json()).sellerCount || 0; } catch { /* warming */ }
+        return n >= SLOW;
+      }, { stepMs: 500 });
+      ok(n >= SLOW, `the burst server warm-started with ${n} seeded sellers`);
+      const get = (path) => fetch(`${b}${path}`).then(async (r) => ({ status: r.status, html: await r.text(), robots: r.headers.get("x-robots-tag"), cache: r.headers.get("cache-control"), path }));
+      const NOTE = /<p class="ml-seller-busy"[^>]*>([\s\S]*?)<\/p>/;
+
+      // The plain page cold: the first ?seller= burst on /polygon arrives
+      // before anyone has asked for /polygon. The cap refuses all but two;
+      // those fall back to a plain page built once and shared.
+      const coldBurst = await Promise.all(Array.from({ length: 12 }, (_, i) => get(`/polygon?seller=burst${i}.example`)));
+      const coldPlain = await get("/polygon");
+      const coldFallbacks = coldBurst.filter((r) => NOTE.test(r.html));
+      ok(coldBurst.every((r) => r.status === 200), `a burst on a chain whose plain page was never built answers no 5xx (${[...new Set(coldBurst.map((r) => r.status))].join(",")})`);
+      ok(coldFallbacks.length >= 10 && coldFallbacks.every((r) => r.html.replace(NOTE, "") === coldPlain.html), `each cold fallback is the one shared plain page plus the note (${coldFallbacks.length} fallbacks)`);
+      await waitUntil(async () => (await perf()).chainSellerViews.pending === 0, { stepMs: 200 });
+
+      const plainB = await get("/base");
+      ok(plainB.status === 200 && !NOTE.test(plainB.html), "the plain /base page answers, with no note");
+      const p0 = await perf();
+      const burst = await Promise.all(Array.from({ length: SLOW }, (_, i) => get(`/base?seller=burst${i}.example`)));
+      const p1 = await perf();
+      const statuses = [...new Set(burst.map((r) => r.status))].join(",");
+      ok(burst.every((r) => r.status < 500), `${SLOW} concurrent views of ${SLOW} distinct sellers answer no 5xx (${statuses})`);
+      const fallbacks = burst.filter((r) => NOTE.test(r.html));
+      const views2 = burst.filter((r) => !NOTE.test(r.html));
+      ok(p1.chainSellerViews.builds - p0.chainSellerViews.builds <= 2 && fallbacks.length === SLOW - (p1.chainSellerViews.builds - p0.chainSellerViews.builds), `at most two seller views were built and every other request got the busy fallback (${p1.chainSellerViews.builds - p0.chainSellerViews.builds} built, ${fallbacks.length} of ${SLOW} fallbacks)`);
+      ok(fallbacks.length >= SLOW - 2 && fallbacks.every((r) => r.html.replace(NOTE, "") === plainB.html), "every fallback body is the plain /base page plus the note, byte for byte");
+      ok(fallbacks.length >= SLOW - 2 && fallbacks.every((r) => {
+        const host = /seller=([^&]+)/.exec(r.path)[1];
+        const note = NOTE.exec(r.html)[1];
+        return note.includes(host) && note.includes(`href="/base?seller=${host}"`);
+      }), "each note names its seller and links back to that seller's view");
+      ok(fallbacks.length >= SLOW - 2 && fallbacks.every((r) => /\bnoindex\b/.test(r.robots || "") && r.cache === "no-store"), "each fallback carries X-Robots-Tag noindex and Cache-Control no-store");
+      ok(views2.every((r) => r.status === 200 && /burst\d+\.example/.test(r.html) && !r.robots), `the admitted builds answered their own seller views (${views2.length})`);
+      ok(p1.shed.chainSellerView - p0.shed.chainSellerView === fallbacks.length && p1.chainSellerViews.shed - p0.chainSellerViews.shed === fallbacks.length, `the fallbacks are counted in the existing chain-seller-view shed counter (${p1.shed.chainSellerView - p0.shed.chainSellerView})`);
+
+      // Control (passes before and after the change): with the cap free, a
+      // lone request is that seller's own view, the same bytes a repeat (a
+      // memo hit) serves, with no note.
+      await waitUntil(async () => (await perf()).chainSellerViews.pending === 0, { stepMs: 200 });
+      const lone = await get("/base?seller=burst49.example");
+      const again = await get("/base?seller=burst49.example");
+      const known = views2.find((r) => r.status === 200 && r.path === "/base?seller=burst49.example");
+      ok(lone.status === 200 && !NOTE.test(lone.html) && lone.html.includes("burst49.example") && lone.html !== plainB.html && lone.html === again.html && (!known || known.html === lone.html), "a lone ?seller= request with the cap free returns that seller's own view, unchanged");
+      ok(!lone.robots && /^public, max-age=120/.test(lone.cache || ""), "the seller's own view keeps its cache headers and carries no noindex header");
+    } finally {
+      if (fail && srvC) console.error(srvC.log().slice(-3000));
+      srvC?.child.kill("SIGKILL");
+    }
   }
 
   console.log(`\n${pass} passed, ${fail} failed`);

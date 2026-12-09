@@ -56,6 +56,7 @@ function makeEngine(storePath) {
   let findBehaviour = { found: false };
   const engine = createMppSubscriptions({
     secretKey: SECRET, realm: REALM, storePath, now: () => clock, log: quiet,
+    originalKeyState: async () => "original", // the reuse signer check never reads a chain here
     onCharge: (s) => calls.sales.push(s),
     activate: async (header, ctx) => {
       calls.activate++;

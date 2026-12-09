@@ -9,7 +9,8 @@ Formerly `agent402-llamaindex`: the same API under a new name. Change the depend
 > **Agent402 is the applied layer of [Agentic Finance](https://agent402.tools/agentic-finance)** - agents that pay and get paid on their own over the two open wires, [x402](https://agent402.tools/what-is-x402) and [MPP](https://agent402.tools/what-is-mpp) (Machine Payments Protocol). Every paid endpoint answers both on the same 402; wallet-only tools take any payment-wrapped fetch (`@x402/fetch`, or a stock `mppx` fetch).
 
 - **Zero new infra.** Get back a ready-to-pass `FunctionTool[]` array for any LlamaIndex agent.
-- **Free tier by default.** No wallet needed - compute-payable tools settle with a built-in proof-of-work.
+- **Small by default.** Three catalog tools and the flagships, far below the tool-list caps many model hosts set; `fullCatalog: true` lists every catalog tool.
+- **Free tools need no wallet.** Compute-payable tools settle with a built-in proof-of-work; the flagships in the default set and other wallet-only tools take a payment-wrapped `fetch`.
 - **Wallet-only tools optional.** Pass an `@x402/fetch`-wrapped fetch to use the full catalog.
 - **Raw JSON Schema.** No Zod or manual schema authoring needed.
 
@@ -47,10 +48,23 @@ const myAgent = agent({ tools, llm: openai({ model: "gpt-6-luna" }) });
 const res = await myAgent.run("Search the web for x402 payment protocol adoption, then answer with citations: what is the x402 payment protocol?");
 ```
 
-**No wallet yet?** The pure-CPU tools (hash, uuid, base64, markdown, JSON and more) run free with proof-of-work and no wallet. Leave out `fetch`; the default (`freeOnly: true`) keeps only those tools:
+**No wallet yet?** The pure-CPU tools (hash, uuid, base64, markdown, JSON and more) run free with proof-of-work and no wallet. Leave out `fetch`; with `slugs`, `freeOnly` defaults to true and keeps only those tools:
 
 ```js
 const { tools } = await agent402Tools({ slugs: ["hash", "uuid", "json-to-csv"] });
+```
+
+## Default tool set
+
+Called without `slugs`, `agent402Tools()` returns a small default set, far below the tool-list caps many model hosts set: `catalog_search`, `catalog_find` and `catalog_call`, plus the flagship tools the hosted MCP connector lists (those the catalog serves). `catalog_call` runs any other catalog tool by slug, so the whole catalog stays one call away, and `execute(name, args)` runs the three catalog tools too. Most flagships need a wallet: pass `fetch` to pay them, or `freeOnly: true` to leave them out.
+
+- `slugs: [...]` lists exactly those catalog tools.
+- `fullCatalog: true` lists every catalog tool instead. It is opt-in: many model hosts cap or degrade a long tool list.
+- `freeOnly` defaults to true for a `slugs` or `fullCatalog` list (only the tools that run free with proof of work); the default set keeps its flagships unless you pass `freeOnly: true`.
+
+```js
+const { tools, execute } = await agent402Tools({ fetch: payFetch }); // the default set
+const whole = await agent402Tools({ fullCatalog: true, freeOnly: false, fetch: payFetch }); // every catalog tool
 ```
 
 ## More wallet-only tools
@@ -86,7 +100,7 @@ const { tools, execute } = await agent402Tools({
 ## Self-hosted Agent402
 
 ```js
-const { tools } = await agent402Tools({ baseUrl: "https://agent402.example.com" });
+const { tools } = await agent402Tools({ baseUrl: "https://agent402.example.com", slugs: ["hash", "uuid"] });
 ```
 
 ## Trust & `baseUrl`

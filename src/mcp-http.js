@@ -204,6 +204,7 @@ import {
 } from "./mcp-flagship.js";
 import {
   createLimiter,
+  limiterKey,
   MAX_CALLS_PER_BURST,
   MAX_CALLS_PER_WINDOW,
 } from "./rate-limit.js";
@@ -267,6 +268,7 @@ const mcpLimiter = createLimiter("mcp");
 const RATE_LIMIT_COPY = `${MAX_CALLS_PER_BURST}/min, ${MAX_CALLS_PER_WINDOW}/hour per client, shared across replicas`;
 // The same figures as a person reads them in a refusal.
 const RATE_LIMIT_WORDS = `${MAX_CALLS_PER_BURST} call${MAX_CALLS_PER_BURST === 1 ? "" : "s"} a minute, ${MAX_CALLS_PER_WINDOW} an hour from one address`;
+const RATE_LIMIT_ACCOUNT_WORDS = `${MAX_CALLS_PER_BURST} call${MAX_CALLS_PER_BURST === 1 ? "" : "s"} a minute, ${MAX_CALLS_PER_WINDOW} an hour for one signed-in account`;
 
 // Adoption telemetry: every session's initialize names its client. In memory
 // since boot, one map for every mount, read on the operator surface only
@@ -302,7 +304,19 @@ const mcpPaidReqLimiter = createLimiter("mcp-transport-paid", { perMin: MCP_PAID
 // restored at runtime. At most OFFER_CACHE_MAX routes are kept.
 const OFFER_CACHE_TTL_MS = 30_000;
 const OFFER_CACHE_MAX = 256;
-const reqLimitText = (path, retryAfterSeconds) => `Too many requests to ${path} from this address; the limit resets in ${waitInWords(retryAfterSeconds)}.`;
+const reqLimitText = (path, retryAfterSeconds, account = false) => `Too many requests to ${path} ${account ? "for this signed-in account" : "from this address"}; the limit resets in ${waitInWords(retryAfterSeconds)}.`;
+// The key every connector limiter counts a request on. A request signed in
+// through the connector sign-in (a credits grant, src/mcp-oauth.js) is counted
+// per account, the credits balance the grant pays from, so the people of an
+// app whose calls leave from a few shared addresses do not spend each other's
+// budget; every other request is counted per address (limiterKey: an IPv6
+// caller is its /64). An account bucket has the same figures one address has,
+// on the same limiter, and the "acct:" prefix never equals an address key.
+export function connectorLimitKey(ip, grant = null) {
+  const account = grant && typeof grant === "object" && typeof grant.keyId === "string" && grant.keyId ? grant.keyId : null;
+  return account ? `acct:${account}` : limiterKey(String(ip ?? "?"));
+}
+const isAccountLimitKey = (k) => typeof k === "string" && k.startsWith("acct:");
 const MCP_MAX_CONCURRENT = Number(process.env.AGENT402_MCP_MAX_CONCURRENT) || 64;
 // After the deadline fires (or the client disconnects) we abort + close the
 // transport, then wait up to this long for the underlying handler to actually
@@ -1170,6 +1184,9 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
 
   function buildServer(ip, signal, heartbeatToken = null, { skillsCaps = false, reqHeaders = {}, paymentCall = false, quiet = false, grant = null, plainNames = false, largeBody = false, ownTraffic = false } = {}) {
     const plainText = (t) => (plainNames ? plainToolText(t) : t);
+    // Per account when signed in, else per address (connectorLimitKey).
+    const limitKey = connectorLimitKey(ip, grant);
+    const perAccount = isAccountLimitKey(limitKey);
     const server = new Server(
       {
         name: profile?.serverName || "agent402",
@@ -1391,7 +1408,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
     async function payOverCredits(entry, reqParams, args, isNamed, ip, signal, grant, declaredCapabilities) {
       const def = entry.def;
       const asked = paidParamsOf(args, isNamed);
-      // A person's chat app gets the model's stricter filter unless it asked for another.
+      // A person's chat app gets the provider's default content filter ("auto") unless it asked for another.
       const params = def.discovery?.inputSchema?.properties?.moderation && asked?.moderation === undefined ? { ...asked, moderation: "auto" } : asked;
       const startedAt = Date.now();
       const idempotencyKey = reqParams?._meta?.["org.agent402/idempotency-key"];
@@ -1924,8 +1941,8 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
       // payment: a credential on a discovery tool, an unknown tool or a free
       // tool's in-process run buys nothing over an unpaid call.
       if (paymentCall && !reachesPaidReplay(name, args, req.params?._meta)) {
-        const budget = mcpReqLimiter.check(ip);
-        if (budget.limited) return { content: [{ type: "text", text: reqLimitText(path, budget.retryAfterSeconds) }], isError: true };
+        const budget = mcpReqLimiter.check(limitKey);
+        if (budget.limited) return { content: [{ type: "text", text: reqLimitText(path, budget.retryAfterSeconds, perAccount) }], isError: true };
       }
       if (scoped && HIDDEN_WHEN_SCOPED.has(name)) {
         return { content: [{ type: "text", text: `${rawName} is not available on ${path} - this endpoint serves one product (${[...flagshipSet].map(mcpNameOf).join(", ")}). The full catalog connector is ${baseUrl}/mcp.` }], isError: true };
@@ -2430,9 +2447,9 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         if (largeBody && !entry.def.largeInput) {
           return { content: [{ type: "text", text: `This message is larger than ${MCP_FREE_BODY_MAX_KB} KB, and ${entry.def.slug} takes an input of up to ${MCP_FREE_BODY_MAX_KB} KB. Send it in parts of ${MCP_FREE_BODY_MAX_KB} KB or less. Nothing was run or charged.` }], isError: true };
         }
-        const toolBudget = mcpLimiter.check(ip);
+        const toolBudget = mcpLimiter.check(limitKey);
         if (toolBudget.limited) {
-          const limitText = [`Free-tier rate limit reached (${RATE_LIMIT_WORDS}); it resets in ${waitInWords(toolBudget.retryAfterSeconds)}.`, connectorNextStep(baseUrl, { limited: true })].filter(Boolean).join(" ");
+          const limitText = [`Free-tier rate limit reached (${perAccount ? RATE_LIMIT_ACCOUNT_WORDS : RATE_LIMIT_WORDS}); it resets in ${waitInWords(toolBudget.retryAfterSeconds)}.`, connectorNextStep(baseUrl, { limited: true })].filter(Boolean).join(" ");
           // A free tool at its limit offers its own x402 challenge (the HTTP
           // route's), so a client that can pay is served now: it pays in
           // _meta["x402/payment"] and the call skips this limiter.
@@ -2721,12 +2738,15 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
     // could. The count stops at the first refusal.
     const limiter = paymentCall ? mcpPaidReqLimiter : mcpReqLimiter;
     const messages = Array.isArray(req.body) ? Math.max(1, req.body.length) : 1;
-    let reqBudget = limiter.check(ip);
-    for (let i = 1; i < messages && !reqBudget.limited; i++) reqBudget = limiter.check(ip);
+    // A request signed in through the connector sign-in is counted on its
+    // account; every other request on its address (connectorLimitKey).
+    const limitKey = connectorLimitKey(ip, creditsLoopback ? req.mcpCreditsGrant || null : null);
+    let reqBudget = limiter.check(limitKey);
+    for (let i = 1; i < messages && !reqBudget.limited; i++) reqBudget = limiter.check(limitKey);
     if (reqBudget.limited) {
       // A client that is told when to come back waits; one that is not retries at once.
       res.setHeader("Retry-After", String(reqBudget.retryAfterSeconds));
-      return res.status(429).json({ jsonrpc: "2.0", error: { code: -32000, message: reqLimitText(path, reqBudget.retryAfterSeconds) }, id: req.body?.id ?? null });
+      return res.status(429).json({ jsonrpc: "2.0", error: { code: -32000, message: reqLimitText(path, reqBudget.retryAfterSeconds, isAccountLimitKey(limitKey)) }, id: req.body?.id ?? null });
     }
     // MCP Tasks (io.modelcontextprotocol/tasks). Answered here, ahead of the SDK
     // transport, for two reasons: polling must not consume a transport slot (it

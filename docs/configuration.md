@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1270 variables in 124 groups.
+1275 variables in 124 groups.
 
 ## Contents
 
@@ -177,7 +177,7 @@ holds it.
 | `BASE_NOTIFICATIONS_API_KEY` | Base notifications API key (a credential, set on the host); /health reports only whether it is set. |  | `src/server.js` |
 | `BASE_RPCS` | Base RPC endpoints. |  | `src/leaderboard.js` |
 | `BASE_SEPOLIA_DENIM_ACTIVATION_TIMESTAMP` | Base sepolia denim activation timestamp. |  | `src/chain-block-time.js` |
-| `BASE_URL` | Public origin of this deployment, used in links, examples, the canonical host and operator Origin checks. | `https://agent402.tools` | `src/answer-share.js`, `src/data-attribution.js`, `src/early-listener.js` and 9 more |
+| `BASE_URL` | Public origin of this deployment, used in links, examples, the canonical host and operator Origin checks. | `https://agent402.tools` | `src/answer-share.js`, `src/data-attribution.js`, `src/early-listener.js` and 10 more |
 
 ## BAZAAR
 
@@ -511,10 +511,14 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
-| `FUNNEL_CALLER_CAP` | Funnel caller cap. |  | `src/funnel.js` |
+| `FUNNEL_BUYER_MAX_PRICES` | Most distinct prices a caller that never paid may read in a day, from a direct URL or a lookup, and still be counted a likely buyer in the operator's price-reader view (default 3). |  | `src/funnel.js` |
+| `FUNNEL_CALLER_CAP` | Most callers the funnel's retry window holds per process (default 50000, at least 100). |  | `src/funnel.js` |
+| `FUNNEL_CRAWLER_MIN_PRICES` | Distinct prices read in a day at or past which a caller that never tried to pay is counted a likely crawler in the operator's price-reader view (default 10). |  | `src/funnel.js` |
+| `FUNNEL_DISCOVERY_WALK_PRICES` | Distinct prices read after a discovery document at or past which a caller's day reads as a walk in the operator's price-reader view (default 4). |  | `src/funnel.js` |
 | `FUNNEL_FOUND_CAP` | Most callers the paid-call funnel remembers as having read a discovery document. | `50000` | `src/funnel-sources.js` |
 | `FUNNEL_FOUND_WINDOW_MS` | How long the paid-call funnel links a discovery read to the same caller's later calls, in milliseconds. | `21600000` | `src/funnel-sources.js` |
-| `FUNNEL_RETRY_WINDOW_MS` | Funnel retry window, in milliseconds. |  | `src/funnel.js` |
+| `FUNNEL_PRICE_READER_CAP` | Most callers the operator's price-reader view follows per process per day (default 20000). |  | `src/funnel.js` |
+| `FUNNEL_RETRY_WINDOW_MS` | How long a caller's first unpaid probe waits for a credential from it before the funnel counts it never retried, in milliseconds (default 1800000, at least 60000). |  | `src/funnel.js` |
 
 ## GATEWAY
 
@@ -542,9 +546,9 @@ holds it.
 | `GATEWAY_SETTLE_BREAKER_OVERRUN_ALARM` | Gateway settle breaker overrun alarm. |  | `src/gateway-settle-breaker.js` |
 | `GATEWAY_SETTLE_BREAKER_UNKNOWN_MAX` | Gateway settle breaker unknown maximum. |  | `src/gateway-settle-breaker.js` |
 | `GATEWAY_SETTLE_BREAKER_WINDOW_MS` | Gateway settle breaker window, in milliseconds. |  | `src/gateway-settle-breaker.js` |
-| `GATEWAY_SETTLE_FIRST` | Automatic by default; `off` settles every paid call after its handler; `always` keeps the budget mode on. A call on a model route from a wallet holding calls that did not settle has its payment settled before the upstream work; so does one from a wallet with no paid sale on the books while the budget mode is on (src/settle-first.js, src/settle-first-meter.js). |  | `src/gateway-settle-breaker.js`, `src/settle-first-copy.js`, `src/settle-first-meter.js` |
+| `GATEWAY_SETTLE_FIRST` | Automatic by default; `off` settles every paid call after its handler; `always` keeps the budget mode on. A call on a model route has its payment settled before the upstream work when its wallet holds calls that did not settle, caused by the buyer (insufficient funds, an expired or invalid authorization, leaving before the answer to a resent payment), or a settle that ended without showing whether the transfer was sent (other facilitator, network or server failures do not count). So does one from a wallet with no paid sale on the books while the budget mode is on (src/settle-first.js, src/settle-first-meter.js). |  | `src/gateway-settle-breaker.js`, `src/settle-first-copy.js`, `src/settle-first-meter.js` |
 | `GATEWAY_SETTLE_FIRST_BUDGET_USD` | The settle-first budget, USD (default 5): the budget mode is on while the rolling 24-hour upstream cost of model runs that ended unsettled, plus what runs served first to wallets that never settled have at risk, is at or over it, or while the meter cannot be read (src/settle-first-meter.js). |  | `src/settle-first-meter.js` |
-| `GATEWAY_SETTLE_FIRST_UNSETTLED_MAX` | Calls on the model routes that did not settle (default 2, at least 1) a wallet, or one signed authorization, may hold with no settled call since before its next calls settle before the upstream work. |  | `src/gateway-settle-breaker.js` |
+| `GATEWAY_SETTLE_FIRST_UNSETTLED_MAX` | How many calls on the model routes that did not settle a wallet, or one signed authorization, may hold with no settled call since before its next calls settle before the upstream work (default 2, at least 1). A call counts when its failure to settle was caused by the buyer, or a settle that ended without showing whether the transfer was sent (other facilitator, network or server failures do not count). |  | `src/gateway-settle-breaker.js` |
 | `GATEWAY_WITHDRAW_ALERT_USD` | Gateway withdraw alert, in USD. |  | `src/gateway-nanopayments.js` |
 
 ## HANGUP
@@ -1752,7 +1756,7 @@ holds it.
 | `X402_UPSTREAM_BUYER_KEY` | Private key of the Base spending wallet route-execute buys with (a credential, set on the host). |  | `src/payee-totals.js`, `src/tools/attest-kit.js`, `src/upstream-buyer-status.js` and 1 more |
 | `X402_UPTO_GAS_REFRESH_MS` | How often the facilitators are read again for the upto gas sponsoring keys the 402s declare, in milliseconds. |  | `src/payments.js` |
 | `X402_UPTO_GAS_SPONSORING` | X402 upto gas sponsoring. |  | `src/upto-gas-sponsoring.js` |
-| `X402_UPTO_NETWORKS` | X402 upto networks. |  | `src/payments.js`, `src/upto-gas-sponsoring.js` |
+| `X402_UPTO_NETWORKS` | X402 upto networks. |  | `src/payments.js`, `src/tools/room-types-multi.js`, `src/upto-gas-sponsoring.js` |
 
 ## Other
 
@@ -1906,6 +1910,7 @@ holds it.
 | `WEB_BOT_AUTH` | Web Bot Auth signature verification on requests (on). |  | `src/web-bot-auth.js` |
 | `WIND_DOWN_BOOK_FILE` | Where the wind-down refund run records each monitor period it handled, without a state database (else the /data volume, else memory). |  | `src/wind-down.js` |
 | `WIND_DOWN_FILE` | Where the stored wind-down switch lives without a state database (else the /data volume; with neither the switch is SERVICE_WIND_DOWN only). |  | `src/wind-down.js` |
+| `X402LIST_OWNERSHIP_TOKEN` | The ownership token GET /.well-known/x402list.txt serves as one line of text/plain (no-store) for a listing directory to verify the domain; unset, empty, over 200 characters or holding a line break, the route answers 404. Never logged. |  | `src/x402list-token.js` |
 | `ZEPTOMAIL_TOKEN` | Zeptomail token (a credential, set on the host). |  | `src/email.js` |
 | `ZEPTOMAIL_URL` | Zeptomail URL. | `https://api.zeptomail.com/v1.1/email` | `src/email.js` |
 

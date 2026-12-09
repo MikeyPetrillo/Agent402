@@ -8,6 +8,7 @@ import { legalSummaryBox, legalJumpList, LEGAL_SUMMARY_CSS } from "./legal-summa
 import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
 
 import { REPO_URL } from "./repo-link.js";
+import { routerRankingSentence } from "./routing-proof.js";
 import { gatewayOfferPublic } from "./gateway-nanopayments.js";
 import { CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, creditsPersonalAllOn, creditsSalesEnabled, creditsHoldersServed, creditsConnectorOn, CREDITS_CONNECTOR_PATH, creditsDailyMaxCents, creditsBalanceMaxCents, withCreditsSalesDate, creditsUsePhrase, personalUseTerms } from "./credits-sales.js";
 import { answerShareEnabled, sharePagesMayBeLive } from "./answer-share.js";
@@ -171,7 +172,7 @@ sessions and the skill packs built on them. When you use them:</p>
 <section>
 <div class="tm-eyebrow">$ GET /terms</div>
 <h1 class="tm-h1">Terms of Service</h1>
-<p class="tm-updated">Agent402 (agent402.tools) - last updated 2026-12-08.</p>
+<p class="tm-updated">Agent402 (agent402.tools) - last updated 2026-12-09.</p>
 <!--lg-top-->
 </section>
 
@@ -202,7 +203,7 @@ If you do not agree to these terms, do not use the service.</p>
   <li>Don't use the service to break the law, infringe others' rights, or attack the service or third parties (e.g. using the URL-fetching tools against targets you don't control).</li>
   <li>Don't attempt to bypass rate limits, payment, or the proof-of-work gate, or to disrupt availability for others.</li>
   <li><b>Generative paths:</b> don't use the AI gateway or any generative tool to create or attempt to create: child sexual abuse material (zero tolerance: we block the wallet and report it to the National Center for Missing &amp; Exploited Children); sexually explicit content; non-consensual intimate imagery or sexual content depicting real people; content that impersonates a real person to deceive; material that infringes others' intellectual-property rights; or content whose creation or distribution is otherwise illegal in your jurisdiction or ours.</li>
-  <li>Traffic through the AI gateway is also subject to the <b>usage policies of the upstream model providers</b> (including OpenAI's usage policies, Anthropic's usage policy and the terms of OpenRouter and the model operators it serves). Those providers apply their own safety filtering and may refuse requests; their policies apply to your use through us, and you may not use a provider's models from a place that provider does not serve. The GPT Image tools (image-gen, image-gen-hd and image-gen-premium) ask the provider for its less restrictive filtering level by default (its stricter level for an app signed in to credits), and a caller may choose its stricter level; the provider's usage policies apply at either level. Don't attempt to circumvent, probe, or disable that safety filtering.</li>
+  <li>Traffic through the AI gateway is also subject to the <b>usage policies of the upstream model providers</b> (including OpenAI's usage policies, Anthropic's usage policy and the terms of OpenRouter and the model operators it serves). Those providers apply their own safety filtering and may refuse requests; their policies apply to your use through us, and you may not use a provider's models from a place that provider does not serve. The GPT Image tools (image-gen, image-gen-hd and image-gen-premium) ask the provider for its default filtering level, and a caller may choose its less restrictive level; the provider's usage policies apply at either level. Don't attempt to circumvent, probe, or disable that safety filtering.</li>
   <li>Posts and profiles from X are also subject to <b>X's own terms</b>: don't use them to train a model, and delete them when X or their author does.</li>
   <li>Don't use the service to create malware or exploits for unauthorized use, to defraud, phish, spam, or deceive, or to process other people's personal data unlawfully.</li>
   <li><b>High-risk use is prohibited:</b> the service is not designed for, and must not be relied on in, any context where failure or inaccuracy could lead to death, personal injury, or severe damage - including medical treatment, life-safety systems, and operation of critical infrastructure.</li>
@@ -265,6 +266,10 @@ claim our compilation - the selection, arrangement, verification and history of 
 measurements and probe results, and we license them on the terms we publish for whichever surface you
 obtained them from. Measurements made by third parties are attributed where displayed and are not
 redistributed by us.</p>
+<p><b>How the router ranks sellers.</b> When a route buys from an outside seller for you, the router ranks
+the sellers that offer the task. ${esc(routerRankingSentence())} The router may also decline to buy from a
+seller for legal reasons or because of the terms that govern the seller's data; such a seller stays listed
+in the index, and you can still pay it directly.</p>
 
 <h2 id="copyright">Copyright complaints</h2>
 <p>Some material on the service is stored or shown at a caller's request: memory-tool data, shared
@@ -479,8 +484,7 @@ ${ledgerFooterCompact()}`;
     `An x402 payment on our own routes settles only after a successful response.${SETTLE_FIRST_SENTENCE ? ` ${SETTLE_FIRST_SENTENCE}` : ""} Payments and Refunds say when a charge is owed back.`,
     "Monitors renew automatically until canceled.",
     "Liability is capped at the greater of what you paid for the call at issue or one U.S. dollar; it does not reduce any refund or repayment these terms say we owe you.",
-    "A dispute unresolved informally after 30 days goes to the state and federal courts in North Carolina, or small-claims court; where the law allows, claims are brought individually and not as a class.",
-    "Where the law allows, claims must be filed within one year.",
+    "A dispute unresolved informally after 30 days goes to North Carolina's state and federal courts, or small-claims court; where the law allows, claims are brought individually, not as a class, and within one year.",
     "This summary does not replace the full text below, which governs.",
   ]);
   const page = body.replace("<!--lg-top-->", `${summary}\n${legalJumpList(body)}`);

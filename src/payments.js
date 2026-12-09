@@ -1197,6 +1197,24 @@ export function withoutListingOmittedInputs(discovery, omit) {
   const kept = Object.fromEntries(Object.entries(props).filter(([k]) => !drop.includes(k)));
   return { ...discovery, inputSchema: { ...discovery.inputSchema, properties: kept } };
 }
+/** A discovery block whose sample output leaves out the fields its tool names
+ *  in `listingOmitsOutputFields` (dotted paths, "activity24h.tradesPerTrader"):
+ *  a field added to a route whose 402 has no room for it beside the listing
+ *  text it already carried. /openapi.json, the MCP listings and the tool page
+ *  read the tool's full example. A path the example does not carry changes
+ *  nothing. */
+export function withoutListingOmittedOutputFields(discovery, omit) {
+  const ex = discovery?.output?.example;
+  if (!Array.isArray(omit) || !omit.length || !ex || typeof ex !== "object" || Array.isArray(ex)) return discovery;
+  const drop = (obj, parts) => {
+    if (!obj || typeof obj !== "object" || Array.isArray(obj) || !Object.hasOwn(obj, parts[0])) return obj;
+    if (parts.length === 1) { const { [parts[0]]: _gone, ...rest } = obj; return rest; }
+    return { ...obj, [parts[0]]: drop(obj[parts[0]], parts.slice(1)) };
+  };
+  let out = ex;
+  for (const p of omit) if (typeof p === "string" && p) out = drop(out, p.split("."));
+  return out === ex ? discovery : { ...discovery, output: { ...discovery.output, example: out } };
+}
 /** Fit one route's discovery block and listing description into the budget.
  *  `declare` turns a slim discovery block into the extension the 402 carries. */
 /** `keepListing`: the route's description and sample output are part of what it
@@ -1625,6 +1643,8 @@ export const BAZAAR_DESCRIPTIONS = Object.freeze({
   "answer": "One call returns a direct answer to a natural-language question, written by a model from a live web search, with numbered source citations (URL, snippet) and a citation count. Use it when an agent needs a current answer plus the receipts to verify or follow up, instead of searching and reading several pages itself.",
   "search-news": "One call returns up to 50 recent news articles as clean JSON (title, URL, snippet, age, publish date, publisher, breaking flag). Use it for current events and headlines where a general web index lags.",
   "extract": "Read one known URL: the main article content as clean markdown with title, byline, excerpt and word count, boilerplate removed. Use it when an agent already has a URL and needs the text; for JavaScript-rendered pages that return an empty shell, use a browser render instead.",
+  // The catalog text's first sentences alone are the cut it would get.
+  "page-images": "One call lists the photos on a public web page, sliders and lightbox galleries included, each with its largest srcset URL, alt text, size in pixels where known and position, loading the page in headless Chromium and clicking its \"Next\" and \"view photos\" buttons. Use it for a gallery's pictures: tracking pixels, logos, icons and navigation images are left out, each named with its reason, and a lazy loader's real address is read. Addresses only: no image is stored. Deterministic code, no model.",
   "render": "One call returns a page's main content as clean markdown with the title, a word count and a report of any text the page hides from a reader, loading it in a real headless Chromium browser with JavaScript executed when the page needs it. Use it for single-page apps and JavaScript-heavy sites where a plain fetch returns an empty shell; a page whose served HTML already carries its content is read without the browser.",
   "vin-decode": "Decode a vehicle VIN via the US NHTSA vPIC database: make, model, year, trim, body class, engine, fuel type, plant and vehicle type. Accepts full or partial VINs. Use it when an agent holds a VIN and needs the vehicle's official specification - live government data, no key.",
   "geo-lookup": "Resolve a US latitude/longitude to its county, state and census block FIPS codes via the US Census Bureau geocoder. Use it when an agent has coordinates and needs the administrative geography (jurisdiction, county, census block) - live government data, no key.",
@@ -3341,8 +3361,8 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
     Object.entries(catalog).map(([route, item]) => {
       const ext = {};
       const path = route.slice(route.indexOf(" ") + 1);
-      const { keepListing, descriptionFirst, listingOmitsInputs, ...listed } = item.discovery || {};
-      const discovery = withoutListingOmittedInputs(listed, listingOmitsInputs);
+      const { keepListing, descriptionFirst, listingOmitsInputs, listingOmitsOutputFields, ...listed } = item.discovery || {};
+      const discovery = withoutListingOmittedOutputFields(withoutListingOmittedInputs(listed, listingOmitsInputs), listingOmitsOutputFields);
       const slimmed = item.bazaar !== false && item.discovery ? slimDiscovery(discovery, path, item) : null;
       const listingText = capDesc(BAZAAR_DESCRIPTIONS[item.slug] || item.description);
       const fitOpts = { keepListing: keepListing === true, descriptionFirst: descriptionFirst === true };

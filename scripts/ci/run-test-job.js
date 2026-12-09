@@ -90,7 +90,9 @@ export const SKIP_RULES = [
   {
     id: "live-purchase",
     reason: "a live purchase from the CI burner wallet (BURNER_KEY in its env): it runs on CI push runs only and never on a workstation",
-    match: (s) => Object.hasOwn(s.env || {}, "BURNER_KEY"),
+    // A step that blanks BURNER_KEY (the secretless steps write BURNER_KEY: "")
+    // holds no key and buys nothing: it runs here like any other step.
+    match: (s) => Object.hasOwn(s.env || {}, "BURNER_KEY") && String(s.env.BURNER_KEY ?? "").trim() !== "",
   },
   {
     // The pins name Linux x86_64 wheels by sha256 (the runner's own platform),
@@ -159,6 +161,11 @@ export function evalIf(expr, failed, ctx = {}) {
   // like any bare condition on a runner it also needs nothing to have failed.
   const m = /^matrix\.shard\s*(==|!=)\s*'?(\d+)'?$/.exec(e);
   if (m && ctx.shard !== undefined && ctx.shard !== null) return !failed && ((String(ctx.shard) === m[2]) === (m[1] === "=="));
+  // `github.ref == / != 'refs/heads/main'`: a local run is never a run on
+  // main (it mirrors the dev branch's push run), so a step kept off main runs
+  // here and a step for main only does not.
+  const ref = /^github\.ref\s*(==|!=)\s*'refs\/heads\/main'$/.exec(e);
+  if (ref) return !failed && ref[1] === "!=";
   return null;
 }
 

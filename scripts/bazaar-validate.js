@@ -53,7 +53,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // route not yet read is reported unreadable (exit 2 when none is INVALID), so
 // the callers warn. Default 8 minutes for the default, --sample and --routes
 // runs: the heartbeat's one run stays inside its 75-minute job beside its
-// 48-minute loop, and the deploy step's three runs a minute apart take at most
+// 48-minute loop (its two re-reads of the failing routes run under a 3-minute
+// deadline each), and the deploy step's three runs a minute apart take at most
 // 26 minutes of a 120-minute job. --all is rate-paced over the whole catalog
 // and has no deadline unless BAZAAR_VALIDATE_DEADLINE_MS sets one (0 = none).
 const DEFAULT_DEADLINE_MS = 8 * 60_000;
@@ -154,6 +155,14 @@ export async function validateOne(endpoint, { fetchImpl = fetch, validateUrl = V
   // separately so we can improve listings without paging on them.
   const failed = preflight.filter((p) => p && p.passed === false && p.severity !== "advisory").map((p) => `${p.check}: ${p.detail || ""}${p.expected ? ` (expected ${p.expected}, got ${p.actual})` : ""}`.trim());
   const advisory = preflight.filter((p) => p && p.passed === false && p.severity === "advisory").map((p) => p.check);
+  // The validator could not reach the route: when its only failed required
+  // check is endpoint_reachable, the answer says nothing about our 402 shape
+  // (the validator's own egress, a timeout on its side), so the route is
+  // unreadable (exit 2, which feeds the callers' unreadable streak), not INVALID.
+  const requiredFailed = preflight.filter((p) => p && p.passed === false && p.severity !== "advisory");
+  if (body.valid !== true && requiredFailed.length > 0 && requiredFailed.every((p) => p.check === "endpoint_reachable")) {
+    return { ok: false, error: `validator could not reach the route (${failed.join("; ").slice(0, 160)})` };
+  }
   return {
     ok: true, valid: body.valid === true, statusCode: body.statusCode ?? null, failed, advisory,
     simulation: body.simulation?.outcome || null, rejectionReason: body.simulation?.rejectionReason || null,

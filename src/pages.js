@@ -26,7 +26,7 @@ import { isComputePayable } from "./pow.js";
 import { responseSchemaFor } from "./openapi-schema.js";
 import { sanctionsGeoBlockEnabled } from "./sanctioned-regions.js";
 import { captureNote } from "./tool-output-examples.js";
-import { ledgerShell, ledgerFooterCompact, esc as ledgerEsc, breadcrumbTrail, codeBlock, sepRowCss, jsSrc, HOME_CRUMB } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, esc as ledgerEsc, breadcrumbTrail, codeBlock, sepRowCss, jsSrc, HOME_CRUMB, NAV_PRIMARY_ACTION } from "./ledger-chrome.js";
 import { getWalletShortHtml } from "./get-a-wallet.js";
 import { firstFit } from "./seo-meta.js";
 import { SKILL_PACKS, PACK_PRICE_RANGE } from "./skills.js";
@@ -85,7 +85,7 @@ export const CATEGORIES = {
   identifiers: { label: "Generators & IDs", blurb: "UUIDs, ULIDs, passwords, secure randomness, QR codes." },
   time: { label: "Time & scheduling", blurb: "Timezone-aware clocks, epoch conversion, cron parsing, durations." },
   validation: { label: "Validation & parsing", blurb: "Emails (with MX), URLs, IPs, user agents, colors, semver, IBAN, card numbers." },
-  llm: { label: "LLM gateway", blurb: "OpenAI-compatible pay-per-call inference over x402 - flat quality tiers and a metered tier, plus embeddings and image generation, model-optional auto-routing, streaming, and a default-on prompt cache. See /v1 in the OpenAPI spec for the full wire format." },
+  llm: { label: "LLM gateway", blurb: "An OpenAI-compatible API you pay per call, no account. Model-backed: third-party models answer, on flat quality tiers and a metered tier, plus embeddings and image generation, model-optional auto-routing, streaming, and a default-on prompt cache. See /v1 in the OpenAPI spec for the full wire format." },
   // Every category the catalog actually uses must have an entry here. This map
   // is the source for the /tools category pages, the /api/pricing categories
   // map, /.well-known/x402 capabilities, and llms.txt - so a category missing
@@ -546,10 +546,11 @@ function cutWords(text, n) {
 export const TOOL_LEAD_MAX_WORDS = 45;
 /** The prose-word budget of a tool page's body (below the lead, less the
  *  Details paragraph): scripts/test-tool-page-words.js holds every page to it,
- *  and the guide links are fitted inside it. */
+ *  and the related tool and guide links are fitted inside it. */
 export const TOOL_BODY_MAX_WORDS = 250;
 const GUIDES_SLOT = "<!--tp-guides-->";
 const GUIDES_SLOT_END = "<!--tp-column-end-->";
+const RELATED_SLOT = "<!--tp-related-->";
 
 // The guides that name a tool, supplied by the server (src/guides.js
 // guidesNaming): the guides module sits above this one in the import graph,
@@ -733,8 +734,8 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   // --- MCP usage.
   const mcpArgs = JSON.stringify({ slug: tool.slug, params: input }, null, 2);
   const mcpNote = computePayable
-    ? `Hosted connector (<code>${e(baseUrl)}/mcp</code>): free, rate-limited. Stdio package: <code>npx -y agent402-mcp@0.22.0</code>.`
-    : `Hosted connector (<code>${e(baseUrl)}/mcp</code>): paid in the call. Stdio package (<code>npx -y agent402-mcp@0.22.0</code>): pays from a wallet${tool.identityBound || paysThirdParty(tool) ? "" : creditsSalesEnabled() ? " or <code>AGENT402_CREDITS_KEY</code>" : " or an <code>AGENT402_CREDITS_KEY</code> issued earlier"}.`;
+    ? `Hosted connector (<code>${e(baseUrl)}/mcp</code>): free, rate-limited. Stdio package: <code>npx -y agent402-mcp@0.22.1</code>.`
+    : `Hosted connector (<code>${e(baseUrl)}/mcp</code>): paid in the call. Stdio package (<code>npx -y agent402-mcp@0.22.1</code>): pays from a wallet${tool.identityBound || paysThirdParty(tool) ? "" : creditsSalesEnabled() ? " or <code>AGENT402_CREDITS_KEY</code>" : " or an <code>AGENT402_CREDITS_KEY</code> issued earlier"}.`;
 
   const aliases = (Array.isArray(tool.aliases) ? tool.aliases : []).filter((a) => a && a !== tool.slug);
   const tagsLine = (tool.tags || []).length ? (tool.tags || []).slice(0, 8).map((t) => `<code>${e(t)}</code>`).join(" ") : "";
@@ -743,7 +744,9 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   // page carries its own description and price).
   // A long name's trailing parenthetical rides in the link title, not its text.
   const shortName = (n) => { const s = String(n); const t = s.length > 24 ? s.replace(/\s*\([^()]*\)\s*$/, "").trim() : s; return t || s; };
-  const relatedLinks = related.map((t) => { const n = shortName(t.name); return `<li><a href="/tools/${e(t.slug)}"${n !== t.name ? ` title="${e(t.name)}"` : ""}>${e(n)}</a></li>`; }).join("");
+  const relatedLink = (t) => { const n = shortName(t.name); return `<li><a href="/tools/${e(t.slug)}"${n !== t.name ? ` title="${e(t.name)}"` : ""}>${e(n)}</a></li>`; };
+  const relatedSection = (list) => (list.length ? `<h2 class="tp-h2">Related tools</h2>
+  <ul class="tp-links">${list.map(relatedLink).join("")}</ul>` : "");
   const inPacks = SKILL_PACKS.filter((p) => (p.toolSlugs || []).includes(tool.slug));
   const packsHtml = inPacks.length
     ? `<h2 class="tp-h2">Part of these workflows</h2>
@@ -818,7 +821,9 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
     cacheTtl ? `<span style="color:var(--on-panel-dim);" title="Server caches identical responses for ${e(fmtTtl(cacheTtl))}.">Cached ${e(fmtTtl(cacheTtl))}</span>` : ""
   }</div></div>`;
   const metaHtml = `<div class="tp-meta"><span>Category: <a href="${e(catHref)}" style="color:var(--accent);">${e(catLabel)}</a></span>${tagsLine ? `<span class="tp-tags"><span>Tags:</span> ${tagsLine}</span>` : ""}${aliases.length ? `<span class="tp-tags"><span>Also found as:</span> ${aliases.slice(0, 6).map((a) => `<code>${e(a)}</code>`).join(" ")}</span>` : ""}${isPack ? `<span><a href="/skills/${e(packSlug)}" style="color:var(--accent);">Pack overview</a></span>` : ""}</div>
-  <p style="margin:16px 0 0;"><a class="btn btn-secondary btn-sm ml-cta" href="/playground?slug=${e(tool.slug)}" rel="nofollow" style="display:inline-block;">Try in playground →</a></p>`;
+  <p style="margin:16px 0 0;">${computePayable
+    ? `<a class="btn btn-secondary btn-sm ml-cta" href="/playground?slug=${e(tool.slug)}" rel="nofollow" style="display:inline-block;">Try in playground →</a>`
+    : `<a class="btn btn-secondary btn-sm ml-cta" href="${e(NAV_PRIMARY_ACTION.href)}" style="display:inline-block;">${e(NAV_PRIMARY_ACTION.label)} →</a>`}</p>`;
   // The address to paste into an AI app: the credits connector while the
   // connector sign-in is on and credits pay this route (it signs in by email
   // and pays from card credits), else the hosted connector. A proof-of-work
@@ -908,8 +913,7 @@ ${computePayable ? "" : `
   ${packsHtml}
   ${GUIDES_SLOT}
 
-  ${relatedLinks ? `<h2 class="tp-h2">Related tools</h2>
-  <ul class="tp-links">${relatedLinks}</ul>` : ""}
+  ${RELATED_SLOT}
 </div>${GUIDES_SLOT_END}
 ${ledgerFooterCompact({ credits: creditsPay })}
 ${paidCallScript()}
@@ -919,14 +923,22 @@ ${TOOL_RUN_SCRIPT()}`;
   // built, and guides are added in order while the section still fits.
   const column = bodyNoGuides.slice(0, bodyNoGuides.indexOf(GUIDES_SLOT_END));
   const firstH2 = column.search(/<h2\b/);
-  const bodyWords = firstH2 < 0 ? 0 : proseWordCount(column.slice(firstH2).replace(/<p class="tp-sub tp-about">[\s\S]*?<\/p\s*>/i, " ").replace(GUIDES_SLOT, " ")
+  const bodyWords = firstH2 < 0 ? 0 : proseWordCount(column.slice(firstH2).replace(/<p class="tp-sub tp-about">[\s\S]*?<\/p\s*>/i, " ").replace(GUIDES_SLOT, " ").replace(RELATED_SLOT, " ")
     .replace(/<(pre|table|figure|nav|script|style|button)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " "));
+  // The related tools come first, then the guides, each link only while the
+  // body still fits its budget (a page whose own rules run long lists fewer).
+  const relatedFitting = [];
+  for (const t of related) {
+    if (bodyWords + proseWordCount(relatedSection([...relatedFitting, t])) > TOOL_BODY_MAX_WORDS) break;
+    relatedFitting.push(t);
+  }
+  const relatedWords = proseWordCount(relatedSection(relatedFitting));
   const fitting = [];
   for (const g of inGuides) {
-    if (bodyWords + proseWordCount(guideSection([...fitting, g])) > TOOL_BODY_MAX_WORDS) break;
+    if (bodyWords + relatedWords + proseWordCount(guideSection([...fitting, g])) > TOOL_BODY_MAX_WORDS) break;
     fitting.push(g);
   }
-  const body = bodyNoGuides.replace(GUIDES_SLOT, guideSection(fitting)).replace(GUIDES_SLOT_END, "");
+  const body = bodyNoGuides.replace(GUIDES_SLOT, guideSection(fitting)).replace(RELATED_SLOT, relatedSection(relatedFitting)).replace(GUIDES_SLOT_END, "");
 
   return ledgerShell({
     title,
@@ -984,7 +996,9 @@ export function categoryPage(baseUrl, catalog, catKey) {
   <h3 style="font-size:var(--fs-base);margin:0;"><a href="/tools/${e(t.slug)}" style="text-decoration:none;color:var(--ink);">${e(t.name)}</a></h3>
   ${ledgerPriceLine(t)}
   <p style="color:var(--muted);font-size:var(--fs-sm);margin:0;line-height:1.5;flex:1;">${e(desc)}</p>
-  <a href="/playground?slug=${e(t.slug)}" rel="nofollow" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);text-decoration:none;font-weight:700;">try in playground →</a>
+  ${isComputePayable(t)
+    ? `<a href="/playground?slug=${e(t.slug)}" rel="nofollow" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);text-decoration:none;font-weight:700;">try in playground →</a>`
+    : `<a href="${e(NAV_PRIMARY_ACTION.href)}" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);text-decoration:none;font-weight:700;">${e(NAV_PRIMARY_ACTION.label.toLowerCase())} →</a>`}
 </div>`;
   }).join("\n");
 

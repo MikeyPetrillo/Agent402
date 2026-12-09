@@ -22,6 +22,7 @@ const RETIRING = [
   { vendor: "Anthropic", ids: ["claude-sonnet-4-5-20250929", "anthropic/claude-sonnet-4-5-20250929", "claude-sonnet-4-5", "anthropic/claude-sonnet-4.5"], retires: "2026-11-30" },
   { vendor: "Anthropic", ids: ["claude-opus-4-5-20251101", "anthropic/claude-opus-4-5-20251101", "claude-opus-4-5", "anthropic/claude-opus-4.5"], retires: "2027-01-22" },
   { vendor: "OpenAI", ids: ["gpt-image-2", "openai/gpt-image-2", "gpt-image-2-2026-04-21"], retires: "2027-02-10" },
+  { vendor: "Google", ids: ["gemini-4-argon", "google/gemini-4-argon"], retires: "2026-12-15" },
 ];
 
 function sources(dir, out = []) {
@@ -100,6 +101,16 @@ const NOTICE_2026_12_11 = {
     const e = RETIRING_MODELS[id];
     if (e?.until === until && e.use === use && e.asItselfUntil === true) pass++;
     else { fail++; console.log(`FAIL ${id}: RETIRING_MODELS ${e ? `${e.until} -> ${e.use}` : "missing"} (notice: ${until} -> ${use})`); }
+  }
+  // Google's model deprecations page (ai.google.dev, read 2026-12-08):
+  // gemini-4-argon retires 2026-12-15; gemini-4-neon is the named fast
+  // replacement. Served as itself until that day, and the entry keeps it
+  // admitted on every tier that listed it.
+  {
+    const e = RETIRING_MODELS["google/gemini-4-argon"];
+    const keeps = ["v1-chat-pro", "v1-chat-premium", "v1-chat-metered"].every((t) => e?.keepOn?.includes(t));
+    if (e?.until === "2026-12-15" && e.use === "google/gemini-4-neon" && e.asItselfUntil === true && keeps) pass++;
+    else { fail++; console.log(`FAIL google/gemini-4-argon: RETIRING_MODELS ${e ? `${e.until} -> ${e.use}` : "missing"} (notice: 2026-12-15 -> google/gemini-4-neon, kept on pro, premium, metered)`); }
   }
   // Every scan id that is also a RETIRING_MODELS key carries the same date.
   for (const r of RETIRING) for (const id of r.ids) {

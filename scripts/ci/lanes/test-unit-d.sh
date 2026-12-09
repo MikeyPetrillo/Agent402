@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (278 scripts, one process each)
+# @step 1: Offline suites (284 scripts, one process each)
 # The example sweeps wait a browser-pool call out to the pool's own bound (offline)
 t node scripts/test-browser-call-budget.js
 # Buyer contact points by product: counts only, an unread store never reads empty, operator route on the app (offline)
@@ -247,6 +247,12 @@ t node scripts/test-redact-chat-kit.js
 t node scripts/test-summarize-kit.js
 # Image understanding and the room-types rows (the real v1-chat handler on a stubbed upstream): one call a picture, nobody identified, refused pictures named before any settle, a failed one not charged on upto or credits, rows in the page's own words (offline)
 t node scripts/test-image-describe.js
+# Room-types rows as typed fields (hand-written page fixtures, every pack step stubbed): numbers for sleeps and bedrooms, yes, no or not listed per feature with its evidence, shared photos flagged, fees and rate options as posted (offline)
+t node scripts/test-room-rows.js
+# room-types-batch, the pack over several room pages of one site (every pack step stubbed, a paid port-0 boot on a stub facilitator): one site per call, quoted per page and charged per page read on upto and credits, exact refused before any gate with an upto-only 402, no owed row, stop on a block, shared photos named, the pack itself a fixed price that refuses urls, a job, two unsettled runs refuse the wallet (offline)
+t node scripts/test-room-types-multi.js
+# /.well-known/x402list.txt: unset or not one line answers 404, set serves exactly the token, no-store, exempt from the sanctioned-regions gate like security.txt (offline)
+t node scripts/test-x402list-token.js
 # Second opinion (several models, one combined answer, on a stubbed upstream): a failed or unserved model left out, fewer than two replies a 502, replies as quoted text (offline)
 t node scripts/test-second-opinion.js
 # Stellar late-settle confirmation (a confirmed transfer overrides the facilitator; a payment to anyone else never does — offline)
@@ -259,6 +265,12 @@ t node scripts/test-stellar-xdr-fixtures.js
 t node scripts/test-svm-clarify.js
 # Refund ledger + planner (idempotent debts, evidence-gated resolution, caps, canary excluded, no silent chain drops — offline)
 t node scripts/test-refund-ledger.js
+# Refunds repay the settled amount from the sale record (premium above list, discount below, booked price when none; caps and the inbound proof read it - offline)
+t node scripts/test-refund-settled-amount.js
+# Owed refunds within 7 days: refundsOwed reads overdue past 5 days (ledger and card refunds; 4- and 6-day controls; Worker and heartbeat page on it - offline)
+t node scripts/test-refunds-overdue.js
+# A partial answer owes back its unread share by the large crawl's rule (funding screener, onchain-sql; <tx>#unread, offline, real ledger)
+t node scripts/test-unread-share.js
 # Unclaimed refunds (the dormancy report lists only rows past three years, no payer; remit needs a reference and a note, leaves the owed count, never reopens; refund-run never plans one - offline)
 t node scripts/test-refund-dormancy.js
 # Money records past retention (sales and resolved refunds 7 years, sanctions 10; dry run unless LEDGER_RETENTION=apply; owed and blocked refunds never removed - offline)
@@ -547,7 +559,7 @@ t node scripts/test-barcode.js
 # Lazy tool dependencies stay out of the boot graph; first call of each tool still answers (boots a server)
 t node scripts/test-lazy-deps.js
 
-# @step 2: Offline suites (50 scripts, one process each)
+# @step 2: Offline suites (51 scripts, one process each)
 # Demand-radar seller intel (signalType, near-threshold, noise flag, wallet-only — offline)
 t node scripts/test-demand-radar.js
 # Correctness corpus harness (expectation checking + outcome classification, offline)
@@ -599,6 +611,8 @@ t node scripts/test-answer-usage.js
 t node scripts/test-upstream-hard-caps.js
 # /api/gateway-status is public: verdicts only, never limits or balances
 t node scripts/test-gateway-status-privacy.js
+# /api/gateway-status legend: one sentence per status word from one table, every field and word the answer holds named in it, no figure (boots free-mode)
+t node scripts/test-gateway-status-legend.js
 # An owed card report refund reads on the refundsOwed word (a server boot on the file backends)
 t node scripts/test-refund-owed-card.js
 # Redis persistence as one word (INFO persistence parse, the monitor, the journal gate on a stub client, the heartbeat and Worker legs - offline)

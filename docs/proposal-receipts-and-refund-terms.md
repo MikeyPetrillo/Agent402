@@ -106,7 +106,7 @@ part of it.
 | `repaymentFamily` | The chain family a repayment is sent on, or null. |
 | `settleAfterAnswer`, `hangupForgiveness`, `refundOnChargedFailure` | Cells `{ supported, detail, source }`: whether the rail implements the rule, one sentence on how, and the module that runs it. |
 
-Some calls are paid before they run; a failed one can be retried free with the same payment, or is owed and refunded after review.
+Some calls are paid before they run; a failed one can be retried free with the same payment, or is owed and refunded after review. An owed refund is reviewed within 7 days.
 
 ## 3. Payer screening, stated per rail
 

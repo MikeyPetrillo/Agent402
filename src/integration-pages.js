@@ -43,13 +43,13 @@ const tools = await agent402Tools();`;
 // says the same true thing.
 const PER_SLUG_EXPOSES = [
   "One native tool per catalog slug you pass in `slugs` (a short list gives the model better tool selection).",
-  "With no `slugs`, the free-tier catalog: every compute-payable tool (`freeOnly: true` is the default).",
+  "With no `slugs`, a small default set: `catalog_search`, `catalog_find` and `catalog_call`, plus the flagship tools; `catalog_call` runs any other catalog tool. `fullCatalog: true` lists every catalog tool, and `freeOnly` (the default for a `slugs` or `fullCatalog` list) keeps only the compute-payable ones.",
   "An `execute(name, args)` function that runs a tool call and pays for it underneath.",
   "`baseUrl` points the adapter at a self-hosted Agent402 instance.",
 ];
 const PER_SLUG_PAYMENT = [
-  "Free tier: compute-payable tools settle with a sha256 proof-of-work solved in-process. No wallet, no API key.",
-  "Wallet-only tools (browser, network, memory, live data): set `freeOnly: false` and pass a payment-wrapped `fetch`. An `@x402/fetch` fetch pays in USDC over x402; a stock `mppx` fetch pays over MPP. The same 402 carries both offers.",
+  "Free tools: compute-payable tools settle with a sha256 proof-of-work solved in-process. No wallet, no API key.",
+  "Wallet-only tools (the flagships, browser, network, memory, live data): pass a payment-wrapped `fetch`, with `freeOnly: false` on a `slugs` or `fullCatalog` list. An `@x402/fetch` fetch pays in USDC over x402; a stock `mppx` fetch pays over MPP. The same 402 carries both offers.",
   "Prices come from the live catalog at /api/pricing and are quoted in every 402 before anything is signed.",
 ];
 const META_EXPOSES = [
@@ -629,13 +629,13 @@ worker = agent402_worker_config(x402_fetch=my_signed_fetch, x402_client=my_x402_
     pkg: "agent402-mcp",
     dir: "mcp",
     what: "An MCP server for any MCP client (Claude Desktop, Claude Code, Cursor and others). Flagship tools are listed as first-class MCP tools and the rest of the catalog is reachable through `catalog.search`, `catalog.find` and `catalog.call`, with skill packs surfaced as MCP prompts. The hosted connector at /mcp needs no install at all.",
-    install: "npx -y agent402-mcp@0.22.0",
+    install: "npx -y agent402-mcp@0.22.1",
     lang: "json",
     example: `{
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.22.0"],
+      "args": ["-y", "agent402-mcp@0.22.1"],
       "env": { "AGENT_KEY": "0xYOUR_EVM_PRIVATE_KEY" }
     }
   }
@@ -649,8 +649,8 @@ claude mcp add --transport http -s user agent402 https://agent402.tools/mcp
 # Claude Code, local server paying from a wallet
 # Use a new wallet holding only a few dollars of USDC. Never your main wallet.
 # setup asks for the key once (hidden) and stores it in the OS keychain
-npx -y agent402-mcp@0.22.0 setup
-claude mcp add agent402 -s user -- npx -y agent402-mcp@0.22.0
+npx -y agent402-mcp@0.22.1 setup
+claude mcp add agent402 -s user -- npx -y agent402-mcp@0.22.1
 
 # no stored key: the local server still runs the pure-CPU tools by proof-of-work`,
     exposes: [
@@ -972,5 +972,5 @@ ${toolCards}
   ${ledgerFooterCompact()}`;
 
   const extraCss = `@media (max-width:720px){.ip-tools{grid-template-columns:minmax(0,1fr)!important}}`;
-  return ledgerShell({ title, description, canonical, baseUrl, activePath: "__none__", jsonLd: [crumbs.ld, codeLd], extraCss, body });
+  return ledgerShell({ title, description, canonical, baseUrl, activePath: "/integrations", jsonLd: [crumbs.ld, codeLd], extraCss, body });
 }

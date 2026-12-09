@@ -107,6 +107,10 @@
   footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 14px 22px; padding-top: 26px; padding-bottom: 26px; }
   footer nav { all: unset; display: flex; flex-wrap: wrap; gap: 8px 22px; }
   footer a { text-decoration: none; } footer a:hover { color: var(--ink); }
+  footer .choices { all: unset; cursor: pointer; margin-right: 18px; }
+  footer .choices[hidden] { display: none; }
+  footer .choices:hover { color: var(--ink); }
+  footer .choices:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
   #tip { position: absolute; display: none; max-width: 280px; background: #0B1016; border: 1px solid var(--accent-lit); border-radius: 10px; padding: 10px 12px; font-size: 12.5px; z-index: 5; }
   #tip a { color: var(--accent-lit); } #tip .amt { font-size: 16px; font-weight: 600; } #tip .muted { color: var(--t-dim); word-break: break-all; font-family: var(--mono); font-size: 11px; }
@@ -169,7 +173,7 @@
 <footer><div class="wrap">
   <a class="brand" href="https://agent402.tools/" style="font-size:15px"><img src="/brand.svg" width="18" height="18" alt="">Agent402</a>
   <nav><a href="https://agent402.tools/marketplace">marketplace</a><a href="https://agent402.tools/mpp-marketplace">mpp marketplace</a><a href="https://agent402.tools/leaderboard">leaderboard</a><a href="https://agent402.tools/revenue">transactions</a><a href="https://agent402.tools/what-is-x402">x402 and MPP on Agent402</a><a href="https://agent402.tools/what-is-mpp">MPP on Agent402</a></nav>
-  <span>© 2026 Havok Holdings LLC</span>
+  <span><button type="button" class="choices" data-analytics-choices hidden>analytics choices</button>© 2026 Havok Holdings LLC</span>
 </div></footer>
 <script src="/app.js"></script>
 </body>

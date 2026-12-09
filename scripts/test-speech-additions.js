@@ -162,21 +162,27 @@ const speechListed = () => G.modelsList().data.filter((m) => m.x402?.tier === "v
 // ---- transcription: per tier, over the wire, never beside diarize ---------------------
 {
   const [MINI, SMALL, MAI] = STT_IDS;
-  // MINI fits every tier; SMALL fits the two shorter tiers only; MAI has no row.
-  const tightest = Math.min(...Object.keys(S.STT_TIERS).map((t) => sttRate(t, 1)));
-  const between = (sttRate("transcribe-long", 1) + Math.min(sttRate("transcribe", 1), sttRate("transcribe-pro", 1))) / 2;
-  ok(sttRate("transcribe-long", 1) < Math.min(sttRate("transcribe", 1), sttRate("transcribe-pro", 1)), "control: the long tier's bound per minute is the tightest");
+  // MINI fits every tier; SMALL fits every tier but the one whose bound per
+  // minute is the tightest (the four-minute tier since its price fell,
+  // owner decision 2026-12-08); MAI has no row. The tiers are ranked by
+  // their bound, never named here, so a repricing moves the case with it.
+  const tiers = Object.keys(S.STT_TIERS).sort((x, y) => sttRate(x, 1) - sttRate(y, 1));
+  const [tight, next] = tiers;
+  const tightest = sttRate(tight, 1);
+  const between = (sttRate(tight, 1) + sttRate(next, 1)) / 2;
+  ok(sttRate(tight, 1) < sttRate(next, 1), `control: one tier's bound per minute is the tightest (${tight})`);
   install({ stt: { [MINI]: tightest, [SMALL]: between } });
-  ok(S.sttAdditions("transcribe").map((m) => m.id).join() === [MINI, SMALL].join() && S.sttAdditions("transcribe-pro").map((m) => m.id).join() === [MINI, SMALL].join(), "the two shorter tiers serve both models that have a row");
-  ok(S.sttAdditions("transcribe-long").map((m) => m.id).join() === MINI, "the long tier serves only the model its price covers at thirty minutes");
-  ok(S.sttModelOf({ model: SMALL }, "transcribe") === SMALL && S.sttModelOf({ model: "VOXTRAL-MINI-TRANSCRIBE" }, "transcribe-long") === MINI, "a served name resolves, by id or alias");
-  const notLong = thrown(() => S.sttModelOf({ model: SMALL }, "transcribe-long"));
-  ok(notLong?.statusCode === 400 && notLong.message.includes(`gpt-transcribe, ${MINI}`) && !notLong.message.includes(SMALL), "a model the tier does not serve is a 400 that lists what it does");
+  ok(tiers.slice(1).every((t) => S.sttAdditions(t).map((m) => m.id).join() === [MINI, SMALL].join()), `the tiers with room serve both models that have a row (${tiers.slice(1).join(", ")})`);
+  ok(S.sttAdditions(tight).map((m) => m.id).join() === MINI, `the tightest tier (${tight}) serves only the model its price covers at its cap`);
+  ok(S.sttModelOf({ model: SMALL }, next) === SMALL && S.sttModelOf({ model: "VOXTRAL-MINI-TRANSCRIBE" }, tight) === MINI, "a served name resolves, by id or alias");
+  const notServed = thrown(() => S.sttModelOf({ model: SMALL }, tight));
+  ok(notServed?.statusCode === 400 && notServed.message.includes(`gpt-transcribe, ${MINI}`) && !notServed.message.includes(SMALL), "a model the tier does not serve is a 400 that lists what it does");
   ok(thrown(() => S.sttModelOf({ model: MAI }, "transcribe"))?.statusCode === 400, "a model with no row is a 400");
   const both = thrown(() => S.sttModelOf({ model: MINI }, "transcribe", null, true));
   ok(both?.statusCode === 400 && /cannot be combined/.test(both.message), "a named model beside diarize is a 400");
-  const prop = S.sttModelProperty("transcribe");
+  const prop = S.sttModelProperty(next);
   ok(prop.model?.type === "string" && prop.model.description.includes(MINI) && prop.model.description.includes(SMALL) && !prop.model.description.includes(MAI) && /model-backed/.test(prop.model.description), "the schema property names the served models and says they are model-backed");
+  ok(!S.sttModelProperty(tight).model.description.includes(SMALL), `the tightest tier's schema does not offer the model its price does not cover (${tight})`);
   ok(!/\$\d|\d+\.\d{3,}/.test(prop.model.description), "and types no price or rate");
 
   // The served call: the URL route's handler, with the audio fetch and the upstream stubbed.

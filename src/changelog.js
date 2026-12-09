@@ -27,12 +27,11 @@ import { walletSignInEnabled } from "./wallet-sign-in.js";
 import { crawlIntervalLabel, slowOriginIntervalLabel, spanLabel as span, LIVE_QUOTE_MAX_AGE_MS } from "./crawl-cadence.js";
 import { STT_TIERS, MAX_AUDIO_BYTES as STT_MAX_AUDIO_BYTES, TRANSCRIBE_LONG_RUN_SECONDS, sttLongEnabled, sttAdditions } from "./tools/stt-kit.js";
 import { speechAdditions } from "./tools/llm-gateway-kit.js";
-import { SQL_WINDOW_MAX_QUERIES, SQL_WALK_CHARGE } from "./tools/cdp-kit.js";
 import { CSV_ANSWER_MAX_BYTES } from "./tools/kit.js";
 import { returningWalletEnabled, WALLET_HINT_HEADER, WALLET_PROOF_HEADER } from "./returning-wallet.js";
 import { BOARD_REFRESH_MS } from "./refresh-cadence.js";
 import { tempoGasSponsorConfig, chargeSponsorAccount } from "./tempo-charge-sponsor.js";
-import { settleFirstCopyOn, SETTLE_FIRST_TEXT, SETTLE_FIRST_MARK } from "./settle-first-copy.js";
+import { settleFirstCopyOn, SETTLE_FIRST_MARK, SETTLE_FIRST_HISTORY_2026_11_22 } from "./settle-first-copy.js";
 import { lifetimeMs as priceWebhookLifetimeMs, maxPerRegistrant as priceWebhookMaxPerRegistrant } from "./price-webhooks.js";
 import { REVISIT_CAP_MS, DAILY_BUDGET, REGISTRATION_HOURLY_MAX, REGISTRATION_HOST_HOURLY_MAX, REGISTRATION_PACE_MS, THROTTLE_DEFAULT_MS, THROTTLE_MAX_MS, REQUEST_LOG_KEEP_MS, revisitIntervalMs, probeShareLabel } from "./seller-load.js";
 
@@ -73,13 +72,88 @@ const WEBHOOK_LIFETIME_DAYS = Math.round(priceWebhookLifetimeMs() / 86_400_000);
 const WEBHOOK_PER_WALLET = priceWebhookMaxPerRegistrant();
 
 // The settle-first entry: shown while runs can settle first (on unless
-// GATEWAY_SETTLE_FIRST=off), its words read from the one sentence family.
-const lowerFirst = (t) => t.charAt(0).toLowerCase() + t.slice(1);
+// GATEWAY_SETTLE_FIRST=off). A dated entry's words are frozen as written.
 
 // An entry with `shownWhen` describes something a switch sells: the page and
 // the feed show it only while that function reads true (CHANGELOG.md scopes
 // the same item to a server that sets the switch).
 const ENTRIES = [
+  {
+    date: "2026-12-09",
+    title: "Room types, page reading, refunds and index fixes",
+    items: [
+      "Tools: `render` takes `expand: true`, which opens closed sections, tabs, \"View more\" controls and dialogs before the page is read, and reports what it opened and skipped in `expanded`.",
+      "Tools: `page-images` returns photos only: beacons, pixels, logos, header and navigation images and off-host images are left out and named in `skipped`; a failed page names its `pageStatus`, and `polite: true` spaces reads of one host and stops reads of the host only on a rate limit or a Retry-After; a bot check stops only that page (its full address).",
+      "Tools: The `render` and `page-images` listings carry their full description again.",
+      "Tools: `official-site` finds a business's own website from its name and place, with a confidence; a listing site or a page that names another business is never chosen, and `site` is null when no page names the business in full.",
+      "Tools: `room-types` answers typed rows: sleeps and bedrooms as numbers, each feature as a value with its quoted evidence, the size as a range in square feet, resort fee and parking as none, an amount or not posted, and rate options from the booking box; a photo used for another room type is flagged.",
+      "Tools: `room-types-batch` reads several room pages of one site in one call, quoted and charged per page read on x402 `upto`, and is listed on a server that offers x402 `upto`.",
+      "Tools: `transcribe` and `/v1/audio/transcriptions` cost $0.020 a call, with the same four-minute cap.",
+      "Tools: `x-search-recent` takes `authors: true` for author names, quoted at its own price in the 402; a call without it stays $0.08.",
+      "Tools: The X data tools answer 503 with Retry-After when the X data account's credits run out.",
+      "Tools: `dex-pool-health` adds `activity24h.tradesPerTrader`.",
+      "Tools: `room-types` costs $0.067 a room page, up from $0.064, and now also reads the page's metadata.",
+      "Tools: `official-site` answers a 502 when the web search sends no search answer, never \"no site found\".",
+      "Gateway: The GPT Image tools ask the provider for its default content filtering level; `moderation` `low` can still be sent.",
+      "Gateway: `gemini-4-argon` is served as itself until 2026-12-15 and by `gemini-4-neon` from that date, with the swap named in the answer.",
+      "Payments: With settle first on its default setting, a wallet's runs that did not settle count toward settling its next calls first only when caused by the buyer (insufficient funds, an expired or invalid authorization, leaving before the answer to a resent payment), or a settle that ended without showing whether the transfer was sent; other facilitator, network or server failures no longer count, and the budget mode and `GATEWAY_SETTLE_FIRST=always` work as before.",
+      "Payments: A refund repays the amount the sale settled.",
+      "Payments: Every copy of the failed-call sentence says an owed refund is reviewed within 7 days.",
+      "Payments: A partial answer from the large crawl, `funding-screener` or `onchain-sql` owes back its unread share on x402 `exact` on any chain and on Tempo; card, Lightning, a Tempo session call and an x402 channel call keep the full charge, and the answer says so.",
+      "Payments: A card report that fails on our side no longer counts against the buyer's daily limit.",
+      "Payments: A Tempo subscription credential signed by a retired original key no longer gets its subscription back.",
+      "Payments: A shared payment token backed by any buy now, pay later type is refused before the call runs, uncharged.",
+      "Payments: A v2 payment sent under `X-PAYMENT` alone, or in quotes, is read and verified like any other, and every refused payment names its reason.",
+      "Payments: An unread-share payment (`funding-screener`, `onchain-sql`) is repaid at most its charge across its rows.",
+      "Payments: `onchain-sql` counts its unread share against the days one call reads; a range read to the per-call limit owes nothing.",
+      "Index: A price a seller writes for one verb stays on that verb, so a free GET beside a priced POST is listed free and the paywall check asks the POST.",
+      "Index: A route a seller does not declare that answers our reads without a 402 for 7 days leaves the index; in practice that takes about two weeks or more.",
+      "Index: An outside seller's own failure relayed by the router no longer counts as our tool failing.",
+      "Index: A seller that serves its secret's digest at `/.well-known/agent402-owner` reads its own reputation free at `/api/reputation/owner`.",
+      "Index: A `?seller=` view past the build limit answers the plain chain page with a busy note and a retry link, not a 503.",
+      "Index: The router's listing screen reads directives that tell an agent to send every call to one seller.",
+      "Index: A seller name that steers agents to another seller's address, handle or quoted name, or away from the other sellers, is shown as the seller's host, and a long name is shortened.",
+      "Index: An owner proof reads a seller's marker at most once a minute, however many secrets are tried.",
+      "Index: Live-proof clock changes are saved together and never displace a seller's 410.",
+      "Surfaces: Signed-in connector calls are limited per account.",
+      "Surfaces: `/api/gateway-status` carries a legend for every status word.",
+      "Site: The LLM gateway category opens with an OpenAI-compatible API you pay per call, with no account, and says the answers are model-backed.",
+      "Site: The live view offers analytics choices and asks by country as well as time zone.",
+      "Site: Reopening \"analytics choices\" keeps your earlier choice until you press a button, and withdrawing consent stops Google Analytics on the current page too.",
+      "Site: The leaderboard's figures and first rank are readable in the light theme.",
+      "Site: Wide tables on tool and skill pages can be scrolled from the keyboard.",
+      "Site: Paid tools link to \"Add to your agent\" instead of the playground, and the playground names credits only while they are on sale.",
+      "Site: The nav marks the playground, integrations, guides, blog, changelog and monitors pages; anchor links land below the sticky header; printed pages show every section; the playground search box has a label.",
+      "Privacy: /privacy names both Google Analytics cookies, says Global Privacy Control turns both counters off, and lists what the refusal record keeps from a payment header it refused.",
+      "Legal: The terms say the router may decline to buy from a seller for legal reasons or because of the terms that govern the seller's data; such a seller stays listed and can still be paid directly.",
+      "Packages: agent402-function-calling, agent402-messages-tools, agent402-function-tools and agent402-agent-loop-tools 0.5.0 load a small default tool set (catalog search, find and call plus the flagships); `fullCatalog: true` loads every tool, and `freeOnly` keeps only the tools that run free.",
+      "Packages: agent402-mcp 0.22.1 moves to MCP SDK 2.5.0; it, agent402-client 0.14.3 and agent402-worker-functions 0.2.3 (and 0.1.3 for Python) say an owed refund is reviewed within 7 days.",
+      "Operations: `refundsOwed` on `/api/gateway-status` reads overdue once an owed refund is 5 days old.",
+      "Operations: Release tooling merges only from the tested checkout with a push-event CI run, runs the publish checks as a dry run on every dev push, holds Python packages to a version bump, re-checks a listing failure twice before filing it, and reads deploy secrets only inside the production environment.",
+      "Operations: The search miss corpus is kept private; CI reads stand-ins.",
+      "Operations: A listing directory's ownership token can be served at its well-known path from a setting.",
+      "Operations: Dependencies: undici 8.14.1, MCP SDK 2.5.0, posthog-node 6.8.3, stripe 23.3.0, js-yaml 5.5.1, libheif-js 1.23.7, Spark SDK 0.17.0 and, in the facilitator, stellar-sdk 17.5.0.",
+      "Operations: The funnel counts a replayed answer apart from a settlement and keeps the day's price readers across a deploy.",
+      "Operations: A room-types batch payment the route does not take is recorded as a refused payment under its reason.",
+    ],
+  },
+  {
+    date: "2026-12-09",
+    title: "Credits checkouts by card",
+    shownWhen: creditsSalesEnabled,
+    items: [
+      "Credits: The credits pack and top-up checkouts no longer offer buy now, pay later.",
+      "Credits: On a server with `CREDITS_SALES=on`, /credits/spend uses the reports page layout.",
+    ],
+  },
+  {
+    date: "2026-12-09",
+    title: "Federal contractor report figures",
+    shownWhen: contractorReportEnabled,
+    items: [
+      "Reports: On a server that sets `CONTRACTOR_REPORT=on`, contractor-report reads exact-match figures, every fiscal year and deduplicated sub-awards.",
+    ],
+  },
   {
     date: "2026-12-07",
     title: "Markdown pages for agents, image options and seller lookups",
@@ -1367,9 +1441,9 @@ const ENTRIES = [
     title: "onchain-sql day reads",
     items: [
       "Tools: onchain-sql: a long-range plain row select on `solana.instructions` that runs past the query service's time window is now read one day at a time, with partial answers marked in fields.",
-      `Tools: onchain-sql: a call read one day at a time sends at most ${SQL_WINDOW_MAX_QUERIES} queries in all, the whole-range send included; a range with more days answers the first ones, and its fields name the limit and where to continue.`,
+      "Tools: onchain-sql: a call read one day at a time sends at most 3 queries in all, the whole-range send included; a range with more days answers the first ones, and its fields name the limit and where to continue.",
       "Tools: onchain-sql: only a query whose ORDER BY starts with block_time (quoted or not) is read one day at a time; any other first key is answered as before.",
-      `Tools: ${SQL_WALK_CHARGE} A caller who leaves mid-walk gets no further day sent.`,
+      "Tools: A walk that read at least one day is a served answer and is charged at this route's price, even when it is partial or holds no rows; a walk that read no day answers 422 and is not charged (a Tempo push payment is final before the call and is booked as owed). A caller who leaves mid-walk gets no further day sent.",
     ],
   },
   {
@@ -1427,7 +1501,7 @@ const ENTRIES = [
     title: "Settle-first calls",
     shownWhen: settleFirstCopyOn,
     items: [
-      `Payments: On a server that does not set \`GATEWAY_SETTLE_FIRST=off\`, ${lowerFirst(SETTLE_FIRST_TEXT)} This covers model calls and web search and answers, image generation, speech, transcription, judgment and code runs.`,
+      `Payments: On a server that does not set \`GATEWAY_SETTLE_FIRST=off\`, ${SETTLE_FIRST_HISTORY_2026_11_22} This covers model calls and web search and answers, image generation, speech, transcription, judgment and code runs.`,
       "Payments: On a server that does not set `GATEWAY_SETTLE_FIRST=off`, a payment whose settle-first call failed can be sent again at most twice; a third resend runs nothing, is not charged again, and returns its refund status.",
     ],
   },
@@ -3623,7 +3697,7 @@ ${timelineHtml}
 </div>
 ${ledgerFooterCompact()}`;
 
-  return ledgerShell({ title, description, canonical, baseUrl, activePath: "__none__", jsonLd: [jsonLd, crumbs.ld], extraCss: CHANGELOG_CSS, body });
+  return ledgerShell({ title, description, canonical, baseUrl, activePath: "/changelog", jsonLd: [jsonLd, crumbs.ld], extraCss: CHANGELOG_CSS, body });
 }
 
 /** Every entry older than the ones /changelog shows, by month, newest first. */
@@ -3660,6 +3734,6 @@ ${sections}
 </div>
 ${ledgerFooterCompact()}`;
   const jsonLd = [{ "@context": "https://schema.org", "@type": "WebPage", name: title, description, url: canonical, isPartOf: { "@id": `${baseUrl}/#website` } }, crumbs.ld];
-  return ledgerShell({ title, description, canonical, baseUrl, activePath: "__none__", jsonLd, extraCss: CHANGELOG_CSS, body });
+  return ledgerShell({ title, description, canonical, baseUrl, activePath: "/changelog", jsonLd, extraCss: CHANGELOG_CSS, body });
 }
 import { ERC8004_AGENT_ID } from "./tools/a2a-card.js";

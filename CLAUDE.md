@@ -51,7 +51,9 @@ LLC: credit the entity, never a personal name.
 - `src/human-checkout.js`, `src/stripe-subscriptions.js`, `src/monitor-scheduler.js`: card
   report products and recurring monitors.
 - `src/seller-reputation.js` (`/api/reputation`): outside sellers' reputation from our own crawl
-  and the router's own paid calls; never a payment, buyer or settlement count.
+  and the router's own paid calls; never a payment, buyer or settlement count. A seller whose origin
+  serves the digest of its secret at `/.well-known/agent402-owner` reads its own paid detail free at
+  `/api/reputation/owner` (`src/seller-owner-proof.js`, read like the succession markers).
 - `src/find.js` (`/api/find`), `src/discovery.js` (`/.well-known/x402`, `/api/reliability`),
   `src/x402-index.js` (crawled seller index), `src/dispatch-eligibility.js` (router labels).
   Submissions, parts, tool cap and the paywall probe: `.claude/rules/index-router.md`.
@@ -325,7 +327,8 @@ LLC: credit the entity, never a personal name.
 `/health`, `/api/pricing`, `/openapi.json`, `/llms.txt`, `/.well-known/x402`,
 `/api/reliability`, `/api/find?q=<task>`, `/.well-known/search`, `/api/route`, `/api/index`, `/api/reputation?seller=<host>`, `/api/stats`,
 `/api/tool-fingerprints`, `/api/spend-statement` (the caller's own account only),
-`/api/status`, `/api/gateway-status` (bucketed status words only, never numbers), `/robots.txt`,
+`/api/status`, `/api/gateway-status` (bucketed status words only, never numbers; its `legend` is one
+sentence per word from `src/gateway-status-legend.js`, a new field or word adds its line there), `/robots.txt`,
 `/sitemap.xml`, `/.well-known/glama.json`, `/x402-test` (payment-refusal diagnostics).
 Operator-only surfaces live under `/__operator/*` (token-authed); the operator view of a public
 surface reads `X-Operator-Token` only, since `Authorization` there is a buyer's credential.
@@ -530,10 +533,13 @@ routes in `SETTLE_FIRST_SLUGS` (server.js: the `/v1` model and image routes, dub
 answer, image generation, speech, transcription and judgment, and the report products), an x402 `exact` payment is settled
 BEFORE the handler's upstream work when `gatewaySettleFirstPlan` names its buyer: per wallet,
 always, a wallet (per network) or one authorization holding `GATEWAY_SETTLE_FIRST_UNSETTLED_MAX`
-(2) /v1 runs that did not settle, whatever the cause, with no settled call since; and, only while
+(2) /v1 runs that did not settle, with no settled call since, caused by the buyer (insufficient funds,
+an expired or invalid authorization, a hang-up without a ticket), or a settle that ended without showing
+whether the transfer was sent (`settlement_unconfirmed`, the one named exception in `src/settle-fault.js`);
+other facilitator, network or server failures no longer count (nor does an unknown cause); and, only while
 the BUDGET MODE is on (`src/settle-first-meter.js`), a wallet with no settled call in the window
 and no paid sale on the books. The budget mode is on while the rolling 24-hour upstream cost of /v1
-runs that ended unsettled (the upstream's own figure or the cost table's rate for the run, else its
+runs that ended unsettled, whatever the cause (the upstream's own figure or the cost table's rate for the run, else its
 quote), plus the price at risk of never-settled wallets' runs served first and still in flight, is
 at or over `GATEWAY_SETTLE_FIRST_BUDGET_USD` (5), or the meter cannot be read, or
 `GATEWAY_SETTLE_FIRST=always`; it is one figure across replicas and restarts (Redis tally
@@ -629,6 +635,9 @@ outside); ledger rows booked before a listing are marked by `POST /__operator/sa
 no key, so earlier calls stay counted there.
 `FUNDING_RUNWAY_DAYS` (default 3; `src/funding-runway.js`) is how far ahead the operator view's
 `fundingRunway` word looks: `low-soon` when a wallet's fitted spend reaches its low-water line in that time.
+`X402LIST_OWNERSHIP_TOKEN` (Railway; unset = off; `src/x402list-token.js`) is served by `GET /.well-known/x402list.txt`
+as one line of text/plain, no-store, for a listing directory's ownership check: unset, empty, over 200 characters or
+holding a line break answers 404, and the value is never logged.
 `FUNDING_WATCH_ADDRESSES` (Railway; unset = off; `src/funding-watch.js`) adds wallets the server does not
 spend from (the scheduled paid checks' wallets) to that runway, read by public address only: a comma list
 of `label:chain:address:lineUsd` (chain `base` or `tempo`). No key for a watched wallet is ever set on the server.

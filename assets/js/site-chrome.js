@@ -309,10 +309,10 @@ document.addEventListener('click',function(e){try{var strip=e.target&&e.target.c
 document.addEventListener('copy',function(e){try{var sel=window.getSelection();if(!sel||sel.isCollapsed||!e.clipboardData)return;var t=sel.toString();if(!/[\u2060\u00A0]/.test(t))return;e.clipboardData.setData('text/plain',t.replace(/\u2060/g,'').replace(/\u00A0/g,' '));e.preventDefault();}catch(err){}});
 
 /* Keyboard access to sideways-scrolling code and tables (WCAG 2.1.1): a <pre>
-   or table wrapper wider than its box gets tabindex=0, so arrow keys scroll it once it has focus. Checked
+   or table wrapper wider than its box gets tabindex=0, role=region and a label, so arrow keys scroll it once it has focus and a screen reader names it. Checked
    after load and on resize, since the same block can fit on one screen and
    overflow on another. */
-(function(){function mark(){try{document.querySelectorAll('pre, .tablewrap, .pg-table-wrap, .wx-scroll, .tp-scroll, .gp-tw').forEach(function(p){var over=p.scrollWidth>p.clientWidth+1;if(over&&!p.hasAttribute('tabindex'))p.setAttribute('tabindex','0');else if(!over&&p.getAttribute('tabindex')==='0')p.removeAttribute('tabindex');});}catch(e){}}
+(function(){function mark(){try{document.querySelectorAll('pre, .tablewrap, .pg-table-wrap, .wx-scroll, .tp-tw, .sk-scroll, .sk-tt-wrap, .gp-tw').forEach(function(p){var over=p.scrollWidth>p.clientWidth+1;if(over&&!p.hasAttribute('tabindex')){p.setAttribute('tabindex','0');p.setAttribute('data-a402-scroller','');if(!p.hasAttribute('role'))p.setAttribute('role','region');if(!p.hasAttribute('aria-label')&&!p.hasAttribute('aria-labelledby'))p.setAttribute('aria-label',p.tagName==='PRE'?'Code, scrolls sideways':'Table, scrolls sideways');}else if(!over&&p.hasAttribute('data-a402-scroller')){p.removeAttribute('tabindex');p.removeAttribute('data-a402-scroller');if(p.getAttribute('role')==='region')p.removeAttribute('role');if(/scrolls sideways$/.test(p.getAttribute('aria-label')||''))p.removeAttribute('aria-label');}});}catch(e){}}
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',mark);else mark();
 var t=null;var later=function(){clearTimeout(t);t=setTimeout(mark,200);};window.addEventListener('resize',later);
 /* Report bodies and tables are drawn after load: mark them when they arrive. */

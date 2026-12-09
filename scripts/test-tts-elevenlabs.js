@@ -72,7 +72,10 @@ for (const slug of ["tts", "tts-hd"]) {
 for (const [tier, t] of Object.entries(STT_TIERS)) {
   const rate = upstreamUsdPerMinute(t.diarizeModel);
   COSTS.rate(`${tier}: the private per-minute row for ${t.diarizeModel}`, () => ok(Number.isFinite(rate), `${tier}: per-minute row known for ${t.diarizeModel}`));
-  COSTS.rate(`${tier}: the diarized worst case within the margin bound`, () => ok(t.maxMinutes * rate <= STT_MARGIN * t.priceUsd + 1e-12, `${tier}: diarized worst case within the margin bound of $${t.priceUsd}`));
+  // transcribe sits in the cost-floor exception set (scripts/test-pricing-margin.js,
+  // owner decision 2026-12-08): held strictly under its price, not to the margin share.
+  const bound = tier === "transcribe" ? t.priceUsd : STT_MARGIN * t.priceUsd;
+  COSTS.rate(`${tier}: the diarized worst case within the margin bound`, () => ok(t.maxMinutes * rate < bound + (tier === "transcribe" ? 0 : 1e-12), `${tier}: diarized worst case within the margin bound of $${t.priceUsd}`));
 }
 
 // --- voices ----------------------------------------------------------------

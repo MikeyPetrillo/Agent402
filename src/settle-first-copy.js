@@ -10,9 +10,18 @@
 // settleFirstEnabled) makes both exports empty, read once at import like the
 // other switches. No module under src/ types the words itself.
 
+/** The days within which an owed refund is reviewed: the promise the sentences
+ *  make. The refundsOwed word on /api/gateway-status reads overdue before it
+ *  passes (src/refunds-owed-word.js OWED_REFUND_OVERDUE_DAYS). */
+export const OWED_REFUND_REVIEW_DAYS = 7;
+const REVIEW_PROMISE = `An owed refund is reviewed within ${OWED_REFUND_REVIEW_DAYS} days.`;
 /** The approved words, whatever the switch (the guard and the markdown copies read these). */
-export const FAILED_CALL_TEXT = "Some calls are paid before they run. If one fails, send the same payment again to retry it free, or it is owed and refunded after review.";
-export const SETTLE_FIRST_TEXT = "Some calls are paid before they run; a failed one can be retried free with the same payment, or is owed and refunded after review.";
+export const FAILED_CALL_TEXT = `Some calls are paid before they run. If one fails, send the same payment again to retry it free, or it is owed and refunded after review. ${REVIEW_PROMISE}`;
+export const SETTLE_FIRST_TEXT = `Some calls are paid before they run; a failed one can be retried free with the same payment, or is owed and refunded after review. ${REVIEW_PROMISE}`;
+/** The short form as the dated 2026-11-22 changelog entry prints it, frozen:
+ *  a history line keeps the words it was written with whatever the live
+ *  sentences become (src/changelog.js shows it under its own switch). */
+export const SETTLE_FIRST_HISTORY_2026_11_22 = "some calls are paid before they run; a failed one can be retried free with the same payment, or is owed and refunded after review.";
 /** The words every member of the family shares (what the guard reads for). */
 export const SETTLE_FIRST_MARK = "paid before they run";
 

@@ -616,6 +616,10 @@ a { color: inherit; }
    fully visible, not blank. Class added by JS, transition lives in CSS. */
 .ml-reveal { opacity: .01; transform: translateY(18px); transition: opacity var(--dur-slow) var(--ease-out), transform var(--dur-slow) var(--ease-out); }
 .ml-reveal.ml-reveal-in { opacity: 1; transform: none; }
+/* A printed page shows every section, whether or not it was scrolled into view. */
+@media print { .ml-reveal { opacity: 1 !important; transform: none !important; transition: none !important; } }
+/* An anchor jumped to lands below the sticky nav, not under it. */
+[id] { scroll-margin-top: calc(var(--nav-h, 67px) + 16px); }
 /* A breadcrumb link is told apart from the plain crumbs by more than color
    (WCAG 1.4.1): an underline, whatever the page's inline style says. */
 nav[aria-label="Breadcrumb"] a { text-decoration: underline !important; text-underline-offset: 3px; text-decoration-thickness: 1px; display: inline-block; padding: 4px 0; }
@@ -748,7 +752,8 @@ const NAV_ZONES = [
     // Buy side: our tools, the report products (/reports also offers
     // monitors), then every seller's.
     { href: "/tools", label: "Tools", panel: "tools" },
-    { href: "/reports", label: "Reports" },
+    // /monitors is the report products' recurring form: it lights Reports.
+    { href: "/reports", label: "Reports", also: ["/monitors"] },
     // ONE marketplace word: the x402 index, the MPP index and the leaderboard
     // are three views of the same seller set and live in one dropdown.
     { href: "/marketplace", label: "Marketplace", panel: "marketplace", icon: "market", title: "x402 and MPP marketplaces" },
@@ -866,7 +871,6 @@ function marketPanelNav(chainInfo) {
                 <a href="/leaderboard" class="mlnav-row"><span style="font-weight:700;">leaderboard</span><span class="mlnav-faint">settled on-chain</span></a>
                 <a href="/revenue" class="mlnav-row"><span style="font-weight:700;">transactions</span><span class="mlnav-faint">every settlement on our rails</span></a>
                 <a href="/marketplace/tools" class="mlnav-row mlnav-row--sep"><span style="font-weight:700;">every tool indexed</span><span class="mlnav-faint">ours + third-party</span></a>
-                <a href="/marketplace" class="mlnav-row"><span style="font-weight:700;">Marketplace by chain</span><span class="mlnav-faint">every chain, one directory</span></a>
                 <a href="/guides/smart-order-router" style="display:flex;justify-content:space-between;gap:12px;padding:11px 16px;text-decoration:none;background:var(--panel);color:var(--on-panel);"><span style="font-weight:700;">route a task to a proven seller</span><span style="opacity:.7;">→</span></a>
               </span>
             </span>`;
@@ -942,7 +946,7 @@ function sellPanelHtml() {
 const PANEL_HTML = { marketplace: marketPanelNav, sell: sellPanelHtml, tools: () => ourToolsPanelNav(), docs: () => docsPanelNav() };
 
 function directLinkHtml(l, activePath) {
-  const active = l.href === activePath;
+  const active = l.href === activePath || (Array.isArray(l.also) && l.also.includes(activePath));
   if (l.live) return `<a class="ml-nav-link ml-nav-live" href="${l.href}"><span class="ml-live-dot" aria-hidden="true"></span>${l.label}</a>`;
   return `<a class="ml-nav-link${active ? " ml-nav-link-on" : ""}" href="${l.href}">${l.label}</a>`;
 }

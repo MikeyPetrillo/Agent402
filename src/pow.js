@@ -225,6 +225,7 @@ export const WALLET_ONLY_SLUGS = new Set([
   "lending-rates",  // lending-rates-kit.js (egress: contract reads through chain-kit's transport)
   "crypto-indicators", "crypto-market-pulse",  // crypto-signals-kit.js (egress)
   "site-map", "site-crawl", "site-crawl-large",  // crawl-kit.js, crawl-large-kit.js (egress)
+  "room-types-batch",  // room-types-multi.js (page reads and a model per page)
   "page-change",  // page-change-kit.js (one fetch of a caller URL: egress)
   // derivatives-kit (Hyperliquid egress), x-data-kit (X API), b2b-enrich-kit (Hunter/Apollo) - 2026-08-22
   "perp-markets", "perp-funding", "perp-funding-screener", "perp-open-interest", "perp-klines", "perp-orderbook", "perp-basis",
@@ -363,6 +364,8 @@ export const WALLET_ONLY_SLUGS = new Set([
   "licensed-media-search",
   // Launch check: reads the site the caller names.
   "launch-check",
+  // Official website finder: a web search and the candidate sites' pages.
+  "official-site",
   // Web-content kit: arbitrary caller feed URLs (feed-parse) and
   // redirect-chain following against arbitrary caller URLs (unshorten-url),
   // both egress. archive-snapshot builds its Wayback Machine link here with no

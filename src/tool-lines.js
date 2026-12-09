@@ -487,6 +487,8 @@ export const TOOL_LINES = Object.freeze({
   "skill-ssl-audit": "A site's certificate details, security headers and CAA records in one call.",
   "skill-email-security": "SPF, DMARC and a DKIM check for a domain, each as its own result.",
   "skill-room-types": "One row per room type on a page, with its photos asked a question.",
+  "room-types-batch": "Room-type rows for up to 25 room pages of one site, per page read.",
+  "official-site": "A business's own website from its name and city, with a confidence.",
   "skill-page-audit": "Page SEO and security audit: content, metadata, headers, robots and sitemap.",
   "skill-article-digest": "Web search results plus an AI-generated answer on any topic in one pass.",
   "skill-url-inspector": "Parse a URL, verify it is reachable and pull its page metadata.",

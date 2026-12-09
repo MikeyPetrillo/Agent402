@@ -62,11 +62,17 @@ ok(isCountedRail("aws") && isPrivateRail("aws") && publicRailName("aws") === "ma
 const bs = salesBySource({ days: 30 });
 const all = bs.allTime;
 const line = (k, b = all) => b.sources.find((s) => s.source === k);
-ok(JSON.stringify(all.sources.map((s) => s.source)) === JSON.stringify(SALE_SOURCES.map((s) => s.key)) && JSON.stringify(SALE_SOURCES.map((s) => s.key)) === JSON.stringify(["x402", "cashcat", "mpp", "card", "credits", "aws", "marketplace"]), "one line per source, in display order");
+ok(JSON.stringify(all.sources.map((s) => s.source)) === JSON.stringify(SALE_SOURCES.map((s) => s.key)) && JSON.stringify(SALE_SOURCES.map((s) => s.key)) === JSON.stringify(["x402", "mpp", "card", "credits", "aws", "marketplace"]), "one line per source, in display order: CASHCAT is a sub-row of its chain, never a source of its own");
 const x = line("x402");
-ok(x.sales === 2 && near(x.usd, 0.03) && JSON.stringify(x.byChain.map((c) => [c.chain, c.name, c.asset, c.sales, c.usd])) === JSON.stringify([["robinhood", "Robinhood Chain", "USDG", 1, 0.02], ["base", "Base", "USDC", 1, 0.01]]), `x402: two sales, $0.03, split by chain (${JSON.stringify(x.byChain)})`);
-const cc = line("cashcat");
-ok(cc.sales === 1 && near(cc.usd, 0.05) && cc.token === "CASHCAT" && cc.tokenAmount === "1234.5" && cc.usdBasis === "at sale", `CASHCAT: one sale, 1234.5 CASHCAT, $0.05 at sale (${JSON.stringify(cc)})`);
+ok(x.sales === 3 && near(x.usd, 0.08) && JSON.stringify(x.byChain.map((c) => [c.chain, c.name, c.asset, c.sales, c.usd])) === JSON.stringify([["robinhood", "Robinhood Chain", undefined, 2, 0.07], ["base", "Base", "USDC", 1, 0.01]]), `x402: three sales, $0.08, split by chain, CASHCAT counted under Robinhood Chain (${JSON.stringify(x.byChain)})`);
+ok(near(x.byChain.reduce((a, c) => a + c.usd, 0), x.usd) && x.byChain.reduce((a, c) => a + c.sales, 0) === x.sales, "the chain rows add up to the x402 line");
+const rh = x.byChain.find((c) => c.chain === "robinhood");
+ok(JSON.stringify(rh.byAsset?.map((a) => [a.asset, a.sales, a.usd])) === JSON.stringify([["USDG", 1, 0.02], ["CASHCAT", 1, 0.05]]), `Robinhood Chain splits into USDG and CASHCAT, the dollar asset first (${JSON.stringify(rh.byAsset)})`);
+ok(rh.byAsset.reduce((a, s) => a + s.sales, 0) === rh.sales && near(rh.byAsset.reduce((a, s) => a + s.usd, 0), rh.usd), "the asset sub-rows add up to the chain row");
+const cc = rh.byAsset.find((a) => a.asset === "CASHCAT");
+ok(cc.sales === 1 && near(cc.usd, 0.05) && cc.tokenAmount === "1234.5" && cc.usdBasis === "at sale" && !("tokenAmount" in rh.byAsset[0]), `CASHCAT sub-row: one sale, 1234.5 CASHCAT from base units, $0.05 at sale (price_usd as booked); the USDG sub-row carries no token amount (${JSON.stringify(cc)})`);
+const baseRow = x.byChain.find((c) => c.chain === "base");
+ok(baseRow.asset === "USDC" && !("byAsset" in baseRow), "a chain with a single asset carries its asset and no sub-rows");
 const m = line("mpp");
 ok(m.sales === 1 && near(m.usd, 0.003) && m.byNetwork.length === 1 && m.byNetwork[0].chain === "tempo" && m.byNetwork[0].name === "Tempo", `MPP: the Tempo sale (${JSON.stringify(m)})`);
 const card = line("card");
@@ -91,7 +97,7 @@ ok(echo && echo.sales === 1 && near(echo.revenue, 0.003) && echo.buyers === 0, `
 // --- the recent window ---
 ok(bs.recent.days === 30 && near(bs.recent.usd, all.usd) && bs.recent.sales === 9, "the recent window holds the same sales today");
 const later = salesBySource({ days: 30, now: Date.now() + 40 * 86_400_000 });
-ok(later.recent.sales === 0 && later.recent.usd === 0 && later.recent.sources.every((s) => s.sales === 0) && line("cashcat", later.recent).tokenAmount === "0" && later.allTime.sales === 9, "forty days on, the recent window is empty and all-time is unchanged");
+ok(later.recent.sales === 0 && later.recent.usd === 0 && later.recent.sources.every((s) => s.sales === 0) && line("x402", later.recent).byChain.find((c) => c.chain === "robinhood")?.tokenAmount === "0" && later.allTime.sales === 9, "forty days on, the recent window is empty and all-time is unchanged");
 const asyncBs = await salesBySourceAsync({ days: 30 });
 ok(JSON.stringify(asyncBs) === JSON.stringify(bs), "the async walk gives the same answer");
 
@@ -120,7 +126,7 @@ try {
   const res = await fetch(`${base}/api/revenue`);
   const text = await res.text();
   const body = JSON.parse(text);
-  ok(res.status === 200 && near(body.sales?.totals?.external?.revenueUsd, all.usd) && !("bySource" in body) && !/By payment source|"byChain"|"packsSold"/.test(text), "/api/revenue keeps the sales total and carries no bySource, even when the ledger hands it one");
+  ok(res.status === 200 && near(body.sales?.totals?.external?.revenueUsd, all.usd) && !("bySource" in body) && !/By payment source|"byChain"|"packsSold"|"byAsset"|"tokenAmount"|"usdBasis"|CASHCAT/.test(text), "/api/revenue keeps the sales total and carries no bySource, even when the ledger hands it one");
   ok(!text.includes(AWS_PAYMENT_ID) && !text.includes(REF_TX), "/api/revenue never carries the AWS payment id or a marketplace transaction");
   const refused = await fetch(`${base}/__operator/revenue-by-source.json`);
   ok(refused.status === 404 && !/bySource|byChain/.test(await refused.text()), "the operator route answers 404 without the operator token");
@@ -129,11 +135,21 @@ try {
   ok(op.status === 200 && /no-store/.test(op.headers.get("cache-control") || "") && near(opBody.bySource?.allTime?.usd, all.usd) && opBody.bySource.allTime.sources.find((s) => s.source === "aws")?.sales === 1 && opBody.bySource.recent?.days === 30, "with the token it answers bySource.allTime and bySource.recent, the AWS line in them, never cached");
 } finally { srv.close(); }
 ok(!("bySource" in publicRevenueBody({ ...snap, bySource: bs }, { bySource: bs })), "publicRevenueBody drops bySource from the snapshot and the ledger alike");
+ok(!/"byAsset"|"byChain"|"usdBasis"|CASHCAT/.test(JSON.stringify(publicRevenueBody({ ...snap, bySource: bs }, { sales: sum, bySource: bs }))) && !/"byAsset"|"usdBasis"/.test(JSON.stringify(sum)), "no public body (/api/revenue, /api/sales) carries a per-asset sub-row or a token amount");
 const html = revenuePage("https://example.test", { ...snap, bySource: bs, allTime: {}, card: null, mpp: null, decide: null, agents: null, range: null });
-ok(!/By payment source|rvSources|rv-src|data-rv-live="sources"/.test(html) && !html.includes("1234.5 CASHCAT"), "/revenue renders no by-source section");
+ok(!/By payment source|rvSources|rv-src|data-rv-live="sources"/.test(html) && !html.includes("1234.5") && !/byAsset|USDG<\/|CASHCAT/.test(html), "/revenue renders no by-source section and no per-asset sub-row");
 {
   const { transparencyPage } = await import("../src/transparency.js");
   ok(!/By payment source|by payment source/.test(transparencyPage("https://example.test")), "/transparency describes no by-source breakdown");
+}
+
+// --- the operator HTML view: a split chain expands with details/summary, no script ---
+{
+  const { operatorRevenueSourcesPage } = await import("../src/operator-revenue-sources.js");
+  const page = operatorRevenueSourcesPage("https://example.test", bs);
+  const details = page.match(/<details class="rs-chain">[\s\S]*?<\/details>/g) || [];
+  ok(details.length === 2 && details.every((d) => /Robinhood Chain/.test(d) && /USDG/.test(d) && /1234\.5 CASHCAT/.test(d)) && !details.some((d) => /Base/.test(d)), `the Robinhood Chain row is a details element holding the USDG and CASHCAT sub-rows, once per window; Base is a plain row (${details.length})`);
+  ok(/<summary class="rs-row">/.test(page) && !(page.match(/<script\b[^>]*>[\s\S]*?<\/script\b[^>]*>/gi) || []).some((sc) => /rs-chain|details|summary/.test(sc)) && /noindex, nofollow/.test(page), "it expands with no script and is never indexed");
 }
 
 // --- the pure pieces ---
@@ -144,18 +160,23 @@ ok(saleSourceOf({ rail: "pow" }) === null && saleSourceOf({ rail: "trial" }) ===
 const solo = buildSourceBreakdown([{ rail: "card-prepaid", n: 3, nano: 60e9 }]);
 ok(solo.sales === 0 && solo.usd === 0 && solo.sources.find((s) => s.source === "credits").packsSold.sales === 3, "packs alone add nothing to the total");
 
-// --- CASHCAT has a row only while it is accepted or has sales ---
+// --- CASHCAT has a sub-row only while it is accepted or has sales ---
 {
-  const { _forgetCashcatSalesForTest } = await import("../src/revenue-sources.js");
-  _forgetCashcatSalesForTest();
-  const usdOnly = [{ rail: "usdc", network: "eip155:8453", n: 2, nano: 1e8 }];
-  const off = buildSourceBreakdown(usdOnly, [], { cashcatAccept: false });
-  ok(!off.sources.some((s) => s.source === "cashcat"), "accept off and no CASHCAT sale: no CASHCAT row");
-  const on = buildSourceBreakdown(usdOnly, [], { cashcatAccept: true });
-  ok(on.sources.some((s) => s.source === "cashcat" && s.sales === 0), "accept on: the CASHCAT row shows, at zero");
-  const sold = buildSourceBreakdown([...usdOnly, { rail: "usdc", network: "robinhood (USDG)", wire: "x402", asset: CASHCAT.address, n: 1, nano: 5e7 }], [], { cashcatAccept: false });
-  ok(sold.sources.find((s) => s.source === "cashcat")?.sales === 1, "accept off with a CASHCAT sale on the books: the row shows it");
-  _forgetCashcatSalesForTest();
+  const { _forgetNonDollarSalesForTest } = await import("../src/revenue-sources.js");
+  const CC = CASHCAT.address.toLowerCase();
+  _forgetNonDollarSalesForTest();
+  const usdOnly = [{ rail: "usdc", network: "eip155:8453", n: 2, nano: 1e8 }, { rail: "usdc", network: "eip155:4663", wire: "x402", n: 1, nano: 2e7 }];
+  const rhOf = (b) => b.sources.find((s) => s.source === "x402").byChain.find((c) => c.chain === "robinhood");
+  const off = buildSourceBreakdown(usdOnly, [], { nonDollarAccept: { [CC]: false } });
+  ok(!/CASHCAT/.test(JSON.stringify(off)) && rhOf(off).asset === "USDG" && !("byAsset" in rhOf(off)), "accept off and no CASHCAT sale: Robinhood Chain is a single USDG row, no sub-rows");
+  const on = buildSourceBreakdown(usdOnly, [], { nonDollarAccept: { [CC]: true } });
+  ok(JSON.stringify(rhOf(on).byAsset) === JSON.stringify([{ asset: "USDG", sales: 1, usd: 0.02 }, { asset: "CASHCAT", sales: 0, usd: 0, tokenAmount: "0", usdBasis: "at sale" }]), `accept on: the CASHCAT sub-row shows, at zero, beside USDG (${JSON.stringify(rhOf(on))})`);
+  const onNoChain = buildSourceBreakdown([usdOnly[0]], [], { nonDollarAccept: { [CC]: true } });
+  ok(rhOf(onNoChain)?.asset === "CASHCAT" && rhOf(onNoChain).sales === 0 && !("byAsset" in rhOf(onNoChain)), "accept on with no Robinhood sale: the chain row shows CASHCAT at zero, one asset, no sub-rows");
+  const sold = buildSourceBreakdown([...usdOnly, { rail: "usdc", network: "robinhood (USDG)", wire: "x402", asset: CASHCAT.address, n: 1, nano: 5e7 }], [{ asset: CASHCAT.address, units: "2" + "0".repeat(CASHCAT.decimals) }], { nonDollarAccept: { [CC]: false } });
+  const s = rhOf(sold);
+  ok(s.sales === 2 && near(s.usd, 0.07) && s.byAsset[1].asset === "CASHCAT" && s.byAsset[1].sales === 1 && s.byAsset[1].tokenAmount === "2" && near(sold.usd, 0.17), `accept off with a CASHCAT sale on the books: the sub-row shows it, counted once in the total (${JSON.stringify(s)})`);
+  _forgetNonDollarSalesForTest();
 }
 
 // --- AWS Marketplace has a row only while its gate is offered or it has sales ---

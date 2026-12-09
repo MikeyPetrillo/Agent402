@@ -209,7 +209,7 @@ console.log(res.status, res.headers.get("payment-receipt"), await res.json());`;
 ${section("rule", `
   ${eyebrow(`${num()} / THE RULE`)}
   ${h2("One handshake, and one rule about money.")}
-  ${p(`The handshake is two requests: the first carries no payment and gets a 402 with the terms; the second is the identical request plus one payment header, and gets the answer with a receipt header.`)}
+  ${p(`The handshake is two requests: the first, unpaid, gets a 402 with the terms; the second repeats it with one payment header and gets the answer with a receipt.`)}
   ${p(`The rule is the order of operations: <strong style="color:var(--ink);font-weight:700;">the handler runs first, and the payment settles only after a response below 400 is ready</strong> (${ln ? "a Tempo push transfer and a Lightning payment are the exceptions" : "a Tempo push transfer is the exception"}, below). On x402, on MPP's evm method, on a Tempo charge, on a card and on credits, a 4xx or 5xx cancels settlement and nothing is charged; a 200 is charged only if its settlement then succeeds, and otherwise the answer is withheld behind a 402. ${FAILED_CALL_SENTENCE}`)}
 `)}
 
@@ -218,7 +218,7 @@ ${section("x402", `
   ${h2("x402: a stablecoin from your own wallet.")}
   ${p(`x402 is served on every paid route. This server settles it on ${railCount} chain${rails.length === 1 ? "" : "s"}: ${esc(railPhrase)}.`)}
   ${h3("What you need")}
-  ${p(`A private key for a wallet that holds a little of the stablecoin on one chain from the table. The key never leaves your process: the client signs a transfer authorization for exactly the quoted amount, and the facilitator moves the funds wallet to wallet. ${evmOnlyCount ? `${evmOnlyCount} routes (the identity-bound ones such as memory, and the long-running report routes) take an EVM authorization only; ${link("/api/pricing", "/api/pricing")} lists each route's networks and its 402 offers only those.` : ""}`)}
+  ${p(`A private key for a wallet that holds a little of the stablecoin on one chain from the table. The key never leaves your process: the client signs an authorization for exactly the quoted amount, and the facilitator moves the funds. ${evmOnlyCount ? `${evmOnlyCount} routes (the identity-bound ones such as memory, and the long-running report routes) take an EVM authorization only; ${link("/api/pricing", "/api/pricing")} lists each route's networks and its 402 offers only those.` : ""}`)}
   ${p(getWalletHtml({ link, code }))}
   ${table(["chain", "asset", "wallet", "caip-2"], railsRows)}
   ${h3("See a quote, free")}
@@ -228,7 +228,7 @@ ${section("x402", `
 # {"x402Version":2,"accepts":[{"scheme":"exact","network":"eip155:8453",
 #   "amount":"${probeAmount}","asset":"0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
 #   "payTo":"0x…","maxTimeoutSeconds":…}, … one entry per chain …]}`)}
-  ${p(`${code("amount")} is in the asset's smallest unit (six decimals for USDC), so ${probePrice ? `${esc(probePrice)} reads as ${code(probeAmount)}` : `a price reads as its micro-units`}. Every accept entry names its own ${code("network")}, ${code("asset")} and ${code("payTo")}; a client picks the one it can sign.`)}
+  ${p(`${code("amount")} is in the asset's smallest unit (six decimals for USDC), so ${probePrice ? `${esc(probePrice)} reads as ${code(probeAmount)}` : `a price reads as its micro-units`}. Each accept entry names its ${code("network")}, ${code("asset")} and ${code("payTo")}; a client picks the one it can sign.`)}
   <details class="hp-more"><summary>A small header limit</summary>${p(smallHeaderLimitText().split("`").map((seg, i) => (i % 2 ? code(seg) : esc(seg))).join(""), "margin:0;")}</details>
   ${h3("Pay it")}
   ${pre("JavaScript, EVM chains", `import { wrapFetchWithPayment } from "@x402/fetch";
@@ -263,11 +263,11 @@ PAYMENT-RESPONSE: eyJzdWNjZXNzIjp0cnVlLCJ0cmFuc2FjdGlvbiI6IjB4…
 ${section("mpp", `
   ${eyebrow(`${num()} / MPP`)}
   ${h2("MPP: the same handshake in HTTP auth headers.")}
-  ${p(`MPP, the ${link("/learn/mpp", "Machine Payments Protocol")}, carries the quote in ${code("WWW-Authenticate: Payment")} and the payment in ${code("Authorization: Payment")}, and the settled answer returns a ${code("Payment-Receipt")}. The same 402 carries both the x402 offer and the MPP challenges, so your client picks the dialect.${mpp.enabled && mppOfferGateSentence({ code }) ? ` ${mppOfferGateSentence({ code })}` : ""}`)}
+  ${p(`MPP, the ${link("/learn/mpp", "Machine Payments Protocol")}, carries the quote in ${code("WWW-Authenticate: Payment")} and the payment in ${code("Authorization: Payment")}, and the settled answer returns a ${code("Payment-Receipt")}. One 402 carries the x402 offer and the MPP challenges; your client picks.${mpp.enabled && mppOfferGateSentence({ code }) ? ` ${mppOfferGateSentence({ code })}` : ""}`)}
   ${mppTable}
   ${mppOrder ? p(mppOrder) : ""}
   ${h3("What you need")}
-  ${p(`The ${code("mppx")} client signs the challenge it can satisfy and retries for you.`)}
+  ${p(`The ${code("mppx")} client signs a challenge it can meet and retries.`)}
   ${pre(`mppx: ${snipRow ? `${snipRow.method} ${snipRow.path}` : "a paid route"}`, mppSnippet)}
   ${h3("What the receipt looks like")}
   ${pre("a settled 200 over MPP", `HTTP/2 200
@@ -291,7 +291,7 @@ ${section("credits", `
 # 200 with the answer, and X-Credits-Balance: <what is left>
 
 curl -H "Authorization: Bearer a402_YOUR_KEY" ${baseUrl}/api/credits/balance`)}
-  ${p(`The gate authorizes before the handler runs (the balance must cover the route's list price), holds that amount, and debits it only on a final 200; a 4xx or 5xx on credits releases the hold. The ${code("X-Credits-Balance")} header on every answer carries what is left, and a refused call answers 402 with the balance and nothing debited. Credits never expire. ${CREDITS_INACTIVE_SENTENCE}`)}
+  ${p(`The gate authorizes before the handler runs (the balance must cover the route's list price), holds that amount, and debits it only on a final 200; a 4xx or 5xx on credits releases the hold. The ${code("X-Credits-Balance")} header on every answer carries what is left; a refused call answers 402 with the balance, nothing debited. Credits never expire. ${CREDITS_INACTIVE_SENTENCE}`)}
   ${p(`Credits are refused on the identity-bound routes (memory, usage, attest, feedback), where the signed payer address is the identity; those take a wallet. The buyer SDK sends the key for you: pass it as ${code("creditsKey")} to ${code("new Agent402()")} and every wallet-only call carries the header.`)}
 `)}
 
@@ -327,7 +327,7 @@ const res = await fetch("${baseUrl}/api/hash", {
   headers: { "Content-Type": "application/json", "X-Pow-Solution": c.token + ":" + n },
   body: JSON.stringify({ text: "hello world" }),
 });`)}
-  ${p(`A solved call answers 200 with ${code("X-Pow-Accepted: true")}; a wrong or reused solution answers 402 with ${code("X-Pow-Error")} naming why. A challenge is single-use, scoped to one tool, and expires. The free tier is rate-limited per client (${esc(POW_LIMITS_LABEL)}); a limited call says so in ${code("X-Pow-Limits")}. The buyer SDK solves the puzzle for you: ${code("new Agent402()")} with no fetch pays every eligible tool this way.`)}
+  ${p(`A solved call answers 200 with ${code("X-Pow-Accepted: true")}; a wrong or reused solution answers 402 with ${code("X-Pow-Error")} naming why. A challenge is single-use, scoped to one tool, and expires. The free tier is rate-limited (${esc(POW_LIMITS_LABEL)}); a limited call says so in ${code("X-Pow-Limits")}. The buyer SDK solves the puzzle for you: ${code("new Agent402()")} with no fetch pays every eligible tool this way.`)}
 `)}
 
 ${section("mcp", `
@@ -340,11 +340,11 @@ claude mcp add --transport http -s user agent402 ${baseUrl}/mcp
 # npm server with a funded EVM key: every paid tool over x402
 # Use a new wallet holding only a few dollars of USDC. Never your main wallet.
 # setup asks for the key once (hidden) and stores it in the OS keychain
-npx -y agent402-mcp@0.22.0 setup
-claude mcp add agent402 -s user -- npx -y agent402-mcp@0.22.0
+npx -y agent402-mcp@0.22.1 setup
+claude mcp add agent402 -s user -- npx -y agent402-mcp@0.22.1
 
 # a credits key${creditsKeyQualifier()} works there too
-claude mcp add agent402 -s user -e AGENT402_CREDITS_KEY=a402_YOUR_KEY -- npx -y agent402-mcp@0.22.0`)}
+claude mcp add agent402 -s user -e AGENT402_CREDITS_KEY=a402_YOUR_KEY -- npx -y agent402-mcp@0.22.1`)}
   ${p(`Every host's verified config block is in the ${link("/guides/agent-hosts", "agent-hosts guide")}; ${link("/quickstart", "/quickstart")} has the same first call for curl, JavaScript and the model gateway.`)}
 `)}
 

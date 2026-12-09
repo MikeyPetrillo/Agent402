@@ -6,6 +6,7 @@ import { htmlToArticle } from "./extract.js";
 import { partialFields } from "../partial-answer.js";
 import { buildOpportunities } from "./page-speed-opportunities.js";
 import { limiterKey, perReplica } from "../rate-limit.js";
+import { expandPage, withExpanded, EXPAND_LIMITS } from "./render-expand.js";
 
 const NAV_TIMEOUT_MS = 25000;
 const MAX_CONCURRENT = 3;
@@ -214,11 +215,13 @@ async function inSlot(contextOptions, body, { signal, browserKind = "pages" } = 
   let context = null;   // hoisted so the deadline path can force-close it (R-09)
   let timedOut = false;
   try {
+    // The deadline below counts from here; a body reads it as startedAt.
+    const startedAt = Date.now();
     const run = (async () => {
       const browser = await getBrowser(browserKind);
       context = await browser.newContext(contextOptions);
       try {
-        return await body(context);
+        return await body(context, { startedAt });
       } finally {
         await context.close().catch(() => {});
         context = null;
@@ -315,7 +318,7 @@ async function withPage(rawUrl, fn, { signal, contextOptions = null, beforeGoto 
     // A service worker's own fetches bypass context.route, so the per-request
     // public-host check below would not see them. Never overridable.
     serviceWorkers: "block",
-  }, async (context) => {
+  }, async (context, { startedAt }) => {
     await refuseWebSockets(context);
     let overBudget = false;
     await guardContextRequests(context, () => overBudget);
@@ -357,7 +360,7 @@ async function withPage(rawUrl, fn, { signal, contextOptions = null, beforeGoto 
       }
     }
     await nav.assertAllowed();
-    const out = await fn(page, { networkIdle, cdp });
+    const out = await fn(page, { networkIdle, cdp, startedAt });
     await nav.assertAllowed();
     return out;
   }, { signal });
@@ -412,12 +415,17 @@ function watchMainNavigation(page) {
  * readable content as markdown. Works on SPAs where plain fetch returns an
  * empty shell.
  */
-export async function renderArticle(rawUrl, { signal } = {}) {
-  return withPage(rawUrl, async (page) => {
+export async function renderArticle(rawUrl, { signal, expand = false } = {}) {
+  return withPage(rawUrl, async (page, { cdp, startedAt }) => {
+    // expand: true opens the page's closed sections first (render-expand.js),
+    // inside what is left of this run's deadline after a reserve for the read.
+    const expansion = expand === true
+      ? await expandPage(page, { cdp, budgetMs: EXEC_DEADLINE_MS - (Date.now() - startedAt) - EXPAND_LIMITS.reserveMs })
+      : null;
     const html = await page.content();
     const result = await htmlToArticle(html, page.url());
     result.rendered = true;
-    return result;
+    return expansion ? withExpanded(result, expansion) : result;
   }, { signal });
 }
 

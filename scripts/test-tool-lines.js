@@ -54,7 +54,7 @@ ok(toolLine({ slug: "no-such-tool", description: "Short and whole. A second sent
 // --- the catalog and the pages -------------------------------------------------
 // The switched tool families are listed (the stock adapter by a placeholder key
 // that is never sent: nothing here calls a tool), so a line for one is checked.
-const srv = await bootServer({ stores: "tool-lines", env: { FREE_MODE: "true", X402_SYNC_ON_START: "false", X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", MONITOR_SCHEDULER: "off", FREE_ALERTS: "off", FOLLOWUPS: "off", KALSHI_TOOLS: "on", RUGCHECK_TOOLS: "on", CONTRACTOR_REPORT: "on", COINGECKO_API_KEY: "listing-only-not-a-key", STOCK_DATA_PROVIDER: "databento", DATABENTO_API_KEY: "listing-only-not-a-key" } });
+const srv = await bootServer({ stores: "tool-lines", env: { FREE_MODE: "true", X402_SYNC_ON_START: "false", X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", MONITOR_SCHEDULER: "off", FREE_ALERTS: "off", FOLLOWUPS: "off", KALSHI_TOOLS: "on", RUGCHECK_TOOLS: "on", CONTRACTOR_REPORT: "on", COINGECKO_API_KEY: "listing-only-not-a-key", STOCK_DATA_PROVIDER: "databento", DATABENTO_API_KEY: "listing-only-not-a-key", X402_UPTO_NETWORKS: "eip155:8453" } });
 try {
   const tools = (await (await fetch(`${srv.url}/api/pricing`)).json()).endpoints || [];
   ok(tools.length >= 400, `the catalog is read (${tools.length} tools)`);

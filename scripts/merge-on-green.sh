@@ -29,6 +29,26 @@
 # Needs gh (authenticated) and jq. Exits non-zero, merging nothing, on any doubt.
 set -euo pipefail
 usage() { echo "usage: scripts/merge-on-green.sh <pr-number> [branch] [--no-snare] [--outside-review]"; }
+# WHERE IT RUNS (2026-12-08). The helpers it calls (lib/snare-verdict.js,
+# lib/outside-review-summary.js, sync-dev-branch.sh, the commit subject check)
+# are read from the checkout this script sits in, and that checkout must be the
+# tree being merged. Run as `bash <(git show main:scripts/merge-on-green.sh)`,
+# $0 is /dev/fd/N: there is no scripts/lib beside it, and the helper lookup
+# broke mid-merge. So the directory is resolved first and the run stops,
+# merging nothing, when the helpers are not beside the script; everything after
+# runs from that checkout's root.
+SCRIPT_SRC="${BASH_SOURCE[0]:-$0}"
+SCRIPT_DIR=$(cd "$(dirname -- "$SCRIPT_SRC")" 2>/dev/null && pwd -P) || SCRIPT_DIR=""
+if [ -z "$SCRIPT_DIR" ] || [ ! -f "$SCRIPT_DIR/merge-on-green.sh" ] || [ ! -f "$SCRIPT_DIR/lib/snare-verdict.js" ]; then
+  echo "merge-on-green: cannot find scripts/lib beside this script (run as '$SCRIPT_SRC'), so its helpers would be missing or another tree's - not merging."
+  echo "Run it from a checkout of the PR's head: git checkout --detach <head sha> && bash scripts/merge-on-green.sh <pr>"
+  exit 2
+fi
+REPO_ROOT=$(cd "$SCRIPT_DIR/.." && pwd -P)
+cd "$REPO_ROOT"
+# The branch deploy.yml runs push CI on (besides main). A PR is gated on the
+# push-event run of its head SHA there; see PUSH RUN below.
+PUSH_CI_BRANCH="claude/sweet-brown-i99jl3"
 # An unknown flag is refused, never read as a branch name: a mistyped or retired
 # override must not merge against a branch nobody meant.
 NO_SNARE=0; OUTSIDE_REVIEW=0; ARGS=()
@@ -79,6 +99,7 @@ is_sha "$SHA" || { echo "could not read a head SHA for PR #$PR (got '${SHA}')"; 
 # construction - the failure mode is refusing to merge, never merging unchecked.
 IS_FORK=$(gh pr view "$PR" --json isCrossRepository -q '.isCrossRepository' 2>/dev/null || echo "")
 HEAD_REF=$(gh pr view "$PR" --json headRefName -q '.headRefName' 2>/dev/null || echo "")
+IS_BOT=$(gh pr view "$PR" --json author -q '.author.is_bot' 2>/dev/null || echo "")
 # The same inversion applies to ANY head that is not our dev branch, not only a
 # fork: a Dependabot branch lives in this repo, so isCrossRepository is false,
 # but deploy.yml runs its lanes on the pull_request event there and never on a
@@ -89,11 +110,19 @@ HEAD_REF=$(gh pr view "$PR" --json headRefName -q '.headRefName' 2>/dev/null || 
 # which is not the dev branch, so it takes the pull_request path and finds no
 # run for a dev-branch SHA - still fail-closed, still refusing rather than
 # merging something unchecked.
-if [ "$IS_FORK" = "true" ] || [ "$HEAD_REF" != "$BRANCH" ]; then
+# Since 2026-12-08 the pull_request path is kept for a fork and a bot's PR
+# (Dependabot) only. Our own PR from any other branch (a batch or hotfix
+# branch) is gated on the push run of its head SHA like the dev branch: its
+# pull_request run is not what main's tree-gate trusts, and a wait for a push
+# run on a branch deploy.yml never runs push CI on held a merge 25 minutes for a
+# run that never started (see PUSH RUN below, which refuses at once instead).
+# An unreadable bot field is "", which is not "true": our own path, which
+# refuses a SHA with no push run, so the failure mode is still refusing.
+if [ "$IS_FORK" = "true" ] || [ "$IS_BOT" = "true" ]; then
   GATE_EVENT="pull_request"; GATE_BRANCH="$HEAD_REF"
-  echo "PR #$PR head $HEAD_REF is not the dev branch ($BRANCH)${IS_FORK:+, fork=$IS_FORK} - gating on its pull_request run"
+  echo "PR #$PR head $HEAD_REF is ${IS_FORK:+fork=$IS_FORK }bot=$IS_BOT - gating on its pull_request run"
 else
-  GATE_EVENT="push"; GATE_BRANCH="$BRANCH"
+  GATE_EVENT="push"; GATE_BRANCH="$PUSH_CI_BRANCH"
 fi
 
 # The PR's head lags the push by a few seconds. Run right after `git push`
@@ -122,15 +151,57 @@ if [ "$IS_FORK" != "true" ] && [ "$HEAD_REF" = "$BRANCH" ] && [ "$(git rev-parse
 fi
 echo "PR #$PR head $SHA on $GATE_BRANCH"
 
-# The push run can take a few seconds to appear after a push.
+find_run() {
+  gh run list --workflow "$WORKFLOW" --branch "$GATE_BRANCH" --event "$GATE_EVENT" --commit "$SHA" --limit 5 \
+    --json databaseId -q '.[0].databaseId // empty' 2>/dev/null || true
+}
 RUN=""
-for _ in $(seq 1 30); do
-  RUN=$(gh run list --workflow "$WORKFLOW" --branch "$GATE_BRANCH" --event "$GATE_EVENT" --commit "$SHA" --limit 5 \
-        --json databaseId -q '.[0].databaseId // empty' 2>/dev/null || true)
-  [ -n "$RUN" ] && break
-  sleep 10
-done
+if [ "$GATE_EVENT" = "push" ]; then
+  # PUSH RUN. deploy.yml runs push CI only on $PUSH_CI_BRANCH and main, so a
+  # head SHA never pushed to $PUSH_CI_BRANCH has no push run and never will:
+  # refuse at once, naming the push that tests it. Only while that branch's
+  # head on GitHub IS the SHA (a push seconds ago) is the run read again, for
+  # at most a minute, since it appears a few seconds after the push.
+  RUN=$(find_run)
+  if [ -z "$RUN" ]; then
+    CI_HEAD=$(gh api "repos/{owner}/{repo}/git/ref/heads/$PUSH_CI_BRANCH" -q '.object.sha' 2>/dev/null || true)
+    if [ "$CI_HEAD" = "$SHA" ]; then
+      for _ in $(seq 1 6); do sleep 10; RUN=$(find_run); [ -n "$RUN" ] && break; done
+    fi
+  fi
+  if [ -z "$RUN" ]; then
+    echo "no push-event run of '$WORKFLOW' exists for $SHA, and push CI runs only on $PUSH_CI_BRANCH and main - not merging."
+    echo "push $SHA to $PUSH_CI_BRANCH to test it, then run this again"
+    exit 1
+  fi
+else
+  # A pull_request run can take a few seconds to appear after a push.
+  for _ in $(seq 1 30); do
+    RUN=$(find_run)
+    [ -n "$RUN" ] && break
+    sleep 10
+  done
+fi
 [[ "$RUN" =~ ^[0-9]+$ ]] || { echo "no $GATE_EVENT-event run found for $SHA"; exit 1; }
+
+# THE CHECKOUT. This checkout's helpers decide the merge, so it must be the
+# tree that was tested: our own PR's head SHA. A fork's or a bot's head is
+# never run here (its code would run with this machine's GitHub login), so for
+# those the checkout must be main's head on GitHub instead.
+HERE=$(git rev-parse --verify --quiet HEAD 2>/dev/null || true)
+if [ "$GATE_EVENT" = "push" ]; then
+  WANT="$SHA"; WHAT="the PR's tested head"
+else
+  WANT=$(gh api "repos/{owner}/{repo}/git/ref/heads/main" -q '.object.sha' 2>/dev/null || true)
+  is_sha "$WANT" || { echo "could not read main's head on GitHub (got '${WANT}') - not merging"; exit 1; }
+  WHAT="main's head (a fork's or a bot's tree is never run here)"
+fi
+if [ "$HERE" != "$WANT" ]; then
+  echo "this checkout ($REPO_ROOT) is at ${HERE:-no commit}, not $WHAT $WANT - not merging."
+  echo "Run it from a checkout at $WANT: git fetch origin && git checkout --detach $WANT && bash scripts/merge-on-green.sh $PR"
+  exit 1
+fi
+echo "checkout $REPO_ROOT is at $WHAT $WANT"
 echo "$GATE_EVENT run: $RUN (waiting)"
 
 gh run watch "$RUN" --interval 30 >/dev/null 2>&1 || true
@@ -199,7 +270,7 @@ snare_gate() {
     echo "SNARE: the PR's comments could not be read, so Snare's verdict on $SHA cannot be checked - not merging"
     exit 1
   fi
-  if ! out=$(printf '%s' "$list" | node "$(dirname "$0")/lib/snare-verdict.js" "$SHA"); then
+  if ! out=$(printf '%s' "$list" | node "$SCRIPT_DIR/lib/snare-verdict.js" "$SHA"); then
     echo "${out:-SNARE: the verdict could not be read} - not merging."
     echo "Run Snare on $SHA, fix what it proves, and post its counts block (never the findings) as a PR comment;"
     echo "or merge without it on purpose: scripts/merge-on-green.sh $PR --no-snare"
@@ -336,7 +407,7 @@ if [ "$OUTSIDE_REVIEW" = "1" ]; then
     # else refuses: ANY item under "To fix before merging", whatever its
     # severity, a Critical or High mark, or a summary of $SHA in neither known form.
     SUMCODE=0
-    SUMOUT=$(printf '%s' "$COMMENTS" | node "$(dirname "$0")/lib/outside-review-summary.js" "$SHA" "$OR_BOT" "$OR_SUMMARY_MARKER") || SUMCODE=$?
+    SUMOUT=$(printf '%s' "$COMMENTS" | node "$SCRIPT_DIR/lib/outside-review-summary.js" "$SHA" "$OR_BOT" "$OR_SUMMARY_MARKER") || SUMCODE=$?
     if [ "$SUMCODE" != "0" ] && [ "$SUMCODE" != "3" ]; then
       echo "OUTSIDE REVIEW: ${SUMOUT:-its summary of $SHA could not be read} - not merging."
       echo "Fix every item it lists and have it review $SHA again;"

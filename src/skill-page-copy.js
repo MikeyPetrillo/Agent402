@@ -9,12 +9,14 @@ import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
 
 export const PACK_PAGE_COPY = {
   "room-types": {
-    lead: "One row per room or unit type on a hotel or rental page, in the page's own words, and one question answered from its photos.",
-    use: "Finding which rooms have a dishwasher, a washer or free parking. What the page does not state reads \"not listed\".",
+    lead: "One row per room or unit type on a hotel or rental page, ready to store: numbers, yes or no features with the page's words, fees as posted, and one question answered from its photos.",
+    use: "Finding which rooms have a dishwasher, a balcony or free parking. What the page does not state reads \"not listed\" or not_posted.",
     steps: [
       "Read the page's text and every photo, galleries included, with page-images.",
-      "Write one row per room type, each naming its source page.",
+      "Write one row per room type, each feature a value with its evidence, naming its source page.",
+      "Read the resort fee, parking, rate options and posted discounts from the page.",
       "List the room types the page's own structured data publishes, with html-meta.",
+      "Open its closed sections, tabs and room dialogs with render's expand option.",
       "Ask up to 6 of the photos your question with image-describe (model-backed).",
     ],
   },
@@ -148,7 +150,9 @@ export const PACK_PAGE_COPY = {
     ],
   },
   "character-sheet": {
-    lead: `A character sheet and its first page (model-backed). A failed sheet or page charges nothing. ${SETTLE_FIRST_SENTENCE}`.trim(),
+    lead: "A character sheet and its first page (model-backed).",
+    // Beside the price, where the page says how the pack is paid.
+    chargeNote: `A failed sheet or page charges nothing. ${SETTLE_FIRST_SENTENCE}`.trim(),
     use: "Illustrating a series that must keep one character: send the sheet as the reference picture with every later page.",
     steps: [
       "Draw the sheet with v1-images-pro on its first model only, as a PNG.",

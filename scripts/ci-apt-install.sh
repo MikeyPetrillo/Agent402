@@ -91,6 +91,10 @@ for i in 1 2 3; do
   # A stalled apt-get may outlive the killed parent (sudo can detach it from
   # the group); clear it so the retry is not blocked on its lock.
   sudo pkill -TERM -f 'apt-get' 2>/dev/null || true
+  # A killed install can leave dpkg half-configured ("dpkg was interrupted"),
+  # which fails every later attempt the same way: finish it before retrying.
+  sleep 2
+  sudo timeout 120 dpkg --configure -a >>"$LOG" 2>&1 || true
   set_mirrors no-azure
   pin_ubuntu_hosts
   sleep 10

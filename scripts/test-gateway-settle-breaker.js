@@ -1286,12 +1286,33 @@ if (process.env.REDIS_URL) {
     await sleep(150);
     const cleared = await shared.windowReadMany([{ name: "gwb-uns", key: k5, windowMs: KEY_LIFE_MS }], { now: Date.now() });
     ok((await b.gatewaySettleFirstDue(reqOf())) === null && cleared.ok && cleared.results[0].count === 0, "a settled call here clears the shared count: the wallet is back to handler first on every replica");
-    // Recorded here, read from the shared store: the failure's cause does not matter.
+    // Recorded here, read from the shared store: only a run the BUYER caused
+    // to go unsettled is written; ours, a third party's or an unknown cause
+    // never moves a wallet to pay first.
     await b._gatewaySettleBreakerReset();
-    for (const fault of ["not-buyer", "unknown"]) b.recordGatewaySettleFailure(k5, Date.now(), { fault });
+    for (const fault of ["buyer", "buyer", "not-buyer", "unknown"]) b.recordGatewaySettleFailure(k5, Date.now(), { fault });
     await sleep(150);
     const written = await shared.windowReadMany([{ name: "gwb-uns", key: k5, windowMs: KEY_LIFE_MS }], { now: Date.now() });
-    ok(written.ok && written.results[0].count === 2, `a /v1 run that did not settle is written to the shared count whatever its cause (${written.results?.[0]?.count})`);
+    ok(written.ok && written.results[0].count === 2, `a /v1 run that did not settle is written to the shared count only when its buyer caused it (${written.results?.[0]?.count} of 2 buyer, 1 ours, 1 unknown)`);
+    // Control: the settle-first budget meter still hears every cause. An
+    // armed /v1 run that ends 402 with no receipt (unknown) and one the
+    // gate marks not-buyer each reach the meter's listener.
+    {
+      const { SETTLE_FAULT } = await import("../src/settle-fault.js");
+      await b._gatewaySettleBreakerReset();
+      let heard = 0;
+      b.setUnsettledRunListener(() => { heard++; });
+      for (const mark of [null, "not-buyer", "buyer"]) {
+        const r = reqOf();
+        if (mark) r[SETTLE_FAULT] = mark;
+        b.armGatewaySettleBreaker(r, k5);
+        r.res.statusCode = 402; r.res.emit("finish");
+      }
+      await sleep(150);
+      b.setUnsettledRunListener(null);
+      const counted = await shared.windowReadMany([{ name: "gwb-uns", key: k5, windowMs: KEY_LIFE_MS }], { now: Date.now() });
+      ok(heard === 3 && counted.ok && counted.results[0].count === 1, `control: the budget meter hears every unsettled /v1 run whatever its cause (${heard} of 3), while the shared count takes the buyer's only (${counted.results?.[0]?.count})`);
+    }
     await b._gatewaySettleBreakerReset();
     const h5 = Buffer.from(JSON.stringify({ x402Version: 2, accepted: { scheme: "exact", network: X }, payload: { authorization: { from: W5, nonce: "0x" + "55".repeat(32) } } })).toString("base64");
     const authReq5 = () => { const req = fakeReq({ from: W5, network: X }); req.header = (n) => (String(n).toLowerCase() === "payment-signature" ? h5 : undefined); return req; };
@@ -1545,6 +1566,35 @@ if (process.env.REDIS_URL) {
   ok(cardRefusal?.statusCode === 429 && !/wallet|balance/i.test(cardRefusal.message) && /recent card payments from this client address/.test(cardRefusal.message), `a card buyer refused at its count reads no "wallet" and no "balance" (${String(cardRefusal?.message).slice(0, 90)}...)`);
   await b._gatewaySettleBreakerReset();
   paid._resetPaidRecordForTest();
+}
+
+// --- SETTLE FIRST, one named exception: a settle with no word on the transfer ---
+// settlement_unconfirmed is not the buyer's fault (never counted toward
+// refusing the wallet), but it counts toward settling the wallet's next runs
+// first (src/settle-fault.js SETTLE_FIRST_COUNTED_CODES). Control: a
+// facilitator's 5xx, ours as well, never does. Nobody is refused either way.
+{
+  const fault = await import("../src/settle-fault.js");
+  ok(fault.SETTLE_FIRST_COUNTED_CODES.length === 1 && fault.SETTLE_FIRST_COUNTED_CODES[0] === "settlement_unconfirmed"
+    && fault.countsTowardSettleFirst({ receipt: { success: false, errorReason: "settlement_unconfirmed" } })
+    && !fault.countsTowardSettleFirst({ receipt: { success: false, errorReason: "circle_http_503" } })
+    && !fault.countsTowardSettleFirst({ receipt: { success: false, errorReason: "timeout" } })
+    && !fault.countsTowardSettleFirst({ receipt: { success: false, errorReason: "settlement_failed" }, raw: { errorReason: "settlement_failed", errorMessage: "Facilitator settle failed (503): upstream unavailable" } }),
+    "the settle-first exception is one named code: a settle that ended without showing whether the transfer was sent, and no facilitator, network or server failure");
+  for (const [code, due, what] of [["settlement_unconfirmed", true, "a settle that ended without showing whether the transfer was sent"], ["circle_http_503", false, "control: a facilitator's 5xx"], ["timeout", false, "control: our own time limit"]]) {
+    await b._gatewaySettleBreakerReset();
+    const W = "0x" + (due ? "7a" : code === "timeout" ? "7c" : "7b").repeat(20);
+    const ok200 = fakeReq({ from: W });
+    const key = b.gatewaySettleBreakerKey(ok200);
+    b.armGatewaySettleBreaker(ok200, key); ok200.res.statusCode = 200; ok200.res.emit("finish");
+    for (let i = 0; i < 3; i++) { const r = fakeReq({ from: W }); b.armGatewaySettleBreaker(r, key); failWith(r, code); }
+    const plan = await b.gatewaySettleFirstDue(fakeReq({ from: W }));
+    let refused = null;
+    try { await b.gatewaySettleBreakerCheck(fakeReq({ from: W })); } catch (e) { refused = e; }
+    ok(due ? plan?.reason === "unsettled-runs" : plan === null, `${what} ${due ? "moves" : "never moves"} a wallet with settled history to settle first (${JSON.stringify(plan)})`);
+    ok(fault.settleFailureFault({ receipt: { success: false, errorReason: code } }) === "not-buyer" && refused === null, `${what} is still not the buyer's fault, and the wallet is not refused (${refused?.statusCode ?? "served"})`);
+  }
+  await b._gatewaySettleBreakerReset();
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

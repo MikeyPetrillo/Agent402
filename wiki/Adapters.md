@@ -30,13 +30,14 @@ Sources live at [`adapters/`](https://github.com/MikeyPetrillo/Agent402/tree/mai
 
 The adapters come in two shapes.
 
-**Catalog tools** (`agent402-function-calling`, `agent402-messages-tools`, `agent402-function-tools`, `agent402-agent-loop-tools`) turn the catalog tools you pick into native tool objects, one per slug:
+**Catalog tools** (`agent402-function-calling`, `agent402-messages-tools`, `agent402-function-tools`, `agent402-agent-loop-tools`) turn catalog tools into native tool objects, one per slug. By default they return a small set, far below the tool-list caps many model hosts set: `catalog_search`, `catalog_find` and `catalog_call`, plus the flagship tools the hosted MCP connector lists. `catalog_call` runs any other catalog tool by slug. `slugs` lists exactly the tools you pick, and `fullCatalog: true` lists every catalog tool (opt-in: many model hosts cap or degrade a long tool list):
 
 ```ts
 agent402Tools(opts?: {
   baseUrl?: string;       // default "https://agent402.tools"
-  slugs?: string[];       // restrict to these tool slugs (recommended - smaller list = better tool-selection)
-  freeOnly?: boolean;     // default true - only include compute-payable tools (no wallet needed)
+  slugs?: string[];       // exactly these tool slugs instead of the default set
+  fullCatalog?: boolean;  // every catalog tool instead of the default set (opt-in)
+  freeOnly?: boolean;     // only compute-payable tools; default true for slugs and fullCatalog lists
   fetch?: typeof fetch;   // an @x402/fetch-wrapped fetch; only needed for wallet-only tools
 }): Promise<{
   tools: <framework-shape>;
@@ -47,7 +48,7 @@ agent402Tools(opts?: {
 
 `agent402-function-calling` names this function `agent402Toolkit`; the other packages name it `agent402Tools`.
 
-With the default `freeOnly: true`, a wallet-only slug in `slugs` (such as `extract` or `render`) is filtered out, so list compute-payable tools there, or pass `freeOnly: false` with a paying `fetch`. A standalone `agent402Execute({ baseUrl, fetch })` is also exported if you built your tool list a different way and just want the payment-aware executor.
+With `freeOnly: true` (the default for a `slugs` or `fullCatalog` list), a wallet-only slug in `slugs` (such as `extract` or `render`) is filtered out, so list compute-payable tools there, or pass `freeOnly: false` with a paying `fetch`. A standalone `agent402Execute({ baseUrl, fetch })` is also exported if you built your tool list a different way and just want the payment-aware executor.
 
 **Meta tools** (`agent402-stream-tools`, `agent402-structured-tools`, `agent402-dev-kit-tools`, `agent402-runner-tools`) register four tools instead of one per slug: `agent402_find` (resolve a task to a catalog tool), `agent402_route` (the cross-seller router), `agent402_call` (call any tool by slug, paying underneath) and `agent402_about` (the service manifest). The model picks the slug at run time:
 
@@ -224,7 +225,7 @@ For an agent on [Amazon Bedrock AgentCore](AWS-Bedrock-AgentCore), this adapter 
 
 ## Free tier (no wallet)
 
-On the catalog-tools adapters, `freeOnly: true` (the default) restricts to compute-payable tools, paid with proof-of-work, so no wallet is needed. Leave out `fetch` and list pure-CPU slugs:
+On the catalog-tools adapters, `freeOnly: true` (the default for a `slugs` list) restricts to compute-payable tools, paid with proof-of-work, so no wallet is needed. Leave out `fetch` and list pure-CPU slugs:
 
 ```js
 const { tools, execute } = await agent402Tools({ slugs: ["hash", "uuid", "json-to-csv"] });

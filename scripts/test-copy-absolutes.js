@@ -1014,8 +1014,8 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     ["src/first-call-allowance.js", [1, "the note on a served first call: x402 EVM exact only, and the before-settle hook skips settlement"]],
     ["src/gateway-settle-breaker.js", [3, "a refusal keyed on the paying request's own key (a request-less step holds none and is never refused); a claimed push reads it through the push gate's rewrite"]],
     ["src/gateway-wire.js", [1, "Circle Gateway reported the batched payment failed: that rail only, nothing settled to us"]],
-    ["src/mpp-stripe.js", [6, "the card gate before any capture (card only), and log lines"]],
-    ["src/mpp-subscriptions.js", [2, "a subscription's first pull payment that did not settle, and a log line"]],
+    ["src/mpp-stripe.js", [7, "the card gate before any capture (card only), a token not backed by a card refused before the run, and log lines"]],
+    ["src/mpp-subscriptions.js", [4, "a subscription's first pull payment that did not settle, a log line, and the two reuse refusals of a retired or unchecked signer (reuse sends no payment)"]],
     ["src/mpp-tempo.js", [15, "the Tempo gate's own refusals before the credential is checked, each with a push form the gate substitutes (TEMPO_PUSH_NOT_CHECKED), the pull-signature refusals (a retired original key among them: pull only, refused before any broadcast), and log lines"]],
     ["src/payment-reject.js", [11, X402]],
     ["src/payments.js", [6, X402]],
@@ -1079,8 +1079,8 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     "src/mcp-oauth.js": "d6e99eb92b8e",
     "src/mcp-tasks.js": "b47407f605f5",
     "src/model-catalog.js": "f96f3dd01c15",
-    "src/mpp-stripe.js": "1d2acf78f02b",
-    "src/mpp-subscriptions.js": "016e6171f1ea",
+    "src/mpp-stripe.js": "ba4249c26124",
+    "src/mpp-subscriptions.js": "ce60c531e336",
     "src/mpp-tempo.js": "797013141e0e",
     "src/not-charged.js": "fc818bcb71aa",
     "src/og-cards.js": "46909f1e756d",
@@ -1104,14 +1104,14 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     "src/svm-layout-refusal.js": "3b7cebfee586",
     "src/tempo-buyer.js": "1407c610e202",
     "src/tools/attest-kit.js": "243d4273ba49",
-    "src/tools/cdp-kit.js": "a081d5aac2f7",
+    "src/tools/cdp-kit.js": "1f443f83824d",
     "src/tools/decide-kit.js": "c75892754664",
     "src/tools/dub-kit.js": "1dd69d7461ab",
-    "src/tools/image-gen-kit.js": "9d54f4f59a97",
+    "src/tools/image-gen-kit.js": "32918e4812a3",
     "src/tools/llm-gateway-kit.js": "71fef294fd20",
     "src/tools/llm-images-fast-kit.js": "28e50891d34d",
     "src/tools/price-webhook-kit.js": "55e2ba78b2cf",
-    "src/tools/redact-chat-kit.js": "7334c25054dd",
+    "src/tools/redact-chat-kit.js": "87fae8e1a36b",
     "src/tools/search.js": "aa3228d46d93",
     "src/tools/weather-kit.js": "0b0bfd77c1f2",
     "src/verify-hint.js": "0bdb69dae5ad",
@@ -1350,11 +1350,12 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
       }
     }
   }
-  ok(fam.FAILED_CALL_TEXT === "Some calls are paid before they run. If one fails, send the same payment again to retry it free, or it is owed and refunded after review."
-    && fam.SETTLE_FIRST_TEXT === "Some calls are paid before they run; a failed one can be retried free with the same payment, or is owed and refunded after review."
+  ok(fam.FAILED_CALL_TEXT === "Some calls are paid before they run. If one fails, send the same payment again to retry it free, or it is owed and refunded after review. An owed refund is reviewed within 7 days."
+    && fam.SETTLE_FIRST_TEXT === "Some calls are paid before they run; a failed one can be retried free with the same payment, or is owed and refunded after review. An owed refund is reviewed within 7 days."
+    && fam.OWED_REFUND_REVIEW_DAYS === 7
     && fam.FAILED_CALL_TEXT.includes(fam.SETTLE_FIRST_MARK) && fam.SETTLE_FIRST_TEXT.includes(fam.SETTLE_FIRST_MARK)
     && ![fam.FAILED_CALL_TEXT, fam.SETTLE_FIRST_TEXT].some((x) => /not charged|automatic/i.test(x)),
-    "the shared sentences are the approved wording: which calls are paid first, and what a failure gets (the same payment again, or a refund), with no restated promise and no 'automatically'");
+    "the shared sentences are the approved wording: which calls are paid first, what a failure gets (the same payment again, or a refund), and that an owed refund is reviewed within 7 days, with no restated promise and no 'automatically'");
   // Every "owed and refunded" in the changelogs (the page's source, the
   // markdown and the archive) ends "after review", the wording the refund run
   // keeps (human-run and capped), so a history line cannot silently revert.
@@ -1377,18 +1378,25 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
       if (rel === "src/changelog.js") { const a = t.indexOf("const ENTRIES = ["); const b = t.indexOf("\n  {\n    date:", t.indexOf("\n  {\n    date:", a) + 5); return a >= 0 && b > a ? t.slice(a, b) : ""; }
       const a = t.indexOf("\n## v"); const b = t.indexOf("\n## v", a + 5); return a >= 0 && b > a ? t.slice(a, b) : "";
     };
-    const unscoped = [];
-    let seen = 0;
-    for (const rel of ["src/changelog.js", "CHANGELOG.md"]) {
-      const flat = newestEntry(rel).replace(/\s*\n\s*/g, " ");
+    // The unscoped claims in one text (a release need not make any claim, so
+    // the controls below prove the reader, not a count of the newest entry).
+    const unscopedIn = (rel, flat) => {
+      const out = [];
       for (const m of flat.matchAll(/\bcharge[sd]? nothing\b/gi)) {
-        seen++;
         const end = flat.indexOf(".", m.index);
         const sentence = flat.slice(Math.max(flat.lastIndexOf(". ", m.index), flat.lastIndexOf('"', m.index), 0), end < 0 ? flat.length : end + 1);
-        if (!/paid before it ran/.test(sentence)) unscoped.push(`${rel}: ${sentence.slice(-160)}`);
+        if (!/paid before it ran/.test(sentence)) out.push(`${rel}: ${sentence.slice(-160)}`);
       }
+      return out;
+    };
+    const unscoped = [];
+    for (const rel of ["src/changelog.js", "CHANGELOG.md"]) {
+      const entry = newestEntry(rel);
+      if (!entry) unscoped.push(`${rel}: no newest entry read`);
+      unscoped.push(...unscopedIn(rel, entry.replace(/\s*\n\s*/g, " ")));
     }
-    ok(seen >= 2 && unscoped.length === 0, `the newest changelog entry scopes every "charges nothing" to its paid-first exception (${seen} read; ${unscoped.join(" | ") || "all scoped"})`);
+    ok(unscoped.length === 0, `the newest changelog entry scopes every "charges nothing" to its paid-first exception (${unscoped.join(" | ") || "all scoped"})`);
+    ok(unscopedIn("x", "Tools: a step that fails charges nothing. Next.").length === 1 && unscopedIn("x", "A page that fails charges nothing, except a run paid before it ran, which is owed.").length === 0, "control: an unscoped claim is read, a scoped one is not");
     // A ceiling's 503 says when to come back, never that nothing was charged:
     // a Tempo push transfer is final before the handler runs.
     const conf = JSON.parse(read("docs/configuration.json") || "{}");

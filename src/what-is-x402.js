@@ -35,9 +35,9 @@ const railList = () => {
 };
 
 const STEPS = [
-  ["01", "The agent asks for something", "A plain HTTP request, with no credentials attached. There is no account to authenticate against, so nothing to send."],
-  ["02", "The server answers 402 with a price", "The response names the amount, the asset, the chain, and where to pay. This is machine-readable, so the caller does not need documentation to understand the terms."],
-  ["03", "The agent signs a payment and retries", "It signs an EIP-3009 stablecoin transfer authorization with its own key and repeats the identical request, carrying the authorization in a header. Funds are never handed to the seller's server."],
+  ["01", "The agent asks for something", "A plain HTTP request with no credentials: there is no account to authenticate against."],
+  ["02", "The server answers 402 with a price", "The response names the amount, the asset, the chain, and where to pay. It is machine-readable, so the caller needs no documentation to read the terms."],
+  ["03", "The agent signs a payment and retries", "It signs an EIP-3009 stablecoin transfer authorization with its own key and repeats the request with the authorization in a header. Funds are never handed to the seller's server."],
   ["04", "The server verifies, answers, then settles", `A facilitator verifies the authorization, the server runs the request, and the payment settles on chain only when the response succeeds; the receipt rides back in a PAYMENT-RESPONSE header. A failed x402 call is not charged; a payment that lands late is repaid after on-chain proof. ${SETTLE_FIRST_SENTENCE}`],
 ];
 

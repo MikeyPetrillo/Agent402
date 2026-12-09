@@ -39,6 +39,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { readFileSync, readdirSync } from "node:fs";
 import { stripTags } from "./lib/html-text.js";
 import { srcFiles } from "./lib/src-files.js";
+import { JSDOM } from "jsdom";
 
 const ROOT = new URL("../", import.meta.url);
 const TOKEN_FILE = "src/ledger-chrome.js";
@@ -269,7 +270,31 @@ function checkControlsAndFocus() {
   // (a main, pre, nav or footer tag) is read as markup by every HTML reader that slices a page.
   const cssText = (tokenSrc.match(/export const LEDGER_CSS = `([\s\S]*?)`;/) || [, ""])[1];
   ok(cssText.length > 1000 && !/<\/?(main|pre|nav|footer|script|style|body)\b/.test(cssText), "the shared stylesheet names no landmark or block tag as markup");
+  // A printed page never leaves a reveal section faded, and an anchor jumped
+  // to lands below the sticky nav on every page (the shared stylesheet).
+  ok(/@media print \{ \.ml-reveal \{ opacity: 1 !important; transform: none !important;/.test(cssText), "the shared stylesheet shows every .ml-reveal section in print");
+  ok(/\[id\] \{ scroll-margin-top: calc\(var\(--nav-h, 67px\) \+ 16px\); \}/.test(cssText), "the shared stylesheet keeps a jumped-to anchor below the sticky nav");
   const chromeJs = readFileSync(new URL("assets/js/site-chrome.js", ROOT), "utf8");
+  // Sideways-scrolling tables on the pages that ship them (the tool page's
+  // .tp-tw, the skill pages' .sk-scroll and .sk-tt-wrap) are reached by
+  // keyboard: an overflowing one gets tabindex=0, role=region and a label;
+  // one that fits gets none of it. Each class is one a page module renders.
+  {
+    const start = chromeJs.indexOf("(function(){function mark(){");
+    const block = chromeJs.slice(start, chromeJs.indexOf("})();", start) + 5);
+    const dom = new JSDOM('<!doctype html><body><div class="tp-tw" id="a"></div><div class="sk-scroll" id="b"></div><div class="sk-tt-wrap" id="c"></div><div class="tp-tw" id="fits"></div></body>', { runScripts: "outside-only" });
+    const w = dom.window;
+    for (const id of ["a", "b", "c", "fits"]) { const el = w.document.getElementById(id); Object.defineProperty(el, "scrollWidth", { value: id === "fits" ? 100 : 900 }); Object.defineProperty(el, "clientWidth", { value: 100 }); }
+    w.eval(block);
+    const got = ["a", "b", "c"].map((id) => w.document.getElementById(id));
+    const fits = w.document.getElementById("fits");
+    ok(start > 0 && got.every((el) => el.getAttribute("tabindex") === "0" && el.getAttribute("role") === "region" && /scrolls sideways/.test(el.getAttribute("aria-label") || "")) && !fits.hasAttribute("tabindex") && !fits.hasAttribute("role"),
+      `an overflowing .tp-tw, .sk-scroll and .sk-tt-wrap get tabindex=0, role=region and a label; one that fits gets none (${got.map((el) => `${el.className}:${el.getAttribute("tabindex")}/${el.getAttribute("role")}`).join(", ")})`);
+    const pageSrc = srcFiles().filter((f) => f.endsWith(".js")).map((f) => readFileSync(new URL(`src/${f}`, ROOT), "utf8"));
+    const used = (cls) => pageSrc.some((t) => new RegExp(`class="${cls}"`).test(t));
+    const listed = (chromeJs.match(/querySelectorAll\('pre, ([^']+)'\)/) || [, ""])[1].split(",").map((x) => x.trim().replace(/^\./, "")).filter(Boolean);
+    ok(listed.length > 0 && listed.filter((c) => c !== "pg-table-wrap" && c !== "gp-tw" && c !== "wx-scroll" && c !== "tablewrap").every(used), `every scroller class site-chrome.js reads is one a page renders (${listed.join(", ")})`);
+  }
   ok(/window\.a402CodeBlocks=function/.test(chromeJs) && /setAttribute\('aria-live','polite'\)/.test(chromeJs) && /btn\.type='button'/.test(chromeJs), "site-chrome.js adds a real copy button and a polite live region to every code block");
 }
 

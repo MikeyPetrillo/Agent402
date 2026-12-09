@@ -11,7 +11,7 @@ Two tiers of audio transcription, paywalled via x402. Provide a URL to an audio 
 
 | Endpoint | Price | Model | Max duration |
 |---|---|---|---|
-| `POST /api/transcribe` | $0.028 | `gpt-transcribe` | 4 min |
+| `POST /api/transcribe` | $0.020 | `gpt-transcribe` | 4 min |
 | `POST /api/transcribe-pro` | $0.10 | `gpt-transcribe` | 10 min |
 
 Both tiers run the same model and differ only in the duration cap.

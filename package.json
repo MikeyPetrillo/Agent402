@@ -1,6 +1,6 @@
 {
   "name": "agent402",
-  "version": "2.27.3",
+  "version": "2.27.4",
   "private": true,
   "description": "Agent402 is the payment and trust layer for agentic commerce: agents find, pay for and verify paid calls to Agent402, across x402 and MPP, with signed receipts on successful direct calls. Agent402.Tools is the open-source, self-hostable x402 + MCP server: 500+ ready tools and 80+ skill packs on the same rails, a crawled index and router for outside x402 sellers, plus a pay-per-crawl tollbooth. Run free, or charge per call over x402 (USDC on Base, Solana, Polygon, Arbitrum, Monad, Celo, Avalanche, Sei, OP Mainnet, Arc, Ink, Stellar & Algorand - plus USDG on Robinhood Chain). 14 chains supported.",
   "main": "src/server.js",
@@ -61,7 +61,7 @@
     "@aws/fiat-extension-for-x402": "1.0.2",
     "@jimp/core": "^2.3.0",
     "@modelcontextprotocol/node": "2.1.2",
-    "@modelcontextprotocol/server": "2.4.0",
+    "@modelcontextprotocol/server": "2.5.0",
     "@mozilla/readability": "^0.6.0",
     "@payai/facilitator": "^2.4.6",
     "@solana-program/compute-budget": "0.19.0",
@@ -86,7 +86,7 @@
     "jimp": "^2.3.0",
     "jpeg-js": "^0.4.4",
     "js-sha3": "^0.16.0",
-    "js-yaml": "^5.5.0",
+    "js-yaml": "^5.5.1",
     "jsdom": "^31.0.1",
     "jsqr": "^1.4.0",
     "libpg-query": "18.3.0",
@@ -99,20 +99,20 @@
     "pg": "^8.23.1",
     "playwright": "^1.65.1",
     "pngjs": "^7.0.0",
-    "posthog-node": "^6.2.1",
+    "posthog-node": "^6.8.3",
     "pptxgenjs": "4.0.1",
     "qrcode": "^1.5.4",
     "railway": "3.19.0",
     "redis": "^6.4.0",
-    "stripe": "^23.2.0",
+    "stripe": "^23.3.0",
     "tesseract.js": "^7.0.0",
     "turndown": "^7.2.5",
-    "undici": "8.14.0",
+    "undici": "8.14.1",
     "viem": "2.58.10",
     "write-excel-file": "4.1.1"
   },
   "optionalDependencies": {
-    "libheif-js": "1.23.5"
+    "libheif-js": "1.23.7"
   },
   "overrides": {
     "qs": "6.16.1",
@@ -147,7 +147,7 @@
     "ox": "0.14.67"
   },
   "devDependencies": {
-    "@modelcontextprotocol/client": "2.4.0",
+    "@modelcontextprotocol/client": "2.5.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "typescript": "7.0.2"
   }

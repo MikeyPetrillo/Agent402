@@ -153,6 +153,8 @@ if (runsSoloChecks(SHARD)) {
     judgeReadableName: (s) => screen.judgeReadableName(s),
     judgeReadableListing: (s) => screen.judgeReadableListing({ host: s, slug: s, description: s, tags: [s, s] }),
     readsAsRoutingDirective: (s) => screen.readsAsRoutingDirective(s),
+    // Every reading of a text, as the seller-name rule reads a name in each.
+    distinctForms: (s) => screen.distinctForms(s),
     fieldsAtEdges: (s) => screen.fieldsAtEdges(s, s, s),
     // Two fields read as one word where they meet, then as a directive.
     fieldsGlued: (s) => screen.readsAsRoutingDirective(screen.fieldsGlued(s, s)),

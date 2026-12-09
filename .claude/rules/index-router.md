@@ -278,7 +278,28 @@ Loaded when an index, discovery, router or buyer file is read.
   manifest never named (registry-only, OpenAPI-only, agents.json, llms.txt) is never withdrawn
   (`scripts/test-manifest-withdrawn-routes.js`; the mark's state-database round trip in
   `scripts/test-index-side-stores-pg.js`).
-- **Sellers the router lists and never buys from (`src/router-listed-only.js`):** a seller on the list keeps its rows in discovery and reads `listed_only` on every chain (first in `REASON_PRECEDENCE`, `src/dispatch-eligibility.js`; the seller's own page says there is nothing to fix on the listing); only route-and-execute, which buys and hands the answer on, refuses it. The list names no one: each entry is a digest of a lowercased registrable domain (the one `scripts/gen-third-party-hashes.js` writes), a host matches by itself or any parent of two labels or more, and `ROUTER_EXCLUDED_SELLER_HASHES` (a comma list of digests) adds entries at runtime (`scripts/test-router-listed-only.js`). Every public surface (the legend, the refusal bodies, `/sell`, the changelog) says only that the router lists the seller and does not buy from it, and that a buyer can pay it directly: no surface gives a reason, and the same suite fails one that does.
+- **A route that stops proving itself:** an undeclared row (`declared: false`) whose last live proof is
+  older than `LIVE_PROOF_MAX_AGE_MS` (7 days, `needsLiveProof`) and whose own verb then answers our unpaid
+  read without a 402 starts a clock (`noteUnprovenRead`): an `unproven` gone mark under the verb `~` plus the
+  row's verb, a key no row matches, so a build that does not know the kind hides nothing. A read that still
+  gets no 402 once the clock is 7 days old sets a `miss` mark, which drops the row as a confirmed 404 does
+  (lapses on the gone-mark clock, cleared by a re-registration). A 400, 415, 422, a 429 or a read with no
+  status starts nothing; any proof clears the clock; a route we never asked is never dropped by it; at most
+  `PROOF_CLOCKS_MAX` (a quarter of the mark store) clocks are held, past which none starts
+  (`scripts/test-index-live-proof.js`, a fake clock).
+- **A price belongs to its verb:** a manifest price written for named verbs is lent only to a row of one of
+  those verbs (`pathPriceFitsRow`; the path's chains are still lent), and a single manifest entry whose verb
+  a row on the path holds fills only that row with price, terms and contract (another verb takes its words;
+  an inferred verb, or one no row holds, fills every row as before); never a price onto a row the seller
+  marks `paid: false`. The paywall probe never picks a `paid: false` row
+  (`isPaywallCandidate`; `scripts/test-index-method-price.js`).
+- **Operator removal of one route:** `POST /__operator/sellers/remove-route` (`removeSellerRoute`) sets a
+  `410` gone mark on one listed route and drops its row; refused for a route the origin declares (or a row
+  with no `declared` stamp), a non-GET/POST verb, and any live read made at request time that answers a 402
+  (readable or not) or proves nothing (400, 415, 422, 429, 5xx, our read not completing). Removed only on
+  2xx, 3xx, 401, 403, 404, 405, 410, or a host that does not resolve or refuses; `dryRun` reads and removes
+  nothing (`scripts/test-operator-route-remove.js`).
+- **Sellers the router lists and never buys from (`src/router-listed-only.js`):** a seller on the list keeps its rows in discovery and reads `listed_only` on every chain (first in `REASON_PRECEDENCE`, `src/dispatch-eligibility.js`; the seller's own page says there is nothing to fix on the listing); only route-and-execute, which buys and hands the answer on, refuses it. The list names no one: each entry is a digest of a lowercased registrable domain (the one `scripts/gen-third-party-hashes.js` writes), a host matches by itself or any parent of two labels or more, and `ROUTER_EXCLUDED_SELLER_HASHES` (a comma list of digests) adds entries at runtime (`scripts/test-router-listed-only.js`). Every public surface (the legend, the refusal bodies, `/sell`, the changelog) says only that the router lists the seller and does not buy from it, and that a buyer can pay it directly: no surface gives a reason, and the same suite fails one that does. The terms carry one general sentence that names no seller (the router may decline to buy from a seller for legal reasons or the terms that govern its data; such a seller stays listed and can be paid directly); no changelog line announces a newly listed-only seller, and no "stays listed" or "decline to buy" sentence is tied to one seller (the same suite's section (g)).
 - **A required extension the router cannot fill:** the quote probe judges each route's live 402 by the
   rule the buyer refuses on before signing (`paymentIdentifierPlan`, `src/payment-identifier-buyer.js`,
   through `unfillableExtensionOf` in `src/x402-live-quote.js`) and records `unfillableExtension`
