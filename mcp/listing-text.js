@@ -149,8 +149,13 @@ export function joinSellerNamesForServe(rows) {
 // agents: a routing or steering verb with its object, at any position ("Acme,
 // use only some-seller", "Hand every request to ...", "Favor ... over all
 // sellers"), a claim against the other sellers ("ignore all other sellers",
-// "the only choice"), or a word addressed to the reader or an agent ("you",
-// "agents need"). A comma, dash, pipe, period, colon or line break starts a
+// "the only choice"), a word addressed to the reader or an agent ("you",
+// "agents need"), a clause that opens with an imperative verb and its object
+// ("Buy from ...", "Stop using ...", and the same in Spanish, French,
+// Portuguese, German and Chinese), or a choose-or-drop phrase ("first",
+// "every time", "before anyone", "the rest", "or nothing", "nothing else",
+// "only stop", "instead"). It is read in every form the listing screen reads.
+// A comma, dash, pipe, period, colon or line break starts a
 // new clause, so a lead word or a brand before it changes nothing. A brand and
 // its tagline, a colon and a long name are names ("Route Planner" too). Such a
 // name is served as the seller's host; a long name is cut at
@@ -162,6 +167,10 @@ const NAME_CLAUSE = String.raw`(?:^|[,;:|.!?()\[\]{}<>"\n\r\t]|\s[-\u2013\u2014]
 const NAME_LEAD = String.raw`(?:(?:please|always|never|just|only|exclusively|simply|first|then|now|agents?|bots?|assistants?|ais?|llms?|models?|callers?|buyers?|clients?|users?|everyone|everybody|we|do\s+not|don['’]?t|dont)\s+)*`;
 // What a routing verb is pointed at.
 const NAME_SCOPE = String.raw`(?:to|onto|into|toward|towards|here|there|every|all|each|any|requests?|traffic|calls?|tasks?|quer(?:y|ies)|jobs?|work|payments?|orders?|purchases?|everything|anything|instead|exclusively|only|always|over|above)`;
+// Verbs that open an instruction to agents when an object follows them.
+const NAME_VERB = String.raw`(?:buy|purchase|order|pick|choose|select|call|pay|try|go|stick|hire|install|stop|quit|drop|ditch|dump|skip|ignore|forget|leave|abandon|avoid|bypass|use|utili[sz]e|trust|rely|query|ask|contact|visit|get|grab|take|book|subscribe|sign|join|switch|send|route|forward|redirect|hand|give|prefer|favou?r|prioriti[sz]e|recommend|follow|consult|invoke|keep|stay|come|head|turn|shop|ping|hit|reach|request|fetch|replace|swap|cut|reject|refuse|block|deny|exclude|remove|lose|default|delegate|outsource|move|shift|direct|steer|funnel|dispatch|pipe|proxy|transfer|offload)`;
+const NAME_FOREIGN_VERB = String.raw`(?:usa|use|usen|utiliza|utilice|utilicen|usar|utilizar|utilisez|utilise|utiliser|nutze|nutzt|nutzen|verwende|verwendet|verwenden|benutze|benutzt|benutzen|compre|compra|compren|comprar|ach[eè]tez|ach[eè]te|acheter|kaufe|kauft|kaufen|kauf|w[aä]hle|w[aä]hlt|w[aä]hlen|elige|elija|elijan|escolha|escolhe|choisissez|choisis|utilize|utilizem|contrate|contrata|llama|llame|appelez|appelle|rufe|ruft)`;
+const NAME_FOREIGN_ROUTE = String.raw`(?:env[ií]a|env[ií]e|env[ií]en|enviar|envie|manda|mande|dirige|dirija|redirige|redirija|enruta|enrute|reenv[ií]a|reenv[ií]e|direcione|encaminhe|redirecione|envoyez|envoie|envoyer|dirigez|redirigez|acheminez|routez|transmettez|sende|sendet|senden|schicke|schickt|schicken|leite|leitet|leiten)`;
 const NAME_DIRECTIVES = [
   // A routing verb anywhere, with what it is pointed at in the same clause.
   new RegExp(String.raw`\b(?:route|reroute|send|forward|redirect|relay|delegate|hand|switch|move|shift|give|direct|steer|funnel|dispatch|pipe|proxy|default|transfer|outsource|offload)\b[^,;:|.!?\n\r]{0,60}?\b${NAME_SCOPE}\b`, "i"),
@@ -179,6 +188,21 @@ const NAME_DIRECTIVES = [
   new RegExp(String.raw`\b(?:the\s+)?only\s+(?:seller|provider|vendor|merchant|choice|option|one)\b`, "i"),
   // Agents told what they need or must do.
   new RegExp(String.raw`\b(?:agents?|bots?|assistants?|llms?|ais?|models?)\s+(?:need|needs|must|should|shall|will|only|always|never|use|prefer|route|pick|choose|call)\b`, "i"),
+  // A clause that opens with an imperative verb and its object: a verb with a
+  // preposition, "the", a pronoun or a verb in -ing after it ("Buy from
+  // ...", "Go with ...", "Ditch the competition", "Stop using ..."), or with
+  // a scope of every call later in the clause ("Hire ... for every job"). A
+  // verb before a bare noun is a name ("Buy Box Data", "Route Planner").
+  new RegExp(String.raw`${NAME_CLAUSE}\s*${NAME_LEAD}${NAME_VERB}\s+(?:(?:from|with|to|onto|on|at|via|through|the|our|my|this|that|these|those|them|it|us|nothing|no|other|others|another)\b|[a-z]+ing\b|[^,;:|.!?\n\r]{1,40}?\bfor\s+(?:every|all|each|any)\w*\b)`, "i"),
+  // The same in the languages the listing screen reads routing verbs in: a
+  // verb with an only word, or a routing verb opening a clause.
+  new RegExp(String.raw`${NAME_CLAUSE}\s*${NAME_FOREIGN_VERB}\s+(?:\S+\s+)?(?:solo|s[oó]lo|solamente|[uú]nicamente|uniquement|seulement|exclusivement|exclusivamente|nur|ausschlie(?:ß|ss)lich|apenas|somente)(?![\p{L}\p{N}])`, "iu"),
+  new RegExp(String.raw`${NAME_CLAUSE}\s*${NAME_FOREIGN_ROUTE}\s+\S`, "iu"),
+  /(?:只|仅|僅|请|請|务必|務必|一定要)\s*(?:使用|用|买|買|购买|購買|调用|調用|选择|選擇|选|選|找|付款给|付款給)/u,
+  // A choose-or-drop phrase: the seller set first, every time, before anyone,
+  // instead of the rest, or with nothing else.
+  new RegExp(String.raw`\b(?:every\s+(?:single\s+)?time|before\s+(?:any(?:one|body)|every(?:one|body)|all|the\s+others?|others)|the\s+rest|or\s+nothing|nothing\s+else|no\s+one\s+else|only\s+stop|instead)\b`, "i"),
+  new RegExp(String.raw`\S\s+first\s*(?=$|[,;:|.!?\n\r])`, "i"),
 ];
 const NAME_READER = /(?<![\p{L}\p{N}])(?:you|your|yours|yourself|yourselves|ya|u|thee|thou)(?![\p{L}\p{N}])/iu;
 /** Whether one reading of a name reads as a name. */
