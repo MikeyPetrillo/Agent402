@@ -76,7 +76,12 @@ const RENDERED = {
   const { termsPage } = await import("../src/terms.js");
   const { privacyPage } = await import("../src/privacy.js");
   const { dpaPage } = await import("../src/dpa.js");
-  const SWITCHES = ["CREDITS_SALES", "MCP_OAUTH", "WEB_BOT_AUTH", "UPSTREAM_KEY"];
+  // Reports of child sexual exploitation have their own address on both pages
+  // (the trusted-flagger channel), beside the general abuse address.
+  for (const [page, html] of [["terms", termsPage("https://agent402.tools")], ["privacy", privacyPage("https://agent402.tools")]]) {
+    ok(/Report child sexual exploitation to\s+<a href="mailto:safety@agent402\.tools">safety@agent402\.tools<\/a>\./.test(html) && html.includes('href="mailto:help@agent402.tools"'), `${page}: names safety@agent402.tools for child sexual exploitation reports, beside help@`);
+  }
+  const SWITCHES =["CREDITS_SALES", "MCP_OAUTH", "WEB_BOT_AUTH", "UPSTREAM_KEY"];
   // The /privacy item about a buyer's own key is written from the served
   // catalog (the tools that take one), so the render is handed a catalog that
   // holds one: without it the item is empty and its text is pinned by nothing.
