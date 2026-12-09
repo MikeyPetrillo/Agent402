@@ -91,6 +91,7 @@ if (a[0] === "pr" && a[1] === "view") {
   if (j.includes("headRefOid")) out(process.env.STUB_SHA);
   if (j.includes("isCrossRepository")) out("false");
   if (j.includes("headRefName")) out("dev");
+  if (j.includes("author")) out("false");
   if (j.includes("statusCheckRollup")) out("CodeQL=SUCCESS");
   if (j.includes("mergeCommit")) out(fs.existsSync(path.join(D, "merged")) ? process.env.STUB_MERGE : "");
 }
@@ -112,6 +113,12 @@ if (a[0] === "api" && /\\/issues\\/\\d+\\/comments\\?per_page=100$/.test(a[1]) &
 }
 process.stderr.write("stub gh: unexpected " + j + "\\n"); process.exit(2);
 `;
+const GIT = (realGit) => `#!/bin/sh
+# The checkout merge-on-green.sh runs from is at the PR's head (STUB_LOCAL_HEAD overrides).
+if [ "$1 $2 $3 $4" = "rev-parse --verify --quiet HEAD" ]; then echo "\${STUB_LOCAL_HEAD:-$STUB_SHA}"; exit 0; fi
+exec "${realGit}" "$@"
+`;
+const REAL_GIT = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
 const CURL = `#!/bin/sh
 case "$*" in *gateway-status*) echo '{"ledgerDeadLetter":{"status":"ok"}}' ;; *health*) echo '{"build":"${MERGE.slice(0, 7)}"}' ;; esac
 `;
@@ -122,7 +129,7 @@ function mog(comments, args = [], later = {}) {
   copyFileSync(fileURLToPath(new URL("./lib/snare-verdict.js", import.meta.url)), join(cwd, "scripts", "lib", "snare-verdict.js"));
   writeFileSync(join(cwd, "package.json"), '{"type":"module"}\n');
   writeFileSync(join(cwd, "scripts", "sync-dev-branch.sh"), "echo dev-sync-stub\n");
-  for (const [n, body] of [["gh", GH], ["curl", CURL], ["sleep", "#!/bin/sh\n"]]) { writeFileSync(join(bin, n), body); chmodSync(join(bin, n), 0o755); }
+  for (const [n, body] of [["gh", GH], ["git", GIT(REAL_GIT)], ["curl", CURL], ["sleep", "#!/bin/sh\n"]]) { writeFileSync(join(bin, n), body); chmodSync(join(bin, n), 0o755); }
   // A string is written as gh's raw output (pages concatenated); undefined is a failed read.
   if (comments !== undefined) writeFileSync(join(stubs, "comments"), typeof comments === "string" ? comments : JSON.stringify(comments));
   // later[n]: what the nth read of the comments serves instead.
