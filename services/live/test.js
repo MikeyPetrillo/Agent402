@@ -297,6 +297,18 @@ const A = "0x" + "a".repeat(40), B = "0x" + "b".repeat(40), C = "0x" + "c".repea
   ok(button && !/\bstyle=/.test(button) && /class="choices"/.test(button)
     && /footer \.choices:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--accent\)[^}]*outline-offset:\s*2px/.test(html),
     `the analytics choices button shows a focus ring on keyboard focus (${button})`);
+  // "all: unset" on the button also unsets the hidden attribute's display:
+  // none, so the page's style hides a hidden button itself (the Global Privacy
+  // Control case leaves the attribute set). The rule is read from the page's
+  // stylesheet: a [hidden] rule on the button whose display is none, at least
+  // as specific as the rule that unsets it.
+  const css = [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map((m) => m[1].replace(/\/\*[\s\S]*?\*\//g, "")).join("\n");
+  const rules = [...css.matchAll(/([^{}]+)\{([^}]*)\}/g)].map((m) => ({ selectors: m[1].split(",").map((x) => x.trim()), body: m[2] }));
+  const unsets = rules.filter((r) => r.selectors.includes("footer .choices") && /(?:^|;)\s*all:\s*unset/.test(r.body));
+  const hides = rules.filter((r) => r.selectors.some((x) => /^(?:footer \.choices\[hidden\]|footer \.choices\[data-analytics-choices\]\[hidden\]|\[data-analytics-choices\]\[hidden\])$/.test(x))
+    && /(?:^|;)\s*display:\s*none\s*(?:!important\s*)?(?:;|$)/.test(r.body.trim()));
+  ok(button.includes(" hidden") && unsets.length === 1 && hides.length >= 1,
+    `the hidden analytics choices button is not displayed: the stylesheet sets display none on it while hidden (${hides.length} rule(s))`);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
