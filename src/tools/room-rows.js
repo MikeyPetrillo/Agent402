@@ -108,10 +108,10 @@ function viewFrom(statements) {
 
 // A property's name after a room's name in a title: "Oceanfront Suite - Sample Resort".
 const PROPERTY_WORD = /\b(?:resorts?|hotels?|inn|lodge|motel|club|spa|plaza|towers?|retreat|marina|condominiums?)\b/i;
-const SUFFIX = /\s+(?:[-|\u2013\u2014]|::)\s+([^-|\u2013\u2014]{1,120})$/;
+const SUFFIX = /(?<!\s)\s+(?:[-|\u2013\u2014]|::)\s+([^-|\u2013\u2014]{1,120})$/;
 /** A row's name without the property's name after it or a "sleeps (8)" note in it. */
 export function cleanRoomName(raw, title = "") {
-  let name = String(raw || "").replace(/\s*\bsleeps\s*(?:up to\s*)?\(?\s*\d{1,2}\s*\)?/i, " ").replace(/\s{2,}/g, " ").trim();
+  let name = String(raw || "").replace(/(?<!\s)\s*\bsleeps\s*(?:up to\s*)?(?:\(\s*)?\d{1,2}\s*\)?/i, " ").replace(/\s{2,}/g, " ").trim();
   const titleTail = SUFFIX.exec(String(title || "").trim())?.[1]?.trim().toLowerCase();
   for (let i = 0; i < 2; i++) {
     const m = SUFFIX.exec(name);
@@ -307,7 +307,7 @@ export function discountsOf(statements) {
     if (!m) continue;
     const dollars = m[1] ?? m[3], pct = m[2] ?? m[4];
     const per = unitAfter(s.slice(m.index + m[0].length));
-    const label = s.slice(0, m.index).replace(/[\s:,\-\u2013]+$/, "").replace(/^.*[.!?]\s+/, "").trim().slice(-80) || s.slice(m.index + m[0].length).replace(/^[\s:,]+/, "").trim().slice(0, 80);
+    const label = s.slice(0, m.index).replace(/(?<![\s:,\-\u2013])[\s:,\-\u2013]+$/, "").replace(/^.*[.!?]\s+/, "").trim().slice(-80) || s.slice(m.index + m[0].length).replace(/^[\s:,]+/, "").trim().slice(0, 80);
     const option = ratesIn(s)[0];
     out.push({ label: label || clip(s), amount: Number(dollars ?? pct), unit: pct != null ? "percent" : per ? `USD ${per}` : "USD", ...(option ? { option } : {}), quote: around(s, m.index) });
     if (out.length >= DISCOUNTS_MAX) break;
