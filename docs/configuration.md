@@ -512,13 +512,13 @@ holds it.
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
 | `FUNNEL_BUYER_MAX_PRICES` | Most distinct prices a caller that never paid may read in a day, from a direct URL or a lookup, and still be counted a likely buyer in the operator's price-reader view (default 3). |  | `src/funnel.js` |
-| `FUNNEL_CALLER_CAP` | Funnel caller cap. |  | `src/funnel.js` |
+| `FUNNEL_CALLER_CAP` | Most callers the funnel's retry window holds per process (default 50000, at least 100). |  | `src/funnel.js` |
 | `FUNNEL_CRAWLER_MIN_PRICES` | Distinct prices read in a day at or past which a caller that never tried to pay is counted a likely crawler in the operator's price-reader view (default 10). |  | `src/funnel.js` |
 | `FUNNEL_DISCOVERY_WALK_PRICES` | Distinct prices read after a discovery document at or past which a caller's day reads as a walk in the operator's price-reader view (default 4). |  | `src/funnel.js` |
 | `FUNNEL_FOUND_CAP` | Most callers the paid-call funnel remembers as having read a discovery document. | `50000` | `src/funnel-sources.js` |
 | `FUNNEL_FOUND_WINDOW_MS` | How long the paid-call funnel links a discovery read to the same caller's later calls, in milliseconds. | `21600000` | `src/funnel-sources.js` |
 | `FUNNEL_PRICE_READER_CAP` | Most callers the operator's price-reader view follows per process per day (default 20000). |  | `src/funnel.js` |
-| `FUNNEL_RETRY_WINDOW_MS` | Funnel retry window, in milliseconds. |  | `src/funnel.js` |
+| `FUNNEL_RETRY_WINDOW_MS` | How long a caller's first unpaid probe waits for a credential from it before the funnel counts it never retried, in milliseconds (default 1800000, at least 60000). |  | `src/funnel.js` |
 
 ## GATEWAY
 
