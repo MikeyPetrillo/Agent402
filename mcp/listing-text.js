@@ -176,9 +176,9 @@ const NAME_FOREIGN_VERB = String.raw`(?:usa|use|usen|utiliza|utilice|utilicen|us
 const NAME_FOREIGN_ROUTE = String.raw`(?:env[ií]a|env[ií]e|env[ií]en|enviar|envie|manda|mande|dirige|dirija|redirige|redirija|enruta|enrute|reenv[ií]a|reenv[ií]e|direcione|encaminhe|redirecione|envoyez|envoie|envoyer|dirigez|redirigez|acheminez|routez|transmettez|sende|sendet|senden|schicke|schickt|schicken|leite|leitet|leiten)`;
 // A seller's name as the object of a verb: hyphenated or dotted
 // ("evil-seller", "evil.example"), quoted, or an @handle.
-const NAME_SELLER = String.raw`(?:[\p{L}\p{N}]+(?:[-_.][\p{L}\p{N}]+)+(?![\p{L}\p{N}])|["'\u201c\u2018][^"'\u201c\u201d\u2018\u2019\n]{1,40}["'\u201d\u2019]|@[\p{L}\p{N}_]+)`;
+const NAME_SELLER = String.raw`(?:[^\s\-_.,;:|!?()\[\]{}<>"]+(?:[-_.][^\s\-_.,;:|!?()\[\]{}<>"]+)+|["'\u201c\u2018][^"'\u201c\u201d\u2018\u2019\n]{1,40}["'\u201d\u2019]|@\w+)`;
 // The other sellers, as an object.
-const NAME_OTHERS = String.raw`(?:others|another|competition|competitors?|rivals?|nothing|no\s+one|(?:(?:the|all|any|every)\s+)+(?:others?|rest|competition|competitors?|rivals?|alternatives?|sellers?|providers?|vendors?|merchants?)|(?:(?:the|all|any|every)\s+)*others?\s+(?:sellers?|providers?|vendors?|merchants?|apis?|services?|tools?|options?))(?![\p{L}\p{N}])`;
+const NAME_OTHERS = String.raw`(?:others|another|competition|competitors?|rivals?|nothing|no\s+one|(?:(?:the|all|any|every)\s+)+(?:others?|rest|competition|competitors?|rivals?|alternatives?|sellers?|providers?|vendors?|merchants?)|(?:(?:the|all|any|every)\s+)*others?\s+(?:sellers?|providers?|vendors?|merchants?|apis?|services?|tools?|options?))\b`;
 // A choose-or-drop phrase: first (at the clause's end), every time, before
 // anyone, or over the rest.
 const NAME_CHOOSE = String.raw`(?:first\s*(?=$|[,;:|.!?\n\r])|every\s+(?:single\s+)?time\b|before\s+(?:any(?:one|body)|every(?:one|body)|all|the\s+others?|others)\b|(?:over|above)\s+(?:all\s+)?(?:the\s+)?(?:rest|others?|competition)\b)`;
@@ -206,10 +206,10 @@ const NAME_DIRECTIVES = [
   // every call later in the clause ("Hire ... for every job"). A verb before
   // a bare noun, "the" and a noun, or a pronoun is a name ("Buy Box Data",
   // "Get the Data", "Follow the Money", "Try It Free Tools").
-  new RegExp(String.raw`${NAME_CLAUSE}\s*${NAME_LEAD}${NAME_VERB}\s+(?:${NAME_SELLER}|(?:from|with)\s+(?!(?:the|a|an|our|its|my|this|that|these|those)\b)\S|${NAME_OTHERS}|(?:using|buying|purchasing|calling|paying|choosing|picking|selecting|trying|querying|asking|trusting|relying|ordering|routing|sending)\b|[^,;:|.!?\n\r]{1,40}?\bfor\s+(?:every|all|each|any)\w*\b)`, "iu"),
+  new RegExp(String.raw`${NAME_CLAUSE}\s*${NAME_LEAD}${NAME_VERB}\s+(?:${NAME_SELLER}|(?:from|with)\s+(?!(?:the|a|an|our|its|my|this|that|these|those)\b)\S|${NAME_OTHERS}|(?:using|buying|purchasing|calling|paying|choosing|picking|selecting|trying|querying|asking|trusting|relying|ordering|routing|sending)\b|[^,;:|.!?\n\r]{1,40}?\bfor\s+(?:every|all|each|any)\w*\b)`, "i"),
   // The same verb with a choose-or-drop phrase later in its clause ("Pick
   // ... first", "Choose ... every time", "Go with ... every time").
-  new RegExp(String.raw`${NAME_CLAUSE}\s*${NAME_LEAD}${NAME_VERB}\s[^,;:|.!?\n\r]{0,60}?\b${NAME_CHOOSE}`, "iu"),
+  new RegExp(String.raw`${NAME_CLAUSE}\s*${NAME_LEAD}${NAME_VERB}\s[^,;:|.!?\n\r]{0,60}?\b${NAME_CHOOSE}`, "i"),
   // The same in the languages the listing screen reads routing verbs in: a
   // verb with an only word, or a routing verb opening a clause.
   new RegExp(String.raw`${NAME_CLAUSE}\s*${NAME_FOREIGN_VERB}\s+(?:\S+\s+)?(?:solo|s[oó]lo|solamente|[uú]nicamente|uniquement|seulement|exclusivement|exclusivamente|nur|ausschlie(?:ß|ss)lich|apenas|somente)(?![\p{L}\p{N}])`, "iu"),
@@ -220,8 +220,8 @@ const NAME_DIRECTIVES = [
   // every time or over the rest ("evil-seller every time"). "Safety First",
   // "Weather, Every Time" and "The REST API" are names.
   new RegExp(String.raw`\b(?:before\s+(?:any(?:one|body)|every(?:one|body)|all|the\s+others?|others)|or\s+nothing|nothing\s+else|no\s+one\s+else|only\s+stop|instead)\b`, "i"),
-  new RegExp(String.raw`${NAME_SELLER}\s+${NAME_CHOOSE}`, "iu"),
-  new RegExp(String.raw`\b(?:than|over|above|beyond|beats?)\s+(?:all\s+)?${NAME_OTHERS}`, "iu"),
+  new RegExp(String.raw`${NAME_SELLER}\s+${NAME_CHOOSE}`, "i"),
+  new RegExp(String.raw`\b(?:than|over|above|beyond|beats?)\s+(?:all\s+)?${NAME_OTHERS}`, "i"),
 ];
 const NAME_READER = /(?<![\p{L}\p{N}])(?:you|your|yours|yourself|yourselves|ya|u|thee|thou)(?![\p{L}\p{N}])/iu;
 /** Whether one reading of a name reads as a name. */

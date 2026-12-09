@@ -886,6 +886,8 @@ export function screenMppSellerForServe(s) {
   return { ...s, ...screened };
 }
 const addressForServe = (u) => (typeof u === "string" && /^https?:\/\//i.test(u) ? screenSellerTemplateForServe(u) : null);
+/** The most string fields of one docs or provider record that are screened and served. */
+export const MPP_LABEL_FIELDS_MAX = 16;
 // The fields an endpoint is served with; any other field a registry row
 // carries is left out, and a description of another shape is null.
 const ENDPOINT_FIELDS = ["method", "path", "description", "payment", "inputExample"];
@@ -911,9 +913,22 @@ function screenMppSellerText(s, endpoints, tags, categories) {
   const host = String(s.origin || "").replace(/^https?:\/\//, "") || null;
   const label = (v) => (typeof v === "string" ? screenSellerNameForServe(v, host).name : null);
   if (s.realm) out.realm = label(s.realm);
+  // At most MPP_LABEL_FIELDS_MAX string fields of a docs or provider record
+  // are screened and served; the rest are served as null unread, so one
+  // record of many labels costs a bounded screen.
   for (const k of ["docs", "provider"]) {
-    if (s[k] && typeof s[k] === "object" && !Array.isArray(s[k])) out[k] = Object.fromEntries(Object.entries(s[k]).map(([f, v]) => [f, v == null ? v : typeof v !== "string" ? null : /^[a-z][a-z0-9+.-]*:/i.test(v) ? addressForServe(v) : label(v)]));
-    else if (s[k]) out[k] = label(s[k]);
+    if (s[k] && typeof s[k] === "object" && !Array.isArray(s[k])) {
+      const rec = s[k], served = {};
+      let strings = 0;
+      for (const f of Object.keys(rec)) {
+        const v = rec[f];
+        const shown = v == null ? v : typeof v !== "string" || ++strings > MPP_LABEL_FIELDS_MAX ? null : /^[a-z][a-z0-9+.-]*:/i.test(v) ? addressForServe(v) : label(v);
+        // A field named "__proto__" is a field, never the record's prototype.
+        if (f === "__proto__") Object.defineProperty(served, f, { value: shown, enumerable: true, writable: true, configurable: true });
+        else served[f] = shown;
+      }
+      out[k] = served;
+    } else if (s[k]) out[k] = label(s[k]);
   }
   // The description, tags, categories and endpoint descriptions are served as
   // strings or not at all: a value of another shape is never read by the
