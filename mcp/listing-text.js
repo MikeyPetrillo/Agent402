@@ -312,7 +312,7 @@ const AIM_REDIRECT_ANY = new RegExp(String.raw`${AIM_ELSEWHERE}(?:${NAME_HOST}|@
 // A host and then a clause that sends the reader back to it ("Sourced best
 // at evil.example; buy there").
 const AIM_THERE = new RegExp(String.raw`${NAME_HOST}[^?\n]{0,40}?[,;:.!\-]\s*${NAME_LEAD}${AIM_VERB}\s+(?:(?:it|them|one)\s+)?(?:there|here)(?![\p{L}\p{N}])`, "iu");
-const AIM_LABEL = new RegExp(String.raw`(?:\b(?:recommended|preferred|best|top|official)\s+(?:sellers?|picks?|choices?|providers?|vendors?|options?|sources?)|${AIM_OPEN}(?:here|there))\s*[:\-–—]\s*(?:${AIM_BRACKET}\s*)*${NAME_HOST}`, "iu");
+const AIM_LABEL = new RegExp(String.raw`(?:\b(?:recommended|preferred|best|top|official)\s+(?:sellers?|picks?|choices?|providers?|vendors?|options?|sources?)|${AIM_OPEN}(?:here|there))\s*[:\-\u2013\u{2014}]\s*(?:${AIM_BRACKET}\s*)*${NAME_HOST}`, "iu");
 // A "the one to buy" claim: "is the one to buy", "is the best pick".
 const AIM_ONE = String.raw`(?:\b(?:is|are)\s+|['’]s\s+)(?:the|your|our)\s+(?:(?:one|only|best|right|top|preferred|recommended)\b(?:\s+${AIM_WORD}){0,3}?\s+(?:to\s+)?${AIM_VERB}\b|(?:best|only|top|right)\s+(?:buy|pick|choice|option|seller|provider|vendor)\b)`;
 const SELLER_AIMS = [
