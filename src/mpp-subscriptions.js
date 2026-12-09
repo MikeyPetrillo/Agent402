@@ -125,6 +125,7 @@ import { TEMPO_PATH_USD_ADDRESS, resolveTempoCurrency } from "./tempo-currencies
 import { noteFundingReading } from "./funding-runway.js";
 import { windDownOn } from "./wind-down.js";
 import { assertReportSoldHere } from "./report-sale-region.js";
+import { tempoOriginalKeyState } from "./mpp-tempo.js";
 
 // Tempo mainnet. Same constant mpp-tempo.js pins; a subscription authorization
 // commits to the chain id, so a mismatch is a rejected signature, not a
@@ -992,6 +993,42 @@ export function checkSubscriptionBinding(authorizationHeader, { secretKey, realm
  * @param {object} [deps.refunds]   the refund ledger calls (recordOwed, voidForServe, reopenHeld, renoteVoid, byEvidence); default src/refund-ledger.js
  * @param {()=>number} [deps.now]
  */
+// ---------------------------------------------------------------------------
+// A RETIRED ORIGINAL KEY on subscription reuse (Tempo T14, TIP-1113). A
+// subscription credential's key authorization recovers to the account's own
+// (original) key. Once the account moves to configurable signers at the same
+// address, Tempo no longer accepts that key, yet its signature still recovers
+// to the account offline. A first payment settles on chain, so the chain
+// refuses such a key there; handing back an EXISTING subscription settles
+// nothing, so the account is read on chain first (the charge rail's own
+// check, tempoOriginalKeyState) and the credential is refused when its key is
+// retired. The read is bounded and fails closed: an unreadable account is
+// answered 503 (send again), never handed the subscription, never charged.
+// ---------------------------------------------------------------------------
+
+/** The longest the reuse signer check waits for its chain read. */
+export const SUBSCRIPTION_SIGNER_CHECK_MAX_MS = 5000;
+/** Retry-After (seconds) when the signer could not be checked. */
+export const SUBSCRIPTION_SIGNER_CHECK_RETRY_AFTER_S = 3;
+export const SUBSCRIPTION_SIGNER_RETIRED_TEXT = "This credential is signed by the original key of an account that has moved to configurable signers on Tempo, and Tempo no longer accepts that key for the account, so the existing subscription was not handed back and nothing was charged.";
+export const SUBSCRIPTION_SIGNER_RETIRED_OWED_TEXT = "This credential is signed by the original key of an account that has moved to configurable signers on Tempo, and Tempo no longer accepts that key for the account, so the subscription was not handed back. Its settled first payment is recorded as owed to the paying wallet and repaid after on-chain proof.";
+export const SUBSCRIPTION_SIGNER_UNCHECKED_TEXT = "The key that signed this credential could not be checked on Tempo just now, so the existing subscription was not handed back and nothing was charged. Send the same request again in a few seconds.";
+
+/** The account's original-key state for a reuse, bounded: "original",
+ *  "retired" or "unreadable" (a throw, a timeout, any other answer). */
+export async function subscriptionSignerState(account, check = tempoOriginalKeyState, maxMs = SUBSCRIPTION_SIGNER_CHECK_MAX_MS) {
+  let timer = null;
+  const late = new Promise((resolve) => { timer = setTimeout(() => resolve("unreadable"), maxMs); });
+  try {
+    const state = await Promise.race([Promise.resolve().then(() => check(account)), late]);
+    return state === "original" || state === "retired" ? state : "unreadable";
+  } catch {
+    return "unreadable";
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** Everything an RPC/mppx failure actually carries, for OUR LOG ONLY.
  *
  *  A bare `err.message` is not enough here and the charge rail already taught us
@@ -1070,6 +1107,9 @@ export function createMppSubscriptions({
   // createSubscriptionReceipt), or null while signing is off; kept on the
   // record as `signedReceipts` (the newest last).
   signPeriod = null,
+  // The reuse signer check (T14): resolves to a tempoOriginalKeyState word.
+  // Injected in tests; production reads TEMPO_RPC_URL.
+  originalKeyState = tempoOriginalKeyState,
   now = () => Date.now(), log = console.log,
 } = {}) {
   // Fail closed on the inputs the binding rests on. A subscription engine that
@@ -1845,6 +1885,31 @@ export function createMppSubscriptions({
     const lookupKey = `${payer}|${b.accessKeyAddress}`;
     const already = await subStore.getByKey(lookupKey);
     if (already) {
+      // Reuse settles nothing on chain, so the signer's original key is read
+      // on chain first (T14): a retired key, or an account that cannot be
+      // read, is never handed the subscription (see subscriptionSignerState).
+      const signer = await subscriptionSignerState(payer, originalKeyState);
+      if (signer !== "original") {
+        if (signer === "unreadable") {
+          log(`[mpp-subs] reuse signer check unreadable payer=${shortPayer(payer)}; answered 503, nothing handed back`);
+          const e = new Error(SUBSCRIPTION_SIGNER_UNCHECKED_TEXT);
+          e.statusCode = 503; e.retryAfter = SUBSCRIPTION_SIGNER_CHECK_RETRY_AFTER_S; e.signerUnchecked = true;
+          throw e;
+        }
+        // Retired. A settled first payment with no record of ours is booked
+        // owed to the paying wallet (once, keyed on its settlement), so the
+        // buyer is refunded rather than left paid and unserved; one a
+        // concurrent retry already served is voided again (never both).
+        let owed = false;
+        if (already.subscriptionId && !(await findBySubscriptionId(already.subscriptionId))) {
+          owed = await oweFirstPayment({ product: b.product, payer, priceUsd: b.productDef.price / 100, tx: already.reference || null, lookupKey, why: "its credential's signer is a retired original key" });
+          if (owed && (await voidIfServed(already.subscriptionId, already.reference || null, lookupKey))) owed = false;
+        }
+        log(`[mpp-subs] reuse refused: retired original key payer=${shortPayer(payer)}${owed ? " (first payment booked owed)" : ""}`);
+        const e = new Error(owed ? SUBSCRIPTION_SIGNER_RETIRED_OWED_TEXT : SUBSCRIPTION_SIGNER_RETIRED_TEXT);
+        e.statusCode = 402; e.signerRetired = true; e.firstPaymentOwed = owed;
+        throw e;
+      }
       // A replayed credential must never charge twice. mppx's own activation
       // lock covers the concurrent case; this covers the sequential one and
       // gives the caller their existing subscription back instead of a second.

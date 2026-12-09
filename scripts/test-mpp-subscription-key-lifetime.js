@@ -65,6 +65,7 @@ function makeEngine(name) {
   const engine = createMppSubscriptions({
     secretKey: SECRET, realm: REALM, storePath: path, now: () => clock,
     log: (m) => logs.push(String(m)),
+    originalKeyState: async () => "original", // the reuse signer check never reads a chain here
     activate: async (_header, ctx) => {
       calls.activate++;
       await engine._subStore.put({

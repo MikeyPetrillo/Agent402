@@ -270,7 +270,7 @@ t node scripts/test-leaderboard-page.js
 # MPP index self-serve registration + snapshot honesty tests (offline)
 t node scripts/test-mpp-index.js
 
-# @step 3: Offline suites (46 scripts, one process each)
+# @step 3: Offline suites (47 scripts, one process each)
 # Ledger-backed rail transfers (empty ledger must fall back, never render zero)
 t node scripts/test-ledger-recent.js
 # The shared HTML escapers escape the single quote; leaderboard notes are escaped per note
@@ -354,6 +354,8 @@ t node scripts/test-mpp-subscription-key-lifetime.js
 t node scripts/test-mpp-subscription-screen.js
 # A settled first subscription payment with no record of ours is booked owed or rebuilt, never lost (offline, real refund ledger)
 t node scripts/test-mpp-subscription-activation-owed.js
+# Subscription reuse refuses a credential signed by an original key Tempo retired (T14); an unreadable chain read refuses (offline, stub chain)
+t node scripts/test-mpp-subscription-retired-key.js
 # Subscription gas sponsor: a rolling 24 h count and fee ceiling refuses a sponsored send past it before the RPC (offline, stub RPC)
 t node scripts/test-tempo-sponsor-ceiling.js
 # Tempo gas sponsorship for per-call payments: decided per challenge, every limit yields the ordinary challenge, unproven senders declined, sends booked (offline, stub RPC)

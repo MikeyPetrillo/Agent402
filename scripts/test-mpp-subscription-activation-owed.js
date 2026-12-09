@@ -65,6 +65,7 @@ function makeEngine(name, { writeMppxRecord = true, refunds = null, screen = nul
     secretKey: process.env.MPP_SECRET_KEY, realm: REALM,
     storePath: join(tmp, `${name}.json`),
     now: () => clock, log: () => {},
+    originalKeyState: async () => "original", // the reuse signer check never reads a chain here
     onCharge: (s) => calls.sales.push(s),
     activate: async (_header, ctx) => {
       calls.activate++;
