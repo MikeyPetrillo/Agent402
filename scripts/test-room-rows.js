@@ -40,8 +40,26 @@ function pageOf(html, url) {
   const noTags = (s) => { let prev; do { prev = s; s = s.replace(/<[^>]+>/g, ""); } while (s !== prev); return s; };
   // Comments are cut by position, not by a pattern: an unclosed "<!--" drops the rest.
   const stripComments = (s) => { let out = "", i = 0; for (;;) { const a = s.indexOf("<!--", i); if (a < 0) return out + s.slice(i); out += s.slice(i, a); const b = s.indexOf("-->", a + 4); if (b < 0) return out; i = b + 3; } };
+  // script, style, form, select and head blocks are cut by position too: from "<tag"
+  // to the end of its "</tag ...>", or to the end of the text when it never closes.
+  const stripBlocks = (s) => {
+    for (const tag of ["script", "style", "form", "select", "head"]) {
+      let out = "", i = 0; const low = s.toLowerCase();
+      for (;;) {
+        let a = low.indexOf("<" + tag, i);
+        while (a >= 0 && /[a-z0-9-]/.test(low[a + tag.length + 1] || "")) a = low.indexOf("<" + tag, a + 1);
+        if (a < 0) { out += s.slice(i); break; }
+        out += s.slice(i, a);
+        const c = low.indexOf("</" + tag, a); if (c < 0) break;
+        const e = low.indexOf(">", c); if (e < 0) break;
+        i = e + 1;
+      }
+      s = out;
+    }
+    return s;
+  };
   let body = html, prev;
-  do { prev = body; body = stripComments(body).replace(/<(script|style|form|select|head)\b[\s\S]*?<\/\1\s*>/gi, ""); } while (body !== prev);
+  do { prev = body; body = stripBlocks(stripComments(body)); } while (body !== prev);
   const text = decode(noTags(body
     .replace(/<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi, (_, n, t) => `\n${"#".repeat(Number(n))} ${noTags(t).trim()}\n`)
     .replace(/<\/?(?:p|div|li|ul|ol|section|details|summary|br|tr|table)\b[^>]*>/gi, "\n"))).split("\n").map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean).join("\n");
