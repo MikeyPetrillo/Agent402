@@ -9,7 +9,7 @@ package manifest). Copyright and licensing of Agent402 itself: see NOTICE.
 Server image (Dockerfile, Dockerfile.worker)
 ============================================
 Installed by npm ci --omit=dev from package-lock.json.
-Packages: 518. Licenses: MIT 391, Apache-2.0 80, ISC 21, BSD-2-Clause 7, BSD-3-Clause 6, (MIT AND Zlib) 2, 0BSD 2, BlueOak-1.0.0 2, (MIT OR GPL-3.0-or-later) 1, (Unlicense OR Apache-2.0) 1, BSD-3-Clause AND Apache-2.0 AND IJG 1, LGPL-3.0 1, MIT (from its license file; the manifest names none) 1, PSF-2.0 1, Unlicense 1.
+Packages: 519. Licenses: MIT 391, Apache-2.0 81, ISC 21, BSD-2-Clause 7, BSD-3-Clause 6, (MIT AND Zlib) 2, 0BSD 2, BlueOak-1.0.0 2, (MIT OR GPL-3.0-or-later) 1, (Unlicense OR Apache-2.0) 1, BSD-3-Clause AND Apache-2.0 AND IJG 1, LGPL-3.0 1, MIT (from its license file; the manifest names none) 1, PSF-2.0 1, Unlicense 1.
 
   @adraffy/ens-normalize@1.11.1  MIT
   @algorandfoundation/algokit-utils@10.0.0-alpha.46  MIT
@@ -71,10 +71,10 @@ Packages: 518. Licenses: MIT 391, Apache-2.0 80, ISC 21, BSD-2-Clause 7, BSD-3-C
   @jimp/types@2.3.0  MIT
   @jimp/utils@2.3.0  MIT
   @mixmark-io/domino@2.2.0  BSD-2-Clause
-  @modelcontextprotocol/core@2.4.0  Apache-2.0
+  @modelcontextprotocol/core@2.5.0  Apache-2.0
   @modelcontextprotocol/node@2.1.2  Apache-2.0
   @modelcontextprotocol/sdk@1.32.2  MIT  (optional)
-  @modelcontextprotocol/server@2.4.0  Apache-2.0
+  @modelcontextprotocol/server@2.5.0  Apache-2.0
   @mozilla/readability@0.6.0  Apache-2.0
   @napi-rs/canvas@0.1.100  MIT  (optional)
   @napi-rs/canvas@0.1.80  MIT
@@ -109,6 +109,7 @@ Packages: 518. Licenses: MIT 391, Apache-2.0 80, ISC 21, BSD-2-Clause 7, BSD-3-C
   @noble/hashes@1.8.0  MIT
   @noble/hashes@2.2.0  MIT
   @noble/hashes@2.4.0  MIT
+  @opentelemetry/api@1.9.1  Apache-2.0
   @payai/facilitator@2.4.6  Apache-2.0
   @pdf-lib/standard-fonts@1.0.0  MIT
   @pdf-lib/upng@1.0.1  MIT
@@ -636,16 +637,17 @@ Packages: 97. Licenses: MIT 87, Apache-2.0 4, ISC 4, BSD-3-Clause 2.
 agent402-mcp (npm package and Dockerfile.mcp)
 =============================================
 Installed by npm ci --omit=dev from mcp/package-lock.json; an npm install of the package resolves the same names within its declared ranges.
-Packages: 75. Licenses: MIT 62, Apache-2.0 13.
+Packages: 76. Licenses: MIT 62, Apache-2.0 14.
 
   @adraffy/ens-normalize@1.11.1  MIT
-  @modelcontextprotocol/core@2.4.0  Apache-2.0
-  @modelcontextprotocol/server@2.4.0  Apache-2.0
+  @modelcontextprotocol/core@2.5.0  Apache-2.0
+  @modelcontextprotocol/server@2.5.0  Apache-2.0
   @noble/ciphers@1.3.0  MIT
   @noble/curves@1.9.1  MIT
   @noble/curves@2.4.0  MIT
   @noble/hashes@1.8.0  MIT
   @noble/hashes@2.4.0  MIT
+  @opentelemetry/api@1.9.1  Apache-2.0
   @scure/base@1.2.6  MIT
   @scure/bip32@1.7.0  MIT
   @scure/bip39@1.6.0  MIT
