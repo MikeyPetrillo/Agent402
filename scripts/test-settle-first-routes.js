@@ -270,12 +270,14 @@ try {
   await sleep(150);
   const meterOf = async () => (await rig.operator("/api/gateway-status"))?.settleFailures?.settleFirst?.meter;
   const before = (await meterOf())?.unsettledUsd24h ?? 0;
-  rig.st.settleAnswer = ({ id }) => (id === w.id ? { status: 500, body: { error: "facilitator unavailable" } } : null);
+  // The buyer's reason (insufficient funds): a failure that is ours never
+  // moves a wallet to pay first (src/gateway-settle-breaker.js, WHO IS COUNTED).
+  rig.st.settleAnswer = ({ id, network, payer }) => (id === w.id ? { status: 200, body: { success: false, errorReason: "insufficient_funds", transaction: "", network, payer } } : null);
   const seen = [];
-  for (let i = 0; i < 4; i++) { const from = mark(); const r = await rig.pay(w, SEARCH); seen.push(`${r.status}:${orderOf(w, from)}`); }
+  for (let i = 0; i < 3; i++) { const from = mark(); const r = await rig.pay(w, SEARCH); seen.push(`${r.status}:${orderOf(w, from)}`); }
   rig.st.settleAnswer = null;
-  await ok(seen.slice(0, 2).every((x) => x.endsWith(":upstream-first")) && seen.slice(2).every((x) => x.endsWith(":settle-only")) && !seen.some((x) => x.startsWith("429")),
-    `search, budget mode: a wallet with history whose settlements fail is served twice, then settles first and runs nothing, never refused (${seen.join(" ")})`);
+  await ok(seen.slice(0, 2).every((x) => x.endsWith(":upstream-first")) && seen[2].endsWith(":settle-only") && !seen.some((x) => x.startsWith("429")),
+    `search, budget mode: a wallet with history whose settlements fail for its own reason (insufficient funds) is served twice, then settles first and runs nothing, never refused (${seen.join(" ")})`);
   await sleep(200);
   const after = (await meterOf())?.unsettledUsd24h ?? 0;
   // second-opinion failing after its models were billed: the failure is ours, so
@@ -379,12 +381,12 @@ try {
     await sleep(150);
     const meterOf = async () => (await rig.operator("/api/gateway-status"))?.settleFailures?.settleFirst?.meter;
     const before = (await meterOf())?.unsettledUsd24h ?? 0;
-    rig.st.settleAnswer = ({ id }) => (id === w.id ? { status: 500, body: { error: "facilitator unavailable" } } : null);
+    rig.st.settleAnswer = ({ id, network, payer }) => (id === w.id ? { status: 200, body: { success: false, errorReason: "insufficient_funds", transaction: "", network, payer } } : null);
     const seen = [];
     for (let i = 0; i < 3; i++) { const from = mark(); const r = await rig.pay(w, RESEARCH); seen.push(`${r.status}:${orderOf(w, from)}`); }
     rig.st.settleAnswer = null;
     await ok(seen.slice(0, 2).every((x) => x.endsWith(":upstream-first")) && seen[2].endsWith(":settle-only") && !seen.some((x) => x.startsWith("429")),
-      `research, budget mode: a wallet with history whose settlements fail is served twice, then settles first and runs no model call, never refused (${seen.join(" ")})`);
+      `research, budget mode: a wallet with history whose settlements fail for its own reason (insufficient funds) is served twice, then settles first and runs no model call, never refused (${seen.join(" ")})`);
     await sleep(200);
     const after = (await meterOf())?.unsettledUsd24h ?? 0;
     await ok(after - before > 0.5, `research, budget mode: those unsettled report runs feed the settle-first budget meter (${before} -> ${after})`);

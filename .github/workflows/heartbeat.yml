@@ -1842,7 +1842,8 @@ jobs:
           esac
 
       # Refunds owed (src/refund-ledger.js): one word on /api/gateway-status.
-      # owed (any buyer's debt past a 15 min grace) / aging / stuck page; ok
+      # owed (any buyer's debt past a 15 min grace) / aging / overdue (a buyer's
+      # refund owed past five days) / stuck page; ok
       # closes; unknown does neither. The status Worker runs the same check
       # every five minutes under the same title. The issue carries counts only
       # (rows, distinct buyers, read from the operator view): never an address
@@ -1856,12 +1857,12 @@ jobs:
         run: |
           GW=$(curl -s --max-time 15 -H "X-Operator-Token: $OP_TOKEN" "$PROD/api/gateway-status" || echo '{}')
           WORD=$(printf '%s' "$GW" | jq -r '.refundsOwed.status // "unknown"' 2>/dev/null || echo unknown)
-          case "$WORD" in owed|aging|stuck|ok|unknown) ;; *) WORD=unknown ;; esac
+          case "$WORD" in owed|aging|overdue|stuck|ok|unknown) ;; *) WORD=unknown ;; esac
           # Where the debt is: the refund ledger and the card report refunds
           # (pending: Stripe has every card refund in hand, nothing to do;
           # refused: one needs a refund by hand). Words only, allowlisted.
           LEDGER=$(printf '%s' "$GW" | jq -r '.refundsOwed.ledger // ""' 2>/dev/null || echo "")
-          case "$LEDGER" in ok|owed|aging|stuck|unknown) ;; *) LEDGER="" ;; esac
+          case "$LEDGER" in ok|owed|aging|overdue|stuck|unknown) ;; *) LEDGER="" ;; esac
           CARD=$(printf '%s' "$GW" | jq -r '.refundsOwed.card // ""' 2>/dev/null || echo "")
           case "$CARD" in none|pending|refused|unknown) ;; *) CARD="" ;; esac
           # The AWS Marketplace record (present while the /aws gate is on).
@@ -1872,7 +1873,7 @@ jobs:
           TITLE="Scheduled check needs review: refunds"
           OPEN=$(ISSUE_TITLE="$TITLE" ISSUE_OWNER="${GITHUB_REPOSITORY%%/*}" gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$TITLE\"" --json number,title,author --jq '[.[] | select(.title == env.ISSUE_TITLE) | select((.author.login // "" | ascii_downcase) as $a | $a == "github-actions[bot]" or $a == "app/github-actions" or $a == (env.ISSUE_OWNER | ascii_downcase))][0].number // empty' 2>/dev/null || echo "")
           case "$WORD" in
-            owed|aging|stuck)
+            owed|aging|overdue|stuck)
               # A debt can stay owed for days (held for review), so an open
               # issue is updated in place rather than commented every run.
               if [ -z "$OPEN" ]; then

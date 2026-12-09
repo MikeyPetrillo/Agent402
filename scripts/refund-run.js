@@ -15,7 +15,12 @@
 //   * recipient = the ledger row's verified payer, verbatim. Addresses are
 //     never case-folded (base58/base32 rails are case-sensitive) and never
 //     derived from anything but the row.
-//   * amount = the row's priceUsd exactly - a refund, not a gesture.
+//   * amount = what the payment SETTLED, read from the sale it booked
+//     (saleSettledUsd on refunds.json, src/refund-settled-amount.js): a chain's
+//     premium repaid, a returning wallet's discount not overpaid. A row with no
+//     settled amount repays its booked priceUsd, and the plan says so. Either
+//     way the amount is proven on chain before anything is sent (at least that
+//     much moved from the payer to us) and held to the caps below.
 //   * the ASSET comes from our own live 402: the accepts entry for that
 //     network names the exact token buyers pay with, so we refund in the same
 //     token, with no hand-maintained address table to rot.
@@ -369,6 +374,30 @@ export function isLastingEffectHangup(row) {
   return Number(row?.httpStatus) === HANGUP_STATUS && hasLastingEffect(row?.slug);
 }
 
+/** Where a row's refund amount came from (see withRefundAmount). */
+export const AMOUNT_FROM_SALE = "settled";
+export const AMOUNT_FROM_BOOKED = "booked";
+/**
+ * The row with the amount its refund repays in priceUsd: the sale's settled
+ * amount (saleSettledUsd) when the server read one, else the row's booked
+ * price. `bookedUsd` keeps the ledger's figure and `amountFrom` says which was
+ * used. A Lightning row is repaid by the server at its own amount and is left
+ * as it is. Pure.
+ */
+export function withRefundAmount(row) {
+  if (!row || typeof row !== "object") return row;
+  const booked = Number(row.priceUsd) || 0;
+  const settled = Number(row.saleSettledUsd);
+  if (familyOf(row.network) === "lightning") return { ...row, bookedUsd: booked, amountFrom: AMOUNT_FROM_BOOKED };
+  if (row.saleSettledUsd != null && Number.isFinite(settled) && settled > 0) return { ...row, priceUsd: settled, bookedUsd: booked, amountFrom: AMOUNT_FROM_SALE };
+  return { ...row, bookedUsd: booked, amountFrom: AMOUNT_FROM_BOOKED };
+}
+/** The plan line's words for where a row's amount came from. */
+export function amountSourceText(r) {
+  if (r?.amountFrom === AMOUNT_FROM_SALE) return Math.abs((Number(r.bookedUsd) || 0) - (Number(r.priceUsd) || 0)) < 1e-9 ? "[amount: settled, from the sale record]" : `[amount: settled, from the sale record; booked $${r.bookedUsd}]`;
+  return "[amount: booked price, no settled amount on the sale record]";
+}
+
 /**
  * Pure planner: decide what to send and what to hold, with reasons. Exported
  * for the offline test - the dangerous mistakes (skipping caps, refunding the
@@ -392,8 +421,9 @@ export function planRefunds(rawRows, {
   classCaps = CLASS_CAPS,    // the per-class caps above
 } = {}) {
   // Normalized ONCE at intake so familyOf, the accepts lookup and the row the
-  // sender receives all agree on the CAIP-2 form.
-  const rows = (rawRows || []).map((r) => ({ ...r, network: normalizeNetwork(r.network) }));
+  // sender receives all agree on the CAIP-2 form, and the amount every step
+  // reads (caps, the inbound proof, the sender, the log) is the settled one.
+  const rows = (rawRows || []).map((r) => withRefundAmount({ ...r, network: normalizeNetwork(r.network) }));
   // Comparisons are written `!(x <= cap)` rather than `x > cap` so that a NaN
   // cap HOLDS the row instead of waving it through - NaN makes every `>` false.
   const send = [];
@@ -1138,12 +1168,13 @@ export async function refundRun({ rows, totals = {}, live = false, planOptions =
   // reviewer reading the dry run can tell a failed answer from a buyer who
   // disconnected (499) before approving a live run.
   const what = (r) => `${r.slug}${r.httpStatus ? `, http ${r.httpStatus}` : ""}${isReviewHold(r) ? `, review: ${reviewHoldKind(r)}` : r.hangupReason ? `, ${r.hangupReason}` : ""}`;
+  const amountOf = (r) => (r.amountFrom ? ` ${amountSourceText(r)}` : "");
   for (const [reason, held] of Object.entries(plan.held)) {
     log.log(`\nHELD (${reason}): ${held.length}`);
-    for (const r of held) log.log(`   #${r.id} ${r.network} $${r.priceUsd} -> ${tag(r.payer)} (${what(r)})`);
+    for (const r of held) log.log(`   #${r.id} ${r.network} $${r.priceUsd} -> ${tag(r.payer)} (${what(r)})${amountOf(r)}`);
   }
   log.log(`\nTO SEND: ${plan.send.length} refund(s), $${plan.totalUsd} total`);
-  for (const r of plan.send) log.log(`   #${r.id} ${r.network} $${r.priceUsd} -> ${tag(r.payer)} (${what(r)})`);
+  for (const r of plan.send) log.log(`   #${r.id} ${r.network} $${r.priceUsd} -> ${tag(r.payer)} (${what(r)})${amountOf(r)}`);
   if (Number.isFinite(timeBudgetSeconds)) log.log(`time budget: no row is started after ${timeBudgetSeconds}s; the rows left then wait, still owed, for the next run (narrow a run with only_rows)`);
   if (!live) {
     printOwedAge(rows, log, now);

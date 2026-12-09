@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (281 scripts, one process each)
+# @step 1: Offline suites (283 scripts, one process each)
 # The example sweeps wait a browser-pool call out to the pool's own bound (offline)
 t node scripts/test-browser-call-budget.js
 # Buyer contact points by product: counts only, an unread store never reads empty, operator route on the app (offline)
@@ -265,6 +265,10 @@ t node scripts/test-stellar-xdr-fixtures.js
 t node scripts/test-svm-clarify.js
 # Refund ledger + planner (idempotent debts, evidence-gated resolution, caps, canary excluded, no silent chain drops — offline)
 t node scripts/test-refund-ledger.js
+# Refunds repay the settled amount from the sale record (premium above list, discount below, booked price when none; caps and the inbound proof read it - offline)
+t node scripts/test-refund-settled-amount.js
+# Owed refunds within 7 days: refundsOwed reads overdue past 5 days (ledger and card refunds; 4- and 6-day controls; Worker and heartbeat page on it - offline)
+t node scripts/test-refunds-overdue.js
 # Unclaimed refunds (the dormancy report lists only rows past three years, no payer; remit needs a reference and a note, leaves the owed count, never reopens; refund-run never plans one - offline)
 t node scripts/test-refund-dormancy.js
 # Money records past retention (sales and resolved refunds 7 years, sanctions 10; dry run unless LEDGER_RETENTION=apply; owed and blocked refunds never removed - offline)

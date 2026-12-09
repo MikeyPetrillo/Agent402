@@ -884,6 +884,19 @@ for (const [name, T, field, sameBody] of SPEND) {
     assert.doesNotMatch(wAwsNone, /__operator\/aws/, "Worker: aws=none says nothing about AWS");
     const awsOpens = await runStep(step, { refundsOwed: { status: "owed", ledger: "ok", card: "none", aws: "owed" } });
     assert.ok(awsOpens.length > 0, "heartbeat: an owed AWS entry pages under the refunds issue");
+     // overdue: a buyer's refund owed past five days (src/refunds-owed-word.js)
+    // pages on both, and the Worker's body names it; an unknown word still
+    // pages on neither.
+    const overdueRow = { status: "overdue", ledger: "overdue", card: "none" };
+    const hbOverdue = await body(overdueRow);
+    assert.match(hbOverdue, OPEN_BODY_RE, "heartbeat: overdue opens the refunds issue");
+    assert.equal(worker.verdict({ gateway: { refundsOwed: overdueRow } }), "bad", "Worker: overdue pages");
+    const wOverdue = worker.body({ gateway: { refundsOwed: overdueRow } });
+    assert.match(wOverdue, /refundsOwed\.status=overdue/, "Worker: the body names the overdue word");
+    assert.match(wOverdue, /Refund ledger \(ledger=overdue\)/, "Worker: the ledger word overdue is read, not dropped");
+    assert.match(wOverdue, WORKFLOW, "Worker: an overdue ledger debt is sent to the refund workflow");
+    assert.equal(worker.verdict({ gateway: { refundsOwed: { status: "late" } } }), "quiet", "control: a word the Worker does not know pages on neither");
+    assert.deepEqual(await runStep(step, { refundsOwed: { status: "late" } }), [], "control: heartbeat reads a word it does not know as unknown and opens nothing");
   });
 }
 

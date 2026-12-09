@@ -719,12 +719,13 @@ The server log carries a [tweet-queue] line for every outcome (ids and status co
     // Money we owe a buyer (refundsOwed on /api/gateway-status). The refund
     // job is dispatched by hand, so a debt can sit unpaid with nothing else
     // noticing (2026-10-06: 44 debts to one buyer, found by reading the
-    // ledger). owed (any buyer's debt past a short grace), aging and stuck
-    // page; ok clears; unknown or absent does neither.
+    // ledger). owed (any buyer's debt past a short grace), aging, overdue (a
+    // buyer's refund owed past five days, before the seven-day review the
+    // copy promises) and stuck page; ok clears; unknown or absent does neither.
     title: "Scheduled check needs review: refunds",
     verdict: ({ gateway: b }) => {
       const w = b.refundsOwed?.status;
-      if (w === "owed" || w === "aging" || w === "stuck") return "bad";
+      if (w === "owed" || w === "aging" || w === "overdue" || w === "stuck") return "bad";
       return w === "ok" ? "good" : "quiet";
     },
     body: ({ gateway: b }) => refundsOwedBody(b.refundsOwed),
@@ -1481,7 +1482,7 @@ function coverageReadsAlarmVerdict(row) {
 // the page closes then. Only a refused one (card=refused) is refunded by hand.
 // A server that publishes neither word gets the combined text it always had.
 // Words only: every value is read through an allowlist.
-const REFUNDS_LEDGER_WORDS = new Set(["ok", "owed", "aging", "stuck", "unknown"]);
+const REFUNDS_LEDGER_WORDS = new Set(["ok", "owed", "aging", "overdue", "stuck", "unknown"]);
 const REFUNDS_CARD_WORDS = new Set(["none", "pending", "refused", "unknown"]);
 const REFUNDS_AWS_WORDS = new Set(["none", "owed", "unknown"]);
 // The AWS Marketplace record (aws, present only while the /aws gate is on):
@@ -1492,7 +1493,7 @@ function refundsAwsPart(aws) {
   return "";
 }
 export function refundsOwedBody(row) {
-  const w = row?.status === "stuck" ? "stuck" : row?.status === "aging" ? "aging" : "owed";
+  const w = row?.status === "stuck" ? "stuck" : row?.status === "overdue" ? "overdue" : row?.status === "aging" ? "aging" : "owed";
   const ledger = REFUNDS_LEDGER_WORDS.has(row?.ledger) ? row.ledger : null;
   const card = REFUNDS_CARD_WORDS.has(row?.card) ? row.card : null;
   const awsPart = refundsAwsPart(REFUNDS_AWS_WORDS.has(row?.aws) ? row.aws : null);
@@ -1500,6 +1501,7 @@ export function refundsOwedBody(row) {
   const wf = `https://github.com/${ISSUES_REPO}/actions/workflows/refund.yml`;
   const ledgerLines = `- owed: a buyer's debt is in the refund ledger (past REFUND_OWED_NOTICE_MINUTES, default 15). Read /__operator/refunds.json, then run the refund workflow (${wf}): dry run first, then live (include_repeat_hangups for repeat hang-up debts, include_review_holds for rows a route marked held for review). A debt that should not be paid is voided there with a note.`;
   const tail = `- aging: a debt has been owed longer than REFUND_OWED_ALARM_HOURS (default 48).
+- overdue: a buyer's refund has been owed longer than five days; the failed-call copy promises a review within seven. Review and repay it (or void it with a note) now.
 - stuck: a row has been in "sending" for over 30 minutes, so a refund run stopped between claiming it and recording the transfer. Check the refund wallet on chain for a transfer to that payer. If one landed, mark the row paid with that tx; if not, release it back to owed (POST /__operator/refunds/update {"action":"release","note":...}).
 
 Auto-closes when the word is ok.`;
