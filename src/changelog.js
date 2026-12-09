@@ -94,7 +94,6 @@ const ENTRIES = [
       "Site: The nav names each destination once: sellers by chain, MPP sellers, tool directory, add to your agent and Agent402 tools.",
       "Site: The home page shows \"Add to your agent\" as a primary button in every case.",
       "Site: Long captions use the body face, and tab and example bars become strips on a phone.",
-      "Legal: /terms and /privacy name safety@agent402.tools for reports of child sexual exploitation.",
       "Packages: agent402-mcp 0.22.2 sends the `sellers.list` text inside the same fence and carries `sellerProvided` on each outside row.",
       "Operations: The operator view of `/api/gateway-status` adds `sellerFaults`, which reads spreading when one outside seller's failures reach several buyers in a short window, and lists each of our own settlement relayers' balance and runway; the public answer is unchanged.",
       "Operations: The listing keep-alive pays a route that offers only x402 `upto` with an `upto` signature, held to the route's list price and the pass's cap.",

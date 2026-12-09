@@ -44,9 +44,6 @@ Site:
 - The home page shows "Add to your agent" as a primary button in every case.
 - Long captions use the body face, and tab and example bars become strips on a
   phone.
-Legal:
-- /terms and /privacy name safety@agent402.tools for reports of child sexual
-  exploitation.
 Packages:
 - agent402-mcp 0.22.2 sends the `sellers.list` text inside the same fence and
   carries `sellerProvided` on each outside row.
