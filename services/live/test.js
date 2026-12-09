@@ -206,7 +206,6 @@ const A = "0x" + "a".repeat(40), B = "0x" + "b".repeat(40), C = "0x" + "c".repea
   server.close();
 }
 
-console.log(`\n${pass} passed, ${fail} failed`);
 // --- Analytics consent on the live page: the main site's rule. Nothing is
 // requested from Google before "Allow" where the visitor is asked first, and
 // Global Privacy Control loads nothing and asks nothing.
@@ -250,4 +249,5 @@ console.log(`\n${pass} passed, ${fail} failed`);
   ok(run({ tz: "Europe/Rome", stored: "granted" }).tags() === 1 && run({ stored: "denied" }).tags() === 0, "control: a stored choice is read in either direction");
 }
 
+console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
