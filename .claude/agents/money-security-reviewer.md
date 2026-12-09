@@ -44,7 +44,9 @@ file or the checkout to a scratch directory, mutate the copy, run the test again
 5. Run the suites the diff touches and every money suite near it (`scripts/test-*.js` named
    after changed modules, the idempotency, refund, hang-up, replay and breaker suites). For a
    failure, run the same test on `main` in a separate clone to tell a regression from the
-   environment. For each fix the batch claims, mutate a copy to revert it and confirm a test fails.
+   environment. Mutation checks belong to the piece author and to the gate's one re-check
+   (`.claude/skills/batch/SKILL.md`, step 5); mutate a copy only for a fix you suspect no test
+   covers.
 
 ## Report (one format)
 1. **Verdict** first: SHIP, SHIP AFTER FIXES, or DO NOT SHIP, in one line.

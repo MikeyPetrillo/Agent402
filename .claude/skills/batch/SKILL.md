@@ -1,6 +1,6 @@
 ---
 name: batch
-description: Run an Agent402 batch end to end - one worktree per independent piece, briefed agents, one merge onto the dev branch, the reviewer gate (money-security, copy-rules, perf-ops, batch-reviewer, snare), the full suite mirroring every CI lane, a draft PR merged only by merge-on-green, production verification, and a findings log. Use when the user says /batch, "start a batch", "batch these", or asks to fan work out across agents and ship it as one PR.
+description: Run an Agent402 batch end to end - one worktree per independent piece, briefed agents, one merge onto the dev branch, the one pre-merge gate (money-security, copy-rules, perf-ops, batch-reviewer, snare and /devil, with the push-event CI run as the full suite), a draft PR merged only by merge-on-green, production verification, and a findings log. Use when the user says /batch, "start a batch", "batch these", or asks to fan work out across agents and ship it as one PR.
 argument-hint: "<batch name> <work items>"
 ---
 
@@ -9,7 +9,8 @@ argument-hint: "<batch name> <work items>"
 The batch named above is built with the steps below. Each step ends in an observable result;
 do not start the next step until the result is in hand. `CLAUDE.md` ("Dev / CI / deploy
 workflow", "Splitting work across agents", "Testing") and the matching `.claude/rules/*.md`
-files are the rules; this skill is the order.
+files are the rules; this skill is the order, and its steps 5 and 6 are the one definition of
+the pre-merge gate (the reviewer agents and the /devil skill point here).
 
 ## 1. Worktrees, one per independent piece
 Pieces are independent only when neither reads the other's output and they write no common
@@ -37,13 +38,15 @@ One brief per piece, built from this template. The brief is the agent's whole co
 - **Tests that must fail without the fix**: name the scenario; the agent proves the test fails
   on the unfixed code.
 - **Mutation checks on copies, never `git stash`**: revert each fix in a scratch copy and
-  confirm a test fails; never stash, reset or check out over working files.
+  confirm a test fails; never stash, reset or check out over working files. The piece author
+  owns this check for each fix; the gate re-runs it once on the merged tree (step 5).
 - **Suites to run, with exit codes**: list them; every exit code goes in the report.
 - **Report shape and length**: what changed (files, one line each), tests added, every run
   with its exit code, commit SHA; a line budget (for example under 30 lines).
 - **Commit rules**: subject starts `[test] `, under 72 characters (checked by
-  `scripts/test-commit-message-framing.js`), mechanism only, no em dashes, US spelling; the
-  session's attribution trailers; stage explicit paths, never `git add -A`; no `CHANGELOG.md`
+  `scripts/test-commit-message-framing.js`), mechanism only, no em dashes, US spelling; no AI
+  attribution trailer or footer (the same check refuses them); stage explicit paths, never
+  `git add -A`; no `CHANGELOG.md`
   or `src/changelog.js` edits by piece agents (the merge step writes them); no push.
 
 Result: every piece has a running agent with a brief that names its tests and report shape.
@@ -75,58 +78,68 @@ merge every piece branch, one at a time:
 - Write the `CHANGELOG.md` and `src/changelog.js` entries for the batch, then
   `node scripts/gen-page-dates.js --write`.
 
-Then, on the branch's final commit (after the changelog), run the guards a merge most often
-breaks: `scripts/test-commit-message-framing.js` (subjects, trailers), `scripts/test-ci-coverage.js`
-(every new suite in a lane) and `scripts/test-config-reference.js` (a later commit that reads a
-setting makes the generated reference stale).
+Then, on the branch's final commit (after the changelog), run
+`COMMIT_RANGE=origin/main..HEAD node scripts/test-commit-message-framing.js` (subjects,
+trailers): a pushed subject cannot be reworded without force-pushing the dev branch, so this
+one repo-rule check runs before the push; CI runs the rest.
 
 Result: one branch holds every piece; `git log --oneline main..HEAD` lists each piece's commits;
-both `node --check` runs exit 0; `scripts/test-page-dates.js` and the three guards above exit 0.
+both `node --check` runs and the framing check exit 0.
 
 ## 5. The gate
-On the merged diff (`git diff main...HEAD`), in parallel, each in its own fresh context:
-- `money-security-reviewer` (money paths, security, 8/10-confidence findings),
-- `copy-rules-reviewer` (claims against code, repo rules),
-- `perf-ops-reviewer` (hot paths against main, alarms, rollback),
-- `batch-reviewer` (merge integrity, whole-diff correctness),
-- `snare-reviewer` (proven exploits only, walked class by class over every changed file; its
-  summary block names the head it read, and any finding in it is fixed before the PR is merged).
-  Run it again on the final head; step 6 posts its counts.
+Steps 5 and 6 are the one definition of the pre-merge gate. Each check has one owner, so no
+check runs twice for the same result:
 
-Alongside them:
-- The full suite mirroring every `deploy.yml` lane, job by job and shard by shard:
-  `bash scripts/ci/run-test-job.sh --all-lanes --keep-going` reads every job publish-gate waits
-  on through `expandedDeployWorkflow()` (the lane files and the steps of each job's own: kit
-  suites, booted-server checks), runs each matrix shard in turn with its CI env (secrets blank,
-  as a fork PR; `--with-secrets` with `UPSTREAM_COSTS_JSON` exported runs as a push does), boots
-  the job's free-mode server on a free port, and gives a job that lists Redis or Postgres fresh
-  ones of its own (redis-server with appendonly on, initdb + pg_ctl; both on PATH). It ends with
-  a per-lane table and exits nonzero on any failed step. `--job <name>` (with `--shard N`) runs
-  one lane; `--list` shows each plan and what it skips and why (GitHub actions, installs through
-  the shared node_modules, the runner image's apt packages). Run it in a fresh clone with its
-  own `npm ci`.
-- Mutation re-checks of every fix in the batch, on copies.
-- Docker image build and smoke: `docker build` then boot the image as
-  `.github/workflows/docker-build-check.yml` does and wait for `/health` 200.
-- A local secret scan of the batch's commits with the CI job's config
-  (`.github/workflows/secret-scan.yml`):
-  `gitleaks git --config .gitleaks.toml --redact --log-opts="-m origin/main..HEAD" --verbose`
-  exits 0, then `gitleaks dir --config .gitleaks.toml --redact .` for the working tree.
+- **Full suite**: the push-event CI run (every `deploy.yml` lane in parallel). Run locally only
+  what CI does not run on a push: one lane to reproduce a CI failure
+  (`bash scripts/ci/run-test-job.sh --job <lane>`, `--shard N` for a matrix job; `--list` shows
+  each plan), the Docker image smoke (`docker build`, then boot the image as
+  `.github/workflows/docker-build-check.yml` does and wait for `/health` 200; that workflow is
+  dispatch-only), and the secret scan (below; CI scans only after the push).
+- **Repo-rule suites** (copy absolutes, third-party names, spelling, hidden characters, CI
+  gating and coverage, config reference, page dates): CI. A reviewer runs one locally only to
+  reproduce a failure or to settle a claim. Commit framing is the exception, in step 4.
+- **Mutation checks**: the piece author, on copies, for each fix (step 2), and one re-check of
+  every fix on the merged tree by the session running the gate (a merge can silently undo a
+  fix). Reviewers mutate only a fix they suspect no test covers.
+- **Merge integrity**: `batch-reviewer`.
+- **Money and security**: `money-security-reviewer` (with the high-confidence security review);
+  `snare-reviewer` for proven exploits, class by class over every changed file.
+- **Copy and claims**: `copy-rules-reviewer`. **Cost and operations**: `perf-ops-reviewer`.
+- **Legal, truth and outside parties**: /devil (the operator's skill). A local pre-push hook
+  refuses a push to the dev branch unless a /devil report from the last 48 hours has a line
+  `head: <full sha>` naming the pushed commit or an ancestor.
 
-Fix every finding with a test that fails without the fix, then re-run the reviewer and suites
-the fix touches. A change made after the full suite ran, however small, means the full suite
-runs again on the final head before the PR is marked ready. Result: every reviewer verdict is SHIP, every suite and the image smoke exit 0,
-and every mutation makes a test fail.
+The order:
+1. With the owner's go, push the merged head to the dev branch at once, so the CI run and the
+   reviewers work in parallel (when no /devil report names the head or an ancestor yet, run
+   /devil on the merged head first).
+2. In parallel, each in its own fresh context, on the merged diff (`git diff main...HEAD`):
+   the four reviewers, `snare-reviewer` and /devil. Alongside them, the Docker image smoke and
+   the local secret scan with the CI job's config (`.github/workflows/secret-scan.yml`):
+   `gitleaks git --config .gitleaks.toml --redact --log-opts="-m origin/main..HEAD" --verbose`
+   exits 0, then `gitleaks dir --config .gitleaks.toml --redact .` for the working tree.
+3. Collect every finding (reviewers, Snare, /devil, red CI lanes, and the code-scanning alerts
+   the batch introduced, test scripts included:
+   `gh api "repos/{owner}/{repo}/code-scanning/alerts?ref=refs/pull/<pr>/merge&state=open"`
+   once the draft PR exists) and fix them in ONE round, each with a test that fails without
+   the fix. A red lane is reproduced with its one lane locally and traced to its cause, never
+   labeled flaky. Then re-check the mutation of every fix in the batch once on the merged tree
+   and report each as CAUGHT or MISSED; close every MISSED with a test.
+4. Final pass on the final head: `snare-reviewer` and /devil again; a reviewer re-checks a fix
+   only in its own area. Push the final head; its push-event run is the full suite.
+
+Result: every reviewer verdict is SHIP; Snare reads 0 for the final head; a /devil report
+names the final head with no blocker; the push-event run on the final head is green; the image
+smoke and both secret scans exit 0; every mutation re-check is CAUGHT.
 
 ## 6. Push and merge
 Push only on the owner's word. Open a draft PR from the batch branch. Watch the push-event run
 (`gh run list --event push`), never the PR-event run, which skips tests and ends green. Before
-marking the PR ready, read its code-scanning alerts
-(`gh api "repos/{owner}/{repo}/code-scanning/alerts?ref=refs/pull/<pr>/merge&state=open"`) and fix
-every alert the batch introduced, test scripts included, with the same test-first rule as step 5.
-Run Snare on the final head, then post only the counts part of its summary block as a PR
-comment (the `SNARE-SUMMARY-BEGIN` line, the `Head:` line, the `Snare:` counts line and
-the `SNARE-SUMMARY-END` line; never the findings list, so no unfixed finding is published).
+marking the PR ready, no code-scanning alert from the batch is open (step 5.3).
+Post only the counts part of Snare's final-head summary block as a PR comment (the
+`SNARE-SUMMARY-BEGIN` line, the `Head:` line, the `Snare:` counts line and the
+`SNARE-SUMMARY-END` line; never the findings list, so no unfixed finding is published).
 Merge only with `scripts/merge-on-green.sh <pr>`: it refuses unless the newest block for the
 exact SHA it merges, posted by the owner, a member or a collaborator, parses exactly and reads 0
 for every count and "To fix before merging: 0" (`scripts/lib/snare-verdict.js`);
@@ -171,7 +184,7 @@ Result: the log has one row per finding with its fixing commit and, for a repeat
 guard or skill step added.
 
 ## Common misses
-- A local full suite that runs only the lane files: every job runs suites in steps of its own; run `bash scripts/ci/run-test-job.sh --all-lanes --keep-going`, and commit framing (`COMMIT_RANGE=origin/main..HEAD node scripts/test-commit-message-framing.js`).
+- A serial local full suite run before the push: the push-event CI run is the full suite; locally, run commit framing (`COMMIT_RANGE=origin/main..HEAD node scripts/test-commit-message-framing.js`) and one lane to reproduce a CI failure.
 - A dependency or version bump without regenerating what it feeds: THIRD_PARTY_NOTICES.txt, the plugin manifests' version, docs/configuration.md.
 - A piece that pins hashes or snapshots of shared chrome (nav, footer) before another piece changes that chrome: re-pin after the merge.
 - Commit trailers or footers naming an AI (the framing check refuses them).

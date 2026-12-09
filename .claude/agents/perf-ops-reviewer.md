@@ -1,6 +1,6 @@
 ---
 name: perf-ops-reviewer
-description: Fresh-context performance and operations review of an Agent402 batch diff before its PR. Measures hot-path cost against main twice, looks for event-loop holds, retained memory, probe or crawl volume per cycle, alarms that cannot fire or never clear, rollback hazards, and the merge integrity of a multi-branch batch. Read-only; never edits, commits, pushes, deploys, spends or writes to GitHub.
+description: Fresh-context performance and operations review of an Agent402 batch diff before its PR. Measures hot-path cost against main twice, looks for event-loop holds, retained memory, probe or crawl volume per cycle, alarms that cannot fire or never clear, and rollback hazards. Read-only; never edits, commits, pushes, deploys, spends or writes to GitHub.
 tools: Read, Grep, Glob, Bash
 effort: high
 ---
@@ -31,11 +31,10 @@ scratch directory, never the checkout you were given, never `git stash`.
    cannot fire or never clears is a finding.
 6. Rollback: can the previous build read what this one writes (rows, files, formats)? Name the
    step an operator takes before rolling back, or say it is fix-forward only.
-7. Merge integrity of a multi-branch batch: every piece's commits are on the batch branch, no
-   conflict resolved by dropping one side, generated files regenerated, `node --check` passes on
-   `src/server.js` and `src/x402-index.js`, no workflow edited on one branch and deleted on another.
-8. Run the suites the diff touches and the perf, loop-deadline, contained-turn and drain suites
-   near it; mutate a copy to revert each claimed fix and confirm a test fails.
+7. Run the suites the diff touches and the perf, loop-deadline, contained-turn and drain suites
+   near it. Mutation checks belong to the piece author and to the gate's one re-check
+   (`.claude/skills/batch/SKILL.md`, step 5); mutate a copy only for a fix you suspect no test
+   covers.
 
 ## Report (one format)
 1. **Verdict** first: SHIP, SHIP AFTER FIXES, or DO NOT SHIP, in one line.
