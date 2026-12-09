@@ -23,5 +23,17 @@ ok(L.refundLedgerBackend === "file", "the ledger is the SQLite file");
 const store = createLightningInvoiceStore({ memory: true });
 await runLightningOverdueScenario({ L, R, B, store, ok, reset: async () => { await L.__resetRefunds(); } });
 
+// The caller path: server.js reads the overdue Lightning hashes, looks them up
+// in the process's claim store and hands the answer to the alarm.
+{
+  const { serverSource } = await import("./lib/server-source.js");
+  const src = serverSource();
+  const at = src.indexOf("refundsOwed: await (async () => {");
+  const body = src.slice(at, src.indexOf("refundsOwedWord(", at));
+  ok(at > 0 && /const lnOverdue = overdueLightningEvidence\(\);/.test(body)
+    && /const awaitingClaim = lnOverdue\.length \? await refundsAwaitingClaim\(\{ store: lightningInvoices\(\), hashes: lnOverdue \}\)\.catch\(\(\) => null\) : null;/.test(body)
+    && /refundAlarmStatus\(\{ owedHours, noticeMinutes, awaitingClaim \}\)/.test(body), "server.js reads the claim store for the overdue Lightning debts and passes the answer to refundAlarmStatus");
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
