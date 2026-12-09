@@ -16,6 +16,7 @@ const digest = (s) => createHash("sha256").update(s).digest("hex").slice(0, 20);
 // One entry per registrable domain, as a digest and nothing else.
 const LISTED = Object.freeze([
   "009c8f68480ac4641fbc",
+  "18b843a9abde539319f9",
 ]);
 
 let envRaw = null, envSet = new Set();
@@ -64,3 +65,5 @@ export function assertRouterBuysFrom(url) {
 }
 
 export const __digestForTests = digest;
+/** Test seam: how many digests the shipped list holds. */
+export const __shippedListedCountForTests = () => LISTED.length;

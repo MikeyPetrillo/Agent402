@@ -34,7 +34,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bootServer } from "./lib/boot-server.js";
-import { sellerListedOnly, hostOf, __digestForTests } from "../src/router-listed-only.js";
+import { sellerListedOnly, hostOf, __digestForTests, __shippedListedCountForTests } from "../src/router-listed-only.js";
 import { dispatchEligibility, DISPATCH_REASONS } from "../src/dispatch-eligibility.js";
 import { buildRouteExecuteTool } from "../src/tools/route-execute.js";
 import { waitUntil } from "./lib/wait-until.js";
@@ -66,6 +66,10 @@ const CONTROL = "https://seller-ok.example";
   const listed = src.slice(src.indexOf("const LISTED"), src.indexOf("]);", src.indexOf("const LISTED")));
   const entries = listed.match(/"[^"]*"/g) || [];
   ok(entries.length >= 1 && entries.every((e) => /^"[0-9a-f]{20}"$/.test(e)), `the shipped list holds digests only (${entries.length})`);
+  // The shipped list grew by one in 2.27.4 (one more digest, two in all), and
+  // every digest is its own seller: the count read from the module agrees
+  // with the source, and no digest repeats.
+  ok(entries.length === 2 && __shippedListedCountForTests() === 2 && new Set(entries).size === entries.length, `the shipped list holds two distinct digests (${entries.length}, ${__shippedListedCountForTests()})`);
   ok(sellerListedOnly(EXCLUDED, { env: {} }) === false, "with the variable unset, the synthetic host is not listed (the injection is what lists it)");
 }
 
