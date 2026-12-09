@@ -10,7 +10,7 @@
 // text; scripts read them inlined back into server.js through
 // scripts/lib/server-source.js.
 import { REFUSALS_READ_MAX, paymentRefusalsStatus, paymentRefusalsView, refusalFiltersOf } from "../payment-refusals.js";
-import { REMOVED_ORIGIN_ERROR, isRemovedOrigin, listRemovedOrigins, registerOrigin, removalPreview, removeOrigin, restoreOrigin, submissionSlotStatus, validateOriginInput } from "../x402-index.js";
+import { REMOVED_ORIGIN_ERROR, isRemovedOrigin, listRemovedOrigins, registerOrigin, removalPreview, removeOrigin, removeSellerRoute, restoreOrigin, submissionSlotStatus, validateOriginInput } from "../x402-index.js";
 import { clampFields, partialFields } from "../partial-answer.js";
 import express from "express";
 import { getSellerRegistrations } from "../stats.js";
@@ -42,6 +42,23 @@ app.post("/__operator/sellers/remove", express.json(), (req, res) => {
   const r = removeOrigin(req.body?.origin, { note: typeof req.body?.note === "string" ? req.body.note : "" });
   if (r.error) return res.status(400).json({ error: r.error });
   res.set("Cache-Control", "no-store").json({ removed: true, origin: r.origin, removedAt: r.removedAt, knownFrom: r.knownFrom, returnsBy: r.returnsBy, afterRestore: r.afterRestore });
+});
+// Remove ONE route of one seller (removeSellerRoute, src/x402-index.js): a
+// "410" gone mark, as the seller's own 410 would set. Refused for a route the
+// origin still declares, and for one whose live read, made now, answers a 402
+// or shows nothing either way. `dryRun: true` makes the same checks and the
+// same live read and removes nothing.
+app.post("/__operator/sellers/remove-route", express.json({ limit: "8kb" }), async (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  if (operatorHeavyLimited(req, res)) return;
+  res.set("Cache-Control", "no-store");
+  if (req.body && "dryRun" in req.body && typeof req.body.dryRun !== "boolean") return res.status(400).json({ error: "dryRun must be true or false (a JSON boolean); nothing was removed" });
+  try {
+    const { status, ...r } = await removeSellerRoute(req.body?.origin, req.body?.method, req.body?.route, { dryRun: req.body?.dryRun === true, note: typeof req.body?.note === "string" ? req.body.note : "" });
+    res.status(status).json(r);
+  } catch (e) {
+    res.status(500).json({ error: redactSecrets(String(e?.message || e)).slice(0, 300), removed: false });
+  }
 });
 // Operator bulk seed: origins read from another registry are
 // submitted through the SAME registerOrigin path a seller's own /sell call
