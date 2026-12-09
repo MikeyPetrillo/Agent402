@@ -4485,7 +4485,9 @@ jobs:
 
   probe:
     needs: markers
-    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'probe' || needs.markers.outputs.probe == 'true'
+    # main only: the production environment admits main, so a [probe] marker
+    # on the dev branch would otherwise start a job its environment refuses.
+    if: (github.event_name == 'workflow_dispatch' && inputs.mode == 'probe' || needs.markers.outputs.probe == 'true') && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     # Read-only diagnostics, a few minutes; the bound stops a hung read.
     timeout-minutes: 30

@@ -98,5 +98,14 @@ export function workflowProblems(text, file = "workflow.yml") {
   }
 }
 
+// The probe job reads a deploy secret under the production environment, which
+// admits main only: its own condition names main, so a [probe] marker on the
+// dev branch skips it instead of starting a job the environment refuses.
+{
+  const text = readFileSync(join(ROOT, ".github", "workflows", "deploy.yml"), "utf8");
+  const probeIf = (/\n  probe:\n(?:    .*\n)*?    if: (.*)\n/.exec(text) || [])[1] || "";
+  ok(/^\(.*\) && github\.ref == 'refs\/heads\/main'$/.test(probeIf), `deploy.yml probe runs only on main (if: ${probeIf})`);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
