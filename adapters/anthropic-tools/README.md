@@ -11,7 +11,7 @@ Formerly `agent402-anthropic-tools`: the same API under a new name. Change the d
 > Already using Claude with **MCP**? `agent402-mcp` is the better path - paste `https://agent402.tools/mcp` into your client. This package is for direct **Messages API** integrations (server-side agents, custom tool loops) where MCP isn't available.
 
 - **Zero new infra.** Get back a ready-to-pass `tools` array for the Messages API.
-- **Free tier by default.** No wallet needed - the compute-payable tools settle with a built-in proof-of-work.
+- **Free tools need no wallet.** The compute-payable tools settle with a built-in proof-of-work; the flagships in the default set and other wallet-only tools take a payment-wrapped `fetch`.
 - **Wallet-only tools optional.** Pass an `@x402/fetch`-wrapped fetch to use the full catalog.
 - **Small by default.** Three catalog tools and the flagships, well under 128 tools; the rest of the catalog is one `catalog_call` away, and `fullCatalog: true` lists all of it.
 

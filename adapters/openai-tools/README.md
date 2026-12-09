@@ -9,7 +9,7 @@ Formerly `agent402-openai-tools`: the same API under a new name. Change the depe
 > **Agent402 is the applied layer of [Agentic Finance](https://agent402.tools/agentic-finance)** - agents that pay and get paid on their own over the two open wires, [x402](https://agent402.tools/what-is-x402) and [MPP](https://agent402.tools/what-is-mpp) (Machine Payments Protocol). Every paid endpoint answers both on the same 402; wallet-only tools take any payment-wrapped fetch (`@x402/fetch`, or a stock `mppx` fetch).
 
 - **Zero new infra.** Get back a ready-to-pass `tools` array for `chat.completions`, Assistants v2, or the Responses API.
-- **Free tier by default.** No wallet needed - the compute-payable tools settle with a built-in proof-of-work (sub-second sha256 puzzle).
+- **Free tools need no wallet.** The compute-payable tools settle with a built-in proof-of-work (sub-second sha256 puzzle); the flagships in the default set and other wallet-only tools take a payment-wrapped `fetch`.
 - **Wallet-only tools optional.** Pass an `@x402/fetch`-wrapped fetch and the model can call any tool in the catalog.
 - **Small by default.** Three catalog tools and the flagships, well under 128 tools; the rest of the catalog is one `catalog_call` away, and `fullCatalog: true` lists all of it.
 

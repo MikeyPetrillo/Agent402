@@ -43,13 +43,13 @@ const tools = await agent402Tools();`;
 // says the same true thing.
 const PER_SLUG_EXPOSES = [
   "One native tool per catalog slug you pass in `slugs` (a short list gives the model better tool selection).",
-  "With no `slugs`, the free-tier catalog: every compute-payable tool (`freeOnly: true` is the default).",
+  "With no `slugs`, a small default set: `catalog_search`, `catalog_find` and `catalog_call`, plus the flagship tools; `catalog_call` runs any other catalog tool. `fullCatalog: true` lists every catalog tool, and `freeOnly` (the default for a `slugs` or `fullCatalog` list) keeps only the compute-payable ones.",
   "An `execute(name, args)` function that runs a tool call and pays for it underneath.",
   "`baseUrl` points the adapter at a self-hosted Agent402 instance.",
 ];
 const PER_SLUG_PAYMENT = [
-  "Free tier: compute-payable tools settle with a sha256 proof-of-work solved in-process. No wallet, no API key.",
-  "Wallet-only tools (browser, network, memory, live data): set `freeOnly: false` and pass a payment-wrapped `fetch`. An `@x402/fetch` fetch pays in USDC over x402; a stock `mppx` fetch pays over MPP. The same 402 carries both offers.",
+  "Free tools: compute-payable tools settle with a sha256 proof-of-work solved in-process. No wallet, no API key.",
+  "Wallet-only tools (the flagships, browser, network, memory, live data): pass a payment-wrapped `fetch`, with `freeOnly: false` on a `slugs` or `fullCatalog` list. An `@x402/fetch` fetch pays in USDC over x402; a stock `mppx` fetch pays over MPP. The same 402 carries both offers.",
   "Prices come from the live catalog at /api/pricing and are quoted in every 402 before anything is signed.",
 ];
 const META_EXPOSES = [

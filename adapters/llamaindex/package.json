@@ -1,6 +1,6 @@
 {
   "name": "agent402-function-tools",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "description": "Agent402 tools as FunctionTool instances, for use with LlamaIndex TS (Agentic Finance over x402 or MPP): turn tools from Agent402's catalog of 500+ pay-per-call tools and skill packs into function tools, one per catalog tool, with payment handled by agent402-client. Free via proof-of-work for the pure-CPU tools, or pay per call in USDC on 13 chains or USDG on Robinhood Chain. Formerly agent402-llamaindex.",
   "type": "module",
   "main": "index.js",

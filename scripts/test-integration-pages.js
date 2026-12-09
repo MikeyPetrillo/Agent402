@@ -69,5 +69,22 @@ ok(!/\w\.\.(?!\.)/.test(hub), "hub: no doubled periods");
 ok(/The per-slug adapters \(OpenAI, Anthropic, LlamaIndex and Strands\) share this shape\./.test(hub) && /AgentKit, elizaOS, GAME, GAME \(Python\), MCP, agent402-client, Tollbooth and OpenClaw have their own shapes/.test(hub),
   "hub: the shape note names the packages that have each shape");
 
+// The per-slug adapters load a small default set (catalog tools plus the
+// flagships) when no slugs are passed: their pages and READMEs say so, name
+// fullCatalog and freeOnly, and never call the default the free tier.
+{
+  const { readFileSync } = await import("node:fs");
+  for (const slug of ["openai", "anthropic", "llamaindex", "strands"]) {
+    const it = INTEGRATIONS.find((x) => x.slug === slug);
+    const text = (it?.exposes || []).join(" ");
+    ok(/small default set/.test(text) && /catalog_call/.test(text) && /flagship/.test(text) && /fullCatalog: true/.test(text) && /freeOnly/.test(text) && !/free-tier catalog/.test(text), `${slug}: the page describes the default set, fullCatalog and freeOnly`);
+  }
+  for (const dir of ["openai-tools", "anthropic-tools", "llamaindex", "strands"]) {
+    const readme = readFileSync(new URL(`../adapters/${dir}/README.md`, import.meta.url), "utf8");
+    const pkg = JSON.parse(readFileSync(new URL(`../adapters/${dir}/package.json`, import.meta.url), "utf8"));
+    ok(!/Free tier by default/i.test(readme) && /fullCatalog: true/.test(readme) && /^0\.(?:[5-9]|\d{2,})\./.test(pkg.version), `adapters/${dir}: the README describes the default set and the package version marks the change (${pkg.version})`);
+  }
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

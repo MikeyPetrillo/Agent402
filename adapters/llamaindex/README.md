@@ -9,7 +9,8 @@ Formerly `agent402-llamaindex`: the same API under a new name. Change the depend
 > **Agent402 is the applied layer of [Agentic Finance](https://agent402.tools/agentic-finance)** - agents that pay and get paid on their own over the two open wires, [x402](https://agent402.tools/what-is-x402) and [MPP](https://agent402.tools/what-is-mpp) (Machine Payments Protocol). Every paid endpoint answers both on the same 402; wallet-only tools take any payment-wrapped fetch (`@x402/fetch`, or a stock `mppx` fetch).
 
 - **Zero new infra.** Get back a ready-to-pass `FunctionTool[]` array for any LlamaIndex agent.
-- **Free tier by default.** No wallet needed - compute-payable tools settle with a built-in proof-of-work.
+- **Small by default.** Three catalog tools and the flagships, well under 128 tools; `fullCatalog: true` lists every catalog tool.
+- **Free tools need no wallet.** Compute-payable tools settle with a built-in proof-of-work; the flagships in the default set and other wallet-only tools take a payment-wrapped `fetch`.
 - **Wallet-only tools optional.** Pass an `@x402/fetch`-wrapped fetch to use the full catalog.
 - **Raw JSON Schema.** No Zod or manual schema authoring needed.
 

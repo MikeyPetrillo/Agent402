@@ -86,9 +86,9 @@ Legal:
   listed and can still be paid directly.
 Packages:
 - agent402-function-calling, agent402-messages-tools, agent402-function-tools
-  and agent402-agent-loop-tools 0.4.2 load a small default tool set (catalog
-  search, find and call plus the flagships), and `fullCatalog: true` loads
-  every tool.
+  and agent402-agent-loop-tools 0.5.0 load a small default tool set (catalog
+  search, find and call plus the flagships); `fullCatalog: true` loads every
+  tool, and `freeOnly` keeps only the tools that run free.
 - agent402-mcp 0.22.1 moves to MCP SDK 2.5.0; it, agent402-client 0.14.3 and
   agent402-worker-functions 0.2.3 (and 0.1.3 for Python) say an owed refund is
   reviewed within 7 days.

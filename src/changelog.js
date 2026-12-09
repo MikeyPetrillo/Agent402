@@ -112,7 +112,7 @@ const ENTRIES = [
       "Surfaces: `/api/gateway-status` carries a legend for every status word.",
       "Site: The LLM gateway category opens with an OpenAI-compatible API you pay per call, with no account, and says the answers are model-backed.",
       "Legal: The terms say the router may decline to buy from a seller for legal reasons or because of the terms that govern the seller's data; such a seller stays listed and can still be paid directly.",
-      "Packages: agent402-function-calling, agent402-messages-tools, agent402-function-tools and agent402-agent-loop-tools 0.4.2 load a small default tool set (catalog search, find and call plus the flagships), and `fullCatalog: true` loads every tool.",
+      "Packages: agent402-function-calling, agent402-messages-tools, agent402-function-tools and agent402-agent-loop-tools 0.5.0 load a small default tool set (catalog search, find and call plus the flagships); `fullCatalog: true` loads every tool, and `freeOnly` keeps only the tools that run free.",
       "Packages: agent402-mcp 0.22.1 moves to MCP SDK 2.5.0; it, agent402-client 0.14.3 and agent402-worker-functions 0.2.3 (and 0.1.3 for Python) say an owed refund is reviewed within 7 days.",
       "Operations: `refundsOwed` on `/api/gateway-status` reads overdue once an owed refund is 5 days old.",
       "Operations: Release tooling merges only from the tested checkout with a push-event CI run, runs the publish checks as a dry run on every dev push, holds Python packages to a version bump, re-checks a listing failure twice before filing it, and reads deploy secrets only inside the production environment.",
