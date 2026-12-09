@@ -310,7 +310,9 @@ export async function readPageImages(input, { signal, limits = PAGE_IMAGES_LIMIT
       try { run = await isolatedWorld(cdp, L); challenge = (await run(challengeCheck())) === true; } catch { /* a page that cannot be asked is judged by its status */ }
       const pageStatus = statusOfAnswer(status, { challenge, retryAfter });
       if (pageStatus !== "ok") {
-        noteRefusal([hostOfUrl(url), hostOfUrl(page.url())], pageStatus, status, retryAfter, { challenge, polite, urls: [url, page.url()] });
+        // A host-wide stop is written on the host whose own answer refused
+        // (the page the load ended on), never on a host that only redirected there.
+        noteRefusal([hostOfUrl(page.url()) || hostOfUrl(url)], pageStatus, status, retryAfter, { challenge, polite, urls: [url, page.url()] });
         const why = challenge ? "The page is a bot check" : `The page answered HTTP ${status}`;
         throw bad(`${why}, so it was not read (${pageStatus})`, 422, { upstreamStatus: status, attribution: "upstream", pageStatus, ...(retryAfter != null ? { retryAfter } : {}), ...(challenge ? { hint: "bot-challenge" } : {}) });
       }

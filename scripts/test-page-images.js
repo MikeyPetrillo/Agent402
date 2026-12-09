@@ -106,6 +106,7 @@ const server = http.createServer((req, res) => {
   const page = Object.hasOwn(PAGES, req.url) ? PAGES[req.url] : null;
   if (typeof page === "function") { const html = page; const [code, extra] = STATUS_OF[req.url] || [200, {}]; res.writeHead(code, { "content-type": "text/html", ...extra }); return res.end(`<!doctype html><html><body>${html()}</body></html>`); }
   if (req.url === "/moved") { res.writeHead(302, { location: "/closed/page" }); return res.end(); }
+  if (req.url.startsWith("/go?to=")) { res.writeHead(302, { location: decodeURIComponent(req.url.slice(7)) }); return res.end(); }
   if (req.url === "/pixel.gif") { res.writeHead(200, { "content-type": "image/gif" }); return res.end(Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", "base64")); }
   const fixture = /^\/fixtures\/(sample-rooms\.html|sample-kitchen\.png|sample-bedroom\.png)$/.exec(req.url);
   if (fixture) { res.writeHead(200, { "content-type": fixture[1].endsWith(".html") ? "text/html" : "image/png" }); return res.end(readFileSync(new URL(`../assets/fixtures/${fixture[1]}`, import.meta.url))); }
@@ -319,6 +320,17 @@ try {
     ok(!polite.host("127.0.0.1")?.stopUntil, "a 403 seen by a read without polite mode marks nothing");
     await thrown(readPageImages({ url: `${BASE}/s429` }));
     ok(polite.host("127.0.0.1")?.pageStatus === "rate_limited", "a 429 seen by any read stops later polite reads of the host");
+    polite.clear();
+    // A redirect to another host that answers 429 stops that host only: the
+    // host that redirected never refused, so its polite reads go on.
+    __test.setNetworkGuard({ assertPublicUrl: async (u) => new URL(u), hostIsPublic: async (h) => h === "127.0.0.1" || h === "localhost" });
+    const away = `http://localhost:${server.address().port}/s429`;
+    const redirected = await thrown(readPageImages({ url: `${BASE}/go?to=${encodeURIComponent(away)}` }));
+    const beforeVictim = hits.length;
+    const victim = await thrown(readPageImages({ url: `${BASE}/resort/suite`, polite: true }));
+    ok(redirected?.pageStatus === "rate_limited" && polite.host("localhost")?.stopUntil > 0 && !polite.host("127.0.0.1")?.stopUntil && victim?.hint !== "polite-stop" && hits.length > beforeVictim,
+      `a 429 reached through a redirect stops the host that answered it, never the host that redirected (${victim?.message || "read"})`);
+    __test.setNetworkGuard({ assertPublicUrl: async (u) => new URL(u), hostIsPublic: async (h) => h === "127.0.0.1" });
     polite.clear();
 
     // --- the room-types pack on a blocked page: an error, nothing asked, nothing settled --
