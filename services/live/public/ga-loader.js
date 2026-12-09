@@ -8,12 +8,17 @@
   //
   // Consent: a visitor in the EU, the EEA, the UK or Switzerland is asked
   // first, and until "Allow" Google's tag is not even requested: nothing
-  // reaches Google before that. The browser's time zone decides (a European
-  // zone, an EU zone outside Europe/, or none at all asks); this host has no
-  // CDN country header, so any other zone starts granted, as on a main-site
-  // host with no country header. A browser that sends Global Privacy Control
-  // never loads the tag and is not asked. Ad storage, ad user data and ad
-  // personalization are always denied, and Google signals are off.
+  // reaches Google before that. The browser's time zone decides first (a
+  // European zone, an EU zone outside Europe/, or none at all asks); for any
+  // other zone the main site's GET /api/consent-region answers from the
+  // country its network provider reports for this request (a cross-origin
+  // read the CSP allows; an error, a timeout or an unreadable answer asks).
+  // A browser that sends Global Privacy Control never loads the tag and is
+  // not asked. The footer's "analytics choices" button reopens the strip: No
+  // thanks after an Allow sets Google's own disable switch for the id, denies
+  // storage and removes the measurement cookies (_ga, _ga_<id>), as the main
+  // site does. Ad storage, ad user data and ad personalization are always
+  // denied, and Google signals are off.
   //
   // Internal traffic: opening any page with ?internal=1 marks this browser
   // (localStorage), and its events carry traffic_type=internal for GA's
@@ -46,12 +51,17 @@
   var KEY = "a402-analytics-consent";
   var choice = store.get(KEY); // "granted" | "denied" | null
 
+  var REGION_URL = "https://agent402.tools/api/consent-region";
+  window.dataLayer = window.dataLayer || [];
+  function gtag() { window.dataLayer.push(arguments); }
+  // Google's own switch for this measurement id: set on a withdrawal, cleared
+  // on a later Allow.
+  var DISABLE = "ga-disable-" + cfg.id;
   var loaded = false;
   function load() {
-    if (loaded) return;
+    window[DISABLE] = false;
+    if (loaded) { gtag("consent", "update", { analytics_storage: "granted" }); return; }
     loaded = true;
-    window.dataLayer = window.dataLayer || [];
-    function gtag() { window.dataLayer.push(arguments); }
     window.gtag = gtag;
     gtag("consent", "default", { analytics_storage: "granted", ad_storage: "denied", ad_user_data: "denied", ad_personalization: "denied" });
     gtag("js", new Date());
@@ -69,12 +79,27 @@
     document.head.appendChild(s);
   }
 
-  if (choice === "granted") return load();
-  if (choice === "denied") return;
-  if (!asks) return load();
+  // Withdrawing denies storage and removes the measurement cookies already
+  // set, on this host and on the parent domain GA writes them to.
+  function withdraw() {
+    if (!loaded) return;
+    window[DISABLE] = true;
+    gtag("consent", "update", { analytics_storage: "denied" });
+    var host = location.hostname.replace(/^www\./, "");
+    var parent = host.split(".").slice(-2).join(".");
+    String(document.cookie || "").split(";").forEach(function (c) {
+      var name = c.split("=")[0].trim();
+      if (!/^_ga(_|$)/.test(name)) return;
+      ["", "; domain=" + host, "; domain=." + host, "; domain=." + parent].forEach(function (d) { document.cookie = name + "=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/" + d; });
+    });
+  }
   // The choice strip: built node by node from text, closes on either answer;
-  // nothing loads until "Allow".
-  function strip() {
+  // nothing loads until "Allow". `current` (reopened from "analytics
+  // choices"): the stored answer is marked, nothing is written until a
+  // button is pressed, and Close leaves the stored choice as it was.
+  var open = null;
+  function strip(current) {
+    if (open) return;
     var bar = document.createElement("div");
     bar.setAttribute("role", "region");
     bar.setAttribute("aria-label", "Analytics choice");
@@ -95,17 +120,58 @@
       b.textContent = label;
       b.setAttribute("data-consent", value);
       b.style.cssText = "font:500 13px Geist,system-ui,sans-serif;border-radius:12px;padding:7px 14px;cursor:pointer;border:1px solid var(--ink,#E9EAEC);background:transparent;color:inherit;";
+      if (current === "granted" || current === "denied") b.setAttribute("aria-pressed", current === value ? "true" : "false");
       b.addEventListener("click", function () {
         store.set(KEY, value);
         bar.remove();
-        if (value === "granted") load();
+        open = null;
+        if (value === "granted") load(); else withdraw();
       });
       return b;
     }
     bar.appendChild(text);
     bar.appendChild(btn("No thanks", "denied"));
     bar.appendChild(btn("Allow", "granted"));
+    if (current === "granted" || current === "denied") {
+      var close = document.createElement("button");
+      close.type = "button";
+      close.textContent = "Close";
+      close.setAttribute("data-consent-close", "");
+      close.style.cssText = "font:500 13px Geist,system-ui,sans-serif;border-radius:12px;padding:7px 14px;cursor:pointer;border:0;background:transparent;color:inherit;text-decoration:underline;";
+      close.addEventListener("click", function () { bar.remove(); open = null; });
+      bar.appendChild(close);
+    }
     document.body.appendChild(bar);
+    open = bar;
   }
-  if (document.body) strip(); else document.addEventListener("DOMContentLoaded", strip);
+  function ask() { if (document.body) strip(); else document.addEventListener("DOMContentLoaded", function () { strip(); }); }
+  // The footer's "analytics choices" button: shown once the loader runs,
+  // never under Global Privacy Control (returned above).
+  function choices() {
+    var links = document.querySelectorAll ? document.querySelectorAll("[data-analytics-choices]") : [];
+    for (var i = 0; i < links.length; i++) {
+      links[i].hidden = false;
+      links[i].addEventListener("click", function () { strip(store.get(KEY)); });
+    }
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", choices); else choices();
+
+  if (choice === "granted") return load();
+  if (choice === "denied") return;
+  if (asks) return ask();
+  // Any other zone: the main site reads the country for this request.
+  var done = false;
+  function answer(asksFirst) { if (done) return; done = true; if (asksFirst) ask(); else load(); }
+  try {
+    var x = new XMLHttpRequest();
+    x.open("GET", REGION_URL, true);
+    x.timeout = 4000;
+    x.onload = function () {
+      var r = null;
+      try { r = JSON.parse(x.responseText); } catch (e) { /* unreadable: ask */ }
+      answer(!(x.status === 200 && r && r.asksFirst === false));
+    };
+    x.onerror = x.ontimeout = function () { answer(true); };
+    x.send();
+  } catch (e) { answer(true); }
 })();

@@ -204,15 +204,18 @@ const securityHeaders = {
   "referrer-policy": "no-referrer",
   "content-security-policy": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",
 };
-// The page with analytics on: Google's tag script, and its collection calls.
-// The JSON island is not executed, so no inline script is allowed.
+// The page with analytics on: Google's tag script, and its collection calls,
+// and the main site's consent-region read (one bit: whether this visitor is
+// asked first). The JSON island is not executed, so no inline script is
+// allowed.
 const GA_HOSTS = "https://www.googletagmanager.com https://*.google-analytics.com https://*.analytics.google.com";
+const CONSENT_REGION_ORIGIN = "https://agent402.tools";
 const gaHeaders = {
   ...securityHeaders,
   "content-security-policy": securityHeaders["content-security-policy"]
     .replace("default-src 'self';", "default-src 'self'; script-src 'self' https://www.googletagmanager.com;")
     .replace("img-src 'self' data:", `img-src 'self' data: ${GA_HOSTS}`)
-    .replace("connect-src 'self'", `connect-src 'self' ${GA_HOSTS}`),
+    .replace("connect-src 'self'", `connect-src 'self' ${GA_HOSTS} ${CONSENT_REGION_ORIGIN}`),
 };
 
 // Text answers go out gzipped when the client accepts it: the static files

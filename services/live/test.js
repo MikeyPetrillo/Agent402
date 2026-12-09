@@ -151,7 +151,7 @@ const A = "0x" + "a".repeat(40), B = "0x" + "b".repeat(40), C = "0x" + "c".repea
   {
     const home = await fetch(base + "/"), html = await home.text(), csp = home.headers.get("content-security-policy") || "";
     ok(/<script id="ga-config" type="application\/json">\{"id":"G-TEST12345"\}<\/script><script src="\/ga-loader\.js\?v=[0-9a-f]{12}"><\/script><\/head>/.test(html), "analytics: the id island and the versioned loader sit in the page head");
-    ok(/script-src 'self' https:\/\/www\.googletagmanager\.com;/.test(csp) && /connect-src 'self' [^;]*google-analytics\.com/.test(csp) && !/unsafe-inline'[^;]*script|script-src[^;]*unsafe/.test(csp) && /frame-ancestors 'none'/.test(csp), "analytics: CSP allows Google tag and collection hosts only, no inline script, still unframeable");
+    ok(/script-src 'self' https:\/\/www\.googletagmanager\.com;/.test(csp) && /connect-src 'self' [^;]*google-analytics\.com[^;]* https:\/\/agent402\.tools(?:;|$)/.test(csp) && !/unsafe-inline'[^;]*script|script-src[^;]*unsafe/.test(csp) && /frame-ancestors 'none'/.test(csp), "analytics: CSP allows Google tag and collection hosts only, no inline script, still unframeable");
     const emb = await fetch(base + "/embed"), ehtml = await emb.text(), ecsp = emb.headers.get("content-security-policy") || "";
     ok(!/ga-config|ga-loader/.test(ehtml) && !/googletagmanager/.test(ecsp), "analytics: /embed carries no tag, so the homepage hero is not counted twice");
     const app = await fetch(base + "/app.js", { headers: { "accept-encoding": "gzip" } });
@@ -213,24 +213,39 @@ const A = "0x" + "a".repeat(40), B = "0x" + "b".repeat(40), C = "0x" + "c".repea
   const { readFileSync } = await import("node:fs");
   const vm = await import("node:vm");
   const src = readFileSync(new URL("./public/ga-loader.js", import.meta.url), "utf8");
-  const run = ({ tz = "America/New_York", gpc = false, stored = null } = {}) => {
+  // `region`: the main site's consent-region answer ("no" asks nothing,
+  // "yes" asks first, "fail" errors, "garbled" is unreadable).
+  const run = ({ tz = "America/New_York", gpc = false, stored = null, region = "no", cookie = "" } = {}) => {
     const head = [], body = [], kept = new Map(stored ? [["a402-analytics-consent", stored]] : []);
+    const reads = [], cookies = [];
+    const choicesButton = { hidden: true, listeners: {}, addEventListener(t, f) { this.listeners[t] = f; } };
+    class XMLHttpRequest {
+      open(method, url) { reads.push(`${method} ${url}`); }
+      send() {
+        if (region === "fail") return this.onerror();
+        this.status = 200;
+        this.responseText = region === "garbled" ? "<html>" : JSON.stringify({ asksFirst: region === "yes", source: "country" });
+        this.onload();
+      }
+    }
     const node = () => ({ style: {}, attrs: {}, kids: [], listeners: {}, setAttribute(k, v) { this.attrs[k] = v; }, appendChild(c) { this.kids.push(c); }, addEventListener(t, f) { this.listeners[t] = f; }, remove() { const i = body.indexOf(this); if (i >= 0) body.splice(i, 1); } });
     const document = {
       getElementById: (id) => (id === "ga-config" ? { textContent: JSON.stringify({ id: "G-TEST12345" }) } : null),
       createElement: () => node(), createTextNode: (t) => ({ t }),
       head: { appendChild: (c) => head.push(c) }, body: { appendChild: (c) => body.push(c) }, addEventListener() {},
+      readyState: "complete", querySelectorAll: (sel) => (sel === "[data-analytics-choices]" ? [choicesButton] : []),
+      get cookie() { return cookie; }, set cookie(v) { cookies.push(v); },
     };
     const ctx = {
-      document, location: { pathname: "/", search: "", origin: "https://live.example.test" }, URLSearchParams,
+      document, location: { pathname: "/", search: "", origin: "https://live.example.test", hostname: "live.example.test" }, URLSearchParams, XMLHttpRequest,
       navigator: { globalPrivacyControl: gpc }, localStorage: { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v), removeItem: (k) => kept.delete(k) },
       Intl: { DateTimeFormat: () => ({ resolvedOptions: () => ({ timeZone: tz }) }) }, Date,
     };
     ctx.window = ctx;
     vm.runInNewContext(src, ctx);
     const strip = body[0];
-    const button = (v) => { const find = (n) => n?.attrs?.["data-consent"] === v ? n : (n?.kids || []).map(find).find(Boolean); return find(strip); };
-    return { tags: () => head.filter((h) => /googletagmanager/.test(h.src || "")).length, sent: () => (ctx.dataLayer || []).length, strip, button, kept };
+    const button = (v, bar = body[body.length - 1]) => { const find = (n) => n?.attrs?.["data-consent"] === v ? n : (n?.kids || []).map(find).find(Boolean); return find(bar); };
+    return { tags: () => head.filter((h) => /googletagmanager/.test(h.src || "")).length, sent: () => (ctx.dataLayer || []).length, strip, button, kept, reads, cookies, body, choicesButton, ctx };
   };
   const eu = run({ tz: "Europe/Berlin" });
   ok(eu.strip && eu.tags() === 0 && eu.sent() === 0, "consent: a European visitor is asked and nothing is requested from or queued for Google before a choice");
@@ -245,7 +260,31 @@ const A = "0x" + "a".repeat(40), B = "0x" + "b".repeat(40), C = "0x" + "c".repea
   const gpcEu = run({ tz: "Europe/Paris", gpc: true }), gpcUs = run({ gpc: true, stored: "granted" });
   ok(!gpcEu.strip && gpcEu.tags() === 0 && !gpcUs.strip && gpcUs.tags() === 0, "consent: Global Privacy Control loads nothing and asks nothing, even over a stored Allow");
   const us = run();
-  ok(!us.strip && us.tags() === 1, "control: a visitor outside the asked-first zones loads the tag with no strip");
+  ok(!us.strip && us.tags() === 1 && us.reads.join() === "GET https://agent402.tools/api/consent-region", "control: a visitor outside the asked-first zones whose country is not asked first loads the tag with no strip");
+  ok(eu.reads.length === 0, "consent: a European time zone asks without reading the country");
+  // The time zone is not European: the main site's country read decides, and
+  // any answer that is not a clear "not asked first" asks.
+  for (const region of ["yes", "fail", "garbled"]) {
+    const r = run({ region });
+    ok(r.strip && r.tags() === 0 && r.sent() === 0 && r.reads.length === 1, `consent: a non-European time zone whose country read says ${region} is asked first and nothing loads`);
+  }
+  // "analytics choices" in the footer reopens the strip, and No thanks after
+  // an Allow withdraws the way the main site does.
+  ok(us.choicesButton.hidden === false && run({ gpc: true }).choicesButton.hidden === true, "choices: the footer's analytics choices button shows, and stays hidden under Global Privacy Control");
+  const g = run({ stored: "granted", cookie: "_ga=GA1.1.1; _ga_TEST12345=GS1; other=1" });
+  ok(g.tags() === 1 && g.body.length === 0, "choices: a granted visitor sees no strip until asked");
+  g.choicesButton.listeners.click();
+  const reopened = g.body[g.body.length - 1];
+  const find = (n, pred) => (pred(n) ? n : (n?.kids || []).map((k) => find(k, pred)).find(Boolean));
+  ok(reopened && g.button("granted").attrs["aria-pressed"] === "true" && find(reopened, (n) => n?.attrs && "data-consent-close" in n.attrs), "choices: the strip reopens with the stored answer marked and a Close");
+  g.button("denied").listeners.click();
+  const updates = Array.from(g.ctx.dataLayer || []).filter((a) => a[0] === "consent" && a[1] === "update").map((a) => a[2].analytics_storage);
+  ok(g.kept.get("a402-analytics-consent") === "denied" && g.ctx["ga-disable-G-TEST12345"] === true && updates.at(-1) === "denied"
+    && ["_ga", "_ga_TEST12345"].every((n) => g.cookies.some((c) => c.startsWith(`${n}=;`) && /expires=Thu, 01 Jan 1970/.test(c))) && !g.cookies.some((c) => c.startsWith("other=")),
+    "choices: No thanks after an Allow sets Google's disable switch, denies storage and removes the measurement cookies only");
+  g.choicesButton.listeners.click();
+  g.button("granted").listeners.click();
+  ok(g.ctx["ga-disable-G-TEST12345"] === false && g.tags() === 1, "choices: a later Allow clears the switch without loading the tag twice");
   ok(run({ tz: "Europe/Rome", stored: "granted" }).tags() === 1 && run({ stored: "denied" }).tags() === 0, "control: a stored choice is read in either direction");
 }
 
