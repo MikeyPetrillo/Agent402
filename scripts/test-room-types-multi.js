@@ -39,8 +39,10 @@ function pageOf(html, url) {
   const decode = (s) => s.replace(/&(amp|#39|quot|lt|gt);/g, (_, e) => ENTITY[e]);
   // Each removal runs until the text stops changing, so a removal never leaves a new tag behind.
   const noTags = (s) => { let prev; do { prev = s; s = s.replace(/<[^>]+>/g, ""); } while (s !== prev); return s; };
+  // Comments are cut by position, not by a pattern: an unclosed "<!--" drops the rest.
+  const stripComments = (s) => { let out = "", i = 0; for (;;) { const a = s.indexOf("<!--", i); if (a < 0) return out + s.slice(i); out += s.slice(i, a); const b = s.indexOf("-->", a + 4); if (b < 0) return out; i = b + 3; } };
   let body = html, prev;
-  do { prev = body; body = body.replace(/<!--[\s\S]*?-->/g, "").replace(/<(script|style|form|select|head)\b[\s\S]*?<\/\1\s*>/gi, ""); } while (body !== prev);
+  do { prev = body; body = stripComments(body).replace(/<(script|style|form|select|head)\b[\s\S]*?<\/\1\s*>/gi, ""); } while (body !== prev);
   const text = decode(noTags(body
     .replace(/<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi, (_, n, t) => `\n${"#".repeat(Number(n))} ${noTags(t).trim()}\n`)
     .replace(/<\/?(?:p|div|li|ul|ol|section|details|summary|br|tr|table)\b[^>]*>/gi, "\n"))).split("\n").map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean).join("\n");
