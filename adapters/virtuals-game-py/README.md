@@ -146,7 +146,7 @@ signed; without it they hold to the amount the call's 402 quotes:
   unset), `x402_fetch` pays what its own 402 asks.
 
 A paid request never follows a redirect. On Agent402's x402 routes a payment settles only on a
-delivered answer. Some calls are paid before they run; a failed one can be retried free with the same payment, or is owed and refunded after review.
+delivered answer. Some calls are paid before they run; a failed one can be retried free with the same payment, or is owed and refunded after review. An owed refund is reviewed within 7 days.
 
 ## Verified against the real SDK
 

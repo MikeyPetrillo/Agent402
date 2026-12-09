@@ -1253,6 +1253,7 @@ import { PAID_QUOTE_TRUST_MINUTES } from "./paid-quote-trust.js";
 import { createTempoPushDebts, startTempoHeldClaimSweep, tempoLedgerPayerPending, whenTempoLedgerPayerKnown } from "./tempo-push-debts.js";
 import { refundLedgerBackend, recordRefundOwed, claimRefundForSend, markRefundPaid, releaseStuckSend, refundByEvidence, refundsByTransaction, refundByEvidenceFresh, voidOwedOnClaim, voidOwedOnResend, noteResendAnswerSent, voidOwedForServe, reopenHeldClaim, renoteVoidRefund, renoteOwedRefund, promoteOwedToHangup, restateOwedAsHandlerFailure, receiptProvesCharge, listRefunds, refundAlarmStatus, refundTotals, refundsCreatedBetween, refundLedgerFlush, owedRowsCreatedBy } from "./refund-ledger.js";
 import { recordRefundOwedVerdict } from "./refund-ledger.js";
+import { refundsOwedWord } from "./refunds-owed-word.js";
 import { lastReportCutoff, unclaimedReportWordShared } from "./refund-dormancy.js";
 import { recordServedCall, recordChargedFailure, networkFromPaymentResponse, decodeSettleReceipt, CAIP2_NAMES, getStats, getOperatorBreakdown, dbHealthy, statsPersistent, getDailyCalls, dailyCallsRecordingSince, getDailyUpstreamCalls, getSellerRegistrations, getDailyUpstreamSpend, chargedFailuresGenuineSince, statsFlush, recordReferralAnswer, referralAnswersByDay, recordFreeRoutingAnswer, freeRoutingUsage } from "./stats.js";
 import { timingSafeEqual, createHash, createHmac, randomUUID, randomBytes } from "node:crypto";
@@ -5470,24 +5471,17 @@ app.get("/api/gateway-status", async (req, res) => {
       const owedHours = Number(process.env.REFUND_OWED_ALARM_HOURS) || 48;
       const r = refundAlarmStatus({ owedHours, noticeMinutes });
       const card = _humanCheckout ? await _humanCheckout.owedRefunds().catch(() => null) : [];
-      const aged = (card || []).map((x) => ({ age: Date.now() - Date.parse(x.at), pending: x.pending === true })).filter((x) => Number.isFinite(x.age));
-      const noticed = aged.filter((x) => x.age >= noticeMinutes * 60_000);
-      const cardOwed = noticed.length;
-      const cardPending = noticed.filter((x) => x.pending).length;
-      const cardAging = aged.filter((x) => x.age >= owedHours * 3600_000).length;
       // An AWS Marketplace payment that bought no answer and can no longer be
       // retried (src/aws-unanswered.js), on the same notice and aging, while
       // the /aws gate is built: aws none / owed / unknown.
       const aws = AWS_GATE ? await AWS_GATE.unansweredWord({ noticeMinutes, owedHours }).catch(() => ({ status: "unknown" })) : null;
-      const status = r.status === "stuck" ? "stuck"
-        : r.status === "aging" || cardAging || aws?.status === "aging" ? "aging"
-          : r.status === "owed" || cardOwed || aws?.status === "owed" ? "owed"
-            : card === null || aws?.status === "unknown" ? "unknown" : r.status;
-      const cardWord = card === null ? "unknown" : !cardOwed ? "none" : cardPending === cardOwed ? "pending" : "refused";
+      // One word (src/refunds-owed-word.js): overdue once a buyer's refund has
+      // been owed past OWED_REFUND_OVERDUE_DAYS, before the review promise.
+      const { status, cardWord, cardOwed, cardPending, cardAging, cardOverdue } = refundsOwedWord({ ledger: r, card, aws, noticeMinutes, owedHours });
       const awsWord = aws ? { aws: aws.status === "unknown" ? "unknown" : aws.status === "none" ? "none" : "owed" } : {};
       const awsCounts = aws ? { awsOwedCount: aws.owed, awsAgingCount: aws.aging, awsRetryableCount: aws.retryable } : {};
       return full
-        ? { ...r, status, ledger: r.status, card: cardWord, ...awsWord, cardOwedCount: card === null ? null : cardOwed, cardPendingCount: card === null ? null : cardPending, cardAgingCount: card === null ? null : cardAging, ...awsCounts }
+        ? { ...r, status, ledger: r.status, card: cardWord, ...awsWord, cardOwedCount: card === null ? null : cardOwed, cardPendingCount: card === null ? null : cardPending, cardAgingCount: card === null ? null : cardAging, cardOverdueCount: card === null ? null : cardOverdue, ...awsCounts }
         : { status, ledger: r.status, card: cardWord, ...awsWord };
     })(),
     // Owed refunds and unspent prepaid credit balances listed by an

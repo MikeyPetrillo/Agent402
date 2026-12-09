@@ -1111,7 +1111,7 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     "src/tools/llm-gateway-kit.js": "71fef294fd20",
     "src/tools/llm-images-fast-kit.js": "28e50891d34d",
     "src/tools/price-webhook-kit.js": "55e2ba78b2cf",
-    "src/tools/redact-chat-kit.js": "7334c25054dd",
+    "src/tools/redact-chat-kit.js": "87fae8e1a36b",
     "src/tools/search.js": "aa3228d46d93",
     "src/tools/weather-kit.js": "0b0bfd77c1f2",
     "src/verify-hint.js": "0bdb69dae5ad",
@@ -1350,11 +1350,12 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
       }
     }
   }
-  ok(fam.FAILED_CALL_TEXT === "Some calls are paid before they run. If one fails, send the same payment again to retry it free, or it is owed and refunded after review."
-    && fam.SETTLE_FIRST_TEXT === "Some calls are paid before they run; a failed one can be retried free with the same payment, or is owed and refunded after review."
+  ok(fam.FAILED_CALL_TEXT === "Some calls are paid before they run. If one fails, send the same payment again to retry it free, or it is owed and refunded after review. An owed refund is reviewed within 7 days."
+    && fam.SETTLE_FIRST_TEXT === "Some calls are paid before they run; a failed one can be retried free with the same payment, or is owed and refunded after review. An owed refund is reviewed within 7 days."
+    && fam.OWED_REFUND_REVIEW_DAYS === 7
     && fam.FAILED_CALL_TEXT.includes(fam.SETTLE_FIRST_MARK) && fam.SETTLE_FIRST_TEXT.includes(fam.SETTLE_FIRST_MARK)
     && ![fam.FAILED_CALL_TEXT, fam.SETTLE_FIRST_TEXT].some((x) => /not charged|automatic/i.test(x)),
-    "the shared sentences are the approved wording: which calls are paid first, and what a failure gets (the same payment again, or a refund), with no restated promise and no 'automatically'");
+    "the shared sentences are the approved wording: which calls are paid first, what a failure gets (the same payment again, or a refund), and that an owed refund is reviewed within 7 days, with no restated promise and no 'automatically'");
   // Every "owed and refunded" in the changelogs (the page's source, the
   // markdown and the archive) ends "after review", the wording the refund run
   // keeps (human-run and capped), so a history line cannot silently revert.

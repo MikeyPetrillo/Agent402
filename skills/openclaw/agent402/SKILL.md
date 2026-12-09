@@ -81,7 +81,7 @@ Send the request normally. A priced tool answers `402 Payment Required` with:
 
 Pay one of them and retry: x402 clients send `PAYMENT-SIGNATURE`, MPP clients
 send `Authorization: Payment`. On x402 a failed call is not charged: payment settles
-only after the tool returns a successful answer. Some calls are paid before they run; a failed one can be retried free with the same payment, or is owed and refunded after review.
+only after the tool returns a successful answer. Some calls are paid before they run; a failed one can be retried free with the same payment, or is owed and refunded after review. An owed refund is reviewed within 7 days.
 
 With the JavaScript SDK (`agent402-client`) and a standard x402 client:
 

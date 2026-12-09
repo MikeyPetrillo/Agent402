@@ -57,6 +57,7 @@ import { retryingLoad } from "./store-retry.js";
 import { registerSqliteStore } from "./memory-stores.js";
 import { enableWal } from "./sqlite-wal.js";
 import { dormancyStart, forgetUnclaimedReportWord } from "./refund-dormancy.js";
+import { OWED_REFUND_OVERDUE_DAYS } from "./refunds-owed-word.js";
 import { LARGE_CRAWL_UNREAD, CRAWL_LARGE_SLUG, CRAWL_REMAINDER_SUFFIX, CRAWL_UNREAD_SUFFIX, crawlRemainderBaseOf, crawlUnreadBaseOf } from "./tools/crawl-large-price.js";
 
 const HAS_DATA_DIR = existsSync("/data");
@@ -211,6 +212,9 @@ const releaseRow = db.prepare(`
 const oldestOwedQ = db.prepare("SELECT count(*) AS n, min(createdAt) AS oldest FROM refunds WHERE status = 'owed' AND createdAt < ?");
 // Any buyer's debt (our own synthetic rows left out) past the notice grace.
 const owedNoticeQ = db.prepare("SELECT count(*) AS n, count(DISTINCT payer) AS buyers FROM refunds WHERE status = 'owed' AND synthetic = 0 AND createdAt < ?");
+// A buyer's debt (our own synthetic rows left out) owed past the overdue age:
+// the refundsOwed word reads overdue (src/refunds-owed-word.js).
+const overdueOwedQ = db.prepare("SELECT count(*) AS n, min(createdAt) AS oldest FROM refunds WHERE status = 'owed' AND synthetic = 0 AND createdAt < ?");
 const stuckSendingQ = db.prepare("SELECT count(*) AS n FROM refunds WHERE status = 'sending' AND (claimedAt IS NULL OR claimedAt < ?)");
 const totalsQ = db.prepare(`
   SELECT status, count(*) AS n, sum(priceUsd) AS usd, sum(synthetic) AS synth
@@ -1247,14 +1251,18 @@ export function refundTotals() {
  *    mode, also until the first pull from Postgres has finished).
  * Counts are for the operator view only; the public view is the word.
  */
-export function refundAlarmStatus({ owedHours = 48, stuckMinutes = 30, noticeMinutes = 15, now = Date.now() } = {}) {
+export function refundAlarmStatus({ owedHours = 48, stuckMinutes = 30, noticeMinutes = 15, overdueDays = OWED_REFUND_OVERDUE_DAYS, now = Date.now() } = {}) {
   if (USE_PG && !loaded) return { status: "unknown" };
   try {
     const owed = oldestOwedQ.get(now - owedHours * 3600_000);
     const stuck = stuckSendingQ.get(now - stuckMinutes * 60_000);
     const notice = owedNoticeQ.get(now - noticeMinutes * 60_000);
-    const status = stuck.n > 0 ? "stuck" : owed.n > 0 ? "aging" : notice.n > 0 ? "owed" : "ok";
-    return { status, owedHours, stuckMinutes, noticeMinutes, agingCount: owed.n, stuckCount: stuck.n,
+    // A buyer's debt owed longer than overdueDays: the promise is a review
+    // within OWED_REFUND_REVIEW_DAYS (src/settle-first-copy.js), so it pages
+    // as overdue before that passes.
+    const overdue = overdueOwedQ.get(now - overdueDays * 86_400_000);
+    const status = stuck.n > 0 ? "stuck" : overdue.n > 0 ? "overdue" : owed.n > 0 ? "aging" : notice.n > 0 ? "owed" : "ok";
+    return { status, owedHours, stuckMinutes, noticeMinutes, overdueDays, agingCount: owed.n, stuckCount: stuck.n, overdueCount: overdue.n,
       owedCount: notice.n, owedBuyers: notice.buyers,
       oldestOwedHours: owed.oldest ? Math.floor((now - owed.oldest) / 3600_000) : null };
   } catch { return { status: "unknown" }; }
