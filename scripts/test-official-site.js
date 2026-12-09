@@ -238,6 +238,22 @@ const R = (url, title = "") => ({ url, title, description: "" });
   order = null;
 }
 
+// The search mode's read of the web search answer (src/tools/search.js
+// siteSearchResultsOf): an answer that is not a search answer ({} or an error
+// shape) is an upstream 502, never "the search found no site"; a search that
+// matched nothing (no web block) is a true none.
+{
+  const { siteSearchResultsOf } = await import("../src/tools/search.js");
+  const refusal = (d) => { try { siteSearchResultsOf(d, 5); return null; } catch (e) { return e; } };
+  for (const d of [{}, null, [], { error: "x" }, { type: "search", web: {} }, { type: "search", web: { results: {} } }]) {
+    const e = refusal(d);
+    ok(e?.statusCode === 502 && e.attribution === "upstream" && /web search source/.test(e.message), `a search answer of ${JSON.stringify(d)} is an upstream 502`);
+  }
+  ok(siteSearchResultsOf({ type: "search", query: { original: "x" } }, 5).length === 0, "control: a search that matched nothing reads as no result");
+  const got = siteSearchResultsOf({ type: "search", web: { results: [{ url: "https://a.example/", title: "A" }, { title: "no url" }] } }, 5);
+  ok(got.length === 1 && got[0].url === "https://a.example/", "control: the results' URLs are read in rank order");
+}
+
 globalThis.fetch = realFetch;
 server.close();
 console.log(`\n${pass} passed, ${fail} failed`);
