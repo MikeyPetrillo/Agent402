@@ -168,7 +168,7 @@ export function privacyPage(baseUrl) {
 <section>
 <div class="pv-eyebrow">$ GET /privacy</div>
 <h1 class="pv-h1">Privacy policy</h1>
-<p class="pv-updated">Agent402 (agent402.tools) - last updated 2026-12-10.</p>
+<p class="pv-updated">Agent402 (agent402.tools) - last updated 2026-12-09.</p>
 <!--lg-top-->
 </section>
 
@@ -697,8 +697,7 @@ us, we keep a private record for a person to review: the route, the paying walle
 address the request came from, the time, the settlement transaction if any, and the request's text and any
 link it named (no image or other media is kept). The record is kept for one year, or one year from a report
 we make, and the wallet on a reported record is blocked. Requests
-and abuse reports: <a href="mailto:help@agent402.tools">help@agent402.tools</a>. Report child sexual exploitation to
-<a href="mailto:safety@agent402.tools">safety@agent402.tools</a>.</p>
+and abuse reports: <a href="mailto:help@agent402.tools">help@agent402.tools</a>.</p>
 
 <h2 id="contact">Operator &amp; contact</h2>
 <p>Agent402.Tools is operated by <strong><a href="https://havok.holdings" rel="noopener">${LEGAL_ENTITY_NAME}</a></strong> (formerly ${FORMER_LEGAL_NAME}). Contact: <a href="mailto:help@agent402.tools">help@agent402.tools</a>,
