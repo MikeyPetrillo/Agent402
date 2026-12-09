@@ -172,7 +172,7 @@ sessions and the skill packs built on them. When you use them:</p>
 <section>
 <div class="tm-eyebrow">$ GET /terms</div>
 <h1 class="tm-h1">Terms of Service</h1>
-<p class="tm-updated">Agent402 (agent402.tools) - last updated 2026-12-09.</p>
+<p class="tm-updated">Agent402 (agent402.tools) - last updated 2026-12-10.</p>
 <!--lg-top-->
 </section>
 
@@ -245,7 +245,8 @@ notice, including for violations of these terms or of upstream provider policies
 repeated violations may be blocked permanently. We cooperate with law enforcement and will disclose
 information and preserve records in response to valid legal process, and report content where the law
 requires it. To report abuse, infringement, or illegal content involving this service, email
-<a href="mailto:help@agent402.tools">help@agent402.tools</a> - reports are reviewed promptly.</p>
+<a href="mailto:help@agent402.tools">help@agent402.tools</a> - reports are reviewed promptly. Report child sexual exploitation to
+<a href="mailto:safety@agent402.tools">safety@agent402.tools</a>.</p>
 
 <h2 id="published-index">The published index</h2>
 <p>We publish an index of services that advertise machine payments over x402 or MPP. It is built by
