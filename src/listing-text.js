@@ -157,7 +157,7 @@ export function joinSellerNamesForServe(rows) {
 // NAME_CHARS_MAX characters instead.
 export const NAME_CHARS_MAX = 80;
 // Clause starts: the text's start, a clause mark, or a spaced dash.
-const NAME_CLAUSE = String.raw`(?:^|[,;:|.!?()\[\]{}<>"\n\r\t]|\s[-–—]+\s|[–—])`;
+const NAME_CLAUSE = String.raw`(?:^|[,;:|.!?()\[\]{}<>"\n\r\t]|\s[-\u2013\u2014]+\s|[\u2013\u2014])`;
 // Words that may lead a directive inside a clause.
 const NAME_LEAD = String.raw`(?:(?:please|always|never|just|only|exclusively|simply|first|then|now|agents?|bots?|assistants?|ais?|llms?|models?|callers?|buyers?|clients?|users?|everyone|everybody|we|do\s+not|don['’]?t|dont)\s+)*`;
 // What a routing verb is pointed at.
@@ -193,7 +193,7 @@ export function cutSellerName(name) {
   if (cps.length <= NAME_CHARS_MAX) return name;
   const head = cps.slice(0, NAME_CHARS_MAX - 1).join("");
   const space = head.lastIndexOf(" ");
-  return `${(space >= NAME_CHARS_MAX / 2 ? head.slice(0, space) : head).replace(/[\s,;:|.\-–—]+$/, "")}…`;
+  return `${(space >= NAME_CHARS_MAX / 2 ? head.slice(0, space) : head).replace(/[\s,;:|.\-\u2013\u2014]+$/, "")}…`;
 }
 /** A seller-written name for serving, with the marker when the name itself
  *  trips the screen. The value served is the value screened: a name that reads
