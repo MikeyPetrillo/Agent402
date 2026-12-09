@@ -894,10 +894,14 @@ function screenMppSellerText(s, endpoints, tags, categories) {
   // The seller's own addresses and labels, each served whole or not at all.
   if (s.url) out.url = addressForServe(s.url) || s.origin;
   if (s.icon) out.icon = addressForServe(s.icon);
-  if (s.realm) out.realm = screenSellerNameForServe(s.realm).name;
+  // A realm or a docs or provider label is screened like the seller's name: one
+  // that carries an instruction is served as the seller's host.
+  const host = String(s.origin || "").replace(/^https?:\/\//, "") || null;
+  const label = (v) => screenSellerNameForServe(v, host).name;
+  if (s.realm) out.realm = label(s.realm);
   for (const k of ["docs", "provider"]) {
-    if (s[k] && typeof s[k] === "object") out[k] = Object.fromEntries(Object.entries(s[k]).map(([f, v]) => [f, typeof v !== "string" ? v : /^[a-z][a-z0-9+.-]*:/i.test(v) ? addressForServe(v) : screenSellerNameForServe(v).name]));
-    else if (s[k]) out[k] = screenSellerNameForServe(s[k]).name;
+    if (s[k] && typeof s[k] === "object") out[k] = Object.fromEntries(Object.entries(s[k]).map(([f, v]) => [f, typeof v !== "string" ? v : /^[a-z][a-z0-9+.-]*:/i.test(v) ? addressForServe(v) : label(v)]));
+    else if (s[k]) out[k] = label(s[k]);
   }
   if (!finding) {
     if (typeof s.description === "string") out.description = cleanListingText(s.description);
