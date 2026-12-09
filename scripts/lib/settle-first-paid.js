@@ -404,6 +404,8 @@ export async function run({ ok, parts, setRig }) {
       }
 
       // ---- a wallet with history whose settlements fail on OUR side -------------
+      // A facilitator's failure is not the buyer's: it never moves the wallet
+      // to pay first (src/gateway-settle-breaker.js, WHO IS COUNTED).
       {
         const w = await withHistory();
         rig.st.settleAnswer = ({ id }) => (id === w.id ? { status: 500, body: { error: "facilitator unavailable" } } : null);
@@ -412,14 +414,25 @@ export async function run({ ok, parts, setRig }) {
         for (let i = 0; i < 7; i++) { const from = mark(); const r = await rig.pay(w, CHAT); seen.push(`${r.status}:${orderOf(w, from)}`); }
         const served = rig.st.completions - cFrom;
         rig.st.settleAnswer = null;
-        await ok(served === 2 && !seen.some((s) => s.startsWith("429")) && seen.slice(2).every((s) => s.endsWith(":settle-only")),
-          `a wallet with history, seven payments that fail to settle for a cause on our side: ${served} runs are served (the threshold), the other five settle first and run nothing, and none is refused (${seen.join(" ")})`);
+        await ok(served === 7 && !seen.some((s) => s.startsWith("429")) && seen.every((s) => s.endsWith(":upstream-first")),
+          `a wallet with history, seven payments that fail to settle for a cause on our side (the facilitator): all ${served} are served handler first, none settles first, and none is refused (${seen.join(" ")})`);
         const from = mark();
         const good = await rig.pay(w, CHAT);
-        await sleep(150);
-        const from2 = mark();
-        const next = await rig.pay(w, CHAT);
-        await ok(good.status === 200 && orderOf(w, from) === "settle-first" && next.status === 200 && orderOf(w, from2) === "upstream-first", `once one of its payments settles (settled first, then served) the wallet is back to handler first (${orderOf(w, from)} then ${orderOf(w, from2)})`);
+        await ok(good.status === 200 && orderOf(w, from) === "upstream-first", `once the facilitator answers again its next payment is served handler first and settles (${good.status}, ${orderOf(w, from)})`);
+      }
+      // ---- control: a wallet with history whose settlements fail for the BUYER's reason ----
+      // The facilitator answers insufficient_funds (an underfunded wallet): two
+      // runs are served, then its payment settles first and runs nothing, as before.
+      {
+        const w = await withHistory();
+        rig.st.settleAnswer = ({ id, network, payer }) => (id === w.id ? { status: 200, body: { success: false, errorReason: "insufficient_funds", transaction: "", network, payer } } : null);
+        const seen = [];
+        const cFrom = rig.st.completions;
+        for (let i = 0; i < 3; i++) { const from = mark(); const r = await rig.pay(w, CHAT); seen.push(`${r.status}:${orderOf(w, from)}`); }
+        const served = rig.st.completions - cFrom;
+        rig.st.settleAnswer = null;
+        await ok(served === 2 && !seen.some((s) => s.startsWith("429")) && seen.slice(0, 2).every((s) => s.endsWith(":upstream-first")) && seen[2].endsWith(":settle-only"),
+          `control, a wallet with history and insufficient funds: ${served} runs are served (the threshold), the third settles first and runs nothing, none refused (${seen.join(" ")})`);
       }
 
       // ---- the metered tier: the amount is the one the payment was signed for ---
@@ -607,7 +620,7 @@ export async function run({ ok, parts, setRig }) {
       {
         const op = (await status())?.settleFailures?.settleFirst;
         const pub = await rig.gatewayStatus();
-        await ok(op?.enabled === true && op.armed["never-settled"] > 30 && op.armed["unsettled-runs"] >= 5 && op.settled > 30 && op.refused >= 9 && op.owed >= 10 && op.notReached >= 9,
+        await ok(op?.enabled === true && op.armed["never-settled"] > 30 && op.armed["unsettled-runs"] >= 1 && op.settled > 30 && op.refused >= 5 && op.owed >= 10 && op.notReached >= 9,
           `the operator view counts the runs by reason and by outcome (${JSON.stringify(op)})`);
         await ok(Object.keys(pub.settleFailures).join() === "status" && !JSON.stringify(pub).includes("settleFirst") && !JSON.stringify(pub).includes("unsettledMax"), "the public status carries the word alone: no count and no threshold of this rule");
         const lines = rig.log().split("\n").filter((l) => l.startsWith("[settle-first]"));
@@ -762,20 +775,27 @@ export async function run({ ok, parts, setRig }) {
           `under the budget, what a new wallet reads (status, header names, body) is the same as with settle first switched off: a served call, an unsettled call (${JSON.parse(shapes.unpaid).status}) and an upto payment (${JSON.parse(shapes.upto).status})`);
       }
       // ---- the per-wallet rule applies under the budget too (#1936) ------------
+      // The buyer's reason (insufficient funds): two runs are served, then its
+      // upto payment is asked for an exact one, and its next exact one settles
+      // first and runs nothing.
       {
         const w = await withHistory();
-        rig.st.settleAnswer = ({ id }) => (id === w.id ? { status: 500, body: { error: "facilitator unavailable" } } : null);
+        rig.st.settleAnswer = ({ id, network, payer }) => (id === w.id ? { status: 200, body: { success: false, errorReason: "insufficient_funds", transaction: "", network, payer } } : null);
         const seen = [];
-        for (let i = 0; i < 4; i++) { const from = mark(); const r = await rig.pay(w, CHAT); seen.push(`${r.status}:${orderOf(w, from)}`); }
-        rig.st.settleAnswer = null;
-        await ok(seen.slice(0, 2).every((x) => x.endsWith(":upstream-first")) && seen.slice(2).every((x) => x.endsWith(":settle-only")) && !seen.some((x) => x.startsWith("429")),
-          `under the budget, a wallet with history whose settlements fail on our side: two runs are served, the rest settle first and run nothing, none refused (${seen.join(" ")})`);
-        // ... and its upto payment is asked for an exact one (option A).
+        for (let i = 0; i < 2; i++) { const from = mark(); const r = await rig.pay(w, CHAT); seen.push(`${r.status}:${orderOf(w, from)}`); }
+        // ... its upto payment is asked for an exact one (option A).
         const from = mark();
         const r = await rig.send(CHAT, await rig.credentialFor(w, CHAT, { scheme: "upto" }));
         const pr = decode(r.headers.get("payment-required"));
-        await ok(r.status === 402 && pr?.accepts?.[0]?.scheme === "exact" && pr?.error === "exact_payment_required" && r.json?.reason === "exact_payment_required" && r.json?.retry === "exact-payment" && orderOf(w, from) === "nothing",
-          `that wallet's upto payment is answered 402 asking for an exact payment, exact listed first, with no settle call and no model call (${r.status}, first accept ${pr?.accepts?.[0]?.scheme}, ${orderOf(w, from)}, ${JSON.stringify(r.json).slice(0, 300)})`);
+        const uptoOrder = orderOf(w, from);
+        const fromLast = mark();
+        const last = await rig.pay(w, CHAT);
+        seen.push(`${last.status}:${orderOf(w, fromLast)}`);
+        rig.st.settleAnswer = null;
+        await ok(seen.slice(0, 2).every((x) => x.endsWith(":upstream-first")) && seen[2].endsWith(":settle-only") && !seen.some((x) => x.startsWith("429")),
+          `under the budget, a wallet with history whose settlements fail for its own reason (insufficient funds): two runs are served, the next settles first and runs nothing, none refused (${seen.join(" ")})`);
+        await ok(r.status === 402 && pr?.accepts?.[0]?.scheme === "exact" && pr?.error === "exact_payment_required" && r.json?.reason === "exact_payment_required" && r.json?.retry === "exact-payment" && uptoOrder === "nothing",
+          `that wallet's upto payment is answered 402 asking for an exact payment, exact listed first, with no settle call and no model call (${r.status}, first accept ${pr?.accepts?.[0]?.scheme}, ${uptoOrder}, ${JSON.stringify(r.json).slice(0, 300)})`);
       }
       const m0 = await meterOf();
       await ok(m0?.budgetMode === "off" && m0.unsettledUsd24h > 0 && m0.unsettledUsd24h < BUDGET, `the meter reads the unsettled runs so far, under the budget (${JSON.stringify(m0)})`);
