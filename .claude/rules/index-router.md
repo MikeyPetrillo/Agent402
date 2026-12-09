@@ -564,6 +564,20 @@ Loaded when an index, discovery, router or buyer file is read.
   `screenListingForServe` for a tool row, `indexSnapshot` and `mppIndexServed` already hold it. The text
   judged is the text served. `scripts/test-seller-text-readers.js` puts hostile sellers in every store and
   reads every public GET route in the source, so a new reader that serves one raw fails there.
+- **Seller-provided envelope:** every agent-facing answer carries a seller's own words in one object,
+  `sellerProvided` (`sellerProvided()` in `src/listing-text.js`: `untrusted: true`, a fixed `note`, then only
+  `SELLER_PROVIDED_FIELDS`, strings cleaned and capped, records with identifier field names, bounded in size
+  and depth). Rows of /api/index/tools and /api/route (`withSellerProvided`, built per page row and memoized
+  on it; a row whose served fields differ keeps its envelope from the build), /api/index?seller= and its
+  tools, the /api/index snapshot, /api/mpp-index, every `serveSellerRow` reader (leaderboards, sellers.list,
+  the seller tools) and the decide plan's outside tools carry it. A field an agent reads as ours (a name, a
+  display name, a plan's `why`) carries a value that passed the screens or the seller's host: a name or
+  description aimed at a seller (`aimsAtSeller`: shape rules, a stricter set for names, a narrower one for
+  prose) is served in the envelope only, and text the listing screen withholds is withheld there too. MPP
+  endpoints serve an HTTP method token, a URL-character path, and payment and example records with
+  identifier names only; docs and provider records serve their allowlisted field names only. An MCP text
+  answer that quotes seller text is `SELLER_DATA_LEAD` and the JSON in one fence (`fencedSellerData`); the
+  decide prompts quote listings through `listingsBlock` (angle brackets escaped). `scripts/test-seller-provided-envelope.js`.
 - **Per-tool reliability:** `src/tool-reliability.js` serves `/api/reliability/tools`: per catalog
   route over `TOOL_RELIABILITY_WINDOW_HOURS` (168), a measured share once a route has
   `TOOL_RELIABILITY_MIN_SAMPLE` (20) calls, else "not enough data"; never a call count or a ranking

@@ -18,6 +18,7 @@ import { validateParams, pruneParams, skeletonParams } from "../../src/decide/pa
 import { DEPTHS } from "../../src/decide/config.js";
 import { opaqueInputs } from "../../src/decide/tool-rows.js";
 import { SETTLE_FIRST_TEXT } from "../../src/settle-first-copy.js";
+import { aimsAtSeller, sellerProvided } from "../../src/listing-text.js";
 
 const DEFAULT_LATENCY_MS = { firstParty: 1500, thirdParty: 4000 };
 const WHOLE_TASK_FIT = 0.85;
@@ -97,10 +98,19 @@ export function parseDecideInput(b) {
   };
 }
 
+/** How a reason (`why`) names a tool: our own tool by its slug, an outside
+ *  one by its row id, so no seller-written word reaches a field of ours. */
+export const whyLabel = (t) => (t?.firstParty ? t.slug || t.id : `tool ${t?.id}`);
+/** An outside tool's name as the plan's name field carries it: as written,
+ *  unless it is aimed at a seller (aimsAtSeller), when the endpoint stands in;
+ *  the name itself rides in the tool's seller-provided envelope. */
+const outsideName = (row) => (typeof row.name === "string" && aimsAtSeller(row.name) ? row.endpoint || null : row.name);
 function toolView(row, { routingFeePct }) {
   const fee = row.firstParty ? 0 : Math.round(row.priceUsd * routingFeePct / 100 * 1e6) / 1e6;
+  const env = row.firstParty ? null : sellerProvided({ name: row.name, description: row.description || null });
   return {
-    id: row.id, slug: row.slug, name: row.name, seller: row.seller, firstParty: row.firstParty,
+    id: row.id, slug: row.slug, name: row.firstParty ? row.name : outsideName(row), seller: row.seller, firstParty: row.firstParty,
+    ...(env ? { sellerProvided: env } : {}),
     endpoint: row.endpoint, method: row.method,
     rail: row.rails.includes("x402") ? "x402" : row.rails[0], rails: row.rails, networks: row.networks,
     priceUsd: row.priceUsd, ...(row.pricedByQuote ? { priceIsFloor: true } : {}),
@@ -370,7 +380,7 @@ export async function runPlan(planner, { task, constraints, depth }, deps, { res
       const { fallbacks } = selectFallbacks(viable, primary, maxFallbacks);
       S.plan.push({
         step: S.plan.length + 1, purpose: s.purpose,
-        tool: view(primary.row), why: `fit ${primary.fit.toFixed(2)}, score ${primary.score.toFixed(3)}${overrode ? `; chosen over ${overrode.row.slug || overrode.row.name} for covering the step` : ""}${lead ? `; leads over ${lead.over.row.slug || lead.over.row.name} at a comparable fit, ${lead.reason === "price" ? "for a lower price" : "because execute can buy it"}` : ""}`,
+        tool: view(primary.row), why: `fit ${primary.fit.toFixed(2)}, score ${primary.score.toFixed(3)}${overrode ? `; chosen over ${whyLabel(overrode.row)} for covering the step` : ""}${lead ? `; leads over ${whyLabel(lead.over.row)} at a comparable fit, ${lead.reason === "price" ? "for a lower price" : "because execute can buy it"}` : ""}`,
         score: primary.score,
         fallbacks: fallbacks.map((f) => ({ ...view(f.row), score: f.score })),
         dependsOn: s.dependsOn.map((d) => newStepOf[d]).filter((d) => Number.isInteger(d)),
@@ -511,7 +521,7 @@ export async function runPlan(planner, { task, constraints, depth }, deps, { res
       p.score = next.score;
       p.fallbacks[j] = { ...prev.tool, score: prev.score };
       p._fbRows[j] = prev.row;
-      p.why = `${p.why}; moved up over ${prev.tool.slug || prev.tool.name}, which needs ${openOf(prev.tool.exampleParams).join(", ")} the task does not give`;
+      p.why = `${p.why}; moved up over ${whyLabel(prev.tool)}, which needs ${openOf(prev.tool.exampleParams).join(", ")} the task does not give`;
     }
   }
 

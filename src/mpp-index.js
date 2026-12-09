@@ -35,7 +35,7 @@ import { CRAWLER_UA } from "./user-agents.js";
 import { sellerLoad, landingGate, RequestHeld, SLOW_READ_INTERVAL_MS, runAsRegistrant } from "./seller-load.js";
 import { isSlowOrigin } from "./crawl-cadence.js";
 import { validateOriginInput, isMppChallenge, mppDualStackOrigins, listingFieldsFinding, servedSellerName, cleanListingText, untrustedMarker, LISTING_NAME_MAX, memoServeScreen } from "./x402-index.js";
-import { screenSellerNameForServe, screenSellerTemplateForServe } from "./listing-text.js";
+import { screenSellerNameForServe, screenSellerTemplateForServe, sellerProvided, servableFieldName, aimsAtSeller, LISTING_URL_MAX } from "./listing-text.js";
 import { registerMemoryStore } from "./memory-stores.js";
 import { fetchLlmsExamples, attachInputExamples } from "./mpp-input-examples.js";
 import { sellerText, firstSellerText } from "./seller-text.js";
@@ -881,70 +881,136 @@ export function screenMppSellerForServe(s) {
   // The screened fields are memoized on the cache entry (memoServeScreen), so
   // a repeated /api/mpp-index read does no screening work; every other field
   // is spread from the entry as it is now.
-  const screened = memoServeScreen(s, "mppSeller", [s.name, s.description, s.origin, s.url, s.icon, s.realm, s.docs, s.provider, tags, categories, endpoints, endpoints.map((e) => e?.description)],
-    () => screenMppSellerText(s, endpoints, tags, categories));
+  const screened = memoServeScreen(s, "mppSeller", [s.name, s.description, s.origin, s.url, s.icon, s.realm, s.docs, s.provider, s.probedUrl, tags, categories, endpoints,
+    endpoints.map((e) => e?.description), endpoints.map((e) => e?.method), endpoints.map((e) => e?.path), endpoints.map((e) => e?.payment), endpoints.map((e) => e?.inputExample)],
+  () => screenMppSellerText(s, endpoints, tags, categories));
   return { ...s, ...screened };
 }
-const addressForServe = (u) => (typeof u === "string" && /^https?:\/\//i.test(u) ? screenSellerTemplateForServe(u) : null);
+const addressForServe = (u) => (typeof u === "string" && u.length <= LISTING_URL_MAX && /^https?:\/\//i.test(u) ? screenSellerTemplateForServe(u) : null);
 /** The most string fields of one docs or provider record that are screened and served. */
 export const MPP_LABEL_FIELDS_MAX = 16;
+// The fields a docs or provider record is served with: any other field name
+// a seller writes is left out of the served record, unread.
+export const MPP_DOCS_FIELDS = Object.freeze(["title", "label", "name", "url", "homepage", "llmsTxt", "apiReference", "openapi"]);
+export const MPP_PROVIDER_FIELDS = Object.freeze(["name", "label", "title", "url", "homepage"]);
 // The fields an endpoint is served with; any other field a registry row
-// carries is left out, and a description of another shape is null.
+// carries is left out, and a field of another shape is null.
 const ENDPOINT_FIELDS = ["method", "path", "description", "payment", "inputExample"];
-const endpointForServe = (e, description) => {
+const HTTP_METHOD = /^(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|QUERY)$/i;
+/** An endpoint's method: an HTTP method token, else null. */
+export const mppMethodForServe = (m) => (typeof m === "string" && HTTP_METHOD.test(m.trim()) ? m.trim().toUpperCase() : null);
+/** An endpoint's path: a seller-written path that starts with "/", holds only
+ *  the characters a URL path and query are written in (no space, no line
+ *  break), at most LISTING_URL_MAX characters and reading as no instruction,
+ *  else null. */
+const PATH_CHARS = /^\/[A-Za-z0-9\-._~!$&'()*+,;=:@%/{}?]*$/;
+export const mppPathForServe = (p) => (typeof p === "string" && p.length <= LISTING_URL_MAX && PATH_CHARS.test(p) ? screenSellerTemplateForServe(p) : null);
+// Seller-written records (an endpoint's payment terms, the key shapes of its
+// request example): at most MPP_RECORD_KEYS fields of MPP_RECORD_SCAN read, two
+// levels deep, each name an identifier that reads as no instruction; a number
+// or boolean as written, a string served like a label (cleaned, capped, and
+// null when it instructs).
+const MPP_RECORD_KEYS = 16, MPP_RECORD_SCAN = 64, MPP_RECORD_DEPTH = 2;
+function mppRecordForServe(rec, label, depth = 0) {
+  if (!rec || typeof rec !== "object" || Array.isArray(rec)) return null;
+  const out = {};
+  let seen = 0, kept = 0;
+  for (const k in rec) {
+    if (++seen > MPP_RECORD_SCAN || kept >= MPP_RECORD_KEYS) break;
+    if (!Object.hasOwn(rec, k) || !servableFieldName(k)) continue;
+    const v = rec[k];
+    let shown = null;
+    if (typeof v === "number") shown = Number.isFinite(v) ? v : null;
+    else if (typeof v === "boolean") shown = v;
+    else if (typeof v === "string") shown = label(v);
+    else if (Array.isArray(v)) shown = v.filter((x) => typeof x === "string").slice(0, MPP_RECORD_KEYS).map(label).filter((x) => x != null);
+    else if (v && typeof v === "object" && depth + 1 < MPP_RECORD_DEPTH) shown = mppRecordForServe(v, label, depth + 1);
+    out[k] = shown;
+    kept++;
+  }
+  return out;
+}
+const endpointForServe = (e, description, label) => {
   if (!e || typeof e !== "object" || Array.isArray(e)) return null;
   const out = {};
-  for (const k of ENDPOINT_FIELDS) if (k in e) out[k] = e[k];
+  for (const k of ENDPOINT_FIELDS) if (k in e) out[k] = null;
+  if ("method" in e) out.method = mppMethodForServe(e.method);
+  if ("path" in e) out.path = mppPathForServe(e.path);
   if ("description" in e) out.description = description(e.description);
+  if ("payment" in e) out.payment = mppRecordForServe(e.payment, label);
+  if ("inputExample" in e) out.inputExample = mppRecordForServe(e.inputExample, label);
   return out;
 };
+/** A docs or provider record as served: its allowlisted fields only, each an
+ *  address served whole or a label screened like the seller's name, at most
+ *  MPP_LABEL_FIELDS_MAX of them. `own` takes each label's own words for the
+ *  seller-provided envelope. */
+function labelRecordForServe(rec, fields, label, own) {
+  const served = {}, provided = {};
+  let strings = 0;
+  for (const f of fields) {
+    if (!Object.hasOwn(rec, f)) continue;
+    const v = rec[f];
+    if (v == null) { served[f] = v; continue; }
+    if (typeof v !== "string" || ++strings > MPP_LABEL_FIELDS_MAX) { served[f] = null; continue; }
+    const address = /^[a-z][a-z0-9+.-]*:/i.test(v);
+    served[f] = address ? addressForServe(v) : label(v);
+    provided[f] = address ? served[f] : own(v);
+  }
+  return { served, provided };
+}
 function screenMppSellerText(s, endpoints, tags, categories) {
   const text = (xs) => xs.filter((x) => typeof x === "string");
   const short = text([s.name, ...categories, ...tags]), long = text([s.description, ...endpoints.map((e) => e?.description)]);
   const finding = listingFieldsFinding([...short, ...long], [...short.map((x) => cleanListingText(x, LISTING_NAME_MAX)), ...long.map((x) => cleanListingText(x))]);
+  const host = String(s.origin || "").replace(/^https?:\/\//, "") || null;
   const out = { name: servedSellerName(s.name, s.origin) };
   // The seller's own addresses and labels, each served whole or not at all.
   if (s.url) out.url = (typeof s.url === "string" && addressForServe(s.url)) || s.origin;
   if (s.icon) out.icon = addressForServe(s.icon);
+  // The address our probe read: one of the seller's own paths, served whole
+  // when it reads as no instruction, else the origin.
+  if ("probedUrl" in s) out.probedUrl = (typeof s.probedUrl === "string" && addressForServe(s.probedUrl)) || s.origin || null;
   // A realm or a docs or provider label is screened like the seller's name: one
   // that carries an instruction is served as the seller's host. A label of any
   // other shape (an array, an object, a number) is served as null, never as
   // written; so is a docs or provider record sent as an array.
-  const host = String(s.origin || "").replace(/^https?:\/\//, "") || null;
   const label = (v) => (typeof v === "string" ? screenSellerNameForServe(v, host).name : null);
-  if (s.realm) out.realm = label(s.realm);
-  // At most MPP_LABEL_FIELDS_MAX string fields of a docs or provider record
-  // are screened and served; the rest are served as null unread, so one
-  // record of many labels costs a bounded screen.
-  for (const k of ["docs", "provider"]) {
+  const own = (v) => (typeof v === "string" ? screenSellerNameForServe(v, host).shown : null);
+  const provided = { sellerName: own(s.name), probedUrl: out.probedUrl ?? null };
+  if (s.realm) { out.realm = label(s.realm); provided.realm = own(s.realm); }
+  for (const [k, fields] of [["docs", MPP_DOCS_FIELDS], ["provider", MPP_PROVIDER_FIELDS]]) {
     if (s[k] && typeof s[k] === "object" && !Array.isArray(s[k])) {
-      const rec = s[k], served = {};
-      let strings = 0;
-      for (const f of Object.keys(rec)) {
-        const v = rec[f];
-        const shown = v == null ? v : typeof v !== "string" || ++strings > MPP_LABEL_FIELDS_MAX ? null : /^[a-z][a-z0-9+.-]*:/i.test(v) ? addressForServe(v) : label(v);
-        // A field named "__proto__" is a field, never the record's prototype.
-        if (f === "__proto__") Object.defineProperty(served, f, { value: shown, enumerable: true, writable: true, configurable: true });
-        else served[f] = shown;
-      }
-      out[k] = served;
-    } else if (s[k]) out[k] = label(s[k]);
+      const r = labelRecordForServe(s[k], fields, label, own);
+      out[k] = r.served;
+      provided[k] = r.provided;
+    } else if (s[k]) { out[k] = label(s[k]); provided[k] = own(s[k]); }
   }
   // The description, tags, categories and endpoint descriptions are served as
   // strings or not at all: a value of another shape is never read by the
-  // screen above, so it is never served either.
+  // screen above, so it is never served either. A description aimed at a
+  // seller (aimsAtSeller) is served in the envelope only.
+  const descOf = (d) => (typeof d === "string" ? cleanListingText(d) : null);
   if (!finding) {
-    out.description = typeof s.description === "string" ? cleanListingText(s.description) : null;
+    const desc = descOf(s.description);
+    out.description = desc && aimsAtSeller(desc, { prose: true }) ? null : desc;
     out.tags = text(tags).map((x) => cleanListingText(x, LISTING_NAME_MAX));
     out.categories = text(categories).map((x) => cleanListingText(x, LISTING_NAME_MAX));
-    out.endpoints = endpoints.map((e) => endpointForServe(e, (d) => (typeof d === "string" ? cleanListingText(d) : null)));
-    return out;
+    out.endpoints = endpoints.map((e) => endpointForServe(e, (d) => { const t = descOf(d); return t && aimsAtSeller(t, { prose: true }) ? null : t; }, label));
+    Object.assign(provided, {
+      description: desc, tags: out.tags, categories: out.categories,
+      endpoints: endpoints.map((e) => endpointForServe(e, descOf, own)).filter(Boolean),
+    });
+    const env = sellerProvided(provided);
+    return env ? { ...out, sellerProvided: env } : out;
   }
   out.description = null;
   out.tags = [];
   out.categories = [];
-  out.endpoints = endpoints.map((e) => endpointForServe(e, () => null));
-  return { ...out, ...untrustedMarker(finding) };
+  out.endpoints = endpoints.map((e) => endpointForServe(e, () => null, label));
+  provided.endpoints = endpoints.map((e) => endpointForServe(e, () => null, own)).filter(Boolean);
+  const env = sellerProvided(provided);
+  return { ...out, ...untrustedMarker(finding), ...(env ? { sellerProvided: env } : {}) };
 }
 
 export function mppIndexSnapshot() {

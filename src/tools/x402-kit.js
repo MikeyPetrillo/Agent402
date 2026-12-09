@@ -304,7 +304,7 @@ export const X402_TOOLS = [
       // Seller-written text in its served form (serveSellerRow).
       const provider = ({ row, usdSettled, calls, buyers, callsPerBuyer, ...rest }) => {
         const s = serveSellerRow({ ...row, name: row.name || String(row.homepage || "").replace(/^https?:\/\//, "") || null });
-        return { provider: s.name, ...sellerRowMarker(s), usdSettled, calls, buyers, callsPerBuyer, homepage: s.homepage ?? null, ...rest };
+        return { provider: s.name, ...sellerRowMarker(s), ...(rest.isSelf ? {} : { sellerProvided: s.sellerProvided }), usdSettled, calls, buyers, callsPerBuyer, homepage: s.homepage ?? null, ...rest };
       };
       const topProviders = ranked.slice(0, top).map((r, idx) => ({ rank: idx + 1, ...provider(r) }));
       // Always surface Agent402: if our row ranks outside the top-N on this lens,
