@@ -86,7 +86,7 @@ Index:
   busy note and a retry link, not a 503.
 - The router's listing screen reads directives that tell an agent to send
   every call to one seller.
-- A seller name that carries an instruction to agents is shown as the seller's host, and a long name is shortened.
+- A seller name that steers agents to another seller's address, handle or quoted name, or away from the other sellers, is shown as the seller's host, and a long name is shortened.
 - An owner proof reads a seller's marker at most once a minute, however many
   secrets are tried.
 - Live-proof clock changes are saved together and never displace a seller's

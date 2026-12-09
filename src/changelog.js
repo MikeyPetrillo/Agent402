@@ -112,7 +112,7 @@ const ENTRIES = [
       "Index: A seller that serves its secret's digest at `/.well-known/agent402-owner` reads its own reputation free at `/api/reputation/owner`.",
       "Index: A `?seller=` view past the build limit answers the plain chain page with a busy note and a retry link, not a 503.",
       "Index: The router's listing screen reads directives that tell an agent to send every call to one seller.",
-      "Index: A seller name that carries an instruction to agents is shown as the seller's host, and a long name is shortened.",
+      "Index: A seller name that steers agents to another seller's address, handle or quoted name, or away from the other sellers, is shown as the seller's host, and a long name is shortened.",
       "Index: An owner proof reads a seller's marker at most once a minute, however many secrets are tried.",
       "Index: Live-proof clock changes are saved together and never displace a seller's 410.",
       "Surfaces: Signed-in connector calls are limited per account.",
