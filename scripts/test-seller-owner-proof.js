@@ -14,7 +14,8 @@
 //  - verdicts are kept briefly, so repeated calls cost the seller no reads;
 //  - the marker document is kept per seller, so many secrets cost one read,
 //    and reads across sellers are capped (past the cap: busy, 503), reads one
-//    caller started are capped per caller (an IPv6 caller is its /64; past
+//    caller started are capped per caller network (an IPv6 caller is its
+//    /48, an IPv4 caller its /24; past
 //    it: 429), and a marker read that does not answer ends at its own short
 //    timeout, freeing its slot;
 //  - the answer is never cached and varies on the proof header.
@@ -92,7 +93,7 @@ ok(reads.length === 1, `two calls at once with one secret make one read (${reads
   const { MAX_READS_IN_FLIGHT } = await import("../src/seller-owner-proof.js");
   const gates = []; let started = 0; let open = false;
   const slow = createOwnerProof({ readMarker: () => { started++; return open ? Promise.resolve(null) : new Promise((r) => gates.push(r)); }, isIndexed: () => true, now: () => clock });
-  const held = Array.from({ length: MAX_READS_IN_FLIGHT }, (_, i) => slow.verify(`https://s${i}.example`, SECRET_A, { caller: `198.51.100.${i}` }));
+  const held = Array.from({ length: MAX_READS_IN_FLIGHT }, (_, i) => slow.verify(`https://s${i}.example`, SECRET_A, { caller: `198.51.${i}.1` }));
   const over = await Promise.race([slow.verify("https://over.example", SECRET_A, { caller: "203.0.113.9" }), new Promise((r) => setTimeout(() => r({ ok: false, reason: "queued behind the reads" }), 1000))]);
   ok(over.ok === false && over.reason === "busy" && started === MAX_READS_IN_FLIGHT && slow.reading() === MAX_READS_IN_FLIGHT, `past ${MAX_READS_IN_FLIGHT} reads in flight another seller is answered busy and not read (${over.reason}, ${started} reads)`);
   open = true;
@@ -101,7 +102,8 @@ ok(reads.length === 1, `two calls at once with one secret make one read (${reads
   ok(slow.reading() === 0 && (await slow.verify("https://over.example", SECRET_A)).reason === "not-served" && started === MAX_READS_IN_FLIGHT + 1, "once the reads end, the next seller is read");
 }
 // One caller cannot hold the pool: reads it started are capped per caller
-// (its limiter key: an IPv6 address counts by its /64), another caller is
+// (its network: an IPv6 address counts by its /48, an IPv4 address by its
+// /24, so one party's many /64s are one caller), another caller is
 // still read, and a read that hangs ends at the marker timeout.
 {
   const { MAX_READS_PER_CALLER, MAX_READS_IN_FLIGHT, MARKER_READ_TIMEOUT_MS } = await import("../src/seller-owner-proof.js");
@@ -112,7 +114,13 @@ ok(reads.length === 1, `two calls at once with one secret make one read (${reads
   const mine = Array.from({ length: MAX_READS_PER_CALLER }, (_, i) => hang.verify(`https://dead${i}.example`, SECRET_A, { caller: `2001:db8:1:1::${i + 1}` }));
   const sameNet = await Promise.race([hang.verify("https://dead-next.example", SECRET_A, { caller: "2001:db8:1:1:ffff::9" }), new Promise((r) => setTimeout(() => r({ reason: "queued" }), 1000))]);
   ok(sameNet.ok === false && sameNet.reason === "caller-busy" && !readOf.includes("https://dead-next.example") && hang.readingFor("2001:db8:1:1::77") === MAX_READS_PER_CALLER, `a caller past ${MAX_READS_PER_CALLER} reads in flight is answered busy from any address in its /64, and nothing is read (${sameNet.reason})`);
-  const real = await hang.verify(owner, SECRET_A, { caller: "2001:db8:1:2::1" });
+  const sameWide = await Promise.race([hang.verify("https://dead-next2.example", SECRET_A, { caller: "2001:db8:1:7f::9" }), new Promise((r) => setTimeout(() => r({ reason: "queued" }), 1000))]);
+  ok(sameWide.reason === "caller-busy" && !readOf.includes("https://dead-next2.example") && hang.readingFor("2001:db8:1:ab::1") === MAX_READS_PER_CALLER, `another /64 of the same /48 is the same caller: answered busy, nothing read (${sameWide.reason})`);
+  const v4 = [hang.verify("https://dead-v4a.example", SECRET_A, { caller: "198.51.100.7" }), hang.verify("https://dead-v4b.example", SECRET_A, { caller: "198.51.100.8" })];
+  const v4Next = await Promise.race([hang.verify("https://dead-v4c.example", SECRET_A, { caller: "198.51.100.200" }), new Promise((r) => setTimeout(() => r({ reason: "queued" }), 1000))]);
+  ok(v4Next.reason === "caller-busy" && !readOf.includes("https://dead-v4c.example"), `an IPv4 caller counts by its /24 (${v4Next.reason})`);
+  mine.push(...v4);
+  const real = await hang.verify(owner, SECRET_A, { caller: "2001:db8:2:1::1" });
   ok(real.ok === true, "another caller's correct proof is still read while the first caller's reads hang");
   for (const g of gates) g(null);
   await Promise.all(mine);

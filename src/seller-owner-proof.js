@@ -22,14 +22,15 @@
 // every other digest for BAD_TTL_MS, so a seller is read at most once a
 // minute however many secrets are tried. One read per seller is in flight at
 // a time, at most MAX_READS_IN_FLIGHT reads across sellers and at most
-// MAX_READS_PER_CALLER started by one caller (its limiter key, so an IPv6
-// caller is one /64); past either a call is answered busy, never queued. A
+// MAX_READS_PER_CALLER started by one caller's network (wideNetworkKey: an
+// IPv6 caller is its /48, an IPv4 caller its /24, the way the allowance
+// limiters count, so one party's many /64s are one caller); past either a call is answered busy, never queued. A
 // read holds its slot at most MARKER_READ_TIMEOUT_MS (an origin that does not
 // answer by then reads as no marker), so one caller naming sellers whose
 // origins hang cannot hold the pool, and the map holds at most MAX_ENTRIES
 // sellers.
 import { createHash, timingSafeEqual } from "node:crypto";
-import { limitedWithRetryAfter, limiterKey } from "./rate-limit.js";
+import { limitedWithRetryAfter, wideNetworkKey } from "./rate-limit.js";
 
 export const OWNER_PROOF_PATH = "/.well-known/agent402-owner";
 export const OWNER_PROOF_HEADER = "x-agent402-owner-proof";
@@ -117,12 +118,12 @@ export function createOwnerProof({ readMarker, isIndexed, now = () => Date.now()
     if (!s) return { ok: false, reason: "malformed" };
     if (!key || !isIndexed(key)) return { ok: false, reason: "not-indexed" };
     const digest = digestOf(s);
-    const doc = await markerFor(key, digest, limiterKey(String(caller || "?")));
+    const doc = await markerFor(key, digest, wideNetworkKey(String(caller || "?")));
     if (doc === BUSY) return { ok: false, reason: "busy" };
     if (doc === CALLER_BUSY) return { ok: false, reason: "caller-busy" };
     return markerNames(doc, digest) ? { ok: true } : { ok: false, reason: "not-served" };
   }
-  return { verify, size: () => docs.size, reading: () => inFlight.size, readingFor: (caller) => byCaller.get(limiterKey(String(caller || "?"))) || 0 };
+  return { verify, size: () => docs.size, reading: () => inFlight.size, readingFor: (caller) => byCaller.get(wideNetworkKey(String(caller || "?"))) || 0 };
 }
 
 /**
