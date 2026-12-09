@@ -344,12 +344,15 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   breaker) for a verified x402 payment (`settleFirstPaymentKindOf`: never Tempo, card, credits,
   proof-of-work, a trial, a first-call allowance grant, or the resend of a payment already settled
   first). **Who, always:** `unsettled-runs`, a wallet (per network) holding
-  `GATEWAY_SETTLE_FIRST_UNSETTLED_MAX` (default 2) `/v1` runs that did not settle, whatever the fault
-  class, with no settled call since; `authorization`, one signed authorization holding as many.
+  `GATEWAY_SETTLE_FIRST_UNSETTLED_MAX` (default 2) `/v1` runs that did not settle for a cause of the
+  buyer's own (WHO IS COUNTED: buyer, `src/gateway-settle-breaker.js`: insufficient funds, an expired
+  or invalid authorization, a hang-up without a ticket), with no settled call since; a facilitator,
+  network or server failure, or an unknown cause, never moves a wallet to pay first;
+  `authorization`, one signed authorization holding as many.
   **Who, only in the budget mode:** `never-settled` (no settled call in the window and no paid sale
   on the books, `payerHasPaidSale`) and `history-unread` (the ledger did not answer).
   **The budget mode** (`src/settle-first-meter.js`): on while the rolling 24-hour upstream cost of
-  `/v1` runs that ended unsettled (the breaker's `setUnsettledRunListener`; priced at the cost the
+  `/v1` runs that ended unsettled, whatever the cause (the breaker's `setUnsettledRunListener`; priced at the cost the
   run noted on its scope, `noteRunUpstreamUsd` from `stripBilling`, else the run's quote; a payment
   refused at its settle point, an option-A answer or a resend ran nothing unpaid) plus the price at
   risk of never-settled wallets' runs served first and still in flight (`admitServedFirst`, decided

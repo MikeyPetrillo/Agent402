@@ -65,7 +65,8 @@ Put these in every brief that runs code:
 Result: no agent report names an environment failure that one of these facts would have prevented.
 
 ## 4. Merge in one place
-On the dev branch (or a fresh batch branch from main when the dev branch carries a bad commit),
+On the dev branch (or a fresh batch branch from main when the dev branch carries a bad commit;
+`merge-on-green.sh` merges such a PR only once its head is pushed to the dev branch, where push CI runs),
 merge every piece branch, one at a time:
 - Resolve each conflict by reading both sides; never take one side whole.
 - Regenerate generated files instead of merging them (page dates, published slugs, pack
