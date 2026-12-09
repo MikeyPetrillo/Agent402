@@ -193,8 +193,8 @@ are in the European Union, the European Economic Area, the United Kingdom or Swi
 page: nothing is sent to Google and nothing is counted before that. We tell from your browser's time zone, or,
 when that is not European, from the country our network provider reports for the request, which we read once
 for that answer and do not keep. Your choice is kept in your browser. Wherever you are, you can make or
-change that choice at any time with "analytics choices" at the foot of the page, unless your browser sends Global Privacy Control, which turns both off. If your browser sends the Global Privacy Control signal,
-neither counter loads and you are not asked. We do not read the older Do Not Track setting, which has no agreed meaning; Global Privacy Control is the signal we honor. Pages whose address is itself a private
+change that choice at any time with "analytics choices" at the foot of the page, unless your browser sends the Global Privacy Control signal:
+then neither counter loads and you are not asked. We do not read the older Do Not Track setting, which has no agreed meaning; Global Privacy Control is the signal we honor. Pages whose address is itself a private
 link (a paid report, a receipt, a shared answer, a signed alert or manage link) do not load Google Analytics. Free email
 alerts are the form that takes an address, and it
 says so where you enter it; a card purchase gives us the email you enter at checkout. Everything we
