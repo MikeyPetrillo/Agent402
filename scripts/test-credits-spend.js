@@ -184,6 +184,13 @@ ok(pServed.status === 200 && /no-store/.test(pServed.headers.get("cache-control"
 // The page body a reader meets (scripts/lib/html-text.js: case-blind, stripped until stable).
 const pageText = (html) => stripElements(html, ["style", "script", "nav", "footer", "head"], "");
 const pOff = { text: creditsSpendPage("https://agent402.tools", { salesOn: false }) };
+// The page's body uses the reports family's layout classes (.wrap, .hero,
+// .eyebrow, .lede): their rules ride in the page's stylesheet with its own.
+{
+  const { REPORTS_CSS } = await import("../src/human-reports-page.js");
+  const classes = ["wrap", "hero", "eyebrow", "lede"].filter((c) => new RegExp(`class="[^"]*\\b${c}\\b`).test(pOff.text));
+  ok(classes.length >= 2 && pOff.text.includes(REPORTS_CSS.trim().slice(0, 200)) && classes.every((c) => new RegExp(`\\.${c}\\b[^{]*\\{`).test(REPORTS_CSS)), `/credits/spend carries the reports layout rules for the classes it uses (${classes.join(", ")})`);
+}
 ok(!OFFER.test(pageText(pOff.text)), "the page rendered with sales off offers no credits and links no balance page");
 ok(OFFER.test(pageText(creditsSpendPage("https://agent402.tools", { salesOn: true }))), "sales on: the page links the balance page");
 ok(/<template id="sp-form-tpl">[\s\S]*<form[\s\S]*<\/template>/.test(pOff.text) && (pOff.text.match(/<form/g) || []).length === 1, "the key form exists only inside a template (no form can submit the key without the script)");

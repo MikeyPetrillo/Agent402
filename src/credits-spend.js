@@ -18,6 +18,7 @@
 // still see where it went. Copy that offers credits reads creditsSalesEnabled.
 import { readFileSync } from "node:fs";
 import { ledgerShell, ledgerFooterCompact } from "./ledger-chrome.js";
+import { REPORTS_CSS } from "./human-reports-page.js";
 import { ACCOUNT_PATH } from "./credits-account.js";
 import { redactSecrets } from "./tools/redact.js";
 
@@ -94,7 +95,7 @@ ${ledgerFooterCompact()}
   return ledgerShell({
     title: "Your Agent402 credits spend",
     description: "See a credits key's balance, today's spend against its limits and when they reset, its latest activity and each connected app's day, from your phone.",
-    canonical: `${baseUrl}${SPEND_PATH}`, baseUrl, activePath: "/credits", extraCss: SPEND_CSS, body, robots: "noindex, nofollow",
+    canonical: `${baseUrl}${SPEND_PATH}`, baseUrl, activePath: "/credits", extraCss: REPORTS_CSS + SPEND_CSS, body, robots: "noindex, nofollow",
   });
 }
 
