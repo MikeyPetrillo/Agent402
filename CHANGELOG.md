@@ -36,7 +36,8 @@ Tools:
 - The X data tools answer 503 with Retry-After when the X data account's
   credits run out.
 - `dex-pool-health` adds `activity24h.tradesPerTrader`.
-- `room-types` costs $0.067 a room page, up from $0.064, for its fourth step.
+- `room-types` costs $0.067 a room page, up from $0.064, and now also reads
+  the page's metadata.
 - `official-site` answers a 502 when the web search sends no search answer,
   never "no site found".
 Gateway:
