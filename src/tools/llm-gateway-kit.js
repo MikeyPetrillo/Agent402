@@ -1535,8 +1535,6 @@ const IMAGE_TOKENS_BY_MODEL = [
   ["openai/gpt-4o-mini", 2_833 + 8 * 5_667],
   ["openai/gpt-4.1-mini", patchTokens(1.62)],
   ["openai/gpt-4.1-nano", patchTokens(2.46)],
-  ["openai/gpt-5-mini", patchTokens(1.2)],
-  ["openai/gpt-5-nano", patchTokens(1.5)],
   ["openai/o4-mini", patchTokens(1.72)],
   // High-resolution image input is the provider's rule for every current
   // model; the rows after this one name the earlier families that stop lower.
@@ -1548,8 +1546,20 @@ const IMAGE_TOKENS_BY_MODEL = [
   ["anthropic/claude-opus-4.7", HIGH_RES_IMAGE_TOKENS],
   ["anthropic/claude-opus-4.8", HIGH_RES_IMAGE_TOKENS],
 ];
+// Patch rows of ids served as themselves until their retirement date (their
+// RETIRING_MODELS entries): from that date a call naming one is served by its
+// successor, priced by the successor's own row, so the row leaves with it.
+const RETIRING_IMAGE_PATCH = Object.freeze({
+  "openai/gpt-5-mini": { until: "2026-12-11", multiplier: 1.2 },
+  "openai/gpt-5-nano": { until: "2026-12-11", multiplier: 1.5 },
+});
+/** The family rows that apply now: the fixed rows, then each retiring id's row before its date. */
+function imageTokenTable(now = retiringClock()) {
+  const pending = Object.entries(RETIRING_IMAGE_PATCH).filter(([, r]) => now < Date.parse(`${r.until}T00:00:00Z`)).map(([prefix, r]) => [prefix, patchTokens(r.multiplier)]);
+  return [...IMAGE_TOKENS_BY_MODEL, ...pending];
+}
 /** The family rows, for the guard that pins them to the published rules. */
-export const imageTokenRows = () => IMAGE_TOKENS_BY_MODEL.map(([prefix, tokens]) => ({ prefix, tokens }));
+export const imageTokenRows = () => imageTokenTable().map(([prefix, tokens]) => ({ prefix, tokens }));
 export const DEFAULT_IMAGE_TOKENS = IMAGE_TOKENS;
 export function imageTokensFor(model) {
   // A patch family with no budget at the provider's default level: the most
@@ -1560,7 +1570,7 @@ export function imageTokensFor(model) {
   if (family) return patchFamilyMost(family);
   const m = String(model || "");
   let best = null;
-  for (const [prefix, tok] of IMAGE_TOKENS_BY_MODEL) if (m.startsWith(prefix) && (!best || prefix.length > best[0].length)) best = [prefix, tok];
+  for (const [prefix, tok] of imageTokenTable()) if (m.startsWith(prefix) && (!best || prefix.length > best[0].length)) best = [prefix, tok];
   return best ? best[1] : IMAGE_TOKENS;
 }
 const TOKEN_SAFETY = 1.15;   // headroom for BPE drift across vendors

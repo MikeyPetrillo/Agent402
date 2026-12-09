@@ -15,7 +15,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 process.env.OPENROUTER_API_KEY ||= "test-key-never-used";
 const { costsOrStandIn } = await import("./lib/stand-in-costs.js");
 costsOrStandIn("test-image-input-tokens");
-const { imageTokensFor, imageTokenRows, DEFAULT_IMAGE_TOKENS, IMAGE_PATCH_BUDGET, promptTokensFor, TIERS } = await import("../src/tools/llm-gateway-kit.js");
+const { imageTokensFor, imageTokenRows, DEFAULT_IMAGE_TOKENS, IMAGE_PATCH_BUDGET, promptTokensFor, TIERS, setRetiringClockForTest } = await import("../src/tools/llm-gateway-kit.js");
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -32,10 +32,22 @@ for (const [model, [base, tile]] of Object.entries(TILE)) {
   const worst = base + MAX_TILES * tile;
   ok(imageTokensFor(model) >= worst && (worst > DEFAULT_IMAGE_TOKENS ? imageTokensFor(model) === worst : imageTokensFor(model) === DEFAULT_IMAGE_TOKENS), `${model}: one image is estimated at its tile rule's most (${worst}), or the default when that is higher (${imageTokensFor(model)})`);
 }
-for (const [model, mult] of Object.entries(PATCH_MULTIPLIER)) {
-  const worst = Math.ceil(IMAGE_PATCH_BUDGET * mult);
-  ok(imageTokensFor(model) === worst && imageTokensFor(`${model}-2025-04-14`) === worst, `${model}: one image is its patch budget times its multiplier (${worst}), dated ids too`);
-}
+// Ids served as themselves until their retirement date keep their patch row
+// until then and lose it from that day (the successor's own row prices it).
+const RETIRING_PATCH = { "openai/gpt-5-mini": "2026-12-11", "openai/gpt-5-nano": "2026-12-11" };
+try {
+  for (const [model, mult] of Object.entries(PATCH_MULTIPLIER)) {
+    const worst = Math.ceil(IMAGE_PATCH_BUDGET * mult);
+    const until = RETIRING_PATCH[model];
+    if (until) setRetiringClockForTest(() => Date.parse(`${until}T00:00:00Z`) - 1);
+    ok(imageTokensFor(model) === worst && imageTokensFor(`${model}-2025-04-14`) === worst && imageTokenRows().some((r) => r.prefix === model), `${model}: one image is its patch budget times its multiplier (${worst}), dated ids too${until ? `, until ${until}` : ""}`);
+    if (!until) continue;
+    setRetiringClockForTest(() => Date.parse(`${until}T00:00:00Z`));
+    ok(imageTokensFor(model) === DEFAULT_IMAGE_TOKENS && !imageTokenRows().some((r) => r.prefix === model), `${model}: from ${until} its row is gone and it reads the default`);
+    setRetiringClockForTest(null);
+  }
+  ok(imageTokensFor("openai/o4-mini") === Math.ceil(IMAGE_PATCH_BUDGET * 1.72), "control: a fixed row is read whatever the clock");
+} finally { setRetiringClockForTest(null); }
 // The provider whose current models read high-resolution images.
 for (const m of ["anthropic/claude-opus-5.5", "anthropic/claude-opus-5", "anthropic/claude-opus-4.8", "anthropic/claude-opus-4.7", "anthropic/claude-sonnet-5.5", "anthropic/claude-haiku-5.5", "anthropic/claude-fable-5.2", "anthropic/claude-some-later-model"]) {
   ok(imageTokensFor(m) === HIGH_RES, `${m}: one image is the high-resolution most (${imageTokensFor(m)})`);
