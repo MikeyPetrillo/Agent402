@@ -192,5 +192,18 @@ if (!process.argv[2]) {
   ok(recentText.includes(`v${newestArchived?.v} and earlier`) && archiveText.includes(`v${newestArchived?.v} and earlier`), `both leads name the newest archived release (v${newestArchived?.v})`);
 }
 
+// A dated entry keeps the words it was written with: no history item reads a
+// live constant whose words can change (the onchain-sql walk sentences and the
+// settle-first sentence family), so a later wording never rewrites history.
+{
+  const { readFileSync: rf } = await import("node:fs");
+  const page = rf(new URL("../src/changelog.js", import.meta.url), "utf8");
+  const live = ["SQL_WINDOW_MAX_QUERIES", "SQL_WALK_CHARGE", "SETTLE_FIRST_TEXT", "FAILED_CALL_TEXT", "SETTLE_FIRST_SENTENCE", "FAILED_CALL_SENTENCE"];
+  const reads = live.filter((n) => new RegExp(`\\$\\{[^}]*\\b${n}\\b`).test(page));
+  ok(reads.length === 0, `no dated changelog item interpolates a live sentence constant (${reads.join(", ") || "none"})`);
+  const { SETTLE_FIRST_HISTORY_2026_11_22: frozen } = await import("../src/settle-first-copy.js");
+  ok(typeof frozen === "string" && /^some calls are paid before they run/.test(frozen), "the frozen settle-first history words are a literal");
+}
+
 console.log(`\ntest-changelog-parity: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
