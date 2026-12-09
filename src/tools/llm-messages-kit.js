@@ -767,10 +767,10 @@ function describe(tierSlug) {
 /** The tiers whose route page shows a text of its own (`pageSummary`): the
  *  first sentence of their description does not fit a page lead whole. The
  *  catalog description is unchanged (scripts/test-description-length.js). */
-export const MESSAGES_PAGE_SUMMARY_TIERS = Object.freeze(["v1-chat-nano", "v1-chat", "v1-chat-pro"]);
+export const MESSAGES_PAGE_SUMMARY_TIERS = Object.freeze(["v1-chat-nano", "v1-chat-auto", "v1-chat", "v1-chat-pro", "v1-chat-premium"]);
 function pageSummaryOf(tierSlug) {
   const t = TIERS[tierSlug];
-  return `Messages-format chat over x402: point the Anthropic SDK (or Claude Code / the Agent SDK) at base_url https://agent402.tools${MESSAGES_PATH_BY_TIER[tierSlug].replace(/\/messages$/, "")} and pay ${priceString(tierSlug)} per call in USDC, no API key, no signup. Compatible with the Anthropic Messages wire format. Same models, caps and price as this tier's /chat/completions route; any model here is served through the Messages wire (Claude natively, others translated). Up to ${t.maxInputChars.toLocaleString("en-US")} input chars and ${t.maxTokens} output tokens; streaming supported.${t.defaultModel ? ` Omit "model" and the tier serves ${t.defaultModel}; the price does not change.` : ""}`;
+  return `Messages-format chat over x402: point the Anthropic SDK (or Claude Code / the Agent SDK) at base_url https://agent402.tools${MESSAGES_PATH_BY_TIER[tierSlug].replace(/\/messages$/, "")} and pay ${priceString(tierSlug)} per call in USDC, no API key, no signup. Compatible with the Anthropic Messages wire format. Same models, caps and price as this tier's /chat/completions route; any model here is served through the Messages wire (Claude natively, others translated). Up to ${t.maxInputChars.toLocaleString("en-US")} input chars and ${t.maxTokens} output tokens; streaming supported.${t.defaultModel ? ` Omit "model" and the tier serves ${t.defaultModel}; the price does not change.` : ""}${tierSlug === "v1-chat-auto" ? ` Omit "model" and the gateway routes the prompt to the top-ranked model for its task type; the response adds agent402_router {category, quality, served}.` : ""}`;
 }
 
 // Example model per tier: a LIVE id (the "answers its own example" CI check

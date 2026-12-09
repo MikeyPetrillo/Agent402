@@ -183,7 +183,7 @@
     "src/tools/llm-gemini-kit.js": "2026-11-24",
     "src/tools/llm-images-fast-kit.js": "2026-12-08",
     "src/tools/llm-kit.js": "2026-12-07",
-    "src/tools/llm-messages-kit.js": "2026-12-04",
+    "src/tools/llm-messages-kit.js": "2026-12-08",
     "src/tools/llm-responses-kit.js": "2026-12-04",
     "src/tools/lookback-stats.js": "2026-11-27",
     "src/tools/loop-gate-kit.js": "2026-12-04",
