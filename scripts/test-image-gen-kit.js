@@ -69,6 +69,18 @@ try {
     ok(typeof x === "string" && x.length >= 16 && x.length <= 128 && x === y && x !== z && !x.includes("198.51") && !("safety_identifier" in gen.req), `each buyer's image calls carry one keyed id, with nothing readable in it (${x.length} characters)`);
   }
 
+  // ---- noText: the instruction reaches upstream only when set ----
+  {
+    const { NO_TEXT_INSTRUCTION } = await import("../src/tools/no-text-option.js");
+    for (const slug of ["image-gen", "image-gen-hd", "image-gen-premium"]) {
+      const on = await call(slug, { prompt: "a shop front", noText: true });
+      ok(on.req.prompt.startsWith("a shop front") && on.req.prompt.endsWith(NO_TEXT_INSTRUCTION), `${slug}: noText true appends the no-text instruction to the upstream prompt`);
+      ok((await call(slug, { prompt: "a shop front" })).req.prompt === "a shop front" && (await call(slug, { prompt: "a shop front", noText: false })).req.prompt === "a shop front", `${slug}: control: unset or false sends the prompt unchanged`);
+      ok(bySlug(slug).discovery.inputSchema.properties.noText?.type === "boolean" && bySlug(slug).discovery.listingOmitsInputs?.includes("noText"), `${slug}: noText is in the schema, left out of the 402 listing only`);
+    }
+    await rejects(() => call("image-gen", { prompt: "a", noText: "yes" }), '"noText"', "a noText that is not a boolean is a 400");
+  }
+
   // ---- prompt caps, unchanged ----
   await rejects(() => call("image-gen-premium", { prompt: "x".repeat(4001) }), "Prompt too long", "premium prompt cap 4000");
   ok((await call("image-gen-premium", { prompt: "x".repeat(4000) })).req.prompt.length === 4000, "control: a 4000-char prompt is served");

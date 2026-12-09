@@ -418,6 +418,22 @@ console.log("model-backed pack derivation checked");
     try { await runPack("character-sheet", bad, { packIndex, catalog: {}, inlineHandlers: inline }); } catch (x) { r = x; }
     ok(r?.statusCode === 400 && r.message.includes(frag) && seen.sheet === undefined, `a bad argument is the caller's 400 before any picture is bought (${frag}: ${r?.statusCode})`);
   }
+  // noText: the page step carries it, and the next page's request keeps it;
+  // unset, neither names it (the requests are as before).
+  {
+    const { buildSkillTools } = await import("../src/tools/skill-runner.js");
+    const def = buildSkillTools({ getCatalog: () => ({}) }).find((t) => t.slug === "skill-character-sheet");
+    ok(def?.discovery?.inputSchema?.properties?.noText?.type === "boolean" && !def.discovery.inputSchema.required.includes("noText"), "character-sheet: noText is an optional boolean in the pack's schema");
+    seen.page = undefined;
+    const on = await runPack("character-sheet", { ...args, noText: true }, { packIndex, catalog: {}, inlineHandlers: inline });
+    ok(seen.page?.noText === true && on.nextPage.body.noText === true, "character-sheet: noText rides to the page step and into nextPage's request");
+    seen.page = undefined;
+    const off = await runPack("character-sheet", args, { packIndex, catalog: {}, inlineHandlers: inline });
+    ok(seen.page && !("noText" in seen.page) && !("noText" in off.nextPage.body), "control: unset, neither the page step nor nextPage names noText");
+    let r = null; seen.sheet = undefined;
+    try { await runPack("character-sheet", { ...args, noText: "yes" }, { packIndex, catalog: {}, inlineHandlers: inline }); } catch (x) { r = x; }
+    ok(r?.statusCode === 400 && /noText/.test(r.message) && seen.sheet === undefined, `character-sheet: a noText that is not a boolean is the caller's 400 before any picture is bought (${r?.statusCode})`);
+  }
 }
 
 console.log("finance scenario bounds checked");

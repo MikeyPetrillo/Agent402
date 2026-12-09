@@ -45,6 +45,7 @@ import { upstreamUserId } from "./llm-gateway-kit.js";
 import { postOpenAi, openAiRoutes } from "./openai-upstream.js";
 import { assertModelHere } from "../provider-regions.js";
 import { providerContentFiltered, withProviderRefusal } from "./content-filter.js";
+import { readNoText, withNoText, noTextProperty, NO_TEXT_LISTING_OMIT } from "./no-text-option.js";
 
 
 function bad(message, statusCode = 400) {
@@ -133,7 +134,8 @@ function validateInput(input, tierSlug) {
   if (prompt.length > cap) {
     throw bad(`Prompt too long (${prompt.length} chars). The ${tierSlug} tier allows up to ${cap} chars`);
   }
-  return { prompt, size: sizeFor(input, tierSlug), moderation: moderationFor(input) };
+  // The prompt the provider receives (the no-text instruction only when asked).
+  return { prompt: withNoText(prompt, readNoText(input)), size: sizeFor(input, tierSlug), moderation: moderationFor(input) };
 }
 
 /** A 400 from the images API that is about the `moderation` parameter itself
@@ -326,11 +328,13 @@ export const IMAGE_GEN_TOOLS = [
     tags: [...SHARED_TAGS, "gpt-image-2.6-flare"],
     discovery: {
       bodyType: "json",
+      listingOmitsInputs: [NO_TEXT_LISTING_OMIT],
       input: { prompt: "A single red apple on a white background" },
       inputSchema: {
         properties: {
           prompt: { type: "string", maxLength: 1000, description: "Text description of the desired image (max 1000 chars)" },
           moderation: MODERATION_PROP,
+          ...noTextProperty(),
         },
         required: ["prompt"],
       },
@@ -358,11 +362,13 @@ export const IMAGE_GEN_TOOLS = [
     tags: [...SHARED_TAGS, "gpt-image-2.6-flare", "hd"],
     discovery: {
       bodyType: "json",
+      listingOmitsInputs: [NO_TEXT_LISTING_OMIT],
       input: { prompt: "A single red apple on a white background" },
       inputSchema: {
         properties: {
           prompt: { type: "string", maxLength: 2000, description: "Text description of the desired image (max 2000 chars)" },
           moderation: MODERATION_PROP,
+          ...noTextProperty(),
         },
         required: ["prompt"],
       },
@@ -392,11 +398,13 @@ export const IMAGE_GEN_TOOLS = [
     tags: [...SHARED_TAGS, "gpt-image-2.6-sunburst", "premium"],
     discovery: {
       bodyType: "json",
+      listingOmitsInputs: [NO_TEXT_LISTING_OMIT],
       input: { prompt: "A single red apple on a white background" },
       inputSchema: {
         properties: {
           prompt: { type: "string", maxLength: 4000, description: "Text description of the desired image (max 4000 chars)" },
           moderation: MODERATION_PROP,
+          ...noTextProperty(),
           orientation: { type: "string", enum: ["landscape", "portrait", "square"], description: "landscape 1536x1024 (default), portrait 1024x1536, square 1024x1024" },
         },
         required: ["prompt"],

@@ -246,6 +246,26 @@ for (const [cfg, frag, m] of [
   ok(seen.submits.length === 1 && seen.submits[0].model === GROK && out.data[0].aspect_ratio === "1:1", "a square text clip is sent only to the model that makes squares, even when the other is named");
 }
 
+// noText: the instruction reaches the submitted prompt only when set, on every
+// video route; the price and the quote never read it.
+{
+  const { NO_TEXT_INSTRUCTION } = await import("../src/tools/no-text-option.js");
+  const { examplePngBase64 } = await import("../src/tools/image-size.js");
+  for (const slug of ["v1-videos", "image-animate", "v1-videos-clip", "image-animate-clip"]) {
+    const base = slug.startsWith("image-animate") ? { prompt: "a shop front", image: examplePngBase64(), aspect_ratio: "16:9" } : { prompt: "a shop front" };
+    const run = async (extra) => { const seen = videoApi(); await runAsRouteCall(() => bySlug(slug).handler({ ...base, ...extra })); return seen.submits[0]?.prompt; };
+    const on = await run({ noText: true });
+    ok(typeof on === "string" && on.startsWith("a shop front") && on.endsWith(NO_TEXT_INSTRUCTION), `${slug}: noText true appends the no-text instruction to the submitted prompt`);
+    ok((await run({})) === "a shop front" && (await run({ noText: false })) === "a shop front", `${slug}: control: unset or false submits the prompt unchanged`);
+    const d = bySlug(slug);
+    ok(d.discovery.inputSchema.properties.noText?.type === "boolean" && d.discovery.listingOmitsInputs?.includes("noText"), `${slug}: noText is in the schema, left out of the 402 listing only`);
+    if (typeof d.quote === "function") ok(d.quote({ ...base, noText: true }) === d.quote(base), `${slug}: noText never changes the quote`);
+  }
+  const seen = videoApi();
+  await throws(() => bySlug("v1-videos").handler({ prompt: "a", noText: "maybe" }), '"noText"', "a noText that is not a boolean is refused");
+  ok(seen.submits.length === 0, "…before any submit");
+}
+
 // The fixed-price routes: the default clip at one list price, sold on every rail.
 {
   const { WALLET_ONLY_SLUGS } = await import("../src/pow.js");

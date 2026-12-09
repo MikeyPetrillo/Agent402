@@ -41,6 +41,7 @@ import { runAsCallerOf } from "../dispatch-caller.js";
 import { withoutChargeClaim, notChargedHere, runAsStep } from "../not-charged.js";
 import { registerPackSteps, inheritedDefFields } from "../pack-step-guards.js";
 import { isLongRunningSlug } from "../composite-spend-guard.js";
+import { readNoText } from "./no-text-option.js";
 
 // Cap for the media-pipeline URL→base64 bridge below. Must route through
 // safeFetch (SSRF guard + size cap), never raw fetch — the URL is caller-supplied.
@@ -1951,8 +1952,10 @@ export const PACK_STEPS = {
     steps: [
       // Every argument is checked here, before the first picture is bought:
       // a bad scene is the caller's 400 with nothing drawn.
-      { slug: "v1-images-pro", required: true, mapInput: (a) => { characterPagePrompt(a, a.scene); return { prompt: characterSheetPrompt(a), failover: false, format: "png" }; } },
-      { slug: "v1-images-edit-pro", required: true, mapInput: (a, p) => ({ prompt: characterPagePrompt(a, a.scene), image: [sheetDataUrl(p)] }) },
+      // The sheet's own prompt already asks for no text; noText carries the
+      // same ask to the page (src/tools/no-text-option.js).
+      { slug: "v1-images-pro", required: true, mapInput: (a) => { characterPagePrompt(a, a.scene); readNoText(a); return { prompt: characterSheetPrompt(a), failover: false, format: "png" }; } },
+      { slug: "v1-images-edit-pro", required: true, mapInput: (a, p) => ({ prompt: characterPagePrompt(a, a.scene), image: [sheetDataUrl(p)], ...(readNoText(a) ? { noText: true } : {}) }) },
     ],
     finish: characterSheetAnswer,
   },
@@ -2025,12 +2028,13 @@ function sheetDataUrl(prior) {
 export function characterSheetAnswer(args, prior) {
   const type = prior?.["v1-images-pro"]?.data?.[0]?.media_type || "image/png";
   const style = (() => { try { return styleClause(args); } catch { return ""; } })();
+  const noText = (() => { try { return readNoText(args); } catch { return false; } })();
   return {
     reference: { step: "v1-images-pro", field: "steps[0].result.data[0].b64_json", mediaType: type,
       use: "Send this picture as a data: URL in the image field of every later page's request, first in the list; later pages may follow it as extra references (up to four in all)." },
     nextPage: {
       route: "POST /v1/pro/images/edits",
-      body: { prompt: `<the next scene>. ${CHARACTER_KEEP}${style}`, image: [`data:${type};base64,<reference>`] },
+      body: { prompt: `<the next scene>. ${CHARACTER_KEEP}${style}`, image: [`data:${type};base64,<reference>`], ...(noText ? { noText: true } : {}) },
       note: "Replace <the next scene> with the page's scene and <reference> with the reference field's base64. Add upscale 2 or 3 for a larger picture (resampled, no new detail).",
     },
   };
@@ -2495,7 +2499,7 @@ export function buildSkillTools({ getCatalog, inlineHandlers = {}, onStepError =
           properties: Object.fromEntries(
             (pack.promptArgs || []).map((a) => [
               a.name,
-              { type: "string", description: a.description },
+              { type: a.type === "boolean" ? "boolean" : "string", description: a.description },
             ])
           ),
           required: (pack.promptArgs || []).filter((a) => a.required).map((a) => a.name),
