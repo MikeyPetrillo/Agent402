@@ -3296,6 +3296,17 @@ export function packPageCopy(pack, { stock = STOCK_ON } = {}) {
 // The "Call it directly" snippet on a pack page. agent402-client is a library
 // (no CLI bin), so the snippet is the SDK's own constructor + call(), keyed on
 // the pack's CATALOG slug ("skill-<pack>"), which is what call() resolves.
+// The snippet's arguments: each one's published example value. An optional
+// argument with no example value is left out (a "..." there is no valid
+// boolean, timestamp or host list); a required one with none reads "...",
+// the one value a reader must fill (scripts/test-pack-snippets.js holds every
+// pack to having none).
+export function packSnippetArgs(pack) {
+  return Object.fromEntries((pack.promptArgs || [])
+    .filter((a) => a.substitute !== undefined || a.required)
+    .map((a) => [a.name, a.substitute ?? "..."]));
+}
+
 export function packClientSnippet(catalogSlug, args) {
   // The wallet path is the one always on sale. Credits keys are named only as
   // an existing key unless card credits are on sale (creditsSalesEnabled).
@@ -3402,7 +3413,7 @@ ${returnsHtml}
 ${packTool ? `
 <h2 style="font-weight:700;font-size:var(--fs-xl);margin-top:40px;letter-spacing:-.01em;">Call it directly</h2>
 <p style="color:var(--muted);font-size:var(--fs-base);line-height:1.7;">Any x402 client pays the 402 and gets the whole workflow back. With the <code>agent402-client</code> SDK (<code>npm i agent402-client</code>):</p>
-${codeBlock(`${e(packClientSnippet(packTool.slug, Object.fromEntries((pack.promptArgs || []).map((a) => [a.name, a.substitute ?? "..."]))))}`, { name: "the client code", html: true, style: "margin-top:12px" })}` : ""}
+${codeBlock(`${e(packClientSnippet(packTool.slug, packSnippetArgs(pack)))}`, { name: "the client code", html: true, style: "margin-top:12px" })}` : ""}
 
 <h2 style="font-weight:700;font-size:var(--fs-xl);margin-top:40px;letter-spacing:-.01em;">Run it in Claude</h2>
 ${codeBlock(`claude mcp add agent402 -s user -- npx -y agent402-mcp@0.22.2`, { name: "the install command", html: true, style: "margin-top:12px" })}
