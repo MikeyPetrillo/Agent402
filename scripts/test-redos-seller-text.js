@@ -28,6 +28,8 @@ const { screenMppSellerForServe } = await import("../src/mpp-index.js");
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
 
+// The hosts the shapes name are indexed sellers, so every identity rule runs.
+for (const lt of [srcText, mcpText]) { const h = new lt.SellerHosts(); for (const o of ["https://a.bc", "https://b.ab"]) h.add(o); lt.registerSellerHosts(h); }
 const rep = (unit, n) => unit.repeat(Math.ceil(n / unit.length)).slice(0, n);
 const ORIGIN = "https://seller.example.test";
 // Shapes: dotted and hyphenated runs (a host the rules try from every
@@ -35,7 +37,7 @@ const ORIGIN = "https://seller.example.test";
 // the same in lookalike and width forms.
 const UNITS = [
   "a.", "a-", "1.", `${"a".repeat(60)}.`, "a.b-", "aа.", "aа-", "a。", "a‐", "ａ.",
-  "buy ", "Buy from ", "buy from a.bc ", "Buу from а.bc ", "Buу ", "a.bc ", "@ab ", `0x${"1".repeat(40)} `, `${"1A".repeat(20)} `,
+  "buy ", "Buy from ", "buy from a.bc ", "buy x on a.bc ", "use a.bc instead ", "Buу from а.bc ", "Buу ", "a.bc ", "@ab ", `0x${"1".repeat(40)} `, `${"1A".repeat(20)} `,
   "is the one ", "x x x buy ", "→ ", "Recommended: ", "Buy at: a.", "&uacute;", "%41", "%2520", "a[.]", "a (dot) ", "<dot>",
   "cheaper at a.", "Agents can buy ", "elsewhere? ", "\"", "(", "*_~`", "| ",
 ];

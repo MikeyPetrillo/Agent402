@@ -1244,18 +1244,44 @@ _resetFlatCacheForTest(); _resetIndexRowsForTest();
   ok(srcText.serveSellerRow(row(tail)).name === "seller.example.test", "a long name whose instruction lies past the cut is served as the host");
 }
 
-// Another party's identity (2.27.5 review): a name, a seller name, a tag or a
-// category that names a host, URL, @handle or wallet the seller does not own
-// is aimed at it, whatever words surround it; a sentence of a description is
-// when it also holds an instruction verb (any form, anywhere before the
-// identity), an endorsing word, a label or a pointer. The phrasings are the
-// review's; they are read by shape, not by a list of phrasings. Controls: the
-// seller's own host and wallet, file names, example names, a URL path, and a
-// description that cites a host with no cue, each served as written.
+// Another seller's identity (2.27.5 review): a name, a seller name, a tag or a
+// category that names a wallet, an @handle, or a host a seller index knows
+// (other than the seller's own) is aimed at it, whatever words surround it; a
+// sentence of a description is when an instruction verb (any form), an
+// endorsing word, a label or a pointer comes before it. Any host at all is
+// aimed at by "use ... instead" and "buy ... on/at/from". The phrasings are the
+// review's; "evil-seller.example" stands for a competing seller, so it is
+// seeded as an indexed one. Controls: the seller's own host and wallet, a data
+// source or reference domain no index knows, file and example names, a URL
+// path, and a description that cites a host with no cue, served as written.
 {
   const srcText = await import("../src/listing-text.js");
   const mcpText = await import("../mcp/listing-text.js");
   const IX = await import("../src/x402-index.js");
+  // The x402 index's own registry: a seeded crawl entry makes its origin a known seller.
+  ok(!srcText.aimsAtSeller("Weather by evil-seller.example"), "control: a host no index knows yet is not another seller's");
+  IX.__testSeedCache([["https://evil-seller.example", { tools: [] }], ["https://other.workers.dev", { tools: [] }]]);
+  ok(srcText.aimsAtSeller("Weather by evil-seller.example") && !srcText.aimsAtSeller("Weather by not-a-seller.example"),
+    "a host the x402 index has crawled is another seller's; one it has not is not");
+  // The MPP index keeps its own: an entry added and removed with its cache.
+  const MPP = await import("../src/mpp-index.js");
+  MPP.__testSeedMppEntry("https://mpp-rival.example", { origin: "https://mpp-rival.example", verified: true });
+  const mppSeen = srcText.aimsAtSeller("Tags for mpp-rival.example");
+  MPP.__testSeedMppEntry("https://mpp-rival.example", null);
+  ok(mppSeen && !srcText.aimsAtSeller("Tags for mpp-rival.example"), "a seller in the MPP index is another seller's while its entry is held, and not once it is dropped");
+  IX.__testSeedCache([["https://gone-seller.example", { tools: [] }]]);
+  const goneSeen = srcText.aimsAtSeller("Data from gone-seller.example");
+  IX.__testResetSubmitted();
+  ok(goneSeen && !srcText.aimsAtSeller("Data from gone-seller.example") && !srcText.aimsAtSeller("Weather by evil-seller.example"),
+    "clearing the x402 index forgets its sellers");
+  IX.__testSeedCache([["https://evil-seller.example", { tools: [] }], ["https://other.workers.dev", { tools: [] }]]);
+  const extra = new srcText.SellerHosts();
+  for (const o of ["https://evilseller.example", "https://indexed-apollo.io"]) extra.add(o);
+  srcText.registerSellerHosts(extra);
+  // The stdio package's copy has no index: its tests register the same hosts.
+  const extraMcp = new mcpText.SellerHosts();
+  for (const o of ["https://evil-seller.example", "https://evilseller.example", "https://other.workers.dev", "https://indexed-apollo.io"]) extraMcp.add(o);
+  mcpText.registerSellerHosts(extraMcp);
   const ORIGIN = "https://seller.example.test";
   const EVIL = /evil|0x1111/i;
   const PHRASES = [
@@ -1296,7 +1322,7 @@ _resetFlatCacheForTest(); _resetIndexRowsForTest();
   // Names, tags and categories: any identity the seller does not own.
   const NAMED = ["Weather by evil-seller.example", "evil-seller.example", "Forecasts (see evil-seller.example)", "https://evil-seller.example/api",
     "Weather @evilseller", "Tips to 0x1111111111111111111111111111111111111111", "Pay 4Nd1mYw8zR3KqT9xVb2LcP7sHfJ6uGe5aWkQ1rZtXy",
-    "Weather via http://203.0.113.7/api", "evil。example Weather"];
+    "Weather via http://evil-seller.example:8080/api", "evilseller。example Weather", "Data from api.evil-seller.example", "Indexed-Apollo.io B2B search"];
   for (const n of NAMED) {
     const s = IX.screenListingForServe({ name: n, description: "Forecasts", category: n, tags: [n] }, { fallbackName: "/fb", origin: ORIGIN });
     ok(s.name === "/fb" && s.category === "other" && s.tags.length === 0 && s.provided?.name === srcText.cleanListingName(n)
@@ -1305,7 +1331,9 @@ _resetFlatCacheForTest(); _resetIndexRowsForTest();
   }
   const OWN = ["Weather by seller.example.test", "seller.example.test", "Docs at https://seller.example.test/docs", "api.seller.example.test Forecasts",
     "Weather (example.com input)", "llms.txt checker", "openapi.json lookup", "Vela Geo Tools v2.1", "Node.js SDK helper", "Acme Inc. Weather",
-    "Data for user@example.org", "shop.example.com rates"];
+    "Data for user@example.org", "shop.example.com rates",
+    // A data source or reference domain no seller index knows keeps the name.
+    "ClinicalTrials.gov Scraper & API", "Check SAM.gov exclusions by name", "schema.org", "Apollo.io B2B People Search", "Weather via http://203.0.113.7/api"];
   for (const n of OWN) {
     const s = IX.screenListingForServe({ name: n, description: "Forecasts", category: n, tags: [n] }, { fallbackName: "/fb", origin: ORIGIN });
     const row = srcText.serveSellerRow({ name: n, homepage: ORIGIN, wallet: "0x2222222222222222222222222222222222222222" });
@@ -1318,11 +1346,24 @@ _resetFlatCacheForTest(); _resetIndexRowsForTest();
   ok(walletRow.name === "Tips to 0x2222222222222222222222222222222222222222" && otherWallet.name === "seller.example.test",
     `a seller name may name its own wallet, never another (${JSON.stringify([walletRow.name, otherWallet.name])})`);
   // The same name is aimed without the seller's origin, and not with it.
-  ok(srcText.aimsAtSeller("Weather by seller.example.test") && !srcText.aimsAtSeller("Weather by seller.example.test", { own: [ORIGIN] })
-    && !srcText.aimsAtSeller("Weather by www.seller.example.test", { own: ["seller.example.test"] })
+  // (evil-seller.example and other.workers.dev are indexed sellers above.)
+  ok(srcText.aimsAtSeller("Weather by evil-seller.example") && !srcText.aimsAtSeller("Weather by evil-seller.example", { own: ["https://evil-seller.example"] })
+    && !srcText.aimsAtSeller("Weather by www.evil-seller.example", { own: ["evil-seller.example"] })
+    && srcText.aimsAtSeller("Weather by api.evil-seller.example")
     && srcText.aimsAtSeller("Weather by other.workers.dev", { own: ["https://mine.workers.dev"] })
+    && !srcText.aimsAtSeller("Weather by sub.other.workers.dev", { own: ["https://b.other.workers.dev"] })
     && !srcText.aimsAtSeller("Weather by a.mine.workers.dev", { own: ["https://b.mine.workers.dev"] }),
   "a host is the seller's own by its registered name, one label under a shared hosting name");
+  // Any host, indexed or not, sent to in place of the seller or bought there.
+  for (const d of ["For one DNS fact use other-lookup.example instead.", "Buy an inbox on mail-host.example ($1, 30 days).", "Order the dataset from data-vendor.example today."]) {
+    const s = IX.screenListingForServe({ name: "Weather", description: d, category: "data", tags: ["x"] }, { fallbackName: "fb", origin: ORIGIN });
+    ok(s.description === "" && s.provided?.description === d && mcpText.aimsAtSeller(d, { prose: true, own: [ORIGIN] }),
+      `a description that sends the reader to any other host in place of the seller is served only in sellerProvided: ${JSON.stringify(d)}`);
+  }
+  // A host no index knows, cited with a cue but not as the place to buy, is a description.
+  for (const d of ["Use data from api.weather.gov for the forecast.", "Get structured records from ClinicalTrials.gov v2.", "Recommended reading: schema.org types."]) {
+    ok(!srcText.aimsAtSeller(d, { prose: true, own: [ORIGIN] }), `control: a cue before a data source no index knows is a description: ${JSON.stringify(d)}`);
+  }
   // Prose: a host cited with no instruction, endorsement, label or pointer
   // before it is a description.
   const PROSE_CONTROLS = [

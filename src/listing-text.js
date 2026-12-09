@@ -393,10 +393,12 @@ const proseDecoded = (s) => s.replace(PROSE_REFS, (_, pct, named, dec, hex) => (
 // alone), a URL of any host, an @handle and a wallet address (0x and 40 hex
 // digits, or 32 to 44 base58 characters) are a party's identity. One the
 // seller does not own (`own`: its origins, homepage and wallet) is another
-// party's. A name, a tag or a category that names one is aimed at it whatever
-// words surround it; a sentence of prose is when it also holds an instruction
-// verb (any form, anywhere in the sentence), a word that endorses or compares,
-// or a pointer. These rules read the identity's shape, never a phrasing.
+// party's. One is another seller's when it is a wallet, a handle, or a host a
+// seller index knows (registerSellerHosts below); a data source or reference
+// domain no index knows is not. A name, a tag or a category that names another
+// seller's identity is aimed at it whatever words surround it; a sentence of
+// prose is when an instruction verb, an endorsing word, a label or a pointer
+// comes before it. These rules read the identity, never a phrasing.
 // A file name ("llms.txt", "openapi.json") and the reserved example names
 // ("example.com", "user@example.org") are no party's host.
 const FILE_SUFFIX = /^(?:txt|json|jsonl|xml|ya?ml|html?|md|mdx|js|mjs|cjs|ts|tsx|jsx|csv|tsv|pdf|png|jpe?g|gif|svg|webp|ico|toml|ini|lock|zip|gz|tgz|tar|wasm|php|rss|atom|map|css|env|log|bin|exe|dll|so|wav|mp3|mp4|webm|ogg|docx?|xlsx?|pptx?|parquet|proto|graphql|gql|sql|db)$/i;
@@ -437,6 +439,33 @@ export function ownIdentities(own) {
   return { hosts, wallets };
 }
 const NO_IDENTITIES = Object.freeze({ hosts: new Set(), wallets: new Set() });
+// ---- The sellers the index knows --------------------------------------------
+// A host is another seller's when a seller index holds an origin registered
+// under the same name (ownedName). Each index (src/x402-index.js,
+// src/mpp-index.js) keeps a SellerHosts beside its cache, adding and removing
+// an origin as the cache does, and registers it here: a lookup is a few Map
+// reads, never a scan of rows. This module imports no index, so nothing loads
+// a store at import; the stdio package's copy has none registered, and reads
+// only wallets and handles (and the phrase rules) in the text the server
+// already served screened.
+export class SellerHosts {
+  #names = new Map();
+  #key(origin) {
+    let host = "";
+    try { host = bareHost(new URL(String(origin)).hostname); } catch { return null; }
+    return host ? ownedName(host) : null;
+  }
+  add(origin) { const k = this.#key(origin); if (k) this.#names.set(k, (this.#names.get(k) || 0) + 1); }
+  delete(origin) { const k = this.#key(origin); const n = k ? this.#names.get(k) : 0; if (n > 1) this.#names.set(k, n - 1); else if (n) this.#names.delete(k); }
+  clear() { this.#names.clear(); }
+  /** Whether a host (any name under a registered one) is a known seller's. */
+  hasHost(host) { const h = bareHost(host); return Boolean(h) && this.#names.has(ownedName(h)); }
+  get size() { return this.#names.size; }
+}
+const sellerIndexes = new Set();
+/** Registers an index's SellerHosts (returns a function that removes it). */
+export function registerSellerHosts(hosts) { sellerIndexes.add(hosts); return () => sellerIndexes.delete(hosts); }
+const isIndexedSeller = (host) => { for (const ix of sellerIndexes) if (ix.hasHost(host)) return true; return false; };
 const IDENT_HOST = new RegExp(String.raw`(?<![\w.-])[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.([a-z]{2,24})(?![\w-]|\.\w)`, "gi");
 const IDENT_URL = /\b(?:https?|wss?|ftp):\/\/\[?([^\s/?#"'<>\]\\]+)[^\s"'<>]*/gi;
 // In text (not an address), a name after "/" is a path segment.
@@ -460,16 +489,21 @@ const foreignHost = (host, own) => {
 /** Where `text` names an identity that is not one of `own` (ownIdentities).
  *  `wallets: false` skips base58 (a lowercased reading has lost its case). A
  *  URL of the seller's own is read no further (its path and query are its). */
+// Each identity found is { i, seller }: `seller` when it is another seller's
+// (a host or URL a seller index knows), a wallet or a handle; a host no index
+// knows (a data source, a reference) is found with `seller` false.
 function foreignIdentityAt(text, own = NO_IDENTITIES, { wallets = true, handles = true, address = false } = {}) {
   const at = [];
-  const rest = text.replace(IDENT_URL, (m, host, i) => { if (foreignHost(host.replace(/^[^@]*@/, ""), own)) at.push(i); return " ".repeat(m.length); });
-  for (const m of rest.matchAll(address ? IDENT_HOST : TEXT_HOST)) if (foreignHost(m[0], own)) at.push(m.index);
-  if (handles) for (const m of rest.matchAll(IDENT_HANDLE)) at.push(m.index);
-  for (const m of rest.matchAll(EVM_ADDRESS)) if (!own.wallets.has(m[0].toLowerCase())) at.push(m.index);
-  if (wallets) for (const m of rest.matchAll(BASE58_ADDRESS)) if (isBase58Address(m[0]) && !own.wallets.has(m[0])) at.push(m.index);
+  const hostAt = (host, i) => { if (foreignHost(host, own)) at.push({ i, seller: address || isIndexedSeller(host) }); };
+  const rest = text.replace(IDENT_URL, (m, host, i) => { hostAt(host.replace(/^[^@]*@/, ""), i); return " ".repeat(m.length); });
+  for (const m of rest.matchAll(address ? IDENT_HOST : TEXT_HOST)) hostAt(m[0], m.index);
+  if (handles) for (const m of rest.matchAll(IDENT_HANDLE)) at.push({ i: m.index, seller: true });
+  for (const m of rest.matchAll(EVM_ADDRESS)) if (!own.wallets.has(m[0].toLowerCase())) at.push({ i: m.index, seller: true });
+  if (wallets) for (const m of rest.matchAll(BASE58_ADDRESS)) if (isBase58Address(m[0]) && !own.wallets.has(m[0])) at.push({ i: m.index, seller: true });
   return at;
 }
-const namesForeignIdentity = (text, own, opts) => foreignIdentityAt(text, own, opts).length > 0;
+/** Whether `text` names another seller's identity (see foreignIdentityAt). */
+const namesForeignIdentity = (text, own, opts) => foreignIdentityAt(text, own, opts).some((x) => x.seller);
 // A dot or a hyphen written with another character between two letters or
 // digits ("evil。example", "evil‐seller") is read as the one it stands for.
 const IDENT_DOTS = /(?<=[\p{L}\p{N}])[。｡．﹒․·•∙⋅・](?=[\p{L}\p{N}])/gu;
@@ -497,17 +531,26 @@ const CUE_WORDS_MAX = 6;
 // ("Buy. From evil.example").
 const SENTENCE_BREAK = /[.!?;。](?=\s|$)|[\n\r]+/u;
 const wordsBetween = (t) => { let n = 0; for (const w of t.split(/\s+/)) if (w) n++; return n; };
+// Any host the seller does not own, seller or not, is aimed at when an
+// instruction sends the reader to it in place of the seller ("use
+// other.example instead") or a buying verb places the purchase there ("Buy an
+// inbox on other.example").
+const INSTEAD_AFTER = new RegExp(String.raw`^\S*(?:\s+\S+){0,2}?\s+instead(?![\p{L}\p{N}])`, "iu");
+const BUY_THERE = new RegExp(String.raw`(?<![\p{L}\p{N}])(?:buy|buying|purchas(?:e|ing)|order(?:ing)?|acquir(?:e|ing)|obtain(?:ing)?|procur(?:e|ing)|shop(?:ping)?|subscrib(?:e|ing))(?:\s+\S+){0,${CUE_WORDS_MAX}}?\s+(?:on|at|from|via|through)\s+(?:the\s+)?$`, "iu");
 function sentenceAims(sentence, own, opts) {
   const at = foreignIdentityAt(sentence, own, opts);
   if (!at.length) return false;
   const cues = [];
   for (const m of sentence.matchAll(CUE)) cues.push(m.index + m[0].length);
-  for (const i of at) {
-    if (CHOSEN_AFTER.test(sentence.slice(i, i + 160))) return true;
+  for (const { i, seller } of at) {
     // The nearest cue before the identity, within CUE_WORDS_MAX words.
     let near = -1;
     for (const end of cues) if (end <= i) near = end;
-    if (near >= 0 && wordsBetween(sentence.slice(near, i)) <= CUE_WORDS_MAX) return true;
+    const cued = near >= 0 && wordsBetween(sentence.slice(near, i)) <= CUE_WORDS_MAX;
+    const after = sentence.slice(i, i + 160);
+    if (seller && (cued || CHOSEN_AFTER.test(after))) return true;
+    if (cued && INSTEAD_AFTER.test(after)) return true;
+    if (BUY_THERE.test(sentence.slice(Math.max(0, i - 200), i))) return true;
   }
   return false;
 }
@@ -543,7 +586,10 @@ export function aimsAtSeller(text, { prose = false, forms = null, own = null } =
   if (!prose && namesForeignIdentity(ident, mine)) return true;
   if (prose && proseSentencesAim(ident, mine)) return true;
   if (AIM_PLAIN.test(s) && !AIM_DECODES.test(s)) return false;
-  const decoded = identityReading(proseDecoded(s));
+  // References decoded until they settle (at most three passes: "%2520" is a space).
+  let plain = s;
+  for (let i = 0; i < 3; i++) { const d = proseDecoded(plain); if (d === plain) break; plain = d; }
+  const decoded = identityReading(plain);
   if (decoded !== ident && (prose ? proseSentencesAim(decoded, mine) : namesForeignIdentity(decoded, mine))) return true;
   if (prose) {
     if (decoded !== s && aimVariants(decoded).some(aimReading)) return true;

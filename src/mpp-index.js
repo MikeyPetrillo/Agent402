@@ -35,7 +35,7 @@ import { CRAWLER_UA } from "./user-agents.js";
 import { sellerLoad, landingGate, RequestHeld, SLOW_READ_INTERVAL_MS, runAsRegistrant } from "./seller-load.js";
 import { isSlowOrigin } from "./crawl-cadence.js";
 import { validateOriginInput, isMppChallenge, mppDualStackOrigins, listingFieldsFinding, servedSellerName, cleanListingText, untrustedMarker, LISTING_NAME_MAX, memoServeScreen } from "./x402-index.js";
-import { screenSellerNameForServe, screenSellerTemplateForServe, sellerProvided, servableFieldName, aimsAtSeller, ownIdentities, LISTING_URL_MAX, LISTING_DESCRIPTION_MAX } from "./listing-text.js";
+import { screenSellerNameForServe, screenSellerTemplateForServe, sellerProvided, servableFieldName, aimsAtSeller, ownIdentities, SellerHosts, registerSellerHosts, LISTING_URL_MAX, LISTING_DESCRIPTION_MAX } from "./listing-text.js";
 import { registerMemoryStore } from "./memory-stores.js";
 import { fetchLlmsExamples, attachInputExamples } from "./mpp-input-examples.js";
 import { sellerText, firstSellerText } from "./seller-text.js";
@@ -83,7 +83,15 @@ const PROBE_TIMEOUT_MS = 8000;
 // Map<origin, sellerEntry> — verified + registry-sourced state, keyed by the
 // service's actual API host (registry `serviceUrl`, or the submitted origin
 // for self-serve entries with no registry backing).
-const cache = new Map();
+// The registry's sellers' registered names are kept with it, so the listing
+// screen reads a host as another seller's (src/listing-text.js registerSellerHosts).
+const sellerHosts = new SellerHosts();
+registerSellerHosts(sellerHosts);
+const cache = new (class extends Map {
+  set(origin, v) { if (!super.has(origin)) sellerHosts.add(origin); return super.set(origin, v); }
+  delete(origin) { const had = super.delete(origin); if (had) sellerHosts.delete(origin); return had; }
+  clear() { sellerHosts.clear(); super.clear(); }
+})();
 // Origins discovered from the mpp.dev registry.
 const discoveredSeeds = new Set();
 
@@ -839,6 +847,8 @@ export function stopMppCrawler() {
   if (pullTimer) { clearInterval(pullTimer); pullTimer = null; }
 }
 
+/** Test-only: hold or drop one verified entry in the cache. */
+export function __testSeedMppEntry(origin, entry) { if (entry) cache.set(origin, entry); else cache.delete(origin); }
 /** Test-only: hold one registry row, as discoverMppRegistry() would. */
 export function __testSetRegistryRow(origin, svc) { registryByOrigin.set(origin, svc); }
 
