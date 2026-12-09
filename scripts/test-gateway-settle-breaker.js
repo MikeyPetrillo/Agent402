@@ -1286,12 +1286,33 @@ if (process.env.REDIS_URL) {
     await sleep(150);
     const cleared = await shared.windowReadMany([{ name: "gwb-uns", key: k5, windowMs: KEY_LIFE_MS }], { now: Date.now() });
     ok((await b.gatewaySettleFirstDue(reqOf())) === null && cleared.ok && cleared.results[0].count === 0, "a settled call here clears the shared count: the wallet is back to handler first on every replica");
-    // Recorded here, read from the shared store: the failure's cause does not matter.
+    // Recorded here, read from the shared store: only a run the BUYER caused
+    // to go unsettled is written; ours, a third party's or an unknown cause
+    // never moves a wallet to pay first.
     await b._gatewaySettleBreakerReset();
-    for (const fault of ["not-buyer", "unknown"]) b.recordGatewaySettleFailure(k5, Date.now(), { fault });
+    for (const fault of ["buyer", "buyer", "not-buyer", "unknown"]) b.recordGatewaySettleFailure(k5, Date.now(), { fault });
     await sleep(150);
     const written = await shared.windowReadMany([{ name: "gwb-uns", key: k5, windowMs: KEY_LIFE_MS }], { now: Date.now() });
-    ok(written.ok && written.results[0].count === 2, `a /v1 run that did not settle is written to the shared count whatever its cause (${written.results?.[0]?.count})`);
+    ok(written.ok && written.results[0].count === 2, `a /v1 run that did not settle is written to the shared count only when its buyer caused it (${written.results?.[0]?.count} of 2 buyer, 1 ours, 1 unknown)`);
+    // Control: the settle-first budget meter still hears every cause. An
+    // armed /v1 run that ends 402 with no receipt (unknown) and one the
+    // gate marks not-buyer each reach the meter's listener.
+    {
+      const { SETTLE_FAULT } = await import("../src/settle-fault.js");
+      await b._gatewaySettleBreakerReset();
+      let heard = 0;
+      b.setUnsettledRunListener(() => { heard++; });
+      for (const mark of [null, "not-buyer", "buyer"]) {
+        const r = reqOf();
+        if (mark) r[SETTLE_FAULT] = mark;
+        b.armGatewaySettleBreaker(r, k5);
+        r.res.statusCode = 402; r.res.emit("finish");
+      }
+      await sleep(150);
+      b.setUnsettledRunListener(null);
+      const counted = await shared.windowReadMany([{ name: "gwb-uns", key: k5, windowMs: KEY_LIFE_MS }], { now: Date.now() });
+      ok(heard === 3 && counted.ok && counted.results[0].count === 1, `control: the budget meter hears every unsettled /v1 run whatever its cause (${heard} of 3), while the shared count takes the buyer's only (${counted.results?.[0]?.count})`);
+    }
     await b._gatewaySettleBreakerReset();
     const h5 = Buffer.from(JSON.stringify({ x402Version: 2, accepted: { scheme: "exact", network: X }, payload: { authorization: { from: W5, nonce: "0x" + "55".repeat(32) } } })).toString("base64");
     const authReq5 = () => { const req = fakeReq({ from: W5, network: X }); req.header = (n) => (String(n).toLowerCase() === "payment-signature" ? h5 : undefined); return req; };
