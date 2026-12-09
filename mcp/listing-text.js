@@ -193,13 +193,18 @@ export function readsAsSellerName(name) {
   if (!s) return true;
   return nameReading(s) && distinctForms(s).every(nameReading);
 }
+const NAME_TAIL_MARK = /^[\s,;:|.\-\u2013\u2014]$/;
 /** A long name cut at NAME_CHARS_MAX code points, at a word where one is near. */
 export function cutSellerName(name) {
   const cps = Array.from(String(name ?? ""));
   if (cps.length <= NAME_CHARS_MAX) return name;
   const head = cps.slice(0, NAME_CHARS_MAX - 1).join("");
   const space = head.lastIndexOf(" ");
-  return `${(space >= NAME_CHARS_MAX / 2 ? head.slice(0, space) : head).replace(/[\s,;:|.\-\u2013\u2014]+$/, "")}…`;
+  const kept = space >= NAME_CHARS_MAX / 2 ? head.slice(0, space) : head;
+  // Trailing spaces and clause marks dropped from the end, one pass back.
+  let end = kept.length;
+  while (end > 0 && NAME_TAIL_MARK.test(kept[end - 1])) end--;
+  return `${kept.slice(0, end)}…`;
 }
 /** A seller-written name for serving, with the marker when the name itself
  *  trips the screen. The value served is the value screened: a name that reads
