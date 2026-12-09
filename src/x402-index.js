@@ -320,7 +320,7 @@ const readIsUnscheduled = () => unscheduledReads.getStore() === true;
 import { routeTiebreakLabels } from "./route-order.js";
 import { routeExcludedCategory } from "./route-category.js";
 import { withoutAttributions } from "./data-attribution.js";
-import { screenSellerUrlForServe, LISTING_NAME_MAX, cleanListingText, cleanListingName, untrustedMarker, screenSellerNameForServe, listingFieldsFinding, servedFieldsReadAsInstruction, fieldInstructs, identifierText, aimsAtSeller, sellerProvided, EMPTY_SELLER_PROVIDED } from "./listing-text.js";
+import { screenSellerUrlForServe, LISTING_NAME_MAX, cleanListingText, cleanListingName, untrustedMarker, screenSellerNameForServe, listingFieldsFinding, servedFieldsReadAsInstruction, fieldInstructs, identifierText, aimsAtSeller, ownIdentities, AIM_READ_MAX, SellerHosts, registerSellerHosts, sellerProvided, EMPTY_SELLER_PROVIDED } from "./listing-text.js";
 import { looksLikeListingInjection, matchesInjectionPhrase, listingInjectionFinding } from "./listing-screen.js";
 import { sellerDocsUrlFor, sellerDocsFieldOf, storedSellerDocsField, SELLER_DOCS_URL_MAX, SELLER_DOCS_URL_LEGEND } from "./seller-docs-url.js";
 export { sellerDocsUrlFor, SELLER_DOCS_URL_MAX, SELLER_DOCS_URL_LEGEND };
@@ -921,6 +921,11 @@ const persistDirty = { origins: new Set(), all: true };
 /** Mark an origin's stored entry as changed since its row was written. */
 export function markIndexDirty(origin) { if (typeof origin === "string") persistDirty.origins.add(origin); }
 
+// The crawled sellers' registered names, kept with the cache, so the listing
+// screen reads a host as another seller's in a few Map reads
+// (src/listing-text.js registerSellerHosts).
+const sellerHosts = new SellerHosts();
+registerSellerHosts(sellerHosts);
 class IndexCache extends Map {
   set(origin, v) {
     if (isRemovedOrigin(origin)) { this.delete(origin); return this; }
@@ -929,6 +934,7 @@ class IndexCache extends Map {
     // persist, the replica and every reader hold the same list.
     v = cleanSellerEntry(capSellerEntry(v));
     const prev = super.get(origin);
+    if (!super.has(origin)) sellerHosts.add(origin);
     // A row equal in every field to the one it replaces stays that object
     // (see keepUnchangedRows): what readers built from it is kept with it.
     v = keepUnchangedRows(prev, v);
@@ -949,10 +955,11 @@ class IndexCache extends Map {
       if (replicaObserver) replicaObserver("cache", "delete", origin);
     }
     const had = super.delete(origin);
+    if (had) sellerHosts.delete(origin);
     if (had && listings) listingsChanged(origin);
     return had;
   }
-  clear() { cacheVersion++; super.clear(); routeIndexReset(); decoratedByOrigin.clear(); if (replicaObserver) replicaObserver("cache", "clear"); }
+  clear() { cacheVersion++; super.clear(); sellerHosts.clear(); routeIndexReset(); decoratedByOrigin.clear(); if (replicaObserver) replicaObserver("cache", "clear"); }
 }
 const cache = new IndexCache();
 // The Bazaar maps the router reads, observed the same way (keyed by name so
@@ -9680,7 +9687,7 @@ export function cleanListingSlug(slug) { return slug == null ? slug : cleanListi
  *  instruction falls back to `fallbackName` or "other", and a slug that does to
  *  one built from the route. The route is the address a caller needs: it is
  *  never rewritten, and one that reads as an instruction marks the row. */
-export function screenListingForServe({ name, description, category, tags, slug, route } = {}, { fallbackName = null } = {}) {
+export function screenListingForServe({ name, description, category, tags, slug, route } = {}, { fallbackName = null, origin = null } = {}) {
   const tagList = Array.isArray(tags) ? tags : [];
   const ids = slug != null || route != null ? [slug, route].map(identifierText) : [];
   const cleanTag = (x) => (typeof x === "string" ? cleanListingText(x, LISTING_NAME_MAX) : x);
@@ -9700,10 +9707,13 @@ export function screenListingForServe({ name, description, category, tags, slug,
   // a row without it builds its envelope from the fields it serves.
   // A tag aimed at a seller is left out of the served tags, and a category
   // aimed at one is served as "other"; both ride in the envelope.
-  const nameAims = !finding && typeof served.name === "string" && aimsAtSeller(served.name);
-  const descAims = !finding && typeof served.description === "string" && aimsAtSeller(served.description, { prose: true });
-  const catAims = !finding && typeof served.category === "string" && aimsAtSeller(served.category);
-  const tagsAim = !finding && served.tags.some((x) => typeof x === "string" && aimsAtSeller(x));
+  // A host, URL, handle or wallet in a name, a tag or a category that is not
+  // the seller's own (`origin`) is aimed at another party (aimsAtSeller).
+  const own = ownIdentities(origin);
+  const nameAims = !finding && typeof served.name === "string" && aimsAtSeller(served.name, { own });
+  const descAims = !finding && typeof served.description === "string" && aimsAtSeller(served.description, { prose: true, own });
+  const catAims = !finding && typeof served.category === "string" && aimsAtSeller(served.category, { own });
+  const tagsAim = !finding && served.tags.some((x) => typeof x === "string" && aimsAtSeller(x, { own }));
   if (!finding) {
     if (!nameAims && !descAims && !catAims && !tagsAim) return served;
     return {
@@ -9711,18 +9721,21 @@ export function screenListingForServe({ name, description, category, tags, slug,
       ...(nameAims ? { name: fallbackName } : {}),
       ...(descAims ? { description: "" } : {}),
       ...(catAims ? { category: "other" } : {}),
-      ...(tagsAim ? { tags: served.tags.filter((x) => !(typeof x === "string" && aimsAtSeller(x))) } : {}),
+      ...(tagsAim ? { tags: served.tags.filter((x) => !(typeof x === "string" && aimsAtSeller(x, { own }))) } : {}),
       provided: sellerProvided({ name: served.name, description: served.description || null, category: catAims ? served.category : null, tags: served.tags.length ? served.tags : null }) || EMPTY_SELLER_PROVIDED,
     };
   }
-  const nameWithheld = name != null && fieldInstructs(name, served.name);
+  // A field longer than the aim screen reads is no name, and is withheld
+  // unread (the phrase screens cost time in its length).
+  const withheld = (written, shown) => (typeof written === "string" && written.length > AIM_READ_MAX) || fieldInstructs(written, shown);
+  const nameWithheld = name != null && withheld(name, served.name);
   return {
     ...served,
     name: nameWithheld ? fallbackName : served.name,
     description: description == null ? description : "",
-    category: category != null && fieldInstructs(category, served.category) ? "other" : served.category,
+    category: category != null && withheld(category, served.category) ? "other" : served.category,
     tags: [],
-    ...(slug != null && fieldInstructs(identifierText(slug), identifierText(served.slug)) ? { slug: cleanListingSlug(String(route || "").replace(/^\//, "").replace(/\//g, "-")) || null } : {}),
+    ...(slug != null && withheld(identifierText(slug), identifierText(served.slug)) ? { slug: cleanListingSlug(String(route || "").replace(/^\//, "").replace(/\//g, "-")) || null } : {}),
     finding,
     // The listing screen withholds the description and tags everywhere, the
     // envelope included; a name it does not withhold stays in the envelope.
@@ -9790,17 +9803,17 @@ export function _serveScreenRunsForTest() { return serveScreenRuns; }
  *  directory build calls this for every row, so its inputs are compared field
  *  by field with no allocation on a hit (same rule as memoServeScreen). */
 const toolScreenMemo = new WeakMap();
-function screenToolForServe(t, category, fallbackName) {
-  if (!t || typeof t !== "object") return memoServeScreen(null, "listing", [], () => screenListingForServe({}, { fallbackName }));
+function screenToolForServe(t, category, fallbackName, origin = null) {
+  if (!t || typeof t !== "object") return memoServeScreen(null, "listing", [], () => screenListingForServe({}, { fallbackName, origin }));
   const name = t.name, description = t.description, tags = t.tags, slug = t.slug ?? null, route = t.route ?? null;
   const hit = toolScreenMemo.get(t);
-  if (hit && hit.name === name && hit.description === description && hit.category === category && hit.fallbackName === fallbackName && hit.slug === slug && hit.route === route && sameServeInput(hit.tags, tags)) return hit.value;
+  if (hit && hit.name === name && hit.description === description && hit.category === category && hit.fallbackName === fallbackName && hit.origin === origin && hit.slug === slug && hit.route === route && sameServeInput(hit.tags, tags)) return hit.value;
   serveScreenRuns++;
   // The object is frozen but its tag list is not: the build slices it for
   // every row, and slice on a frozen array leaves the fast path. The build
   // never hands that list out, only its slice.
-  const value = Object.freeze(screenListingForServe({ name, description, category, tags, slug, route }, { fallbackName }));
-  toolScreenMemo.set(t, { name, description, category, fallbackName, slug, route, tags: Array.isArray(tags) ? tags.slice() : tags, value });
+  const value = Object.freeze(screenListingForServe({ name, description, category, tags, slug, route }, { fallbackName, origin }));
+  toolScreenMemo.set(t, { name, description, category, fallbackName, origin, slug, route, tags: Array.isArray(tags) ? tags.slice() : tags, value });
   return value;
 }
 /** `servedSellerName`, memoized on the object the name was read from. */
@@ -12688,8 +12701,8 @@ export function screenSellerDetailForServe(d) {
       const category = rawRow?.category ?? t.category;
       // Keyed on the crawled row (the served row is rebuilt per request); the
       // served row's own text is the input, so a mismatch screens it afresh.
-      const s = memoServeScreen(rawRow || t, "detailListing", [t.name, t.description, category, t.tags, t.route || null, t.slug ?? null],
-        () => screenListingForServe({ name: t.name, description: t.description, category, tags: t.tags, slug: t.slug ?? null, route: t.route ?? null }, { fallbackName: t.route || null }));
+      const s = memoServeScreen(rawRow || t, "detailListing", [t.name, t.description, category, t.tags, t.route || null, t.slug ?? null, d.origin ?? null],
+        () => screenListingForServe({ name: t.name, description: t.description, category, tags: t.tags, slug: t.slug ?? null, route: t.route ?? null }, { fallbackName: t.route || null, origin: d.origin ?? null }));
       const row = { ...t, name: s.name ?? null, description: s.description ? s.description : null };
       if (t.slug !== undefined) row.slug = s.slug ?? null;
       if (t.tags !== undefined) row.tags = s.tags.length ? s.tags : undefined;
@@ -14731,7 +14744,7 @@ function* routeQuerySteps({ query, top, include, networkFilter, strictNetwork = 
     // An external row's name, description and tags are served screened, as
     // the index rows are (screenToolForServe): hidden characters removed,
     // capped, and withheld under the marker when the listing trips the screen.
-    const served = external ? screenToolForServe(t, t.category, t.route || null) : null;
+    const served = external ? screenToolForServe(t, t.category, t.route || null, t.seller || null) : null;
     return {
       seller: t.seller,
       sellerHome: t.sellerHome,
@@ -15373,10 +15386,10 @@ function flatRowOf(origin, t, sellerName, { memo = true } = {}) {
     // row itself is unchanged.
     // Memoized on the crawled row, so a rebuild of the directory screens only
     // the rows the crawl has replaced since the last one.
-    const served = memo ? screenToolForServe(t, t?.category, route)
+    const served = memo ? screenToolForServe(t, t?.category, route, origin)
       : (t && typeof t === "object"
-        ? Object.freeze(screenListingForServe({ name: t.name, description: t.description, category: t?.category, tags: t.tags, slug: t.slug ?? null, route: t.route ?? null }, { fallbackName: route }))
-        : screenToolForServe(t, t?.category, route));
+        ? Object.freeze(screenListingForServe({ name: t.name, description: t.description, category: t?.category, tags: t.tags, slug: t.slug ?? null, route: t.route ?? null }, { fallbackName: route, origin }))
+        : screenToolForServe(t, t?.category, route, origin));
     const description = String(served.description || "").trim();
     const flatRow = {
       ours: false,

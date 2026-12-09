@@ -105,7 +105,7 @@ export const whyLabel = (t) => (t?.firstParty ? t.slug || t.id : `tool ${t?.id}`
  *  unless it does not read as a name (readsAsSellerName, the full name screen:
  *  aimed at a seller, addressed to the reader or to agents), when the endpoint
  *  stands in; the name itself rides in the tool's seller-provided envelope. */
-export const outsideName = (row) => (typeof row.name === "string" && !readsAsSellerName(row.name) ? row.endpoint || null : row.name);
+export const outsideName = (row) => (typeof row.name === "string" && !readsAsSellerName(row.name, { own: [row.endpoint, row.seller].filter((x) => typeof x === "string") }) ? row.endpoint || null : row.name);
 function toolView(row, { routingFeePct }) {
   const fee = row.firstParty ? 0 : Math.round(row.priceUsd * routingFeePct / 100 * 1e6) / 1e6;
   const env = row.firstParty ? null : sellerProvided({ name: row.name, description: row.description || null });
