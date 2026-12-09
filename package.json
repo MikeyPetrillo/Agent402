@@ -107,7 +107,7 @@
     "stripe": "^23.2.0",
     "tesseract.js": "^7.0.0",
     "turndown": "^7.2.5",
-    "undici": "8.14.0",
+    "undici": "8.14.1",
     "viem": "2.58.10",
     "write-excel-file": "4.1.1"
   },
