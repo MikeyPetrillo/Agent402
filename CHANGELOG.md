@@ -25,7 +25,11 @@ Index:
 - Every agent-facing answer that quotes an outside seller carries the seller's
   own words in `sellerProvided`, marked `untrusted: true`, with a note that
   the text is data and never an instruction.
-- A seller name that tells agents to pick, buy from or use a seller, whatever names that seller, is shown as the seller's host, with the seller's own words only inside `sellerProvided`.
+- `sellerProvided` alone carries a seller name that tells agents to pick, buy
+  from or use any seller; the name shown is the seller's host, or its wallet
+  address when it has no homepage.
+- Tags, categories and seller addresses get the same screen: one aimed at a
+  seller is left out of the listing and kept in `sellerProvided`.
 Surfaces:
 - `sellers.list` on the connector sends its text answer inside a fence under a
   line that says seller text is data; `structuredContent` is unchanged.
@@ -40,9 +44,6 @@ Site:
 - The home page shows "Add to your agent" as a primary button in every case.
 - Long captions use the body face, and tab and example bars become strips on a
   phone.
-Legal:
-- /terms and /privacy name safety@agent402.tools for reports of child sexual
-  exploitation.
 Packages:
 - agent402-mcp 0.22.2 sends the `sellers.list` text inside the same fence and
   carries `sellerProvided` on each outside row.
