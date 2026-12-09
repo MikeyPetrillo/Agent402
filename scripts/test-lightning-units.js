@@ -181,6 +181,45 @@ const L = await import("../src/lightning-rail.js");
   ok(W.walletErrorClass(Object.assign(new Error(`bad seed ${secret}`), { name: "ValidationError" })) === "ValidationError" && !W.walletErrorClass(new Error(secret)).includes("abandon"), "an error is reduced to its class name, never its text");
 }
 
+// ---- A Lightning send whose outcome the SDK cannot establish (SDK 0.17.0
+// throws SparkSendOutcomeUnknownError where 0.16.0 reported FAILED) reads
+// pending, never failed, so a refund row whose send may have landed is never
+// released as owed again (a second send would pay the buyer twice).
+{
+  const A = await import("../services/lightning-wallet/spark-adapter.js");
+  class SparkSendOutcomeUnknownError extends Error { constructor(transferId) { super(`Send outcome unknown for transfer ${transferId}`); this.name = this.constructor.name; this.transferId = transferId; } }
+  const sdkThat = (pay) => ({ payLightningInvoice: pay });
+  const unknown = A.adaptSparkWallet(sdkThat(async (a) => { throw new SparkSendOutcomeUnknownError(a.transferId); }), { network: "regtest" });
+  const u = await unknown.payInvoice({ invoice: "lnbcrt1", maxFeeSats: 5, idempotencyKey: "refund:3:ab" });
+  ok(u.status === "pending" && u.id === A.uuidOf("refund:3:ab"), `an unknown send outcome reads pending under its transfer id (${JSON.stringify(u)})`);
+  const failed = A.adaptSparkWallet(sdkThat(async () => ({ id: "s2", status: "LIGHTNING_PAYMENT_FAILED" })), { network: "regtest" });
+  ok((await failed.payInvoice({ invoice: "lnbcrt1", idempotencyKey: "k" })).status === "failed", "CONTROL: a send the SDK reports failed still reads failed");
+  const other = A.adaptSparkWallet(sdkThat(async () => { throw Object.assign(new Error("refused"), { name: "SparkLightningSendRefusedError" }); }), { network: "regtest" });
+  let thrown = null;
+  try { await other.payInvoice({ invoice: "lnbcrt1", idempotencyKey: "k" }); } catch (e) { thrown = e; }
+  ok(thrown?.name === "SparkLightningSendRefusedError", "CONTROL: any other SDK error is thrown as before");
+  // Through the refund send: the row stays sending and is never released.
+  const store = S.createLightningInvoiceStore({ memory: true });
+  const key = randomBytes(32);
+  const paymentHash = randomBytes(32).toString("hex");
+  const refundInvoice = B.encodeBolt11({ network: "regtest", amountMsat: 30_000n, paymentHash: randomBytes(32).toString("hex"), description: "r", expirySeconds: 2 * 86400, privateKey: key });
+  await store.record({ paymentHash, network: "regtest", invoice: "lnbcrt300n1x", sats: 30, usdQuote: 0.01, rateUsd: 40000, rateAt: Date.now(), slug: "t", walletId: "w1", createdAt: Date.now(), expiresAt: Date.now() + 600_000 });
+  ok(await store.setRefundInvoice(paymentHash, refundInvoice) && (await store.get(paymentHash))?.refundInvoice === refundInvoice, "control: the refund invoice is on file");
+  const rows = [{ id: 11, evidence: paymentHash, network: "lightning", status: "owed" }];
+  let released = 0, paid = 0;
+  const ledger = {
+    listRefunds: ({ status }) => rows.filter((r) => r.status === status),
+    claimRefundForSend: async (id) => { const r = rows.find((x) => x.id === id && x.status === "owed"); if (!r) return false; r.status = "sending"; return true; },
+    markRefundPaid: async () => { paid++; return true; },
+    releaseStuckSend: async (id) => { released++; rows.find((x) => x.id === id).status = "owed"; return true; },
+  };
+  const sent = await F.sendLightningRefund({ id: 11 }, { store, wallet: unknown, ...ledger });
+  ok(sent.status === 202 && sent.body.refund === "sending" && rows[0].status === "sending" && released === 0 && paid === 0, `a refund whose send outcome is unknown stays sending and is never released as owed (${sent.status} ${rows[0].status})`);
+  rows[0].status = "owed";
+  const ctl = await F.sendLightningRefund({ id: 11 }, { store, wallet: failed, ...ledger });
+  ok(ctl.status === 502 && rows[0].status === "owed" && released === 1, "CONTROL: a send the SDK reports failed releases the row as owed, as before");
+}
+
 // ---- Refunds.
 {
   const store = S.createLightningInvoiceStore({ memory: true });
