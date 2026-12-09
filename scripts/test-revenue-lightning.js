@@ -168,7 +168,7 @@ await check("/revenue: the x402 table holds a Lightning rail beside the chains, 
   assert.equal(c[5], "live");
   assert.equal(c[6], `hash ${HASH_OWN.slice(0, 8)}…${HASH_OWN.slice(-4)}`, "our own payment hash");
   assert.equal(tr.querySelectorAll("a").length, 0, "no explorer link");
-  assert.match(sec.textContent, /chains and Lightning/);
+  assert.match(sec.textContent, /chains and bitcoin over Lightning/);
 });
 
 await check("/revenue: the MPP table's Lightning row reads its one sale, with no explorer link", () => {
