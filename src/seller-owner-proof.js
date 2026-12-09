@@ -21,10 +21,15 @@
 // the digest passes for OK_TTL_MS, and any copy (or a failed read) answers
 // every other digest for BAD_TTL_MS, so a seller is read at most once a
 // minute however many secrets are tried. One read per seller is in flight at
-// a time, at most MAX_READS_IN_FLIGHT reads across sellers (past it a call is
-// answered busy, never queued), and the map holds at most MAX_ENTRIES sellers.
+// a time, at most MAX_READS_IN_FLIGHT reads across sellers and at most
+// MAX_READS_PER_CALLER started by one caller (its limiter key, so an IPv6
+// caller is one /64); past either a call is answered busy, never queued. A
+// read holds its slot at most MARKER_READ_TIMEOUT_MS (an origin that does not
+// answer by then reads as no marker), so one caller naming sellers whose
+// origins hang cannot hold the pool, and the map holds at most MAX_ENTRIES
+// sellers.
 import { createHash, timingSafeEqual } from "node:crypto";
-import { limitedWithRetryAfter } from "./rate-limit.js";
+import { limitedWithRetryAfter, limiterKey } from "./rate-limit.js";
 
 export const OWNER_PROOF_PATH = "/.well-known/agent402-owner";
 export const OWNER_PROOF_HEADER = "x-agent402-owner-proof";
@@ -37,11 +42,14 @@ const OK_TTL_MS = 10 * 60_000;
 const BAD_TTL_MS = 60_000;
 const MAX_ENTRIES = 2000;
 export const MAX_READS_IN_FLIGHT = 16;
+export const MAX_READS_PER_CALLER = 2;
+export const MARKER_READ_TIMEOUT_MS = 4_000;
 
 /** What a seller does to read its detail free, in words (no figure). */
 export const OWNER_PROOF_HOW = `Pick a secret of at least 32 letters, digits or the marks . _ ~ -, serve {"${OWNER_PROOF_FIELD}":"<the SHA-256 of the secret, in hex>"} as JSON at ${OWNER_PROOF_PATH} on the seller's own origin (under its prefix for a path seller), then call GET ${OWNER_DETAIL_PATH}?seller=<origin> with the secret in the X-Agent402-Owner-Proof header.`;
 
 const BUSY = Symbol("busy");
+const CALLER_BUSY = Symbol("caller-busy");
 
 export const digestOf = (secret) => createHash("sha256").update(String(secret), "utf8").digest("hex");
 
@@ -64,12 +72,19 @@ export function markerNames(doc, digest) {
  * @param {(origin:string, path:string)=>Promise<object|null>} deps.readMarker  readOriginMarker
  * @param {(key:string)=>boolean} deps.isIndexed  the index holds this seller
  */
-export function createOwnerProof({ readMarker, isIndexed, now = () => Date.now() } = {}) {
+export function createOwnerProof({ readMarker, isIndexed, now = () => Date.now(), readTimeoutMs = MARKER_READ_TIMEOUT_MS } = {}) {
   if (typeof readMarker !== "function" || typeof isIndexed !== "function") throw new Error("owner proof needs readMarker and isIndexed");
   const docs = new Map(); // seller key -> { doc, at }: the marker as last read
   const inFlight = new Map(); // seller key -> the read in flight
+  const byCaller = new Map(); // caller key -> reads it started that are in flight
+  /** One marker read, ended at readTimeoutMs (null: no marker). */
+  function readBounded(key) {
+    let timer;
+    const cut = new Promise((resolve) => { timer = setTimeout(() => resolve(null), readTimeoutMs); timer.unref?.(); });
+    return Promise.race([Promise.resolve().then(() => readMarker(key, OWNER_PROOF_PATH)).catch(() => null), cut]).finally(() => clearTimeout(timer));
+  }
   /** The marker for `key`: the kept copy while it may answer this digest, else one read. */
-  async function markerFor(key, digest) {
+  async function markerFor(key, digest, caller) {
     const held = docs.get(key);
     if (held) {
       const age = now() - held.at;
@@ -78,28 +93,36 @@ export function createOwnerProof({ readMarker, isIndexed, now = () => Date.now()
     let run = inFlight.get(key);
     if (!run) {
       if (inFlight.size >= MAX_READS_IN_FLIGHT) return BUSY;
+      const mine = byCaller.get(caller) || 0;
+      if (mine >= MAX_READS_PER_CALLER) return CALLER_BUSY;
+      byCaller.set(caller, mine + 1);
       run = (async () => {
-        const doc = await readMarker(key, OWNER_PROOF_PATH).catch(() => null);
+        const doc = await readBounded(key);
         docs.delete(key);
         docs.set(key, { doc, at: now() });
         while (docs.size > MAX_ENTRIES) docs.delete(docs.keys().next().value);
         return doc;
-      })().finally(() => inFlight.delete(key));
+      })().finally(() => {
+        inFlight.delete(key);
+        const left = (byCaller.get(caller) || 1) - 1;
+        if (left > 0) byCaller.set(caller, left); else byCaller.delete(caller);
+      });
       inFlight.set(key, run);
     }
     return run;
   }
   /** { ok: true } when `key`'s origin serves the digest of `secret`; else { ok: false, reason }. */
-  async function verify(key, secret) {
+  async function verify(key, secret, { caller = "?" } = {}) {
     const s = presentedSecret(secret);
     if (!s) return { ok: false, reason: "malformed" };
     if (!key || !isIndexed(key)) return { ok: false, reason: "not-indexed" };
     const digest = digestOf(s);
-    const doc = await markerFor(key, digest);
+    const doc = await markerFor(key, digest, limiterKey(String(caller || "?")));
     if (doc === BUSY) return { ok: false, reason: "busy" };
+    if (doc === CALLER_BUSY) return { ok: false, reason: "caller-busy" };
     return markerNames(doc, digest) ? { ok: true } : { ok: false, reason: "not-served" };
   }
-  return { verify, size: () => docs.size, reading: () => inFlight.size };
+  return { verify, size: () => docs.size, reading: () => inFlight.size, readingFor: (caller) => byCaller.get(limiterKey(String(caller || "?"))) || 0 };
 }
 
 /**
@@ -121,7 +144,8 @@ export function createOwnerDetailRoute({ ownerProof, baseUrl, limiter, resolveKe
       return res.status(404).json({ error: "seller not found in the index", seller: raw.slice(0, 253) });
     }
     const presented = req.headers?.[OWNER_PROOF_HEADER];
-    const v = await ownerProof.verify(key, typeof presented === "string" ? presented : "");
+    const v = await ownerProof.verify(key, typeof presented === "string" ? presented : "", { caller: req.ip || "?" });
+    if (!v.ok && v.reason === "caller-busy") return res.status(429).set("Retry-After", "5").json({ error: "this caller already has owner proofs being read; retry in 5s", retryAfterSeconds: 5 });
     if (!v.ok && v.reason === "busy") return res.status(503).set("Retry-After", "5").json({ error: "owner proofs are being read for other sellers right now; retry in 5s", retryAfterSeconds: 5 });
     if (!v.ok) {
       return res.status(403).json({

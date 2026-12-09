@@ -13,7 +13,10 @@
 //  - a seller the index does not hold is never read (404, no fetch);
 //  - verdicts are kept briefly, so repeated calls cost the seller no reads;
 //  - the marker document is kept per seller, so many secrets cost one read,
-//    and reads across sellers are capped (past the cap: busy, 503);
+//    and reads across sellers are capped (past the cap: busy, 503), reads one
+//    caller started are capped per caller (an IPv6 caller is its /64; past
+//    it: 429), and a marker read that does not answer ends at its own short
+//    timeout, freeing its slot;
 //  - the answer is never cached and varies on the proof header.
 //
 //   node scripts/test-seller-owner-proof.js
@@ -89,13 +92,37 @@ ok(reads.length === 1, `two calls at once with one secret make one read (${reads
   const { MAX_READS_IN_FLIGHT } = await import("../src/seller-owner-proof.js");
   const gates = []; let started = 0; let open = false;
   const slow = createOwnerProof({ readMarker: () => { started++; return open ? Promise.resolve(null) : new Promise((r) => gates.push(r)); }, isIndexed: () => true, now: () => clock });
-  const held = Array.from({ length: MAX_READS_IN_FLIGHT }, (_, i) => slow.verify(`https://s${i}.example`, SECRET_A));
-  const over = await Promise.race([slow.verify("https://over.example", SECRET_A), new Promise((r) => setTimeout(() => r({ ok: false, reason: "queued behind the reads" }), 1000))]);
+  const held = Array.from({ length: MAX_READS_IN_FLIGHT }, (_, i) => slow.verify(`https://s${i}.example`, SECRET_A, { caller: `198.51.100.${i}` }));
+  const over = await Promise.race([slow.verify("https://over.example", SECRET_A, { caller: "203.0.113.9" }), new Promise((r) => setTimeout(() => r({ ok: false, reason: "queued behind the reads" }), 1000))]);
   ok(over.ok === false && over.reason === "busy" && started === MAX_READS_IN_FLIGHT && slow.reading() === MAX_READS_IN_FLIGHT, `past ${MAX_READS_IN_FLIGHT} reads in flight another seller is answered busy and not read (${over.reason}, ${started} reads)`);
   open = true;
   for (const g of gates) g(null);
   await Promise.all(held);
   ok(slow.reading() === 0 && (await slow.verify("https://over.example", SECRET_A)).reason === "not-served" && started === MAX_READS_IN_FLIGHT + 1, "once the reads end, the next seller is read");
+}
+// One caller cannot hold the pool: reads it started are capped per caller
+// (its limiter key: an IPv6 address counts by its /64), another caller is
+// still read, and a read that hangs ends at the marker timeout.
+{
+  const { MAX_READS_PER_CALLER, MAX_READS_IN_FLIGHT, MARKER_READ_TIMEOUT_MS } = await import("../src/seller-owner-proof.js");
+  ok(MAX_READS_PER_CALLER >= 1 && MAX_READS_PER_CALLER < MAX_READS_IN_FLIGHT / 4 && MARKER_READ_TIMEOUT_MS > 0 && MARKER_READ_TIMEOUT_MS <= 5_000, `per-caller cap ${MAX_READS_PER_CALLER} (pool ${MAX_READS_IN_FLIGHT}), marker read timeout ${MARKER_READ_TIMEOUT_MS} ms`);
+  const gates = []; const readOf = [];
+  const owner = "https://owner.example";
+  const hang = createOwnerProof({ readMarker: (k) => { readOf.push(k); return k === owner ? Promise.resolve({ reputationProof: digestOf(SECRET_A) }) : new Promise((r) => gates.push(r)); }, isIndexed: () => true, now: () => clock, readTimeoutMs: 60_000 });
+  const mine = Array.from({ length: MAX_READS_PER_CALLER }, (_, i) => hang.verify(`https://dead${i}.example`, SECRET_A, { caller: `2001:db8:1:1::${i + 1}` }));
+  const sameNet = await Promise.race([hang.verify("https://dead-next.example", SECRET_A, { caller: "2001:db8:1:1:ffff::9" }), new Promise((r) => setTimeout(() => r({ reason: "queued" }), 1000))]);
+  ok(sameNet.ok === false && sameNet.reason === "caller-busy" && !readOf.includes("https://dead-next.example") && hang.readingFor("2001:db8:1:1::77") === MAX_READS_PER_CALLER, `a caller past ${MAX_READS_PER_CALLER} reads in flight is answered busy from any address in its /64, and nothing is read (${sameNet.reason})`);
+  const real = await hang.verify(owner, SECRET_A, { caller: "2001:db8:1:2::1" });
+  ok(real.ok === true, "another caller's correct proof is still read while the first caller's reads hang");
+  for (const g of gates) g(null);
+  await Promise.all(mine);
+  ok(hang.readingFor("2001:db8:1:1::1") === 0 && hang.reading() === 0, "a caller's slots are free once its reads end");
+  const quick = createOwnerProof({ readMarker: () => new Promise(() => {}), isIndexed: () => true, now: () => clock, readTimeoutMs: 50 });
+  const t0 = Date.now();
+  const timedOut = await Promise.race([quick.verify("https://hangs.example", SECRET_A, { caller: "192.0.2.1" }), new Promise((r) => setTimeout(() => r({ reason: "still held" }), 2000))]);
+  ok(timedOut.reason === "not-served" && quick.reading() === 0 && quick.readingFor("192.0.2.1") === 0 && Date.now() - t0 < 1500, `a marker read that never answers ends at its timeout and frees its slots (${timedOut.reason})`);
+  const src = (await import("./lib/server-source.js")).serverSource();
+  ok(/readOriginMarker\(origin, path, \{ timeoutMs: MARKER_READ_TIMEOUT_MS \}\)/.test(src), "the server reads owner markers with the marker timeout, not the fetcher's default");
 }
 clock += 11 * 60_000;
 reads.length = 0;
@@ -128,6 +155,18 @@ try {
   const unknown = await fetch(url("nobody.example"), { headers: { "X-Agent402-Owner-Proof": SECRET_A } });
   ok(unknown.status === 404 && built.length === 0, `a seller the index does not hold: 404 (${unknown.status})`);
   ok((await fetch(url(""))).status === 400, "no seller named: 400");
+  {
+    const capped = express();
+    capped.get(OWNER_DETAIL_PATH, createOwnerDetailRoute({
+      ownerProof: { verify: async (k, sec, { caller } = {}) => (caller ? { ok: false, reason: "caller-busy" } : { ok: false, reason: "malformed" }) }, baseUrl: "https://agent402.example",
+      limiter: createLimiter("owner-proof-test-cap", { perMin: 1000, perHour: 1000 }), resolveKey: () => A, readiness: () => ({ ready: true }), detail: () => ({}),
+    }));
+    const s2 = await new Promise((r) => { const s = capped.listen(0, "127.0.0.1", () => r(s)); });
+    try {
+      const r = await fetch(`http://127.0.0.1:${s2.address().port}${OWNER_DETAIL_PATH}?seller=a.example`, { headers: { "X-Agent402-Owner-Proof": SECRET_A } });
+      ok(r.status === 429 && r.headers.get("retry-after") === "5", `a caller past its own reads in flight is answered 429 with Retry-After, named by its address (${r.status})`);
+    } finally { s2.close(); }
+  }
 } finally { server.close(); }
 
 console.log(`\n${pass} passed, ${fail} failed`);

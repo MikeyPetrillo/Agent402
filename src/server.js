@@ -719,7 +719,7 @@ import { startRouterPool, routerPoolStatus } from "./router-pool.js";
 import { stopCrawlParse, crawlParseStatus } from "./crawl-parse.js";
 import { discoveryKeptPrevious } from "./x402-index.js";
 import { readOriginMarker } from "./x402-index.js";
-import { createOwnerProof, createOwnerDetailRoute, OWNER_DETAIL_PATH } from "./seller-owner-proof.js";
+import { createOwnerProof, createOwnerDetailRoute, OWNER_DETAIL_PATH, MARKER_READ_TIMEOUT_MS } from "./seller-owner-proof.js";
 import { allPayToOriginsAsync, allPayToPricesAsync, indexMemoryFigures, indexSnapshot, indexSnapshotAsync, warmStartSnapshot, indexCacheVersion, crawlInProgress, sellerDetail, sellerEntry, routableSellerSummaries, routeQueryAsync, startCrawler, validateOriginInput, registerOrigin, allIndexedToolsAsync, indexRowsReady, warmRoutableSellerSummaries, indexedToolCategoriesAsync, configureListingsStore, bazaarQualityEntries, bazaarQualityFor, indexWarmStartInProgress, indexReadiness, directoryReadiness, quoteIsStale, priceDisagreesWithOrigin, networksNeedLiveVerify, looksLikeListingInjection, screenSellerDetailForServe, crawlToolsByOrigin, listSuccessions, revokeSuccession, quoteProbeStatsSnapshot, removeOrigin, removalPreview, restoreOrigin, listRemovedOrigins, isRemovedOrigin, REMOVED_ORIGIN_ERROR, brokenListingsSummary, brokenListingsStatus, sellerEntriesForReputation, sellerEntryByKey, sellerLookupBlock, warmSellerLookup } from "./x402-index.js";
 import { reputationStatus, startSellerReputation, sellerReputation, sellerDeliveryRoutes, reputationSummaryOf, toolReputationSummaryOf, sellerReputationDetail, reputationVersion, TOOL_REPUTATION_SUMMARY_LEGEND, requestRecheck, pendingRecheckOrigins, noteOurSideIssue, reputationEnabled, REPUTATION_INTERVAL_MS, RECHECK_PATH } from "./seller-reputation.js";
 import { setCrawlRecheckSource, setOurSideIssueHook, setOurSideControl } from "./x402-index.js";
@@ -9018,7 +9018,7 @@ app.get(ROUTER_BENCHMARKS_PATH, async (_req, res) => {
 // origin (src/seller-owner-proof.js): the marker the origin serves names the
 // digest of the secret the caller presents. The same answer the paid
 // seller-reputation tool gives; anyone else reads it paid. Never cached.
-const ownerProof = createOwnerProof({ readMarker: (origin, path) => readOriginMarker(origin, path), isIndexed: (key) => Boolean(sellerEntryByKey(key)) });
+const ownerProof = createOwnerProof({ readMarker: (origin, path) => readOriginMarker(origin, path, { timeoutMs: MARKER_READ_TIMEOUT_MS }), isIndexed: (key) => Boolean(sellerEntryByKey(key)) });
 app.get(OWNER_DETAIL_PATH, createOwnerDetailRoute({
   ownerProof, baseUrl: BASE_URL, limiter: createRateLimiter("reputation-owner", { perMin: 6, perHour: 60 }),
   resolveKey: (raw) => (isSelfSellerQuery(raw, BASE_URL) ? null : reputationKeyOf(raw)),

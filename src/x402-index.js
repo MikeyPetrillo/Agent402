@@ -2285,7 +2285,7 @@ async function readMarker(origin, fetchImpl) { return readOriginMarker(origin, S
  *  or accepted), at most 4 KB, through the SSRF-guarded fetcher. The succession
  *  check and the seller owner proof (src/seller-owner-proof.js) read their
  *  markers here. Never throws; an unreadable marker is null. */
-export async function readOriginMarker(origin, path, { fetchImpl } = {}) {
+export async function readOriginMarker(origin, path, { fetchImpl, timeoutMs } = {}) {
   try {
     const url = `${String(origin).replace(/(?<!\/)\/+$/, "")}${path}`;
     // SSRF: `origin` is caller-supplied, so this goes through safeFetch - the
@@ -2306,7 +2306,7 @@ export async function readOriginMarker(origin, path, { fetchImpl } = {}) {
     const res = fetchImpl
       ? await fetchImpl(url).then(async (r) => (r.ok ? { html: await r.text(), finalUrl: r.url || url } : null))
       : await safeFetch(url, {
-        headers: { accept: "application/json" }, maxBytes: 4096, userAgent: CRAWLER_UA,
+        headers: { accept: "application/json" }, maxBytes: 4096, userAgent: CRAWLER_UA, ...(timeoutMs ? { timeoutMs } : {}),
         // A marker served from another origin is never a proof (below), so a
         // redirect that leaves this origin is not followed at all.
         beforeRedirect: (next) => { if (!sameOrigin(next, origin)) throw new Error("the marker redirects off its origin"); },
