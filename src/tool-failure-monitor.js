@@ -117,6 +117,7 @@ import { salePathGroup } from "./sale-path.js";
 import { positiveNum as num } from "./env-num.js";
 import { unansweredSettings, callerOf } from "./unanswered-rule.js";
 import { gasCheckSettings } from "./facilitator-gas.js";
+import { ownedName } from "./listing-text.js";
 
 // The cap src/upstream-deadline.js records on the signal it sends (the same
 // registered symbol, read here without importing that module).
@@ -167,10 +168,12 @@ const SELLER_HOST_RE = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?(?:\.[a-z0-9](?:[a-
 // Trailing runs of one character, cut by a scan (a /x+$/ pattern retries from every run start).
 const cutTrailing = (s, ch) => { let i = s.length; while (i > 0 && s[i - 1] === ch) i--; return s.slice(0, i); };
 
-/** The seller host a fault is recorded under, or null (an unreadable one is not recorded). */
+/** The seller a fault is recorded under: the name its host is registered
+ *  under (ownedName: one seller's subdomains share one entry), or null (an
+ *  unreadable host is not recorded). */
 export function sellerHostKey(host) {
   const h = cutTrailing(String(host ?? "").trim().toLowerCase(), ".");
-  return h.length <= 253 && SELLER_HOST_RE.test(h) ? h : null;
+  return h.length <= 253 && SELLER_HOST_RE.test(h) ? ownedName(h) : null;
 }
 const REMOTE_MAX_AGE_MS = 30_000;
 
@@ -416,15 +419,29 @@ export function createToolFailureMonitor({ now = () => Date.now(), store = null,
     let m = sellerFaults.get(h);
     if (!m) {
       // At the cap, a seller with no failure inside the spread window (the
-      // only window the word reads) gives up its slot.
+      // only window the word reads) gives up its slot; failing that, the
+      // seller with the fewest distinct buyers in the window (then the fewest
+      // failures, then the oldest) gives up its slot when it has at most one
+      // buyer, so sellers one buyer fails once each never hold a slot a
+      // spreading seller needs.
       if (sellerFaults.size >= MAX_SELLERS) {
         const idle = bucketOf(at - thresholds(env).sellerSpreadWindowMs);
+        let low = null;
         for (const [sk, sm] of sellerFaults) {
           prune(sm, at);
-          let newest = -Infinity;
-          for (const k of sm.keys()) if (k > newest) newest = k;
-          if (newest <= idle) sellerFaults.delete(sk);
+          let newest = -Infinity, n = 0;
+          const buyers = new Set();
+          for (const [k, row] of sm) {
+            if (k > newest) newest = k;
+            if (k <= idle) continue;
+            n += row.n;
+            for (const bk of row.bk) buyers.add(bk);
+          }
+          if (newest <= idle) { sellerFaults.delete(sk); continue; }
+          const rank = { sk, buyers: buyers.size, n, newest };
+          if (!low || rank.buyers < low.buyers || (rank.buyers === low.buyers && (rank.n < low.n || (rank.n === low.n && rank.newest < low.newest)))) low = rank;
         }
+        if (sellerFaults.size >= MAX_SELLERS && low && low.buyers <= 1) sellerFaults.delete(low.sk);
       }
       if (sellerFaults.size >= MAX_SELLERS) return;
       m = new Map(); sellerFaults.set(h, m);
