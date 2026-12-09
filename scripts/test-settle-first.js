@@ -79,9 +79,13 @@ if (ONLY.includes("1")) {
     // longer count. No surface says "any other facilitator ... failure", since
     // the named exception can itself follow a facilitator's error.
     const SAID = /caused by the buyer(?: \([^)]*\))?, or a settle that ended without showing whether the transfer was sent(?: \([^)]*\))?; other facilitator, network or server failures no longer count/g;
+    // The reference (docs/configuration) states the rule as it stands, in
+    // brackets after the clause it limits, and never in the changelog's tense.
+    const REF = /caused by the buyer(?: \([^)]*\))?, or a settle that ended without showing whether the transfer was sent \(other facilitator, network or server failures do not count\)/g;
     const flatText = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8").replace(/\s*\n\s*/g, " ");
-    const said = [["docs/configuration.json", (flat.match(SAID) || []).length === 2],
-      ...["../src/changelog.js", "../CHANGELOG.md", "../CLAUDE.md", "../.claude/rules/payments.md", "../docs/configuration.md"].map((rel) => [rel, (flatText(rel).match(SAID) || []).length >= 1])];
+    const said = [["docs/configuration.json", (flat.match(REF) || []).length === 2 && !/no longer count/.test(flat)],
+      ["../docs/configuration.md", (flatText("../docs/configuration.md").match(REF) || []).length === 2 && !/no longer count/.test(flatText("../docs/configuration.md"))],
+      ...["../src/changelog.js", "../CHANGELOG.md", "../CLAUDE.md", "../.claude/rules/payments.md"].map((rel) => [rel, (flatText(rel).match(SAID) || []).length >= 1])];
     const stale = ["../src/changelog.js", "../CHANGELOG.md", "../CLAUDE.md", "../.claude/rules/payments.md", "../docs/configuration.md", "../docs/configuration.json", "../src/settle-fault.js", "../src/gateway-settle-breaker.js"]
       .filter((rel) => /a payment (?:that never confirmed|whose settlement did not confirm)|any other facilitator, network or server failure/.test(flatText(rel)));
     await ok(said.every(([, has]) => has) && stale.length === 0,
