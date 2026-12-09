@@ -984,9 +984,12 @@ await test("a 200 that ends while a sweep's reclaimed mark is still on its hold 
   const [marked] = await f.store.holds.list();
   assert.ok(marked && marked.reclaimed, "the hold is still listed, marked reclaimed");
   assert.equal((await slow).res.status, 200, "the call was still running and ends 200");
-  // The re-collection runs after the response ends: wait for it under a deadline.
+  // The re-collection runs after the response ends, and the hold leaves the
+  // list only after the charge lands (src/mpp-sessions.js decideOnEnd: the
+  // recharge, then dropHold): wait for each step under a deadline.
   await waitUntil(async () => (await channelOf(s, id)).spent === U(0.02), { deadlineMs: 15_000 });
   assert.equal((await channelOf(s, id)).spent, U(0.02), "the 200 that found the mark is charged again: not served free");
+  await waitUntil(async () => (await f.store.holds.list()).length === 0, { deadlineMs: 15_000 });
   assert.deepEqual(await f.store.holds.list(), [], "and the hold leaves the list");
   await new Promise((r) => setTimeout(r, 1100));
   sessions.__resetMppSessionsForTests();
