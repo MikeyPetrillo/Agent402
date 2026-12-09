@@ -35,6 +35,11 @@ import { toolErrorFields, notCallersInput } from "../src/tool-error-fields.js";
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// A wait measured on the clock the read gap is measured on (Date.now): a timer
+// runs on the event loop's own millisecond clock and may end up to a
+// millisecond early on Date.now, or more when the two clocks drift, so a step
+// whose answer depends on how long ago a read was made waits on Date.now.
+const waitOnClock = async (since, ms) => { while (Date.now() - since < ms) await sleep(Math.max(1, ms - (Date.now() - since))); };
 const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64");
 const PRICE = 600000n;
 let nonce = 0;
@@ -905,13 +910,24 @@ for (const readMs of [600, 450]) {
   const first = await admit(W(0xf8)); // refused on a read of one price
   ok(first.err?.coverRefusal === "short" && first.err.retryAfter === 30 && reads === 1 && first.err.fix === "Your input is fine. Add funds to this wallet, then retry after Retry-After.", `a one-price wallet's second call is refused on a fresh read, Retry-After 30 (past the gap: that retry is read again) (${first.err?.retryAfter})`);
   balance = PRICE * 10n; // the buyer adds funds
-  await sleep(2000);
-  const early = await admit(W(0xf8)); // inside the gap: judged on the same record
-  const f = early.err ? toolErrorFields(early.err) : {};
-  const ra = early.err?.retryAfter;
+  // Timers here run ahead of Date.now (half a second, so a wait timed on a
+  // timer alone reads short of two seconds on the gap's clock every time).
+  const realNow = Date.now, firstAt = realNow();
+  Date.now = () => realNow() - 500;
+  let early, f, ra, afterEarly;
+  try {
+    await waitOnClock(firstAt, 2000);
+    early = await admit(W(0xf8)); // inside the gap: judged on the same record
+    afterEarly = Date.now();
+    f = early.err ? toolErrorFields(early.err) : {};
+    ra = early.err?.retryAfter;
+  } catch (e) { Date.now = realNow; throw e; }
   ok(early.err?.coverRefusal === "short" && reads === 1 && ra >= 1 && ra <= 8 && f.retryAfterSeconds === ra && f.fix === "Your input is fine. Add funds to this wallet, then retry after Retry-After." && /add funds to this wallet, then retry after Retry-After\./.test(early.err.message) && inflightCoverStatus().refusedInReadGap === 1, `funded 2 s later, a retry inside the read gap is refused with Retry-After the time left in the gap (${ra} s, fields ${f.retryAfterSeconds}), no read`);
-  await sleep(ra * 1000);
-  const onTime = await admit(W(0xf8));
+  let onTime;
+  try {
+    await waitOnClock(afterEarly, (ra || 0) * 1000);
+    onTime = await admit(W(0xf8));
+  } finally { Date.now = realNow; }
   ok(onTime.release && coveredRunStateOf(onTime.req) === "covered" && reads === 2, `the retry made exactly at that Retry-After is read again and admitted (${onTime.err?.coverRefusal || "admitted"}, reads ${reads})`);
   for (const x of [held, onTime]) x.release?.();
 }
