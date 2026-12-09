@@ -744,6 +744,7 @@ reset();
   ok(out.liquidityTier === "moderate" && out.turnover24h === 1.5, "liquidity tier and turnover");
   ok(["liquidityUsd", "volume24hUsd", "lockedLiquidityPct"].every((k) => !(k in out)), "the pool's own liquidity, volume and locked share are not answered");
   ok(out.activity24h.tier === "moderate" && !("trades" in out.activity24h) && out.activity24h.buyTradeSharePct === 60 && out.activity24h.buyerSharePct === 60 && out.activity24h.buySellRatio === 1.5, "24h activity: a tier, buy share of trades and of traders, buy/sell ratio");
+  ok(out.activity24h.tradesPerTrader === null && !("uniqueTraders" in out.activity24h) && !("unique_traders" in out.activity24h), "CONTROL: a pool document with no trader count answers tradesPerTrader null");
   // liquidity (log10(2e6) - 4) / 3 = 0.767; activity log10(101) / 3 = 0.668; flow 1 - 10/50; wallets 1 - 40/50; age 400 days
   const hs = out.healthScore;
   ok(JSON.stringify(hs.components) === JSON.stringify({ depth: 77, activity: 67, balance: 80, wallets: 20, age: 100 }), `health score components from the stated formulas (${JSON.stringify(hs.components)})`);
@@ -766,6 +767,16 @@ reset();
   tradesDoc = { data: Array.from({ length: 30 }, (_, k) => trade(10, "buy", `r${k % 3}`, k)) };
   const thin = await h("dex-pool-health")({ network: "eth", pool: PA });
   ok(thin.flags.join() === "thin-liquidity,new-pool,high-churn,one-sided-flow,wallet-concentration,repeat-wallet-flow", `each threshold sets its flag (${thin.flags.join()})`);
+  reset();
+  // The source's per-day distinct trader count (unique_traders) is answered
+  // only as the day's trades per trader, never as the count itself.
+  poolDoc = POOL({ transactions: { h24: { buys: 60, sells: 40, buyers: 30, sellers: 20, unique_traders: 8 } } }); tradesDoc = TRADES;
+  const churn = await h("dex-pool-health")({ network: "eth", pool: PA });
+  ok(churn.activity24h.tradesPerTrader === 12.5 && !JSON.stringify(churn).includes("unique_traders") && !("uniqueTraders" in churn.activity24h), `tradesPerTrader is the day's trades over its distinct traders (${churn.activity24h.tradesPerTrader})`);
+  noSourceFigure("dex-pool-health with a trader count", churn);
+  poolDoc = POOL({ transactions: { h24: { buys: 60, sells: 40, unique_traders: 0 } } });
+  reset();
+  ok((await h("dex-pool-health")({ network: "eth", pool: PA })).activity24h.tradesPerTrader === null, "a zero trader count answers null, never a division by zero");
   reset();
   poolDoc = POOL({ transactions: { h24: { buys: 0, sells: 0 } } }); tradesDoc = { data: [] };
   const idle = await h("dex-pool-health")({ network: "eth", pool: PA });
