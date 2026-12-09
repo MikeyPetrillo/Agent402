@@ -12,6 +12,7 @@
 import { ledgerShell, ledgerFooterCompact, esc, jsonScriptTag, fmtNum, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { toolList } from "./pages.js";
 import { isComputePayable } from "./pow.js";
+import { creditsSalesEnabled } from "./credits-sales.js";
 
 
 /** One tool's full entry, as the page builds its form from it: the route,
@@ -128,7 +129,7 @@ export function playgroundPage(baseUrl, catalog, { variant = false, slug = null 
 </div>
 </section>
 <section>
-<div class="pg-wrap" data-base="${esc(baseUrl)}">
+<div class="pg-wrap" data-base="${esc(baseUrl)}"${creditsSalesEnabled() ? ' data-credits="1"' : ""}>
   <div class="pg-left">
     <input class="pg-search" id="pgSearch" type="text" placeholder="Search tools..." autocomplete="off">
     <select class="pg-select" id="pgSelect" aria-label="Tool to try"><option value="">Loading tools...</option></select>
