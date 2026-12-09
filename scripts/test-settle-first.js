@@ -72,8 +72,16 @@ if (ONLY.includes("1")) {
     const flat = JSON.stringify(conf);
     const page = readFileSync(new URL("../src/changelog.js", import.meta.url), "utf8");
     const md = readFileSync(new URL("../CHANGELOG.md", import.meta.url), "utf8").replace(/\s*\n\s*/g, " ");
-    await ok(/did not settle for a cause of its own/.test(flat) && /did not settle for a cause of the wallet's own/.test(flat) && /never counted/.test(flat),
-      "docs/configuration.json scopes the unsettled count to the wallet's own causes");
+    // One wording on every surface: the buyer's causes and the one named
+    // exception (src/settle-fault.js SETTLE_FIRST_COUNTED_CODES). The
+    // variable reference says "did not confirm", so its absolutes scan
+    // (scripts/test-claim-registry.js) reads no new "never".
+    const SAID = "caused by the buyer, or a payment that never confirmed";
+    const flatText = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8").replace(/\s*\n\s*/g, " ");
+    const said = [["docs/configuration.json", (flat.match(/caused by the buyer, or a payment whose settlement did not confirm/g) || []).length === 2],
+      ...["../src/changelog.js", "../CHANGELOG.md", "../CLAUDE.md", "../.claude/rules/payments.md"].map((rel) => [rel, flatText(rel).includes(SAID)])];
+    await ok(said.every(([, has]) => has) && /any other facilitator, network or server failure does not count toward it/.test(flat),
+      `every surface scopes the unsettled count with one wording (${said.filter(([, has]) => !has).map(([rel]) => rel).join(", ") || "all"})`);
     await ok(![page, md].some((t) => /settled before they run only after unsettled runs it caused itself/.test(t)) && /budget mode and `GATEWAY_SETTLE_FIRST=always` work as before/.test(md),
       "the changelog line names its scope and the modes it leaves as they were");
   }

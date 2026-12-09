@@ -96,7 +96,7 @@ const ENTRIES = [
       "Tools: `official-site` answers a 502 when the web search sends no search answer, never \"no site found\".",
       "Gateway: The GPT Image tools ask the provider for its default content filtering level; `moderation` `low` can still be sent.",
       "Gateway: `gemini-4-argon` is served as itself until 2026-12-15 and by `gemini-4-neon` from that date, with the swap named in the answer.",
-      "Payments: With settle first on its default setting, a wallet's runs that did not settle count toward settling its next calls first only when the wallet caused them (insufficient funds, an expired or invalid authorization, or leaving before the answer to a resent payment); a facilitator, network or server failure no longer counts, and the budget mode and `GATEWAY_SETTLE_FIRST=always` work as before.",
+      "Payments: With settle first on its default setting, a wallet's runs that did not settle count toward settling its next calls first only when caused by the buyer, or a payment that never confirmed (insufficient funds, an expired or invalid authorization, leaving before the answer to a resent payment, or a settlement that never confirmed); any other facilitator, network or server failure no longer counts, and the budget mode and `GATEWAY_SETTLE_FIRST=always` work as before.",
       "Payments: A refund repays the amount the sale settled.",
       "Payments: Every copy of the failed-call sentence says an owed refund is reviewed within 7 days.",
       "Payments: A partial answer from the large crawl, `funding-screener` or `onchain-sql` owes back its unread share on x402 `exact` on any chain and on Tempo; card, Lightning, a Tempo session call and an x402 channel call keep the full charge, and the answer says so.",

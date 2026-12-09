@@ -183,7 +183,7 @@ import { payerFromRequest, paymentHeaderOf } from "./payer.js";
 import { nonEvmPayerFromRequest } from "./non-evm-payer.js";
 import { decodePaymentHeader, canonicalNonce } from "./payment-header.js";
 import { shared, sharedLimitsEnabled, sharedWrite, noteSharedLimitsDegraded } from "./shared-limits.js";
-import { settleFailureFault, isBlocklistSettleVerdict, SETTLE_FAULT, RAW_SETTLE_RECEIPT } from "./settle-fault.js";
+import { settleFailureFault, isBlocklistSettleVerdict, countsTowardSettleFirst, SETTLE_FAULT, RAW_SETTLE_RECEIPT } from "./settle-fault.js";
 import { isWithdrawnSubcentRefusal } from "./avm-sponsorship.js";
 import { isGatewayPendingAnswer } from "./gateway-wire.js";
 import { onSettleOutcome, onResponseEnd } from "./hangup-settlement.js";
@@ -859,7 +859,7 @@ function noteOverrunFailure(key, now) {
  *  `fault` (WHO IS COUNTED): "buyer" counts at MAX_FAILS, "unknown" at
  *  UNKNOWN_MAX_FAILS, "not-buyer" never; both of the latter feed the one-key
  *  alarm. `walletCount:false` keeps a buyer failure off the wallet. */
-export function recordGatewaySettleFailure(key, now = Date.now(), { global = true, withdrawn = false, walletCount = true, fault = "buyer", blocklisted = false, authKey = null, settleFirstRoute = false } = {}) {
+export function recordGatewaySettleFailure(key, now = Date.now(), { global = true, withdrawn = false, walletCount = true, fault = "buyer", blocklisted = false, authKey = null, settleFirstRoute = false, unconfirmed = false } = {}) {
   const isBuyer = fault !== "unknown" && fault !== "not-buyer";
   const unknown = fault === "unknown" && !!key;
   // ONE AUTHORIZATION RE-PRESENTED: a served run that did not settle for a
@@ -883,17 +883,19 @@ export function recordGatewaySettleFailure(key, now = Date.now(), { global = tru
   if (wide) noteWideFailure(key, now);
   // SETTLE FIRST: a /v1 run under a wallet's key that did not settle counts
   // toward settling its next runs first only when the BUYER caused it (WHO IS
-  // COUNTED: a definite verdict on the buyer's payment, isBuyer). A failure
-  // that is ours or a third party's (not-buyer: our timeout, a facilitator's
-  // HTTP error, a network or RPC failure) or of unknown cause never moves a
-  // wallet to pay first; its upstream cost still feeds the budget meter
+  // COUNTED: a definite verdict on the buyer's payment, isBuyer), or its
+  // payment never confirmed (`unconfirmed`: settlement_unconfirmed, the one
+  // named exception, SETTLE_FIRST_COUNTED_CODES in src/settle-fault.js). Any
+  // other failure that is ours or a third party's (not-buyer: our timeout, a
+  // facilitator's HTTP error, a network or RPC failure) or of unknown cause
+  // never moves a wallet to pay first; its upstream cost still feeds the budget meter
   // (setUnsettledRunListener) and the unknown cause its own bounded count.
   // Not a payment still settling (walletCount:false), a withdrawn refusal
   // (keyless) or a key that names no wallet. Refuses nobody.
   // A catalog route the server arms for settle first (settleFirstRoute:
   // search, image, speech, transcription, judgment) counts the same
   // way, and only toward this: its failures stay off the /v1 burst alarm.
-  const unsettled = (!!global || !!settleFirstRoute) && !!key && !withdrawn && walletCount && isBuyer && !!payerOfKey(key);
+  const unsettled = (!!global || !!settleFirstRoute) && !!key && !withdrawn && walletCount && (isBuyer || !!unconfirmed) && !!payerOfKey(key);
   const unsettledAuthKey = unsettled && typeof authKey === "string" && authKey ? authKey : null;
   if (unsettled) noteUnsettledRun(key, unsettledAuthKey, now);
   if (SHARED) sharedRecordFailure(key, now, { global, withdrawn, walletCount: walletCount && isBuyer, unknown, blocklisted: blocklisted && isBuyer, authKey: authCounted ? authKey : null, wide, unsettled, unsettledAuthKey });
@@ -1248,8 +1250,9 @@ export function armGatewaySettleBreaker(req, key, { global = true } = {}) {
           ? settleFailureFault({ receipt, raw: req[RAW_SETTLE_RECEIPT] || null, network: gatewaySettleBreakerNetwork(req) })
           : marked === "buyer" || marked === "not-buyer" ? marked : "unknown";
         const blocklisted = receipt?.success === false && isBlocklistSettleVerdict({ receipt, raw: req[RAW_SETTLE_RECEIPT] || null });
+        const unconfirmed = receipt?.success === false && countsTowardSettleFirst({ receipt, raw: req[RAW_SETTLE_RECEIPT] || null });
         const sfRoute = !global && onSettleFirstRoute(req);
-        recordGatewaySettleFailure(key, Date.now(), { global, fault, blocklisted, authKey, settleFirstRoute: sfRoute });
+        recordGatewaySettleFailure(key, Date.now(), { global, fault, blocklisted, authKey, settleFirstRoute: sfRoute, unconfirmed });
         // A /v1 run (or a settle-first catalog route's run) served and not
         // paid, whatever the cause: its upstream cost feeds the settle-first
         // budget meter (src/settle-first-meter.js).

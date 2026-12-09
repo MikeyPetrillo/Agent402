@@ -1568,5 +1568,34 @@ if (process.env.REDIS_URL) {
   paid._resetPaidRecordForTest();
 }
 
+// --- SETTLE FIRST, one named exception: a payment that never confirmed -----
+// settlement_unconfirmed is not the buyer's fault (never counted toward
+// refusing the wallet), but it counts toward settling the wallet's next runs
+// first (src/settle-fault.js SETTLE_FIRST_COUNTED_CODES). Control: a
+// facilitator's 5xx, ours as well, never does. Nobody is refused either way.
+{
+  const fault = await import("../src/settle-fault.js");
+  ok(fault.SETTLE_FIRST_COUNTED_CODES.length === 1 && fault.SETTLE_FIRST_COUNTED_CODES[0] === "settlement_unconfirmed"
+    && fault.countsTowardSettleFirst({ receipt: { success: false, errorReason: "settlement_unconfirmed" } })
+    && !fault.countsTowardSettleFirst({ receipt: { success: false, errorReason: "circle_http_503" } })
+    && !fault.countsTowardSettleFirst({ receipt: { success: false, errorReason: "timeout" } })
+    && !fault.countsTowardSettleFirst({ receipt: { success: false, errorReason: "settlement_failed" }, raw: { errorReason: "settlement_failed", errorMessage: "Facilitator settle failed (503): upstream unavailable" } }),
+    "the settle-first exception is one named code: a payment that never confirmed, and no facilitator, network or server failure");
+  for (const [code, due, what] of [["settlement_unconfirmed", true, "a payment that never confirmed"], ["circle_http_503", false, "control: a facilitator's 5xx"], ["timeout", false, "control: our own time limit"]]) {
+    await b._gatewaySettleBreakerReset();
+    const W = "0x" + (due ? "7a" : code === "timeout" ? "7c" : "7b").repeat(20);
+    const ok200 = fakeReq({ from: W });
+    const key = b.gatewaySettleBreakerKey(ok200);
+    b.armGatewaySettleBreaker(ok200, key); ok200.res.statusCode = 200; ok200.res.emit("finish");
+    for (let i = 0; i < 3; i++) { const r = fakeReq({ from: W }); b.armGatewaySettleBreaker(r, key); failWith(r, code); }
+    const plan = await b.gatewaySettleFirstDue(fakeReq({ from: W }));
+    let refused = null;
+    try { await b.gatewaySettleBreakerCheck(fakeReq({ from: W })); } catch (e) { refused = e; }
+    ok(due ? plan?.reason === "unsettled-runs" : plan === null, `${what} ${due ? "moves" : "never moves"} a wallet with settled history to settle first (${JSON.stringify(plan)})`);
+    ok(fault.settleFailureFault({ receipt: { success: false, errorReason: code } }) === "not-buyer" && refused === null, `${what} is still not the buyer's fault, and the wallet is not refused (${refused?.statusCode ?? "served"})`);
+  }
+  await b._gatewaySettleBreakerReset();
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

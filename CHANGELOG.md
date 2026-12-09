@@ -47,9 +47,10 @@ Gateway:
   from that date, with the swap named in the answer.
 Payments:
 - With settle first on its default setting, a wallet's runs that did not
-  settle count toward settling its next calls first only when the wallet
-  caused them (insufficient funds, an expired or invalid authorization, or
-  leaving before the answer to a resent payment); a facilitator, network or
+  settle count toward settling its next calls first only when caused by the
+  buyer, or a payment that never confirmed (insufficient funds, an expired
+  or invalid authorization, leaving before the answer to a resent payment,
+  or a settlement that never confirmed); any other facilitator, network or
   server failure no longer counts, and the budget mode and
   `GATEWAY_SETTLE_FIRST=always` work as before.
 - A refund repays the amount the sale settled.

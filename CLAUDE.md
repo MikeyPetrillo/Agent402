@@ -533,8 +533,9 @@ routes in `SETTLE_FIRST_SLUGS` (server.js: the `/v1` model and image routes, dub
 answer, image generation, speech, transcription and judgment, and the report products), an x402 `exact` payment is settled
 BEFORE the handler's upstream work when `gatewaySettleFirstPlan` names its buyer: per wallet,
 always, a wallet (per network) or one authorization holding `GATEWAY_SETTLE_FIRST_UNSETTLED_MAX`
-(2) /v1 runs that did not settle for a cause of the buyer's own (insufficient funds, an expired or
-invalid authorization, a hang-up without a ticket), with no settled call since (a facilitator,
+(2) /v1 runs that did not settle, caused by the buyer, or a payment that never confirmed (insufficient
+funds, an expired or invalid authorization, a hang-up without a ticket, or `settlement_unconfirmed`,
+the one named exception in `src/settle-fault.js`), with no settled call since (any other facilitator,
 network or server failure, or an unknown cause, never moves a wallet to pay first); and, only while
 the BUDGET MODE is on (`src/settle-first-meter.js`), a wallet with no settled call in the window
 and no paid sale on the books. The budget mode is on while the rolling 24-hour upstream cost of /v1
