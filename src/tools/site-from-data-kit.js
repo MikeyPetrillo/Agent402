@@ -34,6 +34,10 @@ export const SITE_LIMITS = Object.freeze({
   placeholders: 200,
   csvChars: 100_000,
   patternChars: 200,
+  baseUrlChars: 2048,
+  siteTitleChars: 200,
+  siteDescriptionChars: 500,
+  langChars: 35,
   pathDepth: 6,
   slugChars: 80,
   zipBytes: 8 * 1024 * 1024,
@@ -479,7 +483,7 @@ function optString(input, name, max, fallback = "") {
 
 function baseUrlOf(raw) {
   if (typeof raw !== "string" || !raw.trim()) throw bad('"baseUrl" is required: the address the site will live at, e.g. "https://example.com", for the sitemap and canonical links');
-  if (raw.length > 2048) throw bad('"baseUrl" is at most 2048 characters');
+  if (raw.length > L.baseUrlChars) throw bad(`"baseUrl" is at most ${L.baseUrlChars} characters`);
   let u;
   try { u = new URL(raw.trim()); } catch { throw bad('"baseUrl" must be an absolute http(s) address, e.g. "https://example.com"'); }
   if (!["http:", "https:"].includes(u.protocol) || u.username || u.password || u.search || u.hash) throw bad('"baseUrl" must be an http(s) address with no user name, query or fragment');
@@ -558,9 +562,9 @@ export function buildSiteZip(input = {}) {
   if (/<\/style/i.test(css)) throw bad('"css" may not contain "</style"');
   const titleField = optString(input, "titleField", L.fieldNameChars, "title").trim();
   const descriptionField = optString(input, "descriptionField", L.fieldNameChars, "description").trim();
-  const siteTitle = optString(input, "siteTitle", 200, "Pages");
-  const siteDescription = optString(input, "siteDescription", 500);
-  const lang = optString(input, "lang", 35, "en");
+  const siteTitle = optString(input, "siteTitle", L.siteTitleChars, "Pages");
+  const siteDescription = optString(input, "siteDescription", L.siteDescriptionChars);
+  const lang = optString(input, "lang", L.langChars, "en");
   if (!LANG.test(lang)) throw bad('"lang" must be a language tag such as "en" or "en-US"');
   const baseUrl = baseUrlOf(input.baseUrl);
   const pattern = compilePattern(input.urlPattern);
@@ -633,15 +637,15 @@ export const SITE_FROM_DATA_TOOLS = [
         properties: {
           rows: { type: ["array", "string"], description: `One page per row: a JSON array of objects whose values are strings, numbers or booleans (up to ${L.rows.toLocaleString("en-US")} rows, ${L.fields} fields, ${L.valueChars.toLocaleString("en-US")} characters a value), or CSV text with a header row` },
           csv: { type: "string", description: `The rows as CSV text with a header row, in place of "rows" (up to ${L.csvChars.toLocaleString("en-US")} characters)` },
-          template: { type: "string", description: `The HTML of each page's body. {{field}} is replaced by that field of the row, HTML-escaped; a field a row lacks is empty. A placeholder may sit in text or in a quoted attribute value, never inside a script or style element, an on... or style attribute, an unquoted value, an address attribute other than a link's href or an image's src, or any attribute of a script, base, link, frame, embed or <meta http-equiv> element. Up to ${L.templateChars.toLocaleString("en-US")} characters and ${L.placeholders} placeholders` },
-          urlPattern: { type: "string", description: 'Each page\'s folder, starting and ending with "/", with at least one {{field}}; values are slugged to a-z, 0-9 and "-" (default "/{{slug}}/"). Every row must give its own address' },
-          baseUrl: { type: "string", description: "The http(s) address the site will live at, for the sitemap, robots.txt and canonical links" },
-          titleField: { type: "string", description: 'The field holding each page\'s title (default "title"); every row needs one' },
-          descriptionField: { type: "string", description: 'The field holding each page\'s meta description (default "description"); an empty one is left out' },
-          siteTitle: { type: "string", description: 'The index page\'s title (default "Pages")' },
-          siteDescription: { type: "string", description: "The index page's meta description (optional)" },
-          css: { type: "string", description: `Optional CSS put in a <style> element on every page (up to ${L.cssChars.toLocaleString("en-US")} characters)` },
-          lang: { type: "string", description: 'The pages\' language tag (default "en")' },
+          template: { type: "string", description: `The HTML of each page's body. {{field}} is replaced by that field of the row, HTML-escaped; a field a row lacks is empty. A placeholder may sit in text or in a quoted attribute value, never inside a script or style element, an on... or style attribute, an unquoted value, an address attribute other than a link's href or an image's src, or any attribute of a script, base, link, frame, embed or <meta http-equiv> element. Up to ${L.templateChars.toLocaleString("en-US")} characters and ${L.placeholders} placeholders`, maxLength: L.templateChars },
+          urlPattern: { type: "string", description: 'Each page\'s folder, starting and ending with "/", with at least one {{field}}; values are slugged to a-z, 0-9 and "-" (default "/{{slug}}/"). Every row must give its own address', maxLength: L.patternChars },
+          baseUrl: { type: "string", description: "The http(s) address the site will live at, for the sitemap, robots.txt and canonical links", maxLength: L.baseUrlChars },
+          titleField: { type: "string", description: 'The field holding each page\'s title (default "title"); every row needs one', maxLength: L.fieldNameChars },
+          descriptionField: { type: "string", description: 'The field holding each page\'s meta description (default "description"); an empty one is left out', maxLength: L.fieldNameChars },
+          siteTitle: { type: "string", description: 'The index page\'s title (default "Pages")', maxLength: L.siteTitleChars },
+          siteDescription: { type: "string", description: "The index page's meta description (optional)", maxLength: L.siteDescriptionChars },
+          css: { type: "string", description: `Optional CSS put in a <style> element on every page (up to ${L.cssChars.toLocaleString("en-US")} characters)`, maxLength: L.cssChars },
+          lang: { type: "string", description: 'The pages\' language tag (default "en")', maxLength: L.langChars },
         },
         required: ["rows", "template", "baseUrl"],
       },
