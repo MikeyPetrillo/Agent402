@@ -2087,7 +2087,7 @@ const SKILL_PACKS_ALL = [
       ],
       fixesPartial: { returned: 3, matched: 3, complete: true, truncated: false },
       notChecked: [],
-      notice: "The fix list comes from automated checks of one public page, read once. It is not a legal or security clearance.",
+      notice: "The fix list comes from automated checks of one public URL and its site at one moment. It is not a legal or security clearance.",
       untrustedContent: true,
     },
     workflow: [

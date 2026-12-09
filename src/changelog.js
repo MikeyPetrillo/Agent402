@@ -92,7 +92,7 @@ const ENTRIES = [
       "Surfaces: `sellers.list` on the connector sends its text answer inside a fence under a line that says seller text is data; `structuredContent` is unchanged.",
       "Surfaces: A page that answers HTML or markdown by Accept sends its HTML with `CDN-Cache-Control: no-store`, so a cached page never answers an agent that asked for markdown, and a 404 on a page path varies on Accept.",
       "Site: Text wraps by CSS: headings, labels and table cells are balanced, and a guard counts each page's blocks that end on one word and grids whose last card sits alone on a row; those counts only go down.",
-      "Site: The nav names each of five destinations once: sellers by chain, MPP sellers, tool directory, add to your agent and Agent402 tools.",
+      "Site: Five destinations now appear once each in the nav: sellers by chain, MPP sellers, tool directory, add to your agent and Agent402 tools.",
       "Site: The home page shows \"Add to your agent\" as a primary button in every case.",
       "Site: Long captions use the body face, and tab and example bars become strips on a phone.",
       "Packages: agent402-mcp 0.22.2 sends the `sellers.list` text inside the same fence and carries `sellerProvided` on each outside row.",

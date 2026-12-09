@@ -45,8 +45,8 @@ Site:
 - Text wraps by CSS: headings, labels and table cells are balanced, and a
   guard counts each page's blocks that end on one word and grids whose last
   card sits alone on a row; those counts only go down.
-- The nav names each of five destinations once: sellers by chain, MPP sellers,
-  tool directory, add to your agent and Agent402 tools.
+- Five destinations now appear once each in the nav: sellers by chain, MPP
+  sellers, tool directory, add to your agent and Agent402 tools.
 - The home page shows "Add to your agent" as a primary button in every case.
 - Long captions use the body face, and tab and example bars become strips on a
   phone.

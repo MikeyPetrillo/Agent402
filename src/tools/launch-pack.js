@@ -17,7 +17,7 @@ import { partialFields } from "../partial-answer.js";
 
 export const LAUNCH_PACK_LIMITS = Object.freeze({ maxFixes: 50, maxWhere: 5, foundMax: 200 });
 /** Fixed text on every answer: what the fix list is, and what it is not. */
-export const LAUNCH_PACK_NOTICE = "The fix list comes from automated checks of one public page, read once. It is not a legal or security clearance.";
+export const LAUNCH_PACK_NOTICE = "The fix list comes from automated checks of one public URL and its site at one moment. It is not a legal or security clearance.";
 const SEVERITY_RANK = { high: 0, medium: 1, low: 2 };
 const STEP_ORDER = ["launch-check", "page-speed", "meta", "http-headers"];
 
