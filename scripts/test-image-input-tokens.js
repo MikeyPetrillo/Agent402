@@ -45,14 +45,14 @@ for (const m of ["anthropic/claude-3.5-sonnet", "anthropic/claude-3.7-sonnet", "
 }
 // Longest prefix wins; an unlisted family is the default; odd input never throws.
 ok(imageTokensFor("openai/gpt-4o-mini-2024-07-18") === 2833 + 8 * 5667 && imageTokensFor("openai/gpt-4o-2024-11-20") === DEFAULT_IMAGE_TOKENS, "gpt-4o-mini is read by its own row, never by gpt-4o's");
-ok(imageTokensFor("google/gemini-4-argon") === DEFAULT_IMAGE_TOKENS && imageTokensFor("") === DEFAULT_IMAGE_TOKENS && imageTokensFor(null) === DEFAULT_IMAGE_TOKENS && imageTokensFor({}) === DEFAULT_IMAGE_TOKENS, "a family with no row, and a missing model, are the default");
+ok(imageTokensFor("google/gemini-4-neon") === DEFAULT_IMAGE_TOKENS && imageTokensFor("") === DEFAULT_IMAGE_TOKENS && imageTokensFor(null) === DEFAULT_IMAGE_TOKENS && imageTokensFor({}) === DEFAULT_IMAGE_TOKENS, "a family with no row, and a missing model, are the default");
 ok(imageTokenRows().every((r) => typeof r.prefix === "string" && r.prefix.includes("/") && Number.isInteger(r.tokens) && r.tokens >= DEFAULT_IMAGE_TOKENS && r.tokens <= 60_000) && new Set(imageTokenRows().map((r) => r.prefix)).size === imageTokenRows().length, "every row is a provider-prefixed family with a whole figure at or above the default, listed once");
 
 // The estimate moves by the family's figure per image.
 {
   const tier = TIERS["v1-chat-metered"];
   const body = (model) => ({ model, messages: [{ role: "user", content: [{ type: "text", text: "what is in this picture" }, { type: "image_url", image_url: { url: "https://example.com/a.png" } }] }], max_tokens: 64 });
-  for (const model of ["anthropic/claude-opus-5.5", "anthropic/claude-haiku-4.5", "openai/gpt-4.1-mini", "openai/gpt-4o-mini", "google/gemini-4-argon"]) {
+  for (const model of ["anthropic/claude-opus-5.5", "anthropic/claude-haiku-4.5", "openai/gpt-4.1-mini", "openai/gpt-4o-mini", "google/gemini-4-neon"]) {
     let d1 = null, d3 = null;
     try { const b = body(model); d1 = promptTokensFor(b, tier, 1) - promptTokensFor(b, tier, 0); d3 = promptTokensFor(b, tier, 3) - promptTokensFor(b, tier, 0); } catch (e) { d1 = `threw ${e.message}`; }
     // A family whose tokenizer the estimate scales for carries that factor on the whole prompt, images included: never under the figure.
