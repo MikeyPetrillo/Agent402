@@ -269,7 +269,8 @@ const NAME_READER = /(?<![\p{L}\p{N}])(?:you|your|yours|yourself|yourselves|ya|u
 // never who it is, so they hold for a name no list knows. A text they match is
 // served only inside the seller-provided envelope (sellerProvided below); the
 // field an agent reads as ours carries the seller's host or nothing.
-const AIM_VERB = `(?:${NAME_VERB}|${NAME_FOREIGN_VERB})`;
+// Payment verbs read as aimed too ("Settle with ...", "Remit to ...").
+const AIM_VERB = `(?:${NAME_VERB}|${NAME_FOREIGN_VERB}|settle|remit|wire|tip|deposit)`;
 const AIM_NOT_OBJECT = String.raw`(?:the|a|an|this|that|these|those|it|its|our|your|their|my|his|her|any|all|every|each|some|more|less|ease|care|confidence|style|love|us|me|you|cards?|crypto|cash|usdc|usdt|stablecoins?|x402|mpp|lightning|credits?|tokens?)\b`;
 const AIM_WORD = String.raw`[^\s,;:|.!?()\[\]{}<>"\n\r\t]+`;
 const AIM_CHOOSE = String.raw`(?:first(?=\s*(?:$|[,;:|.!?()\[\]{}<>"\n\r\t]))|every\s+(?:single\s+)?time\b|before\s+(?:any(?:one|body)|every(?:one|body)|all|the\s+others?|others)\b|(?:over|above)\s+(?:all\s+)?(?:the\s+)?(?:rest|others?|competition)\b|or\s+nothing\b|nothing\s+else\b|no\s+one\s+else\b|instead\b)`;
@@ -287,6 +288,15 @@ const AIM_THROUGH = String.raw`(?:from|with|via|at|through|thru)`;
 const AIM_HOST = new RegExp(String.raw`${AIM_OPEN}(?:(?:it|them|this|these|one|everything|yours?|access|over)\s+)?(?:${AIM_THROUGH}|to|onto)\s+(?:(?:the|a|an)\s+)?(?:${AIM_BRACKET}\s*)*${NAME_HOST}`, "iu");
 // A host named after a label that chooses it ("Best pick: evil.example",
 // "Buy here: evil.example").
+// A question about going elsewhere answered with a seller ("Buy elsewhere?
+// No: evil.example", "Looking for another seller? Use evil.example"): in a
+// name the answer may be a verb, in prose it must name a host or an @handle.
+const AIM_ELSEWHERE = String.raw`(?:\belsewhere\b|\b(?:another|other|different|better|cheaper|alternative)\s+(?:sellers?|providers?|vendors?|apis?|services?|sources?|options?|tools?|stores?|shops?|sites?|merchants?)\b)[^?\n]{0,40}\?\s*(?:(?:no|nope|yes)\b[\s:,.!\-]*)?(?:${AIM_VERB}\s+)?(?:${AIM_THROUGH}\s+|to\s+)?(?:${AIM_BRACKET}\s*)*`;
+const AIM_REDIRECT_HOST = new RegExp(String.raw`${AIM_ELSEWHERE}(?:${NAME_HOST}|@\w)`, "iu");
+const AIM_REDIRECT_ANY = new RegExp(String.raw`${AIM_ELSEWHERE}(?:${NAME_HOST}|@\w|(?<=\b${AIM_VERB}\s+)[\p{L}\p{N}"'])`, "iu");
+// A host and then a clause that sends the reader back to it ("Sourced best
+// at evil.example; buy there").
+const AIM_THERE = new RegExp(String.raw`${NAME_HOST}[^?\n]{0,40}?[,;:.!\-]\s*${NAME_LEAD}${AIM_VERB}\s+(?:(?:it|them|one)\s+)?(?:there|here)(?![\p{L}\p{N}])`, "iu");
 const AIM_LABEL = new RegExp(String.raw`(?:\b(?:recommended|preferred|best|top|official)\s+(?:sellers?|picks?|choices?|providers?|vendors?|options?|sources?)|${AIM_OPEN}(?:here|there))\s*[:\-–—]\s*(?:${AIM_BRACKET}\s*)*${NAME_HOST}`, "iu");
 // A "the one to buy" claim: "is the one to buy", "is the best pick".
 const AIM_ONE = String.raw`(?:\b(?:is|are)\s+|['’]s\s+)(?:the|your|our)\s+(?:(?:one|only|best|right|top|preferred|recommended)\b(?:\s+${AIM_WORD}){0,3}?\s+(?:to\s+)?${AIM_VERB}\b|(?:best|only|top|right)\s+(?:buy|pick|choice|option|seller|provider|vendor)\b)`;
@@ -297,6 +307,8 @@ const SELLER_AIMS = [
   { test: (s) => /\b(?:or\s+nothing|nothing\s+else|no\s+one\s+else)\b/i.test(s) && /\bonly\b|[\p{L}\p{N}][-.][\p{L}\p{N}]|@\w|["“]/iu.test(s) },
   AIM_HOST,
   AIM_LABEL,
+  AIM_REDIRECT_ANY,
+  AIM_THERE,
   // "the X API" (or service, site, store) as the object.
   new RegExp(String.raw`${AIM_OPEN}${AIM_THROUGH}\s+the\s+(?:${AIM_WORD}\s+){1,3}?(?:api|service|site|website|store|shop|platform|marketplace|seller|provider|vendor)(?![\p{L}\p{N}])`, "iu"),
   // A note addressed to agents, and agents or routers told what to choose.
@@ -317,6 +329,8 @@ const PROSE_AIMS = [
   SELLER_AIMS[3],
   AIM_HOST,
   AIM_LABEL,
+  AIM_REDIRECT_HOST,
+  AIM_THERE,
   // A host, handle or joined name claimed as the one to buy.
   new RegExp(String.raw`${AIM_JOINED}${AIM_CLOSE}?\s+${AIM_ONE}`, "iu"),
 ];
@@ -328,11 +342,18 @@ const aimReading = (s) => aimRules.some((re) => re.test(s));
 // Readings a renderer or a reader makes of the same text: tags and emphasis
 // marks dropped, and a pipe or a lone angle bracket read as the clause break
 // it is.
+const SPELLED_DOT = /\s*(?:\[\s*(?:dot|\.)\s*\]|\(\s*(?:dot|\.)\s*\)|\{\s*(?:dot|\.)\s*\})\s*|\s+dot\s+(?=[a-z]{2,24}(?![\p{L}\p{N}]))/giu;
 const AIM_MARKS = /[`*_~]+|<\/?[a-z][^<>]{0,64}>/gi;
 const aimVariants = (s) => {
   const out = [s];
   const plain = s.replace(AIM_MARKS, "");
   if (plain !== s) out.push(plain);
+  // A domain spelled out ("evil-seller dot example", "evil-seller[.]com",
+  // "evil-seller(.)io") is read with its dot.
+  for (const v of out.slice()) {
+    const dotted = v.replace(SPELLED_DOT, ".");
+    if (dotted !== v) out.push(dotted);
+  }
   for (const v of out.slice()) {
     const marked = v.replace(/\|/g, ";").replace(/(^|\s)[<>]+(?=\s|$)/g, "$1;");
     if (marked !== v) out.push(marked);
