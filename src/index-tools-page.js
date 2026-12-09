@@ -162,7 +162,7 @@ export function indexToolsPage(baseUrl, data, categories, params = {}) {
   const indexable = !loading && !search && !source && page === 1 && data.results.length > 0 && (!category || ownCategory);
   const catLabel = ownCategory ? ownCategory.label : category;
   const pageSuffix = page > 1 ? ` (page ${fmtNum(page)})` : "";
-  const h1 = ownCategory ? `${catLabel} tools, indexed${pageSuffix}` : `Every tool, indexed${pageSuffix}`;
+  const h1 = ownCategory ? `${catLabel} tools, indexed${pageSuffix}` : `Tool directory${pageSuffix}`;
 
   const body = `<div class="ix-wrap">
 <h1 class="ix-h1">${esc(h1)}</h1>
@@ -225,7 +225,7 @@ ${ledgerFooterCompact()}`;
     ? `${fmtNum(data.matched)} x402 endpoints in ${catLabel}, ours and third-party, each labeled with who operates it.${pageSuffix ? ` Page ${fmtNum(page)} of ${fmtNum(pages)}.` : ""}`
     : `${fmtNum(data.total)} x402 endpoints in one searchable index: ${fmtNum(data.ours)} built and operated by Agent402, ${fmtNum(data.thirdParty)} run by third parties, each labeled with who operates it.${pageSuffix ? ` Page ${fmtNum(page)} of ${fmtNum(pages)}.` : ""}`;
   return ledgerShell({
-    title: `${ownCategory ? `${catLabel} x402 tools indexed` : "Every x402 tool indexed"}${pageSuffix} - Agent402`,
+    title: `${ownCategory ? `${catLabel} x402 tools indexed` : "x402 tool directory: every tool indexed"}${pageSuffix} - Agent402`,
     description,
     canonical,
     ...(indexable ? {} : { robots: "noindex, follow" }),

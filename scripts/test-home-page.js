@@ -171,15 +171,14 @@ const catalog = {
   ok([FOR_YOU_LINE, FOR_YOU_SHORT].every((l) => !PAY_WORDS.test(l) && !l.includes("\u2014")), `the for-you lines name no payment or protocol word (${((FOR_YOU_LINE + FOR_YOU_SHORT).match(PAY_WORDS) || ["none"])[0]})`);
   ok(/aria-label="Open the live view full screen"[^>]*>↗<\/a>/.test(html), "the live panel's full-screen link keeps its name for a screen reader");
   ok(new RegExp(`<a id="hm-new-here" href="${NEW_HERE_HREF}"[^>]*>New here\\?</a>`).test(html), "New here is a text link to the /start path");
-  // One primary action in the hero: the wallet door's Add to your agent while
-  // credits are not on sale; with credits on, Buy credits in the card door and
-  // Add to your agent secondary.
+  // The hero's primary buttons: the wallet door's Add to your agent always, and
+  // the card door's Buy credits beside it only while credits are on sale.
   const heroHtml = html.slice(html.indexOf("<header"), html.indexOf("</header>"));
   ok((heroHtml.match(/class="btn btn-[a-z]+"/g) || []).join() === 'class="btn btn-primary"' && /class="btn btn-primary" href="\/start">Add to your agent</.test(heroHtml) && !heroHtml.includes(PAY_BY_CARD_DOOR) && heroHtml.includes(PAY_FROM_WALLET_DOOR), "credits off: the hero's one action is Add to your agent, in the wallet door");
   {
     const c = ledgerHomePage(BASE_URL, catalog, {}, {}, [], { credits: true, connector: false });
     const ch = c.slice(c.indexOf("<header"), c.indexOf("</header>"));
-    ok((ch.match(/class="btn btn-[a-z]+"/g) || []).join() === 'class="btn btn-primary",class="btn btn-secondary"' && /class="btn btn-primary" id="hm-card-path" href="\/credits">Buy credits</.test(ch) && /class="btn btn-secondary" href="\/start">Add to your agent</.test(ch) && ch.indexOf(PAY_BY_CARD_DOOR) < ch.indexOf(PAY_FROM_WALLET_DOOR), "credits on: the card door's Buy credits is the primary action, the wallet door's Add to your agent secondary");
+    ok((ch.match(/class="btn btn-[a-z]+"/g) || []).join() === 'class="btn btn-primary",class="btn btn-primary"' && /class="btn btn-primary" id="hm-card-path" href="\/credits">Buy credits</.test(ch) && /class="btn btn-primary" href="\/start">Add to your agent</.test(ch) && ch.indexOf(PAY_BY_CARD_DOOR) < ch.indexOf(PAY_FROM_WALLET_DOOR), "credits on: two primary buttons, the card door's Buy credits and the wallet door's Add to your agent");
   }
   const agents = html.slice(html.indexOf('class="hm-obsidian hm-door hm-door-agents'), html.indexOf('class="hm-milled hm-door hm-door-people'));
   ok(/data-name="the first call"[\s\S]*?<pre>[\s\S]*?curl (?:"|&quot;)https:\/\/agent402\.tools\/api\/find\?q=whois\+lookup(?:"|&quot;)[\s\S]*?https:\/\/agent402\.tools\/mcp<\/pre>/.test(agents), "the agents card shows a first call: the free find request and the MCP address");

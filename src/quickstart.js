@@ -58,7 +58,7 @@ export function quickstartPage(baseUrl) {
 
 <section>
 <!-- Tab bar -->
-<div class="qs-tab-bar" role="tablist">
+<div class="qs-tab-bar ml-strip" role="tablist">
   <button class="qs-tab active" role="tab" aria-selected="true" data-tab="mcp">Claude / MCP</button>
   <button class="qs-tab" role="tab" aria-selected="false" data-tab="curl">curl / HTTP</button>
   <button class="qs-tab" role="tab" aria-selected="false" data-tab="js">JavaScript</button>

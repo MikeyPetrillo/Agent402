@@ -367,6 +367,7 @@ export const TERMINAL_CSS = `
 .t-st-cell{display:flex;align-items:center;gap:6px;padding:6px 11px;border-right:1px solid var(--t-rule);font-size:var(--fs-2xs);white-space:nowrap;}
 .t-st-cell .t-label{margin:0;}
 .t-st-hint{margin-left:auto;border-right:0;color:var(--t-ink-faint);}
+@media (max-width:900px){.t-st-hint{display:none;}}
 .t-st-led{width:6px;height:6px;border-radius:50%;background:currentColor;}
 .t-status kbd,.t-help kbd{font:inherit;font-size:var(--fs-2xs);border:1px solid var(--t-rule-2);padding:0 4px;color:var(--t-ink-dim);}
 
@@ -404,7 +405,7 @@ export function marketTerminalHtml({ chainName = "", asset = "USDC", rows = [], 
       <div class="t-col">
         <div class="t-toolbar">
           <span class="t-label">SELLERS</span>
-          <input class="t-search" type="search" data-t-search placeholder="filter by host  (press /)" aria-label="Filter sellers by host" autocomplete="off" spellcheck="false">
+          <input class="t-search" type="search" data-t-search placeholder="filter by host" aria-label="Filter sellers by host" autocomplete="off" spellcheck="false">
           <span class="t-count" data-t-count>${countText}</span>
         </div>
         ${terminalRoster(rows, selectedHost, { measured })}

@@ -498,10 +498,10 @@ function liveSection(live, stats) {
   const rows = [];
   const bucket = (v) => (v === "ok" ? "ok" : v === "low" ? "warn" : "unk");
   if (live.gateway) rows.push(["LLM gateway credit", bucket(live.gateway), esc(String(live.gateway)), "Bucketed upstream balance. The amount is never exposed."]);
-  if (live.upstreamBuyer) rows.push(["Upstream buyer wallet, Base", bucket(live.upstreamBuyer), esc(live.upstreamBuyer), "Funds the router's purchases from outside sellers for resale."]);
-  if (live.upstreamBuyerAvm) rows.push(["Upstream buyer wallet, Algorand", bucket(live.upstreamBuyerAvm), esc(live.upstreamBuyerAvm), "Funds Algorand-side external routing."]);
-  if (live.upstreamBuyerSvm) rows.push(["Upstream buyer wallet, Solana", bucket(live.upstreamBuyerSvm), esc(live.upstreamBuyerSvm), "Funds Solana-side external routing."]);
-  if (live.upstreamBuyerTempo) rows.push(["Upstream buyer wallet, Tempo", bucket(live.upstreamBuyerTempo), esc(live.upstreamBuyerTempo), "Funds the router's purchases from MPP sellers on Tempo."]);
+  if (live.upstreamBuyer) rows.push(["Buyer wallet · Base", bucket(live.upstreamBuyer), esc(live.upstreamBuyer), "Funds the router's purchases from outside sellers for resale."]);
+  if (live.upstreamBuyerAvm) rows.push(["Buyer wallet · Algorand", bucket(live.upstreamBuyerAvm), esc(live.upstreamBuyerAvm), "Funds Algorand-side external routing."]);
+  if (live.upstreamBuyerSvm) rows.push(["Buyer wallet · Solana", bucket(live.upstreamBuyerSvm), esc(live.upstreamBuyerSvm), "Funds Solana-side external routing."]);
+  if (live.upstreamBuyerTempo) rows.push(["Buyer wallet · Tempo", bucket(live.upstreamBuyerTempo), esc(live.upstreamBuyerTempo), "Funds the router's purchases from MPP sellers on Tempo."]);
   const last = stats?.recentCalls?.[0];
   if (last) {
     rows.push(["Last call served", "ok", `${esc(agoStr(last.at))} · ${esc(last.slug)}`, `Paid with ${last.paidWith === "proof-of-work" ? "proof-of-work" : "USDC"}.`]);
@@ -573,7 +573,7 @@ const CSS = `
 .comp{border:1px solid var(--hairline);border-radius:var(--radius);padding:16px 18px;margin:0 0 14px;background:var(--card)}
 .comp-h{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
 .comp-n{font-weight:700}
-.comp-s{margin-left:auto;font-size:var(--fs-xs);font-family:var(--font-mono);color:var(--muted)}
+.comp-s{margin-left:auto;font-size:var(--fs-xs);font-family:var(--font-mono);color:var(--muted);white-space:nowrap}
 .comp-s.ok{color:var(--ok)}
 .comp-s.bad{color:var(--bad)}
 .comp-b{margin:6px 0 12px;color:var(--muted);font-size:var(--fs-md)}
@@ -636,7 +636,7 @@ h2{font-family:var(--font-body);font-size:var(--fs-xl);font-weight:700;letter-sp
    deliberately stay ABOVE a hairline - the strip exists so that a bad day
    is visible, and one that fits by collapsing to invisible lines passes
    an overflow check while failing the reader. */
-@media(max-width:640px){.st-h1{font-size:var(--fs-3xl)}.st-wrap{padding:36px 18px}.bars{height:26px;gap:1px}.bars .b{min-width:1.5px}.comp-s{margin-left:0;width:100%}
+@media(max-width:640px){table.rails td.rail-bars{width:auto}.st-h1{font-size:var(--fs-3xl)}.st-wrap{padding:36px 18px}.bars{height:26px;gap:1px}.bars .b{min-width:1.5px}.comp-s{margin-left:0;width:100%}
 /* Incidents reflow to stacked cards on phones: no 520px min-width, no
    left-right scrolling - each row becomes a bordered card with per-cell
    labels (data-l), the timestamp wraps instead of forcing width. */

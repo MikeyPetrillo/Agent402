@@ -533,7 +533,7 @@ export const PROGRAMMATIC_CSS = `
 .pg-glance p{margin:0 0 10px;line-height:1.6;}
 .pg-chg{color:var(--muted);font-size:var(--fs-xs);}
 
-  .pg-meta{font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin-top:12px;line-height:1.6}.pg-meta-tags{display:flex;flex-wrap:wrap;row-gap:2px}.pg-meta-tags>span{white-space:nowrap}${sepRowCss(".pg-meta-tags", 8)}
+  .pg-meta{font-size:var(--fs-sm);color:var(--muted);margin-top:12px;line-height:1.55;max-width:76ch}.pg-meta-tags{display:flex;flex-wrap:wrap;row-gap:2px;font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);line-height:1.6;max-width:none}.pg-meta-tags>span{white-space:nowrap}${sepRowCss(".pg-meta-tags", 8, { balance: true })}
   .pg-table-wrap{overflow-x:auto;border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card);margin-top:18px}
   .pg-table{border-collapse:collapse;width:100%;min-width:640px;font-size:var(--fs-md)}
   .pg-table th{text-align:left;font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);font-weight:500;padding:12px 14px;border-bottom:1px solid var(--hairline);white-space:nowrap}
@@ -548,9 +548,11 @@ export const PROGRAMMATIC_CSS = `
   @media (max-width:600px){.pg-buy{padding:18px}.pg-buy h2{font-size:var(--fs-lg)}}
   /* The page title carries a filer's or fund's name: on a phone it steps down to the catalog-name size (DESIGN.md "Wrap"). */
   @media (max-width:600px){.hero h1{font-size:var(--fs-2xl)}}
-  .pg-agent{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--muted);background:var(--chip-bg);border:1px solid var(--hairline);border-radius:var(--radius);padding:12px 14px;margin-top:16px;line-height:1.7;overflow-x:auto;display:flex;flex-wrap:wrap;column-gap:.6em}
-  .pg-agent>span{white-space:nowrap}
+  .pg-agent{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--muted);background:var(--chip-bg);border:1px solid var(--hairline);border-radius:var(--radius);padding:12px 14px;margin-top:16px;line-height:1.7;overflow-x:auto;display:block;text-wrap:balance}
+  .pg-agent>span{white-space:nowrap;display:inline-block}
   .pg-links{display:flex;gap:10px;flex-wrap:wrap;margin-top:22px}
+  @media (max-width:1023px){.pg-links{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.pg-links a:last-child:nth-child(odd){grid-column:1/-1}}
+  @media (max-width:600px){.pg-links{grid-template-columns:minmax(0,1fr)}}
   .pg-links a{font-size:var(--fs-md);color:var(--ink);text-decoration:none;border:1px solid var(--dash);border-radius:var(--radius);padding:8px 14px}
   .pg-links a:hover{border-color:var(--ink)}
   .pg-note{color:var(--faint);font-size:var(--fs-sm);line-height:1.6;margin-top:22px;font-weight:300}
@@ -559,10 +561,12 @@ export const PROGRAMMATIC_CSS = `
   .pg-grid a{display:block;border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card);padding:12px 14px;text-decoration:none;color:var(--ink);font-size:var(--fs-base)}
   .pg-grid a:hover{border-color:var(--ink)}
   .pg-grid a span{display:block;font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);margin-top:3px}
-  .pg-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-top:20px}
+  .pg-facts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:20px}
+  @media (max-width:1023px){.pg-facts{grid-template-columns:repeat(2,minmax(0,1fr))}.pg-fact:last-child:nth-child(odd){grid-column:1/-1}}
   .pg-fact{border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card);padding:14px 16px}
   .pg-fact .l{font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint)}
-  .pg-fact .v{font-size:var(--fs-lg);color:var(--ink);margin-top:5px;line-height:1.35}
+  .pg-fact .v{font-size:var(--fs-lg);color:var(--ink);margin-top:5px;line-height:1.35;font-variant-numeric:tabular-nums;text-wrap-style:balance}
+  @media (max-width:600px){.pg-fact .v{font-size:var(--fs-md)}}
 `;
 
 const DISCLAIMER = `Generated from public SEC EDGAR filings. Filing data is shown as filed. This is information, not investment advice. ${EDGAR_MARK_NOTICE}`;

@@ -171,7 +171,7 @@ export function hostCardHtml(f) {
       <span><strong>${fmt(f.externalAllTime.buyers)}</strong> <span style="color:var(--faint);">distinct buyer${f.externalAllTime.buyers === 1 ? "" : "s"}, ${esc(wideLabel(f))}</span></span>
     </div>
     <p style="font-size:var(--fs-sm);line-height:1.55;color:var(--muted);margin:0 0 10px;">Agent402 runs this index and sells 500+ tools, metered models and reports on the same rails. <a href="#about-figures" style="color:var(--muted);">What these figures count</a>.</p>
-    <div style="display:flex;gap:16px;flex-wrap:wrap;font-family:var(--font-mono);font-size:var(--fs-sm);">
+    <div class="ml-linkrow" style="font-family:var(--font-mono);font-size:var(--fs-sm);line-height:2;">
       <a href="/tools" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--ink);">tools &rarr;</a>
       <a href="/docs#why" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--ink);">why pay here &rarr;</a>
       <a href="/revenue" style="color:var(--muted);text-decoration:none;">every settlement &rarr;</a>
@@ -188,7 +188,7 @@ export function hostRowHtml(f, { dark = false } = {}) {
   <div data-host-row style="border:1px solid var(--hairline);${dark ? "background:var(--panel);" : "background:var(--card);"}padding:14px 18px;margin-top:12px;display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;align-items:baseline;">
     <span style="font-family:var(--font-mono);font-size:var(--fs-sm);color:${ink};display:inline-flex;flex-wrap:wrap;align-items:baseline;column-gap:10px;"><span style="font-size:var(--fs-2xs);letter-spacing:.1em;color:var(--accent);white-space:nowrap;">HOST &middot; NOT RANKED</span><span style="white-space:nowrap;"><strong>Agent402</strong> <span style="color:${faint};">(this site)</span></span></span>
     <span class="ml-meta" style="margin:0;font-size:var(--fs-sm);color:${ink};font-variant-numeric:tabular-nums;"><span>${plural(f.external30d.settlements, "paid settlement", "paid settlements")}</span><span>${plural(f.external30d.buyers, "buyer", "buyers")}</span><span style="color:${faint};">30 days, outside buyers</span>${f.networkLabel ? `<span style="color:${faint};">on ${esc(f.networkLabel)}</span>` : ""}<span>${fmt(f.externalAllTime.settlements)} ${esc(wideLabel(f))}</span></span>
-    <span style="flex-basis:100%;font-family:var(--font-mono);font-size:var(--fs-xs);line-height:1.5;color:${faint};">${esc(HOST_EXCLUSION_NOTE)}${f.externalAllTime.since ? ` ${esc(HOST_LEDGER_START_NOTE(f.externalAllTime.since))}` : ""}</span>
+    <span style="flex-basis:100%;font-family:var(--font-body);font-size:var(--fs-sm);line-height:1.55;color:${faint};max-width:76ch;">${esc(HOST_EXCLUSION_NOTE)}${f.externalAllTime.since ? ` ${esc(HOST_LEDGER_START_NOTE(f.externalAllTime.since))}` : ""}</span>
   </div>`;
 }
 

@@ -69,8 +69,14 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
     `<div style="display:flex;gap:9px;"><span style="color:var(--faint);font-family:var(--font-mono);font-weight:700;">\u00b7</span> <span style="color:var(--faint);">${esc(text)}</span></div>`;
 
   // -- price-by-category receipt rows ----------------------------------------
+  // "Name - what it covers": the name, then the note; on a phone the note takes
+  // a muted line of its own under the name instead of wrapping into it.
+  const rowLabel = (label) => {
+    const at = label.indexOf(" - ");
+    return at < 0 ? esc(label) : `${esc(label.slice(0, at))}<span class="pr-note"><span class="pr-sep"> - </span>${esc(label.slice(at + 3))}</span>`;
+  };
   const receiptRow = (label, price, isLast) =>
-    `<div style="display:flex;align-items:baseline;gap:8px;padding:12px 18px;${isLast ? "" : "border-bottom:1px solid var(--hairline);"}"><span>${esc(label)}</span><span style="flex:1;border-bottom:1.5px dotted var(--dash);transform:translateY(-4px);"></span><span style="font-weight:700;color:var(--accent);">${esc(price)}</span></div>`;
+    `<div style="display:flex;align-items:baseline;gap:8px;padding:12px 18px;${isLast ? "" : "border-bottom:1px solid var(--hairline);"}"><span>${rowLabel(label)}</span><span style="flex:1;border-bottom:1.5px dotted var(--dash);transform:translateY(-4px);"></span><span style="font-weight:700;color:var(--accent);">${esc(price)}</span></div>`;
 
   const CHEAP_CATEGORIES = new Set(["text", "math", "encoding", "time", "validation", "conversion"]);
   const receiptRows = [
@@ -102,6 +108,7 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
   ].filter((r) => r[1]);
 
   const extraCss = `
+@media (max-width:600px){.pr-note{display:block;color:var(--muted);font-family:var(--font-body);font-size:var(--fs-sm);line-height:1.45}.pr-sep{display:none}}
 @media (max-width: 900px) {
   .ml-pricing-plans { grid-template-columns: 1fr !important; }
   .ml-pricing-plans > div:first-child { border-right: none !important; border-bottom: 1px solid var(--hairline) !important; }

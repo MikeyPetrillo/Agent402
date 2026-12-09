@@ -405,7 +405,8 @@ export function blogIndex(baseUrl) {
 .bl-desc{font-size:var(--fs-base);line-height:1.55;color:var(--muted);margin:0 0 14px;max-width:640px;}
 .bl-rss{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);text-decoration:none;display:inline-block;margin-bottom:32px;}
 .bl-rss:hover{text-decoration:underline;}
-.blog-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:20px;}
+.blog-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;}
+.blog-grid>:last-child:nth-child(odd){grid-column:1/-1;}
 @media(max-width:700px){.blog-grid{grid-template-columns:1fr;}}
 .blog-card{display:block;background:var(--card);border:1px solid var(--hairline);padding:24px 26px;text-decoration:none;transition:border-color var(--dur-fast);}
 .blog-card:hover{border-color:var(--accent);}
