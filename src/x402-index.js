@@ -1133,8 +1133,9 @@ const SUCCESSIONS_ADAPTER = {
 // row, and re-registering could not clear it. The rule now:
 //   - a route the seller's own documents declare is listed (row.declared);
 //   - any other route must answer a live 402 (or be observed free) at least
-//     every LIVE_PROOF_MAX_AGE_MS, and is dropped when its own verb answers
-//     404, 405 or 410;
+//     every LIVE_PROOF_MAX_AGE_MS: one our reads find without a 402 for that
+//     long is dropped (the live-proof clock, noteUnprovenRead), and so is one
+//     whose own verb answers 404, 405 or 410;
 //   - a 410 on the row's own verb drops even a declared route: the seller is
 //     saying it is gone.
 // A 404/405 must be seen twice, at least MISS_CONFIRM_MS apart, before the
@@ -1210,9 +1211,11 @@ class GoneMarks extends Map {
     this.originCountsOfParty = new Map();
     this.expiring = new Set();
     this.withdrawnTotal = 0;
+    this.proofClocks = 0;
   }
   #count(k, m, d) {
     if (!m) return;
+    if (m.kind === "unproven") this.proofClocks += d;
     if (m.kind !== "withdrawn") { if (d > 0) this.expiring.add(k); else this.expiring.delete(k); return; }
     const o = originOfGoneKey(k), p = partyOfOrigin(o);
     this.withdrawnTotal += d;
@@ -1227,7 +1230,7 @@ class GoneMarks extends Map {
   }
   set(k, v) { this.#count(k, super.get(k), -1); super.set(k, v); this.#count(k, v, 1); return this; }
   delete(k) { const m = super.get(k); if (!super.delete(k)) return false; this.#count(k, m, -1); return true; }
-  clear() { super.clear(); this.withdrawnByOrigin.clear(); this.partyCounts.clear(); this.originCountsOfParty.clear(); this.expiring.clear(); this.withdrawnTotal = 0; }
+  clear() { super.clear(); this.withdrawnByOrigin.clear(); this.partyCounts.clear(); this.originCountsOfParty.clear(); this.expiring.clear(); this.withdrawnTotal = 0; this.proofClocks = 0; }
   /** The key the cap evicts next: the oldest mark that expires, else the oldest withdrawn one. */
   evictionKey() { for (const k of this.expiring) return k; return this.keys().next().value; }
   /** How many withdrawn marks a party, or an origin, holds. */
@@ -1241,13 +1244,26 @@ class GoneMarks extends Map {
   biggestParty() { return this.partyCounts.maxKey(); }
 }
 const goneRoutes = new GoneMarks();
-const GONE_KINDS = ["410", "miss", "pending", "withdrawn"];
+const GONE_KINDS = ["410", "miss", "pending", "withdrawn", "unproven"];
 const goneKindOf = (kind) => (GONE_KINDS.includes(kind) ? kind : "miss");
 // The verb a withdrawn mark is keyed under: the path, every verb.
 const WITHDRAWN_VERB = "*";
 export const MISS_CONFIRM_MS = 3600 * 1000;
 export const LIVE_PROOF_MAX_AGE_MS = 7 * 24 * 3600 * 1000;
 const goneKey = (origin, method, route) => `${origin} ${String(method || "GET").toUpperCase()} ${route}`;
+// THE LIVE-PROOF CLOCK. An undeclared route whose last live proof is older
+// than LIVE_PROOF_MAX_AGE_MS (needsLiveProof) and that our unpaid read then
+// asks without a 402 starts a clock: an "unproven" mark under the verb "~"
+// plus the row's verb (a key no row's own verb matches, so a build that does
+// not know the kind reads a mark that hides nothing). A later read that still
+// gets no 402, once the clock is LIVE_PROOF_MAX_AGE_MS old, sets a "miss"
+// mark, which takes the undeclared row out of the listing as a confirmed
+// miss does (and lapses, and is cleared by a re-registration, the same way).
+// Any proof clears the clock. A route we have not asked is never dropped by
+// it. At most PROOF_CLOCKS_MAX clocks are held: past it no clock starts (the
+// route stays listed), so clocks never evict a 410 or a withdrawal.
+const PROOF_CLOCK_VERB = (method) => `~${String(method || "GET").toUpperCase()}`;
+export const PROOF_CLOCKS_MAX = Math.floor(GONE_ROUTES_MAX / 4);
 
 export function loadGoneRoutes() {
   const d = docFor(GONE_ROUTES_FILE);
@@ -1325,6 +1341,33 @@ function clearGoneMark(origin, method, route) {
   const k = goneKey(origin, method, route);
   if (goneRoutes.delete(k)) { noteDeleted(GONE_ROUTES_FILE, k); persistGoneRoutes(); }
 }
+
+/** The live-proof clock of a route, or null (see PROOF_CLOCK_VERB). */
+export function proofClockOf(origin, method, route, now = Date.now()) {
+  return goneMark(origin, PROOF_CLOCK_VERB(method), route, now);
+}
+function clearProofClock(origin, method, route) {
+  clearGoneMark(origin, PROOF_CLOCK_VERB(method), route);
+}
+/** After an unpaid read of `t` (its own verb `method`) that got no live 402
+ *  and no free answer: start the clock on an undeclared row that needs a
+ *  proof, or, when its clock is LIVE_PROOF_MAX_AGE_MS old, mark the route a
+ *  miss. Answers true when the row leaves the listing. */
+export function noteUnprovenRead(origin, method, t, now = Date.now()) {
+  if (!t || t.declared !== false || !needsLiveProof(t, now)) return false;
+  const clock = proofClockOf(origin, method, t.route, now);
+  if (!clock) {
+    if (goneRoutes.proofClocks >= PROOF_CLOCKS_MAX) return false;
+    markRouteGone(origin, PROOF_CLOCK_VERB(method), t.route, { at: now, kind: "unproven" });
+    return false;
+  }
+  if (now - clock.at < LIVE_PROOF_MAX_AGE_MS) return false;
+  clearProofClock(origin, method, t.route);
+  markRouteGone(origin, method, t.route, { at: now, kind: "miss" });
+  return true;
+}
+/** Test seam: how many live-proof clocks are held. */
+export function _proofClockCount() { return goneRoutes.proofClocks; }
 
 /** Clear every mark on an origin (a re-registration). Returns how many. A
  *  withdrawn mark stays: it is the seller's own manifest's word, and the
@@ -4483,9 +4526,20 @@ function pathRecordWith(earlier, entry, path) {
     name,
     description: entry.description || earlier?.description || "",
     price: entry.price || earlier?.price || null,
+    // The verbs the kept price was written for (null: the entry named none).
+    priceMethods: entry.price ? (entry.priceMethods || null) : (earlier?.price ? (earlier.priceMethods || null) : null),
     slug,
     pay: carriesChains(entry.pay) ? entry.pay : (earlier?.pay || null),
+    payMethods: carriesChains(entry.pay) ? (entry.priceMethods || null) : (earlier?.pay ? (earlier.payMethods || null) : null),
   };
+}
+/** May row `t` take the path's kept price? Not when the price was written
+ *  for verbs that do not include the row's own named verb, and never onto a
+ *  row the seller marks free (`paid: false`). */
+function pathPriceFitsRow(meta, t) {
+  if (t?.paid === false) return false;
+  if (!meta?.priceMethods || t?.methodInferred) return true;
+  return meta.priceMethods.has(String(t.method || "GET").toUpperCase());
 }
 const filledObject = (v) => Boolean(v) && Object.keys(v).length > 0;
 /** One path, one set of payment terms: a row that names no chain takes the
@@ -4628,7 +4682,7 @@ function manifestRowsPass(manifest, originUrl, exampleOf, wideKeys, seen) {
       examplePath = pathOnly;
       const slug = cleanListingSlug(name) || u.pathname.replace(/^\//, "").replace(/\//g, "-");
       if (pathOnly !== "") {
-        const fromThisEntry = { name, description, price, slug, pay };
+        const fromThisEntry = { name, description, price, slug, pay, priceMethods: methodList.length ? new Set(methodList) : null };
         metaByPath.set(pathOnly, pathRecordWith(metaByPath.get(pathOnly), fromThisEntry, pathOnly));
       }
       const methodsToEmit = methodList.length ? [...new Set(methodList)] : [""];
@@ -4673,12 +4727,17 @@ function manifestRowsPass(manifest, originUrl, exampleOf, wideKeys, seen) {
   for (const t of byKey.values()) {
     const meta = metaByPath.get(String(t.route || "").split("?")[0]);
     if (!meta) continue;
-    if (!t.price && meta.price && !isPricedPerRequest(t)) t.price = meta.price;
+    // A price written for named verbs is that verb's price: a sibling the
+    // seller names with another verb (a free GET beside a priced POST) does
+    // not borrow it. An entry that names no verb, or a row whose verb we
+    // inferred, still lends and borrows as before.
+    if (!t.price && meta.price && !isPricedPerRequest(t) && pathPriceFitsRow(meta, t)) t.price = meta.price;
     // fall through to the stamp below
     if ((!t.name || t.name === t.route || String(t.name).startsWith("/")) && meta.name) t.name = meta.name;
     if (!t.description && meta.description) t.description = String(meta.description).slice(0, 400);
     if ((!t.slug || t.slug === t.route) && meta.slug) t.slug = meta.slug;
-    adoptPathPayment(t, meta.pay);
+    // The path's payment terms follow the same verb rule as its price.
+    if (pathPriceFitsRow({ priceMethods: meta.payMethods }, t)) adoptPathPayment(t, meta.pay);
   }
   // A price in the seller's OWN manifest is an origin declaration, exactly like
   // one in their openapi.json, and must be marked as such: `originDeclaredPrice`
@@ -4895,10 +4954,17 @@ export function mergeManifestIntoTools(manifestTools = [], existing = []) {
   });
   const replaced = new Set();
   const append = [];
-  const enrich = (hit, m) => {
+  // `describeOnly`: the entry names another verb than the row's (a priced
+  // POST beside the row's free GET): the row takes the entry's words, never
+  // its price, payment terms or request contract, which are that verb's.
+  const enrich = (hit, m, describeOnly = false) => {
     if (!hit.name || hit.name === hit.route || String(hit.name).startsWith("/")) hit.name = m.name || hit.name;
     if (!hit.description) hit.description = m.description || "";
-    if (!hit.price && sellerNumText(m.price) !== undefined && m.price) hit.price = m.price;
+    if (describeOnly) {
+      if ((!hit.slug || hit.slug === hit.route) && m.slug) hit.slug = m.slug;
+      return;
+    }
+    if (!hit.price && sellerNumText(m.price) !== undefined && m.price && hit.paid !== false) hit.price = m.price;
     // The manifest's price is the origin's own declaration (see the stamp in
     // manifestRowsPass), and it stays one when it reaches a row another
     // document already listed: a row priced from the manifest here without the
@@ -4958,7 +5024,15 @@ export function mergeManifestIntoTools(manifestTools = [], existing = []) {
       // One advertised resource: fill blanks on EVERY observed method for this
       // path (OpenAPI often lists GET+POST). Adding nothing keeps the 16→30
       // guard; enriching only the first row left sibling methods thin.
-      for (const i of indices) enrich(existing[i], entries[0]);
+      // The entry's price and terms go only onto the row of the verb it
+      // names; a row of another verb on the path takes its words alone. An
+      // entry whose verb we inferred (it named none) fills every row.
+      const e0 = entries[0];
+      const entryVerb = e0.methodInferred ? null : String(e0.method || "GET").toUpperCase();
+      for (const i of indices) {
+        const rowVerb = String(existing[i].method || "GET").toUpperCase();
+        enrich(existing[i], e0, entryVerb != null && rowVerb !== entryVerb && !existing[i].methodInferred);
+      }
       continue;
     }
     // SEVERAL resources on one path. The rows we hold are that path seen
@@ -6913,6 +6987,7 @@ async function enrichLiveQuotesBody(tools, originUrl, probeOrigin, { ignoreBudge
       const proven = sibling || tool;
       proven.liveProvenAt = Date.now();
       clearGoneMark(originUrl, sibling ? answered : own, tool.route);
+      clearProofClock(originUrl, sibling ? answered : own, tool.route);
     }
     const missCandidate = !learned && !freeObserved && tool.declared === false && !String(tool.route).includes("{") && MISS.has(statusByMethod[own]);
     // An inferred POST is only ever probed with POST; before calling a guessed
@@ -6947,6 +7022,18 @@ async function enrichLiveQuotesBody(tools, originUrl, probeOrigin, { ignoreBudge
       dropped.add(tool);
       quoteProbeStats.probed++;
       console.log(`[x402-index] live-miss: ${originUrl}${tool.route} is not in the seller's documents and answered ${own} ${statusByMethod[own]}; dropped the row`);
+      continue;
+    }
+    // An undeclared route asked past its live-proof window whose own verb
+    // answered, and not with a 402: its clock starts, or, a window later, it
+    // leaves the listing (noteUnprovenRead). An answer to our request's shape
+    // (400, 415, 422), a 429 or a read that got no status says nothing.
+    const ownStatus = statusByMethod[own];
+    const unprovenAnswer = Number.isInteger(ownStatus) && ownStatus !== 402 && ownStatus !== 429 && !PAYWALL_PROBE_SHAPE_STATUSES.has(ownStatus);
+    if (unprovenAnswer && !learned && !freeObserved && !answered402 && noteUnprovenRead(originUrl, own, tool)) {
+      dropped.add(tool);
+      quoteProbeStats.probed++;
+      console.log(`[x402-index] live-proof: ${originUrl}${tool.route} is not in the seller's documents and answered ${own} no live 402 for ${LIVE_PROOF_MAX_AGE_MS / 86_400_000} days; dropped the row`);
       continue;
     }
     // A quote that went to a declared sibling taught the stated row nothing
@@ -7087,6 +7174,9 @@ function isPaywallCandidate(t) {
     && typeof t.route === "string" && t.route.startsWith("/")
     // A manifest row's "$0.005" is a price; a sentence is not (price-usd.js).
     && isPricedAboveZero(t.price)
+    // Never a route the seller itself marks free: it answers an unpaid
+    // request with a 200 and reads as a paywall that is down.
+    && t.paid !== false
     // A slow origin is probed with GET only: a POST would send a body to its
     // write routes (feedback, reviews) just to read a price.
     && !(isSlowOrigin(t.seller) && String(t.method || "GET").toUpperCase() !== "GET")
@@ -7316,6 +7406,81 @@ export function paywallWithReason(p) {
       : (Number(p.status) > 0 ? paywallFailureReason(p.status) : "probe_incomplete");
   return reason ? { ...p, reason, reasonNote: PAYWALL_REASONS[reason] } : p;
 }
+// REMOVE ONE SELLER ROUTE (operator lever, POST /__operator/sellers/remove-route).
+// Takes one listed route out of the index with a "410" gone mark, exactly as
+// the seller's own 410 would (it lapses on GONE_ROUTE_TTL_MS, and the seller's
+// re-registration clears it). It is the remedy for a route that is listed but
+// neither declared nor paid, so it refuses everything else, whoever asked:
+//   - a route no stored row lists (nothing to remove);
+//   - a route the origin still declares (its manifest, OpenAPI, agents.json or
+//     llms.txt names it: `declared: true`), or a row crawled before that stamp
+//     existed (we cannot tell);
+//   - a route whose live read, made now, answers a valid 402 (x402 accepts we
+//     can read, or an MPP Payment challenge), or answers in a way that proves
+//     nothing (a 402 we cannot read; our request's shape: 400, 415, 422; a
+//     429; a 5xx; our read not completing). Only a verb that changes nothing is read with a bare
+//     request: GET as is, POST with `{}`; any other verb is refused unread.
+// A route is removed only when it answered a status that is not a 402 and
+// says the route is not paid (2xx, 3xx, 401, 403, 404, 405, 410) or its host
+// does not resolve or refuses the connection.
+export const ROUTE_REMOVAL_STATUSES = Object.freeze([200, 201, 202, 203, 204, 301, 302, 303, 307, 308, 401, 403, 404, 405, 410]);
+const ROUTE_REMOVAL_UNREACHABLE = new Set(["dns", "refused"]);
+export async function removeSellerRoute(rawOrigin, rawMethod, rawRoute, { dryRun = false, note = "" } = {}) {
+  const origin = strictOriginKey(rawOrigin);
+  if (!origin) return { status: 400, error: STRICT_ORIGIN_ERROR };
+  const method = typeof rawMethod === "string" ? rawMethod.trim().toUpperCase() : "";
+  if (!MANIFEST_HTTP_METHODS.has(method)) return { status: 400, error: "method must be an HTTP verb (GET, POST, ...)" };
+  const route = typeof rawRoute === "string" ? rawRoute : "";
+  if (!route.startsWith("/") || route.startsWith("//") || route.length > 2048 || /[\s#]/.test(route)) return { status: 400, error: "route must be the listed route path, starting with /" };
+  const entry = cache.get(origin);
+  const rows = (Array.isArray(entry?.tools) ? entry.tools : []).filter((t) => t && t.route === route && String(t.method || "GET").toUpperCase() === method);
+  const base = { origin, method, route };
+  if (!rows.length) return { status: 404, ...base, removed: false, refused: "not_listed", error: "no listed row of this origin has this method and route; nothing was removed" };
+  if (rows.some((t) => t.declared !== false)) {
+    return { status: 409, ...base, removed: false, refused: "declared", error: "the origin's own documents declare this route (or the row predates that check); nothing was removed" };
+  }
+  if (method !== "GET" && method !== "POST") return { status: 409, ...base, removed: false, refused: "not_readable", error: "only a GET or POST route is read live; nothing was removed" };
+  const target = sellerRouteUrl(probeOriginOf(origin, entry?.redirectedTo ?? null), route);
+  if (!target) return { status: 400, ...base, error: "route lies outside the seller" };
+  let reading;
+  try {
+    const { res } = await probeSellerRoute(target, {
+      method,
+      headers: { Accept: "application/json", ...(method === "POST" ? { "Content-Type": "application/json" } : {}) },
+      ...(method === "POST" ? { body: "{}" } : {}),
+      load: { kind: "quote", gate: false, chargeTo: origin },
+    });
+    let validPaywall = false;
+    if (res.status === 402) {
+      const body = await readTextCapped(res, 64_000).catch(() => "");
+      const challenge = challengeFromLive402({ header: res.headers.get("payment-required"), body: body.slice(0, 64_000) });
+      validPaywall = quoteFromAccepts(acceptsOfChallenge(challenge)) != null || isMppChallenge(res.headers.get("www-authenticate"));
+    } else {
+      await res.body?.cancel?.().catch?.(() => {});
+    }
+    reading = { status: res.status, validPaywall };
+  } catch (e) {
+    if (e?.sellerLoadSkip) return { status: 503, ...base, removed: false, refused: "not_read", error: "the live read was held back by this host's request budget; nothing was removed" };
+    reading = { status: 0, failure: probeFailureCode(e) };
+  }
+  const live = reading.status ? { status: reading.status, ...(reading.status === 402 ? { validPaywall: reading.validPaywall } : {}) } : { failure: reading.failure };
+  if (reading.status === 402 && reading.validPaywall) {
+    return { status: 409, ...base, removed: false, refused: "live_402", live, error: "the route answered a valid 402 just now; nothing was removed" };
+  }
+  // A 402 we could not read is still a paywall answering: never removed here.
+  const deadAnswer = reading.status ? ROUTE_REMOVAL_STATUSES.includes(reading.status) : ROUTE_REMOVAL_UNREACHABLE.has(reading.failure);
+  if (!deadAnswer) return { status: 409, ...base, removed: false, refused: "inconclusive", live, error: "the live read did not show whether the route is paid; nothing was removed" };
+  if (dryRun) return { status: 200, ...base, dryRun: true, removed: false, removable: true, live };
+  markRouteGone(origin, method, route, { kind: "410" });
+  const current = cache.get(origin);
+  if (current && Array.isArray(current.tools)) {
+    const tools = current.tools.slice();
+    if (dropGoneRoutes(tools, origin)) cache.set(origin, { ...current, tools });
+  }
+  console.log(`[x402-index] route removed by operator: ${origin} ${method} ${route}${note ? ` (${String(note).slice(0, 200)})` : ""}`);
+  return { status: 200, ...base, removed: true, live, returnsBy: "a re-registration of the origin, or after the mark lapses if the route then proves itself" };
+}
+
 // probePaywall's answer when the probe was not sent (src/seller-load.js).
 const PAYWALL_NOT_SENT = Symbol("paywall-not-sent");
 /** The paywall verdict a crawl stores: a fresh probe on this seller's turn,
@@ -12313,7 +12478,7 @@ export function sellerDetail(originOrHost) {
       // otherwise tell a short history from a truncated one.
       history: Array.isArray(v.history) ? v.history.slice(-HEALTH_WINDOW) : [],
       healthWindow: HEALTH_WINDOW,
-      listingLegend: "Per tool: declared = your own manifest, OpenAPI, agents.json or llms.txt names the route; source = manifest, or registry for a row minted by a settled payment (omitted for rows read from your OpenAPI, agents.json or llms.txt); lastVerifiedAt = when the route last answered us live. A route you do not declare must answer a live 402 at least every 7 days, and leaves the listing when its method answers 404 or 405 twice at least an hour apart, or 410 once. A 410 removes even a declared route. A route your /.well-known/x402 listed and no longer lists leaves the listing at our next complete read of it, whatever else lists it, and returns when the manifest lists it again. Re-registering at /sell re-checks every route now.",
+      listingLegend: "Per tool: declared = your own manifest, OpenAPI, agents.json or llms.txt names the route; source = manifest, or registry for a row minted by a settled payment (omitted for rows read from your OpenAPI, agents.json or llms.txt); lastVerifiedAt = when the route last answered us live. A route you do not declare must answer a live 402 at least every 7 days: one that answers our reads without a 402 for 7 days leaves the listing, as does one whose method answers 404 or 405 twice at least an hour apart, or 410 once. A 410 removes even a declared route. A route your /.well-known/x402 listed and no longer lists leaves the listing at our next complete read of it, whatever else lists it, and returns when the manifest lists it again. Re-registering at /sell re-checks every route now.",
       historyLegend: `the last ${HEALTH_WINDOW} crawl outcomes, oldest first: 1 = the crawl found routes (the manifest parsed, or an OpenAPI, agents.json or llms.txt read listed them), 0 = it found none. Fewer than ${HEALTH_WINDOW} entries means we have crawled this origin that many times, not that entries were dropped. Paywall liveness is measured separately and reported as \`paywall\`.`,
       // THE CAP HAS TO ANNOUNCE ITSELF. This list has been cut at 500 with
       // nothing saying so, on the one surface we tell a seller to use to check

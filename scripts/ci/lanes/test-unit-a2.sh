@@ -331,7 +331,7 @@ t node scripts/test-programmatic-gate-wait.js
 # Seller registration conversion/churn table (first_seen immutable, last_settled_seen sticky — offline)
 t node scripts/test-seller-registrations.js
 
-# @step 6: Offline suites (55 scripts, one process each)
+# @step 6: Offline suites (56 scripts, one process each)
 # Composite-spend guard (research/dossier upstream-drain protection)
 t node scripts/test-composite-guard.js
 t node scripts/test-run-time-note.js
@@ -372,6 +372,8 @@ t node scripts/test-seller-verify.js
 t node scripts/test-seller-succession.js
 # Operator removal of one seller origin: exact match, persisted, every discovery write refuses it, register answers 410
 t node scripts/test-seller-remove.js
+# Operator removal of one seller route: refused when declared or answering a live 402, removed when undeclared and dead
+t node scripts/test-operator-route-remove.js
 t node scripts/test-third-party-routes.js
 t node scripts/test-nc-sales-tax.js
 t node scripts/test-us-zip-state.js
