@@ -238,6 +238,27 @@ globalThis.fetch = async () => jsonRes(429, { title: "Too Many Requests" }, { "x
 await throws(h("x-search-recent")({ query: "x402" }), 503, "429 -> 503 with reset hint", /rate cap.*resets in about 1\d\ds/);
 globalThis.fetch = async () => jsonRes(429, {});
 await throws(h("x-user")({ username: "coinbase" }), 503, "429 without reset header -> 503 retry shortly", /retry shortly/);
+// X's billing answer (402: the deployment's usage credits are spent) is our
+// account's state, never the buyer's query: 503 with a Retry-After.
+const caught = async (p) => { try { await p; return null; } catch (e) { return e; } };
+{
+  globalThis.fetch = async () => jsonRes(402, { title: "Payment Required", detail: "SECRET-UPSTREAM-TEXT" }, { "retry-after": "900" });
+  const e1 = await caught(h("x-search-recent")({ query: "x402" }));
+  ok(e1?.statusCode === 503 && e1.retryAfter === 900 && /retry later/.test(e1.message) && !/query syntax/.test(e1.message) && !e1.message.includes("SECRET-UPSTREAM-TEXT"), `402 -> 503 with X's Retry-After (${e1?.statusCode}, ${e1?.retryAfter})`);
+  globalThis.fetch = async () => jsonRes(402, {});
+  const e2 = await caught(h("x-user")({ username: "coinbase" }));
+  ok(e2?.statusCode === 503 && Number.isInteger(e2.retryAfter) && e2.retryAfter > 0, `402 with no Retry-After -> 503 with the default (${e2?.retryAfter})`);
+  // 429: Retry-After is read before the window's reset time.
+  globalThis.fetch = async () => jsonRes(429, {}, { "retry-after": "42", "x-rate-limit-reset": String(resetAt) });
+  const e3 = await caught(h("x-search-recent")({ query: "x402" }));
+  ok(e3?.statusCode === 503 && e3.retryAfter === 42 && /about 42s/.test(e3.message), `429 with Retry-After -> 503 naming it (${e3?.retryAfter})`);
+  globalThis.fetch = async () => jsonRes(429, { title: "Too Many Requests" }, { "x-rate-limit-reset": String(resetAt) });
+  const e4 = await caught(h("x-search-recent")({ query: "x402" }));
+  ok(e4?.statusCode === 503 && e4.retryAfter >= 100 && e4.retryAfter <= 120, `CONTROL: 429 with only the reset time -> 503 from it (${e4?.retryAfter})`);
+  globalThis.fetch = async () => jsonRes(400, { errors: [{ message: "bad" }] });
+  const e5 = await caught(h("x-search-recent")({ query: "((" }));
+  ok(e5?.statusCode === 400 && e5.retryAfter === undefined, "CONTROL: an upstream 400 is still the buyer's 400, with no Retry-After");
+}
 globalThis.fetch = async () => jsonRes(401, { title: "Unauthorized" });
 await throws(h("x-user")({ username: "coinbase" }), 503, "401 -> 503 not configured", /not configured/);
 globalThis.fetch = async () => jsonRes(403, { title: "Forbidden", detail: "SECRET-UPSTREAM-TEXT" });
