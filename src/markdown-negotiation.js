@@ -13,7 +13,13 @@
 //     <link rel="alternate"> and its Link header.
 //
 // The HTML page carries `Vary: Accept` and the alternate Link header, and its
-// <head> names the copy (ledgerShell's `alternates`).
+// <head> names the copy (ledgerShell's `alternates`). The CDN in front of the
+// site keys a page on its URL alone and does not read Vary on a page, so an
+// HTML copy it kept would be the answer to an agent that asked for markdown:
+// the HTML is sent `CDN-Cache-Control: no-store` (RFC 9213, read by the CDN
+// and by no browser), which keeps it out of the CDN while browsers cache it
+// under its own Cache-Control as before. The `.md` paths are one
+// representation per URL and stay cached at the edge.
 import { createHash } from "node:crypto";
 
 export const MARKDOWN_TYPE = "text/markdown; charset=utf-8";
@@ -35,9 +41,12 @@ export const markdownPathOf = (pagePath) => `${String(pagePath).replace(/\/$/, "
 /** The one alternate a page's <head> names (ledgerShell `alternates`). */
 export const markdownAlternate = (baseUrl, pagePath) => [{ type: "text/markdown", href: `${baseUrl}${markdownPathOf(pagePath)}` }];
 
-/** On the HTML answer: it varies on Accept, and names its markdown copy. */
+/** On the HTML answer: it varies on Accept, stays out of the CDN (which
+ *  does not read Vary on a page), and names its markdown copy. */
+export const CDN_NEGOTIATED_PAGE = "no-store";
 export function markHtmlWithMarkdown(res, pagePath, mdPath = markdownPathOf(pagePath)) {
   res.vary("Accept");
+  res.set("CDN-Cache-Control", CDN_NEGOTIATED_PAGE);
   res.append("Link", `<${mdPath}>; rel="alternate"; type="text/markdown"`);
   return res;
 }

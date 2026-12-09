@@ -2501,7 +2501,10 @@ const SKILL_PACKS_ALL = [
       { name: "character", description: "Who to draw: looks, clothes, colors, age, anything that must stay the same on every page (up to 1,500 characters)", required: true, substitute: "A small red fox with a blue scarf and round glasses, curious and kind" },
       { name: "style", description: "Optional: the art style every page shares (up to 500 characters)", required: false, substitute: "soft watercolor children's book illustration" },
       { name: "scene", description: "The first page's scene, with the character in it (up to 1,500 characters)", required: true, substitute: "The fox reads a book under an oak tree on a sunny afternoon" },
+      { name: "noText", type: "boolean", description: "Optional: true draws the page with no text, captions, signage or lettering, and the next page's request keeps it; same price", required: false },
     ],
+    // noText is listed everywhere but the 402, like the image routes' own.
+    listingOmitsInputs: ["noText"],
     toolSlugs: ["v1-images-pro", "v1-images-edit-pro"],
     answerExample: {
       reference: { step: "v1-images-pro", field: "steps[0].result.data[0].b64_json", mediaType: "image/png" },

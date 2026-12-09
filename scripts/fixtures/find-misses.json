@@ -707,6 +707,10 @@
       "top": "llm"
     },
     {
+      "q": "extract the named companies",
+      "top": "llm"
+    },
+    {
       "q": "map csv headers onto an import schema",
       "top": "csv-schema-map",
       "lead": 2

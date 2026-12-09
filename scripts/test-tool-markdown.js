@@ -178,6 +178,41 @@ try {
     ok(hostile.status === 404 && !(await hostile.text()).includes("zz-script"), "an unknown category catalog is a 404 that echoes nothing");
   }
 
+  // --- behind the CDN ----------------------------------------------------------------
+  // The CDN keys a page on its URL alone and does not read Vary on a page, so
+  // an HTML copy it keeps would be the answer to a request that prefers
+  // markdown. Every page that negotiates on Accept therefore keeps its HTML
+  // out of the CDN (CDN-Cache-Control: no-store) while browsers cache it as
+  // before; the negotiated markdown is private; the .md path, one
+  // representation per URL, is cached at the edge as before.
+  {
+    const cdnHeld = (r) => /(^|,\s*)no-store(\s*,|$)/i.test(r.headers.get("cdn-cache-control") || "");
+    const pages = ["/tools/hash", "/tools", `/tools/category/${rows[0].category}`];
+    const sitemap = await (await get("/sitemap.xml")).text();
+    const g = /<loc>https:\/\/agent402\.tools\/guides\/([a-z0-9-]+)<\/loc>/.exec(sitemap)?.[1];
+    if (g) pages.push(`/guides/${g}`);
+    const wiki = new Set(readdirSync(new URL("../wiki", import.meta.url)).filter((f) => f.endsWith(".md")).map((f) => f.slice(0, -3)));
+    const d = [...sitemap.matchAll(/<loc>https:\/\/agent402\.tools\/docs\/([A-Za-z0-9-]+)<\/loc>/g)].map((m) => m[1]).find((x) => wiki.has(x));
+    if (d) pages.push(`/docs/${d}`);
+    ok(pages.length === 5, `a tool, the catalog, a category, a guide and a doc page are read (${pages.join(", ")})`);
+    const wrong = [];
+    for (const p of pages) {
+      const h = await get(p, BROWSER);
+      if (!(h.status === 200 && isHtml(h) && varies(h) && cdnHeld(h) && /public/.test(h.headers.get("cache-control") || ""))) wrong.push(`${p} html`);
+      const m = await get(p, MD);
+      if (!(m.status === 200 && isMd(m) && varies(m) && /^private/.test(m.headers.get("cache-control") || ""))) wrong.push(`${p} markdown`);
+    }
+    ok(wrong.length === 0, `each negotiating page's HTML varies on Accept, stays public for browsers and is kept out of the CDN; its markdown varies on Accept and is private (${wrong.join("; ") || "all"})`);
+    const file = await get("/tools/hash.md");
+    ok(file.status === 200 && !file.headers.get("cdn-cache-control") && /public/.test(file.headers.get("cache-control") || ""), "control: the .md path is one representation per URL and stays cached at the edge");
+    const home = await get("/pricing", BROWSER);
+    ok(home.status === 200 && isHtml(home) && !home.headers.get("cdn-cache-control"), "control: a page that does not negotiate stays cached at the edge");
+    // The not-found page answers HTML or JSON by Accept, so it varies on Accept too.
+    const nf = await get("/no-such-page-here", BROWSER);
+    const nfJson = await get("/no-such-page-here", "application/json");
+    ok(nf.status === 404 && isHtml(nf) && varies(nf) && nfJson.status === 404 && /json/.test(nfJson.headers.get("content-type") || "") && varies(nfJson), "the not-found page, answered HTML or JSON by Accept, varies on Accept");
+  }
+
   // --- guides and docs ------------------------------------------------------------
   {
     const sitemap = await (await get("/sitemap.xml")).text();

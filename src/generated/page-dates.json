@@ -156,7 +156,7 @@
     "src/tools/image-child.js": "2026-11-09",
     "src/tools/image-codecs.js": "2026-12-04",
     "src/tools/image-describe-kit.js": "2026-12-05",
-    "src/tools/image-gen-kit.js": "2026-12-08",
+    "src/tools/image-gen-kit.js": "2026-12-09",
     "src/tools/image-headers.js": "2026-12-04",
     "src/tools/image-heif-worker.js": "2026-11-29",
     "src/tools/image-heif.js": "2026-11-29",
@@ -182,7 +182,7 @@
     "src/tools/llm-context-kit.js": "2026-12-07",
     "src/tools/llm-gateway-kit.js": "2026-12-08",
     "src/tools/llm-gemini-kit.js": "2026-11-24",
-    "src/tools/llm-images-fast-kit.js": "2026-12-08",
+    "src/tools/llm-images-fast-kit.js": "2026-12-09",
     "src/tools/llm-kit.js": "2026-12-07",
     "src/tools/llm-messages-kit.js": "2026-12-08",
     "src/tools/llm-responses-kit.js": "2026-12-04",
@@ -204,6 +204,7 @@
     "src/tools/network-kit.js": "2026-12-05",
     "src/tools/network-kit2.js": "2026-12-07",
     "src/tools/nft-market-kit.js": "2026-12-04",
+    "src/tools/no-text-option.js": "2026-12-09",
     "src/tools/ocr-kit.js": "2026-12-05",
     "src/tools/office-kit.js": "2026-11-21",
     "src/tools/office-ops.js": "2026-11-04",
@@ -640,7 +641,7 @@
     },
     "/skills/character-sheet": {
       "published": "2026-12-07",
-      "modified": "2026-12-08"
+      "modified": "2026-12-09"
     },
     "/skills/cheapest-rail": {
       "published": "2026-07-03",
