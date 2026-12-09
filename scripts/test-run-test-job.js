@@ -189,6 +189,11 @@ ok(/const before = untracked\(\);/.test(readFileSync(RUNNER, "utf8")) && /filter
 ok(evalIf(undefined, false) === true && evalIf(undefined, true) === false, "a step with no if: runs only while nothing has failed");
 ok(evalIf("failure()", true) === true && evalIf("failure()", false) === false && evalIf("${{ always() }}", true) === true, "failure() and always() read the job state");
 ok(evalIf("steps.x.outputs.y == 'true'", false) === null, "an if: the runner does not know reads null, not true");
+ok(evalIf("github.ref != 'refs/heads/main'", false) === true && evalIf("github.ref != 'refs/heads/main'", true) === false && evalIf("github.ref == 'refs/heads/main'", false) === false,
+  "a step kept off main runs locally (a local run is never main), one for main only does not, and neither runs after a failure");
+{ const rule = SKIP_RULES.find((r) => r.id === "live-purchase");
+  ok(!!rule && rule.match({ env: { BURNER_KEY: "${{ secrets.BURNER_KEY }}" } }) && !rule.match({ env: { BURNER_KEY: "" } }) && !rule.match({ env: {} }),
+    "the live-purchase rule skips a step that maps the burner's key, never one that blanks it"); }
 ok(fillExpressions("${{ secrets.A_KEY }}", { env: { A_KEY: "v" } }) === "" && fillExpressions("${{ secrets.A_KEY }}", { withSecrets: true, env: { A_KEY: "v" } }) === "v", "a secret reads blank unless --with-secrets");
 ok(fillExpressions("${{ github.event.pull_request.head.repo.fork && '1' || '' }}") === "1" && fillExpressions("${{ github.event.pull_request.head.repo.fork && '1' || '' }}", { withSecrets: true }) === "", "a secretless run is the fork-PR run; --with-secrets is the push run");
 ok(fillExpressions("${{ runner.os }}-${{ github.sha }}") === "-", "every other expression reads blank");
