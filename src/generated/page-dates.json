@@ -314,7 +314,7 @@
     "src/weather-page.js": "2026-12-04",
     "src/webhooks.js": "2026-12-03",
     "src/what-is-mpp.js": "2026-12-03",
-    "src/what-is-x402.js": "2026-12-03",
+    "src/what-is-x402.js": "2026-12-08",
     "src/wholesale-page.js": "2026-12-03",
     "src/wholesale.js": "2026-11-24",
     "src/workflows.js": "2026-12-05",
@@ -446,7 +446,7 @@
     },
     "/guides/content-pipeline": {
       "published": "2026-11-07",
-      "modified": "2026-12-07"
+      "modified": "2026-12-08"
     },
     "/guides/create-agent-wallet": {
       "published": "2026-07-03",
