@@ -148,7 +148,7 @@ t node scripts/test-operator-seed.js
 # "MPP self-registration probe hint (optional path/method: validated, probed, kept only on success, persisted with the seed - offline)"
 t node scripts/test-mpp-index-hint.js
 
-# @step 3: Offline suites (172 scripts, one process each)
+# @step 3: Offline suites (174 scripts, one process each)
 # Tollbooth CLI settles x402 + MPP from env (real CLI process vs stub facilitator; mppx + @x402/fetch buys settle once each; misconfig fails closed)
 t node scripts/test-tollbooth-cli.js
 # Tollbooth init: one command writes a 0600 config (fresh secret and admin token, refusals for a payTo without a facilitator and a root listing) that boots with --config (bots 402, browsers proxied free, the environment wins); a listed gate serves /.well-known/x402, answers the index probe and router 402, and the index's manifest reader lists it (real CLI process vs stub facilitator)
@@ -314,6 +314,10 @@ t node scripts/test-sync-dev-branch.js
 t node scripts/test-snare-verdict.js
 # merge-on-green.sh --outside-review refuses when the outside reviewer's summary of the SHA it merges lists ANY item under "To fix before merging", any severity; a summary in neither known form refuses (fixture comments - offline)
 t node scripts/test-outside-review-summary.js
+# merge-on-green runs only from a checkout at the tested head (its own directory resolved, never /dev/fd), and refuses at once when our PR's head has no push-event run (offline, stubbed gh and git)
+t node scripts/test-merge-on-green-checkout.js
+# Deploy and publish secrets are read only by jobs under the production environment; canary and test keys stay repository-wide (offline)
+t node scripts/test-deploy-secrets-environment.js
 # Free tier is an allowlist: a tool on no list is wallet-only by default (offline)
 t node scripts/test-free-tier-allowlist.js
 # Flagship answers carry an additive next call (search -> answer, plan -> execute) - offline

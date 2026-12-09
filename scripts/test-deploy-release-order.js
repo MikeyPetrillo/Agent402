@@ -223,21 +223,33 @@ ok(!pub.some((n) => /MCP Registry/.test(n)) && Boolean(registryStep), "the MCP R
 }
 
 // The consumer-install audit reads the npm registry and its advisory feed, so
-// it runs in the publish gate only (a release), never in a lane the deploy
-// waits on: a new upstream advisory or an unreadable registry never holds a
-// deploy or a hotfix. Its lane scripts are read too (scripts/ci/lanes/).
+// its full run is in the publish gate only (a release), never in a lane the
+// deploy waits on: a new upstream advisory or an unreadable registry never holds
+// a deploy or a hotfix. It also runs as a dry run on dev-branch pushes, so an
+// unbumped README is found before the release (2.27.3 found one only at
+// release): one lane step, skipped on main (where the deploy waits on the lane),
+// with PACKAGE_AUDIT_DRY_RUN=1 so an advisory warns there. Its lane scripts are
+// read too (scripts/ci/lanes/).
 {
   const AUDIT = "scripts/test-package-audit.js";
   const where = [];
   for (const [jn, job] of Object.entries(wf.jobs || {})) {
-    for (const st of job.steps || []) if (String(st.run || "").split("\n").some((l) => !/^\s*#/.test(l) && l.includes(AUDIT))) where.push(jn);
+    for (const st of job.steps || []) if (String(st.run || "").split("\n").some((l) => !/^\s*#/.test(l) && l.includes(AUDIT))) where.push({ job: jn, step: st });
   }
-  ok(where.length === 1 && where[0] === "publish-gate", `${AUDIT} runs in the publish gate only (${where.join(", ") || "nowhere"})`);
+  const full = where.filter((w) => String(w.step.env?.PACKAGE_AUDIT_DRY_RUN ?? "") !== "1");
+  const dry = where.filter((w) => String(w.step.env?.PACKAGE_AUDIT_DRY_RUN ?? "") === "1");
+  ok(full.length === 1 && full[0].job === "publish-gate", `${AUDIT} runs in full in the publish gate only (${full.map((w) => w.job).join(", ") || "nowhere"})`);
   const gateIf = String(wf.jobs?.["publish-gate"]?.if || "");
   ok(/needs\.markers\.outputs\.publish == 'true'/.test(gateIf), "the publish gate runs only on a release (the [publish] marker or a publish dispatch)");
   const deployNeeds = [].concat(wf.jobs?.deploy?.needs || []);
   const laneJobs = deployNeeds.filter((n) => n !== "publish-gate" && n !== "publish");
-  ok(laneJobs.every((n) => !where.includes(n)), "no job the deploy needs besides the gate and publish runs the audit");
+  ok(laneJobs.every((n) => !full.some((w) => w.job === n)), "no job the deploy needs besides the gate and publish runs the full audit");
+  ok(dry.length === 1 && /^test(-|$)/.test(dry[0].job), `the dry run is one step in a test lane (${dry.map((w) => w.job).join(", ") || "nowhere"})`);
+  const dryIf = String(dry[0]?.step.if || "");
+  ok(/github\.ref != 'refs\/heads\/main'/.test(dryIf), `the dry run is skipped on main, where the deploy waits on its lane (if: ${dryIf || "none"})`);
+  // The lane runs on a dev-branch push, so the dry run reaches every one.
+  const laneIf = String(wf.jobs?.[dry[0]?.job]?.if || "");
+  ok(/github\.event_name == 'push' && \(github\.ref == 'refs\/heads\/main' \|\| github\.ref == 'refs\/heads\/claude\/sweet-brown-i99jl3'\)/.test(laneIf), "the dry run's lane runs on every dev-branch push");
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
