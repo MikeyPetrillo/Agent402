@@ -11,7 +11,7 @@ MCP server for [Agent402](https://agent402.tools), the applied layer of Agentic 
 One command sets it up for Claude Code, Codex, Cursor and OpenCode:
 
 ```
-npx -y agent402-mcp@0.22.0 init
+npx -y agent402-mcp@0.22.1 init
 ```
 
 Requires Node.js 22 or later.
@@ -21,10 +21,10 @@ It finds the clients on your computer, shows the exact change for each (a `claud
 **Claude Code (including in the desktop app) with no `claude` command on the PATH.** `init` writes the user-level `agent402` entry in Claude Code's own `~/.claude.json` itself, when that file exists (on Windows it runs `npx` through `cmd /c`). Run the `init` line above, then quit and restart the app. Claude Desktop's chat reads `claude_desktop_config.json` instead, which `init` and `upgrade` do not edit: add the entry there by hand (see Claude Desktop below). To move an existing entry to a new version, keeping its settings (the wallet key and spend caps in its `env` are kept and never printed):
 
 ```
-npx -y agent402-mcp@0.22.0 upgrade
+npx -y agent402-mcp@0.22.1 upgrade
 ```
 
-It shows the change, backs up `~/.claude.json`, replaces it in one step, and runs the new version once with `--version` so the first launch after the upgrade has nothing to download (the app waits on that download otherwise; to do it by hand, run `npx -y agent402-mcp@0.22.0 --version` once before restarting). Then quit and restart the app. `--yes` makes the change without asking.
+It shows the change, backs up `~/.claude.json`, replaces it in one step, and runs the new version once with `--version` so the first launch after the upgrade has nothing to download (the app waits on that download otherwise; to do it by hand, run `npx -y agent402-mcp@0.22.1 --version` once before restarting). Then quit and restart the app. `--yes` makes the change without asking.
 
 With `--wallet` it also makes a new spending wallet on this computer, stored like `wallet new` below, and prints its address (not its key) and how to fund it with a small USDC balance on Base. It never asks for a key you already have, never replaces one already stored, and gives no funding address for a key it did not make. A key file in a config folder other users can write, or one open to other users, is never read. Without a wallet, the free tools run. The spend caps stay as the package sets them.
 
@@ -33,27 +33,27 @@ Or pick one setup by hand. Both run locally through `npx`.
 **1. Free, no wallet.** Pure-CPU tools (no outbound calls, keys or models) run free. Each call solves a proof-of-work puzzle with your CPU, typically well under a second on a laptop. Tools that reach the network or a model ask for a wallet.
 
 ```
-claude mcp add agent402 -s user -- npx -y agent402-mcp@0.22.0
+claude mcp add agent402 -s user -- npx -y agent402-mcp@0.22.1
 ```
 
-Codex: `codex mcp add agent402 -- npx -y agent402-mcp@0.22.0`, or in `~/.codex/config.toml`:
+Codex: `codex mcp add agent402 -- npx -y agent402-mcp@0.22.1`, or in `~/.codex/config.toml`:
 
 ```toml
 [mcp_servers.agent402]
 command = "npx"
-args = ["-y", "agent402-mcp@0.22.0"]
+args = ["-y", "agent402-mcp@0.22.1"]
 ```
 
 OpenCode, in `~/.config/opencode/opencode.json`:
 
 ```json
-{ "mcp": { "agent402": { "type": "local", "command": ["npx", "-y", "agent402-mcp@0.22.0"], "enabled": true } } }
+{ "mcp": { "agent402": { "type": "local", "command": ["npx", "-y", "agent402-mcp@0.22.1"], "enabled": true } } }
 ```
 
 **2. Paid, with a wallet.** Paid tools are settled in USDC on each call. Run setup once:
 
 ```
-npx -y agent402-mcp@0.22.0 setup
+npx -y agent402-mcp@0.22.1 setup
 ```
 
 It asks for the wallet's private key (the input is hidden), stores it in your OS keychain (the macOS Keychain, Windows Credential Manager, or the Secret Service on Linux through `secret-tool`; elsewhere a file readable only by your user, with a warning), and prints the config for Claude Code, Claude Desktop and Cursor. That config needs no `AGENT_KEY`: the server reads the stored key whenever `AGENT_KEY` is not set. It sets no daily cap: no daily budget is written or applied by default, and setup prints one line showing how to add `AGENT402_MAX_USD_PER_DAY` if you want one. Fund the wallet with USDC on Base. A Base payment needs no ETH: you sign an authorization and the facilitator pays the network fee.
@@ -61,7 +61,7 @@ It asks for the wallet's private key (the input is hidden), stores it in your OS
 No wallet yet? Make one on this computer:
 
 ```
-npx -y agent402-mcp@0.22.0 wallet new
+npx -y agent402-mcp@0.22.1 wallet new
 ```
 
 It makes a new wallet key, stores it the same way (the key is never shown), and prints the wallet's address and the same config. Send a few dollars of USDC on Base to that address, no ETH needed. It never replaces a key already stored.
@@ -73,7 +73,7 @@ Or put the key in the config instead (with or without the `0x` prefix):
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.22.0"],
+      "args": ["-y", "agent402-mcp@0.22.1"],
       "env": { "AGENT_KEY": "0xYOUR_PRIVATE_KEY" }
     }
   }
@@ -84,7 +84,7 @@ Or put the key in the config instead (with or without the `0x` prefix):
 
 Use `SOLANA_AGENT_KEY` instead for USDC on Solana. Each call is capped at $5 by default to protect your wallet (`AGENT402_MAX_PER_CALL`, `0` or `off` turns it off); there is no session budget unless you set `AGENT402_BUDGET`, and no daily or monthly cap unless your config sets `AGENT402_MAX_USD_PER_DAY` or `AGENT402_MAX_USD_PER_MONTH` (these two hold across restarts). No daily budget is written or applied by default, for a new setup or an existing one: the config `setup` and `wallet new` print has no cap, they print one line showing how to set `AGENT402_MAX_USD_PER_DAY`, and a server with no daily cap says so in one line when it starts.
 
-Claude Code with a wallet: run `npx -y agent402-mcp@0.22.0 setup` once, then `claude mcp add agent402 -s user -- npx -y agent402-mcp@0.22.0`. The key stays in the OS keychain (the macOS Keychain, Windows Credential Manager, or the Secret Service on Linux; a file readable only by your user, mode 0600, where none of those is available) and never appears on a command line, so it is not kept in your shell history.
+Claude Code with a wallet: run `npx -y agent402-mcp@0.22.1 setup` once, then `claude mcp add agent402 -s user -- npx -y agent402-mcp@0.22.1`. The key stays in the OS keychain (the macOS Keychain, Windows Credential Manager, or the Secret Service on Linux; a file readable only by your user, mode 0600, where none of those is available) and never appears on a command line, so it is not kept in your shell history.
 Use a new wallet holding only a few dollars of USDC, never your main wallet.
 
 Advanced setup (chains, MPP, error codes, the hosted connector) is in [Advanced](#advanced).
@@ -204,7 +204,7 @@ are in. In `claude_desktop_config.json`:
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.22.0"],
+      "args": ["-y", "agent402-mcp@0.22.1"],
       "env": { "AGENT402_INPUT_DIRS": "/Users/you/Pictures/agent402" }
     }
   }
