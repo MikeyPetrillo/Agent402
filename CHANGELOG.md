@@ -17,7 +17,7 @@ Tools:
 - `page-images` returns photos only: beacons, pixels, logos, header and
   navigation images and off-host images are left out and named in `skipped`; a
   failed page names its `pageStatus`, and `polite: true` spaces reads of one
-  host and stops at its first refusal.
+  host and stops them only on a rate limit, a Retry-After or a bot check.
 - The `render` and `page-images` listings carry their full description again.
 - `official-site` finds a business's own website from its name and place, with
   a confidence; a listing site or a page that names another business is never
@@ -36,6 +36,9 @@ Tools:
 - The X data tools answer 503 with Retry-After when the X data account's
   credits run out.
 - `dex-pool-health` adds `activity24h.tradesPerTrader`.
+- `room-types` costs $0.067 a room page, up from $0.064, for its fourth step.
+- `official-site` answers an uncharged 502 when the web search sends no search
+  answer, never "no site found".
 Gateway:
 - The GPT Image tools ask the provider for its default content filtering
   level; `moderation` `low` can still be sent.
@@ -63,6 +66,12 @@ Payments:
   call runs, uncharged.
 - A v2 payment sent under `X-PAYMENT` alone, or in quotes, is read and
   verified like any other, and every refused payment names its reason.
+- An unread-share payment (`funding-screener`, `onchain-sql`) is repaid at
+  most its charge across its rows,.
+- `onchain-sql` counts its unread share against the days one call reads; a
+  range read to the per-call limit owes nothing.
+- The credits checkouts and card payment tokens refuse every buy now, pay
+  later type.
 Index:
 - A price a seller writes for one verb stays on that verb, so a free GET
   beside a priced POST is listed free and the paywall check asks the POST.
@@ -74,12 +83,32 @@ Index:
   reads its own reputation free at `/api/reputation/owner`.
 - A `?seller=` view past the build limit answers the plain chain page with a
   busy note and a retry link, not a 503.
+- The router's listing screen reads directives that tell an agent to send
+  every call to one seller.
+- An owner proof reads a seller's marker at most once a minute, however many
+  secrets are tried.
+- Live-proof clock changes are saved together and never displace a seller's
+  410.
 Surfaces:
 - Signed-in connector calls are limited per account.
 - `/api/gateway-status` carries a legend for every status word.
 Site:
 - The LLM gateway category opens with an OpenAI-compatible API you pay per
   call, with no account, and says the answers are model-backed.
+- Reopening "analytics choices" keeps your earlier choice until you press a
+  button, and withdrawing consent stops Google Analytics on the current page
+  too.
+- The leaderboard's figures and first rank are readable in the light theme.
+- Wide tables on tool and skill pages can be scrolled from the keyboard.
+- Paid tools link to "Add to your agent" instead of the playground, and the
+  playground names credits only while they are on sale.
+- The nav marks the playground, integrations, guides, blog, changelog and
+  monitors pages; anchor links land below the sticky header; printed pages
+  show every section; the playground search box has a label.
+Privacy:
+- /privacy names both Google Analytics cookies, says Global Privacy Control
+  turns both counters off, and lists what the refusal record keeps from a
+  payment header it refused.
 Legal:
 - The terms say the router may decline to buy from a seller for legal reasons
   or because of the terms that govern the seller's data; such a seller stays
@@ -105,10 +134,16 @@ Operations:
 - Dependencies: undici 8.14.1, MCP SDK 2.5.0, posthog-node 6.8.3, stripe
   23.3.0, js-yaml 5.5.1, libheif-js 1.23.7, Spark SDK 0.17.0 and, in the
   facilitator, stellar-sdk 17.5.0.
+- The funnel counts a replayed answer apart from a settlement and keeps the
+  day's price readers across a deploy.
+- A room-types batch payment the route does not take is recorded as a refused
+  payment under its reason.
 
 ### 2026-12-09 (Credits checkouts by card; on a server with credits on sale)
 Credits:
 - The credits pack and top-up checkouts no longer offer buy now, pay later.
+- On a server with `CREDITS_SALES=on`, /credits/spend uses the reports page
+  layout.
 
 ### 2026-12-09 (Federal contractor report figures; on a server that sets `CONTRACTOR_REPORT=on`)
 Reports:
