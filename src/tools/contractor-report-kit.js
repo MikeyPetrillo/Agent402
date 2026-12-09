@@ -448,8 +448,9 @@ export function placeFiscalYearTable(prose, table, citeN = null) {
 }
 // A record field the model filled with a placeholder ("?", none given (\"?\")).
 const PLACEHOLDER_FIELD = /^\s*(?:[-*+]\s+|\d+\.\s+)?(?:\*\*)?[A-Za-z][A-Za-z /-]{0,40}:(?:\*\*)?\s*(?:none given|not given|n\/a|unknown)?\s*\(?\s*["'\u201c\u201d]?\?["'\u201c\u201d]?\s*\)?\s*\.?\s*$/i;
-// A party named by its UEI alone: "Recipient: UEI ABC123DEF456".
-const UEI_ONLY = /^(\s*(?:[-*+]\s+|\d+\.\s+)?(?:\*\*)?(?:recipient|sub-awardee|subawardee|prime recipient|awardee)(?:\*\*)?:(?:\*\*)?\s*)(?:\*\*)?UEI\s+([A-Za-z0-9]{12})(?:\*\*)?\s*\.?\s*$/i;
+// A party named by its UEI alone: "Recipient: UEI ABC123DEF456". Its tail is
+// one class ([\s.]*), so trailing spaces are read in one pass.
+const UEI_ONLY = /^(\s*(?:[-*+]\s+|\d+\.\s+)?(?:\*\*)?(?:recipient|sub-awardee|subawardee|prime recipient|awardee)(?:\*\*)?:(?:\*\*)?\s*)(?:\*\*)?UEI\s+([A-Za-z0-9]{12})(?:\*\*)?[\s.]*$/i;
 /** The model's prose with no placeholder field line and no party named by a
  *  UEI alone: such a line is given the name the records hold for that UEI,
  *  or dropped when they hold none. Run before the markup filter. */
