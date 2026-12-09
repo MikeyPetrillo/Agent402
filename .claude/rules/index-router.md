@@ -287,10 +287,11 @@ Loaded when an index, discovery, router or buyer file is read.
   status starts nothing; any proof clears the clock; a route we never asked is never dropped by it; at most
   `PROOF_CLOCKS_MAX` (a quarter of the mark store) clocks are held, past which none starts
   (`scripts/test-index-live-proof.js`, a fake clock).
-- **A price belongs to its verb:** a manifest price, or the path's payment terms, written for named verbs is
-  lent only to a row of one of those verbs (`pathPriceFitsRow`), and a single manifest entry fills only the
-  OpenAPI row of its own verb with price, terms and contract (another verb takes its words); never onto a
-  row the seller marks `paid: false`. The paywall probe never picks a `paid: false` row
+- **A price belongs to its verb:** a manifest price written for named verbs is lent only to a row of one of
+  those verbs (`pathPriceFitsRow`; the path's chains are still lent), and a single manifest entry whose verb
+  a row on the path holds fills only that row with price, terms and contract (another verb takes its words;
+  an inferred verb, or one no row holds, fills every row as before); never a price onto a row the seller
+  marks `paid: false`. The paywall probe never picks a `paid: false` row
   (`isPaywallCandidate`; `scripts/test-index-method-price.js`).
 - **Operator removal of one route:** `POST /__operator/sellers/remove-route` (`removeSellerRoute`) sets a
   `410` gone mark on one listed route and drops its row; refused for a route the origin declares (or a row

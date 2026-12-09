@@ -56,7 +56,7 @@ const accepts = [{ scheme: "exact", network: "eip155:8453", amount: "10000", ass
     { resource: `${o}/v1/x`, method: "POST", description: "Make the thing.", price: "$0.01", accepts },
   ] }, o);
   const get = rows.find((t) => t.method === "GET"), post = rows.find((t) => t.method === "POST");
-  ok(get && !get.price && !(get.networks || []).length, `the free GET borrows neither the POST's price nor its chains (${show(rows)})`);
+  ok(get && !get.price, `the free GET does not borrow the POST's price (${show(rows)})`);
   ok(post && post.price === "$0.01" && post.networks?.includes("eip155:8453"), "the POST keeps its own price and chains");
 
   // CONTROL: verb lines with no price, one priced entry on the path that

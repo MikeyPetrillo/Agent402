@@ -4530,7 +4530,6 @@ function pathRecordWith(earlier, entry, path) {
     priceMethods: entry.price ? (entry.priceMethods || null) : (earlier?.price ? (earlier.priceMethods || null) : null),
     slug,
     pay: carriesChains(entry.pay) ? entry.pay : (earlier?.pay || null),
-    payMethods: carriesChains(entry.pay) ? (entry.priceMethods || null) : (earlier?.pay ? (earlier.payMethods || null) : null),
   };
 }
 /** May row `t` take the path's kept price? Not when the price was written
@@ -4736,8 +4735,7 @@ function manifestRowsPass(manifest, originUrl, exampleOf, wideKeys, seen) {
     if ((!t.name || t.name === t.route || String(t.name).startsWith("/")) && meta.name) t.name = meta.name;
     if (!t.description && meta.description) t.description = String(meta.description).slice(0, 400);
     if ((!t.slug || t.slug === t.route) && meta.slug) t.slug = meta.slug;
-    // The path's payment terms follow the same verb rule as its price.
-    if (pathPriceFitsRow({ priceMethods: meta.payMethods }, t)) adoptPathPayment(t, meta.pay);
+    adoptPathPayment(t, meta.pay);
   }
   // A price in the seller's OWN manifest is an origin declaration, exactly like
   // one in their openapi.json, and must be marked as such: `originDeclaredPrice`
@@ -5025,10 +5023,13 @@ export function mergeManifestIntoTools(manifestTools = [], existing = []) {
       // path (OpenAPI often lists GET+POST). Adding nothing keeps the 16→30
       // guard; enriching only the first row left sibling methods thin.
       // The entry's price and terms go only onto the row of the verb it
-      // names; a row of another verb on the path takes its words alone. An
-      // entry whose verb we inferred (it named none) fills every row.
+      // names when a row of that verb is on the path; a row of another verb
+      // takes its words alone. An entry whose verb we inferred (it named
+      // none), or whose verb no row on the path holds (a defaulted verb the
+      // observed rows correct), fills every row as before.
       const e0 = entries[0];
-      const entryVerb = e0.methodInferred ? null : String(e0.method || "GET").toUpperCase();
+      const named = e0.methodInferred ? null : String(e0.method || "GET").toUpperCase();
+      const entryVerb = named && indices.some((i) => String(existing[i].method || "GET").toUpperCase() === named) ? named : null;
       for (const i of indices) {
         const rowVerb = String(existing[i].method || "GET").toUpperCase();
         enrich(existing[i], e0, entryVerb != null && rowVerb !== entryVerb && !existing[i].methodInferred);
