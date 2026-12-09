@@ -1156,7 +1156,7 @@ export function poolHealthScore({ liq, trades, buyTradeShare, recent, ageDays })
   const w = sum(used.map((k) => POOL_SCORE_WEIGHTS[k]));
   return { score: w > 0 ? Math.round(sum(used.map((k) => components[k] * POOL_SCORE_WEIGHTS[k])) / w) : null, components };
 }
-const POOL_METHOD = "healthScore.score is the weighted mean of the components measured (weights: depth 35, activity 20, balance 15, wallets 15, age 15; a component that cannot be measured reads null and the weights of the rest are used): depth = (log10(liquidity in USD) - 4) / 3, so $10K scores 0 and $10M or more 100; activity = log10(1 + the day's trades) / 3, so 999 trades or more score 100; balance = 1 - |buy share of the day's trades - 50%| / 50% (20 trades or more); wallets = 1 - the top wallet's share of the latest trades / 50% (30 trades or more read); age = pool age in days / 90; each clamped to 0-1 and shown x 100. liquidityTier bands the pool's liquidity (thin under $50K, shallow to $500K, moderate to $5M, deep to $50M, very-deep beyond); activity24h.tier bands the day's trade count (none, low under 100, moderate under 1,000, high under 10,000, very-high beyond); turnover24h is the day's volume over liquidity; buySellRatio is buys over sells. recentTrades: p90ToMedian and largestToMedian compare trade sizes with the median trade; largestShareOfLiquidityPct is the largest trade over liquidity; buyVolumeSharePct is buy volume over all recent volume; topWalletTradeSharePct and repeatWalletTradeSharePct are shares of the trades that name a wallet. priceImpactEstimate: d / (liquidity / 2 + d) for a trade of d, a constant-product approximation from total liquidity (a concentrated-liquidity pool trades tighter near the current price). Flags: thin-liquidity (under $50K), new-pool (under 7 days), high-churn (turnover above 5), one-sided-flow (over 80% of 20+ trades on one side), wallet-concentration (one wallet above 25% of 30+ trades), repeat-wallet-flow (wallets trading 3+ times above 60% of 30+ trades), no-recent-trades.";
+const POOL_METHOD = "healthScore.score is the weighted mean of the components measured (weights: depth 35, activity 20, balance 15, wallets 15, age 15; a component that cannot be measured reads null and the weights of the rest are used): depth = (log10(liquidity in USD) - 4) / 3, so $10K scores 0 and $10M or more 100; activity = log10(1 + the day's trades) / 3, so 999 trades or more score 100; balance = 1 - |buy share of the day's trades - 50%| / 50% (20 trades or more); wallets = 1 - the top wallet's share of the latest trades / 50% (30 trades or more read); age = pool age in days / 90; each clamped to 0-1 and shown x 100. liquidityTier bands the pool's liquidity (thin under $50K, shallow to $500K, moderate to $5M, deep to $50M, very-deep beyond); activity24h.tier bands the day's trade count (none, low under 100, moderate under 1,000, high under 10,000, very-high beyond); turnover24h is the day's volume over liquidity; buySellRatio is buys over sells; tradesPerTrader is the day's trades over the day's distinct trading wallets (null when the source names no trader count), so a high figure means few wallets making many trades. recentTrades: p90ToMedian and largestToMedian compare trade sizes with the median trade; largestShareOfLiquidityPct is the largest trade over liquidity; buyVolumeSharePct is buy volume over all recent volume; topWalletTradeSharePct and repeatWalletTradeSharePct are shares of the trades that name a wallet. priceImpactEstimate: d / (liquidity / 2 + d) for a trade of d, a constant-product approximation from total liquidity (a concentrated-liquidity pool trades tighter near the current price). Flags: thin-liquidity (under $50K), new-pool (under 7 days), high-churn (turnover above 5), one-sided-flow (over 80% of 20+ trades on one side), wallet-concentration (one wallet above 25% of 30+ trades), repeat-wallet-flow (wallets trading 3+ times above 60% of 30+ trades), no-recent-trades.";
 const unknownPool = (network, pool) => bad(`No pool "${pool}" is tracked on network "${network}" - check the network id and the pool address`, 422);
 const dexPoolHealth = {
   route: "GET /api/dex-pool-health",
@@ -1184,7 +1184,7 @@ const dexPoolHealth = {
         network: "eth", pool: "0x88e6a0c2ddd26feeb64f039a2c41296fcb3f5640", name: "WETH / USDC 0.05%", dex: "uniswap_v3", ageDays: 1783,
         healthScore: { score: 98, components: { depth: 100, activity: 100, balance: 100, wallets: 87, age: 100 } },
         liquidityTier: "very-deep", turnover24h: 1.36,
-        activity24h: { tier: "high", buyTradeSharePct: 50.18, buyerSharePct: 48.08, buySellRatio: 1.01 },
+        activity24h: { tier: "high", buyTradeSharePct: 50.18, buyerSharePct: 48.08, buySellRatio: 1.01, tradesPerTrader: 3.42 },
         tradesRead: true, recentTrades: { count: 300, windowMinutes: 96, p90ToMedian: 22.39, largestToMedian: 278.18, largestShareOfLiquidityPct: 0.67, buyVolumeSharePct: 47.3, uniqueWallets: 168, topWalletTradeSharePct: 6.33, repeatWalletTradeSharePct: 38.67, anomalous: 0 },
         priceImpactEstimate: { per1kUsdPct: 0.0026, per10kUsdPct: 0.0261, method: "constant product; see method" },
         flags: [],
@@ -1219,7 +1219,7 @@ const dexPoolHealth = {
     return answerOnce(`pool|${poolKey}`, reads, () => {
     const liq = num(a.reserve_in_usd), vol = num(a.volume_usd?.h24);
     const tx = a.transactions?.h24 || {};
-    const buys = num(tx.buys) ?? 0, sells = num(tx.sells) ?? 0, buyers = num(tx.buyers), sellers = num(tx.sellers);
+    const buys = num(tx.buys) ?? 0, sells = num(tx.sells) ?? 0, buyers = num(tx.buyers), sellers = num(tx.sellers), traders = num(tx.unique_traders);
     const created = Date.parse(a.pool_created_at);
     const ageDays = Number.isFinite(created) ? Math.max(0, Math.floor((Date.now() - created) / 86_400_000)) : null;
     const turnover = liq > 0 && vol != null ? vol / liq : null;
@@ -1269,7 +1269,7 @@ const dexPoolHealth = {
       network, pool: a.address ?? pool, name: a.name ?? null, dex: reads[0].data.data.relationships?.dex?.data?.id ?? null, ageDays,
       healthScore: poolHealthScore({ liq, trades: buys + sells, buyTradeShare, recent, ageDays }),
       liquidityTier: tierOf(LIQUIDITY_TIERS, liq), turnover24h: round(turnover, 2),
-      activity24h: { tier: tierOf(ACTIVITY_TIERS, buys + sells), buyTradeSharePct: round(buyTradeShare, 2), buyerSharePct: buyers != null && sellers != null ? round(share(buyers, buyers + sellers), 2) : null, buySellRatio: sells > 0 ? round(buys / sells, 2) : null },
+      activity24h: { tier: tierOf(ACTIVITY_TIERS, buys + sells), buyTradeSharePct: round(buyTradeShare, 2), buyerSharePct: buyers != null && sellers != null ? round(share(buyers, buyers + sellers), 2) : null, buySellRatio: sells > 0 ? round(buys / sells, 2) : null, tradesPerTrader: traders > 0 ? round((buys + sells) / traders, 2) : null },
       tradesRead, recentTrades: recent,
       priceImpactEstimate: { per1kUsdPct: impact(1_000), per10kUsdPct: impact(10_000), method: "constant product; see method" },
       flags,

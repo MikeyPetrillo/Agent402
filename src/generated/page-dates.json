@@ -179,7 +179,7 @@
     "src/tools/linkedin-article-kit.js": "2026-12-04",
     "src/tools/listing-domains.js": "2026-12-08",
     "src/tools/llm-context-kit.js": "2026-12-07",
-    "src/tools/llm-gateway-kit.js": "2026-12-07",
+    "src/tools/llm-gateway-kit.js": "2026-12-08",
     "src/tools/llm-gemini-kit.js": "2026-11-24",
     "src/tools/llm-images-fast-kit.js": "2026-12-08",
     "src/tools/llm-kit.js": "2026-12-07",

@@ -27,7 +27,7 @@ const TIER = G.TIERS[SLUG];
 const BOUND = TIER.maxPrice;
 // A model the pro tier admits by its own id, so the fixture row below is the
 // row the clamp reads for it (longest prefix: the exact id).
-const MODEL = "google/gemini-4-argon";
+const MODEL = "google/gemini-4-neon";
 ok(G.tierAllows(SLUG, MODEL) && BOUND.completion > 0 && BOUND.prompt > 0 && TIER.maxTokens > 0, `control: ${MODEL} is admitted on the pro tier, which has a price bound and an output cap`);
 
 // The fixture: one row for the model. Its prompt rate is half the tier's prompt

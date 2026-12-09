@@ -6,6 +6,7 @@
 //   invoiceStatus(id) -> "paid" | "pending" | "expired" | "failed" | "unknown"
 //   payInvoice({ invoice, maxFeeSats, idempotencyKey, amountSats })
 //       -> { status: "paid" | "pending" | "failed", preimage?, feeSats?, id? }
+//      (an outcome the SDK cannot establish is "pending", never "failed")
 //   balanceSats() -> { available, incoming }
 //
 // This file lives in the wallet service only: the main server's image holds
@@ -21,6 +22,13 @@ const FAILED_RECEIVE = new Set(["TRANSFER_FAILED", "TRANSFER_CREATION_FAILED", "
 /** Reduce an error to words that can never carry a seed, key or preimage. */
 export function walletErrorClass(e) {
   return String(e?.name || "Error").replace(/[^A-Za-z]/g, "").slice(0, 40) || "Error";
+}
+
+/** The SDK's "send outcome unknown" error (0.16.0 for Spark sends, 0.17.0
+ *  for Lightning sends too), read by its class name so the adapter needs no
+ *  SDK import. */
+export function isSendOutcomeUnknown(e) {
+  return e?.name === "SparkSendOutcomeUnknownError";
 }
 
 /** A stable UUID (version 4 layout) for an idempotency key. */
@@ -50,7 +58,17 @@ export function adaptSparkWallet(sdk, { network }) {
     },
     async payInvoice({ invoice, maxFeeSats = 0, idempotencyKey, amountSats } = {}) {
       // A retry under one key is one transfer (the SDK takes a UUID).
-      const r = await sdk.payLightningInvoice({ invoice, maxFeeSats, ...(amountSats ? { amountSatsToSend: amountSats } : {}), ...(idempotencyKey ? { transferId: uuidOf(idempotencyKey) } : {}) });
+      const transferId = idempotencyKey ? uuidOf(idempotencyKey) : null;
+      let r;
+      try {
+        r = await sdk.payLightningInvoice({ invoice, maxFeeSats, ...(amountSats ? { amountSatsToSend: amountSats } : {}), ...(transferId ? { transferId } : {}) });
+      } catch (e) {
+        // The SDK could not learn what became of the payment (the provider's
+        // answer was lost after the swap): the invoice may have been paid. It
+        // is pending, never failed, so no caller treats it as nothing sent.
+        if (isSendOutcomeUnknown(e)) return { status: "pending", id: String(e.transferId || transferId || "") };
+        throw e;
+      }
       const status = String(r?.status || "");
       const preimage = typeof r?.paymentPreimage === "string" && /^[0-9a-f]{64}$/i.test(r.paymentPreimage) ? r.paymentPreimage.toLowerCase() : null;
       if (/SUCCEEDED|COMPLETED|PREIMAGE_PROVIDED/.test(status) || preimage) return { status: "paid", preimage, feeSats: Number(r?.fee?.originalValue) || null, id: String(r?.id || "") };

@@ -10,6 +10,6 @@
     "test": "node test.js"
   },
   "dependencies": {
-    "@buildonspark/spark-sdk": "0.16.0"
+    "@buildonspark/spark-sdk": "0.17.0"
   }
 }

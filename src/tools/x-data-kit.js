@@ -36,6 +36,7 @@ const X_MAX_USERS_PER_LOOKUP = 10;
 const X_API = "https://api.x.com/2";
 import { upstreamFetch, underBudgetAll, PAYMENT_WINDOW_BUDGET_MS } from "../upstream-deadline.js";
 import { notChargedHere } from "../not-charged.js";
+import { retryAfterSeconds } from "./fetch-guard.js";
 // DEADLINES (src/upstream-deadline.js): one read per handler under its own
 // cap and the handler budget; a read that outlives it is a 503 naming the
 // upstream and the step, never a 504 (the spend reservation is kept, as for
@@ -53,6 +54,9 @@ const AUTHOR_EXPANSION = Object.freeze({ expansions: "author_id", "user.fields":
 
 const USERNAME_RE = /^[A-Za-z0-9_]{1,15}$/;
 const ID_RE = /^\d{1,20}$/;
+
+// The Retry-After a billing refusal (HTTP 402) carries when X names none.
+const X_BILLING_RETRY_AFTER_S = 3600;
 
 function bad(message, statusCode = 400) {
   return Object.assign(new Error(message), { statusCode });
@@ -282,11 +286,21 @@ async function xGet(path, params = {}) {
     // endpoint. Either way it is our configuration, not the buyer's request.
     throw bad("X data tools are not configured on this deployment", 503);
   }
+  if (res.status === 402) {
+    // X's billing answer: this deployment's usage credits are spent. Our
+    // account's state, not the buyer's query, so a 503 the buyer can retry,
+    // with X's own Retry-After when it sends one.
+    const after = retryAfterSeconds(res.headers?.get?.("retry-after")) ?? X_BILLING_RETRY_AFTER_S;
+    throw Object.assign(bad(`X data tools are temporarily unavailable upstream - retry later.${notChargedHere()}`, 503), { retryAfter: after });
+  }
   if (res.status === 429) {
+    // Retry-After first (X sends it on every 429, a usage cap's too), then
+    // the rate window's reset time.
     const reset = Number(res.headers?.get?.("x-rate-limit-reset"));
-    const inSec = Number.isFinite(reset) && reset > 0 ? Math.max(1, reset - Math.floor(Date.now() / 1000)) : null;
+    const inSec = retryAfterSeconds(res.headers?.get?.("retry-after"))
+      ?? (Number.isFinite(reset) && reset > 0 ? Math.max(1, reset - Math.floor(Date.now() / 1000)) : null);
     const hint = inSec ? ` - the window resets in about ${inSec}s` : " - retry shortly";
-    throw bad(`X API rate cap reached upstream${hint}`, 503);
+    throw Object.assign(bad(`X API rate cap reached upstream${hint}`, 503), inSec ? { retryAfter: inSec } : {});
   }
   if (res.status === 404) throw notFoundOnX(path, res.status, await res.json().catch(() => null));
   if (res.status >= 500) throw bad(`X API upstream error (HTTP ${res.status})`, 502);

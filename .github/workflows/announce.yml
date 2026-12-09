@@ -92,7 +92,7 @@ jobs:
       # push-triggered post) skip all of this — tweet.js is dependency-free.
       - name: Set up node deps for the card render
         if: github.event.inputs.card != ''
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       - name: Install deps + Chromium (card render)
