@@ -287,10 +287,21 @@ const SESSION_READ_KEEP_MS = 60_000;
 const SESSION_READ_MAX_OPEN = 2000;
 // Failure breaker (review 2026-09-03): every failed generation is refunded, and Stripe keeps its fee on a
 // refund, so an input engineered to fail costs us the fee plus the upstream spend each time. After
-// FAIL_MAX failures from one buyer address inside FAIL_WINDOW_MS the next paid session is refunded
+// FAIL_MAX buyer-input failures (isBuyerInputFailure) from one buyer address inside FAIL_WINDOW_MS the next paid session is refunded
 // WITHOUT a generation attempt (the fee is still lost, the upstream spend is not). Default: see CLAUDE.local.md.
 const FAIL_MAX = Math.max(1, Number(process.env.HUMAN_CHECKOUT_FAIL_MAX) || 3);
 const FAIL_WINDOW_MS = 24 * 60 * 60 * 1000;
+// Only a failure the buyer's input caused counts toward FAIL_MAX: the kit
+// refused the input itself (400, 422) or found nothing under it (404: an
+// unknown ticker, company or domain). Our own failures (no status, a 5xx, an
+// empty report) and an upstream outage or limit (502, 503, 504, 429) are
+// refunded as before and never count against the buyer.
+export const BUYER_INPUT_FAILURE_STATUSES = Object.freeze([400, 404, 422]);
+/** Whether a failed generation counts toward the buyer's failure breaker. */
+export function isBuyerInputFailure(err) {
+  const status = Number(err?.statusCode);
+  return Number.isInteger(status) && BUYER_INPUT_FAILURE_STATUSES.includes(status);
+}
 const MEM_CACHE_MAX = 500;
 const SESSION_RE = /^cs_[A-Za-z0-9_]+$/;
 
@@ -1243,13 +1254,13 @@ export function createHumanCheckout({ stripe, generate, baseUrl, storeDir, onSal
           log(`[human-checkout] report failed for ${sessionId} (${p.slug}): ${String(err?.message || err).slice(0, 160)}`);
           if (USE_PG && generated) throw err; // the record is kept (landFinal); a failure after it is not a failed report
           if (USE_PG) {
-            try { await noteFailure(failKey); } catch (e) { log(`[human-checkout] failure count for ${sessionId} not recorded: ${String(e?.message || e).slice(0, 120)}`); }
+            if (isBuyerInputFailure(err)) { try { await noteFailure(failKey); } catch (e) { log(`[human-checkout] failure count for ${sessionId} not recorded: ${String(e?.message || e).slice(0, 120)}`); } }
             const rec = await refundAndRecord(sessionId, session, "We couldn't complete this report.");
             const failEmail = session.customer_details?.email || session.customer_email;
             if (failEmail) { try { onFailed?.({ email: failEmail, product: p.slug, label: p.label, refunded: Boolean(rec.refundId) }); } catch { /* never breaks the refund path */ } }
             return rec;
           }
-          await noteFailure(failKey);
+          if (isBuyerInputFailure(err)) await noteFailure(failKey);
           const { id: refundId, pending } = await refundSession(session);
           const failEmail = session.customer_details?.email || session.customer_email;
           if (failEmail) { try { onFailed?.({ email: failEmail, product: p.slug, label: p.label, refunded: Boolean(refundId) }); } catch { /* never breaks the refund path */ } }

@@ -168,7 +168,7 @@ export function privacyPage(baseUrl) {
 <section>
 <div class="pv-eyebrow">$ GET /privacy</div>
 <h1 class="pv-h1">Privacy policy</h1>
-<p class="pv-updated">Agent402 (agent402.tools) - last updated 2026-12-06.</p>
+<p class="pv-updated">Agent402 (agent402.tools) - last updated 2026-12-08.</p>
 <!--lg-top-->
 </section>
 
@@ -423,8 +423,8 @@ so every claim below is verifiable in code.</p>
   (a <code>utm_source</code> tag), a card checkout you start carries that name: Stripe's record of the checkout and our sales ledger keep it with
   the sale, so we can count card sales by source (a credits sign-in started from such a link holds the name with the sign-in until it ends, so a purchase made after the emailed link is counted the same way). It is the name of a site we list, never anything about you, and nothing is kept in your browser
   for it: the page's links to the report, monitor and credits storefronts carry the tag in their address. The email is kept in the follow-up and monitor records described here,
-  and a failed report is counted against a keyed hash of the address (never the address) for 24 hours so
-  repeated failures for one buyer stop further charges. Prepaid credits ${creditsSalesEnabled() ? "are sold at /credits, by card or another payment method Stripe offers at checkout" : "are not currently sold"}; for each key
+  and a report that failed on its input (an unknown ticker or company, or an input that is not valid) is counted against a keyed hash of the address (never the address) for 24 hours so
+  repeated failures for one buyer stop further charges; a report that failed on our side or at a data source is not counted. Prepaid credits ${creditsSalesEnabled() ? "are sold at /credits, by card or another payment method Stripe offers at checkout" : "are not currently sold"}; for each key
   we keep a hash of the key (never the key), its balance and the calls it paid for, and from its purchase the email, the
   billing country, the postal code when the checkout asked for it and, in the US, the state that ZIP code is in, any business tax ID you enter, your answers to the checkout's ${creditsPersonalUsOn() ? "use (business or personal)" : "business-use"} and
   terms questions, and a keyed hash of Stripe's fingerprint of the card (never the card number or the fingerprint itself), or, for a payment in stablecoins, a keyed digest of the paying
