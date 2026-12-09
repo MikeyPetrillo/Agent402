@@ -2192,8 +2192,12 @@ Tools:
   first ones, and its fields name the limit and where to continue.
 - onchain-sql: only a query whose ORDER BY starts with block_time (quoted or
   not) is read one day at a time; any other first key is answered as before.
-- A walk that read at least one day is a served answer and is charged at
-  this route's price, even when it is partial or holds no rows; a walk that
+- A walk that read at least one day is a served answer, also when it holds no
+  rows. A partial answer owes back the days it did not read (unreadShare,
+  owedUsd, refundStatusUrl): booked as a refund owed to the paying wallet on
+  an x402 exact payment or a Tempo charge, and on credits only the days read
+  are debited; a card, Lightning, a Tempo session or an x402 channel call
+  keeps the full charge (refund: "not-repayable-on-this-rail"). A walk that
   read no day answers 422 and is not charged (a Tempo push payment is final
   before the call and is booked as owed). A caller who leaves mid-walk gets no
   further day sent.
@@ -2255,8 +2259,9 @@ Site:
 Payments:
 - On a server that does not set `GATEWAY_SETTLE_FIRST=off`, some calls are
   paid before they run; a failed one can be retried free with the same
-  payment, or is owed and refunded after review. This covers model calls and web search and
-  answers, image generation, speech, transcription, judgment and code runs.
+  payment, or is owed and refunded after review. An owed refund is reviewed
+  within 7 days. This covers model calls and web search and answers, image
+  generation, speech, transcription, judgment and code runs.
 - On a server that does not set `GATEWAY_SETTLE_FIRST=off`, a payment whose
   settle-first call failed can be sent again at most twice; a third resend
   runs nothing, is not charged again, and returns its refund status.
