@@ -146,7 +146,10 @@ token value, so an unstyled control or a bare `<small>` fails as a literal would
   button, and button labels are sentence case Geist, not uppercase mono.
 - **Primary is the one main action of a view**: buy, subscribe, add to your agent (pay per
   call), or list your API (get paid) in a band that exists to sign up sellers. One primary
-  per view. When a view offers a buyer path and a seller path side by side as equal choices,
+  per view, with one named exception: the home page's two pay doors (`src/ledger-home.js`)
+  each carry a primary, "Add to your agent" on the wallet door and "Buy credits" on the card
+  door, which is shown only while credits are on sale; each door is its own card, so no two
+  filled buttons sit together. When a view offers a buyer path and a seller path side by side as equal choices,
   both are secondary. Docs, quickstart, playground, browse and navigation are secondary.
 - On an obsidian panel add `.on-panel`: the primary turns `--accent-lit`, the secondary
   takes panel ink and rules.
