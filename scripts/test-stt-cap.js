@@ -671,5 +671,49 @@ const reject = (p) => p.then(() => null, (e) => e);
   ok(isLongRunningSlug("transcribe-long"), "it is long-running: EVM exact only, as the other runs past a short-lived credential");
 }
 
+// ---- a file the decoder cannot read is never charged ----
+// Its 400 is answered before the run's settle point (src/settle-first.js), so
+// a settle-first payment is never taken for it, and an ordinary x402 payment
+// (charged only on a final 200) is not either. Control: a file the decoder
+// reads settles once, before its one upstream request.
+{
+  const { setSettleFirstAmbient, armSettleFirst, settleFirstStarted } = await import("../src/settle-first.js");
+  const realFetch = globalThis.fetch, hadKey = process.env.OPENAI_API_KEY;
+  const order = [];
+  let current = null;
+  setSettleFirstAmbient(() => current);
+  process.env.OPENAI_API_KEY = "sk-test-not-real";
+  globalThis.fetch = async () => { order.push("upstream"); return new Response(JSON.stringify({ text: "ok", language: "en" }), { status: 200, headers: { "content-type": "application/json" } }); };
+  const upload = async (slug, bytes, name) => {
+    const fd = new FormData(); fd.append("file", new Blob([bytes]), name);
+    const r = new Request("http://x/", { method: "POST", body: fd });
+    current = { headers: { "content-type": r.headers.get("content-type") }, body: Buffer.from(await r.arrayBuffer()) };
+    armSettleFirst(current, { run: async () => { order.push("settle"); }, reason: "test" });
+    try { return { out: await makeMultipartHandler(slug)({}, current) }; } catch (e) { return { e }; }
+  };
+  try {
+    for (const slug of ["transcribe", "transcribe-pro"]) {
+      order.length = 0;
+      __setMeasureForTest(async () => ({ undecodable: "the decoder could not read its audio" }));
+      __setTranscodeForTest(async () => ({ undecodable: "the decoder could not read its audio" }));
+      const { e } = await upload(slug, makeMp3(10), "memo.mp3");
+      ok(e?.statusCode === 400 && e.hint === "format-unreadable" && /Nothing was charged\./.test(e.message) && order.length === 0 && !settleFirstStarted(current), `${slug}: an undecodable file is a 400 before the settle point and any upstream call, and says nothing was charged (${e?.statusCode}, ${order.join(",") || "nothing run"})`);
+      const junk = await upload(slug, Buffer.from("not an audio file ".repeat(64)), "memo.mp3");
+      ok(junk.e?.statusCode === 422 && order.length === 0 && !settleFirstStarted(current), `${slug}: bytes that declare no length and do not decode are a 422 before the settle point (${junk.e?.statusCode})`);
+      order.length = 0;
+      __setMeasureForTest(async (b) => ({ seconds: 5 }));
+      __setTranscodeForTest(null);
+      const { out } = await upload(slug, makeWav(5), "clip.wav");
+      ok(out?.text === "ok" && order.join() === "settle,upstream", `${slug}: control: a file the decoder reads settles once, before its one upstream call (${order.join(",")})`);
+    }
+  } finally {
+    globalThis.fetch = realFetch;
+    if (hadKey === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = hadKey;
+    setSettleFirstAmbient(null);
+    __setMeasureForTest(null);
+    __setTranscodeForTest(null);
+  }
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
