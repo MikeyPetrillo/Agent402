@@ -41,6 +41,7 @@ import { runAsCallerOf } from "../dispatch-caller.js";
 import { withoutChargeClaim, notChargedHere, runAsStep } from "../not-charged.js";
 import { registerPackSteps, inheritedDefFields } from "../pack-step-guards.js";
 import { isLongRunningSlug } from "../composite-spend-guard.js";
+import { launchPackAnswer, launchPackUrl } from "./launch-pack.js";
 
 // Cap for the media-pipeline URL→base64 bridge below. Must route through
 // safeFetch (SSRF guard + size cap), never raw fetch — the URL is caller-supplied.
@@ -1474,6 +1475,22 @@ export const PACK_STEPS = {
           return [...declared, `${origin}/sitemap.xml`, `${origin}/sitemap_index.xml`].map((url) => ({ url }));
       } },
     ],
+  },
+
+  // Launch pack: the launch check, one lab page-speed load, the SEO tags
+  // (meta) and the security headers (http-headers) of one public URL, in
+  // parallel; `finish` merges the four answers into one ranked fix list
+  // (src/tools/launch-pack.js). No step declares upstream hosts: every read is
+  // of the caller's own site.
+  "launch-pack": {
+    mode: "fanout",
+    steps: [
+      { slug: "launch-check", mapInput: (a) => ({ url: launchPackUrl(a) }) },
+      { slug: "page-speed",   mapInput: (a) => ({ url: launchPackUrl(a), device: "mobile" }) },
+      { slug: "meta",         mapInput: (a) => ({ url: launchPackUrl(a) }) },
+      { slug: "http-headers", mapInput: (a) => ({ url: launchPackUrl(a) }) },
+    ],
+    finish: launchPackAnswer,
   },
 
   // Room types: one rendered read of a page with room or unit types, the

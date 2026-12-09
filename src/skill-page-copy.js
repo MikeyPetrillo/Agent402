@@ -278,6 +278,17 @@ export const PACK_PAGE_COPY = {
       "Check the path is allowed for your agent with robots-check, and collect sitemaps.",
     ],
   },
+  "launch-pack": {
+    lead: "One ranked fix list for a site about to go live: the launch check, a page-speed load, the SEO tags and the security headers of one URL.",
+    use: "Before you announce a site: what to fix first, each fix naming the check that found it, with checks that could not be made listed apart.",
+    steps: [
+      "Run launch-check: https, certificate, robots.txt, sitemap, indexing rules and mail records.",
+      "Load the page once on a phone viewport with page-speed.",
+      "Read the title, description, share card and canonical tags with meta.",
+      "Read the security headers with http-headers.",
+      "Merge them into one list, deduplicated and ranked high, medium and low.",
+    ],
+  },
   "seo-audit": {
     use: "Before launch, after a migration, or on any site: the technical indexability picture, from uptime and TLS to robots rules for search and AI crawlers, sitemap and meta tags.",
     steps: [

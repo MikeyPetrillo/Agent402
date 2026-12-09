@@ -44,4 +44,7 @@ export const FREE_TIER_SLUGS = new Set([
   "aqi-calc", "degree-days-calc", "heat-index-calc", "sun-times", "wmo-weather-code",
   // Parse kit (src/tools/parse-kit.js): one pass over capped caller text.
   "csv-aggregate", "csv-schema-map", "encoding-detect", "json-lint", "log-timestamps", "number-words",
+  // Static site builder (src/tools/site-from-data-kit.js): caller rows and a
+  // template in, a zip out; no fetch, no key, no model.
+  "site-from-data",
 ]);

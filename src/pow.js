@@ -447,6 +447,7 @@ export const WALLET_ONLY_SLUGS = new Set([
   "skill-defi-dashboard", "skill-nft-portfolio", "skill-wallet-audit",
   "skill-gas-optimizer", "skill-ssl-audit", "skill-email-security",
   "skill-brand-protection", "skill-competitor-scan", "skill-page-audit", "skill-room-types",
+  "skill-launch-pack",  // launch-check, page-speed, meta and http-headers on the caller's URL (egress, a browser slot)
   // Light-tier packs that call wallet-only tools in-process:
   "skill-trip-planner",       // calls place-lookup and weather-daily (wallet-only)
   "skill-user-onboarding",   // calls email-validate (wallet-only)
