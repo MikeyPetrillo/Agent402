@@ -895,12 +895,14 @@ function screenMppSellerText(s, endpoints, tags, categories) {
   if (s.url) out.url = addressForServe(s.url) || s.origin;
   if (s.icon) out.icon = addressForServe(s.icon);
   // A realm or a docs or provider label is screened like the seller's name: one
-  // that carries an instruction is served as the seller's host.
+  // that carries an instruction is served as the seller's host. A label of any
+  // other shape (an array, an object, a number) is served as null, never as
+  // written; so is a docs or provider record sent as an array.
   const host = String(s.origin || "").replace(/^https?:\/\//, "") || null;
-  const label = (v) => screenSellerNameForServe(v, host).name;
+  const label = (v) => (typeof v === "string" ? screenSellerNameForServe(v, host).name : null);
   if (s.realm) out.realm = label(s.realm);
   for (const k of ["docs", "provider"]) {
-    if (s[k] && typeof s[k] === "object") out[k] = Object.fromEntries(Object.entries(s[k]).map(([f, v]) => [f, typeof v !== "string" ? v : /^[a-z][a-z0-9+.-]*:/i.test(v) ? addressForServe(v) : label(v)]));
+    if (s[k] && typeof s[k] === "object" && !Array.isArray(s[k])) out[k] = Object.fromEntries(Object.entries(s[k]).map(([f, v]) => [f, v == null ? v : typeof v !== "string" ? null : /^[a-z][a-z0-9+.-]*:/i.test(v) ? addressForServe(v) : label(v)]));
     else if (s[k]) out[k] = label(s[k]);
   }
   if (!finding) {
