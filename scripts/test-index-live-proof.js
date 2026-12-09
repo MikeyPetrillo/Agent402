@@ -167,7 +167,8 @@ try {
 // legend and the changelog say that, never a fixed day count past the rule.
 {
   const { readFileSync } = await import("node:fs");
-  const idx = readFileSync(new URL("../src/x402-index.js", import.meta.url), "utf8");
+  const { indexSource } = await import("./lib/server-source.js");
+  const idx = indexSource();
   const legend = (idx.match(/listingLegend: "([^"]*)"/) || [])[1] || "";
   ok(/without a 402 for 7 days leaves the listing \(we read a route about once a week, so that takes about two weeks or more\)/.test(legend), "the seller legend says the leave takes about two weeks or more");
   for (const f of ["../src/changelog.js", "../CHANGELOG.md"]) {
