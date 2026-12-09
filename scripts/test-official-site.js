@@ -18,6 +18,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import http from "node:http";
 import { readFileSync } from "node:fs";
+import { isHost } from "./lib/url-host.js";
 
 process.env.BRAVE_API_KEY = "test-official-site-key";
 const kit = await import("../src/tools/official-site-kit.js");
@@ -85,7 +86,7 @@ listing.__test.addListing("mapsite.example", "map");
 let braveCalls = 0, searchResults = [], order = null;
 globalThis.fetch = async (url, init) => {
   const u = String(url);
-  if (u.startsWith("https://api.search.brave.com/")) {
+  if (isHost(u, "api.search.brave.com", { scheme: "https" })) {
     braveCalls++;
     order?.push("upstream");
     return new Response(JSON.stringify({ web: { results: searchResults } }), { status: 200, headers: { "content-type": "application/json" } });
