@@ -546,10 +546,11 @@ function cutWords(text, n) {
 export const TOOL_LEAD_MAX_WORDS = 45;
 /** The prose-word budget of a tool page's body (below the lead, less the
  *  Details paragraph): scripts/test-tool-page-words.js holds every page to it,
- *  and the guide links are fitted inside it. */
+ *  and the related tool and guide links are fitted inside it. */
 export const TOOL_BODY_MAX_WORDS = 250;
 const GUIDES_SLOT = "<!--tp-guides-->";
 const GUIDES_SLOT_END = "<!--tp-column-end-->";
+const RELATED_SLOT = "<!--tp-related-->";
 
 // The guides that name a tool, supplied by the server (src/guides.js
 // guidesNaming): the guides module sits above this one in the import graph,
@@ -743,7 +744,9 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   // page carries its own description and price).
   // A long name's trailing parenthetical rides in the link title, not its text.
   const shortName = (n) => { const s = String(n); const t = s.length > 24 ? s.replace(/\s*\([^()]*\)\s*$/, "").trim() : s; return t || s; };
-  const relatedLinks = related.map((t) => { const n = shortName(t.name); return `<li><a href="/tools/${e(t.slug)}"${n !== t.name ? ` title="${e(t.name)}"` : ""}>${e(n)}</a></li>`; }).join("");
+  const relatedLink = (t) => { const n = shortName(t.name); return `<li><a href="/tools/${e(t.slug)}"${n !== t.name ? ` title="${e(t.name)}"` : ""}>${e(n)}</a></li>`; };
+  const relatedSection = (list) => (list.length ? `<h2 class="tp-h2">Related tools</h2>
+  <ul class="tp-links">${list.map(relatedLink).join("")}</ul>` : "");
   const inPacks = SKILL_PACKS.filter((p) => (p.toolSlugs || []).includes(tool.slug));
   const packsHtml = inPacks.length
     ? `<h2 class="tp-h2">Part of these workflows</h2>
@@ -908,8 +911,7 @@ ${computePayable ? "" : `
   ${packsHtml}
   ${GUIDES_SLOT}
 
-  ${relatedLinks ? `<h2 class="tp-h2">Related tools</h2>
-  <ul class="tp-links">${relatedLinks}</ul>` : ""}
+  ${RELATED_SLOT}
 </div>${GUIDES_SLOT_END}
 ${ledgerFooterCompact({ credits: creditsPay })}
 ${paidCallScript()}
@@ -919,14 +921,22 @@ ${TOOL_RUN_SCRIPT()}`;
   // built, and guides are added in order while the section still fits.
   const column = bodyNoGuides.slice(0, bodyNoGuides.indexOf(GUIDES_SLOT_END));
   const firstH2 = column.search(/<h2\b/);
-  const bodyWords = firstH2 < 0 ? 0 : proseWordCount(column.slice(firstH2).replace(/<p class="tp-sub tp-about">[\s\S]*?<\/p\s*>/i, " ").replace(GUIDES_SLOT, " ")
+  const bodyWords = firstH2 < 0 ? 0 : proseWordCount(column.slice(firstH2).replace(/<p class="tp-sub tp-about">[\s\S]*?<\/p\s*>/i, " ").replace(GUIDES_SLOT, " ").replace(RELATED_SLOT, " ")
     .replace(/<(pre|table|figure|nav|script|style|button)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " "));
+  // The related tools come first, then the guides, each link only while the
+  // body still fits its budget (a page whose own rules run long lists fewer).
+  const relatedFitting = [];
+  for (const t of related) {
+    if (bodyWords + proseWordCount(relatedSection([...relatedFitting, t])) > TOOL_BODY_MAX_WORDS) break;
+    relatedFitting.push(t);
+  }
+  const relatedWords = proseWordCount(relatedSection(relatedFitting));
   const fitting = [];
   for (const g of inGuides) {
-    if (bodyWords + proseWordCount(guideSection([...fitting, g])) > TOOL_BODY_MAX_WORDS) break;
+    if (bodyWords + relatedWords + proseWordCount(guideSection([...fitting, g])) > TOOL_BODY_MAX_WORDS) break;
     fitting.push(g);
   }
-  const body = bodyNoGuides.replace(GUIDES_SLOT, guideSection(fitting)).replace(GUIDES_SLOT_END, "");
+  const body = bodyNoGuides.replace(GUIDES_SLOT, guideSection(fitting)).replace(RELATED_SLOT, relatedSection(relatedFitting)).replace(GUIDES_SLOT_END, "");
 
   return ledgerShell({
     title,
