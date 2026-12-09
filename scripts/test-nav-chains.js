@@ -56,9 +56,9 @@ setNavIndexProvider(null);
   const shell = (activePath) => ledgerShell({ title: "t", description: "d", canonical: "https://x/", baseUrl: "https://x", body: "", activePath });
   ok(/<a class="ml-nav-link ml-nav-link-on" href="\/reports">Reports<\/a>/.test(shell("/monitors")), "/monitors lights the Reports nav link");
   ok(!/ml-nav-link-on" href="\/reports"/.test(shell("/pricing")), "control: another page does not light Reports");
-  const none = ["src/playground.js", "src/ledger-integrations.js", "src/guides.js", "src/blog.js"].filter((f) => /activePath: "__none__"/.test(readFileSync(new URL(`../${f}`, import.meta.url), "utf8")));
+  const none = ["src/playground.js", "src/ledger-integrations.js", "src/guides.js", "src/blog.js", "src/changelog.js", "src/integration-pages.js"].filter((f) => /activePath: "__none__"/.test(readFileSync(new URL(`../${f}`, import.meta.url), "utf8")));
   ok(none.length === 0, `the section pages pass their own path to the nav (still "__none__": ${none.join(", ") || "none"})`);
-  for (const [path, group] of [["/playground", "Tools"], ["/integrations", "Docs"], ["/guides", "Docs"], ["/blog", "Docs"]]) {
+  for (const [path, group] of [["/playground", "Tools"], ["/integrations", "Docs"], ["/guides", "Docs"], ["/blog", "Docs"], ["/changelog", "Docs"]]) {
     const html = shell(path);
     ok(new RegExp(`<a class="ml-nav-link ml-nav-link-on[^"]*" href="[^"]*"[^>]*>${group} `).test(html), `${path} lights the ${group} section`);
   }

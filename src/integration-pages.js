@@ -972,5 +972,5 @@ ${toolCards}
   ${ledgerFooterCompact()}`;
 
   const extraCss = `@media (max-width:720px){.ip-tools{grid-template-columns:minmax(0,1fr)!important}}`;
-  return ledgerShell({ title, description, canonical, baseUrl, activePath: "__none__", jsonLd: [crumbs.ld, codeLd], extraCss, body });
+  return ledgerShell({ title, description, canonical, baseUrl, activePath: "/integrations", jsonLd: [crumbs.ld, codeLd], extraCss, body });
 }

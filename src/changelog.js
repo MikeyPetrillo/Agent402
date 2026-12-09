@@ -3679,7 +3679,7 @@ ${timelineHtml}
 </div>
 ${ledgerFooterCompact()}`;
 
-  return ledgerShell({ title, description, canonical, baseUrl, activePath: "__none__", jsonLd: [jsonLd, crumbs.ld], extraCss: CHANGELOG_CSS, body });
+  return ledgerShell({ title, description, canonical, baseUrl, activePath: "/changelog", jsonLd: [jsonLd, crumbs.ld], extraCss: CHANGELOG_CSS, body });
 }
 
 /** Every entry older than the ones /changelog shows, by month, newest first. */
@@ -3716,6 +3716,6 @@ ${sections}
 </div>
 ${ledgerFooterCompact()}`;
   const jsonLd = [{ "@context": "https://schema.org", "@type": "WebPage", name: title, description, url: canonical, isPartOf: { "@id": `${baseUrl}/#website` } }, crumbs.ld];
-  return ledgerShell({ title, description, canonical, baseUrl, activePath: "__none__", jsonLd, extraCss: CHANGELOG_CSS, body });
+  return ledgerShell({ title, description, canonical, baseUrl, activePath: "/changelog", jsonLd, extraCss: CHANGELOG_CSS, body });
 }
 import { ERC8004_AGENT_ID } from "./tools/a2a-card.js";
