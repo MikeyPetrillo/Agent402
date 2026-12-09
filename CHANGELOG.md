@@ -86,6 +86,7 @@ Index:
   busy note and a retry link, not a 503.
 - The router's listing screen reads directives that tell an agent to send
   every call to one seller.
+- Seller names that read as a sentence are shown as the seller's host.
 - An owner proof reads a seller's marker at most once a minute, however many
   secrets are tried.
 - Live-proof clock changes are saved together and never displace a seller's
@@ -96,6 +97,8 @@ Surfaces:
 Site:
 - The LLM gateway category opens with an OpenAI-compatible API you pay per
   call, with no account, and says the answers are model-backed.
+- The live view offers analytics choices and asks by country as well as time
+  zone.
 - Reopening "analytics choices" keeps your earlier choice until you press a
   button, and withdrawing consent stops Google Analytics on the current page
   too.
