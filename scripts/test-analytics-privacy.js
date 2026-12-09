@@ -273,10 +273,14 @@ for (const [label, opts] of [
   ok(!stripOf(w), "outside Europe with a stored choice: no strip on load");
   ok(btn.hidden === false, "the consent module shows the button");
   btn.click();
-  ok(!!stripOf(w) && w.localStorage.getItem("a402-analytics-consent") === null, "clicking it clears the stored choice and opens the strip");
+  ok(!!stripOf(w) && w.localStorage.getItem("a402-analytics-consent") === "granted", "clicking it opens the strip and keeps the stored choice until a button is pressed");
+  ok(button(w, "Allow")?.getAttribute("aria-pressed") === "true" && button(w, "No thanks")?.getAttribute("aria-pressed") === "false", "the reopened strip marks the current choice");
   ok(w.document.activeElement && w.document.activeElement.textContent === "No thanks", "focus moves into the strip");
   btn.click();
   ok(w.document.querySelectorAll('[aria-label="Analytics choice"]').length === 1, "a second click does not stack a second strip");
+  button(w, "Close").click();
+  ok(!stripOf(w) && w.localStorage.getItem("a402-analytics-consent") === "granted", "Close leaves the stored choice as it was");
+  btn.click();
   w.document.cookie = "_ga=GA1.1.123; path=/";
   w.document.cookie = "_ga_TEST1234=GS1.1.1; path=/";
   const send = posthogInit(w)[1].before_send;
@@ -286,6 +290,20 @@ for (const [label, opts] of [
   ok(w.localStorage.getItem("a402-analytics-consent") === "denied" && !stripOf(w), "the denial is stored and the strip closes");
   ok(!/_ga/.test(w.document.cookie), `withdrawing removes the _ga cookies (left: "${w.document.cookie}")`);
   ok(send({ event: "$pageleave", properties: {} }) === null, "withdrawing stops PostHog: later events are dropped before they are sent");
+  ok(w["ga-disable-G-TEST1234"] === true, "withdrawing sets Google's disable switch for the page's own measurement id, so nothing more is sent from this page");
+  btn.click();
+  button(w, "Allow").click();
+  ok(w["ga-disable-G-TEST1234"] === false && w.localStorage.getItem("a402-analytics-consent") === "granted", "a later Allow clears the disable switch");
+}
+// A visitor who said no, reopens the strip and leaves it (closed or the page
+// left): the denial stands and nothing loads on the next page.
+{
+  const w = await run(page({ tz: "America/Chicago", stored: "denied" }));
+  w.document.querySelector("[data-analytics-choices]").click();
+  ok(!!stripOf(w) && button(w, "No thanks")?.getAttribute("aria-pressed") === "true" && w.localStorage.getItem("a402-analytics-consent") === "denied", "a stored denial is marked and kept while the strip is open");
+  const next = await run(page({ tz: "America/Chicago", stored: w.localStorage.getItem("a402-analytics-consent") }));
+  ok(nothingLoaded(next) && !stripOf(next), "the next page after leaving the reopened strip still loads nothing");
+  ok(!/ga-disable-G-[A-Z0-9]+"\s*\]\s*=|"G-[A-Z0-9]{4,}"/.test(GA), "ga-loader names no measurement id of its own: it reads the page's config");
 }
 {
   // No counter islands (none configured, or a bearer page without GA and PostHog off): the button never shows.
