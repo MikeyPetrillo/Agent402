@@ -93,7 +93,7 @@ const ENTRIES = [
       "Tools: The X data tools answer 503 with Retry-After when the X data account's credits run out.",
       "Tools: `dex-pool-health` adds `activity24h.tradesPerTrader`.",
       "Tools: `room-types` costs $0.067 a room page, up from $0.064, for its fourth step.",
-      "Tools: `official-site` answers an uncharged 502 when the web search sends no search answer, never \"no site found\".",
+      "Tools: `official-site` answers a 502 when the web search sends no search answer, never \"no site found\".",
       "Gateway: The GPT Image tools ask the provider for its default content filtering level; `moderation` `low` can still be sent.",
       "Gateway: `gemini-4-argon` is served as itself until 2026-12-15 and by `gemini-4-neon` from that date, with the swap named in the answer.",
       "Payments: With settle first on its default setting, a wallet's runs that did not settle count toward settling its next calls first only when the wallet caused them (insufficient funds, an expired or invalid authorization, or leaving before the answer to a resent payment); a facilitator, network or server failure no longer counts, and the budget mode and `GATEWAY_SETTLE_FIRST=always` work as before.",

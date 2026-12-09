@@ -216,5 +216,19 @@ if (!process.argv[2]) {
   ok(md.includes(`- On a server that does not set \`GATEWAY_SETTLE_FIRST=off\`, ${WRITTEN.settleFirst2026_11_22} This covers model calls`), "CHANGELOG.md's 2026-11-22 settle-first item keeps its published words");
 }
 
+// A route that can settle before it runs (src/settle-first-tools.js) may be
+// charged for a failure, so the newest release never calls one of its failures
+// uncharged unless the item carries the settle-first sentence.
+{
+  const { SETTLE_FIRST_CATALOG_TOOLS, SETTLE_FIRST_REPORT_TOOLS, SETTLE_FIRST_SHARED_TOOLS } = await import("../src/settle-first-tools.js");
+  const { SETTLE_FIRST_MARK: mark } = await import("../src/settle-first-copy.js");
+  const slugs = new Set([...SETTLE_FIRST_CATALOG_TOOLS, ...SETTLE_FIRST_REPORT_TOOLS, ...SETTLE_FIRST_SHARED_TOOLS].map((t) => t.slug));
+  const { CHANGELOG_ENTRIES: entries } = await import("../src/changelog.js");
+  const newest = entries.filter((e) => e.date === entries[0].date).flatMap((e) => e.items);
+  const bad = newest.filter((t) => /\buncharged\b|\bnot charged\b/.test(t) && !t.includes(mark) && [...t.matchAll(/`([a-z0-9-]+)`/g)].some((m) => slugs.has(m[1])));
+  ok(slugs.has("official-site") && bad.length === 0, `no item of the newest release calls a settle-first route's failure uncharged (${bad.map((t) => t.slice(0, 60)).join(" | ") || "none"})`);
+  ok(newest.some((t) => t.includes("`room-types`")), "control: the newest release's items are read (room-types is named)");
+}
+
 console.log(`\ntest-changelog-parity: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

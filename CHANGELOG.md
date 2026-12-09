@@ -37,8 +37,8 @@ Tools:
   credits run out.
 - `dex-pool-health` adds `activity24h.tradesPerTrader`.
 - `room-types` costs $0.067 a room page, up from $0.064, for its fourth step.
-- `official-site` answers an uncharged 502 when the web search sends no search
-  answer, never "no site found".
+- `official-site` answers a 502 when the web search sends no search answer,
+  never "no site found".
 Gateway:
 - The GPT Image tools ask the provider for its default content filtering
   level; `moderation` `low` can still be sent.
