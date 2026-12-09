@@ -12,7 +12,7 @@ import { scheduleBazaarRouteCheck, withBazaarHidden } from "./bazaar-route-check
 import { HTTPFacilitatorClient, x402ResourceServer, FacilitatorResponseError } from "@x402/core/server";
 import { settledFirstOf } from "./settle-first.js";
 import { installAcceptOutputSchema, withOutputSchemaOnFirstAccept, outputSchemaFromExtensions, acceptOutputSchemaEnabled } from "./accept-output-schema.js";
-import { isCashcatRequirement, cashcatOptionFor, installCashcatOptionFilter, cashcatBootGate, setCashcatAccept, cashcatAcceptRequested, cashcatAcceptOn, isCashcatOption, CASHCAT_ACCEPT_JSON_BYTES, cashcatSettleFloorUnits } from "./cashcat-accept.js";
+import { isCashcatRequirement, cashcatOptionFor, installCashcatOptionFilter, cashcatBootGate, setCashcatAccept, cashcatAcceptRequested, cashcatAcceptOn, isCashcatOption, CASHCAT_ACCEPT_JSON_BYTES, cashcatSettleFloorUnits, setCashcatRouteCounter, underCashcatFloor } from "./cashcat-accept.js";
 import { cashcatGasBreaker } from "./cashcat-gas-breaker.js";
 import { avmSubcentGateEnabled, installAvmSubcentGate, noteAvmSettleRefusal, startAvmSponsorshipRefresher, REFRESH_MS as AVM_SPONSORSHIP_REFRESH_MS } from "./avm-sponsorship.js";
 import { isBillingRefusalReceipt, pendingSettleRefusal, withPendingSettleRefusal, unconfirmedSettleRefusal, unconfirmedSettleReceipt, railTxOf } from "./payment-reject.js";
@@ -3270,6 +3270,9 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   // Read at call time, like acceptsFor: a rail dropped or joined after boot
   // is reflected in what discovery publishes as well as in the 402.
   liveRails = railsNow;
+  // The pages' CASHCAT count (src/cashcat-accept.js cashcatRouteCount): a
+  // route whose 402 carries the accept, at its list price on 4663.
+  setCashcatRouteCounter((def) => acceptsFor(def).some(isCashcatOption) && !underCashcatFloor(priceForNetwork(def.price, "eip155:4663")));
 
   // The payment-required header is one base64-encoded JSON blob carrying
   // description + discovery extensions.  Skill packs and tools with rich

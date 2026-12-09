@@ -36,8 +36,10 @@
 //
 // THE GAS FLOOR. Our relayer pays every CASHCAT settle's gas, so a route
 // priced under ROBINHOOD_CASHCAT_MIN_PRICE_USD (src/network-floors.js) carries
-// no CASHCAT accept (it keeps USDG and every other accept), and the relayer
-// refuses a CASHCAT settle under it with nothing sent (cashcatSettleFloorUnits).
+// no CASHCAT accept (it keeps USDG and every other accept): a flat route when
+// its option is made, a route priced per request on each 402 whose price is
+// under it (cashcatOptionsPayable). The relayer refuses a CASHCAT settle under
+// it with nothing sent (cashcatSettleFloorUnits).
 //
 // THE GAS BREAKER (src/cashcat-gas-breaker.js). Gas our relayer spends on
 // CASHCAT settles that are mined and do not sell is counted per payer and for
@@ -81,6 +83,12 @@ export function cashcatPriceBand(env = process.env) {
 let state = null; // { quoter, treasury, band, now, issued } while the accept is on
 const ISSUED_MAX = 64; // CASHCAT prices kept (a new one at most per quote refresh)
 const CASHCAT_PRICES = new WeakSet();
+// The USDG accept's per-request price function behind a CASHCAT option whose
+// route is priced per request, keyed by the option's own price function.
+const PER_REQUEST_BASE = new WeakMap();
+// Per request: option price function -> { usdStr, amount } (one resolution a
+// request, shared by the option filter and the price function).
+const RESOLVED = new WeakMap();
 const UNPAYABLE = ((1n << 256n) - 1n).toString();
 
 /**
@@ -220,6 +228,33 @@ export function otherAssetsByNetwork() {
     }],
   };
 }
+// Whether a catalog route's live 402 carries the CASHCAT accept at its list
+// price: set by the paywall (src/payments.js) from its own accept builder, so
+// a page's count follows the 402's rules. Null before the paywall is built.
+let routeCarriesCashcat = null;
+export function setCashcatRouteCounter(fn) { routeCarriesCashcat = typeof fn === "function" ? fn : null; }
+/** How many of `defs` take CASHCAT, or null when it cannot be read (off, or no paywall). */
+export function cashcatRouteCount(defs) {
+  if (!state || !routeCarriesCashcat || !Array.isArray(defs)) return null;
+  let n = 0;
+  for (const d of defs) { try { if (routeCarriesCashcat(d)) n++; } catch { /* not counted */ } }
+  return n;
+}
+/**
+ * The buyer copy on /robinhood and /docs while the accept is on, else "" (no
+ * surface mentions CASHCAT with the switch off). The floor and the count are
+ * read from code: the gas floor and the routes whose 402 carries the accept.
+ */
+export function cashcatBuyerSentence(defs, env = process.env) {
+  if (!state) return "";
+  const floor = robinhoodCashcatMinPriceUsd(env);
+  const n = cashcatRouteCount(defs);
+  const floorText = `$${Number.isInteger(Math.round(floor * 1e6) / 1e4) ? floor.toFixed(2) : String(floor)}`;
+  const which = floor > 0 ? `the flat-priced tools at ${floorText} or more a call` : "the flat-priced tools";
+  const takes = n === null ? `${which[0].toUpperCase()}${which.slice(1)} take it.` : `${n.toLocaleString("en-US")} ${n === 1 ? "tool takes" : "tools take"} it, ${which}.`;
+  return `On Robinhood Chain you can also pay in ${CASHCAT.symbol} beside USDG. ${takes} Your wallet approves Permit2 once, then signs each payment; the amount is the route's price converted at the chain's own pool prices, read from the route's 402.`;
+}
+
 /** One sentence for /openapi.json while the accept is on, else "". */
 export function cashcatGuidanceSentence() {
   if (!state) return "";
@@ -314,32 +349,75 @@ export function cashcatOptionFor(item, { payTo, basePrice, lastingEffect = false
   // A route priced under the gas floor carries no CASHCAT accept at all.
   if (typeof basePrice !== "function" && underCashcatFloor(basePrice)) return null;
   const price = async (ctx) => {
-    const req = ctx?.adapter?.req;
-    const quote = req?.__cashcatQuote;
-    const usd = typeof basePrice === "function" ? await basePrice(ctx) : basePrice;
-    const usdStr = typeof usd === "string" ? usd : typeof usd === "number" ? String(usd) : null;
-    // The USD price this request is sold at: what a debt for it is owed in
-    // (src/late-settlements.js), never a figure read from the token amount.
-    if (req && typeof req === "object" && usdStr) req.__cashcatUsd = usdStr;
-    // The option filter below never lets this run without a quote; the
-    // guard keeps an amount from ever being read from nothing.
-    // A price read per request under the gas floor gets no payable amount
-    // (the relayer would refuse the settle in any case).
-    let amount = null;
-    if (quote && state && usdMicrosOf(usdStr) !== null && !underCashcatFloor(usdStr)) {
-      const at = state.now();
-      const signed = signedCashcatAmount(req);
-      // Only a 402 (no payment for this accept) issues a price: a paid
-      // request reads the kept ones, it never adds the one it is judged by.
-      if (signed === null) noteIssued(quote.usdPerToken, at);
-      amount = cashcatAmountFor({ priceUsd: usdStr, usdPerToken: quote.usdPerToken, signed, issued: cashcatIssuedPrices(at), band: state.band });
-    }
-    // No amount: an amount no wallet holds, so no payment can settle it (the
+    const { amount } = await resolveCashcatAmount(price, basePrice, ctx);
+    // The installed option filter (cashcatOptionsPayable) leaves an option
+    // with no amount out of the build, so a 402 never carries this; the guard
+    // keeps a direct call from ever reading an amount from nothing (the
     // CASHCAT settler also refuses anything but a positive amount it was asked).
     return { amount: amount === null ? UNPAYABLE : String(amount), asset: CASHCAT.address, extra: { assetTransferMethod: "permit2" } };
   };
   CASHCAT_PRICES.add(price);
+  if (typeof basePrice === "function") PER_REQUEST_BASE.set(price, basePrice);
   return { scheme: "exact", payTo, price, network: ROBINHOOD_CAIP2 };
+}
+
+/**
+ * The CASHCAT amount a request is asked for on one option, or null: no quote
+ * on the request, a USD price that cannot be read, or a price read per request
+ * under the gas floor. Resolved once a request (the filter and the price
+ * function read the same answer), so the route's price is read once.
+ */
+async function resolveCashcatAmount(price, basePrice, ctx) {
+  const req = ctx?.adapter?.req;
+  const keyed = req && typeof req === "object";
+  const seen = keyed ? RESOLVED.get(req)?.get(price) : undefined;
+  if (seen) return seen;
+  const quote = req?.__cashcatQuote;
+  const usd = typeof basePrice === "function" ? await basePrice(ctx) : basePrice;
+  const usdStr = typeof usd === "string" ? usd : typeof usd === "number" ? String(usd) : null;
+  // The USD price this request is sold at: what a debt for it is owed in
+  // (src/late-settlements.js), never a figure read from the token amount.
+  if (keyed && usdStr) req.__cashcatUsd = usdStr;
+  let amount = null;
+  if (quote && state && usdMicrosOf(usdStr) !== null && !underCashcatFloor(usdStr)) {
+    const at = state.now();
+    const signed = signedCashcatAmount(req);
+    // Only a 402 (no payment for this accept) issues a price: a paid
+    // request reads the kept ones, it never adds the one it is judged by.
+    if (signed === null) noteIssued(quote.usdPerToken, at);
+    amount = cashcatAmountFor({ priceUsd: usdStr, usdPerToken: quote.usdPerToken, signed, issued: cashcatIssuedPrices(at), band: state.band });
+  }
+  const out = { usdStr, amount };
+  if (keyed) {
+    let m = RESOLVED.get(req);
+    if (!m) { m = new Map(); RESOLVED.set(req, m); }
+    m.set(price, out);
+  }
+  return out;
+}
+
+/**
+ * Leave out of a build every CASHCAT option of a route priced per request
+ * whose price on this request has no CASHCAT amount (under the gas floor, or
+ * unreadable): that 402 carries no CASHCAT accept at all, exactly like a flat
+ * route under the floor, and USDG and every other accept stay. A paid request
+ * that signed CASHCAT there matches no accept and is answered a fresh 402,
+ * nothing settled, as before. Flat routes were judged when the option was
+ * made and pass untouched. Run after filterCashcatOptions (the quote is on
+ * the request by then).
+ */
+export async function cashcatOptionsPayable(options, context) {
+  if (!Array.isArray(options) || !options.some((o) => isCashcatOption(o) && PER_REQUEST_BASE.has(o.price))) return options;
+  const out = [];
+  for (const o of options) {
+    if (isCashcatOption(o) && PER_REQUEST_BASE.has(o.price)) {
+      let r = null;
+      try { r = await resolveCashcatAmount(o.price, PER_REQUEST_BASE.get(o.price), context); } catch { r = null; }
+      if (r?.amount === null || r?.amount === undefined) continue;
+    }
+    out.push(o);
+  }
+  return out;
 }
 export function isCashcatOption(option) { return !!option && typeof option.price === "function" && CASHCAT_PRICES.has(option.price); }
 
@@ -370,7 +448,7 @@ export function installCashcatOptionFilter(ResourceServerClass) {
   const orig = proto.buildPaymentRequirementsFromOptions;
   const build = async function buildPaymentRequirementsFromOptions(paymentOptions, context) {
     let opts = paymentOptions;
-    try { opts = filterCashcatOptions(paymentOptions, context?.adapter?.req); } catch { opts = (paymentOptions || []).filter((o) => !isCashcatOption(o)); }
+    try { opts = await cashcatOptionsPayable(filterCashcatOptions(paymentOptions, context?.adapter?.req), context); } catch { opts = (paymentOptions || []).filter((o) => !isCashcatOption(o)); }
     return orig.call(this, opts, context);
   };
   for (const sym of Object.getOwnPropertySymbols(orig)) build[sym] = orig[sym];

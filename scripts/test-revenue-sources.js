@@ -6,7 +6,8 @@
 // is counted in every public total and is its own line, no public reader
 // returns its payment id, a prepaid-credits pack is shown but counted once,
 // when it is spent, and no public surface (/api/revenue, /revenue,
-// /transparency) carries the breakdown.
+// /transparency) carries the breakdown, apart from Robinhood Chain's per-token
+// sub-rows on /revenue (sales and dollars at sale).
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -137,7 +138,32 @@ try {
 ok(!("bySource" in publicRevenueBody({ ...snap, bySource: bs }, { bySource: bs })), "publicRevenueBody drops bySource from the snapshot and the ledger alike");
 ok(!/"byAsset"|"byChain"|"usdBasis"|CASHCAT/.test(JSON.stringify(publicRevenueBody({ ...snap, bySource: bs }, { sales: sum, bySource: bs }))) && !/"byAsset"|"usdBasis"/.test(JSON.stringify(sum)), "no public body (/api/revenue, /api/sales) carries a per-asset sub-row or a token amount");
 const html = revenuePage("https://example.test", { ...snap, bySource: bs, allTime: {}, card: null, mpp: null, decide: null, agents: null, range: null });
-ok(!/By payment source|rvSources|rv-src|data-rv-live="sources"/.test(html) && !html.includes("1234.5") && !/byAsset|USDG<\/|CASHCAT/.test(html), "/revenue renders no by-source section and no per-asset sub-row");
+ok(!/By payment source|rvSources|rv-src|data-rv-live="sources"/.test(html) && !html.includes("1234.5") && !/byAsset|USDG<\/|CASHCAT/.test(html), "/revenue renders no by-source section, and no per-asset sub-row unless its ledger hands it the Robinhood split");
+// Owner decision 2026-12-09: /revenue shows Robinhood Chain's per-token split,
+// the operator breakdown's own sub-rows, sales and dollars at sale only.
+{
+  const { publicChainAssetSplit } = await import("../src/revenue-sources.js");
+  const split = publicChainAssetSplit(bs, "robinhood");
+  ok(JSON.stringify(split) === JSON.stringify([{ asset: "USDG", sales: 1, usd: 0.02 }, { asset: "CASHCAT", sales: 1, usd: 0.05, usdBasis: "at sale" }]), `the public split mirrors the operator's all-time Robinhood sub-rows, with no token amount (${JSON.stringify(split)})`);
+  ok(publicChainAssetSplit(bs, "base") === null && publicChainAssetSplit(null) === null && publicChainAssetSplit({ allTime: { sources: [] } }) === null, "a chain with one asset, or no breakdown, has no split");
+  const rhRail = { rail: "Robinhood Chain", asset: "USDG", explorer: null, recent: [] };
+  const baseRail = { rail: "Base", asset: "USDC", explorer: null, recent: [] };
+  const page = revenuePage("https://example.test", { ...snap, rails: [rhRail, baseRail], robinhoodByAsset: split, allTime: {}, card: null, mpp: null, decide: null, agents: null, range: null });
+  const rows = page.match(/<tr data-asset="[^"]+">[\s\S]*?<\/tr>/g) || [];
+  ok(rows.length === 2 && /data-asset="USDG"/.test(rows[0]) && /data-asset="CASHCAT"/.test(rows[1]), `/revenue: a USDG row then a CASHCAT row (${rows.length})`);
+  const rhAt = page.indexOf("<strong>Robinhood Chain</strong>"), baseAt = page.indexOf("<strong>Base</strong>"), firstSub = page.indexOf('<tr data-asset="USDG"');
+  ok(rhAt > 0 && firstSub > rhAt && (baseAt < rhAt || firstSub < baseAt), "...directly under the Robinhood Chain row");
+  ok(/>1<\/td>[\s\S]*?\$0\.020</.test(rows[0]) && /\$0\.050</.test(rows[1]) && /dollars at sale/.test(rows[1]), "...each with its sales and dollars, CASHCAT's at sale");
+  ok(!page.includes("1234.5") && !/tokenAmount|byAsset|By payment source/.test(page), "...and no token amount and no other split");
+  ok(/The rows under Robinhood Chain split its outside sales by token/.test(page), "the table's note says what the sub-rows are");
+  const one = revenuePage("https://example.test", { ...snap, rails: [rhRail], robinhoodByAsset: [{ asset: "USDG", sales: 1, usd: 0.02 }], allTime: {}, card: null, mpp: null, decide: null, agents: null, range: null });
+  ok(!/data-asset=/.test(one) && !/split its outside sales by token/.test(one), "one token on the chain (CASHCAT not shown): no sub-rows and no note");
+  const src = serverSource();
+  const build = src.slice(src.indexOf("async function buildRevenuePageLedger"), src.indexOf("async function buildRevenuePageLedger") + 2000);
+  ok(/publicChainAssetSplit\(await revenueBySourceMemo\(\), "robinhood"\)/.test(build) && /robinhoodByAsset/.test(build.slice(build.indexOf("return {"))), "the /revenue ledger reads the split from the operator breakdown's memo and hands it to the page");
+  ok(/revenuePage\(BASE_URL, \{ \.\.\.snap, \.\.\.ledger/.test(src), "the page renders with that ledger spread in");
+  ok(!/"robinhoodByAsset"/.test(JSON.stringify(publicRevenueBody(snap, { sales: sum }))), "/api/revenue (its own ledger) carries no split");
+}
 {
   const { transparencyPage } = await import("../src/transparency.js");
   ok(!/By payment source|by payment source/.test(transparencyPage("https://example.test")), "/transparency describes no by-source breakdown");
