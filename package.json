@@ -99,7 +99,7 @@
     "pg": "^8.23.1",
     "playwright": "^1.65.1",
     "pngjs": "^7.0.0",
-    "posthog-node": "^6.2.1",
+    "posthog-node": "^6.8.3",
     "pptxgenjs": "4.0.1",
     "qrcode": "^1.5.4",
     "railway": "3.19.0",
