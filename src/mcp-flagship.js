@@ -673,7 +673,7 @@ export function mcpJsonResult(obj, text = JSON.stringify(obj, null, 2)) {
  * Hosted URL is parameterized; npm / Claude Code / Cursor notes
  * match docs/ecosystem-listings.md + wiki/MCP-Connector.md.
  */
-export const AGENT402_MCP_VERSION = "0.22.1";
+export const AGENT402_MCP_VERSION = "0.22.2";
 
 /** A listed MCP tool description, at most `max` characters. Hosts truncate or
  *  skip long descriptions, so the listing keeps the first whole sentences; the
@@ -705,12 +705,12 @@ export function mcpInstallHints(baseUrl) {
       mcpServers: {
         agent402: {
           command: "npx",
-          args: ["-y", "agent402-mcp@0.22.1"],
+          args: ["-y", "agent402-mcp@0.22.2"],
           env: { AGENT_KEY: "0xYOUR_PRIVATE_KEY" },
         },
       },
     },
-    npm: "npx -y agent402-mcp@0.22.1",
+    npm: "npx -y agent402-mcp@0.22.2",
     // One command: the client configs, a wallet only when asked, a free proof call.
     init: `npx -y agent402-mcp@${AGENT402_MCP_VERSION} init`,
     codexHosted: `codex mcp add agent402 --url ${hosted}`,
