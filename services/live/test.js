@@ -207,4 +207,47 @@ const A = "0x" + "a".repeat(40), B = "0x" + "b".repeat(40), C = "0x" + "c".repea
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
+// --- Analytics consent on the live page: the main site's rule. Nothing is
+// requested from Google before "Allow" where the visitor is asked first, and
+// Global Privacy Control loads nothing and asks nothing.
+{
+  const { readFileSync } = await import("node:fs");
+  const vm = await import("node:vm");
+  const src = readFileSync(new URL("./public/ga-loader.js", import.meta.url), "utf8");
+  const run = ({ tz = "America/New_York", gpc = false, stored = null } = {}) => {
+    const head = [], body = [], kept = new Map(stored ? [["a402-analytics-consent", stored]] : []);
+    const node = () => ({ style: {}, attrs: {}, kids: [], listeners: {}, setAttribute(k, v) { this.attrs[k] = v; }, appendChild(c) { this.kids.push(c); }, addEventListener(t, f) { this.listeners[t] = f; }, remove() { const i = body.indexOf(this); if (i >= 0) body.splice(i, 1); } });
+    const document = {
+      getElementById: (id) => (id === "ga-config" ? { textContent: JSON.stringify({ id: "G-TEST12345" }) } : null),
+      createElement: () => node(), createTextNode: (t) => ({ t }),
+      head: { appendChild: (c) => head.push(c) }, body: { appendChild: (c) => body.push(c) }, addEventListener() {},
+    };
+    const ctx = {
+      document, location: { pathname: "/", search: "", origin: "https://live.example.test" }, URLSearchParams,
+      navigator: { globalPrivacyControl: gpc }, localStorage: { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v), removeItem: (k) => kept.delete(k) },
+      Intl: { DateTimeFormat: () => ({ resolvedOptions: () => ({ timeZone: tz }) }) }, Date,
+    };
+    ctx.window = ctx;
+    vm.runInNewContext(src, ctx);
+    const strip = body[0];
+    const button = (v) => { const find = (n) => n?.attrs?.["data-consent"] === v ? n : (n?.kids || []).map(find).find(Boolean); return find(strip); };
+    return { tags: () => head.filter((h) => /googletagmanager/.test(h.src || "")).length, sent: () => (ctx.dataLayer || []).length, strip, button, kept };
+  };
+  const eu = run({ tz: "Europe/Berlin" });
+  ok(eu.strip && eu.tags() === 0 && eu.sent() === 0, "consent: a European visitor is asked and nothing is requested from or queued for Google before a choice");
+  eu.button("denied").listeners.click();
+  ok(eu.tags() === 0 && eu.sent() === 0 && eu.kept.get("a402-analytics-consent") === "denied", "consent: No thanks keeps the tag unloaded and stores the answer");
+  const eu2 = run({ tz: "Asia/Nicosia" });
+  ok(eu2.strip && eu2.tags() === 0, "consent: an EU zone outside Europe/ (Cyprus) is asked first");
+  eu2.button("granted").listeners.click();
+  ok(eu2.tags() === 1 && eu2.sent() > 0, "consent: Allow loads the tag once");
+  const none = run({ tz: "" });
+  ok(none.strip && none.tags() === 0, "consent: no time zone at all asks first");
+  const gpcEu = run({ tz: "Europe/Paris", gpc: true }), gpcUs = run({ gpc: true, stored: "granted" });
+  ok(!gpcEu.strip && gpcEu.tags() === 0 && !gpcUs.strip && gpcUs.tags() === 0, "consent: Global Privacy Control loads nothing and asks nothing, even over a stored Allow");
+  const us = run();
+  ok(!us.strip && us.tags() === 1, "control: a visitor outside the asked-first zones loads the tag with no strip");
+  ok(run({ tz: "Europe/Rome", stored: "granted" }).tags() === 1 && run({ stored: "denied" }).tags() === 0, "control: a stored choice is read in either direction");
+}
+
 process.exit(fail ? 1 : 0);
