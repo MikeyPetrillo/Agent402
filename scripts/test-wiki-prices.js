@@ -104,10 +104,11 @@ let bands = 0;
 }
 ok(bands >= 20, `checked ${bands} Tool-Catalog price bands`);
 
-// Skill-Packs two-state rows: both prices, read from the generated tables.
-let duals = 0;
+// Skill-Packs rows: a two-state row's both prices, and every other row's one
+// price, read from the generated tables.
+let duals = 0, singles = 0;
 {
-  const { PACK_PRICE_TABLE, PACK_PRICES_WITHOUT_STOCK, STOCK_SERVED_PACK_SLUGS } = await import("../src/skills.js");
+  const { PACK_PRICE_TABLE, PACK_PRICES, PACK_PRICES_WITHOUT_STOCK, STOCK_SERVED_PACK_SLUGS } = await import("../src/skills.js");
   const DUAL = /\$(\d+(?:\.\d+)?) \(with a stock data provider: \$(\d+(?:\.\d+)?)\)/;
   const text = readFileSync(join(ROOT, "wiki", "Skill-Packs.md"), "utf8");
   const listed = new Set();
@@ -124,6 +125,8 @@ let duals = 0;
       const one = /\|\s*\$(\d+(?:\.\d+)?)/.exec(line);
       if (trimmed != null && Math.abs(trimmed - full) < 1e-9 && one) ok(Math.abs(Number(one[1]) - trimmed) < 1e-9, `wiki/Skill-Packs.md:${i + 1} states ${slug} at $${one[1]}; it sells at $${trimmed} in both states`);
       if (trimmed != null && Math.abs(trimmed - full) > 1e-9 && /\|\s*\$/.test(line)) ok(false, `wiki/Skill-Packs.md:${i + 1} prices ${slug} one way; it sells at $${trimmed} without a stock data provider and $${full} with one`);
+      // Every other pack row states the one price the pack sells at.
+      if (trimmed == null && one) { singles++; ok(PACK_PRICES[slug] != null && Math.abs(Number(one[1]) - PACK_PRICES[slug]) < 1e-9, `wiki/Skill-Packs.md:${i + 1} states ${slug} at $${one[1]}; it sells at $${PACK_PRICES[slug]}`); }
       return;
     }
     duals++;
@@ -131,6 +134,7 @@ let duals = 0;
     ok(full != null && Math.abs(Number(d[2]) - full) < 1e-9, `wiki/Skill-Packs.md:${i + 1} states ${slug} at $${d[2]} with a stock data provider; the table says $${full}`);
   });
   ok(duals >= 2, `checked ${duals} two-state pack rows`);
+  ok(singles >= 60, `checked ${singles} one-price pack rows`);
   // Every pack the catalog lists has a row, and each section's count is its rows.
   const { SKILL_PACKS } = await import("../src/skills.js");
   const { PACK_BRAND_FLOOR } = await import("./sync-count.js");
