@@ -16,11 +16,16 @@ Tools:
   with any check it could not make listed apart.
 - `site-from-data` builds a static site zip from rows and a page template: one
   page per row with its own title, description, canonical and share tags, plus
-  an index, sitemap.xml and robots.txt; every value is escaped, and it runs
-  free through proof of work.
-- The image and video generation tools take `noText: true`, which asks for a
-  picture or clip with no words, captions or signage at the same price; the
-  character pack carries it to every page.
+  an index, sitemap.xml and a robots.txt that allows all crawlers; every value
+  is escaped, and it runs free through proof of work.
+- `site-from-data` refuses a template that puts a value in an address that
+  loads code or submits (a script, stylesheet, base, frame, form action,
+  `formaction` or meta refresh), or in any address but a link's href or an
+  image's src.
+- Every image and video generation route, `/v1/images/generations` included,
+  takes `noText: true`, which asks for a picture or clip with no words,
+  captions or signage at the same price; the character pack carries it to
+  every page.
 Index:
 - Every agent-facing answer that quotes an outside seller carries the seller's
   own words in `sellerProvided`, marked `untrusted: true`, with a note that
@@ -37,10 +42,11 @@ Surfaces:
   `CDN-Cache-Control: no-store`, so a cached page never answers an agent that
   asked for markdown, and a 404 on a page path varies on Accept.
 Site:
-- Text wraps by CSS: headings, labels and table cells are balanced, a block
-  never ends on one word, and a grid's last card never sits alone on a row.
-- The nav names each destination once: sellers by chain, MPP sellers, tool
-  directory, add to your agent and Agent402 tools.
+- Text wraps by CSS: headings, labels and table cells are balanced, and a
+  guard counts each page's blocks that end on one word and grids whose last
+  card sits alone on a row; those counts only go down.
+- The nav names each of five destinations once: sellers by chain, MPP sellers,
+  tool directory, add to your agent and Agent402 tools.
 - The home page shows "Add to your agent" as a primary button in every case.
 - Long captions use the body face, and tab and example bars become strips on a
   phone.

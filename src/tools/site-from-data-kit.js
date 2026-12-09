@@ -9,8 +9,10 @@
 // scheme other than http, https, mailto or tel is replaced by "#", and a
 // placeholder where escaping cannot hold (inside a script or style element, an
 // event handler or style attribute, an unquoted attribute value, or a tag
-// itself, or inside svg, math, object, template or select) refuses the
-// template with a 400. The template is read where the HTML tokenizer reads it:
+// itself, or inside svg, math, object, template or select; an address
+// attribute other than a link's href or an image's src; any attribute of an
+// element that loads code or changes the base, or of a <meta http-equiv>)
+// refuses the template with a 400. The template is read where the HTML tokenizer reads it:
 // a comment, a raw-text element and a character reference end where a browser
 // ends them. Page paths are built from slugged
 // values ([a-z0-9-] only), so no zip entry can leave the site's folder.
@@ -51,6 +53,12 @@ const FIELD_NAME = /^[A-Za-z0-9_][A-Za-z0-9_ .-]*$/;
 // Attributes whose value is an address a browser loads or follows.
 const URL_ATTRS = new Set(["href", "src", "action", "formaction", "poster", "cite", "data", "background", "xlink:href", "ping", "manifest", "codebase", "longdesc", "srcset", "imagesrcset", "icon", "lowsrc", "dynsrc", "archive", "classid", "profile", "usemap"]);
 const SAFE_SCHEMES = new Set(["http", "https", "mailto", "tel"]);
+// The only address attributes a value may fill: a link a reader follows and an
+// image a page shows. Every other address attribute (a script, a frame, a form,
+// a preload, a media source) is refused, as is any attribute of an element that
+// loads code or changes what relative addresses mean, and of a <meta http-equiv>.
+const VALUE_URLS = new Set(["a href", "area href", "img src"]);
+const CODE_TAGS = new Set(["script", "base", "link", "iframe", "frame", "frameset", "embed", "object", "applet", "portal"]);
 
 // Read one {{ name }} at `i` (template[i] === "{"): { name, end } or null.
 function placeholderAt(t, i) {
@@ -168,7 +176,7 @@ export function compileTemplate(t) {
   let count = 0;
   const names = new Set();
   const flush = () => { if (lit) { segs.push({ lit }); lit = ""; } };
-  const refuse = (where) => bad(`"template": a {{placeholder}} ${where}, where an escaped value could still run as code. Put values in text or in a quoted attribute value.`);
+  const refuse = (where) => bad(`"template": a {{placeholder}} ${where}, where an escaped value could still run or load code. Put values in text, in a link's href, in an image's src or in another quoted attribute value.`);
   const shape = (what) => bad(`"template": ${what}, where a browser and this tool could read the page differently.`);
   const take = (p) => { if (++count > L.placeholders) throw bad(`"template" holds more than ${L.placeholders} placeholders`); names.add(p.name); return p.name; };
   // svg, math, object, template and select elements open at this point.
@@ -239,6 +247,8 @@ export function compileTemplate(t) {
     const tag = asciiLower(t.slice(nameStart, j));
     lit += t.slice(i, j);
     let selfClosing = false;
+    const tagSegs = segs.length;
+    let httpEquiv = false;
     while (j < n && t[j] !== ">") {
       if (t[j] === "{" && placeholderAt(t, j)) throw refuse("is inside a tag, outside a quoted attribute value");
       if (isWs(t[j]) || t[j] === "/") { selfClosing = t[j] === "/" && t[j + 1] === ">"; lit += t[j]; j++; continue; }
@@ -250,6 +260,7 @@ export function compileTemplate(t) {
         j++;
       }
       const attr = asciiLower(t.slice(aStart, j));
+      if (attr === "http-equiv") httpEquiv = true;
       lit += t.slice(aStart, j);
       let k = j;
       while (k < n && isWs(t[k])) k++;
@@ -278,6 +289,8 @@ export function compileTemplate(t) {
           if (open.length) throw refuse(inside());
           if (/^on/.test(attr)) throw refuse(`is in the event handler attribute ${attr}`);
           if (attr === "style" || attr === "srcdoc") throw refuse(`is in the ${attr} attribute`);
+          if (CODE_TAGS.has(tag)) throw refuse(`is in the <${tag}> element's attributes`);
+          if (URL_ATTRS.has(attr) && !VALUE_URLS.has(`${tag} ${attr}`)) throw refuse(`is in the ${attr} attribute of <${tag}>`);
           if (vlit) { parts.push({ lit: vlit }); vlit = ""; }
           parts.push({ value: take(p) });
           m = p.end;
@@ -292,6 +305,9 @@ export function compileTemplate(t) {
       } else lit += t.slice(j, vEnd < 0 ? n : vEnd + 1);
       j = vEnd < 0 ? n : vEnd + 1;
     }
+    // A refresh's address or header is the page's, never a row's (the
+    // attribute may come before or after http-equiv).
+    if (tag === "meta" && httpEquiv && segs.slice(tagSegs).some((s) => s.attr)) throw refuse("is in a <meta http-equiv> element");
     if (j < n) { lit += ">"; j++; }
     i = j;
     if (endTag) {
@@ -590,7 +606,7 @@ export const SITE_FROM_DATA_TOOLS = [
     category: "conversion",
     price: "$0.003",
     description:
-      `Build a static site zip from rows of data and a page template. Send "rows" (a JSON array of objects, or CSV text with a header row), a "template" (the HTML of each page's body, with {{field}} where a row's value goes), a "urlPattern" such as "/resorts/{{slug}}/" and the "baseUrl" the site will live at. The zip holds one page per row at a clean folder path (resorts/crown-reef/index.html, so the address needs no .html), each with its own title, meta description, canonical link and share tags from "titleField" and "descriptionField", plus index.html linking every page, sitemap.xml and robots.txt. Every value is HTML-escaped where it goes, a link attribute that would get a script address gets "#", and a template that puts a value inside a script, a style or an event handler is refused, so a row can never add code. Up to ${L.rows.toLocaleString("en-US")} rows, ${L.valueChars.toLocaleString("en-US")} characters a value, a ${L.templateChars.toLocaleString("en-US")}-character template and an ${L.zipBytes / (1024 * 1024)} MB zip. Deterministic, no network; nothing is hosted.`,
+      `Build a static site zip from rows of data and a page template. Send "rows" (a JSON array of objects, or CSV text with a header row), a "template" (the HTML of each page's body, with {{field}} where a row's value goes), a "urlPattern" such as "/resorts/{{slug}}/" and the "baseUrl" the site will live at. The zip holds one page per row at a clean folder path (resorts/example-bay/index.html, so the address needs no .html), each with its own title, meta description, canonical link and share tags from "titleField" and "descriptionField", plus index.html linking every page, sitemap.xml and a robots.txt that allows all crawlers. Every value is HTML-escaped where it goes, a link or image address that would get a script address gets "#", and a template that puts a value inside a script, a style or an event handler, or in any other address that loads or submits (a script or stylesheet source, a base, a frame, a form action, a meta refresh), is refused, so a row's values are text and plain link or image addresses only. Up to ${L.rows.toLocaleString("en-US")} rows, ${L.valueChars.toLocaleString("en-US")} characters a value, a ${L.templateChars.toLocaleString("en-US")}-character template and an ${L.zipBytes / (1024 * 1024)} MB zip. Deterministic, no network; nothing is hosted.`,
     tags: ["static-site", "site-generator", "zip", "template", "csv", "json", "sitemap", "robots-txt", "programmatic-seo", "html"],
     mimeType: ZIP_MIME,
     // The sample the listing carries with X402_BINARY_LISTINGS=off (src/tool-media-type.js).
@@ -601,8 +617,8 @@ export const SITE_FROM_DATA_TOOLS = [
       listingOmitsInputs: ["csv", "descriptionField", "siteDescription", "css", "lang"],
       input: {
         rows: [
-          { slug: "crown-reef", name: "Crown Reef", title: "Crown Reef Resort", description: "Oceanfront rooms, two pools and a lazy river.", rate: "189" },
-          { slug: "sea-glass", name: "Sea Glass Inn", title: "Sea Glass Inn", description: "A quiet inn two blocks from the beach.", rate: "129" },
+          { slug: "example-bay", name: "Example Bay", title: "Example Bay Resort", description: "Oceanfront rooms, two pools and a lazy river.", rate: "189" },
+          { slug: "sample-cove", name: "Sample Cove Inn", title: "Sample Cove Inn", description: "A quiet inn two blocks from the beach.", rate: "129" },
         ],
         template: "<h1>{{name}}</h1>\n<p>{{description}}</p>\n<p>From ${{rate}} a night.</p>",
         urlPattern: "/resorts/{{slug}}/",
@@ -613,7 +629,7 @@ export const SITE_FROM_DATA_TOOLS = [
         properties: {
           rows: { type: ["array", "string"], description: `One page per row: a JSON array of objects whose values are strings, numbers or booleans (up to ${L.rows.toLocaleString("en-US")} rows, ${L.fields} fields, ${L.valueChars.toLocaleString("en-US")} characters a value), or CSV text with a header row` },
           csv: { type: "string", description: `The rows as CSV text with a header row, in place of "rows" (up to ${L.csvChars.toLocaleString("en-US")} characters)` },
-          template: { type: "string", description: `The HTML of each page's body. {{field}} is replaced by that field of the row, HTML-escaped; a field a row lacks is empty. A placeholder may sit in text or in a quoted attribute value, never inside a script or style element, an on... or style attribute, or an unquoted value. Up to ${L.templateChars.toLocaleString("en-US")} characters and ${L.placeholders} placeholders` },
+          template: { type: "string", description: `The HTML of each page's body. {{field}} is replaced by that field of the row, HTML-escaped; a field a row lacks is empty. A placeholder may sit in text or in a quoted attribute value, never inside a script or style element, an on... or style attribute, an unquoted value, an address attribute other than a link's href or an image's src, or any attribute of a script, base, link, frame, embed or <meta http-equiv> element. Up to ${L.templateChars.toLocaleString("en-US")} characters and ${L.placeholders} placeholders` },
           urlPattern: { type: "string", description: 'Each page\'s folder, starting and ending with "/", with at least one {{field}}; values are slugged to a-z, 0-9 and "-" (default "/{{slug}}/"). Every row must give its own address' },
           baseUrl: { type: "string", description: "The http(s) address the site will live at, for the sitemap, robots.txt and canonical links" },
           titleField: { type: "string", description: 'The field holding each page\'s title (default "title"); every row needs one' },

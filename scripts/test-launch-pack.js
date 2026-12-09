@@ -14,7 +14,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { PACK_STEPS, __test } from "../src/tools/skill-runner.js";
 import { ALL_SKILL_PACKS } from "../src/skills.js";
-import { launchPackAnswer, LAUNCH_PACK_LIMITS } from "../src/tools/launch-pack.js";
+import { launchPackAnswer, LAUNCH_PACK_LIMITS, LAUNCH_PACK_NOTICE } from "../src/tools/launch-pack.js";
 import { WALLET_ONLY_SLUGS } from "../src/pow.js";
 import { FREE_TIER_SLUGS } from "../src/free-tier.js";
 
@@ -59,6 +59,7 @@ const HEADERS = { headers: { "content-security-policy": "default-src 'self'; fra
   ok(["launch-check", "page-speed", "meta", "http-headers"].every((s) => seen[s]?.url === "https://shop.example/") && seen["page-speed"].device === "mobile", `every step reads the caller's URL, https:// assumed (${JSON.stringify(seen["page-speed"])})`);
   ok(out.pack === "launch-pack" && out.summary === "4/4 steps succeeded" && out.steps.length === 4 && out.untrustedContent === true, "the envelope keeps the four steps and is marked as relaying the site's text");
   ok(out.ready === false, "ready is the launch check's own verdict");
+  ok(typeof LAUNCH_PACK_NOTICE === "string" && out.notice === LAUNCH_PACK_NOTICE && /automated checks/i.test(out.notice) && /not a legal or security clearance/i.test(out.notice), `the answer carries the fixed notice: automated checks, not a clearance (${out.notice})`);
   const checks = out.fixes.map((f) => f.check);
   ok(out.fixes[0].check === "launch-check: certificate" && out.fixes[0].severity === "high", `a failed check that blocks a launch is the first fix, high (${checks[0]})`);
   ok(out.fixes.find((f) => f.check === "page-speed: largest-contentful-paint")?.severity === "high" && out.fixes.find((f) => f.check === "page-speed: total-blocking-time")?.severity === "medium" && !checks.includes("page-speed: cumulative-layout-shift"), "Web Vitals past their poor line are high, past the good line medium, inside it no fix");
@@ -115,7 +116,8 @@ const HEADERS = { headers: { "content-security-policy": "default-src 'self'; fra
   const pack = ALL_SKILL_PACKS.find((p) => p.slug === "launch-pack");
   ok(pack && pack.toolSlugs.join() === "launch-check,page-speed,meta,http-headers" && PACK_STEPS["launch-pack"].steps.map((s) => s.slug).join() === pack.toolSlugs.join(), "the pack lists exactly the four tools it runs");
   ok(WALLET_ONLY_SLUGS.has("skill-launch-pack") && !FREE_TIER_SLUGS.has("skill-launch-pack"), "the pack is wallet-only (it reaches the network)");
-  ok(PACK_STEPS["launch-pack"].upstreamHosts === undefined, "the pack declares no upstream hosts: every read is of the caller's own site");
+  ok(PACK_STEPS["launch-pack"].upstreamHosts === undefined, "the pack declares no upstream hosts: every read is of the public URL the caller names");
+  ok(pack.answerExample.notice === LAUNCH_PACK_NOTICE, "the published example carries the same notice");
   ok(pack.answerExample.untrustedContent === true && Array.isArray(pack.answerExample.fixes) && pack.answerExample.fixes.length > 0, "the published example shows the fix list and the mark");
   ok(!/model/i.test(`${pack.tagline} ${pack.useCase} ${pack.workflow.join(" ")}`), "the pack's copy marks nothing as model-backed");
 }

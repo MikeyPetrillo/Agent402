@@ -6,8 +6,11 @@
 //   2. a row can never add markup: every value is escaped in text and in
 //      quoted attributes, a link attribute that would get a script address
 //      gets "#", and a template that puts a value inside a script, a style,
-//      an event handler, a style attribute, an unquoted value or a tag itself
-//      is refused (controls: the same values in text are served);
+//      an event handler, a style attribute, an unquoted value, a tag itself,
+//      an address that loads code or submits (script src, base, link, frames,
+//      form action, formaction, meta refresh), or any address but a link's
+//      href and an image's src is refused (controls: the same values in text,
+//      a link's href and an image's src are served);
 //   3. page paths are slugged and checked: no entry leaves the site's folder,
 //      two rows on one address and a value with no letters are refused;
 //   4. each cap is refused with its 400 or 413, and CSV rows read like JSON rows;
@@ -54,12 +57,12 @@ const base = { baseUrl: "https://example.com", template: "<p>{{title}}</p>", row
   const r = tool.handler(tool.discovery.input);
   ok(Buffer.isBuffer(r.__binary) && r.contentType === "application/zip" && tool.mimeType === "application/zip", "the example answers zip bytes under the declared type");
   const files = readZip(r.__binary);
-  ok(JSON.stringify([...files.keys()].sort()) === JSON.stringify(["index.html", "resorts/crown-reef/index.html", "resorts/sea-glass/index.html", "robots.txt", "sitemap.xml"]), `one page per row at a clean folder path, plus index, sitemap and robots (${[...files.keys()].join(", ")})`);
-  const page = files.get("resorts/crown-reef/index.html");
-  ok(page.includes("<title>Crown Reef Resort</title>") && page.includes('<meta name="description" content="Oceanfront rooms, two pools and a lazy river.">') && page.includes('<link rel="canonical" href="https://example.com/resorts/crown-reef/">') && page.includes("<h1>Crown Reef</h1>") && page.includes("From $189 a night."), "each page has its title, description, canonical link and filled template");
-  ok(files.get("sitemap.xml").includes("<loc>https://example.com/resorts/sea-glass/</loc>") && files.get("sitemap.xml").includes("<loc>https://example.com/</loc>"), "the sitemap lists the index and every page at the base URL");
+  ok(JSON.stringify([...files.keys()].sort()) === JSON.stringify(["index.html", "resorts/example-bay/index.html", "resorts/sample-cove/index.html", "robots.txt", "sitemap.xml"]), `one page per row at a clean folder path, plus index, sitemap and robots (${[...files.keys()].join(", ")})`);
+  const page = files.get("resorts/example-bay/index.html");
+  ok(page.includes("<title>Example Bay Resort</title>") && page.includes('<meta name="description" content="Oceanfront rooms, two pools and a lazy river.">') && page.includes('<link rel="canonical" href="https://example.com/resorts/example-bay/">') && page.includes("<h1>Example Bay</h1>") && page.includes("From $189 a night."), "each page has its title, description, canonical link and filled template");
+  ok(files.get("sitemap.xml").includes("<loc>https://example.com/resorts/sample-cove/</loc>") && files.get("sitemap.xml").includes("<loc>https://example.com/</loc>"), "the sitemap lists the index and every page at the base URL");
   ok(files.get("robots.txt") === "User-agent: *\nAllow: /\n\nSitemap: https://example.com/sitemap.xml\n", "robots.txt allows crawling and names the sitemap");
-  ok(files.get("index.html").includes('<a href="resorts/crown-reef/">Crown Reef Resort</a>') && files.get("index.html").includes("<title>Resorts</title>"), "the index links every page by its title, with relative links");
+  ok(files.get("index.html").includes('<a href="resorts/example-bay/">Example Bay Resort</a>') && files.get("index.html").includes("<title>Resorts</title>"), "the index links every page by its title, with relative links");
   ok(r.headers["X-Site-Pages"] === "2" && /filename="site\.zip"/.test(r.headers["Content-Disposition"]), "the answer names its file and page count in headers");
   ok(Buffer.compare(r.__binary, tool.handler(tool.discovery.input).__binary) === 0, "the same input gives the same bytes");
 }
@@ -98,6 +101,35 @@ const base = { baseUrl: "https://example.com", template: "<p>{{title}}</p>", row
   for (const [template, re] of contexts) {
     const e = refused({ ...base, template });
     ok(e?.statusCode === 400 && re.test(e.message), `refused: ${template} (${e?.message?.slice(0, 80)})`);
+  }
+  // An address that loads code, or changes what relative addresses mean, never
+  // takes a value: only a link's href and an image's src are value addresses.
+  const loaders = [
+    ['<script src="{{name}}"></script>', /<script> element's attributes/],
+    ['<script type="{{name}}" src="/app.js"></script>', /<script> element's attributes/],
+    ['<base href="{{name}}">', /<base> element's attributes/],
+    ['<link rel="stylesheet" href="{{name}}">', /<link> element's attributes/],
+    ['<link rel="preload" as="script" href="https://example.org/{{name}}">', /<link> element's attributes/],
+    ['<link href="{{name}}" rel="icon">', /<link> element's attributes/],
+    ['<iframe src="{{name}}"></iframe>', /<iframe> element's attributes/],
+    ['<embed src="{{name}}">', /<embed> element's attributes/],
+    ['<embed type="text/html" data="{{name}}">', /<embed> element's attributes/],
+    ['<meta http-equiv="refresh" content="0;url={{name}}">', /<meta http-equiv> element/],
+    ['<meta content="0;url={{name}}" http-equiv="refresh">', /<meta http-equiv> element/],
+    ['<meta http-equiv="{{name}}" content="0;url=https://example.org/">', /<meta http-equiv> element/],
+    ['<form action="{{name}}"><button>Go</button></form>', /in the action attribute of <form>/],
+    ['<form><button formaction="{{name}}">Go</button></form>', /in the formaction attribute of <button>/],
+    ['<form><input type="image" src="{{name}}"></form>', /in the src attribute of <input>/],
+    ['<video src="{{name}}"></video>', /in the src attribute of <video>/],
+    ['<a href="/x" ping="{{name}}">x</a>', /in the ping attribute of <a>/],
+    ['<img srcset="{{name}} 2x" src="/a.png">', /in the srcset attribute of <img>/],
+  ];
+  for (const [template, re] of loaders) {
+    const e = refused({ ...base, template });
+    ok(e?.statusCode === 400 && re.test(e.message), `refused: ${template} (${e?.message?.slice(0, 90)})`);
+  }
+  for (const template of ['<a href="{{name}}">x</a>', '<area href="{{name}}" alt="x">', '<img src="{{name}}" alt="{{name}}">', '<meta name="description" content="{{name}}">', '<a href="/x" title="{{name}}">x</a>', '<script src="/app.js"></script><link rel="stylesheet" href="/site.css"><p>{{name}}</p>']) {
+    ok(refused({ ...base, template }) === null, `CONTROL: served: ${template}`);
   }
   ok(refused({ ...base, template: "<p>{{name}}</p><script>var a = 1;</script><p title='{{name}}'>{{name}}</p>< {{name}}" }) === null, "CONTROL: a template with its own script and values in text, quoted attributes and after a spaced \"<\" is served");
 }
@@ -213,10 +245,10 @@ const base = { baseUrl: "https://example.com", template: "<p>{{title}}</p>", row
   ok(refused({ ...base, rows: [{ slug: "a", title: "A", name: { toString: 1 } }] })?.statusCode === 400, "an object whose toString is not a function is the caller's 400");
   ok(refused({ ...base, rows: [[1, 2]] })?.statusCode === 400 && refused({ ...base, rows: "not,a\n" })?.statusCode === 400, "a row that is not an object, and CSV with no data row, are refused");
   ok(/"<\/style"/.test(refused({ ...base, css: "p{}</style><script>" })?.message || ""), "css that closes its style element is refused");
-  const csv = 'slug,title,name\ncrown-reef,"Crown Reef, Resort","He said ""hi"""\n';
+  const csv = 'slug,title,name\nexample-bay,"Example Bay, Resort","He said ""hi"""\n';
   const fromCsv = readZip(buildSiteZip({ ...base, template: "<p>{{name}}</p>", rows: undefined, csv }).__binary);
   const fromStr = readZip(buildSiteZip({ ...base, template: "<p>{{name}}</p>", rows: csv }).__binary);
-  ok(fromCsv.get("crown-reef/index.html").includes("<title>Crown Reef, Resort</title>") && fromCsv.get("crown-reef/index.html").includes("<p>He said &quot;hi&quot;</p>") && fromStr.get("crown-reef/index.html") === fromCsv.get("crown-reef/index.html"), "CSV rows (in csv or as a rows string) read like JSON rows, quoted cells included");
+  ok(fromCsv.get("example-bay/index.html").includes("<title>Example Bay, Resort</title>") && fromCsv.get("example-bay/index.html").includes("<p>He said &quot;hi&quot;</p>") && fromStr.get("example-bay/index.html") === fromCsv.get("example-bay/index.html"), "CSV rows (in csv or as a rows string) read like JSON rows, quoted cells included");
   ok(/not both/.test(refused({ ...base, csv }).message), "rows and csv together are refused");
 }
 

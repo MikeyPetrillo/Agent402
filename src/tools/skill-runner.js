@@ -1482,7 +1482,8 @@ export const PACK_STEPS = {
   // (meta) and the security headers (http-headers) of one public URL, in
   // parallel; `finish` merges the four answers into one ranked fix list
   // (src/tools/launch-pack.js). No step declares upstream hosts: every read is
-  // of the caller's own site.
+  // of the one public URL the caller names (any public site, not only the
+  // caller's own; nothing checks who owns it).
   "launch-pack": {
     mode: "fanout",
     steps: [

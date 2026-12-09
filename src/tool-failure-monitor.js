@@ -412,8 +412,17 @@ export function createToolFailureMonitor({ now = () => Date.now(), store = null,
     if (!h) return;
     let m = sellerFaults.get(h);
     if (!m) {
-      // A seller whose counts have all aged out holds no slot.
-      if (sellerFaults.size >= MAX_SELLERS) for (const [sk, sm] of sellerFaults) { prune(sm, at); if (!sm.size) sellerFaults.delete(sk); }
+      // At the cap, a seller with no failure inside the spread window (the
+      // only window the word reads) gives up its slot.
+      if (sellerFaults.size >= MAX_SELLERS) {
+        const idle = bucketOf(at - thresholds(env).sellerSpreadWindowMs);
+        for (const [sk, sm] of sellerFaults) {
+          prune(sm, at);
+          let newest = -Infinity;
+          for (const k of sm.keys()) if (k > newest) newest = k;
+          if (newest <= idle) sellerFaults.delete(sk);
+        }
+      }
       if (sellerFaults.size >= MAX_SELLERS) return;
       m = new Map(); sellerFaults.set(h, m);
     }
