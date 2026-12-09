@@ -344,12 +344,12 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   breaker) for a verified x402 payment (`settleFirstPaymentKindOf`: never Tempo, card, credits,
   proof-of-work, a trial, a first-call allowance grant, or the resend of a payment already settled
   first). **Who, always:** `unsettled-runs`, a wallet (per network) holding
-  `GATEWAY_SETTLE_FIRST_UNSETTLED_MAX` (default 2) `/v1` runs that did not settle, caused by the
-  buyer (WHO IS COUNTED: buyer, `src/gateway-settle-breaker.js`: insufficient funds, an expired or
+  `GATEWAY_SETTLE_FIRST_UNSETTLED_MAX` (default 2) `/v1` runs that did not settle, with no settled
+  call since, caused by the buyer (WHO IS COUNTED: buyer, `src/gateway-settle-breaker.js`: insufficient funds, an expired or
   invalid authorization, a hang-up without a ticket), or a settle that ended without showing whether
   the transfer was sent (`settlement_unconfirmed`, the one named exception, `SETTLE_FIRST_COUNTED_CODES`
   in `src/settle-fault.js`, still never counted toward refusing the wallet); other facilitator, network
-  or server failures no longer count (nor does an unknown cause), with no settled call since;
+  or server failures no longer count (nor does an unknown cause);
   `authorization`, one signed authorization holding as many.
   **Who, only in the budget mode:** `never-settled` (no settled call in the window and no paid sale
   on the books, `payerHasPaidSale`) and `history-unread` (the ledger did not answer).

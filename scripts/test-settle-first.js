@@ -90,6 +90,10 @@ if (ONLY.includes("1")) {
       .filter((rel) => /a payment (?:that never confirmed|whose settlement did not confirm)|any other facilitator, network or server failure/.test(flatText(rel)));
     await ok(said.every(([, has]) => has) && stale.length === 0,
       `every surface scopes the unsettled count with one wording (${[...said.filter(([, has]) => !has).map(([rel]) => rel), ...stale.map((rel) => `stale: ${rel}`)].join(", ") || "all"})`);
+    // The window ("with no settled call since") belongs to the runs counted,
+    // not to the failures left out.
+    const windowAt = ["../CLAUDE.md", "../.claude/rules/payments.md"].filter((rel) => !/runs that did not settle, with no settled call since, caused by the buyer/.test(flatText(rel)) || /no longer count \(nor does an unknown cause\), with no settled call since/.test(flatText(rel)));
+    await ok(windowAt.length === 0, `the notes name the window beside the runs counted (${windowAt.join(", ") || "all"})`);
     await ok(![page, md].some((t) => /settled before they run only after unsettled runs it caused itself/.test(t)) && /budget mode and `GATEWAY_SETTLE_FIRST=always` work as before/.test(md),
       "the changelog line names its scope and the modes it leaves as they were");
   }
