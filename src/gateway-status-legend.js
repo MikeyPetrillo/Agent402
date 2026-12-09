@@ -107,6 +107,7 @@ export const STATUS_FIELD_WORDS = Object.freeze({
   solanaFeePayer: { status: ["ok", "low", "empty", "off", "unknown"] },
   toolAnswers: { status: ["ok", "degraded", "unknown"] },
   buyerRefusals: { status: ["ok", "refusing", "unknown"] },
+  sellerFaults: { status: ["ok", "spreading", "unknown"] },
 });
 
 /** Fields of the answer that carry no status word (a fact, a date, the
@@ -197,6 +198,7 @@ export const STATUS_WORD_LEGEND = Object.freeze({
   high: "Today's spend passed the level that alerts us; every call is still served.",
   unanswered: "An upstream did not answer for several callers within our limit.",
   demoted: "A settler is resting after recent failures; others settle meanwhile.",
+  spreading: "One outside seller's failures reached several buyers in a short window; we are looking at it.",
 });
 
 /** A word whose meaning on one field is its own: the legend carries the

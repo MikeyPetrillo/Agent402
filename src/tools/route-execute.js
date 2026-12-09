@@ -21,7 +21,7 @@
 // that names the tool and its direct route, so the buyer can call it at list
 // price instead.
 import { isOwnPayoutAddress } from "../own-wallets.js";
-import { sellerListedOnly } from "../router-listed-only.js";
+import { sellerListedOnly, hostOf } from "../router-listed-only.js";
 import { scanPersonData, peopleDataBarred, barSellerForPeopleData, peopleDataExcluded, unscannedHeld, noteUnscannedAnswer, excludedSellerCount, unscannedHeldCount } from "../router-people-delivery.js";
 import { createHash } from "node:crypto";
 import { paymentHeaderOf, payerFromRequest } from "../payer.js";
@@ -1262,7 +1262,9 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
             // the tool-failure monitor counts it apart from this tool's own
             // 5xx and never pages on it (src/tool-failure-monitor.js). A
             // missing-input 400 stays the caller's.
-            if (!missing && e?.attribution === "upstream") Object.assign(lastErr, { attribution: "upstream", sellerFault: true });
+            // The seller is named by its host as the index lists it, so the
+            // monitor can tell one seller failing many buyers (sellerFaults).
+            if (!missing && e?.attribution === "upstream") Object.assign(lastErr, { attribution: "upstream", sellerFault: true, sellerHost: hostOf(ext.seller || ext.url) || null });
             if (spentMaybe) lastErr.committed = true;
             if (unanswered) lastErr.paidUnanswered = true;
             if (spentMaybe && Number.isFinite(signedUsd) && signedUsd >= 0) lastErr.signedUsd = signedUsd;
@@ -1327,7 +1329,7 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
               if (!unpaidHit) recordUnreported(paid.paidTo);
               adjustSpend(spendHandle, spentUsd);
               noteRouterRun(req, { kind: "external", seller: ext.seller, chain: chainCaip2, delivered: false, sellerPaid: !unpaidHit, spentUsd, peopleDataRefused: "delivery" });
-              lastErr = Object.assign(bad(`External seller "${ext.seller}" failed: ${hit.unscanned ? "its answer was too large to check in full for personal data about an individual, so the router does not hand it on" : "its answer held personal data about an individual, which the router does not hand on"}. The answer was not delivered${unpaidHit ? "" : "; no other seller is tried for this request"}.`, 502), { attribution: "upstream", sellerFault: true, peopleData: hit.pattern });
+              lastErr = Object.assign(bad(`External seller "${ext.seller}" failed: ${hit.unscanned ? "its answer was too large to check in full for personal data about an individual, so the router does not hand it on" : "its answer held personal data about an individual, which the router does not hand on"}. The answer was not delivered${unpaidHit ? "" : "; no other seller is tried for this request"}.`, 502), { attribution: "upstream", sellerFault: true, sellerHost: hostOf(ext.seller || ext.url) || null, peopleData: hit.pattern });
               if (!unpaidHit) { lastErr.committed = true; if (Number.isFinite(Number(spentUsd))) lastErr.signedUsd = Number(spentUsd); __paidAttempts++; }
               if (unpaidHit && hasNext) continue;
               throw lastErr;
