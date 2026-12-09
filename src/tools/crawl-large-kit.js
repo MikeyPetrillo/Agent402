@@ -60,6 +60,7 @@ import { taskRetentionPublic } from "../mcp-tasks.js";
 
 import { PER_PAGE_USD, MIN_PAGES, MAX_PAGES, LARGE_CRAWL_UNREAD } from "./crawl-large-price.js";
 import { unreadShare } from "../unread-share.js";
+import { lightningAnyEnabled } from "../lightning-config.js";
 export { PER_PAGE_USD, LARGE_CRAWL_UNREAD };
 
 // Mutable only through the test seam, so the offline suite can drive the
@@ -419,7 +420,7 @@ async function run(input, req) {
   return charged < maxPages ? setActualCharge(answer, chargedPagesUsd, req, { credits: true }) : answer;
 }
 
-const PRICING_RULE = "The 402 quotes maxPages times the page price. A page counts once a request for it went out, whatever it answered (pagesRequested). An x402 upto or prepaid-credits payment is settled for the pages requested (pagesRequestedUsd). An x402 exact payment settles the quote it signed, and the pages never requested (owedUsd) are booked owed to the paying wallet in the refund ledger once it settles; read its state at refundStatusUrl with the transaction from the PAYMENT-RESPONSE receipt. A Tempo charge settles the quote too, and its pages never requested are booked owed the same way; a card, a Lightning payment, a Tempo session call or an x402 channel call keeps the quote (refund: \"not-repayable-on-this-rail\").";
+const PRICING_RULE = `The 402 quotes maxPages times the page price. A page counts once a request for it went out, whatever it answered (pagesRequested). An x402 upto or prepaid-credits payment is settled for the pages requested (pagesRequestedUsd). An x402 exact payment settles the quote it signed, and the pages never requested (owedUsd) are booked owed to the paying wallet in the refund ledger once it settles; read its state at refundStatusUrl with the transaction from the PAYMENT-RESPONSE receipt. A Tempo charge settles the quote too, and its pages never requested are booked owed the same way; a card, ${lightningAnyEnabled() ? "a Lightning payment, " : ""}a Tempo session call or an x402 channel call keeps the quote (refund: "not-repayable-on-this-rail").`;
 
 export const CRAWL_LARGE_TOOLS = [
   {

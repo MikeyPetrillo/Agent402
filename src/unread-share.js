@@ -34,6 +34,7 @@ import { txFromReceiptHeader } from "./mpp-receipt.js";
 import { chargesActualSpend, setActualCharge } from "./actual-charge.js";
 import { isRouteCall } from "./not-charged.js";
 import { inReferralRun } from "./referral-run.js";
+import { lightningAnyEnabled } from "./lightning-config.js";
 
 const REFUND_STATUS_PATH = "/api/refunds?tx={transaction}";
 /** Where a buyer reads an owed refund's state. */
@@ -51,8 +52,10 @@ const onSettled = (req, fn) => { if (req && typeof req === "object") (req.__onSe
 /** The rule in words, for a description: `unit` is what a partial answer
  *  reads ("days", "pages"). */
 export function unreadShareRule(unit) {
+  // Lightning is named only while a Lightning wire is on (src/lightning-config.js),
+  // like every other surface that names it.
   const u = String(unit || "units");
-  return `A partial answer owes back the ${u} it did not read (unreadShare, owedUsd, refundStatusUrl): booked as a refund owed to the paying wallet on an x402 exact payment or a Tempo charge, and on credits only the ${u} read are debited; a card, Lightning, a Tempo session or an x402 channel call keeps the full charge (refund: "${NOT_REPAYABLE}").`;
+  return `A partial answer owes back the ${u} it did not read (unreadShare, owedUsd, refundStatusUrl): booked as a refund owed to the paying wallet on an x402 exact payment or a Tempo charge, and on credits only the ${u} read are debited; a card, ${lightningAnyEnabled() ? "Lightning, " : ""}a Tempo session or an x402 channel call keeps the full charge (refund: "${NOT_REPAYABLE}").`;
 }
 
 /** A catalog price string ("$0.005") as a number of USD, 0 when unreadable. */

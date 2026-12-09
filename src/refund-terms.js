@@ -8,6 +8,7 @@
 // Each clause carries the facts its sentence states as fields, and nothing
 // the sentence does not state.
 import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
+import { lightningAnyEnabled } from "./lightning-config.js";
 
 /** The chain families a repayment is sent on, in the order /terms names them.
  *  Each key is a family scripts/refund-run.js familyOf() sends on. */
@@ -112,7 +113,7 @@ export function refundClauses({ gatewayBatched = false } = {}) {
     {
       id: "unused-quote",
       section: "Refunds on-chain",
-      text: "On /api/site-crawl-large, /api/funding-screener and /api/onchain-sql, an x402 exact payment or a Tempo charge settles the whole price, and when the answer is partial the share it did not read (pages never requested, pages of a scan not read, days of a walk not read) is recorded as owed to the paying wallet and repaid on chain under these refund terms. A card, a Lightning payment, a Tempo session call or an x402 channel call keeps the full charge.",
+      text: `On /api/site-crawl-large, /api/funding-screener and /api/onchain-sql, an x402 exact payment or a Tempo charge settles the whole price, and when the answer is partial the share it did not read (pages never requested, pages of a scan not read, days of a walk not read) is recorded as owed to the paying wallet and repaid on chain under these refund terms. A card, ${lightningAnyEnabled() ? "a Lightning payment, " : ""}a Tempo session call or an x402 channel call keeps the full charge.`,
       owed: true,
       repaidTo: "paying-wallet",
       repaidOn: "the-chain-it-paid-on",
