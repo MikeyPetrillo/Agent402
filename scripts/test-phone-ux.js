@@ -229,7 +229,7 @@ try {
   }
   // A name that holds hyphens, and a short camelCase field name, stay whole.
   {
-    const whole = async (path, find) => { const p = await open(path); await p.waitForTimeout(300); const n = await p.evaluate((find) => { const tw = document.createTreeWalker(document.querySelector("main"), NodeFilter.SHOW_TEXT); const out = []; for (let t = tw.nextNode(); t; t = tw.nextNode()) { if (t.parentElement.closest("pre")) continue; let at = -1; while ((at = t.data.indexOf(find, at + 1)) >= 0) { const r = document.createRange(); r.setStart(t, at); r.setEnd(t, at + find.length); out.push(new Set([...r.getClientRects()].map((b) => Math.round(b.top))).size); } } return out; }, find); await p.close(); return n; };
+    const whole = async (path, find) => { const p = await open(path); await p.waitForTimeout(300); const n = await p.evaluate((find) => { const tw = document.createTreeWalker(document.querySelector("main"), NodeFilter.SHOW_TEXT); const out = []; for (let t = tw.nextNode(); t; t = tw.nextNode()) { if (t.parentElement.closest("pre")) continue; /* the wrap pass holds a short hyphenated word with word joiners after its hyphens */ const re = new RegExp(find.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/-/g, "-\u2060?"), "g"); let m; while ((m = re.exec(t.data))) { const r = document.createRange(); r.setStart(t, m.index); r.setEnd(t, m.index + m[0].length); out.push(new Set([...r.getClientRects()].map((b) => Math.round(b.top))).size); } } return out; }, find); await p.close(); return n; };
     const duns = await whole("/company", "D-U-N-S");
     ok(duns.length >= 1 && duns.every((n) => n === 1), `/company at 375px: D-U-N-S sits on one line (${duns.join(",")})`);
     const field = await whole("/insider-trades-api", "primaryDocument");
