@@ -203,6 +203,17 @@ if (!process.argv[2]) {
   ok(reads.length === 0, `no dated changelog item interpolates a live sentence constant (${reads.join(", ") || "none"})`);
   const { SETTLE_FIRST_HISTORY_2026_11_22: frozen } = await import("../src/settle-first-copy.js");
   ok(typeof frozen === "string" && /^some calls are paid before they run/.test(frozen), "the frozen settle-first history words are a literal");
+  // The words each dated item was first published with (2.26 and 2.27.0
+  // renders), so a later release's wording is never written into history.
+  const WRITTEN = {
+    settleFirst2026_11_22: "some calls are paid before they run; a failed one can be retried free with the same payment, or is owed and refunded after review.",
+    sqlWalk: "A walk that read at least one day is a served answer and is charged at this route's price, even when it is partial or holds no rows; a walk that read no day answers 422 and is not charged (a Tempo push payment is final before the call and is booked as owed). A caller who leaves mid-walk gets no further day sent.",
+  };
+  ok(frozen === WRITTEN.settleFirst2026_11_22, "the 2026-11-22 settle-first history words are the words that entry was published with");
+  ok(page.includes(JSON.stringify(`Tools: ${WRITTEN.sqlWalk}`)), "the onchain-sql walk history item keeps the words it was published with");
+  const md = rf(new URL("../CHANGELOG.md", import.meta.url), "utf8").replace(/\s+/g, " ");
+  ok(md.includes(`- ${WRITTEN.sqlWalk}`), "CHANGELOG.md's onchain-sql walk history item keeps its published words");
+  ok(md.includes(`- On a server that does not set \`GATEWAY_SETTLE_FIRST=off\`, ${WRITTEN.settleFirst2026_11_22} This covers model calls`), "CHANGELOG.md's 2026-11-22 settle-first item keeps its published words");
 }
 
 console.log(`\ntest-changelog-parity: ${pass} passed, ${fail} failed`);

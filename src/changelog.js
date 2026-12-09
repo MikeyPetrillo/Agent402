@@ -1442,7 +1442,7 @@ const ENTRIES = [
       "Tools: onchain-sql: a long-range plain row select on `solana.instructions` that runs past the query service's time window is now read one day at a time, with partial answers marked in fields.",
       "Tools: onchain-sql: a call read one day at a time sends at most 3 queries in all, the whole-range send included; a range with more days answers the first ones, and its fields name the limit and where to continue.",
       "Tools: onchain-sql: only a query whose ORDER BY starts with block_time (quoted or not) is read one day at a time; any other first key is answered as before.",
-      'Tools: A walk that read at least one day is a served answer, also when it holds no rows. A partial answer owes back the days it did not read (unreadShare, owedUsd, refundStatusUrl): booked as a refund owed to the paying wallet on an x402 exact payment or a Tempo charge, and on credits only the days read are debited; a card, Lightning, a Tempo session or an x402 channel call keeps the full charge (refund: "not-repayable-on-this-rail"). A walk that read no day answers 422 and is not charged (a Tempo push payment is final before the call and is booked as owed). A caller who leaves mid-walk gets no further day sent.',
+      "Tools: A walk that read at least one day is a served answer and is charged at this route's price, even when it is partial or holds no rows; a walk that read no day answers 422 and is not charged (a Tempo push payment is final before the call and is booked as owed). A caller who leaves mid-walk gets no further day sent.",
     ],
   },
   {

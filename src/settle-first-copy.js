@@ -21,7 +21,7 @@ export const SETTLE_FIRST_TEXT = `Some calls are paid before they run; a failed 
 /** The short form as the dated 2026-11-22 changelog entry prints it, frozen:
  *  a history line keeps the words it was written with whatever the live
  *  sentences become (src/changelog.js shows it under its own switch). */
-export const SETTLE_FIRST_HISTORY_2026_11_22 = "some calls are paid before they run; a failed one can be retried free with the same payment, or is owed and refunded after review. An owed refund is reviewed within 7 days.";
+export const SETTLE_FIRST_HISTORY_2026_11_22 = "some calls are paid before they run; a failed one can be retried free with the same payment, or is owed and refunded after review.";
 /** The words every member of the family shares (what the guard reads for). */
 export const SETTLE_FIRST_MARK = "paid before they run";
 
