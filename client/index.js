@@ -1520,8 +1520,8 @@ async function settledFirstFailureOf(r) {
  *  and whether the same payment was already sent again (`resent`). */
 function chargedFailure(slug, r, body, detail, { resent = false } = {}) {
   const note = resent
-    ? "The payment was taken before the call ran and the same payment, sent once more, failed too; it is recorded as owed and refunded after review"
-    : "The payment was taken before the call ran; send the same payment again to have it run at no further charge, or it is recorded as owed and refunded after review";
+    ? "The payment was taken before the call ran and the same payment, sent once more, failed too; it is recorded as owed and refunded after review, which happens within 7 days"
+    : "The payment was taken before the call ran; send the same payment again to have it run at no further charge, or it is recorded as owed and refunded after review, which happens within 7 days";
   return Object.assign(new Error(`${detail}. ${note}${body?.refundStatusUrl ? ` (refund status: ${body.refundStatusUrl})` : ""}.`), {
     status: r?.status, slug, paid: true, charged: true, refundOwed: body?.refundOwed !== false, retry: "same-payment", resent,
     ...(typeof body?.transaction === "string" ? { transaction: body.transaction } : {}),
