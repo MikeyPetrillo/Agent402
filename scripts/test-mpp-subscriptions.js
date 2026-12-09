@@ -151,6 +151,8 @@ function makeEngine(opts = {}) {
     secretKey: SECRET, realm: REALM,
     storePath: join(tmp, `${opts.name || "store"}.json`),
     now: () => clock,
+    // The reuse signer check (T14) never reads a chain here.
+    originalKeyState: opts.originalKeyState || (async () => "original"),
     log: opts.log || (() => {}),
     onCharge: (s) => calls.sales.push(s),
     validateTarget: opts.validateTarget,

@@ -340,6 +340,23 @@ reset();
   routes = [[path("/derivatives"), (u) => { const n = Number(u.searchParams.get("page") || 1); return n === 1 ? pagedRes(P1, { next: true }) : jsonRes(500, "x"); }]];
   const broken = await h("funding-screener")({ coin: "BTC" });
   ok(broken.venues === 3 && broken.scan.stoppedBy === "upstream" && broken.complete === false, `a failed later page leaves a partial answer (${broken.scan.stoppedBy})`);
+  // The unread share (src/unread-share.js): on an x402 exact payment the
+  // pages of the cap the scan did not read are owed back, in fields; an
+  // unpaid call (above) owes nothing.
+  {
+    const { __test: unreadTest } = await import("../src/unread-share.js");
+    const prevCharge = unreadTest.setChargeOf(async (list) => list);
+    const hdr = { "payment-signature": "e30" };
+    const paidReq = { headers: hdr, header: (n) => hdr[String(n).toLowerCase()] };
+    reset();
+    routes = [[path("/derivatives"), (u) => { const n = Number(u.searchParams.get("page") || 1); return n === 1 ? pagedRes(P1, { next: true }) : jsonRes(500, "x"); }]];
+    const owed = await h("funding-screener")({ coin: "BTC" }, paidReq);
+    const want = Math.round(0.005 * (FUNDING_PAGE_CAP - 1) / FUNDING_PAGE_CAP * 1e6) / 1e6;
+    ok(owed.unreadShare?.read === 1 && owed.unreadShare.of === FUNDING_PAGE_CAP && owed.unreadShare.unit === "pages" && owed.payment === "exact" && Math.abs(owed.owedUsd - want) < 1e-9 && owed.refund === "owed" && typeof owed.refundStatusUrl === "string" && paidReq.__onSettled?.length === 1,
+      `a partial scan on a paid call owes back the unread pages (1 of ${FUNDING_PAGE_CAP} read, owed ${owed.owedUsd})`);
+    ok(broken.owedUsd === 0 && broken.payment === "none" && !("refund" in broken) && broken.unreadShare?.read === 1, "control: the unpaid partial answer states the share read and owes nothing");
+    unreadTest.setChargeOf(prevCharge);
+  }
   reset();
   routes = [[path("/derivatives"), () => jsonRes(500, "x")]];
   await throws(h("funding-screener")({ coin: "BTC" }), 502, "the first page failing is the call's failure");

@@ -1390,6 +1390,20 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   (`verifyOriginalKey` in `createTempoGate`, one cached `eth_getCode` on `TEMPO_RPC_URL`, wired in
   server.js). Retired: the pull is refused before any claim or broadcast (`original-key-retired`, or
   `sender-unverified` on a route that spends first). Unreadable: the sender stays unverified (a spending route answers 503).
+  Subscription reuse (an existing subscription handed back to a re-sent credential, `activateFromCredential`
+  in `src/mpp-subscriptions.js`) reads the recovered payer the same way first (`subscriptionSignerState`,
+  bounded by `SUBSCRIPTION_SIGNER_CHECK_MAX_MS`): retired is refused 402 `original-key-retired` (a settled
+  first payment with no record of ours is booked owed instead of rebuilt), unreadable answers 503 with
+  Retry-After; reuse sends no payment either way (`scripts/test-mpp-subscription-retired-key.js`).
+- **Unread share of a partial answer:** `UNREAD_SHARE_CLASSES` (`src/tools/crawl-large-price.js`, a named
+  list: the large crawl, `funding-screener`, `onchain-sql`) books the share a partial answer did not read by
+  the large crawl's rule (`src/unread-share.js`): on every rail the refund run repays a share on (an x402
+  exact payment on any chain it settles on, a Tempo charge; the Tempo payer is booked once its chain read is
+  done), owed once a settlement under `<tx>#unread` beside any whole-charge debt (the two never exceed the
+  charge); a credits or upto call is charged the read share; a card, Lightning (repaid whole to the buyer's
+  claim invoice), a Tempo session call and an x402 channel call (no transaction to prove) keep the full charge
+  and answer `refund: "not-repayable-on-this-rail"`; a step and a `/ref` run owe nothing. Fields: `unreadShare`,
+  `payment`, `owedUsd`, `refund`, `refundStatusUrl` (`scripts/test-unread-share.js`, one case per rail).
 - **Tempo challenge nonce:** every Tempo challenge carries `_mpp_nonce` in its HMAC-bound opaque
   (`mintTempoChallenge`); mppx 0.22+ refuses a push or proof credential for a challenge without one.
   `src/mppx-store.js` implements the owner-aware `tryClaim(key, expires, owner)` and the atomic

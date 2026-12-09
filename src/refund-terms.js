@@ -112,11 +112,11 @@ export function refundClauses({ gatewayBatched = false } = {}) {
     {
       id: "unused-quote",
       section: "Refunds on-chain",
-      text: "On /api/site-crawl-large, an x402 exact payment settles the whole quote, and the part of it for pages the crawl never requested is recorded as owed to the paying wallet and repaid on chain under these refund terms.",
+      text: "On /api/site-crawl-large, /api/funding-screener and /api/onchain-sql, an x402 exact payment or a Tempo charge settles the whole price, and when the answer is partial the share it did not read (pages never requested, pages of a scan not read, days of a walk not read) is recorded as owed to the paying wallet and repaid on chain under these refund terms. A card, a Lightning payment, a Tempo session call or an x402 channel call keeps the full charge.",
       owed: true,
       repaidTo: "paying-wallet",
       repaidOn: "the-chain-it-paid-on",
-      routes: ["/api/site-crawl-large"],
+      routes: ["/api/site-crawl-large", "/api/funding-screener", "/api/onchain-sql"],
     },
     {
       id: "repayment-process",

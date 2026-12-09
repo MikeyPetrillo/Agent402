@@ -59,6 +59,7 @@ import { reportProgress } from "../job-progress.js";
 import { taskRetentionPublic } from "../mcp-tasks.js";
 
 import { PER_PAGE_USD, MIN_PAGES, MAX_PAGES, LARGE_CRAWL_UNREAD } from "./crawl-large-price.js";
+import { unreadShare } from "../unread-share.js";
 export { PER_PAGE_USD, LARGE_CRAWL_UNREAD };
 
 // Mutable only through the test seam, so the offline suite can drive the
@@ -352,10 +353,24 @@ async function run(input, req) {
     ...(owedUsd >= 0.001 ? { refund: "owed", refundStatusUrl: refundStatusUrl() } : {}),
     rule: PRICING_RULE,
   };
+  // Paid on another rail (no x402 header, no credits): the same rule as
+  // every partial answer (src/unread-share.js): a Tempo charge books the
+  // pages never requested as owed; a rail the refund run cannot repay a
+  // share on keeps the quote and says so.
+  if (!kind) {
+    const { fields } = await unreadShare(req, { slug: "site-crawl-large", listPriceUsd: quotedUsd, read: charged, of: maxPages, unit: "pages", note: `at ${String(origin || "?").slice(0, 120)}` });
+    if (fields.payment !== "none") {
+      pricing.payment = fields.payment;
+      pricing.chargedUsd = quotedUsd;
+      pricing.owedUsd = fields.owedUsd;
+      if (fields.refund) pricing.refund = fields.refund;
+      if (fields.refundStatusUrl) pricing.refundStatusUrl = fields.refundStatusUrl;
+    }
+  }
   // An exact payment settled the whole quote: the pages not read are owed
   // back to the paying wallet once that payment settles, one row per
   // settlement transaction (a resend of the same payment books nothing more).
-  if (pricing.owedUsd > 0) {
+  if (kind === "exact" && pricing.owedUsd > 0) {
     onSettled(req, (settledOk, res) => {
       // Only a settled final 200 whose receipt proves the charge books a row,
       // keyed `<tx>#unread` on its settlement transaction (the ledger keeps one
@@ -404,7 +419,7 @@ async function run(input, req) {
   return charged < maxPages ? setActualCharge(answer, chargedPagesUsd, req, { credits: true }) : answer;
 }
 
-const PRICING_RULE = "The 402 quotes maxPages times the page price. A page counts once a request for it went out, whatever it answered (pagesRequested). An x402 upto or prepaid-credits payment is settled for the pages requested (pagesRequestedUsd). An x402 exact payment settles the quote it signed, and the pages never requested (owedUsd) are booked owed to the paying wallet in the refund ledger once it settles; read its state at refundStatusUrl with the transaction from the PAYMENT-RESPONSE receipt.";
+const PRICING_RULE = "The 402 quotes maxPages times the page price. A page counts once a request for it went out, whatever it answered (pagesRequested). An x402 upto or prepaid-credits payment is settled for the pages requested (pagesRequestedUsd). An x402 exact payment settles the quote it signed, and the pages never requested (owedUsd) are booked owed to the paying wallet in the refund ledger once it settles; read its state at refundStatusUrl with the transaction from the PAYMENT-RESPONSE receipt. A Tempo charge settles the quote too, and its pages never requested are booked owed the same way; a card, a Lightning payment, a Tempo session call or an x402 channel call keeps the quote (refund: \"not-repayable-on-this-rail\").";
 
 export const CRAWL_LARGE_TOOLS = [
   {
@@ -424,7 +439,7 @@ export const CRAWL_LARGE_TOOLS = [
     // so the answer could neither name its charge nor book the unread pages.
     cardOffer: false,
     description:
-      `Crawl up to ${LARGE.MAX_PAGES} pages of one website, each returned as clean markdown or text with title, status and links. Sitemap first, then internal links breadth-first, on the start URL's origin only; robots.txt for Agent402Bot is honored on every fetch and redirect, and an unreadable robots.txt stops the crawl. Priced per page: ${usdText(1)} a page, quoted in the 402 for the maxPages you send (${LARGE.MIN_PAGES} to ${LARGE.MAX_PAGES}, default ${LARGE.DEFAULT_PAGES}); a page counts once it is requested, whatever it answers; an x402 upto or prepaid-credits payment is settled for the pages requested; an x402 exact payment settles the quote, and the pages it paid for and the crawl never requested are booked as a refund owed to the paying wallet (owedUsd and refundStatusUrl in the answer). Limits: depth ${LARGE.MAX_DEPTH}, ${LARGE.CONCURRENCY} concurrent fetches, ${LARGE.FETCH_MS / 1000} s per page, ${LARGE.TOTAL_MS / 1000} s and ${LARGE.TOTAL_BYTES / 1024 / 1024} MB in all, ${LARGE.MAX_CHARS} characters a page, ${Math.round(answerByteBudget() / 1048576)} MB answer. Page content is marked as untrusted.`,
+      `Crawl up to ${LARGE.MAX_PAGES} pages of one website, each returned as clean markdown or text with title, status and links. Sitemap first, then internal links breadth-first, on the start URL's origin only; robots.txt for Agent402Bot is honored on every fetch and redirect, and an unreadable robots.txt stops the crawl. Priced per page: ${usdText(1)} a page, quoted in the 402 for the maxPages you send (${LARGE.MIN_PAGES} to ${LARGE.MAX_PAGES}, default ${LARGE.DEFAULT_PAGES}); a page counts once it is requested, whatever it answers; an x402 upto or prepaid-credits payment is settled for the pages requested; an x402 exact payment or a Tempo charge settles the quote, and the pages never requested are owed back to the paying wallet (owedUsd, refundStatusUrl); other rails keep the quote (refund names why). Limits: depth ${LARGE.MAX_DEPTH}, ${LARGE.CONCURRENCY} concurrent fetches, ${LARGE.FETCH_MS / 1000} s per page, ${LARGE.TOTAL_MS / 1000} s and ${LARGE.TOTAL_BYTES / 1024 / 1024} MB in all, ${LARGE.MAX_CHARS} characters a page, ${Math.round(answerByteBudget() / 1048576)} MB answer. Page content is marked as untrusted.`,
     tags: ["web", "crawl", "scrape", "markdown", "pages", "site", "spider", "robots", "sitemap", "bulk"],
     discovery: {
       bodyType: "json",

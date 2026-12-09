@@ -6353,7 +6353,7 @@ if (humanCheckoutEnabled()) {
   try {
     _humanCheckout = createHumanCheckout({
       stripe: newStripeClient(process.env.STRIPE_SECRET_KEY), generate: _humanGenerate, baseUrl: BASE_URL,
-      // A failed report is counted under a keyed digest of the buyer's email.
+      // A report that failed on its input is counted under a keyed digest of the buyer's email.
       tagSecret: accountSecretFrom(process.env.STRIPE_SECRET_KEY),
       // Card sales land in the SAME sales ledger as x402 settlements (rail
       // "card", network "stripe", the PaymentIntent as tx) so /revenue and the
