@@ -13328,7 +13328,7 @@ app.post("/api/render", withToolCallLog("render", async (req, res) => {
   if (!url) return;
   let expand = false;
   try { expand = expandInput(handlerInputOf(req, CATALOG["POST /api/render"]).expand); }
-  catch (e) { return res.status(400).json({ error: e.message, tool: "render", ...errorCodeField(400) }); }
+  catch (e) { return res.status(400).json({ error: redactSecrets(e.message), tool: "render", ...errorCodeField(400) }); }
   // Abort a QUEUED render if the client hangs up, so it can't hold a browser
   // slot for work no one is waiting on (security audit A402-08). res 'close'
   // fires on disconnect OR normal completion — the writableEnded guard aborts
