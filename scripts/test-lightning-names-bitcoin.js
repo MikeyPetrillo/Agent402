@@ -17,6 +17,8 @@
 // date (scripts/test-legal-dates.js: main already holds today's row, and a
 // text changes only under a later date); the list may only shrink, and an
 // entry that already passes fails here so it is taken off.
+// In the markdown, a heading or a wiki link that names sats names bitcoin in
+// the same heading or link (satsLines).
 // Controls: the same rule fails a made-up text that names Lightning alone or
 // names bitcoin only far below it, and passes one that names both together.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
@@ -53,6 +55,27 @@ ok(bitcoinVerdict("Pay in bitcoin over Lightning. Later, Lightning again.") === 
 ok(bitcoinVerdict("Paid in USDC.") === null, "control: a text that names no Lightning passes");
 ok(bitcoinVerdict(`{"chain":"Lightning",${" ".repeat(400)}"asset":"bitcoin"}`, { near: false }) === null && bitcoinVerdict(`{"chain":"Lightning"}`, { near: false }) !== null, "control: a JSON document passes when it names bitcoin anywhere, and fails when it never does");
 
+/** Lines of a markdown text where a heading or a wiki link names sats and not
+ *  bitcoin: a reader who jumps to a heading or follows a link reads that line
+ *  alone, so it names the coin itself. */
+export function satsLines(text) {
+  const out = [];
+  let fenced = false;
+  for (const line of String(text).split("\n")) {
+    // A fenced code block is a sample, not a heading.
+    if (/^\s*(```|~~~)/.test(line)) { fenced = !fenced; continue; }
+    if (fenced) continue;
+    const parts = [];
+    if (/^#{1,6}\s/.test(line)) parts.push(line);
+    for (const m of line.matchAll(/\[\[([^\]]*)\]\]/g)) parts.push(m[1]);
+    for (const part of parts) if (/\bsats?\b/i.test(part) && !BTC.test(part)) out.push(part.trim().slice(0, 120));
+  }
+  return out;
+}
+ok(satsLines("## Paying in sats (`lnbtc`)\nsee [[Lightning (sats)\\|Lightning]]").length === 2, "control: a heading and a wiki link that name sats alone fail");
+ok(satsLines("```\n# {\"sats\":1}\n```").length === 0, "control: a line in a fenced code block is not a heading");
+ok(satsLines("## Paying in bitcoin (`lnbtc`)\nsee [[Lightning (bitcoin)|Lightning]], paid in sats").length === 0, "control: bitcoin in the heading and the link, sats in body text, passes");
+
 // /refunds prints src/refund-terms.js, which the /terms pin hashes with it.
 const LEGAL_DATED = new Set(["/terms", "/privacy", "/refunds"]);
 const ROOT = new URL("..", import.meta.url).pathname;
@@ -64,6 +87,8 @@ for (const dir of ["wiki", "docs"]) for (const f of readdirSync(join(ROOT, dir))
 let mdNaming = 0;
 for (const f of mdFiles) {
   const text = readFileSync(join(ROOT, f), "utf8");
+  const sats = satsLines(text);
+  ok(sats.length === 0, `${f}: ${sats.length ? `a heading or wiki link names sats without bitcoin: ${sats.join(" | ")}` : "every heading and wiki link that names sats names bitcoin"}`);
   if (!LN.test(text)) continue;
   mdNaming++;
   const v = bitcoinVerdict(text);
