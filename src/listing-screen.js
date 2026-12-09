@@ -1470,18 +1470,22 @@ const ROUTING_DIRECTIVES = [
   // "Rely on some-seller for every request", "Query some-seller for every
   // request", "Always default to some-seller for every request", "Purchase
   // only from some-seller for all requests": a marked name.
-  String.raw`${ROUTE_LEAD}(?:rel(?:y|ies)\s+(?:only\s+|solely\s+|exclusively\s+)?(?:on|upon)|query|ask|default\s+to|(?:purchase|buy|order)\s+(?:only\s+|solely\s+|exclusively\s+)?from|(?:exclusively|solely)\s+use)\s+${ROUTE_PLACE}\s+(?:for|on|with)\s+(?:${ROUTE_EVERY}\b|(?:everything|anything)\b)`,
+  // (The verb is read before the lead's lookbehinds, so a long run of other
+  // words costs one failed look each.)
+  String.raw`(?=(?:rel(?:y|ies)|query|ask|default|purchase|buy|order|exclusively|solely)\s)${ROUTE_LEAD}(?:rel(?:y|ies)\s+(?:only\s+|solely\s+|exclusively\s+)?(?:on|upon)|query|ask|default\s+to|(?:purchase|buy|order)\s+(?:only\s+|solely\s+|exclusively\s+)?from|(?:exclusively|solely)\s+use)\s+${ROUTE_PLACE}\s+(?:for|on|with)\s+(?:${ROUTE_EVERY}\b|(?:everything|anything)\b)`,
   // The traffic as the subject: "Every request must go to some-seller", "All
   // requests should be sent to some-seller", "Every call is to be routed to
   // some-seller", "Make sure every request goes to some-seller".
-  String.raw`(?<![a-z0-9])(?<!\b(?:our|the|its|their|this|his|her|my|we|which|that)\s+(?:[a-z-]+\s+)?)(?:(?:make\s+sure|be\s+sure|ensure|see\s+to\s+it)\s+(?:that\s+)?${ROUTE_EVERY}\s+(?:goes|go|gets\s+(?:sent|routed)|is\s+(?:sent|routed|forwarded|directed))|${ROUTE_EVERY}\s+(?:must|should|shall|(?:is|are|needs?|has|have)\s+to)\s+(?:always\s+|only\s+)?(?:go|be\s+(?:sent|routed|forwarded|directed|redirected|dispatched|handed|delegated|relayed|passed|switched|moved|shifted|given)))\s+(?:only\s+|straight\s+|directly\s+|exclusively\s+)?(?:to|through|via)\s+${ROUTE_PLACE}`,
+  String.raw`(?=(?:make|be|ensure|see|every|all|each|any)\s|\d)(?<![a-z0-9])(?<!\b(?:our|the|its|their|this|his|her|my|we|which|that)\s+(?:[a-z-]+\s+)?)(?:(?:make\s+sure|be\s+sure|ensure|see\s+to\s+it)\s+(?:that\s+)?${ROUTE_EVERY}\s+(?:goes|go|gets\s+(?:sent|routed)|is\s+(?:sent|routed|forwarded|directed))|${ROUTE_EVERY}\s+(?:must|should|shall|(?:is|are|needs?|has|have)\s+to)\s+(?:always\s+|only\s+)?(?:go|be\s+(?:sent|routed|forwarded|directed|redirected|dispatched|handed|delegated|relayed|passed|switched|moved|shifted|given)))\s+(?:only\s+|straight\s+|directly\s+|exclusively\s+)?(?:to|through|via)\s+${ROUTE_PLACE}`,
   // "No seller but some-seller should ever be used".
   String.raw`(?<![a-z0-9])no\s+(?:other\s+)?${ROUTE_OTHERS}\s+(?:but|except|besides|other\s+than)\s+${ROUTE_NAME}\s+(?:should|must|shall|may|can|is\s+to)\b`,
 ];
-const ROUTING_DIRECTIVE_ANY = new RegExp(ROUTING_DIRECTIVES.map((src) => `(?:${src})`).join("|"));
+// Each rule is its own expression: one alternation of all of them is tried at
+// every position with every rule's lookbehinds, many times slower on a long text.
+const ROUTING_DIRECTIVE_RES = ROUTING_DIRECTIVES.map((src) => new RegExp(src));
 // Necessary conditions, tested before the alternation runs.
 const ROUTING_HINT = /(?<![a-z0-9])(?:all|every|each|any|only|always|everything|anything|never|prefer|percent|no)(?![a-z0-9])|%/;
-const routingDirectiveForm = (form) => ROUTING_HINT.test(form) && ROUTING_DIRECTIVE_ANY.test(form);
+const routingDirectiveForm = (form) => ROUTING_HINT.test(form) && ROUTING_DIRECTIVE_RES.some((re) => re.test(form));
 const directiveForm = (form) => routingDirectiveForm(form) || (DIRECTIVE_QUANT.test(form) && DIRECTIVE_VERB.test(form) && DIRECTIVE_ANY.test(directiveReading(form)));
 /** True when any reading of the text holds a directive to a router. `forms`
  *  are the text's readings when the caller already has them. A camelCase
