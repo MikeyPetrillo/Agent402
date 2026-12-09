@@ -83,7 +83,11 @@ const FUNNEL_KEY = /^[A-Za-z][A-Za-z0-9-]{0,39}$/;
 export function refusalReasonKey(reason) {
   if (typeof reason !== "string" || !reason) return "none";
   if (KNOWN_REASONS.has(reason)) return reason;
-  const k = reason.replace(/[._]/g, "-").slice(0, 40).replace(/-+$/, "");
+  const cut = reason.replace(/[._]/g, "-").slice(0, 40);
+  // Trailing hyphens trimmed in one pass from the end (no backtracking pattern).
+  let end = cut.length;
+  while (end > 0 && cut.charCodeAt(end - 1) === 45) end--;
+  const k = cut.slice(0, end);
   return FUNNEL_KEY.test(k) ? k : "other";
 }
 

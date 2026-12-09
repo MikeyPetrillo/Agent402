@@ -99,6 +99,7 @@ const sl = await import("../src/sales-ledger.js");
   ok(fn.refusalClassOf(null) === "noReason" && fn.refusalClassOf("") === "noReason", "no reason recorded -> noReason");
   ok(fn.refusalClassOf("something-new") === "unclassified", "a word outside the vocabulary -> unclassified");
   ok(fn.refusalReasonKey("insufficient-funds") === "insufficient-funds" && fn.refusalReasonKey("x<script>") === "other" && fn.refusalReasonKey(null) === "none", "the per-reason key is a vocabulary word, other or none");
+  ok(fn.refusalReasonKey(`${"a".repeat(38)}._x`) === "a".repeat(38) && fn.refusalReasonKey("abc--") === "abc", "a key cut at 40 characters loses its trailing hyphens");
   ok(fn.refusalReasonKey("daily_cap") === "daily-cap" && fn.refusalReasonKey("settle-breaker-wallet") === "settle-breaker-wallet" && fn.refusalReasonKey("1abc") === "other", "a gate's code is kept in the store's key form");
 }
 
