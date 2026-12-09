@@ -7,6 +7,10 @@
 //   - a credits key the credits gate refuses is recorded under its reason;
 //   - an x402 payment that does not settle is recorded with its verified payer;
 //   - one refused request is one count; a clean paid call records nothing.
+//   - every refusal names a reason, in the record and the funnel;
+//   - a v1 payment and a header that is not a payment are recorded with the
+//     header's structure (key names, version, scheme, network), no value;
+//   - a v2 payment under X-PAYMENT alone, or in quotes, is read and verified.
 // (The settle-first resend limit's refusal is read in
 // scripts/test-settle-first-routes.js, whose rig runs that route.)
 //
@@ -177,6 +181,69 @@ try {
     ok(rd2.status === 200 && !!(await rowIs(d.hash, "void")), `the same credential without the header is served and its debt voided (${rd2.status})`);
     ok(!rig.log().includes(KEY), "the key is in no log line");
     rig.st.upHook = prevHook;
+  }
+
+  // EVERY REFUSAL NAMES A REASON, in the record and in the funnel alike: the
+  // funnel reads the record's own reading (refusalReasonOf), so a Tempo, MPP
+  // or credits refusal is counted under its gate's code, never "none".
+  {
+    const f = await rig.operator("/__operator/funnel.json?days=1");
+    const day = f?.byDay?.[0]?.requests || {};
+    const reasons = day.reasons || {};
+    const counted = Object.values(reasons).reduce((t, n) => t + n, 0);
+    ok(day.refused > 0 && counted === day.refused && !Object.hasOwn(reasons, "none") && (day.refusal?.noReason || 0) === 0, `the funnel names a reason for every refused attempt (${day.refused} refused; ${JSON.stringify(reasons)})`);
+    ok(Object.keys(reasons).some((k) => k.startsWith("mpp-")) && Object.hasOwn(reasons, "unknown"), `the gates' own codes reach the funnel (${Object.keys(reasons).join(",")})`);
+  }
+
+  // A v1 payment (x402Version 1, X-PAYMENT) on a v2 route: refused as
+  // version-mismatch, recorded on the x402 rail with the header's structure
+  // and never a value from inside its payload.
+  {
+    const vw = await rig.wallet("evm");
+    const v2 = JSON.parse(Buffer.from((await rig.credentialFor(vw, ROUTE))["payment-signature"], "base64").toString());
+    const v1 = Buffer.from(JSON.stringify({ x402Version: 1, scheme: "exact", network: "base", payload: v2.payload })).toString("base64");
+    const r = await rig.send(ROUTE, { "x-payment": v1 });
+    await settle();
+    const rows = ((await view("?reason=version-mismatch")).rows || []);
+    const row = rows[0];
+    const st = row?.headerStructure || {};
+    ok(r.status === 402 && r.json?.reason === "version-mismatch" && rows.length === 1 && row.rail === "x402", `a v1 payment is refused version-mismatch and recorded on the x402 rail (${r.status}, ${r.json?.reason}; ${JSON.stringify(rows.map((x) => [x.reason, x.rail]))})`);
+    ok(st.header === "x-payment" && st.encoding === "base64" && st.x402Version === 1 && st.scheme === "exact" && st.network === "base" && st.keys === "network,payload,scheme,x402Version" && st.otherKeys === 0, `its structure is recorded: header, encoding, keys, version, scheme, network (${JSON.stringify(st)})`);
+    const text = JSON.stringify(rows);
+    ok(!text.includes(vw.address.toLowerCase()) && !text.includes(vw.address) && !text.includes(v2.payload.authorization.nonce) && !text.includes("1111111111"), "and no address, nonce or signature is in the record");
+  }
+
+  // A header that cannot be read as a payment: refused malformed-header, its
+  // shape and structure recorded, none of what it carried.
+  {
+    const SECRET = "0x" + "5ec2e7".repeat(10);
+    const r = await rig.send(ROUTE, { "payment-signature": JSON.stringify({ x402Version: 2, accepted: { scheme: "exact", network: "eip155:8453" }, payloadd: { signature: SECRET } }) });
+    await settle();
+    const rows = ((await view("?reason=malformed-header")).rows || []);
+    const st = rows[0]?.headerStructure || {};
+    ok(r.status === 402 && r.json?.reason === "malformed-header" && rows.length === 1 && rows[0].headerShape === "raw-json", `a header that is not a payment is refused malformed-header with its shape (${r.status}, ${r.json?.reason}, ${rows[0]?.headerShape})`);
+    ok(st.header === "payment-signature" && st.encoding === "json" && st.keys === "accepted,payloadd,x402Version" && st.x402Version === 2 && st.scheme === "exact" && st.network === "eip155:8453", `its structure is recorded (${JSON.stringify(st)})`);
+    ok(!JSON.stringify(rows).includes(SECRET), "and nothing it carried is in the record");
+  }
+
+  // Variants a standard client sends that are read now, and still verified:
+  // a v2 payment under the older X-PAYMENT name alone, and one in quotes.
+  {
+    const xw = await rig.wallet("evm");
+    const cred = await rig.credentialFor(xw, ROUTE);
+    const r = await rig.send(ROUTE, { "x-payment": cred["payment-signature"] });
+    ok(r.status === 200 && rig.outcomesOf(xw).settled === 1, `a v2 payment under X-PAYMENT alone is verified and settled (${r.status}, ${JSON.stringify(rig.outcomesOf(xw))})`);
+    const qw = await rig.wallet("evm");
+    const q = await rig.send(ROUTE, { "payment-signature": `"${(await rig.credentialFor(qw, ROUTE))["payment-signature"]}"` });
+    ok(q.status === 200 && rig.outcomesOf(qw).settled === 1, `a v2 payment in one pair of quotes is verified and settled (${q.status}, ${JSON.stringify(rig.outcomesOf(qw))})`);
+    // Still verified: an empty wallet under X-PAYMENT is refused like any other.
+    const ew = await rig.wallet("evm");
+    rig.fund(ew, 0n);
+    const e = await rig.send(ROUTE, { "x-payment": (await rig.credentialFor(ew, ROUTE))["payment-signature"] });
+    ok(e.status === 402 && rig.outcomesOf(ew).settled === 0, `control: an empty wallet under X-PAYMENT is still refused (${e.status})`);
+    // And the same payment sent twice under X-PAYMENT is one charge.
+    const again = await rig.send(ROUTE, { "x-payment": cred["payment-signature"] });
+    ok(rig.outcomesOf(xw).settled === 1, `control: the X-PAYMENT payment sent again is not a second charge (${again.status}, ${JSON.stringify(rig.outcomesOf(xw))})`);
   }
 } catch (e) {
   fail++;

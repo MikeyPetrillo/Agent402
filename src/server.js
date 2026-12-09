@@ -13,7 +13,7 @@ import { carriesPaymentAttempt, registerOfferedNetworks } from "./payment-attemp
 import { retiredEntryFor, retiredEntryForSlug, assertRetiredRegistryConsistent, retirementHeaders, RETIRED_CONVERTERS_AT, goneSuggestions } from "./retired-tools.js";
 import { createTrafficStore, trafficMiddleware, indexerFor } from "./traffic-classifier.js";
 import { createFunnel, funnelEventOf, emptyFunnelRow, hadCredential as hadPaymentCredential, ARRIVALS as FUNNEL_ARRIVALS } from "./funnel.js";
-import { recordPaymentRefusal, refusalOfResponse, watchRefusalBody, flushPaymentRefusals, paymentRefusalsView, paymentRefusalsStatus, refusalFiltersOf, REFUSALS_READ_MAX } from "./payment-refusals.js";
+import { recordPaymentRefusal, refusalOfResponse, refusalReasonOf, watchRefusalBody, flushPaymentRefusals, paymentRefusalsView, paymentRefusalsStatus, refusalFiltersOf, REFUSALS_READ_MAX } from "./payment-refusals.js";
 import { createDiscoveryTrail, discoveryDocOf, noPaymentReasonsOf, conversionBySource } from "./funnel-sources.js";
 import { createOperatorResolver, payToOperatorOf } from "./payer-operators.js";
 import { summarizeOperators, composeScoreboard } from "./scoreboard.js";
@@ -3697,8 +3697,9 @@ function noteFunnelOnFinish(req, res, { def = null, slug = null, routeClass = "d
   noteRefusalOnFinish(req, res, { def, slug, routeClass });
   if (Object.hasOwn(req, "__a402FunnelNoted")) return;
   req.__a402FunnelNoted = true;
+  const priced = def?.slug || slug;
   onRouteFinish(req, res, () => {
-    try { FUNNEL.record(funnelEventOf(req, res, { ours: callIsOurs(req), ownHost: FUNNEL_OWN_HOST }), { ip: clientIp(req) }); } catch { /* counting never fails a response */ }
+    try { FUNNEL.record(funnelEventOf(req, res, { ours: callIsOurs(req), ownHost: FUNNEL_OWN_HOST, reasonOf: refusalReasonOf, slug: priced }), { ip: clientIp(req) }); } catch { /* counting never fails a response */ }
   });
 }
 // The payment refusal record (src/payment-refusals.js): a request that carried
@@ -6664,7 +6665,7 @@ app.get("/api/sales", async (_req, res) => {
   }
 });
 // @inline src/server/operator-money.js
-registerOperatorMoney(app, { CATALOG, CATALOG_BY_SLUG_FOR_REFUSALS, SOR_MIN_DISTINCT_PAYERS, SOR_MIN_SETTLED_TX, TRAFFIC, WALLET_ADDRESS, _credits, operatorAuthed, operatorNotFound, sharedPayToStore });
+registerOperatorMoney(app, { CATALOG, CATALOG_BY_SLUG_FOR_REFUSALS, FUNNEL, SOR_MIN_DISTINCT_PAYERS, SOR_MIN_SETTLED_TX, TRAFFIC, WALLET_ADDRESS, _credits, operatorAuthed, operatorNotFound, sharedPayToStore });
 
 // @inline src/server/content-pages.js
 const contentPages = registerContentPages(app, { BASE_URL, CATALOG, getIndexSnapshot, hostEntryFigures, htmlCache, notFoundPage });
@@ -7425,6 +7426,16 @@ function refuseNonV2PaymentPayload(req) {
   for (const name of ["payment-signature", "x-payment"]) {
     const decoded = decodePaymentHeader(req.headers[name]);
     if (decoded && decoded.x402Version !== 2) {
+      // The value as sent stays on the request, as intake keeps a header it
+      // could not read: the refusal record names its rail and its structure
+      // (src/payment-refusals.js), and the reason is the version.
+      try {
+        if (!Object.hasOwn(req, "__paymentHeaderAsSent")) {
+          Object.defineProperty(req, "__paymentHeaderAsSent", { value: String(req.headers[name]), configurable: true, enumerable: false, writable: true });
+          Object.defineProperty(req, "__paymentHeaderAsSentName", { value: name, configurable: true, enumerable: false, writable: true });
+        }
+      } catch { /* the record is best effort */ }
+      req.__paymentRejectReason = "version-mismatch";
       dropUnverifiedPaymentHeaders(req);
       return true;
     }
@@ -11000,9 +11011,18 @@ function startLightningLoops(rail) {
   // a wallet marked down comes back here, or at the next 402 once one is due.
   every(30_000, "lightning-wallet-probe", () => probeLightningWallet());
 }
-// The refusal record's finish hook, ahead of every payment gate (see noteRefusalOnFinish).
+// The refusal record's finish hook, ahead of every payment gate (see
+// noteRefusalOnFinish), and the funnel's for a route the catalog names
+// exactly: a gate that answers on its own (Tempo, Stripe, credits, Lightning,
+// the resend limit) is counted in the funnel too, under the reason the
+// record reads. The funnel counts paid mode only, as the paywall's own hook
+// below does.
 app.use((req, res, next) => {
-  try { const def = catalogDefForRefusal(req); if (def) noteRefusalOnFinish(req, res, { def }); } catch { /* never in the way */ }
+  try {
+    const exact = CATALOG[`${req.method} ${req.path}`];
+    if (exact && !FREE_MODE) noteFunnelOnFinish(req, res, { def: exact });
+    else { const def = catalogDefForRefusal(req); if (def) noteRefusalOnFinish(req, res, { def }); }
+  } catch { /* never in the way */ }
   next();
 });
 if (!FREE_MODE) {
@@ -12942,7 +12962,7 @@ function noteToolOutcomeOnClose(req, res, slug, def = null) {
       // already stopped waiting for is counted there, once (onPaidCutoff).
       if (loopbackCallCut(req)) { /* counted by the connector */ }
       else {
-        toolFailureMonitor().noteTool(slug, status, { synthetic, shed: !!res.locals?.shed || drainSignal().aborted, path: salePathOf(req), rail: outcomeRailOf(req, res) });
+        toolFailureMonitor().noteTool(slug, status, { synthetic, shed: !!res.locals?.shed || drainSignal().aborted, sellerFault: res.locals?.sellerFault === true, path: salePathOf(req), rail: outcomeRailOf(req, res) });
         noteLoopbackCounted(req);
       }
       // onchain-sql's busy refusal (the handler marks the request scope),
@@ -13845,6 +13865,9 @@ for (const tool of ALL_KIT) {
       toolErrorRetryAfter(res, err, status);
       // A refusal for capacity (a full worker queue) is shed load, not a tool failure.
       if (err?.shed === true) res.locals.shed = true;
+      // An outside seller's own failure relayed by the router (route-execute
+      // marks it): counted apart from this tool's own 5xx, never paged on.
+      if (err?.sellerFault === true && status >= 500) res.locals.sellerFault = true;
       // A list still loading after a boot (a retry with Retry-After) is warming, not a failure.
       if (err?.warming === true && status === 503) markWarming(res);
       // A provider refusal that names a category about minors is a

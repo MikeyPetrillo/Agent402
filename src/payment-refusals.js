@@ -17,7 +17,14 @@
 // header that could not be read (reason malformed-header) adds its coarse
 // shape: `headerShape`, a word from a closed set (raw-json, base64url, hex,
 // jwt-like, url-encoded and so on), and `headerLength`, a length band
-// (src/payment-header-shape.js); never the header or any part of it.
+// (src/payment-header-shape.js); never the header or any part of it. Such a
+// header, and one refused for its x402 version (version-mismatch), also adds
+// `headerStructure`: which header carried it, the encoding it read as, the
+// names of its top-level keys (pattern-held, at most 12, and a count of the
+// rest), its x402Version, and the scheme and network it names. Never a value
+// from inside its payload: no signature, authorization, address or amount.
+// Every refusal names a reason (refusalReasonOf): a credential that no gate
+// read, on the MPP or credits rail, is credential-not-read.
 //
 // WHICH REFUSALS. A request to a paid route (the catalog routes, through a
 // finish hook src/server.js registers before every payment gate, and /ref and
@@ -60,7 +67,7 @@ import { stateDbEnabled, stateDbSchema, stateQuery } from "./state-db.js";
 import { verifiedPayerOf } from "./verified-payment.js";
 import { paymentRefusalMarkOf } from "./refusal-mark.js";
 import { x402PaymentNetwork } from "./payment-attempt.js";
-import { paymentHeaderShape, HEADER_SHAPES, HEADER_LENGTH_BANDS } from "./payment-header-shape.js";
+import { paymentHeaderShape, paymentHeaderStructure, HEADER_SHAPES, HEADER_LENGTH_BANDS, HEADER_ENCODINGS } from "./payment-header-shape.js";
 
 export const PAYMENT_REFUSALS_COLLECTION = "payment-refusals";
 export const PAYMENT_REFUSAL_RETENTION_DAYS = 90;
@@ -113,8 +120,32 @@ let flushing = null;
 // before the shape fields existed still add up.
 function rowKeyOf(r) {
   const base = [r.payer, r.reason, r.slug, r.routeClass, r.rail, r.network, r.status];
-  return JSON.stringify(r.headerShape ? [...base, r.headerShape, r.headerLength] : base);
+  const shaped = r.headerShape ? [...base, r.headerShape, r.headerLength] : base;
+  return JSON.stringify(r.headerStructure ? [...shaped, STRUCTURE_FIELDS.map((k) => r.headerStructure[k])] : shaped);
 }
+// The structure of a header refused unread (src/payment-header-shape.js
+// paymentHeaderStructure), held to its own words again here: a field that
+// does not fit is dropped, never stored.
+const STRUCTURE_FIELDS = ["header", "encoding", "keys", "otherKeys", "x402Version", "scheme", "network"];
+const STRUCT_KEY = /^[A-Za-z][A-Za-z0-9_]{0,31}$/;
+const STRUCT_WORD = /^[a-z0-9][a-z0-9-]{0,31}$/;
+const STRUCT_NETWORK = /^[a-z0-9][a-z0-9-]{0,31}(?::[A-Za-z0-9_-]{1,64})?$/;
+function structureOf(v) {
+  if (!v || typeof v !== "object") return null;
+  const keys = Array.isArray(v.keys) ? v.keys.filter((k) => typeof k === "string" && STRUCT_KEY.test(k)).slice(0, 12) : [];
+  const ver = v.x402Version;
+  return {
+    header: v.header === "payment-signature" || v.header === "x-payment" ? v.header : null,
+    encoding: HEADER_ENCODINGS.includes(v.encoding) ? v.encoding : "other",
+    keys: keys.join(","),
+    otherKeys: Number.isInteger(v.otherKeys) && v.otherKeys >= 0 ? Math.min(v.otherKeys, 9999) : 0,
+    x402Version: Number.isInteger(ver) && ver >= 0 && ver <= 99 ? ver : ver === "other" ? "other" : null,
+    scheme: typeof v.scheme === "string" && STRUCT_WORD.test(v.scheme) ? v.scheme : null,
+    network: typeof v.network === "string" && STRUCT_NETWORK.test(v.network) ? v.network : null,
+  };
+}
+/** The refusal reasons whose header structure the record keeps. */
+export const STRUCTURE_REASONS = Object.freeze(["malformed-header", "version-mismatch"]);
 function idOf(day, r) { return `${day}:${createHash("sha256").update(rowKeyOf(r)).digest("hex").slice(0, 24)}`; }
 
 function addPending(row, n, reason) {
@@ -140,7 +171,7 @@ function addPending(row, n, reason) {
  * verification proved (callers pass verifiedPayerOf), else null. Synchronous;
  * never throws. Returns the row id counted, or null.
  */
-export function recordPaymentRefusal({ slug = null, routeClass = "direct", rail = null, network = null, reason = null, status = 402, amountUsd = null, payer = null, headerShape = null, headerLength = null } = {}, { now = Date.now() } = {}) {
+export function recordPaymentRefusal({ slug = null, routeClass = "direct", rail = null, network = null, reason = null, status = 402, amountUsd = null, payer = null, headerShape = null, headerLength = null, headerStructure = null } = {}, { now = Date.now() } = {}) {
   try {
     const day = utcDay(now);
     if (day !== today) { today = day; dayRows.clear(); }
@@ -160,6 +191,8 @@ export function recordPaymentRefusal({ slug = null, routeClass = "direct", rail 
       r.headerShape = headerShape;
       r.headerLength = HEADER_LENGTH_BANDS.includes(headerLength) ? headerLength : null;
     }
+    const struct = STRUCTURE_REASONS.includes(r.reason) ? structureOf(headerStructure) : null;
+    if (struct) r.headerStructure = struct;
     counts.recorded++;
     const id = idOf(day, r);
     let row = dayRows.get(id);
@@ -198,7 +231,8 @@ export function watchRefusalBody(res) {
     res.json = function (body) {
       try {
         if (res.statusCode >= 400 && body && typeof body === "object" && !Array.isArray(body)) {
-          const c = codeOf(body.reason) || codeOf(body.error) || codeOf(body.code);
+          // `errorReason` is the /ref gate's field (src/referral-gate.js).
+          const c = codeOf(body.reason) || codeOf(body.errorReason) || codeOf(body.error) || codeOf(body.code);
           if (c) res[BODY_CODE] = c;
         }
       } catch { /* the record is best effort */ }
@@ -216,6 +250,7 @@ function receiptCodeOf(res) {
   } catch { return null; }
 }
 const asSentOf = (req) => { try { return req && Object.hasOwn(req, "__paymentHeaderAsSent") && typeof req.__paymentHeaderAsSent === "string" ? req.__paymentHeaderAsSent : ""; } catch { return ""; } };
+const asSentNameOf = (req) => { try { return req && Object.hasOwn(req, "__paymentHeaderAsSentName") ? req.__paymentHeaderAsSentName : null; } catch { return null; } };
 const header = (req, n) => { try { return String(req?.headers?.[n] || ""); } catch { return ""; } };
 /** The rail and network a request's credential names (an x402 network only
  *  when it is one this server sells on). */
@@ -236,6 +271,30 @@ export function refusalRailOf(req) {
   return { rail: null, network: null };
 }
 
+/** The rails a credential that no gate read is named for (a credential of a
+ *  rail this route or this server does not take, answered with the x402 offer). */
+export const CREDENTIAL_NOT_READ = "credential-not-read";
+/**
+ * Why a finished refusal was refused: the gate's mark, the paywall's own
+ * classifier word, the settle receipt's code, the body's code, and for a
+ * credential nothing named, a word for that (CREDENTIAL_NOT_READ on the MPP
+ * and credits rails, the classifier's "unclassified" on x402). Never null for
+ * a request that carried a credential. Shared by the refusal record and the
+ * funnel (src/funnel.js), so the two never disagree.
+ */
+export function refusalReasonOf(req, res, rail = refusalRailOf(req).rail) {
+  try {
+    const mark = paymentRefusalMarkOf(req);
+    if (mark) return mark;
+    // The gate's own word first; a classifier that named nothing ("unclassified")
+    // yields to the settle receipt's code, then to the body's.
+    const set = codeOf(req && Object.hasOwn(req, "__paymentRejectReason") ? req.__paymentRejectReason : null);
+    const named = (set && set !== "unclassified" ? set : null) || receiptCodeOf(res) || (res && Object.hasOwn(res, BODY_CODE) ? res[BODY_CODE] : null) || set;
+    if (named) return named;
+    return rail === "mpp" || rail === "credits" ? CREDENTIAL_NOT_READ : "unclassified";
+  } catch { return "unclassified"; }
+}
+
 /**
  * The refusal a finished request stands for, or null when it is not one:
  * it carried a payment credential and was answered 402, or another 4xx a
@@ -250,14 +309,15 @@ export function refusalOfResponse(req, res, { hadCredential, slug = null, routeC
     if (typeof hadCredential === "function" && !hadCredential(req)) return null;
     const { rail, network } = refusalRailOf(req);
     if (!rail) return null;
-    // The gate's own word first; a classifier that named nothing ("unclassified")
-    // yields to the settle receipt's code, then to the body's.
-    const set = codeOf(req && Object.hasOwn(req, "__paymentRejectReason") ? req.__paymentRejectReason : null);
-    const reason = mark || (set && set !== "unclassified" ? set : null) || receiptCodeOf(res) || (res && Object.hasOwn(res, BODY_CODE) ? res[BODY_CODE] : null) || set || "unclassified";
-    // The coarse shape of a header that could not be read, never the header.
+    const reason = refusalReasonOf(req, res, rail);
+    // The coarse shape of a header that could not be read, never the header;
+    // and, for a header refused unread or for its version, what it was built
+    // of (key names, version, scheme, network; never a value inside payload).
     const asSent = rail === "x402" ? asSentOf(req) : "";
-    const shape = asSent ? paymentHeaderShape(asSent) : null;
-    return { slug, routeClass, rail, network, reason, status, amountUsd, payer: verifiedPayerOf(req), ...(shape ? { headerShape: shape.shape, headerLength: shape.lengthBand } : {}) };
+    // A header dropped for its version decoded fine: it has no unread shape.
+    const shape = asSent && reason !== "version-mismatch" ? paymentHeaderShape(asSent) : null;
+    const structure = asSent && STRUCTURE_REASONS.includes(reason) ? paymentHeaderStructure(asSent, { header: asSentNameOf(req) }) : null;
+    return { slug, routeClass, rail, network, reason, status, amountUsd, payer: verifiedPayerOf(req), ...(shape ? { headerShape: shape.shape, headerLength: shape.lengthBand } : {}), ...(structure ? { headerStructure: structure } : {}) };
   } catch { return null; }
 }
 

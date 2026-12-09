@@ -127,13 +127,23 @@ function parseRawJson(s) {
     return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
   } catch { return null; }
 }
-/** A well-formed payment read from a safe variant of `value` (raw JSON, or a
- *  percent-escaped copy of base64 or raw JSON), with the variant's name, or
- *  null. Pure. */
+/** A well-formed payment read from a safe variant of `value` (raw JSON, a
+ *  percent-escaped copy of base64 or raw JSON, or either wrapped in one pair
+ *  of double quotes), with the variant's name, or null. Pure. */
 export function parsePaymentHeaderVariant(value) {
   if (typeof value !== "string" || !value || value.length > VARIANT_MAX) return null;
-  const s = value.replace(/^(?:\uFEFF|\u00EF\u00BB\u00BF)/, "").trim();
+  let s = value.replace(/^(?:\uFEFF|\u00EF\u00BB\u00BF)/, "").trim();
   if (!s) return null;
+  // One pair of double quotes around the whole value (a client that writes
+  // the header as a quoted string): the bytes inside are read by the same
+  // rules, and only a well-formed payment is taken.
+  let quoted = false;
+  if (s.length >= 2 && s[0] === '"' && s[s.length - 1] === '"' && !s.slice(1, -1).includes('"')) { s = s.slice(1, -1).trim(); quoted = true; }
+  if (!s) return null;
+  if (quoted) {
+    const inner = parsePaymentHeader(s);
+    if (inner) return isWellFormedPayment(inner) ? { payload: inner, variant: "quoted" } : null;
+  }
   const raw = parseRawJson(s);
   if (raw) return isWellFormedPayment(raw) ? { payload: raw, variant: "raw-json" } : null;
   if (!/%[0-9A-Fa-f]{2}/.test(s)) return null;
@@ -206,11 +216,21 @@ export function canonicalizePaymentHeaders(req) {
     const payload = parsed ? dropUnsignedAuthorization(parsed) : null;
     if (!payload) {
       Object.defineProperty(req, "__paymentHeaderAsSent", { value: String(raw), configurable: true, enumerable: false, writable: true });
+      Object.defineProperty(req, "__paymentHeaderAsSentName", { value: name, configurable: true, enumerable: false, writable: true });
       for (const n of PAYMENT_HEADER_NAMES) delete headers[n];
       return "dropped";
     }
     rewritten.push([name, encodePaymentHeader(payload)]);
   }
   for (const [name, value] of rewritten) headers[name] = value;
+  // A version 2 payment sent under the older X-PAYMENT name alone: the
+  // paywall reads PAYMENT-SIGNATURE only, so it is carried there too, the
+  // same canonical bytes. It is verified, settled and attributed exactly as
+  // one sent under PAYMENT-SIGNATURE; a v1 payload is left where it is (the
+  // version check refuses it), and a request that names both keeps both.
+  if (!headers["payment-signature"] && typeof headers["x-payment"] === "string") {
+    const p = decodePaymentHeader(headers["x-payment"]);
+    if (p && p.x402Version === 2) headers["payment-signature"] = headers["x-payment"];
+  }
   return seen ? "canonical" : "none";
 }

@@ -32,7 +32,7 @@ import { DELIVERY_FAIL_STRIKES_REQUIRED, deliveryFailTtlMsNow, sellerDeliveryMem
 import { allPayToOriginsAsync } from "../x402-index.js";
 
 export function registerOperatorMoney(app, ctx) {
-const { CATALOG, CATALOG_BY_SLUG_FOR_REFUSALS, SOR_MIN_DISTINCT_PAYERS, SOR_MIN_SETTLED_TX, TRAFFIC, WALLET_ADDRESS, _credits, operatorAuthed, operatorNotFound, sharedPayToStore } = ctx;
+const { CATALOG, CATALOG_BY_SLUG_FOR_REFUSALS, FUNNEL, SOR_MIN_DISTINCT_PAYERS, SOR_MIN_SETTLED_TX, TRAFFIC, WALLET_ADDRESS, _credits, operatorAuthed, operatorNotFound, sharedPayToStore } = ctx;
 // @inline-begin
 // Token-gated ITEMIZED sales feed — per-call rows with payer + tx, the per-tool
 // ranking, and repeat-buyer totals. Same posture as /__operator/wishes.json.
@@ -147,6 +147,9 @@ const FUNNEL_CACHE_MS = 60_000;
 async function funnelView(days) {
   const now = Date.now();
   if (funnelCache && funnelCache.key === days && now - funnelCache.at < FUNNEL_CACHE_MS) return funnelCache.value;
+  // A day of price readers that ended with no request since is closed first,
+  // so its counts are on the rollups read below.
+  try { FUNNEL?.closeDay?.(now); } catch { /* the split is optional */ }
   const ledger = await funnelLedgerAsync({ days, weekDays: 7, now });
   const counted = new Map(TRAFFIC.funnelDays(FUNNEL_MAX_DAYS + 1).map((r) => [r.day, r.funnel]));
   const sum = (rows) => rows.reduce((t, r) => {
@@ -187,9 +190,11 @@ async function funnelView(days) {
       attempts: "requests that carried a payment credential",
       settled: "attempts answered 2xx with a settlement receipt",
       errorAnswered: "attempts answered a 4xx other than 402, or a 5xx (on a Tempo push credential the transfer was final before the call and is booked owed)",
-      refusal: "why an attempt got a 402: unfundedWallet, wrongNetwork, verifyRefused (payload or authorization faults), ourSide (not checked, quota, unconfirmed), unclassified, noReason",
+      refusal: "why an attempt got a 402, read as the refusal record reads it (a gate's mark, the classifier, the receipt, the body): unfundedWallet (including a credits balance short of the price), wrongNetwork (including credential-not-read: a credential of a rail no gate on the route read), verifyRefused (payload or authorization faults), ourSide (not checked, quota, unconfirmed), unclassified, noReason; reasons holds each code, a gate's code in key form",
       noPayment: "why requests did not pay, per arrival over the window: noWalletHeader (a probe whose caller sent no credential inside the retry window), wrongNetwork, belowBalance (insufficient funds, no token account), malformed (the payment did not match the offer), timeout (not checked, settlement unconfirmed, an attempt answered 408 or 504), ourSide (facilitator quota), refused (every other refusal)",
       sources: "ua: the client family the User-Agent names; referrer: the kind of page the Referer names (none, self, search, code, social, assistant, other; never the host); found: the discovery document the same caller read last within 6 hours (llms, openapi, wellKnown, agentsMd, pricing, find, mcpCard, none), per replica; a document a cache served never reached us and reads none. Counted on probes, and on settlements as uaPaid, referrerPaid, foundPaid",
+      priceReaders: "callers answered a 402 quote who did not pay that UTC day, counted when the day closes, per replica: likelyBuyer (tried to pay or named a wallet, or read at most 3 distinct prices), likelyCrawler (read 10 or more distinct prices, or 4 or more after a discovery document), unsure; untracked past the per-day cap. today holds the current day as it would close now",
+      buyerLeft: "why a likely buyer left: noFundedWallet, wrongNetwork, refused (another refusal), errorAnswered, neverTriedPayment; noCardOrCreditsTried counts those who never sent a credits key or an MPP credential",
       nextStep: "refused attempts whose wallet cannot cover the call, by the nextStep state their 402 carried (wallet-empty, wallet-below-price, wallet-short, no-token-account, gateway-deposit-short)",
       neverRetried: "callers whose first probe in a 30-minute window was followed by no credential from them inside it (per replica)",
       sales: "outside sales from the sales ledger (our own wallets and signed probes excluded), dollars at the buyer's price",
@@ -197,6 +202,7 @@ async function funnelView(days) {
     },
     byDay,
     conversion,
+    priceReadersToday: (() => { try { return FUNNEL?.priceReadersNow?.() ?? null; } catch { return null; } })(),
     week: ledger.week,
   };
   funnelCache = { key: days, at: now, value };

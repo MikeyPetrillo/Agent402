@@ -80,6 +80,23 @@ ok(rr.ok && rr.ours === true, "a partial reply holding a route of ours proves th
 ok(readReply({ items: [] }, routes).ok === false, "a reply without a resources array is unreadable");
 ok(readReply(null, routes).ok === false, "an empty reply is unreadable");
 ok(readReply(reply([]), routes).ok && readReply(reply([]), routes).ours === false, "an empty resources array is a readable absence");
+// The reply as the search answers it today (read 2026-12-08): top-level
+// partialResults, resources, searchMethod, x402Version and meta; each resource
+// carries accepts, description, extensions, iconUrl, lastUpdated, quality,
+// resource, serviceName, tags, type and x402Version. The parse reads
+// `resources[].resource` and `partialResults` only, so the other fields
+// never decide a verdict.
+{
+  const live = (urls, partial = false) => ({
+    partialResults: partial, searchMethod: "hybrid", x402Version: 2, meta: { total: urls.length },
+    resources: urls.map((u) => ({ accepts: [{ scheme: "exact", network: "eip155:8453" }], description: "d", extensions: {}, iconUrl: null, lastUpdated: "2026-12-08T00:00:00Z", quality: { score: 1 }, resource: u, serviceName: "s", tags: ["t"], type: "http", x402Version: 2 })),
+  });
+  const a = readReply(live(["https://seller.example.test/weather", "https://agent402.tools/api/search"]), routes);
+  ok(a.ok && a.ours === true, "a reply in today's shape with a route of ours reads present");
+  const b = readReply(live(["https://seller.example.test/weather"]), routes);
+  ok(b.ok && b.ours === false, "a reply in today's shape with none of ours reads a readable absence");
+  ok(readReply(live(["https://seller.example.test/weather"], true), routes).ok === false, "today's shape flagged partial with none of ours stays unreadable");
+}
 
 // ---- decision, ack and the issue -------------------------------------------
 const row = (query, present, matches = false, okk = true) => ({ query, ok: okk, present, matches });

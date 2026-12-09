@@ -985,6 +985,17 @@ await expectErr({ slug: "broken-tool", params: {} }, 422, "underlying tool 422 p
     const n = await run({ list: [cand("n.example")], pay: async () => { throw Object.assign(new Error("Seller returned 404 for that request"), { statusCode: 404 }); } });
     ok(n.e?.statusCode === 404, "CONTROL: other payer statuses are relayed unchanged");
   }
+  // A seller's own failure (attribution "upstream": an unparseable 402) is
+  // marked sellerFault, so the tool-failure monitor never pages on it; a
+  // failure that is not the seller's answer (unreachable, ours) is not.
+  {
+    const sf = await run({ list: [cand("sf.example")], pay: async () => { throw Object.assign(new Error("Seller sent an unparseable 402 challenge"), { statusCode: 502, attribution: "upstream" }); } });
+    ok(sf.e?.statusCode === 502 && sf.e?.sellerFault === true && sf.e?.attribution === "upstream", `a seller's unparseable 402 -> 502 marked sellerFault (got ${sf.e?.statusCode}, ${sf.e?.sellerFault})`);
+    const un = await run({ list: [cand("un.example")], pay: async () => { throw Object.assign(new Error("Seller could not be reached from here"), { statusCode: 502, attribution: "unknown" }); } });
+    ok(un.e?.statusCode === 502 && un.e?.sellerFault !== true, "CONTROL: an unreachable seller is not marked as the seller's fault");
+    const ours = await run({ list: [cand("ours.example")], pay: async () => { throw Object.assign(new Error("This server's DNS lookup failed"), { statusCode: 502, attribution: "ours" }); } });
+    ok(ours.e?.sellerFault !== true, "CONTROL: our own egress failure is not the seller's fault");
+  }
   // An internal tool's 402 is not relayed as a challenge-less 402 either.
   {
     const t402 = { route: "POST /api/t402", slug: "t402", price: "$0.001", discovery: { bodyType: "json" }, handler: async () => { throw Object.assign(new Error("upstream wants payment"), { statusCode: 402 }); } };

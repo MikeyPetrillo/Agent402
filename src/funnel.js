@@ -43,7 +43,7 @@
 import { createHmac, randomBytes } from "node:crypto";
 import { REJECTION_REASONS } from "./payment-reject.js";
 import { salePathOf, salePathGroup, BAZAAR_SALE_PATH } from "./sale-path.js";
-import { uaFamilyOf, referrerClassOf, NEXT_STEP_COUNTED } from "./funnel-sources.js";
+import { uaFamilyOf, referrerClassOf, NEXT_STEP_COUNTED, DISCOVERY_DOCS } from "./funnel-sources.js";
 
 export const ARRIVALS = Object.freeze(["bazaar", "mcp", "direct", "marketplace", "unknown"]);
 export const OUTCOMES = Object.freeze(["probe", "attempt", "free", "ours"]);
@@ -58,6 +58,10 @@ const CLASS_OF = Object.freeze({
   "facilitator-quota": "ourSide",
   "settlement-unconfirmed": "ourSide",
   unclassified: "unclassified",
+  // A credits balance that cannot cover the call (src/credits.js).
+  insufficient: "unfundedWallet",
+  // A credential of a rail no gate on this route read (src/payment-refusals.js).
+  "credential-not-read": "wrongNetwork",
 });
 
 /** A refusal reason (one of the fixed classifier words, or anything else) as its funnel class. */
@@ -66,9 +70,19 @@ export function refusalClassOf(reason) {
   if (Object.hasOwn(CLASS_OF, reason)) return CLASS_OF[reason];
   return KNOWN_REASONS.has(reason) ? "verifyRefused" : "unclassified";
 }
-/** The stored per-reason key: a classifier word, or "other". Bounded by the vocabulary. */
+/** The stored per-reason key: a classifier word as is; any other gate code
+ *  (an MPP problem, a credits or /ref reason, a gate's mark) in the store's
+ *  key form (dots and underscores as hyphens, at most 40 characters), so the
+ *  operator reads which one it was; "other" for anything that is not a code,
+ *  "none" only when no reason was read at all. Our own codes, never the
+ *  caller's text; the store holds at most 64 keys a day, past which the
+ *  counter folds the rest into "other". */
+const FUNNEL_KEY = /^[A-Za-z][A-Za-z0-9-]{0,39}$/;
 export function refusalReasonKey(reason) {
-  return typeof reason === "string" && KNOWN_REASONS.has(reason) ? reason : (reason ? "other" : "none");
+  if (typeof reason !== "string" || !reason) return "none";
+  if (KNOWN_REASONS.has(reason)) return reason;
+  const k = reason.replace(/[._]/g, "-").slice(0, 40).replace(/-+$/, "");
+  return FUNNEL_KEY.test(k) ? k : "other";
 }
 
 const MCP_GROUPS = new Set(["mcp", "x402-mcp", "agent402-mcp"]);
@@ -117,7 +131,7 @@ export function settledResponse(req, res) {
  * One finished request's funnel event: { arrival, outcome, status, settled, reason }.
  * `ours` is the caller's verdict on our own traffic (signed probe, own wallet).
  */
-export function funnelEventOf(req, res, { ours = false, ownHost = "" } = {}) {
+export function funnelEventOf(req, res, { ours = false, ownHost = "", reasonOf = null, slug = null } = {}) {
   const arrival = arrivalOfRequest(req);
   const status = res.headersSent || res.writableEnded ? res.statusCode : 499;
   if (ours) return { arrival, outcome: "ours", status };
@@ -126,13 +140,70 @@ export function funnelEventOf(req, res, { ours = false, ownHost = "" } = {}) {
   const h = req?.headers || {};
   const ua = uaFamilyOf(h["user-agent"]);
   const ref = referrerClassOf(h.referer || h.referrer, ownHost);
+  // For the price-reader split (createFunnel): which route's price this was,
+  // and whether the caller named a wallet (X-Agent402-Wallet), never which.
+  const priced = typeof slug === "string" && /^[a-z0-9][a-z0-9._/-]{0,79}$/i.test(slug) ? slug : null;
+  const hint = !!h["x-agent402-wallet"];
   if (hadCredential(req)) {
     const settled = settledResponse(req, res);
     const step = status === 402 && req && Object.hasOwn(req, "__paymentNextStepState") ? req.__paymentNextStepState : null;
-    return { arrival, outcome: "attempt", status, settled, reason: status === 402 ? (req.__paymentRejectReason ?? null) : null, ua, ref, step };
+    // The refusal record's own reading (src/payment-refusals.js
+    // refusalReasonOf) when the server passes it: a gate's mark, the body's
+    // code and the receipt's are read the same way in both places.
+    let reason = null;
+    if (status === 402) {
+      try { reason = typeof reasonOf === "function" ? reasonOf(req, res) : null; } catch { reason = null; }
+      reason ??= req.__paymentRejectReason ?? null;
+    }
+    const rail = /^Bearer a402_/i.test(String(h.authorization || "")) ? "credits" : /^Payment\s/i.test(String(h.authorization || "")) ? "mpp" : "x402";
+    return { arrival, outcome: "attempt", status, settled, reason, ua, ref, step, slug: priced, hint, rail };
   }
   if (status >= 200 && status < 300) return { arrival, outcome: "free", status };
-  return { arrival, outcome: "probe", status, ua, ref };
+  return { arrival, outcome: "probe", status, ua, ref, slug: priced, hint };
+}
+
+// ---- callers who read a price and never paid (operator only) ---------------------
+// Per UTC day, every caller (the funnel's keyed hash, in memory only) that was
+// answered a 402 quote is followed for the day: how many distinct routes'
+// prices it read (counted to PRICE_READER_SLUGS_MAX), where it came from (the
+// discovery document it read last, or none: a direct tool URL), whether it
+// ever named a wallet, and what it tried. When the day closes, each one that
+// never paid is counted once as a likely crawler, a likely buyer or unsure,
+// and a likely buyer's leaving by why, where that is knowable.
+export const PRICE_READER_CLASSES = Object.freeze(["likelyCrawler", "likelyBuyer", "unsure"]);
+export const BUYER_LEFT_REASONS = Object.freeze(["noFundedWallet", "wrongNetwork", "refused", "errorAnswered", "neverTriedPayment"]);
+const PRICE_READER_SLUGS_MAX = 32;
+const DISCOVERY = new Set(DISCOVERY_DOCS);
+export function priceReaderSettings(env = process.env) {
+  const n = (v, d) => { const x = Number(v); return Number.isFinite(x) && x >= 1 ? Math.floor(x) : d; };
+  return {
+    // Distinct prices read in a day at or past which a caller that never
+    // tried to pay reads as a crawler.
+    crawlerMinPrices: n(env.FUNNEL_CRAWLER_MIN_PRICES, 10),
+    // Past a discovery document, this many distinct prices reads as a walk.
+    discoveryWalkPrices: n(env.FUNNEL_DISCOVERY_WALK_PRICES, 4),
+    // At most this many distinct prices from a direct URL or a lookup reads as a buyer.
+    buyerMaxPrices: n(env.FUNNEL_BUYER_MAX_PRICES, 3),
+    // Callers followed per process per day.
+    cap: n(env.FUNNEL_PRICE_READER_CAP, 20_000),
+  };
+}
+/** The class of one caller who read a price and never paid. Pure. */
+export function classifyPriceReader(e, settings = priceReaderSettings()) {
+  const prices = Math.max(0, Number(e?.prices) || 0);
+  if (e?.attempted || e?.hint) return "likelyBuyer";
+  if (prices >= settings.crawlerMinPrices) return "likelyCrawler";
+  if (DISCOVERY.has(e?.found) && prices >= settings.discoveryWalkPrices) return "likelyCrawler";
+  if (prices <= settings.buyerMaxPrices) return "likelyBuyer";
+  return "unsure";
+}
+/** Why a likely buyer left, where knowable. Pure. */
+export function buyerLeftReason(e) {
+  if (!e?.attempted) return "neverTriedPayment";
+  if (e.refusal === "unfundedWallet") return "noFundedWallet";
+  if (e.refusal === "wrongNetwork") return "wrongNetwork";
+  if (e.refusal) return "refused";
+  return "errorAnswered";
 }
 
 export const FUNNEL_DEFAULTS = Object.freeze({
@@ -146,7 +217,7 @@ export const FUNNEL_DEFAULTS = Object.freeze({
  * store's day rollup (createTrafficStore().bumpFunnel). Pure apart from the
  * in-memory caller map, which is bounded by callerCap and the window.
  */
-export function createFunnel({ bump, foundVia = null, retryWindowMs = FUNNEL_DEFAULTS.retryWindowMs, callerCap = FUNNEL_DEFAULTS.callerCap, sweepEveryMs = FUNNEL_DEFAULTS.sweepEveryMs } = {}) {
+export function createFunnel({ bump, foundVia = null, retryWindowMs = FUNNEL_DEFAULTS.retryWindowMs, callerCap = FUNNEL_DEFAULTS.callerCap, sweepEveryMs = FUNNEL_DEFAULTS.sweepEveryMs, readerSettings = priceReaderSettings() } = {}) {
   if (typeof bump !== "function") throw new Error("createFunnel needs bump");
   const key = randomBytes(32);
   const callers = new Map(); // keyed caller -> { at, day, arrival, retried, paid }
@@ -154,6 +225,68 @@ export function createFunnel({ bump, foundVia = null, retryWindowMs = FUNNEL_DEF
   const dayOf = (t) => new Date(t).toISOString().slice(0, 10);
   const callerOf = (ip) => createHmac("sha256", key).update(String(ip || "?")).digest("base64url").slice(0, 16);
   function close(e, field) { bump(e.day, e.arrival, field, 1); }
+  // keyed caller -> { day, arrival, slugs:Set, found, hint, attempted, paid, refusal, rails:Set }
+  const readers = new Map();
+  let readersDay = "";
+  let readersUntracked = 0;
+  function readerOf(k, day, arrival, ip) {
+    let r = readers.get(k);
+    if (r) return r;
+    if (readers.size >= readerSettings.cap) { readersUntracked++; return null; }
+    let found = "none";
+    try { found = typeof foundVia === "function" ? foundVia(ip) : "none"; } catch { /* the trail is optional */ }
+    r = { day, arrival, slugs: new Set(), found, hint: false, attempted: false, paid: false, refusal: null, rails: new Set() };
+    readers.set(k, r);
+    return r;
+  }
+  const verdictOf = (r) => ({ prices: r.slugs.size, found: r.found, hint: r.hint, attempted: r.attempted, refusal: r.refusal });
+  /** Count every caller of a closed day once; clears them. */
+  function closeReaders() {
+    for (const r of readers.values()) {
+      if (r.paid || !r.slugs.size) continue;
+      const v = verdictOf(r);
+      const klass = classifyPriceReader(v, readerSettings);
+      bump(r.day, r.arrival, "priceReaders", 1, klass);
+      if (klass === "likelyBuyer") {
+        bump(r.day, r.arrival, "buyerLeft", 1, buyerLeftReason(v));
+        if (!r.rails.has("credits") && !r.rails.has("mpp")) bump(r.day, r.arrival, "buyerLeft", 1, "noCardOrCreditsTried");
+      }
+    }
+    if (readersUntracked && readersDay) bump(readersDay, "direct", "priceReaders", readersUntracked, "untracked");
+    readers.clear();
+    readersUntracked = 0;
+  }
+  function noteReader(event, k, day, ip) {
+    if (!k) return;
+    if (day !== readersDay) { if (readersDay) closeReaders(); readersDay = day; }
+    const quoted = event.outcome === "probe" && event.status === 402 && event.slug;
+    const r = quoted ? readerOf(k, day, event.arrival, ip) : readers.get(k);
+    if (!r) return;
+    if (quoted && r.slugs.size < PRICE_READER_SLUGS_MAX) r.slugs.add(event.slug);
+    if (event.hint) r.hint = true;
+    if (event.outcome === "attempt") {
+      r.attempted = true;
+      if (event.rail) r.rails.add(event.rail);
+      if (event.settled) r.paid = true;
+      else if (event.status === 402) r.refusal = refusalClassOf(event.reason);
+    }
+  }
+  /** Today's callers who read a price and have not paid, as the day would
+   *  close now (this process only). */
+  function priceReadersNow() {
+    const out = { day: readersDay || null, scope: "instance", priceReaders: Object.fromEntries(PRICE_READER_CLASSES.map((c) => [c, 0])), buyerLeft: Object.fromEntries([...BUYER_LEFT_REASONS, "noCardOrCreditsTried"].map((c) => [c, 0])), untracked: readersUntracked, followed: readers.size };
+    for (const r of readers.values()) {
+      if (r.paid || !r.slugs.size) continue;
+      const v = verdictOf(r);
+      const klass = classifyPriceReader(v, readerSettings);
+      out.priceReaders[klass]++;
+      if (klass === "likelyBuyer") {
+        out.buyerLeft[buyerLeftReason(v)]++;
+        if (!r.rails.has("credits") && !r.rails.has("mpp")) out.buyerLeft.noCardOrCreditsTried++;
+      }
+    }
+    return out;
+  }
   function sweep(now, all = false) {
     lastSweep = now;
     for (const [k, e] of callers) {
@@ -178,6 +311,7 @@ export function createFunnel({ bump, foundVia = null, retryWindowMs = FUNNEL_DEF
     if (event.outcome === "ours") { bump(day, a, "ours", 1); return; }
     if (event.outcome === "free") { bump(day, a, "free", 1); return; }
     const k = ip == null ? null : callerOf(ip);
+    try { noteReader(event, k, day, ip); } catch { /* the split never fails a count */ }
     if (event.outcome === "probe") {
       bump(day, a, "probes", 1);
       sources(day, a, event, ip, "");
@@ -203,7 +337,7 @@ export function createFunnel({ bump, foundVia = null, retryWindowMs = FUNNEL_DEF
       bump(day, a, "challenges", 1);
       bump(day, a, "refused", 1);
       bump(day, a, `refusal.${refusalClassOf(event.reason)}`, 1);
-      bump(day, a, "reasons", 1, refusalReasonKey(event.reason));
+      if (bump(day, a, "reasons", 1, refusalReasonKey(event.reason)) === false) bump(day, a, "reasons", 1, "other");
       if (NEXT_STEP_COUNTED.includes(event.step)) bump(day, a, "nextStep", 1, event.step);
     } else {
       bump(day, a, "errorAnswered", 1);
@@ -215,7 +349,12 @@ export function createFunnel({ bump, foundVia = null, retryWindowMs = FUNNEL_DEF
       if (event.settled && !open.paid) { open.paid = true; close(open, "paidAfterProbe"); }
     }
   }
-  return { record, sweep: (now = Date.now(), all = false) => sweep(now, all), size: () => callers.size };
+  return {
+    record, sweep: (now = Date.now(), all = false) => sweep(now, all), size: () => callers.size,
+    priceReadersNow,
+    // A day that ended with no request since: closed by the sweep's caller.
+    closeDay: (now = Date.now()) => { if (readersDay && readersDay !== dayOf(now)) { closeReaders(); readersDay = dayOf(now); } },
+  };
 }
 
 /** A zero-filled funnel row (the fields one arrival carries per day). */
@@ -225,5 +364,6 @@ export function emptyFunnelRow() {
     refusal: Object.fromEntries(REFUSAL_CLASSES.map((c) => [c, 0])), reasons: {},
     probedCallers: 0, retried: 0, paidAfterProbe: 0, neverRetried: 0, untracked: 0,
     timeouts: 0, nextStep: {}, ua: {}, referrer: {}, found: {}, uaPaid: {}, referrerPaid: {}, foundPaid: {},
+    priceReaders: {}, buyerLeft: {},
   };
 }
