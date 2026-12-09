@@ -48,10 +48,10 @@ Gateway:
 Payments:
 - With settle first on its default setting, a wallet's runs that did not
   settle count toward settling its next calls first only when caused by the
-  buyer, or a payment that never confirmed (insufficient funds, an expired
-  or invalid authorization, leaving before the answer to a resent payment,
-  or a settlement that never confirmed); any other facilitator, network or
-  server failure no longer counts, and the budget mode and
+  buyer (insufficient funds, an expired or invalid authorization, leaving
+  before the answer to a resent payment), or a settle that ended without
+  showing whether the transfer was sent; other facilitator, network or
+  server failures no longer count, and the budget mode and
   `GATEWAY_SETTLE_FIRST=always` work as before.
 - A refund repays the amount the sale settled.
 - Every copy of the failed-call sentence says an owed refund is reviewed

@@ -883,12 +883,13 @@ export function recordGatewaySettleFailure(key, now = Date.now(), { global = tru
   if (wide) noteWideFailure(key, now);
   // SETTLE FIRST: a /v1 run under a wallet's key that did not settle counts
   // toward settling its next runs first only when the BUYER caused it (WHO IS
-  // COUNTED: a definite verdict on the buyer's payment, isBuyer), or its
-  // payment never confirmed (`unconfirmed`: settlement_unconfirmed, the one
-  // named exception, SETTLE_FIRST_COUNTED_CODES in src/settle-fault.js). Any
-  // other failure that is ours or a third party's (not-buyer: our timeout, a
-  // facilitator's HTTP error, a network or RPC failure) or of unknown cause
-  // never moves a wallet to pay first; its upstream cost still feeds the budget meter
+  // COUNTED: a definite verdict on the buyer's payment, isBuyer), or a settle
+  // ended without showing whether the transfer was sent (`unconfirmed`:
+  // settlement_unconfirmed, the one named exception, SETTLE_FIRST_COUNTED_CODES
+  // in src/settle-fault.js, which a facilitator's HTTP error or a dropped
+  // connection during the settle can produce). Other facilitator, network or
+  // server failures no longer count (our timeout, a facilitator's answer that
+  // shows nothing was sent, an RPC failure), nor does an unknown cause; its upstream cost still feeds the budget meter
   // (setUnsettledRunListener) and the unknown cause its own bounded count.
   // Not a payment still settling (walletCount:false), a withdrawn refusal
   // (keyless) or a key that names no wallet. Refuses nobody.

@@ -116,12 +116,14 @@ export function settleFailureFault({ receipt = null, raw = null, network = null 
   return "unknown";
 }
 
-// SETTLE FIRST, one named exception: a payment that never confirmed
-// (settlement_unconfirmed) is not the buyer's fault and never counts toward
-// refusing the wallet, but it does count toward settling the wallet's next
-// runs first, as a buyer-caused failure does (owner decision, 2.27.4). Every
-// other not-buyer or unknown cause (a facilitator's HTTP error, a network,
-// relayer or server failure) never does. Nobody is refused for it: the
+// SETTLE FIRST, one named exception: a settle that ended without showing
+// whether the transfer was sent (settlement_unconfirmed: the transfer may
+// still land, and is booked owed when it does) is not the buyer's fault and
+// never counts toward refusing the wallet, but it does count toward settling
+// the wallet's next runs first, as a buyer-caused failure does (owner
+// decision, 2.27.4). Other facilitator, network or server failures (an
+// answer that shows nothing was sent, a relayer or server failure) and an
+// unknown cause do not. Nobody is refused for it: the
 // wallet pays before its next work runs.
 export const SETTLE_FIRST_COUNTED_CODES = Object.freeze(["settlement_unconfirmed"]);
 /** True when a failed settle's receipt (or the facilitator's raw reason)
