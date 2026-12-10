@@ -17,11 +17,13 @@
 // passed to Coinbase and never kept here: not logged, not counted, not stored.
 // The caller's IP is not sent. Counted per client address on its own limiter.
 import { mintCdpJwt } from "./tools/cdp-kit.js";
+import { readTextCapped } from "./capped-body.js";
 
 export const ONRAMP_SESSION_PATH = "/api/onramp-session";
 export const ONRAMP_ENV = Object.freeze({ project: "CDP_ONRAMP_PROJECT_ID", keyId: "CDP_ONRAMP_API_KEY_ID", keySecret: "CDP_ONRAMP_API_KEY_SECRET" });
 const TOKEN_HOST = "api.developer.coinbase.com";
 const TOKEN_PATH = "/onramp/v1/token";
+export const TOKEN_ANSWER_MAX_BYTES = 16 * 1024;
 export const ONRAMP_PAGE = "https://pay.coinbase.com/buy/select-asset";
 const SHAPES = Object.freeze({
   base: /^0x[0-9a-fA-F]{40}$/,
@@ -56,7 +58,8 @@ export async function mintOnrampToken({ address, network, config, fetchImpl = fe
     redirect: "error",
   });
   if (r.status !== 200) throw new Error(`the onramp token request answered ${r.status}`);
-  const j = await r.json().catch(() => null);
+  // The answer is read up to TOKEN_ANSWER_MAX_BYTES; a longer one parses as nothing.
+  const j = await readTextCapped(r, TOKEN_ANSWER_MAX_BYTES).then((t) => JSON.parse(t)).catch(() => null);
   const token = typeof j?.token === "string" && /^[A-Za-z0-9._~+/=-]{8,2048}$/.test(j.token) ? j.token : null;
   if (!token) throw new Error("the onramp token answer carried no token");
   return token;

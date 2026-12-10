@@ -167,6 +167,10 @@ const KNOWN_NON_CATALOG = new Set([
   // Lightning wire is switched on, which a CI boot leaves off; the wiki names
   // it with that condition.
   "/api/lightning/refund-claim",
+  // The Onramp link (src/onramp-session.js): registered only while its three
+  // CDP_ONRAMP_* settings are set, which a CI boot leaves unset; the
+  // configuration reference names it with that condition.
+  "/api/onramp-session",
   // Card front door (Stripe): served outside CATALOG, mounted with STRIPE_SECRET_KEY.
   "/api/buy", "/api/subscribe", "/api/credits/checkout", "/api/credits/claim", "/api/credits/balance",
   // Revoke a presented credits key (one answer for every key), mounted with the credits store.
