@@ -55,6 +55,7 @@ const rowOf = (r) => r && ({
   refundInvoice: r.refund_invoice || null,
   refundClaimedAt: r.refund_claimed_at == null ? null : Number(r.refund_claimed_at),
   heldAt: r.held_at == null ? null : Number(r.held_at),
+  refundClosedAt: r.refund_closed_at == null ? null : Number(r.refund_closed_at),
 });
 /** True when a row is held (a proof the region block refused). */
 export const isHeldRow = (row) => !!row && (row.heldAt != null || /^held:/.test(String(row.outcome || "")));
@@ -73,7 +74,8 @@ function memoryBackend() {
       r.consumed_at = now; r.country = country; r.surface = surface;
       return { ...r };
     },
-    async setRefundInvoice(h, inv, now, replace) { const r = rows.get(h); if (!r || (r.refund_invoice && !replace)) return false; r.refund_invoice = inv; r.refund_claimed_at = now; return true; },
+    async setRefundInvoice(h, inv, now, replace) { const r = rows.get(h); if (!r || r.refund_closed_at != null || (r.refund_invoice && !replace)) return false; r.refund_invoice = inv; r.refund_claimed_at = now; return true; },
+    async closeRefundClaim(h, expect, now) { const r = rows.get(h); if (!r || r.held_at != null || (r.refund_invoice ?? null) !== expect) return false; if (r.refund_closed_at == null) r.refund_closed_at = now; return true; },
     async setOutcome(h, outcome) { const r = rows.get(h); if (r) r.outcome = outcome; return !!r; },
     async unconsumedExpired(before, limit) { return [...rows.values()].filter((r) => r.consumed_at == null && r.reconciled_at == null && r.expires_at < before).slice(0, limit).map((r) => ({ ...r })); },
     async markReconciled(h, now, outcome) { const r = rows.get(h); if (!r || r.reconciled_at != null) return false; r.reconciled_at = now; if (outcome) r.outcome = outcome; return true; },
@@ -111,6 +113,7 @@ function pgBackend() {
       held_at       BIGINT
     )`);
     await c.query(`ALTER TABLE ${T()} ADD COLUMN IF NOT EXISTS held_at BIGINT`);
+    await c.query(`ALTER TABLE ${T()} ADD COLUMN IF NOT EXISTS refund_closed_at BIGINT`);
     await c.query(`CREATE INDEX IF NOT EXISTS lightning_invoices_held ON ${T()} (held_at) WHERE held_at IS NOT NULL`);
     await c.query(`CREATE INDEX IF NOT EXISTS lightning_invoices_unconsumed ON ${T()} (expires_at) WHERE consumed_at IS NULL AND reconciled_at IS NULL`);
   }).catch((e) => { ready = null; throw e; }));
@@ -132,7 +135,8 @@ function pgBackend() {
       const r = await stateQuery(`SELECT * FROM ${T()} WHERE payment_hash = $1`, [h]);
       return r.rows[0] ? { ...r.rows[0], __taken: true } : null;
     },
-    async setRefundInvoice(h, inv, now, replace) { await ensure(); const q = await stateQuery(`UPDATE ${T()} SET refund_invoice = $2, refund_claimed_at = $3 WHERE payment_hash = $1 AND (refund_invoice IS NULL OR $4)`, [h, inv, now, !!replace]); return q.rowCount === 1; },
+    async setRefundInvoice(h, inv, now, replace) { await ensure(); const q = await stateQuery(`UPDATE ${T()} SET refund_invoice = $2, refund_claimed_at = $3 WHERE payment_hash = $1 AND refund_closed_at IS NULL AND (refund_invoice IS NULL OR $4)`, [h, inv, now, !!replace]); return q.rowCount === 1; },
+    async closeRefundClaim(h, expect, now) { await ensure(); const q = await stateQuery(`UPDATE ${T()} SET refund_closed_at = COALESCE(refund_closed_at, $3) WHERE payment_hash = $1 AND held_at IS NULL AND refund_invoice IS NOT DISTINCT FROM $2`, [h, expect, now]); return q.rowCount === 1; },
     async setOutcome(h, outcome) { await ensure(); const q = await stateQuery(`UPDATE ${T()} SET outcome = $2 WHERE payment_hash = $1`, [h, outcome], { idempotent: true }); return q.rowCount === 1; },
     async unconsumedExpired(before, limit) { await ensure(); const q = await stateQuery(`SELECT * FROM ${T()} WHERE consumed_at IS NULL AND reconciled_at IS NULL AND expires_at < $1 ORDER BY expires_at LIMIT $2`, [before, limit]); return q.rows; },
     async markReconciled(h, now, outcome) { await ensure(); const q = await stateQuery(`UPDATE ${T()} SET reconciled_at = $2, outcome = COALESCE($3, outcome) WHERE payment_hash = $1 AND reconciled_at IS NULL AND consumed_at IS NULL`, [h, now, outcome ?? null]); return q.rowCount === 1; },
@@ -170,7 +174,15 @@ export function createLightningInvoiceStore({ memory = !stateDbEnabled() } = {})
       if (r.__taken) return { ok: false, reason: "consumed", row: rowOf(r) };
       return { ok: true, row: rowOf(r) };
     },
-    /** A buyer's refund invoice for an owed payment, kept once (the first claim stands). */
+    /** Close a refund's claim window (the sweep, src/lightning-refunds.js), as
+     *  one conditional update on the row: only while the refund invoice on file
+     *  is still exactly `expectInvoice` (null, or the expired one the sweep
+     *  judged) and the row is not held. True when the row is closed (now or
+     *  before, with that invoice); a claim that saved an invoice first makes it
+     *  false. A closed row takes no refund invoice (setRefundInvoice). */
+    closeRefundClaim: (paymentHash, expectInvoice = null, now = Date.now()) => (HASH_RE.test(String(paymentHash)) ? b.closeRefundClaim(paymentHash, expectInvoice == null ? null : String(expectInvoice), now) : Promise.resolve(false)),
+    /** A buyer's refund invoice for an owed payment, kept once (the first claim
+     *  stands), never on a row whose claim window the sweep closed. */
     setRefundInvoice: (paymentHash, invoice, now = Date.now(), { replace = false } = {}) => (HASH_RE.test(String(paymentHash)) ? b.setRefundInvoice(paymentHash, String(invoice), now, replace) : Promise.resolve(false)),
     /** The run's outcome on its row: served, failed:<status>, owed:<why>. */
     setOutcome: (paymentHash, outcome) => b.setOutcome(paymentHash, String(outcome).slice(0, 60)),

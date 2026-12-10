@@ -83,9 +83,18 @@ export async function sweepUnclaimedLightningRefunds({ store, pastClaim, markUnc
   try {
     const rows = pastClaim({ now }) || [];
     if (!rows.length) return { checked: 0, moved: 0 };
-    const waiting = await refundsAwaitingClaim({ store, hashes: rows.map((r) => r.evidence), now });
+    const claimRows = new Map((await store.getMany(rows.map((r) => String(r.evidence).toLowerCase()))).map((c) => [c.paymentHash, c]));
     let moved = 0;
-    for (const r of rows) if (waiting.has(String(r.evidence).toLowerCase()) && (await markUnclaimed(r.id, now)) === true) moved++;
+    for (const r of rows) {
+      const c = claimRows.get(String(r.evidence).toLowerCase());
+      if (!c || !refundAwaitsBuyerClaim(c, now)) continue;
+      // The claim store's row is closed first, in one conditional update that
+      // holds only while the invoice on file is still the one judged above: a
+      // claim that saved an invoice since wins and the refund stays owed; once
+      // closed, no claim can save one (setRefundInvoice).
+      if ((await store.closeRefundClaim(c.paymentHash, c.refundInvoice ?? null, now)) !== true) continue;
+      if ((await markUnclaimed(r.id, now)) === true) moved++;
+    }
     return { checked: rows.length, moved };
   } catch { return { checked: 0, moved: 0, failed: true }; }
 }
@@ -140,6 +149,8 @@ export async function judgeRefundClaim({ preimage, offerProof, invoice }, { stor
   const priorLive = prior && (prior.timestamp + prior.expirySeconds) * 1000 > now;
   if (row.refundInvoice && priorLive) return { status: 409, body: { error: "a refund invoice is already on file for this payment", paymentHash: hash } };
   const saved = await store.setRefundInvoice(hash, invoice.trim(), now, { replace: !!row.refundInvoice });
+  // The sweep closed the claim window between the reads above and this save.
+  if (!saved && (await store.get(hash))?.refundClosedAt != null) return { status: 409, body: UNCLAIMED_BODY(hash, debt) };
   if (!saved) return { status: 409, body: { error: "a refund invoice is already on file for this payment", paymentHash: hash } };
   return { status: 200, body: { claimed: true, paymentHash: hash, sats: row.sats, refund: "owed", ...claimByField(debt), note: "Refunds are sent by hand, in sats, to this invoice." } };
 }
