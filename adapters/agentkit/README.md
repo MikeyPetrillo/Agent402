@@ -72,7 +72,7 @@ against production.
 
 ## Options and spend bounds
 
-`agent402ActionProvider({ baseUrl, fetchImpl, zod, maxPerCallUsd, dailyLimitUsd, maxPerHostUsd, payees })`
+`agent402ActionProvider({ baseUrl, fetchImpl, zod, maxPerCallUsd, dailyLimitUsd, maxPerHostUsd, payees, creditsKey, mppClient })`
 
 - `maxPerCallUsd` (default `5`, which covers every fixed price in the
   catalog): a paid call above this is refused before any signature, and the
@@ -85,6 +85,11 @@ against production.
   paid request is held to them too.
 - `payees`: an allowlist of `payTo` addresses; a 402 naming any other address
   is refused before signing, so a mis-set `baseUrl` cannot spend the wallet.
+- `mppClient`: an mppx client (`Mppx.create` from `mppx/client`, with
+  `polyfill: false`) or any signer with `createCredential(response)`. MPP
+  charges are then paid with it under the same ceilings: each charge is priced
+  from its challenge and checked before the signer runs. Requires
+  agent402-client 0.15.0 or later, which this version depends on.
 - `baseUrl` for a self-hosted Agent402, `fetchImpl` to inject a fetch, `zod` to
   pass the host's zod module.
 

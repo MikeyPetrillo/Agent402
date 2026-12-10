@@ -38,7 +38,9 @@ agent402Tools(opts?: {
   slugs?: string[];       // exactly these tool slugs instead of the default set
   fullCatalog?: boolean;  // every catalog tool instead of the default set (opt-in)
   freeOnly?: boolean;     // only compute-payable tools; default true for slugs and fullCatalog lists
-  fetch?: typeof fetch;   // an @x402/fetch-wrapped fetch; only needed for wallet-only tools
+  fetch?: typeof fetch;   // an @x402/fetch-wrapped fetch for wallet-only tools over x402, passed with x402Client
+  x402Client?: x402Client; // the @x402/core client that fetch wraps, so the spending caps hold to what it signs (needed for x402 payments while a cap is set)
+  mppClient?: Mppx;        // an mppx client (or a signer with createCredential): MPP charges paid inside the caps (needed for MPP payments while a cap is set)
 }): Promise<{
   tools: <framework-shape>;
   execute: (name, args) => Promise<unknown>;   // pays under the hood
@@ -48,14 +50,14 @@ agent402Tools(opts?: {
 
 `agent402-function-calling` names this function `agent402Toolkit`; the other packages name it `agent402Tools`.
 
-With `freeOnly: true` (the default for a `slugs` or `fullCatalog` list), a wallet-only slug in `slugs` (such as `extract` or `render`) is filtered out, so list compute-payable tools there, or pass `freeOnly: false` with a paying `fetch`. A standalone `agent402Execute({ baseUrl, fetch })` is also exported if you built your tool list a different way and just want the payment-aware executor.
+With `freeOnly: true` (the default for a `slugs` or `fullCatalog` list), a wallet-only slug in `slugs` (such as `extract` or `render`) is filtered out, so list compute-payable tools there, or pass `freeOnly: false` with a paying `fetch` and its `x402Client`, or an `mppClient` (an mppx client, for MPP). A standalone `agent402Execute({ baseUrl, fetch, x402Client, mppClient })` is also exported if you built your tool list a different way and just want the payment-aware executor.
 
 **Meta tools** (`agent402-stream-tools`, `agent402-structured-tools`, `agent402-dev-kit-tools`, `agent402-runner-tools`) register four tools instead of one per slug: `agent402_find` (resolve a task to a catalog tool), `agent402_route` (the cross-seller router), `agent402_call` (call any tool by slug, paying underneath) and `agent402_about` (the service manifest). The model picks the slug at run time:
 
 ```ts
 agent402Tools(opts?: {
   baseUrl?: string;       // default "https://agent402.tools"
-  fetch?: typeof fetch;   // an @x402/fetch-wrapped fetch; only needed for wallet-only tools
+  fetch?: typeof fetch;   // an @x402/fetch-wrapped fetch for wallet-only tools over x402, passed with x402Client
   x402Client?: x402Client; // the @x402/core client that fetch wraps, so the spending caps hold to what it signs (needed for x402 payments while a cap is set)
   mppClient?: Mppx;        // an mppx client (or a signer with createCredential): MPP charges paid inside the caps (needed for MPP payments while a cap is set)
   maxPerCallUsd?: number | "off"; // ceiling on one paid call (default 5; 0 or "off" turns it off)
@@ -90,7 +92,7 @@ import { agent402Toolkit } from "agent402-function-calling";
 
 const openai = new OpenAI();
 // web search, then a cited answer: both paid per call through payFetch (above)
-const { tools, execute } = await agent402Toolkit({ slugs: ["search", "answer"], freeOnly: false, fetch: payFetch });
+const { tools, execute } = await agent402Toolkit({ slugs: ["search", "answer"], freeOnly: false, fetch: payFetch, x402Client: client });
 
 const messages = [{ role: "user", content: "Search the web for x402 payment protocol adoption, then answer with citations: what is the x402 payment protocol?" }];
 for (let turn = 0; turn < 4; turn++) {
@@ -120,7 +122,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { agent402Tools } from "agent402-messages-tools";
 
 const anthropic = new Anthropic();
-const { tools, execute } = await agent402Tools({ slugs: ["search", "answer"], freeOnly: false, fetch: payFetch });
+const { tools, execute } = await agent402Tools({ slugs: ["search", "answer"], freeOnly: false, fetch: payFetch, x402Client: client });
 
 const messages = [{ role: "user", content: "Search the web for x402 payment protocol adoption, then answer with citations: what is the x402 payment protocol?" }];
 for (let turn = 0; turn < 4; turn++) {
@@ -174,7 +176,7 @@ import { agent } from "@llamaindex/workflow";
 import { openai } from "@llamaindex/openai";
 import { agent402Tools } from "agent402-function-tools";
 
-const { tools } = await agent402Tools({ slugs: ["search", "answer"], freeOnly: false, fetch: payFetch });
+const { tools } = await agent402Tools({ slugs: ["search", "answer"], freeOnly: false, fetch: payFetch, x402Client: client });
 const myAgent = agent({ tools, llm: openai({ model: "gpt-6-luna" }) });
 const res = await myAgent.run("Search the web for x402 payment protocol adoption, then answer with citations: what is the x402 payment protocol?");
 ```
@@ -217,7 +219,7 @@ Three actions: `agent402_find` (free discovery), `agent402_call` (pays: proof-of
 import { Agent } from "@strands-agents/sdk";
 import { agent402Tools } from "agent402-agent-loop-tools";
 
-const { tools } = await agent402Tools({ slugs: ["search", "answer"], freeOnly: false, fetch: payFetch });
+const { tools } = await agent402Tools({ slugs: ["search", "answer"], freeOnly: false, fetch: payFetch, x402Client: client });
 const agent = new Agent({ tools });
 const res = await agent.invoke("Search the web for x402 payment protocol adoption, then answer with citations: what is the x402 payment protocol?");
 ```

@@ -33,7 +33,7 @@
     "src/ledger-integrations.js": "2026-12-10",
     "src/ledger-leaderboard.js": "2026-12-10",
     "src/ledger-pricing.js": "2026-12-10",
-    "src/managed-agents-page.js": "2026-12-03",
+    "src/managed-agents-page.js": "2026-12-10",
     "src/market-page.js": "2026-12-10",
     "src/markets.js": "2026-12-03",
     "src/monitors-page.js": "2026-12-01",
@@ -44,7 +44,7 @@
     "src/programmatic-pages.js": "2026-12-09",
     "src/programmatic-seeds.js": "2026-08-22",
     "src/proof.js": "2026-12-03",
-    "src/quickstart.js": "2026-12-09",
+    "src/quickstart.js": "2026-12-10",
     "src/recipes-page.js": "2026-12-05",
     "src/refund-terms.js": "2026-12-10",
     "src/revenue-live.js": "2026-12-10",
@@ -60,7 +60,7 @@
     "src/skill-md.js": "2026-12-10",
     "src/skill-page-copy.js": "2026-12-09",
     "src/skills.js": "2026-12-10",
-    "src/speech-page.js": "2026-12-03",
+    "src/speech-page.js": "2026-12-10",
     "src/stable-error-code.js": "2026-11-20",
     "src/start-page.js": "2026-12-10",
     "src/status.js": "2026-12-10",
@@ -322,8 +322,8 @@
     "src/tools/xml-dom-ops.js": "2026-11-22",
     "src/transparency.js": "2026-11-30",
     "src/trust-page.js": "2026-12-03",
-    "src/weather-page.js": "2026-12-04",
-    "src/webhooks.js": "2026-12-09",
+    "src/weather-page.js": "2026-12-10",
+    "src/webhooks.js": "2026-12-10",
     "src/what-is-mpp.js": "2026-12-03",
     "src/what-is-x402.js": "2026-12-10",
     "src/wholesale-page.js": "2026-12-03",
@@ -333,7 +333,7 @@
     "src/x402-stats-page.js": "2026-12-10",
     "src/x402-test-page.js": "2026-12-10",
     "wiki/API-Reference.md": "2026-12-08",
-    "wiki/AWS-Bedrock-AgentCore.md": "2026-12-06",
+    "wiki/AWS-Bedrock-AgentCore.md": "2026-12-10",
     "wiki/Adapters.md": "2026-12-10",
     "wiki/Agentic-Finance.md": "2026-11-24",
     "wiki/Algorand.md": "2026-11-23",
@@ -479,7 +479,7 @@
     },
     "/guides/pay-with-coinbase-agentic-wallet": {
       "published": "2026-08-19",
-      "modified": "2026-11-24"
+      "modified": "2026-12-10"
     },
     "/guides/self-host-x402-server": {
       "published": "2026-12-01",
@@ -551,7 +551,7 @@
     },
     "/integrations/client": {
       "published": "2026-09-24",
-      "modified": "2026-11-24"
+      "modified": "2026-12-10"
     },
     "/integrations/eliza": {
       "published": "2026-09-24",
@@ -571,7 +571,7 @@
     },
     "/integrations/llamaindex": {
       "published": "2026-09-24",
-      "modified": "2026-11-24"
+      "modified": "2026-12-10"
     },
     "/integrations/mcp": {
       "published": "2026-09-24",
@@ -591,7 +591,7 @@
     },
     "/integrations/strands": {
       "published": "2026-09-24",
-      "modified": "2026-11-24"
+      "modified": "2026-12-10"
     },
     "/integrations/tollbooth": {
       "published": "2026-09-24",

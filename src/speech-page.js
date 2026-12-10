@@ -158,7 +158,7 @@ curl -X POST ${baseUrl}${ttsDef ? ttsDef.route.split(" ")[1] : "/api/tts"} \\
   ${pre("the same call, buyer SDK", `import { Agent402 } from "agent402-client";
 import { writeFile } from "node:fs/promises";
 
-const a = new Agent402({ fetch: payFetch }); // a wallet-paying fetch, see /how-to-pay
+const a = new Agent402({ fetch: payFetch, x402Client: payClient }); // a wallet-paying fetch and its x402Client, see /how-to-pay
 const out = await a.call("${ttsDef ? ttsDef.slug : "tts"}", ${ttsInput || '{ text: "Hello from Agent402!", voice: "alloy", format: "mp3" }'});
 await writeFile("hello." + out.format, Buffer.from(out.audio, "base64"));
 console.log(out.model, out.voice, out.chars);`)}

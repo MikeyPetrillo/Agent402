@@ -10,7 +10,7 @@ Works with the OpenAI Agents SDK (`@openai/agents`). Agent402 is not affiliated 
 
 Formerly `agent402-openai-agents`: the same API under a new name. Change the dependency and the import specifier; nothing else changes.
 
-> **Agent402 is the applied layer of [Agentic Finance](https://agent402.tools/agentic-finance)** - agents that pay and get paid on their own over the two open wires, [x402](https://agent402.tools/what-is-x402) and [MPP](https://agent402.tools/what-is-mpp) (Machine Payments Protocol). Every paid endpoint answers both on the same 402; wallet-only tools take any payment-wrapped fetch (`@x402/fetch`, or a stock `mppx` fetch).
+> **Agent402 is the applied layer of [Agentic Finance](https://agent402.tools/agentic-finance)** - agents that pay and get paid on their own over the two open wires, [x402](https://agent402.tools/what-is-x402) and [MPP](https://agent402.tools/what-is-mpp) (Machine Payments Protocol). Every paid endpoint answers both on the same 402; wallet-only tools are paid over x402 through an `@x402/fetch` fetch and its `x402Client`, or over MPP through an mppx client passed as `mppClient`.
 
 ```bash
 npm install agent402-runner-tools @openai/agents
@@ -50,7 +50,7 @@ The LLM picks tasks; the router ranks sellers; the caller handles payment.
 |---|---|
 | `agent402_find` | Resolve a task description to the best **local** Agent402 tool - slug, route, price, input schema, and a ready example. |
 | `agent402_route` | **Cross-seller x402 router**: rank tools across the x402 sellers Agent402 indexes (its own catalog plus the other sellers it discovers and crawls). `include: "external"` excludes Agent402 itself - neutral discovery API over the rest of the ecosystem. |
-| `agent402_call` | Call a tool by slug. Pays automatically: pure-CPU tools via proof-of-work; wallet-only via your x402 fetch. |
+| `agent402_call` | Call a tool by slug. Pays automatically: pure-CPU tools via proof-of-work; wallet-only via your `x402Client` (x402) or `mppClient` (MPP). |
 | `agent402_about` | The Agent402 service manifest - payment options, capability map, MCP connector, trust signals. |
 
 Why four meta tools and not one tool per slug? Registering 500+ individual

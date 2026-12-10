@@ -10,8 +10,8 @@ A tiny buyer-side client for [Agent402](https://agent402.tools) (and any Agent40
 instance) - the buy side of [Agentic Finance](https://agent402.tools/agentic-finance),
 agents paying per request over x402 or MPP. **Resolve a task to a tool, then call it - with payment handled for
 you.** Free pure-CPU tools settle with a built-in proof-of-work (no wallet, zero
-dependencies); wallet-only tools settle via an x402- or MPP-wrapped fetch you
-provide, or through a prepaid credits key. Results are cached, and every
+dependencies); wallet-only tools settle through the `x402Client` and/or `mppClient` you
+provide (paid under your spending caps), or through a prepaid credits key. Results are cached, and every
 send carries an `Idempotency-Key` that is stable per client and per operation, so
 a retried lost response replays the paid answer on the credits and proof-of-work
 paths (the wallet path is different: see "Retries and double charges").
@@ -592,7 +592,7 @@ each call reserves its amount synchronously, so N simultaneous calls can't each
 pass against the same pre-commit total.
 
 - **Zero dependencies** for the free/proof-of-work path (uses `node:crypto`).
-- **Non-custodial:** paid settlement is your `@x402/fetch` / `mppx` fetch + wallet (or a prepaid credits key); this client never sees a private key.
+- **Non-custodial:** paid settlement is your `x402Client` / `mppClient` and wallet (or a prepaid credits key); this client never sees a private key.
 - MIT licensed. Part of [Agent402](https://github.com/MikeyPetrillo/Agent402).
 
 ## Pick the settlement chain (`withNetworkPreference`)

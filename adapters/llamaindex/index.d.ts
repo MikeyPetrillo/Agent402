@@ -11,7 +11,7 @@ export interface Agent402ToolOptions {
   fullCatalog?: boolean;
   /** Only compute-payable tools (no wallet needed). Defaults to true for `slugs` and `fullCatalog` lists; the default set keeps its flagships unless true is passed. */
   freeOnly?: boolean;
-  /** An x402- or MPP-wrapped fetch that pays wallet-only tools. */
+  /** An @x402/fetch-wrapped fetch that pays wallet-only tools over x402; pass `x402Client` with it while a cap is set. */
   fetch?: FetchLike;
   /** Spending caps passed to agent402-client: one paid call (default 5; 0 or "off" turns it off). */
   maxPerCallUsd?: number | string | null;
@@ -22,6 +22,8 @@ export interface Agent402ToolOptions {
   /** The @x402/core x402Client the fetch wraps, so the caps hold on the payment that is signed. */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   x402Client?: any;
+  /** An mppx client (Mppx.create from mppx/client) or any signer with createCredential(response): MPP charges are paid under the caps (needed for MPP while a cap is set; agent402-client 0.15.0 or later). */
+  mppClient?: { createCredential(response: Response): Promise<string> | string };
 }
 
 export type ExecuteOptions = Omit<Agent402ToolOptions, "slugs" | "freeOnly" | "fullCatalog">;

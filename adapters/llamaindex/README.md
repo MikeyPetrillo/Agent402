@@ -6,7 +6,7 @@ Works with LlamaIndex TS (`llamaindex`). Agent402 is not affiliated with or endo
 
 Formerly `agent402-llamaindex`: the same API under a new name. Change the dependency and the import specifier; nothing else changes.
 
-> **Agent402 is the applied layer of [Agentic Finance](https://agent402.tools/agentic-finance)** - agents that pay and get paid on their own over the two open wires, [x402](https://agent402.tools/what-is-x402) and [MPP](https://agent402.tools/what-is-mpp) (Machine Payments Protocol). Every paid endpoint answers both on the same 402; wallet-only tools take any payment-wrapped fetch (`@x402/fetch`, or a stock `mppx` fetch).
+> **Agent402 is the applied layer of [Agentic Finance](https://agent402.tools/agentic-finance)** - agents that pay and get paid on their own over the two open wires, [x402](https://agent402.tools/what-is-x402) and [MPP](https://agent402.tools/what-is-mpp) (Machine Payments Protocol). Every paid endpoint answers both on the same 402; wallet-only tools are paid over x402 through an `@x402/fetch` fetch and its `x402Client`, or over MPP through an mppx client passed as `mppClient`.
 
 - **Zero new infra.** Get back a ready-to-pass `FunctionTool[]` array for any LlamaIndex agent.
 - **Small by default.** Three catalog tools and the flagships, far below the tool-list caps many model hosts set; `fullCatalog: true` lists every catalog tool.
@@ -42,7 +42,7 @@ registerExactEvmScheme(payClient, { signer: privateKeyToAccount(process.env.AGEN
 const payFetch = wrapFetchWithPayment(fetch, payClient);
 
 // Web search, then a cited answer: both wallet-only, paid per call through payFetch.
-const { tools } = await agent402Tools({ slugs: ["search", "answer"], freeOnly: false, fetch: payFetch });
+const { tools } = await agent402Tools({ slugs: ["search", "answer"], freeOnly: false, fetch: payFetch, x402Client: payClient });
 
 const myAgent = agent({ tools, llm: openai({ model: "gpt-6-luna" }) });
 const res = await myAgent.run("Search the web for x402 payment protocol adoption, then answer with citations: what is the x402 payment protocol?");
@@ -63,8 +63,8 @@ Called without `slugs`, `agent402Tools()` returns a small default set, far below
 - `freeOnly` defaults to true for a `slugs` or `fullCatalog` list (only the tools that run free with proof of work); the default set keeps its flagships unless you pass `freeOnly: true`.
 
 ```js
-const { tools, execute } = await agent402Tools({ fetch: payFetch }); // the default set
-const whole = await agent402Tools({ fullCatalog: true, freeOnly: false, fetch: payFetch }); // every catalog tool
+const { tools, execute } = await agent402Tools({ fetch: payFetch, x402Client: payClient }); // the default set
+const whole = await agent402Tools({ fullCatalog: true, freeOnly: false, fetch: payFetch, x402Client: payClient }); // every catalog tool
 ```
 
 ## More wallet-only tools
@@ -74,6 +74,7 @@ const { tools } = await agent402Tools({
   slugs: ["extract", "render", "screenshot"],
   freeOnly: false,
   fetch: payFetch, // the @x402/fetch-wrapped fetch from above
+  x402Client: payClient,
 });
 ```
 
@@ -88,7 +89,7 @@ call over one is refused before anything is signed, with a
 ```js
 const { tools, execute } = await agent402Tools({
   slugs: ["search", "answer"], freeOnly: false, fetch: payFetch,
-  x402Client: client,      // the @x402/core client payFetch wraps: caps hold at signing
+  x402Client: payClient,   // the @x402/core client payFetch wraps: caps hold at signing
   maxPerCallUsd: 0.05,     // per call
   dailyLimitUsd: 5,        // rolling 24 hours
   maxPerHostUsd: 1,        // rolling 24 hours, per seller host
@@ -96,6 +97,24 @@ const { tools, execute } = await agent402Tools({
 ```
 
 `agent402Execute` takes the same options.
+
+
+### Paying over MPP
+
+Pass an mppx client as `mppClient` (agent402-client 0.15.0 or later, which
+this version requires). Under a cap, MPP charges are paid only through it,
+never through a payment `fetch`: each charge is priced from its challenge and
+checked against every cap before the signer runs. Pass `x402Client` and
+`mppClient` together to pay either wire under the same caps.
+
+```js
+import { Mppx, evm, tempo } from "mppx/client";
+import { privateKeyToAccount } from "viem/accounts";
+
+const account = privateKeyToAccount(process.env.AGENT_KEY);
+const mppClient = Mppx.create({ methods: [tempo.charge({ account }), evm.charge({ account, currencies: [evm.assets.base.USDC] })], polyfill: false });
+const { tools, execute } = await agent402Tools({ slugs: ["search", "answer"], freeOnly: false, mppClient, maxPerCallUsd: 0.05 });
+```
 
 ## Self-hosted Agent402
 

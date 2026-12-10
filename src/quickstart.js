@@ -159,7 +159,7 @@ const payClient = new x402Client();
 registerExactEvmScheme(payClient, { signer: privateKeyToAccount(process.env.AGENT_KEY) });
 const payFetch = wrapFetchWithPayment(fetch, payClient);
 
-const a = new Agent402({ fetch: payFetch });  // pays each call from the wallet
+const a = new Agent402({ fetch: payFetch, x402Client: payClient });  // pays each call from the wallet
 
 const found = await a.call("search", { q: "x402 payment protocol adoption", count: 5 });
 const answer = await a.call("answer", { q: "what is the x402 payment protocol?" });

@@ -3316,10 +3316,10 @@ export function packClientSnippet(catalogSlug, args) {
     : `// an existing prepaid credits key also works: new Agent402({ creditsKey })`;
   return [
     `import { Agent402 } from "agent402-client";`,
-    `// payFetch: an x402-wrapped fetch your wallet signs (@x402/fetch).`,
+    `// payFetch: an x402-wrapped fetch your wallet signs (@x402/fetch); payClient: the x402Client it wraps.`,
     `// Tools on the free tier need no options: new Agent402() pays them by proof-of-work.`,
     creditsLine,
-    `const client = new Agent402({ fetch: payFetch });`,
+    `const client = new Agent402({ fetch: payFetch, x402Client: payClient });`,
     `const result = await client.call(${JSON.stringify(catalogSlug)}, ${JSON.stringify(args)});`,
   ].join("\n");
 }
