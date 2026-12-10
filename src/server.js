@@ -950,6 +950,7 @@ import { IMAGE_GEN_TOOLS, imageModerationStats, TIERS as IMAGE_GEN_TIERS } from 
 import { TTS_TOOLS, elevenLabsBreakerState } from "./tools/tts-kit.js";
 // Translate-and-speak: composes the chat gateway and the tts kit in-process (src/tools/dub-kit.js).
 import { DUB_TOOLS } from "./tools/dub-kit.js";
+import { VIDEO_JOIN_TOOLS } from "./tools/video-join-kit.js";
 // Redact, then chat: redact's patterns, then the chat gateway in-process (src/tools/redact-chat-kit.js).
 import { REDACT_CHAT_TOOLS } from "./tools/redact-chat-kit.js";
 import { OFFICE_TOOLS } from "./tools/office-kit.js";
@@ -964,7 +965,8 @@ const SOLANA_INTEL_TOOLS = solanaIntelToolsEnabled();
 // listed under the same switch.
 const TOKEN_BRIEF_TOOLS = rugcheckEnabled() ? TOKEN_BRIEF_TOOLS_ALL : [];
 import { SANCTIONS_TOOLS, startSanctionsRefresh, startSanctionsPayoutStore, sanctionsStatus, sanctionsHealth } from "./tools/sanctions-kit.js";
-import { IMAGES_FAST_TOOLS } from "./tools/llm-images-fast-kit.js";
+import { IMAGES_FAST_TOOLS, clipRouteWorstUsd } from "./tools/llm-images-fast-kit.js";
+import { configureCheaperRetry, attachRetryOffer } from "./cheaper-retry.js";
 import { settleFirstSlugs, settleFirstCountedSlugs } from "./settle-first-tools.js";
 import { ALCHEMY_DATA_TOOLS } from "./tools/alchemy-data-kit.js";
 import { TOKEN_TRADERS_TOOLS } from "./tools/token-traders-kit.js";
@@ -1119,7 +1121,7 @@ const JUDGE_TOOLS_ENABLED = judgeEnabled() ? JUDGE_TOOLS : [];
 // status probe's mark) or a payer that is one of our wallets. Stats only.
 const decideOwnTraffic = (req) => isSyntheticRequest(req) || isOwnWallet(payerFromRequest(req)) || isOwnWallet(req?.mppTempoSender);
 const DECIDE_TOOLS_ENABLED = decideEnabled() && decideLedger() ? buildDecideTools({ getCatalog: () => CATALOG, ledger: decideLedger(), isOwnTraffic: decideOwnTraffic }) : [];
-const ALL_KIT = [...KIT, ...KIT2, ...SEARCH_TOOLS, ...PDF_TOOLS, ...PDF_SUMMARIZE_TOOLS, ...SUMMARIZE_TOOLS, ...SECOND_OPINION_TOOLS, ...IMAGE_DESCRIBE_TOOLS, ...DEMAND_TOOLS, ...MEDIA_TOOLS, ...BROWSER_MEASURE_TOOLS, ...BROWSER_SESSION_TOOLS, ...GOV_TOOLS, ...OCR_TOOLS, ...AGENT_TOOLS, ...BARCODE_TOOLS, ...DATA_TOOLS, ...HOLIDAY_TOOLS, ...VALIDATE_MORE_TOOLS, ...IMAGE_TOOLS, ...X402_TOOLS, ...B20_TOOLS, ...UTIL_TOOLS, ...API_TOOLS, ...MACRO_TOOLS, ...EDGAR_TOOLS, ...FINANCE_TOOLS, ...CRYPTO_TOOLS, ...NETWORK_TOOLS, ...NETWORK_TOOLS2, ...DOMAIN_AVAILABILITY_TOOLS, ...HTML_TOOLS, ...COMPRESSION_TOOLS, ...STATS_TOOLS, ...FORECAST_TOOLS, ...FINANCE_MATH_TOOLS, ...CHAIN_TOOLS, ...CONTRACT_TOOLS, ...ENRICH_TOOLS, ...LICENSED_MEDIA_TOOLS, ...LAUNCH_CHECK_TOOLS, ...OFFICIAL_SITE_TOOLS, ...WEB_TOOLS, ...PRICE_FEED_TOOLS, ...DEX_TOOLS, ...STOCK_TOKEN_TOOLS, ...PREDICTION_MARKET_TOOLS, ...MEV_AND_L2_TOOLS, ...ONCHAIN_IDENTITY_TOOLS, ...NFT_MARKET_TOOLS, ...WEATHER_TOOLS, ...WEATHER_PROBABILITY_TOOLS, ...WEATHER_PLAN_TOOLS, ...WEATHER_ENERGY_TOOLS, ...WEATHER_HAZARD_TOOLS, ...WEATHER_REPORT_TOOLS, ...WEATHER_CALC_TOOLS, ...DATE_TIME_TOOLS, ...PARSE_TOOLS, ...TEXT_ANALYSIS_TOOLS, ...VALIDATION_TOOLS, ...CRYPTO_HASH_TOOLS, ...CALENDAR_TOOLS, ...LLM_TOOLS, ...GATEWAY_TOOLS_ENABLED, ...RESEARCH_DEEP_TOOLS, ...DOSSIER_TOOLS, ...FUND_TOOLS, ...DOMAIN_AUDIT_TOOLS, ...RECALL_TOOLS, ...CONTRACTOR_TOOLS, ...IPO_TOOLS, ...INSIDER_TOOLS, ...TOKEN_RISK_TOOLS, ...TOKEN_SAFETY_TOOLS, ...IMAGE_GEN_TOOLS, ...TTS_TOOLS, ...STT_TOOLS, ...EMBED_TOOLS, ...MODERATE_TOOLS, ...CDP_TOOLS, ...USAGE_TOOLS, ...AUDIT_TOOLS, ...CAPTCHA_TOOLS, ...SQL_GUARD_TOOLS, ...ACTION_GATE_TOOLS, ...DERIVATIVES_TOOLS, ...SOLANA_INTEL_TOOLS, ...X_DATA_TOOLS_ENABLED, ...B2B_ENRICH_TOOLS_ENABLED, ...CRAWL_TOOLS, ...CRYPTO_SIGNALS_TOOLS, ...CRYPTO_SCREENS_TOOLS, ...LENDING_TOOLS, ...CVE_TOOLS, ...MCP_PACKAGE_TOOLS, ...CRYPTO_MARKETS_TOOLS, ...ALCHEMY_DATA_TOOLS, ...TOKEN_TRADERS_TOOLS, ...WALLET_PORTFOLIO_TOOLS, ...IMAGES_FAST_TOOLS, ...TOKEN_BRIEF_TOOLS, ...TICKER_PACK_TOOLS, ...FILING_WATCH_TOOLS, ...LLM_CONTEXT_TOOLS, ...LINKEDIN_TOOLS, ...ATTEST_TOOLS, ...SANCTIONS_TOOLS, ...FEEDBACK_TOOLS, ...PRICE_WEBHOOK_TOOLS, ...COIN_ALERT_TOOLS, ...CHAIN_RPC_TOOLS, ...JUDGE_TOOLS_ENABLED, ...LOOP_GATE_TOOLS, ...DECIDE_TOOLS_ENABLED, ...PAGE_CHANGE_TOOLS, ...EMAIL_GUARD_TOOLS, ...DUB_TOOLS, ...REDACT_CHAT_TOOLS, ...OFFICE_TOOLS, ...SITE_FROM_DATA_TOOLS, ...BUNDLE_TOOLS, ...SIGNAL_FEED_TOOLS, ...CRAWL_LARGE_TOOLS, ...upstreamKeyFixtureTools()];
+const ALL_KIT = [...KIT, ...KIT2, ...SEARCH_TOOLS, ...PDF_TOOLS, ...PDF_SUMMARIZE_TOOLS, ...SUMMARIZE_TOOLS, ...SECOND_OPINION_TOOLS, ...IMAGE_DESCRIBE_TOOLS, ...DEMAND_TOOLS, ...MEDIA_TOOLS, ...BROWSER_MEASURE_TOOLS, ...BROWSER_SESSION_TOOLS, ...GOV_TOOLS, ...OCR_TOOLS, ...AGENT_TOOLS, ...BARCODE_TOOLS, ...DATA_TOOLS, ...HOLIDAY_TOOLS, ...VALIDATE_MORE_TOOLS, ...IMAGE_TOOLS, ...X402_TOOLS, ...B20_TOOLS, ...UTIL_TOOLS, ...API_TOOLS, ...MACRO_TOOLS, ...EDGAR_TOOLS, ...FINANCE_TOOLS, ...CRYPTO_TOOLS, ...NETWORK_TOOLS, ...NETWORK_TOOLS2, ...DOMAIN_AVAILABILITY_TOOLS, ...HTML_TOOLS, ...COMPRESSION_TOOLS, ...STATS_TOOLS, ...FORECAST_TOOLS, ...FINANCE_MATH_TOOLS, ...CHAIN_TOOLS, ...CONTRACT_TOOLS, ...ENRICH_TOOLS, ...LICENSED_MEDIA_TOOLS, ...LAUNCH_CHECK_TOOLS, ...OFFICIAL_SITE_TOOLS, ...WEB_TOOLS, ...PRICE_FEED_TOOLS, ...DEX_TOOLS, ...STOCK_TOKEN_TOOLS, ...PREDICTION_MARKET_TOOLS, ...MEV_AND_L2_TOOLS, ...ONCHAIN_IDENTITY_TOOLS, ...NFT_MARKET_TOOLS, ...WEATHER_TOOLS, ...WEATHER_PROBABILITY_TOOLS, ...WEATHER_PLAN_TOOLS, ...WEATHER_ENERGY_TOOLS, ...WEATHER_HAZARD_TOOLS, ...WEATHER_REPORT_TOOLS, ...WEATHER_CALC_TOOLS, ...DATE_TIME_TOOLS, ...PARSE_TOOLS, ...TEXT_ANALYSIS_TOOLS, ...VALIDATION_TOOLS, ...CRYPTO_HASH_TOOLS, ...CALENDAR_TOOLS, ...LLM_TOOLS, ...GATEWAY_TOOLS_ENABLED, ...RESEARCH_DEEP_TOOLS, ...DOSSIER_TOOLS, ...FUND_TOOLS, ...DOMAIN_AUDIT_TOOLS, ...RECALL_TOOLS, ...CONTRACTOR_TOOLS, ...IPO_TOOLS, ...INSIDER_TOOLS, ...TOKEN_RISK_TOOLS, ...TOKEN_SAFETY_TOOLS, ...IMAGE_GEN_TOOLS, ...TTS_TOOLS, ...STT_TOOLS, ...EMBED_TOOLS, ...MODERATE_TOOLS, ...CDP_TOOLS, ...USAGE_TOOLS, ...AUDIT_TOOLS, ...CAPTCHA_TOOLS, ...SQL_GUARD_TOOLS, ...ACTION_GATE_TOOLS, ...DERIVATIVES_TOOLS, ...SOLANA_INTEL_TOOLS, ...X_DATA_TOOLS_ENABLED, ...B2B_ENRICH_TOOLS_ENABLED, ...CRAWL_TOOLS, ...CRYPTO_SIGNALS_TOOLS, ...CRYPTO_SCREENS_TOOLS, ...LENDING_TOOLS, ...CVE_TOOLS, ...MCP_PACKAGE_TOOLS, ...CRYPTO_MARKETS_TOOLS, ...ALCHEMY_DATA_TOOLS, ...TOKEN_TRADERS_TOOLS, ...WALLET_PORTFOLIO_TOOLS, ...IMAGES_FAST_TOOLS, ...TOKEN_BRIEF_TOOLS, ...TICKER_PACK_TOOLS, ...FILING_WATCH_TOOLS, ...LLM_CONTEXT_TOOLS, ...LINKEDIN_TOOLS, ...ATTEST_TOOLS, ...SANCTIONS_TOOLS, ...FEEDBACK_TOOLS, ...PRICE_WEBHOOK_TOOLS, ...COIN_ALERT_TOOLS, ...CHAIN_RPC_TOOLS, ...JUDGE_TOOLS_ENABLED, ...LOOP_GATE_TOOLS, ...DECIDE_TOOLS_ENABLED, ...PAGE_CHANGE_TOOLS, ...EMAIL_GUARD_TOOLS, ...DUB_TOOLS, ...VIDEO_JOIN_TOOLS, ...REDACT_CHAT_TOOLS, ...OFFICE_TOOLS, ...SITE_FROM_DATA_TOOLS, ...BUNDLE_TOOLS, ...SIGNAL_FEED_TOOLS, ...CRAWL_LARGE_TOOLS, ...upstreamKeyFixtureTools()];
 // House style on every report tier's output (agents, card buyers, monitors
 // all reach the same handler object): no em or en dashes in what a person
 // reads. Wrapped in place so _premiumHandlers below sees the wrapped one.
@@ -1136,7 +1138,7 @@ const ALL_KIT = [...KIT, ...KIT2, ...SEARCH_TOOLS, ...PDF_TOOLS, ...PDF_SUMMARIZ
 const MODEL_BACKED_KITS = [
   ...JUDGE_TOOLS,   // model-backed whether or not the key is set, so the claim is never wrong
   ...LOOP_GATE_TOOLS,                       // the loop gate sells the same judgment (its code-only stops are still a model-backed route)
-  ...LLM_TOOLS, ...GATEWAY_TOOLS_ENABLED, ...IMAGE_GEN_TOOLS, ...IMAGES_FAST_TOOLS, ...TTS_TOOLS, ...DUB_TOOLS, ...REDACT_CHAT_TOOLS, ...STT_TOOLS,
+  ...LLM_TOOLS, ...GATEWAY_TOOLS_ENABLED, ...IMAGE_GEN_TOOLS, ...IMAGES_FAST_TOOLS, ...TTS_TOOLS, ...DUB_TOOLS, ...VIDEO_JOIN_TOOLS, ...REDACT_CHAT_TOOLS, ...STT_TOOLS,
   ...EMBED_TOOLS, ...MODERATE_TOOLS, ...PDF_SUMMARIZE_TOOLS, ...SUMMARIZE_TOOLS, ...SECOND_OPINION_TOOLS, ...IMAGE_DESCRIBE_TOOLS,
   ...RESEARCH_DEEP_TOOLS, ...DOSSIER_TOOLS, ...FUND_TOOLS, ...DOMAIN_AUDIT_TOOLS, ...RECALL_TOOLS, ...CONTRACTOR_TOOLS,
   ...INSIDER_TOOLS, ...TOKEN_RISK_TOOLS, ...TOKEN_BRIEF_TOOLS, ...TICKER_PACK_TOOLS, ...FILING_WATCH_TOOLS,
@@ -4058,6 +4060,9 @@ startSharedLimitsProbe();
 // transaction (src/non-evm-payer.js, case kept). The key gate reads it, and a
 // refused key is recorded under it.
 configureUpstreamKeys({ catalog: () => CATALOG, claimedPayerOf: (req) => payerFromRequest(req) || nonEvmPayerFromRequest(req) });
+// The cheaper retry's floor reads each clip route's worst-case upstream cost
+// (src/cheaper-retry.js; off unless CHEAPER_RETRY=on).
+configureCheaperRetry({ worstUsd: (slug) => clipRouteWorstUsd(slug) });
 configureReturningWallet({ paidDays: (wallet, sinceMs, minDayUsd) => payerPaidDays(wallet, sinceMs, minDayUsd), isOurs: (w) => isOwnWallet(w), host: (() => { try { return new URL(BASE_URL).hostname; } catch { return null; } })() });
 if (!FREE_MODE) startTopBuyerRefresh({ read: async (o) => { await salesLedgerReady(); return topExternalPayersAsync(o); }, isOwn: (p) => isOwnWallet(p), firstMs: Math.min(5_000, topRefreshMs()) });
 // @inline src/server/operator-misc.js
@@ -9644,6 +9649,9 @@ const FIXTURE_FILES = {
   "sample-kitchen.png": "image/png",
   "sample-bedroom.png": "image/png",
   "sample-rooms.html": "text/html",
+  // Two 2 s H.264 clips the video-join example joins (scripts/build-clip-fixtures.js).
+  "sample-clip-a.mp4": "video/mp4",
+  "sample-clip-b.mp4": "video/mp4",
 };
 app.get("/fixtures/:file", (req, res) => {
   const file = String(req.params.file || "");
@@ -13887,6 +13895,11 @@ for (const tool of ALL_KIT) {
       // AI-generated mark (src/ai-generated.js); recorded as an answer header,
       // so a refused payment sends none of it.
       markAiAnswer(req, res, tool);
+      // A cheaper retry (src/cheaper-retry.js, off unless its switch is on):
+      // a listed clip route's x402 exact EVM answer carries a signed retry
+      // token for the same input from the same wallet. An answer header, so a
+      // payment the gate then refuses sends none of it.
+      attachRetryOffer(req, tool, () => handlerInputOf(req, tool), result, (name, value) => setAnswerHeader(req, res, name, value));
       if (result && result.__binary) {
         // A binary answer may carry headers of its own (the dub tool's
         // translation rides beside the audio); the content type is set last.

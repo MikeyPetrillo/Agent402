@@ -13,11 +13,11 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1280 variables in 124 groups.
+1286 variables in 126 groups.
 
 ## Contents
 
-[AGENT402](#agent402) · [ALERT](#alert) · [ALGORAND](#algorand) · [ANALYTICS](#analytics) · [ANSWER](#answer) · [ARC](#arc) · [ATTEST](#attest) · [AVM](#avm) · [AWS](#aws) · [BACKUP](#backup) · [BASE](#base) · [BAZAAR](#bazaar) · [BROKEN](#broken) · [BUDGET](#budget) · [CDN](#cdn) · [CDP](#cdp) · [CELO](#celo) · [CIRCLE](#circle) · [COINGECKO](#coingecko) · [COMPOSITE](#composite) · [CRAWL](#crawl) · [CREDITS](#credits) · [DATABENTO](#databento) · [DECIDE](#decide) · [DECISION](#decision) · [DIRECT](#direct) · [DISCOVERY](#discovery) · [EDGAR](#edgar) · [EMAIL](#email) · [EMBEDDINGS](#embeddings) · [EVM](#evm) · [EXTERNAL](#external) · [FACILITATOR](#facilitator) · [FIRST](#first) · [FLOOR](#floor) · [FREE](#free) · [FUNDING](#funding) · [FUNNEL](#funnel) · [GATEWAY](#gateway) · [HANGUP](#hangup) · [HARDCAP](#hardcap) · [HTML](#html) · [HTTP](#http) · [HUMAN](#human) · [INDEX](#index) · [INFLIGHT](#inflight) · [INK](#ink) · [JUDGE](#judge) · [LATE](#late) · [LAZY](#lazy) · [LEADERBOARD](#leaderboard) · [LEDGER](#ledger) · [LIGHTNING](#lightning) · [LOOP](#loop) · [MCP](#mcp) · [MEMORY](#memory) · [MONAD](#monad) · [MONITOR](#monitor) · [MPP](#mpp) · [MTA](#mta) · [NETWORK](#network) · [OCR](#ocr) · [OFFER](#offer) · [ONCHAIN](#onchain) · [OPEN](#open) · [OPENAI](#openai) · [OPENROUTER](#openrouter) · [OUR](#our) · [OUTBOUND](#outbound) · [PAID](#paid) · [PAYAI](#payai) · [PAYMENT](#payment) · [PDF](#pdf) · [PENDING](#pending) · [POSTHOG](#posthog) · [POW](#pow) · [PRICE](#price) · [PROGRAMMATIC](#programmatic) · [RAILWAY](#railway) · [READY](#ready) · [RECEIPT](#receipt) · [REDIS](#redis) · [REFERRAL](#referral) · [REFUND](#refund) · [RENDER](#render) · [RERANK](#rerank) · [RETURNING](#returning) · [REVENUE](#revenue) · [ROBINHOOD](#robinhood) · [ROUTE](#route) · [ROUTER](#router) · [RUGCHECK](#rugcheck) · [SANCTIONS](#sanctions) · [SEARCH](#search) · [SELLER](#seller) · [SETTLE](#settle) · [SHARED](#shared) · [SHED](#shed) · [SIWE](#siwe) · [SOLANA](#solana) · [SOLVADOR](#solvador) · [SOR](#sor) · [SQL](#sql) · [STALL](#stall) · [STATE](#state) · [STATUS](#status) · [STELLAR](#stellar) · [STOCK](#stock) · [STRIPE](#stripe) · [SVM](#svm) · [TEMPO](#tempo) · [TOOL](#tool) · [TOP](#top) · [TRAFFIC](#traffic) · [TRIAL](#trial) · [TWEET](#tweet) · [TWITTER](#twitter) · [TYPESAFE](#typesafe) · [UPSTREAM](#upstream) · [WALLET](#wallet) · [WISH](#wish) · [X](#x) · [X402](#x402) · [Other](#other)
+[AGENT402](#agent402) · [ALERT](#alert) · [ALGORAND](#algorand) · [ANALYTICS](#analytics) · [ANSWER](#answer) · [ARC](#arc) · [ATTEST](#attest) · [AVM](#avm) · [AWS](#aws) · [BACKUP](#backup) · [BASE](#base) · [BAZAAR](#bazaar) · [BROKEN](#broken) · [BUDGET](#budget) · [CDN](#cdn) · [CDP](#cdp) · [CELO](#celo) · [CHEAPER](#cheaper) · [CIRCLE](#circle) · [COINGECKO](#coingecko) · [COMPOSITE](#composite) · [CRAWL](#crawl) · [CREDITS](#credits) · [DATABENTO](#databento) · [DECIDE](#decide) · [DECISION](#decision) · [DIRECT](#direct) · [DISCOVERY](#discovery) · [EDGAR](#edgar) · [EMAIL](#email) · [EMBEDDINGS](#embeddings) · [EVM](#evm) · [EXTERNAL](#external) · [FACILITATOR](#facilitator) · [FIRST](#first) · [FLOOR](#floor) · [FREE](#free) · [FUNDING](#funding) · [FUNNEL](#funnel) · [GATEWAY](#gateway) · [HANGUP](#hangup) · [HARDCAP](#hardcap) · [HTML](#html) · [HTTP](#http) · [HUMAN](#human) · [INDEX](#index) · [INFLIGHT](#inflight) · [INK](#ink) · [JUDGE](#judge) · [LATE](#late) · [LAZY](#lazy) · [LEADERBOARD](#leaderboard) · [LEDGER](#ledger) · [LIGHTNING](#lightning) · [LOOP](#loop) · [MCP](#mcp) · [MEMORY](#memory) · [MONAD](#monad) · [MONITOR](#monitor) · [MPP](#mpp) · [MTA](#mta) · [NETWORK](#network) · [OCR](#ocr) · [OFFER](#offer) · [ONCHAIN](#onchain) · [OPEN](#open) · [OPENAI](#openai) · [OPENROUTER](#openrouter) · [OUR](#our) · [OUTBOUND](#outbound) · [PAID](#paid) · [PAYAI](#payai) · [PAYMENT](#payment) · [PDF](#pdf) · [PENDING](#pending) · [POSTHOG](#posthog) · [POW](#pow) · [PRICE](#price) · [PROGRAMMATIC](#programmatic) · [RAILWAY](#railway) · [READY](#ready) · [RECEIPT](#receipt) · [REDIS](#redis) · [REFERRAL](#referral) · [REFUND](#refund) · [RENDER](#render) · [RERANK](#rerank) · [RETURNING](#returning) · [REVENUE](#revenue) · [ROBINHOOD](#robinhood) · [ROUTE](#route) · [ROUTER](#router) · [RUGCHECK](#rugcheck) · [SANCTIONS](#sanctions) · [SEARCH](#search) · [SELLER](#seller) · [SETTLE](#settle) · [SHARED](#shared) · [SHED](#shed) · [SIWE](#siwe) · [SOLANA](#solana) · [SOLVADOR](#solvador) · [SOR](#sor) · [SQL](#sql) · [STALL](#stall) · [STATE](#state) · [STATUS](#status) · [STELLAR](#stellar) · [STOCK](#stock) · [STRIPE](#stripe) · [SVM](#svm) · [TEMPO](#tempo) · [TOOL](#tool) · [TOP](#top) · [TRAFFIC](#traffic) · [TRIAL](#trial) · [TWEET](#tweet) · [TWITTER](#twitter) · [TYPESAFE](#typesafe) · [UPSTREAM](#upstream) · [VIDEO](#video) · [WALLET](#wallet) · [WISH](#wish) · [X](#x) · [X402](#x402) · [Other](#other)
 
 ## AGENT402
 
@@ -242,6 +242,15 @@ holds it.
 | `CELO_USDC_ADDRESS` | Celo USDC address. | `0xcebA9300f2b948710d2653dD7B07f33A8B32118C` | `src/mpp-shim.js`, `src/payments.js`, `src/server/operator-ops.js` |
 | `CELO_USDC_EIP712_NAME` | Celo USDC EIP-712 name. | `USDC` | `src/payments.js` |
 | `CELO_USDC_EIP712_VERSION` | Celo USDC EIP-712 version. | `2` | `src/payments.js` |
+
+## CHEAPER
+
+| Variable | Purpose | Default | Read in |
+| --- | --- | --- | --- |
+| `CHEAPER_RETRY` | Set to on to give a listed clip route's x402 EVM exact answer a signed retry token that quotes the same input from the same wallet under list for a short window (off by default; needs MPP_SECRET_KEY, from which the token key is derived). |  | `src/cheaper-retry.js` |
+| `CHEAPER_RETRY_DISCOUNT_BPS` | Cheaper-retry discount in basis points (default 2000; at most 5000); never under the route's worst-case upstream cost over the cost share. |  | `src/cheaper-retry.js` |
+| `CHEAPER_RETRY_MAX_CHAIN` | Cheaper retries one full-price clip can earn, each answer carrying the next token (default 2; 1 to 5). |  | `src/cheaper-retry.js` |
+| `CHEAPER_RETRY_WINDOW_MINUTES` | Minutes after the full-price answer in which its retry tokens are honored (default 15; 1 to 60). |  | `src/cheaper-retry.js` |
 
 ## CIRCLE
 
@@ -811,7 +820,7 @@ holds it.
 | `MPP_RECONCILE_FILE` | MPP reconcile file path. | `/data/mpp-reconcile.json` | `src/mpp-reconcile.js` |
 | `MPP_RECONCILE_FIRST_DELAY_MS` | MPP reconcile first delay, in milliseconds. |  | `src/mpp-reconcile.js` |
 | `MPP_RECONCILE_NON_PAYMENT_USD` | MPP reconcile non payment, in USD. |  | `src/mpp-reconcile.js` |
-| `MPP_SECRET_KEY` | Turns on the MPP wire and signs its challenges (a credential, set on the host). |  | `src/changelog.js`, `src/connector-pay.js`, `src/discovery-refusals.js` and 16 more |
+| `MPP_SECRET_KEY` | Turns on the MPP wire and signs its challenges (a credential, set on the host). |  | `src/changelog.js`, `src/cheaper-retry.js`, `src/connector-pay.js` and 17 more |
 | `MPP_SESSION_CHANNEL_MAX_UNSETTLED_USD` | Most spend one MPP session channel may hold accepted and not yet settled, in USD (default 2); a call past it settles first, and when that cannot land its 402 leaves the session offer out. |  | `src/mpp-sessions.js` |
 | `MPP_SESSION_GLOBAL_MAX_UNSETTLED_USD` | Most unsettled spend across every MPP session channel, in USD (default 50); at it no 402 offers a session. |  | `src/mpp-sessions.js` |
 | `MPP_SESSION_HOLD_STALE_SECONDS` | Age at which the sweep gives back an MPP session hold whose call recorded no outcome (a process that stopped mid-call), in seconds (default 600). |  | `src/mpp-sessions.js` |
@@ -1692,6 +1701,14 @@ holds it.
 | `UPSTREAM_UNANSWERED_RATE` | Upstream unanswered rate. |  | `src/unanswered-rule.js` |
 | `UPSTREAM_UNANSWERED_WINDOW_MS` | Upstream unanswered window, in milliseconds. |  | `src/unanswered-rule.js` |
 
+## VIDEO
+
+| Variable | Purpose | Default | Read in |
+| --- | --- | --- | --- |
+| `VIDEO_JOIN_BURN` | Set to on to offer burned-in captions on video-join, which decode and re-encode the picture (off by default; the copy path opens no video decoder). |  | `src/tools/video-join-kit.js` |
+| `VIDEO_JOIN_MAX_CONCURRENT` | Video joins one process runs at once (default 1; 1 to 4). |  | `src/tools/video-join-kit.js` |
+| `VIDEO_PARK_MS` | Video park, in milliseconds. | `1800000` | `src/tools/llm-images-fast-kit.js` |
+
 ## WALLET
 
 | Variable | Purpose | Default | Read in |
@@ -1910,7 +1927,6 @@ holds it.
 | `VERIFY_FAILOVER` | Verify failover. |  | `src/payments.js` |
 | `VIDEOS_MAX_WAIT_MS` | Videos maximum wait, in milliseconds. | `180000` | `src/tools/llm-images-fast-kit.js` |
 | `VIDEOS_POLL_MS` | Videos poll, in milliseconds. | `5000` | `src/tools/llm-images-fast-kit.js` |
-| `VIDEO_PARK_MS` | Video park, in milliseconds. | `1800000` | `src/tools/llm-images-fast-kit.js` |
 | `WARMING_GRACE_MS` | How long after listen a readiness 503 (a store still warming, with Retry-After) is kept out of the 5xx counts on serving health, in milliseconds (default 600000). Past it such a 503 is still counted under warming and counts as 5xx again, so a store that never warms pages. |  | `src/request-timing.js` |
 | `WEB_BOT_AUTH` | Web Bot Auth signature verification on requests (on). |  | `src/web-bot-auth.js` |
 | `WIND_DOWN_BOOK_FILE` | Where the wind-down refund run records each monitor period it handled, without a state database (else the /data volume, else memory). |  | `src/wind-down.js` |

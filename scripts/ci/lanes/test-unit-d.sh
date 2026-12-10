@@ -541,6 +541,8 @@ t node scripts/test-mcp-registry-bump.js
 t node scripts/test-stripe-link-canary.js
 # FFmpeg video-decode lockout (R-06: every ffmpeg and ffprobe call passes an audio-only -codec_whitelist before -i, so the MagicYUV video decoder never opens; offline)
 t node scripts/test-ffmpeg-novideo.js
+# Join video clips: the published example joined by stream copy with no video decoder opened, soft captions and a voiceover, burn behind its switch, refusals before any paid work, settle before the speech upstream, one join at a time (offline, real ffmpeg)
+t node scripts/test-video-join.js
 # Log-injection guard (F24 — CR/LF + ANSI + control chars stripped from attacker-controlled log text — offline)
 t node scripts/test-log-safe.js
 # Postgres TLS policy by route (F11 — verified cert on public hosts, relaxed only on the private railway.internal mesh — offline)

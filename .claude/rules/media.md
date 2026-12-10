@@ -6,6 +6,7 @@ paths:
   - "src/caller-turns.js"
   - "src/caller-places.js"
   - "src/tools/media-kit.js"
+  - "src/tools/video-join-kit.js"
   - "src/tools/render.js"
   - "src/tools/render-static.js"
   - "src/tools/render-expand.js"
@@ -96,6 +97,17 @@ Loaded when a media, document or worker-pool tool file is read.
   then a 429 with Retry-After. ffmpeg, ffprobe and Chromium start with `childEnv()`
   (`src/tools/child-env.js`), an allowlist of environment variables, so no key reaches a child
   process (defense in depth: a same-user child can still read its parent's environment).
+- **Join clips (`video-join`, `src/tools/video-join-kit.js`):** 2 to 8 https H.264 MP4 clips read through the fetch
+  guard (12 MB each, 24 MB and 60 s together, one picture size), each remuxed by stream copy (demuxer `mov` named,
+  `AUDIO_DECODERS` before every `-i`, `-c:v copy`) into an MPEG-TS segment at its offset, the segments joined as
+  bytes and muxed once into an MP4 (`-fs` one past its 48 MB answer cap, sized before it is read). No video decoder
+  opens on that path (`scripts/test-ffmpeg-novideo.js` reads its three runs). A voiceover runs the `tts-lite`
+  handler in process after every clip is read and checked, so its settle point comes after the buyer's own checks;
+  captions are a WebVTT sidecar, a `mov_text` track (`soft`), or burned in (`burn`, off unless `VIDEO_JOIN_BURN=on`:
+  the one run that decodes, `BURN_DECODERS` h264 and png, captions drawn by Jimp's bitmap fonts, libx264 re-encode,
+  30 s at most). One join at a time per process (`VIDEO_JOIN_MAX_CONCURRENT`), four waiting 20 s at most, then 503
+  with Retry-After before any read. Example clips: `assets/fixtures/sample-clip-*.mp4`
+  (`scripts/build-clip-fixtures.js`). Suite: `scripts/test-video-join.js`.
 - **Answer size:** a tool that answers with bytes a converter wrote holds them to its cap in
   `src/tools/answer-cap.js` (`ANSWER_CAPS`: the audio tools 60 MB, the PDF tools 40 MB, images the
   bound their pixel cap sets; a tool with a cap of its own is in `ANSWER_CAPS_ELSEWHERE`), checked

@@ -53,6 +53,8 @@ import { lateSettleHolder, OWED_ELSEWHERE, ownSettledStellarTx, registerSettleme
 import { randomUUID } from "node:crypto";
 import { registerFirstCallAllowanceSettleHook } from "./first-call-allowance.js";
 import { returningWalletEnabled, returningWalletRouteRefusal, returningWalletQuote, proveReturningWallet, returningWalletSettleDecision, noteReturningWalletAccept, RETURNING_WALLET_MISMATCH } from "./returning-wallet.js";
+import { NOT_CHARGED } from "./not-charged.js";
+import { cheaperRetryEnabled, cheaperRetryRouteRefusal, cheaperRetryQuote, cheaperRetrySettleDecision, CHEAPER_RETRY_MISMATCH } from "./cheaper-retry.js";
 import { upstreamKeyOffered, upstreamKeyQuoteOf } from "./upstream-key.js";
 import { registerLateSettleHook } from "./late-settlements.js";
 import { RAW_SETTLE_RECEIPT } from "./settle-fault.js";
@@ -818,6 +820,12 @@ export function acceptsForItem(item, rails) {
   // from that wallet. Decided once per request; every other accept stays a
   // fixed list price, and with the switch off every accept does.
   const loyal = !quoteFn && returningWalletEnabled() && returningWalletRouteRefusal(item) === null;
+  // THE CHEAPER RETRY (src/cheaper-retry.js; off unless its switch is on). On
+  // a listed fixed-price clip route the x402 EVM `exact` accept is priced per
+  // request: list, or the retry price when the request carries a valid,
+  // unused retry token for this route and this same served input and, on the
+  // paid request, the payment is signed from the token's payer.
+  const retryable = !quoteFn && cheaperRetryEnabled() && cheaperRetryRouteRefusal(item) === null;
   // A route that settles what its run spent (`chargesActualSpend`, with its
   // own `uptoQuote`: decide-execute) quotes two figures. Its upto accepts
   // carry the ceiling the buyer signs (uptoQuote) and every other accept the
@@ -849,11 +857,15 @@ export function acceptsForItem(item, rails) {
     };
   };
   const basePriceOf = (caip2, { exactEvm = false, upto = false } = {}) => {
-    if (!quoteFn && !(loyal && exactEvm)) return priceForNetwork(item.price, caip2);
+    if (!quoteFn && !((loyal || retryable) && exactEvm)) return priceForNetwork(item.price, caip2);
     if (!quoteFn) return async (ctx) => {
       const listQuote = priceForNetwork(item.price, caip2);
       try {
         const req = ctx?.adapter?.req;
+        if (retryable) {
+          const r = req ? await cheaperRetryQuote(req, item, handlerInputOf(req, item)) : null;
+          return r?.applied === true && typeof r.price === "string" ? priceForNetwork(r.price, caip2) : listQuote;
+        }
         // The hint is read only once the request proves that wallet.
         await proveReturningWallet(req, item);
         const q = returningWalletQuote(req, item);
@@ -3147,6 +3159,9 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   // wallet the discount was given to: checked with the other hooks that can
   // abort a settle, before the authorization claim.
   registerReturningWalletSettleHook(server);
+  // A cheaper retry (src/cheaper-retry.js) settles only for the token's payer,
+  // and claims the token's id once; a second use is refused, uncharged.
+  registerCheaperRetrySettleHook(server);
   // The verified payment, kept on its request for the settle point of a run
   // that settles before its upstream work (src/settle-first.js).
   registerVerifiedPaymentStash(server);
@@ -4074,6 +4089,26 @@ export function registerReturningWalletSettleHook(server) {
   }, {
     reason: RETURNING_WALLET_MISMATCH,
     message: "The returning-wallet check could not run for this payment, so it was not settled. Nothing was charged; retry shortly.",
+  }));
+}
+
+/** The cheaper-retry settle check (src/cheaper-retry.js): a discounted request
+ *  settles only for the token's payer and only once per token. A throw or a
+ *  store that cannot answer refuses the settle (the buyer is not charged). */
+export function registerCheaperRetrySettleHook(server) {
+  const refusal = (d, ctx) => {
+    if (!d) return undefined;
+    console.warn(`[payments] cheaper retry refused before settlement: ${d.reason} (${ctx?.requirements?.network})`);
+    return { abort: true, reason: d.reason, message: d.reason === CHEAPER_RETRY_MISMATCH
+      ? `This payment was signed for a cheaper retry by a wallet other than the one the retry token was given to, so it was not settled. ${NOT_CHARGED} Request the resource again for the list price.`
+      : `This retry token was already used, so this payment was not settled. ${NOT_CHARGED} Request the resource again for the list price.` };
+  };
+  server.onBeforeSettle(refusingHook(HOOK_NAMES.cheaperRetry, (ctx) => {
+    const d = cheaperRetrySettleDecision(ctx);
+    return d && typeof d.then === "function" ? d.then((v) => refusal(v, ctx)) : refusal(d, ctx);
+  }, {
+    reason: CHEAPER_RETRY_MISMATCH,
+    message: `The cheaper-retry check could not run for this payment, so it was not settled. ${NOT_CHARGED} Retry shortly.`,
   }));
 }
 
