@@ -714,9 +714,9 @@ console.log("openapi-fallback tests passed");
 // ---- Display names for a mainnet fold onto its chain id ---------------------
 {
   const { openapiOperationPayment } = await import("../src/x402-index.js");
-  const p = openapiOperationPayment({ "x-payment-info": { price: "$0.01", network: "Algorand MainNet", payTo: "ALGOADDR" } });
+  const p = openapiOperationPayment({ "x-payment-info": { price: "$0.01", network: "Algorand MainNet", payTo: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" } });
   ok(p.networks.length === 1 && p.networks[0].startsWith("algorand:wGHE2Pwd"), `"Algorand MainNet" reads as the Algorand mainnet id (got ${p.networks})`);
-  ok(p.payToByNetwork[p.networks[0]] === "ALGOADDR", "the payTo is keyed by the folded id");
+  ok(p.payToByNetwork[p.networks[0]] === "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "the payTo is keyed by the folded id");
   ok(openapiOperationPayment({ "x-payment-info": { price: "$0.01", network: "Solana Mainnet-Beta" } }).networks[0]?.startsWith("solana:5eykt"), "Solana Mainnet-Beta folds onto Solana mainnet");
   const unk = openapiOperationPayment({ "x-payment-info": { price: "$0.01", network: "Some Private Chain", payTo: "X" } });
   ok(unk.networks.length === 0 && Object.keys(unk.payToByNetwork).length === 0, "an unknown display name is dropped, not kept as a network");
