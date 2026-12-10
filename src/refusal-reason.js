@@ -66,6 +66,8 @@ export const REFUSAL_REASONS = Object.freeze([
   "robots_disallowed",    // the URL's robots.txt disallows our fetch token for it (src/tools/robots-gate.js)
   "caller_limit",         // a tool's own documented per-caller limit (the error's callerLimit), e.g. a per-address faucet cap
   "content_filtered",     // the provider's content filter stopped the output (the error's contentFiltered)
+  "source_not_cleared",   // the only source for the place is one whose terms bar our use (the error's sourceRefusal)
+  "out_of_record",        // the sources we may read hold no record for the place and range (the error's sourceRefusal)
   "other",
 ]);
 
@@ -105,6 +107,14 @@ export function spendRefusalFields(decision) {
 export function spendRuleOf(err) {
   const c = err && typeof err.spendRule === "string" ? err.spendRule : null;
   return c && Object.hasOwn(SPEND_RULES, c) ? c : null;
+}
+/** A tool's refusal for want of a source it may read, a 422 answered before
+ *  any charge (solar-history): its fixed word from the error's own
+ *  `sourceRefusal`, else null. */
+export const SOURCE_REFUSALS = Object.freeze(["source_not_cleared", "out_of_record"]);
+export function sourceRefusalOf(err) {
+  const c = err && typeof err.sourceRefusal === "string" ? err.sourceRefusal : null;
+  return c && SOURCE_REFUSALS.includes(c) && Number(err?.statusCode) === 422 ? c : null;
 }
 /** The coverage refusal's reason code (`cover_short` ...) from the error's own
  *  `coverRefusal`, else null: a fixed word of ours, never the error's text. */
@@ -205,6 +215,7 @@ export function refusalReason(message, status, err = null) {
   if (code === 403 && err?.robotsDisallowed === true) return "robots_disallowed";
   if (code === 429 && err?.callerLimit === true) return "caller_limit";
   if (code === 422 && err?.contentFiltered === true) return "content_filtered";
+  if (sourceRefusalOf(err)) return sourceRefusalOf(err);
   if (code === 413) return "too_large";
   // The router's no-match and no-buy refusals answer 404 too; their own
   // words name the class, so a 404 is read as not_found only when they do not.

@@ -1,6 +1,6 @@
 // The machine-readable fields a tool error carries into its JSON answer,
 // shared by every writer of a catalog error so none drops one.
-import { coverReasonOf, spendRuleOf } from "./refusal-reason.js";
+import { coverReasonOf, spendRuleOf, sourceRefusalOf } from "./refusal-reason.js";
 import { redactSecrets } from "./tools/redact.js";
 import { isPageStatus } from "./page-status.js";
 const HINT_RE = /^[a-z][a-z0-9-]{0,39}$/;
@@ -73,6 +73,9 @@ export function toolErrorFields(err) {
     // The provider's content filter stopped the output (a 422 whose error
     // carries contentFiltered, src/tools/llm-images-fast-kit.js).
     ...(err?.contentFiltered === true && Number(err?.statusCode) === 422 ? { reason: "content_filtered" } : {}),
+    // No source this tool may read holds the place or range (a 422 whose
+    // error carries sourceRefusal, src/tools/weather-energy-kit.js solar-history).
+    ...(sourceRefusalOf(err) ? { reason: sourceRefusalOf(err) } : {}),
     // A model its company does not serve in the buyer's place (src/provider-regions.js).
     ...(err?.providerRegion === true && Number(err?.statusCode) === 403 ? { reason: "provider_region" } : {}),
     // A buyer's own upstream key the upstream refused (src/upstream-key.js).

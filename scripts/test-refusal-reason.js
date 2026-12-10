@@ -89,6 +89,11 @@ ok(Object.isFrozen(REFUSAL_REASONS), "the vocabulary is frozen, so a caller cann
 ok(REFUSAL_REASONS.includes("content_filtered"), "content_filtered is a declared member of REFUSAL_REASONS");
 ok(refusalReason("words this module has never seen", 422, { contentFiltered: true }) === "content_filtered", "a 422 marked contentFiltered classifies as content_filtered, whatever its message");
 ok(refusalReason("words this module has never seen", 422, { contentFiltered: "yes" }) !== "content_filtered" && refusalReason("x", 400, { contentFiltered: true }) !== "content_filtered", "only a 422 with contentFiltered === true reads the class");
+for (const w of ["source_not_cleared", "out_of_record"]) {
+  ok(REFUSAL_REASONS.includes(w), `${w} is a declared member of REFUSAL_REASONS`);
+  ok(refusalReason("words this module has never seen", 422, { statusCode: 422, sourceRefusal: w }) === w, `a 422 marked sourceRefusal ${w} classifies as ${w}, whatever its message`);
+}
+ok(refusalReason("x", 422, { statusCode: 422, sourceRefusal: "made_up" }) === "other" && refusalReason("x", 400, { statusCode: 400, sourceRefusal: "out_of_record" }) !== "out_of_record", "only a 422 with a known sourceRefusal word reads the class");
 
 // Wired where it is actually needed: the dispatcher classifies, and the
 // telemetry carries the class and not the message.
