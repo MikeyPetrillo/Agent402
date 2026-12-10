@@ -966,7 +966,7 @@ export function llmsTxt(baseUrl, catalog) {
     [`- [/weather](`, `- [/weather](${baseUrl}/weather): weather tools for agents`],
     [`- [/.well-known/agent-card.json](`, `- [/.well-known/agent-card.json](${baseUrl}/.well-known/agent-card.json): our A2A AgentCard`],
     [`- [/api/wishes](`, `- [/api/wishes](${baseUrl}/api/wishes): the demand board`],
-    [`- [/tools/{slug}.md](`, `- [/tools/{slug}.md](${baseUrl}/tools.md): any tool, guide or doc page as markdown (also \`Accept: text/markdown\` on the page)`],
+    [`- [/tools/{slug}.md](`, `- [/tools/{slug}.md](${baseUrl}/tools.md): any page as markdown (also \`Accept: text/markdown\`)`],
     // The Form 4 page keeps its model-backed marking; the guide keeps what is paid and how.
     [`- [/insider-trades-api](`, `- [/insider-trades-api](${baseUrl}/insider-trades-api): SEC Form 4 filings by ticker, and the model-backed insider flow report`],
     [`- [/guides/agent-to-agent-payments](`, `- [/guides/agent-to-agent-payments](${baseUrl}/guides/agent-to-agent-payments): one agent paying another's endpoint over x402`],
@@ -977,6 +977,7 @@ export function llmsTxt(baseUrl, catalog) {
     [`- [/api/mpp-leaderboard](`, `- [/api/mpp-leaderboard](${baseUrl}/api/mpp-leaderboard): MPP sellers ranked by USDC.e received on Tempo`],
     [`- [/api/reliability](`, `- [/api/reliability](${baseUrl}/api/reliability): reliability report, a verification URL per claim`],
     [`- [/api/reputation](`, `- [/api/reputation](${baseUrl}/api/reputation?seller=): one outside seller's 30-day reputation, measured here`],
+    [`- [/openapi.json](`, `- [/openapi.json](${baseUrl}/openapi.json): OpenAPI 3.1 spec, every tool's schemas`],
     [`- [/api/pricing](`, `- [/api/pricing](${baseUrl}/api/pricing): every endpoint and price, as JSON`],
     [`- [/api/index](`, `- [/api/index](${baseUrl}/api/index): the crawled x402 seller index, one page per call; one origin with \`?seller=<host>\``],
     // Each depth's price stays here (from the decide configuration), and so
@@ -1001,7 +1002,7 @@ export function llmsTxt(baseUrl, catalog) {
   // Surfaces the short index names by link alone (their clause is in
   // /llms-full.txt), so it keeps the task table and every npm package link
   // under its 15 KB budget.
-  const LINK_ONLY = ["- [/api/wishes](", "- [/api/scorecard](", "- [/mcp/server-card](", "- [/.well-known/agent-registration.json](", "- [/insider-trades-api](", "- [/api/mpp-leaderboard](", "- [/api/refunds](", "- [/api/reputation](", "- [/api/reliability](", "- [/api/mpp-index](", "- [/guides/verify-signed-receipts](", "- [/docs/scripts](", "- [/guides/pay-for-an-api-without-signing-up](", "- [/.well-known/agent-card.json](", "- [/agents.md](", "- [/SKILL.md](", "- [/terms](", "- [/guides](", "- [/api/search-news](", "- [/health](", "- [/.well-known/x402]("];
+  const LINK_ONLY = ["- [/api/wishes](", "- [/api/scorecard](", "- [/mcp/server-card](", "- [/.well-known/agent-registration.json](", "- [/insider-trades-api](", "- [/api/mpp-leaderboard](", "- [/api/refunds](", "- [/api/reputation](", "- [/api/reliability](", "- [/api/mpp-index](", "- [/guides/verify-signed-receipts](", "- [/docs/scripts](", "- [/guides/pay-for-an-api-without-signing-up](", "- [/.well-known/agent-card.json](", "- [/agents.md](", "- [/SKILL.md](", "- [/terms](", "- [/guides](", "- [/api/search-news](", "- [/health](", "- [/.well-known/x402](", "- [/api/index](", "- [/api/pricing]("];
   const surfaceBrief = (line) => {
     if (LINK_ONLY.some((prefix) => line.startsWith(prefix))) return line.slice(0, line.indexOf("): ") + 1) || line;
     const hit = brief.find(([prefix]) => line.startsWith(prefix));

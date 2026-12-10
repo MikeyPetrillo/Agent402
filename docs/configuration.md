@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1286 variables in 126 groups.
+1288 variables in 126 groups.
 
 ## Contents
 
@@ -1629,7 +1629,7 @@ holds it.
 | --- | --- | --- | --- |
 | `TRAFFIC_CRAWLER_PATHS` | Traffic crawler paths. | `25` | `src/traffic-classifier.js` |
 | `TRAFFIC_DIR` | Traffic directory. |  | `src/traffic-classifier.js` |
-| `TRAFFIC_HASH_SALT` | Traffic hash salt. |  | `src/first-call-allowance.js`, `src/traffic-classifier.js` |
+| `TRAFFIC_HASH_SALT` | Traffic hash salt. | `traffic` | `src/first-call-allowance.js`, `src/sponsored-listing.js`, `src/traffic-classifier.js` |
 | `TRAFFIC_PERSIST_MS` | Traffic persist, in milliseconds. | `60000` | `src/traffic-classifier.js` |
 | `TRAFFIC_RETENTION_DAYS` | Traffic retention, in days. |  | `src/traffic-classifier.js` |
 | `TRAFFIC_WINDOW_MS` | Traffic window, in milliseconds. | `600000` | `src/traffic-classifier.js` |
@@ -1914,6 +1914,8 @@ holds it.
 | `SIGNING_HALTED` | Any value other than empty, 0, false, no or off halts every outbound signing path (an emergency lever; read at call time). |  | `src/signing-halt.js` |
 | `SLOW_SYNC_WINDOW_SECONDS` | Slow sync window, in seconds. |  | `src/slow-sync-window.js` |
 | `SPAN_BLOCKS` | Span blocks. |  | `src/leaderboard.js` |
+| `SPONSORED_LISTINGS` | Set to on to show one labeled ad row on the search surfaces and fund its free first call (off by default; while off no surface adds a row or mentions ads). |  | `src/sponsored-listing.js`, `src/sponsored-switch.js` |
+| `SPONSORED_LISTINGS_FILE` | Sponsored listings store file path, used when no state database is set. |  | `src/sponsored-listing.js` |
 | `STATS_ALLOW_EPHEMERAL` | Stats allow ephemeral. |  | `src/router-pool.js`, `src/stats.js` |
 | `STATS_DB_DIR` | Stats database directory. |  | `src/router-pool.js`, `src/stats.js` |
 | `SUBSCRIPTIONS_REPLAY_MS` | Subscriptions replay, in milliseconds. |  | `src/stripe-subscriptions.js` |
