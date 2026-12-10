@@ -319,6 +319,20 @@ export async function readPayToIncremental(payTo, st, { rpc, creditFromTx, windo
   return finish();
 }
 
+// A payTo's read, or `{ cut: true }` once the run's signal fires before it
+// ends: a read stuck in a wait the signal does not reach cannot hold the run
+// past its limit. The read left behind may still finish; its answer is dropped
+// (its cursors are the payTo's own state, moved only by what it read).
+const CUT_READ = Object.freeze({ cut: true });
+function untilCut(read, signal) {
+  if (!signal?.addEventListener) return read;
+  if (signal.aborted) { Promise.resolve(read).catch(() => {}); return Promise.resolve(CUT_READ); }
+  let onAbort;
+  const cut = new Promise((res) => { onAbort = () => res(CUT_READ); signal.addEventListener("abort", onAbort, { once: true }); });
+  const p = Promise.resolve(read);
+  p.catch(() => {});
+  return Promise.race([p, cut]).finally(() => signal.removeEventListener?.("abort", onAbort));
+}
 /**
  * One scan over `payTos`: Map(payTo -> Set(origins)). `readFn(payTo)` resolves
  * { credits, payers, truncated, rpcCalls }. A failed read is retried once,
@@ -350,7 +364,7 @@ export async function scanSolanaSellers(payTos, { readFn, concurrency = CONCURRE
       const verifiedOrigins = verified ? [...verified].sort() : [];
       try {
         let r;
-        try { r = await readFn(payTo); }
+        try { r = await untilCut(readFn(payTo), signal); }
         catch (e0) {
           // A read held for the background share is not retried at once (the
           // retry would only read the payTo's signatures again): the row is
@@ -358,7 +372,7 @@ export async function scanSolanaSellers(payTos, { readFn, concurrency = CONCURRE
           if (e0?.backgroundBudgetSpent) { held++; throw e0; }
           // Past the run's bound a failed read is not retried: the scan stops.
           if (signal?.aborted) { aborted = true; return; }
-          await new Promise((res) => setTimeout(res, retryPauseMs)); r = await readFn(payTo);
+          await new Promise((res) => setTimeout(res, retryPauseMs)); r = await untilCut(readFn(payTo), signal);
         }
         rpcCalls += Number(r?.rpcCalls) || 0;
         txReads += Number(r?.read) || 0;
@@ -551,8 +565,18 @@ export function __setSolanaLeaderboardForTest(snap) { current = { ...current, ..
 export function __resetSolanaLeaderboardForTest() { current = emptyBoard(); inFlight = null; inFlightRun = null; cutLeasedRun = null; }
 export function _stateForTest() { return current.state; }
 
+// THE RUN'S LIMIT. The scan's lease is taken for SOLANA_LB_LEASE_TTL_MS and
+// renewed while the scan runs, so nothing ended a run that never finished: one
+// was seen active for over two hours, named in every event-loop stall of that
+// time. A run now stops at the lease's length (SOLANA_LB_RUN_MAX_MS) the way it
+// stops at the board slots' bound: at its next payTo (and a payTo's read that
+// does not end is left behind), the cursors its rows moved saved with the
+// published board, so the next run takes up where it stopped, as the activity
+// scans keep their state across scans.
+export const SOLANA_LB_LEASE_TTL_MS = 30 * 60_000;
+export const SOLANA_LB_RUN_MAX_MS = SOLANA_LB_LEASE_TTL_MS;
 /** Rebuild: list payTos, scan incrementally against the persisted per-payTo state, prime the gate, persist. Deduped in flight. */
-const refreshSolanaLeaderboardLeased = leased("solana-leaderboard-refresh", { ttlMs: 30 * 60_000, failOpen: true }, refreshSolanaLeaderboardUnleased);
+const refreshSolanaLeaderboardLeased = leased(LEASE_NAME, { ttlMs: SOLANA_LB_LEASE_TTL_MS, failOpen: true }, refreshSolanaLeaderboardUnleased);
 // The container without the lease skips the scan; it adopts the board the
 // other container saved (when newer) and primes its own gate from it, so both
 // containers hold the same evidence.
@@ -719,8 +743,13 @@ function adoptFreshStoredBody(j, { prime, peerFreshMs, now = Date.now(), file = 
   if (at > ours) applyStoredSolanaLeaderboard(j, prime);
   return true;
 }
-async function refreshSolanaLeaderboardUnleased({ listPayTos, rpc, creditFromTx, readFn = null, prime, windowHours = 168, checkpointMs = CHECKPOINT_MS, peerFreshMs = 0, signal = null } = {}) {
+async function refreshSolanaLeaderboardUnleased({ listPayTos, rpc, creditFromTx, readFn = null, prime, windowHours = 168, checkpointMs = CHECKPOINT_MS, peerFreshMs = 0, signal: outerSignal = null, runMaxMs = SOLANA_LB_RUN_MAX_MS } = {}) {
   if (inFlight) return inFlight;
+  // The run's own limit beside the caller's signal (see SOLANA_LB_RUN_MAX_MS).
+  const limit = new AbortController();
+  const limitTimer = setTimeout(() => limit.abort(), Math.max(0, Number(runMaxMs) || SOLANA_LB_RUN_MAX_MS));
+  limitTimer.unref?.();
+  const signal = outerSignal ? AbortSignal.any([outerSignal, limit.signal]) : limit.signal;
   const run = { cut: !!signal?.aborted };
   let budgetRef = null;
   const onAbort = () => {
@@ -761,8 +790,9 @@ async function refreshSolanaLeaderboardUnleased({ listPayTos, rpc, creditFromTx,
         // the cursors the rows read so far moved are saved with it, so the
         // next scan resumes from them.
         await checkpointSolanaLeaderboard();
-        console.warn(`[solana-leaderboard] scan stopped at its bound after ${next.read} of ${next.of} payTos: board kept, cursors saved`);
-        return { aborted: true };
+        const atLimit = limit.signal.aborted && !outerSignal?.aborted;
+        console.warn(`[solana-leaderboard] scan stopped at ${atLimit ? `its run limit (${Math.round(runMaxMs / 60_000)} min, the lease's length)` : "its bound"} after ${next.read} of ${next.of} payTos: board kept, cursors saved`);
+        return atLimit ? { aborted: true, limit: "run" } : { aborted: true };
       }
       // Forget state for payTos no longer listed (bounded memory).
       for (const k of Object.keys(state)) if (!payTos.has(k)) delete state[k];
@@ -779,7 +809,7 @@ async function refreshSolanaLeaderboardUnleased({ listPayTos, rpc, creditFromTx,
       console.log(`[solana-leaderboard] scanned ${next.scanned} payTos in ${next.durationMs}ms with ${next.rpcCalls} RPC calls, ${next.txReads} tx reads: ${next.rows.filter((r) => r.credits > 0).length} active, ${next.errors} unreadable`);
     } catch (e) {
       console.warn(`[solana-leaderboard] rebuild failed (previous board kept): ${String(e?.message || e).slice(0, 120)}`);
-    } finally { inFlight = null; inFlightRun = null; signal?.removeEventListener?.("abort", onAbort); }
+    } finally { clearTimeout(limitTimer); inFlight = null; inFlightRun = null; signal?.removeEventListener?.("abort", onAbort); }
   })();
   return inFlight;
 }

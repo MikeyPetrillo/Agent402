@@ -93,7 +93,9 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
   fold, and reads the signal before every transaction read, so a backlog longer than one run is taken over
   several runs; its saves are serialized across turns, a payTo copied in one turn and then an hour per piece
   and a run start reads the stored board once (`readText`, one statement), parsed a payTo per piece across
-  turns (`scripts/test-solana-board-bound.js`, `scripts/test-board-scan-once-pg.js`). `boardRefresh` on `/api/gateway-status` reads
+  turns (`scripts/test-solana-board-bound.js`, `scripts/test-board-scan-once-pg.js`). A Solana run also stops at its
+  lease's length (`SOLANA_LB_RUN_MAX_MS`, 30 minutes) at its next payTo, a read that does not end left behind, its
+  cursors saved with the kept board (`scripts/test-solana-board-run-limit.js`). `boardRefresh` on `/api/gateway-status` reads
   `held` after a give-up and `stalled` after three in a row or a run past its bound with none
   finished since (that run's own late finish counts: it clears the word without taking the gate back); the heartbeat and the status Worker page on `stalled` under the `containedTurns`
   issue, which clears only when both words read ok. A boot rebuilds a board only when

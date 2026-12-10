@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (295 scripts, one process each)
+# @step 1: Offline suites (296 scripts, one process each)
 # The example sweeps wait a browser-pool call out to the pool's own bound (offline)
 t node scripts/test-browser-call-budget.js
 # Buyer contact points by product: counts only, an unread store never reads empty, operator route on the app (offline)
@@ -472,6 +472,7 @@ t node scripts/test-board-refresh-slots.js
 t node scripts/test-board-run-abort.js
 # The Solana board: a boot rebuild over a backlog it cannot finish stops at its bound with its folds and cursor kept, the next resumes and clears the word, and a production-sized save holds no long turn (offline, in-memory chain, temp file)
 t node scripts/test-solana-board-bound.js
+t node scripts/test-solana-board-run-limit.js
 t node scripts/test-attest-kit.js
 # One mirror pull in flight; a fresh lookup during a running pull waits and pulls again (offline)
 t node scripts/test-single-flight.js

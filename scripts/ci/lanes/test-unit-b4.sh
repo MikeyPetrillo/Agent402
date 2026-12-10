@@ -155,7 +155,7 @@ t node scripts/test-operator-seed.js
 # "MPP self-registration probe hint (optional path/method: validated, probed, kept only on success, persisted with the seed - offline)"
 t node scripts/test-mpp-index-hint.js
 
-# @step 3: Offline suites (179 scripts, one process each)
+# @step 3: Offline suites (180 scripts, one process each)
 # Tollbooth CLI settles x402 + MPP from env (real CLI process vs stub facilitator; mppx + @x402/fetch buys settle once each; misconfig fails closed)
 t node scripts/test-tollbooth-cli.js
 # Tollbooth init: one command writes a 0600 config (fresh secret and admin token, refusals for a payTo without a facilitator and a root listing) that boots with --config (bots 402, browsers proxied free, the environment wins); a listed gate serves /.well-known/x402, answers the index probe and router 402, and the index's manifest reader lists it (real CLI process vs stub facilitator)
@@ -257,6 +257,7 @@ t node scripts/test-index-ndjson-warmstart.js
 # A large seller's entry splits into parts and assembles deep-equal; one changed part; shrink to one row; a mix of two saves refused (offline)
 t node scripts/test-index-parts.js
 t node scripts/test-stall-profiler.js
+t node scripts/test-crawl-pass-alloc.js
 t node scripts/test-offload-stalls.js
 # A registry-fallback crawl of a 77k-row seller takes its whole-list passes across turns (offline)
 t node scripts/test-fallback-crawl-turn.js

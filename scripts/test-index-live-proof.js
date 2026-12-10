@@ -28,7 +28,7 @@ process.env.X402_INDEX_CRAWL = "off";
 const {
   enrichLiveQuotes, isRouteGone, _resetGoneRoutes, LIVE_PROOF_MAX_AGE_MS, needsLiveProof, proofClockOf, clearGoneMarks,
   noteUnprovenRead, _proofClockCount, PROOF_CLOCKS_MAX,
-  _goneSaveCount, flushGoneRoutesSave, GONE_CLOCK_SAVE_DELAY_MS, _applyGoneRoutesForTest, _goneMarksSize, goneMark, markRouteGone,
+  _goneSaveCount, flushGoneRoutesSave, GONE_CLOCK_SAVE_DELAY_MS, __setGoneClockSaveDelayForTest, _applyGoneRoutesForTest, _goneMarksSize, goneMark, markRouteGone,
 } = await import("../src/x402-index.js");
 const { waitUntil } = await import("./lib/wait-until.js");
 
@@ -130,14 +130,18 @@ try {
   ok(noteUnprovenRead(ORIGIN, "POST", t) === false && proofClockOf(ORIGIN, "POST", "/v1/cap") == null, `with ${PROOF_CLOCKS_MAX} clocks held, no new clock starts`);
 
   // Clock changes are saved together: many clock starts (and a drop) in one
-  // pass make one whole-store save, after a short delay or at a flush.
+  // pass make one whole-store save, after a delay or at a flush. The delay
+  // is tens of seconds (each save reads the whole store), shortened here.
+  ok(GONE_CLOCK_SAVE_DELAY_MS >= 30_000, `clock changes wait at least thirty seconds for their save (${GONE_CLOCK_SAVE_DELAY_MS} ms)`);
+  __setGoneClockSaveDelayForTest(300);
   _resetGoneRoutes();
   flushGoneRoutesSave();
   const before = _goneSaveCount();
   for (let i = 0; i < 50; i++) noteUnprovenRead("https://batch.example.test", "POST", row(`/b/${i}`, { declared: false, liveProvenAt: stale }));
   ok(_proofClockCount() === 50 && _goneSaveCount() === before, `50 clock starts in one pass save nothing yet (${_goneSaveCount() - before} saves)`);
   Date.now = realNow;
-  await waitUntil(() => _goneSaveCount() > before, { deadlineMs: GONE_CLOCK_SAVE_DELAY_MS + 5000 });
+  await waitUntil(() => _goneSaveCount() > before, { deadlineMs: 5300 });
+  __setGoneClockSaveDelayForTest(null);
   ok(_goneSaveCount() === before + 1, `and then one save carries them all (${_goneSaveCount() - before})`);
   flushGoneRoutesSave();
   ok(_goneSaveCount() === before + 1, "a flush with nothing pending saves nothing");
