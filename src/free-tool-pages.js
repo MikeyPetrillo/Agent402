@@ -53,7 +53,7 @@ export const FREE_TOOL_PAGES = Object.freeze([
     render: "amortization",
     h1: "Loan amortization schedule calculator",
     title: "Loan amortization calculator: payment and full schedule",
-    intro: "Enter a loan's principal, annual rate and term to get the payment, the total interest and the schedule: how each payment splits between interest and principal, and the balance after it.",
+    intro: "Enter a loan's principal, annual rate and term to get the payment, the total interest and the schedule. Each row shows how the payment splits between interest and principal, and the balance after it.",
     card: "A loan's payment, total interest and full schedule.",
     query: ["principal", "annualRate", "termYears", "paymentsPerYear"],
     fields: [

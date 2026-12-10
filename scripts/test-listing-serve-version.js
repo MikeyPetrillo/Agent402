@@ -5,6 +5,7 @@
 // pins a digest of the sources beside the version: a change to them fails
 // here until LISTING_SERVE_VERSION is raised and the pin below is rewritten
 // (the failure prints the new digest).
+import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { LISTING_SERVE_VERSION, LISTING_SERVE_SOURCES } from "../src/listing-serve-version.js";

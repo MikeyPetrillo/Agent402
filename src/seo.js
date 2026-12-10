@@ -801,7 +801,7 @@ ${mppSessionsConfigured() ? `- [/guides/${MPP_SESSIONS_GUIDE_SLUG}](${baseUrl}/g
   - Codex: \`codex mcp add agent402 --url ${baseUrl}/mcp\`; OpenCode: ${baseUrl}/start#opencode
   - ${connectorPayShort()}
   - Every host, verified config blocks (Claude Code, Cursor, VS Code, Windsurf, Cline, Roo Code, OpenAI Codex CLI, Gemini CLI, Continue, ElizaOS, Bedrock AgentCore, any OpenAI or Anthropic SDK): [/guides/agent-hosts](${baseUrl}/guides/agent-hosts). Shortlinks: agent402.sh/claude, /cursor, /vscode, /windsurf, /cline, /roo, /codex, /gemini. Install script: \`curl -fsSL agent402.sh/install | sh\`
-- [agent402-mcp](https://www.npmjs.com/package/agent402-mcp): npm MCP server with payment underneath (\`npx -y agent402-mcp@0.22.2\`; \`init\` sets up Claude Code, Codex, Cursor, OpenCode; optional \`AGENT_KEY\` for USDC via x402 or \`AGENT402_CREDITS_KEY\` for a prepaid credits key${creditsKeyQualifier()}). Claude Code: \`claude mcp add agent402 -s user -- npx -y agent402-mcp@0.22.2\`
+- [agent402-mcp](https://www.npmjs.com/package/agent402-mcp): npm MCP server with payment underneath (\`npx -y agent402-mcp@0.22.3\`; \`init\` sets up Claude Code, Codex, Cursor, OpenCode; optional \`AGENT_KEY\` for USDC via x402 or \`AGENT402_CREDITS_KEY\` for a prepaid credits key${creditsKeyQualifier()}). Claude Code: \`claude mcp add agent402 -s user -- npx -y agent402-mcp@0.22.3\`
 ${listedPlatformIntegrations().map((p) => `- [${p.name}](${baseUrl}/integrations/${p.slug}): ${p.llms}`).join("\n")}
 
 ## Framework adapters (zero-dependency npm)
@@ -939,12 +939,10 @@ export function llmsTxt(baseUrl, catalog) {
   // host guide link keeps its
   // list and shortlinks in the guide.
   const shortChains = (text) => text.replace(/(\nPrices by chain: [^\n]*?\.) \/api\/pricing lists [^\n]*\./, "$1");
-  // The short index names each package once, by its npm name (the section
-  // title says npm; /llms-full.txt links each page), which leaves room for
-  // the task table under the lead.
+  // The short index keeps each package's npm link (scripts/test-llms-packages.js)
+  // and drops the rest of its line.
   const shortAdapters = (text) => {
-    const lines = text.split("\n").map((l) => l.replace(/^(- \[[^\]]+\]\([^)\s]+\)): ([^:]+): .+$/, "$1: $2").replace(/^(- \[[^\]]+\]\([^)\s]+\)): with (?:the )?/, "$1: ")
-      .replace(/^- \[([^\]]+)\]\(https:\/\/www\.npmjs\.com\/package\/\1\): /, "- `$1`: "));
+    const lines = text.split("\n").map((l) => l.replace(/^(- \[[^\]]+\]\([^)\s]+\)): ([^:]+): .+$/, "$1: $2").replace(/^(- \[[^\]]+\]\([^)\s]+\)): with (?:the )?/, "$1: "));
     return lines.join("\n");
   };
   // The npm server's own Claude Code line and its init clause are in /llms-full.txt (the hosted one-liner above stays).
@@ -998,7 +996,12 @@ export function llmsTxt(baseUrl, catalog) {
     // The counting method, the filters and the SDK and MCP readers are in /llms-full.txt.
     [`- [/api/leaderboard](`, `- [/api/leaderboard](${baseUrl}/api/leaderboard): x402 sellers ranked by Base USDC settled (\`eth_getLogs\`, \`?sort=usd|calls\`); SDK \`topSellers()\`, MCP \`sellers.list\` (${sellersListWhere()})`],
   ];
+  // Surfaces the short index names by link alone (their clause is in
+  // /llms-full.txt), so it keeps the task table and every npm package link
+  // under its 15 KB budget.
+  const LINK_ONLY = ["- [/api/wishes](", "- [/api/scorecard](", "- [/mcp/server-card](", "- [/.well-known/agent-registration.json](", "- [/crypto-history-stats-api](", "- [/insider-trades-api](", "- [/api/mpp-leaderboard](", "- [/api/refunds](", "- [/api/reputation](", "- [/api/reliability](", "- [/api/mpp-index](", "- [/guides/verify-signed-receipts](", "- [/docs/scripts](", "- [/guides/pay-for-an-api-without-signing-up](", "- [/.well-known/agent-card.json]("];
   const surfaceBrief = (line) => {
+    if (LINK_ONLY.some((prefix) => line.startsWith(prefix))) return line.slice(0, line.indexOf("): ") + 1) || line;
     const hit = brief.find(([prefix]) => line.startsWith(prefix));
     if (hit) return typeof hit[1] === "function" ? hit[1](line) : hit[1];
     const m = line.match(/^(- \[[^\]]+\]\([^)\s]+\)): (.+)$/);
