@@ -27,6 +27,7 @@
 
 import { createHash } from "node:crypto";
 import { stateDbEnabled, stateDbSchema, stateQuery, withSchemaLock, withStateTx } from "./state-db.js";
+import { LISTING_SERVE_VERSION } from "./listing-serve-version.js";
 
 /** On only when asked for and a state database is configured. */
 export function listingsStoreEnabled(env = process.env) {
@@ -61,7 +62,7 @@ const unavailable = (e) => Object.assign(new Error(`tool directory temporarily u
  */
 /** Consecutive failed writes after which an origin no longer holds the directory at warm-start. */
 export const BACKFILL_GIVE_UP_AFTER = 5;
-export function createListingsStore({ rowsForOrigin, keyForOrigin = null, projectRow, collate, terms, hayOf, log = console.warn, sliceMs = 8 } = {}) {
+export function createListingsStore({ rowsForOrigin, keyForOrigin = null, projectRow, collate, terms, hayOf, log = console.warn, sliceMs = 8, serveVersion = LISTING_SERVE_VERSION } = {}) {
   const S = () => stateDbSchema();
   let ready = null;
   let trigram = false;
@@ -237,7 +238,10 @@ export function createListingsStore({ rowsForOrigin, keyForOrigin = null, projec
   async function writeOrigin(origin, listed) {
     const s = S();
     const rows = listed?.rows || [];
-    const hash = listed ? sha(JSON.stringify([listed.sellerKey, listed.sellerName, rows.map((x) => [x.method, x.route, x.t, x.ours ? x.flat : null])])) : null;
+    // The serve rules' version is in the hash: the columns beside each body
+    // (category, the search text) are the projection's, so a build that
+    // changes the rules rewrites every origin once (src/listing-serve-version.js).
+    const hash = listed ? sha(JSON.stringify([serveVersion, listed.sellerKey, listed.sellerName, rows.map((x) => [x.method, x.route, x.t, x.ours ? x.flat : null])])) : null;
     await withStateTx(async (c) => {
       const prev = await c.query(`SELECT hash, seller_key FROM ${s}.index_listing_origins WHERE origin = $1 FOR UPDATE`, [origin]);
       const was = prev.rows[0] || null;
