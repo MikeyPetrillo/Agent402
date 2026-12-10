@@ -13,6 +13,7 @@
 //   node scripts/test-cheaper-retry.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { randomBytes } from "node:crypto";
+import { EventEmitter } from "node:events";
 
 for (const k of Object.keys(process.env)) if (/^(CHEAPER_RETRY|NETWORK_PRICE_FLOORS|NETWORK_PREMIUMS)/.test(k)) delete process.env[k];
 process.env.MPP_SECRET_KEY = "cheaper-retry-test-secret-" + randomBytes(8).toString("hex");
@@ -31,8 +32,9 @@ const payment = (from, { scheme = "exact", network = "eip155:8453" } = {}) => Bu
   x402Version: 2, accepted: { scheme, network, amount: "200000" },
   payload: { signature: "0x11", authorization: { from, to: "0x" + "dd".repeat(20), value: "200000", validAfter: "0", validBefore: "9999999999", nonce: "0x" + randomBytes(32).toString("hex") } },
 })).toString("base64");
+const resOf = () => Object.assign(new EventEmitter(), { statusCode: 200, writableFinished: false });
 const reqOf = ({ token = null, pay = null, body = { prompt: "a red fox in snow", aspect_ratio: "16:9" } } = {}) => ({
-  body, query: {}, headers: { ...(token ? { "x-agent402-retry-token": token } : {}), ...(pay ? { "payment-signature": pay } : {}) },
+  body, query: {}, res: resOf(), headers: { ...(token ? { "x-agent402-retry-token": token } : {}), ...(pay ? { "payment-signature": pay } : {}) },
   header(n) { return this.headers[String(n).toLowerCase()]; },
 });
 const INPUT = { prompt: "a red fox in snow", aspect_ratio: "16:9" };
@@ -102,17 +104,59 @@ ok(typeof exact?.price === "function" && accepts.filter((a) => a !== exact).ever
   // ---- refused: reused ----
   ok(await priceAt(reqOf({ token: offer.token })) === LIST && await priceAt(reqOf({ token: offer.token, pay: payment(W1) })) === LIST, "REFUSED a token used once is quoted list");
   const racer = reqOf({ token: offer.token, pay: payment(W1) });
-  // A request that read the token before it was claimed (a concurrent use) is refused at its settle.
-  const fresh = firstAnswerToken();
-  const a = reqOf({ token: fresh.offer.token, pay: payment(W1) }), b = reqOf({ token: fresh.offer.token, pay: payment(W1) });
-  ok(await priceAt(a) === EXPECT && await priceAt(b) === EXPECT, "two concurrent uses each read the token unused");
-  const sa = await R.cheaperRetrySettleDecision(settleCtx(a, W1)), sb = await R.cheaperRetrySettleDecision(settleCtx(b, W1));
-  ok(sa === undefined && sb?.abort === true && sb.reason === R.CHEAPER_RETRY_USED, "REFUSED the second concurrent use is refused before settlement (nothing charged)");
-  void racer;
   // The chain ends: step 2's answer carries no third token at the default.
   const paid2 = reqOf({ token: next.token, pay: payment(W1) });
   ok(await priceAt(paid2) === EXPECT && (await R.cheaperRetrySettleDecision(settleCtx(paid2, W1))) === undefined, "CONTROL the second step is honored");
   ok(R.attachRetryOffer(paid2, DEF, () => INPUT, {}, () => {}) === null, "REFUSED the chain ends at its last step: no further token");
+  void racer;
+}
+
+// ---- concurrent paid uses of one token: one runs at the retry price ----
+// The id is held in the shared store when a paid request is priced (before
+// its handler), so the others are quoted list (their lower payment no longer
+// matches: 402 before any upstream work); the hold is given back when that
+// request ends without a settled claim.
+{
+  const N = 6;
+  const { offer } = firstAnswerToken(W1);
+  const reqs = Array.from({ length: N }, () => reqOf({ token: offer.token, pay: payment(W1) }));
+  const prices = await Promise.all(reqs.map((r) => priceAt(r)));
+  ok(prices.filter((p) => p === EXPECT).length === 1 && prices.filter((p) => p === LIST).length === N - 1, `REFUSED ${N} concurrent paid uses of one token: one is priced at the retry price, the rest at list (${prices.join(",")})`);
+  const winner = reqs[prices.indexOf(EXPECT)];
+  // The winner's run fails (no settle): the token is given back.
+  winner.res.statusCode = 502; winner.res.writableFinished = true; winner.res.emit("finish");
+  const again = reqOf({ token: offer.token, pay: payment(W1) });
+  ok(await priceAt(again) === EXPECT, "CONTROL a run that ended without a settle gives the token back: the next paid use is priced at the retry price");
+  // A refused settle (here, another signer) also gives it back when the answer ends.
+  const mis = await R.cheaperRetrySettleDecision(settleCtx(again, W2));
+  ok(mis?.abort === true, "control: the settle with another signer is refused");
+  again.res.statusCode = 402; again.res.emit("close");
+  const third = reqOf({ token: offer.token, pay: payment(W1) });
+  ok(await priceAt(third) === EXPECT, "CONTROL a refused settle gives the token back");
+  ok((await R.cheaperRetrySettleDecision(settleCtx(third, W1))) === undefined, "CONTROL that use settles and claims the token");
+  third.res.emit("finish");
+  ok(await priceAt(reqOf({ token: offer.token, pay: payment(W1) })) === LIST, "REFUSED after a settled use the token is quoted list");
+  // An unpaid quote never holds the token.
+  const { offer: o2 } = firstAnswerToken(W1);
+  const quotes = await Promise.all(Array.from({ length: 3 }, () => priceAt(reqOf({ token: o2.token }))));
+  ok(quotes.every((p) => p === EXPECT) && await priceAt(reqOf({ token: o2.token, pay: payment(W1) })) === EXPECT, "CONTROL unpaid quotes are all the retry price and hold nothing");
+}
+
+// ---- the claim at settle stays the final word ----
+// Two decisions that both hold a discount (here the hold store lets both
+// through, as one whose hold expired mid-run would): only the first settle
+// claims the token, the second is refused before settlement (nothing charged).
+{
+  const { shared } = await import("../src/shared-limits.js");
+  const fresh = firstAnswerToken();
+  const a = reqOf({ token: fresh.offer.token, pay: payment(W1) }), b = reqOf({ token: fresh.offer.token, pay: payment(W1) });
+  const savedAdd = shared.counterAdd;
+  shared.counterAdd = async (name, ...rest) => (name === "cheaper-retry-hold" ? { ok: true, value: 1 } : savedAdd.call(shared, name, ...rest));
+  const pa = await priceAt(a), pb = await priceAt(b);
+  shared.counterAdd = savedAdd;
+  ok(pa === EXPECT && pb === EXPECT, "control: both decisions hold the discount");
+  const sa = await R.cheaperRetrySettleDecision(settleCtx(a, W1)), sb = await R.cheaperRetrySettleDecision(settleCtx(b, W1));
+  ok(sa === undefined && sb?.abort === true && sb.reason === R.CHEAPER_RETRY_USED, "REFUSED the second settle of one token is refused before settlement (nothing charged)");
 }
 
 // ---- refused: another payer ----

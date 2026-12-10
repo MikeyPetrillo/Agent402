@@ -21,8 +21,17 @@
 // longer matches the route's requirement and the gate answers 402 with the
 // list price before the facilitator is asked (nothing is charged).
 //
+// ONE RUN AT A TIME. When a PAID request (one whose payment names a signer) is
+// priced at the retry price, the id is held in the shared store first
+// (counterAdd on "cheaper-retry-hold": the first add wins, a loser takes its
+// own add back), before verify and the handler, so concurrent paid uses of
+// one token are quoted list and answered 402 before any upstream work. The
+// hold lasts until the token's window ends and is given back when that
+// request's answer ends without a settled claim (a non-200, a refused settle,
+// a hang-up). A store that cannot hold it quotes list.
+//
 // SINGLE USE. The id is claimed in the shared store (counterAdd: the first add
-// wins) by a refusing onBeforeSettle hook; a second use, a payer other than
+// wins) by a refusing onBeforeSettle hook, still the final word; a second use, a payer other than
 // the token's, or a store that cannot answer refuses the settle (nothing is
 // charged). A used id quotes list. A retry's own answer carries the next token
 // up to CHEAPER_RETRY_MAX_CHAIN steps, all inside the original's window.
@@ -35,6 +44,7 @@ import { createHmac, createHash, randomBytes, timingSafeEqual } from "node:crypt
 import { paymentHeaderOf, paymentSchemeOf, payerFromRequest } from "./payer.js";
 import { decodePaymentHeader } from "./payment-header.js";
 import { shared } from "./shared-limits.js";
+import { responseOnce } from "./response-events.js";
 
 export const RETRY_TOKEN_HEADER = "X-Agent402-Retry-Token";
 /** The fixed-price clip routes a retry can be cheaper on (a narrow named list). */
@@ -173,6 +183,7 @@ const tokenHeaderOf = (req) => {
 };
 const counters = { quoted: 0, paid: 0, refused: 0, issued: 0, settleRefused: 0 };
 const decisions = new WeakMap(); // request -> the decision, made once per request
+const deciding = new WeakMap(); // request -> the decision in progress, so one request never holds twice
 
 /**
  * The decision for one request on one route, made once and kept on the
@@ -182,11 +193,41 @@ export async function cheaperRetryQuote(req, def, input, { now = Date.now() } = 
   if (!req || typeof req !== "object") return { applied: false, why: "no request" };
   const kept = decisions.get(req);
   if (kept && kept.slug === def?.slug) return kept;
-  const out = await decide(req, def, input, now);
-  out.slug = def?.slug || null;
-  if (out.why && out.why !== "no token" && out.why !== "off") counters.refused++;
-  decisions.set(req, out);
-  return out;
+  const running = deciding.get(req);
+  if (running && running.slug === def?.slug) return running.p;
+  const p = decide(req, def, input, now).then((out) => {
+    out.slug = def?.slug || null;
+    if (out.why && out.why !== "no token" && out.why !== "off") counters.refused++;
+    decisions.set(req, out);
+    return out;
+  }).finally(() => { deciding.delete(req); });
+  deciding.set(req, { slug: def?.slug, p });
+  return p;
+}
+const HOLD = "cheaper-retry-hold";
+const holdTtl = (p, now) => Math.max(60_000, p.e - now + 60_000);
+/** Hold the token's id for this paid request; true when this request holds it. */
+async function holdToken(req, p, now) {
+  let r;
+  try { r = await shared.counterAdd(HOLD, p.i, 1, holdTtl(p, now)); } catch { r = null; }
+  if (!r?.ok) return false;
+  if (Number(r.value) !== 1) {
+    try { await shared.counterAdd(HOLD, p.i, -1, holdTtl(p, now)); } catch { /* expires with its window */ }
+    return false;
+  }
+  return true;
+}
+/** Give the hold back when this request's answer ends, unless its settle claimed the token. */
+function releaseOnEnd(req, q) {
+  let done = false;
+  const release = () => {
+    if (done) return;
+    done = true;
+    if (q.claimed) return; // used: the claim keeps the token spent
+    void Promise.resolve().then(() => shared.counterAdd(HOLD, q.payload.i, -1, holdTtl(q.payload, Date.now()))).catch(() => {});
+  };
+  responseOnce(req.res, "finish", release);
+  responseOnce(req.res, "close", release);
 }
 async function decide(req, def, input, now) {
   const cfg = cheaperRetryConfig();
@@ -208,8 +249,12 @@ async function decide(req, def, input, now) {
   try { const r = await shared.counterGet("cheaper-retry-used", p.i); used = !r?.ok ? null : Number(r.value) > 0; } catch { used = null; }
   if (used === null) return { applied: false, why: "store" };
   if (used) return { applied: false, why: "used" };
-  if (signed === null) counters.quoted++; else counters.paid++;
-  return { applied: true, price, payload: p, payer: signed, why: null };
+  if (signed === null) { counters.quoted++; return { applied: true, price, payload: p, payer: signed, why: null }; }
+  if (!(await holdToken(req, p, now))) return { applied: false, why: "in use" };
+  counters.paid++;
+  const out = { applied: true, price, payload: p, payer: signed, why: null, held: true };
+  releaseOnEnd(req, out);
+  return out;
 }
 /** The decision already made for this request, or null. */
 export function cheaperRetryOf(req) { return (req && typeof req === "object" && decisions.get(req)) || null; }
