@@ -3,6 +3,7 @@
 // payTo is proven; these build the objects it ranks and hands to route-execute,
 // so the fields a row carries from the index to the payer can be driven by a
 // test through the same functions production uses.
+import { responseContractPaths } from "./response-contract.js";
 
 /** A ranked Tempo catalog resource (src/tempo-sellers.js) as a resolver
  *  candidate. */
@@ -25,7 +26,7 @@ export function tempoCandidateOf(r) {
 export function resolvedCandidateOf(r, { provenPayTo = null, evidenceWallets = null } = {}) {
   return {
     seller: r.seller, slug: r.slug, url: r.url, method: r.method, price: r.price, priceUsd: r.priceUsd, networks: r.networks, settled: r.settled,
-    wire: r.wire || "x402", provenPayTo, evidenceWallets, route: r.route || null, guaranteedPaths: r.responseContract?.guaranteedPaths || [],
+    wire: r.wire || "x402", provenPayTo, evidenceWallets, route: r.route || null, guaranteedPaths: responseContractPaths(r.responseContract),
     ...(r.wire === "mpp" && r.inputExample ? { inputExample: r.inputExample } : {}),
     // The listing's name, which the gap rule reads beside the slug
     // (gapNamedCandidates, src/tools/route-execute.js).

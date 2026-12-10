@@ -3,6 +3,10 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { createHash } from "node:crypto";
 import { buildRouteExecuteTool, contractFieldsMissing } from "../src/tools/route-execute.js";
+import { unpackRequestContract } from "../src/request-contract.js";
+// A request contract as /api/route serves it: its body names only in its
+// sellerProvided envelope (built by the same unpack the index serves through).
+const servedContract = (body) => unpackRequestContract({ requestContract: ["declared", { body }] });
 import { USAGE_TOOLS } from "../src/tools/usage-kit.js";
 import { isIdentityBoundRoute } from "../src/payments.js";
 import { serverSource } from "./lib/server-source.js";
@@ -567,19 +571,19 @@ await expectErr({ slug: "broken-tool", params: {} }, 422, "underlying tool 422 p
   // never the seller's text), not a gateway 502 that pages as a tool failure.
   // The money rule is unchanged: post-commit, so B is never tried.
   {
-    const C = { ...A, requestContract: { state: "declared", required: { body: ["model", "messages"] }, runtimeVerified: false } };
+    const C = { ...A, requestContract: servedContract(["model", "messages"]) };
     let calls = [];
     const pay = async (url) => { calls.push(url); if (url === C.url) throw err("Seller rejected the paid retry (HTTP 400)", 502, { committed: true, sellerStatus: 400 }); return good; };
     let threw = null;
     try { await mk(pay, async () => [C, B]).handler({ task: "t", include: "external", params: { prompt: "hi" } }, {}); } catch (e) { threw = e; }
     ok(calls.length === 1 && threw && threw.statusCode === 400, `an input refusal against the seller's declared contract answers 400, and B is still not tried (${threw?.statusCode})`);
-    ok(/params\.model, params\.messages/.test(threw?.message || "") && !/not charged/.test(threw?.message || ""), "the 400 names the missing contract fields and makes no not-charged claim (decide relays it where a leg may have paid)");
+    ok(/requires 2 fields this call did not send/.test(threw?.message || "") && !/params\.model|params\.messages/.test(threw?.message || "") && !/not charged/.test(threw?.message || ""), "the 400 counts the missing contract fields (the names are the seller's and stay in its envelope) and makes no not-charged claim (decide relays it where a leg may have paid)");
     ok(threw?.committed === true, "the committed stamp still rides the error (an in-process caller must know a payment may have left)");
   }
   // The same refusal when the params DO carry every required field: the
   // seller's 400 is not the caller's missing input, so it stays a 502.
   {
-    const C = { ...A, requestContract: { state: "declared", required: { body: ["messages"] } } };
+    const C = { ...A, requestContract: servedContract(["messages"]) };
     const pay = async (url) => { if (url === C.url) throw err("Seller rejected the paid retry (HTTP 400)", 502, { committed: true, sellerStatus: 400 }); return good; };
     let threw = null;
     try { await mk(pay, async () => [C]).handler({ task: "t", include: "external", params: { messages: [] } }, {}); } catch (e) { threw = e; }
@@ -597,7 +601,7 @@ await expectErr({ slug: "broken-tool", params: {} }, 422, "underlying tool 422 p
     const CHAT = { ...A, url: "https://a.example/v1/chat/completions", slug: "chat" };
     // The Messages wire, said by the listing: a category, or a declared contract.
     const MSG_CAT = { ...A, url: "https://a.example/v1/messages", slug: "messages", category: "llm" };
-    const MSG_CONTRACT = { ...A, url: "https://a.example/v1/messages", slug: "messages", requestContract: { state: "declared", required: { body: ["model", "messages", "max_tokens"] } } };
+    const MSG_CONTRACT = { ...A, url: "https://a.example/v1/messages", slug: "messages", requestContract: servedContract(["model", "messages", "max_tokens"]) };
     for (const [params, want, ext] of [[{}, ["model", "messages"], CHAT], [{ model: "m1" }, ["messages"], CHAT], [{ messages: [{ role: "user", content: "hi" }] }, ["model"], CHAT],
       [{ model: " ", messages: [] }, ["model", "messages"], CHAT], [{ prompt: "hi" }, ["model", "messages"], MSG_CAT], [{ model: "m1" }, ["messages"], MSG_CONTRACT]]) {
       let calls = 0;
@@ -610,7 +614,7 @@ await expectErr({ slug: "broken-tool", params: {} }, 422, "underlying tool 422 p
     // A bare /messages suffix is also a mailbox or an SMS route: it is called
     // with the caller's own fields, never asked for model and messages.
     for (const [ext, label] of [[{ ...A, url: "https://a.example/v1/messages", slug: "send-message" }, "no contract"],
-      [{ ...A, url: "https://a.example/v1/messages", slug: "notify-send", category: "messaging", requestContract: { state: "declared", required: { body: ["to", "text"] } } }, "a contract requiring to and text"]]) {
+      [{ ...A, url: "https://a.example/v1/messages", slug: "notify-send", category: "messaging", requestContract: servedContract(["to", "text"]) }, "a contract requiring to and text"]]) {
       const bodies = [];
       const r = await mk(async (_url, opts) => { bodies.push(opts?.body); return good; }, async () => [ext]).handler({ task: "send a message", include: "external", params: { to: "+15550100", text: "hi" } }, {});
       ok(bodies.length === 1 && r.receipt.seller === A.seller && bodies[0]?.to === "+15550100" && bodies[0]?.text === "hi" && chatFieldsMissing(ext, { to: "+15550100", text: "hi" }) === null,
@@ -634,14 +638,14 @@ await expectErr({ slug: "broken-tool", params: {} }, 422, "underlying tool 422 p
     ok(JSON.stringify(chatFieldsMissing({ ...A, url: "https://a.example/v1/messages", method: "POST", category: "llm" }, {})) === '["model","messages"]'
       && JSON.stringify(chatFieldsMissing({ ...A, url: "https://a.example/v1/messages", category: "inference" }, {})) === '["model","messages"]'
       && JSON.stringify(chatFieldsMissing({ ...A, url: "https://a.example/v1/messages", method: "post", tags: ["chat-completions"] }, { model: "m" })) === '["messages"]'
-      && JSON.stringify(chatFieldsMissing({ ...A, url: "https://a.example/rooms/messages", method: "POST", category: "chat", requestContract: { required: { body: ["model", "messages"] } } }, {})) === '["model","messages"]'
+      && JSON.stringify(chatFieldsMissing({ ...A, url: "https://a.example/rooms/messages", method: "POST", category: "chat", requestContract: servedContract(["model", "messages"]) }, {})) === '["model","messages"]'
       && JSON.stringify(chatFieldsMissing({ ...A, url: "https://a.example/v1/chat/completions", category: "chat" }, {})) === '["model","messages"]',
     "CONTROL: a POST in a model category, one with a contract naming model and messages, and /chat/completions are still asked");
     // The seller's own declared fields decide: one that requires only
     // `prompt` is bought with a prompt, and is asked for `prompt` (never
     // `messages`) when it is missing.
     {
-      const PROMPT = { ...CHAT, requestContract: { state: "declared", required: { body: ["prompt"] } } };
+      const PROMPT = { ...CHAT, requestContract: servedContract(["prompt"]) };
       let calls = 0;
       const r = await mk(async () => { calls++; return good; }, async () => [PROMPT]).handler({ task: "chat completion", include: "external", params: { prompt: "hi" } }, {});
       ok(calls === 1 && r.receipt.seller === A.seller, "a chat seller whose contract requires only prompt is bought with a prompt alone");
@@ -650,7 +654,7 @@ await expectErr({ slug: "broken-tool", params: {} }, 422, "underlying tool 422 p
       ok(threw?.statusCode === 400 && calls === 1 && JSON.stringify(toolErrorFields(threw).missing) === '["prompt"]' && !/params\.messages|params\.model/.test(threw.message), `...and without one it is asked for prompt only (${JSON.stringify(toolErrorFields(threw || {}).missing)})`);
     }
     {
-      const NOMODEL = { ...CHAT, requestContract: { state: "declared", required: { body: ["messages"] } } };
+      const NOMODEL = { ...CHAT, requestContract: servedContract(["messages"]) };
       let calls = 0;
       const r = await mk(async () => { calls++; return good; }, async () => [NOMODEL]).handler({ task: "chat completion", include: "external", params: { messages: [{ role: "user", content: "hi" }] } }, {});
       ok(calls === 1 && r.receipt.seller === A.seller, "a chat seller whose contract does not require model is bought with messages alone");
@@ -901,7 +905,7 @@ await expectErr({ slug: "broken-tool", params: {} }, 422, "underlying tool 422 p
         ok(c.r?.receipt?.seller === "https://b.example" && c.calls.length === 2, `unpaid ${JSON.stringify(body)} with a contract: refused, next seller served (${c.r?.receipt?.seller})`);
       }
       const o = obs.deliveryObservation("https://hollow2.example", "POST", "/x");
-      ok(o && o.calls === 3 && o.kept === 0 && o.lastMissing.join() === "data.price", `each refused unpaid non-answer is observed as a missed promise (${JSON.stringify(o)})`);
+      ok(o && o.calls === 3 && o.kept === 0 && (o.sellerProvided?.fields || []).join() === "data.price" && o.lastMissingCount === 1, `each refused unpaid non-answer is observed as a missed promise (${JSON.stringify(o)})`);
       obs.__resetObservationsForTest();
       const kept = await run({ list: [routed], pay: async () => ({ result: { data: { price: 1 } }, quote: null, receipt: null }) });
       const k = obs.deliveryObservation("https://hollow2.example", "POST", "/x");
@@ -1176,7 +1180,7 @@ await expectErr({ slug: "broken-tool", params: {} }, 422, "underlying tool 422 p
 // contractFieldsMissing (#1918): only an input refusal (400/422) with a declared
 // body contract names fields; names outside the allowlist are never echoed.
 {
-  const ext = { requestContract: { required: { body: ["model", "messages", "bad name<script>"] } } };
+  const ext = { requestContract: servedContract(["model", "messages", "bad name<script>"]) };
   ok(JSON.stringify(contractFieldsMissing(ext, {}, { sellerStatus: 400 })) === '["model","messages"]', "missing fields named on a 400, allowlisted names only");
   ok(JSON.stringify(contractFieldsMissing(ext, { model: "x" }, { sellerStatus: 422 })) === '["messages"]', "a present field is not named; 422 counts as an input refusal");
   ok(contractFieldsMissing(ext, {}, { sellerStatus: 500 }) === null && contractFieldsMissing(ext, {}, {}) === null, "a 5xx or an unstamped error names nothing");

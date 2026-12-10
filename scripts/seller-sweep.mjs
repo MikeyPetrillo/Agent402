@@ -28,6 +28,8 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { privateKeyToAccount } from "viem/accounts";
 import { readOutputContract, verdictFor, acceptFilterFor, VERDICTS } from "./seller-verify-core.mjs";
 import { installPublicLog, forPublicFile } from "./lib/public-log.js";
+import { requestContractFields } from "../src/request-contract.js";
+import { responseContractPaths } from "../src/response-contract.js";
 // Under PUBLIC_LOG=1 (set by the workflow: its log is public) dollar figures print as words.
 installPublicLog();
 
@@ -69,7 +71,7 @@ for (let p = 0; ; p++) {
 // origins, then read detail until LIMIT of them yield a callable route.
 //
 // The contract we grade against comes from the SAME projection:
-// `responseContract.guaranteedPaths`, which our crawler already extracts from
+// the response contract's paths (in its sellerProvided envelope), which our crawler already extracts from
 // each seller's own OpenAPI, beside a `runtimeVerified` flag that has read
 // false on every row since it shipped - because nothing had ever paid a seller
 // to find out. That flag names this job.
@@ -99,7 +101,8 @@ for (const origin of origins) {
     // THE INPUT IS THE SELLER'S OWN OR WE DO NOT CALL. A seller whose request
     // contract names required fields and publishes no example cannot be swept:
     // a body we invented failing is a fact about our guess, not about them.
-    const required = t?.requestContract?.required?.body;
+    // The seller's field names ride in the contract's sellerProvided envelope.
+    const required = requestContractFields(t?.requestContract).required.body;
     const example = t?.discovery?.input ?? t?.discovery?.example ?? t?.example ?? null;
     const usable = (t.method || "POST").toUpperCase() === "GET" || !Array.isArray(required) || !required.length || (example && typeof example === "object");
     if (!usable) { noInput++; continue; }
@@ -107,7 +110,7 @@ for (const origin of origins) {
     if (prev && prev.price <= price) continue;
     cheapest.set(origin, { origin, route: t.route, method: (t.method || "POST").toUpperCase(), price,
       input: example && typeof example === "object" ? example : null,
-      guaranteedPaths: Array.isArray(t?.responseContract?.guaranteedPaths) ? t.responseContract.guaranteedPaths : null });
+      guaranteedPaths: t?.responseContract ? responseContractPaths(t.responseContract) : null });
   }
 }
 console.log(`  read ${looked} seller records, ${cheapest.size} callable, ${noInput} skipped for publishing required inputs with no example`);

@@ -267,8 +267,9 @@ const openapiTools = [
   const { requestContract: reqTuple, responseContract: resTuple, ...opWithout } = op;
   const reg = { seller: SITE, method: "POST", route: "/contracted", slug: "contracted", name: "/contracted", description: "", category: "other", tags: [], price: 0.002, provenance: "bazaar" };
   const withTuples = (row, request, response) => ({ ...row, requestContract: request, responseContract: response });
-  const inputOf = (row) => requestContractProjection(row).requestContract?.required?.body?.[0];
-  const resultOf = (row) => responseContractProjection(row).responseContract?.guaranteedPaths?.[0];
+  // A served contract names its fields only in its sellerProvided envelope.
+  const inputOf = (row) => requestContractProjection(row).requestContract?.sellerProvided?.fields?.required?.body?.[0];
+  const resultOf = (row) => responseContractProjection(row).responseContract?.sellerProvided?.fields?.[0];
   const projectsNothing = (row) => !requestContractProjection(row).requestContract && !responseContractProjection(row).responseContract;
   const keyless = (row) => !!row && !Object.hasOwn(row, "requestContract") && !Object.hasOwn(row, "responseContract");
   const registryOf = (rows) => rows.find((t) => t.provenance === "bazaar");

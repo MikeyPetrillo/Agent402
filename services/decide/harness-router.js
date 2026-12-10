@@ -75,7 +75,9 @@ export function planShape(d, metrics = planMetrics(d)) {
     steps: (d.plan || []).map((p) => ({
       step: p.step, purpose: String(p.purpose || "").slice(0, 160), dependsOn: p.dependsOn || [],
       tool: p.tool?.firstParty ? p.tool.slug : "outside tool",
-      params: Object.fromEntries(Object.entries(p.tool?.exampleParams || {}).map(([k, v]) => [k, typeof v === "string" && STEP_REF_N.test(v) ? "from an earlier step" : isPlaceholder(v) ? "missing" : "given"])),
+      // An outside tool's param names are the seller's words: the router
+      // prompt names them by position (field1, field2 ...), never as written.
+      params: Object.fromEntries(Object.entries(p.tool?.exampleParams || {}).map(([k, v], i) => [p.tool?.firstParty ? k : `field${i + 1}`, typeof v === "string" && STEP_REF_N.test(v) ? "from an earlier step" : isPlaceholder(v) ? "missing" : "given"])),
     })),
     signals: { gaps: metrics.gaps, collapsedToOneStep: collapsed, paramsMisfit: metrics.paramsMisfit, unresolvedRefs: metrics.unresolvedRefs, unlinkedValues: metrics.linkableOpen, partial: metrics.partial },
   };

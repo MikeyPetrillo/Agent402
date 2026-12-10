@@ -33,14 +33,11 @@
 // The composed-schema refusal is response-contract.js's own scan and keyword
 // set, so the two contracts refuse exactly the same constructs.
 import { UNSUPPORTED, hasUnsupported } from "./response-contract.js";
-import { identifierWords, IDENTIFIER_MAX_WORDS } from "./listing-text.js";
-import { safeName, safeBodyPath, storableName, storableBodyPath } from "./field-name.js";
-import { sellerProvided } from "./listing-text.js";
-export { safeName, safeBodyPath };
-// A field name is read as words (identifierWords: split at separators,
-// digits and case changes, "ignoreAllPrevious" -> ignore all previous) and
-// held to the identifier rule (src/field-name.js), which response field names
-// and MPP path segments share.
+import { identifierWords, IDENTIFIER_MAX_WORDS, sellerProvided } from "./listing-text.js";
+import { storableName, storableBodyPath } from "./field-name.js";
+export { storableName, storableBodyPath };
+// A name read as words (identifierWords: split at separators, digits and case
+// changes), as MPP path segments are read (src/mpp-index.js).
 export const NAME_MAX_WORDS = IDENTIFIER_MAX_WORDS;
 export const nameWords = identifierWords;
 const LOCATIONS = ["path", "query", "header", "cookie"];
@@ -275,17 +272,19 @@ function deepFreeze(o) {
   if (o && typeof o === "object") { if (!Object.isFrozen(o)) Object.freeze(o); for (const v of Object.values(o)) deepFreeze(v); }
   return o;
 }
-// A stored name is served visibly when it is data-shaped (safeName,
-// safeBodyPath: src/field-name.js); any other storable name is served in the
-// contract's sellerProvided envelope (`fields`, by required and optional and
-// location) and counted in `fieldsInSellerProvided`, never dropped.
+// Every stored name is a seller's word, so every one is served inside the
+// contract's sellerProvided envelope (`fields`: { required, optional }, each
+// a record of lists by location), labeled seller-provided and fenced as data,
+// and counted in `fieldsInSellerProvided`, never dropped. No field name is a
+// visible value of ours: no word list decides which names a reader sees bare.
+// A caller reads them back with requestContractFields.
 function unpackTuple(v) {
   const [state, required] = v;
   const source = v.length >= 3 ? v[2] : "seller_openapi";
   if (!SOURCES.has(source)) return null;
   if (state !== "declared" && state !== "partial" && state !== "absent") return null;
   if (!isRecord(required)) return null;
-  const clean = {}, moved = {}, all = { required: {}, optional: {} };
+  const req = {}, opt = {};
   let budget = MAX_NAMES_PER_CONTRACT;
   for (const loc of [...LOCATIONS, "body"]) {
     const names = Array.isArray(required[loc]) ? required[loc] : null;
@@ -293,47 +292,69 @@ function unpackTuple(v) {
     // Re-validate on the way OUT as well as in. A cache file is state we
     // persist and reload, and a value that was safe when written is not
     // self-evidently safe when read back by a later version of this code.
-    const safe = [], held = [];
+    const kept = [];
     for (const n of names.slice(0, MAX_PER_LOCATION)) {
       if (budget <= 0) break;
       budget--;
       const keep = loc === "body" ? storableBodyPath(n) : storableName(n);
-      if (!keep) continue;
-      if (loc === "body" ? safeBodyPath(n) : safeName(n)) safe.push(keep); else held.push(keep);
+      if (keep && !kept.includes(keep)) kept.push(keep);
     }
-    if (safe.length) clean[loc] = safe;
-    if (held.length) (moved.required ||= {})[loc] = held;
-    if (safe.length || held.length) all.required[loc] = [...safe, ...held];
+    if (kept.length) req[loc] = kept;
   }
   // An absent contract carries no required names; one that arrives with them
   // is not what we wrote.
-  if (state === "absent" && (Object.keys(clean).length || moved.required)) return null;
-  const optional = {};
+  if (state === "absent" && Object.keys(req).length) return null;
   if (v.length === 4) {
     if (!isRecord(v[3])) return null;
     for (const loc of OPTIONAL_LOCATIONS) {
       const names = Array.isArray(v[3][loc]) ? v[3][loc] : null;
       if (!names) continue;
-      const safe = [], held = [];
+      const kept = [];
       for (const n of names.slice(0, MAX_PER_LOCATION)) {
         if (budget <= 0) break;
         budget--;
         const keep = storableName(n);
-        if (!keep || (clean[loc] || []).includes(keep) || (moved.required?.[loc] || []).includes(keep)) continue;
-        if (safeName(keep)) safe.push(keep); else held.push(keep);
+        if (!keep || (req[loc] || []).includes(keep) || kept.includes(keep)) continue;
+        kept.push(keep);
       }
-      if (safe.length) optional[loc] = safe;
-      if (held.length) (moved.optional ||= {})[loc] = held;
-      if (safe.length || held.length) all.optional[loc] = [...safe, ...held];
+      if (kept.length) opt[loc] = kept;
     }
   }
-  let count = 0;
-  for (const g of Object.values(moved)) for (const list of Object.values(g)) count += list.length;
-  const env = count ? sellerProvided({ fields: moved }) : null;
+  const fields = {
+    ...(Object.keys(req).length ? { required: req } : {}),
+    ...(Object.keys(opt).length ? { optional: opt } : {}),
+  };
+  const env = Object.keys(fields).length ? sellerProvided({ fields }) : null;
+  const count = env ? countFields(env.fields) : 0;
   return [
-    { state, source, required: clean, ...(Object.keys(optional).length ? { optional } : {}), ...(count ? { fieldsInSellerProvided: count } : {}), ...(env ? { sellerProvided: env } : {}), runtimeVerified: false },
-    { state, required: all.required, optional: all.optional },
+    { state, source, ...(count ? { fieldsInSellerProvided: count, sellerProvided: env } : {}), runtimeVerified: false },
+    { state, required: req, optional: opt },
   ];
+}
+const countFields = (f) => {
+  let n = 0;
+  for (const g of Object.values(isRecord(f) ? f : {})) for (const list of Object.values(isRecord(g) ? g : {})) if (Array.isArray(list)) n += list.length;
+  return n;
+};
+
+/** The field names a SERVED request contract carries (in its sellerProvided
+ *  envelope), as { required: { loc: [names] }, optional: { loc: [names] } }:
+ *  every name held to the identifier charset again. A reader of a served row
+ *  (route-execute, the decision export, the seller sweep) takes its names
+ *  here, never from a visible field. */
+export function requestContractFields(c) {
+  const out = { required: {}, optional: {} };
+  const f = isRecord(c) && isRecord(c.sellerProvided) && isRecord(c.sellerProvided.fields) ? c.sellerProvided.fields : null;
+  if (!f) return out;
+  for (const group of ["required", "optional"]) {
+    const g = isRecord(f[group]) ? f[group] : {};
+    for (const loc of group === "required" ? [...LOCATIONS, "body"] : OPTIONAL_LOCATIONS) {
+      if (!Array.isArray(g[loc])) continue;
+      const kept = g[loc].filter((n) => (loc === "body" && group === "required" ? storableBodyPath(n) : storableName(n)) !== null).slice(0, MAX_PER_LOCATION);
+      if (kept.length) out[group][loc] = kept;
+    }
+  }
+  return out;
 }
 
 /** Screen a stored row's contract now (memoized on its tuple), so the first

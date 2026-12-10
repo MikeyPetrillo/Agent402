@@ -39,15 +39,15 @@ ok(pathPresent(JSON.parse('{"__proto__":{"x":1}}'), "x") === false, "and a proto
 __resetObservationsForTest();
 obs({ data: { attributes: { k: 1 } } });
 let o = deliveryObservation(SELLER, "POST", ROUTE);
-ok(o.calls === 1 && o.kept === 1 && o.keptRate === 1 && o.lastMissing.length === 0,
+ok(o.calls === 1 && o.kept === 1 && o.keptRate === 1 && o.lastMissingCount === 0 && o.sellerProvided === undefined && o.lastMissing === undefined,
   "a response containing every promised path is recorded as kept");
 
 obs({ data: { other: 1 } });
 o = deliveryObservation(SELLER, "POST", ROUTE);
 ok(o.calls === 2 && o.kept === 1 && o.keptRate === 0.5,
   `a response missing a promised path lowers the rate (got ${o.keptRate})`);
-ok(o.lastMissing.join(",") === "data.attributes",
-  `and names WHICH promise was broken (got ${o.lastMissing})`);
+ok((o.sellerProvided?.fields || []).join(",") === "data.attributes" && o.sellerProvided.untrusted === true && o.lastMissingCount === 1 && o.lastMissing === undefined,
+  `and names WHICH promise was broken, in the sellerProvided envelope only (got ${JSON.stringify(o)})`);
 
 // --- restraint: the payload is the buyer's, not ours -----------------------
 {
@@ -138,8 +138,8 @@ ok(o.lastMissing.join(",") === "data.attributes",
   ok(o !== null, "a paid external call reaches the observer at all");
   ok(o && o.calls === 1 && o.kept === 0,
     "a seller that broke its own promise is recorded as not kept");
-  ok(o && o.lastMissing.join(",") === "data.attributes",
-    `and the broken promise is named (got ${o && o.lastMissing})`);
+  ok(o && (o.sellerProvided?.fields || []).join(",") === "data.attributes" && o.lastMissing === undefined,
+    `and the broken promise is named in the envelope (got ${JSON.stringify(o)})`);
   ok(Object.keys(deliveryProjection(EXT.seller, "POST", EXT.route)).length === 1,
     "the same (origin, method, route) the index projects on reads it back - record and read agree on the key");
 }
@@ -151,7 +151,10 @@ ok(o.lastMissing.join(",") === "data.attributes",
 {
   const { readFileSync } = await import("node:fs");
   const { resolvedCandidateOf } = await import("../src/sor-candidates.js");
-  const c = resolvedCandidateOf({ seller: "https://ext.example", slug: "zk", url: "https://ext.example/api/zk", method: "POST", route: "/api/zk", responseContract: { guaranteedPaths: ["data.attributes"] } });
+  // The row as /api/route serves it: the paths ride in the contract's sellerProvided envelope.
+  const { unpackResponseContract } = await import("../src/response-contract.js");
+  const served = unpackResponseContract({ responseContract: ["declared", 1, 1, ["data.attributes"]] });
+  const c = resolvedCandidateOf({ seller: "https://ext.example", slug: "zk", url: "https://ext.example/api/zk", method: "POST", route: "/api/zk", responseContract: served });
   ok(c.guaranteedPaths.join(",") === "data.attributes",
     "resolveExternalSeller passes the declared paths to the paid call, or there is nothing to verify");
   ok(c.route === "/api/zk",

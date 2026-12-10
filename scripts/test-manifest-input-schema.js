@@ -6,12 +6,15 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import assert from "node:assert/strict";
 process.env.X402_INDEX_CRAWL = "off";
 const { normaliseManifestTools, mergeManifestIntoTools } = await import("../src/x402-index.js");
-const { requestContractProjection, requestContractFromInputSchema, packRequestContract, unpackRequestContract } = await import("../src/request-contract.js");
+const { requestContractProjection, requestContractFromInputSchema, packRequestContract, unpackRequestContract, requestContractFields } = await import("../src/request-contract.js");
 
 let n = 0;
 const ok = (c, m) => { n++; assert.ok(c, m); console.log(`ok - ${m}`); };
 const O = "https://seller.example.com";
-const contract = (t) => requestContractProjection(t).requestContract;
+const served = (t) => requestContractProjection(t).requestContract;
+// The served contract names its fields only in its sellerProvided envelope:
+// read back as the old { state, source, required, optional } view for these checks.
+const contract = (t) => { const c = served(t); if (!c) return c; const f = requestContractFields(c); return { ...c, required: f.required, ...(Object.keys(f.optional).length ? { optional: f.optional } : {}) }; };
 
 // snake_case, as issue #1503's manifest publishes it
 const snake = normaliseManifestTools({ resources: [
@@ -21,7 +24,7 @@ const snake = normaliseManifestTools({ resources: [
 ] }, O);
 const byRoute = Object.fromEntries(snake.map((t) => [t.route, t]));
 const q = contract(byRoute["/v1/quote"]);
-ok(q && q.source === "seller_manifest" && q.state === "declared" && JSON.stringify(q.required) === JSON.stringify({ body: ["ticker", "opts", "opts.window"] }), `a POST route's input_schema becomes its required body fields (${JSON.stringify(q)})`);
+ok(q && q.source === "seller_manifest" && q.state === "declared" && served(byRoute["/v1/quote"]).required === undefined && JSON.stringify(q.required) === JSON.stringify({ body: ["ticker", "opts", "opts.window"] }), `a POST route's input_schema becomes its required body fields (${JSON.stringify(q)})`);
 const l = contract(byRoute["/v1/lookup"]);
 ok(l && JSON.stringify(l.required) === JSON.stringify({ query: ["q"] }), "a GET route's required names are query parameters");
 ok(!contract(byRoute["/v1/free-form"]), "a null input_schema declares nothing (unknown, not absent)");

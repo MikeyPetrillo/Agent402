@@ -8,7 +8,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { serverSource } from "./lib/server-source.js";
-const { requestContractOf, packRequestContract, unpackRequestContract, safeName } = await import("../src/request-contract.js");
+const { requestContractOf, packRequestContract, unpackRequestContract, storableName, requestContractFields } = await import("../src/request-contract.js");
 const { probeBodyFor } = await import("../src/x402-live-quote.js");
 
 let n = 0;
@@ -16,8 +16,8 @@ const ok = (c, m) => { n++; assert.ok(c, m); };
 const clean = () => ({}).creditsSettling === undefined && ({}).tempoSettling === undefined && ({}).stripeSettling === undefined;
 
 // 1. the names are refused at the source
-for (const name of ["__proto__", "constructor", "prototype"]) ok(safeName(name) === null, `safeName refuses ${name}`);
-ok(safeName("user_id") === "user_id", "ordinary names still pass");
+for (const name of ["__proto__", "constructor", "prototype"]) ok(storableName(name) === null, `storableName refuses ${name}`);
+ok(storableName("user_id") === "user_id", "ordinary names still pass");
 
 // 2. the exact crafted operation from the review
 const op = JSON.parse('{"requestBody":{"content":{"application/json":{"schema":{"type":"object","required":["__proto__","url"],"properties":{"__proto__":{"type":"object","required":["creditsSettling"]},"url":{"type":"string"}}}}}}}');
@@ -31,7 +31,7 @@ ok(body === '{"url":"https://example.com"}', `the ordinary field survives (${bod
 const forged = { requestContract: ["declared", { body: ["__proto__.creditsSettling", "constructor.prototype.tempoSettling", "a.b"] }] };
 probeBodyFor(forged);
 ok(clean(), "a forged cached contract does not pollute Object.prototype");
-ok(unpackRequestContract(forged)?.required?.body?.every((p) => !/__proto__|constructor|prototype/.test(p)), "unpacking drops the reserved segments too");
+ok(((b) => b.join() === "a.b" && b.every((p) => !/__proto__|constructor|prototype/.test(p)))(requestContractFields(unpackRequestContract(forged)).required.body || []), "unpacking drops the reserved segments too");
 
 // 4. the gate reads own, strictly-true flags only
 const src = serverSource();

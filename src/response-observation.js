@@ -19,6 +19,8 @@
 // there. A seller who declares nothing is never observed at all - there is no
 // promise to check, and "what did this response contain" is not our question to
 // ask.
+import { storableBodyPath } from "./field-name.js";
+import { sellerProvided } from "./listing-text.js";
 
 const MAX_ROUTES = 5000;          // bounded like every other crawl-side map
 const MAX_PATHS_PER_ROUTE = 64;   // matches the contract's own path cap
@@ -180,6 +182,8 @@ export function observeDelivery({ origin, method, route, guaranteedPaths, body, 
 export function deliveryObservation(origin, method, route) {
   const rec = store.get(key(origin, method, route));
   if (!rec || !(rec.calls || rec.unverifiable)) return null;
+  const missing = Array.isArray(rec.lastMissing) ? rec.lastMissing.filter((p) => typeof p === "string" && storableBodyPath(p) !== null) : [];
+  const env = missing.length ? sellerProvided({ fields: missing }) : null;
   return {
     calls: rec.calls,
     kept: rec.kept,
@@ -190,7 +194,11 @@ export function deliveryObservation(origin, method, route) {
     // Calls whose answer ran past our read limit in a form that cannot be
     // judged (counted apart from calls, never as kept).
     unverifiable: rec.unverifiable || 0,
-    lastMissing: rec.lastMissing,
+    // The paths the last judged call did not carry are the seller's own
+    // words: counted here, named only inside the sellerProvided envelope
+    // (labeled seller-provided, fenced as data), never as a visible value.
+    lastMissingCount: missing.length,
+    ...(env ? { sellerProvided: env } : {}),
     lastSeenAt: new Date(rec.lastSeenAt).toISOString(),
   };
 }

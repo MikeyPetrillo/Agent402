@@ -8,13 +8,12 @@
 // column an older build wrote never keeps serving words the new rules refuse.
 // scripts/test-listing-serve-version.js pins a digest of the rule sources
 // beside the version, so a change to them fails there until this is raised.
-export const LISTING_SERVE_VERSION = 7;
+export const LISTING_SERVE_VERSION = 8;
 // The sources the version stands for (scripts/test-listing-serve-version.js).
 export const LISTING_SERVE_SOURCES = Object.freeze([
   "src/listing-text.js",
   "src/listing-screen.js",
   "src/field-name.js",
-  "src/field-vocabulary.js",
   "src/payee-address.js",
   "src/request-contract.js",
   "src/response-contract.js",

@@ -18,6 +18,9 @@ import { BasePlanner, runPlan } from "../services/decide/base-planner.js";
 import { localToolRow, remoteToolRow, embedText } from "../src/decide/tool-rows.js";
 import { decideConfig } from "../src/decide/config.js";
 import { DIMS } from "../services/decide/vectors.js";
+// A request contract as the index serves it: its names only in its
+// sellerProvided envelope (src/request-contract.js unpackTuple's shape).
+const servedContract = (state, required = {}) => ({ state, ...(Object.keys(required).length ? { sellerProvided: { untrusted: true, fields: { required } } } : {}) });
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log("ok -", m); } else { fail++; console.log("FAIL -", m); } };
@@ -135,7 +138,7 @@ function makeRow(i, version = 0) {
   const req = Object.keys(props);
   return remoteToolRow({ seller: `https://${seller}`, route: `/v1/x${i}`, method, slug: `x${i}`, name, description: desc, category: CATEGORIES[Math.floor(r() * CATEGORIES.length)],
     price: Math.round((0.0005 + r() * r() * 2) * 10000) / 10000, networks: NETS.filter(() => r() < 0.35), health: r() < 0.5 ? Math.round(r() * 100) / 100 : undefined },
-  { requestContract: { state: pick(["declared", "partial", "unknown", "absent"]), required: { [r() < 0.5 ? "body" : "query"]: req } }, lastLiveAt: r() < 0.7 ? NOW - Math.floor(r() * 4e8) : null, mppOrigins: new Set(r() < 0.2 ? [`https://${seller}`] : []), executable: r() < 0.8 });
+  { requestContract: servedContract(pick(["declared", "partial", "unknown", "absent"]), { [r() < 0.5 ? "body" : "query"]: req }), lastLiveAt: r() < 0.7 ? NOW - Math.floor(r() * 4e8) : null, mppOrigins: new Set(r() < 0.2 ? [`https://${seller}`] : []), executable: r() < 0.8 });
 }
 
 function vecFor(i) {
