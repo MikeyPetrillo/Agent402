@@ -140,5 +140,30 @@ setPropagationAsk(null);
   setDnsResolveLegs(null);
 }
 
+// The host's resolver also serves the platform's private zone: a public name
+// whose CNAME leads there must not read a private address back through it.
+// An A or AAAA answer of the host's resolver that holds a private address is
+// asked of the public resolvers instead, which answer what the internet sees.
+{
+  const { dnsLookup } = await import("../src/tools/dns.js");
+  const viaHost = (name, type) => { asked.push(`host ${type} ${name}`); return Promise.resolve(type === "AAAA" ? ["fd12::9"] : type === "A" ? ["10.9.9.9"] : ["db.internal"]); };
+  setDnsResolveLegs({ host: viaHost, public: noSuchName, hedgeMs: 5_000 });
+  const a = await errOf(() => dnsLookup("leak.attacker.example.com", "A"));
+  ok(a.value && a.value.records.length === 0, `a private A answer from the host's resolver is not read back (${JSON.stringify(a.value?.records ?? a.err?.message)})`);
+  const a6 = await errOf(() => dnsLookup("leak.attacker.example.com", "AAAA"));
+  ok(a6.value && a6.value.records.length === 0, `a private AAAA answer from the host's resolver is not read back (${JSON.stringify(a6.value?.records ?? a6.err?.message)})`);
+  const pubAnswer = (name, type) => { asked.push(`public ${type} ${name}`); return Promise.resolve(type === "A" ? ["10.1.2.3"] : []); };
+  setDnsResolveLegs({ host: viaHost, public: pubAnswer, hedgeMs: 5_000 });
+  const p = await errOf(() => dnsLookup("split.example.com", "A"));
+  ok(JSON.stringify(p.value?.records) === JSON.stringify(["10.1.2.3"]), `(control) a private address the public resolvers publish is answered as they publish it (${JSON.stringify(p.value?.records)})`);
+  setDnsResolveLegs({ host: answering(["93.184.216.34"]), public: noSuchName, hedgeMs: 5_000 });
+  const g = await errOf(() => dnsLookup("example.com", "A"));
+  ok(JSON.stringify(g.value?.records) === JSON.stringify(["93.184.216.34"]), `(control) a public answer from the host's resolver is answered (${JSON.stringify(g.value?.records)})`);
+  setDnsResolveLegs({ host: viaHost, public: noSuchName, hedgeMs: 5_000 });
+  const c = await errOf(() => dnsLookup("leak.attacker.example.com", "CNAME"));
+  ok(JSON.stringify(c.value?.records) === JSON.stringify(["db.internal"]), "(control) a CNAME answer is the name the zone published, answered as is");
+  setDnsResolveLegs(null);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
