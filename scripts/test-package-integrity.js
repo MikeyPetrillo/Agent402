@@ -94,10 +94,28 @@ function rangeAdmits(range, version) {
 
 // Packages whose agent402-client floor is above the supported client
 // (SUPPORTED_CLIENT_MIN, scripts/lib/client-floor.js), each with the client
-// export that needs it and the first release that ships it. None today:
-// agent402-worker-functions imports evmKeyOrNull, first shipped in 0.12.0,
-// which the supported client already carries.
-const CLIENT_FLOORS = {};
+// API that needs it and the first release that ships it: an export it imports
+// (`needs`), or a constructor option it hands the client (`option`). The JS
+// adapters hand the client `mppClient`, which 0.15.0 is the first to take (an
+// earlier client ignores it and pays MPP through the payment fetch).
+const MPP_CLIENT_FLOOR = Object.freeze({ option: "mppClient", from: "0.15.0" });
+const CLIENT_FLOORS = {
+  "agent402-action-provider": MPP_CLIENT_FLOOR,
+  "agent402-actions-plugin": MPP_CLIENT_FLOOR,
+  "agent402-messages-tools": MPP_CLIENT_FLOOR,
+  "agent402-function-tools": MPP_CLIENT_FLOOR,
+  "agent402-function-calling": MPP_CLIENT_FLOOR,
+  "agent402-agent-loop-tools": MPP_CLIENT_FLOOR,
+  "agent402-worker-functions": MPP_CLIENT_FLOOR,
+};
+/** True when `src` imports `needs` from agent402-client, or hands `option` to a `new Agent402({ ... })`. */
+export function usesClientApi(src, floor) {
+  if (floor.needs) return new RegExp(`import\\s*\\{[^}]*\\b${floor.needs}\\b[^}]*\\}\\s*from\\s*["']agent402-client["']`).test(src);
+  const opt = new RegExp(`\\b${floor.option}\\b`);
+  return [...src.matchAll(/new Agent402\(\{/g)].some((m) => { const close = src.indexOf("})", m.index); return close > 0 && opt.test(src.slice(m.index, close)); });
+}
+// Controls: the option inside a construction is read; one only in a comment beside it is not.
+ok(usesClientApi("const c = new Agent402({ baseUrl, mppClient, maxPerCallUsd });", MPP_CLIENT_FLOOR) && !usesClientApi("// mppClient\nconst c = new Agent402({ baseUrl });", MPP_CLIENT_FLOOR), "control: a client option counts only inside new Agent402({ ... })");
 
 /** Direct `./relative` imports (static or dynamic) out of a single file's source. */
 function directImports(filePath) {
@@ -162,9 +180,10 @@ for (const d of dirs) {
   const mainSrc = existsSync(join(ROOT, d, main)) ? readFileSync(join(ROOT, d, main), "utf8") : "";
   const floor = CLIENT_FLOORS[name];
   if (clientRange && floor) {
-    const importsIt = new RegExp(`import\\s*\\{[^}]*\\b${floor.needs}\\b[^}]*\\}\\s*from\\s*["']agent402-client["']`).test(mainSrc);
+    const importsIt = usesClientApi(mainSrc, floor);
+    const what = floor.needs ? `imports ${floor.needs} from agent402-client` : `hands agent402-client the ${floor.option} option`;
     ok(importsIt && rangeFloor(clientRange) === floor.from && compareVersions(floor.from, SUPPORTED_CLIENT_MIN) > 0,
-      `${name}: imports ${floor.needs} from agent402-client, so its range "${clientRange}" starts at ${floor.from}${importsIt ? "" : " (it no longer imports it: drop the CLIENT_FLOORS entry and use the shared floor)"}`);
+      `${name}: ${what}, so its range "${clientRange}" starts at ${floor.from}${importsIt ? "" : " (it no longer does: drop the CLIENT_FLOORS entry and use the shared floor)"}`);
   } else if (clientRange) {
     ok(rangeFloor(clientRange) === SUPPORTED_CLIENT_MIN,
       `${name}: its agent402-client range "${clientRange}" starts at the supported client ${SUPPORTED_CLIENT_MIN}`);

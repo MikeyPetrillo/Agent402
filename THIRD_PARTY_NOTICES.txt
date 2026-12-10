@@ -968,16 +968,16 @@ Other published npm packages
 These bundle no third-party code. Their dependencies are installed by the user's own package manager under each dependency's own license.
 
   agent402-action-provider (MIT)
-    dependencies: agent402-client >=0.13.0 <1.0.0
+    dependencies: agent402-client >=0.15.0 <1.0.0
     peer dependencies: @coinbase/agentkit >=0.10.0 <1, @x402/evm >=2.0.0 <3, @x402/fetch >=2.0.0 <3, zod >=3.23.0 <5
   agent402-stream-tools (MIT)
     dependencies: none
     peer dependencies: ai >=3 <8, zod >=3 <5
   agent402-messages-tools (MIT)
-    dependencies: agent402-client >=0.13.0 <1.0.0
+    dependencies: agent402-client >=0.15.0 <1.0.0
     peer dependencies: none
   agent402-actions-plugin (MIT)
-    dependencies: agent402-client >=0.13.0 <1.0.0
+    dependencies: agent402-client >=0.15.0 <1.0.0
     peer dependencies: @x402/evm >=2.0.0 <3, @x402/fetch >=2.0.0 <3, viem >=2.0.0 <3
   agent402-dev-kit-tools (MIT)
     dependencies: none
@@ -986,19 +986,19 @@ These bundle no third-party code. Their dependencies are installed by the user's
     dependencies: none
     peer dependencies: @langchain/core >=0.3 <2, zod >=3 <5
   agent402-function-tools (MIT)
-    dependencies: agent402-client >=0.13.0 <1.0.0
+    dependencies: agent402-client >=0.15.0 <1.0.0
     peer dependencies: llamaindex >=0.12.0 <1
   agent402-runner-tools (MIT)
     dependencies: none
     peer dependencies: @openai/agents >=0.0.1 <1
   agent402-function-calling (MIT)
-    dependencies: agent402-client >=0.13.0 <1.0.0
+    dependencies: agent402-client >=0.15.0 <1.0.0
     peer dependencies: none
   agent402-agent-loop-tools (MIT)
-    dependencies: agent402-client >=0.13.0 <1.0.0
+    dependencies: agent402-client >=0.15.0 <1.0.0
     peer dependencies: @strands-agents/sdk >=1 <2, zod >=3 <5
   agent402-worker-functions (MIT)
-    dependencies: agent402-client >=0.13.0 <1.0.0
+    dependencies: agent402-client >=0.15.0 <1.0.0
     peer dependencies: @virtuals-protocol/game >=0.1.14 <0.2, @x402/evm >=2.0.0 <3, @x402/fetch >=2.0.0 <3, viem >=2.0.0 <3
   agent402-client (MIT)
     dependencies: none
