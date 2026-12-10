@@ -40,14 +40,42 @@ const DOCS = ["README.md", "client/README.md", "wiki/Paying-with-MPP.md", "wiki/
 const SOURCES = ["src/integration-pages.js", "src/how-to-pay.js", "src/learn.js", "src/mpp-flagship.js", "src/skill-md.js"];
 const blocks = DOCS.flatMap((f) => mppBlocks(read(f)).map((code) => ({ file: f, code })));
 ok(DOCS.every((f) => blocks.some((b) => b.file === f)), `each doc publishes an mppx block (${DOCS.filter((f) => !blocks.some((b) => b.file === f)).join(", ") || "all four"})`);
-const calls = [...blocks.flatMap((b) => evmChargeCalls(b.code).map((args) => ({ file: b.file, args }))), ...SOURCES.flatMap((f) => evmChargeCalls(read(f)).map((args) => ({ file: f, args })))];
-ok(calls.length >= 9 && [...DOCS, ...SOURCES].every((f) => calls.some((c) => c.file === f)), `every file's evm.charge call is read (${calls.length} calls)`);
+// Framework adapter READMEs: their mppx block builds the adapter's tools with
+// an mppClient and makes no paid call, so it is not run against the server.
+// Its evm.charge call is held to every check below, it compiles, and each
+// name it imports is an export of mppx, viem or that adapter's own package.
+const ADAPTER_DOCS = ["adapters/anthropic-tools/README.md", "adapters/eliza/README.md", "adapters/llamaindex/README.md", "adapters/openai-tools/README.md", "adapters/strands/README.md"];
+const adapterBlocks = ADAPTER_DOCS.flatMap((f) => mppBlocks(read(f)).map((code) => ({ file: f, code })));
+ok(ADAPTER_DOCS.every((f) => adapterBlocks.some((b) => b.file === f)), `each adapter README publishes an mppx block (${ADAPTER_DOCS.filter((f) => !adapterBlocks.some((b) => b.file === f)).join(", ") || "all five"})`);
+{
+  const bad = [];
+  for (const { file, code } of adapterBlocks) {
+    const dir = file.replace(/README\.md$/, "");
+    const pkg = JSON.parse(read(`${dir}package.json`));
+    // The adapter's exports read from its source (its agent402-client
+    // dependency is not installed at the repo root, so it is not imported).
+    const src = read(`${dir}${pkg.main || "index.js"}`);
+    const own = Object.fromEntries([
+      ...[...src.matchAll(/^export\s+(?:async\s+)?(?:function\*?|const|let|class)\s+([A-Za-z_$][\w$]*)/gm)].map((m) => m[1]),
+      ...[...src.matchAll(/^export\s*\{([^}]*)\}/gm)].flatMap((m) => m[1].split(",").map((x) => x.trim().split(/\s+as\s+/).pop()).filter(Boolean)),
+    ].map((n) => [n, true]));
+    const mods = { "mppx/client": mppxClient, "viem/accounts": viemAccounts, [pkg.name]: own };
+    for (const [, names, mod] of code.matchAll(/^import\s*\{([^}]*)\}\s*from\s*"([^"]+)";?/gm)) {
+      if (!mods[mod]) { bad.push(`${file}: imports ${mod}`); continue; }
+      for (const n of names.split(",").map((x) => x.trim()).filter(Boolean)) if (!(n in mods[mod])) bad.push(`${file}: ${mod} has no export ${n}`);
+    }
+    try { new (async () => {}).constructor(code.replace(/^import\s.*$/gm, "").replace(/^export\s+/gm, "")); } catch (e) { bad.push(`${file}: does not compile (${String(e.message).slice(0, 60)})`); }
+  }
+  ok(bad.length === 0, `each adapter README's mppx block compiles and imports only real exports (${bad.join("; ") || "all do"})`);
+}
+const calls = [...[...blocks, ...adapterBlocks].flatMap((b) => evmChargeCalls(b.code).map((args) => ({ file: b.file, args }))), ...SOURCES.flatMap((f) => evmChargeCalls(read(f)).map((args) => ({ file: f, args })))];
+ok(calls.length >= 9 && [...DOCS, ...ADAPTER_DOCS, ...SOURCES].every((f) => calls.some((c) => c.file === f)), `every file's evm.charge call is read (${calls.length} calls)`);
 // A file that gains an evm.charge snippet is read here too: every tracked file
 // outside scripts/ and the package test that names the call is on a list above.
 {
   const { execFileSync } = await import("node:child_process");
   const tracked = execFileSync("git", ["grep", "-l", "evm\\.charge(", "--", ".", ":!scripts", ":!client/test.js"], { cwd: new URL("..", import.meta.url), encoding: "utf8" }).split("\n").filter(Boolean).sort();
-  const listed = [...DOCS, ...SOURCES].sort();
+  const listed = [...DOCS, ...ADAPTER_DOCS, ...SOURCES].sort();
   ok(JSON.stringify(tracked) === JSON.stringify(listed), `every tracked file that publishes an evm.charge call is read by this suite (unlisted: ${tracked.filter((f) => !listed.includes(f)).join(", ") || "none"}; gone: ${listed.filter((f) => !tracked.includes(f)).join(", ") || "none"})`);
 }
 const noCurrencies = calls.filter((c) => !/\bcurrencies\s*:\s*\[[^\]]*evm\.assets\.base\.USDC[^\]]*\]/.test(c.args));
