@@ -2249,34 +2249,6 @@ export function whoisAnswerOf(domain, data, nowMs = Date.now()) {
   };
 }
 
-const WHOIS_NOT_FOUND = Symbol("whois-not-found");
-export const WHOIS_NOT_FOUND_NOTE = "The registry's RDAP service holds no registration for this name at checkedAt.";
-export const WHOIS_UNDER_NOTE = "The registry's RDAP service holds no registration under this exact name at checkedAt; a name under a registered domain (www.example.com) is not listed on its own, so check the registrable domain.";
-/** The whois answer when the registry's RDAP service says it holds no
- *  registration for `domain`: an answer in the registered shape, every
- *  computed fact null. A name of two labels is not registered (false); a
- *  longer one may be a name under a registration, so it reads null. */
-export function whoisNotFoundAnswerOf(domain, nowMs = Date.now()) {
-  const under = domain.split(".").length > 2;
-  return {
-    domain,
-    registered: under ? null : false,
-    ageDays: null,
-    daysToExpiry: null,
-    dnssec: null,
-    transferLocked: null,
-    registrar: null,
-    created: null,
-    updated: null,
-    expires: null,
-    status: null,
-    nameservers: null,
-    source: "RDAP",
-    checkedAt: new Date(nowMs).toISOString(),
-    note: under ? WHOIS_UNDER_NOTE : WHOIS_NOT_FOUND_NOTE,
-  };
-}
-
 async function rdapAuthoritativeBase(tld) {
   const now = Date.now();
   if (!rdapBootstrap.map || now - rdapBootstrap.at >= RDAP_BOOTSTRAP_TTL_MS) {
@@ -2541,13 +2513,7 @@ const networkTools = [
             const typed = Boolean(res.headers.get("content-type"));
             const len = Number(res.headers.get("content-length"));
             const body = typed ? "x" : Number.isFinite(len) && len > 1024 ? "x" : (await res.text().catch(() => "x")).slice(0, 1024);
-            if (rdapSaysNotFound(res.status, res.headers.get("content-type"), body)) {
-              // A registry's own "not registered" is an answer (whoisNotFoundAnswerOf).
-              // The redirector's own 404 (no registry it can send the name to) is not.
-              const at = (() => { try { return new URL(res.url || url).host; } catch { return new URL(url).host; } })();
-              if (at === "rdap.org") throw Object.assign(new Error("No RDAP registry answers for this domain's TLD"), { statusCode: 404 });
-              return { [WHOIS_NOT_FOUND]: true };
-            }
+            if (rdapSaysNotFound(res.status, res.headers.get("content-type"), body)) throw Object.assign(new Error("Domain not found in RDAP"), { statusCode: 404 });
             throw Object.assign(new Error("RDAP upstream answered HTTP 404 without an RDAP body (registry server unavailable)"), { statusCode: 502, upstreamStatus: 404 });
           }
           if (!res.ok) throw Object.assign(new Error(`RDAP returned HTTP ${res.status}`), { statusCode: 502, upstreamStatus: res.status });
@@ -2568,7 +2534,7 @@ const networkTools = [
           lastErr = null;
           break;
         } catch (err) {
-          // The redirector knows no registry for the TLD: no other path asks one.
+          // A 404 is an authoritative "unregistered" — an answer, not an outage.
           if (err.statusCode === 404) throw err;
           // Our own pacing or daily ceiling: the redirector would reach the
           // same registry, so it is not asked in its place.
@@ -2587,7 +2553,6 @@ const networkTools = [
           : `RDAP lookup failed: ${lastErr?.message}`;
         throw Object.assign(new Error(why), { statusCode: 502 });
       }
-      if (data[WHOIS_NOT_FOUND]) return whoisNotFoundAnswerOf(domain);
       return whoisAnswerOf(domain, data);
     },
   },

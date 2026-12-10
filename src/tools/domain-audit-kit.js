@@ -319,10 +319,6 @@ export async function probeDomain(domain, { pro = false } = {}) {
 // are read from DNS).
 export function registrationLine(whois) {
   if (!whois) return "WHOIS probe unavailable.";
-  // whois answers a name its registry does not hold in the same shape
-  // (registered false, or null for a longer name), every fact null.
-  if (whois.registered === false) return "REGISTRATION (from the registry's RDAP service): the registry holds no registration for this domain.";
-  if (whois.registered === null) return "REGISTRATION (from the registry's RDAP service): the registry holds no registration under this exact name; it may be a name under a registered domain.";
   const n = (v) => (Number.isInteger(v) ? v : null);
   const age = n(whois.ageDays), left = n(whois.daysToExpiry);
   return `REGISTRATION (computed from the registry's RDAP record): domain age ${age == null ? "unknown" : `${age} days`}; ${left == null ? "days to expiry unknown" : left < 0 ? `registration expired ${-left} days ago` : `expires in ${left} days`}; transfer lock ${whois.transferLocked == null ? "unknown" : whois.transferLocked ? "on" : "OFF"}; DNSSEC per RDAP ${whois.dnssec == null ? "unknown" : whois.dnssec ? "signed" : "unsigned"}.`;
