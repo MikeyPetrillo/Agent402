@@ -38,6 +38,7 @@ const DAY_MS = 86_400_000;
  */
 export function createRegistryLimits({ paceMs = PACE_MS, dailyMax = () => registryDailyMax(), now = () => Date.now() } = {}) {
   const nextSlot = new Map(); // host -> wall-clock ms its next lookup may leave
+  const lastLeft = new Map(); // host -> wall-clock ms its last lookup actually left
   const days = new Map(); // host -> { day, count }
   const maxNow = () => (typeof dailyMax === "function" ? dailyMax() : dailyMax);
 
@@ -69,6 +70,16 @@ export function createRegistryLimits({ paceMs = PACE_MS, dailyMax = () => regist
     nextSlot.set(host, slot + paceMs);
     if (nextSlot.size > 500) for (const [h, at] of nextSlot) { if (at < t) nextSlot.delete(h); }
     if (slot > t) await new Promise((r) => setTimeout(r, slot - t));
+    // A timer that fired late moved this lookup's leave time, not the next
+    // one's slot: the gap is held to the time each one actually leaves, so a
+    // late wake never sends two lookups closer than paceMs.
+    for (let gap = (lastLeft.get(host) ?? -Infinity) + paceMs - Date.now(); gap > 0; gap = (lastLeft.get(host) ?? -Infinity) + paceMs - Date.now()) {
+      await new Promise((r) => setTimeout(r, gap));
+    }
+    const left = Date.now();
+    lastLeft.set(host, left);
+    if ((nextSlot.get(host) || 0) < left + paceMs) nextSlot.set(host, left + paceMs);
+    if (lastLeft.size > 500) for (const [h, at] of lastLeft) { if (at + paceMs < left) lastLeft.delete(h); }
   }
 
   /** Take one lookup's place for `host`: the daily ceiling first, then the
