@@ -428,6 +428,9 @@ h1, h2, h3, h4, h5, h6, dt, th, td, label, legend, summary, button, .btn, [class
 /* A token longer than its line (an address, a hash) breaks rather than running off the page; break-word leaves a
    table column's minimum alone, so names in cells stay whole. */
 body { overflow-wrap: break-word; }
+/* Code, keyboard and sample text read in the brand mono on every platform (DESIGN.md "Type"); the bare monospace
+   default is a different face on each system, so a line holding a code name would break differently on each. */
+:where(code, kbd, samp) { font-family: var(--font-mono); }
 .ml-measure { max-width: 76ch; }
 /* Notes a page shares with its siblings (legends, scope caveats): one collapsed block per page. */
 .ml-notes { margin: 18px 0 0; border-top: 1px solid var(--hairline); border-bottom: 1px solid var(--hairline); }

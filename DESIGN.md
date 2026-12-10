@@ -239,6 +239,12 @@ first, plus the pages its `PINNED` list names for shapes a sample by length miss
 a ratchet: `scripts/wrap-baseline.json` holds what each page has today, a count over it fails, a
 page it does not name is held to zero, and it only shrinks (`WRAP_BASELINE_WRITE=1` writes the
 lower counts; no count may exceed main's copy).
+- **One layout on every platform**: the counts hold on the Linux CI runner and on a Mac alike. The
+  guard launches Chromium with unhinted glyph advances (`--font-render-hinting=none`; Linux hinting
+  rounds each advance to a whole pixel), inline `code`, `kbd` and `samp` read in `--font-mono`
+  (never the system's own monospace), a balanced block counts as early only when its words fit
+  with a pixel to spare, and the page is measured once `<html data-wrap-passes="done">` says the
+  site-chrome.js passes have finished (a page that never says so fails at the page deadline).
 - **Lines are shaped by CSS**: every block wraps with `text-wrap-style: pretty` (inherited from
   the body), and headings, table cells and short labels (buttons, chips, kickers, `th`, `dt`,
   `label`) with `balance`. No script measures a line or binds a tail to a width, so no line ends short to hold
