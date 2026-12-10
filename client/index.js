@@ -234,15 +234,16 @@ function markOutcomeUnknown(e, slug, heldUsd, { seen = true, credits = false } =
 }
 
 // A pre-wrapped payment fetch with no x402Client is the one mode where this
-// client never sees the payment that is signed. Under a cap it pays only a 402
-// that carries an MPP challenge, held to that challenge's own amount (and to
-// every other option the 402 names); an x402-only 402 is refused unpaid.
-// Said once per process, on the first capped paid call in that mode.
+// client never sees the payment that is signed: the fetch's own request draws
+// its own 402, and an MPP push payment is broadcast before any header leaves.
+// Under a cap such a call is sent once unpaid; an answer is delivered and a 402
+// is refused, x402 and MPP alike. Said once per process, on the first capped
+// paid call in that mode.
 let advisoryCapsWarned = false;
 function warnAdvisoryCaps() {
   if (advisoryCapsWarned) return;
   advisoryCapsWarned = true;
-  console.warn("[agent402-client] spending caps are set with a pre-wrapped payment fetch and no x402Client: a 402 with an MPP challenge is paid only when that challenge fits the caps, and an x402-only 402 is refused before any payment. Pass { x402Client } (the client your fetch wraps) to enforce the caps on the amount signed.");
+  console.warn("[agent402-client] spending caps are set with a pre-wrapped payment fetch and no x402Client: this client cannot see what that fetch signs, so a paid call (x402 or MPP) is refused before any payment. Pass { x402Client } (the client your fetch wraps) to enforce the caps on the amount signed, or turn the caps off.");
 }
 
 // Tempo's dollar tokens (TIP-20, six decimals, the same address on Tempo
@@ -252,49 +253,6 @@ function warnAdvisoryCaps() {
 export const TEMPO_DOLLAR_TOKENS = Object.freeze(["0x20C000000000000000000000b9537d11c60E8b50", "0x20c0000000000000000000000000000000000000", "0x20c0000000000000000000006a37DA5C996874BE"]);
 const TEMPO_CHAIN_IDS = new Set([4217, 42431]);
 const TEMPO_DECIMALS = 6;
-const MAX_CHALLENGE_HEADER = 65536;
-const TOKEN_CHAR = /[!#$%&'*+.^_`|~0-9A-Za-z-]/;
-
-/** The Payment challenges of a WWW-Authenticate header (MPP), as
- *  { method, intent, request } strings. Read in one pass: a scheme token
- *  starts a challenge, name=value pairs (quoted or not) fill it. */
-function mppChallengesOf(header) {
-  const s = typeof header === "string" ? header : "";
-  if (!s) return [];
-  if (s.length > MAX_CHALLENGE_HEADER) return [{}]; // not read: one option that cannot be priced
-  const out = [];
-  let cur = null;
-  let i = 0;
-  const n = s.length;
-  const blank = (c) => c === " " || c === "\t";
-  while (i < n) {
-    while (i < n && (blank(s[i]) || s[i] === ",")) i++;
-    let j = i;
-    while (j < n && TOKEN_CHAR.test(s[j])) j++;
-    if (j === i) { i++; continue; }
-    const name = s.slice(i, j).toLowerCase();
-    let k = j;
-    while (k < n && blank(s[k])) k++;
-    if (s[k] !== "=") { cur = { scheme: name, params: {} }; out.push(cur); i = j; continue; }
-    k++;
-    while (k < n && blank(s[k])) k++;
-    let value;
-    if (s[k] === '"') {
-      const parts = [];
-      k++;
-      while (k < n && s[k] !== '"') { if (s[k] === "\\" && k + 1 < n) k++; parts.push(s[k]); k++; }
-      k++;
-      value = parts.join("");
-    } else {
-      const st = k;
-      while (k < n && s[k] !== "," && !blank(s[k])) k++;
-      value = s.slice(st, k);
-    }
-    if (cur && !(name in cur.params)) cur.params[name] = value;
-    i = k;
-  }
-  return out.filter((c) => c.scheme === "payment").map((c) => ({ method: c.params.method, intent: c.params.intent, request: c.params.request }));
-}
 
 /** The USD value of one MPP charge challenge: its request's base-unit amount
  *  over the known decimals of its currency (an evm challenge from the
@@ -317,11 +275,11 @@ export function mppChallengeUsd(challenge) {
   return Number(amount) / 10 ** decimals;
 }
 
-/** A capped call through a pre-wrapped payment fetch, no x402Client, whose
- *  402 names no MPP challenge: refused before any payment is sent. */
+/** A capped call through a pre-wrapped payment fetch with no x402Client:
+ *  refused on its 402 before any payment is sent, whatever rail it names. */
 function noClientRefusal(slug, limits) {
   const limit = limits?.maxPerCall != null ? "maxPerCallUsd" : limits?.daily != null ? "dailyLimitUsd" : limits?.perHost != null ? "maxPerHostUsd" : "maxTotalUsd";
-  return new SpendingLimitError(`refusing to pay for "${slug}" - a spending cap is set (${limit}) and no x402Client was passed, and its 402 names no MPP challenge, so the cap cannot be enforced on the amount the payment fetch signs. Nothing was paid. Pass { x402Client } (the @x402/core client your fetch wraps) so the cap is enforced on the signed amount, or turn the caps off (maxPerCallUsd: "off").`,
+  return new SpendingLimitError(`refusing to pay for "${slug}" - a spending cap is set (${limit}) and no x402Client was passed, so the cap cannot be enforced on the amount the payment fetch signs (its own request draws its own 402, x402 or MPP). Nothing was paid. Pass { x402Client } (the @x402/core client your fetch wraps) so the cap is enforced on the signed amount, or turn the caps off (maxPerCallUsd: "off").`,
     { limit, slug, priceUsd: null, reason: "x402-client-required" });
 }
 
@@ -358,9 +316,8 @@ export class Agent402 {
    *                                         one client per job is a budget per job (USD)
    * @param {object} [opts.x402Client]       the @x402/core x402Client your `fetch` wraps: the caps are then
    *                                         enforced on the payment that is signed (see guardX402Client)
-   * @param {string[]} [opts.payNetworks]    the chains your pre-wrapped `fetch` pays on (e.g. ["base"], the
-   *                                         names withNetworkPreference takes): without an x402Client the
-   *                                         caps count the dearest accept on these chains, not on every chain
+   * @param {string[]} [opts.payNetworks]    accepted for compatibility and not read: under a cap, a paid call
+   *                                         through a pre-wrapped `fetch` needs its x402Client
    * @param {string} [opts.creditsKey]       a prepaid credits key (a402_...) - pays wallet-only tools on
    *                                         Agent402's own services when no payFetch is given
    * @param {{signer: {address: string, signTypedData: function}, networks?: string[]}} [opts.gateway]
@@ -467,10 +424,6 @@ export class Agent402 {
     // Paid calls the server served free under its first-call allowance.
     this._freeCalls = 0;
     if (x402Client) this.guardX402Client(x402Client);
-    // The chains a pre-wrapped fetch pays on, as CAIP-2 ids (null = unknown).
-    this._payNetworks = Array.isArray(payNetworks) && payNetworks.length
-      ? new Set(payNetworks.flatMap((n) => networkIdsOf(n)).map((id) => id.toLowerCase()))
-      : null;
     // A response-size ceiling, enforced before parsing. See _readJson.
     this.maxResponseBytes = maxResponseBytes === null ? null : (numOrNull(maxResponseBytes) ?? DEFAULT_MAX_RESPONSE_BYTES);
     // The client-wide delivery contract (null = none). Checked here, so a
@@ -540,7 +493,9 @@ export class Agent402 {
     if (s.daily != null) tighten(s.daily - ownSent - others.reduce((a, e) => a + e.usd, 0), "dailyLimitUsd");
     if (s.perHost != null) tighten(s.perHost - ownSent - others.filter((e) => e.host === host).reduce((a, e) => a + e.usd, 0), "maxPerHostUsd");
     if (s.total != null) tighten(s.total - ownSent - this._totalUsd(own), "maxTotalUsd");
-    return { cap: Math.max(0, cap), limit };
+    // Rounded to a nano-dollar: a sum of cents in binary floating point is a
+    // hair under the cent it should be, which would refuse an exact fit.
+    return { cap: Math.max(0, Number.isFinite(cap) ? Number(cap.toFixed(9)) : cap), limit };
   }
 
   /**
@@ -885,12 +840,22 @@ export class Agent402 {
         // the body (a token-metered route, or a chat route priced by the model
         // named in it), and a hostile one could understate the catalog outright.
         // When a cap is set, preflight the 402 and check the cap against the
-        // amount THIS request is quoted. With no x402Client, a 402 is paid
-        // only when it names an MPP challenge (held to its own amount and to
-        // every option the 402 names); an x402-only 402 is refused. A non-402
-        // answer (FREE_MODE) falls back to the advertised price.
+        // amount THIS request is quoted. A non-402 answer (FREE_MODE) falls
+        // back to the advertised price.
         const guarded = this._guarded;
-        if (!guarded && this._spendCapsConfigured(limits)) warnAdvisoryCaps();
+        if (!guarded && this._spendCapsConfigured(limits)) {
+          // No x402Client: nothing here sees what the payment fetch signs. Its
+          // own request draws its own 402 (any amount, x402 or MPP), and an MPP
+          // push payment is broadcast before any header leaves, so no read of
+          // a 402 or of the wire can hold a cap to it. The request goes out
+          // once over the plain fetch: an answer is delivered unpaid, and a
+          // 402 is refused before the payment fetch is ever called.
+          warnAdvisoryCaps();
+          const r0 = await collect(await paidSend(asyncHeaders));
+          if (r0?.status === 402) throw noClientRefusal(slug, limits);
+          if (!r0.ok) throw this._fail(slug, r0, await this._failureDetail(slug, r0));
+          return this._deliverResponse(slug, r0, cacheKey, caching, validator, { maxResponseBytes, paid: false });
+        }
         const usd = await this._quotedUsd(paidSend, listUsd, { slug, mode: guarded ? "guarded" : "wallet", limits });
         // Reserve the amount synchronously (before the await) so concurrent calls
         // can't each observe the pre-commit total and collectively blow a rolling
@@ -1174,68 +1139,36 @@ export class Agent402 {
    *  never from a decimals value the seller sends. `mode` says who signs:
    *  "guarded" (the signing guard holds every signature to the caps, so the
    *  cheapest known accept is what can be paid, and unknown ones are dropped
-   *  there), "wallet" (no guard: the wallet may sign any accept, so the dearest
-   *  one counts, among the chains in `payNetworks` when they are given, and an
-   *  accept this client cannot price is refused here, since nothing stops the
-   *  wallet from signing it), or "credits" (nothing is signed:
-   *  the credits gate debits the route's own quote, and no accept is below it,
-   *  since a chain premium or price floor only raises an accept, so the
-   *  cheapest known accept counts).
+   *  there) or "credits" (nothing is signed: the credits gate debits the
+   *  route's own quote, and no accept is below it, since a chain premium or
+   *  price floor only raises an accept, so the cheapest known accept counts).
+   *  A capped call with a payment fetch and no x402Client never reaches here:
+   *  it is refused on its 402 (see call()).
    *  @returns {Promise<number>} the quoted amount, or `listUsd` when there is no readable 402 */
-  async _quotedUsd(send, listUsd, { slug = "", mode = "wallet", limits = this._spend } = {}) {
+  async _quotedUsd(send, listUsd, { slug = "", mode = "guarded", limits = this._spend } = {}) {
     if (!this._spendCapsConfigured(limits)) return listUsd;
     let q = null;
-    let mpp = null;
     try {
       const pre = await send();
       if (pre?.status !== 402) return listUsd;
-      // No x402Client: the payment fetch pays a 402 this client never sees.
-      // An MPP challenge names its own amount, so a 402 that carries one is
-      // held to it (and to every other option it names, below); an x402-only
-      // 402 cannot be held to what the fetch signs, so it is refused unpaid.
-      if (mode === "wallet") {
-        mpp = mppChallengesOf(pre.headers?.get?.("www-authenticate")).map(mppChallengeUsd);
-        if (!mpp.length) throw noClientRefusal(slug, limits);
-        if (mpp.some((u) => u == null)) {
-          throw new SpendingLimitError(`refusing to pay for "${slug}" - an MPP challenge its 402 names cannot be priced from a known asset, and a spending cap is set. Nothing was paid.`,
-            { limit: "knownAsset", slug, priceUsd: null });
-        }
-      }
-      let accepts = await challengeAccepts(pre);
-      if (mode === "wallet" && this._payNetworks && Array.isArray(accepts)) {
-        const onChains = accepts.filter((a) => this._payNetworks.has(String(a?.network || "").toLowerCase()));
-        // No option on the declared chains (or a name that maps to none): the
-        // wallet may still sign any of them, so the dearest of all counts.
-        if (onChains.length) accepts = onChains;
-      }
+      const accepts = await challengeAccepts(pre);
       q = quoteOf(accepts);
     } catch (e) {
       // A redirect is refused here, before anything is reserved or signed.
       if (e instanceof PaymentRedirectError || e instanceof SpendingLimitError) throw e;
       return listUsd; /* no readable 402: the advertised price */
     }
-    // An MPP 402 with no x402 accepts: the dearest challenge is the quote.
-    if (mpp?.length) {
-      const dearMpp = Math.max(...mpp);
-      if (!q) return Math.max(listUsd, dearMpp);
-      if (q.max != null && q.unknown === 0) return Math.max(listUsd, q.max, dearMpp);
-    }
     if (!q) return listUsd;
-    // An option in an asset this client cannot price: with no guard the wallet
-    // may sign it, for an amount no cap was checked against, so one such
-    // option refuses the call; the guard drops it before signing, so beside a
-    // priced option it is skipped there; a credits gate signs nothing, so it
-    // is ignored. An offer with nothing priceable is refused under a cap in
-    // either signing mode.
-    const unpriceable = q.max == null || (mode === "wallet" && q.unknown > 0);
-    if (unpriceable) {
+    // An option in an asset this client cannot price: the guard drops it
+    // before signing, so beside a priced option it is skipped there; a credits
+    // gate signs nothing, so it is ignored. An offer with nothing priceable is
+    // refused under a cap when the guard signs.
+    if (q.max == null) {
       if (mode === "credits") return listUsd;
-      throw new SpendingLimitError(q.max == null
-        ? `refusing to pay for "${slug}" - no payment option it offers is in an asset this client can price, and a capped wallet signs only what it can price${mode === "wallet" ? " (pass your x402Client to guard signing and pay the options it can price)" : ""}`
-        : `refusing to pay for "${slug}" - ${q.unknown} of its ${q.total} payment options ${q.unknown === 1 ? "is" : "are"} in an asset this client cannot price, and without the signing guard the wallet may sign any of them (pass your x402Client to guard signing and pay the options it can price)`,
-      { limit: "knownAsset", slug, priceUsd: null, unknownOptions: q.unknown });
+      throw new SpendingLimitError(`refusing to pay for "${slug}" - no payment option it offers is in an asset this client can price, and a capped wallet signs only what it can price`,
+        { limit: "knownAsset", slug, priceUsd: null, unknownOptions: q.unknown });
     }
-    const quoted = mode === "wallet" ? q.max : q.min;
+    const quoted = q.min;
     // Larger of the two: an understated catalog must not lower the ceiling
     // the cap is checked against.
     return Math.max(listUsd, quoted);

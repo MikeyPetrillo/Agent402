@@ -97,14 +97,14 @@ worker = agent402_worker_config(x402_fetch=my_signed_fetch, x402_client=my_x402_
 |---|---|---|
 | `base_url` | `https://agent402.tools` | self-hosters point this at their own instance |
 | `x402_fetch` | | your signing fetch; pays wallet-only tools over x402 |
-| `x402_client` | | the x402 SDK client `x402_fetch` signs with, so the ceilings hold to the amount it signs; while a ceiling is set, an x402-only 402 without it is refused |
+| `x402_client` | | the x402 SDK client `x402_fetch` signs with, so the ceilings hold to the amount it signs; while a ceiling is set, a paid call without it is refused (x402 or MPP) |
 | `max_per_call_usd` | `5` | the most one call may sign, summed over its payments; `0` or `off` turns it off |
 | `daily_limit_usd` | | the most the worker's rolling 24-hour total may reach, counted the same way |
 | `slugs` | the flagship tools | catalog tools to expose as their own functions; `[]` for none |
 
 The ceilings hold paid calls through `x402_client`, the x402 SDK client your
 `x402_fetch` signs with, which holds them to the amount signed. With a ceiling
-set and no `x402_client`, an x402-only 402 is refused:
+set and no `x402_client`, a paid call is refused (x402 or MPP):
 
 - **With `x402_client`, the ceilings bound the amount signed.** The worker
   registers a policy on that client that drops every payment option it cannot
@@ -128,17 +128,13 @@ set and no `x402_client`, an x402-only 402 is refused:
   The worker pays over x402 itself: it sends the request, reads that 402, has
   your client sign one payment option and sends the request with it. The 402
   that is priced is the one that is paid, and `x402_fetch` is not used, so no
-  MPP charge is paid in that call. `x402_fetch` is still used for a 402 that
-  offers nothing your client can sign inside the ceilings and whose MPP challenges
-  fit them.
-- **With a cap set and no `x402_client`, an MPP challenge is held to its own
-  amount and an x402-only 402 is refused.** `x402_fetch` sends its own request
-  and pays what that one asks, which the worker does not read. An MPP
-  challenge names its amount, so a 402 that carries one is held to it: the
-  dearest payment option the 402 names must fit the ceilings, one that cannot be
-  priced is refused, and the amount counts against them. An x402-only 402 is
-  refused with `SpendingLimitError` (`reason` `"x402-client-required"`) before
-  any payment is sent, and the message says to pass `x402_client`. The default $5 ceiling counts as a cap. An unpaid 2xx
+  MPP charge is paid in that call. Under a ceiling an MPP challenge is never paid.
+- **With a cap set and no `x402_client`, a paid call is refused.**
+  `x402_fetch` sends its own request and pays what that one asks, which the
+  toolkit does not read, and an MPP push payment is broadcast before any
+  header leaves. So a 402 (x402 or MPP) is refused with `SpendingLimitError`
+  (`reason` `"x402-client-required"`) before any payment is sent, and the
+  message says to pass `x402_client`. The default $5 ceiling counts as a cap. An unpaid 2xx
   answer (a free-mode server) is still used with nothing paid. A notice saying
   so is printed once per process. With the ceilings off (`max_per_call_usd=0` or
   `"off"`, and `daily_limit_usd` unset), `x402_fetch` pays what its own 402

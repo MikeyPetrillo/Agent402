@@ -4,7 +4,9 @@
 // + a stub facilitator (same harness as test-mpp-shim.js), then buys a
 // wallet-only tool through the SDK over the native MPP wire and asserts the
 // SDK's own accounting (spend reservation/settle) and result caching hold on
-// that path exactly as on x402.
+// that path exactly as on x402. Under a spending cap the same fetch is refused
+// before it pays: with no x402Client the SDK cannot see what an MPP (or x402)
+// payment fetch signs, so the cap is held by paying nothing.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { createServer } from "node:http";
 import { Fetch as MppFetch, evm } from "mppx/client";
@@ -45,7 +47,9 @@ try {
   // An mppx fetch IS the SDK's `fetch:` - nothing MPP-specific in the SDK.
   const account = privateKeyToAccount(generatePrivateKey());
   const mppFetch = MppFetch.from({ methods: [evm.charge({ account, currencies: [evm.assets.base.USDC], maxAmount: "1.00" })] });
-  const a = new Agent402({ baseUrl: B, fetch: mppFetch, maxPerCallUsd: 0.05 });
+  const capped = new Agent402({ baseUrl: B, fetch: mppFetch, maxPerCallUsd: 0.05 });
+  // The caps are off for the purchase below: mppx holds its own maxAmount.
+  const a = new Agent402({ baseUrl: B, fetch: mppFetch, maxPerCallUsd: "off" });
 
   // Pick a wallet-only slug from the live pricing surface, so the choice is
   // honest about the booted server's config rather than assumed.
@@ -58,6 +62,9 @@ try {
   ok(!!paid, `found a wallet-only tool to buy (${paid?.slug})`);
   const before = { ...facCalls };
   const input = { sql: "UPDATE users SET plan = 'pro' WHERE id = 42" };
+  let refused = null; try { await capped.call(paid.slug, input); } catch (e) { refused = e; }
+  ok(refused?.name === "SpendingLimitError" && refused.reason === "x402-client-required" && facCalls.verify === before.verify && facCalls.settle === before.settle && capped.spendingSummary().calls === 0,
+    `under a cap with no x402Client the MPP fetch is refused before it pays (${refused?.message?.slice(0, 80)})`);
   const out = await a.call(paid.slug, input);
   ok(out && typeof out === "object", "SDK call over MPP returned the tool result");
   ok(facCalls.verify === before.verify + 1 && facCalls.settle === before.settle + 1, `one verify + one settle for the SDK's MPP buy (got +${facCalls.verify - before.verify}/+${facCalls.settle - before.settle})`);

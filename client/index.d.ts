@@ -69,7 +69,7 @@ export interface Agent402Options {
   maxTotalUsd?: number | null;
   /** The @x402/core x402Client your fetch wraps: the caps are then enforced at signing. */
   x402Client?: unknown;
-  /** Chains a pre-wrapped fetch pays on (names withNetworkPreference takes). */
+  /** Accepted for compatibility and not read: under a cap, a paid call through a pre-wrapped fetch needs its x402Client. */
   payNetworks?: string[];
   /** A prepaid credits key (a402_...). */
   creditsKey?: string;
@@ -245,7 +245,7 @@ export class SpendingLimitError extends Agent402Error {
   heldUsd?: number;
   atSigning?: boolean;
   paid?: false | "unknown";
-  /** Set when a cap is on, no x402Client was passed and the 402 named no MPP challenge: refused unpaid. */
+  /** Set when a cap is on and no x402Client was passed: a 402 (x402 or MPP) is refused unpaid. */
   reason?: "x402-client-required";
   [key: string]: unknown;
 }

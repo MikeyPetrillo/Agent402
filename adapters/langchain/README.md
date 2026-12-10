@@ -31,8 +31,8 @@ const tools = await agent402Tools();
 // Or, for wallet-required tools (browser, search, memory), supply an
 // x402-wrapped fetch (e.g. @x402/fetch with your funded Base wallet) and the
 // x402Client it wraps, which holds the spending caps to the amount signed.
-// With a cap set (the $5 default) and no x402Client, an x402-only 402 is
-// refused, and an MPP challenge is held to its own amount:
+// With a cap set (the $5 default) and no x402Client, a paid call is
+// refused, x402 and MPP alike:
 // const tools = await agent402Tools({ fetch: payFetch, x402Client: payClient });
 
 // Plug into any LangChain agent (llm = your chat model instance)
@@ -110,22 +110,17 @@ client sign one payment option inside the caps and sends the request with it.
 The 402 that is priced is the one that is paid, and your payment `fetch` is not
 used, so no MPP charge is paid in that call. A guard on the client drops every
 option it cannot price or that asks more than the caps leave, and checks the
-signed payload before it is sent. Your `fetch` is still used for a 402 that
-offers nothing your client can sign inside the caps and whose MPP challenges
-fit them.
+signed payload before it is sent. Under a cap an MPP challenge is never paid.
 
-**With a cap set and no `x402Client`, an MPP challenge is held to its own
-amount and an x402-only 402 is refused.** Your payment `fetch` sends its own
-request and pays what that one asks, which the adapter cannot read. An MPP
-challenge names its amount, so a 402 that carries one (an `mppx` fetch pays
-it) is held to it: the dearest payment option the 402 names must fit the
-caps, one that cannot be priced is refused, and the amount counts against
-them. An x402-only 402 cannot be held to what your `fetch` signs, so it is
-refused before any payment is sent, with `reason: "x402-client-required"` and
-a message that says to pass `x402Client`. The default $5 ceiling counts as a
-cap: to pay through your `fetch` alone, turn the caps off
-(`maxPerCallUsd: "off"` and no `dailyLimitUsd`). A notice saying so is printed
-once per process when such a set of tools is built.
+**With a cap set and no `x402Client`, a paid call is refused.** Your payment
+`fetch` sends its own request and pays what that one asks, which the adapter
+cannot read, and an MPP push payment is broadcast before any header leaves.
+So a 402 (x402 or MPP) is refused before any payment is sent, with
+`reason: "x402-client-required"` and a message that says to pass
+`x402Client`. The default $5 ceiling counts as a cap: to pay through your
+`fetch` alone, turn the caps off (`maxPerCallUsd: "off"` and no
+`dailyLimitUsd`). A notice saying so is printed once per process when such a
+set of tools is built.
 
 A 2xx answer to the unpaid request (a free-mode server) is used as is and
 nothing is paid. A refusal throws an error with `code: "SPENDING_LIMIT"` and

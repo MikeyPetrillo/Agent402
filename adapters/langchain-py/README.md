@@ -55,7 +55,7 @@ the free proof-of-work tier keeps working regardless.
 client; `0` or `"off"` turns it off) and `daily_limit_usd` (opt-in, over a
 rolling 24 hours) hold paid calls through `x402_client`, the x402 SDK client
 your `x402_fetch` signs with, which holds the caps to the amount signed. With a
-cap set and no `x402_client`, an x402-only 402 is refused:
+cap set and no `x402_client`, a paid call is refused (x402 or MPP):
 
 - **With `x402_client`, the caps bound the amount signed.** The toolkit
   registers a policy on that client that drops every payment option it cannot
@@ -79,17 +79,13 @@ cap set and no `x402_client`, an x402-only 402 is refused:
   The toolkit pays over x402 itself: it sends the request, reads that 402, has
   your client sign one payment option and sends the request with it. The 402
   that is priced is the one that is paid, and `x402_fetch` is not used, so no
-  MPP charge is paid in that call. `x402_fetch` is still used for a 402 that
-  offers nothing your client can sign inside the caps and whose MPP challenges
-  fit them.
-- **With a cap set and no `x402_client`, an MPP challenge is held to its own
-  amount and an x402-only 402 is refused.** `x402_fetch` sends its own request
-  and pays what that one asks, which the toolkit does not read. An MPP
-  challenge names its amount, so a 402 that carries one is held to it: the
-  dearest payment option the 402 names must fit the caps, one that cannot be
-  priced is refused, and the amount counts against them. An x402-only 402 is
-  refused with `SpendingLimitError` (`reason` `"x402-client-required"`) before
-  any payment is sent, and the message says to pass `x402_client`. The default $5 ceiling counts as a cap. An unpaid 2xx
+  MPP charge is paid in that call. Under a cap an MPP challenge is never paid.
+- **With a cap set and no `x402_client`, a paid call is refused.**
+  `x402_fetch` sends its own request and pays what that one asks, which the
+  toolkit does not read, and an MPP push payment is broadcast before any
+  header leaves. So a 402 (x402 or MPP) is refused with `SpendingLimitError`
+  (`reason` `"x402-client-required"`) before any payment is sent, and the
+  message says to pass `x402_client`. The default $5 ceiling counts as a cap. An unpaid 2xx
   answer (a free-mode server) is still used with nothing paid. A notice saying
   so is printed once per process. With the caps off (`max_per_call_usd=0` or
   `"off"`, and `daily_limit_usd` unset), `x402_fetch` pays what its own 402
