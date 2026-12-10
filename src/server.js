@@ -963,7 +963,8 @@ const SOLANA_INTEL_TOOLS = solanaIntelToolsEnabled();
 // listed under the same switch.
 const TOKEN_BRIEF_TOOLS = rugcheckEnabled() ? TOKEN_BRIEF_TOOLS_ALL : [];
 import { SANCTIONS_TOOLS, startSanctionsRefresh, startSanctionsPayoutStore, sanctionsStatus, sanctionsHealth } from "./tools/sanctions-kit.js";
-import { IMAGES_FAST_TOOLS } from "./tools/llm-images-fast-kit.js";
+import { IMAGES_FAST_TOOLS, clipRouteWorstUsd } from "./tools/llm-images-fast-kit.js";
+import { configureCheaperRetry, attachRetryOffer } from "./cheaper-retry.js";
 import { settleFirstSlugs, settleFirstCountedSlugs } from "./settle-first-tools.js";
 import { ALCHEMY_DATA_TOOLS } from "./tools/alchemy-data-kit.js";
 import { TOKEN_TRADERS_TOOLS } from "./tools/token-traders-kit.js";
@@ -4057,6 +4058,9 @@ startSharedLimitsProbe();
 // transaction (src/non-evm-payer.js, case kept). The key gate reads it, and a
 // refused key is recorded under it.
 configureUpstreamKeys({ catalog: () => CATALOG, claimedPayerOf: (req) => payerFromRequest(req) || nonEvmPayerFromRequest(req) });
+// The cheaper retry's floor reads each clip route's worst-case upstream cost
+// (src/cheaper-retry.js; off unless CHEAPER_RETRY=on).
+configureCheaperRetry({ worstUsd: (slug) => clipRouteWorstUsd(slug) });
 configureReturningWallet({ paidDays: (wallet, sinceMs, minDayUsd) => payerPaidDays(wallet, sinceMs, minDayUsd), isOurs: (w) => isOwnWallet(w), host: (() => { try { return new URL(BASE_URL).hostname; } catch { return null; } })() });
 if (!FREE_MODE) startTopBuyerRefresh({ read: async (o) => { await salesLedgerReady(); return topExternalPayersAsync(o); }, isOwn: (p) => isOwnWallet(p), firstMs: Math.min(5_000, topRefreshMs()) });
 // @inline src/server/operator-misc.js
@@ -13875,6 +13879,11 @@ for (const tool of ALL_KIT) {
       // AI-generated mark (src/ai-generated.js); recorded as an answer header,
       // so a refused payment sends none of it.
       markAiAnswer(req, res, tool);
+      // A cheaper retry (src/cheaper-retry.js, off unless its switch is on):
+      // a listed clip route's x402 exact EVM answer carries a signed retry
+      // token for the same input from the same wallet. An answer header, so a
+      // payment the gate then refuses sends none of it.
+      attachRetryOffer(req, tool, () => handlerInputOf(req, tool), result, (name, value) => setAnswerHeader(req, res, name, value));
       if (result && result.__binary) {
         // A binary answer may carry headers of its own (the dub tool's
         // translation rides beside the audio); the content type is set last.
