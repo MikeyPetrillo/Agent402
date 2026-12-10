@@ -56,9 +56,15 @@ const NOTE_HTML = LIGHTNING_CHARGE_NOTE.replace(/&/g, "&amp;");
   ok(pl.includes("identity-bound routes") && pl.includes("long-running or metered routes") && pl.includes(NOTE_HTML), "on: /pricing names the route kinds it is not offered on and the shared note");
 
   // The only change on: the fragments. Removed, the on page is the off page.
-  const homeStripped = homeOn.replace(/ Bitcoin over <a href="\/docs\/Lightning"[\s\S]*?on your claim\./, "").replace(mark, "");
-  ok(homeStripped === homeOff, "control: the homepage on, less its Lightning fragments, is the off page byte for byte");
-  ok(pricingOn.replace(/\n {8}<p id="lightning"[^>]*>[\s\S]*?<\/p>/, "") === pricingOff, "control: /pricing on, less its Lightning paragraph, is the off page byte for byte");
+  // The shell writes each style attribute's rule into the head
+  // (src/style-attributes.js), so a fragment's own rules leave with it: the
+  // rules are compared apart, as the set the on page adds to the off page's.
+  const rulesOf = (h) => [...h.matchAll(/\n(\[data-style="[^\n]*)/g)].map((m) => m[1]);
+  const noRules = (h) => h.replace(/\n\[data-style="[^\n]*/g, "");
+  const homeStripped = noRules(homeOn).replace(/ Bitcoin over <a href="\/docs\/Lightning"[\s\S]*?on your claim\./, "").replace(mark, "");
+  ok(homeStripped === noRules(homeOff), "control: the homepage on, less its Lightning fragments, is the off page byte for byte");
+  ok(noRules(pricingOn).replace(/\n {8}<p id="lightning"[^>]*>[\s\S]*?<\/p>/, "") === noRules(pricingOff), "control: /pricing on, less its Lightning paragraph, is the off page byte for byte");
+  ok([homeOff, pricingOff].every((off, i) => { const on = new Set(rulesOf([homeOn, pricingOn][i])); return rulesOf(off).every((r) => on.has(r)); }), "control: every style rule the off pages carry, the on pages carry too");
 
   setEnv({ ...ON, MPP_LIGHTNING: "", X402_LNBTC: "" });
   ok(/by L402\./.test(pricing()) && !/lnbtc/.test(pricing()), "one wire on: /pricing names that wire alone");

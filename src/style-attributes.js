@@ -1,0 +1,94 @@
+// A page body's style attributes, moved into the page's stylesheet, so the
+// served markup carries none and a style-src-attr policy can be strict.
+//
+// moveStyleAttributes(html) renames each `style="..."` on an element to
+// `data-style="..."` (the same text, so a selector that reads an attribute's
+// text, such as [data-style*="border"], keeps working) and returns one rule
+// per distinct value, keyed on that attribute:
+//
+//   [data-style="color:var(--ink)"]:not(#_s):not(#_s):not(#_s){color:var(--ink)}
+//
+// The three :not(#_s) give the rule the weight of three ids, above any rule
+// the site writes, so it wins where the attribute won; an !important rule
+// still wins over it, as it won over the attribute; a script that sets
+// el.style still wins over it, as the attribute's own value is still the
+// element's inline style. What differs: a script that clears el.style to
+// reveal the rule's value (the attribute's value is no longer there to
+// clear), so such an element is hidden with the `hidden` attribute instead.
+//
+// Only element tags are read: script, style, textarea and title bodies and
+// comments pass through as they are. A value is moved only when it is plain
+// declarations: one that holds a brace, an angle bracket, a backslash, a
+// comment, an unknown character reference or an unbalanced quote stays where
+// it is, so no value can end the rule or the style element it is written into.
+const RAW = /<(script|style|textarea|title)\b[^>]*>[\s\S]*?<\/\1\s*>|<!--[\s\S]*?-->/gi;
+// A start tag, its attributes read one by one, so text inside another
+// attribute's quoted value (an example payload that holds "style=") is never
+// taken for an attribute.
+const TAG = /<[a-zA-Z][a-zA-Z0-9-]*(?:\s+[^\s"'>\/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*\s*\/?>/g;
+const ATTRS = /(\s+)([^\s"'>\/=]+)(?:(\s*=\s*)(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+const REFS = { amp: "&", quot: '"', apos: "'", lt: "<", gt: ">", "#39": "'", "#x27": "'", "#34": '"', "#x22": '"' };
+
+// The attribute's value as the parser reads it, or null when it holds an
+// ampersand that is not one of the few references the site's escaping writes.
+function decode(value) {
+  let bad = false;
+  const out = value.replace(/&([^;&\s]*);?/g, (m, name) => {
+    const k = name.toLowerCase();
+    if (m.endsWith(";") && Object.hasOwn(REFS, k)) return REFS[k];
+    bad = true;
+    return m;
+  });
+  return bad ? null : out;
+}
+
+function balanced(s) {
+  let q = "";
+  for (const c of s) {
+    if (q) { if (c === q) q = ""; }
+    else if (c === '"' || c === "'") q = c;
+  }
+  return q === "";
+}
+
+// The value as a CSS string inside double quotes.
+const cssString = (s) => s.replace(/[\\"]/g, (c) => `\\${c}`).replace(/\n/g, "\\a ").replace(/\r/g, "\\d ").replace(/\f/g, "\\c ");
+
+function movable(decoded) {
+  if (decoded == null) return false;
+  if (!decoded.trim()) return false;
+  if (/[{}<>\\]|\/\*|\*\//.test(decoded)) return false;
+  if (/[\u0000-\u0008\u000b\u000e-\u001f\u007f]/.test(decoded)) return false;
+  return balanced(decoded);
+}
+
+export const STYLE_RULE_WEIGHT = ":not(#_s):not(#_s):not(#_s)";
+
+export function moveStyleAttributes(html, rules = new Map()) {
+  const src = String(html ?? "");
+  const moveTags = (chunk) => chunk.replace(TAG, (tag) => {
+    if (/^<(?:html|head|body)\b/i.test(tag)) return tag;
+    const name = tag.match(/^<[a-zA-Z][a-zA-Z0-9-]*/)[0];
+    const attrs = [...tag.slice(name.length).matchAll(ATTRS)];
+    const lower = attrs.map((a) => a[2].toLowerCase());
+    const at = lower.indexOf("style");
+    if (at < 0 || lower.includes("data-style")) return tag;
+    const a = attrs[at];
+    if (a[4] === undefined) return tag; // only a double-quoted value is moved
+    const decoded = decode(a[4]);
+    if (!movable(decoded)) return tag;
+    if (!rules.has(decoded)) rules.set(decoded, `[data-style="${cssString(decoded)}"]${STYLE_RULE_WEIGHT}{${decoded}}`);
+    const start = name.length + a.index;
+    return `${tag.slice(0, start)}${a[1]}data-style${a[3]}"${a[4]}"${tag.slice(start + a[0].length)}`;
+  });
+  let out = "", last = 0;
+  for (const m of src.matchAll(RAW)) {
+    out += moveTags(src.slice(last, m.index)) + m[0];
+    last = m.index + m[0].length;
+  }
+  out += moveTags(src.slice(last));
+  return { html: out, rules };
+}
+
+// The rules as one stylesheet text, in first-seen order.
+export const styleRulesCss = (rules) => [...rules.values()].join("\n");

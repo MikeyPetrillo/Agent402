@@ -73,7 +73,7 @@ function gatewayHtml(catalog) {
   const listed = new Set(rows.map((r) => r.slug));
   const more = Object.values(catalog || {}).filter((d) => d && d.category === "llm" && String(d.route || "").includes(" /v1/") && !listed.has(d.slug)).length;
   const rowHtml = rows.map((r, i) => `        <div class="ml-ref-row"${i < rows.length - 1 || more ? ' style="border-bottom:1px solid var(--hairline);"' : ""}><span style="color:var(--accent);font-weight:700;">POST</span><span>${r.path}</span><span style="color:var(--faint);">${r.note(p(r.slug), tiers)}</span></div>`).join("\n");
-  const moreHtml = more ? `\n        <div class="ml-ref-row"><span></span><span><a href="/tools/category/llm" style="color:var(--ink);text-decoration:underline;text-underline-offset:3px;">and ${more} more /v1 routes</a></span><span></span></div>` : "";
+  const moreHtml = more ? `\n        <div class="ml-ref-row"><span></span><span><a href="/tools/category/llm" class="ml-tap" style="color:var(--ink);text-decoration:underline;text-underline-offset:3px;">and ${more} more /v1 routes</a></span><span></span></div>` : "";
   return { rows: rowHtml + moreHtml };
 }
 

@@ -1,14 +1,15 @@
 #!/usr/bin/env node
 // Every rendered text, url, search and email input carries an accessible
-// name: a <label for> pointing at it, an aria-label or aria-labelledby, or
-// aria-hidden when it is a honeypot. A placeholder is not a name. Also pins
+// name: a <label for> pointing at it, a label around it, an aria-label or
+// aria-labelledby. A honeypot is labeled too, inside an aria-hidden box off
+// the screen (src/free-alerts.js). A placeholder is not a name. Also pins
 // the analytics config: session replay stays off.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
 import { chromium } from "playwright";
 
 const BASE = process.env.TARGET_URL || "http://127.0.0.1:3000";
-const PAGES = ["/", "/reports", "/monitors", "/company", "/markets", "/marketplace", "/what-is-mpp", "/tools", "/api", "/sell", "/privacy", "/terms"];
+const PAGES = ["/", "/reports", "/reports/sample/dossier", "/monitors", "/company", "/markets", "/marketplace", "/what-is-mpp", "/tools", "/api", "/sell", "/privacy", "/terms"];
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
 
@@ -26,7 +27,6 @@ try {
     const unnamed = await page.evaluate(() => {
       const out = [];
       for (const el of document.querySelectorAll('input[type="text"],input[type="url"],input[type="search"],input[type="email"],input:not([type])')) {
-        if (el.getAttribute("aria-hidden") === "true") continue;
         if (el.getAttribute("aria-label") || el.getAttribute("aria-labelledby")) continue;
         if (el.id && document.querySelector(`label[for="${CSS.escape(el.id)}"]`)) continue;
         if (el.closest("label")) continue;

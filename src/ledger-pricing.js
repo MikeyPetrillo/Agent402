@@ -192,7 +192,7 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
     <div style="border:1px solid var(--hairline);background:var(--card);font-family:var(--font-mono);font-size:var(--fs-md);">
       ${gatewayRows.map((r, i) => receiptRow(r[0], r[1], i === gatewayRows.length - 1)).join("\n      ")}
     </div>
-    <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin-top:12px;">full wire format: <a href="/docs#gateway" style="color:var(--faint);">/docs</a></div>
+    <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin-top:12px;">full wire format: <a href="/docs#gateway" class="ml-tap" style="color:var(--faint);">/docs</a></div>
     <p style="font-size:var(--fs-sm);line-height:1.5;color:var(--faint);margin:8px 0 0;">A credits key${creditsKeyQualifier()} also works as the API key.${credits ? ' <a id="pricing-credits" href="/credits" style="color:var(--ink);">Prepaid credits, bought by card</a> pay this gateway and most paid tools with no wallet.' : ""}</p>
   </section>
 

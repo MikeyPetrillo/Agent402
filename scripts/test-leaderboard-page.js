@@ -99,7 +99,7 @@ const SELF_WALLET = "0xaBF4FAbd7c416fB67202E5f9002389Fc75e2a9D0";
   ok(html.includes('"@type":"BreadcrumbList"'), "BreadcrumbList JSON-LD present");
   ok(html.includes('"@type":"Dataset"') && html.includes('"@type":"DataDownload"'), "Dataset + DataDownload JSON-LD present");
   const faqLdCount = (html.match(/"@type":"Question"/g) || []).length;
-  const faqVisibleCount = (html.match(/<article style="padding:24px 0/g) || []).length;
+  const faqVisibleCount = (html.match(/<article data-style="padding:24px 0/g) || []).length;
   ok(faqLdCount === 3, `FAQPage JSON-LD carries exactly 3 questions (got ${faqLdCount})`);
   ok(faqVisibleCount === 3, `visible FAQ prose carries exactly 3 questions, matching the schema 1:1 (got ${faqVisibleCount})`);
 }

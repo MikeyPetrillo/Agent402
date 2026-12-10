@@ -472,7 +472,7 @@ export function blogPost(baseUrl, slug) {
 .post-body code{font-family:var(--font-mono);font-size:var(--fs-sm);background:var(--card);border:1px solid var(--hairline);padding:2px 6px;}
 .post-body a{color:var(--accent);text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:1px;}
 .post-body a:hover{text-decoration:underline;}
-.bp-back{display:inline-block;margin-top:28px;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);text-decoration:none;font-weight:700;}
+.bp-back{display:inline-block;margin:24px 0 -4px;padding:4px 0;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);text-decoration:none;font-weight:700;}
 .bp-back:hover{text-decoration:underline;}
 `;
 

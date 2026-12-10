@@ -145,7 +145,7 @@ table{border-collapse:collapse;width:100%}
 .tl-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .tl-chip{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 14px;border:1px solid var(--control);border-radius:var(--radius);background:var(--card);color:var(--ink);font-size:var(--fs-md);white-space:nowrap;cursor:pointer}
 .tl-chip:has(input:checked){border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
-.tl-chip input{accent-color:var(--accent);margin:0;width:18px;height:18px}
+.tl-chip input{accent-color:var(--accent);margin:-3px;width:24px;height:24px}
 .tl-n{font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);font-variant-numeric:tabular-nums}
 .tl-def{color:var(--muted);font-size:var(--fs-md);line-height:1.5;margin:12px 0 0;max-width:76ch}
 #tl-count{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--muted);margin:22px 0 10px}
@@ -172,7 +172,7 @@ table{border-collapse:collapse;width:100%}
   const weather = weatherTools(catalog);
   const weatherRow = weather.length ? [{ key: "weather", label: "Weather", blurb: "Rank sites by weather risk in one call; forecasts, history, air quality, alerts, solar and wind output, flood and climate risk.", count: weather.length, href: WEATHER_PATH, payLabel: weather.some(isComputePayable) ? "cpu + usdc" : "usdc", payColor: "var(--muted)" }] : [];
   const catRowsHtml = [...weatherRow, ...catData].map((c) =>
-    `<tr class="cat-row" data-cat="${esc(c.key)}" style="border-bottom:1px solid var(--hairline);"><th scope="row" style="text-align:left;font-weight:700;padding:14px 18px;color:var(--ink);font-size:var(--fs-base);"><a href="${esc(c.href)}" style="color:var(--ink);text-decoration:none;">${esc(c.label)}</a></th><td class="cat-blurb" style="padding:14px 18px;color:var(--muted);font-size:var(--fs-md);line-height:1.5;">${esc(c.blurb)}</td><td style="padding:14px 18px;text-align:right;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--muted);font-variant-numeric:tabular-nums;">${fmtNum(c.count)}</td><td style="padding:14px 18px;text-align:right;font-family:var(--font-mono);font-size:var(--fs-xs);white-space:nowrap;"><span style="color:${c.payColor};">${esc(c.payLabel)}</span></td></tr>`
+    `<tr class="cat-row" data-cat="${esc(c.key)}" style="border-bottom:1px solid var(--hairline);"><th scope="row" style="text-align:left;font-weight:700;padding:14px 18px;color:var(--ink);font-size:var(--fs-base);"><a href="${esc(c.href)}" class="ml-tap" style="color:var(--ink);text-decoration:none;">${esc(c.label)}</a></th><td class="cat-blurb" style="padding:14px 18px;color:var(--muted);font-size:var(--fs-md);line-height:1.5;">${esc(c.blurb)}</td><td style="padding:14px 18px;text-align:right;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--muted);font-variant-numeric:tabular-nums;">${fmtNum(c.count)}</td><td style="padding:14px 18px;text-align:right;font-family:var(--font-mono);font-size:var(--fs-xs);white-space:nowrap;"><span style="color:${c.payColor};">${esc(c.payLabel)}</span></td></tr>`
   ).join("");
 
   const body = `
@@ -237,7 +237,7 @@ ${filterHtml}
       ${codeBlock(`<span style="color:var(--on-panel-faint);"># the MCP connector solves it for you
 </span>claude mcp add --transport http -s user \
   agent402 https://agent402.tools/mcp`, { name: "the install command", html: true, wrap: true, size: "xs", style: "margin:0 0 16px" })}
-      <a href="/playground" style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1.5px solid var(--ok);padding-bottom:1px;">watch it run in the playground →</a>
+      <a href="/playground" style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1.5px solid var(--ok);padding:6px 0 1px;margin-top:-6px;">watch it run in the playground →</a>
     </div>
     <div style="padding:28px;background:var(--footer-bg);">
       <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);margin-bottom:14px;">PAID TOOLS</div>
@@ -245,7 +245,7 @@ ${filterHtml}
       <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 16px;">Anything that costs us money to run - live search, browser rendering, inference, stored memory - is priced per call and states its price in the 402 challenge. A failed x402 call is not charged (a payment that lands late is repaid after on-chain proof), and there is no key to leak. x402 settles in ${esc(RAILS_OR)}. ${SETTLE_FIRST_SENTENCE}</p>
       ${codeBlock(`<span style="color:var(--on-panel-faint);"># price, asset and rail, before paying
 </span>curl -i "https://agent402.tools/api/search?q=x402+adoption"`, { name: "the price check", html: true, wrap: true, size: "xs", style: "margin:0 0 16px" })}
-      <a href="/pricing" style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1.5px solid var(--accent);padding-bottom:1px;">the full price list →</a>
+      <a href="/pricing" style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1.5px solid var(--accent);padding:6px 0 1px;margin-top:-6px;">the full price list →</a>
     </div>
   </div>
 </section>

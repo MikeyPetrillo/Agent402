@@ -11,6 +11,7 @@ import { WELL_KNOWN_SEARCH_PATH, SEARCH_ADVERTISED_METHODS } from "./well-known-
 import { creditsSalesEnabled, creditsPayShort } from "./credits-sales.js";
 import { awsPresence } from "./aws-presence.js";
 import { AWS_MARK_NOTICE } from "./mark-notices.js";
+import { moveStyleAttributes, styleRulesCss } from "./style-attributes.js";
 // The path of the request a page is being rendered for. A page's canonical is
 // its SECTION (/reports for a paid report at /r/<id>), so analytics decisions
 // that depend on the URL being a bearer link read this instead (server.js runs
@@ -136,13 +137,15 @@ export const LEDGER_HEAD = `<link rel="preload" href="/fonts/geist-400-latin.wof
  * line box instead of a flex row, so a row that wraps splits into even lines
  * and never leaves one tag alone under the others (DESIGN.md "No stray item");
  * the right margin keeps the dot's width between tags. A row whose own style
- * sets its display (a flex row with its own gap) keeps the flex spacing.
+ * sets its display (a flex row with its own gap) keeps the flex spacing; the
+ * shell moves a style attribute to data-style (src/style-attributes.js), so
+ * the rule reads both.
  */
 export function sepRowCss(sel, pad = 10, { balance = false } = {}) {
   const w = `calc(${pad * 2}px + 1ch)`;
   if (!balance) return `${sel}{column-gap:${w};clip-path:inset(-6px)}${sel}>span{position:relative;margin-left:calc(-1 * ${w});padding-left:${w}}${sel}>span::before{content:"·";position:absolute;left:0;width:${w};text-align:center}`;
   // A row that sets its own display inline (a flex row with its own gap) keeps the flex spacing: no right margin there.
-  return `${sel}{display:block;text-wrap:balance;column-gap:${w};clip-path:inset(-6px)}${sel}>span{display:inline-block;position:relative;margin-left:calc(-1 * ${w});padding-left:${w}}${sel}:not([style*="display"])>span{margin-right:${w}}${sel}>span:last-child{margin-right:0}${sel}>span::before{content:"·";position:absolute;left:0;width:${w};text-align:center}`;
+  return `${sel}{display:block;text-wrap:balance;column-gap:${w};clip-path:inset(-6px)}${sel}>span{display:inline-block;position:relative;margin-left:calc(-1 * ${w});padding-left:${w}}${sel}:not([style*="display"], [data-style*="display"])>span{margin-right:${w}}${sel}>span:last-child{margin-right:0}${sel}>span::before{content:"·";position:absolute;left:0;width:${w};text-align:center}`;
 }
 
 export const LEDGER_CSS = `
@@ -399,6 +402,8 @@ body { transition: background-color var(--dur-fast) ease, color var(--dur-fast) 
   .ml-nav-links { display:none !important; }
   .ml-burger { display:inline-flex; }
   html.ml-menu-open .ml-mobile-menu { display:block; }
+  /* The page under an open menu holds still (site-chrome.js closes the menu on Escape and on a tap outside it). */
+  html.ml-menu-open body { overflow:hidden; }
   html.ml-menu-open .ml-burger-open { display:none; }
   html.ml-menu-open .ml-burger-close { display:inline; }
 }
@@ -568,7 +573,11 @@ a { color: inherit; }
 @media (max-width: 600px) { .mlc-foot-in, .mlc-minhead-in { padding-left: 16px !important; padding-right: 16px !important; } }
 .mlnav-g { position: relative; }
 .mlnav-g > .mlnav-dd { display: none; position: absolute; top: 100%; left: -18px; padding-top: 13px; z-index: 60; }
-.mlnav-g:hover > .mlnav-dd, .mlnav-g:focus-within > .mlnav-dd { display: block; }
+.mlnav-g:hover > .mlnav-dd, .mlnav-g.mlnav-open > .mlnav-dd { display: block; }
+/* The caret is the panel's button: no box of its own, a 24px target that keeps the caret where it sat
+   (a space after the word) and the bar's spacing as it was. */
+.mlnav-toggle { display: inline-flex; align-items: center; justify-content: center; width: 24px; min-height: 24px; margin: 0 -6px 0 -2px; padding: 0 0 2px; border: 0; background: none; color: var(--muted); font: inherit; cursor: pointer; }
+.mlnav-g:hover > .mlnav-toggle, .mlnav-toggle[aria-expanded="true"], .ml-nav-link-on + .mlnav-toggle { color: var(--ink); }
 .mlnav-g--end > .mlnav-dd { left: auto; right: -18px; }
 /* Escape closes an open panel until the pointer or focus leaves its group (site-chrome.js). */
 .mlnav-g.mlnav-shut > .mlnav-dd { display: none; }
@@ -612,8 +621,9 @@ a { color: inherit; }
 }
 @media (max-width: 600px) {
   /* The page container's gutter (DESIGN.md "Layout": 30px, 16px on phones). Page modules set the
-     container inline (max-width:1180px with a 30px side padding), so the phone gutter is one rule here. */
-  [style*="max-width:1180px"] { padding-left: 16px !important; padding-right: 16px !important; }
+     container inline (max-width:1180px with a 30px side padding), so the phone gutter is one rule here;
+     the shell moves that attribute to data-style (src/style-attributes.js), so the rule reads both. */
+  [style*="max-width:1180px"], [data-style*="max-width:1180px"] { padding-left: 16px !important; padding-right: 16px !important; }
   /* A closing call-to-action panel keeps a phone-sized inset, so its heading and buttons get the width. */
   .ml-cta-panel { padding: 32px 20px !important; }
   .ml-4col > div { padding: 12px !important; }
@@ -699,7 +709,16 @@ a { color: inherit; }
 nav[aria-label="Breadcrumb"] a { text-decoration: underline !important; text-underline-offset: 3px; text-decoration-thickness: 1px; display: inline-block; padding: 4px 0; }
 /* The same rule for a plain link inside running text: underlined unless it
    is a styled component (a class) or already carries a border underline. */
-p a:not([class]):not([style*="border"]), li a:not([class]):not([style*="border"]) { text-decoration: underline !important; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+p a:not([class]):not([style*="border"]):not([data-style*="border"]), li a:not([class]):not([style*="border"]):not([data-style*="border"]) { text-decoration: underline !important; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+/* Targets are 24px (DESIGN.md "Controls and focus", WCAG 2.5.8): .ml-tap on a
+   link or summary that stands on its own (not inside a sentence) adds 4px of
+   padding above and below and gives it back as an equal negative margin, so
+   the target grows to 24px and nothing on the page moves, whether the element
+   sits inline, as a flex item or as a block. .ml-tap-up does the same upward
+   only, for a link drawn with a bottom border, whose rule stays put. Neither
+   goes on an inline-block element (its margin would shrink the line). */
+.ml-tap { padding-block: 4px; margin-block: -4px; }
+.ml-tap-up { padding-top: 6px; margin-top: -6px; }
 /* --- controls and focus (DESIGN.md "Controls and focus") -------------------
    One focus ring for every interactive element, keyboard focus only: 2px of
    --accent, 2px off the element (6.2:1 or more on every page ground, both
@@ -708,7 +727,7 @@ p a:not([class]):not([style*="border"]), li a:not([class]):not([style*="border"]
    block or table that scrolls sideways takes focus too (site-chrome.js adds
    tabindex), and shows the same ring. */
 :focus-visible { outline: 2px solid var(--accent) !important; outline-offset: 2px; }
-.on-panel :focus-visible, .on-panel:focus-visible, .hm-obsidian :focus-visible, .on-panel-ground :focus-visible, .ml-code :focus-visible, .ml-code:focus-visible, .ml-cta-panel :focus-visible, [style*="background:var(--panel)"] :focus-visible, [style*="background:var(--obsidian-bg)"] :focus-visible { outline-color: var(--accent-lit) !important; }
+.on-panel :focus-visible, .on-panel:focus-visible, .hm-obsidian :focus-visible, .on-panel-ground :focus-visible, .ml-code :focus-visible, .ml-code:focus-visible, .ml-cta-panel :focus-visible, [style*="background:var(--panel)"] :focus-visible, [style*="background:var(--obsidian-bg)"] :focus-visible, [data-style*="background:var(--panel)"] :focus-visible, [data-style*="background:var(--obsidian-bg)"] :focus-visible { outline-color: var(--accent-lit) !important; }
 /* The milled surface's darkest stop (#E3E6E9) holds --control at 2.94:1, so a control on it takes --faint (4.4:1 or more, both themes). */
 .hm-milled { --control: var(--faint); }
 /* The skip link target: the main landmark takes focus from the skip link without a ring around the page. */
@@ -1028,15 +1047,20 @@ function directLinkHtml(l, activePath) {
 // Storefront glyph marking a nav word as a MARKETPLACE (x402 / MPP indexes).
 const MARKET_GLYPH = `<svg class="ml-nav-glyph" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M2 6.5 3.2 3h9.6L14 6.5"/><path d="M2 6.5c0 1.1.9 2 2 2s2-.9 2-2c0 1.1.9 2 2 2s2-.9 2-2c0 1.1.9 2 2 2s2-.9 2-2"/><path d="M3.5 8.5V13h9V8.5"/><path d="M6.5 13V10.5h3V13"/></svg>`;
 
-// A trigger names the panel it opens (aria-controls) and says whether it is
-// open (aria-expanded): /js/site-chrome.js keeps the state in step with the
-// hover and focus that show the panel, and Escape closes it.
+// A disclosure: the section word is a plain link to its index page, and the
+// caret beside it is a button that names the panel it opens (aria-controls)
+// and says whether it is open (aria-expanded). The panel opens on the
+// button (click, Enter, Space or ArrowDown) and on hover, never on focus
+// alone, so a keyboard walks the bar word by word; Escape closes it and
+// returns focus to the button (/js/site-chrome.js). With no script, hover
+// opens it and the word still leads to the index page.
 function groupTriggerHtml(item, active, panelHtml) {
   const glyph = item.icon === "market" ? `${MARKET_GLYPH} ` : "";
   const title = item.title ? ` title="${esc(item.title)}" aria-label="${esc(item.title)}"` : "";
   const id = `mlnav-dd-${item.panel}`;
+  const menuName = `${item.title || item.label} menu`;
   return `<span class="mlnav-g${item.align === "end" ? " mlnav-g--end" : ""} mlc-g">
-        <a class="ml-nav-link${active ? " ml-nav-link-on" : ""}${item.icon ? " ml-nav-link-market" : ""}" href="${item.href}"${title} aria-expanded="false" aria-controls="${id}">${glyph}${item.label} <span aria-hidden="true" class="mlc-caret">▾</span></a>
+        <a class="ml-nav-link${active ? " ml-nav-link-on" : ""}${item.icon ? " ml-nav-link-market" : ""}" href="${item.href}"${title}>${glyph}${item.label}</a><button type="button" class="mlnav-toggle" aria-expanded="false" aria-controls="${id}" aria-label="${esc(menuName)}"><span aria-hidden="true" class="mlc-caret">▾</span></button>
         ${panelHtml.replace('<span class="mlnav-dd">', `<span class="mlnav-dd" id="${id}">`)}
       </span>`;
 }
@@ -1167,7 +1191,7 @@ function nav(activePath, credits = true) {
         <svg class="ml-sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
       </button>
       ${cta}
-      <button type="button" class="ml-burger" aria-label="Open menu" aria-expanded="false">
+      <button type="button" class="ml-burger" aria-label="Open menu" aria-expanded="false" aria-controls="ml-mobile-menu">
         <svg class="ml-burger-open" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
         <svg class="ml-burger-close" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
       </button>
@@ -1514,7 +1538,12 @@ export function ledgerShell({ title: rawTitle, description: rawDescription, cano
   const jsonLdBlock = allLd
     .map((j) => `<script type="application/ld+json">${JSON.stringify(j).replace(/</g, "\\u003c")}</script>`)
     .join("\n");
-  const [content, afterMain] = splitAtFooter(body);
+  // The page body's style attributes become rules in the page's stylesheet
+  // (src/style-attributes.js), so the served markup carries none.
+  const [rawContent, rawAfterMain] = splitAtFooter(body);
+  const styleRules = new Map();
+  const content = moveStyleAttributes(rawContent, styleRules).html;
+  const afterMain = moveStyleAttributes(rawAfterMain, styleRules).html;
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -1541,7 +1570,7 @@ ${artPublished ? `<meta property="article:published_time" content="${esc(artPubl
 <meta name="twitter:image" content="${esc(og)}">
 <meta name="base:app_id" content="6a3dd86ca341d86b910769fb" />
 ${operatorPage ? "" : agentSearchMeta(baseUrl)}${LEDGER_HEAD}
-<style>${LEDGER_CSS}${extraCss}</style>
+<style>${LEDGER_CSS}${extraCss}${styleRules.size ? `\n${styleRulesCss(styleRules)}` : ""}</style>
 ${jsonLdBlock}
 ${analyticsSnippets(baseUrl, canonical)}
 </head>

@@ -19,7 +19,7 @@ const listJoin = (a) => (a.length < 2 ? a.join("") : `${a.slice(0, -1).join(", "
 const SHAPE_NOTE = `The per-slug adapters (${listJoin(namesOf("perSlug"))}) share this shape. ${listJoin(namesOf("meta"))} expose four meta tools: find, route, call and about. ${listJoin(namesOf("other"))} have their own shapes. See each package's page.`;
 
 function adapterRow(a, isLast) {
-  return `<div class="ml-adapter-row" style="display:grid;grid-template-columns:220px 1fr auto;gap:18px;align-items:center;padding:16px 20px;${isLast ? "" : "border-bottom:1px solid var(--hairline);"}"><div style="font-weight:700;font-size:var(--fs-lg);"><a href="${a.href || `/integrations/${a.slug}`}" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">${a.name}</a></div><div style="font-size:var(--fs-md);color:var(--muted);">${a.desc}</div><code style="font-family:var(--font-mono);font-size:var(--fs-xs);background:var(--panel);color:var(--on-panel);padding:6px 10px;white-space:nowrap;">${a.pkg}</code></div>`;
+  return `<div class="ml-adapter-row" style="display:grid;grid-template-columns:220px 1fr auto;gap:18px;align-items:center;padding:16px 20px;${isLast ? "" : "border-bottom:1px solid var(--hairline);"}"><div style="font-weight:700;font-size:var(--fs-lg);"><a href="${a.href || `/integrations/${a.slug}`}" class="ml-tap-up" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">${a.name}</a></div><div style="font-size:var(--fs-md);color:var(--muted);">${a.desc}</div><code style="font-family:var(--font-mono);font-size:var(--fs-xs);background:var(--panel);color:var(--on-panel);padding:6px 10px;white-space:nowrap;">${a.pkg}</code></div>`;
 }
 
 // The platform rows: each listed platform page, then the AWS Marketplace

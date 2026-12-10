@@ -54,10 +54,12 @@ for (const decide of [false, true]) {
   ok(st >= 0 && live && live.href === "https://live.agent402.tools" && live.text === "Live" && /ml-nav-live/.test(live.cls), `the bar's link row carries Live (live.agent402.tools) right after Status${tag} (row: ${items.map((i) => i.text).join(", ")})`);
   ok(hrefs(page.mobile).has("https://live.agent402.tools"), `the tap menu keeps the live payments view${tag}`);
   ok(/^<nav aria-label="Main"/.test(page.nav), `the header landmark is labeled Main${tag}`);
-  // Each dropdown trigger names its panel and starts collapsed.
-  const triggers = [...page.desktop.matchAll(/<a class="ml-nav-link[^"]*" href="[^"]+"[^>]*aria-expanded="false" aria-controls="([^"]+)"/g)].map((m) => m[1]);
+  // Each dropdown is a disclosure: the section word is a plain link to its
+  // index, followed by a named button that names its panel and starts collapsed.
+  const triggers = [...page.desktop.matchAll(/<a class="ml-nav-link[^"]*" href="[^"]+"[^>]*>(?:(?!<\/a>)[\s\S])*<\/a><button type="button" class="mlnav-toggle" aria-expanded="false" aria-controls="([^"]+)" aria-label="[^"]+ menu">/g)].map((m) => m[1]);
   const panels = (page.desktop.match(/class="mlnav-dd"/g) || []).length;
-  ok(panels > 0 && triggers.length === panels && triggers.every((id) => page.desktop.includes(`<span class="mlnav-dd" id="${id}">`)), `every dropdown trigger carries aria-expanded="false" and aria-controls naming its panel${tag} (${triggers.join(", ")}; ${panels} panels)`);
+  ok(panels > 0 && triggers.length === panels && triggers.every((id) => page.desktop.includes(`<span class="mlnav-dd" id="${id}">`)), `every dropdown word is followed by a named button carrying aria-expanded="false" and aria-controls naming its panel${tag} (${triggers.join(", ")}; ${panels} panels)`);
+  ok(!/<a class="ml-nav-link[^"]*"[^>]*aria-expanded/.test(page.desktop), `no section word carries aria-expanded: the link only navigates${tag}`);
 
   // Exactly one primary action: one destination and label, in the bar and
   // (for phones, where the bar has no room) first in the tap menu.

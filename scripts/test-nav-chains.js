@@ -75,7 +75,7 @@ setNavIndexProvider(null);
   ok(none.length === 0, `the section pages pass their own path to the nav (still "__none__": ${none.join(", ") || "none"})`);
   for (const [path, group] of [["/playground", "Tools"], ["/integrations", "Docs"], ["/guides", "Docs"], ["/blog", "Docs"], ["/changelog", "Docs"]]) {
     const html = shell(path);
-    ok(new RegExp(`<a class="ml-nav-link ml-nav-link-on[^"]*" href="[^"]*"[^>]*>${group} `).test(html), `${path} lights the ${group} section`);
+    ok(new RegExp(`<a class="ml-nav-link ml-nav-link-on[^"]*" href="[^"]*"[^>]*>${group}</a><button type="button" class="mlnav-toggle"`).test(html), `${path} lights the ${group} section`);
   }
   const { playgroundPage } = await import("../src/playground.js");
   ok(/id="pgSearch"[^>]*aria-label="Search tools"/.test(playgroundPage("https://x", {})), "the playground search box has an accessible name");

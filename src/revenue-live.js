@@ -2441,7 +2441,7 @@ function mppRailsSection(mpp, { wallets = {} } = {}) {
   return `
     <div style="display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:40px 0 6px;">
       <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);letter-spacing:-.01em;margin:0;">MPP wire <span style="color:var(--muted);font-weight:400;">· by rail</span></h2>
-      <span class="ml-meta" style="margin:0;font-size:var(--fs-xs);color:var(--muted);"><span><strong style="color:var(--ink);">${count.toLocaleString()}</strong> settlement${count === 1 ? "" : "s"} over <code>Authorization: Payment</code></span><span><a href="/api/revenue/mpp">/api/revenue/mpp</a></span></span>
+      <span class="ml-meta" style="margin:0;font-size:var(--fs-xs);color:var(--muted);"><span><strong style="color:var(--ink);">${count.toLocaleString()}</strong> settlement${count === 1 ? "" : "s"} over <code>Authorization: Payment</code></span><span><a href="/api/revenue/mpp" class="ml-tap">/api/revenue/mpp</a></span></span>
     </div>
     <div class="rv-tablewrap"><table class="rv-table">
       <thead><tr><th>Rail</th><th class="num">Settlements</th><th class="num">External</th><th class="num">External $</th><th>Last settled</th><th>Explorer</th></tr></thead>
@@ -2517,7 +2517,7 @@ export function decideSection(d) {
   return `
     <div style="display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:40px 0 6px;">
       <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);letter-spacing:-.01em;margin:0;">Decide <span style="color:var(--muted);font-weight:400;">· plans and runs</span></h2>
-      <span style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);"><a href="/api/revenue/decide">/api/revenue/decide</a></span>
+      <span style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);"><a href="/api/revenue/decide" class="ml-tap">/api/revenue/decide</a></span>
     </div>
     <div class="rv-tablewrap"><table class="rv-table">
       <thead><tr><th>Route</th><th class="num">Settlements</th><th class="num">External</th><th class="num">External $</th><th class="num">External, ${Number(d.days || 30)}d</th><th class="num">Buyers, ${Number(d.days || 30)}d</th><th>Last outside buy</th></tr></thead>
@@ -2619,14 +2619,14 @@ export function revenueChartSection(range = null) {
   <div class="rvz" id="rvz"${rangeAttrs} data-chains="${esc(JSON.stringify(chainNames))}">
     <div style="display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:8px;">
       <span style="font-weight:800;font-size:var(--fs-lg);">Over time <span class="ml-meta" style="display:inline-flex;margin:0 0 0 8px;font-size:var(--fs-xs);color:var(--muted);font-weight:400;"><span>by chain</span><span>external only unless you widen it</span></span></span>
-      <a id="rvzRaw" href="/api/revenue/daily${w ? `?from=${esc(w.from)}&amp;to=${esc(w.to)}` : ""}" style="font-family:var(--font-mono);font-size:var(--fs-xs);">raw data →</a>
+      <a id="rvzRaw" href="/api/revenue/daily${w ? `?from=${esc(w.from)}&amp;to=${esc(w.to)}` : ""}" class="ml-tap" style="font-family:var(--font-mono);font-size:var(--fs-xs);">raw data →</a>
     </div>${revenueRangeControl(range)}
     <div class="rvz-controls" style="margin-top:12px">
       <span class="rvz-seg" id="rvzMode"><button data-v="cum" class="on">Cumulative</button><button data-v="daily">Daily</button><button data-v="weekly">Weekly</button><button data-v="monthly">Monthly</button></span>
       <span class="rvz-seg" id="rvzMetric"><button data-v="usd" class="on">Revenue $</button><button data-v="tx">Transactions</button><button data-v="buyers">Buyers</button></span>
     </div>
     <details class="rvz-adv" style="margin:0 0 12px;">
-      <summary>filters: scope, wire, tier</summary>
+      <summary class="ml-tap">filters: scope, wire, tier</summary>
       <div class="rvz-controls" style="margin-top:10px">
         <span class="rvz-seg" id="rvzScope"><button data-v="ext" class="on">External</button><button data-v="int">Internal (canary)</button><button data-v="both">Both</button></span>
         <span class="rvz-seg" id="rvzWire"><button data-v="all" class="on">All wires</button><button data-v="x402">x402</button><button data-v="mpp">MPP</button></span>
@@ -2636,12 +2636,12 @@ export function revenueChartSection(range = null) {
     </details>
     <p id="rvzBuyersNote" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);margin:0 0 10px;display:none;"></p>
     <p id="rvzFreeNote" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);margin:0 0 10px;display:none;"></p>
-    <p id="rvzScopeNote" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);margin:0 0 10px;display:none;"></p>
+    <p id="rvzScopeNote" hidden style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);margin:0 0 10px;"></p>
     <p id="rvzWireNote" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);margin:0 0 10px;display:none;">MPP-wire settlements are identified by tx hash from the sales ledger, which began recording the wire on 2026-07-24 - earlier days read as x402 because the wire was not recorded, not because no MPP traffic existed. The teal Tempo lane is always MPP-wire (it's never x402-settleable) and drops out under the x402 filter.</p>
     <p id="rvzSettleNote" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);margin:0 0 10px;display:none;">SOR = revenue settled on-chain to the dedicated spending wallet that pays external sellers (the route-execute tiers today) - the self-funding loop. Direct = everything settled to the treasury. The split is by receiving wallet, so revenue from before a tool joined the self-funding set reads as Direct - that is what the chain says, not a gap. The wire split is not tracked within this lane, so selecting it resets the wire filter.</p>
     <div class="rvz-wrap"><svg id="rvzSvg" viewBox="0 0 940 300" width="100%" role="img" aria-label="Stacked daily revenue by chain"></svg><div class="rvz-tip" id="rvzTip"></div></div>
     <div class="rvz-legend" id="rvzLegend"></div>
-    <details><summary>view as table</summary><div id="rvzTable" style="overflow-x:auto"></div></details>
+    <details><summary class="ml-tap">view as table</summary><div id="rvzTable" style="overflow-x:auto"></div></details>
   </div>
   <script src="/js/revenue-chart.js"></script>`;
 }

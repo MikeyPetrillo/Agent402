@@ -261,8 +261,8 @@ PAYMENT-RESPONSE: eyJzdWNjZXNzIjp0cnVlLCJ0cmFuc2FjdGlvbiI6&hellip;
     </div>
     <div style="display:flex;gap:20px;flex-wrap:wrap;margin-top:16px;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--on-panel-faint);">
       ${boardSellers ? `<span>${esc(boardSellers)} sellers scanned · ${esc(windowLabel)} window · snapshot ${esc(leaderboardCadence())}</span>` : `<span>seller count unavailable this snapshot</span>`}
-      <a href="/leaderboard" style="color:var(--accent-lit);text-decoration:none;">full leaderboard →</a>
-      <a href="/marketplace" style="color:var(--accent-lit);text-decoration:none;">browse every seller →</a>
+      <a href="/leaderboard" class="ml-tap" style="color:var(--accent-lit);text-decoration:none;">full leaderboard →</a>
+      <a href="/marketplace" class="ml-tap" style="color:var(--accent-lit);text-decoration:none;">browse every seller →</a>
     </div>
   </div>
 </section>

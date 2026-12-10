@@ -37,6 +37,33 @@ try {
   const closed = await burger.evaluate((el) => ({ label: el.getAttribute("aria-label"), expanded: el.getAttribute("aria-expanded") }));
   ok(closed.label === "Open menu", `closed again: aria-label flips back to "Open menu" (got "${closed.label}")`);
   ok(closed.expanded === "false", `closed again: aria-expanded flips back to "false" (got "${closed.expanded}")`);
+
+  // Escape closes the open menu and returns focus to the burger; a tap
+  // outside the menu closes it; the page under the open menu does not scroll
+  // (DESIGN.md "Controls and focus").
+  const st = () => page.evaluate(() => { const b = document.querySelector(".ml-burger"); return { expanded: b.getAttribute("aria-expanded"), label: b.getAttribute("aria-label"), focused: document.activeElement === b, overflow: getComputedStyle(document.body).overflow, controls: b.getAttribute("aria-controls"), menu: !!document.getElementById(b.getAttribute("aria-controls") || "-") }; });
+  const s0 = await st();
+  ok(s0.controls === "ml-mobile-menu" && s0.menu, `the burger names the menu it opens (aria-controls ${s0.controls})`);
+  ok(s0.overflow !== "hidden", `closed: the page scrolls (body overflow ${s0.overflow})`);
+  await burger.click();
+  const s1 = await st();
+  ok(s1.expanded === "true" && s1.overflow === "hidden", `open: the page under the menu holds still (body overflow ${s1.overflow})`);
+  await page.locator("#ml-mobile-menu a[href]").first().focus();
+  await page.keyboard.press("Escape");
+  const s2 = await st();
+  ok(s2.expanded === "false" && s2.label === "Open menu" && s2.focused && s2.overflow !== "hidden", `Escape closes it, returns focus to the burger and lets the page scroll (${JSON.stringify(s2)})`);
+  await page.keyboard.press("Escape");
+  const s3 = await st();
+  ok(s3.expanded === "false", "Escape with the menu closed leaves it closed");
+  await burger.click();
+  // The open menu can fill the screen under the bar, so the tap lands on the page's main region directly.
+  await page.evaluate(() => document.getElementById("main").dispatchEvent(new MouseEvent("click", { bubbles: true })));
+  const s4 = await st();
+  ok(s4.expanded === "false", `a tap outside the menu closes it (${JSON.stringify(s4)})`);
+  await burger.click();
+  await page.locator("#ml-mobile-menu .ml-mm-h").first().click();
+  const s5 = await st();
+  ok(s5.expanded === "true", `a tap inside the menu leaves it open (${JSON.stringify(s5)})`);
 } finally {
   await browser.close();
 }

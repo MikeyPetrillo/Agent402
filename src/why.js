@@ -142,6 +142,7 @@ export const WHY_SECTION_CSS = `
   .why-pt details summary { cursor:pointer;font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);list-style:none; }
   .why-pt details summary::-webkit-details-marker { display:none; }
   .why-pt details[open] summary { margin-bottom:8px; }
+  .why-pt details[open] summary.ml-tap { margin-bottom:4px; }
   .why-pt details p { font-size:var(--fs-sm);line-height:1.6;color:var(--muted);margin:0 0 8px;max-width:76ch; }
   .why-pt details p strong { color:var(--ink);font-weight:500; }
   @media (max-width:900px){ .why-pt { grid-template-columns:minmax(0,1fr);gap:8px; } }
@@ -175,7 +176,7 @@ function whyPointsHtml() {
       <div><div class="why-k">${esc(w.kicker)}</div><h3>${esc(w.t)}</h3></div>
       <div class="why-body">
         <p>${esc(w.s)}</p>
-        <div class="why-row">${w.links.map(linkHtml).join("")}<details><summary>details +</summary><p><strong>${esc(w.h)}</strong> ${whyTextHtml(w.p)}</p>${w.more.length ? `<div class="why-row">${w.more.map(linkHtml).join("")}</div>` : ""}</details></div>
+        <div class="why-row">${w.links.map(linkHtml).join("")}<details><summary class="ml-tap">details +</summary><p><strong>${esc(w.h)}</strong> ${whyTextHtml(w.p)}</p>${w.more.length ? `<div class="why-row">${w.more.map(linkHtml).join("")}</div>` : ""}</details></div>
       </div>
     </div>`).join("");
 }

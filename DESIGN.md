@@ -115,11 +115,12 @@ components:
   receipt-edge: { class: receipt, what: "half-circle notches in --receipt-ground (default --paper) along the bottom edge plus a dashed tear line 13px above it; gradients only", where: "home live panel, report product cards on /reports, the pricing pair; nowhere else", needs: ">= 20px bottom padding" }
   table: { head: "2xs mono uppercase --faint", body: "md", rule: 1px --hairline, zebra: --card-zebra, numbers: tabular }
   chip: { bg: --chip-bg, border: 1px --hairline, radius: 4px, size: sm }
-  nav: { bg: --nav-bg (glass), link: "md --muted, active --ink with 1.5px underline", cta: button-primary, wrap: never }
+  nav: { bg: --nav-bg (glass), link: "md --muted, active --ink with 1.5px underline", cta: button-primary, wrap: never, dropdown: "disclosure: the section word is a link, the caret a .mlnav-toggle button (aria-expanded, aria-controls)", tap-menu: "the burger; Escape and a tap outside close it, the page under it holds still" }
   code-block: { helper: "codeBlock() / wrapCodeBlocks() in ledger-chrome.js", class: ml-code, bg: --panel, border: 1px --panel-rule, fg: --on-panel, comment: --on-panel-faint, string: --accent-lit, number: --on-panel-warn, keyword: --on-panel-violet, size: "sm mono (xs for dense snippets)", copy: "button added by site-chrome.js, announced in a polite live region; no script = plain <pre>" }
   field: { class: "field (wrapper) or the input itself", border: 1px --control, label: "visible <label for>, sm 500 --ink", error: "line tied by aria-describedby, aria-live polite, --bad" }
   focus-ring: { rule: ":focus-visible", outline: "2px solid --accent, 2px offset", on-panel: --accent-lit }
   skip-link: { class: ml-skip, target: "main#main", where: "first focusable element of every page (ledgerShell)" }
+  tap: { class: "ml-tap (ml-tap-up on a link drawn with a bottom border)", what: "4px of padding above and below given back as negative margin: a 24px target, nothing moves", where: "a standalone link or summary under 24px that sits inline, as a flex item or as a block; never on an inline-block" }
   status-badge: { ok: --ok, degraded: --warn, failed: --bad, unknown: --dash; on a panel use --accent-lit / --on-panel-warn / --on-panel-bad }
 ---
 
@@ -176,7 +177,16 @@ token value, so an unstyled control or a bare `<small>` fails as a literal would
 - **Skip link first.** The shell's first focusable element is "Skip to content" (`.ml-skip`),
   shown on focus, landing on `main#main`.
 - **Targets are 24px.** A link or button in the nav, the footer, a tool page or a form is at
-  least 24 by 24 CSS px (WCAG 2.5.8). A link inside a sentence is exempt.
+  least 24 by 24 CSS px (WCAG 2.5.8), and so is every link, summary and field in a page body that
+  stands outside a sentence. A link inside a sentence (p, li, td, dd) is exempt. A standalone link
+  that is shorter takes `.ml-tap` (or `.ml-tap-up` under a bottom border), which grows its target
+  and moves nothing; an inline-block or chip states its own 24px size instead.
+- **Menus open on purpose.** A header dropdown is a disclosure: the section word is a plain link to
+  its index page and the caret beside it is a button (`aria-expanded`, `aria-controls`). Click,
+  Enter, Space or ArrowDown on the button, or hover, opens the panel; focus alone never does, so the
+  keyboard walks the bar word by word. Escape closes it and returns focus to the button; focus
+  leaving the group or a click outside closes it. The tap menu closes on Escape (focus back on the
+  burger) and on a tap outside it, and the page under it does not scroll while it is open.
   `scripts/test-a11y-controls.js` measures all of this in a browser, both themes, at 1280 and 375 px.
 
 ## Code blocks
@@ -225,6 +235,12 @@ token value, so an unstyled control or a bare `<small>` fails as a literal would
 - A label/value table (a stat panel, a cost list) is `.ml-kv`: label and value stay whole, and on a
   phone a value that does not fit beside its label drops under it. A row of stats is `.ml-stat-row`:
   on a phone each figure stacks over its label.
+- No style attribute is served. A page module may still write `style="..."`; the shell
+  (`ledgerShell`, `src/style-attributes.js`) moves each one into the page's stylesheet as a rule on
+  `data-style` with the same text, weighted above every site rule, so a strict `style-src-attr`
+  policy holds and a selector that reads the inline text (`[style*=...]`) reads `[data-style*=...]`
+  too. A script that hides and shows an element uses the `hidden` attribute, not a cleared
+  `el.style` value.
 - Radius: `var(--radius)` (4px) on every surface and control, `var(--radius-pill)` on the
   primary button alone, 50% for dots. The guard rejects any other radius.
 
