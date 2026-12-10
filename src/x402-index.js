@@ -9683,7 +9683,9 @@ export function cleanListingSlug(slug) { return slug == null ? slug : cleanListi
  *  The visible fields carry only neutral values we build: `name` is the
  *  listing's method and path ("POST /v1/convert", neutralToolLabel), else
  *  `fallbackName`; `description` is empty; `category` is the one we assign
- *  (`assigned`, classifyEcosystemCategory, else "other"); `tags` is empty; and
+ *  (`assigned`, classifyEcosystemCategory, else "other"), or the seller's own
+ *  when it is exactly one of our category names (`categorySource` says
+ *  which); `tags` is empty; and
  *  `slug` is built from the path. The seller's own name, description, category,
  *  tags and slug ride only in `provided`, the seller-provided envelope. The
  *  listing screen reads the seller's fields joined, the way the router's does,
@@ -9709,10 +9711,14 @@ export function screenListingForServe({ name, description, category, tags, slug,
   // is withheld unread (the phrase screens cost time in its length).
   const withheld = (written, shown) => (typeof written === "string" && written.length > LISTING_DESCRIPTION_MAX) || fieldInstructs(written, shown);
   const visibleSlug = cleanListingSlug(String(neutralPath(route) || "").replace(/^\//, "").replace(/\//g, "-")) || null;
+  // The seller's own category is shown only when it is exactly one of our
+  // category names (an enum value, no prose) on an unflagged listing.
+  const sellerCategory = finding ? null : ourCategoryName(category);
   const served = {
     name: neutralToolLabel(method, route) || fallbackName,
     description: description == null ? description : "",
-    category: typeof assigned === "string" && assigned ? assigned : "other",
+    category: sellerCategory || (typeof assigned === "string" && assigned ? assigned : "other"),
+    categorySource: sellerCategory ? "seller" : "assigned",
     tags: [],
     ...(slug === undefined ? {} : { slug: visibleSlug }),
     finding,
@@ -11934,9 +11940,14 @@ function buildLocalEntry({ baseUrl, catalog, prices, network, toolCount, walletN
 // "on-chain" -> "on chain". Only the market-pulse view uses this; the raw
 // `category` field is untouched for find/search/category pages.
 const ECOSYSTEM_CATEGORY_RULES = [
+  // Document work before the subject words it carries ("tables from a PDF
+  // invoice" is documents, not finance; OCR "extracts" text but is not search).
+  ["documents",  /\b(ocr|optical character|scanned (images?|documents?|pages?|pdfs?)|pdfs? (to|into) (markdown|text|html|json|csv)|(extract|parse|convert)\w* (\w+ ){0,4}(from |of )?(an? |the )?pdfs?|pdf (parse|parser|parsing|extract\w*|tables?|to))\b/],
   ["defi",       /\b(defi|swap|dex|liquidity|perp(etual|s)?|hyperliquid|lending|yield|amm|slippage|aggregator route|best route)\b/],
   ["crypto",     /\b(btc|bitcoin|eth|ethereum|solana|\bsol\b|xrp|erc ?20|onchain|on chain|wallet|\bens\b|\btx\b|transaction hash|chain id|market cap|gainers|losers|coingecko|coinbase|crypto|blockchain|staking|\bnft\b|token price|gas price|gwei)\b/],
-  ["finance",    /\b(forex|exchange rate|currenc(y|ies)|\bfx\b|stock|equit(y|ies)|\bsec\b|financ(e|ial|ials)|earnings|treasury|bond|macro|\bgdp\b|inflation|ticker|dividend|options?|volatility|invoice)\b/],
+  ["finance",    /\b(forex|exchange rate|currenc(y|ies)|\bfx\b|stock|equit(y|ies)|\bsec\b|financ(e|ial|ials)|earnings|treasury|bond|macro|\bgdp\b|inflation|ticker|dividend|options? (chain|chains|contracts?|pricing|prices?|greeks|flow|expir\w*)|strike price|implied volatility|volatility|invoice)\b/],
+  // A code to scan before the shop words it encodes ("QR code for a product").
+  ["utility",    /\b(qr|barcode)\b/],
   ["commerce",   /\b(amazon|\basin\b|product|shopping|ecommerce|walmart|\bebay\b|price check|retail|catalog|\bsku\b|merchant)\b/],
   ["social",     /\b(twitter|tweet|x com|reddit|subreddit|linkedin|farcaster|telegram|instagram|tiktok|youtube|social)\b/],
   ["research",   /\b(arxiv|scientif|literature|preprint|academ|papers?|citation|longevity|research|grant)\b/],
@@ -11945,6 +11956,8 @@ const ECOSYSTEM_CATEGORY_RULES = [
   ["people",     /\b(people search|person research|enrichment|dossier|public records|whois|\bkyc\b|\bkyb\b|background check|contact info|email lookup|email validate|email verif|phone lookup|reverse)\b/],
   ["security",   /\b(ransomware|0day|zero day|exploit|vulnerab|threat intel|darkweb|dark web|malware|phishing|breach|\bcve\b|sanction)\b/],
   ["news",       /\b(news|headlines|press release|breaking|journalis)\b/],
+  // Converting units before the quantity words ("temperature" is a weather word).
+  ["utility",    /\b(units? (convert\w*|conversion)|convert\w* (\w+ ){0,5}units?)\b/],
   ["weather",    /\b(weather|forecast|temperature|climate|precipitation|humidity)\b/],
   ["maps",       /\b(maps?|geocod|geolocat|places|directions|routing|distance matrix)\b/],
   ["search",     /\b(search|retrieval|scrape|scraping|crawl|serper|\bexa\b|firecrawl|web data|extract|\bserp\b)\b/],
@@ -11961,6 +11974,15 @@ const ECOSYSTEM_CATEGORY_RULES = [
   ["utility",    /\b(json|csv|hash|base64|encode|decode|timezone|datetime|uuid|\bdiff\b|color|isbn|calc|calculator|conversion|convert|\bqr\b|barcode|combinatoric|dilution)\b/],
   ["infra",      /\b(\bdns\b|\bip\b|geoip|network lookup|uptime|monitoring|status page|\bssl\b|certificate|ping|traceroute)\b/],
 ];
+
+/** The category key a seller wrote, when it is exactly one of ours
+ *  (case-insensitive; "other" is a fallback, not a category); else null. */
+const OUR_CATEGORY_NAMES = new Set(ECOSYSTEM_CATEGORY_RULES.map(([cat]) => cat));
+export function ourCategoryName(category) {
+  if (typeof category !== "string" || category.length > 24) return null;
+  const k = category.toLowerCase();
+  return OUR_CATEGORY_NAMES.has(k) ? k : null;
+}
 
 // Split camelCase / snake_case / kebab / path separators into space-delimited
 // words and lowercase, so terse openapi tokens in a route or operationId become
@@ -12706,7 +12728,7 @@ export function screenSellerDetailForServe(d) {
       const row = { ...t, name: s.name ?? null, description: null };
       if (t.slug !== undefined) row.slug = s.slug ?? null;
       if (t.tags !== undefined) row.tags = undefined;
-      if (t.category !== undefined) row.category = s.category;
+      if (t.category !== undefined) { row.category = s.category; row.categorySource = s.categorySource; }
       // A flagged row is served without its documentation link.
       if (s.finding) delete row.sellerDocsUrl;
       const env = listingEnvelope(s);
@@ -14817,6 +14839,7 @@ function* routeQuerySteps({ query, top, include, networkFilter, strictNetwork = 
         tiebreaks: routeTiebreakLabels(),
       },
       category: served ? served.category : t.category,
+      ...(served ? { categorySource: served.categorySource } : {}),
       description: served ? served.description : t.description,
       // The same field a /api/find row carries: the catalog tool's tags for a
       // local row, the crawled listing's tags for an external one (text the
@@ -15414,6 +15437,7 @@ function flatRowOf(origin, t, sellerName, { memo = true } = {}) {
       description,
       described: typeof ownDescription === "string" && ownDescription.trim().length >= 12,
       category: served.category || "other",
+      categorySource: served.categorySource || "assigned",
       tags: served.tags.slice(0, 6),
       // Was `typeof t.price === "number" ? t.price : null`, which silently
       // nulled every price stored as a string - and manifest and llms.txt
