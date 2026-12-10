@@ -67,9 +67,11 @@ export interface Agent402Options {
   maxPerHostUsd?: number | null;
   /** Opt-in ceiling on everything this client pays, for as long as it lives (one client per job is a budget per job). */
   maxTotalUsd?: number | null;
-  /** The @x402/core x402Client your fetch wraps: the caps are then enforced at signing. */
+  /** The @x402/core x402Client: under a cap this client pays x402 offers itself with it, over its own fetch, and the caps are enforced on the amount it signs. */
   x402Client?: unknown;
-  /** Accepted for compatibility and not read: under a cap, a paid call through a pre-wrapped fetch needs its x402Client. */
+  /** An mppx client (Mppx.create from mppx/client) or any signer with createCredential(response): under a cap this client pays MPP charges itself with it, and the challenge it hands the signer is checked against every cap first (a push-mode signer is never called over a cap). */
+  mppClient?: { createCredential(response: Response): Promise<string> | string };
+  /** Accepted for compatibility and not read: under a cap a paid call needs x402Client and/or mppClient. */
   payNetworks?: string[];
   /** A prepaid credits key (a402_...). */
   creditsKey?: string;
@@ -245,8 +247,8 @@ export class SpendingLimitError extends Agent402Error {
   heldUsd?: number;
   atSigning?: boolean;
   paid?: false | "unknown";
-  /** Set when a cap is on and no x402Client was passed: a 402 (x402 or MPP) is refused unpaid. */
-  reason?: "x402-client-required";
+  /** Set when a cap is on and the 402 needs a signer this client was not given: x402Client for an x402 offer, mppClient for an MPP one, either for both. Refused unpaid. */
+  reason?: "x402-client-required" | "mpp-client-required" | "payment-client-required";
   [key: string]: unknown;
 }
 /** The fields a call() error carries when the seller settled the payment

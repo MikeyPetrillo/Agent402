@@ -62,7 +62,7 @@ const META_EXPOSES = [
 const META_PAYMENT = [
   "Pure-CPU tools: `agent402_call` fetches a proof-of-work challenge and solves it in-process, so no wallet is needed.",
   "Wallet-only tools: pass `fetch`, a payment-wrapped fetch, and `x402Client`, the @x402/core client it wraps. `@x402/fetch` pays in USDC over x402 on whichever chain your wallet is funded for; an `mppx` fetch pays over MPP.",
-  "Spending caps: `maxPerCallUsd` (default 5) and the opt-in `dailyLimitUsd` apply to every paid call. Passing `x402Client` holds them to the amount signed, counting every payment one call signs; with a cap set and no `x402Client`, a paid call (x402 or MPP) is refused before any payment is sent. `maxPerCallUsd: \"off\"` (or 0) with no `dailyLimitUsd` turns the caps off.",
+  "Spending caps: `maxPerCallUsd` (default 5) and the opt-in `dailyLimitUsd` apply to every paid call. Under a cap the adapter pays itself: an x402 offer through `x402Client` and an MPP charge through `mppClient` (an mppx client), each held to the amount signed; a 402 with no signer for it is refused before any payment is sent. `maxPerCallUsd: \"off\"` (or 0) with no `dailyLimitUsd` turns the caps off.",
   "Unpaid lookups (find, route, about) use `fetchImpl` and pay nothing.",
 ];
 
@@ -90,8 +90,9 @@ export const ADAPTER_CONFIG = {
   ],
   meta: [
     { option: "fetch", type: "typeof fetch", desc: "A payment-wrapped fetch (@x402/fetch for x402, mppx for MPP) that agent402_call uses for wallet-only tools.", example: `agent402Tools({ fetch: payFetch, x402Client: payClient })` },
-    { option: "x402Client", type: "x402Client", desc: "The @x402/core client the payment fetch wraps, so the spending caps hold to what it signs. While a cap is set, a paid call (x402 or MPP) without it is refused before any payment is sent.", example: `agent402Tools({ fetch: payFetch, x402Client: payClient })` },
-    { option: "maxPerCallUsd", type: "number | \"off\"", desc: "Refuse a paid call once what it pays would pass this, checked on the amount signed with x402Client, or without it on an MPP challenge's own amount (default 5; 0 or \"off\" turns it off).", example: `agent402Tools({ fetch: payFetch, x402Client: payClient, maxPerCallUsd: 0.05 })` },
+    { option: "x402Client", type: "x402Client", desc: "The @x402/core client, so the spending caps hold to what it signs. While a cap is set, an x402 offer without it is refused before any payment is sent.", example: `agent402Tools({ fetch: payFetch, x402Client: payClient })` },
+    { option: "mppClient", type: "Mppx", desc: "An mppx client (or any signer with createCredential): an MPP charge is checked against what the caps leave before it signs. While a cap is set, an MPP offer without it is refused before any payment is sent.", example: `agent402Tools({ mppClient, dailyLimitUsd: 2 })` },
+    { option: "maxPerCallUsd", type: "number | \"off\"", desc: "Refuse a paid call once what it pays would pass this, checked on the amount x402Client or mppClient signs (default 5; 0 or \"off\" turns it off).", example: `agent402Tools({ fetch: payFetch, x402Client: payClient, maxPerCallUsd: 0.05 })` },
     { option: "dailyLimitUsd", type: "number", desc: "Refuse once the rolling 24-hour paid total would pass this (opt-in).", example: `agent402Tools({ fetch: payFetch, x402Client: payClient, dailyLimitUsd: 1 })` },
     { option: "fetchImpl", type: "typeof fetch", desc: "The plain fetch used for the unpaid lookups (find, route, about) and proof-of-work calls. Defaults to the global fetch.", example: `agent402Tools({ fetchImpl: globalThis.fetch })` },
     { option: "baseUrl", type: "string", desc: "Point to a self-hosted Agent402 instance.", example: `agent402Tools({ baseUrl: "https://my-agent402.example.com" })` },

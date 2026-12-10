@@ -16,6 +16,7 @@
     "async-job.js",
     "errors.js",
     "known-assets.js",
+    "mpp-guard.js",
     "tls-distrust.js",
     "reset-retry.js",
     "pow-solver.js",

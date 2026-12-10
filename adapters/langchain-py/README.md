@@ -55,7 +55,7 @@ the free proof-of-work tier keeps working regardless.
 client; `0` or `"off"` turns it off) and `daily_limit_usd` (opt-in, over a
 rolling 24 hours) hold paid calls through `x402_client`, the x402 SDK client
 your `x402_fetch` signs with, which holds the caps to the amount signed. With a
-cap set and no `x402_client`, a paid call is refused (x402 or MPP):
+cap set, a 402 with no signer for it is refused:
 
 - **With `x402_client`, the caps bound the amount signed.** The toolkit
   registers a policy on that client that drops every payment option it cannot
@@ -78,14 +78,21 @@ cap set and no `x402_client`, a paid call is refused (x402 or MPP):
   payment that client signs counts, made through the toolkit or not.
   The toolkit pays over x402 itself: it sends the request, reads that 402, has
   your client sign one payment option and sends the request with it. The 402
-  that is priced is the one that is paid, and `x402_fetch` is not used, so no
-  MPP charge is paid in that call. Under a cap an MPP challenge is never paid.
-- **With a cap set and no `x402_client`, a paid call is refused.**
-  `x402_fetch` sends its own request and pays what that one asks, which the
-  toolkit does not read, and an MPP push payment is broadcast before any
-  header leaves. So a 402 (x402 or MPP) is refused with `SpendingLimitError`
-  (`reason` `"x402-client-required"`) before any payment is sent, and the
-  message says to pass `x402_client`. The default $5 ceiling counts as a cap. An unpaid 2xx
+  that is priced is the one that is paid.
+- **With `mpp_client`, MPP is paid inside the same caps.** Pass an MPP
+  signer: an object with `create_credential(challenge)` (or a callable) that is
+  given the `WWW-Authenticate` value of one challenge and returns the
+  `Authorization` value. The toolkit prices the 402's MPP charge and checks it
+  against what the caps leave before it hands the signer that one challenge,
+  so a push-mode signer is never called over a cap, and a credential that
+  names another challenge or amount is not sent.
+- **Under a cap, `x402_fetch` is never used.** It sends its own request
+  and pays what that one asks, which the toolkit does not read, and an MPP push
+  payment is broadcast before any header leaves. So a 402 with no signer for
+  it is refused with `SpendingLimitError` before any payment is sent, its
+  `reason` `"x402-client-required"`, `"mpp-client-required"` or
+  `"payment-client-required"` (both) and its message naming exactly what to
+  pass. The default $5 ceiling counts as a cap. An unpaid 2xx
   answer (a free-mode server) is still used with nothing paid. A notice saying
   so is printed once per process. With the caps off (`max_per_call_usd=0` or
   `"off"`, and `daily_limit_usd` unset), `x402_fetch` pays what its own 402
@@ -96,7 +103,7 @@ is paid:
 
 ```python
 toolkit = Agent402Toolkit(x402_fetch=my_signed_fetch, x402_client=my_x402_client,
-                          max_per_call_usd=0.05, daily_limit_usd=2)
+                          mpp_client=my_mpp_signer, max_per_call_usd=0.05, daily_limit_usd=2)
 ```
 
 A proof-of-work challenge above 28 bits (`MAX_POW_DIFFICULTY`) is refused

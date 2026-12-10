@@ -63,7 +63,7 @@ try {
   const before = { ...facCalls };
   const input = { sql: "UPDATE users SET plan = 'pro' WHERE id = 42" };
   let refused = null; try { await capped.call(paid.slug, input); } catch (e) { refused = e; }
-  ok(refused?.name === "SpendingLimitError" && refused.reason === "x402-client-required" && facCalls.verify === before.verify && facCalls.settle === before.settle && capped.spendingSummary().calls === 0,
+  ok(refused?.name === "SpendingLimitError" && /^(x402|mpp|payment)-client-required$/.test(refused.reason) && facCalls.verify === before.verify && facCalls.settle === before.settle && capped.spendingSummary().calls === 0,
     `under a cap with no x402Client the MPP fetch is refused before it pays (${refused?.message?.slice(0, 80)})`);
   const out = await a.call(paid.slug, input);
   ok(out && typeof out === "object", "SDK call over MPP returned the tool result");

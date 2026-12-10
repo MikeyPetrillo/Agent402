@@ -4,8 +4,9 @@
 //  - a non-settling call releases its reservation;
 //  - 402-inspection: the cap is checked against the price the 402 actually quotes,
 //    not just the seller-advertised catalog price, with fail-open on a parse miss.
-// Every case pays through a payment fetch the caps can guard (its x402Client);
-// with no x402Client a capped paid call is refused: test-client-mpp.
+// Every case pays through an x402Client the caps can guard: under a cap the
+// client pays itself with it over its own fetch; with no signer a capped paid
+// call is refused: test-client-mpp.
 import { Agent402, SpendingLimitError } from "../client/index.js";
 
 let pass = 0, fail = 0;
@@ -19,7 +20,27 @@ const fakeClient = () => {
   c.registerPolicy = (f) => { c.policies.push(f); return c; };
   c.onBeforePaymentCreation = (f) => { c.before.push(f); return c; };
   c.onAfterPaymentCreation = (f) => { c.after.push(f); return c; };
+  // Signs one accept the way @x402/core does: policies, then the before
+  // hooks on the selected accept, then the after hooks on the payload.
+  c.createPaymentPayload = async (paymentRequired) => {
+    let accepts = paymentRequired.accepts;
+    for (const p of c.policies) accepts = p(2, accepts);
+    if (!accepts.length) throw new Error("no accept left");
+    for (const h of c.before) { const r = await h({ paymentRequired, selectedRequirements: accepts[0] }); if (r?.abort) throw new Error(r.reason); }
+    const paymentPayload = { x402Version: 2, accepted: accepts[0], payload: { authorization: { value: accepts[0].amount, validBefore: String(Math.floor(Date.now() / 1000) + 60) } } };
+    for (const h of c.after) await h({ paymentRequired, selectedRequirements: accepts[0], paymentPayload });
+    return paymentPayload;
+  };
   return c;
+};
+// The seller on the client's own fetch: an unpaid request draws a 402 asking
+// `st.usd` in USDC on Base (or, with `st.free`, the answer); a request carrying
+// PAYMENT-SIGNATURE gets `st.answer`.
+const sellerOf = (st) => async (_url, init = {}) => {
+  if (new Headers(init.headers || {}).get("payment-signature")) return st.answer();
+  if (st.free) return okResp();
+  const accept = { scheme: "exact", network: "eip155:8453", asset: BASE_USDC, amount: String(Math.round(st.usd * 1e6)), payTo: "0x" + "2".repeat(40), maxTimeoutSeconds: 60 };
+  return { ok: false, status: 402, headers: new Headers({ "payment-required": Buffer.from(JSON.stringify({ x402Version: 2, accepts: [accept] })).toString("base64") }), json: async () => ({}) };
 };
 // A payment fetch over that client: the paid request's 402 asks `usd` in USDC
 // on Base; the client signs it (or the guard refuses), then `answer` comes back.
@@ -38,8 +59,10 @@ const mkClient = (opts) => {
   // fetch = payFetch (paid path, guarded by its x402Client); fetchImpl = the
   // plain fetch used for the unpaid preflight. Nothing touches the network.
   const client = fakeClient();
-  const a = new Agent402({ baseUrl: "http://mock.local", fetch: guardedPay(client, 0.01), x402Client: client, fetchImpl: okResp, ...opts });
+  const st = { usd: 0.01, answer: okResp, free: false };
+  const a = new Agent402({ baseUrl: "http://mock.local", fetch: guardedPay(client, 0.01), x402Client: client, fetchImpl: sellerOf(st), ...opts });
   a._fake = client;
+  a._st = st;
   a._loadCatalog = async () => new Map([["t", { slug: "t", path: "/api/t", method: "GET", price: "$0.01", computePayable: false }]]);
   return a;
 };
@@ -58,7 +81,7 @@ const mkClient = (opts) => {
 // 2. A failed (502) paid call releases its reservation — $0 consumed.
 {
   const a = mkClient({ dailyLimitUsd: 0.05 });
-  a.payFetch = guardedPay(a._fake, 0.01, async () => ({ ok: false, status: 502, json: async () => ({}) }));
+  a._st.answer = async () => ({ ok: false, status: 502, json: async () => ({}) });
   let threw = false;
   try { await a.call("t", {}, { cache: false }); } catch { threw = true; }
   ok(threw && a.spendingSummary().dailyUsd === 0, "a failed (502) paid call is not settled spend: $0 consumed");
@@ -95,6 +118,7 @@ const mkClient = (opts) => {
 //    price and the call proceeds — a parse miss never blocks a legit payment.
 {
   const a = mkClient({ maxPerCallUsd: 0.05 });
+  a._st.free = true;
   const r = await a.call("t", {}, { cache: false }); // preflight returns 200 → fall back to $0.01
   ok(r && r.ok === 1, "fail-open: a non-402 preflight uses the advertised price and the call proceeds");
 }
