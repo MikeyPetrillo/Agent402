@@ -120,6 +120,8 @@ export const EMBED_TOOLS = [
     route: "POST /api/embed",
     name: "Text embeddings",
     slug: "embed",
+    // The media meter names the served call's amount on an upto payment while METERED_MEDIA is on: the 402 offers upto then (src/payments.js offersUpto).
+    uptoSettles: mediaMeterEnabled,
     category: "ai",
     price: "$0.002",
     description:
@@ -150,6 +152,8 @@ export const EMBED_TOOLS = [
     route: "POST /api/embed-large",
     name: "Text embeddings (Large)",
     slug: "embed-large",
+    // The media meter names the served call's amount on an upto payment while METERED_MEDIA is on: the 402 offers upto then (src/payments.js offersUpto).
+    uptoSettles: mediaMeterEnabled,
     category: "ai",
     price: "$0.010",
     description:

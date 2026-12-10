@@ -210,9 +210,11 @@ facilitator = createServer((req, res) => {
   let body = ""; req.on("data", (c) => (body += c)); req.on("end", () => {
     const reply = (status, obj) => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify(obj)); };
     let payer = PAYER; try { payer = JSON.parse(body)?.paymentPayload?.payload?.authorization?.from || payer; } catch { /* not json */ }
-    // exact AND upto on Base (X402_UPTO_NETWORKS below), the configuration the
-    // /x402-test sample reflects, so the refusal B5 reads is the one that page
-    // prints ("Offered: exact, upto.").
+    // exact AND upto on Base (X402_UPTO_NETWORKS below). B5 reads a fixed-price
+    // route, which offers exact only (upto is offered only where the settled
+    // amount can be lower than the signed one, src/payments.js offersUpto), so
+    // the refusal B5 reads is the one the /x402-test page prints
+    // ("Offered: exact.").
     if (req.url === "/supported") return reply(200, { kinds: [{ x402Version: 2, scheme: "exact", network: "eip155:8453" }, { x402Version: 2, scheme: "upto", network: "eip155:8453" }], extensions: [], signers: {} });
     if (req.url === "/verify") {
       fac.verify++;
@@ -457,7 +459,7 @@ try {
     ok(isDeepStrictEqual(Object.keys(body).slice(0, 3), ["reason", "hint", "retry"]), `B5 the first three keys are reason, hint, retry (${Object.keys(body).join(",")})`);
     ok(body.terms === `${BASE_URL}/terms` && typeof body.termsNote === "string" && body.termsNote.includes(`${BASE_URL}/terms`) && !("terms" in decoded), `B5 the body names the terms the payment is made under; the header does not (${body.terms})`);
     await assertErrorFirstReaders("B5", r.status, text, decoded, body.hint);
-    ok((decoded.accepts || []).some((a) => a.scheme === "upto"), "B5 control: this boot offers upto on Base (the configuration the /x402-test sample reflects)");
+    ok((decoded.accepts || []).length > 0 && (decoded.accepts || []).every((a) => a.scheme === "exact"), "B5 a fixed-price route offers exact only with upto on Base (the configuration the /x402-test sample reflects)");
     // The /x402-test page calls its sample "a real one": it must be this body,
     // key for key and word for word, with only the offer's values elided.
     const html = x402TestPage(BASE_URL);

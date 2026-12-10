@@ -81,6 +81,7 @@ const NA = (detail) => cell(null, detail, null);
 // A plain priced catalog route: no identity binding, no long run, no lasting
 // effect, every network. Its accepts are what most of the catalog offers.
 const PROBE_ROUTE = Object.freeze({ slug: "conformance-probe", price: "$0.01" });
+const UPTO_PROBE_ROUTE = Object.freeze({ slug: "conformance-probe-upto", price: "$0.01", uptoSettles: true });
 
 function chainOf(caip2) {
   const r = [...RAILS, ...GATED_RAILS].find((x) => x.caip2 === caip2);
@@ -411,8 +412,15 @@ function powRow(L) {
 /** The requests the x402 lnbtc accept is offered on (src/x402-lnbtc.js). */
 export const LNBTC_REQUESTS = "GET requests with no body only. The scheme's http:1 profile binds the request's method, URL and body hash into the invoice, and this server offers lnbtc only where it binds no body; a POST's 402 offers the other methods, among them MPP lightning.";
 export function conformanceRails(L = liveState()) {
-  const accepts = L.x402 && L.rails ? acceptsForItem(PROBE_ROUTE, L.rails) : [];
-  const offered = accepts.map((a) => ({ scheme: a.scheme, network: a.network, batched: isGatewayBatchedPayment(a) }));
+  // A fixed-price route and a route that can settle under its price: upto is
+  // offered only on the second kind (src/payments.js offersUpto), and each
+  // list is held to the accepts cap, so the table reads both.
+  const accepts = L.x402 && L.rails ? [...acceptsForItem(PROBE_ROUTE, L.rails), ...acceptsForItem(UPTO_PROBE_ROUTE, L.rails)] : [];
+  const offered = [];
+  for (const a of accepts) {
+    const o = { scheme: a.scheme, network: a.network, batched: isGatewayBatchedPayment(a) };
+    if (!offered.some((x) => x.scheme === o.scheme && x.network === o.network && x.batched === o.batched)) offered.push(o);
+  }
   const rows = [];
   const seen = new Set();
   const add = (r) => { if (!seen.has(r.id)) { seen.add(r.id); rows.push(r); } };

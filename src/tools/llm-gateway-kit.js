@@ -5531,6 +5531,10 @@ for (const t of LLM_GATEWAY_TOOLS) {
   if (isFlatTier(t.slug) && TIERS[t.slug].route === t.route) {
     t.tierQuote = (body) => flatTierQuoteUsd(t.slug, body?.model);
   }
+  // Every chat tier's handler puts the upstream cost on its answer
+  // (setMeterSentinel), so an upto payment settles the metered amount under
+  // the ceiling: the 402 offers upto here (src/payments.js offersUpto).
+  if (TIERS[t.slug] && TIERS[t.slug].route === t.route) t.uptoSettles = true;
 }
 
 // server.js's global express.json({limit:"100kb"}) runs before every /v1/*

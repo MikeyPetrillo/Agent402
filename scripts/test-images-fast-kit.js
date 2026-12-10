@@ -231,8 +231,10 @@ process.env.OPENROUTER_API_KEY = "test-key";
   const servedDef = (d) => ({ ...d, ...(isLongRunningSlug(d.slug) ? { longRunning: true } : {}) });
   const proAccepts = acceptsForItem(servedDef(bySlug("v1-images-pro")), rails402);
   ok(proAccepts.length > 0 && proAccepts.every((a) => a.scheme === "exact") && !proAccepts.some((a) => a.scheme === "upto"), `v1-images-pro's 402 offers x402 exact only, never upto (${proAccepts.map((a) => `${a.scheme}@${a.network}`).join(", ")})`);
-  const control = servedDef({ ...bySlug("v1-images-pro"), slug: "plain-fixed-route" });
-  ok(!control.longRunning && acceptsForItem(control, rails402).some((a) => a.scheme === "upto"), "control: the same definition on a route that is not long-running is offered upto on the same rails");
+  // upto is offered only where the settled amount can be lower than the
+  // signed one (src/payments.js offersUpto), so the control names that too.
+  const control = servedDef({ ...bySlug("v1-images-pro"), slug: "plain-fixed-route", uptoSettles: true });
+  ok(!control.longRunning && acceptsForItem(control, rails402).some((a) => a.scheme === "upto"), "control: the same definition on a route that is not long-running and can settle under its price is offered upto on the same rails");
   const proDescription = bySlug("v1-images-pro").description;
   ok(!/\bupto\b/.test(proDescription) && /prepaid credits pay/.test(proDescription), "the route's description promises the lower price to prepaid credits only, never to x402 upto");
   const paid = (scheme) => ({ headers: scheme ? { "payment-signature": Buffer.from(JSON.stringify({ x402Version: 2, accepted: { scheme }, payload: {} })).toString("base64") } : {}, get(n) { return this.headers[String(n).toLowerCase()]; }, header(n) { return this.get(n); } });

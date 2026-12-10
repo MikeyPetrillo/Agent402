@@ -7237,11 +7237,13 @@ initOwnershipProofs({ baseUrl: BASE_URL, payTos: [WALLET_ADDRESS] })
   .then((list) => { if (list.length) OPENAPI_CACHE = null; })
   .catch(() => {});
 // The accept kinds each offered network's 402 carries, keyed by the short
-// network name: "exact" on every rail, "upto" where it is on, and the Circle
+// network name: "exact" on every rail, "upto" where it is on (on the routes
+// that offer it, src/payments.js offersUpto: UPTO_ROUTES_NOTE), and the Circle
 // Gateway batched kind ("exact:GatewayWalletBatched") where that option is
 // on. Read from the same rails the 402 builder reads (paymentRailsLive), so
 // /api/pricing cannot name a kind the 402 withholds. Null before the paywall
 // is built and in FREE_MODE.
+const UPTO_ROUTES_NOTE = "upto is offered on the routes whose settled amount can be lower than the amount signed: routes quoted per request (quoted: true), the /v1 chat wires and routes that settle what a run spent. A fixed-price route offers exact.";
 function acceptKindsByNetwork() {
   const rails = paymentRailsLive();
   if (!rails) return null;
@@ -10702,6 +10704,7 @@ app.get("/api/pricing", (_req, res) => {
       // (exact everywhere; upto where it is on; the Circle Gateway batched
       // kind where that option is on). Absent before the paywall is built.
       ...(acceptKindsByNetwork() ? { acceptKinds: acceptKindsByNetwork() } : {}),
+      ...(Object.values(acceptKindsByNetwork() || {}).some((k) => k.includes("upto")) ? { uptoRoutes: UPTO_ROUTES_NOTE } : {}),
       ...(gatewayOfferPublic() ? { gatewayNanopayments: gatewayOfferPublic() } : {}),
       // x402 payment channels (batch-settlement) while offered; absent off.
       ...(batchOfferPublic() ? { paymentChannels: batchOfferPublic() } : {}),

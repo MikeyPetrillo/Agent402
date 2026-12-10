@@ -69,6 +69,12 @@ async function bootPaid(facPort, env) {
   }
 }
 
+// upto is offered only on a route whose settled amount can be lower than the
+// amount signed (src/payments.js offersUpto): the funding screener charges an
+// upto payer only the pages it read. A fixed-price route (/api/uuid) offers
+// none (section 5's control, and scripts/test-accepts-cap.js).
+const UPTO_ROUTE = "/api/funding-screener";
+
 /** Boot a paid-mode server and return the decoded accepts for one route.
  *  `env` may be a function of the stub facilitator's port. */
 async function acceptsFor(env, kinds, signers) {
@@ -78,7 +84,7 @@ async function acceptsFor(env, kinds, signers) {
   const { up, base, child } = booted;
   let accepts = null, status = 0;
   if (up) {
-    const r = await fetch(`${base}/api/uuid`);
+    const r = await fetch(`${base}${UPTO_ROUTE}`);
     status = r.status;
     const hdr = r.headers.get("payment-required");
     if (hdr) { try { accepts = JSON.parse(Buffer.from(hdr, "base64").toString("utf8")).accepts || []; } catch { /* */ } }
@@ -225,8 +231,10 @@ async function acceptsFor(env, kinds, signers) {
   ok(!mem.schemes.includes("upto"),
     `an identity-bound route offers NO upto even with the gate on (got ${mem.schemes.join(",")})`);
   ok(mem.schemes.includes("exact"), "and still offers exact, so it remains payable");
-  const norm = await schemesOn("/api/uuid");
-  ok(norm.schemes.includes("upto"), "while an ordinary tool on the same server does offer upto");
+  const norm = await schemesOn(UPTO_ROUTE);
+  ok(norm.schemes.includes("upto"), "while a route that can settle under its price on the same server does offer upto");
+  const fixed = await schemesOn("/api/uuid");
+  ok(fixed.status === 402 && fixed.schemes.includes("exact") && !fixed.schemes.includes("upto"), `and a fixed-price route offers exact and no upto (got ${fixed.schemes.join(",")})`);
   try { child?.kill("SIGKILL"); } catch { /* */ }
   try { fac.close(); } catch { /* */ }
   await wait(200);

@@ -504,7 +504,11 @@ try {
   // 5f. A route whose listing cannot give up the bytes of a further upto
   // accept is withheld: it keeps every exact accept and one upto accept, on
   // Base (the first network that is not explicit-only) whatever order
-  // X402_UPTO_NETWORKS lists, and declares no gas sponsoring.
+  // X402_UPTO_NETWORKS lists, and declares no gas sponsoring. upto is
+  // offered only on the routes that can settle under their price
+  // (src/payments.js offersUpto), whose listings all fit at the production
+  // budget, so the withheld path is read under a one-byte budget
+  // (CHALLENGE_VARIABLE_MAX_BYTES), against a production boot with the same.
   {
     const exactOf = (pr) => JSON.stringify((pr?.accepts || []).filter((a) => a.scheme === "exact").map((a) => [a.network, a.amount, a.payTo, a.asset]));
     const call = async (url, route) => {
@@ -514,20 +518,23 @@ try {
       const hdr = r.headers.get("payment-required");
       return { status: r.status, pr: hdr ? decode(hdr) : null };
     };
-    const prod = await boot({ X402_UPTO_NETWORKS: BASE }, { arc: true });
+    const TIGHT = { CHALLENGE_VARIABLE_MAX_BYTES: "1" };
+    const prod = await boot({ X402_UPTO_NETWORKS: BASE, ...TIGHT }, { arc: true });
     for (const order of [`${ARC},${BASE}`, `${BASE},${ARC}`]) {
-      const b = await boot({ X402_UPTO_NETWORKS: order, X402_UPTO_GAS_SPONSORING: "on" }, { arc: true });
-      const line = /x402 upto: (\d+) route\(s\) offer upto on (\S+) only, with no gas sponsoring declaration: [^(]*\(([^)]*)\)/.exec(b.log.text);
+      const tight = await boot({ X402_UPTO_NETWORKS: order, X402_UPTO_GAS_SPONSORING: "on", ...TIGHT }, { arc: true });
+      const line = /x402 upto: (\d+) route\(s\) offer upto on (\S+) only, with no gas sponsoring declaration: [^(]*\(([^)]*)\)/.exec(tight.log.text);
       const withheld = line ? line[3].split(", ").filter((r) => r && r !== "...") : [];
       ok(!!line && Number(line[1]) > 0 && withheld.length > 0, `X402_UPTO_NETWORKS=${order}: some routes are withheld to fit their 402 budget (${line ? line[1] : 0})`);
       ok(line?.[2] === BASE, `X402_UPTO_NETWORKS=${order}: the warning names the network actually kept (${line?.[2]})`);
       for (const route of withheld) {
-        const [a, w] = [await call(prod.url, route), await call(b.url, route)];
+        const [a, w] = [await call(prod.url, route), await call(tight.url, route)];
         const upto = (w.pr?.accepts || []).filter((x) => x.scheme === "upto");
         ok(w.status === 402 && exactOf(w.pr) === exactOf(a.pr) && exactOf(a.pr) !== "[]", `${order} ${route}: every exact accept stays`);
         ok(upto.length === 1 && upto[0].network === BASE, `${order} ${route}: Base upto stays, and only Base (${upto.map((x) => x.network).join(", ") || "none"})`);
         ok(!GAS_KEYS_IN(w.pr), `${order} ${route}: no gas sponsoring declaration`);
       }
+      await stop(tight);
+      const b = await boot({ X402_UPTO_NETWORKS: order, X402_UPTO_GAS_SPONSORING: "on" }, { arc: true });
       // Every attributed data route's 402 listing ends with its source's
       // sentence with upto on (the macro kit's routes, each under its terms).
       const { MACRO_TOOLS } = await import("../src/tools/macro-kit.js");

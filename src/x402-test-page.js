@@ -90,7 +90,7 @@ export function x402TestPage(baseUrl) {
   <p class="xt-p">Retry with your client's <code>PAYMENT-SIGNATURE</code> header. If it is wrong, the 402 body carries a <code>reason</code>, a <code>hint</code> in words, and a <code>retry</code> telling you what kind of change is needed, ahead of the same offer the header carries. The header's one-line <code>error</code> is left out of a refusal's body, so a client that reads <code>error</code> first reads the hint instead. Here is a real one, with the offer trimmed. A route that also takes proof-of-work puts an <code>altPayment</code> pointer first. <code>terms</code> names the terms a payment is made under.${creditsSalesEnabled() ? " On a route a prepaid credits key pays, <code>cardCredits</code> gives the page that sells credits by card, for a caller with no wallet." : ""}${paymentRequiredCompactEnabled() ? ` <code>paymentRequiredHeader</code> gives the header's size and how to ask for a compact one (<code>${esc(COMPACT_REQUEST_EXAMPLE)}</code>) when a client's parser caps a header line near 8 KB.` : ""}</p>
   ${pre(`{
   "reason": "unsupported-scheme",
-  "hint": "Scheme \\"lightning\\" is not offered on this route. Offered: exact, upto.",
+  "hint": "Scheme \\"lightning\\" is not offered on this route. Offered: exact.",
   "retry": "choose-offered-option",
   "x402Version": 2,
   "resource": { ... },

@@ -106,7 +106,7 @@ ok(findings.length === 0, `no pack is less guarded than a step it runs${findings
   });
   const nets = plain ? [...offer(plain)] : [];
   ok(!!plain && !isLongRunningSlug(plain.slug) && !isExpensiveCompositeSlug(plain.slug) && !plain.longRunning, `control: ${plain?.slug} (no guarded step) is neither long-running nor a guarded composite`);
-  ok(nets.some((k) => k.includes("solana:")) && nets.some((k) => k.includes("algorand:")) && nets.some((k) => k.startsWith("upto@")), `...and keeps every rail (${nets.length} accepts)`);
+  ok(nets.some((k) => k.includes("solana:")) && nets.some((k) => k.includes("algorand:")) && !nets.some((k) => k.startsWith("upto@")), `...and keeps every rail, with no upto on a fixed-price pack (src/payments.js offersUpto) (${nets.length} accepts)`);
   ok(requiredSecondsFor(plain?.slug) === requiredSecondsFor("no-such-slug"), "...and the default AVM window");
   ok(!isLongRunningSlug("skill-no-such-pack") && !isExpensiveCompositeSlug("skill-no-such-pack") && !hasLastingEffect("skill-no-such-pack"), "control: a pack slug never registered inherits nothing");
 }

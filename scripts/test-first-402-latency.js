@@ -105,10 +105,15 @@ async function boot(label, stellarUrl, extra = {}) {
 }
 
 /** One unpaid POST /api/render: { ms, status, accepts } (status 0 on abort). */
-async function render402(base, abortMs = 20_000) {
+// upto is offered only on a route that can settle under its price
+// (src/payments.js offersUpto), so leg D reads the funding screener's 402.
+const UPTO_PATH = "/api/funding-screener";
+async function render402(base, abortMs = 20_000, path = "/api/render") {
   const t0 = performance.now();
   try {
-    const r = await fetch(`${base}/api/render`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ url: "https://example.com" }), signal: AbortSignal.timeout(abortMs) });
+    const r = path === "/api/render"
+      ? await fetch(`${base}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ url: "https://example.com" }), signal: AbortSignal.timeout(abortMs) })
+      : await fetch(`${base}${path}`, { signal: AbortSignal.timeout(abortMs) });
     await r.text();
     const h = r.headers.get("payment-required");
     const accepts = h ? JSON.parse(Buffer.from(h, "base64").toString("utf8")).accepts || [] : [];
@@ -199,7 +204,7 @@ try {
     ok(s.up, "D: the paid server booted with the only upto facilitator late");
     if (!s.up) { console.log(s.log().slice(-1500)); process.exit(1); }
     ok(/gave no \/supported answer/.test(s.log()) && /upto: variable-amount settlement offered on eip155:8453/.test(s.log()), "D: control: its boot read got no answer, and upto on Base is offered");
-    const first = await render402(s.base, FIRST_ABORT_MS);
+    const first = await render402(s.base, FIRST_ABORT_MS, UPTO_PATH);
     ok(first.status === 402 && first.accepts.some((a) => a.scheme === "upto"), `D: the first unpaid request after boot is a 402 offering upto (got ${first.status})`);
     ok(!/init attempt \d+ failed/.test(s.log()), "D: the first init does not fail on the upto pair");
     s.child.kill("SIGKILL");

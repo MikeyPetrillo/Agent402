@@ -658,6 +658,8 @@ export const LLM_RESPONSES_TOOLS = Object.entries(RESPONSES_PATH_BY_TIER).map(([
   route: `POST ${path}`,
   name: `Responses ${TIER_LABEL[tierSlug]} (Responses wire format)`,
   slug: `${tierSlug}-responses`,
+  // The handler carries the upstream cost (setMeterSentinel), so an upto payment settles the metered amount: the 402 offers upto (src/payments.js offersUpto).
+  uptoSettles: true,
   category: "llm",
   price: priceString(tierSlug),
   description: describe(tierSlug),
