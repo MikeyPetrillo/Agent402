@@ -27,7 +27,7 @@ import { resolveLocalRefs } from "./openapi-deref.js";
 import { manifestEntryExample, openapiOperationExample, openapiQueryExample, probeQueryFromExample, noteProbeExample, probeExampleFor, mergeProbeExamples, ProbeExampleMemo, MAX_EXAMPLES as MAX_PROBE_EXAMPLES, MAX_EXAMPLE_BYTES as MAX_PROBE_EXAMPLE_BYTES, boundedProbeExample } from "./probe-example.js";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { dirname } from "node:path";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomUUID, hash as digestOf } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { gzip, gunzip } from "node:zlib";
 import { promisify } from "node:util";
@@ -321,8 +321,60 @@ const readIsUnscheduled = () => unscheduledReads.getStore() === true;
 import { routeTiebreakLabels } from "./route-order.js";
 import { routeExcludedCategory } from "./route-category.js";
 import { withoutAttributions } from "./data-attribution.js";
-import { screenSellerUrlForServe, LISTING_NAME_MAX, LISTING_DESCRIPTION_MAX, cleanListingText, cleanListingName, untrustedMarker, screenSellerNameForServe, listingFieldsFinding, servedFieldsReadAsInstruction, fieldInstructs, identifierText, sellerProvided, EMPTY_SELLER_PROVIDED, warmListingScreens, neutralToolName, neutralPath, sellerHostLabel, verifiedOriginOf } from "./listing-text.js";
+import { screenSellerUrlForServe, LISTING_NAME_MAX, LISTING_DESCRIPTION_MAX, cleanListingText, cleanListingName, untrustedMarker, screenSellerNameForServe, listingFieldsFinding as listingFieldsFindingOnce, servedFieldsReadAsInstruction, fieldInstructs, identifierText, sellerProvided, EMPTY_SELLER_PROVIDED, warmListingScreens, neutralToolName, neutralPath, sellerHostLabel, verifiedOriginOf } from "./listing-text.js";
 import { looksLikeListingInjection, matchesInjectionPhrase, listingInjectionFinding } from "./listing-screen.js";
+// THE LISTING SCREEN'S VERDICTS, KEPT BY TEXT. The screen (listingFieldsFinding,
+// src/listing-text.js) is a function of the text it reads and nothing else,
+// and it costs about a tenth of a millisecond a row: a crawl that stores an
+// origin hands the database-backed directory new row objects with the same
+// text, and every one was screened again in one turn per origin (a 5,000-row
+// origin held the loop for most of a second, and the serve-time screens of
+// 2.27.5 made each row about half again as slow). The verdict is kept under a
+// SHA-256 digest of every field as written and as served (each with its type
+// and length, so no two different inputs share a key) and the position of
+// our own word; an input that is not text, a number, a boolean, null or
+// undefined is screened every time. At most LISTING_VERDICTS_MAX verdicts are
+// kept, the oldest given up first (a miss only screens again).
+export const LISTING_VERDICTS_MAX = 400_000;
+let listingVerdictsMax = LISTING_VERDICTS_MAX;
+const listingVerdicts = new Map(); // digest -> finding (a rule name) or null
+let listingVerdictRuns = 0;
+let listingVerdictHits = 0;
+function verdictPart(v) {
+  if (v === undefined) return "u|";
+  if (v === null) return "n|";
+  if (typeof v === "string") return `s${v.length}:${v}|`;
+  if (typeof v === "number") return `d${Object.is(v, -0) ? "-0" : String(v)}|`;
+  if (typeof v === "boolean") return v ? "t|" : "f|";
+  return null;
+}
+function listingVerdictKey(fields, shown, own) {
+  let s = `${Number(own)}|${fields.length}|`;
+  for (const v of fields) { const p = verdictPart(v); if (p === null) return null; s += p; }
+  s += `${shown.length}|`;
+  for (const v of shown) { const p = verdictPart(v); if (p === null) return null; s += p; }
+  return digestOf("sha256", s, "latin1");
+}
+/** listingFieldsFinding, kept by text (see above). Same arguments and answer. */
+function listingFieldsFinding(fields, shown = fields.map((f) => cleanListingText(f)), own = -1) {
+  const key = listingVerdictsMax > 0 && Array.isArray(fields) && Array.isArray(shown) ? listingVerdictKey(fields, shown, own) : null;
+  if (key !== null) {
+    const kept = listingVerdicts.get(key);
+    if (kept !== undefined) { listingVerdictHits++; return kept; }
+  }
+  listingVerdictRuns++;
+  const finding = listingFieldsFindingOnce(fields, shown, own);
+  if (key !== null) {
+    while (listingVerdicts.size >= listingVerdictsMax) listingVerdicts.delete(listingVerdicts.keys().next().value);
+    listingVerdicts.set(key, finding ?? null);
+  }
+  return finding;
+}
+/** Test seam: how many screens ran, how many verdicts were reused, how many are kept. */
+export function _listingVerdictStatsForTest() { return { runs: listingVerdictRuns, hits: listingVerdictHits, kept: listingVerdicts.size }; }
+/** Test seam: the store's bound (0 keeps nothing); answers the bound it replaced. */
+export function __setListingVerdictsMaxForTest(max) { const was = listingVerdictsMax; listingVerdictsMax = Math.max(0, Math.floor(Number(max) || 0)); return was; }
+export function _resetListingVerdictsForTest() { listingVerdicts.clear(); listingVerdictRuns = 0; listingVerdictHits = 0; }
 import { sellerDocsUrlFor, sellerDocsFieldOf, storedSellerDocsField, SELLER_DOCS_URL_MAX, SELLER_DOCS_URL_LEGEND } from "./seller-docs-url.js";
 export { sellerDocsUrlFor, SELLER_DOCS_URL_MAX, SELLER_DOCS_URL_LEGEND };
 import { timSortSteps } from "./timsort-steps.js";
@@ -1316,17 +1368,23 @@ function persistGoneRoutes() {
 }
 // The live-proof clocks change on many rows in one probe pass (a start per
 // undeclared route asked past its window, a drop per clock that ran out), and
-// each whole-store save takes milliseconds at a full store. Their changes are
-// saved together: the first one arms one save GONE_CLOCK_SAVE_DELAY_MS later
-// and the rest ride it (any immediate save on the way takes them too). A
-// process that stops inside the delay loses only clocks, which the next read
-// starts again.
-export const GONE_CLOCK_SAVE_DELAY_MS = 2000;
+// each save reads every mark of the store (about 15 MB of garbage at a full
+// store, measured). Their changes are saved together: the first one arms one
+// save GONE_CLOCK_SAVE_DELAY_MS later and the rest ride it (any immediate save
+// on the way takes them too). At two seconds a probe pass that starts clocks
+// all through its run saved the whole store every two seconds; at thirty a
+// pass of minutes saves it a few times. A process that stops inside the
+// delay loses only clocks, which the next read starts again (a clock is a
+// seven-day timer, so a start read again is late by one crawl at most).
+export const GONE_CLOCK_SAVE_DELAY_MS = 30_000;
+let goneClockSaveDelayMs = GONE_CLOCK_SAVE_DELAY_MS;
+/** Test seam: the delay of a clock save (ms); null restores the default. */
+export function __setGoneClockSaveDelayForTest(ms) { goneClockSaveDelayMs = ms == null ? GONE_CLOCK_SAVE_DELAY_MS : Math.max(0, Number(ms) || 0); }
 function persistGoneRoutesSoon() {
   if (goneSaveTimer) return;
   // Contained (src/contained-turn.js): a throw in the save is caught and
   // counted, never thrown into the loop.
-  goneSaveTimer = setTimeout(contained("gone-routes-save", () => { goneSaveTimer = null; persistGoneRoutes(); }), GONE_CLOCK_SAVE_DELAY_MS);
+  goneSaveTimer = setTimeout(contained("gone-routes-save", () => { goneSaveTimer = null; persistGoneRoutes(); }), goneClockSaveDelayMs);
   goneSaveTimer.unref?.();
 }
 /** Save a pending clock change now (a probe pass's end, a test). */
@@ -15766,7 +15824,9 @@ export function configureListingsStore({ excludeOrigin = "", ourTools = null } =
   listingsSelf = String(excludeOrigin || "").replace(/\/+$/, "").toLowerCase();
   if (!listings) {
     listings = createListingsStore({
-      rowsForOrigin: listingRowsForOrigin,
+      // Timed as a span: one origin's rows are screened in one turn, and a
+      // stall inside it names the turn (src/active-jobs.js).
+      rowsForOrigin: (origin) => timeSpan("index-listings-rows", () => listingRowsForOrigin(origin)),
       keyForOrigin: (origin) => {
         if (origin === listings?.oursOrigin) return listings.oursListing().sellerKey || null;
         const v = cache.get(origin);

@@ -564,6 +564,9 @@ Loaded when an index, discovery, router or buyer file is read.
   `screenListingForServe` for a tool row, `indexSnapshot` and `mppIndexServed` already hold it. The text
   judged is the text served. `scripts/test-seller-text-readers.js` puts hostile sellers in every store and
   reads every public GET route in the source, so a new reader that serves one raw fails there.
+  The screen's verdict (`listingFieldsFinding`) is kept by a SHA-256 digest of the fields as written and as
+  served (`LISTING_VERDICTS_MAX`, oldest given up first), so a crawl that stores the same text again screens
+  nothing (`scripts/test-crawl-pass-alloc.js`).
 - **Seller-provided envelope (envelope only):** every agent-facing answer carries a seller's own words in one
   object, `sellerProvided` (`sellerProvided()` in `src/listing-text.js`: `untrusted: true`, a fixed `note`, then
   only `SELLER_PROVIDED_FIELDS`, strings cleaned and capped, records with identifier field names, bounded in size
