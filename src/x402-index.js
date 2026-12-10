@@ -15478,6 +15478,13 @@ function directoryListsEntry(origin, v, self) {
  *  `memo: false` screens without keeping the screen on the crawled row: the
  *  database-backed directory screens each row once when it is written and once
  *  per page served, so a memo per crawled tool would only hold memory. */
+/** A directory row read back from the state database: its visible seller
+ *  name is read again from the origin (the host we crawled), never from the
+ *  stored body, which an earlier build may have written with the seller's
+ *  own words. */
+export function projectStoredRow(origin, t, storedSellerName) {
+  return flatRowOf(origin, t, servedSellerName(storedSellerName, origin), { memo: false });
+}
 function flatRowOf(origin, t, sellerName, { memo = true } = {}) {
   const route = t?.route || "/";
   {
@@ -15731,7 +15738,10 @@ export function configureListingsStore({ excludeOrigin = "", ourTools = null } =
         const v = cache.get(origin);
         return v ? (servedSellerNameOn(v, v?.manifest?.name, origin) || origin) : null;
       },
-      projectRow: (origin, t, sellerName) => flatRowOf(origin, t, sellerName, { memo: false }),
+      // A stored row may carry the seller name an earlier build wrote (before
+      // envelope-only): the visible name is read again from the origin, the
+      // host we crawled, never from the stored body.
+      projectRow: projectStoredRow,
       collate: (a, b) => collate(String(a), String(b)),
       terms: (q) => queryTerms(q, { max: 8 }),
       hayOf: directoryHayOf,

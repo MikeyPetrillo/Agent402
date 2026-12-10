@@ -65,7 +65,7 @@ t node scripts/test-mcp-credits-connector.js
 # Class guard, per-key limits: every spelling of an address or mailbox is one key, every limiter in src/ registered with its identity, and the limiters batches 6 and 7 touched hold their bound rotated across a /64, a /48, mailbox spellings and payment headers, sequentially and in parallel (offline, bare express, port 0)
 t node scripts/test-limiter-identity.js
 
-# @step 2: Offline suites (51 scripts, one process each)
+# @step 2: Offline suites (52 scripts, one process each)
 # /llms.txt content lock (tool count + discovery URLs + PoW/MCP/wallet signals)
 t node scripts/test-llms-txt.js
 # Every HTML page names /llms.txt (head link + Link header); /api/pricing and the x402 manifest name EVM-only routes
@@ -120,6 +120,8 @@ t node scripts/test-router-envelope-readback.js
 t node scripts/test-redos-seller-text.js
 # Every public reader of seller text serves it screened: one set of hostile sellers in every store, then every public GET route in the source, the seller tools and sellers.list (boots a server)
 t node scripts/test-seller-text-readers.js
+# A directory row read back from the state database shows the crawled host, never a stored seller name (offline)
+t node scripts/test-directory-stored-name.js
 # An operation's OpenAPI externalDocs.url is kept only as a same-host https link and served as sellerDocsUrl on /api/index?seller= alone, withheld on a flagged row (boots a server and reads every other surface)
 t node scripts/test-seller-docs-url.js
 # Seller reputation: scoring math and minimum samples, the fold (our own failed reads, robots, registry-only records and verdict-less probes left out), store bounds, the delivery recorder's exclusions (off unless the production crawl runs, outside a request, a request that is ours), no payment/buyer/settlement field; /api/reputation cache header, capped rows, refusals and hostile values, ?seller= and the seller card (boots a server on a seeded index)

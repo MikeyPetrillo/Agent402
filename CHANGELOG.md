@@ -9,6 +9,12 @@ Older releases, v2.11.0 and earlier, are in
 
 ## v2.27.6 - 2026-12-10
 
+### 2026-12-10 (Seller directory names)
+Index:
+- A directory row read back from the state database shows the host we
+  crawled as its seller name, as every other surface does, not a name stored
+  by an earlier build.
+
 ### 2026-12-10 (Revenue table rows)
 Site:
 - On a server that sets `ROBINHOOD_CASHCAT_ACCEPT=on`, the revenue table's

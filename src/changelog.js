@@ -80,6 +80,13 @@ const WEBHOOK_PER_WALLET = priceWebhookMaxPerRegistrant();
 const ENTRIES = [
   {
     date: "2026-12-10",
+    title: "Seller directory names",
+    items: [
+      "Index: A directory row read back from the state database shows the host we crawled as its seller name, as every other surface does, not a name stored by an earlier build.",
+    ],
+  },
+  {
+    date: "2026-12-10",
     title: "Revenue table rows",
     shownWhen: cashcatAcceptOn,
     items: [
