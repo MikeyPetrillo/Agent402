@@ -354,6 +354,8 @@ if (ONLY.includes("1")) {
   delete process.env.GATEWAY_SETTLE_FIRST;
   const oursOn = await unsettledRuns("timeout");
   const facilitatorOn = await unsettledRuns("circle_http_503");
+  const facilitator5xxOn = await unsettledRuns("gateway_http_502");
+  const networkOn = await unsettledRuns("network_error");
   const unknownOn = await unsettledRuns("settlement_failed");
   const buyerOn = await unsettledRuns("insufficient_funds");
   const expiredOn = await unsettledRuns("authorization_expired");
@@ -366,6 +368,15 @@ if (ONLY.includes("1")) {
     `settle first, a cause that is ours (our timeout): all ${oursOn.served} are served after the handler, ${oursOn.first} settle first, and the key is never refused`);
   await ok(facilitatorOn.served === 200 && facilitatorOn.first === 0 && facilitatorOn.refusedAt === null,
     `settle first, a facilitator's HTTP error: all ${facilitatorOn.served} are served after the handler, ${facilitatorOn.first} settle first, and the key is never refused`);
+  // Owner decision of 2026-12-09, kept on 2026-12-10: only a settle failure the
+  // buyer caused counts toward settling a wallet's next runs first. A failure
+  // on our side, a facilitator's 5xx or a network error on the way to it, never
+  // does, however many runs it hits; the buyer's own cause (the control below)
+  // still does, at the same threshold.
+  await ok(facilitator5xxOn.served === 200 && facilitator5xxOn.first === 0 && facilitator5xxOn.refusedAt === null,
+    `settle first, a facilitator's 5xx (gateway_http_502): all ${facilitator5xxOn.served} are served after the handler, ${facilitator5xxOn.first} settle first, and the key is never refused`);
+  await ok(networkOn.served === 200 && networkOn.first === 0 && networkOn.refusedAt === null,
+    `settle first, a network error reaching the facilitator: all ${networkOn.served} are served after the handler, ${networkOn.first} settle first, and the key is never refused`);
   await ok(unknownOn.first === 0 && unknownOn.served === b.UNKNOWN_MAX_FAILS && unknownOn.refusedAt === b.UNKNOWN_MAX_FAILS + 1,
     `settle first, an unknown cause: none settles first (${unknownOn.first}); the unknown-cause refusal count is unchanged (served ${unknownOn.served}, first refused on call ${unknownOn.refusedAt})`);
   // Control: a cause that is the buyer's moves the wallet to pay first exactly as before.
