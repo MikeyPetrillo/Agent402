@@ -239,7 +239,7 @@
     "src/tools/price-feed-kit.js": "2026-12-01",
     "src/tools/price-webhook-kit.js": "2026-12-04",
     "src/tools/provenance.js": "2026-12-04",
-    "src/tools/rdap-registry-limits.js": "2026-11-23",
+    "src/tools/rdap-registry-limits.js": "2026-12-10",
     "src/tools/recall-report-kit.js": "2026-12-04",
     "src/tools/redact-chat-kit.js": "2026-12-08",
     "src/tools/redact.js": "2026-11-23",
