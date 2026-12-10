@@ -591,9 +591,11 @@ Loaded when an index, discovery, router or buyer file is read.
   chain, a CAIP-2 id, an Algorand genesis hash, a chain id or a short slug. A payee or currency address
   must decode (`src/payee-address.js`: Solana 32 bytes, Algorand and Stellar checksums). A row's name is
   never a path the rule refused (`neutralToolName`: rebuilt from its neutral segments, else the method). A
-  crawl-only leaderboard wallet is named by its wallet. The state database's directory hashes each origin
-  with `LISTING_SERVE_VERSION` (`src/listing-serve-version.js`, pinned to its sources by
-  `scripts/test-listing-serve-version.js`), so a rule change rewrites every stored column once.
+  crawl-only leaderboard wallet is named by its wallet. The state database's directory records on each
+  origin the `LISTING_SERVE_VERSION` that wrote it (`src/listing-serve-version.js`, pinned to its sources by
+  `scripts/test-listing-serve-version.js`), so a rule change rewrites every stored column once: after the
+  deploy's backfill lands (an unchanged origin is a hash compare there, so the directory reads ready at
+  once), `REVERSION_BATCH` origins per flush, each served from its body by this build's rules meanwhile.
   `scripts/test-seller-text-structural.js`.
 - **Per-tool reliability:** `src/tool-reliability.js` serves `/api/reliability/tools`: per catalog
   route over `TOOL_RELIABILITY_WINDOW_HOURS` (168), a measured share once a route has
