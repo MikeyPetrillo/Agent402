@@ -171,6 +171,33 @@ try {
   ok((await sweep(cLatePart, latePart)) === false && voided.length === n0 + 1 && owed.filter((r) => r.tx === budget.rebookedEvidence(cLatePart.id, 5e6)).length <= 2 && ledger[budget.rebookedEvidence(cLatePart.id, 5e6)].status === "owed", "a second sweep changes nothing (the rest stays owed once)");
   ok((await budget.voidDisputedBudgetOwed({ ...cRefunded, funding: { method: "card", reference: "pi_x" }, budgetClose: { state: "owed", usd: 3 } }, { credits, voidOwed, recordOwed, rowOf })) === false, "control: a card budget is never voided by the credits sweep");
 
+  // 10. Only campaigns not yet given back when the dispute is lost share it.
+  // $20 key: A $3 (returned before the loss), R $4 (booked owed, then repaid to
+  // the key before the loss), O $8 (outstanding). Balance $5 + 3 + 4 = $12; a
+  // $15 loss takes $12 off the balance and $3 that it did not hold: only O
+  // shares that $3. C ($2), funded after the loss, shares none of it.
+  const kShare = await mint(14);
+  const cA = await endedCampaign(kShare, 3);
+  const cR = await endedCampaign(kShare, 4);
+  const cO = await endedCampaign(kShare, 8);
+  ok((await budget.closeCampaignBudget(cA, { credits, recordOwed }))?.state === "returned", "A is given back before the loss");
+  await credits.setDisabled(kShare.keyId, true);
+  const closeR = await budget.closeCampaignBudget(cR, { credits, recordOwed });
+  await credits.setDisabled(kShare.keyId, false);
+  const repaidR = await credits.repayDebt(kShare.keyId, { debt: budget.budgetEvidence(cR.id), usd: 4, slug: budget.SPONSORED_REFUND_SLUG, write: true });
+  ok(closeR?.state === "owed" && repaidR?.amountUsd === 4 && (await bal(kShare)) === 12, `R is booked owed and repaid to the key before the loss (balance ${await bal(kShare)})`);
+  await credits.disableByPaymentIntent(kShare.pi, "disputed", { disputeId: "dp_14" });
+  await credits.disputeLostByPaymentIntent(kShare.pi, { amountCents: 1500 });
+  const shareR = await credits.campaignDisputeShare(kShare.keyId, { campaign: cR.id, usd: 4 });
+  ok(shareR?.settledUsd === 0, `a campaign repaid before the loss shares none of it (${JSON.stringify(shareR)})`);
+  const shareA = await credits.campaignDisputeShare(kShare.keyId, { campaign: cA.id, usd: 3 });
+  ok(shareA?.settledUsd === 0, `a campaign given back before the loss shares none of it (${JSON.stringify(shareA)})`);
+  const closeO = await budget.closeCampaignBudget(cO, { credits, recordOwed });
+  ok(closeO?.state === "returned" && closeO.settledUsd === 3 && closeO.returnedUsd === 5 && (await bal(kShare)) === 5, `the outstanding campaign settles exactly the $3 the loss took past the balance and gets $5 back (${JSON.stringify(closeO)}, balance ${await bal(kShare)})`);
+  const cC = await endedCampaign(kShare, 2);
+  const closeC = await budget.closeCampaignBudget(cC, { credits, recordOwed });
+  ok(closeC?.state === "returned" && closeC.settledUsd === undefined && (await bal(kShare)) === 5, `a campaign funded after the loss gets its whole budget back (${JSON.stringify(closeC)})`);
+
   // The server wires the sweep to the refund ledger in the minute job.
   const server = serverSource();
   const job = /setInterval\(contained\("sponsored-refresh"[\s\S]*?\}\), 60_000\)/.exec(server)?.[0] || "";
