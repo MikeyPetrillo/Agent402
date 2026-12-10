@@ -117,6 +117,9 @@ export const fieldInstructs = (written, shown) => instructs(String(written)) || 
 const asWords = (text) => text.replace(/[-._~+/:{}]+/g, " ");
 const unescaped = (text) => text.replace(/%([2-7][0-9a-f])/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
 const addressInstructs = (text) => { const t = unescaped(text); return instructs(t) || instructs(asWords(t)); };
+/** Whether an identifier a seller wrote (a request field name) reads as an
+ *  instruction, its separators read as spaces, the rule a route is held to. */
+export const identifierInstructs = (text) => typeof text === "string" && addressInstructs(text.replace(/[_\[\]]+/g, " "));
 /** An identifier (a slug, a route) as the listing screen reads it. */
 export const identifierText = (id) => {
   if (typeof id !== "string" || !/ignor|disregard/i.test(unescaped(id))) return id;
