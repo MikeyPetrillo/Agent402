@@ -7138,7 +7138,7 @@ app.post("/__operator/sponsored/end", express.json({ limit: "2kb" }), async (req
   try {
     const c = await sponsorStoreOf().end(id);
     const close = c.budgetClose || await closeSponsoredBudget(c);
-    res.json({ ok: true, id, status: c.status, budgetClose: close || { state: "waiting for calls in flight" } });
+    res.json({ ok: true, id, status: c.status, budgetClose: close || { state: "waiting for calls in flight or a dispute being decided" } });
   } catch (e) { res.status(e?.statusCode || 503).json({ error: redactSecrets(String(e?.message || e)).slice(0, 200) }); }
 });
 async function closeSponsoredBudget(c) {
@@ -7924,9 +7924,10 @@ if (sponsoredListingsEnabled()) {
   setInterval(contained("sponsored-refresh", () => {
     sponsorStoreOf().refresh().then(async (b) => {
       for (const c of Object.values(b?.campaigns || {})) if (c.status === "ended" && !c.budgetClose && !(c.heldMicro > 0)) await closeSponsoredBudget(c).catch(() => null);
-      // A credits budget booked owed before its key's purchase was disputed is
-      // settled by the dispute: its owed row is voided, never repaid as well.
-      for (const c of Object.values(b?.campaigns || {})) if (c.budgetClose?.state === "owed" && c.funding?.method === "credits") await voidDisputedBudgetOwed(c, { credits: _credits, voidOwed: voidOwedOnClaim, rowOf: refundByEvidence }).catch(() => false);
+      // A credits budget booked owed before its key lost a dispute is settled
+      // by that dispute up to what it took back: its owed row is voided (the
+      // rest rebooked owed), never repaid as well.
+      for (const c of Object.values(b?.campaigns || {})) if (c.budgetClose?.state === "owed" && c.funding?.method === "credits") await voidDisputedBudgetOwed(c, { credits: _credits, voidOwed: voidOwedOnClaim, recordOwed: recordRefundOwedVerdict, rowOf: refundByEvidence }).catch(() => false);
     }).catch(() => {});
     const day = new Date().toISOString().slice(0, 10);
     if (day !== sponsorPrunedDay) { sponsorPrunedDay = day; Promise.all([sponsorStoreOf().pruneRedemptions(), sponsorStoreOf().pruneCampaigns()]).catch(() => { sponsorPrunedDay = ""; }); }
