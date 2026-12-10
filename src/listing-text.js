@@ -140,7 +140,9 @@ export const identifierInstructs = (text) => typeof text === "string" && address
 // quantifier (QUANTIFIERS) on an agent word (AGENT_WORDS). The lists are
 // closed; a name is refused by the positions of its words, never by a phrase.
 // Measured on the crawled index (2026-11-30): no field name, dotted path or
-// path segment of a real contract meets it.
+// path segment of a real contract meets it. A field name or body path is
+// served visibly only when it is also data-shaped by the closed vocabulary
+// rule of src/field-name.js; else it rides in the sellerProvided envelope.
 export const IDENTIFIER_MAX_WORDS = 7;
 export const identifierWords = (n) => n.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/([A-Z])([A-Z][a-z])/g, "$1 $2")
   .split(/[^A-Za-z]+/).filter(Boolean);
@@ -394,6 +396,9 @@ const ENVELOPE_FIELDS = Object.freeze({
   icon: LISTING_URL_MAX, slug: LISTING_NAME_MAX, inputs: LISTING_INPUT_DESCRIPTION_MAX, offers: LISTING_NAME_MAX,
   // Receiving addresses no evidence of ours backs (src/payee-proof.js): a list of { network, payTo }.
   payees: LISTING_NAME_MAX,
+  // Field names and body paths a seller declared that are not data-shaped
+  // (src/field-name.js): a list, or a record of lists by location.
+  fields: LISTING_DESCRIPTION_MAX,
 });
 export const SELLER_PROVIDED_FIELDS = Object.freeze(Object.keys(ENVELOPE_FIELDS));
 /** An envelope that holds no seller text (every field withheld). */

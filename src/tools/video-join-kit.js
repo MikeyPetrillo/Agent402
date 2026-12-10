@@ -26,7 +26,8 @@
 // run (READ_BUDGET_MS for every clip together, so a host that drips its bytes
 // is cut at that deadline: a floor of CLIP_MAX_BYTES / READ_BUDGET_MS on the
 // rate), and the bytes runs read at once are held to READ_INFLIGHT_MAX_BYTES
-// (a run past it, or a caller already reading READS_PER_CALLER runs, is
+// (a run past it, or a caller or client address already reading
+// READS_PER_CALLER runs, under any key the request carries, is
 // answered 503 before anything is paid for). The slot then holds only the
 // ffmpeg work: one join at a time per process, in fair turns across
 // callers (src/caller-turns.js: a caller's next join stands behind the
@@ -47,6 +48,7 @@ import { mkdtemp, writeFile, rm, stat } from "node:fs/promises";
 import { createReadStream, createWriteStream } from "node:fs";
 import { pipeline } from "node:stream/promises";
 import { createCallerTurns, TurnRefused } from "../caller-turns.js";
+import { placeKeysOf } from "../caller-places.js";
 import { admissionCallerOf, reserveFetchedBytes, ANONYMOUS_CALLER, IN_PROCESS_CALLER } from "../dispatch-caller.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -88,7 +90,12 @@ export function __setReadBudgetForTest(ms) { readBudgetMs = ms > 0 ? ms : READ_B
 /** The clip bytes all runs may hold at once while reading: a run holds one
  *  clip in memory at a time (each is written to disk before the next). */
 export const READ_INFLIGHT_MAX_BYTES = 8 * CLIP_MAX_BYTES;
-/** Runs one caller may have reading clips at once. */
+/** Runs one caller may have reading clips at once, counted under EVERY key
+ *  the request carries (its signed key and its client address, an IPv6 one
+ *  as its /64: src/dispatch-caller.js callerKeysOf). So one address holds at
+ *  most this many of the READ_INFLIGHT_MAX_BYTES / CLIP_MAX_BYTES places
+ *  whatever payment keys it uses, and one key from several addresses is
+ *  bounded too. */
 export const READS_PER_CALLER = 2;
 /** The decoders the burn path opens beyond the audio list: the joined H.264
  *  stream and the caption images drawn here. Never on the copy path. */
@@ -119,13 +126,17 @@ export const __joinPoolForTest = () => { const st = joinRoom.state(JOIN_LANE); r
 
 // ---- the reads: outside the slot, bounded in time, bytes and per caller ------------
 let readBytesHeld = 0;
-const readsInFlight = new Map(); // a reservation -> { bytes, own }
+const readsInFlight = new Map(); // a reservation -> { bytes, keys }
 const sharedKey = (k) => k === ANONYMOUS_CALLER || k === IN_PROCESS_CALLER;
 function reserveReads(who, bytes) {
-  const own = (Array.isArray(who) ? who[0] : who) || IN_PROCESS_CALLER;
+  const keys = placeKeysOf(who).filter((k) => !sharedKey(k));
   if (readBytesHeld + bytes > READ_INFLIGHT_MAX_BYTES) throw busy();
-  if (!sharedKey(own) && [...readsInFlight.values()].filter((r) => r.own === own).length >= READS_PER_CALLER) throw busy();
-  const r = { bytes, own };
+  for (const k of keys) {
+    let n = 0;
+    for (const r of readsInFlight.values()) if (r.keys.includes(k)) n++;
+    if (n >= READS_PER_CALLER) throw busy();
+  }
+  const r = { bytes, keys };
   readsInFlight.set(r, r);
   readBytesHeld += bytes;
   return () => { if (readsInFlight.delete(r)) readBytesHeld -= bytes; };

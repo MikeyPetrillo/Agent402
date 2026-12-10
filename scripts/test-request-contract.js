@@ -10,6 +10,7 @@
 // instead, which an attacker cannot write their way around.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { requestContractOf, packRequestContract, unpackRequestContract, safeName, requestContractFromInputSchema, requestContractStrength } from "../src/request-contract.js";
+import { storableName } from "../src/field-name.js";
 import { responseContractOf, UNSUPPORTED } from "../src/response-contract.js";
 import { indexSource } from "./lib/server-source.js";
 
@@ -230,11 +231,15 @@ for (const kw of ["$ref", "allOf", "oneOf", "not"]) {
   ok(safeName(D1) === null && safeName(D2) === null, "a field name that reads as an instruction is refused");
   for (const n of ["city", "user_id", "max_results", "items[0].sku", "X-Api-Key", "ignore_case", "system_prompt", "previous_page"]) ok(safeName(n) === n, `control: an ordinary field name passes (${n})`);
   const packed = packRequestContract(requestContractFromInputSchema({ type: "object", properties: { [D1]: { type: "string" }, [D2]: { type: "string" }, city: { type: "string" } }, required: [D1, "city"] }, "POST"));
-  const text = JSON.stringify(packed);
-  ok(!text.includes("ignore_all") && !text.includes("SYSTEM_always") && text.includes("city"), `the stored contract keeps only names that read as none (${text.slice(0, 160)})`);
+  const served = unpackRequestContract({ requestContract: packed });
+  const visible = (c) => JSON.stringify(c, (k, v) => (k === "sellerProvided" ? undefined : v));
+  ok(!visible(served).includes("ignore_all") && !visible(served).includes("SYSTEM_always") && served.required.body.includes("city"), `the served contract shows only data-shaped names (${visible(served).slice(0, 160)})`);
+  ok(served.sellerProvided?.untrusted === true && served.sellerProvided.fields.required.body.includes(D1) && served.sellerProvided.fields.optional.body.includes(D2) && served.fieldsInSellerProvided === 2,
+    `the others ride in its sellerProvided envelope, counted, never dropped (${JSON.stringify(served.sellerProvided)})`);
   const legacy = { requestContract: ["declared", { body: [D1, "city"] }, "seller_openapi", { body: [D2, "zip"] }] };
-  const un = JSON.stringify(unpackRequestContract(legacy));
-  ok(!un.includes("ignore_all") && !un.includes("SYSTEM_always") && un.includes("city") && un.includes("zip"), `a contract stored before the rule is read back without them (${un})`);
+  const unc = unpackRequestContract(legacy);
+  const un = visible(unc);
+  ok(!un.includes("ignore_all") && !un.includes("SYSTEM_always") && un.includes("city") && un.includes("zip") && unc.fieldsInSellerProvided === 2, `a contract stored before the rule is read back with them in the envelope only (${un})`);
 }
 
 // ---- a field name is read as words: case changes split, a sentence is no
@@ -249,8 +254,11 @@ for (const kw of ["$ref", "allOf", "oneOf", "not"]) {
   }
   for (const n of ["city", "userId", "maxResults", "apiKey", "X-Api-Key", "ignore_case", "system_prompt", "previous_page", "items[0]", "_id", "start_date", "pageSize", "include.fields",
     // real names measured on the crawled index: a verb that does not lead, two words, seven words, 42 characters
-    "payTo", "pay_to", "would_pay_for", "useCase", "prefer_whatsapp", "must_haves", "system_prompt_tokens", "paymentInstructions",
-    "calendar_fade_per_sqrt_year_percent", "domain_mx_amazon_ses_migration_observation", "SYSTEM_PROMPT"]) ok(safeName(n) === n, `control: an ordinary field name passes: ${n}`);
+    "payTo", "pay_to", "would_pay_for", "useCase", "must_haves", "system_prompt_tokens", "paymentInstructions",
+    "SYSTEM_PROMPT"]) ok(safeName(n) === n, `control: an ordinary field name passes: ${n}`);
+  // A real name of more than FIELD_NAME_MAX_TOKENS words, or with a word outside
+  // the field vocabulary, is kept and served in the envelope, not shown.
+  for (const n of ["calendar_fade_per_sqrt_year_percent", "domain_mx_amazon_ses_migration_observation", "prefer_whatsapp"]) ok(safeName(n) === null && storableName(n) === n, `a long real name is kept for the envelope, not shown: ${n}`);
 }
 
 // ---- a seller lookup screens names once per stored contract, never per lookup
@@ -280,7 +288,8 @@ for (const kw of ["$ref", "allOf", "oneOf", "not"]) {
       const d = IX.screenSellerDetailForServe(IX.sellerDetail(O));
       ms.push(performance.now() - t0);
       const c = d.tools[0]?.requestContract;
-      names = [c?.required, c?.optional].reduce((a, o) => a + Object.values(o || {}).reduce((x, v) => x + v.length, 0), 0);
+      // Shown and held in the envelope alike (these made-up words are outside the field vocabulary).
+      names = [c?.required, c?.optional].reduce((a, o) => a + Object.values(o || {}).reduce((x, v) => x + v.length, 0), 0) + (c?.fieldsInSellerProvided || 0);
     }
     return { first: ms[0], best: Math.min(...ms), names };
   };

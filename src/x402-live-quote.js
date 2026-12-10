@@ -33,7 +33,7 @@
  *  price rather than guess - a wrong exponent is a 1000x pricing error. */
 const USDC_DECIMALS = 6;
 import { evmDomainsOfAccepts, domainTruthFor } from "./evm-usdc-domain.js";
-import { unpackRequestContract } from "./request-contract.js";
+import { requestContractNamesOf } from "./request-contract.js";
 import { boundedProbeExample, MAX_EXAMPLE_BYTES } from "./probe-example.js";
 import { paymentIdentifierPlan, PAYMENT_IDENTIFIER } from "./payment-identifier-buyer.js";
 const USDC_NAME = /^(usdc|usd coin)$/i;
@@ -306,7 +306,7 @@ export function joinSellerRoute(key, route) {
  */
 export function probeTargetsFor(originUrl, tool) {
   const bare = joinSellerRoute(originUrl, tool?.route || "");
-  const names = unpackRequestContract(tool)?.required?.query || [];
+  const names = requestContractNamesOf(tool)?.required?.query || [];
   if (!names.length) return [bare];
   let u;
   try { u = new URL(bare); } catch { return [bare]; }
@@ -327,7 +327,7 @@ export function probeTargetsFor(originUrl, tool) {
 // name-shaped placeholder the query side uses. Types are unknown, so a field
 // that wants a number may still refuse - the bare `{}` follows as before.
 export function probeBodyFor(tool) {
-  const paths = unpackRequestContract(tool)?.required?.body || [];
+  const paths = requestContractNamesOf(tool)?.required?.body || [];
   if (!paths.length) return null;
   // Seller-supplied names walked into an object: null-prototype nodes, own-key
   // checks only, and the prototype-addressing names refused outright, so no

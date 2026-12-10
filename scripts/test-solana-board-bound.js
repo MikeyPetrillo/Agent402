@@ -69,7 +69,7 @@ const rpc = async (method, params) => {
 };
 const listPayTos = async () => new Map([[P, new Set(["https://busy.example"])]]);
 const base = { listPayTos, rpc, creditFromTx, prime: () => {}, windowHours: 168 };
-const count = () => sol.getSolanaLeaderboardSnapshot({ window: "30d" }).rows.find((r) => r.payTo === P)?.inboundTransfers;
+const count = () => sol.getSolanaLeaderboardSnapshot({ window: "30d" }).rows.find((r) => (r.payTo ?? r.sellerProvided?.payees?.[0]?.payTo) === P)?.inboundTransfers;
 const quiet = { log() {}, warn() {}, error() {} };
 
 // ---- 1. a boot rebuild over a long backlog stops at its bound -------------------

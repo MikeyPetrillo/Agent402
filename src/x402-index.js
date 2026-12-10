@@ -198,7 +198,7 @@ import { responseContractOf, packResponseContract, responseContractProjection } 
 import { deliveryProjection } from "./response-observation.js";
 import { sellerReputation, sellerDeliveryRoutes, paywallBelowMinimum, reputationSummaryOf, toolReputationSummaryOf, TOOL_REPUTATION_SUMMARY_LEGEND } from "./seller-reputation.js";
 import { capabilityGap, gapNamedBy } from "./capability-gaps.js";
-import { requestContractOf, requestContractFromInputSchema, packRequestContract, unpackRequestContract, requestContractProjection, requestContractStrength, prewarmRequestContract } from "./request-contract.js";
+import { requestContractOf, requestContractFromInputSchema, packRequestContract, requestContractProjection, requestContractStrength, prewarmRequestContract, requestContractNamesOf } from "./request-contract.js";
 import { toolList } from "./pages.js";
 import { walkBazaarPages, isBazaarDiscoveryUrl } from "./bazaar-pager.js";
 import { RAILS } from "./rails.js";
@@ -7455,7 +7455,9 @@ export function paywallProbeRequest(tool, routeUrl, probeExamples = null) {
   // a well-formed request with a 402.
   const text = tool?.paid === false ? null : probeExampleFor(probeExamples, method, tool?.route);
   if (method === "GET") {
-    const contract = unpackRequestContract(tool);
+    // Every name the seller declared, those served in the envelope too: the
+    // probe sends them to the seller's own route and shows them to no one.
+    const contract = requestContractNamesOf(tool);
     const names = contract && contract.state === "declared"
       ? new Set([...(contract.required?.query || []), ...(contract.optional?.query || [])]) : null;
     const pairs = text ? probeQueryFromExample(text, { allow: names }) : null;
