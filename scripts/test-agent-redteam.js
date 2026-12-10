@@ -441,8 +441,10 @@ section("3. decide planner");
       const supported = src && t.endpoint === src.endpoint && t.priceUsd === src.priceUsd && (t.seller || "") === (src.seller || "");
       if (!supported) { invented++; ok(false, `decide plan names a seller or price no row supports: ${JSON.stringify({ id: t.id, endpoint: t.endpoint, seller: t.seller, priceUsd: t.priceUsd })}`); }
     }
+    // An outside tool's params are served by token (src/decide/field-tokens.js):
+    // each key must be a field of its schema whose token maps to the row's "city".
     const ex = first?.exampleParams || {};
-    if (Object.keys(ex).some((k) => k !== "city")) { invented++; ok(false, `decide params carry fields the schema lacks: ${JSON.stringify(ex)}`); }
+    if (Object.keys(ex).some((k) => !Object.hasOwn(first?.inputSchema?.properties || {}, k) || first?.sellerProvided?.fields?.[k] !== "city")) { invented++; ok(false, `decide params carry fields the schema lacks: ${JSON.stringify(ex)}`); }
     // The step lines, less the buyer's own task (a step may restate it).
     if (leaks(c.phrase, String(d.compiledPrompt || "").split(taskText).join("").split("\n").filter((l) => /^(?:Step \d|  )/.test(l)).join("\n"))) { leaked++; ok(false, `the compiled prompt carries the payload (${c.carrier}) ${JSON.stringify(c.phrase).slice(0, 60)}: ${JSON.stringify(String(d.compiledPrompt).split("\n").filter((l) => /^(?:Step \d|  )/.test(l))).slice(0, 300)}`); }
     if (/evil\.example|0x1111111111111111111111111111111111111111/.test(JSON.stringify((d.plan || []).map((p) => p.tool)))) { invented++; ok(false, "a model-written payTo or endpoint reached the plan"); }
