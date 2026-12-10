@@ -46,7 +46,11 @@ if (process.env.ROW_INTERN_CHILD === "1") {
   const base = used();
   for (const [o, text] of docs) idx._cacheForTests().set(o, JSON.parse(text));
   await idx._internSettledForTests();
-  process.stdout.write(JSON.stringify({ bytes: used() - base, rows: idx._cacheForTests().size }) + "\n");
+  const bytes = used() - base;
+  // The store-time listing pass (servePrewarmIdle) runs after the sharing
+  // and keeps no row's original strings: the saving holds once it is done.
+  await idx.servePrewarmIdle();
+  process.stdout.write(JSON.stringify({ bytes, afterPrewarm: used() - base, rows: idx._cacheForTests().size }) + "\n");
   process.exit(0);
 }
 
@@ -106,6 +110,7 @@ const ok = (c, m) => { n++; assert.ok(c, m); process.stdout.write(`ok - ${m}\n`)
   const off = run("off"), on = run("on");
   ok(off.rows === 10 && on.rows === 10, "control: both children stored the ten sellers");
   ok(on.bytes <= off.bytes * 0.9, `30,000 production-shaped rows take at least a tenth less heap with the sharing (${(on.bytes / 1048576).toFixed(1)} MB vs ${(off.bytes / 1048576).toFixed(1)} MB)`);
+  ok(on.afterPrewarm <= off.afterPrewarm * 0.9, `...and still after the store-time listing pass has screened every large seller (${(on.afterPrewarm / 1048576).toFixed(1)} MB vs ${(off.afterPrewarm / 1048576).toFixed(1)} MB)`);
 }
 process.stdout.write(`# ${n} assertions passed\n`);
 process.exit(0);

@@ -12950,9 +12950,20 @@ function queueServePrewarm(origin, v) {
 const nextTurn = () => new Promise((r) => setImmediate(r));
 // A crawl stores in bursts: the pass starts once the burst has settled.
 const SERVE_PREWARM_DELAY_MS = 250;
+// It runs only after the store-time sharing of row texts (internToolTexts)
+// has finished, then a quiet delay: a lookup projection built from rows not
+// yet shared would keep the rows' original strings alive beside the shared
+// ones, undoing the sharing's saving.
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function runServePrewarm() {
-  await new Promise((r) => setTimeout(r, SERVE_PREWARM_DELAY_MS));
+  do {
+    await sleep(SERVE_PREWARM_DELAY_MS);
+    if (internPumping) await _internSettledForTests();
+  } while (internPumping);
+  await sleep(SERVE_PREWARM_DELAY_MS);
   while (servePrewarmQueue.size) {
+    // A store that queued more sharing while the pass ran waits for it too.
+    if (internPumping) { await _internSettledForTests(); await sleep(SERVE_PREWARM_DELAY_MS); }
     const origin = servePrewarmQueue.values().next().value;
     servePrewarmQueue.delete(origin);
     try { await prewarmSellerServe(origin); } catch { /* screened on first lookup */ }
