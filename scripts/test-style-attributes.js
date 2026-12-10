@@ -109,5 +109,24 @@ for (const v of ["color:red}body{display:none", "color:red;--x:{a}", "&lt;/style
   ok(missing.length === 0, `each one has its data-style twin in the same file${missing.length ? ` - ${missing.join(" | ")}` : ""}`);
 }
 
+// Raw spans (script, style, textarea, title, comments) pass through, and the
+// page is read in one pass whatever it holds: an opening with no closer is not
+// looked for again, a tag that never closes stops at the next "<".
+{
+  const keep = '<script>a style="x"</script ><!-- <b style="color:red"> --><p style="color:var(--ink)">t</p><TITLE x>q</title><textarea>style="y"</textarea>';
+  const r = moveStyleAttributes(keep).html;
+  ok(r.includes('<script>a style="x"</script >') && r.includes('<!-- <b style="color:red"> -->') && r.includes('<textarea>style="y"</textarea>') && r.includes('<p data-style="color:var(--ink)">'), "raw spans pass through and a tag outside them moves its style");
+  const unclosed = moveStyleAttributes('<script>x<p style="color:var(--ink)">y').html;
+  ok(unclosed.includes('<p data-style="color:var(--ink)">'), "an opening with no closer is no raw span: the tags after it are read");
+  const timed = (s) => { const t = process.hrtime.bigint(); moveStyleAttributes(s); return Number(process.hrtime.bigint() - t) / 1e6; };
+  const shapes = ["<script>", "<!---", "<!--", "<script", "<a a", " ", "<style x", "<a style=\"x\""];
+  const slow = [];
+  for (const sh of shapes) {
+    const small = timed(sh.repeat(5000)), big = timed(sh.repeat(80000));
+    if (big > 40 * Math.max(small, 1) || big > 1500) slow.push(`${JSON.stringify(sh)} ${small.toFixed(0)}ms -> ${big.toFixed(0)}ms`);
+  }
+  ok(slow.length === 0, `a page of any repeated shape is read in time that grows with it (${slow.join("; ") || shapes.length + " shapes"})`);
+}
+
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

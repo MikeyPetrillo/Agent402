@@ -11,6 +11,7 @@
 // floors, javascript: href neutralization, testnet exclusion, >12-seller
 // compact roster, per-seller activity switching via ?seller=.
 import { fitTitle, META_TITLE_MAX } from "./seo-meta.js";
+import { moveStyleAttributes } from "./style-attributes.js";
 import { ledgerShell, ledgerFooterCompact, decideLive, esc, safeHref, breadcrumbNavFromLd, codeBlock, breadcrumbLd, HOME_CRUMB } from "./ledger-chrome.js";
 import { x402RailsFor, RAILS } from "./rails.js";
 import { noSignupSentence } from "./credits-sales.js";
@@ -1309,6 +1310,8 @@ const ALL_ROW_CAP = 100;
 // so a rebuild never holds the loop for the whole page. One generator, so the
 // two runs cannot render different bytes.
 const PAGE_SLICE_MS = 8;
+// Where the all-chains roster's rows go once the page around them is moved.
+const ROWS_MARK = "<!--a402-market-rows-->";
 const PAGE_YIELD_ROWS = 250;
 function runSteps(gen) { let r = gen.next(); while (!r.done) r = gen.next(); return r.value; }
 async function runSlicedAsync(gen) {
@@ -1492,7 +1495,15 @@ function* marketPageAllSteps(baseUrl, { snapshot, leaderboardSnap, economySnap, 
     </div>`);
     if (rowParts.length % PAGE_YIELD_ROWS === 0) yield;
   }
-  const rows = rowParts.join("");
+  // The rows' style attributes are moved here, in steps (src/style-attributes.js):
+  // the shell would otherwise move the whole ?all=1 page in one turn.
+  const styleRules = new Map();
+  const movedRows = [];
+  for (let i = 0; i < rowParts.length; i++) {
+    movedRows.push(moveStyleAttributes(rowParts[i], styleRules).html);
+    if (i % PAGE_YIELD_ROWS === PAGE_YIELD_ROWS - 1) yield;
+  }
+  const rows = movedRows.join("");
   yield;
 
   const honesty = rosterSellers.length === 1 && rosterSellers[0]?.local
@@ -1502,7 +1513,7 @@ function* marketPageAllSteps(baseUrl, { snapshot, leaderboardSnap, economySnap, 
   const rosterHtml = `
   <h2 id="sellers" style="font-size:var(--fs-xl);font-weight:700;margin:40px 0 14px;border-bottom:1px solid var(--hairline);padding-bottom:8px;">Every seller, every chain</h2>
   <p style="font-size:var(--fs-sm);color:var(--faint);margin:-6px 0 12px;">THIS HOST = run by agent402 · every other seller is independent, found by the open crawl · Chain shows the networks each seller's 402 advertises · tx = settled calls on Base${leaderboardSnap?.windowLabel ? `, last ${esc(leaderboardSnap.windowLabel)}` : ""}, from the seller leaderboard</p>
-  <div style="display:flex;flex-direction:column;gap:8px;">${rows}</div>
+  <div style="display:flex;flex-direction:column;gap:8px;">${ROWS_MARK}</div>
   ${capNote}
   ${honesty}`;
 
@@ -1706,6 +1717,11 @@ function* marketPageAllSteps(baseUrl, { snapshot, leaderboardSnap, economySnap, 
   </section>
 </div>
 ${ledgerFooterCompact()}`;
+  // The rest of the page is moved apart from the rows (a comment passes
+  // through the move), then the moved rows take the mark's place.
+  const movedBody = moveStyleAttributes(body, styleRules).html;
+  yield;
+  const pageBody = movedBody.split(ROWS_MARK).join(rows);
 
   return ledgerShell({
     // A search result's title and snippet: what a builder finds here first.
@@ -1716,7 +1732,9 @@ ${ledgerFooterCompact()}`;
     activePath: "/marketplace",
     jsonLd,
     extraCss: `${ROSTER_CSS}\n@media (max-width: 900px) { .ml-4col { grid-template-columns: repeat(2,1fr) !important; } }`,
-    body,
+    body: pageBody,
+    styleRules,
+    stylesMoved: true,
   });
 }
 

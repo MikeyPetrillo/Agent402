@@ -21,12 +21,35 @@
 // declarations: one that holds a brace, an angle bracket, a backslash, a
 // comment, an unknown character reference or an unbalanced quote stays where
 // it is, so no value can end the rule or the style element it is written into.
-const RAW = /<(script|style|textarea|title)\b[^>]*>[\s\S]*?<\/\1\s*>|<!--[\s\S]*?-->/gi;
+// The spans passed through: a script, style, textarea or title element and a
+// comment, each from its opening to its first closer. Found in one pass: an
+// opening with no closer after it means no later opening of that kind has one
+// either, so it is not looked for again.
+function* rawSpans(src) {
+  const RAW_OPEN = /<(?:(script|style|textarea|title)\b[^<>]*>|!--)/gi;
+  const unclosed = new Set();
+  let m;
+  while ((m = RAW_OPEN.exec(src))) {
+    const kind = m[1] ? m[1].toLowerCase() : "!--";
+    const after = m.index + m[0].length;
+    let end = -1;
+    if (!unclosed.has(kind)) {
+      if (kind === "!--") { const at = src.indexOf("-->", after); if (at >= 0) end = at + 3; }
+      else { const close = new RegExp(`</${kind}\\s*>`, "gi"); close.lastIndex = after; const c = close.exec(src); if (c) end = c.index + c[0].length; }
+      if (end < 0) unclosed.add(kind);
+    }
+    if (end < 0) { RAW_OPEN.lastIndex = m.index + 1; continue; }
+    yield { index: m.index, text: src.slice(m.index, end) };
+    RAW_OPEN.lastIndex = end;
+  }
+}
 // A start tag, its attributes read one by one, so text inside another
 // attribute's quoted value (an example payload that holds "style=") is never
-// taken for an attribute.
-const TAG = /<[a-zA-Z][a-zA-Z0-9-]*(?:\s+[^\s"'>\/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*\s*\/?>/g;
-const ATTRS = /(\s+)([^\s"'>\/=]+)(?:(\s*=\s*)(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+// taken for an attribute. An attribute name holds no "<", so a tag that never
+// closes is read once up to the next one, and a run of spaces is read from its
+// first: both read the page in one pass.
+const TAG = /<[a-zA-Z][a-zA-Z0-9-]*(?:\s+[^\s"'<>\/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*\s*\/?>/g;
+const ATTRS = /(?<!\s)(\s+)([^\s"'<>\/=]+)(?:(\s*=\s*)(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
 const REFS = { amp: "&", quot: '"', apos: "'", lt: "<", gt: ">", "#39": "'", "#x27": "'", "#34": '"', "#x22": '"' };
 
 // The attribute's value as the parser reads it, or null when it holds an
@@ -82,9 +105,9 @@ export function moveStyleAttributes(html, rules = new Map()) {
     return `${tag.slice(0, start)}${a[1]}data-style${a[3]}"${a[4]}"${tag.slice(start + a[0].length)}`;
   });
   let out = "", last = 0;
-  for (const m of src.matchAll(RAW)) {
-    out += moveTags(src.slice(last, m.index)) + m[0];
-    last = m.index + m[0].length;
+  for (const m of rawSpans(src)) {
+    out += moveTags(src.slice(last, m.index)) + m.text;
+    last = m.index + m.text.length;
   }
   out += moveTags(src.slice(last));
   return { html: out, rules };

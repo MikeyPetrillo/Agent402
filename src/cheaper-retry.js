@@ -93,7 +93,7 @@ const microOf = (price) => {
   const m = /^\$?(\d+(?:\.\d+)?)$/.exec(String(price ?? "").trim());
   return m ? Math.round(Number(m[1]) * 1e6) : null;
 };
-const usdText = (micro) => "$" + (micro / 1e6).toFixed(6).replace(/0+$/, "").replace(/\.$/, "");
+const usdText = (micro) => "$" + (micro / 1e6).toFixed(6).replace(/(?<!0)0+$/, "").replace(/\.$/, "");
 /** The retry price of a route listed at `price`: `bps` off list, rounded up to
  *  a whole micro-dollar, never under worst / CHEAPER_RETRY_MAX_COST_SHARE, never
  *  at or above list (null: no room, or the worst case is unknown). */

@@ -589,7 +589,7 @@ a { color: inherit; }
 .mlnav-faint { color: var(--faint); }
 .mlnav-row:hover { background: var(--card-zebra); }
 /* nowrap: a dropdown trigger and its caret are one unit; at 1180px with the CTA the row is tight and the caret used to wrap under the label. */
-.ml-nav-link { display: inline-block; min-height: 24px; white-space: nowrap; color: var(--muted); text-decoration: none; border-bottom: 1.5px solid transparent; padding-bottom: 2px; transition: color var(--dur-fast) ease, border-color var(--dur-fast) ease; }
+.ml-nav-link { display: inline-block; min-height: 24px; min-width: 24px; text-align: center; white-space: nowrap; color: var(--muted); text-decoration: none; border-bottom: 1.5px solid transparent; padding-bottom: 2px; transition: color var(--dur-fast) ease, border-color var(--dur-fast) ease; }
 .ml-nav-link:hover { color: var(--ink); border-bottom-color: var(--dash); }
 .ml-nav-link-on { color: var(--ink); font-weight: 500; border-bottom-color: var(--ink); }
 .ml-nav-link-on:hover { border-bottom-color: var(--accent); }
@@ -1465,7 +1465,7 @@ function alternateLinks(alternates) {
   if (!Array.isArray(alternates)) return "";
   return alternates.filter((a) => a && a.href && a.type).map((a) => `<link rel="alternate" type="${esc(a.type)}" href="${esc(a.href)}">\n`).join("");
 }
-export function ledgerShell({ title: rawTitle, description: rawDescription, canonical, baseUrl, activePath = "", ogImage, jsonLd, extraCss = "", body, robots = "index, follow, max-image-preview:large", mpp = mppOffered(), article = null, minimal = false, credits = true, alternates = [] }) {
+export function ledgerShell({ title: rawTitle, description: rawDescription, canonical, baseUrl, activePath = "", ogImage, jsonLd, extraCss = "", body, robots = "index, follow, max-image-preview:large", mpp = mppOffered(), article = null, minimal = false, credits = true, alternates = [], styleRules: movedRules = null, stylesMoved = false }) {
   // The snippet is derived here, once, for every page (see seo-meta.js): a
   // page author writes the paragraph, the shell serves what a search result
   // and a link preview can actually show.
@@ -1541,9 +1541,11 @@ export function ledgerShell({ title: rawTitle, description: rawDescription, cano
   // The page body's style attributes become rules in the page's stylesheet
   // (src/style-attributes.js), so the served markup carries none.
   const [rawContent, rawAfterMain] = splitAtFooter(body);
-  const styleRules = new Map();
-  const content = moveStyleAttributes(rawContent, styleRules).html;
-  const afterMain = moveStyleAttributes(rawAfterMain, styleRules).html;
+  // A page that moved its own body in steps (stylesMoved, with its rules)
+  // is taken as it is.
+  const styleRules = stylesMoved && movedRules instanceof Map ? movedRules : new Map();
+  const content = stylesMoved ? rawContent : moveStyleAttributes(rawContent, styleRules).html;
+  const afterMain = stylesMoved ? rawAfterMain : moveStyleAttributes(rawAfterMain, styleRules).html;
   return `<!DOCTYPE html>
 <html lang="en">
 <head>

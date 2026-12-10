@@ -144,7 +144,7 @@ function tokenize(text) {
     if (w.endsWith(".")) {
       const lw = w.toLowerCase();
       const initial = /^\p{Lu}\.$/u.test(w);
-      if (!ABBREV.has(lw) && !initial && !/^(?:\p{L}\.){2,}$/u.test(w)) { w = w.replace(/\.+$/, ""); endsSentence = true; }
+      if (!ABBREV.has(lw) && !initial && !/^(?:\p{L}\.){2,}$/u.test(w)) { w = w.replace(/(?<!\.)\.+$/, ""); endsSentence = true; }
     }
     if (!w) continue;
     out.push({ w, start, end: start + w.length, punct: false, sentenceStart });
@@ -155,7 +155,7 @@ function tokenize(text) {
 
 const isCap = (w) => /^\p{Lu}/u.test(w);
 const isAllCaps = (w) => /^[\p{Lu}\p{N}&.\-]{2,}$/u.test(w) && /\p{Lu}/u.test(w);
-const bare = (w) => w.replace(/[.'’]+$/g, "").replace(/['’]s$/i, "");
+const bare = (w) => w.replace(/(?<![.'’])[.'’]+$/g, "").replace(/['’]s$/i, "");
 
 /** Candidate spans: { from, to } token index ranges [from, to). */
 function candidates(toks) {
@@ -181,7 +181,7 @@ function candidates(toks) {
 }
 
 function spanText(text, toks, from, to) {
-  return text.slice(toks[from].start, toks[to - 1].end).replace(/\s+/g, " ").replace(/['’]s$/i, "").replace(/[.,]+$/, (m) => (ABBREV.has(text.slice(toks[to - 1].start, toks[to - 1].end).toLowerCase()) ? m : ""));
+  return text.slice(toks[from].start, toks[to - 1].end).replace(/\s+/g, " ").replace(/['’]s$/i, "").replace(/(?<![.,])[.,]+$/, (m) => (ABBREV.has(text.slice(toks[to - 1].start, toks[to - 1].end).toLowerCase()) ? m : ""));
 }
 
 function lowerBefore(toks, i, n) {
