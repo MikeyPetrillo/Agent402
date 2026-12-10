@@ -2,6 +2,7 @@ import { creditsGuards, creditsGuardsReady } from "./credits-guards.js";
 import { COMPANY_MAILBOXES } from "./company-mailboxes.js";
 import { windDownOn } from "./wind-down.js";
 import { sanctionedCountries } from "./sanctioned-regions.js";
+import { MALFORMED_KEY_MESSAGE } from "./credits-key-intake.js";
 
 // The sentence every surface that says credits never expire carries beside it
 // (scripts/test-credits-inactive-copy.js). The years and the state depend on
@@ -84,7 +85,7 @@ export function keyRefundAnswer(r) {
     disputed: () => "The payment that bought this key is under a dispute, so the dispute settles what goes back to the card; no refund can be requested with the key while it is open.",
     blocked: () => REFUND_HELD_SENTENCE,
     unknown: () => "Unknown credits key.",
-    malformed: () => "Malformed credits key.",
+    malformed: () => MALFORMED_KEY_MESSAGE,
   }[r?.status];
   return { http: KEY_REFUND_HTTP[r?.status] || 500, body: { ...r, ...(said ? { message: said() } : {}) } };
 }

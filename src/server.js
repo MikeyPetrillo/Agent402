@@ -980,6 +980,7 @@ import { noteRouteAnswer, noteRoutePurchase } from "./route-conversion.js";
 import { upstreamBudgetStatus, startUpstreamBudgetSync } from "./upstream-budgets.js";
 import { flushUpstreamCallDays, upstreamCallDaysReport } from "./upstream-call-days.js";
 import { flushAnswerUsage } from "./answer-usage.js";
+import { flushCreditsOps } from "./credits-ops-counts.js";
 import { hardCapStatus, startHardCapSync } from "./upstream-hard-caps.js";
 import { b2bEnrichEnabled } from "./tools/b2b-enrich-kit.js";
 const X_DATA_TOOLS_ENABLED = xDataEnabled() ? X_DATA_TOOLS : [];
@@ -1209,6 +1210,7 @@ import { JUDGE_TOOLS, judgeEnabled } from "./tools/judge-kit.js";
 import { judgeTimingReport } from "./judge-timing.js";
 import { returningWalletEnabled, returningWalletOfferMiddleware, returningWalletStatus, configureReturningWallet } from "./returning-wallet.js";
 import { linkAttestationIntake } from "./link-identity.js";
+import { creditsKeyIntake, creditsKeyFromText } from "./credits-key-intake.js";
 import { upstreamKeyIntake, upstreamKeyTransport, upstreamKeyBound, upstreamKeyGate, upstreamKeyOtherRailRefusal, upstreamKeyListed, upstreamKeyStatus, upstreamKeyApplies, upstreamKeyPriceUsd, configureUpstreamKeys } from "./upstream-key.js";
 import { LOOP_GATE_TOOLS } from "./tools/loop-gate-kit.js";
 
@@ -3333,6 +3335,10 @@ app.use(upstreamKeyIntake());
 // request next while LINK_IDENTITY_PERK is on, before any payment gate reads
 // Authorization as its credential (src/link-identity.js). Off, nothing moves.
 app.use(linkAttestationIntake());
+// A credits key sent with stray whitespace or quotes around it is rewritten
+// to its one canonical header next, so every reader below judges the same
+// key (src/credits-key-intake.js); any other Authorization is left as sent.
+app.use(creditsKeyIntake());
 // The connector's internal x402 twins (src/mcp-x402-routes.js): a marked
 // loopback request to /__mcp-x402/<slug> is rewritten to the tool's own path
 // here, before every gate, so it runs the HTTP route's chain; any other
@@ -6245,7 +6251,7 @@ if (_credits) {
     res.set("Cache-Control", "no-store");
     { const rl = creditsRevokeLimiter.check(clientIp(req)); if (rl.limited) { res.set("Retry-After", String(Math.max(1, Math.ceil(Number(rl.retryAfterSeconds) || 60)))); return res.status(429).json({ status: "rate_limited", error: "Too many requests, please slow down." }); } }
     const auth = String(req.headers.authorization || "");
-    const key = /^Bearer a402_/.test(auth) ? auth.slice(7).trim() : typeof req.body?.key === "string" ? req.body.key.trim() : "";
+    const key = /^Bearer a402_/.test(auth) ? auth.slice(7).trim() : creditsKeyFromText(req.body?.key);
     try { res.json(await _credits.revokeByKey(key)); }
     catch (e) { console.warn("[credits] revoke failed:", redactSecrets(String(e?.message || e)).slice(0, 200)); res.status(503).json({ status: "error", error: "Could not take the request right now. Retry shortly." }); }
   });
@@ -14568,7 +14574,7 @@ let drainDeadlineMs = DRAIN_DEADLINE_MS;
 // reads held; the flush round below waits on that write with the others.
 let boardSaveAtDrain = false;
 function flushStateQueues({ timeoutMs = 10_000 } = {}) {
-  const flushes = [() => TRAFFIC.flush(), salesLedgerFlush, refundLedgerFlush, flushSanctionsEvents, flushPaymentRefusals, flushJournals, statsFlush, statusStoreFlush, economyHistoryFlush, powReplayFlush, () => boardSaveAtDrain, () => Promise.all([flushSqlQueryStats(), flushXSearchStats(), flushDiscoveryRefusals(), flushSolanaActivityStore({ max: 100 }), flushEvmActivityStore({ max: 100 }), flushUpstreamCallDays(), flushAnswerUsage()]).then(() => flushJsonDocuments({ timeoutMs }))]
+  const flushes = [() => TRAFFIC.flush(), salesLedgerFlush, refundLedgerFlush, flushSanctionsEvents, flushPaymentRefusals, flushJournals, statsFlush, statusStoreFlush, economyHistoryFlush, powReplayFlush, () => boardSaveAtDrain, () => Promise.all([flushSqlQueryStats(), flushXSearchStats(), flushDiscoveryRefusals(), flushSolanaActivityStore({ max: 100 }), flushEvmActivityStore({ max: 100 }), flushUpstreamCallDays(), flushAnswerUsage(), flushCreditsOps()]).then(() => flushJsonDocuments({ timeoutMs }))]
     .map((fn) => { try { return Promise.resolve(fn()); } catch (e) { return Promise.reject(e); } });
   let timer;
   const deadline = new Promise((resolve) => { timer = setTimeout(resolve, timeoutMs); timer.unref?.(); });
