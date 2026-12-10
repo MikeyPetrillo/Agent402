@@ -18,6 +18,10 @@ function render(activePath) {
   const cut = nav.indexOf('id="ml-mobile-menu"');
   return { nav, desktop: nav.slice(0, cut), mobile: nav.slice(cut), footer: html.slice(html.lastIndexOf("<footer"), html.lastIndexOf("</footer>")) };
 }
+// The desktop link row, found by its class token (the row's other classes and
+// attributes may change); "" when the bar has no such row, so a lookup that
+// misses fails the checks below instead of reading the tail of the bar.
+const linkRow = (desktop) => { const m = /<div class="(?:[^"]* )?ml-nav-links(?: [^"]*)?"/.exec(desktop); return m ? desktop.slice(m.index) : ""; };
 const hrefs = (s) => new Set([...s.matchAll(/href="([^"]+)"/g)].map((m) => m[1]));
 // Each <a class="btn btn-primary ..."> as { href, label }.
 const primaries = (s) => [...s.matchAll(/<a class="btn btn-primary[^"]*" href="([^"]+)">([^<]*)<\/a>/g)].map((m) => ({ href: m[1], label: m[2] }));
@@ -37,7 +41,7 @@ for (const decide of [false, true]) {
   const page = render("/quickstart");
 
   // Pricing, Company, Status: plain links in the desktop link row, in that order.
-  const row = page.desktop.slice(page.desktop.indexOf('class="ml-nav-links"'));
+  const row = linkRow(page.desktop);
   const plain = [...row.matchAll(/<a class="ml-nav-link[^"]*" href="([^"]+)">([^<]+)<\/a>/g)].map((m) => `${m[2]} ${m[1]}`);
   const want = ["Pricing /pricing", "Company /company", "Status /status"];
   const at = plain.indexOf(want[0]);
@@ -102,13 +106,13 @@ for (const decide of [false, true]) {
     for (const sales of [true, false]) {
       if (sales) process.env.CREDITS_SALES = "on"; else delete process.env.CREDITS_SALES;
       const page = render("/quickstart");
-      const row = page.desktop.slice(page.desktop.indexOf('class="ml-nav-links"'));
+      const row = linkRow(page.desktop);
       const plain = [...row.matchAll(/<a class="ml-nav-link[^"]*" href="([^"]+)">([^<]+)<\/a>/g)].map((m) => `${m[2]} ${m[1]}`);
       const at = plain.indexOf("Pricing /pricing");
       if (sales) {
         ok(at > 0 && plain[at - 1] === "Credits /credits" && plain[at + 1] === "Company /company" && plain[at + 2] === "Status /status", `sales on${tag}: the bar lists Credits as a plain link just before Pricing, Company, Status (plain links: ${plain.join(", ")})`);
         ok(/<a href="\/credits" class="ml-mm-link">credits · pay by card, no wallet<\/a>/.test(page.mobile), `sales on${tag}: the tap menu lists credits`);
-        ok(/<a href="\/credits" style="[^"]*">credits<\/a><a href="\/pricing"/.test(page.footer), `sales on${tag}: the footer links credits beside pricing`);
+        ok(/<a href="\/credits"[^>]*>credits<\/a><a href="\/pricing"/.test(page.footer), `sales on${tag}: the footer links credits beside pricing`);
         ok(new Set(primaries(page.nav).map((p) => p.href)).size === 1 && !primaries(page.nav).some((p) => p.href === "/credits"), `sales on${tag}: Credits is a link, and the header keeps its one primary action`);
         const lit = render("/credits");
         const on = [...lit.desktop.matchAll(/class="ml-nav-link ml-nav-link-on[^"]*" href="([^"]+)"/g)].map((m) => m[1]);
