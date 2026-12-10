@@ -215,6 +215,10 @@ const GETPOOL = {
   ok(aeroCol && aeroCol.valueUsd === null && JSON.stringify(cv.unpricedCollateral) === JSON.stringify(["AERO"]) && near(cv.collateralUsd, 2000), "an unpriced collateral token is named and left out of the collateral sum");
   ok(cv.collateralChecked === B.tokens.length - 1, "every listed token but the base is checked as collateral");
   ok(near(r.totals.compoundSuppliedUsd, 2) && near(r.totals.compoundBorrowedUsd, 0.5) && near(r.totals.compoundCollateralUsd, 2000), "totals carry the Compound v3 sums");
+  // Collateral the wallet does not also hold is still priced (its pool is read for the collateral alone).
+  const r5 = await walletPositions(ME, ["base"], { env: {}, jsonRpc: modelChain({ state: () => ({ pools: basePrices(2000), getPool: GETPOOL, comet: { borrow: 1_000_000n, collateral: { [WETH]: E18 } } }) }) });
+  const onlyCol = r5.chains[0].compoundV3;
+  ok(r5.chains[0].tokens.length === 0 && near(onlyCol.collateral[0]?.valueUsd, 2000) && onlyCol.borrowed.valueUsd === 1, "collateral held only in the market is priced from its own pool read");
   const r4 = await walletPositions(ME, ["base"], { env: {}, jsonRpc: modelChain({ state: () => ({ ...state(), comet: "fail" }) }) });
   ok(r4.chains[0].compoundV3.state === "unread" && /did not answer/.test(r4.chains[0].compoundV3.reason) && r4.totals.compoundSuppliedUsd === 0, "a market that does not answer is unread with the reason, never read as an empty position");
   const u = base.uniswapV3;
