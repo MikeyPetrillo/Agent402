@@ -219,7 +219,9 @@ async function inSlot(contextOptions, body, { signal, browserKind = "pages" } = 
     const startedAt = Date.now();
     const run = (async () => {
       const browser = await getBrowser(browserKind);
-      context = await browser.newContext(contextOptions);
+      // A pooled page never writes a file to this host's disk: downloads are
+      // refused for every pool user, whatever options the caller passed.
+      context = await browser.newContext({ ...contextOptions, acceptDownloads: false });
       try {
         return await body(context, { startedAt });
       } finally {
@@ -1019,7 +1021,7 @@ export async function renderHtmlFrames(html, times, { width, height, signal } = 
 export async function rasterizeSvg(svg, size = 512) {
   const { width, height } = typeof size === "number" ? { width: size, height: size } : size;
   const browser = await getBrowser();
-  const context = await browser.newContext({ viewport: { width, height }, serviceWorkers: "block" });
+  const context = await browser.newContext({ viewport: { width, height }, serviceWorkers: "block", acceptDownloads: false });
   try {
     const page = await context.newPage();
     await page.setContent(`<!doctype html><style>*{margin:0;padding:0}svg{display:block}</style>${svg}`);
