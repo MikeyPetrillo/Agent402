@@ -85,6 +85,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const WIDTHS = (process.env.WRAP_WIDTHS || "1440,768,390,360").split(",").map(Number);
 const WRAP_ALL = process.env.WRAP_ALL === "1";
 const SAMPLE = Number(process.env.WRAP_SAMPLE || 25);
+const LAUNCH_ARGS = ["--font-render-hinting=none"];
 const CONCURRENCY = Math.max(1, Number(process.env.WRAP_CONCURRENCY || 4));
 const ONLY_FAMILIES = (process.env.WRAP_FAMILY || "").split(",").map((s) => s.trim()).filter(Boolean);
 // The in-page work (scroll to settle, then the audit) has no deadline of its
@@ -348,7 +349,10 @@ function audit({ exclude, width, ragFrac, ragWords, ellipsisOk }) {
           const g = i && Math.abs(bs[i].top - bs[i - 1].top) < 2 ? Math.max(0, bs[i].left - bs[i - 1].right) : gap;
           // A whole inline block keeps its trailing margin (the gap after it) on its line.
           const tail = bs[i].atomic ? gap : 0;
-          if (i && cur + g + w + tail > cw + 0.5) { n++; cur = w; } else cur += (i ? g : 0) + w;
+          // A word counts as fitting only with a pixel to spare: a block the
+          // layout broke for a hair over its width (a fraction of a pixel that
+          // one platform's glyph metrics add and another's do not) is not early.
+          if (i && cur + g + w + tail > cw - 1) { n++; cur = w; } else cur += (i ? g : 0) + w;
         }
         return n;
       };
@@ -569,10 +573,14 @@ async function settle(page) {
     window.__wrapPhase = "fonts";
     await document.fonts.ready;
     // The wrap passes (assets/js/site-chrome.js) run in short turns, and a part
-    // drawn after load (a report) waits for a running pass: measure once they
-    // are idle, so a layout is never read between two turns.
+    // drawn after load (a report) waits for a running pass: measure once the
+    // page marks them done (<html data-wrap-passes="done">), so a layout is
+    // never read between two turns or before the first. A page that loads the
+    // passes and never marks them done is not measured: the page deadline
+    // fails it in this phase.
     window.__wrapPhase = "passes";
-    for (const until = Date.now() + 20_000; Date.now() < until && window.a402Busy;) await new Promise((r) => setTimeout(r, 50));
+    const done = () => !window.a402BindWidows || (document.documentElement.getAttribute("data-wrap-passes") === "done" && !window.a402Busy);
+    while (!done()) await new Promise((r) => setTimeout(r, 50));
     window.__wrapPhase = "frame";
     await new Promise((r) => requestAnimationFrame(() => r()));
     window.__wrapPhase = "audit";
@@ -643,7 +651,10 @@ try {
   const dataPages = process.env.WRAP_DATA === "0" || process.env.TARGET_URL ? [] : DATA_PAGES.filter((p) => !process.env.WRAP_PAGES || PAGES.includes(p));
   if (dataPages.length) DATA_BASE = await bootWithData();
   const jobs = [...PAGES.map((path) => ({ path, base: BASE, name: path })), ...dataPages.map((path) => ({ path, base: DATA_BASE, name: `${path} (data)` }))];
-  const browser = await chromium.launch();
+  // Glyph advances unhinted, as macOS lays them out: Linux Chromium's default
+  // hinting rounds each advance to a whole pixel, which moves line breaks, so
+  // the same page measured on a Linux runner and a Mac would differ.
+  const browser = await chromium.launch({ args: LAUNCH_ARGS });
   try {
     // Self-test: with the thresholds the sweep uses, the audit flags a block
     // whose last line is one (wide) word and passes a one-line block.

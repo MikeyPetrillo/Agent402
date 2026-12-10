@@ -264,8 +264,11 @@ var a402BindNow=function(root){if(root&&root!==document){if(a402Busy){if(a402Que
    the web fonts before the next step. A newer run (a402Run) ends this one where it stands. When the last step ends, the parts that waited
    for the pass are bound (one no longer in the page is dropped). */
 var a402Run=0;
-var a402Turns=function(run,steps){var k=0;a402Busy=true;var go=function(){if(run!==a402Run)return;var until=performance.now()+12;while(k<steps.length){var more=false;try{more=steps[k](until);}catch(e){}if(more==='fonts'){k++;document.fonts.ready.then(go,go);return;}if(!more)k++;if(performance.now()>=until)break;}if(k<steps.length){setTimeout(go,0);return;}
-  a402Busy=false;var waited=a402Queue;a402Queue=[];for(var q=0;q<waited.length;q++){try{if(waited[q].isConnected)a402BindNow(waited[q]);}catch(e){}}};go();};
+/* The document's passes say where they stand on <html data-wrap-passes>: "running" from a pass's first turn, "done" once its
+   last step and the parts that waited for it are bound. A measure of the page (scripts/test-wrap-quality.js) waits for "done". */
+var a402Mark=function(v){try{document.documentElement.setAttribute('data-wrap-passes',v);}catch(e){}};
+var a402Turns=function(run,steps){var k=0;a402Busy=true;a402Mark('running');var go=function(){if(run!==a402Run)return;var until=performance.now()+12;while(k<steps.length){var more=false;try{more=steps[k](until);}catch(e){}if(more==='fonts'){k++;document.fonts.ready.then(go,go);return;}if(!more)k++;if(performance.now()>=until)break;}if(k<steps.length){setTimeout(go,0);return;}
+  a402Busy=false;var waited=a402Queue;a402Queue=[];for(var q=0;q<waited.length;q++){try{if(waited[q].isConnected)a402BindNow(waited[q]);}catch(e){}}a402Mark('done');};go();};
 document.addEventListener('DOMContentLoaded',function(){window.a402BindWidows(document);});
 /* The measure changed: take every edit back, newest first, and run the passes again (a cell's reading width and a code name's
    seams depend on the width). Only a change of width counts (a phone's address bar resizes the height on every scroll).
