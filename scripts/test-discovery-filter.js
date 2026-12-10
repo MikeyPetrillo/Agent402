@@ -78,7 +78,15 @@ const unknownShorthand = bazaarItemToTool(
   { resource: "https://mystery-chain.example/api/x", accepts: [{ network: "some-future-chain", amount: "1000", payTo: "0xcccccccccccccccccccccccccccccccccccccc" }] },
   "https://mystery-chain.example"
 );
-assert.strictEqual(unknownShorthand.networks[0], "some-future-chain", "unrecognized shorthand left untouched, not guessed at");
+// Since 2.28.0 a network is kept only when it is a known chain or has a
+// network-id shape (src/x402-index.js): a bare unknown word is dropped, never
+// guessed at, and an unknown chain in CAIP-2 form is kept as written.
+assert.ok(!(unknownShorthand.networks || []).includes("some-future-chain"), "unrecognized shorthand is dropped, not guessed at");
+const unknownCaip = bazaarItemToTool(
+  { resource: "https://mystery-chain.example/api/y", accepts: [{ network: "eip155:999999", amount: "1000", payTo: "0xcccccccccccccccccccccccccccccccccccccc" }] },
+  "https://mystery-chain.example"
+);
+assert.strictEqual(unknownCaip.networks[0], "eip155:999999", "an unknown chain in CAIP-2 form is kept as written");
 
 // --- isMppChallenge: detect native MPP dual-stack from a live 402's
 // WWW-Authenticate header (the same check src/mpp-shim.js emits and
