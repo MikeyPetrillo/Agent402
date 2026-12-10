@@ -32,8 +32,6 @@ const fmtUsd = (n) =>
 const shortAddr = (a) =>
   typeof a === "string" && a.length > 12 ? `${a.slice(0, 6)}…${a.slice(-4)}` : (a || "-");
 
-/** Only allow http(s) — seller-supplied homepage data, defense in depth. */
-const safeHref = (u) => (typeof u === "string" && /^https?:\/\//i.test(u) ? u : null);
 
 /** Top N rows, Agent402 excluded by wallet match (same mechanism as
  * /api/leaderboard's include=external), re-ranked after the filter so ranks
@@ -41,13 +39,12 @@ const safeHref = (u) => (typeof u === "string" && /^https?:\/\//i.test(u) ? u : 
  * and organic as computed display columns from the same three real fields
  * every row already carries; neither needs a new aggregation. */
 // A human page names a seller as it wrote its name (escaped), from the
-// seller-provided envelope; the agent-facing JSON's name is the host our crawl
-// verified, else the wallet.
+// seller-provided envelope; the agent-facing JSON's name is the wallet.
 const humanRowName = (r) => (typeof r?.sellerProvided?.name === "string" && r.sellerProvided.name ? r.sellerProvided.name : r?.name);
-// The envelope-only row names a nameless seller by its full wallet; a human page shows that as the
-// short form, and keeps linking the seller's own homepage (http(s) only, opened with noopener).
+// The envelope-only row names a seller by its full wallet; a human page shows that as the
+// short form. No row links a homepage: an address tied to a wallet is one a seller wrote,
+// which any seller can write for another's wallet.
 const humanLabel = (r) => { const n = humanRowName(r); const w = String(r?.wallet || ""); return n && n !== w ? n : (w ? `${w.slice(0, 6)}\u2026${w.slice(-4)}` : ""); };
-const humanHomepage = (r) => safeHref(r?.homepage) || safeHref(r?.sellerProvided?.homepage);
 /** The board rows the table ranks: every snapshot row except the host's. */
 function boardWithoutHost(snapshot, walletAddress) {
   const board = Array.isArray(snapshot?.leaderboard) ? snapshot.leaderboard : [];
@@ -59,7 +56,7 @@ export function leaderboardChartHtml(snapshot, walletAddress) {
   const top = rankBy(boardWithoutHost(snapshot, walletAddress), "usd").slice(0, 10).filter((r) => Number(r.totalUsd) > 0).map(serveSellerRow);
   return barChart({
     label: "The top sellers by USDC settled in the window",
-    rows: top.map((r) => ({ label: humanLabel(r), value: Number(r.totalUsd), valueText: fmtUsd(Number(r.totalUsd)), href: humanHomepage(r) || undefined })),
+    rows: top.map((r) => ({ label: humanLabel(r), value: Number(r.totalUsd), valueText: fmtUsd(Number(r.totalUsd)) })),
   });
 }
 /** How many rows the table ranks from - the honest "of M". */
@@ -84,7 +81,6 @@ function rankedRows(snapshot, walletAddress, limit = HTML_ROWS) {
     return {
       rank: String(r.rank ?? "").padStart(2, "0"),
       name: humanRowName(r) && humanRowName(r) !== r.wallet ? humanRowName(r) : null,
-      href: humanHomepage(r),
       wallet: (Array.isArray(r.wallets) && r.wallets[0]) || r.wallet || "",
       usd: fmtUsd(total),
       calls: fmtNum(calls),
@@ -116,12 +112,9 @@ export function solanaSectionHtml(sol) {
     // A human page lists the verified origins and then the ones the listings
     // name (from the envelope), each escaped.
     const origins = [...(Array.isArray(r.origins) ? r.origins : []), ...(Array.isArray(r.sellerProvided?.origins) ? r.sellerProvided.origins : [])];
-    const href = safeHref(origins[0]);
     const first = origins[0] ? hostOf(origins[0]) : "";
     const more = origins.length > 1 ? ` +${origins.length - 1}` : "";
-    const name = first
-      ? (href ? `<a href="${esc(href)}" target="_blank" rel="noopener nofollow" class="lb-name">${esc(first)}</a>` : `<span class="lb-name">${esc(first)}</span>`) + esc(more)
-      : `<span class="lb-name">unnamed seller</span>`;
+    const name = first ? `<span class="lb-name">${esc(first)}</span>${esc(more)}` : `<span class="lb-name">unnamed seller</span>`;
     const calls = transfersOf(r), buyers = Number(r.uniqueBuyers) || 0, total = Number(r.totalUsd) || 0;
     const organicRaw = calls ? (buyers / calls) * 100 : 0;
     const organic = calls ? (organicRaw < 0.01 ? "<0.01" : organicRaw.toFixed(2)) : "·";
@@ -226,9 +219,7 @@ export function ledgerLeaderboardPage(baseUrl, snapshot, { stats, walletAddress,
 
   const tableRows = rows
     .map((r) => {
-      const nameHtml = r.href
-        ? `<a href="${esc(r.href)}" target="_blank" rel="noopener nofollow" class="lb-name">${esc(r.name)}</a>`
-        : esc(r.name);
+      const nameHtml = esc(r.name);
       return `<div class="lb-row${r.rank === "01" ? " first" : ""}"><span class="lb-rank">${esc(r.rank)}</span><span>${nameHtml} <span class="lb-addr">· ${esc(shortAddr(r.wallet))}</span></span><span class="lb-usd">${esc(r.usd)}</span><span class="lb-num">${esc(r.calls)}</span><span class="lb-buyers">${esc(r.buyers)}</span><span class="lb-avg">${esc(r.avg)}</span><span class="lb-organic" style="color:${r.organicBright ? "var(--on-panel)" : "var(--on-panel-faint)"};">${esc(r.organic)}</span></div>`;
     })
     .join("\n      ");

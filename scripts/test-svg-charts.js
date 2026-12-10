@@ -76,7 +76,7 @@ export const FIXTURES = {
   const names = [...l.matchAll(/class="sb-lab">(?:<a [^>]+>)?([^<]+)</g)].map((m) => m[1]);
   ok(names.length === 10 && names[0] === "Example seller B", `the top ten by USDC settled, our own wallet left out (${names.length}, first ${names[0]})`);
   ok(names.includes("0x0000…0004"), "a row with no name reads its short wallet");
-  ok(/rel="noopener"/.test(l), "a seller's homepage link opens with noopener");
+  ok(!/<a /.test(l), "no bar links a seller-written homepage (any seller can name another's wallet)");
   const page = ledgerLeaderboardPage("https://agent402.tools", FIXTURES.leaderboard, { walletAddress: "", stats: {} });
   ok(page.indexOf('class="sc-chart"') > 0 && page.indexOf('class="sc-chart"') < page.indexOf('class="lb-scroll"'), "the leaderboard page draws the chart above its table");
   ok(!/class="sc-chart"/.test(ledgerLeaderboardPage("https://agent402.tools", { leaderboard: [] }, { stats: {} })), "an empty board draws no chart");

@@ -2222,18 +2222,18 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
           board = board.slice().sort((a, b) => sort === "usd"
             ? ((b.d7?.volumeUsdc || 0) - (a.d7?.volumeUsdc || 0)) || (b.transfers - a.transfers)
             : ((b.d7?.transfers || 0) - (a.d7?.transfers || 0)) || (b.transfers - a.transfers)).slice(0, limit);
-          // Each seller is named by the host we probed; its own name rides in
-          // sellerProvided (src/listing-text.js serveSellerRow).
+          // Each outside row is named by its recipient wallet; the sellers' own
+          // names ride in sellerProvided (src/listing-text.js serveSellerRow).
           const rows = board.map((r, i) => {
             const sellers = (r.sellers || []).map(serveSellerRow);
             const named = r.self ? null : joinSellerNamesForServe(sellers);
             return {
             rank: i + 1,
-            name: r.self ? "this host" : named.name || "unnamed recipient",
+            name: r.self ? "this host" : r.recipient || "unnamed recipient",
             ...(named ? named.marker : {}),
             network: "eip155:4217",
             wallet: r.recipient,
-            homepage: sellers[0]?.url ?? null,
+            homepage: null,
             transfersWindow: r.transfers,
             transfers7d: r.d7?.transfers || 0,
             transfers30d: r.d30?.transfers || 0,
@@ -2280,8 +2280,8 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
           // row (matching WALLET_ADDRESS) is read through the same screen.
           const rows = board.map((r) => {
             const isSelf = self && (r.wallet || "").toLowerCase() === self;
-            // An outside row is named by the host our crawl verified for its
-            // wallet (else the wallet); its own name rides in sellerProvided.
+            // An outside row is named by its wallet; its own name, homepage and
+            // origins ride in sellerProvided (serveSellerRow).
             // Our own row keeps its name.
             const s = serveSellerRow(isSelf ? { ...r, self: true } : r);
             return {

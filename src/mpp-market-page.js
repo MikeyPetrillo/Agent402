@@ -102,8 +102,12 @@ function leaderboardHtml(lb, host = null) {
   const MAX_NAMES = 4;
   const trs = active.map((r) => {
     const all = r.sellers || [];
-    const links = all.slice(0, MAX_NAMES).map((x) => `<a href="${safeHref(x.url || x.origin)}" rel="noopener" style="color:var(--ink);text-decoration:none;font-weight:700;white-space:nowrap;">${esc(x.name)}</a>`);
-    const more = all.length > MAX_NAMES ? ` <span class="mlb-tag" title="${esc(all.slice(MAX_NAMES).map((x) => x.name).join(", "))}">+${all.length - MAX_NAMES} more on this recipient</span>` : "";
+    // A seller on a recipient is shown by the name it wrote (escaped, from its
+    // envelope) and linked nowhere: the origin tied to a recipient is one whose
+    // own challenge names it, which any seller can write for another's.
+    const nameOf = (x) => x?.sellerProvided?.name || x?.name || "unnamed service";
+    const links = all.slice(0, MAX_NAMES).map((x) => `<span style="color:var(--ink);font-weight:700;white-space:nowrap;">${esc(nameOf(x))}</span>`);
+    const more = all.length > MAX_NAMES ? ` <span class="mlb-tag" title="${esc(all.slice(MAX_NAMES).map(nameOf).join(", "))}">+${all.length - MAX_NAMES} more on this recipient</span>` : "";
     // The "+N more" tag stays on the line of the last name, so a narrow
     // screen never leaves it alone on the last line.
     if (more) links.push(`<span style="white-space:nowrap;">${links.pop()}${more}</span>`);

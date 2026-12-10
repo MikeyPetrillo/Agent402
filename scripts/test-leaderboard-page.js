@@ -34,6 +34,9 @@ const SELF_WALLET = "0xaBF4FAbd7c416fB67202E5f9002389Fc75e2a9D0";
   ok(/<h1[^>]*>The <span[^>]*>x402<\/span> seller leaderboard<\/h1>/.test(html), "hero H1 renders the page's name");
   ok(!html.slice(0, html.indexOf("Agent402, for comparison")).includes(">Agent402.Tools<"), "Agent402's own row is excluded from the ranked table (wallet-matched)");
   ok(html.includes(">Seller-One.example<") && html.includes(">seller-two.example<"), "external sellers render in the ranked table");
+  // A homepage a row carries is one a seller wrote (any seller can name
+  // another's wallet), so no outside row on the page links one.
+  ok(!/href="https:\/\/seller-(?:one|two)\.example/.test(html), "no outside row links a seller-written homepage (chart or table)");
   // Re-ranked after exclusion: Seller-One.example (was rank 2) must now read 01.
   // A table row (class="lb-row" or "lb-row first"), not the chart above the table.
   const sellerOneRow = html.split("lb-row").find((s) => /^( first)?"/.test(s) && s.includes("Seller-One.example"));
@@ -152,7 +155,14 @@ const SELF_WALLET = "0xaBF4FAbd7c416fB67202E5f9002389Fc75e2a9D0";
      "the leaderboard JSON DEFAULTS to external, matching the commitment on /sell");
   ok(!/const include = req\.query\.include === "external" \? "external" : "all";/.test(src),
      "...and the old host-including default cannot come back");
-  ok(/include === "all" && self\) board = board\.map\(/.test(src),
+  // The route decides our row by WALLET_ADDRESS (leaderboardSelfView), and
+  // the full board flags it: read from the route's call and from the rule.
+  ok(/leaderboardSelfView\(snap\.leaderboard \|\| \[\], \{ include, ownWallet: WALLET_ADDRESS, queryWallet \}\)/.test(src),
+     "the leaderboard route decides our own row by our configured wallet");
+  const { leaderboardSelfView } = await import("../src/leaderboard.js");
+  const other = "0x" + "12".repeat(20);
+  const full = leaderboardSelfView([{ wallet: SELF_WALLET.toLowerCase(), totalUsd: 2 }, { wallet: other, totalUsd: 1 }], { include: "all", ownWallet: SELF_WALLET, queryWallet: other });
+  ok(full.length === 2 && full[0].self === true && full[1].self !== true,
      "on the full board the host's own row is flagged self:true, so no consumer can mistake it for a third party");
 }
 
@@ -181,7 +191,8 @@ const SELF_WALLET = "0xaBF4FAbd7c416fB67202E5f9002389Fc75e2a9D0";
   ok(/scanned 600 of 700 seller payTos/.test(html) && /history still loading/.test(html), "a partial scan and an incomplete window both say so");
   ok(!/<script>alert/.test(html), "seller-controlled origin text is escaped");
   ok(!/href="javascript:/i.test(html), "a non-http origin is shown, never linked");
-  ok(/busy\.example<\/a> \+1/.test(html), "a seller with several origins shows the first and a count");
+  ok(/busy\.example<\/span> \+1/.test(html), "a seller with several origins shows the first and a count");
+  ok(!/href="https:\/\/busy\.example/.test(html), "a Solana row links no origin (an origin tied to a payTo is one a seller wrote)");
   // No price filter on Solana: every inbound transfer counts, so the columns
   // say transfers, never calls, and no "same organic ratio" claim is made.
   const solHtml = html.slice(html.indexOf('id="solana"'));

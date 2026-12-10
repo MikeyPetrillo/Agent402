@@ -307,7 +307,7 @@ export const X402_TOOLS = [
       const ranked = rows.sort((a, b) => SORTS[sort](b) - SORTS[sort](a) || b.usdSettled - a.usdSettled);
       // Seller-written text in its served form (serveSellerRow).
       const provider = ({ row, usdSettled, calls, buyers, callsPerBuyer, ...rest }) => {
-        // A row is served under the host our crawl verified (else its wallet);
+        // An outside row is served under its wallet (serveSellerRow);
         // ours (by wallet) is named by us, so it never lets a row's own name through.
         const s = serveSellerRow({ ...row, name: row.name ?? null });
         return { provider: rest.isSelf ? "Agent402.Tools" : s.name, ...sellerRowMarker(s), ...(rest.isSelf ? {} : { sellerProvided: s.sellerProvided }), usdSettled, calls, buyers, callsPerBuyer, homepage: s.homepage ?? null, ...rest };
