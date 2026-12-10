@@ -46,6 +46,10 @@ export interface Agent402McpEnv {
   AGENT402_OUTSIDE_MAX_PER_SELLER_DAY?: string;
   /** pay.fetch pays without asking only below this many USD and only a known seller (default "0.05"; "off" means always ask). */
   AGENT402_OUTSIDE_AUTO_USD?: string;
+  /** pay.fetch: when an MPP session is used: "only" (default: when nothing else is payable, or a channel is open), "prefer" or "off". */
+  AGENT402_OUTSIDE_SESSIONS?: string;
+  /** The Tempo JSON-RPC an MPP session's opening transaction is built against (default: Tempo's public RPC). */
+  AGENT402_TEMPO_RPC_URL?: string;
   /** "1" lets pay.fetch reach a private or loopback address (and plain http). */
   AGENT402_ALLOW_PRIVATE_URLS?: string;
   /** "off": no anonymous install id is made or sent. */

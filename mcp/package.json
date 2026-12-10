@@ -50,7 +50,9 @@
     "receipt-log.js",
     "install-id.js",
     "mpp-pay.js",
-    "link-pay.js"
+    "link-pay.js",
+    "x402-schemes.js",
+    "mpp-session-pay.js"
   ],
   "engines": {
     "node": ">=22"

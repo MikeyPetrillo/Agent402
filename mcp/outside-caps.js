@@ -105,11 +105,11 @@ export class OutsideCaps {
   autoPayable(priceUsd) { return priceUsd < this.caps.auto.usd; }
 
   /** The refusal for paying `priceUsd` to this seller now, naming the setting that raises it, or null. */
-  refusal(priceUsd, seller, ms = this.now()) {
+  refusal(priceUsd, seller, ms = this.now(), { perCallCap = true } = {}) {
     const keys = sellerKeys(seller);
     const price = toMicro(priceUsd);
     const { perCall, perDay, perSellerDay } = this.caps;
-    if (Number.isFinite(perCall.usd) && price > toMicro(perCall.usd)) {
+    if (perCallCap && Number.isFinite(perCall.usd) && price > toMicro(perCall.usd)) {
       return { setting: perCall.setting, text: `Refused without paying: this outside seller asks ${money(priceUsd)}, above the per-call cap for outside sellers (${perCall.setting}, $${perCall.usd}). Raise ${perCall.setting}, or set it to off, on this MCP server to pay it.` };
     }
     let t;
@@ -128,20 +128,64 @@ export class OutsideCaps {
     return null;
   }
 
-  /** Check and hold `priceUsd` for this seller in one step (no await between):
+  /** The refusal for one call of `priceUsd` under the per-call cap alone, or
+   *  null: a session voucher, whose amount the channel's deposit already holds
+   *  against the daily caps. */
+  perCallRefusal(priceUsd) {
+    const { perCall } = this.caps;
+    if (Number.isFinite(perCall.usd) && toMicro(priceUsd) > toMicro(perCall.usd)) {
+      return { setting: perCall.setting, text: `Refused without paying: this outside seller asks ${money(priceUsd)} a call, above the per-call cap for outside sellers (${perCall.setting}, $${perCall.usd}). Raise ${perCall.setting}, or set it to off, on this MCP server to pay it.` };
+    }
+    return null;
+  }
+
+  /** What the daily caps still leave for this seller now, in USD, after what
+   *  is spent today and held in flight (Infinity with both off); 0 when the
+   *  file cannot be read. Sizes a session deposit, which never exceeds it. */
+  leftFor(seller, ms = this.now()) {
+    const keys = sellerKeys(seller);
+    let t;
+    try { t = this._today(ms); } catch { return 0; }
+    const fl = this._inflight(keys);
+    const { perDay, perSellerDay } = this.caps;
+    let left = Infinity;
+    if (Number.isFinite(perDay.usd)) left = Math.min(left, usd(Math.max(0, toMicro(perDay.usd) - t.totalMicro - fl.total)));
+    if (Number.isFinite(perSellerDay.usd)) {
+      const spent = Math.max(...keys.map((k) => Math.max(0, Number(t.sellers[k]) || 0)));
+      left = Math.min(left, usd(Math.max(0, toMicro(perSellerDay.usd) - spent - fl.seller)));
+    }
+    return left;
+  }
+
+  /** Move `usd` of a hold to today's totals (a session call served from its
+   *  deposit): the hold shrinks by the same amount, so the two never count it twice. */
+  spendFrom(hold, amountUsd) {
+    if (!hold || !this.inflight.has(hold)) return;
+    const micro = Math.min(hold.micro, toMicro(amountUsd));
+    if (!(micro > 0)) return;
+    hold.micro -= micro;
+    this._record(micro, hold.keys);
+  }
+
+  /** Check and hold `priceUsd` for this seller in one step (no await between).
+   *  A session deposit passes perCallCap: false: it is not one call, and each
+   *  voucher drawn on it is held to the per-call cap instead (perCallRefusal).
    *  { hold } to release or settle later, or { refusal }. */
-  reserve(priceUsd, seller) {
-    const r = this.refusal(priceUsd, seller);
+  reserve(priceUsd, seller, { perCallCap = true } = {}) {
+    const r = this.refusal(priceUsd, seller, this.now(), { perCallCap });
     if (r) return { refusal: r };
     const h = { micro: toMicro(priceUsd), keys: sellerKeys(seller) };
     this.inflight.add(h);
     return { hold: h };
   }
 
-  /** End a hold: `spent` writes its amount to today's totals. */
-  finish(hold, { spent }) {
+  /** End a hold: `spent` writes its amount to today's totals, or `usd` when
+   *  that is given and no larger than the amount held (an upto payment that
+   *  settled for less than its ceiling). */
+  finish(hold, { spent, usd = null }) {
     if (!hold || !this.inflight.has(hold)) return;
-    try { if (spent) this._record(hold.micro, hold.keys); } finally { this.inflight.delete(hold); }
+    const micro = Number.isFinite(usd) && usd >= 0 && toMicro(usd) <= hold.micro ? toMicro(usd) : hold.micro;
+    try { if (spent) this._record(micro, hold.keys); } finally { this.inflight.delete(hold); }
   }
 
   _record(micro, keys, ms = this.now()) {
