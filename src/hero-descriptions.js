@@ -31,7 +31,7 @@ export const HERO_LEADS = Object.freeze({
   "pdf-to-markdown": { lead: "PDF to markdown.", use: "an agent has a link to a PDF and needs its text in its context" },
   "crypto-price": { lead: "Crypto price for BTC, ETH, SOL and any tracked coin.", use: "an agent needs a coin's current price, checked against a second source" },
   "token-price": { lead: "Token price by contract address.", use: "an agent holds an ERC-20 contract address and needs its USD price" },
-  "v1-chat-metered": { lead: "LLM chat completion API, OpenAI-compatible (model-backed).", use: "an agent needs a language model it holds no key for: point any OpenAI client's base URL here" },
+  "v1-chat-metered": { lead: "LLM chat completion API, OpenAI-compatible (model-backed).", use: "an agent needs a language model it holds no key for, from any OpenAI-compatible client" },
   "wallet-positions": { lead: "Wallet portfolio for an EVM address.", use: "an agent needs a wallet's balances, lending and liquidity positions valued in USD" },
   dns: { lead: "DNS records for a domain.", use: "an agent needs one A, AAAA, MX, TXT, NS or CNAME answer" },
   "perp-funding": { lead: "Perp funding rate.", use: "an agent tracks a perpetual's funding, now and over recent hours" },
