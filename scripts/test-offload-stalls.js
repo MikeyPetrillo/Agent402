@@ -60,6 +60,7 @@ async function turnsAdvancing(counter, start) {
 process.env.X402_INDEX_CRAWL = "off";
 const x = await import("../src/x402-index.js");
 const { buildRoutePerfFixture } = await import("./lib/route-perf-fixture.js");
+const { servePayeeFields } = await import("../src/payee-proof.js");
 const cache = x._cacheForTests();
 const { ctx: routeCtx } = buildRoutePerfFixture({ cache: { set: (o, e) => cache.set(o, { ...e, fetchedAt: 1, history: [1] }) } });
 const digest = (r) => createHash("sha256").update(JSON.stringify([r.total, r.matched, r.results])).digest("hex");
@@ -392,8 +393,10 @@ const digest = (r) => createHash("sha256").update(JSON.stringify([r.total, r.mat
     ok(x._exactServiceKeyForTest(copy) === refKey, "the one-call build gives the same key");
   }
 
-  // The listing row and the routable summary: the one-pass fields, written out.
-  const refRow = (origin, e) => {
+  // The listing row and the routable summary: the one-pass fields, written out,
+  // as a public answer serves them (src/payee-proof.js: a Solana payee the board
+  // never saw settle rides in sellerProvided.payees, not the visible maps).
+  const refRaw = (origin, e) => {
     const reg = origin === BIG ? bazaarRows : [];
     const both = [...reg, ...(e.tools || [])];
     return {
@@ -406,6 +409,7 @@ const digest = (r) => createHash("sha256").update(JSON.stringify([r.total, r.mat
       ...(e.tools?.some((t) => t.paid !== undefined) ? { paidToolCount: e.tools.filter((t) => t.paid !== false).length } : {}),
     };
   };
+  const refRow = (origin, e) => { const { sellerProvided: _env, ...served } = servePayeeFields(refRaw(origin, e)); return served; };
   {
     let worst = 0, last = performance.now(), lastOurs = oursMs();
     const iv = setInterval(() => { const t = performance.now(), c = oursMs(); worst = Math.max(worst, Math.min(t - last, c - lastOurs)); last = t; lastOurs = c; }, 1);
@@ -419,7 +423,12 @@ const digest = (r) => createHash("sha256").update(JSON.stringify([r.total, r.mat
     const remote = snap.sellers.filter((s) => !s.local);
     const bad = remote.filter((s) => !isDeepStrictEqual(pick(s), refRow(s.origin, cache.get(s.origin))));
     const big = remote.find((s) => s.origin === BIG);
-    ok(big && big.stellarWallet && big.algorandWallet && big.paidToolCount < N && Object.keys(big.payToByNetwork).length === 3 && bad.length === 0, `...and every seller's tool-derived fields equal the one-pass fields (${remote.length} sellers, ${bad.length} differ${bad[0] ? `: ${bad[0].origin}` : ""})`);
+    // Control: the served form moved a payee, it did not lose one. A seller whose
+    // raw fold names an unsettled Solana payee carries it in its envelope.
+    const moved = remote.find((s) => refRaw(s.origin, cache.get(s.origin)).payToByNetwork?.solana);
+    const movedAddr = moved && refRaw(moved.origin, cache.get(moved.origin)).payToByNetwork.solana;
+    ok(moved && !moved.payToByNetwork?.solana && (moved.sellerProvided?.payees || []).some((p) => p.network === "solana" && p.payTo === movedAddr), `control: an unsettled Solana payee is served in sellerProvided.payees, not dropped (${moved?.origin || "none in the fixture"})`);
+    ok(big && big.stellarWallet && big.algorandWallet && big.paidToolCount < N && Object.keys(refRaw(BIG, cache.get(BIG)).payToByNetwork).length === 3 && Object.keys(big.payToByNetwork).length === 2 && (big.sellerProvided?.payees || []).some((p) => p.network === SOL) && bad.length === 0, `...and every seller's tool-derived fields equal the one-pass fields (${remote.length} sellers, ${bad.length} differ${bad[0] ? `: ${bad[0].origin}` : ""})`);
     ok(isDeepStrictEqual(big.evmDomainByNetwork, { "eip155:8453": { asset: `0x${"c".repeat(40)}`, name: "USD Coin 0" } }), "...and the EIP-712 domain is the first one listed");
     // The clock fields aside (asOf, and our own entry's fetchedAt, stamped now).
     const unclocked = (sn) => ({ ...sn, asOf: 0, sellers: sn.sellers.map((s) => (s.local ? { ...s, fetchedAt: 0 } : s)) });

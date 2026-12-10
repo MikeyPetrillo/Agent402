@@ -56,7 +56,7 @@ const WRITERS_WITHOUT_STATE = {
   "src/file-index-lock.js": { why: "an index's lock file (a token, a pid, a time: created exclusive and private through the helper, a stale one renamed away, a live one moved by mistake linked back); the index itself goes through the helper", renameSync: 1, linkSync: 1 },
   "src/crawl-parse-child.js": { why: "/proc/self/oom_score_adj", writeFileSync: 1 },
   "src/tools/media-kit.js": { why: "media scratch input inside a mkdtemp directory (0700), removed after the run", writeFile: 5 },
-  "src/tools/video-join-kit.js": { why: "the clips, voiceover, caption pictures and joined file inside a mkdtemp directory (0700), removed after the run", writeFile: 5, appendFile: 1 },
+  "src/tools/video-join-kit.js": { why: "the clips, voiceover, caption pictures and joined file inside a mkdtemp directory (0700), removed after the run", writeFile: 5, createWriteStream: 1 },
   "src/tools/answer-cap.js": { why: "a read-only open", open: 1 },
   "src/speech-page.js": { why: "sample code in the page's text, not a call", writeFile: 1 },
 };

@@ -17,6 +17,9 @@
 //   node scripts/test-sponsored-listing-serve.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { bootServer } from "./lib/boot-server.js";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { c ? pass++ : fail++; console.log(`${c ? "ok" : "FAIL"} - ${m}`); };
@@ -27,7 +30,7 @@ const op = { "x-operator-token": TOKEN, "content-type": "application/json" };
 const campaignBody = (slug, over = {}) => ({
   slug,
   sponsor: { name: "Example Data Co", domain: "example-data.test" },
-  advertiser: { legalName: "Example Data Co, Inc.", country: "US" },
+  advertiser: { legalName: "Example Data Co, Inc.", country: "US", legalNameVerifiedAt: "2026-12-09", legalNameSource: "business-registry" },
   screening: { sdnSearchedAt: "2026-12-09", sdnResult: "no-match", stripeScreened: true },
   funding: { method: "card", reference: "pi_3AbCdEfGh1234567" },
   budgetUsd: 25,
@@ -86,9 +89,13 @@ let offResults = null, offTools = null;
   } finally { await srv.stop(); }
 }
 
-// Boot B: switch on.
+// Boot B: switch on. The operator's domain check reads TXT records from a
+// file this suite writes (scripts/lib/sponsored-dns-preload.js).
+const TMP = mkdtempSync(join(tmpdir(), "sponsored-serve-"));
+const TXT = join(TMP, "txt.json");
+writeFileSync(TXT, "{}");
 {
-  const srv = await bootServer({ stores: "sponsored-on", env: { ...ENV, SPONSORED_LISTINGS: "on" } });
+  const srv = await bootServer({ stores: "sponsored-on", args: ["--import", "./scripts/lib/sponsored-dns-preload.js"], env: { ...ENV, SPONSORED_LISTINGS: "on", SPONSORED_TEST_TXT_FILE: TXT } });
   const s = await surfaces(srv.url);
   try {
     // Operator routes refuse without the token.
@@ -104,7 +111,13 @@ let offResults = null, offTools = null;
     const top25 = JSON.parse((await s.find(Q, "&k=25")).body).results.map((r) => r.slug);
     let made = null;
     for (const c of top25.slice(1)) { const r = await s.post("/__operator/sponsored/create", campaignBody(c)); if (r.status === 200) { made = JSON.parse(r.body); break; } }
-    ok(Boolean(made?.id), `a campaign is created for a tool ranked below the top (${made?.slug})`);
+    ok(Boolean(made?.id) && made.status === "pending", `a campaign is created for a tool ranked below the top, pending its domain check (${made?.slug} ${made?.status})`);
+    // Pending: no ad on any surface until the domain publishes the record (control for the verify below).
+    ok(!("sponsored" in JSON.parse((await s.find()).body)), "a pending campaign shows no ad");
+    ok((await s.post("/__operator/sponsored/verify", { id: made?.id })).status === 409, "the verify refuses while the domain publishes no record");
+    writeFileSync(TXT, JSON.stringify({ [made.verification.host]: [made.verification.record] }));
+    const verified = await s.post("/__operator/sponsored/verify", { id: made.id });
+    ok(verified.status === 200 && JSON.parse(verified.body).status === "active", `once the domain publishes it, the campaign starts (${verified.status})`);
     // Organic answers and the ad.
     const on = await s.find();
     const out = await s.find(Q, "&sponsored=off");
@@ -158,5 +171,6 @@ let offResults = null, offTools = null;
   } finally { await srv.stop(); }
 }
 
+rmSync(TMP, { recursive: true, force: true });
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

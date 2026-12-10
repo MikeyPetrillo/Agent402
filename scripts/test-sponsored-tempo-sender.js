@@ -5,7 +5,7 @@
 // sender never claims the offer (src/charge-waiver.js sponsoredPayerVerified,
 // read by server.js before claimSponsoredFirstCall).
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { readFileSync } from "node:fs";
+import { serverSource } from "./lib/server-source.js";
 import { sponsoredPayerVerified } from "../src/charge-waiver.js";
 
 let pass = 0, fail = 0;
@@ -24,7 +24,7 @@ ok(sponsoredPayerVerified(pull({ mppTempoPull: { sender: victim, ledger: null, c
 ok(sponsoredPayerVerified({ headers: {}, creditsSettled: true, creditsKeyId: "0123456789ab" }) === true && sponsoredPayerVerified({ headers: {} }) === true, "CONTROL: credits and x402 requests are judged by the rail rule as before");
 
 // The caller path: server.js asks before claiming.
-const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+const src = serverSource();
 const claims = [...src.matchAll(/claimSponsoredFirstCall\(req/g)].length;
 const gated = [...src.matchAll(/sponsoredPayerVerified\(req\)\s*\?\s*await claimSponsoredFirstCall\(req/g)].length;
 ok(claims >= 1 && gated === claims, `every claimSponsoredFirstCall call in server.js is behind sponsoredPayerVerified (${gated} of ${claims})`);

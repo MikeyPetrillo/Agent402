@@ -499,7 +499,7 @@ const ctxOf = (pay) => ({ paymentPayload: pay.payload, requirements: pay.accepte
   const rec = pend.verification.record;
   ok(await dom.domainPublishesRecord("a.test", rec, { resolveTxt: async () => [["v=spf1 -all"], [rec.slice(0, 20), rec.slice(20)]] }), "a domain whose TXT records hold the campaign's record is verified");
   ok(!(await dom.domainPublishesRecord("a.test", rec, { resolveTxt: async () => [["v=spf1 -all"], [`${rec}x`]] })) && !(await dom.domainPublishesRecord("a.test", rec, { resolveTxt: async () => { throw new Error("ENOTFOUND"); } })) && !(await dom.domainPublishesRecord("a.test", rec, { resolveTxt: () => new Promise(() => {}), timeoutMs: 20 })), "a near miss, a failed lookup and a lookup that never answers verify nothing");
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   const verifyRoute = /app\.post\("\/__operator\/sponsored\/verify"[\s\S]*?\n\}\);/.exec(server)?.[0] || "";
   ok(/domainPublishesRecord\(c\.verification\?\.host, c\.verification\?\.record\)/.test(verifyRoute) && verifyRoute.indexOf("domainPublishesRecord") < verifyRoute.indexOf("verifyDomain("), "the operator's verify reads the record before it starts the campaign");
 

@@ -20,6 +20,7 @@ import { readFileSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
 import { execFileSync, execFile } from "node:child_process";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { isHost } from "./lib/url-host.js";
 
 delete process.env.VIDEO_JOIN_BURN;
 const K = await import("../src/tools/video-join-kit.js");
@@ -191,7 +192,7 @@ if (haveFfmpeg) {
     K.__setReadBudgetForTest(400);
     let dripping = 0;
     K.__setClipReaderForTest(async (url) => {
-      if (url.includes("drip.test")) { dripping++; return new Promise(() => {}); } // never ends: a host that drips forever
+      if (isHost(url, "drip.test")) { dripping++; return new Promise(() => {}); } // never ends: a host that drips forever
       return clipsByUrl.get(url);
     });
     const t0 = Date.now();
