@@ -764,7 +764,7 @@ const BASE_BALANCE_RPCS = [
  *  status (viem's "HTTP request failed. Status: 403 ..."): a refusal of the
  *  runner's read before anything is signed, which a short wait can clear. */
 export function isRpcHttpRefusal(e) {
-  const m = /HTTP request failed\.[\s\S]*?Status:\s*(\d{3})/.exec(String(e?.message || e || ""));
+  const m = String(e?.message || e || "").match(/HTTP request failed\.[\s\S]*?Status:\s*(\d{3})/);
   return !!m && (m[1] === "403" || m[1] === "408" || m[1] === "429" || m[1][0] === "5");
 }
 
