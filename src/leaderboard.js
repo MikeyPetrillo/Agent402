@@ -1022,6 +1022,18 @@ export function windowLabelFromSeconds(secs) {
  * The summary stats (total volume, total calls) computed by callers don't
  * change — only the row order and `rank` field.
  */
+/** /api/leaderboard's view of the board. Our own row is decided by our
+ *  configured wallet only (`ownWallet`, WALLET_ADDRESS): on the full board it is
+ *  labeled `self: true`, on the external one it is left out. A caller's
+ *  `queryWallet` (?self=) only filters its own row out of the external view;
+ *  it never labels a row. scripts/test-leaderboard-self-view.js. */
+export function leaderboardSelfView(board, { include = "external", ownWallet = "", queryWallet = "" } = {}) {
+  const own = String(ownWallet || "").toLowerCase(), asked = String(queryWallet || "").toLowerCase();
+  const rows = Array.isArray(board) ? board : [];
+  const walletOf = (r) => String(r?.wallet || "").toLowerCase();
+  if (include === "all") return own ? rows.map((r) => (walletOf(r) === own ? { ...r, self: true } : r)) : rows;
+  return rows.filter((r) => !(own && walletOf(r) === own) && !(asked && walletOf(r) === asked));
+}
 export function rankBy(board, sort = "usd") {
   const list = Array.isArray(board) ? [...board] : [];
   const mode = sort === "calls" ? "calls" : "usd";

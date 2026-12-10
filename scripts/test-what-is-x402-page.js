@@ -13,7 +13,11 @@ const board = [
   { name: "Agent402.Tools", totalUsd: 900.5, callsSettled: 30000, uniqueBuyers: 300 },
   { name: "Seller-One.example", totalUsd: 21422.22932, callsSettled: 1127246, uniqueBuyers: 166 },
   { name: "seller-two.example", totalUsd: 103.432, callsSettled: 9711, uniqueBuyers: 2 },
+  { wallet: "0xabf4000000000000000000000000000000a9d0", name: "Our Wallet Row", totalUsd: 50, callsSettled: 500, uniqueBuyers: 9 },
+  { wallet: "0x222222222222222222222222222222222222cccc", totalUsd: 40, callsSettled: 400, uniqueBuyers: 8 },
+  { wallet: "0x3333333333333333333333333333333333333333", name: "<b>Esc</b>", totalUsd: 30, callsSettled: 300, uniqueBuyers: 7 },
 ];
+process.env.WALLET_ADDRESS = "0xABF4000000000000000000000000000000A9D0";
 const leaderboardSnapshot = { leaderboard: board, windowLabel: "7d", totalSellers: 824 };
 let html = whatIsX402Page("https://agent402.tools", { stats, leaderboardSnapshot });
 
@@ -35,6 +39,9 @@ ok(!html.includes("settled over the MPP wire") && html.includes("on each x402 ch
   const whoSection = html.slice(start, end);
   ok(!whoSection.includes("Agent402.Tools"), "Agent402's own row is excluded from the third-party adoption table");
   ok(whoSection.includes(">Seller-One.example<") && whoSection.includes(">seller-two.example<"), "external sellers appear in the adoption table");
+  ok(whoSection.includes(">0x2222\u2026cccc<") && !whoSection.includes("0x2222222222"), "a seller with no name of its own reads as its short wallet");
+  ok(!whoSection.includes("Our Wallet Row"), "our wallet's row (WALLET_ADDRESS) is left out whatever it is named");
+  ok(whoSection.includes("&lt;b&gt;Esc&lt;/b&gt;") && !whoSection.includes("<b>Esc</b>"), "a seller's own name is shown escaped");
   ok(whoSection.includes("824") && whoSection.includes("sellers scanned"), "seller-scanned count renders from the live snapshot");
 }
 

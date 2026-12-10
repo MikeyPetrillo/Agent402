@@ -18,7 +18,7 @@ import { validateParams, pruneParams, skeletonParams } from "../../src/decide/pa
 import { DEPTHS } from "../../src/decide/config.js";
 import { opaqueInputs } from "../../src/decide/tool-rows.js";
 import { SETTLE_FIRST_TEXT } from "../../src/settle-first-copy.js";
-import { neutralToolLabel, neutralPath, sellerProvided } from "../../src/listing-text.js";
+import { neutralToolLabel, neutralPath, sellerProvided, fieldInstructs } from "../../src/listing-text.js";
 
 const DEFAULT_LATENCY_MS = { firstParty: 1500, thirdParty: 4000 };
 const WHOLE_TASK_FIT = 0.85;
@@ -111,8 +111,21 @@ export const outsideName = (row) => neutralToolLabel(row?.method, endpointPath(r
 /** An outside tool's slug as the plan carries it: built from its endpoint's
  *  path, never the seller's own identifier (which rides in the envelope). */
 export const outsideSlug = (row) => String(neutralPath(endpointPath(row)) || "").replace(/^\//, "").replace(/\//g, "-").slice(0, 120) || null;
+/** An outside tool's own input descriptions, by input name, for its
+ *  seller-provided envelope (`inputs`): text only, and none that reads as an
+ *  instruction; null when there is none. */
+export const outsideInputs = (schema) => {
+  const props = schema && typeof schema === "object" ? schema.properties : null;
+  if (!props || typeof props !== "object") return null;
+  const out = {};
+  for (const [k, v] of Object.entries(props)) {
+    const d = v && typeof v === "object" ? v.description : null;
+    if (typeof d === "string" && d.trim() && !fieldInstructs(d, d)) out[k] = d;
+  }
+  return Object.keys(out).length ? out : null;
+};
 // An outside tool's input schema as the plan carries it: each property's type
-// and enum, never a description the seller wrote.
+// and enum; a description the seller wrote rides in the envelope (outsideInputs).
 const outsideSchema = (schema) => {
   if (!schema || typeof schema !== "object" || !schema.properties || typeof schema.properties !== "object") return schema;
   const properties = {};
@@ -121,7 +134,7 @@ const outsideSchema = (schema) => {
 };
 function toolView(row, { routingFeePct }) {
   const fee = row.firstParty ? 0 : Math.round(row.priceUsd * routingFeePct / 100 * 1e6) / 1e6;
-  const env = row.firstParty ? null : sellerProvided({ name: row.name, description: row.description || null, slug: row.slug || null });
+  const env = row.firstParty ? null : sellerProvided({ name: row.name, description: row.description || null, slug: row.slug || null, inputs: outsideInputs(row.inputSchema) });
   return {
     id: row.id, slug: row.firstParty ? row.slug : outsideSlug(row), name: row.firstParty ? row.name : outsideName(row), seller: row.seller, firstParty: row.firstParty,
     ...(env ? { sellerProvided: env } : {}),

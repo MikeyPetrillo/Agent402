@@ -79,6 +79,31 @@ for (const [slug, args, label] of [
   catch (e) { ok(e.statusCode === 400, label + ` (got ${e.statusCode})`); }
 }
 
+// --- market pulse: our own row is decided by wallet only. A seller writes its
+// homepage and origins, so a host that merely contains our name
+// (agent402.tools.attacker.example) is an outside row, named as one, and our
+// real row (WALLET_ADDRESS) still carries isSelf at its true rank.
+{
+  const lb = await import("../src/leaderboard.js");
+  const OURS = "0xabf4000000000000000000000000000000a9d0";
+  const prevWallet = process.env.WALLET_ADDRESS;
+  process.env.WALLET_ADDRESS = OURS;
+  lb._setLeaderboardSnapshotForTests({ asOf: new Date().toISOString(), leaderboard: [
+    { wallet: "0x1111111111111111111111111111111111111111", name: "Spoof", homepage: "https://agent402.tools.attacker.example", origins: ["https://agent402.tools.attacker.example"], totalUsd: 900, callsSettled: 9000, uniqueBuyers: 300 },
+    { wallet: "0xABF4000000000000000000000000000000A9D0", name: "Ours", homepage: "https://agent402.tools", origins: ["https://agent402.tools"], totalUsd: 10, callsSettled: 100, uniqueBuyers: 5 },
+    { wallet: "0x2222222222222222222222222222222222222222", name: "Other", homepage: "https://agent402.tools", origins: ["https://agent402.tools"], totalUsd: 5, callsSettled: 50, uniqueBuyers: 2 },
+  ] });
+  const pulse = await h("x402-market-pulse")({ top: 1 });
+  const rows = pulse.topProviders;
+  ok(rows[0].provider !== "Agent402.Tools" && !rows[0].isSelf, "market pulse: a host containing our name is not our row");
+  ok(rows.filter((r) => r.isSelf).length === 1 && rows.find((r) => r.isSelf).rank === 2 && rows.find((r) => r.isSelf).outsideTop === true, "market pulse: our wallet's row is kept at its true rank");
+  ok(rows.filter((r) => r.provider === "Agent402.Tools").length === 1, "market pulse: only our wallet's row is named as ours");
+  const all = await h("x402-market-pulse")({ top: 3 });
+  ok(all.topProviders.filter((r) => r.isSelf).length === 1 && all.topProviders[2].provider !== "Agent402.Tools", "market pulse: an outside row listing our homepage is not ours");
+  if (prevWallet === undefined) delete process.env.WALLET_ADDRESS; else process.env.WALLET_ADDRESS = prevWallet;
+  lb._setLeaderboardSnapshotForTests(null);
+}
+
 // --- live RPC reads (tolerant of upstream flake) ---
 async function live(slug, args, check, label) {
   try {

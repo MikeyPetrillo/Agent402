@@ -154,7 +154,7 @@ ok("discoveryMppScan" in mppIndexSnapshot(), "snapshot exposes the MPPScan disco
     "an MPP address of another shape is served as the origin, an icon of another shape as null");
   const plain = base({});
   ok(plain.name === "mpp-seller.example" && plain.description === null && JSON.stringify(plain.tags) === "[]" && JSON.stringify(plain.categories) === "[]"
-    && JSON.stringify(plain.endpoints) === '[{"method":"GET","path":null,"description":null,"payment":null}]' && plain.url === "https://mpp-seller.example",
+    && JSON.stringify(plain.endpoints) === '[{"method":"GET","path":"/w","description":null,"payment":null}]' && plain.url === "https://mpp-seller.example",
     `envelope only: the visible fields are the values we measured (${visible(plain)})`);
   ok(plain.sellerProvided?.untrusted === true && plain.sellerProvided.sellerName === "Acme" && plain.sellerProvided.description === "Weather data."
     && JSON.stringify(plain.sellerProvided.tags) === '["forecast"]' && JSON.stringify(plain.sellerProvided.categories) === '["weather"]' && plain.sellerProvided.url === "https://mpp-seller.example/home"

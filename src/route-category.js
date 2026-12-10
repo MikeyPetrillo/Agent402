@@ -791,7 +791,10 @@ export const __routeCategoryGatesForTests = Object.freeze({ rawGate, prefilter: 
   channelWords: Object.freeze([...CHANNEL_FIRST]) });
 
 export function routeExcludedCategory(row) {
-  return personalDataMatch(row) ? "personal_data" : null;
+  if (personalDataMatch(row)) return "personal_data";
+  // A router row's own slug (matchSlug, the one the ranking scores) is read too.
+  const own = row && typeof row === "object" && typeof row.matchSlug === "string" && row.matchSlug && row.matchSlug !== row.slug ? row.matchSlug : null;
+  return own && personalDataMatch({ ...row, slug: own }) ? "personal_data" : null;
 }
 
 // People-adjacent: a listing the rule passed whose own words touch people or
@@ -811,6 +814,6 @@ export function peopleAdjacent(row) {
   if (!row || typeof row !== "object") return false;
   const tags = Array.isArray(row.tags) ? row.tags.map(asText).join(" ") : "";
   const path = asText(row.route) || asText(row.path) || "";
-  const fields = [path, asText(row.slug), asText(row.name), tags, leadOf(asText(row.description))];
+  const fields = [path, asText(row.slug), asText(row.matchSlug), asText(row.name), tags, leadOf(asText(row.description))];
   return fields.some((t) => t && PEOPLE_ADJACENT.test(plainWords(splitCase(t.slice(0, NORM_MAX)))));
 }

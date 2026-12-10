@@ -33,8 +33,10 @@
 // The composed-schema refusal is response-contract.js's own scan and keyword
 // set, so the two contracts refuse exactly the same constructs.
 import { UNSUPPORTED, hasUnsupported } from "./response-contract.js";
+import { identifierInstructs } from "./listing-text.js";
 
 const SAFE_NAME = /^[A-Za-z0-9_.\-\[\]]{1,64}$/;
+const NAME_HOST = /[A-Za-z0-9-]\.(?:com|net|org|io|ai|xyz|app|dev|co|shop|biz|info|me|tools)(?![A-Za-z0-9])/i;
 
 const LOCATIONS = ["path", "query", "header", "cookie"];
 const MAX_PER_LOCATION = 16;
@@ -51,7 +53,11 @@ const typesOf = (s) => new Set(Array.isArray(s?.type) ? s.type.map(String) : s?.
 // object (probeBodyFor did) writes onto Object.prototype for the whole process.
 const RESERVED_NAMES = new Set(["__proto__", "constructor", "prototype"]);
 export function safeName(n) {
-  return typeof n === "string" && SAFE_NAME.test(n) && !RESERVED_NAMES.has(n) ? n : null;
+  // A field name is seller text: one whose words read as an instruction is
+  // not published, as a route that reads as one is not (identifierInstructs).
+  // A name that carries a host ("pay_evil-shop.com_first") names a party, not
+  // a field.
+  return typeof n === "string" && SAFE_NAME.test(n) && !RESERVED_NAMES.has(n) && !identifierInstructs(n) && !NAME_HOST.test(n) ? n : null;
 }
 
 /** Dotted paths a request body REQUIRES. Truncation is reported, never

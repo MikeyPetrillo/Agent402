@@ -749,7 +749,7 @@ import { tempoDataKey } from "./tempo-transfers.js";
 import { verifyInboundPayment } from "./payment-verify.js";
 import { mppMarketPage } from "./mpp-market-page.js";
 import { indexToolsPage, INDEX_TOOLS_PAGE_SIZE } from "./index-tools-page.js";
-import { getLeaderboardSnapshot, getLeaderboardWalletEvidence, getLeaderboardCircularWallets, startLeaderboardRefresh, leaderboardLogCacheStatus, rankBy, CONCENTRATION, configureSellerFunding, sellerFundingStatus, setSellerFundingEnabled } from "./leaderboard.js";
+import { getLeaderboardSnapshot, getLeaderboardWalletEvidence, getLeaderboardCircularWallets, startLeaderboardRefresh, leaderboardLogCacheStatus, rankBy, leaderboardSelfView, CONCENTRATION, configureSellerFunding, sellerFundingStatus, setSellerFundingEnabled } from "./leaderboard.js";
 import { decideIndexExportHandler } from "./decide/index-export.js";
 import { buildDecideTools, decideEnabled, makeFeedbackHandler, UNKNOWN_DECISION_MESSAGE, decideUpgradeOffer } from "./tools/decide-kit.js";
 import { openDecideLedger, singleWriterTopology } from "./decide/ledger.js";
@@ -1182,6 +1182,7 @@ const NEXT_CALL = { search: "answer", decide: "decide-execute" };
 import { buildSkillTools, modelBackedPackSlugs } from "./tools/skill-runner.js";
 import { applyCapturedExamples, loadCapturedExamples } from "./tool-output-examples.js";
 import { buildRouteExecuteTool, EXEC_TIERS, routeJudgeListing } from "./tools/route-execute.js";
+import { forRouter } from "./router-envelope.js";
 import { runAsCallerOf } from "./dispatch-caller.js";
 import { buildSellerTrustTool } from "./tools/seller-trust.js";
 import { buildSellerDossierTool } from "./tools/seller-dossier.js";
@@ -2178,17 +2179,8 @@ async function resolveExternalSeller(task, { cap, chain = "base", limit = 1, wan
   // a planned, router-eligible gas seller read as "no seller matched"
   // (2026-10-01 prod check). When the wording misses it, search again by the
   // endpoint's own host and path words, which rank it first.
-  // The router reads an outside row's own text as data (its match score, its
-  // category rules and the judges, which quote it fenced): /api/route serves
-  // the row's visible fields as neutral values and the seller's words only in
-  // sellerProvided, so they are read back from there. The slug the answer and
-  // the receipt name stays the served one; the seller's own rides as matchSlug.
-  const routerRow = (x) => {
-    const p = x && x.ours !== true && x.sellerProvided;
-    if (!p || typeof p !== "object") return x;
-    return { ...x, name: p.name ?? x.name, description: p.description ?? "", tags: Array.isArray(p.tags) ? p.tags : [], category: p.category ?? x.category, matchSlug: p.slug ?? x.slug };
-  };
-  const forRouter = (r) => (Array.isArray(r?.results) ? { ...r, results: r.results.map(routerRow) } : r);
+  // The router reads an outside row's own words back from its envelope
+  // (forRouter, src/router-envelope.js).
   const routeRows = async (args) => {
     const r = forRouter(await routeQueryAsync(args));
     if (!onlyUrl || (r.results || []).some((x) => sameUrl(x.url))) { noteExcluded(r.categoryExcluded || 0); return r; }
@@ -9455,7 +9447,9 @@ app.get("/api/leaderboard", (req, res) => {
   // the full board for anyone who wants it - the self row is FLAGGED there now,
   // so no consumer can mistake it for a third party.
   const include = req.query.include === "all" ? "all" : "external";
-  const self = (req.query.self || WALLET_ADDRESS || "").toLowerCase();
+  // Our own row is decided by WALLET_ADDRESS only; ?self= only filters
+  // (leaderboardSelfView), so no caller can label another seller's row ours.
+  const queryWallet = typeof req.query.self === "string" ? req.query.self : "";
   const requested = String(req.query.window || "").toLowerCase();
   const windowRequested = SUPPORTED_WINDOWS.has(requested) ? requested : "24h";
   // Mirror the HTML toggle on /leaderboard. Re-rank *after* the include filter
@@ -9463,12 +9457,10 @@ app.get("/api/leaderboard", (req, res) => {
   // sortServed echoes what we actually applied, parallelling windowServed —
   // a caller passing ?sort=bogus can tell from the response which mode ran.
   const sortServed = req.query.sort === "calls" ? "calls" : "usd";
-  let board = snap.leaderboard || [];
-  if (include === "external" && self) board = board.filter((r) => r.wallet !== self);
-  board = rankBy(board, sortServed);
   // On the full board our own row says so. An unflagged self row is how a
   // consumer builds a ranking that quietly includes the host.
-  if (include === "all" && self) board = board.map((r) => (r.wallet === self ? { ...r, self: true } : r));
+  let board = leaderboardSelfView(snap.leaderboard || [], { include, ownWallet: WALLET_ADDRESS, queryWallet });
+  board = rankBy(board, sortServed);
   res.json({
     ...snap,
     include,

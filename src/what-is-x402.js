@@ -86,21 +86,27 @@ function railsByVolume(stats) {
   }).sort((a, b) => b.n - a.n);
 }
 
-/** Live leaderboard top rows, best-effort excluding Agent402's own row so the
- * adoption table reads as third-party evidence rather than a self-citation —
- * matches this page's own point that a neutral index should be checkable
- * against itself. Name-match only (leaderboard rows carry no explicit
- * "is this us" flag); worst case a self row slips through, which is a
- * cosmetic miss, not a wrong number. */
+/** Live leaderboard top rows, excluding Agent402's own row so the adoption
+ * table reads as third-party evidence rather than a self-citation: matches
+ * this page's own point that a neutral index should be checkable against
+ * itself. Our row is the one whose wallet is WALLET_ADDRESS (or a row marked
+ * self); a row named like ours is left out too, so the table never shows our
+ * name on a row we did not decide is ours. A seller is shown as the other
+ * human pages show it: its own name from the envelope (escaped where it is
+ * rendered), else its short wallet. */
+const humanRowName = (r) => (typeof r?.sellerProvided?.name === "string" && r.sellerProvided.name ? r.sellerProvided.name : r?.name);
+const humanLabel = (r) => { const n = humanRowName(r); const w = String(r?.wallet || ""); return n && n !== w ? n : (w ? `${w.slice(0, 6)}\u2026${w.slice(-4)}` : "unnamed seller"); };
 function adoptionRows(leaderboardSnapshot, limit = 6) {
   const board = Array.isArray(leaderboardSnapshot?.leaderboard) ? leaderboardSnapshot.leaderboard : [];
+  const self = String(process.env.WALLET_ADDRESS || "").toLowerCase();
+  const ours = (r) => r?.self === true || (!!self && [r?.wallet, ...(Array.isArray(r?.wallets) ? r.wallets : [])].some((w) => String(w || "").toLowerCase() === self));
   return board
-    .filter((r) => !/^agent402/i.test(String(r?.name || "")))
+    .filter((r) => !ours(r) && !/^agent402/i.test(String(r?.name || "")))
     .slice(0, limit)
     .map(serveSellerRow)
     .map((r, i) => ({
       rank: String(i + 1).padStart(2, "0"),
-      name: r.name,
+      name: humanLabel(r),
       usd: fmtUsd(r.totalUsd || 0),
       calls: fmtNum(r.callsSettled),
       buyers: fmtNum(r.uniqueBuyers),
