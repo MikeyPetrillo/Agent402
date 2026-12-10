@@ -16,6 +16,11 @@
 export const TOOL_LINE_MAX_WORDS = 14;
 
 export const TOOL_LINES = Object.freeze({
+  "onchain-sql-lean": "Read-only onchain SQL held to one query and 100 rows.",
+  "company-registry": "Look up a company in the French or Norwegian business register.",
+  "named-entities": "Find the people, companies, organizations and places named in a text.",
+  "video-join": "Join video clips into one MP4, with optional voiceover and captions.",
+  "perp-signal": "One read of a perpetual's funding, crowding, leverage and trends.",
   // web, memory, encoding, identifiers
   "memory-read": "Read a stored value, or list the keys, in a wallet-scoped namespace.",
   "memory-incr": "Atomically increment or decrement a numeric key and return the new value.",
