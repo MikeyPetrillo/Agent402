@@ -308,6 +308,24 @@ try {
     slowStub((url, init) => (++reads === 1 ? Promise.resolve(errRes(404)) : slow(6000 / SCALE, () => jsonRes([]))(url, init)));
     const failThenSlowEmpty = await timed();
     ok(failThenSlowEmpty.e?.message === CERT_LOG_UNFINISHED_MESSAGE, `a quick failure, then a slow empty list: the unfinished list's 502 (${failThenSlowEmpty.e?.message ?? `served count ${failThenSlowEmpty.r?.count}`})`);
+    // A quick failure then a quick empty list is one empty read: asked once
+    // more, and the empty answer stands only on two quick empty lists.
+    reads = 0;
+    slowStub((url, init) => (++reads === 1 ? Promise.resolve(errRes(404)) : reads === 2 ? Promise.resolve(jsonRes([])) : Promise.resolve(jsonRes(CRT_ROWS))));
+    const failEmptyRows = await timed();
+    ok(failEmptyRows.r?.count === 1 && reads === 3, `a quick failure, then a quick empty list, then rows: asked a third time and the rows serve (${failEmptyRows.r ? `count ${failEmptyRows.r.count}` : failEmptyRows.e?.message}, ${reads} reads)`);
+    reads = 0;
+    slowStub((url, init) => (++reads === 1 ? Promise.resolve(errRes(404)) : Promise.resolve(jsonRes([]))));
+    const failEmptyEmpty = await timed();
+    ok(failEmptyEmpty.r?.count === 0 && reads === 3, `control: a quick failure, then two quick empty lists, is a 200 with count 0 (${failEmptyEmpty.r ? `count ${failEmptyEmpty.r.count}` : failEmptyEmpty.e?.message}, ${reads} reads)`);
+    reads = 0;
+    slowStub((url, init) => (++reads === 1 ? Promise.resolve(errRes(404)) : reads === 2 ? Promise.resolve(jsonRes([])) : Promise.resolve(errRes(502))));
+    const failEmptyFail = await timed();
+    ok(failEmptyFail.e?.message === CERT_LOG_UNFINISHED_MESSAGE && reads === 3, `a quick failure, a quick empty list, then a failure: the unfinished list's 502, never "no certificates" (${failEmptyFail.e?.message ?? `served count ${failEmptyFail.r?.count}`})`);
+    reads = 0;
+    slowStub((url, init) => (++reads === 1 ? Promise.resolve(errRes(404)) : reads === 2 ? Promise.resolve(jsonRes([])) : slow(6000 / SCALE, () => jsonRes([]))(url, init)));
+    const failEmptySlow = await timed();
+    ok(failEmptySlow.e?.message === CERT_LOG_UNFINISHED_MESSAGE && reads === 3, `a quick failure, a quick empty list, then a slow one: the unfinished list's 502 (${failEmptySlow.e?.message ?? `served count ${failEmptySlow.r?.count}`})`);
     // With the key: a slow empty crt.sh list stands only when the second log confirms it.
     process.env.CERTSPOTTER_API_KEY = KEY;
     resetCertspotterReads();

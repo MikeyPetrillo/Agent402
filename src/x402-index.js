@@ -365,6 +365,14 @@ function keptAnswers(max) {
     reset() { m.clear(); ring = null; at = 0; runs = 0; hits = 0; },
   };
 }
+// A verdict is kept under the SHA-256 of its text's UTF-8 bytes, which tell
+// every well-formed text apart. A text holding a lone surrogate is never kept
+// (null: keptAnswers runs the check every time): UTF-8 writes each lone
+// surrogate as the same replacement bytes, so two different texts would share
+// one digest and one would be answered with the other's verdict.
+function textDigest(s) { return s.isWellFormed() ? digestOf("sha256", s, "latin1") : null; }
+/** Test seam: the key a text's verdict is kept under (null: not kept). */
+export function _textDigestForTest(s) { return textDigest(s); }
 const listingVerdicts = keptAnswers(LISTING_VERDICTS_MAX); // digest -> finding (a rule name) or null
 function verdictPart(v) {
   if (v === undefined) return "u|";
@@ -379,7 +387,7 @@ function listingVerdictKey(fields, shown, own) {
   for (const v of fields) { const p = verdictPart(v); if (p === null) return null; s += p; }
   s += `${shown.length}|`;
   for (const v of shown) { const p = verdictPart(v); if (p === null) return null; s += p; }
-  return digestOf("sha256", s, "latin1");
+  return textDigest(s);
 }
 /** listingFieldsFinding, kept by text (see above). Same arguments and answer. */
 function listingFieldsFinding(fields, shown = fields.map((f) => cleanListingText(f)), own = -1) {
@@ -12184,7 +12192,7 @@ function tokenizeForCategory(s) {
 const categoryVerdicts = keptAnswers(LISTING_VERDICTS_MAX);
 export function classifyEcosystemCategory(t) {
   const raw = `${t?.name || ""} ${t?.description || ""} ${(t?.tags || []).join(" ")} ${t?.route || ""} ${t?.slug || ""}`;
-  return categoryVerdicts.read(digestOf("sha256", raw, "latin1"), () => classifyRawCategory(raw));
+  return categoryVerdicts.read(textDigest(raw), () => classifyRawCategory(raw));
 }
 function classifyRawCategory(raw) {
   // Include BOTH the raw lowercased text AND the tokenized form: tokenizing
@@ -13571,7 +13579,7 @@ const injectionVerdicts = keptAnswers(INJECTION_VERDICT_MAX);
 /** Whether either text reads as a listing injection (looksLikeListingInjection), kept by text. */
 function screenedInjection(text, also) {
   const a = String(text), b = String(also);
-  return injectionVerdicts.read(digestOf("sha256", `${a.length}:${a}|${b}`, "latin1"), () => looksLikeListingInjection(a) || looksLikeListingInjection(b));
+  return injectionVerdicts.read(textDigest(`${a.length}:${a}|${b}`), () => looksLikeListingInjection(a) || looksLikeListingInjection(b));
 }
 // sellerText (src/seller-text.js) reads a seller field as text without throwing.
 // --- per-listing containment ---------------------------------------------------

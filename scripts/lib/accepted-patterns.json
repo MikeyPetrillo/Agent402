@@ -128,7 +128,8 @@
    "/\\/+$/"
   ],
   "src/loop-lag.js": [
-   "/\\s+\\d+ms( done)?$/"
+   "/\\s+\\d+ms( done)?$/",
+   "/\\s+\\d+ms$/"
   ],
   "src/market-page.js": [
    "/\\.?0+$/",
