@@ -24,7 +24,7 @@ LABEL org.opencontainers.image.title="agent402-mcp" \
       org.opencontainers.image.licenses="MIT"
 COPY mcp/LICENSE ./LICENSE
 # Every file index.js imports (scripts/test-mcp-dockerfiles.js checks this list).
-COPY mcp/index.js mcp/async-job.js mcp/known-assets.js mcp/networks.js mcp/output-schemas.js mcp/discovery.js mcp/pow-solver.js mcp/wallet-key.js mcp/config-dir.js mcp/spend-ledger.js mcp/key-store.js mcp/media-output.js mcp/setup.js mcp/wallet-new.js mcp/init.js mcp/stdio-call.js mcp/listing-text.js mcp/listing-screen.js mcp/hidden-chars.js mcp/seller-text.js mcp/tool-fingerprint.js mcp/quoted-from.js mcp/required-fields.js mcp/local-files.js mcp/README.md ./
+COPY mcp/index.js mcp/async-job.js mcp/known-assets.js mcp/networks.js mcp/output-schemas.js mcp/discovery.js mcp/pow-solver.js mcp/wallet-key.js mcp/config-dir.js mcp/spend-ledger.js mcp/key-store.js mcp/media-output.js mcp/setup.js mcp/wallet-new.js mcp/init.js mcp/stdio-call.js mcp/listing-text.js mcp/listing-screen.js mcp/hidden-chars.js mcp/seller-text.js mcp/tool-fingerprint.js mcp/quoted-from.js mcp/required-fields.js mcp/local-files.js mcp/pay-any.js mcp/outside-caps.js mcp/seller-check.js mcp/receipt-log.js mcp/install-id.js mcp/mpp-pay.js mcp/link-pay.js mcp/README.md ./
 # The stdio server writes nothing to disk, so the copied files stay root-owned
 # and world-readable and no ownership fixup is needed.
 USER node

@@ -238,7 +238,7 @@ to the keychain on stdin, never on a command line.
 
 ## Pay other x402 sellers (pay.fetch)
 
-With a wallet key on this computer, the `pay.fetch` tool fetches a URL and, when it answers HTTP 402 with an x402 offer, pays that seller and returns its answer. The payment goes from your wallet straight to the seller's own `payTo` address, and the seller's facilitator settles it. You pay the seller directly: Agent402 never receives or holds that money, takes no fee on it and is not a party to that sale. `pay.fetch` runs only in this local package, never on the hosted connector, and a prepaid credits key never pays an outside seller.
+With a wallet key on this computer, the `pay.fetch` tool fetches a URL and, when it answers HTTP 402 with an x402 offer, pays that seller and returns its answer. The payment goes from your wallet straight to the seller's own `payTo` address, and the seller's facilitator settles it. You pay the seller directly: Agent402 does not receive or hold that money, takes no fee on it and is not a party to that sale. `pay.fetch` runs only in this local package, never on the hosted connector, and a prepaid credits key never pays an outside seller.
 
 Before it pays, it checks the seller with three free reads of the Agent402 service: whether the seller is in the index, its reputation verdict, and a sanctions screen of the `payTo` address (an address on the OFAC SDN list is refused; when the screen cannot be read, you are asked). The price comes only from the package's table of known assets; an offer in an unknown asset is never paid. No redirect is followed, a private or loopback address is refused (`AGENT402_ALLOW_PRIVATE_URLS=1` allows it), and the seller's answer comes back under `untrustedContent` with hidden characters removed.
 
@@ -253,7 +253,7 @@ Outside payments have their own caps, on by default and kept across restarts in 
 | `AGENT402_OUTSIDE_MAX_PER_SELLER_DAY` | 2 | one seller per UTC day, counted by its `payTo` and by its host |
 | `AGENT402_OUTSIDE_AUTO_USD` | 0.05 | pay without asking only below this, known sellers only |
 
-`off` turns a cap off (for `AGENT402_OUTSIDE_AUTO_USD`, `off` means always ask). A value that is not a USD amount keeps the default. A refusal names the setting that raises it.
+`off` turns a cap off (for `AGENT402_OUTSIDE_AUTO_USD`, `off` means it asks every time). A value that is not a USD amount keeps the default. A refusal names the setting that raises it.
 
 **MPP sellers.** A seller whose 402 offers an MPP `tempo` charge is paid the same way from the same EVM key, in USDC.e on Tempo only, under the same caps, checks, sanctions screen and approvals; the cap is held against the challenge's own amount, and the signed credential is checked before it is sent (one transfer of exactly that amount to that recipient). An offer in another token, on another chain or split across recipients is never paid, and neither is an MPP session (a deposit in a payment channel): `pay.fetch` pays one charge at a time.
 
