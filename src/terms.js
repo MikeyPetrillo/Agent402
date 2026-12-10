@@ -19,6 +19,7 @@ import { AWS_UNANSWERED_SENTENCE } from "./aws-unanswered-copy.js";
 import { IDEM_TTL_MS } from "./idempotency-store.js";
 import { ROBOTS_UNGATED_READS } from "./tools/robots-gate.js";
 import { refundClauseText } from "./refund-terms.js";
+import { lightningAnyEnabled } from "./lightning-config.js";
 import { cashcatAcceptOn, CASHCAT_REFUND_TERMS } from "./cashcat-accept.js";
 import { upstreamKeyTermsItem, withUpstreamKeyDate } from "./upstream-key.js";
 import { CONFORMANCE_PATH } from "./conformance-path.js";
@@ -172,7 +173,7 @@ sessions and the skill packs built on them. When you use them:</p>
 <section>
 <div class="tm-eyebrow">$ GET /terms</div>
 <h1 class="tm-h1">Terms of Service</h1>
-<p class="tm-updated">Agent402 (agent402.tools) - last updated 2026-12-09.</p>
+<p class="tm-updated">Agent402 (agent402.tools) - last updated 2026-12-10.</p>
 <!--lg-top-->
 </section>
 
@@ -245,7 +246,8 @@ notice, including for violations of these terms or of upstream provider policies
 repeated violations may be blocked permanently. We cooperate with law enforcement and will disclose
 information and preserve records in response to valid legal process, and report content where the law
 requires it. To report abuse, infringement, or illegal content involving this service, email
-<a href="mailto:help@agent402.tools">help@agent402.tools</a> - reports are reviewed promptly.</p>
+<a href="mailto:help@agent402.tools">help@agent402.tools</a> - reports are reviewed promptly. Report child sexual exploitation to
+<a href="mailto:safety@agent402.tools">safety@agent402.tools</a>.</p>
 
 <h2 id="published-index">The published index</h2>
 <p>We publish an index of services that advertise machine payments over x402 or MPP. It is built by
@@ -329,7 +331,7 @@ On <code>/api/decide/execute</code> you pay only for what a run spent: on an x40
 <h2 id="refunds">Refunds</h2>
 <p><b>Refunds on-chain.</b> ${clause("ordinary-failure")} ${clause("charged-but-failed")} ${clause("unused-quote")}
 ${clause("repayment-process")} ${clause("repayment-proof")}
-${clause("connection-closed-review")} ${clause("unidentified-payer")}
+${clause("connection-closed-review")} ${clause("unidentified-payer")}${lightningAnyEnabled() ? ` ${clause("lightning-claim")}` : ""}
 ${clause("sanctions-before-repayment")} ${clause("compliance-refusal-final")} ${clause("unclaimed-property")} ${clause("rights-by-law")}${cashcatAcceptOn() ? ` ${esc(CASHCAT_REFUND_TERMS)}` : ""}
 A machine-readable copy of these refund terms is published at <a href="${CONFORMANCE_PATH}"><code>${CONFORMANCE_PATH}</code></a>
 (its <code>refundTerms</code>); where the two differ, these terms govern.</p>

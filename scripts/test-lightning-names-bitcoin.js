@@ -78,7 +78,8 @@ ok(satsLines("```\n# {\"sats\":1}\n```").length === 0, "control: a line in a fen
 ok(satsLines("## Paying in bitcoin (`lnbtc`)\nsee [[Lightning (bitcoin)|Lightning]], paid in sats").length === 0, "control: bitcoin in the heading and the link, sats in body text, passes");
 
 // /refunds prints src/refund-terms.js, which the /terms pin hashes with it.
-const LEGAL_DATED = new Set(["/terms", "/privacy", "/refunds"]);
+// Empty since /terms, /privacy and /refunds name bitcoin (dated 2026-12-10).
+const LEGAL_DATED = new Set([]);
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const pageText = (html) => decodeEntities(stripTags(stripScripts(html)));
 
