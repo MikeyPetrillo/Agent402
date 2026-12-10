@@ -272,7 +272,7 @@ t node scripts/test-leaderboard-page.js
 # MPP index self-serve registration + snapshot honesty tests (offline)
 t node scripts/test-mpp-index.js
 
-# @step 3: Offline suites (47 scripts, one process each)
+# @step 3: Offline suites (48 scripts, one process each)
 # Ledger-backed rail transfers (empty ledger must fall back, never render zero)
 t node scripts/test-ledger-recent.js
 # The shared HTML escapers escape the single quote; leaderboard notes are escaped per note
@@ -326,6 +326,8 @@ t node scripts/test-revenue-daily.js
 # New-tool coverage lock (The 500 slugs swept by test-all; canary leg prices honest — offline)
 t node scripts/test-canary-coverage.js
 t node scripts/test-canary-refusal-classify.js
+# Paid canary Tempo leg: a credential the public RPC refuses by HTTP status is retried on a longer ladder; any other error keeps its one retry, and a refusal that outlasts the ladder still fails the leg (offline)
+t node scripts/test-canary-tempo-credential.js
 # Self-listing exclusion (crawled agent402.tools origin never appears as an "external" seller — offline)
 t node scripts/test-self-listing-exclusion.js
 # OCR crash containment (A402-10 malformed image returns clean error, no uncaughtException — tesseract worker)
