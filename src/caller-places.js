@@ -45,6 +45,23 @@ export function placeKeysOf(who) {
   return list.length ? list : [IN_PROCESS_CALLER];
 }
 
+/** `who`'s keys with, after them, the /56 of each IPv6 client address key
+ *  (an `ip:` key folded to its /64, src/rate-limit.js limiterKey): the /64s
+ *  of one home delegation are then one party under rule 2 and in a pool's
+ *  fewest-places order. The caller's own key (the first) is unchanged, so no
+ *  caller is refused for what another /64 of its /56 holds. */
+export function withNetworkKeys(who) {
+  const keys = placeKeysOf(who);
+  const out = [...keys];
+  for (const k of keys) {
+    const m = /^ip:([0-9a-f]{1,4}):([0-9a-f]{1,4}):([0-9a-f]{1,4}):([0-9a-f]{1,4})::\/64$/i.exec(k);
+    if (!m) continue;
+    const net = `net:${m[1]}:${m[2]}:${m[3]}:${(parseInt(m[4], 16) & 0xff00).toString(16)}::/56`.toLowerCase();
+    if (!out.includes(net)) out.push(net);
+  }
+  return out;
+}
+
 const bump = (map, k, d) => { const n = (map.get(k) || 0) + d; if (n > 0) map.set(k, n); else map.delete(k); };
 
 export function createCallerPlaces() {

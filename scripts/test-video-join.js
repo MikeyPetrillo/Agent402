@@ -249,6 +249,66 @@ if (haveFfmpeg) {
     ok(afterFlood === K.READS_PER_CALLER && refused.length === 8 - K.READS_PER_CALLER, `one address with four caller keys holds ${K.READS_PER_CALLER} read places, not the pool (${afterFlood} reading, ${refused.length} answered busy)`);
     ok(sameKeyOtherIp?.statusCode === 503, `one key already reading ${K.READS_PER_CALLER} runs is answered busy from another address too (${sameKeyOtherIp?.statusCode})`);
     ok(during2 === K.READS_PER_CALLER + 2 && r1?.contentType === "video/mp4" && r2?.contentType === "video/mp4", `control: two other addresses are both served while that address reads (${during2} reading; ${r1?.statusCode || "200"}, ${r2?.statusCode || "200"})`);
+
+    // Fair read places (src/caller-places.js). Four /64s of one /56 with no
+    // signed key hold every read place, each run on a host that holds its
+    // bytes and then serves no MP4 (422, never charged). A newcomer is not
+    // answered busy: it waits, and the place that frees goes to it before a
+    // run of that /56 that was waiting longer.
+    const gates = [], starts = [];
+    K.__setClipReaderForTest(async (url) => {
+      starts.push(url);
+      if (isHost(url, "hold.test")) { await new Promise((r) => gates.push(r)); return Buffer.from("not an mp4"); }
+      return clipsByUrl.get(url);
+    });
+    const plain = (ip, fn) => runAsCallerOf({ ip, headers: {}, cdnUnproven: false }, fn);
+    const HOLD = ["https://hold.test/a.mp4", "https://hold.test/b.mp4"];
+    const pool56 = [];
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 2; j++) pool56.push(plain(`2001:db8:4400:ab0${i}::1`, () => caught(() => tool.handler({ clips: HOLD }))));
+    await waitUntil(() => gates.length === K.READ_PLACES, { stepMs: 10 });
+    const fifth = plain("2001:db8:4400:ab04::1", () => caught(() => tool.handler({ clips: HOLD })));
+    await waitUntil(() => K.__joinPoolForTest().readWaiting === 1, { stepMs: 10 });
+    const held56 = K.__joinPoolForTest();
+    let victimDone = false;
+    const victim = keyed("198.51.100.9", "victimkey0001", () => runAsRouteCall(() => tool.handler({ clips: tool.discovery.input.clips }))).catch((x) => x).finally(() => { victimDone = true; });
+    await waitUntil(() => victimDone || K.__joinPoolForTest().readWaiting === 2, { stepMs: 10 });
+    const queued = K.__joinPoolForTest().readWaiting;
+    const startsBefore = starts.length, doneEarly = victimDone;
+    gates.shift()(); // one run of the /56 ends (422): its place frees
+    const v = await victim;
+    ok(held56.reading === K.READ_PLACES && !doneEarly && queued === 2, `four /64s of one /56 hold every read place; a newcomer waits for one instead of a 503 (${held56.reading} reading, ${queued} waiting, newcomer answered early: ${doneEarly})`);
+    ok(v?.contentType === "video/mp4" && !isHost(starts[startsBefore], "hold.test"), `the place that frees goes to the newcomer before the /56's earlier waiting run (${v?.statusCode || "200"}; next read ${starts[startsBefore]})`);
+    const pump = setInterval(() => { while (gates.length) gates.shift()(); }, 5);
+    const ends56 = await Promise.all([...pool56, fifth]);
+    clearInterval(pump);
+    ok(ends56.every((e) => e?.statusCode === 422) && K.__joinPoolForTest().reading === 0 && K.__joinPoolForTest().readWaiting === 0 && K.__joinPoolForTest().readBytes === 0, `the /56's runs each end 422 (its waiting run read in turn), and every place is free after (${[...new Set(ends56.map((e) => e?.statusCode))]})`);
+
+    // At the line's bound a caller already holding a place is the one answered
+    // busy; a caller holding nothing is still queued over it.
+    const fill = [];
+    for (let i = 0; i < K.READ_PLACES; i++) fill.push(plain(`192.0.2.${10 + i}`, () => caught(() => tool.handler({ clips: HOLD }))));
+    await waitUntil(() => gates.length === K.READ_PLACES, { stepMs: 10 });
+    for (let i = 0; i < K.READ_QUEUE_MAX; i++) fill.push(plain(`198.18.0.${10 + i}`, () => caught(() => tool.handler({ clips: HOLD }))));
+    await waitUntil(() => K.__joinPoolForTest().readWaiting === K.READ_QUEUE_MAX, { stepMs: 10 });
+    const holderAgain = await plain("192.0.2.10", () => caught(() => tool.handler({ clips: HOLD })));
+    fill.push(plain("198.18.1.1", () => caught(() => tool.handler({ clips: HOLD }))));
+    await waitUntil(() => K.__joinPoolForTest().readWaiting === K.READ_QUEUE_MAX + 1, { stepMs: 10 });
+    const overBound = K.__joinPoolForTest().readWaiting;
+    const pump2 = setInterval(() => { while (gates.length) gates.shift()(); }, 5);
+    await Promise.all(fill);
+    clearInterval(pump2);
+    ok(holderAgain?.statusCode === 503 && overBound === K.READ_QUEUE_MAX + 1, `at the line's bound a caller holding a place is answered busy (${holderAgain?.statusCode}) and a newcomer is queued over it (${overBound} waiting)`);
+
+    // Control: one caller on an idle pool reads at once, never queued, served as before.
+    let openCtl;
+    const ctlGate = new Promise((r) => { openCtl = r; });
+    K.__setClipReaderForTest(async (url) => { await ctlGate; return clipsByUrl.get(url); });
+    const ctl = plain("192.0.2.200", () => runAsRouteCall(() => tool.handler({ clips: tool.discovery.input.clips }))).catch((x) => x);
+    await waitUntil(() => K.__joinPoolForTest().reading === 1, { stepMs: 10 });
+    const ctlPool = K.__joinPoolForTest();
+    openCtl();
+    const ctlRes = await ctl;
+    ok(ctlPool.reading === 1 && ctlPool.readWaiting === 0 && ctlRes?.contentType === "video/mp4", `control: one caller on an idle pool reads at once and is served (${JSON.stringify(ctlPool)}, ${ctlRes?.statusCode || "200"})`);
     K.__setClipReaderForTest(async (url) => clipsByUrl.get(url));
   }
 

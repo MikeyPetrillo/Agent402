@@ -26,9 +26,10 @@
 // run (READ_BUDGET_MS for every clip together, so a host that drips its bytes
 // is cut at that deadline: a floor of CLIP_MAX_BYTES / READ_BUDGET_MS on the
 // rate), and the bytes runs read at once are held to READ_INFLIGHT_MAX_BYTES
-// (a run past it, or a caller or client address already reading
-// READS_PER_CALLER runs, under any key the request carries, is
-// answered 503 before anything is paid for). The slot then holds only the
+// (a caller or client address already reading or waiting to read
+// READS_PER_CALLER runs, under any key the request carries, is answered 503
+// before anything is paid for; a run past the bytes waits for a read place
+// in fair turns, src/caller-places.js, see "the reads" below). The slot then holds only the
 // ffmpeg work: one join at a time per process, in fair turns across
 // callers (src/caller-turns.js: a caller's next join stands behind the
 // others', and at QUEUE_MAX waiting a caller that already holds a place is
@@ -49,8 +50,8 @@ import { createReadStream } from "node:fs";
 import { privateWriteStream } from "../private-file.js";
 import { pipeline } from "node:stream/promises";
 import { createCallerTurns, TurnRefused } from "../caller-turns.js";
-import { placeKeysOf } from "../caller-places.js";
-import { admissionCallerOf, reserveFetchedBytes, ANONYMOUS_CALLER, IN_PROCESS_CALLER } from "../dispatch-caller.js";
+import { placeKeysOf, createCallerPlaces, withNetworkKeys } from "../caller-places.js";
+import { admissionCallerOf, reserveFetchedBytes, currentCallerLeftSignal, ANONYMOUS_CALLER, IN_PROCESS_CALLER } from "../dispatch-caller.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { childEnv } from "./child-env.js";
@@ -61,7 +62,7 @@ import { ANSWER_CAPS, capText, readFileWithin } from "./answer-cap.js";
 import { TTS_TOOLS, makeTtsHandler } from "./tts-kit.js";
 import { withAiVoice, AI_VOICE_SENTENCE } from "../ai-voice.js";
 import { aiMp4MetadataArgs } from "../ai-media-mark.js";
-import { underBudgetAll, PAYMENT_WINDOW_BUDGET_MS } from "../upstream-deadline.js";
+import { underBudgetAll, capOf, PAYMENT_WINDOW_BUDGET_MS } from "../upstream-deadline.js";
 import { loadJimp } from "./lazy-deps.js";
 import { SETTLE_FIRST_SENTENCE } from "../settle-first-copy.js";
 
@@ -123,24 +124,91 @@ async function acquire(who) {
   try { return await joinRoom.acquire(JOIN_LANE, who, { waitMs: QUEUE_WAIT_MS }); }
   catch (e) { if (e instanceof TurnRefused) throw busy(); throw e; }
 }
-export const __joinPoolForTest = () => { const st = joinRoom.state(JOIN_LANE); return { running: st.busy ? 1 : 0, waiting: st.waiting, reading: readsInFlight.size, readBytes: readBytesHeld }; };
+export const __joinPoolForTest = () => { const st = joinRoom.state(JOIN_LANE); return { running: st.busy ? 1 : 0, waiting: st.waiting, reading: readsInFlight.size, readWaiting: readWaiters.length, readBytes: readBytesHeld }; };
 
 // ---- the reads: outside the slot, bounded in time, bytes and per caller ------------
+// READ_PLACES runs read at once (READ_INFLIGHT_MAX_BYTES, one clip each). A run
+// past them waits for a place (READ_WAIT_MS at most, then 503) in a line held
+// to READ_QUEUE_MAX by caller-places' rule (src/caller-places.js `admit`): at
+// that bound a caller that already holds a place (reading or waiting) is the
+// one answered busy, and a caller holding nothing is queued over it up to
+// READ_QUEUE_HARD_MAX, where it takes the newest place of the party holding
+// the most. A place that frees goes to the waiter with the fewest places under
+// any of its keys, first come among equals. An IPv6 address is counted under
+// its /64 and also its /56 (withNetworkKeys), so the /64s of one home
+// delegation are one party for that order and for whose place is taken; they
+// are not refused for it.
+export const READ_PLACES = Math.floor(READ_INFLIGHT_MAX_BYTES / CLIP_MAX_BYTES);
+export const READ_QUEUE_MAX = READ_PLACES;
+export const READ_QUEUE_HARD_MAX = 2 * READ_PLACES;
+/** How long a run waits for a read place: one whole read of the run ahead and its checks. */
+export const READ_WAIT_MS = READ_BUDGET_MS + 5_000;
+let readWaitMs = READ_WAIT_MS;
+export function __setReadWaitForTest(ms) { readWaitMs = ms > 0 ? ms : READ_WAIT_MS; }
 let readBytesHeld = 0;
-const readsInFlight = new Map(); // a reservation -> { bytes, keys }
+const readsInFlight = new Map(); // a reservation -> { bytes, keys, who }
+const readWaiters = []; // { who, keys, bytes, grant, evict }
+const readPlaces = createCallerPlaces();
 const sharedKey = (k) => k === ANONYMOUS_CALLER || k === IN_PROCESS_CALLER;
-function reserveReads(who, bytes) {
-  const keys = placeKeysOf(who).filter((k) => !sharedKey(k));
-  if (readBytesHeld + bytes > READ_INFLIGHT_MAX_BYTES) throw busy();
+function grantReads() {
+  while (readWaiters.length) {
+    let at = -1, least = Infinity;
+    for (let i = 0; i < readWaiters.length; i++) {
+      if (readBytesHeld + readWaiters[i].bytes > READ_INFLIGHT_MAX_BYTES) continue;
+      const n = readPlaces.most(readWaiters[i].who);
+      if (n < least) { least = n; at = i; }
+    }
+    if (at < 0) return;
+    readWaiters.splice(at, 1)[0].grant();
+  }
+}
+function startRead(r) {
+  readsInFlight.set(r, r);
+  readBytesHeld += r.bytes;
+  return () => {
+    if (!readsInFlight.delete(r)) return;
+    readBytesHeld -= r.bytes;
+    readPlaces.free(r.who);
+    grantReads();
+  };
+}
+async function reserveReads(caller, bytes) {
+  const keys = placeKeysOf(caller).filter((k) => !sharedKey(k));
+  // READS_PER_CALLER runs per key, reading or waiting, under the request's own keys.
   for (const k of keys) {
     let n = 0;
     for (const r of readsInFlight.values()) if (r.keys.includes(k)) n++;
+    for (const w of readWaiters) if (w.keys.includes(k)) n++;
     if (n >= READS_PER_CALLER) throw busy();
   }
-  const r = { bytes, keys };
-  readsInFlight.set(r, r);
-  readBytesHeld += bytes;
-  return () => { if (readsInFlight.delete(r)) readBytesHeld -= bytes; };
+  const who = withNetworkKeys(caller);
+  const r = { bytes, keys, who };
+  if (!readWaiters.length && readBytesHeld + bytes <= READ_INFLIGHT_MAX_BYTES) { readPlaces.hold(who); return startRead(r); }
+  const fitsBelow = (max) => (taken = []) => readWaiters.length - taken.length < max;
+  const fits = fitsBelow(READ_QUEUE_MAX);
+  if (!fits()) {
+    const admitted = readPlaces.admit(readWaiters, who, { fits, fitsHard: fitsBelow(READ_QUEUE_HARD_MAX) });
+    if (admitted.refused) throw busy();
+    for (const i of admitted.taken.sort((a, b) => b - a)) readWaiters.splice(i, 1)[0].evict();
+  }
+  readPlaces.hold(who);
+  const signal = currentCallerLeftSignal();
+  return new Promise((resolve, reject) => {
+    let timer = null;
+    const leave = () => { clearTimeout(timer); signal?.removeEventListener?.("abort", gone); };
+    const drop = (err) => { const i = readWaiters.indexOf(waiter); if (i !== -1) readWaiters.splice(i, 1); leave(); readPlaces.free(who); reject(err); };
+    const gone = () => drop(bad("The caller left before a read place came free. Nothing was run.", 499));
+    const waiter = {
+      who, keys, bytes,
+      grant: () => { leave(); resolve(startRead(r)); },
+      evict: () => { leave(); readPlaces.free(who); reject(busy()); },
+    };
+    timer = setTimeout(() => drop(busy()), capOf(readWaitMs));
+    timer.unref?.();
+    readWaiters.push(waiter);
+    if (signal?.aborted) gone();
+    else signal?.addEventListener?.("abort", gone, { once: true });
+  });
 }
 /** `p`, or a 422 once `ms` has passed (the clip's host was too slow). */
 function withinRead(p, ms, i) {
@@ -293,7 +361,7 @@ export async function joinClips(input) {
   const who = admissionCallerOf(null);
   const readBytes = CLIP_MAX_BYTES;
   reserveFetchedBytes(readBytes); // the large-body gate's budget, held until the answer ends
-  const unreserve = reserveReads(who, readBytes);
+  const unreserve = await reserveReads(who, readBytes);
   let dir = null, turn = null;
   try {
     dir = await mkdtemp(join(tmpdir(), "a402-join-"));
