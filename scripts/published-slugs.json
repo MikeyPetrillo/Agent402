@@ -574,6 +574,7 @@
     "uuid-validate",
     "vat-validate",
     "vehicle-recalls",
+    "video-join",
     "vin-decode",
     "voice-call",
     "wallet-balance",

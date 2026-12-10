@@ -52,6 +52,7 @@ import { lateSettleHolder, OWED_ELSEWHERE, ownSettledStellarTx, registerSettleme
 import { randomUUID } from "node:crypto";
 import { registerFirstCallAllowanceSettleHook } from "./first-call-allowance.js";
 import { returningWalletEnabled, returningWalletRouteRefusal, returningWalletQuote, proveReturningWallet, returningWalletSettleDecision, noteReturningWalletAccept, RETURNING_WALLET_MISMATCH } from "./returning-wallet.js";
+import { NOT_CHARGED } from "./not-charged.js";
 import { cheaperRetryEnabled, cheaperRetryRouteRefusal, cheaperRetryQuote, cheaperRetrySettleDecision, CHEAPER_RETRY_MISMATCH } from "./cheaper-retry.js";
 import { upstreamKeyOffered, upstreamKeyQuoteOf } from "./upstream-key.js";
 import { registerLateSettleHook } from "./late-settlements.js";
@@ -4093,15 +4094,15 @@ export function registerCheaperRetrySettleHook(server) {
     if (!d) return undefined;
     console.warn(`[payments] cheaper retry refused before settlement: ${d.reason} (${ctx?.requirements?.network})`);
     return { abort: true, reason: d.reason, message: d.reason === CHEAPER_RETRY_MISMATCH
-      ? "This payment was signed for a cheaper retry by a wallet other than the one the retry token was given to, so it was not settled. Nothing was charged; request the resource again for the list price."
-      : "This retry token was already used, so this payment was not settled. Nothing was charged; request the resource again for the list price." };
+      ? `This payment was signed for a cheaper retry by a wallet other than the one the retry token was given to, so it was not settled. ${NOT_CHARGED} Request the resource again for the list price.`
+      : `This retry token was already used, so this payment was not settled. ${NOT_CHARGED} Request the resource again for the list price.` };
   };
   server.onBeforeSettle(refusingHook(HOOK_NAMES.cheaperRetry, (ctx) => {
     const d = cheaperRetrySettleDecision(ctx);
     return d && typeof d.then === "function" ? d.then((v) => refusal(v, ctx)) : refusal(d, ctx);
   }, {
     reason: CHEAPER_RETRY_MISMATCH,
-    message: "The cheaper-retry check could not run for this payment, so it was not settled. Nothing was charged; retry shortly.",
+    message: `The cheaper-retry check could not run for this payment, so it was not settled. ${NOT_CHARGED} Retry shortly.`,
   }));
 }
 

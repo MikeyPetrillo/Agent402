@@ -27,6 +27,9 @@ export const PDF_ANSWER_MAX_BYTES = 40 * MB;
  *  here writes at most that, so this is the bound the pixel cap already set. */
 export const IMAGE_ANSWER_MAX_BYTES = 40_000_000 * 4 + MB;
 
+/** The joined video's answer: twice the join's 24 MB input cap. */
+export const VIDEO_JOIN_ANSWER_MAX_BYTES = 48 * MB;
+
 /** slug -> the most bytes its converted file may hold. */
 export const ANSWER_CAPS = Object.freeze({
   "audio-convert": AUDIO_ANSWER_MAX_BYTES,
@@ -39,6 +42,7 @@ export const ANSWER_CAPS = Object.freeze({
   "image-convert": IMAGE_ANSWER_MAX_BYTES,
   "image-thumbnail": IMAGE_ANSWER_MAX_BYTES,
   "image-crop": IMAGE_ANSWER_MAX_BYTES,
+  "video-join": VIDEO_JOIN_ANSWER_MAX_BYTES,
 });
 
 /** slug -> where its own answer bound lives. */

@@ -185,8 +185,9 @@ export async function probeMedia(buffer) {
     return probeStaged(input, buffer.length);
   });
 }
-/** ffprobe's answer for a file already staged at the path `input` names. */
-async function probeStaged(input, bytes) {
+/** ffprobe's answer for a file already staged at the path `input` names
+ *  (`input`: the input arguments, the audio-only decoder list before -i). */
+export async function probeStaged(input, bytes) {
   const res = await run("ffprobe", [
     "-hide_banner", "-v", "info", "-print_format", "json", "-show_format", "-show_streams", ...input,
   ], { keepFailure: true });

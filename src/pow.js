@@ -245,6 +245,7 @@ export const WALLET_ONLY_SLUGS = new Set([
   "pdf-info", "pdf-merge", "pdf-extract-pages", "pdf-rotate", "images-to-pdf",
   "pdf-to-markdown",
   "media-info", "audio-convert", "audio-normalize",
+  "video-join",  // video-join-kit.js - reads its clips from caller URLs; a voiceover is a model call
   "gov-data", "weather-alerts", "earthquakes",
   "drug-recalls", "food-recalls", "drug-adverse-events", "vin-decode", "vehicle-recalls",
   "device-recalls", "college-lookup", "fec-candidates",
