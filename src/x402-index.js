@@ -3174,7 +3174,7 @@ function priceKnownProjection(t) {
   // `freeObserved`: the route answered an unpaid GET with a 200 - no paywall on
   // it when we last looked, which is a fact about the route, not ignorance.
   // Additive and only present when true.
-  return { priceKnown: priceToMicroUsd(t?.price) != null, ...(isObservedFree(t) ? { freeObserved: true } : {}), ...perRequestProjection(t) };
+  return { priceKnown: priceToMicroUsd(t?.price) != null && servedListingPrice(t?.price) != null, ...(isObservedFree(t) ? { freeObserved: true } : {}), ...perRequestProjection(t) };
 }
 /** A per-request row (PRICING_PER_REQUEST) says so, with the time of the live
  *  quote its `price` is; every other row gets nothing, so its answer keeps
@@ -4211,9 +4211,19 @@ function parseManifestPrice(raw) {
       if (fig != null) p = atomicContext(o) ? atomicAmountToDollars(o, fig) : fig;
     }
   }
-  if (typeof p === "number" && Number.isFinite(p)) return `$${p}`;
-  if (typeof p === "string" && p.trim()) return p.trim().startsWith("$") ? p.trim() : `$${p.trim()}`;
-  return null;
+  return listingPriceText(p);
+}
+/** A listing's price as we serve it: a figure we parsed, "$<decimal>". A
+ *  number, or a string that is a price whole ("$0.01", "0.01", "0.01 USD");
+ *  anything else (a sentence that begins with a figure) is no price, null. */
+const PRICE_TEXT = /^\s*\$?\s*(\d{1,12}(?:\.\d{1,18})?)\s*(?:usdc?|usd)?\s*$/i;
+/** A served price: a finite number as it is, else listingPriceText. */
+export const servedListingPrice = (p) => (typeof p === "number" ? (Number.isFinite(p) ? p : null) : listingPriceText(p));
+export function listingPriceText(p) {
+  if (typeof p === "number") return Number.isFinite(p) && p >= 0 ? `$${p}` : null;
+  if (typeof p !== "string" || p.length > 64) return null;
+  const m = PRICE_TEXT.exec(p);
+  return m ? `$${m[1]}` : null;
 }
 
 /**
@@ -14788,7 +14798,9 @@ function* routeQuerySteps({ query, top, include, networkFilter, strictNetwork = 
       // RETURN the row (the seller and the tool are real, and an agent that
       // knows the parameter can fill it), but we say so, and the SOR skips it.
       ...urlTemplateProjection(t),
-      price: t.price,
+      // An outside row's price is the figure we parsed (listingPriceText): a
+      // stored string that is not a price whole is served as no price.
+      price: external ? servedListingPrice(t.price) : t.price,
       priceUsd: parsePrice(t.price),
       ...priceKnownProjection(t),
       ...priceConflictProjection(t),
@@ -15450,7 +15462,7 @@ function flatRowOf(origin, t, sellerName, { memo = true } = {}) {
       // only `price`. A consumer that learned one surface got `undefined` on
       // the next and could not tell it from "no price" - which is exactly how
       // a measurement taken during this audit came out wrong.
-      price: t?.price ?? null,
+      price: servedListingPrice(t?.price ?? null),
       ...priceKnownProjection(t),
     ...priceConflictProjection(t),
       // The identifier a caller needs to actually invoke the tool. Present on
