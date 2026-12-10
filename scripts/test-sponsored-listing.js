@@ -24,6 +24,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
+import { serverSource } from "./lib/server-source.js";
 
 delete process.env.SPONSORED_LISTINGS;
 process.env.ANSWER_SHARE = "on";
@@ -448,7 +449,7 @@ const ctxOf = (pay) => ({ paymentPayload: pay.payload, requirements: pay.accepte
   const recStore = m.createSponsorStore({ doc: createJsonDocument({ name: `sponsored-test-${randomBytes(4).toString("hex")}`, file: null, log: () => {} }), marks: { get: async () => null, put: async () => true, prune: async (cutoff) => { seen.push(cutoff); return 3; } } });
   ok(await recStore.pruneRedemptions(Date.UTC(2027, 5, 15)) === 3 && seen[0] === new Date(Date.UTC(2026, 4, 15)).toISOString(), "the database records are pruned at the cutoff REDEMPTION_KEEP_MONTHS before now");
   ok(m.REDEMPTION_KEEP_MONTHS === 13 && new RegExp(`for ${m.REDEMPTION_KEEP_MONTHS} months`).test(copy.sponsoredPrivacyItem()), "/privacy states the keep the code applies");
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   const job = /setInterval\(contained\("sponsored-refresh"[\s\S]*?\}\), 60_000\)/.exec(server)?.[0] || "";
   ok(/pruneRedemptions\(\)/.test(job), "the server's sponsored refresh job runs the prune");
   off();

@@ -26,6 +26,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import v8 from "node:v8";
 import { buildRoutePerfFixture } from "./lib/route-perf-fixture.js";
+import { indexSource } from "./lib/server-source.js";
 
 process.env.X402_INDEX_CRAWL = "off";
 process.env.MPP_INDEX_CRAWL = "off";
@@ -181,7 +182,7 @@ ok(warm.collections < cold.collections, `...and starts fewer collections (${warm
 }
 // The directory's per-origin projection is a named span, so a stall inside it names the turn.
 {
-  const src = readFileSync(new URL("../src/x402-index.js", import.meta.url), "utf8");
+  const src = indexSource();
   ok(/rowsForOrigin:\s*\(origin\)\s*=>\s*timeSpan\("index-listings-rows",\s*\(\)\s*=>\s*listingRowsForOrigin\(origin\)\)/.test(src), "the directory write of one origin runs as the span index-listings-rows");
 }
 console.log(`test-crawl-pass-alloc: ${n} passed`);
