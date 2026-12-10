@@ -26,6 +26,7 @@ import { markEndsAtCeiling } from "../run-ceiling.js";
 import { ATTRIBUTIONS, OPEN_METEO_ATTRIBUTION, C3S_CREDIT, CMIP6_CREDIT, ECMWF_CREDIT, openMeteoLicensed } from "../data-attribution.js";
 import { partialFields } from "../partial-answer.js";
 import { notChargedHere } from "../not-charged.js";
+import { admissionCallerOf, ANONYMOUS_CALLER, IN_PROCESS_CALLER } from "../dispatch-caller.js";
 import { bad, openMeteoJson, resolveLocation, requireCoords, locationFields, tempUnitOf, LOCATION_PROPERTIES, cacheNote } from "./weather-kit.js";
 import { satelliteSourcesFor, sourcesWithRecord, barredSatelliteCovers, mergeSatelliteHours, CLEARED_SATELLITE_SOURCES } from "./satellite-sources.js";
 
@@ -323,6 +324,41 @@ const SOLAR_COVERS = "This tool covers Europe, Africa, the Middle East, India an
 function solarRefusal(word, message, fix) {
   return Object.assign(bad(message, 422), { sourceRefusal: word, charged: false, fix });
 }
+// A refusal that follows the read. Whether the archive holds irradiance for a
+// covered place and range is known only by reading it, and that refusal is not
+// charged, so a caller could repeat such reads for free with places and ranges
+// that come back empty. Each one is counted under every key the caller's
+// request carries (its signed key and its client address, an IPv6 one as its
+// /64: src/dispatch-caller.js), as is a refusal by place after a place name
+// was looked up, and a caller holding
+// SOLAR_REFUSED_READS_PER_HOUR of them in the last hour under any key is
+// answered 429 before any read (place lookup included), not charged, until
+// the oldest leaves the hour. An answered call is never counted; a request
+// that names no caller is not bounded here (it holds no key of its own).
+export const SOLAR_REFUSED_READS_PER_HOUR = 6;
+const REFUSED_WINDOW_MS = 3600_000, REFUSED_KEYS_MAX = 20_000;
+const refusedReads = new Map(); // caller key -> times of its refusals after a read, oldest first
+const refusalKeys = () => admissionCallerOf(null).filter((k) => k !== ANONYMOUS_CALLER && k !== IN_PROCESS_CALLER);
+const liveTimes = (k, now) => { const ts = (refusedReads.get(k) || []).filter((t) => now - t < REFUSED_WINDOW_MS); if (ts.length) refusedReads.set(k, ts); else refusedReads.delete(k); return ts; };
+function assertSolarReadAllowed(now = Date.now()) {
+  let waitMs = 0;
+  for (const k of refusalKeys()) {
+    const ts = liveTimes(k, now);
+    if (ts.length >= SOLAR_REFUSED_READS_PER_HOUR) waitMs = Math.max(waitMs, REFUSED_WINDOW_MS - (now - ts[ts.length - SOLAR_REFUSED_READS_PER_HOUR]));
+  }
+  if (!waitMs) return;
+  const retryAfter = Math.max(1, Math.ceil(waitMs / 1000));
+  throw Object.assign(bad(`This caller's last ${SOLAR_REFUSED_READS_PER_HOUR} solar-history reads in the hour came back with no irradiance, so no further read is made for ${Math.ceil(retryAfter / 60)} min.${notChargedHere()}`, 429), { retryAfter, charged: false });
+}
+function countSolarRefusedRead(now = Date.now()) {
+  for (const k of refusalKeys()) {
+    const ts = liveTimes(k, now);
+    refusedReads.delete(k);
+    refusedReads.set(k, [...ts, now].slice(-SOLAR_REFUSED_READS_PER_HOUR));
+  }
+  while (refusedReads.size > REFUSED_KEYS_MAX) refusedReads.delete(refusedReads.keys().next().value);
+}
+export const __resetSolarRefusedReadsForTest = () => refusedReads.clear();
 const SOLAR_METHOD = "Energy = plane-of-array irradiation (kWh/m²) x capacityKw x performanceRatio, the standard yield estimate at 1 kW/m² test conditions. It assumes no shading, snow or curtailment.";
 
 // --- wind --------------------------------------------------------------------
@@ -683,10 +719,13 @@ export const WEATHER_ENERGY_TOOLS = [
       const yesterday = utcDay(Date.now() - DAY_MS);
       const { start, end } = rangeIn(i, { maxDays: 366, first: "1983-01-01", last: yesterday, defaultStart: addDays(yesterday, -364), defaultEnd: yesterday });
       const sys = solarIn(i);
+      assertSolarReadAllowed();
       const loc = await resolveLocation(i);
       // Only cleared satellite sources are read, each named in `models`; a
       // place none of them covers is answered here, with no read.
       const sources = satelliteSourcesFor(Number(loc.lat), Number(loc.lon));
+      // A place name was looked up (a read) before these refusals: they count too.
+      if (loc.place && (!sources.length || !sourcesWithRecord(sources, start, end).length)) countSolarRefusedRead();
       if (!sources.length) {
         if (barredSatelliteCovers(Number(loc.lat), Number(loc.lon))) throw solarRefusal("source_not_cleared", `The only satellite record over this place is one whose terms do not allow commercial use, so it is not read.${notChargedHere()} ${SOLAR_COVERS}`, "Ask for a place in Europe, Africa, the Middle East, India or the Americas.");
         throw solarRefusal("out_of_record", `No satellite record this tool reads covers this place.${notChargedHere()} ${SOLAR_COVERS}`, "Ask for a place in Europe, Africa, the Middle East, India or the Americas.");
@@ -698,7 +737,7 @@ export const WEATHER_ENERGY_TOOLS = [
       const params = new URLSearchParams({ latitude: loc.lat, longitude: loc.lon, hourly: "global_tilted_irradiance,is_day", tilt: sys.tilt, azimuth: sys.azimuth, start_date: start, end_date: end, timezone: "auto", models: sources.map((s) => s.model).join(",") });
       const data = await openMeteoJson("satellite", "/v1/archive", params);
       const h = data?.hourly;
-      if (!Array.isArray(h?.time) || !h.time.length) throw bad("Open-Meteo returned no satellite data", 502);
+      if (!Array.isArray(h?.time) || !h.time.length) { countSolarRefusedRead(); throw bad("Open-Meteo returned no satellite data", 502); }
       const merged = mergeSatelliteHours(h, sources);
       const credit = solarCredit(merged.used);
       const byMonth = sumIrradiance(h.time, merged.values, (t) => t.slice(0, 7));
@@ -707,6 +746,7 @@ export const WEATHER_ENERGY_TOOLS = [
         return { month, irradiationKwhM2: round(kwhM2, 1), energyKwh: round(energy, 1), yieldKwhPerKwp: round(energy / sys.capacityKw, 1), ...(r.missing ? { hoursMissing: r.missing } : {}) };
       });
       const missing = [...byMonth.values()].reduce((a, r) => a + r.missing, 0);
+      if (!months.length) countSolarRefusedRead();
       if (!months.length) throw solarRefusal("out_of_record", `The satellite records this tool reads hold no irradiance for this place and range.${notChargedHere()}`, "Ask for a later range, or a place in Europe or Africa for years before 2025.");
       const tot = (k) => round(months.reduce((a, m) => a + m[k], 0), 1);
       const ranked = [...months].sort((a, b) => b.yieldKwhPerKwp - a.yieldKwhPerKwp);

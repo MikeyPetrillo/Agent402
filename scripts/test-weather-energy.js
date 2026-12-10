@@ -239,6 +239,49 @@ const dates = (start, n) => Array.from({ length: n }, (_, k) => day(Date.parse(`
   reply = () => json({ hourly: { time: ["2025-06-01T12:00"], global_tilted_irradiance: [null] } });
   const none = await errOf(() => tool("solar-history").handler({ lat: 33.45, lon: -112.07, start: "2025-06-01", end: "2025-06-01" }));
   ok(refusedWith(none, "out_of_record"), "solar-history: a read with no irradiance is an uncharged 422 out_of_record, not a charged empty answer");
+  // That refusal follows a paid upstream read, so repeats are bounded per caller:
+  // after SOLAR_REFUSED_READS_PER_HOUR empty reads in the hour, under any key the
+  // request carries (one address with several payment keys included), the next
+  // call is answered 429 before any read, uncharged; another address still reads.
+  {
+    const { runAsCallerOf } = await import("../src/dispatch-caller.js");
+    const as = (req) => (input) => errOf(() => runAsCallerOf({ headers: {}, cdnUnproven: false, ...req }, () => tool("solar-history").handler(input)));
+    const N = K.SOLAR_REFUSED_READS_PER_HOUR;
+    K.__resetSolarRefusedReadsForTest();
+    fetched.length = 0;
+    const outs = [];
+    for (let k = 0; k < N; k++) outs.push(await as({ ip: "203.0.113.7", creditsKeyId: `key${k % 3}aaaaaaaa` })({ lat: 33.45, lon: -112.07 + k / 100, start: "2025-06-01", end: "2025-06-01" }));
+    ok(fetched.length === N && outs.every((e) => refusedWith(e, "out_of_record")), `solar-history: ${N} empty reads from one address are read and refused uncharged (${fetched.length} reads)`);
+    fetched.length = 0;
+    const capped = await as({ ip: "203.0.113.7", creditsKeyId: "key9aaaaaaaa" })({ lat: 33.45, lon: -111, start: "2025-06-02", end: "2025-06-02" });
+    ok(capped?.statusCode === 429 && capped.retryAfter > 0 && fetched.length === 0, `solar-history: the next call from that address, under a new key, is a 429 before any read (${capped?.statusCode}, ${fetched.length} reads)`);
+    const other = await as({ ip: "192.0.2.80", creditsKeyId: "otherkeyaaaa" })({ lat: 33.45, lon: -111, start: "2025-06-02", end: "2025-06-02" });
+    ok(refusedWith(other, "out_of_record") && fetched.length === 1, "solar-history CONTROL: another address is still read");
+    // One key spread over several addresses is one caller.
+    K.__resetSolarRefusedReadsForTest();
+    for (let k = 0; k < N; k++) await as({ ip: `198.51.100.${10 + k}`, creditsKeyId: "walletkeyaaaa" })({ lat: 33.45, lon: -112, start: "2025-06-01", end: "2025-06-01" });
+    fetched.length = 0;
+    const sameKey = await as({ ip: "198.51.100.99", creditsKeyId: "walletkeyaaaa" })({ lat: 33.45, lon: -111, start: "2025-06-02", end: "2025-06-02" });
+    ok(sameKey?.statusCode === 429 && fetched.length === 0, `solar-history: a key that holds them is bounded from a new address too (${sameKey?.statusCode})`);
+    // A place name looked up, then refused by place: the lookup was a read, so it counts.
+    K.__resetSolarRefusedReadsForTest();
+    reply = (u) => (u.host.startsWith("geocoding") ? json({ results: [{ name: "Tokyo", latitude: 35.68, longitude: 139.69, country: "Japan", country_code: "JP" }] }) : json({}));
+    for (let k = 0; k < N; k++) await as({ ip: "203.0.113.20" })({ place: "Tokyo", start: "2025-06-01", end: "2025-06-30" });
+    fetched.length = 0;
+    const byPlace = await as({ ip: "203.0.113.20" })({ place: "Tokyo", start: "2025-06-01", end: "2025-06-30" });
+    const byCoords = await as({ ip: "203.0.113.21" })({ lat: 35.68, lon: 139.69, start: "2025-06-01", end: "2025-06-30" });
+    ok(byPlace?.statusCode === 429 && fetched.length === 0 && refusedWith(byCoords, "source_not_cleared"), `solar-history: refusals by place after a place lookup count too; coordinates (no read) do not (${byPlace?.statusCode}, ${byCoords?.statusCode})`);
+    reply = () => json({ hourly: { time: ["2025-06-01T12:00"], global_tilted_irradiance: [null] } });
+    // An answered call never counts.
+    K.__resetSolarRefusedReadsForTest();
+    reply = () => json({ hourly: { time: ["2025-06-01T12:00"], global_tilted_irradiance: [500] } });
+    fetched.length = 0;
+    let answered = 0;
+    for (let k = 0; k < N + 2; k++) { const r = await errOf(async () => { await runAsCallerOf({ headers: {}, ip: "203.0.113.8", cdnUnproven: false }, () => tool("solar-history").handler({ lat: 33.45, lon: -112.07, start: "2025-06-01", end: "2025-06-01" })); answered++; }); if (r) break; }
+    ok(answered === N + 2 && fetched.length === N + 2, `solar-history CONTROL: answered reads are never bounded (${answered} answered)`);
+    K.__resetSolarRefusedReadsForTest();
+    reply = () => json({ hourly: { time: ["2025-06-01T12:00"], global_tilted_irradiance: [null] } });
+  }
   // CONTROL: Europe before 2025 is read (the climate record reaches 1983).
   reply = () => json({ hourly: { time: t, global_tilted_irradiance: gti } });
   fetched.length = 0;
