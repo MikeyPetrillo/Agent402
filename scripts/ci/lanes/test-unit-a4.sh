@@ -53,6 +53,8 @@ t node scripts/test-canary-session-leg.js
 t node scripts/test-lightning-surfaces.js
 # Lightning phase 2: the x402 lnbtc scheme's own vectors and error strings, our L402 macaroons, and both on a booted mainnet server beside the MPP method (one invoice, L402 first, MPP clients still parse every challenge, each proof served once) (offline, test wallet)
 t node scripts/test-lightning-phase2.js
+# A thrown refusal's charged field follows the rail: false where the payment settles after the run, true and owed for a Tempo push or Lightning payment final before it (writer per rail; Lightning booted on every wire; Tempo push through the real gate and refund ledger) (offline, test wallet)
+t node scripts/test-charged-by-rail.js
 # What a buyer reads about Lightning: absent from /how-to-pay, /llms-full.txt and the /docs landing with every wire off; with each wire on, its row, client and offerProof follow its switch, and the printed clients and refund claim run as printed against a booted server (offline, test wallet)
 t node scripts/test-lightning-pay-copy.js
 # Lightning beside the other ways to pay: the homepage, /pricing and /api/rails name it only while a wire is on, with the wires, the floor read from the setting, the shared paid-before-the-run note and /docs/Lightning; rails and its counts unchanged; with every wire off each page is the on render less its Lightning fragments, byte for byte (offline, test wallet)
