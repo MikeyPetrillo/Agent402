@@ -84,15 +84,21 @@ const write = () => {
 };
 
 IX._resetListingVerdictsForTest?.();
+IX._resetKeptAnswersForTest?.();
+const k0 = IX._keptAnswersStatsForTest?.();
 const s0 = IX._listingVerdictStatsForTest?.() ?? { runs: 0, hits: 0 };
 const cold = await measured(write);
 const s1 = IX._listingVerdictStatsForTest?.() ?? { runs: 0, hits: 0 };
+const k1 = IX._keptAnswersStatsForTest?.();
 const warm = await measured(write);
 const s2 = IX._listingVerdictStatsForTest?.() ?? { runs: 0, hits: 0 };
+const k2 = IX._keptAnswersStatsForTest?.();
 const kb = (b) => (b / rows / 1024).toFixed(1);
 console.log(`# first write: ${kb(cold.bytes)} KB a row, ${cold.collections} collections (${cold.gcMs.toFixed(0)} ms), ${s1.runs - s0.runs} screens; same text again: ${kb(warm.bytes)} KB a row, ${warm.collections} collections (${warm.gcMs.toFixed(0)} ms), ${s2.runs - s1.runs} screens`);
 ok(s1.runs - s0.runs >= rows * 0.9, `control: the first write screened its rows (${s1.runs - s0.runs} screens for ${rows} rows)`);
 ok(s2.runs === s1.runs && s2.hits - s1.hits >= rows, `a second write of the same text over new row objects runs no screen (${s2.runs - s1.runs} screens, ${s2.hits - s1.hits} kept verdicts reused)`);
+ok(k1 && k2 && k2.categories.runs === k1.categories.runs && k2.categories.hits - k1.categories.hits >= rows && k1.categories.runs >= rows * 0.9, `...runs no category rule (${k2 ? k2.categories.runs - k1.categories.runs : "n/a"} classifications, ${k2 ? k2.categories.hits - k1.categories.hits : 0} kept reused)`);
+ok(k1 && k2 && k2.labels.runs === k1.labels.runs && k2.labels.hits - k1.labels.hits >= rows && k1.labels.runs - k0.labels.runs >= rows, `...and builds no route label (${k2 ? k2.labels.runs - k1.labels.runs : "n/a"} labels built, ${k2 ? k2.labels.hits - k1.labels.hits : 0} kept reused)`);
 ok(warm.bytes <= cold.bytes * WARM_SHARE, `...and allocates under ${WARM_SHARE * 100}% of the first (${kb(warm.bytes)} KB a row against ${kb(cold.bytes)})`);
 ok(cold.bytes / rows / 1024 <= COLD_KB_PER_ROW_MAX, `a first write allocates at most ${COLD_KB_PER_ROW_MAX} KB a row (${kb(cold.bytes)} KB)`);
 ok(warm.collections < cold.collections, `...and starts fewer collections (${warm.collections} against ${cold.collections})`);
@@ -100,8 +106,10 @@ ok(warm.collections < cold.collections, `...and starts fewer collections (${warm
 // row screened) serves every row exactly as the write from kept verdicts.
 {
   const was = IX.__setListingVerdictsMaxForTest(0);
+  const keptWas = IX.__setKeptAnswersMaxForTest(0);
   const before = IX._listingVerdictStatsForTest().runs;
   const fresh = write();
+  IX.__setKeptAnswersMaxForTest(keptWas);
   const screened = IX._listingVerdictStatsForTest().runs - before;
   IX.__setListingVerdictsMaxForTest(was);
   let same = 0, flagged = 0;
@@ -123,6 +131,23 @@ ok(warm.collections < cold.collections, `...and starts fewer collections (${warm
     if (hostile.includes(text) && c) flaggedHostile++;
   }
   ok(agree === texts.length && flaggedHostile > hostile.length / 2, `a kept verdict is the screen's own for every red-team text (${agree} of ${texts.length}; ${flaggedHostile} hostile flagged)`);
+}
+// The category, the labels and the route index's injection verdict, kept and
+// not kept, answer the same over every row.
+{
+  let same = 0, n2 = 0;
+  const keptWas = IX.__setKeptAnswersMaxForTest(0);
+  const uncached = [];
+  for (const ts of toolsOf.values()) for (const t of ts) uncached.push([IX.classifyEcosystemCategory(t), LT.neutralToolName(t.method, t.route), LT.neutralPath(t.route)]);
+  IX.__setKeptAnswersMaxForTest(keptWas);
+  for (const ts of toolsOf.values()) for (const t of ts) {
+    const u = uncached[n2++];
+    if (IX.classifyEcosystemCategory({ ...t }) === u[0] && IX.classifyEcosystemCategory({ ...t }) === u[0]) same++;
+  }
+  ok(same === rows, `the kept category is the classifier's own for every row (${same} of ${rows})`);
+  ok(IX.__setKeptAnswersMaxForTest(keptWas).injection >= 300_000, `the route index's injection verdicts are kept up to a production index's rows, not cleared when full (${keptWas.injection})`);
+  const ib = IX._keptAnswersStatsForTest().injection;
+  ok(ib.kept <= keptWas.injection, "the injection store stays within its bound");
 }
 // Controls: what is not the same input is screened again.
 {
@@ -147,6 +172,10 @@ ok(warm.collections < cold.collections, `...and starts fewer collections (${warm
   ok(IX.LISTING_VERDICTS_MAX >= 300_000, `the store holds a production index's rows (${IX.LISTING_VERDICTS_MAX})`);
   const was = IX.__setListingVerdictsMaxForTest(50);
   for (let i = 0; i < 200; i++) IX.listingFieldsFinding([`Tool ${i}`, "plain"]);
+  const keptWas = IX.__setKeptAnswersMaxForTest(50);
+  for (let i = 0; i < 200; i++) IX.classifyEcosystemCategory({ name: `Tool ${i}`, description: "plain" });
+  ok(IX._keptAnswersStatsForTest().categories.kept === 50, `a full kept-answer store gives up its oldest one at a time (${IX._keptAnswersStatsForTest().categories.kept} kept of 50)`);
+  IX.__setKeptAnswersMaxForTest(keptWas);
   ok(IX._listingVerdictStatsForTest().kept === 50, `past its bound the oldest verdict is given up (${IX._listingVerdictStatsForTest().kept} kept of 50)`);
   IX.__setListingVerdictsMaxForTest(was);
 }

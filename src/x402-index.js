@@ -321,7 +321,7 @@ const readIsUnscheduled = () => unscheduledReads.getStore() === true;
 import { routeTiebreakLabels } from "./route-order.js";
 import { routeExcludedCategory } from "./route-category.js";
 import { withoutAttributions } from "./data-attribution.js";
-import { screenSellerUrlForServe, LISTING_NAME_MAX, LISTING_DESCRIPTION_MAX, cleanListingText, cleanListingName, untrustedMarker, screenSellerNameForServe, listingFieldsFinding as listingFieldsFindingOnce, servedFieldsReadAsInstruction, fieldInstructs, identifierText, sellerProvided, EMPTY_SELLER_PROVIDED, warmListingScreens, neutralToolName, neutralPath, sellerHostLabel, verifiedOriginOf } from "./listing-text.js";
+import { screenSellerUrlForServe, LISTING_NAME_MAX, LISTING_DESCRIPTION_MAX, cleanListingText, cleanListingName, untrustedMarker, screenSellerNameForServe, listingFieldsFinding as listingFieldsFindingOnce, servedFieldsReadAsInstruction, fieldInstructs, identifierText, sellerProvided, EMPTY_SELLER_PROVIDED, warmListingScreens, neutralToolName as neutralToolNameOnce, neutralPath as neutralPathOnce, sellerHostLabel, verifiedOriginOf } from "./listing-text.js";
 import { looksLikeListingInjection, matchesInjectionPhrase, listingInjectionFinding } from "./listing-screen.js";
 // THE LISTING SCREEN'S VERDICTS, KEPT BY TEXT. The screen (listingFieldsFinding,
 // src/listing-text.js) is a function of the text it reads and nothing else,
@@ -336,10 +336,35 @@ import { looksLikeListingInjection, matchesInjectionPhrase, listingInjectionFind
 // undefined is screened every time. At most LISTING_VERDICTS_MAX verdicts are
 // kept, the oldest given up first (a miss only screens again).
 export const LISTING_VERDICTS_MAX = 400_000;
-let listingVerdictsMax = LISTING_VERDICTS_MAX;
-const listingVerdicts = new Map(); // digest -> finding (a rule name) or null
-let listingVerdictRuns = 0;
-let listingVerdictHits = 0;
+// A bounded store of answers kept by key. Full, it gives up its oldest key,
+// one at a time (a ring of the keys in the order they came, so a removal is
+// one lookup: taking the first key of a Map that has had many removals walks
+// every removed slot before it). It never empties itself: a store that
+// cleared itself when full made every row of the next pass a miss. `max` 0
+// keeps nothing; setting it empties the store (a test's seam).
+function keptAnswers(max) {
+  const m = new Map();
+  let ring = null, at = 0, runs = 0, hits = 0, bound = max;
+  return {
+    get max() { return bound; },
+    set max(v) { bound = Math.max(0, Math.floor(Number(v) || 0)); m.clear(); ring = null; at = 0; },
+    read(key, compute) {
+      if (key == null || bound <= 0) { runs++; return compute(); }
+      const kept = m.get(key);
+      if (kept !== undefined) { hits++; return kept; }
+      runs++;
+      const v = compute();
+      ring ||= new Array(bound);
+      if (m.size >= bound) m.delete(ring[at]);
+      ring[at] = key; at = (at + 1) % bound;
+      m.set(key, v === undefined ? null : v);
+      return v;
+    },
+    stats: () => ({ runs, hits, kept: m.size }),
+    reset() { m.clear(); ring = null; at = 0; runs = 0; hits = 0; },
+  };
+}
+const listingVerdicts = keptAnswers(LISTING_VERDICTS_MAX); // digest -> finding (a rule name) or null
 function verdictPart(v) {
   if (v === undefined) return "u|";
   if (v === null) return "n|";
@@ -357,24 +382,41 @@ function listingVerdictKey(fields, shown, own) {
 }
 /** listingFieldsFinding, kept by text (see above). Same arguments and answer. */
 function listingFieldsFinding(fields, shown = fields.map((f) => cleanListingText(f)), own = -1) {
-  const key = listingVerdictsMax > 0 && Array.isArray(fields) && Array.isArray(shown) ? listingVerdictKey(fields, shown, own) : null;
-  if (key !== null) {
-    const kept = listingVerdicts.get(key);
-    if (kept !== undefined) { listingVerdictHits++; return kept; }
-  }
-  listingVerdictRuns++;
-  const finding = listingFieldsFindingOnce(fields, shown, own);
-  if (key !== null) {
-    while (listingVerdicts.size >= listingVerdictsMax) listingVerdicts.delete(listingVerdicts.keys().next().value);
-    listingVerdicts.set(key, finding ?? null);
-  }
-  return finding;
+  const key = listingVerdicts.max > 0 && Array.isArray(fields) && Array.isArray(shown) ? listingVerdictKey(fields, shown, own) : null;
+  return listingVerdicts.read(key, () => listingFieldsFindingOnce(fields, shown, own));
 }
 /** Test seam: how many screens ran, how many verdicts were reused, how many are kept. */
-export function _listingVerdictStatsForTest() { return { runs: listingVerdictRuns, hits: listingVerdictHits, kept: listingVerdicts.size }; }
+export function _listingVerdictStatsForTest() { return listingVerdicts.stats(); }
 /** Test seam: the store's bound (0 keeps nothing); answers the bound it replaced. */
-export function __setListingVerdictsMaxForTest(max) { const was = listingVerdictsMax; listingVerdictsMax = Math.max(0, Math.floor(Number(max) || 0)); return was; }
-export function _resetListingVerdictsForTest() { listingVerdicts.clear(); listingVerdictRuns = 0; listingVerdictHits = 0; }
+export function __setListingVerdictsMaxForTest(max) { const was = listingVerdicts.max; listingVerdicts.max = max; return was; }
+// The route labels a served row is built with (neutralPath, neutralToolName,
+// src/listing-text.js) read the path, and the method, and nothing else, and
+// each runs the phrase screen over the path: each kept by the exact text (the
+// key is the method's type and text and the path), one store each, every one
+// sized past a production index's rows. Same arguments and answers.
+const pathLabels = keptAnswers(LISTING_VERDICTS_MAX);
+const toolLabels = keptAnswers(LISTING_VERDICTS_MAX);
+const labelKey = (method, path) => {
+  if (typeof path !== "string") return null;
+  const m = verdictPart(method);
+  return m === null ? null : `${m}${path}`;
+};
+function neutralPath(path) { return pathLabels.read(typeof path === "string" ? path : null, () => neutralPathOnce(path)); }
+function neutralToolName(method, path) { return toolLabels.read(labelKey(method, path), () => neutralToolNameOnce(method, path)); }
+export function _resetListingVerdictsForTest() { listingVerdicts.reset(); }
+/** Test seam: the kept route labels, category verdicts and injection verdicts. */
+export function _keptAnswersStatsForTest() {
+  const p = pathLabels.stats(), t = toolLabels.stats();
+  return { labels: { runs: p.runs + t.runs, hits: p.hits + t.hits, kept: p.kept + t.kept }, categories: categoryVerdicts.stats(), injection: injectionVerdicts.stats() };
+}
+/** Test seam: set every kept-answer store's bound (0 keeps nothing); answers the earlier bounds. */
+export function __setKeptAnswersMaxForTest(max) {
+  const stores = [["paths", pathLabels], ["labels", toolLabels], ["categories", categoryVerdicts], ["injection", injectionVerdicts]];
+  const was = Object.fromEntries(stores.map(([k, st]) => [k, st.max]));
+  for (const [k, st] of stores) st.max = typeof max === "object" && max ? max[k] : max;
+  return was;
+}
+export function _resetKeptAnswersForTest() { pathLabels.reset(); toolLabels.reset(); categoryVerdicts.reset(); injectionVerdicts.reset(); }
 import { sellerDocsUrlFor, sellerDocsFieldOf, storedSellerDocsField, SELLER_DOCS_URL_MAX, SELLER_DOCS_URL_LEGEND } from "./seller-docs-url.js";
 export { sellerDocsUrlFor, SELLER_DOCS_URL_MAX, SELLER_DOCS_URL_LEGEND };
 import { timSortSteps } from "./timsort-steps.js";
@@ -12131,8 +12173,16 @@ function tokenizeForCategory(s) {
  * description + tags + route + slug so terse openapi tools classify on their
  * path when summary/description are empty.
  */
+// The classifier reads the row's text (`raw`) and nothing else: its verdict is
+// kept under a SHA-256 digest of that text, so a crawl that stores the same
+// text again runs no rule (keptAnswers; a category is no security verdict, but
+// the full digest keeps two texts from ever sharing one).
+const categoryVerdicts = keptAnswers(LISTING_VERDICTS_MAX);
 export function classifyEcosystemCategory(t) {
   const raw = `${t?.name || ""} ${t?.description || ""} ${(t?.tags || []).join(" ")} ${t?.route || ""} ${t?.slug || ""}`;
+  return categoryVerdicts.read(digestOf("sha256", raw, "latin1"), () => classifyRawCategory(raw));
+}
+function classifyRawCategory(raw) {
   // Include BOTH the raw lowercased text AND the tokenized form: tokenizing
   // splits path tokens into matchable words but also splits compound brand
   // names (LinkedIn -> "linked in", GitHub -> "git hub"), so keep the raw text
@@ -13507,16 +13557,17 @@ function internToken(tok) {
 // about 2 microseconds a tool and ran for the whole catalog inside route
 // queries. The memo is bounded; a miss just re-screens, so the verdict is the
 // same either way.
-const INJECTION_VERDICT_MAX = 50_000;
-const injectionVerdicts = new Map();
-function screenedInjection(text) {
-  let v = injectionVerdicts.get(text);
-  if (v === undefined) {
-    if (injectionVerdicts.size >= INJECTION_VERDICT_MAX) injectionVerdicts.clear();
-    v = looksLikeListingInjection(text);
-    injectionVerdicts.set(text, v);
-  }
-  return v;
+// Kept under a SHA-256 digest of the texts (not the texts, which are built per
+// row and would be held twice), up to a production index's rows: the two texts
+// a row is screened by are one key, and a full store gives up its oldest verdict
+// one at a time. It used to hold 50,000 texts and clear itself when full, so on
+// an index of 300,000 rows most of every rebuild screened again.
+const INJECTION_VERDICT_MAX = LISTING_VERDICTS_MAX;
+const injectionVerdicts = keptAnswers(INJECTION_VERDICT_MAX);
+/** Whether either text reads as a listing injection (looksLikeListingInjection), kept by text. */
+function screenedInjection(text, also) {
+  const a = String(text), b = String(also);
+  return injectionVerdicts.read(digestOf("sha256", `${a.length}:${a}|${b}`, "latin1"), () => looksLikeListingInjection(a) || looksLikeListingInjection(b));
 }
 // sellerText (src/seller-text.js) reads a seller field as text without throwing.
 // --- per-listing containment ---------------------------------------------------
@@ -13743,7 +13794,7 @@ function computeToolStatics(t) {
     // are screened beside the text; they stay out of `hay`, which is scored.
     // The last reading is the fields as they are served: cleaning deletes
     // characters, which can join a phrase no field holds as written.
-    injected: screenedInjection(hay) || screenedInjection(`${slug} ${sellerText(t.route)}`)
+    injected: screenedInjection(hay, `${slug} ${sellerText(t.route)}`)
       || servedFieldsReadAsInstruction([name, description, sellerText(t.category), ...tags, slug]),
     // A route in a category the router lists but never buys (personal data
     // about individuals, src/route-category.js): it stays in the index and on
