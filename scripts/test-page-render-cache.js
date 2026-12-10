@@ -9,7 +9,7 @@
 // Run: node scripts/test-page-render-cache.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { bootServer } from "./lib/boot-server.js";
-import { createPageRenderCache, cacheableRequest, PAGE_RENDER_TTL_MS } from "../src/page-render-cache.js";
+import { createPageRenderCache, cacheableRequest, textBytes, PAGE_RENDER_TTL_MS } from "../src/page-render-cache.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -45,6 +45,53 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
   for (let i = 0; i < 10; i++) small.rendered(req(), "html", `/q${i}`, () => "y".repeat(300));
   ok(small.stats().bytes <= 1000, `bytes are bounded (${small.stats().bytes})`);
   ok(small.rendered(req(), "html", "/huge", () => "z".repeat(5000)) === "z".repeat(5000) && small.stats().bytes <= 1000, "a page larger than the bound is served and not kept");
+}
+
+// ---- a crawl larger than the bound ----------------------------------------------
+// A crawler reads every page once in turn, then again. A cache that drops the
+// least recently used page to keep the next one never serves such a crawl and
+// keeps every page only to drop it; this one fills its bound once, keeps what
+// it holds and serves it on the next pass.
+{
+  let t = 5_000_000, renders = 0;
+  const req = (url) => ({ url, originalUrl: url, headers: {} });
+  const page = (i) => () => { renders++; return `<p>${i}</p>`.padEnd(1000, "x"); };
+  const c = createPageRenderCache({ build: "crawl", maxBytes: 20_000, now: () => t });
+  for (let pass = 0; pass < 2; pass++) for (let i = 0; i < 100; i++) { t += 10; c.rendered(req(`/tools/p${i}`), "html", `/tools/p${i}`, page(i)); }
+  const s = c.stats();
+  ok(s.hits === 20 && s.entries === 20 && s.bytes <= 20_000, `a two-pass crawl five times the bound is served from the cache on its second pass (${s.hits} hits, ${s.entries} kept)`);
+  ok(s.notKept === 160, `pages past the bound are rendered for their reader and not kept (${s.notKept})`);
+  // A third pass: the pages served from the cache stay; a page read a second
+  // time is not kept in place of a page that was served.
+  for (let i = 0; i < 100; i++) { t += 10; c.rendered(req(`/tools/p${i}`), "html", `/tools/p${i}`, page(i)); }
+  ok(c.stats().hits === 40, `a page served from a full cache is never dropped to keep another (${c.stats().hits} hits after three passes)`);
+  // A page never served from it gives way to a page read twice in the window.
+  const d = createPageRenderCache({ build: "cold", maxBytes: 3000, now: () => t });
+  for (const p of ["/a", "/b", "/c", "/hot"]) d.rendered(req(p), "html", p, page(p));
+  d.rendered(req("/a"), "html", "/a", page("a"));
+  ok(d.stats().entries === 3 && d.stats().notKept === 1, "control: a full cache notes a page read once and does not keep it");
+  d.rendered(req("/hot"), "html", "/hot", page("hot"));
+  const before = renders;
+  d.rendered(req("/hot"), "html", "/hot", page("hot"));
+  d.rendered(req("/a"), "html", "/a", page("a"));
+  d.rendered(req("/b"), "html", "/b", page("b"));
+  ok(renders === before + 1 && d.stats().entries === 3, "a page read a second time in the window takes the place of the least recently used page never served (it is kept; the page served stays)");
+  t += PAGE_RENDER_TTL_MS;
+  const e = createPageRenderCache({ build: "old", maxBytes: 3000, now: () => t });
+  for (const p of ["/a", "/b", "/c"]) e.rendered(req(p), "html", p, page(p));
+  t += PAGE_RENDER_TTL_MS;
+  e.rendered(req("/d"), "html", "/d", page("d"));
+  ok(e.stats().entries === 1 && e.stats().notKept === 0, "pages past their window are dropped to keep a new one");
+  const n = createPageRenderCache({ build: "noted", maxBytes: 1000, maxNoted: 5, now: () => t });
+  for (let i = 0; i < 50; i++) n.rendered(req(`/n${i}`), "html", `/n${i}`, page(i));
+  ok(n.stats().noted === 5, `the pages noted and not kept are bounded (${n.stats().noted})`);
+}
+// The bound counts the bytes the engine holds: one per Latin-1 character.
+{
+  ok(textBytes("abcé") === 4 && textBytes("ab→") === 6, "a Latin-1 text is counted one byte a character, any other two");
+  const c = createPageRenderCache({ build: "bytes", maxBytes: 1000, now: () => 1 });
+  c.rendered({ url: "/l", headers: {} }, "html", "/l", () => "l".repeat(700));
+  ok(c.stats().entries === 1 && c.stats().bytes === 700, `a 700-character Latin-1 page fits a 1000-byte bound (${c.stats().bytes} bytes)`);
 }
 
 // ---- a booted server -------------------------------------------------------
