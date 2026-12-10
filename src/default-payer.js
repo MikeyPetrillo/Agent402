@@ -4,7 +4,7 @@
 // here are held equal to the package's by scripts/test-default-payer-copy.js,
 // so a page never states a cap the package does not apply.
 //
-// What the copy may say, and why (the private legal memo of 2026-12-10):
+// What the copy may say, and why:
 // the key is made and kept on the user's machine, pay.fetch signs a payment
 // from that wallet straight to the seller's own address, and Agent402 never
 // receives, holds or forwards it and is not a party to that sale. It runs in

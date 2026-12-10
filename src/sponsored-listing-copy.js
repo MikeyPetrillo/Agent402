@@ -6,7 +6,7 @@
 //   /terms, /privacy      one item each
 //   /llms.txt, /llms-full.txt, the connector's catalog.search and catalog.find
 import { ledgerShell, ledgerFooterCompact } from "./ledger-chrome.js";
-import { sponsoredListingsEnabled, SPONSORED_POLICY_PATH, ADVERTISING_TERMS_PATH, AD_LABEL } from "./sponsored-switch.js";
+import { sponsoredListingsEnabled, SPONSORED_POLICY_PATH, ADVERTISING_TERMS_PATH, AD_LABEL, REDEMPTION_KEEP_MONTHS } from "./sponsored-switch.js";
 
 /** The date of the sponsored text on /terms, /privacy and the two pages. */
 export const SPONSORED_TERMS_DATE = "2026-12-10";
@@ -32,7 +32,7 @@ export function sponsoredTermsItem(env = process.env) {
 /** The /privacy item. */
 export function sponsoredPrivacyItem(env = process.env) {
   if (!sponsoredListingsEnabled(env)) return "";
-  return `  <li><b>Offers from ads:</b> If you use an offer from an ad, we keep your wallet address with the tool and the offer you used, so the same wallet is not granted an offer on that tool twice and the sponsor's bill can be checked. Ads are chosen only from the words of your search; we do not use your wallet, location or history to choose them, and we never give a sponsor your search, wallet address, IP address or anything else about you: sponsors see daily totals only. For an advertiser we keep its legal name, country, website domain, VAT ID where one applies and the payment reference; card data stays with the card processor.</li>\n`;
+  return `  <li><b>Offers from ads:</b> If you use an offer from an ad, we keep your wallet address with the tool and the offer you used for ${REDEMPTION_KEEP_MONTHS} months, so that wallet is not granted a second offer on that tool in that time and the sponsor's bill can be checked; then the record is deleted. Ads are chosen only from the words of your search; we do not use your wallet, location or history to choose them, and we never give a sponsor your search, wallet address, IP address or anything else about you: sponsors see daily totals only. For an advertiser we keep its legal name, country, website domain, VAT ID where one applies and the payment reference; card data stays with the card processor.</li>\n`;
 }
 
 const DATE_LINE = /last updated (\d{4}-\d{2}-\d{2})\./;

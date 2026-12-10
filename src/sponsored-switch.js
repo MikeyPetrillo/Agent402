@@ -7,6 +7,8 @@ export const sponsoredListingsEnabled = (env = process.env) => String(env?.SPONS
 export const AD_LABEL = "Ad";
 export const SPONSORED_POLICY_PATH = "/sponsored";
 export const ADVERTISING_TERMS_PATH = "/advertising-terms";
+/** How long a served sponsored redemption's (tool, wallet) record is kept. */
+export const REDEMPTION_KEEP_MONTHS = 13;
 
 /** Did the caller turn ads off? HTTP sponsored=off|false|0|no, MCP false. */
 export function sponsoredOptOut(v) {

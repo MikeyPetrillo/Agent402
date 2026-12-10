@@ -416,6 +416,29 @@ const ctxOf = (pay) => ({ paymentPayload: pay.payload, requirements: pay.accepte
   ok(m.FUNDING_METHODS.join(",") === "card,credits" && m.OFFER_KIND === "first-call", "card and credits are the only funding methods, a first call the only offer");
 }
 
+// 6b. The per (tool, wallet) redemption record is kept REDEMPTION_KEEP_MONTHS,
+// then deleted by the store refresh job's daily prune.
+{
+  on();
+  const store = newStore();
+  await store.create(parse(good()));
+  const t0 = Date.now();
+  const got = await store.claim({ slug: "hash", payer: "0x00000000000000000000000000000000000000c1", listMicro: 2000, now: t0 });
+  ok(Boolean(got?.hold), "a redemption is claimed for the retention case");
+  await store.commit(got.hold, t0);
+  const month = 31 * 86_400_000;
+  ok(await store.pruneRedemptions(t0 + 12 * month) === 0 && await store.redeemed("hash", "0x00000000000000000000000000000000000000c1"), "control: a record younger than the keep stays and still bars a second offer");
+  ok(await store.pruneRedemptions(t0 + (m.REDEMPTION_KEEP_MONTHS + 1) * month) === 1 && !(await store.redeemed("hash", "0x00000000000000000000000000000000000000c1")), "a record older than the keep is deleted");
+  const seen = [];
+  const recStore = m.createSponsorStore({ doc: createJsonDocument({ name: `sponsored-test-${randomBytes(4).toString("hex")}`, file: null, log: () => {} }), marks: { get: async () => null, put: async () => true, prune: async (cutoff) => { seen.push(cutoff); return 3; } } });
+  ok(await recStore.pruneRedemptions(Date.UTC(2027, 5, 15)) === 3 && seen[0] === new Date(Date.UTC(2026, 4, 15)).toISOString(), "the database records are pruned at the cutoff REDEMPTION_KEEP_MONTHS before now");
+  ok(m.REDEMPTION_KEEP_MONTHS === 13 && new RegExp(`for ${m.REDEMPTION_KEEP_MONTHS} months`).test(copy.sponsoredPrivacyItem()), "/privacy states the keep the code applies");
+  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const job = /setInterval\(contained\("sponsored-refresh"[\s\S]*?\}\), 60_000\)/.exec(server)?.[0] || "";
+  ok(/pruneRedemptions\(\)/.test(job), "the server's sponsored refresh job runs the prune");
+  off();
+}
+
 // 7. Copy reads the switch.
 {
   off();

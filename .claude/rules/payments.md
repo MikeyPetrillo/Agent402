@@ -975,7 +975,7 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   refusing onBeforeSettle hook (`HOOK_NAMES.cheaperRetry`) refuses a discounted settle whose signer is not the
   token's payer and claims the id once in the shared store (`cheaper-retry-used`); a second use is refused
   before its settlement. A retry's answer carries the next step up to `CHEAPER_RETRY_MAX_CHAIN` (2) inside the original's
-  window. Design note: private research report of 2026-12-10. Suite: `scripts/test-cheaper-retry.js`.
+  window. Suite: `scripts/test-cheaper-retry.js`.
 - **Sale source:** `src/sale-source.js`: a card checkout request carries the page's `utm_source`;
   only a name in `KNOWN_SALE_SOURCES` is kept, in the checkout session's metadata and in the sale's
   `source` column (file and database), and anything else is dropped at every step.

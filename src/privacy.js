@@ -32,6 +32,7 @@ import { returningWalletEnabled, returningWalletDataHandling, WALLET_HINT_HEADER
 import { upstreamKeyPrivacyItem, withUpstreamKeyDate } from "./upstream-key.js";
 import { sponsoredPrivacyItem, withSponsoredDate } from "./sponsored-listing-copy.js";
 import { lifetimeMs as priceWebhookLifetimeMs } from "./price-webhooks.js";
+import { onrampConfig } from "./onramp-session.js";
 import { COIN_ALERT_DAYS } from "./coin-alert-switch.js";
 import { directUpstreamPrivacyText, directUpstreamThirdPartyText, directUpstreamLocationText, withDirectUpstreamDate } from "./gateway-direct-upstream.js";
 import { taskRetentionPublic } from "./mcp-tasks.js";
@@ -261,15 +262,16 @@ so every claim below is verifiable in code.</p>
     answer is only whether it is listed, and nothing about who asked is stored beyond the in-memory rate limit;</li>
     <li id="install-id">our local install (the <code>agent402-mcp</code> package) makes a random install id on your
     computer, tied to no wallet, key, email or address, and sends it only to us, only with the seller checks it
-    makes before paying another seller from your wallet. We never store the id itself: each check is counted in
+    makes before paying another seller. We never store the id itself: each check is counted in
     our product analytics (PostHog) with the kind of check and a one-way digest of the id, never the seller looked
     up, so we can tell whether an install is used on more than one day. Setting <code>AGENT402_TELEMETRY=off</code>
     means the id is never made or sent. The record of payments that install makes stays on your computer;</li>
-    <li id="onramp-session">when a payment our local install makes fails because its wallet holds too little, it sends
+${onrampConfig() !== null ? `<li id="onramp-session">when a payment our local install makes fails because its wallet holds too little, it sends
     that wallet's public address to <code>/api/onramp-session</code>; we pass the address to Coinbase only to make a
     one-time link to buy USDC for it, send Coinbase nothing else about you, and do not keep the address. What you enter
-    on Coinbase's page is covered by Coinbase's own privacy policy. Card payments you turn on in that install run through
-    your own Link account on your computer, and no card or Link account detail reaches us;</li>
+    on Coinbase's page is covered by Coinbase's own privacy policy;</li>` : ""}
+    <li id="local-card">card payments you turn on in our local install run through your own Link account on your
+    computer, and no card or Link account detail reaches us;</li>
     <li>for a decision bought on <code>/api/decide</code>, we keep the task you describe, the plan we
     returned, the paying wallet and any feedback you report on its steps, for 30 days;</li>
     <li>a registration on <code>/api/price-webhook</code> keeps the URL you register, the tools it watches
