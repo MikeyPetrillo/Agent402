@@ -232,6 +232,18 @@ async function certTransparencyHandler(body) {
       const slowEmpty = (emptyFirst && firstMs >= retryWithinMs) || Date.now() - secondStarted >= retryWithinMs;
       if (result?.total === 0 && slowEmpty) throw bad(CERT_LOG_UNFINISHED_MESSAGE, 502);
       if (!result && emptyFirst && err?.name === "AbortError") throw bad(CERT_LOG_UNFINISHED_MESSAGE, 502);
+      // A quick failure then a quick empty list is ONE empty read, not the two
+      // an empty answer stands on: it is asked once more in what is left of
+      // the window. Rows serve; a second quick empty list is the answer; a
+      // slow one, a failure or no answer in the window is the unfinished
+      // list's 502, never "no certificates".
+      if (result?.total === 0 && !emptyFirst) {
+        const thirdStarted = Date.now();
+        let third = null;
+        try { third = await crtRead(); } catch { /* the one empty read does not stand alone */ }
+        if (!third || (third.total === 0 && Date.now() - thirdStarted >= retryWithinMs)) throw bad(CERT_LOG_UNFINISHED_MESSAGE, 502);
+        result = third;
+      }
     }
     if (!result) {
       if (err?.statusCode) throw err;
