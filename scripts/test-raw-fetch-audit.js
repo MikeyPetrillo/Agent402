@@ -111,7 +111,6 @@ const CALLS = {
   "src/how-to-pay.js": [S, S],
   "src/loopback-dispatcher.js": [L("loopbackFetch: the undici package's fetch on the loopback dispatcher, to this process's own listener only (the MCP connector's loopback and the async job runner, which default to it)")],
   "src/lightning-pay-copy.js": [S, S, S, S, S, S],
-  "src/integration-pages.js": [P, P],
   "src/tools/page-change-kit.js": [P],
   "src/tools/web-kit.js": [I("unshorten hop: asserted per hop, pinned, redirect manual")],
   "src/tools/x402-kit.js": [

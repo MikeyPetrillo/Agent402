@@ -21,6 +21,7 @@ import { execFileSync, execFile } from "node:child_process";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { isHost } from "./lib/url-host.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 delete process.env.VIDEO_JOIN_BURN;
 const K = await import("../src/tools/video-join-kit.js");
@@ -177,7 +178,7 @@ if (haveFfmpeg) {
     const first = runAsRouteCall(() => tool.handler(input)).catch((e) => e);
     await new Promise((r) => setTimeout(r, 20));
     const queued = Array.from({ length: 4 }, () => runAsRouteCall(() => tool.handler(input)).catch((e) => e));
-    for (let i = 0; i < 200 && K.__joinPoolForTest().waiting < 4; i++) await new Promise((r) => setTimeout(r, 25));
+    await waitUntil(() => K.__joinPoolForTest().waiting >= 4, { stepMs: 25 });
     const pool = K.__joinPoolForTest();
     const over = await caught(() => tool.handler(input));
     ok(pool.running === 1 && pool.waiting === 4 && over?.statusCode === 503 && over.retryAfter === 10, `one join runs, four wait, the next is a 503 with Retry-After (${JSON.stringify(pool)})`);
