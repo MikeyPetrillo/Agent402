@@ -128,6 +128,21 @@ export async function sessionClient({ account, rpcUrl, recipient, maxDepositRaw,
   };
 }
 
+/** The escrow's state of a channel, read from the chain: { settled, deposit }
+ *  in base units, or null when it cannot be read. A channel the escrow has
+ *  closed holds no deposit. */
+export async function readChannelState({ rpcUrl, channelId, escrow }) {
+  if (!/^0x[0-9a-fA-F]{64}$/.test(String(channelId || ""))) return null;
+  try {
+    const { Session } = await import("mppx/tempo");
+    const { createClient, http } = await import("viem");
+    const { tempo } = await import("viem/chains");
+    const client = createClient({ chain: tempo, transport: http(rpcUrl || tempo.rpcUrls.default.http[0], { timeout: 10_000, retryCount: 1 }) });
+    const st = await Session.Precompile.Chain.getChannelState(client, channelId, escrow);
+    return { settled: BigInt(st.settled), deposit: BigInt(st.deposit) };
+  } catch { return null; }
+}
+
 /** Why a session credential does not do exactly what was planned, or null.
  *  `plan`: { action: "open", depositRaw, priceRaw, recipient, escrow } |
  *  { action: "voucher", channelId, fromRaw, priceRaw } |

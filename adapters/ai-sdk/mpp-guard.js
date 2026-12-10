@@ -17,7 +17,7 @@
 // table: a tempo challenge in Tempo's dollar tokens on Tempo, an evm challenge
 // from the known-asset table (./known-assets.js), never from decimals the
 // seller writes. This file is shipped, byte-identical, by agent402-client and
-// the JS adapters (scripts/test-mpp-guard.js holds the copies equal).
+// the JS adapters (scripts/test-known-assets.js holds the copies equal).
 import { knownAsset } from "./known-assets.js";
 
 // Tempo's dollar tokens (TIP-20, six decimals, the same address on Tempo

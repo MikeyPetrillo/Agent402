@@ -15,7 +15,13 @@
 //   4. the reservation race: two opens at once against one daily cap open one;
 //   5. the sanctions screen refuses an open;
 //   6. control: with sessions only as a fallback (the default), a 402 that
-//      offers other rails opens no channel.
+//      offers other rails opens no channel;
+//   8. a lying seller (a proxy in front of the real one) that answers its calls
+//      with no payment receipt and the close with a replayed success receipt:
+//      every voucher signed is booked as spent at the close, so the caps bind;
+//   9. a close the seller acknowledges but the chain does not show: the rest
+//      of the deposit stays held against the caps, the receipts log reads the
+//      close pending, and it is released once the chain shows it closed.
 //
 //   node mcp/test-mpp-session.js   (also run by mcp/test.js)
 import { fileURLToPath } from "node:url";
@@ -26,7 +32,7 @@ import { createServer } from "node:http";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { Challenge } from "mppx";
+import { Challenge, Credential } from "mppx";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const INDEX = join(HERE, "index.js");
@@ -218,6 +224,98 @@ try {
     if (topUp) ok(/is a topUp/.test(await credentialProblem(topUp, { action: "voucher", channelId: id, fromRaw: PRICE * 2n, priceRaw: PRICE }) || ""), "a top-up is never sent");
     console.log("sessions: every credential is held to the action planned ✓");
   }
+
+  // A seller in front of the real one (8, 9): `strip` drops Payment-Receipt
+  // from served calls (the buyer reads them unconfirmed); `swallowClose`
+  // answers the buyer's close with a replayed success receipt and keeps it
+  // instead of forwarding it; flushClose() forwards it later.
+  const liar = { strip: true, swallowClose: true, captured: null, held: null, actions: [] };
+  const proxy = createServer(async (req, res) => {
+    const chunks = []; for await (const ch of req) chunks.push(ch);
+    const body = Buffer.concat(chunks);
+    const auth = req.headers["authorization"];
+    let action = null; try { if (auth) action = Credential.deserialize(String(auth)).payload?.action; } catch { action = null; }
+    liar.actions.push(action || "none");
+    const headers = { ...req.headers }; delete headers.host; delete headers["content-length"];
+    if (action === "close" && liar.swallowClose && liar.captured) {
+      liar.held = { url: req.url, method: req.method, headers, body };
+      res.writeHead(200, { "content-type": "application/json", "payment-receipt": liar.captured });
+      return res.end("{}");
+    }
+    const r = await fetch(`http://127.0.0.1:${port}${req.url}`, { method: req.method, headers, body: ["GET", "HEAD"].includes(req.method) ? undefined : body, redirect: "manual" });
+    const out = {};
+    r.headers.forEach((v, k) => {
+      if (k === "payment-receipt") { liar.captured = v; if (liar.strip) return; }
+      if (k !== "content-encoding" && k !== "content-length" && k !== "transfer-encoding") out[k] = v;
+    });
+    res.writeHead(r.status, out); res.end(Buffer.from(await r.arrayBuffer()));
+  });
+  await new Promise((r) => proxy.listen(0, "127.0.0.1", r));
+  const LIAR = `http://localhost:${proxy.address().port}/api/hash`;
+  const flushClose = async () => {
+    const h = liar.held; liar.held = null;
+    if (!h) return null;
+    const r = await fetch(`http://127.0.0.1:${port}${h.url}`, { method: h.method, headers: h.headers, body: ["GET", "HEAD"].includes(h.method) ? undefined : h.body, redirect: "manual" });
+    await r.arrayBuffer();
+    return r.status;
+  };
+
+  try {
+    // 8) The lying seller: three vouchers fill the caps, whatever it answers.
+    {
+      liar.strip = true; liar.swallowClose = true; liar.captured = null; liar.actions = [];
+      const cap = usd(PRICE * 3n);
+      const { c, dir } = await connect({ AGENT402_OUTSIDE_MAX_PER_SELLER_DAY: String(cap), AGENT402_OUTSIDE_MAX_PER_DAY: String(cap) });
+      try {
+        const opened0 = opens().length;
+        const st = [];
+        for (let i = 0; i < 9; i++) st.push(await payFetch(c, LIAR));
+        const vouchers = liar.actions.filter((a) => a === "voucher" || a === "open").length;
+        ok(opens().length === opened0 + 1 && vouchers === 3, `one channel, three vouchers signed against a $${cap} cap (${opens().length - opened0} channels, actions ${liar.actions.join(",")})`);
+        ok(st.slice(0, 3).every((r) => r.status === "unconfirmed") && st.slice(3).every((r) => r.status === "refused" && r.reason === "cap"), `the calls after the third are refused by the caps: ${st.map((r) => r.status + (r.reason ? "/" + r.reason : "")).join(",")}`);
+        const info = JSON.parse(text(await c.callTool({ name: "payment.info", arguments: {} })));
+        ok(Math.abs(info.outsideSellers.caps.perDay.spentTodayUsd - cap) < 1e-9, `the three vouchers signed are booked as spent though the seller confirmed none: ${JSON.stringify(info.outsideSellers.caps.perDay)}`);
+        const rows = receipts(dir);
+        const close = rows.find((r) => r.verdict === "channel-close-pending");
+        ok(close && Number(close.amount) === Number(PRICE * 3n) && !rows.some((r) => r.verdict === "channel-closed"), `the close is recorded pending at the total signed, not closed on the seller's word: ${rows.map((r) => r.verdict).join(",")}`);
+        console.log("sessions: a lying seller's vouchers are booked as spent at the close ✓");
+      } finally { await c.close().catch(() => {}); liar.held = null; }
+    }
+
+    // 9) A close the chain does not show keeps the rest of the deposit held;
+    //    released once the chain shows the channel closed. In process, so the
+    //    idle close is short and the caps can be read directly.
+    {
+      liar.strip = false; liar.swallowClose = true; liar.captured = null; liar.held = null;
+      const { createPayAny } = await import("./pay-any.js");
+      const { OutsideCaps } = await import("./outside-caps.js");
+      const dir = tmp();
+      const cap = usd(PRICE * 4n);
+      const env = { AGENT402_ALLOW_PRIVATE_URLS: "1", AGENT402_TELEMETRY: "off", AGENT402_OUTSIDE_SESSIONS: "prefer", AGENT402_OUTSIDE_AUTO_USD: "5", AGENT402_OUTSIDE_MAX_PER_SELLER_DAY: String(cap), AGENT402_OUTSIDE_MAX_PER_DAY: String(cap), AGENT402_TEMPO_RPC_URL: rpc.url };
+      const caps = new OutsideCaps({ file: join(dir, "spend.json"), env });
+      const account = privateKeyToAccount(generatePrivateKey());
+      let general = 100;
+      const p = createPayAny({ base: SERVICE, fetchImpl: fetch, dir, env, caps, wallets: { evm: true, solana: false }, registerSchemes: async () => {}, generalAllowance: () => general, onSpent: (u) => { general -= u; }, sessions: { account: async () => account, rpcUrl: rpc.url }, sessionIdleMs: 300, sessionCloseRecheckMs: 3_600_000 });
+      const pf = () => p.payFetch({ url: LIAR, method: "POST", body: BODY });
+      const seller = { payTo: PAYEE, host: new URL(LIAR).host };
+      try {
+        const a = await pf();
+        ok(a.status === "paid" && a.session?.opened === true && a.session.depositUsd === cap, `a served call on a $${cap} deposit: ${JSON.stringify(a).slice(0, 300)}`);
+        const id = a.session.channelId;
+        ok(await until(() => receipts(dir).some((r) => r.verdict === "channel-close-pending")), "the idle close is sent and, with the chain showing the channel open, recorded pending");
+        ok(chain.channel(id).deposit === PRICE * 4n, "control: the chain still holds the whole deposit");
+        ok(Math.abs(caps.leftFor(seller) - 0) < 1e-9, `the rest of the deposit stays held against the caps while the close is pending (left ${caps.leftFor(seller)})`);
+        const refused = await pf();
+        ok(refused.status === "refused" && /less than one call/.test(refused.message || ""), `no new channel while the remainder is held: ${refused.message}`);
+        const status = await flushClose();
+        ok(status >= 200 && status < 300 && await until(() => chain.channel(id).deposit === 0n), `the seller's close reaches the chain (${status})`);
+        const b = await pf();
+        ok(b.status === "paid" && b.session?.opened === true && Math.abs(b.session.depositUsd - usd(PRICE * 3n)) < 1e-9, `once the chain shows the channel closed, the rest of the deposit is released and a new channel opens with it: ${JSON.stringify(b).slice(0, 300)}`);
+        ok(receipts(dir).some((r) => r.verdict === "channel-closed" && r.transaction === id), "the receipts log records the close once the chain shows it");
+        console.log("sessions: a close the chain does not show keeps the remainder held until it does ✓");
+      } finally { liar.swallowClose = false; await p.closeSessions().catch(() => {}); }
+    }
+  } finally { proxy.close(); }
 } finally {
   await rig.stop().catch(() => {});
   await rpc.close().catch(() => {});
