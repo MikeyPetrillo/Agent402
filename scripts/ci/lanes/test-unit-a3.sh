@@ -115,6 +115,7 @@ t node scripts/test-ownership-statement.js
 t env AGENT402_SHOW_ROUTER=1 node scripts/test-listing-text-serve.js
 # Seller text reaches agents only inside the sellerProvided envelope on every surface (rows, detail, snapshot, MPP, sellers.list fenced text, decide prompts)
 t env AGENT402_SHOW_ROUTER=1 node scripts/test-seller-provided-envelope.js
+t node scripts/test-router-envelope-readback.js
 # No seller-text screen (aim, name, address, listing, MPP) holds the loop on 1,990 to 100,000-character hostile text, ASCII or not (offline)
 t node scripts/test-redos-seller-text.js
 # Every public reader of seller text serves it screened: one set of hostile sellers in every store, then every public GET route in the source, the seller tools and sellers.list (boots a server)
