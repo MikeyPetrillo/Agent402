@@ -31,6 +31,8 @@ t node scripts/test-sponsored-listing.js
 t node scripts/test-sponsored-listing-serve.js
 # Sponsored first call on credits, booted paid: the first call is waived (no debit, no hold, budget drawn once) whether the sponsored close or the credits gate hears the end first; the second call is debited
 t node scripts/test-sponsored-credits-serve.js
+# Sponsored credits budget on a disputed key: settled by the dispute, never booked or kept owed; refunded or disabled keys stay owed (real credits store, offline)
+t node scripts/test-sponsored-disputed-budget.js
 # Seller lookup on /api/find, /.well-known/search, catalog.find and catalog.search: a seller's name, host or payTo gets a seller block (listed or not, verdict link, how to list) and records no wish; tool queries unchanged (offline + booted)
 t node scripts/test-seller-lookup.js
 # /openapi.json coverage (every CATALOG tool has a path + operationId + x-price)

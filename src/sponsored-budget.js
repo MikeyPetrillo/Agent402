@@ -11,9 +11,14 @@
 //     refund ledger (network "card", evidence `sponsored:<id>`) with its due
 //     date CARD_REFUND_DAYS after the end, read by the refund alarm like every
 //     other owed row and repaid by a person through the card processor. A
-//     credits key that cannot take the budget back (refunded, disputed,
-//     disabled) is booked owed the same way (network "credits", payer the key
-//     id), for the operator's credits repay.
+//     credits key that cannot take the budget back (its purchase refunded, or
+//     the key disabled) is booked owed the same way (network "credits", payer
+//     the key id), for the operator's credits repay.
+//   - A key whose purchase is disputed is the exception: the dispute settles
+//     that money, so its budget is never owed again. The close books nothing
+//     (state "dispute-settled"), and a row booked owed before the dispute came
+//     is voided by `voidDisputedBudgetOwed` (the same minute job), so neither
+//     the refund alarm nor a repay reads it as owed.
 
 export const CARD_REFUND_DAYS = 30;
 export const SPONSORED_REFUND_SLUG = "sponsored-listing";
@@ -62,6 +67,7 @@ export async function closeCampaignBudget(c, { credits, recordOwed, now = Date.n
   if (method === "credits" && typeof credits?.returnCampaignFunds === "function") {
     const r = await credits.returnCampaignFunds(c.funding.reference, { campaign: c.id, usd });
     if (r && !r.refused) return { method, usd, state: "returned", at };
+    if (r?.reason === "disputed") return { method, usd, state: "dispute-settled", at };
   }
   const ended = Date.parse(String(c.endedAt || "")) || now;
   const dueBy = new Date(ended + CARD_REFUND_DAYS * DAY_MS).toISOString();
@@ -75,4 +81,23 @@ export async function closeCampaignBudget(c, { credits, recordOwed, now = Date.n
   });
   if (v !== "minted" && v !== "exists") throw err(503, "the refund ledger did not take the unspent budget; the next close tries again");
   return { method, usd, state: "owed", evidence: budgetEvidence(c.id), dueBy, at };
+}
+
+export const DISPUTE_SETTLED_NOTE = "unspent sponsored budget on a credits key whose purchase is disputed: settled by the dispute, not repaid";
+
+/**
+ * A credits campaign whose unspent budget was booked owed, on a key whose
+ * purchase is now disputed: the owed row is voided (an OWED row only, by its
+ * evidence), so the budget is not repaid on top of the dispute. Returns true
+ * when a row was voided, false otherwise. `voidOwed` is the refund ledger's
+ * voidOwedOnClaim; `credits.campaignKeyDisputed` reads the key; `rowOf` (the
+ * ledger's refundByEvidence), when given, skips a row no longer owed before
+ * the key is read, so a settled campaign costs the minute job no key read.
+ */
+export async function voidDisputedBudgetOwed(c, { credits, voidOwed, rowOf = null }) {
+  if (!c || c.funding?.method !== "credits" || c.budgetClose?.state !== "owed") return false;
+  if (typeof rowOf === "function") { const row = await rowOf(budgetEvidence(c.id)); if (row && row.status !== "owed") return false; }
+  if (typeof credits?.campaignKeyDisputed !== "function" || typeof voidOwed !== "function") return false;
+  if ((await credits.campaignKeyDisputed(c.funding.reference)) !== true) return false;
+  return (await voidOwed(budgetEvidence(c.id), DISPUTE_SETTLED_NOTE)) === true;
 }

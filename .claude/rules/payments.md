@@ -997,7 +997,10 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   budget is taken off its key at create (`fundCampaign` in `src/credits.js`, once per campaign, given back if the store
   write fails), and when an ended campaign has no call in flight (`/end`, else the minute job) the unspent part goes back
   to that key (`returnCampaignFunds`), or, for a card budget or a key that cannot take it, is booked owed in the refund
-  ledger (network `card` or `credits`, evidence `sponsored:<id>`), read by the refund alarm and repaid by a person. An
+  ledger (network `card` or `credits`, evidence `sponsored:<id>`), read by the refund alarm and repaid by a person. A
+  credits key whose purchase is disputed (open, in review or lost: `campaignKeyDisputed`) is never owed it: the close books
+  nothing (`dispute-settled`) and the minute job voids a row booked before the dispute (`voidDisputedBudgetOwed`;
+  `scripts/test-sponsored-disputed-budget.js`). An
   advertiser's records are deleted `ADVERTISER_RECORD_KEEP_YEARS` (7) after its campaign ends (`pruneCampaigns`, daily,
   also with the switch off). Suites:
   `scripts/test-sponsored-listing.js`, `scripts/test-sponsored-credits-serve.js` (a booted paid credits call, both

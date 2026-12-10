@@ -2268,6 +2268,13 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   // records each campaign it funded (`campaignFunds`) in the same write as the
   // money, so a retry or another replica never moves it twice.
   const campaignRefusal = (rec) => (rec.refundRequest && rec.refundRequest.state !== "returned" ? "refunded" : disputeHolds(rec) ? "disputed" : rec.disabled ? rec.disabledReason || "operator" : null);
+  // A purchase on this key is disputed: a dispute open, closed with an outcome
+  // a person has not resolved, or lost, or the key frozen for a dispute by an
+  // older build. The card network settles such money through the dispute, so a
+  // campaign budget it funded is never owed back on top of it (src/sponsored-budget.js).
+  const purchaseDisputed = (rec) => disputeHolds(rec)
+    || Object.values(disputesOf(rec)).some((d) => d && d.outcome === "lost")
+    || (rec.disabled === true && rec.disabledReason === "disputed");
   async function fundCampaign(keyId, { campaign, usd }) {
     const micro = usdToMicro(usd), hash = await keyHashById(String(keyId || ""));
     if (typeof campaign !== "string" || !campaign || !(micro > 0)) return { refused: "a campaign and an amount are required" };
@@ -2295,9 +2302,12 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       if (!f) return { result: { refused: "that key did not fund this campaign" } };
       if (f.r != null) return { result: { keyId, amountUsd: (Number(f.r) || 0) / 1e6, balanceUsd: rec.balanceMicro / 1e6, alreadyReturned: true } };
       if (micro > (Number(f.m) || 0)) return { result: { refused: "more than the campaign took from that key" } };
+      // A disputed purchase is named first (`reason`, a value the budget close
+      // reads): the dispute settles that money, whatever else holds the key.
+      if (purchaseDisputed(rec)) return { result: { refused: "that key cannot take the budget back (disputed)", reason: "disputed" } };
       // A key its holder revoked still holds a refundable balance.
       const why = campaignRefusal(rec) === "revoked" ? null : campaignRefusal(rec);
-      if (why) return { result: { refused: `that key cannot take the budget back (${why})` } };
+      if (why) return { result: { refused: `that key cannot take the budget back (${why})`, reason: why } };
       rec.balanceMicro += micro;
       rec.campaignFunds = { ...rec.campaignFunds, [campaign]: { ...f, r: micro, rAt: new Date(now()).toISOString() } };
       note(rec, { k: "campaign-return", m: micro });
@@ -3807,6 +3817,12 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   }
   // Whether a key id is switched off (any cause), read from the store by its
   // index: { found, disabled, reason }. The child-safety operator view reads it.
+  /** Whether a purchase on this credits key is disputed (purchaseDisputed):
+   *  true, false, or null when no key has that id. */
+  async function campaignKeyDisputed(keyId) {
+    const hit = (await keysByKeyId(String(keyId || "")))[0];
+    return hit ? purchaseDisputed(hit.rec) : null;
+  }
   async function keyDisabledById(keyId) {
     const hit = (await keysByKeyId(keyId))[0];
     return hit ? { found: true, disabled: hit.rec.disabled === true, reason: hit.rec.disabled ? hit.rec.disabledReason || null : null } : { found: false, disabled: false, reason: null };
@@ -3872,5 +3888,5 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     return { due, reduced, removed };
   }
 
-  return { pruneRetention, migrateBuyerDigests: () => (usePg ? readyP().then(migrateBuyerDigestsPg) : migrateBuyerDigestsFile()), endRun, authorizeGrant, grantSpentToday, grantAccount, sessionOwner, emailOfKey, refundsOwedWord, createCheckout, createTopupCheckout, claim, authorize, settle, release, charge, balance, balanceRecords, balanceRecordsShared, remitDormant, repayDebt, fundCampaign, returnCampaignFunds, windDownPlan, windDownRefund, windDownSettle, status, setDisabled, disableByPaymentIntent, enableByPaymentIntent, gate, keyIdOf, balanceById, keyDisabledById, billingByKeyId, chargesBetween, refusalsToRefund, markRefusalRefunded, taxIdUpdated, requestRefund, refundRequestsOwed, settleRefund, noteBadKey, balancesForEmail, historyFor, spendView, requestRefundFor, issueNewKey, setLowNotice, fraudWarning, approveFraudRefund, fraudReviews, disputeClosed, disputeLostByPaymentIntent, disputesToReview, resolveDispute, revokeByKey, revokeFor, setLimits, notePaymentFailed, sourceTag, badKeyHeld, badKeyRetryAfter, failedLookup, _internals: { boughtInDayCents, refuseAndRefund, refuseSession, purchasesIn, failNextRefusalWrites: (n) => { refusalWriteFailures = Math.max(0, Number(n) || 0); }, heldLocally: (id) => heldRefusals.has(String(id)) }, badKeyStats: () => ({ ...badKeyStats, clientsTracked: badKeys.size }), _dir: dir, ready: () => readyP(), sweepAbandonedHolds, sweepReveals, backend: usePg ? "pg" : "file" };
+  return { pruneRetention, migrateBuyerDigests: () => (usePg ? readyP().then(migrateBuyerDigestsPg) : migrateBuyerDigestsFile()), endRun, authorizeGrant, grantSpentToday, grantAccount, sessionOwner, emailOfKey, refundsOwedWord, createCheckout, createTopupCheckout, claim, authorize, settle, release, charge, balance, balanceRecords, balanceRecordsShared, remitDormant, repayDebt, fundCampaign, returnCampaignFunds, campaignKeyDisputed, windDownPlan, windDownRefund, windDownSettle, status, setDisabled, disableByPaymentIntent, enableByPaymentIntent, gate, keyIdOf, balanceById, keyDisabledById, billingByKeyId, chargesBetween, refusalsToRefund, markRefusalRefunded, taxIdUpdated, requestRefund, refundRequestsOwed, settleRefund, noteBadKey, balancesForEmail, historyFor, spendView, requestRefundFor, issueNewKey, setLowNotice, fraudWarning, approveFraudRefund, fraudReviews, disputeClosed, disputeLostByPaymentIntent, disputesToReview, resolveDispute, revokeByKey, revokeFor, setLimits, notePaymentFailed, sourceTag, badKeyHeld, badKeyRetryAfter, failedLookup, _internals: { boughtInDayCents, refuseAndRefund, refuseSession, purchasesIn, failNextRefusalWrites: (n) => { refusalWriteFailures = Math.max(0, Number(n) || 0); }, heldLocally: (id) => heldRefusals.has(String(id)) }, badKeyStats: () => ({ ...badKeyStats, clientsTracked: badKeys.size }), _dir: dir, ready: () => readyP(), sweepAbandonedHolds, sweepReveals, backend: usePg ? "pg" : "file" };
 }

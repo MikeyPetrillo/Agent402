@@ -712,7 +712,7 @@ import { installEgressMeter, egressReport, setEgressOutcomeObserver } from "./eg
 import { acpFeed, acpManifest } from "./acp.js";
 import { findTools, findRelatedSellers, markWeakMatches, markMissRows, FIND_TOP_MAX } from "./find.js";
 import { sponsoredListingsEnabled, createSponsorStore, sponsoredEnvelope, sponsoredOptOut, sponsorableRefusal, parseCampaign, claimSponsoredFirstCall, finishSponsoredFirstCall, sponsoredReport, SPONSORED_POLICY_PATH, ADVERTISING_TERMS_PATH } from "./sponsored-listing.js";
-import { fundCampaignBudget, undoCampaignBudget, closeCampaignBudget } from "./sponsored-budget.js";
+import { fundCampaignBudget, undoCampaignBudget, closeCampaignBudget, voidDisputedBudgetOwed } from "./sponsored-budget.js";
 import { domainPublishesRecord } from "./sponsored-domain.js";
 import { sponsoredPayerVerified } from "./charge-waiver.js";
 import { sponsoredPolicyPage, advertisingTermsPage } from "./sponsored-listing-copy.js";
@@ -7924,6 +7924,9 @@ if (sponsoredListingsEnabled()) {
   setInterval(contained("sponsored-refresh", () => {
     sponsorStoreOf().refresh().then(async (b) => {
       for (const c of Object.values(b?.campaigns || {})) if (c.status === "ended" && !c.budgetClose && !(c.heldMicro > 0)) await closeSponsoredBudget(c).catch(() => null);
+      // A credits budget booked owed before its key's purchase was disputed is
+      // settled by the dispute: its owed row is voided, never repaid as well.
+      for (const c of Object.values(b?.campaigns || {})) if (c.budgetClose?.state === "owed" && c.funding?.method === "credits") await voidDisputedBudgetOwed(c, { credits: _credits, voidOwed: voidOwedOnClaim, rowOf: refundByEvidence }).catch(() => false);
     }).catch(() => {});
     const day = new Date().toISOString().slice(0, 10);
     if (day !== sponsorPrunedDay) { sponsorPrunedDay = day; Promise.all([sponsorStoreOf().pruneRedemptions(), sponsorStoreOf().pruneCampaigns()]).catch(() => { sponsorPrunedDay = ""; }); }
