@@ -40,6 +40,10 @@ const safeHref = (u) => (typeof u === "string" && /^https?:\/\//i.test(u) ? u : 
  * stay consecutive - no gap where our own row was removed. Adds avgTicket
  * and organic as computed display columns from the same three real fields
  * every row already carries; neither needs a new aggregation. */
+// A human page names a seller as it wrote its name (escaped), from the
+// seller-provided envelope; the agent-facing JSON's name is the host our crawl
+// verified, else the wallet.
+const humanRowName = (r) => (typeof r?.sellerProvided?.name === "string" && r.sellerProvided.name ? r.sellerProvided.name : r?.name);
 /** The board rows the table ranks: every snapshot row except the host's. */
 function boardWithoutHost(snapshot, walletAddress) {
   const board = Array.isArray(snapshot?.leaderboard) ? snapshot.leaderboard : [];
@@ -51,7 +55,7 @@ export function leaderboardChartHtml(snapshot, walletAddress) {
   const top = rankBy(boardWithoutHost(snapshot, walletAddress), "usd").slice(0, 10).filter((r) => Number(r.totalUsd) > 0).map(serveSellerRow);
   return barChart({
     label: "The top sellers by USDC settled in the window",
-    rows: top.map((r) => ({ label: r.name || `${String(r.wallet || "").slice(0, 6)}…${String(r.wallet || "").slice(-4)}`, value: Number(r.totalUsd), valueText: fmtUsd(Number(r.totalUsd)), href: safeHref(r.homepage) || undefined })),
+    rows: top.map((r) => ({ label: humanRowName(r) || `${String(r.wallet || "").slice(0, 6)}…${String(r.wallet || "").slice(-4)}`, value: Number(r.totalUsd), valueText: fmtUsd(Number(r.totalUsd)), href: safeHref(r.homepage) || undefined })),
   });
 }
 /** How many rows the table ranks from - the honest "of M". */
@@ -75,7 +79,7 @@ function rankedRows(snapshot, walletAddress, limit = HTML_ROWS) {
     const organicRaw = calls ? (buyers / calls) * 100 : 0;
     return {
       rank: String(r.rank ?? "").padStart(2, "0"),
-      name: r.name,
+      name: humanRowName(r),
       href: safeHref(r.homepage),
       wallet: (Array.isArray(r.wallets) && r.wallets[0]) || r.wallet || "",
       usd: fmtUsd(total),
@@ -105,7 +109,9 @@ export function solanaSectionHtml(sol) {
   const rows = sol.rows.filter((r) => !r.self && transfersOf(r) > 0).slice(0, SOLANA_ROWS).map(serveSellerRow);
   const hostOf = (u) => { try { return new URL(u).host; } catch { return String(u || ""); } };
   const body = rows.length ? rows.map((r, i) => {
-    const origins = Array.isArray(r.origins) ? r.origins : [];
+    // A human page lists the verified origins and then the ones the listings
+    // name (from the envelope), each escaped.
+    const origins = [...(Array.isArray(r.origins) ? r.origins : []), ...(Array.isArray(r.sellerProvided?.origins) ? r.sellerProvided.origins : [])];
     const href = safeHref(origins[0]);
     const first = origins[0] ? hostOf(origins[0]) : "";
     const more = origins.length > 1 ? ` +${origins.length - 1}` : "";

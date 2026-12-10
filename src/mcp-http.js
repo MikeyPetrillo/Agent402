@@ -2222,8 +2222,8 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
           board = board.slice().sort((a, b) => sort === "usd"
             ? ((b.d7?.volumeUsdc || 0) - (a.d7?.volumeUsdc || 0)) || (b.transfers - a.transfers)
             : ((b.d7?.transfers || 0) - (a.d7?.transfers || 0)) || (b.transfers - a.transfers)).slice(0, limit);
-          // Seller-written names are cleaned and capped at serve time, and a
-          // name that trips the listing screen is replaced and marked.
+          // Each seller is named by the host we probed; its own name rides in
+          // sellerProvided (src/listing-text.js serveSellerRow).
           const rows = board.map((r, i) => {
             const sellers = (r.sellers || []).map(serveSellerRow);
             const named = r.self ? null : joinSellerNamesForServe(sellers);
@@ -2280,9 +2280,10 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
           // row (matching WALLET_ADDRESS) is read through the same screen.
           const rows = board.map((r) => {
             const isSelf = self && (r.wallet || "").toLowerCase() === self;
-            // Seller-written name: cleaned and capped at serve time, replaced
-            // and marked when it trips the listing screen.
-            const s = serveSellerRow(r);
+            // An outside row is named by the host our crawl verified for its
+            // wallet (else the wallet); its own name rides in sellerProvided.
+            // Our own row keeps its name.
+            const s = serveSellerRow(isSelf ? { ...r, self: true } : r);
             return {
               rank: r.rank,
               name: s.name,

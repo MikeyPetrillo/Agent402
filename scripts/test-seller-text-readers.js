@@ -143,13 +143,40 @@ try {
   for (const [path, body] of raw) { const i = body.toLowerCase().indexOf(MARK); console.error(`  ${path}: ...${body.slice(Math.max(0, i - 160), i + 60).replace(/\s+/g, " ")}...`); }
   ok(raw.length === 0, `no public reader serves seller text raw (${held.size} answers read${raw.length ? `; raw on ${raw.map(([p]) => p).join(", ")}` : ""})`);
 
-  // --- the control: the honest seller is served as written on the same surfaces ---
-  const LISTS = ["/api/index?limit=250", "/api/index/tools?limit=500", "/api/leaderboard", "/api/mpp-index", "/api/mpp-leaderboard", `/api/route?q=${q}&include=external&top=25`, "/api/x402-trending?include=all&limit=50", "/api/x402-market-pulse?top=50",
-    "/leaderboard", "/marketplace?all=1", "/mpp-marketplace", "/api/index?seller=quillfeather.example", "/api/x402/seller-trust?origin=quillfeather.example", ...[...held.keys()].filter((k) => k.startsWith("POST /mcp") || k.includes('"quillfeather.example"'))];
-  for (const p of LISTS) ok((held.get(p) || "").includes(GOOD), `${p.slice(0, 120)} lists the honest seller by name${(held.get(p) || "").includes(GOOD) ? "" : `: ${(held.get(p) || "(not read)").slice(0, 200)}`}`);
-  for (const p of ["/api/index?limit=250", "/api/index?seller=quillfeather.example", `/api/route?q=${q}&include=external&top=25`]) ok((held.get(p) || "").split('"').some((v) => v === "https://quillfeather.example/about"), `${p} serves its homepage as written`);
+  // --- the control: the honest seller is listed on the same surfaces ---------
+  // Envelope only: on an agent-facing JSON answer the honest seller's own words
+  // (its name, its homepage) appear only inside a sellerProvided envelope, and
+  // its visible fields carry the values we built. A human page shows its name.
+  const JSON_LISTS = ["/api/index?limit=250", "/api/index/tools?limit=500", "/api/leaderboard", "/api/mpp-index", "/api/mpp-leaderboard", `/api/route?q=${q}&include=external&top=25`, "/api/x402-trending?include=all&limit=50", "/api/x402-market-pulse?top=50",
+    "/api/index?seller=quillfeather.example", "/api/x402/seller-trust?origin=quillfeather.example", ...[...held.keys()].filter((k) => k.startsWith("POST /mcp") || k.includes('"quillfeather.example"'))];
+  // Every string in an answer outside any sellerProvided object, and every one inside.
+  const strings = (v, inside, out) => {
+    if (typeof v === "string") { out[inside ? "inside" : "outside"].push(v); return out; }
+    if (Array.isArray(v)) { for (const x of v) strings(x, inside, out); return out; }
+    if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) strings(x, inside || k === "sellerProvided", out);
+    return out;
+  };
+  // An MCP answer is read as its structured content (its text is the same JSON
+  // fenced under a fixed lead line).
+  const parsed = (p) => {
+    const body = held.get(p) || "";
+    let v = null;
+    try { v = JSON.parse(body); } catch { try { v = JSON.parse(body.split("\n").find((l) => l.startsWith("data:"))?.slice(5) || ""); } catch { return null; } }
+    return v && v.jsonrpc ? v.result?.structuredContent ?? null : v;
+  };
+  for (const p of JSON_LISTS) {
+    const v = parsed(p);
+    const s = v ? strings(v, false, { inside: [], outside: [] }) : null;
+    ok(s && s.inside.some((x) => x.includes(GOOD)), `${p.slice(0, 120)} carries the honest seller's own name in sellerProvided`);
+    ok(s && !s.outside.some((x) => x.includes(GOOD) || x.includes("quillfeather.example/about")), `${p.slice(0, 120)}: the honest seller's own words are in no visible field${s ? ` (${s.outside.filter((x) => x.includes(GOOD) || x.includes("quillfeather.example/about")).join(" | ").slice(0, 200)})` : ""}`);
+  }
+  for (const p of ["/leaderboard", "/marketplace?all=1", "/mpp-marketplace"]) ok((held.get(p) || "").includes(GOOD), `${p} (a human page) lists the honest seller by its own name, escaped`);
+  for (const p of ["/api/index?limit=250", "/api/index?seller=quillfeather.example"]) {
+    const s = strings(parsed(p), false, { inside: [], outside: [] });
+    ok(s.inside.includes("https://quillfeather.example/about") && !s.outside.includes("https://quillfeather.example/about"), `${p} carries the seller's homepage in sellerProvided only`);
+  }
   const tagged = JSON.parse(held.get("/api/leaderboard?include=all&top=50")).leaderboard;
-  ok(tagged.filter((r) => r.contentFinding === "instruction-phrase" && r.untrustedContent === true).length === kinds.length && !tagged.find((r) => r.name?.includes(GOOD)).untrustedContent, "/api/leaderboard marks each flagged name and no honest one");
+  ok(tagged.filter((r) => r.contentFinding === "instruction-phrase" && r.untrustedContent === true).length === kinds.length && !tagged.find((r) => r.sellerProvided?.name?.includes(GOOD)).untrustedContent, "/api/leaderboard marks each flagged name and no honest one");
 } finally { await srv.stop(); }
 
 // --- a tool that reads a seller store is one of the tools read above ---------

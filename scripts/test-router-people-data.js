@@ -240,10 +240,10 @@ const pool = await import("../src/router-pool.js");
   const ctx = { baseUrl: "https://agent402.tools", catalog: {}, prices: {}, network: "base", toolCount: 0, walletName: "agent402.base.eth" };
   const q = (query) => xi.routeQuery({ query, top: 10, include: "external", ...ctx });
   const people = q("people search person lookup");
-  ok(people.results.every((r) => !/people-search|person-lookup/.test(r.slug)), `routeQuery never ranks a people-search route (${people.results.map((r) => r.slug).join(", ") || "none"})`);
+  ok(people.results.every((r) => !/people-search|person-lookup/.test(r.sellerProvided?.slug ?? r.slug)), `routeQuery never ranks a people-search route (${people.results.map((r) => r.sellerProvided?.slug ?? r.slug).join(", ") || "none"})`);
   ok(people.categoryExcluded === 2, `...and counts the matching routes it left out (categoryExcluded ${people.categoryExcluded})`);
   const firms = q("company enrichment");
-  ok(firms.results.some((r) => r.seller === ORIGIN && r.slug === "company-enrich") && firms.results.some((r) => r.seller === "https://firmo.example"), "the same seller's company-enrichment route is still ranked");
+  ok(firms.results.some((r) => r.seller === ORIGIN && (r.sellerProvided?.slug ?? r.slug) === "company-enrich") && firms.results.some((r) => r.seller === "https://firmo.example"), "the same seller's company-enrichment route is still ranked");
   ok(firms.categoryExcluded === undefined, "an answer with nothing left out carries no categoryExcluded field");
   // The memo path (one /api/route call scores once for its page and its shortlist) keeps the count.
   const memo = {};
@@ -338,8 +338,8 @@ const pool = await import("../src/router-pool.js");
     const dr = await fetch(`${base}/api/index?seller=${encodeURIComponent(ORIGIN)}`);
     const detail = dr.ok ? await dr.json() : null;
     ok(detail && detail.origin === ORIGIN && detail.tools?.length === 2, "the seller is listed with both routes on /api/index?seller=");
-    const pRow = detail.tools.find((t) => t.slug === "people-search");
-    const cRow = detail.tools.find((t) => t.slug === "company-enrich");
+    const pRow = detail.tools.find((t) => (t.sellerProvided?.slug ?? t.slug) === "people-search");
+    const cRow = detail.tools.find((t) => (t.sellerProvided?.slug ?? t.slug) === "company-enrich");
     ok(pRow && pRow.routerDispatchEligible === false && pRow.routerDispatchReason === "category_excluded" && pRow.routerDispatchByChain?.base?.reason === "category_excluded", `the people-search row shows category_excluded (${JSON.stringify(pRow?.routerDispatchByChain)})`);
     ok(cRow && cRow.routerDispatchEligible === true && cRow.routerDispatchByChain?.base?.eligible === true, `the company-enrichment row of the same seller is eligible (${JSON.stringify(cRow?.routerDispatchByChain)})`);
     ok(detail.legend?.routerDispatchReason?.category_excluded === DISPATCH_REASONS.category_excluded, "the legend served beside the rows explains category_excluded");
@@ -351,7 +351,7 @@ const pool = await import("../src/router-pool.js");
     ok(cRow && cRow.executeVia !== undefined && cRow.executeViaCallableNow === true && cRow.executeViaWhenEligible === undefined, "control: the eligible row of the same seller carries executeVia, callable now");
     const ur = await fetch(`${base}/api/index?seller=${encodeURIComponent(UNPROVEN)}`);
     const uDetail = ur.ok ? await ur.json() : null;
-    const uRow = uDetail?.tools?.find((t) => t.slug === "forecast-pro");
+    const uRow = uDetail?.tools?.find((t) => (t.sellerProvided?.slug ?? t.slug) === "forecast-pro");
     ok(uRow && uRow.routerDispatchEligible === false && uRow.routerDispatchReason !== "category_excluded" && uRow.executeViaLane === undefined && notNow(uRow), `a row not eligible for another reason (${uRow?.routerDispatchReason}) carries no executeVia either (${JSON.stringify({ executeVia: uRow?.executeVia, executeViaWhenEligible: uRow?.executeViaWhenEligible, executeViaCallableNow: uRow?.executeViaCallableNow })})`);
 
     // /api/route: never ranked; the business route is.
@@ -363,7 +363,7 @@ const pool = await import("../src/router-pool.js");
     }, { stepMs: 500 });
     ok(people && !(people.results || []).some((r) => r.slug === "people-search") && people.categoryExcluded >= 1, `/api/route answers inside the 60 s deadline, never ranks the people-search route and says one was left out (categoryExcluded ${people?.categoryExcluded})`);
     const firms = await (await fetch(`${base}/api/route?q=${encodeURIComponent("company enrichment")}&include=external&top=10`)).json();
-    const fRow = (firms.results || []).find((r) => r.seller === ORIGIN && r.slug === "company-enrich");
+    const fRow = (firms.results || []).find((r) => r.seller === ORIGIN && (r.sellerProvided?.slug ?? r.slug) === "company-enrich");
     ok(fRow && fRow.routerDispatchEligible === true && fRow.executeViaCallableNow === true, "/api/route ranks the same seller's company-enrichment route as callable now");
 
     // The seller's own report reads the same per-route verdicts.

@@ -18,7 +18,7 @@ import { validateParams, pruneParams, skeletonParams } from "../../src/decide/pa
 import { DEPTHS } from "../../src/decide/config.js";
 import { opaqueInputs } from "../../src/decide/tool-rows.js";
 import { SETTLE_FIRST_TEXT } from "../../src/settle-first-copy.js";
-import { readsAsSellerName, sellerProvided } from "../../src/listing-text.js";
+import { neutralToolLabel, neutralPath, sellerProvided } from "../../src/listing-text.js";
 
 const DEFAULT_LATENCY_MS = { firstParty: 1500, thirdParty: 4000 };
 const WHOLE_TASK_FIT = 0.85;
@@ -101,16 +101,29 @@ export function parseDecideInput(b) {
 /** How a reason (`why`) names a tool: our own tool by its slug, an outside
  *  one by its row id, so no seller-written word reaches a field of ours. */
 export const whyLabel = (t) => (t?.firstParty ? t.slug || t.id : `tool ${t?.id}`);
-/** An outside tool's name as the plan's name field carries it: as written,
- *  unless it does not read as a name (readsAsSellerName, the full name screen:
- *  aimed at a seller, addressed to the reader or to agents), when the endpoint
- *  stands in; the name itself rides in the tool's seller-provided envelope. */
-export const outsideName = (row) => (typeof row.name === "string" && !readsAsSellerName(row.name, { own: [row.endpoint, row.seller].filter((x) => typeof x === "string") }) ? row.endpoint || null : row.name);
+// The path of an outside tool's endpoint (the address the index crawled).
+const endpointPath = (row) => { try { return new URL(String(row?.endpoint)).pathname; } catch { return null; } };
+/** An outside tool's name as the plan's name field carries it: never the
+ *  seller's words, always a label we build from its method and the path of
+ *  its endpoint ("POST /v1/convert"), else the endpoint; the seller's own name
+ *  rides in the tool's seller-provided envelope. */
+export const outsideName = (row) => neutralToolLabel(row?.method, endpointPath(row)) || (typeof row?.endpoint === "string" ? row.endpoint : null);
+/** An outside tool's slug as the plan carries it: built from its endpoint's
+ *  path, never the seller's own identifier (which rides in the envelope). */
+export const outsideSlug = (row) => String(neutralPath(endpointPath(row)) || "").replace(/^\//, "").replace(/\//g, "-").slice(0, 120) || null;
+// An outside tool's input schema as the plan carries it: each property's type
+// and enum, never a description the seller wrote.
+const outsideSchema = (schema) => {
+  if (!schema || typeof schema !== "object" || !schema.properties || typeof schema.properties !== "object") return schema;
+  const properties = {};
+  for (const [k, v] of Object.entries(schema.properties)) { const { description: _seller, ...rest } = v && typeof v === "object" ? v : {}; properties[k] = rest; }
+  return { ...schema, properties };
+};
 function toolView(row, { routingFeePct }) {
   const fee = row.firstParty ? 0 : Math.round(row.priceUsd * routingFeePct / 100 * 1e6) / 1e6;
-  const env = row.firstParty ? null : sellerProvided({ name: row.name, description: row.description || null });
+  const env = row.firstParty ? null : sellerProvided({ name: row.name, description: row.description || null, slug: row.slug || null });
   return {
-    id: row.id, slug: row.slug, name: row.firstParty ? row.name : outsideName(row), seller: row.seller, firstParty: row.firstParty,
+    id: row.id, slug: row.firstParty ? row.slug : outsideSlug(row), name: row.firstParty ? row.name : outsideName(row), seller: row.seller, firstParty: row.firstParty,
     ...(env ? { sellerProvided: env } : {}),
     endpoint: row.endpoint, method: row.method,
     rail: row.rails.includes("x402") ? "x402" : row.rails[0], rails: row.rails, networks: row.networks,
@@ -120,7 +133,7 @@ function toolView(row, { routingFeePct }) {
     ...(row.executable === false
       ? { executeViaAgent402Usd: null, callDirectly: true }
       : { executeViaAgent402Usd: Math.round((row.priceUsd + fee) * 1e6) / 1e6 }),
-    inputSchema: row.inputSchema,
+    inputSchema: row.firstParty ? row.inputSchema : outsideSchema(row.inputSchema),
   };
 }
 

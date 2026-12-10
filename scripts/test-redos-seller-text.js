@@ -2,15 +2,17 @@
 // No seller-text screen may hold the event loop on long hostile seller text.
 // The sibling of scripts/test-redos-free-tier.js and
 // scripts/test-redos-request-headers.js: here the shapes are a seller's
-// listing fields, read by the aim and name screens of src/listing-text.js (and
-// its packaged copy) and by every serve-time reader that calls them (the x402
-// listing screen, the MPP index, a seller row, a seller name).
+// listing fields, read by the serve-time screens of src/listing-text.js (and
+// its packaged copy): the listing screen that withholds text from the
+// seller-provided envelope, the envelope itself, the neutral labels, and every
+// serve-time reader that calls them (the x402 listing screen, the MPP index, a
+// seller row, a seller name).
 //
 //   node scripts/test-redos-seller-text.js      (offline, no server)
 //   REDOS_SELLER_LENGTHS=1990,7990 node scripts/test-redos-seller-text.js   (local: named lengths only; refused under CI)
 //
-// HOW: each shape is filled to 1,990 characters (under the aim screen's read
-// cap, so every rule reads all of it), to 7,990 (under the listing screen's
+// HOW: each shape is filled to 1,990 characters (under the envelope's
+// description cap, so every rule reads all of it), to 7,990 (under the listing screen's
 // oversized bound) and to 50,000 and 100,000, in ASCII and outside it
 // (lookalike letters, width forms, a CJK stop, a Unicode hyphen). Each call is
 // timed on the ours clock (scripts/lib/ours-clock.js) after one warm call per
@@ -28,8 +30,6 @@ const { screenMppSellerForServe } = await import("../src/mpp-index.js");
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
 
-// The hosts the shapes name are indexed sellers, so every identity rule runs.
-for (const lt of [srcText, mcpText]) { const h = new lt.SellerHosts(); for (const o of ["https://a.bc", "https://b.ab"]) h.add(o); lt.registerSellerHosts(h); }
 const rep = (unit, n) => unit.repeat(Math.ceil(n / unit.length)).slice(0, n);
 const ORIGIN = "https://seller.example.test";
 // Shapes: dotted and hyphenated runs (a host the rules try from every
@@ -46,15 +46,15 @@ if (process.env.REDOS_SELLER_LENGTHS && process.env.CI) throw new Error("REDOS_S
 const LENGTHS = process.env.REDOS_SELLER_LENGTHS ? process.env.REDOS_SELLER_LENGTHS.split(",").map(Number).filter((n) => n > 0) : LENGTHS_ALL;
 const own = [ORIGIN];
 const READERS = {
-  "aimsAtSeller prose": (s) => srcText.aimsAtSeller(s, { prose: true, own }),
-  "aimsAtSeller name": (s) => srcText.aimsAtSeller(s, { own }),
-  "aimsAtSeller prose (packaged copy)": (s) => mcpText.aimsAtSeller(s, { prose: true, own }),
-  readsAsSellerName: (s) => srcText.readsAsSellerName(s, { own }),
-  addressAimsAtSeller: (s) => srcText.addressAimsAtSeller(`${ORIGIN}/${s}`),
+  listingFieldsFinding: (s) => srcText.listingFieldsFinding([s, s.slice(0, 200)]),
+  sellerProvided: (s) => srcText.sellerProvided({ name: s, description: s, tags: [s, s], url: `${ORIGIN}/${s}`, endpoints: [{ path: `/${s}`, payment: { [s.slice(0, 60).replace(/[^A-Za-z0-9_]/g, "_") || "k"]: s } }] }),
+  neutralToolLabel: (s) => srcText.neutralToolLabel("POST", `/${s.replace(/\s/g, "-")}`),
+  screenSellerUrlForServe: (s) => srcText.screenSellerUrlForServe(`${ORIGIN}/${s}`),
   screenSellerNameForServe: (s) => srcText.screenSellerNameForServe(s, "seller.example.test"),
-  serveSellerRow: (s) => srcText.serveSellerRow({ name: s, homepage: ORIGIN, url: `${ORIGIN}/${s}` }),
-  screenListingForServe: (s) => screenListingForServe({ name: s, description: s, category: s, tags: [s] }, { fallbackName: "/x", origin: ORIGIN }),
-  "screenListingForServe description": (s) => screenListingForServe({ name: "Weather", description: s, category: "data", tags: ["x"] }, { fallbackName: "/x", origin: ORIGIN }),
+  "screenSellerNameForServe (packaged copy)": (s) => mcpText.screenSellerNameForServe(s, "seller.example.test"),
+  serveSellerRow: (s) => srcText.serveSellerRow({ name: s, homepage: ORIGIN, url: `${ORIGIN}/${s}`, origin: ORIGIN, origins: [`${ORIGIN}/${s}`] }),
+  screenListingForServe: (s) => screenListingForServe({ name: s, description: s, category: s, tags: [s], route: "/x", method: "POST" }, { fallbackName: "/x", assigned: "weather" }),
+  "screenListingForServe description": (s) => screenListingForServe({ name: "Weather", description: s, category: "data", tags: ["x"] }, { fallbackName: "/x" }),
   screenMppSellerForServe: (s) => screenMppSellerForServe({ origin: ORIGIN, name: "Acme", description: s, tags: [s.slice(0, 200)], categories: [s.slice(0, 200)],
     endpoints: [{ method: "GET", path: "/x", description: s }] }),
 };
@@ -83,12 +83,14 @@ for (const n of LENGTHS) {
 }
 ok(slow.length === 0, `every seller-text screen reads ${LENGTHS.join(", ")}-character hostile text within ${limit.ms} ms (${OURS_READING}); worst ${worst.ms.toFixed(1)} ms (${worst.name}, ${JSON.stringify(worst.unit)} x ${worst.n})${slow.length ? `: ${slow.slice(0, 8).join("; ")}` : ""}`);
 
-// The cap the timing relies on: a field longer than the aim screen reads is
-// aimed, unread, and a description is served cut at that length.
-const long = rep("Forecasts. ", 50000);
-ok(srcText.AIM_READ_MAX === srcText.LISTING_DESCRIPTION_MAX && srcText.aimsAtSeller(long, { prose: true }) && srcText.aimsAtSeller(long)
-  && !srcText.readsAsSellerName(long) && mcpText.aimsAtSeller(long, { prose: true }),
-  "a field longer than AIM_READ_MAX reads as aimed without being read");
+// The caps the envelope holds: a description rides cut at
+// LISTING_DESCRIPTION_MAX, a name at NAME_CHARS_MAX, and a visible field never
+// carries either.
+const long = rep("Forecasts for any city. ", 2600);
+const served = screenListingForServe({ name: long.slice(0, 300), description: long, category: "weather", tags: ["forecast"] }, { fallbackName: "/x" });
+ok(!served.finding && Array.from(served.provided.description).length === srcText.LISTING_DESCRIPTION_MAX && Array.from(served.provided.name).length <= srcText.LISTING_NAME_MAX
+  && served.description === "" && served.name === "/x" && served.tags.length === 0,
+  "a long field rides in the envelope cut at its cap, and the visible fields carry none of it");
 
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -81,6 +81,11 @@ import { crawlIntervalLabel, discoveryIntervalLabel } from "./crawl-cadence.js";
 import { repoUrl } from "./repo-link.js";
 import { publicIndexChains, PUBLIC_INDEX_ANCHOR } from "./facilitator-public-index.js";
 import { BASE_NO_GAS_SENTENCE } from "./base-no-gas.js";
+
+// A human page names an outside seller as it wrote its name (escaped), from
+// the seller-provided envelope; the agent-facing JSON's displayName is the
+// host we crawled.
+const humanSellerName = (s) => (s && !s.local && typeof s.sellerProvided?.sellerName === "string" && s.sellerProvided.sellerName ? s.sellerProvided.sellerName : s?.displayName);
 /** The line under a chain page's H1: the network's name belongs to its owner,
  *  and Agent402 is independent of it. Stellar and Arc carry the sentences
  *  their owners publish for this purpose. */
@@ -786,7 +791,7 @@ export function sellerCardHtml(chainKey, seller, sel, activity, stat, payTo, win
     : (seller.originResponded === false ? "listed, unverified" : "unreachable");
   const firstSeen = (Array.isArray(activity?.buckets) ? activity.buckets.find((b) => Number(b.tx) > 0) : null)?.date || null;
   const host = String(sel.host || "");
-  const name = sel.name || seller.displayName || host;
+  const name = sel.name || humanSellerName(seller) || host;
   const cell = (label, value) => `<div style="padding:12px 14px;">
       <div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.08em;color:var(--on-panel-dim);">${label}</div>
       <div style="font-size:var(--fs-xl);font-weight:800;color:var(--on-panel-soft);margin-top:2px;font-variant-numeric:tabular-nums;">${value}</div></div>`;
@@ -1126,7 +1131,7 @@ function* marketPageChainSteps(chainKey, baseUrl, opts = {}) {
       // The seller's own display name and its paid-tool split, which the
       // card roster showed and the row keeps (the homepage link lives in the
       // selected seller's panel).
-      name: s.local ? null : (s.name || s.displayName || null),
+      name: s.local ? null : (s.name || humanSellerName(s) || null),
       paid: s.paidToolCount != null && s.paidToolCount !== s.toolCount ? Number(s.paidToolCount) : null,
     });
   }
@@ -1467,7 +1472,7 @@ function* marketPageAllSteps(baseUrl, { snapshot, leaderboardSnap, economySnap, 
     rowParts.push(`
     <div${rowData(s)} class="mlr-row ml-roster-compact"${s.local ? ' style="background:var(--card-zebra);"' : ""}>
       <div>
-        <a href="${safeHref(s.homepage)}" rel="noopener"${apiOriginTitle(s)} style="color:var(--ink);text-decoration:none;font-weight:700;">${esc(s.displayName)}</a>${s.local ? ' <span class="mlr-badge">THIS HOST</span>' : ""}${s.mpp === true ? ' <span class="mlr-mpp" title="Also reachable over the native MPP wire">MPP</span>' : ""}
+        <a href="${safeHref(s.homepage)}" rel="noopener"${apiOriginTitle(s)} style="color:var(--ink);text-decoration:none;font-weight:700;">${esc(humanSellerName(s))}</a>${s.local ? ' <span class="mlr-badge">THIS HOST</span>' : ""}${s.mpp === true ? ' <span class="mlr-mpp" title="Also reachable over the native MPP wire">MPP</span>' : ""}
         <div class="mlr-host" title="${esc(hostOf(s.homepage))}">${esc(hostOf(s.homepage))}</div>
       </div>
       <span style="font-family:var(--font-mono);font-size:var(--fs-sm);">${chainCell(s)}</span>

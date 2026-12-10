@@ -151,7 +151,7 @@ if (process.env.ROUTE_RETENTION_CHILD !== "1") {
     ok(cut1 > cut0 && keptN > 0 && keptN < ROWS, `the compare stops at its bound: ${keptN} rows kept, ${cut1 - cut0} stored uncompared`);
     ok(now.slice(keptN).every((t, i) => t !== prev[keptN + i]), "no row past the bound is kept: each is stored as the new row");
     await settle();
-    ok(xi.routeQuery({ query: "route 4999", top: 10, include: "external", ...ctx }).results.some((r) => r.seller === o && r.slug === "r-4999"), "...and the seller's last row, past the bound, is served");
+    ok(xi.routeQuery({ query: "route 4999", top: 10, include: "external", ...ctx }).results.some((r) => r.seller === o && (r.sellerProvided?.slug ?? r.slug) === "r-4999"), "...and the seller's last row, past the bound, is served");
     cache.delete(o); await settle();
   }
 

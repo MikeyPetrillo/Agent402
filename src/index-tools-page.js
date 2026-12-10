@@ -106,6 +106,12 @@ export const chipWorthy = (c) => /^[A-Za-z][A-Za-z0-9 &/_-]{2,}$/.test(String(c 
  *  rows are marked so the two can never be mistaken for each other. */
 function row(t) {
   const nets = (t.networks || []).length;
+  // A third-party row's name and description as the seller wrote them, from
+  // its seller-provided envelope (the JSON's visible fields are neutral); a
+  // human page shows them escaped.
+  const own = !t.ours && t.sellerProvided && typeof t.sellerProvided === "object" ? t.sellerProvided : {};
+  const name = typeof own.name === "string" && own.name ? own.name : t.name;
+  const description = typeof own.description === "string" ? own.description : String(t.description || "");
   const badge = t.ours
     ? `<span class="ix-badge ours" title="Operated and tested by Agent402">OURS</span>`
     : `<span class="ix-badge third" title="Operated by a third party. Not tested by Agent402.">3rd party</span>`;
@@ -117,9 +123,9 @@ function row(t) {
   return `<tr class="${t.ours ? "is-ours" : ""}">
   <td>
     ${badge}
-    <span class="ix-name">${esc(t.name)}</span>
-    ${t.described
-      ? `<span class="ix-desc">${esc(t.description.length > 220 ? t.description.slice(0, 220) + "\u2026" : t.description)}</span>`
+    <span class="ix-name">${esc(name)}</span>
+    ${t.described && description
+      ? `<span class="ix-desc">${esc(description.length > 220 ? description.slice(0, 220) + "\u2026" : description)}</span>`
       : `<span class="ix-nodesc">No description supplied by the seller.</span>`}
   </td>
   <td class="ix-seller">${sellerCell}<br><span class="ix-meth">${esc(t.method)} ${esc(t.route)}</span></td>

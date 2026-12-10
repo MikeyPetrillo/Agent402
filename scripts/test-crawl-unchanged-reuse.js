@@ -290,7 +290,7 @@ async function settle(o) {
   const after = query(); await drain();
   const r2 = idx._rowReuseStatsForTest();
   ok(r2.rowsDecorated > r1.rowsDecorated, "a row written in place is decorated again");
-  ok(idx.routeQuery({ query: "rewritten", top: 20, include: "external", ...ctx }).results.some((r) => r.seller === O && /rewritten/.test(String(r.description || ""))) || after.some((r) => /rewritten/.test(String(r.description || ""))), "and served as written");
+  ok(idx.routeQuery({ query: "rewritten", top: 20, include: "external", ...ctx }).results.some((r) => r.seller === O && /rewritten/.test(String(r.sellerProvided?.description || ""))) || after.some((r) => /rewritten/.test(String(r.sellerProvided?.description || ""))), "and served as written");
 }
 
 // ---- the fallback branch: an OpenAPI or /agents.json seller with no manifest --
