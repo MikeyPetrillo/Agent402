@@ -15,10 +15,15 @@ import { BARRED_OPEN_METEO_MODELS, BARRED_SATELLITE_DISKS } from "../barred-upst
 // ("[Contains modified] EUMETSAT [Meteosat/Metop] [data/product] [Year]"; SAF
 // products are Core, CC BY 4.0, arts. 5.1, 6.1 and 20), the CM SAF licence
 // ("copyright (year) EUMETSAT"), the LSA SAF data-access page ("Data source:
-// EUMETSAT LSA SAF, <product>"), DWD's CC BY 4.0 notice ("Source: Deutscher
+// EUMETSAT LSA SAF, <product>, <acronym>, <LSA id>"), DWD's CC BY 4.0 notice ("Source: Deutscher
 // Wetterdienst") and NOAA's open-data terms (attribution requested, no
 // endorsement implied). The year is the year of distribution.
 const YEAR = new Date().getUTCFullYear();
+
+// The LSA SAF data-access page's long form ("Data source: EUMETSAT LSA SAF,
+// <product>, <acronym>, <LSA id>"), with the product its radiation page
+// lists for both disks (the IODC product has no LSA id listed), and art. 6.3.
+const LSA_SAF_CREDIT = `Data source: EUMETSAT LSA SAF, MSG and MSG-IODC Total and Diffuse DSSF, MDSSFTD (LSA-207 over 0°), CC BY 4.0; contains modified EUMETSAT Meteosat product ${YEAR}.`;
 
 /** The farthest a place may lie from a geostationary satellite's sub-point,
  *  in degrees of arc, and still be inside its usable disk. */
@@ -49,7 +54,7 @@ export const CLEARED_SATELLITE_SOURCES = Object.freeze([
     subLon: 0,
     since: "2025-01-01",
     grid: Object.freeze({ latMin: -80, latMax: 80, lonMin: -80, lonMax: 80 }),
-    credit: `Data source: EUMETSAT LSA SAF, Down-welling Surface Short-wave radiation Flux (DSSF), CC BY 4.0; contains modified EUMETSAT Meteosat product ${YEAR}.`,
+    credit: LSA_SAF_CREDIT,
   }),
   Object.freeze({
     model: "eumetsat_lsa_saf_iodc",
@@ -57,7 +62,7 @@ export const CLEARED_SATELLITE_SOURCES = Object.freeze([
     subLon: 45.5,
     since: "2025-01-01",
     grid: Object.freeze({ latMin: -80, latMax: 80, lonMin: -40, lonMax: 120 }),
-    credit: `Data source: EUMETSAT LSA SAF, Down-welling Surface Short-wave radiation Flux (DSSF), CC BY 4.0; contains modified EUMETSAT Meteosat product ${YEAR}.`,
+    credit: LSA_SAF_CREDIT,
   }),
   Object.freeze({
     model: "noaa_goes19",
