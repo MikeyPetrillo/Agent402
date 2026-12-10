@@ -334,7 +334,7 @@ that payment directly to the seller: Agent402 does not receive, hold, transmit o
 is not a party to your purchase, which the seller's own terms govern. A payment on chain is final, and Agent402 cannot
 refund or reverse it; the refund terms below cover only payments made to Agent402. Seller checks, verdicts and the
 sanctions screen are information, not a promise about a seller's identity or delivery, and you decide whether to pay.
-Agent402 refuses to sign a payment to an address on the OFAC SDN list, and you are responsible for following the
+The local install refuses to sign a payment to an address our screen finds on the OFAC SDN list, and you are responsible for following the
 sanctions and other laws that apply to your payments. The default spend caps are a convenience you can change or turn
 off, and you are responsible for what your wallet signs. Credits and the hosted connector never pay another seller.</p>
 <h2 id="refunds">Refunds</h2>
