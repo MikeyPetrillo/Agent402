@@ -136,6 +136,10 @@ const ADDRESS_SHAPE = (caip, a) => (caip.startsWith("eip155:") ? /^0x[0-9a-fA-F]
  * @param {{ evm: boolean, solana: boolean }} d.wallets   which signers exist
  * @param {(client: any) => Promise<void>} d.registerSchemes  adds the wallet's signers to an x402Client
  * @param {() => number} d.generalAllowance  what the package's own caps still allow
+ * @param {(usd: number) => { allowance: number, release: (() => void) | null }} [d.reserveGeneral]
+ *   checks `usd` against the package's own caps and, when it fits, holds it in
+ *   flight in the same step (release() ends the hold); without it, holds are
+ *   kept here against generalAllowance
  * @param {(usd: number) => void} [d.onSpent]
  * @param {(usd: number, untilMs: number|null) => void} [d.onHeld]
  * @param {(host: string) => Promise<string[]>} [d.resolve]
@@ -341,6 +345,23 @@ export function createPayAny(d) {
     return { refusal: refused("mpp-unpayable", "No MPP offer in this 402 can be paid: pay.fetch pays a Tempo charge only in USDC.e on Tempo mainnet to one recipient, and a card charge only in US dollars through Link. Nothing was signed.") };
   }
 
+  // The package's own caps (budget, daily cap) are checked and held in one
+  // step, with no await between, and the hold lasts until the payment's
+  // outcome is booked (onSpent / onHeld) or it is refused, so parallel
+  // pay.fetch calls cannot each pass against the same allowance.
+  const localHolds = new Set();
+  function holdGeneral(usd) {
+    if (d.reserveGeneral) return d.reserveGeneral(usd);
+    let others = 0;
+    for (const h of localHolds) others += h.usd;
+    const allowance = Math.max(0, Number((d.generalAllowance() - others).toFixed(9)));
+    if (!(usd <= allowance + 1e-9)) return { allowance, release: null };
+    const h = { usd };
+    localHolds.add(h);
+    return { allowance, release: () => { localHolds.delete(h); } };
+  }
+  const packageCapRefusal = (chosen, allowance, view) => refused("package-cap", `Refused without paying: the payment asks ${money(chosen.usd)}, above the ${money(allowance)} this package's caps still allow (AGENT402_MAX_PER_CALL, AGENT402_BUDGET, AGENT402_MAX_USD_PER_DAY).`, view);
+
   async function payFetch(args = {}, { elicit = null } = {}) {
     let u;
     try { u = new URL(String(args.url || "")); } catch { return refused("bad-url", "url must be an absolute http or https address."); }
@@ -387,8 +408,15 @@ export function createPayAny(d) {
       if (!gate.approved) return gate;
     }
 
-    const general = d.generalAllowance();
-    if (chosen.usd > general + 1e-9) return refused("package-cap", `Refused without paying: the payment asks ${money(chosen.usd)}, above the ${money(general)} this package's caps still allow (AGENT402_MAX_PER_CALL, AGENT402_BUDGET, AGENT402_MAX_USD_PER_DAY).`, quoteView);
+    const held = holdGeneral(chosen.usd);
+    if (!held.release) return packageCapRefusal(chosen, held.allowance, quoteView);
+    try {
+      return await payHeld({ url, req, chosen, offer, own, seller, host, check, quoteView, general: held.allowance });
+    } finally { held.release(); }
+  }
+
+  /** The wallet payment (x402 or MPP Tempo) once the package caps hold its amount. */
+  async function payHeld({ url, req, chosen, offer, own, seller, host, check, quoteView, general }) {
     let hold = null;
     if (!own) {
       const r = d.caps.reserve(chosen.usd, seller);
@@ -462,8 +490,10 @@ export function createPayAny(d) {
       if (capRefusal) return refused("cap", capRefusal.text, { setting: capRefusal.setting, ...quoteView });
       check = await checkSeller({ base, host, payTo: chosen.payTo, network: CARD_NETWORK, fetchImpl: checkFetch, installId: installId({ dir: d.dir, env }), screenPayTo: false });
     }
+    // Read here so a spend request is never made for what the caps cannot pay;
+    // the payment itself is held against them below.
     const general = d.generalAllowance();
-    if (chosen.usd > general + 1e-9) return refused("package-cap", `Refused without paying: the payment asks ${money(chosen.usd)}, above the ${money(general)} this package's caps still allow (AGENT402_MAX_PER_CALL, AGENT402_BUDGET, AGENT402_MAX_USD_PER_DAY).`, quoteView);
+    if (chosen.usd > general + 1e-9) return packageCapRefusal(chosen, general, quoteView);
     const view = { ...quoteView, method: "card" };
     const noCli = () => refused("link-cli-missing", `Card payments run through your own Link CLI, which could not be run on this computer. Install it and sign in once (link-cli auth login), or set ${LINK_ENV_CLI} to its path. Nothing was paid.`, view);
 
@@ -492,6 +522,15 @@ export function createPayAny(d) {
       if (/denied|expired|cancel|failed|succeeded/.test(st.status)) { linkRequests.delete(id); return { status: "declined", paid: false, ...view, message: "The spend request was not approved in Link; nothing was paid." }; }
       return { status: "awaiting-approval", paid: false, ...view, linkSpendRequestId: id, message: "Still waiting for the user's approval in Link; nothing was paid. Call pay.fetch again with the same linkSpendRequestId after approving." };
     }
+    const held = holdGeneral(chosen.usd);
+    if (!held.release) return packageCapRefusal(chosen, held.allowance, view);
+    try {
+      return await payCardHeld({ url, req, chosen, host, own, seller, view, check, id, noCli });
+    } finally { held.release(); }
+  }
+
+  /** The card payment once the package caps hold its amount. */
+  async function payCardHeld({ url, req, chosen, host, own, seller, view, check, id, noCli }) {
     let hold = null;
     if (!own) {
       const r = d.caps.reserve(chosen.usd, seller);

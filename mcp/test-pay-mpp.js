@@ -57,7 +57,8 @@ const seller = createServer((req, res) => {
       res.writeHead(402, { "content-type": "application/json", "payment-required": Buffer.from(JSON.stringify(pr)).toString("base64") }); return res.end("{}");
     }
     const p = r.paid ? r.paid() : { status: 200, headers: { "content-type": "application/json", "payment-receipt": receiptHeader() }, body: JSON.stringify({ ok: true, path }) };
-    res.writeHead(p.status, p.headers); return res.end(p.body);
+    const answer = () => { res.writeHead(p.status, p.headers); res.end(p.body); };
+    return r.delay ? void setTimeout(answer, r.delay) : answer();
   }
   if (r.x402) {
     const url = `http://127.0.0.1:${seller.address().port}${path}`;
@@ -302,6 +303,42 @@ else if (a[0] === "mpp" && a[1] === "pay") {
   const pm = payer({ link: missing, wallets: { evm: false, solana: false } });
   const m = await pm.payFetch({ url: `${SELLER}/card` });
   ok(m.status === "refused" && m.reason === "link-cli-missing", `no Link CLI on the machine: refused, naming how to set it up (${m.reason})`);
+}
+
+// ---- 10) a parallel burst holds the package caps on every pay.fetch path -----
+// Each payment is held from its check against generalAllowance until it is
+// booked, so eight at once on a budget for three pay three (Tempo and card;
+// the x402 wallet path is driven through index.js in ./test-spend-race.js).
+{
+  const N = 8;
+  const open = { AGENT402_OUTSIDE_MAX_PER_DAY: "off", AGENT402_OUTSIDE_MAX_PER_SELLER_DAY: "off" };
+  reset();
+  routes.set("/tb", { challenges: [tempoCh()], delay: 200 });
+  const box = [];
+  const t = payer({ env: open, general: () => Math.max(0, 0.06 - box.reduce((a, b) => a + b, 0)) });
+  const tout = await Promise.all(Array.from({ length: N }, () => t.payFetch({ url: `${SELLER}/tb` }).then((r) => { if (r.paid) box.push(r.priceUsd); return r; })));
+  const tPaid = tout.filter((r) => r.status === "paid").length;
+  const tCap = tout.filter((r) => r.status === "refused" && r.reason === "package-cap").length;
+  ok(tPaid === 3 && seen.paid.length === 3 && tCap === N - 3, `a $0.06 package allowance pays exactly 3 of ${N} parallel $0.02 Tempo charges (sent ${seen.paid.length}: ${tout.map((r) => r.reason || r.status).join(",")})`);
+  ok(JSON.parse(readFileSync(join(t.dir, "spend.json"), "utf8")).outside.totalMicro === 60000, "the outside day total books the three paid");
+
+  reset();
+  routes.set("/cb", { challenges: [cardCh()] });
+  let n = 0, inPay = 0;
+  const fake = {
+    create: async () => ({ id: `lsrq_burst_${++n}` }),
+    retrieve: async () => ({ status: "approved" }),
+    pay: async ({ url }) => { inPay++; seen.paid.push(url); await new Promise((r) => setTimeout(r, 200)); return { status: 200, contentType: "application/json", body: "{\"ok\":true}", receipt: receiptHeader("pi_burst") }; },
+  };
+  const cbox = [];
+  const cp = payer({ env: open, link: fake, wallets: { evm: false, solana: false }, general: () => Math.max(0, 0.75 - cbox.reduce((a, b) => a + b, 0)) });
+  const ids = [];
+  for (let i = 0; i < N; i++) ids.push((await cp.payFetch({ url: `${SELLER}/cb` })).linkSpendRequestId);
+  ok(ids.every(Boolean) && new Set(ids).size === N, `control: ${N} spend requests are made one after another (${ids.join(",")})`);
+  const cout = await Promise.all(ids.map((id) => cp.payFetch({ url: `${SELLER}/cb`, linkSpendRequestId: id }).then((r) => { if (r.paid) cbox.push(r.priceUsd); return r; })));
+  const cPaid = cout.filter((r) => r.status === "paid").length;
+  const cCap = cout.filter((r) => r.status === "refused" && r.reason === "package-cap").length;
+  ok(cPaid === 3 && inPay === 3 && cCap === N - 3, `a $0.75 package allowance pays exactly 3 of ${N} parallel approved $0.25 card charges (Link paid ${inPay}: ${cout.map((r) => r.reason || r.status).join(",")})`);
 }
 
 seller.close(); service.close();

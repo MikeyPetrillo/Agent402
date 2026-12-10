@@ -429,6 +429,16 @@ const PAY_ANY = createPayAny({
     return null;
   },
   generalAllowance: () => signAllowance(),
+  // A pay.fetch payment is checked and entered in pendingSpend in one step
+  // (no await between), like catalog.call's, so parallel calls of either kind
+  // count it; pay-any releases it once the outcome is booked or refused.
+  reserveGeneral: (usd) => {
+    const allowance = signAllowance();
+    if (!(usd <= allowance + 1e-9)) return { allowance, release: null };
+    const entry = { usd };
+    pendingSpend.add(entry);
+    return { allowance, release: () => { pendingSpend.delete(entry); } };
+  },
   onSpent: (usd) => addSpent(usd),
   onHeld: (usd, untilMs) => holdPayment(usd, untilMs ? untilMs + HOLD_SLACK_MS : Infinity),
 });
