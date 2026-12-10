@@ -12,8 +12,20 @@
 // it). A lookup past it answers a retryable 503 that names the time the day
 // turns over; nothing is sent and, being a 503, nothing is charged. The count
 // is this process's own.
+//
+// Caller share: one caller takes at most CALLER_DAY_SHARE of a registry's day
+// (registryCallerDailyMax), counted under EVERY key its call carries
+// (src/dispatch-caller.js admissionCallerOf: its signed key, a credits key or
+// Tempo sender, and its client address, an IPv6 one as its /64; a request that
+// names no caller counts under the one anonymous key). So one caller never
+// spends the day for every other buyer, however many lookups it pays for. A
+// lookup past the caller's share answers a retryable 429 (attribution ours,
+// nothing sent, not charged); every other caller is answered as before. A call
+// our own code makes outside any request (the in-process key) is no caller and
+// is held to the day alone.
 import { capByCeiling } from "../run-ceiling.js";
 import { CAP_NAMES } from "../upstream-cap-refusals.js";
+import { admissionCallerOf, IN_PROCESS_CALLER } from "../dispatch-caller.js";
 
 export const PACE_MS = 100;
 export const PACE_MAX_WAIT_MS = 3000;
@@ -28,6 +40,14 @@ export function registryDailyMax(env = process.env) {
   return raw && Number.isInteger(n) && n > 0 ? n : DEFAULT_REGISTRY_DAILY_MAX;
 }
 
+/** The share of a registry's day one caller may take. */
+export const CALLER_DAY_SHARE = 0.1;
+/** The lookups one caller may make to one registry in a UTC day under a
+ *  registry day of `dayMax` (null: no ceiling, so no share). */
+export function registryCallerDailyMax(dayMax) {
+  return dayMax ? Math.max(1, Math.floor(dayMax * CALLER_DAY_SHARE)) : null;
+}
+
 const DAY_MS = 86_400_000;
 
 /**
@@ -36,25 +56,35 @@ const DAY_MS = 86_400_000;
  * stalls it. `dailyMax` is a number, null (no ceiling) or a function read on
  * each lookup (the default reads the environment).
  */
-export function createRegistryLimits({ paceMs = PACE_MS, dailyMax = () => registryDailyMax(), now = () => Date.now() } = {}) {
+export function createRegistryLimits({ paceMs = PACE_MS, dailyMax = () => registryDailyMax(), now = () => Date.now(), callerOf = () => admissionCallerOf(null) } = {}) {
   const nextSlot = new Map(); // host -> wall-clock ms its next lookup may leave
   const lastLeft = new Map(); // host -> wall-clock ms its last lookup actually left
-  const days = new Map(); // host -> { day, count }
+  const days = new Map(); // host -> { day, count, callers: Map(caller key -> count) }
   const maxNow = () => (typeof dailyMax === "function" ? dailyMax() : dailyMax);
 
+  /** Count one lookup to `host` against its day and the caller's share.
+   *  Returns the place taken (to give back when nothing is sent), or null. */
   function admitDaily(host) {
     const max = maxNow();
-    if (!max) return;
+    if (!max) return null;
     const t = now();
     const day = Math.floor(t / DAY_MS);
-    const cur = days.get(host);
-    const count = cur && cur.day === day ? cur.count : 0;
-    if (count >= max) {
-      const retryAfter = Math.max(1, Math.ceil(((day + 1) * DAY_MS - t) / 1000));
+    let cur = days.get(host);
+    if (!cur || cur.day !== day) cur = { day, count: 0, callers: new Map() };
+    const retryAfter = Math.max(1, Math.ceil(((day + 1) * DAY_MS - t) / 1000));
+    if (cur.count >= max) {
       throw Object.assign(new Error(`Lookups to this registry's RDAP service (${host}) reached this service's daily limit, so this one was not sent; retry after 00:00 UTC (in ${retryAfter}s)`), { statusCode: 503, retryAfter, attribution: "ours", registryDailyLimit: true, capRefusal: CAP_NAMES.rdapRegistryDay });
     }
-    days.set(host, { day, count: count + 1 });
+    const keys = [...new Set((callerOf() || []).filter((k) => typeof k === "string" && k && k !== IN_PROCESS_CALLER))];
+    const share = registryCallerDailyMax(max);
+    if (keys.some((k) => (cur.callers.get(k) || 0) >= share)) {
+      throw Object.assign(new Error(`This caller's lookups to this registry's RDAP service (${host}) reached their share of the daily limit (${share} a day), so this one was not sent; retry after 00:00 UTC (in ${retryAfter}s)`), { statusCode: 429, retryAfter, attribution: "ours", registryCallerDailyLimit: true });
+    }
+    cur.count++;
+    for (const k of keys) cur.callers.set(k, (cur.callers.get(k) || 0) + 1);
+    days.set(host, cur);
     if (days.size > 500) for (const [h, v] of days) { if (v.day !== day) days.delete(h); }
+    return { cur, keys };
   }
 
   async function pace(host) {
@@ -86,16 +116,19 @@ export function createRegistryLimits({ paceMs = PACE_MS, dailyMax = () => regist
    *  pacing queue. Throws a 503 (attribution ours) when the lookup is not to
    *  be sent. */
   async function admit(host) {
-    admitDaily(host);
+    const place = admitDaily(host);
     try { await pace(host); } catch (err) {
-      // Not sent: the place in the day's count is given back.
-      const c = days.get(host);
-      if (c && c.count > 0) c.count--;
+      // Not sent: the place in the day's count and the caller's share is given back.
+      if (place) {
+        if (place.cur.count > 0) place.cur.count--;
+        for (const k of place.keys) { const n = place.cur.callers.get(k) || 0; if (n > 1) place.cur.callers.set(k, n - 1); else place.cur.callers.delete(k); }
+      }
       throw err;
     }
   }
 
-  return { admit, _count: (host) => { const c = days.get(host); return c && c.day === Math.floor(now() / DAY_MS) ? c.count : 0; } };
+  const today = (host) => { const c = days.get(host); return c && c.day === Math.floor(now() / DAY_MS) ? c : null; };
+  return { admit, _count: (host) => today(host)?.count || 0, _callerCount: (host, key) => today(host)?.callers.get(key) || 0 };
 }
 
 /** The limits every production RDAP lookup shares. */

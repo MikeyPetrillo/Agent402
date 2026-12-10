@@ -576,7 +576,7 @@ t node scripts/test-barcode.js
 # Lazy tool dependencies stay out of the boot graph; first call of each tool still answers (boots a server)
 t node scripts/test-lazy-deps.js
 
-# @step 2: Offline suites (53 scripts, one process each)
+# @step 2: Offline suites (54 scripts, one process each)
 # Demand-radar seller intel (signalType, near-threshold, noise flag, wallet-only — offline)
 t node scripts/test-demand-radar.js
 # Correctness corpus harness (expectation checking + outcome classification, offline)
@@ -643,6 +643,8 @@ t node scripts/test-whois-bootstrap.js
 t node scripts/test-whois-computed.js
 # domain-availability against a stub RDAP bootstrap and registries (offline)
 t node scripts/test-domain-availability.js
+# one caller holds at most its share of a registry RDAP day; whois answers unregistered as 200 (offline + FREE_MODE boot)
+t node scripts/test-rdap-caller-share.js
 # B20 decode unit tests (offline, synthetic logs in both indexed layouts)
 t node scripts/test-b20-decode.js
 # Base activity via CDP SQL — guard/fail-safe paths (offline)

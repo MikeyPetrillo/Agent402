@@ -118,7 +118,7 @@
     "src/tools/dns-name-filter.js": "2026-11-21",
     "src/tools/dns-resolve.js": "2026-12-10",
     "src/tools/dns.js": "2026-12-05",
-    "src/tools/domain-audit-kit.js": "2026-12-04",
+    "src/tools/domain-audit-kit.js": "2026-12-10",
     "src/tools/domain-availability-kit.js": "2026-12-05",
     "src/tools/dossier-kit.js": "2026-12-03",
     "src/tools/dub-kit.js": "2026-12-04",
