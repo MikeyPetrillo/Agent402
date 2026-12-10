@@ -295,13 +295,28 @@ export function createLargeBodyGate({ routes, isPaid, bodyQuoted = () => false, 
     byClient.set(who, (byClient.get(who) || 0) + cost);
     let released = false;
     let watch = null;
+    // Bytes the handler reads on the request's behalf after its body (a
+    // picture fetched from a URL the body names) draw on the same budget and
+    // the same per-address share, held until this response ends. Answers false
+    // when they do not fit (the caller answers busy, uncharged).
+    let extra = 0;
+    const reserveExtra = (bytes) => {
+      const n = Math.ceil(Number(bytes) || 0);
+      if (!(n > 0)) return true;
+      if (released) return false;
+      if (inFlight + n > maxInflightBytes || (byClient.get(who) || 0) + n > perClientMax) return false;
+      inFlight += n; extra += n;
+      byClient.set(who, (byClient.get(who) || 0) + n);
+      return true;
+    };
+    Object.defineProperty(req, "__largeBodyReserve", { value: reserveExtra, enumerable: false, configurable: true });
     const release = () => {
       if (released) return;
-      released = true; inFlight -= cost;
+      released = true; inFlight -= cost + extra;
       if (unpaid) poolInFlight.set(pool, (poolInFlight.get(pool) || 0) - cost);
       const pooled = (poolByClient.get(pk) || 0) - cost;
       if (pooled > 0) poolByClient.set(pk, pooled); else poolByClient.delete(pk);
-      const left = (byClient.get(who) || 0) - cost;
+      const left = (byClient.get(who) || 0) - cost - extra;
       if (left > 0) byClient.set(who, left); else byClient.delete(who);
       if (watch) noteCarry(watch, now());
     };

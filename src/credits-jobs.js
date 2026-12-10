@@ -106,6 +106,10 @@ export function creditsRunChargeOf(credits, chargeOf = salesLedgerChargeOf) {
   };
 }
 
+/** Long runs one balance holds at once, across every app it connected: one
+ *  balance never takes every slot of the shared job store. Refused uncharged. */
+export const CREDITS_JOBS_PER_BALANCE = 8;
+
 /**
  * @param {object} o
  * @param {() => object} o.store     the async job store (read per call: it is made after the connector mounts)
@@ -115,6 +119,7 @@ export function creditsRunChargeOf(credits, chargeOf = salesLedgerChargeOf) {
  */
 export function createCreditsJobs({ store, loopback, baseUrl, defOf = () => null, holdWaitMs = HOLD_WAIT_MS, refusalWaitMs = REFUSAL_WAIT_MS, log = console.log }) {
   const running = new Map(); // grant id -> jobs in flight
+  const runningByBalance = new Map(); // key id -> jobs in flight, across its grants
   // A call's idempotency key (under its grant, tool and input) -> its job: a
   // repeat is handed the same link, a file too large for the replay store included.
   const keyed = new Map(); // digest -> Promise<job id | null>
@@ -142,16 +147,28 @@ export function createCreditsJobs({ store, loopback, baseUrl, defOf = () => null
     }
     let made;
     keyed.delete(key);
-    keyed.set(key, new Promise((resolve) => { made = resolve; }));
+    const entry = new Promise((resolve) => { made = resolve; });
+    keyed.set(key, entry);
     if (keyed.size > KEYED_MAX) keyed.delete(keyed.keys().next().value);
-    try { return await begin({ ...o, made, forget: () => keyed.delete(key) }); } finally { made(null); }
+    let r;
+    try { r = await begin({ ...o, made, forget: () => { if (keyed.get(key) === entry) keyed.delete(key); } }); return r; } finally {
+      made(null);
+      // A call that started nothing keeps no entry: its retry is a new call.
+      if (r?.refused && keyed.get(key) === entry) keyed.delete(key);
+    }
   }
   async function begin({ def, params, ip, signal = null, grant, heartbeatToken, named = false, made = null, forget = null }) {
     const jobs = store();
     if (jobs.atCapacity()) return refused(`Too many long runs are in progress right now. ${NOT_CHARGED} Try again in a minute.`);
     if ((running.get(grant.id) || 0) >= ASYNC_JOBS_PER_CLIENT) return refused(`This connection already has ${ASYNC_JOBS_PER_CLIENT} long runs in progress. ${NOT_CHARGED} Try again when one is finished.`);
+    const balance = String(grant.keyId ?? grant.id);
+    if ((runningByBalance.get(balance) || 0) >= CREDITS_JOBS_PER_BALANCE) return refused(`This balance already has ${CREDITS_JOBS_PER_BALANCE} long runs in progress across its connected apps. ${NOT_CHARGED} Try again when one is finished.`);
     running.set(grant.id, (running.get(grant.id) || 0) + 1);
-    const free = () => { const n = (running.get(grant.id) || 1) - 1; if (n > 0) running.set(grant.id, n); else running.delete(grant.id); };
+    runningByBalance.set(balance, (runningByBalance.get(balance) || 0) + 1);
+    const free = () => {
+      const n = (running.get(grant.id) || 1) - 1; if (n > 0) running.set(grant.id, n); else running.delete(grant.id);
+      const b = (runningByBalance.get(balance) || 1) - 1; if (b > 0) runningByBalance.set(balance, b); else runningByBalance.delete(balance);
+    };
     const controller = new AbortController(), runKey = newRunKey();
     let rec = null;
     try { rec = await jobs.create({ slug: def.slug, controller, runKey, extra: { paidFrom: "credits", ...(named ? { named: true } : {}) } }); } catch { rec = null; }

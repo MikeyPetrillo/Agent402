@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (288 scripts, one process each)
+# @step 1: Offline suites (290 scripts, one process each)
 # The example sweeps wait a browser-pool call out to the pool's own bound (offline)
 t node scripts/test-browser-call-budget.js
 # Buyer contact points by product: counts only, an unread store never reads empty, operator route on the app (offline)
@@ -140,6 +140,7 @@ t node scripts/test-credits-account.js
 t node scripts/test-credits-code-sign-in.js
 # A key holder's spend view (/credits/spend, GET /api/credits/spend): only the key presented, 401 with no data without one, private and no-store varying on Authorization, values equal to the ledger's (balance, today, limits, reset, activity, connected apps), no credits offer while sales are off (offline, one FREE_MODE boot)
 t node scripts/test-credits-spend.js
+t node scripts/test-credits-jobs-caps.js
 # The credits figures (sign-in link life, session life, low-balance threshold) are read by every sentence that states them: changing one changes the copy (offline)
 t node scripts/test-credits-figures.js
 # The wind-down (the /terms "If the service stops" path): a dry run moves nothing, a pass refunds a balance across its packs newest first and never twice, a refused card is listed for another method, disputed and in-flight balances are skipped, monitor periods refunded or booked once, the switch closes every credit and monitor offer (offline, Stripe stub)
@@ -251,6 +252,7 @@ t node scripts/test-redact-chat-kit.js
 t node scripts/test-summarize-kit.js
 # Image understanding and the room-types rows (the real v1-chat handler on a stubbed upstream): one call a picture, nobody identified, refused pictures named before any settle, a failed one not charged on upto or credits, rows in the page's own words (offline)
 t node scripts/test-image-describe.js
+t node scripts/test-fetched-picture-budget.js
 # Room-types rows as typed fields (hand-written page fixtures, every pack step stubbed): numbers for sleeps and bedrooms, yes, no or not listed per feature with its evidence, shared photos flagged, fees and rate options as posted (offline)
 t node scripts/test-room-rows.js
 # room-types-batch, the pack over several room pages of one site (every pack step stubbed, a paid port-0 boot on a stub facilitator): one site per call, quoted per page and charged per page read on upto and credits, exact refused before any gate with an upto-only 402, no owed row, stop on a block, shared photos named, the pack itself a fixed price that refuses urls, a job, two unsettled runs refuse the wallet (offline)

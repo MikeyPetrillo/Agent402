@@ -316,6 +316,10 @@ export function createCreditsAccount({ credits, baseUrl, secret, sendEmail, stor
     const mb = digest(mailboxKey(email)).slice(0, 32);
     const net = limiterKey(String(ip || "?"));
     const pair = `${mb}|${net}`;
+    // A first ask past the ceiling is taken once per wide network (an IPv4
+    // /24, an IPv6 /48), so rotating addresses inside one cannot spend the
+    // allowance an owner's fresh network needs.
+    const widePair = `${mb}|w:${wideNetworkKey(String(ip || "?"))}`;
     const t = Date.now();
     const emailRl = emailLimiter?.check(`e:${pair}`);
     if (emailRl?.limited) return { status: 429, retryAfter: retryAfterSecondsOf(emailRl.retryAfterSeconds), message: "Too many requests. Please try again in a few minutes." };
@@ -323,10 +327,11 @@ export function createCreditsAccount({ credits, baseUrl, secret, sendEmail, stor
       // The mailbox's own window decides when it has room again.
       const fullRl = mailboxLimiter.peek ? mailboxLimiter.peek(`m:${mb}`) : null;
       if (fullRl?.limited) {
-        if (askedBefore(pair, t) || !coldLimiter || coldLimiter.check(`c:${mb}`).limited) { noteAsked(pair, t); return { status: 429, retryAfter: retryAfterSecondsOf(fullRl?.retryAfterSeconds), message: "Too many requests. Please try again in a few minutes." }; }
+        if (askedBefore(pair, t) || askedBefore(widePair, t) || !coldLimiter || coldLimiter.check(`c:${mb}`).limited) { noteAsked(pair, t); return { status: 429, retryAfter: retryAfterSecondsOf(fullRl?.retryAfterSeconds), message: "Too many requests. Please try again in a few minutes." }; }
       } else mailboxLimiter.check(`m:${mb}`);
     }
     noteAsked(pair, t);
+    noteAsked(widePair, t);
     const pending = randomBytes(32).toString("base64url");
     const chosen = packOf(pack), from = cleanSaleSource(source);
     const work = (async () => {

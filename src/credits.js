@@ -3597,7 +3597,11 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     if (typeof keyString === "string" && KEY_RE.test(keyString)) {
       await mutate(hashKey(keyString), (r) => {
         if (!r) return { result: null };
-        if (r.disabled && CAUSE_RANK[r.disabledReason] >= CAUSE_RANK.revoked) return { result: null };
+        // Revocation is its own mark: a freeze with another cause (a refund,
+        // a fraud warning) may name the key's state, never undo this.
+        const first = !r.revokedAt;
+        if (first) r.revokedAt = isoNow();
+        if (r.disabled && CAUSE_RANK[r.disabledReason] >= CAUSE_RANK.revoked) return first ? { rec: r, result: true } : { result: null };
         disableFor(r, "revoked");
         note(r, { k: "revoked" });
         log(`[credits] key ${r.keyId} revoked by key`);
@@ -3612,7 +3616,9 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     if (!hit) return { status: "unknown" };
     await mutate(hit.hash, (r) => {
       if (!r || !recHasEmail(r, emailKeyOf(email))) return { result: null };
-      if (r.disabled && CAUSE_RANK[r.disabledReason] >= CAUSE_RANK.revoked) return { result: null };
+      const first = !r.revokedAt;
+      if (first) r.revokedAt = isoNow();
+      if (r.disabled && CAUSE_RANK[r.disabledReason] >= CAUSE_RANK.revoked) return first ? { rec: r, result: true } : { result: null };
       disableFor(r, "revoked"); note(r, { k: "revoked" });
       return { rec: r, result: true };
     });
@@ -3664,7 +3670,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const rec = await readRec(hashKey(keyString));
     // A revoked key reads nothing here: the holder revoked it because it may
     // have leaked, so its history, holds and connected apps stay closed to it.
-    if (!rec || !rec.keyId || (rec.disabled && rec.disabledReason === "revoked")) return null;
+    if (!rec || !rec.keyId || rec.revokedAt || (rec.disabled && rec.disabledReason === "revoked")) return null;
     const t = now();
     const n = Math.max(1, Math.min(HISTORY_MAX, Math.floor(Number(limit)) || 50));
     const history = Array.isArray(rec.history) ? rec.history : [];

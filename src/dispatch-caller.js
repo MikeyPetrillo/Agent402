@@ -18,6 +18,7 @@ import { identityPayerOf, paymentHeaderOf, freeModeOn } from "./payer.js";
 import { limiterKey } from "./rate-limit.js";
 import { chargeCancelledForClientGone, clientGoneBeforeFirstByte, clientGoneError } from "./hangup-settlement.js";
 import { responseOnce } from "./response-events.js";
+import { notChargedHere } from "./not-charged.js";
 
 const scope = new AsyncLocalStorage();
 /** The key every request-less call with no caller of its own shares, so its
@@ -185,5 +186,22 @@ export function runAsCallerOf(req, fn) {
   // inside a paid call's scope is part of that paid call.
   const outer = scope.getStore();
   const unpaid = outer && outer !== IN_PROCESS_SCOPE && outer.unpaid === false ? false : isUnpaidRequest(req);
-  return scope.run(Object.freeze({ keys, capKey, onSettled, left, unpaid }), fn);
+  // The large-body gate's hook for bytes read on the request's behalf (a
+  // picture fetched from a URL the body names); a request that carries none
+  // keeps the enclosing dispatch's.
+  const ownReserve = typeof req.__largeBodyReserve === "function" ? req.__largeBodyReserve : null;
+  const reserve = ownReserve || (outer && outer !== IN_PROCESS_SCOPE ? outer.reserve || null : null);
+  return scope.run(Object.freeze({ keys, capKey, onSettled, left, unpaid, reserve }), fn);
+}
+
+/** Reserve `bytes` a handler is about to read on its caller's behalf (a
+ *  picture fetched from a URL) against the large-body gate's in-flight budget,
+ *  held until the request's response ends. Throws a 503 busy (retryable; a
+ *  caller reads it before its settle point) when they do not fit; a call
+ *  with no gate reservation (an in-process step, a body the gate does not
+ *  bound) reserves nothing. */
+export function reserveFetchedBytes(bytes) {
+  const reserve = scope.getStore()?.reserve;
+  if (typeof reserve !== "function" || reserve(bytes)) return;
+  throw Object.assign(new Error(`This host is reading other large pictures right now; retry in a few seconds.${notChargedHere()}`), { statusCode: 503, retryAfter: 5, buyerSafe: true });
 }

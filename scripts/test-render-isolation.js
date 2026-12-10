@@ -26,7 +26,8 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
   ok(contexts === 3, `three newContext call sites (inSlot, rasterizeSvg and the browser-session page), found ${contexts}`);
   ok(/newContext\(\{ viewport, userAgent: DESKTOP_UA, serviceWorkers: "block", acceptDownloads: false \}\)/.test(src), "the browser-session page's context blocks service workers and downloads");
   ok(/\.\.\.\(contextOptions \|\| \{\}\),\s*\/\/[^\n]*\n(?:\s*\/\/[^\n]*\n)*\s*serviceWorkers: "block",/.test(src), "withPage sets serviceWorkers: block after the caller's options (not overridable)");
-  ok(/newContext\(\{ viewport: \{ width, height \}, serviceWorkers: "block" \}\)/.test(src), "rasterizeSvg's context blocks service workers");
+  ok(/newContext\(\{ viewport: \{ width, height \}, serviceWorkers: "block", acceptDownloads: false \}\)/.test(src), "rasterizeSvg's context blocks service workers and downloads");
+  ok(/newContext\(\{ \.\.\.contextOptions, acceptDownloads: false \}\)/.test(src), "inSlot refuses downloads for every pool context, after the caller's options");
   ok((src.match(/await refuseWebSockets\(context\)/g) || []).length === 3, "withPage, html-frames and the browser-session page all refuse WebSockets");
 }
 
@@ -128,6 +129,36 @@ if (!process.env.RENDER_EGRESS_PROXY_URL) {
     __test.setNetworkGuard(null);
     pub.close();
     priv.close();
+  }
+}
+
+// --- downloads: a pooled page never saves a file -------------------------------------
+// A hostile page that starts a download (an attachment response, here from a
+// script-clicked link) must not get a file written by the shared browser: every
+// pool context refuses downloads, whatever options the caller passes.
+{
+  const dl = http.createServer((req, res) => {
+    if (req.url === "/file") { res.writeHead(200, { "content-type": "application/octet-stream", "content-disposition": 'attachment; filename="x.bin"' }); return res.end("payload"); }
+    res.writeHead(200, { "content-type": "text/html" });
+    res.end('<html><body><a id="d" href="/file" download>d</a><script>document.getElementById("d").click()</script></body></html>');
+  });
+  await new Promise((r) => dl.listen(0, "127.0.0.1", r));
+  const DL = `http://127.0.0.1:${dl.address().port}`;
+  try {
+    __test.setNetworkGuard({ assertPublicUrl: async (u) => new URL(u), hostIsPublic: async (h) => h === "127.0.0.1" });
+    for (const contextOptions of [null, { acceptDownloads: true }]) {
+      let seen = null;
+      const saved = await __test.withPage(`${DL}/`, async () => {
+        const download = await Promise.race([seen, new Promise((r) => setTimeout(() => r(null), 5000))]);
+        if (!download) return "no-download-event";
+        const path = await download.path().catch(() => null);
+        return path ? "saved" : "refused";
+      }, { contextOptions, waitUntil: "load", beforeGoto: ({ page }) => { seen = page.waitForEvent("download", { timeout: 8000 }).catch(() => null); } }).catch((e) => `error: ${e.message}`);
+      ok(saved !== "saved", `a page's download is never saved (caller options ${JSON.stringify(contextOptions)}: ${saved})`);
+    }
+  } finally {
+    __test.setNetworkGuard(null);
+    dl.close();
   }
 }
 
