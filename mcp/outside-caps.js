@@ -138,10 +138,13 @@ export class OutsideCaps {
     return { hold: h };
   }
 
-  /** End a hold: `spent` writes its amount to today's totals. */
-  finish(hold, { spent }) {
+  /** End a hold: `spent` writes its amount to today's totals, or `usd` when
+   *  that is given and no larger than the amount held (an upto payment that
+   *  settled for less than its ceiling). */
+  finish(hold, { spent, usd = null }) {
     if (!hold || !this.inflight.has(hold)) return;
-    try { if (spent) this._record(hold.micro, hold.keys); } finally { this.inflight.delete(hold); }
+    const micro = Number.isFinite(usd) && usd >= 0 && toMicro(usd) <= hold.micro ? toMicro(usd) : hold.micro;
+    try { if (spent) this._record(micro, hold.keys); } finally { this.inflight.delete(hold); }
   }
 
   _record(micro, keys, ms = this.now()) {

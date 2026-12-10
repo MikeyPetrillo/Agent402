@@ -45,6 +45,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { acceptUsd, acceptAmount, knownAsset, acceptValidityTooLong, signedPaymentProblem, signedValidityProblem, signedExpirySeconds, NETWORK_NAMES } from "./known-assets.js";
+import { unpayableSchemes, uptoSettledUsd } from "./x402-schemes.js";
 import { listingInjectionFinding } from "./listing-screen.js";
 import { hasHiddenCharacters, stripHiddenCharacters } from "./hidden-chars.js";
 import { checkSeller } from "./seller-check.js";
@@ -205,13 +206,21 @@ export function createPayAny(d) {
     return out;
   }
 
-  /** The accepts this wallet can pay, priced, cheapest first (Base first on a tie). */
+  /** The accepts this wallet can pay, priced, cheapest first (Base first on a
+   *  tie): the exact ones, else the upto ones on an EVM network (an upto
+   *  accept's amount is its ceiling, which every cap is held against;
+   *  ./x402-schemes.js). */
   function payable(offer) {
+    const exact = payableOf(offer, "exact");
+    return exact.length ? exact : payableOf(offer, "upto");
+  }
+  function payableOf(offer, scheme) {
     const { version, paymentRequired } = offer;
     const out = [];
     for (const a of paymentRequired.accepts) {
-      if (!a || a.scheme !== "exact") continue;
+      if (!a || a.scheme !== scheme) continue;
       const caip = caipOf(a.network);
+      if (scheme === "upto" && !caip.startsWith("eip155:")) continue;
       if (caip.startsWith("eip155:") && !d.wallets.evm) continue;
       if (caip.startsWith("solana:") && !d.wallets.solana) continue;
       if (!caip.startsWith("eip155:") && !caip.startsWith("solana:")) continue;
@@ -229,7 +238,7 @@ export function createPayAny(d) {
     const client = new x402Client();
     client.setSpendControls?.(false);
     await d.registerSchemes(client);
-    const same = (a) => a && a.payTo === chosen.payTo && a.network === chosen.accept.network && a.asset === chosen.accept.asset && acceptAmount(a, offer.version) === chosen.amount && a.scheme === "exact";
+    const same = (a) => a && a.payTo === chosen.payTo && a.network === chosen.accept.network && a.asset === chosen.accept.asset && acceptAmount(a, offer.version) === chosen.amount && a.scheme === chosen.accept.scheme;
     client.registerPolicy((_v, accepts) => accepts.filter(same));
     client.onBeforePaymentCreation(async ({ selectedRequirements: r }) => {
       if (!same(r)) return { abort: true, reason: "the selected payment option is not the one approved" };
@@ -333,6 +342,9 @@ export function createPayAny(d) {
     const card = d.link ? mpp.map(cardOption).filter(Boolean).sort((a, b) => a.usd - b.usd) : [];
     if (card.length) return { chosen: card[0] };
     if (offer) {
+      // A 402 whose schemes this package does not sign says so in words, never as a wallet problem.
+      const why = unpayableSchemes(offer.paymentRequired.accepts.map((a) => (a && typeof a === "object" ? { ...a, network: caipOf(a.network) } : a)), d.wallets, { version: d.version || "" });
+      if (why) return { refusal: refused("unpayable-scheme", why.text, { offered: why.offered, signs: why.signs, ...(why.unknownSchemes.length ? { unknownSchemes: why.unknownSchemes } : {}) }) };
       const anyKnown = offer.paymentRequired.accepts.some((a) => priceOf(a, offer.version) != null);
       return { refusal: refused(anyKnown ? "no-payable-option" : "unknown-asset", anyKnown
         ? "No payment option in this 402 can be paid from the wallets set on this computer; nothing was signed."
@@ -440,7 +452,7 @@ export function createPayAny(d) {
 
     let res, answer = null;
     try { res = await send(url, req, signed.headers); answer = await readBody(res); } catch { res = null; }
-    let settled = false, transaction = null;
+    let settled = false, transaction = null, settledUsd = null;
     if (chosen.kind === "tempo") {
       const r = res ? await mppReceiptOf(res) : null;
       settled = Boolean(r && r.success && r.reference);
@@ -449,24 +461,29 @@ export function createPayAny(d) {
       const settle = res ? settleOf(res) : null;
       settled = Boolean(settle && settle.success === true && typeof settle.transaction === "string" && settle.transaction);
       transaction = settled ? settle.transaction : null;
+      // An upto payment is booked at what its receipt says was settled, never above the ceiling signed.
+      const entry = knownAsset(chosen.caip, chosen.accept.asset);
+      if (settled && entry) settledUsd = uptoSettledUsd(res.headers.get("payment-response") || res.headers.get("x-payment-response"), { ...chosen.accept, network: chosen.caip }, entry.decimals);
     }
+    const paidUsd = settledUsd != null && settledUsd <= chosen.usd ? Number(settledUsd.toFixed(9)) : chosen.usd;
     const ok2xx = res && res.status >= 200 && res.status < 300;
     const verdict = settled ? (ok2xx && answer && answer.size > 0 ? "paid" : "paid-no-answer") : "unconfirmed";
     // A payment sent with no confirmed outcome may still settle: it counts as spent here.
-    d.caps.finish(hold, { spent: true });
-    if (settled) d.onSpent?.(chosen.usd);
+    d.caps.finish(hold, { spent: true, usd: paidUsd });
+    if (settled) d.onSpent?.(paidUsd);
     else if (chosen.kind === "tempo") d.onHeld?.(chosen.usd, now() + TEMPO_HOLD_MS);
     else { const exp = signedExpirySeconds(signed.payload); d.onHeld?.(chosen.usd, exp ? exp * 1000 : null); }
     const receipt = appendReceipt(d.dir, {
-      host, path: loggedPath(url), payTo: chosen.payTo, network: chosen.caip, amount: chosen.amount, usd: chosen.usd,
+      host, path: loggedPath(url), payTo: chosen.payTo, network: chosen.caip, amount: chosen.amount, usd: paidUsd,
       transaction, status: res ? res.status : null,
       bodySha256: answer ? sha256(answer.buf) : null, verdict,
     });
     const out = {
       status: verdict, paid: settled, priceUsd: chosen.usd, network: chosen.caip, payTo: chosen.payTo, host,
       ...(chosen.kind === "tempo" ? { wire: "mpp" } : {}),
+      ...(chosen.accept?.scheme === "upto" ? { scheme: "upto", ...(settled ? { settledUsd: paidUsd } : {}) } : {}),
       transaction: receipt.transaction,
-      message: verdict === "paid" ? `Paid ${money(chosen.usd)} to ${host} directly from this computer's wallet.`
+      message: verdict === "paid" ? `Paid ${money(paidUsd)} to ${host} directly from this computer's wallet${chosen.accept?.scheme === "upto" ? ` (an upto payment signed for at most ${money(chosen.usd)})` : ""}.`
         : verdict === "paid-no-answer" ? `The payment of ${money(chosen.usd)} settled, but the seller returned no usable answer. A settled payment is final on-chain; this is recorded in the local receipts log (pay.receipts).`
         : `A payment of ${money(chosen.usd)} was sent and its settlement could not be confirmed (no ${chosen.kind === "tempo" ? "payment receipt" : "settlement header"} saying success). It may still settle, so it counts against the caps; it is recorded in the local receipts log.`,
     };
