@@ -248,8 +248,8 @@ for (const tool of SQL_GUARD_TOOLS) {
   ok(noTree.every((q) => analyzeSql(q, all).verdict === "block"), "no policy allows a text with no parse tree");
   ok(analyzeSql("CALL f()", all).verdict === "warn", "control: a statement that parses can be allowed");
   // text PostgreSQL reads as a comment and another database runs
-  B("other-dialect", "SELECT $a$ /*! DROP TABLE t */ $a$", "SELECT $$ /*M! x */ $$", "SELECT $a$ `x` $a$", "SELECT $$ x\n# note $$", "/*!50000 DROP TABLE t */ SELECT 1", "SELECT 1 /*M! , 2 */", "DELETE FROM t WHERE id = 1 --1 OR 1=1", "/* a /* b */ DROP TABLE t */ SELECT 1", "DELETE FROM t WHERE a = b #1\n + 1");
-  P("SELECT $a$ DROP TABLE t; /* x */ -- y $a$", "SELECT $$ a #>> b $$", "SELECT 1 -- 1", "SELECT 1 --", "-------- users --------\nSELECT 1", "--> statement-breakpoint\nSELECT 1", "/* note */ SELECT 1", "SELECT '/*! x */', '--x', $$ /* /* $$", "SELECT d #>> '{a,b}' FROM t", "UPDATE t SET a = d #> '{b}' WHERE id = 1");
+  B("other-dialect", "SELECT $a$ /*! DROP TABLE t */ $a$", "SELECT $$ /*M! x */ $$", "SELECT $a$ `x` $a$", "SELECT $$ x\n# note $$", "/*!50000 DROP TABLE t */ SELECT 1", "SELECT 1 /*M! , 2 */", "DELETE FROM t WHERE id = 1 --1 OR 1=1", "/* a /* b */ DROP TABLE t */ SELECT 1", "DELETE FROM t WHERE a = b #1\n + 1", "SELECT $x$; DELETE FROM users; --$x$", "SELECT $$;delete from users$$", "SELECT $x$; /* n */ DROP TABLE t; --$x$", "SELECT $x$;\n-- n\nUPDATE t SET a = 1$x$");
+  P("SELECT $a$ DROP TABLE t; /* x */ -- y $a$", "SELECT $$ a; b $$", "SELECT $$ one; two words $$", "SELECT $$ a #>> b $$", "SELECT 1 -- 1", "SELECT 1 --", "-------- users --------\nSELECT 1", "--> statement-breakpoint\nSELECT 1", "/* note */ SELECT 1", "SELECT '/*! x */', '--x', $$ /* /* $$", "SELECT d #>> '{a,b}' FROM t", "UPDATE t SET a = d #> '{b}' WHERE id = 1");
 
   // statements stacked in one submission are judged one by one
   const m = analyzeSql("SELECT 'é'; /* é */ DELETE FROM t WHERE id = 1; UPDATE t SET a = 1", { allowMultiStatement: true });
