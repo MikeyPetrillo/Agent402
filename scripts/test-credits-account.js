@@ -276,9 +276,22 @@ for (const [label, per] of [["the minimum limits", 1], ["random limits", 2 + Mat
     ok(six.slice(0, per).every((c) => c === 200) && six[per] === 429, `${label}: addresses in one IPv6 /64 are one asker (${six.join(",")})`);
   }
   // Many networks: the mailbox's total stays bounded (ceiling plus the fixed first-ask allowance).
-  const many = Array.from({ length: 40 }, (_, i) => a.requestSignIn(owner, `192.0.2.${i + 1}`).status);
+  const many = Array.from({ length: 40 }, (_, i) => a.requestSignIn(owner, `172.${16 + i}.0.1`).status);
   const admitted = stranger.filter((c) => c === 200).length + 1 + many.filter((c) => c === 200).length;
   ok(admitted === per * 2 + per, `${label}: forty more networks cannot push the mailbox past its ceiling and first-ask allowance (${admitted} admitted)`);
+  // The first-ask allowance is spent once per wide network (an IPv4 /24, an
+  // IPv6 /48): rotating /64s inside one /48 (or addresses inside one /24)
+  // takes one first ask in all, so it cannot spend the allowance an owner's
+  // fresh network needs.
+  {
+    const b = mk();
+    const owner2 = `owner2-${Math.floor(Math.random() * 1e6)}@x.com`;
+    for (const net of ["203.0.113.9", "203.0.114.9"]) for (let i = 0; i < per; i++) b.requestSignIn(owner2, net);
+    const rotated = Array.from({ length: 8 }, (_, i) => b.requestSignIn(owner2, `2001:db8:77:${i + 1}::1`).status);
+    const sameV4 = Array.from({ length: 8 }, (_, i) => b.requestSignIn(owner2, `192.0.2.${i + 1}`).status);
+    ok(rotated.filter((c) => c === 200).length <= 1 && sameV4.filter((c) => c === 200).length <= 1, `${label}: /64s inside one /48, and addresses inside one /24, take one first ask each (${rotated.join(",")} / ${sameV4.join(",")})`);
+    if (per > 2) ok(b.requestSignIn(owner2, "198.51.100.7").status === 200, `${label}: the owner's fresh network still gets a link after them`);
+  }
 }
 const ipAcct = createCreditsAccount({ credits: cr, baseUrl: "https://agent402.tools", secret: accountSecretFrom("sk_test_fixture"), sendEmail: async () => true, store, ipLimiter: createLimiter("t-ip2", { perMin: 2, perHour: 40 }), emailLimiter: createLimiter("t-email2", { perMin: 100, perHour: 100 }), now: () => clock, log: () => {} });
 ipAcct.requestSignIn("a1@x.com", "3.3.3.3"); ipAcct.requestSignIn("a2@x.com", "3.3.3.3");
