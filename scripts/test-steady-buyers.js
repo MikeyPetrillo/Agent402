@@ -36,6 +36,9 @@ for (const d of [1, 2, 3]) sale(ONE_WEEK, d);                                   
 for (const d of [2, 9]) sale(ONE_DAY_EACH, d);                                              // one day a week
 for (const d of [1, 3, 8, 10]) sale(POW, d, { rail: "pow" });                               // the free tier
 for (const d of [1, 3, 8, 10]) sale(INTERNAL, d, { internal: true });                       // our own probes
+// The CI burner (a public address in src/revenue-live.js) paying as if from outside: still ours.
+const BURNER = "0x902dcf34e53695bdea2ffb354b1a2e58bd598256";
+for (const d of [1, 3, 8, 10]) sale(BURNER, d);
 // Two days a week in all, but split across rails: steady in all, on no single rail.
 sale(MIXED, 1); sale(MIXED, 3, { network: "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp" }); sale(MIXED, 8); sale(MIXED, 10, { network: "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp" });
 await L.salesLedgerFlush();
