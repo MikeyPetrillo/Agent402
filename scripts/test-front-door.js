@@ -372,7 +372,7 @@ async function readSurfaces(B, tag, { mpp = false, door402 = true } = {}) {
   const llmsRes = await fetch(`${B}/llms.txt`);
   const llms = await llmsRes.text();
   ok(llmsRes.status === 200, `${tag} /llms.txt answers 200`);
-  ok(/^# Agent402\.Tools\n\n> [^\n]+\n\nBase URL: [^\n]+\n\nThe full text[^\n]+\n\n## Start here\n\n- \*\*First call:\*\*/.test(llms), `${tag} /llms.txt: title, summary blockquote, the pre-H2 paragraphs (base URL, full text), then the three lines under the first H2`);
+  ok(/^# Agent402\.Tools\n\n> [^\n]+\n\n\| I need to \| Call \| Price \|\n(?:\|[^\n]*\|\n)+\nBase URL: [^\n]+\n\nThe full text[^\n]+\n\n## Start here\n\n- \*\*First call:\*\*/.test(llms), `${tag} /llms.txt: title, summary blockquote, the task table (src/task-table.js), the pre-H2 paragraphs (base URL, full text), then the three lines under the first H2`);
   ok(llms.indexOf("\n## ") === llms.indexOf("\n## Start here"), `${tag} /llms.txt: "## Start here" is the first H2`);
   const L = listOf(llms, "Start here", `${tag} /llms.txt`, LABELS);
   for (const wire of ["## Settlement chains", "## Connect via MCP"]) {

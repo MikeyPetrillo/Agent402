@@ -52,14 +52,14 @@ const MAINTAINER = { name: "Havok Holdings LLC", email: "help@agent402.tools", u
 
 /** The manifest's `instructions`: agent-readable guidance (the field the
  *  x402 discovery readers show an agent): how a call is paid, the task table
- *  with each price from the catalog, and the failed-call rule with its
+ *  with each price from the catalog, and the settlement rule with its
  *  settle-first sentence. */
 export function manifestInstructions(catalog) {
   const lines = taskTableLines(catalog);
   return [
     "Call a route unauthenticated: it answers HTTP 402 with the price (x402 PAYMENT-REQUIRED, and MPP WWW-Authenticate: Payment where offered); pay from a wallet and send the same request again.",
     ...(lines.length ? ["What to call:", ...lines.map((l) => `- ${l}`)] : []),
-    `Every price is in GET /api/pricing and quoted in the 402. Pure-CPU tools are also free with proof-of-work (GET /api/pow). A failed x402 call is not charged.${SETTLE_FIRST_SENTENCE ? ` ${SETTLE_FIRST_SENTENCE}` : ""}`,
+    `Every price is in GET /api/pricing and quoted in the 402. Pure-CPU tools are also free with proof-of-work (GET /api/pow). On x402 a payment settles only on a response under 400 (exceptions in /terms).${SETTLE_FIRST_SENTENCE ? ` ${SETTLE_FIRST_SENTENCE}` : ""}`,
   ].join("\n");
 }
 

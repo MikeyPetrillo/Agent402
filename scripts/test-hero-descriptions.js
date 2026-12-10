@@ -20,7 +20,7 @@ const { AI_VOICE_SENTENCE } = await import("../src/ai-voice.js");
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
 
-ok(Object.keys(HERO_LEADS).length >= 18 && Object.keys(HERO_LEADS).length <= 25, `about twenty heroes (${Object.keys(HERO_LEADS).length})`);
+ok(Object.keys(HERO_LEADS).length >= 15 && Object.keys(HERO_LEADS).length <= 25, `about twenty heroes (${Object.keys(HERO_LEADS).length})`);
 for (const [slug, h] of Object.entries(HERO_LEADS)) {
   const text = heroLeadText(slug);
   ok(/^[A-Z]/.test(h.lead) && h.lead.endsWith(".") && !/^(The|A|An|Checked|Extract|Return|Run|Convert|Current)\b/.test(h.lead), `${slug}: the lead opens with the searched noun ("${h.lead.slice(0, 40)}")`);

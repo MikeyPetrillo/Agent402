@@ -4,7 +4,7 @@
 // connector's instructions and /.well-known/x402's `instructions`.
 //
 // Every price is read from the catalog entry the row names, never typed
-// (scripts/test-price-prose.js, scripts/test-task-table.js); a route quoted per
+// (scripts/test-price-prose.js, scripts/test-discovery-guidance.js); a route quoted per
 // request says "from <list price>, quoted per request". A row whose slug the
 // catalog does not list (a tool switched off on this instance) is left out,
 // so a self-host never names a route it does not serve. The model-backed row
@@ -12,16 +12,14 @@
 
 /** The rows, in order. `task` completes "I need to ...". */
 export const TASK_ROWS = Object.freeze([
-  Object.freeze({ task: "chat with a model through an OpenAI client (model-backed)", slug: "v1-chat-metered" }),
+  Object.freeze({ task: "chat with a model (OpenAI client, model-backed)", slug: "v1-chat-metered" }),
   Object.freeze({ task: "search the web", slug: "search" }),
   Object.freeze({ task: "read a URL as markdown", slug: "extract" }),
-  Object.freeze({ task: "read a JavaScript page as markdown", slug: "render" }),
   Object.freeze({ task: "turn a PDF into markdown", slug: "pdf-to-markdown" }),
   Object.freeze({ task: "get the current weather", slug: "weather-current" }),
   Object.freeze({ task: "get a crypto price", slug: "crypto-price" }),
-  Object.freeze({ task: "read a perpetual's funding rate", slug: "perp-funding" }),
-  Object.freeze({ task: "query decoded onchain data with SQL", slug: "onchain-sql" }),
-  Object.freeze({ task: "read an EVM wallet's positions", slug: "wallet-positions" }),
+  Object.freeze({ task: "read a perp funding rate", slug: "perp-funding" }),
+  Object.freeze({ task: "query onchain data with SQL", slug: "onchain-sql" }),
 ]);
 
 /** The slugs the table names, in order (the hero routes other surfaces point at). */

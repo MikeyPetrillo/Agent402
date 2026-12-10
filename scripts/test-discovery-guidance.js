@@ -6,7 +6,7 @@
 //      and the free search row comes last.
 //   2. /.well-known/x402 carries `description` (the owner's lead, word for
 //      word) and `instructions` (how to pay, the table with /api/pricing's
-//      prices, the failed-call rule with its settle-first sentence).
+//      prices, the settlement rule with its settle-first sentence).
 //   3. /llms.txt and /llms-full.txt carry the table right under the lead.
 //   4. The hosted connector's initialize instructions carry it under the lead
 //      (flagships by tool name, the rest by catalog.call).
@@ -94,7 +94,7 @@ try {
     if (!priceOf.has(row.slug)) continue;
     ok(ins.includes(`I need to ${row.task}: `) && ins.includes(priceOf.get(row.slug)), `instructions: "${row.task}" at its /api/pricing price ${priceOf.get(row.slug)}`);
   }
-  ok(ins.includes("A failed x402 call is not charged.") && (!SETTLE_FIRST_SENTENCE || ins.includes(SETTLE_FIRST_SENTENCE)), "instructions: the failed-call rule with its settle-first sentence");
+  ok(ins.includes("On x402 a payment settles only on a response under 400 (exceptions in /terms).") && (!SETTLE_FIRST_SENTENCE || ins.includes(SETTLE_FIRST_SENTENCE)), "instructions: the settlement rule with its settle-first sentence");
   ok(Array.isArray(manifest.ownershipProofs) && manifest.ownershipProofs.length === 1 && manifest.ownershipProofs[0] === good.toLowerCase(), `manifest ownershipProofs: the one valid proof only (${JSON.stringify(manifest.ownershipProofs)?.slice(0, 40)})`);
   ok(manifest.version === 1 && Array.isArray(manifest.resources) && manifest.resources.length > 400, "the fan-out fields the discovery readers need are unchanged (version 1, resources)");
   const spec = await (await fetch(`${B}/openapi.json`)).json();

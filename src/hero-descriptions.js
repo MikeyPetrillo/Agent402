@@ -12,10 +12,17 @@
 // description (the AI voice sentence, src/ai-voice.js) stays first, and a
 // model-backed tool's lead says so. Plain nouns, no repetition
 // (scripts/test-hero-descriptions.js).
+//
+// A lead fits the route's 402 listing budget: the listing never carries a
+// shorter description or loses an input field's description for it
+// (scripts/test-bazaar-listing-parity.js). Tools whose own text already opens
+// with the searched words and whose listing has no room (image-gen, tts,
+// transcribe) take no lead; whois says what it leaves out in its own first
+// sentence (src/tools/kit.js).
 import { AI_VOICE_SENTENCE } from "./ai-voice.js";
 
 export const HERO_LEADS = Object.freeze({
-  "weather-current": { lead: "Weather now: current weather for a city or coordinates.", use: "an agent needs the conditions right now in a place, by name or by latitude and longitude" },
+  "weather-current": { lead: "Weather now.", use: "an agent needs current conditions in a place" },
   "weather-forecast": { lead: "Weather forecast for a US place.", use: "an agent needs the coming days' weather in the US" },
   search: { lead: "Web search API.", use: "an agent needs fresh web pages on a topic, with links to read next" },
   "search-news": { lead: "News search API.", use: "an agent needs recent headlines or articles on a current event" },
@@ -26,13 +33,9 @@ export const HERO_LEADS = Object.freeze({
   "token-price": { lead: "Token price by contract address.", use: "an agent holds an ERC-20 contract address and needs its USD price" },
   "v1-chat-metered": { lead: "LLM chat completion API, OpenAI-compatible (model-backed).", use: "an agent needs a language model it holds no key for: point any OpenAI client's base URL here" },
   "wallet-positions": { lead: "Wallet portfolio for an EVM address.", use: "an agent needs a wallet's balances, lending and liquidity positions valued in USD" },
-  whois: { lead: "WHOIS lookup for a domain, answered as computed facts: the registrar, dates, status and nameservers keys read null.", use: "an agent needs to know whether a domain is registered, how old it is and how soon it expires" },
-  dns: { lead: "DNS lookup.", use: "an agent needs a domain's A, AAAA, MX, TXT, NS or CNAME records" },
+  dns: { lead: "DNS records for a domain.", use: "an agent needs one A, AAAA, MX, TXT, NS or CNAME answer" },
   "perp-funding": { lead: "Perp funding rate.", use: "an agent tracks a perpetual's funding, now and over recent hours" },
-  "onchain-sql": { lead: "Onchain SQL for Base and Solana.", use: "an agent needs decoded blockchain events, transactions or blocks queried in one call" },
-  "image-gen": { lead: "AI image generation from a text prompt (model-backed).", use: "an agent needs a picture made from a description" },
-  tts: { lead: "Text to speech (model-backed).", use: "an agent needs text read aloud as an audio file" },
-  transcribe: { lead: "Speech to text: audio transcription (model-backed).", use: "an agent has a recording and needs its words as text" },
+  "onchain-sql": { lead: "Onchain SQL for Base and Solana.", use: "an agent queries decoded blockchain events or transactions" },
   "fx-rate": { lead: "Currency exchange rate and conversion.", use: "an agent needs to convert an amount between two currencies" },
   "edgar-filings": { lead: "SEC filings by ticker.", use: "an agent needs a company's latest 10-K, 10-Q, 8-K or other filings" },
 });
