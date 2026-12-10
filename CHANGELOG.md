@@ -27,6 +27,11 @@ Packages:
   caps hold the signed amount; the proxy serves OpenAI Responses beside chat
   completions and Messages; model `default` names the gateway's default
   metered model.
+- agent402-mcp `pay.fetch` pays MPP Tempo charges from the local wallet under
+  the outside-seller caps; MPP sessions are refused.
+- agent402-mcp can pay card sellers through the user's own Link account,
+  opt-in with `AGENT402_LINK_PAY=on`, approved in Link.
+- agent402-mcp builds a one-click desktop bundle (`npm run bundle`).
 Tools:
 - `perp-signal` gives a bot one read of a perpetual's funding, crowding,
   leverage, order-book pressure and trends, with a cursor that returns only
@@ -56,8 +61,8 @@ Discovery:
 Surfaces:
 - `GET /api/payee-screen` answers free whether one payee address is on the
   OFAC SDN list; nothing is kept.
-- An answer carrying seller words states the seller note once, at the top
-  level (`sellerProvidedNote`).
+- An answer carrying seller words states the seller note once, in
+  `sellerProvidedNote` at the top level.
 Index:
 - An outside seller's fields are kept only in shapes we build: networks are
   known chains or network ids, payee addresses must decode (Solana 32 bytes,
@@ -65,6 +70,9 @@ Index:
   wallet seen only in the crawl is named by its wallet.
 - Stored directory rows are rewritten when the listing rules change.
 - Seller cards link reputation only when the seller resolves.
+- A seller's templated route listed in both its manifest and its OpenAPI is
+  now one row on the written template, with the manifest's networks and
+  recipients.
 Security:
 - Pictures fetched by URL on image edits, animate and image-describe count
   against the large-body memory budget.
@@ -84,10 +92,10 @@ Site:
   and the wiki describe it.
 - /terms adds "Paying other sellers from your own wallet"; /privacy adds the
   install id and the payee screen.
-- /terms and /privacy name safety@agent402.tools for reports of child sexual
-  exploitation.
-- Free tool pages that need no wallet: AQI, loan amortization, JSON formatter,
-  JWT decoder and an x402 payment tester (/free-tools).
+- Reports of child sexual exploitation go to safety@agent402.tools, named on
+  /terms and /privacy.
+- /free-tools lists free tool pages that need no wallet: AQI, loan
+  amortization, JSON formatter, JWT decoder and an x402 payment tester.
 - A retired tool's page moves to its replacement's page; the API route keeps
   its 410.
 - /x402-stats shows ecosystem figures from public data.
@@ -112,6 +120,13 @@ Operations:
 - The paid canary's Tempo leg waits out an RPC refusal, and the OpenClaw
   check accepts the newest host's trust label.
 - The settlement claim no longer reads the earlier build's name.
+
+### 2026-12-10 (Onramp links; on a server that sets its own Onramp key)
+Surfaces:
+- On a server that sets its own Onramp key (`CDP_ONRAMP_PROJECT_ID`,
+  `CDP_ONRAMP_API_KEY_ID` and `CDP_ONRAMP_API_KEY_SECRET`), new free
+  `POST /api/onramp-session` returns a one-time Coinbase Onramp link for a
+  local wallet short of funds.
 
 ### 2026-12-10 (Lightning refund claims; on a server with Lightning payments on)
 Payments:

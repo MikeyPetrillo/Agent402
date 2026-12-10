@@ -120,6 +120,30 @@ for (const s of SWITCHED) {
   ok(entries.length > 0 && entries.every((e) => e.shownWhen === bnbRailEnabled), `every entry that offers BNB Chain is shown only while the rail is on (${entries.length})`);
 }
 
+// The Onramp link route (src/onramp-session.js) is registered only while its
+// own key is set: every entry that names it reads that key, neither surface
+// names it without the key, both do with it, and the CHANGELOG.md item names
+// the key's settings.
+{
+  const { onrampConfig, ONRAMP_SESSION_PATH, ONRAMP_ENV } = await import("../src/onramp-session.js");
+  const entries = CHANGELOG_ENTRIES.filter((e) => e.items.some((i) => i.includes(ONRAMP_SESSION_PATH)));
+  ok(entries.length > 0 && entries.every((e) => typeof e.shownWhen === "function"), `every entry that names ${ONRAMP_SESSION_PATH} is switch-gated (${entries.length})`);
+  const prior = Object.fromEntries(Object.values(ONRAMP_ENV).map((k) => [k, process.env[k]]));
+  for (const k of Object.values(ONRAMP_ENV)) delete process.env[k];
+  const off = `${changelogPage("https://example.test")}\n${changelogRss("https://example.test")}`;
+  ok(onrampConfig() === null && !off.includes(ONRAMP_SESSION_PATH), `no Onramp key: /changelog and /changelog.xml do not name ${ONRAMP_SESSION_PATH}`);
+  process.env[ONRAMP_ENV.project] = "test-project";
+  process.env[ONRAMP_ENV.keyId] = "test-key-id";
+  const partial = `${changelogPage("https://example.test")}\n${changelogRss("https://example.test")}`;
+  ok(!partial.includes(ONRAMP_SESSION_PATH), `a partial Onramp key (no secret): neither surface names ${ONRAMP_SESSION_PATH}`);
+  process.env[ONRAMP_ENV.keySecret] = "test-secret";
+  ok(changelogPage("https://example.test").includes(ONRAMP_SESSION_PATH) && changelogRss("https://example.test").includes(ONRAMP_SESSION_PATH), `Onramp key set: /changelog and /changelog.xml name ${ONRAMP_SESSION_PATH}`);
+  for (const [k, v] of Object.entries(prior)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  const at = readChangelogMd().indexOf(ONRAMP_SESSION_PATH);
+  const para = at >= 0 ? readChangelogMd().slice(readChangelogMd().lastIndexOf("\n- ", at), readChangelogMd().indexOf("\n- ", at + 1)).replace(/\s+/g, " ") : "";
+  ok(Object.values(ONRAMP_ENV).every((k) => para.includes(k)), "the CHANGELOG.md Onramp item names the key's three settings");
+}
+
 // The markdown carries the same item, scoped to the switch.
 const md = readChangelogMd(); // CHANGELOG.md, then CHANGELOG-archive.md
 for (const s of SWITCHED) {

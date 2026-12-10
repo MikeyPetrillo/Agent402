@@ -21,6 +21,7 @@ import { coinAlertsEnabled } from "./coin-alert-switch.js";
 import { rugcheckEnabled } from "./rugcheck-switch.js";
 import { heicDecodeEnabled } from "./heic-switch.js";
 import { bnbRailEnabled } from "./bnb-rail.js";
+import { onrampConfig } from "./onramp-session.js";
 import { mcpSkillsEnabled } from "./mcp-skills-switch.js";
 import { webBotAuthEnabled } from "./web-bot-auth.js";
 import { mppSubscriptionsEnabled } from "./mpp-subscriptions.js";
@@ -79,6 +80,8 @@ const WEBHOOK_PER_WALLET = priceWebhookMaxPerRegistrant();
 // An entry with `shownWhen` describes something a switch sells: the page and
 // the feed show it only while that function reads true (CHANGELOG.md scopes
 // the same item to a server that sets the switch).
+// The Onramp link route is registered only while its own key is set (server.js).
+const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
     date: "2026-12-10",
@@ -87,6 +90,9 @@ const ENTRIES = [
       "Packages: agent402-mcp 0.23.0: `pay.fetch` pays other x402 sellers straight from your local wallet, after a seller check and a sanctions screen, under outside-seller spend caps that are on by default; `pay.receipts` and `npx agent402-mcp receipts` read a local log of those payments, and `init` sets up Claude Desktop.",
       "Packages: The framework adapters (structured-tools 0.5.0, stream-tools 0.5.0, dev-kit-tools 0.4.0, runner-tools 0.4.0, and for Python structured-tools 0.3.0 and worker-functions 0.2.0) and agent402-client 0.15.0: with a spending cap set and no x402 client, a paid call is held to the cap against the 402's own MPP challenge, and refused unpaid when it cannot be priced or is x402-only.",
       "Packages: agent402-model-provider 0.9.0: `start` makes a local spending wallet (file mode 0600) on first run and prints the address to fund; per-call and daily caps hold the signed amount; the proxy serves OpenAI Responses beside chat completions and Messages; model `default` names the gateway's default metered model.",
+      "Packages: agent402-mcp `pay.fetch` pays MPP Tempo charges from the local wallet under the outside-seller caps; MPP sessions are refused.",
+      "Packages: agent402-mcp can pay card sellers through the user's own Link account, opt-in with `AGENT402_LINK_PAY=on`, approved in Link.",
+      "Packages: agent402-mcp builds a one-click desktop bundle (`npm run bundle`).",
       "Tools: `perp-signal` gives a bot one read of a perpetual's funding, crowding, leverage, order-book pressure and trends, with a cursor that returns only what changed, at the same price.",
       "Tools: `onchain-sql-lean` runs the same read-only SQL held to one query and 100 rows, at a lower price.",
       "Tools: `video-join` joins 2 to 8 video clips into one MP4, with an optional voiceover and captions as WebVTT, a subtitle track, or burned in (model-backed when a voiceover is used).",
@@ -99,10 +105,11 @@ const ENTRIES = [
       "Discovery: The hero tools lead with the noun buyers search for and a \"Use when\" line, and tool search ranks them first for common asks.",
       "Discovery: /llms.txt and the connector instructions carry a task table under the lead, with prices read from the catalog.",
       "Surfaces: `GET /api/payee-screen` answers free whether one payee address is on the OFAC SDN list; nothing is kept.",
-      "Surfaces: An answer carrying seller words states the seller note once, at the top level (`sellerProvidedNote`).",
+      "Surfaces: An answer carrying seller words states the seller note once, in `sellerProvidedNote` at the top level.",
       "Index: An outside seller's fields are kept only in shapes we build: networks are known chains or network ids, payee addresses must decode (Solana 32 bytes, Algorand and Stellar checksums), field names pass one identifier rule, and a wallet seen only in the crawl is named by its wallet.",
       "Index: Stored directory rows are rewritten when the listing rules change.",
       "Index: Seller cards link reputation only when the seller resolves.",
+      "Index: A seller's templated route listed in both its manifest and its OpenAPI is now one row on the written template, with the manifest's networks and recipients.",
       "Security: Pictures fetched by URL on image edits, animate and image-describe count against the large-body memory budget.",
       "Security: Pooled browser pages refuse downloads.",
       "Security: The SQL guard reads dollar-quoted strings.",
@@ -112,8 +119,8 @@ const ENTRIES = [
       "Credits: A credits key sent with stray quotes or spaces is accepted, and a malformed key's answer names the expected form.",
       "Site: The homepage wallet door links the local install; /start adds \"Pay other x402 sellers from the same wallet\"; payment.info, /llms-full.txt, the README and the wiki describe it.",
       "Site: /terms adds \"Paying other sellers from your own wallet\"; /privacy adds the install id and the payee screen.",
-      "Site: /terms and /privacy name safety@agent402.tools for reports of child sexual exploitation.",
-      "Site: Free tool pages that need no wallet: AQI, loan amortization, JSON formatter, JWT decoder and an x402 payment tester (/free-tools).",
+      "Site: Reports of child sexual exploitation go to safety@agent402.tools, named on /terms and /privacy.",
+      "Site: /free-tools lists free tool pages that need no wallet: AQI, loan amortization, JSON formatter, JWT decoder and an x402 payment tester.",
       "Site: A retired tool's page moves to its replacement's page; the API route keeps its 410.",
       "Site: /x402-stats shows ecosystem figures from public data.",
       "Site: Setup pages for Claude Code, Codex CLI, Aider and OpenCode under /integrations.",
@@ -128,6 +135,14 @@ const ENTRIES = [
       "Operations: A spreading seller fault pages under one neutral issue.",
       "Operations: The paid canary's Tempo leg waits out an RPC refusal, and the OpenClaw check accepts the newest host's trust label.",
       "Operations: The settlement claim no longer reads the earlier build's name.",
+    ],
+  },
+  {
+    date: "2026-12-10",
+    title: "Onramp links",
+    shownWhen: onrampSessionOffered,
+    items: [
+      "Surfaces: On a server that sets its own Onramp key (`CDP_ONRAMP_PROJECT_ID`, `CDP_ONRAMP_API_KEY_ID` and `CDP_ONRAMP_API_KEY_SECRET`), new free `POST /api/onramp-session` returns a one-time Coinbase Onramp link for a local wallet short of funds.",
     ],
   },
   {
