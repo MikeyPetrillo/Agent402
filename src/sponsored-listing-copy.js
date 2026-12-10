@@ -14,7 +14,7 @@ export const SPONSORED_TERMS_DATE = "2026-12-10";
 /** One sentence for the connector's catalog.search and catalog.find descriptions. */
 export function sponsoredToolSentence(env = process.env) {
   if (!sponsoredListingsEnabled(env)) return "";
-  return " An answer may include one ad in a separate sponsored list, labeled and never ranked in results; pass sponsored: false to leave ads out.";
+  return " May add one labeled ad in its own sponsored list, never in results; sponsored: false omits it.";
 }
 
 /** The /llms.txt and /llms-full.txt paragraph. */
