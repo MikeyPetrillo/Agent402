@@ -69,8 +69,8 @@
 //              counts have all aged out is evicted; past MAX_PENDING_KEYS
 //              live pairs a new pair's outcome is dropped and counted
 //              (`dropped`). Detail only, never a word.
-//   seller faults  per outside seller (the host the router bought from, as
-//              the index lists it), every seller-class outcome from an
+//   seller faults  per outside seller (the registrable domain of the host
+//              the router bought from, as the index lists it), every seller-class outcome from an
 //              outside buyer, with the distinct buyers it reached (a keyed
 //              hash of the verified payer, else of the client address;
 //              never an address). sellerFaults reads spreading once one
@@ -117,7 +117,6 @@ import { salePathGroup } from "./sale-path.js";
 import { positiveNum as num } from "./env-num.js";
 import { unansweredSettings, callerOf } from "./unanswered-rule.js";
 import { gasCheckSettings } from "./facilitator-gas.js";
-import { ownedName } from "./listing-text.js";
 
 // The cap src/upstream-deadline.js records on the signal it sends (the same
 // registered symbol, read here without importing that module).
@@ -160,6 +159,9 @@ const MAX_UPSTREAMS = 200;
 const MAX_REFUSALS = 200;
 const MAX_PENDING_KEYS = 64;
 const MAX_SELLERS = 200;
+// The most sellers one buyer key may hold an entry for inside the spread
+// window: a few throwaway keys cannot fill the table.
+const MAX_SELLERS_PER_BUYER = 8;
 const MAX_BUYERS_PER_BUCKET = 64;
 /** The words sellerFaults can read (operator view only). */
 export const SELLER_FAULT_WORDS = Object.freeze(["ok", "spreading"]);
@@ -168,12 +170,23 @@ const SELLER_HOST_RE = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?(?:\.[a-z0-9](?:[a-
 // Trailing runs of one character, cut by a scan (a /x+$/ pattern retries from every run start).
 const cutTrailing = (s, ch) => { let i = s.length; while (i > 0 && s[i - 1] === ch) i--; return s.slice(0, i); };
 
-/** The seller a fault is recorded under: the name its host is registered
- *  under (ownedName: one seller's subdomains share one entry), or null (an
- *  unreadable host is not recorded). */
+// A country's second level, under which a name is registered one label deeper ("co.uk").
+const SECOND_LEVEL = /^(?:co|com|org|net|gov|ac|edu|ne|or|go|mil|nom|gob|gv|biz|info|me|ltd|plc|nhs|nic|res|firm|gen|ind|web|lg|ad|ed|gr|id|asn)\.[a-z]{2}$/;
+/** The registrable domain of a host: its last two labels, or three under a
+ *  country's second level; an IP address whole. Every name under one
+ *  registrable domain (a hosting platform's tenants included) shares one
+ *  entry, so names that cost nothing to mint cannot fill the table. */
+export function registrableDomain(host) {
+  const labels = String(host).split(".");
+  if (labels.every((l) => /^\d+$/.test(l))) return labels.join(".");
+  const tail = labels.slice(-2).join(".");
+  return labels.length > 2 && SECOND_LEVEL.test(tail) ? labels.slice(-3).join(".") : tail;
+}
+/** The seller a fault is recorded under: its host's registrable domain
+ *  (registrableDomain), or null (an unreadable host is not recorded). */
 export function sellerHostKey(host) {
   const h = cutTrailing(String(host ?? "").trim().toLowerCase(), ".");
-  return h.length <= 253 && SELLER_HOST_RE.test(h) ? ownedName(h) : null;
+  return h.length <= 253 && SELLER_HOST_RE.test(h) ? registrableDomain(h) : null;
 }
 const REMOTE_MAX_AGE_MS = 30_000;
 
@@ -417,15 +430,27 @@ export function createToolFailureMonitor({ now = () => Date.now(), store = null,
     const h = sellerHostKey(host);
     if (!h) return;
     let m = sellerFaults.get(h);
+    const key = typeof buyer === "string" && buyer ? buyer.slice(0, 32) : null;
     if (!m) {
+      const t = thresholds(env);
+      const idle = bucketOf(at - t.sellerSpreadWindowMs);
+      // One buyer key holds entries for at most MAX_SELLERS_PER_BUYER sellers
+      // inside the spread window: past that, its failure at a seller with no
+      // entry opens none.
+      if (key) {
+        let held = 0;
+        for (const sm of sellerFaults.values()) {
+          for (const [k, row] of sm) if (k > idle && row.bk.includes(key)) { held++; break; }
+          if (held >= MAX_SELLERS_PER_BUYER) return;
+        }
+      }
       // At the cap, a seller with no failure inside the spread window (the
       // only window the word reads) gives up its slot; failing that, the
       // seller with the fewest distinct buyers in the window (then the fewest
-      // failures, then the oldest) gives up its slot when it has at most one
-      // buyer, so sellers one buyer fails once each never hold a slot a
-      // spreading seller needs.
+      // failures, then the oldest) gives up its slot while it is under the
+      // raise mark (it reads ok however it is ranked), so sellers a few keys
+      // fail never hold a slot a spreading seller needs.
       if (sellerFaults.size >= MAX_SELLERS) {
-        const idle = bucketOf(at - thresholds(env).sellerSpreadWindowMs);
         let low = null;
         for (const [sk, sm] of sellerFaults) {
           prune(sm, at);
@@ -441,7 +466,7 @@ export function createToolFailureMonitor({ now = () => Date.now(), store = null,
           const rank = { sk, buyers: buyers.size, n, newest };
           if (!low || rank.buyers < low.buyers || (rank.buyers === low.buyers && (rank.n < low.n || (rank.n === low.n && rank.newest < low.newest)))) low = rank;
         }
-        if (sellerFaults.size >= MAX_SELLERS && low && low.buyers <= 1) sellerFaults.delete(low.sk);
+        if (sellerFaults.size >= MAX_SELLERS && low && low.buyers < t.sellerSpreadMinBuyers && !sellerSpreading.has(low.sk)) sellerFaults.delete(low.sk);
       }
       if (sellerFaults.size >= MAX_SELLERS) return;
       m = new Map(); sellerFaults.set(h, m);
@@ -449,8 +474,7 @@ export function createToolFailureMonitor({ now = () => Date.now(), store = null,
     let row = m.get(b);
     if (!row) { row = { n: 0, bk: [] }; m.set(b, row); prune(m, at); }
     row.n++;
-    const k = typeof buyer === "string" && buyer ? buyer.slice(0, 32) : null;
-    if (k && row.bk.length < MAX_BUYERS_PER_BUCKET && !row.bk.includes(k)) row.bk.push(k);
+    if (key && row.bk.length < MAX_BUYERS_PER_BUCKET && !row.bk.includes(key)) row.bk.push(key);
   }
 
   /** Count one final 200's answer class (src/answer-shape.js classifyAnswer). */

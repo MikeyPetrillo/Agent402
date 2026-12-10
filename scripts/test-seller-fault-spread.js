@@ -53,13 +53,13 @@ await check("the seller cap frees aged-out sellers: 200 old sellers, the clock p
   const w = await word(m);
   assert.equal(w.status, "spreading");
   assert.deepEqual(w.sellers, [{ seller: "new.example", buyers: 5, failures: 5 }]);
-  // Control: inside the window 200 sellers that each failed two buyers still hold their slots, and a new one is not counted.
+  // Control: inside the window 200 sellers that each failed five distinct buyers (at the raise mark) still hold their slots, and a new one is not counted.
   const c2 = clock();
   const full = createToolFailureMonitor({ now: c2.now, env: {} });
-  for (let i = 0; i < 200; i++) { fault(full, `old${i}.example`, "b0"); fault(full, `old${i}.example`, "b1"); }
+  for (let i = 0; i < 200; i++) for (let j = 0; j < 5; j++) fault(full, `old${i}.example`, `b${i}-${j}`);
   c2.t += 10 * MIN;
   for (let i = 0; i < 5; i++) fault(full, "new.example", `buyer${i}`);
-  assert.equal((await word(full)).status, "ok", "the cap still holds while every slot has two buyers in the spread window");
+  assert.ok(!(await word(full)).sellers.some((r) => r.seller === "new.example"), "the cap still holds while every slot is at the raise mark in the spread window");
 });
 
 await check("the seller cap frees sellers idle past the spread window: 200 sellers that failed two hours ago, then a new seller with eight buyers reads spreading", async () => {
@@ -70,11 +70,34 @@ await check("the seller cap frees sellers idle past the spread window: 200 selle
   const w = await word(m);
   assert.equal(w.status, "spreading");
   assert.deepEqual(w.sellers, [{ seller: "real-outage.example", buyers: 8, failures: 8 }]);
-  // Control: 200 sellers that failed two buyers 30 minutes ago (inside the window) keep their slots.
+  // Control: 200 sellers that failed five distinct buyers 30 minutes ago (inside the window) keep their slots.
   const busy = createToolFailureMonitor({ now: c.now, env: {} });
-  for (let i = 0; i < 200; i++) for (const k of ["k-a", "k-b"]) fault(busy, `filler${i}.example`, k, { at: T0 - 30 * MIN });
+  for (let i = 0; i < 200; i++) for (let j = 0; j < 5; j++) fault(busy, `filler${i}.example`, `k${i}-${j}`, { at: T0 - 30 * MIN });
   for (let i = 0; i < 8; i++) fault(busy, "real-outage.example", `buyer${i}`);
-  assert.equal((await word(busy)).status, "ok", "a slot with two buyers inside the window is kept");
+  assert.ok(!(await word(busy)).sellers.some((r) => r.seller === "real-outage.example"), "a slot at the raise mark inside the window is kept");
+});
+
+await check("the seller cap is not held by fillers a few buyer keys fail: 200 sellers each failed by two keys ten minutes ago, then a seller failing eight buyers reads spreading", async () => {
+  const c = clock();
+  // Every filler its own registrable domain, and every filler a tenant of one hosting name.
+  for (const host of [(i) => `filler${i}.example`, (i) => `s${i}.workers.dev`]) {
+    const m = createToolFailureMonitor({ now: c.now, env: {} });
+    for (let i = 0; i < 200; i++) for (const k of ["k-a", "k-b"]) fault(m, host(i), k, { at: T0 - 10 * MIN });
+    for (let i = 0; i < 8; i++) fault(m, "real-outage.example", `buyer${i}`);
+    const w = await word(m);
+    assert.equal(w.status, "spreading", host(0));
+    assert.ok(w.sellers.some((r) => r.seller === "real-outage.example" && r.buyers === 8), JSON.stringify(w.sellers));
+  }
+  // Fillers with four distinct keys each (under the raise mark) give way too.
+  const m = createToolFailureMonitor({ now: c.now, env: {} });
+  for (let i = 0; i < 200; i++) for (let j = 0; j < 4; j++) fault(m, `filler${i}.example`, `k${i}-${j}`, { at: T0 - 10 * MIN });
+  for (let i = 0; i < 8; i++) fault(m, "real-outage.example", `buyer${i}`);
+  assert.equal((await word(m)).status, "spreading", "four-buyer fillers yield their slots to a new seller");
+  // One key opens entries for at most eight sellers in the window.
+  const k = createToolFailureMonitor({ now: c.now, env: {} });
+  for (let i = 0; i < 50; i++) fault(k, `filler${i}.example`, "k-one");
+  const snap = k.snapshot(c.t);
+  assert.equal(Object.keys(snap.sellerFaults).length, 8, "a key's sellers are capped");
 });
 
 await check("the seller cap gives a one-buyer seller's slot to a new seller: 200 sellers one key failed once each ten minutes ago, then a seller failing eight buyers reads spreading", async () => {
@@ -95,7 +118,7 @@ await check("the seller cap gives a one-buyer seller's slot to a new seller: 200
   assert.equal((await word(m)).status, "spreading", "a seller with four buyers is never evicted for one-buyer sellers");
 });
 
-await check("one seller's subdomains share one entry, under the name the host is registered under", async () => {
+await check("one seller's subdomains share one entry, under its registrable domain", async () => {
   const c = clock();
   const m = createToolFailureMonitor({ now: c.now, env: {} });
   for (let i = 0; i < 5; i++) fault(m, `s${i}.wild-seller.example`, `buyer${i}`);
@@ -103,9 +126,13 @@ await check("one seller's subdomains share one entry, under the name the host is
   assert.equal(w.status, "spreading");
   assert.deepEqual(w.sellers, [{ seller: "wild-seller.example", buyers: 5, failures: 5 }]);
   assert.equal(sellerHostKey("a.b.wild-seller.example"), "wild-seller.example");
-  // Control: two tenants of a shared hosting name are two sellers.
-  assert.equal(sellerHostKey("one.vercel.app"), "one.vercel.app");
-  assert.notEqual(sellerHostKey("one.vercel.app"), sellerHostKey("two.vercel.app"));
+  // Tenants of one hosting name share its entry (names that cost nothing to mint cannot fill the table);
+  // a country's second level keeps the registered name under it; an IP address is whole.
+  assert.equal(sellerHostKey("one.vercel.app"), "vercel.app");
+  assert.equal(sellerHostKey("one.vercel.app"), sellerHostKey("two.vercel.app"));
+  assert.equal(sellerHostKey("api.shop.co.uk"), "shop.co.uk");
+  assert.notEqual(sellerHostKey("api.shop.co.uk"), sellerHostKey("api.other.co.uk"));
+  assert.equal(sellerHostKey("203.0.113.7"), "203.0.113.7");
 });
 
 await check("controls: four buyers, one buyer many times, and five buyers across two sellers read ok", async () => {
