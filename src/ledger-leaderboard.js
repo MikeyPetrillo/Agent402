@@ -44,6 +44,10 @@ const safeHref = (u) => (typeof u === "string" && /^https?:\/\//i.test(u) ? u : 
 // seller-provided envelope; the agent-facing JSON's name is the host our crawl
 // verified, else the wallet.
 const humanRowName = (r) => (typeof r?.sellerProvided?.name === "string" && r.sellerProvided.name ? r.sellerProvided.name : r?.name);
+// The envelope-only row names a nameless seller by its full wallet; a human page shows that as the
+// short form, and keeps linking the seller's own homepage (http(s) only, opened with noopener).
+const humanLabel = (r) => { const n = humanRowName(r); const w = String(r?.wallet || ""); return n && n !== w ? n : (w ? `${w.slice(0, 6)}\u2026${w.slice(-4)}` : ""); };
+const humanHomepage = (r) => safeHref(r?.homepage) || safeHref(r?.sellerProvided?.homepage);
 /** The board rows the table ranks: every snapshot row except the host's. */
 function boardWithoutHost(snapshot, walletAddress) {
   const board = Array.isArray(snapshot?.leaderboard) ? snapshot.leaderboard : [];
@@ -55,7 +59,7 @@ export function leaderboardChartHtml(snapshot, walletAddress) {
   const top = rankBy(boardWithoutHost(snapshot, walletAddress), "usd").slice(0, 10).filter((r) => Number(r.totalUsd) > 0).map(serveSellerRow);
   return barChart({
     label: "The top sellers by USDC settled in the window",
-    rows: top.map((r) => ({ label: humanRowName(r) || `${String(r.wallet || "").slice(0, 6)}…${String(r.wallet || "").slice(-4)}`, value: Number(r.totalUsd), valueText: fmtUsd(Number(r.totalUsd)), href: safeHref(r.homepage) || undefined })),
+    rows: top.map((r) => ({ label: humanLabel(r), value: Number(r.totalUsd), valueText: fmtUsd(Number(r.totalUsd)), href: humanHomepage(r) || undefined })),
   });
 }
 /** How many rows the table ranks from - the honest "of M". */
@@ -79,8 +83,8 @@ function rankedRows(snapshot, walletAddress, limit = HTML_ROWS) {
     const organicRaw = calls ? (buyers / calls) * 100 : 0;
     return {
       rank: String(r.rank ?? "").padStart(2, "0"),
-      name: humanRowName(r),
-      href: safeHref(r.homepage),
+      name: humanRowName(r) && humanRowName(r) !== r.wallet ? humanRowName(r) : null,
+      href: humanHomepage(r),
       wallet: (Array.isArray(r.wallets) && r.wallets[0]) || r.wallet || "",
       usd: fmtUsd(total),
       calls: fmtNum(calls),
