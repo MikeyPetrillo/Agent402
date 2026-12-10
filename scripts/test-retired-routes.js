@@ -541,27 +541,42 @@ try {
   const pack = await fetch(`${base}/api/skill/market-open`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
   const pb = await pack.json();
   ok(pack.status === 410 && pb.slug === "market-open" && /Skill pack market-open was retired/.test(pb.hint), `a retired skill pack is 410 (got ${pack.status})`);
-  // The retired tool's and pack's PAGES answer 410 too, with the same headers,
-  // the date and the replacement's page; a slug that never existed stays 404.
+  // A retired tool's PAGE with a live replacement answers a 301 to the
+  // replacement's page (a pack's to its pack page), while the API route above
+  // keeps its 410 naming the replacement. With no replacement the page is a
+  // 410 with the date and a link to the catalog; a slug that never existed
+  // stays 404.
   {
-    const page = await fetch(`${base}/tools/coins-list`);
-    const html = await page.text();
-    ok(page.status === 410 && /text\/html/.test(page.headers.get("content-type") || ""), `a retired tool's page is 410 (got ${page.status})`);
+    const page = await fetch(`${base}/tools/coins-list`, { redirect: "manual" });
+    ok(page.status === 301 && page.headers.get("location") === "/tools/coin-search", `a retired tool's page with a replacement is a 301 to its page (got ${page.status} ${page.headers.get("location")})`);
     ok(pastSunset(page, RETIRED_TOOLS["coins-list"].retiredAt) && /\/tools\/coin-search>; rel="successor-version"/.test(page.headers.get("link") || ""), `...with Sunset and a successor Link to the replacement's page (${page.headers.get("link")})`);
-    ok(html.includes(RETIRED_TOOLS["coins-list"].retiredAt) && html.includes('href="/tools/coin-search"') && /noindex/.test(html), "the page names the retirement date, links the replacement and is not indexed");
-    // The date is in the page's own sentence, not only in its meta description.
-    ok(html.includes(`<code>coins-list</code> was retired on ${RETIRED_TOOLS["coins-list"].retiredAt}.`), "the page body says the slug was retired on that date");
+    const api = await fetch(`${base}/api/coins-list`);
+    const ab = await api.json();
+    ok(api.status === 410 && ab.replacement === "coin-search", `...while its API route keeps the 410 naming the replacement (got ${api.status} ${ab.replacement})`);
+    const md = await fetch(`${base}/tools/coins-list.md`, { redirect: "manual" });
+    ok(md.status === 410, `...and its markdown copy stays a 410 (got ${md.status})`);
     ok((await fetch(`${base}/tools/coin-search`)).status === 200, "control: the replacement's page is served");
-    const noRep = await fetch(`${base}/tools/stock-dividends`);
-    ok(noRep.status === 410 && !/successor-version/.test(noRep.headers.get("link") || "") && (await noRep.text()).includes('href="/tools"'), "a retired tool with no replacement: 410, no successor, a link to the catalog");
-    const packPage = await fetch(`${base}/skills/market-open`);
-    ok(packPage.status === 410 && /Skill pack retired/.test(await packPage.text()), `a retired skill pack's page is 410 (got ${packPage.status})`);
-    const packTool = await fetch(`${base}/tools/skill-market-open`);
-    ok(packTool.status === 410, `a retired pack's catalog page is 410 (got ${packTool.status})`);
-    for (const p of ["/tools/nope-nope", "/skills/nope-nope"]) ok((await fetch(`${base}${p}`)).status === 404, `control: ${p} never existed and is still 404`);
+    const noRep = await fetch(`${base}/tools/stock-dividends`, { redirect: "manual" });
+    const noRepHtml = await noRep.text();
+    ok(noRep.status === 410 && !/successor-version/.test(noRep.headers.get("link") || "") && noRepHtml.includes('href="/tools"'), "a retired tool with no replacement: 410, no successor, a link to the catalog");
+    ok(noRepHtml.includes(`<code>stock-dividends</code> was retired on ${RETIRED_TOOLS["stock-dividends"].retiredAt}.`) && /noindex/.test(noRepHtml), "...the page body says the slug was retired on that date and is not indexed");
+    const packPage = await fetch(`${base}/skills/market-open`, { redirect: "manual" });
+    ok(packPage.status === 410 && /Skill pack retired/.test(await packPage.text()), `a retired skill pack with no replacement: its page is 410 (got ${packPage.status})`);
+    const packTool = await fetch(`${base}/tools/skill-market-open`, { redirect: "manual" });
+    ok(packTool.status === 410, `a retired pack's catalog page with no replacement is 410 (got ${packTool.status})`);
+    const packMoved = await fetch(`${base}/skills/fred-snapshot`, { redirect: "manual" });
+    ok(packMoved.status === 301 && packMoved.headers.get("location") === "/skills/macro-snapshot", `a retired pack whose replacement is a pack: 301 to the pack page (got ${packMoved.status} ${packMoved.headers.get("location")})`);
+    for (const p of ["/tools/nope-nope", "/skills/nope-nope"]) ok((await fetch(`${base}${p}`, { redirect: "manual" })).status === 404, `control: ${p} never existed and is still 404`);
+    const live = new Set(((await (await fetch(`${base}/api/pricing`)).json()).endpoints || []).map((e) => e.slug).filter(Boolean));
     const pagesBad = [];
-    for (const slug of Object.keys(RETIRED_TOOLS)) { const r = await fetch(`${base}/tools/${slug}`); if (r.status !== 410) pagesBad.push(`${slug}:${r.status}`); }
-    ok(pagesBad.length === 0, `every retired tool's page answers 410 (${pagesBad.join(", ") || "all"})`);
+    let moved = 0, gone = 0;
+    for (const [slug, e] of Object.entries(RETIRED_TOOLS)) {
+      const r = await fetch(`${base}/tools/${slug}`, { redirect: "manual" });
+      const want = e.replacement && live.has(e.replacement) ? 301 : 410;
+      if (r.status !== want || (want === 301 && r.headers.get("location") !== `/tools/${e.replacement}`)) pagesBad.push(`${slug}:${r.status}`);
+      if (want === 301) moved++; else gone++;
+    }
+    ok(pagesBad.length === 0 && moved > 0 && gone > 0, `every retired tool's page: 301 to a live replacement's page (${moved}), else 410 (${gone}) (${pagesBad.join(", ") || "all"})`);
   }
   const unknown = await fetch(`${base}/api/nope-nope`);
   ok(unknown.status === 404 && (await unknown.json()).error === "not-found", "a guessed slug that was never a tool is still 404");

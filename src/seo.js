@@ -16,6 +16,8 @@ import { publicPremiumClause as premiumClause } from "./public-networks.js";
 import { erc8004AgentId, ERC8004_IDENTITY_REGISTRY } from "./tools/a2a-card.js";
 import { toolList, CATEGORIES } from "./pages.js";
 import { isComputePayable, POW_DIFFICULTY } from "./pow.js";
+import { freeToolPaths } from "./free-tool-pages.js";
+import { X402_STATS_PATH } from "./x402-stats-page.js";
 import { guideSlugs } from "./guides.js";
 import { skillSlugs, SKILL_PACKS, PACK_PRICES, PACK_PRICE_RANGE, skillPackOfToolSlug, packPriceUnit } from "./skills.js";
 import { tierBaseOf } from "./tier-canonical.js";
@@ -363,6 +365,8 @@ function pageUrls(baseUrl, catalog) {
     { loc: `${baseUrl}/weather`, priority: "0.9" },
     { loc: `${baseUrl}/agentic-finance`, priority: "0.9" },
     { loc: `${baseUrl}/x402-test`, priority: "0.7" },
+    // The free tool pages (src/free-tool-pages.js): listed while each tool is on the free tier.
+    ...freeToolPaths(catalog).map((p) => ({ loc: `${baseUrl}${p}`, priority: "0.7" })),
     { loc: `${baseUrl}/markets`, priority: "0.8" },
     ...(catalog && catalog["POST /api/decide"] ? [{ loc: `${baseUrl}/decide`, priority: "0.9" }] : []),
     { loc: `${baseUrl}/security`, priority: "0.7" },
@@ -385,6 +389,7 @@ function pageUrls(baseUrl, catalog) {
     // Unified marketplace surface (the old /index and /marketplaces 301 here).
     { loc: `${baseUrl}/marketplace`, priority: "0.9" },
     { loc: `${baseUrl}/mpp-marketplace`, priority: "0.9" },
+    { loc: `${baseUrl}${X402_STATS_PATH}`, priority: "0.7" },
     // Third-party tool index. Listed at a lower priority than our own catalog
     // on purpose: it is other people's endpoints reproduced with their own
     // descriptions, so it should never outrank the tools we actually operate.

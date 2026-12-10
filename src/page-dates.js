@@ -72,6 +72,8 @@ export const PAGE_SOURCES = {
   "/weather": ["src/weather-page.js"],
   "/agentic-finance": ["src/agentic-finance.js"],
   "/x402-test": ["src/x402-test-page.js"],
+  "/free-tools": ["src/free-tool-pages.js"],
+  "/x402-stats": ["src/x402-stats-page.js"],
   "/markets": ["src/markets.js"],
   "/decide": ["src/decide-page.js"],
   "/security": ["src/security-page.js"],
@@ -121,6 +123,7 @@ export const FAMILY_SOURCES = [
   ["/integrations/", ["src/integration-pages.js"]],
   ["/guides/", ["src/guides.js"]],
   ["/skills/", ["src/skills.js"]],
+  ["/free-tools/", ["src/free-tool-pages.js", "assets/js/free-tool.js"]],
 ];
 
 /** Modules whose text every skill pack page (/skills/<slug>) renders beside

@@ -516,6 +516,56 @@ ${sepRowCss(".ml-foot-legal", 8)}
 a { color: inherit; }
 
 /* --- nav dropdowns (CSS-only, zero-JS safe) --- */
+/* The site chrome's own rules (nav, its panels, the footer, the minimal
+   header, the body): classes, not style attributes, so the shell carries no
+   style attribute and a style-src-attr policy can be strict on it. Each rule
+   holds exactly what the attribute held. */
+.mlc-body { overflow-x: clip; }
+.ml-mark { display: block; flex: none; }
+/* The 404 and 410 pages (server.js notFoundPage, retiredPage). */
+.ml-gone { max-width: 640px; margin: 0 auto; padding: 96px 26px 80px; text-align: center; }
+.ml-gone-code { font-family: var(--font-mono); font-weight: 500; font-size: var(--fs-hero); line-height: 1; letter-spacing: -.03em; color: var(--ink); margin-bottom: 14px; }
+.ml-gone-h1 { font-weight: 800; font-size: var(--fs-2xl); letter-spacing: -.02em; margin: 0 0 10px; color: var(--ink); }
+.ml-gone-p { color: var(--muted); margin: 0 0 28px; font-weight: 300; }
+.ml-gone-acts { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+.ml-gone-more { margin-top: 30px; color: var(--faint); font-size: var(--fs-md); font-family: var(--font-mono); }
+.ml-gone-more a { color: var(--ink); }
+.mlc-nav { border-bottom: 1px solid var(--hairline); background: var(--nav-bg); backdrop-filter: saturate(1.4) blur(14px); -webkit-backdrop-filter: saturate(1.4) blur(14px); position: sticky; top: 0; z-index: 50; }
+.mlc-navin { max-width: 1180px; margin: 0 auto; padding: 15px 30px; display: flex; align-items: center; gap: 22px; }
+.mlc-brand { display: flex; align-items: center; gap: 11px; text-decoration: none; color: var(--ink); }
+.mlc-brand-name { font-weight: 600; font-size: var(--fs-lg); letter-spacing: -.01em; }
+.mlc-navlinks { display: flex; align-items: center; gap: 16px; font-family: var(--font-body); font-size: var(--fs-md); }
+.mlc-navright { margin-left: auto; display: flex; align-items: center; gap: 12px; }
+.mlc-divider { width: 1px; height: 15px; background: var(--hairline); flex: none; }
+.mlc-g { display: inline-flex; }
+.mlc-caret { font-size: var(--fs-2xs); }
+.mlc-panel { display: block; border: 1px solid var(--hairline); border-radius: var(--radius); overflow: hidden; background: var(--card); box-shadow: 0 18px 40px rgba(17,19,21,.12); }
+.mlc-w280 { width: 280px; } .mlc-w330 { width: 330px; } .mlc-w340 { width: 340px; } .mlc-w560 { width: 560px; }
+.mlc-col { display: block; }
+.mlc-b { font-weight: 700; }
+.mlnav-row.mlc-plain { display: block; padding: 9px 16px; text-decoration: none; color: var(--ink); font-weight: 700; }
+.mlc-pair { display: inline-flex; align-items: center; gap: 10px; }
+.mlc-health { display: inline-flex; align-items: center; gap: 6px; }
+.mlc-health.mlc-ok { color: var(--ok); } .mlc-health.mlc-faint { color: var(--faint); }
+.mlc-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; display: inline-block; }
+.mlc-panel-foot { display: flex; justify-content: space-between; gap: 12px; padding: 11px 16px; text-decoration: none; background: var(--panel); color: var(--on-panel); }
+.mlc-arrow { opacity: .7; }
+.mlc-on-panel-dim { color: var(--on-panel-dim); }
+.mlc-foot { border-top: 1px solid var(--hairline); background: var(--footer-bg); }
+.mlc-foot-in { max-width: 1180px; margin: 0 auto; padding: 26px 30px; font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--faint); }
+.mlc-foot-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.mlc-foot-row.mlc-foot-rule { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--hairline); }
+.mlc-foot-row.mlc-foot-gap { margin-top: 10px; }
+.mlc-foot-brand { display: flex; align-items: center; gap: 10px; text-decoration: none; color: var(--ink); }
+.mlc-foot-name { font-weight: 600; font-size: var(--fs-md); font-family: var(--font-body); letter-spacing: -.01em; }
+.mlc-foot-kicker { letter-spacing: .1em; text-transform: uppercase; }
+.mlc-fl { color: var(--muted); text-decoration: none; }
+.mlc-fl-u { color: var(--muted); text-decoration: underline; }
+.mlc-fl.mlc-fl-icon { display: inline-flex; align-items: center; }
+.ml-foot-marks { margin: 12px 0 0; padding-top: 12px; border-top: 1px solid var(--hairline); font-family: var(--font-body); line-height: 1.5; }
+.mlc-minhead { border-bottom: 1px solid var(--hairline); background: var(--nav-bg); }
+.mlc-minhead-in { max-width: 1180px; margin: 0 auto; padding: 15px 30px; display: flex; align-items: center; gap: 11px; color: var(--ink); }
+@media (max-width: 600px) { .mlc-foot-in, .mlc-minhead-in { padding-left: 16px !important; padding-right: 16px !important; } }
 .mlnav-g { position: relative; }
 .mlnav-g > .mlnav-dd { display: none; position: absolute; top: 100%; left: -18px; padding-top: 13px; z-index: 60; }
 .mlnav-g:hover > .mlnav-dd, .mlnav-g:focus-within > .mlnav-dd { display: block; }
@@ -859,7 +909,7 @@ function chainRows() {
 function chainRowHtml(c, live) {
   if (!live) {
     // No provider data at all - a plain link, never a fabricated count.
-    return `<a href="${esc(c.href)}" class="mlnav-row" style="display:block;padding:9px 16px;text-decoration:none;color:var(--ink);font-weight:700;">${esc(c.label)}</a>`;
+    return `<a href="${esc(c.href)}" class="mlnav-row mlc-plain">${esc(c.label)}</a>`;
   }
   const known = typeof c.sellers === "number" && c.healthy !== false;
   if (known) {
@@ -870,11 +920,11 @@ function chainRowHtml(c, live) {
     const toolsSpan = typeof c.tools === "number" && c.tools > 0
       ? `<span class="mlnav-faint">${fmt(c.tools)} tool${c.tools === 1 ? "" : "s"}</span>`
       : "";
-    return `<a href="${esc(c.href)}" class="mlnav-row"><span style="font-weight:700;">${esc(c.label)}</span><span style="display:inline-flex;align-items:center;gap:10px;"><span style="display:inline-flex;align-items:center;gap:6px;color:var(--ok);"><span style="width:7px;height:7px;border-radius:50%;background:var(--ok);display:inline-block;"></span>${fmt(c.sellers)} seller${c.sellers === 1 ? "" : "s"}</span>${toolsSpan}</span></a>`;
+    return `<a href="${esc(c.href)}" class="mlnav-row"><span class="mlc-b">${esc(c.label)}</span><span class="mlc-pair"><span class="mlc-health mlc-ok"><span class="mlc-dot"></span>${fmt(c.sellers)} seller${c.sellers === 1 ? "" : "s"}</span>${toolsSpan}</span></a>`;
   }
   // Provider returned this chain but its data failed - honesty rule:
   // "unavailable", never zero.
-  return `<a href="${esc(c.href)}" class="mlnav-row"><span style="font-weight:700;">${esc(c.label)}</span><span style="display:inline-flex;align-items:center;gap:6px;color:var(--faint);"><span style="width:7px;height:7px;border-radius:50%;background:var(--faint);display:inline-block;"></span>unavailable</span></a>`;
+  return `<a href="${esc(c.href)}" class="mlnav-row"><span class="mlc-b">${esc(c.label)}</span><span class="mlc-health mlc-faint"><span class="mlc-dot"></span>unavailable</span></a>`;
 }
 
 // Marketplace dropdown - the single buy-side door (the old separate
@@ -888,14 +938,14 @@ function marketPanelNav(chainInfo) {
   // leaderboard and the transactions ledger are four views of one seller
   // set. Explainers (what is x402, agentic finance) live under Docs.
   return `<span class="mlnav-dd">
-              <span style="display:block;width:340px;border:1px solid var(--hairline);border-radius:var(--radius);overflow:hidden;background:var(--card);box-shadow:0 18px 40px rgba(17,19,21,.12);">
+              <span class="mlc-panel mlc-w340">
                 <span class="mlnav-label">SELLERS, INDEXED AND VERIFIED</span>
-                <a href="/marketplace" class="mlnav-row"><span style="font-weight:700;">sellers by chain</span><span class="mlnav-faint">every indexed x402 seller</span></a>
-                <a href="/mpp-marketplace" class="mlnav-row"><span style="font-weight:700;">MPP sellers</span><span class="mlnav-faint">verified sellers</span></a>
-                <a href="/leaderboard" class="mlnav-row"><span style="font-weight:700;">leaderboard</span><span class="mlnav-faint">settled on-chain</span></a>
-                <a href="/revenue" class="mlnav-row"><span style="font-weight:700;">transactions</span><span class="mlnav-faint">every settlement on our rails</span></a>
-                <a href="/marketplace/tools" class="mlnav-row mlnav-row--sep"><span style="font-weight:700;">tool directory</span><span class="mlnav-faint">ours + third-party</span></a>
-                <a href="/guides/smart-order-router" style="display:flex;justify-content:space-between;gap:12px;padding:11px 16px;text-decoration:none;background:var(--panel);color:var(--on-panel);"><span style="font-weight:700;">route a task to a proven seller</span><span style="opacity:.7;">→</span></a>
+                <a href="/marketplace" class="mlnav-row"><span class="mlc-b">sellers by chain</span><span class="mlnav-faint">every indexed x402 seller</span></a>
+                <a href="/mpp-marketplace" class="mlnav-row"><span class="mlc-b">MPP sellers</span><span class="mlnav-faint">verified sellers</span></a>
+                <a href="/leaderboard" class="mlnav-row"><span class="mlc-b">leaderboard</span><span class="mlnav-faint">settled on-chain</span></a>
+                <a href="/revenue" class="mlnav-row"><span class="mlc-b">transactions</span><span class="mlnav-faint">every settlement on our rails</span></a>
+                <a href="/marketplace/tools" class="mlnav-row mlnav-row--sep"><span class="mlc-b">tool directory</span><span class="mlnav-faint">ours + third-party</span></a>
+                <a href="/guides/smart-order-router" class="mlc-panel-foot"><span class="mlc-b">route a task to a proven seller</span><span class="mlc-arrow">→</span></a>
               </span>
             </span>`;
 }
@@ -905,64 +955,64 @@ function marketPanelNav(chainInfo) {
 // page and the concept pages: what x402, MPP and agentic finance are.
 function docsPanelNav() {
   return `<span class="mlnav-dd">
-              <span style="display:block;width:560px;border:1px solid var(--hairline);border-radius:var(--radius);overflow:hidden;background:var(--card);box-shadow:0 18px 40px rgba(17,19,21,.12);">
+              <span class="mlc-panel mlc-w560">
                 <span class="mlnav-cols">
-                <span style="display:block;">
+                <span class="mlc-col">
                 <span class="mlnav-label">BUILD ON AGENT402</span>
-                <a href="/start" class="mlnav-row"><span style="font-weight:700;">add to your agent</span><span class="mlnav-faint">Claude, Cursor</span></a>
-                <a href="/docs" class="mlnav-row"><span style="font-weight:700;">docs</span><span class="mlnav-faint">API, MCP, SDKs</span></a>
-                <a href="/quickstart" class="mlnav-row"><span style="font-weight:700;">quickstart</span><span class="mlnav-faint">first paid call</span></a>
-                <a href="/how-to-pay" class="mlnav-row"><span style="font-weight:700;">how to pay</span><span class="mlnav-faint">every rail, step by step</span></a>
-${awsPresence() ? `                <a href="${esc(awsPresence().guidePath)}" class="mlnav-row"><span style="font-weight:700;">AWS Marketplace</span><span class="mlnav-faint">pay on your AWS bill</span></a>\n` : ""}                <a href="/guides" class="mlnav-row"><span style="font-weight:700;">guides</span><span class="mlnav-faint">hosts, router, selling</span></a>
-                <a href="/integrations" class="mlnav-row mlnav-row--sep"><span style="font-weight:700;">integrations</span><span class="mlnav-faint">frameworks</span></a>
-                <a href="/x402-test" class="mlnav-row"><span style="font-weight:700;">test your client</span><span class="mlnav-faint">refusal diagnostics</span></a>
-                <a href="/llms.txt" class="mlnav-row mlnav-row--sep"><span style="font-weight:700;">llms.txt</span><span class="mlnav-faint">for agents</span></a>
-                <a href="/blog" class="mlnav-row"><span style="font-weight:700;">blog</span><span class="mlnav-faint"></span></a>
-                <a href="/changelog" class="mlnav-row"><span style="font-weight:700;">changelog</span><span class="mlnav-faint">what shipped</span></a>
+                <a href="/start" class="mlnav-row"><span class="mlc-b">add to your agent</span><span class="mlnav-faint">Claude, Cursor</span></a>
+                <a href="/docs" class="mlnav-row"><span class="mlc-b">docs</span><span class="mlnav-faint">API, MCP, SDKs</span></a>
+                <a href="/quickstart" class="mlnav-row"><span class="mlc-b">quickstart</span><span class="mlnav-faint">first paid call</span></a>
+                <a href="/how-to-pay" class="mlnav-row"><span class="mlc-b">how to pay</span><span class="mlnav-faint">every rail, step by step</span></a>
+${awsPresence() ? `                <a href="${esc(awsPresence().guidePath)}" class="mlnav-row"><span class="mlc-b">AWS Marketplace</span><span class="mlnav-faint">pay on your AWS bill</span></a>\n` : ""}                <a href="/guides" class="mlnav-row"><span class="mlc-b">guides</span><span class="mlnav-faint">hosts, router, selling</span></a>
+                <a href="/integrations" class="mlnav-row mlnav-row--sep"><span class="mlc-b">integrations</span><span class="mlnav-faint">frameworks</span></a>
+                <a href="/x402-test" class="mlnav-row"><span class="mlc-b">test your client</span><span class="mlnav-faint">refusal diagnostics</span></a>
+                <a href="/llms.txt" class="mlnav-row mlnav-row--sep"><span class="mlc-b">llms.txt</span><span class="mlnav-faint">for agents</span></a>
+                <a href="/blog" class="mlnav-row"><span class="mlc-b">blog</span><span class="mlnav-faint"></span></a>
+                <a href="/changelog" class="mlnav-row"><span class="mlc-b">changelog</span><span class="mlnav-faint">what shipped</span></a>
                 </span>
-                <span style="display:block;">
+                <span class="mlc-col">
                 <span class="mlnav-label">PROOF</span>
-                <a href="/proof" class="mlnav-row"><span style="font-weight:700;">receipts</span><span class="mlnav-faint">calls vs quotes</span></a>
-                <a href="/status" class="mlnav-row mlnav-row--sep"><span style="font-weight:700;">status</span><span class="mlnav-faint">uptime from outside probes</span></a>
+                <a href="/proof" class="mlnav-row"><span class="mlc-b">receipts</span><span class="mlnav-faint">calls vs quotes</span></a>
+                <a href="/status" class="mlnav-row mlnav-row--sep"><span class="mlc-b">status</span><span class="mlnav-faint">uptime from outside probes</span></a>
                 <span class="mlnav-label">WHAT THIS IS</span>
-                <a href="/101" class="mlnav-row"><span style="font-weight:700;">x402 &amp; MPP 101</span><span class="mlnav-faint">walkthrough</span></a>
-                <a href="/what-is-x402" class="mlnav-row"><span style="font-weight:700;">x402 and MPP</span><span class="mlnav-faint">on Agent402</span></a>
-                <a href="/what-is-mpp" class="mlnav-row"><span style="font-weight:700;">MPP</span><span class="mlnav-faint">on Agent402</span></a>
-                <a href="/agentic-finance" class="mlnav-row"><span style="font-weight:700;">agentic finance</span><span class="mlnav-faint">the category</span></a>
-                <a href="/glossary" class="mlnav-row"><span style="font-weight:700;">glossary</span><span class="mlnav-faint">the terms</span></a>
-                <a href="${GUIDE_SITE}" rel="noopener" class="mlnav-row"><span style="font-weight:700;">${GUIDE_SITE_NAME}</span><span class="mlnav-faint">x402 and MPP guide</span></a>
+                <a href="/101" class="mlnav-row"><span class="mlc-b">x402 &amp; MPP 101</span><span class="mlnav-faint">walkthrough</span></a>
+                <a href="/what-is-x402" class="mlnav-row"><span class="mlc-b">x402 and MPP</span><span class="mlnav-faint">on Agent402</span></a>
+                <a href="/what-is-mpp" class="mlnav-row"><span class="mlc-b">MPP</span><span class="mlnav-faint">on Agent402</span></a>
+                <a href="/agentic-finance" class="mlnav-row"><span class="mlc-b">agentic finance</span><span class="mlnav-faint">the category</span></a>
+                <a href="/glossary" class="mlnav-row"><span class="mlc-b">glossary</span><span class="mlnav-faint">the terms</span></a>
+                <a href="${GUIDE_SITE}" rel="noopener" class="mlnav-row"><span class="mlc-b">${GUIDE_SITE_NAME}</span><span class="mlnav-faint">x402 and MPP guide</span></a>
                 </span>
                 </span>
-                <a href="/docs" style="display:flex;justify-content:space-between;gap:12px;padding:11px 16px;text-decoration:none;background:var(--panel);color:var(--on-panel);"><span style="font-weight:700;">read the docs</span><span style="opacity:.7;">→</span></a>
+                <a href="/docs" class="mlc-panel-foot"><span class="mlc-b">read the docs</span><span class="mlc-arrow">→</span></a>
               </span>
             </span>`;
 }
 
 function ourToolsPanelNav() {
   return `<span class="mlnav-dd">
-              <span style="display:block;width:280px;border:1px solid var(--hairline);border-radius:var(--radius);overflow:hidden;background:var(--card);box-shadow:0 18px 40px rgba(17,19,21,.12);">
+              <span class="mlc-panel mlc-w280">
                 <span class="mlnav-label">OUR 500+ TOOLS</span>
-                <a href="/tools" class="mlnav-row"><span style="font-weight:700;">Agent402 tools</span><span class="mlnav-faint">browse by category</span></a>
-                <a href="/skills" class="mlnav-row"><span style="font-weight:700;">skill packs</span><span class="mlnav-faint">one payment, several tools</span></a>
-                <a href="/tools/category/llm" class="mlnav-row"><span style="font-weight:700;">LLM gateway</span><span class="mlnav-faint">chat · messages · metered · images</span></a>
-                <a href="/weather" class="mlnav-row"><span style="font-weight:700;">weather</span><span class="mlnav-faint">forecasts · history · site risk</span></a>
-                <a href="/speech" class="mlnav-row"><span style="font-weight:700;">speech &amp; transcription</span><span class="mlnav-faint">text-to-speech · audio to text</span></a>
-                <a href="/markets" class="mlnav-row"><span style="font-weight:700;">market data</span><span class="mlnav-faint">quotes · funding · on-chain</span></a>
-                <a href="/tools/category/crypto" class="mlnav-row"><span style="font-weight:700;">crypto, DeFi &amp; Solana</span><span class="mlnav-faint">perps · yields · token risk</span></a>
-                <a href="/playground" class="mlnav-row"><span style="font-weight:700;">playground</span><span class="mlnav-faint">try free · PoW</span></a>
-                <a href="/pricing" style="display:flex;justify-content:space-between;gap:12px;padding:11px 16px;text-decoration:none;background:var(--panel);color:var(--on-panel);"><span style="font-weight:700;">pricing →</span><span style="color:var(--on-panel-dim);">/pricing</span></a>
+                <a href="/tools" class="mlnav-row"><span class="mlc-b">Agent402 tools</span><span class="mlnav-faint">browse by category</span></a>
+                <a href="/skills" class="mlnav-row"><span class="mlc-b">skill packs</span><span class="mlnav-faint">one payment, several tools</span></a>
+                <a href="/tools/category/llm" class="mlnav-row"><span class="mlc-b">LLM gateway</span><span class="mlnav-faint">chat · messages · metered · images</span></a>
+                <a href="/weather" class="mlnav-row"><span class="mlc-b">weather</span><span class="mlnav-faint">forecasts · history · site risk</span></a>
+                <a href="/speech" class="mlnav-row"><span class="mlc-b">speech &amp; transcription</span><span class="mlnav-faint">text-to-speech · audio to text</span></a>
+                <a href="/markets" class="mlnav-row"><span class="mlc-b">market data</span><span class="mlnav-faint">quotes · funding · on-chain</span></a>
+                <a href="/tools/category/crypto" class="mlnav-row"><span class="mlc-b">crypto, DeFi &amp; Solana</span><span class="mlnav-faint">perps · yields · token risk</span></a>
+                <a href="/playground" class="mlnav-row"><span class="mlc-b">playground</span><span class="mlnav-faint">try free · PoW</span></a>
+                <a href="/pricing" class="mlc-panel-foot"><span class="mlc-b">pricing →</span><span class="mlc-on-panel-dim">/pricing</span></a>
               </span>
             </span>`;
 }
 
 function sellPanelHtml() {
   return `<span class="mlnav-dd">
-              <span style="display:block;width:330px;border:1px solid var(--hairline);border-radius:var(--radius);overflow:hidden;background:var(--card);box-shadow:0 18px 40px rgba(17,19,21,.12);">
+              <span class="mlc-panel mlc-w330">
                 <span class="mlnav-label">FOR API SELLERS - GET PAID PER CALL</span>
-                <a href="/sell" class="mlnav-row"><span style="font-weight:700;">list your API</span><span class="mlnav-faint">free · health-ranked</span></a>
-                <a href="/tollbooth" class="mlnav-row"><span style="font-weight:700;">tollbooth</span><span class="mlnav-faint">pay-per-crawl</span></a>
-                <a href="/contribute" class="mlnav-row"><span style="font-weight:700;">contribute a tool</span><span class="mlnav-faint">add a tool to the open catalog</span></a>
-                <a href="/sell" style="display:flex;justify-content:space-between;gap:12px;padding:11px 16px;text-decoration:none;background:var(--panel);color:var(--on-panel);"><span style="font-weight:700;">start selling →</span><span style="color:var(--on-panel-dim);">/sell</span></a>
+                <a href="/sell" class="mlnav-row"><span class="mlc-b">list your API</span><span class="mlnav-faint">free · health-ranked</span></a>
+                <a href="/tollbooth" class="mlnav-row"><span class="mlc-b">tollbooth</span><span class="mlnav-faint">pay-per-crawl</span></a>
+                <a href="/contribute" class="mlnav-row"><span class="mlc-b">contribute a tool</span><span class="mlnav-faint">add a tool to the open catalog</span></a>
+                <a href="/sell" class="mlc-panel-foot"><span class="mlc-b">start selling →</span><span class="mlc-on-panel-dim">/sell</span></a>
               </span>
             </span>`;
 }
@@ -985,8 +1035,8 @@ function groupTriggerHtml(item, active, panelHtml) {
   const glyph = item.icon === "market" ? `${MARKET_GLYPH} ` : "";
   const title = item.title ? ` title="${esc(item.title)}" aria-label="${esc(item.title)}"` : "";
   const id = `mlnav-dd-${item.panel}`;
-  return `<span class="mlnav-g${item.align === "end" ? " mlnav-g--end" : ""}" style="display:inline-flex;">
-        <a class="ml-nav-link${active ? " ml-nav-link-on" : ""}${item.icon ? " ml-nav-link-market" : ""}" href="${item.href}"${title} aria-expanded="false" aria-controls="${id}">${glyph}${item.label} <span aria-hidden="true" style="font-size:var(--fs-2xs);">▾</span></a>
+  return `<span class="mlnav-g${item.align === "end" ? " mlnav-g--end" : ""} mlc-g">
+        <a class="ml-nav-link${active ? " ml-nav-link-on" : ""}${item.icon ? " ml-nav-link-market" : ""}" href="${item.href}"${title} aria-expanded="false" aria-controls="${id}">${glyph}${item.label} <span aria-hidden="true" class="mlc-caret">▾</span></a>
         ${panelHtml.replace('<span class="mlnav-dd">', `<span class="mlnav-dd" id="${id}">`)}
       </span>`;
 }
@@ -1096,22 +1146,22 @@ function nav(activePath, credits = true) {
   const zone2 = NAV_ZONES[1].map((item) => navItemHtml(item, activePath, chainInfo, groupHrefs)).join("\n      ");
   const zone3 = NAV_ZONES[2].filter((item) => !item.sales || (credits && creditsSalesEnabled())).map((item) => navItemHtml(item, activePath, chainInfo, groupHrefs)).join("\n      ");
   const cta = activePath === "" ? "" : `<a class="btn btn-primary btn-sm ml-nav-cta" href="${esc(NAV_PRIMARY_ACTION.href)}">${esc(NAV_PRIMARY_ACTION.label)}</a>`;
-  const divider = `<span style="width:1px;height:15px;background:var(--hairline);flex:none;"></span>`;
+  const divider = `<span class="mlc-divider"></span>`;
 
-  return `<nav aria-label="Main" style="border-bottom:1px solid var(--hairline);background:var(--nav-bg);backdrop-filter:saturate(1.4) blur(14px);-webkit-backdrop-filter:saturate(1.4) blur(14px);position:sticky;top:0;z-index:50;">
-  <div class="ml-nav-in" style="max-width:1180px;margin:0 auto;padding:15px 30px;display:flex;align-items:center;gap:22px;">
-    <a href="/" style="display:flex;align-items:center;gap:11px;text-decoration:none;color:var(--ink);">
+  return `<nav aria-label="Main" class="mlc-nav">
+  <div class="ml-nav-in mlc-navin">
+    <a href="/" class="mlc-brand">
       ${brandMark(24, "n")}
-      <span style="font-weight:600;font-size:var(--fs-lg);letter-spacing:-.01em;">Agent402</span>
+      <span class="mlc-brand-name">Agent402</span>
     </a>
-    <div class="ml-nav-links" style="display:flex;align-items:center;gap:16px;font-family:var(--font-body);font-size:var(--fs-md);">
+    <div class="ml-nav-links mlc-navlinks">
       ${zone1}
       ${divider}
       ${zone2}
       ${divider}
       ${zone3}
     </div>
-    <div style="margin-left:auto;display:flex;align-items:center;gap:12px;">
+    <div class="mlc-navright">
       <button type="button" class="ml-theme-toggle" aria-label="Switch between dark and light theme" title="Theme">
         <svg class="ml-moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
         <svg class="ml-sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
@@ -1154,21 +1204,21 @@ export function ledgerFooterCompact({ credits = true } = {}) {
   // The agent row is untouched on purpose. Those are machine surfaces, and
   // test-mcp-self-consistency reads our published text to check an agent can
   // find what we say exists.
-  return `<footer style="border-top:1px solid var(--hairline);background:var(--footer-bg);">
-  <div style="max-width:1180px;margin:0 auto;padding:26px 30px;font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);">
-    <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;">
-      <a href="/" class="ml-foot-brand" style="display:flex;align-items:center;gap:10px;text-decoration:none;color:var(--ink);">${brandMark(20, "f")}<span style="font-weight:600;font-size:var(--fs-md);font-family:var(--font-body);letter-spacing:-.01em;">Agent402</span></a>
-      <span class="ml-foot-links"><a href="/reports" style="color:var(--muted);text-decoration:none;">reports</a><a href="/monitors" style="color:var(--muted);text-decoration:none;">monitors</a><a href="/tools" style="color:var(--muted);text-decoration:none;">tools</a>${DECIDE_LIVE ? `<a href="/decide" style="color:var(--muted);text-decoration:none;">decide</a>` : ""}${credits && creditsSalesEnabled() ? `<a href="/credits" style="color:var(--muted);text-decoration:none;">credits</a>` : ""}<a href="/pricing" style="color:var(--muted);text-decoration:none;">pricing</a><a href="/marketplace" style="color:var(--muted);text-decoration:none;">marketplace</a><a href="/revenue" style="color:var(--muted);text-decoration:none;">transactions</a><a href="/sell" style="color:var(--muted);text-decoration:none;">sell</a><a href="/docs" style="color:var(--muted);text-decoration:none;">docs</a><a href="/search" style="color:var(--muted);text-decoration:none;">search</a></span>
+  return `<footer class="mlc-foot">
+  <div class="mlc-foot-in">
+    <div class="mlc-foot-row">
+      <a href="/" class="ml-foot-brand mlc-foot-brand">${brandMark(20, "f")}<span class="mlc-foot-name">Agent402</span></a>
+      <span class="ml-foot-links"><a href="/reports" class="mlc-fl">reports</a><a href="/monitors" class="mlc-fl">monitors</a><a href="/tools" class="mlc-fl">tools</a>${DECIDE_LIVE ? `<a href="/decide" class="mlc-fl">decide</a>` : ""}${credits && creditsSalesEnabled() ? `<a href="/credits" class="mlc-fl">credits</a>` : ""}<a href="/pricing" class="mlc-fl">pricing</a><a href="/marketplace" class="mlc-fl">marketplace</a><a href="/revenue" class="mlc-fl">transactions</a><a href="/sell" class="mlc-fl">sell</a><a href="/docs" class="mlc-fl">docs</a><a href="/search" class="mlc-fl">search</a></span>
     </div>
-    <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-top:12px;padding-top:12px;border-top:1px solid var(--hairline);">
-      <span class="ml-foot-legal"><span>© 2026 <a href="https://havok.holdings" rel="noopener" style="color:var(--muted);text-decoration:underline;">Havok Holdings LLC</a></span></span>
-      <span class="ml-foot-links"><a href="mailto:help@agent402.tools" style="color:var(--muted);text-decoration:none;">contact</a><a href="/support" style="color:var(--muted);text-decoration:none;">support</a><a href="/refunds" style="color:var(--muted);text-decoration:none;">refunds</a><a href="/status" style="color:var(--muted);text-decoration:none;">status</a><a href="/scorecard" style="color:var(--muted);text-decoration:none;">scorecard</a><a href="/security" style="color:var(--muted);text-decoration:none;">security</a><a href="/trust" style="color:var(--muted);text-decoration:none;">trust</a><a href="/transparency" style="color:var(--muted);text-decoration:none;">transparency</a><a href="/privacy" style="color:var(--muted);text-decoration:none;">privacy</a><a href="/terms" style="color:var(--muted);text-decoration:none;">terms</a><a href="/terms#trademarks" style="color:var(--muted);text-decoration:none;">trademarks</a><a href="/accessibility" style="color:var(--muted);text-decoration:none;">accessibility</a>${RUNNING_SOURCE ? `<a href="${RUNNING_SOURCE}" rel="noopener" title="Source of this version" aria-label="Source of this version" style="color:var(--muted);text-decoration:none;">source</a>` : ""}<a href="${REPO_URL}" rel="noopener" aria-label="GitHub" title="GitHub" style="display:inline-flex;align-items:center;color:var(--muted);text-decoration:none;">${GITHUB_ICON_SVG}</a><a href="https://x.com/Agent402Tools" rel="noopener" aria-label="X" title="X" style="display:inline-flex;align-items:center;color:var(--muted);text-decoration:none;">${X_ICON_SVG}</a><button type="button" data-analytics-choices hidden>analytics choices</button></span>
+    <div class="mlc-foot-row mlc-foot-rule">
+      <span class="ml-foot-legal"><span>© 2026 <a href="https://havok.holdings" rel="noopener" class="mlc-fl-u">Havok Holdings LLC</a></span></span>
+      <span class="ml-foot-links"><a href="mailto:help@agent402.tools" class="mlc-fl">contact</a><a href="/support" class="mlc-fl">support</a><a href="/refunds" class="mlc-fl">refunds</a><a href="/status" class="mlc-fl">status</a><a href="/scorecard" class="mlc-fl">scorecard</a><a href="/security" class="mlc-fl">security</a><a href="/trust" class="mlc-fl">trust</a><a href="/transparency" class="mlc-fl">transparency</a><a href="/privacy" class="mlc-fl">privacy</a><a href="/terms" class="mlc-fl">terms</a><a href="/terms#trademarks" class="mlc-fl">trademarks</a><a href="/accessibility" class="mlc-fl">accessibility</a>${RUNNING_SOURCE ? `<a href="${RUNNING_SOURCE}" rel="noopener" title="Source of this version" aria-label="Source of this version" class="mlc-fl">source</a>` : ""}<a href="${REPO_URL}" rel="noopener" aria-label="GitHub" title="GitHub" class="mlc-fl mlc-fl-icon">${GITHUB_ICON_SVG}</a><a href="https://x.com/Agent402Tools" rel="noopener" aria-label="X" title="X" class="mlc-fl mlc-fl-icon">${X_ICON_SVG}</a><button type="button" data-analytics-choices hidden>analytics choices</button></span>
     </div>
-    <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-top:10px;">
-      <span style="letter-spacing:.1em;text-transform:uppercase;">for agents</span>
-      <span class="ml-foot-links"><a href="/llms.txt" style="color:var(--muted);text-decoration:none;">llms.txt</a><a href="/openapi.json" style="color:var(--muted);text-decoration:none;">openapi.json</a><a href="/.well-known/x402" style="color:var(--muted);text-decoration:none;">.well-known/x402</a><a href="/api/pricing" style="color:var(--muted);text-decoration:none;">/api/pricing</a><a href="/api/stats" style="color:var(--muted);text-decoration:none;">/api/stats</a><a href="/api/status" style="color:var(--muted);text-decoration:none;">/api/status</a><a href="/x402-test" style="color:var(--muted);text-decoration:none;">test your client</a><a href="/crawler" style="color:var(--muted);text-decoration:none;">our crawler</a><a href="/SKILL.md" style="color:var(--muted);text-decoration:none;">SKILL.md</a><a href="/docs/webhooks" style="color:var(--muted);text-decoration:none;">webhooks</a></span>
+    <div class="mlc-foot-row mlc-foot-gap">
+      <span class="mlc-foot-kicker">for agents</span>
+      <span class="ml-foot-links"><a href="/llms.txt" class="mlc-fl">llms.txt</a><a href="/openapi.json" class="mlc-fl">openapi.json</a><a href="/.well-known/x402" class="mlc-fl">.well-known/x402</a><a href="/api/pricing" class="mlc-fl">/api/pricing</a><a href="/api/stats" class="mlc-fl">/api/stats</a><a href="/api/status" class="mlc-fl">/api/status</a><a href="/x402-test" class="mlc-fl">test your client</a><a href="/crawler" class="mlc-fl">our crawler</a><a href="/SKILL.md" class="mlc-fl">SKILL.md</a><a href="/docs/webhooks" class="mlc-fl">webhooks</a></span>
     </div>${awsPresence() ? `
-    <p class="ml-foot-marks" style="margin:12px 0 0;padding-top:12px;border-top:1px solid var(--hairline);font-family:var(--font-body);line-height:1.5;">${AWS_MARK_NOTICE}</p>` : ""}
+    <p class="ml-foot-marks">${AWS_MARK_NOTICE}</p>` : ""}
   </div>
 </footer>`;
 }
@@ -1364,10 +1414,10 @@ export const BASE_APP_LD_PATHS = new Set(["/", "/base"]);
 // (`minimal`): the brand alone, no link and no menu, so nothing on it leads
 // the person away before the step is done.
 function minimalHeader() {
-  return `<header style="border-bottom:1px solid var(--hairline);background:var(--nav-bg);">
-  <div style="max-width:1180px;margin:0 auto;padding:15px 30px;display:flex;align-items:center;gap:11px;color:var(--ink);">
+  return `<header class="mlc-minhead">
+  <div class="mlc-minhead-in">
     ${brandMark(24, "n")}
-    <span style="font-weight:600;font-size:var(--fs-lg);letter-spacing:-.01em;">Agent402</span>
+    <span class="mlc-brand-name">Agent402</span>
   </div>
 </header>`;
 }
@@ -1495,7 +1545,7 @@ ${operatorPage ? "" : agentSearchMeta(baseUrl)}${LEDGER_HEAD}
 ${jsonLdBlock}
 ${analyticsSnippets(baseUrl, canonical)}
 </head>
-<body style="overflow-x:clip;"><!--email_off-->
+<body class="mlc-body"><!--email_off-->
 <a class="ml-skip" href="#main">Skip to content</a>
 ${minimal ? minimalHeader() : nav(activePath, credits)}
 <main id="main" tabindex="-1">${content}</main>
