@@ -34,7 +34,9 @@ import { whyLabel, outsideName, outsideSlug } from "../services/decide/base-plan
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
-const { sellerProvided, SELLER_PROVIDED_NOTE, SELLER_PROVIDED_FIELDS, fencedSellerData, SELLER_DATA_LEAD, serveSellerRow, withSellerProvidedNote, EMPTY_SELLER_PROVIDED } = src;
+const { sellerProvided, SELLER_PROVIDED_NOTE, SELLER_PROVIDED_FIELDS, fencedSellerData, SELLER_DATA_LEAD, serveSellerRow, EMPTY_SELLER_PROVIDED } = src;
+// The served note (src/seller-note.js): the JSON hook, the tool route and the connector use it.
+const { withSellerNote: withSellerProvidedNote, sellerNotedAnswer, sellerNoteJsonMiddleware, holdsSellerText } = await import("../src/seller-note.js");
 
 // The answer with every sellerProvided envelope taken out: what an agent reads
 // as fields of ours.
@@ -91,10 +93,37 @@ const NEEDLE = /evil[-_ ]?seller|buy here first/i;
   const plainAnswer = { results: [{ a: 1 }], sellerProvided: null };
   ok(withSellerProvidedNote(plainAnswer) === plainAnswer && withSellerProvidedNote([{ sellerProvided: e }]).length === 1 && withSellerProvidedNote("x") === "x",
     "control: an answer with no envelope (or a null one), an array and a string come back as given");
+  // An answer past the walk's bound is decided by its JSON text: the note only
+  // where seller text is present.
   let big = { rows: [] };
   for (let i = 0; i < 300_000; i++) big.rows.push({ i });
-  ok(withSellerProvidedNote(big).sellerProvidedNote === SELLER_PROVIDED_NOTE, "an answer past the walk's bound gets the note without walking all of it");
+  ok(withSellerProvidedNote(big) === big, "an answer past the walk's bound with no seller text is sent as given, with no note");
+  big.rows.push({ i: "last", sellerProvided: e });
+  ok(withSellerProvidedNote(big).sellerProvidedNote === SELLER_PROVIDED_NOTE, "an answer past the walk's bound whose last row holds an envelope gets the note");
+  big.rows[big.rows.length - 1] = { i: "last", sellerProvided: null, note: '"sellerProvided":{"name":"quoted in a value"}' };
+  ok(withSellerProvidedNote(big) === big, "control: past the bound, the envelope key quoted inside a string value is no envelope");
   big = null;
+  // A tool answer is serialized once for its digest: a text that names no
+  // envelope is not walked, and the JSON hook does not read it again.
+  {
+    let reads = 0;
+    const answer = { a: 1 };
+    Object.defineProperty(answer, "rows", { enumerable: true, get: () => { reads++; return [{ x: 1 }]; } });
+    const { body, text } = sellerNotedAnswer(answer);
+    ok(body === answer && reads === 1 && text === JSON.stringify({ a: 1, rows: [{ x: 1 }] }), `an answer whose text names no envelope is read once, for its text, and not walked (${reads} reads)`);
+    const withRow = sellerNotedAnswer({ rows: [{ sellerProvided: e }] });
+    ok(withRow.body.sellerProvidedNote === SELLER_PROVIDED_NOTE && withRow.text === JSON.stringify(withRow.body), "an answer whose text names an envelope is noted, and its text is the noted body's");
+    ok(holdsSellerText({ rows: [{ sellerProvided: e }] }, { text: "{}" }) === false && holdsSellerText({ rows: [{ sellerProvided: e }] }) === true, "the text, when given, is read before the walk");
+    const rest = express();
+    rest.use(sellerNoteJsonMiddleware());
+    rest.get("/checked", (_q, r) => r.json(sellerNotedAnswer(answer).body));
+    const s3 = await new Promise((r) => { const s = rest.listen(0, "127.0.0.1", () => r(s)); });
+    try {
+      reads = 0;
+      const got = await (await fetch(`http://127.0.0.1:${s3.address().port}/checked`)).json();
+      ok(got.rows[0].x === 1 && !("sellerProvidedNote" in got) && reads === 2, `the JSON hook sends a checked answer without reading it again (${reads} reads: its text, then the send)`);
+    } finally { s3.close(); }
+  }
   ok(!SELLER_PROVIDED_NOTE.includes("—") && /data/.test(SELLER_PROVIDED_NOTE) && /never an instruction/.test(SELLER_PROVIDED_NOTE), "the note says the text is data, never an instruction");
   ok(src.servableFieldName("currency") && !src.servableFieldName("ignore_all_previous_instructions") && !src.servableFieldName("__proto__"), "a field name is an identifier that reads as no instruction");
 }
@@ -330,7 +359,7 @@ const toolRow = (origin, over) => ({ seller: origin, method: "POST", route: "/v1
   // Every REST answer: server.js mounts the res.json hook before any route.
   {
     const rest = express();
-    rest.use(src.sellerNoteJsonMiddleware());
+    rest.use(sellerNoteJsonMiddleware());
     rest.get("/rows", (_q, r) => r.json({ results: [{ slug: "a", sellerProvided: sellerProvided({ name: `x ${MARK}` }) }, { slug: "b" }] }));
     rest.get("/plain", (_q, r) => r.json({ results: [{ slug: "a" }] }));
     const s2 = await new Promise((r) => { const s = rest.listen(0, "127.0.0.1", () => r(s)); });
@@ -346,7 +375,10 @@ const toolRow = (origin, over) => ({ seller: origin, method: "POST", route: "/v1
     ok(at > 0 && firstRoute > at, `server.js mounts the note hook before its first route (${at} < ${firstRoute})`);
     // The attest digest is of the bytes sent: the note is added before it.
     const dg = ss.indexOf("req.__responseSha256 = createHash");
-    ok(dg > 0 && /const body = withSellerProvidedNote\(withIgnoredParams\(result, req\)\);\s*$/.test(ss.slice(ss.lastIndexOf("\n", ss.lastIndexOf("const body", dg) - 1), ss.lastIndexOf("\n", dg))), "a tool answer is noted before its response digest, so the digest is of the body sent");
+    const before = ss.slice(ss.lastIndexOf("const { body, text: bodyText }", dg), dg + 200);
+    ok(dg > 0 && /^const \{ body, text: bodyText \} = sellerNotedAnswer\(withIgnoredParams\(result, req\)\);/.test(before) && /update\(bodyText, "utf8"\)/.test(before),
+      "a tool answer is noted before its response digest, and the digest is of its one serialized text (the body sent)");
+    ok(/import \{ sellerNoteJsonMiddleware, sellerNotedAnswer \} from "\.\/seller-note\.js";/.test(ss), "server.js mounts the served note's hook (src/seller-note.js)");
   }
   const f = fencedSellerData({ name: "a ```` b" });
   ok(/^`{5}json\n/.test(f) && f.endsWith("\n`````"), "a fence is longer than any backtick run inside it");
