@@ -63,6 +63,10 @@ ok(onrampConfig({ CDP_API_KEY_ID: "x", CDP_API_KEY_SECRET: SECRET, [ONRAMP_ENV.p
   err = null;
   try { await mintOnrampToken({ address: ADDR, network: "base", config: onrampConfig(ON), fetchImpl: async () => new Response(JSON.stringify({ token: "<script>" }), { status: 200 }) }); } catch (e) { err = e; }
   ok(err, "an answer whose token is not a token shape throws");
+  err = null;
+  const { TOKEN_ANSWER_MAX_BYTES } = await import("../src/onramp-session.js");
+  try { await mintOnrampToken({ address: ADDR, network: "base", config: onrampConfig(ON), fetchImpl: async () => new Response(JSON.stringify({ token: "ZWJjMTIzNDU2Nzg5", pad: "x".repeat(TOKEN_ANSWER_MAX_BYTES) }), { status: 200 }) }); } catch (e) { err = e; }
+  ok(err && TOKEN_ANSWER_MAX_BYTES <= 64 * 1024, `an answer over the byte cap (${TOKEN_ANSWER_MAX_BYTES}) is not read whole and throws`);
   ok(onrampUrl("abc", "base") === "https://pay.coinbase.com/buy/select-asset?sessionToken=abc&defaultNetwork=base&defaultAsset=USDC", "the hosted page URL carries the token, network and asset only");
 }
 

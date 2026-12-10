@@ -107,6 +107,15 @@ LLC: credit the entity, never a personal name.
   buyer's own provider key in `X-Agent402-Upstream-Key` and is priced at the own-key price, decided per
   request and again at settlement, x402 only; the header is stripped at intake in either state and
   never stored; `.claude/rules/payments.md`).
+- `src/sponsored-listing.js` (sponsored listings, off unless `SPONSORED_LISTINGS=on`: one labeled ad row beside the
+  organic results of a tool search, and a sponsored first call the advertiser funds; campaigns in a state document
+  (`SPONSORED_LISTINGS_FILE` without a state database), each (tool, wallet) redemption record kept 13 months; the
+  copy and switch in `src/sponsored-listing-copy.js` and `src/sponsored-switch.js`).
+- `src/onramp-session.js` (`POST /api/onramp-session`, off unless `CDP_ONRAMP_PROJECT_ID`, `CDP_ONRAMP_API_KEY_ID`
+  and `CDP_ONRAMP_API_KEY_SECRET` are all set: a one-time buy link for a local wallet short of funds; the address is
+  never kept, and no page names the route while it is off).
+- `src/ownership-proofs.js` (`X402_OWNERSHIP_PROOFS`, unset = none: operator-made signatures of this origin by a
+  receiving address, checked at boot and served on `/.well-known/x402` and `/openapi.json`).
 - `src/payment-refusals.js` + `src/refusal-mark.js` (the payment refusal record: one row per refused
   paid attempt, kept 90 days, read on `/__operator/refusals.json`; `.claude/rules/ops.md`).
 - `src/well-known-search.js` + `src/well-known-search-path.js` (GET and QUERY on
@@ -642,6 +651,14 @@ unset prints nothing (never a placeholder) and the operator view of `/api/gatewa
 The direct inference upstream's daily spend alarm reads `DIRECT_UPSTREAM_DAILY_ALERT_USD`
 (Railway; `0` or `off` turns it off; `src/direct-upstream-spend.js`): an alarm only, it never
 refuses, caps or reroutes a call.
+`SPONSORED_LISTINGS=on` (`src/sponsored-switch.js`) turns sponsored listings on; unset, no surface adds an ad row and no
+copy mentions ads; `SPONSORED_LISTINGS_FILE` (unset = memory) holds the campaign document on a build with no state database.
+`CDP_ONRAMP_PROJECT_ID`, `CDP_ONRAMP_API_KEY_ID` and `CDP_ONRAMP_API_KEY_SECRET` (`src/onramp-session.js`; an
+Onramp-only key, never the settlement key) turn the Onramp link route on, all three or nothing; unset, the route is not
+registered and /privacy, /terms and /changelog say nothing of it. `X402_OWNERSHIP_PROOFS` (`src/ownership-proofs.js`;
+unset = none served) is a comma list of origin signatures; one that does not verify is not served.
+`CREDITS_OPS_COUNTS_FILE` (`src/credits-ops-counts.js`; unset = a file under the data root) holds the credits usage
+counts on a build with no state database.
 `OWN_CREDITS_KEY_IDS` (credits key ids, never keys) and `OWN_CARD_EMAILS_SHA256` (digests of trimmed,
 lower-cased checkout emails) book our own credits and card purchases internal at record time,
 in the sales ledger and, for credits calls, `/api/stats` (`src/own-sales.js`; unset = every buyer

@@ -15,7 +15,7 @@
 //     list, a door only when it is one of ours, a pack only when we sell it.
 //   - the copy: the caps the site states (src/default-payer.js) equal the
 //     package's defaults (mcp/outside-caps.js), and README, the wiki, /terms
-//     and /privacy carry the lines the legal memo requires.
+//     and /privacy carry the lines that state who pays whom and who holds the key.
 // Booted (FREE_MODE, POSTHOG_TEST_CAPTURE=1, port 0):
 //   - GET /api/payee-screen answers (400 for a non-address; 503 or 200 for an
 //     address, never a 404), and payment.info carries payOtherSellers;

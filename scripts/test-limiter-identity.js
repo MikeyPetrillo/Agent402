@@ -90,6 +90,7 @@ const LIMITERS = {
   "receipt-verify": { identity: "network", driven: "here" }, "offer-verify": { identity: "network", driven: "here" }, "receipt-fetch": { identity: "network", driven: "here" }, "refund-lookup": { identity: "network", driven: "here" },
   "spend-statement": { identity: "network", driven: "here" },
   "payee-screen": { identity: "network", driven: "here" }, // the free payee screen (createRateLimiter on clientIp)
+  "onramp-session": { identity: "network", driven: "here" }, // the Onramp link route (createRateLimiter on clientIp, folded through limiterKey: an IPv6 /64 is one client)
   "reputation-owner": { identity: "network", driven: "here" },
   "programmatic-pages": { identity: "network", driven: "here" }, "manage-link": { identity: "network", driven: "here" }, "manage-link-email": { identity: "caller-text", driven: "test-monitor-manage-link.js" },
   "manage-fresh": { identity: "network", driven: "here" }, "manage-fresh-sub": { identity: "caller-text", driven: "test-monitor-manage-link.js" },

@@ -7884,7 +7884,13 @@ let sponsorStore = null;
 const sponsorStoreOf = () => (sponsorStore ||= createSponsorStore());
 if (sponsoredListingsEnabled()) {
   sponsorStoreOf().refresh().catch((e) => console.warn(`[sponsored] store read failed (${String(e?.message || e).slice(0, 80)})`));
-  setInterval(contained("sponsored-refresh", () => { sponsorStoreOf().refresh().catch(() => {}); }), 60_000).unref();
+  // The same minute job deletes redemption records past their keep, once a day per process.
+  let sponsorPrunedDay = "";
+  setInterval(contained("sponsored-refresh", () => {
+    sponsorStoreOf().refresh().catch(() => {});
+    const day = new Date().toISOString().slice(0, 10);
+    if (day !== sponsorPrunedDay) { sponsorPrunedDay = day; sponsorStoreOf().pruneRedemptions().catch(() => { sponsorPrunedDay = ""; }); }
+  }), 60_000).unref();
 }
 const sponsorDefOf = (slug) => { if (typeof slug !== "string") return null; const map = sponsorDefsBySlug(); return Object.hasOwn(map, slug) ? map[slug] : null; };
 let sponsorSlugIndex = null;

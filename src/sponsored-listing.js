@@ -25,9 +25,10 @@
 // served and its signed payment is never settled, exactly as a first-call
 // allowance grant is (src/first-call-allowance.js attachGrant: the same settle
 // skip, receipt drop and unsettled state every money reader already honors).
-// Nothing is ever sent to a buyer: no cash, credit, token or code. Plain x402
-// EVM exact only, a wallet that holds the call's price, that never called the
-// tool (the sales ledger) and never redeemed an offer on it; at most
+// Nothing is ever sent to a buyer: no cash, credit, token or code. Only on the
+// rails in OFFER_RAILS (each with a payment checked before the call and nothing
+// taken after it), for a buyer that holds the call's price, never called the
+// tool (the sales ledger) and has no redemption record on it; at most
 // WALLET_DAILY_MAX sponsored calls per wallet per UTC day and SERVICE_DAILY_MAX
 // in all; never our own wallets or the sponsor's declared ones. A cap never
 // refuses a call: the call is paid at the normal price.
@@ -44,7 +45,9 @@
 // else SPONSORED_LISTINGS_FILE, else memory): campaigns, the claims in flight
 // and the day counters, changed only through update() so two replicas never
 // drop each other's writes. A served redemption is also a record per (tool,
-// wallet) in the state database (in the document without one), kept for good.
+// wallet) in the state database (in the document without one), kept
+// REDEMPTION_KEEP_MONTHS and then deleted by the store refresh's daily prune
+// (`pruneRedemptions`), after which that wallet may be offered the tool again.
 // Operator routes create, pause, resume and end a campaign; the report is on
 // /__operator/sponsored.json only.
 import { randomBytes, createHash } from "node:crypto";
@@ -66,10 +69,10 @@ import { resaleClearanceRefusal, resaleRefusedReason } from "./resale-terms.js";
 import { usdFigure } from "./price-usd.js";
 import { getSharedRedisClient } from "./shared-limit.js";
 import { keyOf, OP_MS } from "./shared-limits.js";
-import { sponsoredListingsEnabled, AD_LABEL, SPONSORED_POLICY_PATH, ADVERTISING_TERMS_PATH, sponsoredOptOut } from "./sponsored-switch.js";
+import { sponsoredListingsEnabled, AD_LABEL, SPONSORED_POLICY_PATH, ADVERTISING_TERMS_PATH, sponsoredOptOut, REDEMPTION_KEEP_MONTHS } from "./sponsored-switch.js";
 
 export const SPONSORED_SWITCH = "SPONSORED_LISTINGS";
-export { sponsoredListingsEnabled, AD_LABEL, SPONSORED_POLICY_PATH, ADVERTISING_TERMS_PATH, sponsoredOptOut };
+export { sponsoredListingsEnabled, AD_LABEL, SPONSORED_POLICY_PATH, ADVERTISING_TERMS_PATH, sponsoredOptOut, REDEMPTION_KEEP_MONTHS };
 export const OFFER_KIND = "first-call";
 export { OFFER_HEADER, OFFER_HEADER_VALUE };
 export const OFFER_BODY_FIELD = "sponsoredOffer";
@@ -83,6 +86,14 @@ export const CLAIM_TTL_MS = 30 * 60_000;
 export const BALANCE_READ_MS = 1_000;
 export const DOC_NAME = "sponsored-listings";
 export const REDEMPTION_COLLECTION = "sponsored-first-call";
+/** The oldest redemption time still kept at `now`, as an ISO string. */
+export function redemptionCutoff(now = Date.now()) {
+  const d = new Date(now);
+  d.setUTCMonth(d.getUTCMonth() - REDEMPTION_KEEP_MONTHS);
+  return d.toISOString();
+}
+const PRUNE_PAGE = 1000;
+const PRUNE_MAX_PAGES = 50;
 /** Rails a sponsored first call is honored on: where the buyer's payment is
  *  checked before the call and nothing is taken from the buyer after it (an
  *  x402 exact payment whose settle is skipped, a Tempo pull credential that
@@ -283,7 +294,21 @@ function giveBack(body, h) {
 export function createSponsorStore({ doc = null, marks = null } = {}) {
   const d = doc || createJsonDocument({ name: DOC_NAME, file: process.env.SPONSORED_LISTINGS_FILE || null, log: () => {} });
   const recordMarks = marks || (stateDbEnabled()
-    ? { get: (slug, payer) => records.get(REDEMPTION_COLLECTION, markId(slug, payer)), put: (slug, payer, body) => records.put(REDEMPTION_COLLECTION, markId(slug, payer), body) }
+    ? {
+      get: (slug, payer) => records.get(REDEMPTION_COLLECTION, markId(slug, payer)),
+      put: (slug, payer, body) => records.put(REDEMPTION_COLLECTION, markId(slug, payer), body),
+      // Deletes every record older than `cutoff`, a bounded number of pages per run.
+      async prune(cutoff) {
+        let after = "", removed = 0;
+        for (let page = 0; page < PRUNE_MAX_PAGES; page++) {
+          const rows = await records.list(REDEMPTION_COLLECTION, { limit: PRUNE_PAGE, after });
+          for (const r of rows) if (typeof r.body?.at === "string" && r.body.at < cutoff && await records.del(REDEMPTION_COLLECTION, r.id)) removed++;
+          if (rows.length < PRUNE_PAGE) break;
+          after = rows.at(-1).id;
+        }
+        return removed;
+      },
+    }
     : null);
   let cache = emptyBody();
   let loaded = false;
@@ -374,6 +399,20 @@ export function createSponsorStore({ doc = null, marks = null } = {}) {
         h.redemptions += 1; h.chargeMicro += hold.chargeMicro; h.listMicro += hold.listMicro; h.feeMicro += hold.feeMicro;
         return true;
       });
+    },
+    /** Delete the redemption records older than REDEMPTION_KEEP_MONTHS
+     *  (the state database's records, or the document's own map). */
+    async pruneRedemptions(now = Date.now()) {
+      const cutoff = redemptionCutoff(now);
+      let removed = 0;
+      if (recordMarks) return typeof recordMarks.prune === "function" ? recordMarks.prune(cutoff) : 0;
+      const r = await d.update((cur) => {
+        const b = bodyOf(cur);
+        for (const [id, m] of Object.entries(b.marks)) if (typeof m?.at === "string" && m.at < cutoff) { delete b.marks[id]; removed++; }
+        return removed ? b : SKIP_UPDATE;
+      }, { fallback: emptyBody() });
+      if (r?.ok && r.changed !== false) take(r.body);
+      return removed;
     },
     /** A claim whose call was not served: every reservation given back. */
     async release(hold) {
