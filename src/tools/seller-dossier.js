@@ -28,8 +28,8 @@ import { priceUsdOf, isPricedAboveZero, usdFigure } from "../price-usd.js";
 import { routerLanes, exampleUnprovenLane } from "../router-lanes.js";
 // The served display name is cleaned and capped like every agent-read seller
 // surface; the listing screen below reads the name as written.
-import { servedSellerName, servedFieldsReadAsInstruction, screenListingForServe } from "../x402-index.js";
-import { screenSellerUrlForServe, screenSellerTemplateForServe, untrustedMarker } from "../listing-text.js";
+import { servedSellerName, servedFieldsReadAsInstruction, screenListingForServe, listingEnvelope } from "../x402-index.js";
+import { screenSellerUrlForServe, screenSellerTemplateForServe, untrustedMarker, screenSellerNameForServe, sellerProvided, verifiedOriginOf } from "../listing-text.js";
 import { notChargedOn } from "../not-charged.js";
 
 const PLAIN = (v) => (v === undefined ? null : v);
@@ -138,11 +138,16 @@ export function composeSellerDossier(a) {
   const listingText = [detail.displayName, entry?.manifest?.description, ...(detail.tools || []).map((t) => `${t.name || ""} ${t.description || ""}`)].join(" \n ");
   // Each row the answer carries, in its served form: the same screen the index
   // rows take. The route is kept as the address it is, and the row is marked.
-  const screened = new Map((detail.tools || []).slice(0, TOOL_ROWS_MAX).map((t) => [t, screenListingForServe({ name: t.name, description: t.description, tags: t.tags, slug: t.slug ?? null, route: t.route ?? null }, { fallbackName: t.route || null })]));
+  const screened = new Map((detail.tools || []).slice(0, TOOL_ROWS_MAX).map((t) => [t, screenListingForServe({ name: t.name, description: t.description, tags: t.tags, slug: t.slug ?? null, route: t.route ?? null, method: t.method ?? null }, { fallbackName: t.route || null })]));
   const injected = typeof helpers.looksLikeListingInjection === "function" ? Boolean(helpers.looksLikeListingInjection(listingText)) || servedFieldsReadAsInstruction([detail.displayName, entry?.manifest?.description, ...(detail.tools || []).flatMap((t) => [t.name, t.description])]) || [...screened.values()].some((x) => x.finding === "instruction-phrase") : false;
   const identity = {
+    // The host we crawled; the seller's own name and homepage ride in the envelope.
     displayName: detail.displayName == null ? null : servedSellerName(detail.displayName, detail.origin),
-    homepage: screenSellerUrlForServe(detail.homepage),
+    ...((env) => (env ? { sellerProvided: env } : {}))(sellerProvided({
+      sellerName: detail.displayName == null ? null : screenSellerNameForServe(detail.displayName, String(detail.origin || "").replace(/^https?:\/\//, "")).shown,
+      homepage: ((h) => (h && h !== verifiedOriginOf(detail.origin) ? h : null))(screenSellerUrlForServe(detail.homepage)),
+    })),
+    homepage: verifiedOriginOf(detail.origin),
     discoveryPath: PLAIN(detail.discoveryPath),
     mppDualStack: detail.mpp === true,
     originResponded: detail.originResponded !== false,
@@ -217,7 +222,8 @@ export function composeSellerDossier(a) {
       method: String(t.method || "GET").toUpperCase(),
       route: t.route,
       name: PLAIN(screened.get(t).name),
-      ...untrustedMarker(screened.get(t).finding, "the listing text or route tripped the listing screen; the name is shown cleaned, or replaced"),
+      ...untrustedMarker(screened.get(t).finding, "the listing text or route tripped the listing screen; its description and tags are withheld from sellerProvided"),
+      ...((env) => (env ? { sellerProvided: env } : {}))(listingEnvelope(screened.get(t))),
       priceUsd: priced ? priceUsdOf(t.price) : null,
       networks: Array.isArray(t.networks) ? t.networks : [],
       price: {

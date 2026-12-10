@@ -734,8 +734,8 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   // --- MCP usage.
   const mcpArgs = JSON.stringify({ slug: tool.slug, params: input }, null, 2);
   const mcpNote = computePayable
-    ? `Hosted connector (<code>${e(baseUrl)}/mcp</code>): free, rate-limited. Stdio package: <code>npx -y agent402-mcp@0.22.1</code>.`
-    : `Hosted connector (<code>${e(baseUrl)}/mcp</code>): paid in the call. Stdio package (<code>npx -y agent402-mcp@0.22.1</code>): pays from a wallet${tool.identityBound || paysThirdParty(tool) ? "" : creditsSalesEnabled() ? " or <code>AGENT402_CREDITS_KEY</code>" : " or an <code>AGENT402_CREDITS_KEY</code> issued earlier"}.`;
+    ? `Hosted connector (<code>${e(baseUrl)}/mcp</code>): free, rate-limited. Stdio package: <code>npx -y agent402-mcp@0.22.2</code>.`
+    : `Hosted connector (<code>${e(baseUrl)}/mcp</code>): paid in the call. Stdio package (<code>npx -y agent402-mcp@0.22.2</code>): pays from a wallet${tool.identityBound || paysThirdParty(tool) ? "" : creditsSalesEnabled() ? " or <code>AGENT402_CREDITS_KEY</code>" : " or an <code>AGENT402_CREDITS_KEY</code> issued earlier"}.`;
 
   const aliases = (Array.isArray(tool.aliases) ? tool.aliases : []).filter((a) => a && a !== tool.slug);
   const tagsLine = (tool.tags || []).length ? (tool.tags || []).slice(0, 8).map((t) => `<code>${e(t)}</code>`).join(" ") : "";
@@ -782,7 +782,7 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   .tp-badge { display:inline-block; max-width:100%; background:var(--panel); color:var(--on-panel); font-family:var(--font-mono); font-size:var(--fs-sm); padding:8px 16px; margin:8px 0 6px; }
   .tp-badge-row { display:flex; flex-wrap:wrap; row-gap:4px; }
   .tp-badge-row > span { white-space:nowrap; }
-  ${sepRowCss(".tp-badge-row", 8)}
+  ${sepRowCss(".tp-badge-row", 8, { balance: true })}
   .tp-badge-row > span::before { color:var(--on-panel-dim); }
   .tp-sub { color:var(--muted); font-size:var(--fs-lg); line-height:1.6; max-width:760px; }
   .tp-lead { color:var(--ink); font-size:var(--fs-lg); line-height:1.6; max-width:760px; margin:14px 0 6px; }
@@ -797,8 +797,11 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   .tp-wrap .ml-code { margin:13px 0; }
   /* Target size (DESIGN.md): a link that is not inside a sentence is at least 24px tall. */
   .tp-meta a, .tp-links a { display:inline-block; padding:4px 0; }
-  .tp-links { list-style:none; padding:0; margin:12px 0 0; display:flex; flex-wrap:wrap; gap:8px 12px; max-width:820px; }
-  .tp-links li { background:var(--card); border:1px solid var(--hairline); padding:4px 12px; min-width:0; overflow-wrap:anywhere; }
+  /* Linked names in a two-column list (one column on a phone); a last name left alone takes the row. */
+  .tp-links { list-style:none; padding:0; margin:12px 0 0; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px 12px; max-width:820px; }
+  .tp-links li { background:var(--card); border:1px solid var(--hairline); border-radius:var(--radius); padding:4px 12px; min-width:0; overflow-wrap:break-word; }
+  .tp-links li:last-child:nth-child(odd) { grid-column:1/-1; }
+  @media (max-width:600px){ .tp-links { grid-template-columns:minmax(0,1fr); } }
   .tp-links a { color:var(--accent); font-weight:700; font-size:var(--fs-base); text-decoration:none; }
   .tp-free { display:inline-block; background:var(--ok); color:var(--paper); font-weight:700; font-size:var(--fs-2xs); letter-spacing:.02em; padding:2px 8px; font-family:var(--font-mono); vertical-align:middle; }
   .tp-facts { color:var(--muted); font-size:var(--fs-base); line-height:1.65; max-width:820px; padding-left:20px; }
@@ -969,6 +972,15 @@ function ledgerPriceLine(tool) {
   return `<div class="ml-meta" style="margin:0;font-size:var(--fs-xs);color:var(--accent);">${price}${route}</div>`;
 }
 
+/** The category page's card grid: two columns on a tablet, three on a desktop; a last card left alone takes the
+ *  whole row. Exported so the wrap check lays a grid of every remainder out with it (scripts/test-wrap-quality.js). */
+export const CATEGORY_GRID_CSS = `
+  .cp-grid { display:grid; gap:14px; margin:20px 0; }
+  .cp-grid > div { border-radius:var(--radius); }
+  @media (min-width:640px) and (max-width:1023px){ .cp-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } .cp-grid > :last-child:nth-child(odd) { grid-column:1/-1; } }
+  @media (min-width:1024px){ .cp-grid { grid-template-columns:repeat(3,minmax(0,1fr)); } .cp-grid > :last-child:nth-child(3n+1) { grid-column:1/-1; } }
+  `;
+
 /** Category landing page — /tools/:category shows all tools in one category. */
 export function categoryPage(baseUrl, catalog, catKey) {
   const e = ledgerEsc;
@@ -1003,10 +1015,7 @@ export function categoryPage(baseUrl, catalog, catKey) {
   }).join("\n");
 
   const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Tools", "/tools"], [cat.label, `/tools/category/${catKey}`]]);
-  const CAT_CSS = `
-  .cp-grid { display:grid; gap:14px; margin:20px 0; }
-  @media (min-width:640px){ .cp-grid { grid-template-columns:repeat(3,1fr); } }
-  `;
+  const CAT_CSS = CATEGORY_GRID_CSS;
 
   const body = `<div style="max-width:1180px;margin:0 auto;padding:56px 30px;">
   ${crumbs.nav}

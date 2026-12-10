@@ -81,6 +81,11 @@ import { crawlIntervalLabel, discoveryIntervalLabel } from "./crawl-cadence.js";
 import { repoUrl } from "./repo-link.js";
 import { publicIndexChains, PUBLIC_INDEX_ANCHOR } from "./facilitator-public-index.js";
 import { BASE_NO_GAS_SENTENCE } from "./base-no-gas.js";
+
+// A human page names an outside seller as it wrote its name (escaped), from
+// the seller-provided envelope; the agent-facing JSON's displayName is the
+// host we crawled.
+const humanSellerName = (s) => (s && !s.local && typeof s.sellerProvided?.sellerName === "string" && s.sellerProvided.sellerName ? s.sellerProvided.sellerName : s?.displayName);
 /** The line under a chain page's H1: the network's name belongs to its owner,
  *  and Agent402 is independent of it. Stellar and Arc carry the sentences
  *  their owners publish for this purpose. */
@@ -786,7 +791,7 @@ export function sellerCardHtml(chainKey, seller, sel, activity, stat, payTo, win
     : (seller.originResponded === false ? "listed, unverified" : "unreachable");
   const firstSeen = (Array.isArray(activity?.buckets) ? activity.buckets.find((b) => Number(b.tx) > 0) : null)?.date || null;
   const host = String(sel.host || "");
-  const name = sel.name || seller.displayName || host;
+  const name = sel.name || humanSellerName(seller) || host;
   const cell = (label, value) => `<div style="padding:12px 14px;">
       <div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.08em;color:var(--on-panel-dim);">${label}</div>
       <div style="font-size:var(--fs-xl);font-weight:800;color:var(--on-panel-soft);margin-top:2px;font-variant-numeric:tabular-nums;">${value}</div></div>`;
@@ -870,7 +875,7 @@ export function _marketPageChainStepsForTest(chainKey, baseUrl, opts) { return m
 // PAGE_YIELD_ROWS rows): marketPage runs them back to back and
 // marketPageAsync across turns, so both render the same bytes.
 function* marketPageChainSteps(chainKey, baseUrl, opts = {}) {
-  const { snapshot, rail, activity, selectedSeller, wallet, leaderboardSnap, all = false, host = null, payable = null, premiumUsd = 0, floorUsd = 0, routerChains = null, gatewayBatched = false } = opts;
+  const { snapshot, rail, activity, selectedSeller, wallet, leaderboardSnap, all = false, host = null, payable = null, premiumUsd = 0, floorUsd = 0, routerChains = null, gatewayBatched = false, cashcat = "" } = opts;
   const C = CHAIN_PAGES[chainKey];
   const measured = chainKey === LEADERBOARD_CHAIN;
   const lbWindow = leaderboardSnap?.windowLabel || null;
@@ -1020,7 +1025,7 @@ function* marketPageChainSteps(chainKey, baseUrl, opts = {}) {
     <div style="font-weight:800;font-size:var(--fs-base);margin-bottom:8px;">List your API</div>
     <label for="reg-origin" style="display:block;font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);text-transform:uppercase;letter-spacing:.08em;margin-bottom:6px;">Your API's origin</label>
     <div style="display:flex;gap:10px;">
-      <input id="reg-origin" type="url" placeholder="https://api.yourdomain.com" style="flex:1;font-family:var(--font-mono);font-size:var(--fs-sm);padding:9px 12px;border:1px solid var(--hairline);background:var(--paper);color:var(--ink);" aria-label="https://api.yourdomain.com">
+      <input id="reg-origin" type="url" placeholder="https://api.example.com" style="flex:1;font-family:var(--font-mono);font-size:var(--fs-sm);padding:9px 12px;border:1px solid var(--hairline);background:var(--paper);color:var(--ink);">
       <button class="btn btn-primary btn-sm" id="reg-go">Submit</button>
     </div>
     <div id="reg-out" role="status" aria-live="polite" data-listed-note="${esc(C.chainName)} sellers appear on this page; all sellers appear on /marketplace." style="font-size:var(--fs-sm);line-height:1.5;color:var(--muted);margin-top:8px;">We probe your origin's x402 surface and list you if it answers.</div>
@@ -1071,10 +1076,10 @@ function* marketPageChainSteps(chainKey, baseUrl, opts = {}) {
       <div style="margin:16px 0 0;padding:16px 18px;border:1px solid var(--hairline);background:var(--card);">
         <div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.1em;color:var(--faint);margin-bottom:10px;">START HERE · BUYER PATH</div>
         <form action="/tools" method="get" class="mkt-search-wrap" style="display:flex;gap:0;background:var(--paper);max-width:520px;margin-bottom:12px;">
-          <input name="q" type="search" placeholder="what do you need? e.g. pdf ocr, web search" style="flex:1;border:none;background:transparent;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);padding:11px 14px;outline:none;" / aria-label="what do you need? e.g. pdf ocr, web search">
+          <input name="q" type="search" placeholder="e.g. pdf ocr" style="flex:1;min-width:0;border:none;background:transparent;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);padding:11px 14px;outline:none;" aria-label="What do you need?">
           <button type="submit" style="border:none;border-left:1px solid var(--hairline);background:var(--panel);color:var(--on-panel);font-family:var(--font-mono);font-weight:700;font-size:var(--fs-xs);padding:0 16px;cursor:pointer;">FIND →</button>
         </form>
-        <div style="display:flex;flex-wrap:wrap;gap:14px;font-family:var(--font-mono);font-size:var(--fs-sm);">
+        <div class="ml-linkrow" style="font-family:var(--font-mono);font-size:var(--fs-sm);line-height:2;">
           <a href="/guides/smart-order-router" style="color:var(--accent);text-decoration:none;font-weight:700;">auto-route a task →</a>${decideLive() ? `<a href="/decide" style="color:var(--accent);text-decoration:none;font-weight:700;">plan a multi-step job →</a>` : ""}
           <a href="/playground" style="color:var(--muted);text-decoration:none;">try playground</a>
           <a href="#sellers" style="color:var(--muted);text-decoration:none;">browse sellers</a>
@@ -1126,7 +1131,7 @@ function* marketPageChainSteps(chainKey, baseUrl, opts = {}) {
       // The seller's own display name and its paid-tool split, which the
       // card roster showed and the row keeps (the homepage link lives in the
       // selected seller's panel).
-      name: s.local ? null : (s.name || s.displayName || null),
+      name: s.local ? null : (s.name || humanSellerName(s) || null),
       paid: s.paidToolCount != null && s.paidToolCount !== s.toolCount ? Number(s.paidToolCount) : null,
     });
   }
@@ -1201,6 +1206,7 @@ function* marketPageChainSteps(chainKey, baseUrl, opts = {}) {
     <h2 style="font-size:var(--fs-xl);font-weight:700;margin:40px 0 10px;border-bottom:1px solid var(--hairline);padding-bottom:8px;">Buy tools with ${esc(C.asset)} on ${esc(C.chainName)}</h2>
     <p style="font-size:var(--fs-base);color:var(--muted);margin:0 0 10px;">${payableSentence(payable, C)}, from ${usdExact(low)} to ${usdExact(high)} a call${premiumNote}${groups.length ? `, across ${groups.map((g) => esc(g.label.toLowerCase())).slice(0, 6).join(", ")} and more` : ""}.</p>
     ${C.buyGasSentence ? `<p class="ml-measure" style="font-size:var(--fs-base);color:var(--muted);margin:0 0 10px;">${esc(C.buyGasSentence)}</p>` : ""}
+    ${cashcat ? `<p id="cashcat" class="ml-measure" style="font-size:var(--fs-base);color:var(--muted);margin:0 0 10px;">${esc(cashcat)}</p>` : ""}
     <p style="font-family:var(--font-mono);font-size:var(--fs-sm);background:var(--card-zebra);padding:10px 14px;margin:0;">agents: <code>GET ${esc(baseUrl)}/api/route?q=&lt;task&gt;&amp;network=${esc(C.networkParam)}</code></p>
   </section>
 
@@ -1466,7 +1472,7 @@ function* marketPageAllSteps(baseUrl, { snapshot, leaderboardSnap, economySnap, 
     rowParts.push(`
     <div${rowData(s)} class="mlr-row ml-roster-compact"${s.local ? ' style="background:var(--card-zebra);"' : ""}>
       <div>
-        <a href="${safeHref(s.homepage)}" rel="noopener"${apiOriginTitle(s)} style="color:var(--ink);text-decoration:none;font-weight:700;">${esc(s.displayName)}</a>${s.local ? ' <span class="mlr-badge">THIS HOST</span>' : ""}${s.mpp === true ? ' <span class="mlr-mpp" title="Also reachable over the native MPP wire">MPP</span>' : ""}
+        <a href="${safeHref(s.homepage)}" rel="noopener"${apiOriginTitle(s)} style="color:var(--ink);text-decoration:none;font-weight:700;">${esc(humanSellerName(s))}</a>${s.local ? ' <span class="mlr-badge">THIS HOST</span>' : ""}${s.mpp === true ? ' <span class="mlr-mpp" title="Also reachable over the native MPP wire">MPP</span>' : ""}
         <div class="mlr-host" title="${esc(hostOf(s.homepage))}">${esc(hostOf(s.homepage))}</div>
       </div>
       <span style="font-family:var(--font-mono);font-size:var(--fs-sm);">${chainCell(s)}</span>
@@ -1527,7 +1533,7 @@ function* marketPageAllSteps(baseUrl, { snapshot, leaderboardSnap, economySnap, 
       <div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.1em;color:var(--faint);margin-bottom:10px;">START HERE · BUYER PATH</div>
       <form action="/tools" method="get" class="mkt-search-wrap" style="display:flex;gap:0;background:var(--paper);margin-bottom:12px;">
         <span aria-hidden="true" style="display:flex;align-items:center;padding:0 0 0 13px;color:var(--faint);"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="display:block;"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-4.5-4.5"></path></svg></span>
-        <input name="q" type="search" placeholder="what do you need? e.g. pdf ocr, web search" style="flex:1;min-width:0;border:none;background:transparent;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);padding:11px 12px;outline:none;" / aria-label="what do you need? e.g. pdf ocr, web search">
+        <input name="q" type="search" placeholder="e.g. pdf ocr" style="flex:1;min-width:0;border:none;background:transparent;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);padding:11px 12px;outline:none;" aria-label="What do you need?">
         <button type="submit" style="border:none;border-left:1px solid var(--hairline);background:var(--panel);color:var(--on-panel);font-family:var(--font-mono);font-weight:700;font-size:var(--fs-xs);padding:0 16px;cursor:pointer;white-space:nowrap;">FIND →</button>
       </form>
       <div style="display:flex;flex-wrap:wrap;gap:14px;font-family:var(--font-mono);font-size:var(--fs-sm);">

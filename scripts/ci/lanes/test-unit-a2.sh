@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (21 scripts, one process each)
+# @step 1: Offline suites (23 scripts, one process each)
 # /.well-known/x402 manifest contract (envelope + payment + capabilities + discovery)
 t node scripts/test-x402-manifest.js
 # MPP subscription rail-canary gate (canary product is never advertised and is mintable only for a heartbeat-token caller; boots a real server, spends nothing)
@@ -13,6 +13,8 @@ t node scripts/test-mpp-subscription-canary-gate.js
 t node scripts/test-mpp-manage-token.js
 # /api/leaderboard envelope (spec, defaults, per-row shape — MCP top_x402_sellers piggybacks on this)
 t node scripts/test-leaderboard-envelope.js
+t node scripts/test-leaderboard-self-view.js
+t node scripts/test-contested-wallet-name.js
 # Payer concentration on leaderboard rows (no payer address leaks; both axes trip the flag)
 t node scripts/test-payer-concentration.js
 # MCP call_tool contract (canonical + flattened + stringified + wallet-refusal + self-correction envelope)
@@ -192,6 +194,8 @@ t node scripts/test-scan-state-version-pg.js
 t node scripts/test-revenue-ledger-pg.js
 t node scripts/test-revenue-ledger-enable-pg.js
 t node scripts/test-refund-ledger-pg.js
+# A Lightning refund waiting on its buyer's claim is owed, never overdue (REAL postgres: ledger and claim store)
+t node scripts/test-refunds-overdue-lightning-pg.js
 t node scripts/test-ledger-retention-pg.js
 # The payment refusal record on REAL postgres: repeats from two processes add to one row, the payer only as verified, a flood held to the day's cap, the operator filters, retention.
 t node scripts/test-payment-refusals-pg.js

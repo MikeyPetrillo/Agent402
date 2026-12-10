@@ -1227,7 +1227,11 @@ try {
   // Even when the leaderboard cache is warming the envelope must be well-formed.
   const sellers = await client.callTool({ name: "list_top_sellers", arguments: { limit: 5, sort: "calls", include: "all" } });
   if (sellers.isError) fail(`list_top_sellers should not error on warming cache: ${text(sellers).slice(0, 300)}`);
-  const sellersJson = JSON.parse(text(sellers));
+  // The answer is structuredContent; its text is a lead line and one fenced
+  // JSON block (listing-text.js fencedSellerData), which reads as the same object.
+  const sellersJson = sellers.structuredContent;
+  const fenced = /^(`{3,})json\n([\s\S]*)\n\1$/.exec(text(sellers).slice(text(sellers).indexOf("\n") + 1));
+  if (!sellersJson || !fenced || JSON.stringify(JSON.parse(fenced[2])) !== JSON.stringify(sellersJson)) fail(`list_top_sellers text should be the fenced form of structuredContent: ${text(sellers).slice(0, 200)}`);
   if (sellersJson.sort !== "calls" || sellersJson.include !== "all") fail(`list_top_sellers should echo sort+include (got sort=${sellersJson.sort}, include=${sellersJson.include})`);
   if (!Array.isArray(sellersJson.results) || sellersJson.results.length > 5) fail(`list_top_sellers should honor limit (got ${sellersJson.results?.length} rows)`);
   if (typeof sellersJson.source !== "string" || !sellersJson.source.endsWith("/api/leaderboard")) fail(`list_top_sellers should link to /api/leaderboard`);

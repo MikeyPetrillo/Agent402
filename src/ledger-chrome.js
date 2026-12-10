@@ -131,10 +131,18 @@ export const LEDGER_HEAD = `<link rel="preload" href="/fonts/geist-400-latin.wof
  * clips what lies left of it: the dot of a tag that starts a row falls outside
  * and is not drawn, so no row begins with its separator, and no width changes
  * when a tag moves to the next row. `pad` is the gap each side of the dot.
+ *
+ * `{ balance: true }` lays the tags out as whole inline blocks in a balanced
+ * line box instead of a flex row, so a row that wraps splits into even lines
+ * and never leaves one tag alone under the others (DESIGN.md "No stray item");
+ * the right margin keeps the dot's width between tags. A row whose own style
+ * sets its display (a flex row with its own gap) keeps the flex spacing.
  */
-export function sepRowCss(sel, pad = 10) {
+export function sepRowCss(sel, pad = 10, { balance = false } = {}) {
   const w = `calc(${pad * 2}px + 1ch)`;
-  return `${sel}{column-gap:${w};clip-path:inset(-6px)}${sel}>span{position:relative;margin-left:calc(-1 * ${w});padding-left:${w}}${sel}>span::before{content:"·";position:absolute;left:0;width:${w};text-align:center}`;
+  if (!balance) return `${sel}{column-gap:${w};clip-path:inset(-6px)}${sel}>span{position:relative;margin-left:calc(-1 * ${w});padding-left:${w}}${sel}>span::before{content:"·";position:absolute;left:0;width:${w};text-align:center}`;
+  // A row that sets its own display inline (a flex row with its own gap) keeps the flex spacing: no right margin there.
+  return `${sel}{display:block;text-wrap:balance;column-gap:${w};clip-path:inset(-6px)}${sel}>span{display:inline-block;position:relative;margin-left:calc(-1 * ${w});padding-left:${w}}${sel}:not([style*="display"])>span{margin-right:${w}}${sel}>span:last-child{margin-right:0}${sel}>span::before{content:"·";position:absolute;left:0;width:${w};text-align:center}`;
 }
 
 export const LEDGER_CSS = `
@@ -404,11 +412,15 @@ body { transition: background-color var(--dur-fast) ease, color var(--dur-fast) 
 *, *::before, *::after { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
 body { background: var(--paper); font-family: var(--font-body); color: var(--ink); -webkit-font-smoothing: antialiased; }
-/* Balanced line breaks for running text (no one-word last lines, no ragged
-   right edge where the browser can avoid it). Headings get the same so a
-   two-line title splits evenly. Browsers without the property wrap as before. */
+/* Line breaks (DESIGN.md "Wrap"): every text block, whatever its tag (a div or span
+   caption included), wraps with text-wrap-style: pretty, inherited from the body, so
+   no block ends on a lone word; headings, table cells and short labels balance their
+   lines, so a two-line title, label or cell splits evenly. The longhand leaves a nowrap label on one
+   line. The shorthand line first is for browsers without the longhand. */
 p, li, dd, blockquote, figcaption, td, .lead, .tp-lead, .ml-lead { text-wrap: pretty; }
 h1, h2, h3 { text-wrap: balance; }
+body { text-wrap-style: pretty; }
+h1, h2, h3, h4, h5, h6, dt, th, td, label, legend, summary, button, .btn, [class*="kicker"], [class*="eyebrow"], [class*="label"], [class*="chip"], [class*="badge"] { text-wrap-style: balance; }
 /* Wrap rules (DESIGN.md "Wrap"). Prose takes its section's width up to a
    reading measure instead of a narrow pixel cap beside empty space; a short
    label, chip or link never breaks inside itself; a row of links or tags wraps
@@ -416,6 +428,9 @@ h1, h2, h3 { text-wrap: balance; }
 /* A token longer than its line (an address, a hash) breaks rather than running off the page; break-word leaves a
    table column's minimum alone, so names in cells stay whole. */
 body { overflow-wrap: break-word; }
+/* Code, keyboard and sample text read in the brand mono on every platform (DESIGN.md "Type"); the bare monospace
+   default is a different face on each system, so a line holding a code name would break differently on each. */
+:where(code, kbd, samp) { font-family: var(--font-mono); }
 .ml-measure { max-width: 76ch; }
 /* Notes a page shares with its siblings (legends, scope caveats): one collapsed block per page. */
 .ml-notes { margin: 18px 0 0; border-top: 1px solid var(--hairline); border-bottom: 1px solid var(--hairline); }
@@ -425,9 +440,18 @@ body { overflow-wrap: break-word; }
 .ml-nowrap { white-space: nowrap; }
 .ml-items { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: baseline; }
 .ml-items > * { white-space: nowrap; max-width: 100%; }
+/* A short row of whole links: inline blocks in a balanced line box, so a row that wraps splits evenly (two over one
+   becomes one over two) and never leaves one link alone under the others. */
+.ml-linkrow { display: block !important; text-wrap: balance; }
+/* The register-your-API field (chain pages, /sell, /mpp-marketplace): the field keeps room for its example origin
+   and the submit button moves under it when the row is too narrow for both. */
+:has(> #reg-origin) { flex-wrap: wrap; }
+#reg-origin { flex: 1 1 220px !important; min-width: 0; }
+.ml-linkrow > * { display: inline-block; white-space: nowrap; margin-right: 16px; }
+.ml-linkrow > :last-child { margin-right: 0; }
 .ml-meta { display: flex; flex-wrap: wrap; row-gap: 4px; margin: 10px 0 0; font-family: var(--font-mono); font-size: var(--fs-sm); color: var(--faint); }
 .ml-meta > span { white-space: nowrap; }
-${sepRowCss(".ml-meta", 10)}
+${sepRowCss(".ml-meta", 10, { balance: true })}
 /* A row of chips of any count: on a phone it is one strip that scrolls sideways, so it never ends on one stray chip (a grid column holding one is minmax(0,1fr), so the strip scrolls instead of widening it). */
 @media (max-width: 600px) { .ml-strip { flex-wrap: nowrap !important; overflow-x: auto; max-width: 100%; padding-bottom: 4px; } .ml-strip > * { flex: none; } }
 /* Breadcrumbs: each link stays whole; on a phone the current page's name (the
@@ -443,13 +467,13 @@ ${sepRowCss(".ml-meta", 10)}
 /* The legal pages' date line is a sentence, set in the body face so it wraps as prose. */
 .pv-updated, .tm-updated { font-family: var(--font-body) !important; }
 /* Footer link rows: whole links as inline atoms in a balanced text block, so a row that wraps splits into even
-   lines (never one stray link under a full row); on a phone, a two-column list. */
+   lines (never one stray link under a full row), at every width. */
 .ml-foot-links { display: block; text-wrap: balance; line-height: 30px; }
 .ml-foot-links > a { white-space: nowrap; display: inline-flex; align-items: center; vertical-align: middle; min-height: 24px; min-width: 24px; margin-right: 16px; }
 .ml-foot-links > :last-child { margin-right: 0; }
 .ml-foot-links > button { white-space: nowrap; font: inherit; color: var(--muted); background: none; border: 0; padding: 0; min-height: 24px; vertical-align: middle; cursor: pointer; text-align: left; }
 .ml-foot-links > button[hidden] { display: none; }
-@media (max-width: 600px) { .ml-foot-links { display: grid; grid-template-columns: repeat(2, max-content); gap: 8px 28px; width: 100%; line-height: normal; } .ml-foot-links > a { margin-right: 0; } }
+@media (max-width: 600px) { .ml-foot-links { width: 100%; line-height: 34px; } .ml-foot-links > a { margin-right: 20px; } }
 /* The legal line: the entity and the contact address are two whole items, joined by a dot on one row and stacked when the row is too narrow, so neither breaks inside itself. */
 .ml-foot-legal { display: flex; flex-wrap: wrap; row-gap: 4px; }
 .ml-foot-legal > span { white-space: nowrap; }
@@ -866,11 +890,11 @@ function marketPanelNav(chainInfo) {
   return `<span class="mlnav-dd">
               <span style="display:block;width:340px;border:1px solid var(--hairline);border-radius:var(--radius);overflow:hidden;background:var(--card);box-shadow:0 18px 40px rgba(17,19,21,.12);">
                 <span class="mlnav-label">SELLERS, INDEXED AND VERIFIED</span>
-                <a href="/marketplace" class="mlnav-row"><span style="font-weight:700;">x402 marketplace</span><span class="mlnav-faint">every indexed seller</span></a>
-                <a href="/mpp-marketplace" class="mlnav-row"><span style="font-weight:700;">MPP marketplace</span><span class="mlnav-faint">verified sellers</span></a>
+                <a href="/marketplace" class="mlnav-row"><span style="font-weight:700;">sellers by chain</span><span class="mlnav-faint">every indexed x402 seller</span></a>
+                <a href="/mpp-marketplace" class="mlnav-row"><span style="font-weight:700;">MPP sellers</span><span class="mlnav-faint">verified sellers</span></a>
                 <a href="/leaderboard" class="mlnav-row"><span style="font-weight:700;">leaderboard</span><span class="mlnav-faint">settled on-chain</span></a>
                 <a href="/revenue" class="mlnav-row"><span style="font-weight:700;">transactions</span><span class="mlnav-faint">every settlement on our rails</span></a>
-                <a href="/marketplace/tools" class="mlnav-row mlnav-row--sep"><span style="font-weight:700;">every tool indexed</span><span class="mlnav-faint">ours + third-party</span></a>
+                <a href="/marketplace/tools" class="mlnav-row mlnav-row--sep"><span style="font-weight:700;">tool directory</span><span class="mlnav-faint">ours + third-party</span></a>
                 <a href="/guides/smart-order-router" style="display:flex;justify-content:space-between;gap:12px;padding:11px 16px;text-decoration:none;background:var(--panel);color:var(--on-panel);"><span style="font-weight:700;">route a task to a proven seller</span><span style="opacity:.7;">→</span></a>
               </span>
             </span>`;
@@ -885,7 +909,7 @@ function docsPanelNav() {
                 <span class="mlnav-cols">
                 <span style="display:block;">
                 <span class="mlnav-label">BUILD ON AGENT402</span>
-                <a href="/start" class="mlnav-row"><span style="font-weight:700;">start here</span><span class="mlnav-faint">Claude, Cursor</span></a>
+                <a href="/start" class="mlnav-row"><span style="font-weight:700;">add to your agent</span><span class="mlnav-faint">Claude, Cursor</span></a>
                 <a href="/docs" class="mlnav-row"><span style="font-weight:700;">docs</span><span class="mlnav-faint">API, MCP, SDKs</span></a>
                 <a href="/quickstart" class="mlnav-row"><span style="font-weight:700;">quickstart</span><span class="mlnav-faint">first paid call</span></a>
                 <a href="/how-to-pay" class="mlnav-row"><span style="font-weight:700;">how to pay</span><span class="mlnav-faint">every rail, step by step</span></a>
@@ -918,7 +942,7 @@ function ourToolsPanelNav() {
   return `<span class="mlnav-dd">
               <span style="display:block;width:280px;border:1px solid var(--hairline);border-radius:var(--radius);overflow:hidden;background:var(--card);box-shadow:0 18px 40px rgba(17,19,21,.12);">
                 <span class="mlnav-label">OUR 500+ TOOLS</span>
-                <a href="/tools" class="mlnav-row"><span style="font-weight:700;">all tools</span><span class="mlnav-faint">browse by category</span></a>
+                <a href="/tools" class="mlnav-row"><span style="font-weight:700;">Agent402 tools</span><span class="mlnav-faint">browse by category</span></a>
                 <a href="/skills" class="mlnav-row"><span style="font-weight:700;">skill packs</span><span class="mlnav-faint">one payment, several tools</span></a>
                 <a href="/tools/category/llm" class="mlnav-row"><span style="font-weight:700;">LLM gateway</span><span class="mlnav-faint">chat · messages · metered · images</span></a>
                 <a href="/weather" class="mlnav-row"><span style="font-weight:700;">weather</span><span class="mlnav-faint">forecasts · history · site risk</span></a>
@@ -1002,9 +1026,9 @@ function mobileMenuHtml(chainInfo, activePath, credits = true) {
     </div>` : ""}
     <div class="ml-mm-h">Tools</div>
     <div class="ml-mm-group">
-      ${mmLink("/tools", "all tools · 500+", activePath === "/tools")}
+      ${mmLink("/tools", "Agent402 tools · 500+", activePath === "/tools")}
       ${mmLink("/skills", "skill packs", activePath === "/skills")}
-      ${mmLink("/tools/category/llm", "images, video & LLM gateway", activePath === "/tools/category/llm")}
+      ${mmLink("/tools/category/llm", "LLM gateway", activePath === "/tools/category/llm")}
       ${mmLink("/weather", "weather", activePath === "/weather")}
       ${mmLink("/speech", "speech & transcription", activePath === "/speech")}
       ${mmLink("/tools/category/crypto", "crypto, DeFi & Solana", activePath === "/tools/category/crypto")}
@@ -1012,11 +1036,11 @@ function mobileMenuHtml(chainInfo, activePath, credits = true) {
     </div>
     <div class="ml-mm-h">Marketplaces</div>
     <div class="ml-mm-group">
-      ${mmLink("/marketplace", "Marketplace by chain", activePath === "/marketplace")}
-      ${mmLink("/mpp-marketplace", "mpp marketplace · verified sellers", activePath === "/mpp-marketplace")}
+      ${mmLink("/marketplace", "sellers by chain", activePath === "/marketplace")}
+      ${mmLink("/mpp-marketplace", "MPP sellers · verified", activePath === "/mpp-marketplace")}
       ${mmLink("/leaderboard", "leaderboard", activePath === "/leaderboard")}
       ${mmLink("/guides/smart-order-router", "smart order router", activePath === "/guides/smart-order-router")}
-      ${mmLink("/marketplace/tools", "every tool indexed", activePath === "/marketplace/tools")}
+      ${mmLink("/marketplace/tools", "tool directory", activePath === "/marketplace/tools")}
     </div>
     <div class="ml-mm-h">Sell</div>
     <div class="ml-mm-group">
@@ -1026,7 +1050,7 @@ function mobileMenuHtml(chainInfo, activePath, credits = true) {
     </div>
     <div class="ml-mm-h">More</div>
     <div class="ml-mm-group">
-      ${mmLink("/markets", "markets · crypto data", activePath === "/markets")}
+      ${mmLink("/markets", "market data", activePath === "/markets")}
       ${mmLink("/docs", "docs", activePath === "/docs")}
       ${mmLink("/proof", "receipts", activePath === "/proof")}
       ${mmLink("/101", "x402 & MPP 101 · walkthrough", activePath === "/101")}
@@ -1035,7 +1059,7 @@ function mobileMenuHtml(chainInfo, activePath, credits = true) {
       ${mmLink("/agentic-finance", "agentic finance", activePath === "/agentic-finance")}
       ${mmLink("/glossary", "glossary", activePath === "/glossary")}
       ${mmLink(GUIDE_SITE, `${GUIDE_SITE_NAME} · x402 and MPP guide`, false, "", ' rel="noopener"')}
-      ${mmLink("/start", "start here", activePath === "/start")}
+      ${mmLink("/start", "add to your agent", activePath === "/start")}
       ${mmLink("/quickstart", "quickstart", activePath === "/quickstart")}
       ${mmLink("/how-to-pay", "how to pay · every rail", activePath === "/how-to-pay")}
       ${mmLink("/guides", "guides", activePath === "/guides")}

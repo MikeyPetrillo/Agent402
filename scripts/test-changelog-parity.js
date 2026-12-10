@@ -227,7 +227,7 @@ if (!process.argv[2]) {
   const newest = entries.filter((e) => e.date === entries[0].date).flatMap((e) => e.items);
   const bad = newest.filter((t) => /\buncharged\b|\bnot charged\b/.test(t) && !t.includes(mark) && [...t.matchAll(/`([a-z0-9-]+)`/g)].some((m) => slugs.has(m[1])));
   ok(slugs.has("official-site") && bad.length === 0, `no item of the newest release calls a settle-first route's failure uncharged (${bad.map((t) => t.slice(0, 60)).join(" | ") || "none"})`);
-  ok(newest.some((t) => t.includes("`room-types`")), "control: the newest release's items are read (room-types is named)");
+  ok(newest.some((t) => t.includes("`site-from-data`")), "control: the newest release's items are read (site-from-data is named)");
 }
 
 // No item carries a doubled mark where one sentence ends (",." or ".,").

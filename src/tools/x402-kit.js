@@ -288,7 +288,11 @@ export const X402_TOOLS = [
       const board = Array.isArray(lb?.leaderboard) ? lb.leaderboard : [];
       // Agent402 is a market participant too - include it, but label our own row
       // so the ranking is honest (a market pulse that deletes a top seller is wrong).
-      const isSelf = (r) => /agent402\.tools/i.test(String(r?.homepage || "")) || (r?.origins || []).some((o) => /agent402\.tools/i.test(String(o)));
+      // Decided by wallet only (WALLET_ADDRESS), as the trending board does: a
+      // seller writes its homepage and origins, so a host that merely holds our
+      // name (agent402.tools.attacker.example) is never read as ours.
+      const selfWallet = String(process.env.WALLET_ADDRESS || "").toLowerCase();
+      const isSelf = (r) => isOwnTrendingRow(r, selfWallet);
       const rows = board.map((r) => {
         const usdSettled = +(Number(r.totalUsd) || 0).toFixed(2);
         const calls = Number(r.callsSettled) || 0;
@@ -303,8 +307,10 @@ export const X402_TOOLS = [
       const ranked = rows.sort((a, b) => SORTS[sort](b) - SORTS[sort](a) || b.usdSettled - a.usdSettled);
       // Seller-written text in its served form (serveSellerRow).
       const provider = ({ row, usdSettled, calls, buyers, callsPerBuyer, ...rest }) => {
-        const s = serveSellerRow({ ...row, name: row.name || String(row.homepage || "").replace(/^https?:\/\//, "") || null });
-        return { provider: s.name, ...sellerRowMarker(s), usdSettled, calls, buyers, callsPerBuyer, homepage: s.homepage ?? null, ...rest };
+        // An outside row is served under its wallet (serveSellerRow);
+        // ours (by wallet) is named by us, so it never lets a row's own name through.
+        const s = serveSellerRow({ ...row, name: row.name ?? null });
+        return { provider: rest.isSelf ? "Agent402.Tools" : s.name, ...sellerRowMarker(s), ...(rest.isSelf ? {} : { sellerProvided: s.sellerProvided }), usdSettled, calls, buyers, callsPerBuyer, homepage: s.homepage ?? null, ...rest };
       };
       const topProviders = ranked.slice(0, top).map((r, idx) => ({ rank: idx + 1, ...provider(r) }));
       // Always surface Agent402: if our row ranks outside the top-N on this lens,
@@ -767,6 +773,8 @@ export const X402_TOOLS = [
  * wallet in the baseline). Without a baseline the envelope's `wow.available`
  * is false and NO delta fields appear — the tool never fakes a WoW number.
  */
+// Whether a trending row is our own: its wallet group holds the self wallet.
+const isOwnTrendingRow = (r, self) => !!self && [r?.wallet, ...(Array.isArray(r?.wallets) ? r.wallets : [])].some((w) => String(w || "").toLowerCase() === self);
 export function computeTrending(snap, input = {}, { selfWallet = "", history = [] } = {}) {
   const SORTS = new Set(["usd", "calls", "organic", "buyers"]);
   const sort = SORTS.has(String(input?.sort || "").toLowerCase()) ? String(input.sort).toLowerCase() : "usd";
@@ -811,6 +819,9 @@ export function computeTrending(snap, input = {}, { selfWallet = "", history = [
     const row = {
       name: r?.name || String(r?.homepage || "").replace(/^https?:\/\//, "") || r?.wallet || "unknown",
       homepage: r?.homepage || null,
+      // The hosts our crawl verified for the wallet: the only names an outside
+      // row is served under (serveSellerRow).
+      ...(Array.isArray(r?.verifiedOrigins) && r.verifiedOrigins.length ? { verifiedOrigins: r.verifiedOrigins } : {}),
       network: r?.network || "base",
       wallet: r?.wallet || null,
       ...(Array.isArray(r?.wallets) && r.wallets.length > 1 ? { wallets: r.wallets } : {}),
@@ -852,7 +863,13 @@ export function computeTrending(snap, input = {}, { selfWallet = "", history = [
     include,
     limit,
     totalSellers: rows.length,
-    sellers: rows.slice(0, limit).map((r, i2) => ({ rank: i2 + 1, ...serveSellerRow(r) })),
+    // Our own row (include=all) carries no seller-provided envelope: its name
+    // is ours, not an outside seller's.
+    sellers: rows.slice(0, limit).map((r, i2) => {
+      if (!isOwnTrendingRow(r, self)) return { rank: i2 + 1, ...serveSellerRow(r) };
+      const { sellerProvided: _own, self: _self, ...rest } = serveSellerRow({ ...r, self: true });
+      return { rank: i2 + 1, ...rest };
+    }),
     wow: baseline
       ? { available: true, comparedTo: baseline.day, note: "deltaVsPrevWeek compares this window's aggregates to the persisted snapshot from ~7 days ago" }
       : { available: false, note: "no persisted snapshot ~7 days old yet - week-over-week deltas activate automatically as history accrues" },

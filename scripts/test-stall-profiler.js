@@ -118,6 +118,32 @@ const { longestBusyRun, startStallProfiler } = await import("../src/stall-profil
   const nd = readFileSync(join(dir, "x402-index-cache.ndjson"), "utf8").trim().split("\n");
   ok(nd.length === 401 && JSON.parse(nd[0]).origins === 400 && JSON.stringify(JSON.parse(nd[1])) === JSON.stringify(parsed.entries[0]), "the NDJSON twin has a header and one line per origin matching the legacy entries");
   ok(worst < 100, `the writer never holds the loop for the whole persist (longest CPU stretch between turns ${worst.toFixed(0)} ms)`);
+  // The seller-text screens are compiled when the index is imported, never
+  // inside the first sliced step that serves a seller row (their one-time
+  // compile alone held the loop for tens of ms there).
+  const { listingScreensWarm } = await import("../src/listing-text.js");
+  ok(listingScreensWarm() === true, "importing the index compiles the seller-text screens (warmListingScreens)");
+  // The file holds the crawled entry and nothing a reader derived from it:
+  // serve every row (the directory, a route query and a seller's detail),
+  // then persist again; each entry and each tool row carries exactly the
+  // fields the crawl stored, and the file is the same length.
+  const seeded = (origin, i) => ({ manifest: { name: `s${i}` }, tools: Array.from({ length: 40 }, (_, k) => ({ seller: origin, route: `/t${k}`, slug: `t${k}`, name: `Tool ${k}`, description: "x".repeat(200), price: 0.01 })) });
+  const servedDir = await x.allIndexedToolsAsync({ limit: 1000 });
+  ok(servedDir.results.some((r) => r.sellerProvided?.untrusted === true), "the served directory rows carry the seller-provided envelope");
+  x.routeQuery({ query: "tool", top: 5, catalog: {}, prices: {} });
+  for (let i = 0; i < 5; i++) x.screenSellerDetailForServe({ origin: `https://seller${i}.example`, displayName: `s${i}`, tools: cache.get(`https://seller${i}.example`).tools });
+  const file2 = join(mkdtempSync(join(tmpdir(), "a402-persist-")), "x402-index-cache.json");
+  ok(await x.persistIndexCacheAsync(file2) === true, "a second persist after serving wrote");
+  const again = JSON.parse(readFileSync(file2, "utf8"));
+  const toolKeys = Object.keys(seeded("o", 0).tools[0]).sort().join(",");
+  const derived = again.entries.flatMap(([o, e]) => [
+    ...Object.keys(e).filter((k) => !["manifest", "tools", "fetchedAt", "error", "source", "discoveryPath", "history", "paywall"].includes(k)).map((k) => `${o} ${k}`),
+    ...(e.tools || []).filter((t) => Object.keys(t).sort().join(",") !== toolKeys).map((t) => `${o}${t.route} ${Object.keys(t).join(",")}`),
+    // The slim projection marks the manifest it cut (slimmed), as main's file does.
+    ...(JSON.stringify(e.manifest) === JSON.stringify({ ...seeded(o, Number(o.match(/seller(\d+)/)[1])).manifest, slimmed: true }) ? [] : [`${o} manifest ${JSON.stringify(e.manifest)}`]),
+  ]);
+  ok(derived.length === 0, `no derived or memoized field is persisted (${derived.slice(0, 3).join("; ") || "none"})`);
+  ok(JSON.stringify(again.entries) === JSON.stringify(parsed.entries), "serving rows leaves the persisted entries byte-identical");
   // The writer yields between batches: on a cache whose rebuild is several
   // slices of work, it gives up the loop more than once, counted from the
   // slices themselves (a count of turns, which a slow host only raises).

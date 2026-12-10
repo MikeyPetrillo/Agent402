@@ -1,4 +1,4 @@
-# Lightning (sats)
+# Lightning (bitcoin)
 
 > **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402 - see [[Paying with x402]] and [[Paying with MPP]]. Lightning rides on both, and on L402.
 
@@ -91,7 +91,7 @@ console.log(res.status);
 
 The served copy of these examples is on [/how-to-pay#lightning](https://agent402.tools/how-to-pay#lightning), with only the wires that server has on.
 
-## When the run fails: claimed back in sats
+## When the run fails: claimed back in bitcoin
 
 Because the payment is final before the run, a run that answers 400 or more, or whose buyer left before its first byte, is recorded as owed in the refund ledger under the payment hash. Its failure body says so: `charged: true`, `refundOwed: true`, the `paymentHash`, the `refundClaim` URL, and a `payment` sentence naming what to send. An invoice that was paid and never presented, or presented after it expired, is owed the same way.
 

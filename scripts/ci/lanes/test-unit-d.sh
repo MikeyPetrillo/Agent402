@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (284 scripts, one process each)
+# @step 1: Offline suites (288 scripts, one process each)
 # The example sweeps wait a browser-pool call out to the pool's own bound (offline)
 t node scripts/test-browser-call-budget.js
 # Buyer contact points by product: counts only, an unread store never reads empty, operator route on the app (offline)
@@ -41,6 +41,10 @@ t node scripts/test-llms-route-execute-tiers.js
 t node scripts/test-status-probe-worker.js
 # Tool and upstream failure monitor (counting by class and origin, the word thresholds, the replica merge, the Celo settle demotion and its safety rule, words-only public view,
 t node scripts/test-tool-failure-monitor.js
+# One outside seller's failures across many buyers: the operator-only sellerFaults word, with hysteresis
+t node scripts/test-seller-fault-spread.js
+# Our own relayers' balances and runway on the operator view of facilitatorFunds; the public answer unchanged
+t node scripts/test-own-relayer-operator-status.js
 # Solana fee payer gas runway (ok, low, empty, unread, standby at share 0, words only publicly, one log per state change) and the EVM fallback log rule - offline
 t node scripts/test-facilitator-gas-svm.js
 # heartbeat.yml's failure-word step run against stubbed curl and gh (pages, comments, closes; slugs only, never counts or upstream names) and the Worker's matching alarms - offline
@@ -269,6 +273,8 @@ t node scripts/test-refund-ledger.js
 t node scripts/test-refund-settled-amount.js
 # Owed refunds within 7 days: refundsOwed reads overdue past 5 days (ledger and card refunds; 4- and 6-day controls; Worker and heartbeat page on it - offline)
 t node scripts/test-refunds-overdue.js
+# A Lightning refund waiting on its buyer's claim is owed, never overdue (SQLite ledger, in-memory claim store)
+t node scripts/test-refunds-overdue-lightning.js
 # A partial answer owes back its unread share by the large crawl's rule (funding screener, onchain-sql; <tx>#unread, offline, real ledger)
 t node scripts/test-unread-share.js
 # Unclaimed refunds (the dormancy report lists only rows past three years, no payer; remit needs a reference and a note, leaves the owed count, never reopens; refund-run never plans one - offline)
@@ -280,6 +286,7 @@ t node scripts/test-purchase-record-retention.js
 t node scripts/test-journal-file-mode.js
 # Every local state file is private: src/ writes a ledger, store, journal or book only through src/private-file.js (a raw fs write outside it and its exact list fails); the helper creates 0600, refuses a link, FIFO or another user's file, rewrites through a private temp; the outbound, MPP and sanctions stores through their modules (offline)
 t node scripts/test-private-file-writes.js
+t node scripts/test-private-lock-fairness.js
 # Outbound new-destination watch (first sighting per chain+recipient, ok/new/burst words, window expiry, file-mode persistence across a restart, word-only public field - offline +
 t node scripts/test-outbound-destinations.js
 # Refund lookup (exact tx only, unknown == no refund, no payer leak, own rows on my-usage, rate limited - boots its own server)

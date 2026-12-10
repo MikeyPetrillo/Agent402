@@ -57,6 +57,7 @@ async function keySurfaces() {
     ["SKILL.md description", skill, "or with a prepaid credits key already issued (Bearer a402_...)", "or with a prepaid credits key (Bearer a402_...)"],
     ["SKILL.md body", skill, "a prepaid credits key already issued also works", "a prepaid credits key also works"],
     ["/pricing gateway note", pricing, "A credits key already issued also works as the API key.", ">A credits key also works as the API key."],
+    ["/how-to-pay lead", howToPay, "where the price allows it, with a prepaid key bought earlier", "where the price allows it, with a prepaid key,"],
     ["/how-to-pay install lines", howToPay, "# a credits key already issued works there too", "# a credits key works there too"],
     ["/security disclosure scope", security, "the prepaid credits gate (for keys already issued), the card front door", "the prepaid credits gate, the card front door"],
     ["MCP catalog.search access", search, "or a prepaid credits key already issued as AGENT402_CREDITS_KEY", "or a prepaid credits key as AGENT402_CREDITS_KEY"],

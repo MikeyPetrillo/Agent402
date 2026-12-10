@@ -73,7 +73,7 @@ import { partialFields, clampFields } from "./partial-answer.js";
 import { boundAnswer, withAnswerBound, mcpMaxAnswerBytes } from "./mcp-answer-bound.js";
 import { routableSellerSummaries, sellerLookupBlock } from "./x402-index.js";
 import { sellerHint } from "./seller-lookup.js";
-import { serveSellerRow, sellerRowMarker, joinSellerNamesForServe } from "./listing-text.js";
+import { serveSellerRow, sellerRowMarker, joinSellerNamesForServe, fencedSellerData, SELLER_DATA_LEAD } from "./listing-text.js";
 import { logSafe } from "./log-safe.js";
 import { withoutPaymentRequired } from "./payment-required-body.js";
 import { recordWish } from "./wish.js";
@@ -570,6 +570,10 @@ export function mcpServerCard({ baseUrl, path = "/mcp", serverName = "agent402",
   };
 }
 
+/** An answer that quotes outside sellers' text: the JSON in the text content
+ *  sits inside a fence under a lead line that says the seller text is data
+ *  (src/listing-text.js fencedSellerData); structuredContent is the object. */
+export const sellerDataResult = (obj) => mcpJsonResult(obj, `${SELLER_DATA_LEAD}\n${fencedSellerData(obj)}`);
 export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = () => {}, onPaidCutoff = () => {}, getLeaderboard = null, getMppLeaderboard = null, mppLoopback = null, x402Loopback = null, creditsLoopback = null, creditsJobs = null, creditsAccountOf = null, payWires = null, decideFeedback = null, taskStore = null, taskStoreDir = null, path = "/mcp", profile = null, maxToolInputElements = MCP_MAX_TOOL_INPUT_ELEMENTS, serverCardAliases = [], offerCacheMax = OFFER_CACHE_MAX, quietMiss = () => false, externalServes = null, onRoutingAnswer = () => {}, isOwnTraffic = () => false }) {
   // The wires this mount takes in the call. `payWires` is the boot's own
   // account (src/connector-pay.js connectorWires, the source the pages read):
@@ -2218,18 +2222,18 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
           board = board.slice().sort((a, b) => sort === "usd"
             ? ((b.d7?.volumeUsdc || 0) - (a.d7?.volumeUsdc || 0)) || (b.transfers - a.transfers)
             : ((b.d7?.transfers || 0) - (a.d7?.transfers || 0)) || (b.transfers - a.transfers)).slice(0, limit);
-          // Seller-written names are cleaned and capped at serve time, and a
-          // name that trips the listing screen is replaced and marked.
+          // Each outside row is named by its recipient wallet; the sellers' own
+          // names ride in sellerProvided (src/listing-text.js serveSellerRow).
           const rows = board.map((r, i) => {
             const sellers = (r.sellers || []).map(serveSellerRow);
             const named = r.self ? null : joinSellerNamesForServe(sellers);
             return {
             rank: i + 1,
-            name: r.self ? "this host" : named.name || "unnamed recipient",
+            name: r.self ? "this host" : r.recipient || "unnamed recipient",
             ...(named ? named.marker : {}),
             network: "eip155:4217",
             wallet: r.recipient,
-            homepage: sellers[0]?.url ?? null,
+            homepage: null,
             transfersWindow: r.transfers,
             transfers7d: r.d7?.transfers || 0,
             transfers30d: r.d30?.transfers || 0,
@@ -2237,9 +2241,10 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
             volumeUsdc7d: Math.round((r.d7?.volumeUsdc || 0) * 10000) / 10000,
             routable: !!r.routable,
             ...(r.self ? {} : { untrustedContent: true }),
+            ...(named?.sellerProvided ? { sellerProvided: named.sellerProvided } : {}),
             };
           });
-          return mcpJsonResult({
+          return sellerDataResult({
             wire: "mpp",
             measure: "inbound USDC.e transfers on Tempo (chain 4217) to the recipient each seller's live MPP challenge names - a window read plus rolling 7d/30d, a proxy for settlements, not lifetime",
             window: lb.window ? `~${lb.window.approxHours}h (${lb.window.blocks} blocks)` : null,
@@ -2275,9 +2280,10 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
           // row (matching WALLET_ADDRESS) is read through the same screen.
           const rows = board.map((r) => {
             const isSelf = self && (r.wallet || "").toLowerCase() === self;
-            // Seller-written name: cleaned and capped at serve time, replaced
-            // and marked when it trips the listing screen.
-            const s = serveSellerRow(r);
+            // An outside row is named by its wallet; its own name, homepage and
+            // origins ride in sellerProvided (serveSellerRow).
+            // Our own row keeps its name.
+            const s = serveSellerRow(isSelf ? { ...r, self: true } : r);
             return {
               rank: r.rank,
               name: s.name,
@@ -2289,10 +2295,11 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
               totalUsd: Math.round((r.totalUsd || 0) * 10000) / 10000,
               uniqueBuyers: r.uniqueBuyers || 0,
               ...(isSelf ? {} : { untrustedContent: true }),
+              ...(!isSelf && s.sellerProvided ? { sellerProvided: s.sellerProvided } : {}),
             };
           });
           const anyExternal = rows.some((r) => r.untrustedContent);
-          return mcpJsonResult({
+          return sellerDataResult({
             window: snap.windowLabel || "24h",
             asOf: snap.asOf,
             sort,

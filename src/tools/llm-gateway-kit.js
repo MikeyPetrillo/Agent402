@@ -30,6 +30,7 @@ import { patchFamilyOf, patchFamilyMost, imagePartsOf, partTokens, sentDetailOf,
 import { markAiVoice } from "../ai-voice.js";
 import { OPENROUTER_ATTRIBUTION } from "../openrouter-attribution.js";
 import { imageOutputOptions, imageOutputOptionProperties, IMAGE_LISTING_OMITS, IMAGE_UPSCALE_SENTENCE } from "./image-output-options.js";
+import { readNoText, noTextProperty, NO_TEXT_LISTING_OMIT } from "./no-text-option.js";
 import { upstreamCosts, upstreamCostsLoaded, rowRateAt, REQUIRED_MODEL_ROWS } from "../upstream-costs.js";
 export { OPENROUTER_ATTRIBUTION };
 import { meterMarkup, METER_MIN_SETTLE_USD, meteredQuoteRawUsd, setMeterSentinel, recordStreamedUsage } from "../gateway-meter.js";
@@ -4417,16 +4418,19 @@ export function validateImagesRequest(input) {
   if (!failover) body.failover = false;
   if (format) body.format = format;
   if (upscale) body.upscale = upscale;
+  // noText (src/tools/no-text-option.js): a bad value is a 400 here; the image
+  // tier appends the instruction. The price never changes with it.
+  if (readNoText(input)) body.noText = true;
   return body;
 }
 
 async function imagesHandler(input, req) {
   await gatewaySettleBreakerCheck(req);
-  const { prompt, zdr, failover, format, upscale } = validateImagesRequest(input);
+  const { prompt, zdr, failover, format, upscale, noText } = validateImagesRequest(input);
   // Loaded at call time: the images kit imports this module, so a static
   // import here would be a cycle.
   const { imageTierHandler } = await import("./llm-images-fast-kit.js");
-  return imageTierHandler("v1-images", { prompt, ...(failover === false ? { failover } : {}), ...(format ? { format } : {}), ...(upscale ? { upscale } : {}) }, req, { zdr: zdr === true });
+  return imageTierHandler("v1-images", { prompt, ...(failover === false ? { failover } : {}), ...(format ? { format } : {}), ...(upscale ? { upscale } : {}), ...(noText ? { noText } : {}) }, req, { zdr: zdr === true });
 }
 
 // ---------------------------------------------------------------------------
@@ -5471,10 +5475,11 @@ export const LLM_GATEWAY_TOOLS = [
           prompt: { type: "string", maxLength: 4000, description: "Text description of the image to generate (up to 4,000 chars)" },
           zdr: { type: "boolean", description: "Optional - true routes only to zero-data-retention providers" },
           ...imageOutputOptionProperties(),
+          ...noTextProperty(),
         },
         required: ["prompt"],
       },
-      listingOmitsInputs: IMAGE_LISTING_OMITS,
+      listingOmitsInputs: [...IMAGE_LISTING_OMITS, NO_TEXT_LISTING_OMIT],
       output: { example: { created: 1750000000, model: IMAGES_MODEL, data: [{ b64_json: "iVBORw0KGgoAAAANSUhEUgAA…", media_type: "image/png" }], usage: { prompt_tokens: 14, completion_tokens: 4096, total_tokens: 4110 } } },
     },
     handler: imagesHandler,

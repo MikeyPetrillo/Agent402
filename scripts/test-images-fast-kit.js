@@ -189,6 +189,29 @@ process.env.OPENROUTER_API_KEY = "test-key";
   ok(out.servedBy === "black-forest-labs/flux.2-pro" && out.failover === false, "pro tier: servedBy names the first link, failover false");
 }
 
+// noText: the instruction reaches the upstream prompt only when set, on every tier.
+{
+  const { NO_TEXT_INSTRUCTION } = await import("../src/tools/no-text-option.js");
+  const { examplePngBase64 } = await import("../src/tools/image-size.js");
+  for (const slug of ["v1-images-fast", "v1-images-pro", "v1-images-edit", "v1-images-edit-pro"]) {
+    const base = slug.includes("edit") ? { prompt: "a shop front", image: `data:image/png;base64,${examplePngBase64()}` } : { prompt: "a shop front" };
+    const run = async (extra) => { calls = []; perModel = {}; await runAsRouteCall(() => bySlug(slug).handler({ ...base, ...extra })); return calls.find((c) => c.method === "POST")?.body?.prompt; };
+    const on = await run({ noText: true });
+    ok(typeof on === "string" && on.startsWith("a shop front") && on.endsWith(NO_TEXT_INSTRUCTION), `${slug}: noText true appends the no-text instruction to the upstream prompt`);
+    ok((await run({})) === "a shop front" && (await run({ noText: false })) === "a shop front", `${slug}: control: unset or false sends the prompt unchanged`);
+    ok(bySlug(slug).discovery.inputSchema.properties.noText?.type === "boolean" && bySlug(slug).discovery.listingOmitsInputs.includes("noText"), `${slug}: noText is in the schema, left out of the 402 listing only`);
+  }
+  await throws(() => bySlug("v1-images-fast").handler({ prompt: "a", noText: 1 }), '"noText"', "a noText that is not a boolean is refused");
+  // /v1/images/generations takes it too, at the same price.
+  const gen = LLM_GATEWAY_TOOLS.find((x) => x.slug === "v1-images");
+  const runGen = async (extra) => { calls = []; perModel = {}; await runAsRouteCall(() => gen.handler({ prompt: "a shop front", ...extra })); return calls.find((c) => c.method === "POST")?.body?.prompt; };
+  const genOn = await runGen({ noText: true });
+  ok(typeof genOn === "string" && genOn.startsWith("a shop front") && genOn.endsWith(NO_TEXT_INSTRUCTION), `v1-images: noText true appends the no-text instruction to the upstream prompt (${String(genOn).slice(0, 40)})`);
+  ok((await runGen({})) === "a shop front" && (await runGen({ noText: false })) === "a shop front", "v1-images: control: unset or false sends the prompt unchanged");
+  ok(gen.discovery.inputSchema.properties.noText?.type === "boolean" && gen.discovery.listingOmitsInputs.includes("noText") && gen.price === "$0.080", "v1-images: noText is in the schema, left out of the 402 listing only, and the price is unchanged");
+  await throws(() => gen.handler({ prompt: "a", noText: "yes" }), '"noText"', "v1-images: a noText that is not a boolean is refused");
+}
+
 // The pro tier's failover is charged its own model's price where the rail
 // settles after the answer (prepaid credits); a fixed amount signed before the
 // handler (x402 exact) is unchanged and the answer says so. x402 upto is never

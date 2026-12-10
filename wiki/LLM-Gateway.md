@@ -66,7 +66,7 @@ The flat tiers: one price per call whatever the length, for a buyer who wants a 
 |---|---|---|---|---|
 | `POST /v1/nano/chat/completions` | $0.003 | nano models (gpt-6-luna by default, gpt-5.6-luna, claude haiku 5.5, gemini flash-lite, small ministral, deepseek v4.1 flash, deepseek-chat; `GET /v1/models` lists the live set) - priced for high-frequency agent loops | 12k chars | 768 tokens |
 | `POST /v1/auto/chat/completions` | $0.01 | **model optional** - deterministic eval-ranked routing (see below) | 16k chars | 1,024 tokens |
-| `POST /v1/chat/completions` | $0.02 | budget/mid models (gpt-6-luna by default, claude haiku, gemini flash-lite, gemini 4 hydrogen, deepseek, llama, mistral, qwen incl. qwen4-max) | 32k chars | 2,048 tokens |
+| `POST /v1/chat/completions` | $0.02 | Budget and mid models: gpt-6-luna (default), claude haiku, gemini flash-lite, gemini 4 hydrogen, deepseek, llama, mistral and qwen, qwen4-max included | 32k chars | 2,048 tokens |
 | `POST /v1/pro/chat/completions` | $0.10 | mid-frontier (gpt-6.1 terra by default, gpt-6 sol, gpt-6.2 sol, claude sonnet incl. sonnet-5.5, gemini pro and 3.x flash, gemini 4 argon, carbon and neon, grok) | 48k chars | 4,096 tokens |
 | `POST /v1/premium/chat/completions` | $0.50 | frontier (claude opus 5.5 by default, gpt-5.6 sol and terra, gpt-6.2 astra, claude fable 5.1 and 5.2, gemini 3.1 pro and gemini 4 argon) | 200k chars | 8,192 tokens |
 | `POST /v1/embeddings` | $0.002 | text-embedding-3-small (default), 3-large, ada-002 - batch up to 64 inputs | 16k chars | - |
@@ -160,7 +160,7 @@ is charged without the answer (the charge is recorded as owed and reviewed for a
 | `POST /v1/metered/chat/completions` | from $0.001 | **the default** - every explicit model the flat chat tiers serve, quoted per request from the body (200k chars in on every model and more on a larger context window, 8,192 tokens out) |
 | `POST /v1/nano/chat/completions` | $0.003 | nano models - priced for high-frequency agent loops |
 | `POST /v1/auto/chat/completions` | $0.01 | **no model needed** - deterministic eval-ranked routing (code / reasoning / long / general), optional `quality: fast \| balanced \| best` at the same price, decision disclosed via `agent402_router` |
-| `POST /v1/chat/completions` | $0.02 | budget/mid models (gpt-6-luna by default, claude haiku, gemini flash, deepseek, llama…) |
+| `POST /v1/chat/completions` | $0.02 | Budget and mid models: gpt-6-luna (default), claude haiku, gemini flash, deepseek, llama and more |
 | `POST /v1/pro/chat/completions` | $0.10 | mid-frontier (gpt-6.1 terra by default, gpt-6 sol and 6.2 sol, claude sonnet, gemini pro and 4 argon, carbon and neon, grok) |
 | `POST /v1/premium/chat/completions` | $0.50 | frontier (claude opus 5.5 by default, gpt-5.6 sol and terra, gpt-6.2 astra, claude fable 5.1 and 5.2, gemini 4 argon) |
 | `POST /v1/grounded/chat/completions` | $0.03 | the auto router plus a live web search on every call - answers carry OpenAI-wire `url_citation` annotations; never cached |

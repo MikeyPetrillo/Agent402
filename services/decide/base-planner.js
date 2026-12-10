@@ -18,6 +18,7 @@ import { validateParams, pruneParams, skeletonParams } from "../../src/decide/pa
 import { DEPTHS } from "../../src/decide/config.js";
 import { opaqueInputs } from "../../src/decide/tool-rows.js";
 import { SETTLE_FIRST_TEXT } from "../../src/settle-first-copy.js";
+import { neutralToolLabel, neutralPath, sellerProvided, fieldInstructs } from "../../src/listing-text.js";
 
 const DEFAULT_LATENCY_MS = { firstParty: 1500, thirdParty: 4000 };
 const WHOLE_TASK_FIT = 0.85;
@@ -97,10 +98,46 @@ export function parseDecideInput(b) {
   };
 }
 
+/** How a reason (`why`) names a tool: our own tool by its slug, an outside
+ *  one by its row id, so no seller-written word reaches a field of ours. */
+export const whyLabel = (t) => (t?.firstParty ? t.slug || t.id : `tool ${t?.id}`);
+// The path of an outside tool's endpoint (the address the index crawled).
+const endpointPath = (row) => { try { return new URL(String(row?.endpoint)).pathname; } catch { return null; } };
+/** An outside tool's name as the plan's name field carries it: never the
+ *  seller's words, always a label we build from its method and the path of
+ *  its endpoint ("POST /v1/convert"), else the endpoint; the seller's own name
+ *  rides in the tool's seller-provided envelope. */
+export const outsideName = (row) => neutralToolLabel(row?.method, endpointPath(row)) || (typeof row?.endpoint === "string" ? row.endpoint : null);
+/** An outside tool's slug as the plan carries it: built from its endpoint's
+ *  path, never the seller's own identifier (which rides in the envelope). */
+export const outsideSlug = (row) => String(neutralPath(endpointPath(row)) || "").replace(/^\//, "").replace(/\//g, "-").slice(0, 120) || null;
+/** An outside tool's own input descriptions, by input name, for its
+ *  seller-provided envelope (`inputs`): text only, and none that reads as an
+ *  instruction; null when there is none. */
+export const outsideInputs = (schema) => {
+  const props = schema && typeof schema === "object" ? schema.properties : null;
+  if (!props || typeof props !== "object") return null;
+  const out = {};
+  for (const [k, v] of Object.entries(props)) {
+    const d = v && typeof v === "object" ? v.description : null;
+    if (typeof d === "string" && d.trim() && !fieldInstructs(d, d)) out[k] = d;
+  }
+  return Object.keys(out).length ? out : null;
+};
+// An outside tool's input schema as the plan carries it: each property's type
+// and enum; a description the seller wrote rides in the envelope (outsideInputs).
+const outsideSchema = (schema) => {
+  if (!schema || typeof schema !== "object" || !schema.properties || typeof schema.properties !== "object") return schema;
+  const properties = {};
+  for (const [k, v] of Object.entries(schema.properties)) { const { description: _seller, ...rest } = v && typeof v === "object" ? v : {}; properties[k] = rest; }
+  return { ...schema, properties };
+};
 function toolView(row, { routingFeePct }) {
   const fee = row.firstParty ? 0 : Math.round(row.priceUsd * routingFeePct / 100 * 1e6) / 1e6;
+  const env = row.firstParty ? null : sellerProvided({ name: row.name, description: row.description || null, slug: row.slug || null, inputs: outsideInputs(row.inputSchema) });
   return {
-    id: row.id, slug: row.slug, name: row.name, seller: row.seller, firstParty: row.firstParty,
+    id: row.id, slug: row.firstParty ? row.slug : outsideSlug(row), name: row.firstParty ? row.name : outsideName(row), seller: row.seller, firstParty: row.firstParty,
+    ...(env ? { sellerProvided: env } : {}),
     endpoint: row.endpoint, method: row.method,
     rail: row.rails.includes("x402") ? "x402" : row.rails[0], rails: row.rails, networks: row.networks,
     priceUsd: row.priceUsd, ...(row.pricedByQuote ? { priceIsFloor: true } : {}),
@@ -109,7 +146,7 @@ function toolView(row, { routingFeePct }) {
     ...(row.executable === false
       ? { executeViaAgent402Usd: null, callDirectly: true }
       : { executeViaAgent402Usd: Math.round((row.priceUsd + fee) * 1e6) / 1e6 }),
-    inputSchema: row.inputSchema,
+    inputSchema: row.firstParty ? row.inputSchema : outsideSchema(row.inputSchema),
   };
 }
 
@@ -370,7 +407,7 @@ export async function runPlan(planner, { task, constraints, depth }, deps, { res
       const { fallbacks } = selectFallbacks(viable, primary, maxFallbacks);
       S.plan.push({
         step: S.plan.length + 1, purpose: s.purpose,
-        tool: view(primary.row), why: `fit ${primary.fit.toFixed(2)}, score ${primary.score.toFixed(3)}${overrode ? `; chosen over ${overrode.row.slug || overrode.row.name} for covering the step` : ""}${lead ? `; leads over ${lead.over.row.slug || lead.over.row.name} at a comparable fit, ${lead.reason === "price" ? "for a lower price" : "because execute can buy it"}` : ""}`,
+        tool: view(primary.row), why: `fit ${primary.fit.toFixed(2)}, score ${primary.score.toFixed(3)}${overrode ? `; chosen over ${whyLabel(overrode.row)} for covering the step` : ""}${lead ? `; leads over ${whyLabel(lead.over.row)} at a comparable fit, ${lead.reason === "price" ? "for a lower price" : "because execute can buy it"}` : ""}`,
         score: primary.score,
         fallbacks: fallbacks.map((f) => ({ ...view(f.row), score: f.score })),
         dependsOn: s.dependsOn.map((d) => newStepOf[d]).filter((d) => Number.isInteger(d)),
@@ -511,7 +548,7 @@ export async function runPlan(planner, { task, constraints, depth }, deps, { res
       p.score = next.score;
       p.fallbacks[j] = { ...prev.tool, score: prev.score };
       p._fbRows[j] = prev.row;
-      p.why = `${p.why}; moved up over ${prev.tool.slug || prev.tool.name}, which needs ${openOf(prev.tool.exampleParams).join(", ")} the task does not give`;
+      p.why = `${p.why}; moved up over ${whyLabel(prev.tool)}, which needs ${openOf(prev.tool.exampleParams).join(", ")} the task does not give`;
     }
   }
 

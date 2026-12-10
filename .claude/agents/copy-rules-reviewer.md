@@ -33,11 +33,14 @@ checkout you were given, never `git stash`.
    edit; generated files regenerated, not hand-merged; a new `scripts/test-*.js` runs in exactly
    one `deploy.yml` lane (its list in `scripts/ci/lanes/<lane>.sh`); a new env var has its purpose line in `docs/configuration.json` (regenerate `docs/configuration.md`; `scripts/test-config-reference.js`) and is documented in `CLAUDE.md` or the matching
    `.claude/rules/` file with its default.
-5. Run: `test-copy-absolutes`, `test-no-third-party-names`, `test-us-spelling`,
-   `test-hidden-chars`, `test-price-prose`, `test-static-pages`, `test-page-dates`,
-   `test-ci-gating`, `test-commit-message-framing` (with `COMMIT_RANGE=main..HEAD`), plus any
-   copy suite named after a changed module. For each copy fix the batch claims, revert it in a
-   copy and confirm a guard fails; a fix no guard catches is a should-fix.
+5. Run any copy suite named after a changed module. The repo-rule suites (`test-copy-absolutes`,
+   `test-no-third-party-names`, `test-us-spelling`, `test-hidden-chars`, `test-price-prose`,
+   `test-static-pages`, `test-page-dates`, `test-ci-gating`) run in CI on the push; read their
+   result there, and run one locally only to reproduce a failure or settle a claim. For each
+   copy fix the batch claims, name the guard that catches its revert; a fix no guard catches is
+   a should-fix. Mutation checks belong to the piece author and to the gate's one re-check
+   (`.claude/skills/batch/SKILL.md`, step 5); mutate a copy only for a fix you suspect no test
+   covers.
 
 ## Report (one format)
 1. **Verdict** first: SHIP, SHIP AFTER FIXES, or DO NOT SHIP, in one line.

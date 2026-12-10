@@ -69,6 +69,19 @@
 //              counts have all aged out is evicted; past MAX_PENDING_KEYS
 //              live pairs a new pair's outcome is dropped and counted
 //              (`dropped`). Detail only, never a word.
+//   seller faults  per outside seller (the registrable domain of the host
+//              the router bought from, as the index lists it), every
+//              seller-class outcome from an outside buyer, with the
+//              distinct buyers it reached (a keyed
+//              hash of the verified payer, else of the client address;
+//              never an address). sellerFaults reads spreading once one
+//              seller's failures reached SELLER_FAULT_SPREAD_MIN_BUYERS
+//              distinct buyers inside SELLER_FAULT_SPREAD_WINDOW_MS, and
+//              reads ok again only once that seller's buyers in the window
+//              fall under SELLER_FAULT_SPREAD_CLEAR_BUYERS (hysteresis: a
+//              seller near the mark does not flap the word). OPERATOR ONLY:
+//              the word and the hosts are on the operator view and
+//              /__operator/tool-failures.json, never in the public answer.
 //   buyer refusals  a settle-breaker refusal (src/gateway-settle-breaker.js)
 //              of a key that had settled at least one call inside the
 //              breaker's window: a paying buyer was turned away. A count per
@@ -104,6 +117,7 @@ import { registerMemoryStore } from "./memory-stores.js";
 import { salePathGroup } from "./sale-path.js";
 import { positiveNum as num } from "./env-num.js";
 import { unansweredSettings, callerOf } from "./unanswered-rule.js";
+import { gasCheckSettings } from "./facilitator-gas.js";
 
 // The cap src/upstream-deadline.js records on the signal it sends (the same
 // registered symbol, read here without importing that module).
@@ -145,6 +159,36 @@ const MAX_RAILS = 16;
 const MAX_UPSTREAMS = 200;
 const MAX_REFUSALS = 200;
 const MAX_PENDING_KEYS = 64;
+const MAX_SELLERS = 200;
+// The most sellers one buyer key may hold an entry for inside the spread
+// window: a few throwaway keys cannot fill the table.
+const MAX_SELLERS_PER_BUYER = 8;
+const MAX_BUYERS_PER_BUCKET = 64;
+/** The words sellerFaults can read (operator view only). */
+export const SELLER_FAULT_WORDS = Object.freeze(["ok", "spreading"]);
+// A seller as the index lists it: a lowercased host name, nothing else.
+const SELLER_HOST_RE = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?)+$/;
+// Trailing runs of one character, cut by a scan (a /x+$/ pattern retries from every run start).
+const cutTrailing = (s, ch) => { let i = s.length; while (i > 0 && s[i - 1] === ch) i--; return s.slice(0, i); };
+
+// A country's second level, under which a name is registered one label deeper ("co.uk").
+const SECOND_LEVEL = /^(?:co|com|org|net|gov|ac|edu|ne|or|go|mil|nom|gob|gv|biz|info|me|ltd|plc|nhs|nic|res|firm|gen|ind|web|lg|ad|ed|gr|id|asn)\.[a-z]{2}$/;
+/** The registrable domain of a host: its last two labels, or three under a
+ *  country's second level; an IP address whole. Every name under one
+ *  registrable domain (a hosting platform's tenants included) shares one
+ *  entry, so names that cost nothing to mint cannot fill the table. */
+export function registrableDomain(host) {
+  const labels = String(host).split(".");
+  if (labels.every((l) => /^\d+$/.test(l))) return labels.join(".");
+  const tail = labels.slice(-2).join(".");
+  return labels.length > 2 && SECOND_LEVEL.test(tail) ? labels.slice(-3).join(".") : tail;
+}
+/** The seller a fault is recorded under: its host's registrable domain
+ *  (registrableDomain), or null (an unreadable host is not recorded). */
+export function sellerHostKey(host) {
+  const h = cutTrailing(String(host ?? "").trim().toLowerCase(), ".");
+  return h.length <= 253 && SELLER_HOST_RE.test(h) ? registrableDomain(h) : null;
+}
 const REMOTE_MAX_AGE_MS = 30_000;
 
 export function thresholds(env = process.env) {
@@ -185,6 +229,12 @@ export function thresholds(env = process.env) {
     // buyerRefusals reads refusing while a refused paying buyer landed in a
     // bucket that ended inside this window.
     buyerRefusalWindowMs: num(env.BUYER_REFUSAL_WINDOW_MS, 15 * 60_000),
+    // sellerFaults (operator only) reads spreading when one outside seller's
+    // relayed failures reached at least this many distinct buyers in the
+    // window, and ok again only under the clear mark (at most the raise mark).
+    sellerSpreadWindowMs: num(env.SELLER_FAULT_SPREAD_WINDOW_MS, HOUR_MS),
+    sellerSpreadMinBuyers: num(env.SELLER_FAULT_SPREAD_MIN_BUYERS, 5),
+    sellerSpreadClearBuyers: Math.min(num(env.SELLER_FAULT_SPREAD_CLEAR_BUYERS, 3), num(env.SELLER_FAULT_SPREAD_MIN_BUYERS, 5)),
   };
 }
 
@@ -300,6 +350,8 @@ export function createToolFailureMonitor({ now = () => Date.now(), store = null,
   const paths = new Map();      // arrival path group (src/sale-path.js) -> Map(bucket -> { o: [], s: [], f: [] })
   const rails = new Map();      // payment rail -> Map(bucket -> { o: [], s: [], f: [] })
   let relayerGas = [];          // the last gas check's readings (src/facilitator-gas.js)
+  const sellerFaults = new Map(); // seller host -> Map(bucket -> { n, bk: [buyer keys] })
+  const sellerSpreading = new Set(); // seller hosts whose word reads spreading (hysteresis state)
   const hosts = [];             // [matcher(host, path) -> bool, name, perFetch, key]
   let remote = { at: 0, snapshots: [], ok: false, merged: null };
   let cached = null;      // { at, e }: the last evaluation the words are read from
@@ -338,7 +390,7 @@ export function createToolFailureMonitor({ now = () => Date.now(), store = null,
     } catch { return false; }
   }
 
-  function noteTool(slug, status, { synthetic = false, shed = false, sellerFault = false, at = now(), path = null, rail = null } = {}) {
+  function noteTool(slug, status, { synthetic = false, shed = false, sellerFault = false, sellerHost = null, buyer = null, at = now(), path = null, rail = null } = {}) {
     const s = String(slug || "");
     if (!s) return null;
     let m = tools.get(s);
@@ -349,6 +401,8 @@ export function createToolFailureMonitor({ now = () => Date.now(), store = null,
     const klass = toolClassOf(status, { shed, sellerFault });
     const lane = toolLaneOf({ synthetic, rail });
     (row[lane] ||= emptyTool())[TOOL_CLASSES.indexOf(klass)]++;
+    // An outside buyer's seller-class outcome, under the seller it came from.
+    if (klass === "seller" && lane !== "s") noteSellerFault(sellerHost, buyer, b, at);
     // The same outcome by payment rail (operator detail only).
     const r = String(rail || "none").slice(0, 32);
     let rm = rails.get(r);
@@ -371,6 +425,57 @@ export function createToolFailureMonitor({ now = () => Date.now(), store = null,
       }
     }
     return klass;
+  }
+
+  function noteSellerFault(host, buyer, b, at) {
+    const h = sellerHostKey(host);
+    if (!h) return;
+    let m = sellerFaults.get(h);
+    const key = typeof buyer === "string" && buyer ? buyer.slice(0, 32) : null;
+    if (!m) {
+      const t = thresholds(env);
+      const idle = bucketOf(at - t.sellerSpreadWindowMs);
+      // One buyer key holds entries for at most MAX_SELLERS_PER_BUYER sellers
+      // inside the spread window: past that, its failure at a seller with no
+      // entry opens none.
+      if (key) {
+        let held = 0;
+        for (const sm of sellerFaults.values()) {
+          for (const [k, row] of sm) if (k > idle && row.bk.includes(key)) { held++; break; }
+          if (held >= MAX_SELLERS_PER_BUYER) return;
+        }
+      }
+      // At the cap, a seller with no failure inside the spread window (the
+      // only window the word reads) gives up its slot; failing that, the
+      // seller with the fewest distinct buyers in the window (then the fewest
+      // failures, then the oldest) gives up its slot while it is under the
+      // raise mark (it reads ok however it is ranked), so sellers a few keys
+      // fail never hold a slot a spreading seller needs.
+      if (sellerFaults.size >= MAX_SELLERS) {
+        let low = null;
+        for (const [sk, sm] of sellerFaults) {
+          prune(sm, at);
+          let newest = -Infinity, n = 0;
+          const buyers = new Set();
+          for (const [k, row] of sm) {
+            if (k > newest) newest = k;
+            if (k <= idle) continue;
+            n += row.n;
+            for (const bk of row.bk) buyers.add(bk);
+          }
+          if (newest <= idle) { sellerFaults.delete(sk); continue; }
+          const rank = { sk, buyers: buyers.size, n, newest };
+          if (!low || rank.buyers < low.buyers || (rank.buyers === low.buyers && (rank.n < low.n || (rank.n === low.n && rank.newest < low.newest)))) low = rank;
+        }
+        if (sellerFaults.size >= MAX_SELLERS && low && low.buyers < t.sellerSpreadMinBuyers && !sellerSpreading.has(low.sk)) sellerFaults.delete(low.sk);
+      }
+      if (sellerFaults.size >= MAX_SELLERS) return;
+      m = new Map(); sellerFaults.set(h, m);
+    }
+    let row = m.get(b);
+    if (!row) { row = { n: 0, bk: [] }; m.set(b, row); prune(m, at); }
+    row.n++;
+    if (key && row.bk.length < MAX_BUYERS_PER_BUCKET && !row.bk.includes(key)) row.bk.push(key);
   }
 
   /** Count one final 200's answer class (src/answer-shape.js classifyAnswer). */
@@ -588,6 +693,16 @@ export function createToolFailureMonitor({ now = () => Date.now(), store = null,
       }
       return out;
     };
+    // Buyer keys are read only inside the spread window: a bucket older than
+    // that window plus one bucket is published with its count alone.
+    const bkFloor = bucketOf(t - thresholds(env).sellerSpreadWindowMs) - 1;
+    const packSellerFaults = () => {
+      const out = pack(sellerFaults);
+      for (const rows of Object.values(out)) {
+        for (const [b, row] of Object.entries(rows)) rows[b] = Number(b) < bkFloor ? { n: row.n, bk: [] } : { n: row.n, bk: [...row.bk] };
+      }
+      return out;
+    };
     return {
       at: t,
       tools: pack(tools),
@@ -605,6 +720,7 @@ export function createToolFailureMonitor({ now = () => Date.now(), store = null,
       fundingRefusals: pack(fundingRefusals),
       pendingSettles: pack(pendingSettles),
       pendingDrops: Object.fromEntries([...pendingDrops].filter(([b]) => b > floor)),
+      sellerFaults: packSellerFaults(),
     };
   }
 
@@ -635,7 +751,7 @@ export function createToolFailureMonitor({ now = () => Date.now(), store = null,
     const toolsM = {}, upM = {}, lastT = {}, lastU = {}, ansM = {}, lastA = {};
     const refs = [];
     const gasM = {}; // newest reading per (network, facilitator, signer)
-    const repM = {}, brM = {}, pathM = {}, railM = {}, fundM = {}, pendM = {}, pendDropM = {};
+    const repM = {}, brM = {}, pathM = {}, railM = {}, fundM = {}, pendM = {}, pendDropM = {}, sellM = {};
     // A row from a replica that predates the free lane has no f; add reads it as zeros.
     const addLanes = (into, key, rows) => {
       const dst = (into[key] ||= {});
@@ -652,6 +768,14 @@ export function createToolFailureMonitor({ now = () => Date.now(), store = null,
         for (const [b, row] of Object.entries(rows)) add((dst[b] ||= emptyReplay()), row);
       }
       for (const [b, n] of Object.entries(s.buyerRefusals || {})) brM[b] = (brM[b] || 0) + (Number(n) || 0);
+      for (const [host, rows] of Object.entries(s.sellerFaults || {})) {
+        const dst = (sellM[host] ||= {});
+        for (const [b, row] of Object.entries(rows || {})) {
+          const d = (dst[b] ||= { n: 0, bk: [] });
+          d.n += Number(row?.n) || 0;
+          if (Array.isArray(row?.bk)) for (const k of row.bk) if (typeof k === "string" && d.bk.length < MAX_BUYERS_PER_BUCKET * 4 && !d.bk.includes(k)) d.bk.push(k);
+        }
+      }
       for (const [k, rows] of Object.entries(s.fundingRefusals || {})) {
         const dst = (fundM[k] ||= {});
         for (const [b, row] of Object.entries(rows)) add((dst[b] ||= [0, 0]), row);
@@ -688,7 +812,7 @@ export function createToolFailureMonitor({ now = () => Date.now(), store = null,
       }
     }
     for (const k of Object.keys(lastA)) lastA[k] = lastA[k].sort((a, b) => a.at - b.at).slice(-LAST_ANSWERS_PER_SLUG);
-    return { tools: toolsM, upstreams: upM, answers: ansM, lastAnswer: lastA, lastToolError: lastT, lastUpstream: lastU, refusals: refs.sort((a, b) => a.at - b.at), gas: Object.values(gasM), replays: repM, buyerRefusals: brM, paths: pathM, rails: railM, fundingRefusals: fundM, pendingSettles: pendM, pendingDrops: pendDropM };
+    return { tools: toolsM, upstreams: upM, answers: ansM, lastAnswer: lastA, lastToolError: lastT, lastUpstream: lastU, refusals: refs.sort((a, b) => a.at - b.at), gas: Object.values(gasM), replays: repM, buyerRefusals: brM, paths: pathM, rails: railM, fundingRefusals: fundM, pendingSettles: pendM, pendingDrops: pendDropM, sellerFaults: sellM };
   }
 
   const sumWindow = (rows, lanes, size, sinceBucket) => {
@@ -885,6 +1009,32 @@ export function createToolFailureMonitor({ now = () => Date.now(), store = null,
       if (Number(b) > dayFloor) buyerRefusalsDay += n;
     }
     const buyerWord = buyerRefusalsWindow > 0 ? "refusing" : "ok";
+    // sellerFaults (operator only): one outside seller's relayed failures
+    // spread across distinct buyers inside the window. A seller raises the
+    // word at sellerSpreadMinBuyers buyers and, once raised, keeps it until
+    // its buyers in the window fall under sellerSpreadClearBuyers.
+    const spFloor = bucketOf(t - th.sellerSpreadWindowMs);
+    const sellerRows = [];
+    const stillSpreading = new Set();
+    for (const [host, rows] of Object.entries(m.sellerFaults || {})) {
+      const buyers = new Set();
+      let failures = 0, failuresDay = 0;
+      for (const [b, row] of Object.entries(rows)) {
+        if (Number(b) > dayFloor) failuresDay += Number(row?.n) || 0;
+        if (Number(b) <= spFloor) continue;
+        failures += Number(row?.n) || 0;
+        for (const k of row?.bk || []) buyers.add(k);
+      }
+      const was = sellerSpreading.has(host);
+      const spreading = buyers.size >= th.sellerSpreadMinBuyers || (was && buyers.size >= th.sellerSpreadClearBuyers);
+      if (spreading) stillSpreading.add(host);
+      if (!failuresDay) continue;
+      sellerRows.push({ seller: host, status: spreading ? "spreading" : "ok", buyers: buyers.size, failures, failures24h: failuresDay });
+    }
+    sellerSpreading.clear();
+    for (const h of stillSpreading) sellerSpreading.add(h);
+    sellerRows.sort((a, b) => (a.status === b.status ? 0 : a.status === "spreading" ? -1 : 1) || b.buyers - a.buyers || a.seller.localeCompare(b.seller));
+    const sellerWord = stillSpreading.size ? "spreading" : "ok";
     // Replays served from the idempotency store, by slug (detail only).
     const replayRows = [];
     const replayTotals = { hour: named(REPLAY_KINDS, emptyReplay()), day: named(REPLAY_KINDS, emptyReplay()) };
@@ -944,7 +1094,7 @@ export function createToolFailureMonitor({ now = () => Date.now(), store = null,
     ansRows.sort((a, b) => rank[a.status] - rank[b.status] || b.day.outsideBad - a.day.outsideBad || a.slug.localeCompare(b.slug));
     return {
       toolFailures: toolWord, upstreamHealth: upWord, upstreamUnanswered: unansweredDetail, facilitatorFunds: fundsWord, facilitatorFundsAlert: fundsAlert, facilitatorFundsUnreadSince: unreadSince, solanaFeePayer: svmWord, toolAnswers: ansWord, buyerRefusals: buyerWord,
-      buyerRefusalsWindow, buyerRefusalsDay,
+      buyerRefusalsWindow, buyerRefusalsDay, sellerFaults: { status: sellerWord, sellers: sellerRows },
       replays: replayRows, replayTotals, byPath, byRail, fundingRefusals: fundingRows,
       pendingSettles: { rows: pendingRows, totals: pendingTotals, dropped: pendingDropped, maxKeys: MAX_PENDING_KEYS },
       thresholds: th, tools: toolRows, upstreams: upRows, answers: ansRows,
@@ -984,12 +1134,20 @@ export function createToolFailureMonitor({ now = () => Date.now(), store = null,
     return {
       toolFailures: { status: e.toolFailures, tools: failingTools.map((r) => ({ slug: r.slug, status: r.status, outside5xx: r.hour.outside5xx, outsideCalls: r.hour.outsideCalls })) },
       upstreamHealth: { status: e.upstreamHealth, upstreams: badUps.map((r) => ({ upstream: r.upstream, status: r.status, failures: r.hour.failures, calls: r.hour.calls, ...(r.unanswered ? { unanswered: r.unanswered.note } : {}) })), ourSide: !!e.upstreamUnanswered?.ourSide },
-      facilitatorFunds: { status: e.facilitatorFunds, alert: e.facilitatorFundsAlert, ...(e.facilitatorFundsUnreadSince !== null ? { unreadSince: new Date(e.facilitatorFundsUnreadSince).toISOString() } : {}), refusals1h: e.facilitatorRefusals.length, demoted: e.demoted, relayersLow: e.relayerGas.filter((r) => (r.status === "low" || r.status === "empty") && !r.standby && !r.coveredByOwnRelayer).length, relayersCovered: e.relayerGas.filter((r) => r.coveredByOwnRelayer).length, relayersUnread: e.relayerGas.filter((r) => r.status === "unread" && !r.standby && !r.coveredByOwnRelayer).length, gasNearFloor: e.relayerGas.some((r) => r.reason === "gasNearFloor") },
+      facilitatorFunds: { status: e.facilitatorFunds, alert: e.facilitatorFundsAlert, ...(e.facilitatorFundsUnreadSince !== null ? { unreadSince: new Date(e.facilitatorFundsUnreadSince).toISOString() } : {}), refusals1h: e.facilitatorRefusals.length, demoted: e.demoted, relayersLow: e.relayerGas.filter((r) => (r.status === "low" || r.status === "empty") && !r.standby && !r.coveredByOwnRelayer).length, relayersCovered: e.relayerGas.filter((r) => r.coveredByOwnRelayer).length, relayersUnread: e.relayerGas.filter((r) => r.status === "unread" && !r.standby && !r.coveredByOwnRelayer).length, gasNearFloor: e.relayerGas.some((r) => r.reason === "gasNearFloor"),
+        // Operator only: each settlement relayer of ours (the gas check's
+        // `own: true` rows), with the runway floor it is read against
+        // (FACILITATOR_GAS_MIN_SETTLEMENTS, src/facilitator-gas.js).
+        minRunway: gasCheckSettings(env).minRunway,
+        ownRelayers: e.relayerGas.filter((r) => r.own === true).map((r) => ({ network: r.network, signer: r.signer, balanceEth: r.balanceEth ?? null, runway: r.runway ?? null, status: r.status, at: r.at })) },
       // Operator only: each Solana fee payer's balance, runway and share.
       solanaFeePayer: { status: e.solanaFeePayer, feePayers: e.relayerGas.filter((r) => String(r.network).startsWith("solana:")).map((r) => ({ facilitator: r.facilitator, feePayer: r.signer, share: r.share ?? null, standby: r.standby === true, status: r.status, balanceSol: r.balanceSol ?? null, runway: r.runway, ...(r.error ? { error: r.error } : {}), at: r.at })) },
       toolAnswers: { status: e.toolAnswers, tools: e.answers.filter((r) => r.status !== "ok").map((r) => ({ slug: r.slug, status: r.status, outsideBad1h: r.hour.outsideBad, outsideChecked1h: r.hour.outsideChecked, outsideBad24h: r.day.outsideBad, outsideChecked24h: r.day.outsideChecked })) },
       // Counts only: no key, no address, no slug.
       buyerRefusals: { status: e.buyerRefusals, refusalsWindow: e.buyerRefusalsWindow, refusals24h: e.buyerRefusalsDay, windowMinutes: e.thresholds.buyerRefusalWindowMs / 60_000 },
+      // Operator only (absent from the public answer): the word and each
+      // seller it names, with its distinct buyers and failures in the window.
+      sellerFaults: { status: e.sellerFaults.status, windowMinutes: e.thresholds.sellerSpreadWindowMs / 60_000, raiseBuyers: e.thresholds.sellerSpreadMinBuyers, clearBuyers: e.thresholds.sellerSpreadClearBuyers, sellers: e.sellerFaults.sellers.filter((r) => r.status !== "ok").map((r) => ({ seller: r.seller, buyers: r.buyers, failures: r.failures })) },
     };
   }
 
@@ -1021,6 +1179,7 @@ export function createToolFailureMonitor({ now = () => Date.now(), store = null,
         facilitatorNetworks: [...new Set([...e.facilitatorRefusals.map((r) => r.network), ...e.relayerGas.filter((r) => (r.status === "low" || r.status === "empty" || r.status === "unread") && !r.standby && !r.coveredByOwnRelayer).map((r) => r.network)])],
         answers: e.answers.filter((r) => r.status !== "ok").map((r) => `${r.slug} (${r.status})`),
         identicalAnswers: identical.slugs.map((r) => r.slug),
+        sellers: e.sellerFaults.sellers.filter((r) => r.status !== "ok").map((r) => `${r.seller} (${r.status})`),
       },
     };
   }
@@ -1037,7 +1196,7 @@ export function createToolFailureMonitor({ now = () => Date.now(), store = null,
   return {
     id, noteTool, noteAnswer, noteToolMessage, noteUpstream, forgiveUpstream, notePendingSettle, observeFetch, noteFacilitatorRefusal, noteRelayerGas, noteReplay, noteBuyerRefusal, noteFundingRefusal, registerUpstreamHost, upstreamNameOf,
     snapshot, publish, refreshRemote, merged, evaluate, status, report, start, stop,
-    _reset() { tools.clear(); upstreams.clear(); answers.clear(); lastAnswer.clear(); lastToolError.clear(); lastUpstream.clear(); refusals.length = 0; replays.clear(); paths.clear(); rails.clear(); buyerRefusals.clear(); fundingRefusals.clear(); pendingSettles.clear(); pendingDrops.clear(); relayerGas = []; remote = { at: 0, snapshots: [], ok: false, merged: null }; cached = null; },
+    _reset() { tools.clear(); upstreams.clear(); answers.clear(); lastAnswer.clear(); lastToolError.clear(); lastUpstream.clear(); refusals.length = 0; replays.clear(); paths.clear(); rails.clear(); buyerRefusals.clear(); fundingRefusals.clear(); pendingSettles.clear(); pendingDrops.clear(); sellerFaults.clear(); sellerSpreading.clear(); relayerGas = []; remote = { at: 0, snapshots: [], ok: false, merged: null }; cached = null; },
   };
 }
 

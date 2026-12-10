@@ -300,6 +300,7 @@ const NETWORK = new Set([
   "/api/skill/defi-dashboard", "/api/skill/nft-portfolio", "/api/skill/wallet-audit",
   "/api/skill/gas-optimizer", "/api/skill/ssl-audit", "/api/skill/email-security",
   "/api/skill/brand-protection", "/api/skill/competitor-scan", "/api/skill/page-audit",
+  "/api/skill/launch-pack",
   // Standard-tier batch 2 (2026-07): all skill packs go in NETWORK as a
   // timeout safety hedge (bundled execution can exceed the 20s AbortSignal).
   "/api/skill/article-digest", "/api/skill/pdf-pipeline", "/api/skill/url-inspector",

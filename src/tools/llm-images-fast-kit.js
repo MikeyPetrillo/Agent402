@@ -63,6 +63,7 @@ import { pictureSourceOf, pictureFromBytes, readPicture } from "./picture-input.
 import { pngChunks } from "./image-headers.js";
 import { EVM_RUN_SECONDS, SETTLE_MARGIN_SECONDS, evmCredentialBudgetMs } from "../evm-validity.js";
 import { inflateSync, constants as zlibConstants } from "node:zlib";
+import { readNoText, withNoText, noTextProperty, NO_TEXT_LISTING_OMIT } from "./no-text-option.js";
 import { imageOutputOptions, imageOutputOptionProperties, IMAGE_FORMAT_MEDIA_TYPES, CONVERTED_JPEG_QUALITY, IMAGE_LISTING_OMITS, IMAGE_UPSCALE_SENTENCE } from "./image-output-options.js";
 import { sniffFormat } from "./image-ops.js";
 import { markMediaBytes } from "../ai-media-mark.js";
@@ -527,9 +528,10 @@ export function validateImageTierRequest(input, tierSlug) {
     throw bad('"response_format" must be "b64_json" - generated images are returned inline, not hosted');
   }
   const { failover, format, upscale } = imageOutputOptions(input);
+  const noText = readNoText(input);
   if (tier.edit) {
     if (input.mask !== undefined) throw bad('"mask" is not accepted - describe the change in the prompt; the model edits from the prompt and the reference images');
-    return { prompt, refs: editReferences(input), failover, format, upscale };
+    return { prompt, refs: editReferences(input), failover, format, upscale, noText };
   }
   if (input.input_references !== undefined || input.image !== undefined || input.images !== undefined) {
     throw bad(`Reference images (image-to-image) are not accepted on this endpoint - it is priced for text-to-image only; send them to ${IMAGES_EDIT_PATH}`);
@@ -537,7 +539,7 @@ export function validateImageTierRequest(input, tierSlug) {
   // size / quality / aspect_ratio / style are ignored, not rejected: the output
   // size is locked to the provider default the price was measured at, and
   // drop-in OpenAI clients send them by habit.
-  return { prompt, failover, format, upscale };
+  return { prompt, failover, format, upscale, noText };
 }
 
 /** One reference image as a data URL, from bytes; the type and size are read
@@ -672,7 +674,9 @@ const NO_FAILOVER_NOTE = " The request set failover to false, so no other model 
 export async function imageTierHandler(tierSlug, input, req, { zdr = false, jimpDecodable = false } = {}) {
   const user = userOf(req);
   const tier = IMAGE_TIERS[tierSlug];
-  const { prompt, refs: asked, failover, format, upscale } = validateImageTierRequest(input, tierSlug);
+  const { prompt: asText, refs: asked, failover, format, upscale, noText } = validateImageTierRequest(input, tierSlug);
+  // The prompt the provider receives (the no-text instruction only when asked).
+  const prompt = withNoText(asText, noText);
   // An upscale is decoded in the image pool, so it walks only the links whose
   // picture that decoder reads, like a format conversion.
   const links = imageLinksFor(tier, { failover, format, jimpDecodable: jimpDecodable || !!upscale });
@@ -933,7 +937,8 @@ export function validateVideosRequest(input) {
   if (input.size === "720x720") aspect = "1:1";
   if (aspect === null) aspect = VIDEOS_ASPECT_RATIOS[0];
   if (!VIDEOS_ASPECT_RATIOS.includes(aspect)) throw bad(`"aspect_ratio" must be one of ${VIDEOS_ASPECT_RATIOS.join(", ")}`);
-  return { prompt, aspect_ratio: aspect, seconds, audio, model };
+  // The prompt the provider receives (the no-text instruction only when asked).
+  return { prompt: withNoText(prompt, readNoText(input)), aspect_ratio: aspect, seconds, audio, model };
 }
 
 /** A named `model`: only the first video model may be named (it is tried
@@ -970,8 +975,9 @@ export function validateAnimateRequest(input) {
   // read by the shared picture input (src/tools/picture-input.js).
   const image = input.image !== undefined ? input.image : input.image_url;
   if (image === undefined || image === null || image === "") throw bad('"image" is required - the picture to animate, as base64, a data: URL or an https URL (PNG or JPEG)');
+  const noText = readNoText(input);
   const source = pictureSourceOf(image, { label: '"image"', maxBytes: ANIMATE_MAX_IMAGE_BYTES });
-  return { prompt, aspect_ratio: aspect, source, seconds, audio, model };
+  return { prompt: withNoText(prompt, noText), aspect_ratio: aspect, source, seconds, audio, model };
 }
 
 /** The picture's bytes checked from its header, never decoded: PNG or JPEG,
@@ -1379,10 +1385,14 @@ async function runVideoJob({ links, bodyFor, parkBody, release }, req, { tier, p
 
 // ---------------------------------------------------------------------------
 const SHARED_TAGS = ["ai", "generation", "gateway", "openai-compatible"];
+// The 402 listing leaves out the optional output options and the no-text
+// option (src/tools/no-text-option.js); every other surface lists them.
+const IMAGE_TIER_LISTING_OMITS = Object.freeze([...IMAGE_LISTING_OMITS, NO_TEXT_LISTING_OMIT]);
 const imageInputSchema = {
   properties: {
     prompt: { type: "string", maxLength: IMAGE_MAX_PROMPT_CHARS, description: `Text description of the image to generate (up to ${IMAGE_MAX_PROMPT_CHARS.toLocaleString()} chars)` },
     ...imageOutputOptionProperties(),
+    ...noTextProperty(),
   },
   required: ["prompt"],
 };
@@ -1428,7 +1438,7 @@ export const IMAGES_FAST_TOOLS = [
       bodyType: "json",
       input: { prompt: "A minimalist line drawing of a lighthouse at dawn" },
       inputSchema: imageInputSchema,
-      listingOmitsInputs: IMAGE_LISTING_OMITS,
+      listingOmitsInputs: IMAGE_TIER_LISTING_OMITS,
       output: { example: imageOutputExample(IMAGE_TIERS["v1-images-fast"].chain[0].model) },
     },
     handler: (input, req) => imageTierHandler("v1-images-fast", input, req),
@@ -1446,7 +1456,7 @@ export const IMAGES_FAST_TOOLS = [
       bodyType: "json",
       input: { prompt: "A photorealistic still life of a brass astrolabe on a walnut desk" },
       inputSchema: imageInputSchema,
-      listingOmitsInputs: IMAGE_LISTING_OMITS,
+      listingOmitsInputs: IMAGE_TIER_LISTING_OMITS,
       output: { example: imageOutputExample(IMAGE_TIERS["v1-images-pro"].chain[0].model) },
     },
     handler: (input, req) => imageTierHandler("v1-images-pro", input, req),
@@ -1471,10 +1481,11 @@ export const IMAGES_FAST_TOOLS = [
             description: `One to ${IMAGE_EDIT_MAX_REFS} reference images, each an https URL, base64 or a data: URL (PNG or JPEG, at least ${IMAGE_EDIT_MIN_SIDE}x${IMAGE_EDIT_MIN_SIDE}, up to ${IMAGE_EDIT_MAX_REF_BYTES / 1048576} MB each). Send the original, not a shrunken copy: the edit keeps only the detail it is given.`,
           },
           ...imageOutputOptionProperties(),
+          ...noTextProperty(),
         },
         required: ["prompt", "image"],
       },
-      listingOmitsInputs: IMAGE_LISTING_OMITS,
+      listingOmitsInputs: IMAGE_TIER_LISTING_OMITS,
       output: { example: imageOutputExample(IMAGE_TIERS["v1-images-edit"].chain[0].model) },
     },
     handler: (input, req) => imageTierHandler("v1-images-edit", editInputFromMultipart(req) || input, req),
@@ -1500,10 +1511,11 @@ export const IMAGES_FAST_TOOLS = [
             description: `One to ${IMAGE_EDIT_MAX_REFS} reference images, each an https URL, base64 or a data: URL (PNG or JPEG, at least ${IMAGE_EDIT_MIN_SIDE}x${IMAGE_EDIT_MIN_SIDE}, up to ${IMAGE_EDIT_MAX_REF_BYTES / 1048576} MB each). Send the same ones with every picture of a series.`,
           },
           ...imageOutputOptionProperties(),
+          ...noTextProperty(),
         },
         required: ["prompt", "image"],
       },
-      listingOmitsInputs: IMAGE_LISTING_OMITS,
+      listingOmitsInputs: IMAGE_TIER_LISTING_OMITS,
       output: { example: imageOutputExample(IMAGE_TIERS["v1-images-edit-pro"].chain[0].model) },
     },
     handler: (input, req) => imageTierHandler("v1-images-edit-pro", editInputFromMultipart(req) || input, req),
@@ -1530,9 +1542,11 @@ export const IMAGES_FAST_TOOLS = [
           prompt: { type: "string", maxLength: VIDEOS_MAX_PROMPT_CHARS, description: `Text description of the clip (up to ${VIDEOS_MAX_PROMPT_CHARS.toLocaleString()} chars). With audio, describe the sound too: dialogue, effects, music` },
           aspect_ratio: { type: "string", enum: VIDEOS_ASPECT_RATIOS, description: "16:9 (default, 1280x720) or 9:16 (720x1280); 1:1, 4:3, 3:4, 3:2 and 2:3 are made by the second model alone" },
           ...videoOptionProperties(),
+          ...noTextProperty("clip"),
         },
         required: ["prompt"],
       },
+      listingOmitsInputs: [NO_TEXT_LISTING_OMIT],
       output: { example: { created: 1750000000, model: VIDEOS_MODEL, data: [{ b64_json: "AAAAIGZ0eXBpc29t…", media_type: "video/mp4", duration_seconds: 4, resolution: "720p", aspect_ratio: "16:9", audio: false }], usage: { generation_seconds: 40 } } },
     },
     handler: videosHandler,
@@ -1559,9 +1573,11 @@ export const IMAGES_FAST_TOOLS = [
           image: { type: "string", description: `The picture that opens the clip: an https URL (fastest from a chat app, and the original size), base64 or a data: URL. PNG or JPEG, up to ${ANIMATE_MAX_IMAGE_BYTES / 1048576} MB, ${ANIMATE_MIN_SIDE} to ${ANIMATE_MAX_SIDE.toLocaleString()} px a side` },
           aspect_ratio: { type: "string", enum: VIDEOS_ASPECT_RATIOS, description: "16:9 (1280x720) or 9:16 (720x1280); 1:1, 4:3, 3:4, 3:2 and 2:3 are made by the second model alone. Unset, the clip keeps the picture's shape, or takes the nearest one that can be made and says so in aspect_note" },
           ...videoOptionProperties(),
+          ...noTextProperty("clip"),
         },
         required: ["prompt", "image"],
       },
+      listingOmitsInputs: [NO_TEXT_LISTING_OMIT],
       output: { example: { created: 1750000000, model: VIDEOS_MODEL, data: [{ b64_json: "AAAAIGZ0eXBpc29t…", media_type: "video/mp4", duration_seconds: 4, resolution: "720p", aspect_ratio: "16:9", audio: false }], usage: { generation_seconds: 40 } } },
     },
     handler: animateHandler,
@@ -1583,9 +1599,11 @@ export const IMAGES_FAST_TOOLS = [
         properties: {
           prompt: { type: "string", maxLength: VIDEOS_MAX_PROMPT_CHARS, description: `Text description of the clip (up to ${VIDEOS_MAX_PROMPT_CHARS.toLocaleString()} chars)` },
           aspect_ratio: { type: "string", enum: VIDEOS_ASPECT_RATIOS, description: "16:9 (default, 1280x720) or 9:16 (720x1280); 1:1, 4:3, 3:4, 3:2 and 2:3 are made by the second model alone" },
+          ...noTextProperty("clip"),
         },
         required: ["prompt"],
       },
+      listingOmitsInputs: [NO_TEXT_LISTING_OMIT],
       output: { example: { created: 1750000000, model: VIDEOS_MODEL, data: [{ b64_json: "AAAAIGZ0eXBpc29t…", media_type: "video/mp4", duration_seconds: 4, resolution: "720p", aspect_ratio: "16:9", audio: false }], usage: { generation_seconds: 40 } } },
     },
     handler: (input, req) => videosHandler(defaultClipOnly(input, VIDEOS_PATH), req, { tier: "v1-videos-clip", path: VIDEOS_CLIP_PATH }),
@@ -1608,9 +1626,11 @@ export const IMAGES_FAST_TOOLS = [
           prompt: { type: "string", maxLength: VIDEOS_MAX_PROMPT_CHARS, description: `The motion to add: what moves, how, and how the camera moves (up to ${VIDEOS_MAX_PROMPT_CHARS.toLocaleString()} chars)` },
           image: { type: "string", description: `The picture that opens the clip: an https URL (fastest from a chat app, and the original size), base64 or a data: URL. PNG or JPEG, up to ${ANIMATE_MAX_IMAGE_BYTES / 1048576} MB, ${ANIMATE_MIN_SIDE} to ${ANIMATE_MAX_SIDE.toLocaleString()} px a side` },
           aspect_ratio: { type: "string", enum: VIDEOS_ASPECT_RATIOS, description: "16:9 (1280x720) or 9:16 (720x1280); 1:1, 4:3, 3:4, 3:2 and 2:3 are made by the second model alone. Unset, the clip keeps the picture's shape, or takes the nearest one that can be made and says so in aspect_note" },
+          ...noTextProperty("clip"),
         },
         required: ["prompt", "image"],
       },
+      listingOmitsInputs: [NO_TEXT_LISTING_OMIT],
       output: { example: { created: 1750000000, model: VIDEOS_MODEL, data: [{ b64_json: "AAAAIGZ0eXBpc29t…", media_type: "video/mp4", duration_seconds: 4, resolution: "720p", aspect_ratio: "16:9", audio: false }], usage: { generation_seconds: 40 } } },
     },
     handler: (input, req) => animateHandler(defaultClipOnly(input, ANIMATE_PATH), req, { tier: "image-animate-clip", path: ANIMATE_CLIP_PATH }),

@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1275 variables in 124 groups.
+1278 variables in 124 groups.
 
 ## Contents
 
@@ -724,7 +724,7 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
-| `LIGHTNING_INVOICE_EXPIRY_SECONDS` | How long a Lightning invoice (and its challenge) stays payable, in seconds (120 to 900). |  | `src/lightning-config.js` |
+| `LIGHTNING_INVOICE_EXPIRY_SECONDS` | How long a Lightning (bitcoin) invoice (and its challenge) stays payable, in seconds (120 to 900). |  | `src/lightning-config.js` |
 | `LIGHTNING_MEMORY_STORE` | on keeps Lightning invoices in memory; honored only with the test wallet outside production (test suites). |  | `src/lightning-config.js` |
 | `LIGHTNING_MINT_MAX_PER_IP_MIN` | Lightning invoices minted per client address per minute; past it only the Lightning option is left out of the 402. |  | `src/lightning-config.js` |
 | `LIGHTNING_MINT_MAX_PER_MIN` | Lightning invoices minted for everyone per minute; past it only the Lightning option is left out of the 402. |  | `src/lightning-config.js` |
@@ -1303,6 +1303,9 @@ holds it.
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
 | `SELLER_DELIVERY_FILE` | File for the seller delivery outcomes behind seller reputation. | `/data/seller-delivery-outcomes.json` | `src/seller-reputation.js` |
+| `SELLER_FAULT_SPREAD_CLEAR_BUYERS` | Distinct buyers a seller must fall under before sellerFaults reads ok again (never above the raise mark). |  | `src/tool-failure-monitor.js` |
+| `SELLER_FAULT_SPREAD_MIN_BUYERS` | Distinct buyers one outside seller's relayed failures must reach inside the window before the operator word sellerFaults reads spreading. |  | `src/tool-failure-monitor.js` |
+| `SELLER_FAULT_SPREAD_WINDOW_MS` | Window, in milliseconds, over which the seller-fault spread alarm counts distinct buyers. |  | `src/tool-failure-monitor.js` |
 | `SELLER_LOOKUP_REBUILD_MS` | Seller lookup index rebuild interval, in milliseconds. |  | `src/x402-index.js` |
 | `SELLER_PROBE_DAILY_BUDGET` | Seller probe daily budget. | `200` | `src/seller-load.js` |
 | `SELLER_REGISTRATION_HOST_HOURLY_MAX` | Seller registration host hourly maximum. | `200` | `src/seller-load.js` |
@@ -1692,7 +1695,7 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
-| `WALLET_ADDRESS` | EVM address that receives payments (payTo on Base and the other EVM rails). Required unless FREE_MODE is true. |  | `src/first-call-allowance.js`, `src/mcp-http.js`, `src/mpp-sessions.js` and 5 more |
+| `WALLET_ADDRESS` | EVM address that receives payments (payTo on Base and the other EVM rails). Required unless FREE_MODE is true. |  | `src/first-call-allowance.js`, `src/mcp-http.js`, `src/mpp-sessions.js` and 6 more |
 | `WALLET_BLOCKLIST` | Wallet blocklist. |  | `src/wallet-blocklist-extra.js` |
 | `WALLET_CHUNK` | Wallet chunk. | `200` | `src/leaderboard.js` |
 | `WALLET_DAILY_LEDGER_FILE` | Wallet daily ledger file path. | `/data/wallet-daily-spend.json` | `src/external-spend-guard.js` |

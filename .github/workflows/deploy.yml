@@ -1269,7 +1269,7 @@ jobs:
       - name: Offline suites (30 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a3 1
 
-      - name: Offline suites (48 scripts, one process each)
+      - name: Offline suites (51 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a3 2
 
   test-unit-a2:
@@ -1374,7 +1374,7 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (21 scripts, one process each)
+      - name: Offline suites (23 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a2 1
 
       # The live-catalog guard (scripts/test-gateway-model-ids.js) runs every 6
@@ -1609,7 +1609,7 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (34 scripts, one process each)
+      - name: Offline suites (35 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a4 1
 
       - name: x402 Bazaar discovery shape (POST→bodyType, GET→queryParams, example types match schema)
@@ -1787,7 +1787,7 @@ jobs:
         # event loop from inside the server.
         run: node scripts/test-redos-request-headers.js
 
-      - name: Offline suites (6 scripts, one process each)
+      - name: Offline suites (7 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-b 2
       - name: Runner kills and memory (on failure)
         if: failure()
@@ -2120,7 +2120,7 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (62 scripts, one process each)
+      - name: Offline suites (64 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-b4 1
 
       - name: "Redis integration (the REAL client against a REAL server — cap-of-1, refund, cache round trip; the gap that made a redis major bump undecidable)"
@@ -2143,7 +2143,7 @@ jobs:
         if: matrix.shard == 1
         run: X402_INDEX_CRAWL=off node scripts/test-crawl-robots.js
 
-      - name: Offline suites (174 scripts, one process each)
+      - name: Offline suites (177 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-b4 3
 
   test-unit-d:
@@ -2228,7 +2228,7 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (284 scripts, one process each)
+      - name: Offline suites (288 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-d 1
 
       - name: Search-kit tests (Brave web/news/images/suggest — validation always runs; live calls opt-in via BRAVE_LIVE_TEST=1, otherwise paid-canary covers post-deploy)
@@ -3093,16 +3093,18 @@ jobs:
       # Rendered text contrast: every visible text vs its real backdrop, both themes, 390 + 1280 px (Chromium; a dark-surface token on a light surface is invisible in light mode, /sell 2026-09-10)
       - name: Text contrast (rendered, WCAG AA, both themes)
         run: TARGET_URL=http://127.0.0.1:3000 node scripts/test-text-contrast.js
-      # Wrap quality, measured: line boxes read back in Chromium at 1440, 400, 390 and 360 px; a
-      # last line under 30% or under 3 words, a label split over two lines, a link
-      # row ending on one stray link, a code name split mid-word, or text past the
-      # viewport fails (DESIGN.md "Wrap"). Every hand-written page in the sitemap and
+      # Wrap quality, measured: line boxes read back in Chromium at 1440, 768, 390 and 360 px;
+      # rags, early breaks, split words and labels, long small-mono captions, lone
+      # grid or row items, cut placeholders and ellipses, code names split mid-word
+      # and text past the viewport are counted per page, width and rule against the
+      # shrink-only scripts/wrap-baseline.json, and a count over it fails
+      # (DESIGN.md "Wrap"); /revenue is laid out again with seeded ledger rows. Every hand-written page in the sitemap and
       # every wiki page; each generated family is a fixed sample of 25 (WRAP_ALL=1
       # runs all of them by hand). The script boots its own server with the index
       # crawlers off: the shared server on :3000 crawls live sellers, and their names
       # and counts change between runs, so the pages it measured were never the same
       # twice. The templates are what this guards; seller data is not in the repo.
-      - name: Wrap quality (rendered line boxes, 1440 + 400 + 390 + 360 px, sitemap + wiki, families sampled)
+      - name: Wrap quality (rendered line boxes, 1440 + 768 + 390 + 360 px, sitemap + wiki, families sampled, shrink-only baseline)
         run: node scripts/test-wrap-quality.js
       # Sticky chrome, measured: html and body are never scroll containers, and the
       # nav, docs TOC, playground panel and 101 bar hold their offsets after a scroll

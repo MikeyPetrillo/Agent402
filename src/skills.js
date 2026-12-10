@@ -89,6 +89,7 @@ export const PACK_PRICE_TABLE = {
   "brand-protection": 0.013, // 4 tools, parts $0.014
   "competitor-scan": 0.006, // 4 tools, parts $0.006
   "page-audit": 0.007, // 5 tools, parts $0.007
+  "launch-pack": 0.022, // 4 tools, parts $0.024
   "room-types": 0.067, // 4 tools, parts $0.074, per room page
   "article-digest": 0.089, // 3 tools, parts $0.098
   "pdf-pipeline": 0.007, // 3 tools, parts $0.007
@@ -2065,6 +2066,42 @@ const SKILL_PACKS_ALL = [
   },
 
   {
+    slug: "launch-pack",
+    title: "Launch pack",
+    tagline:
+      "One fix list for a site about to go live: the launch check, one lab page-speed load, the SEO tags and the security headers of one public URL, merged, deduplicated and ranked high, medium and low.",
+    useCase:
+      "A site is built and public, and you want to know what to fix before you announce it, without reading four reports. One call runs the launch check (https, certificate, robots.txt, sitemap, indexing rules, mail records), a single lab page-speed measurement on a phone viewport, the page's title, description, share card and canonical tags, and its security headers. The answer is one list: each fix names the check that found it, what was found and what to change, ranked by severity, with a finding two checks share listed once. A check that could not be made is listed apart, never as a fix. It reads one page and gives no legal or security clearance.",
+    searchTags: ["launch", "go-live", "website", "fix-list", "seo", "page-speed", "security-headers", "checklist"],
+    promptArgs: [
+      { name: "url", description: "The public page to check (https:// is assumed when left out)", required: true, substitute: "https://agent402.tools" },
+    ],
+    toolSlugs: ["launch-check", "page-speed", "meta", "http-headers"],
+    answerExample: {
+      ready: true,
+      fixCount: { high: 0, medium: 1, low: 2 },
+      fixes: [
+        { severity: "medium", check: "http-headers: CSP", found: "missing", fix: "Add a Content-Security-Policy; start in report-only mode, then enforce it." },
+        { severity: "low", check: "launch-check: share-card", found: "none", fix: "Add og:title and og:image so a shared link shows a card.", alsoFlaggedBy: ["meta: share-card"] },
+        { severity: "low", check: "page-speed: render-blocking-script", found: "Script in <head> without async or defer; the parser waited for it (139 ms to fetch).", fix: "Add defer to scripts in the head, or async when their order does not matter.", where: ["https://example.com/js/app.js"], wherePartial: { returned: 1, matched: 1, complete: true, truncated: false } },
+      ],
+      fixesPartial: { returned: 3, matched: 3, complete: true, truncated: false },
+      notChecked: [],
+      notice: "The fix list comes from automated checks of one public URL and its site at one moment. It is not a legal or security clearance.",
+      untrustedContent: true,
+    },
+    workflow: [
+      "launch-check with the URL: https redirect, www address, certificate, robots.txt, sitemap, indexing rules, canonical link, title, description, phone layout, share card, icon, leftover test text, SPF and DMARC. A failed check that blocks a launch is a high fix.",
+      "page-speed with the URL on a phone viewport: one lab load in headless Chromium. Largest contentful paint, layout shift and blocking time past their good lines are fixes, and each opportunity kind is one fix with the places it was measured.",
+      "meta with the URL: title, description, OpenGraph, Twitter card and canonical tags. A missing tag or a title past 60 characters is a fix.",
+      "http-headers with the URL: HSTS, CSP, X-Frame-Options, nosniff, Referrer-Policy and Permissions-Policy. A missing header or a weak policy is a fix.",
+      "Merge the four into fixes: one row per finding, the higher severity where two checks found the same thing (alsoFlaggedBy names the other), ranked high, medium, low. notChecked lists every check that could not be made.",
+    ],
+    claudePrompt:
+      "Check https://agent402.tools before launch using Agent402's launch-pack skill pack. Run the launch check, one page-speed load, the SEO tags and the security headers, and return the fixes in order: high first, each with the check that found it and what to change, then anything that could not be checked.",
+  },
+
+  {
     slug: "room-types",
     title: "Room types",
     tagline:
@@ -2465,7 +2502,10 @@ const SKILL_PACKS_ALL = [
       { name: "character", description: "Who to draw: looks, clothes, colors, age, anything that must stay the same on every page (up to 1,500 characters)", required: true, substitute: "A small red fox with a blue scarf and round glasses, curious and kind" },
       { name: "style", description: "Optional: the art style every page shares (up to 500 characters)", required: false, substitute: "soft watercolor children's book illustration" },
       { name: "scene", description: "The first page's scene, with the character in it (up to 1,500 characters)", required: true, substitute: "The fox reads a book under an oak tree on a sunny afternoon" },
+      { name: "noText", type: "boolean", description: "Optional: true asks for a page with no text, captions, signage or lettering, and the next page's request keeps it; same price", required: false },
     ],
+    // noText is listed everywhere but the 402, like the image routes' own.
+    listingOmitsInputs: ["noText"],
     toolSlugs: ["v1-images-pro", "v1-images-edit-pro"],
     answerExample: {
       reference: { step: "v1-images-pro", field: "steps[0].result.data[0].b64_json", mediaType: "image/png" },
@@ -2961,7 +3001,7 @@ const SKILLS_CSS = `
 .sk-flagship-body { font-size:var(--fs-md); line-height:1.55; color:var(--muted); flex:1; }
 .sk-flagship-tools { display:flex; flex-wrap:wrap; font-family:var(--font-mono); font-size:var(--fs-2xs); line-height:1.6; color:var(--faint); }
 .sk-flagship-tools > span { white-space:nowrap; }
-${sepRowCss(".sk-flagship-tools", 6)}
+${sepRowCss(".sk-flagship-tools", 6, { balance: true })}
 .sk-flagship-cta { font-family:var(--font-mono); font-size:var(--fs-xs); color:var(--accent); }
 /* Equal columns on wide screens, so how many chips share a row does not hang on font metrics. */
 @media (min-width:641px){ .sk-rest-grid { display:grid !important; grid-template-columns:repeat(auto-fill,minmax(230px,1fr)); grid-auto-flow:dense; } .sk-rest-grid .sk-rest-wide { grid-column:span 2; } .sk-rest-grid .sk-rest-chip { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } }
@@ -3168,7 +3208,7 @@ export function skillsIndex(baseUrl) {
       <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);margin-bottom:14px;">IN CLAUDE</div>
       <h2 style="font-weight:700;font-size:var(--fs-xl);margin:0 0 14px;color:var(--ink);">One tool call, payment handled</h2>
       <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 16px;">Through MCP a pack is a single tool the model can pick. Ask for the job in words - the connector chooses the pack, settles the payment, and returns the ledger.</p>
-      ${codeBlock(`claude mcp add agent402 -s user -- npx -y agent402-mcp@0.22.1
+      ${codeBlock(`claude mcp add agent402 -s user -- npx -y agent402-mcp@0.22.2
 
 <span style="color:var(--on-panel-faint);">"run a security audit on example.com"</span>`, { name: "the install command", html: true, wrap: true, size: "xs", style: "margin:0" })}
     </div>
@@ -3257,6 +3297,17 @@ export function packPageCopy(pack, { stock = STOCK_ON } = {}) {
 // The "Call it directly" snippet on a pack page. agent402-client is a library
 // (no CLI bin), so the snippet is the SDK's own constructor + call(), keyed on
 // the pack's CATALOG slug ("skill-<pack>"), which is what call() resolves.
+// The snippet's arguments: each one's published example value. An optional
+// argument with no example value is left out (a "..." there is no valid
+// boolean, timestamp or host list); a required one with none reads "...",
+// the one value a reader must fill (scripts/test-pack-snippets.js holds every
+// pack to having none).
+export function packSnippetArgs(pack) {
+  return Object.fromEntries((pack.promptArgs || [])
+    .filter((a) => a.substitute !== undefined || a.required)
+    .map((a) => [a.name, a.substitute ?? "..."]));
+}
+
 export function packClientSnippet(catalogSlug, args) {
   // The wallet path is the one always on sale. Credits keys are named only as
   // an existing key unless card credits are on sale (creditsSalesEnabled).
@@ -3363,10 +3414,10 @@ ${returnsHtml}
 ${packTool ? `
 <h2 style="font-weight:700;font-size:var(--fs-xl);margin-top:40px;letter-spacing:-.01em;">Call it directly</h2>
 <p style="color:var(--muted);font-size:var(--fs-base);line-height:1.7;">Any x402 client pays the 402 and gets the whole workflow back. With the <code>agent402-client</code> SDK (<code>npm i agent402-client</code>):</p>
-${codeBlock(`${e(packClientSnippet(packTool.slug, Object.fromEntries((pack.promptArgs || []).map((a) => [a.name, a.substitute ?? "..."]))))}`, { name: "the client code", html: true, style: "margin-top:12px" })}` : ""}
+${codeBlock(`${e(packClientSnippet(packTool.slug, packSnippetArgs(pack)))}`, { name: "the client code", html: true, style: "margin-top:12px" })}` : ""}
 
 <h2 style="font-weight:700;font-size:var(--fs-xl);margin-top:40px;letter-spacing:-.01em;">Run it in Claude</h2>
-${codeBlock(`claude mcp add agent402 -s user -- npx -y agent402-mcp@0.22.1`, { name: "the install command", html: true, style: "margin-top:12px" })}
+${codeBlock(`claude mcp add agent402 -s user -- npx -y agent402-mcp@0.22.2`, { name: "the install command", html: true, style: "margin-top:12px" })}
 <p style="color:var(--muted);font-size:var(--fs-base);margin-top:12px;">Then paste this prompt:</p>
 ${codeBlock(pack.claudePrompt, { name: "the prompt", wrap: true, style: "margin:14px 0" })}
 

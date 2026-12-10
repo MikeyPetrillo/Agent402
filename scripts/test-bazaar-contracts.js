@@ -475,6 +475,7 @@ try {
       "/api/image-convert": { __note: "returns the converted image as binary" },
       "/api/image-thumbnail": { __note: "returns the square thumbnail as binary" },
       "/v1/audio/speech": "(raw mp3 bytes - Content-Type: audio/mpeg)",
+      "/api/site-from-data": { __note: "returns the site as a zip (Content-Type: application/zip)" },
     };
     try { child.kill("SIGKILL"); } catch { /* stopped */ }
     const off = await bootServer({ stores: false, timeoutMs: 60_000, env: serverEnv({ X402_BINARY_LISTINGS: "off" }) }).catch(() => null);

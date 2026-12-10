@@ -75,7 +75,7 @@ export function mppOffersFor(item = {}) {
     out.push({ method: "stripe", intent: "charge", currency: "usd", decimals: 2, rail: "card", description: "Card via Stripe" });
   }
   if (lightningOfferedFor(item)) {
-    out.push({ method: "lightning", intent: "charge", currency: "sat", decimals: 0, rail: "Lightning", description: "Sats over Lightning, paid before the tool runs" });
+    out.push({ method: "lightning", intent: "charge", currency: "sat", decimals: 0, rail: "Lightning", description: "Bitcoin over Lightning, in sats, paid before the tool runs" });
   }
   // MPP sessions (src/mpp-sessions.js), last as in the 402, where the caller
   // passes the catalog definition (`def`) the route's eligibility is read from.
@@ -129,7 +129,7 @@ export function mppMethodsProse({ short = false } = {}) {
   if (s.tempo) parts.push(`\`tempo\` charge (${listOr(s.tempo.currencies.map((c) => c.label))} on Tempo${short ? "" : ", settled natively via Tempo's own relay"}; not offered on identity-bound or long-running routes)`);
   if (s.evm) parts.push(`\`evm\` charge (USDC on ${listOr(s.evm.rails.map((r) => r.chain))}, EIP-3009${short ? "" : ", settles on-chain identically to x402"})`);
   if (s.stripe) parts.push(`\`stripe\` charge (card, on routes priced $${s.stripe.minUsd.toFixed(2)} or more)`);
-  if (s.lightning) parts.push(`\`lightning\` charge (sats over Lightning on our own tools priced $${s.lightning.minUsd.toFixed(3)} or more; paid before the tool runs${short ? "; a failed run is repaid in sats on claim: /how-to-pay#lightning" : ", and a run that then fails is repaid in sats on your claim: POST /api/lightning/refund-claim with the preimage, an invoice for the sats and, as offerProof, the id of the challenge you paid"})`);
+  if (s.lightning) parts.push(`\`lightning\` charge (bitcoin in sats over Lightning on our own tools priced $${s.lightning.minUsd.toFixed(3)} or more; paid before the tool runs${short ? "; a failed run is repaid in sats on claim: /how-to-pay#lightning" : ", and a run that then fails is repaid in sats on your claim: POST /api/lightning/refund-claim with the preimage, an invoice for the sats and, as offerProof, the id of the challenge you paid"})`);
   return parts.join(", then ");
 }
 
@@ -143,6 +143,6 @@ export function mppOfferShortProse() {
   if (s.tempo) parts.push(`${listOr(s.tempo.currencies.map((c) => c.label))} natively on Tempo`);
   if (s.evm) parts.push(`USDC on ${listOr(s.evm.rails.map((r) => r.chain))}`);
   if (s.stripe) parts.push(`a card on routes priced $${s.stripe.minUsd.toFixed(2)} or more`);
-  if (s.lightning) parts.push(`sats over Lightning, paid before the tool runs`);
+  if (s.lightning) parts.push(`bitcoin in sats over Lightning, paid before the tool runs`);
   return parts.length <= 1 ? parts.join("") : `${parts.slice(0, -1).join(", ")}, or ${parts.at(-1)}`;
 }

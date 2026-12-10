@@ -52,12 +52,12 @@ const entry = (origin, tools) => ({
   fetchedAt: Date.now(), error: null, history: [1, 1, 1],
 });
 const scoreOf = (q, slug) => {
-  const r = routeQuery({ query: q, top: 20, include: "external", ...CTX }).results.find((x) => x.slug === slug);
+  const r = routeQuery({ query: q, top: 20, include: "external", ...CTX }).results.find((x) => (x.sellerProvided?.slug ?? x.slug) === slug);
   return r ? r.score : 0;
 };
 const rankOf = (q, slug) => {
   const rows = routeQuery({ query: q, top: 20, include: "external", ...CTX }).results;
-  const i = rows.findIndex((x) => x.slug === slug);
+  const i = rows.findIndex((x) => (x.sellerProvided?.slug ?? x.slug) === slug);
   return i < 0 ? null : i + 1;
 };
 
@@ -178,7 +178,7 @@ ok(exact > 0 && exact <= 13, `an exact one-term slug match stays within the docu
     { slug: "page-to-markdown", name: "Page to markdown", description: "web" },
     { slug: "usdc-price", name: "USDC price", description: "get" },
   ]));
-  const top = (q) => routeQuery({ query: q, top: 5, include: "external", ...CTX }).results.map((r) => `${r.slug}:${r.score}`);
+  const top = (q) => routeQuery({ query: q, top: 5, include: "external", ...CTX }).results.map((r) => `${r.sellerProvided?.slug ?? r.slug}:${r.score}`);
   const md = top("web page to markdown");
   ok(md[0]?.startsWith("webPageToMarkdown:"), `"web page to markdown": the camelCase seller covers every word and ranks first (${md.join(", ")})`);
   const px = top("get usdc price");

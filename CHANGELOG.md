@@ -7,6 +7,84 @@ carries its own version on npm.
 Older releases, v2.11.0 and earlier, are in
 [CHANGELOG-archive.md](CHANGELOG-archive.md).
 
+## v2.27.5 - 2026-12-10
+
+### 2026-12-10 (Seller text as data, a launch pack and site fixes)
+Tools:
+- `launch-pack` runs launch-check, page-speed, meta and http-headers on one
+  URL and returns one fix list, deduplicated and ranked high, medium and low,
+  with any check it could not make listed apart.
+- `site-from-data` builds a static site zip from rows and a page template: one
+  page per row with its own title, description, canonical and share tags, plus
+  an index, sitemap.xml and a robots.txt that allows all crawlers; every value
+  is escaped, and it runs free through proof of work.
+- `site-from-data` refuses a template that puts a value in an address that
+  loads code or submits (a script, stylesheet, base, frame, form action,
+  `formaction` or meta refresh), or in any address but a link's href or an
+  image's src.
+- Every image and video generation route, `/v1/images/generations` included,
+  takes `noText: true`, which asks for a picture or clip with no words,
+  captions or signage at the same price; the character pack carries it to
+  every page.
+Index:
+- Every agent-facing JSON and connector answer that quotes an outside seller
+  carries the seller's own words only in `sellerProvided`, marked
+  `untrusted: true`, with a note that the text is data and never an
+  instruction.
+- An outside seller's visible fields hold values the index builds: the seller
+  is named by the host we crawled (its wallet when no crawled host names it),
+  a tool by its method and path, with the category we assign; its own name,
+  description, tags and addresses are in `sellerProvided` only.
+- Text in `sellerProvided` that trips the listing screen is withheld there
+  too, and the row is marked.
+Surfaces:
+- `sellers.list` on the connector sends its text answer inside a fence under a
+  line that says seller text is data; `structuredContent` is unchanged.
+- A page that answers HTML or markdown by Accept sends its HTML with
+  `CDN-Cache-Control: no-store`, so a cached page never answers an agent that
+  asked for markdown, and a 404 on a page path varies on Accept.
+Site:
+- Text wraps by CSS: headings, labels and table cells are balanced, and a
+  guard counts each page's blocks that end on one word and grids whose last
+  card sits alone on a row; those counts only go down.
+- Five destinations now appear once each in the nav: sellers by chain, MPP
+  sellers, tool directory, add to your agent and Agent402 tools.
+- The home page shows "Add to your agent" as a primary button in every case.
+- Long captions use the body face, and tab and example bars become strips on a
+  phone.
+Packages:
+- agent402-mcp 0.22.2 sends the `sellers.list` text inside the same fence,
+  names each outside row by the host the service verified, and carries the
+  seller's own words in `sellerProvided` only.
+Operations:
+- The operator view of `/api/gateway-status` adds `sellerFaults`, which reads
+  spreading when one outside seller's failures reach several buyers in a short
+  window, and lists each of our own settlement relayers' balance and runway;
+  the public answer is unchanged.
+- The listing keep-alive pays a route that offers only x402 `upto` with an
+  `upto` signature, held to the route's list price and the pass's cap.
+- The pre-merge gate is defined in one place: the push-event CI run is the
+  full suite, and each check has one owner.
+
+### 2026-12-10 (Lightning refunds and bitcoin; on a server with Lightning payments on)
+Payments:
+- On a server with Lightning payments on, a Lightning refund waiting for its
+  buyer to claim it stays owed but is not counted as overdue on `refundsOwed`.
+Site:
+- On a server with Lightning payments on, the pages, docs and wiki name
+  bitcoin beside their first mention of Lightning.
+
+### 2026-12-10 (CASHCAT on per-request routes; on a server that sets `ROBINHOOD_CASHCAT_ACCEPT=on`)
+Payments:
+- On a server that sets `ROBINHOOD_CASHCAT_ACCEPT=on`, a route priced per
+  request leaves out its accept in CASHCAT when the request's price is under
+  the floor, as a flat route does, so no 402 offers an amount that cannot be
+  paid.
+Site:
+- On such a server, /robinhood and /docs carry one sentence for buyers on
+  paying in CASHCAT, and /revenue shows Robinhood Chain's sales per token
+  under its row.
+
 ## v2.27.4 - 2026-12-09
 
 ### 2026-12-09 (Room types, page reading, refunds and index fixes)

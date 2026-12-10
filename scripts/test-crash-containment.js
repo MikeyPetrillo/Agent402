@@ -147,7 +147,7 @@ if (isMainThread && typeof process.send === "function") {
         let r = null, err = null;
         try { r = x.routeQuery({ query: "ocr a thing from an image", top: 50, include: "external", ...ctx }); } catch (e) { err = String(e && e.message || e); }
         x._setToolStaticsFaultForTest(null);
-        report(m.id, { after, skippedBefore, skippedAfterDrain, pendingBefore, err, results: (r && r.results || []).map((t) => [t.seller, t.slug]) });
+        report(m.id, { after, skippedBefore, skippedAfterDrain, pendingBefore, err, results: (r && r.results || []).map((t) => [t.seller, t.sellerProvided?.slug ?? t.slug]) });
       } else if (m.cmd === "forged") {
         // One listing whose 30 rows each name another seller in their own
         // seller field, every row's statics throwing: one origin, the cache key.

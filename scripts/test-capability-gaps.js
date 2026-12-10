@@ -28,7 +28,8 @@ const cache = _cacheForTests();
 cache.clear();
 const route = (q, extra = {}) => routeQuery({ query: q, top: 5, include: "all", ...CTX, ...extra });
 // The pick a caller acts on: the top row of an answer that does not read as a miss.
-const pickOf = (r) => (r.weakMatches ? null : r.results?.[0]?.slug || null);
+// An outside row's own slug rides in its envelope (its visible slug is built from its path).
+const pickOf = (r) => (r.weakMatches ? null : r.results?.[0]?.sellerProvided?.slug ?? r.results?.[0]?.slug ?? null);
 const flagged = (r) => r.weakMatches === true || "hint" in r || r.results.some((x) => "weak" in x) || "rarestTerm" in r || "rarestTermCovered" in r;
 const GAP_QUERIES = ["ip geolocation", "geolocate ip address", "where is this IP located"];
 const seller = (origin, tool) => ({ manifest: { name: "s", homepage: origin }, tools: [{ seller: origin, method: "POST", category: "data", tags: [], price: 0.01, networks: ["eip155:8453"], ...tool }], fetchedAt: Date.now(), error: null, history: [1, 1, 1] });
@@ -97,7 +98,8 @@ cache.set("https://near.example", seller("https://near.example", { route: "/api/
 {
   const q = "ip address lookup geolocation";
   const r = route(q, { top: 10 });
-  const near = r.results.find((x) => x.slug === "ip-address-lookup"), named = r.results.find((x) => x.slug === "geoip");
+  const slugOf = (x) => x.sellerProvided?.slug ?? x.slug;
+  const near = r.results.find((x) => slugOf(x) === "ip-address-lookup"), named = r.results.find((x) => slugOf(x) === "geoip");
   ok(near && named && near.score > named.score && pickOf(r) === "geoip" && r.results[0].seller === "https://g2.example", `"${q}": the named row is the pick over a better-scored near name (${r.results[0]?.slug}; scores ${named?.score} vs ${near?.score})`);
 }
 cache.delete("https://near.example");

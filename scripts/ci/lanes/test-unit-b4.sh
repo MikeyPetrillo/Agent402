@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (62 scripts, one process each)
+# @step 1: Offline suites (64 scripts, one process each)
 # "Router Sybil resistance (M6 — Attack IV: per-seller diversity cap, metadata-injection listings dropped)"
 t node scripts/test-router-sybil.js
 # Data-kit tests (barcode-lookup, fx-rate, weather-forecast — live keyless APIs)
@@ -84,6 +84,8 @@ t node scripts/test-gone-routes.js
 t node scripts/test-index-live-proof.js
 # A price belongs to the verb it was written for: a free GET beside a priced POST stays unpriced and the paywall probe asks the POST (offline, loopback)
 t node scripts/test-index-method-price.js
+t node scripts/test-manifest-price-string.js
+t node scripts/test-payto-token-openapi.js
 # A path the seller's manifest took back leaves the index though a registry row or its OpenAPI carries it; failed, partial and empty reads withdraw nothing (offline)
 t node scripts/test-manifest-withdrawn-routes.js
 # Request/response contracts read through local OpenAPI $refs (FastAPI shape); external, dangling and cyclic refs stay partial (offline)
@@ -152,7 +154,7 @@ t node scripts/test-operator-seed.js
 # "MPP self-registration probe hint (optional path/method: validated, probed, kept only on success, persisted with the seed - offline)"
 t node scripts/test-mpp-index-hint.js
 
-# @step 3: Offline suites (174 scripts, one process each)
+# @step 3: Offline suites (177 scripts, one process each)
 # Tollbooth CLI settles x402 + MPP from env (real CLI process vs stub facilitator; mppx + @x402/fetch buys settle once each; misconfig fails closed)
 t node scripts/test-tollbooth-cli.js
 # Tollbooth init: one command writes a 0600 config (fresh secret and admin token, refusals for a payTo without a facilitator and a root listing) that boots with --config (bots 402, browsers proxied free, the environment wins); a listed gate serves /.well-known/x402, answers the index probe and router 402, and the index's manifest reader lists it (real CLI process vs stub facilitator)
@@ -204,6 +206,8 @@ t node scripts/test-discovery-filter.js
 t node scripts/test-discovery-streaming.js
 # Index warm-start (crawl cache survives a redeploy; no half-crawled marketplace — offline)
 t node scripts/test-index-warmstart.js
+# The file warm start screens each row's request contract before any lookup (counted, offline)
+t node scripts/test-contract-prewarm.js
 t node scripts/test-index-persist-last-good.js
 # A crawl read of ours that did not complete keeps the last good entry: no unroutable seller, no backoff (offline)
 t node scripts/test-crawl-read-incomplete.js
@@ -414,6 +418,10 @@ t node scripts/test-weather-hazard.js
 t node scripts/test-licensed-media.js
 # launch-check: each check from its read, ready true/false/null, a failed read is never a finding, a page robots.txt closes is not read (offline, stubbed readers)
 t node scripts/test-launch-check.js
+# launch-pack: four steps on the caller's URL merged into one ranked, deduplicated fix list; not-checked apart; a bad URL refused (offline, stubbed steps)
+t node scripts/test-launch-pack.js
+# site-from-data: a zip a reader opens, values escaped, script addresses replaced, unsafe placeholder spots refused, slugged paths, caps (offline, pure CPU)
+t node scripts/test-site-from-data.js
 # official-site: an official site found, a redirect to a realty company or a rental listing flagged and never chosen, none when nothing qualifies, candidates without a search, an armed run settles before its web request (offline, stubbed search and port-0 sites)
 t node scripts/test-official-site.js
 # Site climate-risk report (past year, flood outlook, 2050 projection), and the two weather card products removed for good (offline, stubbed fetch)

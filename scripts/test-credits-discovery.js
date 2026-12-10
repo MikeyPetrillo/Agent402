@@ -92,7 +92,7 @@ try {
     if (sales) {
       const link = (hero.match(/<a class="btn btn-primary" id="hm-card-path" href="\/credits"[^>]*>([^<]*)<\/a>/) || [])[1];
       ok(link === "Buy credits", `${tag}: the home hero's card door links /credits as its primary action (${link})`);
-      ok((hero.match(/class="btn/g) || []).length === 2 && /class="btn btn-secondary" href="\/start">Add to your agent</.test(hero) && hero.indexOf('id="hm-pay-card"') < hero.indexOf('id="hm-pay-wallet"'), `${tag}: the hero's buttons are Buy credits in the card door, then Add to your agent in the wallet door`);
+      ok((hero.match(/class="btn/g) || []).length === 2 && /class="btn btn-primary" href="\/start">Add to your agent</.test(hero) && hero.indexOf('id="hm-pay-card"') < hero.indexOf('id="hm-pay-wallet"'), `${tag}: the hero's buttons are Buy credits in the card door, then Add to your agent in the wallet door`);
       ok(/<a id="pricing-credits" href="\/credits"[^>]*>Prepaid credits, bought by card<\/a>/.test(r.pricing), `${tag}: /pricing links /credits from its credits line`);
       ok(/pay per call over x402, MPP or <a id="docs-credits" href="\/credits"[^>]*>prepaid credits<\/a>\./.test(r.docs), `${tag}: the /docs lead names prepaid credits, linking /credits`);
       const card = r.unpaid.body.cardCredits;

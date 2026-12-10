@@ -69,18 +69,18 @@ ok(termMatcher("中国")("verify a 中国供应商 (china supplier)") === true &
   ], fetchedAt: Date.now(), error: null, history: [1, 1, 1] });
   const ctx = { baseUrl: "https://agent402.tools", catalog: {}, prices: {}, network: "base", toolCount: 0, walletName: "w" };
   const zh = routeQuery({ query: "中国供应商核验", top: 5, include: "all", ...ctx });
-  ok(zh.count === 1 && zh.results[0]?.slug === "china-supplier-evidence", `a Chinese query finds the seller whose listing carries that text (got ${zh.count}: ${zh.results.map((r) => r.slug).join(",")})`);
+  ok(zh.count === 1 && (zh.results[0]?.sellerProvided?.slug ?? zh.results[0]?.slug) === "china-supplier-evidence", `a Chinese query finds the seller whose listing carries that text (got ${zh.count}: ${zh.results.map((r) => r.sellerProvided?.slug ?? r.slug).join(",")})`);
   ok(zh.results[0]?.score >= 6 && zh.results[0]?.why?.matchedOn?.text >= 6, "every bigram of the query matched the description text (score comes from text, honestly)");
   const partial = routeQuery({ query: "供应商", top: 5, include: "all", ...ctx });
-  ok(partial.count === 1 && partial.results[0]?.slug === "china-supplier-evidence", "a shorter Chinese query (a substring of the listing) still matches");
+  ok(partial.count === 1 && (partial.results[0]?.sellerProvided?.slug ?? partial.results[0]?.slug) === "china-supplier-evidence", "a shorter Chinese query (a substring of the listing) still matches");
   const miss = routeQuery({ query: "天气预报", top: 5, include: "all", ...ctx });
   ok(miss.count === 0, "a Chinese query with no lexical hit returns zero rows - the router is lexical, it does not translate");
   const en = routeQuery({ query: "china supplier", top: 5, include: "all", ...ctx });
-  ok(en.results[0]?.slug === "china-supplier-evidence", "the English query is unchanged");
+  ok((en.results[0]?.sellerProvided?.slug ?? en.results[0]?.slug) === "china-supplier-evidence", "the English query is unchanged");
   // /api/index search
   const idx = allIndexedTools({ search: "供应商", excludeOrigin: "https://agent402.tools" });
   const idxRows = Array.isArray(idx) ? idx : (idx.tools || idx.results || idx.items || []);
-  ok(idxRows.some((r) => r.slug === "china-supplier-evidence"), "the /api/index search accepts a CJK term too");
+  ok(idxRows.some((r) => (r.sellerProvided?.slug ?? r.slug) === "china-supplier-evidence"), "the /api/index search accepts a CJK term too");
   cache.clear();
 }
 

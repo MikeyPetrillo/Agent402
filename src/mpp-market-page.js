@@ -102,8 +102,12 @@ function leaderboardHtml(lb, host = null) {
   const MAX_NAMES = 4;
   const trs = active.map((r) => {
     const all = r.sellers || [];
-    const links = all.slice(0, MAX_NAMES).map((x) => `<a href="${safeHref(x.url || x.origin)}" rel="noopener" style="color:var(--ink);text-decoration:none;font-weight:700;white-space:nowrap;">${esc(x.name)}</a>`);
-    const more = all.length > MAX_NAMES ? ` <span class="mlb-tag" title="${esc(all.slice(MAX_NAMES).map((x) => x.name).join(", "))}">+${all.length - MAX_NAMES} more on this recipient</span>` : "";
+    // A seller on a recipient is shown by the name it wrote (escaped, from its
+    // envelope) and linked nowhere: the origin tied to a recipient is one whose
+    // own challenge names it, which any seller can write for another's.
+    const nameOf = (x) => x?.sellerProvided?.name || x?.name || "unnamed service";
+    const links = all.slice(0, MAX_NAMES).map((x) => `<span style="color:var(--ink);font-weight:700;white-space:nowrap;">${esc(nameOf(x))}</span>`);
+    const more = all.length > MAX_NAMES ? ` <span class="mlb-tag" title="${esc(all.slice(MAX_NAMES).map(nameOf).join(", "))}">+${all.length - MAX_NAMES} more on this recipient</span>` : "";
     // The "+N more" tag stays on the line of the last name, so a narrow
     // screen never leaves it alone on the last line.
     if (more) links.push(`<span style="white-space:nowrap;">${links.pop()}${more}</span>`);
@@ -165,7 +169,25 @@ export function clipProse(text, max = 320) {
   return `${t.slice(0, cut > 0 ? cut : max).replace(/[\s,;:.\u2014-]+$/, "")}\u2026`;
 }
 
-function sellerRowHtml(s, lbByRecipient) {
+// A human page shows a seller's own words, escaped, as the listing screen
+// left them in the seller-provided envelope; the agent-facing JSON carries
+// them only there (src/mpp-index.js screenMppSellerForServe).
+function humanView(s) {
+  const own = s?.sellerProvided && typeof s.sellerProvided === "object" ? s.sellerProvided : {};
+  const list = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string") : []);
+  return {
+    ...s,
+    name: typeof own.sellerName === "string" && own.sellerName ? own.sellerName : s.name,
+    description: typeof own.description === "string" ? own.description : s.description,
+    categories: list(own.categories).length ? list(own.categories) : list(s.categories),
+    tags: list(own.tags).length ? list(own.tags) : list(s.tags),
+    endpoints: Array.isArray(own.endpoints) && own.endpoints.length ? own.endpoints : s.endpoints,
+    docs: own.docs && typeof own.docs === "object" ? own.docs : s.docs,
+  };
+}
+
+function sellerRowHtml(served, lbByRecipient) {
+  const s = humanView(served);
   const endpoint = Array.isArray(s.endpoints) ? s.endpoints[0] : null;
   const rec = (s.offers || []).find((o) => o?.method === "tempo" && o.recipient && lbByRecipient?.has(o.recipient));
   const lbRow = rec ? lbByRecipient.get(rec.recipient) : null;
@@ -226,7 +248,7 @@ export function mppMarketPage(baseUrl, snapshot, leaderboard = null, { host = nu
   const tempoNote = tempoEnabled()
     ? `<p style="font-size:var(--fs-sm);color:var(--faint);margin:6px 0 0;max-width:76ch;">...and natively via Tempo (its own MPP payment method, not an x402-settled chain).</p>`
     : "";
-  const categories = [...new Set(sellers.flatMap((s) => s.categories || []))];
+  const categories = [...new Set(sellers.flatMap((s) => humanView(s).categories || []))];
 
   const rows = sellers
     .slice()
@@ -273,7 +295,7 @@ export function mppMarketPage(baseUrl, snapshot, leaderboard = null, { host = nu
         <div style="font-weight:800;font-size:var(--fs-base);margin-bottom:8px;color:var(--ink);">Register in one call</div>
         <label for="reg-origin" style="display:block;font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);text-transform:uppercase;letter-spacing:.08em;margin-bottom:6px;">Your API's origin</label>
         <div style="display:flex;gap:10px;flex-wrap:wrap;">
-          <input id="reg-origin" type="url" placeholder="https://api.yourdomain.com" style="flex:2 1 220px;font-family:var(--font-mono);font-size:var(--fs-sm);padding:9px 12px;border:1px solid var(--hairline);background:var(--paper);color:var(--ink);" aria-label="https://api.yourdomain.com">
+          <input id="reg-origin" type="url" placeholder="https://api.example.com" style="flex:2 1 220px;font-family:var(--font-mono);font-size:var(--fs-sm);padding:9px 12px;border:1px solid var(--hairline);background:var(--paper);color:var(--ink);">
           <input id="reg-path" type="text" placeholder="/v1/priced-endpoint (optional)" aria-label="Priced path to probe (optional)" style="flex:1 1 160px;font-family:var(--font-mono);font-size:var(--fs-sm);padding:9px 12px;border:1px solid var(--hairline);background:var(--paper);color:var(--ink);">
           <button class="btn btn-primary btn-sm" id="reg-go" data-endpoint="/api/mpp-index/register">Submit</button>
         </div>

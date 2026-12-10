@@ -35,6 +35,7 @@ import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv
 import { AjvJsonSchemaValidator as AjvJsonSchemaValidatorV2 } from "@modelcontextprotocol/client/validators/ajv";
 import { bootServer as bootPaid } from "./lib/boot-server.js";
 import { FLAGSHIP_OUTPUT_SCHEMAS, META_OUTPUT_SCHEMAS, outputSchemaFromExample } from "../src/mcp-flagship.js";
+import { fencedSellerData, SELLER_DATA_LEAD } from "../src/listing-text.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const CHECK = join(ROOT, "scripts", "mcp-client-check.js");
@@ -274,7 +275,8 @@ function stubConnector(brk = null, { stock = true } = {}) {
       if (name === "payment.info") return text({ freeTier: {}, pay: {} });
       if (name === "catalog.search") return text({ results: [{ slug: "unit-convert" }] });
       if (name === "catalog.find") return text({ results: [{ slug: "unit-convert", callWith: { name: "catalog.call", arguments: { slug: "unit-convert", params: {} } } }] });
-      if (name === "sellers.list") return text({ results: [] });
+      // The served shape: a lead line, then the JSON in one fence, equal to structuredContent.
+      if (name === "sellers.list") return { content: [{ type: "text", text: `${SELLER_DATA_LEAD}\n${fencedSellerData({ results: [] })}` }], structuredContent: { results: [] } };
       if (name === "catalog.call" && args.slug === "hash") {
         const hex = createHash("sha256").update(String(args.params?.text ?? "")).digest("hex");
         const result = { algo: "sha256", hex: brk === "wrong-answer" ? hex.split("").reverse().join("") : hex };

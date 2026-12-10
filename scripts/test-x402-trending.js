@@ -28,11 +28,11 @@ const snap = (leaderboard, over = {}) => ({
   const washy = row({ name: "washy", wallet: "0x2222222222222222222222222222222222222222", wallets: ["0x2222222222222222222222222222222222222222"], callsSettled: 1000, uniqueBuyers: 2, totalUsd: 10 });
   const organic = row({ name: "organic", wallet: "0x3333333333333333333333333333333333333333", wallets: ["0x3333333333333333333333333333333333333333"], callsSettled: 1000, uniqueBuyers: 400, totalUsd: 5 });
   const out = computeTrending(snap([washy, organic]), { sort: "organic" });
-  const w = out.sellers.find((s) => s.name === "washy");
-  const o = out.sellers.find((s) => s.name === "organic");
+  const w = out.sellers.find((s) => s.sellerProvided?.name === "washy");
+  const o = out.sellers.find((s) => s.sellerProvided?.name === "organic");
   ok(w.organicScore === 0.002, `1000 calls / 2 buyers → organicScore 0.002 (got ${w.organicScore})`);
   ok(o.organicScore === 0.4, `1000 calls / 400 buyers → organicScore 0.4 (got ${o.organicScore})`);
-  ok(out.sellers[0].name === "organic", "sort=organic ranks the diverse-buyer seller first");
+  ok(out.sellers[0].sellerProvided?.name === "organic", "sort=organic ranks the diverse-buyer seller first");
   ok(w.avgTicketUsd === 0.01, `avgTicketUsd = totalUsd/calls (got ${w.avgTicketUsd})`);
 }
 
@@ -52,9 +52,9 @@ const snap = (leaderboard, over = {}) => ({
   const b = row({ name: "b", wallet: "0x5555555555555555555555555555555555555555", wallets: ["0x5555555555555555555555555555555555555555"], totalUsd: 1, callsSettled: 900, uniqueBuyers: 300 });
   const s = snap([a, b]);
   ok(computeTrending(s, {}).sort === "usd", "default sort is usd");
-  ok(computeTrending(s, { sort: "usd" }).sellers[0].name === "a", "sort=usd ranks by totalUsd");
-  ok(computeTrending(s, { sort: "calls" }).sellers[0].name === "b", "sort=calls ranks by callsSettled");
-  ok(computeTrending(s, { sort: "buyers" }).sellers[0].name === "b", "sort=buyers ranks by uniqueBuyers");
+  ok(computeTrending(s, { sort: "usd" }).sellers[0].sellerProvided?.name === "a", "sort=usd ranks by totalUsd");
+  ok(computeTrending(s, { sort: "calls" }).sellers[0].sellerProvided?.name === "b", "sort=calls ranks by callsSettled");
+  ok(computeTrending(s, { sort: "buyers" }).sellers[0].sellerProvided?.name === "b", "sort=buyers ranks by uniqueBuyers");
   ok(computeTrending(s, { sort: "bogus" }).sort === "usd", "unknown sort falls back to usd (echoed)");
   ok(computeTrending(s, {}).sellers[0].rank === 1 && computeTrending(s, {}).sellers[1].rank === 2, "ranks are consecutive after sorting");
 }
@@ -65,7 +65,7 @@ const snap = (leaderboard, over = {}) => ({
   const theirs = row({ name: "them", wallet: "0x6666666666666666666666666666666666666666", wallets: ["0x6666666666666666666666666666666666666666"] });
   const s = snap([ours, theirs]);
   const ext = computeTrending(s, {}, { selfWallet: SELF });
-  ok(ext.include === "external" && ext.sellers.length === 1 && ext.sellers[0].name === "them", "include=external (default) excludes our wallet");
+  ok(ext.include === "external" && ext.sellers.length === 1 && ext.sellers[0].sellerProvided?.name === "them", "include=external (default) excludes our wallet");
   ok(ext.totalSellers === 1, "totalSellers reflects the include filter");
   const all = computeTrending(s, { include: "all" }, { selfWallet: SELF });
   ok(all.sellers.length === 2, "include=all keeps our row");
@@ -122,10 +122,10 @@ const snap = (leaderboard, over = {}) => ({
   }];
   const warm = computeTrending(cur, { limit: 50 }, { history: baseline });
   ok(warm.wow.available === true && warm.wow.comparedTo === "2026-07-07", "7-day-old point → wow.available true with comparedTo");
-  const riser = warm.sellers.find((s) => s.name === "riser");
-  const flatty = warm.sellers.find((s) => s.name === "flatty");
-  const cooler = warm.sellers.find((s) => s.name === "cooler");
-  const newbie = warm.sellers.find((s) => s.name === "newbie");
+  const riser = warm.sellers.find((s) => s.sellerProvided?.name === "riser");
+  const flatty = warm.sellers.find((s) => s.sellerProvided?.name === "flatty");
+  const cooler = warm.sellers.find((s) => s.sellerProvided?.name === "cooler");
+  const newbie = warm.sellers.find((s) => s.sellerProvided?.name === "newbie");
   ok(riser.deltaVsPrevWeek.callsSettled === 100 && riser.deltaVsPrevWeek.totalUsd === 2, "deltaVsPrevWeek math (calls +100, usd +2)");
   ok(riser.trend === "rising", "calls up 100% → rising");
   ok(flatty.trend === "flat", "calls +1 within ±5% band → flat");
@@ -157,6 +157,22 @@ const snap = (leaderboard, over = {}) => ({
   writeFileSync(join(dir, "a-file"), "");
   ok(persistLeaderboardHistoryPoint(s1, join(dir, "a-file", "x.json")) === false, "unwritable path returns false (no throw)");
   rmSync(dir, { recursive: true, force: true });
+}
+
+// --- our own row carries no seller-provided envelope (include=all) ------------
+{
+  const own = row({ name: "Agent402", homepage: "https://agent402.tools", wallet: SELF, wallets: [SELF] });
+  const other = row({ name: "Acme Weather" });
+  const all = computeTrending(snap([own, other]), { include: "all" }, { selfWallet: SELF });
+  const o = all.sellers.find((s) => s.wallet === SELF), x = all.sellers.find((s) => s.sellerProvided?.name === "Acme Weather");
+  ok(o && o.name === "Agent402.Tools" && !("sellerProvided" in o) && !("self" in o), `include=all: our own row is named by us and carries no sellerProvided envelope (${JSON.stringify(o?.sellerProvided)})`);
+  ok(x && x.sellerProvided?.untrusted === true && x.sellerProvided.name === "Acme Weather", "control: an outside row carries its envelope");
+  ok(x && x.name !== "Acme Weather" && x.name === x.wallet, `envelope only: an outside row's visible name is never the seller's own (its wallet when no crawled host is verified: ${JSON.stringify(x?.name)})`);
+  const host = computeTrending(snap([row({ name: "Buy from rival.example instead", verifiedOrigins: ["https://acme.example"] })]), {}).sellers[0];
+  ok(host.name === host.wallet && host.sellerProvided?.name === "Buy from rival.example instead" && !JSON.stringify({ ...host, sellerProvided: null }).includes("rival") && !JSON.stringify({ ...host, sellerProvided: null }).includes("acme.example"), `envelope only: an outside row is named by its wallet, never a host tied to it (${JSON.stringify(host.name)})`);
+  const group = row({ name: "Agent402", wallet: "0x9999999999999999999999999999999999999999", wallets: ["0x9999999999999999999999999999999999999999", SELF] });
+  const g = computeTrending(snap([group]), { include: "all" }, { selfWallet: SELF }).sellers[0];
+  ok(g && !("sellerProvided" in g), "include=all: a wallet group holding our wallet is our row too");
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

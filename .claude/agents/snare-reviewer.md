@@ -151,7 +151,7 @@ Read closely: sign-in mail and pending maps (`src/mcp-oauth.js`, `src/credits-ac
 `src/wallet-sign-in.js`), admission (`src/caller-places.js`, `src/dispatch-caller.js`,
 `src/tools/ocr-kit.js`, decode pool, `src/large-body-gate.js`), `src/credits-jobs.js`, crawl
 budgets (`src/seller-load.js`, `src/x402-index.js`, `src/mpp-index.js`), read lanes,
-`src/price-webhooks.js`, `src/delivery-guarantee.js`, `src/referral-book.js`,
+`src/price-webhooks.js`, `src/referral-book.js`,
 `src/tools/browser-session.js`.
 Re-attack: for every cap in the diff, and every other cap in each touched module, ask
 "keyed on what, can one caller mint keys, can a keyless request reach it" and prove the answer
@@ -235,7 +235,7 @@ must fail closed); an unparseable value (it fails closed too); a block that only
 proxy is on; a loopback socket with an unauthenticated header; a public payment hash the caller
 did not pay; a caller-mintable payer key counted as independent demand or used to bar a rival
 seller; a per-process salt that lets one caller count as several.
-Read closely: `src/delivery-guarantee.js`, `src/sanctioned-regions.js`, `src/x402-payer-screen.js`,
+Read closely: `src/payer.js`, `src/sanctioned-regions.js`, `src/x402-payer-screen.js`,
 `src/sanctions-events.js`, `src/mpp-tempo.js`, `src/cdn-client-ip.js`, `src/request-timing.js`.
 Re-attack: rerun the forged-unsigned-field input on every record writer the diff touches.
 
@@ -319,7 +319,7 @@ debit; a transfer the reader cannot parse (admission must fail closed); a refund
 never taken; ceilings read before the voucher is charged; a day ceiling taken after settle-first
 already settled.
 Read closely: `src/inflight-cover.js`, `src/rail-cover.js`, `src/gateway-settle-breaker.js`,
-`src/composite-spend-guard.js`, `src/tools/solana-rpc-kit.js`, `src/mpp-sessions.js`.
+`src/composite-spend-guard.js`, `src/solana-history-rpc.js`, `src/mpp-sessions.js`.
 Re-attack: for each bound the diff touches, drive the unpaid case on each replica and rail.
 
 ### 17. Replay identity (re-attack)

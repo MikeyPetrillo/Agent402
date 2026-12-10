@@ -564,6 +564,25 @@ Loaded when an index, discovery, router or buyer file is read.
   `screenListingForServe` for a tool row, `indexSnapshot` and `mppIndexServed` already hold it. The text
   judged is the text served. `scripts/test-seller-text-readers.js` puts hostile sellers in every store and
   reads every public GET route in the source, so a new reader that serves one raw fails there.
+- **Seller-provided envelope (envelope only):** every agent-facing answer carries a seller's own words in one
+  object, `sellerProvided` (`sellerProvided()` in `src/listing-text.js`: `untrusted: true`, a fixed `note`, then
+  only `SELLER_PROVIDED_FIELDS`, strings cleaned and capped, records with identifier field names, bounded in size
+  and depth), and nowhere else. An outside row's visible fields are values we build (`screenListingForServe`):
+  `name` is the method and path (`neutralToolLabel`), `slug` is made from the path, `description` is empty, `tags`
+  is empty, and `category` is the seller's own only when it is exactly one of our category names
+  (`ourCategoryName`, case-insensitive, unflagged rows), else the one we assign (`classifyEcosystemCategory`), with
+  `categorySource` `seller` or `assigned`. A seller row is named by the host our crawl verified, else its wallet
+  (`serveSellerRow`); our own row is decided by wallet only (`WALLET_ADDRESS`), never by a homepage or origin a
+  seller writes. Rows of /api/index/tools and /api/route, /api/index?seller= and its tools, the /api/index
+  snapshot, /api/mpp-index, every `serveSellerRow` reader (leaderboards, sellers.list, the seller tools) and the
+  decide plan's outside tools carry it; a flagged listing's envelope withholds what the listing screen
+  withholds. The router reads the seller's words back from the envelope (`forRouter`, `src/router-envelope.js`):
+  its match score reads the description and tags there and the seller's own slug as `matchSlug`
+  (`scripts/test-router-envelope-readback.js`). MPP endpoints serve an HTTP method token and a path shown by
+  `neutralPath` (the rule an x402 route is shown by); payment and example records with identifier names ride in
+  the envelope only; docs and provider records serve their allowlisted field names only. An MCP text answer that
+  quotes seller text is `SELLER_DATA_LEAD` and the JSON in one fence (`fencedSellerData`); the decide prompts
+  quote listings through `listingsBlock` (angle brackets escaped). `scripts/test-seller-provided-envelope.js`.
 - **Per-tool reliability:** `src/tool-reliability.js` serves `/api/reliability/tools`: per catalog
   route over `TOOL_RELIABILITY_WINDOW_HOURS` (168), a measured share once a route has
   `TOOL_RELIABILITY_MIN_SAMPLE` (20) calls, else "not enough data"; never a call count or a ranking

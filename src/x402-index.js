@@ -198,7 +198,7 @@ import { responseContractOf, packResponseContract, responseContractProjection } 
 import { deliveryProjection } from "./response-observation.js";
 import { sellerReputation, sellerDeliveryRoutes, paywallBelowMinimum, reputationSummaryOf, toolReputationSummaryOf, TOOL_REPUTATION_SUMMARY_LEGEND } from "./seller-reputation.js";
 import { capabilityGap, gapNamedBy } from "./capability-gaps.js";
-import { requestContractOf, requestContractFromInputSchema, packRequestContract, unpackRequestContract, requestContractProjection, requestContractStrength } from "./request-contract.js";
+import { requestContractOf, requestContractFromInputSchema, packRequestContract, unpackRequestContract, requestContractProjection, requestContractStrength, prewarmRequestContract } from "./request-contract.js";
 import { toolList } from "./pages.js";
 import { walkBazaarPages, isBazaarDiscoveryUrl } from "./bazaar-pager.js";
 import { RAILS } from "./rails.js";
@@ -320,7 +320,7 @@ const readIsUnscheduled = () => unscheduledReads.getStore() === true;
 import { routeTiebreakLabels } from "./route-order.js";
 import { routeExcludedCategory } from "./route-category.js";
 import { withoutAttributions } from "./data-attribution.js";
-import { screenSellerUrlForServe, LISTING_NAME_MAX, cleanListingText, cleanListingName, untrustedMarker, screenSellerNameForServe, listingFieldsFinding, servedFieldsReadAsInstruction, fieldInstructs, identifierText } from "./listing-text.js";
+import { screenSellerUrlForServe, LISTING_NAME_MAX, LISTING_DESCRIPTION_MAX, cleanListingText, cleanListingName, untrustedMarker, screenSellerNameForServe, listingFieldsFinding, servedFieldsReadAsInstruction, fieldInstructs, identifierText, sellerProvided, EMPTY_SELLER_PROVIDED, warmListingScreens, neutralToolLabel, neutralPath, sellerHostLabel, verifiedOriginOf } from "./listing-text.js";
 import { looksLikeListingInjection, matchesInjectionPhrase, listingInjectionFinding } from "./listing-screen.js";
 import { sellerDocsUrlFor, sellerDocsFieldOf, storedSellerDocsField, SELLER_DOCS_URL_MAX, SELLER_DOCS_URL_LEGEND } from "./seller-docs-url.js";
 export { sellerDocsUrlFor, SELLER_DOCS_URL_MAX, SELLER_DOCS_URL_LEGEND };
@@ -921,6 +921,9 @@ const persistDirty = { origins: new Set(), all: true };
 /** Mark an origin's stored entry as changed since its row was written. */
 export function markIndexDirty(origin) { if (typeof origin === "string") persistDirty.origins.add(origin); }
 
+// The screens every served seller row runs, compiled here at import rather
+// inside the first sliced step that serves one (src/listing-text.js).
+warmListingScreens();
 class IndexCache extends Map {
   set(origin, v) {
     if (isRemovedOrigin(origin)) { this.delete(origin); return this; }
@@ -2639,8 +2642,10 @@ function originHasSettled(origin) {
 export function __originHasSettledForTest(origin) { return originHasSettled(origin); }
 
 function sellerSummary(origin, v) {
+  const env = sellerNameEnvelopeOn(v, v.manifest?.name, origin);
   return {
     displayName: servedSellerNameOn(v, v.manifest?.name, origin),
+    ...(env ? { sellerProvided: env } : {}),
     toolCount: v.tools?.length || 0,
     // The count the listing held and whether the index cut it (src/seller-tool-cap.js);
     // on all three seller projections, so no surface reads toolCount as the listing.
@@ -3169,7 +3174,7 @@ function priceKnownProjection(t) {
   // `freeObserved`: the route answered an unpaid GET with a 200 - no paywall on
   // it when we last looked, which is a fact about the route, not ignorance.
   // Additive and only present when true.
-  return { priceKnown: priceToMicroUsd(t?.price) != null, ...(isObservedFree(t) ? { freeObserved: true } : {}), ...perRequestProjection(t) };
+  return { priceKnown: priceToMicroUsd(t?.price) != null && servedListingPrice(t?.price) != null, ...(isObservedFree(t) ? { freeObserved: true } : {}), ...perRequestProjection(t) };
 }
 /** A per-request row (PRICING_PER_REQUEST) says so, with the time of the live
  *  quote its `price` is; every other row gets nothing, so its answer keeps
@@ -3400,6 +3405,23 @@ function atomicFigureOf(a) {
   return wholeBaseUnits(a.amount) ? a.amount : a.maxAmountRequired;
 }
 // A receiving address as the accept wrote it; empty text is no address.
+// A payee is kept only in its network family's own address shape: EVM (every
+// eip155 chain, Tempo and the legacy chain names) 0x and 40 hex digits,
+// Solana base58 of 32 to 44 characters, Algorand 58 characters of base32,
+// Stellar a G key of 56. Any other text in the field (a directive written
+// without spaces passes a generic token shape) is no payee.
+const PAYEE_EVM = /^0[xX][0-9a-fA-F]{40}$/;
+const PAYEE_SOLANA = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+const PAYEE_ALGORAND = /^[A-Z2-7]{58}$/;
+const PAYEE_STELLAR = /^G[A-Z2-7]{55}$/;
+export function payeeAddressOk(network, payTo) {
+  if (typeof payTo !== "string" || typeof network !== "string") return false;
+  const n = network.trim().toLowerCase();
+  if (n.startsWith("solana")) return PAYEE_SOLANA.test(payTo);
+  if (n.startsWith("algorand")) return PAYEE_ALGORAND.test(payTo);
+  if (n.startsWith("stellar")) return PAYEE_STELLAR.test(payTo);
+  return PAYEE_EVM.test(payTo);
+}
 function payToTextOrNull(a) {
   const p = a.payTo;
   return p === undefined || p === null || p === "" ? null : p;
@@ -3456,9 +3478,12 @@ export function paymentFieldsFromAccepts(rawAccepts) {
   // One address per network; the pricing accept's own address is recorded
   // first, so it wins over a sibling on the same chain.
   const payToByNetwork = {};
+  // A payTo is an address in its network's own shape (payeeAddressOk): an
+  // email address, a URL, prose or a directive token in the field is no
+  // payee and is not kept.
   const remember = (a) => {
     const chain = acceptChainText(a);
-    if (chain === null || typeof a.payTo !== "string" || a.payTo === "" || Object.hasOwn(payToByNetwork, chain)) return;
+    if (chain === null || !payeeAddressOk(chain, a.payTo) || Object.hasOwn(payToByNetwork, chain)) return;
     putOwn(payToByNetwork, chain, a.payTo);
   };
   remember(pricing);
@@ -4202,9 +4227,19 @@ function parseManifestPrice(raw) {
       if (fig != null) p = atomicContext(o) ? atomicAmountToDollars(o, fig) : fig;
     }
   }
-  if (typeof p === "number" && Number.isFinite(p)) return `$${p}`;
-  if (typeof p === "string" && p.trim()) return p.trim().startsWith("$") ? p.trim() : `$${p.trim()}`;
-  return null;
+  return listingPriceText(p);
+}
+/** A listing's price as we serve it: a figure we parsed, "$<decimal>". A
+ *  number, or a string that is a price whole ("$0.01", "0.01", "0.01 USD");
+ *  anything else (a sentence that begins with a figure) is no price, null. */
+const PRICE_TEXT = /^\$?(\d{1,12}(?:\.\d{1,18})?)(?: ?usdc?)?$/i;
+/** A served price: a finite number as it is, else listingPriceText. */
+export const servedListingPrice = (p) => (typeof p === "number" ? (Number.isFinite(p) ? p : null) : listingPriceText(p));
+export function listingPriceText(p) {
+  if (typeof p === "number") return Number.isFinite(p) && p >= 0 ? `$${p}` : null;
+  if (typeof p !== "string" || p.length > 64) return null;
+  const m = PRICE_TEXT.exec(p.trim().replace(/^\$ +/, "$"));
+  return m ? `$${m[1]}` : null;
 }
 
 /**
@@ -5310,7 +5345,8 @@ function openapiOperationPaymentOnce(op) {
       }
     }
     const net = addNetwork(v.network ?? v.network_default ?? v.chain ?? null);
-    if (net && typeof v.payTo === "string" && v.payTo) out.payToByNetwork[net] = v.payTo;
+    // A receiving address in its network's own shape, as on the accepts path (payeeAddressOk).
+    if (net && payeeAddressOk(net, v.payTo)) out.payToByNetwork[net] = v.payTo;
     if (Array.isArray(v.accepts)) {
       const f = paymentFieldsFromAccepts(v.accepts);
       if (!out.price && f.price != null) takePrice(`$${f.price}`);
@@ -9670,44 +9706,70 @@ export { LISTING_NAME_MAX, cleanListingText, cleanListingName, untrustedMarker, 
  *  name used as the slug), cleaned and capped at ingest and again at serve. */
 export const LISTING_SLUG_MAX = 120;
 export function cleanListingSlug(slug) { return slug == null ? slug : cleanListingText(slug, LISTING_SLUG_MAX); }
-/** One listing's served text: its name, description, category, tags and slug,
- *  cleaned and cut. The screen reads the seller's own fields joined, the way
- *  the router's does, beside the row's slug and route, and then the same fields
- *  as they are served. A flagged listing keeps its fields but serves no
- *  description and no tags; a name or category that itself reads as an
- *  instruction falls back to `fallbackName` or "other", and a slug that does to
- *  one built from the route. The route is the address a caller needs: it is
- *  never rewritten, and one that reads as an instruction marks the row. */
-export function screenListingForServe({ name, description, category, tags, slug, route } = {}, { fallbackName = null } = {}) {
+/** One outside listing as an agent-facing answer serves it: ENVELOPE ONLY.
+ *  The visible fields carry only neutral values we build: `name` is the
+ *  listing's method and path ("POST /v1/convert", neutralToolLabel), else
+ *  `fallbackName`; `description` is empty; `category` is the one we assign
+ *  (`assigned`, classifyEcosystemCategory, else "other"), or the seller's own
+ *  when it is exactly one of our category names (`categorySource` says
+ *  which); `tags` is empty; and
+ *  `slug` is built from the path. The seller's own name, description, category,
+ *  tags and slug ride only in `provided`, the seller-provided envelope. The
+ *  listing screen reads the seller's fields joined, the way the router's does,
+ *  beside the row's slug and route, and then the same fields as cleaned: a
+ *  flagged listing carries the finding and its envelope withholds the
+ *  description and tags (and a name, category or slug that itself reads as an
+ *  instruction). The route is the address a caller needs: it is never
+ *  rewritten, and one that reads as an instruction marks the row. */
+export function screenListingForServe({ name, description, category, tags, slug, route, method } = {}, { fallbackName = null, assigned = null } = {}) {
   const tagList = Array.isArray(tags) ? tags : [];
   const ids = slug != null || route != null ? [slug, route].map(identifierText) : [];
   const cleanTag = (x) => (typeof x === "string" ? cleanListingText(x, LISTING_NAME_MAX) : x);
-  const served = {
+  const own = {
     name: cleanListingName(name),
     description: cleanListingText(description),
     category: category == null ? category : cleanListingText(category),
     tags: tagList.map(cleanTag),
-    ...(slug === undefined ? {} : { slug: cleanListingSlug(slug) }),
-    finding: null,
+    slug: slug == null ? slug : cleanListingSlug(slug),
   };
-  const finding = listingFieldsFinding([name, description, category, ...tagList, ...ids], [served.name, served.description, served.category, ...served.tags, ...ids],
+  const finding = listingFieldsFinding([name, description, category, ...tagList, ...ids], [own.name, own.description, own.category, ...own.tags, ...ids],
     category === "other" && !tagList.includes("other") ? 2 : -1);
-  if (!finding) return served;
-  return {
-    ...served,
-    name: name != null && fieldInstructs(name, served.name) ? fallbackName : served.name,
+  // On a flagged listing, a field longer than the envelope's description cap
+  // is withheld unread (the phrase screens cost time in its length).
+  const withheld = (written, shown) => (typeof written === "string" && written.length > LISTING_DESCRIPTION_MAX) || fieldInstructs(written, shown);
+  const visibleSlug = cleanListingSlug(String(neutralPath(route) || "").replace(/^\//, "").replace(/\//g, "-")) || null;
+  // The seller's own category is shown only when it is exactly one of our
+  // category names (an enum value, no prose) on an unflagged listing.
+  const sellerCategory = finding ? null : ourCategoryName(category);
+  const served = {
+    name: neutralToolLabel(method, route) || fallbackName,
     description: description == null ? description : "",
-    category: category != null && fieldInstructs(category, served.category) ? "other" : served.category,
+    category: sellerCategory || (typeof assigned === "string" && assigned ? assigned : "other"),
+    categorySource: sellerCategory ? "seller" : "assigned",
     tags: [],
-    ...(slug != null && fieldInstructs(identifierText(slug), identifierText(served.slug)) ? { slug: cleanListingSlug(String(route || "").replace(/^\//, "").replace(/\//g, "-")) || null } : {}),
+    ...(slug === undefined ? {} : { slug: visibleSlug }),
     finding,
   };
+  const keep = (v, field) => (finding && field != null && withheld(field, v) ? null : v);
+  served.provided = sellerProvided({
+    name: keep(own.name, name),
+    description: finding ? null : own.description || null,
+    category: keep(own.category ?? null, category),
+    tags: finding ? null : own.tags.length ? own.tags : null,
+    slug: keep(own.slug ?? null, slug == null ? slug : identifierText(slug)),
+  }) || EMPTY_SELLER_PROVIDED;
+  return served;
 }
-/** A seller's display name for serving: screenSellerNameForServe's, or the bare
- *  host when the name is empty or trips the screen. */
+/** The seller-provided envelope of one served listing (screenListingForServe's
+ *  answer), with the seller's own name. */
+export function listingEnvelope(served, sellerName = null) {
+  const p = served?.provided || {};
+  return sellerProvided({ sellerName, name: p.name, description: p.description || null, category: p.category ?? null, tags: Array.isArray(p.tags) && p.tags.length ? p.tags : null, slug: p.slug ?? null });
+}
+/** A seller's display name for serving: the host we crawled, never the name
+ *  the seller wrote (that rides in the envelope, sellerProvidedNameOn). */
 export function servedSellerName(name, origin) {
-  const host = String(origin || "").replace(/^https?:\/\//, "");
-  return screenSellerNameForServe(name, host).name || host;
+  return sellerHostLabel(origin) || screenSellerNameForServe(name, String(origin || "").replace(/^https?:\/\//, "")).name || null;
 }
 
 // Serve-time screens run once per stored object, not once per request. The
@@ -9754,24 +9816,64 @@ export function memoServeScreen(key, slot, inputs, compute) {
 export function _serveScreenRunsForTest() { return serveScreenRuns; }
 /** `screenListingForServe` for one crawled tool row, memoized on the row. The
  *  directory build calls this for every row, so its inputs are compared field
- *  by field with no allocation on a hit (same rule as memoServeScreen). */
+ *  by field with no allocation on a hit (same rule as memoServeScreen). The
+ *  visible category is the one we assign (classifyEcosystemCategory). */
 const toolScreenMemo = new WeakMap();
 function screenToolForServe(t, category, fallbackName) {
   if (!t || typeof t !== "object") return memoServeScreen(null, "listing", [], () => screenListingForServe({}, { fallbackName }));
-  const name = t.name, description = t.description, tags = t.tags, slug = t.slug ?? null, route = t.route ?? null;
+  const name = t.name, description = t.description, tags = t.tags, slug = t.slug ?? null, route = t.route ?? null, method = t.method ?? null;
   const hit = toolScreenMemo.get(t);
-  if (hit && hit.name === name && hit.description === description && hit.category === category && hit.fallbackName === fallbackName && hit.slug === slug && hit.route === route && sameServeInput(hit.tags, tags)) return hit.value;
+  if (hit && hit.name === name && hit.description === description && hit.category === category && hit.fallbackName === fallbackName && hit.slug === slug && hit.route === route
+    && hit.method === method && sameServeInput(hit.tags, tags)) return hit.value;
   serveScreenRuns++;
   // The object is frozen but its tag list is not: the build slices it for
   // every row, and slice on a frozen array leaves the fast path. The build
   // never hands that list out, only its slice.
-  const value = Object.freeze(screenListingForServe({ name, description, category, tags, slug, route }, { fallbackName }));
-  toolScreenMemo.set(t, { name, description, category, fallbackName, slug, route, tags: Array.isArray(tags) ? tags.slice() : tags, value });
+  const value = Object.freeze(screenListingForServe({ name, description, category, tags, slug, route, method }, { fallbackName, assigned: classifyEcosystemCategory(t) }));
+  toolScreenMemo.set(t, { name, description, category, fallbackName, slug, route, method, tags: Array.isArray(tags) ? tags.slice() : tags, value });
   return value;
 }
 /** `servedSellerName`, memoized on the object the name was read from. */
 export function servedSellerNameOn(key, name, origin, slot = "sellerName") {
   return memoServeScreen(key, slot, [name, origin], () => servedSellerName(name, origin));
+}
+/** A seller's own name as the seller-provided envelope carries it (cleaned and
+ *  cut), or null when the listing screen withholds it; memoized like
+ *  servedSellerNameOn. */
+export function sellerProvidedNameOn(key, name, origin) {
+  return memoServeScreen(key, "sellerProvidedName", [name, origin], () => screenSellerNameForServe(name, String(origin || "").replace(/^https?:\/\//, "")).shown ?? null);
+}
+/** The envelope a crawled seller's own name (and homepage, when it is not
+ *  the origin) rides in, or null. */
+export function sellerNameEnvelopeOn(key, name, origin) {
+  const home = key?.manifest?.homepage ?? null;
+  return memoServeScreen(key, "sellerNameEnvelope", [name, origin, home], () => {
+    const own = home ? servedSellerHomeOn(key) : null;
+    return sellerProvided({ sellerName: sellerProvidedNameOn(key, name, origin), homepage: own && own !== verifiedOriginOf(origin) ? own : null });
+  });
+}
+/** The envelope of one /api/route row: the listing's own text and its
+ *  seller's own name (null when neither is left). */
+function routeRowEnvelope(t, served) {
+  const v = cache.get(t?.seller);
+  return listingEnvelope(served, v ? sellerProvidedNameOn(v, v.manifest?.name, t.seller) : null);
+}
+/** One served outside tool row (a directory or /api/route row) with its
+ *  seller-provided envelope: the row's own `sellerProvided` stash (the
+ *  seller's own text, which the row's visible fields never carry), and the
+ *  seller's own name read from the crawl.
+ *  Our own rows come back unchanged. Built per row served (a page, not the
+ *  directory) and memoized on the row. */
+export function withSellerProvided(row) {
+  if (!row || typeof row !== "object" || row.ours === true || row.seller === LOCAL_SELLER || typeof row.seller !== "string") return row;
+  const v = cache.get(row.seller);
+  const own = v ? sellerProvidedNameOn(v, v.manifest?.name, row.seller) : null;
+  return memoServeScreen(row, "withSellerProvided", [own, row.sellerProvided, row.name, row.description, row.tags], () => {
+    const env = listingEnvelope({ provided: row.sellerProvided || null }, own);
+    const out = { ...row };
+    if (env) out.sellerProvided = env; else delete out.sellerProvided;
+    return out;
+  });
 }
 /** A crawled seller's homepage as every reader serves it (screenSellerUrlForServe),
  *  or null; memoized on the crawl entry it was read from. */
@@ -11020,6 +11122,7 @@ export async function pullIndexChanges({ pageSize = 1000, maxPages = 20 } = {}) 
         // on the way in is held as changed, so the save writes the capped copy.
         pgOriginHashes.set(id, noteCapOnFold(id, body) ? null : await persistedHashSliced(id, cache.get(id) ?? next, tick));
         pgRowHashes.set(id, typeof bodyHash === "string" ? bodyHash : null);
+        await prewarmContractsSliced(id, tick);
         if (!held) discoveredSeeds.add(id);
         folded++;
       }
@@ -11563,7 +11666,7 @@ async function warmStartIndexOnce() {
         // what this container changed, never every row over a peer's newer one.
         // The hash of a large catalogue is taken in pieces across turns (the
         // largest seller's took 0.7 s in one call at boot); the same hash.
-        if (foldWarmEntry(id, body)) { n++; pgOriginHashes.set(id, noteCapOnFold(id, body) ? null : await persistedHashSliced(id, cache.get(id), tick)); pgRowHashes.set(id, typeof rowHash === "string" ? rowHash : null); }
+        if (foldWarmEntry(id, body)) { n++; pgOriginHashes.set(id, noteCapOnFold(id, body) ? null : await persistedHashSliced(id, cache.get(id), tick)); pgRowHashes.set(id, typeof rowHash === "string" ? rowHash : null); await prewarmContractsSliced(id, tick); }
         else pgOriginHashes.set(id, null);
       }
       maxTurnMs = Math.max(maxTurnMs, performance.now() - turn0);
@@ -11622,6 +11725,17 @@ export function loadPersistedIndexCache(file = INDEX_CACHE_FILE) {
   return timedSync("x402 index warm-start", file, () => _loadPersistedIndexCache(file));
 }
 /** One warm-started entry into the cache (shared by both loaders). */
+// A warm-started row's request contract is screened in the warm start's own
+// slices (memoized on its tuple), so the first lookup of a large seller after
+// a restart does not screen every name in one turn.
+async function prewarmContractsSliced(origin, tick) {
+  const tools = cache.get(origin)?.tools;
+  if (!Array.isArray(tools)) return;
+  for (const t of tools) {
+    if (t && typeof t === "object" && t.requestContract) prewarmRequestContract(t);
+    await tick();
+  }
+}
 function foldWarmEntry(origin, v) {
   if (typeof origin !== "string" || !origin || cache.has(origin) || !v || typeof v !== "object") return false;
   // A stored tool's Bazaar quality is read in the shape the fold writes now
@@ -11656,8 +11770,10 @@ export async function loadPersistedIndexCacheAsync(file = INDEX_CACHE_NDJSON_FIL
     if (pos < 0) return 0;
     try { JSON.parse(text.slice(0, pos)); } catch { return 0; } // header must parse: not our file
     pos++;
+    const tick = sliceClock();
     while (pos < text.length) {
       const turn0 = performance.now();
+      const folded = [];
       for (let i = 0; i < WARM_START_BATCH && pos < text.length; i++) {
         let end = text.indexOf("\n", pos);
         if (end < 0) end = text.length;
@@ -11666,10 +11782,11 @@ export async function loadPersistedIndexCacheAsync(file = INDEX_CACHE_NDJSON_FIL
         if (!line) continue;
         try {
           const e = JSON.parse(line);
-          if (Array.isArray(e) && foldWarmEntry(e[0], e[1])) n++;
+          if (Array.isArray(e) && foldWarmEntry(e[0], e[1])) { n++; folded.push(e[0]); }
         } catch { bad++; }
       }
       maxTurnMs = Math.max(maxTurnMs, performance.now() - turn0);
+      for (const origin of folded) await prewarmContractsSliced(origin, tick);
       if (pos < text.length) await new Promise((r) => setImmediate(r));
     }
   } finally {
@@ -11685,9 +11802,11 @@ function _loadPersistedIndexCache(file = INDEX_CACHE_FILE) {
     const parsed = JSON.parse(readFileSync(file, "utf8"));
     const entries = Array.isArray(parsed?.entries) ? parsed.entries : [];
     let n = 0;
+    const loaded = [];
     for (const [origin, v] of entries) {
       if (typeof origin !== "string" || !origin || cache.has(origin)) continue;
       cache.set(origin, { ...v, warmStarted: true });
+      loaded.push(origin);
       // CRITICAL: re-seed the crawler with every warm-started origin. The crawl
       // loop only visits seedList() — a cache entry whose origin is in no seed
       // set is an ORPHAN: served forever, re-crawled never, wrong forever once
@@ -11698,6 +11817,12 @@ function _loadPersistedIndexCache(file = INDEX_CACHE_FILE) {
       // registry lists them, but that must never be load-bearing.
       discoveredSeeds.add(origin);
       n++;
+    }
+    // A boot-time read that already parses the whole file in one turn: its
+    // rows' contracts are screened here too, so no first lookup screens a
+    // large seller whole.
+    for (const origin of loaded) for (const t of cache.get(origin)?.tools || []) {
+      if (t && typeof t === "object" && t.requestContract) { try { prewarmRequestContract(t); } catch { /* screened on first read */ } }
     }
     return n;
   } catch { return 0; }
@@ -11865,9 +11990,14 @@ function buildLocalEntry({ baseUrl, catalog, prices, network, toolCount, walletN
 // "on-chain" -> "on chain". Only the market-pulse view uses this; the raw
 // `category` field is untouched for find/search/category pages.
 const ECOSYSTEM_CATEGORY_RULES = [
+  // Document work before the subject words it carries ("tables from a PDF
+  // invoice" is documents, not finance; OCR "extracts" text but is not search).
+  ["documents",  /\b(ocr|optical character|scanned (images?|documents?|pages?|pdfs?)|pdfs? (to|into) (markdown|text|html|json|csv)|(extract|parse|convert)\w* (\w+ ){0,4}(from |of )?(an? |the )?pdfs?|pdf (parse|parser|parsing|extract\w*|tables?|to))\b/],
   ["defi",       /\b(defi|swap|dex|liquidity|perp(etual|s)?|hyperliquid|lending|yield|amm|slippage|aggregator route|best route)\b/],
   ["crypto",     /\b(btc|bitcoin|eth|ethereum|solana|\bsol\b|xrp|erc ?20|onchain|on chain|wallet|\bens\b|\btx\b|transaction hash|chain id|market cap|gainers|losers|coingecko|coinbase|crypto|blockchain|staking|\bnft\b|token price|gas price|gwei)\b/],
-  ["finance",    /\b(forex|exchange rate|currenc(y|ies)|\bfx\b|stock|equit(y|ies)|\bsec\b|financ(e|ial|ials)|earnings|treasury|bond|macro|\bgdp\b|inflation|ticker|dividend|options?|volatility|invoice)\b/],
+  ["finance",    /\b(forex|exchange rate|currenc(y|ies)|\bfx\b|stock|equit(y|ies)|\bsec\b|financ(e|ial|ials)|earnings|treasury|bond|macro|\bgdp\b|inflation|ticker|dividend|options? (chain|chains|contracts?|pricing|prices?|greeks|flow|expir\w*)|strike price|implied volatility|volatility|invoice)\b/],
+  // A code to scan before the shop words it encodes ("QR code for a product").
+  ["utility",    /\b(qr|barcode)\b/],
   ["commerce",   /\b(amazon|\basin\b|product|shopping|ecommerce|walmart|\bebay\b|price check|retail|catalog|\bsku\b|merchant)\b/],
   ["social",     /\b(twitter|tweet|x com|reddit|subreddit|linkedin|farcaster|telegram|instagram|tiktok|youtube|social)\b/],
   ["research",   /\b(arxiv|scientif|literature|preprint|academ|papers?|citation|longevity|research|grant)\b/],
@@ -11876,6 +12006,8 @@ const ECOSYSTEM_CATEGORY_RULES = [
   ["people",     /\b(people search|person research|enrichment|dossier|public records|whois|\bkyc\b|\bkyb\b|background check|contact info|email lookup|email validate|email verif|phone lookup|reverse)\b/],
   ["security",   /\b(ransomware|0day|zero day|exploit|vulnerab|threat intel|darkweb|dark web|malware|phishing|breach|\bcve\b|sanction)\b/],
   ["news",       /\b(news|headlines|press release|breaking|journalis)\b/],
+  // Converting units before the quantity words ("temperature" is a weather word).
+  ["utility",    /\b(units? (convert\w*|conversion)|convert\w* (\w+ ){0,5}units?)\b/],
   ["weather",    /\b(weather|forecast|temperature|climate|precipitation|humidity)\b/],
   ["maps",       /\b(maps?|geocod|geolocat|places|directions|routing|distance matrix)\b/],
   ["search",     /\b(search|retrieval|scrape|scraping|crawl|serper|\bexa\b|firecrawl|web data|extract|\bserp\b)\b/],
@@ -11892,6 +12024,15 @@ const ECOSYSTEM_CATEGORY_RULES = [
   ["utility",    /\b(json|csv|hash|base64|encode|decode|timezone|datetime|uuid|\bdiff\b|color|isbn|calc|calculator|conversion|convert|\bqr\b|barcode|combinatoric|dilution)\b/],
   ["infra",      /\b(\bdns\b|\bip\b|geoip|network lookup|uptime|monitoring|status page|\bssl\b|certificate|ping|traceroute)\b/],
 ];
+
+/** The category key a seller wrote, when it is exactly one of ours
+ *  (case-insensitive; "other" is a fallback, not a category); else null. */
+const OUR_CATEGORY_NAMES = new Set(ECOSYSTEM_CATEGORY_RULES.map(([cat]) => cat));
+export function ourCategoryName(category) {
+  if (typeof category !== "string" || category.length > 24) return null;
+  const k = category.toLowerCase();
+  return OUR_CATEGORY_NAMES.has(k) ? k : null;
+}
 
 // Split camelCase / snake_case / kebab / path separators into space-delimited
 // words and lowercase, so terse openapi tokens in a route or operationId become
@@ -12113,16 +12254,24 @@ function* payToRowSteps(sources, visit) {
     }
   }
 }
+// Each scan's Map also carries `verified`: Map(payTo -> Set(origins)) of the
+// crawled origins whose OWN 402 (live or origin source, never a registry row)
+// named that payTo. A board serves a wallet under one of those hosts only
+// (src/listing-text.js serveSellerRow); a registry row's resource host is the
+// seller's own writing.
+const addPayToOrigin = (map, k, origin) => { let set = map.get(k); if (!set) { set = new Set(); map.set(k, set); } set.add(origin); };
+const ownCrawledPayTo = (t, net, origin) => cache.has(origin) && ownPayToSource(payToSourceOf(t, net));
 function* payToOriginsSteps(network) {
-  const out = new Map();
-  const add = (addr, origin) => {
+  const out = new Map(), verified = new Map();
+  yield* payToRowSteps(payToScanSources(true), (t, origin) => {
+    const addr = t?.payToByNetwork?.[network];
     if (typeof addr !== "string" || !HEX_ADDRESS.test(addr)) return;
     const k = addr.toLowerCase();
-    let set = out.get(k);
-    if (!set) { set = new Set(); out.set(k, set); }
-    set.add(origin);
-  };
-  yield* payToRowSteps(payToScanSources(true), (t, origin) => add(t?.payToByNetwork?.[network], origin));
+    addPayToOrigin(out, k, origin);
+    if (ownCrawledPayTo(t, network, origin)) addPayToOrigin(verified, k, origin);
+  });
+  // Not enumerable: the Map compares and copies as the attribution map it is.
+  Object.defineProperty(out, "verified", { value: verified });
   return out;
 }
 
@@ -12158,16 +12307,16 @@ export function allSolanaPayToOrigins() { return runSteps(solanaPayToOriginsStep
 /** allSolanaPayToOrigins across event-loop turns (the same Map). */
 export function allSolanaPayToOriginsAsync() { return runSlicedAsync(solanaPayToOriginsSteps()); }
 function* solanaPayToOriginsSteps() {
-  const out = new Map();
-  const add = (addr, origin) => {
-    if (typeof addr !== "string" || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(addr)) return;
-    let set = out.get(addr);
-    if (!set) { set = new Set(); out.set(addr, set); }
-    set.add(origin);
-  };
+  const out = new Map(), verified = new Map();
   yield* payToRowSteps(payToScanSources(true), (t, origin) => {
-    for (const [net, addr] of Object.entries(t?.payToByNetwork || {})) if (SOLANA_MAINNET_LABELS.has(String(net).toLowerCase())) add(addr, origin);
+    for (const [net, addr] of Object.entries(t?.payToByNetwork || {})) {
+      if (!SOLANA_MAINNET_LABELS.has(String(net).toLowerCase()) || typeof addr !== "string" || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(addr)) continue;
+      addPayToOrigin(out, addr, origin);
+      if (ownCrawledPayTo(t, net, origin)) addPayToOrigin(verified, addr, origin);
+    }
   });
+  // Not enumerable: the Map compares and copies as the attribution map it is.
+  Object.defineProperty(out, "verified", { value: verified });
   return out;
 }
 
@@ -12550,7 +12699,9 @@ export function sellerDetail(originOrHost) {
         // confirm it landed. Nothing here is secret: it is their document.
         description: t.description || null,
         tags: Array.isArray(t.tags) && t.tags.length ? t.tags : undefined,
-        price: t.price ?? null,
+        // A price is served only as a figure we parsed, as on /api/index/tools
+        // and /api/route: a stored sentence reads null here too.
+        price: servedListingPrice(t.price ?? null),
         ...priceKnownProjection(t),
         // The route-execute tier that covers this row's price, as the route
         // rows carry it: the seller view turns it into the same callable-now
@@ -12599,14 +12750,35 @@ export function sellerDetail(originOrHost) {
  *  and tags, marked with the finding. sellerDetail() itself stays as written,
  *  since the dossier and trust tools screen its raw text. The screen reads
  *  the crawled row's category too, as the router's does. */
+// A payee map as served: only values in their network's address shape
+// (payeeAddressOk), so a value stored before the ingest rule never reaches a
+// visible field.
+function tokenPayees(m, list = false) {
+  if (!m || typeof m !== "object") return m;
+  const out = {};
+  for (const [net, v] of Object.entries(m)) {
+    if (list) { const kept = Array.isArray(v) ? v.filter((a) => payeeAddressOk(net, a)) : []; if (kept.length) out[net] = kept; }
+    else if (payeeAddressOk(net, v)) out[net] = v;
+  }
+  return out;
+}
 export function screenSellerDetailForServe(d) {
   if (!d || typeof d !== "object") return d;
   const out = { ...d };
+  if ("payToByNetwork" in d) out.payToByNetwork = tokenPayees(d.payToByNetwork);
+  if ("payTosByNetwork" in d) out.payTosByNetwork = tokenPayees(d.payTosByNetwork, true);
   // Memoized on the crawled entry and its tool rows (memoServeScreen), so a
   // repeated lookup of the same seller does no screening work.
   const entry = cache.get(d.origin);
-  if ("homepage" in d) out.homepage = screenSellerUrlForServe(d.homepage);
-  if ("displayName" in d) out.displayName = servedSellerNameOn(entry, d.displayName, d.origin, "displayName");
+  // The visible name and homepage are the origin we crawled; the seller's own
+  // name and homepage ride in the envelope.
+  const ownHome = "homepage" in d ? screenSellerUrlForServe(d.homepage) : null;
+  if ("homepage" in d) out.homepage = verifiedOriginOf(d.origin) || null;
+  if ("displayName" in d || ownHome) {
+    if ("displayName" in d) out.displayName = servedSellerNameOn(entry, d.displayName, d.origin, "displayName");
+    const env = sellerProvided({ sellerName: "displayName" in d ? sellerProvidedNameOn(entry, d.displayName, d.origin) : null, homepage: ownHome && ownHome !== out.homepage ? ownHome : null });
+    if (env) out.sellerProvided = env;
+  }
   if (Array.isArray(d.tools)) {
     // Rebuilt per lookup (no regex work), so it always names the rows the
     // entry holds now.
@@ -12617,14 +12789,16 @@ export function screenSellerDetailForServe(d) {
       const category = rawRow?.category ?? t.category;
       // Keyed on the crawled row (the served row is rebuilt per request); the
       // served row's own text is the input, so a mismatch screens it afresh.
-      const s = memoServeScreen(rawRow || t, "detailListing", [t.name, t.description, category, t.tags, t.route || null, t.slug ?? null],
-        () => screenListingForServe({ name: t.name, description: t.description, category, tags: t.tags, slug: t.slug ?? null, route: t.route ?? null }, { fallbackName: t.route || null }));
-      const row = { ...t, name: s.name ?? null, description: s.description ? s.description : null };
+      const s = memoServeScreen(rawRow || t, "detailListing", [t.name, t.description, category, t.tags, t.route || null, t.slug ?? null, t.method ?? null],
+        () => screenListingForServe({ name: t.name, description: t.description, category, tags: t.tags, slug: t.slug ?? null, route: t.route ?? null, method: t.method ?? null }, { fallbackName: t.route || null, assigned: classifyEcosystemCategory(rawRow || t) }));
+      const row = { ...t, name: s.name ?? null, description: null };
       if (t.slug !== undefined) row.slug = s.slug ?? null;
-      if (t.tags !== undefined) row.tags = s.tags.length ? s.tags : undefined;
+      if (t.tags !== undefined) row.tags = undefined;
+      if (t.category !== undefined) { row.category = s.category; row.categorySource = s.categorySource; }
       // A flagged row is served without its documentation link.
       if (s.finding) delete row.sellerDocsUrl;
-      return { ...row, ...untrustedMarker(s.finding) };
+      const env = listingEnvelope(s);
+      return { ...row, ...untrustedMarker(s.finding), ...(env ? { sellerProvided: env } : {}) };
     });
   }
   return out;
@@ -12701,9 +12875,11 @@ function* indexSnapshotSteps({ baseUrl, catalog, prices, network, toolCount, wal
     remote.push({
     origin,
     ...(sellerPrefixOf(origin) ? { pathPrefix: sellerPrefixOf(origin) } : {}),
-    // Seller text in its served form, so no reader of the snapshot screens it.
+    // Seller text in its served form, so no reader of the snapshot screens it;
+    // the seller's own name rides in its envelope.
     displayName: servedSellerNameOn(v, v.manifest?.name, origin),
-    homepage: servedSellerHomeOn(v) || origin,
+    ...(() => { const env = sellerNameEnvelopeOn(v, v.manifest?.name, origin); return env ? { sellerProvided: env } : {}; })(),
+    homepage: verifiedOriginOf(origin) || origin,
     network: v.manifest?.payment?.x402?.primaryNetwork || v.manifest?.payment?.primaryNetwork || null,
     toolCount: v.tools?.length || manifestToolCount(v.manifest),
     toolsTotal: sellerToolsTotal(v, manifestToolCount(v.manifest)),
@@ -12979,8 +13155,10 @@ function decorationContext(v, fold = newDecorationFold(v)) {
   // no accepts of its own reads the seller's (a wrong name is set once, in the
   // seller's middleware, so every route on the origin carries it).
   const sellerDomains = fold.domains;
-  // The seller's own homepage and name are served the way /api/index serves them.
-  const home = servedSellerHomeOn(v);
+  // The seller is served under the origin we crawled (its host as the name),
+  // the way /api/index serves it; its own homepage and name ride in the
+  // envelope there.
+  const home = sellerOrigin ? verifiedOriginOf(sellerOrigin) : null;
   return { sellerNets, hasDomains: Object.keys(sellerDomains).length > 0, sellerDomains, home, name: sellerOrigin ? servedSellerNameOn(v, v.manifest?.name, sellerOrigin) : null, health: healthScore(v) };
 }
 // ---- kept rows ------------------------------------------------------------------
@@ -14676,7 +14854,9 @@ function* routeQuerySteps({ query, top, include, networkFilter, strictNetwork = 
       // RETURN the row (the seller and the tool are real, and an agent that
       // knows the parameter can fill it), but we say so, and the SOR skips it.
       ...urlTemplateProjection(t),
-      price: t.price,
+      // An outside row's price is the figure we parsed (listingPriceText): a
+      // stored string that is not a price whole is served as no price.
+      price: external ? servedListingPrice(t.price) : t.price,
       priceUsd: parsePrice(t.price),
       ...priceKnownProjection(t),
       ...priceConflictProjection(t),
@@ -14727,6 +14907,7 @@ function* routeQuerySteps({ query, top, include, networkFilter, strictNetwork = 
         tiebreaks: routeTiebreakLabels(),
       },
       category: served ? served.category : t.category,
+      ...(served ? { categorySource: served.categorySource } : {}),
       description: served ? served.description : t.description,
       // The same field a /api/find row carries: the catalog tool's tags for a
       // local row, the crawled listing's tags for an external one (text the
@@ -14734,6 +14915,8 @@ function* routeQuerySteps({ query, top, include, networkFilter, strictNetwork = 
       // description), an empty array when the listing had none.
       tags: (served ? served.tags : Array.isArray(t.tags) ? t.tags : []).filter((x) => typeof x === "string"),
       ...(served?.finding ? untrustedMarker(served.finding) : {}),
+      // The seller's own words, in the one envelope every surface serves.
+      ...(external ? { sellerProvided: routeRowEnvelope(t, served) } : {}),
       score,
       health: t.health,
       ...(Array.isArray(t.networks) && t.networks.length ? { networks: t.networks } : {}),
@@ -14794,7 +14977,7 @@ function* routeQuerySteps({ query, top, include, networkFilter, strictNetwork = 
     neutrality: {
       paidPlacement: false,
       sellerKeyedScoring: false,
-      ranking: "deterministic lexical match on slug, name and description; ties broken by health, then 30-day unique payers from the public discovery feed (self-funded counts excluded; a seller with none measured counts as zero, except beside our own row, where the comparison is skipped), then cheapest known price, then the feed's curated flag, then shorter slug",
+      ranking: "deterministic lexical match on slug, name and description (an outside row is matched on the seller's own words, the ones in sellerProvided, so why.matchedOn.slug scores the seller's own slug, not the visible one made from the path); ties broken by health, then 30-day unique payers from the public discovery feed (self-funded counts excluded; a seller with none measured counts as zero, except beside our own row, where the comparison is skipped), then cheapest known price, then the feed's curated flag, then shorter slug",
       // Was three entries. Two were removed rather than disclosed: the
       // per-seller diversity cap now applies to our catalog on the same terms
       // as everyone else's (measured cost of giving it up: it bound on 1 of 30
@@ -15008,7 +15191,13 @@ const DIRECTORY_HAY = Symbol("directoryHay");
 let directoryHayBuilds = 0;
 function directoryHayOf(t) {
   let h = t[DIRECTORY_HAY];
-  if (h === undefined) { h = `${t.name} ${t.description} ${t.route} ${t.sellerName} ${(t.tags || []).join(" ")}`.toLowerCase(); t[DIRECTORY_HAY] = h; directoryHayBuilds++; }
+  if (h === undefined) {
+    // An outside row's visible text is neutral; the search reads the seller's
+    // own words from its envelope as well, so a search still finds them.
+    const p = t.sellerProvided;
+    const own = p ? ` ${p.name || ""} ${p.description || ""} ${(Array.isArray(p.tags) ? p.tags : []).join(" ")}` : "";
+    h = `${t.name} ${t.description} ${t.route} ${t.sellerName} ${(t.tags || []).join(" ")}${own}`.toLowerCase(); t[DIRECTORY_HAY] = h; directoryHayBuilds++;
+  }
   return h;
 }
 /** How many row search texts have been built (a repeat search builds none). */
@@ -15032,7 +15221,7 @@ export function allIndexedTools(args = {}) {
  *  (a search is one pass over the whole directory). Same answer. */
 export function allIndexedToolsAsync(args = {}) {
   args = withResolvedNetwork(args);
-  if (listingsOn()) return listings.directory(args);
+  if (listingsOn()) return listings.directory(args).then((d) => (d && Array.isArray(d.results) ? { ...d, results: d.results.map(withSellerProvided) } : d));
   return runSlicedAsync(indexedToolsSteps(args));
 }
 function* indexedToolsSteps({ search = "", category = "", network = "", offset = 0, limit = 100, excludeOrigin = "", ourTools = [], source = "" } = {}) {
@@ -15071,7 +15260,8 @@ function* indexedToolsSteps({ search = "", category = "", network = "", offset =
     offset: off,
     limit: lim,
     described,
-    results: filtered.slice(off, off + lim),
+    // Each outside row served carries its seller's own words in sellerProvided.
+    results: filtered.slice(off, off + lim).map(withSellerProvided),
   };
 }
 
@@ -15298,9 +15488,12 @@ function flatRowOf(origin, t, sellerName, { memo = true } = {}) {
     // the rows the crawl has replaced since the last one.
     const served = memo ? screenToolForServe(t, t?.category, route)
       : (t && typeof t === "object"
-        ? Object.freeze(screenListingForServe({ name: t.name, description: t.description, category: t?.category, tags: t.tags, slug: t.slug ?? null, route: t.route ?? null }, { fallbackName: route }))
+        ? Object.freeze(screenListingForServe({ name: t.name, description: t.description, category: t?.category, tags: t.tags, slug: t.slug ?? null, route: t.route ?? null, method: t.method ?? null }, { fallbackName: route, assigned: classifyEcosystemCategory(t) }))
         : screenToolForServe(t, t?.category, route));
     const description = String(served.description || "").trim();
+    // Described: the seller wrote a description the envelope carries (the
+    // visible field is empty on every outside row).
+    const ownDescription = served.provided?.description;
     const flatRow = {
       ours: false,
       seller: origin,
@@ -15310,8 +15503,9 @@ function flatRowOf(origin, t, sellerName, { memo = true } = {}) {
       method: t?.method || "POST",
       url: origin + route,
       description,
-      described: description.length >= 12,
+      described: typeof ownDescription === "string" && ownDescription.trim().length >= 12,
       category: served.category || "other",
+      categorySource: served.categorySource || "assigned",
       tags: served.tags.slice(0, 6),
       // Was `typeof t.price === "number" ? t.price : null`, which silently
       // nulled every price stored as a string - and manifest and llms.txt
@@ -15324,7 +15518,7 @@ function flatRowOf(origin, t, sellerName, { memo = true } = {}) {
       // only `price`. A consumer that learned one surface got `undefined` on
       // the next and could not tell it from "no price" - which is exactly how
       // a measurement taken during this audit came out wrong.
-      price: t?.price ?? null,
+      price: servedListingPrice(t?.price ?? null),
       ...priceKnownProjection(t),
     ...priceConflictProjection(t),
       // The identifier a caller needs to actually invoke the tool. Present on
@@ -15350,6 +15544,9 @@ function flatRowOf(origin, t, sellerName, { memo = true } = {}) {
     // A flagged row carries the marker. Added after the literal, so the common
     // unflagged row keeps one shape and builds on the literal's fast path.
     if (served.finding) Object.assign(flatRow, untrustedMarker(served.finding));
+    // The seller's own text rides in its envelope (a marked sellerProvided
+    // object; withSellerProvided adds the seller's name when a page serves it).
+    if (served.provided) flatRow.sellerProvided = served.provided;
     return flatRow;
   }
 }

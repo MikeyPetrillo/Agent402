@@ -344,6 +344,10 @@ export async function scanSolanaSellers(payTos, { readFn, concurrency = CONCURRE
       const entry = list[cursor++];
       if (!entry) return;
       const [payTo, origins] = entry;
+      // The origins whose own 402 our crawl read this payTo from: the only
+      // hosts a served row is named after (src/listing-text.js serveSellerRow).
+      const verified = payTos.verified?.get?.(payTo);
+      const verifiedOrigins = verified ? [...verified].sort() : [];
       try {
         let r;
         try { r = await readFn(payTo); }
@@ -370,12 +374,12 @@ export async function scanSolanaSellers(payTos, { readFn, concurrency = CONCURRE
         // its first recorded day (columnFill caught it) and would have been
         // null in every historical row after that, permanently, because a
         // snapshot of a past day cannot be rewritten.
-        rows.push({ payTo, origins: [...origins].sort(), credits: Number(r?.credits) || 0, payers: Number(r?.payers) || 0, truncated: !!r?.truncated, ...(r?.windows ? { windows: r.windows, backfilling: !!r.backfilling, coveredFrom: r.coveredFrom ? new Date(r.coveredFrom * 1000).toISOString() : null, skippedTx: Number(r.skipped) || 0 } : {}), stale: false, at: Date.now() });
+        rows.push({ payTo, origins: [...origins].sort(), verifiedOrigins, credits: Number(r?.credits) || 0, payers: Number(r?.payers) || 0, truncated: !!r?.truncated, ...(r?.windows ? { windows: r.windows, backfilling: !!r.backfilling, coveredFrom: r.coveredFrom ? new Date(r.coveredFrom * 1000).toISOString() : null, skippedTx: Number(r.skipped) || 0 } : {}), stale: false, at: Date.now() });
       } catch (e) {
         errors++;
         const prev = prevBy.get(payTo);
-        if (prev) rows.push({ ...prev, origins: [...origins].sort(), stale: true, error: String(e?.message || e).slice(0, 80) });
-        else rows.push({ payTo, origins: [...origins].sort(), credits: 0, payers: 0, truncated: false, stale: false, at: Date.now(), unreadable: true, error: String(e?.message || e).slice(0, 80) });
+        if (prev) rows.push({ ...prev, origins: [...origins].sort(), verifiedOrigins, stale: true, error: String(e?.message || e).slice(0, 80) });
+        else rows.push({ payTo, origins: [...origins].sort(), verifiedOrigins, credits: 0, payers: 0, truncated: false, stale: false, at: Date.now(), unreadable: true, error: String(e?.message || e).slice(0, 80) });
       }
       // After every row, read or not: the caller checkpoints the cursors.
       if (onRow) { try { onRow(rows.length, list.length); } catch { /* a checkpoint never fails the scan */ } }

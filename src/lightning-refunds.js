@@ -60,6 +60,28 @@ export function offerProofMatches(proof, row, secret = process.env.MPP_SECRET_KE
 /** The answer for a held payment (a proof the region block refused): never repaid without a person's decision. */
 const HELD_BODY = (hash) => ({ error: "this payment is held and is not repaid without a person's decision", paymentHash: hash, refund: "held" });
 
+/** True when an owed Lightning refund is waiting on its buyer: the payment's
+ *  row is on file, not held, and carries no refund invoice the run could pay
+ *  (none claimed, or the claimed one has expired and the buyer may claim
+ *  again). A held row (a person's decision) and a row with a live claimed
+ *  invoice (our send) are ours to act on. */
+export function refundAwaitsBuyerClaim(row, now = Date.now()) {
+  if (!row || isHeldRow(row)) return false;
+  if (!row.refundInvoice) return true;
+  const d = decodeBolt11(String(row.refundInvoice));
+  return !!d && (d.timestamp + d.expirySeconds) * 1000 <= now;
+}
+
+/** The payment hashes, of those given, whose refund waits on the buyer's claim
+ *  (refundAwaitsBuyerClaim), read from the claim store in one read. A hash the
+ *  store does not hold is not in the set: an unknown row stays overdue. */
+export async function refundsAwaitingClaim({ store, hashes, now = Date.now() }) {
+  const list = Array.isArray(hashes) ? hashes.map((h) => String(h).toLowerCase()) : [];
+  if (!store || !list.length) return new Set();
+  const rows = await store.getMany(list);
+  return new Set(rows.filter((r) => refundAwaitsBuyerClaim(r, now)).map((r) => r.paymentHash));
+}
+
 /** Most a refund send may pay in routing fees, in sats (LIGHTNING_REFUND_MAX_FEE_SATS, default 30, 0..1000). */
 export function refundMaxFeeSats(env = process.env) {
   const n = Number(env.LIGHTNING_REFUND_MAX_FEE_SATS);

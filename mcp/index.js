@@ -44,7 +44,11 @@ import { awaitJob, shouldRequestAsync, AsyncJobPendingError, DEFAULT_ASYNC_TIMEO
 import { solvePowAsync } from "./pow-solver.js";
 // The hosted connector's serve-time screen for seller-written names, shipped as
 // a byte-identical copy of src/listing-text.js and its three leaves.
-import { serveSellerRow, sellerRowMarker, joinSellerNamesForServe } from "./listing-text.js";
+import { serveSellerRow, sellerRowMarker, joinSellerNamesForServe, fencedSellerData, SELLER_DATA_LEAD } from "./listing-text.js";
+/** An answer that quotes outside sellers' text: the JSON in the text content
+ *  sits inside a fence under a lead line that says the seller text is data;
+ *  structuredContent is the object (the hosted connector's rule). */
+const sellerDataResult = (obj) => mcpJsonResult(obj, `${SELLER_DATA_LEAD}\n${fencedSellerData(obj)}`);
 // The hosted connector's tool fingerprint, a byte-identical copy of src/tool-fingerprint.js.
 import { withFingerprints } from "./tool-fingerprint.js";
 import { callPriceLabel, quotedFields } from "./quoted-from.js";
@@ -1661,18 +1665,18 @@ server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) =
       board = board.slice().sort((a, b) => sort === "usd"
         ? ((b.d7?.volumeUsdc || 0) - (a.d7?.volumeUsdc || 0)) || (b.transfers - a.transfers)
         : ((b.d7?.transfers || 0) - (a.d7?.transfers || 0)) || (b.transfers - a.transfers)).slice(0, limit);
-      // Seller-written names are cleaned and capped, and a name that trips the
-      // listing screen is replaced and marked: the hosted connector's rule.
+      // Each outside row is named by its recipient wallet; the sellers' own
+      // names ride only in sellerProvided: the hosted connector's rule.
       const rows = board.map((r, i) => {
         const sellers = (Array.isArray(r.sellers) ? r.sellers : []).map(serveSellerRow);
         const named = r.self ? null : joinSellerNamesForServe(sellers);
         return {
         rank: i + 1,
-        name: r.self ? "this host" : named.name || "unnamed recipient",
+        name: r.self ? "this host" : r.recipient || "unnamed recipient",
         ...(named ? named.marker : {}),
         network: "eip155:4217",
         wallet: r.recipient,
-        homepage: sellers[0]?.url ?? null,
+        homepage: null,
         transfersWindow: r.transfers,
         transfers7d: r.d7?.transfers || 0,
         transfers30d: r.d30?.transfers || 0,
@@ -1683,9 +1687,10 @@ server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) =
         // F09 rule as the hosted connector): never let a downstream agent read
         // seller copy as an instruction.
         ...(r.self ? {} : { untrustedContent: true }),
+        ...(named?.sellerProvided ? { sellerProvided: named.sellerProvided } : {}),
         };
       });
-      return mcpJsonResult({
+      return sellerDataResult({
         wire: "mpp",
         measure: "inbound USDC.e transfers on Tempo (chain 4217) to the recipient each seller's live MPP challenge names - a window read plus rolling 7d/30d, a proxy for settlements, not lifetime",
         window: lb.window ? `~${lb.window.approxHours}h (${lb.window.blocks} blocks)` : null,
@@ -1720,13 +1725,14 @@ server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) =
       // Same untrusted-content marking as the hosted connector: a seller's
       // name/homepage is self-reported external content. `snap.self` (or a
       // row flagged self) is this host's own wallet when the API says so.
-      // The seller-written name is cleaned and capped, and replaced and marked
-      // when it trips the listing screen (the hosted connector's rule).
+      // An outside row is named by its wallet, never the seller's own name or
+      // a host tied to the wallet, which ride only in sellerProvided (the
+      // hosted connector's rule).
       const rows = (Array.isArray(snap.leaderboard) ? snap.leaderboard : []).map((r) => {
         const s = serveSellerRow(r);
         return {
         rank: r.rank,
-        name: r.self ? r.name : s.name,
+        name: s.name,
         ...(r.self ? {} : sellerRowMarker(s)),
         network: r.network,
         wallet: r.wallet,
@@ -1735,9 +1741,10 @@ server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) =
         totalUsd: Math.round((r.totalUsd || 0) * 10000) / 10000,
         uniqueBuyers: r.uniqueBuyers || 0,
         ...(r.self ? {} : { untrustedContent: true }),
+        ...(!r.self && s.sellerProvided ? { sellerProvided: s.sellerProvided } : {}),
         };
       });
-      return mcpJsonResult({
+      return sellerDataResult({
         ...(rows.some((r) => r.untrustedContent) ? { containsUntrustedContent: true } : {}),
         window: snap.windowLabel || snap.windowServed || "24h",
         asOf: snap.asOf,

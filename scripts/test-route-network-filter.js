@@ -47,8 +47,8 @@ cache.set("https://mixed.example", {
 });
 {
   const rows = routeQuery({ query: "chat completions", top: 20, include: "external", ...ctx }).results;
-  const b = rows.find((r) => r.seller === "https://mixed.example" && r.slug === "chat-b");
-  const a = rows.find((r) => r.seller === "https://mixed.example" && r.slug === "chat-a");
+  const b = rows.find((r) => r.seller === "https://mixed.example" && r.route === "/api/v2/chat-b");
+  const a = rows.find((r) => r.seller === "https://mixed.example" && r.route === "/api/chat-a");
   ok(b && JSON.stringify(b.networks) === JSON.stringify([BASE]) && b.networksInferred === true, "a priced row with no accepts of its own inherits the seller's networks, flagged networksInferred");
   ok(a && JSON.stringify(a.networks) === JSON.stringify([BASE]) && a.networksInferred === undefined, "a row that observed its own accepts keeps them, unflagged");
   const u = rows.find((r) => r.seller === "https://unknown.example");

@@ -129,7 +129,7 @@ ok(/const seen = newestOwnSettle\(r\.recent\);/.test(live), "the snapshot's last
 {
   const { statusPage, statusSnapshot } = await import("../src/status.js").catch(() => ({}));
   const src = readFileSync(new URL("../src/status.js", import.meta.url), "utf8");
-  ok(/Upstream buyer wallet, Solana/.test(src) && /Upstream buyer wallet, Tempo/.test(src) && /live\.upstreamBuyerSvm/.test(src), "/status renders every router spending wallet (Base, Algorand, Solana, Tempo)");
+  ok(/Buyer wallet · Solana/.test(src) && /Buyer wallet · Tempo/.test(src) && /live\.upstreamBuyerSvm/.test(src), "/status renders every router spending wallet (Base, Algorand, Solana, Tempo)");
   ok(/real stablecoins across every supported chain \(USDC, USDG on Robinhood Chain, USDC\.e on Tempo\)/.test(src), "the canary blurb names the stablecoins it pays");
   const server = serverSource();
   ok(/upstreamBuyerSvm: upstreamBuyerSvm\?\.status \|\| null/.test(server), "statusLive reads the Solana buyer bucket");

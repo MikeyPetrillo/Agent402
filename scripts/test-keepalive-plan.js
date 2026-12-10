@@ -242,12 +242,25 @@ const DOLLAR_FIGURE = /\$\s?\d/;
 // and a route marked failFirst answers its first signed call 502 (a buy that
 // may have settled and reads as failed). Every signed authorization is
 // recorded; nothing is settled or broadcast. The key is thrown away.
-async function signedPass({ routes, cap, maxPrice = "2" }) {
+// The burner's Permit2 allowance (an upto buy reads it first) is answered by
+// the same stub's /rpc: `allowance` in base units, max by default.
+async function signedPass({ routes, cap, maxPrice = "2", allowance = (1n << 256n) - 1n }) {
   const endpoints = routes.map((r) => ({ slug: r.slug, path: `/api/${r.slug}`, method: "POST", price: r.list }));
   const spec = { paths: Object.fromEntries(endpoints.map((r) => [r.path, { post: { requestBody: { content: { "application/json": { example: { q: "x" } } } } } }])) };
   const signed = [];
   const seen = new Map();
+  const rpcReads = [];
   const srv = createServer((req, res) => {
+    if (req.url === "/rpc") {
+      let b = "";
+      req.on("data", (d) => (b += d));
+      req.on("end", () => {
+        const one = (m) => { rpcReads.push(m.method); return { jsonrpc: "2.0", id: m.id, result: m.method === "eth_call" ? `0x${allowance.toString(16).padStart(64, "0")}` : "0x2105" }; };
+        const msg = JSON.parse(b);
+        res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(Array.isArray(msg) ? msg.map(one) : one(msg)));
+      });
+      return;
+    }
     req.resume();
     if (req.url === "/api/pricing") return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ endpoints }));
     if (req.url === "/openapi.json") return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(spec));
@@ -257,20 +270,24 @@ async function signedPass({ routes, cap, maxPrice = "2" }) {
     const sig = req.headers["payment-signature"];
     if (sig) {
       const p = JSON.parse(Buffer.from(sig, "base64").toString());
-      signed.push([slug, Number(p.payload.authorization.value)]);
+      signed.push([slug, Number(p.payload.authorization?.value ?? p.payload.permit2Authorization?.permitted?.amount), p.accepted?.scheme]);
       const n = (seen.get(slug) || 0) + 1;
       seen.set(slug, n);
       if (r.failFirst && n === 1) return res.writeHead(502, { "content-type": "application/json" }).end("{}");
       return res.writeHead(200, { "content-type": "application/json" }).end("{}");
     }
+    // A route that settles what its run spent (room-types-batch) offers x402
+    // upto only (`schemes: ["upto"]`); a metered route lists upto before exact.
+    const exactAccept = { scheme: "exact", network: "eip155:8453", amount: String(r.ask), asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", payTo: "0x000000000000000000000000000000000000dEaD", maxTimeoutSeconds: 60, extra: { name: "USD Coin", version: "2" } };
+    const uptoAccept = { scheme: "upto", network: "eip155:8453", amount: String(r.ask), asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", payTo: "0x000000000000000000000000000000000000dEaD", maxTimeoutSeconds: 240, extra: { name: "USD Coin", version: "2", assetTransferMethod: "permit2", facilitatorAddress: "0x000000000000000000000000000000000000bEEF" } };
     const pr = { x402Version: 2, error: "payment required", resource: { url: `http://127.0.0.1${req.url}`, description: "", mimeType: "application/json" },
-      accepts: [{ scheme: "exact", network: "eip155:8453", amount: String(r.ask), asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", payTo: "0x000000000000000000000000000000000000dEaD", maxTimeoutSeconds: 60, extra: { name: "USD Coin", version: "2" } }] };
+      accepts: (r.schemes || ["exact"]).map((x) => (x === "upto" ? uptoAccept : exactAccept)) };
     res.writeHead(402, { "content-type": "application/json", "payment-required": Buffer.from(JSON.stringify(pr)).toString("base64") }).end("{}");
   });
   await new Promise((r) => srv.listen(0, "127.0.0.1", r));
   const env = { PATH: process.env.PATH, HOME: process.env.HOME, TARGET_URL: `http://127.0.0.1:${srv.address().port}`, MODE: "sweep", PAY_NETWORK: "base",
     SLUGS: routes.map((r) => r.slug).join(","), REQUIRE_SLUGS: "1", MAX_PRICE_USD: maxPrice, MAX_SPEND_USD: cap, STALE_DAYS: "0", BATCH_COUNT: "1",
-    BURNER_KEY: `0x${randomBytes(32).toString("hex")}` };
+    BURNER_KEY: `0x${randomBytes(32).toString("hex")}`, BASE_RPC_URL: `http://127.0.0.1:${srv.address().port}/rpc` };
   const out = await new Promise((resolve) => {
     const p = spawn(process.execPath, [fileURLToPath(new URL("./refresh-bazaar.js", import.meta.url))], { env });
     let o = "";
@@ -278,7 +295,7 @@ async function signedPass({ routes, cap, maxPrice = "2" }) {
     p.on("close", (code) => resolve({ code, out: o }));
   });
   srv.close();
-  return { ...out, signed, total: signed.reduce((s, [, v]) => s + v, 0) };
+  return { ...out, signed, rpcReads, total: signed.reduce((s, [, v]) => s + v, 0) };
 }
 {
   // Raised mid-pass: listed at $0.60, the live 402 asks $2.00. The plan-time
@@ -305,6 +322,24 @@ async function signedPass({ routes, cap, maxPrice = "2" }) {
   const BASE_UNITS = /\d+\s*base units|\d+ at \d+ decimals|no positive cap \(/;
   ok(left.total === 24_700_000 && !left.signed.some(([s]) => s === "probe") && refusals.length >= 1, `the guard refuses the probe with $0.30 left (signed ${left.signed.length}, refusals ${refusals.length})`);
   ok(!refusals.some((l) => BASE_UNITS.test(l) || /over the cap \(/.test(l)) && !BASE_UNITS.test(left.out) && !DOLLAR_FIGURE.test(left.out), `a budgeted refusal names no amount (${refusals.join(" | ")})`);
+  // An upto-only route (room-types-batch: x402 upto on Base, no exact accept)
+  // is bought through the upto scheme, its signed maximum held to the
+  // route's planned list price and the pass's cap like any signature.
+  const upto = await signedPass({ routes: [{ slug: "room-types-batch", list: "$0.06", ask: 60_000, schemes: ["upto"] }], cap: "1" });
+  ok(upto.code === 0 && JSON.stringify(upto.signed) === JSON.stringify([["room-types-batch", 60_000, "upto"]]) && !/No network\/scheme registered/.test(upto.out), `an upto-only route is signed once over upto at its list price (exit ${upto.code}, signed ${JSON.stringify(upto.signed)})`);
+  ok(upto.rpcReads.includes("eth_call"), "the upto buy read the burner's Permit2 allowance first");
+  // No Permit2 allowance: nothing is signed and the route fails with the reason.
+  const noAllowance = await signedPass({ routes: [{ slug: "room-types-batch", list: "$0.06", ask: 60_000, schemes: ["upto"] }], cap: "1", allowance: 0n });
+  ok(noAllowance.code !== 0 && noAllowance.signed.length === 0 && /Permit2 allowance missing for upto buys; one-time approval needed/.test(noAllowance.out), `with no Permit2 allowance the upto route fails unsigned, naming it (exit ${noAllowance.code}, signed ${JSON.stringify(noAllowance.signed)})`);
+  // Its maximum asked over the planned price is refused before signing.
+  const uptoOver = await signedPass({ routes: [{ slug: "room-types-batch", list: "$0.06", ask: 2_000_000, schemes: ["upto"] }], cap: "5" });
+  ok(uptoOver.signed.length === 0 && /over the cap/.test(uptoOver.out) && !DOLLAR_FIGURE.test(uptoOver.out), `an upto maximum over the route's planned price is refused, nothing signed (signed ${JSON.stringify(uptoOver.signed)})`);
+  // Its maximum is held to what is left of the pass's cap too.
+  const uptoCap = await signedPass({ routes: [{ slug: "a", list: "$0.60", ask: 600_000 }, { slug: "room-types-batch", list: "$0.50", ask: 500_000, schemes: ["upto"] }], cap: "1.1", maxPrice: "0.6" });
+  ok(uptoCap.signed.every(([, v]) => v <= 600_000) && uptoCap.total <= 1_100_000, `the upto maximum counts toward the pass's cap (signed ${JSON.stringify(uptoCap.signed)})`);
+  // Control: a route offering upto first and exact too is still paid exact.
+  const both = await signedPass({ routes: [{ slug: "metered", list: "$0.06", ask: 60_000, schemes: ["upto", "exact"] }], cap: "1" });
+  ok(JSON.stringify(both.signed) === JSON.stringify([["metered", 60_000, "exact"]]), `control: with an exact accept beside upto, the buy signs exact (signed ${JSON.stringify(both.signed)})`);
 }
 
 // --- the workflows wire it ---------------------------------------------------

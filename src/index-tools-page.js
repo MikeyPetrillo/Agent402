@@ -106,6 +106,12 @@ export const chipWorthy = (c) => /^[A-Za-z][A-Za-z0-9 &/_-]{2,}$/.test(String(c 
  *  rows are marked so the two can never be mistaken for each other. */
 function row(t) {
   const nets = (t.networks || []).length;
+  // A third-party row's name and description as the seller wrote them, from
+  // its seller-provided envelope (the JSON's visible fields are neutral); a
+  // human page shows them escaped.
+  const own = !t.ours && t.sellerProvided && typeof t.sellerProvided === "object" ? t.sellerProvided : {};
+  const name = typeof own.name === "string" && own.name ? own.name : t.name;
+  const description = typeof own.description === "string" ? own.description : String(t.description || "");
   const badge = t.ours
     ? `<span class="ix-badge ours" title="Operated and tested by Agent402">OURS</span>`
     : `<span class="ix-badge third" title="Operated by a third party. Not tested by Agent402.">3rd party</span>`;
@@ -117,9 +123,9 @@ function row(t) {
   return `<tr class="${t.ours ? "is-ours" : ""}">
   <td>
     ${badge}
-    <span class="ix-name">${esc(t.name)}</span>
-    ${t.described
-      ? `<span class="ix-desc">${esc(t.description.length > 220 ? t.description.slice(0, 220) + "\u2026" : t.description)}</span>`
+    <span class="ix-name">${esc(name)}</span>
+    ${t.described && description
+      ? `<span class="ix-desc">${esc(description.length > 220 ? description.slice(0, 220) + "\u2026" : description)}</span>`
       : `<span class="ix-nodesc">No description supplied by the seller.</span>`}
   </td>
   <td class="ix-seller">${sellerCell}<br><span class="ix-meth">${esc(t.method)} ${esc(t.route)}</span></td>
@@ -162,7 +168,7 @@ export function indexToolsPage(baseUrl, data, categories, params = {}) {
   const indexable = !loading && !search && !source && page === 1 && data.results.length > 0 && (!category || ownCategory);
   const catLabel = ownCategory ? ownCategory.label : category;
   const pageSuffix = page > 1 ? ` (page ${fmtNum(page)})` : "";
-  const h1 = ownCategory ? `${catLabel} tools, indexed${pageSuffix}` : `Every tool, indexed${pageSuffix}`;
+  const h1 = ownCategory ? `${catLabel} tools, indexed${pageSuffix}` : `Tool directory${pageSuffix}`;
 
   const body = `<div class="ix-wrap">
 <h1 class="ix-h1">${esc(h1)}</h1>
@@ -225,7 +231,7 @@ ${ledgerFooterCompact()}`;
     ? `${fmtNum(data.matched)} x402 endpoints in ${catLabel}, ours and third-party, each labeled with who operates it.${pageSuffix ? ` Page ${fmtNum(page)} of ${fmtNum(pages)}.` : ""}`
     : `${fmtNum(data.total)} x402 endpoints in one searchable index: ${fmtNum(data.ours)} built and operated by Agent402, ${fmtNum(data.thirdParty)} run by third parties, each labeled with who operates it.${pageSuffix ? ` Page ${fmtNum(page)} of ${fmtNum(pages)}.` : ""}`;
   return ledgerShell({
-    title: `${ownCategory ? `${catLabel} x402 tools indexed` : "Every x402 tool indexed"}${pageSuffix} - Agent402`,
+    title: `${ownCategory ? `${catLabel} x402 tools indexed` : "x402 tool directory: every tool indexed"}${pageSuffix} - Agent402`,
     description,
     canonical,
     ...(indexable ? {} : { robots: "noindex, follow" }),

@@ -31,6 +31,7 @@ import { baseUnprovenAllowanceUsd } from "../base-unproven.js";
 // The served display name is cleaned and capped like every agent-read seller
 // surface; the assessment below reads the detail as written.
 import { servedSellerName } from "../x402-index.js";
+import { screenSellerNameForServe, sellerProvided } from "../listing-text.js";
 
 /** Advertised-vs-settling summary for one origin. Pure; all state injected. */
 export function assessSeller({ origin, detail, settledCalls, sorThreshold, sorCap, requireNetwork }) {
@@ -207,6 +208,8 @@ export function buildSellerTrustTool({ getSellerDetail, getSettledCalls, getGate
         listed: true,
         ...(isSelf ? { self: true, note: "this is the local catalog - our router never routes to itself, so the router gate below does not apply" } : {}),
         displayName: servedSellerName(detail.displayName, detail.origin),
+        // The seller's own name, in its envelope only.
+        ...((env) => (env && !isSelf ? { sellerProvided: env } : {}))(sellerProvided({ sellerName: screenSellerNameForServe(detail.displayName, String(detail.origin || "").replace(/^https?:\/\//, "")).shown })),
         manifestParsed: !detail.error,
         crawlError: detail.error || null,
         healthScore: detail.health,

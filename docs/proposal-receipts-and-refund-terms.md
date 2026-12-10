@@ -44,7 +44,7 @@ object, the record:
 | `network` | CAIP-2 network id, or null off chain. |
 | `payer` | The payer the seller's books record (the signed payer, or the settlement's payer), or null where the rail names none. |
 | `settlement` | The settlement reference: a transaction hash, a batch transfer id, a payment id or a debit id. |
-| `payTo` | Optional: the address the settled payment paid. Absent where the rail has none (a card, a credits key, Lightning). |
+| `payTo` | Optional: the address the settled payment paid. Absent where the rail has none (a card, a credits key, bitcoin over Lightning). |
 | `replay` | true when the answer is a replay of an earlier settled answer. |
 
 Every string field is capped, and the whole header stays under 2 KB.

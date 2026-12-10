@@ -411,9 +411,10 @@ export function docDescription(md, title, slug = "") {
 // A page that shows an AGENT_KEY placeholder ends with the shared get-a-wallet
 // step (src/get-a-wallet.js): the wiki text stays as GitHub shows it.
 const KEY_PLACEHOLDER = /AGENT_KEY(?:=|"?\s*:\s*")0x(?:[A-Z_]{3,}|\.\.\.|<[^>]*>)/;
-// A page whose file name is not its title: the API reference, and the AgentCore
-// page, whose title names the product by its own name with ours first.
-const DOC_TITLES = { "API-Reference": "API Reference Guide", "AWS-Bedrock-AgentCore": "Agent402 with Amazon Bedrock AgentCore" };
+// A page whose file name is not its title: the API reference, the AgentCore
+// page, whose title names the product by its own name with ours first, and the
+// Lightning page, whose title says Lightning is bitcoin.
+const DOC_TITLES = { "API-Reference": "API Reference Guide", "AWS-Bedrock-AgentCore": "Agent402 with Amazon Bedrock AgentCore", Lightning: "Lightning (bitcoin)" };
 // A wiki section between <!-- aws-presence --> and <!-- /aws-presence --> sells
 // the AWS Marketplace listing: GitHub shows it, and the site shows it only
 // while this server names the listing (src/aws-presence.js), so a server

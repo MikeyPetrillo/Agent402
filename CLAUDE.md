@@ -591,7 +591,8 @@ model catalog, report products), `ops.md` (state database, scheduled loops, drai
 monitors, backups, status, live view, workflows and workers), `identity-telemetry.md` (wallet sessions, Web Bot Auth, PostHog LLM and error events), `cdn.md` (CDN and client address,
 async jobs and sync windows, large bodies, outbound fetches), `media.md` (OCR, PDF, Office and
 media workers), `mcp.md` (connector modules, front door, shareable answers). Read the matching
-file before changing a subsystem it names. The batch procedure is the `/batch` skill
+file before changing a subsystem it names. The batch procedure, and the one definition of the
+pre-merge gate (who owns each check, in what order), is the `/batch` skill
 (`.claude/skills/batch/`); the gate's reviewers are `.claude/agents/*-reviewer.md`.
 
 ## Environment

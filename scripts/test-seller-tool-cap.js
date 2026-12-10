@@ -52,7 +52,7 @@ ok(SELLER_TOOL_CAP === CAP, `the cap reads INDEX_SELLER_TOOL_CAP (${SELLER_TOOL_
   const r = capSellerTools(bigTools, CAP);
   ok(r.capped === true && r.total === N && r.tools.length === CAP, `12,000 tools cut to ${r.tools.length}, total ${r.total}, capped ${r.capped}`);
   ok(r.tools.every(isDescribedTool), "every kept tool is described (6,000 described, 5,000 kept)");
-  ok(r.tools.every((t, i) => t.slug === `big-${2 * i + 1}`), "the kept tools are the described ones in listing order");
+  ok(r.tools.every((t, i) => (t.sellerProvided?.slug ?? t.slug) === `big-${2 * i + 1}`), "the kept tools are the described ones in listing order");
   const again = capSellerTools(bigTools, CAP);
   ok(again.tools.every((t, i) => t === r.tools[i]), "the same listing gives the same kept set");
   const twice = capSellerTools(r.tools, CAP);
@@ -60,8 +60,8 @@ ok(SELLER_TOOL_CAP === CAP, `the cap reads INDEX_SELLER_TOOL_CAP (${SELLER_TOOL_
   const under = capSellerTools(smallTools, CAP);
   ok(under.tools === smallTools && under.capped === false && under.total === 2000, "a list under the cap comes back as the same array");
   const few = capSellerTools(Array.from({ length: 10 }, (_, k) => tool(k)), 7);
-  ok(few.tools.length === 7 && few.tools.slice(0, 5).every((t) => Number(t.slug.slice(4)) % 2 === 1) && few.tools.slice(5).map((t) => t.slug).join() === "big-0,big-2",
-    `with fewer described tools than the cap the rest follow in listing order (${few.tools.map((t) => t.slug).join(",")})`);
+  ok(few.tools.length === 7 && few.tools.slice(0, 5).every((t) => Number((t.sellerProvided?.slug ?? t.slug).slice(4)) % 2 === 1) && few.tools.slice(5).map((t) => (t.sellerProvided?.slug ?? t.slug)).join() === "big-0,big-2",
+    `with fewer described tools than the cap the rest follow in listing order (${few.tools.map((t) => (t.sellerProvided?.slug ?? t.slug)).join(",")})`);
   ok(capSellerTools(null, CAP).capped === false && capSellerTools([], CAP).tools.length === 0, "no list, no cut");
   ok(!isDescribedTool({ description: "   " }) && isDescribedTool({ description: 7 }) && !isDescribedTool(null), "a blank description is not one; a scalar the cleaning turns into text is");
 }
@@ -114,7 +114,7 @@ try {
   const detail = (await getJson(base, "/api/index?seller=big.example")).body;
   ok(detail?.toolCount === CAP && detail.toolsTotal === N && detail.toolsCapped === true, `?seller= detail: toolCount ${detail?.toolCount}, toolsTotal ${detail?.toolsTotal}, toolsCapped ${detail?.toolsCapped}`);
   ok(detail?.toolCap === CAP && typeof detail.toolCapLegend === "string" && detail.toolCapLegend.includes(String(CAP)), "...with the cap and a legend naming it");
-  ok(detail?.toolsReturned === 500 && detail.toolsTruncated === true && Array.isArray(detail.tools) && detail.tools.length === 500 && detail.tools.every((t) => Number(t.slug.slice(4)) % 2 === 1 && t.description),
+  ok(detail?.toolsReturned === 500 && detail.toolsTruncated === true && Array.isArray(detail.tools) && detail.tools.length === 500 && detail.tools.every((t) => Number((t.sellerProvided?.slug ?? t.slug).slice(4)) % 2 === 1 && t.sellerProvided?.description),
     "...and the answer's own 500-row window shows kept described tools only");
   const small = (await getJson(base, "/api/index?seller=small.example")).body;
   ok(small?.toolCount === 2000 && small.toolsTotal === 2000 && small.toolsCapped === false, `a 2,000-tool seller is served untouched (${small?.toolCount}/${small?.toolsTotal}/${small?.toolsCapped})`);
@@ -128,11 +128,11 @@ try {
 
   const route = async (query) => (await getJson(base, "/api/route", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ query, include: "external", top: 10 }) })).body;
   const kept = await route("wordk9999");
-  ok(kept?.results?.some((t) => t.slug === "big-9999"), `a kept described tool is routed (${(kept?.results || []).map((t) => t.slug).slice(0, 3).join(",") || "none"})`);
+  ok(kept?.results?.some((t) => (t.sellerProvided?.slug ?? t.slug) === "big-9999"), `a kept described tool is routed (${(kept?.results || []).map((t) => (t.sellerProvided?.slug ?? t.slug)).slice(0, 3).join(",") || "none"})`);
   const dropped = await route("wordk10001");
-  ok(Array.isArray(dropped?.results) && !dropped.results.some((t) => t.slug === "big-10001"), "a described tool past the cap is not routed (the kept one beside it is the control)");
+  ok(Array.isArray(dropped?.results) && !dropped.results.some((t) => (t.sellerProvided?.slug ?? t.slug) === "big-10001"), "a described tool past the cap is not routed (the kept one beside it is the control)");
   const smallHit = await route("wordsm1999");
-  ok(smallHit?.results?.some((t) => t.slug === "small-1999"), "the small seller's last tool is routed");
+  ok(smallHit?.results?.some((t) => (t.sellerProvided?.slug ?? t.slug) === "small-1999"), "the small seller's last tool is routed");
 
   const directory = (await getJson(base, "/api/index/tools?q=bigseller&limit=1")).body;
   ok(directory?.matched === CAP, `the directory counts the kept rows (${directory?.matched} matched for the big seller's text)`);

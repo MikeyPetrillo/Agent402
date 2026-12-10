@@ -73,8 +73,8 @@ ok(/priceUsd: parsePrice\(/.test(externalRow),
   "the external-row projection prices with parsePrice, the same rule as every other surface");
 ok(!/priceUsd: typeof t\?\.price === "number"/.test(externalRow),
   "...and not the number-only rule that silently nulled every string price");
-ok(/\bprice: t\?\.price \?\? null,/.test(externalRow) && /payable: payabilityOf\(t\)/.test(externalRow),
-  "the external row carries price and payable too, not just our own rows");
+ok(/\bprice: servedListingPrice\(t\?\.price \?\? null\),/.test(externalRow) && /payable: payabilityOf\(t\)/.test(externalRow),
+  "the external row carries price (as a parsed price, never seller prose) and payable too, not just our own rows");
 
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
