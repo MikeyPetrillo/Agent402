@@ -19,7 +19,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { moveStyleAttributes, styleRulesCss, STYLE_RULE_WEIGHT } from "../src/style-attributes.js";
+import { moveStyleAttributes, styleRulesCss, STYLE_RULE_WEIGHT, movedTagsKept } from "../src/style-attributes.js";
 import { ledgerShell } from "../src/ledger-chrome.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -126,6 +126,27 @@ for (const v of ["color:red}body{display:none", "color:red;--x:{a}", "&lt;/style
     if (big > 40 * Math.max(small, 1) || big > 1500) slow.push(`${JSON.stringify(sh)} ${small.toFixed(0)}ms -> ${big.toFixed(0)}ms`);
   }
   ok(slow.length === 0, `a page of any repeated shape is read in time that grows with it (${slow.join("; ") || shapes.length + " shapes"})`);
+}
+
+// A page's rows repeat the same tags: each distinct tag is read once and kept,
+// and a page read again (a render past the page cache) gives the same output
+// and the same rules, in the same order, as its first read.
+{
+  const row = (i) => `<div class="r"><span style="color:var(--ink)">${i}</span><b STYLE="font-weight:700">x</b><i style="margin:0">y</i><a href="/t/${i}">t</a></div>`;
+  const page = Array.from({ length: 500 }, (_, i) => row(i)).join("");
+  const before = movedTagsKept();
+  const first = moveStyleAttributes(page, new Map());
+  const grew = movedTagsKept() - before;
+  ok(grew === 3, `500 rows that share three styled tags keep three tags read (${grew})`);
+  const again = moveStyleAttributes(page, new Map());
+  ok(again.html === first.html && styleRulesCss(again.rules) === styleRulesCss(first.rules) && again.rules.size === 3, "a page read again from the kept tags gives the same markup and the same rules in the same order");
+  ok(attrs(again.html) === 0 && again.html.includes('<b data-style="font-weight:700">'), "a kept tag is served with data-style, its attribute's case read as before");
+  const order = moveStyleAttributes('<i style="margin:0">a</i><span style="color:var(--ink)">b</span>', new Map());
+  ok([...order.rules.keys()].join("|") === "margin:0|color:var(--ink)", "rules follow the page's own order, not the order the tags were first kept");
+  for (let i = 0; i < 9000; i++) moveStyleAttributes(`<p style="width:${i}px">x</p>`, new Map());
+  ok(movedTagsKept() <= 4000, `the kept tags are bounded (${movedTagsKept()})`);
+  const plain = moveStyleAttributes("<p>no attribute here</p>".repeat(100), new Map());
+  ok(plain.rules.size === 0 && plain.html === "<p>no attribute here</p>".repeat(100), "a page with no style text passes through as it is");
 }
 
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);
