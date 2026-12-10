@@ -288,7 +288,11 @@ export const X402_TOOLS = [
       const board = Array.isArray(lb?.leaderboard) ? lb.leaderboard : [];
       // Agent402 is a market participant too - include it, but label our own row
       // so the ranking is honest (a market pulse that deletes a top seller is wrong).
-      const isSelf = (r) => /agent402\.tools/i.test(String(r?.homepage || "")) || (r?.origins || []).some((o) => /agent402\.tools/i.test(String(o)));
+      // Decided by wallet only (WALLET_ADDRESS), as the trending board does: a
+      // seller writes its homepage and origins, so a host that merely holds our
+      // name (agent402.tools.attacker.example) is never read as ours.
+      const selfWallet = String(process.env.WALLET_ADDRESS || "").toLowerCase();
+      const isSelf = (r) => isOwnTrendingRow(r, selfWallet);
       const rows = board.map((r) => {
         const usdSettled = +(Number(r.totalUsd) || 0).toFixed(2);
         const calls = Number(r.callsSettled) || 0;
@@ -304,8 +308,7 @@ export const X402_TOOLS = [
       // Seller-written text in its served form (serveSellerRow).
       const provider = ({ row, usdSettled, calls, buyers, callsPerBuyer, ...rest }) => {
         // A row is served under the host our crawl verified (else its wallet);
-        // ours is named by us (isSelf reads listing addresses, which anyone can
-        // write, so it never lets a row's own name through).
+        // ours (by wallet) is named by us, so it never lets a row's own name through.
         const s = serveSellerRow({ ...row, name: row.name ?? null });
         return { provider: rest.isSelf ? "Agent402.Tools" : s.name, ...sellerRowMarker(s), ...(rest.isSelf ? {} : { sellerProvided: s.sellerProvided }), usdSettled, calls, buyers, callsPerBuyer, homepage: s.homepage ?? null, ...rest };
       };
