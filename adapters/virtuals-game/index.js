@@ -246,7 +246,7 @@ function inputSchemaOf(method, op) {
  * @param {typeof fetch} [opts.fetchImpl]   fetch for free discovery and as the base of the paying fetch
  * @param {typeof fetch} [opts.payFetch]    a fetch that pays over x402 (wrapped by @x402/fetch); pass x402Client with it so the ceilings hold on the payment that is signed
  * @param {object} [opts.x402Client]        the x402 client behind payFetch
- * @param {object} [opts.mppClient]        an mppx client (Mppx.create from mppx/client) or any signer with createCredential(response); MPP charges are paid with it under the same ceilings
+ * @param {object} [opts.mppClient]        an mppx client (Mppx.create from mppx/client) or any signer with createCredential(response); MPP charges are paid with it while a ceiling is set; with every ceiling off and a wallet set, calls are paid through the x402 wallet alone
  * @param {string} [opts.walletKey]         a hex EVM spending key; the paying fetch is built from it (needs @x402/fetch, @x402/evm, viem)
  * @param {string} [opts.creditsKey]        a prepaid credits key (a402_...) for Agent402's own services
  * @param {number|string} [opts.maxPerCallUsd=5]  ceiling on one paid call (USD); 0 or "off" turns it off

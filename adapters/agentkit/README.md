@@ -86,9 +86,12 @@ against production.
 - `payees`: an allowlist of `payTo` addresses; a 402 naming any other address
   is refused before signing, so a mis-set `baseUrl` cannot spend the wallet.
 - `mppClient`: an mppx client (`Mppx.create` from `mppx/client`, with
-  `polyfill: false`) or any signer with `createCredential(response)`. MPP
-  charges are then paid with it under the same ceilings: each charge is priced
-  from its challenge and checked before the signer runs. Requires
+  `polyfill: false`) or any signer with `createCredential(response)`. While a
+  ceiling is set (the $5 per-call default included), MPP charges are paid with
+  it, each priced from its challenge before the signer runs; with every ceiling
+  turned off and a wallet set, calls are paid through the x402 wallet alone.
+  Only a `tempo` or `evm` charge in a known dollar asset is paid this way; a
+  session or another method is refused before anything is signed. Requires
   agent402-client 0.15.0 or later, which this version depends on.
 - `baseUrl` for a self-hosted Agent402, `fetchImpl` to inject a fetch, `zod` to
   pass the host's zod module.

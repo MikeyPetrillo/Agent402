@@ -15,7 +15,7 @@ export interface Agent402FunctionOptions {
   /** The x402 client behind payFetch, so the ceilings hold on the payment that is signed. */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   x402Client?: any;
-  /** An mppx client (Mppx.create from mppx/client) or any signer with createCredential(response): MPP charges are paid with it under the same ceilings. */
+  /** An mppx client (Mppx.create from mppx/client) or any signer with createCredential(response): MPP charges are paid with it while a ceiling is set; with every ceiling off and a wallet set, calls are paid through the x402 wallet alone. */
   mppClient?: { createCredential(response: Response): Promise<string> | string } | null;
   /** A hex EVM spending key; the paying fetch is built from it (needs @x402/fetch, @x402/evm, viem). */
   walletKey?: string | null;

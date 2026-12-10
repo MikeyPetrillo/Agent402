@@ -47,9 +47,12 @@ free tier still works.
 
 To pay over MPP, bind an mppx client in code (an object cannot ride in a
 character setting) and register the plugin it returns in place of the default
-one. MPP charges are then paid with it under the same ceilings
-(`AGENT402_MAX_PER_CALL_USD`, `AGENT402_DAILY_LIMIT_USD`), each priced from its
-challenge before the signer runs:
+one. While a ceiling is set (the $5 per-call default included;
+`AGENT402_MAX_PER_CALL_USD`, `AGENT402_DAILY_LIMIT_USD`), MPP charges are paid
+with it, each priced from its challenge before the signer runs; with every
+ceiling turned off and a wallet set, calls are paid through the x402 wallet
+alone. Only a `tempo` or `evm` charge in a known dollar asset is paid this way;
+a session or another method is refused before anything is signed:
 
 ```js
 import { agent402PluginWith } from "agent402-actions-plugin";

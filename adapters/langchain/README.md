@@ -118,9 +118,9 @@ is sent.
 checks it against what the caps leave before it hands the signer that one
 challenge, so a push-mode signer is called only for a charge within what the
 caps leave, and a credential that names another challenge or amount is not
-sent.
+sent. Only a `tempo` or `evm` charge in a known dollar asset is paid this way; a session or another method is refused before anything is signed.
 
-**Under a cap only `x402Client` and `mppClient` pay.** Its own request draws its
+**Under a cap only `x402Client` and `mppClient` pay; your payment `fetch` is not handed a paid call.** Its own request draws its
 own 402, and an MPP push payment is broadcast before any header leaves, so a
 `fetch` that pays both wires could pay an MPP charge outside the caps. A 402
 with no signer for it is refused before any payment is sent, with `reason` set

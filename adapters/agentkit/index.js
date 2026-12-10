@@ -118,7 +118,7 @@ export function resolveMaxPerCallUsd(v, warn = (m) => console.error(m)) {
  * @param {number} [opts.maxPerHostUsd]    ceiling on rolling-24h paid spend to one seller host (USD)
  * @param {string[]} [opts.payees]         only pay these payTo addresses (lowercased EVM); anything else is refused before signing
  * @param {string} [opts.creditsKey]       prepaid credits key (a402_...); pays wallet-only tools on Agent402's own services without a wallet
- * @param {object} [opts.mppClient]        an mppx client (Mppx.create from mppx/client) or any signer with createCredential(response); MPP charges are paid with it under the same ceilings
+ * @param {object} [opts.mppClient]        an mppx client (Mppx.create from mppx/client) or any signer with createCredential(response); MPP charges are paid with it while a ceiling is set; with every ceiling off and a wallet set, calls are paid through the x402 wallet alone
  */
 export async function agent402Actions({ baseUrl = DEFAULT_BASE, fetchImpl = globalThis.fetch, zod, maxPerCallUsd: maxPerCallSetting, dailyLimitUsd = null, maxPerHostUsd = null, payees = null, creditsKey = null, mppClient = null } = {}) {
   const maxPerCallUsd = resolveMaxPerCallUsd(maxPerCallSetting);

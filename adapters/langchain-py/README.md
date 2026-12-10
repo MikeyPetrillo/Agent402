@@ -86,7 +86,8 @@ cap set, a 402 with no signer for it is refused:
   against what the caps leave before it hands the signer that one challenge,
   so a push-mode signer is called only for a charge within what the caps
   leave, and a credential that names another challenge or amount is not sent.
-- **Under a cap, only `x402_client` and `mpp_client` pay.** It sends its own request
+  Only a `tempo` or `evm` charge in a known dollar asset is paid this way; a session or another method is refused before anything is signed.
+- **Under a cap, only `x402_client` and `mpp_client` pay; `x402_fetch` is not handed a paid call.** It sends its own request
   and pays what that one asks, which the toolkit does not read, and an MPP push
   payment is broadcast before any header leaves. So a 402 with no signer for
   it is refused with `SpendingLimitError` before any payment is sent, its

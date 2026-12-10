@@ -17,7 +17,7 @@ export interface Agent402ActionOptions {
   zod?: any;
   /** Ceiling on one paid call in USD (default 5); 0 or "off" turns it off; a value that does not parse keeps the default. */
   maxPerCallUsd?: number | string | null;
-  /** An mppx client (Mppx.create from mppx/client) or any signer with createCredential(response): MPP charges are paid with it under the same ceilings. */
+  /** An mppx client (Mppx.create from mppx/client) or any signer with createCredential(response): MPP charges are paid with it while a ceiling is set; with every ceiling off and a wallet set, calls are paid through the x402 wallet alone. */
   mppClient?: { createCredential(response: Response): Promise<string> | string } | null;
   /** Ceiling on rolling 24-hour paid spend in USD (opt-in). */
   dailyLimitUsd?: number | null;

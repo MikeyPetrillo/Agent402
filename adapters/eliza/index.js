@@ -419,8 +419,9 @@ export const agent402Plugin = {
 /**
  * The plugin with an MPP signer bound to it: an mppx client (Mppx.create from
  * mppx/client) or any signer with createCredential(response). MPP charges are
- * then paid with it under the same ceilings as x402 (AGENT402_MAX_PER_CALL_USD
- * and AGENT402_DAILY_LIMIT_USD). Register it in place of agent402Plugin.
+ * paid with it while a ceiling is set (AGENT402_MAX_PER_CALL_USD, $5 by default,
+ * or AGENT402_DAILY_LIMIT_USD); with every ceiling off and a wallet set, calls
+ * are paid through the x402 wallet alone. Register it in place of agent402Plugin.
  */
 export function agent402PluginWith({ mppClient = null } = {}) {
   if (mppClient != null && typeof mppClient?.createCredential !== "function") throw new TypeError("[agent402-actions-plugin] mppClient must be an mppx client (Mppx.create from mppx/client) or a signer with createCredential(response)");

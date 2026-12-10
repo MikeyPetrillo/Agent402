@@ -11,7 +11,7 @@ instance) - the buy side of [Agentic Finance](https://agent402.tools/agentic-fin
 agents paying per request over x402 or MPP. **Resolve a task to a tool, then call it - with payment handled for
 you.** Free pure-CPU tools settle with a built-in proof-of-work (no wallet, zero
 dependencies); wallet-only tools settle through the `x402Client` and/or `mppClient` you
-provide (paid under your spending caps), or through a prepaid credits key. Results are cached, and every
+provide (held to your spending caps, $5 per call by default), through your payment `fetch` alone with the caps off, or through a prepaid credits key. Results are cached, and every
 send carries an `Idempotency-Key` that is stable per client and per operation, so
 a retried lost response replays the paid answer on the credits and proof-of-work
 paths (the wallet path is different: see "Retries and double charges").

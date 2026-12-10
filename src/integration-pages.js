@@ -85,7 +85,7 @@ export const ADAPTER_CONFIG = {
   ],
   worker: [
     { option: "walletKey", type: "string", desc: "A hex spending key that pays wallet-only tools over x402 (needs @x402/fetch, @x402/evm and viem).", example: `agent402Worker({ walletKey: process.env.AGENT402_WALLET_KEY })` },
-    { option: "mppClient", type: "Mppx", desc: "An mppx client (or any signer with createCredential) that pays MPP charges under the same ceilings, each priced from its challenge before the signer runs.", example: `agent402Worker({ mppClient })` },
+    { option: "mppClient", type: "Mppx", desc: "An mppx client (or any signer with createCredential) that pays MPP charges while a ceiling is set (the $5 per-call default included), each priced from its challenge before the signer runs; with every ceiling turned off and a wallet set, calls are paid through the x402 wallet alone.", example: `agent402Worker({ mppClient })` },
     { option: "maxPerCallUsd", type: "number | \"off\"", desc: "Refuse any single payment above this, checked on the payment that is signed (default 5).", example: `agent402Worker({ maxPerCallUsd: 0.05 })` },
     { option: "dailyLimitUsd", type: "number", desc: "Refuse once the worker's rolling 24-hour paid spend would pass this (opt-in).", example: `agent402Worker({ dailyLimitUsd: 1 })` },
     { option: "slugs", type: "string[]", desc: "Catalog tools to expose as their own functions (default: the flagship tools; [] for none).", example: `agent402Worker({ slugs: ["weather-current", "render"] })` },

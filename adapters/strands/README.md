@@ -104,6 +104,7 @@ this version requires). Under a cap, MPP charges are paid only through it,
 not through a payment `fetch`: each charge is priced from its challenge and
 checked against every cap before the signer runs. Pass `x402Client` and
 `mppClient` together to pay either wire under the same caps.
+Only a `tempo` or `evm` charge in a known dollar asset is paid this way; a session or another method is refused before anything is signed.
 
 ```js
 import { Mppx, evm, tempo } from "mppx/client";
