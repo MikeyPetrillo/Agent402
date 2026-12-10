@@ -192,9 +192,10 @@ try:
     ok(not _elsewhere_hits, f"the other origin got no request ({_elsewhere_hits})")
 
     # Spending caps without x402_client: x402_fetch pays a 402 this package
-    # does not read, so no cap could hold to what it signs. A capped paid call is
-    # refused before any payment is sent, whatever its 402 quotes (x402 or
-    # MPP), with an error that says to pass x402_client or turn the caps off.
+    # does not read. An x402-only 402 is refused before any payment is sent,
+    # with an error that says to pass x402_client or turn the caps off; a 402
+    # that names an MPP challenge is held to that challenge's own amount (and
+    # to every option it names).
     # With the caps off, x402_fetch alone pays (no unpaid read).
     from agent402_structured_tools import SpendingLimitError, DEFAULT_MAX_PER_CALL_USD, MAX_POW_DIFFICULTY  # noqa: E402
     _sent = []
@@ -229,11 +230,24 @@ try:
        f"no x402_client: with only daily_limit_usd set, a call quoting $0.002 is refused unpaid ({_err})")
     _quote.update(accepts=[], www=f'{_mpp_t("tempo", 0.002, _TEMPO_USDC_E, 4217)}, {_mpp_t("evm", 0.003, _USDC_BASE, 8453)}')
     _m = _Client(base_url=_seller_url, x402_fetch=_counting, max_per_call_usd=1)
+    ok(_m.call("quoted", {}).get("from") == "seller" and len(_sent) == 1 and [p[1] for p in _m._paid] == [0.003],
+       f"no x402_client: an MPP 402 (tempo and evm challenges) is priced at its dearest challenge, paid and counted ({_m._paid})")
+    _quote.update(www=_mpp_t("tempo", 2, _TEMPO_USDC_E, 4217))
     _err = _refusal(_m, "quoted")
-    ok(_no_client(_err) and not _sent and _m._paid == [], f"no x402_client: an MPP 402 quoting $0.003 under max_per_call_usd 1 is refused unpaid ({_err})")
-    # Control: with the caps off, the same MPP 402 goes to x402_fetch as is.
+    ok(_err is not None and _err.limit == "max_per_call_usd" and _err.price_usd == 2 and len(_sent) == 1, f"no x402_client: an MPP challenge asking $2 is refused under max_per_call_usd 1 ({_err})")
+    _quote.update(www=_mpp_t("tempo", 0.001, "0x" + "3" * 40, 4217))
+    _err = _refusal(_m, "quoted")
+    ok(_err is not None and _err.limit == "knownAsset" and len(_sent) == 1, f"no x402_client: an MPP challenge in an unknown currency is refused while a cap is set ({_err})")
+    _quote.update(accepts=[_accept_t(0.003)], www=_mpp_t("tempo", 0.003, _TEMPO_USDC_E, 4217))
+    _dm = _Client(base_url=_seller_url, x402_fetch=_counting, max_per_call_usd="off", daily_limit_usd=0.005)
+    _first = _dm.call("quoted", {})
+    _err = _refusal(_dm, "quoted")
+    ok(_first.get("from") == "seller" and _err is not None and _err.limit == "daily_limit_usd" and len(_sent) == 2 and [p[1] for p in _dm._paid] == [0.003],
+       f"no x402_client: daily_limit_usd 0.005 counts each MPP 402, $0.003 paid then the next $0.003 refused unpaid ({_err})")
+    # Control: with the caps off, an MPP 402 goes to x402_fetch as is.
+    _quote.update(accepts=[], www=_mpp_t("tempo", 50, "0x" + "3" * 40, 4217))
     _mo = _Client(base_url=_seller_url, x402_fetch=_counting, max_per_call_usd="off")
-    ok(_mo.call("quoted", {}).get("from") == "seller" and len(_sent) == 1 and _mo._paid == [],
+    ok(_mo.call("quoted", {}).get("from") == "seller" and len(_sent) == 3 and _mo._paid == [],
        f"control: with the caps off, x402_fetch pays the MPP 402 as is ({len(_sent)} sent)")
     del _sent[:]
     # An x402_client the SDK's HTTP side cannot drive: x402_fetch pays, held to
@@ -262,6 +276,14 @@ try:
     _quote.update(www=_mpp_t("tempo", 0.5, _TEMPO_USDC_E, 4217))
     _err = _refusal(_g2, "quoted")
     ok(_err is not None and _err.price_usd == 0.5 and len(_sent) == _n + 2, f"x402_client mode: an MPP-only 402 quoting $0.5 is refused under max_per_call_usd 0.1 before x402_fetch runs ({_err})")
+    # The MPP payment x402_fetch may make is held to its own challenge amount,
+    # not to the x402 quote beside it ($4, over the cap: the guard holds any
+    # x402 signing at signing).
+    _quote.update(accepts=[_accept_t(4)], www=_mpp_t("tempo", 0.05, _TEMPO_USDC_E, 4217))
+    _g3 = _Client(base_url=_seller_url, x402_fetch=_counting, max_per_call_usd=0.1, x402_client=_NoSign())
+    _n3 = len(_sent)
+    ok(_g3.call("quoted", {}).get("from") == "seller" and len(_sent) == _n3 + 1 and [p[1] for p in _g3._paid] == [0.05],
+       f"x402_client mode: an MPP payment is held to its own $0.05 challenge, not the $4 x402 quote ({_g3._paid})")
     _quote.update(www="")
     _quote.update(accepts=[], www="\n".join('Payment id="x", realm="' + "p" * 40000 + '"' for _ in range(2)))
     for _what, _c2 in (("with", _g2), ("without", _d)):
@@ -276,7 +298,7 @@ try:
              "f = lambda *a, **k: None\n"
              "_Client('http://127.0.0.1:9', f); _Client('http://127.0.0.1:9', f, daily_limit_usd=1); _Client('http://127.0.0.1:9', f, max_per_call_usd='off'); _Client('http://127.0.0.1:9')\n")
     _out = _sp_t.run([sys.executable, "-c", _code], capture_output=True, text=True, cwd=os.path.dirname(os.path.abspath(__file__)))
-    ok(_out.returncode == 0 and _out.stderr.count("paid calls are refused before any payment is sent") == 1 and "x402_client" in _out.stderr,
+    ok(_out.returncode == 0 and _out.stderr.count("an x402-only 402 is refused before any payment is sent") == 1 and "x402_client" in _out.stderr,
        f"the no-client notice is printed once per process ({_out.stderr.strip()[:200]})")
     _reads, _n = len(_unpaid_reads), len(_sent)
     _off = _Client(base_url=_seller_url, x402_fetch=_counting, max_per_call_usd="off")
