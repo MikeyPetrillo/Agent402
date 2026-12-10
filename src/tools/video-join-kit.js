@@ -381,7 +381,7 @@ export const VIDEO_JOIN_TOOLS = [
     modelBacked: true,
     description:
       `Join ${MIN_CLIPS} to ${MAX_CLIPS} H.264 MP4 clips (https URLs, such as the clips the video routes make) into one MP4, in order, with an optional voiceover and optional captions. The clips are joined without re-encoding, so the picture is unchanged; every clip must have the same picture size, each up to ${capText(CLIP_MAX_BYTES)} and ${capText(TOTAL_MAX_BYTES)} together, ${MAX_SECONDS} s at most in all. voiceover: text up to ${VOICE_MAX_CHARS} characters, spoken by the /api/tts-lite voice (model-backed; ${AI_VOICE_SENTENCE}), which replaces the clips' sound. captions: your own cues, or the voiceover's text spread over its length, as ${captionModes()}. Returns the MP4 as base64 with its length and size, up to ${capText(ANSWER_MAX_BYTES)} (a larger result answers 413). Joining alone is deterministic ffmpeg work; only the voiceover is model-backed. On x402 the payment settles only when the joined video is answered. ${SETTLE_FIRST_SENTENCE}`,
-    tags: ["video", "ffmpeg", "join", "concat", "merge-clips", "voiceover", "captions", "subtitles", "webvtt"],
+    tags: ["video", "ffmpeg", "concat", "merge-clips", "voiceover", "captions", "subtitles", "webvtt"],
     discovery: {
       bodyType: "json",
       input: { clips: EXAMPLE_CLIPS, captions: { mode: "vtt", cues: [{ start: 0, end: 2, text: "First clip" }, { start: 2, end: 4, text: "Second clip" }] } },
