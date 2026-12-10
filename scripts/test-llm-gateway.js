@@ -1002,7 +1002,13 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
 {
   const { costFor } = await import("../src/tools/llm-gateway-kit.js");
   ok(costFor("claude-opus-4") === ROW("anthropic/claude-opus"), "costFor resolves opus by prefix (bare name canonicalized)");
-  ok(costFor("openai/o3-pro-2026") === ROW("openai/o3-pro") && ROW("openai/o3-pro") !== ROW("openai/o3"), "longest prefix wins (o3-pro, not o3)");
+  // Read from whichever rows the table holds, never a named family (a retired
+  // model's row leaves the table): a row whose prefix extends another's.
+  {
+    const rows = modelCostRows();
+    const pair = rows.flatMap(([a]) => rows.filter(([b]) => b !== a && b.startsWith(a) && ROW(b) !== ROW(a)).map(([b]) => [a, b]))[0];
+    ok(Boolean(pair) && costFor(`${pair[1]}-2026`) === ROW(pair[1]) && costFor(`${pair[1]}-2026`) !== ROW(pair[0]), `longest prefix wins (${pair ? `${pair[1]}, not ${pair[0]}` : "no row extends another"})`);
+  }
   ok(costFor("acme/unknown-model") === null, "unknown family → null (callers fall back to the tier max_price bound)");
 
   const ascii = "The quick brown fox jumps over the lazy dog. ".repeat(1300); // ~58k chars
