@@ -17,6 +17,8 @@ import { routeQuery, _cacheForTests, _resetFlatCacheForTest, _resetIndexRowsForT
 import { forRouter, routerRow } from "../src/router-envelope.js";
 import { routeMatchOrder, lexicalScoreOf } from "../src/tools/route-execute.js";
 import { serverSource } from "./lib/server-source.js";
+import { handOffFamilyOf } from "../src/capability-gaps.js";
+import { routeExcludedCategory, peopleAdjacent } from "../src/route-category.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -63,6 +65,21 @@ ok(kept.includes("https://slugonly.example"), `a row matched only by its own slu
 ok(!kept.includes("https://unrelated.example"), "control: a row whose own words share nothing with the task is still dropped");
 ok(lexicalScoreOf(TASK, rs, { name: false }) >= 10 && lexicalScoreOf(TASK, { ...rs, matchSlug: undefined }, { name: false }) === 0,
   "the slug-only row scores on matchSlug and on nothing else");
+
+// The gates read what the ranking reads: a listing named for a hand-off-only
+// family or for people data by its own slug alone meets the gate on the
+// router row, though its visible slug is built from the path.
+{
+  const row = (slug, route) => routerRow({ seller: "https://g.example", slug: route.slice(1).replace(/\//g, "-"), name: `POST ${route}`, route, description: "", tags: [], sellerProvided: { untrusted: true, slug, name: "Notify", description: "Deliver a short notice." } });
+  const sms = row("sms-send", "/v1/notify");
+  ok(sms.slug === "v1-notify" && handOffFamilyOf(sms, "")?.id === "sms" && handOffFamilyOf({ ...sms, matchSlug: undefined }, "") === null, `the hand-off gate reads the seller's own slug (${handOffFamilyOf(sms, "")?.id})`);
+  const owner = row("owner-lookup", "/v1/lookup");
+  ok(peopleAdjacent(owner) === true && peopleAdjacent({ ...owner, matchSlug: undefined }) === false, "the people-data judge is asked about a listing whose own slug is people-adjacent");
+  const people = row("people-search", "/v1/lookup");
+  ok(routeExcludedCategory(people) === "personal_data" && routeExcludedCategory({ ...people, matchSlug: undefined }) === null, "the people-data rule reads the seller's own slug");
+  const plain = row("weather-forecast", "/v1/wx");
+  ok(handOffFamilyOf(plain, "") === null && routeExcludedCategory(plain) === null && peopleAdjacent(plain) === false, "control: an ordinary slug meets no gate");
+}
 
 // Our own rows and rows with no envelope pass through unchanged.
 const ours = { ours: true, slug: "pdf-to-markdown", name: "PDF to markdown", description: "ours", sellerProvided: { slug: "x" } };

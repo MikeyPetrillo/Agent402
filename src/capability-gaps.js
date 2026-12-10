@@ -665,6 +665,13 @@ export function handOffGap(query) {
  *  seller's: only they can ask for published figures (`onRequest` above). */
 export function handOffFamilyOf(row, request = "") {
   if (!row || typeof row !== "object") return null;
+  // A router row carries the seller's own slug as matchSlug (the ranking
+  // scores it, src/router-envelope.js): the gate reads it as well as the
+  // served slug, so a listing the ranking surfaces by its slug meets the gate.
+  if (typeof row.matchSlug === "string" && row.matchSlug && row.matchSlug !== row.slug) {
+    const { matchSlug, ...rest } = row;
+    return handOffFamilyOf(rest, request) || handOffFamilyOf({ ...rest, slug: matchSlug }, request);
+  }
   const slug = typeof row.slug === "string" ? row.slug : "", name = typeof row.name === "string" ? row.name : "";
   // Read once: a page labels hundreds of rows against every family.
   const readings = rowReadings(slug, name);
