@@ -908,6 +908,7 @@ import { OFFICIAL_SITE_TOOLS } from "./tools/official-site-kit.js";
 import { WEATHER_HAZARD_TOOLS } from "./tools/weather-hazard-kit.js";
 import { WEATHER_REPORT_TOOLS } from "./tools/weather-report-kit.js";
 import { BUNDLE_TOOLS } from "./tools/bundle-kit.js";
+import { SIGNAL_FEED_TOOLS } from "./tools/signal-feed-kit.js";
 import { errorCodeField } from "./stable-error-code.js";
 import { wholesaleIndex, wholesaleFamily, WHOLESALE_FAMILIES, WHOLESALE_WINDOW_HOURS } from "./wholesale.js";
 import * as analyticsDbModule from "./analytics-db.js";
@@ -1090,7 +1091,7 @@ import { spend as sharedSpend, refund as sharedRefund, sharedLimitEnabled } from
 import { x402SalesWindow, operatorSalesByToolAsync, operatorSalesByWalletAsync } from "./sales-ledger.js";
 import { createCardReversalHooks } from "./card-reversal-hooks.js";
 import { isOwnCreditsKey } from "./own-sales.js";
-import { topExternalPayersAsync, payerPaidDays, externalReturnRateAsync, answerDigestWindow, recordSale, relabelCreditsTax, externalSalesForSlugs, salesSummary, salesSummaryAsync, salesBySourceAsync, externalByNetwork, externalByNetworkAsync, salesLedgerReady, externalTempoPayments, lightningSales, lightningDailyRevenue, mppSales, cardSales, markCardChargeReversed, markCardDisputeClosed, decideSales, SWEEP_DISTINCT_TOOLS_PER_DAY, mppTxHashes, txFromPaymentResponse, tempoDailyRevenue, tempoDailyRecordingSince, proofFeed, externalDailyRevenue, feedbackByTool, badFeedback, mppLedgerRows, mppAgentsWeekly, mppAgentsThisWeek as mppAgentsThisWeekCount, salesLedgerFlush, salesCohorts, returningBuyersAsync, funnelLedgerAsync, FUNNEL_MAX_DAYS, payerHasPaidSale, salesLedgerLoaded, firstPaidSaleAfterAsync, scoreboardLedgerAsync, buyerScorecardAsync, firstRecordedTs, amendPrivateRailSaleNet, privateRailSaleCount, payerHasPrivateRailSale, privateRailSlugWindow, saleRepeatStats, salesLedgerFilePath, markAwsSalesInternal, awsMarkRequestOf, awsSalesPage } from "./sales-ledger.js";
+import { topExternalPayersAsync, payerPaidDays, externalReturnRateAsync, steadyExternalPayersAsync, answerDigestWindow, recordSale, relabelCreditsTax, externalSalesForSlugs, salesSummary, salesSummaryAsync, salesBySourceAsync, externalByNetwork, externalByNetworkAsync, salesLedgerReady, externalTempoPayments, lightningSales, lightningDailyRevenue, mppSales, cardSales, markCardChargeReversed, markCardDisputeClosed, decideSales, SWEEP_DISTINCT_TOOLS_PER_DAY, mppTxHashes, txFromPaymentResponse, tempoDailyRevenue, tempoDailyRecordingSince, proofFeed, externalDailyRevenue, feedbackByTool, badFeedback, mppLedgerRows, mppAgentsWeekly, mppAgentsThisWeek as mppAgentsThisWeekCount, salesLedgerFlush, salesCohorts, returningBuyersAsync, funnelLedgerAsync, FUNNEL_MAX_DAYS, payerHasPaidSale, salesLedgerLoaded, firstPaidSaleAfterAsync, scoreboardLedgerAsync, buyerScorecardAsync, firstRecordedTs, amendPrivateRailSaleNet, privateRailSaleCount, payerHasPrivateRailSale, privateRailSlugWindow, saleRepeatStats, salesLedgerFilePath, markAwsSalesInternal, awsMarkRequestOf, awsSalesPage } from "./sales-ledger.js";
 import { correctServerLedger, summaryOf as saleRepeatsSummary } from "./sale-repeats-correction.js";
 import { createScorecard, scorecardBody, scorecardPage, sampleOk as scorecardSampleOk, scorecardNetworkKey, SCORECARD_MONTHS, SCORECARD_MIN_GROUP, SCORECARD_SAMPLES, scorecardPublishesTx } from "./scorecard.js";
 import { reconcileSettlements } from "./settlement-reconcile.js";
@@ -1118,7 +1119,7 @@ const JUDGE_TOOLS_ENABLED = judgeEnabled() ? JUDGE_TOOLS : [];
 // status probe's mark) or a payer that is one of our wallets. Stats only.
 const decideOwnTraffic = (req) => isSyntheticRequest(req) || isOwnWallet(payerFromRequest(req)) || isOwnWallet(req?.mppTempoSender);
 const DECIDE_TOOLS_ENABLED = decideEnabled() && decideLedger() ? buildDecideTools({ getCatalog: () => CATALOG, ledger: decideLedger(), isOwnTraffic: decideOwnTraffic }) : [];
-const ALL_KIT = [...KIT, ...KIT2, ...SEARCH_TOOLS, ...PDF_TOOLS, ...PDF_SUMMARIZE_TOOLS, ...SUMMARIZE_TOOLS, ...SECOND_OPINION_TOOLS, ...IMAGE_DESCRIBE_TOOLS, ...DEMAND_TOOLS, ...MEDIA_TOOLS, ...BROWSER_MEASURE_TOOLS, ...BROWSER_SESSION_TOOLS, ...GOV_TOOLS, ...OCR_TOOLS, ...AGENT_TOOLS, ...BARCODE_TOOLS, ...DATA_TOOLS, ...HOLIDAY_TOOLS, ...VALIDATE_MORE_TOOLS, ...IMAGE_TOOLS, ...X402_TOOLS, ...B20_TOOLS, ...UTIL_TOOLS, ...API_TOOLS, ...MACRO_TOOLS, ...EDGAR_TOOLS, ...FINANCE_TOOLS, ...CRYPTO_TOOLS, ...NETWORK_TOOLS, ...NETWORK_TOOLS2, ...DOMAIN_AVAILABILITY_TOOLS, ...HTML_TOOLS, ...COMPRESSION_TOOLS, ...STATS_TOOLS, ...FORECAST_TOOLS, ...FINANCE_MATH_TOOLS, ...CHAIN_TOOLS, ...CONTRACT_TOOLS, ...ENRICH_TOOLS, ...LICENSED_MEDIA_TOOLS, ...LAUNCH_CHECK_TOOLS, ...OFFICIAL_SITE_TOOLS, ...WEB_TOOLS, ...PRICE_FEED_TOOLS, ...DEX_TOOLS, ...STOCK_TOKEN_TOOLS, ...PREDICTION_MARKET_TOOLS, ...MEV_AND_L2_TOOLS, ...ONCHAIN_IDENTITY_TOOLS, ...NFT_MARKET_TOOLS, ...WEATHER_TOOLS, ...WEATHER_PROBABILITY_TOOLS, ...WEATHER_PLAN_TOOLS, ...WEATHER_ENERGY_TOOLS, ...WEATHER_HAZARD_TOOLS, ...WEATHER_REPORT_TOOLS, ...WEATHER_CALC_TOOLS, ...DATE_TIME_TOOLS, ...PARSE_TOOLS, ...TEXT_ANALYSIS_TOOLS, ...VALIDATION_TOOLS, ...CRYPTO_HASH_TOOLS, ...CALENDAR_TOOLS, ...LLM_TOOLS, ...GATEWAY_TOOLS_ENABLED, ...RESEARCH_DEEP_TOOLS, ...DOSSIER_TOOLS, ...FUND_TOOLS, ...DOMAIN_AUDIT_TOOLS, ...RECALL_TOOLS, ...CONTRACTOR_TOOLS, ...IPO_TOOLS, ...INSIDER_TOOLS, ...TOKEN_RISK_TOOLS, ...TOKEN_SAFETY_TOOLS, ...IMAGE_GEN_TOOLS, ...TTS_TOOLS, ...STT_TOOLS, ...EMBED_TOOLS, ...MODERATE_TOOLS, ...CDP_TOOLS, ...USAGE_TOOLS, ...AUDIT_TOOLS, ...CAPTCHA_TOOLS, ...SQL_GUARD_TOOLS, ...ACTION_GATE_TOOLS, ...DERIVATIVES_TOOLS, ...SOLANA_INTEL_TOOLS, ...X_DATA_TOOLS_ENABLED, ...B2B_ENRICH_TOOLS_ENABLED, ...CRAWL_TOOLS, ...CRYPTO_SIGNALS_TOOLS, ...CRYPTO_SCREENS_TOOLS, ...LENDING_TOOLS, ...CVE_TOOLS, ...MCP_PACKAGE_TOOLS, ...CRYPTO_MARKETS_TOOLS, ...ALCHEMY_DATA_TOOLS, ...TOKEN_TRADERS_TOOLS, ...WALLET_PORTFOLIO_TOOLS, ...IMAGES_FAST_TOOLS, ...TOKEN_BRIEF_TOOLS, ...TICKER_PACK_TOOLS, ...FILING_WATCH_TOOLS, ...LLM_CONTEXT_TOOLS, ...LINKEDIN_TOOLS, ...ATTEST_TOOLS, ...SANCTIONS_TOOLS, ...FEEDBACK_TOOLS, ...PRICE_WEBHOOK_TOOLS, ...COIN_ALERT_TOOLS, ...CHAIN_RPC_TOOLS, ...JUDGE_TOOLS_ENABLED, ...LOOP_GATE_TOOLS, ...DECIDE_TOOLS_ENABLED, ...PAGE_CHANGE_TOOLS, ...EMAIL_GUARD_TOOLS, ...DUB_TOOLS, ...REDACT_CHAT_TOOLS, ...OFFICE_TOOLS, ...SITE_FROM_DATA_TOOLS, ...BUNDLE_TOOLS, ...CRAWL_LARGE_TOOLS, ...upstreamKeyFixtureTools()];
+const ALL_KIT = [...KIT, ...KIT2, ...SEARCH_TOOLS, ...PDF_TOOLS, ...PDF_SUMMARIZE_TOOLS, ...SUMMARIZE_TOOLS, ...SECOND_OPINION_TOOLS, ...IMAGE_DESCRIBE_TOOLS, ...DEMAND_TOOLS, ...MEDIA_TOOLS, ...BROWSER_MEASURE_TOOLS, ...BROWSER_SESSION_TOOLS, ...GOV_TOOLS, ...OCR_TOOLS, ...AGENT_TOOLS, ...BARCODE_TOOLS, ...DATA_TOOLS, ...HOLIDAY_TOOLS, ...VALIDATE_MORE_TOOLS, ...IMAGE_TOOLS, ...X402_TOOLS, ...B20_TOOLS, ...UTIL_TOOLS, ...API_TOOLS, ...MACRO_TOOLS, ...EDGAR_TOOLS, ...FINANCE_TOOLS, ...CRYPTO_TOOLS, ...NETWORK_TOOLS, ...NETWORK_TOOLS2, ...DOMAIN_AVAILABILITY_TOOLS, ...HTML_TOOLS, ...COMPRESSION_TOOLS, ...STATS_TOOLS, ...FORECAST_TOOLS, ...FINANCE_MATH_TOOLS, ...CHAIN_TOOLS, ...CONTRACT_TOOLS, ...ENRICH_TOOLS, ...LICENSED_MEDIA_TOOLS, ...LAUNCH_CHECK_TOOLS, ...OFFICIAL_SITE_TOOLS, ...WEB_TOOLS, ...PRICE_FEED_TOOLS, ...DEX_TOOLS, ...STOCK_TOKEN_TOOLS, ...PREDICTION_MARKET_TOOLS, ...MEV_AND_L2_TOOLS, ...ONCHAIN_IDENTITY_TOOLS, ...NFT_MARKET_TOOLS, ...WEATHER_TOOLS, ...WEATHER_PROBABILITY_TOOLS, ...WEATHER_PLAN_TOOLS, ...WEATHER_ENERGY_TOOLS, ...WEATHER_HAZARD_TOOLS, ...WEATHER_REPORT_TOOLS, ...WEATHER_CALC_TOOLS, ...DATE_TIME_TOOLS, ...PARSE_TOOLS, ...TEXT_ANALYSIS_TOOLS, ...VALIDATION_TOOLS, ...CRYPTO_HASH_TOOLS, ...CALENDAR_TOOLS, ...LLM_TOOLS, ...GATEWAY_TOOLS_ENABLED, ...RESEARCH_DEEP_TOOLS, ...DOSSIER_TOOLS, ...FUND_TOOLS, ...DOMAIN_AUDIT_TOOLS, ...RECALL_TOOLS, ...CONTRACTOR_TOOLS, ...IPO_TOOLS, ...INSIDER_TOOLS, ...TOKEN_RISK_TOOLS, ...TOKEN_SAFETY_TOOLS, ...IMAGE_GEN_TOOLS, ...TTS_TOOLS, ...STT_TOOLS, ...EMBED_TOOLS, ...MODERATE_TOOLS, ...CDP_TOOLS, ...USAGE_TOOLS, ...AUDIT_TOOLS, ...CAPTCHA_TOOLS, ...SQL_GUARD_TOOLS, ...ACTION_GATE_TOOLS, ...DERIVATIVES_TOOLS, ...SOLANA_INTEL_TOOLS, ...X_DATA_TOOLS_ENABLED, ...B2B_ENRICH_TOOLS_ENABLED, ...CRAWL_TOOLS, ...CRYPTO_SIGNALS_TOOLS, ...CRYPTO_SCREENS_TOOLS, ...LENDING_TOOLS, ...CVE_TOOLS, ...MCP_PACKAGE_TOOLS, ...CRYPTO_MARKETS_TOOLS, ...ALCHEMY_DATA_TOOLS, ...TOKEN_TRADERS_TOOLS, ...WALLET_PORTFOLIO_TOOLS, ...IMAGES_FAST_TOOLS, ...TOKEN_BRIEF_TOOLS, ...TICKER_PACK_TOOLS, ...FILING_WATCH_TOOLS, ...LLM_CONTEXT_TOOLS, ...LINKEDIN_TOOLS, ...ATTEST_TOOLS, ...SANCTIONS_TOOLS, ...FEEDBACK_TOOLS, ...PRICE_WEBHOOK_TOOLS, ...COIN_ALERT_TOOLS, ...CHAIN_RPC_TOOLS, ...JUDGE_TOOLS_ENABLED, ...LOOP_GATE_TOOLS, ...DECIDE_TOOLS_ENABLED, ...PAGE_CHANGE_TOOLS, ...EMAIL_GUARD_TOOLS, ...DUB_TOOLS, ...REDACT_CHAT_TOOLS, ...OFFICE_TOOLS, ...SITE_FROM_DATA_TOOLS, ...BUNDLE_TOOLS, ...SIGNAL_FEED_TOOLS, ...CRAWL_LARGE_TOOLS, ...upstreamKeyFixtureTools()];
 // House style on every report tier's output (agents, card buyers, monitors
 // all reach the same handler object): no em or en dashes in what a person
 // reads. Wrapped in place so _premiumHandlers below sees the wrapped one.
@@ -4613,7 +4614,7 @@ const LARGE_BODY_ROUTES = [
   ["/api/html-frames", 12 * MB], ["/v1/images/edits", 34 * MB], ["/v1/pro/images/edits", 34 * MB], ["/api/image-animate", 9 * MB], ["/api/image-animate-clip", 9 * MB],
   // onchain-sql takes SQL to 60,000 characters (SQL_MAX_CHARS), which JSON
   // escaping can double on the wire past the global 100 KB parser.
-  ["/api/onchain-sql", 256 * 1024],
+  ["/api/onchain-sql", 256 * 1024], ["/api/onchain-sql-lean", 256 * 1024],
   // The Office builders take 100,000 characters of text or 50,000 cells
   // (OFFICE_LIMITS.requestBytes), past the global parser once JSON-escaped.
   ["/api/xlsx-create", 2 * MB], ["/api/docx-create", 2 * MB], ["/api/pptx-create", 2 * MB],
@@ -4692,7 +4693,7 @@ for (const [twin, limit] of REFERRAL_LARGE_BODY_ROUTES) app.use(twin, unlessBody
 app.use("/api/html-frames", unlessBodyUnread(express.json({ limit: "12mb", inflate: false })));
 // onchain-sql: a 60,000-character query is up to 120 KB once JSON-escaped;
 // the handler's own cap (SQL_MAX_CHARS) checks the text again.
-app.use(["/api/onchain-sql"], unlessBodyUnread(express.json({ limit: "256kb", inflate: false })));
+app.use(["/api/onchain-sql", "/api/onchain-sql-lean"], unlessBodyUnread(express.json({ limit: "256kb", inflate: false })));
 // Office builders: the caps in OFFICE_LIMITS are checked again by each handler.
 app.use(["/api/xlsx-create", "/api/docx-create", "/api/pptx-create"], unlessBodyUnread(express.json({ limit: "2mb", inflate: false })));
 // name-records: the handler checks the image's base64 and its 4 MB cap again.
@@ -5950,6 +5951,17 @@ app.get("/__operator/revenue.json", revenueApi.operatorHandler);
 app.get("/__operator/revenue-by-source.json", (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
   return revenueApi.bySourceHandler(req, res);
+});
+// Steady outside buyers (operator only, never public): outside wallets that
+// paid on at least two distinct days in each of the last two weeks, in all
+// and by rail (src/sales-ledger.js steadyExternalPayers). `weeks` (1-8) and
+// `minDays` (1-7) may be set on the query.
+app.get("/__operator/steady-buyers.json", async (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  res.set("Cache-Control", "private, no-store");
+  try {
+    res.json(await steadyExternalPayersAsync({ weeks: req.query.weeks, minDays: req.query.minDays }));
+  } catch { res.status(500).json({ error: "steady buyers unavailable" }); }
 });
 app.get("/__operator/revenue-by-source", async (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);

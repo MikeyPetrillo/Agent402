@@ -1558,6 +1558,57 @@ export function externalReturnRateAsync({ days = 60, minPaidDays = 3, now = Date
 /** The same, in one turn (tests and small ledgers). */
 export function externalReturnRate({ days = 60, minPaidDays = 3, now = Date.now() } = {}) { return runSteps(externalReturnRateSteps({ days, minPaidDays, now })); }
 
+// Steady outside buyers (operator only, never public): outside wallets that
+// paid on at least `minDays` distinct UTC days in EACH of the last `weeks`
+// seven-day windows, counted over every rail together and per rail (the
+// settlement network, or the wire for a sale with none). Our own wallets are
+// left out by address as well as by the internal mark. Read a page at a time
+// (one row per payer, day and network), like the return rate above.
+const qPayerDayNetworkPage = db.prepare(`
+  SELECT DISTINCT payer, CAST(ts / 86400000 AS INTEGER) AS day, CAST((? - ts) / 604800000 AS INTEGER) AS week, network, rail
+  ${WINDOW_PAGE} AND internal = 0 AND rail IN ${PAYING_RAILS_SQL} AND payer IS NOT NULL AND ts <= ?`);
+// A rail's key: the friendly chain name (every Solana network reads solana,
+// every Stellar network stellar), else the network as recorded.
+const steadyRailKey = (network) => { const c = String(canonRail(network)); return /^solana:/i.test(c) ? "solana" : /^stellar:/i.test(c) ? "stellar" : /^algorand:/i.test(c) ? "algorand" : c; };
+function* steadyExternalPayersSteps({ weeks = 2, minDays = 2, now = Date.now() } = {}) {
+  const w = Math.max(1, Math.min(8, Math.floor(Number(weeks) || 2)));
+  const need = Math.max(1, Math.min(7, Math.floor(Number(minDays) || 2)));
+  const since = now - w * 7 * 86_400_000;
+  // payer -> rail key ("all" or a rail) -> week index (0 = the latest) -> days
+  const seen = new Map();
+  const note = (payer, key, week, day) => {
+    let byKey = seen.get(payer);
+    if (!byKey) seen.set(payer, (byKey = new Map()));
+    let weeksOf = byKey.get(key);
+    if (!weeksOf) byKey.set(key, (weeksOf = Array.from({ length: w }, () => new Set())));
+    weeksOf[week].add(day);
+  };
+  yield* windowPages(since, (a, b) => {
+    // Each sale is placed in its week by its own time (week 0 ends now).
+    for (const r of qPayerDayNetworkPage.all(now, a, b, since, now)) {
+      if (BURNERS.has(r.payer) || BURNERS.has(String(r.payer).toLowerCase())) continue;
+      const k = Math.max(0, Math.min(w - 1, Number(r.week)));
+      note(r.payer, "all", k, r.day);
+      note(r.payer, steadyRailKey(r.network || r.rail), k, r.day);
+    }
+  });
+  let steady = 0;
+  const byRail = {};
+  for (const byKey of seen.values()) {
+    for (const [key, weeksOf] of byKey) {
+      if (!weeksOf.every((days) => days.size >= need)) continue;
+      if (key === "all") steady++;
+      else byRail[key] = (byRail[key] || 0) + 1;
+    }
+  }
+  return { weeks: w, minDaysPerWeek: need, windowEnd: new Date(now).toISOString(), steadyPayers: steady, byRail: Object.fromEntries(Object.entries(byRail).sort(([a], [b]) => (a < b ? -1 : 1))), payersSeen: seen.size };
+}
+/** Outside wallets that paid on `minDays`+ distinct days in each of the last
+ *  `weeks` weeks, in all and by rail (operator only), spread over turns. */
+export function steadyExternalPayersAsync(opts = {}) { return runStepsAsync(steadyExternalPayersSteps(opts)); }
+/** The same, in one turn (tests and small ledgers). */
+export function steadyExternalPayers(opts = {}) { return runSteps(steadyExternalPayersSteps(opts)); }
+
 // Returning grant holders (the first-call allowance's operator figure): for
 // each (payer, grant time) pair, the first outside paid sale strictly after
 // the grant. One query per chunk of pairs, never one per wallet. Each pair is

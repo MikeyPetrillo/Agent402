@@ -1,0 +1,106 @@
+# The repeat-use tools bought once a day (src/repeat-use-tools.js): each one
+# is bought from production with the CI burner, on Base, and its answer read
+# against its published example (scripts/repeat-use-check.js). A degraded
+# answer (null or missing where the example has data, an empty array where it
+# has rows, a changed type), an error or an unsettled payment opens ONE issue
+# with fixed text; the next clean run closes it. Which tool and field stays in
+# the run log.
+#
+# Spend: each buy is signed under its own list price, and the run under the
+# repo variable REPEAT_USE_CHECK_MAX_USD (unset: the script's default); a plan
+# over it is refused whole before anything is signed. Schedule and dispatch
+# only, never on a push.
+name: Repeat-use tools paid check (daily)
+
+on:
+  schedule:
+    - cron: "43 15 * * *"
+  workflow_dispatch:
+
+# The job that installs packages and runs their code holds no GitHub token;
+# the page job, which installs nothing, holds issues: write.
+permissions:
+  contents: read
+
+concurrency:
+  group: repeat-use-check
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      exit: ${{ steps.check.outputs.exit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: main
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Install dependencies (secretless)
+        # No secret is in scope here, and dependency lifecycle scripts are skipped.
+        env:
+          UPSTREAM_COSTS_JSON: ""
+        run: npm ci --ignore-scripts
+      - name: Buy each repeat-use tool once and read its answer
+        id: check
+        # The wallet and heartbeat secrets are scoped to this step only.
+        env:
+          TARGET_URL: https://agent402.tools
+          BURNER_KEY: ${{ secrets.BURNER_KEY }}
+          POW_SECRET: ${{ secrets.POW_SECRET }}
+          REPEAT_USE_CHECK_MAX_USD: ${{ vars.REPEAT_USE_CHECK_MAX_USD }}
+        run: |
+          set +e
+          if [ -z "$BURNER_KEY" ]; then echo "no BURNER_KEY: nothing bought"; echo "exit=noconfig" >> "$GITHUB_OUTPUT"; exit 0; fi
+          echo "::add-mask::$BURNER_KEY"
+          node scripts/repeat-use-check.js
+          echo "exit=$?" >> "$GITHUB_OUTPUT"
+          exit 0
+
+  # Files the issue. No install and no package code: a fresh checkout without
+  # stored credentials, the runner's own node and gh, and the check's result
+  # from its job output, read against the values it can take.
+  page:
+    needs: check
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: main
+      - name: Adopt an open issue filed under a previous title
+        continue-on-error: true
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/adopt-issue-titles.js
+
+      - name: Page (open / update / close the issue)
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHECK_EXIT: ${{ needs.check.outputs.exit }}
+        run: |
+          RESULT="$CHECK_EXIT"
+          case "$RESULT" in noconfig) echo "no burner configured: nothing to page"; exit 0 ;; ''|*[!0-9]*) RESULT="unread" ;; esac
+          TITLE="Scheduled check needs review: repeat-use-tools"
+          find_issue() { ISSUE_TITLE="$1" ISSUE_OWNER="${GITHUB_REPOSITORY%%/*}" gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$1\"" --json number,title,author --jq '[.[] | select(.title == env.ISSUE_TITLE) | select((.author.login // "" | ascii_downcase) as $a | $a == "github-actions[bot]" or $a == "app/github-actions" or $a == (env.ISSUE_OWNER | ascii_downcase))][0].number // empty'; }
+          OPEN=$(find_issue "$TITLE")
+          if [ "$RESULT" != "0" ]; then
+            if [ -n "$OPEN" ]; then
+              gh issue comment "$OPEN" --repo "$GITHUB_REPOSITORY" --body "Still needs review at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            else
+              node scripts/check-issue.js --title "$TITLE" --trust-owner
+            fi
+          elif [ -n "$OPEN" ]; then
+            gh issue close "$OPEN" --repo "$GITHUB_REPOSITORY" --comment "Closed by the scheduled check at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          fi
