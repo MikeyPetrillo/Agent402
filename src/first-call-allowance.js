@@ -380,7 +380,19 @@ export function allowancePaymentKey(network, from, nonce) {
 function paymentKeyOfCtx(ctx) {
   const p = ctx?.paymentPayload;
   const auth = p?.payload?.authorization;
-  return allowancePaymentKey(p?.accepted?.network ?? p?.network ?? ctx?.requirements?.network, auth?.from, auth?.nonce);
+  const network = p?.accepted?.network ?? p?.network ?? ctx?.requirements?.network;
+  return allowancePaymentKey(network, auth?.from, auth?.nonce) || x402DigestKeyOf(network, p?.payload);
+}
+/** A non-EVM x402 payment's key (Solana, Stellar, Algorand: no EIP-3009
+ *  nonce): the network and a digest of the signed payload, which commits to
+ *  the payment's own transaction. Null for an EVM network or no payload. */
+export function x402DigestKeyOf(network, inner) {
+  const n = String(network || "").toLowerCase();
+  if (!n || n.startsWith("eip155:") || !inner || typeof inner !== "object") return null;
+  let text;
+  try { text = JSON.stringify(inner); } catch { return null; }
+  if (typeof text !== "string" || text.length < 2) return null;
+  return `${n}|d:${createHash("sha256").update(text).digest("hex").slice(0, 32)}`;
 }
 function pruneClaims(now) {
   for (const [k, a] of claimsByPayment) if (now - a.claimedAt > CLAIM_TTL_MS) claimsByPayment.delete(k);
@@ -502,7 +514,7 @@ export async function claimFirstCallAllowance(req, res, def, { ip = null, synthe
 export function attachGrant(req, res, a, { field, value }) {
   store(req, a);
   pruneClaims(Number.isFinite(a.claimedAt) ? a.claimedAt : Date.now());
-  claimsByPayment.set(a.paymentKey, a);
+  if (a.paymentKey) claimsByPayment.set(a.paymentKey, a);
   // No receipt on a served grant: nothing settled. Dropped at the source so
   // no reader of the header can mistake the call for a settlement.
   const origSetHeader = res.setHeader;
@@ -565,6 +577,10 @@ export function allowanceSettleDecision(ctx) {
   const key = paymentKeyOfCtx(ctx);
   let a = key ? claimsByPayment.get(key) || null : null;
   if (!a && !key) a = allowanceOf(ctx?.transportContext?.request?.adapter?.req);
+  // A sponsored first call (src/sponsored-listing.js) held on this request is
+  // skipped even when its payment's key reads differently here: its answer
+  // already says nothing was taken from the buyer.
+  if (!a) { const held = allowanceOf(ctx?.transportContext?.request?.adapter?.req); if (held?.kind === "sponsored" && held.state === "claimed" && !held.waive) a = held; }
   if (!a || a.state !== "claimed") return undefined;
   // A different request carrying the same signed payment (refused upstream by
   // the idempotency and replay claims, so not expected here) settles as usual:

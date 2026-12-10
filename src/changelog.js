@@ -16,6 +16,7 @@ import { svmStructureMode } from "./svm-structure-check.js";
 import { postQuantumPublished } from "./receipt-post-quantum.js";
 import { lightningAnyEnabled } from "./lightning-config.js";
 import { contractorReportEnabled } from "./contractor-report-switch.js";
+import { sponsoredListingsEnabled } from "./sponsored-switch.js";
 import { coinAlertsEnabled } from "./coin-alert-switch.js";
 import { rugcheckEnabled } from "./rugcheck-switch.js";
 import { heicDecodeEnabled } from "./heic-switch.js";
@@ -78,6 +79,15 @@ const WEBHOOK_PER_WALLET = priceWebhookMaxPerRegistrant();
 // the feed show it only while that function reads true (CHANGELOG.md scopes
 // the same item to a server that sets the switch).
 const ENTRIES = [
+  {
+    date: "2026-12-10",
+    title: "Ads in tool search",
+    shownWhen: sponsoredListingsEnabled,
+    items: [
+      "Search: On a server with `SPONSORED_LISTINGS=on`, /api/find, /.well-known/search, catalog.search, catalog.find and the /search page may show one ad in its own `sponsored` list after the results, labeled Ad with the sponsor's name; results and their order never change, and `sponsored=off` (or `sponsored: false`) leaves ads out. About ads: /sponsored.",
+      "Search: On a server with `SPONSORED_LISTINGS=on`, an ad's offer is a free first call to its tool for a wallet or credits key that has not called it, on x402 (EVM, Solana, Stellar, Algorand), a Tempo payment the server sends, or credits: the payment is checked and never taken, and nothing is sent to the buyer. The offer names the rails it is not honored on, with the reason.",
+    ],
+  },
   {
     date: "2026-12-10",
     title: "Seller directory names",

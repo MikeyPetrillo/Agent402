@@ -7038,7 +7038,7 @@ app.get("/__operator/sponsored.json", async (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
   res.set("Cache-Control", "no-store");
   try { await sponsorStoreOf().refresh(); } catch (e) { return res.status(503).json({ error: redactSecrets(String(e?.message || e)).slice(0, 200) }); }
-  res.json(sponsoredReport(sponsorStoreOf()));
+  res.json(await sponsoredReport(sponsorStoreOf()));
 });
 app.post("/__operator/sponsored/create", express.json({ limit: "8kb" }), async (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
@@ -13105,8 +13105,17 @@ if (!FREE_MODE) {
     if (!def || !sponsoredListingsEnabled() || !ownTrue(req, "__a402Dispatched")) return next();
     if (res.getHeader("X-Pow-Accepted") || res.getHeader("X-Trial-Accepted")) return next();
     if (sponsorRefusal(def)) return next();
-    const calledTool = (payer, slug) => { const rows = payerSalesOfTool(String(payer).toLowerCase(), slug, { fromMs: 0, toMs: Date.now() + 60_000, limit: 1 }); return rows === null || rows.length > 0; };
-    const a = await claimSponsoredFirstCall(req, res, def, { store: sponsorStoreOf(), synthetic: isSyntheticRequest(req), calledBefore: calledTool });
+    // Has this buyer called the tool (any rail it was booked on)? A rail-prefixed
+    // signer is read with and without its prefix; an unreadable ledger reads yes.
+    const calledTool = (payer, slug) => {
+      const p = String(payer);
+      for (const id of new Set([p, p.replace(/^(?:svm|avm|stellar):/, "")])) {
+        const rows = payerSalesOfTool(id, slug, { fromMs: 0, toMs: Date.now() + 60_000, limit: 1 });
+        if (rows === null || rows.length > 0) return true;
+      }
+      return false;
+    };
+    const a = await claimSponsoredFirstCall(req, res, def, { store: sponsorStoreOf(), synthetic: isSyntheticRequest(req), calledBefore: calledTool, nonEvmPayer: nonEvmPayerFromRequest });
     if (a?.granted) onResponseEnd(req, res, () => { void finishSponsoredFirstCall(req, { store: sponsorStoreOf() }).catch(() => {}); });
     next();
   });

@@ -35,6 +35,7 @@
 // stateful session/channel protocol (TIP-1034, for pay-per-token streaming)
 // — deliberately out of scope here; see the approved plan.
 import { AsyncLocalStorage } from "node:async_hooks";
+import { chargeWaived } from "./charge-waiver.js";
 import { randomBytes } from "node:crypto";
 import { mppProblem, markMppProblem, sendMppProblem } from "./mpp-problem.js";
 import { installPushRefusalBody } from "./push-refusal-body.js";
@@ -2789,7 +2790,8 @@ export function createTempoGate({ validate = validateTempoCredential, broadcast 
       }
       // A gateway cache hit repeats an answer someone already paid for, and is
       // free on every rail: never broadcast, and release the credential unused.
-      if (req.gatewayCacheHit === true) {
+      // A sponsored first call (src/charge-waiver.js) is free the same way.
+      if (req.gatewayCacheHit === true || chargeWaived(req)) {
         restore();
         replay();
         releaseReplay();

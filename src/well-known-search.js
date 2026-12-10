@@ -167,7 +167,7 @@ export function searchMarkdownOf(answer) {
   // The ad after the organic list, under its own heading, label first.
   for (const ad of Array.isArray(answer.sponsored) ? answer.sponsored : []) {
     lines.push("", "## Ad (paid placement)", "");
-    lines.push(`- **${mdText(ad.label)}.** **${mdText(ad.name)}** (${mdCode(ad.slug)}), ${mdText(ad.price)}, first call free for a new wallet (once per wallet, x402 EVM), ${mdCode(ad.route)}`);
+    lines.push(`- **${mdText(ad.label)}.** **${mdText(ad.name)}** (${mdCode(ad.slug)}), ${mdText(ad.price)}, first call free for a new wallet or credits key (once each; rails in the offer), ${mdCode(ad.route)}`);
     lines.push(`  ${mdText(ad.disclosure)} About ads: ${mdText(answer.sponsoredPolicy)}`);
   }
   return `${lines.join("\n")}\n`;

@@ -50,7 +50,10 @@
 import { randomBytes, createHash } from "node:crypto";
 import { createJsonDocument, SKIP_UPDATE } from "./json-document.js";
 import { stateDbEnabled, records } from "./state-db.js";
-import { allowanceOf, attachGrant, detachGrant, grantPaymentOf, isOwnGrantPayer, shareBlocksGrant } from "./first-call-allowance.js";
+import { allowanceOf, attachGrant, detachGrant, grantPaymentOf, isOwnGrantPayer, shareBlocksGrant, x402DigestKeyOf } from "./first-call-allowance.js";
+import { paymentHeaderOf } from "./payer.js";
+import { decodePaymentHeader } from "./payment-header.js";
+import { OFFER_HEADER, OFFER_HEADER_VALUE } from "./charge-waiver.js";
 import { hasLastingEffect } from "./hangup-forgiveness.js";
 import { isLongRunningSlug } from "./composite-spend-guard.js";
 import { asyncProfileOf } from "./slow-routes.js";
@@ -61,13 +64,14 @@ import { handlerInputOf } from "./handler-input.js";
 import { NC_TAXABLE_SLUGS } from "./nc-sales-tax.js";
 import { resaleClearanceRefusal, resaleRefusedReason } from "./resale-terms.js";
 import { usdFigure } from "./price-usd.js";
+import { getSharedRedisClient } from "./shared-limit.js";
+import { keyOf, OP_MS } from "./shared-limits.js";
 import { sponsoredListingsEnabled, AD_LABEL, SPONSORED_POLICY_PATH, ADVERTISING_TERMS_PATH, sponsoredOptOut } from "./sponsored-switch.js";
 
 export const SPONSORED_SWITCH = "SPONSORED_LISTINGS";
 export { sponsoredListingsEnabled, AD_LABEL, SPONSORED_POLICY_PATH, ADVERTISING_TERMS_PATH, sponsoredOptOut };
 export const OFFER_KIND = "first-call";
-export const OFFER_HEADER = "X-Agent402-Offer";
-export const OFFER_HEADER_VALUE = "sponsored-first-call";
+export { OFFER_HEADER, OFFER_HEADER_VALUE };
 export const OFFER_BODY_FIELD = "sponsoredOffer";
 /** The fee on each redemption, in basis points of the call's list price. */
 export const FEE_BPS = 5_000;
@@ -79,8 +83,19 @@ export const CLAIM_TTL_MS = 30 * 60_000;
 export const BALANCE_READ_MS = 1_000;
 export const DOC_NAME = "sponsored-listings";
 export const REDEMPTION_COLLECTION = "sponsored-first-call";
-/** Rails a sponsored first call is honored on. */
-export const OFFER_RAILS = Object.freeze(["x402-evm-exact"]);
+/** Rails a sponsored first call is honored on: where the buyer's payment is
+ *  checked before the call and nothing is taken from the buyer after it (an
+ *  x402 exact payment whose settle is skipped, a Tempo pull credential that
+ *  is never broadcast, a credits hold that is released). */
+export const OFFER_RAILS = Object.freeze(["x402-evm-exact", "x402-solana-exact", "x402-stellar-exact", "x402-algorand-exact", "mpp-tempo-charge", "credits"]);
+/** Rails it is not honored on, each with the reason (the call is paid as usual). */
+export const OFFER_REFUSED_RAILS = Object.freeze([
+  { rail: "card", reason: "a card payment names no buyer the offer can be held to once" },
+  { rail: "mpp-tempo-push", reason: "a push credential has moved the money before the call runs" },
+  { rail: "mpp-tempo-session", reason: "a session voucher is counted on its channel before the call runs" },
+  { rail: "lightning", reason: "a Lightning invoice is paid before the call runs" },
+  { rail: "x402-upto, permit2 or batched", reason: "a deferred or batched authorization is not settled per call" },
+]);
 /** Advertiser countries: the US, and EU and UK businesses with a verified VAT ID. */
 export const EU_COUNTRIES = Object.freeze(["AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR", "DE", "GR", "HU", "IE", "IT", "LV", "LT", "LU", "MT", "NL", "PL", "PT", "RO", "SK", "SI", "ES", "SE"]);
 export const FUNDING_METHODS = Object.freeze(["card", "credits"]);
@@ -209,7 +224,7 @@ export function parseCampaign(body, { catalogBySlug, refusal, now = Date.now() }
     committedMicro: 0,
     heldMicro: 0,
     redemptions: 0,
-    excludedWallets: [...new Set(excluded.map((w) => w.toLowerCase()))],
+    excludedWallets: [...new Set(excluded.map((w) => w.toLowerCase()))], // EVM addresses only (checked above)
     status: "active",
     createdAt: new Date(now).toISOString(),
     endsAt,
@@ -225,7 +240,11 @@ const bodyOf = (b) => {
 };
 const dayRow = (body, day) => (body.days[day] ||= { service: 0, wallets: {}, advertisers: {} });
 const leftMicro = (c) => c.budgetMicro - c.committedMicro - c.heldMicro;
-const markId = (slug, payer) => `${slug}:${String(payer).toLowerCase()}`;
+/** A buyer identity as stored: an EVM address lowercased, every other
+ *  identity (a rail-prefixed Solana, Stellar or Algorand address, a credits
+ *  key id) exactly as read, never case-folded. */
+export const buyerKeyOf = (payer) => { const s = String(payer ?? ""); return /^0x[0-9a-fA-F]{40}$/.test(s) ? s.toLowerCase() : s; };
+const markId = (slug, payer) => `${slug}:${buyerKeyOf(payer)}`;
 
 /** Is a campaign shown and redeemable now (status, end time, budget)? */
 export function campaignServing(c, { now = Date.now(), chargeMicro = 0, advertiserDayMicro = 0 } = {}) {
@@ -314,7 +333,7 @@ export function createSponsorStore({ doc = null, marks = null } = {}) {
     /** Claim one redemption for `payer` on `slug`: every cap checked and
      *  reserved in one update. `{ hold }` or `{ reason }`. */
     async claim({ slug, payer, listMicro, now = Date.now() }) {
-      const p = String(payer).toLowerCase();
+      const p = buyerKeyOf(payer);
       const { chargeMicro, feeMicro } = redemptionCharge(listMicro);
       return update((b) => {
         pruneHolds(b, now);
@@ -372,11 +391,43 @@ export function createSponsorStore({ doc = null, marks = null } = {}) {
 // Placement
 
 let rotation = 0;
+// Impressions: one Redis hash per campaign (field = UTC day), shared by every
+// replica and kept across deploys for IMPRESSIONS_TTL_DAYS; this process's own
+// count beside it, read only when the shared store cannot be.
+export const IMPRESSIONS_TTL_DAYS = 400;
 const impressions = new Map(); // `${day}|${campaign}` -> count, this process
-function noteImpression(id, now) {
-  const k = `${dayOf(now)}|${id}`;
+const impressionsKey = (id) => keyOf("spl-imp", id);
+async function sharedRedis() {
+  try { return (await withLoopTimeout(getSharedRedisClient(), OP_MS(), () => new Error("timed out"))) || null; } catch { return null; }
+}
+function noteImpression(id, now, { redis = sharedRedis } = {}) {
+  const day = dayOf(now);
+  const k = `${day}|${id}`;
   if (!impressions.has(k) && impressions.size >= 5_000) impressions.delete(impressions.keys().next().value);
   impressions.set(k, (impressions.get(k) || 0) + 1);
+  // Fire and forget, bounded: a search never waits on the count.
+  void (async () => {
+    const c = await redis();
+    if (!c) return;
+    const key = impressionsKey(id);
+    await withLoopTimeout(Promise.all([c.hIncrBy(key, day, 1), c.expire(key, IMPRESSIONS_TTL_DAYS * 86_400)]), OP_MS(), () => new Error("timed out"));
+  })().catch(() => {});
+}
+/** A campaign's impressions by UTC day: `{ shared: true, days }` from the
+ *  shared store, else this process's own counts with `shared: false`. */
+export async function impressionsOf(id, { redis = sharedRedis } = {}) {
+  const c = await redis();
+  if (c) {
+    try {
+      const h = await withLoopTimeout(c.hGetAll(impressionsKey(id)), OP_MS(), () => new Error("timed out"));
+      const days = {};
+      for (const [d, n] of Object.entries(h || {})) if (/^\d{4}-\d{2}-\d{2}$/.test(d)) days[d] = Number(n) || 0;
+      return { shared: true, days };
+    } catch { /* this process's counts below */ }
+  }
+  const days = {};
+  for (const [k, n] of impressions) { const [d, cid] = k.split("|"); if (cid === id) days[d] = n; }
+  return { shared: false, days };
 }
 
 /** The disclosure sentence of a row; the connector's adds one for the agent. */
@@ -397,7 +448,7 @@ export const WHY_SHOWN = "Your search matched this tool's own catalog text.";
  *   weakScore     the organic weak floor
  * `count` is false for our own traffic (no impression is counted).
  */
-export function sponsoredEnvelope({ store, query, organicSlugs = [], weak = false, ranking, rowFields, weakScore = 3, surface = "http", baseUrl = "", catalogBySlug, count = true, now = Date.now() }) {
+export function sponsoredEnvelope({ impressionRedis = sharedRedis, store, query, organicSlugs = [], weak = false, ranking, rowFields, weakScore = 3, surface = "http", baseUrl = "", catalogBySlug, count = true, now = Date.now() }) {
   if (!sponsoredListingsEnabled() || !store) return null;
   const q = String(query ?? "").trim();
   if (!q || weak || !organicSlugs.length) return null;
@@ -420,7 +471,7 @@ export function sponsoredEnvelope({ store, query, organicSlugs = [], weak = fals
   const hit = pos.get(c.slug);
   const def = catalogBySlug(c.slug);
   const fields = rowFields(hit.row, def) || {};
-  if (count) noteImpression(c.id, now);
+  if (count) noteImpression(c.id, now, { redis: impressionRedis });
   const row = {
     sponsored: true,
     label: AD_LABEL,
@@ -437,6 +488,7 @@ export function sponsoredEnvelope({ store, query, organicSlugs = [], weak = fals
       oncePer: "wallet",
       audience: "wallets that have not called this tool",
       rails: [...OFFER_RAILS],
+      notHonoredOn: OFFER_REFUSED_RAILS.map((r) => ({ ...r })),
       ...(c.endsAt ? { endsAt: c.endsAt } : {}),
       terms: `${baseUrl}${SPONSORED_POLICY_PATH}#offers`,
     },
@@ -449,19 +501,62 @@ export function sponsoredEnvelope({ store, query, organicSlugs = [], weak = fals
 // ---------------------------------------------------------------------------
 // Redemption
 
+/** Which rail a paid request came in on, for an offer: `{ rail, payer,
+ *  waive }` (waive: the rail charges after the call and asks
+ *  src/charge-waiver.js first), plus the x402 payment's key; or `{ why }`
+ *  naming a rail the offer is not honored on. `nonEvmPayer` is the server's
+ *  non-EVM signer reader (src/non-evm-payer.js). */
+export async function sponsoredRailOf(req, { nonEvmPayer = null } = {}) {
+  if (req.lightningSettled) return { why: "lightning" };
+  if (req.stripeSettling || req.stripeSettled || req.mppStripeCredential) return { why: "card" };
+  if (req.creditsSettled === true) {
+    const key = typeof req.creditsKeyId === "string" && /^[0-9a-f]{12}$/.test(req.creditsKeyId) ? req.creditsKeyId : null;
+    return key ? { rail: "credits", payer: key, waive: true } : { why: "credits key unread" };
+  }
+  if (req.mppTempoCredential) {
+    if (req.mppTempoPushHash) return { why: "mpp-tempo-push" };
+    if (req.tempoSettled) return { why: "mpp-tempo-session" };
+    const sender = req.mppTempoPull?.sender;
+    if (req.tempoSettling === true && typeof sender === "string" && /^0x[0-9a-fA-F]{40}$/.test(sender)) return { rail: "mpp-tempo-charge", payer: sender.toLowerCase(), waive: true };
+    return { why: "mpp-tempo unverified sender" };
+  }
+  if (req.mppCredential) return { why: "mpp" };
+  const evm = grantPaymentOf(req);
+  if (!evm.why) return { rail: "x402-evm-exact", payer: evm.payer, network: evm.network, paymentKey: evm.paymentKey, terms: evm.terms };
+  // Not plain EVM exact: a non-EVM exact payment, or a refused shape.
+  const header = paymentHeaderOf(req);
+  if (!header) return { why: "no payment" };
+  let payload = null;
+  try { payload = decodePaymentHeader(header); } catch { payload = null; }
+  const network = String(payload?.accepted?.network ?? payload?.network ?? "");
+  const scheme = String(payload?.accepted?.scheme ?? payload?.scheme ?? "");
+  if (network.startsWith("eip155:")) return { why: "x402-upto, permit2 or batched" };
+  const rail = network.startsWith("solana:") ? "x402-solana-exact" : network.startsWith("stellar:") ? "x402-stellar-exact" : network.startsWith("algorand:") ? "x402-algorand-exact" : null;
+  if (!rail) return { why: "x402 network not listed" };
+  if (scheme !== "exact") return { why: "x402-upto, permit2 or batched" };
+  const paymentKey = x402DigestKeyOf(network, payload?.payload);
+  let payer = null;
+  try { payer = typeof nonEvmPayer === "function" ? await nonEvmPayer(req) : null; } catch { payer = null; }
+  if (!paymentKey || typeof payer !== "string" || !payer) return { why: "unreadable payment" };
+  return { rail, payer, network, paymentKey };
+}
+
 /**
  * Hold a sponsored first call on a paid request whose handler is next, or
  * return null (the call is paid as usual). Never throws. Seams:
- * `calledBefore(payer, slug)` (the sales ledger; a throw reads as yes) and
- * `readBalance` (the allowance's bounded balance read).
+ * `calledBefore(payer, slug)` (the sales ledger; a throw reads as yes),
+ * `readBalance` (the allowance's bounded balance read, EVM exact only: the
+ * other rails' payment is proven funded by its own check before the call:
+ * the facilitator's verify, the Tempo pull's balance check, the credits hold)
+ * and `nonEvmPayer` (the Solana, Stellar or Algorand signer).
  */
-export async function claimSponsoredFirstCall(req, res, def, { store, synthetic = false, calledBefore = () => true, readBalance = readTokenBalance, now = Date.now() } = {}) {
+export async function claimSponsoredFirstCall(req, res, def, { store, synthetic = false, calledBefore = () => true, readBalance = readTokenBalance, nonEvmPayer = null, now = Date.now() } = {}) {
   try {
     if (!sponsoredListingsEnabled() || !store || !def?.slug) return null;
     const snap = store.snapshot();
     if (!Object.values(snap.campaigns || {}).some((c) => c.slug === def.slug && c.status === "active")) return null;
     if (allowanceOf(req)?.granted) return null; // one free grant per call at most
-    const pay = grantPaymentOf(req);
+    const pay = await sponsoredRailOf(req, { nonEvmPayer });
     if (pay.why) return null;
     if (wantsAsync(req) || req.headers?.[LOOPBACK_HEADER] || req.body?.stream === true) return null;
     if (synthetic || isOwnGrantPayer(pay.payer)) return null;
@@ -475,20 +570,22 @@ export async function claimSponsoredFirstCall(req, res, def, { store, synthetic 
     const listMicro = listMicroOf(def);
     const got = await store.claim({ slug: def.slug, payer: pay.payer, listMicro, now });
     if (!got?.hold) return null;
-    let balance = null;
-    try { balance = await withLoopTimeout(readBalance({ network: pay.terms.network, asset: pay.terms.asset, payer: pay.payer }), BALANCE_READ_MS, () => new Error("timed out")); } catch { balance = null; }
-    if (typeof balance !== "bigint" || balance < pay.terms.atomic) {
-      await store.release(got.hold).catch(() => {});
-      return null;
+    if (pay.rail === "x402-evm-exact") {
+      let balance = null;
+      try { balance = await withLoopTimeout(readBalance({ network: pay.terms.network, asset: pay.terms.asset, payer: pay.payer }), BALANCE_READ_MS, () => new Error("timed out")); } catch { balance = null; }
+      if (typeof balance !== "bigint" || balance < pay.terms.atomic) {
+        await store.release(got.hold).catch(() => {});
+        return null;
+      }
     }
     const a = {
-      granted: true, state: "claimed", kind: "sponsored", reason: null, slug: def.slug, payer: pay.payer, micro: listMicro,
-      network: pay.network, res, paymentKey: pay.paymentKey, claimedAt: now, done: false, hold: got.hold, campaign: got.campaign,
+      granted: true, state: "claimed", kind: "sponsored", rail: pay.rail, waive: pay.waive === true, reason: null, slug: def.slug, payer: pay.payer, micro: listMicro,
+      network: pay.network || null, res, paymentKey: pay.paymentKey || null, claimedAt: now, done: false, hold: got.hold, campaign: got.campaign,
       extraHeaders: { [OFFER_HEADER]: OFFER_HEADER_VALUE },
     };
     attachGrant(req, res, a, {
       field: OFFER_BODY_FIELD,
-      value: { granted: true, charged: false, kind: OFFER_KIND, label: AD_LABEL, campaign: got.campaign, sponsor: got.sponsor.name, note: `First call to this tool from this wallet, paid for by ${got.sponsor.name} (an ad). The payment was verified and never settled: this call is free.` },
+      value: { granted: true, charged: false, kind: OFFER_KIND, label: AD_LABEL, rail: pay.rail, campaign: got.campaign, sponsor: got.sponsor.name, note: `First call to this tool from this ${pay.rail === "credits" ? "credits key" : "wallet"}, paid for by ${got.sponsor.name} (an ad). The payment was checked and never taken: this call is free.` },
     });
     return a;
   } catch { return null; }
@@ -517,10 +614,12 @@ export async function finishSponsoredFirstCall(req, { store, now = Date.now() } 
 // Operator report
 
 /** Every campaign with its figures, for /__operator/sponsored.json only. */
-export function sponsoredReport(store, { now = Date.now() } = {}) {
+export async function sponsoredReport(store, { now = Date.now(), redis = sharedRedis } = {}) {
   const snap = store ? store.snapshot() : emptyBody();
   const today = dayOf(now);
   const dr = snap.days?.[today] || { service: 0, advertisers: {} };
+  const imp = new Map();
+  for (const c of Object.values(snap.campaigns || {})) imp.set(c.id, await impressionsOf(c.id, { redis }));
   const campaigns = Object.values(snap.campaigns || {}).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))).map((c) => ({
     id: c.id, slug: c.slug, sponsor: c.sponsor, paidBy: c.paidBy, advertiser: c.advertiser, screening: c.screening,
     funding: c.funding, status: c.status, createdAt: c.createdAt, endsAt: c.endsAt, ...(c.pausedAt ? { pausedAt: c.pausedAt } : {}), ...(c.endedAt ? { endedAt: c.endedAt } : {}),
@@ -528,15 +627,16 @@ export function sponsoredReport(store, { now = Date.now() } = {}) {
     ...(c.status === "ended" ? { unspentUsd: usd(leftMicro(c)), unspentNote: `refund to the ${c.funding?.method === "credits" ? "credits balance it came from" : "card that paid it"}` } : {}),
     dailyCapUsd: usd(c.dailyCapMicro), advertiserSpentTodayUsd: usd(dr.advertisers?.[c.sponsor.domain] || 0),
     redemptions: c.redemptions, feeBps: FEE_BPS,
-    impressionsToday: impressions.get(`${today}|${c.id}`) || 0,
-    history: Object.entries(c.history || {}).sort(([a], [b]) => a.localeCompare(b)).map(([day, h]) => ({ day, redemptions: h.redemptions, chargedUsd: usd(h.chargeMicro), listUsd: usd(h.listMicro), feeUsd: usd(h.feeMicro) })),
+    impressionsToday: imp.get(c.id)?.days?.[today] || 0,
+    impressionsShared: imp.get(c.id)?.shared === true,
+    history: [...new Set([...Object.keys(c.history || {}), ...Object.keys(imp.get(c.id)?.days || {})])].sort().map((day) => { const h = c.history?.[day] || { redemptions: 0, chargeMicro: 0, listMicro: 0, feeMicro: 0 }; return { day, impressions: imp.get(c.id)?.days?.[day] || 0, redemptions: h.redemptions, chargedUsd: usd(h.chargeMicro), listUsd: usd(h.listMicro), feeUsd: usd(h.feeMicro) }; }),
   }));
   return {
     enabled: sponsoredListingsEnabled(),
     feeBps: FEE_BPS,
     caps: { walletPerDay: WALLET_DAILY_MAX, servicePerDay: SERVICE_DAILY_MAX, advertiserDailyUsdDefault: ADVERTISER_DAILY_USD },
     today: { day: today, redemptionsClaimed: dr.service || 0, holds: Object.keys(snap.holds || {}).length },
-    impressionsNote: "impressions are counted in this process since its start; our own searches are not counted",
+    impressionsNote: "impressions are counted in the shared store by UTC day (impressionsShared false: this process's own count since its start); our own searches are not counted",
     campaigns,
   };
 }

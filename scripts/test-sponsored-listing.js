@@ -290,11 +290,125 @@ const ctxOf = (pay) => ({ paymentPayload: pay.payload, requirements: pay.accepte
   ok(!Object.hasOwn(st.snapshot().holds, h.hold.id), "a claim older than the claim window is given back by the next claim");
 }
 
+// 5b. Every rail: where the offer is honored, how nothing is taken, and the
+// rails it is refused on, each named in the offer with its reason.
+{
+  on();
+  const waiver = await import("../src/charge-waiver.js");
+  const SOL = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp";
+  const nonEvm = (who) => async () => who;
+  const svmPayment = (tx) => {
+    const accepted = { scheme: "exact", network: SOL, amount: "2000", asset: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", payTo: "So11111111111111111111111111111111111111112", maxTimeoutSeconds: 60 };
+    const payload = { x402Version: 2, accepted, payload: { transaction: tx } };
+    return { payload, header: Buffer.from(JSON.stringify(payload)).toString("base64"), accepted };
+  };
+  const plainReq = (extra) => { const r = fakeCall({ header: "" }, { input: "x" }); delete r.req.headers["payment-signature"]; Object.assign(r.req, extra); return r; };
+  const railOf = (req, o) => m.sponsoredRailOf(req, o);
+  const evm = fakeCall(payment(wallet()), { input: "x" });
+  ok((await railOf(evm.req)).rail === "x402-evm-exact", "an x402 EVM exact payment is honored");
+  const sol = fakeCall(svmPayment("AQID"), { input: "x" });
+  const solRail = await railOf(sol.req, { nonEvmPayer: nonEvm("svm:Fq3aBcDeF") });
+  ok(solRail.rail === "x402-solana-exact" && solRail.payer === "svm:Fq3aBcDeF" && /^solana:/.test(solRail.paymentKey), "a Solana exact payment is honored, its signer kept case-exact, keyed by its signed transaction");
+  const credits = plainReq({ creditsSettled: true, creditsKeyId: "0123456789ab" });
+  ok(JSON.stringify(await railOf(credits.req)) === JSON.stringify({ rail: "credits", payer: "0123456789ab", waive: true }), "a credits call is honored by releasing its hold (waive)");
+  const pull = plainReq({ mppTempoCredential: true, tempoSettling: true, mppTempoPull: { sender: "0xAbCdEf0000000000000000000000000000000001" } });
+  const pullRail = await railOf(pull.req);
+  ok(pullRail.rail === "mpp-tempo-charge" && pullRail.waive === true && pullRail.payer === "0xabcdef0000000000000000000000000000000001", "a Tempo pull credential is honored by never broadcasting it (waive)");
+  const refusedCases = [
+    ["card", plainReq({ mppStripeCredential: true, stripeSettling: true })],
+    ["mpp-tempo-push", plainReq({ mppTempoCredential: true, tempoSettling: true, mppTempoPushHash: "0x" + "ab".repeat(32) })],
+    ["mpp-tempo-session", plainReq({ mppTempoCredential: true, tempoSettling: true, tempoSettled: true })],
+    ["lightning", plainReq({ lightningSettled: true })],
+  ];
+  const upto = (() => { const p = payment(wallet()); p.payload.accepted.scheme = "upto"; p.payload.payload.permit2Authorization = {}; return fakeCall({ header: Buffer.from(JSON.stringify(p.payload)).toString("base64") }, { input: "x" }); })();
+  refusedCases.push(["x402-upto, permit2 or batched", upto]);
+  const named = new Set(m.OFFER_REFUSED_RAILS.map((r) => r.rail));
+  for (const [rail, c] of refusedCases) {
+    const r = await railOf(c.req);
+    ok(r.why === rail && named.has(rail) && m.OFFER_REFUSED_RAILS.find((x) => x.rail === rail).reason.length > 20, `${rail}: refused, and named in the offer's notHonoredOn with its reason`);
+  }
+  ok(m.OFFER_RAILS.join(",") === "x402-evm-exact,x402-solana-exact,x402-stellar-exact,x402-algorand-exact,mpp-tempo-charge,credits", "the offer's rails list exactly the rails a sponsored first call is honored on");
+  // A Solana sponsored call: the allowance's settle hook skips it by its own key.
+  const store = newStore();
+  await store.create(parse(good()));
+  const claimOn = (c, o = {}) => m.claimSponsoredFirstCall(c.req, c.res, DEF, { store, calledBefore: () => false, readBalance: async () => { throw new Error("no EVM balance read off EVM"); }, ...o });
+  const solPay = svmPayment("AQIDBA");
+  const solCall = fakeCall(solPay, { input: "x" });
+  const sg = await claimOn(solCall, { nonEvmPayer: nonEvm("svm:Fq3aBcDeF") });
+  ok(sg?.granted === true && sg.rail === "x402-solana-exact", "a new Solana signer's call is held as a sponsored first call");
+  solCall.res.json({ ok: 1 });
+  ok(fca.allowanceSettleDecision({ paymentPayload: svmPayment("BBBB").payload, requirements: solPay.accepted }) === undefined, "control: another Solana payment is not skipped");
+  const sd = fca.allowanceSettleDecision({ paymentPayload: solPay.payload, requirements: solPay.accepted });
+  ok(sd?.skip === true && sd.result.transaction === "" && solCall.res.sent?.sponsoredOffer?.charged === false, "the Solana payment's settle is skipped: nothing is taken from the buyer");
+  await m.finishSponsoredFirstCall(solCall.req, { store });
+  ok(await store.redeemed("hash", "svm:Fq3aBcDeF") && !(await store.redeemed("hash", "svm:fq3abcdef")), "the Solana signer is held once, never case-folded");
+  // A Solana sponsored call found by the request when its key reads differently.
+  const solCall2 = fakeCall(svmPayment("CCCC"), { input: "x" });
+  await claimOn(solCall2, { nonEvmPayer: nonEvm("svm:Other1") });
+  solCall2.res.json({ ok: 1 });
+  ok(fca.allowanceSettleDecision({ paymentPayload: { x402Version: 2, accepted: solPay.accepted, payload: { transaction: "DIFFERENT" } }, requirements: solPay.accepted, transportContext: { request: { adapter: { req: solCall2.req } } } })?.skip === true, "a sponsored call is skipped through its request when its payment's key reads differently");
+  await m.finishSponsoredFirstCall(solCall2.req, { store });
+  // Credits: waived, served, budget drawn.
+  const cr = plainReq({ creditsSettled: true, creditsKeyId: "0a0b0c0d0e0f" });
+  const cg = await claimOn(cr);
+  ok(cg?.granted === true && cg.waive === true, "a credits call is held as a waived sponsored first call");
+  cr.res.json({ ok: 1 });
+  ok(waiver.chargeWaived(cr.req) === true && fca.allowanceServed(cr.req) && cr.res.getHeader("x-agent402-offer") === "sponsored-first-call" && cr.res.sent?.sponsoredOffer?.rail === "credits", "on a 200 the credits hold is waived: served, offer header, body names the rail");
+  const before = store.snapshot().campaigns[Object.keys(store.snapshot().campaigns)[0]].committedMicro;
+  await m.finishSponsoredFirstCall(cr.req, { store });
+  ok(store.snapshot().campaigns[Object.keys(store.snapshot().campaigns)[0]].committedMicro === before + 3_000, "the waived credits call draws list + fee from the sponsor's budget");
+  const crf = plainReq({ creditsSettled: true, creditsKeyId: "0a0b0c0d0e10" });
+  await claimOn(crf);
+  crf.res.statusCode = 500;
+  ok(waiver.chargeWaived(crf.req) === false && !fca.allowanceServed(crf.req), "control: a failed credits call is not waived (the rail releases it as a failure)");
+  await m.finishSponsoredFirstCall(crf.req, { store });
+  ok(waiver.chargeWaived(plainReq({ creditsSettled: true, creditsKeyId: "0a0b0c0d0e11" }).req) === false, "control: a call holding no sponsored grant is never waived");
+  // Tempo pull: waived the same way.
+  const tp = plainReq({ mppTempoCredential: true, tempoSettling: true, mppTempoPull: { sender: "0x00000000000000000000000000000000000000c1" } });
+  await claimOn(tp);
+  tp.res.json({ ok: 1 });
+  ok(waiver.chargeWaived(tp.req) === true, "a Tempo pull call is waived on its 200");
+  await m.finishSponsoredFirstCall(tp.req, { store });
+  // A refused rail grants nothing: the call is paid as usual.
+  ok(await claimOn(plainReq({ mppStripeCredential: true, stripeSettling: true })) === null && await claimOn(plainReq({ mppTempoCredential: true, tempoSettling: true, mppTempoPushHash: "0x" + "cd".repeat(32) })) === null, "a card or Tempo push call takes no sponsored grant");
+  // The rails ask the waiver where they would charge.
+  const tempoSrc = readFileSync(new URL("../src/mpp-tempo.js", import.meta.url), "utf8");
+  const creditsSrc = readFileSync(new URL("../src/credits.js", import.meta.url), "utf8");
+  ok(/if \(req\.gatewayCacheHit === true \|\| chargeWaived\(req\)\) \{\s*restore\(\);\s*replay\(\);\s*releaseReplay\(\);\s*return;/.test(tempoSrc), "the Tempo gate asks the waiver before it broadcasts, and on a waiver releases the credential unused");
+  ok(/function servedWithoutRun\(req, res\) \{[\s\S]{0,400}\|\| chargeWaived\(req\);/.test(creditsSrc), "the credits gate reads a waiver as a call that takes nothing (its hold released)");
+  // The offer row names the rails and the refusals.
+  const env = m.sponsoredEnvelope({ store, query: "make a hash", organicSlugs: ["uuid", "hash"], ranking: () => [{ slug: "uuid", score: 20 }, { slug: "hash", score: 9, row: { slug: "hash" } }], rowFields: () => ({}), catalogBySlug: bySlug });
+  ok(JSON.stringify(env?.sponsored?.[0]?.offer?.rails) === JSON.stringify(m.OFFER_RAILS) && env.sponsored[0].offer.notHonoredOn.length === m.OFFER_REFUSED_RAILS.length, "the ad's offer lists the rails it is honored on and the ones it is not, with reasons");
+}
+
+// 5c. Impressions live in the shared store, so a deploy or another replica reads them.
+{
+  on();
+  const hashes = new Map();
+  const fakeRedis = { hIncrBy: async (k, f, n) => { const h = hashes.get(k) || {}; h[f] = String((Number(h[f]) || 0) + n); hashes.set(k, h); }, expire: async () => true, hGetAll: async (k) => ({ ...(hashes.get(k) || {}) }) };
+  const redis = async () => fakeRedis;
+  const store = newStore();
+  const c = await store.create(parse(good()));
+  const args = { store, query: "make a hash", organicSlugs: ["uuid", "hash"], ranking: () => [{ slug: "uuid", score: 20 }, { slug: "hash", score: 9, row: { slug: "hash" } }], rowFields: () => ({}), catalogBySlug: bySlug, impressionRedis: redis };
+  m.sponsoredEnvelope(args); m.sponsoredEnvelope(args); m.sponsoredEnvelope({ ...args, count: false });
+  await new Promise((r) => setTimeout(r, 20));
+  m._resetSponsoredPlacement(); // a new process: its own counts are gone
+  const shared = await m.impressionsOf(c.id, { redis });
+  const today = new Date().toISOString().slice(0, 10);
+  ok(shared.shared === true && shared.days[today] === 2, `impressions are counted in the shared store and survive a restart (${shared.days[today]}; our own search not counted)`);
+  const rep = await m.sponsoredReport(store, { redis });
+  const row = rep.campaigns.find((x) => x.id === c.id);
+  ok(row.impressionsToday === 2 && row.impressionsShared === true && row.history.some((h) => h.day === today && h.impressions === 2), "the operator report reads the shared count, by day");
+  m.sponsoredEnvelope({ ...args, impressionRedis: async () => null });
+  const local = await m.impressionsOf(c.id, { redis: async () => null });
+  ok(local.shared === false && local.days[today] === 1, "control: with no shared store the report says the count is this process's");
+}
+
 // 6. No cash path: the module reaches nothing that pays, refunds or credits anyone.
 {
   const src = readFileSync(new URL("../src/sponsored-listing.js", import.meta.url), "utf8");
   const imports = [...src.matchAll(/^import [^;]*? from "([^"]+)";/gm)].map((x) => x[1]);
-  const allowed = new Set(["node:crypto", "./json-document.js", "./state-db.js", "./first-call-allowance.js", "./hangup-forgiveness.js", "./composite-spend-guard.js", "./slow-routes.js", "./async-jobs.js", "./inflight-cover.js", "./loop-deadline.js", "./handler-input.js", "./nc-sales-tax.js", "./resale-terms.js", "./price-usd.js", "./sponsored-switch.js"]);
+  const allowed = new Set(["./payer.js", "./payment-header.js", "./charge-waiver.js", "./shared-limit.js", "./shared-limits.js", "node:crypto", "./json-document.js", "./state-db.js", "./first-call-allowance.js", "./hangup-forgiveness.js", "./composite-spend-guard.js", "./slow-routes.js", "./async-jobs.js", "./inflight-cover.js", "./loop-deadline.js", "./handler-input.js", "./nc-sales-tax.js", "./resale-terms.js", "./price-usd.js", "./sponsored-switch.js"]);
   const extra = imports.filter((i) => !allowed.has(i));
   ok(imports.length > 5 && extra.length === 0, `the module imports only the stores, the grant and the read-only rules (no buyer, refund, credits or transfer module)${extra.length ? `: ${extra.join(", ")}` : ""}`);
   const code = src.replace(/^\s*\/\/.*$/gm, "").replace(/`(?:[^`\\]|\\.)*`|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, '""');
