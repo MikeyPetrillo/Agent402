@@ -185,7 +185,7 @@ ok(typeof exact?.price === "function" && accepts.filter((a) => a !== exact).ever
   const { readFileSync } = await import("node:fs");
   const src = readFileSync(new URL("../src/payments.js", import.meta.url), "utf8");
   ok(/registerCheaperRetrySettleHook\(server\);/.test(src) && /refusingHook\(HOOK_NAMES\.cheaperRetry/.test(src), "payments.js registers the refusing cheaper-retry settle hook");
-  const server = await import("node:fs").then((f) => f.readFileSync(new URL("../src/server.js", import.meta.url), "utf8"));
+  const server = (await import("./lib/server-source.js")).serverSource();
   ok(/attachRetryOffer\(req, tool, \(\) => handlerInputOf\(req, tool\), result, \(name, value\) => setAnswerHeader\(req, res, name, value\)\)/.test(server), "the dispatcher attaches the offer through the answer-header recorder");
 }
 

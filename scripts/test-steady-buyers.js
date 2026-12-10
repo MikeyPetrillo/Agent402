@@ -7,7 +7,7 @@
 // free tier never count.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { serverSource } from "./lib/server-source.js";
 
 const L = await import("../src/sales-ledger.js");
 let pass = 0, fail = 0;
@@ -58,7 +58,7 @@ const odd = L.steadyExternalPayers({ now, weeks: { a: 1 }, minDays: "x" });
 ok(odd.weeks === 2 && odd.minDaysPerWeek === 2, "unreadable query values fall back to the defaults");
 
 // The route is operator only: registered on the app behind operatorAuthed.
-const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+const src = serverSource();
 const at = src.indexOf('app.get("/__operator/steady-buyers.json"');
 ok(at > 0 && /if \(!operatorAuthed\(req\)\) return operatorNotFound\(req, res\);/.test(src.slice(at, at + 300)) && /private, no-store/.test(src.slice(at, at + 400)), "served only to the operator, never cached");
 ok((src.match(/steadyExternalPayersAsync/g) || []).length === 2 && (src.match(/steady-buyers/g) || []).length === 1, "no other surface reads it (the import and the operator route only)");
