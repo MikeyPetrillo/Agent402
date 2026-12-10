@@ -5,6 +5,7 @@
 //
 //   node scripts/test-free-tool-pages.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { stripElements } from "./lib/html-text.js";
 
 const { FREE_TOOL_PAGES, FREE_TOOLS_PATH, X402_TESTER_PATH, freeToolPagesFor, freeToolPaths, freeToolPage, freeToolsIndexPage, x402TesterPage, testerChainNames } = await import("../src/free-tool-pages.js");
 const { x402StatsFigures, x402StatsPage, X402_STATS_PATH } = await import("../src/x402-stats-page.js");
@@ -47,7 +48,7 @@ for (const p of freeToolPagesFor(CATALOG)) {
   ok(typeof html === "string" && html.includes(`<h1 class="ft-h1">${p.h1.replace(/&/g, "&amp;")}</h1>`), `${p.path}: its h1`);
   ok(html.includes(`href="/tools/${p.slug}"`), `${p.path}: links the tool's page (the API)`);
   ok(styleAttrs(html) === 0, `${p.path}: no style attribute anywhere in the page, chrome included (${styleAttrs(html)})`);
-  ok(!/\$\d/.test(html.replace(/<script[\s\S]*?<\/script>/g, "")), `${p.path}: no price`);
+  ok(!/\$\d/.test(stripElements(html, ["script"], "")), `${p.path}: no price`);
   ok(html.includes(`<link rel="canonical" href="${BASE}${p.path}">`), `${p.path}: canonical is its own path`);
   ok(/<label for="ft-[a-zA-Z0-9]+">/.test(html) && html.includes('src="/js/free-tool.js?v='), `${p.path}: labeled fields and the page script`);
 }
@@ -87,7 +88,7 @@ const base = f.index.chains.find((c) => c.chain === "Base"), sol = f.index.chain
 ok(base?.sellers === 2 && base?.tools === 12 && sol?.sellers === 2, `sellers per chain from each origin's own networks (${JSON.stringify(f.index.chains)})`);
 const full = x402StatsPage(BASE, { snapshot, market: { categories: [{ category: "crypto", sellersOffering: 2, tools: 4 }], toolsCapPerSeller: 25 }, mpp: { verifiedSellers: 4 }, economy: { totals: { last7d: { settlements: 120, payers: 30, merchants: 9 }, last30d: { settlements: 400 } } } });
 ok(styleAttrs(full) === 0 && full.includes(">crypto<") && full.includes(">120<") && full.includes(">400<"), "the stats page prints the figures, with no style attribute");
-ok(!/sales|revenue|\$\d/i.test(full.replace(/<script[\s\S]*?<\/script>/g, "").replace(/<style[\s\S]*?<\/style>/g, "").replace(/<nav[\s\S]*?<\/nav>/g, "").replace(/<footer[\s\S]*?<\/footer>/g, "").replace(/any one seller's sales/, "")), "the stats page states no sale figure and no price");
+ok(!/sales|revenue|\$\d/i.test(stripElements(full, ["script", "style", "nav", "footer"], "").replace(/any one seller's sales/, "")), "the stats page states no sale figure and no price");
 const empty = x402StatsPage(BASE, {});
 ok(!/<dd>0<\/dd>/.test(empty) && (empty.match(/is not in hand on this server right now/g) || []).length === 5, "with no readings every section says so, never a zero");
 ok(X402_STATS_PATH === "/x402-stats", "the stats page path");

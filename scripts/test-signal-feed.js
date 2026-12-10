@@ -121,7 +121,7 @@ const refusals = [
   ["garbage", "not-a-cursor"],
   ["bad base64", "ps1.***"],
   ["not JSON", "ps1." + Buffer.from("{nope").toString("base64url")],
-  ["another coin", full.cursor.replace(/^/, "")],
+  ["another coin", full.cursor],
   ["unknown state", enc({ ...base, s: { ...base.s, crowding: "very-crowded" } })],
   ["unknown signal", enc({ ...base, s: { ...base.s, mood: "up" } })],
   ["extra key", enc({ ...base, x: 1 })],

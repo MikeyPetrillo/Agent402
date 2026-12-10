@@ -149,7 +149,7 @@ ok(distinct.length === 1, `every adapter README's OpenAI example names one model
 {
   const py = read("adapters/virtuals-game-py/README.md"), pyCode = read("adapters/virtuals-game-py/agent402_worker_functions/__init__.py");
   ok(/hold to the amount signed|holds them to the amount\s+signed/.test(py) && /With a ceiling\s+set, a 402 with no signer for it is refused/.test(py) && /`mpp_client`/.test(py) && !/an MPP challenge is held to its own\s+amount/.test(py)
-    && /def _signer_refusal/.test(pyCode) && /if pre\.status_code != 402:\s+return answer\(pre\)\s+(?:#[^\n]*\s+)*raise self\._signer_refusal\(slug, self\._need\(pre\)\)/.test(pyCode) && !/_no_client_refusal|_quoted_usd/.test(pyCode)
+    && /def _signer_refusal/.test(pyCode) && /if pre\.status_code != 402:\s+return answer\(pre\)\s+(?:#[^\n]*\n\s*)*raise self\._signer_refusal\(slug, self\._need\(pre\)\)/.test(pyCode) && !/_no_client_refusal|_quoted_usd/.test(pyCode)
     && !/Without `x402_client`, the ceilings hold to the amount the call's 402/.test(py) && !/checked\s+against the tool.s listed price/.test(py),
     "the Python package holds its ceilings to the signed amount with x402_client and mpp_client; a 402 with no signer for it is refused before any payment (README and code)");
   for (const f of ["CHANGELOG.md", "src/changelog.js"]) {

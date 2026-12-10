@@ -21,6 +21,13 @@
 // declarations: one that holds a brace, an angle bracket, a backslash, a
 // comment, an unknown character reference or an unbalanced quote stays where
 // it is, so no value can end the rule or the style element it is written into.
+// Each kind's closer is a fixed pattern, never one built from the page.
+const RAW_CLOSE = new Map([
+  ["script", /<\/script\s*>/gi],
+  ["style", /<\/style\s*>/gi],
+  ["textarea", /<\/textarea\s*>/gi],
+  ["title", /<\/title\s*>/gi],
+]);
 // The spans passed through: a script, style, textarea or title element and a
 // comment, each from its opening to its first closer. Found in one pass: an
 // opening with no closer after it means no later opening of that kind has one
@@ -35,7 +42,7 @@ function* rawSpans(src) {
     let end = -1;
     if (!unclosed.has(kind)) {
       if (kind === "!--") { const at = src.indexOf("-->", after); if (at >= 0) end = at + 3; }
-      else { const close = new RegExp(`</${kind}\\s*>`, "gi"); close.lastIndex = after; const c = close.exec(src); if (c) end = c.index + c[0].length; }
+      else { const close = RAW_CLOSE.get(kind); close.lastIndex = after; const c = close.exec(src); if (c) end = c.index + c[0].length; }
       if (end < 0) unclosed.add(kind);
     }
     if (end < 0) { RAW_OPEN.lastIndex = m.index + 1; continue; }

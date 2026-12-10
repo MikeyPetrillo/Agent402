@@ -21,11 +21,12 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { moveStyleAttributes, styleRulesCss, STYLE_RULE_WEIGHT, movedTagsKept } from "../src/style-attributes.js";
 import { ledgerShell } from "../src/ledger-chrome.js";
+import { stripRawText } from "./lib/html-text.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
-const attrs = (html) => { let n = 0; for (const m of String(html).replace(/<(script|style|textarea|title)\b[^>]*>[\s\S]*?<\/\1\s*>|<!--[\s\S]*?-->/gi, "").matchAll(/<[a-zA-Z][a-zA-Z0-9-]*((?:\s+[^\s"'>\/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*)\s*\/?>/g)) if ([...m[1].matchAll(/\s+([^\s"'>\/=]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?/g)].some((a) => a[1].toLowerCase() === "style")) n++; return n; };
+const attrs = (html) => { let n = 0; for (const m of stripRawText(html).matchAll(/<[a-zA-Z][a-zA-Z0-9-]*((?:\s+[^\s"'>\/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*)\s*\/?>/g)) if ([...m[1].matchAll(/\s+([^\s"'>\/=]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?/g)].some((a) => a[1].toLowerCase() === "style")) n++; return n; };
 
 // The move: same text in data-style, one rule per distinct value.
 {
@@ -147,6 +148,26 @@ for (const v of ["color:red}body{display:none", "color:red;--x:{a}", "&lt;/style
   ok(movedTagsKept() <= 4000, `the kept tags are bounded (${movedTagsKept()})`);
   const plain = moveStyleAttributes("<p>no attribute here</p>".repeat(100), new Map());
   ok(plain.rules.size === 0 && plain.html === "<p>no attribute here</p>".repeat(100), "a page with no style text passes through as it is");
+}
+
+// No pattern is built from the page: each raw span's closer is one of four
+// fixed patterns, so a page full of regex metacharacters is read as text. A
+// RegExp built at run time would pass through the global constructor, which
+// this block counts.
+{
+  const hostile = '<script>a</script\\s*>(.*)+$</SCRIPT ><style>[^]{0,9}?</style\t><TextArea x="(?<n>.)\\1">*+?|</textarea><title>$&$1\\</title><p style="color:var(--ink)">(a+)+</p><script>[</script>';
+  const Real = globalThis.RegExp;
+  const built = [];
+  globalThis.RegExp = new Proxy(Real, { construct(t, args) { built.push(String(args[0])); return Reflect.construct(t, args); }, apply(t, self, args) { built.push(String(args[0])); return Reflect.apply(t, self, args); } });
+  let out;
+  try { out = moveStyleAttributes(hostile, new Map()); } finally { globalThis.RegExp = Real; }
+  ok(built.length === 0, `no RegExp is built from the page's text (${built.length}: ${built.slice(0, 4).join(" | ")})`);
+  ok(out.html === hostile.replace('<p style="color:var(--ink)">', '<p data-style="color:var(--ink)">') && out.rules.size === 1, `raw spans with metacharacters pass through and the tag after them moves (${out.html})`);
+  const control = [];
+  globalThis.RegExp = new Proxy(Real, { construct(t, args) { control.push(String(args[0])); return Reflect.construct(t, args); } });
+  try { new RegExp("x"); } finally { globalThis.RegExp = Real; }
+  ok(control.length === 1, "control: the count sees a RegExp built at run time");
+  ok(attrs('<SCRIPT>"<b style=1>"</SCRIPT ><!-- <i style="a"> --!><TEXTAREA><u style="b"></textarea><p style="x">') === 1, "control: the test's count skips raw spans in any case, a spaced closer and a --!> comment");
 }
 
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);

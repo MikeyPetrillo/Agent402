@@ -28,7 +28,7 @@ import { BADGE_STYLES } from "../src/badges.js";
 import { esc } from "../src/ledger-chrome.js";
 import { REPO_SLUG } from "../src/repo-link.js";
 import { vendorHits, loadVendorData } from "./lib/vendor-names.js";
-import { stripScripts, stripTags } from "./lib/html-text.js";
+import { stripScripts, stripTags, stripRawText } from "./lib/html-text.js";
 import { waitUntil } from "./lib/wait-until.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -231,7 +231,7 @@ try {
   // holds on every served page.
   // Attributes are read one by one, so an example payload inside another
   // attribute's value (a tool's run button body) is not counted.
-  const styleAttrs = (html) => { let n = 0; for (const m of String(html).replace(/<(script|style|textarea|title)\b[^>]*>[\s\S]*?<\/\1\s*>|<!--[\s\S]*?-->/gi, "").matchAll(/<[a-zA-Z][a-zA-Z0-9-]*((?:\s+[^\s"'>\/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*)\s*\/?>/g)) if ([...m[1].matchAll(/\s+([^\s"'>\/=]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?/g)].some((a) => a[1].toLowerCase() === "style")) n++; return n; };
+  const styleAttrs = (html) => { let n = 0; for (const m of stripRawText(html).matchAll(/<[a-zA-Z][a-zA-Z0-9-]*((?:\s+[^\s"'>\/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*)\s*\/?>/g)) if ([...m[1].matchAll(/\s+([^\s"'>\/=]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?/g)].some((a) => a[1].toLowerCase() === "style")) n++; return n; };
   ok(styleAttrs('<div style="x"></div><a href="/" style="y">') === 2 && styleAttrs('<div data-style="x"></div><script>"<b style=1>"</script><i data-run-body="&lt;p style=\\&quot;a\\&quot;&gt;">') === 0, "control: the style attribute count sees an attribute and ignores data-style, script text and text inside another attribute");
   const styled = [];
   let scanned = 0;

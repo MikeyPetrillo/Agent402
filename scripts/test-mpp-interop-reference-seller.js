@@ -74,7 +74,9 @@ const seller = createServer(async (req, res) => {
     res.setHeader("content-type", "application/json");
     res.end(JSON.stringify({ answer: "paid content", n: served }));
   } catch (e) {
-    if (!res.headersSent) { res.writeHead(500, { "content-type": "application/json" }); res.end(JSON.stringify({ error: String(e?.message || e) })); }
+    // The detail goes to this run's log; the buyer reads a fixed word.
+    console.error("reference seller error:", e);
+    if (!res.headersSent) { res.writeHead(500, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "seller_error" })); }
   }
 });
 await new Promise((r) => seller.listen(0, "127.0.0.1", r));

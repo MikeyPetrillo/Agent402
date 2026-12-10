@@ -67,7 +67,8 @@ try {
   const env = m.server.mcp_config.env || {};
   ok(Object.values(env).every((v) => { const k = /^\$\{user_config\.([a-z_]+)\}$/.exec(v)?.[1]; return k && m.user_config[k]; }), "every environment value is a setting the manifest defines");
   ok(Object.values(m.user_config).every((c) => c.type === "string" && c.required === false && c.sensitive === true && c.title && c.description), "every setting is optional and kept in the host's secure store");
-  ok(Array.isArray(m.privacy_policies) && m.privacy_policies.includes("https://agent402.tools/privacy"), "the privacy policy is named");
+  const isOurPrivacy = (u) => { try { const x = new URL(String(u)); return x.href === "https://agent402.tools/privacy" && x.protocol === "https:" && x.host === "agent402.tools" && x.pathname === "/privacy"; } catch { return false; } };
+  ok(Array.isArray(m.privacy_policies) && m.privacy_policies.some(isOurPrivacy), "the privacy policy is named");
   ok(m.compatibility?.runtimes?.node === pkg.engines.node && m.compatibility.platforms.length === 3, "the package's own Node range, all three platforms");
   ok(!/—/.test(JSON.stringify(m)), "no em dash in the manifest");
 

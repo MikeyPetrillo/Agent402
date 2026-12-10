@@ -31,6 +31,21 @@ export function stripElements(html, tags, sep = " ", keep = () => false) {
   return s;
 }
 
+/** Drop the spans whose text is never markup: script, style, textarea and
+ *  title elements and comments, each from its opening to its first closer
+ *  (any letter case, a closing tag with whitespace or attributes, a comment
+ *  closed by `-->` or `--!>`), in one alternation so whichever opens first
+ *  wins, repeating until nothing changes. An opening with no closer stays. */
+export function stripRawText(html, sep = "") {
+  let s = String(html ?? "");
+  let prev;
+  do {
+    prev = s;
+    s = s.replace(/<script\b[^>]*>[\s\S]*?<\/script\b[^>]*>|<style\b[^>]*>[\s\S]*?<\/style\b[^>]*>|<textarea\b[^>]*>[\s\S]*?<\/textarea\b[^>]*>|<title\b[^>]*>[\s\S]*?<\/title\b[^>]*>|<!--[\s\S]*?--!?>/gi, sep);
+  } while (s !== prev);
+  return s;
+}
+
 /** The bodies of the page's JSON-LD blocks, as text. */
 export function jsonLdBlocks(html) {
   return [...String(html ?? "").matchAll(/<script\b[^>]*type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script\b[^>]*>/gi)].map((m) => m[1]);

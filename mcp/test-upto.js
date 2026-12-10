@@ -93,12 +93,14 @@ async function validUpto(payload, accept, signer = WALLET) {
 // ---- 1-6: the stub host ------------------------------------------------------
 const uptoAccept = (amount = CEILING) => ({ scheme: "upto", network: "eip155:8453", amount, asset: BASE_USDC, payTo: PAYTO, maxTimeoutSeconds: 240, extra: { name: "USD Coin", version: "2", facilitatorAddress: FAC_SIGNER } });
 const exactAccept = (amount = "10000") => ({ scheme: "exact", network: "eip155:8453", amount, asset: BASE_USDC, payTo: PAYTO, maxTimeoutSeconds: 300, extra: { name: "USD Coin", version: "2" } });
-const OFFERS = {
-  "upto-only": () => [uptoAccept()],
-  "both": () => [uptoAccept(), exactAccept()],
-  "new-scheme": () => [{ ...exactAccept(), scheme: "batch-settlement" }],
-  "permit-missing": () => [uptoAccept()],
-};
+// A Map, so a request path names only an offer listed here (never a property
+// every object inherits, such as constructor).
+const OFFERS = new Map([
+  ["upto-only", () => [uptoAccept()]],
+  ["both", () => [uptoAccept(), exactAccept()]],
+  ["new-scheme", () => [{ ...exactAccept(), scheme: "batch-settlement" }]],
+  ["permit-missing", () => [uptoAccept()]],
+]);
 const row = (slug, extra = {}) => ({ slug, method: "POST", path: `/api/${slug}`, price: "$0.067", description: slug, category: "util", computePayable: false, ...extra });
 const seen = { signed: [], valid: 0 };
 const stub = createServer((req, res) => {
@@ -113,7 +115,8 @@ const stub = createServer((req, res) => {
   if (path === "/api/payee-screen") return send(200, { listed: false, list: "OFAC SDN", loaded: true });
   if (path === "/.well-known/agent402-receipt-key.json") return send(200, { document: "agent402-receipt-keys", version: 1, keys: [{ kid: "t1", kty: "OKP", crv: "Ed25519", alg: "EdDSA", use: "sig", x: RECEIPT_X, status: "active" }] });
   const slug = path.replace(/^\/(api|fetch)\//, "");
-  const accepts = (OFFERS[slug === "upto-quoted" ? "upto-only" : slug] || (() => null))();
+  const offer = OFFERS.get(slug === "upto-quoted" ? "upto-only" : slug);
+  const accepts = typeof offer === "function" ? offer() : null;
   if (!accepts) return send(404, {});
   const pr = { x402Version: 2, resource: { url: `http://127.0.0.1${path}`, description: "paid", mimeType: "application/json" }, accepts };
   const sig = req.headers["payment-signature"];
