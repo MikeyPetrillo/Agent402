@@ -25,7 +25,7 @@ import { HYPERLIQUID_ATTRIBUTION, creditAnswers } from "../data-attribution.js";
 import { withBudgetCeiling } from "../upstream-deadline.js";
 import { ceilingLeftMs, CEILING_TIMER_SLACK_MS } from "../run-ceiling.js";
 import { bundlePriceUsd, usdText } from "../bundle-pricing.js";
-import { notChargedHere, runAsStep } from "../not-charged.js";
+import { notChargedHere, runAsStep, withoutChargeClaim } from "../not-charged.js";
 
 const bad = (message, statusCode = 400) => Object.assign(new Error(message), { statusCode });
 const round = (v, d = 4) => (Number.isFinite(v) ? Number(v.toFixed(d)) : null);
@@ -61,7 +61,7 @@ async function runLeg(slug, input, ctx) {
       if (attempt < 1 && RETRYABLE.has(statusOf(e)) && !throttled && !ctx?.signal?.aborted && ceilingLeftMs() > LEG_RETRY_PAUSE_MS + CEILING_TIMER_SLACK_MS) { await pause(LEG_RETRY_PAUSE_MS); continue; }
       const status = statusOf(e);
       const caller = status < 500 && status !== 429;
-      throw Object.assign(new Error(`${caller ? "" : `${slug}: `}${String(e?.message || "leg failed").slice(0, 300).replace(/ ?Nothing was charged\./g, "")}${notChargedHere()}`), {
+      throw Object.assign(new Error(`${caller ? "" : `${slug}: `}${withoutChargeClaim(String(e?.message || "leg failed").slice(0, 300))}${notChargedHere()}`), {
         statusCode: caller ? status : status === 429 ? 503 : status, leg: slug,
         attribution: caller ? "caller" : "upstream",
         ...(Number.isInteger(e?.retryAfter) ? { retryAfter: e.retryAfter } : {}),
