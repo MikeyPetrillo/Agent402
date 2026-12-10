@@ -106,7 +106,7 @@ export function codingHarnessPage(baseUrl, slug) {
   const path = `/integrations/${slug}`;
   const canonical = `${baseUrl}${path}`;
   const title = `${platform.name} with Agent402 models, paid per call`;
-  const description = `Use Agent402's metered model routes from ${platform.name}: a local proxy pays each call in USDC over x402 from a spending wallet it creates, under a per-call and a daily cap.`;
+  const description = `Use Agent402's metered model routes from ${platform.name}. A local proxy pays each call in USDC over x402 from a spending wallet it creates, under a per-call and a daily cap.`;
   const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Integrations", "/integrations"], [platform.name, path]]);
   const pageLd = { "@context": "https://schema.org", "@type": "TechArticle", headline: title, description, url: canonical, author: siteOrgRef(baseUrl) };
   const steps = setup.steps.map((s) => `${para(s.p)}${s.code ? pre(s.code) : ""}`).join("\n");
