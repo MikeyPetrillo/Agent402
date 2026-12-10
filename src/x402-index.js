@@ -198,7 +198,7 @@ import { responseContractOf, packResponseContract, responseContractProjection } 
 import { deliveryProjection } from "./response-observation.js";
 import { sellerReputation, sellerDeliveryRoutes, paywallBelowMinimum, reputationSummaryOf, toolReputationSummaryOf, TOOL_REPUTATION_SUMMARY_LEGEND } from "./seller-reputation.js";
 import { capabilityGap, gapNamedBy } from "./capability-gaps.js";
-import { requestContractOf, requestContractFromInputSchema, packRequestContract, unpackRequestContract, requestContractProjection, requestContractStrength } from "./request-contract.js";
+import { requestContractOf, requestContractFromInputSchema, packRequestContract, unpackRequestContract, requestContractProjection, requestContractStrength, prewarmRequestContract } from "./request-contract.js";
 import { toolList } from "./pages.js";
 import { walkBazaarPages, isBazaarDiscoveryUrl } from "./bazaar-pager.js";
 import { RAILS } from "./rails.js";
@@ -3405,7 +3405,23 @@ function atomicFigureOf(a) {
   return wholeBaseUnits(a.amount) ? a.amount : a.maxAmountRequired;
 }
 // A receiving address as the accept wrote it; empty text is no address.
-const PAYTO_TOKEN = /^[A-Za-z0-9._:-]{1,128}$/;
+// A payee is kept only in its network family's own address shape: EVM (every
+// eip155 chain, Tempo and the legacy chain names) 0x and 40 hex digits,
+// Solana base58 of 32 to 44 characters, Algorand 58 characters of base32,
+// Stellar a G key of 56. Any other text in the field (a directive written
+// without spaces passes a generic token shape) is no payee.
+const PAYEE_EVM = /^0[xX][0-9a-fA-F]{40}$/;
+const PAYEE_SOLANA = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+const PAYEE_ALGORAND = /^[A-Z2-7]{58}$/;
+const PAYEE_STELLAR = /^G[A-Z2-7]{55}$/;
+export function payeeAddressOk(network, payTo) {
+  if (typeof payTo !== "string" || typeof network !== "string") return false;
+  const n = network.trim().toLowerCase();
+  if (n.startsWith("solana")) return PAYEE_SOLANA.test(payTo);
+  if (n.startsWith("algorand")) return PAYEE_ALGORAND.test(payTo);
+  if (n.startsWith("stellar")) return PAYEE_STELLAR.test(payTo);
+  return PAYEE_EVM.test(payTo);
+}
 function payToTextOrNull(a) {
   const p = a.payTo;
   return p === undefined || p === null || p === "" ? null : p;
@@ -3462,12 +3478,12 @@ export function paymentFieldsFromAccepts(rawAccepts) {
   // One address per network; the pricing accept's own address is recorded
   // first, so it wins over a sibling on the same chain.
   const payToByNetwork = {};
-  // A payTo is an account token (letters, digits, ".", "_", ":" and "-", at
-  // most PAYTO_TEXT_MAX characters): an email address, a URL or prose in the
-  // field is no payee and is not kept.
+  // A payTo is an address in its network's own shape (payeeAddressOk): an
+  // email address, a URL, prose or a directive token in the field is no
+  // payee and is not kept.
   const remember = (a) => {
     const chain = acceptChainText(a);
-    if (chain === null || typeof a.payTo !== "string" || !PAYTO_TOKEN.test(a.payTo) || Object.hasOwn(payToByNetwork, chain)) return;
+    if (chain === null || !payeeAddressOk(chain, a.payTo) || Object.hasOwn(payToByNetwork, chain)) return;
     putOwn(payToByNetwork, chain, a.payTo);
   };
   remember(pricing);
@@ -5329,8 +5345,8 @@ function openapiOperationPaymentOnce(op) {
       }
     }
     const net = addNetwork(v.network ?? v.network_default ?? v.chain ?? null);
-    // A receiving address is a token, as on the accepts path (PAYTO_TOKEN).
-    if (net && typeof v.payTo === "string" && PAYTO_TOKEN.test(v.payTo)) out.payToByNetwork[net] = v.payTo;
+    // A receiving address in its network's own shape, as on the accepts path (payeeAddressOk).
+    if (net && payeeAddressOk(net, v.payTo)) out.payToByNetwork[net] = v.payTo;
     if (Array.isArray(v.accepts)) {
       const f = paymentFieldsFromAccepts(v.accepts);
       if (!out.price && f.price != null) takePrice(`$${f.price}`);
@@ -11649,7 +11665,7 @@ async function warmStartIndexOnce() {
         // what this container changed, never every row over a peer's newer one.
         // The hash of a large catalogue is taken in pieces across turns (the
         // largest seller's took 0.7 s in one call at boot); the same hash.
-        if (foldWarmEntry(id, body)) { n++; pgOriginHashes.set(id, noteCapOnFold(id, body) ? null : await persistedHashSliced(id, cache.get(id), tick)); pgRowHashes.set(id, typeof rowHash === "string" ? rowHash : null); }
+        if (foldWarmEntry(id, body)) { n++; pgOriginHashes.set(id, noteCapOnFold(id, body) ? null : await persistedHashSliced(id, cache.get(id), tick)); pgRowHashes.set(id, typeof rowHash === "string" ? rowHash : null); await prewarmContractsSliced(id, tick); }
         else pgOriginHashes.set(id, null);
       }
       maxTurnMs = Math.max(maxTurnMs, performance.now() - turn0);
@@ -11708,6 +11724,17 @@ export function loadPersistedIndexCache(file = INDEX_CACHE_FILE) {
   return timedSync("x402 index warm-start", file, () => _loadPersistedIndexCache(file));
 }
 /** One warm-started entry into the cache (shared by both loaders). */
+// A warm-started row's request contract is screened in the warm start's own
+// slices (memoized on its tuple), so the first lookup of a large seller after
+// a restart does not screen every name in one turn.
+async function prewarmContractsSliced(origin, tick) {
+  const tools = cache.get(origin)?.tools;
+  if (!Array.isArray(tools)) return;
+  for (const t of tools) {
+    if (t && typeof t === "object" && t.requestContract) prewarmRequestContract(t);
+    await tick();
+  }
+}
 function foldWarmEntry(origin, v) {
   if (typeof origin !== "string" || !origin || cache.has(origin) || !v || typeof v !== "object") return false;
   // A stored tool's Bazaar quality is read in the shape the fold writes now
@@ -11742,8 +11769,10 @@ export async function loadPersistedIndexCacheAsync(file = INDEX_CACHE_NDJSON_FIL
     if (pos < 0) return 0;
     try { JSON.parse(text.slice(0, pos)); } catch { return 0; } // header must parse: not our file
     pos++;
+    const tick = sliceClock();
     while (pos < text.length) {
       const turn0 = performance.now();
+      const folded = [];
       for (let i = 0; i < WARM_START_BATCH && pos < text.length; i++) {
         let end = text.indexOf("\n", pos);
         if (end < 0) end = text.length;
@@ -11752,10 +11781,11 @@ export async function loadPersistedIndexCacheAsync(file = INDEX_CACHE_NDJSON_FIL
         if (!line) continue;
         try {
           const e = JSON.parse(line);
-          if (Array.isArray(e) && foldWarmEntry(e[0], e[1])) n++;
+          if (Array.isArray(e) && foldWarmEntry(e[0], e[1])) { n++; folded.push(e[0]); }
         } catch { bad++; }
       }
       maxTurnMs = Math.max(maxTurnMs, performance.now() - turn0);
+      for (const origin of folded) await prewarmContractsSliced(origin, tick);
       if (pos < text.length) await new Promise((r) => setImmediate(r));
     }
   } finally {
@@ -12660,7 +12690,9 @@ export function sellerDetail(originOrHost) {
         // confirm it landed. Nothing here is secret: it is their document.
         description: t.description || null,
         tags: Array.isArray(t.tags) && t.tags.length ? t.tags : undefined,
-        price: t.price ?? null,
+        // A price is served only as a figure we parsed, as on /api/index/tools
+        // and /api/route: a stored sentence reads null here too.
+        price: servedListingPrice(t.price ?? null),
         ...priceKnownProjection(t),
         // The route-execute tier that covers this row's price, as the route
         // rows carry it: the seller view turns it into the same callable-now
@@ -12709,14 +12741,15 @@ export function sellerDetail(originOrHost) {
  *  and tags, marked with the finding. sellerDetail() itself stays as written,
  *  since the dossier and trust tools screen its raw text. The screen reads
  *  the crawled row's category too, as the router's does. */
-// A payee map as served: only values that are address tokens (PAYTO_TOKEN),
-// so a value stored before the ingest rule never reaches a visible field.
+// A payee map as served: only values in their network's address shape
+// (payeeAddressOk), so a value stored before the ingest rule never reaches a
+// visible field.
 function tokenPayees(m, list = false) {
   if (!m || typeof m !== "object") return m;
   const out = {};
   for (const [net, v] of Object.entries(m)) {
-    if (list) { const kept = Array.isArray(v) ? v.filter((a) => typeof a === "string" && PAYTO_TOKEN.test(a)) : []; if (kept.length) out[net] = kept; }
-    else if (typeof v === "string" && PAYTO_TOKEN.test(v)) out[net] = v;
+    if (list) { const kept = Array.isArray(v) ? v.filter((a) => payeeAddressOk(net, a)) : []; if (kept.length) out[net] = kept; }
+    else if (payeeAddressOk(net, v)) out[net] = v;
   }
   return out;
 }

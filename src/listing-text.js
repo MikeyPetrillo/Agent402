@@ -184,7 +184,7 @@ export function neutralToolLabel(method, path) {
 /** Several served seller rows' names as one, with the marker any of them
  *  carries and `sellerProvided`, the envelope of their own names. */
 export function joinSellerNamesForServe(rows) {
-  const names = rows.map((r) => r?.name).filter(Boolean), marker = sellerRowMarker(rows.find((r) => r?.contentFinding));
+  const names = [...new Set(rows.map((r) => r?.name).filter(Boolean))], marker = sellerRowMarker(rows.find((r) => r?.contentFinding));
   const list = names.join(", ");
   const own = rows.map((r) => r?.sellerProvided?.name).filter((x) => typeof x === "string" && x);
   const envelope = sellerProvided({ name: own.length ? own.join(", ") : null });
@@ -231,74 +231,46 @@ export function screenSellerNameForServe(name, fallback = null) {
     shown: withheld ? null : cut || null,
   };
 }
-// A wallet address (an EVM one, or a base58 one) as a row's visible name when
-// no origin was crawled for it: a value read from the chain, never prose.
-// A host's registrable domain: its last two labels, or three under a
-// country's second level ("co.uk"); an IP address whole (the rule the seller
-// fault keys use, src/tool-failure-monitor.js).
-const SECOND_LEVEL_DOMAIN = /^(?:co|com|org|net|gov|ac|edu|ne|or|go|mil|nom|gob|gv|biz|info|me|ltd|plc|nhs|nic|res|firm|gen|ind|web|lg|ad|ed|gr|id|asn)\.[a-z]{2}$/;
-function registrableHost(host) {
-  const labels = String(host).split(".");
-  if (labels.every((l) => /^\d+$/.test(l)) || host.startsWith("[")) return host;
-  const tail = labels.slice(-2).join(".");
-  return labels.length > 2 && SECOND_LEVEL_DOMAIN.test(tail) ? labels.slice(-3).join(".") : tail;
-}
+// A wallet address (an EVM one, or a base58 one) as a row's visible name: a
+// value read from the chain, never prose.
 const WALLET_SHAPE = /^(?:0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})$/;
 const walletLabel = (w) => (typeof w === "string" && WALLET_SHAPE.test(w) ? w : null);
 // Fields a seller row carries that hold an address the seller wrote.
 const ROW_ADDRESS_FIELDS = ["homepage", "url"];
 /** A seller row (a leaderboard row, or a seller named on one) as EVERY public
- *  reader serves it. The visible name is the host of an origin we crawled or
- *  probed (`origin`, or `verifiedOrigins`: the origins our own crawl read the
- *  row's wallet from), else the wallet, never a name, homepage or address the
- *  seller wrote; `homepage` and `url` carry that origin or null, and `origins`
- *  only the verified ones. The seller's own name and addresses ride in the
- *  envelope. Our own row (`self: true`) is named SELF_ROW_NAME (a board names a
- *  wallet after the listings that advertise it, which anyone can write) and
- *  carries no envelope. Fields the row lacks are not added, every other field
- *  is kept, and a row already in this form comes back the same, so a reader of
- *  another reader's answer calls it too. */
+ *  reader serves it. The visible name is the row's wallet (its payee), never a
+ *  host: an origin is tied to a wallet when its own manifest or 402 names that
+ *  wallet, which any seller can write for another's, so no origin names or
+ *  links an outside row. `homepage` and `url` are null and `origins` empty;
+ *  the seller's own name, addresses and origins (the crawled ones too) ride in
+ *  the envelope. Our own row (`self: true`) is named SELF_ROW_NAME and carries
+ *  no envelope. Fields the row lacks are not added, every other field is kept,
+ *  and a row already in this form comes back the same, so a reader of another
+ *  reader's answer calls it too. */
 export const SELF_ROW_NAME = "Agent402.Tools";
 export function serveSellerRow(row) {
   if (!row || typeof row !== "object") return row;
   if (row.self === true) return "name" in row ? { ...row, name: SELF_ROW_NAME } : row;
   const out = { ...row };
-  let verified = [];
-  for (const o of [row.origin, ...(Array.isArray(row.verifiedOrigins) ? row.verifiedOrigins : [])]) {
-    const v = verifiedOriginOf(o);
-    if (v && !verified.includes(v)) verified.push(v);
-  }
-  // An origin is verified for a wallet when its own 402 names the wallet,
-  // which any seller can write for another's wallet. A wallet verified under
-  // more than one registrable domain is contested: it is served as its
-  // wallet, with no host and no homepage, so a seller cannot take another's
-  // row by naming its payee. Several hosts under one domain name the row by
-  // that domain, with no homepage (one tenant of a shared host is not the
-  // others). The origins a listing names (the registry's) never name a row.
-  const hosts = [...new Set(verified.map((v) => new URL(v).hostname.toLowerCase()))];
-  const domains = new Set(hosts.map(registrableHost));
-  const contested = domains.size > 1;
-  if (contested) verified = [];
-  const shared = !contested && hosts.length > 1;
-  const host = shared ? [...domains][0] : verified.length ? sellerHostLabel(verified[0]) : null;
   const own = {};
   if ("name" in row) {
-    const named = screenSellerNameForServe(row.name, host);
-    out.name = named.name ?? walletLabel(row.wallet);
+    const named = screenSellerNameForServe(row.name, null);
+    out.name = walletLabel(row.wallet) ?? walletLabel(row.payTo);
     Object.assign(out, named.marker);
     own.name = named.shown;
   }
   for (const k of ROW_ADDRESS_FIELDS) {
     if (!(k in row)) continue;
-    out[k] = shared ? null : verified[0] || null;
+    out[k] = null;
     const written = screenSellerUrlForServe(row[k]);
-    if (written && written !== out[k]) own[k === "homepage" ? "homepage" : "url"] = written;
+    if (written) own[k === "homepage" ? "homepage" : "url"] = written;
   }
-  if (Array.isArray(row.origins)) {
-    out.origins = row.origins.filter((o) => verified.includes(verifiedOriginOf(o)));
-    const rest = row.origins.filter((o) => !out.origins.includes(o)).map(screenSellerUrlForServe).filter(Boolean);
-    if (rest.length) own.origins = rest;
-  }
+  const claimed = [row.origin, ...(Array.isArray(row.verifiedOrigins) ? row.verifiedOrigins : []), ...(Array.isArray(row.origins) ? row.origins : [])];
+  if (Array.isArray(row.origins)) out.origins = [];
+  if ("origin" in row) out.origin = null;
+  delete out.verifiedOrigins;
+  const origins = [...new Set(claimed.map((o) => (typeof o === "string" ? screenSellerUrlForServe(o) : null)).filter(Boolean))];
+  if (origins.length && (Array.isArray(row.origins) || Array.isArray(row.verifiedOrigins) || "origin" in row)) own.origins = origins;
   // The seller's own words, in the envelope only (kept as is on a row already
   // served; an empty one when every field is withheld).
   if (!Object.hasOwn(row, "sellerProvided") && ("name" in row || ROW_ADDRESS_FIELDS.some((k) => k in row) || Array.isArray(row.origins))) {
@@ -327,7 +299,7 @@ const ENVELOPE_FIELDS = Object.freeze({
   sellerName: LISTING_NAME_MAX, name: LISTING_NAME_MAX, description: LISTING_DESCRIPTION_MAX, category: LISTING_NAME_MAX,
   tags: LISTING_NAME_MAX, categories: LISTING_NAME_MAX, realm: LISTING_NAME_MAX, provider: LISTING_NAME_MAX, docs: LISTING_URL_MAX,
   endpoints: LISTING_DESCRIPTION_MAX, url: LISTING_URL_MAX, probedUrl: LISTING_URL_MAX, homepage: LISTING_URL_MAX, origins: LISTING_URL_MAX,
-  icon: LISTING_URL_MAX, slug: LISTING_NAME_MAX, inputs: LISTING_INPUT_DESCRIPTION_MAX,
+  icon: LISTING_URL_MAX, slug: LISTING_NAME_MAX, inputs: LISTING_INPUT_DESCRIPTION_MAX, offers: LISTING_NAME_MAX,
 });
 export const SELLER_PROVIDED_FIELDS = Object.freeze(Object.keys(ENVELOPE_FIELDS));
 /** An envelope that holds no seller text (every field withheld). */

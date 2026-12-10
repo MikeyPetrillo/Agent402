@@ -33,6 +33,7 @@ import { peopleDataBarred } from "./router-people-delivery.js";
 import { ALGORAND_MAINNET_CAIP2, ALGORAND_MAINNET_LEGACY_CAIP2 } from "./avm-network.js";
 import { sellerFundingEnabled } from "./leaderboard.js";
 import { EVM_BUYER_CHAINS, isEvmBuyerChain } from "./evm-buyer-chains.js";
+import { routerRow } from "./router-envelope.js";
 
 // Network label -> the spending chain that pays it. Kept in lockstep with
 // route-execute's EXTERNAL_CHAIN_BY_NETWORK (pinned by test-dispatch-
@@ -275,6 +276,10 @@ export function spendChainsOf(networks = []) {
  */
 export function dispatchEligibility({ routable, networks = [], settled = 0, payers, priceUsd, urlTemplate = false, spendChains = ["base"], minSettled = 50, minPayers = 3, local = false, evidence, livePayTo = null, usdcDomain = null, livePayToByChain = null, usdcDomainByChain = null, deliveryFailing = null, unprovenMaxUsd = baseUnprovenAllowanceUsd(), unprovenMaxUsdByChain = evmUnprovenAllowanceByChain(), routeText = null, request = "", seller = null, unfillableExtension = null } = {}) {
   if (local) return { eligible: true, reason: "local_catalog", chains: {} };
+  // An outside row is judged on the text the router reads (its matchSlug and
+  // the seller's own words from sellerProvided), so a served row's label
+  // equals the router's verdict on the same row (src/router-envelope.js).
+  if (routeText && typeof routeText === "object") routeText = routerRow(routeText);
   const livePayToBase = livePayTo, usdcDomainBase = usdcDomain;
   const byChain = {};
   const advertised = spendChainsOf(networks);

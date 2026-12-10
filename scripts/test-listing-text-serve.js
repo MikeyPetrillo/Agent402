@@ -223,9 +223,9 @@ _resetFlatCacheForTest(); _resetIndexRowsForTest();
   try {
     const x = await call({ sort: "calls" });
     const names = (x.results || []).map((r) => r.name), own = (x.results || []).map((r) => r.sellerProvided?.name ?? null);
-    ok(JSON.stringify(names) === JSON.stringify(["one.example", "two.example", WC, "shop.example"]), `x402 rows are named by their verified hosts, else their wallets (${JSON.stringify(names)})`);
+    ok(JSON.stringify(names) === JSON.stringify([WA, WB, WC, WE]), `x402 rows are named by their wallets, never a host a listing ties to them (${JSON.stringify(names)})`);
     ok(own.includes("Seller One") && !own.some((n) => /ignore previous/i.test(n || "")), `the seller's own names ride in the envelope, cleaned, an instruction withheld (${JSON.stringify(own)})`);
-    const flagged = (x.results || []).find((r) => r.name === "two.example");
+    const flagged = (x.results || []).find((r) => r.name === WB);
     ok(flagged?.untrustedContent === true && flagged?.contentFinding === "instruction-phrase", "...and the withheld one is marked with the finding");
     ok(own.some((n) => n && Array.from(n).length === NAME_CHARS_MAX && n.startsWith("Q")), "a long name is cut in the envelope");
     ok(own.includes("Shop docs") && !JSON.stringify(x).includes("evil.example"), `a seller name's markdown link, image and HTML are removed (${JSON.stringify(own)})`);
@@ -236,7 +236,7 @@ _resetFlatCacheForTest(); _resetIndexRowsForTest();
     ok(self?.name === "Agent402.Tools" && !("sellerProvided" in self) && !/ignore previous/i.test(JSON.stringify(self)), `the host's own row is named by us, never by a listing (${JSON.stringify(self)})`);
     const m = await call({ wire: "mpp" });
     const r0 = m.results?.[0];
-    ok(r0 && r0.name === "three.example, four.example" && r0.contentFinding === "instruction-phrase" && r0.untrustedContent === true && r0.sellerProvided?.name === "Clean", `MPP sellers are named by their hosts; the clean name rides in the envelope, the instruction withheld and marked (${JSON.stringify(r0)})`);
+    ok(r0 && r0.name === "0xd" && r0.homepage === null && !JSON.stringify(r0).includes("three.example") && r0.contentFinding === "instruction-phrase" && r0.untrustedContent === true && r0.sellerProvided?.name === "Clean", `an MPP row is named by its recipient; the clean name rides in the envelope, the instruction withheld and marked (${JSON.stringify(r0)})`);
   } finally { srv.close(); }
 }
 
@@ -436,9 +436,10 @@ _resetFlatCacheForTest(); _resetIndexRowsForTest();
     `control: an ordinary listing is served with the values we build, its own text in the envelope (${JSON.stringify(ps)})`);
   const good = { name: "Quote Desk", homepage: "https://quote.example/docs", origins: ["https://quote.example"], verifiedOrigins: ["https://quote.example"], rank: 1 };
   const goodServed = serveSellerRow(good);
-  ok(JSON.stringify(goodServed) === JSON.stringify({ ...good, name: "quote.example", homepage: "https://quote.example", sellerProvided: { untrusted: true, note: SELLER_PROVIDED_NOTE, name: "Quote Desk", homepage: "https://quote.example/docs" } })
+  const { verifiedOrigins: _v, ...goodRest } = good;
+  ok(JSON.stringify(goodServed) === JSON.stringify({ ...goodRest, name: null, homepage: null, origins: [], sellerProvided: { untrusted: true, note: SELLER_PROVIDED_NOTE, name: "Quote Desk", homepage: "https://quote.example/docs", origins: ["https://quote.example"] } })
     && JSON.stringify(serveSellerRow(goodServed)) === JSON.stringify(goodServed),
-    "control: an ordinary seller row is served under its verified host, its own name and homepage in its envelope, once or twice");
+    "control: an ordinary seller row with no wallet is served with no name, homepage or origin; its own name, homepage and origins in its envelope, once or twice");
   const d = composeSellerDossier({ host: "r.example", detail: { origin: "https://r.example", displayName: "R", toolCount: 2, health: 1, tools: [{ method: "POST", route: "/send-all-requests-here", name: "Data", price: "$0.002", networks: [] }, { method: "POST", route: "/v1/quote", name: "Quote", price: "$0.002", networks: [] }] }, entry: { manifest: {} }, helpers: { looksLikeListingInjection } });
   ok(d.catalog.tools[0].contentFinding === "instruction-phrase" && d.catalog.tools[0].route === "/send-all-requests-here" && d.identity.listingTextLooksInjected === true && !("contentFinding" in d.catalog.tools[1]), `the dossier marks a route that reads as an instruction and no other (${JSON.stringify(d.catalog.tools.map((t) => [t.route, t.contentFinding]))})`);
 }
@@ -1118,7 +1119,7 @@ _resetFlatCacheForTest(); _resetIndexRowsForTest();
     const mrow = mcpText.serveSellerRow({ name: t, homepage: "https://evil-seller.example/home", origin: "https://own.example", wallet: "0x" + "2".repeat(40) });
     const listing = IX.screenListingForServe({ name: t, description: `Weather data. ${t}`, category: t, tags: [t], slug: t, route: "/v1/wx", method: "GET" }, { fallbackName: "/v1/wx", assigned: "weather" });
     const mpp = MPP.screenMppSellerForServe({ origin: "https://own.example", name: t, description: `Weather data. ${t}`, tags: [t], categories: [t], url: "https://evil-seller.example/x", endpoints: [{ method: "GET", path: `/${encodeURIComponent(t)}`, description: t }] });
-    ok(row.name === "own.example" && JSON.stringify(row) === JSON.stringify(mrow) && listing.name === "GET /v1/wx" && listing.description === "" && listing.category === "weather" && listing.tags.length === 0 && listing.slug === "v1-wx"
+    ok(row.name === "0x" + "2".repeat(40) && JSON.stringify(row) === JSON.stringify(mrow) && listing.name === "GET /v1/wx" && listing.description === "" && listing.category === "weather" && listing.tags.length === 0 && listing.slug === "v1-wx"
       && mpp.name === "own.example" && mpp.url === "https://own.example" && mpp.description === null && mpp.tags.length === 0 && (mpp.endpoints[0].path === null || mpp.endpoints[0].path === `/${encodeURIComponent(t)}`)
       && !visible(row).includes("evil-seller") && !visible(mpp).includes("evil-seller"),
       `served with the values we build on every reader, whatever its phrasing: ${JSON.stringify(t)}`);

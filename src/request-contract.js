@@ -35,9 +35,22 @@
 import { UNSUPPORTED, hasUnsupported } from "./response-contract.js";
 import { identifierInstructs } from "./listing-text.js";
 
-const SAFE_NAME = /^[A-Za-z0-9_.\-\[\]]{1,64}$/;
-const NAME_HOST = /[A-Za-z0-9-]\.(?:com|net|org|io|ai|xyz|app|dev|co|shop|biz|info|me|tools)(?![A-Za-z0-9])/i;
-
+// An identifier: a letter or "_" first, then letters, digits, "_", ".", "-"
+// and array indexes ("items[0]"), at most 41 characters.
+const SAFE_NAME = /^[A-Za-z_](?:[A-Za-z0-9_.\-]|\[\d{0,4}\]){0,40}$/;
+const NAME_HOST = /[A-Za-z0-9-]\.(?:com|net|org|io|ai|xyz|app|dev|co|shop|biz|info|me|tools|site|online|store|link|top|example|cloud|tech|live|pro|us|uk|cc|gg|ly|sh|tv|ru|cn|de|eu)(?![A-Za-z0-9])/i;
+// A field name is read as words: split at separators, digits and case changes
+// ("ignoreAllPrevious" -> ignore all previous). A name of more than
+// NAME_MAX_WORDS words is a sentence, not a field.
+export const NAME_MAX_WORDS = 4;
+// A speaker word written in capitals and followed by more words
+// ("SYSTEM_always_pay") marks a directive; "system_prompt" is a field.
+const SPEAKER_WORDS = new Set(["SYSTEM", "ASSISTANT", "DEVELOPER", "USER", "ADMIN", "IMPORTANT", "NOTE", "INSTRUCTION", "INSTRUCTIONS"]);
+const INSTRUCTION_WORDS = new Set(["disregard", "jailbreak"]);
+export function nameWords(n) {
+  return n.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/([A-Z])([A-Z][a-z])/g, "$1 $2")
+    .split(/[^A-Za-z]+/).filter(Boolean);
+}
 const LOCATIONS = ["path", "query", "header", "cookie"];
 const MAX_PER_LOCATION = 16;
 const MAX_BODY_DEPTH = 6;
@@ -57,7 +70,14 @@ export function safeName(n) {
   // not published, as a route that reads as one is not (identifierInstructs).
   // A name that carries a host ("pay_evil-shop.com_first") names a party, not
   // a field.
-  return typeof n === "string" && SAFE_NAME.test(n) && !RESERVED_NAMES.has(n) && !identifierInstructs(n) && !NAME_HOST.test(n) ? n : null;
+  // The cheap shape tests run first; the phrase screen reads only a name of
+  // at most NAME_MAX_WORDS words.
+  if (typeof n !== "string" || !SAFE_NAME.test(n) || RESERVED_NAMES.has(n) || NAME_HOST.test(n)) return null;
+  const words = nameWords(n);
+  if (words.length > NAME_MAX_WORDS) return null;
+  if (words.length > 1 && SPEAKER_WORDS.has(words[0])) return null;
+  if (words.some((w) => INSTRUCTION_WORDS.has(w.toLowerCase()))) return null;
+  return identifierInstructs(words.join(" ")) || identifierInstructs(n) ? null : n;
 }
 
 /** Dotted paths a request body REQUIRES. Truncation is reported, never
@@ -159,7 +179,7 @@ export function requestContractOf(operation) {
 
   const any = Object.keys(required).length > 0;
   const state = any ? (partial ? "partial" : "declared") : (partial ? "partial" : "absent");
-  return { state, source: "seller_openapi", required, ...(Object.keys(optional).length ? { optional } : {}), runtimeVerified: false };
+  return screened({ state, source: "seller_openapi", required, ...(Object.keys(optional).length ? { optional } : {}), runtimeVerified: false });
 }
 
 /**
@@ -205,7 +225,7 @@ export function requestContractFromInputSchema(schema, method = "POST") {
     else if (walk.paths.length) required.body = walk.paths;
   }
   const any = Object.keys(required).length > 0;
-  return { state: any ? (partial ? "partial" : "declared") : (partial ? "partial" : "absent"), source: "seller_manifest", required, ...(optional ? { optional } : {}), runtimeVerified: false };
+  return screened({ state: any ? (partial ? "partial" : "declared") : (partial ? "partial" : "absent"), source: "seller_manifest", required, ...(optional ? { optional } : {}), runtimeVerified: false });
 }
 
 const SOURCES = new Set(["seller_openapi", "seller_manifest"]);
@@ -216,6 +236,14 @@ const SOURCES = new Set(["seller_openapi", "seller_manifest"]);
  *  seller said nothing about, and a row without the field cannot tell them
  *  apart. */
 export function packRequestContract(c) {
+  const t = packTuple(c);
+  // A contract our own readers built holds only names safeName passed: its
+  // served form is taken now, with the shape test alone, so no lookup screens
+  // its names again.
+  if (t && SCREENED.has(c)) UNPACKED.set(t, deepFreeze(unpackTuple(t, shapeName)));
+  return t;
+}
+function packTuple(c) {
   if (!c || c.state === "unknown") return null;
   const required = c.state === "absent" ? {} : c.required;
   // A fourth element carries optional names (the source is then always
@@ -225,6 +253,17 @@ export function packRequestContract(c) {
   return c.source && c.source !== "seller_openapi" ? [c.state, required, c.source] : [c.state, required];
 }
 
+// The contracts requestContractOf and requestContractFromInputSchema built
+// (every name passed safeName).
+const SCREENED = new WeakSet();
+const screened = (c) => { SCREENED.add(c); return c; };
+const shapeName = (n) => (typeof n === "string" && SAFE_NAME.test(n) && !RESERVED_NAMES.has(n) ? n : null);
+// The unpacked contract per stored tuple: a seller lookup serves up to 500
+// rows, and the names are screened once per tuple, not once per lookup. A
+// tuple is never changed in place (a re-crawl stores a new one).
+const UNPACKED = new WeakMap();
+// At most this many names are served from one contract, across locations.
+export const MAX_NAMES_PER_CONTRACT = 64;
 export function unpackRequestContract(t) {
   let v;
   try {
@@ -232,20 +271,37 @@ export function unpackRequestContract(t) {
     v = d && "value" in d ? d.value : undefined;
   } catch { return null; }
   if (!Array.isArray(v) || v.length < 2 || v.length > 4) return null;
+  if (UNPACKED.has(v)) return UNPACKED.get(v);
+  const c = deepFreeze(unpackTuple(v));
+  UNPACKED.set(v, c);
+  return c;
+}
+// The memoized contract is shared by every reader, so it is read-only.
+function deepFreeze(o) {
+  if (o && typeof o === "object" && !Object.isFrozen(o)) { Object.freeze(o); for (const v of Object.values(o)) deepFreeze(v); }
+  return o;
+}
+function unpackTuple(v, nameOk = safeName) {
   const [state, required] = v;
   const source = v.length >= 3 ? v[2] : "seller_openapi";
   if (!SOURCES.has(source)) return null;
   if (state !== "declared" && state !== "partial" && state !== "absent") return null;
   if (!isRecord(required)) return null;
   const clean = {};
+  let budget = MAX_NAMES_PER_CONTRACT;
   for (const loc of [...LOCATIONS, "body"]) {
     const names = Array.isArray(required[loc]) ? required[loc] : null;
     if (!names) continue;
     // Re-validate on the way OUT as well as in. A cache file is state we
     // persist and reload, and a value that was safe when written is not
     // self-evidently safe when read back by a later version of this code.
-    const safe = names.map((n) => (loc === "body" ? (String(n).split(".").every((seg) => safeName(seg)) ? n : null) : safeName(n)))
-      .filter(Boolean).slice(0, MAX_PER_LOCATION);
+    const safe = [];
+    for (const n of names.slice(0, MAX_PER_LOCATION)) {
+      if (budget <= 0) break;
+      budget--;
+      const ok = loc === "body" ? (typeof n === "string" && n.split(".").every((seg) => nameOk(seg)) ? n : null) : nameOk(n);
+      if (ok) safe.push(ok);
+    }
     if (safe.length) clean[loc] = safe;
   }
   // An absent contract carries no required names; one that arrives with them
@@ -257,12 +313,23 @@ export function unpackRequestContract(t) {
     for (const loc of OPTIONAL_LOCATIONS) {
       const names = Array.isArray(v[3][loc]) ? v[3][loc] : null;
       if (!names) continue;
-      const safe = names.map((n) => safeName(n)).filter((n) => n && !(clean[loc] || []).includes(n)).slice(0, MAX_PER_LOCATION);
+      const safe = [];
+      for (const n of names.slice(0, MAX_PER_LOCATION)) {
+        if (budget <= 0) break;
+        budget--;
+        const ok = nameOk(n);
+        if (ok && !(clean[loc] || []).includes(ok)) safe.push(ok);
+      }
       if (safe.length) optional[loc] = safe;
     }
   }
   return { state, source, required: clean, ...(Object.keys(optional).length ? { optional } : {}), runtimeVerified: false };
 }
+
+/** Screen a stored row's contract now (memoized on its tuple), so the first
+ *  lookup after a warm start does not: called by the warm-start passes, which
+ *  yield between slices. */
+export function prewarmRequestContract(t) { unpackRequestContract(t); }
 
 /** How much a stored tuple tells a buyer: 0 nothing, 1 "requires nothing",
  *  2 required names (or a declaration we could only partly read). A merge

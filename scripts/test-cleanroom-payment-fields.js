@@ -27,9 +27,9 @@ function verify(label, actual, expected) {
 // [label, accepts, { field: expected }] read straight off the result.
 const readings = [
   ["USDC on Base prices the row ahead of USDC listed first on another chain",
-    [{ network: "eip155:137", amount: "50000", payTo: "0xPOLY", extra: { name: "USD Coin" } },
-     { network: BASE, asset: USDC_ON_BASE, amount: "20000", payTo: "0xBASE", extra: { name: "USDC" } }],
-    { price: 0.02, networks: ["eip155:137", BASE], payToByNetwork: { [BASE]: "0xBASE", "eip155:137": "0xPOLY" } }], // the pricing payee is recorded first
+    [{ network: "eip155:137", amount: "50000", payTo: "0x0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b", extra: { name: "USD Coin" } },
+     { network: BASE, asset: USDC_ON_BASE, amount: "20000", payTo: "0xbabababababababababababababababababababa", extra: { name: "USDC" } }],
+    { price: 0.02, networks: ["eip155:137", BASE], payToByNetwork: { [BASE]: "0xbabababababababababababababababababababa", "eip155:137": "0x0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b" } }], // the pricing payee is recorded first
   ["with no USDC label the first accept prices the row; shorthand networks collapse",
     [{ network: "base", amount: "7000" }, { network: "base", amount: "9000" }],
     { price: 0.007, networks: [BASE] }],
@@ -70,16 +70,16 @@ for (const [label, accepts, want] of readings) {
 // Network names that are also Object.prototype keys stay plain own keys.
 {
   const got = paymentFieldsFromAccepts([
-    { network: "constructor", payTo: "P1" },
-    { network: "__proto__", payTo: "P2" },
-    { network: "toString", payTo: "P3" },
+    { network: "constructor", payTo: "0x0101010101010101010101010101010101010101" },
+    { network: "__proto__", payTo: "0x0202020202020202020202020202020202020202" },
+    { network: "toString", payTo: "0x0303030303030303030303030303030303030303" },
   ]);
   verify("prototype-named networks are listed as written", got.networks, ["constructor", "__proto__", "toString"]);
   verify("each prototype-named network is an own key", ["constructor", "__proto__", "toString"].map((k) => Object.hasOwn(got.payToByNetwork, k)), [true, true, true]);
   verify("the payee map keeps the plain object prototype", Object.getPrototypeOf(got.payToByNetwork) === Object.prototype, true);
-  verify("its __proto__ entry is the payee", Object.getOwnPropertyDescriptor(got.payToByNetwork, "__proto__")?.value, "P2");
-  const lone = paymentFieldsFromAccepts([{ network: "hasOwnProperty", payTo: "P4" }]);
-  verify("an inherited name is not mistaken for a recorded network", lone.payToByNetwork.hasOwnProperty, "P4");
+  verify("its __proto__ entry is the payee", Object.getOwnPropertyDescriptor(got.payToByNetwork, "__proto__")?.value, "0x0202020202020202020202020202020202020202");
+  const lone = paymentFieldsFromAccepts([{ network: "hasOwnProperty", payTo: "0x0404040404040404040404040404040404040404" }]);
+  verify("an inherited name is not mistaken for a recorded network", lone.payToByNetwork.hasOwnProperty, "0x0404040404040404040404040404040404040404");
 }
 
 // EIP-712 domain: present only when an EVM accept supplies one.

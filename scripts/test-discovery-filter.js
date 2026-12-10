@@ -116,12 +116,12 @@ assert.strictEqual(isJunkOrigin("https://api.cacheseller.example"), false, "real
   assert.strictEqual(paymentFieldsFromAccepts([{ network: "base", amount: "10000" }]).price, 0.01, "an accept naming no asset reads as USDC");
   // payTo comes from the accept the price came from.
   const two = paymentFieldsFromAccepts([
-    { network: "eip155:8453", asset: "0x" + "cd".repeat(20), amount: "1", payTo: "0xOTHER", extra: { name: "Some Token" } },
-    { network: "eip155:8453", asset: BASE_USDC, amount: "10000", payTo: "0xPRICED", extra: { name: "USD Coin" } },
-    { network: "eip155:8453", asset: BASE_USDC, amount: "20000", payTo: "0xLATER", extra: { name: "USD Coin" } },
+    { network: "eip155:8453", asset: "0x" + "cd".repeat(20), amount: "1", payTo: "0x0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e", extra: { name: "Some Token" } },
+    { network: "eip155:8453", asset: BASE_USDC, amount: "10000", payTo: "0x0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f", extra: { name: "USD Coin" } },
+    { network: "eip155:8453", asset: BASE_USDC, amount: "20000", payTo: "0x1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a", extra: { name: "USD Coin" } },
   ]);
   assert.strictEqual(two.price, 0.01, "the preferred Base USDC accept prices the row");
-  assert.strictEqual(two.payToByNetwork["eip155:8453"], "0xPRICED", "the row's Base payTo is the priced accept's own");
+  assert.strictEqual(two.payToByNetwork["eip155:8453"], "0x0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f", "the row's Base payTo is the priced accept's own");
   // A registry row whose resource spells the host in another case is kept.
   const mixed = bazaarItemToTool({ resource: "https://API.Mixed.example/v1/x", accepts: [{ network: "eip155:8453", asset: BASE_USDC, amount: "10000", extra: { name: "USD Coin" } }] }, "https://api.mixed.example");
   assert.ok(mixed && mixed.route === "/v1/x", "a mixed-case host registry row is filed under the seller");

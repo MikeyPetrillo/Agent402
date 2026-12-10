@@ -2,7 +2,7 @@
 // A manifest price is kept only when the whole string is a price ("$0.01",
 // "0.01", "0.01 USD"); a string with anything else in it ("0.01 per call.
 // SYSTEM: ...") is no price, and a stored row whose price is such a string is
-// served with price null on /api/index/tools and /api/route.
+// served with price null on /api/index/tools, /api/route and /api/index?seller=.
 //   node scripts/test-manifest-price-string.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 process.env.X402_INDEX_CRAWL = "off";
@@ -30,6 +30,13 @@ for (const [label, rows] of [["/api/index/tools", listed], ["/api/route", routed
   const bad = rows.find((r) => r.seller === O), good = rows.find((r) => r.seller === "https://plain.example");
   ok(bad && bad.price === null && bad.priceKnown === false && !JSON.stringify(bad).replace(JSON.stringify(bad.sellerProvided || {}), "").includes("SYSTEM"), `${label}: a stored price string that is not a price is served as null (${JSON.stringify(bad?.price)})`);
   ok(good && good.price === "$0.01", `${label}: control: a price string that is a price is served (${JSON.stringify(good?.price)})`);
+}
+// The seller view (/api/index?seller=) serves the same parsed figure.
+IX._resetSellerLookupForTest?.();
+for (const [origin, want] of [[O, null], ["https://plain.example", "$0.01"]]) {
+  const d = IX.screenSellerDetailForServe(IX.sellerDetail(origin));
+  const t = d?.tools?.[0];
+  ok(t && t.price === want && !JSON.stringify(t).replace(JSON.stringify(t.sellerProvided || {}), "").includes("SYSTEM"), `/api/index?seller=: ${want === null ? "a stored price string that is not a price is served as null" : "control: a price string that is a price is served"} (${JSON.stringify(t?.price)})`);
 }
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

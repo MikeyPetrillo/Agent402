@@ -1665,18 +1665,18 @@ server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) =
       board = board.slice().sort((a, b) => sort === "usd"
         ? ((b.d7?.volumeUsdc || 0) - (a.d7?.volumeUsdc || 0)) || (b.transfers - a.transfers)
         : ((b.d7?.transfers || 0) - (a.d7?.transfers || 0)) || (b.transfers - a.transfers)).slice(0, limit);
-      // Each seller is named by the host the server probed; its own name rides
-      // only in sellerProvided: the hosted connector's rule.
+      // Each outside row is named by its recipient wallet; the sellers' own
+      // names ride only in sellerProvided: the hosted connector's rule.
       const rows = board.map((r, i) => {
         const sellers = (Array.isArray(r.sellers) ? r.sellers : []).map(serveSellerRow);
         const named = r.self ? null : joinSellerNamesForServe(sellers);
         return {
         rank: i + 1,
-        name: r.self ? "this host" : named.name || "unnamed recipient",
+        name: r.self ? "this host" : r.recipient || "unnamed recipient",
         ...(named ? named.marker : {}),
         network: "eip155:4217",
         wallet: r.recipient,
-        homepage: sellers[0]?.url ?? null,
+        homepage: null,
         transfersWindow: r.transfers,
         transfers7d: r.d7?.transfers || 0,
         transfers30d: r.d30?.transfers || 0,
@@ -1725,9 +1725,9 @@ server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) =
       // Same untrusted-content marking as the hosted connector: a seller's
       // name/homepage is self-reported external content. `snap.self` (or a
       // row flagged self) is this host's own wallet when the API says so.
-      // An outside row is named by the host the server's crawl verified for
-      // its wallet (else the wallet), never the seller's own name, which rides
-      // only in sellerProvided (the hosted connector's rule).
+      // An outside row is named by its wallet, never the seller's own name or
+      // a host tied to the wallet, which ride only in sellerProvided (the
+      // hosted connector's rule).
       const rows = (Array.isArray(snap.leaderboard) ? snap.leaderboard : []).map((r) => {
         const s = serveSellerRow(r);
         return {
