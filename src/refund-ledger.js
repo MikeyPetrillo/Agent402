@@ -223,6 +223,9 @@ const overdueOwedQ = db.prepare("SELECT count(*) AS n, min(createdAt) AS oldest 
 // src/lightning-refunds.js) is not our delay, so the caller reads the claim
 // store and the alarm leaves those out of the overdue count.
 const overdueLightningQ = db.prepare("SELECT evidence FROM refunds WHERE status = 'owed' AND synthetic = 0 AND network = 'lightning' AND createdAt < ? ORDER BY createdAt ASC LIMIT ?");
+// How many overdue owed Lightning rows of buyers name one payment hash: a count
+// read by the database, never the length of a capped list.
+const overdueLightningCountQ = db.prepare("SELECT COUNT(*) AS n FROM refunds WHERE status = 'owed' AND synthetic = 0 AND network = 'lightning' AND createdAt < ? AND evidence = ?");
 const stuckSendingQ = db.prepare("SELECT count(*) AS n FROM refunds WHERE status = 'sending' AND (claimedAt IS NULL OR claimedAt < ?)");
 const totalsQ = db.prepare(`
   SELECT status, count(*) AS n, sum(priceUsd) AS usd, sum(synthetic) AS synth
@@ -1303,7 +1306,9 @@ export function overdueLightningEvidence({ overdueDays = OWED_REFUND_OVERDUE_DAY
 function awaitingClaimCount(awaiting, before) {
   const set = awaiting instanceof Set ? awaiting : Array.isArray(awaiting) ? new Set(awaiting) : null;
   if (!set || !set.size) return 0;
-  return overdueLightningQ.all(before, 100_000).filter((r) => set.has(String(r.evidence))).length;
+  let n = 0;
+  for (const hash of set) if (typeof hash === "string" && hash) n += Number(overdueLightningCountQ.get(before, hash)?.n) || 0;
+  return n;
 }
 
 const selectCreatedBetween = db.prepare(
