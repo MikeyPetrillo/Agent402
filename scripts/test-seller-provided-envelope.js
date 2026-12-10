@@ -111,6 +111,8 @@ const NEEDLE = /evil[-_ ]?seller|buy here first/i;
     Object.defineProperty(answer, "rows", { enumerable: true, get: () => { reads++; return [{ x: 1 }]; } });
     const { body, text } = sellerNotedAnswer(answer);
     ok(body === answer && reads === 1 && text === JSON.stringify({ a: 1, rows: [{ x: 1 }] }), `an answer whose text names no envelope is read once, for its text, and not walked (${reads} reads)`);
+    const plainRows = { a: 1, b: "x\u00e9", rows: [{ c: [1, null] }] };
+    ok(sellerNotedAnswer(plainRows).text === JSON.stringify(plainRows), "the digest text is JSON.stringify of the body sent");
     const withRow = sellerNotedAnswer({ rows: [{ sellerProvided: e }] });
     ok(withRow.body.sellerProvidedNote === SELLER_PROVIDED_NOTE && withRow.text === JSON.stringify(withRow.body), "an answer whose text names an envelope is noted, and its text is the noted body's");
     ok(holdsSellerText({ rows: [{ sellerProvided: e }] }, { text: "{}" }) === false && holdsSellerText({ rows: [{ sellerProvided: e }] }) === true, "the text, when given, is read before the walk");
