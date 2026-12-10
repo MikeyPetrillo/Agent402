@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (21 scripts, one process each)
+# @step 1: Offline suites (23 scripts, one process each)
 # /.well-known/x402 manifest contract (envelope + payment + capabilities + discovery)
 t node scripts/test-x402-manifest.js
 # MPP subscription rail-canary gate (canary product is never advertised and is mintable only for a heartbeat-token caller; boots a real server, spends nothing)

@@ -4216,13 +4216,13 @@ function parseManifestPrice(raw) {
 /** A listing's price as we serve it: a figure we parsed, "$<decimal>". A
  *  number, or a string that is a price whole ("$0.01", "0.01", "0.01 USD");
  *  anything else (a sentence that begins with a figure) is no price, null. */
-const PRICE_TEXT = /^\s*\$?\s*(\d{1,12}(?:\.\d{1,18})?)\s*(?:usdc?|usd)?\s*$/i;
+const PRICE_TEXT = /^\$?(\d{1,12}(?:\.\d{1,18})?)(?: ?usdc?)?$/i;
 /** A served price: a finite number as it is, else listingPriceText. */
 export const servedListingPrice = (p) => (typeof p === "number" ? (Number.isFinite(p) ? p : null) : listingPriceText(p));
 export function listingPriceText(p) {
   if (typeof p === "number") return Number.isFinite(p) && p >= 0 ? `$${p}` : null;
   if (typeof p !== "string" || p.length > 64) return null;
-  const m = PRICE_TEXT.exec(p);
+  const m = PRICE_TEXT.exec(p.trim().replace(/^\$ +/, "$"));
   return m ? `$${m[1]}` : null;
 }
 
