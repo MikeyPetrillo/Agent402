@@ -187,7 +187,19 @@ const ctxOf = (pay) => ({ paymentPayload: pay.payload, requirements: pay.accepte
   const hist = Object.values(after.history)[0];
   ok(hist?.redemptions === 1 && hist.listMicro === 2_000 && hist.feeMicro === 1_000 && hist.chargeMicro === 3_000, "the day's history splits the charge into list and fee");
   ok(fca._allowanceClaimsHeld() === 0, "the payment holds nothing once closed");
-  // Once per wallet per tool.
+  // Once per wallet per tool, on a budget that could pay for many more.
+  const big = newStore();
+  await big.create(parse(good()));
+  const bigClaim = (req, res) => m.claimSponsoredFirstCall(req, res, DEF, { store: big, calledBefore: () => false, readBalance: async () => 10n ** 12n });
+  const wb = wallet();
+  const b1 = fakeCall(payment(wb), { input: "x" });
+  await bigClaim(b1.req, b1.res); b1.res.json({ ok: 1 }); fca.allowanceSettleDecision(ctxOf({ payload: JSON.parse(Buffer.from(b1.req.headers["payment-signature"], "base64")), accepted: JSON.parse(Buffer.from(b1.req.headers["payment-signature"], "base64")).accepted }));
+  await m.finishSponsoredFirstCall(b1.req, { store: big });
+  const b2 = fakeCall(payment(wb), { input: "y" });
+  ok(big.snapshot().campaigns[Object.keys(big.snapshot().campaigns)[0]].redemptions === 1 && await bigClaim(b2.req, b2.res) === null, "the same wallet never redeems twice on the tool, with budget to spare");
+  const b3 = fakeCall(payment(wallet()), { input: "x" });
+  ok((await bigClaim(b3.req, b3.res))?.granted === true, "control: another new wallet still redeems on that budget");
+  await m.finishSponsoredFirstCall(b3.req, { store: big });
   const a1b = fakeCall(payment(w1), { input: "y" });
   ok(await claim(a1b.req, a1b.res) === null, "the same wallet never redeems twice on the tool");
   // The budget left ($0.0015) cannot cover another: the call is paid as usual.
