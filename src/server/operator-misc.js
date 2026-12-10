@@ -24,8 +24,8 @@ import { openAiUpstreamReport } from "../tools/openai-upstream.js";
 import { returningWalletStatus } from "../returning-wallet.js";
 import { peopleDeliveryReport, unbarSellerForPeopleData } from "../router-people-delivery.js";
 import { MAX_DAYS as ROUTER_CALLS_MAX_DAYS, routerCallStore, routerCallsReport, windowOf as routerCallsWindow } from "../router-calls.js";
-import { externalReturnRateAsync, salesLedgerReady, x402SalesWindow, x402SalesSlugWindow } from "../sales-ledger.js";
-import { buyerSplitReport } from "../buyer-split.js";
+import { externalReturnRateAsync, salesLedgerReady, x402SalesWindow, x402SalesSlugWindowAsync } from "../sales-ledger.js";
+import { buyerSplitReportAsync } from "../buyer-split.js";
 import { sqlQueryStatsReport } from "../sql-query-stats.js";
 import { tempoGasSponsorshipReport } from "../tempo-charge-sponsor.js";
 import { toolFailureMonitor } from "../tool-failure-monitor.js";
@@ -97,10 +97,12 @@ app.get("/__operator/buyer-split.json", async (req, res) => {
   let w;
   try { w = payerOriginWindow({ days: req.query?.days ?? 30 }); } catch { return res.status(400).json({ error: `days must be a whole number from 1 to ${PAYER_ORIGIN_MAX_DAYS}` }); }
   try { await salesLedgerReady(); } catch { /* read what is loaded */ }
-  const rows = x402SalesSlugWindow(w.fromMs, w.toMs);
+  // Read a page of row ids per turn and reported in slices (as the steady
+  // buyers view reads), so a 90-day window never holds the loop.
+  const rows = await x402SalesSlugWindowAsync(w.fromMs, w.toMs);
   const ours = await ourPayers(rows.map((r) => r.payer), (p) => ownWalletMatch(p)).catch(() => null);
   if (!ours) return res.status(503).json({ error: "the internal wallet lists could not be read; no sale is classified" });
-  res.json(buyerSplitReport(rows, ours, w));
+  res.json(await buyerSplitReportAsync(rows, ours, w));
 });
 // Each paid router call over ?days= (default 30, at most 90): what it was
 // charged and by whom (ours or outside, the payer truncated), what the run

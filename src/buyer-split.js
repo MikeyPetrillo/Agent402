@@ -35,12 +35,36 @@ const round2 = (n) => Math.round(n * 100) / 100;
  * @param {Set<string>} ours payers that are ours
  * @param {{days:number, fromMs:number, toMs:number}} window
  */
-export function buyerSplitReport(rows, ours, window, { perToolMax = PER_TOOL_MAX } = {}) {
+export function buyerSplitReport(rows, ours, window, opts = {}) {
+  const gen = buyerSplitSteps(rows, ours, window, opts);
+  let r = gen.next();
+  while (!r.done) r = gen.next();
+  return r.value;
+}
+
+/** The same report, its pass over the rows spread across event-loop turns
+ *  (a turn ends after SLICE_MS), so a 90-day window never holds the loop. */
+export async function buyerSplitReportAsync(rows, ours, window, opts = {}) {
+  const gen = buyerSplitSteps(rows, ours, window, opts);
+  let start = performance.now();
+  let r = gen.next();
+  while (!r.done) {
+    if (performance.now() - start >= SLICE_MS) { await new Promise((ok) => setImmediate(ok)); start = performance.now(); }
+    r = gen.next();
+  }
+  return r.value;
+}
+const SLICE_MS = 8;
+const ROWS_PER_STEP = 2000;
+
+function* buyerSplitSteps(rows, ours, window, { perToolMax = PER_TOOL_MAX } = {}) {
   const oursBuyers = new Set();
   let oursSales = 0, withoutPayer = 0;
   const perPayer = new Map(); // outside payer -> sales
   const perTool = new Map(); // slug -> { sales, payers: Map(payer -> [ts...]) }
+  let n = 0;
   for (const r of rows || []) {
+    if (++n % ROWS_PER_STEP === 0) yield;
     const ts = Number(r.ts);
     if (!(ts >= window.fromMs && ts < window.toMs)) continue;
     const payer = typeof r.payer === "string" && r.payer ? r.payer : null;
@@ -63,7 +87,9 @@ export function buyerSplitReport(rows, ours, window, { perToolMax = PER_TOOL_MAX
   const singles = counts.filter((n) => n === 1);
   const repeats = counts.filter((n) => n >= 2);
   const eligibleBy = window.toMs - RETURN_WINDOW_MS;
-  const tools = [...perTool.entries()].map(([slug, t]) => {
+  const tools = [];
+  for (const [slug, t] of perTool) {
+    yield;
     let eligible = 0, returned = 0;
     for (const list of t.payers.values()) {
       list.sort((a, b) => a - b);
@@ -72,15 +98,16 @@ export function buyerSplitReport(rows, ours, window, { perToolMax = PER_TOOL_MAX
       eligible++;
       if (list.length > 1 && list[1] - first <= RETURN_WINDOW_MS) returned++;
     }
-    return {
+    tools.push({
       slug,
       outsideBuyers: t.payers.size,
       outsideSales: t.sales,
       returnEligibleBuyers: eligible,
       returnedWithin7Days: returned,
       returnRate7d: eligible ? round2(returned / eligible) : null,
-    };
-  }).sort((a, b) => b.outsideBuyers - a.outsideBuyers || b.outsideSales - a.outsideSales || a.slug.localeCompare(b.slug));
+    });
+  }
+  tools.sort((a, b) => b.outsideBuyers - a.outsideBuyers || b.outsideSales - a.outsideSales || a.slug.localeCompare(b.slug));
   return {
     window: { days: window.days, from: new Date(window.fromMs).toISOString(), to: new Date(window.toMs).toISOString() },
     rails: "x402",
