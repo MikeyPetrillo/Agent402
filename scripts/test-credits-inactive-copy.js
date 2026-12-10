@@ -59,7 +59,7 @@ const { howToPayPage } = await import("../src/how-to-pay.js");
 const { buildReceiptEmail } = await import("../src/credits-account.js");
 const { creditsProductData, CREDIT_PACKS } = await import("../src/credits.js");
 const terms = termsPage("https://agent402.tools");
-ok(/Credits never expire and carry no fees\. <span id="credits-inactive">The paid share of a balance with no activity for several years may have to be paid to a state(&#39;|&#x27;|')s unclaimed property program, where the owner can claim it\.<\/span>/.test(terms), "/terms: the credits item carries the sentence, anchored #credits-inactive");
+ok(/Credits have no expiry date and carry no fees\. <span id="credits-inactive">The paid share of a balance with no activity for several years may have to be paid to a state(&#39;|&#x27;|')s unclaimed property program, where the owner can claim it\.<\/span>/.test(terms), "/terms: the credits item carries the sentence, anchored #credits-inactive");
 for (const on of [true, false]) {
   const page = creditsPage("https://agent402.tools", on, {});
   ok(/id="credits-inactive">The paid share of a balance with no activity for several years may have to be paid to a state(&#39;|&#x27;|')s unclaimed property program/.test(page), `/credits (${on ? "on sale" : "not on sale"}) shows the sentence under the trust row`);

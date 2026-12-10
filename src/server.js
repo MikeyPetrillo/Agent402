@@ -712,6 +712,8 @@ import { installEgressMeter, egressReport, setEgressOutcomeObserver } from "./eg
 import { acpFeed, acpManifest } from "./acp.js";
 import { findTools, findRelatedSellers, markWeakMatches, markMissRows, FIND_TOP_MAX } from "./find.js";
 import { sponsoredListingsEnabled, createSponsorStore, sponsoredEnvelope, sponsoredOptOut, sponsorableRefusal, parseCampaign, claimSponsoredFirstCall, finishSponsoredFirstCall, sponsoredReport, SPONSORED_POLICY_PATH, ADVERTISING_TERMS_PATH } from "./sponsored-listing.js";
+import { fundCampaignBudget, undoCampaignBudget, closeCampaignBudget } from "./sponsored-budget.js";
+import { domainPublishesRecord } from "./sponsored-domain.js";
 import { sponsoredPolicyPage, advertisingTermsPage } from "./sponsored-listing-copy.js";
 import { windowOf as payerOriginWindow, ourPayers, splitSalesByOrigin, MAX_DAYS as PAYER_ORIGIN_MAX_DAYS } from "./payer-origin.js";
 import { ownWalletMatch } from "./own-wallets.js";
@@ -1274,7 +1276,7 @@ import { withBudgetCeiling } from "./upstream-deadline.js";
 import { settleBreakerOtherLane } from "./gateway-settle-breaker.js";
 import { PAID_QUOTE_TRUST_MINUTES } from "./paid-quote-trust.js";
 import { createTempoPushDebts, startTempoHeldClaimSweep, tempoLedgerPayerPending, whenTempoLedgerPayerKnown } from "./tempo-push-debts.js";
-import { refundLedgerBackend, recordRefundOwed, claimRefundForSend, markRefundPaid, releaseStuckSend, refundByEvidence, refundsByTransaction, refundByEvidenceFresh, voidOwedOnClaim, voidOwedOnResend, noteResendAnswerSent, voidOwedForServe, reopenHeldClaim, renoteVoidRefund, renoteOwedRefund, promoteOwedToHangup, restateOwedAsHandlerFailure, receiptProvesCharge, listRefunds, refundAlarmStatus, overdueLightningEvidence, lightningPastClaim, markRefundUnclaimed, refundTotals, refundsCreatedBetween, refundLedgerFlush, owedRowsCreatedBy } from "./refund-ledger.js";
+import { refundLedgerBackend, recordRefundOwed, claimRefundForSend, markRefundPaid, releaseStuckSend, refundByEvidence, refundsByTransaction, refundByEvidenceFresh, voidOwedOnClaim, voidOwedOnResend, noteResendAnswerSent, voidOwedForServe, reopenHeldClaim, renoteVoidRefund, renoteOwedRefund, promoteOwedToHangup, restateOwedAsHandlerFailure, receiptProvesCharge, listRefunds, refundAlarmStatus, overdueLightningEvidence, lightningPastClaim, markRefundUnclaimed, reopenUnclaimedRefund, refundTotals, refundsCreatedBetween, refundLedgerFlush, owedRowsCreatedBy } from "./refund-ledger.js";
 import { recordRefundOwedVerdict } from "./refund-ledger.js";
 import { refundsOwedWord } from "./refunds-owed-word.js";
 import { lastReportCutoff, unclaimedReportWordShared } from "./refund-dormancy.js";
@@ -7092,9 +7094,27 @@ app.post("/__operator/sponsored/create", express.json({ limit: "8kb" }), async (
   res.set("Cache-Control", "no-store");
   try {
     const c = parseCampaign(req.body, { catalogBySlug: sponsorDefOf, refusal: sponsorRefusal });
-    await sponsorStoreOf().create(c);
-    res.json({ ok: true, id: c.id, slug: c.slug, status: c.status, switchOn: sponsoredListingsEnabled() });
+    // A credits budget is taken off its key first; a store write that fails gives it back.
+    const funded = await fundCampaignBudget(c, { credits: _credits });
+    try { await sponsorStoreOf().create(c); }
+    catch (e) { if (funded.funded) await undoCampaignBudget(c, { credits: _credits }).catch(() => null); throw e; }
+    res.json({ ok: true, id: c.id, slug: c.slug, status: c.status, ...(funded.funded ? { creditsTakenUsd: funded.amountUsd } : {}), verification: c.verification, next: "publish the verification record as a DNS TXT record on the domain, then POST /__operator/sponsored/verify", switchOn: sponsoredListingsEnabled() });
   } catch (e) { res.status(e?.statusCode || 400).json({ error: redactSecrets(String(e?.message || e)).slice(0, 300) }); }
+});
+// {"id"}: reads the domain's TXT record; a pending campaign starts once it is there.
+app.post("/__operator/sponsored/verify", express.json({ limit: "2kb" }), async (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  res.set("Cache-Control", "no-store");
+  const id = typeof req.body?.id === "string" ? req.body.id : "";
+  if (!/^cmp_[0-9a-f]{12}$/.test(id)) return res.status(400).json({ error: 'pass {"id": "cmp_..."}' });
+  try {
+    await sponsorStoreOf().refresh();
+    const c = Object.hasOwn(sponsorStoreOf().snapshot().campaigns, id) ? sponsorStoreOf().snapshot().campaigns[id] : null;
+    if (!c) return res.status(404).json({ error: "no campaign with that id" });
+    if (!(await domainPublishesRecord(c.verification?.host, c.verification?.record))) return res.status(409).json({ error: "the domain does not publish the verification record yet", verification: c.verification });
+    const v = await sponsorStoreOf().verifyDomain(id);
+    res.json({ ok: true, id, status: v.status, domainVerifiedAt: v.domainVerifiedAt });
+  } catch (e) { res.status(e?.statusCode || 503).json({ error: redactSecrets(String(e?.message || e)).slice(0, 200) }); }
 });
 // {"id", "paused": true|false}
 app.post("/__operator/sponsored/pause", express.json({ limit: "2kb" }), async (req, res) => {
@@ -7105,15 +7125,26 @@ app.post("/__operator/sponsored/pause", express.json({ limit: "2kb" }), async (r
   try { const c = await sponsorStoreOf().setStatus(id, req.body.paused ? "paused" : "active"); res.json({ ok: true, id, status: c.status }); }
   catch (e) { res.status(e?.statusCode || 503).json({ error: redactSecrets(String(e?.message || e)).slice(0, 200) }); }
 });
-// {"id"}: final. The unspent budget is named on the report, to refund to the card or credits balance that paid it.
+// {"id"}: final. The unspent budget goes back (src/sponsored-budget.js): to the
+// credits key at once, or booked owed in the refund ledger for the card; with a
+// call in flight the minute job closes it once that call ends. Sending it again
+// closes a budget still waiting and changes nothing else.
 app.post("/__operator/sponsored/end", express.json({ limit: "2kb" }), async (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
   res.set("Cache-Control", "no-store");
   const id = typeof req.body?.id === "string" ? req.body.id : "";
   if (!/^cmp_[0-9a-f]{12}$/.test(id)) return res.status(400).json({ error: 'pass {"id": "cmp_..."}' });
-  try { const c = await sponsorStoreOf().setStatus(id, "ended"); res.json({ ok: true, id, status: c.status }); }
-  catch (e) { res.status(e?.statusCode || 503).json({ error: redactSecrets(String(e?.message || e)).slice(0, 200) }); }
+  try {
+    const c = await sponsorStoreOf().end(id);
+    const close = c.budgetClose || await closeSponsoredBudget(c);
+    res.json({ ok: true, id, status: c.status, budgetClose: close || { state: "waiting for calls in flight" } });
+  } catch (e) { res.status(e?.statusCode || 503).json({ error: redactSecrets(String(e?.message || e)).slice(0, 200) }); }
 });
+async function closeSponsoredBudget(c) {
+  const close = await closeCampaignBudget(c, { credits: _credits, recordOwed: recordRefundOwedVerdict });
+  if (!close) return null;
+  return (await sponsorStoreOf().noteBudgetClose(c.id, close))?.budgetClose || close;
+}
 // The buyer-facing page about ads and the advertiser terms: served only while
 // the switch is on (otherwise the ordinary 404).
 app.get(SPONSORED_POLICY_PATH, (req, res, next) => { const html = sponsoredPolicyPage(BASE_URL); return html ? htmlCache(res, 300, 900).send(html) : next(); });
@@ -7123,7 +7154,7 @@ registerOperatorIndex(app, { BASE_URL, operatorAuthed, operatorDossier, operator
 // Lightning refunds in sats on the buyer's claim (src/lightning-refunds.js).
 // Registered on the app itself (the operator route list reads it); each
 // route passes to the not-found answer while the rail is off.
-mountLightningRefunds(app, { enabled: () => !!LIGHTNING_RAIL, store: () => lightningInvoices(), walletOf: () => lightningRefundWallet(), network: () => lightningNetwork(), refundByEvidence, listRefunds, claimRefundForSend, markRefundPaid, releaseStuckSend, operatorAuthed, operatorNotFound, pastClaim: lightningPastClaim, markUnclaimed: markRefundUnclaimed });
+mountLightningRefunds(app, { enabled: () => !!LIGHTNING_RAIL, store: () => lightningInvoices(), walletOf: () => lightningRefundWallet(), network: () => lightningNetwork(), refundByEvidence, listRefunds, claimRefundForSend, markRefundPaid, releaseStuckSend, operatorAuthed, operatorNotFound, pastClaim: lightningPastClaim, markUnclaimed: markRefundUnclaimed, reopenUnclaimed: reopenUnclaimedRefund });
 app.get("/__operator/ledger-sync.json", async (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
   if (operatorHeavyLimited(req, res)) return;
@@ -7885,13 +7916,20 @@ let sponsorStore = null;
 const sponsorStoreOf = () => (sponsorStore ||= createSponsorStore());
 if (sponsoredListingsEnabled()) {
   sponsorStoreOf().refresh().catch((e) => console.warn(`[sponsored] store read failed (${String(e?.message || e).slice(0, 80)})`));
-  // The same minute job deletes redemption records past their keep, once a day per process.
+  // The same minute job closes an ended campaign's budget once its last call
+  // in flight ends, and deletes redemption records and advertiser records past
+  // their keep, once a day per process.
   let sponsorPrunedDay = "";
   setInterval(contained("sponsored-refresh", () => {
-    sponsorStoreOf().refresh().catch(() => {});
+    sponsorStoreOf().refresh().then(async (b) => {
+      for (const c of Object.values(b?.campaigns || {})) if (c.status === "ended" && !c.budgetClose && !(c.heldMicro > 0)) await closeSponsoredBudget(c).catch(() => null);
+    }).catch(() => {});
     const day = new Date().toISOString().slice(0, 10);
-    if (day !== sponsorPrunedDay) { sponsorPrunedDay = day; sponsorStoreOf().pruneRedemptions().catch(() => { sponsorPrunedDay = ""; }); }
+    if (day !== sponsorPrunedDay) { sponsorPrunedDay = day; Promise.all([sponsorStoreOf().pruneRedemptions(), sponsorStoreOf().pruneCampaigns()]).catch(() => { sponsorPrunedDay = ""; }); }
   }), 60_000).unref();
+} else {
+  // Switched off, an advertiser's records are still deleted at the end of their keep: one read a day.
+  setInterval(contained("sponsored-records-prune", () => { sponsorStoreOf().pruneCampaigns().catch(() => {}); }), 86_400_000).unref();
 }
 const sponsorDefOf = (slug) => { if (typeof slug !== "string") return null; const map = sponsorDefsBySlug(); return Object.hasOwn(map, slug) ? map[slug] : null; };
 let sponsorSlugIndex = null;

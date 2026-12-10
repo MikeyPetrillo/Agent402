@@ -27,7 +27,7 @@ const DEF = { slug: "v1-videos-clip", price: "$0.250", route: "POST /v1/videos/c
 // A stand-in worst case (no real rate is typed): a share of list well under it.
 const WORST = 0.1;
 R.configureCheaperRetry({ worstUsd: (slug) => (R.CHEAPER_RETRY_SLUGS.has(slug) ? WORST : null) });
-const EXPECT = R.retryPrice(DEF.price, R.CHEAPER_RETRY_DEFAULTS.discountBps, WORST);
+const EXPECT = R.retryPrice(DEF.price, R.CHEAPER_RETRY_DEFAULTS.discountBps);
 const payment = (from, { scheme = "exact", network = "eip155:8453" } = {}) => Buffer.from(JSON.stringify({
   x402Version: 2, accepted: { scheme, network, amount: "200000" },
   payload: { signature: "0x11", authorization: { from, to: "0x" + "dd".repeat(20), value: "200000", validAfter: "0", validBefore: "9999999999", nonce: "0x" + randomBytes(32).toString("hex") } },
@@ -63,18 +63,11 @@ const firstAnswerToken = (payer = W1, body = INPUT) => {
   ok(off.every((a) => typeof a.price === "string"), "switch off: every accept is a fixed price");
 }
 
-// ---- the price floor: never under our worst case over the cost share ----
+// ---- one discount: the price never depends on our cost; the cost check is internal ----
 {
   ok(EXPECT === "$0.2", `20% off list by default (${EXPECT})`);
-  const tight = R.retryPrice("$0.25", 5000, 0.23);
-  ok(tight === null, `no room when worst / ${R.CHEAPER_RETRY_MAX_COST_SHARE} reaches list (${tight})`);
-  const floored = R.retryPrice("$0.25", 5000, 0.18);
-  ok(floored === "$0.2", `a deep discount stops at worst / cost share (${floored})`);
-  ok(R.retryPrice("$0.25", 2000, null) === null, "a route whose worst case cannot be read is not discounted");
-  for (const [price, bps, worst] of [["$0.02", 5000, 0.009], ["$0.05", 3000, 0.03], ["$0.25", 2000, 0.175]]) {
-    const p = R.retryPrice(price, bps, worst);
-    ok(p === null || Number(p.slice(1)) * R.CHEAPER_RETRY_MAX_COST_SHARE >= worst - 1e-9, `retry price ${p} at ${bps} bps keeps worst ${worst} inside the cost share`);
-  }
+  ok(R.retryPrice.length === 2 && R.retryPrice("$0.25", 5000) === "$0.125" && R.retryPrice("$0.02", 2000) === "$0.016", "the retry price is the one discount off list, for any route, with no cost input");
+  ok(R.retryCostAllows("$0.2", 0.1) && R.retryCostAllows("$0.2", 0.18) && !R.retryCostAllows("$0.2", 0.181) && !R.retryCostAllows("$0.2", null), `the internal check: the worst case within ${R.CHEAPER_RETRY_MAX_COST_SHARE} of the retry price, an unknown one never`);
 }
 
 process.env.CHEAPER_RETRY = "on";
@@ -109,6 +102,16 @@ ok(typeof exact?.price === "function" && accepts.filter((a) => a !== exact).ever
   ok(await priceAt(paid2) === EXPECT && (await R.cheaperRetrySettleDecision(settleCtx(paid2, W1))) === undefined, "CONTROL the second step is honored");
   ok(R.attachRetryOffer(paid2, DEF, () => INPUT, {}, () => {}) === null, "REFUSED the chain ends at its last step: no further token");
   void racer;
+}
+
+// ---- a route whose cost the discount would cross: same token, quoted list, nothing said ----
+{
+  R.configureCheaperRetry({ worstUsd: (slug) => (R.CHEAPER_RETRY_SLUGS.has(slug) ? 0.19 : null) });
+  const { offer, result } = firstAnswerToken(W2);
+  ok(offer && offer.price === EXPECT && result.cheaperRetry?.price === EXPECT, "the offer is made and named at the one retry price whatever the route costs (eligibility never shows cost)");
+  const q = reqOf({ token: offer.token, pay: payment(W2) });
+  ok(await priceAt(q) === LIST && R.cheaperRetryOf(q)?.applied !== true && JSON.stringify(R.cheaperRetryOf(q) || {}).indexOf("cost") === -1, "the retry is quoted list, silently, when the discounted price would fall under the cost share");
+  R.configureCheaperRetry({ worstUsd: (slug) => (R.CHEAPER_RETRY_SLUGS.has(slug) ? WORST : null) });
 }
 
 // ---- concurrent paid uses of one token: one runs at the retry price ----
@@ -279,9 +282,9 @@ ok(typeof exact?.price === "function" && accepts.filter((a) => a !== exact).ever
     ok(def && R.cheaperRetryRouteRefusal(def) === null, `${slug}: a fixed-price catalog route the retry can serve`);
     COSTS.rate(`${slug}: retry price inside the cost share`, () => {
       const worst = clipRouteWorstUsd(slug);
-      const p = def ? R.retryPrice(def.price, R.CHEAPER_RETRY_DEFAULTS.discountBps, worst) : null;
+      const p = def ? R.retryPrice(def.price, R.CHEAPER_RETRY_DEFAULTS.discountBps) : null;
       // No figure is printed: only whether the default discount fits above cost.
-      ok(Number.isFinite(worst) && (p === null || Number(p.slice(1)) * R.CHEAPER_RETRY_MAX_COST_SHARE >= worst - 1e-9), `${slug}: the default retry price keeps the worst case inside the cost share (${p === null ? "no room: list" : "discounted"})`);
+      ok(Number.isFinite(worst) && p !== null && R.retryCostAllows(p, worst), `${slug}: the default retry price keeps the worst case inside the cost share`);
     });
   }
 }

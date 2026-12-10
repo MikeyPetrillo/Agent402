@@ -971,8 +971,10 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   through the answer-header recorder): payer digest, sha256 of the canonical served input, chain step, window end
   (`CHEAPER_RETRY_WINDOW_MINUTES`, 15), random id. With the token in the request header, the route's EVM exact accept
   is priced per request (`cheaperRetryQuote` in `acceptsForItem`): `CHEAPER_RETRY_DISCOUNT_BPS` (2000, at most 5000)
-  under list, never under the route's worst-case upstream cost over `CHEAPER_RETRY_MAX_COST_SHARE` (0.9;
-  `clipRouteWorstUsd`, the private table), else list; any other payer, input, route, expired, forged or used token,
+  under list, the one discount for every listed route, and every listed route's paid answer carries a token, so neither
+  the offer nor its price shows what a route costs us. The cost check is internal (`retryCostAllows`: the route's
+  worst-case upstream cost over `CHEAPER_RETRY_MAX_COST_SHARE`, 0.9; `clipRouteWorstUsd`, the private table): a retry
+  it refuses, or whose worst case cannot be read, is quoted list and nothing says why; any other payer, input, route, expired, forged or used token,
   or a store that cannot answer quotes list (a lower payment then no longer matches: 402, nothing charged). A
   refusing onBeforeSettle hook (`HOOK_NAMES.cheaperRetry`) refuses a discounted settle whose signer is not the
   token's payer and claims the id once in the shared store (`cheaper-retry-used`); a second use is refused
@@ -989,9 +991,17 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   200 turns `served` (idempotent). `finishSponsoredFirstCall` (on the response end) reads it too before it reads the
   claim, so the close and the rail agree whichever hears the end first: served draws the budget, anything else gives
   the claim back. Refused rails (`OFFER_REFUSED_RAILS`: card, Lightning, a Tempo push or session, upto, permit2, batched; any other
-  MPP credential) pay as usual. Suites:
+  MPP credential) pay as usual. A campaign is `pending` (shown nowhere) until `POST /__operator/sponsored/verify` reads
+  its DNS TXT record on the advertiser's domain (`src/sponsored-domain.js`); the legal name check's date and source are
+  required at create. The budget's money is `src/sponsored-budget.js`'s (the campaign module records it only): a credits
+  budget is taken off its key at create (`fundCampaign` in `src/credits.js`, once per campaign, given back if the store
+  write fails), and when an ended campaign has no call in flight (`/end`, else the minute job) the unspent part goes back
+  to that key (`returnCampaignFunds`), or, for a card budget or a key that cannot take it, is booked owed in the refund
+  ledger (network `card` or `credits`, evidence `sponsored:<id>`), read by the refund alarm and repaid by a person. An
+  advertiser's records are deleted `ADVERTISER_RECORD_KEEP_YEARS` (7) after its campaign ends (`pruneCampaigns`, daily,
+  also with the switch off). Suites:
   `scripts/test-sponsored-listing.js`, `scripts/test-sponsored-credits-serve.js` (a booted paid credits call, both
-  orders).
+  orders, the verify, the credits budget and the card's owed row).
 - **Sale source:** `src/sale-source.js`: a card checkout request carries the page's `utm_source`;
   only a name in `KNOWN_SALE_SOURCES` is kept, in the checkout session's metadata and in the sale's
   `source` column (file and database), and anything else is dropped at every step.
@@ -1543,6 +1553,7 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
 - **What a sanctions event names:** a row carries an address only for a payment verified on its request (x402: the facilitator's verify answered isValid, the marker `src/verified-payment.js` keeps, and then only its verified payer; Tempo: the sender the relay or chain settled on after validation; a subscription: the payer its verified key authorization names; a settle-time compliance refusal; the router's own payouts and the refund run). Every refusal before verification (the strict /ref screen, a route with no price, Tempo before validation, the regional 451, a listed address that is not the verified payer) is refused exactly as before and counted in the hour's address-free `unproven-refusal` row. No local signature recovery is a basis for a row. Rows dedupe per (kind, address, route class, geo code) a day with an `attempts` count; changes are journaled before written (`src/sanctions-events.js`). A row another process filed takes no more attempts: the write reports it did not land on a live row, and the attempts or counts past the filed row open a new unfiled row (`follows` the filed id); a replayed copy does the same into a row whose id derives from the copy's. File mode is single-process.
 - **Lightning proofs at the region block (held):** a Lightning proof (MPP `lightning`, x402 `lnbtc`, L402) is paid before the request, so the 451 cannot say nothing was charged. Its invoice is HELD (`src/lightning-hold.js`, `holdProof` in `src/lightning-rail.js`, `hold` in `src/lightning-invoices.js`): spent for nothing, outcome `held:region` or `held:location-unreadable`, never booked owed (the read-back skips it), its refund claim answers 409 `refund: "held"`, the status read says held, the operator send refuses it, and `scripts/refund-run.js` leaves it out of the plan (`LIGHTNING_HELD_HOLD`). Never repaid without a person's decision: `GET /__operator/lightning/held.json` lists them and a person decides each. The 451 waits at most `LIGHTNING_HOLD_WAIT_MS` for the hold; a proof of no invoice of ours holds nothing and says the invoice was not spent. The 451 and the record share one hold: a held invoice from a blocked region is a reportable `geo-payment` in the hour's aggregate row (reason `held-invoice`, rail `lightning`, a `dueBy`; no address), a proof whose invoice was not held stays an `unproven-refusal`. L402's `Authorization` counts as a payment there (an unreadable location refuses it).
 - **Lightning refund claims (`offerProof`):** every forwarding node learns a payment's preimage, so `POST /api/lightning/refund-claim` also takes `offerProof`, a value only the buyer's own 402 carried: the MPP challenge id, the lnbtc accept's `extra.refundToken`, or the L402 macaroon (its expiry is not read for a claim). All three are made with `MPP_SECRET_KEY` (`offerProofMatches`, `src/lightning-refunds.js`) and nothing new is stored, so changing that secret ends the lnbtc and L402 values of earlier payments: repay what is owed first. Never put one in an invoice, its memo, a log or an answer (the failure answer says where the buyer finds it, never the value).
+- **Lightning claim window:** an owed Lightning row waits `LIGHTNING_CLAIM_DAYS` (90) for its buyer's claim, then the hourly sweep moves it to `unclaimed` (held on our books, reported under the unclaimed-property rules, read by no alarm word). The window ends the wait, never the right: a valid claim on an `unclaimed` row is accepted and moves it back to owed (`reopenUnclaimedRefund`, before the invoice is kept) until the row is remitted; only a `remitted` row refuses a claim, with `claimFrom` naming the state program (`scripts/test-refunds-overdue-lightning.js`, `-pg.js`).
 - **Lightning debts and `refundsOwed=overdue`:** an owed Lightning row waits on its buyer's claim while the claim store holds its payment unheld with no refund invoice, or with one that has expired (`refundAwaitsBuyerClaim`, `src/lightning-refunds.js`). `/api/gateway-status` reads the overdue Lightning hashes from the ledger (`overdueLightningEvidence`), looks them up in one claim-store read (`getMany`) and passes those to `refundAlarmStatus` as `awaitingClaim`: they are left out of the overdue count (`awaitingClaimCount` on the operator view) and still count owed and aging. A held row, a live claimed invoice, a hash the store lacks, or a store that does not answer stays overdue (`scripts/test-refunds-overdue-lightning.js`, `-pg.js`).
 
 ## Lightning wallet service (`services/lightning-wallet`)

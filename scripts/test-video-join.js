@@ -23,6 +23,7 @@ import { tmpdir } from "node:os";
 
 delete process.env.VIDEO_JOIN_BURN;
 const K = await import("../src/tools/video-join-kit.js");
+const { AI_MP4_COMMENT } = await import("../src/ai-media-mark.js");
 const { TTS_TOOLS } = await import("../src/tools/tts-kit.js");
 const { AUDIO_DECODERS } = await import("../src/tools/media-kit.js");
 const { runAsRouteCall } = await import("../src/not-charged.js");
@@ -124,6 +125,15 @@ if (haveFfmpeg) {
   ok(soft.audio === "voiceover" && soft.voiceover?.model === "hexgrad/kokoro-82m" && soft.aiGeneratedVoice === true && spoken.at(-1)?.format === "mp3" && spoken.at(-1)?.voice === "nova", "a voiceover is spoken by the speech tier and the answer carries the AI-generated voice mark");
   ok(/Audio: aac/.test(si) && /Subtitle: mov_text/.test(si) && /Video: h264/.test(si), "the MP4 carries the voiceover as AAC and the captions as a subtitle track");
   ok(soft.captions.cues === 2 && /Hello there\./.test(soft.captions.vtt), "without cues the voiceover's text becomes the captions");
+  // The file itself carries the AI-generated mark, read back from its metadata.
+  const tagsOf = (b64) => {
+    const p = join(dir, `t${Math.random().toString(36).slice(2)}.mp4`);
+    writeFileSync(p, Buffer.from(b64, "base64"));
+    return JSON.parse(execFileSync("ffprobe", ["-v", "error", "-show_entries", "format_tags", "-of", "json", p], { encoding: "utf8" })).format?.tags || {};
+  };
+  const softTags = tagsOf(soft.video);
+  ok(softTags.comment === AI_MP4_COMMENT && /compositeWithTrainedAlgorithmicMedia/.test(softTags.comment), `a join with a voiceover carries the AI-generated mark in the MP4's own metadata (${JSON.stringify(softTags)})`);
+  ok(!tagsOf(ex.video).comment, "control: a join with no voiceover carries no AI mark");
 
   // ---- refusals after the read, before any paid work ----
   spoken.length = 0;
@@ -143,6 +153,8 @@ if (haveFfmpeg) {
   runs.length = 0;
   const burned = await runAsRouteCall(() => tool.handler({ clips: tool.discovery.input.clips, captions: { mode: "burn", cues: [{ start: 0, end: 2, text: "Burned in" }] } }));
   const bi = streamsOf(burned.video);
+  const burnedVoice = await runAsRouteCall(() => tool.handler({ clips: tool.discovery.input.clips, voiceover: "A spoken line.", captions: { mode: "burn" } }));
+  ok(tagsOf(burnedVoice.video).comment === AI_MP4_COMMENT, "a burned-in join with a voiceover carries the mark too");
   ok(burned.captions?.mode === "burn" && /Video: h264/.test(bi) && !/Subtitle/.test(bi) && Math.abs(burned.durationSeconds - 4) < 0.1, "burn draws the captions into the picture (no subtitle track)");
   const burnRun = runs.find((r) => r.args.includes("-filter_complex"));
   ok(burnRun && burnRun.args[burnRun.args.indexOf("-codec_whitelist") + 1] === K.BURN_DECODERS && burnRun.args.includes("libx264"), "only the burn run opens the H.264 decoder (its own list) and re-encodes");
@@ -150,22 +162,88 @@ if (haveFfmpeg) {
   ok(longBurn?.statusCode === 422 && /with burned-in captions/.test(longBurn.message), "burn holds a shorter length cap");
   delete process.env.VIDEO_JOIN_BURN;
 
-  // ---- the slot: one at a time, a bounded queue ----
+  // ---- the slot: one at a time, a bounded queue (the ffmpeg work holds it, not the reads) ----
   {
     let release;
     const gate = new Promise((r) => { release = r; });
-    K.__setClipReaderForTest(async (url) => { await gate; return clipsByUrl.get(url); });
+    let held = false;
+    K.__setExecFileForTest((bin, args, opts, cb) => {
+      if (!held && args.includes("mpegts") && args.includes("-output_ts_offset")) { held = true; gate.then(() => execFile(bin, args, opts, cb)); return; }
+      execFile(bin, args, opts, cb);
+    });
+    K.__setClipReaderForTest(async (url) => clipsByUrl.get(url));
     const input = { clips: tool.discovery.input.clips };
     const first = runAsRouteCall(() => tool.handler(input)).catch((e) => e);
     await new Promise((r) => setTimeout(r, 20));
     const queued = Array.from({ length: 4 }, () => runAsRouteCall(() => tool.handler(input)).catch((e) => e));
-    await new Promise((r) => setTimeout(r, 20));
+    for (let i = 0; i < 200 && K.__joinPoolForTest().waiting < 4; i++) await new Promise((r) => setTimeout(r, 25));
     const pool = K.__joinPoolForTest();
     const over = await caught(() => tool.handler(input));
     ok(pool.running === 1 && pool.waiting === 4 && over?.statusCode === 503 && over.retryAfter === 10, `one join runs, four wait, the next is a 503 with Retry-After (${JSON.stringify(pool)})`);
     release();
     const done = await Promise.all([first, ...queued]);
-    ok(done.every((d) => d?.contentType === "video/mp4") && K.__joinPoolForTest().running === 0, "the waiting joins run in turn and the slot is free after");
+    ok(done.every((d) => d?.contentType === "video/mp4") && K.__joinPoolForTest().running === 0 && K.__joinPoolForTest().readBytes === 0, "the waiting joins run in turn and the slot and the read budget are free after");
+    K.__setExecFileForTest(null);
+  }
+
+  // ---- a clip host that drips: cut at the run's read budget, never holding the slot ----
+  {
+    K.__setReadBudgetForTest(400);
+    let dripping = 0;
+    K.__setClipReaderForTest(async (url) => {
+      if (url.includes("drip.test")) { dripping++; return new Promise(() => {}); } // never ends: a host that drips forever
+      return clipsByUrl.get(url);
+    });
+    const t0 = Date.now();
+    const slow = caught(() => tool.handler({ clips: ["https://drip.test/a.mp4", "https://drip.test/b.mp4"] }));
+    await new Promise((r) => setTimeout(r, 50));
+    const during = K.__joinPoolForTest();
+    const other = await runAsRouteCall(() => tool.handler({ clips: tool.discovery.input.clips })).catch((e) => e);
+    const e = await slow;
+    const took = Date.now() - t0;
+    ok(during.running === 0 && dripping === 1, `while a host drips, the join slot is not held: the read is outside it (${JSON.stringify(during)})`);
+    ok(other?.contentType === "video/mp4", `another caller's join runs while the slow host drips (${other?.statusCode || "200"})`);
+    ok(e?.statusCode === 422 && /did not arrive within/.test(e.message) && took < 3_000, `the dripping run is cut at its read budget and answered 422 (${e?.statusCode}, ${took} ms)`);
+    ok(K.READ_BUDGET_MS === 20_000 && K.__joinPoolForTest().readBytes === 0, "the read budget is 20 s for all clips of a run, and the bytes it held are given back");
+    K.__setReadBudgetForTest(null);
+    // Per caller: one caller cannot take every read place.
+    const { runAsCallerOf } = await import("../src/dispatch-caller.js");
+    let open;
+    const wait = new Promise((r) => { open = r; });
+    K.__setClipReaderForTest(async (url) => { await wait; return clipsByUrl.get(url); });
+    const asCaller = (ip, fn) => runAsCallerOf({ ip, headers: {}, cdnUnproven: false }, fn);
+    const mine = Array.from({ length: K.READS_PER_CALLER }, () => asCaller("198.51.100.7", () => runAsRouteCall(() => tool.handler({ clips: tool.discovery.input.clips }))).catch((x) => x));
+    await new Promise((r) => setTimeout(r, 20));
+    const extra = await asCaller("198.51.100.7", () => caught(() => tool.handler({ clips: tool.discovery.input.clips })));
+    const newcomer = asCaller("203.0.113.9", () => runAsRouteCall(() => tool.handler({ clips: tool.discovery.input.clips }))).catch((x) => x);
+    await new Promise((r) => setTimeout(r, 20));
+    ok(extra?.statusCode === 503 && K.__joinPoolForTest().reading === K.READS_PER_CALLER + 1, `a caller already reading ${K.READS_PER_CALLER} runs is answered busy; another caller still reads (${extra?.statusCode}, ${K.__joinPoolForTest().reading} reading)`);
+    open();
+    const fin = await Promise.all([...mine, newcomer]);
+    ok(fin.every((d) => d?.contentType === "video/mp4"), "the held runs and the newcomer all finish");
+    K.__setClipReaderForTest(async (url) => clipsByUrl.get(url));
+  }
+
+  // ---- a clip whose samples repeat one large frame: the copy is held to the answer cap ----
+  {
+    const { repeatFrameClip } = await import("./lib/mp4-repeat-frame-clip.js");
+    const { readdirSync, statSync } = await import("node:fs");
+    const bomb = repeatFrameClip(FIX("sample-clip-a.mp4"), { samples: 170, nalBytes: 11_400_000 });
+    K.__setClipReaderForTest(async () => bomb);
+    const rss0 = process.memoryUsage().rss;
+    let peak = rss0, disk = 0;
+    const iv = setInterval(() => {
+      peak = Math.max(peak, process.memoryUsage().rss);
+      try { for (const d of readdirSync(tmpdir()).filter((x) => x.startsWith("a402-join-"))) { let n = 0; for (const f of readdirSync(join(tmpdir(), d))) { try { n += statSync(join(tmpdir(), d, f)).size; } catch { /* gone */ } } disk = Math.max(disk, n); } } catch { /* none */ }
+    }, 25);
+    const t0 = Date.now();
+    const e = await caught(() => tool.handler({ clips: ["https://x.test/bomb-a.mp4", "https://x.test/bomb-b.mp4"] }));
+    clearInterval(iv);
+    const cap = K.ANSWER_MAX_BYTES;
+    ok(e?.statusCode === 413 && /answer limit/.test(e.message), `a ${(2 * bomb.length / 1e6).toFixed(1)} MB pair whose samples repeat one frame is refused 413 (${e?.statusCode} ${String(e?.message).slice(0, 80)}, ${Date.now() - t0} ms)`);
+    ok(disk < K.TOTAL_MAX_BYTES + 2 * cap, `the copy never wrote past the answer cap on disk (peak ${(disk / 1e6).toFixed(0)} MB)`);
+    ok(peak - rss0 < 400e6, `the copy is appended by stream, never read whole (RSS +${((peak - rss0) / 1e6).toFixed(0)} MB)`);
+    K.__setClipReaderForTest(async (url) => clipsByUrl.get(url));
   }
 
   // ---- settle first: clips checked, then settle, then the speech upstream ----

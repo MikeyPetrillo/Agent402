@@ -39,8 +39,8 @@ Tools:
 - `onchain-sql-lean` runs the same read-only SQL held to one query and 100
   rows, at a lower price.
 - `video-join` joins 2 to 8 video clips into one MP4, with an optional voiceover
-  and captions as WebVTT, a subtitle track, or burned in (model-backed when a
-  voiceover is used).
+  and captions as WebVTT or a subtitle track (model-backed when a voiceover is
+  used).
 - `company-registry` looks up a company in the French (Sirene) or Norwegian
   (Brønnøysund) business register by name or number: legal entities only, with
   VAT number, status and the source's license.
@@ -64,15 +64,11 @@ Surfaces:
 - An answer carrying seller words states the seller note once, in
   `sellerProvidedNote` at the top level.
 Index:
-- An outside seller's fields are kept only in shapes we build: networks are
-  known chains or network ids, payee addresses must decode (Solana 32 bytes,
-  Algorand and Stellar checksums), field names pass one identifier rule, and a
-  wallet seen only in the crawl is named by its wallet.
+- An outside seller's listing shows only networks, payee addresses and field
+  names that check out.
 - Stored directory rows are rewritten when the listing rules change.
 - Seller cards link reputation only when the seller resolves.
-- A seller's templated route listed in both its manifest and its OpenAPI is
-  now one row on the written template, with the manifest's networks and
-  recipients.
+- A seller route listed twice in its own documents shows as one row.
 Security:
 - Pictures fetched by URL on image edits, animate and image-describe count
   against the large-body memory budget.
@@ -81,8 +77,7 @@ Security:
 - One credits balance runs at most 8 long jobs at once.
 - A refused keyed call leaves nothing behind, and a revoked credits key stays
   revoked.
-- DNS tools ask public resolvers when the host resolver returns a private
-  address.
+- DNS tools answer with public DNS records.
 Credits:
 - A credits key sent with stray quotes or spaces is accepted, and a malformed
   key's answer names the expected form.
@@ -140,8 +135,14 @@ Site:
 ### 2026-12-10 (Cheaper retry; on a server that sets `CHEAPER_RETRY=on`)
 Payments:
 - On a server that sets `CHEAPER_RETRY=on`, a regenerated video clip or image
-  can be retried for less: the answer carries a single-use token that prices
-  the same request from the same wallet below list for 15 minutes.
+  paid over x402 on an EVM chain can be retried for less: the answer carries a
+  single-use token that prices the same request from the same wallet below list
+  for 15 minutes.
+
+### 2026-12-10 (Burned-in captions; on a server that sets `VIDEO_JOIN_BURN=on`)
+Tools:
+- On a server that sets `VIDEO_JOIN_BURN=on`, `video-join` can also draw its
+  captions into the picture (`captions.mode: "burn"`).
 
 ### 2026-12-10 (Ads in tool search; on a server that sets `SPONSORED_LISTINGS=on`)
 Search:

@@ -2262,6 +2262,48 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       return { rec, result: out(balanceMicro) };
     }) : unknown.result;
   }
+  // A sponsored campaign's budget paid from a credits balance
+  // (src/sponsored-budget.js): taken off the key once when the campaign is
+  // created, and what it did not spend given back once when it ends. The key
+  // records each campaign it funded (`campaignFunds`) in the same write as the
+  // money, so a retry or another replica never moves it twice.
+  const campaignRefusal = (rec) => (rec.refundRequest && rec.refundRequest.state !== "returned" ? "refunded" : disputeHolds(rec) ? "disputed" : rec.disabled ? rec.disabledReason || "operator" : null);
+  async function fundCampaign(keyId, { campaign, usd }) {
+    const micro = usdToMicro(usd), hash = await keyHashById(String(keyId || ""));
+    if (typeof campaign !== "string" || !campaign || !(micro > 0)) return { refused: "a campaign and an amount are required" };
+    if (!hash) return { refused: "no credits key with that key id" };
+    return mutate(hash, (rec) => {
+      if (!rec || rec.keyId !== keyId) return { result: { refused: "no credits key with that key id" } };
+      if (Object.hasOwn(rec.campaignFunds || {}, campaign)) return { result: { keyId, amountUsd: (Number(rec.campaignFunds[campaign].m) || 0) / 1e6, balanceUsd: rec.balanceMicro / 1e6, alreadyFunded: true } };
+      const why = campaignRefusal(rec);
+      if (why) return { result: { refused: `that key cannot pay a campaign (${why})` } };
+      if ((Number(rec.balanceMicro) || 0) < micro) return { result: { refused: `that key's balance is under the budget (${microToUsd(rec.balanceMicro)} USD)` } };
+      rec.balanceMicro -= micro;
+      rec.campaignFunds = { ...rec.campaignFunds, [campaign]: { m: micro, at: new Date(now()).toISOString() } };
+      rec.lastUsedAt = new Date(now()).toISOString();
+      note(rec, { k: "campaign", m: micro });
+      return { rec, result: { keyId, amountUsd: micro / 1e6, balanceUsd: rec.balanceMicro / 1e6 } };
+    });
+  }
+  async function returnCampaignFunds(keyId, { campaign, usd }) {
+    const micro = usdToMicro(usd), hash = await keyHashById(String(keyId || ""));
+    if (typeof campaign !== "string" || !campaign || !(micro >= 0)) return { refused: "a campaign and an amount are required" };
+    if (!hash) return { refused: "no credits key with that key id" };
+    return mutate(hash, (rec) => {
+      if (!rec || rec.keyId !== keyId) return { result: { refused: "no credits key with that key id" } };
+      const f = Object.hasOwn(rec.campaignFunds || {}, campaign) ? rec.campaignFunds[campaign] : null;
+      if (!f) return { result: { refused: "that key did not fund this campaign" } };
+      if (f.r != null) return { result: { keyId, amountUsd: (Number(f.r) || 0) / 1e6, balanceUsd: rec.balanceMicro / 1e6, alreadyReturned: true } };
+      if (micro > (Number(f.m) || 0)) return { result: { refused: "more than the campaign took from that key" } };
+      // A key its holder revoked still holds a refundable balance.
+      const why = campaignRefusal(rec) === "revoked" ? null : campaignRefusal(rec);
+      if (why) return { result: { refused: `that key cannot take the budget back (${why})` } };
+      rec.balanceMicro += micro;
+      rec.campaignFunds = { ...rec.campaignFunds, [campaign]: { ...f, r: micro, rAt: new Date(now()).toISOString() } };
+      note(rec, { k: "campaign-return", m: micro });
+      return { rec, result: { keyId, amountUsd: micro / 1e6, balanceUsd: rec.balanceMicro / 1e6 } };
+    });
+  }
   function status() {
     if (usePg) return allKeysLite().then((xs) => statusOf(xs.map((x) => x.rec)));
     return statusOf(allKeys().map((x) => x.rec));
@@ -3830,5 +3872,5 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     return { due, reduced, removed };
   }
 
-  return { pruneRetention, migrateBuyerDigests: () => (usePg ? readyP().then(migrateBuyerDigestsPg) : migrateBuyerDigestsFile()), endRun, authorizeGrant, grantSpentToday, grantAccount, sessionOwner, emailOfKey, refundsOwedWord, createCheckout, createTopupCheckout, claim, authorize, settle, release, charge, balance, balanceRecords, balanceRecordsShared, remitDormant, repayDebt, windDownPlan, windDownRefund, windDownSettle, status, setDisabled, disableByPaymentIntent, enableByPaymentIntent, gate, keyIdOf, balanceById, keyDisabledById, billingByKeyId, chargesBetween, refusalsToRefund, markRefusalRefunded, taxIdUpdated, requestRefund, refundRequestsOwed, settleRefund, noteBadKey, balancesForEmail, historyFor, spendView, requestRefundFor, issueNewKey, setLowNotice, fraudWarning, approveFraudRefund, fraudReviews, disputeClosed, disputeLostByPaymentIntent, disputesToReview, resolveDispute, revokeByKey, revokeFor, setLimits, notePaymentFailed, sourceTag, badKeyHeld, badKeyRetryAfter, failedLookup, _internals: { boughtInDayCents, refuseAndRefund, refuseSession, purchasesIn, failNextRefusalWrites: (n) => { refusalWriteFailures = Math.max(0, Number(n) || 0); }, heldLocally: (id) => heldRefusals.has(String(id)) }, badKeyStats: () => ({ ...badKeyStats, clientsTracked: badKeys.size }), _dir: dir, ready: () => readyP(), sweepAbandonedHolds, sweepReveals, backend: usePg ? "pg" : "file" };
+  return { pruneRetention, migrateBuyerDigests: () => (usePg ? readyP().then(migrateBuyerDigestsPg) : migrateBuyerDigestsFile()), endRun, authorizeGrant, grantSpentToday, grantAccount, sessionOwner, emailOfKey, refundsOwedWord, createCheckout, createTopupCheckout, claim, authorize, settle, release, charge, balance, balanceRecords, balanceRecordsShared, remitDormant, repayDebt, fundCampaign, returnCampaignFunds, windDownPlan, windDownRefund, windDownSettle, status, setDisabled, disableByPaymentIntent, enableByPaymentIntent, gate, keyIdOf, balanceById, keyDisabledById, billingByKeyId, chargesBetween, refusalsToRefund, markRefusalRefunded, taxIdUpdated, requestRefund, refundRequestsOwed, settleRefund, noteBadKey, balancesForEmail, historyFor, spendView, requestRefundFor, issueNewKey, setLowNotice, fraudWarning, approveFraudRefund, fraudReviews, disputeClosed, disputeLostByPaymentIntent, disputesToReview, resolveDispute, revokeByKey, revokeFor, setLimits, notePaymentFailed, sourceTag, badKeyHeld, badKeyRetryAfter, failedLookup, _internals: { boughtInDayCents, refuseAndRefund, refuseSession, purchasesIn, failNextRefusalWrites: (n) => { refusalWriteFailures = Math.max(0, Number(n) || 0); }, heldLocally: (id) => heldRefusals.has(String(id)) }, badKeyStats: () => ({ ...badKeyStats, clientsTracked: badKeys.size }), _dir: dir, ready: () => readyP(), sweepAbandonedHolds, sweepReveals, backend: usePg ? "pg" : "file" };
 }

@@ -41,7 +41,7 @@ const NOTICE = { "claude-code": marks.CLAUDE_CODE_MARK_NOTICE, "codex-cli": mark
 // The config keys each agent's own documentation names (the page links it).
 const KEYS = {
   "claude-code": ["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "~/.claude/settings.json", "/status"],
-  "codex-cli": ["~/.codex/config.toml", "model_provider = \"agent402\"", "[model_providers.agent402]", "base_url ="],
+  "codex-cli": ["~/.codex/config.toml", "model_provider = \"agent402\"", "[model_providers.agent402]", "base_url =", "wire_api = \"responses\""],
   aider: ["OPENAI_API_BASE", "OPENAI_API_KEY", "--model openai/default"],
   opencode: ["\"providers\"", "\"package\": \"@opencode/ai/providers/openai-compatible\"", "\"baseURL\"", "\"model\": \"agent402/default\"", "~/.config/opencode/opencode.json"],
 };
@@ -54,6 +54,7 @@ for (const slug of EXPECTED) {
   ok(p && !p.listedWith && listedPlatformIntegrations({}).some((x) => x.slug === slug), `${slug}: in the platform list and listed`);
   ok(html.includes(`<link rel="canonical" href="${BASE}/integrations/${slug}"`) || html.includes(`${BASE}/integrations/${slug}`), `${slug}: canonical address`);
   ok(t.includes(NOTICE[slug]), `${slug}: prints its agent's notice`);
+  ok(html.includes(`<title>Agent402 models in ${p.name}, paid per call`) && html.includes(`<h1 class="hp-h1">Agent402 models in ${p.name}</h1>`) && !html.includes(`${p.name} with Agent402 models`), `${slug}: the title and heading lead with our own mark, the agent's name after it`);
   ok((html.match(/<[a-z][^>]*\sstyle="/gi) || []).length === 0, `${slug}: no style attribute`);
   const pres = [...html.matchAll(/<pre\b/g)].length, blocks = [...html.matchAll(/<div class="ml-code/g)].length;
   ok(pres > 0 && pres === blocks, `${slug}: every code block is the shared component (${pres} pre, ${blocks} blocks)`);

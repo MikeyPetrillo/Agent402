@@ -18,6 +18,13 @@
 import { crc32 } from "node:zlib";
 
 export const DIGITAL_SOURCE_TYPE = "http://cv.iptc.org/newscodes/digitalsourcetype/trainedAlgorithmicMedia";
+/** A file that joins AI-generated parts (a synthetic voiceover) with other media. */
+export const COMPOSITE_SOURCE_TYPE = "http://cv.iptc.org/newscodes/digitalsourcetype/compositeWithTrainedAlgorithmicMedia";
+/** The MP4 mark a file we mux ourselves carries (src/tools/video-join-kit.js): ffmpeg
+ *  writes it into the container's own metadata (the udta comment atom) as it
+ *  writes the file, so no byte of picture or sound changes. */
+export const AI_MP4_COMMENT = `AI-generated voiceover (synthetic speech). DigitalSourceType: ${COMPOSITE_SOURCE_TYPE}`;
+export const aiMp4MetadataArgs = () => ["-metadata", `comment=${AI_MP4_COMMENT}`];
 const XMP_NS = "http://ns.adobe.com/xap/1.0/";
 
 export const AI_XMP_PACKET = `<?xpacket begin="﻿" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:Iptc4xmpExt="http://iptc.org/std/Iptc4xmpExt/2008-02-29/" Iptc4xmpExt:DigitalSourceType="${DIGITAL_SOURCE_TYPE}"/></rdf:RDF></x:xmpmeta><?xpacket end="r"?>`;

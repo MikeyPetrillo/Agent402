@@ -154,12 +154,13 @@ export function refundClauses({ gatewayBatched = false } = {}) {
     ...(lightningAnyEnabled() ? [{
       id: "lightning-claim",
       section: "Refunds on-chain",
-      text: `A bitcoin payment over Lightning names no paying wallet, so an amount owed for one is repaid in bitcoin over Lightning only once you claim it, with proof of the payment and an invoice for us to pay (POST /api/lightning/refund-claim), within ${LIGHTNING_CLAIM_DAYS} days of when it is recorded as owed. An amount not claimed within ${LIGHTNING_CLAIM_DAYS} days is held on our books as unclaimed, is never kept by us, and is handled under the unclaimed property rules below.`,
+      text: `A bitcoin payment over Lightning names no paying wallet, so an amount owed for one is repaid in bitcoin over Lightning only once you claim it, with proof of the payment and an invoice for us to pay (POST /api/lightning/refund-claim), within ${LIGHTNING_CLAIM_DAYS} days of when it is recorded as owed. An amount not claimed within ${LIGHTNING_CLAIM_DAYS} days is held on our books as unclaimed and is never kept by us: you can still claim it from us the same way until we report and pay it to the state under the unclaimed property rules below, and after that you claim it from the state's program.`,
       appliesTo: ["lightning"],
       owed: true,
       claimedBy: "buyer",
       claimWithinDays: LIGHTNING_CLAIM_DAYS,
       afterClaimWindow: "held-as-unclaimed-property",
+      claimableUntil: "remitted",
     }] : []),
     {
       id: "sanctions-before-repayment",

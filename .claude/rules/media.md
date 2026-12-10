@@ -105,8 +105,12 @@ Loaded when a media, document or worker-pool tool file is read.
   handler in process after every clip is read and checked, so its settle point comes after the buyer's own checks;
   captions are a WebVTT sidecar, a `mov_text` track (`soft`), or burned in (`burn`, off unless `VIDEO_JOIN_BURN=on`:
   the one run that decodes, `BURN_DECODERS` h264 and png, captions drawn by Jimp's bitmap fonts, libx264 re-encode,
-  30 s at most). One join at a time per process (`VIDEO_JOIN_MAX_CONCURRENT`), four waiting 20 s at most, then 503
-  with Retry-After before any read. Example clips: `assets/fixtures/sample-clip-*.mp4`
+  30 s at most). Clips are read before the join slot, all of a run's within 20 s (`READ_BUDGET_MS`; a dripping host is cut
+  there, 422), each run holding one clip's bytes against `READ_INFLIGHT_MAX_BYTES` and the large-body budget, at most
+  `READS_PER_CALLER` (2) runs reading per caller (else 503). The slot holds only the ffmpeg work: one join at a time
+  per process, in fair turns across callers (`src/caller-turns.js`), four waiting 20 s at most, then 503 with
+  Retry-After. Each clip's copy is held to its own length (`-t`) and what is left of the answer cap (`-fs`), sized
+  and appended by stream (`scripts/lib/mp4-repeat-frame-clip.js` builds the clip that repeats one frame). Example clips: `assets/fixtures/sample-clip-*.mp4`
   (`scripts/build-clip-fixtures.js`). Suite: `scripts/test-video-join.js`.
 - **Answer size:** a tool that answers with bytes a converter wrote holds them to its cap in
   `src/tools/answer-cap.js` (`ANSWER_CAPS`: the audio tools 60 MB, the PDF tools 40 MB, images the

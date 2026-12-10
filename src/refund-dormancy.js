@@ -117,7 +117,8 @@ export function listingOf(at) {
 // remit moves an owed row only, so it does not hold the public word.
 // An owed Lightning refund its buyer did not claim inside the claim window
 // (status "unclaimed", src/refund-ledger.js markRefundUnclaimed) is still owed
-// and is reported like any owed row.
+// and is reported like any owed row; its buyer may still claim it from us
+// until it is remitted (src/lightning-refunds.js reopens it on a valid claim).
 const REPORTED_STATUSES = new Set(["owed", "blocked", "unclaimed"]);
 /** The label a blocked row carries in the report. */
 export const BLOCKED_LABEL = Object.freeze({

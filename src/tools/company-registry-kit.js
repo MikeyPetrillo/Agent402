@@ -40,17 +40,21 @@ const NO_SEARCH = `https://${NO_HOST}/enhetsregisteret/api/enheter`;
 export const FR_LICENSE = Object.freeze({
   source: "INSEE Sirene and the RNE, through recherche-entreprises.api.gouv.fr",
   license: "Licence Ouverte 2.0 (Etalab)",
-  licenseUrl: "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+  licenseUrl: "https://www.data.gouv.fr/pages/legal/licences/etalab-2-0",
   sourceUrl: "https://www.insee.fr",
 });
 // NLOD section 5: the licensor's form, with links to the licence and the source.
 export const NO_ATTRIBUTION = "Contains data under the Norwegian licence for Open Government data (NLOD) distributed by Brønnøysundregistrene.";
+/** The change made to the register's data (NLOD: note changes), beside the attribution. */
+export const NO_CHANGES = "Legal entities only: sole proprietorships are filtered out.";
 export const NO_LICENSE = Object.freeze({
   source: "Enhetsregisteret, Brønnøysundregistrene",
   license: "NLOD 2.0",
   licenseUrl: "https://data.norge.no/nlod/en/2.0",
   sourceUrl: "https://data.brreg.no/enhetsregisteret/oppslag/enheter",
   attribution: NO_ATTRIBUTION,
+  // NLOD asks a reuser to note changes: the register is filtered.
+  changes: NO_CHANGES,
 });
 
 export const LIMIT_MAX = 25;

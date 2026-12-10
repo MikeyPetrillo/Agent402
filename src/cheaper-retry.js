@@ -36,10 +36,15 @@
 // charged). A used id quotes list. A retry's own answer carries the next token
 // up to CHEAPER_RETRY_MAX_CHAIN steps, all inside the original's window.
 //
-// OUR COST. The discounted price is never under the route's worst-case
-// upstream cost over CHEAPER_RETRY_MAX_COST_SHARE (read from the private cost
-// table at call time through the configured reader); a route whose worst case
-// cannot be read is not discounted. The chain's premium and floor apply after.
+// ONE DISCOUNT. Every listed route gets the same discount off its list price,
+// and every listed route's paid answer carries a token: which routes offer a
+// retry, and at what price, never depends on what a route costs us.
+//
+// OUR COST. An internal check only: when the discounted price is under the
+// route's worst-case upstream cost over CHEAPER_RETRY_MAX_COST_SHARE (read from
+// the private cost table at call time through the configured reader), or the
+// worst case cannot be read, the retry is quoted list, as any token that does
+// not apply is; no answer says why. The chain's premium and floor apply after.
 import { createHmac, createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { paymentHeaderOf, paymentSchemeOf, payerFromRequest } from "./payer.js";
 import { decodePaymentHeader } from "./payment-header.js";
@@ -105,17 +110,23 @@ const microOf = (price) => {
 };
 const usdText = (micro) => "$" + (micro / 1e6).toFixed(6).replace(/(?<!0)0+$/, "").replace(/\.$/, "");
 /** The retry price of a route listed at `price`: `bps` off list, rounded up to
- *  a whole micro-dollar, never under worst / CHEAPER_RETRY_MAX_COST_SHARE, never
- *  at or above list (null: no room, or the worst case is unknown). */
-export function retryPrice(price, bps, worstUsd) {
+ *  a whole micro-dollar (null: no price under list). The same discount for
+ *  every listed route; our cost never shapes it (retryCostAllows). */
+export function retryPrice(price, bps) {
   const list = microOf(price);
   const b = Number(bps);
   if (list === null || !Number.isInteger(b) || b <= 0 || b > CHEAPER_RETRY_MAX_BPS) return null;
-  const w = Number(worstUsd);
-  if (worstUsd === null || worstUsd === undefined || !Number.isFinite(w) || w < 0) return null;
-  const floor = Math.ceil((w * 1e6) / CHEAPER_RETRY_MAX_COST_SHARE);
-  const off = Math.max(1, floor, Math.ceil((list * (10_000 - b)) / 10_000));
+  const off = Math.max(1, Math.ceil((list * (10_000 - b)) / 10_000));
   return off < list ? usdText(off) : null;
+}
+/** The internal cost check: true when the retry price keeps the route's worst
+ *  case inside CHEAPER_RETRY_MAX_COST_SHARE. An unknown worst case is false.
+ *  A false answer quotes list and is never stated. */
+export function retryCostAllows(retry, worstUsd) {
+  const r = microOf(retry);
+  const w = Number(worstUsd);
+  if (r === null || worstUsd === null || worstUsd === undefined || !Number.isFinite(w) || w < 0) return false;
+  return r * CHEAPER_RETRY_MAX_COST_SHARE >= w * 1e6 - 1e-6;
 }
 
 // ---- canonical input digest --------------------------------------------------
@@ -243,8 +254,9 @@ async function decide(req, def, input, now) {
   const signed = exactEvmPayerOf(req);
   if (signed === false) return { applied: false, why: "other rail" };
   if (signed !== null && payerDigest(cfg.key, signed) !== p.p) return { applied: false, why: "other payer" };
-  const price = retryPrice(def.price, cfg.discountBps, worstUsdOf(def.slug));
-  if (!price) return { applied: false, why: "no room" };
+  const price = retryPrice(def.price, cfg.discountBps);
+  // Below our cost the retry is quoted list, like any token that does not apply.
+  if (!price || !retryCostAllows(price, worstUsdOf(def.slug))) return { applied: false, why: "list" };
   let used;
   try { const r = await shared.counterGet("cheaper-retry-used", p.i); used = !r?.ok ? null : Number(r.value) > 0; } catch { used = null; }
   if (used === null) return { applied: false, why: "store" };
@@ -298,7 +310,7 @@ export function issueRetryToken(req, def, input, { now = Date.now() } = {}) {
     windowEnds = q.payload.e;
     if (step > cfg.maxChain || now >= windowEnds) return null;
   }
-  const price = retryPrice(def.price, cfg.discountBps, worstUsdOf(def.slug));
+  const price = retryPrice(def.price, cfg.discountBps);
   if (!price) return null;
   const t = signRetryToken({ slug: def.slug, payer, input, step, windowEnds, now, cfg });
   if (!t) return null;

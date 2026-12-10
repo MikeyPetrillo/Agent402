@@ -4,7 +4,7 @@
 
 You can make your first call in under a minute, with no wallet and no money.
 
-**Two ways to pay for paid tools:** by card, with prepaid credits from [/credits](https://agent402.tools/credits) (a credits key, or the credits connector you sign in to with your email), or from a wallet over x402 or MPP. See [[Credits keys|Credits]] and [[Paying with x402]].
+**Two ways to pay for paid tools:** by card, with prepaid credits where sold ([/credits](https://agent402.tools/credits) says whether packs are on sale; a credits key, or the credits connector you sign in to with your email), or from a wallet over x402 or MPP. See [[Credits keys|Credits]] and [[Paying with x402]].
 
 ## 1. Discover the catalog (free)
 

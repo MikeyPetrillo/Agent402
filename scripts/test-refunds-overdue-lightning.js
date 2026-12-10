@@ -35,5 +35,14 @@ await runLightningOverdueScenario({ L, R, B, store, ok, reset: async () => { awa
     && /refundAlarmStatus\(\{ owedHours, noticeMinutes, awaitingClaim \}\)/.test(body), "server.js reads the claim store for the overdue Lightning debts and passes the answer to refundAlarmStatus");
 }
 
+// /terms states the same rule: the window ends the wait, and a claim is taken
+// until the refund is paid to the state.
+{
+  Object.assign(process.env, { MPP_LIGHTNING: "on", LIGHTNING_WALLET_MNEMONIC: "test-fake:terms", LIGHTNING_NETWORK: "regtest", MPP_SECRET_KEY: "terms-test-secret", LIGHTNING_MEMORY_STORE: "on" });
+  const { refundClauses } = await import("../src/refund-terms.js");
+  const c = refundClauses().find((x) => x.id === "lightning-claim");
+  ok(!!c && /you can still claim it from us the same way until we report and pay it to the state/.test(c.text) && /never kept/.test(c.text) && c.claimableUntil === "remitted", `/terms: a Lightning refund past the window can still be claimed from us until remitted (${c ? c.text.slice(-160) : "no clause"})`);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

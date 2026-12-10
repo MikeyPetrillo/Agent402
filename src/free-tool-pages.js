@@ -292,7 +292,7 @@ export function freeToolsIndexPage(baseUrl, catalog) {
   const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, [h1, FREE_TOOLS_PATH]]);
   const items = [
     ...freeToolPagesFor(catalog).map((p) => ({ path: p.path, h: p.h1, card: p.card })),
-    { path: X402_TESTER_PATH, h: "x402 payment tester", card: "Read any endpoint's HTTP 402: what it accepts, the amount and the networks." },
+    { path: X402_TESTER_PATH, h: "x402 payment tester", card: "Read an endpoint's HTTP 402: what it accepts, the amount and the networks (paste it when the browser cannot read it)." },
   ];
   const body = `
 <div class="ft-wrap">

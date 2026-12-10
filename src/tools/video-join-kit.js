@@ -22,11 +22,19 @@
 // the picture: H.264 (the joined stream) and PNG (the caption images this
 // module draws), and only while its switch is on.
 //
-// BOUNDS. One join runs at a time per process (VIDEO_JOIN_MAX_CONCURRENT, 1
-// to 4), at most QUEUE_MAX wait, each at most QUEUE_WAIT_MS (then a 503 with
-// Retry-After, before anything is paid for). Clip bytes are read only once a
-// slot is held, so the memory a join holds is one job's clips and its answer.
-// Each ffmpeg run has a deadline that kills it, the output is held to the
+// BOUNDS. The clips are read BEFORE the join slot, inside one read budget per
+// run (READ_BUDGET_MS for every clip together, so a host that drips its bytes
+// is cut at that deadline: a floor of CLIP_MAX_BYTES / READ_BUDGET_MS on the
+// rate), and the bytes runs read at once are held to READ_INFLIGHT_MAX_BYTES
+// (a run past it, or a caller already reading READS_PER_CALLER runs, is
+// answered 503 before anything is paid for). The slot then holds only the
+// ffmpeg work: one join at a time per process, in fair turns across
+// callers (src/caller-turns.js: a caller's next join stands behind the
+// others', and at QUEUE_MAX waiting a caller that already holds a place is
+// the one answered busy), each waiting at most QUEUE_WAIT_MS. Every ffmpeg run
+// has a deadline that kills it; each clip's copy is held to its own length
+// (-t) and to what is left of the answer cap (-fs), sized before it is joined
+// and appended by stream, never read whole; the final output is held to the
 // answer cap with -fs and sized before it is read (answer-cap.js).
 //
 // PAYMENT. The clips are read and checked before the voiceover's model call,
@@ -35,7 +43,11 @@
 // makes no paid upstream call. A failure before the answer is >= 400 and is
 // not charged (x402 settles after the handler).
 import { execFile } from "node:child_process";
-import { mkdtemp, writeFile, rm, appendFile, readFile } from "node:fs/promises";
+import { mkdtemp, writeFile, rm, stat } from "node:fs/promises";
+import { createReadStream, createWriteStream } from "node:fs";
+import { pipeline } from "node:stream/promises";
+import { createCallerTurns, TurnRefused } from "../caller-turns.js";
+import { admissionCallerOf, reserveFetchedBytes, ANONYMOUS_CALLER, IN_PROCESS_CALLER } from "../dispatch-caller.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { childEnv } from "./child-env.js";
@@ -45,6 +57,7 @@ import { assertRobotsAllow } from "./robots-gate.js";
 import { ANSWER_CAPS, capText, readFileWithin } from "./answer-cap.js";
 import { TTS_TOOLS, makeTtsHandler } from "./tts-kit.js";
 import { withAiVoice, AI_VOICE_SENTENCE } from "../ai-voice.js";
+import { aiMp4MetadataArgs } from "../ai-media-mark.js";
 import { underBudgetAll, PAYMENT_WINDOW_BUDGET_MS } from "../upstream-deadline.js";
 import { loadJimp } from "./lazy-deps.js";
 import { SETTLE_FIRST_SENTENCE } from "../settle-first-copy.js";
@@ -68,6 +81,15 @@ export const ANSWER_MAX_BYTES = ANSWER_CAPS[VIDEO_JOIN_SLUG];
 const RUN_TIMEOUT_MS = 60_000;
 const QUEUE_MAX = 4;
 const QUEUE_WAIT_MS = 20_000;
+/** Every clip of one run is read within this, outside the join slot. */
+export const READ_BUDGET_MS = 20_000;
+let readBudgetMs = READ_BUDGET_MS;
+export function __setReadBudgetForTest(ms) { readBudgetMs = ms > 0 ? ms : READ_BUDGET_MS; }
+/** The clip bytes all runs may hold at once while reading: a run holds one
+ *  clip in memory at a time (each is written to disk before the next). */
+export const READ_INFLIGHT_MAX_BYTES = 8 * CLIP_MAX_BYTES;
+/** Runs one caller may have reading clips at once. */
+export const READS_PER_CALLER = 2;
 /** The decoders the burn path opens beyond the audio list: the joined H.264
  *  stream and the caption images drawn here. Never on the copy path. */
 export const BURN_DECODERS = "h264,png";
@@ -86,25 +108,33 @@ function bad(message, statusCode = 400, extra = {}) {
 }
 
 // ---- the slot -----------------------------------------------------------------
-const slotsMax = () => { const n = Number(process.env.VIDEO_JOIN_MAX_CONCURRENT); return Number.isInteger(n) && n >= 1 && n <= 4 ? n : 1; };
-let running = 0;
-const waiters = [];
-async function acquire() {
-  if (running < slotsMax() && waiters.length === 0) { running++; return; }
-  if (waiters.length >= QUEUE_MAX) throw bad("Video joins are busy; retry shortly. Nothing was run.", 503, { retryAfter: 10 });
-  await new Promise((resolve, reject) => {
-    const w = { resolve, timer: null };
-    w.timer = setTimeout(() => { const i = waiters.indexOf(w); if (i >= 0) waiters.splice(i, 1); reject(bad("Video joins are busy; retry shortly. Nothing was run.", 503, { retryAfter: 10 })); }, QUEUE_WAIT_MS);
-    w.timer.unref?.();
-    waiters.push(w);
-  });
+const busy = () => bad("Video joins are busy; retry shortly. Nothing was run.", 503, { retryAfter: 10 });
+const JOIN_LANE = "join";
+const joinRoom = createCallerTurns({ maxRunning: 1, maxWaiters: QUEUE_MAX, maxWaitersOf: () => QUEUE_MAX, hardWaiters: 2 * QUEUE_MAX, hardWaitersOf: () => 2 * QUEUE_MAX });
+async function acquire(who) {
+  try { return await joinRoom.acquire(JOIN_LANE, who, { waitMs: QUEUE_WAIT_MS }); }
+  catch (e) { if (e instanceof TurnRefused) throw busy(); throw e; }
 }
-function release() {
-  const w = waiters.shift();
-  if (w) { clearTimeout(w.timer); w.resolve(); return; } // the slot passes to the next caller
-  running = Math.max(0, running - 1);
+export const __joinPoolForTest = () => { const st = joinRoom.state(JOIN_LANE); return { running: st.busy ? 1 : 0, waiting: st.waiting, reading: readsInFlight.size, readBytes: readBytesHeld }; };
+
+// ---- the reads: outside the slot, bounded in time, bytes and per caller ------------
+let readBytesHeld = 0;
+const readsInFlight = new Map(); // a reservation -> { bytes, own }
+const sharedKey = (k) => k === ANONYMOUS_CALLER || k === IN_PROCESS_CALLER;
+function reserveReads(who, bytes) {
+  const own = (Array.isArray(who) ? who[0] : who) || IN_PROCESS_CALLER;
+  if (readBytesHeld + bytes > READ_INFLIGHT_MAX_BYTES) throw busy();
+  if (!sharedKey(own) && [...readsInFlight.values()].filter((r) => r.own === own).length >= READS_PER_CALLER) throw busy();
+  const r = { bytes, own };
+  readsInFlight.set(r, r);
+  readBytesHeld += bytes;
+  return () => { if (readsInFlight.delete(r)) readBytesHeld -= bytes; };
 }
-export const __joinPoolForTest = () => ({ running, waiting: waiters.length });
+/** `p`, or a 422 once `ms` has passed (the clip's host was too slow). */
+function withinRead(p, ms, i) {
+  let timer;
+  return Promise.race([p, new Promise((_, reject) => { timer = setTimeout(() => reject(bad(`"clips[${i}]" did not arrive within ${readBudgetMs / 1000} s for all clips together; serve the clips from a faster host`, 422)), Math.max(0, ms)); })]).finally(() => clearTimeout(timer));
+}
 
 // ---- test seams ------------------------------------------------------------------
 let execImpl = execFile;
@@ -174,9 +204,9 @@ export function validateJoinInput(input) {
 }
 
 // ---- clips ------------------------------------------------------------------------
-async function defaultReadClip(url, maxBytes) {
+async function defaultReadClip(url, maxBytes, { timeoutMs } = {}) {
   await assertRobotsAllow(url);
-  const { buffer } = await safeFetch(url, { binary: true, maxBytes });
+  const { buffer } = await safeFetch(url, { binary: true, maxBytes, ...(timeoutMs > 0 ? { timeoutMs } : {}) });
   return buffer;
 }
 const isMp4 = (b) => Buffer.isBuffer(b) && b.length >= 12 && b.subarray(4, 8).toString("latin1") === "ftyp";
@@ -248,17 +278,24 @@ async function captionPng(text, width) {
 /** The joined MP4 and what went into it. `input` is checked by validateJoinInput. */
 export async function joinClips(input) {
   const req = validateJoinInput(input);
-  await acquire();
-  let dir = null;
+  const who = admissionCallerOf(null);
+  const readBytes = CLIP_MAX_BYTES;
+  reserveFetchedBytes(readBytes); // the large-body gate's budget, held until the answer ends
+  const unreserve = reserveReads(who, readBytes);
+  let dir = null, turn = null;
   try {
     dir = await mkdtemp(join(tmpdir(), "a402-join-"));
-    // 1. Read and check every clip before anything is paid for upstream.
+    // 1. Read and check every clip before anything is paid for upstream,
+    //    outside the slot and inside one read budget for the run.
     const clips = [];
     let total = 0;
+    const readBy = Date.now() + readBudgetMs;
     for (let i = 0; i < req.clips.length; i++) {
       const left = TOTAL_MAX_BYTES - total;
+      const ms = readBy - Date.now();
+      if (ms <= 0) throw bad(`"clips[${i}]" did not arrive within ${readBudgetMs / 1000} s for all clips together; serve the clips from a faster host`, 422);
       let buf;
-      try { buf = await readClip(req.clips[i], Math.min(CLIP_MAX_BYTES, left)); }
+      try { buf = await withinRead(readClip(req.clips[i], Math.min(CLIP_MAX_BYTES, left), { timeoutMs: ms }), ms, i); }
       catch (e) {
         if (e?.statusCode === 413 || /too large|exceeds|max/i.test(String(e?.message))) throw bad(`"clips[${i}]" is larger than ${capText(Math.min(CLIP_MAX_BYTES, left))} (each clip ${capText(CLIP_MAX_BYTES)}, all together ${capText(TOTAL_MAX_BYTES)})`, 413);
         throw e;
@@ -279,6 +316,10 @@ export async function joinClips(input) {
     const burn = req.captions?.mode === "burn";
     const limit = burn ? BURN_MAX_SECONDS : MAX_SECONDS;
     if (seconds > limit) throw bad(`The clips run ${seconds} s together; the most is ${limit} s${burn ? " with burned-in captions" : ""}`, 422);
+    unreserve(); // the clips are on disk: their bytes are no longer held
+
+    // The slot: only the work below holds it.
+    turn = await acquire(who);
 
     // 2. The voiceover: the speech tier's handler (its settle point comes first there).
     let voice = null;
@@ -299,13 +340,21 @@ export async function joinClips(input) {
     const keepClipAudio = !voice && clips.every((c) => c.aac);
     const joined = join(dir, "joined.ts");
     await writeFile(joined, Buffer.alloc(0));
-    let offset = 0;
+    let offset = 0, joinedBytes = 0;
+    const tooLarge = () => bad(`The joined video would be larger than the ${capText(ANSWER_MAX_BYTES)} answer limit; send fewer or shorter clips`, 413);
     for (let i = 0; i < clips.length; i++) {
       const seg = join(dir, `s${i}.ts`);
+      // Each copy is held to its clip's own length and to what is left of the
+      // answer cap: a clip whose samples repeat one large frame stops there.
+      const room = ANSWER_MAX_BYTES - joinedBytes;
       await runFfmpeg(["-hide_banner", "-nostdin", "-v", "error", "-codec_whitelist", AUDIO_DECODERS, "-protocol_whitelist", "file", "-f", "mov", "-i", clips[i].path,
         "-map", "0:v:0", ...(keepClipAudio ? ["-map", "0:a:0", "-c:a", "copy"] : ["-an"]), "-sn", "-dn", "-map_metadata", "-1",
-        "-c:v", "copy", "-bsf:v", "h264_mp4toannexb", "-output_ts_offset", String(offset), "-muxdelay", "0", "-f", "mpegts", seg], "join");
-      await appendFile(joined, await readFile(seg));
+        "-c:v", "copy", "-bsf:v", "h264_mp4toannexb", "-output_ts_offset", String(offset), "-muxdelay", "0",
+        "-t", String(clips[i].seconds), "-fs", String(room + 1), "-f", "mpegts", seg], "join");
+      const segBytes = (await stat(seg)).size;
+      if (segBytes > room) throw tooLarge();
+      await pipeline(createReadStream(seg), createWriteStream(joined, { flags: "a" }));
+      joinedBytes += segBytes;
       await rm(seg, { force: true });
       offset += clips[i].seconds;
     }
@@ -321,6 +370,8 @@ export async function joinClips(input) {
     const tail = ["-t", String(seconds), "-movflags", "+faststart", "-fs", String(ANSWER_MAX_BYTES + 1), "-f", "mp4", out];
     const audioArgs = voice ? ["-map", "1:a:0", "-c:a", "aac", "-b:a", "128k"] : keepClipAudio ? ["-map", "0:a:0", "-c:a", "copy", "-bsf:a", "aac_adtstoasc"] : ["-an"];
     const voiceIn = voice ? ["-codec_whitelist", AUDIO_DECODERS, "-protocol_whitelist", "file", "-f", "mp3", "-i", voice.path] : [];
+    // A voiceover is synthetic speech: the file itself says so (src/ai-generated.js).
+    const aiMark = voice ? aiMp4MetadataArgs() : [];
     if (burn && vtt) {
       const pngs = [];
       for (let i = 0; i < cues.length; i++) {
@@ -337,14 +388,14 @@ export async function joinClips(input) {
       });
       await runFfmpeg(["-hide_banner", "-nostdin", "-v", "error", "-codec_whitelist", BURN_DECODERS, "-protocol_whitelist", "file", "-f", "mpegts", "-i", joined, ...voiceIn,
         ...pngs.flatMap((p) => ["-codec_whitelist", "png", "-protocol_whitelist", "file", "-f", "png_pipe", "-i", p]),
-        "-filter_complex", graph, "-map", "[v]", ...audioArgs, "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-threads", "2", "-sn", "-dn", ...tail], "join");
+        "-filter_complex", graph, "-map", "[v]", ...audioArgs, "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-threads", "2", "-sn", "-dn", "-map_metadata", "-1", ...aiMark, ...tail], "join");
     } else {
       const soft = req.captions?.mode === "soft" && vtt;
       let subIn = [];
       if (soft) { const p = join(dir, "c.vtt"); await writeFile(p, vtt); subIn = ["-codec_whitelist", "webvtt", "-protocol_whitelist", "file", "-f", "webvtt", "-i", p]; }
       const subIndex = voice ? 2 : 1;
       await runFfmpeg(["-hide_banner", "-nostdin", "-v", "error", "-codec_whitelist", AUDIO_DECODERS, "-protocol_whitelist", "file", "-f", "mpegts", "-i", joined, ...voiceIn, ...subIn,
-        "-map", "0:v:0", "-c:v", "copy", ...audioArgs, ...(soft ? ["-map", `${subIndex}:s:0`, "-c:s", "mov_text"] : ["-sn"]), "-dn", "-map_metadata", "-1", ...tail], "join");
+        "-map", "0:v:0", "-c:v", "copy", ...audioArgs, ...(soft ? ["-map", `${subIndex}:s:0`, "-c:s", "mov_text"] : ["-sn"]), "-dn", "-map_metadata", "-1", ...aiMark, ...tail], "join");
     }
     const bytes = await readFileWithin(out, ANSWER_MAX_BYTES, "The joined video", { hint: "send fewer or shorter clips" });
     const answer = {
@@ -361,7 +412,8 @@ export async function joinClips(input) {
     };
     return voice ? withAiVoice(answer) : answer;
   } finally {
-    release();
+    unreserve();
+    turn?.release();
     if (dir) rm(dir, { recursive: true, force: true }).catch(() => {});
   }
 }

@@ -36,6 +36,7 @@ const { jobNotifyEnabled } = await import("../src/job-notify.js");
 const cashcat = await import("../src/cashcat-accept.js");
 const { contractorReportEnabled } = await import("../src/contractor-report-switch.js");
 const { sponsoredListingsEnabled } = await import("../src/sponsored-switch.js");
+const { burnEnabled } = await import("../src/tools/video-join-kit.js");
 // `offs`: values that leave the switch off (default: unset, empty, off, yes);
 // `also`: settings the switch needs beside it, set for every render.
 const SWITCHED = [
@@ -57,6 +58,8 @@ const SWITCHED = [
   { route: "contractor-report", env: "CONTRACTOR_REPORT", on: "on", fn: contractorReportEnabled },
   // Sponsored listings (src/sponsored-listing.js): off unless SPONSORED_LISTINGS=on exactly.
   { route: "/sponsored", env: "SPONSORED_LISTINGS", on: "on", fn: sponsoredListingsEnabled, offs: [undefined, "", "off", "yes", "ON"] },
+  // Burned-in captions on video-join (src/tools/video-join-kit.js): off unless VIDEO_JOIN_BURN=on.
+  { route: "into the picture", env: "VIDEO_JOIN_BURN", on: "on", fn: burnEnabled, offs: [undefined, "", "off", "yes"] },
 ];
 
 for (const s of SWITCHED) {
