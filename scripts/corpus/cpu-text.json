@@ -1296,6 +1296,46 @@
       "expect": {
         "status": 400
       }
+    },
+    {
+      "slug": "named-entities",
+      "name": "a business news paragraph",
+      "input": {
+        "text": "Siemens AG and Deutsche Bank shares fell in Frankfurt, while the Bank of Japan kept policy unchanged in Tokyo. Margrethe Vestager said the decision was final."
+      },
+      "expect": {
+        "equals": {
+          "entities[0].text": "Siemens AG",
+          "entities[0].type": "company",
+          "counts.place": 2,
+          "counts.organization": 2
+        },
+        "matches": {
+          "method": "no model"
+        },
+        "populated": [
+          "entities[1].rule"
+        ]
+      }
+    },
+    {
+      "slug": "named-entities",
+      "name": "places only, filtered",
+      "input": {
+        "text": "Dr. Ada Moreno flew from Lisbon to Nairobi via Cairo.",
+        "types": [
+          "place"
+        ]
+      },
+      "expect": {
+        "count": {
+          "entities": 3
+        },
+        "equals": {
+          "entities[0].country": "PT",
+          "counts.place": 3
+        }
+      }
     }
   ]
 }

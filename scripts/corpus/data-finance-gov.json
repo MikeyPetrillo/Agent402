@@ -1365,6 +1365,50 @@
       "expect": {
         "status": 400
       }
+    },
+    {
+      "slug": "company-registry",
+      "name": "a Norwegian company by name",
+      "input": {
+        "country": "NO",
+        "q": "equinor",
+        "limit": 3
+      },
+      "expect": {
+        "equals": {
+          "country": "NO",
+          "found": true,
+          "entities[0].id": "923609016"
+        },
+        "populated": [
+          "entities[0].vatNumber",
+          "attribution",
+          "licenseUrl"
+        ],
+        "minCount": {
+          "entities": 1
+        }
+      }
+    },
+    {
+      "slug": "company-registry",
+      "name": "a French company by SIREN",
+      "input": {
+        "country": "FR",
+        "q": "552081317"
+      },
+      "expect": {
+        "equals": {
+          "entities[0].id": "552081317",
+          "entities[0].vatNumber": "FR03552081317",
+          "returned": 1
+        },
+        "populated": [
+          "entities[0].name",
+          "license",
+          "entities[0].dataUpdatedAt"
+        ]
+      }
     }
   ]
 }

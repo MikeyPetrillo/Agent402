@@ -8,6 +8,9 @@
 //   * Aave v3: the lending pool's getUserAccountData (collateral, debt and
 //     available borrows in the market's base currency, USD with 8 decimals,
 //     valued by Aave's own price oracle; the answer says so);
+//   * Compound v3: the chain's USDC market (Comet): the base token supplied
+//     and borrowed, and the wallet's collateral in each listed token, from
+//     the market's own balance reads, valued from the same pool prices;
 //   * Uniswap v3 liquidity positions: the position manager's count, and for
 //     up to LP_READ_MAX of them the pair, fee, range, liquidity and whether the
 //     pool's current tick is inside the range. Their USD value is not
@@ -32,6 +35,7 @@ export const POSITIONS_METHOD = Object.freeze({
   balances: "Native coin and the listed tokens' balanceOf, one batched read at the chain's latest block; tokens outside the list are not read (tokensChecked).",
   prices: USDC_PRICE_BASIS,
   aaveV3: "The Aave v3 pool's getUserAccountData at the same block: collateral, debt and available borrows in the market's base currency (USD, 8 decimals) as valued by Aave's own price oracle; collateral counts only assets enabled as collateral.",
+  compoundV3: "The chain's Compound v3 USDC market at the same block: balanceOf (base supplied, interest included), borrowBalanceOf (base borrowed) and collateralBalanceOf for each listed token; amounts valued from the same USDC pool prices as the wallet's tokens, so a collateral token with no usable pool is left out of the USD sums and named.",
   uniswapV3: `The position manager's balanceOf and, for up to ${LP_READ_MAX} positions, positions(tokenId); inRange compares the pool's slot0 tick with the position's ticks. A position with zero liquidity is counted as closed. Position USD values are not computed.`,
 });
 
@@ -47,6 +51,10 @@ export async function chainPositions(rpc, chain, address) {
   const c = WALLET_CHAINS[chain];
   const head = await headBlock(rpc);
   const tag = head.tag;
+  const comet = c.compoundV3.comet;
+  const tokenOf = (addr) => c.tokens.find((t) => t.address === addr);
+  const cometBase = tokenOf(c.compoundV3.baseToken);
+  const cometCollateral = c.tokens.filter((t) => t.address !== c.compoundV3.baseToken);
 
   // Read 2: balances, Aave, the LP count and the block's timestamp.
   const a = await multicall(rpc, [
@@ -55,6 +63,9 @@ export async function chainPositions(rpc, chain, address) {
     ...c.tokens.map((t) => call(t.address, ABI.erc20, "balanceOf", [address])),
     call(c.aaveV3Pool, ABI.aave, "getUserAccountData", [address]),
     call(c.v3PositionManager, ABI.npm, "balanceOf", [address]),
+    call(comet, ABI.comet, "balanceOf", [address]),
+    call(comet, ABI.comet, "borrowBalanceOf", [address]),
+    ...cometCollateral.map((t) => call(comet, ABI.comet, "collateralBalanceOf", [address, t.address])),
   ], tag);
   const asOf = a[0].ok ? isoOfSeconds(a[0].value) : null;
   const nativeRaw = a[1].ok ? BigInt(a[1].value) : null;
@@ -64,6 +75,13 @@ export async function chainPositions(rpc, chain, address) {
   const aaveRes = a[2 + c.tokens.length];
   const lpRes = a[3 + c.tokens.length];
   const lpCount = lpRes.ok ? Number(lpRes.value) : null;
+  const cOff = 4 + c.tokens.length;
+  const supplyRes = a[cOff], borrowRes = a[cOff + 1];
+  const cometRead = supplyRes.ok && borrowRes.ok;
+  const supplyRaw = supplyRes.ok ? BigInt(supplyRes.value) : 0n;
+  const borrowRaw = borrowRes.ok ? BigInt(borrowRes.value) : 0n;
+  const collateralHeld = cometCollateral.map((t, i) => ({ t, r: a[cOff + 2 + i] }))
+    .filter(({ r }) => r.ok && BigInt(r.value) > 0n).map(({ t, r }) => ({ t, raw: BigInt(r.value) }));
   const lpRead = Math.min(lpCount || 0, LP_READ_MAX);
 
   // Reads 3 and 4: USDC pools of what is held (the wrapped native prices the coin)
@@ -71,6 +89,8 @@ export async function chainPositions(rpc, chain, address) {
   const priceTokens = [...new Set([
     ...held.map((h) => h.t.address),
     ...(nativeRaw > 0n ? [c.wrappedNative] : []),
+    ...(supplyRaw > 0n || borrowRaw > 0n ? [cometBase.address] : []),
+    ...collateralHeld.map((h) => h.t.address),
   ])].filter((t) => t !== c.usdc.address);
   const [poolsByToken, ids] = await Promise.all([
     priceTokens.length ? findUsdcPools(rpc, chain, priceTokens, tag) : new Map(),
@@ -87,7 +107,7 @@ export async function chainPositions(rpc, chain, address) {
   const prices = new Map();
   let off = 0;
   for (const { t, pools } of priceList) {
-    const dec = t === c.wrappedNative ? 18 : held.find((h) => h.t.address === t).t.decimals;
+    const dec = t === c.wrappedNative ? 18 : tokenOf(t).decimals;
     prices.set(t, priceFromPoolState(chain, t, dec, pools, b.slice(off, off + pools.length * POOL_STATE_CALLS)));
     off += pools.length * POOL_STATE_CALLS;
   }
@@ -148,6 +168,34 @@ export async function chainPositions(rpc, chain, address) {
     };
   }
 
+  let compoundV3;
+  if (!cometRead) compoundV3 = { state: "unread", reason: "the Compound v3 market did not answer balanceOf or borrowBalanceOf" };
+  else {
+    const baseRow = (raw) => {
+      const p = prices.get(cometBase.address);
+      return { amount: unitsString(raw, cometBase.decimals), raw: raw.toString(), valueUsd: raw > 0n ? valued(raw, cometBase.decimals, p) : 0 };
+    };
+    const collateral = collateralHeld.map(({ t, raw }) => {
+      const p = prices.get(t.address);
+      return {
+        symbol: t.symbol, contract: t.address, amount: unitsString(raw, t.decimals), raw: raw.toString(),
+        priceUsd: p?.priceUsd ?? null, valueUsd: valued(raw, t.decimals, p),
+        ...(p?.reason ? { priceReason: p.reason } : {}),
+      };
+    });
+    const unreadCollateral = cometCollateral.filter((_, i) => !a[cOff + 2 + i].ok).map((t) => t.symbol);
+    compoundV3 = {
+      state: "ok", comet, baseToken: cometBase.symbol,
+      hasPosition: supplyRaw > 0n || borrowRaw > 0n || collateral.length > 0,
+      supplied: baseRow(supplyRaw), borrowed: baseRow(borrowRaw),
+      collateral, collateralUsd: usd(collateral.filter((x) => x.valueUsd != null).reduce((s2, x) => s2 + x.valueUsd, 0)),
+      unpricedCollateral: collateral.filter((x) => x.valueUsd == null).map((x) => x.symbol),
+      ...(unreadCollateral.length ? { collateralUnread: unreadCollateral } : {}),
+      collateralChecked: cometCollateral.length,
+      valueBasis: "the same Uniswap v3 USDC pool prices as the wallet's tokens, at the same block",
+    };
+  }
+
   const uniswapV3 = lpCount == null
     ? { state: "unread", reason: "the position manager did not answer balanceOf" }
     : {
@@ -163,7 +211,7 @@ export async function chainPositions(rpc, chain, address) {
   return {
     network: chain, chainId: c.chainId, state: "ok", block: head.number, asOf,
     native, tokens, tokensChecked: c.tokens.length, ...(unreadTokens.length ? { tokensUnread: unreadTokens } : {}),
-    aaveV3, uniswapV3, walletTokensUsd: tokensUsd, unpricedRows: unpriced,
+    aaveV3, compoundV3, uniswapV3, walletTokensUsd: tokensUsd, unpricedRows: unpriced,
     reads: rpc.counter.calls,
   };
 }
@@ -195,9 +243,12 @@ export async function walletPositions(address, networks, { env = process.env, js
       walletTokensUsd: sum((c) => c.walletTokensUsd),
       aaveCollateralUsd: sum((c) => (c.aaveV3.state === "ok" ? c.aaveV3.collateralUsd : 0)),
       aaveDebtUsd: sum((c) => (c.aaveV3.state === "ok" ? c.aaveV3.debtUsd : 0)),
+      compoundSuppliedUsd: sum((c) => (c.compoundV3.state === "ok" ? c.compoundV3.supplied.valueUsd : 0)),
+      compoundBorrowedUsd: sum((c) => (c.compoundV3.state === "ok" ? c.compoundV3.borrowed.valueUsd : 0)),
+      compoundCollateralUsd: sum((c) => (c.compoundV3.state === "ok" ? c.compoundV3.collateralUsd : 0)),
       uniswapV3Positions: read.reduce((s, c) => s + (c.uniswapV3.positions || 0), 0),
       unpricedRows: read.reduce((s, c) => s + c.unpricedRows, 0),
-      basis: "Sums over the chains read; unpriced rows and liquidity positions are not in the USD totals.",
+      basis: "Sums over the chains read; unpriced rows (unpriced Compound collateral included) and liquidity positions are not in the USD totals.",
     },
     chainsRead: read.length, chainsRequested: networks.length, complete: read.length === networks.length,
     method: POSITIONS_METHOD,

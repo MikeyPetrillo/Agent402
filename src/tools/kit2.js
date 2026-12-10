@@ -466,7 +466,7 @@ const text = [
   },
   {
     route: "POST /api/extract-entities", name: "Extract entities", slug: "extract-entities", category: "text", price: "$0.002",
-    description: "Pull emails, URLs, IPv4s, @mentions, and #hashtags out of free text. Returns deduped lists. Names of people, companies or places are not read here: for those, llm with a response_format json_schema reads them (model-backed).",
+    description: "Pull emails, URLs, IPv4s, @mentions, and #hashtags out of free text. Returns deduped lists. Names of people, companies, organizations or places: use named-entities.",
     tags: ["extract", "emails", "urls", "entities", "nlp"],
     discovery: { bodyType: "json", input: { text: "ping @ada at ada@x.com see https://x.com #news" }, inputSchema: { properties: { text: { type: "string" } }, required: ["text"] }, output: { example: { emails: ["ada@x.com"], urls: ["https://x.com"], mentions: ["@ada"], hashtags: ["#news"] } } },
     handler: (i) => {

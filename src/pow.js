@@ -362,6 +362,8 @@ export const WALLET_ONLY_SLUGS = new Set([
   // Heritage archive (github-repo — a shared hourly keyless quota PoW must not farm), and
   // arbitrary caller sites (favicon-grab). All egress → wallet-only.
   "lei-lookup", "wikidata-entity", "github-repo", "favicon-grab", "name-records",
+  // Company register lookup: the French and Norwegian open registers (egress).
+  "company-registry",
   // Licensed media kit: a Wikimedia Commons search.
   "licensed-media-search",
   // Launch check: reads the site the caller names.
