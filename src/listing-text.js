@@ -392,6 +392,8 @@ const ENVELOPE_FIELDS = Object.freeze({
   tags: LISTING_NAME_MAX, categories: LISTING_NAME_MAX, realm: LISTING_NAME_MAX, provider: LISTING_NAME_MAX, docs: LISTING_URL_MAX,
   endpoints: LISTING_DESCRIPTION_MAX, url: LISTING_URL_MAX, probedUrl: LISTING_URL_MAX, homepage: LISTING_URL_MAX, origins: LISTING_URL_MAX,
   icon: LISTING_URL_MAX, slug: LISTING_NAME_MAX, inputs: LISTING_INPUT_DESCRIPTION_MAX, offers: LISTING_NAME_MAX,
+  // Receiving addresses no evidence of ours backs (src/payee-proof.js): a list of { network, payTo }.
+  payees: LISTING_NAME_MAX,
 });
 export const SELLER_PROVIDED_FIELDS = Object.freeze(Object.keys(ENVELOPE_FIELDS));
 /** An envelope that holds no seller text (every field withheld). */
@@ -440,6 +442,13 @@ export function sellerProvided(fields) {
     n++;
   }
   return n ? Object.freeze(out) : null;
+}
+/** `env` (an envelope or null) with `fields` added: the result is one
+ *  envelope built again by sellerProvided, so every value is read by its rule. */
+export function addSellerProvided(env, fields) {
+  const base = {};
+  if (env && typeof env === "object") for (const k of SELLER_PROVIDED_FIELDS) if (Object.hasOwn(env, k)) base[k] = env[k];
+  return sellerProvided({ ...base, ...fields });
 }
 /** The most nodes withSellerProvidedNote walks looking for an envelope; an
  *  answer larger than this gets the note without the walk finishing. */

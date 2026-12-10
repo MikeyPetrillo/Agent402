@@ -47,6 +47,7 @@ import { trackStoreReady, leased, leaseStillHeld } from "./state-db.js";
 // when one is configured (imported from the file once).
 const { docs, docFor } = createDocumentCache();
 import { scanCoverage } from "./partial-answer.js";
+import { sellerProvided } from "./listing-text.js";
 import { registerMemoryStore } from "./memory-stores.js";
 import { scheduleBoardRefresh, SLOT_PEER_FRESH_MS, BOARD_REFRESH_MS, windDownUnlessAborted } from "./board-refresh-slots.js";
 
@@ -404,6 +405,23 @@ export async function scanSolanaSellers(payTos, { readFn, concurrency = CONCURRE
   return { at: Date.now(), rows, scanned: list.length, candidates, scanCap: maxPayTos, errors, heldForBudget: held, windowHours, durationMs: Date.now() - started, warm: false, rpcCalls, txReads };
 }
 
+// The payTos the board has seen paid: a row read (not unreadable) with a
+// settled inbound transfer in the gate window or in any published window.
+// Built once per board (the rows array is replaced on every publish).
+let settledPayTos = { rows: null, set: new Set() };
+const rowSettled = (r) => !r?.unreadable && ((Number(r?.credits) || 0) > 0 || Object.values(r?.windows || {}).some((w) => (Number(w?.callsSettled) || 0) > 0));
+/** True when the board has seen `payTo` (a Solana address, case-exact) settle. */
+export function solanaPayeeSettled(payTo) {
+  if (typeof payTo !== "string" || !payTo) return false;
+  const rows = current.rows || [];
+  if (settledPayTos.rows !== rows) {
+    const set = new Set();
+    for (const r of rows) if (typeof r?.payTo === "string" && rowSettled(r)) set.add(r.payTo);
+    settledPayTos = { rows, set };
+  }
+  return settledPayTos.set.has(payTo);
+}
+
 /** Evidence maps for the router: origin -> credits / payers (max across a seller's payTos). */
 export function solanaEvidenceByOrigin(snapshot = current) {
   const settled = new Map(), payers = new Map();
@@ -416,6 +434,16 @@ export function solanaEvidenceByOrigin(snapshot = current) {
   }
   return { settled, payers };
 }
+
+/** A board row as served: a payTo the board never saw settle is a seller's
+ *  own value, so it rides only in the row's sellerProvided envelope and the
+ *  visible `payTo` is null (src/payee-proof.js, the rule every payee reader serves by). */
+function servedSolanaRow(r) {
+  if (rowSettled(r)) return r;
+  const env = sellerProvided({ payees: [{ network: SOLANA_MAINNET, payTo: r.payTo }] });
+  return { ...r, payTo: null, ...(env ? { sellerProvided: env } : {}) };
+}
+const SOLANA_MAINNET = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp";
 
 export function getSolanaLeaderboardSnapshot({ self = null, now = Date.now(), window = "7d" } = {}) {
   const win = Object.hasOwn(SOLANA_WINDOWS, window) ? window : "7d";
@@ -432,7 +460,7 @@ export function getSolanaLeaderboardSnapshot({ self = null, now = Date.now(), wi
     if (!r.windows) return { ...r, inboundTransfers: r.credits || 0, callsSettled: r.credits || 0 };
     const windows = Object.fromEntries(Object.entries(r.windows).map(([k, w]) => [k, withTransfers(w)]));
     return { ...r, windows, inboundTransfers: r.windows[win].callsSettled, callsSettled: r.windows[win].callsSettled, totalUsd: r.windows[win].totalUsd, uniqueBuyers: r.windows[win].uniqueBuyers };
-  }), { self, window: win });
+  }), { self, window: win }).map(servedSolanaRow);
   const withWindows = rows.filter((r) => r.windows);
   return {
     network: "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",

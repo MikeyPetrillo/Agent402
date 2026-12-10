@@ -71,7 +71,7 @@ t node scripts/test-mcp-credits-connector.js
 # Class guard, per-key limits: every spelling of an address or mailbox is one key, every limiter in src/ registered with its identity, and the limiters batches 6 and 7 touched hold their bound rotated across a /64, a /48, mailbox spellings and payment headers, sequentially and in parallel (offline, bare express, port 0)
 t node scripts/test-limiter-identity.js
 
-# @step 2: Offline suites (55 scripts, one process each)
+# @step 2: Offline suites (56 scripts, one process each)
 # /llms.txt content lock (tool count + discovery URLs + PoW/MCP/wallet signals)
 t node scripts/test-llms-txt.js
 # Every HTML page names /llms.txt (head link + Link header); /api/pricing and the x402 manifest name EVM-only routes
@@ -132,6 +132,8 @@ t node scripts/test-router-envelope-readback.js
 t node scripts/test-redos-seller-text.js
 # Every public reader of seller text serves it screened: one set of hostile sellers in every store, then every public GET route in the source, the seller tools and sellers.list (boots a server)
 t node scripts/test-seller-text-readers.js
+# A Solana payee our board never saw settle is served only in sellerProvided (the base58 decode admits a phrase); a settled one, EVM and Stellar payees are served as before; the stored rows, the Solana scan list and the router keep the raw payee, and route-execute buys from a proven Solana seller (offline)
+t node scripts/test-solana-payee-serve.js
 # A directory row read back from the state database shows the crawled host, never a stored seller name (offline)
 t node scripts/test-directory-stored-name.js
 # An operation's OpenAPI externalDocs.url is kept only as a same-host https link and served as sellerDocsUrl on /api/index?seller= alone, withheld on a flagged row (boots a server and reads every other surface)

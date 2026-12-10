@@ -215,6 +215,7 @@ import { phraseAliasHits } from "./phrase-aliases.js";
 import { canonicalHost, getLeaderboardSnapshot, getLeaderboardCircularWallets } from "./leaderboard.js";
 import { routeExecuteHint } from "./tools/route-execute.js";
 import { payeeAddressOk, solanaAddressOk, stellarAddressOk, algorandAddressOk } from "./payee-address.js";
+import { servePayeeFields } from "./payee-proof.js";
 import { recordSellerRegistrationSeen, getSellerRegistrations, deleteSellerRegistration, ensureSellerRegistrations } from "./stats.js";
 
 import { REPO_URL } from "./repo-link.js";
@@ -322,7 +323,7 @@ const readIsUnscheduled = () => unscheduledReads.getStore() === true;
 import { routeTiebreakLabels } from "./route-order.js";
 import { routeExcludedCategory } from "./route-category.js";
 import { withoutAttributions } from "./data-attribution.js";
-import { screenSellerUrlForServe, LISTING_NAME_MAX, LISTING_DESCRIPTION_MAX, cleanListingText, cleanListingName, untrustedMarker, screenSellerNameForServe, listingFieldsFinding as listingFieldsFindingOnce, servedFieldsReadAsInstruction, fieldInstructs, identifierText, sellerProvided, EMPTY_SELLER_PROVIDED, warmListingScreens, neutralToolName as neutralToolNameOnce, neutralPath as neutralPathOnce, sellerHostLabel, verifiedOriginOf } from "./listing-text.js";
+import { addSellerProvided, screenSellerUrlForServe, LISTING_NAME_MAX, LISTING_DESCRIPTION_MAX, cleanListingText, cleanListingName, untrustedMarker, screenSellerNameForServe, listingFieldsFinding as listingFieldsFindingOnce, servedFieldsReadAsInstruction, fieldInstructs, identifierText, sellerProvided, EMPTY_SELLER_PROVIDED, warmListingScreens, neutralToolName as neutralToolNameOnce, neutralPath as neutralPathOnce, sellerHostLabel, verifiedOriginOf } from "./listing-text.js";
 import { looksLikeListingInjection, matchesInjectionPhrase, listingInjectionFinding } from "./listing-screen.js";
 // THE LISTING SCREEN'S VERDICTS, KEPT BY TEXT. The screen (listingFieldsFinding,
 // src/listing-text.js) is a function of the text it reads and nothing else,
@@ -12913,6 +12914,11 @@ export function screenSellerDetailForServe(d) {
   const out = { ...d };
   if ("payToByNetwork" in d) out.payToByNetwork = tokenPayees(d.payToByNetwork);
   if ("payTosByNetwork" in d) out.payTosByNetwork = tokenPayees(d.payTosByNetwork, true);
+  // A Solana payee our board never saw settle rides in the envelope (src/payee-proof.js).
+  const payees = servePayeeFields({ payToByNetwork: out.payToByNetwork, payTosByNetwork: out.payTosByNetwork });
+  if ("payToByNetwork" in d) out.payToByNetwork = payees.payToByNetwork;
+  if ("payTosByNetwork" in d) out.payTosByNetwork = payees.payTosByNetwork;
+  const unprovenPayees = payees.sellerProvided?.payees;
   // Memoized on the crawled entry and its tool rows (memoServeScreen), so a
   // repeated lookup of the same seller does no screening work.
   const entry = cache.get(d.origin);
@@ -12944,9 +12950,11 @@ export function screenSellerDetailForServe(d) {
       // A flagged row is served without its documentation link.
       if (s.finding) delete row.sellerDocsUrl;
       const env = listingEnvelope(s);
-      return { ...row, ...untrustedMarker(s.finding), ...(env ? { sellerProvided: env } : {}) };
+      const served = { ...row, ...untrustedMarker(s.finding), ...(env ? { sellerProvided: env } : {}) };
+      return "payToByNetwork" in served || "payTosByNetwork" in served ? servePayeeFields(served) : served;
     });
   }
+  if (unprovenPayees) { const env = addSellerProvided(out.sellerProvided, { payees: unprovenPayees }); if (env) out.sellerProvided = env; }
   return out;
 }
 
@@ -13018,7 +13026,7 @@ function* indexSnapshotSteps({ baseUrl, catalog, prices, network, toolCount, wal
     const bazaarRows = bazaarToolsByOrigin.get(origin) || [];
     const listed = yield* sellerListingFieldsSteps(crawledRows, bazaarRows);
     const payFields = yield* sellerPayToFieldsSteps([bazaarRows, crawledRows]);
-    remote.push({
+    remote.push(servePayeeFields({
     origin,
     ...(sellerPrefixOf(origin) ? { pathPrefix: sellerPrefixOf(origin) } : {}),
     // Seller text in its served form, so no reader of the snapshot screens it;
@@ -13085,7 +13093,7 @@ function* indexSnapshotSteps({ baseUrl, catalog, prices, network, toolCount, wal
     payToByNetwork: payFields.payToByNetwork,
     payTosByNetwork: payFields.payTosByNetwork,
     evmDomainByNetwork: payFields.evmDomainByNetwork,
-    });
+    }));
   }
   yield;
   // Collapse http/https duplicates of the same host into one seller. A registry
