@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (32 scripts, one process each)
+# @step 1: Offline suites (33 scripts, one process each)
 # /api/route neutral cross-seller router envelope (per-row shape, include filter, missing-query)
 t node scripts/test-route-envelope.js
 # Tool correctness regressions (20 wrong-answer bugs from the review; boots free-mode, TZ=UTC)
@@ -29,6 +29,8 @@ t node scripts/test-well-known-search.js
 t node scripts/test-sponsored-listing.js
 # Sponsored listings, booted: switch off is byte-identical with a campaign staged; on, one labeled ad after results on /api/find, /.well-known/search, /search and the connector, organic order unchanged, opt-outs, pause/resume/end, operator routes 404 without the token
 t node scripts/test-sponsored-listing-serve.js
+# Sponsored first call on credits, booted paid: the first call is waived (no debit, no hold, budget drawn once) whether the sponsored close or the credits gate hears the end first; the second call is debited
+t node scripts/test-sponsored-credits-serve.js
 # Seller lookup on /api/find, /.well-known/search, catalog.find and catalog.search: a seller's name, host or payTo gets a seller block (listed or not, verdict link, how to list) and records no wish; tool queries unchanged (offline + booted)
 t node scripts/test-seller-lookup.js
 # /openapi.json coverage (every CATALOG tool has a path + operationId + x-price)

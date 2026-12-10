@@ -11,7 +11,7 @@
 //     the buy step, a page job that installs nothing, the fixed issue title.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
-import { degradedPaths, checkPlan, planTotalUsd, verdictOf, RUN_MAX_USD_DEFAULT, CHAT_BUY_MAX_USD, BODY_OVERRIDES } from "./repeat-use-check.js";
+import { degradedPaths, checkPlan, planTotalUsd, verdictOf, installRunCap, RUN_MAX_USD_DEFAULT, CHAT_BUY_MAX_USD, BODY_OVERRIDES } from "./repeat-use-check.js";
 import { REPEAT_USE_SLUGS } from "../src/repeat-use-tools.js";
 import { TITLE_RE } from "./lib/monitor-issue-text.js";
 
@@ -56,6 +56,32 @@ try {
   const q = meteredQuoteUsd(BODY_OVERRIDES["v1-chat-metered"]).usd;
   ok(Number.isFinite(q) && q <= CHAT_BUY_MAX_USD, "the metered tier's quote for the check's body fits the chat cap");
 } catch { console.log("note - the metered quote needs the private cost table; its cap is enforced at signing"); }
+
+// ---------------------------------------------------------------- the run's cap at signing
+// Each buy is signed under its own cap, and a signature that would take the
+// run's signed total past the run cap is refused before it is made.
+{
+  const hooks = { before: [], after: [] };
+  const client = { registerPolicy() {}, onBeforePaymentCreation: (f) => hooks.before.push(f), onAfterPaymentCreation: (f) => hooks.after.push(f) };
+  let buyCap = 0.05;
+  const run = installRunCap(client, { runMaxUsd: 0.1, buyCapUsd: () => buyCap });
+  const accept = (usd) => ({ scheme: "exact", network: "eip155:8453", asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", payTo: "0x000000000000000000000000000000000000dEaD", amount: String(Math.round(usd * 1e6)), maxTimeoutSeconds: 60, extra: { name: "USD Coin", version: "2" } });
+  // One signing: every before hook, then (when none aborts) every after hook.
+  const sign = async (usd) => {
+    const ctx = { paymentRequired: { x402Version: 2 }, selectedRequirements: accept(usd), paymentPayload: { x402Version: 2, payload: { authorization: { value: String(Math.round(usd * 1e6)) } } } };
+    for (const f of hooks.before) { const r = await f(ctx); if (r?.abort) return r.reason; }
+    for (const f of hooks.after) await f(ctx);
+    return "signed";
+  };
+  ok((await sign(0.04)) === "signed" && (await sign(0.04)) === "signed" && run.spentAtomic() === 80_000n, "control: two buys under their caps and the run's are signed and counted");
+  const third = await sign(0.04);
+  ok(third === "the run's cap would be passed" && run.spentAtomic() === 80_000n, `a buy that would take the run past its cap is refused before signing (${third})`);
+  ok((await sign(0.02)) === "signed" && run.spentAtomic() === 100_000n, "control: a buy that lands the run exactly on its cap is signed");
+  ok((await sign(0.000001)) === "the run's cap would be passed", "past the cap, no further buy is signed, however small");
+  buyCap = 0.01;
+  const over = await sign(0.02);
+  ok(over !== "signed" && /over the cap/.test(over), `a buy over its own cap is refused whatever the run has left (${over})`);
+}
 
 // ---------------------------------------------------------------- verdicts
 const e1 = { a: [1] };

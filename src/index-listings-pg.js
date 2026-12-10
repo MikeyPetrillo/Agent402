@@ -62,6 +62,8 @@ const unavailable = (e) => Object.assign(new Error(`tool directory temporarily u
  */
 /** Consecutive failed writes after which an origin no longer holds the directory at warm-start. */
 export const BACKFILL_GIVE_UP_AFTER = 5;
+/** Origins an older build's serve rules wrote, rewritten per flush once the backfill has landed. */
+export const REVERSION_BATCH = 100;
 export function createListingsStore({ rowsForOrigin, keyForOrigin = null, projectRow, collate, terms, hayOf, log = console.warn, sliceMs = 8, serveVersion = LISTING_SERVE_VERSION } = {}) {
   const S = () => stateDbSchema();
   let ready = null;
@@ -85,7 +87,14 @@ export function createListingsStore({ rowsForOrigin, keyForOrigin = null, projec
   let seeding = null;
   const categoriesMemo = new Map(); // self -> { at, value }
   const lastPages = new Map(); // page key -> { at, value }
-  const stats = { writes: 0, skipped: 0, deletes: 0, rankUpdates: 0, queries: 0, renumbers: 0, reconciled: 0, stalePages: 0, categoryQueries: 0, failedWrites: 0, backfillGivenUp: 0 };
+  // The rewrite of origins an older build's serve rules wrote: after the
+  // backfill has landed, each flush rewrites at most REVERSION_BATCH of them,
+  // in origin order from a cursor, until one pass finds none left. Until then
+  // such an origin is served from its stored body, projected by this build's
+  // rules at read time (projectRow), and only its filter columns (category,
+  // networks, the search text) are the older build's.
+  const reversion = { cursor: "", done: false, rewritten: 0 };
+  const stats = { versionDeferred: 0, writes: 0, skipped: 0, deletes: 0, rankUpdates: 0, queries: 0, renumbers: 0, reconciled: 0, stalePages: 0, categoryQueries: 0, failedWrites: 0, backfillGivenUp: 0 };
 
   async function ensure() {
     if (ready) return ready;
@@ -103,6 +112,7 @@ export function createListingsStore({ rowsForOrigin, keyForOrigin = null, projec
           CREATE TABLE IF NOT EXISTS ${s}.index_listing_origins (origin TEXT PRIMARY KEY, seq BIGSERIAL, hash TEXT NOT NULL, seller_key TEXT,
             n_rows INTEGER NOT NULL DEFAULT 0, n_described INTEGER NOT NULL DEFAULT 0, n_ours INTEGER NOT NULL DEFAULT 0);
           ALTER TABLE ${s}.index_listing_origins ADD COLUMN IF NOT EXISTS written_at TIMESTAMPTZ NOT NULL DEFAULT now();
+          ALTER TABLE ${s}.index_listing_origins ADD COLUMN IF NOT EXISTS serve_version INTEGER NOT NULL DEFAULT 0;
           CREATE TABLE IF NOT EXISTS ${s}.index_listing_bodies (origin TEXT NOT NULL, pos INTEGER NOT NULL, body TEXT NOT NULL, PRIMARY KEY (origin, pos));
           CREATE TABLE IF NOT EXISTS ${s}.index_listing_sellers (seller_key TEXT PRIMARY KEY, ord DOUBLE PRECISION NOT NULL);
           CREATE TABLE IF NOT EXISTS ${s}.index_listings (
@@ -234,19 +244,22 @@ export function createListingsStore({ rowsForOrigin, keyForOrigin = null, projec
 
   // ------------------------------------------------------------------ writes
   /** Write one origin's rows (or remove them) as one transaction; a write
-   *  whose content hash matches the stored one is skipped. */
-  async function writeOrigin(origin, listed) {
+   *  whose content hash matches the stored one is skipped. The columns beside
+   *  each body (category, the search text) are the projection's, so each
+   *  origin's row records the serve rules' version that wrote it
+   *  (src/listing-serve-version.js): an unchanged origin an older version
+   *  wrote is left for the rewrite after the backfill (`reversion`), unless
+   *  this write is that rewrite. Resolves "written", "skipped" or "deferred". */
+  async function writeOrigin(origin, listed, { reversion: rewrite = false } = {}) {
     const s = S();
     const rows = listed?.rows || [];
-    // The serve rules' version is in the hash: the columns beside each body
-    // (category, the search text) are the projection's, so a build that
-    // changes the rules rewrites every origin once (src/listing-serve-version.js).
-    const hash = listed ? sha(JSON.stringify([serveVersion, listed.sellerKey, listed.sellerName, rows.map((x) => [x.method, x.route, x.t, x.ours ? x.flat : null])])) : null;
+    const hash = listed ? sha(JSON.stringify([listed.sellerKey, listed.sellerName, rows.map((x) => [x.method, x.route, x.t, x.ours ? x.flat : null])])) : null;
+    let outcome = "written";
     await withStateTx(async (c) => {
-      const prev = await c.query(`SELECT hash, seller_key FROM ${s}.index_listing_origins WHERE origin = $1 FOR UPDATE`, [origin]);
+      const prev = await c.query(`SELECT hash, seller_key, serve_version FROM ${s}.index_listing_origins WHERE origin = $1 FOR UPDATE`, [origin]);
       const was = prev.rows[0] || null;
       if (!listed) {
-        if (!was) { stats.skipped++; return; }
+        if (!was) { stats.skipped++; outcome = "skipped"; return; }
         await c.query(`DELETE FROM ${s}.index_listings WHERE origin = $1`, [origin]);
         await c.query(`DELETE FROM ${s}.index_listing_bodies WHERE origin = $1`, [origin]);
         await c.query(`DELETE FROM ${s}.index_listing_origins WHERE origin = $1`, [origin]);
@@ -254,12 +267,15 @@ export function createListingsStore({ rowsForOrigin, keyForOrigin = null, projec
         if (was.seller_key) await rerank(was.seller_key, c);
         return;
       }
-      if (was && was.hash === hash) { stats.skipped++; return; }
+      if (was && was.hash === hash) {
+        if (Number(was.serve_version) >= serveVersion) { stats.skipped++; outcome = "skipped"; return; }
+        if (!rewrite) { stats.versionDeferred++; outcome = "deferred"; return; }
+      }
       const ord = rows.length ? await ordFor(listed.sellerKey, c) : 0;
       const nDescribed = rows.filter((x) => x.flat.described).length, nOurs = rows.filter((x) => x.ours).length;
-      await c.query(`INSERT INTO ${s}.index_listing_origins (origin, hash, seller_key, n_rows, n_described, n_ours) VALUES ($1, $2, $3, $4, $5, $6)
-        ON CONFLICT (origin) DO UPDATE SET hash = EXCLUDED.hash, seller_key = EXCLUDED.seller_key, n_rows = EXCLUDED.n_rows, n_described = EXCLUDED.n_described, n_ours = EXCLUDED.n_ours, written_at = now()`,
-        [origin, hash, rows.length ? listed.sellerKey : null, rows.length, nDescribed, nOurs]);
+      await c.query(`INSERT INTO ${s}.index_listing_origins (origin, hash, seller_key, n_rows, n_described, n_ours, serve_version) VALUES ($1, $2, $3, $4, $5, $6, $7)
+        ON CONFLICT (origin) DO UPDATE SET hash = EXCLUDED.hash, seller_key = EXCLUDED.seller_key, n_rows = EXCLUDED.n_rows, n_described = EXCLUDED.n_described, n_ours = EXCLUDED.n_ours, serve_version = EXCLUDED.serve_version, written_at = now()`,
+        [origin, hash, rows.length ? listed.sellerKey : null, rows.length, nDescribed, nOurs, serveVersion]);
       await c.query(`DELETE FROM ${s}.index_listings WHERE origin = $1`, [origin]);
       await c.query(`DELETE FROM ${s}.index_listing_bodies WHERE origin = $1`, [origin]);
       if (rows.length) {
@@ -284,7 +300,35 @@ export function createListingsStore({ rowsForOrigin, keyForOrigin = null, projec
       if (rows.length) await rerank(listed.sellerKey, c);
       if (was?.seller_key && was.seller_key !== listed.sellerKey) await rerank(was.seller_key, c);
     });
-    counts.clear(); totalsMemo = null; categoriesMemo.clear();
+    if (outcome === "written") { counts.clear(); totalsMemo = null; categoriesMemo.clear(); }
+    return outcome;
+  }
+
+  /** One bounded batch of the rewrite of origins an older build's serve
+   *  rules wrote (see `reversion`). An origin this process does not hold
+   *  (rowsForOrigin answers null) is left as it is, never removed here. */
+  async function reversionBatch() {
+    if (reversion.done) return 0;
+    const r = await stateQuery(`SELECT origin FROM ${S()}.index_listing_origins WHERE serve_version < $1 AND origin > $2 ORDER BY origin LIMIT $3`,
+      [serveVersion, reversion.cursor, REVERSION_BATCH]);
+    let rewritten = 0, failures = 0;
+    let until = performance.now() + sliceMs;
+    for (const { origin } of r.rows) {
+      const listed = rowsForOrigin(origin);
+      if (listed) {
+        try { if ((await writeOrigin(origin, listed, { reversion: true })) === "written") rewritten++; failures = 0; }
+        catch (e) {
+          log(`[listings] serve rules rewrite for ${origin} failed: ${String(e?.message || e).slice(0, 120)}`);
+          if (++failures >= 3) break; // the database away: the cursor stays, the next flush resumes
+          continue;
+        }
+      }
+      reversion.cursor = origin;
+      if (performance.now() >= until) { await new Promise((res) => setImmediate(res)); until = performance.now() + sliceMs; }
+    }
+    reversion.rewritten += rewritten;
+    if (r.rows.length < REVERSION_BATCH && failures === 0) reversion.done = true;
+    return rewritten;
   }
 
   /** Delete the stored rows of every origin the cache no longer holds (an
@@ -337,7 +381,7 @@ export function createListingsStore({ rowsForOrigin, keyForOrigin = null, projec
         try { await seedSellers(batch.map(keyForOrigin).filter(Boolean)); }
         catch (e) { for (const o of batch) dirty.add(o); throw Object.assign(new Error(`seller order failed: ${String(e?.message || e).slice(0, 120)}`), { cause: e }); }
       }
-      let failures = 0, written = 0, failed = 0;
+      let failures = 0, written = 0, failed = 0, brokeOff = false;
       for (let i = 0; i < batch.length; i++) {
         const origin = batch[i];
         try { await writeOrigin(origin, rowsForOrigin(origin)); failures = 0; written++; backfillLeft.delete(origin); writeFailures.delete(origin); }
@@ -351,11 +395,18 @@ export function createListingsStore({ rowsForOrigin, keyForOrigin = null, projec
             stats.backfillGivenUp++;
             log(`[listings] write for ${origin} failed ${n} times in a row; the directory no longer waits for it (still retried)`);
           }
-          if (++failures >= 3) { for (const o of batch.slice(i + 1)) dirty.add(o); break; }
+          if (++failures >= 3) { for (const o of batch.slice(i + 1)) dirty.add(o); brokeOff = true; break; }
         }
         if (performance.now() >= until) { await new Promise((r) => setImmediate(r)); until = performance.now() + sliceMs; }
       }
-      return { written, failed };
+      // The backfill has landed (the directory reads whole) and the database
+      // answers: one bounded batch of the serve rules rewrite.
+      let rewritten = 0;
+      if (!backfillLeft.size && !brokeOff) {
+        try { rewritten = await reversionBatch(); }
+        catch (e) { failed++; log(`[listings] serve rules rewrite failed: ${String(e?.message || e).slice(0, 120)}`); }
+      }
+      return { written, failed, rewritten };
     })().finally(() => { flushing = null; });
     return flushing;
   }
@@ -500,13 +551,17 @@ export function createListingsStore({ rowsForOrigin, keyForOrigin = null, projec
     /** Place these seller keys before the next flush writes rows. */
     seed: (keys) => { seeding = seedSellers(keys).catch((e) => { log(`[listings] seller order seed failed: ${String(e?.message || e).slice(0, 120)}`); }); return seeding; },
     oursOrigin: OURS_ORIGIN, oursListing,
-    pending: () => dirty.size,
+    /** Origins marked and not written yet, plus one while the serve rules
+     *  rewrite has origins left (so the flush timer keeps running it). */
+    pending: () => dirty.size + (reversion.done ? 0 : 1),
+    /** The serve rules rewrite: done, and origins rewritten so far. */
+    reversionStatus: () => ({ done: reversion.done, rewritten: reversion.rewritten }),
     /** Backfill origins whose first write has not landed yet. */
     backfillPending: () => backfillLeft.size,
     /** Test hook: forget the cached counts (the next page counts afresh). */
     _resetCountsForTest: () => { counts.clear(); totalsMemo = null; categoriesMemo.clear(); },
     /** Test hook: the store's counters. */
     _statsForTest: () => ({ ...stats }),
-    status: () => ({ trigram, pending: dirty.size, backfillPending: backfillLeft.size, failingOrigins: writeFailures.size, sellers: sellerKeys ? sellerKeys.length : null, ...stats }),
+    status: () => ({ trigram, pending: dirty.size, reversionDone: reversion.done, reversionRewritten: reversion.rewritten, backfillPending: backfillLeft.size, failingOrigins: writeFailures.size, sellers: sellerKeys ? sellerKeys.length : null, ...stats }),
   };
 }

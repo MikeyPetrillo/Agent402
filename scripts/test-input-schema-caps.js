@@ -62,10 +62,14 @@ const ANSWERS_BEFORE_READING = new Map([]);
 // A cap that holds on a value no generated form makes: the longest value the
 // handler takes, built here from the kit's own rule.
 const LONGEST_FORM = new Map([]);
-// A declared cap is checked at its own number (declaredCapHolds sizes its
-// long value past twice the cap), so it may reach LONG and beyond; a cap past
-// this bound is no cap a caller can size a value against.
+// A declared cap at or past LONG (the measurement's long value) is malformed
+// unless named here with its reason. declaredCapHolds checks a named field at
+// its own number (it sizes its long value past twice the cap), up to
+// DECLARED_CAP_MAX; a cap past that is no cap a caller can size a value against.
 const DECLARED_CAP_MAX = 4 * LONG;
+const LONG_CAPS = new Map([
+  ["named-entities.text", "a whole document is read for its names in one call; the handler refuses past TEXT_MAX_CHARS (100,000 characters), and its per-call work is bounded by that cap"],
+]);
 
 const online = goOffline();
 try {
@@ -105,7 +109,7 @@ try {
   const tools = await kitTools();
   const missing = [], wrong = [], malformed = [], unverified = [], staleExempt = [], declaredExempt = [], wordSets = [], badMembers = [], silent = [];
   let enums = 0, members = 0;
-  const witnessSeen = new Set(), silentSeen = new Set();
+  const witnessSeen = new Set(), silentSeen = new Set(), longCapsSeen = new Set();
   const verified = new Set(); // schema property objects whose cap held on some tool (a property shared by several tools)
   let fields = 0, declared = 0, noVerdict = 0;
   const exemptSeen = new Set();
@@ -125,7 +129,9 @@ try {
       if (Array.isArray(schema.enum) && schema.maxLength === undefined) continue;
       if (schema.maxLength !== undefined) {
         declared++;
-        if (!Number.isInteger(schema.maxLength) || schema.maxLength < 1 || schema.maxLength > DECLARED_CAP_MAX) { malformed.push(`${key} (${schema.maxLength})`); continue; }
+        const capMax = LONG_CAPS.has(key) ? DECLARED_CAP_MAX : LONG - 1;
+        if (LONG_CAPS.has(key)) longCapsSeen.add(key);
+        if (!Number.isInteger(schema.maxLength) || schema.maxLength < 1 || schema.maxLength > capMax) { malformed.push(`${key} (${schema.maxLength}${schema.maxLength >= LONG && !LONG_CAPS.has(key) ? `: at or past ${LONG}, not listed in LONG_CAPS` : ""})`); continue; }
         if (NOT_ONE_FIELD.has(key)) { declaredExempt.push(key); continue; }
         if (LONGEST_FORM.has(key)) witnessSeen.add(key);
         const r = await declaredCapHolds(tool, name, schema.maxLength, { witness: LONGEST_FORM.get(key) });
@@ -158,6 +164,8 @@ try {
   ok(gated.length === 0 && staleSilent.length === 0, `no handler answers the long value with a 5xx before it reads its input or an upstream: a gate there hides the cap behind it (${[...gated, ...staleSilent.map((k) => `${k} is listed and no longer answers that way`)].slice(0, 12).join("; ") || `${noVerdict - silentSeen.size} fields read upstream with it, ${ANSWERS_BEFORE_READING.size} listed with why`})`);
   ok(wordSets.length === 0, `no declared maxLength is a set of words read as a length: such a field publishes enum (${wordSets.join("; ") || "none"})`);
   ok(badMembers.length === 0 && enums >= 40, `every member of a published enum is taken by its handler and fits any maxLength beside it (${badMembers.slice(0, 12).join("; ") || `${members} members of ${enums} enums`})`);
+  const staleLong = [...LONG_CAPS.keys()].filter((k) => !longCapsSeen.has(k));
+  ok(staleLong.length === 0 && [...LONG_CAPS.values()].every((why) => why.length > 20), `each field allowed a cap at or past ${LONG} is still declared and names its reason (${staleLong.join("; ") || `${LONG_CAPS.size} listed`})`);
   ok(staleWitness.length === 0, `each longest form listed is still that field's (${staleWitness.join("; ") || `${LONGEST_FORM.size} listed`})`);
   ok(tools.size > 400 && fields > 800, `every kit tool's top-level string fields are read (${fields} fields of ${tools.size} tools; ${noVerdict} give no verdict offline)`);
   ok(missing.length === 0, `every field a handler caps by length declares maxLength in its published schema (${missing.slice(0, 12).join("; ") || "none missing"}${missing.length > 12 ? `; and ${missing.length - 12} more` : ""})`);

@@ -2122,6 +2122,19 @@ export function x402SalesSlugWindow(sinceMs, untilMs = Date.now()) {
   return qX402SlugWindow.all(sinceMs, untilMs);
 }
 
+let qX402SlugPage = null;
+/** The same rows, read one page of row ids at a time across event-loop turns
+ *  (windowPages, as the steady buyers view reads), so a long window never
+ *  holds the loop for one whole query. Rows come in id order per page. */
+export function x402SalesSlugWindowAsync(sinceMs, untilMs = Date.now()) {
+  qX402SlugPage ||= db.prepare(x402SalesSql("sales", () => "?", { slug: true, idRange: true }));
+  return runStepsAsync((function* () {
+    const out = [];
+    yield* windowPages(sinceMs, (a, b) => { for (const r of qX402SlugPage.all(sinceMs, untilMs, a, b)) out.push(r); });
+    return out;
+  })());
+}
+
 export function externalSlugWindow(sinceMs, untilMs) {
   return qExtSlugWindow.all(sinceMs, untilMs);
 }

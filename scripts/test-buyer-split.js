@@ -20,7 +20,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 process.env.SALES_LEDGER_DB = join(mkdtempSync(join(tmpdir(), "buyer-split-")), "sales.db");
-const { buyerSplitReport, RETURN_WINDOW_MS } = await import("../src/buyer-split.js");
+const { buyerSplitReport, buyerSplitReportAsync, RETURN_WINDOW_MS } = await import("../src/buyer-split.js");
 const { x402SalesSql, windowOf } = await import("../src/payer-origin.js");
 
 let pass = 0, fail = 0;
@@ -81,6 +81,45 @@ ledger.recordSale({ slug: "search", priceUsd: 0.009, rail: "usdc", network: "eip
 await ledger.salesLedgerFlush();
 const got = ledger.x402SalesSlugWindow(Date.now() - DAY, Date.now() + DAY);
 ok(got.length === 1 && got[0].slug === "search" && got[0].payer === A && Number(got[0].internal) === 0, `the ledger reader answers the seeded sale with its slug (${JSON.stringify(got)})`);
+
+// The operator route reads the window a page of row ids per turn and reports
+// in slices: no turn holds the loop for the whole window.
+{
+  const { createRequire } = await import("node:module");
+  const Database = createRequire(import.meta.url)("better-sqlite3");
+  const raw = new Database(process.env.SALES_LEDGER_DB);
+  const cols = new Set(raw.prepare("PRAGMA table_info(sales)").all().map((c) => c.name));
+  const N = 9000, now = Date.now();
+  const ins = raw.prepare(`INSERT INTO sales (ts, slug, rail, network, payer, tx, wire, internal${cols.has("price_usd") ? ", price_usd" : ""}) VALUES (?, ?, 'usdc', 'eip155:8453', ?, ?, 'x402', 0${cols.has("price_usd") ? ", 0.01" : ""})`);
+  const plan = raw.prepare(`EXPLAIN QUERY PLAN ${x402SalesSql("sales", () => "?", { slug: true, idRange: true })}`).all(0, 1, 0, 1).map((r) => r.detail);
+  const outer = plan.filter((d) => / s\b/.test(d) && !/ f\b/.test(d));
+  ok(outer.length > 0 && outer.every((d) => /PRIMARY KEY|^SCAN s$/.test(d) && !/idx_sales/.test(d)), `a page is read on the rowid range, never an index over the whole window (${outer.join("; ")})`);
+  raw.transaction(() => { for (let i = 0; i < N; i++) ins.run(now - 3 * DAY + i * 10, `tool-${i % 40}`, `0x${(i % 700).toString(16).padStart(40, "0")}`, `0xpage${i}`); })();
+  raw.close();
+  const sync = ledger.x402SalesSlugWindow(now - 4 * DAY, now + DAY);
+  let turns = 0, gap = 0, last = performance.now(), on = true;
+  const tick = () => { const t = performance.now(); gap = Math.max(gap, t - last); last = t; turns++; if (on) setImmediate(tick); };
+  setImmediate(tick);
+  ledger._setSummaryPageCostForTests(() => { const end = performance.now() + 15; while (performance.now() < end); });
+  const paged = await ledger.x402SalesSlugWindowAsync(now - 4 * DAY, now + DAY);
+  ledger._setSummaryPageCostForTests(null);
+  on = false;
+  const key = (r) => `${r.ts}|${r.payer}|${r.slug}|${Number(r.internal)}`;
+  ok(paged.length === sync.length && paged.length >= N && [...paged].map(key).sort().join() === [...sync].map(key).sort().join(), `the paged read answers the one-query read's rows (${paged.length} of ${sync.length})`);
+  ok(turns >= 4 && gap < 50, `the paged read yields between pages of row ids (${turns} turns, longest ${gap.toFixed(0)} ms with a 15 ms page cost)`);
+  const many = Array.from({ length: 200_000 }, (_, i) => ({ ts: w.fromMs + (i % 29) * DAY + i, payer: `0x${(i % 3000).toString(16).padStart(40, "0")}`, internal: i % 10 === 0 ? 1 : 0, slug: `tool-${i % 400}` }));
+  turns = 0; gap = 0; last = performance.now(); on = true; setImmediate(tick);
+  const t0 = performance.now();
+  const asyncReport = await buyerSplitReportAsync(many, new Set(), w);
+  const asyncMs = performance.now() - t0;
+  on = false;
+  ok(JSON.stringify(asyncReport) === JSON.stringify(buyerSplitReport(many, new Set(), w)), "the sliced report is the one-pass report");
+  ok(turns >= 2 && gap < 50, `the sliced report over 200,000 sales yields between slices (${turns} turns, longest ${gap.toFixed(0)} ms, ${asyncMs.toFixed(0)} ms in all)`);
+  const route = (await import("node:fs")).readFileSync(new URL("../src/server/operator-misc.js", import.meta.url), "utf8");
+  const at = route.indexOf('"/__operator/buyer-split.json"');
+  const body = route.slice(at, at + 1400);
+  ok(at > 0 && /await x402SalesSlugWindowAsync\(/.test(body) && /await buyerSplitReportAsync\(/.test(body) && !/x402SalesSlugWindow\(/.test(body), "the operator route reads the paged rows and the sliced report");
+}
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

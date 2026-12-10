@@ -24,6 +24,7 @@ import { PARSE_TOOLS } from "../src/tools/parse-kit.js";
 import { emailGuard } from "../src/tools/email-guard-kit.js";
 import { VALIDATE_MORE_TOOLS } from "../src/tools/validate-more-kit.js";
 import { readFileSync } from "node:fs";
+import { loadavg } from "node:os";
 import { callerInputError, withCallerInputErrors, holdsUncoercible, uncoercibleAt, readableAsText } from "../src/caller-input-errors.js";
 import { toolClassOf } from "../src/tool-failure-monitor.js";
 import { FREE_TIER_SLUGS } from "../src/free-tier.js";
@@ -748,7 +749,10 @@ function rng(seed) {
   // the stop ("stopped" event), and is the host's, not the render's, only
   // while that CPU is short of what the render needs. Up to five attempts;
   // the last must answer 200 unless every one was stopped short of its CPU.
+  // Starvation is the host's only on a busy host: with the one-minute load
+  // average under 2 before and after the attempts, a 200 is required.
   {
+    const loadBefore = loadavg()[0];
     const big = fill("int *p = &x; char **argv; a = b * c; /* comment */ x_y = *ptr * 2;\n", 100_000);
     const c0 = process.threadCpuUsage();
     renderMarkdown(big);
@@ -770,10 +774,12 @@ function rng(seed) {
         tries.push({ deadline: got.startsWith("400") && /took longer than/.test(got), cpuMs: cpuMs ?? null, wallMs: performance.now() - t });
       }
     } finally { markdownPoolEvents.off("stopped", onStopped); }
+    const load = Math.max(loadBefore, loadavg()[0]);
     const starved = tries.length === 5 && tries.every((r) => r.deadline && typeof r.cpuMs === "number" && r.cpuMs < 0.9 * needMs);
     const why = tries.map((r) => (r.deadline ? "stopped at " + r.wallMs.toFixed(0) + "ms wall with " + (r.cpuMs == null ? "unread" : r.cpuMs.toFixed(0) + "ms") + " of worker CPU" : "not the deadline")).join("; ");
     ok(got.startsWith("200") || starved, "markdown-to-html: 100,000 characters of unfenced C source answer " + (got.startsWith("200") ? got : "no 200: every attempt was stopped by the wall-time deadline before its worker had the " + needMs.toFixed(0) + "ms of CPU the render needs (" + why + ")") + (tries.length && got.startsWith("200") ? " after " + tries.length + " stopped short (" + why + ")" : ""));
     ok(tries.every((r) => r.deadline && typeof r.cpuMs === "number" && r.cpuMs < 0.9 * needMs), "markdown-to-html: no attempt was stopped after its worker had the CPU the render needs (" + (why || "none stopped") + ")");
+    ok(load >= 2 || got.startsWith("200"), "markdown-to-html: under a load average of 2 the slow document answers 200, never excused as starved (load average read " + load.toFixed(2) + "; " + got + ")");
   }
   const quotes = await tool.handler({ markdown: "> ".repeat(45_000) }).then(() => null, (e) => e);
   ok(quotes?.statusCode === 400, "markdown-to-html: 45,000 quote levels answer 400 (" + quotes?.statusCode + " " + quotes?.message + ")");

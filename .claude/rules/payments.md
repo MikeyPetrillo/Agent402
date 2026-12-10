@@ -1,6 +1,8 @@
 ---
 paths:
   - "src/payments.js"
+  - "src/sponsored-listing.js"
+  - "src/charge-waiver.js"
   - "src/mpp-*.js"
   - "src/x402-*.js"
   - "src/payment-*.js"
@@ -976,6 +978,20 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   token's payer and claims the id once in the shared store (`cheaper-retry-used`); a second use is refused
   before its settlement. A retry's answer carries the next step up to `CHEAPER_RETRY_MAX_CHAIN` (2) inside the original's
   window. Suite: `scripts/test-cheaper-retry.js`.
+- **Sponsored first call (a skipped charge):** `src/sponsored-listing.js` + `src/charge-waiver.js`, off unless
+  `SPONSORED_LISTINGS=on`. A buyer's first call to a tool with a live campaign is held as a first-call-allowance grant
+  of kind `sponsored` (`claimSponsoredFirstCall`, mounted after the first-call allowance and every gate, so a call holds
+  at most one free grant) on the rails in `OFFER_RAILS`; the campaign's budget pays list plus the fee, and the buyer
+  is charged nothing. How each rail skips its charge on the grant's 200: x402 EVM, Solana, Stellar and Algorand
+  `exact` through the allowance's onBeforeSettle `skip` (no facilitator call); a Tempo pull credential and a credits
+  key ask `chargeWaived(req)` where they would broadcast or debit, beside the gateway-cache-hit branch, and take
+  nothing when it answers true. `chargeWaived` is the one rule: a claimed grant on a waiving rail whose answer is a
+  200 turns `served` (idempotent). `finishSponsoredFirstCall` (on the response end) reads it too before it reads the
+  claim, so the close and the rail agree whichever hears the end first: served draws the budget, anything else gives
+  the claim back. Refused rails (`OFFER_REFUSED_RAILS`: card, Lightning, a Tempo push or session, upto, permit2, batched; any other
+  MPP credential) pay as usual. Suites:
+  `scripts/test-sponsored-listing.js`, `scripts/test-sponsored-credits-serve.js` (a booted paid credits call, both
+  orders).
 - **Sale source:** `src/sale-source.js`: a card checkout request carries the page's `utm_source`;
   only a name in `KNOWN_SALE_SOURCES` is kept, in the checkout session's metadata and in the sale's
   `source` column (file and database), and anything else is dropped at every step.

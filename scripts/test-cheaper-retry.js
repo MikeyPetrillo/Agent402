@@ -233,6 +233,42 @@ ok(typeof exact?.price === "function" && accepts.filter((a) => a !== exact).ever
   ok(/attachRetryOffer\(req, tool, \(\) => handlerInputOf\(req, tool\), result, \(name, value\) => setAnswerHeader\(req, res, name, value\)\)/.test(server), "the dispatcher attaches the offer through the answer-header recorder");
 }
 
+// ---- the REAL settle hook, run by the vendor's settle loop ----
+// registerCheaperRetrySettleHook on an @x402/core x402ResourceServer whose
+// facilitator is a stub that counts settles: a refused discounted payment
+// never reaches the facilitator, an accepted one does exactly once.
+{
+  const { x402ResourceServer } = await import("@x402/core/server");
+  const { registerCheaperRetrySettleHook } = await import("../src/payments.js");
+  let settles = 0;
+  const fac = { getSupported: async () => ({ kinds: [] }), verify: async () => ({ isValid: true }), settle: async () => { settles++; return { success: true, transaction: "0x" + "ab".repeat(32), network: "eip155:8453" }; } };
+  const srv = new x402ResourceServer(fac);
+  registerCheaperRetrySettleHook(srv);
+  const settleVia = (req, from) => srv.settlePayment({ x402Version: 2, payload: { authorization: { from } } }, { scheme: "exact", network: "eip155:8453", amount: "200000" }, {}, { request: { adapter: { req } } })
+    .then((r) => ({ success: r?.success === true }), (e) => ({ success: false, reason: e?.errorReason || e?.response?.errorReason || String(e?.message || e) }));
+  const logW = console.warn; console.warn = () => {};
+  try {
+    const { offer } = firstAnswerToken(W1);
+    const wrong = reqOf({ token: offer.token, pay: payment(W1) });
+    ok(await priceAt(wrong) === EXPECT, "control: the request is priced at the retry price");
+    const r1 = await settleVia(wrong, W2);
+    ok(r1.success === false && settles === 0, `REFUSED the real hook stops a discounted settle signed by another wallet before the facilitator (${r1.reason}, facilitator settles ${settles})`);
+    wrong.res.statusCode = 402; wrong.res.emit("close");
+    const good = reqOf({ token: offer.token, pay: payment(W1) });
+    ok(await priceAt(good) === EXPECT, "control: the token is free again after the refused settle");
+    const r2 = await settleVia(good, W1);
+    ok(r2.success === true && settles === 1, `CONTROL the token's own payer settles through the facilitator once (${JSON.stringify(r2)}, settles ${settles})`);
+    good.res.emit("finish");
+    // The same discounted payment settled a second time: the claim refuses it.
+    const { offer: o3 } = firstAnswerToken(W1);
+    const a = reqOf({ token: o3.token, pay: payment(W1) });
+    ok(await priceAt(a) === EXPECT, "control: a fresh token is priced at the retry price");
+    ok((await settleVia(a, W1)).success === true && settles === 2, "CONTROL its first settle goes through");
+    const r4 = await settleVia(a, W1);
+    ok(r4.success === false && settles === 2, `REFUSED the same token's second settle is stopped before the facilitator (${r4.reason})`);
+  } finally { console.warn = logW; }
+}
+
 // ---- the real rows: every listed route has room for a retry price above our cost ----
 {
   const { costsOrStandInFromCatalog } = await import("./lib/stand-in-costs.js");
