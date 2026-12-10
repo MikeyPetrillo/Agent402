@@ -17,8 +17,11 @@ Packages:
   `npx agent402-mcp receipts` read a local log of those payments, and `init`
   sets up Claude Desktop.
 - The framework adapters (structured-tools 0.5.0, stream-tools 0.5.0,
-  dev-kit-tools 0.4.0, runner-tools 0.4.0, and for Python structured-tools
-  0.3.0 and worker-functions 0.2.0) and agent402-client 0.15.0 take an
+  dev-kit-tools 0.4.0, runner-tools 0.4.0, function-calling 0.6.0,
+  messages-tools 0.6.0, function-tools 0.6.0, agent-loop-tools 0.6.0,
+  action-provider 0.5.0, actions-plugin 0.6.0 and worker-functions 0.3.0, and
+  for Python structured-tools 0.3.0 and worker-functions 0.2.0) and
+  agent402-client 0.15.0 take an
   `mppClient` (`mpp_client` in Python): under a spending cap the package signs
   MPP itself, pricing the 402's charge and checking it against every cap
   before anything is sent, and signs x402 through the `x402Client`; a paid
@@ -32,8 +35,10 @@ Packages:
   wallet under the outside-seller caps: a session's deposit is held against
   the caps from the moment its channel opens, each call is one signed voucher,
   and the unspent deposit is released only after the Tempo chain shows the
-  channel closed; `AGENT402_OUTSIDE_SESSIONS` (`only`, `prefer` or `off`) sets
-  when a session is used.
+  channel closed; open channels are kept in a local `sessions.json` (0600),
+  closed on exit, and held and closed on the next start after a crash;
+  `AGENT402_OUTSIDE_SESSIONS` (`only`, `prefer` or `off`) sets when a session
+  is used.
 - agent402-mcp signs x402 `upto` on EVM chains: every cap is held against the
   signed ceiling, and the amount booked is that ceiling unless Agent402's own
   signed receipt states less.
