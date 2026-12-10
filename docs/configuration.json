@@ -111,6 +111,7 @@
     "NICAM16_8S": "a climate model identifier (climate-projection)",
     "AGENT402_INPUT_DIRS": "An agent402-mcp package setting, named in a changelog line; this server never reads it.",
     "AGENT402_OUTSIDE_AUTO_USD": "agent402-mcp's outside-seller cap setting, named in the default-payer copy a page shows (read by the package, not this server)",
+    "AGENT402_OUTSIDE_SESSIONS": "agent402-mcp's setting for when pay.fetch uses an MPP session, named in the changelog (read by the package, not this server)",
     "AGENT402_OUTSIDE_MAX_PER_CALL": "agent402-mcp's outside-seller cap setting, named in the default-payer copy a page shows (read by the package, not this server)",
     "AGENT402_OUTSIDE_MAX_PER_DAY": "agent402-mcp's outside-seller cap setting, named in the default-payer copy a page shows (read by the package, not this server)",
     "AGENT402_OUTSIDE_MAX_PER_SELLER_DAY": "agent402-mcp's outside-seller cap setting, named in the default-payer copy a page shows (read by the package, not this server)",
