@@ -800,7 +800,8 @@ npx agent402-model-provider start   # first run: makes a wallet key file (0600) 
     exposes: [
       "`auto` (routed per prompt) plus every model id from GET /v1/models.",
       "Explicit models go to the metered route by default, where each request is quoted from its body; `--flat` keeps them on flat per-call tiers.",
-      "Three wires on one loopback proxy: OpenAI chat completions, OpenAI Responses and Anthropic Messages, so a coding agent that takes a custom base URL uses it as its model provider (setup pages: /integrations/claude-code, /integrations/codex-cli, /integrations/aider, /integrations/opencode).",
+      "Three wires on one loopback proxy: OpenAI chat completions, OpenAI Responses and Anthropic Messages, so a coding agent that takes a custom base URL uses it as its model provider.",
+      "Setup pages for those agents: /integrations/claude-code, /integrations/codex-cli, /integrations/aider and /integrations/opencode.",
       "CLI commands: `start`, `setup`, `proxy`, `doctor`, `wallet`, `permit2-approve`.",
     ],
     payment: [
