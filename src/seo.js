@@ -991,7 +991,31 @@ export function llmsTxt(baseUrl, catalog) {
   // Surfaces the short index names by link alone (their clause is in
   // /llms-full.txt), so it keeps the task table and every npm package link
   // under its 15 KB budget.
-  const LINK_ONLY = ["- [/api/wishes](", "- [/api/scorecard](", "- [/mcp/server-card](", "- [/.well-known/agent-registration.json](", "- [/insider-trades-api](", "- [/api/mpp-leaderboard](", "- [/api/refunds](", "- [/api/reputation](", "- [/api/reliability](", "- [/api/mpp-index](", "- [/guides/verify-signed-receipts](", "- [/docs/scripts](", "- [/guides/pay-for-an-api-without-signing-up](", "- [/.well-known/agent-card.json](", "- [/agents.md](", "- [/SKILL.md](", "- [/terms](", "- [/guides](", "- [/api/search-news](", "- [/health](", "- [/.well-known/x402](", "- [/api/index](", "- [/api/pricing]("];
+  const LINK_ONLY = [
+    "- [/api/wishes](",
+    "- [/api/scorecard](",
+    "- [/mcp/server-card](",
+    "- [/.well-known/agent-registration.json](",
+    "- [/insider-trades-api](",
+    "- [/api/mpp-leaderboard](",
+    "- [/api/refunds](",
+    "- [/api/reputation](",
+    "- [/api/reliability](",
+    "- [/api/mpp-index](",
+    "- [/guides/verify-signed-receipts](",
+    "- [/docs/scripts](",
+    "- [/guides/pay-for-an-api-without-signing-up](",
+    "- [/.well-known/agent-card.json](",
+    "- [/agents.md](",
+    "- [/SKILL.md](",
+    "- [/terms](",
+    "- [/guides](",
+    "- [/api/search-news](",
+    "- [/health](",
+    "- [/.well-known/x402](",
+    "- [/api/index](",
+    "- [/api/pricing](",
+  ];
   const surfaceBrief = (line) => {
     if (LINK_ONLY.some((prefix) => line.startsWith(prefix))) return line.slice(0, line.indexOf("): ") + 1) || line;
     const hit = brief.find(([prefix]) => line.startsWith(prefix));
