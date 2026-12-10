@@ -1,6 +1,6 @@
 {
   "name": "agent402-stream-tools",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "description": "Agent402 tools for use with the AI SDK by Vercel (Agentic Finance over x402 or MPP): turn Agent402's catalog of 500+ pay-per-call tools and skill packs into streamText and generateText tools via four meta-tools (find/route/call/about), including the cross-seller x402 router. Free via proof-of-work for the pure-CPU tools, or pay per call in USDC on 13 chains or USDG on Robinhood Chain. Formerly agent402-ai-sdk.",
   "type": "module",
   "main": "index.js",

@@ -9,9 +9,9 @@
 //   - with a real @x402/core client, the request the adapter pays carries the
 //     payment @x402/fetch would send for the same 402, and the payment fetch
 //     is not used;
-//   - with a cap set and no x402Client, the caps hold to the amount the
-//     call's own 402 quotes, checked before the payment fetch runs: a quote
-//     over them is refused unpaid, one under them is paid and counted;
+//   - with a cap set and no x402Client, a paid call is refused before any
+//     payment is sent (the payment fetch pays a 402 the adapter never reads),
+//     whatever its 402 quotes; with the caps off the payment fetch pays;
 //   - a proof-of-work challenge above MAX_POW_DIFFICULTY bits is refused
 //     before any search, and the search yields to the event loop.
 // Offline: one loopback stub serves the catalog, the routes and a challenge.
@@ -112,14 +112,15 @@ try {
     };
     const refusal = async (p) => { try { await p; return null; } catch (e) { return e; } };
 
-    // No x402Client: the default ceiling holds to the 402's quote. A $1 quote
-    // is paid and counted; a $6 quote is refused before the payment fetch runs.
+    // No x402Client: with the default ceiling on, every paid call is refused
+    // before any payment is sent, a $1 quote as much as a $6 one.
     const quoted = callOf({ x402Client: undefined });
-    ok((await quoted({ slug: "cheap", params: {} }))?.paid === true && sent.length === 1, `${name}: with the default ceiling and no x402Client, a $1 quote is paid, not refused`);
-    let e = await refusal(quoted({ slug: "dear", params: {} }));
-    ok(e?.code === "SPENDING_LIMIT" && e.limit === "maxPerCallUsd" && e.priceUsd === CLIENT_DEFAULT + 1 && sent.length === 1,
+    let e = await refusal(quoted({ slug: "cheap", params: {} }));
+    ok(e?.code === "SPENDING_LIMIT" && e.reason === "x402-client-required" && e.limit === "maxPerCallUsd" && sent.length === 0 && /x402Client/.test(e.message),
+      `${name}: with the default ceiling and no x402Client, a $1 quote is refused unpaid (${e?.message})`);
+    e = await refusal(quoted({ slug: "dear", params: {} }));
+    ok(e?.code === "SPENDING_LIMIT" && e.reason === "x402-client-required" && sent.length === 0,
       `${name}: with the default ceiling and no x402Client, a $${CLIENT_DEFAULT + 1} quote is refused unpaid (${e?.message})`);
-    sent.length = 0;
 
     // Default ceiling: a tool whose 402 asks above it is refused before the payment fetch runs.
     const call = callOf({});

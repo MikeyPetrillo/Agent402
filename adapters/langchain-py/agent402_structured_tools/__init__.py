@@ -25,10 +25,10 @@ JS adapter's `payFetch` exactly.
 
 Spending caps: `max_per_call_usd` (5 by default, the same default as
 agent402-client; 0 or "off" turns it off) and `daily_limit_usd` (opt-in, over
-a rolling 24 hours) apply with or without an x402 client. Passing
-`x402_client=<the x402 SDK client x402_fetch signs with>` (recommended) holds
-them to the amount signed; without it they hold to the amount the call's 402
-quotes (below). A policy registered on the client drops every payment option it cannot price, that asks more than the caps
+a rolling 24 hours) need an x402 client. Passing
+`x402_client=<the x402 SDK client x402_fetch signs with>` holds them to the
+amount signed; with a cap set and no x402_client, paid calls are refused
+(below). A policy registered on the client drops every payment option it cannot price, that asks more than the caps
 leave, or that asks to stay valid past MAX_VALIDITY_SECONDS (a day); a hook run
 before each payment is created refuses the selected option on the same terms,
 else holds the signed amount against the daily total; and a hook run after
@@ -50,18 +50,14 @@ not used, so no MPP charge is paid in that call. `x402_fetch` pays only a 402
 with nothing the client can sign inside the caps, whose MPP challenges fit
 them.
 
-Without `x402_client` (a plain `x402_fetch`), a capped paid call first reads
-its 402 unpaid and is held to the dearest payment option that 402 names, x402
-accepts and MPP challenges alike, priced from the known-asset table (a Tempo
-challenge from Tempo's dollar tokens). A 402 with an option that cannot be
-priced, or a quote over what the caps leave, is refused with
-SpendingLimitError before `x402_fetch` runs; a quote that fits is counted, and
-an unpaid 2xx answer is used with nothing paid. `x402_fetch` then sends its own
-request and pays what that one asks: the check is evidence about the request it
-read and cannot bound the next one. A notice recommending
-`x402_client` is printed once per process. With the caps off
-(max_per_call_usd=0 or "off", and daily_limit_usd unset), `x402_fetch` pays
-what its own 402 asks.
+Without `x402_client` (a plain `x402_fetch`), a capped paid call is refused
+with SpendingLimitError (`reason` "x402-client-required") before any payment
+is sent: `x402_fetch` sends its own request and pays what that one asks, which
+this package never reads, so no cap could be enforced on the amount it signs.
+The default $5 ceiling counts as a cap. An unpaid 2xx answer (a free-mode
+server) is still used with nothing paid. A notice saying so is printed once
+per process. With the caps off (max_per_call_usd=0 or "off", and
+daily_limit_usd unset), `x402_fetch` pays what its own 402 asks.
 
 A proof-of-work challenge above MAX_POW_DIFFICULTY bits is refused rather than
 solved.
@@ -89,7 +85,7 @@ import requests
 # The first x402 SDK release with register_policy and the before- and
 # after-creation hooks the spending guard registers.
 _MIN_X402 = "2.0.0"
-__version__ = "0.2.2"
+__version__ = "0.3.0"
 DEFAULT_BASE = "https://agent402.tools"
 # The User-Agent product token that names this package on every request.
 _USER_AGENT = f"agent402-structured-tools-py/{__version__}"
@@ -108,12 +104,15 @@ _DAY_SECONDS = 24 * 60 * 60
 class SpendingLimitError(RuntimeError):
     """A paid call refused before anything was paid. `limit` names the cap."""
 
-    def __init__(self, message: str, limit: str, slug: str, price_usd: Optional[float] = None, cap: Optional[float] = None):
+    def __init__(self, message: str, limit: str, slug: str, price_usd: Optional[float] = None, cap: Optional[float] = None,
+                 reason: Optional[str] = None):
         super().__init__(message)
         self.limit = limit
         self.slug = slug
         self.price_usd = price_usd
         self.cap = cap
+        # "x402-client-required": a cap is set and no x402_client was passed.
+        self.reason = reason
 
 
 def _per_call_ceiling(value: Any) -> Optional[float]:
@@ -219,9 +218,9 @@ def _accept_usd(accept: Any, version: Any = None) -> Optional[float]:
 
 
 # --- the amount a 402 quotes -------------------------------------------------
-# Without x402_client, the caps hold to the amount the call's own unpaid 402
-# quotes: the dearest payment option it names, x402 accepts and MPP challenges
-# alike (x402_fetch may sign any of them), each priced from the tables here.
+# With x402_client, a 402 x402_fetch pays (MPP challenges that fit when the
+# client can sign nothing inside the caps) is held to the dearest payment
+# option its unpaid read names, each priced from the tables here.
 
 # Tempo's dollar tokens (TIP-20, six decimals, the same address on Tempo
 # mainnet and its testnet): the currencies an MPP tempo/charge challenge from
@@ -390,14 +389,15 @@ _quote_mode_noticed = False
 
 
 def _quote_mode_notice() -> None:
-    """Printed once per process: without x402_client the caps hold to each
-    call's quote; passing it holds them to the amount signed."""
+    """Printed once per process: with a cap set and no x402_client, paid calls
+    are refused; passing it holds the caps to the amount signed."""
     global _quote_mode_noticed
     if _quote_mode_noticed:
         return
     _quote_mode_noticed = True
-    warnings.warn("agent402-structured-tools: spending caps hold to the amount each paid call's 402 quotes. Pass x402_client=<the x402 SDK client "
-                  "x402_fetch signs with> so they hold to the amount signed (recommended).", UserWarning, stacklevel=3)
+    warnings.warn("agent402-structured-tools: a spending cap is set and no x402_client was passed, so paid calls are refused before any payment is sent. "
+                  "Pass x402_client=<the x402 SDK client x402_fetch signs with> so the caps are enforced on the amount signed, "
+                  "or turn them off (max_per_call_usd=\"off\" and no daily_limit_usd).", UserWarning, stacklevel=3)
 
 
 # --- the amount an x402 SDK client is about to sign --------------------------
@@ -561,6 +561,16 @@ class _Client:
 
     def _capped(self) -> bool:
         return self.max_per_call is not None or self.daily is not None
+
+    def _no_client_refusal(self, slug: str) -> SpendingLimitError:
+        """A capped paid call with no x402_client, refused before any payment is
+        sent: x402_fetch pays a 402 this package never reads, so no cap could
+        be enforced on what it signs."""
+        limit = "max_per_call_usd" if self.max_per_call is not None else "daily_limit_usd"
+        return SpendingLimitError(f'refusing to pay for "{slug}": a spending cap is set ({limit}) and no x402_client was passed, so the cap '
+                                  "cannot be enforced on the amount x402_fetch signs. Nothing was paid. Pass x402_client=<the x402 SDK client "
+                                  "x402_fetch signs with> so the cap is enforced on the signed amount, or turn the caps off "
+                                  '(max_per_call_usd="off" and no daily_limit_usd).', limit, slug, reason="x402-client-required")
 
     def _quoted_usd(self, slug: str, pre: Any) -> float:
         """The amount a paid call with no x402_client is held to: the dearest
@@ -886,7 +896,7 @@ class _Client:
         paid and no MPP charge can be. Only a 402 with nothing the client can
         sign inside the caps, whose MPP challenges fit them, goes to
         x402_fetch, held to that quote (evidence about the request it was read
-        from, as without x402_client)."""
+        from)."""
         env, _ = _read_402(pre)
         mpp = _mpp_usds(pre)
         left = self._allowance()
@@ -990,15 +1000,12 @@ class _Client:
                 pre = send(preflight=True)
                 r = self._guarded_call(slug, pre, lambda h: send(h, preflight=True), lambda: send(fetch=self.x402_fetch)) if pre.status_code == 402 else pre
             else:
-                # A cap is set and no x402_client: the caps hold to the amount
-                # this request's unpaid 402 quotes, counted before x402_fetch
-                # runs. An unpaid 2xx (a free-mode server) is the answer.
+                # A cap is set and no x402_client: refused before any payment
+                # is sent. An unpaid 2xx (a free-mode server) is the answer.
                 pre = send(preflight=True)
                 if pre.status_code == 402:
-                    self._check_spend(slug, self._quoted_usd(slug, pre))
-                    r = send(fetch=self.x402_fetch)
-                else:
-                    r = pre
+                    raise self._no_client_refusal(slug)
+                r = pre
             if not r.ok:
                 raise RuntimeError(
                     f'tool "{slug}" is wallet-only (live data) and the call was not accepted '

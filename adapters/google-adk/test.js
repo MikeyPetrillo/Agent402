@@ -39,10 +39,9 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else fail(m)
   ok(w && /Missing required parameter: text/.test(w.message) && w.status === 400 && w.body?.error, `a proof-of-work call's error carries the server's answer (${w?.message})`);
 }
 
-// 0b. Offline: the spending caps in both modes. With the x402Client the
-// payment fetch wraps, they hold to the amount signed; without it, to the
-// amount the call's own 402 quotes (x402 accepts and MPP challenges alike),
-// checked before the payment fetch runs. Each route here is listed at $0.001;
+// 0b. Offline: the spending caps. With the x402Client the payment fetch
+// wraps, they hold to the amount signed; without it, a capped paid call is
+// refused before any payment is sent. Each route here is listed at $0.001;
 // the catalog price is not what the caps are checked against.
 {
   const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -89,52 +88,32 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else fail(m)
   const dear = (call) => call.execute({ slug: "dear", params: { q: 1 } });
   const ledgerOf = (call) => call[Symbol.for("agent402.spendLedger")]();
 
-  // (a) Caps on and no x402Client: the caps hold to the amount the call's 402
-  // quotes. A quote over the cap is refused before the payment fetch runs; one
-  // under it is paid and counted. Nothing is refused for the missing client.
+  // (a) Caps on and no x402Client: the payment fetch pays a 402 nothing here
+  // reads, so no cap could hold to what it signs. Every paid call is refused
+  // before any payment is sent, whatever its 402 quotes (x402 or MPP), with an
+  // error that says to pass x402Client or turn the caps off.
+  const noClient = (e) => e?.code === "SPENDING_LIMIT" && e.reason === "x402-client-required" && /x402Client/.test(e.message) && /Nothing was paid/.test(e.message) && /"off"/.test(e.message);
   quoteUsd = 0.001;
   const qa = callOf({ fetch: plainPay });
-  const ra = await dear(qa);
-  ok(ra?.paid === true && paidCalls === 1 && ledgerOf(qa).length === 1 && ledgerOf(qa)[0].usd === 0.001, `a capped paid call with no x402Client is paid at its $0.001 quote and counted (calls ${paidCalls}; ledger ${JSON.stringify(ledgerOf(qa).map((e) => e.usd))})`);
-  quoteUsd = 6;
   const ea = await errOf(dear(qa));
-  ok(ea?.code === "SPENDING_LIMIT" && ea.limit === "maxPerCallUsd" && ea.priceUsd === 6 && paidCalls === 1 && ledgerOf(qa).length === 1 && /Nothing was paid/.test(ea.message), `with no x402Client, a 402 quoting $6 is refused by the default $5 ceiling before the payment fetch runs (${ea?.message}; payment fetch calls ${paidCalls})`);
-  quoteUsd = 0.3;
+  ok(noClient(ea) && ea.limit === "maxPerCallUsd" && paidCalls === 0 && ledgerOf(qa).length === 0, `with the default ceiling and no x402Client, a paid call whose 402 quotes $0.001 is refused before the payment fetch runs (${ea?.message}; payment fetch calls ${paidCalls})`);
   const qd = callOf({ fetch: plainPay, maxPerCallUsd: "off", dailyLimitUsd: 0.5 });
-  const rd1 = await dear(qd);
-  const ea2 = await errOf(dear(qd));
-  ok(rd1?.paid === true && ea2?.code === "SPENDING_LIMIT" && ea2.limit === "dailyLimitUsd" && paidCalls === 2 && ledgerOf(qd).length === 1, `with no x402Client, dailyLimitUsd 0.5 counts each quote: $0.3 is paid, the next $0.3 is refused unpaid (${ea2?.message})`);
-  // The quote is the dearest option the payment fetch may sign.
-  {
-    const mixed = async (url) => (new URL(String(url)).pathname === "/api/dear" ? json(402, { x402Version: 2, accepts: [accept(0.01), { ...accept(0.2), network: "eip155:10", asset: "0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85" }] }) : fetchImpl(url));
-    const em = await errOf(dear(agent402ToolSpecs({ baseUrl: "https://stub.test", fetchImpl: mixed, fetch: plainPay, maxPerCallUsd: 0.1 }).find((s) => s.name === "agent402_call")));
-    ok(em?.code === "SPENDING_LIMIT" && em.priceUsd === 0.2 && paidCalls === 2, `with no x402Client, a 402 whose dearest option asks $0.2 is refused under maxPerCallUsd 0.1 though its cheapest asks $0.01 (${em?.message})`);
-    const partly = async (url) => (new URL(String(url)).pathname === "/api/dear" ? json(402, { x402Version: 2, accepts: [accept(0.01), accept(0.01, `0x${"2".repeat(40)}`)] }) : fetchImpl(url));
-    const ep = await errOf(dear(agent402ToolSpecs({ baseUrl: "https://stub.test", fetchImpl: partly, fetch: plainPay }).find((s) => s.name === "agent402_call")));
-    ok(ep?.code === "SPENDING_LIMIT" && /cannot be priced/.test(ep.message) && paidCalls === 2, `with no x402Client, a 402 with one option in an unknown asset is refused unpaid (${ep?.message})`);
-    const eb = await errOf(callOf({ fetch: plainPay }).execute({ slug: "bare", params: {} }));
-    ok(eb?.code === "SPENDING_LIMIT" && paidCalls === 2, `with no x402Client, an accepts-less 402 is refused unpaid (${eb?.message})`);
-  }
-  // An MPP 402 (an mppx fetch): each challenge is priced from its method,
-  // chain and currency, and the dearest is held to the caps.
+  const ed = await errOf(dear(qd));
+  ok(noClient(ed) && ed.limit === "dailyLimitUsd" && paidCalls === 0 && ledgerOf(qd).length === 0, `with only dailyLimitUsd set and no x402Client, a paid call is refused unpaid (${ed?.message})`);
   {
     const TEMPO_USDC_E = "0x20C000000000000000000000b9537d11c60E8b50";
-    mppHeader = `${mppChallenge("tempo", 0.002, TEMPO_USDC_E, 4217)}, ${mppChallenge("evm", 0.003, USDC, 8453)}`;
-    const qm = callOf({ fetch: plainPay, maxPerCallUsd: 1 });
-    const rm = await qm.execute({ slug: "mpp", params: {} });
-    ok(rm?.paid === true && paidCalls === 3 && ledgerOf(qm)[0]?.usd === 0.003, `an MPP 402 (tempo and evm challenges) is priced at its dearest challenge, $0.003, paid and counted (${JSON.stringify(ledgerOf(qm))})`);
-    mppHeader = mppChallenge("tempo", 2, TEMPO_USDC_E, 4217);
-    const emc = await errOf(qm.execute({ slug: "mpp", params: {} }));
-    ok(emc?.code === "SPENDING_LIMIT" && emc.priceUsd === 2 && paidCalls === 3, `an MPP challenge asking $2 is refused under maxPerCallUsd 1 before the payment fetch runs (${emc?.message})`);
-    mppHeader = mppChallenge("tempo", 0.001, `0x${"3".repeat(40)}`, 4217);
-    const emu = await errOf(qm.execute({ slug: "mpp", params: {} }));
-    ok(emu?.code === "SPENDING_LIMIT" && /cannot be priced/.test(emu.message) && paidCalls === 3, `an MPP challenge in an unknown currency is refused while a cap is set (${emu?.message})`);
-    mppHeader = mppChallenge("tempo", 50, `0x${"3".repeat(40)}`, 4217);
+    mppHeader = mppChallenge("tempo", 0.002, TEMPO_USDC_E, 4217);
+    const em = await errOf(callOf({ fetch: plainPay, maxPerCallUsd: 1 }).execute({ slug: "mpp", params: {} }));
+    ok(noClient(em) && paidCalls === 0, `with a cap and no x402Client, an MPP 402 quoting $0.002 is refused unpaid (${em?.message})`);
+    const eb = await errOf(callOf({ fetch: plainPay }).execute({ slug: "bare", params: {} }));
+    ok(noClient(eb) && paidCalls === 0, `with a cap and no x402Client, an accepts-less 402 is refused unpaid (${eb?.message})`);
+    // Control: with the caps off, the MPP 402 goes to the payment fetch as is.
     const rmo = await callOf({ fetch: plainPay, maxPerCallUsd: "off" }).execute({ slug: "mpp", params: {} });
-    ok(rmo?.paid === true && paidCalls === 4, `control: with the caps off, the MPP 402 goes to the payment fetch as is (calls ${paidCalls})`);
-    paidCalls = 2;
+    ok(rmo?.paid === true && paidCalls === 1, `control: with the caps off, the MPP 402 goes to the payment fetch as is (calls ${paidCalls})`);
+    mppHeader = "";
   }
-  // The notice recommending x402Client is printed once per process.
+  // The notice is printed once per process, when a capped set is built with a
+  // payment fetch and no x402Client.
   {
     const { execFileSync } = await import("node:child_process");
     const out = execFileSync(process.execPath, ["--input-type=module", "-e", `
@@ -148,17 +127,20 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else fail(m)
       process.stdout.write(JSON.stringify(seen));
     `], { encoding: "utf8" });
     const seen = JSON.parse(out);
-    ok(seen.length === 1 && /x402Client/.test(seen[0]) && /quotes/.test(seen[0]), `the quote-mode notice is printed once per process (${seen.length}: ${seen[0]})`);
+    ok(seen.length === 1 && /x402Client/.test(seen[0]) && /refused/.test(seen[0]), `the no-client notice is printed once per process (${seen.length}: ${seen[0]})`);
   }
-  // An unpaid read that answers 2xx (a free-mode server) is the answer; nothing is paid.
+  // Control: an unpaid read that answers 2xx (a free-mode server) is the answer; nothing is paid.
   const ro = await callOf({ fetch: plainPay }).execute({ slug: "open", params: {} });
-  ok(ro?.free === true && paidCalls === 2, `an unpaid 2xx answer is used and the payment fetch is not called (calls ${paidCalls})`);
+  ok(ro?.free === true && paidCalls === 1, `control: an unpaid 2xx answer is used and the payment fetch is not called (calls ${paidCalls})`);
 
-  // (b) Caps off and no x402Client: the payment fetch is used.
+  // (b) Control: caps off and no x402Client: the payment fetch is used.
+  quoteUsd = 6;
   const rb = await dear(callOf({ fetch: plainPay, maxPerCallUsd: "off" }));
-  ok(rb?.paid === true && paidCalls === 3, `caps off ("off"): the payment fetch is used with no x402Client (calls ${paidCalls})`);
+  ok(rb?.paid === true && paidCalls === 2, `caps off ("off"): the payment fetch is used with no x402Client (calls ${paidCalls})`);
   const rb0 = await dear(callOf({ fetch: plainPay, maxPerCallUsd: 0 }));
-  ok(rb0?.paid === true && paidCalls === 4, `caps off (0): the payment fetch is used with no x402Client (calls ${paidCalls})`);
+  ok(rb0?.paid === true && paidCalls === 3, `caps off (0): the payment fetch is used with no x402Client (calls ${paidCalls})`);
+  const rbn = await dear(callOf({ fetch: plainPay, maxPerCallUsd: null }));
+  ok(rbn?.paid === true && paidCalls === 4, `caps off (null): the payment fetch is used with no x402Client (calls ${paidCalls})`);
 
   // A stand-in for @x402/core's client that runs its policies, then its
   // before-creation hooks (an abort stops it), then its after-creation hooks,
@@ -292,18 +274,16 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else fail(m)
       const e = await errOf(c.execute({ slug: "mpp", params: {} }));
       ok(e?.code === "SPENDING_LIMIT" && paidCalls === before + 3, `${mode} an x402Client, a 402 whose challenge header is too long to read is refused unpaid (${e?.message})`);
     }
-    // Without an x402Client, a payment fetch that has paid an MPP challenge is
-    // still refused an over-cap one.
+    // Without an x402Client, a capped call whose 402 offers an MPP challenge
+    // inside the cap is refused all the same: nothing is sent to the payment fetch.
     mppHeader = mppChallenge("tempo", 0.05, TEMPO_USDC_E, 4217);
     const bare = callOf({ fetch: plainPay, maxPerCallUsd: 0.1 });
-    await bare.execute({ slug: "dual", params: {} });
-    mppHeader = mppChallenge("tempo", 0.5, TEMPO_USDC_E, 4217);
     const es = await errOf(bare.execute({ slug: "dual", params: {} }));
-    ok(es?.code === "SPENDING_LIMIT" && es.priceUsd === 0.5 && paidCalls === before + 4, `without an x402Client, a fetch that paid an MPP challenge is refused an over-cap one (${es?.message})`);
-    // A client with no createPaymentPayload is held to the 402's quote.
+    ok(es?.code === "SPENDING_LIMIT" && es.reason === "x402-client-required" && paidCalls === before + 3 && ledgerUsd(bare) === "[]", `without an x402Client, a $0.05 MPP challenge under maxPerCallUsd 0.1 is refused unpaid (${es?.message})`);
+    // Control: a client with no createPaymentPayload is held to the 402's quote.
     mppHeader = "";
     const older = makeClient(); delete older.createPaymentPayload;
-    ok((await dear(callOf({ fetch: plainPay, x402Client: older })))?.paid === true && paidCalls === before + 5, "a client without createPaymentPayload falls back to the payment fetch");
+    ok((await dear(callOf({ fetch: plainPay, x402Client: older })))?.paid === true && paidCalls === before + 4, "control: a client without createPaymentPayload falls back to the payment fetch");
   }
 }
 

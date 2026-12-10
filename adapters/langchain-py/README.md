@@ -53,9 +53,9 @@ the free proof-of-work tier keeps working regardless.
 
 **Spending caps.** `max_per_call_usd` (default 5, the same default as the JS
 client; `0` or `"off"` turns it off) and `daily_limit_usd` (opt-in, over a
-rolling 24 hours) hold paid calls, with or without `x402_client`, the x402 SDK
-client your `x402_fetch` signs with. Passing it (recommended) holds the caps to
-the amount signed; without it they hold to the amount the call's 402 quotes:
+rolling 24 hours) hold paid calls through `x402_client`, the x402 SDK client
+your `x402_fetch` signs with, which holds the caps to the amount signed. With a
+cap set and no `x402_client`, paid calls are refused:
 
 - **With `x402_client`, the caps bound the amount signed.** The toolkit
   registers a policy on that client that drops every payment option it cannot
@@ -79,22 +79,19 @@ the amount signed; without it they hold to the amount the call's 402 quotes:
   The toolkit pays over x402 itself: it sends the request, reads that 402, has
   your client sign one payment option and sends the request with it. The 402
   that is priced is the one that is paid, and `x402_fetch` is not used, so no
-  MPP charge is paid in that call. To pay over MPP instead, leave
-  `x402_client` out. `x402_fetch` is still used for a 402 that offers nothing
-  your client can sign inside the caps and whose MPP challenges fit them.
-- **Without `x402_client`, the caps hold to the amount the call's 402
-  quotes.** A capped paid call first reads its 402 unpaid and is held to the
-  dearest payment option it names, x402 accepts and MPP challenges alike
-  (priced from a table of known assets; a Tempo challenge from Tempo's dollar
-  tokens). A 402 with an option that cannot be priced, or a quote over what
-  the caps leave, is refused before `x402_fetch` is used; a quote that fits
-  counts against the caps, and an unpaid 2xx answer is used with nothing
-  paid. `x402_fetch`
-  then sends its own request and pays what that one asks: the check is evidence
-  about the request it read and cannot bound the next one, so use this mode
-  with servers you trust. A notice recommending `x402_client` is printed once per process. With
-  the caps off (`max_per_call_usd=0` or `"off"`, and `daily_limit_usd`
-  unset), `x402_fetch` pays what its own 402 asks.
+  MPP charge is paid in that call. `x402_fetch` is still used for a 402 that
+  offers nothing your client can sign inside the caps and whose MPP challenges
+  fit them.
+- **With a cap set and no `x402_client`, paid calls are refused.**
+  `x402_fetch` sends its own request and pays what that one asks, which the
+  toolkit never reads, so no cap could be enforced on the amount it signs. A
+  paid call is refused with `SpendingLimitError` (`reason`
+  `"x402-client-required"`) before any payment is sent, and the message says
+  to pass `x402_client`. The default $5 ceiling counts as a cap. An unpaid 2xx
+  answer (a free-mode server) is still used with nothing paid. A notice saying
+  so is printed once per process. With the caps off (`max_per_call_usd=0` or
+  `"off"`, and `daily_limit_usd` unset), `x402_fetch` pays what its own 402
+  asks.
 
 A refusal raises `SpendingLimitError` (its `limit` names the cap) and nothing
 is paid:

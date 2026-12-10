@@ -97,14 +97,14 @@ worker = agent402_worker_config(x402_fetch=my_signed_fetch, x402_client=my_x402_
 |---|---|---|
 | `base_url` | `https://agent402.tools` | self-hosters point this at their own instance |
 | `x402_fetch` | | your signing fetch; pays wallet-only tools over x402 |
-| `x402_client` | | recommended: the x402 SDK client `x402_fetch` signs with, so the ceilings hold to the amount it signs; without it they hold to the amount each call's 402 quotes |
+| `x402_client` | | the x402 SDK client `x402_fetch` signs with, so the ceilings hold to the amount it signs; while a ceiling is set, paid calls without it are refused |
 | `max_per_call_usd` | `5` | the most one call may sign, summed over its payments; `0` or `off` turns it off |
 | `daily_limit_usd` | | the most the worker's rolling 24-hour total may reach, counted the same way |
 | `slugs` | the flagship tools | catalog tools to expose as their own functions; `[]` for none |
 
-The ceilings hold paid calls with or without `x402_client`, the x402 SDK client
-your `x402_fetch` signs with. Passing it (recommended) holds them to the amount
-signed; without it they hold to the amount the call's 402 quotes:
+The ceilings hold paid calls through `x402_client`, the x402 SDK client your
+`x402_fetch` signs with, which holds them to the amount signed. With a ceiling
+set and no `x402_client`, paid calls are refused:
 
 - **With `x402_client`, the ceilings bound the amount signed.** The worker
   registers a policy on that client that drops every payment option it cannot
@@ -128,22 +128,19 @@ signed; without it they hold to the amount the call's 402 quotes:
   The worker pays over x402 itself: it sends the request, reads that 402, has
   your client sign one payment option and sends the request with it. The 402
   that is priced is the one that is paid, and `x402_fetch` is not used, so no
-  MPP charge is paid in that call. To pay over MPP instead, leave
-  `x402_client` out. `x402_fetch` is still used for a 402 that offers nothing
-  your client can sign inside the ceilings and whose MPP challenges fit them.
-- **Without `x402_client`, the ceilings hold to the amount the call's 402
-  quotes.** A capped paid call first reads its 402 unpaid and is held to the
-  dearest payment option it names, x402 accepts and MPP challenges alike
-  (priced from a table of known assets; a Tempo challenge from Tempo's dollar
-  tokens). A 402 with an option that cannot be priced, or a quote over what
-  the ceilings leave, is refused before `x402_fetch` is used; a quote that fits
-  counts against the ceilings, and an unpaid 2xx answer is used with nothing
-  paid. `x402_fetch`
-  then sends its own request and pays what that one asks: the check is evidence
-  about the request it read and cannot bound the next one, so use this mode
-  with servers you trust. A notice recommending `x402_client` is printed once per process. With
-  the ceilings off (`max_per_call_usd=0` or `"off"`, and `daily_limit_usd`
-  unset), `x402_fetch` pays what its own 402 asks.
+  MPP charge is paid in that call. `x402_fetch` is still used for a 402 that
+  offers nothing your client can sign inside the ceilings and whose MPP challenges
+  fit them.
+- **With a cap set and no `x402_client`, paid calls are refused.**
+  `x402_fetch` sends its own request and pays what that one asks, which the
+  worker never reads, so no cap could be enforced on the amount it signs. A
+  paid call is refused with `SpendingLimitError` (`reason`
+  `"x402-client-required"`) before any payment is sent, and the message says
+  to pass `x402_client`. The default $5 ceiling counts as a cap. An unpaid 2xx
+  answer (a free-mode server) is still used with nothing paid. A notice saying
+  so is printed once per process. With the ceilings off (`max_per_call_usd=0` or
+  `"off"`, and `daily_limit_usd` unset), `x402_fetch` pays what its own 402
+  asks.
 
 A paid request never follows a redirect. On Agent402's x402 routes a payment settles only on a
 delivered answer. Some calls are paid before they run; a failed one can be retried free with the same payment, or is owed and refunded after review. An owed refund is reviewed within 7 days.
@@ -155,7 +152,7 @@ delivered answer. Some calls are paid before they run; a failed one can be retri
 `Function.execute` with `game-sdk==0.1.5`: find, call by proof-of-work, a
 per-slug function, a malformed argument, about, and the `WorkerConfig`. A
 loopback stub serves wallet-only routes, so the no-wallet refusal, the
-quote checks without `x402_client` and both ceilings are checked with nothing sent anywhere else. Under CI a missing
+refusal without `x402_client` and both ceilings are checked with nothing sent anywhere else. Under CI a missing
 `game-sdk` fails the test.
 
 ## License

@@ -219,45 +219,37 @@ try:
     nowallet = {s["name"]: s for s in agent402_function_specs(base_url=STUB, slugs=[])["specs"]}
     st, fb, info = nowallet["agent402_call"]["executable"](slug="dear", params="{}")
     ok(st == "failed" and "nothing was signed or charged" in fb and info.get("errorCode") == "payment_required", "a wallet-only tool with no way to pay fails and says nothing was charged")
-    # Ceilings without x402_client hold to the amount the call's own unpaid
-    # 402 quotes (x402 accepts and MPP challenges alike), checked before
-    # x402_fetch runs; nothing is refused for the missing client. With the
-    # ceilings off, x402_fetch alone pays (no unpaid read).
+    # Ceilings without x402_client: x402_fetch pays a 402 this package never
+    # reads, so no ceiling could hold to what it signs. A capped paid call is
+    # refused before any payment is sent, whatever its 402 quotes (x402 or
+    # MPP), and the failure says to pass x402_client or turn the ceilings off.
+    # With the ceilings off, x402_fetch alone pays (no unpaid read).
+    def no_client(st, fb, info):
+        return (st == "failed" and info.get("errorCode") == "spend_limit" and info.get("reason") == "x402-client-required"
+                and "x402_client" in fb and "Nothing was paid" in fb and '"off"' in fb)
     capped = agent402_function_specs(base_url=STUB, slugs=[], x402_fetch=spy_fetch)
     run = {s["name"]: s for s in capped["specs"]}["agent402_call"]["executable"]
     st, fb, info = run(slug="cheap", params="{}")
-    ok(st == "failed" and info.get("errorCode") == "spend_limit" and info.get("limit") == "max_per_call_usd" and not calls and seen["paid"] == 0 and "names no payment option" in fb,
+    ok(no_client(st, fb, info) and info.get("limit") == "max_per_call_usd" and not calls and seen["paid"] == 0,
        f"no x402_client: an accepts-less 402 is refused before x402_fetch is used ({fb})")
     quote.update(accepts=[accept_t(0.002)], www="")
-    st, fb, _ = run(slug="quoted", params="{}")
-    ok(st == "done" and len(calls) == 1 and seen["paid"] == 1 and capped["client"].spending()["dailyUsd"] == 0.002,
-       f"no x402_client: a capped call whose 402 quotes $0.002 is paid, not refused, and counted ({capped['client'].spending()})")
-    quote.update(accepts=[accept_t(6)])
     st, fb, info = run(slug="quoted", params="{}")
-    ok(st == "failed" and info.get("limit") == "max_per_call_usd" and len(calls) == 1 and capped["client"].spending()["paidCalls"] == 1,
-       f"no x402_client: a 402 quoting $6 is refused by the default $5 ceiling before x402_fetch is used ({fb})")
-    quote.update(accepts=[accept_t(0.01), accept_t(0.01, "0x" + "2" * 40)])
-    st, fb, info = run(slug="quoted", params="{}")
-    ok(st == "failed" and info.get("limit") == "knownAsset" and len(calls) == 1, f"no x402_client: a 402 with an option in an unknown asset is refused ({fb})")
+    ok(no_client(st, fb, info) and not calls and seen["paid"] == 0 and capped["client"].spending()["dailyUsd"] == 0,
+       f"no x402_client: a capped call whose 402 quotes $0.002 is refused before x402_fetch is used, nothing counted ({fb})")
     daily = agent402_function_specs(base_url=STUB, slugs=[], x402_fetch=spy_fetch, max_per_call_usd="off", daily_limit_usd=0.005)
     drun = {s["name"]: s for s in daily["specs"]}["agent402_call"]["executable"]
-    quote.update(accepts=[accept_t(0.003)])
-    st1, _, _ = drun(slug="quoted", params="{}")
     st, fb, info = drun(slug="quoted", params="{}")
-    ok(st1 == "done" and st == "failed" and info.get("limit") == "daily_limit_usd" and len(calls) == 2 and daily["client"].spending()["dailyUsd"] == 0.003,
-       f"no x402_client: daily_limit_usd 0.005 counts each quote, $0.003 paid then the next $0.003 refused unpaid ({fb})")
+    ok(no_client(st, fb, info) and info.get("limit") == "daily_limit_usd" and not calls and daily["client"].spending()["dailyUsd"] == 0,
+       f"no x402_client: with only daily_limit_usd set, a call quoting $0.002 is refused unpaid ({fb})")
     quote.update(accepts=[], www=f'{mpp_t("tempo", 0.002, TEMPO_USDC_E, 4217)}, {mpp_t("evm", 0.003, USDC_BASE, 8453)}')
     mpp = agent402_function_specs(base_url=STUB, slugs=[], x402_fetch=spy_fetch, max_per_call_usd=1)
     mrun = {s["name"]: s for s in mpp["specs"]}["agent402_call"]["executable"]
-    st, fb, _ = mrun(slug="quoted", params="{}")
-    ok(st == "done" and len(calls) == 3 and mpp["client"].spending()["dailyUsd"] == 0.003,
-       f"an MPP 402 (tempo and evm challenges) is priced at its dearest challenge, paid and counted ({mpp['client'].spending()})")
-    quote.update(www=mpp_t("tempo", 2, TEMPO_USDC_E, 4217))
     st, fb, info = mrun(slug="quoted", params="{}")
-    ok(st == "failed" and info.get("limit") == "max_per_call_usd" and len(calls) == 3, f"an MPP challenge asking $2 is refused under max_per_call_usd 1 ({fb})")
-    quote.update(www=mpp_t("tempo", 0.001, "0x" + "3" * 40, 4217))
-    st, fb, info = mrun(slug="quoted", params="{}")
-    ok(st == "failed" and info.get("limit") == "knownAsset" and len(calls) == 3, f"an MPP challenge in an unknown currency is refused while a ceiling is set ({fb})")
+    ok(no_client(st, fb, info) and not calls and seen["paid"] == 0, f"no x402_client: an MPP 402 quoting $0.003 under max_per_call_usd 1 is refused unpaid ({fb})")
+    # Control: with the ceilings off, the same MPP 402 goes to x402_fetch as is.
+    morun = {s["name"]: s for s in agent402_function_specs(base_url=STUB, slugs=[], x402_fetch=spy_fetch, max_per_call_usd="off")["specs"]}["agent402_call"]["executable"]
+    st, fb, _ = morun(slug="quoted", params="{}")
+    ok(st == "done" and len(calls) == 1 and seen["paid"] == 1, f"control: with the ceilings off, x402_fetch pays the MPP 402 as is ({fb[:80]})")
     class NoSign:
         def register_policy(self, f):
             return self
@@ -297,12 +289,12 @@ try:
             "f = lambda *a, **k: None\n"
             "_Client('http://127.0.0.1:9', f, None, None); _Client('http://127.0.0.1:9', f, None, 1); _Client('http://127.0.0.1:9', f, 'off', None); _Client('http://127.0.0.1:9', None, None, None)\n")
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=HERE)
-    ok(out.returncode == 0 and out.stderr.count("hold to the amount each paid call's 402 quotes") == 1 and "x402_client" in out.stderr,
-       f"the quote-mode notice is printed once per process ({out.stderr.strip()[:200]})")
-    reads = seen["requests"]
+    ok(out.returncode == 0 and out.stderr.count("paid calls are refused before any payment is sent") == 1 and "x402_client" in out.stderr,
+       f"the no-client notice is printed once per process ({out.stderr.strip()[:200]})")
+    reads, n, paid = seen["requests"], len(calls), seen["paid"]
     off = {s["name"]: s for s in agent402_function_specs(base_url=STUB, slugs=[], x402_fetch=spy_fetch, max_per_call_usd="off")["specs"]}
     st, fb, _ = off["agent402_call"]["executable"](slug="dear", params="{}")
-    ok(st == "done" and len(calls) == 6 and seen["paid"] == 6 and seen["requests"] == reads + 2,
+    ok(st == "done" and len(calls) == n + 1 and seen["paid"] == paid + 1 and seen["requests"] == reads + 2,
        'ceilings off (max_per_call_usd="off", no daily ceiling) pay the $6 tool through x402_fetch alone: the pricing read and the paid request, no unpaid read')
     for bad in ({"daily_limit_usd": "lots"}, {"max_per_call_usd": "abc"}):
         try:

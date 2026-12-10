@@ -16,12 +16,12 @@ export interface Agent402ToolOptions {
    * Ceiling on what one paid call signs, in USD (default 5; 0, "off" or null
    * turns it off). With `x402Client` (recommended), the caps hold to the
    * amount signed, and every payment the call signs counts toward it. Without
-   * it, they hold to the amount the call's 402 quotes: its dearest payment
-   * option, x402 accepts and MPP challenges alike, checked before the payment
-   * fetch runs (a 402 with an option that cannot be priced is refused).
+   * it, a paid call is refused before any payment is sent (a SpendingLimitError
+   * with `reason: "x402-client-required"`); turn the caps off to pay through
+   * `fetch` alone.
    */
   maxPerCallUsd?: number | string | null;
-  /** Opt-in rolling 24-hour total of what paid calls sign (with `x402Client`) or are quoted (without it), in USD. */
+  /** Opt-in rolling 24-hour total of what paid calls sign, in USD. Like `maxPerCallUsd`, it needs `x402Client`. */
   dailyLimitUsd?: number | null;
   /**
    * The @x402/core x402Client the payment fetch wraps (recommended). With a
@@ -62,6 +62,8 @@ export interface SpendingLimitError extends Error {
   spent?: number;
   /** What the call had already signed when a later payment was refused. */
   signedUsd?: number;
+  /** Set when a cap is on and no `x402Client` was passed: the call was refused unpaid. */
+  reason?: "x402-client-required";
 }
 
 /** Tempo's dollar tokens, the currencies an MPP tempo challenge is priced in. */
