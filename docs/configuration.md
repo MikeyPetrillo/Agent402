@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1288 variables in 126 groups.
+1291 variables in 126 groups.
 
 ## Contents
 
@@ -229,6 +229,9 @@ holds it.
 | `CDP_API_KEY_ID` | Coinbase Developer Platform key id: settlement through its facilitator and Bazaar discovery. |  | `src/cdp-facilitator.js`, `src/guides.js`, `src/integration-pages.js` and 2 more |
 | `CDP_API_KEY_SECRET` | Coinbase Developer Platform key secret (a credential, set on the host). |  | `src/cdp-facilitator.js`, `src/guides.js`, `src/integration-pages.js` and 2 more |
 | `CDP_FACILITATOR_URL` | Cdp facilitator URL. |  | `src/payments.js` |
+| `CDP_ONRAMP_API_KEY_ID` | Coinbase Developer Platform key id used only to mint one-time Onramp session tokens for POST /api/onramp-session; never the settlement key. With CDP_ONRAMP_PROJECT_ID and CDP_ONRAMP_API_KEY_SECRET it turns that route on; any of the three unset leaves it unregistered. |  | `src/onramp-session.js` |
+| `CDP_ONRAMP_API_KEY_SECRET` | Secret of the Onramp-only key (a credential, set on the host); used only together with CDP_ONRAMP_API_KEY_ID. |  | `src/onramp-session.js` |
+| `CDP_ONRAMP_PROJECT_ID` | The Coinbase Developer Platform project the Onramp key belongs to: the switch for POST /api/onramp-session, the free one-time Onramp link the local install prints when its wallet is short (off when unset). |  | `src/onramp-session.js` |
 | `CDP_SQL_API_KEY_ID` | Coinbase Developer Platform key id for the onchain SQL reads only (query run and schema); with it or its secret unset, those reads sign with CDP_API_KEY_ID. Settlement always uses the main key. |  | `src/tools/cdp-kit.js` |
 | `CDP_SQL_API_KEY_SECRET` | Secret of the onchain SQL key (a credential, set on the host); used only together with CDP_SQL_API_KEY_ID. |  | `src/tools/cdp-kit.js` |
 | `CDP_SQL_SEND_GAP_MS` | Spacing between queries one replica sends to the onchain query service, in milliseconds (at least 100; multiplied by RATE_LIMIT_REPLICAS, and the result is held at 2500; a send waits for its slot up to 3 seconds or four of these gaps, whichever is longer). |  | `src/tools/cdp-kit.js` |

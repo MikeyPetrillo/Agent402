@@ -118,6 +118,8 @@ const listedFn = (a) => { reads++; return a.toLowerCase() === LISTED ? { ok: fal
   } else ok(false, "the package's caps module (mcp/outside-caps.js) is present");
   const termsSrc = read("src/terms.js"), privSrc = read("src/privacy.js");
   ok(/id="paying-other-sellers"/.test(termsSrc) && /does not receive, hold, transmit or exchange it/.test(termsSrc) && /OFAC SDN list/.test(termsSrc) && /cannot\s+refund or reverse it/.test(termsSrc) && /Credits and the hosted connector never pay another seller/.test(termsSrc), "/terms: the user pays the seller directly, we are not a party, final, sanctions, credits never pay others");
+  ok(/through your own Link account/.test(termsSrc) && /never sees your card details/.test(termsSrc) && /Coinbase sells it to you under its own terms/.test(termsSrc) && /not a party to that purchase/.test(termsSrc), "/terms: card payments through the user's own Link account, and the funding link's purchase is Coinbase's");
+  ok(/id="onramp-session"/.test(privSrc) && /pass the address to Coinbase only/.test(privSrc) && /do not keep the address/.test(privSrc) && /no card or Link account detail reaches us/.test(privSrc), "/privacy: the onramp route passes the address to Coinbase and keeps nothing; no card detail reaches us");
   ok(/id="install-id"/.test(privSrc) && privSrc.includes(TELEMETRY_OPT_OUT) && /one-way digest/.test(privSrc) && /id="payee-screen"/.test(privSrc) && /not kept/.test(privSrc), "/privacy: the install id, its digest and opt-out, and the payee screen that keeps nothing");
 }
 

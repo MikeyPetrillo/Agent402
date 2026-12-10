@@ -69,7 +69,7 @@ t node scripts/test-mcp-credits-connector.js
 # Class guard, per-key limits: every spelling of an address or mailbox is one key, every limiter in src/ registered with its identity, and the limiters batches 6 and 7 touched hold their bound rotated across a /64, a /48, mailbox spellings and payment headers, sequentially and in parallel (offline, bare express, port 0)
 t node scripts/test-limiter-identity.js
 
-# @step 2: Offline suites (53 scripts, one process each)
+# @step 2: Offline suites (54 scripts, one process each)
 # /llms.txt content lock (tool count + discovery URLs + PoW/MCP/wallet signals)
 t node scripts/test-llms-txt.js
 # Every HTML page names /llms.txt (head link + Link header); /api/pricing and the x402 manifest name EVM-only routes
@@ -83,6 +83,8 @@ t node scripts/test-recipes-page.js
 t node scripts/test-front-door-card-path.js
 # Default payer, server side: the free payee screen answers yes or no only (503 never reads as not listed), the purpose=pay seller check is counted with an install digest only, the card funnel events are a closed list, and README, the wiki, /terms and /privacy carry the lines the default payer needs (offline plus one FREE_MODE boot, port 0)
 t node scripts/test-default-payer.js
+# The free one-time Onramp link for a short local wallet: off unless all three Onramp settings are set (a 404, and /llms.txt, /openapi.json and /api/pricing byte for byte the same on and off), the token request signed for exactly its method, host and path with one address and no client address, 400 before minting, 429 limited, 503 naming no address (offline plus two FREE_MODE boots, port 0)
+t node scripts/test-onramp-session.js
 # No third-party seller host or counterparty name in any tracked file (hashed list)
 t node scripts/test-no-third-party-names.js
 # No hidden character (TAG text, zero-width, bidi, variation-selector carrier, soft hyphen) in an instruction file: CLAUDE.md, .claude, wiki, docs, READMEs, the MCP instructions module

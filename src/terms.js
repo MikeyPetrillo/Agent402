@@ -337,7 +337,12 @@ refund or reverse it; the refund terms below cover only payments made to Agent40
 sanctions screen are information, not a promise about a seller's identity or delivery, and you decide whether to pay.
 The local install refuses to sign a payment to an address our screen finds on the OFAC SDN list, and you are responsible for following the
 sanctions and other laws that apply to your payments. The default spend caps are a convenience you can change or turn
-off, and you are responsible for what your wallet signs. Credits and the hosted connector never pay another seller.</p>
+off, and you are responsible for what your wallet signs. Credits and the hosted connector never pay another seller.
+If you turn it on, the local install can also pay a seller that takes cards through your own Link account: you approve
+each payment in Link, Link and Stripe process it under their own terms, and Agent402 never sees your card details. When
+a payment fails because your wallet holds too little, the local install may show a link to Coinbase's own page to buy
+USDC for that wallet; Coinbase sells it to you under its own terms, and Agent402 is not a party to that purchase and
+never receives the money.</p>
 <h2 id="refunds">Refunds</h2>
 <p><b>Refunds on-chain.</b> ${clause("ordinary-failure")} ${clause("charged-but-failed")} ${clause("unused-quote")}
 ${clause("repayment-process")} ${clause("repayment-proof")}
