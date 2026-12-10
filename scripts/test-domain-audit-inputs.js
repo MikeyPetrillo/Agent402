@@ -148,6 +148,7 @@ ok(/const wantsJson = \(req\)/.test(srv2) && /app\.get\("\/r\/:sessionId", \(req
   ok(/domain age 3650 days; expires in 45 days; transfer lock OFF; DNSSEC per RDAP signed/.test(line), `computed facts are stated (${line})`);
   ok(!/Some Registrar|2016-01-01|active|ns1\.x\.test/.test(line), "no registrar, date, status or nameserver text from a record is copied");
   ok(/expired 3 days ago/.test(registrationLine({ ageDays: 10, daysToExpiry: -3 })) && /age unknown; days to expiry unknown; transfer lock unknown; DNSSEC per RDAP unknown/.test(registrationLine({})), "a past expiry and missing facts are worded plainly");
+  ok(/holds no registration for this domain/.test(registrationLine({ registered: false, ageDays: null })) && /no registration under this exact name/.test(registrationLine({ registered: null })), "whois's not-registered answer (false, or null for a longer name) is worded as such, not as unknown facts");
 }
 
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);
