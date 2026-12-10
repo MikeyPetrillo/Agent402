@@ -42,6 +42,11 @@ ok(d && s, `/api/route ranks both rows on the seller's raw words (${rows.map((r)
 ok(d?.description === "" && JSON.stringify(d?.tags) === "[]" && d?.slug === "api-x7" && d?.sellerProvided?.description?.includes("markdown"),
   `the served row's visible fields are ours; its own words ride in sellerProvided (${JSON.stringify({ name: d?.name, slug: d?.slug, description: d?.description })})`);
 
+// The legend says what why.matchedOn.slug scores, and it is true: the
+// slug-only row's visible slug shares no word with the task, its own does.
+ok(/why\.matchedOn\.slug scores the seller's own slug/.test(served.neutrality?.ranking || "") && s?.slug === "api-q9" && s?.why?.matchedOn?.slug > 0,
+  `the ranking legend says matchedOn.slug scores the seller's own slug, as the slug-only row shows (${JSON.stringify(s?.why?.matchedOn)})`);
+
 // Without the read-back the visible fields alone share no word with the task.
 const bare = routeMatchOrder(TASK, [d, s].filter(Boolean));
 ok(bare.items.length === 0, `control: the visible fields alone meet no match floor (${bare.items.length} kept)`);
