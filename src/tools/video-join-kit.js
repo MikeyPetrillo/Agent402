@@ -45,7 +45,8 @@
 // not charged (x402 settles after the handler).
 import { execFile } from "node:child_process";
 import { mkdtemp, writeFile, rm, stat } from "node:fs/promises";
-import { createReadStream, createWriteStream } from "node:fs";
+import { createReadStream } from "node:fs";
+import { privateWriteStream } from "../private-file.js";
 import { pipeline } from "node:stream/promises";
 import { createCallerTurns, TurnRefused } from "../caller-turns.js";
 import { placeKeysOf } from "../caller-places.js";
@@ -350,9 +351,11 @@ export async function joinClips(input) {
     // 3. Each clip as an MPEG-TS segment at its offset, video copied as packets.
     const keepClipAudio = !voice && clips.every((c) => c.aac);
     const joined = join(dir, "joined.ts");
-    await writeFile(joined, Buffer.alloc(0));
+    // One private stream (0600, created new) takes every segment in turn.
+    const joinedOut = privateWriteStream(joined);
     let offset = 0, joinedBytes = 0;
     const tooLarge = () => bad(`The joined video would be larger than the ${capText(ANSWER_MAX_BYTES)} answer limit; send fewer or shorter clips`, 413);
+    try {
     for (let i = 0; i < clips.length; i++) {
       const seg = join(dir, `s${i}.ts`);
       // Each copy is held to its clip's own length and to what is left of the
@@ -364,11 +367,13 @@ export async function joinClips(input) {
         "-t", String(clips[i].seconds), "-fs", String(room + 1), "-f", "mpegts", seg], "join");
       const segBytes = (await stat(seg)).size;
       if (segBytes > room) throw tooLarge();
-      await pipeline(createReadStream(seg), createWriteStream(joined, { flags: "a" }));
+      await pipeline(createReadStream(seg), joinedOut, { end: false });
       joinedBytes += segBytes;
       await rm(seg, { force: true });
       offset += clips[i].seconds;
     }
+    } catch (e) { joinedOut.destroy(); throw e; }
+    await new Promise((resolve, reject) => { joinedOut.once("error", reject); joinedOut.end(resolve); });
 
     // 4. Captions.
     let cues = req.captions?.cues || null;
