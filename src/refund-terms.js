@@ -9,6 +9,7 @@
 // the sentence does not state.
 import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
 import { lightningAnyEnabled } from "./lightning-config.js";
+import { LIGHTNING_CLAIM_DAYS } from "./lightning-claim-window.js";
 
 /** The chain families a repayment is sent on, in the order /terms names them.
  *  Each key is a family scripts/refund-run.js familyOf() sends on. */
@@ -113,7 +114,7 @@ export function refundClauses({ gatewayBatched = false } = {}) {
     {
       id: "unused-quote",
       section: "Refunds on-chain",
-      text: `On /api/site-crawl-large, /api/funding-screener and /api/onchain-sql, an x402 exact payment or a Tempo charge settles the whole price, and when the answer is partial the share it did not read (pages never requested, pages of a scan not read, days of a walk not read) is recorded as owed to the paying wallet and repaid on chain under these refund terms. A card, ${lightningAnyEnabled() ? "a Lightning payment, " : ""}a Tempo session call or an x402 channel call keeps the full charge.`,
+      text: `On /api/site-crawl-large, /api/funding-screener and /api/onchain-sql, an x402 exact payment or a Tempo charge settles the whole price, and when the answer is partial the share it did not read (pages never requested, pages of a scan not read, days of a walk not read) is recorded as owed to the paying wallet and repaid on chain under these refund terms. A card, ${lightningAnyEnabled() ? "a bitcoin payment over Lightning, " : ""}a Tempo session call or an x402 channel call keeps the full charge.`,
       owed: true,
       repaidTo: "paying-wallet",
       repaidOn: "the-chain-it-paid-on",
@@ -148,6 +149,18 @@ export function refundClauses({ gatewayBatched = false } = {}) {
       text: "A payment whose paying wallet cannot be identified from its own settlement cannot be repaid.",
       repaid: false,
     },
+    // Only while Lightning is on (src/lightning-refunds.js: the claim route
+    // and the claim window's sweep; src/lightning-claim-window.js).
+    ...(lightningAnyEnabled() ? [{
+      id: "lightning-claim",
+      section: "Refunds on-chain",
+      text: `A bitcoin payment over Lightning names no paying wallet, so an amount owed for one is repaid in bitcoin over Lightning only once you claim it, with proof of the payment and an invoice for us to pay (POST /api/lightning/refund-claim), within ${LIGHTNING_CLAIM_DAYS} days of when it is recorded as owed. An amount not claimed within ${LIGHTNING_CLAIM_DAYS} days is held on our books as unclaimed, is never kept by us, and is handled under the unclaimed property rules below.`,
+      appliesTo: ["lightning"],
+      owed: true,
+      claimedBy: "buyer",
+      claimWithinDays: LIGHTNING_CLAIM_DAYS,
+      afterClaimWindow: "held-as-unclaimed-property",
+    }] : []),
     {
       id: "sanctions-before-repayment",
       section: "Refunds on-chain",

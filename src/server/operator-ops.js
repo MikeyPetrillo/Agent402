@@ -20,6 +20,7 @@ import { backfillBrokenPackRefunds, backfillNamedSales } from "../refund-backfil
 import { backupPlan, backupStatus, runBackup } from "../backup.js";
 import { brokenListingsSummary, indexMemoryFigures, listSuccessions, quoteProbeStatsSnapshot, revokeSuccession, warmRoutableSellerSummaries } from "../x402-index.js";
 import { containedTurnsSummary } from "../contained-turn.js";
+import { pageRenderCache } from "../page-render-cache.js";
 import { correctServerLedger, summaryOf as saleRepeatsSummary, SALES_LOCK_BUSY } from "../sale-repeats-correction.js";
 import { createMppReconciler, fetchTransfersFromFeed, fetchTransfersFromRpc } from "../mpp-reconcile.js";
 import { mppSessionSettlements, SESSION_ESCROW } from "../mpp-sessions.js";
@@ -157,7 +158,7 @@ app.get("/__operator/perf.json", (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
   // ?reset=1 clears the stall high-water mark first (the load test reads a fresh one per scenario).
   if (req.query.reset === "1") resetLoopLag();
-  res.set("Cache-Control", "no-store").json({ stateQueries: stateQueryStats(), loop: loopLagStatus(), recentStalls: recentStalls(), activeJobs: activeJobs(), inFlight: inFlightCount(), shed: shedStatus(), chainSellerViews: chainSellerViewMemo.stats(), routerPool: routerPoolStatus(), discoveryCpuSpentMs: discoveryCpuBudget.spent(), discovery: discoveryGateStatus(), discoverySnapshots: DISCOVERY_SNAPSHOTS.status(), paidPhases: paidPhaseSummary(), slowPaid: { verdict: slowPaidVerdict(3600_000, Date.now(), SERVING.slowPaidMs), recent: recentSlowPaidCalls() }, stockQuoteWarmer: quoteWarmerStatus(), containedTurns: containedTurnsSummary(), brokenListings: brokenListingsSummary(),
+  res.set("Cache-Control", "no-store").json({ stateQueries: stateQueryStats(), loop: loopLagStatus(), recentStalls: recentStalls(), activeJobs: activeJobs(), inFlight: inFlightCount(), shed: shedStatus(), chainSellerViews: chainSellerViewMemo.stats(), pageRenders: pageRenderCache.stats(), routerPool: routerPoolStatus(), discoveryCpuSpentMs: discoveryCpuBudget.spent(), discovery: discoveryGateStatus(), discoverySnapshots: DISCOVERY_SNAPSHOTS.status(), paidPhases: paidPhaseSummary(), slowPaid: { verdict: slowPaidVerdict(3600_000, Date.now(), SERVING.slowPaidMs), recent: recentSlowPaidCalls() }, stockQuoteWarmer: quoteWarmerStatus(), containedTurns: containedTurnsSummary(), brokenListings: brokenListingsSummary(),
     // Counts and labels only: the signed-receipt store's backend and its
     // stored, skipped, failed and dropped counts; the reputation pass's state;
     // the Solana facilitator split's health (null when it is not configured);
@@ -525,7 +526,7 @@ app.get("/__operator/refunds.json", async (req, res) => {
   // "sending" must be listable: a row stranded mid-send is exactly what a human
   // has to resolve, and omitting it meant ?status=sending silently returned the
   // OWED list - the stuck rows were invisible except by paging status=all.
-  const status = ["owed", "sending", "paid", "void", "blocked", "remitted", "all"].includes(String(req.query.status)) ? String(req.query.status) : "owed";
+  const status = ["owed", "sending", "paid", "void", "blocked", "remitted", "unclaimed", "all"].includes(String(req.query.status)) ? String(req.query.status) : "owed";
   res.set("Cache-Control", "no-store").json({
     totals: refundTotals(),
     status,

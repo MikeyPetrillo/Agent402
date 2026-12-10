@@ -12,13 +12,14 @@
 import { redactSecrets } from "../tools/redact.js";
 import express from "express";
 import { creditsSalesByState } from "../sales-ledger.js";
+import { creditsOpsSummary } from "../credits-ops-counts.js";
 
 export function registerOperatorCredits(app, ctx) {
 const { _credits, operatorAuthed, operatorNotFound } = ctx;
 // @inline-begin
   app.get("/__operator/credits.json", async (req, res) => {
     if (!operatorAuthed(req)) return operatorNotFound(req, res);
-    res.set("Cache-Control", "no-store").json({ ...(await _credits.status()), keyAttempts: _credits.badKeyStats(), refusalsToRefund: await _credits.refusalsToRefund(), refundRequestsOwed: await _credits.refundRequestsOwed(), fraudReviews: await _credits.fraudReviews(), disputesToReview: await _credits.disputesToReview(), salesByState: creditsSalesByState() });
+    res.set("Cache-Control", "no-store").json({ ...(await _credits.status()), keyAttempts: _credits.badKeyStats(), refusalsToRefund: await _credits.refusalsToRefund(), refundRequestsOwed: await _credits.refundRequestsOwed(), fraudReviews: await _credits.fraudReviews(), disputesToReview: await _credits.disputesToReview(), salesByState: creditsSalesByState(), counts: await creditsOpsSummary() });
   });
   // After reading a dispute's outcome in Stripe (one closed with a status
   // neither won nor lost, listed as disputesToReview): records it, lost takes

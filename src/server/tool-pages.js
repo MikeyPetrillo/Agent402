@@ -19,6 +19,7 @@ import { withTierCanonical } from "../tier-canonical.js";
 import { rasterizeSvg } from "../tools/render.js";
 import { markHtmlWithMarkdown, prefersMarkdown, sendMarkdown } from "../markdown-negotiation.js";
 import { categoryMarkdown } from "../category-markdown.js";
+import { pageRenderCache } from "../page-render-cache.js";
 
 export function registerToolPages(app, ctx) {
 const { BASE_URL, BRAND, BRAND_DEFS, BRAND_FONT_STYLE, CATALOG, POW_SLUGS, htmlCache, notFoundPage, retiredPage, serveToolMarkdown } = ctx;
@@ -34,12 +35,13 @@ app.get("/tools/category/:cat", (req, res) => {
   const asFile = /^([a-z0-9-]+)\.md$/.exec(req.params.cat);
   const cat = asFile ? asFile[1] : req.params.cat;
   if (asFile || prefersMarkdown(req)) {
-    const md = categoryMarkdown(BASE_URL, CATALOG, cat);
+    // A page rendered for a burst of reads is kept a short time (src/page-render-cache.js).
+    const md = asFile ? categoryMarkdown(BASE_URL, CATALOG, cat) : pageRenderCache.rendered(req, "markdown", `/tools/category/${cat}`, () => categoryMarkdown(BASE_URL, CATALOG, cat));
     if (md) return sendMarkdown(req, res, md, { negotiated: !asFile, mdPath: `/tools/${cat}.md`, canonical: `${BASE_URL}/tools/category/${cat}` });
     // The 404 names no part of the request: a caller-chosen value is never echoed.
     if (asFile) return res.status(404).type("text/plain").send(`No such category. The list: ${BASE_URL}/tools.md\n`);
   }
-  const html = categoryPage(BASE_URL, CATALOG, cat);
+  const html = pageRenderCache.rendered(req, "html", `/tools/category/${cat}`, () => categoryPage(BASE_URL, CATALOG, cat));
   if (!html) return notFoundPage(res, { what: "Category", href: "/tools", label: "All tools" });
   markHtmlWithMarkdown(res, `/tools/category/${cat}`, `/tools/${cat}.md`);
   htmlCache(res, 300, 900).send(html);
@@ -62,7 +64,7 @@ app.get("/tools/:slug", (req, res) => {
   const otherMethodRouted = !!CATALOG[`${tool.method === "GET" ? "POST" : "GET"} ${tool.path}`];
   // A tier variant's page names its base tier's page as canonical (src/tier-canonical.js).
   markHtmlWithMarkdown(res, `/tools/${tool.slug}`, toolMarkdownPath(tool.slug));
-  htmlCache(res, 300, 900).send(withTierCanonical(skillPackCanonical(tool.slug, toolPage(BASE_URL, tool, related, { computePayable: POW_SLUGS.has(tool.slug), powDifficulty: POW_DIFFICULTY, cacheTtl: cachePolicy?.ttl ?? null, otherMethodRouted, mpp: mppOffered() })), BASE_URL, tool.slug, (s) => tools.some((t) => t.slug === s)));
+  htmlCache(res, 300, 900).send(pageRenderCache.rendered(req, "html", `/tools/${tool.slug}`, () => withTierCanonical(skillPackCanonical(tool.slug, toolPage(BASE_URL, tool, related, { computePayable: POW_SLUGS.has(tool.slug), powDifficulty: POW_DIFFICULTY, cacheTtl: cachePolicy?.ttl ?? null, otherMethodRouted, mpp: mppOffered() })), BASE_URL, tool.slug, (s) => tools.some((t) => t.slug === s))));
 });
 // Every tool's markdown copy at /tools/<slug>/index.md: the path a tool whose
 // slug is also a category key is linked under (toolMarkdownPath), since its

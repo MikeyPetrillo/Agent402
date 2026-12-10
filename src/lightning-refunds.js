@@ -22,6 +22,14 @@
 // the row back to owed; one whose outcome is not known stays `sending` for a
 // person to check (the same rule as every other rail).
 //
+// The claim window (src/lightning-claim-window.js, stated on /terms): an owed
+// row records the last moment its buyer may claim it (claimBy). A claim after
+// it is refused (409 `refund: "unclaimed"`), and an hourly sweep moves an owed
+// row past it that nobody claimed (refundAwaitsBuyerClaim) to `unclaimed`:
+// held on our books as unclaimed property (src/refund-dormancy.js reports it),
+// never kept, never sent by a run, and read by no refund alarm word. A row
+// with a live claimed invoice is ours to send and stays owed.
+//
 // A HELD payment (its proof was refused by the region block,
 // src/lightning-hold.js) is never claimed, planned or sent: the claim answers
 // 409 `refund: "held"`, the status read says held (the refund run reads it and
@@ -32,6 +40,7 @@ import express from "express";
 import { decodeBolt11, paymentHashOfPreimage } from "./bolt11.js";
 import { isHeldRow } from "./lightning-invoices.js";
 import { l402RootKey, verifyL402Macaroon } from "./l402.js";
+import { LIGHTNING_CLAIM_DAYS } from "./lightning-claim-window.js";
 
 /** What a buyer sends as `offerProof`, by the wire it paid on. */
 export const OFFER_PROOF = Object.freeze({
@@ -59,6 +68,27 @@ export function offerProofMatches(proof, row, secret = process.env.MPP_SECRET_KE
 
 /** The answer for a held payment (a proof the region block refused): never repaid without a person's decision. */
 const HELD_BODY = (hash) => ({ error: "this payment is held and is not repaid without a person's decision", paymentHash: hash, refund: "held" });
+
+/** The answer for a claim after the claim window ended. */
+const UNCLAIMED_BODY = (hash, debt) => ({ error: `this refund was not claimed within ${LIGHTNING_CLAIM_DAYS} days; it is held on our books as unclaimed property under the unclaimed-property rules, never kept`, paymentHash: hash, refund: "unclaimed", ...claimByField(debt) });
+const claimByField = (debt) => (Number(debt?.claimBy) > 0 ? { claimBy: new Date(Number(debt.claimBy)).toISOString() } : {});
+
+/** Move owed Lightning refunds whose claim window ended, and that wait on a
+ *  claim nobody made (refundAwaitsBuyerClaim), to `unclaimed`. `pastClaim`
+ *  lists the owed rows past their claimBy ([{ id, evidence }], src/refund-ledger.js
+ *  lightningPastClaim); `markUnclaimed(id, now)` moves one. A row the claim
+ *  store does not hold, or one with a live claimed invoice or held, is left
+ *  owed. Never throws. */
+export async function sweepUnclaimedLightningRefunds({ store, pastClaim, markUnclaimed, now = Date.now() }) {
+  try {
+    const rows = pastClaim({ now }) || [];
+    if (!rows.length) return { checked: 0, moved: 0 };
+    const waiting = await refundsAwaitingClaim({ store, hashes: rows.map((r) => r.evidence), now });
+    let moved = 0;
+    for (const r of rows) if (waiting.has(String(r.evidence).toLowerCase()) && (await markUnclaimed(r.id, now)) === true) moved++;
+    return { checked: rows.length, moved };
+  } catch { return { checked: 0, moved: 0, failed: true }; }
+}
 
 /** True when an owed Lightning refund is waiting on its buyer: the payment's
  *  row is on file, not held, and carries no refund invoice the run could pay
@@ -97,6 +127,7 @@ export async function judgeRefundClaim({ preimage, offerProof, invoice }, { stor
   const debt = refundByEvidence(hash);
   if (!row || !debt) return { status: 404, body: { error: "no refund is owed for this payment", paymentHash: hash } };
   if (!offerProofMatches(offerProof, row, secret)) return { status: 403, body: { error: `offerProof must be ${ANY_OFFER_PROOF}; the preimage alone does not claim a refund`, paymentHash: hash } };
+  if (debt.status === "unclaimed" || (debt.status === "owed" && Number(debt.claimBy) > 0 && now > Number(debt.claimBy))) return { status: 409, body: UNCLAIMED_BODY(hash, debt) };
   if (debt.status !== "owed") return { status: 409, body: { error: `this refund is ${debt.status}`, paymentHash: hash, refund: debt.status } };
   const d = decodeBolt11(typeof invoice === "string" ? invoice.trim() : "");
   if (!d) return { status: 400, body: { error: "invoice must be a signed BOLT11 Lightning invoice" } };
@@ -110,7 +141,7 @@ export async function judgeRefundClaim({ preimage, offerProof, invoice }, { stor
   if (row.refundInvoice && priorLive) return { status: 409, body: { error: "a refund invoice is already on file for this payment", paymentHash: hash } };
   const saved = await store.setRefundInvoice(hash, invoice.trim(), now, { replace: !!row.refundInvoice });
   if (!saved) return { status: 409, body: { error: "a refund invoice is already on file for this payment", paymentHash: hash } };
-  return { status: 200, body: { claimed: true, paymentHash: hash, sats: row.sats, refund: "owed", note: "Refunds are sent by hand, in sats, to this invoice." } };
+  return { status: 200, body: { claimed: true, paymentHash: hash, sats: row.sats, refund: "owed", ...claimByField(debt), note: "Refunds are sent by hand, in sats, to this invoice." } };
 }
 
 /**
@@ -149,8 +180,14 @@ export async function sendLightningRefund({ id, dryRun = false, claimed: preClai
 }
 
 /** Register the claim routes and the operator send route. */
-export function mountLightningRefunds(app, { enabled = () => true, store: storeOf, walletOf, network: networkOf, refundByEvidence, listRefunds, claimRefundForSend, markRefundPaid, releaseStuckSend, operatorAuthed, operatorNotFound, limiter = null }) {
+export function mountLightningRefunds(app, { enabled = () => true, store: storeOf, walletOf, network: networkOf, refundByEvidence, listRefunds, claimRefundForSend, markRefundPaid, releaseStuckSend, operatorAuthed, operatorNotFound, limiter = null, pastClaim = null, markUnclaimed = null, sweepEveryMs = 3600_000 }) {
   const store = new Proxy({}, { get: (_t, k) => { const s = storeOf(); const v = s[k]; return typeof v === "function" ? v.bind(s) : v; } });
+  // The claim window's sweep: hourly while Lightning is on (a minute after boot first).
+  if (pastClaim && markUnclaimed && sweepEveryMs > 0) {
+    const sweep = () => { if (enabled()) sweepUnclaimedLightningRefunds({ store, pastClaim, markUnclaimed }).then((r) => { if (r.moved) console.log(`[lightning] ${r.moved} owed refund(s) past the ${LIGHTNING_CLAIM_DAYS}-day claim window moved to unclaimed`); }); };
+    setTimeout(sweep, 60_000).unref?.();
+    setInterval(sweep, sweepEveryMs).unref?.();
+  }
   app.post("/api/lightning/refund-claim", express.json({ limit: "8kb" }), async (req, res, next) => {
     if (!enabled()) return next();
     if (limiter && !limiter(req, res)) return;
@@ -169,7 +206,7 @@ export function mountLightningRefunds(app, { enabled = () => true, store: storeO
     if (isHeldRow(inv)) return res.set("Cache-Control", "no-store").json({ paymentHash: h, refund: "held", held: true, claimed: false });
     const debt = refundByEvidence(h);
     if (!debt) return res.status(404).set("Cache-Control", "no-store").json({ paymentHash: h, refund: "none" });
-    return res.set("Cache-Control", "no-store").json({ paymentHash: h, refund: debt.status, claimed: !!inv?.refundInvoice });
+    return res.set("Cache-Control", "no-store").json({ paymentHash: h, refund: debt.status, claimed: !!inv?.refundInvoice, ...(debt.status === "owed" || debt.status === "unclaimed" ? claimByField(debt) : {}) });
   });
   app.get("/__operator/lightning/held.json", async (req, res) => {
     if (!operatorAuthed(req)) return operatorNotFound(req, res);

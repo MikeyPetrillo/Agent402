@@ -18,6 +18,7 @@ import { timingSafeEqual } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { ToolIndex } from "./tool-index.js";
+import { withSellerProvidedNote } from "../../src/listing-text.js";
 import { PgToolStore, MemoryToolStore } from "./tool-store.js";
 import { migrate } from "./migrations.js";
 import { syncIndex, loadIndex } from "./sync.js";
@@ -189,7 +190,8 @@ export async function runSync() {
 
 function send(res, status, obj) {
   res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
-  res.end(JSON.stringify(obj));
+  // A plan that carries outside tools' envelopes states their note once (src/listing-text.js).
+  res.end(JSON.stringify(withSellerProvidedNote(obj)));
 }
 
 async function readJson(req) {

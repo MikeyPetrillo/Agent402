@@ -408,7 +408,8 @@ request, inside its 8-hour lifetime; a write carrying the session cookie needs S
   (`scripts/keepalive-plan.js low-water`), never under it, and the variable alone when the
   catalog cannot be read.
 - `bazaar-presence.yml` reads the CDP listing every four hours (`scripts/bazaar-presence.js`, two
-  full passes at least) and buys each route missing from every pass once per absence through
+  full passes at least; an hourly fallback cron checks only when no run has checked in 5 hours,
+  `scripts/lib/presence-fallback.js`) and buys each route missing from every pass once per absence through
   `refresh-bazaar.js` MODE=missing with an explicit slug list (`REQUIRE_SLUGS=1`); exempt kinds
   are never bought there, except a lasting-effect route on `CLEANUP_BUYS` (`scripts/lib/keepalive-plan.js`:
   browser-session, whose example opens a session and closes it in the same paid call; the buy is

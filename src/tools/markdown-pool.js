@@ -74,7 +74,7 @@ let workerPath = MARKDOWN_WORKER;
 /** Tests only: the module a worker runs (null restores the renderer's). */
 export function __setMarkdownWorkerForTest(path) { workerPath = path || MARKDOWN_WORKER; }
 
-/** What the pool does, for tests: spawned, ready, started, ended, moved (each with `at`, performance.now()). */
+/** What the pool does, for tests: spawned, ready, started, ended, moved, stopped (each with `at`, performance.now()). */
 export const markdownPoolEvents = new EventEmitter();
 const emit = (type, fields) => { if (markdownPoolEvents.listenerCount(type)) markdownPoolEvents.emit(type, { type, at: performance.now(), ...fields }); };
 
@@ -230,11 +230,21 @@ function start() {
   return worker;
 }
 
-/** A costly render past its deadline: the document is the cause. */
+/** A costly render past its deadline: the document is the cause. The
+ *  deadline is wall time; while a test listens for "stopped", the worker's
+ *  own CPU time is read before it is ended and carried on that event
+ *  (cpuMs, null when unread), so a busy host's stolen time is told apart
+ *  from the render's own. Nobody listening: ended at once, as always. */
 function stop(lane, job) {
   if (lane.job !== job) return;
+  const w = lane.worker;
+  const cpu = w && markdownPoolEvents.listenerCount("stopped") ? w.cpuUsage().then((u) => (u.user + u.system) / 1000, () => null) : null;
   settle(lane, "reject", Object.assign(new Error(`"markdown" took longer than ${RENDER_DEADLINE_MS / 1000} s to render and was stopped (long runs of unclosed emphasis or code markers, or very deep quote nesting, are the usual cause); close the markers or send the document in parts`), { statusCode: 400 }));
-  retire(lane);
+  if (cpu) {
+    clearTimeout(lane.idleTimer);
+    lane.worker = null;
+    cpu.then((cpuMs) => { emit("stopped", { lane: lane.index, job: job.id, worker: w.wid, cpuMs }); w.terminate(); });
+  } else retire(lane);
   pump();
 }
 

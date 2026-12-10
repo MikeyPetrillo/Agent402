@@ -729,7 +729,7 @@ import { CRAWL_INTERVAL_MS as REPUTATION_CRAWL_INTERVAL_MS } from "./crawl-caden
 import { partialFields, clampFields } from "./partial-answer.js";
 import { crawlSwitch } from "./crawl-switch.js";
 import { startMppCrawler, registerMppOrigin, validateOriginInput as validateMppOriginInput, mppIndexSnapshot, mppIndexServed } from "./mpp-index.js";
-import { serveSellerRow } from "./listing-text.js";
+import { serveSellerRow, sellerNoteJsonMiddleware, withSellerProvidedNote } from "./listing-text.js";
 import { startMppLeaderboard, mppLeaderboardSnapshot } from "./mpp-leaderboard.js";
 import { addBoardRefreshQuietCheck, boardRefreshStatus } from "./board-refresh-slots.js";
 import { tempoSelfRecipient, tempoDiscoveryInfo, tempoEnabled, tempoSettlementMode, tempoRefusalProblem } from "./mpp-tempo.js";
@@ -980,6 +980,7 @@ import { noteRouteAnswer, noteRoutePurchase } from "./route-conversion.js";
 import { upstreamBudgetStatus, startUpstreamBudgetSync } from "./upstream-budgets.js";
 import { flushUpstreamCallDays, upstreamCallDaysReport } from "./upstream-call-days.js";
 import { flushAnswerUsage } from "./answer-usage.js";
+import { flushCreditsOps } from "./credits-ops-counts.js";
 import { hardCapStatus, startHardCapSync } from "./upstream-hard-caps.js";
 import { b2bEnrichEnabled } from "./tools/b2b-enrich-kit.js";
 const X_DATA_TOOLS_ENABLED = xDataEnabled() ? X_DATA_TOOLS : [];
@@ -1209,6 +1210,7 @@ import { JUDGE_TOOLS, judgeEnabled } from "./tools/judge-kit.js";
 import { judgeTimingReport } from "./judge-timing.js";
 import { returningWalletEnabled, returningWalletOfferMiddleware, returningWalletStatus, configureReturningWallet } from "./returning-wallet.js";
 import { linkAttestationIntake } from "./link-identity.js";
+import { creditsKeyIntake, creditsKeyFromText } from "./credits-key-intake.js";
 import { upstreamKeyIntake, upstreamKeyTransport, upstreamKeyBound, upstreamKeyGate, upstreamKeyOtherRailRefusal, upstreamKeyListed, upstreamKeyStatus, upstreamKeyApplies, upstreamKeyPriceUsd, configureUpstreamKeys } from "./upstream-key.js";
 import { LOOP_GATE_TOOLS } from "./tools/loop-gate-kit.js";
 
@@ -1257,7 +1259,7 @@ import { withBudgetCeiling } from "./upstream-deadline.js";
 import { settleBreakerOtherLane } from "./gateway-settle-breaker.js";
 import { PAID_QUOTE_TRUST_MINUTES } from "./paid-quote-trust.js";
 import { createTempoPushDebts, startTempoHeldClaimSweep, tempoLedgerPayerPending, whenTempoLedgerPayerKnown } from "./tempo-push-debts.js";
-import { refundLedgerBackend, recordRefundOwed, claimRefundForSend, markRefundPaid, releaseStuckSend, refundByEvidence, refundsByTransaction, refundByEvidenceFresh, voidOwedOnClaim, voidOwedOnResend, noteResendAnswerSent, voidOwedForServe, reopenHeldClaim, renoteVoidRefund, renoteOwedRefund, promoteOwedToHangup, restateOwedAsHandlerFailure, receiptProvesCharge, listRefunds, refundAlarmStatus, overdueLightningEvidence, refundTotals, refundsCreatedBetween, refundLedgerFlush, owedRowsCreatedBy } from "./refund-ledger.js";
+import { refundLedgerBackend, recordRefundOwed, claimRefundForSend, markRefundPaid, releaseStuckSend, refundByEvidence, refundsByTransaction, refundByEvidenceFresh, voidOwedOnClaim, voidOwedOnResend, noteResendAnswerSent, voidOwedForServe, reopenHeldClaim, renoteVoidRefund, renoteOwedRefund, promoteOwedToHangup, restateOwedAsHandlerFailure, receiptProvesCharge, listRefunds, refundAlarmStatus, overdueLightningEvidence, lightningPastClaim, markRefundUnclaimed, refundTotals, refundsCreatedBetween, refundLedgerFlush, owedRowsCreatedBy } from "./refund-ledger.js";
 import { recordRefundOwedVerdict } from "./refund-ledger.js";
 import { refundsOwedWord } from "./refunds-owed-word.js";
 import { lastReportCutoff, unclaimedReportWordShared } from "./refund-dormancy.js";
@@ -3320,6 +3322,12 @@ if (PAYMENT_REQUIRED_COMPACT_ON) app.use(paymentRequiredCompactMiddleware());
 // percent-encoding) is rewritten to the catalog spelling first, query kept,
 // so every gate and the handler see the same path.
 let catalogPathByFold = null;
+// Every JSON answer that carries an outside seller's own words (a
+// `sellerProvided` envelope on any row) states the fixed note once, at its top
+// level, as `sellerProvidedNote` (src/listing-text.js withSellerProvidedNote,
+// scripts/test-seller-provided-envelope.js);
+// each envelope keeps `untrusted: true` and no note of its own.
+app.use(sellerNoteJsonMiddleware());
 // The MCP connector's loopback marker is read and removed before anything
 // else (src/mcp-loopback.js): a client-sent one is dropped, a genuine one is
 // remembered on the request and its secret never reaches a handler.
@@ -3333,6 +3341,10 @@ app.use(upstreamKeyIntake());
 // request next while LINK_IDENTITY_PERK is on, before any payment gate reads
 // Authorization as its credential (src/link-identity.js). Off, nothing moves.
 app.use(linkAttestationIntake());
+// A credits key sent with stray whitespace or quotes around it is rewritten
+// to its one canonical header next, so every reader below judges the same
+// key (src/credits-key-intake.js); any other Authorization is left as sent.
+app.use(creditsKeyIntake());
 // The connector's internal x402 twins (src/mcp-x402-routes.js): a marked
 // loopback request to /__mcp-x402/<slug> is rewritten to the tool's own path
 // here, before every gate, so it runs the HTTP route's chain; any other
@@ -6245,7 +6257,7 @@ if (_credits) {
     res.set("Cache-Control", "no-store");
     { const rl = creditsRevokeLimiter.check(clientIp(req)); if (rl.limited) { res.set("Retry-After", String(Math.max(1, Math.ceil(Number(rl.retryAfterSeconds) || 60)))); return res.status(429).json({ status: "rate_limited", error: "Too many requests, please slow down." }); } }
     const auth = String(req.headers.authorization || "");
-    const key = /^Bearer a402_/.test(auth) ? auth.slice(7).trim() : typeof req.body?.key === "string" ? req.body.key.trim() : "";
+    const key = /^Bearer a402_/.test(auth) ? auth.slice(7).trim() : creditsKeyFromText(req.body?.key);
     try { res.json(await _credits.revokeByKey(key)); }
     catch (e) { console.warn("[credits] revoke failed:", redactSecrets(String(e?.message || e)).slice(0, 200)); res.status(503).json({ status: "error", error: "Could not take the request right now. Retry shortly." }); }
   });
@@ -7005,7 +7017,7 @@ registerOperatorIndex(app, { BASE_URL, operatorAuthed, operatorDossier, operator
 // Lightning refunds in sats on the buyer's claim (src/lightning-refunds.js).
 // Registered on the app itself (the operator route list reads it); each
 // route passes to the not-found answer while the rail is off.
-mountLightningRefunds(app, { enabled: () => !!LIGHTNING_RAIL, store: () => lightningInvoices(), walletOf: () => lightningRefundWallet(), network: () => lightningNetwork(), refundByEvidence, listRefunds, claimRefundForSend, markRefundPaid, releaseStuckSend, operatorAuthed, operatorNotFound });
+mountLightningRefunds(app, { enabled: () => !!LIGHTNING_RAIL, store: () => lightningInvoices(), walletOf: () => lightningRefundWallet(), network: () => lightningNetwork(), refundByEvidence, listRefunds, claimRefundForSend, markRefundPaid, releaseStuckSend, operatorAuthed, operatorNotFound, pastClaim: lightningPastClaim, markUnclaimed: markRefundUnclaimed });
 app.get("/__operator/ledger-sync.json", async (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
   if (operatorHeavyLimited(req, res)) return;
@@ -9845,9 +9857,11 @@ app.get("/openapi.json", (req, res) => {
 });
 app.get("/tools", (req, res) => {
   // An agent that prefers markdown is answered the markdown catalog index (/tools.md).
-  if (prefersMarkdown(req)) return sendMarkdown(req, res, categoriesMarkdownIndex(BASE_URL, CATALOG), { negotiated: true, pagePath: "/tools", canonical: `${BASE_URL}/tools` });
+  // A page rendered for a burst of reads is kept a short time; a request with
+  // a query string (pay, phone) is rendered for itself (src/page-render-cache.js).
+  if (prefersMarkdown(req)) return sendMarkdown(req, res, pageRenderCache.rendered(req, "markdown", "/tools", () => categoriesMarkdownIndex(BASE_URL, CATALOG)), { negotiated: true, pagePath: "/tools", canonical: `${BASE_URL}/tools` });
   markHtmlWithMarkdown(res, "/tools");
-  htmlCache(res, 300, 900).send(ledgerCatalogPage(BASE_URL, CATALOG, SKILL_PACKS, { pay: typeof req.query.pay === "string" ? req.query.pay : undefined, phone: typeof req.query.phone === "string" ? req.query.phone : undefined }));
+  htmlCache(res, 300, 900).send(pageRenderCache.rendered(req, "html", "/tools", () => ledgerCatalogPage(BASE_URL, CATALOG, SKILL_PACKS, { pay: typeof req.query.pay === "string" ? req.query.pay : undefined, phone: typeof req.query.phone === "string" ? req.query.phone : undefined })));
 });
 // One markdown catalog per category (/tools/<category>.md, also at
 // /tools/category/<category>.md beside the category page): each tool's route,
@@ -12797,6 +12811,7 @@ import { registerSocialCards } from "./server/social-cards.js";
 import { registerToolPages } from "./server/tool-pages.js";
 import { toolMarkdownServer } from "./tool-markdown.js";
 import { markHtmlWithMarkdown, prefersMarkdown, sendMarkdown } from "./markdown-negotiation.js";
+import { pageRenderCache } from "./page-render-cache.js";
 import { registerRailReports } from "./server/rail-reports.js";
 if (!FREE_MODE) {
   try {
@@ -13848,7 +13863,9 @@ for (const tool of ALL_KIT) {
       // the sale row at finish; never on streamed or binary responses.
       // Recognised request-shape fields the tool did not apply ride out as
       // `ignoredParams` on a copy; the cached `result` above stays caller-neutral.
-      const body = withIgnoredParams(result, req);
+      // The seller note is added here, before the digest, so the digest is of
+      // the bytes sent (the res.json hook then returns the answer as given).
+      const body = withSellerProvidedNote(withIgnoredParams(result, req));
       try { if (body && typeof body === "object") req.__responseSha256 = createHash("sha256").update(JSON.stringify(body), "utf8").digest("hex"); } catch { /* digest is best-effort */ }
       res.json(body);
     } catch (err) {
@@ -14568,7 +14585,7 @@ let drainDeadlineMs = DRAIN_DEADLINE_MS;
 // reads held; the flush round below waits on that write with the others.
 let boardSaveAtDrain = false;
 function flushStateQueues({ timeoutMs = 10_000 } = {}) {
-  const flushes = [() => TRAFFIC.flush(), salesLedgerFlush, refundLedgerFlush, flushSanctionsEvents, flushPaymentRefusals, flushJournals, statsFlush, statusStoreFlush, economyHistoryFlush, powReplayFlush, () => boardSaveAtDrain, () => Promise.all([flushSqlQueryStats(), flushXSearchStats(), flushDiscoveryRefusals(), flushSolanaActivityStore({ max: 100 }), flushEvmActivityStore({ max: 100 }), flushUpstreamCallDays(), flushAnswerUsage()]).then(() => flushJsonDocuments({ timeoutMs }))]
+  const flushes = [() => TRAFFIC.flush(), salesLedgerFlush, refundLedgerFlush, flushSanctionsEvents, flushPaymentRefusals, flushJournals, statsFlush, statusStoreFlush, economyHistoryFlush, powReplayFlush, () => boardSaveAtDrain, () => Promise.all([flushSqlQueryStats(), flushXSearchStats(), flushDiscoveryRefusals(), flushSolanaActivityStore({ max: 100 }), flushEvmActivityStore({ max: 100 }), flushUpstreamCallDays(), flushAnswerUsage(), flushCreditsOps()]).then(() => flushJsonDocuments({ timeoutMs }))]
     .map((fn) => { try { return Promise.resolve(fn()); } catch (e) { return Promise.reject(e); } });
   let timer;
   const deadline = new Promise((resolve) => { timer = setTimeout(resolve, timeoutMs); timer.unref?.(); });

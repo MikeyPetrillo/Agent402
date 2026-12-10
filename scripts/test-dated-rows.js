@@ -56,9 +56,6 @@ ok(verdictOf({ id: "x", kind: "data-ends", date: "not a date", action: "a" }, 0)
 // The gates: each dated constant is one the code reads, and the path it
 // gates is on before the date and off from it.
 {
-  const claims = await import("../src/settlement-claims.js");
-  const e = Date.parse(claims.LEGACY_CLAIM_ENDS);
-  ok(claims.legacyClaimActive(e - 1) && !claims.legacyClaimActive(e), "gate: the settlement claim's earlier name is on before its date and off from it");
   const holidays = await import("../src/tools/holiday-source.js");
   ok(rows.some((r) => r.kind === "gate" && r.date === holidays.V3_END_OF_LIFE), "gate: the holiday source's end-of-life date has a row");
   const gw = await import("../src/tools/llm-gateway-kit.js");

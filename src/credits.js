@@ -309,6 +309,8 @@ export function noteEvent(rec, ev, at = Date.now()) {
 // across it (src/credits-figures.js, which the copy stating it reads).
 import { LOW_BALANCE_MICRO, REVEAL_KEEP_MS } from "./credits-figures.js";
 import { responseOn } from "./response-events.js";
+import { MALFORMED_KEY_MESSAGE } from "./credits-key-intake.js";
+import { noteCreditsOps } from "./credits-ops-counts.js";
 export { REVEAL_KEEP_MS };
 // How often expired reveals are deleted even when nothing reads them. A
 // sealed key lapses one interval before REVEAL_KEEP_MS, so the sweep has
@@ -1074,6 +1076,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       cancel_url: returnTo?.cancel || `${baseUrl}/credits?canceled=1`,
       payment_intent_data: { description: `Agent402 credits ${p.label}`, metadata: guard.piMetadata },
     });
+    noteCreditsOps("checkoutsStarted");
     return { id: session.id, url: session.url };
   }
 
@@ -1750,6 +1753,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     }
     // The sale is booked at what was paid (0 under a code that took it all).
     try { onLoad?.({ sessionId, pack: packKey, priceUsd: paidCents / 100, keyId, paymentIntent, billing, taxStatus: taxStatusOf(rec), source: cleanSaleSource(session.metadata?.source) }); } catch { /* accounting never breaks minting */ }
+    noteCreditsOps("checkoutsCompleted");
     await warnedAfterIssue(paymentIntent);
     if (email) {
       sendEmail({ to: email, subject: "Your Agent402 credits key",
@@ -1863,6 +1867,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     }
     if (out?.dup) return claimedAnswer(await readRec(hash), sessionId);
     try { onLoad?.({ sessionId, pack: packKey, priceUsd: paidCents / 100, keyId, paymentIntent, billing: billingOf(session, buyer), taxStatus: taxCents ? "collected" : taxStatusOf({ taxIdStatus }) }); } catch { /* accounting never breaks a top-up */ }
+    noteCreditsOps("checkoutsCompleted");
     await warnedAfterIssue(paymentIntent);
     const rec = await readRec(hash);
     receipt({ kind: "topup", email: out.email, keyId, cents: paidCents, balanceMicro: out.balanceMicro, paymentIntent, sessionId });
@@ -1908,6 +1913,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       cancel_url: `${baseUrl}/credits/account`,
       payment_intent_data: { description: `Agent402 credits top-up ${p.label}`, metadata: guard.piMetadata },
     });
+    noteCreditsOps("checkoutsStarted");
     return { id: session.id, url: session.url };
   }
 
@@ -3154,6 +3160,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     // After the hold: the refusal, or the settle-on-finish wiring.
     const arm = (req, res, next, a, item, heldShared = false) => {
       if (!a.ok) {
+        if (a.reason === "daily_cap") noteCreditsOps("dailyCapRefusals");
         // Only a failed lookup is slowed; a key that works is never refused here.
         // A connector grant names its key by id from the connector itself, never
         // a guessed key, so its refusal is not a failed lookup of this client.
@@ -3181,7 +3188,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
           : a.reason === "frozen" ? "This credits balance is on hold while a payment that loaded it is reviewed, so it cannot pay for calls right now."
           : a.reason === "unknown" ? "Unknown credits key." : a.reason === "disabled" ? "This credits key is disabled."
           : a.reason === "over_call_limit" ? `This call costs $${item.priceUsd}, above the $${a.limitUsd} per-call limit set on this balance. Change it from the balance page.`
-          : a.reason === "over_daily_limit" ? `This call would pass the $${a.limitUsd} daily limit set on this balance. It resets at 00:00 UTC; change it from the balance page.` : "Malformed credits key.";
+          : a.reason === "over_daily_limit" ? `This call would pass the $${a.limitUsd} daily limit set on this balance. It resets at 00:00 UTC; change it from the balance page.` : MALFORMED_KEY_MESSAGE;
         return res.status(402).json({ error: said, reason: a.reason, balanceUsd: a.balanceUsd ?? null, priceUsd: item.priceUsd, ...(a.limitUsd != null ? { limitUsd: a.limitUsd } : {}), ...(a.reason === "daily_cap" ? { capUsd: a.capUsd, spentTodayUsd: a.spentTodayUsd } : {}), ...creditsTopupFields(baseUrl) });
       }
       // Accepted: the x402 dispatcher is bypassed for this request, so any

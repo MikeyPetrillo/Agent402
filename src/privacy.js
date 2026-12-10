@@ -168,7 +168,7 @@ export function privacyPage(baseUrl) {
 <section>
 <div class="pv-eyebrow">$ GET /privacy</div>
 <h1 class="pv-h1">Privacy policy</h1>
-<p class="pv-updated">Agent402 (agent402.tools) - last updated 2026-12-09.</p>
+<p class="pv-updated">Agent402 (agent402.tools) - last updated 2026-12-10.</p>
 <!--lg-top-->
 </section>
 
@@ -353,10 +353,10 @@ so every claim below is verifiable in code.</p>
   Requests reach our server through Cloudflare, which adds headers locating the visitor from the IP address
   (country, region, city and approximate coordinates); we read only ${geoBlockOn ? `the country and the region, to
   refuse requests from the countries and regions we do not serve (see the terms)${modelRegions ? ", to leave out an AI model its provider does not offer there or refuse a call that needs it (counted by country, in memory only)" : ""}, ${personalWhereClause()}for the tax record each
-  sale keeps (see On-chain payments) and, for the analytics choice above, the country. Apart from that tax record${lightningAnyEnabled() ? " and a Lightning payment's record" : ""} we do not store or log any of them, with one exception: a request refused from a region
+  sale keeps (see On-chain payments) and, for the analytics choice above, the country. Apart from that tax record${lightningAnyEnabled() ? " and the record of a bitcoin payment over Lightning" : ""} we do not store or log any of them, with one exception: a request refused from a region
   under U.S. sanctions that carried a payment keeps the country or region code as the reason it was refused, in an
   hourly count, or, when it named a transfer already sent whose sender the chain shows, with that sender (see
-  Retention).` : modelRegions ? `the country and the region, to leave out an AI model its provider does not offer there or refuse a call that needs it (counted by country, in memory only), ${personalWhereClause()}for the tax record each sale keeps (see On-chain payments) and, for the analytics choice above, the country. Apart from that tax record${lightningAnyEnabled() ? " and a Lightning payment's record" : ""} we do not store or log them.` : `the country and the region, ${personalWhereClause()}for the tax record each sale keeps (see On-chain payments) and, for the analytics choice above, the country. Apart from that tax record${lightningAnyEnabled() ? " and a Lightning payment's record" : ""} we do not store or log them.`}
+  Retention).` : modelRegions ? `the country and the region, to leave out an AI model its provider does not offer there or refuse a call that needs it (counted by country, in memory only), ${personalWhereClause()}for the tax record each sale keeps (see On-chain payments) and, for the analytics choice above, the country. Apart from that tax record${lightningAnyEnabled() ? " and the record of a bitcoin payment over Lightning" : ""} we do not store or log them.` : `the country and the region, ${personalWhereClause()}for the tax record each sale keeps (see On-chain payments) and, for the analytics choice above, the country. Apart from that tax record${lightningAnyEnabled() ? " and the record of a bitcoin payment over Lightning" : ""} we do not store or log them.`}
   The tollbooth waitlist form is closed, and every record it collected has been deleted from our
   database; those records were never part of our offsite backups.</li>
   <li><b>AI gateway inputs.</b> Prompts and inputs sent to the <code>/v1</code> endpoints (chat in the
@@ -697,7 +697,8 @@ us, we keep a private record for a person to review: the route, the paying walle
 address the request came from, the time, the settlement transaction if any, and the request's text and any
 link it named (no image or other media is kept). The record is kept for one year, or one year from a report
 we make, and the wallet on a reported record is blocked. Requests
-and abuse reports: <a href="mailto:help@agent402.tools">help@agent402.tools</a>.</p>
+and abuse reports: <a href="mailto:help@agent402.tools">help@agent402.tools</a>. Report child sexual exploitation to
+<a href="mailto:safety@agent402.tools">safety@agent402.tools</a>.</p>
 
 <h2 id="contact">Operator &amp; contact</h2>
 <p>Agent402.Tools is operated by <strong><a href="https://havok.holdings" rel="noopener">${LEGAL_ENTITY_NAME}</a></strong> (formerly ${FORMER_LEGAL_NAME}). Contact: <a href="mailto:help@agent402.tools">help@agent402.tools</a>,

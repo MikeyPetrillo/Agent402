@@ -272,7 +272,7 @@ t node scripts/test-leaderboard-page.js
 # MPP index self-serve registration + snapshot honesty tests (offline)
 t node scripts/test-mpp-index.js
 
-# @step 3: Offline suites (47 scripts, one process each)
+# @step 3: Offline suites (48 scripts, one process each)
 # Ledger-backed rail transfers (empty ledger must fall back, never render zero)
 t node scripts/test-ledger-recent.js
 # The shared HTML escapers escape the single quote; leaderboard notes are escaped per note
@@ -326,6 +326,8 @@ t node scripts/test-revenue-daily.js
 # New-tool coverage lock (The 500 slugs swept by test-all; canary leg prices honest — offline)
 t node scripts/test-canary-coverage.js
 t node scripts/test-canary-refusal-classify.js
+# Paid canary Tempo leg: a credential the public RPC refuses by HTTP status is retried on a longer ladder; any other error keeps its one retry, and a refusal that outlasts the ladder still fails the leg (offline)
+t node scripts/test-canary-tempo-credential.js
 # Self-listing exclusion (crawled agent402.tools origin never appears as an "external" seller — offline)
 t node scripts/test-self-listing-exclusion.js
 # OCR crash containment (A402-10 malformed image returns clean error, no uncaughtException — tesseract worker)
@@ -365,7 +367,7 @@ t node scripts/test-tempo-gas-sponsorship.js
 # Tempo buyer: a minted credential must move exactly the capped quote to the checked recipient, refused before it is sent; our paying scripts sign tempo/charge under the per-call
 t node scripts/test-tempo-credential-check.js
 
-# @step 4: Offline suites (51 scripts, one process each)
+# @step 4: Offline suites (52 scripts, one process each)
 # MPP leaderboard (live-offer recipients via mppx codec, one batched Tempo getLogs per chunk, grouping/ranking/priming, split-on-error + stale-keeps-previous, page badges - offline)
 t node scripts/test-mpp-leaderboard.js
 # Agent-kit tests (token-count, text-chunk, json-validate, jsonl)
@@ -438,6 +440,8 @@ t node scripts/test-adapter-catalog-tools.js
 t node scripts/test-package-types.js
 # Package renames: each new name at its version, each earlier name's forwarding release exports the same names and warns once, no published name carries another party's mark, the publish job orders them (offline)
 t node scripts/test-package-renames.js
+# OpenClaw trust verdict: the reasons the real-install test accepts per install source (an archive install read origin-path from 2026.12.6), with controls that every other reason fails (offline)
+t node scripts/test-openclaw-trust-verdict.js
 # Published packages against their registries: a repo version the registry lacks fails on main without its release tag or a publish run (warns elsewhere); every agent402-client floor is at the supported client (bounded reads; an unread registry is not measured)
 t node scripts/test-package-registry-sync.js
 t node scripts/test-pack-copy-retired.js
