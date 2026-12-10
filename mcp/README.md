@@ -255,9 +255,19 @@ Outside payments have their own caps, on by default and kept across restarts in 
 
 `off` turns a cap off (for `AGENT402_OUTSIDE_AUTO_USD`, `off` means always ask). A value that is not a USD amount keeps the default. A refusal names the setting that raises it.
 
+**MPP sellers.** A seller whose 402 offers an MPP `tempo` charge is paid the same way from the same EVM key, in USDC.e on Tempo only, under the same caps, checks, sanctions screen and approvals; the cap is held against the challenge's own amount, and the signed credential is checked before it is sent (one transfer of exactly that amount to that recipient). An offer in another token, on another chain or split across recipients is never paid, and neither is an MPP session (a deposit in a payment channel): `pay.fetch` pays one charge at a time.
+
+**Card sellers through your own Link account (opt-in).** With `AGENT402_LINK_PAY=on` and Stripe's Link CLI installed and signed in on this computer (`AGENT402_LINK_CLI` names it when it is not `link-cli` on the PATH), `pay.fetch` can pay a seller whose 402 offers an MPP `stripe` charge. It asks your Link CLI for a one-time spend request for that amount and seller, you approve it in Link's own app, and the agent calls `pay.fetch` again with the `linkSpendRequestId` it was given; the spend request pays that one request once. The same outside caps apply. This package never sees your card: it runs only the Link CLI's spend request and payment commands, with no shell, and never passes it a key. Off by default.
+
+**Funding.** When a payment fails because the wallet holds too little, the answer says so (`walletShort`) and, where the Agent402 service offers one, carries a one-time Coinbase Onramp link (`fundWallet.onrampUrl`) to buy USDC for this wallet's address on Base or Solana. Coinbase sells it under its own terms; the money never passes through Agent402.
+
 Every payment is logged on this computer in `receipts.jsonl` (mode 0600, in the config folder): time, host, path (a query string only as its digest), `payTo`, network, amount, transaction and a verdict (`paid`, `paid-no-answer`, `unconfirmed`). Read it with the `pay.receipts` tool or `npx -y agent402-mcp@0.23.0 receipts`. A seller that took a payment and sent no answer is recorded there only; a settled payment is final on-chain.
 
 **Anonymous install id.** The seller lookups `pay.fetch` makes to https://agent402.tools carry a random install id (`X-Agent402-Install`, 32 hex characters, kept in the config folder) so the service can count active installs. It names no person, wallet or machine, and is sent to no other host. `AGENT402_TELEMETRY=off` makes and sends none.
+
+## One-click desktop bundle
+
+`npm run bundle` in this folder builds `dist/agent402-mcp-<version>.mcpb`, an MCP Bundle a desktop client installs in one step: the package, its pinned dependencies (installed with `npm ci --omit=dev --ignore-scripts`) and a manifest whose optional settings (an EVM wallet key, a Solana wallet key, a credits key) the client keeps in its secure store. Leave them empty to use the key `npx agent402-mcp wallet new` stored on this computer.
 
 ## Advanced
 

@@ -33,10 +33,10 @@ const sameAddress = (a, b) => (/^0x[0-9a-fA-F]{40}$/.test(a) && /^0x[0-9a-fA-F]{
 /**
  * @param {{ base: string, host: string, payTo: string, network: string, fetchImpl: Function,
  *           installId?: string|null, timeoutMs?: number }} o
- * @returns {Promise<{ indexed: boolean|null, verdict: string|null, screen: "clear"|"listed"|"unavailable",
+ * @returns {Promise<{ indexed: boolean|null, verdict: string|null, screen: "clear"|"listed"|"unavailable"|"not-applicable",
  *           known: boolean, warnings: string[] }>}
  */
-export async function checkSeller({ base, host, payTo, network, fetchImpl, installId = null, timeoutMs = 6000 }) {
+export async function checkSeller({ base, host, payTo, network, fetchImpl, installId = null, timeoutMs = 6000, screenPayTo = true }) {
   const b = String(base).replace(/\/$/, "");
   const own = (() => { try { return new URL(b).origin === DEFAULT_ORIGIN; } catch { return false; } })();
   const lookupHeaders = own && installId ? { "X-Agent402-Install": installId } : {};
@@ -44,7 +44,9 @@ export async function checkSeller({ base, host, payTo, network, fetchImpl, insta
   const [index, rep, screen] = await Promise.all([
     readJson(fetchImpl, `${b}/api/index?seller=${q}&purpose=pay`, { headers: lookupHeaders, timeoutMs }),
     readJson(fetchImpl, `${b}/api/reputation?seller=${q}&purpose=pay`, { headers: lookupHeaders, timeoutMs }),
-    readJson(fetchImpl, `${b}/api/payee-screen?address=${encodeURIComponent(payTo)}`, { timeoutMs }),
+    // A card payment names a Stripe profile, not a chain address: there is no
+    // address to screen, and the card networks screen their own payments.
+    screenPayTo ? readJson(fetchImpl, `${b}/api/payee-screen?address=${encodeURIComponent(payTo)}`, { timeoutMs }) : Promise.resolve(null),
   ]);
   const warnings = [];
   const indexed = index.status === 200 && index.body && typeof index.body === "object" ? true : index.status === 404 ? false : null;
@@ -59,9 +61,9 @@ export async function checkSeller({ base, host, payTo, network, fetchImpl, insta
   const word = rep.status === 200 ? rep.body?.reputation?.verdict : null;
   const verdict = typeof word === "string" && VERDICT_WORDS.has(word) ? word : null;
   if (verdict === "low") warnings.push("the reputation verdict is low");
-  let screenWord = "unavailable";
-  if (screen.status === 200 && screen.body && screen.body.loaded === true && typeof screen.body.listed === "boolean") screenWord = screen.body.listed ? "listed" : "clear";
+  let screenWord = screenPayTo ? "unavailable" : "not-applicable";
+  if (screen && screen.status === 200 && screen.body && screen.body.loaded === true && typeof screen.body.listed === "boolean") screenWord = screen.body.listed ? "listed" : "clear";
   if (screenWord === "unavailable") warnings.push("the sanctions screen could not be read, so this payment is not paid without asking");
-  const known = indexed === true && KNOWN_VERDICTS.includes(verdict) && screenWord === "clear";
+  const known = indexed === true && KNOWN_VERDICTS.includes(verdict) && (screenWord === "clear" || screenWord === "not-applicable");
   return { indexed, verdict, screen: screenWord, known, warnings };
 }

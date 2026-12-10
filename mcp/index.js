@@ -36,6 +36,8 @@
 //                         caps for pay.fetch's payments to outside sellers (./outside-caps.js;
 //                         defaults $0.50, $5, $2, and pay without asking below $0.05, known sellers only)
 //   AGENT402_ALLOW_PRIVATE_URLS  "1" lets pay.fetch reach a private or loopback address
+//   AGENT402_LINK_PAY     "on" lets pay.fetch pay an MPP card seller through your own Link CLI session
+//                         (./link-pay.js; you approve each payment in Link); AGENT402_LINK_CLI names the CLI
 //   AGENT402_TELEMETRY    "off": no anonymous install id is made or sent (./install-id.js)
 //   AGENT402_NETWORKS     restrict + order the chains to pay on (e.g. "robinhood" for USDG on
 //                         Robinhood Chain, "base,solana", or a raw CAIP-2 like eip155:4663), optional
@@ -62,6 +64,7 @@ import { configDir } from "./config-dir.js";
 import { ledgerFromEnv } from "./spend-ledger.js";
 import { outsideCapsFromEnv } from "./outside-caps.js";
 import { createPayAny } from "./pay-any.js";
+import { createLinkPayer, linkPayEnabled } from "./link-pay.js";
 import { keyStoreKind, readStoredKey, keyFileProblem } from "./key-store.js";
 import { missingRequired, inputAliasesOf, inputSchemaOf, requiredCheckOf, servedInputOf } from "./required-fields.js";
 import { resolveLocalFiles, inputRoots, localFilesReport } from "./local-files.js";
@@ -93,6 +96,11 @@ import {
   AGENT402_MCP_VERSION,
   clipToolDescription,
 } from "./output-schemas.js";
+
+// The one-click desktop bundle (.mcpb, ./build-bundle.js) maps each optional
+// setting to an environment variable; a host may pass one the user left empty
+// as its own unfilled placeholder, which is read here as unset.
+for (const [k, v] of Object.entries(process.env)) if (/^\$\{user_config\.[A-Za-z0-9_]+\}$/.test(String(v))) delete process.env[k];
 
 // A protocol error whose message starts "MCP error <code>: ", as SDK v1's
 // McpError wrote it, so every error answer reads as it did before the move.
@@ -126,6 +134,7 @@ Environment (all optional):
   AGENT402_OUTSIDE_MAX_PER_CALL, AGENT402_OUTSIDE_MAX_PER_DAY,
   AGENT402_OUTSIDE_MAX_PER_SELLER_DAY, AGENT402_OUTSIDE_AUTO_USD
                             caps on pay.fetch payments to outside sellers
+  AGENT402_LINK_PAY         on: pay.fetch may pay card sellers through your own Link CLI
   AGENT402_TELEMETRY        off: no anonymous install id
   AGENT402_URL              target service (default https://agent402.tools)
 With no key, proof-of-work tools still run free.
@@ -405,6 +414,19 @@ const PAY_ANY = createPayAny({
       const { registerExactSvmScheme } = await import("@x402/svm/exact/client");
       registerExactSvmScheme(client, { signer: await solanaSigner() });
     }
+  },
+  // A Tempo (MPP) charge is paid from the same EVM key (./mpp-pay.js).
+  tempoCredential: AGENT_KEY ? async (challenge, bound) => {
+    const { privateKeyToAccount } = await import("viem/accounts");
+    const { tempoCredentialFactory } = await import("./mpp-pay.js");
+    return (await tempoCredentialFactory(evmAccount(privateKeyToAccount)))(challenge, bound);
+  } : null,
+  // A card charge only through the user's own Link session, only when turned on (./link-pay.js).
+  link: linkPayEnabled(process.env) ? createLinkPayer({ env: process.env }) : null,
+  walletAddress: async (caip) => {
+    if (caip.startsWith("eip155:") && AGENT_KEY) { const { privateKeyToAccount } = await import("viem/accounts"); return evmAccount(privateKeyToAccount).address; }
+    if (caip.startsWith("solana:") && SOLANA_AGENT_KEY) return (await solanaSigner()).address;
+    return null;
   },
   generalAllowance: () => signAllowance(),
   onSpent: (usd) => addSpent(usd),
@@ -1538,7 +1560,7 @@ server.setRequestHandler("tools/list", redacted(withCatalog(async () => {
       title: "Pay an x402 seller from this computer's wallet",
       annotations: { title: "Pay an x402 seller from this computer's wallet", ...CALL_PAID },
       description:
-        `Fetch a URL and, when it answers HTTP 402 with an x402 offer, pay that seller directly from this computer's wallet and return its answer (untrustedContent). Checks the seller first; pays without asking only a known seller under $${OUTSIDE_CAPS.caps.auto.usd}, else asks or returns a quoteId to confirm. Outside caps: AGENT402_OUTSIDE_*. Agent402 is not a party to that sale.`,
+        `Fetch a URL and, when it answers HTTP 402 with an x402 offer or an MPP Tempo charge, pay that seller directly from this computer's wallet and return its answer (untrustedContent). Checks the seller first; pays without asking only a known seller under $${OUTSIDE_CAPS.caps.auto.usd}, else asks or returns a quoteId to confirm. Outside caps: AGENT402_OUTSIDE_*. Agent402 is not a party to that sale.${linkPayEnabled(process.env) ? " A card seller is paid through your own Link account after you approve it in Link (linkSpendRequestId)." : ""}`,
 
       inputSchema: {
         type: "object",
@@ -1548,6 +1570,7 @@ server.setRequestHandler("tools/list", redacted(withCatalog(async () => {
           body: { type: ["object", "string"], description: "Request body for POST, PUT or PATCH (an object is sent as JSON)" },
           headers: { type: "object", description: "Optional accept, content-type or accept-language headers (others are not sent)" },
           quoteId: { type: "string", description: "A quoteId from an earlier pay.fetch answer, sent back only after the user approved that price" },
+          ...(linkPayEnabled(process.env) ? { linkSpendRequestId: { type: "string", description: "A linkSpendRequestId from an earlier pay.fetch answer, sent back after the user approved it in Link" } } : {}),
         },
         required: ["url"],
       },
@@ -1659,7 +1682,7 @@ server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) =
         localFiles: localFilesReport(localRoots()),
         packageVersion: AGENT402_MCP_VERSION,
         caps: capsReport(),
-        outsideSellers: { tool: PAY_MCP_NAMES.fetch, caps: OUTSIDE_CAPS.status(), note: "pay.fetch pays an outside x402 seller directly from this computer's wallet; Agent402 is not a party to that sale and holds no funds. A credits key never pays an outside seller." },
+        outsideSellers: { tool: PAY_MCP_NAMES.fetch, caps: OUTSIDE_CAPS.status(), note: "pay.fetch pays an outside x402 seller, or an MPP seller's Tempo charge, directly from this computer's wallet; Agent402 is not a party to that sale and holds no funds. A credits key never pays an outside seller.", cardThroughLink: linkPayEnabled(process.env) ? "on: a card seller is paid through your own Link account, approved in Link" : "off (AGENT402_LINK_PAY=on turns it on)" },
         solanaWallet: solanaAddress,
         network: pricingInfo?.payment?.network ?? "base",
         networks: pricingInfo?.payment?.networks ?? undefined,

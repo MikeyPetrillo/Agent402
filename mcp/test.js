@@ -78,6 +78,10 @@ await import("./test-help.js");
 await import("./test-spend-race.js");
 // 0-pay) pay.fetch pays outside x402 sellers under their own caps (./test-pay-any.js).
 await import("./test-pay-any.js");
+// 0-mpp) pay.fetch pays MPP Tempo charges, card charges through Link (opt-in), and links funding when short (./test-pay-mpp.js).
+await import("./test-pay-mpp.js");
+// 0-bundle) the one-click desktop bundle and its manifest (./test-bundle.js).
+await import("./test-bundle.js");
 // 0-sellers) sellers.list screens seller-written names (./test-seller-text.js).
 await import("./test-seller-text.js");
 // 0-files) local image files as tool input (./test-local-files.js).
