@@ -363,6 +363,21 @@ const ctxOf = (pay) => ({ paymentPayload: pay.payload, requirements: pay.accepte
   ok(waiver.chargeWaived(crf.req) === false && !fca.allowanceServed(crf.req), "control: a failed credits call is not waived (the rail releases it as a failure)");
   await m.finishSponsoredFirstCall(crf.req, { store });
   ok(waiver.chargeWaived(plainReq({ creditsSettled: true, creditsKeyId: "0a0b0c0d0e11" }).req) === false, "control: a call holding no sponsored grant is never waived");
+  // The close heard BEFORE the credits gate decides: it decides the waiver by
+  // the same rule, so the gate's later read still takes nothing.
+  const early = plainReq({ creditsSettled: true, creditsKeyId: "0a0b0c0d0e12" });
+  await claimOn(early);
+  early.res.json({ ok: 1 });
+  const committed = () => store.snapshot().campaigns[Object.keys(store.snapshot().campaigns)[0]].committedMicro;
+  const b2 = committed();
+  await m.finishSponsoredFirstCall(early.req, { store });
+  ok(waiver.chargeWaived(early.req) === true && fca.allowanceServed(early.req) && committed() === b2 + 3_000, "a credits 200 whose sponsored close runs first is still waived for the gate, and the budget is drawn");
+  const earlyFail = plainReq({ creditsSettled: true, creditsKeyId: "0a0b0c0d0e13" });
+  await claimOn(earlyFail);
+  earlyFail.res.statusCode = 502;
+  const b3 = committed();
+  await m.finishSponsoredFirstCall(earlyFail.req, { store });
+  ok(waiver.chargeWaived(earlyFail.req) === false && !fca.allowanceServed(earlyFail.req) && committed() === b3, "control: a failed credits call whose close runs first is released, never served");
   // Tempo pull: waived the same way.
   const tp = plainReq({ mppTempoCredential: true, tempoSettling: true, mppTempoPull: { sender: "0x00000000000000000000000000000000000000c1" } });
   await claimOn(tp);

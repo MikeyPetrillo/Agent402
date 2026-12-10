@@ -56,7 +56,7 @@ import { stateDbEnabled, records } from "./state-db.js";
 import { allowanceOf, attachGrant, detachGrant, grantPaymentOf, isOwnGrantPayer, shareBlocksGrant, x402DigestKeyOf } from "./first-call-allowance.js";
 import { paymentHeaderOf } from "./payer.js";
 import { decodePaymentHeader } from "./payment-header.js";
-import { OFFER_HEADER, OFFER_HEADER_VALUE } from "./charge-waiver.js";
+import { OFFER_HEADER, OFFER_HEADER_VALUE, chargeWaived } from "./charge-waiver.js";
 import { hasLastingEffect } from "./hangup-forgiveness.js";
 import { isLongRunningSlug } from "./composite-spend-guard.js";
 import { asyncProfileOf } from "./slow-routes.js";
@@ -631,10 +631,16 @@ export async function claimSponsoredFirstCall(req, res, def, { store, synthetic 
 }
 
 /** Close a sponsored first call when its response ends: a served one draws
- *  the budget and records the wallet, any other gives the claim back. */
+ *  the budget and records the wallet, any other gives the claim back.
+ *  On a waiving rail (credits, a Tempo pull) the served state is decided here
+ *  by the same rule the rail reads (chargeWaived, idempotent) BEFORE the claim
+ *  is read, so this close and the rail's own decision agree whichever hears
+ *  the response end first: a 200 is served (nothing debited, budget drawn),
+ *  anything else is released (the rail takes nothing for a failure either). */
 export async function finishSponsoredFirstCall(req, { store, now = Date.now() } = {}) {
   const held = allowanceOf(req);
   if (held?.kind !== "sponsored") return false;
+  if (held.waive === true && !held.done) chargeWaived(req);
   const a = detachGrant(req);
   if (!a) return false;
   try {
