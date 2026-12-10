@@ -239,6 +239,49 @@ try {
     await current.writeOrigin(oldOrigin, null);
   }
 
+  // ---- a deploy that moves the serve rules: the backfill lands at once ----------
+  // A deploy marks every cached origin as backfill, and the directory reads
+  // warm-start until each one's first write lands. An unchanged origin an
+  // older build wrote is not rewritten in that pass (a rewrite of every row
+  // would hold the directory past the readiness wait): the backfill is a hash
+  // compare, the rows stay served from their bodies, and the rewrite follows
+  // in bounded batches, one per flush, each origin once.
+  {
+    const { createListingsStore, REVERSION_BATCH } = await import("../src/index-listings-pg.js");
+    const { LISTING_SERVE_VERSION } = await import("../src/listing-serve-version.js");
+    const s = sdb.stateDbSchema();
+    const K = 250, deployed = Array.from({ length: K }, (_, i) => `https://deploy-${String(i).padStart(3, "0")}.example`);
+    const notHeld = "https://deploy-not-held.example";
+    const listing = (category) => (o) => (o === notHeld && category === "weather" ? null : (deployed.includes(o) || o === notHeld) ? { sellerKey: o.slice(8), sellerName: o.slice(8),
+      rows: [{ method: "POST", route: "/api/forecast", t: { route: "/api/forecast", name: "forecast" }, flat: { described: true, category, networks: ["eip155:8453"] } }] } : null);
+    const storeAt = (serveVersion, category) => createListingsStore({ rowsForOrigin: listing(category), keyForOrigin: (o) => o.slice(8),
+      projectRow: (o, r) => r, collate: (a, b) => (a < b ? -1 : a > b ? 1 : 0), terms: (q) => [q], hayOf: (f) => String(f.category), log: () => {}, serveVersion });
+    const older = storeAt(LISTING_SERVE_VERSION - 1, "Old rules category");
+    await older.ensure();
+    for (const o of [...deployed, notHeld]) older.markDirty(o);
+    await older.flush();
+    const versions = async () => Object.fromEntries((await sdb.stateQuery(`SELECT serve_version, count(*)::int AS n FROM ${s}.index_listing_origins WHERE origin LIKE 'https://deploy-%' GROUP BY 1`)).rows.map((r) => [r.serve_version, r.n]));
+    const rowsHeld = async () => (await sdb.stateQuery(`SELECT count(*)::int AS n FROM ${s}.index_listings WHERE origin LIKE 'https://deploy-%'`)).rows[0].n;
+    ok((await versions())[LISTING_SERVE_VERSION - 1] === K + 1, "control: an older build wrote every origin under its serve rules");
+    const next = storeAt(LISTING_SERVE_VERSION, "weather");
+    await next.ensure();
+    for (const o of deployed) next.markDirty(o, { backfill: true });
+    const first = await next.flush();
+    ok(next.backfillPending() === 0 && next.status().versionDeferred === K && first.rewritten === REVERSION_BATCH && next.status().writes === REVERSION_BATCH,
+      `the deploy's backfill lands in one flush as hash compares, with one batch of ${REVERSION_BATCH} rewritten (${JSON.stringify(first)}, ${next.status().writes} writes)`);
+    ok((await rowsHeld()) === K + 1, "the directory holds every origin's rows while the rewrite runs (nothing partial)");
+    ok(next.pending() > 0 && !next.reversionStatus().done, "the rewrite still has origins left, so the flush timer runs again");
+    let flushes = 1;
+    while (next.pending() > 0 && flushes < 20) { await next.flush(); flushes++; }
+    const v = await versions();
+    ok(next.reversionStatus().done && next.reversionStatus().rewritten === K && next.status().writes === K && flushes === Math.ceil((K + 1) / REVERSION_BATCH),
+      `every origin is rewritten once, in batches of at most ${REVERSION_BATCH} (${flushes} flushes, ${next.status().writes} writes, ${JSON.stringify(v)})`);
+    const cats = (await sdb.stateQuery(`SELECT DISTINCT category_served AS c FROM ${s}.index_listings WHERE origin LIKE 'https://deploy-%' AND origin <> $1`, [notHeld])).rows.map((r) => r.c);
+    ok(v[LISTING_SERVE_VERSION] === K && cats.length === 1 && cats[0] === "weather", `the rewritten columns are this build's (${cats.join(", ")})`);
+    ok(v[LISTING_SERVE_VERSION - 1] === 1 && (await rowsHeld()) === K + 1, "an origin this process does not hold is left as it is, never removed by the rewrite");
+    for (const o of [...deployed, notHeld]) await next.writeOrigin(o, null);
+  }
+
   // ---- the warm load: every origin it folds is backfill until written -------
   // The production boot configures the store BEFORE the warm start, so the
   // cache is empty at configure time and every origin arrives through the

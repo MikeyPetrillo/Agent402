@@ -215,6 +215,11 @@ export const PRESENCE_MAX_ROUTES = 10;
 export const PRESENCE_ABOVE_CEILING_MAX_SPEND_USD = 3;
 export const PRESENCE_ABOVE_CEILING_MAX_ROUTES = 3;
 
+/** The daily repeat-use check's run cap (scripts/repeat-use-check.js reads
+ *  this default; repo variable REPEAT_USE_CHECK_MAX_USD): the most one run
+ *  signs with the burner, counted in the burner's low-water mark. */
+export const REPEAT_USE_RUN_MAX_USD = 0.25;
+
 /** A cap as given (a repo variable's text), or `fallback` when it is unset or
  *  empty. Anything else is kept as given, so a cap that is not a positive
  *  number refuses (spendCapVerdict) rather than falling back. */

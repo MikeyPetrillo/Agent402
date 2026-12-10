@@ -467,7 +467,7 @@ jobs:
       # outage on the status page. Warn before it runs dry. Public RPC, no keys;
       # an unreadable balance warns loudly rather than silently passing.
       # The mark is one full keep-alive pass above the ceiling, plus the most
-      # one presence check may sign, plus a margin
+      # one presence check and one repeat-use check may sign, plus a margin
       # (scripts/keepalive-plan.js low-water, from the live catalog), never
       # under the repo var CANARY_BURNER_LOW_USD, which is also the mark when
       # the catalog cannot be read. An open LOW issue gets at most one comment
@@ -487,6 +487,8 @@ jobs:
           BAZAAR_PRESENCE_MAX_USD: ${{ vars.BAZAAR_PRESENCE_MAX_USD }}
           BAZAAR_PRESENCE_ABOVE_CEILING_MAX_USD: ${{ vars.BAZAAR_PRESENCE_ABOVE_CEILING_MAX_USD }}
           BAZAAR_PRESENCE_MCP_MAX_USD: ${{ vars.BAZAAR_PRESENCE_MCP_MAX_USD }}
+          # The daily repeat-use check's run cap counts too (empty: its default).
+          REPEAT_USE_CHECK_MAX_USD: ${{ vars.REPEAT_USE_CHECK_MAX_USD }}
         run: |
           WARN_USD=$(TARGET_URL=https://agent402.tools GH_TOKEN="" node scripts/keepalive-plan.js low-water 2>/dev/null | grep -E '^[0-9]+(\.[0-9]+)?$' | tail -1)
           FALLBACK=0

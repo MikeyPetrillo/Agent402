@@ -85,25 +85,64 @@ function movable(decoded) {
   return balanced(decoded);
 }
 
+const STYLE_TEXT = /style/i;
+
 export const STYLE_RULE_WEIGHT = ":not(#_s):not(#_s):not(#_s)";
+
+// One tag's move, read from the tag's text alone: null when it keeps its
+// attribute, else the tag with data-style, the value and its rule. A page's
+// rows repeat the same tags, so each distinct tag (at most MOVED_TAG_MAX_CHARS
+// long) is read once and kept; the output is the same as reading it again.
+// At MOVED_TAGS_MAX distinct tags the kept set is emptied at once and starts
+// again (never one dropped per tag read). What is kept is copied out of the
+// page's text first, so a kept tag never holds a rendered page in memory.
+const MOVED_TAGS_MAX = 4000;
+const MOVED_TAG_MAX_CHARS = 512;
+const movedTags = new Map();
+const own = (s) => Buffer.from(s, "utf16le").toString("utf16le");
+function readTag(tag) {
+  if (/^<(?:html|head|body)\b/i.test(tag)) return null;
+  const name = tag.match(/^<[a-zA-Z][a-zA-Z0-9-]*/)[0];
+  const attrs = [...tag.slice(name.length).matchAll(ATTRS)];
+  const lower = attrs.map((a) => a[2].toLowerCase());
+  const at = lower.indexOf("style");
+  if (at < 0 || lower.includes("data-style")) return null;
+  const a = attrs[at];
+  if (a[4] === undefined) return null; // only a double-quoted value is moved
+  const decoded = decode(a[4]);
+  if (!movable(decoded)) return null;
+  const start = name.length + a.index;
+  return {
+    tag: `${tag.slice(0, start)}${a[1]}data-style${a[3]}"${a[4]}"${tag.slice(start + a[0].length)}`,
+    decoded,
+    rule: `[data-style="${cssString(decoded)}"]${STYLE_RULE_WEIGHT}{${decoded}}`,
+  };
+}
+function movedTag(tag) {
+  if (tag.length > MOVED_TAG_MAX_CHARS) return readTag(tag);
+  const kept = movedTags.get(tag);
+  if (kept !== undefined) return kept;
+  const read = readTag(tag);
+  const moved = read && { tag: own(read.tag), decoded: own(read.decoded), rule: own(read.rule) };
+  if (movedTags.size >= MOVED_TAGS_MAX) movedTags.clear();
+  movedTags.set(own(tag), moved);
+  return moved;
+}
+/** The distinct tags read and kept (for a test). */
+export const movedTagsKept = () => movedTags.size;
 
 export function moveStyleAttributes(html, rules = new Map()) {
   const src = String(html ?? "");
-  const moveTags = (chunk) => chunk.replace(TAG, (tag) => {
-    if (/^<(?:html|head|body)\b/i.test(tag)) return tag;
-    const name = tag.match(/^<[a-zA-Z][a-zA-Z0-9-]*/)[0];
-    const attrs = [...tag.slice(name.length).matchAll(ATTRS)];
-    const lower = attrs.map((a) => a[2].toLowerCase());
-    const at = lower.indexOf("style");
-    if (at < 0 || lower.includes("data-style")) return tag;
-    const a = attrs[at];
-    if (a[4] === undefined) return tag; // only a double-quoted value is moved
-    const decoded = decode(a[4]);
-    if (!movable(decoded)) return tag;
-    if (!rules.has(decoded)) rules.set(decoded, `[data-style="${cssString(decoded)}"]${STYLE_RULE_WEIGHT}{${decoded}}`);
-    const start = name.length + a.index;
-    return `${tag.slice(0, start)}${a[1]}data-style${a[3]}"${a[4]}"${tag.slice(start + a[0].length)}`;
-  });
+  // A tag or a span whose text holds no "style" has no attribute to move, so
+  // it is passed through unread (the same output, without reading its
+  // attributes one by one).
+  const moveTags = (chunk) => (!STYLE_TEXT.test(chunk) ? chunk : chunk.replace(TAG, (tag) => {
+    if (!STYLE_TEXT.test(tag)) return tag;
+    const moved = movedTag(tag);
+    if (moved === null) return tag;
+    if (!rules.has(moved.decoded)) rules.set(moved.decoded, moved.rule);
+    return moved.tag;
+  }));
   let out = "", last = 0;
   for (const m of rawSpans(src)) {
     out += moveTags(src.slice(last, m.index)) + m.text;

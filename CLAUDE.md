@@ -426,7 +426,8 @@ request, inside its 8-hour lifetime; a write carrying the session cookie needs S
   `BAZAAR_PRICE_CHANGE_MAX_ROUTES` its route count (default 100, sized to the step's time
   bound, so a repricing deploy buys its own changes and no hand pass is needed). `CANARY_BURNER_LOW_USD` (default 1) is now a floor: the heartbeat's burner low-water
   mark is one above-ceiling keep-alive pass plus the most one presence check may sign (its three
-  buys at their caps, read from the same repo variables) plus a margin, read from the live catalog
+  buys at their caps, read from the same repo variables) plus one repeat-use check's run cap
+  (`REPEAT_USE_CHECK_MAX_USD`) plus a margin, read from the live catalog
   (`scripts/keepalive-plan.js low-water`), never under it, and the variable alone when the
   catalog cannot be read.
 - `bazaar-presence.yml` reads the CDP listing every four hours (`scripts/bazaar-presence.js`, two

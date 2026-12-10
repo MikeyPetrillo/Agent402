@@ -23,8 +23,10 @@ import { fileURLToPath } from "node:url";
 import { assertOwnPaidTarget, guardCappedSigning, capFromEnv, checkAccept } from "./lib/buyer-guard.js";
 import { disableVendorSpendControls } from "../src/x402-spend-controls.js";
 import { REPEAT_USE_SLUGS } from "../src/repeat-use-tools.js";
+import { REPEAT_USE_RUN_MAX_USD } from "./lib/keepalive-plan.js";
 
-export const RUN_MAX_USD_DEFAULT = 0.25;
+// The run cap's default lives beside the burner's low-water mark, which counts it.
+export const RUN_MAX_USD_DEFAULT = REPEAT_USE_RUN_MAX_USD;
 export const CHAT_BUY_MAX_USD = 0.02;
 const BASE = "eip155:8453";
 
@@ -103,6 +105,29 @@ export function verdictOf({ status, settled, body, example, slug }) {
   return bad.length ? { ok: false, why: `degraded: ${bad.slice(0, 8).join("; ")}` } : { ok: true };
 }
 
+/**
+ * The capped-signing guard plus the run's cap, on an @x402/core x402Client:
+ * each buy is signed under its own cap (`buyCapUsd()`, read at every check)
+ * on Base only, and a signature that would take the run's signed total past
+ * `runMaxUsd` is refused before it is made. Returns the signed total so far.
+ */
+export function installRunCap(client, { runMaxUsd, buyCapUsd, networks = [BASE] }) {
+  let spentAtomic = 0n;
+  const runCapAtomic = BigInt(Math.floor(runMaxUsd * 1e6));
+  guardCappedSigning(client, { maxUsd: buyCapUsd, networks });
+  client.onBeforePaymentCreation(async ({ paymentRequired, selectedRequirements }) => {
+    const c = checkAccept(paymentRequired?.x402Version, selectedRequirements, { maxUsd: buyCapUsd, networks });
+    if (!c.ok) return { abort: true, reason: c.reason };
+    if (spentAtomic + c.atomic > runCapAtomic) return { abort: true, reason: "the run's cap would be passed" };
+    return undefined;
+  });
+  client.onAfterPaymentCreation(async ({ paymentRequired, selectedRequirements }) => {
+    const c = checkAccept(paymentRequired?.x402Version, selectedRequirements, { maxUsd: buyCapUsd, networks });
+    if (c.ok) spentAtomic += c.atomic;
+  });
+  return { spentAtomic: () => spentAtomic };
+}
+
 async function loadDefs() {
   const kits = await Promise.all([
     import("../src/tools/derivatives-kit.js").then((m) => m.DERIVATIVES_TOOLS),
@@ -133,20 +158,8 @@ async function main() {
   const client = disableVendorSpendControls(new x402Client());
   registerExactEvmScheme(client, { signer: account });
   let buyCap = 0;
-  let spentAtomic = 0n;
-  const runCapAtomic = BigInt(Math.floor(RUN_MAX * 1e6));
   // Base only: one network, the buy's own cap, the run's cap at signing.
-  guardCappedSigning(client, { maxUsd: () => buyCap, networks: [BASE] });
-  client.onBeforePaymentCreation(async ({ paymentRequired, selectedRequirements }) => {
-    const c = checkAccept(paymentRequired?.x402Version, selectedRequirements, { maxUsd: () => buyCap, networks: [BASE] });
-    if (!c.ok) return { abort: true, reason: c.reason };
-    if (spentAtomic + c.atomic > runCapAtomic) return { abort: true, reason: "the run's cap would be passed" };
-    return undefined;
-  });
-  client.onAfterPaymentCreation(async ({ paymentRequired, selectedRequirements }) => {
-    const c = checkAccept(paymentRequired?.x402Version, selectedRequirements, { maxUsd: () => buyCap, networks: [BASE] });
-    if (c.ok) spentAtomic += c.atomic;
-  });
+  const runCap = installRunCap(client, { runMaxUsd: RUN_MAX, buyCapUsd: () => buyCap });
   const secret = (process.env.POW_SECRET || "").trim();
   if (!secret) console.warn("WARN  POW_SECRET not set: these buys book as outside demand");
   const marked = !secret ? fetch : (input, init) => {
@@ -180,7 +193,7 @@ async function main() {
     console.log(`${v.ok ? "ok  " : "FAIL"} ${b.slug}${v.ok ? "" : `: ${v.why}`}`);
   }
   const failed = results.filter((r) => !r.ok);
-  console.log(`\n${results.length - failed.length} of ${results.length} repeat-use tools answered whole; signed ${(Number(spentAtomic) / 1e6).toFixed(3)} USD of a ${RUN_MAX} USD cap`);
+  console.log(`\n${results.length - failed.length} of ${results.length} repeat-use tools answered whole; signed ${(Number(runCap.spentAtomic()) / 1e6).toFixed(3)} USD of a ${RUN_MAX} USD cap`);
   process.exit(failed.length ? 1 : 0);
 }
 
