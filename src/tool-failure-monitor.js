@@ -70,8 +70,9 @@
 //              live pairs a new pair's outcome is dropped and counted
 //              (`dropped`). Detail only, never a word.
 //   seller faults  per outside seller (the registrable domain of the host
-//              the router bought from, as the index lists it), every seller-class outcome from an
-//              outside buyer, with the distinct buyers it reached (a keyed
+//              the router bought from, as the index lists it), every
+//              seller-class outcome from an outside buyer, with the
+//              distinct buyers it reached (a keyed
 //              hash of the verified payer, else of the client address;
 //              never an address). sellerFaults reads spreading once one
 //              seller's failures reached SELLER_FAULT_SPREAD_MIN_BUYERS
