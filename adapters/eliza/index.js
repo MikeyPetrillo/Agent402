@@ -4,7 +4,8 @@
 // package installs with nothing but agent402-client.
 //
 // Payment: a prepaid credits key (AGENT402_CREDITS_KEY) or an x402 wallet
-// (AGENT402_WALLET_KEY, with @x402/fetch + @x402/evm + viem present). Free-tier
+// (AGENT402_WALLET_KEY, with @x402/fetch + @x402/evm + viem present), and MPP
+// through an mppx client bound with agent402PluginWith({ mppClient }). Free-tier
 // tools pay with proof-of-work and need neither. Spend bounds ride with every
 // paid call: AGENT402_MAX_PER_CALL_USD (default $5; 0 or off turns it off) and
 // the opt-in AGENT402_DAILY_LIMIT_USD.
@@ -13,7 +14,7 @@ import { Agent402 } from "agent402-client";
 const DEFAULT_BASE = "https://agent402.tools";
 // Keep in lockstep with package.json: the User-Agent product token that names
 // this package on every call it sends.
-const USER_AGENT = "agent402-actions-plugin/0.5.1";
+const USER_AGENT = "agent402-actions-plugin/0.6.0";
 
 // Discovery reads (catalog, find, route, manifest, a proof-of-work challenge)
 // settle nothing, so a 503 the server sheds under load is safe to repeat. It
@@ -136,6 +137,11 @@ async function x402FromKey(pk, fetchImpl) {
  *  meant AGENT402_DAILY_LIMIT_USD bounded each call alone: the ledger it counts
  *  against was empty every time (registry review, 2026-09-14). */
 const clients = new WeakMap(); // runtime -> { sig, client }
+// runtime -> the MPP signer a plugin built by agent402PluginWith({ mppClient })
+// bound to it. An object cannot ride in a character setting, so it is bound
+// in code; the plain plugin binds none.
+const mppClients = new WeakMap();
+const bindMpp = (runtime, mppClient) => { if (mppClient && runtime && typeof runtime === "object") mppClients.set(runtime, mppClient); };
 async function clientFor(runtime, fetchImpl = globalThis.fetch) {
   const baseUrl = (setting(runtime, "AGENT402_BASE_URL") || DEFAULT_BASE).replace(/\/+$/, "");
   const creditsKey = setting(runtime, "AGENT402_CREDITS_KEY");
@@ -146,15 +152,16 @@ async function clientFor(runtime, fetchImpl = globalThis.fetch) {
   const dailyLimitUsd = num(setting(runtime, "AGENT402_DAILY_LIMIT_USD"), null);
   const sig = JSON.stringify([baseUrl, creditsKey, walletKey, maxPerCallUsd, dailyLimitUsd]);
   const key = runtime && typeof runtime === "object" ? runtime : clientFor;
+  const mppClient = key === clientFor ? null : mppClients.get(key) || null;
   const prev = clients.get(key);
-  if (prev?.sig === sig) return prev.client;
+  if (prev?.sig === sig && prev.mppClient === mppClient) return prev.client;
   const paying = creditsKey ? null : await x402FromKey(walletKey, fetchImpl);
-  const client = new Agent402({ userAgent: USER_AGENT, baseUrl, fetchImpl, fetch: paying?.payFetch, x402Client: paying?.client, creditsKey: creditsKey || null, maxPerCallUsd, dailyLimitUsd });
+  const client = new Agent402({ userAgent: USER_AGENT, baseUrl, fetchImpl, fetch: paying?.payFetch, x402Client: paying?.client, mppClient, creditsKey: creditsKey || null, maxPerCallUsd, dailyLimitUsd });
   // The ledger outlives the client: what was spent under the old settings was
   // still spent. (The client keeps it as a plain array; sharing the array is
   // the whole mechanism.)
   if (prev?.client?._spend?.log && client._spend) client._spend.log = prev.client._spend.log;
-  clients.set(key, { sig, client });
+  clients.set(key, { sig, mppClient, client });
   return client;
 }
 
@@ -389,7 +396,9 @@ export const agent402Provider = {
   description: "Agent402 pay-per-call tool catalog: how to find and call a tool.",
   get: async (runtime) => {
     const baseUrl = (setting(runtime, "AGENT402_BASE_URL") || DEFAULT_BASE).replace(/\/+$/, "");
-    const paid = setting(runtime, "AGENT402_CREDITS_KEY") ? "credits key" : /^0x[0-9a-fA-F]{64}$/.test(setting(runtime, "AGENT402_WALLET_KEY") || "") ? "x402 wallet" : "free tier only (no credits key or wallet configured)";
+    const wallet = /^0x[0-9a-fA-F]{64}$/.test(setting(runtime, "AGENT402_WALLET_KEY") || "");
+    const mpp = runtime && typeof runtime === "object" && mppClients.has(runtime);
+    const paid = setting(runtime, "AGENT402_CREDITS_KEY") ? "credits key" : wallet && mpp ? "x402 wallet and MPP client" : wallet ? "x402 wallet" : mpp ? "MPP client" : "free tier only (no credits key or wallet configured)";
     const text = `Agent402 (${baseUrl}) is a catalog of pay-per-call web tools. Use AGENT402_FIND with a task description to get a slug and example input, then AGENT402_CALL with that slug and params. Payment mode: ${paid}.`;
     return { text, values: { agent402BaseUrl: baseUrl, agent402PaymentMode: paid }, data: {} };
   },
@@ -406,5 +415,26 @@ export const agent402Plugin = {
     if (!hasKey && !hasWallet) console.warn("[agent402] no AGENT402_CREDITS_KEY or AGENT402_WALLET_KEY: free-tier tools only (set a wallet key or a prepaid credits key to pay per call)");
   },
 };
+
+/**
+ * The plugin with an MPP signer bound to it: an mppx client (Mppx.create from
+ * mppx/client) or any signer with createCredential(response). MPP charges are
+ * then paid with it under the same ceilings as x402 (AGENT402_MAX_PER_CALL_USD
+ * and AGENT402_DAILY_LIMIT_USD). Register it in place of agent402Plugin.
+ */
+export function agent402PluginWith({ mppClient = null } = {}) {
+  if (mppClient != null && typeof mppClient?.createCredential !== "function") throw new TypeError("[agent402-actions-plugin] mppClient must be an mppx client (Mppx.create from mppx/client) or a signer with createCredential(response)");
+  const bound = (fn) => (runtime, ...rest) => { bindMpp(runtime, mppClient); return fn(runtime, ...rest); };
+  const action = (a) => ({ ...a, handler: bound(a.handler) });
+  return {
+    ...agent402Plugin,
+    actions: agent402Plugin.actions.map(action),
+    providers: [{ ...agent402Provider, get: bound(agent402Provider.get) }],
+    init: async (config, runtime) => {
+      bindMpp(runtime, mppClient);
+      if (!mppClient) return agent402Plugin.init(config, runtime);
+    },
+  };
+}
 
 export default agent402Plugin;

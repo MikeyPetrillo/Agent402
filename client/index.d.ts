@@ -45,7 +45,7 @@ export interface JobProgress {
 export interface Agent402Options {
   /** Default https://agent402.tools */
   baseUrl?: string;
-  /** An x402- or MPP-wrapped fetch that pays wallet-only tools. */
+  /** An x402- or MPP-wrapped fetch that pays wallet-only tools. Under a spending cap (a $5 per-call cap by default) a paid call is never handed to it: pass `x402Client` and/or `mppClient`, or turn the caps off. */
   fetch?: FetchLike;
   /** Cache results in memory (default true). */
   cache?: boolean;

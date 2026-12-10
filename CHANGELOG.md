@@ -96,7 +96,8 @@ Security:
 - One credits balance runs at most 8 long jobs at once.
 - A refused keyed call leaves nothing behind, and a revoked credits key stays
   revoked.
-- DNS tools answer with public DNS records.
+- DNS address lookups (A and AAAA) read a name from public resolvers when
+  this server's own resolver answers it with a private address.
 - `named-entities` reads names in bounded windows and answers 400 past its
   time budget.
 - `video-join` reads every clip within one time budget before the join starts,

@@ -28,7 +28,7 @@ export { CATALOG_TOOL_NAMES, FLAGSHIP_SLUGS } from "./catalog-tools.js";
 const DEFAULT_BASE = "https://agent402.tools";
 // Keep in lockstep with package.json: the User-Agent product token that names
 // this package on every call it sends.
-const USER_AGENT = "agent402-messages-tools/0.5.0";
+const USER_AGENT = "agent402-messages-tools/0.6.0";
 
 // Discovery reads (catalog, find, route, manifest, a proof-of-work challenge)
 // settle nothing, so a 503 the server sheds under load is safe to repeat. It
@@ -117,9 +117,10 @@ const sanitizeName = (s) => String(s).replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 6
  * @param {number} [opts.dailyLimitUsd]   a paid call over one is refused before anything is signed
  * @param {number} [opts.maxPerHostUsd]
  * @param {object} [opts.x402Client]      The @x402/core client your fetch wraps, so the caps hold at signing
+ * @param {object} [opts.mppClient]       An mppx client (Mppx.create from mppx/client), so MPP charges are paid under the caps
  */
-export async function agent402Tools({ baseUrl = DEFAULT_BASE, slugs, fullCatalog = false, freeOnly, fetch: payFetch, maxPerCallUsd, dailyLimitUsd, maxPerHostUsd, x402Client } = {}) {
-  const client = new Agent402({ userAgent: USER_AGENT, baseUrl, fetch: payFetch, ...capOptions({ maxPerCallUsd, dailyLimitUsd, maxPerHostUsd, x402Client }) });
+export async function agent402Tools({ baseUrl = DEFAULT_BASE, slugs, fullCatalog = false, freeOnly, fetch: payFetch, maxPerCallUsd, dailyLimitUsd, maxPerHostUsd, x402Client, mppClient } = {}) {
+  const client = new Agent402({ userAgent: USER_AGENT, baseUrl, fetch: payFetch, ...capOptions({ maxPerCallUsd, dailyLimitUsd, maxPerHostUsd, x402Client, mppClient }) });
   // Bounded discovery fetch: caller picks baseUrl, so cap the wait. Node ≥18
   // exposes AbortSignal.timeout() (declared in package.json engines).
   const r = await discoveryFetch(globalThis.fetch, `Could not load ${baseUrl}/openapi.json`, `${baseUrl}/openapi.json`, () => ({ signal: AbortSignal.timeout(15000) }));
@@ -212,8 +213,8 @@ function makeExecute(client, slugByName, runCatalogTool) {
  * Returns an `execute(name, input)` that calls Agent402 with PoW or x402
  * payment, and runs catalog_search, catalog_find and catalog_call.
  */
-export function agent402Execute({ baseUrl = DEFAULT_BASE, fetch: payFetch, maxPerCallUsd, dailyLimitUsd, maxPerHostUsd, x402Client } = {}) {
-  const client = new Agent402({ userAgent: USER_AGENT, baseUrl, fetch: payFetch, ...capOptions({ maxPerCallUsd, dailyLimitUsd, maxPerHostUsd, x402Client }) });
+export function agent402Execute({ baseUrl = DEFAULT_BASE, fetch: payFetch, maxPerCallUsd, dailyLimitUsd, maxPerHostUsd, x402Client, mppClient } = {}) {
+  const client = new Agent402({ userAgent: USER_AGENT, baseUrl, fetch: payFetch, ...capOptions({ maxPerCallUsd, dailyLimitUsd, maxPerHostUsd, x402Client, mppClient }) });
   return makeExecute(client, new Map(), runnerFor(baseUrl, client));
 }
 
@@ -227,9 +228,10 @@ export default agent402Tools;
 /** The opt-in spending caps a caller passed, as agent402-client options.
  *  None are set by default: a caller who sets none is never refused a
  *  purchase. */
-function capOptions({ maxPerCallUsd, dailyLimitUsd, maxPerHostUsd, x402Client } = {}) {
+function capOptions({ maxPerCallUsd, dailyLimitUsd, maxPerHostUsd, x402Client, mppClient } = {}) {
   const out = {};
   for (const [k, v] of Object.entries({ maxPerCallUsd, dailyLimitUsd, maxPerHostUsd })) if (v != null) out[k] = v;
   if (x402Client) out.x402Client = x402Client;
+  if (mppClient) out.mppClient = mppClient;
   return out;
 }

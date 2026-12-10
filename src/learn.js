@@ -106,9 +106,9 @@ client.setSpendControls?.(false);   // the caps below bound spend instead
 registerExactEvmScheme(client, { signer: privateKeyToAccount(process.env.AGENT_KEY) });
 const payFetch = wrapFetchWithPayment(fetch, client);
 
-// Free pure-CPU tools pay with proof-of-work; paid tools use the fetch you pass,
-// and the caps are checked before anything is signed.
-const agent = new Agent402({ fetch: payFetch, maxPerCallUsd: 0.05, dailyLimitUsd: 2 });
+// Free pure-CPU tools pay with proof-of-work; paid tools are paid through the
+// x402Client you pass, and the caps are checked on what it signs.
+const agent = new Agent402({ fetch: payFetch, x402Client: client, maxPerCallUsd: 0.05, dailyLimitUsd: 2 });
 
 const page = await agent.call("extract", { url: "https://example.com" });`;
 

@@ -121,7 +121,7 @@ const ENTRIES = [
       "Security: The SQL guard reads dollar-quoted strings.",
       "Security: One credits balance runs at most 8 long jobs at once.",
       "Security: A refused keyed call leaves nothing behind, and a revoked credits key stays revoked.",
-      "Security: DNS tools answer with public DNS records.",
+      "Security: DNS address lookups (A and AAAA) read a name from public resolvers when this server's own resolver answers it with a private address.",
       "Security: `named-entities` reads names in bounded windows and answers 400 past its time budget.",
       "Security: `video-join` reads every clip within one time budget before the join starts, and holds each clip's copy to the answer size cap.",
       "Security: Seller checks from the local package are counted at most 20 a minute and 120 an hour per client address, with at most three installs per address a day.",

@@ -528,7 +528,7 @@ async function callTool({ base, slug, params, payFetch, fetchImpl, spend }) {
   if (!entry.computePayable) {
     if (!payFetch && !spend.client && !spend.mppClient) {
       const r = await send();
-      if (!r.ok) throw new Error(`call "${slug}" needs a wallet: construct with { fetch: payFetch } (an @x402/fetch-wrapped fetch)`);
+      if (!r.ok) throw new Error(`call "${slug}" needs a wallet: construct with { fetch: payFetch, x402Client } (an @x402/fetch-wrapped fetch and the @x402/core client it wraps) or { mppClient } (an mppx client)`);
       return r.json();
     }
     if (!capsSet(spend) && payFetch) {

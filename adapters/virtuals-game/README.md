@@ -110,6 +110,7 @@ const worker = await agent402Worker({
 | `baseUrl` | `https://agent402.tools` | self-hosters point this at their own instance |
 | `walletKey` | | hex EVM spending key; pays wallet-only tools over x402 (needs `@x402/fetch`, `@x402/evm`, `viem`) |
 | `payFetch`, `x402Client` | | your own paying fetch and the x402 client behind it, in place of `walletKey` |
+| `mppClient` | | an mppx client (`Mppx.create` from `mppx/client`, with `polyfill: false`) or any signer with `createCredential(response)`; pays MPP charges under the same ceilings, each priced from its challenge before the signer runs (agent402-client 0.15.0 or later) |
 | `creditsKey` | | a prepaid credits key (`a402_...`) for Agent402's own services |
 | `maxPerCallUsd` | `5` | refuse any single payment above this (default $5, agent402-client's own), checked on the payment that is signed; `0` or `off` turns it off |
 | `dailyLimitUsd` | | refuse once the worker's rolling 24-hour paid spend would pass this |

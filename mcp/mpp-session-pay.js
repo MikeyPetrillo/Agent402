@@ -23,6 +23,7 @@
 //
 // Every value read here is a number, an address or an identifier of a fixed
 // shape; no text the seller wrote is passed on.
+import { join } from "node:path";
 import { TEMPO_CHAIN_ID, TEMPO_CAIP2, TEMPO_USDC } from "./mpp-pay.js";
 
 export const SESSION_DECIMALS = 6;
@@ -197,4 +198,106 @@ export async function credentialProblem(credential, plan) {
   }
   if (opens !== 1) return "the opening transaction does not open exactly one channel";
   return null;
+}
+
+// ---- Open channels on disk ------------------------------------------------
+// Each channel this wallet opens is written to sessions.json in the config
+// folder (mode 0600, replaced whole through a temporary file) before any
+// credential for it leaves the process, and again after every voucher signed,
+// every call served and the close: the channel id, the seller, the deposit,
+// the highest voucher total signed, the total served, the amount held against
+// the caps and the channel descriptor a close is signed with. A server that
+// stops without closing (a crash, a kill) leaves its rows, and the next start
+// on this computer reads them: the held amount is held again against the caps
+// and each channel is closed (or its close confirmed on chain) before any new
+// payment. A row is removed only once the chain shows the channel closed. The
+// request a close is sent with keeps no header but the user agent, content
+// type, accept and accept-language.
+export const SESSIONS_FILE = "sessions.json";
+const KEPT_HEADERS = new Set(["user-agent", "content-type", "accept", "accept-language"]);
+const pidAlive = (pid) => {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try { process.kill(pid, 0); return true; } catch (e) { return e?.code === "EPERM"; }
+};
+
+/** The row kept for one channel: every amount in base units, as a string. */
+export function sessionRowOf(ch, pid = process.pid) {
+  const headers = {};
+  for (const [k, v] of Object.entries(ch.req?.headers || {})) if (KEPT_HEADERS.has(k.toLowerCase()) && typeof v === "string") headers[k.toLowerCase()] = v;
+  const descriptor = ch.client?.entry?.()?.descriptor || ch.descriptor || null;
+  const heldRaw = ch.atRiskBooked ? ch.depositRaw - ch.signedRaw : ch.depositRaw - ch.servedRaw;
+  return {
+    key: ch.key, pid, payer: ch.payer || null, channelId: ch.channelId || null,
+    origin: ch.origin, url: ch.url, method: ch.req?.method || "GET", headers, body: typeof ch.req?.body === "string" ? ch.req.body : null,
+    host: ch.host, own: Boolean(ch.own), recipient: ch.recipient, escrow: ch.escrow,
+    priceRaw: String(ch.priceRaw), depositRaw: String(ch.depositRaw), signedRaw: String(ch.signedRaw), servedRaw: String(ch.servedRaw),
+    heldRaw: String(heldRaw > 0n ? heldRaw : 0n), atRiskBooked: Boolean(ch.atRiskBooked),
+    descriptor: descriptor && typeof descriptor === "object" ? { ...descriptor } : null,
+    openedAt: ch.openedAt, state: ch.closed ? "close-pending" : "open",
+  };
+}
+
+const bigOf = (v) => (/^[0-9]{1,30}$/.test(String(v ?? "")) ? BigInt(String(v)) : null);
+/** A row read back, checked field by field; null when it cannot be closed from. */
+export function sessionRowRead(r) {
+  if (!r || typeof r !== "object") return null;
+  const priceRaw = bigOf(r.priceRaw), depositRaw = bigOf(r.depositRaw), signedRaw = bigOf(r.signedRaw), servedRaw = bigOf(r.servedRaw), heldRaw = bigOf(r.heldRaw);
+  if ([priceRaw, depositRaw, signedRaw, servedRaw, heldRaw].some((x) => x == null)) return null;
+  if (typeof r.key !== "string" || !r.key || !ADDRESS.test(String(r.recipient || "")) || !ADDRESS.test(String(r.escrow || ""))) return null;
+  let u; try { u = new URL(String(r.url)); } catch { return null; }
+  if (u.protocol !== "https:" && u.protocol !== "http:") return null;
+  return { ...r, priceRaw, depositRaw, signedRaw, servedRaw, heldRaw, origin: u.origin, url: u.href };
+}
+
+/** The sessions file in `dir`: rows are written under a lock, merged with the
+ *  rows other servers on this computer keep there. */
+export function createSessionStore({ dir, pid = process.pid, alive = pidAlive, lock, ensureDir, warn = () => {} }) {
+  const file = join(dir, SESSIONS_FILE);
+  const readRows = (fs) => {
+    let doc;
+    try { doc = JSON.parse(fs.readFileSync(file, "utf8")); } catch (e) {
+      if (e?.code === "ENOENT") return [];
+      // An unreadable file is kept aside, never overwritten: its rows may
+      // still name a channel holding a deposit.
+      const aside = `${file}.unreadable-${Date.now()}`;
+      try { fs.renameSync(file, aside); warn(`${file} could not be read; it was kept as ${aside}`); } catch { /* left in place */ }
+      return [];
+    }
+    return Array.isArray(doc?.channels) ? doc.channels.filter((r) => r && typeof r === "object") : [];
+  };
+  async function update(fn) {
+    const fs = await import("node:fs");
+    ensureDir?.(dir);
+    const unlock = lock ? lock(file) : () => {};
+    try {
+      const rows = fn(readRows(fs));
+      const tmp = `${file}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify({ version: 1, unit: "base units", channels: rows }) + "\n", { mode: 0o600 });
+      if (process.platform !== "win32") { try { fs.chmodSync(tmp, 0o600); } catch { /* umask applied */ } }
+      fs.renameSync(tmp, file);
+    } finally { unlock(); }
+  }
+  return {
+    file,
+    /** Write (or replace) this channel's row. */
+    put: (ch) => update((rows) => [...rows.filter((r) => r.key !== ch.key), sessionRowOf(ch, pid)]),
+    /** Remove a channel's row (the chain shows it closed). */
+    remove: (key) => update((rows) => rows.filter((r) => r.key !== key)),
+    /** The rows a stopped server left for this wallet: taken over by this
+     *  process in the same step, so two servers never close one channel. */
+    adopt: async (payer) => {
+      let taken = [];
+      await update((rows) => rows.map((r) => {
+        const mine = String(r.payer || "").toLowerCase() === String(payer || "").toLowerCase();
+        // Run once at start, before this process writes a row: a row under this
+        // pid is a stopped server's whose pid was reused.
+        if (!mine || (r.pid !== pid && alive(r.pid))) return r;
+        const read = sessionRowRead(r);
+        if (!read) return r;
+        taken.push(read);
+        return { ...r, pid };
+      }));
+      return taken;
+    },
+  };
 }

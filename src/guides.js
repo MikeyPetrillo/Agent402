@@ -2747,9 +2747,10 @@ const r = await pay("https://agent402.tools/api/extract", {
 \`\`\`
 
 Or swap the wallet for our buyer SDK's caps: \`new Agent402({ fetch: pay,
-maxPerCallUsd: 0.05, dailyLimitUsd: 2 })\` from
+x402Client: client, maxPerCallUsd: 0.05, dailyLimitUsd: 2 })\` from
 [agent402-client](https://www.npmjs.com/package/agent402-client) adds
-\`find()\`, caching and idempotent retries on top of any payment-aware fetch.
+\`find()\`, caching and idempotent retries on top of the same fetch, with the
+caps held to the payment its \`x402Client\` signs.
 
 ## Two x402 extensions we honor
 

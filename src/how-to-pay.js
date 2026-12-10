@@ -250,7 +250,7 @@ console.log(res.status, res.headers.get("payment-response"), await res.json());`
   ${p(`That one wrapped ${code("fetch")} pays every route on the EVM chains at ${priceTag(extract, "extract")} for ${code("/api/extract")} and the catalog price elsewhere. For ${esc(listAnd(nonEvmRails.map((r) => r.name)))}, register that chain's exact scheme on the same client. The buyer SDK wraps the same thing with spend caps and a stable idempotency key per call:`)}
   ${pre("the buyer SDK, same fetch", `import { Agent402 } from "agent402-client";
 
-const a = new Agent402({ fetch: payFetch, maxPerCallUsd: 0.05, dailyLimitUsd: 2 });
+const a = new Agent402({ fetch: payFetch, x402Client: client, maxPerCallUsd: 0.05, dailyLimitUsd: 2 });
 const article = await a.call("extract", { url: "https://example.com/article" });`)}
   ${h3("What the receipt looks like")}
   ${pre("a settled 200", `HTTP/2 200

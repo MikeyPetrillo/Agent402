@@ -15,8 +15,8 @@
 //   const [best] = await a.find("extract the article from a url");
 //   const out = await a.call("extract", { url: "https://example.com/article" });
 //
-//   // paid tools: pass an x402-wrapped fetch (your wallet signs)
-//   const a = new Agent402({ fetch: payFetch });
+//   // paid tools: pass an x402-wrapped fetch and the x402Client it wraps (your wallet signs)
+//   const a = new Agent402({ fetch: payFetch, x402Client });
 import { createHash, randomBytes } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { quoteOf, guardSigning, networkIdsOf, acceptUsd, signedExpirySeconds, MAX_VALIDITY_SECONDS, knownAsset } from "./known-assets.js";
@@ -1523,7 +1523,7 @@ export class OutputValidationError extends Agent402Error {
   }
 }
 
-const WALLET_REQUIRED_HINT = "construct with { fetch: payFetch } (a fetch that pays over x402, wrapped by @x402/fetch, or over MPP, wrapped by mppx) or { creditsKey } (a prepaid credits key; routes that buy from an outside seller need a wallet)";
+const WALLET_REQUIRED_HINT = "construct with { x402Client } (the @x402/core client, beside the @x402/fetch payment fetch that wraps it, for x402) and/or { mppClient } (an mppx client, for MPP), which pay under the spending caps, or { creditsKey } (a prepaid credits key; routes that buy from an outside seller need a wallet)";
 
 /** A wallet-only tool was called with no way to pay: no `fetch` that pays over
  *  x402 or MPP and no `creditsKey`. Nothing was signed and nothing was charged.

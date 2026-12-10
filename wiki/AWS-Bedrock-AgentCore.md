@@ -63,11 +63,13 @@ import { Agent } from "@strands-agents/sdk";
 import { agent402Tools } from "agent402-agent-loop-tools";
 
 // SEC filings, then the filed financials: both wallet-only, paid per call through payFetch,
-// an @x402/fetch-wrapped fetch (the Adapters page builds one from a viem account)
+// an @x402/fetch-wrapped fetch, and client, the x402Client it wraps (the Adapters page
+// builds both from a viem account)
 const { tools } = await agent402Tools({
   slugs: ["edgar-filings", "edgar-company-facts"],
   freeOnly: false,
   fetch: payFetch,
+  x402Client: client,
 });
 
 const agent = new Agent({ tools });

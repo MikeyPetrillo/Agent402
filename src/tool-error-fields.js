@@ -3,6 +3,7 @@
 import { coverReasonOf, spendRuleOf, sourceRefusalOf } from "./refusal-reason.js";
 import { redactSecrets } from "./tools/redact.js";
 import { isPageStatus } from "./page-status.js";
+import { paidBeforeRunHere } from "./settle-first.js";
 const HINT_RE = /^[a-z][a-z0-9-]{0,39}$/;
 
 /**
@@ -31,10 +32,14 @@ export function toolErrorFields(err) {
     ...(isPageStatus(err?.pageStatus) ? { pageStatus: err.pageStatus } : {}),
     // A short code the caller can branch on (e.g. "narrow-query").
     ...(typeof err?.hint === "string" && HINT_RE.test(err.hint) ? { hint: err.hint } : {}),
-    // An uncharged answer that says so in a field (charged is only ever
-    // false here: a thrown error is never charged), and the ms the upstream
-    // took on the call (onchain-sql's narrow-query 422s).
-    ...(err?.charged === false ? { charged: false } : {}),
+    // An uncharged answer that says so in a field, and the ms the upstream
+    // took on the call (onchain-sql's narrow-query 422s). The field follows
+    // the rail: a run whose payment settles after it (x402, a Tempo pull,
+    // credits, a card) is not charged for a refusal, but one whose payment was
+    // final before it ran (a claimed Tempo push transfer, a Lightning proof,
+    // a payment settled first) was, and that failure is booked owed by its
+    // rail; read from the request's own scope (src/settle-first.js).
+    ...(err?.charged === false ? (paidBeforeRunHere() ? { charged: true, refundOwed: true } : { charged: false }) : {}),
     ...(isCount(err?.upstreamMs) ? { upstreamMs: err.upstreamMs } : {}),
     // Ids to retry with (a model refusal names the closest served ids), at
     // most three short strings.

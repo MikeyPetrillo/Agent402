@@ -22,7 +22,7 @@ const payFetch = wrapFetchWithPayment(fetch, payClient);
 
 const anthropic = new Anthropic();
 // web search, then a cited answer: both wallet-only, paid per call through payFetch
-const { tools, execute } = await agent402Tools({ slugs: ["search", "answer"], freeOnly: false, fetch: payFetch });
+const { tools, execute } = await agent402Tools({ slugs: ["search", "answer"], freeOnly: false, fetch: payFetch, x402Client: payClient });
 
 const messages = [{ role: "user", content: "Search the web for x402 payment protocol adoption, then answer with citations: what is the x402 payment protocol?" }];
 for (let turn = 0; turn < 4; turn++) {

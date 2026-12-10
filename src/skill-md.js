@@ -157,15 +157,17 @@ const matches = await a.find("extract the article text from a url");
 const out = await a.call(matches[0].slug, matches[0].example);
 \`\`\`
 
-To pay for wallet-only tools, hand the SDK a payment-aware fetch:
+To pay for wallet-only tools, hand the SDK the payment client for each wire;
+under its spending caps ($5 per call by default) it pays with them itself,
+held to the amount signed:
 
 \`\`\`js
 // MPP (USDC on Base/Celo, or native Tempo)
-import { Fetch, evm, tempo } from "mppx/client";
+import { Mppx, evm, tempo } from "mppx/client";
 import { privateKeyToAccount } from "viem/accounts";
 const account = privateKeyToAccount(process.env.AGENT_KEY);
-const mppFetch = Fetch.from({ methods: [tempo.charge({ account }), evm.charge({ account, currencies: [evm.assets.base.USDC, evm.assets.celo.USDC] })] });
-const a = new Agent402({ fetch: mppFetch, maxPerCallUsd: 0.05 });
+const mppClient = Mppx.create({ methods: [tempo.charge({ account }), evm.charge({ account, currencies: [evm.assets.base.USDC, evm.assets.celo.USDC] })], polyfill: false });
+const a = new Agent402({ mppClient, maxPerCallUsd: 0.05 });
 \`\`\`
 
 \`\`\`js
@@ -176,7 +178,7 @@ import { registerExactEvmScheme } from "@x402/evm/exact/client";
 const client = new x402Client();
 client.setSpendControls?.(false); // @x402/core 2.23+ refuses anything over $1 or off the pegged-asset list by default; keep your own ceiling in code instead
 registerExactEvmScheme(client, { signer: privateKeyToAccount(process.env.AGENT_KEY) });
-const a = new Agent402({ fetch: wrapFetchWithPayment(fetch, client) });
+const a = new Agent402({ fetch: wrapFetchWithPayment(fetch, client), x402Client: client });
 \`\`\`
 
 **Option C - plain HTTP (no packages).** See "Use Services" below; every tool
