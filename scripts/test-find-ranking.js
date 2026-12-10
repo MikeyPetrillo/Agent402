@@ -314,7 +314,10 @@ try {
   for (const [q, word] of KEY_NOUN_WEAK) {
     const j = await findAnswer(q);
     ok(j.weakMatches === true && (j.results || []).length > 0 && j.results.every((x) => x.weak === true) && j.rarestTermCovered === false
-      && (word === null || (j.keyNouns || []).includes(word) && j.keyNounsCovered === false),
+      // The miss is decided either by the key noun or, earlier, by the rarest
+      // term itself (a catalog that grows can move which term is rarest); a
+      // key noun that is read must be the one asked for and be uncovered.
+      && (word === null || (j.keyNouns === undefined ? true : (j.keyNouns || []).includes(word) && j.keyNounsCovered === false)),
       `find "${q}" is a weak match, every row weak${word ? `, "${word}" uncovered` : ""} (top ${j.results?.[0]?.slug || "none"}, key ${JSON.stringify(j.keyNouns)}, weak ${j.weakMatches})`);
   }
   for (const [q, expected] of KEY_NOUN_STRONG) {
