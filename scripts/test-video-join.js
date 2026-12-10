@@ -299,6 +299,37 @@ if (haveFfmpeg) {
     clearInterval(pump2);
     ok(holderAgain?.statusCode === 503 && overBound === K.READ_QUEUE_MAX + 1, `at the line's bound a caller holding a place is answered busy (${holderAgain?.statusCode}) and a newcomer is queued over it (${overBound} waiting)`);
 
+    // Snare 2.28.0 (02b): one /48 spread over 24 of its /56s (each holding one
+    // place, no signed key) fills every read place and the whole line to its
+    // hard bound. Its /56s are one party under their /48 (withNetworkKeys), so
+    // a newcomer takes that party's newest waiting place and is read next.
+    // Control: 24 callers on 24 different networks each holding one place
+    // still refuse the newcomer at the hard bound ("full"), as before.
+    const floodLine = async (ipOf) => {
+      const runs = [];
+      for (let i = 0; i < K.READ_PLACES + K.READ_QUEUE_HARD_MAX; i++) runs.push(plain(ipOf(i), () => caught(() => tool.handler({ clips: HOLD }))));
+      await waitUntil(() => gates.length === K.READ_PLACES && K.__joinPoolForTest().readWaiting === K.READ_QUEUE_HARD_MAX, { stepMs: 10 });
+      let done = false;
+      const vic = keyed("198.51.100.30", "victimkey0030", () => runAsRouteCall(() => tool.handler({ clips: tool.discovery.input.clips }))).catch((x) => x).finally(() => { done = true; });
+      await waitUntil(() => done || runs.length && K.__joinPoolForTest().readWaiting === K.READ_QUEUE_HARD_MAX, { stepMs: 10 });
+      await new Promise((r) => setTimeout(r, 30));
+      const early = done;
+      gates.shift()(); // one held read ends (422): its place frees
+      const next = await Promise.race([vic, new Promise((r) => setTimeout(() => r("pending"), 3000))]);
+      const pumpF = setInterval(() => { while (gates.length) gates.shift()(); }, 5);
+      const ends = await Promise.all(runs);
+      const victim48 = next === "pending" ? await vic : next;
+      clearInterval(pumpF);
+      return { early, victim: victim48, ends };
+    };
+    const in48 = await floodLine((i) => `2001:db8:4400:${(i << 8).toString(16)}::1`);
+    ok(!in48.early && in48.victim?.contentType === "video/mp4" && in48.ends.filter((e) => e?.statusCode === 503).length === 1 && in48.ends.every((e) => e?.statusCode === 422 || e?.statusCode === 503),
+      `one /48 over 24 of its /56s holds every place and the line: a newcomer takes its newest waiting place and is served (${in48.victim?.statusCode || "200"}; /48 runs ${JSON.stringify([...new Set(in48.ends.map((e) => e?.statusCode))])})`);
+    const spread = await floodLine((i) => `198.18.${20 + i}.1`);
+    ok(spread.early && spread.victim?.statusCode === 503 && spread.ends.every((e) => e?.statusCode === 422),
+      `control: 24 callers on 24 networks holding one place each refuse the newcomer at the hard bound, as before (${spread.victim?.statusCode || "200"})`);
+    ok(K.__joinPoolForTest().reading === 0 && K.__joinPoolForTest().readWaiting === 0 && K.__joinPoolForTest().readBytes === 0, "every read place is free after both floods");
+
     // Control: one caller on an idle pool reads at once, never queued, served as before.
     let openCtl;
     const ctlGate = new Promise((r) => { openCtl = r; });

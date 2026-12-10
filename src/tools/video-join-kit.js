@@ -134,10 +134,11 @@ export const __joinPoolForTest = () => { const st = joinRoom.state(JOIN_LANE); r
 // one answered busy, and a caller holding nothing is queued over it up to
 // READ_QUEUE_HARD_MAX, where it takes the newest place of the party holding
 // the most. A place that frees goes to the waiter with the fewest places under
-// any of its keys, first come among equals. An IPv6 address is counted under
-// its /64 and also its /56 (withNetworkKeys), so the /64s of one home
-// delegation are one party for that order and for whose place is taken; they
-// are not refused for it.
+// any of its keys, first come among equals. A client address is counted under
+// its own key and also its wider networks (withNetworkKeys: an IPv6 /64's /56
+// and /48, an IPv4 address's /24), so the addresses of one delegation are one
+// party for that order and for whose place is taken; they are not refused for
+// it.
 export const READ_PLACES = Math.floor(READ_INFLIGHT_MAX_BYTES / CLIP_MAX_BYTES);
 export const READ_QUEUE_MAX = READ_PLACES;
 export const READ_QUEUE_HARD_MAX = 2 * READ_PLACES;

@@ -110,7 +110,7 @@ Loaded when a media, document or worker-pool tool file is read.
   `READS_PER_CALLER` (2) runs reading or waiting per caller key (else 503). Past the eight read places a run waits
   for one (`READ_WAIT_MS`, 25 s) in fair turns (`src/caller-places.js` `admit`, `READ_QUEUE_MAX` 8, hard 16): at the
   line's bound a caller already holding a place is answered busy and a newcomer is queued over it; a freed place goes
-  to the waiter with the fewest places under any key, an IPv6 address counted under its /64 and its /56 (`withNetworkKeys`). The slot holds only the ffmpeg work: one join at a time
+  to the waiter with the fewest places under any key, an address counted under its own key and its wider networks (`withNetworkKeys`, `networkGroupKeys` in `src/dispatch-caller.js`: an IPv6 /64's /56 and /48, an IPv4 /24), so one delegation is one party for that order and at the hard bound. The slot holds only the ffmpeg work: one join at a time
   per process, in fair turns across callers (`src/caller-turns.js`), four waiting 20 s at most, then 503 with
   Retry-After. Each clip's copy is held to its own length (`-t`) and what is left of the answer cap (`-fs`), sized
   and appended by stream (`scripts/lib/mp4-repeat-frame-clip.js` builds the clip that repeats one frame). Example clips: `assets/fixtures/sample-clip-*.mp4`
