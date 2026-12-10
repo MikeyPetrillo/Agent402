@@ -716,6 +716,21 @@ The server log carries a [tweet-queue] line for every outcome (ids and status co
       : "/api/gateway-status reports unclaimedReport.status=due: an owed refund or an unspent credit balance has had no activity for three years by the last June 30 cutoff, and its unclaimed-property report is due before that year's November 1. Read /__operator/refunds/dormant.json, file the report and pay the state, then record each one with its report reference and a note: refunds with POST /__operator/refunds/update action remit, credit balances with POST /__operator/credits/remit. refund-run holds these refunds meanwhile. Auto-closes when the word is ok."),
   },
   {
+    // One outside seller's relayed failures reaching several distinct buyers
+    // in a short window (sellerFaults on /api/gateway-status, operator-only:
+    // answered to this Worker's probe token, src/tool-failure-monitor.js):
+    // spreading pages; ok clears; unknown or absent (a read without the
+    // token) does neither. The seller is named on the operator view only,
+    // never here.
+    title: "Scheduled check needs review: seller-faults",
+    verdict: ({ gateway: b }) => {
+      const w = b.sellerFaults?.status;
+      if (w === "spreading") return "bad";
+      return w === "ok" ? "good" : "quiet";
+    },
+    body: () => "/api/gateway-status reports sellerFaults.status=spreading: one outside seller's relayed failures reached several buyers in a short window. Read the operator view of /api/gateway-status for the seller and decide whether the router keeps buying from it. Auto-closes when the word is ok.",
+  },
+  {
     // Money we owe a buyer (refundsOwed on /api/gateway-status). The refund
     // job is dispatched by hand, so a debt can sit unpaid with nothing else
     // noticing (2026-10-06: 44 debts to one buyer, found by reading the
