@@ -18,7 +18,7 @@ import { load } from "js-yaml";
 import {
   KEEPALIVE_CEILING_USD, usdMicros, exemptKind, fromInputOf, aboveCeilingRoutes, passMicros, spendCapVerdict, routeCountVerdict,
   priceSnapshot, changedPriceRoutes, burnerLowWaterUsd, PRICE_CHANGE_MAX_ROUTES,
-  PRESENCE_MAX_SPEND_USD, PRESENCE_ABOVE_CEILING_MAX_SPEND_USD, CLEANUP_BUYS, DECIDE_EXECUTE_CLEANUP_SLUGS,
+  PRESENCE_MAX_SPEND_USD, PRESENCE_ABOVE_CEILING_MAX_SPEND_USD, REPEAT_USE_RUN_MAX_USD, CLEANUP_BUYS, DECIDE_EXECUTE_CLEANUP_SLUGS,
 } from "./lib/keepalive-plan.js";
 import { FREE_TIER_SLUGS } from "../src/free-tier.js";
 import { WALLET_ONLY_SLUGS } from "../src/pow.js";
@@ -26,7 +26,7 @@ import { EXECUTE_FROM_INPUT } from "../src/tools/decide-kit.js";
 import { LASTING_EFFECT_SLUG_LIST } from "../src/lasting-effect-slugs.js";
 import { LASTING_EFFECT_SLUG_LIST as SERVER_LASTING, defHasLastingEffect } from "../src/hangup-forgiveness.js";
 import { signedSpendBudget } from "./refresh-bazaar.js";
-import { run, presenceCheckMicros, mcpPassRoutes } from "./keepalive-plan.js";
+import { run, presenceCheckMicros, mcpPassRoutes, repeatUseCheckMicros } from "./keepalive-plan.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -193,12 +193,18 @@ const DOLLAR_FIGURE = /\$\s?\d/;
   // PRESENCE_MAX_SPEND_USD + PRESENCE_ABOVE_CEILING_MAX_SPEND_USD before the margin.
   const tailOnly = burnerLowWaterUsd(passMicros(aboveCeilingRoutes(CATALOG)) / 1e6);
   ok(tailOnly === 8, `control: the tail pass alone gives the mark of before (${tailOnly})`);
-  const want = burnerLowWaterUsd(passMicros(aboveCeilingRoutes(CATALOG)) / 1e6 + PRESENCE_MAX_SPEND_USD + PRESENCE_ABOVE_CEILING_MAX_SPEND_USD);
+  const want = burnerLowWaterUsd(passMicros(aboveCeilingRoutes(CATALOG)) / 1e6 + PRESENCE_MAX_SPEND_USD + PRESENCE_ABOVE_CEILING_MAX_SPEND_USD + REPEAT_USE_RUN_MAX_USD);
   const got = await lw({ FLOOR_USD: "2" });
-  ok(got === String(want) && want > tailOnly, `the CLI prints the mark alone: the tail pass plus one presence check's most at the default caps (${got}, want ${want})`);
-  ok(await lw({ FLOOR_USD: "2", BAZAAR_PRESENCE_MAX_USD: "", BAZAAR_PRESENCE_ABOVE_CEILING_MAX_USD: "", BAZAAR_PRESENCE_MCP_MAX_USD: "" }) === String(want), "empty repo variables read as the presence check's defaults");
+  ok(got === String(want) && want > tailOnly, `the CLI prints the mark alone: the tail pass plus one presence check's and one repeat-use check's most at the default caps (${got}, want ${want})`);
+  ok(await lw({ FLOOR_USD: "2", BAZAAR_PRESENCE_MAX_USD: "", BAZAAR_PRESENCE_ABOVE_CEILING_MAX_USD: "", BAZAAR_PRESENCE_MCP_MAX_USD: "", REPEAT_USE_CHECK_MAX_USD: "" }) === String(want), "empty repo variables read as the checks' defaults");
   const raised = await lw({ FLOOR_USD: "2", BAZAAR_PRESENCE_ABOVE_CEILING_MAX_USD: "20" });
-  ok(Number(raised) === burnerLowWaterUsd(passMicros(aboveCeilingRoutes(CATALOG)) / 1e6 + PRESENCE_MAX_SPEND_USD + 20), `a raised cap above the ceiling raises the mark (${raised})`);
+  ok(Number(raised) === burnerLowWaterUsd(passMicros(aboveCeilingRoutes(CATALOG)) / 1e6 + PRESENCE_MAX_SPEND_USD + 20 + REPEAT_USE_RUN_MAX_USD), `a raised cap above the ceiling raises the mark (${raised})`);
+  // The daily repeat-use check buys with the same burner under its run cap.
+  ok(repeatUseCheckMicros({}) === usdMicros(REPEAT_USE_RUN_MAX_USD) && repeatUseCheckMicros({ runCapUsd: "3" }) === 3_000_000, "the repeat-use check counts its run cap, the default when unset");
+  const { RUN_MAX_USD_DEFAULT } = await import("./repeat-use-check.js");
+  ok(RUN_MAX_USD_DEFAULT === REPEAT_USE_RUN_MAX_USD, "the repeat-use check's run cap default is the one low-water counts");
+  const repeatRaised = await lw({ FLOOR_USD: "2", REPEAT_USE_CHECK_MAX_USD: "12" });
+  ok(Number(repeatRaised) === burnerLowWaterUsd(passMicros(aboveCeilingRoutes(CATALOG)) / 1e6 + PRESENCE_MAX_SPEND_USD + PRESENCE_ABOVE_CEILING_MAX_SPEND_USD + 12) && Number(repeatRaised) > Number(got), `a raised repeat-use run cap raises the mark (${repeatRaised})`);
   // The MCP listing buy: at most the live listings' list prices together, less under a lower cap.
   const withMcp = [...CATALOG, row("pdf-to-markdown", "$0.02"), row("weather-current", "$0.003")];
   const pool = passMicros(mcpPassRoutes(withMcp));
@@ -391,6 +397,10 @@ async function signedPass({ routes, cap, maxPrice = "2", allowance = (1n << 256n
       ok(Object.values(pres).some((x) => new RegExp(`vars\\.${v}\\b`).test(String(x))), `the presence check reads the same repo variable ${v}`);
     }
     ok(/vars\.BAZAAR_PRESENCE_MAX_USD \|\| '(\d+)'/.exec(read(".github/workflows/bazaar-presence.yml"))?.[1] === String(PRESENCE_MAX_SPEND_USD), "the presence workflow's route cap default is the one low-water counts");
+    const repeatWf = load(read(".github/workflows/repeat-use-check.yml"));
+    const repeatBuy = Object.values(repeatWf.jobs || {}).flatMap((j) => j.steps || []).find((st) => /repeat-use-check\.js/.test(String(st.run || ""))) || {};
+    ok(burnerStep.env?.REPEAT_USE_CHECK_MAX_USD === "${{ vars.REPEAT_USE_CHECK_MAX_USD }}" && repeatBuy.env?.REPEAT_USE_CHECK_MAX_USD === "${{ vars.REPEAT_USE_CHECK_MAX_USD }}",
+      "the burner alarm hands low-water the repeat-use check's run cap variable, the one the check itself reads");
   }
   const claude = read("CLAUDE.md");
   ok(/`BAZAAR_PRICE_CHANGE_MAX_USD`/.test(claude) && /`BAZAAR_PRICE_CHANGE_MAX_ROUTES`[^\n]*default 100/.test(claude) && /`CANARY_BURNER_LOW_USD`[^\n]*floor/.test(claude), "CLAUDE.md documents both repo variables");

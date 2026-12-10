@@ -27,7 +27,9 @@
 //       Prints the burner low-water mark in whole USD: one tail pass (and
 //       one MCP listings pass while BAZAAR_MCP_KEEPALIVE is "on"), plus the
 //       most one presence check may sign (presenceCheckMicros: its three
-//       buys, each at its cap), plus the margin, never under FLOOR_USD. The
+//       buys, each at its cap), plus the most one daily repeat-use check may
+//       sign (repeatUseCheckMicros: its run cap), plus the margin, never
+//       under FLOOR_USD. The
 //       heartbeat reads the balance every few minutes and a presence check
 //       runs every few hours, so a balance that crosses the mark pages while
 //       one more presence check and one more tail pass still fit.
@@ -36,7 +38,8 @@
 // FLOOR_USD, ASKED, BAZAAR_MCP_KEEPALIVE, and for low-water the presence
 // caps as the repo variables give them (empty: their defaults):
 // BAZAAR_PRESENCE_MAX_USD, BAZAAR_PRESENCE_ABOVE_CEILING_MAX_USD,
-// BAZAAR_PRESENCE_MCP_MAX_USD.
+// BAZAAR_PRESENCE_MCP_MAX_USD, and the repeat-use check's run cap,
+// REPEAT_USE_CHECK_MAX_USD.
 //
 // The run logs are public: nothing here prints a total, a cap or a price, only
 // route counts, slugs and whether a cap held (the low-water mark goes to the
@@ -48,7 +51,7 @@ import { pathToFileURL } from "node:url";
 import {
   aboveCeilingRoutes, passMicros, microsToUsd, spendCapVerdict, routeCountVerdict,
   priceSnapshot, changedPriceRoutes, burnerLowWaterUsd, PRICE_CHANGE_MAX_ROUTES, usdMicros, capOr,
-  PRESENCE_MAX_SPEND_USD, PRESENCE_ABOVE_CEILING_MAX_SPEND_USD,
+  PRESENCE_MAX_SPEND_USD, PRESENCE_ABOVE_CEILING_MAX_SPEND_USD, REPEAT_USE_RUN_MAX_USD,
 } from "./lib/keepalive-plan.js";
 import { mcpListingRoutes, mcpListingSlugsOf, selectMcpListings, MCP_LISTING_TOOLS } from "./lib/mcp-listings.js";
 
@@ -69,6 +72,11 @@ export function presenceCheckMicros(pricing, { routeCapUsd, aboveCapUsd, mcpCapU
     + usdMicros(capOr(aboveCapUsd, PRESENCE_ABOVE_CEILING_MAX_SPEND_USD))
     + (mcpCap === null ? pool : Math.min(usdMicros(mcpCap), pool));
 }
+
+/** The most one daily repeat-use check (scripts/repeat-use-check.js) may
+ *  sign with the burner, in micro-USD: its run cap as the repo variable gives
+ *  it; empty reads as the check's default. */
+export const repeatUseCheckMicros = ({ runCapUsd } = {}) => usdMicros(capOr(runCapUsd, REPEAT_USE_RUN_MAX_USD));
 
 async function readPricing(target) {
   const r = await fetch(`${target.replace(/\/+$/, "")}/api/pricing`, { signal: AbortSignal.timeout(30_000) });
@@ -103,7 +111,9 @@ export async function run(argv, { env = process.env, log = console.log, err = co
     // The MCP listings pass draws on the burner only while its schedule is on.
     const mcpOn = String(env.BAZAAR_MCP_KEEPALIVE || "").trim() === "on";
     const presence = presenceCheckMicros(pricing, { routeCapUsd: env.BAZAAR_PRESENCE_MAX_USD, aboveCapUsd: env.BAZAAR_PRESENCE_ABOVE_CEILING_MAX_USD, mcpCapUsd: env.BAZAAR_PRESENCE_MCP_MAX_USD });
-    const pass = microsToUsd(passMicros(aboveCeilingRoutes(pricing)) + (mcpOn ? passMicros(mcpPassRoutes(pricing)) : 0) + presence);
+    // The daily repeat-use check buys with the same burner, under its run cap.
+    const repeatUse = repeatUseCheckMicros({ runCapUsd: env.REPEAT_USE_CHECK_MAX_USD });
+    const pass = microsToUsd(passMicros(aboveCeilingRoutes(pricing)) + (mcpOn ? passMicros(mcpPassRoutes(pricing)) : 0) + presence + repeatUse);
     log(String(burnerLowWaterUsd(pass, { floorUsd: Number(env.FLOOR_USD) || 0 })));
     return 0;
   }
