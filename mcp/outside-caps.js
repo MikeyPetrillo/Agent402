@@ -179,6 +179,15 @@ export class OutsideCaps {
     return { hold: h };
   }
 
+  /** Hold `priceUsd` for this seller again without a check: a session deposit
+   *  a stopped server left in an open channel (./mpp-session-pay.js, the
+   *  sessions file), already approved and sent. { hold }. */
+  restore(priceUsd, seller) {
+    const h = { micro: Math.max(0, toMicro(priceUsd)), keys: sellerKeys(seller) };
+    this.inflight.add(h);
+    return { hold: h };
+  }
+
   /** End a hold: `spent` writes its amount to today's totals, or `usd` when
    *  that is given and no larger than the amount held (an upto payment that
    *  settled for less than its ceiling). */

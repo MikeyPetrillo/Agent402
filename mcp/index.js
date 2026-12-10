@@ -451,6 +451,13 @@ const PAY_ANY = createPayAny({
     // it is booked spent (onSpent), so the two never count it twice.
     return { allowance, release: () => { pendingSpend.delete(entry); }, shrink: (by) => { entry.usd = Math.max(0, Number((entry.usd - by).toFixed(9))); } };
   },
+  // A session deposit a stopped server left in an open channel (the sessions
+  // file, ./mpp-session-pay.js): held again on start, without a check.
+  restoreGeneral: (usd) => {
+    const entry = { usd };
+    pendingSpend.add(entry);
+    return { release: () => { pendingSpend.delete(entry); }, shrink: (by) => { entry.usd = Math.max(0, Number((entry.usd - by).toFixed(9))); } };
+  },
   // The per-call cap a session voucher is held to (its deposit is already
   // held against the budget and the daily caps).
   perCallCap: () => MAX_PER_CALL,
@@ -2072,9 +2079,21 @@ log(`catalog: ${catalog.size} tools from ${BASE}; ${curated.length} first-class,
 }
 
 await server.connect(new StdioServerTransport());
-// When the client goes away, open MPP session channels are closed, so their
-// unspent deposits return to the wallet (bounded: at most 15 seconds).
+// When the client goes away, or on SIGINT or SIGTERM, open MPP session
+// channels are closed, so their unspent deposits return to the wallet
+// (bounded: at most 15 seconds); a signal then ends the process. A channel
+// left open by a crash or a kill stays in the sessions file, and the next
+// start holds its deposit against the caps and closes it before any payment.
 process.stdin.once("end", () => {
   const stop = setTimeout(() => {}, 15_000);
   PAY_ANY.closeSessions().catch(() => {}).finally(() => clearTimeout(stop));
 });
+let stopping = false;
+for (const sig of ["SIGINT", "SIGTERM"]) {
+  process.on(sig, () => {
+    if (stopping) process.exit(sig === "SIGINT" ? 130 : 143);
+    stopping = true;
+    const stop = setTimeout(() => process.exit(sig === "SIGINT" ? 130 : 143), 15_000);
+    PAY_ANY.closeSessions().catch(() => {}).finally(() => { clearTimeout(stop); process.exit(sig === "SIGINT" ? 130 : 143); });
+  });
+}
