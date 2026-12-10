@@ -154,10 +154,13 @@ ok(!/By payment source|rvSources|rv-src|data-rv-live="sources"/.test(html) && !h
   const baseRail = { rail: "Base", asset: "USDC", explorer: null, recent: [] };
   const page = revenuePage("https://example.test", { ...snap, rails: [rhRail, baseRail], robinhoodByAsset: split, allTime: {}, card: null, mpp: null, decide: null, agents: null, range: null });
   const rows = page.match(/<tr data-asset="[^"]+">[\s\S]*?<\/tr>/g) || [];
+  // A cell's text: its inner markup removed until none is left (one pass can
+  // leave a tag behind), then trimmed.
+  const cellText = (c) => { let t = c, prev; do { prev = t; t = t.replace(/<[^>]*>/g, ""); } while (t !== prev); return t.trim(); };
   ok(rows.length === 1 && /data-asset="CASHCAT"/.test(rows[0]) && !/data-asset="USDG"/.test(page), `/revenue: one CASHCAT line and no USDG line (${rows.length})`);
   const rhAt = page.indexOf("<strong>Robinhood Chain</strong>"), baseAt = page.indexOf("<strong>Base</strong>"), firstSub = page.indexOf('<tr data-asset="CASHCAT"');
   ok(rhAt > 0 && firstSub > rhAt && (baseAt < rhAt || firstSub < baseAt), "...directly under the Robinhood Chain row");
-  const cells = ((rows[0] || "").match(/<td[^>]*>[\s\S]*?<\/td>/g) || []).map((c) => c.replace(/<[^>]+>/g, "").trim());
+  const cells = ((rows[0] || "").match(/<td[^>]*>[\s\S]*?<\/td>/g) || []).map(cellText);
   ok(cells.length === 7 && /^└ CASHCAT$/.test(cells[0].replace("&#9492;", "└")) && cells[2] === "1" && cells[3] === "$0.050" && cells[1] === "·" && cells[4] === "·" && cells[5] === "·" && cells[6] === "·", `...as a data row: a marked label, its sales and dollars, and a dot in the other cells (${JSON.stringify(cells)})`);
   ok(rows.length === 1 && !/color:var\(--muted\)|font-size|font-weight|sale records/.test(rows[0]), "...in the table's own ink, size and weight, with no note in its cells");
   ok(!page.includes("1234.5") && !/tokenAmount|byAsset|By payment source/.test(page), "...and no token amount and no other split");
