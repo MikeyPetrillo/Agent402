@@ -38,7 +38,7 @@ import { inFlightCount, responseCounts, routeTimings } from "../request-timing.j
 import { isGatewayWire } from "../gateway-wire.js";
 import { listRefunds, refundTotals, refundsCreatedBetween, crawlRemainderBaseStatus, unreadShareUsdOf } from "../refund-ledger.js";
 import { listWellKnown, registerWellKnown, removeWellKnown } from "../well-known-store.js";
-import { longStallVerdict, loopLagStatus, recentStalls, resetLoopLag, stallAlarmMsFromEnv, stallsInWindow } from "../loop-lag.js";
+import { longStallVerdict, loopLagStatus, recentStalls, resetLoopLag, stallAlarmMsFromEnv, stallsInWindow, stallVerdict, stallWarnMs } from "../loop-lag.js";
 import { memoryStoreFigures } from "../memory-stores.js";
 import { newStripeClient } from "../stripe-api-version.js";
 import { operatorRoutesOf } from "../operator-routes.js";
@@ -119,6 +119,10 @@ function servingHealth() {
   // The routes and jobs named by the long stalls: names only, never a value.
   const longStall = longStallVerdict(SERVING.stallMs, 3600_000);
   if (longStall.degraded) reasons.push("stall");
+  // The names and cause read from every stall the "stalls" reason counts (a
+  // block of LOOP_LAG_WARN_MS or more), not only those of ALERT_STALL_MS: an
+  // hour of one-second stalls named nothing when no single one reached five.
+  const counted = stallVerdict(stallWarnMs(), 3600_000);
   // Paid calls whose handler ran past its bound while the loop may have been
   // fine: slugs only, never a payer or an amount.
   const slowPaid = slowPaidVerdict(3600_000, Date.now(), SERVING.slowPaidMs);
@@ -129,7 +133,7 @@ function servingHealth() {
   reasons.push(...shedWords.reasons);
   const paidRoutes = routeTimings({ top: 200, minSamples: 5 }).filter((r) => Object.prototype.hasOwnProperty.call(CATALOG, r.route)).sort((a, b) => b.count - a.count).slice(0, 10)
     .map((r) => ({ route: r.route, count: r.count, p95Ms: r.totalMs.p95, computeP95Ms: r.computeMs.p95 }));
-  return { status: reasons.length ? "degraded" : "ok", reasons, info: shedWords.info, thresholds: SERVING, loop: { p99LastMinuteMs: loop.lastMinute?.p99 ?? null, maxLastMinuteMs: loop.lastMinute?.max ?? null, stalls1h: stalls.count, maxStall1hMs: stalls.maxMs }, responses1h: counts, shed, paidRoutes, stallCulprits: longStall.culprits, stallCause: longStall.cause, slowPaid, recentStalls: recentStalls(), recentSlowPaid: recentSlowPaidCalls() };
+  return { status: reasons.length ? "degraded" : "ok", reasons, info: shedWords.info, thresholds: SERVING, loop: { p99LastMinuteMs: loop.lastMinute?.p99 ?? null, maxLastMinuteMs: loop.lastMinute?.max ?? null, stalls1h: stalls.count, maxStall1hMs: stalls.maxMs }, responses1h: counts, shed, paidRoutes, stallCulprits: counted.culprits, stallCause: counted.cause, longStallCause: longStall.cause, slowPaid, recentStalls: recentStalls(), recentSlowPaid: recentSlowPaidCalls() };
 }
 // The shed counter is cumulative since boot; reset hourly so "shed in the last
 // hour" means that.

@@ -2639,6 +2639,7 @@ jobs:
           case "$STALL_CAUSE" in
             gc) CULPRIT_NOTE="${CULPRIT_NOTE} The long stalls were mostly garbage collection." ;;
             mixed) CULPRIT_NOTE="${CULPRIT_NOTE} Some of the long stalls were mostly garbage collection." ;;
+            gc-marking) CULPRIT_NOTE="${CULPRIT_NOTE} The stalls fell while a garbage collection was marking." ;;
           esac
           # Paid calls whose handler ran past its bound: tool names only, safe
           # characters, never a payer or an amount.
