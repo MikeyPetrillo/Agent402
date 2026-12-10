@@ -435,7 +435,7 @@ try {
 {
   for (const p of ["/", "/pricing", "/docs", "/company", "/reports"]) {
     const html = await (await fetch(`${BASE}${p}`)).text();
-    const navHtml = (html.match(/<nav aria-label="Main" style="border-bottom[\s\S]*?<\/nav>/) || [""])[0];
+    const navHtml = (html.match(/<nav aria-label="Main" class="mlc-nav"[\s\S]*?<\/nav>/) || [""])[0];
     const footHtml = (html.match(/<footer[\s\S]*?<\/footer>/) || [""])[0];
     ok(navHtml.length > 1000 && footHtml.length > 500, `${p} renders the site nav and footer`);
     const chrome = navHtml + footHtml;
@@ -444,7 +444,7 @@ try {
     ok(!/why pay here|WHY PAY HERE/i.test(navHtml), `${p} nav has no Why entry`);
     ok(!/For people|FOR PEOPLE/.test(navHtml), `${p} nav has no "For people" item`);
     ok(/<a class="ml-nav-link[^"]*" href="\/tools"[^>]*>Tools /.test(navHtml), `${p} nav names /tools "Tools"`);
-    ok(/href="\/tools" style="color:var\(--muted\);text-decoration:none;">tools<\/a>/.test(footHtml), `${p} footer names /tools "tools"`);
+    ok(/href="\/tools" class="mlc-fl">tools<\/a>/.test(footHtml), `${p} footer names /tools "tools"`);
     ok(!/>catalog</.test(chrome), `${p} nav/footer never label /tools "catalog"`);
     // Company is a plain top-level header link (with Pricing and Status), not a footer row.
     ok(/<a class="ml-nav-link[^"]*" href="\/company">Company<\/a>/.test(navHtml) && !/href="\/company["#]/.test(footHtml), `${p} header links /company as a plain link; the footer does not repeat it`);

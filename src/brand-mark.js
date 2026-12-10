@@ -27,7 +27,7 @@ export const FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="512" 
 
 /** The mark inline at nav or footer size (no request, no font). */
 export function brandMarkSvg(size) {
-  return `<svg aria-hidden="true" focusable="false" width="${size}" height="${size}" viewBox="${MARK_VIEWBOX}" style="display:block;flex:none;">${inner}</svg>`;
+  return `<svg aria-hidden="true" focusable="false" width="${size}" height="${size}" viewBox="${MARK_VIEWBOX}" class="ml-mark">${inner}</svg>`;
 }
 
 /** The cache-bust the page head links the favicon files with; only those

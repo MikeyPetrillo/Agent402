@@ -651,6 +651,8 @@ import { howToPayPage } from "./how-to-pay.js";
 import { speechPage } from "./speech-page.js";
 import { agenticFinancePage } from "./agentic-finance.js";
 import { x402TestPage } from "./x402-test-page.js";
+import { FREE_TOOLS_PATH, X402_TESTER_PATH, freeToolPage, freeToolsIndexPage, x402TesterPage } from "./free-tool-pages.js";
+import { X402_STATS_PATH, x402StatsPage } from "./x402-stats-page.js";
 import { securityPage } from "./security-page.js";
 import { accessibilityPage } from "./accessibility-page.js";
 import { trustPage } from "./trust-page.js";
@@ -723,7 +725,7 @@ import { stopCrawlParse, crawlParseStatus } from "./crawl-parse.js";
 import { discoveryKeptPrevious } from "./x402-index.js";
 import { readOriginMarker } from "./x402-index.js";
 import { createOwnerProof, createOwnerDetailRoute, OWNER_DETAIL_PATH, MARKER_READ_TIMEOUT_MS } from "./seller-owner-proof.js";
-import { allPayToOriginsAsync, allPayToPricesAsync, indexMemoryFigures, indexSnapshot, indexSnapshotAsync, warmStartSnapshot, indexCacheVersion, crawlInProgress, sellerDetail, sellerEntry, routableSellerSummaries, routeQueryAsync, startCrawler, validateOriginInput, registerOrigin, allIndexedToolsAsync, indexRowsReady, warmRoutableSellerSummaries, indexedToolCategoriesAsync, configureListingsStore, bazaarQualityEntries, bazaarQualityFor, indexWarmStartInProgress, indexReadiness, directoryReadiness, quoteIsStale, priceDisagreesWithOrigin, networksNeedLiveVerify, looksLikeListingInjection, screenSellerDetailForServe, crawlToolsByOrigin, listSuccessions, revokeSuccession, quoteProbeStatsSnapshot, removeOrigin, removalPreview, restoreOrigin, listRemovedOrigins, isRemovedOrigin, REMOVED_ORIGIN_ERROR, brokenListingsSummary, brokenListingsStatus, sellerEntriesForReputation, sellerEntryByKey, sellerLookupBlock, warmSellerLookup } from "./x402-index.js";
+import { ecosystemMarket, allPayToOriginsAsync, allPayToPricesAsync, indexMemoryFigures, indexSnapshot, indexSnapshotAsync, warmStartSnapshot, indexCacheVersion, crawlInProgress, sellerDetail, sellerEntry, routableSellerSummaries, routeQueryAsync, startCrawler, validateOriginInput, registerOrigin, allIndexedToolsAsync, indexRowsReady, warmRoutableSellerSummaries, indexedToolCategoriesAsync, configureListingsStore, bazaarQualityEntries, bazaarQualityFor, indexWarmStartInProgress, indexReadiness, directoryReadiness, quoteIsStale, priceDisagreesWithOrigin, networksNeedLiveVerify, looksLikeListingInjection, screenSellerDetailForServe, crawlToolsByOrigin, listSuccessions, revokeSuccession, quoteProbeStatsSnapshot, removeOrigin, removalPreview, restoreOrigin, listRemovedOrigins, isRemovedOrigin, REMOVED_ORIGIN_ERROR, brokenListingsSummary, brokenListingsStatus, sellerEntriesForReputation, sellerEntryByKey, sellerLookupBlock, warmSellerLookup } from "./x402-index.js";
 import { reputationStatus, startSellerReputation, sellerReputation, sellerDeliveryRoutes, reputationSummaryOf, toolReputationSummaryOf, sellerReputationDetail, reputationVersion, TOOL_REPUTATION_SUMMARY_LEGEND, requestRecheck, pendingRecheckOrigins, noteOurSideIssue, reputationEnabled, REPUTATION_INTERVAL_MS, RECHECK_PATH } from "./seller-reputation.js";
 import { setCrawlRecheckSource, setOurSideIssueHook, setOurSideControl } from "./x402-index.js";
 import { ourSideControlUrls, readOurSideControl } from "./our-side-control.js";
@@ -1040,7 +1042,7 @@ import { ledgerPricingPage } from "./ledger-pricing.js";
 import { revenueSnapshot, revenueLiveStatus, revenueWarmupEnabled, withFreshRecent, revenueApiHandlers, revenuePage, railThroughput, stellarRail, stellarActivity, algorandRail, algorandActivity, evmActivity, solanaActivity, solanaActivityView, solanaActivityStatus, robinhoodActivity, baseActivityViaSql, evmActivityStatus, recentWindowStatus, EVM as EVM_CHAINS, rpcCall, getJsonAcross, ALGORAND_INDEXER_BASES, OUR_EVM_WALLETS, OUR_SOLANA_WALLETS, OUR_STELLAR_WALLETS, OUR_ALGORAND_WALLETS } from "./revenue-live.js";
 import { stellarPage, stellarSellers } from "./stellar-page.js";
 import { algorandPage, algorandSellers } from "./algorand-page.js";
-import { CHAIN_PAGES, marketSellers, marketOperatorCount, marketPage, marketPageAsync, marketPanelHtml, sellerViewBusyPage, catalogPayableOn, setChainPageFactsReader } from "./market-page.js";
+import { CHAIN_PAGES, marketSellers, marketOperatorCount, marketPage, marketPageAsync, marketPanelHtml, sellerViewBusyPage, catalogPayableOn, setChainPageFactsReader, setReputationKeyReader } from "./market-page.js";
 import { sellPage } from "./sell.js";
 import { recordSellerVerification, sellerVerificationStatus } from "./seller-verification.js";
 import { setPayerDustFloorUsd, externalPaymentEventsForAsync, startRevenueLedger, ledgerRecent, ledgerNewestOwn, ledgerSummary, ledgerSummaryAsync, ledgerBuyerRepeat7, ledgerDailyAsync, ledgerBuyersDaily, ledgerBuyersWeekly, ledgerBuyersMonthly, ledgerBuyerConcentration, ledgerBuyerConcentrationIn, buyerDayCounts, ledgerBuyerRetention, ledgerSyncState } from "./revenue-ledger.js";
@@ -4996,24 +4998,33 @@ if (!coinAlertsEnabled()) {
 // link as the way back. Bare "<p>Not found</p>" fragments used to leave the
 // design system on seven routes (review 2026-08-28).
 function notFoundPage(res, { what = "Page", href = "/", label = "Home" } = {}) {
-  const body = `<div style="max-width:640px;margin:0 auto;padding:96px 26px 80px;text-align:center;">
-      <div style="font-family:var(--font-mono);font-weight:500;font-size:var(--fs-hero);line-height:1;letter-spacing:-.03em;color:var(--ink);margin-bottom:14px;">404</div>
-      <h1 style="font-weight:800;font-size:var(--fs-2xl);letter-spacing:-.02em;margin:0 0 10px;color:var(--ink);">${escHtml(what)} not found</h1>
-      <p style="color:var(--muted);margin:0 0 28px;font-weight:300;">There is nothing at this address.</p>
-      <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">
+  const body = `<div class="ml-gone">
+      <div class="ml-gone-code">404</div>
+      <h1 class="ml-gone-h1">${escHtml(what)} not found</h1>
+      <p class="ml-gone-p">There is nothing at this address.</p>
+      <div class="ml-gone-acts">
         <a class="btn btn-secondary" href="${escHtml(href)}">${escHtml(label)}</a>
         <a class="btn btn-secondary" href="/">Home</a>
       </div>
     </div>${ledgerFooterCompact()}`;
   return res.status(404).type("html").send(ledgerShell({ title: `${what} not found - Agent402`, description: `${what} not found`, canonical: null, baseUrl: BASE_URL, activePath: "__none__", robots: "noindex, nofollow", body }));
 }
-// The page of a tool or skill pack we retired: 410 with the retirement date and
-// the replacement's page, the same answer its API route gives
-// (src/retired-tools.js). A 404 here read as a broken link, not a retirement.
+// The page of a tool or skill pack we retired (src/retired-tools.js). With a
+// live replacement the HTML page answers a 301 to the replacement's page (a
+// pack's own page for a pack), so the links and the standing the old page
+// earned move with it; the API route keeps its 410 naming the replacement,
+// since a re-sent call must not be moved silently. With none, the page is a
+// 410 with the retirement date and a link to the catalog. The markdown copy
+// stays a 410 either way: it is a machine surface, like the route.
 function retiredPage(res, gone, { markdown = false, negotiated = false } = {}) {
   const what = gone.kind === "pack" ? "Skill pack" : "Tool";
   const rep = gone.replacement ? Object.values(CATALOG).find((d) => d.slug === gone.replacement) : null;
   const repHref = rep ? `/tools/${rep.slug}` : null;
+  if (rep && !markdown) {
+    const pack = skillPackOfToolSlug(rep.slug);
+    res.set(retirementHeaders(gone.retiredAt, `${BASE_URL}${repHref}`));
+    return res.redirect(301, pack ? `/skills/${pack}` : repHref);
+  }
   // The markdown copy of the same answer (a tool page's .md path, or the page
   // asked for markdown): the status, the retirement headers and the replacement.
   if (markdown) {
@@ -5021,11 +5032,11 @@ function retiredPage(res, gone, { markdown = false, negotiated = false } = {}) {
     return res.status(410).type("text/markdown; charset=utf-8").set("Cache-Control", negotiated ? "private, max-age=300" : "public, max-age=300").send(`# ${what} retired\n\n\`${gone.slug}\` was retired on ${gone.retiredAt}.${rep ? ` ${rep.name} answers the nearest question: ${BASE_URL}${repHref}.md` : gone.note ? ` ${gone.note}` : ""}\n\nThe catalog in markdown: ${BASE_URL}/tools.md\n`);
   }
   const all = gone.kind === "pack" ? { href: "/skills", label: "All skill packs" } : { href: "/tools", label: "All tools" };
-  const body = `<div style="max-width:640px;margin:0 auto;padding:96px 26px 80px;text-align:center;">
-      <div style="font-family:var(--font-mono);font-weight:500;font-size:var(--fs-hero);line-height:1;letter-spacing:-.03em;color:var(--ink);margin-bottom:14px;">410</div>
-      <h1 style="font-weight:800;font-size:var(--fs-2xl);letter-spacing:-.02em;margin:0 0 10px;color:var(--ink);">${escHtml(what)} retired</h1>
-      <p style="color:var(--muted);margin:0 0 28px;font-weight:300;"><code>${escHtml(gone.slug)}</code> was retired on ${escHtml(gone.retiredAt)}.${rep ? ` ${escHtml(rep.name)} answers the nearest question.` : gone.note ? ` ${escHtml(gone.note)}` : ""}</p>
-      <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">
+  const body = `<div class="ml-gone">
+      <div class="ml-gone-code">410</div>
+      <h1 class="ml-gone-h1">${escHtml(what)} retired</h1>
+      <p class="ml-gone-p"><code>${escHtml(gone.slug)}</code> was retired on ${escHtml(gone.retiredAt)}.${rep ? ` ${escHtml(rep.name)} answers the nearest question.` : gone.note ? ` ${escHtml(gone.note)}` : ""}</p>
+      <div class="ml-gone-acts">
         ${rep ? `<a class="btn btn-secondary" href="${escHtml(repHref)}">${escHtml(rep.name)}</a>` : ""}
         <a class="btn btn-secondary" href="${all.href}">${all.label}</a>
       </div>
@@ -8702,6 +8713,29 @@ app.get("/marketplace", async (req, res) => {
   const all = req.query.all === "1";
   htmlCache(res, 120, 600).send(await memoSurfaceAsync(`market:all:${all}`, 60_000, () => buildMarketplacePage(all)));
 });
+// The x402 ecosystem in figures (src/x402-stats-page.js): the index snapshot,
+// the category mix and the MPP index, all in memory, and the Base settlement
+// reading only when it is already cached, so a visit starts no outside read.
+// The category mix reads the default limit, the one memo x402-market-pulse shares.
+app.get(X402_STATS_PATH, async (_req, res) => {
+  htmlCache(res, 120, 600).send(await memoSurfaceAsync("x402-stats", 60_000, async () => {
+    let market = null;
+    try { market = await ecosystemMarket(); } catch { /* the section says it is not in hand */ }
+    let mpp = null;
+    try { mpp = mppIndexSnapshot(); } catch { /* same */ }
+    return x402StatsPage(BASE_URL, { snapshot: getIndexSnapshot(), market, mpp, economy: economySnapshotCached() });
+  }));
+});
+// The free tool pages (src/free-tool-pages.js): each runs a proof-of-work
+// tool from the catalog in the browser, with no wallet. A page whose tool
+// left the free tier answers 404.
+app.get(FREE_TOOLS_PATH, (_req, res) => htmlCache(res, 300, 900).send(freeToolsIndexPage(BASE_URL, CATALOG)));
+app.get(X402_TESTER_PATH, (_req, res) => htmlCache(res, 300, 900).send(x402TesterPage(BASE_URL)));
+app.get(`${FREE_TOOLS_PATH}/:page`, (req, res) => {
+  const html = freeToolPage(BASE_URL, CATALOG, `${FREE_TOOLS_PATH}/${String(req.params.page).slice(0, 80)}`);
+  if (!html) return notFoundPage(res, { what: "Page", href: FREE_TOOLS_PATH, label: "All free tools" });
+  htmlCache(res, 300, 900).send(html);
+});
 // The host's own entry for the discovery surfaces: external-only ledger
 // figures, rendered outside every ranking and count (src/host-entry.js).
 // CACHED, because these are synchronous better-sqlite3 aggregates and one of
@@ -9013,6 +9047,8 @@ const reputationMemo = new Map(); // seller key -> { at, stamp, body }
 // so a caller-chosen value never walks the index.
 const REPUTATION_KEYS_MS = 30_000;
 let reputationKeys = { at: 0, version: -1, withScheme: new Map(), bare: new Map(), byHost: new Map() };
+// The seller cards link /api/reputation only under a key this resolves (src/market-page.js).
+setReputationKeyReader((origin) => reputationKeyOf(origin));
 function reputationKeyOf(raw) {
   const version = indexCacheVersion();
   if (reputationKeys.version !== version && (Date.now() - reputationKeys.at >= REPUTATION_KEYS_MS || reputationKeys.version === -1)) {
@@ -14117,11 +14153,11 @@ app.use((req, res) => {
     }
     return operatorNotFound(req, res);
   }
-  const body = `<div style="max-width:640px;margin:0 auto;padding:96px 26px 80px;text-align:center;">
-      <div style="font-family:var(--font-mono);font-weight:500;font-size:var(--fs-hero);line-height:1;letter-spacing:-.03em;color:var(--ink);margin-bottom:14px;">404</div>
-      <h1 style="font-weight:800;font-size:var(--fs-2xl);letter-spacing:-.02em;margin:0 0 10px;color:var(--ink);">Page not found</h1>
-      <p style="color:var(--muted);margin:0 0 28px;font-weight:300;">The page you're looking for doesn't exist.</p>
-      <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">
+  const body = `<div class="ml-gone">
+      <div class="ml-gone-code">404</div>
+      <h1 class="ml-gone-h1">Page not found</h1>
+      <p class="ml-gone-p">The page you're looking for doesn't exist.</p>
+      <div class="ml-gone-acts">
         <a class="btn btn-secondary" href="/">Home</a>
         <a class="btn btn-secondary" href="/tools">Browse tools</a>
         <a class="btn btn-secondary" href="/api/find">Find a tool</a>
@@ -14162,16 +14198,16 @@ app.use((err, req, res, _next) => {
     const is404 = status === 404;
     const t = is404 ? "Page not found" : `Error ${status}`;
     const m = is404 ? "The page you\u2019re looking for doesn\u2019t exist." : "Something went wrong. Try again in a moment.";
-    const errBody = `<div style="max-width:640px;margin:0 auto;padding:96px 26px 80px;text-align:center;">
-      <div style="font-family:var(--font-mono);font-weight:500;font-size:var(--fs-hero);line-height:1;letter-spacing:-.03em;color:var(--ink);margin-bottom:14px;">${status}</div>
-      <h1 style="font-weight:800;font-size:var(--fs-2xl);letter-spacing:-.02em;margin:0 0 10px;color:var(--ink);">${t}</h1>
-      <p style="color:var(--muted);margin:0 0 28px;font-weight:300;">${m}</p>
-      <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">
+    const errBody = `<div class="ml-gone">
+      <div class="ml-gone-code">${status}</div>
+      <h1 class="ml-gone-h1">${t}</h1>
+      <p class="ml-gone-p">${m}</p>
+      <div class="ml-gone-acts">
         <a class="btn btn-secondary" href="/">Home</a>
         <a class="btn btn-secondary" href="/tools">Browse tools</a>
         <a class="btn btn-secondary" href="/api/find">Find a tool</a>
       </div>
-      <div style="margin-top:30px;color:var(--faint);font-size:var(--fs-md);font-family:var(--font-mono);">or try: <a href="/playground" style="color:var(--ink);">playground</a> · <a href="/docs" style="color:var(--ink);">docs</a> · <a href="/quickstart" style="color:var(--ink);">quickstart</a></div>
+      <div class="ml-gone-more">or try: <a href="/playground">playground</a> · <a href="/docs">docs</a> · <a href="/quickstart">quickstart</a></div>
     </div>${ledgerFooterCompact()}`;
     res.status(status).type("html").send(ledgerShell({ title: `${t} - Agent402`, description: t, canonical: `${BASE_URL}/`, baseUrl: BASE_URL, activePath: "__none__", body: errBody }));
   }

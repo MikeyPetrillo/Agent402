@@ -71,6 +71,7 @@ export function playgroundPage(baseUrl, catalog, { variant = false, slug = null 
   const toolsPayload = { index, tool: opening, toolPath: PLAYGROUND_TOOL_PATH };
   const extraCss = `
   .crumb{max-width:1180px;margin:0 auto;padding:18px 30px 0}
+  .crumb .ml-crumb-nav{margin:0}
   .pg-title{max-width:1180px;margin:0 auto;padding:10px 30px 0}
   .pg-title h1{font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.96;margin:0 0 8px}
   .pg-title p{color:var(--muted);font-size:var(--fs-base);margin-top:4px}
@@ -119,7 +120,7 @@ export function playgroundPage(baseUrl, catalog, { variant = false, slug = null 
   .json-null{color:var(--faint)}
   `;
 
-  const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Playground", "/playground"]], { style: "margin:0;" });
+  const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Playground", "/playground"]]);
   const pageBody = `
 <section>
 <div class="crumb">${crumbs.nav}</div>

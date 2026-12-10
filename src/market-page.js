@@ -831,8 +831,19 @@ const RECHECK_REASON_LABELS = Object.freeze({
   probe_incomplete: "our probe did not complete",
   paywall_not_probed: "not probed since the request",
 });
+// The reputation answer is keyed by an indexed origin (/api/reputation reads
+// the crawl cache). A card for a seller the crawl does not hold (a registry
+// row, an origin under a path its host does not resolve to) linked a 404, so
+// the link names the key the route resolves, and a card with none carries
+// the line without a link. server.js wires the resolver (reputationKeyOf).
+let reputationKeyReader = null;
+export function setReputationKeyReader(fn) { reputationKeyReader = typeof fn === "function" ? fn : null; }
+function reputationKeyFor(origin) {
+  try { return reputationKeyReader ? reputationKeyReader(origin) || null : null; } catch { return null; }
+}
 export function sellerReputationLineHtml(seller, host) {
   if (!seller?.origin) return "";
+  const repKey = reputationKeyFor(seller.origin);
   const rep = reputationSummaryOf(sellerReputation(seller.origin));
   const parts = Object.entries(METRIC_LABELS).map(([k, label]) => {
     const m = rep.metrics[k];
@@ -841,7 +852,7 @@ export function sellerReputationLineHtml(seller, host) {
   const overall = rep.verdict !== "not-enough-data" ? `overall ${esc(rep.verdict)}` : "overall: not enough data";
   const issue = rep.measurementIssue ? ` &middot; ${rep.measurementIssue.days.length} day(s) left out: ${esc(rep.measurementIssue.status)}` : "";
   const rechecked = ` &middot; last re-checked ${rep.lastRecheckedAt ? esc(rep.lastRecheckedAt.slice(0, 10)) : "never"}${rep.recheck?.status === "not-measured" ? ` (paywall not measured: ${esc(RECHECK_REASON_LABELS[rep.recheck.reason] || "not probed since the request")})` : ""}`;
-  return `<div id="seller-reputation" style="padding:10px 16px;font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--on-panel-dim);line-height:1.7;border-top:1px solid var(--panel-rule-2);overflow-wrap:anywhere;">reputation, our own measurements over ${REPUTATION_WINDOW_DAYS} days &middot; ${overall} &middot; ${parts.join(" &middot; ")}${issue}${rechecked} &middot; <a href="/api/reputation?seller=${encodeURIComponent(host)}" rel="nofollow" style="color:var(--accent-lit);text-decoration:none;">method and data &rarr;</a></div>`;
+  return `<div id="seller-reputation" style="padding:10px 16px;font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--on-panel-dim);line-height:1.7;border-top:1px solid var(--panel-rule-2);overflow-wrap:anywhere;">reputation, our own measurements over ${REPUTATION_WINDOW_DAYS} days &middot; ${overall} &middot; ${parts.join(" &middot; ")}${issue}${rechecked}${repKey ? ` &middot; <a href="/api/reputation?seller=${encodeURIComponent(repKey)}" rel="nofollow" style="color:var(--accent-lit);text-decoration:none;">method and data &rarr;</a>` : ""}</div>`;
 }
 
 // The swappable panel = seller card (if a seller is picked) + Activity charts.
