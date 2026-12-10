@@ -18,17 +18,31 @@ Packages:
   sets up Claude Desktop.
 - The framework adapters (structured-tools 0.5.0, stream-tools 0.5.0,
   dev-kit-tools 0.4.0, runner-tools 0.4.0, and for Python structured-tools
-  0.3.0 and worker-functions 0.2.0) and agent402-client 0.15.0: with a
-  spending cap set and no x402 client, a paid call is held to the cap against
-  the 402's own MPP challenge, and refused unpaid when it cannot be priced or
-  is x402-only.
+  0.3.0 and worker-functions 0.2.0) and agent402-client 0.15.0 take an
+  `mppClient` (`mpp_client` in Python): under a spending cap the package signs
+  MPP itself, pricing the 402's charge and checking it against every cap
+  before anything is sent, and signs x402 through the `x402Client`; a paid
+  call with neither client is refused before payment.
 - agent402-model-provider 0.9.0: `start` makes a local spending wallet (file
   mode 0600) on first run and prints the address to fund; per-call and daily
   caps hold the signed amount; the proxy serves OpenAI Responses beside chat
   completions and Messages; model `default` names the gateway's default
   metered model.
-- agent402-mcp `pay.fetch` pays MPP Tempo charges from the local wallet under
-  the outside-seller caps; MPP sessions are refused.
+- agent402-mcp `pay.fetch` pays MPP Tempo charges and sessions from the local
+  wallet under the outside-seller caps: a session's deposit is held against
+  the caps from the moment its channel opens, each call is one signed voucher,
+  and the unspent deposit is released only after the Tempo chain shows the
+  channel closed; `AGENT402_OUTSIDE_SESSIONS` (`only`, `prefer` or `off`) sets
+  when a session is used.
+- agent402-mcp signs x402 `upto` on EVM chains: every cap is held against the
+  signed ceiling, and the amount booked is that ceiling unless Agent402's own
+  signed receipt states less.
+- agent402-mcp refuses a 402 offering no scheme it signs before anything is
+  signed, naming the schemes offered; `payment.info` marks such a route
+  `payableHere: false`.
+- agent402-model-provider keeps its daily total in its own file,
+  `model-provider-spend.json`, raised under a file lock so the plugin and
+  `start` share one total.
 - agent402-mcp can pay card sellers through the user's own Link account,
   opt-in with `AGENT402_LINK_PAY=on`, approved in Link.
 - agent402-mcp builds a one-click desktop bundle (`npm run bundle`).
@@ -46,6 +60,9 @@ Tools:
   VAT number, status and the source's license.
 - `named-entities` lists the people, companies, organizations and places in a
   text, rule-based and free through proof of work.
+- `solar-history` reads only satellite sources cleared for commercial use and
+  credits each one it used; a place or range they do not cover answers 422
+  with its reason, before any read, and is not charged on x402.
 - Wallet positions include Compound v3 USDC market supply, borrow and
   collateral on all five chains.
 - The perp, onchain SQL, price and chat routes keep their answer fields fixed,
@@ -69,6 +86,8 @@ Index:
 - Stored directory rows are rewritten when the listing rules change.
 - Seller cards link reputation only when the seller resolves.
 - A seller route listed twice in its own documents shows as one row.
+- A Solana payee address is shown only once it has been seen settling; any
+  other stays in `sellerProvided`.
 Security:
 - Pictures fetched by URL on image edits, animate and image-describe count
   against the large-body memory budget.
@@ -78,6 +97,12 @@ Security:
 - A refused keyed call leaves nothing behind, and a revoked credits key stays
   revoked.
 - DNS tools answer with public DNS records.
+- `named-entities` reads names in bounded windows and answers 400 past its
+  time budget.
+- `video-join` reads every clip within one time budget before the join starts,
+  and holds each clip's copy to the answer size cap.
+- Seller checks from the local package are counted at most 20 a minute and 120
+  an hour per client address, with at most three installs per address a day.
 Credits:
 - A credits key sent with stray quotes or spaces is accepted, and a malformed
   key's answer names the expected form.
@@ -125,9 +150,9 @@ Surfaces:
 
 ### 2026-12-10 (Lightning refund claims; on a server with Lightning payments on)
 Payments:
-- On a server with Lightning payments on, an owed Lightning refund must be
-  claimed within 90 days; after that it is held as unclaimed property, never
-  kept.
+- On a server with Lightning payments on, an owed Lightning refund not claimed
+  within 90 days is held as unclaimed property, never kept, and a claim after
+  that is still paid until the refund is remitted to the state.
 Site:
 - On a server with Lightning payments on, the legal pages say "bitcoin payment
   over Lightning".
