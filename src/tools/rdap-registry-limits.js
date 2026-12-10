@@ -13,16 +13,18 @@
 // turns over; nothing is sent and, being a 503, nothing is charged. The count
 // is this process's own.
 //
-// Caller share: one caller takes at most CALLER_DAY_SHARE of a registry's day
-// (registryCallerDailyMax), counted under EVERY key its call carries
+// Caller share, only under contention (CONTENTION_SHARES): while a registry's
+// day is below its contention point, no caller is refused for its share, so a
+// heavy buyer is served while the day has room. Past that point the rest of
+// the day is a reserve, and each caller key takes at most its fair part of
+// it (registryCallerReserveMax), counted under EVERY key its call carries
 // (src/dispatch-caller.js admissionCallerOf: its signed key, a credits key or
 // Tempo sender, and its client address, an IPv6 one as its /64; a request that
 // names no caller counts under the one anonymous key). So one caller never
-// spends the day for every other buyer, however many lookups it pays for. A
-// lookup past the caller's share answers a retryable 429 (attribution ours,
-// nothing sent, not charged); every other caller is answered as before. A call
-// our own code makes outside any request (the in-process key) is no caller and
-// is held to the day alone.
+// spends the whole day for every other buyer. A lookup past a caller's part
+// answers a retryable 429 (attribution ours, nothing sent, not charged). A
+// call our own code makes outside any request (the in-process key) is no
+// caller and is held to the day alone.
 import { capByCeiling } from "../run-ceiling.js";
 import { CAP_NAMES } from "../upstream-cap-refusals.js";
 import { admissionCallerOf, IN_PROCESS_CALLER } from "../dispatch-caller.js";
@@ -40,12 +42,20 @@ export function registryDailyMax(env = process.env) {
   return raw && Number.isInteger(n) && n > 0 ? n : DEFAULT_REGISTRY_DAILY_MAX;
 }
 
-/** The share of a registry's day one caller may take. */
-export const CALLER_DAY_SHARE = 0.1;
-/** The lookups one caller may make to one registry in a UTC day under a
- *  registry day of `dayMax` (null: no ceiling, so no share). */
-export function registryCallerDailyMax(dayMax) {
-  return dayMax ? Math.max(1, Math.floor(dayMax * CALLER_DAY_SHARE)) : null;
+/** When the caller share starts to bite, and how much each caller then gets.
+ *  `contentionAt`: the fraction of a registry's day after which callers are
+ *  held to a part of what is left (below it nobody is refused for its share).
+ *  `reservePart`: the fraction of that remaining reserve one caller key may
+ *  take, so the reserve is spread over at least 1 / reservePart callers. */
+export const CONTENTION_SHARES = Object.freeze({ contentionAt: 0.8, reservePart: 0.1 });
+/** The lookup count of a day of `dayMax` at which the share starts. */
+export function registryContentionPoint(dayMax) {
+  return dayMax ? Math.floor(dayMax * CONTENTION_SHARES.contentionAt) : null;
+}
+/** The lookups one caller may make to a registry once the day of `dayMax`
+ *  passed its contention point (null: no ceiling, so no share). */
+export function registryCallerReserveMax(dayMax) {
+  return dayMax ? Math.max(1, Math.floor((dayMax - registryContentionPoint(dayMax)) * CONTENTION_SHARES.reservePart)) : null;
 }
 
 const DAY_MS = 86_400_000;
@@ -59,7 +69,7 @@ const DAY_MS = 86_400_000;
 export function createRegistryLimits({ paceMs = PACE_MS, dailyMax = () => registryDailyMax(), now = () => Date.now(), callerOf = () => admissionCallerOf(null) } = {}) {
   const nextSlot = new Map(); // host -> wall-clock ms its next lookup may leave
   const lastLeft = new Map(); // host -> wall-clock ms its last lookup actually left
-  const days = new Map(); // host -> { day, count, callers: Map(caller key -> count) }
+  const days = new Map(); // host -> { day, count, callers: Map(caller key -> lookups past the contention point) }
   const maxNow = () => (typeof dailyMax === "function" ? dailyMax() : dailyMax);
 
   /** Count one lookup to `host` against its day and the caller's share.
@@ -76,15 +86,20 @@ export function createRegistryLimits({ paceMs = PACE_MS, dailyMax = () => regist
       throw Object.assign(new Error(`Lookups to this registry's RDAP service (${host}) reached this service's daily limit, so this one was not sent; retry after 00:00 UTC (in ${retryAfter}s)`), { statusCode: 503, retryAfter, attribution: "ours", registryDailyLimit: true, capRefusal: CAP_NAMES.rdapRegistryDay });
     }
     const keys = [...new Set((callerOf() || []).filter((k) => typeof k === "string" && k && k !== IN_PROCESS_CALLER))];
-    const share = registryCallerDailyMax(max);
-    if (keys.some((k) => (cur.callers.get(k) || 0) >= share)) {
-      throw Object.assign(new Error(`This caller's lookups to this registry's RDAP service (${host}) reached their share of the daily limit (${share} a day), so this one was not sent; retry after 00:00 UTC (in ${retryAfter}s)`), { statusCode: 429, retryAfter, attribution: "ours", registryCallerDailyLimit: true });
+    // Below the contention point a caller is counted but never refused for
+    // its share; past it, each key is held to its part of the reserve.
+    const contended = cur.count >= registryContentionPoint(max);
+    if (contended) {
+      const part = registryCallerReserveMax(max);
+      if (keys.some((k) => (cur.callers.get(k) || 0) >= part)) {
+        throw Object.assign(new Error(`Lookups to this registry's RDAP service (${host}) are near this service's daily limit, and this caller has used its part of what is left (${part}), so this one was not sent; retry after 00:00 UTC (in ${retryAfter}s)`), { statusCode: 429, retryAfter, attribution: "ours", registryCallerDailyLimit: true });
+      }
     }
     cur.count++;
-    for (const k of keys) cur.callers.set(k, (cur.callers.get(k) || 0) + 1);
+    for (const k of (contended ? keys : [])) cur.callers.set(k, (cur.callers.get(k) || 0) + 1);
     days.set(host, cur);
     if (days.size > 500) for (const [h, v] of days) { if (v.day !== day) days.delete(h); }
-    return { cur, keys };
+    return { cur, keys: contended ? keys : [] };
   }
 
   async function pace(host) {
