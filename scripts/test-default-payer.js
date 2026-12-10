@@ -113,9 +113,9 @@ const listedFn = (a) => { reads++; return a.toLowerCase() === LISTED ? { ok: fal
   const capsFile = new URL("../mcp/outside-caps.js", import.meta.url);
   if (existsSync(capsFile)) {
     const pkg = await import(capsFile.href);
-    const d = pkg.OUTSIDE_CAP_DEFAULTS || pkg.DEFAULTS || pkg.defaults;
-    ok(d && Object.entries(OUTSIDE_CAPS).every(([, c]) => Number(d[c.env]) === c.usd), "the site's caps equal the package's defaults, setting by setting");
-  } else ok(!process.env.CI, "the package's caps module is present (required under CI)");
+    const key = { perCall: "perCall", perDay: "perDay", perSellerDay: "perSellerDay", autoPay: "auto" };
+    ok(Object.entries(OUTSIDE_CAPS).every(([k, c]) => pkg.OUTSIDE_DEFAULTS[key[k]] === c.usd && pkg.OUTSIDE_ENV[key[k]] === c.env), "the site's caps and setting names equal the package's, one by one");
+  } else ok(false, "the package's caps module (mcp/outside-caps.js) is present");
   const termsSrc = read("src/terms.js"), privSrc = read("src/privacy.js");
   ok(/id="paying-other-sellers"/.test(termsSrc) && /does not receive, hold, transmit or exchange it/.test(termsSrc) && /OFAC SDN list/.test(termsSrc) && /cannot\s+refund or reverse it/.test(termsSrc) && /Credits and the hosted connector never pay another seller/.test(termsSrc), "/terms: the user pays the seller directly, we are not a party, final, sanctions, credits never pay others");
   ok(/id="install-id"/.test(privSrc) && privSrc.includes(TELEMETRY_OPT_OUT) && /one-way digest/.test(privSrc) && /id="payee-screen"/.test(privSrc) && /not kept/.test(privSrc), "/privacy: the install id, its digest and opt-out, and the payee screen that keeps nothing");
