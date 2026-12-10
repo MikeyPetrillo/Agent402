@@ -210,14 +210,14 @@
       (function(){
         var el=document.getElementById("rvzScopeNote");
         if(!el)return;
-        if(state.scope!=="ext"){el.style.display="none";return}
+        if(state.scope!=="ext"){el.hidden=true;return}
         var days={},chains={};
         state.rows.forEach(function(r){
           if((r.intTx||0)>0){days[r.day]=1;chains[r.chain]=1}
         });
         var nd=Object.keys(days).length, nc=Object.keys(chains).length;
-        if(!nd){el.style.display="none";return}
-        el.style.display="";
+        if(!nd){el.hidden=true;return}
+        el.hidden=false;
         el.textContent="Showing external settlements only. "+nc+" chain"+(nc===1?"":"s")+
           " also settled internal (canary) transactions on "+nd+" day"+(nd===1?"":"s")+
           " in this window - select \u201cInternal (canary)\u201d or \u201cBoth\u201d to see them. "+

@@ -204,8 +204,8 @@ ok(page.includes("&lt;3") && page.includes("/api/scorecard") && page.includes("N
   const sect = (page.match(/<section[^>]*>\s*<h2[^>]*>By network<\/h2>[\s\S]*?<\/section>/) || [""])[0];
   ok(/^<section[^>]*display:grid;grid-template-columns:minmax\(0,1fr\);/.test(sect), "the By network grid column is minmax(0,1fr), so a wide card cannot widen the page");
   const card = (sect.match(/<h3[^>]*>November 2026[\s\S]*?<\/table><\/div>/) || [""])[0];
-  const cells = [...card.matchAll(/<td style="([^"]*)">/g)].map((m) => m[1]);
-  ok(card && /<div style="overflow-x:auto;"><table/.test(card) && cells.length >= 4 && cells.every((c) => c.includes("white-space:nowrap")) && !/class="ml-meta"[^>]*>[^<]*<span>[^<]*calls,/.test(sect), `each network's figures are one-line cells of a scrolling table (${cells.length} cells)`);
+  const cells = [...card.matchAll(/<td data-style="([^"]*)">/g)].map((m) => m[1]);
+  ok(card && /<div data-style="overflow-x:auto;"><table/.test(card) && cells.length >= 4 && cells.every((c) => c.includes("white-space:nowrap")) && !/class="ml-meta"[^>]*>[^<]*<span>[^<]*calls,/.test(sect), `each network's figures are one-line cells of a scrolling table (${cells.length} cells)`);
 }
 
 // The refresh loop: computes once in flight, keeps the last figures on a failed read.

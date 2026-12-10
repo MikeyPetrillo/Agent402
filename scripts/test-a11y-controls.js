@@ -34,6 +34,16 @@ const PAGES = ["/", TOOL, "/docs", "/docs/Architecture", GUIDE, "/how-to-pay", "
 const CODE_PAGES = [TOOL, "/docs", "/docs/Architecture", GUIDE, "/how-to-pay", "/", "/what-is-x402", "/quickstart", "/start", "/integrations/openai", "/learn/mpp"];
 const PROSE_PAGES = [[GUIDE, ".gp-body p"], ["/docs/Architecture", ".ml-docs-main p"]];
 const FORM_PAGES = ["/reports", "/monitors"];
+// The pages of the outside site audit (its render and components passes), for
+// the body target size check. /decide is served only while the decide tools
+// are live, so it is read when the sitemap lists it.
+const BODY_TARGET_PAGES = ["/", "/tools", "/tools/image-thumbnail", "/tools/category/web", "/skills", "/skills/earnings-deep-dive",
+  "/playground", "/integrations", "/integrations/openai", "/marketplace", "/marketplace/tools", "/base", "/mpp-marketplace",
+  "/leaderboard", "/revenue", "/docs", "/docs/Paying-with-MPP", "/guides/x402-vs-mpp", "/blog/decide-plans-for-agents",
+  "/learn/mpp", "/what-is-x402", "/pricing", "/reports", "/reports/sample/dossier", "/monitors",
+  "/sell", "/tollbooth", "/company", "/status", "/start", "/quickstart", "/privacy", "/terms",
+  "/accessibility", "/weather", "/faq", "/free-tools", "/free-tools/aqi-calculator", "/free-tools/x402-payment-tester", "/x402-stats"];
+if (/<loc>[^<]*\/decide<\/loc>/.test(await (await fetch(`${BASE}/sitemap.xml`)).text().catch(() => ""))) BODY_TARGET_PAGES.push("/decide");
 
 // In-page helpers, installed once per document.
 const HELPERS = () => {
@@ -169,6 +179,22 @@ try {
           ok(small.n > 0 && small.bad.length === 0, `${path} at ${width}px: ${small.n} nav, footer, tool-page and form targets are at least 24x24${small.bad.length ? ` (${small.bad.length} are not: ${list(small.bad, 10)})` : ""}`);
         }
       }
+      // Every page body's standalone targets too (DESIGN.md "Targets are 24px"):
+      // a link, button, field or summary outside a sentence (a link inside p,
+      // li, td or dd is exempt) is at least 24x24 on the pages of the site audit.
+      for (const width of [1440, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        for (const path of BODY_TARGET_PAGES) {
+          const res = await page.goto(`${BASE}${path}`, { waitUntil: "load" });
+          if (!res || res.status() !== 200) { ok(false, `${path}: answers 200 for the body target check (${res && res.status()})`); continue; }
+          const small = await page.evaluate(() => {
+            const inter = [...document.querySelectorAll("a[href], button, input, select, textarea, summary, [role=button]")].filter((e) => e.offsetParent !== null);
+            const bad = inter.filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && (r.width < 24 || r.height < 24) && !(e.tagName === "A" && e.closest("p, li, td, dd")); });
+            return { n: inter.length, bad: bad.map((e) => { const r = e.getBoundingClientRect(); return `${e.tagName.toLowerCase()} "${(e.textContent || e.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim().slice(0, 20)}" ${Math.round(r.width)}x${Math.round(r.height)}`; }) };
+          });
+          ok(small.n > 0 && small.bad.length === 0, `${path} at ${width}px: ${small.n} targets outside running text are at least 24x24${small.bad.length ? ` (${small.bad.length} are not: ${list(small.bad, 8)})` : ""}`);
+        }
+      }
       await page.setViewportSize({ width: 1280, height: 900 });
 
       // /start at phone width: a command wraps at its spaces and never splits a
@@ -296,31 +322,58 @@ try {
     await ctx.close();
   }
 
-  // Header dropdowns: each trigger's aria-expanded follows whether its panel
-  // shows (hover, keyboard focus), and Escape closes an open panel with focus
-  // kept on the trigger.
+  // Header dropdowns (a disclosure): the section word is a link and the caret
+  // beside it a button whose aria-expanded follows whether its panel shows.
+  // Hover opens the panel; focus alone never does, so the keyboard walks the
+  // bar word by word; the button opens it (Enter, Space, ArrowDown); Escape
+  // closes it with focus on the button; focus leaving the group or a click
+  // outside it closes it.
   {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
     const page = await ctx.newPage();
     await page.goto(`${BASE}/pricing`, { waitUntil: "load" });
     await page.waitForTimeout(0);
-    const state = () => page.evaluate(() => { const t = document.querySelector('.mlnav-g a[aria-controls="mlnav-dd-tools"]'); const dd = document.getElementById("mlnav-dd-tools"); return { expanded: t && t.getAttribute("aria-expanded"), shown: !!dd && getComputedStyle(dd).display !== "none", focused: document.activeElement === t }; });
+    const TOGGLE = '.mlnav-g button.mlnav-toggle[aria-controls="mlnav-dd-tools"]';
+    const state = () => page.evaluate((sel) => { const t = document.querySelector(sel); const dd = document.getElementById("mlnav-dd-tools"); const a = document.activeElement; return { expanded: t && t.getAttribute("aria-expanded"), shown: !!dd && getComputedStyle(dd).display !== "none", focused: a === t, inPanel: !!dd && dd.contains(a), word: !!t && t.previousElementSibling === a }; }, TOGGLE);
     const settle = () => page.waitForTimeout(60);
     const s0 = await state();
-    ok(s0.expanded === "false" && !s0.shown, `dropdown: a closed panel reads aria-expanded="false" (${JSON.stringify(s0)})`);
-    await page.hover('.mlnav-g a[aria-controls="mlnav-dd-tools"]'); await settle();
+    ok(s0.expanded === "false" && !s0.shown, `dropdown: a closed panel reads aria-expanded="false" on its button (${JSON.stringify(s0)})`);
+    const word = await page.evaluate((sel) => { const t = document.querySelector(sel); const a = t && t.previousElementSibling; return a ? { tag: a.tagName, href: a.getAttribute("href"), expanded: a.getAttribute("aria-expanded"), name: t.getAttribute("aria-label") } : null; }, TOGGLE);
+    ok(word && word.tag === "A" && word.href === "/tools" && word.expanded === null && /menu$/.test(word.name || ""), `dropdown: the section word is a plain link to its index and the caret a named button (${JSON.stringify(word)})`);
+    await page.hover(TOGGLE); await settle();
     const s1 = await state();
     await page.mouse.move(5, 800); await settle();
     const s2 = await state();
     ok(s1.expanded === "true" && s1.shown && s2.expanded === "false" && !s2.shown, `dropdown: hover opens it and reads "true"; leaving reads "false" (${JSON.stringify([s1, s2])})`);
-    await page.focus('.mlnav-g a[aria-controls="mlnav-dd-tools"]'); await settle();
+    await page.evaluate((sel) => document.querySelector(sel).previousElementSibling.focus(), TOGGLE); await settle();
     const s3 = await state();
-    await page.keyboard.press("Escape"); await settle();
+    await page.keyboard.press("Tab"); await settle();
     const s4 = await state();
-    ok(s3.expanded === "true" && s3.shown && s4.expanded === "false" && !s4.shown && s4.focused, `dropdown: keyboard focus opens it; Escape closes it and keeps focus on the trigger (${JSON.stringify([s3, s4])})`);
-    await page.keyboard.press("Tab"); await page.keyboard.press("Shift+Tab"); await settle();
+    ok(!s3.shown && s3.expanded === "false" && s4.focused && !s4.shown && s4.expanded === "false", `dropdown: keyboard focus on the word or the button leaves it shut (${JSON.stringify([s3, s4])})`);
+    await page.keyboard.press("Enter"); await settle();
     const s5 = await state();
-    ok(s5.expanded === "true" && s5.shown, `dropdown: focus leaving and coming back opens it again (${JSON.stringify(s5)})`);
+    await page.keyboard.press("Escape"); await settle();
+    const s6 = await state();
+    ok(s5.expanded === "true" && s5.shown && s6.expanded === "false" && !s6.shown && s6.focused, `dropdown: Enter on the button opens it; Escape closes it and keeps focus on the button (${JSON.stringify([s5, s6])})`);
+    await page.keyboard.press("Space"); await settle();
+    const s7 = await state();
+    await page.keyboard.press("Space"); await settle();
+    const s8 = await state();
+    ok(s7.expanded === "true" && s7.shown && s8.expanded === "false" && !s8.shown, `dropdown: Space opens it and Space again closes it (${JSON.stringify([s7, s8])})`);
+    await page.keyboard.press("ArrowDown"); await settle();
+    const s9 = await state();
+    ok(s9.expanded === "true" && s9.shown && s9.inPanel, `dropdown: ArrowDown opens it and moves focus to its first link (${JSON.stringify(s9)})`);
+    await page.keyboard.press("Escape"); await settle();
+    const s10 = await state();
+    ok(s10.focused && !s10.shown && s10.expanded === "false", `dropdown: Escape from inside the panel closes it and returns focus to the button (${JSON.stringify(s10)})`);
+    await page.keyboard.press("Enter"); await settle();
+    await page.evaluate(() => document.getElementById("main").dispatchEvent(new MouseEvent("click", { bubbles: true }))); await settle();
+    const s11 = await state();
+    ok(!s11.shown && s11.expanded === "false", `dropdown: a click outside closes it (${JSON.stringify(s11)})`);
+    await page.focus(TOGGLE); await page.keyboard.press("Enter"); await settle();
+    await page.evaluate(() => { const x = [...document.querySelectorAll(".ml-nav-links .mlnav-toggle")].find((b) => b.getAttribute("aria-controls") !== "mlnav-dd-tools"); x.focus(); }); await settle();
+    const s12 = await state();
+    ok(!s12.shown && s12.expanded === "false", `dropdown: focus leaving the group closes it (${JSON.stringify(s12)})`);
     await ctx.close();
   }
 

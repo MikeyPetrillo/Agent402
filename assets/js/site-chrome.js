@@ -11,36 +11,80 @@ document.addEventListener('DOMContentLoaded', function(){
   // it wires up) has been parsed - querying for .ml-burger at top-level
   // script-load time would find nothing and silently wire up no listener
   // at all. DOMContentLoaded guarantees the button already exists.
-  function toggleMenu(){
+  // The tap menu (below 1100px). The burger opens and closes it; Escape and a
+  // tap outside it close it, Escape returning focus to the burger; while it is
+  // open the page under it holds still (html.ml-menu-open body, ledger-chrome.js).
+  var root = document.documentElement;
+  var burger = document.querySelector('.ml-burger');
+  var menu = document.getElementById('ml-mobile-menu');
+  function menuOpen(){ return root.classList.contains('ml-menu-open'); }
+  function setMenu(open){
     try {
-      var open = document.documentElement.classList.toggle('ml-menu-open');
-      var b = document.querySelector('.ml-burger');
-      if (b) {
-        b.setAttribute('aria-expanded', open ? 'true' : 'false');
-        b.setAttribute('aria-label', open ? 'Close menu' : 'Open menu');
+      root.classList.toggle('ml-menu-open', open);
+      if (burger) {
+        burger.setAttribute('aria-expanded', open ? 'true' : 'false');
+        burger.setAttribute('aria-label', open ? 'Close menu' : 'Open menu');
       }
     } catch (e) {}
   }
-  var burger = document.querySelector('.ml-burger');
+  function toggleMenu(){ setMenu(!menuOpen()); }
   if (burger) burger.addEventListener('click', toggleMenu);
-  // Header dropdowns open on hover and focus (CSS). Each trigger's
-  // aria-expanded follows whether its panel shows, and Escape closes an open
-  // panel (focus returns to its trigger) until focus leaves the group or the
-  // pointer comes back.
-  Array.prototype.forEach.call(document.querySelectorAll('.mlnav-g'), function(g){
-    var t = g.querySelector('a[aria-expanded]'), dd = g.querySelector('.mlnav-dd');
+  document.addEventListener('keydown', function(e){
+    if (e.key !== 'Escape' || !menuOpen()) return;
+    setMenu(false);
+    if (burger) burger.focus();
+  });
+  document.addEventListener('click', function(e){
+    if (!menuOpen()) return;
+    var t = e.target;
+    if ((menu && menu.contains(t)) || (burger && burger.contains(t))) return;
+    setMenu(false);
+  });
+  // Header dropdowns (a disclosure, groupTriggerHtml in ledger-chrome.js): the
+  // section word is a link; the caret button beside it opens its panel on a
+  // click, Enter or Space, and ArrowDown opens it and moves to its first link.
+  // Hover shows the panel too (CSS); focus alone never does. The button's
+  // aria-expanded follows whether the panel shows. Escape closes an open panel
+  // and returns focus to the button (a hovered panel stays shut until the
+  // pointer leaves and comes back); focus leaving the group or a click outside
+  // it closes it.
+  var groups = Array.prototype.slice.call(document.querySelectorAll('.mlnav-g'));
+  function closeOthers(keep){ groups.forEach(function(g){ if (g !== keep && g.a402Close) g.a402Close(); }); }
+  groups.forEach(function(g){
+    var t = g.querySelector('.mlnav-toggle'), dd = g.querySelector('.mlnav-dd');
     if (!t || !dd) return;
     function sync(){ try { t.setAttribute('aria-expanded', getComputedStyle(dd).display === 'none' ? 'false' : 'true'); } catch (e) {} }
     function later(){ setTimeout(sync, 0); }
-    function reopen(){ g.classList.remove('mlnav-shut'); later(); }
-    g.addEventListener('mouseenter', reopen);
-    g.addEventListener('mouseleave', later);
-    g.addEventListener('focusin', later);
-    g.addEventListener('focusout', function(e){ if (!g.contains(e.relatedTarget)) g.classList.remove('mlnav-shut'); later(); });
+    function open(){ closeOthers(g); g.classList.remove('mlnav-shut'); g.classList.add('mlnav-open'); sync(); }
+    function close(){
+      var wasOpen = g.classList.contains('mlnav-open') || t.getAttribute('aria-expanded') === 'true';
+      g.classList.remove('mlnav-open');
+      if (wasOpen && g.matches(':hover')) g.classList.add('mlnav-shut');
+      sync();
+    }
+    g.a402Close = function(){ if (g.classList.contains('mlnav-open')) { g.classList.remove('mlnav-open'); sync(); } };
+    t.addEventListener('click', function(){ if (g.classList.contains('mlnav-open')) close(); else open(); });
+    t.addEventListener('keydown', function(e){
+      if (e.key !== 'ArrowDown') return;
+      e.preventDefault();
+      open();
+      var first = dd.querySelector('a[href]');
+      if (first) first.focus();
+    });
+    g.addEventListener('mouseenter', function(){ g.classList.remove('mlnav-shut'); later(); });
+    g.addEventListener('mouseleave', function(){ g.classList.remove('mlnav-shut'); later(); });
+    g.addEventListener('focusout', function(e){
+      if (g.contains(e.relatedTarget)) return;
+      g.classList.remove('mlnav-open');
+      later();
+    });
     g.addEventListener('keydown', function(e){
       if (e.key !== 'Escape' || t.getAttribute('aria-expanded') !== 'true') return;
-      g.classList.add('mlnav-shut'); t.focus(); sync();
+      close(); t.focus();
     });
+  });
+  document.addEventListener('click', function(e){
+    groups.forEach(function(g){ if (!g.contains(e.target) && g.a402Close) g.a402Close(); });
   });
 });
 
@@ -196,7 +240,7 @@ var a402CellMeasure=function(root){try{var cells=(root||document).querySelectorA
   var scrolls=function(e){for(var a=e.parentElement;a&&a!==document.body;a=a.parentElement){var ox=getComputedStyle(a).overflowX;if(ox==='auto'||ox==='scroll')return true;}return false;};
   var wraps=function(c){var r=document.createRange();r.selectNodeContents(c);var rs=r.getClientRects(),t=null;for(var k=0;k<rs.length;k++){if(!rs[k].height)continue;if(t!==null&&rs[k].top>t+rs[k].height/2)return true;t=t===null?rs[k].top:t;}return false;};
   var nowrap=[];
-  for(var i=0;i<cells.length;i++){var c=cells[i];if(c.style.minWidth||c.style.whiteSpace||c.classList.contains('ml-codelist'))continue;var t=(c.textContent||'').replace(/\s+/g,' ').trim();
+  for(var i=0;i<cells.length;i++){var c=cells[i];if(c.style.minWidth||c.style.whiteSpace||/(?:^|;)\s*(?:min-width|white-space)\s*:/.test(c.getAttribute('data-style')||'')||c.classList.contains('ml-codelist'))continue;var t=(c.textContent||'').replace(/\s+/g,' ').trim();
     var em=t.length>=48&&t.indexOf(' ')>0?(phone?20:14):t.length>=20&&t.split(' ').length>=4?(phone?14:10):0;if(!scrolls(c))continue;
     if(em)todo.push([c,em]);else if(t.length<=24&&t.split(' ').length<=3&&!c.querySelector('code,pre,input,select,button')&&wraps(c))nowrap.push(c);}
   todo.forEach(function(x){x[0].style.minWidth=x[1]+'em';a402Undo.push(function(){x[0].style.minWidth='';});});

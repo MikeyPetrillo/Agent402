@@ -420,7 +420,7 @@ export function alertFormHtml({ kind, target, source = "" } = {}) {
   <label for="${fid}" style="display:block;font-weight:600;margin:0 0 10px;">${esc(def.cta(target))}</label>
   <div style="display:flex;gap:8px;flex-wrap:wrap;">
     <input id="${fid}" class="field al-email" type="email" required autocomplete="email" placeholder="you@example.com" style="flex:1 1 220px;" aria-label="Email address">
-    <input class="al-hp" name="website" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px;">
+    <div aria-hidden="true" style="position:absolute;left:-9999px;"><label>Leave this field empty <input class="al-hp" name="website" tabindex="-1" autocomplete="off" style="height:28px;"></label></div>
     <button class="btn btn-secondary al-submit" type="submit">Email me</button>
   </div>
   <div class="al-msg" role="status" style="font-size:13px;color:var(--muted);margin-top:8px;"></div>

@@ -58,7 +58,7 @@ ok(html.includes('"@type":"DefinedTermSet"') && html.includes('"name":"x402"'), 
 ok(html.includes('"@type":"BreadcrumbList"'), "BreadcrumbList JSON-LD present");
 const faqMatches = html.match(/"@type":"Question"/g) || [];
 ok(faqMatches.length === 9, `FAQPage JSON-LD carries all 9 questions (got ${faqMatches.length})`);
-const visibleFaqArticles = (html.match(/<article style="padding:26px 0/g) || []).length;
+const visibleFaqArticles = (html.match(/<article data-style="padding:26px 0/g) || []).length;
 ok(visibleFaqArticles === 9, `visible FAQ prose also carries exactly 9 questions, matching the schema 1:1 (got ${visibleFaqArticles})`);
 
 // --- comparison table --------------------------------------------------------

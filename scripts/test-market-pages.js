@@ -4,6 +4,7 @@
 // scripts/test-stellar-page.js / test-algorand-page.js); this file locks
 // down the CHAIN_PAGES entries added alongside them. No server, no network.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { moveStyleAttributes } from "../src/style-attributes.js";
 import { marketSellers, marketSellersAll, marketPage, marketPanelHtml, CHAIN_PAGES, marketFilterBar, sellParagraphHtml, dispatchBadge, routerChainsProse, withPremium } from "../src/market-page.js";
 import { sitemapPages, sitemapXml, llmsTxt } from "../src/seo.js";
 import { serviceManifest } from "../src/discovery.js";
@@ -172,7 +173,8 @@ for (const c of NEW_CHAINS) {
   // Panel endpoint output matches the in-page panel (same renderer).
   const panel = marketPanelHtml("base", { snapshot, activity, selectedSeller: sel, leaderboardSnap });
   ok(panel.includes('id="seller-card"') && panel.includes('id="activity"'), "base: marketPanelHtml returns the seller card + activity for the /panel endpoint");
-  ok(cardView.includes(panel.trim().slice(0, 200)), "base: page panel and endpoint panel render identically");
+  // The page serves the panel with its style attributes moved into the head (src/style-attributes.js).
+  ok(cardView.includes(moveStyleAttributes(panel.trim()).html.slice(0, 200)), "base: page panel and endpoint panel render identically");
 
   // Fallback: a seller with NO leaderboard row falls back to the scoped on-chain
   // scan, and a capped scan is rendered as a floor ("40+") rather than a hard total.

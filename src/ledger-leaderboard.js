@@ -137,7 +137,7 @@ export function solanaSectionHtml(sol) {
     </div>
     <div style="display:flex;gap:20px;flex-wrap:wrap;margin-top:14px;font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);">
       <span>organic = buyers per 100 transfers</span>
-      <a href="/api/solana-leaderboard?window=${esc(win)}" style="color:var(--accent);text-decoration:none;">raw JSON →</a>
+      <a href="/api/solana-leaderboard?window=${esc(win)}" class="ml-tap" style="color:var(--accent);text-decoration:none;">raw JSON →</a>
     </div>
   </section>`;
 }
@@ -279,7 +279,7 @@ ${standingBand(standing || {})}
     </div>
     <div style="display:flex;gap:20px;flex-wrap:wrap;margin-top:14px;font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);">
       <span>organic = distinct buyers per 100 calls. higher means demand is spread across more wallets.</span>
-      <a href="/api/leaderboard?include=external" style="color:var(--accent);text-decoration:none;">raw JSON →</a>
+      <a href="/api/leaderboard?include=external" class="ml-tap" style="color:var(--accent);text-decoration:none;">raw JSON →</a>
     </div>
     ${hostRowHtml(host, { dark: false })}
   </section>

@@ -746,7 +746,7 @@ ${liveSection(snap.live, stats)}
 </details>
 
 <div class="st-links ml-meta">
-  <span><a href="/api/status">/api/status</a></span><span><a href="/api/stats">/api/stats</a></span><span><a href="/api/reliability">/api/reliability</a></span><span><a href="/health">/health</a></span>${onchain ? `<span><a href="${esc(onchain)}" rel="noopener">wallet on-chain</a></span>` : ""}
+  <span><a href="/api/status" class="ml-tap">/api/status</a></span><span><a href="/api/stats" class="ml-tap">/api/stats</a></span><span><a href="/api/reliability" class="ml-tap">/api/reliability</a></span><span><a href="/health" class="ml-tap">/health</a></span>${onchain ? `<span><a href="${esc(onchain)}" class="ml-tap" rel="noopener">wallet on-chain</a></span>` : ""}
 </div>
 </section>
 

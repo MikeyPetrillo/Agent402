@@ -180,7 +180,7 @@ console.log("revenue chart — free-tier lane");
     click(w, "rvzTraffic", "paid");
     click(w, "rvzScope", "ext");
     const n = w.document.getElementById("rvzScopeNote");
-    assert.notEqual(n.style.display, "none", "note must show when internal traffic exists and is hidden");
+    assert.equal(n.hidden, false, "note must show when internal traffic exists and is hidden");
     assert.ok(/canary/i.test(n.textContent), "note must name the canary");
     assert.ok(/Internal|Both/.test(n.textContent), "note must name the control that reveals them");
     assert.ok(/own wallet|excluded from revenue/i.test(n.textContent),
@@ -190,7 +190,7 @@ console.log("revenue chart — free-tier lane");
   check("the note disappears once the canary is actually on screen", () => {
     click(w, "rvzScope", "both");
     const n = w.document.getElementById("rvzScopeNote");
-    assert.equal(n.style.display, "none", "nothing is hidden, so there is nothing to disclose");
+    assert.equal(n.hidden, true, "nothing is hidden, so there is nothing to disclose");
     // Restore what these two checks changed. These cases share one jsdom
     // window, so a control left flipped is read by the NEXT check as the
     // page's own behaviour - it made the free-note case fail on a note that

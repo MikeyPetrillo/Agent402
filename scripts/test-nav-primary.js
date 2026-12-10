@@ -37,7 +37,7 @@ for (const decide of [false, true]) {
   const page = render("/quickstart");
 
   // Pricing, Company, Status: plain links in the desktop link row, in that order.
-  const row = page.desktop.slice(page.desktop.indexOf('class="ml-nav-links"'));
+  const row = page.desktop.slice(page.desktop.indexOf('class="ml-nav-links'));
   const plain = [...row.matchAll(/<a class="ml-nav-link[^"]*" href="([^"]+)">([^<]+)<\/a>/g)].map((m) => `${m[2]} ${m[1]}`);
   const want = ["Pricing /pricing", "Company /company", "Status /status"];
   const at = plain.indexOf(want[0]);
@@ -50,10 +50,12 @@ for (const decide of [false, true]) {
   ok(st >= 0 && live && live.href === "https://live.agent402.tools" && live.text === "Live" && /ml-nav-live/.test(live.cls), `the bar's link row carries Live (live.agent402.tools) right after Status${tag} (row: ${items.map((i) => i.text).join(", ")})`);
   ok(hrefs(page.mobile).has("https://live.agent402.tools"), `the tap menu keeps the live payments view${tag}`);
   ok(/^<nav aria-label="Main"/.test(page.nav), `the header landmark is labeled Main${tag}`);
-  // Each dropdown trigger names its panel and starts collapsed.
-  const triggers = [...page.desktop.matchAll(/<a class="ml-nav-link[^"]*" href="[^"]+"[^>]*aria-expanded="false" aria-controls="([^"]+)"/g)].map((m) => m[1]);
+  // Each dropdown is a disclosure: the section word is a plain link to its
+  // index, followed by a named button that names its panel and starts collapsed.
+  const triggers = [...page.desktop.matchAll(/<a class="ml-nav-link[^"]*" href="[^"]+"[^>]*>(?:(?!<\/a>)[\s\S])*<\/a><button type="button" class="mlnav-toggle" aria-expanded="false" aria-controls="([^"]+)" aria-label="[^"]+ menu">/g)].map((m) => m[1]);
   const panels = (page.desktop.match(/class="mlnav-dd"/g) || []).length;
-  ok(panels > 0 && triggers.length === panels && triggers.every((id) => page.desktop.includes(`<span class="mlnav-dd" id="${id}">`)), `every dropdown trigger carries aria-expanded="false" and aria-controls naming its panel${tag} (${triggers.join(", ")}; ${panels} panels)`);
+  ok(panels > 0 && triggers.length === panels && triggers.every((id) => page.desktop.includes(`<span class="mlnav-dd" id="${id}">`)), `every dropdown word is followed by a named button carrying aria-expanded="false" and aria-controls naming its panel${tag} (${triggers.join(", ")}; ${panels} panels)`);
+  ok(!/<a class="ml-nav-link[^"]*"[^>]*aria-expanded/.test(page.desktop), `no section word carries aria-expanded: the link only navigates${tag}`);
 
   // Exactly one primary action: one destination and label, in the bar and
   // (for phones, where the bar has no room) first in the tap menu.
@@ -102,13 +104,13 @@ for (const decide of [false, true]) {
     for (const sales of [true, false]) {
       if (sales) process.env.CREDITS_SALES = "on"; else delete process.env.CREDITS_SALES;
       const page = render("/quickstart");
-      const row = page.desktop.slice(page.desktop.indexOf('class="ml-nav-links"'));
+      const row = page.desktop.slice(page.desktop.indexOf('class="ml-nav-links'));
       const plain = [...row.matchAll(/<a class="ml-nav-link[^"]*" href="([^"]+)">([^<]+)<\/a>/g)].map((m) => `${m[2]} ${m[1]}`);
       const at = plain.indexOf("Pricing /pricing");
       if (sales) {
         ok(at > 0 && plain[at - 1] === "Credits /credits" && plain[at + 1] === "Company /company" && plain[at + 2] === "Status /status", `sales on${tag}: the bar lists Credits as a plain link just before Pricing, Company, Status (plain links: ${plain.join(", ")})`);
         ok(/<a href="\/credits" class="ml-mm-link">credits · pay by card, no wallet<\/a>/.test(page.mobile), `sales on${tag}: the tap menu lists credits`);
-        ok(/<a href="\/credits" style="[^"]*">credits<\/a><a href="\/pricing"/.test(page.footer), `sales on${tag}: the footer links credits beside pricing`);
+        ok(/<a href="\/credits"[^>]*>credits<\/a><a href="\/pricing"/.test(page.footer), `sales on${tag}: the footer links credits beside pricing`);
         ok(new Set(primaries(page.nav).map((p) => p.href)).size === 1 && !primaries(page.nav).some((p) => p.href === "/credits"), `sales on${tag}: Credits is a link, and the header keeps its one primary action`);
         const lit = render("/credits");
         const on = [...lit.desktop.matchAll(/class="ml-nav-link ml-nav-link-on[^"]*" href="([^"]+)"/g)].map((m) => m[1]);

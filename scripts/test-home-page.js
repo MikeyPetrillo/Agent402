@@ -128,7 +128,7 @@ const catalog = {
   ok(html.includes('"@type":"ItemList"'), "ItemList JSON-LD present for the free discovery primitives");
 
   const faqLdCount = (html.match(/"@type":"Question"/g) || []).length;
-  const faqVisibleCount = (html.match(/<summary style=/g) || []).length;
+  const faqVisibleCount = (html.match(/<summary data-style=/g) || []).length;
   // 4 since the 2026-11 trim: selling, card reports and failed reports are
   // answered by the sections above them; the rest are on /faq.
   ok(faqLdCount === 4, `FAQPage JSON-LD carries exactly 4 questions (got ${faqLdCount})`);

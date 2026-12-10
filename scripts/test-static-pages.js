@@ -221,17 +221,30 @@ try {
   const xml = await (await fetch(`${BASE}/sitemap.xml`)).text().catch(() => "");
   for (const m of xml.matchAll(/<loc>https?:\/\/[^/<]+(\/[^<]*)<\/loc>/g)) paths.add(m[1].replace(/&amp;/g, "&"));
   const shown = [];
+  // Style attributes in a page's markup (script, style, textarea and title
+  // bodies and comments aside): the shell moves each into the page's
+  // stylesheet (src/style-attributes.js), so a strict style-src-attr policy
+  // holds on every served page.
+  // Attributes are read one by one, so an example payload inside another
+  // attribute's value (a tool's run button body) is not counted.
+  const styleAttrs = (html) => { let n = 0; for (const m of String(html).replace(/<(script|style|textarea|title)\b[^>]*>[\s\S]*?<\/\1\s*>|<!--[\s\S]*?-->/gi, "").matchAll(/<[a-zA-Z][a-zA-Z0-9-]*((?:\s+[^\s"'>\/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*)\s*\/?>/g)) if ([...m[1].matchAll(/\s+([^\s"'>\/=]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?/g)].some((a) => a[1].toLowerCase() === "style")) n++; return n; };
+  ok(styleAttrs('<div style="x"></div><a href="/" style="y">') === 2 && styleAttrs('<div data-style="x"></div><script>"<b style=1>"</script><i data-run-body="&lt;p style=\\&quot;a\\&quot;&gt;">') === 0, "control: the style attribute count sees an attribute and ignores data-style, script text and text inside another attribute");
+  const styled = [];
   let scanned = 0;
   for (const path of paths) {
     const res = await fetch(`${BASE}${path}`).catch(() => null);
     if (!res || !(res.headers.get("content-type") || "").includes("text/html")) continue;
     scanned++;
-    const text = visibleText(await res.text());
+    const html = await res.text();
+    const text = visibleText(html);
     const m = text.match(slugRe) || text.match(ownerRe);
     if (m) shown.push(`${path}: "${m[0]}"`);
+    const n = styleAttrs(html);
+    if (n) styled.push(`${path}: ${n}`);
   }
   ok(scanned >= PAGES.length, `the repo-path check read every HTML page (${scanned})`);
   ok(shown.length === 0, `no served HTML page prints the repository path as text${shown.length ? ` - ${shown.slice(0, 8).join(" | ")}` : ""}`);
+  ok(styled.length === 0, `no served HTML page carries a style attribute (${scanned} pages)${styled.length ? ` - ${styled.slice(0, 8).join(" | ")}` : ""}`);
 }
 
 // --- the served catalog names no upstream vendor outside an attribution -----
@@ -443,7 +456,7 @@ try {
     ok(!/href="\/(docs)?#why"/.test(navHtml), `${p} nav carries no why pay here link`);
     ok(!/why pay here|WHY PAY HERE/i.test(navHtml), `${p} nav has no Why entry`);
     ok(!/For people|FOR PEOPLE/.test(navHtml), `${p} nav has no "For people" item`);
-    ok(/<a class="ml-nav-link[^"]*" href="\/tools"[^>]*>Tools /.test(navHtml), `${p} nav names /tools "Tools"`);
+    ok(/<a class="ml-nav-link[^"]*" href="\/tools"[^>]*>Tools<\/a><button type="button" class="mlnav-toggle"/.test(navHtml), `${p} nav names /tools "Tools", its panel's button beside it`);
     ok(/href="\/tools" class="mlc-fl">tools<\/a>/.test(footHtml), `${p} footer names /tools "tools"`);
     ok(!/>catalog</.test(chrome), `${p} nav/footer never label /tools "catalog"`);
     // Company is a plain top-level header link (with Pricing and Status), not a footer row.
