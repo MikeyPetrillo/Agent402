@@ -629,13 +629,13 @@ worker = agent402_worker_config(x402_fetch=my_signed_fetch, x402_client=my_x402_
     pkg: "agent402-mcp",
     dir: "mcp",
     what: "An MCP server for any MCP client (Claude Desktop, Claude Code, Cursor and others). Flagship tools are listed as first-class MCP tools and the rest of the catalog is reachable through `catalog.search`, `catalog.find` and `catalog.call`, with skill packs surfaced as MCP prompts. The hosted connector at /mcp needs no install at all.",
-    install: "npx -y agent402-mcp@0.22.2",
+    install: "npx -y agent402-mcp@0.23.0",
     lang: "json",
     example: `{
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.22.2"],
+      "args": ["-y", "agent402-mcp@0.23.0"],
       "env": { "AGENT_KEY": "0xYOUR_EVM_PRIVATE_KEY" }
     }
   }
@@ -649,8 +649,8 @@ claude mcp add --transport http -s user agent402 https://agent402.tools/mcp
 # Claude Code, local server paying from a wallet
 # Use a new wallet holding only a few dollars of USDC. Never your main wallet.
 # setup asks for the key once (hidden) and stores it in the OS keychain
-npx -y agent402-mcp@0.22.2 setup
-claude mcp add agent402 -s user -- npx -y agent402-mcp@0.22.2
+npx -y agent402-mcp@0.23.0 setup
+claude mcp add agent402 -s user -- npx -y agent402-mcp@0.23.0
 
 # no stored key: the local server still runs the pure-CPU tools by proof-of-work`,
     exposes: [

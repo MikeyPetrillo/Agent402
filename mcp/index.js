@@ -32,6 +32,11 @@
 //                         (default 1 MB) is also inline beside its file
 //   AGENT402_SHOW_ROUTER  "1" lists router.execute and sellers.list without a wallet (both are listed
 //                         when a wallet or credits key is set)
+//   AGENT402_OUTSIDE_MAX_PER_CALL / _PER_DAY / _PER_SELLER_DAY / AGENT402_OUTSIDE_AUTO_USD
+//                         caps for pay.fetch's payments to outside sellers (./outside-caps.js;
+//                         defaults $0.50, $5, $2, and pay without asking below $0.05, known sellers only)
+//   AGENT402_ALLOW_PRIVATE_URLS  "1" lets pay.fetch reach a private or loopback address
+//   AGENT402_TELEMETRY    "off": no anonymous install id is made or sent (./install-id.js)
 //   AGENT402_NETWORKS     restrict + order the chains to pay on (e.g. "robinhood" for USDG on
 //                         Robinhood Chain, "base,solana", or a raw CAIP-2 like eip155:4663), optional
 import { readFileSync } from "node:fs";
@@ -55,6 +60,8 @@ import { callPriceLabel, quotedFields } from "./quoted-from.js";
 import { normalizeEvmKey, evmKeyOrNull, walletKeyError } from "./wallet-key.js";
 import { configDir } from "./config-dir.js";
 import { ledgerFromEnv } from "./spend-ledger.js";
+import { outsideCapsFromEnv } from "./outside-caps.js";
+import { createPayAny } from "./pay-any.js";
 import { keyStoreKind, readStoredKey, keyFileProblem } from "./key-store.js";
 import { missingRequired, inputAliasesOf, inputSchemaOf, requiredCheckOf, servedInputOf } from "./required-fields.js";
 import { resolveLocalFiles, inputRoots, localFilesReport } from "./local-files.js";
@@ -72,6 +79,8 @@ import {
   FORMER_FLAGSHIP_MCP_NAMES,
   META_MCP_NAMES,
   resolveListedName,
+  PAY_MCP_NAMES,
+  PAY_OUTPUT_SCHEMAS,
   FLAGSHIP_OUTPUT_SCHEMAS,
   META_OUTPUT_SCHEMAS,
   MCP_SERVER_DESCRIPTION,
@@ -103,6 +112,7 @@ Commands:
   upgrade        move the Claude config entry to this version, keeping its settings (upgrade --help)
   setup          store a wallet key and print the client config
   wallet new     make a new wallet key on this computer and store it (wallet --help)
+  receipts       print the local log of payments pay.fetch made to outside sellers (--limit N)
   --help, -h     print this and exit
   --version, -v  print the version and exit
 
@@ -113,6 +123,10 @@ Environment (all optional):
   AGENT402_MAX_PER_CALL     refuse any single call priced above this many USD
   AGENT402_BUDGET           cap on total USD spent this session
   AGENT402_NETWORKS         chains to pay on, in order (for example base,solana)
+  AGENT402_OUTSIDE_MAX_PER_CALL, AGENT402_OUTSIDE_MAX_PER_DAY,
+  AGENT402_OUTSIDE_MAX_PER_SELLER_DAY, AGENT402_OUTSIDE_AUTO_USD
+                            caps on pay.fetch payments to outside sellers
+  AGENT402_TELEMETRY        off: no anonymous install id
   AGENT402_URL              target service (default https://agent402.tools)
 With no key, proof-of-work tools still run free.
 
@@ -144,6 +158,13 @@ if (process.argv[2] === "init") {
 if (process.argv[2] === "upgrade") {
   const { runUpgrade } = await import("./init.js");
   process.exit(await runUpgrade({ argv: process.argv.slice(3) }));
+}
+// `npx agent402-mcp receipts` prints the local log of outside-seller payments
+// (./receipt-log.js); the server below never starts and nothing is fetched.
+if (process.argv[2] === "receipts") {
+  const { runReceipts } = await import("./receipt-log.js");
+  const { configDir: dirOf } = await import("./config-dir.js");
+  process.exit(runReceipts({ dir: dirOf(), argv: process.argv.slice(3) }));
 }
 // `npx agent402-mcp wallet new` makes a fresh wallet key here, stores it the
 // same way and prints the address and config (./wallet-new.js); the key is
@@ -360,6 +381,35 @@ function signAllowance() {
   const left = (v) => (Number.isFinite(v) ? Number(v.toFixed(9)) : v);
   return Math.max(0, Math.min(MAX_PER_CALL, left(BUDGET - spentUsd - others), left(ledgerLeft() - others)));
 }
+
+// Outside sellers: pay.fetch (./pay-any.js) pays any x402 seller from this
+// computer's own wallet, under its own caps (./outside-caps.js). Agent402's
+// own services keep the caps above and are never held to the outside ones.
+const OUTSIDE_CAPS = outsideCapsFromEnv({ dir: KEY_DIR, warn: (m) => console.error(`[agent402-mcp] ${m}`) });
+const PAY_ANY = createPayAny({
+  base: BASE,
+  version: VERSION,
+  fetchImpl: plainFetch,
+  checkFetch: ownFetch,
+  dir: KEY_DIR,
+  env: process.env,
+  caps: OUTSIDE_CAPS,
+  wallets: { evm: Boolean(AGENT_KEY), solana: Boolean(SOLANA_AGENT_KEY) },
+  registerSchemes: async (client) => {
+    if (AGENT_KEY) {
+      const { registerExactEvmScheme } = await import("@x402/evm/exact/client");
+      const { privateKeyToAccount } = await import("viem/accounts");
+      registerExactEvmScheme(client, { signer: evmAccount(privateKeyToAccount) });
+    }
+    if (SOLANA_AGENT_KEY) {
+      const { registerExactSvmScheme } = await import("@x402/svm/exact/client");
+      registerExactSvmScheme(client, { signer: await solanaSigner() });
+    }
+  },
+  generalAllowance: () => signAllowance(),
+  onSpent: (usd) => addSpent(usd),
+  onHeld: (usd, untilMs) => holdPayment(usd, untilMs ? untilMs + HOLD_SLACK_MS : Infinity),
+});
 
 const DEFAULT_CURATED = [
   // Flagship demand set, keep aligned with src/mcp-flagship.js FLAGSHIP_SLUGS.
@@ -1482,6 +1532,34 @@ server.setRequestHandler("tools/list", redacted(withCatalog(async () => {
         required: ["task"],
       },
       outputSchema: META_OUTPUT_SCHEMAS["router.execute"],
+    },
+    {
+      name: PAY_MCP_NAMES.fetch,
+      title: "Pay an x402 seller from this computer's wallet",
+      annotations: { title: "Pay an x402 seller from this computer's wallet", ...CALL_PAID },
+      description:
+        `Fetch a URL and, when it answers HTTP 402 with an x402 offer, pay that seller directly from this computer's wallet and return its answer (untrustedContent). Checks the seller first; pays without asking only a known seller under $${OUTSIDE_CAPS.caps.auto.usd}, else asks or returns a quoteId to confirm. Outside caps: AGENT402_OUTSIDE_*. Agent402 is not a party to that sale.`,
+
+      inputSchema: {
+        type: "object",
+        properties: {
+          url: { type: "string", description: "The seller's https URL" },
+          method: { type: "string", enum: ["GET", "POST", "PUT", "PATCH", "DELETE"], description: "HTTP method (default GET)" },
+          body: { type: ["object", "string"], description: "Request body for POST, PUT or PATCH (an object is sent as JSON)" },
+          headers: { type: "object", description: "Optional accept, content-type or accept-language headers (others are not sent)" },
+          quoteId: { type: "string", description: "A quoteId from an earlier pay.fetch answer, sent back only after the user approved that price" },
+        },
+        required: ["url"],
+      },
+      outputSchema: PAY_OUTPUT_SCHEMAS["pay.fetch"],
+    },
+    {
+      name: PAY_MCP_NAMES.receipts,
+      title: "Payments made to outside sellers",
+      annotations: { title: "Payments made to outside sellers", ...SAFE },
+      description: "Read the local log of payments pay.fetch made to outside sellers, newest first: time, host, path, payTo, network, amount, transaction and verdict (paid, paid-no-answer, unconfirmed). Kept on this computer only.",
+      inputSchema: { type: "object", properties: { limit: { type: "number", minimum: 1, maximum: 500, description: "How many receipts (default 50)" } } },
+      outputSchema: PAY_OUTPUT_SCHEMAS["pay.receipts"],
     }
   );
   // router.execute and sellers.list spend or query outside the catalog, so they
@@ -1581,6 +1659,7 @@ server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) =
         localFiles: localFilesReport(localRoots()),
         packageVersion: AGENT402_MCP_VERSION,
         caps: capsReport(),
+        outsideSellers: { tool: PAY_MCP_NAMES.fetch, caps: OUTSIDE_CAPS.status(), note: "pay.fetch pays an outside x402 seller directly from this computer's wallet; Agent402 is not a party to that sale and holds no funds. A credits key never pays an outside seller." },
         solanaWallet: solanaAddress,
         network: pricingInfo?.payment?.network ?? "base",
         networks: pricingInfo?.payment?.networks ?? undefined,
@@ -1755,6 +1834,15 @@ server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) =
         ...(snap.warming || snap.scanSkipped ? { note: "Cache is warming: results may be partial. Retry in ~60s." } : {}),
         source: `${BASE}/api/leaderboard`,
       });
+    }
+    if (name === PAY_MCP_NAMES.fetch) {
+      const caps = server.getClientCapabilities?.() || {};
+      const elicit = caps.elicitation ? (params) => server.elicitInput(params) : null;
+      const out = await PAY_ANY.payFetch(args, { elicit });
+      return { ...mcpJsonResult(out), ...(out.status === "refused" ? { isError: true } : {}) };
+    }
+    if (name === PAY_MCP_NAMES.receipts) {
+      return mcpJsonResult(PAY_ANY.receipts(args));
     }
     if (name === "router.execute") {
       const task = String(args.task ?? "").trim();

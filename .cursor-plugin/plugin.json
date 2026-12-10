@@ -34,7 +34,7 @@
       "command": "npx",
       "args": [
         "-y",
-        "agent402-mcp@0.22.2"
+        "agent402-mcp@0.23.0"
       ]
     }
   },

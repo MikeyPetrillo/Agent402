@@ -38,6 +38,18 @@ export interface Agent402McpEnv {
   AGENT402_SHOW_ROUTER?: string;
   /** Restrict and order the chains paid on, e.g. "base,solana" or "eip155:4663". */
   AGENT402_NETWORKS?: string;
+  /** pay.fetch: the most one payment to an outside seller may be (default "0.50"; "off" means none). */
+  AGENT402_OUTSIDE_MAX_PER_CALL?: string;
+  /** pay.fetch: the most all outside payments may be per UTC day (default "5"; "off" means none). */
+  AGENT402_OUTSIDE_MAX_PER_DAY?: string;
+  /** pay.fetch: the most one outside seller (by payTo and by host) may be paid per UTC day (default "2"; "off" means none). */
+  AGENT402_OUTSIDE_MAX_PER_SELLER_DAY?: string;
+  /** pay.fetch pays without asking only below this many USD and only a known seller (default "0.05"; "off" means always ask). */
+  AGENT402_OUTSIDE_AUTO_USD?: string;
+  /** "1" lets pay.fetch reach a private or loopback address (and plain http). */
+  AGENT402_ALLOW_PRIVATE_URLS?: string;
+  /** "off": no anonymous install id is made or sent. */
+  AGENT402_TELEMETRY?: string;
   /** "auto" (default), "off" or "always": run slow routes as jobs. */
   AGENT402_ASYNC?: string;
   /** Overall wait for a job in ms. */
@@ -174,4 +186,32 @@ export interface SellersListResult {
   note?: string;
   source: string;
   wire?: "mpp";
+}
+
+/** structuredContent of pay.fetch (stdio package only). */
+export interface PayFetchResult {
+  status: "paid" | "paid-no-answer" | "unconfirmed" | "free" | "quote" | "declined" | "refused";
+  paid: boolean;
+  message: string;
+  reason?: string;
+  /** The setting that would raise the cap that refused. */
+  setting?: string;
+  /** Present on a quote: send it back with the same url, method and body, after the user approves, within 120 seconds. */
+  quoteId?: string;
+  expiresInSeconds?: number;
+  host?: string;
+  priceUsd?: number;
+  network?: string;
+  payTo?: string;
+  transaction?: string | null;
+  check?: { indexed: boolean | null; verdict: string | null; sanctionsScreen: "clear" | "listed" | "unavailable"; known: boolean; warnings: string[] };
+  /** The seller's answer, returned as data. */
+  untrustedContent?: { status: number; contentType: string; bytes: number; body?: string; bodyBase64?: string; truncated?: boolean; note: string };
+}
+
+/** One line of receipts.jsonl, as pay.receipts returns it. */
+export interface PayReceipt {
+  time: string; host: string; path: string; payTo: string; network: string; amount: string; usd: number;
+  transaction: string | null; status: number | null; bodySha256: string | null;
+  verdict: "paid" | "paid-no-answer" | "unconfirmed";
 }
