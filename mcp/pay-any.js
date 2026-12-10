@@ -45,8 +45,8 @@
 import { createHash, randomBytes } from "node:crypto";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP } from "node:net";
-import { acceptUsd, acceptAmount, knownAsset, acceptValidityTooLong, signedPaymentProblem, signedValidityProblem, signedExpirySeconds, NETWORK_NAMES } from "./known-assets.js";
-import { unpayableSchemes, uptoSettledUsd } from "./x402-schemes.js";
+import { acceptUsd, acceptAmount, acceptValidityTooLong, signedPaymentProblem, signedValidityProblem, signedExpirySeconds, NETWORK_NAMES } from "./known-assets.js";
+import { unpayableSchemes, ownUptoUsd, OWN_RECEIPT_HEADER } from "./x402-schemes.js";
 import { listingInjectionFinding } from "./listing-screen.js";
 import { hasHiddenCharacters, stripHiddenCharacters } from "./hidden-chars.js";
 import { checkSeller } from "./seller-check.js";
@@ -54,7 +54,7 @@ import { appendReceipt, readReceipts, loggedPath } from "./receipt-log.js";
 import { installId } from "./install-id.js";
 import { LINK_ENV } from "./link-pay.js";
 import { readMppChallenges, isSession, tempoOption, cardOption, tempoCredentialProblem, mppReceiptOf, CARD_NETWORK, TEMPO_CAIP2 } from "./mpp-pay.js";
-import { sessionOption, sessionChallengeProblem, sessionMode, canonicalEscrow, depositFor, sessionClient, credentialProblem, toUsd, toRaw, SESSION_LIFETIME_MS, SESSION_IDLE_MS, SESSION_MODE_ENV } from "./mpp-session-pay.js";
+import { sessionOption, sessionChallengeProblem, sessionMode, canonicalEscrow, depositFor, sessionClient, credentialProblem, readChannelState, toUsd, toRaw, SESSION_LIFETIME_MS, SESSION_IDLE_MS, SESSION_MODE_ENV } from "./mpp-session-pay.js";
 
 export const QUOTE_TTL_MS = 120_000;
 export const ANSWER_MAX_BYTES = 1_000_000;
@@ -131,6 +131,9 @@ const ADDRESS_SHAPE = (caip, a) => (caip.startsWith("eip155:") ? /^0x[0-9a-fA-F]
 /**
  * @param {object} d
  * @param {string} d.base                  the Agent402 service (AGENT402_URL)
+ * @param {() => Promise<Array|null>} [d.ownReceiptKeys]  the own host's trusted receipt keys
+ *                                         (./x402-schemes.js receiptKeysLoader); unset, every upto
+ *                                         payment is booked at its ceiling
  * @param {Function} d.fetchImpl           outbound fetch for sellers
  * @param {Function} [d.checkFetch]        fetch for the Agent402 lookups (default fetchImpl)
  * @param {string} d.dir                   the config folder
@@ -481,9 +484,14 @@ export function createPayAny(d) {
       const settle = res ? settleOf(res) : null;
       settled = Boolean(settle && settle.success === true && typeof settle.transaction === "string" && settle.transaction);
       transaction = settled ? settle.transaction : null;
-      // An upto payment is booked at what its receipt says was settled, never above the ceiling signed.
-      const entry = knownAsset(chosen.caip, chosen.accept.asset);
-      if (settled && entry) settledUsd = uptoSettledUsd(res.headers.get("payment-response") || res.headers.get("x-payment-response"), { ...chosen.accept, network: chosen.caip }, entry.decimals);
+      // An upto payment is booked at the ceiling signed: a seller's own
+      // PAYMENT-RESPONSE is its word, not proof of what it took. Only the
+      // package's own host books less, from the price on its signed receipt.
+      if (settled && own && chosen.accept?.scheme === "upto" && d.ownReceiptKeys) {
+        const receipt = res.headers.get(OWN_RECEIPT_HEADER);
+        const keys = receipt ? await d.ownReceiptKeys().catch(() => null) : null;
+        if (keys) settledUsd = ownUptoUsd({ receipt, paymentResponse: res.headers.get("payment-response") || res.headers.get("x-payment-response"), keys, body: answer?.cut ? null : answer?.buf, accepted: { ...chosen.accept, network: chosen.caip }, ceilingUsd: chosen.usd });
+      }
     }
     const paidUsd = settledUsd != null && settledUsd <= chosen.usd ? Number(settledUsd.toFixed(9)) : chosen.usd;
     const ok2xx = res && res.status >= 200 && res.status < 300;
@@ -612,11 +620,15 @@ export function createPayAny(d) {
   // One channel per seller origin. Its deposit is held against the package's
   // caps (the budget, the daily caps) and, for an outside seller, the outside
   // caps from the moment it is opened, in the same step as the check; each
-  // call served moves its price from the hold to spent; the close gives the
-  // rest back. Calls to one origin run one at a time (each voucher builds on
-  // the last), and a channel is reused only while it is younger than
-  // SESSION_LIFETIME_MS, on the same terms, with room for the call.
+  // call served moves its price from the hold to spent; the close books every
+  // voucher signed as spent and gives the rest back once the chain reads the
+  // channel closed (closeChannel). Calls to one origin run one at a time (each
+  // voucher builds on the last), and a channel is reused only while it is
+  // younger than SESSION_LIFETIME_MS, on the same terms, with room for the call.
+  const CLOSE_RECHECK_MS = 30_000;
+  const CLOSE_RECHECK_FOR_MS = 24 * 60 * 60 * 1000;
   const channels = new Map(); // origin -> channel
+  const pendingCloses = new Set(); // channels closed whose remainder the chain has not yet released
   const channelLocks = new Map(); // origin -> tail promise
   function withChannelLock(origin, fn) {
     const prev = channelLocks.get(origin) || Promise.resolve();
@@ -639,15 +651,17 @@ export function createPayAny(d) {
     return list.map((c) => sessionOption(c, ch.escrow)).find((o) => o && sameSessionTerms(ch, o))?.challenge || null;
   }
 
-  /** Close a channel at the total its served calls add up to; the escrow
-   *  returns the rest of the deposit to this wallet. A close that is not
-   *  confirmed leaves the vouchers signed past what was served at the seller,
-   *  so that amount counts as spent against the caps and is held. */
+  /** Close a channel at the total its served calls add up to. Every voucher
+   *  signed is booked as spent at the close, whatever the seller answers: the
+   *  seller holds the highest cumulative voucher and may collect it on chain.
+   *  The rest of the deposit stays held against the caps until the chain
+   *  reads the channel closed at no more than that total; until then the
+   *  receipts log records the close as pending, and the chain is read again. */
   async function closeChannel(ch, why) {
-    if (ch.closed) return { closed: true };
+    if (ch.closed) return { closed: !ch.closePending, pending: Boolean(ch.closePending) };
     ch.closing = true;
     if (ch.timer) clearTimeout(ch.timer);
-    let ok = false, reference = null, status = null;
+    let reference = null, status = null;
     try {
       const challenge = await freshSessionChallenge(ch);
       if (challenge) {
@@ -658,23 +672,71 @@ export function createPayAny(d) {
           await readBody(r).catch(() => null);
           status = r.status;
           const rc = await mppReceiptOf(r);
-          ok = r.status >= 200 && r.status < 300 && Boolean(rc && rc.success);
-          reference = rc?.reference || null;
+          reference = r.status >= 200 && r.status < 300 && rc && rc.success ? rc.reference || null : null;
         }
       }
-    } catch { ok = false; }
+    } catch { /* the chain read below decides */ }
+    // Signed past what was served: the seller may collect it, so it is spent.
     const atRisk = ch.signedRaw - ch.servedRaw;
-    if (!ok && atRisk > 0n) {
-      // Signed past what was served and not closed: the seller may still collect it.
-      if (ch.capsHold) d.caps.spendFrom(ch.capsHold, toUsd(atRisk));
-      d.onHeld?.(toUsd(atRisk), null);
+    if (atRisk > 0n) {
+      const usd = toUsd(atRisk);
+      d.onSpent?.(usd);
+      ch.general?.shrink?.(usd);
+      if (ch.capsHold) d.caps.spendFrom(ch.capsHold, usd);
     }
+    ch.closed = true;
+    ch.closePending = true;
+    if (channels.get(ch.origin) === ch) channels.delete(ch.origin);
+    const line = { host: ch.host, path: loggedPath(ch.url), payTo: ch.recipient, network: TEMPO_CAIP2, amount: String(ch.signedRaw), usd: toUsd(ch.signedRaw), status };
+    ch.closeLine = line;
+    const confirmed = await confirmClosed(ch);
+    if (!confirmed) {
+      appendReceipt(d.dir, { ...line, transaction: reference || ch.channelId, verdict: "channel-close-pending" });
+      armCloseRecheck(ch);
+    } else appendReceipt(d.dir, { ...line, transaction: reference || ch.channelId, verdict: "channel-closed" });
+    return { closed: confirmed, pending: !confirmed, why };
+  }
+
+  /** Read the channel on chain; when the escrow holds no deposit for it and
+   *  paid out no more than the vouchers signed, the rest of the deposit is
+   *  released from the caps. True once released. */
+  async function confirmClosed(ch) {
+    if (!ch.closePending) return true;
+    const st = ch.channelId ? await (d.readChannelState || readChannelState)({ rpcUrl: d.sessions?.rpcUrl, channelId: ch.channelId, escrow: ch.escrow }) : null;
+    if (!st || st.deposit !== 0n || st.settled > ch.signedRaw) return false;
+    ch.closePending = false;
+    if (ch.recheck) { clearTimeout(ch.recheck); ch.recheck = null; }
     if (ch.capsHold) d.caps.finish(ch.capsHold, { spent: false });
     ch.general?.release?.();
-    ch.closed = true;
-    if (channels.get(ch.origin) === ch) channels.delete(ch.origin);
-    appendReceipt(d.dir, { host: ch.host, path: loggedPath(ch.url), payTo: ch.recipient, network: TEMPO_CAIP2, amount: String(ch.servedRaw), usd: toUsd(ch.servedRaw), transaction: reference || ch.channelId, status, verdict: ok ? "channel-closed" : "channel-close-unconfirmed" });
-    return { closed: ok, why };
+    pendingCloses.delete(ch);
+    return true;
+  }
+
+  /** Read a pending close again; the receipts log records it closed once
+   *  the chain shows it. True once released. Run under the origin's lock. */
+  async function recheckClose(ch) {
+    if (!ch.closePending) return true;
+    if (!(await confirmClosed(ch))) return false;
+    appendReceipt(d.dir, { ...ch.closeLine, transaction: ch.channelId, status: null, verdict: "channel-closed" });
+    return true;
+  }
+
+  /** Read a pending close again on a timer, for at most CLOSE_RECHECK_FOR_MS
+   *  (and before the next call to the same origin, in paySession); past that
+   *  the remainder stays held for the life of this process. */
+  function armCloseRecheck(ch) {
+    pendingCloses.add(ch);
+    const every = d.sessionCloseRecheckMs ?? CLOSE_RECHECK_MS;
+    const until = now() + (d.sessionCloseRecheckForMs ?? CLOSE_RECHECK_FOR_MS);
+    const tick = () => {
+      ch.recheck = null;
+      withChannelLock(ch.origin, async () => {
+        if (await recheckClose(ch)) return;
+        if (now() < until) { ch.recheck = setTimeout(tick, every); ch.recheck.unref?.(); }
+      }).catch(() => {});
+    };
+    ch.recheck = setTimeout(tick, every);
+    ch.recheck.unref?.();
   }
 
   function armIdle(ch) {
@@ -703,6 +765,9 @@ export function createPayAny(d) {
     }
     let check = null, opened = false, credential;
     if (!ch) {
+      // A close still pending on this origin is read again first: what the
+      // chain shows released goes back to the caps before a deposit is sized.
+      for (const p of [...pendingCloses]) if (p.origin === origin) await recheckClose(p);
       // Open: the sanctions screen and the known-seller rule first.
       if (!own) {
         check = await checkSeller({ base, host, payTo: chosen.payTo, network: TEMPO_CAIP2, fetchImpl: checkFetch, installId: installId({ dir: d.dir, env }) });
@@ -745,7 +810,7 @@ export function createPayAny(d) {
       }
       let payload = null;
       try { const { Credential } = await import("mppx"); payload = Credential.deserialize(String(credential)).payload; } catch { payload = null; }
-      ch = { origin, url, req, host, escrow, own, recipient: chosen.payTo, priceRaw, depositRaw, signedRaw: 0n, servedRaw: 0n, calls: 0, openedAt: now(), client, capsHold, general: general2, channelId: null, closing: false, closed: false, timer: null };
+      ch = { origin, url, req, host, escrow, own, recipient: chosen.payTo, priceRaw, depositRaw, signedRaw: 0n, servedRaw: 0n, calls: 0, openedAt: now(), client, capsHold, general: general2, channelId: null, closing: false, closed: false, closePending: false, recheck: null, timer: null };
       ch.channelId = client.entry()?.channelId || payload?.channelId || null;
       channels.set(origin, ch);
       opened = true;
@@ -794,7 +859,7 @@ export function createPayAny(d) {
       session: { ...view, opened, closed: ch.closed },
       transaction: rc?.reference || null,
       message: served
-        ? `Paid ${money(priceUsd)} to ${host} with a session voucher from this computer's wallet${opened ? `, on a channel opened with a ${money(toUsd(ch.depositRaw))} deposit` : ""}. Unspent deposit returns to the wallet when the channel closes${ch.closed ? " (it is closed)" : ` (after ${Math.round((d.sessionIdleMs ?? SESSION_IDLE_MS) / 60000)} idle minutes, or when the deposit runs low)`}.`
+        ? `Paid ${money(priceUsd)} to ${host} with a session voucher from this computer's wallet${opened ? `, on a channel opened with a ${money(toUsd(ch.depositRaw))} deposit` : ""}. Unspent deposit returns to the wallet when the channel closes${ch.closed ? (ch.closePending ? " (the close is sent; the rest of the deposit stays held against the caps until the chain shows the channel closed)" : " (it is closed)") : ` (after ${Math.round((d.sessionIdleMs ?? SESSION_IDLE_MS) / 60000)} idle minutes, or when the deposit runs low)`}.`
         : `A session voucher was sent and the seller did not confirm the call (no payment receipt saying success). The seller collects only the calls it served when the channel closes; the voucher counts against the caps until then.`,
     };
     if (res && answer) out.untrustedContent = contentOf(res, answer);

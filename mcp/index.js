@@ -48,7 +48,7 @@ import { format } from "node:util";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { quoteOf, guardSigning, signedExpirySeconds, MAX_VALIDITY_SECONDS, knownAsset } from "./known-assets.js";
 import { sessionMode as sessionModeOf } from "./mpp-session-pay.js";
-import { exactBeforeUpto, unpayableSchemes, uptoSettledUsd, uptoClientOf, permit2ApprovalMissing, signedSchemes } from "./x402-schemes.js";
+import { exactBeforeUpto, unpayableSchemes, uptoClientOf, permit2ApprovalMissing, signedSchemes, ownUptoUsd, receiptKeysLoader, OWN_RECEIPT_HEADER } from "./x402-schemes.js";
 import { parseNetworkPrefs, withNetworkPreference, distrustFetch } from "./networks.js";
 import { fetchDiscovery, discoveryFailure, getDiscoveryJson } from "./discovery.js";
 import { awaitJob, shouldRequestAsync, AsyncJobPendingError, DEFAULT_ASYNC_TIMEOUT_MS, jobState } from "./async-job.js";
@@ -400,8 +400,12 @@ function signAllowance() {
 // computer's own wallet, under its own caps (./outside-caps.js). Agent402's
 // own services keep the caps above and are never held to the outside ones.
 const OUTSIDE_CAPS = outsideCapsFromEnv({ dir: KEY_DIR, warn: (m) => console.error(`[agent402-mcp] ${m}`) });
+// The own host's published receipt keys, read only when that host is the
+// default one or on this computer (./x402-schemes.js receiptKeysLoader).
+const OWN_RECEIPT_KEYS = receiptKeysLoader({ base: BASE, fetchImpl: ownFetch });
 const PAY_ANY = createPayAny({
   base: BASE,
+  ownReceiptKeys: OWN_RECEIPT_KEYS,
   version: VERSION,
   fetchImpl: plainFetch,
   checkFetch: ownFetch,
@@ -1099,7 +1103,7 @@ async function sendCall(tool, args = {}, { onProgress = null } = {}) {
         freeGrant = true;
         holdPayment(entry.usd, entry.until ?? Date.now() + OWN_HOST_BLIND_HOLD_MS);
       } else if (entry.sent) {
-        if (res.headers.get("payment-response") || res.headers.get("x-payment-response") || res.ok) addSpent(bookedUsd(res, entry));
+        if (res.headers.get("payment-response") || res.headers.get("x-payment-response") || res.ok) addSpent(await bookedUsd(res, entry, url));
         else if (res.status >= 400 && url.origin === DEFAULT_ORIGIN) {
           // The default host did not settle it: held until it expires unused.
           const until = entry.until ?? Date.now() + OWN_HOST_BLIND_HOLD_MS;
@@ -1131,15 +1135,22 @@ async function sendCall(tool, args = {}, { onProgress = null } = {}) {
   return out;
 }
 
-/** What a sent payment that settled (or answered 2xx) is booked as: for an
- *  upto payment, the amount its settlement receipt names when that is no
- *  larger than the ceiling signed (./x402-schemes.js uptoSettledUsd); else
- *  the amount signed. */
-function bookedUsd(res, entry) {
+/** What a sent payment that settled (or answered 2xx) is booked as: the
+ *  amount signed (for upto, the ceiling), except an upto payment to this
+ *  package's own host whose signed receipt prices it lower
+ *  (./x402-schemes.js ownUptoUsd); the host's PAYMENT-RESPONSE alone is never
+ *  read into the amount. */
+async function bookedUsd(res, entry, url) {
   const accepted = entry.payload?.accepted;
-  const asset = accepted ? knownAsset(accepted.network, accepted.asset) : null;
-  const settled = asset ? uptoSettledUsd(res.headers.get("payment-response") || res.headers.get("x-payment-response"), accepted, asset.decimals) : null;
-  return settled != null && settled <= entry.usd ? Number(settled.toFixed(9)) : entry.usd;
+  if (accepted?.scheme !== "upto" || url?.origin !== new URL(BASE).origin) return entry.usd;
+  const receipt = res.headers.get(OWN_RECEIPT_HEADER);
+  if (!receipt) return entry.usd;
+  const keys = await OWN_RECEIPT_KEYS().catch(() => null);
+  if (!keys) return entry.usd;
+  let body = null;
+  try { body = Buffer.from(await res.clone().arrayBuffer()); } catch { body = null; }
+  const usd = ownUptoUsd({ receipt, paymentResponse: res.headers.get("payment-response") || res.headers.get("x-payment-response"), keys, body, accepted, ceilingUsd: entry.usd });
+  return usd != null ? Number(usd.toFixed(9)) : entry.usd;
 }
 const PERMIT2_NOTE = "This route was paid with x402 upto, which moves USDC through the Permit2 contract, and the seller reports that this wallet has not approved Permit2 for that token on this network. Approving it is a one-time on-chain transaction from this wallet (it needs the network's gas token); once it is approved, the call can be paid.";
 /** The tool result for a 402 whose options this package cannot sign. */

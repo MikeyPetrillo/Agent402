@@ -9,15 +9,16 @@
 // settled and no usable answer came back) or unconfirmed (a payment was sent
 // and its settlement could not be confirmed). An MPP session also writes a
 // line when its channel opens (the deposit, the channel id) and when it
-// closes (the total served; channel-close-unconfirmed when the close was not
-// confirmed).
+// closes (the total of every voucher signed): channel-close-pending until the
+// chain reads the channel closed, then channel-closed (channel-close-unconfirmed
+// is an older package's word for a close not confirmed).
 import { appendFileSync, readFileSync, chmodSync, openSync, closeSync } from "node:fs";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { ensureConfigDir } from "./config-dir.js";
 
 export const RECEIPTS_FILE = "receipts.jsonl";
-export const VERDICTS = Object.freeze(["paid", "paid-no-answer", "unconfirmed", "channel-opened", "channel-closed", "channel-close-unconfirmed"]);
+export const VERDICTS = Object.freeze(["paid", "paid-no-answer", "unconfirmed", "channel-opened", "channel-closed", "channel-close-pending", "channel-close-unconfirmed"]);
 const sha256 = (v) => createHash("sha256").update(v).digest("hex");
 
 /** The path with any query string kept only as its digest. */

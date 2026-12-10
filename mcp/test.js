@@ -79,7 +79,7 @@ await import("./test-spend-race.js");
 // 0-pay) pay.fetch pays outside x402 sellers under their own caps (./test-pay-any.js).
 await import("./test-pay-any.js");
 // 0-upto) the x402 upto scheme: signed for the ceiling, caps held against it,
-// booked at the settled amount; an unsignable scheme said in words (./test-upto.js).
+// booked at the ceiling (the own host: its signed receipt); an unsignable scheme said in words (./test-upto.js).
 await import("./test-upto.js");
 // 0-session) pay.fetch pays MPP sessions: open, vouchers, close, under the caps (./test-mpp-session.js).
 await import("./test-mpp-session.js");

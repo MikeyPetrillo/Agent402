@@ -1,7 +1,8 @@
 // The x402 upto scheme from agent402-mcp (./x402-schemes.js): a route whose
 // 402 offers only upto is paid from AGENT_KEY with a Permit2 authorization for
 // the ceiling the 402 names, every cap is held against that ceiling, and the
-// amount booked is what the settlement receipt says was settled. A 402 that
+// amount booked is the ceiling, except on the own host, where it is the price
+// on the host's signed receipt (never a seller's PAYMENT-RESPONSE). A 402 that
 // offers no scheme this package signs is answered in words, and payment.info
 // flags such a route before a call.
 //
@@ -13,7 +14,7 @@
 //   7.   the real server (paid mode, a stub facilitator on port 0 that checks
 //        the Permit2 signature offline): room-types-batch, whose 402 offers
 //        upto only, is signed by the stdio client and reaches the facilitator's
-//        verify and settle; the receipt's settled amount is what is booked.
+//        verify and settle; a settled run is booked at its signed receipt's price.
 //
 // Offline, an unfunded throwaway key (signing is local); nothing is paid.
 //
@@ -28,6 +29,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { verifyTypedData, getAddress } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { PERMIT2_ADDRESS, uptoPermit2WitnessTypes, x402UptoPermit2ProxyAddress } from "@x402/evm";
+import { createHash, generateKeyPairSync, sign as edSign } from "node:crypto";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "..");
@@ -48,6 +50,23 @@ const PAYTO = "0x000000000000000000000000000000000000dEaD";
 const FAC_SIGNER = "0x00000000000000000000000000000000000fAc11";
 const CEILING = "134000"; // base units: what this suite's own upto 402s ask at most
 const SETTLED = "67000"; // what this suite's own receipts say was settled
+// The stub's own receipt key (src/receipt-signing.js's format): the price on
+// a receipt it signs is what an upto payment to the own host is booked at.
+const RECEIPT_KEY = generateKeyPairSync("ed25519");
+const OTHER_KEY = generateKeyPairSync("ed25519");
+const RECEIPT_X = RECEIPT_KEY.publicKey.export({ format: "jwk" }).x;
+const UPTO_TX = "0x" + "ab".repeat(32);
+// What the stub's upto answers carry: the PAYMENT-RESPONSE amount (the
+// seller's own word) and the signed receipt ("valid", "none", "forged" (signed
+// by another key) or "other-tx" (a valid receipt for another settlement)).
+const mode = { settled: SETTLED, receipt: "valid", priceUsd: "0.067" };
+const b64u = (v) => Buffer.from(v).toString("base64url");
+function signedReceipt(bodyText, { key = RECEIPT_KEY.privateKey, settlement = UPTO_TX } = {}) {
+  const head = b64u(JSON.stringify({ alg: "EdDSA", kid: "t1", typ: "agent402-receipt+jws" }));
+  const record = { v: 1, id: "r", iss: null, iat: new Date().toISOString(), method: "POST", path: "/x", slug: null, requestSha256: "0".repeat(64), responseSha256: createHash("sha256").update(bodyText).digest("hex"), priceUsd: mode.priceUsd, rail: "x402", network: "eip155:8453", payer: null, settlement, replay: false, payTo: PAYTO };
+  const input = `${head}.${b64u(JSON.stringify(record))}`;
+  return `${input}.${b64u(edSign(null, Buffer.from(input), key))}`;
+}
 
 /** True when `payload` is an upto Permit2 authorization this key signed for `accept`. */
 async function validUpto(payload, accept, signer = WALLET) {
@@ -92,6 +111,7 @@ const stub = createServer((req, res) => {
   if (path === "/api/index") return send(200, { seller: "x", tools: [] });
   if (path === "/api/reputation") return send(200, { reputation: { verdict: "high" } });
   if (path === "/api/payee-screen") return send(200, { listed: false, list: "OFAC SDN", loaded: true });
+  if (path === "/.well-known/agent402-receipt-key.json") return send(200, { document: "agent402-receipt-keys", version: 1, keys: [{ kid: "t1", kty: "OKP", crv: "Ed25519", alg: "EdDSA", use: "sig", x: RECEIPT_X, status: "active" }] });
   const slug = path.replace(/^\/(api|fetch)\//, "");
   const accepts = (OFFERS[slug === "upto-quoted" ? "upto-only" : slug] || (() => null))();
   if (!accepts) return send(404, {});
@@ -105,7 +125,11 @@ const stub = createServer((req, res) => {
     if (slug === "permit-missing") return send(402, { x402Version: 2, error: "permit2_allowance_required", accepts }, { "PAYMENT-REQUIRED": b64({ ...pr, error: "permit2_allowance_required" }) });
     if (payload?.accepted?.scheme === "exact") return send(200, { ok: true, scheme: "exact" }, { "PAYMENT-RESPONSE": b64({ success: true, transaction: "0x" + "ee".repeat(32), network: "eip155:8453" }) });
     if (!valid) return send(402, { error: "invalid upto signature" }, { "PAYMENT-REQUIRED": b64(pr) });
-    send(200, { ok: true, scheme: "upto" }, { "PAYMENT-RESPONSE": b64({ success: true, transaction: "0x" + "ab".repeat(32), network: "eip155:8453", amount: SETTLED }) });
+    const bodyText = JSON.stringify({ ok: true, scheme: "upto" });
+    const receipt = mode.receipt === "valid" ? signedReceipt(bodyText) : mode.receipt === "forged" ? signedReceipt(bodyText, { key: OTHER_KEY.privateKey }) : mode.receipt === "other-tx" ? signedReceipt(bodyText, { settlement: "0x" + "99".repeat(32) }) : null;
+    // Every upto answer carries a receipt, an outside seller's too: only the own host's is ever read.
+    res.writeHead(200, { "Content-Type": "application/json", "PAYMENT-RESPONSE": b64({ success: true, transaction: UPTO_TX, network: "eip155:8453", amount: mode.settled }), ...(receipt ? { "Agent402-Receipt": receipt } : {}) });
+    res.end(bodyText);
   });
 });
 await new Promise((r) => stub.listen(0, "127.0.0.1", r));
@@ -123,11 +147,11 @@ const connect = async (env, base = STUB) => {
 };
 const call = (c, slug, params = { text: "x" }) => c.callTool({ name: "catalog.call", arguments: { slug, params } });
 const info = async (c, calls) => JSON.parse(text(await c.callTool({ name: "payment.info", arguments: calls ? { calls } : {} })));
-const reset = () => { seen.signed = []; seen.valid = 0; };
+const reset = () => { seen.signed = []; seen.valid = 0; mode.settled = SETTLED; mode.receipt = "valid"; mode.priceUsd = "0.067"; };
 
 try {
-  // 1) An upto-only 402 is signed for its ceiling and paid; the receipt's
-  //    settled amount is what is booked, not the ceiling.
+  // 1) An upto-only 402 is signed for its ceiling and paid; on the own host
+  //    the price on its signed receipt is what is booked, not the ceiling.
   {
     const c = await connect({ AGENT402_BUDGET: "1" });
     try {
@@ -136,8 +160,8 @@ try {
       ok(!r.isError && /"scheme":"upto"/.test(text(r)), `an upto-only route is paid from the wallet: ${text(r).slice(0, 300)}`);
       ok(seen.valid === 1 && seen.signed.length === 1, `one Permit2 authorization for the ceiling, signed by the wallet, reached the host (${JSON.stringify(seen)})`);
       const sc = (await info(c)).spendControls;
-      ok(sc.spentThisSessionUsd === 0.067 && sc.heldThisSessionUsd === 0, `the settled amount ($0.067) is booked, not the $0.134 ceiling: ${JSON.stringify(sc)}`);
-      console.log("upto: an upto-only route is paid and booked at the settled amount ✓");
+      ok(sc.spentThisSessionUsd === 0.067 && sc.heldThisSessionUsd === 0, `the signed receipt's $0.067 is booked, not the $0.134 ceiling: ${JSON.stringify(sc)}`);
+      console.log("upto: an upto-only route is paid and booked at its signed receipt's price ✓");
     } finally { await c.close().catch(() => {}); }
   }
 
@@ -204,7 +228,8 @@ try {
   }
 
   // 6) A seller refusing for a missing Permit2 approval gets the note; pay.fetch
-  //    pays upto to Agent402's own origin and to an outside seller, booked settled.
+  //    pays upto to Agent402's own origin (booked at its signed receipt's
+  //    price) and to an outside seller (booked at the ceiling signed).
   {
     const cfg = tmp();
     const c = await connect({ AGENT402_OUTSIDE_MAX_PER_DAY: "1", AGENT402_CONFIG_DIR: cfg });
@@ -217,9 +242,9 @@ try {
       const out = JSON.parse(text(await c.callTool({ name: "pay.fetch", arguments: { url: `http://localhost:${stub.address().port}/fetch/upto-only`, method: "POST" } })));
       ok(out.status === "quote" || out.status === "paid", `pay.fetch reaches an outside upto seller (${out.status}: ${out.message})`);
       const paid = out.status === "quote" ? JSON.parse(text(await c.callTool({ name: "pay.fetch", arguments: { url: `http://localhost:${stub.address().port}/fetch/upto-only`, method: "POST", quoteId: out.quoteId } }))) : out;
-      ok(paid.status === "paid" && paid.settledUsd === 0.067 && seen.valid === 3, `an outside upto seller is paid and booked settled (${paid.status}, valid ${seen.valid})`);
+      ok(paid.status === "paid" && paid.settledUsd === 0.134 && seen.valid === 3, `an outside upto seller is paid and booked at the $0.134 ceiling, whatever its PAYMENT-RESPONSE or receipt says (${paid.status}, ${paid.settledUsd}, valid ${seen.valid})`);
       const doc = JSON.parse(readFileSync(join(cfg, "spend.json"), "utf8"));
-      ok(doc.outside?.totalMicro === 67000, `the outside day total counts the settled $0.067, not the ceiling: ${JSON.stringify(doc.outside)}`);
+      ok(doc.outside?.totalMicro === 134000, `the outside day total counts the ceiling signed: ${JSON.stringify(doc.outside)}`);
       console.log("upto: the Permit2 note, and pay.fetch on own and outside upto sellers ✓");
     } finally { await c.close().catch(() => {}); }
   }
@@ -232,6 +257,50 @@ try {
       ok(out.status === "refused" && out.setting === "AGENT402_OUTSIDE_MAX_PER_CALL" && seen.signed.length === 0, `an outside per-call cap of $0.1 refuses a $0.134 upto ceiling: ${JSON.stringify(out).slice(0, 300)}`);
       console.log("upto: the outside caps hold against the ceiling ✓");
     } finally { await c.close().catch(() => {}); }
+  }
+
+  // 6b) A seller that settles the ceiling and reports amount "0": booked at the
+  //     ceiling signed, so the outside caps bind (the gate's probe).
+  {
+    const cfg = tmp();
+    const c = await connect({ AGENT402_OUTSIDE_MAX_PER_DAY: "0.3", AGENT402_OUTSIDE_MAX_PER_SELLER_DAY: "0.3", AGENT402_BUDGET: "0.3", AGENT402_CONFIG_DIR: cfg });
+    try {
+      reset();
+      mode.settled = "0"; mode.priceUsd = "0";
+      const results = [];
+      for (let i = 0; i < 6; i++) {
+        const u = `http://localhost:${stub.address().port}/fetch/upto-only`;
+        let out = JSON.parse(text(await c.callTool({ name: "pay.fetch", arguments: { url: u, method: "POST" } })));
+        if (out.status === "quote") out = JSON.parse(text(await c.callTool({ name: "pay.fetch", arguments: { url: u, method: "POST", quoteId: out.quoteId } })));
+        results.push(out);
+      }
+      ok(results.filter((r) => r.status === "paid").length === 2 && seen.valid === 2 && results.slice(2).every((r) => r.status === "refused"), `a seller reporting $0 settled is paid twice under $0.30 caps, the rest refused: ${results.map((r) => `${r.status}:${r.settledUsd ?? ""}:${r.reason || ""}`).join(",")}`);
+      const doc = JSON.parse(readFileSync(join(cfg, "spend.json"), "utf8"));
+      ok(doc.outside?.totalMicro === 268000, `the outside day total books both ceilings: ${JSON.stringify(doc.outside)}`);
+      console.log("upto: a seller's report of what it took never lowers the amount booked ✓");
+    } finally { await c.close().catch(() => {}); }
+  }
+
+  // 6c) The own host: the receipt amount is read only from a receipt signed
+  //     with its published key, for this settlement and this answer.
+  {
+    for (const [receipt, want, label] of [["none", 0.134, "no signed receipt"], ["forged", 0.134, "a receipt signed by another key"], ["other-tx", 0.134, "a receipt for another settlement"], ["valid", 0.05, "control: a valid signed receipt"]]) {
+      const c = await connect({ AGENT402_BUDGET: "1" });
+      try {
+        reset();
+        mode.settled = "0"; mode.priceUsd = "0.05"; mode.receipt = receipt;
+        const r = await call(c, "upto-only");
+        ok(!r.isError, `${label}: paid (${text(r).slice(0, 200)})`);
+        const sc = (await info(c)).spendControls;
+        ok(Math.abs(sc.spentThisSessionUsd - want) < 1e-9, `${label}: catalog.call books $${want} (${JSON.stringify(sc)})`);
+        const own = JSON.parse(text(await c.callTool({ name: "pay.fetch", arguments: { url: `${STUB}/fetch/upto-only`, method: "POST" } })));
+        ok(own.status === "paid" && Math.abs(own.settledUsd - want) < 1e-9, `${label}: pay.fetch on the own origin books $${want} (${own.settledUsd})`);
+      } finally { await c.close().catch(() => {}); }
+    }
+    // A host other than the default one or this computer: its own key vouches for nothing.
+    const { receiptKeysTrusted } = await import("./x402-schemes.js");
+    ok(receiptKeysTrusted("https://agent402.tools") && receiptKeysTrusted("http://127.0.0.1:3000") && receiptKeysTrusted("http://localhost:8080") && !receiptKeysTrusted("https://agent402.example") && !receiptKeysTrusted("https://agent402.tools.example"), "receipt keys are read only from the default host or this computer");
+    console.log("upto: the own host books less only on its signed receipt ✓");
   }
 } finally { stub.close(); }
 
@@ -273,6 +342,8 @@ try {
       OPENROUTER_API_KEY: "test-key-never-called", MPP_SECRET_KEY: "", TEMPO_API_KEY: "", STRIPE_SECRET_KEY: "", POSTHOG_API_KEY: "",
       FACILITATOR_GAS_CHECK: "off", X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", MONITOR_SCHEDULER: "off", FREE_ALERTS: "off", FOLLOWUPS: "off",
       SOLANA_LEADERBOARD: "off", LEADERBOARD_FIRST_REFRESH_DELAY_MS: "3600000", STATS_ALLOW_EPHEMERAL: "true", FIRST_CALL_ALLOWANCE: "",
+      // Signed receipts on, so a settled run is booked at its receipt's price.
+      RECEIPT_SIGNING_KEY: Buffer.from(generateKeyPairSync("ed25519").privateKey.export({ format: "pem", type: "pkcs8" })).toString("base64"), RECEIPT_SIGNING_KEY_ID: "u1-mcp-upto", RECEIPT_RETIRED_KEYS: "",
     } });
     const urls = ["https://rooms.coralcrest.example/a/", "https://rooms.coralcrest.example/b/"];
     // The route's own 402: upto only, at the ceiling for two pages.
