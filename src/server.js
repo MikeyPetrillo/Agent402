@@ -7883,7 +7883,7 @@ let sponsorStore = null;
 const sponsorStoreOf = () => (sponsorStore ||= createSponsorStore());
 if (sponsoredListingsEnabled()) {
   sponsorStoreOf().refresh().catch((e) => console.warn(`[sponsored] store read failed (${String(e?.message || e).slice(0, 80)})`));
-  setInterval(() => { sponsorStoreOf().refresh().catch(() => {}); }, 60_000).unref();
+  setInterval(contained("sponsored-refresh", () => { sponsorStoreOf().refresh().catch(() => {}); }), 60_000).unref();
 }
 const sponsorDefOf = (slug) => { if (typeof slug !== "string") return null; const map = sponsorDefsBySlug(); return Object.hasOwn(map, slug) ? map[slug] : null; };
 let sponsorSlugIndex = null;
