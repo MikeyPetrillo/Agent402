@@ -96,7 +96,9 @@ const req = (headers, viaCdn) => ({ headers, viaCdn });
   ok(/bookCappedServe\(\{[^}]*\.\.\.saleLocationOf\(req\)/.test(server), "a resend served after a cut carries it");
   ok(/onSale: \(\{[^}]*\bbilling\b[^}]*\}\) => \{\s*recordSale\(\{[^}]*\.\.\.billingLocationOf\(billing\)/.test(server), "a card report sale carries the billing location");
   ok(/onInvoicePaid: \(\{[^}]*\bbilling\b[^}]*\}\) => \{\s*recordSale\(\{[^}]*\.\.\.billingLocationOf\(billing\)/.test(server), "a card monitor invoice carries the billing location");
-  ok(/onLoad: \(\{[^}]*billing, taxStatus \}\) => recordSale\(\{[^\n]*\.\.\.billingLocationOf\(billing\), taxStatus, creditsKey: keyId \}/.test(server) && /onDebit: \(\{[^}]*billing, taxStatus(?:, runKey = null)? \}\) => recordSale\(\{[^}]*\.\.\.billingLocationOf\(billing\), taxStatus, creditsKey: keyId \}/.test(server), "credits packs and debits carry the key's billing location and tax status");
+  // Each hook may run its card-funnel event first (a try block that never
+  // breaks the sale), then returns the recorded sale.
+  ok(/onLoad: \(\{[^}]*billing, taxStatus \}\) => (?:\{[^\n]*?return )?recordSale\(\{[^\n]*\.\.\.billingLocationOf\(billing\), taxStatus, creditsKey: keyId \}/.test(server) && /onDebit: \(\{[^}]*billing, taxStatus(?:, runKey = null)?(?:, calls = null)? \}\) => (?:\{[^\n]*?return )?recordSale\(\{[^}]*\.\.\.billingLocationOf\(billing\), taxStatus, creditsKey: keyId \}/.test(server), "credits packs and debits carry the key's billing location and tax status");
   ok(/\.\.\.\(req \? saleLocationOf\(req\) : \{\}\)/.test(src("referral-gate.js")), "a referral sale carries it");
   const ledger = src("sales-ledger.js");
   // The readers that select the location are the operator tax reports'

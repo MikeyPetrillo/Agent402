@@ -90,7 +90,8 @@ try {
     const eyebrow = (r.credits.match(/<div class="eyebrow">([^<]*)<\/div>/) || [])[1];
     ok(eyebrow === (sales ? "Prepaid credits · no wallet" : "Prepaid credits · issued keys"), `${tag}: the /credits eyebrow reads ${JSON.stringify(eyebrow)}`);
     if (sales) {
-      const link = (hero.match(/<a class="btn btn-primary" id="hm-card-path" href="\/credits"[^>]*>([^<]*)<\/a>/) || [])[1];
+      // Attributes in any order: the doors carry their own data-a402-door mark.
+      const link = (hero.match(/<a\b(?=[^>]*\sclass="btn btn-primary")(?=[^>]*\sid="hm-card-path")(?=[^>]*\shref="\/credits")[^>]*>([^<]*)<\/a>/) || [])[1];
       ok(link === "Buy credits", `${tag}: the home hero's card door links /credits as its primary action (${link})`);
       ok((hero.match(/class="btn/g) || []).length === 2 && /class="btn btn-primary" href="\/start">Add to your agent</.test(hero) && hero.indexOf('id="hm-pay-card"') < hero.indexOf('id="hm-pay-wallet"'), `${tag}: the hero's buttons are Buy credits in the card door, then Add to your agent in the wallet door`);
       ok(/<a id="pricing-credits" href="\/credits"[^>]*>Prepaid credits, bought by card<\/a>/.test(r.pricing), `${tag}: /pricing links /credits from its credits line`);
