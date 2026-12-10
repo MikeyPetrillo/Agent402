@@ -24,7 +24,7 @@ import { Agent402 } from "agent402-client";
 const DEFAULT_BASE = "https://agent402.tools";
 // Keep in lockstep with package.json: the User-Agent product token that names
 // this package on every call it sends.
-const USER_AGENT = "agent402-action-provider/0.4.1";
+const USER_AGENT = "agent402-action-provider/0.5.0";
 
 // Discovery reads (catalog, find, route, manifest, a proof-of-work challenge)
 // settle nothing, so a 503 the server sheds under load is safe to repeat. It
@@ -118,8 +118,9 @@ export function resolveMaxPerCallUsd(v, warn = (m) => console.error(m)) {
  * @param {number} [opts.maxPerHostUsd]    ceiling on rolling-24h paid spend to one seller host (USD)
  * @param {string[]} [opts.payees]         only pay these payTo addresses (lowercased EVM); anything else is refused before signing
  * @param {string} [opts.creditsKey]       prepaid credits key (a402_...); pays wallet-only tools on Agent402's own services without a wallet
+ * @param {object} [opts.mppClient]        an mppx client (Mppx.create from mppx/client) or any signer with createCredential(response); MPP charges are paid with it while a ceiling is set; with every ceiling off and a wallet set, calls are paid through the x402 wallet alone
  */
-export async function agent402Actions({ baseUrl = DEFAULT_BASE, fetchImpl = globalThis.fetch, zod, maxPerCallUsd: maxPerCallSetting, dailyLimitUsd = null, maxPerHostUsd = null, payees = null, creditsKey = null } = {}) {
+export async function agent402Actions({ baseUrl = DEFAULT_BASE, fetchImpl = globalThis.fetch, zod, maxPerCallUsd: maxPerCallSetting, dailyLimitUsd = null, maxPerHostUsd = null, payees = null, creditsKey = null, mppClient = null } = {}) {
   const maxPerCallUsd = resolveMaxPerCallUsd(maxPerCallSetting);
   const z = zod || (await loadZod());
   // ONE client per wallet provider for the life of these actions. The rolling
@@ -135,7 +136,7 @@ export async function agent402Actions({ baseUrl = DEFAULT_BASE, fetchImpl = glob
     // The x402 client is handed to agent402-client too, which holds every
     // payment it signs to the ceilings below (guardX402Client).
     const paying = creditsKey ? null : await x402For(walletProvider, fetchImpl, { payees, guarded: true });
-    const client = new Agent402({ userAgent: USER_AGENT, baseUrl: base, fetch: paying?.payFetch, x402Client: paying?.client, fetchImpl, creditsKey, maxPerCallUsd, dailyLimitUsd, maxPerHostUsd });
+    const client = new Agent402({ userAgent: USER_AGENT, baseUrl: base, fetch: paying?.payFetch, x402Client: paying?.client, fetchImpl, creditsKey, mppClient, maxPerCallUsd, dailyLimitUsd, maxPerHostUsd });
     clients.set(key, client);
     return client;
   };

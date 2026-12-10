@@ -26,7 +26,7 @@ import { Agent402, evmKeyOrNull } from "agent402-client";
 const DEFAULT_BASE = "https://agent402.tools";
 // Keep in lockstep with package.json: the User-Agent product token that names
 // this package on every call it sends.
-const USER_AGENT = "agent402-worker-functions/0.2.3";
+const USER_AGENT = "agent402-worker-functions/0.3.0";
 
 /** The hosted connector's flagship tools, by catalog slug (src/mcp-flagship.js
  *  FLAGSHIP_SLUGS; the package's test holds the two lists equal). A slug the
@@ -211,7 +211,7 @@ function callFailure(slug, e) {
     return failed(`Agent402 refused to pay for ${slug}: ${msg}${perCall && !/set it to 0 or "off"/.test(msg) ? `; nothing was signed. Raise maxPerCallUsd (default $${DEFAULT_MAX_PER_CALL_USD}), or set it to 0 or "off", to allow it` : ""}`);
   }
   if (e?.name === "WalletRequiredError") {
-    return failed(`Agent402 tool ${slug} is wallet-only and this worker has no way to pay: nothing was signed or charged. Build the worker with walletKey (a spending key), payFetch or creditsKey to pay for it, or pick a free-tier tool from agent402_find.`);
+    return failed(`Agent402 tool ${slug} is wallet-only and this worker has no way to pay: nothing was signed or charged. Build the worker with walletKey (a spending key), payFetch with x402Client, mppClient (MPP) or creditsKey to pay for it, or pick a free-tier tool from agent402_find.`);
   }
   return failed(`Agent402 ${slug} failed: ${msg}`);
 }
@@ -246,6 +246,7 @@ function inputSchemaOf(method, op) {
  * @param {typeof fetch} [opts.fetchImpl]   fetch for free discovery and as the base of the paying fetch
  * @param {typeof fetch} [opts.payFetch]    a fetch that pays over x402 (wrapped by @x402/fetch); pass x402Client with it so the ceilings hold on the payment that is signed
  * @param {object} [opts.x402Client]        the x402 client behind payFetch
+ * @param {object} [opts.mppClient]        an mppx client (Mppx.create from mppx/client) or any signer with createCredential(response); MPP charges are paid with it while a ceiling is set; with every ceiling off and a wallet set, calls are paid through the x402 wallet alone
  * @param {string} [opts.walletKey]         a hex EVM spending key; the paying fetch is built from it (needs @x402/fetch, @x402/evm, viem)
  * @param {string} [opts.creditsKey]        a prepaid credits key (a402_...) for Agent402's own services
  * @param {number|string} [opts.maxPerCallUsd=5]  ceiling on one paid call (USD); 0 or "off" turns it off
@@ -255,7 +256,7 @@ function inputSchemaOf(method, op) {
  * @returns {Promise<{ specs: object[], client: Agent402, slugs: string[], skipped: string[] }>}
  */
 export async function agent402FunctionSpecs({
-  baseUrl = DEFAULT_BASE, fetchImpl = globalThis.fetch, payFetch, x402Client, walletKey, creditsKey = null,
+  baseUrl = DEFAULT_BASE, fetchImpl = globalThis.fetch, payFetch, x402Client, mppClient = null, walletKey, creditsKey = null,
   maxPerCallUsd: maxPerCallSetting, dailyLimitUsd, maxPerHostUsd, slugs = FLAGSHIP_SLUGS,
 } = {}) {
   if (typeof baseUrl !== "string" || !/^https?:\/\//i.test(baseUrl)) throw new TypeError("[agent402-worker-functions] baseUrl must be an http(s) URL");
@@ -271,7 +272,7 @@ export async function agent402FunctionSpecs({
   // ceilings live in its ledger, so every call counts against the same one.
   const client = new Agent402({
     userAgent: USER_AGENT, baseUrl: base, fetchImpl,
-    fetch: paying?.payFetch ?? payFetch, x402Client: paying?.client ?? x402Client ?? null,
+    fetch: paying?.payFetch ?? payFetch, x402Client: paying?.client ?? x402Client ?? null, mppClient,
     creditsKey, maxPerCallUsd: maxPerCall, dailyLimitUsd: daily, maxPerHostUsd: perHost,
   });
 

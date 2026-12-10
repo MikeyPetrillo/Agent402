@@ -79,7 +79,9 @@ try {
   const ex = tool.discovery.output.example;
   for (const k of ["domain", "registrar", "created", "expires", "nameservers", "status"]) ok(k in ex, `the published example keeps "${k}"`);
   ok(ex.registered === true && Number.isInteger(ex.ageDays) && Number.isInteger(ex.daysToExpiry) && typeof ex.dnssec === "boolean" && ex.registrar === null, "the published example shows the computed fields");
-  ok(/computed/.test(tool.description) && /read null/.test(tool.description) && /daily limit/.test(tool.description) && !/registrar, creation\/expiry dates, status, nameservers\.$/.test(tool.description), "the description says the answer is computed and the record fields read null");
+  ok(/computed/.test(tool.description) && /read (?:as )?null/.test(tool.description) && /daily limit/.test(tool.description) && !/registrar, creation\/expiry dates, status, nameservers\.$/.test(tool.description), "the description says the answer is computed and the record fields read null");
+  const firstSentence = tool.description.split(/\.\s/)[0];
+  ok(/^WHOIS/.test(firstSentence) && /registrar/.test(firstSentence) && /nameservers/.test(firstSentence) && /null/.test(firstSentence), `the first sentence says which fields read null, before anything else (${firstSentence.slice(0, 80)}...)`);
   ok(tool.endsAtCeiling === true, "whois still ends at a run's ceiling (marked)");
 }
 

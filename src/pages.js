@@ -734,8 +734,8 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   // --- MCP usage.
   const mcpArgs = JSON.stringify({ slug: tool.slug, params: input }, null, 2);
   const mcpNote = computePayable
-    ? `Hosted connector (<code>${e(baseUrl)}/mcp</code>): free, rate-limited. Stdio package: <code>npx -y agent402-mcp@0.22.2</code>.`
-    : `Hosted connector (<code>${e(baseUrl)}/mcp</code>): paid in the call. Stdio package (<code>npx -y agent402-mcp@0.22.2</code>): pays from a wallet${tool.identityBound || paysThirdParty(tool) ? "" : creditsSalesEnabled() ? " or <code>AGENT402_CREDITS_KEY</code>" : " or an <code>AGENT402_CREDITS_KEY</code> issued earlier"}.`;
+    ? `Hosted connector (<code>${e(baseUrl)}/mcp</code>): free, rate-limited. Stdio package: <code>npx -y agent402-mcp@0.23.0</code>.`
+    : `Hosted connector (<code>${e(baseUrl)}/mcp</code>): paid in the call. Stdio package (<code>npx -y agent402-mcp@0.23.0</code>): pays from a wallet${tool.identityBound || paysThirdParty(tool) ? "" : creditsSalesEnabled() ? " or <code>AGENT402_CREDITS_KEY</code>" : " or an <code>AGENT402_CREDITS_KEY</code> issued earlier"}.`;
 
   const aliases = (Array.isArray(tool.aliases) ? tool.aliases : []).filter((a) => a && a !== tool.slug);
   const tagsLine = (tool.tags || []).length ? (tool.tags || []).slice(0, 8).map((t) => `<code>${e(t)}</code>`).join(" ") : "";
@@ -1005,12 +1005,12 @@ export function categoryPage(baseUrl, catalog, catKey) {
   const cards = tools.map((t) => {
     const desc = toolLine(t);
     return `<div style="background:var(--card);border:1px solid var(--hairline);padding:18px 20px;display:flex;flex-direction:column;gap:8px;min-width:0;overflow-wrap:break-word;">
-  <h3 style="font-size:var(--fs-base);margin:0;"><a href="/tools/${e(t.slug)}" style="text-decoration:none;color:var(--ink);">${e(t.name)}</a></h3>
+  <h3 style="font-size:var(--fs-base);margin:0;"><a href="/tools/${e(t.slug)}" class="ml-tap" style="text-decoration:none;color:var(--ink);">${e(t.name)}</a></h3>
   ${ledgerPriceLine(t)}
   <p style="color:var(--muted);font-size:var(--fs-sm);margin:0;line-height:1.5;flex:1;">${e(desc)}</p>
   ${isComputePayable(t)
-    ? `<a href="/playground?slug=${e(t.slug)}" rel="nofollow" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);text-decoration:none;font-weight:700;">try in playground →</a>`
-    : `<a href="${e(NAV_PRIMARY_ACTION.href)}" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);text-decoration:none;font-weight:700;">${e(NAV_PRIMARY_ACTION.label.toLowerCase())} →</a>`}
+    ? `<a href="/playground?slug=${e(t.slug)}" class="ml-tap" rel="nofollow" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);text-decoration:none;font-weight:700;">try in playground →</a>`
+    : `<a href="${e(NAV_PRIMARY_ACTION.href)}" class="ml-tap" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);text-decoration:none;font-weight:700;">${e(NAV_PRIMARY_ACTION.label.toLowerCase())} →</a>`}
 </div>`;
   }).join("\n");
 
@@ -1021,7 +1021,7 @@ export function categoryPage(baseUrl, catalog, catKey) {
   ${crumbs.nav}
   <h1 style="font-family:var(--font-body);font-weight:800;font-size:var(--fs-3xl);line-height:1;letter-spacing:-.02em;margin-bottom:10px;">${e(cat.label)}</h1>
   <p style="color:var(--muted);font-size:var(--fs-lg);line-height:1.6;max-width:720px;">${e(cat.blurb)}</p>
-  <div style="background:var(--card);border:1px solid var(--hairline);padding:16px 20px;margin:18px 0;font-size:var(--fs-base);"><b style="color:var(--accent);">${nTools}</b> in this category${freeCount ? ` - <b style="color:var(--accent);">${freeCount} free</b> via proof-of-work` : ""}. <a href="/tools" style="color:var(--accent);">\u2190 All tools</a></div>
+  <div style="background:var(--card);border:1px solid var(--hairline);padding:16px 20px;margin:18px 0;font-size:var(--fs-base);"><b style="color:var(--accent);">${nTools}</b> in this category${freeCount ? ` - <b style="color:var(--accent);">${freeCount} free</b> via proof-of-work` : ""}. <a href="/tools" class="ml-tap" style="color:var(--accent);">\u2190 All tools</a></div>
   <div class="cp-grid">${cards}</div>
 </div>
 ${ledgerFooterCompact()}`;
@@ -1281,7 +1281,7 @@ const SKILL_PACK_PROMPT_SCHEMA = Object.freeze({
   },
 });
 
-export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null } = {}) {
+export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershipProofs = [] } = {}) {
   const geoBlockOn = sanctionsGeoBlockEnabled();
   const paths = {};
   // MPP start-here set (src/mpp-flagship.js), already filtered to routes the
@@ -1708,6 +1708,22 @@ export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null } = {}) {
       },
     },
   };
+  paths["/api/payee-screen"] = {
+    get: {
+      operationId: "getPayeeScreen",
+      security: [],
+      summary: "Whether a payee address is on the OFAC SDN list",
+      description: "Free. The sanctions check the local install (agent402-mcp pay.fetch) makes before it pays another seller from the user's own wallet: whether one payee address is on the OFAC SDN list this server holds. The answer is yes or no only; it names no entity. Nothing about the address or the caller is kept. A screening aid, not a compliance determination.",
+      tags: ["transparency"],
+      parameters: [{ name: "address", in: "query", required: true, description: "The payee address: 0x-prefixed EVM, or a chain address (base58, base32 or bech32).", schema: { type: "string", maxLength: 128 }, example: "0x000000000000000000000000000000000000dEaD" }],
+      responses: {
+        200: { description: "The screen's answer.", content: { "application/json": { schema: { type: "object", required: ["address", "listed", "list", "loaded"], properties: { address: { type: "string" }, listed: { type: "boolean" }, list: { type: "string" }, loaded: { type: "boolean" } } } } } },
+        400: { description: "No address, or one that is not an address shape." },
+        429: { description: "Too many screens from this address; retry after Retry-After seconds." },
+        503: { description: "The list is not loaded, so the address cannot be screened now; this is not a \"not listed\" answer." },
+      },
+    },
+  };
   paths["/api/router-benchmarks"] = {
     get: {
       operationId: "getRouterBenchmarks",
@@ -1776,6 +1792,9 @@ export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null } = {}) {
         `Every operation in this document that carries x-price is pay-per-call: request it unauthenticated, read the 402 (x402 PAYMENT-REQUIRED or MPP WWW-Authenticate: Payment), pay and retry.${offerGateSentence ? ` ${offerGateSentence}` : ""}${cashcatGuidanceSentence()} Find the right tool with GET /api/find?q=<task> and read prices at GET /api/pricing, both free (its payment.premiumUsdByNetwork names a chain's settlement premium, added to every price quoted on that chain, and payment.minPriceUsdByNetwork a chain's floor; an operation's x-payment-info carries the premium too); many tools also accept free proof-of-work (GET /api/pow). To call a model, use the metered routes (${meteredRoutesInline().replace(/`/g, "")}), the default. ${meteredQuoteSentence().replace(/`/g, "")} ${flatTiersLine().replace(/`/g, "")} Retries: an Idempotency-Key replays a served paid call without a second charge, and a request re-sent with the same signed EVM payment is replayed without one (X-Replayed-Answer: 1).`,
     },
     servers: [{ url: baseUrl }],
+    // Ownership proofs (src/ownership-proofs.js): only verified ones, and only
+    // when configured; absent otherwise.
+    ...(Array.isArray(ownershipProofs) && ownershipProofs.length ? { "x-discovery": { ownershipProofs: ownershipProofs.slice() } } : {}),
     // These exist ONLY so the openapi-resolve-refs tool's example (which
     // embeds a mini-spec whose `$ref`s point at #/components/...) resolves
     // against THIS document's root too. Naive ecosystem dereferencers (e.g.

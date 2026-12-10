@@ -12,4 +12,6 @@ export declare function spendingSummaryFor(runtime: IAgentRuntime): { dailyUsd: 
 export declare const DEFAULT_MAX_PER_CALL_USD: number;
 /** The per-call ceiling for a setting value: the default when unset, null for 0 or "off", the default (with one stderr warning) when it does not parse. */
 export declare function maxPerCallFrom(raw: string | number | null | undefined, warn?: (message: string) => void): number | null;
+/** The plugin with an MPP signer bound to it (an mppx client, Mppx.create from mppx/client, or any signer with createCredential(response)): MPP charges are paid with it while a ceiling is set; with every ceiling off and a wallet set, calls are paid through the x402 wallet alone. Register it in place of agent402Plugin. */
+export declare function agent402PluginWith(opts?: { mppClient?: { createCredential(response: Response): Promise<string> | string } | null }): Plugin;
 export default agent402Plugin;

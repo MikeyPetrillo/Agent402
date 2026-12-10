@@ -69,12 +69,48 @@ ok(fn(lag.stallAlarmMsFromEnv) && lag.stallAlarmMsFromEnv("junk") === 5000, "an 
   ok(/\(mostly garbage collection\)/.test(src.slice(src.indexOf("log(`[loop-lag]"))), "the [loop-lag] line says when a stall was mostly garbage collection");
   const srv = serverSource();
   const at = srv.indexOf("function servingHealth()");
-  ok(/stallCause: longStall\.cause/.test(srv.slice(at, srv.indexOf("\n}\n", at))), "serving-health.json carries the stall cause");
+  ok(/stallCause: counted\.cause/.test(srv.slice(at, srv.indexOf("\n}\n", at))) && /const counted = stallVerdict\(stallWarnMs\(\), 3600_000\)/.test(srv.slice(at, srv.indexOf("\n}\n", at))), "serving-health.json carries the cause of every counted stall");
   const yml = readFileSync(new URL("../.github/workflows/heartbeat.yml", import.meta.url), "utf8");
   const sAt = yml.indexOf("- name: Serving health check");
   const step = yml.slice(sAt, yml.indexOf("\n      - name:", sAt + 10));
   ok(/STALL_CAUSE=\$\(echo "\$J" \| jq -r '\.stallCause/.test(step) && /gc\) CULPRIT_NOTE="\$\{CULPRIT_NOTE\} The long stalls were mostly garbage collection\."/.test(step), "the heartbeat issue says when the long stalls were mostly garbage collection");
   ok(/mixed\) CULPRIT_NOTE="\$\{CULPRIT_NOTE\} Some of the long stalls were mostly garbage collection\."/.test(step), "...and when some of them were");
+  ok(/gc-marking\) CULPRIT_NOTE="\$\{CULPRIT_NOTE\} [^"]*marking[^"]*"/.test(step), "...and when the stalls fell while a collection was marking");
+}
+
+// --- every counted stall is read for names and cause, not only the long ones ------
+{
+  const L = await tryImport("../src/loop-lag.js?counted");
+  const J = await tryImport("../src/active-jobs.js");
+  const now = Date.now();
+  const LR = J.LONG_RUNNING_MARK || " (long-running)";
+  if (fn(L.recordStall)) {
+    L.recordStall({ at: now - 300_000, ms: 1200, gcMs: 30, inFlight: ["GET /api/index 900ms"], jobs: ["x402-index-crawl", `solana-leaderboard-refresh${LR}`], turns: ["index-listings-rows 950ms", "gc-marking"] });
+    L.recordStall({ at: now - 200_000, ms: 1500, gcMs: 0, inFlight: [], jobs: ["mpp-index-crawl", "x402-index-crawl", `solana-leaderboard-refresh${LR}`], turns: ["index-listings-rows 1100ms", "gc-marking"] });
+    L.recordStall({ at: now - 100_000, ms: 1100, gcMs: 0, inFlight: [], jobs: [`solana-leaderboard-refresh${LR}`], turns: ["gc-marking"] });
+    L.recordStall({ at: now - 50_000, ms: 600, gcMs: 0, inFlight: ["GET /under-warn 500ms"], jobs: ["under-warn-job"], turns: [] });
+  }
+  const v = fn(L.stallVerdict) ? L.stallVerdict(1000, 3600_000, now) : {};
+  const long = fn(L.longStallVerdict) ? L.longStallVerdict(5000, 3600_000, now) : {};
+  ok(long.cause === null && long.culprits?.jobs?.length === 0, "control: no stall reached five seconds, so the single-stall verdict names nothing");
+  ok(v.stalls === 3, `every stall of a second or more in the hour is read (${v.stalls})`);
+  ok(JSON.stringify(v.culprits?.jobs) === JSON.stringify(["x402-index-crawl", "mpp-index-crawl"]), `the jobs they name, ranked by how many stalls name each (${JSON.stringify(v.culprits?.jobs)})`);
+  ok(!v.culprits?.jobs?.some((j) => j.includes("solana-leaderboard-refresh")), "a job that overlaps them only because it runs for long is left out of the culprits");
+  ok(JSON.stringify(v.culprits?.routes) === JSON.stringify(["GET /api/index"]) && JSON.stringify(v.culprits?.turns) === JSON.stringify(["index-listings-rows"]), `the routes and named turns, without ages or lengths (${JSON.stringify(v.culprits)})`);
+  ok(!JSON.stringify(v.culprits).includes("under-warn"), "a block under LOOP_LAG_WARN_MS is not read");
+  ok(v.cause === "gc-marking", `stalls that fell while a collection was marking read gc-marking, a cause word of its own (${v.cause})`);
+  if (fn(L.recordStall)) L.recordStall({ at: now - 10_000, ms: 1300, gcMs: 0, inFlight: [], jobs: [], turns: [] });
+  ok(fn(L.stallVerdict) && L.stallVerdict(1000, 3600_000, now).cause === "mixed" && L.stallVerdict(1000, 3600_000, now).causes?.code === 1, "with a code stall beside them the cause reads mixed, and the counts say which");
+  ok(fn(L.stallCauseOf) && L.stallCauseOf({ mostlyGc: true, turns: ["gc-marking"] }) === "gc" && L.stallCauseOf({ turns: [] }) === "code", "a stall mostly paused by collection reads gc before gc-marking; one with neither reads code");
+  // The long-running mark itself.
+  if (fn(J.runAsJob)) {
+    let release; const held = new Promise((r) => { release = r; });
+    const run = J.runAsJob("long-job-test", () => held);
+    const fresh = J.jobsDuring(Date.now(), Date.now());
+    const later = J.jobsDuring(Date.now() + J.LONG_RUNNING_JOB_MS + 1, Date.now() + J.LONG_RUNNING_JOB_MS + 2);
+    release(); await run;
+    ok(fresh.includes("long-job-test") && later.includes(`long-job-test${LR}`) && !later.includes("long-job-test"), `a job that started ${J.LONG_RUNNING_JOB_MS / 60_000} minutes or more before a window is named long-running (${JSON.stringify(later)})`);
+  } else ok(false, "active-jobs runs a named job");
 }
 
 // --- the ring stays bounded -----------------------------------------------------
@@ -128,7 +164,7 @@ ok(fn(lag.stallAlarmMsFromEnv) && lag.stallAlarmMsFromEnv("junk") === 5000, "an 
   const body = src.slice(at, src.indexOf("\n}\n", at));
   ok(/stallMs: stallAlarmMsFromEnv\(process\.env\.ALERT_STALL_MS\)/.test(src), "serving health reads its threshold from ALERT_STALL_MS");
   ok(/longStallVerdict\(SERVING\.stallMs/.test(body) && /reasons\.push\("stall"\)/.test(body), "serving health degrades with reason \"stall\" on the single-stall verdict");
-  ok(/stallCulprits: longStall\.culprits/.test(body) && /recentStalls: recentStalls\(\)/.test(body), "serving-health.json names the culprits and carries the stall ring");
+  ok(/stallCulprits: counted\.culprits/.test(body) && /recentStalls: recentStalls\(\)/.test(body), "serving-health.json names the culprits of every counted stall and carries the stall ring");
   const perf = src.slice(src.indexOf('app.get("/__operator/perf.json"'), src.indexOf("\n});", src.indexOf('app.get("/__operator/perf.json"')));
   ok(/recentStalls: recentStalls\(\)/.test(perf) && /activeJobs: activeJobs\(\)/.test(perf), "perf.json carries the stall ring and the running jobs");
   ok(/runAsJob\("revenue-snapshot"/.test(src), "the revenue keep-warm timer (not under a lease) runs as a named job");

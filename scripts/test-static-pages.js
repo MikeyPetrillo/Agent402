@@ -28,7 +28,7 @@ import { BADGE_STYLES } from "../src/badges.js";
 import { esc } from "../src/ledger-chrome.js";
 import { REPO_SLUG } from "../src/repo-link.js";
 import { vendorHits, loadVendorData } from "./lib/vendor-names.js";
-import { stripScripts, stripTags } from "./lib/html-text.js";
+import { stripScripts, stripTags, stripRawText } from "./lib/html-text.js";
 import { waitUntil } from "./lib/wait-until.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -79,6 +79,10 @@ const PAGES = [
   { path: "/learn",       titleSubstr: "Learn" },
   { path: "/learn/mpp",   titleSubstr: "MPP" },
   { path: "/integrations/tollbooth", titleSubstr: "agent402-tollbooth" },
+  { path: "/integrations/claude-code", titleSubstr: "Agent402 models in Claude Code" },
+  { path: "/integrations/codex-cli", titleSubstr: "Agent402 models in Codex CLI" },
+  { path: "/integrations/aider", titleSubstr: "Agent402 models in Aider" },
+  { path: "/integrations/opencode", titleSubstr: "Agent402 models in OpenCode" },
   { path: "/101",         titleSubstr: "101" },
   { path: "/mpp-marketplace", titleSubstr: "MPP marketplace" },
   { path: "/",            titleSubstr: "Agent402" },
@@ -221,17 +225,30 @@ try {
   const xml = await (await fetch(`${BASE}/sitemap.xml`)).text().catch(() => "");
   for (const m of xml.matchAll(/<loc>https?:\/\/[^/<]+(\/[^<]*)<\/loc>/g)) paths.add(m[1].replace(/&amp;/g, "&"));
   const shown = [];
+  // Style attributes in a page's markup (script, style, textarea and title
+  // bodies and comments aside): the shell moves each into the page's
+  // stylesheet (src/style-attributes.js), so a strict style-src-attr policy
+  // holds on every served page.
+  // Attributes are read one by one, so an example payload inside another
+  // attribute's value (a tool's run button body) is not counted.
+  const styleAttrs = (html) => { let n = 0; for (const m of stripRawText(html).matchAll(/<[a-zA-Z][a-zA-Z0-9-]*((?:\s+[^\s"'>\/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*)\s*\/?>/g)) if ([...m[1].matchAll(/\s+([^\s"'>\/=]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?/g)].some((a) => a[1].toLowerCase() === "style")) n++; return n; };
+  ok(styleAttrs('<div style="x"></div><a href="/" style="y">') === 2 && styleAttrs('<div data-style="x"></div><script>"<b style=1>"</script><i data-run-body="&lt;p style=\\&quot;a\\&quot;&gt;">') === 0, "control: the style attribute count sees an attribute and ignores data-style, script text and text inside another attribute");
+  const styled = [];
   let scanned = 0;
   for (const path of paths) {
     const res = await fetch(`${BASE}${path}`).catch(() => null);
     if (!res || !(res.headers.get("content-type") || "").includes("text/html")) continue;
     scanned++;
-    const text = visibleText(await res.text());
+    const html = await res.text();
+    const text = visibleText(html);
     const m = text.match(slugRe) || text.match(ownerRe);
     if (m) shown.push(`${path}: "${m[0]}"`);
+    const n = styleAttrs(html);
+    if (n) styled.push(`${path}: ${n}`);
   }
   ok(scanned >= PAGES.length, `the repo-path check read every HTML page (${scanned})`);
   ok(shown.length === 0, `no served HTML page prints the repository path as text${shown.length ? ` - ${shown.slice(0, 8).join(" | ")}` : ""}`);
+  ok(styled.length === 0, `no served HTML page carries a style attribute (${scanned} pages)${styled.length ? ` - ${styled.slice(0, 8).join(" | ")}` : ""}`);
 }
 
 // --- the served catalog names no upstream vendor outside an attribution -----
@@ -435,7 +452,7 @@ try {
 {
   for (const p of ["/", "/pricing", "/docs", "/company", "/reports"]) {
     const html = await (await fetch(`${BASE}${p}`)).text();
-    const navHtml = (html.match(/<nav aria-label="Main" style="border-bottom[\s\S]*?<\/nav>/) || [""])[0];
+    const navHtml = (html.match(/<nav aria-label="Main" class="mlc-nav"[\s\S]*?<\/nav>/) || [""])[0];
     const footHtml = (html.match(/<footer[\s\S]*?<\/footer>/) || [""])[0];
     ok(navHtml.length > 1000 && footHtml.length > 500, `${p} renders the site nav and footer`);
     const chrome = navHtml + footHtml;
@@ -443,8 +460,8 @@ try {
     ok(!/href="\/(docs)?#why"/.test(navHtml), `${p} nav carries no why pay here link`);
     ok(!/why pay here|WHY PAY HERE/i.test(navHtml), `${p} nav has no Why entry`);
     ok(!/For people|FOR PEOPLE/.test(navHtml), `${p} nav has no "For people" item`);
-    ok(/<a class="ml-nav-link[^"]*" href="\/tools"[^>]*>Tools /.test(navHtml), `${p} nav names /tools "Tools"`);
-    ok(/href="\/tools" style="color:var\(--muted\);text-decoration:none;">tools<\/a>/.test(footHtml), `${p} footer names /tools "tools"`);
+    ok(/<a class="ml-nav-link[^"]*" href="\/tools"[^>]*>Tools<\/a><button type="button" class="mlnav-toggle"/.test(navHtml), `${p} nav names /tools "Tools", its panel's button beside it`);
+    ok(/href="\/tools" class="mlc-fl">tools<\/a>/.test(footHtml), `${p} footer names /tools "tools"`);
     ok(!/>catalog</.test(chrome), `${p} nav/footer never label /tools "catalog"`);
     // Company is a plain top-level header link (with Pricing and Status), not a footer row.
     ok(/<a class="ml-nav-link[^"]*" href="\/company">Company<\/a>/.test(navHtml) && !/href="\/company["#]/.test(footHtml), `${p} header links /company as a plain link; the footer does not repeat it`);

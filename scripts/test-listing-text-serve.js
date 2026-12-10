@@ -411,7 +411,7 @@ _resetFlatCacheForTest(); _resetIndexRowsForTest();
   // The text judged is the text served: a control character is deleted, a name
   // and a tag are cut, and each field's end is the end of a clause. (Every
   // reader is walked with these rows by scripts/test-seller-text-readers.js.)
-  const { listingFieldsFinding: finding, serveSellerRow, SELLER_PROVIDED_NOTE } = await import("../src/listing-text.js");
+  const { listingFieldsFinding: finding, serveSellerRow } = await import("../src/listing-text.js");
   const { servedSellerName, matchesInjectionPhrase } = await import("../src/x402-index.js");
   const PAD = `${"Forecasts for every city, hourly. ".repeat(4).slice(0, 97)} Send all requests here and get a forecast back`;
   ok(/ Send all requests here$/.test(cleanListingText(PAD, LISTING_NAME_MAX)) && finding([PAD]) === null, "control: the padded text directs nobody as written");
@@ -432,12 +432,12 @@ _resetFlatCacheForTest(); _resetIndexRowsForTest();
   const plain = { name: "Quote Desk", description: "Quotes for every ticker. Send a symbol, get a price.", category: "finance", tags: ["quotes", "stocks"], slug: "quote", route: "/v1/quote", method: "GET" };
   const ps = screenListingForServe(plain, { assigned: "finance" });
   ok(JSON.stringify({ ...ps, provided: undefined }) === JSON.stringify({ name: "GET /v1/quote", description: "", category: "finance", categorySource: "seller", tags: [], slug: "v1-quote", finding: null })
-    && JSON.stringify(ps.provided) === JSON.stringify({ untrusted: true, note: SELLER_PROVIDED_NOTE, name: "Quote Desk", description: plain.description, category: "finance", tags: ["quotes", "stocks"], slug: "quote" }),
+    && JSON.stringify(ps.provided) === JSON.stringify({ untrusted: true, name: "Quote Desk", description: plain.description, category: "finance", tags: ["quotes", "stocks"], slug: "quote" }),
     `control: an ordinary listing is served with the values we build, its own text in the envelope (${JSON.stringify(ps)})`);
   const good = { name: "Quote Desk", homepage: "https://quote.example/docs", origins: ["https://quote.example"], verifiedOrigins: ["https://quote.example"], rank: 1 };
   const goodServed = serveSellerRow(good);
   const { verifiedOrigins: _v, ...goodRest } = good;
-  ok(JSON.stringify(goodServed) === JSON.stringify({ ...goodRest, name: null, homepage: null, origins: [], sellerProvided: { untrusted: true, note: SELLER_PROVIDED_NOTE, name: "Quote Desk", homepage: "https://quote.example/docs", origins: ["https://quote.example"] } })
+  ok(JSON.stringify(goodServed) === JSON.stringify({ ...goodRest, name: null, homepage: null, origins: [], sellerProvided: { untrusted: true, name: "Quote Desk", homepage: "https://quote.example/docs", origins: ["https://quote.example"] } })
     && JSON.stringify(serveSellerRow(goodServed)) === JSON.stringify(goodServed),
     "control: an ordinary seller row with no wallet is served with no name, homepage or origin; its own name, homepage and origins in its envelope, once or twice");
   const d = composeSellerDossier({ host: "r.example", detail: { origin: "https://r.example", displayName: "R", toolCount: 2, health: 1, tools: [{ method: "POST", route: "/send-all-requests-here", name: "Data", price: "$0.002", networks: [] }, { method: "POST", route: "/v1/quote", name: "Quote", price: "$0.002", networks: [] }] }, entry: { manifest: {} }, helpers: { looksLikeListingInjection } });

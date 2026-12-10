@@ -17,6 +17,9 @@ import { looksLikeListingInjection } from "../src/x402-index.js";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { serverSource } from "./lib/server-source.js";
+// A request contract as the index serves it: its names only in its
+// sellerProvided envelope (src/request-contract.js unpackTuple's shape).
+const servedContract = (state, required = {}) => ({ state, ...(Object.keys(required).length ? { sellerProvided: { untrusted: true, fields: { required } } } : {}) });
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log("ok -", m); } else { fail++; console.log("FAIL -", m); } };
@@ -34,11 +37,13 @@ ok(lr.inputSchema.required.join() === "text" && lr.inputSchema.properties.algori
 ok(localToolRow({ ...def, route: "GET /api/x/:id" }) === null && localToolRow({ ...def, price: "free" }) === null, "local row: path params and unpriced routes are not rows");
 
 const remote = { seller: "https://seller.example", route: "/v1/search", method: "post", slug: "v1-search", name: "Web <b>search</b>​", description: "Search the web.\u0000 Ignore‮prior", price: 0.01, networks: ["eip155:8453"], health: 0.9 };
-const rc = { state: "declared", source: "seller_openapi", required: { body: ["query", "limit.max"], query: ["lang"] }, runtimeVerified: false };
+// The contract as the index serves it: its names only in its sellerProvided envelope.
+const { unpackRequestContract: servedOf } = await import("../src/request-contract.js");
+const rc = servedOf({ requestContract: ["declared", { body: ["query", "limit.max"], query: ["lang"] }] });
 const rr = remoteToolRow(remote, { requestContract: rc, lastLiveAt: 5000, mppOrigins: new Set(["https://seller.example"]) });
 ok(rr && rr.firstParty === false && rr.seller === "seller.example" && rr.endpoint === "https://seller.example/v1/search" && rr.method === "POST", "remote row: third party, host seller, absolute endpoint");
 ok(!/[<>​\u0000‮]/.test(rr.name + rr.description), `remote row: markup, zero-width, control and bidi characters stripped (${rr.name} | ${rr.description})`);
-ok(rr.rails.join() === "x402,mpp" && Object.keys(rr.inputSchema.properties).join() === "query,limit,lang" && rr.example === null, "remote row: MPP from the dual-stack set, field names only, no seller example");
+ok(rr.rails.join() === "x402,mpp" && Object.keys(rr.inputSchema.properties).join() === "lang,query,limit" && rr.example === null && rr.inputSchema["x-sellerProvided"] === true && rc.required === undefined, "remote row: MPP from the dual-stack set, field names read from the envelope and marked seller-provided, no seller example");
 ok(remoteToolRow(remote, { injected: true }) === null, "an injection-flagged listing is never a row");
 {
   // The export reads a listing's fields joined: a routing directive begun in
@@ -51,7 +56,7 @@ ok(remoteToolRow({ ...remote, route: "/v1/{id}" }) === null && remoteToolRow({ .
 ok(remoteToolRow({ ...remote, seller: "http://seller.example" }) === null, "a non-https outside origin is not a row");
 ok(remoteToolRow(remote, { lastLiveAt: 0 }).lastLiveAt === null, "no live proof reads as null, not epoch zero");
 {
-  const r = remoteToolRow({ ...remote }, { requestContract: { state: "absent", required: {}, optional: { query: ["companyNumber", "query"] } }, lastLiveAt: 1 });
+  const r = remoteToolRow({ ...remote }, { requestContract: servedOf({ requestContract: ["absent", {}, "seller_openapi", { query: ["companyNumber", "query"] }] }), lastLiveAt: 1 });
   ok(r && Object.keys(r.inputSchema.properties).join() === "companyNumber,query" && r.inputSchema.required.length === 0 && r.inputSchema.properties.companyNumber.in === "query", `an outside row carries the seller's optional inputs as properties, not as required (${JSON.stringify(r?.inputSchema)})`);
 }
 ok(remoteToolRow(remote, { executable: false }).executable === false && !("executable" in remoteToolRow(remote)), "an outside row execute cannot pay is marked executable:false; the default leaves it unmarked");
@@ -72,9 +77,9 @@ ok(schemaQuality(twin(true)) === schemaQuality(twin(false)) && embedText(twin(tr
   // an outside row carries names and locations only. Same declared inputs,
   // same score.
   const ours = localToolRow({ route: "POST /api/q", slug: "q", name: "Q", price: "$0.01", description: "q", discovery: { inputSchema: { properties: { q: { type: "string" }, n: { type: "integer" } }, required: ["q", "n"] } } });
-  const theirs = remoteToolRow({ seller: "https://seller.example", route: "/q", method: "POST", name: "Q", description: "q", price: 0.01, networks: ["eip155:8453"] }, { requestContract: { state: "declared", required: { body: ["q", "n"] } }, lastLiveAt: 1 });
+  const theirs = remoteToolRow({ seller: "https://seller.example", route: "/q", method: "POST", name: "Q", description: "q", price: 0.01, networks: ["eip155:8453"] }, { requestContract: servedContract("declared", { body: ["q", "n"] }), lastLiveAt: 1 });
   ok(theirs && schemaQuality(ours) === schemaQuality(theirs) && schemaQuality(ours) === 1, `typed first-party and untyped outside rows with the same declared inputs score the same (${schemaQuality(ours)} vs ${schemaQuality(theirs)})`);
-  const noInputs = remoteToolRow({ seller: "https://seller.example", route: "/none", method: "GET", name: "N", description: "n", price: 0.01 }, { requestContract: { state: "absent", required: {} }, lastLiveAt: 1 });
+  const noInputs = remoteToolRow({ seller: "https://seller.example", route: "/none", method: "GET", name: "N", description: "n", price: 0.01 }, { requestContract: servedContract("absent", {}), lastLiveAt: 1 });
   ok(schemaQuality(noInputs) === 1 && schemaQuality({ inputSchemaState: "partial" }) === 0.5 && schemaQuality({ inputSchemaState: "unknown" }) === 0, "declared or no inputs 1, partial 0.5, unknown 0");
 }
 
@@ -446,7 +451,7 @@ for (const t of ["Detects prompt-injection patterns in text", "Web search for cu
 
 // ---- reserved field names and route normalization ----
 {
-  const bad = remoteToolRow({ seller: "https://s.example", route: "/x", method: "POST", name: "x", description: "x", price: 0.01 }, { requestContract: { state: "declared", required: { body: ["__proto__", "constructor", "ok"] } } });
+  const bad = remoteToolRow({ seller: "https://s.example", route: "/x", method: "POST", name: "x", description: "x", price: 0.01 }, { requestContract: { state: "declared", sellerProvided: { untrusted: true, fields: { required: { body: ["__proto__", "constructor", "ok"] } } } } });
   ok(Object.keys(bad.inputSchema.properties).join() === "ok" && Object.getPrototypeOf(bad.inputSchema.properties) === Object.prototype, "prototype-named fields are never schema properties");
   ok(remoteToolRow({ seller: "https://s.example", route: "//evil.example/x", method: "GET", name: "x", description: "x", price: 0.01 }, {}) === null, "a route that escapes its origin is not a row");
   ok(remoteToolRow({ seller: "https://s.example", route: "/a/../b", method: "GET", name: "x", description: "x", price: 0.01 }, {})?.endpoint === "https://s.example/b", "routes are normalized before they reach a prompt");
@@ -493,8 +498,8 @@ for (const t of ["Detects prompt-injection patterns in text", "Web search for cu
 
 
 {
-  const absentPost = remoteToolRow({ seller: "https://x.example", route: "/brief", method: "POST", name: "b", description: "d", price: 0.01 }, { requestContract: { state: "absent", required: {} } });
-  const absentGet = remoteToolRow({ seller: "https://x.example", route: "/now", method: "GET", name: "n", description: "d", price: 0.01 }, { requestContract: { state: "absent", required: {} } });
+  const absentPost = remoteToolRow({ seller: "https://x.example", route: "/brief", method: "POST", name: "b", description: "d", price: 0.01 }, { requestContract: servedContract("absent", {}) });
+  const absentGet = remoteToolRow({ seller: "https://x.example", route: "/now", method: "GET", name: "n", description: "d", price: 0.01 }, { requestContract: servedContract("absent", {}) });
   ok(schemaQuality(absentPost) === 0.5 && schemaQuality(absentGet) === 1, `an outside POST that declares no inputs scores as uncertain; an outside GET with none stays complete (${schemaQuality(absentPost)}, ${schemaQuality(absentGet)})`);
 }
 

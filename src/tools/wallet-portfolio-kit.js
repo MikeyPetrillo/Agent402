@@ -61,13 +61,13 @@ export const AAVE_COLLECTOR_ETHEREUM = "0x464C71f6c2F760DdA6093dCB91C24c39e5d6e1
 export const WALLET_PORTFOLIO_TOOLS = [
   {
     route: "POST /api/wallet-positions",
-    name: "Wallet positions (tokens, Aave v3, Uniswap v3)",
+    name: "Wallet positions (tokens, Aave v3, Compound v3, Uniswap v3)",
     slug: "wallet-positions",
     category: "crypto",
     price: "$0.004",
     description:
-      `An EVM wallet's positions on up to 5 chains (${NETWORK_LIST}), read from our own chain reads pinned to one block per chain: native coin and listed-token balances valued in USD from Uniswap v3 USDC pool state at that block (null with the reason when no pool is usable), Aave v3 collateral, debt, available borrows and health factor from the lending pool's own account data, and Uniswap v3 liquidity positions (count, pair, fee, range, liquidity, in-range flag). A chain that could not be read is listed with its state, never as empty. At most ${POSITIONS_READS_PER_CHAIN} reads per chain.`,
-    tags: ["crypto", "wallet", "portfolio", "positions", "defi", "aave", "uniswap", "balances", "evm", "onchain", "base", "ethereum", "arbitrum"],
+      `An EVM wallet's positions on up to 5 chains (${NETWORK_LIST}), read from our own chain reads pinned to one block per chain: native coin and listed-token balances valued in USD from Uniswap v3 USDC pool state at that block (null with the reason when no pool is usable), Aave v3 collateral, debt, available borrows and health factor from the lending pool's own account data, Compound v3 USDC market supply, borrow and per-token collateral from the market's own balance reads (valued from the same pool prices), and Uniswap v3 liquidity positions (count, pair, fee, range, liquidity, in-range flag). A chain that could not be read is listed with its state, never as empty. At most ${POSITIONS_READS_PER_CHAIN} reads per chain.`,
+    tags: ["crypto", "wallet", "portfolio", "positions", "defi", "aave", "compound", "uniswap", "balances", "evm", "onchain", "base", "ethereum", "arbitrum"],
     upstreamHosts: ["mainnet.base.org", "arb1.arbitrum.io"],
     discovery: {
       bodyType: "json",
@@ -104,13 +104,14 @@ export const WALLET_PORTFOLIO_TOOLS = [
               ],
               tokensChecked: 9,
               aaveV3: { state: "ok", pool: "0xa238dd80c259a72e81d7e4664a9801593f98d1c5", hasPosition: true, collateralUsd: 540796.356276, debtUsd: 0, availableBorrowsUsd: 218157.250122, liquidationThresholdBps: 8059, ltvBps: 4034, healthFactor: null, healthFactorReason: "no debt", valueBasis: "Aave's own price oracle, in the market's USD base currency" },
+              compoundV3: { state: "ok", comet: "0xb125e6687d4313864e53df431d5425969c15eb2f", baseToken: "USDC", hasPosition: false, supplied: { amount: "0", raw: "0", valueUsd: 0 }, borrowed: { amount: "0", raw: "0", valueUsd: 0 }, collateral: [], collateralUsd: 0, unpricedCollateral: [], collateralChecked: 8, valueBasis: "the same Uniswap v3 USDC pool prices as the wallet's tokens, at the same block" },
               uniswapV3: { state: "ok", positionManager: "0x03a520b32c04bf3beef7beb72e919cf822ed34f1", positions: 0, open: 0, closed: 0, inRange: 0, outOfRange: 0, items: [], returned: 0, matched: 0, complete: true, truncated: false, valueUsd: null, valueReason: "liquidity position values are not computed; count, range and liquidity only" },
               walletTokensUsd: 201229.22,
               unpricedRows: 0,
               reads: 4,
             },
           ],
-          totals: { walletTokensUsd: 201229.22, aaveCollateralUsd: 540796.36, aaveDebtUsd: 0, uniswapV3Positions: 0, unpricedRows: 0, basis: "Sums over the chains read; unpriced rows and liquidity positions are not in the USD totals." },
+          totals: { walletTokensUsd: 201229.22, aaveCollateralUsd: 540796.36, aaveDebtUsd: 0, compoundSuppliedUsd: 0, compoundBorrowedUsd: 0, compoundCollateralUsd: 0, uniswapV3Positions: 0, unpricedRows: 0, basis: "Sums over the chains read; unpriced rows (unpriced Compound collateral included) and liquidity positions are not in the USD totals." },
           chainsRead: 1,
           chainsRequested: 1,
           complete: true,

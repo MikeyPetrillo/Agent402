@@ -27,7 +27,7 @@ export const FREE_TIER_SLUGS = new Set([
   "json-pointer", "json-query", "json-repair", "json-schema-infer", "json-to-csv", "json-to-yaml", "json-validate",
   "jsonl", "jwt-decode", "jwt-sign", "jwt-verify", "keywords", "leap-year",
   "levenshtein", "linear-regression", "loan-payment", "lorem", "markdown-to-html", "market-calendar", "mime",
-  "morse", "moving-average", "npv", "number-format", "openapi-diff", "openapi-extract",
+  "morse", "moving-average", "named-entities", "npv", "number-format", "openapi-diff", "openapi-extract",
   "openapi-lint", "openapi-mock-response", "openapi-redact", "openapi-required-params", "openapi-resolve-refs", "openapi-search",
   "openapi-security-summary", "openapi-to-curl", "openapi-validate-payload", "outliers", "password", "password-strength",
   "percentage", "qr", "querystring", "random", "readability", "readability-score", "receipt-verify",

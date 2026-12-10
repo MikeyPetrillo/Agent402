@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (35 scripts, one process each)
+# @step 1: Offline suites (36 scripts, one process each)
 # CLAUDE.md's repository map: every src path or glob it names exists, and every Lightning wire module (the rail, L402, x402 lnbtc, MPP lightning) is named there, pointing to the payments rules (offline)
 t node scripts/test-claude-md-map.js
 # Offsite backup (stub S3 — consistent sqlite snapshots, cache excluded, budget holds visibly, bill guard refuses over-cap, retention prunes date prefixes — offline)
@@ -53,6 +53,8 @@ t node scripts/test-canary-session-leg.js
 t node scripts/test-lightning-surfaces.js
 # Lightning phase 2: the x402 lnbtc scheme's own vectors and error strings, our L402 macaroons, and both on a booted mainnet server beside the MPP method (one invoice, L402 first, MPP clients still parse every challenge, each proof served once) (offline, test wallet)
 t node scripts/test-lightning-phase2.js
+# A thrown refusal's charged field follows the rail: false where the payment settles after the run, true and owed for a Tempo push or Lightning payment final before it (writer per rail; Lightning booted on every wire; Tempo push through the real gate and refund ledger) (offline, test wallet)
+t node scripts/test-charged-by-rail.js
 # What a buyer reads about Lightning: absent from /how-to-pay, /llms-full.txt and the /docs landing with every wire off; with each wire on, its row, client and offerProof follow its switch, and the printed clients and refund claim run as printed against a booted server (offline, test wallet)
 t node scripts/test-lightning-pay-copy.js
 # Lightning beside the other ways to pay: the homepage, /pricing and /api/rails name it only while a wire is on, with the wires, the floor read from the setting, the shared paid-before-the-run note and /docs/Lightning; rails and its counts unchanged; with every wire off each page is the on render less its Lightning fragments, byte for byte (offline, test wallet)
@@ -64,9 +66,11 @@ t node services/lightning-wallet/test.js
 # The wallet SDK and seed live in the wallet service only: no SDK in the root manifest or lockfile, none named under src/, the main image's context leaves the service out, the service pins the SDK exactly and builds from its lockfile (offline)
 t node scripts/test-lightning-wallet-isolation.js
 
-# @step 2: Offline suites (110 scripts, one process each)
+# @step 2: Offline suites (111 scripts, one process each)
 # images-fast kit (offline)
 t node scripts/test-images-fast-kit.js
+# Cheaper retry for regenerated clips: reused, other-payer, expired, other-prompt and forged tokens quoted list; the valid token's control; settle claims once (offline)
+t node scripts/test-cheaper-retry.js
 # Image to video: inputs, SSRF and pixel-bomb refusals, filter 422, parked resend (offline); video lengths, sound, shapes, quotes and failover (offline)
 t node scripts/test-image-animate.js
 t node scripts/test-video-options.js
@@ -272,7 +276,7 @@ t node scripts/test-leaderboard-page.js
 # MPP index self-serve registration + snapshot honesty tests (offline)
 t node scripts/test-mpp-index.js
 
-# @step 3: Offline suites (47 scripts, one process each)
+# @step 3: Offline suites (49 scripts, one process each)
 # Ledger-backed rail transfers (empty ledger must fall back, never render zero)
 t node scripts/test-ledger-recent.js
 # The shared HTML escapers escape the single quote; leaderboard notes are escaped per note
@@ -326,6 +330,8 @@ t node scripts/test-revenue-daily.js
 # New-tool coverage lock (The 500 slugs swept by test-all; canary leg prices honest — offline)
 t node scripts/test-canary-coverage.js
 t node scripts/test-canary-refusal-classify.js
+# Paid canary Tempo leg: a credential the public RPC refuses by HTTP status is retried on a longer ladder; any other error keeps its one retry, and a refusal that outlasts the ladder still fails the leg (offline)
+t node scripts/test-canary-tempo-credential.js
 # Self-listing exclusion (crawled agent402.tools origin never appears as an "external" seller — offline)
 t node scripts/test-self-listing-exclusion.js
 # OCR crash containment (A402-10 malformed image returns clean error, no uncaughtException — tesseract worker)
@@ -364,8 +370,9 @@ t node scripts/test-tempo-sponsor-ceiling.js
 t node scripts/test-tempo-gas-sponsorship.js
 # Tempo buyer: a minted credential must move exactly the capped quote to the checked recipient, refused before it is sent; our paying scripts sign tempo/charge under the per-call
 t node scripts/test-tempo-credential-check.js
+t node scripts/test-mpp-interop-reference-seller.js
 
-# @step 4: Offline suites (51 scripts, one process each)
+# @step 4: Offline suites (53 scripts, one process each)
 # MPP leaderboard (live-offer recipients via mppx codec, one batched Tempo getLogs per chunk, grouping/ranking/priming, split-on-error + stale-keeps-previous, page badges - offline)
 t node scripts/test-mpp-leaderboard.js
 # Agent-kit tests (token-count, text-chunk, json-validate, jsonl)
@@ -438,6 +445,10 @@ t node scripts/test-adapter-catalog-tools.js
 t node scripts/test-package-types.js
 # Package renames: each new name at its version, each earlier name's forwarding release exports the same names and warns once, no published name carries another party's mark, the publish job orders them (offline)
 t node scripts/test-package-renames.js
+# OpenClaw trust verdict: the reasons the real-install test accepts per install source (an archive install read origin-path from 2026.12.6), with controls that every other reason fails (offline)
+t node scripts/test-openclaw-trust-verdict.js
+# Coding-agent setup pages (/integrations/claude-code, codex-cli, aider, opencode): each page's config reaches the model provider's proxy on its wire, caps and port are the package's, listed in the index, sitemaps and llms.txt (offline)
+t node scripts/test-coding-harness-pages.js
 # Published packages against their registries: a repo version the registry lacks fails on main without its release tag or a publish run (warns elsewhere); every agent402-client floor is at the supported client (bounded reads; an unread registry is not measured)
 t node scripts/test-package-registry-sync.js
 t node scripts/test-pack-copy-retired.js

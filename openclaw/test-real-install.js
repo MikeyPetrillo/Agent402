@@ -23,6 +23,7 @@ import { mkdtempSync, rmSync, existsSync, readFileSync, realpathSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
+import { judgeTrust } from "../scripts/lib/openclaw-trust.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { c ? pass++ : fail++; console.log(`${c ? "ok" : "FAIL"} - ${m}`); };
@@ -37,7 +38,7 @@ const pkgDir = fileURLToPath(new URL(".", import.meta.url));
 // that watcher goes red and the plugin has been fixed to match. deploy.yml also
 // runs this file once against the previous pin (OPENCLAW_SPEC), so a raise never
 // drops the host most users still run.
-const OPENCLAW_SPEC = process.env.OPENCLAW_SPEC || "openclaw@2026.11.5";
+const OPENCLAW_SPEC = process.env.OPENCLAW_SPEC || "openclaw@2026.12.6";
 
 // ASYNC spawn only: the stub gateway lives in this process, and a synchronous
 // spawn blocks the event loop so nothing the child asks the stub is answered
@@ -49,9 +50,8 @@ const OPENCLAW_SPEC = process.env.OPENCLAW_SPEC || "openclaw@2026.11.5";
 // "can't verify where this plugin came from ... reason=provenance-invalid".
 // npm provenance and a ClawHub listing do not change that verdict (0.5.1 has
 // both). That notice is the host's statement about every outside plugin, not a
-// defect in ours; any OTHER diagnostic, or another trust reason
-// (install-path-mismatch, record-missing, owner-ambiguous, origin-path,
-// provenance-missing), is one and fails here.
+// defect in ours; any OTHER doctor diagnostic is one and fails here (the
+// trust reasons inspect may print are judged in scripts/lib/openclaw-trust.js).
 const PROVENANCE_NOTICE = /^- agent402: OpenClaw can't verify where this plugin came from\..*\breason=provenance-invalid;/;
 const judgeDoctor = (out, installSource) => {
   const items = out.split("\n").map((l) => l.trim()).filter((l) => l.startsWith("- "));
@@ -62,21 +62,8 @@ const judgeDoctor = (out, installSource) => {
   const pass = !/Plugin errors/.test(out) && other.length === 0 && wrongSource.length === 0 && (clean || notices.length === 1);
   return { pass, verdict: clean ? "clean" : notices.length ? `only the host's provenance notice (installSource=${installSource})` : "no verdict", other: [...other, ...wrongSource] };
 };
-// inspect prints "Trust: reason=..." from 2026.10.1 on; older hosts print none.
-// 2026.11.2 names an outside plugin installed from npm by its package name
-// "third-party-npm" (checked before its provenance-invalid fall-through, with
-// the remedy "Reinstalling the same package will not change that"): the same
-// untrusted verdict, more precisely labeled. So an npm install may read either
-// reason; an archive install still reads provenance-invalid, and every other
-// reason fails.
-// 2026.11.5 resolves a bare package name on ClawHub ("ClawHub by default" in
-// `plugins install --help`); npm takes the explicit `npm:` prefix. A ClawHub
-// install of an outside plugin reads provenance-invalid, like an archive.
-const TRUST_REASONS = { npm: ["provenance-invalid", "third-party-npm"], archive: ["provenance-invalid"], clawhub: ["provenance-invalid"] };
-const judgeTrust = (out, installSource) => {
-  const m = /^Trust: reason=([a-z-]+);.*installSource="([a-z]+)"/m.exec(out);
-  return !m ? { pass: true, verdict: "no trust line on this host" } : { pass: m[2] === installSource && (TRUST_REASONS[installSource] || []).includes(m[1]), verdict: `reason=${m[1]} installSource=${m[2]}` };
-};
+// The trust verdict inspect prints, per install source: scripts/lib/openclaw-trust.js
+// (read offline by scripts/test-openclaw-trust-verdict.js).
 
 const sh = (cmd, args, opts = {}) => new Promise((resolve) => {
   const child = spawn(cmd, args, { ...opts });

@@ -14,23 +14,30 @@ export interface Agent402ToolOptions {
   fetchImpl?: FetchLike;
   /**
    * Ceiling on what one paid call signs, in USD (default 5; 0, "off" or null
-   * turns it off). With `x402Client` (recommended), the caps hold to the
-   * amount signed, and every payment the call signs counts toward it. Without
-   * it, they hold to the amount the call's 402 quotes: its dearest payment
-   * option, x402 accepts and MPP challenges alike, checked before the payment
-   * fetch runs (a 402 with an option that cannot be priced is refused).
+   * turns it off). With `x402Client` (x402) and/or `mppClient` (MPP), the caps
+   * hold to the amount signed, and every payment the call signs counts toward
+   * it. A 402 with no signer for it is refused before any payment is sent (a
+   * SpendingLimitError whose `reason` names what to pass); turn the caps off
+   * to pay through `fetch` alone.
    */
   maxPerCallUsd?: number | string | null;
-  /** Opt-in rolling 24-hour total of what paid calls sign (with `x402Client`) or are quoted (without it), in USD. */
+  /** Opt-in rolling 24-hour total of what paid calls sign, in USD. Like `maxPerCallUsd`, it needs `x402Client` and/or `mppClient`. */
   dailyLimitUsd?: number | null;
   /**
    * The @x402/core x402Client the payment fetch wraps (recommended). With a
    * cap set, the adapter reads each paid call's 402 itself, has this client
    * sign one payment inside the caps and sends the request with it through
-   * `fetchImpl`. `fetch` is then used only for a 402 this client cannot pay
-   * inside the caps and whose MPP challenges fit them.
+   * `fetchImpl`. The payment `fetch` is never handed a capped call.
    */
   x402Client?: X402ClientLike;
+  /**
+   * An mppx client (Mppx.create from mppx/client) or any signer with
+   * createCredential(response). With a cap set, the adapter prices the 402's
+   * MPP charge and checks it against what the caps leave before handing the
+   * signer that one challenge (a push-mode signer is never called over a
+   * cap), then sends the request with the credential through `fetchImpl`.
+   */
+  mppClient?: { createCredential(response: Response): Promise<string> | string };
 }
 
 /** The hooks of an @x402/core x402Client the signing guard registers on. */
@@ -62,6 +69,8 @@ export interface SpendingLimitError extends Error {
   spent?: number;
   /** What the call had already signed when a later payment was refused. */
   signedUsd?: number;
+  /** Set when a cap is on and the 402 needs a signer that was not passed: `x402Client` for x402, `mppClient` for MPP, either for both. Refused unpaid. */
+  reason?: "x402-client-required" | "mpp-client-required" | "payment-client-required";
 }
 
 /** Tempo's dollar tokens, the currencies an MPP tempo challenge is priced in. */

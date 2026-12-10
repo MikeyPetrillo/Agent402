@@ -142,13 +142,16 @@ ok(distinct.length === 1, `every adapter README's OpenAI example names one model
 // 6. The GAME packages' release line says how each one pays: the JavaScript
 // package through agent402-client's spend caps, the Python one through the
 // caller's own x402 fetch. The Python package's ceilings hold to the signed
-// amount through x402_client, and without it to the amount the call's 402
-// quotes; nothing is refused for the missing client (README and code).
+// amount through x402_client and mpp_client. With a ceiling set, a 402 with
+// no signer for it is refused before any payment is sent: the payment fetch's
+// own request draws its own 402, which the package does not read. README and
+// code alike.
 {
   const py = read("adapters/virtuals-game-py/README.md"), pyCode = read("adapters/virtuals-game-py/agent402_worker_functions/__init__.py");
-  ok(/hold to the amount signed|holds them to the amount\s+signed/.test(py) && /Without `x402_client`, the ceilings hold to the amount the call's 402\s+quotes/.test(py) && /def _quoted_usd/.test(pyCode) && /self\._check_spend\(slug, self\._quoted_usd\(slug, pre\)\)/.test(pyCode)
-    && !/_unguarded_refusal/.test(pyCode) && !/a capped paid call is refused/.test(py) && !/checked\s+against the tool.s listed price/.test(py),
-    "the Python package holds its ceilings to the signed amount with x402_client and to the 402's quote without it, refusing nothing for the missing client (README and code)");
+  ok(/hold to the amount signed|holds them to the amount\s+signed/.test(py) && /With a ceiling\s+set, a 402 with no signer for it is refused/.test(py) && /`mpp_client`/.test(py) && !/an MPP challenge is held to its own\s+amount/.test(py)
+    && /def _signer_refusal/.test(pyCode) && /if pre\.status_code != 402:\s+return answer\(pre\)\s+(?:#[^\n]*\n\s*)*raise self\._signer_refusal\(slug, self\._need\(pre\)\)/.test(pyCode) && !/_no_client_refusal|_quoted_usd/.test(pyCode)
+    && !/Without `x402_client`, the ceilings hold to the amount the call's 402/.test(py) && !/checked\s+against the tool.s listed price/.test(py),
+    "the Python package holds its ceilings to the signed amount with x402_client and mpp_client; a 402 with no signer for it is refused before any payment (README and code)");
   for (const f of ["CHANGELOG.md", "src/changelog.js"]) {
     const t = read(f).replace(/\s+/g, " ");
     const line = (t.match(/agent402-worker-functions for JavaScript and Python[^"]{0,600}/) || [""])[0];

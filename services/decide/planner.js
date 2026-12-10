@@ -15,7 +15,7 @@
 // says so (partial: true) and its confidence drops. Nothing here waits past
 // the deadline, executes a step, or spends a buyer's money.
 
-import { BasePlanner, RESUME_STAGE, runPlan } from "./base-planner.js";
+import { BasePlanner, RESUME_STAGE, runPlan, servePlanFields } from "./base-planner.js";
 import { HARNESSES } from "./harnesses.js";
 import { harnessSettings, routeAfterBase, stamp } from "./harness-router.js";
 
@@ -36,6 +36,7 @@ export async function buildDecision(input, deps) {
   // a re-plan never repeats the stages before its seam.
   const snapshotAt = on ? [...new Set(registry.map((h) => RESUME_STAGE[h.seam]).filter((s) => s !== "decompose"))] : [];
   const base = await runPlan(new BasePlanner(), input, d, { snapshotAt });
-  if (!on) return stamp(base.out, { id: "base", reason: input.depth === "quick" ? "quick depth plans one step" : "router off" });
-  return routeAfterBase({ input, deps: d, base, deadline, registry });
+  // Served with every outside tool's fields named by token (servePlanFields).
+  if (!on) return servePlanFields(stamp(base.out, { id: "base", reason: input.depth === "quick" ? "quick depth plans one step" : "router off" }));
+  return servePlanFields(await routeAfterBase({ input, deps: d, base, deadline, registry }));
 }

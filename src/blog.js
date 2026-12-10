@@ -42,7 +42,7 @@ export const BLOG_POSTS = [
 <h2>Paying from your agent</h2>
 
 <ul>
-  <li><strong>MCP:</strong> <code>npx -y agent402-mcp@0.22.2</code> gives Claude, Cursor or any MCP client the catalog with a wallet. Set <code>AGENT402_NETWORKS=arc</code> and it pays the Arc offer.</li>
+  <li><strong>MCP:</strong> <code>npx -y agent402-mcp@0.23.0</code> gives Claude, Cursor or any MCP client the catalog with a wallet. Set <code>AGENT402_NETWORKS=arc</code> and it pays the Arc offer.</li>
   <li><strong>SDK:</strong> <code>agent402-client</code> wraps <code>fetch</code>: it reads the 402, signs the offer on your chosen chain and retries. <code>arc</code> is a network name it accepts.</li>
   <li><strong>Any x402 client:</strong> the offer is a standard x402 v2 <code>exact</code> accept on <code>eip155:5042</code>, so a stock x402 client that signs EVM transfers pays it as is.</li>
 </ul>
@@ -472,7 +472,7 @@ export function blogPost(baseUrl, slug) {
 .post-body code{font-family:var(--font-mono);font-size:var(--fs-sm);background:var(--card);border:1px solid var(--hairline);padding:2px 6px;}
 .post-body a{color:var(--accent);text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:1px;}
 .post-body a:hover{text-decoration:underline;}
-.bp-back{display:inline-block;margin-top:28px;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);text-decoration:none;font-weight:700;}
+.bp-back{display:inline-block;margin:24px 0 -4px;padding:4px 0;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);text-decoration:none;font-weight:700;}
 .bp-back:hover{text-decoration:underline;}
 `;
 

@@ -250,7 +250,7 @@ console.log(res.status, res.headers.get("payment-response"), await res.json());`
   ${p(`That one wrapped ${code("fetch")} pays every route on the EVM chains at ${priceTag(extract, "extract")} for ${code("/api/extract")} and the catalog price elsewhere. For ${esc(listAnd(nonEvmRails.map((r) => r.name)))}, register that chain's exact scheme on the same client. The buyer SDK wraps the same thing with spend caps and a stable idempotency key per call:`)}
   ${pre("the buyer SDK, same fetch", `import { Agent402 } from "agent402-client";
 
-const a = new Agent402({ fetch: payFetch, maxPerCallUsd: 0.05, dailyLimitUsd: 2 });
+const a = new Agent402({ fetch: payFetch, x402Client: client, maxPerCallUsd: 0.05, dailyLimitUsd: 2 });
 const article = await a.call("extract", { url: "https://example.com/article" });`)}
   ${h3("What the receipt looks like")}
   ${pre("a settled 200", `HTTP/2 200
@@ -340,11 +340,11 @@ claude mcp add --transport http -s user agent402 ${baseUrl}/mcp
 # npm server with a funded EVM key: every paid tool over x402
 # Use a new wallet holding only a few dollars of USDC. Never your main wallet.
 # setup asks for the key once (hidden) and stores it in the OS keychain
-npx -y agent402-mcp@0.22.2 setup
-claude mcp add agent402 -s user -- npx -y agent402-mcp@0.22.2
+npx -y agent402-mcp@0.23.0 setup
+claude mcp add agent402 -s user -- npx -y agent402-mcp@0.23.0
 
 # a credits key${creditsKeyQualifier()} works there too
-claude mcp add agent402 -s user -e AGENT402_CREDITS_KEY=a402_YOUR_KEY -- npx -y agent402-mcp@0.22.2`)}
+claude mcp add agent402 -s user -e AGENT402_CREDITS_KEY=a402_YOUR_KEY -- npx -y agent402-mcp@0.23.0`)}
   ${p(`Every host's verified config block is in the ${link("/guides/agent-hosts", "agent-hosts guide")}; ${link("/quickstart", "/quickstart")} has the same first call for curl, JavaScript and the model gateway.`)}
 `)}
 

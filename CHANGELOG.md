@@ -7,6 +7,187 @@ carries its own version on npm.
 Older releases, v2.11.0 and earlier, are in
 [CHANGELOG-archive.md](CHANGELOG-archive.md).
 
+## v2.28.0 - 2026-12-10
+
+### 2026-12-10 (Pay other sellers from your own wallet, new tools and site fixes)
+Packages:
+- agent402-mcp 0.23.0: `pay.fetch` pays other x402 sellers straight from your
+  local wallet, after a seller check and a sanctions screen, under
+  outside-seller spend caps that are on by default; `pay.receipts` and
+  `npx agent402-mcp receipts` read a local log of those payments, and `init`
+  sets up Claude Desktop.
+- The framework adapters (structured-tools 0.5.0, stream-tools 0.5.0,
+  dev-kit-tools 0.4.0, runner-tools 0.4.0, function-calling 0.6.0,
+  messages-tools 0.6.0, function-tools 0.6.0, agent-loop-tools 0.6.0,
+  action-provider 0.5.0, actions-plugin 0.6.0 and worker-functions 0.3.0, and
+  for Python structured-tools 0.3.0 and worker-functions 0.2.0) and
+  agent402-client 0.15.0 take an
+  `mppClient` (`mpp_client` in Python): under a spending cap the package signs
+  MPP itself, pricing the 402's charge and checking it against every cap
+  before anything is sent, and signs x402 through the `x402Client`; a paid
+  call with neither client is refused before payment.
+- agent402-model-provider 0.9.0: `start` makes a local spending wallet (file
+  mode 0600) on first run and prints the address to fund; per-call and daily
+  caps hold the signed amount; the proxy serves OpenAI Responses beside chat
+  completions and Messages; model `default` names the gateway's default
+  metered model.
+- agent402-mcp `pay.fetch` pays MPP Tempo charges and sessions from the local
+  wallet under the outside-seller caps: a session's deposit is held against
+  the caps from the moment its channel opens, each call is one signed voucher,
+  and the unspent deposit is released only after the Tempo chain shows the
+  channel closed; open channels are kept in a local `sessions.json` (0600),
+  closed on exit, and held and closed on the next start after a crash;
+  `AGENT402_OUTSIDE_SESSIONS` (`only`, `prefer` or `off`) sets when a session
+  is used.
+- agent402-mcp signs x402 `upto` on EVM chains: every cap is held against the
+  signed ceiling, and the amount booked is that ceiling unless Agent402's own
+  signed receipt states less.
+- agent402-mcp refuses a 402 offering no scheme it signs before anything is
+  signed, naming the schemes offered; `payment.info` marks such a route
+  `payableHere: false`.
+- agent402-model-provider keeps its daily total in its own file,
+  `model-provider-spend.json`, raised under a file lock so the plugin and
+  `start` share one total.
+- agent402-mcp can pay card sellers through the user's own Link account,
+  opt-in with `AGENT402_LINK_PAY=on`, approved in Link.
+- agent402-mcp builds a one-click desktop bundle (`npm run bundle`).
+Tools:
+- `perp-signal` gives a bot one read of a perpetual's funding, crowding,
+  leverage, order-book pressure and trends, with a cursor that returns only
+  what changed, at the same price.
+- `onchain-sql-lean` runs the same read-only SQL held to one query and 100
+  rows, at a lower price.
+- `video-join` joins 2 to 8 video clips into one MP4, with an optional voiceover
+  and captions as WebVTT or a subtitle track (model-backed when a voiceover is
+  used).
+- `company-registry` looks up a company in the French (Sirene) or Norwegian
+  (Brønnøysund) business register by name or number: legal entities only, with
+  VAT number, status and the source's license.
+- `named-entities` lists the people, companies, organizations and places in a
+  text, rule-based and free through proof of work.
+- `solar-history` reads only satellite sources cleared for commercial use and
+  credits each one it used; a place or range they do not cover answers 422
+  with its reason, before any read, and is not charged on x402.
+- Wallet positions include Compound v3 USDC market supply, borrow and
+  collateral on all five chains.
+- The perp, onchain SQL, price and chat routes keep their answer fields fixed,
+  and their 402s list Base, then Solana, first.
+- The whois answer says up front which fields read null.
+Discovery:
+- /.well-known/x402 carries a description, how-to-pay instructions, and
+  ownership proofs when they are set.
+- The hero tools lead with the noun buyers search for and a "Use when" line,
+  and tool search ranks them first for common asks.
+- /llms.txt and the connector instructions carry a task table under the lead,
+  with prices read from the catalog.
+Surfaces:
+- `GET /api/payee-screen` answers free whether one payee address is on the
+  OFAC SDN list; nothing is kept.
+- An answer carrying seller words states the seller note once, in
+  `sellerProvidedNote` at the top level.
+Index:
+- An outside seller's listing shows only networks, payee addresses and field
+  names that check out.
+- Stored directory rows are rewritten when the listing rules change.
+- Seller cards link reputation only when the seller resolves.
+- A seller route listed twice in its own documents shows as one row.
+- A Solana payee address is shown only once it has been seen settling; any
+  other stays in `sellerProvided`.
+Security:
+- Pictures fetched by URL on image edits, animate and image-describe count
+  against the large-body memory budget.
+- Pooled browser pages refuse downloads.
+- The SQL guard reads dollar-quoted strings.
+- One credits balance runs at most 8 long jobs at once.
+- A refused keyed call leaves nothing behind, and a revoked credits key stays
+  revoked.
+- DNS address lookups (A and AAAA) read a name from public resolvers when
+  this server's own resolver answers it with a private address.
+- `named-entities` reads names in bounded windows and answers 400 past its
+  time budget.
+- `video-join` reads every clip within one time budget before the join starts,
+  and holds each clip's copy to the answer size cap.
+- Seller checks from the local package are counted at most 20 a minute and 120
+  an hour per client address, with at most three installs per address a day.
+Credits:
+- A credits key sent with stray quotes or spaces is accepted, and a malformed
+  key's answer names the expected form.
+Site:
+- The homepage wallet door links the local install; /start adds "Pay other
+  x402 sellers from the same wallet"; payment.info, /llms-full.txt, the README
+  and the wiki describe it.
+- /terms adds "Paying other sellers from your own wallet"; /privacy adds the
+  install id and the payee screen.
+- Reports of child sexual exploitation go to safety@agent402.tools, named on
+  /terms and /privacy.
+- /free-tools lists free tool pages that need no wallet: AQI, loan
+  amortization, JSON formatter, JWT decoder and an x402 payment tester.
+- A retired tool's page moves to its replacement's page; the API route keeps
+  its 410.
+- /x402-stats shows ecosystem figures from public data.
+- Setup pages for Claude Code, Codex CLI, Aider and OpenCode under
+  /integrations.
+- Pages are served with no style attribute; each page's inline styles move
+  into its stylesheet.
+- Header menus open from the caret button (click, Enter, Space, ArrowDown) or
+  hover, never on focus alone, and Escape closes them.
+- The phone menu closes on Escape or a tap outside, and the page underneath
+  stays still.
+- Standalone links, summaries and filter chips are at least 24px targets.
+- Negotiated pages keep their rendered HTML for 60 seconds per build.
+Operations:
+- The operator view counts credits checkouts, connector sign-ins and daily-cap
+  refusals, and splits buyers.
+- The listing presence check gains an hourly fallback when no check has run
+  in 5 hours.
+- A markdown render stopped at its deadline is judged by its worker's CPU
+  time.
+- A spreading seller fault pages under one neutral issue.
+- The paid canary's Tempo leg waits out an RPC refusal, and the OpenClaw
+  check accepts the newest host's trust label.
+- The settlement claim no longer reads the earlier build's name.
+
+### 2026-12-10 (Onramp links; on a server that sets its own Onramp key)
+Surfaces:
+- On a server that sets its own Onramp key (`CDP_ONRAMP_PROJECT_ID`,
+  `CDP_ONRAMP_API_KEY_ID` and `CDP_ONRAMP_API_KEY_SECRET`), new free
+  `POST /api/onramp-session` returns a one-time Coinbase Onramp link for a
+  local wallet short of funds.
+
+### 2026-12-10 (Lightning refund claims; on a server with Lightning payments on)
+Payments:
+- On a server with Lightning payments on, an owed Lightning refund not claimed
+  within 90 days is held as unclaimed property, never kept, and a claim after
+  that is still paid until the refund is remitted to the state.
+Site:
+- On a server with Lightning payments on, the legal pages say "bitcoin payment
+  over Lightning".
+
+### 2026-12-10 (Cheaper retry; on a server that sets `CHEAPER_RETRY=on`)
+Payments:
+- On a server that sets `CHEAPER_RETRY=on`, a regenerated video clip or image
+  paid over x402 on an EVM chain can be retried for less: the answer carries a
+  single-use token that prices the same request from the same wallet below list
+  for 15 minutes.
+
+### 2026-12-10 (Burned-in captions; on a server that sets `VIDEO_JOIN_BURN=on`)
+Tools:
+- On a server that sets `VIDEO_JOIN_BURN=on`, `video-join` can also draw its
+  captions into the picture (`captions.mode: "burn"`).
+
+### 2026-12-10 (Ads in tool search; on a server that sets `SPONSORED_LISTINGS=on`)
+Search:
+- On a server that sets `SPONSORED_LISTINGS=on`, /api/find, /.well-known/search,
+  catalog.search, catalog.find and the /search page may show one ad in its own
+  `sponsored` list after the results, labeled Ad with the sponsor's name;
+  results and their order never change, and `sponsored=off` (or
+  `sponsored: false`) leaves ads out. About ads: /sponsored.
+- On a server that sets `SPONSORED_LISTINGS=on`, an ad's offer is a free first
+  call to its tool for a wallet or credits key that has not called it, on x402
+  (EVM, Solana, Stellar, Algorand), a Tempo payment the server sends, or
+  credits: the payment is checked and never taken, and nothing is sent to the
+  buyer. The offer names the rails it is not honored on, with the reason.
+
 ## v2.27.6 - 2026-12-10
 
 ### 2026-12-10 (Seller directory names)

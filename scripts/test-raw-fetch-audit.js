@@ -111,7 +111,6 @@ const CALLS = {
   "src/how-to-pay.js": [S, S],
   "src/loopback-dispatcher.js": [L("loopbackFetch: the undici package's fetch on the loopback dispatcher, to this process's own listener only (the MCP connector's loopback and the async job runner, which default to it)")],
   "src/lightning-pay-copy.js": [S, S, S, S, S, S],
-  "src/integration-pages.js": [P, P],
   "src/tools/page-change-kit.js": [P],
   "src/tools/web-kit.js": [I("unshorten hop: asserted per hop, pinned, redirect manual")],
   "src/tools/x402-kit.js": [
@@ -157,6 +156,7 @@ const DEFAULTS = {
   "src/ofac-sdn.js": { n: 1, cls: "fixed" },
   "src/payment-verify.js": { n: 1, cls: "fixed" },
   "src/request-timing.js": { n: 1, cls: "wrapper" },
+  "src/onramp-session.js": { n: 1, cls: "fixed", note: "the Onramp token endpoint, a constant host (api.developer.coinbase.com); the address reaches only the body; redirect refused, byte cap, AbortSignal timeout" },
   "src/referral-settle.js": { n: 1, cls: "fixed", note: "the configured referral facilitator (REFERRAL_FACILITATOR_URL, https), /verify and /settle only; redirect refused, byte cap, AbortSignal timeout" },
   "src/robinhood-outage.js": { n: 1, cls: "fixed", note: "the configured eip155:4663 RPC, through rpc() with its timeout" },
   "src/sanctions-screen.js": { n: 2, cls: "fixed" },

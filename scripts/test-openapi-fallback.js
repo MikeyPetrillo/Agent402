@@ -267,8 +267,9 @@ const openapiTools = [
   const { requestContract: reqTuple, responseContract: resTuple, ...opWithout } = op;
   const reg = { seller: SITE, method: "POST", route: "/contracted", slug: "contracted", name: "/contracted", description: "", category: "other", tags: [], price: 0.002, provenance: "bazaar" };
   const withTuples = (row, request, response) => ({ ...row, requestContract: request, responseContract: response });
-  const inputOf = (row) => requestContractProjection(row).requestContract?.required?.body?.[0];
-  const resultOf = (row) => responseContractProjection(row).responseContract?.guaranteedPaths?.[0];
+  // A served contract names its fields only in its sellerProvided envelope.
+  const inputOf = (row) => requestContractProjection(row).requestContract?.sellerProvided?.fields?.required?.body?.[0];
+  const resultOf = (row) => responseContractProjection(row).responseContract?.sellerProvided?.fields?.[0];
   const projectsNothing = (row) => !requestContractProjection(row).requestContract && !responseContractProjection(row).responseContract;
   const keyless = (row) => !!row && !Object.hasOwn(row, "requestContract") && !Object.hasOwn(row, "responseContract");
   const registryOf = (rows) => rows.find((t) => t.provenance === "bazaar");
@@ -714,9 +715,9 @@ console.log("openapi-fallback tests passed");
 // ---- Display names for a mainnet fold onto its chain id ---------------------
 {
   const { openapiOperationPayment } = await import("../src/x402-index.js");
-  const p = openapiOperationPayment({ "x-payment-info": { price: "$0.01", network: "Algorand MainNet", payTo: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" } });
+  const p = openapiOperationPayment({ "x-payment-info": { price: "$0.01", network: "Algorand MainNet", payTo: "A4DQOBYHA4DQOBYHA4DQOBYHA4DQOBYHA4DQOBYHA4DQOBYHA4DVZ36IB4" } });
   ok(p.networks.length === 1 && p.networks[0].startsWith("algorand:wGHE2Pwd"), `"Algorand MainNet" reads as the Algorand mainnet id (got ${p.networks})`);
-  ok(p.payToByNetwork[p.networks[0]] === "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "the payTo is keyed by the folded id");
+  ok(p.payToByNetwork[p.networks[0]] === "A4DQOBYHA4DQOBYHA4DQOBYHA4DQOBYHA4DQOBYHA4DQOBYHA4DVZ36IB4", "the payTo is keyed by the folded id");
   ok(openapiOperationPayment({ "x-payment-info": { price: "$0.01", network: "Solana Mainnet-Beta" } }).networks[0]?.startsWith("solana:5eykt"), "Solana Mainnet-Beta folds onto Solana mainnet");
   const unk = openapiOperationPayment({ "x-payment-info": { price: "$0.01", network: "Some Private Chain", payTo: "X" } });
   ok(unk.networks.length === 0 && Object.keys(unk.payToByNetwork).length === 0, "an unknown display name is dropped, not kept as a network");

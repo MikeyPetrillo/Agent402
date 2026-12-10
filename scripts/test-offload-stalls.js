@@ -24,6 +24,18 @@ import { serverSource, indexSource } from "./lib/server-source.js";
 
 let n = 0;
 const ok = (c, m) => { n++; assert.ok(c, m); console.log(`ok - ${m}`); };
+// A Solana address that decodes to 32 bytes (a payee is kept only then,
+// src/payee-address.js), one per tag and number.
+const B58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+const solAddr = (tag, i) => {
+  const bytes = [...createHash("sha256").update(`${tag}${i}`).digest()];
+  let n = BigInt("0x" + Buffer.from(bytes).toString("hex")), out = "";
+  while (n > 0n) { out = B58_ALPHABET[Number(n % 58n)] + out; n /= 58n; }
+  for (const b of bytes) { if (b !== 0) break; out = "1" + out; }
+  return out;
+};
+// Addresses that decode with their checksums (the all-zero key of each family).
+const XLM_ZERO = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF", ALGO_ZERO = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAY5HFKQ";
 // Loop gaps below are read on the ours clock (scripts/lib/ours-clock.js): the
 // smaller of a gap's wall length and the time the thread had a core inside
 // it. A host busy with other suites deschedules the thread mid-turn, and that
@@ -48,6 +60,7 @@ async function turnsAdvancing(counter, start) {
 process.env.X402_INDEX_CRAWL = "off";
 const x = await import("../src/x402-index.js");
 const { buildRoutePerfFixture } = await import("./lib/route-perf-fixture.js");
+const { servePayeeFields } = await import("../src/payee-proof.js");
 const cache = x._cacheForTests();
 const { ctx: routeCtx } = buildRoutePerfFixture({ cache: { set: (o, e) => cache.set(o, { ...e, fetchedAt: 1, history: [1] }) } });
 const digest = (r) => createHash("sha256").update(JSON.stringify([r.total, r.matched, r.results])).digest("hex");
@@ -238,7 +251,7 @@ const digest = (r) => createHash("sha256").update(JSON.stringify([r.total, r.mat
   const bazaar = [];
   for (let i = 0; i < 400; i++) {
     const origin = `https://bazaar${i % 120}.example`;
-    bazaar.push([origin, Array.from({ length: 5 }, (_, j) => ({ route: `${origin}/r${i}-${j}`, price: (j + 1) / 1000, payToByNetwork: { "eip155:8453": `0x${String(9000 + i).padStart(40, "a")}`, [SOL]: `So1${String(i).padStart(40, "1")}`.slice(0, 43) } }))]);
+    bazaar.push([origin, Array.from({ length: 5 }, (_, j) => ({ route: `${origin}/r${i}-${j}`, price: (j + 1) / 1000, payToByNetwork: { "eip155:8453": `0x${String(9000 + i).padStart(40, "a")}`, [SOL]: solAddr("So1", i) } }))]);
   }
   const byOrigin = new Map();
   for (const [o, rows] of bazaar) byOrigin.set(o, [...(byOrigin.get(o) || []), ...rows]);
@@ -247,7 +260,7 @@ const digest = (r) => createHash("sha256").update(JSON.stringify([r.total, r.mat
   let k = 0;
   for (const [o, v] of [...cache]) {
     if (k++ % 40 !== 0) continue;
-    cache.set(o, { ...v, tools: v.tools.map((t, j) => (j % 3 === 0 ? { ...t, payToByNetwork: { ...t.payToByNetwork, solana: `Sol${String(j).padStart(40, "2")}`.slice(0, 44) } } : j % 3 === 1 ? { ...t, paid: false } : { ...t, price: null })) });
+    cache.set(o, { ...v, tools: v.tools.map((t, j) => (j % 3 === 0 ? { ...t, payToByNetwork: { ...t.payToByNetwork, solana: solAddr("Sol", j) } } : j % 3 === 1 ? { ...t, paid: false } : { ...t, price: null })) });
   }
   // The one-pass reference, written out here: the loops the scans ran before
   // they were sliced, over the same cache and registry rows.
@@ -327,11 +340,11 @@ const digest = (r) => createHash("sha256").update(JSON.stringify([r.total, r.mat
   const tools = Array.from({ length: N }, (_, i) => ({
     seller: BIG, method: i % 3 ? "GET" : "POST", route: `/v1/item/${i % 5 ? i : `{id}`}/${i % 7}`, slug: `item-${i}`, name: `item ${i}`,
     description: "catalog row", price: (i % 9) / 1000, networks: i % 4 ? ["eip155:8453"] : ["eip155:8453", SOL],
-    payToByNetwork: { "eip155:8453": `0x${String(i % 300).padStart(40, "b")}`, ...(i % 4 ? {} : { [SOL]: `Big${String(i % 50).padStart(40, "3")}` }) },
+    payToByNetwork: { "eip155:8453": `0x${String(i % 300).padStart(40, "b")}`, ...(i % 4 ? {} : { [SOL]: solAddr("Big", i % 50) }) },
     ...(i % 11 === 0 ? { payToSourceByNetwork: { "eip155:8453": "registry" } } : {}),
     ...(i % 13 === 0 ? { evmDomainByNetwork: { "eip155:8453": { asset: `0x${"c".repeat(40)}`, name: `USD Coin ${i % 2}` } } } : {}),
-    ...(i === 777 ? { stellarPayTo: `G${"A".repeat(55)}` } : {}),
-    ...(i === 999 ? { algorandPayTo: "B".repeat(58) } : {}),
+    ...(i === 777 ? { stellarPayTo: XLM_ZERO } : {}),
+    ...(i === 999 ? { algorandPayTo: ALGO_ZERO } : {}),
     ...(i % 17 === 0 ? { paid: false } : i % 19 === 0 ? { paid: true } : {}),
   }));
   const bazaarRows = Array.from({ length: 3000 }, (_, i) => ({ route: `${BIG}/v1/reg/${i}`, networks: ["eip155:137"], payToByNetwork: { "eip155:137": `0x${String(i % 40).padStart(40, "d")}`, "eip155:8453": `0x${String(i % 30).padStart(40, "e")}` }, ...(i === 5 ? { stellarPayTo: `G${"B".repeat(55)}` } : {}) }));
@@ -380,19 +393,23 @@ const digest = (r) => createHash("sha256").update(JSON.stringify([r.total, r.mat
     ok(x._exactServiceKeyForTest(copy) === refKey, "the one-call build gives the same key");
   }
 
-  // The listing row and the routable summary: the one-pass fields, written out.
-  const refRow = (origin, e) => {
+  // The listing row and the routable summary: the one-pass fields, written out,
+  // as a public answer serves them (src/payee-proof.js: a Solana payee the board
+  // never saw settle rides in sellerProvided.payees, not the visible maps).
+  const refRaw = (origin, e) => {
     const reg = origin === BIG ? bazaarRows : [];
     const both = [...reg, ...(e.tools || [])];
     return {
-      networks: [...new Set([...(e.tools || []).flatMap((t) => t.networks || []), ...reg.flatMap((t) => t.networks || [])])],
-      stellarWallet: [...(e.tools || []), ...reg].map((t) => t.stellarPayTo).find((w) => typeof w === "string" && /^G[A-Z2-7]{55}$/.test(w)) || null,
-      algorandWallet: [...(e.tools || []), ...reg].map((t) => t.algorandPayTo).find((w) => typeof w === "string" && /^[A-Z2-7]{58}$/.test(w)) || null,
+      // As a public answer serves them: networks and payees by structure.
+      networks: [...new Set([...(e.tools || []).flatMap((t) => t.networks || []), ...reg.flatMap((t) => t.networks || [])])].filter(x.servableNetwork),
+      stellarWallet: [...(e.tools || []), ...reg].map((t) => t.stellarPayTo).find((w) => x.payeeAddressOk("stellar:pubnet", w)) || null,
+      algorandWallet: [...(e.tools || []), ...reg].map((t) => t.algorandPayTo).find((w) => x.payeeAddressOk("algorand:mainnet", w)) || null,
       payToByNetwork: x.sellerPayToByNetwork(both),
-      payTosByNetwork: x.allPayTosByNetwork(both),
+      payTosByNetwork: x.servedPayTosByNetwork(x.allPayTosByNetwork(both)),
       ...(e.tools?.some((t) => t.paid !== undefined) ? { paidToolCount: e.tools.filter((t) => t.paid !== false).length } : {}),
     };
   };
+  const refRow = (origin, e) => { const { sellerProvided: _env, ...served } = servePayeeFields(refRaw(origin, e)); return served; };
   {
     let worst = 0, last = performance.now(), lastOurs = oursMs();
     const iv = setInterval(() => { const t = performance.now(), c = oursMs(); worst = Math.max(worst, Math.min(t - last, c - lastOurs)); last = t; lastOurs = c; }, 1);
@@ -406,7 +423,12 @@ const digest = (r) => createHash("sha256").update(JSON.stringify([r.total, r.mat
     const remote = snap.sellers.filter((s) => !s.local);
     const bad = remote.filter((s) => !isDeepStrictEqual(pick(s), refRow(s.origin, cache.get(s.origin))));
     const big = remote.find((s) => s.origin === BIG);
-    ok(big && big.stellarWallet && big.algorandWallet && big.paidToolCount < N && Object.keys(big.payToByNetwork).length === 3 && bad.length === 0, `...and every seller's tool-derived fields equal the one-pass fields (${remote.length} sellers, ${bad.length} differ${bad[0] ? `: ${bad[0].origin}` : ""})`);
+    // Control: the served form moved a payee, it did not lose one. A seller whose
+    // raw fold names an unsettled Solana payee carries it in its envelope.
+    const moved = remote.find((s) => refRaw(s.origin, cache.get(s.origin)).payToByNetwork?.solana);
+    const movedAddr = moved && refRaw(moved.origin, cache.get(moved.origin)).payToByNetwork.solana;
+    ok(moved && !moved.payToByNetwork?.solana && (moved.sellerProvided?.payees || []).some((p) => p.network === "solana" && p.payTo === movedAddr), `control: an unsettled Solana payee is served in sellerProvided.payees, not dropped (${moved?.origin || "none in the fixture"})`);
+    ok(big && big.stellarWallet && big.algorandWallet && big.paidToolCount < N && Object.keys(refRaw(BIG, cache.get(BIG)).payToByNetwork).length === 3 && Object.keys(big.payToByNetwork).length === 2 && (big.sellerProvided?.payees || []).some((p) => p.network === SOL) && bad.length === 0, `...and every seller's tool-derived fields equal the one-pass fields (${remote.length} sellers, ${bad.length} differ${bad[0] ? `: ${bad[0].origin}` : ""})`);
     ok(isDeepStrictEqual(big.evmDomainByNetwork, { "eip155:8453": { asset: `0x${"c".repeat(40)}`, name: "USD Coin 0" } }), "...and the EIP-712 domain is the first one listed");
     // The clock fields aside (asOf, and our own entry's fetchedAt, stamped now).
     const unclocked = (sn) => ({ ...sn, asOf: 0, sellers: sn.sellers.map((s) => (s.local ? { ...s, fetchedAt: 0 } : s)) });
@@ -429,7 +451,7 @@ const digest = (r) => createHash("sha256").update(JSON.stringify([r.total, r.mat
     ok(turns >= 2, `the routable summary's walk of it advances across ${turns} turns`);
     const rows = x.routableSellerSummaries();
     const row = rows.find((r) => r.origin === BIG);
-    const want = { payToByNetwork: x.sellerPayToByNetwork(v.tools), payTosByNetwork: x.allPayTosByNetwork(v.tools) };
+    const want = { payToByNetwork: x.sellerPayToByNetwork(v.tools), payTosByNetwork: x.servedPayTosByNetwork(x.allPayTosByNetwork(v.tools)) };
     ok(row && x._sellerFieldStepsForTest() - steps0 >= N / 2000 && isDeepStrictEqual({ payToByNetwork: row.payToByNetwork, payTosByNetwork: row.payTosByNetwork }, want), `the routable summary walks it in steps too, with the one-pass payTo fields`);
     // A fresh copy of the entry, so its summary row is built again.
     cache.set(BIG, { ...v });

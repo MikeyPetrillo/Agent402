@@ -18,6 +18,13 @@
 
 import { createHash } from "node:crypto";
 import { priceUsdOf } from "../price-usd.js";
+import { requestContractFields } from "../request-contract.js";
+
+/** The mark an outside tool's input schema carries: its property names are
+ *  the seller's words (the call contract), labeled seller-provided. A prompt
+ *  reads such a schema's names only as neutral tokens with the names fenced
+ *  as seller data (services/decide/llm.js). */
+export const SELLER_SCHEMA_MARK = "x-sellerProvided";
 
 export const FIRST_PARTY_SELLER = "agent402";
 export const ROW_VERSION = 1;
@@ -193,7 +200,13 @@ export function remoteToolRow(t, { requestContract = null, injected = false, las
   const method = String(t.method || "POST").toUpperCase();
   const properties = {};
   const required = [];
-  const req = requestContract?.required || {};
+  // The seller's field names, read from the contract's sellerProvided
+  // envelope (requestContractFields): the call contract a plan step needs.
+  // They are the seller's words, so the schema is marked SELLER_SCHEMA_MARK:
+  // a decision prompt reads each as a neutral token, with the name fenced
+  // as seller data (services/decide/llm.js promptSchema), never as written.
+  const fields = requestContractFields(requestContract);
+  const req = fields.required;
   for (const loc of Object.keys(req)) {
     for (const name of req[loc] || []) {
       if (Object.keys(properties).length >= MAX_FIELDS) break;
@@ -205,7 +218,7 @@ export function remoteToolRow(t, { requestContract = null, injected = false, las
   }
   // Optional inputs the seller declared: named so a planner can fill them,
   // never listed as required.
-  const opt = requestContract?.optional || {};
+  const opt = fields.optional;
   for (const loc of Object.keys(opt)) {
     for (const name of opt[loc] || []) {
       if (Object.keys(properties).length >= MAX_FIELDS) break;
@@ -231,7 +244,7 @@ export function remoteToolRow(t, { requestContract = null, injected = false, las
     rails,
     networks,
     networksInferred: t.networksInferred === true,
-    inputSchema: { type: "object", properties, required },
+    inputSchema: { type: "object", properties, required, [SELLER_SCHEMA_MARK]: true },
     inputSchemaState: requestContract?.state || "unknown",
     example: null,
     hasExample: false,

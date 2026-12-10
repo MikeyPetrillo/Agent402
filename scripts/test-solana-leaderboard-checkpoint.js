@@ -122,7 +122,7 @@ const stored = () => (existsSync(FILE) ? JSON.parse(readFileSync(FILE, "utf8")) 
   await lb.refreshSolanaLeaderboard({ listPayTos, rpc: fn, creditFromTx, prime: () => {}, windowHours: 168 });
   ok(calls.txBy.get(P1) === undefined && calls.txBy.get(P2) === 1030 && calls.txBy.get(P4) === 10, `the scan after the restart reads only what was not yet read: P1 none, P2's remaining 1,030, P4's 10 (${JSON.stringify([...calls.txBy])})`);
   const snap = lb.getSolanaLeaderboardSnapshot({ window: "24h" });
-  const by = Object.fromEntries(snap.rows.map((r) => [r.payTo, r]));
+  const by = Object.fromEntries(snap.rows.map((r) => [r.payTo ?? r.sellerProvided?.payees?.[0]?.payTo, r]));
   ok(by[P1].inboundTransfers === 30 && by[P2].inboundTransfers === 5000 && by[P4].inboundTransfers === 10, `every payment counted exactly once across the cut (${by[P1].inboundTransfers}, ${by[P2].inboundTransfers}, ${by[P4].inboundTransfers})`);
   ok(snap.windowComplete === true && snap.backfilling === 0, `the window completes once the backfill resumes at its cursor (complete ${snap.windowComplete}, backfilling ${snap.backfilling})`);
   const doc = stored();
@@ -143,7 +143,7 @@ const stored = () => (existsSync(FILE) ? JSON.parse(readFileSync(FILE, "utf8")) 
   const { fn, calls } = chainRpc();
   await lb.refreshSolanaLeaderboard({ listPayTos, rpc: fn, creditFromTx, prime: () => {}, windowHours: 168 });
   ok(calls.txBy.get(P2) === undefined, `the scan took the newer cursor from the store and read none of P2's folded payments again (${calls.txBy.get(P2) || 0} reads)`);
-  ok(lb.getSolanaLeaderboardSnapshot({ window: "24h" }).rows.find((r) => r.payTo === P2).inboundTransfers === 5000, "and its hours came with the cursor, so nothing is double counted");
+  ok(lb.getSolanaLeaderboardSnapshot({ window: "24h" }).rows.find((r) => (r.payTo ?? r.sellerProvided?.payees?.[0]?.payTo) === P2).inboundTransfers === 5000, "and its hours came with the cursor, so nothing is double counted");
 }
 
 // ---- 4. the drain checkpoint ------------------------------------------------
@@ -174,10 +174,11 @@ const stored = () => (existsSync(FILE) ? JSON.parse(readFileSync(FILE, "utf8")) 
   ok(Number.isInteger(stuckFor) && stuckFor >= 2, `a transaction read is given up after ${stuckFor} scans of the same failure`);
   for (let i = 0; i < stuckFor; i++) {
     await lb.refreshSolanaLeaderboard({ listPayTos: list5, rpc: bad.fn, creditFromTx, prime: () => {}, windowHours: 168 });
-    const row = lb.getSolanaLeaderboardSnapshot({ window: "24h" }).rows.find((r) => r.payTo === P5);
+    // An unread payTo has no settled transfer, so the board serves it in the envelope (src/payee-proof.js).
+    const row = lb.getSolanaLeaderboardSnapshot({ window: "24h" }).rows.find((r) => (r.payTo ?? r.sellerProvided?.payees?.[0]?.payTo) === P5);
     if (i < stuckFor - 1) ok(row.unreadable === true && lb._stateForTest()[P5]?.lastSig === undefined, `scan ${i + 1}: the payTo is unreadable, the cursor has not moved`);
   }
-  const row = lb.getSolanaLeaderboardSnapshot({ window: "24h" }).rows.find((r) => r.payTo === P5);
+  const row = lb.getSolanaLeaderboardSnapshot({ window: "24h" }).rows.find((r) => (r.payTo ?? r.sellerProvided?.payees?.[0]?.payTo) === P5);
   ok(row && !row.unreadable && row.inboundTransfers === 39 && row.skippedTx === 1 && row.backfilling === false, `after ${stuckFor} scans the failing read is skipped and counted as skipped, the other 39 payments are counted, the history closes (${JSON.stringify({ unreadable: row?.unreadable, inbound: row?.inboundTransfers, skipped: row?.skippedTx, backfilling: row?.backfilling })})`);
   const good = chainRpc();
   await lb.refreshSolanaLeaderboard({ listPayTos: list5, rpc: good.fn, creditFromTx, prime: () => {}, windowHours: 168 });

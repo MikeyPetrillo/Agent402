@@ -14,6 +14,8 @@ export const WALLET_NEW_COMMAND = `npx -y agent402-mcp@${AGENT402_MCP_VERSION} w
 // line beside it carries no key, so no page puts a key on a command line
 // (scripts/test-no-key-on-command-line.js).
 export const WALLET_SETUP_COMMAND = `npx -y agent402-mcp@${AGENT402_MCP_VERSION} setup`;
+/** Lists the local payment log pay.fetch keeps (agent402-mcp receipts). */
+export const RECEIPTS_COMMAND = `npx -y agent402-mcp@${AGENT402_MCP_VERSION} receipts`;
 export const CLAUDE_CODE_ADD_COMMAND = `claude mcp add agent402 -s user -- npx -y agent402-mcp@${AGENT402_MCP_VERSION}`;
 
 /** The step as one HTML sentence. `link(href, label)` and `code(text)` are the

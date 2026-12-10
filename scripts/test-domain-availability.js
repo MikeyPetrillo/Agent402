@@ -177,6 +177,26 @@ try {
     await Promise.all(Array.from({ length: 5 }, (_, i) => d.check({ domain: `pace${i}.slow` })));
     const gaps = bTimes.slice(1).map((t, i) => t - bTimes[i]);
     ok(bTimes.length === 5 && gaps.every((g) => g >= 45), `five lookups at once reach the registry at least the pace apart (${gaps.join(", ")} ms)`);
+    // A late timer does not bring the next lookup closer than the pace: the
+    // loop is held past the second lookup's turn, so its timer fires late; the
+    // third still leaves at least the pace after the second actually left.
+    {
+    const { createRegistryLimits } = await import("../src/tools/rdap-registry-limits.js");
+    const lim = createRegistryLimits({ paceMs: 50, dailyMax: 0 });
+    const left = [];
+    const go = (i) => lim.admit("late.test").then(() => { left[i] = Date.now(); });
+    const runs = [go(0), go(1), go(2)];
+    await runs[0];
+    const until = Date.now() + 40; await new Promise((r) => setTimeout(r, 30)); while (Date.now() < until + 30) { /* hold the loop past the second turn */ }
+    await Promise.all(runs);
+    const late = left[2] - left[1];
+    ok(left[1] - left[0] >= 50 && late >= 48, `a late wake holds the next lookup to the pace after it (${left[1] - left[0]} then ${late} ms)`);
+    // Control: with no late wake the lookups leave a pace apart, not more than a turn later.
+    const lim2 = createRegistryLimits({ paceMs: 50, dailyMax: 0 });
+    const t0 = Date.now(), at = [];
+    await Promise.all([0, 1, 2].map((i) => lim2.admit("ontime.test").then(() => { at[i] = Date.now() - t0; })));
+    ok(at[2] >= 98 && at[2] < 200, `control: on-time lookups leave a pace apart (${at.join(", ")} ms)`);
+    }
     // A lookup whose turn is too far off is not sent, and says so in its own words.
     const slow = make({ paceMs: 2_000 });
     await slow.check({ domain: "warm2.test" }).catch(() => {});

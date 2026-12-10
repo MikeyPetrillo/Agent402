@@ -52,7 +52,7 @@ ok(html.includes('"@type":"BreadcrumbList"'), "BreadcrumbList JSON-LD present (w
 ok(html.includes('"@type":"Article"'), "Article JSON-LD present");
 {
   const faqLdCount = (html.match(/"@type":"Question"/g) || []).length;
-  const faqVisibleCount = (html.match(/<article style="padding:26px 0/g) || []).length;
+  const faqVisibleCount = (html.match(/<article data-style="padding:26px 0/g) || []).length;
   ok(faqLdCount === 5, `FAQPage JSON-LD carries exactly 5 questions (got ${faqLdCount})`);
   ok(faqVisibleCount === 5, `visible FAQ prose carries exactly 5 questions, matching the schema 1:1 (got ${faqVisibleCount})`);
 }

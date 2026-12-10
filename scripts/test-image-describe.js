@@ -20,7 +20,7 @@ import { applyActualCharge } from "../src/actual-charge.js";
 import { runAsRouteCall } from "../src/not-charged.js";
 import { robotsRefusal } from "../src/tools/robots-gate.js";
 import { safeFetch } from "../src/tools/fetch-guard.js";
-import { IMAGE_DESCRIBE_TOOLS, VISION_MODELS, CANT_TELL, RULES, QUESTION_MAX_CHARS, MAX_IMAGES_PER_CALL, PRICE_PER_IMAGE_USD, SEND_MAX_BYTES, readReply, overallOf, __setStepsForTest } from "../src/tools/image-describe-kit.js";
+import { IMAGE_DESCRIBE_TOOLS, imagesOf, VISION_MODELS, CANT_TELL, RULES, QUESTION_MAX_CHARS, MAX_IMAGES_PER_CALL, PRICE_PER_IMAGE_USD, SEND_MAX_BYTES, readReply, overallOf, __setStepsForTest } from "../src/tools/image-describe-kit.js";
 import { roomRows, photosFor, photoQuestion, roomTypesAnswer, structuredRooms, ROW_FIELDS, NOT_LISTED, PHOTOS_MAX, STRUCTURED_MAX } from "../src/tools/room-rows.js";
 import { SETTLE_FIRST_SHARED_TOOLS } from "../src/settle-first-tools.js";
 import { WALLET_ONLY_SLUGS } from "../src/pow.js";
@@ -112,6 +112,15 @@ const K = "https://h.example/kitchen.png", B = "https://h.example/bed.png";
   for (const [label, input] of [["no question", { imageUrl: K }], ["a long question", { question: "x".repeat(QUESTION_MAX_CHARS + 1), imageUrl: K }], ["no image", { question: Q }], ["too many images", { question: Q, imageUrls: Array(MAX_IMAGES_PER_CALL + 1).fill(K) }], ["an image that is an object", { question: Q, imageUrl: { a: 1 } }], ["text that is not base64", { question: Q, image: "not an image!" }]]) {
     const e = await thrown(() => run(input));
     ok(e?.statusCode === 400 && order.length === 0, `${label}: 400 before any read (${e?.statusCode} ${e?.message?.slice(0, 80)})`);
+  }
+  // A body naming far more pictures than a call takes is not walked whole: the
+  // unpaid quote and the refusal read one past the cap and stop.
+  {
+    const huge = { question: Q, imageUrls: Array(200_000).fill("a") };
+    ok(imagesOf(huge).length === MAX_IMAGES_PER_CALL + 1, `a 200,000-entry list is read only one past the cap (${imagesOf(huge).length})`);
+    ok(imagesOf({ question: Q, imageUrls: Array(MAX_IMAGES_PER_CALL).fill(K) }).length === MAX_IMAGES_PER_CALL, "(control) a list at the cap is read whole");
+    const e = await thrown(() => run(huge));
+    ok(e?.statusCode === 400 && /at most/.test(e.message) && order.length === 0, `a 200,000-entry list is refused 400 before any read (${e?.statusCode} ${e?.message?.slice(0, 80)})`);
   }
   const moved = await run({ question: Q, imageUrl: "https://h.example/moved-open.png" });
   ok(moved?.results?.length === 1 && order.includes("model"), "control: a redirect to an open path is read and answered");

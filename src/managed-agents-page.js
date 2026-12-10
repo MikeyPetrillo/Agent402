@@ -129,9 +129,9 @@ export function runCommands() {
 export const HOST_LOOP = `import Anthropic from "@anthropic-ai/sdk";
 import { Agent402 } from "agent402-client";
 
-// payFetch: a payment-aware fetch built from your wallet
-// (the agent402-client README shows both); the key stays on your host.
-const agent402 = new Agent402({ fetch: payFetch, maxPerCallUsd: 0.05 });
+// payFetch and payClient: an @x402/fetch fetch built from your wallet and the
+// x402Client it wraps (the agent402-client README shows both); the key stays on your host.
+const agent402 = new Agent402({ fetch: payFetch, x402Client: payClient, maxPerCallUsd: 0.05 });
 const client = new Anthropic();
 const sessionId = process.env.SESSION_ID;
 

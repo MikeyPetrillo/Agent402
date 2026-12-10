@@ -255,8 +255,9 @@ export function mcpServerDescription({ mpp = true, receipts = true, stock = fals
 }
 /** The short description (100 characters at most) the MCP Registry entry
  *  (mcp/server.json) and the server card carry. */
-export function mcpShortDescription({ mpp = true } = {}) {
-  return `Agentic Finance: your AI acts on live pages, market data, images and voice, paid over ${mpp ? "x402 and MPP" : "x402"}`;
+export function mcpShortDescription({ mpp = true, card = true } = {}) {
+  // Card first while credits are on sale (a served card passes the switch); 100 characters at most.
+  return `Agentic Finance: your AI acts on live pages, market data, images and voice, paid ${card ? `by card or ${mpp ? "x402/MPP" : "x402"}` : `over ${mpp ? "x402 and MPP" : "x402"}`}`;
 }
 /** The published description (both wires), identical to the stdio package's. */
 export const MCP_SERVER_DESCRIPTION = mcpServerDescription();
@@ -673,7 +674,7 @@ export function mcpJsonResult(obj, text = JSON.stringify(obj, null, 2)) {
  * Hosted URL is parameterized; npm / Claude Code / Cursor notes
  * match docs/ecosystem-listings.md + wiki/MCP-Connector.md.
  */
-export const AGENT402_MCP_VERSION = "0.22.2";
+export const AGENT402_MCP_VERSION = "0.23.0";
 
 /** A listed MCP tool description, at most `max` characters. Hosts truncate or
  *  skip long descriptions, so the listing keeps the first whole sentences; the
@@ -705,12 +706,12 @@ export function mcpInstallHints(baseUrl) {
       mcpServers: {
         agent402: {
           command: "npx",
-          args: ["-y", "agent402-mcp@0.22.2"],
+          args: ["-y", "agent402-mcp@0.23.0"],
           env: { AGENT_KEY: "0xYOUR_PRIVATE_KEY" },
         },
       },
     },
-    npm: "npx -y agent402-mcp@0.22.2",
+    npm: "npx -y agent402-mcp@0.23.0",
     // One command: the client configs, a wallet only when asked, a free proof call.
     init: `npx -y agent402-mcp@${AGENT402_MCP_VERSION} init`,
     codexHosted: `codex mcp add agent402 --url ${hosted}`,
@@ -754,12 +755,28 @@ export function signedInInstructions(baseUrl, { has = () => true, balanceTool = 
 // `cardConnector`: the hosted connector passes creditsConnectorOn() (credits on
 // sale and the connector sign-in on), and the instructions then name the card
 // path beside the wallet; the stdio package passes nothing.
-export function mcpInitializeInstructions(baseUrl, { decide = false, mpp = false, x402 = false, mppOffered = true, receipts = true, demand = true, stock = stockQuoteEnabled(), cardConnector = false, card = true } = {}) {
+/** The task table (src/task-table.js) as the connector's lines: a flagship
+ *  row by its listed tool name, any other by catalog.call with its slug, each
+ *  with the price the HTTP row derived from the catalog. */
+export function connectorTaskLines(rows) {
+  const out = [];
+  for (const r of rows || []) {
+    const name = FLAGSHIP_MCP_NAMES[r.slug];
+    out.push(`- ${r.task}: ${name || `catalog.call ${r.slug}`} (${r.price})`);
+  }
+  if (out.length) out.push("- find any other tool: catalog.find (free)");
+  return out;
+}
+
+export function mcpInitializeInstructions(baseUrl, { decide = false, mpp = false, x402 = false, mppOffered = true, receipts = true, demand = true, stock = stockQuoteEnabled(), cardConnector = false, card = true, tasks = [] } = {}) {
   const install = mcpInstallHints(baseUrl);
   const hosted = install.hostedUrl;
   return [
     `${frontDoorLead({ card, mpp: mppOffered })} ${leadSentence({ mpp: mppOffered, receipts })} ${SUPPORT_LINE} Per-call tools and metered models, paid in USDC, or free through proof-of-work for the pure-CPU tools; the applied layer of Agentic Finance.`,
     // market.quote only while a stock provider is active (it is listed then).
+    // The task table under the lead (the hosted connector passes it from the
+    // catalog; the stdio package keeps its own copy of these lines).
+    ...(tasks.length ? ["I need to:", ...connectorTaskLines(tasks)] : []),
     `Flagship tools: pdf.markdown (PDF to markdown), macro.series (US economic series), weather.current (current weather anywhere), browser.render, ${stock ? "market.quote, " : ""}audio.transcribe, memory.read, memory.write.`,
     "Long tail: catalog.search lists tools by keyword, catalog.find returns the best match with its input schema and price, catalog.call runs a tool by slug.",
     // Only where the decide tools are listed: an instruction must never name a

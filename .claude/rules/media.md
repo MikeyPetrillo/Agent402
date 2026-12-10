@@ -6,6 +6,7 @@ paths:
   - "src/caller-turns.js"
   - "src/caller-places.js"
   - "src/tools/media-kit.js"
+  - "src/tools/video-join-kit.js"
   - "src/tools/render.js"
   - "src/tools/render-static.js"
   - "src/tools/render-expand.js"
@@ -96,6 +97,24 @@ Loaded when a media, document or worker-pool tool file is read.
   then a 429 with Retry-After. ffmpeg, ffprobe and Chromium start with `childEnv()`
   (`src/tools/child-env.js`), an allowlist of environment variables, so no key reaches a child
   process (defense in depth: a same-user child can still read its parent's environment).
+- **Join clips (`video-join`, `src/tools/video-join-kit.js`):** 2 to 8 https H.264 MP4 clips read through the fetch
+  guard (12 MB each, 24 MB and 60 s together, one picture size), each remuxed by stream copy (demuxer `mov` named,
+  `AUDIO_DECODERS` before every `-i`, `-c:v copy`) into an MPEG-TS segment at its offset, the segments joined as
+  bytes and muxed once into an MP4 (`-fs` one past its 48 MB answer cap, sized before it is read). No video decoder
+  opens on that path (`scripts/test-ffmpeg-novideo.js` reads its three runs). A voiceover runs the `tts-lite`
+  handler in process after every clip is read and checked, so its settle point comes after the buyer's own checks;
+  captions are a WebVTT sidecar, a `mov_text` track (`soft`), or burned in (`burn`, off unless `VIDEO_JOIN_BURN=on`:
+  the one run that decodes, `BURN_DECODERS` h264 and png, captions drawn by Jimp's bitmap fonts, libx264 re-encode,
+  30 s at most). Clips are read before the join slot, all of a run's within 20 s (`READ_BUDGET_MS`; a dripping host is cut
+  there, 422), each run holding one clip's bytes against `READ_INFLIGHT_MAX_BYTES` and the large-body budget, at most
+  `READS_PER_CALLER` (2) runs reading or waiting per caller key (else 503). Past the eight read places a run waits
+  for one (`READ_WAIT_MS`, 25 s) in fair turns (`src/caller-places.js` `admit`, `READ_QUEUE_MAX` 8, hard 16): at the
+  line's bound a caller already holding a place is answered busy and a newcomer is queued over it; a freed place goes
+  to the waiter with the fewest places under any key, an address counted under its own key and its wider networks (`withNetworkKeys`, `networkGroupKeys` in `src/dispatch-caller.js`: an IPv6 /64's /56 and /48, an IPv4 /24), so one delegation is one party for that order and at the hard bound. The slot holds only the ffmpeg work: one join at a time
+  per process, in fair turns across callers (`src/caller-turns.js`), four waiting 20 s at most, then 503 with
+  Retry-After. Each clip's copy is held to its own length (`-t`) and what is left of the answer cap (`-fs`), sized
+  and appended by stream (`scripts/lib/mp4-repeat-frame-clip.js` builds the clip that repeats one frame). Example clips: `assets/fixtures/sample-clip-*.mp4`
+  (`scripts/build-clip-fixtures.js`). Suite: `scripts/test-video-join.js`.
 - **Answer size:** a tool that answers with bytes a converter wrote holds them to its cap in
   `src/tools/answer-cap.js` (`ANSWER_CAPS`: the audio tools 60 MB, the PDF tools 40 MB, images the
   bound their pixel cap sets; a tool with a cap of its own is in `ANSWER_CAPS_ELSEWHERE`), checked

@@ -53,7 +53,10 @@ export async function syncIndex({ index, store, source, embed, now = Date.now() 
     // or live time also moved.
     if (!prev || prev.contentHash !== row.contentHash || prev.lastLiveAt !== row.lastLiveAt || prev.health !== row.health
       || (prev.executable !== false) !== (row.executable !== false) || prev.schemaQuality !== row.schemaQuality
-      || JSON.stringify(prev.outputFields || []) !== JSON.stringify(row.outputFields || [])) {
+      || JSON.stringify(prev.outputFields || []) !== JSON.stringify(row.outputFields || [])
+      // The input schema too: its names and its seller-provided mark are what
+      // a prompt reads as tokens, and neither always moves the text.
+      || JSON.stringify(prev.inputSchema || null) !== JSON.stringify(row.inputSchema || null)) {
       index.upsert(row);
       changed.push(row);
     }

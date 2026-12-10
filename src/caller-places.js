@@ -36,13 +36,26 @@
 // gives up its newest queued place at the hard bound to any newcomer, but one
 // such request holding a place never refuses the next; it takes nothing under
 // rule 2.
-import { IN_PROCESS_CALLER, ANONYMOUS_CALLER } from "./dispatch-caller.js";
+import { IN_PROCESS_CALLER, ANONYMOUS_CALLER, networkGroupKeys } from "./dispatch-caller.js";
 
 /** The keys a place is counted under: `who` itself, or each of a list of
  *  keys (strongest first), or the one shared key when it names none. */
 export function placeKeysOf(who) {
   const list = Array.isArray(who) ? [...new Set(who.filter((k) => typeof k === "string" && k))] : (typeof who === "string" && who ? [who] : []);
   return list.length ? list : [IN_PROCESS_CALLER];
+}
+
+/** `who`'s keys with, after them, the wider networks of each client address
+ *  key (src/dispatch-caller.js networkGroupKeys: an IPv6 /64's /56 and /48,
+ *  an IPv4 address's /24): the addresses of one delegation are then one party
+ *  under rule 2 and in a pool's fewest-places order. The caller's own key (the
+ *  first) is unchanged, so no caller is refused for what another address of
+ *  its network holds. */
+export function withNetworkKeys(who) {
+  const keys = placeKeysOf(who);
+  const out = [...keys];
+  for (const k of keys) for (const net of networkGroupKeys(k)) if (!out.includes(net)) out.push(net);
+  return out;
 }
 
 const bump = (map, k, d) => { const n = (map.get(k) || 0) + d; if (n > 0) map.set(k, n); else map.delete(k); };

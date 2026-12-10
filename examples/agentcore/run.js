@@ -94,6 +94,7 @@ if (process.env.AGENT_KEY) {
     slugs: ["edgar-filings", "edgar-company-facts"],
     freeOnly: false,
     fetch: payFetch,
+    x402Client: payClient,
   });
   console.log(`[demo] catalog: ${tools.length} Agent402 tools wired into Strands`);
 

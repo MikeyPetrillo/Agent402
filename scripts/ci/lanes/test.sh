@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (20 scripts, one process each)
+# @step 1: Offline suites (24 scripts, one process each)
 # Deterministic correctness proofs run FIRST — a flaky live upstream
 # (e.g. data.gov downtime) must never mask whether the tools actually work.
 # Secret-leak guard (canary keys never reach responses, caches, or errors; gateway cost-strip — offline)
@@ -19,6 +19,12 @@ t node scripts/test-open-meteo-boot-read.js
 t node scripts/test-paid-canary.js
 # derivatives kit (offline)
 t node scripts/test-derivatives-kit.js
+# perp-signal: legs one at a time, derived price, cursor refusals before any read, watch mode, a rate-limited leg run once (offline)
+t node scripts/test-signal-feed.js
+# Repeat-use tools: pinned answer shapes (a change ships as a new route), Base then Solana first in the 402, the daily paid check's rule, plan and workflow (offline)
+t node scripts/test-repeat-use-shapes.js
+t node scripts/test-repeat-use-accepts.js
+t node scripts/test-repeat-use-check.js
 # solana-intel kit (offline)
 t node scripts/test-solana-intel-kit.js
 # computed crypto answers and the lending-rate contract reads (offline, stubbed)

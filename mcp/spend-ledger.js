@@ -150,7 +150,8 @@ export class SpendLedger {
       for (const k of [prevMonth, m]) if (Number(doc.months?.[k]) > 0) months[k] = Math.round(Number(doc.months[k]));
       days[d] = (days[d] || 0) + add;
       months[m] = (months[m] || 0) + add;
-      const out = JSON.stringify({ version: 1, unit: "micro-USD", days, months }) + "\n";
+      // The outside-seller totals (./outside-caps.js) share this file and are kept as they are.
+      const out = JSON.stringify({ version: 1, unit: "micro-USD", days, months, ...(doc.outside && typeof doc.outside === "object" ? { outside: doc.outside } : {}) }) + "\n";
       const tmp = `${target}.${process.pid}.tmp`;
       writeFileSync(tmp, out, { mode: 0o600 });
       if (process.platform !== "win32") { try { chmodSync(tmp, 0o600); } catch { /* umask applied */ } }
@@ -159,8 +160,13 @@ export class SpendLedger {
   }
 
   /** A short exclusive lock beside the file (two servers on one machine). */
-  _lock() {
-    const lock = `${this.file}.lock`;
+  _lock() { return lockFile(this.file); }
+}
+
+/** A short exclusive lock beside `file`, shared by every writer of it; returns the release. */
+export function lockFile(file) {
+  {
+    const lock = `${file}.lock`;
     const until = Date.now() + LOCK_WAIT_MS;
     for (;;) {
       try { closeSync(openSync(lock, "wx", 0o600)); return () => { try { unlinkSync(lock); } catch { /* gone */ } }; }

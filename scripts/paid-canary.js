@@ -760,6 +760,33 @@ const BASE_BALANCE_RPCS = [
  *  when EVERY RPC fails; each failed attempt logs which endpoint and why. */
 /** An RPC address as a log line may print it: a keyed lane's key (a path
  *  segment after /v2/ or /v3/, or a query value) is never written out. */
+/** True when `e` is the public Tempo RPC refusing a read with an HTTP
+ *  status (viem's "HTTP request failed. Status: 403 ..."): a refusal of the
+ *  runner's read before anything is signed, which a short wait can clear. */
+export function isRpcHttpRefusal(e) {
+  const m = String(e?.message || e || "").match(/HTTP request failed\.[\s\S]*?Status:\s*(\d{3})/);
+  return !!m && (m[1] === "403" || m[1] === "408" || m[1] === "429" || m[1][0] === "5");
+}
+
+/** The Tempo leg's credential, minted with `mint`. Creation reads Tempo's
+ *  public RPC (balance, nonce, fee fields) before any money moves. Any error
+ *  gets one visible retry after `delaysMs[0]`, as before; the RPC refusing the
+ *  read by HTTP status (2026-12-10 run 48436356081: two 403s three seconds
+ *  apart, the next run clean) gets the rest of `delaysMs` too, so a refusal
+ *  window longer than three seconds is waited out. A failure that outlasts the
+ *  ladder still throws, and the leg still fails. Every error is printed. */
+export async function mintTempoCredential(mint, { delaysMs = [3000, 15000, 30000], sleep = (ms) => new Promise((r) => setTimeout(r, ms)), warn = (m) => console.warn(m) } = {}) {
+  for (let i = 0; ; i++) {
+    try { return await mint(); }
+    catch (e) {
+      const more = i < delaysMs.length && (i === 0 || isRpcHttpRefusal(e));
+      if (!more) throw e;
+      warn(`WARN  mpp-tempo credential creation threw (attempt ${i + 1}: ${(e?.message || String(e)).slice(0, 120)}) - retrying in ${Math.round(delaysMs[i] / 1000)}s`);
+      await sleep(delaysMs[i]);
+    }
+  }
+}
+
 export function rpcForLog(rpc) {
   try {
     const u = new URL(String(rpc));
@@ -1552,19 +1579,13 @@ async function main() {
       // hexToBigInt on a null RPC fee-field reply) with the identical
       // challenge minting fine minutes before and after — a real signing bug
       // reproduces on the second try and still fails the leg; a single null
-      // reply from a public RPC no longer pages as a rail regression. The
-      // first error is always printed, so a pattern stays visible.
+      // reply from a public RPC no longer pages as a rail regression. An RPC
+      // refusal by HTTP status waits longer (mintTempoCredential). Every
+      // error is printed, so a pattern stays visible.
       const mintCredential = async () => tempoClient.createCredential(
         new Response(null, { status: 402, headers: { "WWW-Authenticate": MppChallenge.serialize(tempoCh) } })
       );
-      let credential;
-      try {
-        credential = await mintCredential();
-      } catch (e1) {
-        console.warn(`WARN  mpp-tempo credential creation threw once (${(e1?.message || String(e1)).slice(0, 120)}) - retrying in 3s`);
-        await new Promise((r) => setTimeout(r, 3000));
-        credential = await mintCredential();
-      }
+      const credential = await mintTempoCredential(mintCredential);
       if (!/^Payment /.test(credential)) {
         railFail("mpp-tempo", `client produced a non-tempo credential (${credential.slice(0, 24)}…) — native path not taken`);
         return;

@@ -16,6 +16,7 @@
 // only while credits are on sale and the connector sign-in is on
 // (creditsConnectorOn). Counts and prices come from the
 // catalog and the product table at render time.
+import { defaultPayerParagraph, LOCAL_WALLET_ID, TELEMETRY_OPT_OUT } from "./default-payer.js";
 import { ledgerShell, ledgerFooterCompact, esc, codeBlock, jsSrc, ASSET_VERSION } from "./ledger-chrome.js";
 import { siteOrgRef } from "./site-org.js";
 import { mcpInstallHints } from "./mcp-flagship.js";
@@ -25,7 +26,7 @@ import { SPEND_PATH } from "./credits-spend.js";
 import { HUMAN_PRODUCTS, humanCheckoutEnabled } from "./human-checkout.js";
 import { cardReportPriceRange } from "./report-tiers.js";
 import { BASE_NO_GAS_PLAIN } from "./base-no-gas.js";
-import { WALLET_NEW_COMMAND } from "./get-a-wallet.js";
+import { WALLET_NEW_COMMAND, RECEIPTS_COMMAND } from "./get-a-wallet.js";
 import { CHAIN_PAGES } from "./market-page.js";
 import { qrSvg } from "./qr-svg.js";
 import { COMPANY_MAILBOXES } from "./company.js";
@@ -257,6 +258,10 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
       ${walletCards}
       </div>
       <p class="ml-measure" ${P}>${esc(BASE_NO_GAS_PLAIN)}</p>
+      <h3 id="${LOCAL_WALLET_ID}" style="font-size:var(--fs-lg);font-weight:600;margin:24px 0 8px;color:var(--ink);">Pay other x402 sellers from the same wallet</h3>
+      <p class="ml-measure" ${P}>${esc(defaultPayerParagraph({ credits }))}</p>
+      <p class="ml-measure" ${P}>Every payment is logged on your computer, and this lists them. ${code(TELEMETRY_OPT_OUT)} turns off the anonymous install id.</p>
+      ${block(RECEIPTS_COMMAND, "List local payments")}
       <p class="ml-measure" ${P}>More on paying from a wallet: <a href="/how-to-pay" ${A}>how to pay</a>. From a script: <a href="/docs/scripts" ${A}>examples in curl, Python and Node</a>.</p>
     </section>`;
 

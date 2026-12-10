@@ -20,6 +20,7 @@ import { backfillBrokenPackRefunds, backfillNamedSales } from "../refund-backfil
 import { backupPlan, backupStatus, runBackup } from "../backup.js";
 import { brokenListingsSummary, indexMemoryFigures, listSuccessions, quoteProbeStatsSnapshot, revokeSuccession, warmRoutableSellerSummaries } from "../x402-index.js";
 import { containedTurnsSummary } from "../contained-turn.js";
+import { pageRenderCache } from "../page-render-cache.js";
 import { correctServerLedger, summaryOf as saleRepeatsSummary, SALES_LOCK_BUSY } from "../sale-repeats-correction.js";
 import { createMppReconciler, fetchTransfersFromFeed, fetchTransfersFromRpc } from "../mpp-reconcile.js";
 import { mppSessionSettlements, SESSION_ESCROW } from "../mpp-sessions.js";
@@ -37,7 +38,7 @@ import { inFlightCount, responseCounts, routeTimings } from "../request-timing.j
 import { isGatewayWire } from "../gateway-wire.js";
 import { listRefunds, refundTotals, refundsCreatedBetween, crawlRemainderBaseStatus, unreadShareUsdOf } from "../refund-ledger.js";
 import { listWellKnown, registerWellKnown, removeWellKnown } from "../well-known-store.js";
-import { longStallVerdict, loopLagStatus, recentStalls, resetLoopLag, stallAlarmMsFromEnv, stallsInWindow } from "../loop-lag.js";
+import { longStallVerdict, loopLagStatus, recentStalls, resetLoopLag, stallAlarmMsFromEnv, stallsInWindow, stallVerdict, stallWarnMs } from "../loop-lag.js";
 import { memoryStoreFigures } from "../memory-stores.js";
 import { newStripeClient } from "../stripe-api-version.js";
 import { operatorRoutesOf } from "../operator-routes.js";
@@ -118,6 +119,10 @@ function servingHealth() {
   // The routes and jobs named by the long stalls: names only, never a value.
   const longStall = longStallVerdict(SERVING.stallMs, 3600_000);
   if (longStall.degraded) reasons.push("stall");
+  // The names and cause read from every stall the "stalls" reason counts (a
+  // block of LOOP_LAG_WARN_MS or more), not only those of ALERT_STALL_MS: an
+  // hour of one-second stalls named nothing when no single one reached five.
+  const counted = stallVerdict(stallWarnMs(), 3600_000);
   // Paid calls whose handler ran past its bound while the loop may have been
   // fine: slugs only, never a payer or an amount.
   const slowPaid = slowPaidVerdict(3600_000, Date.now(), SERVING.slowPaidMs);
@@ -128,7 +133,7 @@ function servingHealth() {
   reasons.push(...shedWords.reasons);
   const paidRoutes = routeTimings({ top: 200, minSamples: 5 }).filter((r) => Object.prototype.hasOwnProperty.call(CATALOG, r.route)).sort((a, b) => b.count - a.count).slice(0, 10)
     .map((r) => ({ route: r.route, count: r.count, p95Ms: r.totalMs.p95, computeP95Ms: r.computeMs.p95 }));
-  return { status: reasons.length ? "degraded" : "ok", reasons, info: shedWords.info, thresholds: SERVING, loop: { p99LastMinuteMs: loop.lastMinute?.p99 ?? null, maxLastMinuteMs: loop.lastMinute?.max ?? null, stalls1h: stalls.count, maxStall1hMs: stalls.maxMs }, responses1h: counts, shed, paidRoutes, stallCulprits: longStall.culprits, stallCause: longStall.cause, slowPaid, recentStalls: recentStalls(), recentSlowPaid: recentSlowPaidCalls() };
+  return { status: reasons.length ? "degraded" : "ok", reasons, info: shedWords.info, thresholds: SERVING, loop: { p99LastMinuteMs: loop.lastMinute?.p99 ?? null, maxLastMinuteMs: loop.lastMinute?.max ?? null, stalls1h: stalls.count, maxStall1hMs: stalls.maxMs }, responses1h: counts, shed, paidRoutes, stallCulprits: counted.culprits, stallCause: counted.cause, longStallCause: longStall.cause, slowPaid, recentStalls: recentStalls(), recentSlowPaid: recentSlowPaidCalls() };
 }
 // The shed counter is cumulative since boot; reset hourly so "shed in the last
 // hour" means that.
@@ -157,7 +162,7 @@ app.get("/__operator/perf.json", (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
   // ?reset=1 clears the stall high-water mark first (the load test reads a fresh one per scenario).
   if (req.query.reset === "1") resetLoopLag();
-  res.set("Cache-Control", "no-store").json({ stateQueries: stateQueryStats(), loop: loopLagStatus(), recentStalls: recentStalls(), activeJobs: activeJobs(), inFlight: inFlightCount(), shed: shedStatus(), chainSellerViews: chainSellerViewMemo.stats(), routerPool: routerPoolStatus(), discoveryCpuSpentMs: discoveryCpuBudget.spent(), discovery: discoveryGateStatus(), discoverySnapshots: DISCOVERY_SNAPSHOTS.status(), paidPhases: paidPhaseSummary(), slowPaid: { verdict: slowPaidVerdict(3600_000, Date.now(), SERVING.slowPaidMs), recent: recentSlowPaidCalls() }, stockQuoteWarmer: quoteWarmerStatus(), containedTurns: containedTurnsSummary(), brokenListings: brokenListingsSummary(),
+  res.set("Cache-Control", "no-store").json({ stateQueries: stateQueryStats(), loop: loopLagStatus(), recentStalls: recentStalls(), activeJobs: activeJobs(), inFlight: inFlightCount(), shed: shedStatus(), chainSellerViews: chainSellerViewMemo.stats(), pageRenders: pageRenderCache.stats(), routerPool: routerPoolStatus(), discoveryCpuSpentMs: discoveryCpuBudget.spent(), discovery: discoveryGateStatus(), discoverySnapshots: DISCOVERY_SNAPSHOTS.status(), paidPhases: paidPhaseSummary(), slowPaid: { verdict: slowPaidVerdict(3600_000, Date.now(), SERVING.slowPaidMs), recent: recentSlowPaidCalls() }, stockQuoteWarmer: quoteWarmerStatus(), containedTurns: containedTurnsSummary(), brokenListings: brokenListingsSummary(),
     // Counts and labels only: the signed-receipt store's backend and its
     // stored, skipped, failed and dropped counts; the reputation pass's state;
     // the Solana facilitator split's health (null when it is not configured);
@@ -525,7 +530,7 @@ app.get("/__operator/refunds.json", async (req, res) => {
   // "sending" must be listable: a row stranded mid-send is exactly what a human
   // has to resolve, and omitting it meant ?status=sending silently returned the
   // OWED list - the stuck rows were invisible except by paging status=all.
-  const status = ["owed", "sending", "paid", "void", "blocked", "remitted", "all"].includes(String(req.query.status)) ? String(req.query.status) : "owed";
+  const status = ["owed", "sending", "paid", "void", "blocked", "remitted", "unclaimed", "all"].includes(String(req.query.status)) ? String(req.query.status) : "owed";
   res.set("Cache-Control", "no-store").json({
     totals: refundTotals(),
     status,

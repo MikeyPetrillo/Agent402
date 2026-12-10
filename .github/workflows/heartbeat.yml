@@ -467,7 +467,7 @@ jobs:
       # outage on the status page. Warn before it runs dry. Public RPC, no keys;
       # an unreadable balance warns loudly rather than silently passing.
       # The mark is one full keep-alive pass above the ceiling, plus the most
-      # one presence check may sign, plus a margin
+      # one presence check and one repeat-use check may sign, plus a margin
       # (scripts/keepalive-plan.js low-water, from the live catalog), never
       # under the repo var CANARY_BURNER_LOW_USD, which is also the mark when
       # the catalog cannot be read. An open LOW issue gets at most one comment
@@ -487,6 +487,8 @@ jobs:
           BAZAAR_PRESENCE_MAX_USD: ${{ vars.BAZAAR_PRESENCE_MAX_USD }}
           BAZAAR_PRESENCE_ABOVE_CEILING_MAX_USD: ${{ vars.BAZAAR_PRESENCE_ABOVE_CEILING_MAX_USD }}
           BAZAAR_PRESENCE_MCP_MAX_USD: ${{ vars.BAZAAR_PRESENCE_MCP_MAX_USD }}
+          # The daily repeat-use check's run cap counts too (empty: its default).
+          REPEAT_USE_CHECK_MAX_USD: ${{ vars.REPEAT_USE_CHECK_MAX_USD }}
         run: |
           WARN_USD=$(TARGET_URL=https://agent402.tools GH_TOKEN="" node scripts/keepalive-plan.js low-water 2>/dev/null | grep -E '^[0-9]+(\.[0-9]+)?$' | tail -1)
           FALLBACK=0
@@ -1674,6 +1676,39 @@ jobs:
               ;;
           esac
 
+      # One outside seller's relayed failures reaching several distinct buyers
+      # (sellerFaults on /api/gateway-status, src/tool-failure-monitor.js),
+      # read with the operator token (absent from the public answer, so no
+      # token reads unknown). spreading pages; ok closes; unknown does neither.
+      # The seller is named on the operator view only, never in the issue.
+      # The status Worker runs the same check under the same title.
+      - name: Seller faults check (alarm when one seller's failures spread)
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OP_TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}
+        run: |
+          WORD=$(curl -s --max-time 15 -H "X-Operator-Token: $OP_TOKEN" "$PROD/api/gateway-status" | jq -r '.sellerFaults.status // "unknown"' 2>/dev/null || echo unknown)
+          case "$WORD" in ok|spreading|unknown) ;; *) WORD=unknown ;; esac
+          echo "seller faults: $WORD"
+          TITLE="Scheduled check needs review: seller-faults"
+          OPEN=$(ISSUE_TITLE="$TITLE" ISSUE_OWNER="${GITHUB_REPOSITORY%%/*}" gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$TITLE\"" --json number,title,author --jq '[.[] | select(.title == env.ISSUE_TITLE) | select((.author.login // "" | ascii_downcase) as $a | $a == "github-actions[bot]" or $a == "app/github-actions" or $a == (env.ISSUE_OWNER | ascii_downcase))][0].number // empty' 2>/dev/null || echo "")
+          case "$WORD" in
+            spreading)
+              if [ -z "$OPEN" ]; then
+                node scripts/check-issue.js --title "$TITLE" --trust-owner >/dev/null 2>&1 || echo "issue create failed"
+              else
+                gh issue comment "$OPEN" --repo "$GITHUB_REPOSITORY" --body "Still needs review at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >/dev/null 2>&1 || true
+              fi
+              ;;
+            ok)
+              if [ -n "$OPEN" ]; then
+                gh issue close "$OPEN" --repo "$GITHUB_REPOSITORY" --comment "Closed by the scheduled check at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >/dev/null 2>&1 || true
+              fi
+              ;;
+          esac
+
       # Our own upstream caps (src/upstream-cap-refusals.js): one word on
       # /api/gateway-status. reached (a cap refused a call within the last hour)
       # pages; ok closes; unknown does neither. The status Worker runs the same
@@ -2606,6 +2641,7 @@ jobs:
           case "$STALL_CAUSE" in
             gc) CULPRIT_NOTE="${CULPRIT_NOTE} The long stalls were mostly garbage collection." ;;
             mixed) CULPRIT_NOTE="${CULPRIT_NOTE} Some of the long stalls were mostly garbage collection." ;;
+            gc-marking) CULPRIT_NOTE="${CULPRIT_NOTE} The stalls fell while a garbage collection was marking." ;;
           esac
           # Paid calls whose handler ran past its bound: tool names only, safe
           # characters, never a payer or an amount.

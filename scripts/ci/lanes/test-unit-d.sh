@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (288 scripts, one process each)
+# @step 1: Offline suites (296 scripts, one process each)
 # The example sweeps wait a browser-pool call out to the pool's own bound (offline)
 t node scripts/test-browser-call-budget.js
 # Buyer contact points by product: counts only, an unread store never reads empty, operator route on the app (offline)
@@ -75,6 +75,8 @@ t node scripts/test-x402-kit.js
 t node scripts/test-stock-token-price.js
 # Wallet positions and PnL (model chain: multicall batches, pool prices, Aave and LP reads, average-cost ledger, log walk splits and budget, lanes never PublicNode - offline)
 t node scripts/test-wallet-portfolio.js
+t node scripts/test-company-registry.js
+t node scripts/test-named-entities.js
 # Stock token swap bars (Swap log decode both orders, UTC day and hour edges, resume after restart with no double count or gap, bounded reads per tick and day, the lease, history partial fields, 24-hour fields null with the reason - offline)
 t node scripts/test-stock-token-history.js
 # Algorand marketplace page tests (offline, fixture snapshot)
@@ -140,6 +142,7 @@ t node scripts/test-credits-account.js
 t node scripts/test-credits-code-sign-in.js
 # A key holder's spend view (/credits/spend, GET /api/credits/spend): only the key presented, 401 with no data without one, private and no-store varying on Authorization, values equal to the ledger's (balance, today, limits, reset, activity, connected apps), no credits offer while sales are off (offline, one FREE_MODE boot)
 t node scripts/test-credits-spend.js
+t node scripts/test-credits-jobs-caps.js
 # The credits figures (sign-in link life, session life, low-balance threshold) are read by every sentence that states them: changing one changes the copy (offline)
 t node scripts/test-credits-figures.js
 # The wind-down (the /terms "If the service stops" path): a dry run moves nothing, a pass refunds a balance across its packs newest first and never twice, a refused card is listed for another method, disputed and in-flight balances are skipped, monitor periods refunded or booked once, the switch closes every credit and monitor offer (offline, Stripe stub)
@@ -251,6 +254,7 @@ t node scripts/test-redact-chat-kit.js
 t node scripts/test-summarize-kit.js
 # Image understanding and the room-types rows (the real v1-chat handler on a stubbed upstream): one call a picture, nobody identified, refused pictures named before any settle, a failed one not charged on upto or credits, rows in the page's own words (offline)
 t node scripts/test-image-describe.js
+t node scripts/test-fetched-picture-budget.js
 # Room-types rows as typed fields (hand-written page fixtures, every pack step stubbed): numbers for sleeps and bedrooms, yes, no or not listed per feature with its evidence, shared photos flagged, fees and rate options as posted (offline)
 t node scripts/test-room-rows.js
 # room-types-batch, the pack over several room pages of one site (every pack step stubbed, a paid port-0 boot on a stub facilitator): one site per call, quoted per page and charged per page read on upto and credits, exact refused before any gate with an upto-only 402, no owed row, stop on a block, shared photos named, the pack itself a fixed price that refuses urls, a job, two unsettled runs refuse the wallet (offline)
@@ -339,6 +343,8 @@ t node scripts/test-mutation-smoke-verdict.js
 t node scripts/test-invariants.js
 # CDP kit unit tests (JWT signing both key formats, validation, faucet gate — offline)
 t node scripts/test-cdp-kit.js
+# onchain-sql-lean: one query sent at most, the lean row cap, the same input refusals as onchain-sql (offline, stubbed service)
+t node scripts/test-onchain-sql-lean.js
 # onchain-sql day windows for a long-range select, against a stub query service (offline)
 t node scripts/test-onchain-sql-windows.js
 # onchain SQL reads sign with their own CDP key pair, the main pair when it is unset (offline)
@@ -434,6 +440,7 @@ t node scripts/test-own-sales.js
 t node scripts/test-card-payments-line.js
 # x402 sales split into our own wallets and outside wallets per UTC day: provenance only, counts only, read-only on a seeded ledger, refused when the wallet lists cannot be read; the CLI refused under CI; operator-only route (offline)
 t node scripts/test-sales-by-payer-origin.js
+t node scripts/test-buyer-split.js
 # One settlement, one sale: the writer does not write a second sale for a Solana signature, every counting reader reads a file with repeat rows as the file without them, the operator script's dry run changes nothing (offline)
 t node scripts/test-sale-repeats.js
 # Referral sales in the sales figures: once, outside, under the slug, at the gross (never the net, never named); the on-chain buyer behind the split contract; the operator reconciliation against a seeded book
@@ -465,6 +472,7 @@ t node scripts/test-board-refresh-slots.js
 t node scripts/test-board-run-abort.js
 # The Solana board: a boot rebuild over a backlog it cannot finish stops at its bound with its folds and cursor kept, the next resumes and clears the word, and a production-sized save holds no long turn (offline, in-memory chain, temp file)
 t node scripts/test-solana-board-bound.js
+t node scripts/test-solana-board-run-limit.js
 t node scripts/test-attest-kit.js
 # One mirror pull in flight; a fresh lookup during a running pull waits and pulls again (offline)
 t node scripts/test-single-flight.js
@@ -536,6 +544,8 @@ t node scripts/test-mcp-registry-bump.js
 t node scripts/test-stripe-link-canary.js
 # FFmpeg video-decode lockout (R-06: every ffmpeg and ffprobe call passes an audio-only -codec_whitelist before -i, so the MagicYUV video decoder never opens; offline)
 t node scripts/test-ffmpeg-novideo.js
+# Join video clips: the published example joined by stream copy with no video decoder opened, soft captions and a voiceover, burn behind its switch, refusals before any paid work, settle before the speech upstream, one join at a time (offline, real ffmpeg)
+t node scripts/test-video-join.js
 # Log-injection guard (F24 — CR/LF + ANSI + control chars stripped from attacker-controlled log text — offline)
 t node scripts/test-log-safe.js
 # Postgres TLS policy by route (F11 — verified cert on public hosts, relaxed only on the private railway.internal mesh — offline)
@@ -566,7 +576,7 @@ t node scripts/test-barcode.js
 # Lazy tool dependencies stay out of the boot graph; first call of each tool still answers (boots a server)
 t node scripts/test-lazy-deps.js
 
-# @step 2: Offline suites (51 scripts, one process each)
+# @step 2: Offline suites (54 scripts, one process each)
 # Demand-radar seller intel (signalType, near-threshold, noise flag, wallet-only — offline)
 t node scripts/test-demand-radar.js
 # Correctness corpus harness (expectation checking + outcome classification, offline)
@@ -615,6 +625,7 @@ t node scripts/test-upstream-budgets.js
 t node scripts/test-upstream-call-days.js
 # Web answer usage record (figures only, kept across a restart) and its boot-time price floor (offline)
 t node scripts/test-answer-usage.js
+t node scripts/test-credits-ops-counts.js
 t node scripts/test-upstream-hard-caps.js
 # /api/gateway-status is public: verdicts only, never limits or balances
 t node scripts/test-gateway-status-privacy.js
@@ -632,6 +643,8 @@ t node scripts/test-whois-bootstrap.js
 t node scripts/test-whois-computed.js
 # domain-availability against a stub RDAP bootstrap and registries (offline)
 t node scripts/test-domain-availability.js
+# one caller holds at most its share of a registry RDAP day; whois answers unregistered as 200 (offline + FREE_MODE boot)
+t node scripts/test-rdap-caller-share.js
 # B20 decode unit tests (offline, synthetic logs in both indexed layouts)
 t node scripts/test-b20-decode.js
 # Base activity via CDP SQL — guard/fail-safe paths (offline)
@@ -664,6 +677,8 @@ t node scripts/test-openai-upstream.js
 t node scripts/test-judge-timing.js
 # The returning-wallet price: settings, routes never discounted, price math, the payment signer decides (never the hint), settle check, bounded ledger read (offline)
 t node scripts/test-returning-wallet.js
+# Steady outside buyers: two paid days in each of two weeks, by rail, operator only (offline ledger)
+t node scripts/test-steady-buyers.js
 # Decision-1: the shared client, the internal fallback at every Jev call site, the third paid backend and its private-table bound (offline, stubbed)
 t node scripts/test-decision-one.js
 # Wish-board input hygiene (a client bug is not market demand)

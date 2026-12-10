@@ -31,6 +31,7 @@ import { routerLanes, exampleUnprovenLane } from "../router-lanes.js";
 import { servedSellerName, servedFieldsReadAsInstruction, screenListingForServe, listingEnvelope } from "../x402-index.js";
 import { screenSellerUrlForServe, screenSellerTemplateForServe, untrustedMarker, screenSellerNameForServe, sellerProvided, verifiedOriginOf } from "../listing-text.js";
 import { notChargedOn } from "../not-charged.js";
+import { splitPayees } from "../payee-proof.js";
 
 const PLAIN = (v) => (v === undefined ? null : v);
 
@@ -308,8 +309,13 @@ export function composeSellerDossier(a) {
   const refundedCalls = netted.reduce((a, n) => a + (Number(n?.refunded) || 0), 0);
   const baseReason = dispatch?.routerDispatchByChain?.base?.reason || dispatch?.routerDispatchReason || null;
   const changesRouterVerdict = baseReason === "settlement_self_funded";
+  // Served by the payee rule (src/payee-proof.js): a Solana payee our board
+  // never saw settle rides in the envelope, not in the visible map.
+  const advertised = splitPayees(payTosByNetwork, { list: true });
+  const advertisedEnv = advertised.unproven.length ? sellerProvided({ payees: advertised.unproven }) : null;
   const wallets = {
-    advertisedByNetwork: payTosByNetwork,
+    advertisedByNetwork: advertised.shown,
+    ...(advertisedEnv ? { sellerProvided: advertisedEnv } : {}),
     base: {
       advertised: basePayTo,
       ownEvidence: { settled: ownSettled, payers: ownPayers === undefined ? null : ownPayers, note: "chain join on this origin's OWN advertised address" },

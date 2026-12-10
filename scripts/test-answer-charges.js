@@ -228,6 +228,7 @@ const COMPOSERS = {
   "src/tools/weather-report-kit.js": { n: 1, dataLegs: ["src/tools/weather-energy-kit.js", "src/tools/weather-hazard-kit.js"] },
   "src/tools/token-brief-kit.js": { n: 1, dataLegs: ["src/tools/solana-intel-kit.js"] },
   "src/tools/token-risk-kit.js": { n: 1, dataLegs: ["src/tools/contract-kit.js"] },
+  "src/tools/signal-feed-kit.js": { n: 1, dataLegs: ["src/tools/derivatives-kit.js"] }, // perp-signal: the five perpetuals legs
   "src/tools/decide-kit.js": { n: 2, ownsCharge: /return setActualCharge\(answer, chargedUsd, req\)/ },   // settles the run's own spend
   "src/tools/route-execute.js": { n: 1, ownsCharge: /delete result\.__meterUpstreamUsd/ },                 // resale price over the underlying list price
   "src/tools/redact-chat-kit.js": { n: 2, fixedSum: "/api/redact plus the v1-chat tier" },

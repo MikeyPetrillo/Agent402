@@ -121,10 +121,10 @@ Run these in order. Do not skip steps.
 
 \`\`\`bash
 # free tier (proof-of-work tools only)
-claude mcp add agent402 -- npx -y agent402-mcp@0.22.2
+claude mcp add agent402 -- npx -y agent402-mcp@0.23.0
 # full catalog: store a wallet key (EVM, holding USDC) in the OS keychain once; setup asks for it at a hidden prompt
-npx -y agent402-mcp@0.22.2 setup
-claude mcp add agent402 -- npx -y agent402-mcp@0.22.2
+npx -y agent402-mcp@0.23.0 setup
+claude mcp add agent402 -- npx -y agent402-mcp@0.23.0
 \`\`\`
 
 **Use a new wallet holding only a few dollars of USDC. Never your main wallet.**
@@ -132,7 +132,7 @@ claude mcp add agent402 -- npx -y agent402-mcp@0.22.2
 Generic MCP host config:
 
 \`\`\`json
-{ "mcpServers": { "agent402": { "command": "npx", "args": ["-y", "agent402-mcp@0.22.2"],
+{ "mcpServers": { "agent402": { "command": "npx", "args": ["-y", "agent402-mcp@0.23.0"],
   "env": { "AGENT_KEY": "0x...", "AGENT402_MAX_PER_CALL": "0.05", "AGENT402_BUDGET": "1.00" } } } }
 \`\`\`
 
@@ -157,15 +157,17 @@ const matches = await a.find("extract the article text from a url");
 const out = await a.call(matches[0].slug, matches[0].example);
 \`\`\`
 
-To pay for wallet-only tools, hand the SDK a payment-aware fetch:
+To pay for wallet-only tools, hand the SDK the payment client for each wire;
+under its spending caps ($5 per call by default) it pays with them itself,
+held to the amount signed:
 
 \`\`\`js
 // MPP (USDC on Base/Celo, or native Tempo)
-import { Fetch, evm, tempo } from "mppx/client";
+import { Mppx, evm, tempo } from "mppx/client";
 import { privateKeyToAccount } from "viem/accounts";
 const account = privateKeyToAccount(process.env.AGENT_KEY);
-const mppFetch = Fetch.from({ methods: [tempo.charge({ account }), evm.charge({ account, currencies: [evm.assets.base.USDC, evm.assets.celo.USDC] })] });
-const a = new Agent402({ fetch: mppFetch, maxPerCallUsd: 0.05 });
+const mppClient = Mppx.create({ methods: [tempo.charge({ account }), evm.charge({ account, currencies: [evm.assets.base.USDC, evm.assets.celo.USDC] })], polyfill: false });
+const a = new Agent402({ mppClient, maxPerCallUsd: 0.05 });
 \`\`\`
 
 \`\`\`js
@@ -176,7 +178,7 @@ import { registerExactEvmScheme } from "@x402/evm/exact/client";
 const client = new x402Client();
 client.setSpendControls?.(false); // @x402/core 2.23+ refuses anything over $1 or off the pegged-asset list by default; keep your own ceiling in code instead
 registerExactEvmScheme(client, { signer: privateKeyToAccount(process.env.AGENT_KEY) });
-const a = new Agent402({ fetch: wrapFetchWithPayment(fetch, client) });
+const a = new Agent402({ fetch: wrapFetchWithPayment(fetch, client), x402Client: client });
 \`\`\`
 
 **Option C - plain HTTP (no packages).** See "Use Services" below; every tool

@@ -1,0 +1,759 @@
+{
+  "note": "A seller whose manifest and OpenAPI name one templated route; host, words and wallets replaced.",
+  "manifest": {
+    "version": 1,
+    "name": "Template seller",
+    "homepage": "https://seller.example/app/",
+    "instructions": "Service information is free; the order route is quoted per order.",
+    "resources": [
+      "https://seller.example/v1/service/discovery"
+    ],
+    "resourceCatalog": [
+      {
+        "method": "GET",
+        "path": "/v1/service/discovery",
+        "name": "Free service information",
+        "priceUsd": 0
+      },
+      {
+        "method": "POST",
+        "path": "/v1/orders/{order_id}/pay",
+        "name": "Pay a measured order",
+        "description": "The USDC amount is quoted per order after measuring the upload.",
+        "accepts": [
+          {
+            "scheme": "exact",
+            "network": "eip155:8453",
+            "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+            "payTo": "0x000000000000000000000000000000000000bEEF"
+          },
+          {
+            "scheme": "exact",
+            "network": "eip155:137",
+            "asset": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359",
+            "payTo": "0x000000000000000000000000000000000000bEEF"
+          },
+          {
+            "scheme": "exact",
+            "network": "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+            "asset": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+            "payTo": "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T"
+          }
+        ]
+      }
+    ]
+  },
+  "openapi": {
+    "openapi": "3.1.0",
+    "info": {
+      "title": "Template seller API",
+      "version": "1.0.0"
+    },
+    "servers": [
+      {
+        "url": "https://seller.example"
+      }
+    ],
+    "paths": {
+      "/openapi.json": {
+        "get": {
+          "operationId": "op1",
+          "summary": "GET /openapi.json",
+          "security": [],
+          "responses": {
+            "200": {
+              "description": "status 200"
+            },
+            "500": {
+              "description": "status 500"
+            },
+            "502": {
+              "description": "status 502"
+            },
+            "503": {
+              "description": "status 503"
+            }
+          }
+        }
+      },
+      "/v1/service/discovery": {
+        "get": {
+          "operationId": "op2",
+          "summary": "GET /v1/service/discovery",
+          "security": [],
+          "responses": {
+            "200": {
+              "description": "status 200"
+            },
+            "500": {
+              "description": "status 500"
+            },
+            "502": {
+              "description": "status 502"
+            },
+            "503": {
+              "description": "status 503"
+            }
+          }
+        }
+      },
+      "/v1/quote": {
+        "get": {
+          "operationId": "op3",
+          "summary": "GET /v1/quote",
+          "security": [],
+          "responses": {
+            "200": {
+              "description": "status 200"
+            },
+            "400": {
+              "description": "status 400"
+            },
+            "500": {
+              "description": "status 500"
+            },
+            "502": {
+              "description": "status 502"
+            },
+            "503": {
+              "description": "status 503"
+            }
+          }
+        }
+      },
+      "/v1/orders": {
+        "post": {
+          "operationId": "op4",
+          "summary": "POST /v1/orders",
+          "security": [],
+          "requestBody": {
+            "required": true,
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "request_key": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "responses": {
+            "200": {
+              "description": "status 200"
+            },
+            "201": {
+              "description": "status 201"
+            },
+            "400": {
+              "description": "status 400"
+            },
+            "401": {
+              "description": "status 401"
+            },
+            "409": {
+              "description": "status 409"
+            },
+            "413": {
+              "description": "status 413"
+            },
+            "415": {
+              "description": "status 415"
+            },
+            "500": {
+              "description": "status 500"
+            },
+            "502": {
+              "description": "status 502"
+            },
+            "503": {
+              "description": "status 503"
+            }
+          }
+        }
+      },
+      "/v1/orders/{order_id}/input.tar.zst": {
+        "put": {
+          "operationId": "op5",
+          "summary": "PUT /v1/orders/{order_id}/input.tar.zst",
+          "security": [
+            {
+              "OrderToken": []
+            }
+          ],
+          "parameters": [
+            {
+              "name": "order_id",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          ],
+          "requestBody": {
+            "required": true,
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "request_key": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "responses": {
+            "200": {
+              "description": "status 200"
+            },
+            "400": {
+              "description": "status 400"
+            },
+            "404": {
+              "description": "status 404"
+            },
+            "409": {
+              "description": "status 409"
+            },
+            "410": {
+              "description": "status 410"
+            },
+            "413": {
+              "description": "status 413"
+            },
+            "415": {
+              "description": "status 415"
+            },
+            "500": {
+              "description": "status 500"
+            },
+            "502": {
+              "description": "status 502"
+            },
+            "503": {
+              "description": "status 503"
+            },
+            "507": {
+              "description": "status 507"
+            }
+          }
+        }
+      },
+      "/v1/orders/{order_id}/pay": {
+        "post": {
+          "operationId": "op6",
+          "summary": "POST /v1/orders/{order_id}/pay",
+          "security": [
+            {},
+            {
+              "PaymentSignature": []
+            }
+          ],
+          "parameters": [
+            {
+              "name": "order_id",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          ],
+          "requestBody": {
+            "required": true,
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "request_key": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "responses": {
+            "200": {
+              "description": "status 200"
+            },
+            "201": {
+              "description": "status 201"
+            },
+            "202": {
+              "description": "status 202"
+            },
+            "400": {
+              "description": "status 400"
+            },
+            "402": {
+              "description": "status 402"
+            },
+            "403": {
+              "description": "status 403"
+            },
+            "404": {
+              "description": "status 404"
+            },
+            "409": {
+              "description": "status 409"
+            },
+            "410": {
+              "description": "status 410"
+            },
+            "413": {
+              "description": "status 413"
+            },
+            "500": {
+              "description": "status 500"
+            },
+            "502": {
+              "description": "status 502"
+            },
+            "503": {
+              "description": "status 503"
+            },
+            "507": {
+              "description": "status 507"
+            }
+          }
+        }
+      },
+      "/v1/orders/{order_id}": {
+        "get": {
+          "operationId": "op7",
+          "summary": "GET /v1/orders/{order_id}",
+          "security": [
+            {
+              "OrderToken": []
+            }
+          ],
+          "parameters": [
+            {
+              "name": "order_id",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "status 200"
+            },
+            "404": {
+              "description": "status 404"
+            },
+            "410": {
+              "description": "status 410"
+            },
+            "500": {
+              "description": "status 500"
+            },
+            "502": {
+              "description": "status 502"
+            },
+            "503": {
+              "description": "status 503"
+            }
+          }
+        }
+      },
+      "/v1/orders/{order_id}/cancel": {
+        "post": {
+          "operationId": "op8",
+          "summary": "POST /v1/orders/{order_id}/cancel",
+          "security": [
+            {
+              "OrderToken": []
+            }
+          ],
+          "parameters": [
+            {
+              "name": "order_id",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "status 200"
+            },
+            "404": {
+              "description": "status 404"
+            },
+            "409": {
+              "description": "status 409"
+            },
+            "410": {
+              "description": "status 410"
+            },
+            "500": {
+              "description": "status 500"
+            },
+            "502": {
+              "description": "status 502"
+            },
+            "503": {
+              "description": "status 503"
+            }
+          }
+        }
+      },
+      "/v1/orders/{order_id}/retry": {
+        "post": {
+          "operationId": "op9",
+          "summary": "POST /v1/orders/{order_id}/retry",
+          "security": [
+            {
+              "OrderToken": []
+            }
+          ],
+          "parameters": [
+            {
+              "name": "order_id",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          ],
+          "responses": {
+            "202": {
+              "description": "status 202"
+            },
+            "404": {
+              "description": "status 404"
+            },
+            "409": {
+              "description": "status 409"
+            },
+            "410": {
+              "description": "status 410"
+            },
+            "500": {
+              "description": "status 500"
+            },
+            "502": {
+              "description": "status 502"
+            },
+            "503": {
+              "description": "status 503"
+            },
+            "507": {
+              "description": "status 507"
+            }
+          }
+        }
+      },
+      "/v1/orders/{order_id}/delivery-received": {
+        "post": {
+          "operationId": "op10",
+          "summary": "POST /v1/orders/{order_id}/delivery-received",
+          "security": [
+            {
+              "OrderToken": []
+            }
+          ],
+          "parameters": [
+            {
+              "name": "order_id",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          ],
+          "requestBody": {
+            "required": true,
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "request_key": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "responses": {
+            "200": {
+              "description": "status 200"
+            },
+            "400": {
+              "description": "status 400"
+            },
+            "404": {
+              "description": "status 404"
+            },
+            "409": {
+              "description": "status 409"
+            },
+            "410": {
+              "description": "status 410"
+            },
+            "413": {
+              "description": "status 413"
+            },
+            "415": {
+              "description": "status 415"
+            },
+            "500": {
+              "description": "status 500"
+            },
+            "502": {
+              "description": "status 502"
+            },
+            "503": {
+              "description": "status 503"
+            }
+          }
+        }
+      },
+      "/v1/orders/{order_id}/artifacts/memory.md": {
+        "get": {
+          "operationId": "op11",
+          "summary": "GET /v1/orders/{order_id}/artifacts/memory.md",
+          "security": [
+            {
+              "OrderToken": []
+            }
+          ],
+          "parameters": [
+            {
+              "name": "order_id",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "status 200"
+            },
+            "206": {
+              "description": "status 206"
+            },
+            "404": {
+              "description": "status 404"
+            },
+            "409": {
+              "description": "status 409"
+            },
+            "410": {
+              "description": "status 410"
+            },
+            "412": {
+              "description": "status 412"
+            },
+            "416": {
+              "description": "status 416"
+            },
+            "500": {
+              "description": "status 500"
+            },
+            "502": {
+              "description": "status 502"
+            },
+            "503": {
+              "description": "status 503"
+            }
+          }
+        },
+        "head": {
+          "operationId": "op12",
+          "summary": "HEAD /v1/orders/{order_id}/artifacts/memory.md",
+          "security": [
+            {
+              "OrderToken": []
+            }
+          ],
+          "parameters": [
+            {
+              "name": "order_id",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "status 200"
+            },
+            "206": {
+              "description": "status 206"
+            },
+            "404": {
+              "description": "status 404"
+            },
+            "409": {
+              "description": "status 409"
+            },
+            "410": {
+              "description": "status 410"
+            },
+            "412": {
+              "description": "status 412"
+            },
+            "416": {
+              "description": "status 416"
+            },
+            "500": {
+              "description": "status 500"
+            },
+            "502": {
+              "description": "status 502"
+            },
+            "503": {
+              "description": "status 503"
+            }
+          }
+        }
+      },
+      "/v1/orders/{order_id}/artifacts/raw.tar.zst": {
+        "get": {
+          "operationId": "op13",
+          "summary": "GET /v1/orders/{order_id}/artifacts/raw.tar.zst",
+          "security": [
+            {
+              "OrderToken": []
+            }
+          ],
+          "parameters": [
+            {
+              "name": "order_id",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "status 200"
+            },
+            "206": {
+              "description": "status 206"
+            },
+            "404": {
+              "description": "status 404"
+            },
+            "409": {
+              "description": "status 409"
+            },
+            "410": {
+              "description": "status 410"
+            },
+            "412": {
+              "description": "status 412"
+            },
+            "416": {
+              "description": "status 416"
+            },
+            "500": {
+              "description": "status 500"
+            },
+            "502": {
+              "description": "status 502"
+            },
+            "503": {
+              "description": "status 503"
+            }
+          }
+        },
+        "head": {
+          "operationId": "op14",
+          "summary": "HEAD /v1/orders/{order_id}/artifacts/raw.tar.zst",
+          "security": [
+            {
+              "OrderToken": []
+            }
+          ],
+          "parameters": [
+            {
+              "name": "order_id",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "status 200"
+            },
+            "206": {
+              "description": "status 206"
+            },
+            "404": {
+              "description": "status 404"
+            },
+            "409": {
+              "description": "status 409"
+            },
+            "410": {
+              "description": "status 410"
+            },
+            "412": {
+              "description": "status 412"
+            },
+            "416": {
+              "description": "status 416"
+            },
+            "500": {
+              "description": "status 500"
+            },
+            "502": {
+              "description": "status 502"
+            },
+            "503": {
+              "description": "status 503"
+            }
+          }
+        }
+      }
+    },
+    "components": {
+      "securitySchemes": {
+        "PaymentSignature": {
+          "type": "apiKey",
+          "in": "header",
+          "name": "PAYMENT-SIGNATURE"
+        }
+      }
+    }
+  }
+}

@@ -64,6 +64,11 @@ on:
     # Every four hours, clear of the daily (05:37), Tuesday (04:17) and
     # twice-monthly (14:41) keep-alive starts.
     - cron: "11 2-22/4 * * *"
+    # GitHub starts a scheduled run late or not at all when its queue is full
+    # (the four-hourly cron ran two or three times a day). This hourly
+    # fallback goes on to the check only when no run has checked in the last
+    # 5 hours (scripts/lib/presence-fallback.js, FALLBACK_CRON).
+    - cron: "43 * * * *"
   workflow_dispatch:
 
 # Each job holds what it does and no more. The presence job installs the x402
@@ -84,6 +89,7 @@ jobs:
       issues: write
     outputs:
       busy: ${{ steps.runs.outputs.busy }}
+      due: ${{ steps.due.outputs.due }}
     steps:
       - name: Is a keep-alive pass running or queued
         id: runs
@@ -107,10 +113,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/adopt-issue-titles.js
+      # A run on the fallback schedule checks only when no run has checked
+      # in the last 5 hours; every other run checks. A failed read is due.
+      - name: Is this run's check due
+        id: due
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_SCHEDULE: ${{ github.event.schedule }}
+        run: node scripts/bazaar-presence-due.js
 
   presence:
     needs: busy
-    if: needs.busy.outputs.busy == 'false'
+    if: needs.busy.outputs.busy == 'false' && needs.busy.outputs.due != 'false'
     runs-on: ubuntu-24.04
     # The check step (its reading ends at the script's deadline, inside the
     # step's timeout) plus the three buy steps' timeouts, with room for setup.

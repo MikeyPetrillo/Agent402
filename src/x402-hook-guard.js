@@ -65,6 +65,7 @@ export const HOOK_NAMES = Object.freeze({
   arcContractWalletGate: "arc-contract-wallet-gate",
   walletBlocklist: "wallet-blocklist",
   returningWallet: "returning-wallet",
+  cheaperRetry: "cheaper-retry",
   clientGone: "client-gone",
   settleSent: "settle-sent",
   settleDeadline: "settle-deadline-context",

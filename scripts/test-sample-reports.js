@@ -167,7 +167,10 @@ try {
     ok(served.calls.some(([u, m]) => u === "/api/buy" && m === "POST"), "the served-drawn page's buy box is wired (a submit asks /api/buy)");
     // Control: the same page as a client-drawn one (spinner, no data-rendered) draws the same markup.
     const client = await run(drawnPage.html, (app) => { app.removeAttribute("data-rendered"); app.innerHTML = '<div class="status"><span class="spin"></span></div>'; });
-    const norm = (h) => h.replace(/(January|February|March|April|May|June|July|August|September|October|November|December) \d{1,2}, \d{4}/g, "DATE");
+    // The server serves no style attribute: each one moves to data-style with a
+    // stylesheet rule of the same text (src/style-attributes.js), so a
+    // client-drawn style="..." reads as the same markup.
+    const norm = (h) => h.replace(/(January|February|March|April|May|June|July|August|September|October|November|December) \d{1,2}, \d{4}/g, "DATE").replace(/ style="/g, ' data-style="');
     ok(client.app.getAttribute("data-rendered") === null && client.app.querySelector(".rpt-title") && norm(client.app.innerHTML) === norm(drawnHtml), "the server's markup is the viewer's own: a client-drawn copy of the same record matches it");
   }
   const nf = await fetch(`${B}/reports/sample/not-a-product`);

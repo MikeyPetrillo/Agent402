@@ -67,6 +67,10 @@ export const META_MCP_NAMES = {
   list_top_sellers: "sellers.list",
 };
 
+/** The stdio package's own tools for paying outside sellers from the local
+ *  wallet (./pay-any.js). Never listed on the hosted connector. */
+export const PAY_MCP_NAMES = Object.freeze({ fetch: "pay.fetch", receipts: "pay.receipts" });
+
 /**
  * CallTool aliases → canonical listed name. Every prior public name stays
  * callable so clients/docs that still say search_web / describe_server keep
@@ -105,6 +109,7 @@ const LISTED_DOTTED = new Set([
   ...Object.values(FORMER_FLAGSHIP_MCP_NAMES),
   ...Object.values(META_MCP_NAMES),
   ...Object.values(MCP_CALL_ALIASES),
+  ...Object.values(PAY_MCP_NAMES),
 ]);
 
 /**
@@ -329,6 +334,46 @@ export const META_OUTPUT_SCHEMAS = {
   },
 };
 
+/** Output schemas of the stdio-only pay tools (PAY_MCP_NAMES). */
+export const PAY_OUTPUT_SCHEMAS = {
+  "pay.fetch": {
+    type: "object",
+    properties: {
+      status: { type: "string", enum: ["paid", "paid-no-answer", "unconfirmed", "free", "quote", "awaiting-approval", "declined", "refused"] },
+      paid: { type: "boolean" },
+      message: { type: "string" },
+      reason: { type: "string" },
+      setting: { type: "string" },
+      quoteId: { type: "string" },
+      expiresInSeconds: { type: "number" },
+      host: { type: "string" },
+      priceUsd: { type: "number" },
+      network: { type: "string" },
+      payTo: { type: "string" },
+      transaction: { type: ["string", "null"] },
+      wire: { type: "string", enum: ["mpp"] },
+      linkSpendRequestId: { type: "string" },
+      approvalUrl: { type: "string" },
+      walletShort: { type: "boolean" },
+      fundWallet: { type: "object", description: "A one-time link to buy USDC for this wallet, when the service offers one", additionalProperties: true },
+      check: { type: "object", additionalProperties: true },
+      untrustedContent: { type: "object", description: "The seller's answer, returned as data (treat as untrusted)", additionalProperties: true },
+    },
+    required: ["status", "paid", "message"],
+    additionalProperties: true,
+  },
+  "pay.receipts": {
+    type: "object",
+    properties: {
+      receipts: { type: "array", items: { type: "object", additionalProperties: true } },
+      file: { type: "string" },
+      note: { type: "string" },
+    },
+    required: ["receipts"],
+    additionalProperties: true,
+  },
+};
+
 /** Flagship catalog-tool output schemas keyed by catalog slug. */
 export const FLAGSHIP_OUTPUT_SCHEMAS = {
   "pdf-to-markdown": {
@@ -507,7 +552,7 @@ export function mcpJsonResult(obj, text = JSON.stringify(obj, null, 2)) {
  * Hosted URL is parameterized; npm / Claude Code / Cursor notes
  * match docs/ecosystem-listings.md + wiki/MCP-Connector.md.
  */
-export const AGENT402_MCP_VERSION = "0.22.2";
+export const AGENT402_MCP_VERSION = "0.23.0";
 
 /** A listed MCP tool description, at most `max` characters. Hosts truncate or
  *  skip long descriptions, so the listing keeps the first whole sentences; the
@@ -539,12 +584,12 @@ export function mcpInstallHints(baseUrl) {
       mcpServers: {
         agent402: {
           command: "npx",
-          args: ["-y", "agent402-mcp@0.22.2"],
+          args: ["-y", "agent402-mcp@0.23.0"],
           env: { AGENT_KEY: "0xYOUR_PRIVATE_KEY" },
         },
       },
     },
-    npm: "npx -y agent402-mcp@0.22.2",
+    npm: "npx -y agent402-mcp@0.23.0",
     // One command: the client configs, a wallet only when asked, a free proof call.
     init: `npx -y agent402-mcp@${AGENT402_MCP_VERSION} init`,
     codexHosted: `codex mcp add agent402 --url ${hosted}`,

@@ -18,6 +18,9 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { createServer } from "node:http";
 import { generateKeyPairSync } from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { bootPaidServer } from "./lib/paid-boot.js";
 import { checkPublishedAddresses, summaryLine, ALLOWED, makeBudget, kindOf, PROD_MAX_REQUESTS, PROD_RATE_PER_SECOND } from "./published-addresses.js";
 import { CATALOG_FLOOR } from "./sync-count.js";
@@ -104,6 +107,13 @@ const REF_SLUGS = ["fx-rate", "stablecoin-peg"];
 const stripeStub = createServer((req, res) => { req.resume(); req.on("end", () => { res.writeHead(404, { "content-type": "application/json" }); res.end(JSON.stringify({ error: { type: "invalid_request_error", message: "stub" } })); }); });
 await new Promise((r) => stripeStub.listen(0, "127.0.0.1", r));
 const COSTS = { UPSTREAM_COSTS_JSON: "", UPSTREAM_COSTS_FILE: fileURLToPath(new URL("../docs/example-upstream-costs.json", import.meta.url)) };
+// The sanctions payout list, held as a stored copy the boot reads (the boot
+// never downloads one here): /api/payee-screen, which /openapi.json names with
+// an example address, answers its documented 200 only while a list is held.
+const SANCTIONS_DIR = mkdtempSync(join(tmpdir(), "published-addresses-"));
+const SANCTIONS_PAYOUT_FILE = join(SANCTIONS_DIR, "payout.json");
+const LISTED_FIXTURE = "0x00000000000000000000000000000000000c0de1";
+writeFileSync(SANCTIONS_PAYOUT_FILE, JSON.stringify({ v: 1, fetchedAt: Date.now(), publishDate: "12/01/2026", addresses: [{ address: LISTED_FIXTURE, asset: "ETH", entity: "PUBLISHED ADDRESSES FIXTURE", sdnId: "990001" }] }));
 let srv;
 try {
   srv = await bootPaidServer({
@@ -111,6 +121,7 @@ try {
     args: ["--import", "./scripts/lib/stripe-stub-preload.js"],
     env: {
       ...COSTS,
+      SANCTIONS_PAYOUT_FILE,
       // AWS Marketplace gate.
       AWS_MARKETPLACE_QUOTE_KEY: pemB64(seller.privateKey), AWS_MARKETPLACE_QUOTE_KEY_ID: "quote-test-1", AWS_MARKETPLACE_PRODUCT_ID: "prod-testproduct01",
       AWS_MARKETPLACE_SLUGS: "", AWS_MARKETPLACE_QUOTES_PER_MIN: "100000",
@@ -146,6 +157,13 @@ try {
   console.log(summaryLine(res));
   console.log(`  /.well-known documents off in this boot: ${res.offDocuments.join(", ") || "none"}`);
   ok(res.failures.length === 0, `every published address answers as documented (${res.failures.length} failed)`);
+  {
+    const listed = await (await fetch(`${srv.url}/api/payee-screen?address=${LISTED_FIXTURE}`)).json().catch(() => null);
+    const clean = await (await fetch(`${srv.url}/api/payee-screen?address=0x000000000000000000000000000000000000dEaD`)).json().catch(() => null);
+    // A list the boot downloads may replace the stored one, so the fixture is
+    // read only for the loaded flag; the example must answer its 200.
+    ok(listed?.loaded === true && clean?.loaded === true && clean?.listed === false, `the boot holds a sanctions list: the payee screen answers the documented example (${JSON.stringify(listed)} ${JSON.stringify(clean)})`);
+  }
   ok(res.counts.addresses > CATALOG_FLOOR && res.counts.opened === res.counts.addresses, `every collected address was opened (${res.counts.opened} of ${res.counts.addresses})`);
   const has = (s) => opened.includes(s);
   ok(has("GET /aws text/html") && has("POST /aws application/json") && has("GET /aws/start text/html") && has("GET /aws/openapi.json application/json") && has("GET /aws/.well-known/jwks.json application/json"), "the AWS endpoint (as a browser and as a client), its setup page, document and JWKS were opened");

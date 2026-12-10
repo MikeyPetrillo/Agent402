@@ -29,6 +29,13 @@
 // push, while an unbumped README or a tarball that does not install fails there,
 // before the release finds it.
 //
+// A package that depends on a SIBLING (another package this publish job ships,
+// published before it: scripts/test-deploy-release-order.js pins the order) at
+// a version npm does not hold yet is installed together with that sibling's own
+// packed tarball, exactly what a buyer resolves once the release is out. Each
+// such sibling is named in the output. A dependency on a version that is
+// neither on npm nor the sibling's tree version still fails the install.
+//
 //   node scripts/test-package-audit.js            # every published package
 //   PACKAGE_AUDIT_DRY_RUN=1 node scripts/test-package-audit.js
 //   PACKAGE_AUDIT_ONLY=mcp,client node scripts/test-package-audit.js
@@ -37,7 +44,7 @@ import { mkdtempSync, rmSync, readFileSync, writeFileSync, existsSync } from "no
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { publishedPackageDirs } from "./lib/published-packages.js";
+import { publishedPackageDirs, siblingDependencyNames } from "./lib/published-packages.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 let pass = 0, fail = 0;
@@ -84,6 +91,65 @@ export function readAccepted(raw) {
 
 const npm = (args, opts = {}) => execFileSync("npm", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 << 20, ...opts });
 
+// Pack the package in `pkgDir` into `work` and install it into an empty host
+// directory with --ignore-scripts, the way a buyer's `npm i` resolves it. A
+// dependency on a sibling (`siblings`: name -> directory in this repo) whose
+// tree version npm does not hold yet (`published(name, version)` false) is
+// packed too and installed in the same command, as it will be on npm once the
+// publish job has shipped it; siblings of siblings likewise. Anything else
+// resolves from the registry alone, so a version that is neither on npm nor a
+// sibling's tree version fails here.
+export function buyerInstall(pkgDir, work, siblings, published) {
+  const pack = (dir) => join(work, npm(["pack", "--silent", "--pack-destination", work], { cwd: dir }).trim().split("\n").filter(Boolean).pop());
+  const tarballs = [pack(pkgDir)];
+  const siblingsUsed = [];
+  const seen = new Set();
+  const names = new Set(siblings.keys());
+  const queue = [JSON.parse(readFileSync(join(pkgDir, "package.json"), "utf8"))];
+  while (queue.length) {
+    const p = queue.shift();
+    seen.add(p.name);
+    for (const n of siblingDependencyNames(p, names)) {
+      if (seen.has(n)) continue;
+      seen.add(n);
+      const dir = siblings.get(n);
+      const sp = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
+      if (published(sp.name, sp.version)) continue;
+      tarballs.unshift(pack(dir));
+      siblingsUsed.push(`${sp.name}@${sp.version} (not on npm yet)`);
+      queue.push(sp);
+    }
+  }
+  const host = join(work, "host");
+  execFileSync("mkdir", ["-p", host]);
+  writeFileSync(join(host, "package.json"), JSON.stringify({ name: "a402-audit-host", private: true, version: "0.0.0" }));
+  let installed = false, installErr = "";
+  for (let attempt = 1; attempt <= 2 && !installed; attempt++) {
+    try {
+      npm(["install", "--ignore-scripts", "--no-audit", "--no-fund", "--silent", ...tarballs], { cwd: host });
+      installed = true;
+    } catch (e) { installErr = String(e?.stderr || e?.message || e).slice(-600); }
+  }
+  return { installed, installErr, siblingsUsed, host };
+}
+
+// Whether npm holds name@version. An unreachable registry throws, so it is
+// never read as "not published".
+const onNpmCache = new Map();
+function onNpm(name, version) {
+  const key = `${name}@${version}`;
+  if (onNpmCache.has(key)) return onNpmCache.get(key);
+  let held = false;
+  try { held = npm(["view", key, "version"]).trim() === version; }
+  catch (e) {
+    const why = String(e?.stderr || e?.message || e);
+    if (registryUnreachable(why)) throw e;
+    held = false;
+  }
+  onNpmCache.set(key, held);
+  return held;
+}
+
 const unread = [];
 
 async function main() {
@@ -126,6 +192,40 @@ async function main() {
   let dirs = publishedPackageDirs();
   ok(dirs.length >= 14 && ["mcp", "client", "openclaw", "tollbooth", "adapters/eliza"].every((d) => dirs.includes(d)),
     `the publish job's npm packages are read (${dirs.length}: ${dirs.join(", ")})`);
+  const siblings = new Map(dirs.map((d) => [JSON.parse(readFileSync(join(ROOT, d, "package.json"), "utf8")).name, join(ROOT, d)]));
+
+  // Controls of the buyer install, on fixture packages: a package with no
+  // sibling dependency installs alone; one on a sibling's tree version that
+  // npm does not hold is installed with that sibling's tarball and names it;
+  // a version that is neither on npm nor the sibling's tree version fails, and
+  // so does one on a package that is not a sibling at all.
+  {
+    const clientVersion = JSON.parse(readFileSync(join(ROOT, "client", "package.json"), "utf8")).version;
+    const fixtures = mkdtempSync(join(tmpdir(), "a402-pkg-audit-fixtures-"));
+    const fixture = (name, dependencies) => {
+      const d = join(fixtures, name);
+      execFileSync("mkdir", ["-p", d]);
+      writeFileSync(join(d, "package.json"), JSON.stringify({ name, version: "1.0.0", private: true, main: "index.js", ...(dependencies ? { dependencies } : {}) }));
+      writeFileSync(join(d, "index.js"), "module.exports = {};\n");
+      return d;
+    };
+    const run = (dir, sibs, published) => {
+      const work = mkdtempSync(join(fixtures, "work-"));
+      return buyerInstall(dir, work, sibs, published);
+    };
+    try {
+      const alone = run(fixture("a402-audit-fixture-alone"), siblings, onNpm);
+      ok(alone.installed && alone.siblingsUsed.length === 0, `control: a package with no sibling dependency installs alone${alone.installed ? "" : ` (${alone.installErr})`}`);
+      const withSib = run(fixture("a402-audit-fixture-on-client", { "agent402-client": clientVersion }), siblings, () => false);
+      ok(withSib.installed && withSib.siblingsUsed.length === 1 && withSib.siblingsUsed[0].startsWith(`agent402-client@${clientVersion} `),
+        `control: a dependency on a sibling's tree version npm does not hold installs with that sibling's tarball and names it (${withSib.siblingsUsed.join(", ") || withSib.installErr})`);
+      const beyond = run(fixture("a402-audit-fixture-beyond", { "agent402-client": ">=99.0.0" }), siblings, () => false);
+      ok(!beyond.installed && !registryUnreachable(beyond.installErr), "control: a sibling version that is neither on npm nor the sibling's tree version fails the install");
+      const stranger = run(fixture("a402-audit-fixture-stranger", { "agent402-client": "99.0.0" }), new Map(), () => false);
+      ok(!stranger.installed && stranger.siblingsUsed.length === 0 && !registryUnreachable(stranger.installErr), "control: a version not on npm, with no sibling to supply it, fails the install");
+    } finally { rmSync(fixtures, { recursive: true, force: true }); }
+  }
+
   const only = String(process.env.PACKAGE_AUDIT_ONLY || "").split(",").map((s) => s.trim()).filter(Boolean);
   if (only.length) {
     if (process.env.CI) { ok(false, "PACKAGE_AUDIT_ONLY narrows the run and is refused under CI"); return; }
@@ -138,21 +238,13 @@ async function main() {
     const label = `${pkg.name}@${pkg.version}`;
     const work = mkdtempSync(join(tmpdir(), "a402-pkg-audit-"));
     try {
-      // 1. Pack the tree's package and install it the way a consumer does.
-      const tgzName = npm(["pack", "--silent", "--pack-destination", work], { cwd: pkgDir }).trim().split("\n").filter(Boolean).pop();
-      const tgz = join(work, tgzName);
-      const host = join(work, "host");
-      execFileSync("mkdir", ["-p", host]);
-      writeFileSync(join(host, "package.json"), JSON.stringify({ name: "a402-audit-host", private: true, version: "0.0.0" }));
-      let installed = false, installErr = "";
-      for (let attempt = 1; attempt <= 2 && !installed; attempt++) {
-        try {
-          npm(["install", "--ignore-scripts", "--no-audit", "--no-fund", "--silent", tgz], { cwd: host });
-          installed = true;
-        } catch (e) { installErr = String(e?.stderr || e?.message || e).slice(-600); }
-      }
+      // 1. Pack the tree's package and install it the way a consumer does,
+      //    beside the packed tarball of every sibling it needs that npm does
+      //    not hold yet.
+      const { installed, installErr, siblingsUsed, host } = buyerInstall(pkgDir, work, siblings, onNpm);
+      const label2 = siblingsUsed.length ? ` with the sibling tarball${siblingsUsed.length > 1 ? "s" : ""} it needs before npm holds ${siblingsUsed.length > 1 ? "them" : "it"} (${siblingsUsed.join(", ")})` : "";
       if (!installed && registryUnreachable(installErr)) { unread.push(`${label}: install`); continue; }
-      ok(installed, `${label}: the packed tarball installs into an empty directory with --ignore-scripts${installed ? "" : ` (${installErr})`}`);
+      ok(installed, `${label}: the packed tarball installs into an empty directory with --ignore-scripts${label2}${installed ? "" : ` (${installErr})`}`);
       if (!installed) continue;
 
       // 2. npm audit of what the consumer got. Exit 1 means findings; the
@@ -195,6 +287,7 @@ async function main() {
       const same = existsSync(pubReadme) && existsSync(treeReadme) && readFileSync(pubReadme, "utf8") === readFileSync(treeReadme, "utf8");
       ok(same, `${label}: the README in the tree is the one published with ${pkg.version}${same ? "" : " (it changed after publishing: bump the patch version so npm shows it)"}`);
     } catch (e) {
+      if (registryUnreachable(String(e?.stderr || e?.message || e))) { unread.push(`${label}: sibling read`); continue; }
       ok(false, `${label}: ${String(e?.stderr || e?.message || e).slice(-600)}`);
     } finally {
       rmSync(work, { recursive: true, force: true });

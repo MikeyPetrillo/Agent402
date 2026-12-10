@@ -12,7 +12,10 @@
 
 /** A row status as the refund lookup names it: `blocked` reads `held`. */
 export function publicRefundStatus(status) {
-  return status === "blocked" ? "held" : status;
+  // A Lightning refund past its claim window (`unclaimed`) is still owed on
+  // our books (held as unclaimed property), so every public reader reads owed;
+  // the Lightning claim route says unclaimed where the buyer claims.
+  return status === "blocked" ? "held" : status === "unclaimed" ? "owed" : status;
 }
 
 const ANSWER_WORDS = new Set(["owed", "sending", "paid", "held", "remitted"]);

@@ -34,6 +34,7 @@ import { HOME_CRUMB, breadcrumbLd, setDecideLive } from "../ledger-chrome.js";
 import { ledgerIntegrationsPage } from "../ledger-integrations.js";
 import { ledgerPricingPage } from "../ledger-pricing.js";
 import { MANAGED_AGENTS_SLUG, managedAgentsListed, managedAgentsPage } from "../managed-agents-page.js";
+import { CODING_HARNESS_SLUGS, codingHarnessPage } from "../coding-harness-pages.js";
 import { marketsPage } from "../markets.js";
 import { faqPage } from "../pages.js";
 import { pressPage } from "../press-page.js";
@@ -284,6 +285,10 @@ app.get(`/integrations/${MANAGED_AGENTS_SLUG}`, (_req, res) => {
   if (!managedAgentsListed()) res.set("X-Robots-Tag", "noindex");
   htmlCache(res, 300, 900).send(managedAgentsPage(BASE_URL, CATALOG));
 });
+// Coding agents on the model provider's local proxy (src/coding-harness-pages.js): platform pages.
+for (const slug of CODING_HARNESS_SLUGS) {
+  app.get(`/integrations/${slug}`, (_req, res) => htmlCache(res, 300, 900).send(codingHarnessPage(BASE_URL, slug)));
+}
 // One page per published package (src/integration-pages.js); tool links resolve against CATALOG.
 app.get("/integrations/:slug", (req, res) => {
   const html = integrationPage(BASE_URL, String(req.params.slug || ""), CATALOG, guideTitles());

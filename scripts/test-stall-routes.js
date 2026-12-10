@@ -181,6 +181,14 @@ async function blockOf(fn) {
   gaps = null;
   return { value, ms: Math.round(ms), raw: Math.round(raw), gc: Math.round(gc) };
 }
+// What the process met while a hold was timed (process.resourceUsage deltas):
+// a page fault served from disk and a voluntary switch are waits the ours
+// clock counts (the thread was off the run queue), an involuntary switch is
+// the scheduler taking the core. A hold message carries them, so a long
+// reading says whether the time was the build's own work or a wait it met.
+const RU_FIELDS = [["majorPageFault", "major faults"], ["minorPageFault", "minor faults"], ["voluntaryContextSwitches", "voluntary switches"], ["involuntaryContextSwitches", "involuntary switches"], ["fsRead", "file reads"]];
+const ruDelta = (a, b) => Object.fromEntries(RU_FIELDS.map(([k]) => [k, (b[k] || 0) - (a[k] || 0)]));
+const ruNote = (d) => RU_FIELDS.map(([k, label]) => `${d[k]} ${label}`).join(", ");
 // The pin every loop-hold figure below is held to, in both sections.
 const heldUnder = (ms, limit) => ms < limit;
 
@@ -582,16 +590,18 @@ const { ctx } = buildRoutePerfFixture({ sellers: 5800, toolsTarget: 198_000, cac
     await new Promise((r) => setTimeout(r, 20));
     await new Promise((r) => setImmediate(r));
     gcPauses.length = 0;
+    const ru0 = process.resourceUsage();
     const b0 = x._routableRowBuildsForTest(), a = performance.now(), c = oursMs();
     x.routableSellerSummaries();
     const b = performance.now(), ours = oursMs() - c;
+    const ru = ruDelta(ru0, process.resourceUsage());
     await new Promise((r) => setTimeout(r, 50));
     let inGc = 0;
     for (const [s0, e0] of gcPauses) inGc += Math.max(0, Math.min(b, e0) - Math.max(a, s0));
-    timed.push({ net: Math.min(b - a, ours) - inGc, wall: b - a, gc: inGc, projected: x._routableRowBuildsForTest() - b0 });
+    timed.push({ net: Math.min(b - a, ours) - inGc, wall: b - a, gc: inGc, ru, projected: x._routableRowBuildsForTest() - b0 });
   }
   const least = Math.min(...timed.map((r) => r.net));
-  ok(timed.every((r) => r.projected === 3) && heldUnder(least, GAP_MS), `...and never held the loop past ${GAP_MS} ms (${GAP.note}) (least of three rebuilds ${least.toFixed(1)} ms ours; each ${timed.map((r) => `${r.net.toFixed(1)} ms ours of ${r.wall.toFixed(1)} ms wall, ${r.gc.toFixed(1)} ms collector`).join("; ")}; the counted rebuild's window: worst ${rebuilt.ms} ms ours, longest gap ${rebuilt.raw} ms)`);
+  ok(timed.every((r) => r.projected === 3) && heldUnder(least, GAP_MS), `...and never held the loop past ${GAP_MS} ms (${GAP.note}) (least of three rebuilds ${least.toFixed(1)} ms ours; each ${timed.map((r) => `${r.net.toFixed(1)} ms ours of ${r.wall.toFixed(1)} ms wall, ${r.gc.toFixed(1)} ms collector, ${ruNote(r.ru)}`).join("; ")}; the counted rebuild's window: worst ${rebuilt.ms} ms ours, longest gap ${rebuilt.raw} ms)`);
   cache.delete("https://stall-routes-new.example");
   cache.delete(upper);
   for (const o of timedKeys) cache.delete(o);

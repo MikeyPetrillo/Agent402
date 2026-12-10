@@ -30,7 +30,9 @@ import { firstCallAllowanceEnabled } from "./first-call-allowance.js";
 import { linkIdentityPerkEnabled } from "./link-identity.js";
 import { returningWalletEnabled, returningWalletDataHandling, WALLET_HINT_HEADER } from "./returning-wallet.js";
 import { upstreamKeyPrivacyItem, withUpstreamKeyDate } from "./upstream-key.js";
+import { sponsoredPrivacyItem, withSponsoredDate } from "./sponsored-listing-copy.js";
 import { lifetimeMs as priceWebhookLifetimeMs } from "./price-webhooks.js";
+import { onrampConfig } from "./onramp-session.js";
 import { COIN_ALERT_DAYS } from "./coin-alert-switch.js";
 import { directUpstreamPrivacyText, directUpstreamThirdPartyText, directUpstreamLocationText, withDirectUpstreamDate } from "./gateway-direct-upstream.js";
 import { taskRetentionPublic } from "./mcp-tasks.js";
@@ -168,7 +170,7 @@ export function privacyPage(baseUrl) {
 <section>
 <div class="pv-eyebrow">$ GET /privacy</div>
 <h1 class="pv-h1">Privacy policy</h1>
-<p class="pv-updated">Agent402 (agent402.tools) - last updated 2026-12-09.</p>
+<p class="pv-updated">Agent402 (agent402.tools) - last updated 2026-12-10.</p>
 <!--lg-top-->
 </section>
 
@@ -179,7 +181,8 @@ export function privacyPage(baseUrl) {
 you scrolled) and page load timings (web vitals), with your browser, user agent string, operating system,
 device type, screen and window size, browser language and time zone, the page address with any query
 string cut to its <code>utm_*</code> campaign parameters, and the address of the page that linked you here,
-cut the same way. When that page belongs to an AI assistant on a fixed list of sites, the counters (this one and
+cut the same way. On the home page it also notes which pay door you open (card, wallet or local install), by
+that name only. When that page belongs to an AI assistant on a fixed list of sites, the counters (this one and
 Google Analytics below) also note the assistant's name. It keeps nothing in your browser (no cookie, no storage, not even a per-visit id), so each
 page view stands alone; our server relays the
 events and forwards only their body and content type, so your IP address is not passed on to the
@@ -254,6 +257,21 @@ so every claim below is verifiable in code.</p>
     keyed hash of the address (never the address) on a stop list, kept for as long as job-done notices are offered so
     the stop lasts, and checked before every notice email; a nightly backup made in that time copies the list (see
     Backups below);</li>
+    <li id="payee-screen">an address sent to <code>/api/payee-screen</code> (the sanctions check our local install
+    makes before it pays another seller from your wallet) is read against the OFAC SDN list and not kept; the
+    answer is only whether it is listed, and nothing about who asked is stored beyond the in-memory rate limit;</li>
+    <li id="install-id">our local install (the <code>agent402-mcp</code> package) makes a random install id on your
+    computer, tied to no wallet, key, email or address, and sends it only to us, only with the seller checks it
+    makes before paying another seller. We never store the id itself: each check is counted in
+    our product analytics (PostHog) with the kind of check and a one-way digest of the id, never the seller looked
+    up, so we can tell whether an install is used on more than one day. Setting <code>AGENT402_TELEMETRY=off</code>
+    means the id is never made or sent. The record of payments that install makes stays on your computer;</li>
+${onrampConfig() !== null ? `<li id="onramp-session">when a payment our local install makes fails because its wallet holds too little, it sends
+    that wallet's public address to <code>/api/onramp-session</code>; we pass the address to Coinbase only to make a
+    one-time link to buy USDC for it, send Coinbase nothing else about you, and do not keep the address. What you enter
+    on Coinbase's page is covered by Coinbase's own privacy policy;</li>` : ""}
+    <li id="local-card">card payments you turn on in our local install run through your own Link account on your
+    computer, and no card or Link account detail reaches us;</li>
     <li>for a decision bought on <code>/api/decide</code>, we keep the task you describe, the plan we
     returned, the paying wallet and any feedback you report on its steps, for 30 days;</li>
     <li>a registration on <code>/api/price-webhook</code> keeps the URL you register, the tools it watches
@@ -353,10 +371,10 @@ so every claim below is verifiable in code.</p>
   Requests reach our server through Cloudflare, which adds headers locating the visitor from the IP address
   (country, region, city and approximate coordinates); we read only ${geoBlockOn ? `the country and the region, to
   refuse requests from the countries and regions we do not serve (see the terms)${modelRegions ? ", to leave out an AI model its provider does not offer there or refuse a call that needs it (counted by country, in memory only)" : ""}, ${personalWhereClause()}for the tax record each
-  sale keeps (see On-chain payments) and, for the analytics choice above, the country. Apart from that tax record${lightningAnyEnabled() ? " and a Lightning payment's record" : ""} we do not store or log any of them, with one exception: a request refused from a region
+  sale keeps (see On-chain payments) and, for the analytics choice above, the country. Apart from that tax record${lightningAnyEnabled() ? " and the record of a bitcoin payment over Lightning" : ""} we do not store or log any of them, with one exception: a request refused from a region
   under U.S. sanctions that carried a payment keeps the country or region code as the reason it was refused, in an
   hourly count, or, when it named a transfer already sent whose sender the chain shows, with that sender (see
-  Retention).` : modelRegions ? `the country and the region, to leave out an AI model its provider does not offer there or refuse a call that needs it (counted by country, in memory only), ${personalWhereClause()}for the tax record each sale keeps (see On-chain payments) and, for the analytics choice above, the country. Apart from that tax record${lightningAnyEnabled() ? " and a Lightning payment's record" : ""} we do not store or log them.` : `the country and the region, ${personalWhereClause()}for the tax record each sale keeps (see On-chain payments) and, for the analytics choice above, the country. Apart from that tax record${lightningAnyEnabled() ? " and a Lightning payment's record" : ""} we do not store or log them.`}
+  Retention).` : modelRegions ? `the country and the region, to leave out an AI model its provider does not offer there or refuse a call that needs it (counted by country, in memory only), ${personalWhereClause()}for the tax record each sale keeps (see On-chain payments) and, for the analytics choice above, the country. Apart from that tax record${lightningAnyEnabled() ? " and the record of a bitcoin payment over Lightning" : ""} we do not store or log them.` : `the country and the region, ${personalWhereClause()}for the tax record each sale keeps (see On-chain payments) and, for the analytics choice above, the country. Apart from that tax record${lightningAnyEnabled() ? " and the record of a bitcoin payment over Lightning" : ""} we do not store or log them.`}
   The tollbooth waitlist form is closed, and every record it collected has been deleted from our
   database; those records were never part of our offsite backups.</li>
   <li><b>AI gateway inputs.</b> Prompts and inputs sent to the <code>/v1</code> endpoints (chat in the
@@ -442,7 +460,9 @@ so every claim below is verifiable in code.</p>
   User-Agent; a call to a retired route carries the first word of the User-Agent, the host name of the
   Referer (no path or query) and which kind of payment header was present (not its value) - in a
   server-side analytics tool (PostHog). This is used to run
-  the service: reliability, abuse prevention, and knowing what sells. It does not include tool inputs,
+  the service: reliability, abuse prevention, and knowing what sells. A card credits purchase adds one event per step
+  (checkout started or refused, where it started, paid, a balance's first paid call) with the pack and its price
+  only: no email, key or address. It does not include tool inputs,
   prompts, outputs, cookies, or browser fingerprints, with these exceptions: a tool call can carry a keyed
   hash of one declared input field (for example the ticker), so repeat use is countable without the value;
   a refused payment carries the resource URL the payment names and a coarse balance bucket for the paying
@@ -490,7 +510,7 @@ ${walletSignInOn ? `  <li id="wallet-sign-in"><b>Wallet sign-in.</b> You can sig
   review. We keep, for ${AWS_UNANSWERED_KEEP_DAYS} days, each AWS
   payment that bought no answer (the payment id, the tool, the times, the status, the attempts left and the list
   price), so it can be reviewed and adjusted through AWS.</li>
-` : ""}${upstreamKeyPrivacyItem()}  <li><b>Payment metadata.</b> Beyond what the payment protocol needs to verify and settle a payment, our
+` : ""}${upstreamKeyPrivacyItem()}${sponsoredPrivacyItem()}  <li><b>Payment metadata.</b> Beyond what the payment protocol needs to verify and settle a payment, our
   code reads these fields of a payment: the signed payer wallet address (already public on-chain), the
   scheme and network it settles on, the optional <code>payment-identifier</code> (used as an idempotency key
   and kept with the cached answer for up to ${Math.round(IDEM_TTL_MS / 60000)} minutes),${walletHint ? ` the wallet address a request names in the
@@ -697,7 +717,8 @@ us, we keep a private record for a person to review: the route, the paying walle
 address the request came from, the time, the settlement transaction if any, and the request's text and any
 link it named (no image or other media is kept). The record is kept for one year, or one year from a report
 we make, and the wallet on a reported record is blocked. Requests
-and abuse reports: <a href="mailto:help@agent402.tools">help@agent402.tools</a>.</p>
+and abuse reports: <a href="mailto:help@agent402.tools">help@agent402.tools</a>. Report child sexual exploitation to
+<a href="mailto:safety@agent402.tools">safety@agent402.tools</a>.</p>
 
 <h2 id="contact">Operator &amp; contact</h2>
 <p>Agent402.Tools is operated by <strong><a href="https://havok.holdings" rel="noopener">${LEGAL_ENTITY_NAME}</a></strong> (formerly ${FORMER_LEGAL_NAME}). Contact: <a href="mailto:help@agent402.tools">help@agent402.tools</a>,
@@ -723,5 +744,5 @@ ${ledgerFooterCompact()}`;
   ]);
   const page = body.replace("<!--lg-top-->", `${summary}\n${legalJumpList(body)}`);
 
-  return ledgerShell({ title, description, canonical, baseUrl, activePath: "/privacy", extraCss: extraCss + LEGAL_SUMMARY_CSS, body: withRepresentativesDate(withUpstreamKeyDate(withDirectUpstreamDate(withPublicIndexDate(withCreditsSalesDate(page))))) });
+  return ledgerShell({ title, description, canonical, baseUrl, activePath: "/privacy", extraCss: extraCss + LEGAL_SUMMARY_CSS, body: withSponsoredDate(withRepresentativesDate(withUpstreamKeyDate(withDirectUpstreamDate(withPublicIndexDate(withCreditsSalesDate(page)))))) });
 }

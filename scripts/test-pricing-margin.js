@@ -477,6 +477,20 @@ const SQL_WORST_CASE_BOUND = 0.87;
       ok(cost <= SQL_WORST_CASE_BOUND * packPrice + 1e-12, `${p.slug} pack: ${SQL_QUERY_BUDGET} queries plus a settlement keep at least 13% of its bundle price: ${cost <= SQL_WORST_CASE_BOUND * packPrice + 1e-12 ? "PASS" : "FAIL"}`);
       table.push({ tier: p.slug, price: packPrice, worst: cost, model: `${SQL_QUERY_BUDGET} queries (one onchain-sql step)` });
     }
+    // onchain-sql-lean sends one query at most (no recovery, no retry, no day
+    // windows) and is held to the shared MARGIN, and to the meter markup over
+    // its worst case, like any other route.
+    if (Number.isFinite(settle)) {
+      const leanPrice = priceOf("onchain-sql-lean");
+      const leanCost = rate + settle;
+      const markup = meterMarkup();
+      ok(Number.isFinite(leanPrice) && leanPrice > 0 && leanPrice < sqlPrice, "onchain-sql-lean: a list price under onchain-sql's");
+      const inShare = leanCost <= MARGIN * leanPrice + 1e-12;
+      ok(inShare, `onchain-sql-lean: one query plus a settlement within the margin share of the list price: ${inShare ? "PASS" : "FAIL"}`);
+      const marked = markup == null || leanCost * markup <= leanPrice + 1e-12;
+      ok(marked, `onchain-sql-lean: one query plus a settlement at the meter markup within the list price: ${marked ? "PASS" : "FAIL"}`);
+      table.push({ tier: "onchain-sql-lean", price: leanPrice, worst: leanCost, model: "1 query (query service)" });
+    }
   }
 }
 

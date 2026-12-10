@@ -38,7 +38,9 @@ agent402Tools(opts?: {
   slugs?: string[];       // exactly these tool slugs instead of the default set
   fullCatalog?: boolean;  // every catalog tool instead of the default set (opt-in)
   freeOnly?: boolean;     // only compute-payable tools; default true for slugs and fullCatalog lists
-  fetch?: typeof fetch;   // an @x402/fetch-wrapped fetch; only needed for wallet-only tools
+  fetch?: typeof fetch;   // an @x402/fetch-wrapped fetch for wallet-only tools over x402, passed with x402Client
+  x402Client?: x402Client; // the @x402/core client that fetch wraps, so the spending caps hold to what it signs (needed for x402 payments while a cap is set)
+  mppClient?: Mppx;        // an mppx client (or a signer with createCredential): MPP charges paid inside the caps (needed for MPP payments while a cap is set)
 }): Promise<{
   tools: <framework-shape>;
   execute: (name, args) => Promise<unknown>;   // pays under the hood
@@ -48,21 +50,22 @@ agent402Tools(opts?: {
 
 `agent402-function-calling` names this function `agent402Toolkit`; the other packages name it `agent402Tools`.
 
-With `freeOnly: true` (the default for a `slugs` or `fullCatalog` list), a wallet-only slug in `slugs` (such as `extract` or `render`) is filtered out, so list compute-payable tools there, or pass `freeOnly: false` with a paying `fetch`. A standalone `agent402Execute({ baseUrl, fetch })` is also exported if you built your tool list a different way and just want the payment-aware executor.
+With `freeOnly: true` (the default for a `slugs` or `fullCatalog` list), a wallet-only slug in `slugs` (such as `extract` or `render`) is filtered out, so list compute-payable tools there, or pass `freeOnly: false` with a paying `fetch` and its `x402Client`, or an `mppClient` (an mppx client, for MPP). A standalone `agent402Execute({ baseUrl, fetch, x402Client, mppClient })` is also exported if you built your tool list a different way and just want the payment-aware executor.
 
 **Meta tools** (`agent402-stream-tools`, `agent402-structured-tools`, `agent402-dev-kit-tools`, `agent402-runner-tools`) register four tools instead of one per slug: `agent402_find` (resolve a task to a catalog tool), `agent402_route` (the cross-seller router), `agent402_call` (call any tool by slug, paying underneath) and `agent402_about` (the service manifest). The model picks the slug at run time:
 
 ```ts
 agent402Tools(opts?: {
   baseUrl?: string;       // default "https://agent402.tools"
-  fetch?: typeof fetch;   // an @x402/fetch-wrapped fetch; only needed for wallet-only tools
-  x402Client?: x402Client; // recommended: the @x402/core client that fetch wraps, so the spending caps hold to what it signs
+  fetch?: typeof fetch;   // an @x402/fetch-wrapped fetch for wallet-only tools over x402, passed with x402Client
+  x402Client?: x402Client; // the @x402/core client that fetch wraps, so the spending caps hold to what it signs (needed for x402 payments while a cap is set)
+  mppClient?: Mppx;        // an mppx client (or a signer with createCredential): MPP charges paid inside the caps (needed for MPP payments while a cap is set)
   maxPerCallUsd?: number | "off"; // ceiling on one paid call (default 5; 0 or "off" turns it off)
   dailyLimitUsd?: number; // opt-in rolling 24-hour total for paid calls
 }): Promise<<framework-shape>>   // the tools themselves: an object keyed by name (AI SDK) or an array
 ```
 
-The meta-tool adapters hold every paid call to their spending caps (`maxPerCallUsd` is set by default). Passing `x402Client` beside `fetch` (recommended) holds the caps to the amount signed. Without it, as with a plain payment fetch or an `mppx` fetch, they hold to the amount the call's 402 quotes: its dearest payment option, x402 accepts and MPP challenges alike, checked before the payment fetch runs, and a quote over the caps, or one with an option that cannot be priced, is refused with `code: "SPENDING_LIMIT"`. `maxPerCallUsd: "off"` (or `0`) with no `dailyLimitUsd` turns the caps off.
+The meta-tool adapters hold every paid call to their spending caps (`maxPerCallUsd` is set by default). Under a cap they pay themselves, over their own fetch: an x402 offer through `x402Client` (the `@x402/core` client) and an MPP charge through `mppClient` (an `mppx` client, or any signer with `createCredential(response)`), each held to the amount signed; the MPP charge is checked against what the caps leave before the signer runs, so a push-mode signer is called only for a charge within what the caps leave. A capped call is not handed to the payment `fetch`, so a fetch that pays both wires cannot pay an MPP charge outside the caps. A 402 with no signer for it is refused before any payment is sent, with `code: "SPENDING_LIMIT"` and `reason` `"x402-client-required"`, `"mpp-client-required"` or `"payment-client-required"` (both), and a message that names exactly what to pass. `maxPerCallUsd: "off"` (or `0`) with no `dailyLimitUsd` turns the caps off, and the payment fetch then pays as is.
 
 `agent402ToolSpecs(opts)` returns the same four entries as framework-agnostic specs (plain JSON Schema plus an `execute`).
 
@@ -89,7 +92,7 @@ import { agent402Toolkit } from "agent402-function-calling";
 
 const openai = new OpenAI();
 // web search, then a cited answer: both paid per call through payFetch (above)
-const { tools, execute } = await agent402Toolkit({ slugs: ["search", "answer"], freeOnly: false, fetch: payFetch });
+const { tools, execute } = await agent402Toolkit({ slugs: ["search", "answer"], freeOnly: false, fetch: payFetch, x402Client: client });
 
 const messages = [{ role: "user", content: "Search the web for x402 payment protocol adoption, then answer with citations: what is the x402 payment protocol?" }];
 for (let turn = 0; turn < 4; turn++) {
@@ -119,7 +122,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { agent402Tools } from "agent402-messages-tools";
 
 const anthropic = new Anthropic();
-const { tools, execute } = await agent402Tools({ slugs: ["search", "answer"], freeOnly: false, fetch: payFetch });
+const { tools, execute } = await agent402Tools({ slugs: ["search", "answer"], freeOnly: false, fetch: payFetch, x402Client: client });
 
 const messages = [{ role: "user", content: "Search the web for x402 payment protocol adoption, then answer with citations: what is the x402 payment protocol?" }];
 for (let turn = 0; turn < 4; turn++) {
@@ -173,7 +176,7 @@ import { agent } from "@llamaindex/workflow";
 import { openai } from "@llamaindex/openai";
 import { agent402Tools } from "agent402-function-tools";
 
-const { tools } = await agent402Tools({ slugs: ["search", "answer"], freeOnly: false, fetch: payFetch });
+const { tools } = await agent402Tools({ slugs: ["search", "answer"], freeOnly: false, fetch: payFetch, x402Client: client });
 const myAgent = agent({ tools, llm: openai({ model: "gpt-6-luna" }) });
 const res = await myAgent.run("Search the web for x402 payment protocol adoption, then answer with citations: what is the x402 payment protocol?");
 ```
@@ -196,7 +199,7 @@ const worker = await agent402Worker({ walletKey: process.env.AGENT402_WALLET_KEY
 const agent = new GameAgent(process.env.GAME_API_KEY, { name: "Researcher", goal: "Answer with live web data", description: "Finds and runs Agent402 tools", workers: [worker] });
 ```
 
-Four catalog functions, `agent402_search`, `agent402_find`, `agent402_call` and `agent402_about`, plus one function per flagship tool the server lists. Free-tier tools run by proof-of-work with no key; wallet-only tools are paid over x402 in USDC from a fresh spending key made for the agent alone and holding a small balance, under a $5 per-call ceiling by default (checked on the payment that is signed) and the optional daily ceiling. Works with the GAME framework; Agent402 is not affiliated with or endorsed by Virtuals Protocol. The Python SDK (`game-sdk`) gets the same functions from the PyPI package: `pip install "agent402-worker-functions[game]"`, then `agent402_worker_config()` in an `Agent`'s `workers`, paying wallet-only tools through an `x402_fetch` you pass in. Its ceilings hold to the signed amount when you pass `x402_client`, the x402 client that `x402_fetch` signs with (recommended), and otherwise to the amount each call's 402 quotes, checked before `x402_fetch` runs (`max_per_call_usd=0` with no `daily_limit_usd` turns the ceilings off).
+Four catalog functions, `agent402_search`, `agent402_find`, `agent402_call` and `agent402_about`, plus one function per flagship tool the server lists. Free-tier tools run by proof-of-work with no key; wallet-only tools are paid over x402 in USDC from a fresh spending key made for the agent alone and holding a small balance, under a $5 per-call ceiling by default (checked on the payment that is signed) and the optional daily ceiling. Works with the GAME framework; Agent402 is not affiliated with or endorsed by Virtuals Protocol. The Python SDK (`game-sdk`) gets the same functions from the PyPI package: `pip install "agent402-worker-functions[game]"`, then `agent402_worker_config()` in an `Agent`'s `workers`, paying wallet-only tools through an `x402_fetch` you pass in. Its ceilings hold to the signed amount when you pass `x402_client` (the x402 SDK client, for x402) and `mpp_client` (an MPP signer, for MPP); under a ceiling `x402_fetch` is never used, and a 402 with no signer for it is refused before any payment is sent, naming what to pass (`max_per_call_usd=0` with no `daily_limit_usd` turns the ceilings off).
 
 ## Coinbase AgentKit
 
@@ -216,7 +219,7 @@ Three actions: `agent402_find` (free discovery), `agent402_call` (pays: proof-of
 import { Agent } from "@strands-agents/sdk";
 import { agent402Tools } from "agent402-agent-loop-tools";
 
-const { tools } = await agent402Tools({ slugs: ["search", "answer"], freeOnly: false, fetch: payFetch });
+const { tools } = await agent402Tools({ slugs: ["search", "answer"], freeOnly: false, fetch: payFetch, x402Client: client });
 const agent = new Agent({ tools });
 const res = await agent.invoke("Search the web for x402 payment protocol adoption, then answer with citations: what is the x402 payment protocol?");
 ```

@@ -59,6 +59,10 @@ export const PAGE_SOURCES = {
   "/integrations/agentcore": ["src/agentcore-page.js"],
   "/aws/start": ["src/aws-start-page.js", "src/aws-listing.js"],
   "/integrations/claude-managed-agents": ["src/managed-agents-page.js"],
+  "/integrations/claude-code": ["src/coding-harness-pages.js"],
+  "/integrations/codex-cli": ["src/coding-harness-pages.js"],
+  "/integrations/aider": ["src/coding-harness-pages.js"],
+  "/integrations/opencode": ["src/coding-harness-pages.js"],
   "/pricing": ["src/ledger-pricing.js"],
   "/changelog": ["src/changelog.js"],
   "/changelog/archive": ["src/changelog.js"],
@@ -72,6 +76,8 @@ export const PAGE_SOURCES = {
   "/weather": ["src/weather-page.js"],
   "/agentic-finance": ["src/agentic-finance.js"],
   "/x402-test": ["src/x402-test-page.js"],
+  "/free-tools": ["src/free-tool-pages.js"],
+  "/x402-stats": ["src/x402-stats-page.js"],
   "/markets": ["src/markets.js"],
   "/decide": ["src/decide-page.js"],
   "/security": ["src/security-page.js"],
@@ -121,6 +127,7 @@ export const FAMILY_SOURCES = [
   ["/integrations/", ["src/integration-pages.js"]],
   ["/guides/", ["src/guides.js"]],
   ["/skills/", ["src/skills.js"]],
+  ["/free-tools/", ["src/free-tool-pages.js", "assets/js/free-tool.js"]],
 ];
 
 /** Modules whose text every skill pack page (/skills/<slug>) renders beside
@@ -134,7 +141,7 @@ export const PACK_PAGE_MODULES = ["src/skill-page-copy.js"];
  *  published date is that module's first commit, their modified date the
  *  page's lastmod. Family entries (blog, guides, learn, integrations, skill
  *  packs) are dated one by one in the table's `entries`. */
-export const ARTICLE_PAGES = ["/what-is-x402", "/what-is-mpp", "/agentic-finance", "/x402-test", "/docs", "/integrations/agentcore", "/integrations/claude-managed-agents", "/pay-per-call-api", "/paid-mcp-tools", "/compare", "/insider-trades-api", "/crypto-history-stats-api"];
+export const ARTICLE_PAGES = ["/what-is-x402", "/what-is-mpp", "/agentic-finance", "/x402-test", "/docs", "/integrations/agentcore", "/integrations/claude-managed-agents", "/integrations/claude-code", "/integrations/codex-cli", "/integrations/aider", "/integrations/opencode", "/pay-per-call-api", "/paid-mcp-tools", "/compare", "/insider-trades-api", "/crypto-history-stats-api"];
 /** The module whose first commit dates each article page. */
 export function articleSourceFiles() {
   return [...new Set(ARTICLE_PAGES.map((p) => (PAGE_SOURCES[p] || [])[0]).filter(Boolean))].sort();

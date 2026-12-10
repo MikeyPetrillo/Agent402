@@ -570,7 +570,7 @@ import { monitorsPage, monitorThanksPage } from "./monitors-page.js";
 import { createManageLinkHandler, createManageOpenHandler, createFreshLinkHandler, subManageMessage, reportManageMessage, manageExpiryAt } from "./monitor-manage-link.js";
 import { insiderPage, fundPage, dossierPage, hubPage, loadTeaser, normalizeTicker, normalizeManagerSlug, isSeededTicker, seededManager, programmaticThinReady } from "./programmatic-pages.js";
 import { createMonitorScheduler } from "./monitor-scheduler.js";
-import { createCredits, sellablePacks } from "./credits.js";
+import { createCredits, sellablePacks, CREDIT_PACKS } from "./credits.js";
 import { callsLeft as creditsCallsLeft, offeredPackCoverage, setCoverageReadiness } from "./credits-coverage.js";
 import { openAiRoutes } from "./tools/openai-upstream.js";
 import { creditsPage, creditsThanksPage } from "./credits-page.js";
@@ -632,7 +632,10 @@ import { nonEvmPayerFromRequest } from "./non-evm-payer.js";
 import { captureServerException } from "./posthog-observability.js";
 import { webBotAuthEnabled, createWebBotAuth } from "./web-bot-auth.js";
 import { configureWalletSignIn, mountWalletSignIn, resolveRouteIdentity, memoryScopeOf } from "./wallet-sign-in.js";
-import { initPostHog, capturePostHogWrongMethod, capturePostHogToolError, capturePostHogToolCall, telemetryKeyOf, capturePostHogDiscovery, capturePostHogPaywall, capturePostHogPowChallenge, capturePostHogSettlement, capturePostHogChargedFailure, capturePostHogSettleFailed, capturePostHogToolGone, toolGoneSourceOf, capturePostHogHumanFunnel, shutdownPostHog, posthogEnabled } from "./posthog.js";
+import { initPostHog, capturePostHogWrongMethod, capturePostHogToolError, capturePostHogToolCall, telemetryKeyOf, capturePostHogDiscovery, capturePostHogPaywall, capturePostHogPowChallenge, capturePostHogSettlement, capturePostHogChargedFailure, capturePostHogSettleFailed, capturePostHogToolGone, toolGoneSourceOf, capturePostHogHumanFunnel, capturePostHogCardFunnel, capturePostHogPayerCheck, setKnownCreditPacks, shutdownPostHog, posthogEnabled } from "./posthog.js";
+import { createPayeeScreenRoute, PAYEE_SCREEN_PATH } from "./payee-screen.js";
+import { createOnrampSessionRoute, onrampConfig, ONRAMP_SESSION_PATH } from "./onramp-session.js";
+import { notePayerCheck } from "./payer-checks.js";
 import { analyticsPage } from "./analytics-page.js";
 import { operatorPage, operatorLoginPage } from "./operator.js";
 import { privacyPage } from "./privacy.js";
@@ -651,6 +654,8 @@ import { howToPayPage } from "./how-to-pay.js";
 import { speechPage } from "./speech-page.js";
 import { agenticFinancePage } from "./agentic-finance.js";
 import { x402TestPage } from "./x402-test-page.js";
+import { FREE_TOOLS_PATH, X402_TESTER_PATH, freeToolPage, freeToolsIndexPage, x402TesterPage } from "./free-tool-pages.js";
+import { X402_STATS_PATH, x402StatsPage } from "./x402-stats-page.js";
 import { securityPage } from "./security-page.js";
 import { accessibilityPage } from "./accessibility-page.js";
 import { trustPage } from "./trust-page.js";
@@ -698,12 +703,19 @@ import { agentsMd, frontDoor402Json, AGENTS_MD_PATH } from "./front-door.js";
 import { createMcpMppLoopback } from "./mcp-mpp.js";
 import { connectorWires } from "./connector-pay.js";
 import { serviceManifest, reliabilityReport, settlementFacilitatorsPublic } from "./discovery.js";
+import { initOwnershipProofs, ownershipProofsServed } from "./ownership-proofs.js";
+import { applyHeroLeads } from "./hero-descriptions.js";
 import { mppMethodsSummary } from "./mpp-offers.js";
 import { meteredSkip } from "./metered-slugs.js";
 import { runSelfCheck, createSelfCheckRoute } from "./selfcheck.js";
 import { installEgressMeter, egressReport, setEgressOutcomeObserver } from "./egress-meter.js";
 import { acpFeed, acpManifest } from "./acp.js";
-import { findTools, findRelatedSellers, markWeakMatches, markMissRows } from "./find.js";
+import { findTools, findRelatedSellers, markWeakMatches, markMissRows, FIND_TOP_MAX } from "./find.js";
+import { sponsoredListingsEnabled, createSponsorStore, sponsoredEnvelope, sponsoredOptOut, sponsorableRefusal, parseCampaign, claimSponsoredFirstCall, finishSponsoredFirstCall, sponsoredReport, SPONSORED_POLICY_PATH, ADVERTISING_TERMS_PATH } from "./sponsored-listing.js";
+import { fundCampaignBudget, undoCampaignBudget, closeCampaignBudget, voidDisputedBudgetOwed } from "./sponsored-budget.js";
+import { domainPublishesRecord } from "./sponsored-domain.js";
+import { sponsoredPayerVerified } from "./charge-waiver.js";
+import { sponsoredPolicyPage, advertisingTermsPage } from "./sponsored-listing-copy.js";
 import { windowOf as payerOriginWindow, ourPayers, splitSalesByOrigin, MAX_DAYS as PAYER_ORIGIN_MAX_DAYS } from "./payer-origin.js";
 import { ownWalletMatch } from "./own-wallets.js";
 import { isRouterCallSlug, recordRouterCall, routerCallStore, routerCallsReport, windowOf as routerCallsWindow, MAX_DAYS as ROUTER_CALLS_MAX_DAYS } from "./router-calls.js";
@@ -721,7 +733,7 @@ import { stopCrawlParse, crawlParseStatus } from "./crawl-parse.js";
 import { discoveryKeptPrevious } from "./x402-index.js";
 import { readOriginMarker } from "./x402-index.js";
 import { createOwnerProof, createOwnerDetailRoute, OWNER_DETAIL_PATH, MARKER_READ_TIMEOUT_MS } from "./seller-owner-proof.js";
-import { allPayToOriginsAsync, allPayToPricesAsync, indexMemoryFigures, indexSnapshot, indexSnapshotAsync, warmStartSnapshot, indexCacheVersion, crawlInProgress, sellerDetail, sellerEntry, routableSellerSummaries, routeQueryAsync, startCrawler, validateOriginInput, registerOrigin, allIndexedToolsAsync, indexRowsReady, warmRoutableSellerSummaries, indexedToolCategoriesAsync, configureListingsStore, bazaarQualityEntries, bazaarQualityFor, indexWarmStartInProgress, indexReadiness, directoryReadiness, quoteIsStale, priceDisagreesWithOrigin, networksNeedLiveVerify, looksLikeListingInjection, screenSellerDetailForServe, crawlToolsByOrigin, listSuccessions, revokeSuccession, quoteProbeStatsSnapshot, removeOrigin, removalPreview, restoreOrigin, listRemovedOrigins, isRemovedOrigin, REMOVED_ORIGIN_ERROR, brokenListingsSummary, brokenListingsStatus, sellerEntriesForReputation, sellerEntryByKey, sellerLookupBlock, warmSellerLookup } from "./x402-index.js";
+import { ecosystemMarket, allPayToOriginsAsync, allPayToPricesAsync, indexMemoryFigures, indexSnapshot, indexSnapshotAsync, warmStartSnapshot, indexCacheVersion, crawlInProgress, sellerDetail, sellerEntry, routableSellerSummaries, routeQueryAsync, startCrawler, validateOriginInput, registerOrigin, allIndexedToolsAsync, indexRowsReady, warmRoutableSellerSummaries, indexedToolCategoriesAsync, configureListingsStore, bazaarQualityEntries, bazaarQualityFor, indexWarmStartInProgress, indexReadiness, directoryReadiness, quoteIsStale, priceDisagreesWithOrigin, networksNeedLiveVerify, looksLikeListingInjection, screenSellerDetailForServe, crawlToolsByOrigin, listSuccessions, revokeSuccession, quoteProbeStatsSnapshot, removeOrigin, removalPreview, restoreOrigin, listRemovedOrigins, isRemovedOrigin, REMOVED_ORIGIN_ERROR, brokenListingsSummary, brokenListingsStatus, sellerEntriesForReputation, sellerEntryByKey, sellerLookupBlock, warmSellerLookup } from "./x402-index.js";
 import { reputationStatus, startSellerReputation, sellerReputation, sellerDeliveryRoutes, reputationSummaryOf, toolReputationSummaryOf, sellerReputationDetail, reputationVersion, TOOL_REPUTATION_SUMMARY_LEGEND, requestRecheck, pendingRecheckOrigins, noteOurSideIssue, reputationEnabled, REPUTATION_INTERVAL_MS, RECHECK_PATH } from "./seller-reputation.js";
 import { setCrawlRecheckSource, setOurSideIssueHook, setOurSideControl } from "./x402-index.js";
 import { ourSideControlUrls, readOurSideControl } from "./our-side-control.js";
@@ -730,6 +742,7 @@ import { partialFields, clampFields } from "./partial-answer.js";
 import { crawlSwitch } from "./crawl-switch.js";
 import { startMppCrawler, registerMppOrigin, validateOriginInput as validateMppOriginInput, mppIndexSnapshot, mppIndexServed } from "./mpp-index.js";
 import { serveSellerRow } from "./listing-text.js";
+import { sellerNoteJsonMiddleware, sellerNotedAnswer } from "./seller-note.js";
 import { startMppLeaderboard, mppLeaderboardSnapshot } from "./mpp-leaderboard.js";
 import { addBoardRefreshQuietCheck, boardRefreshStatus } from "./board-refresh-slots.js";
 import { tempoSelfRecipient, tempoDiscoveryInfo, tempoEnabled, tempoSettlementMode, tempoRefusalProblem } from "./mpp-tempo.js";
@@ -904,6 +917,7 @@ import { OFFICIAL_SITE_TOOLS } from "./tools/official-site-kit.js";
 import { WEATHER_HAZARD_TOOLS } from "./tools/weather-hazard-kit.js";
 import { WEATHER_REPORT_TOOLS } from "./tools/weather-report-kit.js";
 import { BUNDLE_TOOLS } from "./tools/bundle-kit.js";
+import { SIGNAL_FEED_TOOLS } from "./tools/signal-feed-kit.js";
 import { errorCodeField } from "./stable-error-code.js";
 import { wholesaleIndex, wholesaleFamily, WHOLESALE_FAMILIES, WHOLESALE_WINDOW_HOURS } from "./wholesale.js";
 import * as analyticsDbModule from "./analytics-db.js";
@@ -945,6 +959,7 @@ import { IMAGE_GEN_TOOLS, imageModerationStats, TIERS as IMAGE_GEN_TIERS } from 
 import { TTS_TOOLS, elevenLabsBreakerState } from "./tools/tts-kit.js";
 // Translate-and-speak: composes the chat gateway and the tts kit in-process (src/tools/dub-kit.js).
 import { DUB_TOOLS } from "./tools/dub-kit.js";
+import { VIDEO_JOIN_TOOLS } from "./tools/video-join-kit.js";
 // Redact, then chat: redact's patterns, then the chat gateway in-process (src/tools/redact-chat-kit.js).
 import { REDACT_CHAT_TOOLS } from "./tools/redact-chat-kit.js";
 import { OFFICE_TOOLS } from "./tools/office-kit.js";
@@ -958,12 +973,15 @@ const SOLANA_INTEL_TOOLS = solanaIntelToolsEnabled();
 // The token brief's safety and holder facts are RugCheck reads, so it is
 // listed under the same switch.
 const TOKEN_BRIEF_TOOLS = rugcheckEnabled() ? TOKEN_BRIEF_TOOLS_ALL : [];
-import { SANCTIONS_TOOLS, startSanctionsRefresh, startSanctionsPayoutStore, sanctionsStatus, sanctionsHealth } from "./tools/sanctions-kit.js";
-import { IMAGES_FAST_TOOLS } from "./tools/llm-images-fast-kit.js";
+import { SANCTIONS_TOOLS, startSanctionsRefresh, startSanctionsPayoutStore, sanctionsStatus, sanctionsHealth, sanctionsAddressListed } from "./tools/sanctions-kit.js";
+import { IMAGES_FAST_TOOLS, clipRouteWorstUsd } from "./tools/llm-images-fast-kit.js";
+import { configureCheaperRetry, attachRetryOffer } from "./cheaper-retry.js";
 import { settleFirstSlugs, settleFirstCountedSlugs } from "./settle-first-tools.js";
 import { ALCHEMY_DATA_TOOLS } from "./tools/alchemy-data-kit.js";
 import { TOKEN_TRADERS_TOOLS } from "./tools/token-traders-kit.js";
 import { WALLET_PORTFOLIO_TOOLS } from "./tools/wallet-portfolio-kit.js";
+import { COMPANY_REGISTRY_TOOLS } from "./tools/company-registry-kit.js";
+import { NAMED_ENTITY_TOOLS } from "./tools/named-entities-kit.js";
 import { CRYPTO_MARKETS_TOOLS } from "./tools/crypto-markets-kit.js";
 import { ATTEST_TOOLS, setIdentityBoundSlugs } from "./tools/attest-kit.js";
 import { CRYPTO_SCREENS_TOOLS } from "./tools/crypto-screens-kit.js";
@@ -980,6 +998,7 @@ import { noteRouteAnswer, noteRoutePurchase } from "./route-conversion.js";
 import { upstreamBudgetStatus, startUpstreamBudgetSync } from "./upstream-budgets.js";
 import { flushUpstreamCallDays, upstreamCallDaysReport } from "./upstream-call-days.js";
 import { flushAnswerUsage } from "./answer-usage.js";
+import { flushCreditsOps } from "./credits-ops-counts.js";
 import { hardCapStatus, startHardCapSync } from "./upstream-hard-caps.js";
 import { b2bEnrichEnabled } from "./tools/b2b-enrich-kit.js";
 const X_DATA_TOOLS_ENABLED = xDataEnabled() ? X_DATA_TOOLS : [];
@@ -1037,7 +1056,7 @@ import { ledgerPricingPage } from "./ledger-pricing.js";
 import { revenueSnapshot, revenueLiveStatus, revenueWarmupEnabled, withFreshRecent, revenueApiHandlers, revenuePage, railThroughput, stellarRail, stellarActivity, algorandRail, algorandActivity, evmActivity, solanaActivity, solanaActivityView, solanaActivityStatus, robinhoodActivity, baseActivityViaSql, evmActivityStatus, recentWindowStatus, EVM as EVM_CHAINS, rpcCall, getJsonAcross, ALGORAND_INDEXER_BASES, OUR_EVM_WALLETS, OUR_SOLANA_WALLETS, OUR_STELLAR_WALLETS, OUR_ALGORAND_WALLETS } from "./revenue-live.js";
 import { stellarPage, stellarSellers } from "./stellar-page.js";
 import { algorandPage, algorandSellers } from "./algorand-page.js";
-import { CHAIN_PAGES, marketSellers, marketOperatorCount, marketPage, marketPageAsync, marketPanelHtml, sellerViewBusyPage, catalogPayableOn, setChainPageFactsReader } from "./market-page.js";
+import { CHAIN_PAGES, marketSellers, marketOperatorCount, marketPage, marketPageAsync, marketPanelHtml, sellerViewBusyPage, catalogPayableOn, setChainPageFactsReader, setReputationKeyReader } from "./market-page.js";
 import { sellPage } from "./sell.js";
 import { recordSellerVerification, sellerVerificationStatus } from "./seller-verification.js";
 import { setPayerDustFloorUsd, externalPaymentEventsForAsync, startRevenueLedger, ledgerRecent, ledgerNewestOwn, ledgerSummary, ledgerSummaryAsync, ledgerBuyerRepeat7, ledgerDailyAsync, ledgerBuyersDaily, ledgerBuyersWeekly, ledgerBuyersMonthly, ledgerBuyerConcentration, ledgerBuyerConcentrationIn, buyerDayCounts, ledgerBuyerRetention, ledgerSyncState } from "./revenue-ledger.js";
@@ -1085,7 +1104,7 @@ import { spend as sharedSpend, refund as sharedRefund, sharedLimitEnabled } from
 import { x402SalesWindow, operatorSalesByToolAsync, operatorSalesByWalletAsync } from "./sales-ledger.js";
 import { createCardReversalHooks } from "./card-reversal-hooks.js";
 import { isOwnCreditsKey } from "./own-sales.js";
-import { topExternalPayersAsync, payerPaidDays, externalReturnRateAsync, answerDigestWindow, recordSale, relabelCreditsTax, externalSalesForSlugs, salesSummary, salesSummaryAsync, salesBySourceAsync, externalByNetwork, externalByNetworkAsync, salesLedgerReady, externalTempoPayments, lightningSales, lightningDailyRevenue, mppSales, cardSales, markCardChargeReversed, markCardDisputeClosed, decideSales, SWEEP_DISTINCT_TOOLS_PER_DAY, mppTxHashes, txFromPaymentResponse, tempoDailyRevenue, tempoDailyRecordingSince, proofFeed, externalDailyRevenue, feedbackByTool, badFeedback, mppLedgerRows, mppAgentsWeekly, mppAgentsThisWeek as mppAgentsThisWeekCount, salesLedgerFlush, salesCohorts, returningBuyersAsync, funnelLedgerAsync, FUNNEL_MAX_DAYS, payerHasPaidSale, salesLedgerLoaded, firstPaidSaleAfterAsync, scoreboardLedgerAsync, buyerScorecardAsync, firstRecordedTs, amendPrivateRailSaleNet, privateRailSaleCount, payerHasPrivateRailSale, privateRailSlugWindow, saleRepeatStats, salesLedgerFilePath, markAwsSalesInternal, awsMarkRequestOf, awsSalesPage } from "./sales-ledger.js";
+import { topExternalPayersAsync, payerPaidDays, externalReturnRateAsync, steadyExternalPayersAsync, answerDigestWindow, recordSale, relabelCreditsTax, externalSalesForSlugs, salesSummary, salesSummaryAsync, salesBySourceAsync, externalByNetwork, externalByNetworkAsync, salesLedgerReady, externalTempoPayments, lightningSales, lightningDailyRevenue, mppSales, cardSales, markCardChargeReversed, markCardDisputeClosed, decideSales, SWEEP_DISTINCT_TOOLS_PER_DAY, mppTxHashes, txFromPaymentResponse, tempoDailyRevenue, tempoDailyRecordingSince, proofFeed, externalDailyRevenue, feedbackByTool, badFeedback, mppLedgerRows, mppAgentsWeekly, mppAgentsThisWeek as mppAgentsThisWeekCount, salesLedgerFlush, salesCohorts, returningBuyersAsync, funnelLedgerAsync, FUNNEL_MAX_DAYS, payerHasPaidSale, salesLedgerLoaded, firstPaidSaleAfterAsync, scoreboardLedgerAsync, buyerScorecardAsync, firstRecordedTs, amendPrivateRailSaleNet, privateRailSaleCount, payerHasPrivateRailSale, privateRailSlugWindow, saleRepeatStats, salesLedgerFilePath, markAwsSalesInternal, awsMarkRequestOf, awsSalesPage, payerSalesOfTool } from "./sales-ledger.js";
 import { correctServerLedger, summaryOf as saleRepeatsSummary } from "./sale-repeats-correction.js";
 import { createScorecard, scorecardBody, scorecardPage, sampleOk as scorecardSampleOk, scorecardNetworkKey, SCORECARD_MONTHS, SCORECARD_MIN_GROUP, SCORECARD_SAMPLES, scorecardPublishesTx } from "./scorecard.js";
 import { reconcileSettlements } from "./settlement-reconcile.js";
@@ -1113,7 +1132,7 @@ const JUDGE_TOOLS_ENABLED = judgeEnabled() ? JUDGE_TOOLS : [];
 // status probe's mark) or a payer that is one of our wallets. Stats only.
 const decideOwnTraffic = (req) => isSyntheticRequest(req) || isOwnWallet(payerFromRequest(req)) || isOwnWallet(req?.mppTempoSender);
 const DECIDE_TOOLS_ENABLED = decideEnabled() && decideLedger() ? buildDecideTools({ getCatalog: () => CATALOG, ledger: decideLedger(), isOwnTraffic: decideOwnTraffic }) : [];
-const ALL_KIT = [...KIT, ...KIT2, ...SEARCH_TOOLS, ...PDF_TOOLS, ...PDF_SUMMARIZE_TOOLS, ...SUMMARIZE_TOOLS, ...SECOND_OPINION_TOOLS, ...IMAGE_DESCRIBE_TOOLS, ...DEMAND_TOOLS, ...MEDIA_TOOLS, ...BROWSER_MEASURE_TOOLS, ...BROWSER_SESSION_TOOLS, ...GOV_TOOLS, ...OCR_TOOLS, ...AGENT_TOOLS, ...BARCODE_TOOLS, ...DATA_TOOLS, ...HOLIDAY_TOOLS, ...VALIDATE_MORE_TOOLS, ...IMAGE_TOOLS, ...X402_TOOLS, ...B20_TOOLS, ...UTIL_TOOLS, ...API_TOOLS, ...MACRO_TOOLS, ...EDGAR_TOOLS, ...FINANCE_TOOLS, ...CRYPTO_TOOLS, ...NETWORK_TOOLS, ...NETWORK_TOOLS2, ...DOMAIN_AVAILABILITY_TOOLS, ...HTML_TOOLS, ...COMPRESSION_TOOLS, ...STATS_TOOLS, ...FORECAST_TOOLS, ...FINANCE_MATH_TOOLS, ...CHAIN_TOOLS, ...CONTRACT_TOOLS, ...ENRICH_TOOLS, ...LICENSED_MEDIA_TOOLS, ...LAUNCH_CHECK_TOOLS, ...OFFICIAL_SITE_TOOLS, ...WEB_TOOLS, ...PRICE_FEED_TOOLS, ...DEX_TOOLS, ...STOCK_TOKEN_TOOLS, ...PREDICTION_MARKET_TOOLS, ...MEV_AND_L2_TOOLS, ...ONCHAIN_IDENTITY_TOOLS, ...NFT_MARKET_TOOLS, ...WEATHER_TOOLS, ...WEATHER_PROBABILITY_TOOLS, ...WEATHER_PLAN_TOOLS, ...WEATHER_ENERGY_TOOLS, ...WEATHER_HAZARD_TOOLS, ...WEATHER_REPORT_TOOLS, ...WEATHER_CALC_TOOLS, ...DATE_TIME_TOOLS, ...PARSE_TOOLS, ...TEXT_ANALYSIS_TOOLS, ...VALIDATION_TOOLS, ...CRYPTO_HASH_TOOLS, ...CALENDAR_TOOLS, ...LLM_TOOLS, ...GATEWAY_TOOLS_ENABLED, ...RESEARCH_DEEP_TOOLS, ...DOSSIER_TOOLS, ...FUND_TOOLS, ...DOMAIN_AUDIT_TOOLS, ...RECALL_TOOLS, ...CONTRACTOR_TOOLS, ...IPO_TOOLS, ...INSIDER_TOOLS, ...TOKEN_RISK_TOOLS, ...TOKEN_SAFETY_TOOLS, ...IMAGE_GEN_TOOLS, ...TTS_TOOLS, ...STT_TOOLS, ...EMBED_TOOLS, ...MODERATE_TOOLS, ...CDP_TOOLS, ...USAGE_TOOLS, ...AUDIT_TOOLS, ...CAPTCHA_TOOLS, ...SQL_GUARD_TOOLS, ...ACTION_GATE_TOOLS, ...DERIVATIVES_TOOLS, ...SOLANA_INTEL_TOOLS, ...X_DATA_TOOLS_ENABLED, ...B2B_ENRICH_TOOLS_ENABLED, ...CRAWL_TOOLS, ...CRYPTO_SIGNALS_TOOLS, ...CRYPTO_SCREENS_TOOLS, ...LENDING_TOOLS, ...CVE_TOOLS, ...MCP_PACKAGE_TOOLS, ...CRYPTO_MARKETS_TOOLS, ...ALCHEMY_DATA_TOOLS, ...TOKEN_TRADERS_TOOLS, ...WALLET_PORTFOLIO_TOOLS, ...IMAGES_FAST_TOOLS, ...TOKEN_BRIEF_TOOLS, ...TICKER_PACK_TOOLS, ...FILING_WATCH_TOOLS, ...LLM_CONTEXT_TOOLS, ...LINKEDIN_TOOLS, ...ATTEST_TOOLS, ...SANCTIONS_TOOLS, ...FEEDBACK_TOOLS, ...PRICE_WEBHOOK_TOOLS, ...COIN_ALERT_TOOLS, ...CHAIN_RPC_TOOLS, ...JUDGE_TOOLS_ENABLED, ...LOOP_GATE_TOOLS, ...DECIDE_TOOLS_ENABLED, ...PAGE_CHANGE_TOOLS, ...EMAIL_GUARD_TOOLS, ...DUB_TOOLS, ...REDACT_CHAT_TOOLS, ...OFFICE_TOOLS, ...SITE_FROM_DATA_TOOLS, ...BUNDLE_TOOLS, ...CRAWL_LARGE_TOOLS, ...upstreamKeyFixtureTools()];
+const ALL_KIT = [...KIT, ...KIT2, ...SEARCH_TOOLS, ...PDF_TOOLS, ...PDF_SUMMARIZE_TOOLS, ...SUMMARIZE_TOOLS, ...SECOND_OPINION_TOOLS, ...IMAGE_DESCRIBE_TOOLS, ...DEMAND_TOOLS, ...MEDIA_TOOLS, ...BROWSER_MEASURE_TOOLS, ...BROWSER_SESSION_TOOLS, ...GOV_TOOLS, ...OCR_TOOLS, ...AGENT_TOOLS, ...BARCODE_TOOLS, ...DATA_TOOLS, ...HOLIDAY_TOOLS, ...VALIDATE_MORE_TOOLS, ...IMAGE_TOOLS, ...X402_TOOLS, ...B20_TOOLS, ...UTIL_TOOLS, ...API_TOOLS, ...MACRO_TOOLS, ...EDGAR_TOOLS, ...FINANCE_TOOLS, ...CRYPTO_TOOLS, ...NETWORK_TOOLS, ...NETWORK_TOOLS2, ...DOMAIN_AVAILABILITY_TOOLS, ...HTML_TOOLS, ...COMPRESSION_TOOLS, ...STATS_TOOLS, ...FORECAST_TOOLS, ...FINANCE_MATH_TOOLS, ...CHAIN_TOOLS, ...CONTRACT_TOOLS, ...ENRICH_TOOLS, ...LICENSED_MEDIA_TOOLS, ...LAUNCH_CHECK_TOOLS, ...OFFICIAL_SITE_TOOLS, ...WEB_TOOLS, ...PRICE_FEED_TOOLS, ...DEX_TOOLS, ...STOCK_TOKEN_TOOLS, ...PREDICTION_MARKET_TOOLS, ...MEV_AND_L2_TOOLS, ...ONCHAIN_IDENTITY_TOOLS, ...NFT_MARKET_TOOLS, ...WEATHER_TOOLS, ...WEATHER_PROBABILITY_TOOLS, ...WEATHER_PLAN_TOOLS, ...WEATHER_ENERGY_TOOLS, ...WEATHER_HAZARD_TOOLS, ...WEATHER_REPORT_TOOLS, ...WEATHER_CALC_TOOLS, ...DATE_TIME_TOOLS, ...PARSE_TOOLS, ...TEXT_ANALYSIS_TOOLS, ...VALIDATION_TOOLS, ...CRYPTO_HASH_TOOLS, ...CALENDAR_TOOLS, ...LLM_TOOLS, ...GATEWAY_TOOLS_ENABLED, ...RESEARCH_DEEP_TOOLS, ...DOSSIER_TOOLS, ...FUND_TOOLS, ...DOMAIN_AUDIT_TOOLS, ...RECALL_TOOLS, ...CONTRACTOR_TOOLS, ...IPO_TOOLS, ...INSIDER_TOOLS, ...TOKEN_RISK_TOOLS, ...TOKEN_SAFETY_TOOLS, ...IMAGE_GEN_TOOLS, ...TTS_TOOLS, ...STT_TOOLS, ...EMBED_TOOLS, ...MODERATE_TOOLS, ...CDP_TOOLS, ...USAGE_TOOLS, ...AUDIT_TOOLS, ...CAPTCHA_TOOLS, ...SQL_GUARD_TOOLS, ...ACTION_GATE_TOOLS, ...DERIVATIVES_TOOLS, ...SOLANA_INTEL_TOOLS, ...X_DATA_TOOLS_ENABLED, ...B2B_ENRICH_TOOLS_ENABLED, ...CRAWL_TOOLS, ...CRYPTO_SIGNALS_TOOLS, ...CRYPTO_SCREENS_TOOLS, ...LENDING_TOOLS, ...CVE_TOOLS, ...MCP_PACKAGE_TOOLS, ...CRYPTO_MARKETS_TOOLS, ...ALCHEMY_DATA_TOOLS, ...TOKEN_TRADERS_TOOLS, ...WALLET_PORTFOLIO_TOOLS, ...COMPANY_REGISTRY_TOOLS, ...NAMED_ENTITY_TOOLS, ...IMAGES_FAST_TOOLS, ...TOKEN_BRIEF_TOOLS, ...TICKER_PACK_TOOLS, ...FILING_WATCH_TOOLS, ...LLM_CONTEXT_TOOLS, ...LINKEDIN_TOOLS, ...ATTEST_TOOLS, ...SANCTIONS_TOOLS, ...FEEDBACK_TOOLS, ...PRICE_WEBHOOK_TOOLS, ...COIN_ALERT_TOOLS, ...CHAIN_RPC_TOOLS, ...JUDGE_TOOLS_ENABLED, ...LOOP_GATE_TOOLS, ...DECIDE_TOOLS_ENABLED, ...PAGE_CHANGE_TOOLS, ...EMAIL_GUARD_TOOLS, ...DUB_TOOLS, ...VIDEO_JOIN_TOOLS, ...REDACT_CHAT_TOOLS, ...OFFICE_TOOLS, ...SITE_FROM_DATA_TOOLS, ...BUNDLE_TOOLS, ...SIGNAL_FEED_TOOLS, ...CRAWL_LARGE_TOOLS, ...upstreamKeyFixtureTools()];
 // House style on every report tier's output (agents, card buyers, monitors
 // all reach the same handler object): no em or en dashes in what a person
 // reads. Wrapped in place so _premiumHandlers below sees the wrapped one.
@@ -1130,7 +1149,7 @@ const ALL_KIT = [...KIT, ...KIT2, ...SEARCH_TOOLS, ...PDF_TOOLS, ...PDF_SUMMARIZ
 const MODEL_BACKED_KITS = [
   ...JUDGE_TOOLS,   // model-backed whether or not the key is set, so the claim is never wrong
   ...LOOP_GATE_TOOLS,                       // the loop gate sells the same judgment (its code-only stops are still a model-backed route)
-  ...LLM_TOOLS, ...GATEWAY_TOOLS_ENABLED, ...IMAGE_GEN_TOOLS, ...IMAGES_FAST_TOOLS, ...TTS_TOOLS, ...DUB_TOOLS, ...REDACT_CHAT_TOOLS, ...STT_TOOLS,
+  ...LLM_TOOLS, ...GATEWAY_TOOLS_ENABLED, ...IMAGE_GEN_TOOLS, ...IMAGES_FAST_TOOLS, ...TTS_TOOLS, ...DUB_TOOLS, ...VIDEO_JOIN_TOOLS, ...REDACT_CHAT_TOOLS, ...STT_TOOLS,
   ...EMBED_TOOLS, ...MODERATE_TOOLS, ...PDF_SUMMARIZE_TOOLS, ...SUMMARIZE_TOOLS, ...SECOND_OPINION_TOOLS, ...IMAGE_DESCRIBE_TOOLS,
   ...RESEARCH_DEEP_TOOLS, ...DOSSIER_TOOLS, ...FUND_TOOLS, ...DOMAIN_AUDIT_TOOLS, ...RECALL_TOOLS, ...CONTRACTOR_TOOLS,
   ...INSIDER_TOOLS, ...TOKEN_RISK_TOOLS, ...TOKEN_BRIEF_TOOLS, ...TICKER_PACK_TOOLS, ...FILING_WATCH_TOOLS,
@@ -1209,6 +1228,7 @@ import { JUDGE_TOOLS, judgeEnabled } from "./tools/judge-kit.js";
 import { judgeTimingReport } from "./judge-timing.js";
 import { returningWalletEnabled, returningWalletOfferMiddleware, returningWalletStatus, configureReturningWallet } from "./returning-wallet.js";
 import { linkAttestationIntake } from "./link-identity.js";
+import { creditsKeyIntake, creditsKeyFromText } from "./credits-key-intake.js";
 import { upstreamKeyIntake, upstreamKeyTransport, upstreamKeyBound, upstreamKeyGate, upstreamKeyOtherRailRefusal, upstreamKeyListed, upstreamKeyStatus, upstreamKeyApplies, upstreamKeyPriceUsd, configureUpstreamKeys } from "./upstream-key.js";
 import { LOOP_GATE_TOOLS } from "./tools/loop-gate-kit.js";
 
@@ -1257,7 +1277,7 @@ import { withBudgetCeiling } from "./upstream-deadline.js";
 import { settleBreakerOtherLane } from "./gateway-settle-breaker.js";
 import { PAID_QUOTE_TRUST_MINUTES } from "./paid-quote-trust.js";
 import { createTempoPushDebts, startTempoHeldClaimSweep, tempoLedgerPayerPending, whenTempoLedgerPayerKnown } from "./tempo-push-debts.js";
-import { refundLedgerBackend, recordRefundOwed, claimRefundForSend, markRefundPaid, releaseStuckSend, refundByEvidence, refundsByTransaction, refundByEvidenceFresh, voidOwedOnClaim, voidOwedOnResend, noteResendAnswerSent, voidOwedForServe, reopenHeldClaim, renoteVoidRefund, renoteOwedRefund, promoteOwedToHangup, restateOwedAsHandlerFailure, receiptProvesCharge, listRefunds, refundAlarmStatus, overdueLightningEvidence, refundTotals, refundsCreatedBetween, refundLedgerFlush, owedRowsCreatedBy } from "./refund-ledger.js";
+import { refundLedgerBackend, recordRefundOwed, claimRefundForSend, markRefundPaid, releaseStuckSend, refundByEvidence, refundsByTransaction, refundByEvidenceFresh, voidOwedOnClaim, voidOwedOnResend, noteResendAnswerSent, voidOwedForServe, reopenHeldClaim, renoteVoidRefund, renoteOwedRefund, promoteOwedToHangup, restateOwedAsHandlerFailure, receiptProvesCharge, listRefunds, refundAlarmStatus, overdueLightningEvidence, lightningPastClaim, markRefundUnclaimed, reopenUnclaimedRefund, refundTotals, refundsCreatedBetween, refundLedgerFlush, owedRowsCreatedBy } from "./refund-ledger.js";
 import { recordRefundOwedVerdict } from "./refund-ledger.js";
 import { refundsOwedWord } from "./refunds-owed-word.js";
 import { lastReportCutoff, unclaimedReportWordShared } from "./refund-dormancy.js";
@@ -3018,6 +3038,10 @@ for (const def of Object.values(CATALOG)) {
   const asyncProfile = asyncProfileOf(def);
   if (asyncProfile) def.asyncProfile = Object.freeze({ ...asyncProfile, basisSeconds: estimateBasisSeconds(asyncProfile) });
 }
+// The hero tools' opening words (src/hero-descriptions.js): the noun a buyer
+// searches for and a "Use when" line, added in front of the description
+// before any surface reads it.
+applyHeroLeads(Object.values(CATALOG));
 // Captured output examples (src/tool-output-examples.js): a real paid answer
 // from the weekly catalog buy fills in a tool's published output example ONLY
 // where its definition has none; a hand-written example is never overwritten.
@@ -3329,10 +3353,20 @@ app.use(stripMcpMarker);
 // strip above reads its own header by name only, and the compact-header
 // hook mounted before it reads nothing until a 402's head is written.
 app.use(upstreamKeyIntake());
+// Every JSON answer that carries an outside seller's own words (a
+// `sellerProvided` envelope on any row) states the fixed note once, at its top
+// level, as `sellerProvidedNote` (src/seller-note.js withSellerNote,
+// scripts/test-seller-provided-envelope.js);
+// each envelope keeps `untrusted: true` and no note of its own.
+app.use(sellerNoteJsonMiddleware());
 // A Link agent attestation token (Authorization: PrivateToken) leaves the
 // request next while LINK_IDENTITY_PERK is on, before any payment gate reads
 // Authorization as its credential (src/link-identity.js). Off, nothing moves.
 app.use(linkAttestationIntake());
+// A credits key sent with stray whitespace or quotes around it is rewritten
+// to its one canonical header next, so every reader below judges the same
+// key (src/credits-key-intake.js); any other Authorization is left as sent.
+app.use(creditsKeyIntake());
 // The connector's internal x402 twins (src/mcp-x402-routes.js): a marked
 // loopback request to /__mcp-x402/<slug> is rewritten to the tool's own path
 // here, before every gate, so it runs the HTTP route's chain; any other
@@ -4037,6 +4071,9 @@ startSharedLimitsProbe();
 // transaction (src/non-evm-payer.js, case kept). The key gate reads it, and a
 // refused key is recorded under it.
 configureUpstreamKeys({ catalog: () => CATALOG, claimedPayerOf: (req) => payerFromRequest(req) || nonEvmPayerFromRequest(req) });
+// The cheaper retry's floor reads each clip route's worst-case upstream cost
+// (src/cheaper-retry.js; off unless CHEAPER_RETRY=on).
+configureCheaperRetry({ worstUsd: (slug) => clipRouteWorstUsd(slug) });
 configureReturningWallet({ paidDays: (wallet, sinceMs, minDayUsd) => payerPaidDays(wallet, sinceMs, minDayUsd), isOurs: (w) => isOwnWallet(w), host: (() => { try { return new URL(BASE_URL).hostname; } catch { return null; } })() });
 if (!FREE_MODE) startTopBuyerRefresh({ read: async (o) => { await salesLedgerReady(); return topExternalPayersAsync(o); }, isOwn: (p) => isOwnWallet(p), firstMs: Math.min(5_000, topRefreshMs()) });
 // @inline src/server/operator-misc.js
@@ -4271,6 +4308,10 @@ if (_mppSubs) {
 // (before x402mw); the routes/pages mount with the other storefront routes.
 let _credits = null;
 let _creditsAccount = null;
+// A debit split across tax parts reaches onDebit once per part: the first
+// paid call of a key is counted once (a bounded set of key ids, this process).
+const _firstCallSeen = new Set();
+const firstCallOnce = (keyId) => { const k = String(keyId || ""); if (!k || _firstCallSeen.has(k)) return false; if (_firstCallSeen.size >= 10_000) _firstCallSeen.delete(_firstCallSeen.values().next().value); _firstCallSeen.add(k); return true; };
 try {
   _credits = humanCheckoutEnabled() ? createCredits({
     stripe: newStripeClient(process.env.STRIPE_SECRET_KEY), baseUrl: BASE_URL,
@@ -4281,8 +4322,10 @@ try {
     // Both carry the key's billing country and region (src/buyer-location.js).
     // taxStatus: consumer-unverified for a VAT number not yet confirmed,
     // reverse-charge once it is (src/credits.js taxStatusOf).
-    onLoad: ({ pack, priceUsd, keyId, paymentIntent, source, billing, taxStatus }) => recordSale({ slug: `credits:${pack}`, priceUsd, rail: "card-prepaid", network: "stripe", payer: keyId, tx: paymentIntent, wire: "stripe-checkout", source, ...billingLocationOf(billing), taxStatus, creditsKey: keyId }),
-    onDebit: ({ slug, priceUsd, keyId, via, billing, taxStatus, runKey = null }) => recordSale({ slug, priceUsd, runKey, rail: "credits", network: "stripe", payer: keyId, tx: null, wire: "credits", via, ...billingLocationOf(billing), taxStatus, creditsKey: keyId }),
+    // The card funnel (src/posthog.js capturePostHogCardFunnel): a pack paid,
+    // and a key's first paid call. Product, price and step only.
+    onLoad: ({ pack, priceUsd, keyId, paymentIntent, source, billing, taxStatus }) => { try { capturePostHogCardFunnel({ step: "paid", pack, priceUsd }); } catch { /* telemetry never breaks the sale */ } return recordSale({ slug: `credits:${pack}`, priceUsd, rail: "card-prepaid", network: "stripe", payer: keyId, tx: paymentIntent, wire: "stripe-checkout", source, ...billingLocationOf(billing), taxStatus, creditsKey: keyId }); },
+    onDebit: ({ slug, priceUsd, keyId, via, billing, taxStatus, runKey = null, calls = null }) => { if (calls === 1 && firstCallOnce(keyId)) { try { capturePostHogCardFunnel({ step: "first_call" }); } catch { /* telemetry never breaks the debit */ } } return recordSale({ slug, priceUsd, runKey, rail: "credits", network: "stripe", payer: keyId, tx: null, wire: "credits", via, ...billingLocationOf(billing), taxStatus, creditsKey: keyId }); },
     // A VAT number confirmed after the sale: the key's sales are relabeled
     // reverse-charge; no balance changes.
     onTaxVerified: ({ paymentIntents }) => relabelCreditsTax(paymentIntents),
@@ -4295,6 +4338,24 @@ try {
     tagSecret: accountSecretFrom(process.env.STRIPE_SECRET_KEY),
   }) : null;
 } catch (e) { console.warn("[credits] init failed:", String(e?.message || e).slice(0, 200)); _credits = null; }
+// The card funnel's first step: a credits checkout started, from the balance
+// page (door "account") or the connector sign-in (door "connector"), each
+// caller naming its door; a refused start is its own step.
+setKnownCreditPacks(Object.keys(CREDIT_PACKS));
+if (_credits) {
+  const startCheckout = _credits.createCheckout;
+  _credits.createCheckout = async (pack, opts = {}) => {
+    const door = opts?.door;
+    try {
+      const co = await startCheckout(pack, opts);
+      try { capturePostHogCardFunnel({ step: "checkout_started", door, pack, priceUsd: Object.hasOwn(CREDIT_PACKS, String(pack)) ? CREDIT_PACKS[pack].cents / 100 : null }); } catch { /* telemetry never breaks the checkout */ }
+      return co;
+    } catch (e) {
+      try { capturePostHogCardFunnel({ step: "checkout_refused", door, pack }); } catch { /* telemetry never breaks the checkout */ }
+      throw e;
+    }
+  };
+}
 // The balance page's sign-in and emails (src/credits-account.js): built with
 // the credits store, served only while credits are on sale. Sessions and spent
 // sign-in links live in one small document beside the key records.
@@ -4593,7 +4654,7 @@ const LARGE_BODY_ROUTES = [
   ["/api/html-frames", 12 * MB], ["/v1/images/edits", 34 * MB], ["/v1/pro/images/edits", 34 * MB], ["/api/image-animate", 9 * MB], ["/api/image-animate-clip", 9 * MB],
   // onchain-sql takes SQL to 60,000 characters (SQL_MAX_CHARS), which JSON
   // escaping can double on the wire past the global 100 KB parser.
-  ["/api/onchain-sql", 256 * 1024],
+  ["/api/onchain-sql", 256 * 1024], ["/api/onchain-sql-lean", 256 * 1024],
   // The Office builders take 100,000 characters of text or 50,000 cells
   // (OFFICE_LIMITS.requestBytes), past the global parser once JSON-escaped.
   ["/api/xlsx-create", 2 * MB], ["/api/docx-create", 2 * MB], ["/api/pptx-create", 2 * MB],
@@ -4672,7 +4733,7 @@ for (const [twin, limit] of REFERRAL_LARGE_BODY_ROUTES) app.use(twin, unlessBody
 app.use("/api/html-frames", unlessBodyUnread(express.json({ limit: "12mb", inflate: false })));
 // onchain-sql: a 60,000-character query is up to 120 KB once JSON-escaped;
 // the handler's own cap (SQL_MAX_CHARS) checks the text again.
-app.use(["/api/onchain-sql"], unlessBodyUnread(express.json({ limit: "256kb", inflate: false })));
+app.use(["/api/onchain-sql", "/api/onchain-sql-lean"], unlessBodyUnread(express.json({ limit: "256kb", inflate: false })));
 // Office builders: the caps in OFFICE_LIMITS are checked again by each handler.
 app.use(["/api/xlsx-create", "/api/docx-create", "/api/pptx-create"], unlessBodyUnread(express.json({ limit: "2mb", inflate: false })));
 // name-records: the handler checks the image's base64 and its 4 MB cap again.
@@ -4978,24 +5039,33 @@ if (!coinAlertsEnabled()) {
 // link as the way back. Bare "<p>Not found</p>" fragments used to leave the
 // design system on seven routes (review 2026-08-28).
 function notFoundPage(res, { what = "Page", href = "/", label = "Home" } = {}) {
-  const body = `<div style="max-width:640px;margin:0 auto;padding:96px 26px 80px;text-align:center;">
-      <div style="font-family:var(--font-mono);font-weight:500;font-size:var(--fs-hero);line-height:1;letter-spacing:-.03em;color:var(--ink);margin-bottom:14px;">404</div>
-      <h1 style="font-weight:800;font-size:var(--fs-2xl);letter-spacing:-.02em;margin:0 0 10px;color:var(--ink);">${escHtml(what)} not found</h1>
-      <p style="color:var(--muted);margin:0 0 28px;font-weight:300;">There is nothing at this address.</p>
-      <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">
+  const body = `<div class="ml-gone">
+      <div class="ml-gone-code">404</div>
+      <h1 class="ml-gone-h1">${escHtml(what)} not found</h1>
+      <p class="ml-gone-p">There is nothing at this address.</p>
+      <div class="ml-gone-acts">
         <a class="btn btn-secondary" href="${escHtml(href)}">${escHtml(label)}</a>
         <a class="btn btn-secondary" href="/">Home</a>
       </div>
     </div>${ledgerFooterCompact()}`;
   return res.status(404).type("html").send(ledgerShell({ title: `${what} not found - Agent402`, description: `${what} not found`, canonical: null, baseUrl: BASE_URL, activePath: "__none__", robots: "noindex, nofollow", body }));
 }
-// The page of a tool or skill pack we retired: 410 with the retirement date and
-// the replacement's page, the same answer its API route gives
-// (src/retired-tools.js). A 404 here read as a broken link, not a retirement.
+// The page of a tool or skill pack we retired (src/retired-tools.js). With a
+// live replacement the HTML page answers a 301 to the replacement's page (a
+// pack's own page for a pack), so the links and the standing the old page
+// earned move with it; the API route keeps its 410 naming the replacement,
+// since a re-sent call must not be moved silently. With none, the page is a
+// 410 with the retirement date and a link to the catalog. The markdown copy
+// stays a 410 either way: it is a machine surface, like the route.
 function retiredPage(res, gone, { markdown = false, negotiated = false } = {}) {
   const what = gone.kind === "pack" ? "Skill pack" : "Tool";
   const rep = gone.replacement ? Object.values(CATALOG).find((d) => d.slug === gone.replacement) : null;
   const repHref = rep ? `/tools/${rep.slug}` : null;
+  if (rep && !markdown) {
+    const pack = skillPackOfToolSlug(rep.slug);
+    res.set(retirementHeaders(gone.retiredAt, `${BASE_URL}${repHref}`));
+    return res.redirect(301, pack ? `/skills/${pack}` : repHref);
+  }
   // The markdown copy of the same answer (a tool page's .md path, or the page
   // asked for markdown): the status, the retirement headers and the replacement.
   if (markdown) {
@@ -5003,11 +5073,11 @@ function retiredPage(res, gone, { markdown = false, negotiated = false } = {}) {
     return res.status(410).type("text/markdown; charset=utf-8").set("Cache-Control", negotiated ? "private, max-age=300" : "public, max-age=300").send(`# ${what} retired\n\n\`${gone.slug}\` was retired on ${gone.retiredAt}.${rep ? ` ${rep.name} answers the nearest question: ${BASE_URL}${repHref}.md` : gone.note ? ` ${gone.note}` : ""}\n\nThe catalog in markdown: ${BASE_URL}/tools.md\n`);
   }
   const all = gone.kind === "pack" ? { href: "/skills", label: "All skill packs" } : { href: "/tools", label: "All tools" };
-  const body = `<div style="max-width:640px;margin:0 auto;padding:96px 26px 80px;text-align:center;">
-      <div style="font-family:var(--font-mono);font-weight:500;font-size:var(--fs-hero);line-height:1;letter-spacing:-.03em;color:var(--ink);margin-bottom:14px;">410</div>
-      <h1 style="font-weight:800;font-size:var(--fs-2xl);letter-spacing:-.02em;margin:0 0 10px;color:var(--ink);">${escHtml(what)} retired</h1>
-      <p style="color:var(--muted);margin:0 0 28px;font-weight:300;"><code>${escHtml(gone.slug)}</code> was retired on ${escHtml(gone.retiredAt)}.${rep ? ` ${escHtml(rep.name)} answers the nearest question.` : gone.note ? ` ${escHtml(gone.note)}` : ""}</p>
-      <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">
+  const body = `<div class="ml-gone">
+      <div class="ml-gone-code">410</div>
+      <h1 class="ml-gone-h1">${escHtml(what)} retired</h1>
+      <p class="ml-gone-p"><code>${escHtml(gone.slug)}</code> was retired on ${escHtml(gone.retiredAt)}.${rep ? ` ${escHtml(rep.name)} answers the nearest question.` : gone.note ? ` ${escHtml(gone.note)}` : ""}</p>
+      <div class="ml-gone-acts">
         ${rep ? `<a class="btn btn-secondary" href="${escHtml(repHref)}">${escHtml(rep.name)}</a>` : ""}
         <a class="btn btn-secondary" href="${all.href}">${all.label}</a>
       </div>
@@ -5922,6 +5992,17 @@ app.get("/__operator/revenue-by-source.json", (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
   return revenueApi.bySourceHandler(req, res);
 });
+// Steady outside buyers (operator only, never public): outside wallets that
+// paid on at least two distinct days in each of the last two weeks, in all
+// and by rail (src/sales-ledger.js steadyExternalPayers). `weeks` (1-8) and
+// `minDays` (1-7) may be set on the query.
+app.get("/__operator/steady-buyers.json", async (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  res.set("Cache-Control", "private, no-store");
+  try {
+    res.json(await steadyExternalPayersAsync({ weeks: req.query.weeks, minDays: req.query.minDays }));
+  } catch { res.status(500).json({ error: "steady buyers unavailable" }); }
+});
 app.get("/__operator/revenue-by-source", async (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
   try {
@@ -6245,7 +6326,7 @@ if (_credits) {
     res.set("Cache-Control", "no-store");
     { const rl = creditsRevokeLimiter.check(clientIp(req)); if (rl.limited) { res.set("Retry-After", String(Math.max(1, Math.ceil(Number(rl.retryAfterSeconds) || 60)))); return res.status(429).json({ status: "rate_limited", error: "Too many requests, please slow down." }); } }
     const auth = String(req.headers.authorization || "");
-    const key = /^Bearer a402_/.test(auth) ? auth.slice(7).trim() : typeof req.body?.key === "string" ? req.body.key.trim() : "";
+    const key = /^Bearer a402_/.test(auth) ? auth.slice(7).trim() : creditsKeyFromText(req.body?.key);
     try { res.json(await _credits.revokeByKey(key)); }
     catch (e) { console.warn("[credits] revoke failed:", redactSecrets(String(e?.message || e)).slice(0, 200)); res.status(503).json({ status: "error", error: "Could not take the request right now. Retry shortly." }); }
   });
@@ -7000,12 +7081,81 @@ app.post("/__operator/seller-funding", express.json(), async (req, res) => {
   if (r.changed) dispatchEvidenceCache = null;
   res.set("Cache-Control", "no-store").json({ ok: true, wallet: r.wallet, cleared: r.listed, source: r.source ?? null, changed: r.changed });
 });
+// Sponsored listings (src/sponsored-listing.js): the operator creates, pauses,
+// resumes and ends a campaign, and reads every campaign's figures here only.
+// Campaigns can be staged with the switch off; nothing shows until it is on.
+app.get("/__operator/sponsored.json", async (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  res.set("Cache-Control", "no-store");
+  try { await sponsorStoreOf().refresh(); } catch (e) { return res.status(503).json({ error: redactSecrets(String(e?.message || e)).slice(0, 200) }); }
+  res.json(await sponsoredReport(sponsorStoreOf()));
+});
+app.post("/__operator/sponsored/create", express.json({ limit: "8kb" }), async (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  res.set("Cache-Control", "no-store");
+  try {
+    const c = parseCampaign(req.body, { catalogBySlug: sponsorDefOf, refusal: sponsorRefusal });
+    // A credits budget is taken off its key first; a store write that fails gives it back.
+    const funded = await fundCampaignBudget(c, { credits: _credits });
+    try { await sponsorStoreOf().create(c); }
+    catch (e) { if (funded.funded) await undoCampaignBudget(c, { credits: _credits }).catch(() => null); throw e; }
+    res.json({ ok: true, id: c.id, slug: c.slug, status: c.status, ...(funded.funded ? { creditsTakenUsd: funded.amountUsd } : {}), verification: c.verification, next: "publish the verification record as a DNS TXT record on the domain, then POST /__operator/sponsored/verify", switchOn: sponsoredListingsEnabled() });
+  } catch (e) { res.status(e?.statusCode || 400).json({ error: redactSecrets(String(e?.message || e)).slice(0, 300) }); }
+});
+// {"id"}: reads the domain's TXT record; a pending campaign starts once it is there.
+app.post("/__operator/sponsored/verify", express.json({ limit: "2kb" }), async (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  res.set("Cache-Control", "no-store");
+  const id = typeof req.body?.id === "string" ? req.body.id : "";
+  if (!/^cmp_[0-9a-f]{12}$/.test(id)) return res.status(400).json({ error: 'pass {"id": "cmp_..."}' });
+  try {
+    await sponsorStoreOf().refresh();
+    const c = Object.hasOwn(sponsorStoreOf().snapshot().campaigns, id) ? sponsorStoreOf().snapshot().campaigns[id] : null;
+    if (!c) return res.status(404).json({ error: "no campaign with that id" });
+    if (!(await domainPublishesRecord(c.verification?.host, c.verification?.record))) return res.status(409).json({ error: "the domain does not publish the verification record yet", verification: c.verification });
+    const v = await sponsorStoreOf().verifyDomain(id);
+    res.json({ ok: true, id, status: v.status, domainVerifiedAt: v.domainVerifiedAt });
+  } catch (e) { res.status(e?.statusCode || 503).json({ error: redactSecrets(String(e?.message || e)).slice(0, 200) }); }
+});
+// {"id", "paused": true|false}
+app.post("/__operator/sponsored/pause", express.json({ limit: "2kb" }), async (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  res.set("Cache-Control", "no-store");
+  const id = typeof req.body?.id === "string" ? req.body.id : "";
+  if (!/^cmp_[0-9a-f]{12}$/.test(id) || typeof req.body?.paused !== "boolean") return res.status(400).json({ error: 'pass {"id": "cmp_...", "paused": true|false}' });
+  try { const c = await sponsorStoreOf().setStatus(id, req.body.paused ? "paused" : "active"); res.json({ ok: true, id, status: c.status }); }
+  catch (e) { res.status(e?.statusCode || 503).json({ error: redactSecrets(String(e?.message || e)).slice(0, 200) }); }
+});
+// {"id"}: final. The unspent budget goes back (src/sponsored-budget.js): to the
+// credits key at once, or booked owed in the refund ledger for the card; with a
+// call in flight the minute job closes it once that call ends. Sending it again
+// closes a budget still waiting and changes nothing else.
+app.post("/__operator/sponsored/end", express.json({ limit: "2kb" }), async (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  res.set("Cache-Control", "no-store");
+  const id = typeof req.body?.id === "string" ? req.body.id : "";
+  if (!/^cmp_[0-9a-f]{12}$/.test(id)) return res.status(400).json({ error: 'pass {"id": "cmp_..."}' });
+  try {
+    const c = await sponsorStoreOf().end(id);
+    const close = c.budgetClose || await closeSponsoredBudget(c);
+    res.json({ ok: true, id, status: c.status, budgetClose: close || { state: "waiting for calls in flight or a dispute being decided" } });
+  } catch (e) { res.status(e?.statusCode || 503).json({ error: redactSecrets(String(e?.message || e)).slice(0, 200) }); }
+});
+async function closeSponsoredBudget(c) {
+  const close = await closeCampaignBudget(c, { credits: _credits, recordOwed: recordRefundOwedVerdict });
+  if (!close) return null;
+  return (await sponsorStoreOf().noteBudgetClose(c.id, close))?.budgetClose || close;
+}
+// The buyer-facing page about ads and the advertiser terms: served only while
+// the switch is on (otherwise the ordinary 404).
+app.get(SPONSORED_POLICY_PATH, (req, res, next) => { const html = sponsoredPolicyPage(BASE_URL); return html ? htmlCache(res, 300, 900).send(html) : next(); });
+app.get(ADVERTISING_TERMS_PATH, (req, res, next) => { const html = advertisingTermsPage(BASE_URL); return html ? htmlCache(res, 300, 900).send(html) : next(); });
 // @inline src/server/operator-index.js
 registerOperatorIndex(app, { BASE_URL, operatorAuthed, operatorDossier, operatorHeavyLimited, operatorLedgerLimited, operatorNotFound, creditsStore: () => _credits, creditsJobs: () => creditsJobs });
 // Lightning refunds in sats on the buyer's claim (src/lightning-refunds.js).
 // Registered on the app itself (the operator route list reads it); each
 // route passes to the not-found answer while the rail is off.
-mountLightningRefunds(app, { enabled: () => !!LIGHTNING_RAIL, store: () => lightningInvoices(), walletOf: () => lightningRefundWallet(), network: () => lightningNetwork(), refundByEvidence, listRefunds, claimRefundForSend, markRefundPaid, releaseStuckSend, operatorAuthed, operatorNotFound });
+mountLightningRefunds(app, { enabled: () => !!LIGHTNING_RAIL, store: () => lightningInvoices(), walletOf: () => lightningRefundWallet(), network: () => lightningNetwork(), refundByEvidence, listRefunds, claimRefundForSend, markRefundPaid, releaseStuckSend, operatorAuthed, operatorNotFound, pastClaim: lightningPastClaim, markUnclaimed: markRefundUnclaimed, reopenUnclaimed: reopenUnclaimedRefund });
 app.get("/__operator/ledger-sync.json", async (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
   if (operatorHeavyLimited(req, res)) return;
@@ -7079,6 +7229,13 @@ function payToByRouteNow() {
 }
 let MANIFEST = buildManifest();
 onGatedRailOffered(() => { MANIFEST = buildManifest(); });
+// Ownership proofs (src/ownership-proofs.js): X402_OWNERSHIP_PROOFS, kept only
+// when each signature recovers to a receiving EVM address over this origin.
+// The OpenAPI document is built on first read; a proof verified after that
+// read rebuilds it.
+initOwnershipProofs({ baseUrl: BASE_URL, payTos: [WALLET_ADDRESS] })
+  .then((list) => { if (list.length) OPENAPI_CACHE = null; })
+  .catch(() => {});
 // The accept kinds each offered network's 402 carries, keyed by the short
 // network name: "exact" on every rail, "upto" where it is on, and the Circle
 // Gateway batched kind ("exact:GatewayWalletBatched") where that option is
@@ -7178,8 +7335,10 @@ const serveManifest = (_req, res) => {
   const payment = gw || kinds
     ? { payment: { ...MANIFEST.payment, x402: { ...MANIFEST.payment.x402, ...(kinds ? { acceptKinds: kinds } : {}), ...(gw ? { gatewayNanopayments: gw } : {}) } } }
     : {};
-  if (perf) res.json({ ...MANIFEST, ...payment, ...settlement, performance24h: perf });
-  else res.json({ ...MANIFEST, ...payment, ...settlement });
+  const proofs = ownershipProofsServed();
+  const owned = proofs.length ? { ownershipProofs: proofs } : {};
+  if (perf) res.json({ ...MANIFEST, ...owned, ...payment, ...settlement, performance24h: perf });
+  else res.json({ ...MANIFEST, ...owned, ...payment, ...settlement });
 };
 // Indexers guess these names for the manifest (sentinel402, mpp32-indexer,
 // bare "node" crawlers - 2026-08-28 HTTP log); a 404 there reads as "no
@@ -7747,6 +7906,87 @@ const withRouteAnswerNote = (req, res, source) => {
   const orig = res.json.bind(res);
   res.json = (body) => { try { if (res.statusCode === 200) noteRouteAnswer(clientIp(req), body, Date.now(), { source, synthetic: isSyntheticRequest(req) }); } catch { /* telemetry never breaks a search */ } return orig(body); };
 };
+// Sponsored listings (src/sponsored-listing.js), off unless
+// SPONSORED_LISTINGS=on: one labeled ad row in its own `sponsored` array,
+// chosen per request AFTER the organic answer (computed and cached by code
+// that never reads campaigns), so `results` and their order are the same
+// bytes with ads on, off or opted out. The store is made on first use and,
+// while the switch is on at boot, re-read every minute for other replicas'
+// changes.
+let sponsorStore = null;
+const sponsorStoreOf = () => (sponsorStore ||= createSponsorStore());
+if (sponsoredListingsEnabled()) {
+  sponsorStoreOf().refresh().catch((e) => console.warn(`[sponsored] store read failed (${String(e?.message || e).slice(0, 80)})`));
+  // The same minute job closes an ended campaign's budget once its last call
+  // in flight ends, and deletes redemption records and advertiser records past
+  // their keep, once a day per process.
+  let sponsorPrunedDay = "";
+  setInterval(contained("sponsored-refresh", () => {
+    sponsorStoreOf().refresh().then(async (b) => {
+      for (const c of Object.values(b?.campaigns || {})) if (c.status === "ended" && !c.budgetClose && !(c.heldMicro > 0)) await closeSponsoredBudget(c).catch(() => null);
+      // A credits budget booked owed before its key lost a dispute is settled
+      // by that dispute up to what it took back: its owed row is voided (the
+      // rest rebooked owed), never repaid as well.
+      for (const c of Object.values(b?.campaigns || {})) if (c.budgetClose?.state === "owed" && c.funding?.method === "credits") await voidDisputedBudgetOwed(c, { credits: _credits, voidOwed: voidOwedOnClaim, recordOwed: recordRefundOwedVerdict, rowOf: refundByEvidence }).catch(() => false);
+    }).catch(() => {});
+    const day = new Date().toISOString().slice(0, 10);
+    if (day !== sponsorPrunedDay) { sponsorPrunedDay = day; Promise.all([sponsorStoreOf().pruneRedemptions(), sponsorStoreOf().pruneCampaigns()]).catch(() => { sponsorPrunedDay = ""; }); }
+  }), 60_000).unref();
+} else {
+  // Switched off, an advertiser's records are still deleted at the end of their keep: one read a day.
+  setInterval(contained("sponsored-records-prune", () => { sponsorStoreOf().pruneCampaigns().catch(() => {}); }), 86_400_000).unref();
+}
+const sponsorDefOf = (slug) => { if (typeof slug !== "string") return null; const map = sponsorDefsBySlug(); return Object.hasOwn(map, slug) ? map[slug] : null; };
+let sponsorSlugIndex = null;
+function sponsorDefsBySlug() {
+  if (sponsorSlugIndex && sponsorSlugIndex.size === Object.keys(CATALOG).length) return sponsorSlugIndex.map;
+  const map = Object.create(null);
+  for (const def of Object.values(CATALOG)) if (def?.slug && !map[def.slug]) map[def.slug] = def;
+  sponsorSlugIndex = { size: Object.keys(CATALOG).length, map };
+  return map;
+}
+// The organic ranking an ad is judged against: the find ranking's top
+// FIND_TOP_MAX for the query, kept a minute (bounded), read only while a
+// campaign could be shown.
+const sponsoredRankingMemo = new Map();
+function sponsoredRanking(q) {
+  const key = String(q).slice(0, 500);
+  const hit = sponsoredRankingMemo.get(key);
+  if (hit && Date.now() - hit.at < 60_000) return hit.rows;
+  const r = findTools(CATALOG, key, { k: FIND_TOP_MAX, baseUrl: BASE_URL, powSlugs: POW_SLUGS });
+  const top = r.results?.[0]?.score ?? 0;
+  const rows = r.usageQuestion || r.rarestTermCovered === false || top < FIND_WEAK_SCORE ? [] : r.results.map((row) => ({ slug: row.slug, score: row.score, row }));
+  if (sponsoredRankingMemo.size >= 2_000) sponsoredRankingMemo.delete(sponsoredRankingMemo.keys().next().value);
+  sponsoredRankingMemo.set(key, { at: Date.now(), rows });
+  return rows;
+}
+const sponsoredSettleFirst = () => SETTLE_FIRST_SLUGS;
+/** Why a catalog tool cannot be sponsored on this server, or null. */
+const sponsorRefusal = (def) => sponsorableRefusal(def, { settleFirst: sponsoredSettleFirst(), compute: POW_SLUGS.has(def?.slug) });
+/** The ad fields for one answer (or null): `surface` http, mcp or html. */
+function sponsoredFor({ query, organicSlugs, weak, rowFields, surface = "http", count = true, bySlug = sponsorDefOf }) {
+  if (!sponsoredListingsEnabled()) return null;
+  return sponsoredEnvelope({ store: sponsorStoreOf(), query, organicSlugs, weak, ranking: sponsoredRanking, rowFields, weakScore: FIND_WEAK_SCORE, surface, baseUrl: BASE_URL, catalogBySlug: (slug) => { const d = bySlug(slug); return d && !sponsorRefusal(d) ? d : null; }, count });
+}
+// A find answer is weak for an ad when it is a miss, a plan sketch, a usage
+// question, a seller lookup or a capability gap: an ad never stands in for an answer.
+const findAnswerWeak = (b) => !Array.isArray(b?.results) || !b.results.length || (b.results[0]?.score ?? 0) < FIND_WEAK_SCORE || b.rarestTermCovered === false || b.weakMatches === true || Boolean(b.plan || b.usageQuestion || b.seller || b.relatedSellers) || b.capabilityGapCovered === false || b.results.some((r) => r?.weak);
+const findRowFields = (row) => ({ slug: row.slug, name: row.name, price: row.price, priceUsd: row.priceUsd, route: row.route, callExample: row.callExample, ...(row.docs ? { docs: row.docs } : {}) });
+function withSponsoredAnswer(req, res, q, { quiet = false } = {}) {
+  if (!sponsoredListingsEnabled()) return;
+  const optOut = sponsoredOptOut(req.query?.sponsored) || (req.body && typeof req.body === "object" && !Array.isArray(req.body) && sponsoredOptOut(req.body.sponsored));
+  if (optOut) return;
+  const orig = res.json.bind(res);
+  res.json = (body) => {
+    try {
+      if (res.statusCode === 200 && body && typeof body === "object" && Array.isArray(body.results) && !Object.hasOwn(body, "sponsored")) {
+        const env = sponsoredFor({ query: q, organicSlugs: body.results.map((r) => r?.slug), weak: findAnswerWeak(body), rowFields: findRowFields, count: !quiet && !isSyntheticRequest(req) });
+        if (env) return orig({ ...body, ...env });
+      }
+    } catch { /* an ad is an extra; the organic answer is sent as it is */ }
+    return orig(body);
+  };
+}
 // The operator's own searches (a valid X-Operator-Token, the header only on
 // this public surface) record no find-miss: re-running the demand board's
 // queries must not add to it. The answer body is unchanged; operatorView keys
@@ -7756,6 +7996,7 @@ const withRouteAnswerNote = (req, res, source) => {
 const serveFindQuery = (req, res, { q, k }) => {
   withRouteAnswerNote(req, res, "find");
   const quiet = operatorView(req, res);
+  withSponsoredAnswer(req, res, q, { quiet });
   return serveCachedDiscovery(findCachePath, findCachePolicy, { q, task: q, query: q, k }, (meter) => computeFind(q, k, meter, req.ip, { quiet }), "_find", req, res);
 };
 app.get("/api/find", (req, res) => {
@@ -7786,7 +8027,7 @@ app.get(SEARCH_PATH, (req, res) => {
   if (clientBudget?.over()) return refuse(429, clientBudget.retryAfterSeconds(), "Too many searches from this address at once. Try again in a few seconds.");
   if (outside && discoveryCpuBudget.over()) { noteShed("discovery-budget"); return refuse(503, 2, "Search is busy right now. Try again in a few seconds."); }
   const started = Date.now();
-  const html = searchPage(BASE_URL, { q, catalog: CATALOG, powSlugs: POW_SLUGS, weakScore: FIND_WEAK_SCORE });
+  const html = searchPage(BASE_URL, { q, catalog: CATALOG, powSlugs: POW_SLUGS, weakScore: FIND_WEAK_SCORE, ...(sponsoredListingsEnabled() && !sponsoredOptOut(req.query?.sponsored) ? { sponsoredFor: (args) => sponsoredFor({ ...args, surface: "html", count: outside }) } : {}) });
   const ms = Date.now() - started;
   discoveryCpuBudget.record(ms);
   clientBudget?.record(ms);
@@ -8675,6 +8916,29 @@ app.get("/marketplace", async (req, res) => {
   const all = req.query.all === "1";
   htmlCache(res, 120, 600).send(await memoSurfaceAsync(`market:all:${all}`, 60_000, () => buildMarketplacePage(all)));
 });
+// The x402 ecosystem in figures (src/x402-stats-page.js): the index snapshot,
+// the category mix and the MPP index, all in memory, and the Base settlement
+// reading only when it is already cached, so a visit starts no outside read.
+// The category mix reads the default limit, the one memo x402-market-pulse shares.
+app.get(X402_STATS_PATH, async (_req, res) => {
+  htmlCache(res, 120, 600).send(await memoSurfaceAsync("x402-stats", 60_000, async () => {
+    let market = null;
+    try { market = await ecosystemMarket(); } catch { /* the section says it is not in hand */ }
+    let mpp = null;
+    try { mpp = mppIndexSnapshot(); } catch { /* same */ }
+    return x402StatsPage(BASE_URL, { snapshot: getIndexSnapshot(), market, mpp, economy: economySnapshotCached() });
+  }));
+});
+// The free tool pages (src/free-tool-pages.js): each runs a proof-of-work
+// tool from the catalog in the browser, with no wallet. A page whose tool
+// left the free tier answers 404.
+app.get(FREE_TOOLS_PATH, (_req, res) => htmlCache(res, 300, 900).send(freeToolsIndexPage(BASE_URL, CATALOG)));
+app.get(X402_TESTER_PATH, (_req, res) => htmlCache(res, 300, 900).send(x402TesterPage(BASE_URL)));
+app.get(`${FREE_TOOLS_PATH}/:page`, (req, res) => {
+  const html = freeToolPage(BASE_URL, CATALOG, `${FREE_TOOLS_PATH}/${String(req.params.page).slice(0, 80)}`);
+  if (!html) return notFoundPage(res, { what: "Page", href: FREE_TOOLS_PATH, label: "All free tools" });
+  htmlCache(res, 300, 900).send(html);
+});
 // The host's own entry for the discovery surfaces: external-only ledger
 // figures, rendered outside every ranking and count (src/host-entry.js).
 // CACHED, because these are synchronous better-sqlite3 aggregates and one of
@@ -8827,6 +9091,7 @@ app.get("/sell", (_req, res) => {
   }
 });
 app.get("/api/index", (req, res) => {
+  if (req.query.seller) notePayerCheck(req, "index", capturePostHogPayerCheck);
   // ?seller=<origin or host> — the per-seller drill-down, so a seller can
   // self-diagnose exactly what we hold for them: their crawl history, their
   // paid flags, and their tool list up to SELLER_TOOLS_CAP, which the row
@@ -8986,6 +9251,8 @@ const reputationMemo = new Map(); // seller key -> { at, stamp, body }
 // so a caller-chosen value never walks the index.
 const REPUTATION_KEYS_MS = 30_000;
 let reputationKeys = { at: 0, version: -1, withScheme: new Map(), bare: new Map(), byHost: new Map() };
+// The seller cards link /api/reputation only under a key this resolves (src/market-page.js).
+setReputationKeyReader((origin) => reputationKeyOf(origin));
 function reputationKeyOf(raw) {
   const version = indexCacheVersion();
   if (reputationKeys.version !== version && (Date.now() - reputationKeys.at >= REPUTATION_KEYS_MS || reputationKeys.version === -1)) {
@@ -9045,7 +9312,20 @@ app.get(OWNER_DETAIL_PATH, createOwnerDetailRoute({
   resolveKey: (raw) => (isSelfSellerQuery(raw, BASE_URL) ? null : reputationKeyOf(raw)),
   readiness: () => indexReadiness(), detail: (key) => ownerReputationDetail(key), markWarming, redact: redactSecrets,
 }));
+// The free payee screen pay.fetch (agent402-mcp) reads before it signs a
+// payment from the user's own wallet to an outside seller (src/payee-screen.js).
+const payeeScreenLimiter = createRateLimiter("payee-screen", { perMin: 30, perHour: 300 });
+app.get(PAYEE_SCREEN_PATH, createPayeeScreenRoute({ listed: (a) => sanctionsAddressListed(a), limit: (req) => payeeScreenLimiter.check(clientIp(req)) }));
+// The free one-time Onramp link pay.fetch prints when the local wallet is
+// short (src/onramp-session.js). Registered only while the Onramp key is set:
+// unset, the path is an unknown 404 and no surface names it.
+const ONRAMP_CONFIG = onrampConfig();
+if (ONRAMP_CONFIG) {
+  const onrampLimiter = createRateLimiter("onramp-session", { perMin: 3, perHour: 20 });
+  app.post(ONRAMP_SESSION_PATH, createOnrampSessionRoute({ config: ONRAMP_CONFIG, limit: (req) => onrampLimiter.check(clientIp(req)), log: (m) => console.warn(m) }));
+}
 app.get("/api/reputation", (req, res) => {
+  notePayerCheck(req, "reputation", capturePostHogPayerCheck);
   const raw = typeof req.query.seller === "string" ? req.query.seller.trim() : "";
   if (!raw) return res.status(400).json({ error: "name one seller: ?seller=<host or origin>", example: `${BASE_URL}/api/reputation?seller=seller.example` });
   if (raw.length > 512) return res.status(400).json({ error: "seller is at most 512 characters" });
@@ -9569,6 +9849,9 @@ const FIXTURE_FILES = {
   "sample-kitchen.png": "image/png",
   "sample-bedroom.png": "image/png",
   "sample-rooms.html": "text/html",
+  // Two 2 s H.264 clips the video-join example joins (scripts/build-clip-fixtures.js).
+  "sample-clip-a.mp4": "video/mp4",
+  "sample-clip-b.mp4": "video/mp4",
 };
 app.get("/fixtures/:file", (req, res) => {
   const file = String(req.params.file || "");
@@ -9781,7 +10064,7 @@ app.get("/api/chain", chainIndex);
 let OPENAPI_CACHE = null;
 const openapiDocument = () => {
   if (!OPENAPI_CACHE) {
-    const json = JSON.stringify(openapiSpec(BASE_URL, CATALOG, { jsonBodyLimitOf }));
+    const json = JSON.stringify(openapiSpec(BASE_URL, CATALOG, { jsonBodyLimitOf, ownershipProofs: ownershipProofsServed() }));
     OPENAPI_CACHE = { json, etag: `"${createHash("sha256").update(json).digest("hex").slice(0, 32)}"` };
   }
   return OPENAPI_CACHE;
@@ -9845,9 +10128,11 @@ app.get("/openapi.json", (req, res) => {
 });
 app.get("/tools", (req, res) => {
   // An agent that prefers markdown is answered the markdown catalog index (/tools.md).
-  if (prefersMarkdown(req)) return sendMarkdown(req, res, categoriesMarkdownIndex(BASE_URL, CATALOG), { negotiated: true, pagePath: "/tools", canonical: `${BASE_URL}/tools` });
+  // A page rendered for a burst of reads is kept a short time; a request with
+  // a query string (pay, phone) is rendered for itself (src/page-render-cache.js).
+  if (prefersMarkdown(req)) return sendMarkdown(req, res, pageRenderCache.rendered(req, "markdown", "/tools", () => categoriesMarkdownIndex(BASE_URL, CATALOG)), { negotiated: true, pagePath: "/tools", canonical: `${BASE_URL}/tools` });
   markHtmlWithMarkdown(res, "/tools");
-  htmlCache(res, 300, 900).send(ledgerCatalogPage(BASE_URL, CATALOG, SKILL_PACKS, { pay: typeof req.query.pay === "string" ? req.query.pay : undefined, phone: typeof req.query.phone === "string" ? req.query.phone : undefined }));
+  htmlCache(res, 300, 900).send(pageRenderCache.rendered(req, "html", "/tools", () => ledgerCatalogPage(BASE_URL, CATALOG, SKILL_PACKS, { pay: typeof req.query.pay === "string" ? req.query.pay : undefined, phone: typeof req.query.phone === "string" ? req.query.phone : undefined })));
 });
 // One markdown catalog per category (/tools/<category>.md, also at
 // /tools/category/<category>.md beside the category page): each tool's route,
@@ -10195,6 +10480,9 @@ const mcpMountOpts = {
   // catalog.find's capability bridge: the same outside-seller check /api/find runs.
   externalServes: (task) => externalServes(task),
   isComputePayable,
+  // Ads in catalog.search and catalog.find (src/sponsored-listing.js): read
+  // per call, so nothing changes while SPONSORED_LISTINGS is off.
+  sponsoredFor: (args) => sponsoredFor(args),
   // Native MPP on /mcp (2026-08-19): paid tools are payable on the connector
   // with an MPP credential in _meta; the call is replayed to our own paid
   // route so the real gates settle (src/mcp-mpp.js). Same rollout switch as
@@ -12797,6 +13085,7 @@ import { registerSocialCards } from "./server/social-cards.js";
 import { registerToolPages } from "./server/tool-pages.js";
 import { toolMarkdownServer } from "./tool-markdown.js";
 import { markHtmlWithMarkdown, prefersMarkdown, sendMarkdown } from "./markdown-negotiation.js";
+import { pageRenderCache } from "./page-render-cache.js";
 import { registerRailReports } from "./server/rail-reports.js";
 if (!FREE_MODE) {
   try {
@@ -12914,6 +13203,34 @@ if (!FREE_MODE) {
     try { a = await claimFirstCallAllowance(req, res, def, { ip: req.ip, synthetic: isSyntheticRequest(req), hasPaidSale: payerHasPaidSale }); }
     catch (err) { console.warn(`[allowance] claim failed (${redactSecrets(String(err?.message || err)).slice(0, 80)}); the call is paid as usual`); }
     if (a?.granted) onResponseEnd(req, res, () => { void finishFirstCallAllowance(req).catch(() => {}); });
+    next();
+  });
+}
+
+// Sponsored first call (src/sponsored-listing.js), off unless
+// SPONSORED_LISTINGS=on. Mounted after the first-call allowance, so a call
+// holds at most one free grant: a wallet that never called a sponsored tool
+// may take one sponsored first call, held like an allowance grant (its 200 is
+// never settled) and drawn from the campaign's budget only when served.
+if (!FREE_MODE) {
+  app.use(async (req, res, next) => {
+    const def = CATALOG[`${req.method} ${req.path}`];
+    if (!def || !sponsoredListingsEnabled() || !ownTrue(req, "__a402Dispatched")) return next();
+    if (res.getHeader("X-Pow-Accepted") || res.getHeader("X-Trial-Accepted")) return next();
+    if (sponsorRefusal(def)) return next();
+    // Has this buyer called the tool (any rail it was booked on)? A rail-prefixed
+    // signer is read with and without its prefix; an unreadable ledger reads yes.
+    const calledTool = (payer, slug) => {
+      const p = String(payer);
+      for (const id of new Set([p, p.replace(/^(?:svm|avm|stellar):/, "")])) {
+        const rows = payerSalesOfTool(id, slug, { fromMs: 0, toMs: Date.now() + 60_000, limit: 1 });
+        if (rows === null || rows.length > 0) return true;
+      }
+      return false;
+    };
+    // A Tempo pull whose sender the gate did not verify claims no offer (src/charge-waiver.js).
+    const a = sponsoredPayerVerified(req) ? await claimSponsoredFirstCall(req, res, def, { store: sponsorStoreOf(), synthetic: isSyntheticRequest(req), calledBefore: calledTool, nonEvmPayer: nonEvmPayerFromRequest }) : null;
+    if (a?.granted) onResponseEnd(req, res, () => { void finishSponsoredFirstCall(req, { store: sponsorStoreOf() }).catch(() => {}); });
     next();
   });
 }
@@ -13809,6 +14126,11 @@ for (const tool of ALL_KIT) {
       // AI-generated mark (src/ai-generated.js); recorded as an answer header,
       // so a refused payment sends none of it.
       markAiAnswer(req, res, tool);
+      // A cheaper retry (src/cheaper-retry.js, off unless its switch is on):
+      // a listed clip route's x402 exact EVM answer carries a signed retry
+      // token for the same input from the same wallet. An answer header, so a
+      // payment the gate then refuses sends none of it.
+      attachRetryOffer(req, tool, () => handlerInputOf(req, tool), result, (name, value) => setAnswerHeader(req, res, name, value));
       if (result && result.__binary) {
         // A binary answer may carry headers of its own (the dub tool's
         // translation rides beside the audio); the content type is set last.
@@ -13848,8 +14170,12 @@ for (const tool of ALL_KIT) {
       // the sale row at finish; never on streamed or binary responses.
       // Recognised request-shape fields the tool did not apply ride out as
       // `ignoredParams` on a copy; the cached `result` above stays caller-neutral.
-      const body = withIgnoredParams(result, req);
-      try { if (body && typeof body === "object") req.__responseSha256 = createHash("sha256").update(JSON.stringify(body), "utf8").digest("hex"); } catch { /* digest is best-effort */ }
+      // The seller note is added here, before the digest, so the digest is of
+      // the bytes sent (the res.json hook then returns the answer as given).
+      // The answer is serialized once: a text that names no envelope is not
+      // walked, and the JSON hook sends the checked answer without reading it.
+      const { body, text: bodyText } = sellerNotedAnswer(withIgnoredParams(result, req));
+      try { if (body && typeof body === "object" && typeof bodyText === "string") req.__responseSha256 = createHash("sha256").update(bodyText, "utf8").digest("hex"); } catch { /* digest is best-effort */ }
       res.json(body);
     } catch (err) {
       errored = true;
@@ -14085,11 +14411,11 @@ app.use((req, res) => {
     }
     return operatorNotFound(req, res);
   }
-  const body = `<div style="max-width:640px;margin:0 auto;padding:96px 26px 80px;text-align:center;">
-      <div style="font-family:var(--font-mono);font-weight:500;font-size:var(--fs-hero);line-height:1;letter-spacing:-.03em;color:var(--ink);margin-bottom:14px;">404</div>
-      <h1 style="font-weight:800;font-size:var(--fs-2xl);letter-spacing:-.02em;margin:0 0 10px;color:var(--ink);">Page not found</h1>
-      <p style="color:var(--muted);margin:0 0 28px;font-weight:300;">The page you're looking for doesn't exist.</p>
-      <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">
+  const body = `<div class="ml-gone">
+      <div class="ml-gone-code">404</div>
+      <h1 class="ml-gone-h1">Page not found</h1>
+      <p class="ml-gone-p">The page you're looking for doesn't exist.</p>
+      <div class="ml-gone-acts">
         <a class="btn btn-secondary" href="/">Home</a>
         <a class="btn btn-secondary" href="/tools">Browse tools</a>
         <a class="btn btn-secondary" href="/api/find">Find a tool</a>
@@ -14130,16 +14456,16 @@ app.use((err, req, res, _next) => {
     const is404 = status === 404;
     const t = is404 ? "Page not found" : `Error ${status}`;
     const m = is404 ? "The page you\u2019re looking for doesn\u2019t exist." : "Something went wrong. Try again in a moment.";
-    const errBody = `<div style="max-width:640px;margin:0 auto;padding:96px 26px 80px;text-align:center;">
-      <div style="font-family:var(--font-mono);font-weight:500;font-size:var(--fs-hero);line-height:1;letter-spacing:-.03em;color:var(--ink);margin-bottom:14px;">${status}</div>
-      <h1 style="font-weight:800;font-size:var(--fs-2xl);letter-spacing:-.02em;margin:0 0 10px;color:var(--ink);">${t}</h1>
-      <p style="color:var(--muted);margin:0 0 28px;font-weight:300;">${m}</p>
-      <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">
+    const errBody = `<div class="ml-gone">
+      <div class="ml-gone-code">${status}</div>
+      <h1 class="ml-gone-h1">${t}</h1>
+      <p class="ml-gone-p">${m}</p>
+      <div class="ml-gone-acts">
         <a class="btn btn-secondary" href="/">Home</a>
         <a class="btn btn-secondary" href="/tools">Browse tools</a>
         <a class="btn btn-secondary" href="/api/find">Find a tool</a>
       </div>
-      <div style="margin-top:30px;color:var(--faint);font-size:var(--fs-md);font-family:var(--font-mono);">or try: <a href="/playground" style="color:var(--ink);">playground</a> · <a href="/docs" style="color:var(--ink);">docs</a> · <a href="/quickstart" style="color:var(--ink);">quickstart</a></div>
+      <div class="ml-gone-more">or try: <a href="/playground">playground</a> · <a href="/docs">docs</a> · <a href="/quickstart">quickstart</a></div>
     </div>${ledgerFooterCompact()}`;
     res.status(status).type("html").send(ledgerShell({ title: `${t} - Agent402`, description: t, canonical: `${BASE_URL}/`, baseUrl: BASE_URL, activePath: "__none__", body: errBody }));
   }
@@ -14568,7 +14894,7 @@ let drainDeadlineMs = DRAIN_DEADLINE_MS;
 // reads held; the flush round below waits on that write with the others.
 let boardSaveAtDrain = false;
 function flushStateQueues({ timeoutMs = 10_000 } = {}) {
-  const flushes = [() => TRAFFIC.flush(), salesLedgerFlush, refundLedgerFlush, flushSanctionsEvents, flushPaymentRefusals, flushJournals, statsFlush, statusStoreFlush, economyHistoryFlush, powReplayFlush, () => boardSaveAtDrain, () => Promise.all([flushSqlQueryStats(), flushXSearchStats(), flushDiscoveryRefusals(), flushSolanaActivityStore({ max: 100 }), flushEvmActivityStore({ max: 100 }), flushUpstreamCallDays(), flushAnswerUsage()]).then(() => flushJsonDocuments({ timeoutMs }))]
+  const flushes = [() => TRAFFIC.flush(), salesLedgerFlush, refundLedgerFlush, flushSanctionsEvents, flushPaymentRefusals, flushJournals, statsFlush, statusStoreFlush, economyHistoryFlush, powReplayFlush, () => boardSaveAtDrain, () => Promise.all([flushSqlQueryStats(), flushXSearchStats(), flushDiscoveryRefusals(), flushSolanaActivityStore({ max: 100 }), flushEvmActivityStore({ max: 100 }), flushUpstreamCallDays(), flushAnswerUsage(), flushCreditsOps()]).then(() => flushJsonDocuments({ timeoutMs }))]
     .map((fn) => { try { return Promise.resolve(fn()); } catch (e) { return Promise.reject(e); } });
   let timer;
   const deadline = new Promise((resolve) => { timer = setTimeout(resolve, timeoutMs); timer.unref?.(); });

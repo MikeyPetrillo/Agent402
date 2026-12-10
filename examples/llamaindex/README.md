@@ -22,7 +22,7 @@ registerExactEvmScheme(payClient, { signer: privateKeyToAccount(process.env.AGEN
 const payFetch = wrapFetchWithPayment(fetch, payClient);
 
 // web search, then a cited answer: both wallet-only, paid per call through payFetch
-const { tools } = await agent402Tools({ slugs: ["search", "answer"], freeOnly: false, fetch: payFetch });
+const { tools } = await agent402Tools({ slugs: ["search", "answer"], freeOnly: false, fetch: payFetch, x402Client: payClient });
 const myAgent = agent({ tools, llm: openai({ model: "gpt-4o-mini" }) });
 const res = await myAgent.run("Search the web for x402 payment protocol adoption, then answer with citations: what is the x402 payment protocol?");
 ```

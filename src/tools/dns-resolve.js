@@ -15,6 +15,7 @@
 // and its attribution in fields, never a 502 of ours and never a 200 with no
 // records. A malformed name stays the caller's 400 (dns-name-filter.js).
 import { Resolver } from "node:dns/promises";
+import { isPrivateIp } from "./fetch-guard.js";
 
 /** The public resolvers a lookup asks beside the host's own (the runner's read
  *  asks the same list: scripts/test-upstream-outage.js holds them equal). */
@@ -53,6 +54,15 @@ let legs = DEFAULT_LEGS;
  *  or the hedge; null restores the defaults. */
 export function setDnsResolveLegs(next) { legs = next ? { ...DEFAULT_LEGS, ...next } : DEFAULT_LEGS; }
 
+// The host's resolver also serves the platform's private zone, and follows a
+// caller's public CNAME into it. An address answer of the host's resolver that
+// holds a private address is not read back: the public resolvers are asked,
+// and answer what the internet sees for the name.
+const hostAddresses = (name, type, signal) => Promise.resolve(legs.host(name, type, signal)).then((records) => {
+  if (Array.isArray(records) && records.some((r) => isPrivateIp(String(typeof r === "object" && r ? r.address : r)))) throw resolverFailure(type, name, "EREFUSED");
+  return records;
+});
+
 /** Resolve `type` records for `name` (see the header). Rejects with the first
  *  authoritative ENOTFOUND / ENODATA or other non-resolver error as it came,
  *  with a resolver failure in node's words when every side failed, with
@@ -89,7 +99,7 @@ export function resolveHedged(name, type = "A", { timeoutMs = 4_000, signal } = 
     };
     if (signal?.aborted) return onAbort();
     signal?.addEventListener("abort", onAbort, { once: true });
-    run(legs.host, (e) => {
+    run(t === "A" || t === "AAAA" ? hostAddresses : legs.host, (e) => {
       if (!RESOLVER_FAILURES.has(e?.code)) return finish(reject, e);
       hostFailed = e;
       if (publicFailed) return bothFailed(publicFailed);

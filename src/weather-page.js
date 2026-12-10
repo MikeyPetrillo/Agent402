@@ -171,7 +171,7 @@ export function weatherPage(baseUrl, catalog, { mpp = mppMethodsSummary().enable
   const ways = daily ? [
     { h: "Claude", p: `Add the hosted connector, then ask in your own words. ${payLine}`, code: connector ? install.claudeCodeHosted.replace(install.hostedUrl, `${baseUrl}${CREDITS_CONNECTOR_PATH}`) : install.claudeCodeHosted, name: "the connector command" },
     { h: "curl", p: "An unpaid call to a paid tool answers 402 with its price. A paying client signs that and sends the call again.", code: weatherCurl(baseUrl, daily, callInput), name: "the request" },
-    { h: "JavaScript", p: `${code("payFetch")} is a fetch that pays from your wallet: <a href="/how-to-pay" ${A}>how to make one</a>.`, code: `import { Agent402 } from "agent402-client";\n\nconst a = new Agent402({ fetch: payFetch });\nconst week = await a.call(\n  "weather-daily",\n  ${JSON.stringify(callInput)},\n);`, name: "the SDK call" },
+    { h: "JavaScript", p: `${code("payFetch")} is a fetch that pays from your wallet and ${code("payClient")} the x402Client it wraps: <a href="/how-to-pay" ${A}>how to make them</a>.`, code: `import { Agent402 } from "agent402-client";\n\nconst a = new Agent402({ fetch: payFetch, x402Client: payClient });\nconst week = await a.call(\n  "weather-daily",\n  ${JSON.stringify(callInput)},\n);`, name: "the SDK call" },
   ] : [];
 
   const limits = [

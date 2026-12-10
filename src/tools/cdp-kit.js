@@ -582,7 +582,7 @@ function underPaymentLife(req, fn) {
   const left = budget ? budget.remaining() : SVM_SQL_BUDGET_MS;
   return withBudget(fn, Math.max(1, Math.floor(Math.min(left, SVM_SQL_BUDGET_MS))));
 }
-function countedSqlCall(run) {
+function countedSqlCall(run, { histogram = true } = {}) {
   return async (input, ctx, mark) => {
     const own = mark === OWN_READ;
     const call = { queries: newQueryBudget({ own, callerGone: own ? () => false : () => clientGoneBeforeFirstByte(ctx) }), budgetSpent: false, own, req: own ? null : ctx };
@@ -593,7 +593,8 @@ function countedSqlCall(run) {
       // buyer's calls only. This server's own read is never one, also when
       // it runs inside a request (a page that refreshes the economy
       // snapshot), where it would be counted under that page's status.
-      if (!own) try {
+      // onchain-sql-lean sends one query at most and is not counted there.
+      if (!own && histogram) try {
         const used = call.queries.sent, budgetSpent = call.budgetSpent;
         onFinalResponse((status, scope) => noteSqlCall({ status, queries: used, budgetSpent, synthetic: !!scope?.synthetic, sale: status === 200 && typeof scope?.saleOutcome === "function" ? scope.saleOutcome() : null }));
       } catch { /* bookkeeping only */ }
@@ -1453,23 +1454,31 @@ const SHARED_TAGS = ["wallet", "onboarding", "x402", "agent-wallet"];
 
 /** The onchain-sql handler body, for the route's way of reading a windowed
  *  query (SQL_ROUTE). */
+// The checks every buyer query passes before any query is sent, shared by
+// onchain-sql and onchain-sql-lean so the two routes refuse the same inputs.
+// Returns the query and the request body (the cache window read here).
+function sqlCallInput(input) {
+  const sql = String(input?.sql || "").trim();
+  if (!sql) throw bad('"sql" is required');
+  if (sql.length > SQL_MAX_CHARS) throw bad(`"sql" too long (${sql.length} chars, max ${SQL_MAX_CHARS.toLocaleString("en-US")})`);
+  if (!/^\s*(select|with)\b/i.test(sqlNorm(sql))) throw bad('"sql" must be a read-only SELECT (or WITH … SELECT) statement');
+  const unbounded = solanaRangeRefusal(sql);
+  if (unbounded) { const e = bad(unbounded); e.hint = "add-block-time"; throw e; }
+  // A query the service refuses whatever the data is answered here, before
+  // a query is sent (each one sent is metered).
+  const refused = sqlStatementRefusal(sql);
+  if (refused) { const e = bad(refused); e.hint = "fix-query"; throw e; }
+  const body = { sql };
+  const cacheSeconds = Number(input?.cacheSeconds);
+  if (Number.isFinite(cacheSeconds) && cacheSeconds > 0) {
+    body.cache = { maxAgeMs: Math.min(Math.floor(cacheSeconds), 900) * 1000 };
+  }
+  return { sql, body };
+}
+
 function sqlRun(route) {
   return async (input, call) => {
-    const sql = String(input?.sql || "").trim();
-    if (!sql) throw bad('"sql" is required');
-    if (sql.length > SQL_MAX_CHARS) throw bad(`"sql" too long (${sql.length} chars, max ${SQL_MAX_CHARS.toLocaleString("en-US")})`);
-    if (!/^\s*(select|with)\b/i.test(sqlNorm(sql))) throw bad('"sql" must be a read-only SELECT (or WITH … SELECT) statement');
-    const unbounded = solanaRangeRefusal(sql);
-    if (unbounded) { const e = bad(unbounded); e.hint = "add-block-time"; throw e; }
-    // A query the service refuses whatever the data is answered here, before
-    // a query is sent (each one sent is metered).
-    const refused = sqlStatementRefusal(sql);
-    if (refused) { const e = bad(refused); e.hint = "fix-query"; throw e; }
-    const body = { sql };
-    const cacheSeconds = Number(input?.cacheSeconds);
-    if (Number.isFinite(cacheSeconds) && cacheSeconds > 0) {
-      body.cache = { maxAgeMs: Math.min(Math.floor(cacheSeconds), 900) * 1000 };
-    }
+    const { sql, body } = sqlCallInput(input);
     let capped = cappedSql(sql);
     body.sql = capped.sql;
     if (!call.own && !(await takeBuyerPlace(slotWaitMs()))) {
@@ -1577,6 +1586,55 @@ function sqlRun(route) {
       rows: list, rowCount: list.length, maxRows: SQL_MAX_ROWS,
       ...partialFields(all.length, list.length),
       ...(cut ? { ...(capped.capped ? { matchedIsLowerBound: true } : {}), note: `More than ${SQL_MAX_ROWS} rows matched; the first ${SQL_MAX_ROWS} are returned. Add ORDER BY with a LIMIT, a block_number range or an aggregate to get the rows you need.` } : {}),
+      ...(capped.capped ? {} : { rowCapApplied: false }),
+      ...(Array.isArray(rows) ? {} : { raw: res }),
+    };
+  };
+}
+
+// onchain-sql-lean: the same query handling, held to ONE query sent to the
+// service and SQL_LEAN_MAX_ROWS rows. No recovery run, no retry and no day
+// windows: a query that would need any of them is answered 422 with what to
+// change (or to send it to onchain-sql). Its price is held to the
+// cost floor rule for one query (scripts/test-pricing-margin.js).
+export const SQL_LEAN_MAX_ROWS = 100;
+export const SQL_LEAN_PRICE = "$0.015";
+const leanRefusal = (why, queries) => {
+  const e = bad(`${why} onchain-sql-lean sends one query and returns at most ${SQL_LEAN_MAX_ROWS} rows: narrow the query (a LIMIT, fewer or narrower columns, a shorter block_time range), or send it to onchain-sql, which can recover a large result and read a long solana.instructions range a day at a time.${notChargedHere()}`, 422);
+  e.hint = "narrow-query"; e.leanLimit = true;
+  return unchargedFields(e, queries);
+};
+function sqlLeanRun() {
+  return async (input, call) => {
+    const { sql, body } = sqlCallInput(input);
+    const capped = cappedSql(sql);
+    body.sql = capped.capped ? capped.limitTo(SQL_LEAN_MAX_ROWS + 1) : capped.sql;
+    const queries = call.queries;
+    queries.max = 1;
+    if (!call.own && !(await takeBuyerPlace(slotWaitMs()))) {
+      throw sqlBusyRefusal(`The query service is answering ${BUYER_QUERY_INFLIGHT_MAX} queries from this server already; retry in a few seconds.`);
+    }
+    let res;
+    try {
+      res = await cdpFetch("POST", "/platform/v2/data/query/run", body, { idempotent: true, buyerQuery: true, attempts: 1, lineOffset: capped.lineOffset, queries });
+    } catch (e) {
+      if (e?.pastTimeWindow) throw leanRefusal("This query ran past the query service's time window.", queries);
+      if (e?.resultTooLarge) throw leanRefusal("This result was too large for the query service to send.", queries);
+      if (e?.nestingTooDeep) throw leanRefusal("This query nests subqueries one level too deep for the row cap.", queries);
+      if (e?.queryBudgetSpent) throw leanRefusal("This query needs more than one send.", queries);
+      throw e;
+    } finally {
+      if (!call.own) releaseBuyerPlace();
+      if (queries.sent > maxQueriesPerCall) maxQueriesPerCall = queries.sent;
+    }
+    const rows = res?.result ?? res?.rows ?? res?.data ?? res;
+    const all = Array.isArray(rows) ? rows : [];
+    const list = all.length > SQL_LEAN_MAX_ROWS ? all.slice(0, SQL_LEAN_MAX_ROWS) : all;
+    const cut = all.length > list.length;
+    return {
+      rows: list, rowCount: list.length, maxRows: SQL_LEAN_MAX_ROWS,
+      ...partialFields(all.length, list.length),
+      ...(cut ? { ...(capped.capped ? { matchedIsLowerBound: true } : {}), note: `More than ${SQL_LEAN_MAX_ROWS} rows matched; the first ${SQL_LEAN_MAX_ROWS} are returned. Add ORDER BY with a LIMIT, a block_number range or an aggregate, or send the query to onchain-sql for up to ${SQL_MAX_ROWS} rows.` } : {}),
       ...(capped.capped ? {} : { rowCapApplied: false }),
       ...(Array.isArray(rows) ? {} : { raw: res }),
     };
@@ -1795,6 +1853,31 @@ export const CDP_TOOLS = [
       },
     },
     handler: countedSqlCall(sqlRun(SQL_ROUTE)),
+  },
+  {
+    route: "POST /api/onchain-sql-lean",
+    name: "Onchain SQL, lean (one query, 100 rows)",
+    slug: "onchain-sql-lean",
+    category: "wallet",
+    price: SQL_LEAN_PRICE,
+    description:
+      `The lean tier of onchain-sql for queries that run all day: the same read-only SQL over indexed, decoded Base and Solana data (base.events, base.transactions, base.blocks, base.decoded_user_operations, base.transaction_attributions, solana.instructions filtered by block_time), held to one query sent to the query service and up to ${SQL_LEAN_MAX_ROWS} rows per call (a larger result is cut at ${SQL_LEAN_MAX_ROWS} and says so). No recovery runs and no day windows: a query that would need one is answered 422 with what to change. For larger results or long solana.instructions ranges, use onchain-sql.`,
+    tags: [...SHARED_TAGS, "sql", "analytics", "onchain-data", "base", "solana", "clickhouse", "lean"],
+    discovery: {
+      bodyType: "json",
+      input: { sql: "SELECT COUNT(*) AS txs FROM base.transactions WHERE block_number > 0 LIMIT 1" },
+      inputSchema: {
+        properties: {
+          sql: { type: "string", maxLength: 60000, description: `Read-only SELECT (ClickHouse dialect, max ${SQL_MAX_CHARS.toLocaleString("en-US")} chars), the same tables and rules as onchain-sql (fetch onchain-sql-schema once). Returns up to ${SQL_LEAN_MAX_ROWS} rows; a larger result is cut and marked truncated. One query is sent: a result the service cannot send, or a range past its time window, is answered 422 with what to change.` },
+          cacheSeconds: { type: "number", description: "Accept cached results up to this old (max 900)." },
+        },
+        required: ["sql"],
+      },
+      output: {
+        example: { rows: [{ txs: 123456 }], rowCount: 1, maxRows: SQL_LEAN_MAX_ROWS, returned: 1, matched: 1, complete: true, truncated: false },
+      },
+    },
+    handler: countedSqlCall(sqlLeanRun(), { histogram: false }),
   },
   {
     route: "GET /api/onchain-sql-schema",

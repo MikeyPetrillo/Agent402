@@ -1,0 +1,191 @@
+// The x402 payment schemes this package signs, and what to say when a 402
+// offers none of them.
+//
+// Two schemes are signed:
+//   exact  a fixed amount: EVM networks from AGENT_KEY (EIP-3009 or Permit2),
+//          Solana from SOLANA_AGENT_KEY.
+//   upto   a ceiling: EVM networks from AGENT_KEY. The buyer signs a Permit2
+//          authorization for the accept's amount, the most the call may cost,
+//          and the seller settles what the call used, never more than that.
+//
+// Every cap (per call, session budget, daily and monthly) is held against the
+// amount signed, which for upto is the ceiling. What is booked as spent is the
+// ceiling signed: a seller's own PAYMENT-RESPONSE is its word, never proof of
+// what it took. Only Agent402's own host books less, and only from the price
+// on its signed receipt (the Agent402-Receipt header, checked here against the
+// host's published receipt key; ownUptoUsd), when that host is the default
+// https://agent402.tools or a deployment on this computer (receiptKeysLoader).
+//
+// When a 402 offers both, exact is taken: an upto payment moves the token
+// through the Permit2 contract, which a wallet must approve once on chain, so
+// a wallet that pays exact today keeps paying the same way. upto is signed
+// only on a 402 that offers no exact accept this wallet can sign.
+
+import { createHash, createPublicKey, verify as edVerify } from "node:crypto";
+
+export const SIGNED_SCHEMES = Object.freeze({ exact: Object.freeze(["eip155", "solana"]), upto: Object.freeze(["eip155"]) });
+/** The scheme names this package signs at all, whatever wallets are set. */
+export const KNOWN_SCHEMES = Object.freeze(Object.keys(SIGNED_SCHEMES));
+
+const familyOf = (network) => String(network || "").split(":")[0];
+
+/** The schemes this package signs with the wallets set, by network family:
+ *  { exact: ["eip155", "solana"], upto: ["eip155"] } with both keys. */
+export function signedSchemes({ evm = false, solana = false } = {}) {
+  const have = new Set([...(evm ? ["eip155"] : []), ...(solana ? ["solana"] : [])]);
+  const out = {};
+  for (const [scheme, families] of Object.entries(SIGNED_SCHEMES)) {
+    const f = families.filter((x) => have.has(x));
+    if (f.length) out[scheme] = f;
+  }
+  return out;
+}
+
+/** True when an accept's scheme and network can be signed with these wallets. */
+export function acceptSignable(accept, wallets) {
+  const s = signedSchemes(wallets);
+  return Boolean(accept && typeof accept === "object" && Array.isArray(s[accept.scheme]) && s[accept.scheme].includes(familyOf(accept.network)));
+}
+
+/** A policy for an @x402/core x402Client: when the offer holds an exact
+ *  accept, the upto accepts are dropped, so a wallet with no Permit2 approval
+ *  keeps paying the way it always has; with no exact accept, the list stands. */
+export function exactBeforeUpto(_version, accepts) {
+  if (!Array.isArray(accepts)) return accepts;
+  return accepts.some((a) => a?.scheme === "exact") ? accepts.filter((a) => a?.scheme !== "upto") : accepts;
+}
+
+const NETWORK_LABELS = Object.freeze({ eip155: "EVM", solana: "Solana" });
+const familyLabel = (f) => NETWORK_LABELS[f] || f;
+const KEY_FOR = Object.freeze({ eip155: "AGENT_KEY", solana: "SOLANA_AGENT_KEY" });
+
+/** Why a 402's accepts hold nothing this package can sign with these
+ *  wallets, or null when one can be signed. The answer names the schemes
+ *  offered, the ones this package signs, whether a newer agent402-mcp may
+ *  sign an offered scheme, and the key that would sign one it knows. */
+export function unpayableSchemes(accepts, wallets, { version = "" } = {}) {
+  const list = Array.isArray(accepts) ? accepts.filter((a) => a && typeof a === "object") : [];
+  if (list.some((a) => acceptSignable(a, wallets))) return null;
+  const offered = [...new Set(list.map((a) => `${String(a.scheme || "unnamed").slice(0, 40)} on ${String(a.network || "an unnamed network").slice(0, 60)}`))].slice(0, 12);
+  const offeredSchemes = [...new Set(list.map((a) => String(a.scheme || "").slice(0, 40)).filter(Boolean))];
+  const unknown = offeredSchemes.filter((s) => !KNOWN_SCHEMES.includes(s));
+  const signs = signedSchemes(wallets);
+  const signsText = Object.entries(signs).map(([s, f]) => `${s} (${f.map(familyLabel).join(", ")})`).join(" and ") || "nothing yet (no wallet key is set)";
+  // A scheme this package knows, offered on a network family whose key is not set.
+  const keys = [...new Set(list.filter((a) => KNOWN_SCHEMES.includes(a.scheme) && SIGNED_SCHEMES[a.scheme].includes(familyOf(a.network))).map((a) => KEY_FOR[familyOf(a.network)]).filter(Boolean))];
+  const v = version ? ` ${version}` : "";
+  const parts = [
+    `This route's 402 offers ${offered.join(", ") || "no payment option"}; this agent402-mcp${v} signs ${signsText}, so none of its options can be signed here and nothing was signed.`,
+  ];
+  if (unknown.length) parts.push(`agent402-mcp${v} does not sign the ${unknown.join(", ")} scheme${unknown.length > 1 ? "s" : ""}: update agent402-mcp (npx -y agent402-mcp@latest) in case a newer release signs ${unknown.length > 1 ? "them" : "it"}.`);
+  if (keys.length) parts.push(`Setting ${keys.join(" or ")} on this MCP server would let it sign an option this 402 offers.`);
+  parts.push("This is not about the wallet's balance.");
+  return { offered, offeredSchemes, signs, unknownSchemes: unknown, keys, text: parts.join(" ") };
+}
+
+/** An upto scheme client that never signs the raw approve() transaction a
+ *  402 may ask for (erc20ApprovalGasSponsoring signs an unlimited approval
+ *  of Permit2 as a whole transaction) and never reads the chain: the gas
+ *  sponsoring extensions are not passed to it, so it signs the Permit2
+ *  authorization for the accept's amount and nothing else. */
+export function uptoClientOf(UptoEvmScheme, signer) {
+  const inner = new UptoEvmScheme(signer);
+  return {
+    scheme: "upto",
+    findDefaultAsset: typeof inner.findDefaultAsset === "function" ? inner.findDefaultAsset.bind(inner) : undefined,
+    createPaymentPayload: (x402Version, requirements, context) => inner.createPaymentPayload(x402Version, requirements, context ? { ...context, extensions: undefined } : context),
+  };
+}
+
+/** True when a refused upto payment's answer says the wallet has not
+ *  approved the Permit2 contract for the token (the reason a facilitator
+ *  names; read from a 402 body or its error field). */
+export function permit2ApprovalMissing(text) {
+  return /permit2_allowance_required|permit2[_ ]?(allowance|approval)/i.test(String(text || "").slice(0, 8192));
+}
+
+// ---- Agent402's signed receipts (src/receipt-signing.js) --------------------
+export const OWN_RECEIPT_HEADER = "agent402-receipt";
+export const OWN_RECEIPT_KEYS_PATH = "/.well-known/agent402-receipt-key.json";
+const OWN_DEFAULT_ORIGIN = "https://agent402.tools";
+const RECEIPT_TYP = "agent402-receipt+jws";
+const KEYS_TTL_MS = 60 * 60 * 1000;
+const KEYS_RETRY_MS = 60 * 1000;
+
+/** True when `base` is a host whose own receipt key this package trusts: the
+ *  default https://agent402.tools, or a deployment on this computer (a
+ *  loopback address). Any other host's key is its own word about itself. */
+export function receiptKeysTrusted(base) {
+  let u;
+  try { u = new URL(String(base)); } catch { return false; }
+  if (u.origin === OWN_DEFAULT_ORIGIN) return true;
+  const h = u.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  return (u.protocol === "http:" || u.protocol === "https:") && (h === "localhost" || h === "::1" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h));
+}
+
+/** A reader of the published receipt keys of `base` (the package's own host),
+ *  kept an hour; null for a host receiptKeysTrusted refuses, or while the
+ *  document cannot be read (tried again after a minute). */
+export function receiptKeysLoader({ base, fetchImpl, now = () => Date.now() }) {
+  if (!receiptKeysTrusted(base)) return async () => null;
+  const url = `${String(base).replace(/\/$/, "")}${OWN_RECEIPT_KEYS_PATH}`;
+  let cached = null, at = 0, failedAt = -Infinity, inflight = null;
+  return async () => {
+    const t = now();
+    if (cached && t - at < KEYS_TTL_MS) return cached;
+    if (t - failedAt < KEYS_RETRY_MS) return cached;
+    if (!inflight) inflight = (async () => {
+      try {
+        const r = await fetchImpl(url, { redirect: "manual", signal: AbortSignal.timeout(5000) });
+        if (!r.ok) throw new Error("unread");
+        const doc = await r.json();
+        const keys = (Array.isArray(doc?.keys) ? doc.keys : []).filter((k) => k && typeof k.kid === "string" && typeof k.x === "string" && /^[A-Za-z0-9_-]{43}$/.test(k.x) && (k.crv == null || k.crv === "Ed25519")).slice(0, 16);
+        cached = keys.length ? keys : null; at = now();
+        if (!cached) failedAt = now();
+      } catch { failedAt = now(); }
+      finally { inflight = null; }
+      return cached;
+    })();
+    return inflight;
+  };
+}
+
+const sha256hex = (b) => createHash("sha256").update(b).digest("hex");
+const transactionOf = (headerValue) => {
+  if (typeof headerValue !== "string" || !headerValue.trim() || headerValue.length > 16384) return null;
+  try { const d = JSON.parse(Buffer.from(headerValue.trim(), "base64").toString("utf8")); return d && d.success === true && typeof d.transaction === "string" && d.transaction ? d.transaction : null; } catch { return null; }
+};
+
+/** The USD an upto payment to Agent402's own host is booked at: the price
+ *  on its signed receipt, when the receipt verifies against `keys` (EdDSA
+ *  over Ed25519, issued inside the key's validity), covers exactly `body`,
+ *  names the payment's network, the settlement transaction PAYMENT-RESPONSE
+ *  names and, when it names one, the payment's payTo, and its price is no
+ *  larger than `ceilingUsd`. null for anything else: the caller books the
+ *  ceiling signed. */
+export function ownUptoUsd({ receipt, paymentResponse, keys, body, accepted, ceilingUsd }) {
+  if (!Array.isArray(keys) || !keys.length || typeof receipt !== "string" || receipt.length > 8192) return null;
+  if (!accepted || accepted.scheme !== "upto" || body == null) return null;
+  const parts = receipt.trim().split(".");
+  if (parts.length !== 3 || parts.some((p) => !/^[A-Za-z0-9_-]+$/.test(p))) return null;
+  let head, record;
+  try { head = JSON.parse(Buffer.from(parts[0], "base64url").toString("utf8")); record = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8")); } catch { return null; }
+  if (!head || head.alg !== "EdDSA" || head.typ !== RECEIPT_TYP || typeof head.kid !== "string") return null;
+  if (!record || typeof record !== "object" || record.v !== 1) return null;
+  const key = keys.find((k) => k.kid === head.kid);
+  if (!key) return null;
+  let sigOk = false;
+  try { sigOk = edVerify(null, Buffer.from(`${parts[0]}.${parts[1]}`), createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: key.x }, format: "jwk" }), Buffer.from(parts[2], "base64url")); } catch { sigOk = false; }
+  if (!sigOk) return null;
+  const iat = Date.parse(record.iat);
+  if (!Number.isFinite(iat) || (key.validFrom && iat < Date.parse(key.validFrom)) || (key.validUntil && iat >= Date.parse(key.validUntil))) return null;
+  if (record.responseSha256 !== sha256hex(Buffer.isBuffer(body) ? body : Buffer.from(body))) return null;
+  if (String(record.network ?? "") !== String(accepted.network ?? "")) return null;
+  const tx = transactionOf(paymentResponse);
+  if (!tx || record.settlement !== tx) return null;
+  if (record.payTo != null && String(record.payTo).toLowerCase() !== String(accepted.payTo ?? "").toLowerCase()) return null;
+  if (typeof record.priceUsd !== "string" || !/^\d{1,12}(\.\d{1,12})?$/.test(record.priceUsd)) return null;
+  const usd = Number(record.priceUsd);
+  if (!Number.isFinite(usd) || usd < 0 || !(usd <= Number(ceilingUsd) + 1e-9)) return null;
+  return usd;
+}

@@ -2,8 +2,8 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "tools.agent402/agent402",
   "title": "Agent402.Tools: payments and trust for AI agents",
-  "description": "Agentic Finance: your AI acts on live pages, market data, images and voice, paid over x402 and MPP",
-  "version": "0.22.2",
+  "description": "Agentic Finance: your AI acts on live pages, market data, images and voice, paid by card or x402/MPP",
+  "version": "0.23.0",
   "repository": {
     "url": "https://github.com/MikeyPetrillo/Agent402",
     "source": "github"
@@ -20,7 +20,7 @@
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "agent402-mcp",
-      "version": "0.22.2",
+      "version": "0.23.0",
       "transport": {
         "type": "stdio"
       },
@@ -138,6 +138,42 @@
           "description": "How long to poll a job before answering with its link (default 900000).",
           "isRequired": false,
           "isSecret": false
+        },
+        {
+          "name": "AGENT402_OUTSIDE_MAX_PER_CALL",
+          "description": "Cap on one outside payment from the local wallet, in USD (default 0.50; off removes it).",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "AGENT402_OUTSIDE_MAX_PER_DAY",
+          "description": "Cap on all outside payments per UTC day, in USD (default 5; off removes it).",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "AGENT402_OUTSIDE_MAX_PER_SELLER_DAY",
+          "description": "Cap on payments to one outside seller per UTC day, in USD (default 2; off removes it).",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "AGENT402_OUTSIDE_AUTO_USD",
+          "description": "Pay a known outside seller without asking only below this, in USD (default 0.05; off always asks).",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "AGENT402_OUTSIDE_SESSIONS",
+          "description": "When pay.fetch opens an MPP session: only (default), prefer or off.",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "AGENT402_TEMPO_RPC_URL",
+          "description": "The Tempo RPC an MPP session's opening transaction is built against (default: Tempo's public RPC).",
+          "isRequired": false,
+          "isSecret": false
         }
       ]
     }
@@ -157,13 +193,15 @@
         "market.quote",
         "memory.read",
         "memory.write",
+        "pay.fetch",
+        "pay.receipts",
         "payment.info",
         "pdf.markdown",
         "sellers.list",
         "server.describe",
         "weather.current"
       ],
-      "toolsDigest": "sha256:25551f5de3e8d81452adcf10e47d1e651b39bbc82297b48372c7a80c6f099387"
+      "toolsDigest": "sha256:83b9ee286c22a8928508f80294dc245c1fb664718d019a8dcc460d611c29c217"
     }
   }
 }

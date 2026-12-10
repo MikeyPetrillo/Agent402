@@ -1,6 +1,6 @@
 {
   "name": "agent402-mcp",
-  "version": "0.22.2",
+  "version": "0.23.0",
   "mcpName": "tools.agent402/agent402",
   "author": "Havok Holdings LLC (formerly CardHavok LLC) <mike@agent402.tools> (https://agent402.tools)",
   "homepage": "https://agent402.tools",
@@ -13,6 +13,9 @@
   "type": "module",
   "bin": {
     "agent402-mcp": "index.js"
+  },
+  "scripts": {
+    "bundle": "node build-bundle.js"
   },
   "files": [
     "index.js",
@@ -40,7 +43,16 @@
     "seller-text.js",
     "tool-fingerprint.js",
     "required-fields.js",
-    "quoted-from.js"
+    "quoted-from.js",
+    "pay-any.js",
+    "outside-caps.js",
+    "seller-check.js",
+    "receipt-log.js",
+    "install-id.js",
+    "mpp-pay.js",
+    "link-pay.js",
+    "x402-schemes.js",
+    "mpp-session-pay.js"
   ],
   "engines": {
     "node": ">=22"
@@ -80,6 +92,7 @@
     "@x402/evm": "2.32.0",
     "@x402/fetch": "2.32.0",
     "@x402/svm": "2.32.0",
+    "mppx": "0.22.3",
     "viem": "2.58.10"
   },
   "overrides": {

@@ -20,10 +20,12 @@
 // for N ms and see how late it actually fires. Lateness IS the lag.
 
 import { monitorEventLoopDelay, PerformanceObserver, constants as perfConstants } from "node:perf_hooks";
-import { jobsDuring, turnsDuring } from "./active-jobs.js";
+import { jobsDuring, turnsDuring, LONG_RUNNING_MARK } from "./active-jobs.js";
 
 const TICK_MS = Number(process.env.LOOP_LAG_TICK_MS) || 500;
 const WARN_MS = Number(process.env.LOOP_LAG_WARN_MS) || 1000;
+/** The block length from which a stall is counted (LOOP_LAG_WARN_MS). */
+export const stallWarnMs = () => WARN_MS;
 // Blocks from this size up are COUNTED (per minute, in the [loop-stats] line)
 // even though only blocks over WARN_MS get a line of their own.
 const COUNT_MS = Number(process.env.LOOP_LAG_COUNT_MS) || 200;
@@ -88,6 +90,40 @@ export function stallAlarmMsFromEnv(raw = process.env.ALERT_STALL_MS) {
   const n = Number(v);
   return v && Number.isFinite(n) && n > 0 ? n : 5000;
 }
+/** One stall's cause word: "gc" when collection paused it for at least half
+ *  its length, "gc-marking" when a full collection was marking through it
+ *  (the runtime's marking steps run inside our turns and are reported as no
+ *  pause), else "code". */
+export function stallCauseOf(r) {
+  if (r?.mostlyGc) return "gc";
+  if (Array.isArray(r?.turns) && r.turns.includes("gc-marking")) return "gc-marking";
+  return "code";
+}
+// The stalls of the ring at or over `minMs` in the window, read for their
+// names: routes (keys without their ages), jobs (a long-running one left out:
+// it overlaps the stall because it runs for long), named turns (without their
+// lengths, the gc-marking name left to the cause) and the cause words, each
+// ranked by how many of the stalls name it.
+function stallNames(minMs, windowMs, now) {
+  const routes = new Map(), jobs = new Map(), turns = new Map(), causes = new Map();
+  const bump = (m, k) => m.set(k, (m.get(k) || 0) + 1);
+  let count = 0, gc = 0;
+  for (const r of stallRing) {
+    if (now - r.atMs > windowMs || r.ms < minMs) continue;
+    count++;
+    if (r.mostlyGc) gc++;
+    bump(causes, stallCauseOf(r));
+    for (const k of new Set(r.inFlight.map((f) => f.replace(/\s+\d+ms( done)?$/, "")))) bump(routes, k);
+    for (const j of new Set(r.jobs)) if (!j.endsWith(LONG_RUNNING_MARK)) bump(jobs, j);
+    for (const t of new Set(r.turns.map((x) => x.replace(/\s+\d+ms$/, "")))) if (t !== "gc-marking") bump(turns, t);
+  }
+  const ranked = (m) => [...m].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([k]) => k);
+  // What the stalls were: the one cause word when every stall had the same
+  // one, "mixed" otherwise (null with none). A GC stall still counts: it froze
+  // buyers all the same.
+  const cause = count === 0 ? null : causes.size === 1 ? causes.keys().next().value : "mixed";
+  return { count, gc, cause, causes: Object.fromEntries(causes), culprits: { routes: ranked(routes), jobs: ranked(jobs), turns: ranked(turns) } };
+}
 /**
  * The single-long-stall verdict over the last `windowMs`: whether any stall
  * reached `thresholdMs`, and the routes and jobs named by those stalls (route
@@ -96,22 +132,18 @@ export function stallAlarmMsFromEnv(raw = process.env.ALERT_STALL_MS) {
 export function longStallVerdict(thresholdMs, windowMs = 3600_000, now = Date.now()) {
   const { maxMs } = stallsInWindow(windowMs, now);
   const on = thresholdMs > 0;
-  const routes = [], jobs = [];
-  let long = 0, gcLong = 0;
-  if (on) {
-    for (const r of stallRing) {
-      if (now - r.atMs > windowMs || r.ms < thresholdMs) continue;
-      long++;
-      if (r.mostlyGc) gcLong++;
-      for (const f of r.inFlight) { const k = f.replace(/\s+\d+ms( done)?$/, ""); if (!routes.includes(k)) routes.push(k); }
-      for (const j of r.jobs) if (!jobs.includes(j)) jobs.push(j);
-    }
-  }
-  // What the long stalls were: "gc" when every one was mostly garbage
-  // collection, "code" when none was, "mixed" otherwise (null with none). A
-  // GC-dominated stall still degrades: it froze buyers all the same.
-  const cause = long === 0 ? null : gcLong === long ? "gc" : gcLong === 0 ? "code" : "mixed";
-  return { degraded: on && maxMs >= thresholdMs, thresholdMs, worstMs: maxMs, longStalls: long, gcStalls: gcLong, cause, culprits: { routes: routes.slice(0, 10), jobs: jobs.slice(0, 10) } };
+  const named = on ? stallNames(thresholdMs, windowMs, now) : { count: 0, gc: 0, cause: null, culprits: { routes: [], jobs: [], turns: [] } };
+  return { degraded: on && maxMs >= thresholdMs, thresholdMs, worstMs: maxMs, longStalls: named.count, gcStalls: named.gc, cause: named.cause, culprits: named.culprits };
+}
+/**
+ * The verdict over every stall the `stalls` reason counts (each block of
+ * `warnMs` or more, LOOP_LAG_WARN_MS) in the last `windowMs`: the routes, jobs
+ * and turns they name, ranked by how many stalls name each, and their cause
+ * word ("gc", "gc-marking", "code" or "mixed"; null with none).
+ */
+export function stallVerdict(warnMs = WARN_MS, windowMs = 3600_000, now = Date.now()) {
+  const named = stallNames(warnMs, windowMs, now);
+  return { warnMs, stalls: named.count, cause: named.cause, causes: named.causes, culprits: named.culprits };
 }
 export function recentLagMs() { return Math.round(lagEwma); }
 /** How many of the last RECENT_TICKS ticks ran at least `ms` late. */

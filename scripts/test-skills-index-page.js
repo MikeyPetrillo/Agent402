@@ -116,7 +116,9 @@ ok(html.includes(">failed<"), "illustrative table shows a real failed-step statu
     process.env.CREDITS_SALES = "on";
     const on = packClientSnippet("skill-security-audit", { domain: "example.com" });
     if (prev === undefined) delete process.env.CREDITS_SALES; else process.env.CREDITS_SALES = prev;
-    ok(/new Agent402\(\{ fetch: payFetch \}\)/.test(off) && /proof-of-work/.test(off), "snippet leads with the wallet path and names the proof-of-work free tier");
+    ok(/new Agent402\(\{ fetch: payFetch, x402Client: payClient \}\)/.test(off) && /proof-of-work/.test(off), "snippet leads with the wallet path and names the proof-of-work free tier");
+    // The capped client (0.15.0) refuses an x402 offer it cannot see: the snippet hands it the x402Client its fetch wraps.
+    ok(!/new Agent402\(\{ fetch: payFetch \}\)/.test(off) && /payClient: the x402Client it wraps/.test(off), "snippet passes the x402Client beside the payment fetch, never the fetch alone");
     ok(!/process\.env\.AGENT402_CREDITS_KEY/.test(off) && /an existing prepaid credits key/.test(off) && !/\/credits/.test(off), "credits off sale: a credits key is mentioned only as an existing key");
     ok(/key from \/credits/.test(on), "credits on sale: the snippet points at /credits");
   }
@@ -163,7 +165,7 @@ ok(html.includes('"@type":"ItemList"'), "ItemList JSON-LD present for the 6 flag
 }
 {
   const faqLdCount = (html.match(/"@type":"Question"/g) || []).length;
-  const faqVisibleCount = (html.match(/<article style="padding:22px 0/g) || []).length;
+  const faqVisibleCount = (html.match(/<article data-style="padding:22px 0/g) || []).length;
   ok(faqLdCount === 5, `FAQPage JSON-LD carries exactly 5 questions (got ${faqLdCount})`);
   ok(faqVisibleCount === 5, `visible FAQ prose carries exactly 5 questions, matching the schema 1:1 (got ${faqVisibleCount})`);
 }

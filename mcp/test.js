@@ -76,6 +76,17 @@ await import("./test-init.js");
 await import("./test-help.js");
 // 0-race) parallel paid calls against the spend caps (./test-spend-race.js).
 await import("./test-spend-race.js");
+// 0-pay) pay.fetch pays outside x402 sellers under their own caps (./test-pay-any.js).
+await import("./test-pay-any.js");
+// 0-upto) the x402 upto scheme: signed for the ceiling, caps held against it,
+// booked at the ceiling (the own host: its signed receipt); an unsignable scheme said in words (./test-upto.js).
+await import("./test-upto.js");
+// 0-session) pay.fetch pays MPP sessions: open, vouchers, close, under the caps (./test-mpp-session.js).
+await import("./test-mpp-session.js");
+// 0-mpp) pay.fetch pays MPP Tempo charges, card charges through Link (opt-in), and links funding when short (./test-pay-mpp.js).
+await import("./test-pay-mpp.js");
+// 0-bundle) the one-click desktop bundle and its manifest (./test-bundle.js).
+await import("./test-bundle.js");
 // 0-sellers) sellers.list screens seller-written names (./test-seller-text.js).
 await import("./test-seller-text.js");
 // 0-files) local image files as tool input (./test-local-files.js).

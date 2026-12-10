@@ -4,6 +4,8 @@
 
 You can make your first call in under a minute, with no wallet and no money.
 
+**Two ways to pay for paid tools:** by card, with prepaid credits where sold ([/credits](https://agent402.tools/credits) says whether packs are on sale; a credits key, or the credits connector you sign in to with your email), or from a wallet over x402 or MPP. See [[Credits keys|Credits]] and [[Paying with x402]].
+
 ## 1. Discover the catalog (free)
 
 ```bash
@@ -45,7 +47,7 @@ To settle in real USDC instead, fund a new EVM wallet on Base (**Use a new walle
 |---|---|
 | A Claude user | Paste `https://agent402.tools/mcp` into Customize → Connectors - see [[MCP Connector]] |
 | A Cursor, VS Code, Windsurf, Cline, Codex or Gemini CLI user | Each host's config block is in the [agent-hosts guide](https://agent402.tools/guides/agent-hosts) - see also [[MCP Connector]] |
-| An MCP-based agent | `npx -y agent402-mcp@0.22.2` with optional `AGENT_KEY` - see [[MCP Connector]] |
+| An MCP-based agent | `npx -y agent402-mcp@0.23.0` with optional `AGENT_KEY` - see [[MCP Connector]] |
 | On OpenAI / Anthropic / Vercel AI SDK / LangChain / LlamaIndex | One of the framework adapter packages - see [[Adapters]] |
 | Calling over HTTP with a wallet | One x402-wrapped fetch - see [[Paying with x402]] |
 | Wallet-less / sandboxed | Proof-of-work on 150+ pure-CPU tools - see [[Paying with Compute]] |

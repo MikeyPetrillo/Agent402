@@ -29,7 +29,9 @@ ok(files.length > 100, `the scan read the published trees (${files.length} files
 // "on your behalf" describes us acting for the buyer; these phrases are about
 // something else (a cache, a balance we do not hold, a post we do not make).
 const AGENCY = /\bon (?:your|the buyer'?s|a buyer'?s|the caller'?s|a caller'?s|an agent'?s|the agent'?s|their) behalf\b/i;
-const NOT_AGENCY = /caches nothing on your behalf|holds a balance on your behalf|(?:nothing|not) (?:is )?posted on your behalf/i;
+// (The sponsored listing terms speak to the sponsor: "we never pay money or
+// tokens to a buyer on your behalf" is the sponsor's behalf, and a refusal.)
+const NOT_AGENCY = /caches nothing on your behalf|holds a balance on your behalf|(?:nothing|not) (?:is )?posted on your behalf|never pay money or tokens to a buyer on your behalf/i;
 const agency = [], fee = [], tags = [];
 for (const f of files) {
   const rel = f.slice(ROOT.length);

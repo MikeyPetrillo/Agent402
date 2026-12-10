@@ -35,7 +35,7 @@ const payFetch = wrapFetchWithPayment(fetch, payClient);`;
 export const NO_WALLET_NOTE = "The pure-CPU tools (hash, uuid, base64, markdown, JSON and more) run free with proof-of-work and no wallet:";
 const FILINGS_THEN_FACTS = "List Apple's latest 10-K filings, then report its revenue and total assets from the filed financials.";
 const perSlugPaid = (fn) => `// SEC filings, then the filed financials: both paid per call from the wallet
-const { tools, execute } = await ${fn}({ slugs: ["edgar-filings", "edgar-company-facts"], freeOnly: false, fetch: payFetch });`;
+const { tools, execute } = await ${fn}({ slugs: ["edgar-filings", "edgar-company-facts"], freeOnly: false, fetch: payFetch, x402Client: payClient });`;
 const META_NO_WALLET = `// the same four tools with no fetch: agent402_call pays pure-CPU tools with proof-of-work
 const tools = await agent402Tools();`;
 
@@ -49,7 +49,7 @@ const PER_SLUG_EXPOSES = [
 ];
 const PER_SLUG_PAYMENT = [
   "Free tools: compute-payable tools settle with a sha256 proof-of-work solved in-process. No wallet, no API key.",
-  "Wallet-only tools (the flagships, browser, network, memory, live data): pass a payment-wrapped `fetch`, with `freeOnly: false` on a `slugs` or `fullCatalog` list. An `@x402/fetch` fetch pays in USDC over x402; a stock `mppx` fetch pays over MPP. The same 402 carries both offers.",
+  "Wallet-only tools (the flagships, browser, network, memory, live data): with `freeOnly: false` on a `slugs` or `fullCatalog` list, pass `fetch` (an `@x402/fetch` fetch) and `x402Client` (the @x402/core client it wraps) to pay in USDC over x402, and `mppClient` (an mppx client) to pay over MPP. The same 402 carries both offers. Under the spending caps (`maxPerCallUsd`, $5 by default) each payment is held to the amount signed, and a 402 with no signer for it is refused before any payment is sent.",
   "Prices come from the live catalog at /api/pricing and are quoted in every 402 before anything is signed.",
 ];
 const META_EXPOSES = [
@@ -61,8 +61,8 @@ const META_EXPOSES = [
 ];
 const META_PAYMENT = [
   "Pure-CPU tools: `agent402_call` fetches a proof-of-work challenge and solves it in-process, so no wallet is needed.",
-  "Wallet-only tools: pass `fetch`, a payment-wrapped fetch, and (recommended) `x402Client`, the @x402/core client it wraps. `@x402/fetch` pays in USDC over x402 on whichever chain your wallet is funded for; an `mppx` fetch pays over MPP.",
-  "Spending caps: `maxPerCallUsd` (default 5) and the opt-in `dailyLimitUsd` apply to every paid call. Passing `x402Client` holds them to the amount signed, counting every payment one call signs; without it they hold to the amount the call's 402 quotes, checked before the payment fetch runs. `maxPerCallUsd: \"off\"` (or 0) with no `dailyLimitUsd` turns the caps off.",
+  "Wallet-only tools: pass `fetch`, an `@x402/fetch` fetch, and `x402Client`, the @x402/core client it wraps, to pay in USDC over x402 on whichever chain your wallet is funded for; pass `mppClient`, an mppx client, to pay over MPP.",
+  "Spending caps: `maxPerCallUsd` (default 5) and the opt-in `dailyLimitUsd` apply to every paid call. Under a cap the adapter pays itself: an x402 offer through `x402Client` and an MPP charge through `mppClient` (an mppx client), each held to the amount signed; a 402 with no signer for it is refused before any payment is sent. `maxPerCallUsd: \"off\"` (or 0) with no `dailyLimitUsd` turns the caps off.",
   "Unpaid lookups (find, route, about) use `fetchImpl` and pay nothing.",
 ];
 
@@ -77,21 +77,25 @@ const META_PAYMENT = [
 export const ADAPTER_CONFIG = {
   "per-slug": [
     { option: "slugs", type: "string[]", desc: "Load only these tools (a short list gives the model better tool selection).", example: `agent402Tools({ slugs: ["hash", "markdown-to-html"] })` },
-    { option: "freeOnly", type: "boolean", desc: "Default true: keep only compute-payable tools, paid with proof-of-work. Set false to include wallet-only tools.", example: `agent402Tools({ slugs: ["extract", "hash"], freeOnly: false, fetch: payFetch })` },
-    { option: "fetch", type: "typeof fetch", desc: "A payment-wrapped fetch (@x402/fetch for x402, mppx for MPP) that pays wallet-only tools.", example: `agent402Tools({ freeOnly: false, fetch: payFetch })` },
+    { option: "freeOnly", type: "boolean", desc: "Default true: keep only compute-payable tools, paid with proof-of-work. Set false to include wallet-only tools.", example: `agent402Tools({ slugs: ["extract", "hash"], freeOnly: false, fetch: payFetch, x402Client: payClient })` },
+    { option: "fetch", type: "typeof fetch", desc: "An @x402/fetch fetch that pays wallet-only tools over x402, passed with x402Client.", example: `agent402Tools({ freeOnly: false, fetch: payFetch, x402Client: payClient })` },
+    { option: "x402Client", type: "x402Client", desc: "The @x402/core client the fetch wraps, so the spending caps hold to what it signs. While a cap is set, an x402 offer without it is refused before any payment is sent.", example: `agent402Tools({ freeOnly: false, fetch: payFetch, x402Client: payClient })` },
+    { option: "mppClient", type: "Mppx", desc: "An mppx client (or any signer with createCredential) that pays MPP charges under the spending caps. While a cap is set, an MPP offer without it is refused before any payment is sent.", example: `agent402Tools({ freeOnly: false, mppClient })` },
     { option: "baseUrl", type: "string", desc: "Point to a self-hosted Agent402 instance.", example: `agent402Tools({ baseUrl: "https://my-agent402.example.com" })` },
   ],
   worker: [
     { option: "walletKey", type: "string", desc: "A hex spending key that pays wallet-only tools over x402 (needs @x402/fetch, @x402/evm and viem).", example: `agent402Worker({ walletKey: process.env.AGENT402_WALLET_KEY })` },
+    { option: "mppClient", type: "Mppx", desc: "An mppx client (or any signer with createCredential) that pays MPP charges while a ceiling is set (the $5 per-call default included), each priced from its challenge before the signer runs; with every ceiling turned off and a wallet set, calls are paid through the x402 wallet alone.", example: `agent402Worker({ mppClient })` },
     { option: "maxPerCallUsd", type: "number | \"off\"", desc: "Refuse any single payment above this, checked on the payment that is signed (default 5).", example: `agent402Worker({ maxPerCallUsd: 0.05 })` },
     { option: "dailyLimitUsd", type: "number", desc: "Refuse once the worker's rolling 24-hour paid spend would pass this (opt-in).", example: `agent402Worker({ dailyLimitUsd: 1 })` },
     { option: "slugs", type: "string[]", desc: "Catalog tools to expose as their own functions (default: the flagship tools; [] for none).", example: `agent402Worker({ slugs: ["weather-current", "render"] })` },
     { option: "baseUrl", type: "string", desc: "Point to a self-hosted Agent402 instance.", example: `agent402Worker({ baseUrl: "https://my-agent402.example.com" })` },
   ],
   meta: [
-    { option: "fetch", type: "typeof fetch", desc: "A payment-wrapped fetch (@x402/fetch for x402, mppx for MPP) that agent402_call uses for wallet-only tools.", example: `agent402Tools({ fetch: payFetch, x402Client: payClient })` },
-    { option: "x402Client", type: "x402Client", desc: "Recommended: the @x402/core client the payment fetch wraps, so the spending caps hold to what it signs. Without it they hold to the amount each call's 402 quotes.", example: `agent402Tools({ fetch: payFetch, x402Client: payClient })` },
-    { option: "maxPerCallUsd", type: "number | \"off\"", desc: "Refuse a paid call once what it pays would pass this, checked on the amount signed with x402Client, else on the 402's quote (default 5; 0 or \"off\" turns it off).", example: `agent402Tools({ fetch: payFetch, x402Client: payClient, maxPerCallUsd: 0.05 })` },
+    { option: "fetch", type: "typeof fetch", desc: "An @x402/fetch fetch that agent402_call uses for wallet-only tools over x402, passed with x402Client.", example: `agent402Tools({ fetch: payFetch, x402Client: payClient })` },
+    { option: "x402Client", type: "x402Client", desc: "The @x402/core client, so the spending caps hold to what it signs. While a cap is set, an x402 offer without it is refused before any payment is sent.", example: `agent402Tools({ fetch: payFetch, x402Client: payClient })` },
+    { option: "mppClient", type: "Mppx", desc: "An mppx client (or any signer with createCredential): an MPP charge is checked against what the caps leave before it signs. While a cap is set, an MPP offer without it is refused before any payment is sent.", example: `agent402Tools({ mppClient, dailyLimitUsd: 2 })` },
+    { option: "maxPerCallUsd", type: "number | \"off\"", desc: "Refuse a paid call once what it pays would pass this, checked on the amount x402Client or mppClient signs (default 5; 0 or \"off\" turns it off).", example: `agent402Tools({ fetch: payFetch, x402Client: payClient, maxPerCallUsd: 0.05 })` },
     { option: "dailyLimitUsd", type: "number", desc: "Refuse once the rolling 24-hour paid total would pass this (opt-in).", example: `agent402Tools({ fetch: payFetch, x402Client: payClient, dailyLimitUsd: 1 })` },
     { option: "fetchImpl", type: "typeof fetch", desc: "The plain fetch used for the unpaid lookups (find, route, about) and proof-of-work calls. Defaults to the global fetch.", example: `agent402Tools({ fetchImpl: globalThis.fetch })` },
     { option: "baseUrl", type: "string", desc: "Point to a self-hosted Agent402 instance.", example: `agent402Tools({ baseUrl: "https://my-agent402.example.com" })` },
@@ -270,8 +274,8 @@ toolkit = Agent402Toolkit(base_url="https://agent402.tools")
 tools = toolkit.get_tools()   # four meta-tools your agent can call`,
     walletExample: `# x402_fetch: a callable with the requests-style signature
 # (method, url, **kwargs) -> requests.Response that signs the USDC payment
-# x402_client (recommended): the x402 client x402_fetch signs with, so the caps
-# hold to what it signs; without it they hold to what each call's 402 quotes
+# x402_client: the x402 client x402_fetch signs with, so the caps hold to what
+# it signs; with a cap set, a paid call without it is refused
 toolkit = Agent402Toolkit(base_url="https://agent402.tools", x402_fetch=my_signed_fetch,
                           x402_client=my_x402_client, max_per_call_usd=0.05)`,
     exposes: [
@@ -309,7 +313,7 @@ import { agent402Tools } from "agent402-function-tools";
 ${X402_FETCH}
 
 // SEC filings, then the filed financials: both paid per call from the wallet
-const { tools } = await agent402Tools({ slugs: ["edgar-filings", "edgar-company-facts"], freeOnly: false, fetch: payFetch });
+const { tools } = await agent402Tools({ slugs: ["edgar-filings", "edgar-company-facts"], freeOnly: false, fetch: payFetch, x402Client: payClient });
 
 const myAgent = agent({ tools, llm: openai({ model: "gpt-6-luna" }) });
 const res = await myAgent.run("${FILINGS_THEN_FACTS}");
@@ -413,6 +417,7 @@ const { tools } = await agent402Tools({
   slugs: ["edgar-filings", "edgar-company-facts"],
   freeOnly: false,
   fetch: payFetch,
+  x402Client: payClient,
 });
 
 const agent = new Agent({ tools });
@@ -604,8 +609,8 @@ agent.step()`,
     walletExample: `# x402_fetch: a callable with the requests-style signature
 # (method, url, **kwargs) -> requests.Response that signs the USDC payment
 # from a fresh spending key holding a small balance
-# x402_client (recommended): the x402 client x402_fetch signs with, so the
-# ceilings hold to what it signs; without it they hold to what each 402 quotes
+# x402_client: the x402 client x402_fetch signs with, so the ceilings hold to
+# what it signs; with a ceiling set, a paid call without it is refused
 worker = agent402_worker_config(x402_fetch=my_signed_fetch, x402_client=my_x402_client,
                                 max_per_call_usd=0.05, daily_limit_usd=1)`,
     exposes: [
@@ -629,13 +634,13 @@ worker = agent402_worker_config(x402_fetch=my_signed_fetch, x402_client=my_x402_
     pkg: "agent402-mcp",
     dir: "mcp",
     what: "An MCP server for any MCP client (Claude Desktop, Claude Code, Cursor and others). Flagship tools are listed as first-class MCP tools and the rest of the catalog is reachable through `catalog.search`, `catalog.find` and `catalog.call`, with skill packs surfaced as MCP prompts. The hosted connector at /mcp needs no install at all.",
-    install: "npx -y agent402-mcp@0.22.2",
+    install: "npx -y agent402-mcp@0.23.0",
     lang: "json",
     example: `{
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.22.2"],
+      "args": ["-y", "agent402-mcp@0.23.0"],
       "env": { "AGENT_KEY": "0xYOUR_EVM_PRIVATE_KEY" }
     }
   }
@@ -649,8 +654,8 @@ claude mcp add --transport http -s user agent402 https://agent402.tools/mcp
 # Claude Code, local server paying from a wallet
 # Use a new wallet holding only a few dollars of USDC. Never your main wallet.
 # setup asks for the key once (hidden) and stores it in the OS keychain
-npx -y agent402-mcp@0.22.2 setup
-claude mcp add agent402 -s user -- npx -y agent402-mcp@0.22.2
+npx -y agent402-mcp@0.23.0 setup
+claude mcp add agent402 -s user -- npx -y agent402-mcp@0.23.0
 
 # no stored key: the local server still runs the pure-CPU tools by proof-of-work`,
     exposes: [
@@ -681,7 +686,7 @@ claude mcp add agent402 -s user -- npx -y agent402-mcp@0.22.2
     example: `import { Agent402 } from "agent402-client";
 ${X402_FETCH}
 
-const a = new Agent402({ fetch: payFetch });   // https://agent402.tools, paying from the wallet
+const a = new Agent402({ fetch: payFetch, x402Client: payClient });   // https://agent402.tools, paying from the wallet
 
 // SEC filings, then the filed financials: each call paid on its own
 const filings = await a.call("edgar-filings", { ticker: "AAPL", form: "10-K", limit: 5 });
@@ -694,14 +699,15 @@ const matches = await a.find("extract the article from a url");
 const out = await free.call("hash", { text: "hello world", algo: "sha256" });
 console.log(out.hex);`,
     walletExample: `// pay over MPP instead: npm install mppx
-import { Fetch, evm, tempo } from "mppx/client";
+import { Mppx, evm, tempo } from "mppx/client";
 import { privateKeyToAccount } from "viem/accounts";
 
 const account = privateKeyToAccount(process.env.AGENT_KEY);
 // The evm method signs for the tokens you list: USDC on Base and on Celo.
-const mppFetch = Fetch.from({ methods: [tempo.charge({ account }), evm.charge({ account, currencies: [evm.assets.base.USDC, evm.assets.celo.USDC] })] });
+const mppClient = Mppx.create({ methods: [tempo.charge({ account }), evm.charge({ account, currencies: [evm.assets.base.USDC, evm.assets.celo.USDC] })], polyfill: false });
 
-const a = new Agent402({ fetch: mppFetch, maxPerCallUsd: 0.05 });
+// The client prices each MPP charge and checks it against the caps before mppClient signs.
+const a = new Agent402({ mppClient, maxPerCallUsd: 0.05 });
 const verdict = await a.call("sql-guard", { sql: "UPDATE users SET plan = 'pro' WHERE id = 42" });`,
     exposes: [
       "`find(task)`: the best-matching tools with route, price, input schema and example.",
@@ -711,7 +717,7 @@ const verdict = await a.call("sql-guard", { sql: "UPDATE users SET plan = 'pro' 
     ],
     payment: [
       "Free pure-CPU tools: built-in proof-of-work, no wallet.",
-      "Wallet-only tools: pass a payment-aware `fetch`. A stock `mppx` fetch pays over MPP (USDC on Base or Celo, or natively on Tempo); an `@x402/fetch` fetch pays over x402.",
+      "Wallet-only tools: pass `mppClient`, an mppx client, to pay over MPP (USDC on Base or Celo, or natively on Tempo), and `x402Client`, the @x402/core client behind an `@x402/fetch` fetch, to pay over x402. Under the spending caps ($5 per call by default) the client pays with them itself, held to the amount signed.",
       `\`creditsKey\`: ${CREDITS_HELD} (\`a402_...\`) pays from its balance, debited only on a 200.`,
     ],
     tools: ["extract", "hash", "sql-guard", "whois", "search"],
@@ -792,19 +798,22 @@ openclaw gateway restart`,
     walletExample: `# ${CREDITS_ON ? `pay by ${creditsPayShort()} instead: buy a credits pack, then` : "already hold a credits key? use it instead of a wallet"}
 AGENT402_CREDITS_KEY=a402_... npx agent402-model-provider setup --write
 
-# no OpenClaw? run the proxy alone and point any OpenAI client at it;
+# a coding agent, or any OpenAI or Anthropic client? run the proxy alone;
 # install it with its wallet peers in one folder and run it from there
 npm i agent402-model-provider @x402/fetch @x402/evm viem
-npx agent402-model-provider setup   # makes a wallet key file (0600) and prints the address to fund with USDC on Base
-npx agent402-model-provider proxy   # http://127.0.0.1:8412/v1, model "auto"`,
+npx agent402-model-provider start   # first run: makes a wallet key file (0600) and prints the address to fund with USDC on Base
+# then http://127.0.0.1:8412/v1 (chat completions, Responses) and http://127.0.0.1:8412 (Messages), model "default"`,
     exposes: [
       "`auto` (routed per prompt) plus every model id from GET /v1/models.",
       "Explicit models go to the metered route by default, where each request is quoted from its body; `--flat` keeps them on flat per-call tiers.",
-      "CLI commands: `setup`, `proxy`, `doctor`, `wallet`, `permit2-approve`.",
+      "Three wires on one loopback proxy: OpenAI chat completions, OpenAI Responses and Anthropic Messages, so a coding agent that takes a custom base URL uses it as its model provider.",
+      "Setup pages for those agents: /integrations/claude-code, /integrations/codex-cli, /integrations/aider and /integrations/opencode.",
+      "CLI commands: `start`, `setup`, `proxy`, `doctor`, `wallet`, `permit2-approve`.",
     ],
     payment: [
       `${CREDITS_ON ? "A prepaid credits key" : "A credits key bought earlier"}: metered calls debited at actual usage.`,
       "A wallet: USDC on Base over x402, exact by default; after a one-time `permit2-approve`, the quote becomes a ceiling and the call settles actual usage plus the per-request fixed part the quote carries.",
+      "Spending caps on what the wallet signs: a per-call cap and, with `start`, a daily cap, set with `--max-per-call` and `--daily-limit`; a call over either is refused before the payment leaves the machine.",
       "The proxy answers loopback only and refuses browser-originated requests, so a web page cannot spend the key.",
     ],
     tools: ["v1-chat-metered", "v1-chat", "v1-embeddings", "search", "answer"],

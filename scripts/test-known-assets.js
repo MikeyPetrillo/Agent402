@@ -24,6 +24,17 @@ for (const p of COPIES) {
   const pkg = JSON.parse(readFileSync(join(ROOT, p.slice(0, p.lastIndexOf("/")), "package.json"), "utf8"));
   ok((pkg.files || []).includes("known-assets.js"), `${pkg.name} ships known-assets.js in its "files"`);
 }
+// The MPP guard (an mppClient's charge priced and checked before the signer
+// runs) ships byte-identical in the client and the four JS meta-tool adapters.
+{
+  const MPP = ["client/mpp-guard.js", ...["langchain", "ai-sdk", "google-adk", "openai-agents"].map((a) => `adapters/${a}/mpp-guard.js`)];
+  const mppTexts = MPP.map((p) => readFileSync(join(ROOT, p), "utf8"));
+  for (let i = 1; i < MPP.length; i++) ok(mppTexts[i] === mppTexts[0], `${MPP[i]} is byte-identical to ${MPP[0]}`);
+  for (const p of MPP) {
+    const pkg = JSON.parse(readFileSync(join(ROOT, p.slice(0, p.lastIndexOf("/")), "package.json"), "utf8"));
+    ok((pkg.files || []).includes("mpp-guard.js"), `${pkg.name} ships mpp-guard.js in its "files"`);
+  }
+}
 // The proof-of-work solver ships the same way in the client and the MCP server.
 {
   const POW = ["client/pow-solver.js", "mcp/pow-solver.js"];
@@ -201,6 +212,10 @@ ok(knownAsset("eip155:8453", BASE.toLowerCase()) && !knownAsset("stellar:pubnet"
   for (const a of ["langchain", "ai-sdk", "google-adk", "openai-agents"]) {
     const mod = await import(join(ROOT, `adapters/${a}/index.js`));
     ok([...mod.TEMPO_DOLLAR_TOKENS].map((x) => x.toLowerCase()).sort().join() === want, `adapters/${a} prices MPP tempo challenges from the server's Tempo dollar tokens`);
+  }
+  {
+    const mod = await import(join(ROOT, "client/index.js"));
+    ok([...mod.TEMPO_DOLLAR_TOKENS].map((x) => x.toLowerCase()).sort().join() === want, "client prices MPP tempo challenges from the server's Tempo dollar tokens");
   }
   for (const p of ["adapters/langchain-py/agent402_structured_tools/__init__.py", "adapters/virtuals-game-py/agent402_worker_functions/__init__.py"]) {
     const m = readFileSync(join(ROOT, p), "utf8").match(/^_TEMPO_DOLLAR_TOKENS = \(([^)]*)\)$/m);

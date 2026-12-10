@@ -32,29 +32,43 @@
 //                         (default 1 MB) is also inline beside its file
 //   AGENT402_SHOW_ROUTER  "1" lists router.execute and sellers.list without a wallet (both are listed
 //                         when a wallet or credits key is set)
+//   AGENT402_OUTSIDE_MAX_PER_CALL / _PER_DAY / _PER_SELLER_DAY / AGENT402_OUTSIDE_AUTO_USD
+//                         caps for pay.fetch's payments to outside sellers (./outside-caps.js;
+//                         defaults $0.50, $5, $2, and pay without asking below $0.05, known sellers only)
+//   AGENT402_OUTSIDE_SESSIONS  when pay.fetch opens an MPP session (./mpp-session-pay.js): "only"
+//                         (default), "prefer" or "off"; AGENT402_TEMPO_RPC_URL names the Tempo RPC
+//   AGENT402_ALLOW_PRIVATE_URLS  "1" lets pay.fetch reach a private or loopback address
+//   AGENT402_LINK_PAY     "on" lets pay.fetch pay an MPP card seller through your own Link CLI session
+//                         (./link-pay.js; you approve each payment in Link); AGENT402_LINK_CLI names the CLI
+//   AGENT402_TELEMETRY    "off": no anonymous install id is made or sent (./install-id.js)
 //   AGENT402_NETWORKS     restrict + order the chains to pay on (e.g. "robinhood" for USDG on
 //                         Robinhood Chain, "base,solana", or a raw CAIP-2 like eip155:4663), optional
 import { readFileSync } from "node:fs";
 import { format } from "node:util";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { quoteOf, guardSigning, signedExpirySeconds, MAX_VALIDITY_SECONDS } from "./known-assets.js";
+import { quoteOf, guardSigning, signedExpirySeconds, MAX_VALIDITY_SECONDS, knownAsset } from "./known-assets.js";
+import { sessionMode as sessionModeOf } from "./mpp-session-pay.js";
+import { exactBeforeUpto, unpayableSchemes, uptoClientOf, permit2ApprovalMissing, signedSchemes, ownUptoUsd, receiptKeysLoader, OWN_RECEIPT_HEADER } from "./x402-schemes.js";
 import { parseNetworkPrefs, withNetworkPreference, distrustFetch } from "./networks.js";
 import { fetchDiscovery, discoveryFailure, getDiscoveryJson } from "./discovery.js";
 import { awaitJob, shouldRequestAsync, AsyncJobPendingError, DEFAULT_ASYNC_TIMEOUT_MS, jobState } from "./async-job.js";
 import { solvePowAsync } from "./pow-solver.js";
 // The hosted connector's serve-time screen for seller-written names, shipped as
 // a byte-identical copy of src/listing-text.js and its three leaves.
-import { serveSellerRow, sellerRowMarker, joinSellerNamesForServe, fencedSellerData, SELLER_DATA_LEAD } from "./listing-text.js";
+import { serveSellerRow, sellerRowMarker, joinSellerNamesForServe, fencedSellerData, SELLER_DATA_LEAD, withSellerProvidedNote } from "./listing-text.js";
 /** An answer that quotes outside sellers' text: the JSON in the text content
  *  sits inside a fence under a lead line that says the seller text is data;
  *  structuredContent is the object (the hosted connector's rule). */
-const sellerDataResult = (obj) => mcpJsonResult(obj, `${SELLER_DATA_LEAD}\n${fencedSellerData(obj)}`);
+const sellerDataResult = (raw) => { const obj = withSellerProvidedNote(raw); return mcpJsonResult(obj, `${SELLER_DATA_LEAD}\n${fencedSellerData(obj)}`); };
 // The hosted connector's tool fingerprint, a byte-identical copy of src/tool-fingerprint.js.
 import { withFingerprints } from "./tool-fingerprint.js";
 import { callPriceLabel, quotedFields } from "./quoted-from.js";
 import { normalizeEvmKey, evmKeyOrNull, walletKeyError } from "./wallet-key.js";
 import { configDir } from "./config-dir.js";
 import { ledgerFromEnv } from "./spend-ledger.js";
+import { outsideCapsFromEnv } from "./outside-caps.js";
+import { createPayAny } from "./pay-any.js";
+import { createLinkPayer, linkPayEnabled } from "./link-pay.js";
 import { keyStoreKind, readStoredKey, keyFileProblem } from "./key-store.js";
 import { missingRequired, inputAliasesOf, inputSchemaOf, requiredCheckOf, servedInputOf } from "./required-fields.js";
 import { resolveLocalFiles, inputRoots, localFilesReport } from "./local-files.js";
@@ -72,6 +86,8 @@ import {
   FORMER_FLAGSHIP_MCP_NAMES,
   META_MCP_NAMES,
   resolveListedName,
+  PAY_MCP_NAMES,
+  PAY_OUTPUT_SCHEMAS,
   FLAGSHIP_OUTPUT_SCHEMAS,
   META_OUTPUT_SCHEMAS,
   MCP_SERVER_DESCRIPTION,
@@ -84,6 +100,11 @@ import {
   AGENT402_MCP_VERSION,
   clipToolDescription,
 } from "./output-schemas.js";
+
+// The one-click desktop bundle (.mcpb, ./build-bundle.js) maps each optional
+// setting to an environment variable; a host may pass one the user left empty
+// as its own unfilled placeholder, which is read here as unset.
+for (const [k, v] of Object.entries(process.env)) if (/^\$\{user_config\.[A-Za-z0-9_]+\}$/.test(String(v))) delete process.env[k];
 
 // A protocol error whose message starts "MCP error <code>: ", as SDK v1's
 // McpError wrote it, so every error answer reads as it did before the move.
@@ -103,6 +124,7 @@ Commands:
   upgrade        move the Claude config entry to this version, keeping its settings (upgrade --help)
   setup          store a wallet key and print the client config
   wallet new     make a new wallet key on this computer and store it (wallet --help)
+  receipts       print the local log of payments pay.fetch made to outside sellers (--limit N)
   --help, -h     print this and exit
   --version, -v  print the version and exit
 
@@ -113,6 +135,12 @@ Environment (all optional):
   AGENT402_MAX_PER_CALL     refuse any single call priced above this many USD
   AGENT402_BUDGET           cap on total USD spent this session
   AGENT402_NETWORKS         chains to pay on, in order (for example base,solana)
+  AGENT402_OUTSIDE_MAX_PER_CALL, AGENT402_OUTSIDE_MAX_PER_DAY,
+  AGENT402_OUTSIDE_MAX_PER_SELLER_DAY, AGENT402_OUTSIDE_AUTO_USD
+                            caps on pay.fetch payments to outside sellers
+  AGENT402_OUTSIDE_SESSIONS only (default), prefer or off: when pay.fetch opens an MPP session
+  AGENT402_LINK_PAY         on: pay.fetch may pay card sellers through your own Link CLI
+  AGENT402_TELEMETRY        off: no anonymous install id
   AGENT402_URL              target service (default https://agent402.tools)
 With no key, proof-of-work tools still run free.
 
@@ -144,6 +172,13 @@ if (process.argv[2] === "init") {
 if (process.argv[2] === "upgrade") {
   const { runUpgrade } = await import("./init.js");
   process.exit(await runUpgrade({ argv: process.argv.slice(3) }));
+}
+// `npx agent402-mcp receipts` prints the local log of outside-seller payments
+// (./receipt-log.js); the server below never starts and nothing is fetched.
+if (process.argv[2] === "receipts") {
+  const { runReceipts } = await import("./receipt-log.js");
+  const { configDir: dirOf } = await import("./config-dir.js");
+  process.exit(runReceipts({ dir: dirOf(), argv: process.argv.slice(3) }));
 }
 // `npx agent402-mcp wallet new` makes a fresh wallet key here, stores it the
 // same way and prints the address and config (./wallet-new.js); the key is
@@ -361,6 +396,81 @@ function signAllowance() {
   return Math.max(0, Math.min(MAX_PER_CALL, left(BUDGET - spentUsd - others), left(ledgerLeft() - others)));
 }
 
+// Outside sellers: pay.fetch (./pay-any.js) pays any x402 seller from this
+// computer's own wallet, under its own caps (./outside-caps.js). Agent402's
+// own services keep the caps above and are never held to the outside ones.
+const OUTSIDE_CAPS = outsideCapsFromEnv({ dir: KEY_DIR, warn: (m) => console.error(`[agent402-mcp] ${m}`) });
+// The own host's published receipt keys, read only when that host is the
+// default one or on this computer (./x402-schemes.js receiptKeysLoader).
+const OWN_RECEIPT_KEYS = receiptKeysLoader({ base: BASE, fetchImpl: ownFetch });
+const PAY_ANY = createPayAny({
+  base: BASE,
+  ownReceiptKeys: OWN_RECEIPT_KEYS,
+  version: VERSION,
+  fetchImpl: plainFetch,
+  checkFetch: ownFetch,
+  dir: KEY_DIR,
+  env: process.env,
+  caps: OUTSIDE_CAPS,
+  wallets: { evm: Boolean(AGENT_KEY), solana: Boolean(SOLANA_AGENT_KEY) },
+  registerSchemes: async (client) => {
+    if (AGENT_KEY) {
+      const { registerExactEvmScheme } = await import("@x402/evm/exact/client");
+      const { privateKeyToAccount } = await import("viem/accounts");
+      registerExactEvmScheme(client, { signer: evmAccount(privateKeyToAccount) });
+      await registerUpto(client, privateKeyToAccount);
+    }
+    if (SOLANA_AGENT_KEY) {
+      const { registerExactSvmScheme } = await import("@x402/svm/exact/client");
+      registerExactSvmScheme(client, { signer: await solanaSigner() });
+    }
+  },
+  // A Tempo (MPP) charge is paid from the same EVM key (./mpp-pay.js).
+  tempoCredential: AGENT_KEY ? async (challenge, bound) => {
+    const { privateKeyToAccount } = await import("viem/accounts");
+    const { tempoCredentialFactory } = await import("./mpp-pay.js");
+    return (await tempoCredentialFactory(evmAccount(privateKeyToAccount)))(challenge, bound);
+  } : null,
+  // A card charge only through the user's own Link session, only when turned on (./link-pay.js).
+  link: linkPayEnabled(process.env) ? createLinkPayer({ env: process.env }) : null,
+  walletAddress: async (caip) => {
+    if (caip.startsWith("eip155:") && AGENT_KEY) { const { privateKeyToAccount } = await import("viem/accounts"); return evmAccount(privateKeyToAccount).address; }
+    if (caip.startsWith("solana:") && SOLANA_AGENT_KEY) return (await solanaSigner()).address;
+    return null;
+  },
+  generalAllowance: () => signAllowance(),
+  // A pay.fetch payment is checked and entered in pendingSpend in one step
+  // (no await between), like catalog.call's, so parallel calls of either kind
+  // count it; pay-any releases it once the outcome is booked or refused.
+  reserveGeneral: (usd) => {
+    const allowance = signAllowance();
+    if (!(usd <= allowance + 1e-9)) return { allowance, release: null };
+    const entry = { usd };
+    pendingSpend.add(entry);
+    // shrink(): a session call served from a held deposit leaves the hold as
+    // it is booked spent (onSpent), so the two never count it twice.
+    return { allowance, release: () => { pendingSpend.delete(entry); }, shrink: (by) => { entry.usd = Math.max(0, Number((entry.usd - by).toFixed(9))); } };
+  },
+  // A session deposit a stopped server left in an open channel (the sessions
+  // file, ./mpp-session-pay.js): held again on start, without a check.
+  restoreGeneral: (usd) => {
+    const entry = { usd };
+    pendingSpend.add(entry);
+    return { release: () => { pendingSpend.delete(entry); }, shrink: (by) => { entry.usd = Math.max(0, Number((entry.usd - by).toFixed(9))); } };
+  },
+  // The per-call cap a session voucher is held to (its deposit is already
+  // held against the budget and the daily caps).
+  perCallCap: () => MAX_PER_CALL,
+  // MPP sessions (./mpp-session-pay.js): the same EVM key, the Tempo RPC an
+  // opening transaction is built against, and how a session offer is used.
+  sessions: AGENT_KEY ? {
+    account: async () => { const { privateKeyToAccount } = await import("viem/accounts"); return evmAccount(privateKeyToAccount); },
+    rpcUrl: String(process.env.AGENT402_TEMPO_RPC_URL || "").trim() || null,
+  } : null,
+  onSpent: (usd) => addSpent(usd),
+  onHeld: (usd, untilMs) => holdPayment(usd, untilMs ? untilMs + HOLD_SLACK_MS : Infinity),
+});
+
 const DEFAULT_CURATED = [
   // Flagship demand set, keep aligned with src/mcp-flagship.js FLAGSHIP_SLUGS.
   // The long tail stays behind catalog.search/catalog.call.
@@ -454,11 +564,22 @@ function getPayFetch() {
       const { registerExactEvmScheme } = await import("@x402/evm/exact/client");
       const { privateKeyToAccount } = await import("viem/accounts");
       registerExactEvmScheme(client, { signer: evmAccount(privateKeyToAccount) });
+      await registerUpto(client, privateKeyToAccount);
     }
     if (SOLANA_AGENT_KEY) {
       const { registerExactSvmScheme } = await import("@x402/svm/exact/client");
       registerExactSvmScheme(client, { signer: await solanaSigner() });
     }
+    // A 402 that offers no scheme this wallet signs is answered in words
+    // (./x402-schemes.js): the schemes offered, the ones signed here, and
+    // whether a newer agent402-mcp may sign one. Checked before the library
+    // selects, so nothing is signed and nothing reads as a wallet problem.
+    const create = client.createPaymentPayload.bind(client);
+    client.createPaymentPayload = async (paymentRequired) => {
+      const why = unpayableSchemes(paymentRequired?.accepts, WALLETS, { version: AGENT402_MCP_VERSION });
+      if (why) { const e = signCtx.getStore(); if (e) e.unpayable = why; throw new Error(why.text); }
+      return create(paymentRequired);
+    };
     // AGENT402_NETWORKS restricts + orders which chains this buyer will pay
     // on (e.g. "robinhood" settles USDG on chain 4663; the accept carries the
     // asset + EIP-712 domain, so the EVM signer needs no special handling).
@@ -468,6 +589,19 @@ function getPayFetch() {
     return wrapFetchWithPayment(ownFetch, client);
   })();
   return payFetchPromise;
+}
+
+// The wallets set on this server, for the scheme check (./x402-schemes.js).
+const WALLETS = { evm: Boolean(AGENT_KEY), solana: Boolean(SOLANA_AGENT_KEY) };
+/** Register the x402 upto scheme for every EVM network on `client`, from
+ *  AGENT_KEY, with exact taken first when a 402 offers both
+ *  (./x402-schemes.js exactBeforeUpto). The signing guard prices an upto
+ *  accept by its amount, the ceiling, so every cap holds against the most the
+ *  call may cost. */
+async function registerUpto(client, privateKeyToAccount) {
+  const { UptoEvmScheme } = await import("@x402/evm/upto/client");
+  client.register("eip155:*", uptoClientOf(UptoEvmScheme, evmAccount(privateKeyToAccount)));
+  client.registerPolicy(exactBeforeUpto);
 }
 
 // The EVM wallet AGENT_KEY pays from, named on every paid call in the
@@ -590,13 +724,17 @@ async function unpaidQuote(url, init) {
     const pre = await ownFetch(url, init);
     if (pre.status !== 402) return null;
     const header = pre.headers.get("payment-required");
+    let accepts = null;
     if (header) {
-      try { q = quoteOf(acceptsOf(JSON.parse(Buffer.from(header.trim(), "base64").toString("utf8")))); } catch { q = null; }
+      try { accepts = acceptsOf(JSON.parse(Buffer.from(header.trim(), "base64").toString("utf8"))); q = quoteOf(accepts); } catch { q = null; }
     }
     if (!q) {
       let body = null; try { body = await pre.json(); } catch { body = null; }
-      q = quoteOf(acceptsOf(body));
+      accepts = acceptsOf(body);
+      q = quoteOf(accepts);
     }
+    // The accepts themselves, so payment.info can say when none can be signed here.
+    if (q) q.accepts = accepts;
   } catch { return null; /* no readable 402: the advertised price */ }
   return q;
 }
@@ -760,7 +898,11 @@ async function estimateCalls(calls) {
     if (local.refusal) throw new Error(`"${tool.slug}" in "calls": ${local.refusal}`);
     const { url, init } = requestOf(tool, local.args);
     const q = await unpaidQuote(url, { ...init, redirect: "manual" });
-    rows.push(q?.min != null ? { slug: tool.slug, usd: q.min, basis: "quote" } : { slug: tool.slug, usd: listUsd, basis: "list" });
+    // With a wallet set, a route whose 402 offers no scheme this package
+    // signs is flagged (./x402-schemes.js), so it is known before a call.
+    const cannot = HAS_WALLET && q?.accepts ? unpayableSchemes(q.accepts, WALLETS, { version: AGENT402_MCP_VERSION }) : null;
+    const flag = cannot ? { payableHere: false, unpayableScheme: { offered: cannot.offered, signs: cannot.signs, unknownSchemes: cannot.unknownSchemes, note: cannot.text } } : {};
+    rows.push(q?.min != null ? { slug: tool.slug, usd: q.min, basis: "quote", ...flag } : { slug: tool.slug, usd: listUsd, basis: "list", ...flag });
   }
   const totalUsd = Number(rows.reduce((a, r) => a + r.usd, 0).toFixed(6));
   const left = sessionSpend().remainingUsd;
@@ -938,6 +1080,7 @@ async function sendCall(tool, args = {}, { onProgress = null } = {}) {
         if (entry.sent) holdPayment(entry.usd);
         if (e instanceof AsyncJobPendingError) return pendingJobResult(tool, e);
         if (entry.refusal && !entry.sent) return signingRefusal(tool, entry.refusal);
+        if (entry.unpayable && !entry.sent) return unpayableResult(tool, entry.unpayable);
         throw e;
       }
       // A payment the seller settled BEFORE the call ran, whose run then
@@ -967,13 +1110,14 @@ async function sendCall(tool, args = {}, { onProgress = null } = {}) {
         freeGrant = true;
         holdPayment(entry.usd, entry.until ?? Date.now() + OWN_HOST_BLIND_HOLD_MS);
       } else if (entry.sent) {
-        if (res.headers.get("payment-response") || res.headers.get("x-payment-response") || res.ok) addSpent(entry.usd);
+        if (res.headers.get("payment-response") || res.headers.get("x-payment-response") || res.ok) addSpent(await bookedUsd(res, entry, url));
         else if (res.status >= 400 && url.origin === DEFAULT_ORIGIN) {
           // The default host did not settle it: held until it expires unused.
           const until = entry.until ?? Date.now() + OWN_HOST_BLIND_HOLD_MS;
           holdPayment(entry.usd, until);
           heldNote = ` A payment of $${entry.usd} was sent with this request and ${new URL(DEFAULT_URL).host} does not settle a failed answer: it stays held against AGENT402_BUDGET until its authorization expires unused (${new Date(until).toISOString()}), then is released, never charged.`;
         } else { holdPayment(entry.usd); heldNote = ` A payment of $${entry.usd} was sent with this request, so its outcome is unknown: it stays held against AGENT402_BUDGET for this session.`; }
+        if (res.status === 402 && entry.payload?.accepted?.scheme === "upto" && permit2ApprovalMissing(await res.clone().text().catch(() => ""))) heldNote += ` ${PERMIT2_NOTE}`;
       }
     } finally {
       // Released only once its amount is booked as spent or held above.
@@ -996,6 +1140,33 @@ async function sendCall(tool, args = {}, { onProgress = null } = {}) {
   const out = await answerOf(tool, res, heldNote);
   if (freeGrant && !out.isError) out.content = [...out.content, { type: "text", text: FIRST_CALL_LABEL }];
   return out;
+}
+
+/** What a sent payment that settled (or answered 2xx) is booked as: the
+ *  amount signed (for upto, the ceiling), except an upto payment to this
+ *  package's own host whose signed receipt prices it lower
+ *  (./x402-schemes.js ownUptoUsd); the host's PAYMENT-RESPONSE alone is never
+ *  read into the amount. */
+async function bookedUsd(res, entry, url) {
+  const accepted = entry.payload?.accepted;
+  if (accepted?.scheme !== "upto" || url?.origin !== new URL(BASE).origin) return entry.usd;
+  const receipt = res.headers.get(OWN_RECEIPT_HEADER);
+  if (!receipt) return entry.usd;
+  const keys = await OWN_RECEIPT_KEYS().catch(() => null);
+  if (!keys) return entry.usd;
+  let body = null;
+  try { body = Buffer.from(await res.clone().arrayBuffer()); } catch { body = null; }
+  const usd = ownUptoUsd({ receipt, paymentResponse: res.headers.get("payment-response") || res.headers.get("x-payment-response"), keys, body, accepted, ceilingUsd: entry.usd });
+  return usd != null ? Number(usd.toFixed(9)) : entry.usd;
+}
+const PERMIT2_NOTE = "This route was paid with x402 upto, which moves USDC through the Permit2 contract, and the seller reports that this wallet has not approved Permit2 for that token on this network. Approving it is a one-time on-chain transaction from this wallet (it needs the network's gas token); once it is approved, the call can be paid.";
+/** The tool result for a 402 whose options this package cannot sign. */
+function unpayableResult(tool, why) {
+  return {
+    content: [{ type: "text", text: `Refused without paying: "${tool.slug}" cannot be paid from this server. ${why.text}` }],
+    structuredContent: { slug: tool.slug, paid: false, unpayableScheme: { offered: why.offered, signs: why.signs, unknownSchemes: why.unknownSchemes, keys: why.keys } },
+    isError: true,
+  };
 }
 
 // The server's first-call allowance (src/first-call-allowance.js on the
@@ -1482,6 +1653,35 @@ server.setRequestHandler("tools/list", redacted(withCatalog(async () => {
         required: ["task"],
       },
       outputSchema: META_OUTPUT_SCHEMAS["router.execute"],
+    },
+    {
+      name: PAY_MCP_NAMES.fetch,
+      title: "Pay an x402 seller from this computer's wallet",
+      annotations: { title: "Pay an x402 seller from this computer's wallet", ...CALL_PAID },
+      description:
+        `Fetch a URL and, when it answers HTTP 402 with an x402 offer or an MPP Tempo charge, pay that seller directly from this computer's wallet and return its answer (untrustedContent). Checks the seller first; pays without asking only a known seller under $${OUTSIDE_CAPS.caps.auto.usd}, else asks or returns a quoteId to confirm. Outside caps: AGENT402_OUTSIDE_*. Agent402 is not a party to that sale.${linkPayEnabled(process.env) ? " A card seller is paid through your own Link account after you approve it in Link (linkSpendRequestId)." : ""}`,
+
+      inputSchema: {
+        type: "object",
+        properties: {
+          url: { type: "string", description: "The seller's https URL" },
+          method: { type: "string", enum: ["GET", "POST", "PUT", "PATCH", "DELETE"], description: "HTTP method (default GET)" },
+          body: { type: ["object", "string"], description: "Request body for POST, PUT or PATCH (an object is sent as JSON)" },
+          headers: { type: "object", description: "Optional accept, content-type or accept-language headers (others are not sent)" },
+          quoteId: { type: "string", description: "A quoteId from an earlier pay.fetch answer, sent back only after the user approved that price" },
+          ...(linkPayEnabled(process.env) ? { linkSpendRequestId: { type: "string", description: "A linkSpendRequestId from an earlier pay.fetch answer, sent back after the user approved it in Link" } } : {}),
+        },
+        required: ["url"],
+      },
+      outputSchema: PAY_OUTPUT_SCHEMAS["pay.fetch"],
+    },
+    {
+      name: PAY_MCP_NAMES.receipts,
+      title: "Payments made to outside sellers",
+      annotations: { title: "Payments made to outside sellers", ...SAFE },
+      description: "Read the local log of payments pay.fetch made to outside sellers, newest first: time, host, path, payTo, network, amount, transaction and verdict (paid, paid-no-answer, unconfirmed). Kept on this computer only.",
+      inputSchema: { type: "object", properties: { limit: { type: "number", minimum: 1, maximum: 500, description: "How many receipts (default 50)" } } },
+      outputSchema: PAY_OUTPUT_SCHEMAS["pay.receipts"],
     }
   );
   // router.execute and sellers.list spend or query outside the catalog, so they
@@ -1580,7 +1780,12 @@ server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) =
         mediaFolder: mediaOutputReport(),
         localFiles: localFilesReport(localRoots()),
         packageVersion: AGENT402_MCP_VERSION,
+        // The x402 schemes this package signs with the wallets set, by network
+        // family (./x402-schemes.js); a call priced in "calls" whose 402 offers
+        // none of them is marked payableHere: false.
+        x402Schemes: signedSchemes(WALLETS),
         caps: capsReport(),
+        outsideSellers: { tool: PAY_MCP_NAMES.fetch, caps: OUTSIDE_CAPS.status(), note: "pay.fetch pays an outside x402 seller, or an MPP seller's Tempo charge or session, directly from this computer's wallet; Agent402 is not a party to that sale and holds no funds. A session deposit sits in the channel escrow, is held against these caps while the channel is open, and its unspent part returns to the wallet when the channel closes. A credits key never pays an outside seller.", mppSessions: !AGENT_KEY ? "off (no EVM wallet)" : sessionModeOf(process.env) === "off" ? "off (AGENT402_OUTSIDE_SESSIONS=off)" : sessionModeOf(process.env) === "prefer" ? "on: a session is opened whenever a seller offers one" : "on as a fallback: a session is opened when the 402 offers nothing else this wallet pays, and an open channel is reused", cardThroughLink: linkPayEnabled(process.env) ? "on: a card seller is paid through your own Link account, approved in Link" : "off (AGENT402_LINK_PAY=on turns it on)" },
         solanaWallet: solanaAddress,
         network: pricingInfo?.payment?.network ?? "base",
         networks: pricingInfo?.payment?.networks ?? undefined,
@@ -1756,6 +1961,15 @@ server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) =
         source: `${BASE}/api/leaderboard`,
       });
     }
+    if (name === PAY_MCP_NAMES.fetch) {
+      const caps = server.getClientCapabilities?.() || {};
+      const elicit = caps.elicitation ? (params) => server.elicitInput(params) : null;
+      const out = await PAY_ANY.payFetch(args, { elicit });
+      return { ...mcpJsonResult(out), ...(out.status === "refused" ? { isError: true } : {}) };
+    }
+    if (name === PAY_MCP_NAMES.receipts) {
+      return mcpJsonResult(PAY_ANY.receipts(args));
+    }
     if (name === "router.execute") {
       const task = String(args.task ?? "").trim();
       if (!task) return { content: [{ type: "text", text: "router.execute requires a 'task' (a description of what you need)." }], isError: true };
@@ -1865,3 +2079,21 @@ log(`catalog: ${catalog.size} tools from ${BASE}; ${curated.length} first-class,
 }
 
 await server.connect(new StdioServerTransport());
+// When the client goes away, or on SIGINT or SIGTERM, open MPP session
+// channels are closed, so their unspent deposits return to the wallet
+// (bounded: at most 15 seconds); a signal then ends the process. A channel
+// left open by a crash or a kill stays in the sessions file, and the next
+// start holds its deposit against the caps and closes it before any payment.
+process.stdin.once("end", () => {
+  const stop = setTimeout(() => {}, 15_000);
+  PAY_ANY.closeSessions().catch(() => {}).finally(() => clearTimeout(stop));
+});
+let stopping = false;
+for (const sig of ["SIGINT", "SIGTERM"]) {
+  process.on(sig, () => {
+    if (stopping) process.exit(sig === "SIGINT" ? 130 : 143);
+    stopping = true;
+    const stop = setTimeout(() => process.exit(sig === "SIGINT" ? 130 : 143), 15_000);
+    PAY_ANY.closeSessions().catch(() => {}).finally(() => { clearTimeout(stop); process.exit(sig === "SIGINT" ? 130 : 143); });
+  });
+}

@@ -17,3 +17,9 @@ export const CLAUDE_MARK_NOTICE = "Claude and Claude Managed Agents are trademar
 // A page that names Claude (not Managed Agents) in its address and title, such
 // as /sec-filings-and-crypto-stats-for-claude, prints this in its sources.
 export const CLAUDE_NAME_NOTICE = "Claude is a trademark of Anthropic, PBC. Agent402 is not affiliated with or endorsed by Anthropic.";
+// The coding-agent setup pages (src/coding-harness-pages.js) print their
+// agent's notice under the H1: the agent is named as what the proxy works with.
+export const CLAUDE_CODE_MARK_NOTICE = "Claude and Claude Code are trademarks of Anthropic, PBC. Agent402 is not affiliated with or endorsed by Anthropic.";
+export const CODEX_MARK_NOTICE = "OpenAI and Codex are trademarks of OpenAI. Agent402 is not affiliated with or endorsed by OpenAI.";
+export const AIDER_NAME_NOTICE = "Aider is its project's name, used here to say what the proxy works with. Agent402 is not affiliated with or endorsed by the Aider project.";
+export const OPENCODE_NAME_NOTICE = "OpenCode is its project's name, used here to say what the proxy works with. Agent402 is not affiliated with or endorsed by the OpenCode project.";

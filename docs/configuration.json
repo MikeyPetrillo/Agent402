@@ -109,7 +109,14 @@
     "MPI_ESM1_2_XR": "a climate model identifier (climate-projection)",
     "MRI_AGCM3_2_S": "a climate model identifier (climate-projection)",
     "NICAM16_8S": "a climate model identifier (climate-projection)",
-    "AGENT402_INPUT_DIRS": "An agent402-mcp package setting, named in a changelog line; this server never reads it."
+    "AGENT402_INPUT_DIRS": "An agent402-mcp package setting, named in a changelog line; this server never reads it.",
+    "AGENT402_OUTSIDE_AUTO_USD": "agent402-mcp's outside-seller cap setting, named in the default-payer copy a page shows (read by the package, not this server)",
+    "AGENT402_OUTSIDE_SESSIONS": "agent402-mcp's setting for when pay.fetch uses an MPP session, named in the changelog (read by the package, not this server)",
+    "AGENT402_OUTSIDE_MAX_PER_CALL": "agent402-mcp's outside-seller cap setting, named in the default-payer copy a page shows (read by the package, not this server)",
+    "AGENT402_OUTSIDE_MAX_PER_DAY": "agent402-mcp's outside-seller cap setting, named in the default-payer copy a page shows (read by the package, not this server)",
+    "AGENT402_OUTSIDE_MAX_PER_SELLER_DAY": "agent402-mcp's outside-seller cap setting, named in the default-payer copy a page shows (read by the package, not this server)",
+    "ANTHROPIC_AUTH_TOKEN": "named in setup copy a page shows (the reader's own coding agent settings)",
+    "ANTHROPIC_BASE_URL": "named in setup copy a page shows (the reader's own coding agent settings)"
   },
   "patterns": {
     "EVM_RPC_<X>": "EVM RPC endpoint.",
@@ -270,6 +277,9 @@
     "CDP_API_KEY_ID": "Coinbase Developer Platform key id: settlement through its facilitator and Bazaar discovery.",
     "CDP_API_KEY_SECRET": "Coinbase Developer Platform key secret (a credential, set on the host).",
     "CDP_FACILITATOR_URL": "Cdp facilitator URL.",
+    "CDP_ONRAMP_API_KEY_ID": "Coinbase Developer Platform key id used only to mint one-time Onramp session tokens for POST /api/onramp-session, kept apart from the settlement key. With CDP_ONRAMP_PROJECT_ID and CDP_ONRAMP_API_KEY_SECRET it turns that route on; any of the three unset leaves it unregistered.",
+    "CDP_ONRAMP_API_KEY_SECRET": "Secret of the Onramp-only key (a credential, set on the host); used only together with CDP_ONRAMP_API_KEY_ID.",
+    "CDP_ONRAMP_PROJECT_ID": "The Coinbase Developer Platform project the Onramp key belongs to: the switch for POST /api/onramp-session, the free one-time Onramp link the local install prints when its wallet is short (off when unset).",
     "CDP_SQL_API_KEY_ID": "Coinbase Developer Platform key id for the onchain SQL reads only (query run and schema); with it or its secret unset, those reads sign with CDP_API_KEY_ID. Settlement always uses the main key.",
     "CDP_SQL_API_KEY_SECRET": "Secret of the onchain SQL key (a credential, set on the host); used only together with CDP_SQL_API_KEY_ID.",
     "CDP_SQL_SEND_GAP_MS": "Spacing between queries one replica sends to the onchain query service, in milliseconds (at least 100; multiplied by RATE_LIMIT_REPLICAS, and the result is held at 2500; a send waits for its slot up to 3 seconds or four of these gaps, whichever is longer).",
@@ -283,6 +293,10 @@
     "CHAIN_SELLER_VIEW_MEMO_MAX": "Chain seller view memo maximum.",
     "CHAIN_SELLER_VIEW_MEMO_MAX_MB": "Chain seller view memo maximum MB.",
     "CHALLENGE_VARIABLE_MAX_BYTES": "Challenge variable maximum bytes.",
+    "CHEAPER_RETRY": "Set to on to give a listed clip route's x402 EVM exact answer a signed retry token that quotes the same input from the same wallet under list for a short window (off by default; needs MPP_SECRET_KEY, from which the token key is derived).",
+    "CHEAPER_RETRY_DISCOUNT_BPS": "Cheaper-retry discount in basis points (default 2000; at most 5000); never under the route's worst-case upstream cost over the cost share.",
+    "CHEAPER_RETRY_MAX_CHAIN": "Cheaper retries one full-price clip can earn, each answer carrying the next token (default 2; 1 to 5).",
+    "CHEAPER_RETRY_WINDOW_MINUTES": "Minutes after the full-price answer in which its retry tokens are honored (default 15; 1 to 60).",
     "CHILD_SAFETY_EVENTS_FILE": "The child-safety events file when no state database is set (default agent402-child-safety-events.json under /data or the temp directory; src/child-safety-events.js).",
     "CHUNK_BLOCKS": "Chunk blocks.",
     "CI": "Set by CI runners; while set, the index crawlers stay off unless their switch is on.",
@@ -329,6 +343,7 @@
     "CREDITS_GUARDS_JSON": "The private credits table (src/credits-guards.js): purchase checks, the card review outcomes a purchase is refused on, the automatic fraud-warning refund day total, the failed credits key bound, the connector sign-in limits and the balance page sign-in email budgets, as raw JSON or base64. A credential-like secret set on the host; never committed. Without a complete table credit sales and the connector sign-in stay off. docs/example-credits-guards.json shows the format.",
     "CREDITS_GUARDS_FILE": "A file holding the private credits table, read when CREDITS_GUARDS_JSON is unset.",
     "CREDITS_EFW_AUTO_REFUND": "off, false, 0 or no stops the card refund made without review of a key's unspent balance after an early fraud warning (the key is still frozen and the balance listed as owed); on by default, inside the private table's day total (CREDITS_GUARDS_JSON).",
+    "CREDITS_OPS_COUNTS_FILE": "File the operator credits counts (checkouts, sign-ins, daily-cap refusals) are kept in on a build with no state database.",
     "CREDITS_PERSONAL_ALL": "on, together with CREDITS_PERSONAL_US, offers personal-use credits keys to buyers everywhere outside the regions under comprehensive US sanctions, with Stripe Tax computing any sales tax, VAT or GST inside the price at checkout; unset keeps personal use to the US.",
     "CREDITS_PERSONAL_US": "on opens personal-use credits keys to people in the US (US billing, a checkout started from the US, and a card issued there when a card pays), while CREDITS_SALES is on; unset keeps keys to business and builder use.",
     "CREDITS_CRYPTO": "on lets the credits checkouts and top-up checkouts offer the Stripe account's stablecoin payment method (USDC), while CREDITS_SALES is on, and every surface that says how credits are bought says card or crypto (USDC). Unset, those checkouts exclude it and every surface says card.",
@@ -835,6 +850,7 @@
     "READY_TEST_HOOKS": "Test seam for the readiness suite: 1 lets READY_TEST_DIRECTORY_COLD act. Never set in production.",
     "READY_TEST_LISTEN_DELAY_MS": "With READY_TEST_HOOKS=1, how long the boot waits before it listens (at most 30000), so the readiness suite can tell a hold timed from process start from one timed from listen. Never set in production.",
     "READY_TEST_DIRECTORY_COLD": "With READY_TEST_HOOKS=1, the directory reads as still warming so a booted test sees the readiness hold and its end. Never set in production.",
+    "VIDEO_JOIN_BURN": "Set to on to offer burned-in captions on video-join, which decode and re-encode the picture (off by default; the copy path opens no video decoder).",
     "WARMING_GRACE_MS": "How long after listen a readiness 503 (a store still warming, with Retry-After) is kept out of the 5xx counts on serving health, in milliseconds (default 600000). Past it such a 503 is still counted under warming and counts as 5xx again, so a store that never warms pages.",
     "READY_DIRECTORY_WAIT_MS": "How long after process start (not listen: the healthcheck timeout runs from container start) the deploy readiness read (/health?ready=1, /health/ready, or Railway's healthcheck host) answers not-ready while the seller index and tool directory warm, in milliseconds (default 40000, under the healthcheck timeout; a larger value is held to 50000); past it readiness reports ready anyway, and once it has passed nothing is held. 0 turns the wait off.",
     "RECEIPT_PQ_RETIRED_KEYS": "Optional JSON array of earlier ML-DSA-65 public keys still published: [{\"kid\",\"pub\",\"validFrom\",\"validUntil\"}], pub the raw 1952-byte public key in base64url.",
@@ -1342,6 +1358,7 @@
     "X402_RAIL_RECHECK_MS": "X402 rail recheck, in milliseconds.",
     "X402_SUPPORTED_BOOT_MS": "X402 supported boot, in milliseconds.",
     "X402_SUPPORTED_GUARD": "X402 supported guard.",
+    "X402_OWNERSHIP_PROOFS": "Ownership proofs served at /.well-known/x402 and in /openapi.json x-discovery: a comma list of 0x-prefixed signatures of this server's origin by a receiving EVM address; each is checked at boot and only one that recovers to a receiving address over this origin is served. Unset serves none.",
     "X402_SUPPORTED_TRY_MS": "X402 supported try, in milliseconds.",
     "X402_SYNC_ON_START": "X402 sync on start.",
     "X402_UPSTREAM_BUYER_ADDRESS": "X402 upstream buyer address.",
@@ -1419,6 +1436,8 @@
     "AGENT402_DATA_DIR": "Directory a file store falls back to when no variable of its own names a file (else /data, else the temp directory); each test suite sets its own.",
     "OWN_CREDITS_KEY_IDS": "Comma list of our own prepaid credits key ids (the 12-character id on a purchase receipt and the balance page, not the key itself). A credits call or pack load on one is booked internal, so no public figure counts it; unset treats every key as outside. Never printed.",
     "OWN_CARD_EMAILS_SHA256": "Comma list of sha256 hex digests of our own card checkout emails (trimmed and lower-cased before hashing; the email itself is never configured or stored). A card checkout or subscription invoice whose buyer email matches is booked internal; unset treats every buyer as outside. Never printed.",
-    "SELLER_LOOKUP_REBUILD_MS": "Seller lookup index rebuild interval, in milliseconds."
+    "SELLER_LOOKUP_REBUILD_MS": "Seller lookup index rebuild interval, in milliseconds.",
+    "SPONSORED_LISTINGS": "Set to on to show one labeled ad row on the search surfaces and fund its free first call (off by default; while off no surface adds a row or mentions ads).",
+    "SPONSORED_LISTINGS_FILE": "Sponsored listings store file path, used when no state database is set."
   }
 }

@@ -14,6 +14,9 @@
 //      scales the anomaly; empty periods are dropped.
 //   5. solar-forecast and solar-history: irradiation is the sum of hourly
 //      W/m² by day or month; energy = kWh/m² x kW x performance ratio.
+//      solar-history pins cleared satellite models on every read; a place
+//      only a barred source covers is answered with no read (CONTROL: a
+//      place in the Americas is read).
 //   6. wind-power-forecast: the generic curve (zero outside cut-in and
 //      cut-out, cubic between cut-in and rated, full to cut-out).
 //   7. Bad input is a 400 before any read; every tool is wallet-only, declares
@@ -193,6 +196,133 @@ const dates = (start, n) => Array.from({ length: n }, (_, k) => day(Date.parse(`
   ok(h.best.month === "2026-12" && h.totals.yieldKwhPerKwp === 6, "solar-history: yield per kW peak with the default 0.8 ratio");
   const e = await errOf(() => tool("solar-history").handler({ lat: 1, lon: 1, start: "1982-12-31", end: "1983-01-02" }));
   ok(e?.statusCode === 400 && /"start"/.test(e.message), "solar-history: a start before 1983 is a 400");
+
+  // Pinned sources (src/tools/satellite-sources.js): every satellite read
+  // names its models, each a cleared one, nearest satellite first; a place
+  // only a barred source covers is answered with no read; a place in the
+  // Americas reads the NOAA source alone.
+  const S = await import("../src/tools/satellite-sources.js");
+  const { BARRED_OPEN_METEO_MODELS } = await import("../src/barred-upstreams.js");
+  const { openMeteoRequest } = await import("../src/tools/weather-kit.js");
+  const sent = (f) => new URL(f).searchParams.get("models");
+  const pinned = sent(fetched.find((f) => new URL(f).host === "satellite-api.open-meteo.com"));
+  ok(typeof pinned === "string" && pinned.split(",")[0] === "eumetsat_sarah3" && pinned.split(",").every((m) => S.CLEARED_SATELLITE_MODELS.includes(m)) && !pinned.split(",").some((m) => BARRED_OPEN_METEO_MODELS.includes(m)), `solar-history: a Madrid read pins cleared models, the climate record first (${pinned})`);
+  ok(BARRED_OPEN_METEO_MODELS.length >= 1 && BARRED_OPEN_METEO_MODELS.every((m) => !S.CLEARED_SATELLITE_MODELS.includes(m)), "no barred satellite model is on the cleared list");
+  const { toolErrorFields } = await import("../src/tool-error-fields.js");
+  const { refusalReason } = await import("../src/refusal-reason.js");
+  // A call no cleared source can answer is a 422, never settled on any rail
+  // (x402 settles only a status under 400), with the reason in fields.
+  const refusedWith = (e, word) => e?.statusCode === 422 && toolErrorFields(e).reason === word && toolErrorFields(e).charged === false && typeof toolErrorFields(e).fix === "string" && refusalReason(e.message, 422, e) === word;
+  fetched.length = 0;
+  const tokyo = await errOf(() => tool("solar-history").handler({ lat: 35.68, lon: 139.69, start: "2025-06-01", end: "2025-06-30" }));
+  ok(fetched.length === 0, "solar-history: a place only a barred satellite covers makes no read");
+  ok(refusedWith(tokyo, "source_not_cleared") && /do not allow commercial use/.test(tokyo.message), "solar-history: it answers an uncharged 422 with reason source_not_cleared and a fix");
+  for (const [lat, lon, name] of [[-33.87, 151.21, "Sydney"], [61.2, -149.9, "Anchorage"], [21.3, -157.85, "Honolulu"]]) {
+    fetched.length = 0;
+    const out = await errOf(() => tool("solar-history").handler({ lat, lon, start: "2025-06-01", end: "2025-06-30" }));
+    ok(fetched.length === 0 && refusedWith(out, "source_not_cleared"), `solar-history: ${name} makes no read and is refused uncharged`);
+  }
+  {
+    const { runAsRouteCall, NOT_CHARGED } = await import("../src/not-charged.js");
+    const asRoute = await errOf(() => runAsRouteCall(() => tool("solar-history").handler({ lat: 35.68, lon: 139.69, start: "2025-06-01", end: "2025-06-30" })));
+    ok(asRoute?.message.includes(NOT_CHARGED) && !tokyo.message.includes(NOT_CHARGED), "solar-history: the refusal says nothing was charged on a route call, and not inside a step");
+  }
+  fetched.length = 0;
+  const polar = await errOf(() => tool("solar-history").handler({ lat: -85, lon: 0, start: "2025-06-01", end: "2025-06-30" }));
+  ok(fetched.length === 0 && refusedWith(polar, "out_of_record") && /No satellite record/.test(polar.message), "solar-history: a place no satellite sees makes no read and is refused uncharged (out_of_record)");
+  for (const [lat, lon, name] of [[33.45, -112.07, "Phoenix"], [19.07, 72.88, "Mumbai"]]) {
+    fetched.length = 0;
+    const early = await errOf(() => tool("solar-history").handler({ lat, lon, start: "2024-01-01", end: "2024-12-31" }));
+    ok(fetched.length === 0 && refusedWith(early, "out_of_record") && /begin in 2025/.test(early.message), `solar-history: a ${name} range before its sources' records makes no read and is refused uncharged (out_of_record)`);
+  }
+  // Coverage copy says what is true (devil S3, N4): Alaska and Hawaii are
+  // outside the Americas this tool covers, and its refusals there say so; the
+  // 1983 climate record stops at about 65N, so a place farther north (Tromso)
+  // starts in 2025 and its refusal says why; DWD is credited as a product
+  // source, never named a satellite operator.
+  for (const [lat, lon, name] of [[61.2, -149.9, "Anchorage"], [21.3, -157.85, "Honolulu"]]) {
+    fetched.length = 0;
+    const out = await errOf(() => tool("solar-history").handler({ lat, lon, start: "2025-06-01", end: "2025-06-30" }));
+    const said = `${out?.message} ${toolErrorFields(out).fix}`;
+    ok(/Alaska and Hawaii/.test(out?.message) && /Alaska and Hawaii/.test(toolErrorFields(out).fix) && !/India and the Americas\./.test(said) && !/India or the Americas\./.test(said), `solar-history: the ${name} refusal says Alaska and Hawaii are outside (${said})`);
+  }
+  {
+    fetched.length = 0;
+    const north = await errOf(() => tool("solar-history").handler({ lat: 69.65, lon: 18.96, start: "2024-01-01", end: "2024-12-31" }));
+    ok(fetched.length === 0 && refusedWith(north, "out_of_record") && /begin in 2025/.test(north.message) && /65N/.test(north.message), `solar-history: a Tromso range before 2025 is refused out_of_record and says the 1983 record stops at about 65N (${north?.message})`);
+    const madridEarly = S.satelliteSourcesFor(40.42, -3.7).some((s) => s.since === "1983-01-01");
+    ok(madridEarly && !S.satelliteSourcesFor(69.65, 18.96).some((s) => s.since < "2025-01-01"), "control: Madrid has the 1983 record and Tromso does not");
+    const d = tool("solar-history").description;
+    ok(/Alaska and Hawaii/.test(d) && /65N/.test(d) && /northern Scandinavia/.test(d) && !/EUMETSAT, DWD and NOAA geostationary/.test(d) && !/back to 1983 over Europe and Africa/.test(d), "solar-history: the description scopes Alaska and Hawaii, the 65N line, and names DWD as a product source");
+  }
+  // A read that comes back with no irradiance at all is refused uncharged too.
+  reply = () => json({ hourly: { time: ["2025-06-01T12:00"], global_tilted_irradiance: [null] } });
+  const none = await errOf(() => tool("solar-history").handler({ lat: 33.45, lon: -112.07, start: "2025-06-01", end: "2025-06-01" }));
+  ok(refusedWith(none, "out_of_record"), "solar-history: a read with no irradiance is an uncharged 422 out_of_record, not a charged empty answer");
+  // That refusal follows a paid upstream read, so repeats are bounded per caller:
+  // after SOLAR_REFUSED_READS_PER_HOUR empty reads in the hour, under any key the
+  // request carries (one address with several payment keys included), the next
+  // call is answered 429 before any read, uncharged; another address still reads.
+  {
+    const { runAsCallerOf } = await import("../src/dispatch-caller.js");
+    const as = (req) => (input) => errOf(() => runAsCallerOf({ headers: {}, cdnUnproven: false, ...req }, () => tool("solar-history").handler(input)));
+    const N = K.SOLAR_REFUSED_READS_PER_HOUR;
+    K.__resetSolarRefusedReadsForTest();
+    fetched.length = 0;
+    const outs = [];
+    for (let k = 0; k < N; k++) outs.push(await as({ ip: "203.0.113.7", creditsKeyId: `key${k % 3}aaaaaaaa` })({ lat: 33.45, lon: -112.07 + k / 100, start: "2025-06-01", end: "2025-06-01" }));
+    ok(fetched.length === N && outs.every((e) => refusedWith(e, "out_of_record")), `solar-history: ${N} empty reads from one address are read and refused uncharged (${fetched.length} reads)`);
+    fetched.length = 0;
+    const capped = await as({ ip: "203.0.113.7", creditsKeyId: "key9aaaaaaaa" })({ lat: 33.45, lon: -111, start: "2025-06-02", end: "2025-06-02" });
+    ok(capped?.statusCode === 429 && capped.retryAfter > 0 && fetched.length === 0, `solar-history: the next call from that address, under a new key, is a 429 before any read (${capped?.statusCode}, ${fetched.length} reads)`);
+    const other = await as({ ip: "192.0.2.80", creditsKeyId: "otherkeyaaaa" })({ lat: 33.45, lon: -111, start: "2025-06-02", end: "2025-06-02" });
+    ok(refusedWith(other, "out_of_record") && fetched.length === 1, "solar-history CONTROL: another address is still read");
+    // One key spread over several addresses is one caller.
+    K.__resetSolarRefusedReadsForTest();
+    for (let k = 0; k < N; k++) await as({ ip: `198.51.100.${10 + k}`, creditsKeyId: "walletkeyaaaa" })({ lat: 33.45, lon: -112, start: "2025-06-01", end: "2025-06-01" });
+    fetched.length = 0;
+    const sameKey = await as({ ip: "198.51.100.99", creditsKeyId: "walletkeyaaaa" })({ lat: 33.45, lon: -111, start: "2025-06-02", end: "2025-06-02" });
+    ok(sameKey?.statusCode === 429 && fetched.length === 0, `solar-history: a key that holds them is bounded from a new address too (${sameKey?.statusCode})`);
+    // A place name looked up, then refused by place: the lookup was a read, so it counts.
+    K.__resetSolarRefusedReadsForTest();
+    reply = (u) => (u.host.startsWith("geocoding") ? json({ results: [{ name: "Tokyo", latitude: 35.68, longitude: 139.69, country: "Japan", country_code: "JP" }] }) : json({}));
+    for (let k = 0; k < N; k++) await as({ ip: "203.0.113.20" })({ place: "Tokyo", start: "2025-06-01", end: "2025-06-30" });
+    fetched.length = 0;
+    const byPlace = await as({ ip: "203.0.113.20" })({ place: "Tokyo", start: "2025-06-01", end: "2025-06-30" });
+    const byCoords = await as({ ip: "203.0.113.21" })({ lat: 35.68, lon: 139.69, start: "2025-06-01", end: "2025-06-30" });
+    ok(byPlace?.statusCode === 429 && fetched.length === 0 && refusedWith(byCoords, "source_not_cleared"), `solar-history: refusals by place after a place lookup count too; coordinates (no read) do not (${byPlace?.statusCode}, ${byCoords?.statusCode})`);
+    reply = () => json({ hourly: { time: ["2025-06-01T12:00"], global_tilted_irradiance: [null] } });
+    // An answered call never counts.
+    K.__resetSolarRefusedReadsForTest();
+    reply = () => json({ hourly: { time: ["2025-06-01T12:00"], global_tilted_irradiance: [500] } });
+    fetched.length = 0;
+    let answered = 0;
+    for (let k = 0; k < N + 2; k++) { const r = await errOf(async () => { await runAsCallerOf({ headers: {}, ip: "203.0.113.8", cdnUnproven: false }, () => tool("solar-history").handler({ lat: 33.45, lon: -112.07, start: "2025-06-01", end: "2025-06-01" })); answered++; }); if (r) break; }
+    ok(answered === N + 2 && fetched.length === N + 2, `solar-history CONTROL: answered reads are never bounded (${answered} answered)`);
+    K.__resetSolarRefusedReadsForTest();
+    reply = () => json({ hourly: { time: ["2025-06-01T12:00"], global_tilted_irradiance: [null] } });
+  }
+  // CONTROL: Europe before 2025 is read (the climate record reaches 1983).
+  reply = () => json({ hourly: { time: t, global_tilted_irradiance: gti } });
+  fetched.length = 0;
+  const madrid = await tool("solar-history").handler({ lat: 40.42, lon: -3.7, start: "1990-01-01", end: "1990-01-31" });
+  ok(fetched.length === 1 && madrid.months.length >= 1, "solar-history CONTROL: a Madrid range in 1990 is read and answered");
+  // CONTROL: a place in the Americas is read, from the NOAA source alone.
+  const tz = [...Array.from({ length: 24 }, (_, k) => `2025-06-01T${String(k).padStart(2, "0")}:00`)];
+  reply = () => json({ hourly: { time: tz, global_tilted_irradiance: tz.map((_, k) => (k >= 6 && k < 18 ? 500 : null)), is_day: tz.map((_, k) => (k >= 6 && k < 18 ? 1 : 0)) } });
+  fetched.length = 0;
+  const phx = await tool("solar-history").handler({ lat: 33.45, lon: -112.07, start: "2025-06-01", end: "2025-06-01" });
+  ok(fetched.length === 1 && sent(fetched[0]) === "noaa_goes19" && new URL(fetched[0]).searchParams.get("hourly") === "global_tilted_irradiance,is_day", "solar-history CONTROL: a Phoenix read is made, pinned to the NOAA source");
+  ok(phx.found !== false && phx.months.length === 1 && phx.months[0].irradiationKwhM2 === 6 && phx.totals.hoursMissing === 0 && /NOAA GOES-19/.test(phx.credit), "solar-history CONTROL: it answers the month, night hours read as zero, credited to its source");
+  // Several sources: an hour is taken from the first that has it.
+  const two = S.mergeSatelliteHours({ time: ["2025-06-01T11:00", "2025-06-01T12:00", "2025-06-01T23:00"], global_tilted_irradiance_eumetsat_sarah3: [null, 700, null], global_tilted_irradiance_eumetsat_lsa_saf_msg: [600, 650, null], is_day_eumetsat_sarah3: [1, 1, 0] }, S.satelliteSourcesFor(40.42, -3.7));
+  ok(JSON.stringify(two.values) === "[600,700,0]" && two.used.map((s) => s.model).join() === "eumetsat_sarah3,eumetsat_lsa_saf_msg", "satellite merge: the first source with the hour answers it; a night hour on an answered day is zero; each source used is credited");
+  const empty = S.mergeSatelliteHours({ time: ["2024-06-01T00:00", "2024-06-01T12:00"], global_tilted_irradiance: [null, null], is_day: [0, 1] }, S.satelliteSourcesFor(33.45, -112.07));
+  ok(JSON.stringify(empty.values) === "[null,null]" && empty.used.length === 0, "satellite merge: a day no source answered stays missing, nights included");
+  // The request builder refuses a satellite read that does not pin cleared models.
+  const refused = (p) => { try { openMeteoRequest("satellite", "/v1/archive", p); return false; } catch { return true; } };
+  ok(refused({ latitude: 1, longitude: 1 }) && refused({ latitude: 1, longitude: 1, models: "satellite_radiation_seamless" }) && refused({ latitude: 1, longitude: 1, models: `eumetsat_sarah3,${BARRED_OPEN_METEO_MODELS[0]}` }) && refused({ latitude: 1, longitude: 1, models: "" }), "the request builder refuses a satellite read with no models, the seamless pick or a barred model");
+  ok(!refused({ latitude: 1, longitude: 1, models: "eumetsat_sarah3,noaa_goes19" }), "CONTROL: the request builder builds a read pinned to cleared models");
 }
 
 // ---------------------------------------------------------------------------

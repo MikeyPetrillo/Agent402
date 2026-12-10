@@ -10,7 +10,7 @@ Works with LangChain.js (`@langchain/core`) and LangGraph. Agent402 is not affil
 
 Formerly `agent402-langchain`: the same API under a new name. Change the dependency and the import specifier; nothing else changes.
 
-> **Agent402 is the applied layer of [Agentic Finance](https://agent402.tools/agentic-finance)** - agents that pay and get paid on their own over the two open wires, [x402](https://agent402.tools/what-is-x402) and [MPP](https://agent402.tools/what-is-mpp) (Machine Payments Protocol). Every paid endpoint answers both on the same 402; wallet-only tools take any payment-wrapped fetch (`@x402/fetch`, or a stock `mppx` fetch).
+> **Agent402 is the applied layer of [Agentic Finance](https://agent402.tools/agentic-finance)** - agents that pay and get paid on their own over the two open wires, [x402](https://agent402.tools/what-is-x402) and [MPP](https://agent402.tools/what-is-mpp) (Machine Payments Protocol). Every paid endpoint answers both on the same 402; wallet-only tools are paid over x402 through an `@x402/fetch` fetch and its `x402Client`, or over MPP through an mppx client passed as `mppClient`.
 
 ```bash
 npm install agent402-structured-tools @langchain/core zod
@@ -29,9 +29,10 @@ import { agent402Tools } from "agent402-structured-tools";
 const tools = await agent402Tools();
 
 // Or, for wallet-required tools (browser, search, memory), supply an
-// x402-wrapped fetch (e.g. @x402/fetch with your funded Base wallet). Passing
-// the x402Client it wraps (recommended) holds the spending caps to the amount
-// signed; without it they hold to the amount the call's 402 quotes:
+// x402-wrapped fetch (e.g. @x402/fetch with your funded Base wallet) and the
+// x402Client it wraps, which holds the spending caps to the amount signed;
+// pass an mppx client as mppClient to pay MPP under the same caps. With a cap
+// set (the $5 default) and no signer for a 402, a paid call is refused:
 // const tools = await agent402Tools({ fetch: payFetch, x402Client: payClient });
 
 // Plug into any LangChain agent (llm = your chat model instance)
@@ -47,7 +48,7 @@ The LLM picks tasks; the router ranks sellers; the caller handles payment.
 |---|---|
 | `agent402_find` | Resolve a task description to the best **local** Agent402 tool - slug, route, price, input schema, and a ready example. |
 | `agent402_route` | **Cross-seller x402 router**: rank tools across the x402 sellers Agent402 indexes (its own catalog plus the other sellers it discovers and crawls). `include: "external"` excludes Agent402 itself - neutral discovery API over the rest of the ecosystem. |
-| `agent402_call` | Call a tool by slug. Pays automatically: pure-CPU tools via proof-of-work; wallet-only via your x402 fetch. |
+| `agent402_call` | Call a tool by slug. Pays automatically: pure-CPU tools via proof-of-work; wallet-only via your `x402Client` (x402) or `mppClient` (MPP). |
 | `agent402_about` | The Agent402 service manifest - payment options, capability map, MCP connector, trust signals. |
 
 Why four meta tools and not one tool per slug? Registering 500+ individual
@@ -87,7 +88,8 @@ agent402Tools({
   baseUrl?: string,    // default: "https://agent402.tools"
   fetch?: typeof fetch, // x402-wrapped fetch for wallet-required tools
   fetchImpl?: typeof fetch, // base fetch for unpaid lookups (default: global fetch)
-  x402Client?: x402Client,  // recommended: the @x402/core client your fetch wraps, so the caps hold to what it signs
+  x402Client?: x402Client,  // the @x402/core client your fetch wraps, so the caps hold to what it signs (needed for x402 payments while a cap is set)
+  mppClient?: Mppx,         // an mppx client (or any signer with createCredential): pays MPP charges inside the caps
   maxPerCallUsd?: number | "off", // ceiling on what one paid call signs (default 5; 0 or "off" turns it off)
   dailyLimitUsd?: number,   // opt-in rolling 24-hour total of what paid calls sign
 })
@@ -97,31 +99,36 @@ agent402Tools({
 
 `maxPerCallUsd` (default $5, agent402-client's default; `0` or `"off"` turns it
 off) and `dailyLimitUsd` (opt-in, a rolling 24-hour total) apply to every paid
-call, with or without `x402Client`. Prices are read from a table of known
+call. Prices are read from a table of known
 assets (`known-assets.js`, the same file agent402-client ships), never from a
 decimals hint in the challenge. A tool's catalog price is a floor (a route
 priced by its request body asks more), so the caps do not read it.
 
-**With `x402Client` (recommended), the caps hold to the amount signed.** Pass
-the @x402/core client your payment `fetch` wraps. The adapter then pays over
-x402 itself: it sends the request through `fetchImpl`, reads that 402, has your
-client sign one payment option inside the caps and sends the request with it.
-The 402 that is priced is the one that is paid, and your payment `fetch` is not
-used, so no MPP charge is paid in that call. A guard on the client drops every
-option it cannot price or that asks more than the caps leave, and checks the
-signed payload before it is sent. To pay over MPP instead, leave `x402Client`
-out. Your `fetch` is still used for a 402 that offers nothing your client can
-sign inside the caps and whose MPP challenges fit them.
+**With `x402Client`, the caps hold to the amount signed.** Pass the
+@x402/core client. Under a cap the adapter pays over x402 itself: it sends the
+request through `fetchImpl`, reads that 402, has your client sign one payment
+option inside the caps and sends the request with it. The 402 that is priced is
+the one that is paid. A guard on the client drops every option it cannot price
+or that asks more than the caps leave, and checks the signed payload before it
+is sent.
 
-**When your payment `fetch` pays, the caps are checked against a quote.** That
-is every paid call without `x402Client`. The adapter first reads the request's
-402 unpaid and takes its dearest payment option, x402 accepts and MPP
-challenges alike. A 402 with an option that cannot be read or priced, or a
-quote over what the caps leave, is refused before your `fetch` runs; a quote
-that fits counts against the caps. Your `fetch` then sends its own request and
-pays what that one asks. The check is evidence about the request it read and
-cannot bound what a server asks of the next one, so use this mode with servers
-you trust. A notice recommending `x402Client` is printed once per process.
+**With `mppClient`, MPP is paid inside the same caps.** Pass an mppx client
+(`Mppx.create` from `mppx/client`) or any signer with
+`createCredential(response)`. The adapter prices the 402's MPP charge and
+checks it against what the caps leave before it hands the signer that one
+challenge, so a push-mode signer is called only for a charge within what the
+caps leave, and a credential that names another challenge or amount is not
+sent. Only a `tempo` or `evm` charge in a known dollar asset is paid this way; a session or another method is refused before anything is signed.
+
+**Under a cap only `x402Client` and `mppClient` pay; your payment `fetch` is not handed a paid call.** Its own request draws its
+own 402, and an MPP push payment is broadcast before any header leaves, so a
+`fetch` that pays both wires could pay an MPP charge outside the caps. A 402
+with no signer for it is refused before any payment is sent, with `reason` set
+to `"x402-client-required"`, `"mpp-client-required"` or
+`"payment-client-required"` (both) and a message that names exactly what to
+pass. The default $5 ceiling counts as a cap: to pay through your `fetch`
+alone, turn the caps off (`maxPerCallUsd: "off"` and no `dailyLimitUsd`). A
+notice saying so is printed once per process when such a set of tools is built.
 
 A 2xx answer to the unpaid request (a free-mode server) is used as is and
 nothing is paid. A refusal throws an error with `code: "SPENDING_LIMIT"` and

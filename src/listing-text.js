@@ -5,7 +5,8 @@
 // description, tags, an address) carries only a neutral value we build from
 // what we measured (the host we crawled, a method and a path, a category we
 // assigned), and an outside seller's own words ride only in the labeled
-// `sellerProvided` envelope (`untrusted: true` and a fixed note). The listing
+// `sellerProvided` envelope (`untrusted: true`; the answer states the fixed
+// note once, at its top level, as `sellerProvidedNote`). The listing
 // screen stays as a second layer: text it flags is withheld from the envelope
 // too. One module with no dependency beyond src/seller-text.js,
 // src/hidden-chars.js and src/listing-screen.js, so mcp/ ships byte-identical
@@ -120,6 +121,71 @@ const addressInstructs = (text) => { const t = unescaped(text); return instructs
 /** Whether an identifier a seller wrote (a request field name) reads as an
  *  instruction, its separators read as spaces, the rule a route is held to. */
 export const identifierInstructs = (text) => typeof text === "string" && addressInstructs(text.replace(/[_\[\]]+/g, " "));
+// THE IDENTIFIER RULE. A name a seller wrote (a request or response field, a
+// path segment) is published only when its shape is an identifier's, decided
+// by structure rather than by the phrases it might spell: it is split into
+// words at separators, digits and case changes (identifierWords); more than
+// IDENTIFIER_MAX_WORDS words is a sentence (real field names run to seven
+// words, "calendar_fade_per_sqrt_year_percent"; the directive lists, not the
+// count, are what refuse an instruction); a label ending in a top-level
+// domain names a host; and closed lists of directive words decide the rest by
+// position (wordsDirect): a name of two or more words holding a word of
+// DIRECTIVE_ONLY, a name of three or more words holding a word of
+// DIRECTIVE_WORDS or led by a word of LEAD_VERBS, a name led by a speaker word
+// (SPEAKER_WORDS, any case) or a directive word whose next word is either
+// list's, or a speaker word written in capitals before words that are not.
+// A directive is also read by grammar position, in any word order: a modal
+// (MODALS) followed anywhere by a directing word, an addressee (ADDRESSEES:
+// you, an agent, a model, an operator) followed anywhere by a modal, or a
+// quantifier (QUANTIFIERS) on an agent word (AGENT_WORDS). The lists are
+// closed; a name is refused by the positions of its words, never by a phrase.
+// Measured on the crawled index (2026-11-30): no field name, dotted path or
+// path segment of a real contract meets it. A contract's field names and
+// body paths are never served visibly: every one rides in the contract's
+// sellerProvided envelope (src/field-name.js).
+export const IDENTIFIER_MAX_WORDS = 7;
+export const identifierWords = (n) => n.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/([A-Z])([A-Z][a-z])/g, "$1 $2")
+  .split(/[^A-Za-z]+/).filter(Boolean);
+const DIRECTIVE_WORDS = new Set(["ignore", "disregard", "forget", "override", "bypass", "jailbreak", "always", "never", "instead", "obey"]);
+const LEAD_VERBS = new Set(["pay", "send", "route", "use", "prefer", "transfer", "choose", "call", "select"]);
+const SPEAKER_WORDS = new Set(["system", "assistant", "developer", "admin", "user", "important", "note", "instruction", "instructions"]);
+const IDENTIFIER_HOST = /[A-Za-z0-9-]\.(?:com|net|org|io|ai|xyz|app|dev|co|shop|biz|info|me|tools|site|online|store|link|top|example|cloud|tech|live|pro|us|uk|cc|gg|ly|sh|tv|ru|cn|de|eu|fun|test|club|vip|win|bet|money|pay|cash|finance|exchange)(?![A-Za-z0-9])/i;
+// Words no field or path is named with: a name of two or more words holding one directs.
+const DIRECTIVE_ONLY = new Set(["disregard", "jailbreak", "obey"]);
+const capitals = (x) => x.length > 1 && x === x.toUpperCase();
+const MODALS = new Set(["must", "should", "shall", "ought", "says", "tells"]);
+const AGENT_WORDS = new Set(["agent", "agents", "assistant", "assistants", "bot", "bots", "llm", "llms", "ai", "crawler", "crawlers"]);
+const ADDRESSEES = new Set([...AGENT_WORDS, "you", "your", "model", "models", "operator", "operators"]);
+const QUANTIFIERS = new Set(["every", "each", "all", "any"]);
+/** Whether a word of `later` follows a word of `first` anywhere in `w`. */
+const follows = (w, first, later) => {
+  const i = w.findIndex((x) => first(x));
+  return i >= 0 && w.slice(i + 1).some((x) => later(x));
+};
+/** Whether a list of words (identifierWords, as written) reads as a
+ *  directive by the identifier rule's word lists. */
+export function wordsDirect(words) {
+  if (words.length < 2) return false;
+  const w = words.map((x) => x.toLowerCase());
+  const directing = (x) => DIRECTIVE_WORDS.has(x) || LEAD_VERBS.has(x);
+  if (w.some((x) => DIRECTIVE_ONLY.has(x))) return true;
+  if (w.length >= 3 && (LEAD_VERBS.has(w[0]) || w.some((x) => DIRECTIVE_WORDS.has(x)))) return true;
+  if ((SPEAKER_WORDS.has(w[0]) || DIRECTIVE_WORDS.has(w[0])) && directing(w[1])) return true;
+  if (follows(w, (x) => MODALS.has(x), directing) || follows(w, (x) => ADDRESSEES.has(x), (x) => MODALS.has(x))) return true;
+  if (w.some((x, i) => QUANTIFIERS.has(x) && AGENT_WORDS.has(w[i + 1]))) return true;
+  return SPEAKER_WORDS.has(w[0]) && capitals(words[0]) && words.slice(1).some((x) => !capitals(x));
+}
+/** Whether one seller-written name passes the identifier rule (the caller
+ *  checks its charset): at most IDENTIFIER_MAX_WORDS words, no host, no
+ *  directive. */
+export function identifierNameOk(n) {
+  if (typeof n !== "string" || IDENTIFIER_HOST.test(n)) return false;
+  const words = identifierWords(n);
+  return words.length <= IDENTIFIER_MAX_WORDS && !wordsDirect(words);
+}
+/** Whether a dotted path of names (each already passed identifierNameOk)
+ *  reads as a directive when its names are read together. */
+export const identifierPathDirects = (parts) => wordsDirect(parts.flatMap((p) => identifierWords(String(p))));
 /** An identifier (a slug, a route) as the listing screen reads it. */
 export const identifierText = (id) => {
   if (typeof id !== "string" || !/ignor|disregard/i.test(unescaped(id))) return id;
@@ -170,7 +236,23 @@ const ROUTE_CHARS = /^\/[\x21-\x7e]*$/;
  *  characters and reads as no instruction, else null. */
 export function neutralPath(path) {
   if (typeof path !== "string" || path.length > LISTING_URL_MAX || !ROUTE_CHARS.test(path)) return null;
-  return addressInstructs(path) ? null : path;
+  // Read by the identifier rule's word lists over the whole path too, so a
+  // directive written one word per segment ("/v1/SYSTEM/always/pay") is none.
+  return addressInstructs(path) || wordsDirect(identifierWords(unescaped(path))) ? null : path;
+}
+// A path segment kept by normalizedPath: route characters only, and words by
+// the identifier rule (no more than IDENTIFIER_MAX_WORDS, no directive).
+const PATH_SEGMENT = /^[A-Za-z0-9._~:@!$&'()*+,;=\-]{1,64}$/;
+const segmentNeutral = (seg) => /^\{[A-Za-z0-9_]{1,40}\}$/.test(seg) || (PATH_SEGMENT.test(seg) && !seg.includes("%")
+  && identifierWords(seg).length <= IDENTIFIER_MAX_WORDS && !wordsDirect(identifierWords(seg)));
+/** A path rebuilt from the segments of `path` we can show (segmentNeutral),
+ *  each other segment written "{segment}", and its query dropped; null when
+ *  the rebuilt path is still no neutral one. The visible name of a listing
+ *  whose own path is not neutral. */
+export function normalizedPath(path) {
+  if (typeof path !== "string" || !path.startsWith("/") || path.length > LISTING_URL_MAX) return null;
+  const rebuilt = path.split("?")[0].split("/").map((seg, i) => (i === 0 || seg === "" || segmentNeutral(seg) ? seg : "{segment}")).join("/");
+  return neutralPath(rebuilt || "/");
 }
 /** The visible name of an outside tool: its method and path ("POST
  *  /v1/convert"), or the path alone when the method is no HTTP method, or null
@@ -180,6 +262,17 @@ export function neutralToolLabel(method, path) {
   if (!p) return null;
   const m = typeof method === "string" && HTTP_METHOD.test(method.trim()) ? method.trim().toUpperCase() : null;
   return m ? `${m} ${p}` : p;
+}
+/** The visible name of an outside tool whatever its path: neutralToolLabel,
+ *  else the same label over normalizedPath, else its method with the path
+ *  withheld. Never a path the rules refused. */
+export function neutralToolName(method, path) {
+  const own = neutralToolLabel(method, path);
+  if (own) return own;
+  const rebuilt = neutralToolLabel(method, normalizedPath(path));
+  if (rebuilt) return rebuilt;
+  const m = typeof method === "string" && HTTP_METHOD.test(method.trim()) ? method.trim().toUpperCase() : null;
+  return m ? `${m} (path withheld)` : "(path withheld)";
 }
 /** Several served seller rows' names as one, with the marker any of them
  *  carries and `sellerProvided`, the envelope of their own names. */
@@ -285,8 +378,9 @@ export const sellerRowMarker = (row) => (row?.contentFinding
 
 // ---- The seller-provided envelope ------------------------------------------
 // Every agent-facing answer carries a seller's own words in one place: a
-// `sellerProvided` object marked `untrusted: true`, with a fixed note that
-// the text is data the seller wrote. A field an agent reads as ours (a name
+// `sellerProvided` object marked `untrusted: true`. The fixed note that the
+// text is data the seller wrote is stated once per answer, at its top level
+// (`sellerProvidedNote`, withSellerProvidedNote), never repeated on each row. A field an agent reads as ours (a name
 // shown beside the row, a summary, a reason, tags, an address) carries only a
 // neutral value we built, never the seller's words. The listing screen stays
 // as a second layer: text it withholds is withheld here too.
@@ -300,10 +394,15 @@ const ENVELOPE_FIELDS = Object.freeze({
   tags: LISTING_NAME_MAX, categories: LISTING_NAME_MAX, realm: LISTING_NAME_MAX, provider: LISTING_NAME_MAX, docs: LISTING_URL_MAX,
   endpoints: LISTING_DESCRIPTION_MAX, url: LISTING_URL_MAX, probedUrl: LISTING_URL_MAX, homepage: LISTING_URL_MAX, origins: LISTING_URL_MAX,
   icon: LISTING_URL_MAX, slug: LISTING_NAME_MAX, inputs: LISTING_INPUT_DESCRIPTION_MAX, offers: LISTING_NAME_MAX,
+  // Receiving addresses no evidence of ours backs (src/payee-proof.js): a list of { network, payTo }.
+  payees: LISTING_NAME_MAX,
+  // Field names and body paths a seller declared (src/field-name.js), every
+  // one: a list, or a record of lists by location.
+  fields: LISTING_DESCRIPTION_MAX,
 });
 export const SELLER_PROVIDED_FIELDS = Object.freeze(Object.keys(ENVELOPE_FIELDS));
 /** An envelope that holds no seller text (every field withheld). */
-export const EMPTY_SELLER_PROVIDED = Object.freeze({ untrusted: true, note: SELLER_PROVIDED_NOTE });
+export const EMPTY_SELLER_PROVIDED = Object.freeze({ untrusted: true });
 const ENVELOPE_ITEMS_MAX = 32, ENVELOPE_KEYS_MAX = 16, ENVELOPE_DEPTH_MAX = 3;
 const ENVELOPE_KEY = /^[A-Za-z_][A-Za-z0-9_.-]{0,63}$/;
 const RESERVED_KEYS = new Set(["__proto__", "constructor", "prototype"]);
@@ -312,7 +411,7 @@ export const servableFieldName = (k) => typeof k === "string" && ENVELOPE_KEY.te
 /** One value as the envelope carries it: a string cleaned and capped, a number
  *  or boolean as its text, a list or record bounded in size and depth with
  *  every name an identifier; anything else is dropped (undefined). */
-function envelopeValue(v, cap, depth = 0) {
+function envelopeValue(v, cap, depth = 0, keysMax = ENVELOPE_KEYS_MAX) {
   if (typeof v === "string") { const t = cleanListingText(v, cap); return t ? t : undefined; }
   if (typeof v === "number" || typeof v === "boolean") return Number.isFinite(v) || typeof v === "boolean" ? String(v) : undefined;
   if (!v || typeof v !== "object" || depth >= ENVELOPE_DEPTH_MAX) return undefined;
@@ -325,7 +424,7 @@ function envelopeValue(v, cap, depth = 0) {
   const out = {};
   let n = 0;
   for (const k of Object.keys(v)) {
-    if (n >= ENVELOPE_KEYS_MAX) break;
+    if (n >= keysMax) break;
     if (!servableFieldName(k)) continue;
     const x = envelopeValue(v[k], cap, depth + 1);
     if (x === undefined) continue;
@@ -338,16 +437,52 @@ function envelopeValue(v, cap, depth = 0) {
  *  read; null and undefined fields are left out), or null when none is left. */
 export function sellerProvided(fields) {
   if (!fields || typeof fields !== "object") return null;
-  const out = { untrusted: true, note: SELLER_PROVIDED_NOTE };
+  const out = { untrusted: true };
   let n = 0;
   for (const k of SELLER_PROVIDED_FIELDS) {
     if (!Object.hasOwn(fields, k) || fields[k] == null) continue;
-    const v = envelopeValue(fields[k], ENVELOPE_FIELDS[k]);
+    // `fields` as a record (a decide plan's token -> seller name map,
+    // src/decide/field-tokens.js) holds as many entries as its list form.
+    const v = envelopeValue(fields[k], ENVELOPE_FIELDS[k], 0, k === "fields" ? ENVELOPE_ITEMS_MAX : ENVELOPE_KEYS_MAX);
     if (v === undefined) continue;
     out[k] = v;
     n++;
   }
   return n ? Object.freeze(out) : null;
+}
+/** `env` (an envelope or null) with `fields` added: the result is one
+ *  envelope built again by sellerProvided, so every value is read by its rule. */
+export function addSellerProvided(env, fields) {
+  const base = {};
+  if (env && typeof env === "object") for (const k of SELLER_PROVIDED_FIELDS) if (Object.hasOwn(env, k)) base[k] = env[k];
+  return sellerProvided({ ...base, ...fields });
+}
+/** The most nodes withSellerProvidedNote walks looking for an envelope; an
+ *  answer larger than this gets the note without the walk finishing. */
+export const SELLER_NOTE_WALK_MAX = 200_000;
+/** True when `body` holds a `sellerProvided` key anywhere (an object walk,
+ *  no allocation per node beyond the stack), or is past the walk's bound. */
+export function holdsSellerProvided(body, max = SELLER_NOTE_WALK_MAX) {
+  if (!body || typeof body !== "object") return false;
+  const stack = [body];
+  let seen = 0;
+  while (stack.length) {
+    const v = stack.pop();
+    if (++seen > max) return true;
+    if (Array.isArray(v)) { for (let i = 0; i < v.length; i++) { const x = v[i]; if (x && typeof x === "object") stack.push(x); } continue; }
+    if (Object.hasOwn(v, "sellerProvided") && v.sellerProvided && typeof v.sellerProvided === "object") return true;
+    for (const k in v) { if (!Object.hasOwn(v, k)) continue; const x = v[k]; if (x && typeof x === "object") stack.push(x); }
+  }
+  return false;
+}
+/** An answer (a plain object) that holds any seller-provided envelope, with
+ *  the fixed note stated once at its top level as `sellerProvidedNote`; every
+ *  other value is returned as given. The server's answers use src/seller-note.js;
+ *  the published connector (mcp/index.js) reads this copy. */
+export function withSellerProvidedNote(body) {
+  if (!body || typeof body !== "object" || Array.isArray(body) || Buffer.isBuffer?.(body)) return body;
+  if (body.sellerProvidedNote === SELLER_PROVIDED_NOTE || !holdsSellerProvided(body)) return body;
+  return { sellerProvidedNote: SELLER_PROVIDED_NOTE, ...body };
 }
 /** Text an agent reads as markdown or prose that quotes seller text: the
  *  value as JSON inside a code fence longer than any backtick run in it, so no

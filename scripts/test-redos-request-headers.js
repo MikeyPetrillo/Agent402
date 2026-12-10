@@ -138,6 +138,10 @@ const MORE_HEADERS = ["x-referrer-token", "x-referrer-buyer-agent-id", "prefer",
   const offerGate = await import("../src/mpp-offer-gate.js");
   // Read only with RETURNING_WALLET_PRICE=on (off on the boots below).
   const returningWallet = await import("../src/returning-wallet.js");
+  // Read only on a seller lookup that says purpose=pay (src/payer-checks.js), which the boots below never send.
+  const payerChecks = await import("../src/payer-checks.js");
+  // Reads a credits key's Authorization (one carrying "a402_"); timed on a long value of every shape, the key's prefix inside.
+  const creditsKeyIntake = await import("../src/credits-key-intake.js");
   const spendStatement = await import("../src/spend-statement.js");
   const upstreamKey = await import("../src/upstream-key.js");
   const linkIdentity = await import("../src/link-identity.js");
@@ -191,6 +195,7 @@ const MORE_HEADERS = ["x-referrer-token", "x-referrer-buyer-agent-id", "prefer",
     "wallet-sign-in sessionHeaderShape (x-wallet-session)": (v) => walletSignIn.sessionHeaderShape(v),
     "returning-wallet walletHintOf (x-agent402-wallet)": (v) => returningWallet.walletHintOf({ headers: { "x-agent402-wallet": v } }),
     "returning-wallet walletProofShape (x-agent402-wallet-proof)": (v) => returningWallet.walletProofShape(v),
+    "payer-checks payerCheckEvent (x-agent402-install)": (v) => payerChecks.payerCheckEvent({ query: { purpose: "pay" }, headers: { "x-agent402-install": v } }, "index"),
     // Read only on GET /api/spend-statement (src/spend-statement.js): the proof's shape, then the whole check of a request.
     "spend-statement statementProofShape (x-agent402-statement-proof)": (v) => spendStatement.statementProofShape(v),
     "spend-statement provenWallet (x-agent402-statement-wallet, x-agent402-statement-proof)": (v) => spendStatement.createSpendStatement({ host: "agent402.tools" }).provenWallet({ headers: { "x-agent402-statement-wallet": v, "x-agent402-statement-proof": v } }),
@@ -202,6 +207,7 @@ const MORE_HEADERS = ["x-referrer-token", "x-referrer-buyer-agent-id", "prefer",
     // Read only on a request that carries a buyer's key: the scheme it arrived over.
     "upstream-key arrivedInClear (x-forwarded-proto, forwarded, cf-visitor, x-forwarded-for)": (v) => upstreamKey.arrivedInClear({ headers: { "x-forwarded-proto": v, forwarded: v, "cf-visitor": v, "x-forwarded-for": v }, socket: { remoteAddress: "127.0.0.1" }, ip: "127.0.0.1" }, { hops: 1 }),
     "mcp-http lenientMcpAccept (accept)": (v) => mcpHttp.lenientMcpAccept(v),
+    "credits-key-intake canonicalCreditsAuthorization (authorization)": (v) => [creditsKeyIntake.canonicalCreditsAuthorization(v), creditsKeyIntake.canonicalCreditsAuthorization(`Bearer "a402_${v}`), creditsKeyIntake.canonicalCreditsAuthorization(`Bearer ${" ".repeat(200)}a402_${" ".repeat(200)}x`), creditsKeyIntake.creditsKeyFromText(` ${v} `)],
     "job-notify checkedEmail (x-agent402-notify-email)": (v) => jobNotify.checkedEmail(v),
     // The whole check an email request meets: true/"account", then the address against the proven one.
     "job-notify validateEmail (x-agent402-notify-email)": (v) => { try { return jobNotify.createJobNotices({ env: { JOB_NOTIFY: "on" }, signingKey: "k" }).validateEmail(v, "h", { accountEmail: "a@b.test" }); } catch (e) { if (e?.statusCode === 400) return null; throw e; } },

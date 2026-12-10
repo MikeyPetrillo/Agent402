@@ -23,6 +23,7 @@ import { safeFetch } from "./fetch-guard.js";
 import { assertRobotsAllow } from "./robots-gate.js";
 import { runImageOffThread, LARGE_JOB_TIMEOUT_MS } from "./image-pool.js";
 import { mapLimit } from "./map-limit.js";
+import { reserveFetchedBytes } from "../dispatch-caller.js";
 import { readInlineImage, isDataUrl, sniffImageFormat, inlineImageDimensions, INLINE_IMAGE_MIME } from "../inline-image.js";
 import { modelHere, modelBlockedHere } from "../provider-regions.js";
 import { isSettleFirstRefusal } from "../settle-first.js";
@@ -74,11 +75,17 @@ export const visionBody = (model, question, dataUrl) => ({
   ],
 });
 
-/** The pictures a body names, in order, unread. */
+/** The pictures a body names, in order, unread; read one past the cap at most,
+ *  so a list longer than a call takes is never walked whole (the unpaid quote
+ *  reads it too). */
 export function imagesOf(input) {
   const list = [];
   for (const [field, v] of [["imageUrl", input?.imageUrl], ["image", input?.image], ["imageUrls", input?.imageUrls], ["images", input?.images]]) {
-    for (const item of Array.isArray(v) ? v : [v]) if (item !== undefined && item !== null && item !== "") list.push({ field, value: item });
+    for (const item of Array.isArray(v) ? v : [v]) {
+      if (item === undefined || item === null || item === "") continue;
+      list.push({ field, value: item });
+      if (list.length > MAX_IMAGES_PER_CALL) return list;
+    }
   }
   return list;
 }
@@ -92,7 +99,7 @@ function describeInput(input) {
   if (question.length > QUESTION_MAX_CHARS) throw bad(`"question" is too long (${question.length} chars); the most is ${QUESTION_MAX_CHARS}`);
   const images = imagesOf(input);
   if (!images.length) throw bad('Send "imageUrl" (one public image URL), "imageUrls" (several) or "image" (base64 or a data: URL)');
-  if (images.length > MAX_IMAGES_PER_CALL) throw bad(`Send at most ${MAX_IMAGES_PER_CALL} images a call (this body names ${images.length})`);
+  if (images.length > MAX_IMAGES_PER_CALL) throw bad(`Send at most ${MAX_IMAGES_PER_CALL} images a call (this body names more)`);
   for (const { field, value } of images) if (typeof value !== "string") throw bad(`"${field}" must hold image URLs or base64 text`);
   return { question, images };
 }
@@ -183,6 +190,11 @@ async function ask(question, dataUrl, until) {
 
 async function imageDescribe(input, req) {
   const { question, images } = describeInput(input);
+  // The pictures read from URLs draw on the large-body budget with the body:
+  // at most AT_ONCE fetched buffers at a time, and each one's scaled copy kept
+  // until the answers return. A call that does not fit is answered busy first.
+  const fetched = images.filter(({ value }) => /^https?:\/\//i.test(String(value).trim())).length;
+  if (fetched) reserveFetchedBytes(Math.min(fetched, AT_ONCE) * IMAGE_MAX_BYTES + Math.ceil(fetched * SEND_MAX_BYTES * 4 / 3));
   const read = await mapLimit(images, AT_ONCE, async (img, i) => {
     try { return { image: named(img, i), dataUrl: await readPicture(img) }; } catch (e) { return { image: named(img, i), error: e }; }
   });

@@ -12,7 +12,8 @@
 //   3. A representative sampling of tools appears as /tools/<slug> — we don't
 //      walk all ~1199 (just confirm the loop runs end-to-end and several
 //      categories appear).
-//   4. Core surfaces (/, /tools, /skills, /leaderboard) appear so a
+//   4. Core surfaces (/, /tools, /skills, /leaderboard, the coding-agent
+//      setup pages) appear so a
 //      regression that drops the "static pages" section also surfaces here.
 //
 //   node scripts/test-sitemap-coverage.js
@@ -52,7 +53,7 @@ try {
   const idx = await (await fetch(`${BASE}/sitemapindex.xml`)).text();
 
   // Static surfaces — a regression that wipes the seed section shows here.
-  for (const path of ["/", "/tools", "/skills", "/leaderboard"]) {
+  for (const path of ["/", "/tools", "/skills", "/leaderboard", "/integrations/claude-code", "/integrations/codex-cli", "/integrations/aider", "/integrations/opencode"]) {
     const loc = `<loc>${BASE}${path === "/" ? "/" : path}</loc>`;
     ok(xml.includes(loc), `sitemap lists ${path} (loc=${loc})`);
   }

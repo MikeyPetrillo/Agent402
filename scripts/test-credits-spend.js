@@ -236,5 +236,27 @@ finally { await boot?.stop?.(); }
   ok(still && still.keyId === C.keyId, "control: an unrevoked key still reads its own view");
 }
 
+// Revocation stays read whatever cause the key's freeze names later or held
+// before: a refund the holder asks for after revoking (the step the revoke
+// answer points to), a refund of the loading payment, and a revoke of a key a
+// refund already froze.
+{
+  paid("cs_r1", "credits-20", "pi_r1", "rita@example.com");
+  paid("cs_r2", "credits-20", "pi_r2", "rita@example.com");
+  paid("cs_r3", "credits-20", "pi_r3", "rita@example.com");
+  const R1 = await cr.claim("cs_r1"), R2 = await cr.claim("cs_r2"), R3 = await cr.claim("cs_r3");
+  ok((await cr.spendView(R1.key))?.keyId === R1.keyId, "control: a fresh key reads its spend view");
+  await cr.revokeFor(R1.keyId, "rita@example.com");
+  await cr.requestRefundFor(R1.keyId, "rita@example.com");
+  ok((await cr.spendView(R1.key)) === null, "a key revoked, then refunded at the holder's request, reads no spend view");
+  await cr.revokeByKey(R2.key);
+  await cr.disableByPaymentIntent("pi_r2", "refunded");
+  ok((await cr.spendView(R2.key)) === null, "a key revoked, then refunded by the payment's refund, reads no spend view");
+  await cr.disableByPaymentIntent("pi_r3", "refunded");
+  ok((await cr.spendView(R3.key))?.keyId === R3.keyId, "control: a key a refund froze, not revoked, still reads its view");
+  await cr.revokeByKey(R3.key);
+  ok((await cr.spendView(R3.key)) === null, "a key a refund froze, then revoked, reads no spend view");
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -42,7 +42,10 @@
     "aaveAddressesProvider": "0xe20fcbdbffc4dd138ce8b2e6fbb6cb49777ad64d",
     "positionManagerFactory": "0x33128a8fc17869897dce68ed026d694621f6fdfd",
     "wrappedNativeUsdcPool500": "0xd0b53d9277642d899df5c87a3966a349a798f224",
-    "multicallBlock": "63821752"
+    "multicallBlock": "63821752",
+    "cometBaseToken": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+    "cometDecimals": 6,
+    "comet": "0xb125e6687d4313864e53df431d5425969c15eb2f"
   },
   "ethereum": {
     "tokens": {
@@ -91,7 +94,10 @@
     "aaveAddressesProvider": "0x2f39d218133afab8f2b819b1066c7e434ad94e9e",
     "positionManagerFactory": "0x1f98431c8ad98523631ae4a59f267346ea31f984",
     "wrappedNativeUsdcPool500": "0x88e6a0c2ddd26feeb64f039a2c41296fcb3f5640",
-    "multicallBlock": "26520863"
+    "multicallBlock": "26520863",
+    "cometBaseToken": "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+    "cometDecimals": 6,
+    "comet": "0xc3d688b66703497daa19211eedff47f25384cdc3"
   },
   "arbitrum": {
     "tokens": {
@@ -104,7 +110,7 @@
         "decimals": 6
       },
       "0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9": {
-        "symbol": "USD₮0",
+        "symbol": "USD\u20ae0",
         "decimals": 6
       },
       "0x82af49447d8a07e3bd95bd0d56f35241523fbab1": {
@@ -136,7 +142,10 @@
     "aaveAddressesProvider": "0xa97684ead0e402dc232d5a977953df7ecbab3cdb",
     "positionManagerFactory": "0x1f98431c8ad98523631ae4a59f267346ea31f984",
     "wrappedNativeUsdcPool500": "0xc6962004f452be9203591991d15f6b388e09e8d0",
-    "multicallBlock": "26520862"
+    "multicallBlock": "26520862",
+    "cometBaseToken": "0xaf88d065e77c8cc2239327c5edb3a432268e5831",
+    "cometDecimals": 6,
+    "comet": "0x9c4ec768c28520b50860ea7a15bd7213a9ff58bf"
   },
   "optimism": {
     "tokens": {
@@ -177,7 +186,10 @@
     "aaveAddressesProvider": "0xa97684ead0e402dc232d5a977953df7ecbab3cdb",
     "positionManagerFactory": "0x1f98431c8ad98523631ae4a59f267346ea31f984",
     "wrappedNativeUsdcPool500": "0x1fb3cf6e48f1e7b10213e7b6d87d4c073c7fdb7b",
-    "multicallBlock": "160177974"
+    "multicallBlock": "160177974",
+    "cometBaseToken": "0x0b2c639c533813f4aa9d7837caf62653d097ff85",
+    "cometDecimals": 6,
+    "comet": "0x2e44e174f7d53f0212823acc11c01a11d58c5bcb"
   },
   "polygon": {
     "tokens": {
@@ -222,6 +234,9 @@
     "aaveAddressesProvider": "0xa97684ead0e402dc232d5a977953df7ecbab3cdb",
     "positionManagerFactory": "0x1f98431c8ad98523631ae4a59f267346ea31f984",
     "wrappedNativeUsdcPool500": "0xb6e57ed85c4c9dbfef2a68711e9d6f36c56e0fcb",
-    "multicallBlock": "98166164"
+    "multicallBlock": "98166164",
+    "cometBaseToken": "0x2791bca1f2de4661ed88a30c99a7a9449aa84174",
+    "cometDecimals": 6,
+    "comet": "0xf25212e676d1f7f89cd72ffee66158f541246445"
   }
 }

@@ -126,4 +126,23 @@ async function main() {
   } catch (e) { console.error(`FAIL - ${e.message}`); process.exit(1); }
 }
 
+// The mppClient option reaches agent402-client. Under the default per-call
+// cap agent402-client (0.15.0 and later) never hands a paid call to a plain
+// payment fetch, so MPP is paid only through an mppClient: an MPP-only 402 is
+// paid through the signer once, at its signed amount (a loopback seller and a
+// push signer of our own; nothing reaches a chain).
+{
+  const { startMppSeller, pushSigner, MPP_SLUG } = await import("../../scripts/lib/adapter-mpp-seller.js");
+  const seller = await startMppSeller();
+  try {
+    const signer = pushSigner();
+    const { agent402Execute: exec402 } = await import("./index.js");
+    const paidOut = await exec402({ baseUrl: seller.baseUrl, mppClient: signer })(MPP_SLUG, {});
+    if (JSON.stringify(paidOut) !== '{"ok":true,"paidBy":"mpp"}' || signer.st.broadcasts.join() !== "10000" || seller.seen.credentials.length !== 1) {
+      throw new Error(`mppClient: an MPP-only $0.01 charge under the default cap was not paid through the signer once (out ${JSON.stringify(paidOut)}, broadcasts ${signer.st.broadcasts.join()}, credentials ${seller.seen.credentials.length})`);
+    }
+    console.log("ok - mppClient passes through to agent402-client: an MPP-only 402 under the default cap is paid through it once, at its signed amount");
+  } finally { await seller.close(); }
+}
+
 main().then(() => { if (proc) proc.kill(); process.exit(0); }).catch((e) => { console.error("FAIL:", e); if (proc) proc.kill(); process.exit(1); });

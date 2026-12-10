@@ -311,12 +311,22 @@ try {
     const j = await findAnswer(q);
     ok(findMiss(j), `find "${q}" still reads as a miss (top ${j.results?.[0]?.slug || "none"}, covered ${j.rarestTermCovered})`);
   }
+  let keyNounsRead = 0;
   for (const [q, word] of KEY_NOUN_WEAK) {
     const j = await findAnswer(q);
+    if (word !== null && j.keyNouns !== undefined) keyNounsRead++;
     ok(j.weakMatches === true && (j.results || []).length > 0 && j.results.every((x) => x.weak === true) && j.rarestTermCovered === false
-      && (word === null || (j.keyNouns || []).includes(word) && j.keyNounsCovered === false),
+      // The miss is decided either by the key noun or, earlier, by the rarest
+      // term itself (a catalog that grows can move which term is rarest); a
+      // key noun that is read must be the one asked for and be uncovered. With
+      // none read, the rarest term is the miss: uncovered, and the top row weak.
+      && (word === null || (j.keyNouns === undefined
+        ? j.rarestTermCovered === false && j.results[0]?.weak === true
+        : (j.keyNouns || []).includes(word) && j.keyNounsCovered === false)),
       `find "${q}" is a weak match, every row weak${word ? `, "${word}" uncovered` : ""} (top ${j.results?.[0]?.slug || "none"}, key ${JSON.stringify(j.keyNouns)}, weak ${j.weakMatches})`);
   }
+  // The key-noun rule itself still runs: at least one listed miss is decided by it.
+  ok(keyNounsRead > 0, `key nouns are read on at least one listed key-noun miss (${keyNounsRead} of ${KEY_NOUN_WEAK.filter(([, w]) => w !== null).length})`);
   for (const [q, expected] of KEY_NOUN_STRONG) {
     const j = await findAnswer(q);
     ok(j.results?.[0]?.slug === expected && !findMiss(j) && j.keyNounsCovered !== false, `find "${q}" stays strong on ${expected} (got ${j.results?.[0]?.slug}, key ${JSON.stringify(j.keyNouns)} covered ${j.keyNounsCovered})`);

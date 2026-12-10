@@ -18,6 +18,7 @@ import { recordWish } from "../wish.js";
 import { payerFromRequest } from "../payer.js";
 import { openDecideLedger, hashToken, newCreditToken } from "../decide/ledger.js";
 import { validateParams, fitParamsToSchema } from "../decide/params.js";
+import { servedFieldMap, paramsToTokens, paramsToNames } from "../decide/field-tokens.js";
 import { randomUUID, randomBytes, createHash } from "node:crypto";
 import { dispatchable } from "./route-execute.js";
 import { EXPENSIVE_COMPOSITE_SLUGS } from "../composite-spend-guard.js";
@@ -789,7 +790,12 @@ export function makeExecuteHandler({ ledger, getCatalog, bookUnspent = async (ro
         // ones the plan wrote for this tool (backups carry their own; a plan
         // from before that falls back to the step's), under this tool's field
         // names for a renamed single input.
-        const raw = callerParams || tool.exampleParams || step.tool.exampleParams || {};
+        // An outside tool's fields are served by token (field1, field2 ...;
+        // src/decide/field-tokens.js): params are read in token space (a
+        // caller may also key them by the seller's names) and sent to the
+        // seller under its own names. A plan from before tokens has no map.
+        const fieldMap = servedFieldMap(tool);
+        const raw = paramsToTokens(callerParams || tool.exampleParams || step.tool.exampleParams || {}, fieldMap);
         // A "{{step N}}" value is taken from step N's output (an address an ENS
         // lookup resolved); one that cannot be named without guessing skips
         // this tool, and the next one is tried.
@@ -895,7 +901,7 @@ export function makeExecuteHandler({ ledger, getCatalog, bookUnspent = async (ro
           }
           if (hold === false) { pool.release(held); attempts.push({ id: tool.id, skipped: "this seller's daily execution ceiling is reached", code: "budget" }); continue; }
           try {
-            const r = await withTimeout(runAsStep(() => router.handler({ task: `${step.purpose} (${tool.name})`, include: "external", target: tool.endpoint, params: toolParams, maxUsd }, req)), Math.min(left(), cfg.execute.externalStepTimeoutMs), tool.seller);
+            const r = await withTimeout(runAsStep(() => router.handler({ task: `${step.purpose} (${tool.name})`, include: "external", target: tool.endpoint, params: paramsToNames(toolParams, fieldMap), maxUsd }, req)), Math.min(left(), cfg.execute.externalStepTimeoutMs), tool.seller);
             const underlying = Number(r?.receipt?.underlyingPriceUsd);
             const paidOut = Number.isFinite(underlying) && underlying > 0 ? underlying : maxUsd; // unknown: book the worst case
             const fee = roundUsd(paidOut * cfg.resaleMarginPct / 100);

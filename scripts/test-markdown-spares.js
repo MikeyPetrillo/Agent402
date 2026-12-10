@@ -6,7 +6,7 @@
 // load took, so after the first slow load is seen, the render after every
 // move runs on a worker that had loaded before the move.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { runMarkdown, markdownPoolEvents, markdownPoolState, sparesWanted, __setMarkdownWorkerForTest, ORDINARY_BUDGET_MS, SPARES_MAX } from "../src/tools/markdown-pool.js";
+import { runMarkdown, markdownPoolEvents, markdownPoolState, sparesWanted, __setMarkdownWorkerForTest, ORDINARY_BUDGET_MS, SPARES_MAX, RENDER_DEADLINE_MS } from "../src/tools/markdown-pool.js";
 import { childJson } from "./lib/child-json.js";
 
 let pass = 0, fail = 0;
@@ -80,6 +80,37 @@ ok(sparesWanted(100 * ORDINARY_BUDGET_MS) === SPARES_MAX, "at most " + SPARES_MA
   ok(slow.moves.length >= 6 && slow.moves.every((m) => m.before), "loads of 1.3 budgets: every render after a move ran on a worker started before the move, never one started for it");
   ok(slow.moves.length >= 6 && slow.moves.every((m) => m.loaded), "loads of 1.3 budgets: the render after each of " + slow.moves.length + " moves ran on a worker loaded before the move (" + slow.moves.map((m) => (m.loaded ? "loaded" : "loading")).join(",") + ")");
   ok(slow.spareMost >= 2 && slow.spareMost <= SPARES_MAX, "loads of 1.3 budgets: the pool kept " + slow.spareMost + " spares");
+}
+// The deadline is wall time. A costly render it stops is read by its
+// worker's own CPU time ("stopped", cpuMs, while someone listens), so a
+// test can tell a render that used its time from one a busy host held off a
+// core: a worker that spins reads about the deadline, one that waits off the
+// CPU for the whole deadline reads almost none.
+{
+  __setMarkdownWorkerForTest(new URL("data:text/javascript," + encodeURIComponent(`
+import { parentPort } from "node:worker_threads";
+parentPort.on("message", (job) => {
+  parentPort.postMessage({ id: job.id, started: true });
+  if (job.text === "spin") { for (;;) {} }
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${3 * RENDER_DEADLINE_MS});
+});
+parentPort.postMessage({ ready: true });`)));
+  const stopped = [];
+  const onStopped = (e) => stopped.push(e);
+  markdownPoolEvents.on("stopped", onStopped);
+  const read = async (text) => {
+    const mark = stopped.length;
+    const err = await runMarkdown(text, { costly: true, caller: "c" }).then(() => null, (e) => e);
+    for (const until = performance.now() + 2000; stopped.length <= mark && performance.now() < until;) await new Promise((r) => setTimeout(r, 10));
+    return { err, cpuMs: stopped[mark]?.cpuMs };
+  };
+  const spin = await read("spin");
+  const wait = await read("wait");
+  markdownPoolEvents.off("stopped", onStopped);
+  __setMarkdownWorkerForTest(null);
+  ok(spin.err?.statusCode === 400 && wait.err?.statusCode === 400, "both renders end at the deadline with the 400 that names it");
+  ok(typeof spin.cpuMs === "number" && spin.cpuMs >= 0.5 * RENDER_DEADLINE_MS, "a worker that spun to the deadline reads its CPU time at the stop (" + spin.cpuMs + " ms)");
+  ok(typeof wait.cpuMs === "number" && wait.cpuMs < 0.1 * RENDER_DEADLINE_MS, "a worker held off the CPU to the deadline reads almost none (" + wait.cpuMs + " ms)");
 }
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

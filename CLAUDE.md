@@ -95,6 +95,10 @@ LLC: credit the entity, never a personal name.
   `X-Agent402-Wallet` and proves in `X-Agent402-Wallet-Proof`, off unless `RETURNING_WALLET_PRICE=on`;
   an unproven hint is never read; the price is decided again from the payment's signer;
   `.claude/rules/payments.md`).
+- `src/cheaper-retry.js` (a cheaper retry of a regenerated clip, off unless `CHEAPER_RETRY=on`: a signed single-use
+  token bound to the x402 EVM exact payer and the served input, quoted under list above worst-case cost;
+  `.claude/rules/payments.md`), `src/tools/video-join-kit.js` (`video-join`: clips joined by stream copy with no
+  video decoder, optional voiceover and captions; `.claude/rules/media.md`).
 - `src/link-identity.js` (Link agent identity as a perk, off unless `LINK_IDENTITY_PERK=on`: a verified
   Link agent attestation token in `Authorization: PrivateToken` claims the first-call allowance under its
   own per-address count, `LINK_IDENTITY_IP_PER_DAY` (default 10); taken off the request before any payment gate, used
@@ -103,6 +107,17 @@ LLC: credit the entity, never a personal name.
   buyer's own provider key in `X-Agent402-Upstream-Key` and is priced at the own-key price, decided per
   request and again at settlement, x402 only; the header is stripped at intake in either state and
   never stored; `.claude/rules/payments.md`).
+- `src/sponsored-listing.js` (sponsored listings, off unless `SPONSORED_LISTINGS=on`: one labeled ad row beside the
+  organic results of a tool search, and a sponsored first call the advertiser funds; campaigns in a state document
+  (`SPONSORED_LISTINGS_FILE` without a state database), each (tool, wallet) redemption record kept 13 months; the
+  copy and switch in `src/sponsored-listing-copy.js` and `src/sponsored-switch.js`), `src/charge-waiver.js` (the one
+  rule a sponsored first call's waiving rails, credits and a Tempo pull, read before they take a charge;
+  `.claude/rules/payments.md`).
+- `src/onramp-session.js` (`POST /api/onramp-session`, off unless `CDP_ONRAMP_PROJECT_ID`, `CDP_ONRAMP_API_KEY_ID`
+  and `CDP_ONRAMP_API_KEY_SECRET` are all set: a one-time buy link for a local wallet short of funds; the address is
+  never kept, and no page names the route while it is off).
+- `src/ownership-proofs.js` (`X402_OWNERSHIP_PROOFS`, unset = none: operator-made signatures of this origin by a
+  receiving address, checked at boot and served on `/.well-known/x402` and `/openapi.json`).
 - `src/payment-refusals.js` + `src/refusal-mark.js` (the payment refusal record: one row per refused
   paid attempt, kept 90 days, read on `/__operator/refusals.json`; `.claude/rules/ops.md`).
 - `src/well-known-search.js` + `src/well-known-search-path.js` (GET and QUERY on
@@ -159,6 +174,11 @@ LLC: credit the entity, never a personal name.
   `PAID_ANSWER_CONTRACT=on`), `src/spend-statement.js` (`/api/spend-statement`: a buyer's own paid calls,
   signed with the receipt key, for a credits key, a wallet session or a one-time EVM wallet signature; reads only),
   and catalog fingerprints in `src/mcp-fingerprints.js` (`/api/tool-fingerprints`, beside the connector's).
+- `src/default-payer.js` (what the site says about the stdio package's `pay.fetch`: it pays other x402 sellers from
+  the user's own wallet under default caps, never on the hosted connector; held equal to the package's caps),
+  `src/payee-screen.js` (`/api/payee-screen`: free OFAC SDN yes or no for one payee, nothing kept),
+  `src/payer-checks.js` (a `purpose=pay` seller lookup counted with a one-way digest of the install id;
+  `scripts/test-default-payer.js`).
 - `src/status.js`, `src/status-store.js`: `/status`, measured from outside production.
 - `src/solana-history-rpc.js` (Solana transaction reads: public lane first, keyed lane behind it),
   `src/solana-activity-store.js` (the activity scans' state across restarts),
@@ -202,6 +222,10 @@ LLC: credit the entity, never a personal name.
   (`src/response-events.js`), never `res.on("finish")` or `res.on("close")`: the response carries one
   shared listener per event, so a paid call stays under Node's listener bound, which is never raised
   (`scripts/test-response-listeners.js` scans src/ and counts a paid call's listeners).
+- A repeat-use tool (`src/repeat-use-tools.js`: the perp, onchain SQL, price and chat routes buyers poll)
+  never changes its answer shape in place: its example's fields are pinned in `scripts/repeat-use-shapes.json`
+  (`scripts/test-repeat-use-shapes.js`) and a change ships as a new versioned route; its 402 lists Base then
+  Solana first; `repeat-use-check.yml` buys each once a day and pages on a degraded answer.
 - A tool is `{ route, name, slug, category, price, description, tags, discovery:{inputSchema,
   input/example}, handler }`. `handler(input)` returns JSON or throws an `Error` with
   `.statusCode`.
@@ -325,7 +349,7 @@ LLC: credit the entity, never a personal name.
 
 ## Key machine-readable surfaces (free)
 `/health`, `/api/pricing`, `/openapi.json`, `/llms.txt`, `/.well-known/x402`,
-`/api/reliability`, `/api/find?q=<task>`, `/.well-known/search`, `/api/route`, `/api/index`, `/api/reputation?seller=<host>`, `/api/stats`,
+`/api/reliability`, `/api/find?q=<task>`, `/.well-known/search`, `/api/route`, `/api/index`, `/api/reputation?seller=<host>`, `/api/payee-screen?address=<payTo>`, `/api/stats`,
 `/api/tool-fingerprints`, `/api/spend-statement` (the caller's own account only),
 `/api/status`, `/api/gateway-status` (bucketed status words only, never numbers; its `legend` is one
 sentence per word from `src/gateway-status-legend.js`, a new field or word adds its line there), `/robots.txt`,
@@ -404,11 +428,13 @@ request, inside its 8-hour lifetime; a write carrying the session cookie needs S
   `BAZAAR_PRICE_CHANGE_MAX_ROUTES` its route count (default 100, sized to the step's time
   bound, so a repricing deploy buys its own changes and no hand pass is needed). `CANARY_BURNER_LOW_USD` (default 1) is now a floor: the heartbeat's burner low-water
   mark is one above-ceiling keep-alive pass plus the most one presence check may sign (its three
-  buys at their caps, read from the same repo variables) plus a margin, read from the live catalog
+  buys at their caps, read from the same repo variables) plus one repeat-use check's run cap
+  (`REPEAT_USE_CHECK_MAX_USD`) plus a margin, read from the live catalog
   (`scripts/keepalive-plan.js low-water`), never under it, and the variable alone when the
   catalog cannot be read.
 - `bazaar-presence.yml` reads the CDP listing every four hours (`scripts/bazaar-presence.js`, two
-  full passes at least) and buys each route missing from every pass once per absence through
+  full passes at least; an hourly fallback cron checks only when no run has checked in 5 hours,
+  `scripts/lib/presence-fallback.js`) and buys each route missing from every pass once per absence through
   `refresh-bazaar.js` MODE=missing with an explicit slug list (`REQUIRE_SLUGS=1`); exempt kinds
   are never bought there, except a lasting-effect route on `CLEANUP_BUYS` (`scripts/lib/keepalive-plan.js`:
   browser-session, whose example opens a session and closes it in the same paid call; the buy is
@@ -628,6 +654,14 @@ unset prints nothing (never a placeholder) and the operator view of `/api/gatewa
 The direct inference upstream's daily spend alarm reads `DIRECT_UPSTREAM_DAILY_ALERT_USD`
 (Railway; `0` or `off` turns it off; `src/direct-upstream-spend.js`): an alarm only, it never
 refuses, caps or reroutes a call.
+`SPONSORED_LISTINGS=on` (`src/sponsored-switch.js`) turns sponsored listings on; unset, no surface adds an ad row and no
+copy mentions ads; `SPONSORED_LISTINGS_FILE` (unset = memory) holds the campaign document on a build with no state database.
+`CDP_ONRAMP_PROJECT_ID`, `CDP_ONRAMP_API_KEY_ID` and `CDP_ONRAMP_API_KEY_SECRET` (`src/onramp-session.js`; an
+Onramp-only key, never the settlement key) turn the Onramp link route on, all three or nothing; unset, the route is not
+registered and /privacy, /terms and /changelog say nothing of it. `X402_OWNERSHIP_PROOFS` (`src/ownership-proofs.js`;
+unset = none served) is a comma list of origin signatures; one that does not verify is not served.
+`CREDITS_OPS_COUNTS_FILE` (`src/credits-ops-counts.js`; unset = a file under the data root) holds the credits usage
+counts on a build with no state database.
 `OWN_CREDITS_KEY_IDS` (credits key ids, never keys) and `OWN_CARD_EMAILS_SHA256` (digests of trimmed,
 lower-cased checkout emails) book our own credits and card purchases internal at record time,
 in the sales ledger and, for credits calls, `/api/stats` (`src/own-sales.js`; unset = every buyer

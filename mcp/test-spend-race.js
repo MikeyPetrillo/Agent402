@@ -33,7 +33,8 @@ const offer = (path, amount) => Buffer.from(JSON.stringify({
 const row = (slug) => ({ slug, method: "POST", path: `/api/${slug}`, price: "$0.01", description: slug, category: "util", computePayable: false });
 const SLUGS = ["cred", "cred-drop", "cred-502", "cred-502-nc", "pay", "charged-first"];
 
-const seen = { credDebits: 0, credDrop: 0, cred502: 0, paySigned: 0, chargedSigs: [] };
+const seen = { credDebits: 0, credDrop: 0, cred502: 0, paySigned: 0, fetchPaid: 0, chargedSigs: [] };
+const SETTLED = Buffer.from(JSON.stringify({ success: true, transaction: "0x" + "cd".repeat(32), network: "eip155:8453" })).toString("base64");
 let resendArrived, releaseResend;
 const resetResend = () => {
   seen.chargedSigs = [];
@@ -47,6 +48,11 @@ const stub = createServer((req, res) => {
   if (path === "/api/pricing") return send(200, { endpoints: [...SLUGS.map(row), { ...row("by-request"), quoted: true }], payment: { network: "base" } });
   if (path === "/openapi.json") return send(200, { paths: {} });
   if (path === "/api/skill-packs.json") return send(200, { packs: [] });
+  // pay.fetch to Agent402's own origin: an x402 route that answers paid after 250 ms.
+  if (path.startsWith("/fetch/")) {
+    if (req.headers["payment-signature"] || req.headers["x-payment"]) { seen.fetchPaid++; return setTimeout(() => { res.writeHead(200, { "Content-Type": "application/json", "PAYMENT-RESPONSE": SETTLED }); res.end(JSON.stringify({ ok: true })); }, 250); }
+    res.writeHead(402, { "Content-Type": "application/json", "PAYMENT-REQUIRED": offer(path, 10000) }); return res.end("{}");
+  }
   const slug = path.slice(5);
   if (slug === "by-request") { seen.quoteReads++; res.writeHead(402, { "Content-Type": "application/json", "PAYMENT-REQUIRED": offer(path, 70000) }); return res.end("{}"); }
   if (!SLUGS.includes(slug)) return send(404, {});
@@ -190,6 +196,62 @@ try {
       ok(seen.paySigned === 3 && out.filter((r) => !r.isError).length === 3, `a $0.03 wallet budget signs exactly 3 of ${N} parallel $0.01 calls (signed ${seen.paySigned})`);
       console.log("wallet: a parallel burst cannot pass the session budget together ✓");
     } finally { await c.close().catch(() => {}); }
+  }
+
+  // 5b) pay.fetch, a parallel burst: each payment is held in flight from its
+  //     check to its booking, against the session budget and the daily cap,
+  //     and a catalog.call made meanwhile counts it too.
+  const fetchBurst = (c) => Promise.all(Array.from({ length: N }, (_, i) => c.callTool({ name: "pay.fetch", arguments: { url: `${STUB}/fetch/${i}` } })));
+  const statusOf = (r) => { try { return JSON.parse(text(r)).status; } catch { return "error"; } };
+  for (const [label, env, word] of [
+    ["session budget", { AGENT402_BUDGET: "0.03" }, "AGENT402_BUDGET"],
+    ["daily cap", { AGENT402_BUDGET: "off", AGENT402_MAX_USD_PER_DAY: "0.03" }, "AGENT402_MAX_USD_PER_DAY"],
+  ]) {
+    const c = await connect({ AGENT_KEY: "0x" + "11".repeat(32), ...env });
+    try {
+      seen.fetchPaid = 0;
+      const out = await fetchBurst(c);
+      const st = out.map(statusOf);
+      const refused = out.filter((r) => { try { const j = JSON.parse(text(r)); return j.status === "refused" && j.reason === "package-cap" && j.message.includes(word); } catch { return false; } });
+      ok(seen.fetchPaid === 3 && st.filter((s) => s === "paid").length === 3, `a $0.03 ${label} pays exactly 3 of ${N} parallel $0.01 pay.fetch calls (seller saw ${seen.fetchPaid} paid: ${st.join(",")})`);
+      ok(refused.length === N - 3, `the other ${N - 3} are refused by the package caps unsigned: ${st.join(",")}`);
+      const sc = await controls(c);
+      ok(sc.spentThisSessionUsd === 0.03 && sc.heldThisSessionUsd === 0, `the burst books $0.03 spent and nothing held: ${JSON.stringify(sc)}`);
+      console.log(`pay.fetch: a parallel burst cannot pass the ${label} together ✓`);
+    } finally { await c.close().catch(() => {}); }
+  }
+  {
+    // A catalog.call made while pay.fetch payments are in flight counts them.
+    const c = await connect({ AGENT_KEY: "0x" + "11".repeat(32), AGENT402_BUDGET: "0.02" });
+    try {
+      seen.fetchPaid = 0; seen.paySigned = 0;
+      const pf = [0, 1].map((i) => c.callTool({ name: "pay.fetch", arguments: { url: `${STUB}/fetch/m${i}` } }));
+      await sleep(150);
+      const cc = await call(c, "pay");
+      const out = await Promise.all(pf);
+      ok(out.every((r) => statusOf(r) === "paid") && seen.fetchPaid === 2, `control: both pay.fetch calls are paid (${out.map(statusOf)})`);
+      ok(cc.isError && /session budget exhausted/.test(text(cc)) && seen.paySigned === 0, `a catalog.call made while pay.fetch holds the budget is refused unsigned: ${text(cc).slice(0, 200)}`);
+      console.log("pay.fetch: its in-flight payments count for catalog.call ✓");
+    } finally { await c.close().catch(() => {}); }
+  }
+
+  // 6) Outside-seller holds (./outside-caps.js): a hold counts before it is
+  // booked, and two servers on one machine read one day total from spend.json.
+  {
+    const { OutsideCaps } = await import("./outside-caps.js");
+    const d = tmp();
+    const env = { AGENT402_OUTSIDE_MAX_PER_DAY: "0.03" };
+    const a = new OutsideCaps({ file: join(d, "spend.json"), env });
+    const b = new OutsideCaps({ file: join(d, "spend.json"), env });
+    const seller = { payTo: "0x000000000000000000000000000000000000dEaD", host: "s.example" };
+    const held = [a.reserve(0.01, seller), a.reserve(0.01, seller), a.reserve(0.01, seller), a.reserve(0.01, seller)];
+    ok(held.filter((h) => h.hold).length === 3 && held[3].refusal?.setting === "AGENT402_OUTSIDE_MAX_PER_DAY", "four $0.01 holds under a $0.03 outside day: three held, the fourth refused by its setting");
+    for (const h of held) if (h.hold) a.finish(h.hold, { spent: true });
+    ok(b.refusal(0.01, seller)?.setting === "AGENT402_OUTSIDE_MAX_PER_DAY", "a second server on the machine reads the booked day total");
+    const c = new OutsideCaps({ file: join(d, "spend.json"), env: { AGENT402_OUTSIDE_MAX_PER_DAY: "0.05" } });
+    const r = c.reserve(0.01, seller); c.finish(r.hold, { spent: false });
+    ok(c.refusal(0.02, seller) === null, "a released hold books nothing");
+    console.log("outside sellers: holds and the shared day total hold across servers ✓");
   }
 } finally {
   stub.close();

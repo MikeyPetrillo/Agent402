@@ -4,7 +4,8 @@
 pay-per-call web tools (web search, page render, PDFs, OCR, market and
 crypto data, SEC filings, DNS/TLS checks) your agent can find and call. Agent402
 answers x402 and MPP (Machine Payments Protocol) on the same 402; this plugin pays
-in USDC over x402 from an EVM wallet or with an Agent402 credits key. Free-tier tools
+in USDC over x402 from an EVM wallet, over MPP through an mppx client you bind
+in code, or with an Agent402 credits key. Free-tier tools
 pay with proof-of-work and need neither. Agentic Finance for elizaOS agents: every paid
 call is quoted before it is paid and bounded by the ceilings you set.
 
@@ -43,6 +44,25 @@ the wallet-identity tools need the wallet below. To pay from a wallet
 instead, set `AGENT402_WALLET_KEY` (an EVM key holding USDC on Base) and
 install the optional peers `@x402/fetch @x402/evm viem`. With neither, the
 free tier still works.
+
+To pay over MPP, bind an mppx client in code (an object cannot ride in a
+character setting) and register the plugin it returns in place of the default
+one. While a ceiling is set (the $5 per-call default included;
+`AGENT402_MAX_PER_CALL_USD`, `AGENT402_DAILY_LIMIT_USD`), MPP charges are paid
+with it, each priced from its challenge before the signer runs; with every
+ceiling turned off and a wallet set, calls are paid through the x402 wallet
+alone. Only a `tempo` or `evm` charge in a known dollar asset is paid this way;
+a session or another method is refused before anything is signed:
+
+```js
+import { agent402PluginWith } from "agent402-actions-plugin";
+import { Mppx, evm, tempo } from "mppx/client";
+import { privateKeyToAccount } from "viem/accounts";
+
+const account = privateKeyToAccount(process.env.AGENT_KEY);
+const mppClient = Mppx.create({ methods: [tempo.charge({ account }), evm.charge({ account, currencies: [evm.assets.base.USDC, evm.assets.celo.USDC] })], polyfill: false });
+export const plugins = [agent402PluginWith({ mppClient })];
+```
 
 ## Actions
 

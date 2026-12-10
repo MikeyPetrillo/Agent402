@@ -8,23 +8,23 @@ MCP server for [Agent402](https://agent402.tools), the applied layer of Agentic 
 
 ## Quick start
 
-One command sets it up for Claude Code, Codex, Cursor and OpenCode:
+One command sets it up for Claude Code, Claude Desktop, Codex, Cursor and OpenCode:
 
 ```
-npx -y agent402-mcp@0.22.2 init
+npx -y agent402-mcp@0.23.0 init
 ```
 
 Requires Node.js 22 or later.
 
-It finds the clients on your computer, shows the exact change for each (a `claude mcp add` command, or the entry it adds to `~/.codex/config.toml`, `~/.cursor/mcp.json` or `~/.config/opencode/opencode.json`), and makes it only when you say yes. It backs up a file before editing it, and an `agent402` entry already there is left as it is. Then it makes one free proof-of-work call through the server to prove the setup. Options: `--yes` makes every change shown without asking, `--clients=codex,cursor` picks the clients, `--no-check` skips the call.
+It finds the clients on your computer, shows the exact change for each (a `claude mcp add` command, or the entry it adds to Claude Desktop's `claude_desktop_config.json`, `~/.codex/config.toml`, `~/.cursor/mcp.json` or `~/.config/opencode/opencode.json`), and makes it only when you say yes. It backs up a file before editing it, and an `agent402` entry already there is left as it is. Then it makes one free proof-of-work call through the server to prove the setup. Options: `--yes` makes every change shown without asking, `--clients=codex,cursor` picks the clients, `--no-check` skips the call.
 
-**Claude Code (including in the desktop app) with no `claude` command on the PATH.** `init` writes the user-level `agent402` entry in Claude Code's own `~/.claude.json` itself, when that file exists (on Windows it runs `npx` through `cmd /c`). Run the `init` line above, then quit and restart the app. Claude Desktop's chat reads `claude_desktop_config.json` instead, which `init` and `upgrade` do not edit: add the entry there by hand (see Claude Desktop below). To move an existing entry to a new version, keeping its settings (the wallet key and spend caps in its `env` are kept and never printed):
+**Claude Code (including in the desktop app) with no `claude` command on the PATH.** `init` writes the user-level `agent402` entry in Claude Code's own `~/.claude.json` itself, when that file exists (on Windows it runs `npx` through `cmd /c`). Run the `init` line above, then quit and restart the app. Claude Desktop's chat reads `claude_desktop_config.json` instead: `init` adds the entry there with the same rule as Cursor's file (shown first, backed up, a yes needed), and `upgrade` does not edit it. To move an existing entry to a new version, keeping its settings (the wallet key and spend caps in its `env` are kept and never printed):
 
 ```
-npx -y agent402-mcp@0.22.2 upgrade
+npx -y agent402-mcp@0.23.0 upgrade
 ```
 
-It shows the change, backs up `~/.claude.json`, replaces it in one step, and runs the new version once with `--version` so the first launch after the upgrade has nothing to download (the app waits on that download otherwise; to do it by hand, run `npx -y agent402-mcp@0.22.2 --version` once before restarting). Then quit and restart the app. `--yes` makes the change without asking.
+It shows the change, backs up `~/.claude.json`, replaces it in one step, and runs the new version once with `--version` so the first launch after the upgrade has nothing to download (the app waits on that download otherwise; to do it by hand, run `npx -y agent402-mcp@0.23.0 --version` once before restarting). Then quit and restart the app. `--yes` makes the change without asking.
 
 With `--wallet` it also makes a new spending wallet on this computer, stored like `wallet new` below, and prints its address (not its key) and how to fund it with a small USDC balance on Base. It never asks for a key you already have, never replaces one already stored, and gives no funding address for a key it did not make. A key file in a config folder other users can write, or one open to other users, is never read. Without a wallet, the free tools run. The spend caps stay as the package sets them.
 
@@ -33,27 +33,27 @@ Or pick one setup by hand. Both run locally through `npx`.
 **1. Free, no wallet.** Pure-CPU tools (no outbound calls, keys or models) run free. Each call solves a proof-of-work puzzle with your CPU, typically well under a second on a laptop. Tools that reach the network or a model ask for a wallet.
 
 ```
-claude mcp add agent402 -s user -- npx -y agent402-mcp@0.22.2
+claude mcp add agent402 -s user -- npx -y agent402-mcp@0.23.0
 ```
 
-Codex: `codex mcp add agent402 -- npx -y agent402-mcp@0.22.2`, or in `~/.codex/config.toml`:
+Codex: `codex mcp add agent402 -- npx -y agent402-mcp@0.23.0`, or in `~/.codex/config.toml`:
 
 ```toml
 [mcp_servers.agent402]
 command = "npx"
-args = ["-y", "agent402-mcp@0.22.2"]
+args = ["-y", "agent402-mcp@0.23.0"]
 ```
 
 OpenCode, in `~/.config/opencode/opencode.json`:
 
 ```json
-{ "mcp": { "agent402": { "type": "local", "command": ["npx", "-y", "agent402-mcp@0.22.2"], "enabled": true } } }
+{ "mcp": { "agent402": { "type": "local", "command": ["npx", "-y", "agent402-mcp@0.23.0"], "enabled": true } } }
 ```
 
 **2. Paid, with a wallet.** Paid tools are settled in USDC on each call. Run setup once:
 
 ```
-npx -y agent402-mcp@0.22.2 setup
+npx -y agent402-mcp@0.23.0 setup
 ```
 
 It asks for the wallet's private key (the input is hidden), stores it in your OS keychain (the macOS Keychain, Windows Credential Manager, or the Secret Service on Linux through `secret-tool`; elsewhere a file readable only by your user, with a warning), and prints the config for Claude Code, Claude Desktop and Cursor. That config needs no `AGENT_KEY`: the server reads the stored key whenever `AGENT_KEY` is not set. It sets no daily cap: no daily budget is written or applied by default, and setup prints one line showing how to add `AGENT402_MAX_USD_PER_DAY` if you want one. Fund the wallet with USDC on Base. A Base payment needs no ETH: you sign an authorization and the facilitator pays the network fee.
@@ -61,7 +61,7 @@ It asks for the wallet's private key (the input is hidden), stores it in your OS
 No wallet yet? Make one on this computer:
 
 ```
-npx -y agent402-mcp@0.22.2 wallet new
+npx -y agent402-mcp@0.23.0 wallet new
 ```
 
 It makes a new wallet key, stores it the same way (the key is never shown), and prints the wallet's address and the same config. Send a few dollars of USDC on Base to that address, no ETH needed. It never replaces a key already stored.
@@ -73,7 +73,7 @@ Or put the key in the config instead (with or without the `0x` prefix):
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.22.2"],
+      "args": ["-y", "agent402-mcp@0.23.0"],
       "env": { "AGENT_KEY": "0xYOUR_PRIVATE_KEY" }
     }
   }
@@ -84,7 +84,7 @@ Or put the key in the config instead (with or without the `0x` prefix):
 
 Use `SOLANA_AGENT_KEY` instead for USDC on Solana. Each call is capped at $5 by default to protect your wallet (`AGENT402_MAX_PER_CALL`, `0` or `off` turns it off); there is no session budget unless you set `AGENT402_BUDGET`, and no daily or monthly cap unless your config sets `AGENT402_MAX_USD_PER_DAY` or `AGENT402_MAX_USD_PER_MONTH` (these two hold across restarts). No daily budget is written or applied by default, for a new setup or an existing one: the config `setup` and `wallet new` print has no cap, they print one line showing how to set `AGENT402_MAX_USD_PER_DAY`, and a server with no daily cap says so in one line when it starts.
 
-Claude Code with a wallet: run `npx -y agent402-mcp@0.22.2 setup` once, then `claude mcp add agent402 -s user -- npx -y agent402-mcp@0.22.2`. The key stays in the OS keychain (the macOS Keychain, Windows Credential Manager, or the Secret Service on Linux; a file readable only by your user, mode 0600, where none of those is available) and never appears on a command line, so it is not kept in your shell history.
+Claude Code with a wallet: run `npx -y agent402-mcp@0.23.0 setup` once, then `claude mcp add agent402 -s user -- npx -y agent402-mcp@0.23.0`. The key stays in the OS keychain (the macOS Keychain, Windows Credential Manager, or the Secret Service on Linux; a file readable only by your user, mode 0600, where none of those is available) and never appears on a command line, so it is not kept in your shell history.
 Use a new wallet holding only a few dollars of USDC, never your main wallet.
 
 Advanced setup (chains, MPP, error codes, the hosted connector) is in [Advanced](#advanced).
@@ -204,7 +204,7 @@ are in. In `claude_desktop_config.json`:
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.22.2"],
+      "args": ["-y", "agent402-mcp@0.23.0"],
       "env": { "AGENT402_INPUT_DIRS": "/Users/you/Pictures/agent402" }
     }
   }
@@ -236,6 +236,43 @@ protocol error or a console line, and a key that does not parse is reported by
 its variable name and the expected form, not its value. `setup` passes the key
 to the keychain on stdin, never on a command line.
 
+## Pay other x402 sellers (pay.fetch)
+
+With a wallet key on this computer, the `pay.fetch` tool fetches a URL and, when it answers HTTP 402 with an x402 offer, pays that seller and returns its answer. The payment goes from your wallet straight to the seller's own `payTo` address, and the seller's facilitator settles it. You pay the seller directly, from your wallet to the seller's own `payTo` address: Agent402 is not in that payment's path, so it receives, holds and takes nothing of it, and is not a party to that sale. `pay.fetch` runs only in this local package, never on the hosted connector, and a prepaid credits key never pays an outside seller.
+
+Before it pays, it checks the seller with three free reads of the Agent402 service: whether the seller is in the index, its reputation verdict, and a sanctions screen of the `payTo` address (an address on the OFAC SDN list is refused; when the screen cannot be read, you are asked). The price comes only from the package's table of known assets; an offer in an unknown asset is never paid. No redirect is followed, a private or loopback address is refused (`AGENT402_ALLOW_PRIVATE_URLS=1` allows it), and the seller's answer comes back under `untrustedContent` with hidden characters removed.
+
+It pays without asking only a known seller (in the index, verdict high or medium, screen clear) asking less than `AGENT402_OUTSIDE_AUTO_USD`. Anything else asks you: through the client's own prompt (MCP elicitation) when it has one, otherwise as a quote with a `quoteId`, bound to the URL, method, body, `payTo`, network and amount, good for 120 seconds, which the agent sends back only after you approve. A seller that raises its price or changes its `payTo` after the quote is refused.
+
+Outside payments have their own caps, on by default and kept across restarts in `spend.json`. Agent402's own tools are never held to them.
+
+| Setting | Default | What it caps |
+| --- | --- | --- |
+| `AGENT402_OUTSIDE_MAX_PER_CALL` | 0.50 | one outside payment, in USD |
+| `AGENT402_OUTSIDE_MAX_PER_DAY` | 5 | all outside payments per UTC day |
+| `AGENT402_OUTSIDE_MAX_PER_SELLER_DAY` | 2 | one seller per UTC day, counted by its `payTo` and by its host |
+| `AGENT402_OUTSIDE_AUTO_USD` | 0.05 | pay without asking only below this, known sellers only |
+| `AGENT402_OUTSIDE_SESSIONS` | `only` | when an MPP session is opened: `only` (no other offer this wallet pays, or a channel to that seller is open), `prefer` (whenever offered) or `off` (see MPP sessions below) |
+| `AGENT402_TEMPO_RPC_URL` | Tempo's public RPC | the Tempo RPC an MPP session's opening transaction is built against |
+
+`off` turns a cap off (for `AGENT402_OUTSIDE_AUTO_USD`, `off` means it asks before every outside payment). A value that is not a USD amount keeps the default. A refusal names the setting that raises it.
+
+**MPP sellers.** A seller whose 402 offers an MPP `tempo` charge is paid the same way from the same EVM key, in USDC.e on Tempo only, under the same caps, checks, sanctions screen and approvals; the cap is held against the challenge's own amount, and the signed credential is checked before it is sent (one transfer of exactly that amount to that recipient). An offer in another token, on another chain or split across recipients is never paid.
+
+**MPP sessions.** A seller whose 402 offers an MPP `tempo` session is paid from the same EVM key in USDC.e on Tempo: `pay.fetch` opens a channel in the canonical channel escrow with a deposit, pays each call with a signed voucher on that channel, and closes it, and the escrow pays the seller the calls it served and returns the rest of the deposit to your wallet. The sanctions screen and the seller check run before a channel opens, and the open is approved like any payment, at the deposit's amount. The deposit is the seller's suggestion (or ten calls), never more than the per-seller and daily outside caps and the package's own caps leave, and it is held against all of them from the moment the channel opens; each call is held to the per-call caps and counts toward the day once served. At the close, every voucher signed counts as spent, whatever the seller answers (the seller holds the signed vouchers), and the rest of the deposit is given back to the caps once the Tempo chain shows the channel closed; until then the receipts log records the close as pending. A channel is reused for calls to the same seller for up to 30 minutes, and closed after 5 idle minutes, when its deposit has no room for another call, when the MCP client disconnects, or when this server gets SIGINT or SIGTERM (it closes its channels, for up to 15 seconds, before it exits). Each open channel is also kept in `sessions.json` in the config folder (mode 0600): its channel id, the seller's address and the request it was opened for (method, body and the user agent, content type, accept and accept-language headers; never a credential), the deposit, the highest voucher total signed and the amount held. A server that stops without closing (a crash or a kill) leaves it there, and the next start with the same wallet holds that amount against the caps again before any new payment, and tries to close the channel, or confirm on chain that it is closed, for up to 30 seconds before its next payment; the hold stays until the chain shows the channel closed; a close the chain does not yet show keeps its hold and is read again, and a channel is removed from the file only once the chain shows it closed. Every credential is decoded before it is sent and held to the one action planned (the open's deposit and payee, one call per voucher, the close at the calls served); a top-up is never sent. Each open, call and close is in the receipts log. `AGENT402_OUTSIDE_SESSIONS` sets when a session is used: `only` (default: when the 402 offers nothing else this wallet pays, or a channel to that seller is already open), `prefer` (whenever offered) or `off`. `AGENT402_TEMPO_RPC_URL` names the Tempo RPC an opening transaction is built against (default: Tempo's public RPC). The opening transaction's network fee is paid from the wallet beside the deposit.
+
+**Card sellers through your own Link account (opt-in).** With `AGENT402_LINK_PAY=on` and Stripe's Link CLI installed and signed in on this computer (`AGENT402_LINK_CLI` names it when it is not `link-cli` on the PATH), `pay.fetch` can pay a seller whose 402 offers an MPP `stripe` charge. It asks your Link CLI for a one-time spend request for that amount and seller, you approve it in Link's own app, and the agent calls `pay.fetch` again with the `linkSpendRequestId` it was given; the spend request pays that one request once. The same outside caps apply. This package never sees your card: it runs only the Link CLI's spend request and payment commands, with no shell, and never passes it a key. Off by default.
+
+**Funding.** When a payment fails because the wallet holds too little, the answer says so (`walletShort`) and, where the Agent402 service offers one, carries a one-time Coinbase Onramp link (`fundWallet.onrampUrl`) to buy USDC for this wallet's address on Base or Solana. Coinbase sells it under its own terms; the money never passes through Agent402.
+
+Every payment is logged on this computer in `receipts.jsonl` (mode 0600, in the config folder): time, host, path (a query string only as its digest), `payTo`, network, amount, transaction and a verdict (`paid`, `paid-no-answer`, `unconfirmed`). Read it with the `pay.receipts` tool or `npx -y agent402-mcp@0.23.0 receipts`. A seller that took a payment and sent no answer is recorded there only; a settled payment is final on-chain.
+
+**Anonymous install id.** The seller lookups `pay.fetch` makes to https://agent402.tools carry a random install id (`X-Agent402-Install`, 32 hex characters, kept in the config folder) so the service can count active installs. It names no person, wallet or machine, and is sent to no other host. `AGENT402_TELEMETRY=off` makes and sends none.
+
+## One-click desktop bundle
+
+`npm run bundle` in this folder builds `dist/agent402-mcp-<version>.mcpb`, an MCP Bundle a desktop client installs in one step: the package, its pinned dependencies (installed with `npm ci --omit=dev --ignore-scripts`) and a manifest whose optional settings (an EVM wallet key, a Solana wallet key, a credits key) the client keeps in its secure store. Leave them empty to use the key `npx agent402-mcp wallet new` stored on this computer.
+
 ## Advanced
 
 **Hosted connector (no install).** Add `https://agent402.tools/mcp` as a remote MCP server (for example claude.ai → Customize → Connectors → Add → Add custom connector). Pure-CPU tools run free there, rate-limited. Paid tools are payable on the connector over [MPP](https://agent402.tools/what-is-mpp): the connector answers with an `isError` tool result whose text names every way to pay and whose `_meta["org.paymentauth/payment-required"]` carries the challenges. A presented credential that is refused answers JSON-RPC `-32043`, and a call on the tasks path answers `-32042`, both with `data.challenges`. An MCP client wrapped with `mppx`'s `McpClient.wrap()` pays and retries on its own, with the receipt in `_meta`. This package runs locally for no rate limit, or to pay over x402.
@@ -253,6 +290,7 @@ to the keychain on stdin, never on a command line.
 - **Decide** (`decide.plan`, `decide.execute`, `decide.feedback`): describe a job and get a call-ready plan over the catalog and outside x402 sellers (tools in order, fallbacks, validated params, chained steps), then run it yourself or through Agent402. Listed when the server offers Decide; see https://agent402.tools/decide.
 - The rest of the 500+ tool catalog is reachable via the meta tools `catalog.search` / `catalog.find` + `catalog.call` - keeping your context window small. The same dotted names are listed on the hosted connector; the older snake names (`search_tools`, `find_tool`, `call_tool`, `get_payment_info`, `describe_server`, `list_top_sellers`, and the earlier flagship `search_web` …) remain accepted as CallTool aliases, so existing configs keep working.
 - When a call hits HTTP 402: with a wallet key set (`AGENT_KEY` for the EVM chains, Robinhood Chain included; `SOLANA_AGENT_KEY` for Solana), the server signs an x402 payment on a chain the seller accepts and retries; with only a credits key it sends `Authorization: Bearer a402_…` and the server debits the balance on success; with neither it solves the tool's proof-of-work challenge (~0.2 s of CPU) on the eligible tools. (The service settles USDC on Base, Solana, Polygon, Arbitrum, Monad, Celo, Avalanche, Sei, OP Mainnet, Arc, Ink, Stellar and Algorand, plus USDG on Robinhood Chain - 14 chains total - for callers using a raw x402 client rather than this package. Where the server also offers a Circle Gateway batched accept on Arc or Base, this package pays the plain accept beside it.)
+- **Two x402 schemes are signed:** `exact` (from `AGENT_KEY` or `SOLANA_AGENT_KEY`) and `upto` (from `AGENT_KEY`). An `upto` accept names the most a call may cost: the wallet signs a Permit2 authorization for that amount, every cap (`AGENT402_MAX_PER_CALL`, `AGENT402_BUDGET`, the daily and monthly caps, and the outside caps for `pay.fetch`) is held against it, and the amount booked is that ceiling. Only Agent402's own host (the default `https://agent402.tools`, or a deployment on this computer) books less: the price on its signed receipt (`Agent402-Receipt`), checked against the host's published receipt key. A settlement header from any seller leaves the amount booked as it is. When a 402 offers both, `exact` is paid. An `upto` payment moves USDC through the Permit2 contract, which the wallet approves once on chain; a seller that reports no approval is answered in words. A 402 that offers only schemes this package does not sign is refused before anything is signed, naming the schemes offered and the ones signed here, and `payment.info` with `calls` marks such a route `payableHere: false`.
 - Since 0.13.15 the server's requests to the catalog and to sellers (catalog reads, the 402 and the paid retry) refuse a TLS chain through one of the intermediate CAs listed in `networks.js` (keys reported recoverable in Mozilla bug 2083449), keyed on each certificate's SubjectPublicKeyInfo hash, on a dedicated dispatcher. With a proxy or custom dispatcher installed, requests go out through it unchanged.
 - **Slow routes run as jobs** (since 0.13.17): a paid call to a route the catalog marks slow carries `Prefer: respond-async`, answers `202` with a job link, and the server polls `GET /api/jobs/{id}` (free), waiting `Retry-After` seconds between polls, until the answer is ready, reading the job's `state` and falling back to its `status`. The x402 payment settles only on the delivered answer. Some calls are paid before they run; a failed one can be retried free with the same payment, or is owed and refunded after review. An owed refund is reviewed within 7 days. A caller that sends a `progressToken` gets `notifications/progress` from the job's stage, steps and ETA. A job still running when `AGENT402_ASYNC_TIMEOUT_MS` ends comes back with its `jobUrl` instead.
 - Proof-of-work challenges are solved on a worker thread, so the server keeps answering while it searches, and a challenge asking for more than 28 bits (the most an Agent402 server asks) is refused rather than searched (since 0.14.0).

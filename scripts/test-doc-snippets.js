@@ -77,7 +77,7 @@ for (const d of readdirSync(join(ROOT, "adapters"))) if (existsSync(join(ROOT, "
 for (const d of ["client", "tollbooth"]) addPackage(d);
 ok(OURS.get("agent402-function-calling")?.shape === "per-slug" && OURS.get("agent402-structured-tools")?.shape === "array" && OURS.get("agent402-stream-tools")?.shape === "keyed",
   "control: the source reader classifies per-slug, array and keyed adapters");
-ok(OURS.get("agent402-function-calling").options.join() === "baseUrl,slugs,fullCatalog,freeOnly,fetch,maxPerCallUsd,dailyLimitUsd,maxPerHostUsd,x402Client" && OURS.get("agent402-structured-tools").options.join() === "baseUrl,fetch,fetchImpl,maxPerCallUsd,dailyLimitUsd,x402Client",
+ok(OURS.get("agent402-function-calling").options.join() === "baseUrl,slugs,fullCatalog,freeOnly,fetch,maxPerCallUsd,dailyLimitUsd,maxPerHostUsd,x402Client,mppClient" && OURS.get("agent402-structured-tools").options.join() === "baseUrl,fetch,fetchImpl,maxPerCallUsd,dailyLimitUsd,x402Client,mppClient",
   "control: the source reader extracts each adapter's real option names");
 ok(OURS.get("agent402-client").ctor?.includes("creditsKey") && !OURS.get("agent402-client").ctor.includes("agentKey"), "control: the Agent402 constructor options are read from source");
 

@@ -42,6 +42,7 @@
 // to the key's file (best effort, never the verdict), so a rollback to the
 // previous build reads current balances.
 import { dataRoot } from "./data-root.js";
+import { chargeWaived } from "./charge-waiver.js";
 import { existsSync, readdirSync, statSync, unlinkSync } from "node:fs";
 import { ensurePrivateDir, privateReadFile, privateWriteAtomic } from "./private-file.js";
 import { join, basename } from "node:path";
@@ -65,6 +66,7 @@ import { salePathOf } from "./sale-path.js";
 import { cleanSaleSource } from "./sale-source.js";
 import { creditListedForReport, forgetUnclaimedReportWord, creditActivityAt } from "./refund-dormancy.js";
 import { creditCentsOf, paidShareOf, cashValueMicroOf } from "./credits-paid-share.js";
+import { budgetEvidence } from "./sponsored-budget.js";
 import { screenAddresses } from "./sanctions-screen.js";
 import { sanctionsAddressListed } from "./tools/sanctions-kit.js";
 import { blockedWalletAmong } from "./wallet-blocklist-extra.js";
@@ -309,6 +311,8 @@ export function noteEvent(rec, ev, at = Date.now()) {
 // across it (src/credits-figures.js, which the copy stating it reads).
 import { LOW_BALANCE_MICRO, REVEAL_KEEP_MS } from "./credits-figures.js";
 import { responseOn } from "./response-events.js";
+import { MALFORMED_KEY_MESSAGE } from "./credits-key-intake.js";
+import { noteCreditsOps } from "./credits-ops-counts.js";
 export { REVEAL_KEEP_MS };
 // How often expired reveals are deleted even when nothing reads them. A
 // sealed key lapses one interval before REVEAL_KEEP_MS, so the sweep has
@@ -547,7 +551,9 @@ export function reducedCreditRecord(rec, at, lastAt) {
 // idempotent replay of a call this key already paid for.
 function servedWithoutRun(req, res) {
   return req?.gatewayCacheHit === true
-    || String(res.getHeader?.("X-Idempotent-Replay") || "").toLowerCase() === "true";
+    || String(res.getHeader?.("X-Idempotent-Replay") || "").toLowerCase() === "true"
+    // A sponsored first call (src/charge-waiver.js): the hold goes back.
+    || chargeWaived(req);
 }
 
 export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLowBalance = null, onReceipt = null, onNewKey = null, onSpendLimit = null, onTaxVerified = null, tagSecret = null, recordSanctions = recordSanctionsEvent, heldRefusalRefs = () => sanctionsEventPaymentRefs({ kind: "blocked-payment", via: HELD_REFUSAL_VIA }), now = () => Date.now(), log = console.log }) {
@@ -1074,6 +1080,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       cancel_url: returnTo?.cancel || `${baseUrl}/credits?canceled=1`,
       payment_intent_data: { description: `Agent402 credits ${p.label}`, metadata: guard.piMetadata },
     });
+    noteCreditsOps("checkoutsStarted");
     return { id: session.id, url: session.url };
   }
 
@@ -1750,6 +1757,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     }
     // The sale is booked at what was paid (0 under a code that took it all).
     try { onLoad?.({ sessionId, pack: packKey, priceUsd: paidCents / 100, keyId, paymentIntent, billing, taxStatus: taxStatusOf(rec), source: cleanSaleSource(session.metadata?.source) }); } catch { /* accounting never breaks minting */ }
+    noteCreditsOps("checkoutsCompleted");
     await warnedAfterIssue(paymentIntent);
     if (email) {
       sendEmail({ to: email, subject: "Your Agent402 credits key",
@@ -1863,6 +1871,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     }
     if (out?.dup) return claimedAnswer(await readRec(hash), sessionId);
     try { onLoad?.({ sessionId, pack: packKey, priceUsd: paidCents / 100, keyId, paymentIntent, billing: billingOf(session, buyer), taxStatus: taxCents ? "collected" : taxStatusOf({ taxIdStatus }) }); } catch { /* accounting never breaks a top-up */ }
+    noteCreditsOps("checkoutsCompleted");
     await warnedAfterIssue(paymentIntent);
     const rec = await readRec(hash);
     receipt({ kind: "topup", email: out.email, keyId, cents: paidCents, balanceMicro: out.balanceMicro, paymentIntent, sessionId });
@@ -1908,6 +1917,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       cancel_url: `${baseUrl}/credits/account`,
       payment_intent_data: { description: `Agent402 credits top-up ${p.label}`, metadata: guard.piMetadata },
     });
+    noteCreditsOps("checkoutsStarted");
     return { id: session.id, url: session.url };
   }
 
@@ -1994,7 +2004,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     // A hold the sweep debited (`booked`) already booked its sale.
     if (prior) {
       const taken = Number(prior.m) || 0;
-      return { result: { balanceUsd: microToUsd(rec.balanceMicro), chargedUsd: microToUsd(taken), chargedMicro: taken, heldUsd: microToUsd(Number(prior.h) || taken), returnedUsd: microToUsd(Math.max(0, (Number(prior.h) || taken) - taken)) }, ...(prior.booked ? {} : { after: () => { for (const [m, taxStatus] of debitParts(rec, taken, prior.t != null ? Number(prior.t) || 0 : rec.taxedMicro == null && rec.taxAtSale === true ? taken : 0)) onDebit?.({ slug, priceUsd: microToUsd(bookedMicroOf(rec, m)), keyId: rec.keyId, via, billing: rec.billing || null, taxStatus, ...runOf(prior) }); } }) };
+      return { result: { balanceUsd: microToUsd(rec.balanceMicro), chargedUsd: microToUsd(taken), chargedMicro: taken, heldUsd: microToUsd(Number(prior.h) || taken), returnedUsd: microToUsd(Math.max(0, (Number(prior.h) || taken) - taken)) }, ...(prior.booked ? {} : { after: () => { for (const [m, taxStatus] of debitParts(rec, taken, prior.t != null ? Number(prior.t) || 0 : rec.taxedMicro == null && rec.taxAtSale === true ? taken : 0)) onDebit?.({ slug, priceUsd: microToUsd(bookedMicroOf(rec, m)), keyId: rec.keyId, via, billing: rec.billing || null, taxStatus, calls: rec.calls, ...runOf(prior) }); } }) };
     }
     // A key frozen while this call ran (a dispute or a fraud warning on the
     // payment that loaded it) takes nothing more: the hold goes back.
@@ -2016,7 +2026,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     // `d`: the debit id a signed receipt names as its settlement.
     note(rec, { k: "charge", slug: slug ?? null, m: taken, ...(typeof debitId === "string" && debitId ? { d: debitId } : {}) });
     const low = lowCrossed(rec, taken) ? lowNotice(rec) : null;
-    return { rec, result: { balanceUsd: microToUsd(rec.balanceMicro), chargedUsd: microToUsd(taken), chargedMicro: taken, heldUsd: microToUsd(held), returnedUsd: microToUsd(returned) }, after: () => { for (const [m, taxStatus] of debitParts(rec, taken, taxed)) onDebit?.({ slug, priceUsd: microToUsd(bookedMicroOf(rec, m)), keyId: rec.keyId, via, billing: rec.billing || null, taxStatus, ...runOf(entry) }); low?.(); } };
+    return { rec, result: { balanceUsd: microToUsd(rec.balanceMicro), chargedUsd: microToUsd(taken), chargedMicro: taken, heldUsd: microToUsd(held), returnedUsd: microToUsd(returned) }, after: () => { for (const [m, taxStatus] of debitParts(rec, taken, taxed)) onDebit?.({ slug, priceUsd: microToUsd(bookedMicroOf(rec, m)), keyId: rec.keyId, via, billing: rec.billing || null, taxStatus, calls: rec.calls, ...runOf(entry) }); low?.(); } };
   }
   // What each recent settle took, by hold id (database only): kept long
   // enough for a retry of a settle whose reply was lost, then dropped.
@@ -2044,7 +2054,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const parts = debitParts(a, taken, drawTaxed(a, taken));
     note(a, { k: "charge", slug: slug ?? null, m: taken });
     const low = lowCrossed(a, taken) ? lowNotice(a) : null;
-    return { rec: a, result: { balanceUsd: microToUsd(a.balanceMicro), chargedUsd: microToUsd(taken) }, after: () => { for (const [m, taxStatus] of parts) onDebit?.({ slug, priceUsd: microToUsd(bookedMicroOf(a, m)), keyId: a.keyId, billing: a.billing || null, taxStatus }); low?.(); } };
+    return { rec: a, result: { balanceUsd: microToUsd(a.balanceMicro), chargedUsd: microToUsd(taken) }, after: () => { for (const [m, taxStatus] of parts) onDebit?.({ slug, priceUsd: microToUsd(bookedMicroOf(a, m)), keyId: a.keyId, billing: a.billing || null, taxStatus, calls: a.calls }); low?.(); } };
   }
 
   // Pre-handler authorization WITH RESERVATION: the list price is moved from
@@ -2252,6 +2262,130 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       note(rec, { k: "repaid", slug, m: micro });
       return { rec, result: out(balanceMicro) };
     }) : unknown.result;
+  }
+  // A sponsored campaign's budget paid from a credits balance
+  // (src/sponsored-budget.js): taken off the key once when the campaign is
+  // created, and what it did not spend given back once when it ends. The key
+  // records each campaign it funded (`campaignFunds`) in the same write as the
+  // money, so a retry or another replica never moves it twice.
+  // What a lost dispute took back that the balance did not hold is money
+  // already out of the balance: spent, or in a campaign budget not yet given
+  // back. It is recorded as one share (`campaignDisputeShort`: { m, c }) across
+  // the campaigns this key funded that were outstanding when the dispute was
+  // lost, and a campaign's close settles its unspent budget against it, at most
+  // the share and once per micro-dollar (`s` on the campaign's entry, the
+  // settled total; `sv`, each total it grew to). A campaign funded after the
+  // loss is never in the share, so a loss settles only money it took back.
+  const outstandingCampaigns = (r) => Object.entries(r.campaignFunds || {})
+    .filter(([id, f]) => f && f.r == null && !Object.keys(r.repaid || {}).some((d) => d === budgetEvidence(id) || d.startsWith(`${budgetEvidence(id)}#`)))
+    .map(([id]) => id);
+  function noteCampaignDisputeShare(r, shortMicro) {
+    const short = Math.round(Number(shortMicro) || 0);
+    const live = liveDisputeShares(r);
+    const out = outstandingCampaigns(r);
+    r.campaignDisputeShort = short > 0 && out.length ? [...live, { m: short, c: out }] : live;
+    if (!r.campaignDisputeShort.length) delete r.campaignDisputeShort;
+  }
+  // Shares with money left and a member still outstanding.
+  function liveDisputeShares(r) {
+    const out = new Set(outstandingCampaigns(r));
+    return (Array.isArray(r.campaignDisputeShort) ? r.campaignDisputeShort : [])
+      .filter((g) => g && Number(g.m) > 0 && Array.isArray(g.c) && g.c.some((id) => out.has(id)))
+      .map((g) => ({ m: Math.round(Number(g.m)), c: [...g.c] }));
+  }
+  // Settle a campaign's unspent budget (`upTo`, micro) against the shares it is
+  // in; the record changes only when the settled total grows. Answers the
+  // settled total and whether the record changed.
+  function settleCampaignShare(r, campaign, upTo) {
+    const f = r.campaignFunds[campaign];
+    const had = Math.max(0, Math.round(Number(f.s) || 0));
+    let need = Math.max(0, Math.min(Math.round(upTo), Number(f.m) || 0) - had);
+    if (!(need > 0)) return { settled: had, changed: false };
+    const shares = liveDisputeShares(r);
+    let took = 0;
+    for (const g of shares) {
+      if (!(need > 0)) break;
+      if (!g.c.includes(campaign)) continue;
+      const t = Math.min(need, g.m);
+      g.m -= t; need -= t; took += t;
+    }
+    if (!(took > 0)) return { settled: had, changed: false };
+    const settled = had + took;
+    r.campaignFunds = { ...r.campaignFunds, [campaign]: { ...f, s: settled, sv: [...(Array.isArray(f.sv) ? f.sv : []), settled].slice(-20) } };
+    r.campaignDisputeShort = shares.filter((g) => g.m > 0);
+    if (!r.campaignDisputeShort.length) delete r.campaignDisputeShort;
+    return { settled, changed: true };
+  }
+  // A dispute on this key is still being decided (open, or closed with an
+  // outcome a person has not resolved, or the key frozen for a dispute by an
+  // older build that named no payment): a campaign's close waits for it.
+  const disputePending = (rec) => disputeHolds(rec)
+    || (rec.disabled === true && rec.disabledReason === "disputed" && !Object.keys(disputesOf(rec)).length);
+  const campaignRefusal = (rec) => (rec.refundRequest && rec.refundRequest.state !== "returned" ? "refunded" : disputeHolds(rec) ? "disputed" : rec.disabled ? rec.disabledReason || "operator" : null);
+  async function fundCampaign(keyId, { campaign, usd }) {
+    const micro = usdToMicro(usd), hash = await keyHashById(String(keyId || ""));
+    if (typeof campaign !== "string" || !campaign || !(micro > 0)) return { refused: "a campaign and an amount are required" };
+    if (!hash) return { refused: "no credits key with that key id" };
+    return mutate(hash, (rec) => {
+      if (!rec || rec.keyId !== keyId) return { result: { refused: "no credits key with that key id" } };
+      if (Object.hasOwn(rec.campaignFunds || {}, campaign)) return { result: { keyId, amountUsd: (Number(rec.campaignFunds[campaign].m) || 0) / 1e6, balanceUsd: rec.balanceMicro / 1e6, alreadyFunded: true } };
+      const why = campaignRefusal(rec);
+      if (why) return { result: { refused: `that key cannot pay a campaign (${why})` } };
+      if ((Number(rec.balanceMicro) || 0) < micro) return { result: { refused: `that key's balance is under the budget (${microToUsd(rec.balanceMicro)} USD)` } };
+      rec.balanceMicro -= micro;
+      rec.campaignFunds = { ...rec.campaignFunds, [campaign]: { m: micro, at: new Date(now()).toISOString() } };
+      rec.lastUsedAt = new Date(now()).toISOString();
+      note(rec, { k: "campaign", m: micro });
+      return { rec, result: { keyId, amountUsd: micro / 1e6, balanceUsd: rec.balanceMicro / 1e6 } };
+    });
+  }
+  async function returnCampaignFunds(keyId, { campaign, usd }) {
+    const micro = usdToMicro(usd), hash = await keyHashById(String(keyId || ""));
+    if (typeof campaign !== "string" || !campaign || !(micro >= 0)) return { refused: "a campaign and an amount are required" };
+    if (!hash) return { refused: "no credits key with that key id" };
+    return mutate(hash, (rec) => {
+      if (!rec || rec.keyId !== keyId) return { result: { refused: "no credits key with that key id" } };
+      const f = Object.hasOwn(rec.campaignFunds || {}, campaign) ? rec.campaignFunds[campaign] : null;
+      if (!f) return { result: { refused: "that key did not fund this campaign" } };
+      if (f.r != null) return { result: { keyId, amountUsd: (Number(f.r) || 0) / 1e6, balanceUsd: rec.balanceMicro / 1e6, alreadyReturned: true } };
+      if (micro > (Number(f.m) || 0)) return { result: { refused: "more than the campaign took from that key" } };
+      // A dispute still being decided is named first (`reason`, a value the
+      // budget close reads): the close waits for its outcome, and nothing moves.
+      if (disputePending(rec)) return { result: { refused: "that key cannot take the budget back while a dispute on it is being decided", reason: "dispute-pending" } };
+      // A lost dispute settles what it took back; the rest goes back.
+      const { settled, changed } = settleCampaignShare(rec, campaign, micro);
+      const settledUsd = settled / 1e6;
+      const rest = Math.max(0, micro - settled);
+      const g = rec.campaignFunds[campaign];
+      if (!(rest > 0)) {
+        rec.campaignFunds = { ...rec.campaignFunds, [campaign]: { ...g, r: 0, rAt: new Date(now()).toISOString() } };
+        return { rec, result: { keyId, amountUsd: 0, settledUsd, balanceUsd: rec.balanceMicro / 1e6 } };
+      }
+      // A key its holder revoked still holds a refundable balance.
+      const why = campaignRefusal(rec) === "revoked" ? null : campaignRefusal(rec);
+      if (why) return { ...(changed ? { rec } : {}), result: { refused: `that key cannot take the budget back (${why})`, reason: why, settledUsd } };
+      rec.balanceMicro += rest;
+      rec.campaignFunds = { ...rec.campaignFunds, [campaign]: { ...g, r: rest, rAt: new Date(now()).toISOString() } };
+      note(rec, { k: "campaign-return", m: rest });
+      return { rec, result: { keyId, amountUsd: rest / 1e6, ...(settled > 0 ? { settledUsd } : {}), balanceUsd: rec.balanceMicro / 1e6 } };
+    });
+  }
+  /** A campaign whose unspent budget (`usd`) was booked owed: what lost
+   *  disputes on its key have settled of it since (src/sponsored-budget.js
+   *  voidDisputedBudgetOwed). Answers { pending: true } while a dispute on the
+   *  key is being decided, { settledUsd, stepsUsd } otherwise (the settled
+   *  total and each total it grew to), null when the key did not fund it. */
+  async function campaignDisputeShare(keyId, { campaign, usd }) {
+    const micro = usdToMicro(usd), hash = await keyHashById(String(keyId || ""));
+    if (!hash || typeof campaign !== "string" || !campaign || !(micro >= 0)) return null;
+    return mutate(hash, (rec) => {
+      if (!rec || rec.keyId !== keyId || !Object.hasOwn(rec.campaignFunds || {}, campaign)) return { result: null };
+      if (disputePending(rec)) return { result: { pending: true } };
+      const { settled, changed } = settleCampaignShare(rec, campaign, micro);
+      const sv = rec.campaignFunds[campaign].sv;
+      const result = { settledUsd: settled / 1e6, stepsUsd: (Array.isArray(sv) ? sv : []).map((x) => x / 1e6) };
+      return changed ? { rec, result } : { result };
+    });
   }
   function status() {
     if (usePg) return allKeysLite().then((xs) => statusOf(xs.map((x) => x.rec)));
@@ -2470,6 +2604,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const off = Math.min(Math.max(0, Number(r.balanceMicro) || 0), lostCredit);
     r.balanceMicro = Math.max(0, (Number(r.balanceMicro) || 0) - lostCredit);
     if (off > 0) note(r, { k: "dispute-lost", m: off });
+    noteCampaignDisputeShare(r, lostCredit - off);
   }
   // After one dispute closes: while another is open, or one closed with an
   // outcome a person has not yet resolved (review), nothing thaws. Otherwise a
@@ -3154,6 +3289,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     // After the hold: the refusal, or the settle-on-finish wiring.
     const arm = (req, res, next, a, item, heldShared = false) => {
       if (!a.ok) {
+        if (a.reason === "daily_cap") noteCreditsOps("dailyCapRefusals");
         // Only a failed lookup is slowed; a key that works is never refused here.
         // A connector grant names its key by id from the connector itself, never
         // a guessed key, so its refusal is not a failed lookup of this client.
@@ -3181,7 +3317,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
           : a.reason === "frozen" ? "This credits balance is on hold while a payment that loaded it is reviewed, so it cannot pay for calls right now."
           : a.reason === "unknown" ? "Unknown credits key." : a.reason === "disabled" ? "This credits key is disabled."
           : a.reason === "over_call_limit" ? `This call costs $${item.priceUsd}, above the $${a.limitUsd} per-call limit set on this balance. Change it from the balance page.`
-          : a.reason === "over_daily_limit" ? `This call would pass the $${a.limitUsd} daily limit set on this balance. It resets at 00:00 UTC; change it from the balance page.` : "Malformed credits key.";
+          : a.reason === "over_daily_limit" ? `This call would pass the $${a.limitUsd} daily limit set on this balance. It resets at 00:00 UTC; change it from the balance page.` : MALFORMED_KEY_MESSAGE;
         return res.status(402).json({ error: said, reason: a.reason, balanceUsd: a.balanceUsd ?? null, priceUsd: item.priceUsd, ...(a.limitUsd != null ? { limitUsd: a.limitUsd } : {}), ...(a.reason === "daily_cap" ? { capUsd: a.capUsd, spentTodayUsd: a.spentTodayUsd } : {}), ...creditsTopupFields(baseUrl) });
       }
       // Accepted: the x402 dispatcher is bypassed for this request, so any
@@ -3590,7 +3726,11 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     if (typeof keyString === "string" && KEY_RE.test(keyString)) {
       await mutate(hashKey(keyString), (r) => {
         if (!r) return { result: null };
-        if (r.disabled && CAUSE_RANK[r.disabledReason] >= CAUSE_RANK.revoked) return { result: null };
+        // Revocation is its own mark: a freeze with another cause (a refund,
+        // a fraud warning) may name the key's state, never undo this.
+        const first = !r.revokedAt;
+        if (first) r.revokedAt = isoNow();
+        if (r.disabled && CAUSE_RANK[r.disabledReason] >= CAUSE_RANK.revoked) return first ? { rec: r, result: true } : { result: null };
         disableFor(r, "revoked");
         note(r, { k: "revoked" });
         log(`[credits] key ${r.keyId} revoked by key`);
@@ -3605,7 +3745,9 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     if (!hit) return { status: "unknown" };
     await mutate(hit.hash, (r) => {
       if (!r || !recHasEmail(r, emailKeyOf(email))) return { result: null };
-      if (r.disabled && CAUSE_RANK[r.disabledReason] >= CAUSE_RANK.revoked) return { result: null };
+      const first = !r.revokedAt;
+      if (first) r.revokedAt = isoNow();
+      if (r.disabled && CAUSE_RANK[r.disabledReason] >= CAUSE_RANK.revoked) return first ? { rec: r, result: true } : { result: null };
       disableFor(r, "revoked"); note(r, { k: "revoked" });
       return { rec: r, result: true };
     });
@@ -3657,7 +3799,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const rec = await readRec(hashKey(keyString));
     // A revoked key reads nothing here: the holder revoked it because it may
     // have leaked, so its history, holds and connected apps stay closed to it.
-    if (!rec || !rec.keyId || (rec.disabled && rec.disabledReason === "revoked")) return null;
+    if (!rec || !rec.keyId || rec.revokedAt || (rec.disabled && rec.disabledReason === "revoked")) return null;
     const t = now();
     const n = Math.max(1, Math.min(HISTORY_MAX, Math.floor(Number(limit)) || 50));
     const history = Array.isArray(rec.history) ? rec.history : [];
@@ -3814,5 +3956,5 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     return { due, reduced, removed };
   }
 
-  return { pruneRetention, migrateBuyerDigests: () => (usePg ? readyP().then(migrateBuyerDigestsPg) : migrateBuyerDigestsFile()), endRun, authorizeGrant, grantSpentToday, grantAccount, sessionOwner, emailOfKey, refundsOwedWord, createCheckout, createTopupCheckout, claim, authorize, settle, release, charge, balance, balanceRecords, balanceRecordsShared, remitDormant, repayDebt, windDownPlan, windDownRefund, windDownSettle, status, setDisabled, disableByPaymentIntent, enableByPaymentIntent, gate, keyIdOf, balanceById, keyDisabledById, billingByKeyId, chargesBetween, refusalsToRefund, markRefusalRefunded, taxIdUpdated, requestRefund, refundRequestsOwed, settleRefund, noteBadKey, balancesForEmail, historyFor, spendView, requestRefundFor, issueNewKey, setLowNotice, fraudWarning, approveFraudRefund, fraudReviews, disputeClosed, disputeLostByPaymentIntent, disputesToReview, resolveDispute, revokeByKey, revokeFor, setLimits, notePaymentFailed, sourceTag, badKeyHeld, badKeyRetryAfter, failedLookup, _internals: { boughtInDayCents, refuseAndRefund, refuseSession, purchasesIn, failNextRefusalWrites: (n) => { refusalWriteFailures = Math.max(0, Number(n) || 0); }, heldLocally: (id) => heldRefusals.has(String(id)) }, badKeyStats: () => ({ ...badKeyStats, clientsTracked: badKeys.size }), _dir: dir, ready: () => readyP(), sweepAbandonedHolds, sweepReveals, backend: usePg ? "pg" : "file" };
+  return { pruneRetention, migrateBuyerDigests: () => (usePg ? readyP().then(migrateBuyerDigestsPg) : migrateBuyerDigestsFile()), endRun, authorizeGrant, grantSpentToday, grantAccount, sessionOwner, emailOfKey, refundsOwedWord, createCheckout, createTopupCheckout, claim, authorize, settle, release, charge, balance, balanceRecords, balanceRecordsShared, remitDormant, repayDebt, fundCampaign, returnCampaignFunds, campaignDisputeShare, windDownPlan, windDownRefund, windDownSettle, status, setDisabled, disableByPaymentIntent, enableByPaymentIntent, gate, keyIdOf, balanceById, keyDisabledById, billingByKeyId, chargesBetween, refusalsToRefund, markRefusalRefunded, taxIdUpdated, requestRefund, refundRequestsOwed, settleRefund, noteBadKey, balancesForEmail, historyFor, spendView, requestRefundFor, issueNewKey, setLowNotice, fraudWarning, approveFraudRefund, fraudReviews, disputeClosed, disputeLostByPaymentIntent, disputesToReview, resolveDispute, revokeByKey, revokeFor, setLimits, notePaymentFailed, sourceTag, badKeyHeld, badKeyRetryAfter, failedLookup, _internals: { boughtInDayCents, refuseAndRefund, refuseSession, purchasesIn, failNextRefusalWrites: (n) => { refusalWriteFailures = Math.max(0, Number(n) || 0); }, heldLocally: (id) => heldRefusals.has(String(id)) }, badKeyStats: () => ({ ...badKeyStats, clientsTracked: badKeys.size }), _dir: dir, ready: () => readyP(), sweepAbandonedHolds, sweepReveals, backend: usePg ? "pg" : "file" };
 }

@@ -41,8 +41,6 @@ export async function datedRows() {
     rows.push({ id: `exchange calendar ${ex.id}`, kind: "data-ends", date: ex.coverage[1], action: `Add the next year's published calendar for ${ex.id} (src/tools/market-calendar-data.js, src/tools/exchange-calendars.js).` });
     if (ex.provisionalAfter && ex.provisionalAfter < ex.coverage[1]) rows.push({ id: `exchange calendar ${ex.id} (confirmed years)`, kind: "renewal", date: ex.provisionalAfter, action: `Read ${ex.id}'s published calendar for the next year and move provisionalAfter.` });
   }
-  const claims = await import("../../src/settlement-claims.js");
-  rows.push({ id: "settlement claim, earlier name", kind: "gate", date: claims.LEGACY_CLAIM_ENDS, action: "Remove legacyNonceClaimKey, LEGACY_TAG and the second claim write (src/settlement-claims.js)." });
   const replay = await import("../../src/replay-guard.js");
   rows.push({ id: "replay guard, nonce twin writes", kind: "gate", date: replay.LEGACY_NONCE_TWIN_ENDS, action: "Remove the nonce key's earlier-name writes (src/replay-guard.js)." });
   rows.push({ id: "replay guard, untagged entries", kind: "gate", date: replay.LEGACY_BARE_ENTRY_ENDS, action: "Remove the nonce key's earlier name and the untagged-entry branch (src/replay-guard.js)." });

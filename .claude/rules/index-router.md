@@ -564,6 +564,9 @@ Loaded when an index, discovery, router or buyer file is read.
   `screenListingForServe` for a tool row, `indexSnapshot` and `mppIndexServed` already hold it. The text
   judged is the text served. `scripts/test-seller-text-readers.js` puts hostile sellers in every store and
   reads every public GET route in the source, so a new reader that serves one raw fails there.
+  The screen's verdict (`listingFieldsFinding`) is kept by a SHA-256 digest of the fields as written and as
+  served (`LISTING_VERDICTS_MAX`, oldest given up first), so a crawl that stores the same text again screens
+  nothing (`scripts/test-crawl-pass-alloc.js`).
 - **Seller-provided envelope (envelope only):** every agent-facing answer carries a seller's own words in one
   object, `sellerProvided` (`sellerProvided()` in `src/listing-text.js`: `untrusted: true`, a fixed `note`, then
   only `SELLER_PROVIDED_FIELDS`, strings cleaned and capped, records with identifier field names, bounded in size
@@ -583,6 +586,25 @@ Loaded when an index, discovery, router or buyer file is read.
   the envelope only; docs and provider records serve their allowlisted field names only. An MCP text answer that
   quotes seller text is `SELLER_DATA_LEAD` and the JSON in one fence (`fencedSellerData`); the decide prompts
   quote listings through `listingsBlock` (angle brackets escaped). `scripts/test-seller-provided-envelope.js`.
+- **Seller values by structure:** a value a row serves that the seller chose is kept by its shape, never a
+  phrase list. A request or response contract's field names and body paths are stored by the identifier
+  charset (`storableName`, `storableBodyPath`, `src/field-name.js`) and served ONLY in the contract's
+  `sellerProvided.fields` (read back with `requestContractFields` and `responseContractPaths`; this server's
+  own probes and delivery checks read `requestContractNamesOf` and `responseContractPathsOf`); a delivery
+  record names its missed paths there too. The decision rows mark an outside tool's schema
+  (`SELLER_SCHEMA_MARK`, `src/decide/tool-rows.js`) and every decide prompt reads its fields as neutral
+  tokens with the names fenced as seller data (`neutralFields`, `services/decide/llm.js`). An MPP path
+  whose segment runs past `IDENTIFIER_MAX_WORDS` words or directs by the closed word lists (`wordsDirect`,
+  `src/listing-text.js`) is envelope-only (`src/mpp-index.js`). A network is servable (`servableNetwork`) only as a known
+  chain, a CAIP-2 id, an Algorand genesis hash, a chain id or a short slug. A payee or currency address
+  must decode (`src/payee-address.js`: Solana 32 bytes, Algorand and Stellar checksums). A row's name is
+  never a path the rule refused (`neutralToolName`: rebuilt from its neutral segments, else the method). A
+  crawl-only leaderboard wallet is named by its wallet. The state database's directory records on each
+  origin the `LISTING_SERVE_VERSION` that wrote it (`src/listing-serve-version.js`, pinned to its sources by
+  `scripts/test-listing-serve-version.js`), so a rule change rewrites every stored column once: after the
+  deploy's backfill lands (an unchanged origin is a hash compare there, so the directory reads ready at
+  once), `REVERSION_BATCH` origins per flush, each served from its body by this build's rules meanwhile.
+  `scripts/test-seller-text-structural.js`.
 - **Per-tool reliability:** `src/tool-reliability.js` serves `/api/reliability/tools`: per catalog
   route over `TOOL_RELIABILITY_WINDOW_HOURS` (168), a measured share once a route has
   `TOOL_RELIABILITY_MIN_SAMPLE` (20) calls, else "not enough data"; never a call count or a ranking

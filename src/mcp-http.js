@@ -1,4 +1,6 @@
 import { jobNotices, NOTIFY_META, NOTIFY_RESULT_META, NOTIFY_EMAIL_META, NOTIFY_EMAIL_FIELD } from "./job-notify.js";
+import { sponsoredListingsEnabled, sponsoredOptOut } from "./sponsored-switch.js";
+import { sponsoredToolSentence } from "./sponsored-listing-copy.js";
 import { awsPresence } from "./aws-presence.js";
 import { monitorSalesEnabled } from "./wind-down.js";
 import { readOnLargePath } from "./mcp-large-body.js";
@@ -74,6 +76,7 @@ import { boundAnswer, withAnswerBound, mcpMaxAnswerBytes } from "./mcp-answer-bo
 import { routableSellerSummaries, sellerLookupBlock } from "./x402-index.js";
 import { sellerHint } from "./seller-lookup.js";
 import { serveSellerRow, sellerRowMarker, joinSellerNamesForServe, fencedSellerData, SELLER_DATA_LEAD } from "./listing-text.js";
+import { withSellerNote as withSellerProvidedNote } from "./seller-note.js";
 import { logSafe } from "./log-safe.js";
 import { withoutPaymentRequired } from "./payment-required-body.js";
 import { recordWish } from "./wish.js";
@@ -165,6 +168,8 @@ import { paidPriceUsd } from "./paid-price.js";
 import { creditsSalesEnabled, creditsKeyQualifier, creditsConnectorOn, CREDITS_CONNECTOR_PATH, noSignupSentence, creditsPayPhrase } from "./credits-sales.js";
 import { connectorNextStep, waitInWords, freeModeServer } from "./next-step-copy.js";
 import { frontDoorLead, cardPaySentence, FEATURED_TOOLS } from "./front-door-copy.js";
+import { defaultPayerParagraph } from "./default-payer.js";
+import { taskTableRows } from "./task-table.js";
 import { attributionOf, notCallersInput, faultAdvice } from "./tool-error-fields.js";
 import { redactSecrets } from "./tools/redact.js";
 import { STOCK_SLUGS, stockNotOffered } from "./tools/stock-provider.js";
@@ -248,6 +253,23 @@ const VERSION = `${MCP_PACKAGE_VERSION}+build.${(process.env.RAILWAY_GIT_COMMIT_
 // 3, not 5: a tag or slug-substring match is a SERVED query (see server.js -
 // the old 5 recorded a wish for every tag-served query, a ghost cluster).
 const FIND_WEAK_SCORE = 3;
+// The catalog.search and catalog.find additions while ads are on: the opt-out
+// argument and the declared ad list (src/sponsored-listing.js).
+const SPONSORED_INPUT = { type: "boolean", description: "false leaves ads out of the answer" };
+const SPONSORED_ROW_SCHEMA = {
+  type: "object",
+  properties: {
+    sponsored: { const: true },
+    label: { type: "string" },
+    sponsor: { type: "object", additionalProperties: true },
+    disclosure: { type: "string" },
+  },
+  required: ["sponsored", "label", "disclosure", "sponsor"],
+  additionalProperties: true,
+};
+function withSponsoredOutput(schema) {
+  return { ...schema, properties: { ...schema.properties, sponsored: { type: "array", items: SPONSORED_ROW_SCHEMA, description: "Ads: separate from results, never ranked in them" }, sponsoredPolicy: { type: "string" } } };
+}
 // A caller-written name echoed in a refusal: quoted as a JSON string (so a
 // quote in it cannot close the quote and continue as the server's own
 // sentence), hidden characters removed and the length bounded.
@@ -561,7 +583,7 @@ export function mcpServerCard({ baseUrl, path = "/mcp", serverName = "agent402",
     name: `${MCP_REGISTRY_NAMESPACE}/${serverName}`,
     version: VERSION,
     title: "Agent402",
-    description: mcpShortDescription({ mpp }),
+    description: mcpShortDescription({ mpp, card: creditsSalesEnabled() }),
     websiteUrl: site,
     repository: { url: REPO_URL, source: "github" },
     icons: [{ src: `${site}/logo.svg`, mimeType: "image/svg+xml", sizes: ["any"] }, { src: `${site}/logo.png`, mimeType: "image/png", sizes: ["512x512"] }],
@@ -573,8 +595,8 @@ export function mcpServerCard({ baseUrl, path = "/mcp", serverName = "agent402",
 /** An answer that quotes outside sellers' text: the JSON in the text content
  *  sits inside a fence under a lead line that says the seller text is data
  *  (src/listing-text.js fencedSellerData); structuredContent is the object. */
-export const sellerDataResult = (obj) => mcpJsonResult(obj, `${SELLER_DATA_LEAD}\n${fencedSellerData(obj)}`);
-export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = () => {}, onPaidCutoff = () => {}, getLeaderboard = null, getMppLeaderboard = null, mppLoopback = null, x402Loopback = null, creditsLoopback = null, creditsJobs = null, creditsAccountOf = null, payWires = null, decideFeedback = null, taskStore = null, taskStoreDir = null, path = "/mcp", profile = null, maxToolInputElements = MCP_MAX_TOOL_INPUT_ELEMENTS, serverCardAliases = [], offerCacheMax = OFFER_CACHE_MAX, quietMiss = () => false, externalServes = null, onRoutingAnswer = () => {}, isOwnTraffic = () => false }) {
+export const sellerDataResult = (raw) => { const obj = withSellerProvidedNote(raw); return mcpJsonResult(obj, `${SELLER_DATA_LEAD}\n${fencedSellerData(obj)}`); };
+export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = () => {}, onPaidCutoff = () => {}, getLeaderboard = null, getMppLeaderboard = null, mppLoopback = null, x402Loopback = null, creditsLoopback = null, creditsJobs = null, creditsAccountOf = null, payWires = null, decideFeedback = null, taskStore = null, taskStoreDir = null, path = "/mcp", profile = null, maxToolInputElements = MCP_MAX_TOOL_INPUT_ELEMENTS, serverCardAliases = [], offerCacheMax = OFFER_CACHE_MAX, quietMiss = () => false, externalServes = null, onRoutingAnswer = () => {}, isOwnTraffic = () => false, sponsoredFor = null }) {
   // The wires this mount takes in the call. `payWires` is the boot's own
   // account (src/connector-pay.js connectorWires, the source the pages read):
   // a wire it denies has no loopback here, so the capability advertisement,
@@ -937,6 +959,9 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
   const OPEN = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true };
   const WRITE = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
   const CALL_PAID = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true };
+  // Ads in catalog.search and catalog.find (src/sponsored-listing.js): only on a mount the
+  // server hands `sponsoredFor`, and only while SPONSORED_LISTINGS is on.
+  const adsOnNow = () => typeof sponsoredFor === "function" && sponsoredListingsEnabled();
   // A flagship reaches the network and can charge: not read-only, open-world.
   const NET = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true };
   // memory.write replaces the value a key held.
@@ -951,32 +976,34 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         title: "Search the Agent402 tool catalog",
         annotations: { title: "Search the Agent402 tool catalog", ...SAFE },
         description:
-          `Keyword search over the Agent402 catalog of 500+ tools (${tools.size} loaded by this connector). Returns { results, workflows }; run one with catalog.call. ${freeCount} pure-CPU tools run free here (proof-of-work). The others are paid per call${signedIn ? ", most of them from this account's credits." : inCallWires ? `, payable here in the call over ${inCallWires} (the payment rides in _meta), or through npx agent402-mcp with a wallet.` : ", through npx agent402-mcp with a wallet."}`,
+          `Keyword search over the Agent402 catalog of 500+ tools (${tools.size} loaded by this connector). Returns { results, workflows }; run one with catalog.call. ${freeCount} pure-CPU tools run free here (proof-of-work). The others are paid per call${signedIn ? ", most of them from this account's credits." : inCallWires ? `, payable here in the call over ${inCallWires} (the payment rides in _meta), or through npx agent402-mcp with a wallet.` : ", through npx agent402-mcp with a wallet."}${adsOnNow() ? sponsoredToolSentence() : ""}`,
         inputSchema: {
           type: "object",
           properties: {
             query: { type: "string", description: 'What you need, e.g. "search the web for x402", "answer a question with citations", "decode JWT"' },
             limit: { type: "number", description: "Max results (default 10)" },
+            ...(adsOnNow() ? { sponsored: SPONSORED_INPUT } : {}),
           },
           required: ["query"],
         },
-        outputSchema: META_OUTPUT_SCHEMAS["catalog.search"],
+        outputSchema: adsOnNow() ? withSponsoredOutput(META_OUTPUT_SCHEMAS["catalog.search"]) : META_OUTPUT_SCHEMAS["catalog.search"],
       },
       {
         name: META_MCP_NAMES.find_tool,
         title: "Resolve a task to the one best Agent402 tool",
         annotations: { title: "Resolve a task to the one best Agent402 tool", ...SAFE },
         description:
-          "Resolve a task description to the single best-matching Agent402 tool, returned call-ready: slug, price, input schema and a worked example. Use catalog.search to compare several candidates. Returns { task, results } with the top pick first; run it with catalog.call and the slug and params it lists.",
+          `Resolve a task description to the single best-matching Agent402 tool, returned call-ready: slug, price, input schema and a worked example. Use catalog.search to compare several candidates. Returns { task, results } with the top pick first; run it with catalog.call and the slug and params it lists.${adsOnNow() ? sponsoredToolSentence() : ""}`,
         inputSchema: {
           type: "object",
           properties: {
             task: { type: "string", description: 'What you want to do, e.g. "search the web for x402 adoption" or "convert miles to km"' },
             limit: { type: "number", description: "Max results (default 5)" },
+            ...(adsOnNow() ? { sponsored: SPONSORED_INPUT } : {}),
           },
           required: ["task"],
         },
-        outputSchema: META_OUTPUT_SCHEMAS["catalog.find"],
+        outputSchema: adsOnNow() ? withSponsoredOutput(META_OUTPUT_SCHEMAS["catalog.find"]) : META_OUTPUT_SCHEMAS["catalog.find"],
       },
       {
         name: META_MCP_NAMES.call_tool,
@@ -1219,7 +1246,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
           // paid call here cannot be settled at all.
           ...(mppLoopback ? { experimental: { payment: { methods: mcpPaymentMethods() } } } : {}),
         },
-        instructions: plainText(grant && !profile?.instructions ? signedInInstructions(baseUrl, { has: (slug) => tools.has(slug), balanceTool: balanceListed() }) : profile?.instructions ? `${profile.instructions}\n${mcpTermsLine(baseUrl)}` : mcpInitializeInstructions(baseUrl, { decide: !!catalog["POST /api/decide"], stock: flagshipSet.has("stock-quote"), mpp: payMpp, x402: payX402, cardConnector: creditsConnectorOn(), card: creditsSalesEnabled(), mppOffered: payWires ? Boolean(payWires.mpp) : mppMethodsSummary().enabled, receipts: receiptsServed() })),
+        instructions: plainText(grant && !profile?.instructions ? signedInInstructions(baseUrl, { has: (slug) => tools.has(slug), balanceTool: balanceListed() }) : profile?.instructions ? `${profile.instructions}\n${mcpTermsLine(baseUrl)}` : mcpInitializeInstructions(baseUrl, { decide: !!catalog["POST /api/decide"], stock: flagshipSet.has("stock-quote"), mpp: payMpp, x402: payX402, cardConnector: creditsConnectorOn(), card: creditsSalesEnabled(), mppOffered: payWires ? Boolean(payWires.mpp) : mppMethodsSummary().enabled, receipts: receiptsServed(), tasks: taskTableRows(catalog) })),
       },
     );
     // A plain-names listing (?tool_names=underscore) names every tool in its
@@ -1930,6 +1957,12 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
     server.setRequestHandler("tools/call", countedCall(async (req, ctx) => {
       const { name: rawName, arguments: args = {} } = req.params;
       const name = resolveListedName(rawName);
+      // The ad for a catalog.search or catalog.find answer (src/sponsored-listing.js),
+      // chosen after the organic rows and written in its own list, or null.
+      const adFields = (q, organicSlugs, weakAnswer, rowFields) => {
+        if (!adsOnNow() || sponsoredOptOut(args?.sponsored)) return null;
+        try { return sponsoredFor({ query: q, organicSlugs, weak: weakAnswer, rowFields, surface: "mcp", count: !ownTraffic, bySlug: (slug) => tools.get(slug)?.def || null }); } catch { return null; }
+      };
       const overBound = toolInputBoundRefusal(rawName, args, maxToolInputElements);
       if (overBound) throw new McpError(ErrorCode.InvalidParams, overBound);
       // A message over the global 100 KB parser's limit reaches a catalog tool
@@ -2004,6 +2037,13 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
             ...(workflows.length ? { workflows, workflowsUsage: "One call: catalog.call { slug: 'skill-' + workflows[i].slug, params: { …promptArgs } } (or POST workflows[i].route) runs every step for the single price in workflows[i].price. To orchestrate the steps yourself instead: prompts/get { name: workflows[i].promptName, arguments: { …promptArgs } } - that bills each underlying tool separately." } : {}),
             ...(seller ? { seller, ...(weak ? { hint: sellerHint(seller) } : {}) } : weak ? { hint: WISH_HINT_TEXT } : {}),
             usage: 'catalog.call {"slug": …, "params": …}',
+            ...(adFields(q, results.map((r) => r.slug), weak || Boolean(seller), (row, def) => ({
+              slug: def.slug,
+              price: def.price,
+              access: tools.get(def.slug)?.free ? "free here (rate-limited)" : creditsConnectorPays(def) ? `paid (USDC via x402 / MPP - agent402-mcp with AGENT_KEY, or a prepaid credits key${creditsKeyQualifier()} as AGENT402_CREDITS_KEY)` : "paid (USDC via x402 / MPP from a wallet - agent402-mcp with AGENT_KEY; credits do not pay for this tool)",
+              description: def.description.length > 200 ? `${def.description.slice(0, 200)}…` : def.description,
+              inputSchema: schemaOf(def),
+            })) || {}),
           });
         }
         if (name === "catalog.find") {
@@ -2127,6 +2167,14 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
             ...(r.direction ? { direction: r.direction } : {}),
             ...(routeFields || sellerFields || (weak && !relatedSellers && !plan ? { hint: WISH_HINT_TEXT } : {})),
             usage: grant ? "Run catalog.call with the chosen {slug, params}. Paid tools are paid from credits." : `Run catalog.call with the chosen {slug, params}. Free results execute here; paid tools are ${inCallWires ? `payable here, in the call, over ${inCallWires}, or` : "paid"} via the agent402-mcp npm server (a wallet, or a prepaid credits key${creditsKeyQualifier()}).`,
+            ...(adFields(taskStr, results.map((x) => x.slug), weak || Boolean(plan || relatedSellers || seller || routeAcross), (row, def) => ({
+              slug: def.slug,
+              price: def.price,
+              access: tools.get(def.slug)?.free ? "free here (rate-limited)" : grant && creditsConnectorPays(def) ? "paid from credits: catalog.call runs it" : "wallet required (USDC via x402 - use the agent402-mcp npm server)",
+              callWith: { name: META_MCP_NAMES.call_tool, arguments: { slug: def.slug, params: row?.example ?? {} } },
+              inputSchema: row?.inputSchema,
+              description: def.description.length > 200 ? `${def.description.slice(0, 200)}…` : def.description,
+            })) || {}),
           });
         }
         if (name === "demand.request") {
@@ -2320,6 +2368,9 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
             // first while it is on); absent otherwise, and on an app already
             // signed in to credits.
             ...(!grant && cardPaySentence(baseUrl) ? { payByCard: cardPaySentence(baseUrl) } : {}),
+            // The local install as a default payer (src/default-payer.js): it
+            // pays other x402 sellers from the user's own wallet, never here.
+            payOtherSellers: defaultPayerParagraph({ credits: creditsSalesEnabled() }),
             // Every tool's answer contract and its rule (src/paid-answer-contract.js; absent while its switch is off).
             ...((ac) => (ac ? { answerContracts: ac } : {}))(paidAnswerContractsSummary(catalog, { baseUrl })),
             connector: grant ? `signed in to credits: call a paid tool and it is paid from this account's balance, under a daily cap, with no wallet. A tool that takes minutes answers with a link to its result. Balance and caps: ${baseUrl}/credits/account` : "hosted free tier - no wallet is held on this connector (authless)",
@@ -2569,6 +2620,8 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         if (result && result.__binary) {
           return mcpBinaryResult({ slug: entry.def.slug, bytes: result.__binary, contentType: result.contentType, headers: result.headers });
         }
+        // A tool answer that carries seller envelopes states their note once (src/listing-text.js).
+        result = withSellerProvidedNote(result);
         // Named flagships: structuredContent is the native tool result (matches
         // FLAGSHIP_OUTPUT_SCHEMAS). call_tool: envelope {slug, result} so the
         // meta outputSchema has stable named fields while content text stays

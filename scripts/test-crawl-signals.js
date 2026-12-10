@@ -174,14 +174,16 @@ try {
   // never only its family module's: every page of a family with an entry of
   // its own is listed in the entries. A batch that edits every page of a
   // family dates them all the same day, and that is each page's own date.
-  const { pageLastmod } = await import("../src/page-dates.js");
+  const { pageLastmod, PAGE_SOURCES } = await import("../src/page-dates.js");
   const { readFileSync: rfs } = await import("node:fs");
   const PD = JSON.parse(rfs(new URL("../src/generated/page-dates.json", import.meta.url), "utf8"));
   for (const fam of ["/skills/", "/guides/", "/integrations/"]) {
     const rows = [...sm].filter(([p]) => p.startsWith(fam));
     const dates = rows.map(([, d]) => d);
     const own = rows.filter(([p, d]) => d === pageLastmod(p));
-    const entries = rows.filter(([p]) => PD.entries?.[p]);
+    // A page with its own entry, or a platform page whose own module dates it
+    // (PAGE_SOURCES, src/platform-integrations.js).
+    const entries = rows.filter(([p]) => PD.entries?.[p] || PAGE_SOURCES[p]);
     ok(dates.length > 3 && dates.every(Boolean) && own.length === rows.length && entries.length >= rows.length - 3, `${fam} pages are dated one by one (${new Set(dates).size} distinct dates over ${dates.length}; ${own.length} carry their own date, ${entries.length} from their own entry)`);
   }
   ok(["/reports/insider", "/reports/fund", "/reports/dossier"].every((p) => sm.get(p)), "the report hubs are dated");
@@ -217,9 +219,13 @@ try {
   const nfTool = await get("/tools/no-such-tool-crawl-signals");
   ok(nfTool.status === 404 && canonOf(nfTool.text) === null, "a tool 404 carries no canonical");
   const { RETIRED_TOOLS } = await import("../src/retired-tools.js");
-  const retired = Object.keys(RETIRED_TOOLS)[0];
-  const gone = await get(`/tools/${retired}`);
-  ok(gone.status === 410 && canonOf(gone.text) === null, `a retired tool page (410) carries no canonical (${retired})`);
+  // A retired tool with a replacement redirects (301) to it; one without stays a 410 page.
+  let retired = null, gone = null;
+  for (const slug of Object.keys(RETIRED_TOOLS)) {
+    const r = await get(`/tools/${slug}`);
+    if (r.status === 410) { retired = slug; gone = r; break; }
+  }
+  ok(retired !== null && gone.status === 410 && canonOf(gone.text) === null, `a retired tool page (410) carries no canonical (${retired})`);
 
   // Orphans: linked from the company page.
   const co = (await get("/company")).text;

@@ -27,6 +27,20 @@
   }
   setInterval(pollStats, 30000);
 
+  // --- the card funnel's door step: which pay door a visitor opened. Sent
+  // only through the page counter, which exists only after consent
+  // (assets/js/analytics-consent.js, posthog-loader.js); without it nothing
+  // is sent. The door's name only: card, wallet or local. ---
+  var DOORS = { card: 1, wallet: 1, local: 1 };
+  if (typeof document.addEventListener === 'function') document.addEventListener('click', function(ev) {
+    var el = ev.target && ev.target.closest ? ev.target.closest('[data-a402-door]') : null;
+    if (!el) return;
+    var door = el.getAttribute('data-a402-door');
+    if (!DOORS[door]) return;
+    var ph = window.posthog;
+    if (ph && typeof ph.capture === 'function') { try { ph.capture('card_door', { door: door }); } catch (e) { /* the counter never blocks a link */ } }
+  });
+
   // --- the live panel's four figures: every x402 and MPP payment the live
   // view reads from the chain in the last hour (its public stats endpoint;
   // the scene itself is the framed /embed page). The row is served hidden and

@@ -58,6 +58,7 @@ import { registerSqliteStore } from "./memory-stores.js";
 import { enableWal } from "./sqlite-wal.js";
 import { dormancyStart, forgetUnclaimedReportWord } from "./refund-dormancy.js";
 import { OWED_REFUND_OVERDUE_DAYS } from "./refunds-owed-word.js";
+import { lightningClaimBy, LIGHTNING_CLAIM_DAYS } from "./lightning-claim-window.js";
 import { LARGE_CRAWL_UNREAD, CRAWL_LARGE_SLUG, CRAWL_REMAINDER_SUFFIX, CRAWL_UNREAD_SUFFIX, UNREAD_SHARE_CLASSES, isUnreadShareSlug, crawlRemainderBaseOf, crawlUnreadBaseOf } from "./tools/crawl-large-price.js";
 // The slugs whose debts land by the large crawl's rule (one row a settlement
 // beside its unread share), as SQL: a fixed list of literal slugs.
@@ -114,10 +115,17 @@ for (const h of [db, fileDb]) if (h) { try { h.exec("ALTER TABLE refunds ADD COL
 // NULL on a sending row means it was claimed before the column existed:
 // treated as stuck.
 for (const h of [db, fileDb]) if (h) { try { h.exec("ALTER TABLE refunds ADD COLUMN claimedAt INTEGER"); } catch { /* exists */ } }
+// Additive column (2026-12-10): the last moment the buyer may claim an owed
+// Lightning refund (network "lightning": a payment names no payer, so the
+// buyer claims it with an invoice, src/lightning-refunds.js), recorded when
+// the debt is booked: LIGHTNING_CLAIM_DAYS after it. Past it, a row nobody
+// claimed moves to `unclaimed` (markRefundUnclaimed): still owed on our books
+// and reported as unclaimed property, never kept. NULL on every other row.
+for (const h of [db, fileDb]) if (h) { try { h.exec("ALTER TABLE refunds ADD COLUMN claimBy INTEGER"); } catch { /* exists */ } }
 
 const insertOwed = db.prepare(`
-  INSERT OR IGNORE INTO refunds (evidence, slug, network, payer, priceUsd, httpStatus, synthetic, createdAt, wire, hangupReason, note)
-  VALUES (@evidence, @slug, @network, @payer, @priceUsd, @httpStatus, @synthetic, @createdAt, @wire, @hangupReason, @note)
+  INSERT OR IGNORE INTO refunds (evidence, slug, network, payer, priceUsd, httpStatus, synthetic, createdAt, wire, hangupReason, note, claimBy)
+  VALUES (@evidence, @slug, @network, @payer, @priceUsd, @httpStatus, @synthetic, @createdAt, @wire, @hangupReason, @note, @claimBy)
 `);
 const selectByEvidence = db.prepare("SELECT * FROM refunds WHERE evidence = ?");
 // THE LARGE CRAWL'S ONE ROW A SETTLEMENT (site-crawl-large). Its unread pages
@@ -196,12 +204,12 @@ const resolveRow = db.prepare(`
 // Remit an owed row as unclaimed property. See markRefundRemitted().
 const remitRow = db.prepare(`
   UPDATE refunds SET status = 'remitted', paidTx = NULL, note = @note, resolvedAt = @resolvedAt
-  WHERE id = @id AND status = 'owed' AND createdAt <= @dormantBefore
+  WHERE id = @id AND status IN ('owed', 'unclaimed') AND createdAt <= @dormantBefore
 `);
 // Owed and held (blocked) rows created at or before a time, for the
 // unclaimed-property report (src/refund-dormancy.js), which lists a held row
 // flagged as held. The payer is read for owner grouping only.
-const selectOwedCreatedBy = db.prepare("SELECT id, status, slug, network, payer, priceUsd, synthetic, createdAt FROM refunds WHERE status IN ('owed', 'blocked') AND createdAt <= ? ORDER BY id ASC");
+const selectOwedCreatedBy = db.prepare("SELECT id, status, slug, network, payer, priceUsd, synthetic, createdAt FROM refunds WHERE status IN ('owed', 'blocked', 'unclaimed') AND createdAt <= ? ORDER BY id ASC");
 // Claim a row BEFORE money moves. See claimRefundForSend().
 const claimRow = db.prepare(`
   UPDATE refunds SET status = 'sending', note = @note, resolvedAt = NULL, claimedAt = @claimedAt
@@ -226,6 +234,21 @@ const overdueLightningQ = db.prepare("SELECT evidence FROM refunds WHERE status 
 // How many overdue owed Lightning rows of buyers name one payment hash: a count
 // read by the database, never the length of a capped list.
 const overdueLightningCountQ = db.prepare("SELECT COUNT(*) AS n FROM refunds WHERE status = 'owed' AND synthetic = 0 AND network = 'lightning' AND createdAt < ? AND evidence = ?");
+// Owed Lightning debts of buyers whose claim window has ended (claimBy past):
+// the caller reads the claim store for which of them nobody claimed and moves
+// those to `unclaimed` (markRefundUnclaimed).
+const pastClaimLightningQ = db.prepare("SELECT id, evidence FROM refunds WHERE status = 'owed' AND synthetic = 0 AND network = 'lightning' AND claimBy IS NOT NULL AND claimBy <= ? ORDER BY claimBy ASC LIMIT ?");
+const unclaimRow = db.prepare(`
+  UPDATE refunds SET status = 'unclaimed', note = CASE WHEN note IS NULL OR note = '' THEN @note ELSE note || '; ' || @note END, resolvedAt = @resolvedAt
+  WHERE id = @id AND status = 'owed' AND network = 'lightning' AND claimBy IS NOT NULL AND claimBy <= @now
+`);
+// A buyer's valid claim on an `unclaimed` Lightning refund (reopenUnclaimedRefund):
+// the claim window ends only the wait, never the right, so the row is owed again.
+const reopenRow = db.prepare(`
+  UPDATE refunds SET status = 'owed', note = CASE WHEN note IS NULL OR note = '' THEN @note ELSE note || '; ' || @note END, resolvedAt = NULL
+  WHERE id = @id AND status = 'unclaimed' AND network = 'lightning'
+`);
+const unclaimedQ = db.prepare("SELECT count(*) AS n, sum(priceUsd) AS usd FROM refunds WHERE status = 'unclaimed' AND synthetic = 0");
 const stuckSendingQ = db.prepare("SELECT count(*) AS n FROM refunds WHERE status = 'sending' AND (claimedAt IS NULL OR claimedAt < ?)");
 const totalsQ = db.prepare(`
   SELECT status, count(*) AS n, sum(priceUsd) AS usd, sum(synthetic) AS synth
@@ -236,7 +259,7 @@ const totalsQ = db.prepare(`
 // Postgres columns are snake_case; the mirror keeps the file's camelCase so
 // every reader above, and every consumer of its rows, sees the same shape.
 const T = (t) => `${stateDbSchema()}.${t}`;
-const PG_COLS = ["id", "evidence", "slug", "network", "payer", "price_usd", "http_status", "synthetic", "status", "paid_tx", "note", "created_at", "resolved_at", "wire", "hangup_reason", "claimed_at"];
+const PG_COLS = ["id", "evidence", "slug", "network", "payer", "price_usd", "http_status", "synthetic", "status", "paid_tx", "note", "created_at", "resolved_at", "wire", "hangup_reason", "claimed_at", "claim_by"];
 const PG_DDL = () => `
   CREATE TABLE IF NOT EXISTS ${T("refunds")} (
     id            BIGSERIAL PRIMARY KEY,
@@ -255,8 +278,10 @@ const PG_DDL = () => `
     wire          TEXT,
     hangup_reason TEXT,
     claimed_at    BIGINT,
+    claim_by      BIGINT,
     updated_at    BIGINT NOT NULL DEFAULT ${PG_NOW_MS}
   );
+  ALTER TABLE ${T("refunds")} ADD COLUMN IF NOT EXISTS claim_by BIGINT;
   CREATE INDEX IF NOT EXISTS refunds_status ON ${T("refunds")} (status);
   CREATE INDEX IF NOT EXISTS refunds_updated_at ON ${T("refunds")} (updated_at);
   CREATE INDEX IF NOT EXISTS refunds_evidence_lc ON ${T("refunds")} (lower(evidence));
@@ -267,8 +292,8 @@ const PG_DDL = () => `
   );
 `;
 const mirrorUpsert = db.prepare(`
-  INSERT OR REPLACE INTO refunds (id, evidence, slug, network, payer, priceUsd, httpStatus, synthetic, status, paidTx, note, createdAt, resolvedAt, wire, hangupReason, claimedAt)
-  VALUES (@id, @evidence, @slug, @network, @payer, @priceUsd, @httpStatus, @synthetic, @status, @paidTx, @note, @createdAt, @resolvedAt, @wire, @hangupReason, @claimedAt)
+  INSERT OR REPLACE INTO refunds (id, evidence, slug, network, payer, priceUsd, httpStatus, synthetic, status, paidTx, note, createdAt, resolvedAt, wire, hangupReason, claimedAt, claimBy)
+  VALUES (@id, @evidence, @slug, @network, @payer, @priceUsd, @httpStatus, @synthetic, @status, @paidTx, @note, @createdAt, @resolvedAt, @wire, @hangupReason, @claimedAt, @claimBy)
 `);
 const fileUpsert = fileDb ? fileDb.prepare(mirrorUpsert.source) : null;
 // Beside each written-through row, the table's updated_at it was written at
@@ -291,6 +316,7 @@ const pgToMirror = (r) => ({
   priceUsd: Number(r.price_usd) || 0, httpStatus: num(r.http_status), synthetic: Number(r.synthetic) || 0,
   status: r.status, paidTx: r.paid_tx ?? null, note: r.note ?? null, createdAt: Number(r.created_at),
   resolvedAt: num(r.resolved_at), wire: r.wire ?? null, hangupReason: r.hangup_reason ?? null, claimedAt: num(r.claimed_at),
+  claimBy: num(r.claim_by),
 });
 function applyPgRow(r) {
   mirrorUpsert.run(pgToMirror(r));
@@ -308,6 +334,7 @@ const fileToPg = (r) => cleanRow({
   price_usd: Number(r.priceUsd) || 0, http_status: r.httpStatus ?? null, synthetic: r.synthetic ? 1 : 0,
   status: r.status || "owed", paid_tx: r.paidTx ?? null, note: r.note ?? null, created_at: Number(r.createdAt) || 0,
   resolved_at: r.resolvedAt ?? null, wire: r.wire ?? null, hangup_reason: r.hangupReason ?? null, claimed_at: r.claimedAt ?? null,
+  claim_by: r.claimBy ?? null,
 });
 // A debt, and every change to an owed debt's status or note, is written here
 // (the ledger file while it is open, else an NDJSON beside it) when it is
@@ -330,12 +357,12 @@ const deadLetter = USE_PG ? createDeadLetter({ db: fileDb, file: join(DATA_DIR, 
 const INSERT_OWED_SQL = () => `WITH m AS (
              INSERT INTO ${T("refund_marks")} (evidence, state, at) VALUES ($1, 'owed', $8)
              ON CONFLICT (evidence) DO UPDATE SET at = ${T("refund_marks")}.at RETURNING state)
-           INSERT INTO ${T("refunds")} (evidence, slug, network, payer, price_usd, http_status, synthetic, created_at, wire, hangup_reason, note)
-           SELECT $1::text, $2::text, $3::text, $4::text, $5::double precision, $6::integer, $7::integer, $8::bigint, $9::text, $10::text, $11::text FROM m WHERE m.state = 'owed'
+           INSERT INTO ${T("refunds")} (evidence, slug, network, payer, price_usd, http_status, synthetic, created_at, wire, hangup_reason, note, claim_by)
+           SELECT $1::text, $2::text, $3::text, $4::text, $5::double precision, $6::integer, $7::integer, $8::bigint, $9::text, $10::text, $11::text, $12::bigint FROM m WHERE m.state = 'owed'
            ON CONFLICT (evidence) DO NOTHING RETURNING *`;
 const VOID_MARK_SQL = () => `INSERT INTO ${T("refund_marks")} (evidence, state, at) VALUES ($1, 'void', $2)
            ON CONFLICT (evidence) DO UPDATE SET state = 'void', at = EXCLUDED.at`;
-const owedParams = (row) => [row.evidence, row.slug, row.network, row.payer, row.priceUsd, row.httpStatus, row.synthetic, row.createdAt, row.wire, row.hangupReason, row.note];
+const owedParams = (row) => [row.evidence, row.slug, row.network, row.payer, row.priceUsd, row.httpStatus, row.synthetic, row.createdAt, row.wire, row.hangupReason, row.note, row.claimBy ?? null];
 const NOTE_CASE = (p) => `CASE WHEN note IS NULL OR note = '' THEN ${p}::text ELSE note || '; ' || ${p}::text END`;
 /**
  * The changes to an OWED debt that the Tempo push flow makes (src/tempo-push-
@@ -471,7 +498,7 @@ async function importFile() {
   console.log(`[refund-ledger] imported ${n} of ${rows.length} row(s) from ${DB_FILE}`);
   return { bytes, rows: n };
 }
-const RANK = { owed: 0, sending: 1, paid: 2, void: 2, blocked: 2, remitted: 2 };
+const RANK = { owed: 0, sending: 1, paid: 2, void: 2, blocked: 2, remitted: 2, unclaimed: 2 };
 const rankOf = (st) => RANK[st] ?? 0;
 const COMPARE_COLS = ["status", "paid_tx", "note", "resolved_at", "http_status", "hangup_reason", "claimed_at"];
 const same = (a, b) => (a == null && b == null) || (a != null && b != null && String(a) === String(b));
@@ -724,6 +751,8 @@ function recordOwed({ slug, network, payer, priceUsd, tx, httpStatus, synthetic,
       hangupReason: hangupReason ? String(hangupReason).slice(0, 40) : null,
       note: typeof note === "string" && note.trim() ? note.trim().slice(0, 200) : null,
     });
+    // An owed Lightning refund records the last moment its buyer may claim it.
+    row.claimBy = row.network === "lightning" ? lightningClaimBy(row.createdAt) : null;
     // A large-crawl debt is always in its refund class (scripts/refund-run.js
     // CLASS_CAPS), whatever path booked it: a lost answer after settlement is
     // the whole charge less the pages delivered (none), owed back under it.
@@ -981,7 +1010,7 @@ function markRemittedFor(id, reference, note, failed, now = Date.now()) {
     return pgWrite("remit", async () => {
       const r = await stateQuery(
         `UPDATE ${T("refunds")} SET status = 'remitted', paid_tx = NULL, note = $2, resolved_at = $3, updated_at = ${PG_NOW_MS}
-         WHERE id = $1 AND status = 'owed' AND created_at <= $4 RETURNING *`,
+         WHERE id = $1 AND status IN ('owed', 'unclaimed') AND created_at <= $4 RETURNING *`,
         [Number(id), noNul(text), now, cut],
       );
       return applyOrRefresh(r, "id = $1", [Number(id)]);
@@ -991,6 +1020,54 @@ function markRemittedFor(id, reference, note, failed, now = Date.now()) {
     return landed(remitRow.run({ id, note: text, resolvedAt: now, dormantBefore: cut }).changes > 0);
   } catch { return failed; }
 }
+/** The note an owed Lightning refund moved to `unclaimed` carries. */
+export const UNCLAIMED_NOTE = `unclaimed: not claimed within ${LIGHTNING_CLAIM_DAYS} days; held on our books as unclaimed property`;
+/** Move an owed Lightning refund whose claim window has ended to `unclaimed`:
+ *  still owed on our books and listed for the unclaimed-property report
+ *  (src/refund-dormancy.js), never sent by a refund run and never kept. Only
+ *  an owed Lightning row past its recorded claimBy moves; the caller has read
+ *  the claim store and found no claim of ours to send (src/lightning-refunds.js
+ *  sweepUnclaimedLightningRefunds). Database mode: a Promise of the verdict. */
+export function markRefundUnclaimed(id, now = Date.now()) {
+  if (USE_PG) {
+    return pgWrite("unclaimed", async () => {
+      const r = await stateQuery(
+        `UPDATE ${T("refunds")} SET status = 'unclaimed', note = ${NOTE_CASE("$2")}, resolved_at = $3, updated_at = ${PG_NOW_MS}
+         WHERE id = $1 AND status = 'owed' AND network = 'lightning' AND claim_by IS NOT NULL AND claim_by <= $3 RETURNING *`,
+        [Number(id), UNCLAIMED_NOTE, now],
+      );
+      return applyOrRefresh(r, "id = $1", [Number(id)]);
+    }, false);
+  }
+  try { return unclaimRow.run({ id: Number(id), note: UNCLAIMED_NOTE, resolvedAt: now, now }).changes > 0; } catch { return false; }
+}
+/** The note a reopened Lightning refund carries. */
+export const REOPENED_NOTE = "claimed by its buyer after the claim window; owed again";
+/** Move an `unclaimed` Lightning refund back to owed on its buyer's valid
+ *  claim (src/lightning-refunds.js judgeRefundClaim): the claim window ends
+ *  only the wait for a claim, never the buyer's right to it, which lasts until
+ *  the row is remitted to the state. Only an unclaimed Lightning row moves.
+ *  Database mode: a Promise of the verdict. */
+export function reopenUnclaimedRefund(id) {
+  if (USE_PG) {
+    return pgWrite("reopen-unclaimed", async () => {
+      const r = await stateQuery(
+        `UPDATE ${T("refunds")} SET status = 'owed', note = ${NOTE_CASE("$2")}, resolved_at = NULL, updated_at = ${PG_NOW_MS}
+         WHERE id = $1 AND status = 'unclaimed' AND network = 'lightning' RETURNING *`,
+        [Number(id), REOPENED_NOTE],
+      );
+      return applyOrRefresh(r, "id = $1", [Number(id)]);
+    }, false);
+  }
+  try { return reopenRow.run({ id: Number(id), note: REOPENED_NOTE }).changes > 0; } catch { return false; }
+}
+/** Owed Lightning debts of buyers past their claim window: [{ id, evidence }],
+ *  oldest deadline first, at most `limit`. */
+export function lightningPastClaim({ now = Date.now(), limit = 200 } = {}) {
+  if (USE_PG && !loaded) return [];
+  try { return pastClaimLightningQ.all(now, Math.max(1, Math.min(1000, Number(limit) || 200))).map((r) => ({ id: Number(r.id), evidence: String(r.evidence) })); } catch { return []; }
+}
+
 /** Owed and held (blocked, with their status) rows created at or before
  *  `createdBy` (ms), payer included: for the
  *  server-side unclaimed-property report only, which never prints a payer.
@@ -1287,7 +1364,12 @@ export function refundAlarmStatus({ owedHours = 48, stuckMinutes = 30, noticeMin
     const waiting = awaitingClaimCount(awaitingClaim, now - overdueDays * 86_400_000);
     const overdueN = Math.max(0, overdue.n - waiting);
     const status = stuck.n > 0 ? "stuck" : overdueN > 0 ? "overdue" : owed.n > 0 ? "aging" : notice.n > 0 ? "owed" : "ok";
+    // Lightning refunds whose claim window ended unclaimed: not owed to a
+    // claim any more (no word reads them), held on our books as unclaimed
+    // property; counted for the operator.
+    const unclaimed = unclaimedQ.get();
     return { status, owedHours, stuckMinutes, noticeMinutes, overdueDays, agingCount: owed.n, stuckCount: stuck.n, overdueCount: overdueN, awaitingClaimCount: waiting,
+      unclaimedCount: Number(unclaimed?.n) || 0, unclaimedUsd: Number((Number(unclaimed?.usd) || 0).toFixed(6)),
       owedCount: notice.n, owedBuyers: notice.buyers,
       oldestOwedHours: owed.oldest ? Math.floor((now - owed.oldest) / 3600_000) : null };
   } catch { return { status: "unknown" }; }

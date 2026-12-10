@@ -265,6 +265,9 @@ const srv = spawn(process.execPath,["--import", "./scripts/offline-egress-preloa
     X402_PAYWALL_PROBES_PER_CYCLE: "0",
     AGENT402_MCP_MAX_PER_MIN: "999999",
     AGENT402_MCP_MAX_PER_HOUR: "9999999",
+    // Sponsored listings on (an empty store): the find path reads the
+    // caller's `sponsored` opt-out, which the corpus below sends.
+    SPONSORED_LISTINGS: "on",
   },
   stdio: ["ignore", "pipe", "pipe"],
 });
@@ -379,6 +382,16 @@ try {
     jobs.push({ slug: name, pure: true, method: "POST", url: path, body: JSON.stringify({ q: { toString: 1 } }), label: `${name} q noToString (body)` });
     jobs.push({ slug: name, pure: true, method: "GET", url: `${path}?q%5BtoString%5D=1`, label: `${name} q noToString` });
   }
+  // The ad opt-out (src/sponsored-listing.js sponsoredOptOut) is a caller
+  // field on /api/find (either verb) and the site search: the corpus in it.
+  if (!ONLY || ONLY.has("_find")) {
+    for (const [pn, pv] of Object.entries(corpus(4_000))) {
+      jobs.push({ slug: "_find", pure: true, method: "GET", url: `/api/find?${new URLSearchParams({ q: "hash a string", sponsored: pv })}`, label: `_find sponsored ${pn}` });
+      jobs.push({ slug: "_find", pure: true, method: "GET", url: `/.well-known/search?${new URLSearchParams({ q: "hash a string", sponsored: pv })}`, label: `_find well-known sponsored ${pn}` });
+    }
+    jobs.push({ slug: "_find", pure: true, method: "POST", url: "/api/find", body: JSON.stringify({ q: "hash a string", sponsored: " ".repeat(90_000) + "off" }), label: "_find sponsored spaces (body)" });
+    jobs.push({ slug: "_find", pure: true, method: "POST", url: "/api/find", body: JSON.stringify({ q: "hash a string", sponsored: { toString: 1 } }), label: "_find sponsored noToString (body)" });
+  }
   // The route's network filter is read as text too: a long run of
   // separators around a mainnet word, in the query and in the body.
   if (!ONLY || ONLY.has("_route")) {
@@ -422,6 +435,13 @@ try {
         for (const [pn, pv] of Object.entries(longCorpus(80_000))) jobs.push({ slug: e.slug, pure: true, method: "POST", url: e.path, body: JSON.stringify({ ...ex, [k]: pv }), label: `${e.slug} ${k} ${pn} (${tag})` });
       }
     }
+  }
+  // named-entities types a person named with an institution ("Jane Smith of
+  // Stanford University"): a chain of "<given name> of" closed by an
+  // institution word, at the text cap, must answer inside the bound.
+  if (!ONLY || ONLY.has("named-entities")) {
+    const chains = { nameChain: "John of ".repeat(12498) + "University", shortNameChain: "Jo of ".repeat(16665) + "University", titleChain: "Dr John of ".repeat(9000) + "Acme Inc." };
+    for (const [pn, text] of Object.entries(chains)) jobs.push({ slug: "named-entities", pure: true, method: "POST", url: "/api/named-entities", body: JSON.stringify({ text }), label: `named-entities text ${pn}` });
   }
   const slugs = new Set(jobs.map((j) => j.slug));
   ok(slugs.size >= (ONLY ? 1 : 100), `${jobs.length} adversarial calls across ${slugs.size} tools and skills`);

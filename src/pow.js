@@ -229,6 +229,7 @@ export const WALLET_ONLY_SLUGS = new Set([
   "page-change",  // page-change-kit.js (one fetch of a caller URL: egress)
   // derivatives-kit (Hyperliquid egress), x-data-kit (X API), b2b-enrich-kit (Hunter/Apollo) - 2026-08-22
   "perp-markets", "perp-funding", "perp-funding-screener", "perp-open-interest", "perp-klines", "perp-orderbook", "perp-basis",
+  "perp-signal",  // signal-feed-kit: runs five perpetuals tools (Hyperliquid info egress)
   "perp-dexs", "perp-dex-markets", "perp-dex-limits",  // HIP-3 builder-deployed perp dexs (Hyperliquid info egress) - 2026-09-18
   "sol-token-safety", "sol-token-report", "sol-token-holders", "sol-token-pairs", "sol-token-search", "sol-trending", "sol-price",
   "x-search-recent", "x-user", "x-user-tweets", "x-tweet", "x-users-lookup",
@@ -245,6 +246,7 @@ export const WALLET_ONLY_SLUGS = new Set([
   "pdf-info", "pdf-merge", "pdf-extract-pages", "pdf-rotate", "images-to-pdf",
   "pdf-to-markdown",
   "media-info", "audio-convert", "audio-normalize",
+  "video-join",  // video-join-kit.js - reads its clips from caller URLs; a voiceover is a model call
   "gov-data", "weather-alerts", "earthquakes",
   "drug-recalls", "food-recalls", "drug-adverse-events", "vin-decode", "vehicle-recalls",
   "device-recalls", "college-lookup", "fec-candidates",
@@ -360,6 +362,8 @@ export const WALLET_ONLY_SLUGS = new Set([
   // Heritage archive (github-repo — a shared hourly keyless quota PoW must not farm), and
   // arbitrary caller sites (favicon-grab). All egress → wallet-only.
   "lei-lookup", "wikidata-entity", "github-repo", "favicon-grab", "name-records",
+  // Company register lookup: the French and Norwegian open registers (egress).
+  "company-registry",
   // Licensed media kit: a Wikimedia Commons search.
   "licensed-media-search",
   // Launch check: reads the site the caller names.
@@ -562,7 +566,7 @@ export const WALLET_ONLY_SLUGS = new Set([
   // it for free. onchain-sql burns real SQL engine quota (100GB reads / 30s
   // per query). wallet-balances reads our keyed RPC lanes; onchain-sql-schema
   // is served from a kept schema (wallet-only by policy, below).
-  "wallet-balances", "testnet-fund", "onramp-link", "onchain-sql", "onchain-sql-schema",
+  "wallet-balances", "testnet-fund", "onramp-link", "onchain-sql", "onchain-sql-lean", "onchain-sql-schema",
 ]);
 
 /** Wallet-only slugs that make no network call and read no stored state: they

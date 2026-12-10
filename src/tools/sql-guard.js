@@ -29,6 +29,11 @@ import { createHash, sign as edSign, verify as edVerify, createPrivateKey, creat
 // that flags `INSERT INTO log (msg) VALUES ('drop table users')` as a DROP is
 // worse than useless — it trains agents to ignore it.
 // ---------------------------------------------------------------------------
+// `;` then (spaces and comments) a verb that writes, read in a dollar-quoted
+// body. Comments are blanked first in one pass, so the test stays linear.
+const SPAN_COMMENTS = /\/\*[\s\S]*?(?:\*\/|$)|--[^\n]*|#[^\n]*/g;
+const STACKED_WRITE = /;\s*(?:DELETE|UPDATE|INSERT|REPLACE|DROP|TRUNCATE|ALTER|CREATE|RENAME|GRANT|REVOKE|CALL|LOAD|HANDLER|LOCK|SET|DO|EXECUTE|PREPARE)\b/i;
+const stackedWriteInSpan = (body) => body.includes(";") && STACKED_WRITE.test(body.replace(SPAN_COMMENTS, " "));
 const FILL = " ";
 
 export function scrubSql(sql) {
@@ -77,8 +82,11 @@ export function scrubSql(sql) {
         const close = src.indexOf(tag, i + tag.length);
         const end = close === -1 ? src.length : close + tag.length;
         if (close === -1) unterminated = unterminated || "dollar-quoted string";
-        // A body is a string only to PostgreSQL.
-        if (/\/\*M?!|`|#(?![>#=-])/.test(src.slice(i, end))) dialect = true;
+        // A body is a string only to PostgreSQL. Another database reads the
+        // tag as a name, so a statement separator followed by a writing verb
+        // inside the body is a second statement there.
+        const body = src.slice(i, end);
+        if (/\/\*M?!|`|#(?![>#=-])/.test(body) || stackedWriteInSpan(body)) dialect = true;
         out += FILL.repeat(end - i);
         i = end;
         continue;

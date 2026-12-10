@@ -487,7 +487,12 @@ const unlabeled = (t) => String(t).split(LABEL).join("");
     const escLabel = LABEL.replace(/'/g, "&#39;");
     ok(line.includes(`delivered (${escLabel})`), "the seller card line labels delivery");
     ok(!NOT_BUYER_WORDING.test(line.split(escLabel).join("")), "the seller card line has no other buyer, sale or settlement wording");
-    ok(page.r.status === 200 && page.text.includes('id="seller-reputation"') && page.text.includes("/api/reputation?seller=scored.example") && /overall (high|medium|low)/.test(page.text), "the seller card shows the reputation line with a link to the data");
+    // The card links the key /api/reputation resolves (the indexed origin), so
+    // the link is followed here: it must answer this seller's data, not a 404.
+    const repHref = (line.match(/href="(\/api\/reputation\?seller=[^"]+)"/) || [])[1] || "";
+    const followed = repHref ? await get(repHref.replace(/&amp;/g, "&")) : null;
+    ok(page.r.status === 200 && page.text.includes('id="seller-reputation"') && /overall (high|medium|low)/.test(page.text) && followed?.r.status === 200 && followed.json?.reputation?.verdict === rep?.verdict && new URL(repHref, "http://x").searchParams.get("seller") === SCORED,
+      `the seller card shows the reputation line with a link to the data, and the link answers this seller (${repHref} -> ${followed?.r.status})`);
     const thinPage = await get(`/base?seller=thin.example`);
     ok(thinPage.text.includes("overall: not enough data"), "a thin seller's card says not enough data");
 

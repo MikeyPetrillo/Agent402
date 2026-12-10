@@ -15,7 +15,8 @@
 //     headers;
 //   - the generated file itself carries the mark where its format has a
 //     place for it (src/ai-media-mark.js: XMP in PNG, JPEG and WebP, an ID3
-//     tag on MP3), on a byte answer and on an image inside a JSON answer
+//     tag on MP3, and the comment atom of an MP4 we mux with a synthetic
+//     voiceover, written by ffmpeg as it writes the file, AI_MP4_COMMENT), on a byte answer and on an image inside a JSON answer
 //     (`data[].b64_json`, `image`): the mark adds metadata and never
 //     re-encodes the image or audio data, and a file that already carries
 //     content credentials (C2PA) an upstream embedded, or XMP of its own, is

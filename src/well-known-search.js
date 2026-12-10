@@ -128,6 +128,9 @@ export function searchAnswerOf(find, { limit, baseUrl }) {
     // A seller lookup (its name, host or payTo address; src/seller-lookup.js).
     ...(find?.seller ? { seller: find.seller } : {}),
     full: `${baseUrl}/api/find?q=${encodeURIComponent(String(find?.query ?? ""))}`,
+    // An ad (src/sponsored-listing.js) passes through as the find path wrote
+    // it: its own array after `results`, never merged into them.
+    ...(Array.isArray(find?.sponsored) && find.sponsored.length ? { sponsored: find.sponsored, sponsoredPolicy: find.sponsoredPolicy } : {}),
   };
 }
 
@@ -160,6 +163,12 @@ export function searchMarkdownOf(answer) {
     lines.push("", `Seller in the index: ${mdCode(seller.host)}. Verdict: ${mdCode(seller.verdict)}`);
     if (seller.truncated) lines.push(`${seller.returned} of ${seller.matched} matching sellers listed.`);
     lines.push(`List a seller: ${mdCode(`${seller.submit.method} ${seller.submit.url}`)} with ${mdCode(JSON.stringify(seller.submit.body))}`);
+  }
+  // The ad after the organic list, under its own heading, label first.
+  for (const ad of Array.isArray(answer.sponsored) ? answer.sponsored : []) {
+    lines.push("", "## Ad (paid placement)", "");
+    lines.push(`- **${mdText(ad.label)}.** **${mdText(ad.name)}** (${mdCode(ad.slug)}), ${mdText(ad.price)}, first call free for a new wallet or credits key (once each; rails in the offer), ${mdCode(ad.route)}`);
+    lines.push(`  ${mdText(ad.disclosure)} About ads: ${mdText(answer.sponsoredPolicy)}`);
   }
   return `${lines.join("\n")}\n`;
 }

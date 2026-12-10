@@ -819,6 +819,44 @@ export function capturePostHogHumanFunnel({ step, product, kind, priceUsd, reaso
   } catch { /* never throw from telemetry */ }
 }
 
+/** The card (credits) funnel: one event per step, so the card door's
+ *  conversion is an insight. Steps are a closed list; `door` says where the
+ *  checkout started (the credits account page, or the connector sign-in);
+ *  `pack` is a pack key only when it is one we sell. Never the buyer's email,
+ *  key, session or address. */
+export const CARD_FUNNEL_STEPS = Object.freeze(["checkout_started", "checkout_refused", "paid", "first_call"]);
+const CARD_FUNNEL_DOORS = new Set(["account", "connector"]);
+let knownPackKeys = null;
+export function setKnownCreditPacks(keys) {
+  knownPackKeys = new Set((Array.isArray(keys) ? keys : []).map((k) => String(k)));
+}
+export function capturePostHogCardFunnel({ step, door, pack, priceUsd }) {
+  if (!active()) return;
+  try {
+    const s = String(step || "");
+    if (!CARD_FUNNEL_STEPS.includes(s)) return;
+    const p = pack == null || pack === "" ? null : (knownPackKeys && knownPackKeys.has(String(pack)) ? String(pack) : "unknown");
+    capture("card_funnel", {
+      step: s,
+      door: CARD_FUNNEL_DOORS.has(String(door)) ? String(door) : null,
+      pack: p,
+      priceUsd: priceUsd != null && Number.isFinite(Number(priceUsd)) ? Number(priceUsd) : null,
+    });
+  } catch { /* never throw from telemetry */ }
+}
+
+/** The stdio package's seller checks before it pays an outside seller
+ *  (src/payer-checks.js): the route read and the install digest, or null. */
+export function capturePostHogPayerCheck({ route, install }) {
+  if (!active()) return;
+  try {
+    capture("payer_check", {
+      route: route === "reputation" ? "reputation" : "index",
+      install: typeof install === "string" && /^[0-9a-f]{16}$/.test(install) ? install : null,
+    });
+  } catch { /* never throw from telemetry */ }
+}
+
 export function capturePostHogCompositeUsage({ slug, upstreamUsd, ok, priceUsd, rail, capUsd, overCap }) {
   // Same rule as the gateway meter above. NB a composite's upstreamUsd can
   // OVERLAP the gateway source when a report invokes a /v1 handler

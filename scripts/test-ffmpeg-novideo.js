@@ -93,6 +93,32 @@ for (const [label, run] of [
 }
 __setExecFileForTest(null);
 
+// ---- 2b. video-join: the one kit that writes video, by stream copy ------------
+// Its ffmpeg runs go through its own runner (runFfmpeg), which the source scan
+// above does not read, so its argument lists are checked here: a decoder list
+// before every -i, the audio list (or our own WebVTT) on every input of the copy
+// path, the picture copied as packets (-c:v copy) and never re-encoded. Only the
+// burn run, off unless VIDEO_JOIN_BURN=on, may name BURN_DECODERS.
+{
+  const VJ = await import("../src/tools/video-join-kit.js");
+  const joinSrc = readFileSync(join(ROOT, "src/tools/video-join-kit.js"), "utf8");
+  const literal = [...joinSrc.matchAll(/runFfmpeg\(\[([\s\S]*?)\], "join"\)/g)].map((m) => m[1]);
+  ok(literal.length === 3 && literal.every((a) => /"-codec_whitelist"/.test(a)), `video-join: each of its three ffmpeg runs names a decoder list (${literal.length})`);
+  const copyRuns = literal.filter((a) => !/BURN_DECODERS/.test(a));
+  ok(copyRuns.length === 2 && copyRuns.every((a) => /"-c:v", "copy"/.test(a) && !/libx264|-vcodec/.test(a) && !/BURN_DECODERS/.test(a)), "video-join: the copy runs copy the picture and never re-encode it");
+  ok(VJ.BURN_DECODERS.split(",").every((d) => ["h264", "png"].includes(d)) && /burnEnabled\(\)/.test(joinSrc), "video-join: the burn run's list is h264 and png only, behind its switch");
+  const seen = [];
+  const stub = (bin, args, opts, cb) => { seen.push(args); cb(Object.assign(new Error("stub"), { code: 1 }), "", ""); };
+  VJ.__setExecFileForTest(stub);
+  __setExecFileForTest(stub); // the clip probe runs in media-kit
+  VJ.__setClipReaderForTest(async () => Buffer.concat([Buffer.from("\0\0\0\x20ftypisom", "latin1"), Buffer.alloc(64)]));
+  try { await VJ.joinClips({ clips: ["https://a.test/1.mp4", "https://a.test/2.mp4"] }); } catch { /* the stub runner fails the probe */ }
+  VJ.__setExecFileForTest(null);
+  __setExecFileForTest(null);
+  VJ.__setClipReaderForTest(null);
+  ok(seen.length >= 1 && seen.every((a) => { const i = a.indexOf("-i"), w = a.indexOf("-codec_whitelist"); return w >= 0 && w < i && String(a[w + 1]).split(",").every((d) => allowed.includes(d)); }), "video-join: its clip probe passes the audio-only list before -i");
+}
+
 // ---- 3. real ffmpeg on video inputs ------------------------------------------
 let haveFfmpeg = true;
 try { execFileSync("ffmpeg", ["-version"], { stdio: "ignore" }); } catch { haveFfmpeg = false; }

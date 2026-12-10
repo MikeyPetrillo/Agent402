@@ -35,6 +35,8 @@ const { upstreamKeyEnabled, upstreamKeyAnyTool, UPSTREAM_KEY_TOOLS } = await imp
 const { jobNotifyEnabled } = await import("../src/job-notify.js");
 const cashcat = await import("../src/cashcat-accept.js");
 const { contractorReportEnabled } = await import("../src/contractor-report-switch.js");
+const { sponsoredListingsEnabled } = await import("../src/sponsored-switch.js");
+const { burnEnabled } = await import("../src/tools/video-join-kit.js");
 // `offs`: values that leave the switch off (default: unset, empty, off, yes);
 // `also`: settings the switch needs beside it, set for every render.
 const SWITCHED = [
@@ -54,6 +56,10 @@ const SWITCHED = [
   { route: "CREDITS_PROMO_CODES", env: "CREDITS_PROMO_CODES", on: "on", fn: creditsPromoCodesOn, also: { CREDITS_SALES: "on" } },
   // The federal contractor report (src/contractor-report-switch.js): off unless CONTRACTOR_REPORT=on.
   { route: "contractor-report", env: "CONTRACTOR_REPORT", on: "on", fn: contractorReportEnabled },
+  // Sponsored listings (src/sponsored-listing.js): off unless SPONSORED_LISTINGS=on exactly.
+  { route: "/sponsored", env: "SPONSORED_LISTINGS", on: "on", fn: sponsoredListingsEnabled, offs: [undefined, "", "off", "yes", "ON"] },
+  // Burned-in captions on video-join (src/tools/video-join-kit.js): off unless VIDEO_JOIN_BURN=on.
+  { route: "into the picture", env: "VIDEO_JOIN_BURN", on: "on", fn: burnEnabled, offs: [undefined, "", "off", "yes"] },
 ];
 
 for (const s of SWITCHED) {
@@ -115,6 +121,30 @@ for (const s of SWITCHED) {
   const { bnbRailEnabled } = await import("../src/bnb-rail.js");
   const entries = CHANGELOG_ENTRIES.filter((e) => e.items.some((i) => i.includes("BNB Chain") && i.includes("BNB_RAIL")));
   ok(entries.length > 0 && entries.every((e) => e.shownWhen === bnbRailEnabled), `every entry that offers BNB Chain is shown only while the rail is on (${entries.length})`);
+}
+
+// The Onramp link route (src/onramp-session.js) is registered only while its
+// own key is set: every entry that names it reads that key, neither surface
+// names it without the key, both do with it, and the CHANGELOG.md item names
+// the key's settings.
+{
+  const { onrampConfig, ONRAMP_SESSION_PATH, ONRAMP_ENV } = await import("../src/onramp-session.js");
+  const entries = CHANGELOG_ENTRIES.filter((e) => e.items.some((i) => i.includes(ONRAMP_SESSION_PATH)));
+  ok(entries.length > 0 && entries.every((e) => typeof e.shownWhen === "function"), `every entry that names ${ONRAMP_SESSION_PATH} is switch-gated (${entries.length})`);
+  const prior = Object.fromEntries(Object.values(ONRAMP_ENV).map((k) => [k, process.env[k]]));
+  for (const k of Object.values(ONRAMP_ENV)) delete process.env[k];
+  const off = `${changelogPage("https://example.test")}\n${changelogRss("https://example.test")}`;
+  ok(onrampConfig() === null && !off.includes(ONRAMP_SESSION_PATH), `no Onramp key: /changelog and /changelog.xml do not name ${ONRAMP_SESSION_PATH}`);
+  process.env[ONRAMP_ENV.project] = "test-project";
+  process.env[ONRAMP_ENV.keyId] = "test-key-id";
+  const partial = `${changelogPage("https://example.test")}\n${changelogRss("https://example.test")}`;
+  ok(!partial.includes(ONRAMP_SESSION_PATH), `a partial Onramp key (no secret): neither surface names ${ONRAMP_SESSION_PATH}`);
+  process.env[ONRAMP_ENV.keySecret] = "test-secret";
+  ok(changelogPage("https://example.test").includes(ONRAMP_SESSION_PATH) && changelogRss("https://example.test").includes(ONRAMP_SESSION_PATH), `Onramp key set: /changelog and /changelog.xml name ${ONRAMP_SESSION_PATH}`);
+  for (const [k, v] of Object.entries(prior)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  const at = readChangelogMd().indexOf(ONRAMP_SESSION_PATH);
+  const para = at >= 0 ? readChangelogMd().slice(readChangelogMd().lastIndexOf("\n- ", at), readChangelogMd().indexOf("\n- ", at + 1)).replace(/\s+/g, " ") : "";
+  ok(Object.values(ONRAMP_ENV).every((k) => para.includes(k)), "the CHANGELOG.md Onramp item names the key's three settings");
 }
 
 // The markdown carries the same item, scoped to the switch.

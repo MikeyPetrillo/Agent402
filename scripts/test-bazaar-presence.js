@@ -23,6 +23,7 @@ import {
 import { validateOne } from "./bazaar-validate.js";
 import { aboveCeilingRoutes, PRESENCE_ABOVE_CEILING_MAX_SPEND_USD, PRESENCE_MAX_SPEND_USD, CLEANUP_BUYS, cleanupBuyOf, DECIDE_EXECUTE_CLEANUP_SLUGS, exemptKind } from "./lib/keepalive-plan.js";
 import { LASTING_EFFECT_SLUG_LIST } from "../src/lasting-effect-slugs.js";
+import { fallbackDue, FALLBACK_CRON } from "./lib/presence-fallback.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -711,12 +712,36 @@ const runOnce = async (name, fetchJson, extraEnv = {}, validate = unreadableVali
   ok(!DOLLAR_FIGURE.test(stdout), "the CLI's output carries no dollar figure");
 }
 
+// --- the fallback schedule (scripts/lib/presence-fallback.js) ---------------------
+{
+  const NOW = Date.parse("2026-12-10T12:43:00Z");
+  const ago = (h) => new Date(NOW - h * 3600_000).toISOString();
+  const fb = { event: "schedule", schedule: FALLBACK_CRON, currentId: 9, now: NOW };
+  ok(fallbackDue({ ...fb, event: "schedule", schedule: "11 2-22/4 * * *", runs: [] }).due && fallbackDue({ ...fb, event: "workflow_dispatch", schedule: "", runs: [{ id: 1, createdAt: ago(0.1), status: "completed", presenceRan: true }] }).due, "a run on the main schedule or dispatched by hand always checks");
+  ok(!fallbackDue({ ...fb, runs: [{ id: 1, createdAt: ago(2), status: "completed", presenceRan: true }] }).due, "a fallback run within 5 hours of a check does not check");
+  ok(fallbackDue({ ...fb, runs: [{ id: 1, createdAt: ago(5.2), status: "completed", presenceRan: true }] }).due, "a fallback run more than 5 hours after the last check checks");
+  ok(fallbackDue({ ...fb, runs: [{ id: 1, createdAt: ago(1), status: "completed", presenceRan: false }, { id: 2, createdAt: ago(3), status: "completed", presenceRan: null }] }).due, "a run whose presence job was skipped or not read is not a check");
+  ok(!fallbackDue({ ...fb, runs: [{ id: 1, createdAt: ago(0.5), status: "in_progress", presenceRan: null }] }).due, "a run still going counts as a check");
+  ok(fallbackDue({ ...fb, runs: [{ id: 9, createdAt: ago(0), status: "in_progress", presenceRan: null }] }).due, "this run itself is not a check");
+  ok(fallbackDue({ ...fb, runs: null }).due, "unreadable earlier runs read as due");
+}
+
 // --- the workflow's wiring ---------------------------------------------------------
 {
   const src = read(".github/workflows/bazaar-presence.yml");
   const wf = load(src);
   const crons = (wf.on?.schedule || []).map((s) => s.cron);
-  ok(crons.length === 1, `one schedule (${crons.join(" | ")})`);
+  // The main schedule, and the hourly fallback that checks only when no run
+  // has checked within FALLBACK_MAX_AGE_HOURS (scripts/lib/presence-fallback.js).
+  ok(crons.length === 2 && crons[1] === FALLBACK_CRON && /^\d+ \* \* \* \*$/.test(FALLBACK_CRON) && crons[0].split(/\s+/)[0] !== FALLBACK_CRON.split(" ")[0], `the main schedule and the hourly fallback at a minute of its own (${crons.join(" | ")})`);
+  {
+    const busy = wf.jobs?.busy || {};
+    const due = (busy.steps || []).find((s) => s.id === "due") || {};
+    ok(/^node scripts\/bazaar-presence-due\.js\s*$/.test(due.run || "") && /github\.event\.schedule/.test(due.env?.EVENT_SCHEDULE || "") && /github\.event_name/.test(due.env?.EVENT_NAME || "") && !due.if && !due["continue-on-error"], "the busy job reads whether this run's check is due from the schedule that started it");
+    ok(/steps\.due\.outputs\.due/.test(busy.outputs?.due || "") && /needs\.busy\.outputs\.due != 'false'/.test(wf.jobs?.presence?.if || "") && /needs\.busy\.outputs\.busy == 'false'/.test(wf.jobs?.presence?.if || ""), "the presence job runs only when the check is due (an unread answer is due) and no keep-alive pass is busy");
+    const at = (busy.steps || []).findIndex((s) => s.id === "due");
+    ok(at > (busy.steps || []).findIndex((s) => String(s.uses || "").startsWith("actions/checkout@")), "the due step runs after the checkout");
+  }
   const hours = String(crons[0] || "").split(/\s+/)[1] || "";
   const m = hours.match(/^(\d+)-(\d+)\/(\d+)$|^\*\/(\d+)$/);
   const step = m ? Number(m[3] || m[4]) : 0;

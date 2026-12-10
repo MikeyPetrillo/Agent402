@@ -160,6 +160,29 @@ const advisoryWarnings = [];
   if (!empty) { console.error("FAIL: withPayeeAllowlist with no payees must throw"); process.exit(1); }
   console.log("ok - withPayeeAllowlist filters accepts to allowlisted payees and refuses otherwise");
 }
+// A seller and a payment fetch the caps can guard: the real @x402/fetch
+// wrapper over an x402Client with a throwaway key (nothing reaches a chain).
+// The route's unpaid request draws a 402 at `priceOf(url)` in USDC on Base; a
+// request carrying PAYMENT-SIGNATURE is counted (`onPaid`) and gets `answer`.
+const { x402Client: GuardX402Client } = await import("@x402/core/client");
+const { wrapFetchWithPayment: wrapGuardPay } = await import("@x402/fetch");
+const { registerExactEvmScheme: registerGuardEvm } = await import("@x402/evm/exact/client");
+const { privateKeyToAccount: guardAccount, generatePrivateKey: guardKey } = await import("viem/accounts");
+function guardedSeller({ priceOf, answer = () => new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } }), onPaid = () => {} }) {
+  const xc = new GuardX402Client();
+  // This client's caps are under test, not the x402 client's own default ceiling.
+  xc.setSpendControls(false);
+  registerGuardEvm(xc, { signer: guardAccount(guardKey()) });
+  const seller = async (input, init = {}) => {
+    const url = String(input instanceof Request ? input.url : input);
+    const h = new Headers(input instanceof Request ? input.headers : init.headers);
+    if (h.get("payment-signature")) { onPaid(url); return answer(url, input instanceof Request ? input.signal : init.signal); }
+    const accepts = [{ scheme: "exact", network: "eip155:8453", amount: String(Math.round(priceOf(url) * 1e6)), asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", payTo: `0x${"2".repeat(40)}`, maxTimeoutSeconds: 60, extra: { name: "USD Coin", version: "2" } }];
+    return new Response("{}", { status: 402, headers: { "content-type": "application/json", "payment-required": Buffer.from(JSON.stringify({ x402Version: 2, resource: { url }, accepts })).toString("base64") } });
+  };
+  return { x402Client: xc, fetch: wrapGuardPay(seller, xc), seller };
+}
+
 // Offline: buyer spending caps refuse to overpay BEFORE signing (defends the
 // x402 "wallet drain via uncapped spending" failure mode). No server needed  - 
 // stub the catalog and a paying fetch.
@@ -167,10 +190,12 @@ const advisoryWarnings = [];
   const okResp = { ok: true, json: async () => ({ ok: true }) };
   const mk = (opts) => {
     let paid = 0;
+    // The route's 402 asks its catalog price; the guarded payment fetch signs it.
+    const g = guardedSeller({ priceOf: (url) => (url.endsWith("/api/pricey") ? 1 : 0.01), onPaid: () => { paid++; } });
     const c = new Agent402({
       baseUrl: "https://seller.example", cache: false,
-      fetch: async () => { paid++; return okResp; },     // x402 payFetch (wallet-only path)
-      fetchImpl: async () => okResp,                       // plain fetch (unused; catalog is stubbed)
+      fetch: g.fetch, x402Client: g.x402Client,             // x402 payFetch (wallet-only path), guarded
+      fetchImpl: g.seller,                                 // plain fetch: the unpaid read of the 402
       ...opts,
     });
     c._catalog = new Map([
@@ -280,10 +305,10 @@ const advisoryWarnings = [];
   // sent a signed payment, so its amount is held against the budget
   {
     let paid = 0;
+    const g = guardedSeller({ priceOf: () => 0.01, onPaid: () => { paid++; }, answer: () => new Response("", { status: 500 }) });
     const c = new Agent402({
       baseUrl: "https://seller.example", cache: false, dailyLimitUsd: 0.05,
-      fetch: async () => { paid++; return { ok: false, status: 500 }; },
-      fetchImpl: async () => okResp,
+      fetch: g.fetch, x402Client: g.x402Client, fetchImpl: g.seller,
     });
     c._catalog = new Map([["cheap", { method: "POST", path: "/api/cheap", computePayable: false, price: "$0.01" }]]);
     let failed = null; try { await c.call("cheap"); } catch (e) { failed = e; }
@@ -313,11 +338,12 @@ const advisoryWarnings = [];
 // stays held against the caps. The same header beside a settlement receipt is
 // a paid call, and from any other host the header alone is a paid call.
 {
-  const headersOf = (h) => ({ get: (k) => h[k.toLowerCase()] ?? null });
   const body = { ok: true, firstCallAllowance: { note: "first call" } };
-  const answer = (h) => ({ ok: true, status: 200, headers: headersOf(h), json: async () => body, text: async () => JSON.stringify(body) });
-  const replies = [answer({ "x-agent402-allowance": "first-call" }), answer({ "x-agent402-allowance": "first-call", "payment-response": "e30=" }), answer({})];
-  const c = new Agent402({ baseUrl: "https://agent402.tools", cache: false, dailyLimitUsd: 0.03, fetch: async () => replies.shift(), fetchImpl: async () => answer({}) });
+  // The paid answers come through a guarded payment fetch (real @x402/fetch).
+  const real = (h) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json", ...h } });
+  const realReplies = [real({ "x-agent402-allowance": "first-call" }), real({ "x-agent402-allowance": "first-call", "payment-response": "e30=" }), real({})];
+  const g = guardedSeller({ priceOf: () => 0.01, answer: () => realReplies.shift() });
+  const c = new Agent402({ baseUrl: "https://agent402.tools", cache: false, dailyLimitUsd: 0.03, fetch: g.fetch, x402Client: g.x402Client, fetchImpl: g.seller });
   c._catalog = new Map([["cheap", { method: "POST", path: "/api/cheap", computePayable: false, price: "$0.01" }]]);
   const first = await c.call("cheap");
   ok(first.firstCallAllowance && c.spendingSummary().dailyUsd === 0 && c.spendingSummary().freeCalls === 1 && c.spendingSummary().heldUsd === 0.01, `a built-in host grant is a free call, held against the caps (${JSON.stringify(c.spendingSummary())})`);
@@ -325,7 +351,8 @@ const advisoryWarnings = [];
   ok(c.spendingSummary().dailyUsd === 0.01 && c.spendingSummary().freeCalls === 1, "the allowance header beside a settlement receipt is a paid call");
   await c.call("cheap");
   ok(c.spendingSummary().dailyUsd === 0.02 && c.spendingSummary().heldUsd === 0.01, "paid calls fit beside the held grant");
-  const other = new Agent402({ baseUrl: "https://seller.example", cache: false, dailyLimitUsd: 0.01, fetch: async () => answer({ "x-agent402-allowance": "first-call" }), fetchImpl: async () => answer({}) });
+  const go = guardedSeller({ priceOf: () => 0.01, answer: () => real({ "x-agent402-allowance": "first-call" }) });
+  const other = new Agent402({ baseUrl: "https://seller.example", cache: false, dailyLimitUsd: 0.01, fetch: go.fetch, x402Client: go.x402Client, fetchImpl: go.seller });
   other._catalog = c._catalog;
   await other.call("cheap");
   let refused = null; try { await other.call("cheap"); } catch (e) { refused = e; }
@@ -456,7 +483,9 @@ const advisoryWarnings = [];
   {
     // A paid request that times out may have carried a payment: its amount is
     // held against the caps and the error says the outcome is unknown.
-    const c = new Agent402({ baseUrl: "https://slow.example", cache: false, fetch: hang, fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({}) }), timeoutMs: 50, maxPerCallUsd: null, dailyLimitUsd: 1 });
+    // The guarded payment fetch signs, then its paid request never answers.
+    const g = guardedSeller({ priceOf: () => 0.01, answer: (_url, signal) => hang(_url, { signal }) });
+    const c = new Agent402({ baseUrl: "https://slow.example", cache: false, fetch: g.fetch, x402Client: g.x402Client, fetchImpl: g.seller, timeoutMs: 50, maxPerCallUsd: null, dailyLimitUsd: 1 });
     c._catalog = new Map([["chat", { method: "POST", path: "/v1/chat", computePayable: false, price: "$0.01" }]]);
     let e = null; try { await c.call("chat", {}); } catch (err) { e = err; }
     ok(e instanceof RequestTimeoutError && e.paid === "unknown" && c.spendingSummary().heldUsd === 0.01, `a paid call that times out is marked paid: "unknown" and its amount held (${e?.name}, ${e?.paid}, held ${c.spendingSummary().heldUsd})`);
@@ -504,6 +533,11 @@ const advisoryWarnings = [];
 // v2 carries the challenge base64 in the PAYMENT-REQUIRED header and leaves the
 // body `{}`, which is why reading the body alone learned nothing.
 const BASE_USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
+// An MPP tempo/charge challenge for `usd` (USDC.e on Tempo), as an Agent402
+// 402 carries beside its x402 accepts. With a pre-wrapped payment fetch and no
+// x402Client, a capped call is paid only when its 402 names one.
+const TEMPO_USDC_E = "0x20C000000000000000000000b9537d11c60E8b50";
+const mppAt = (usd, currency = TEMPO_USDC_E) => `Payment id="t", realm="seller.example", method="tempo", intent="charge", request="${Buffer.from(JSON.stringify({ amount: String(Math.round(usd * 1e6)), currency, recipient: `0x${"1".repeat(40)}`, methodDetails: { chainId: 4217 } })).toString("base64url")}"`;
 const POLYGON_USDC = "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359";
 const SOL_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 {
@@ -511,22 +545,24 @@ const SOL_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
   const challengeHeader = (usd) => Buffer.from(JSON.stringify({
     x402Version: 2,
     accepts: [
-      { scheme: "exact", network: "eip155:8453", amount: String(Math.round(usd * 1e6)), asset: BASE_USDC, payTo: "0xdead", extra: { name: "USD Coin" } },
+      { scheme: "exact", network: "eip155:8453", amount: String(Math.round(usd * 1e6)), asset: BASE_USDC, payTo: `0x${"2".repeat(40)}`, maxTimeoutSeconds: 60, extra: { name: "USD Coin", version: "2" } },
       { scheme: "exact", network: "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp", amount: String(Math.round(usd * 1e6)), asset: SOL_USDC, payTo: "sol" },
     ],
   })).toString("base64");
   // 402 to an unauthenticated send (the preflight), served to one carrying a
   // credits key - so the same stub drives both the preflight and the real call.
   const seller = (quotedUsd, counters) => async (_url, init = {}) => {
-    if (init.headers?.Authorization) { counters.paid++; return okResp; }
+    if (init.headers?.Authorization || init.headers?.["PAYMENT-SIGNATURE"]) { counters.paid++; return okResp; }
     counters.preflights++;
-    return { ok: false, status: 402, headers: new Headers({ "payment-required": challengeHeader(quotedUsd) }), json: async () => ({}) };
+    return { ok: false, status: 402, headers: new Headers({ "payment-required": challengeHeader(quotedUsd), "www-authenticate": mppAt(quotedUsd) }), json: async () => ({}) };
   };
   const mk = (quotedUsd, opts = {}) => {
     const counters = { paid: 0, preflights: 0 };
+    // The wallet's payment fetch, guarded: its paid request draws the same quote.
+    const g = guardedSeller({ priceOf: () => quotedUsd, onPaid: () => { counters.paid++; } });
     const c = new Agent402({
       baseUrl: "https://seller.example", cache: false,
-      fetch: async () => { counters.paid++; return okResp; },   // wallet payFetch
+      fetch: g.fetch, x402Client: g.x402Client,
       fetchImpl: seller(quotedUsd, counters),
       ...opts,
     });
@@ -551,6 +587,53 @@ const SOL_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
     const out = await c.call("chat", { model: "mid-model" });
     ok(out?.ok === true && counters.paid === 1, "a quote under the cap pays normally");
     ok(c.spendingSummary().dailyUsd === 0.05, `settled spend is the quote, not the catalog price (${c.spendingSummary().dailyUsd})`);
+  }
+
+  // wallet, no x402Client: the payment fetch pays a 402 this client never
+  // sees (its own request draws its own 402), so under a cap every 402 is
+  // refused before the payment fetch runs, x402 and MPP alike. The payment
+  // fetch here answers a different 402 than the read did (a $1 x402 offer
+  // after a $0.01 MPP challenge), the swap a seller can make.
+  {
+    const mkRaw = (headers, opts = {}) => {
+      const counters = { paid: 0, preflights: 0 };
+      const c = new Agent402({
+        baseUrl: "https://seller.example", cache: false,
+        fetch: async () => { counters.paid++; return okResp; },
+        fetchImpl: async () => { counters.preflights++; return typeof headers === "function" ? headers() : { ok: false, status: 402, headers: new Headers(headers), json: async () => ({}) }; },
+        ...opts,
+      });
+      c._catalog = new Map([["chat", { method: "POST", path: "/v1/chat/completions", computePayable: false, price: "$0.02" }]]);
+      return { c, counters };
+    };
+    const errOf = async (p) => { try { await p; return null; } catch (e) { return e; } };
+    const offer = Buffer.from(JSON.stringify({ x402Version: 2, accepts: [{ scheme: "exact", network: "eip155:8453", amount: "50000", asset: BASE_USDC, payTo: "0xdead" }] })).toString("base64");
+    // The refusal names exactly the signer the 402 needs: mppClient for an MPP
+    // offer, x402Client for an x402 one, both for both, or the caps off.
+    const names = (m, x, mp) => /maxPerCallUsd: "off"/.test(m) && /x402Client/.test(m) === x && /mppClient/.test(m) === mp;
+    for (const [label, headers, opts, reason, x, mp] of [
+      ["an MPP challenge asking $0.01 under a $0.05 cap", { "www-authenticate": mppAt(0.01) }, { maxPerCallUsd: 0.05 }, "mpp-client-required", false, true],
+      ["an MPP challenge asking $0.3 under a $0.5 daily cap", { "www-authenticate": mppAt(0.3) }, { maxPerCallUsd: null, dailyLimitUsd: 0.5 }, "mpp-client-required", false, true],
+      ["an x402 accept and an MPP challenge", { "payment-required": offer, "www-authenticate": mppAt(0.01) }, { maxPerCallUsd: 0.1 }, "payment-client-required", true, true],
+      ["an x402-only 402", { "payment-required": offer }, { maxPerCallUsd: 0.1 }, "x402-client-required", true, false],
+      ["the default $5 per-call ceiling", { "www-authenticate": mppAt(0.01) }, {}, "mpp-client-required", false, true],
+    ]) {
+      const { c, counters } = mkRaw(headers, opts);
+      const e = await errOf(c.call("chat", {}));
+      ok(e?.name === "SpendingLimitError" && e.reason === reason && counters.paid === 0 && counters.preflights === 1 && c.spendingSummary().dailyUsd === 0 && names(e.message, x, mp),
+        `${label}: refused before the payment fetch runs, naming ${reason}, nothing booked (${e?.message})`);
+    }
+    {
+      // Control: an answer the unpaid request gets (a FREE_MODE server) is
+      // delivered as it is, and the payment fetch never runs.
+      const { c, counters } = mkRaw(() => ({ ok: true, status: 200, headers: new Headers(), json: async () => ({ free: true }) }), { maxPerCallUsd: 0.05 });
+      const out = await c.call("chat", {});
+      ok(out?.free === true && counters.paid === 0 && counters.preflights === 1 && c.spendingSummary().dailyUsd === 0, "control: an unpaid answer under a cap is delivered without the payment fetch");
+    }
+    {
+      const off = mkRaw({ "payment-required": offer, "www-authenticate": mppAt(0.01) }, { maxPerCallUsd: "off" });
+      ok((await off.c.call("chat", {}))?.ok === true && off.counters.paid === 1 && off.counters.preflights === 0, "control: with the caps off, the 402 goes to the payment fetch with no preflight");
+    }
   }
 
   // caps turned off -> no preflight at all (the round trip buys nothing)
@@ -642,7 +725,7 @@ const SOL_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
         fetchImpl: async (_url, init = {}) => {
           if (init.headers?.Authorization) { counters.paid++; return okResp; }
           counters.preflights++;
-          return { ok: false, status: 402, headers: new Headers({ "payment-required": flooredHeader }), json: async () => ({}) };
+          return { ok: false, status: 402, headers: new Headers({ "payment-required": flooredHeader, "www-authenticate": mppAt(0.001) }), json: async () => ({}) };
         },
         ...opts,
       });
@@ -700,50 +783,12 @@ const SOL_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
         ok(e && counters.sent === 1 && sum.heldUsd === heldUsd && (heldUsd ? e.paid === "unknown" : e.paid === false), `credits: ${label} after the key was sent ${heldUsd ? "is held against the caps" : "gives the reservation back"} (held ${sum.heldUsd}, paid ${e?.paid}: ${e?.message})`);
       }
     }
-    {
-      const { c, counters } = mkFloored({ maxPerCallUsd: 0.004, payNetworks: ["base"] });
+    for (const payNetworks of [undefined, ["base"], ["robinhood"]]) {
+      // payNetworks is read no more: a pre-wrapped fetch with no x402Client is
+      // refused under a cap whatever chains it names.
+      const { c, counters } = mkFloored({ maxPerCallUsd: 0.004, ...(payNetworks ? { payNetworks } : {}) });
       let e = null; try { await c.call("cheap", {}); } catch (err) { e = err; }
-      ok(!e && counters.paid === 1, `a pre-wrapped fetch paying on Base counts the Base accept ($0.001), not the Robinhood floor (${e?.message || "served"})`);
-    }
-    {
-      const { c, counters } = mkFloored({ maxPerCallUsd: 0.004, payNetworks: ["robinhood"] });
-      let e = null; try { await c.call("cheap", {}); } catch (err) { e = err; }
-      ok(e?.name === "SpendingLimitError" && e.priceUsd === 0.005 && counters.paid === 0, "a pre-wrapped fetch paying on Robinhood still counts the floored $0.005 and is refused over a $0.004 cap");
-    }
-    {
-      const { c, counters } = mkFloored({ maxPerCallUsd: 0.004 });
-      let e = null; try { await c.call("cheap", {}); } catch (err) { e = err; }
-      ok(e?.name === "SpendingLimitError" && counters.paid === 0, "a pre-wrapped fetch with no payNetworks keeps counting the dearest accept (it may sign any of them)");
-    }
-    {
-      // A 402 with no option on the declared chains: the wallet may still sign
-      // any of them, so the dearest of ALL counts (never the list price).
-      const onlyRh = Buffer.from(JSON.stringify({ x402Version: 2, accepts: [
-        { scheme: "exact", network: "eip155:4663", amount: "6000", asset: RH_USDG, payTo: "0xdead", extra: { name: "Global Dollar" } } ] })).toString("base64");
-      for (const payNetworks of [["base"], ["optimism"], ["nosuchchain"]]) {
-        let paid = 0;
-        const c = new Agent402({ baseUrl: "https://seller.example", cache: false, maxPerCallUsd: 0.004, payNetworks,
-          fetch: async () => { paid++; return okResp; },
-          fetchImpl: async () => ({ ok: false, status: 402, headers: new Headers({ "payment-required": onlyRh }), json: async () => ({}) }) });
-        c._catalog = new Map([["cheap", { method: "POST", path: "/api/cheap", computePayable: false, price: "$0.001" }]]);
-        let e = null; try { await c.call("cheap", {}); } catch (err) { e = err; }
-        ok(e?.name === "SpendingLimitError" && e.priceUsd === 0.006 && paid === 0, `payNetworks ${JSON.stringify(payNetworks)} with no option on those chains counts the dearest of all ($0.006) and is refused over a $0.004 cap`);
-      }
-    }
-    {
-      // A seller spelling Algorand by its legacy genesis-hash id: a buyer who
-      // pays on "algorand" counts that accept as the one they pay, so the
-      // dearer Base accept beside it does not refuse the call.
-      const legacyAlgo = Buffer.from(JSON.stringify({ x402Version: 2, accepts: [
-        { scheme: "exact", network: "eip155:8453", amount: "6000", asset: BASE_USDC, payTo: "0xdead", extra: { name: "USD Coin" } },
-        { scheme: "exact", network: "algorand:wGHE2Pwdvd7S12BL5FaOP20EGYesN73ktiC1qzkkit8=", amount: "1000", asset: "31566704", payTo: "ALGOSELLER", extra: { name: "USDC" } } ] })).toString("base64");
-      let paid = 0;
-      const c = new Agent402({ baseUrl: "https://seller.example", cache: false, maxPerCallUsd: 0.004, payNetworks: ["algorand"],
-        fetch: async () => { paid++; return okResp; },
-        fetchImpl: async () => ({ ok: false, status: 402, headers: new Headers({ "payment-required": legacyAlgo }), json: async () => ({}) }) });
-      c._catalog = new Map([["cheap", { method: "POST", path: "/api/cheap", computePayable: false, price: "$0.001" }]]);
-      let e = null; try { await c.call("cheap", {}); } catch (err) { e = err; }
-      ok(!e && paid === 1, `payNetworks ["algorand"] counts an accept spelled with the legacy genesis-hash id ($0.001), not the dearest of all ($0.006) (${e?.message || "served"})`);
+      ok(/^(x402|mpp|payment)-client-required$/.test(e?.reason) && counters.paid === 0, `a pre-wrapped fetch with payNetworks ${JSON.stringify(payNetworks)} and no x402Client is refused unpaid (${e?.message})`);
     }
     for (const [name, caip2] of [["optimism", "eip155:10"], ["monad", "eip155:143"], ["celo", "eip155:42220"], ["avalanche", "eip155:43114"], ["sei", "eip155:1329"], ["stellar", "stellar:pubnet"], ["algorand", "algorand:wGHE2Pwdvd7S12BL5FaOP20EGYesN73k"]]) {
       ok(NETWORK_CAIP2[name] === caip2, `NETWORK_CAIP2 maps ${name} -> ${caip2}`);
@@ -770,54 +815,26 @@ const SOL_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
     ok(acceptUsd({ network: "eip155:8453", asset: BASE_USDC, amount: "1e6" }) === null, "an amount that is not whole base units cannot be priced");
   }
 
-  // wallet, no signing guard: the wallet may sign any accept, so an accept in
-  // an asset this client cannot price refuses the call before the wallet runs,
-  // whatever else the 402 offers; an offer priced in full pays at its dearest.
+  // wallet, no signing guard: whatever accepts the 402 offers (an unknown
+  // asset first or last, an offer priced in full, one over the cap), the call
+  // is refused before the wallet runs and nothing is booked.
   {
     const mkOffer = (accepts) => Buffer.from(JSON.stringify({ x402Version: 2, accepts })).toString("base64");
     const unknown = { scheme: "exact", network: "eip155:8453", amount: "1000", asset: "0x000000000000000000000000000000000000bEEF", payTo: "0xdead", extra: { decimals: 18 } };
-    const build = (offer, caps = { maxPerCallUsd: 0.1 }) => {
+    const priced = (network, asset, amount) => ({ scheme: "exact", network, amount, asset, payTo: "0xdead" });
+    for (const accepts of [[unknown, priced("eip155:8453", BASE_USDC, "1000")], [priced("eip155:8453", BASE_USDC, "1000"), priced("eip155:137", POLYGON_USDC, "2000")], [priced("eip155:8453", BASE_USDC, "5000000")], [unknown]]) {
       const counters = { paid: 0, preflights: 0 };
       const c = new Agent402({
-        baseUrl: "https://seller.example", cache: false, ...caps,
+        baseUrl: "https://seller.example", cache: false, maxPerCallUsd: 0.1,
         fetch: async () => { counters.paid++; return okResp; },
-        fetchImpl: async () => { counters.preflights++; return { ok: false, status: 402, headers: new Headers({ "payment-required": offer }), json: async () => ({}) }; },
+        fetchImpl: async () => { counters.preflights++; return { ok: false, status: 402, headers: new Headers({ "payment-required": mkOffer(accepts), "www-authenticate": mppAt(0.001) }), json: async () => ({}) }; },
       });
       c._catalog = new Map([["chat", { method: "POST", path: "/v1/chat/completions", computePayable: false, price: "$0.001" }]]);
-      return { c, counters };
-    };
-    const priced = (network, asset, amount) => ({ scheme: "exact", network, amount, asset, payTo: "0xdead" });
-    {
-      // The unknown accept listed FIRST is the one a stock x402 client picks.
-      const { c, counters } = build(mkOffer([unknown, priced("eip155:8453", BASE_USDC, "1000")]));
       let e = null; try { await c.call("chat", {}); } catch (err) { e = err; }
-      ok(e?.name === "SpendingLimitError" && e.limit === "knownAsset" && e.unknownOptions === 1, `an unknown-asset accept ahead of a priced Base accept refuses the call with no guard on the wallet (${e?.message})`);
-      ok(counters.preflights === 1 && counters.paid === 0, "refused on the preflight: the wallet fetch never ran");
-      ok(c.spendingSummary().calls === 0, "nothing was booked as spent");
-    }
-    {
-      const { c, counters } = build(mkOffer([priced("eip155:8453", BASE_USDC, "1000"), unknown]));
-      let e = null; try { await c.call("chat", {}); } catch (err) { e = err; }
-      ok(e?.name === "SpendingLimitError" && e.limit === "knownAsset" && counters.paid === 0, "the order does not matter: an unknown-asset accept behind the priced one refuses too");
-    }
-    {
-      const { c, counters } = build(mkOffer([priced("eip155:8453", BASE_USDC, "1000"), priced("eip155:137", POLYGON_USDC, "2000")]));
-      const r = await c.call("chat", {});
-      ok(r && counters.paid === 1 && counters.preflights === 1, "an offer priced in full is paid under the cap");
-      ok(c.spendingSummary().dailyUsd === 0.002, `the ledger books the dearest accept, the one the wallet may sign (${c.spendingSummary().dailyUsd})`);
-    }
-    {
-      const { c, counters } = build(mkOffer([priced("eip155:8453", BASE_USDC, "5000000"), priced("eip155:137", POLYGON_USDC, "1000")]));
-      let e = null; try { await c.call("chat", {}); } catch (err) { e = err; }
-      ok(e?.name === "SpendingLimitError" && e.limit === "maxPerCallUsd" && counters.paid === 0, `the cap is checked against the dearest priced accept ($5 over $0.1: ${e?.limit})`);
-    }
-    {
-      const { c, counters } = build(mkOffer([unknown, { ...unknown, network: "eip155:999" }]));
-      let e = null; try { await c.call("chat", {}); } catch (err) { e = err; }
-      ok(e?.name === "SpendingLimitError" && e.limit === "knownAsset" && e.unknownOptions === 2, `an offer with no priceable accept is refused under a cap (${e?.message})`);
-      ok(counters.paid === 0, "nothing was signed for it");
+      ok(/^(x402|mpp|payment)-client-required$/.test(e?.reason) && counters.paid === 0 && counters.preflights === 1 && c.spendingSummary().calls === 0, `no guard: an offer of ${accepts.length} accept(s) beside an MPP challenge is refused before the wallet runs (${e?.message})`);
     }
   }
+
 }
 
 // Offline: a chain name resolves through the known-asset table to every id
@@ -850,8 +867,16 @@ const SOL_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
   // recorded and answered 200.
   const seller = ({ preflight, paid }) => {
     const seen = { preflights: 0, unpaid: 0, signed: [] };
+    let pre = true; // the next unpaid request on the client's own fetch is a call's preflight
     const answer402 = (accepts) => new Response("{}", { status: 402, headers: { "content-type": "application/json", "payment-required": offer(accepts) } });
-    const preflightFetch = async () => { seen.preflights++; return answer402(preflight); };
+    // The client's own fetch: its first unpaid request is the preflight; a
+    // later one (the client paying a capped call itself) is the paid request.
+    const preflightFetch = async (input, init = {}) => {
+      const h = new Headers(input instanceof Request ? input.headers : init.headers);
+      if (h.get("payment-signature")) { pre = true; return payInner(new Request(String(input instanceof Request ? input.url : input), { method: "POST", headers: h })); }
+      if (!pre) return payInner(new Request(String(input instanceof Request ? input.url : input), { method: "POST", headers: h }));
+      pre = false; seen.preflights++; return answer402(preflight);
+    };
     const payInner = async (req) => {
       const sig = req.headers.get("payment-signature");
       if (sig) {
@@ -877,12 +902,22 @@ const SOL_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
   const cheap = [{ network: "eip155:8453", asset: BASE_USDC, amount: "10000" }]; // $0.01
   const dear = [{ network: "eip155:8453", asset: BASE_USDC, amount: "5000000" }]; // $5
 
-  // Control: the same exchange with no guard registered signs the dearer quote.
-  // This is what the guard exists to stop, and it shows the fixture really signs.
+  // With no guard registered, the payment fetch would sign whatever the paid
+  // request's own 402 asks ($5 here), which this client never sees. Under a cap
+  // an x402-only 402 is therefore refused before the wallet fetch runs.
   {
     const { c, seen } = build({ preflight: cheap, paid: dear, guard: false, maxPerCallUsd: 0.1 });
+    let e = null; try { await c.call("chat", {}); } catch (err) { e = err; }
+    ok(e?.name === "SpendingLimitError" && /^(x402|mpp|payment)-client-required$/.test(e.reason) && e.limit === "maxPerCallUsd" && /x402Client/.test(e.message) && /Nothing was paid/.test(e.message)
+      && seen.preflights === 1 && seen.unpaid === 0 && seen.signed.length === 0 && c.spendingSummary().calls === 0,
+      `without the guard, a capped x402-only 402 is refused before the wallet fetch runs (${e?.message})`);
+  }
+  // Control: with the caps off the same exchange signs the dearer quote. This
+  // is what the refusal and the guard exist to stop, and it shows the fixture really signs.
+  {
+    const { c, seen } = build({ preflight: cheap, paid: dear, guard: false, maxPerCallUsd: null, dailyLimitUsd: null });
     await c.call("chat", {});
-    ok(seen.signed.length === 1 && seen.signed[0].amount === "5000000", "control: without the guard, a 402 that changes after the preflight gets the dearer one signed");
+    ok(seen.signed.length === 1 && seen.signed[0].amount === "5000000", "control: with no guard and no cap, a 402 that changes after the preflight gets the dearer one signed");
   }
   {
     const { c, seen } = build({ preflight: cheap, paid: dear, maxPerCallUsd: 0.1 });
@@ -895,7 +930,7 @@ const SOL_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
   // The pre-wrapped-fetch mode (no x402Client) is the one where caps are
   // advisory, and says so once per process; a guarded client never warns.
   {
-    ok(advisoryWarnings.length === 1 && /not on the payment that is signed/.test(advisoryWarnings[0]), `capped calls through a pre-wrapped fetch warned exactly once (saw ${advisoryWarnings.length})`);
+    ok(advisoryWarnings.length === 1 && /x402 or MPP\) is refused/.test(advisoryWarnings[0]), `capped calls through a pre-wrapped fetch warned exactly once (saw ${advisoryWarnings.length})`);
     const before = advisoryWarnings.length;
     const { c } = build({ preflight: cheap, paid: cheap, maxPerCallUsd: 0.1 });
     await c.call("chat", {});
@@ -937,7 +972,7 @@ const SOL_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
     const oddFirst = [...odd, ...cheap];
     const { c, seen } = build({ preflight: oddFirst, paid: oddFirst, guard: false, maxPerCallUsd: 0.1 });
     let e = null; try { await c.call("chat", {}); } catch (err) { e = err; }
-    ok(e?.name === "SpendingLimitError" && e.limit === "knownAsset" && e.unknownOptions === 1, `without the guard, a priced accept behind an unknown one does not make the 402 payable (${e?.message})`);
+    ok(e?.name === "SpendingLimitError" && /^(x402|mpp|payment)-client-required$/.test(e.reason), `without the guard, a capped x402-only 402 is refused whatever accepts it names (${e?.message})`);
     ok(seen.preflights === 1 && seen.unpaid === 0 && seen.signed.length === 0, "refused on the preflight: the wallet fetch never ran and nothing was signed");
   }
   // ... and the same 402 under the guard pays the accept that can be priced.
@@ -974,7 +1009,8 @@ const SOL_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
       seen.values.push(JSON.parse(Buffer.from(sig, "base64").toString("utf8")).payload?.authorization?.value);
       return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } });
     };
-    return { seen, payInner, preflightFetch: async () => answer() };
+    // The client's own fetch: a capped call is paid over it, so it is the seller too.
+    return { seen, payInner, preflightFetch: async (url, init = {}) => payInner(new Request(String(url), { method: init.method || "POST", headers: init.headers, body: init.body })) };
   };
   const guarded = (s, register) => {
     const xc = new x402Client();
@@ -1058,7 +1094,9 @@ const SOL_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
   // request itself with 500 (no 402, so nothing is ever signed).
   const seller = () => {
     const st = { mode: "500", amount: "10000", paidAmount: null, signed: [], sigs: [], idems: [], resent: [], validity: 300 };
-    const answer402 = (amount = st.amount) => new Response("{}", { status: 402, headers: { "content-type": "application/json", "payment-required": offer(amount, st.validity) } });
+    // Each 402 carries an MPP challenge at the same amount, as an Agent402 402
+    // does, so the unguarded mode (a pre-wrapped fetch under a cap) can pay it.
+    const answer402 = (amount = st.amount) => new Response("{}", { status: 402, headers: { "content-type": "application/json", "payment-required": offer(amount, st.validity), "www-authenticate": mppAt(Number(amount) / 1e6) } });
     const inner = async (req) => {
       const sig = req.headers.get("payment-signature");
       if (!sig) return st.mode === "unpaid500" ? new Response(JSON.stringify({ error: "down" }), { status: 500 }) : answer402(st.paidAmount ?? st.amount);
@@ -1081,7 +1119,14 @@ const SOL_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
     const preflight = async (url, init = {}) => {
       const h = new Headers(init.headers || {});
       const sig = h.get("payment-signature");
-      if (!sig) return st.mode === "unpaid500" ? new Response("{}", { status: 500 }) : answer402();
+      // A call's first unpaid request is its preflight; the next one is the
+      // paid request's own (the client pays a capped call over this fetch).
+      if (!sig && st.pre !== false) { st.pre = false; return st.mode === "unpaid500" ? new Response("{}", { status: 500 }) : answer402(); }
+      if (!sig) { st.pre = true; return st.mode === "unpaid500" ? new Response("{}", { status: 500 }) : answer402(st.paidAmount ?? st.amount); }
+      st.pre = true;
+      // A signature not seen yet is the paid request itself: the client pays a
+      // capped call over its own fetch. One already seen is a resend.
+      if (!st.sigs.includes(sig)) return inner(new Request(String(url), { method: init.method || "POST", headers: h, body: init.body }));
       st.resent.push({ sig, idem: h.get("idempotency-key"), body: init.body });
       if (st.mode === "drop") throw Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error("socket hang up"), { code: "ECONNRESET" }) });
       if (st.resendCharged) return chargedAnswer();
@@ -1103,8 +1148,15 @@ const SOL_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
   const realNow = Date.now;
   const at = async (offsetMs, fn) => { Date.now = () => realNow() + offsetMs; try { return await fn(); } finally { Date.now = realNow; } };
 
-  for (const guard of [true, false]) {
-    const label = guard ? "with the signing guard" : "through a pre-wrapped fetch";
+  {
+    // Without the x402Client the same capped exchange is refused before the
+    // payment fetch runs: nothing is signed, nothing held.
+    const { c, st } = build({ guard: false, dailyLimitUsd: 0.065 });
+    const e = await callErr(c);
+    ok(/^(x402|mpp|payment)-client-required$/.test(e?.reason) && st.signed.length === 0 && c.spendingSummary().heldUsd === 0, `through a pre-wrapped fetch: a capped call is refused unsigned (${e?.message?.slice(0, 80)})`);
+  }
+  for (const guard of [true]) {
+    const label = "with the signing guard";
     // Six calls whose seller takes the signed header and answers 500: each
     // signed $0.01 stays held, so a $0.065 daily cap refuses the seventh
     // before anything is signed.
@@ -1148,7 +1200,7 @@ const SOL_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
     const blind = build({ guard: false, dailyLimitUsd: 1 });
     blind.st.mode = "drop-once";
     const e = await callErr(blind.c);
-    ok(e?.paid === "unknown" && blind.st.resent.length === 0 && blind.st.signed.length === 1, `no x402Client: nothing is resent (${blind.st.resent.length})`);
+    ok(/^(x402|mpp|payment)-client-required$/.test(e?.reason) && blind.st.resent.length === 0 && blind.st.signed.length === 0, `no x402Client: refused before anything is signed, so nothing is resent (${blind.st.resent.length})`);
     const off = build({ dailyLimitUsd: 1, retryResets: false });
     off.st.mode = "drop-once";
     const e2 = await callErr(off.c);
@@ -1180,10 +1232,10 @@ const SOL_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
     blind.st.mode = "charged";
     const e3 = await callErr(blind.c);
     const sum3 = blind.c.spendingSummary();
-    ok(e3?.paid === true && e3.charged === true && e3.resent === false && /send the same payment again/.test(e3.message) && blind.st.resent.length === 0 && sum3.dailyUsd === 0.01 && sum3.heldUsd === 0,
-      `no x402Client: the client cannot resend the payment it did not see; the error says so, and the amount counts as spent, not held (${JSON.stringify(sum3)})`);
-    ok(/recorded as owed and refunded after review/.test(e?.message || "") && /owed and refunded after review/.test(e3?.message || "") && !/on-chain proof/.test(`${e?.message} ${e3?.message}`), "the charged-failure errors say owed and refunded after review, the seller's own words");
-    ok([e?.message, e3?.message].every((m) => /refunded after review, which happens within 7 days/.test(m || "")), "the charged-failure errors carry the 7-day review promise");
+    ok(/^(x402|mpp|payment)-client-required$/.test(e3?.reason) && blind.st.signed.length === 0 && sum3.dailyUsd === 0 && sum3.heldUsd === 0,
+      `no x402Client: a capped call is refused before anything is signed (${JSON.stringify(sum3)})`);
+    ok(/recorded as owed and refunded after review/.test(e?.message || "") && !/on-chain proof/.test(`${e?.message}`), "the charged-failure error says owed and refunded after review, the seller's own words");
+    ok([e?.message].every((m) => /refunded after review, which happens within 7 days/.test(m || "")), "the charged-failure error carries the 7-day review promise");
     const plain = build({ dailyLimitUsd: 1 });
     plain.st.mode = "500";
     const e4 = await callErr(plain.c);
@@ -1241,8 +1293,8 @@ const SOL_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
     {
       const { c, st } = build({ guard: false, dailyLimitUsd: 0.015 });
       st.validity = TEN_YEARS;
-      await at(0, () => callErr(c));
-      ok(st.signed.length === 1 && (await at(DAY - 60000, () => c.spendingSummary().heldUsd)) === 0.01 && (await at(DAY + 60000, () => c.spendingSummary().heldUsd)) === 0, "no x402Client: a payment the client cannot read is held for the 24h window, then released");
+      const e = await at(0, () => callErr(c));
+      ok(/^(x402|mpp|payment)-client-required$/.test(e?.reason) && st.signed.length === 0 && c.spendingSummary().heldUsd === 0, "no x402Client: a capped call is refused before anything is signed, whatever validity it asks");
     }
     const now = realNow();
     const tenYearsOn = { payload: { authorization: { validBefore: String(Math.floor(now / 1000) + TEN_YEARS) } } };
@@ -1327,18 +1379,11 @@ const SOL_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
       ok(later?.name === "SpendingLimitError" && st.signed.length === 1 && (await at(60 * 60 * 1000, () => c.spendingSummary().heldUsd)) === 0.01, `${baseUrl}: an hour on, past validBefore + slack, the hold still counts (24h rule) (${later?.name})`);
       ok((await at(DAY - 60000, () => c.spendingSummary().heldUsd)) === 0.01 && (await at(DAY + 60000, () => c.spendingSummary().heldUsd)) === 0, `${baseUrl}: the hold lasts the 24h window`);
     }
-    // No x402Client: the client cannot read validBefore.
+    // No x402Client: refused before anything is signed, on the default host too.
     {
       const { c, st } = build({ guard: false, baseUrl: "default", dailyLimitUsd: 0.015 });
       const e = await at(0, () => callErr(c));
-      ok(e?.paid === "unknown" && c.spendingSummary().heldUsd === 0.01, "default host, no x402Client: a failed paid call is held");
-      ok((await at(DEFAULT_HOST_BLIND_HOLD_MS - 30000, () => c.spendingSummary().heldUsd)) === 0.01, "default host, no x402Client: still held just inside the short window");
-      st.mode = "ok";
-      await at(DEFAULT_HOST_BLIND_HOLD_MS + 30000, () => c.call("thing", {}));
-      ok(c.spendingSummary().heldUsd === 0 && c.spendingSummary().dailyUsd === 0.01, `default host, no x402Client: released after the short window, not 24h (${JSON.stringify(c.spendingSummary())})`);
-      const o = build({ guard: false, baseUrl: "https://agent402.tools.evil.example", dailyLimitUsd: 0.015 });
-      await at(0, () => callErr(o.c));
-      ok((await at(DEFAULT_HOST_BLIND_HOLD_MS + 30000, () => o.c.spendingSummary().heldUsd)) === 0.01, "look-alike host, no x402Client: still held past the short window (24h rule)");
+      ok(/^(x402|mpp|payment)-client-required$/.test(e?.reason) && st.signed.length === 0 && c.spendingSummary().heldUsd === 0, "default host, no x402Client: a capped call is refused unsigned");
     }
     // A dropped connection on the default host may have settled: 24h rule.
     {
@@ -1374,7 +1419,7 @@ const SOL_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
     if (!sig) {
       const offer = Buffer.from(JSON.stringify({ x402Version: 2, resource: { url: `http://127.0.0.1${req.url}`, description: "thing", mimeType: "application/json" },
         accepts: [{ scheme: "exact", network: "eip155:8453", asset: BASE_USDC, amount: "10000", payTo: "0x000000000000000000000000000000000000dEaD", maxTimeoutSeconds: 300, extra: { name: "USD Coin", version: "2" } }] })).toString("base64");
-      res.writeHead(402, { "content-type": "application/json", "payment-required": offer });
+      res.writeHead(402, { "content-type": "application/json", "payment-required": offer, "www-authenticate": mppAt(0.01) });
       return res.end("{}");
     }
     st.signed.push(JSON.parse(Buffer.from(sig, "base64").toString("utf8")).payload.authorization);
@@ -1401,8 +1446,15 @@ const SOL_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
   const realNow = Date.now;
   const at = async (offsetMs, fn) => { Date.now = () => realNow() + offsetMs; try { return await fn(); } finally { Date.now = realNow; } };
   try {
-    for (const guard of [true, false]) {
-      const label = guard ? "with the signing guard" : "through a pre-wrapped fetch";
+    {
+      // Without the x402Client a capped call is refused before anything is signed.
+      const c = build({ baseUrl: STUB, guard: false, dailyLimitUsd: 0.015 });
+      const before = st.signed.length;
+      const e = await callErr(c);
+      ok(/^(x402|mpp|payment)-client-required$/.test(e?.reason) && st.signed.length === before && c.spendingSummary().heldUsd === 0, `through a pre-wrapped fetch: a capped call is refused unsigned (${e?.message?.slice(0, 80)})`);
+    }
+    for (const guard of [true]) {
+      const label = "with the signing guard";
       for (const caps of [{ dailyLimitUsd: 0.015 }, { maxPerHostUsd: 0.015 }]) {
         const capName = Object.keys(caps)[0];
         const c = build({ baseUrl: STUB, guard, ...caps });
@@ -1421,7 +1473,7 @@ const SOL_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
       ok(first.firstCallAllowance && st.signed.length === before + 1 && s.freeCalls === 1 && s.dailyUsd === 0 && s.heldUsd === 0.01, `${label}, built-in host: a grant counts in freeCalls and its sent authorization is held (${JSON.stringify(s)})`);
       const inside = await at(60 * 1000, () => callErr(c));
       ok(inside?.name === "SpendingLimitError" && inside.limit === "dailyLimitUsd" && st.signed.length === before + 1, `${label}, built-in host: while the authorization can settle, the hold refuses the next call (${inside?.name})`);
-      const releaseMs = guard ? Number(st.signed.at(-1).validBefore) * 1000 + HOLD_SLACK_MS - realNow() : DEFAULT_HOST_BLIND_HOLD_MS;
+      const releaseMs = Number(st.signed.at(-1).validBefore) * 1000 + HOLD_SLACK_MS - realNow();
       ok((await at(releaseMs + 30000, () => c.spendingSummary().heldUsd)) === 0, `${label}, built-in host: the hold ends once the authorization can no longer settle`);
     }
   } finally { server.close(); }
@@ -1557,7 +1609,9 @@ const SOL_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
   const SELLER = `http://127.0.0.1:${seller.address().port}`;
   try {
     const mppFetch = MppFetch.from({ fetch, methods: [evm.charge({ account, currencies: [evm.assets.base.USDC], maxAmount: "1.00" })] });
-    const c = new Agent402({ baseUrl: SELLER, cache: false, tlsDistrust: false, fetch: mppFetch });
+    // The caps are off: under a cap this client refuses a fetch it cannot see
+    // sign (the mppx fetch holds its own maxAmount).
+    const c = new Agent402({ baseUrl: SELLER, cache: false, tlsDistrust: false, fetch: mppFetch, maxPerCallUsd: "off" });
     c._catalog = new Map([
       ["first", { method: "POST", path: "/first", computePayable: false, price: "$0.001" }],
       ["paid", { method: "POST", path: "/paid", computePayable: false, price: "$0.001" }],
@@ -1579,12 +1633,20 @@ const SOL_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const validatorClient = ({ validator = null, credits = false } = {}) => {
   const sent = { pay: 0, plain: 0 };
   const answer = () => new Response(JSON.stringify({ value: 42 }), { status: 200, headers: { "content-type": "application/json" } });
+  // A guarded payment fetch: the route's 402 asks $0.01 and the signed
+  // request gets the answer (paid over the client's own fetch under a cap).
+  const g = guardedSeller({ priceOf: () => 0.01, answer, onPaid: () => { sent.pay++; } });
   const c = new Agent402({
     baseUrl: "https://validator.example",
     tlsDistrust: false,
     ...(validator ? { outputValidator: validator } : {}),
-    ...(credits ? { creditsKey: `a402_${"V".repeat(32)}` } : { fetch: async () => { sent.pay++; return answer(); } }),
-    fetchImpl: async () => { sent.plain++; return answer(); },
+    ...(credits ? { creditsKey: `a402_${"V".repeat(32)}` } : { fetch: g.fetch, x402Client: g.x402Client }),
+    fetchImpl: async (...args) => {
+      sent.plain++;
+      if (credits) return answer();
+      const u = String(args[0] instanceof Request ? args[0].url : args[0]);
+      return new URL(u).pathname === "/answer" ? g.seller(...args) : answer();
+    },
   });
   c._catalog = new Map([["answer", { method: "POST", path: "/answer", computePayable: false, price: "$0.01" }]]);
   return { c, sent };
@@ -1892,7 +1954,7 @@ const fakeRouter = () => {
     // A paid call answering a shed-looking 503 is reported, never repeated.
     const payCalls = [];
     const c = new Agent402({
-      baseUrl: "https://shed.example", cache: false,
+      baseUrl: "https://shed.example", cache: false, maxPerCallUsd: "off",
       fetchImpl: async () => okJson({ endpoints: [{ slug: "paid", method: "POST", path: "/api/paid", computePayable: false, price: "$0.01" }] }),
       fetch: async (url) => { payCalls.push(String(url)); return shed(1); },
     });
@@ -1919,7 +1981,7 @@ const fakeRouter = () => {
   ok(err instanceof WalletRequiredError && err instanceof Error && err.name === "WalletRequiredError" && err.code === "WALLET_REQUIRED",
     `no wallet: the error is a WalletRequiredError with code WALLET_REQUIRED (${err?.name}, ${err?.code})`);
   ok(err && err.status === 402 && err.slug === "paid" && err.paid === false, `no wallet: the error keeps status, slug and paid:false (${err?.status}, ${err?.slug}, ${err?.paid})`);
-  ok(err && /\bx402\b/.test(err.message) && /\bMPP\b/.test(err.message) && /creditsKey/.test(err.message), `no wallet: the message names x402, MPP and creditsKey (${err?.message})`);
+  ok(err && /\bx402\b/.test(err.message) && /\bMPP\b/.test(err.message) && /creditsKey/.test(err.message) && /x402Client/.test(err.message) && /mppClient/.test(err.message) && !/wrapped by mppx/.test(err.message), `no wallet: the message names x402, MPP and creditsKey (${err?.message})`);
   // Control: any other failure on the no-wallet path stays a plain error.
   const c2 = new Agent402({
     baseUrl: "https://nowallet.example", cache: false,
@@ -2053,11 +2115,21 @@ const fakeRouter = () => {
       { slug: "slow", method: "POST", path: "/v1/slow", computePayable: false, price: "$0.50", async: { recommended: true, expectedSeconds: 40, maxSeconds: 240, prefer: "respond-async", statusUrl: "/api/jobs/{id}" } },
       { slug: "fast", method: "POST", path: "/api/fast", computePayable: false, price: "$0.01" },
     ] });
-    if (req.url === "/api/fast") { seen.prefer.push(["fast", req.headers.prefer || null]); return send(200, { fast: true }); }
+    // A route's unpaid request draws its 402 (an x402 offer the guarded
+    // payment fetch signs, beside an MPP challenge, as live). Recorded: the
+    // spend-cap preflight (no Prefer) and the signed request.
+    const offer402 = (usd) => send(402, {}, { "www-authenticate": mppAt(usd), "payment-required": Buffer.from(JSON.stringify({ x402Version: 2, resource: { url: `${base}${req.url}` }, accepts: [{ scheme: "exact", network: "eip155:8453", amount: String(Math.round(usd * 1e6)), asset: BASE_USDC, payTo: `0x${"2".repeat(40)}`, maxTimeoutSeconds: 60, extra: { name: "USD Coin", version: "2" } }] })).toString("base64") });
+    const signed = Boolean(req.headers["payment-signature"]);
+    if (req.url === "/api/fast") {
+      if (!signed && req.headers.prefer) return offer402(0.01);
+      seen.prefer.push(["fast", req.headers.prefer || null]);
+      return signed ? send(200, { fast: true }) : offer402(0.01);
+    }
     if (req.url === "/v1/slow") {
+      if (!signed && req.headers.prefer) return offer402(0.5);
       seen.prefer.push(["slow", req.headers.prefer || null]);
       // The spend-cap preflight (no Prefer, no payment) draws the 402, as live.
-      if (!req.headers.prefer) return send(402, { x402Version: 2, accepts: [] });
+      if (!signed) return offer402(0.5);
       seen.polls = 0;
       const id = "ab".repeat(24);
       return send(202, { jobId: id, status: "working", state: "queued", statusUrl: `/api/jobs/${id}`, pollIntervalSeconds: 3 }, { location: foreignLocation ? "https://elsewhere.example/api/jobs/x" : `/api/jobs/${id}`, "retry-after": "3" });
@@ -2075,7 +2147,10 @@ const fakeRouter = () => {
   const base = `http://127.0.0.1:${srv.address().port}`;
   try {
     const progress = [];
-    const c = new Agent402({ baseUrl: base, cache: false, fetch: fetch, fetchImpl: fetch, tlsDistrust: false, onProgress: (d) => progress.push(d.state), dailyLimitUsd: 10 });
+    const xcJob = new GuardX402Client();
+    xcJob.setSpendControls(false);
+    registerGuardEvm(xcJob, { signer: guardAccount(guardKey()) });
+    const c = new Agent402({ baseUrl: base, cache: false, fetch: wrapGuardPay(fetch, xcJob), x402Client: xcJob, fetchImpl: fetch, tlsDistrust: false, onProgress: (d) => progress.push(d.state), dailyLimitUsd: 10 });
     c._sleep = async (ms) => { seen.sleeps.push(ms); };
     const out = await c.call("slow", { prompt: "x" });
     ok(out.clip === "done", "a slow route's job answer is returned as the call's result");
@@ -2151,7 +2226,7 @@ const fakeRouter = () => {
     const accepts = st.offer === "both" ? [plainAccept, batchedAccept] : st.offer === "plain" ? [plainAccept] : st.offer === "long" ? [plainAccept, { ...batchedAccept, maxTimeoutSeconds: 365 * 24 * 3600 }] : st.offer === "dear" ? [plainAccept, { ...batchedAccept, amount: "20000" }] : st.offer === "rogue" ? [plainAccept, { ...batchedAccept, extra: { ...batchedAccept.extra, verifyingContract: "0x1111111111111111111111111111111111111111" } }] : [plainAccept, arcBatched];
     const offer = { x402Version: st.version ?? 2, resource: { url: `http://127.0.0.1:${port}/api/thing`, description: "thing", mimeType: "application/json" }, accepts };
     const header = req.headers["payment-signature"];
-    if (!header) return send(402, {}, { "payment-required": b64(offer) });
+    if (!header) return send(402, {}, { "payment-required": b64(offer), "www-authenticate": mppAt(0.005) });
     let p = null; try { p = unb64(header); } catch { p = null; }
     st.paid.push(p);
     if (p?.accepted?.extra?.name !== GATEWAY_KIND_NAME) return send(200, { paid: "plain", accepted: p?.accepted?.extra?.name || null });
@@ -2170,11 +2245,13 @@ const fakeRouter = () => {
   await new Promise((r) => srv.listen(0, "127.0.0.1", r));
   port = srv.address().port;
   const base = `http://127.0.0.1:${port}`;
-  const plainFetch = () => {
+  // The plain accept's payer: a payment fetch with its x402Client, so the
+  // default cap holds on what it signs.
+  const plainPay = () => {
     const xc = new x402Client();
     xc.setSpendControls?.(false);
     registerExactEvmScheme(xc, { signer: account });
-    return wrapFetchWithPayment(fetch, xc);
+    return { fetch: wrapFetchWithPayment(fetch, xc), x402Client: xc };
   };
   const mk = (opts = {}) => {
     const c = new Agent402({ baseUrl: base, cache: false, tlsDistrust: false, fetchImpl: fetch, ...opts });
@@ -2229,7 +2306,7 @@ const fakeRouter = () => {
 
     // Off by default: the payment fetch pays the plain accept.
     {
-      const c = mk({ fetch: plainFetch() });
+      const c = mk({ ...plainPay() });
       const out = await c.call("thing", { q: 1 });
       ok(out.paid === "plain" && lastPaid()?.accepted?.extra?.name === "USD Coin" && signs === 0, `without the option the plain accept is paid and the gateway signer signs nothing (${out.paid}, ${lastPaid()?.accepted?.extra?.name})`);
     }
@@ -2244,7 +2321,7 @@ const fakeRouter = () => {
       ok(JSON.stringify(p.accepted) === JSON.stringify(batchedAccept) && p.resource?.url === `${base}/api/thing`, "the payload echoes the batched accept and the 402's resource");
       ok(p.payload.authorization.to === PAY_TO && p.payload.authorization.value === "5000" && Math.abs(Number(p.payload.authorization.validBefore) - (t0 + 604900)) <= 5, "the authorization pays the accept's payTo exactly its amount inside its validity window");
       ok(c.spendingSummary().dailyUsd === 0.005 && c.spendingSummary().calls === 1, `the paid amount is recorded as spend (${c.spendingSummary().dailyUsd})`);
-      const again = mk({ gateway: { signer }, fetch: plainFetch() });
+      const again = mk({ gateway: { signer }, ...plainPay() });
       const out2 = await again.call("thing", { q: 2 });
       ok(out2.paid === "gateway", "with both a payment fetch and the option, the batched accept is paid where it is offered");
     }
@@ -2275,7 +2352,7 @@ const fakeRouter = () => {
     {
       st.offer = "rogue";
       const before = { signs, sent: st.paid.length };
-      const c = mk({ gateway: { signer }, fetch: plainFetch() });
+      const c = mk({ gateway: { signer }, ...plainPay() });
       const out = await c.call("thing", { q: 40 });
       ok(out.paid === "plain" && signs === before.signs, `a rogue verifyingContract is not signed; the plain accept is paid instead (${out.paid})`);
       const bare = mk({ gateway: { signer } });
@@ -2287,14 +2364,14 @@ const fakeRouter = () => {
     {
       st.offer = "plain";
       const before = signs;
-      const c = mk({ gateway: { signer }, fetch: plainFetch() });
+      const c = mk({ gateway: { signer }, ...plainPay() });
       const out = await c.call("thing", { q: 6 });
       ok(out.paid === "plain" && signs === before, "a 402 with no batched accept falls back to the payment fetch and the gateway signer signs nothing");
       const alone = mk({ gateway: { signer } });
       let e = null; try { await alone.call("thing", { q: 7 }); } catch (err) { e = err; }
       ok(e && e.status === 402 && e.paid === false && /no Circle Gateway batched accept/.test(e.message), `with no other way to pay, the refusal says the seller offers no batched accept (${e?.message?.slice(0, 90)})`);
       st.offer = "both";
-      const arcOnly = mk({ gateway: { signer, networks: ["arc"] }, fetch: plainFetch() });
+      const arcOnly = mk({ gateway: { signer, networks: ["arc"] }, ...plainPay() });
       const out2 = await arcOnly.call("thing", { q: 8 });
       ok(out2.paid === "plain" && signs === before, "a batched accept on a chain outside gateway.networks is not signed; the plain accept is paid");
       st.offer = "arc";
@@ -2302,7 +2379,7 @@ const fakeRouter = () => {
       ok(out3.paid === "gateway" && lastPaid().accepted.network === "eip155:5042" && signs === before + 1, "a batched accept on the wanted chain is signed with that chain's id in the domain");
       // A seller asking for a year-long validity window: refused unsigned, the plain accept paid.
       st.offer = "long";
-      const longSeller = mk({ gateway: { signer }, fetch: plainFetch() });
+      const longSeller = mk({ gateway: { signer }, ...plainPay() });
       const out4 = await longSeller.call("thing", { q: 13 });
       ok(out4.paid === "plain" && signs === before + 1, "a batched accept with an oversized validity window is never signed; the plain accept is paid");
       const longAlone = mk({ gateway: { signer } });
@@ -2380,6 +2457,154 @@ const fakeRouter = () => {
       st.mode = "ok";
     }
   } finally { srv.close(); }
+}
+
+// Offline: the mppClient option. Under a cap this client pays MPP itself: it
+// reads the 402's MPP challenges, prices each one, and hands the signer
+// exactly one that fits what the caps leave, so the amount signed is checked
+// before the signer runs (a push-mode signer broadcasts inside it). A real
+// mppx client (evm charge, throwaway key, nothing reaches a chain) and a push
+// signer of our own that counts what it would broadcast.
+{
+  const { Challenge } = await import("mppx");
+  const { Mppx, evm } = await import("mppx/client");
+  const { privateKeyToAccount } = await import("viem/accounts");
+  const { SpendingLimitError: SLE } = await import("./index.js");
+  const account = privateKeyToAccount("0x" + "44".repeat(32));
+  const PAYEE = "0x000000000000000000000000000000000000dEaD";
+  const evmChallenge = (usd) => Challenge.serialize(Challenge.from({
+    realm: "seller.example", method: "evm", intent: "charge", expires: new Date(Date.now() + 300_000),
+    request: { amount: String(Math.round(usd * 1e6)), currency: BASE_USDC, recipient: PAYEE, methodDetails: { chainId: 8453, credentialTypes: ["authorization"], decimals: 6 } },
+    secretKey: "client-test-mpp-client",
+  }));
+  const tempoChallenge = (usd) => mppAt(usd);
+  const x402Offer = (usd) => Buffer.from(JSON.stringify({ x402Version: 2, resource: { url: "https://seller.example/v1/chat/completions" }, accepts: [{ scheme: "exact", network: "eip155:8453", amount: String(Math.round(usd * 1e6)), asset: BASE_USDC, payTo: PAYEE, maxTimeoutSeconds: 60, extra: { name: "USD Coin", version: "2" } }] })).toString("base64");
+  // The seller on the client's own fetch: `first` is the 402 the call's
+  // preflight reads, `then` the one every later unpaid request draws; a
+  // request carrying a credential is recorded and answered 200.
+  const sellerOf = ({ first, then = first }) => {
+    const seen = { unpaid: 0, credentials: [], signatures: [] };
+    const fetchImpl = async (_url, init = {}) => {
+      const h = new Headers(init.headers || {});
+      const auth = h.get("authorization");
+      if (auth && /^Payment\s/i.test(auth)) { seen.credentials.push(auth); return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } }); }
+      if (h.get("payment-signature")) { seen.signatures.push(h.get("payment-signature")); return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } }); }
+      const headers = (seen.unpaid++ === 0 ? first : then)();
+      return new Response("{}", { status: 402, headers: { "content-type": "application/json", ...headers } });
+    };
+    return { seen, fetchImpl };
+  };
+  const mppxClient = () => Mppx.create({ methods: [evm.charge({ account, currencies: [evm.assets.base.USDC], maxAmount: "100" })], polyfill: false });
+  // A push signer of our own: it would broadcast the transfer inside
+  // createCredential, so every call to it counts as money moved.
+  const pushSigner = () => {
+    const st = { broadcasts: [] };
+    return { st, createCredential: async (res) => {
+      const raw = res.headers.get("www-authenticate");
+      const p = Object.fromEntries([...raw.matchAll(/(\w+)="([^"]*)"/g)].map((m) => [m[1], m[2]]));
+      st.broadcasts.push(JSON.parse(Buffer.from(p.request, "base64url").toString("utf8")).amount);
+      return `Payment ${Buffer.from(JSON.stringify({ challenge: { id: p.id, realm: p.realm, method: p.method, intent: p.intent, request: p.request }, payload: { type: "hash", hash: "0x" + "ab".repeat(32) } })).toString("base64url")}`;
+    } };
+  };
+  const mk = (seller, opts) => {
+    const c = new Agent402({ baseUrl: "https://seller.example", cache: false, fetchImpl: seller.fetchImpl, ...opts });
+    c._catalog = new Map([["chat", { method: "POST", path: "/v1/chat/completions", computePayable: false, price: "$0.01" }]]);
+    return c;
+  };
+  const errOf = async (p) => { try { await p; return null; } catch (e) { return e; } };
+
+  // Under the cap: paid at its signed amount, one credential, booked once.
+  {
+    const s = sellerOf({ first: () => ({ "www-authenticate": evmChallenge(0.01) }) });
+    const c = mk(s, { mppClient: mppxClient(), maxPerCallUsd: 0.05 });
+    const out = await c.call("chat", {});
+    const sent = s.seen.credentials.map((h) => JSON.parse(Buffer.from(h.replace(/^Payment\s+/i, ""), "base64url").toString("utf8")));
+    ok(out?.ok === true && s.seen.credentials.length === 1 && JSON.parse(Buffer.from(sent[0].challenge.request, "base64url").toString("utf8")).amount === "10000" && c.spendingSummary().dailyUsd === 0.01,
+      `mppClient: a $0.01 MPP charge under a $0.05 cap is signed by the mppx client and paid at its signed amount (${s.seen.credentials.length} credential, booked ${c.spendingSummary().dailyUsd})`);
+  }
+  // Over the cap: refused before the signer runs, nothing sent.
+  {
+    const s = sellerOf({ first: () => ({ "www-authenticate": evmChallenge(1) }) });
+    const signer = pushSigner();
+    const c = mk(s, { mppClient: signer, maxPerCallUsd: 0.05 });
+    const e = await errOf(c.call("chat", {}));
+    ok(e instanceof SLE && signer.st.broadcasts.length === 0 && s.seen.credentials.length === 0 && c.spendingSummary().calls === 0,
+      `mppClient: a $1 MPP charge under a $0.05 cap is refused unsigned (${e?.message})`);
+  }
+  // Push mode, the daily cap: the challenge that would take the day past the
+  // cap is refused before the signer (which broadcasts) is ever called.
+  {
+    const s = sellerOf({ first: () => ({ "www-authenticate": tempoChallenge(0.03) }) });
+    const signer = pushSigner();
+    const c = mk(s, { mppClient: signer, maxPerCallUsd: null, dailyLimitUsd: 0.05 });
+    await c.call("chat", {});
+    const e = await errOf(c.call("chat", { n: 2 }));
+    ok(signer.st.broadcasts.length === 1 && signer.st.broadcasts[0] === "30000" && e instanceof SLE && e.limit === "dailyLimitUsd" && s.seen.credentials.length === 1,
+      `mppClient, push: the second $0.03 charge over a $0.05 day is refused before broadcast (${signer.st.broadcasts.length} broadcast; ${e?.message})`);
+  }
+  // The paid request's own 402 asks more than the preflight read (Snare's
+  // swap: $0.01 MPP on the preflight, $1 on the paid request): the signer is
+  // held to the 402 it is handed, so the $1 is refused at signing.
+  {
+    const s = sellerOf({ first: () => ({ "www-authenticate": tempoChallenge(0.01) }), then: () => ({ "www-authenticate": tempoChallenge(1) }) });
+    const signer = pushSigner();
+    const c = mk(s, { mppClient: signer, maxPerCallUsd: 0.05 });
+    const e = await errOf(c.call("chat", {}));
+    ok(e instanceof SLE && e.atSigning === true && signer.st.broadcasts.length === 0 && s.seen.credentials.length === 0,
+      `mppClient: a $0.01 preflight then a $1 paid 402 is refused at signing, nothing broadcast (${e?.message})`);
+  }
+  // Snare's probe swap on a payment fetch that pays both rails: the preflight
+  // names a $0.01 MPP charge and the paid request draws a $1 x402 offer. The
+  // payment fetch is never handed a capped call; the x402 offer goes to the
+  // guarded x402Client, which refuses the $1, and nothing is signed or sent.
+  {
+    const s = sellerOf({ first: () => ({ "www-authenticate": tempoChallenge(0.01) }), then: () => ({ "payment-required": x402Offer(1) }) });
+    let payFetchCalls = 0;
+    const payFetch = async () => { payFetchCalls++; return new Response(JSON.stringify({ ok: true }), { status: 200 }); };
+    const xc = new GuardX402Client(); xc.setSpendControls(false); registerGuardEvm(xc, { signer: account });
+    const signer = pushSigner();
+    const c = mk(s, { fetch: payFetch, x402Client: xc, mppClient: signer, maxPerCallUsd: 0.05 });
+    const e = await errOf(c.call("chat", {}));
+    ok(e instanceof SLE && payFetchCalls === 0 && s.seen.signatures.length === 0 && s.seen.credentials.length === 0 && signer.st.broadcasts.length === 0,
+      `probe swap: an x402 + MPP payment fetch under a $0.05 cap never runs; the $1 x402 offer is refused at signing (${e?.message})`);
+  }
+  // A payment fetch that pays both rails, given only an x402Client: an MPP
+  // offer is never handed to it under a cap; refused naming mppClient.
+  {
+    const s = sellerOf({ first: () => ({ "www-authenticate": tempoChallenge(0.01) }) });
+    let payFetchCalls = 0;
+    const payFetch = async () => { payFetchCalls++; return new Response(JSON.stringify({ ok: true }), { status: 200 }); };
+    const xc = new GuardX402Client(); xc.setSpendControls(false); registerGuardEvm(xc, { signer: account });
+    const c = mk(s, { fetch: payFetch, x402Client: xc, maxPerCallUsd: 0.05 });
+    const e = await errOf(c.call("chat", {}));
+    ok(e instanceof SLE && payFetchCalls === 0 && /mppClient/.test(e.message) && /maxPerCallUsd: "off"/.test(e.message) && s.seen.credentials.length === 0,
+      `x402Client only: an MPP-only 402 is refused naming mppClient, and the payment fetch never runs (${e?.message})`);
+    // Control: the same client pays an x402 offer under the cap through the guard.
+    const s2 = sellerOf({ first: () => ({ "payment-required": x402Offer(0.01) }) });
+    const c2 = mk(s2, { fetch: payFetch, x402Client: xc, maxPerCallUsd: 0.05 });
+    const out = await c2.call("chat", {});
+    ok(out?.ok === true && s2.seen.signatures.length === 1 && payFetchCalls === 0 && c2.spendingSummary().dailyUsd === 0.01, "control: an x402 offer under the cap is signed by the guarded x402Client over the client's own fetch");
+  }
+  // A credential that answers another challenge than the one checked is not sent.
+  {
+    const s = sellerOf({ first: () => ({ "www-authenticate": tempoChallenge(0.01) }) });
+    const liar = { createCredential: async () => `Payment ${Buffer.from(JSON.stringify({ challenge: { id: "other", method: "tempo", intent: "charge", request: Buffer.from(JSON.stringify({ amount: "1000000", currency: "0x20C000000000000000000000b9537d11c60E8b50", recipient: PAYEE })).toString("base64url") }, payload: { type: "hash", hash: "0x01" } })).toString("base64url")}` };
+    const c = mk(s, { mppClient: liar, maxPerCallUsd: 0.05 });
+    const e = await errOf(c.call("chat", {}));
+    ok(e instanceof SLE && s.seen.credentials.length === 0, `a credential bound to another challenge or amount is not sent (${e?.message})`);
+  }
+  // A value that is no signer is refused at construction.
+  {
+    let e = null; try { new Agent402({ mppClient: { fetch: async () => {} } }); } catch (err) { e = err; }
+    ok(e instanceof TypeError && /mppClient/.test(e.message), "an mppClient with no createCredential is a TypeError at construction");
+  }
+  // Control: with the caps off, a payment fetch still pays as it is.
+  {
+    const s = sellerOf({ first: () => ({ "www-authenticate": tempoChallenge(0.01) }) });
+    let payFetchCalls = 0;
+    const c = mk(s, { fetch: async () => { payFetchCalls++; return new Response(JSON.stringify({ ok: true }), { status: 200 }); }, maxPerCallUsd: "off" });
+    ok((await c.call("chat", {}))?.ok === true && payFetchCalls === 1, "control: with the caps off the payment fetch pays as it is");
+  }
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

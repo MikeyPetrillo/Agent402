@@ -104,8 +104,8 @@ const stats = await a.call("text-stats", { text: md.markdown });
 
 // Wallet-only tools chain the same way through a payment-wrapped fetch.
 // Memory is keyed to the wallet that signs the x402 payment.
-// payFetch: an @x402/fetch-wrapped fetch (see the USDC tab on /quickstart).
-const paid = new Agent402({ fetch: payFetch });
+// payFetch: an @x402/fetch-wrapped fetch, payClient: the x402Client it wraps (see the USDC tab on /quickstart).
+const paid = new Agent402({ fetch: payFetch, x402Client: payClient });
 const page = await paid.call("extract", { url: "https://example.com" });
 await paid.call("memory-write", { key: "example-title", value: page.title });`, { html: true, style: "margin:0 0 36px" })}
 

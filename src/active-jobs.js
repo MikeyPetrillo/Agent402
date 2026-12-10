@@ -36,18 +36,33 @@ export function activeJobs(now = Date.now()) {
   return [...active.values()].sort((a, b) => a.at - b.at).map((j) => `${j.name} ${now - j.at}ms`);
 }
 
+// A job that started this long before a stall overlaps it because it runs
+// for a long time (a board scan of an hour, a crawl cycle waiting on reads),
+// not because its turn held the thread: it is named with LONG_RUNNING_MARK,
+// after the others, and the culprit lists leave it out (src/loop-lag.js).
+export const LONG_RUNNING_JOB_MS = 10 * 60_000;
+export const LONG_RUNNING_MARK = " (long-running)";
+
 /**
  * The job names that ran at any point in [fromMs, toMs]: those running now and
- * those that ended inside the window. Distinct names, running ones first.
+ * those that ended inside the window. Distinct names, running ones first; a
+ * job that started LONG_RUNNING_JOB_MS or more before the window is named
+ * with LONG_RUNNING_MARK, after every other.
  */
 export function jobsDuring(fromMs, toMs = Date.now()) {
-  const names = [];
-  const add = (n) => { if (!names.includes(n)) names.push(n); };
-  for (const j of [...active.values()].sort((a, b) => a.at - b.at)) if (j.at <= toMs) add(j.name);
+  const names = [], long = [];
+  const add = (j) => {
+    const into = j.at <= fromMs - LONG_RUNNING_JOB_MS ? long : names;
+    const n = into === long ? `${j.name}${LONG_RUNNING_MARK}` : j.name;
+    if (!into.includes(n)) into.push(n);
+  };
+  for (const j of [...active.values()].sort((a, b) => a.at - b.at)) if (j.at <= toMs) add(j);
   for (let i = ended.length - 1; i >= 0; i--) {
     const j = ended[i];
-    if (j.endedAt >= fromMs && j.at <= toMs) add(j.name);
+    if (j.endedAt >= fromMs && j.at <= toMs) add(j);
   }
+  // A name already listed as a job of this window is not listed again as long-running.
+  for (const n of long) if (!names.includes(n.slice(0, -LONG_RUNNING_MARK.length))) names.push(n);
   return names;
 }
 

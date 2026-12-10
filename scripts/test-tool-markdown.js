@@ -106,7 +106,15 @@ try {
   ok((await get("/tools/hash", MD, { "if-none-match": tag })).status === 304, "on the negotiated page too");
 
   // --- retired and unknown ----------------------------------------------------------
-  const retired = Object.keys(RETIRED_TOOLS).find((s) => !rows.some((x) => x.slug === s));
+  // The HTML page of a retired tool with a live replacement is a 301 to that
+  // page; one with none is the 410 page. The markdown copy is a 410 either way.
+  const live = (s) => !!s && rows.some((x) => x.slug === s);
+  const retired = Object.keys(RETIRED_TOOLS).find((s) => !live(s) && !live(RETIRED_TOOLS[s].replacement));
+  const moved = Object.keys(RETIRED_TOOLS).find((s) => !live(s) && live(RETIRED_TOOLS[s].replacement));
+  if (moved) {
+    const r = await get(`/tools/${moved}`, BROWSER);
+    ok(r.status === 301 && (r.headers.get("location") || "").endsWith(`/${RETIRED_TOOLS[moved].replacement}`), `a retired tool's page with a live replacement moves to it (${moved})`);
+  }
   if (!retired) ok(false, "a retired tool exists to test");
   else {
     const html = await get(`/tools/${retired}`, BROWSER);

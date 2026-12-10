@@ -501,6 +501,18 @@ export function mediaMarginTable() {
   rows.push({ tier: "image-animate", price: ANIMATE_PRICE, model: ANIMATE_COST_KEY, worst: animateWorstCaseUsd() });
   return rows;
 }
+/** The most one run of a fixed-price clip route can cost us (USD), for the
+ *  cheaper retry's floor (src/cheaper-retry.js): the dearest link the route
+ *  may walk, from the private table; null when no link's bound can be read. */
+export function clipRouteWorstUsd(slug) {
+  let worst = null;
+  const take = (v) => { if (Number.isFinite(v) && (worst === null || v > worst)) worst = v; };
+  if (IMAGE_TIERS[slug]) for (const link of tierLinks(IMAGE_TIERS[slug])) take(linkBounds(link)?.worstCaseUsd);
+  else if (slug === "v1-videos-clip" || slug === "image-animate-clip") {
+    for (const link of VIDEO_LINKS) take(videoLinkWorstUsd(link, { seconds: VIDEOS_DURATION_SECONDS, audio: false, firstFrame: slug === "image-animate-clip" }));
+  }
+  return worst;
+}
 export function withinMargin(price, worst) {
   return Math.round(worst * 1e6) <= Math.round(price * 1e6 * MARGIN);
 }

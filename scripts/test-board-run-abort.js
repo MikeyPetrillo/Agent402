@@ -109,7 +109,7 @@ const C = await import("../src/leaderboard-log-cache.js");
     throw new Error("unknown " + method);
   };
   const listPayTos = async () => new Map(P.map((p, i) => [p, new Set([`https://s${i}.example`])]));
-  const count = (snap, p) => snap.rows.find((r) => r.payTo === p)?.inboundTransfers;
+  const count = (snap, p) => snap.rows.find((r) => (r.payTo ?? r.sellerProvided?.payees?.[0]?.payTo) === p)?.inboundTransfers;
   const base = { listPayTos, rpc, creditFromTx, prime: () => {}, windowHours: 168 };
 
   await sol.refreshSolanaLeaderboard(base);

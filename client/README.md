@@ -10,8 +10,8 @@ A tiny buyer-side client for [Agent402](https://agent402.tools) (and any Agent40
 instance) - the buy side of [Agentic Finance](https://agent402.tools/agentic-finance),
 agents paying per request over x402 or MPP. **Resolve a task to a tool, then call it - with payment handled for
 you.** Free pure-CPU tools settle with a built-in proof-of-work (no wallet, zero
-dependencies); wallet-only tools settle via an x402- or MPP-wrapped fetch you
-provide, or through a prepaid credits key. Results are cached, and every
+dependencies); wallet-only tools settle through the `x402Client` and/or `mppClient` you
+provide (held to your spending caps, $5 per call by default), through your payment `fetch` alone with the caps off, or through a prepaid credits key. Results are cached, and every
 send carries an `Idempotency-Key` that is stable per client and per operation, so
 a retried lost response replays the paid answer on the credits and proof-of-work
 paths (the wallet path is different: see "Retries and double charges").
@@ -54,21 +54,26 @@ because every paid route on Agent402 carries both offers on the same 402:
 **Over MPP** (Machine Payments Protocol) with the [`mppx`](https://www.npmjs.com/package/mppx) client - USDC on Base/Celo (`evm`), or natively on Tempo (`tempo`):
 
 ```js
-import { Fetch, evm, tempo } from "mppx/client";
+import { Mppx, evm, tempo } from "mppx/client";
 import { privateKeyToAccount } from "viem/accounts";
 import { Agent402, normalizeEvmKey } from "agent402-client";
 
 const account = privateKeyToAccount(normalizeEvmKey(process.env.AGENT_KEY));
 // The evm method signs for the tokens you list: USDC on Base and on Celo.
-const mppFetch = Fetch.from({ methods: [tempo.charge({ account }), evm.charge({ account, currencies: [evm.assets.base.USDC, evm.assets.celo.USDC] })] });
+const mppClient = Mppx.create({ methods: [tempo.charge({ account }), evm.charge({ account, currencies: [evm.assets.base.USDC, evm.assets.celo.USDC] })], polyfill: false });
 
-const a = new Agent402({ fetch: mppFetch, maxPerCallUsd: 0.05 });
+// The client pays MPP itself with mppClient: it prices the 402's challenge and
+// checks it against every cap before mppClient signs (or, in push mode, broadcasts).
+const a = new Agent402({ mppClient, dailyLimitUsd: 2 });
 const verdict = await a.call("sql-guard", { sql: "UPDATE users SET plan = 'pro' WHERE id = 42" });
 ```
 
-The SDK's spending caps, reservations and caching apply identically on the MPP
-path (pinned by `scripts/test-client-mpp.js` in the parent repo, which buys
-through the SDK with a real mppx client).
+The SDK's reservations and caching apply identically on the MPP path (pinned
+by `scripts/test-client-mpp.js` in the parent repo, which buys through the SDK
+with a real mppx client). Under a cap the client hands `mppClient` exactly one
+challenge that fits what the caps leave, so the amount it signs is the amount
+checked, and a credential that names another challenge is not sent. Pass
+`x402Client` and `mppClient` together to pay either wire under the same caps.
 
 **Over x402** with [`@x402/fetch`](https://www.npmjs.com/package/@x402/fetch) - this snippet registers the EVM scheme, so it pays USDC on the EVM x402 chains; register the matching scheme package as well to pay on Solana, Stellar or Algorand:
 
@@ -83,6 +88,7 @@ const client = new x402Client();
 registerExactEvmScheme(client, { signer: privateKeyToAccount(normalizeEvmKey(process.env.AGENT_KEY)) });
 const payFetch = wrapFetchWithPayment(fetch, client);
 
+// Under a cap the client pays x402 itself with the client (payFetch is used with the caps off).
 const a = new Agent402({ fetch: payFetch, x402Client: client });
 const article = await a.call("extract", { url: "https://agent402.tools/guides/x402-in-5-minutes" });
 ```
@@ -366,7 +372,7 @@ whole API: `Agent402Options`, `CallOptions`, the error classes and the helpers.
 
 | Method | What |
 |---|---|
-| `new Agent402({ baseUrl?, fetch?, x402Client?, creditsKey?, gateway?, cache?, fetchImpl?, maxPerCallUsd?, dailyLimitUsd?, maxPerHostUsd?, maxTotalUsd?, payNetworks?, maxResponseBytes?, outputValidator?, respondAsync?, asyncTimeoutMs?, onProgress?, userAgent?, timeoutMs?, walletSigner? })` | `fetch` is your x402- or MPP-wrapped fetch for paid tools (optional); `walletSigner` is the signer of the EVM wallet that `fetch` pays from (a viem account: `address` and `signMessage`), whose address is sent as the `X-Agent402-Wallet` header on paid calls with a fresh `X-Agent402-Wallet-Proof` signed for that host and route, so a server that prices a returning wallet lower can quote it on that call (a Gateway signer that can sign a message is used when omitted; never sent on a free read); `x402Client` is the `@x402/core` client that `fetch` wraps, so the caps are enforced on the payment that is signed (see below); `payNetworks` (for example `["base"]`, the names `withNetworkPreference` takes) tells the caps which chains a pre-wrapped `fetch` without an `x402Client` pays on, so a call is counted at the dearest option on those chains (when none of a 402's options is on them, the dearest of all counts); `creditsKey` is a prepaid credits key (`a402_...`) used for paid tools when no `fetch` is given; `gateway` (`{ signer, networks?, verifyingContracts? }`) pays the Circle Gateway batched accept where a 402 offers one, from the signer's Gateway deposit (see above); `cache` (default `true`) memoizes deterministic results; `maxPerCallUsd` defaults to $5 (`0`, `"off"` or `null` turns it off) and the other three USD caps are optional, none set by default (see below); `maxResponseBytes` (default 32MB, `null` to disable) refuses an oversized response body before it is parsed; `outputValidator` binds a caller-supplied delivery check; `respondAsync` (default `"auto"`), `asyncTimeoutMs` (default 15 minutes) and `onProgress` control slow routes run as jobs (see above); `userAgent` (`"name/version"`) is a calling package's own product token, sent before `agent402-client/<version>` in the User-Agent; `timeoutMs` (default 120000, `null` to wait without one) abandons a request that has not answered with `RequestTimeoutError` |
+| `new Agent402({ baseUrl?, fetch?, x402Client?, mppClient?, creditsKey?, gateway?, cache?, fetchImpl?, maxPerCallUsd?, dailyLimitUsd?, maxPerHostUsd?, maxTotalUsd?, payNetworks?, maxResponseBytes?, outputValidator?, respondAsync?, asyncTimeoutMs?, onProgress?, userAgent?, timeoutMs?, walletSigner? })` | `fetch` is your x402- or MPP-wrapped fetch for paid tools (optional); `walletSigner` is the signer of the EVM wallet that `fetch` pays from (a viem account: `address` and `signMessage`), whose address is sent as the `X-Agent402-Wallet` header on paid calls with a fresh `X-Agent402-Wallet-Proof` signed for that host and route, so a server that prices a returning wallet lower can quote it on that call (a Gateway signer that can sign a message is used when omitted; never sent on a free read); `x402Client` is the `@x402/core` client, and `mppClient` an mppx client (or any signer with `createCredential(response)`): under a cap the client pays x402 and MPP itself with them, so the caps are enforced on the payment that is signed (see below); `payNetworks` is accepted for compatibility and not read (under a cap, a paid call needs `x402Client` and/or `mppClient`); `creditsKey` is a prepaid credits key (`a402_...`) used for paid tools when no `fetch` is given; `gateway` (`{ signer, networks?, verifyingContracts? }`) pays the Circle Gateway batched accept where a 402 offers one, from the signer's Gateway deposit (see above); `cache` (default `true`) memoizes deterministic results; `maxPerCallUsd` defaults to $5 (`0`, `"off"` or `null` turns it off) and the other three USD caps are optional, none set by default (see below); `maxResponseBytes` (default 32MB, `null` to disable) refuses an oversized response body before it is parsed; `outputValidator` binds a caller-supplied delivery check; `respondAsync` (default `"auto"`), `asyncTimeoutMs` (default 15 minutes) and `onProgress` control slow routes run as jobs (see above); `userAgent` (`"name/version"`) is a calling package's own product token, sent before `agent402-client/<version>` in the User-Agent; `timeoutMs` (default 120000, `null` to wait without one) abandons a request that has not answered with `RequestTimeoutError` |
 | `await a.find(task, { k = 5 })` | Resolve a task description to the best-matching tools on this host (route, price, schema, example) |
 | `await a.route(task, { k?, include?, network? })` | Cross-seller router: ranks eligible, routable seller rows from the host's current index; free and read-only; rows come back as the server wrote them and may carry server-reported `executeVia` |
 | `await a.findWorkflows(task, { k = 2 })` | Resolve a task to matching multi-tool workflow templates (skill packs) |
@@ -556,11 +562,18 @@ and the picked one is checked again just before it is signed. A refusal there is
 a `SpendingLimitError` with `atSigning: true`, and nothing is signed. The ledger
 books the amount actually signed.
 
-**The one advisory mode.** A pre-wrapped payment `fetch` given without its
-`x402Client` is the only mode where the caps are advisory: they are checked on
-an unpaid preflight of the `402`, before your wallet fetch runs, but not on the
-`402` that fetch then signs. The client logs a one-time warning when caps are
-set in this mode. The adapters built on this client (agent402-action-provider,
+**Under a cap your `fetch` is never handed a paid call.** Its own request
+draws its own `402`, which may name another amount than any `402` the client
+read, and an MPP push payment is broadcast before any header leaves. So under a
+cap the client pays itself, over its own fetch: an x402 offer through the
+`x402Client`, an MPP charge through the `mppClient`. A `402` it has no signer
+for is refused before anything is signed, with `reason` set to
+`"x402-client-required"`, `"mpp-client-required"` or
+`"payment-client-required"` (both) and a message that names exactly what to
+pass. Under a cap, a `fetch` that pays both wires, given only an `x402Client`,
+therefore pays no MPP charge. The default $5 per-call ceiling counts as a cap; turn the caps
+off (`maxPerCallUsd: "off"`) to pay through your `fetch` alone. The client
+logs a one-time warning when caps are set in this mode. The adapters built on this client (agent402-action-provider,
 agent402-actions-plugin) construct their own x402 client and pass it, so their
 caps hold at signing by default.
 
@@ -571,10 +584,7 @@ with their on-chain decimals), never from a decimals value the seller sends. An
 option in an asset outside the table cannot be priced. With the `x402Client`
 passed, the signing guard drops such an option before anything is signed, so
 it is skipped beside an option that can be priced and the call pays that one;
-the call is refused only when no option can be priced. With a pre-wrapped
-`fetch` and no `x402Client`, nothing stops the wallet from signing it, so a
-capped call is refused before the wallet runs when any option in the `402`
-cannot be priced. When a cap is set, the client preflights the `402` and checks the
+the call is refused only when no option can be priced. When a cap is set, the client preflights the `402` and checks the
 ceiling against the **larger** of the advertised price (from the seller's
 `/api/pricing`) and the amount the `402` quotes; if no `402` comes back
 (FREE_MODE) it checks the advertised price. Caps hold under **concurrency** too:
@@ -582,7 +592,7 @@ each call reserves its amount synchronously, so N simultaneous calls can't each
 pass against the same pre-commit total.
 
 - **Zero dependencies** for the free/proof-of-work path (uses `node:crypto`).
-- **Non-custodial:** paid settlement is your `@x402/fetch` / `mppx` fetch + wallet (or a prepaid credits key); this client never sees a private key.
+- **Non-custodial:** paid settlement is your `x402Client` / `mppClient` and wallet (or a prepaid credits key); this client never sees a private key.
 - MIT licensed. Part of [Agent402](https://github.com/MikeyPetrillo/Agent402).
 
 ## Pick the settlement chain (`withNetworkPreference`)

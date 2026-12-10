@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (64 scripts, one process each)
+# @step 1: Offline suites (65 scripts, one process each)
 # "Router Sybil resistance (M6 — Attack IV: per-seller diversity cap, metadata-injection listings dropped)"
 t node scripts/test-router-sybil.js
 # Data-kit tests (barcode-lookup, fx-rate, weather-forecast — live keyless APIs)
@@ -88,6 +88,7 @@ t node scripts/test-manifest-price-string.js
 t node scripts/test-payto-token-openapi.js
 # A path the seller's manifest took back leaves the index though a registry row or its OpenAPI carries it; failed, partial and empty reads withdraw nothing (offline)
 t node scripts/test-manifest-withdrawn-routes.js
+t node scripts/test-index-template-route-merge.js
 # Request/response contracts read through local OpenAPI $refs (FastAPI shape); external, dangling and cyclic refs stay partial (offline)
 t node scripts/test-openapi-local-refs.js
 # Uncached /api/find and /api/route computes are budgeted per client; the seller summary is memoized (boots a server)
@@ -154,7 +155,7 @@ t node scripts/test-operator-seed.js
 # "MPP self-registration probe hint (optional path/method: validated, probed, kept only on success, persisted with the seed - offline)"
 t node scripts/test-mpp-index-hint.js
 
-# @step 3: Offline suites (177 scripts, one process each)
+# @step 3: Offline suites (180 scripts, one process each)
 # Tollbooth CLI settles x402 + MPP from env (real CLI process vs stub facilitator; mppx + @x402/fetch buys settle once each; misconfig fails closed)
 t node scripts/test-tollbooth-cli.js
 # Tollbooth init: one command writes a 0600 config (fresh secret and admin token, refusals for a payTo without a facilitator and a root listing) that boots with --config (bots 402, browsers proxied free, the environment wins); a listed gate serves /.well-known/x402, answers the index probe and router 402, and the index's manifest reader lists it (real CLI process vs stub facilitator)
@@ -256,6 +257,7 @@ t node scripts/test-index-ndjson-warmstart.js
 # A large seller's entry splits into parts and assembles deep-equal; one changed part; shrink to one row; a mix of two saves refused (offline)
 t node scripts/test-index-parts.js
 t node scripts/test-stall-profiler.js
+t node scripts/test-crawl-pass-alloc.js
 t node scripts/test-offload-stalls.js
 # A registry-fallback crawl of a 77k-row seller takes its whole-list passes across turns (offline)
 t node scripts/test-fallback-crawl-turn.js
@@ -343,6 +345,11 @@ t node scripts/test-single-resource-manifest.js
 t node scripts/test-manifest-catalogue-payment.js
 # Manifest payment terms become seller payment fields (clean-room behavior test, offline)
 t node scripts/test-cleanroom-payment-fields.js
+# Seller text served as values we build, by structure: networks, contract field names and
+# body paths, a row's name, payee and currency decoding, MPP paths, the human board (offline)
+t node scripts/test-seller-text-structural.js
+# The serve rules' version moves with their sources, so the directory store rewrites old rows (offline)
+t node scripts/test-listing-serve-version.js
 # Submission slot release (30d dead, outage guard fails closed, settled sellers never released — offline)
 t node scripts/test-submission-release.js
 # Slot release: rowless submissions age out, each cycle logs the release outcome (offline)

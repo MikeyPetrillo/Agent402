@@ -2449,7 +2449,11 @@ const networkTools = [
     slug: "whois",
     category: "network",
     price: "$0.001",
-    description: "Domain WHOIS registration facts computed from the registry's RDAP record: registered, age in days, days to expiry, DNSSEC and transfer lock. The record's own fields read null. Lookups to each registry are paced and held to a daily limit.",
+    // What the answer leaves out is said in its first sentence (the record's
+    // own fields keep their keys and read null), so a buyer asking for the
+    // registrar or the expiry date knows before paying. No longer than the
+    // 402 listing's room (scripts/test-bazaar-listing-parity.js).
+    description: "WHOIS lookup: facts computed from a domain's RDAP record (registered, age in days, days to expiry, DNSSEC, transfer lock); registrar, dates, status and nameservers read as null. Lookups to each registry are paced and held to a daily limit.",
     tags: ["whois", "rdap", "domain", "registration"],
     discovery: {
       bodyType: "json",

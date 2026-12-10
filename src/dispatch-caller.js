@@ -18,6 +18,7 @@ import { identityPayerOf, paymentHeaderOf, freeModeOn } from "./payer.js";
 import { limiterKey } from "./rate-limit.js";
 import { chargeCancelledForClientGone, clientGoneBeforeFirstByte, clientGoneError } from "./hangup-settlement.js";
 import { responseOnce } from "./response-events.js";
+import { notChargedHere } from "./not-charged.js";
 
 const scope = new AsyncLocalStorage();
 /** The key every request-less call with no caller of its own shares, so its
@@ -54,6 +55,25 @@ function keysOf(req, withUnprovenAddress) {
   // cdnUnproven) has the edge's address, shared by every client behind it.
   if (req.ip && (withUnprovenAddress || req.cdnUnproven !== true)) keys.push(`ip:${limiterKey(String(req.ip))}`);
   return keys;
+}
+
+/** The wider networks a client address key (`ip:` and its limiterKey form:
+ *  an IPv6 address as its /64, an IPv4 address whole) belongs to, as keys of
+ *  their own: an IPv6 /64's /56 and /48, an IPv4 address's /24. One home or
+ *  site delegation spread over many addresses is then one party wherever a
+ *  share or a queue counts these keys beside the caller's own (the RDAP caller
+ *  share, src/tools/rdap-registry-limits.js; the video-join read places,
+ *  src/caller-places.js withNetworkKeys). [] for any other key. */
+export function networkGroupKeys(key) {
+  const k = typeof key === "string" ? key : "";
+  const v6 = /^ip:([0-9a-f]{1,4}):([0-9a-f]{1,4}):([0-9a-f]{1,4}):([0-9a-f]{1,4})::\/64$/i.exec(k);
+  if (v6) {
+    const [a, b, c] = [v6[1], v6[2], v6[3]].map((h) => parseInt(h, 16).toString(16));
+    return [`net:${a}:${b}:${c}:${(parseInt(v6[4], 16) & 0xff00).toString(16)}::/56`, `net:${a}:${b}:${c}::/48`];
+  }
+  const v4 = /^ip:(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.\d{1,3}$/.exec(k);
+  if (v4) return [`net:${v4[1]}.${v4[2]}.${v4[3]}.0/24`];
+  return [];
 }
 
 /** The key a per-caller concurrency cap counts one call under,
@@ -185,5 +205,22 @@ export function runAsCallerOf(req, fn) {
   // inside a paid call's scope is part of that paid call.
   const outer = scope.getStore();
   const unpaid = outer && outer !== IN_PROCESS_SCOPE && outer.unpaid === false ? false : isUnpaidRequest(req);
-  return scope.run(Object.freeze({ keys, capKey, onSettled, left, unpaid }), fn);
+  // The large-body gate's hook for bytes read on the request's behalf (a
+  // picture fetched from a URL the body names); a request that carries none
+  // keeps the enclosing dispatch's.
+  const ownReserve = typeof req.__largeBodyReserve === "function" ? req.__largeBodyReserve : null;
+  const reserve = ownReserve || (outer && outer !== IN_PROCESS_SCOPE ? outer.reserve || null : null);
+  return scope.run(Object.freeze({ keys, capKey, onSettled, left, unpaid, reserve }), fn);
+}
+
+/** Reserve `bytes` a handler is about to read on its caller's behalf (a
+ *  picture fetched from a URL) against the large-body gate's in-flight budget,
+ *  held until the request's response ends. Throws a 503 busy (retryable; a
+ *  caller reads it before its settle point) when they do not fit; a call
+ *  with no gate reservation (an in-process step, a body the gate does not
+ *  bound) reserves nothing. */
+export function reserveFetchedBytes(bytes) {
+  const reserve = scope.getStore()?.reserve;
+  if (typeof reserve !== "function" || reserve(bytes)) return;
+  throw Object.assign(new Error(`This host is reading other large pictures right now; retry in a few seconds.${notChargedHere()}`), { statusCode: 503, retryAfter: 5, buyerSafe: true });
 }
