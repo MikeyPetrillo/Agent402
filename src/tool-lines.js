@@ -17,7 +17,6 @@ export const TOOL_LINE_MAX_WORDS = 14;
 
 export const TOOL_LINES = Object.freeze({
   // web, memory, encoding, identifiers
-  "render": "Read a page as clean markdown, rendered in headless Chromium when it needs JavaScript.",
   "memory-read": "Read a stored value, or list the keys, in a wallet-scoped namespace.",
   "memory-incr": "Atomically increment or decrement a numeric key and return the new value.",
   "memory-cas": "Atomically write or release a key only if its current value matches.",
@@ -71,9 +70,7 @@ export const TOOL_LINES = Object.freeze({
   "gtin-validate": "Validate the GS1 check digit of a GTIN, EAN or UPC barcode number.",
   "password-strength": "Score a password: entropy bits, a rating and an estimated offline crack time.",
   // search, documents, media
-  "search": "Live web search: ranked results with title, URL, snippet and age as JSON.",
   "search-lite": "A quick web sample of up to five ranked results for a query.",
-  "search-news": "Live news search: ranked recent articles with source and publish time.",
   "search-images": "Search the web for images by text query, with image and source URLs.",
   "search-videos": "Live video search: ranked results with title, duration, creator and thumbnail.",
   "search-suggest": "Search autocomplete: query suggestions for a partial input.",
@@ -83,7 +80,6 @@ export const TOOL_LINES = Object.freeze({
   "pdf-summarize": "Fetch a PDF from a URL and return a concise AI-generated summary.",
   "second-opinion": "One answer from several AI models, saying where they disagreed.",
   "summarize": "A concise AI-generated summary of a web page or any text you send.",
-  "pdf-to-markdown": "Convert a PDF to clean markdown from its text layer.",
   "media-info": "Inspect an audio or video URL with ffprobe: container, duration and stream codecs.",
   "audio-convert": "Extract or convert the audio track of a media URL to MP3 with ffmpeg.",
   "audio-normalize": "Loudness-normalize audio or video to a target LUFS and return MP3.",
@@ -190,13 +186,11 @@ export const TOOL_LINES = Object.freeze({
   "edgar-13f-dataset-head": "A bounded head of one table in a Form 13F data set.",
   "stock-history": "Daily OHLCV bars for a US equity, each at least 24 hours old.",
   // crypto markets
-  "crypto-price": "Checked live crypto prices for one or many coins in any quote currency.",
   "crypto-history": "Return, volatility and drawdown statistics for a coin over the last N days.",
   "crypto-trending": "Trending coins over the last 24 hours, ranked by search activity.",
   "crypto-global": "Global crypto market snapshot: total cap, volume and BTC and ETH dominance.",
   "stablecoin-peg": "Live deviation from the $1 peg for the top USD stablecoins.",
   // network
-  "dns": "Resolve one common DNS record type for a domain.",
   "a2a-card-fetch": "Discover and fetch a site's A2A (Agent2Agent protocol) Agent Card.",
   "dns-lookup": "Resolve any DNS record type for a host.",
   "dns-propagation": "Resolve one DNS record against four public resolvers and surface divergences.",
@@ -228,7 +222,6 @@ export const TOOL_LINES = Object.freeze({
   // wallets, chains
   "wallet-balance": "Native coin balance plus every ERC-20 holding for a wallet address.",
   "token-metadata": "Resolve an ERC-20 contract address to its symbol, decimals, name and logo.",
-  "token-price": "Current USD spot price for an ERC-20 token by contract address and network.",
   "wallet-transactions": "A wallet's most recent asset transfers, incoming and outgoing, newest first.",
   "nft-metadata": "Metadata for a single NFT: title, description, images, traits and standard.",
   "gas-snapshot": "Live gas price snapshot for a chain: slow, standard and fast tiers.",
@@ -264,7 +257,6 @@ export const TOOL_LINES = Object.freeze({
   "eas-attestations": "List Ethereum Attestation Service attestations for an address.",
   "nft-collection": "NFT collection metadata by contract address on a supported EVM chain.",
   // weather
-  "weather-current": "Current weather conditions for any location on Earth.",
   "weather-daily": "Weather forecast by day for any location, up to 16 days.",
   "weather-hourly": "Hourly weather forecast for any location, up to 168 hours.",
   "weather-history": "Historical weather by day for any location and date range.",
@@ -364,7 +356,6 @@ export const TOOL_LINES = Object.freeze({
   "wallet-balances": "All token balances for any address in one call, on EVM chains and Solana.",
   "testnet-fund": "Fund any address with testnet USDC, ETH or SOL from a faucet.",
   "onramp-link": "Generate a single-use hosted onramp URL to fund a wallet by card.",
-  "onchain-sql": "Run read-only SQL against indexed, decoded Base blockchain data.",
   "onchain-sql-schema": "The table and column schema for the onchain-sql tool.",
   "my-usage": "Your own purchase history, keyed to the wallet that pays for the call.",
   "receipts": "Your own settled calls, one row per payment, in the shape finance systems post.",
@@ -379,7 +370,6 @@ export const TOOL_LINES = Object.freeze({
   "price-webhook": "Get a signed POST when the list price of a tool you watch changes.",
   // perpetuals, Solana
   "perp-markets": "Snapshot of every listed perpetual on Hyperliquid in one call.",
-  "perp-funding": "Current funding rate for one perpetual plus recent hourly prints and statistics.",
   "perp-funding-screener": "Rank perpetuals by funding rate, most positive and most negative.",
   "perp-klines": "OHLCV candles for one perpetual at intervals from one minute to one month.",
   "perp-orderbook": "Level-2 order book for one perpetual, with spread and cumulative depth.",
@@ -427,7 +417,6 @@ export const TOOL_LINES = Object.freeze({
   "token-price-history": "Look-back statistics for a token's USD price, by symbol or contract.",
   "wallet-transfers-multichain": "A wallet's token and native transfers on up to five EVM networks.",
   "token-top-traders": "Most active traders of a token by volume, from its pool swap logs.",
-  "wallet-positions": "An EVM wallet's positions on up to five chains, from our own chain reads.",
   "wallet-pnl": "Realized and unrealized profit and loss of an EVM wallet on one chain.",
   "llm-context": "Web search that returns ready-to-use grounding text instead of links.",
   // chain reads, checks, bundles
