@@ -320,7 +320,13 @@ const SOLAR_HISTORY_CREDIT = [...new Set(CLEARED_SATELLITE_SOURCES.map((s) => s.
 // A call no cleared source can answer is refused before any read and is not
 // charged: a 422 (never settled on any rail) whose reason field is the fixed
 // word (src/refusal-reason.js SOURCE_REFUSALS), with a next step.
-const SOLAR_COVERS = "This tool covers Europe, Africa, the Middle East, India and the Americas.";
+const SOLAR_COVERS = "This tool covers Europe, Africa, the Middle East, India and the Americas; Alaska and Hawaii are outside it.";
+const SOLAR_PLACES_FIX = "Ask for a place in Europe, Africa, the Middle East, India or the Americas outside Alaska and Hawaii.";
+// The 1983 climate record (CM SAF SARAH-3) stops at about 65N: a place farther
+// north in its longitudes (northern Scandinavia, northern Iceland) is read
+// from 2025 only, and its refusal says why.
+const SARAH_NORTH_NOTE = " The record from 1983 stops at about 65N; farther north, as in northern Scandinavia and northern Iceland, records start in 2025.";
+const pastClimateRecordNorth = (lat, lon) => lat > 65 && Math.abs(lon) <= 65;
 function solarRefusal(word, message, fix) {
   return Object.assign(bad(message, 422), { sourceRefusal: word, charged: false, fix });
 }
@@ -689,7 +695,7 @@ export const WEATHER_ENERGY_TOOLS = [
     category: "data",
     price: "$0.005",
     description:
-      `Satellite-measured solar resource for a past range of up to a year in Europe, Africa, the Middle East, India and the Americas: plane-of-array irradiation for your tilt and azimuth and the PV yield per kW peak by month, with the year's total and its best and worst months, for siting and finance. Read from EUMETSAT, DWD and NOAA geostationary satellite records; records reach back to 1983 over Europe and Africa and to 2025 or earlier elsewhere, and a place or range outside them answers 422 (reason source_not_cleared or out_of_record) with no read; an error answer is never settled on x402. By coordinates or place name. ${cacheNote("satellite")} ?place=Madrid&start=2024-01-01&end=2024-12-31. ${SOLAR_HISTORY_CREDIT} ${OPEN_METEO_ATTRIBUTION}`,
+      `Satellite-measured solar resource for a past range of up to a year in Europe, Africa, the Middle East, India and the Americas (Alaska and Hawaii are outside): plane-of-array irradiation for your tilt and azimuth and the PV yield per kW peak by month, with the year's total and its best and worst months, for siting and finance. Read from EUMETSAT and NOAA geostationary satellite records and a radiation product Deutscher Wetterdienst derives from them; records reach back to 1983 over Africa, the Middle East, Europe south of about 65N and South America east of 65W, and start in 2025 in northern Scandinavia, northern Iceland, India and the rest of the Americas, and a place or range outside them answers 422 (reason source_not_cleared or out_of_record) with no read; an error answer is never settled on x402. By coordinates or place name. ${cacheNote("satellite")} ?place=Madrid&start=2024-01-01&end=2024-12-31. ${SOLAR_HISTORY_CREDIT} ${OPEN_METEO_ATTRIBUTION}`,
     tags: ["weather", "solar", "pv", "satellite", "irradiance", "history", "siting"],
     discovery: {
       input: { lat: 40.4168, lon: -3.7038, start: "2024-01-01", end: "2024-12-31", tilt: 30 },
@@ -727,12 +733,12 @@ export const WEATHER_ENERGY_TOOLS = [
       // A place name was looked up (a read) before these refusals: they count too.
       if (loc.place && (!sources.length || !sourcesWithRecord(sources, start, end).length)) countSolarRefusedRead();
       if (!sources.length) {
-        if (barredSatelliteCovers(Number(loc.lat), Number(loc.lon))) throw solarRefusal("source_not_cleared", `The only satellite record over this place is one whose terms do not allow commercial use, so it is not read.${notChargedHere()} ${SOLAR_COVERS}`, "Ask for a place in Europe, Africa, the Middle East, India or the Americas.");
-        throw solarRefusal("out_of_record", `No satellite record this tool reads covers this place.${notChargedHere()} ${SOLAR_COVERS}`, "Ask for a place in Europe, Africa, the Middle East, India or the Americas.");
+        if (barredSatelliteCovers(Number(loc.lat), Number(loc.lon))) throw solarRefusal("source_not_cleared", `The only satellite record over this place is one whose terms do not allow commercial use, so it is not read.${notChargedHere()} ${SOLAR_COVERS}`, SOLAR_PLACES_FIX);
+        throw solarRefusal("out_of_record", `No satellite record this tool reads covers this place.${notChargedHere()} ${SOLAR_COVERS}`, SOLAR_PLACES_FIX);
       }
       if (!sourcesWithRecord(sources, start, end).length) {
         const first = sources.map((s) => s.since).sort()[0];
-        throw solarRefusal("out_of_record", `The satellite records this tool reads for this place begin in ${first.slice(0, 7)}, after this range.${notChargedHere()}`, `Ask for a range that ends on or after ${first}.`);
+        throw solarRefusal("out_of_record", `The satellite records this tool reads for this place begin in ${first.slice(0, 7)}, after this range.${pastClimateRecordNorth(Number(loc.lat), Number(loc.lon)) ? SARAH_NORTH_NOTE : ""}${notChargedHere()}`, `Ask for a range that ends on or after ${first}.`);
       }
       const params = new URLSearchParams({ latitude: loc.lat, longitude: loc.lon, hourly: "global_tilted_irradiance,is_day", tilt: sys.tilt, azimuth: sys.azimuth, start_date: start, end_date: end, timezone: "auto", models: sources.map((s) => s.model).join(",") });
       const data = await openMeteoJson("satellite", "/v1/archive", params);
@@ -747,7 +753,7 @@ export const WEATHER_ENERGY_TOOLS = [
       });
       const missing = [...byMonth.values()].reduce((a, r) => a + r.missing, 0);
       if (!months.length) countSolarRefusedRead();
-      if (!months.length) throw solarRefusal("out_of_record", `The satellite records this tool reads hold no irradiance for this place and range.${notChargedHere()}`, "Ask for a later range, or a place in Europe or Africa for years before 2025.");
+      if (!months.length) throw solarRefusal("out_of_record", `The satellite records this tool reads hold no irradiance for this place and range.${notChargedHere()}`, "Ask for a later range, or a place in Africa, the Middle East or Europe south of about 65N for years before 2025.");
       const tot = (k) => round(months.reduce((a, m) => a + m[k], 0), 1);
       const ranked = [...months].sort((a, b) => b.yieldKwhPerKwp - a.yieldKwhPerKwp);
       return {

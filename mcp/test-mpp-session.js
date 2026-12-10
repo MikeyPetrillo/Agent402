@@ -21,12 +21,19 @@
 //      every voucher signed is booked as spent at the close, so the caps bind;
 //   9. a close the seller acknowledges but the chain does not show: the rest
 //      of the deposit stays held against the caps, the receipts log reads the
-//      close pending, and it is released once the chain shows it closed.
+//      close pending, and it is released once the chain shows it closed;
+//  10. a crash: the server is killed (SIGKILL) with a channel open; the
+//      sessions file (0600) keeps it, and the next start closes it before its
+//      first payment and returns the unspent deposit;
+//  11. SIGTERM and SIGINT close the open channel before the process ends;
+//  12. a channel a stopped server left whose close the chain does not show:
+//      the next start holds the rest of the deposit against the caps and
+//      releases it only once the chain shows the channel closed.
 //
 //   node mcp/test-mpp-session.js   (also run by mcp/test.js)
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { mkdtempSync, rmSync, readFileSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createServer } from "node:http";
 import { Client } from "@modelcontextprotocol/client";
@@ -82,18 +89,19 @@ const PRICE = BigInt(offer.request.amount);
 const PAYEE = offer.request.recipient;
 const usd = (raw) => Number(raw) / 1e6;
 
-const connect = async (env) => {
-  const key = generatePrivateKey();
-  const dir = tmp();
+const connect = async (env, { key = generatePrivateKey(), dir = tmp() } = {}) => {
   const c = new Client({ name: "agent402-mcp-sessiontest", version: "0.0.0" });
-  await c.connect(new StdioClientTransport({
+  const transport = new StdioClientTransport({
     command: process.execPath, args: [INDEX], cwd: tmp(),
     env: { ...process.env, AGENT402_URL: SERVICE, AGENT_KEY: key, SOLANA_AGENT_KEY: "", AGENT402_CREDITS_KEY: "", AGENT402_BUDGET: "", AGENT402_MAX_PER_CALL: "off", AGENT402_MAX_USD_PER_DAY: "", AGENT402_MAX_USD_PER_MONTH: "", AGENT402_CONFIG_DIR: dir, AGENT402_TELEMETRY: "off", AGENT402_ALLOW_PRIVATE_URLS: "1", AGENT402_TEMPO_RPC_URL: rpc.url, AGENT402_OUTSIDE_SESSIONS: "prefer", AGENT402_OUTSIDE_AUTO_USD: "5", ...env },
-  }));
-  return { c, dir, wallet: privateKeyToAccount(key).address };
+  });
+  await c.connect(transport);
+  return { c, dir, key, transport, wallet: privateKeyToAccount(key).address };
 };
 const payFetch = async (c, url = SELLER_A) => JSON.parse(text(await c.callTool({ name: "pay.fetch", arguments: { url, method: "POST", body: BODY } })));
 const opens = () => chain.sent().filter((s) => s.fn === "open");
+const sessionRows = (dir) => { try { return JSON.parse(readFileSync(join(dir, "sessions.json"), "utf8")).channels; } catch { return null; } };
+const exited = (pid) => { try { process.kill(pid, 0); return false; } catch { return true; } };
 
 try {
   // 1) Open, three calls on one channel, closed when the deposit has no room.
@@ -203,6 +211,53 @@ try {
       console.log("sessions: control, the default takes another rail when one is offered ✓");
     } finally { await c.close().catch(() => {}); }
   }
+  // 10) A crash: the server is killed with a channel open. The sessions file
+  //     keeps the channel; the next start on the same config folder and wallet
+  //     closes it before its first payment, and the unspent deposit returns.
+  {
+    const cap = usd(PRICE * 5n);
+    const env = { AGENT402_OUTSIDE_MAX_PER_SELLER_DAY: String(cap) };
+    const first = await connect(env);
+    const a = await payFetch(first.c);
+    const id = a.session?.channelId;
+    ok(a.status === "paid" && a.session?.opened === true && chain.channel(id).deposit === PRICE * 5n, `a channel opened with a $${cap} deposit and one call served: ${JSON.stringify(a.session)}`);
+    const row = (sessionRows(first.dir) || []).find((r) => r.channelId === id);
+    ok(row && row.depositRaw === String(PRICE * 5n) && row.signedRaw === String(PRICE) && row.servedRaw === String(PRICE) && row.heldRaw === String(PRICE * 4n) && row.state === "open" && row.descriptor && !("authorization" in (row.headers || {})), `the sessions file keeps the open channel: id, deposit, highest voucher signed, held amount and descriptor (${JSON.stringify(row)?.slice(0, 300)})`);
+    if (process.platform !== "win32") ok((statSync(join(first.dir, "sessions.json")).mode & 0o777) === 0o600, "the sessions file is mode 0600");
+    const pid = first.transport.pid;
+    process.kill(pid, "SIGKILL");
+    ok(await until(() => exited(pid)), "the server is gone (SIGKILL)");
+    await sleep(300);
+    ok(chain.channel(id).deposit === PRICE * 5n, "control: the killed server closed nothing; the escrow still holds the deposit");
+    const second = await connect(env, { key: first.key, dir: first.dir });
+    try {
+      const b = await payFetch(second.c);
+      ok(chain.channel(id).deposit === 0n && chain.refundedTo(first.wallet) === PRICE * 4n, `the next start closed the left channel before its first payment, and the unspent deposit returned (${chain.refundedTo(first.wallet)})`);
+      const verdicts = receipts(first.dir).map((r) => `${r.verdict}:${r.transaction === id ? "old" : "new"}`);
+      const closedAt = verdicts.indexOf("channel-closed:old"), openedAt = verdicts.lastIndexOf("channel-opened:new");
+      ok(closedAt >= 0 && openedAt > closedAt, `the receipts log reads the old channel closed before the new one opened: ${verdicts.join(",")}`);
+      ok(b.status === "paid" && b.session?.opened === true && Math.abs(b.session.depositUsd - usd(PRICE * 4n)) < 1e-9, `the new channel's deposit is what the caps leave after the one call served (${JSON.stringify(b.session)})`);
+      ok(!(sessionRows(first.dir) || []).some((r) => r.channelId === id), "the closed channel's row is removed");
+      console.log("sessions: a killed server's channel is closed on the next start, before any payment ✓");
+    } finally { await second.c.close().catch(() => {}); }
+  }
+
+  // 11) SIGTERM and SIGINT close the open channel, then the process ends.
+  for (const sig of ["SIGTERM", "SIGINT"]) {
+    const cap = usd(PRICE * 5n);
+    const s = await connect({ AGENT402_OUTSIDE_MAX_PER_SELLER_DAY: String(cap) });
+    const a = await payFetch(s.c);
+    const id = a.session?.channelId;
+    ok(a.status === "paid" && chain.channel(id).deposit === PRICE * 5n, `${sig}: a channel is open`);
+    const pid = s.transport.pid;
+    process.kill(pid, sig);
+    ok(await until(() => exited(pid)), `${sig}: the server ends`);
+    ok(chain.channel(id).deposit === 0n && chain.refundedTo(s.wallet) === PRICE * 4n, `${sig}: the channel was closed first and the unspent deposit returned (${chain.refundedTo(s.wallet)})`);
+    ok(!(sessionRows(s.dir) || []).length, `${sig}: no channel is left in the sessions file`);
+    await s.c.close().catch(() => {});
+    console.log(`sessions: ${sig} closes the open channel ✓`);
+  }
+
   // 7) The credential guard: what was signed is decoded and held to the plan.
   {
     const { sessionClient, credentialProblem, canonicalEscrow } = await import("./mpp-session-pay.js");
@@ -314,6 +369,48 @@ try {
         ok(receipts(dir).some((r) => r.verdict === "channel-closed" && r.transaction === id), "the receipts log records the close once the chain shows it");
         console.log("sessions: a close the chain does not show keeps the remainder held until it does ✓");
       } finally { liar.swallowClose = false; await p.closeSessions().catch(() => {}); }
+    }
+
+    // 12) A stopped server's channel whose close the chain does not show: the
+    //     next start holds the rest of the deposit against the caps, refuses a
+    //     new channel while it is held, and releases it once the chain shows
+    //     the channel closed. In process; the first instance is left as a crash
+    //     leaves it (never closed).
+    {
+      liar.strip = false; liar.swallowClose = true; liar.captured = null; liar.held = null;
+      const { createPayAny } = await import("./pay-any.js");
+      const { OutsideCaps } = await import("./outside-caps.js");
+      const dir = tmp();
+      const cap = usd(PRICE * 4n);
+      const env = { AGENT402_ALLOW_PRIVATE_URLS: "1", AGENT402_TELEMETRY: "off", AGENT402_OUTSIDE_SESSIONS: "prefer", AGENT402_OUTSIDE_AUTO_USD: "5", AGENT402_OUTSIDE_MAX_PER_SELLER_DAY: String(cap), AGENT402_OUTSIDE_MAX_PER_DAY: String(cap), AGENT402_TEMPO_RPC_URL: rpc.url };
+      const account = privateKeyToAccount(generatePrivateKey());
+      const seller = { payTo: PAYEE, host: new URL(LIAR).host };
+      // `slow`: the wallet is read slowly (a keychain prompt), so the start's
+      // recovery is still running when the first payment is asked for.
+      const mk = (caps, slow = 0) => createPayAny({ base: SERVICE, fetchImpl: fetch, dir, env, caps, wallets: { evm: true, solana: false }, registerSchemes: async () => {}, generalAllowance: () => 100, sessions: { account: async () => { if (slow) await sleep(slow); return account; }, rpcUrl: rpc.url }, sessionIdleMs: 3_600_000, sessionCloseRecheckMs: 200 });
+      const p1 = mk(new OutsideCaps({ file: join(dir, "spend.json"), env }));
+      const a = await p1.payFetch({ url: LIAR, method: "POST", body: BODY });
+      const id = a.session?.channelId;
+      ok(a.status === "paid" && a.session?.opened === true && chain.channel(id).deposit === PRICE * 4n, `a channel on a $${cap} deposit with one call served: ${JSON.stringify(a.session)}`);
+      for (const ch of p1._channels.values()) clearTimeout(ch.timer); // the crash: p1 never closes
+      const caps2 = new OutsideCaps({ file: join(dir, "spend.json"), env });
+      ok(Math.abs(caps2.leftFor(seller) - usd(PRICE * 3n)) < 1e-9, `control: a fresh process's caps alone see only the call served (left ${caps2.leftFor(seller)})`);
+      const p2 = mk(caps2, 1500);
+      try {
+        // The first payment is asked for at once, before the start's recovery
+        // is awaited here: it waits for the left channel to be held and closed.
+        const n = opens().length;
+        const r = await p2.payFetch({ url: LIAR, method: "POST", body: BODY });
+        ok(r.status === "refused" && /less than one call/.test(r.message || "") && opens().length === n, `a payment asked for at once is refused while the left remainder is held, and opens nothing: ${r.message}`);
+        await p2._recovered?.();
+        ok(Math.abs(caps2.leftFor(seller)) < 1e-9, `the next start holds the rest of the left deposit against the caps (left ${caps2.leftFor(seller)})`);
+        ok((sessionRows(dir) || []).some((r) => r.channelId === id && r.state === "close-pending"), "its close is sent and, with the chain showing the channel open, kept pending in the sessions file");
+        const status = await flushClose();
+        ok(status >= 200 && status < 300 && await until(() => chain.channel(id).deposit === 0n), `the seller's close reaches the chain (${status})`);
+        ok(await until(() => Math.abs(caps2.leftFor(seller) - usd(PRICE * 3n)) < 1e-9), `once the chain shows it closed, the rest is released (left ${caps2.leftFor(seller)})`);
+        ok(await until(() => !(sessionRows(dir) || []).some((r) => r.channelId === id)), "and its row is removed from the sessions file");
+        console.log("sessions: a left channel's remainder stays held until the chain shows it closed ✓");
+      } finally { liar.swallowClose = false; await p2.closeSessions().catch(() => {}); }
     }
   } finally { proxy.close(); }
 } finally {

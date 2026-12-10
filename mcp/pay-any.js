@@ -54,7 +54,9 @@ import { appendReceipt, readReceipts, loggedPath } from "./receipt-log.js";
 import { installId } from "./install-id.js";
 import { LINK_ENV } from "./link-pay.js";
 import { readMppChallenges, isSession, tempoOption, cardOption, tempoCredentialProblem, mppReceiptOf, CARD_NETWORK, TEMPO_CAIP2 } from "./mpp-pay.js";
-import { sessionOption, sessionChallengeProblem, sessionMode, canonicalEscrow, depositFor, sessionClient, credentialProblem, readChannelState, toUsd, toRaw, SESSION_LIFETIME_MS, SESSION_IDLE_MS, SESSION_MODE_ENV } from "./mpp-session-pay.js";
+import { sessionOption, sessionChallengeProblem, sessionMode, canonicalEscrow, depositFor, sessionClient, credentialProblem, readChannelState, toUsd, toRaw, SESSION_LIFETIME_MS, SESSION_IDLE_MS, SESSION_MODE_ENV, createSessionStore } from "./mpp-session-pay.js";
+import { lockFile } from "./spend-ledger.js";
+import { ensureConfigDir } from "./config-dir.js";
 
 export const QUOTE_TTL_MS = 120_000;
 export const ANSWER_MAX_BYTES = 1_000_000;
@@ -405,6 +407,8 @@ export function createPayAny(d) {
     }
     const problem = await urlProblem(u);
     if (problem) return refused("url-refused", `Not fetched: ${problem}.`);
+    // Channels a stopped server left are held and closed before any payment.
+    await afterRecovery();
     const req = requestOf(args);
     if (req.problem) return refused("bad-request", req.problem);
     const url = u.href;
@@ -643,6 +647,76 @@ export function createPayAny(d) {
   const sessionView = (ch) => ({ channelId: ch.channelId, depositUsd: toUsd(ch.depositRaw), perCallUsd: toUsd(ch.priceRaw), servedUsd: toUsd(ch.servedRaw), leftUsd: toUsd(ch.depositRaw - ch.signedRaw), calls: ch.calls });
   const sessionRefused = (reason, message, view) => refused(reason, message, { wire: "mpp", intent: "session", ...view });
 
+  // Every channel is kept on disk (./mpp-session-pay.js, createSessionStore)
+  // from before its opening credential leaves this process until the chain
+  // shows it closed. A write that fails is named once on stderr; the channel
+  // still runs, held in this process.
+  const store = d.sessionStore !== undefined ? d.sessionStore : (d.dir && d.sessions ? createSessionStore({ dir: d.dir, lock: lockFile, ensureDir: ensureConfigDir, warn: (m) => console.error(`[agent402-mcp] ${m}`) }) : null);
+  let storeWarned = false;
+  const keep = async (fn) => {
+    if (!store) return;
+    try { await fn(); } catch (e) { if (!storeWarned) { storeWarned = true; console.error(`[agent402-mcp] the open-channel file could not be written (${String(e?.message || e).slice(0, 160)}); open channels are kept in this process only`); } }
+  };
+  const persist = (ch) => keep(() => store.put(ch));
+  const forget = (ch) => keep(() => store.remove(ch.key));
+
+  /** A hold on the package's own caps that is not checked: a deposit a
+   *  stopped server left in an open channel. */
+  function restoreGeneral(usd) {
+    if (d.restoreGeneral) return d.restoreGeneral(usd);
+    const h = { usd };
+    localHolds.add(h);
+    return { release: () => { localHolds.delete(h); }, shrink: (by) => { h.usd = Math.max(0, Number((h.usd - by).toFixed(9))); } };
+  }
+
+  // On start: the channels a stopped server left for this wallet. Their held
+  // amount is held again against the caps before anything else, then each is
+  // closed (or its close confirmed on chain). A payment waits for both
+  // (payFetch); a close that is not confirmed keeps its hold and is read again
+  // on a timer, and on the next start while the row stays.
+  let holdsRestored = null, recovered = null;
+  function recoverSessions() {
+    if (recovered) return recovered;
+    let restoredOk;
+    holdsRestored = new Promise((r) => { restoredOk = r; });
+    recovered = (async () => {
+      let rows = [];
+      try {
+        const payer = (await d.sessions.account())?.address;
+        if (payer) rows = await store.adopt(payer);
+      } catch { rows = []; }
+      const left = [];
+      for (const r of rows) {
+        const heldUsd = toUsd(r.heldRaw);
+        const capsHold = !r.own && heldUsd > 0 ? d.caps.restore(heldUsd, { payTo: r.recipient, host: r.host }).hold : null;
+        const general = restoreGeneral(heldUsd);
+        left.push({
+          key: r.key, payer: r.payer, origin: r.origin, url: r.url, req: { method: r.method, headers: r.headers || {}, body: r.body ?? undefined },
+          host: r.host, escrow: r.escrow, own: Boolean(r.own), recipient: r.recipient, priceRaw: r.priceRaw, depositRaw: r.depositRaw,
+          signedRaw: r.signedRaw, servedRaw: r.servedRaw, calls: 0, openedAt: Number(r.openedAt) || 0, client: null, descriptor: r.descriptor || null,
+          capsHold, general, channelId: r.channelId || null, closing: true, closed: false, closePending: false, atRiskBooked: Boolean(r.atRiskBooked), recovered: true, recheck: null, timer: null,
+        });
+      }
+      restoredOk();
+      for (const ch of left) {
+        try {
+          ch.client = await sessionClient({ account: await d.sessions.account(), rpcUrl: d.sessions.rpcUrl, recipient: ch.recipient, maxDepositRaw: ch.depositRaw, maxAtomicRaw: ch.priceRaw, escrow: ch.escrow });
+        } catch { ch.client = null; }
+        await withChannelLock(ch.origin, () => closeChannel(ch, "recovered")).catch(() => {});
+      }
+    })().catch(() => { restoredOk?.(); });
+    return recovered;
+  }
+  if (store && d.sessions) recoverSessions();
+  /** Before a payment: the held amounts are back (always awaited), and the
+   *  closes are sent (awaited up to sessionRecoveryWaitMs). */
+  async function afterRecovery() {
+    if (!recovered) return;
+    await holdsRestored;
+    const wait = d.sessionRecoveryWaitMs ?? 30_000;
+    let t; await Promise.race([recovered, new Promise((r) => { t = setTimeout(r, wait); t.unref?.(); })]); clearTimeout(t);
+  }
+
   /** A fresh session challenge from the seller (for a close). */
   async function freshSessionChallenge(ch) {
     const r = await send(ch.url, ch.req);
@@ -665,7 +739,8 @@ export function createPayAny(d) {
     try {
       const challenge = await freshSessionChallenge(ch);
       if (challenge) {
-        const credential = await ch.client.credential(challenge, { action: "close", channelId: ch.channelId, descriptor: ch.client.entry()?.descriptor, cumulativeAmountRaw: String(ch.servedRaw) });
+        if (!ch.client) throw new Error("no session signer");
+        const credential = await ch.client.credential(challenge, { action: "close", channelId: ch.channelId, descriptor: ch.client.entry()?.descriptor || ch.descriptor || undefined, cumulativeAmountRaw: String(ch.servedRaw) });
         const problem = await credentialProblem(credential, { action: "close", channelId: ch.channelId, cumulativeRaw: ch.servedRaw });
         if (!problem) {
           const r = await d.fetchImpl(ch.url, { method: "POST", headers: { "user-agent": ch.req.headers["user-agent"], authorization: credential }, redirect: "manual" });
@@ -677,7 +752,8 @@ export function createPayAny(d) {
       }
     } catch { /* the chain read below decides */ }
     // Signed past what was served: the seller may collect it, so it is spent.
-    const atRisk = ch.signedRaw - ch.servedRaw;
+    const atRisk = ch.atRiskBooked ? 0n : ch.signedRaw - ch.servedRaw;
+    ch.atRiskBooked = true;
     if (atRisk > 0n) {
       const usd = toUsd(atRisk);
       d.onSpent?.(usd);
@@ -689,6 +765,7 @@ export function createPayAny(d) {
     if (channels.get(ch.origin) === ch) channels.delete(ch.origin);
     const line = { host: ch.host, path: loggedPath(ch.url), payTo: ch.recipient, network: TEMPO_CAIP2, amount: String(ch.signedRaw), usd: toUsd(ch.signedRaw), status };
     ch.closeLine = line;
+    await persist(ch);
     const confirmed = await confirmClosed(ch);
     if (!confirmed) {
       appendReceipt(d.dir, { ...line, transaction: reference || ch.channelId, verdict: "channel-close-pending" });
@@ -709,6 +786,7 @@ export function createPayAny(d) {
     if (ch.capsHold) d.caps.finish(ch.capsHold, { spent: false });
     ch.general?.release?.();
     pendingCloses.delete(ch);
+    await forget(ch);
     return true;
   }
 
@@ -810,7 +888,7 @@ export function createPayAny(d) {
       }
       let payload = null;
       try { const { Credential } = await import("mppx"); payload = Credential.deserialize(String(credential)).payload; } catch { payload = null; }
-      ch = { origin, url, req, host, escrow, own, recipient: chosen.payTo, priceRaw, depositRaw, signedRaw: 0n, servedRaw: 0n, calls: 0, openedAt: now(), client, capsHold, general: general2, channelId: null, closing: false, closed: false, closePending: false, recheck: null, timer: null };
+      ch = { key: randomBytes(12).toString("hex"), payer: (await d.sessions.account())?.address || null, origin, url, req, host, escrow, own, recipient: chosen.payTo, priceRaw, depositRaw, signedRaw: 0n, servedRaw: 0n, calls: 0, openedAt: now(), client, capsHold, general: general2, channelId: null, closing: false, closed: false, closePending: false, atRiskBooked: false, recheck: null, timer: null };
       ch.channelId = client.entry()?.channelId || payload?.channelId || null;
       channels.set(origin, ch);
       opened = true;
@@ -827,10 +905,13 @@ export function createPayAny(d) {
     // What the credential signs up to (a voucher's cumulative total).
     let cumulative = ch.signedRaw + priceRaw;
     try { const { Credential } = await import("mppx"); const c = Credential.deserialize(String(credential)).payload?.cumulativeAmount; if (/^[0-9]{1,30}$/.test(String(c ?? ""))) cumulative = BigInt(String(c)); } catch { /* the planned total */ }
-    let res = null, answer = null;
-    try { res = await send(url, req, { authorization: credential }); answer = await readBody(res); } catch { res = null; }
+    // Written before the credential leaves this process: a server stopped
+    // after this point leaves the highest total signed on disk.
     ch.signedRaw = cumulative > ch.signedRaw ? cumulative : ch.signedRaw;
     ch.url = url; ch.req = req;
+    await persist(ch);
+    let res = null, answer = null;
+    try { res = await send(url, req, { authorization: credential }); answer = await readBody(res); } catch { res = null; }
     const rc = res ? await mppReceiptOf(res) : null;
     const ok2xx = res && res.status >= 200 && res.status < 300;
     const served = Boolean(ok2xx && rc && rc.success);
@@ -840,6 +921,7 @@ export function createPayAny(d) {
       d.onSpent?.(priceUsd);
       ch.general.shrink?.(priceUsd);
       if (ch.capsHold) d.caps.spendFrom(ch.capsHold, priceUsd);
+      await persist(ch);
     }
     if (opened) {
       if (!res) {
@@ -876,5 +958,5 @@ export function createPayAny(d) {
     return { receipts: readReceipts(d.dir, { limit: args.limit }), file: "receipts.jsonl", note: "Kept on this computer only; nothing in it is sent anywhere." };
   }
 
-  return { payFetch, receipts, closeSessions, _quotes: quotes, _linkRequests: linkRequests, _channels: channels };
+  return { payFetch, receipts, closeSessions, _quotes: quotes, _linkRequests: linkRequests, _channels: channels, _recovered: () => recovered, _pendingCloses: pendingCloses };
 }

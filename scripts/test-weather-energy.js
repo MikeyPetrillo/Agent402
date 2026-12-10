@@ -235,6 +235,26 @@ const dates = (start, n) => Array.from({ length: n }, (_, k) => day(Date.parse(`
     const early = await errOf(() => tool("solar-history").handler({ lat, lon, start: "2024-01-01", end: "2024-12-31" }));
     ok(fetched.length === 0 && refusedWith(early, "out_of_record") && /begin in 2025/.test(early.message), `solar-history: a ${name} range before its sources' records makes no read and is refused uncharged (out_of_record)`);
   }
+  // Coverage copy says what is true (devil S3, N4): Alaska and Hawaii are
+  // outside the Americas this tool covers, and its refusals there say so; the
+  // 1983 climate record stops at about 65N, so a place farther north (Tromso)
+  // starts in 2025 and its refusal says why; DWD is credited as a product
+  // source, never named a satellite operator.
+  for (const [lat, lon, name] of [[61.2, -149.9, "Anchorage"], [21.3, -157.85, "Honolulu"]]) {
+    fetched.length = 0;
+    const out = await errOf(() => tool("solar-history").handler({ lat, lon, start: "2025-06-01", end: "2025-06-30" }));
+    const said = `${out?.message} ${toolErrorFields(out).fix}`;
+    ok(/Alaska and Hawaii/.test(out?.message) && /Alaska and Hawaii/.test(toolErrorFields(out).fix) && !/India and the Americas\./.test(said) && !/India or the Americas\./.test(said), `solar-history: the ${name} refusal says Alaska and Hawaii are outside (${said})`);
+  }
+  {
+    fetched.length = 0;
+    const north = await errOf(() => tool("solar-history").handler({ lat: 69.65, lon: 18.96, start: "2024-01-01", end: "2024-12-31" }));
+    ok(fetched.length === 0 && refusedWith(north, "out_of_record") && /begin in 2025/.test(north.message) && /65N/.test(north.message), `solar-history: a Tromso range before 2025 is refused out_of_record and says the 1983 record stops at about 65N (${north?.message})`);
+    const madridEarly = S.satelliteSourcesFor(40.42, -3.7).some((s) => s.since === "1983-01-01");
+    ok(madridEarly && !S.satelliteSourcesFor(69.65, 18.96).some((s) => s.since < "2025-01-01"), "control: Madrid has the 1983 record and Tromso does not");
+    const d = tool("solar-history").description;
+    ok(/Alaska and Hawaii/.test(d) && /65N/.test(d) && /northern Scandinavia/.test(d) && !/EUMETSAT, DWD and NOAA geostationary/.test(d) && !/back to 1983 over Europe and Africa/.test(d), "solar-history: the description scopes Alaska and Hawaii, the 65N line, and names DWD as a product source");
+  }
   // A read that comes back with no irradiance at all is refused uncharged too.
   reply = () => json({ hourly: { time: ["2025-06-01T12:00"], global_tilted_irradiance: [null] } });
   const none = await errOf(() => tool("solar-history").handler({ lat: 33.45, lon: -112.07, start: "2025-06-01", end: "2025-06-01" }));
