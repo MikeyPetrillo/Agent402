@@ -21,7 +21,8 @@
 // document reaches us through JSON.parse it is a tree, so with no ref
 // resolution there is no cycle to defend against and no visited-set to get
 // wrong. The bound is depth and breadth alone.
-import { safeName, safeBodyPath, pathDirects } from "./field-name.js";
+import { storableName, storableBodyPath, safeBodyPath } from "./field-name.js";
+import { sellerProvided } from "./listing-text.js";
 
 export const UNSUPPORTED = new Set([
   "$ref", "$dynamicRef", "allOf", "anyOf", "oneOf", "not",
@@ -87,12 +88,11 @@ function requiredPaths(schema, prefix = "", depth = 0, out = [], state = { trunc
     if (!name || name.length > MAX_FIELD_CHARS) continue;
     const child = props[name];
     if (!isRecord(child)) continue;          // required but undescribed: not a guarantee we can name
-    // A field name is seller text: published by the request contract's own
-    // rule (safeName), and a path whose names read as a directive together is
-    // none; neither is descended into.
-    if (!safeName(name)) continue;
+    // A field name is seller text: kept when it fits the identifier charset
+    // (storableName), and served visibly or in the sellerProvided envelope by
+    // the field-name rule on the way out (unpackResponseContract).
+    if (!storableName(name)) continue;
     const path = prefix ? `${prefix}.${name}` : name;
-    if (pathDirects(path.split("."))) continue;
     out.push(path);
     if (typesOf(child).has("object")) requiredPaths(child, path, depth + 1, out, state);
   }
@@ -165,14 +165,24 @@ export function unpackResponseContract(t) {
   if (UNPACKED.has(v)) return UNPACKED.get(v);
   const [state, successVariants, jsonSchemas, guaranteedPaths] = v;
   if (state !== "declared" && state !== "partial") return null;
-  const paths = Object.freeze((Array.isArray(guaranteedPaths) ? guaranteedPaths : []).slice(0, MAX_PATHS)
-    .filter((p) => typeof p === "string" && p.length <= MAX_PATH_CHARS && safeBodyPath(p)));
+  // A stored path is served visibly when every name in it is data-shaped
+  // (safeBodyPath, src/field-name.js); any other stored path is served in the
+  // contract's sellerProvided envelope, and counted, never dropped.
+  const shown = [], moved = [];
+  for (const p of (Array.isArray(guaranteedPaths) ? guaranteedPaths : []).slice(0, MAX_PATHS)) {
+    if (typeof p !== "string" || p.length > MAX_PATH_CHARS || !storableBodyPath(p)) continue;
+    (safeBodyPath(p) ? shown : moved).push(p);
+  }
+  const env = moved.length ? sellerProvided({ fields: moved }) : null;
+  if (env && Array.isArray(env.fields)) Object.freeze(env.fields);
   const c = Object.freeze({
     state,
     source: "seller_openapi",
     successVariants: Number(successVariants) || 0,
     jsonSchemas: Number(jsonSchemas) || 0,
-    guaranteedPaths: paths,
+    guaranteedPaths: Object.freeze(shown),
+    ...(moved.length ? { fieldsInSellerProvided: moved.length } : {}),
+    ...(env ? { sellerProvided: env } : {}),
     runtimeVerified: false,
   });
   UNPACKED.set(v, c);
