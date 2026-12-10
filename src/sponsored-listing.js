@@ -488,7 +488,7 @@ export async function claimSponsoredFirstCall(req, res, def, { store, synthetic 
     };
     attachGrant(req, res, a, {
       field: OFFER_BODY_FIELD,
-      value: { granted: true, charged: false, kind: OFFER_KIND, label: AD_LABEL, campaign: got.campaign, sponsor: got.sponsor.name, note: `First call to this tool from this wallet, paid for by ${got.sponsor.name} (an ad). The payment was verified and not settled; nothing was charged.` },
+      value: { granted: true, charged: false, kind: OFFER_KIND, label: AD_LABEL, campaign: got.campaign, sponsor: got.sponsor.name, note: `First call to this tool from this wallet, paid for by ${got.sponsor.name} (an ad). The payment was verified and never settled: this call is free.` },
     });
     return a;
   } catch { return null; }
