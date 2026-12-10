@@ -583,6 +583,18 @@ Loaded when an index, discovery, router or buyer file is read.
   the envelope only; docs and provider records serve their allowlisted field names only. An MCP text answer that
   quotes seller text is `SELLER_DATA_LEAD` and the JSON in one fence (`fencedSellerData`); the decide prompts
   quote listings through `listingsBlock` (angle brackets escaped). `scripts/test-seller-provided-envelope.js`.
+- **Seller values by structure:** a value a row serves that the seller chose is kept by its shape, never a
+  phrase list. A field name (request and response contracts, MPP path segments) passes the identifier rule
+  (`identifierNameOk`, `src/listing-text.js`; `safeName` and `safeBodyPath`, `src/field-name.js`): the
+  charset, at most `IDENTIFIER_MAX_WORDS` words, no host, and closed directive word lists by position; a
+  dotted path and a URL path are also read whole. A network is servable (`servableNetwork`) only as a known
+  chain, a CAIP-2 id, an Algorand genesis hash, a chain id or a short slug. A payee or currency address
+  must decode (`src/payee-address.js`: Solana 32 bytes, Algorand and Stellar checksums). A row's name is
+  never a path the rule refused (`neutralToolName`: rebuilt from its neutral segments, else the method). A
+  crawl-only leaderboard wallet is named by its wallet. The state database's directory hashes each origin
+  with `LISTING_SERVE_VERSION` (`src/listing-serve-version.js`, pinned to its sources by
+  `scripts/test-listing-serve-version.js`), so a rule change rewrites every stored column once.
+  `scripts/test-seller-text-structural.js`.
 - **Per-tool reliability:** `src/tool-reliability.js` serves `/api/reliability/tools`: per catalog
   route over `TOOL_RELIABILITY_WINDOW_HOURS` (168), a measured share once a route has
   `TOOL_RELIABILITY_MIN_SAMPLE` (20) calls, else "not enough data"; never a call count or a ranking
