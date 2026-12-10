@@ -56,6 +56,9 @@ for (const name of WALLET_CHAIN_NAMES) {
   ok(/^0x[0-9a-f]{40}$/.test(rec.aaveAddressesProvider || ""), `${name}: the Aave v3 pool answered ADDRESSES_PROVIDER()`);
   ok(rec.positionManagerFactory === c.v3Factory, `${name}: the position manager's factory() is the listed factory`);
   ok(/^0x[0-9a-f]{40}$/.test(rec.wrappedNativeUsdcPool500 || "") && !/^0x0{40}$/.test(rec.wrappedNativeUsdcPool500), `${name}: the factory knows a wrapped-native/USDC pool`);
+  // Compound v3: the listed market answered baseToken() with the listed base token, a listed 6-decimal token.
+  ok(rec.comet === c.compoundV3.comet && rec.cometBaseToken === c.compoundV3.baseToken && rec.cometDecimals === 6, `${name}: the Compound v3 market ${c.compoundV3.comet} answered baseToken() ${rec.cometBaseToken}`);
+  ok(c.tokens.some((t) => t.address === c.compoundV3.baseToken && t.decimals === 6), `${name}: the Compound v3 base token is a listed 6-decimal token`);
 }
 
 // ---- lanes ------------------------------------------------------------------
@@ -73,7 +76,7 @@ ok(walletRpcLanes("ethereum", {}).length === 0 && walletRpcLanes("optimism", {})
 ok(countingRpc("ethereum", { env: {} }) === null, "a chain with no lane has no rpc");
 
 // ---- the model chain ----------------------------------------------------------
-const ALL_ABI = [...ABI.multicall, ...ABI.erc20, ...ABI.factory, ...ABI.pool, ...ABI.aave, ...ABI.npm.filter((f) => f.name !== "balanceOf")];
+const ALL_ABI = [...ABI.multicall, ...ABI.erc20, ...ABI.factory, ...ABI.pool, ...ABI.aave, ...ABI.npm.filter((f) => f.name !== "balanceOf"), ...ABI.comet.filter((f) => f.name !== "balanceOf")];
 const isqrt = (n) => { if (n < 2n) return n; let x = n, y = (x + 1n) / 2n; while (y < x) { x = y; y = (x + n / x) / 2n; } return x; };
 /** sqrtPriceX96 for `price` (quote per base, whole units) with base as token0 or token1. */
 function sqrtFor(price, baseDec, quoteDec, baseIsToken0) {
@@ -127,6 +130,9 @@ function modelChain({ state, logs = [], seen = [], logError = null, failChain = 
       if (fn === "getCurrentBlockTimestamp") return enc(ABI.multicall, fn, BigInt(1_700_000_000 + block));
       if (fn === "getEthBalance") return enc(ABI.multicall, fn, s.native ?? 0n);
       if (fn === "balanceOf" && t === B.v3PositionManager) return enc(ABI.npm, fn, BigInt(s.lps?.length || 0));
+      if (fn === "balanceOf" && t === B.compoundV3.comet) return s.comet === "fail" ? { success: false, returnData: "0x" } : enc(ABI.comet, fn, s.comet?.supply ?? 0n);
+      if (fn === "borrowBalanceOf") return s.comet === "fail" ? { success: false, returnData: "0x" } : enc(ABI.comet, fn, s.comet?.borrow ?? 0n);
+      if (fn === "collateralBalanceOf") return enc(ABI.comet, fn, s.comet?.collateral?.[a[1].toLowerCase()] ?? 0n);
       if (fn === "balanceOf") return s.balances?.[t] === "fail" ? { success: false, returnData: "0x" } : enc(ABI.erc20, fn, s.balances?.[t] ?? 0n);
       if (fn === "getPool") {
         const k = `${a[0].toLowerCase()}|${a[1].toLowerCase()}|${a[2]}`;
@@ -176,6 +182,7 @@ const GETPOOL = {
     balances: { [B.usdc.address]: 1_500_000n, [WETH]: E18 / 2n, [CBBTC]: 100_000n, [AERO]: 10n * E18, "0xc1cba3fcea344f92d9239c08c0568f6f2f0ee452": "fail" },
     pools: basePrices(2000), getPool: GETPOOL,
     aave: [12345_00000000n, 50_00000000n, 10_00000000n, 8250n, 8000n, 2n * E18 + E18 / 2n],
+    comet: { supply: 2_000_000n, borrow: 500_000n, collateral: { [WETH]: E18, [AERO]: 3n * E18 } },
     lps: [
       { id: 7n, t0: AERO, t1: WETH, fee: 3000, lo: 0, hi: 200, liq: 5n },
       { id: 8n, t0: AERO, t1: WETH, fee: 3000, lo: 200, hi: 400, liq: 5n },
@@ -200,6 +207,16 @@ const GETPOOL = {
   ok(base.unpricedRows === 1, "unpriced rows are counted");
   ok(JSON.stringify(base.tokensUnread) === JSON.stringify(["wstETH"]), "a balance read that failed is named, never read as zero");
   ok(base.aaveV3.collateralUsd === 12345 && base.aaveV3.debtUsd === 50 && base.aaveV3.availableBorrowsUsd === 10 && base.aaveV3.healthFactor === 2.5 && base.aaveV3.ltvBps === 8000, "Aave account data decoded in USD and bps");
+  const cv = base.compoundV3;
+  ok(cv.state === "ok" && cv.comet === B.compoundV3.comet && cv.baseToken === "USDC" && cv.hasPosition === true, "Compound v3 market read on the same multicall");
+  ok(cv.supplied.amount === "2" && cv.supplied.valueUsd === 2 && cv.borrowed.amount === "0.5" && cv.borrowed.valueUsd === 0.5, "Compound v3 base supplied and borrowed, valued in USDC");
+  const wethCol = cv.collateral.find((x) => x.symbol === "WETH"), aeroCol = cv.collateral.find((x) => x.symbol === "AERO");
+  ok(wethCol && wethCol.amount === "1" && near(wethCol.valueUsd, 2000), "Compound v3 collateral valued from the same pool price as the wallet's WETH");
+  ok(aeroCol && aeroCol.valueUsd === null && JSON.stringify(cv.unpricedCollateral) === JSON.stringify(["AERO"]) && near(cv.collateralUsd, 2000), "an unpriced collateral token is named and left out of the collateral sum");
+  ok(cv.collateralChecked === B.tokens.length - 1, "every listed token but the base is checked as collateral");
+  ok(near(r.totals.compoundSuppliedUsd, 2) && near(r.totals.compoundBorrowedUsd, 0.5) && near(r.totals.compoundCollateralUsd, 2000), "totals carry the Compound v3 sums");
+  const r4 = await walletPositions(ME, ["base"], { env: {}, jsonRpc: modelChain({ state: () => ({ ...state(), comet: "fail" }) }) });
+  ok(r4.chains[0].compoundV3.state === "unread" && /did not answer/.test(r4.chains[0].compoundV3.reason) && r4.totals.compoundSuppliedUsd === 0, "a market that does not answer is unread with the reason, never read as an empty position");
   const u = base.uniswapV3;
   ok(u.positions === 4 && u.open === 3 && u.closed === 1 && u.inRange === 1 && u.outOfRange === 2, "LP count, closed, in range and out of range");
   ok(u.items.find((p) => p.tokenId === "7").inRange === true && u.items.find((p) => p.tokenId === "8").inRange === false && u.items.find((p) => p.tokenId === "9").inRange === null && u.items.find((p) => p.tokenId === "10").inRange === false, "in-range flag per position from the pool's tick");

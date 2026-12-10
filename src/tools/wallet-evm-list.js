@@ -3,7 +3,8 @@
 // are read, the quote token prices are taken in, and the protocol contracts
 // read by plain eth_call. Nothing here is fetched: each address was read on
 // chain (symbol(), decimals(); the factory's getPool; the lending pool's
-// getUserAccountData; the position manager's factory()), and the offline
+// getUserAccountData; the position manager's factory(); the Compound v3
+// market's baseToken()), and the offline
 // suite (scripts/test-wallet-portfolio.js) checks every entry against the
 // recorded answers in scripts/fixtures/wallet-evm-list-reads.json.
 //
@@ -37,6 +38,7 @@ export const WALLET_CHAINS = Object.freeze({
     v3Factory: "0x33128a8fc17869897dce68ed026d694621f6fdfd",
     v3PositionManager: "0x03a520b32c04bf3beef7beb72e919cf822ed34f1",
     aaveV3Pool: "0xa238dd80c259a72e81d7e4664a9801593f98d1c5",
+    compoundV3: Object.freeze({ comet: "0xb125e6687d4313864e53df431d5425969c15eb2f", baseToken: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913" }),
   }),
   ethereum: Object.freeze({
     chainId: 1, native: "ETH",
@@ -57,6 +59,7 @@ export const WALLET_CHAINS = Object.freeze({
     v3Factory: "0x1f98431c8ad98523631ae4a59f267346ea31f984",
     v3PositionManager: "0xc36442b4a4522e871399cd717abdd847ab11fe88",
     aaveV3Pool: "0x87870bca3f3fd6335c3f4ce8392d69350b4fa4e2",
+    compoundV3: Object.freeze({ comet: "0xc3d688b66703497daa19211eedff47f25384cdc3", baseToken: "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48" }),
   }),
   arbitrum: Object.freeze({
     chainId: 42161, native: "ETH",
@@ -76,6 +79,7 @@ export const WALLET_CHAINS = Object.freeze({
     v3Factory: "0x1f98431c8ad98523631ae4a59f267346ea31f984",
     v3PositionManager: "0xc36442b4a4522e871399cd717abdd847ab11fe88",
     aaveV3Pool: "0x794a61358d6845594f94dc1db02a252b5b4814ad",
+    compoundV3: Object.freeze({ comet: "0x9c4ec768c28520b50860ea7a15bd7213a9ff58bf", baseToken: "0xaf88d065e77c8cc2239327c5edb3a432268e5831" }),
   }),
   optimism: Object.freeze({
     chainId: 10, native: "ETH",
@@ -94,6 +98,7 @@ export const WALLET_CHAINS = Object.freeze({
     v3Factory: "0x1f98431c8ad98523631ae4a59f267346ea31f984",
     v3PositionManager: "0xc36442b4a4522e871399cd717abdd847ab11fe88",
     aaveV3Pool: "0x794a61358d6845594f94dc1db02a252b5b4814ad",
+    compoundV3: Object.freeze({ comet: "0x2e44e174f7d53f0212823acc11c01a11d58c5bcb", baseToken: "0x0b2c639c533813f4aa9d7837caf62653d097ff85" }),
   }),
   polygon: Object.freeze({
     chainId: 137, native: "POL",
@@ -113,6 +118,7 @@ export const WALLET_CHAINS = Object.freeze({
     v3Factory: "0x1f98431c8ad98523631ae4a59f267346ea31f984",
     v3PositionManager: "0xc36442b4a4522e871399cd717abdd847ab11fe88",
     aaveV3Pool: "0x794a61358d6845594f94dc1db02a252b5b4814ad",
+    compoundV3: Object.freeze({ comet: "0xf25212e676d1f7f89cd72ffee66158f541246445", baseToken: "0x2791bca1f2de4661ed88a30c99a7a9449aa84174" }),
   }),
 });
 

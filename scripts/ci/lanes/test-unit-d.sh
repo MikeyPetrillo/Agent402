@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (291 scripts, one process each)
+# @step 1: Offline suites (293 scripts, one process each)
 # The example sweeps wait a browser-pool call out to the pool's own bound (offline)
 t node scripts/test-browser-call-budget.js
 # Buyer contact points by product: counts only, an unread store never reads empty, operator route on the app (offline)
@@ -75,6 +75,8 @@ t node scripts/test-x402-kit.js
 t node scripts/test-stock-token-price.js
 # Wallet positions and PnL (model chain: multicall batches, pool prices, Aave and LP reads, average-cost ledger, log walk splits and budget, lanes never PublicNode - offline)
 t node scripts/test-wallet-portfolio.js
+t node scripts/test-company-registry.js
+t node scripts/test-named-entities.js
 # Stock token swap bars (Swap log decode both orders, UTC day and hour edges, resume after restart with no double count or gap, bounded reads per tick and day, the lease, history partial fields, 24-hour fields null with the reason - offline)
 t node scripts/test-stock-token-history.js
 # Algorand marketplace page tests (offline, fixture snapshot)

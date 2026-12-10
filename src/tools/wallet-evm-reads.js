@@ -122,6 +122,11 @@ export const ABI = Object.freeze({
     "function liquidity() view returns (uint128)",
   ]),
   aave: parseAbi(["function getUserAccountData(address user) view returns (uint256 totalCollateralBase, uint256 totalDebtBase, uint256 availableBorrowsBase, uint256 currentLiquidationThreshold, uint256 ltv, uint256 healthFactor)"]),
+  comet: parseAbi([
+    "function balanceOf(address account) view returns (uint256)",
+    "function borrowBalanceOf(address account) view returns (uint256)",
+    "function collateralBalanceOf(address account, address asset) view returns (uint128)",
+  ]),
   npm: parseAbi([
     "function balanceOf(address owner) view returns (uint256)",
     "function tokenOfOwnerByIndex(address owner, uint256 index) view returns (uint256)",

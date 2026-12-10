@@ -700,15 +700,23 @@
     },
     {
       "q": "extract people names from text",
-      "top": "llm"
+      "top": "named-entities"
     },
     {
       "q": "named entity extraction",
-      "top": "llm"
+      "top": "named-entities"
     },
     {
       "q": "extract the named companies",
-      "top": "llm"
+      "top": "named-entities"
+    },
+    {
+      "q": "look up a french company by siren",
+      "top": "company-registry"
+    },
+    {
+      "q": "norwegian business register organization number",
+      "top": "company-registry"
     },
     {
       "q": "map csv headers onto an import schema",
