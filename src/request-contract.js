@@ -262,6 +262,10 @@ const shapeName = (n) => (typeof n === "string" && SAFE_NAME.test(n) && !RESERVE
 // rows, and the names are screened once per tuple, not once per lookup. A
 // tuple is never changed in place (a re-crawl stores a new one).
 const UNPACKED = new WeakMap();
+// How many stored contracts have been screened (cache misses): read by tests
+// to prove a warm start screens its rows before any lookup does.
+let contractsScreened = 0;
+export function requestContractsScreened() { return contractsScreened; }
 // At most this many names are served from one contract, across locations.
 export const MAX_NAMES_PER_CONTRACT = 64;
 export function unpackRequestContract(t) {
@@ -272,6 +276,7 @@ export function unpackRequestContract(t) {
   } catch { return null; }
   if (!Array.isArray(v) || v.length < 2 || v.length > 4) return null;
   if (UNPACKED.has(v)) return UNPACKED.get(v);
+  contractsScreened++;
   const c = deepFreeze(unpackTuple(v));
   UNPACKED.set(v, c);
   return c;

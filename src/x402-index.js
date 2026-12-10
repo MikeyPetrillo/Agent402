@@ -11122,6 +11122,7 @@ export async function pullIndexChanges({ pageSize = 1000, maxPages = 20 } = {}) 
         // on the way in is held as changed, so the save writes the capped copy.
         pgOriginHashes.set(id, noteCapOnFold(id, body) ? null : await persistedHashSliced(id, cache.get(id) ?? next, tick));
         pgRowHashes.set(id, typeof bodyHash === "string" ? bodyHash : null);
+        await prewarmContractsSliced(id, tick);
         if (!held) discoveredSeeds.add(id);
         folded++;
       }
@@ -11801,9 +11802,11 @@ function _loadPersistedIndexCache(file = INDEX_CACHE_FILE) {
     const parsed = JSON.parse(readFileSync(file, "utf8"));
     const entries = Array.isArray(parsed?.entries) ? parsed.entries : [];
     let n = 0;
+    const loaded = [];
     for (const [origin, v] of entries) {
       if (typeof origin !== "string" || !origin || cache.has(origin)) continue;
       cache.set(origin, { ...v, warmStarted: true });
+      loaded.push(origin);
       // CRITICAL: re-seed the crawler with every warm-started origin. The crawl
       // loop only visits seedList() — a cache entry whose origin is in no seed
       // set is an ORPHAN: served forever, re-crawled never, wrong forever once
@@ -11814,6 +11817,12 @@ function _loadPersistedIndexCache(file = INDEX_CACHE_FILE) {
       // registry lists them, but that must never be load-bearing.
       discoveredSeeds.add(origin);
       n++;
+    }
+    // A boot-time read that already parses the whole file in one turn: its
+    // rows' contracts are screened here too, so no first lookup screens a
+    // large seller whole.
+    for (const origin of loaded) for (const t of cache.get(origin)?.tools || []) {
+      if (t && typeof t === "object" && t.requestContract) { try { prewarmRequestContract(t); } catch { /* screened on first read */ } }
     }
     return n;
   } catch { return 0; }

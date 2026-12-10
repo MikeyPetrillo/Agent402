@@ -154,7 +154,7 @@ t node scripts/test-operator-seed.js
 # "MPP self-registration probe hint (optional path/method: validated, probed, kept only on success, persisted with the seed - offline)"
 t node scripts/test-mpp-index-hint.js
 
-# @step 3: Offline suites (176 scripts, one process each)
+# @step 3: Offline suites (177 scripts, one process each)
 # Tollbooth CLI settles x402 + MPP from env (real CLI process vs stub facilitator; mppx + @x402/fetch buys settle once each; misconfig fails closed)
 t node scripts/test-tollbooth-cli.js
 # Tollbooth init: one command writes a 0600 config (fresh secret and admin token, refusals for a payTo without a facilitator and a root listing) that boots with --config (bots 402, browsers proxied free, the environment wins); a listed gate serves /.well-known/x402, answers the index probe and router 402, and the index's manifest reader lists it (real CLI process vs stub facilitator)
@@ -206,6 +206,8 @@ t node scripts/test-discovery-filter.js
 t node scripts/test-discovery-streaming.js
 # Index warm-start (crawl cache survives a redeploy; no half-crawled marketplace — offline)
 t node scripts/test-index-warmstart.js
+# The file warm start screens each row's request contract before any lookup (counted, offline)
+t node scripts/test-contract-prewarm.js
 t node scripts/test-index-persist-last-good.js
 # A crawl read of ours that did not complete keeps the last good entry: no unroutable seller, no backoff (offline)
 t node scripts/test-crawl-read-incomplete.js
