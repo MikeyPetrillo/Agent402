@@ -31,6 +31,7 @@ export const CLEARED_SATELLITE_SOURCES = Object.freeze([
     model: "eumetsat_sarah3",
     name: "EUMETSAT CM SAF SARAH-3",
     subLon: 0,
+    since: "1983-01-01",
     grid: Object.freeze({ latMin: -65, latMax: 65, lonMin: -65, lonMax: 65 }),
     credit: `Contains modified EUMETSAT Meteosat product ${YEAR}: CM SAF SARAH-3 (doi:10.5676/EUM_SAF_CM/SARAH/V003), copyright ${YEAR} EUMETSAT, CC BY 4.0.`,
   }),
@@ -38,6 +39,7 @@ export const CLEARED_SATELLITE_SOURCES = Object.freeze([
     model: "dwd_sis_europe_africa_v4",
     name: "DWD SIS (Meteosat Third Generation)",
     subLon: 0,
+    since: "2026-02-01",
     grid: Object.freeze({ latMin: -38, latMax: 65, lonMin: -20, lonMax: 60 }),
     credit: `Source: Deutscher Wetterdienst (SIS, CC BY 4.0); contains modified EUMETSAT Meteosat data ${YEAR}.`,
   }),
@@ -45,6 +47,7 @@ export const CLEARED_SATELLITE_SOURCES = Object.freeze([
     model: "eumetsat_lsa_saf_msg",
     name: "EUMETSAT LSA SAF (Meteosat 0°)",
     subLon: 0,
+    since: "2025-01-01",
     grid: Object.freeze({ latMin: -80, latMax: 80, lonMin: -80, lonMax: 80 }),
     credit: `Data source: EUMETSAT LSA SAF, Down-welling Surface Short-wave radiation Flux (DSSF), CC BY 4.0; contains modified EUMETSAT Meteosat product ${YEAR}.`,
   }),
@@ -52,6 +55,7 @@ export const CLEARED_SATELLITE_SOURCES = Object.freeze([
     model: "eumetsat_lsa_saf_iodc",
     name: "EUMETSAT LSA SAF (Meteosat Indian Ocean)",
     subLon: 45.5,
+    since: "2025-01-01",
     grid: Object.freeze({ latMin: -80, latMax: 80, lonMin: -40, lonMax: 120 }),
     credit: `Data source: EUMETSAT LSA SAF, Down-welling Surface Short-wave radiation Flux (DSSF), CC BY 4.0; contains modified EUMETSAT Meteosat product ${YEAR}.`,
   }),
@@ -59,6 +63,7 @@ export const CLEARED_SATELLITE_SOURCES = Object.freeze([
     model: "noaa_goes19",
     name: "NOAA GOES-19 (GOES-East)",
     subLon: -75,
+    since: "2025-04-01",
     grid: null,
     credit: "Derived from NOAA GOES-19 (GOES-East) data; not endorsed by NOAA.",
   }),
@@ -93,6 +98,15 @@ export function satelliteSourcesFor(lat, lon) {
     .filter(({ s, angle }) => angle <= DISK_MAX_ANGLE_DEG && inGrid(s.grid, lat, lon))
     .sort((a, b) => (Math.abs(a.angle - b.angle) > 1e-9 ? a.angle - b.angle : a.k - b.k))
     .map(({ s }) => s);
+}
+
+/** The covering sources whose record reaches into [start, end] (YYYY-MM-DD).
+ *  Each `since` is the first month Open-Meteo's archive lists for the source
+ *  (its satellite API data sources table), read early, so a range is never
+ *  refused that a source holds: a range none holds is still found empty by
+ *  the read. */
+export function sourcesWithRecord(sources, start, end) {
+  return sources.filter((s) => !s.since || String(end) >= s.since);
 }
 
 /** Does a barred satellite source see this place? */

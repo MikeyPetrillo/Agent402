@@ -208,18 +208,42 @@ const dates = (start, n) => Array.from({ length: n }, (_, k) => day(Date.parse(`
   const pinned = sent(fetched.find((f) => new URL(f).host === "satellite-api.open-meteo.com"));
   ok(typeof pinned === "string" && pinned.split(",")[0] === "eumetsat_sarah3" && pinned.split(",").every((m) => S.CLEARED_SATELLITE_MODELS.includes(m)) && !pinned.split(",").some((m) => BARRED_OPEN_METEO_MODELS.includes(m)), `solar-history: a Madrid read pins cleared models, the climate record first (${pinned})`);
   ok(BARRED_OPEN_METEO_MODELS.length >= 1 && BARRED_OPEN_METEO_MODELS.every((m) => !S.CLEARED_SATELLITE_MODELS.includes(m)), "no barred satellite model is on the cleared list");
+  const { toolErrorFields } = await import("../src/tool-error-fields.js");
+  const { refusalReason } = await import("../src/refusal-reason.js");
+  // A call no cleared source can answer is a 422, never settled on any rail
+  // (x402 settles only a status under 400), with the reason in fields.
+  const refusedWith = (e, word) => e?.statusCode === 422 && toolErrorFields(e).reason === word && toolErrorFields(e).charged === false && typeof toolErrorFields(e).fix === "string" && refusalReason(e.message, 422, e) === word;
   fetched.length = 0;
-  const tokyo = await tool("solar-history").handler({ lat: 35.68, lon: 139.69, start: "2025-06-01", end: "2025-06-30" });
+  const tokyo = await errOf(() => tool("solar-history").handler({ lat: 35.68, lon: 139.69, start: "2025-06-01", end: "2025-06-30" }));
   ok(fetched.length === 0, "solar-history: a place only a barred satellite covers makes no read");
-  ok(tokyo.found === false && tokyo.totals === null && Array.isArray(tokyo.months) && tokyo.months.length === 0 && tokyo.best === null && tokyo.worst === null && tokyo.source === null && /do not allow commercial use/.test(tokyo.sourceNotCleared) && tokyo.lat === 35.68 && tokyo.start === "2025-06-01", "solar-history: it answers the same shape with null fields and a sourceNotCleared reason");
+  ok(refusedWith(tokyo, "source_not_cleared") && /do not allow commercial use/.test(tokyo.message), "solar-history: it answers an uncharged 422 with reason source_not_cleared and a fix");
   for (const [lat, lon, name] of [[-33.87, 151.21, "Sydney"], [61.2, -149.9, "Anchorage"], [21.3, -157.85, "Honolulu"]]) {
     fetched.length = 0;
-    const out = await tool("solar-history").handler({ lat, lon, start: "2025-06-01", end: "2025-06-30" });
-    ok(fetched.length === 0 && typeof out.sourceNotCleared === "string", `solar-history: ${name} makes no read`);
+    const out = await errOf(() => tool("solar-history").handler({ lat, lon, start: "2025-06-01", end: "2025-06-30" }));
+    ok(fetched.length === 0 && refusedWith(out, "source_not_cleared"), `solar-history: ${name} makes no read and is refused uncharged`);
+  }
+  {
+    const { runAsRouteCall, NOT_CHARGED } = await import("../src/not-charged.js");
+    const asRoute = await errOf(() => runAsRouteCall(() => tool("solar-history").handler({ lat: 35.68, lon: 139.69, start: "2025-06-01", end: "2025-06-30" })));
+    ok(asRoute?.message.includes(NOT_CHARGED) && !tokyo.message.includes(NOT_CHARGED), "solar-history: the refusal says nothing was charged on a route call, and not inside a step");
   }
   fetched.length = 0;
-  const polar = await tool("solar-history").handler({ lat: -85, lon: 0, start: "2025-06-01", end: "2025-06-30" });
-  ok(fetched.length === 0 && /No satellite record/.test(polar.sourceNotCleared), "solar-history: a place no satellite sees makes no read and says so");
+  const polar = await errOf(() => tool("solar-history").handler({ lat: -85, lon: 0, start: "2025-06-01", end: "2025-06-30" }));
+  ok(fetched.length === 0 && refusedWith(polar, "out_of_record") && /No satellite record/.test(polar.message), "solar-history: a place no satellite sees makes no read and is refused uncharged (out_of_record)");
+  for (const [lat, lon, name] of [[33.45, -112.07, "Phoenix"], [19.07, 72.88, "Mumbai"]]) {
+    fetched.length = 0;
+    const early = await errOf(() => tool("solar-history").handler({ lat, lon, start: "2024-01-01", end: "2024-12-31" }));
+    ok(fetched.length === 0 && refusedWith(early, "out_of_record") && /begin in 2025/.test(early.message), `solar-history: a ${name} range before its sources' records makes no read and is refused uncharged (out_of_record)`);
+  }
+  // A read that comes back with no irradiance at all is refused uncharged too.
+  reply = () => json({ hourly: { time: ["2025-06-01T12:00"], global_tilted_irradiance: [null] } });
+  const none = await errOf(() => tool("solar-history").handler({ lat: 33.45, lon: -112.07, start: "2025-06-01", end: "2025-06-01" }));
+  ok(refusedWith(none, "out_of_record"), "solar-history: a read with no irradiance is an uncharged 422 out_of_record, not a charged empty answer");
+  // CONTROL: Europe before 2025 is read (the climate record reaches 1983).
+  reply = () => json({ hourly: { time: t, global_tilted_irradiance: gti } });
+  fetched.length = 0;
+  const madrid = await tool("solar-history").handler({ lat: 40.42, lon: -3.7, start: "1990-01-01", end: "1990-01-31" });
+  ok(fetched.length === 1 && madrid.months.length >= 1, "solar-history CONTROL: a Madrid range in 1990 is read and answered");
   // CONTROL: a place in the Americas is read, from the NOAA source alone.
   const tz = [...Array.from({ length: 24 }, (_, k) => `2025-06-01T${String(k).padStart(2, "0")}:00`)];
   reply = () => json({ hourly: { time: tz, global_tilted_irradiance: tz.map((_, k) => (k >= 6 && k < 18 ? 500 : null)), is_day: tz.map((_, k) => (k >= 6 && k < 18 ? 1 : 0)) } });
