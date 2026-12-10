@@ -58,7 +58,7 @@ export function readOutputContract(challenge) {
 /**
  * Dotted paths a seller's OWN OpenAPI guarantees on success, that the answer
  * does not carry. This is the primary contract: our crawler already extracts
- * it per route as `responseContract.guaranteedPaths`, beside a field named
+ * it per route as the response contract's paths (sellerProvided.fields), beside a field named
  * `runtimeVerified` that has been false on every row since the day it shipped,
  * because nothing ever paid a seller to find out. That is the gap this closes.
  *

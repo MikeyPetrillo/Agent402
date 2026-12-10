@@ -587,10 +587,15 @@ Loaded when an index, discovery, router or buyer file is read.
   quotes seller text is `SELLER_DATA_LEAD` and the JSON in one fence (`fencedSellerData`); the decide prompts
   quote listings through `listingsBlock` (angle brackets escaped). `scripts/test-seller-provided-envelope.js`.
 - **Seller values by structure:** a value a row serves that the seller chose is kept by its shape, never a
-  phrase list. A field name (request and response contracts, MPP path segments) passes the identifier rule
-  (`identifierNameOk`, `src/listing-text.js`; `safeName` and `safeBodyPath`, `src/field-name.js`): the
-  charset, at most `IDENTIFIER_MAX_WORDS` words, no host, and closed directive word lists by position; a
-  dotted path and a URL path are also read whole. A network is servable (`servableNetwork`) only as a known
+  phrase list. A request or response contract's field names and body paths are stored by the identifier
+  charset (`storableName`, `storableBodyPath`, `src/field-name.js`) and served ONLY in the contract's
+  `sellerProvided.fields` (read back with `requestContractFields` and `responseContractPaths`; this server's
+  own probes and delivery checks read `requestContractNamesOf` and `responseContractPathsOf`); a delivery
+  record names its missed paths there too. The decision rows mark an outside tool's schema
+  (`SELLER_SCHEMA_MARK`, `src/decide/tool-rows.js`) and every decide prompt reads its fields as neutral
+  tokens with the names fenced as seller data (`neutralFields`, `services/decide/llm.js`). An MPP path
+  whose segment runs past `IDENTIFIER_MAX_WORDS` words or directs by the closed word lists (`wordsDirect`,
+  `src/listing-text.js`) is envelope-only (`src/mpp-index.js`). A network is servable (`servableNetwork`) only as a known
   chain, a CAIP-2 id, an Algorand genesis hash, a chain id or a short slug. A payee or currency address
   must decode (`src/payee-address.js`: Solana 32 bytes, Algorand and Stellar checksums). A row's name is
   never a path the rule refused (`neutralToolName`: rebuilt from its neutral segments, else the method). A

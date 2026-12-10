@@ -21,7 +21,7 @@
 // document reaches us through JSON.parse it is a tree, so with no ref
 // resolution there is no cycle to defend against and no visited-set to get
 // wrong. The bound is depth and breadth alone.
-import { storableName, storableBodyPath, safeBodyPath } from "./field-name.js";
+import { storableName, storableBodyPath } from "./field-name.js";
 import { sellerProvided } from "./listing-text.js";
 
 export const UNSUPPORTED = new Set([
@@ -89,7 +89,7 @@ function requiredPaths(schema, prefix = "", depth = 0, out = [], state = { trunc
     const child = props[name];
     if (!isRecord(child)) continue;          // required but undescribed: not a guarantee we can name
     // A field name is seller text: kept when it fits the identifier charset
-    // (storableName), and served visibly or in the sellerProvided envelope by
+    // (storableName), and served in the sellerProvided envelope by
     // the field-name rule on the way out (unpackResponseContract).
     if (!storableName(name)) continue;
     const path = prefix ? `${prefix}.${name}` : name;
@@ -149,10 +149,14 @@ export function packResponseContract(c) {
 }
 
 // The served contract per stored tuple: its paths are held to the field-name
-// rule again on the way out (a row an earlier build stored was written before
-// the rule), once per tuple. A tuple is never changed in place (a re-crawl
-// stores a new one), and the served object is shared, so it is read-only.
+// charset again on the way out (a row an earlier build stored was written
+// before the rule), once per tuple. A tuple is never changed in place (a
+// re-crawl stores a new one), and the served object is shared, so it is
+// read-only.
 const UNPACKED = new WeakMap();
+// Every stored path per tuple, for this server's own delivery checks
+// (responseContractPathsOf); never served.
+const ALL_PATHS = new WeakMap();
 /** Rehydrate for a public projection. Anything unrecognised reads as absent
  *  rather than throwing: a stale cache entry must not break a listing. */
 export function unpackResponseContract(t) {
@@ -165,28 +169,44 @@ export function unpackResponseContract(t) {
   if (UNPACKED.has(v)) return UNPACKED.get(v);
   const [state, successVariants, jsonSchemas, guaranteedPaths] = v;
   if (state !== "declared" && state !== "partial") return null;
-  // A stored path is served visibly when every name in it is data-shaped
-  // (safeBodyPath, src/field-name.js); any other stored path is served in the
-  // contract's sellerProvided envelope, and counted, never dropped.
-  const shown = [], moved = [];
+  // Every stored path is a seller's words, so every one is served inside the
+  // contract's sellerProvided envelope (`fields`), labeled and fenced as
+  // data, and counted; no path is a visible value of ours.
+  const paths = [];
   for (const p of (Array.isArray(guaranteedPaths) ? guaranteedPaths : []).slice(0, MAX_PATHS)) {
-    if (typeof p !== "string" || p.length > MAX_PATH_CHARS || !storableBodyPath(p)) continue;
-    (safeBodyPath(p) ? shown : moved).push(p);
+    if (typeof p !== "string" || p.length > MAX_PATH_CHARS || !storableBodyPath(p) || paths.includes(p)) continue;
+    paths.push(p);
   }
-  const env = moved.length ? sellerProvided({ fields: moved }) : null;
+  const env = paths.length ? sellerProvided({ fields: paths }) : null;
   if (env && Array.isArray(env.fields)) Object.freeze(env.fields);
+  const served = env && Array.isArray(env.fields) ? env.fields.length : 0;
   const c = Object.freeze({
     state,
     source: "seller_openapi",
     successVariants: Number(successVariants) || 0,
     jsonSchemas: Number(jsonSchemas) || 0,
-    guaranteedPaths: Object.freeze(shown),
-    ...(moved.length ? { fieldsInSellerProvided: moved.length } : {}),
-    ...(env ? { sellerProvided: env } : {}),
+    ...(served ? { fieldsInSellerProvided: served, sellerProvided: env } : {}),
     runtimeVerified: false,
   });
   UNPACKED.set(v, c);
+  ALL_PATHS.set(v, Object.freeze(paths));
   return c;
+}
+
+/** Every path a stored contract guarantees, for this server's own delivery
+ *  checks (the router's paid leg and the seller verification), never for an
+ *  answer: [] when there is none. */
+export function responseContractPathsOf(t) {
+  if (!unpackResponseContract(t)) return [];
+  return ALL_PATHS.get(Object.getOwnPropertyDescriptor(t, "responseContract").value) || [];
+}
+
+/** The paths a SERVED response contract carries (in its sellerProvided
+ *  envelope), each held to the path charset again: [] when there is none. A
+ *  reader of a served row takes them here, never from a visible field. */
+export function responseContractPaths(c) {
+  const f = c && typeof c === "object" && c.sellerProvided && typeof c.sellerProvided === "object" ? c.sellerProvided.fields : null;
+  return Array.isArray(f) ? f.filter((p) => typeof p === "string" && storableBodyPath(p) !== null).slice(0, MAX_PATHS) : [];
 }
 
 /** Spread into a public tool row: `{ responseContract }` or nothing at all.

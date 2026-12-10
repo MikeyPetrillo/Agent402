@@ -251,7 +251,7 @@
     "src/tools/robots-gate.js": "2026-12-07",
     "src/tools/room-rows.js": "2026-12-08",
     "src/tools/room-types-multi.js": "2026-12-08",
-    "src/tools/route-execute.js": "2026-12-09",
+    "src/tools/route-execute.js": "2026-12-10",
     "src/tools/safe-regex.js": "2026-10-21",
     "src/tools/sanctions-core.js": "2026-11-12",
     "src/tools/sanctions-kit.js": "2026-12-06",

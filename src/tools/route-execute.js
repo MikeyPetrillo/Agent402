@@ -50,6 +50,7 @@ import { adaptParamsToExample } from "../mpp-input-examples.js";
 import { boundRequestUrl, isQueryMethod, BOUND_URL_MAX_CHARS } from "../bound-request-url.js";
 import { runAsCallerOf } from "../dispatch-caller.js";
 import { notChargedOn, runAsStep } from "../not-charged.js";
+import { requestContractFields } from "../request-contract.js";
 
 // The external leg's default budget for a Solana payer: the short end of a
 // recent blockhash's life (about 60 s, the figure src/solana-buyer.js waits
@@ -165,10 +166,11 @@ function bad(message, statusCode = 400) {
 // Body fields the seller's published request contract (src/request-contract.js,
 // projected on each external candidate) requires that `params` does not carry,
 // when the seller's paid answer was an input refusal (400/422). Null otherwise.
-// Names come from the index's own allowlisted projection, never seller text.
+// Names come from the contract's sellerProvided envelope (requestContractFields),
+// each held to the identifier charset; the answer names them as the seller's.
 export function contractFieldsMissing(ext, params, err) {
   if (err?.sellerStatus !== 400 && err?.sellerStatus !== 422) return null;
-  const required = ext?.requestContract?.required?.body;
+  const required = requestContractFields(ext?.requestContract).required.body;
   if (!Array.isArray(required) || !required.length) return null;
   const have = params && typeof params === "object" && !Array.isArray(params) ? params : {};
   const missing = required.filter((k) => typeof k === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(k) && !Object.hasOwn(have, k));
@@ -201,9 +203,9 @@ const topField = (k) => (typeof k === "string" ? k.split(/[.[]/)[0] : "");
 export function chatFieldsMissing(ext, params) {
   let path = "";
   try { path = new URL(String(ext?.url || "")).pathname; } catch { return null; }
-  const contract = ext?.requestContract;
-  const requiredBody = Array.isArray(contract?.required?.body) ? contract.required.body.map(topField).filter(Boolean) : [];
-  const optionalBody = Array.isArray(contract?.optional?.body) ? contract.optional.body.map(topField).filter(Boolean) : [];
+  const contract = requestContractFields(ext?.requestContract);
+  const requiredBody = Array.isArray(contract.required.body) ? contract.required.body.map(topField).filter(Boolean) : [];
+  const optionalBody = Array.isArray(contract.optional.body) ? contract.optional.body.map(topField).filter(Boolean) : [];
   let chat = CHAT_COMPLETIONS_PATH_RE.test(path);
   // The Messages wire is a POST: a GET at /messages reads a list.
   if (!chat && MESSAGES_PATH_RE.test(path) && String(ext?.method || "POST").toUpperCase() === "POST") {
@@ -1195,8 +1197,9 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
             const rawSc = e?.statusCode && e.statusCode >= 400 && e.statusCode < 600 ? e.statusCode : 502;
             // A seller that refused the paid request as invalid input (400/422)
             // when the caller's params lack fields the seller's own published
-            // contract requires: the caller's input, named from the contract
-            // (never the seller's text), answered 400 instead of a gateway 502.
+            // contract requires: the caller's input, counted (the names are the
+            // seller's words and stay in the contract's envelope), answered 400
+            // instead of a gateway 502.
             // The contract stays reporting-only: it is read only AFTER the
             // seller refused, never to gate or re-rank a payment.
             const missing = isQueryMethod(extMethod) ? null : contractFieldsMissing(ext, params, e);
@@ -1206,7 +1209,7 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
             // committed stamp, not from this message).
             const sc = missing ? 400 : rawSc === 402 ? 409 : rawSc === 400 ? 502 : rawSc;
             lastErr = missing
-              ? bad(`External seller "${ext.seller}" refused this request's input (HTTP ${e.sellerStatus}). Its published request contract requires ${missing.map((f) => `params.${f}`).join(", ")}, which this call did not send. Add ${missing.length > 1 ? "them" : "it"} and retry.${e?.paidUnanswered === true ? " No other seller is tried for this request." : ""}`, sc)
+              ? bad(`External seller "${ext.seller}" refused this request's input (HTTP ${e.sellerStatus}). Its published request contract requires ${missing.length} field${missing.length > 1 ? "s" : ""} this call did not send; the names are the seller's, in the route's request contract (sellerProvided.fields on /api/route). Add ${missing.length > 1 ? "them" : "it"} and retry.${e?.paidUnanswered === true ? " No other seller is tried for this request." : ""}`, sc)
               // The seller is named as failing only on its own answer
               // (attribution "upstream": a status, a redirect); our limit,
               // our spend budget, our RPC or an unanswered request is not

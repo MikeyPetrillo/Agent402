@@ -5,7 +5,7 @@
 // only the 200 promises tells a buyer they are safe on a success path where
 // they are not, which is worse than reporting nothing.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { responseContractOf, packResponseContract, unpackResponseContract, responseContractProjection } from "../src/response-contract.js";
+import { responseContractOf, packResponseContract, unpackResponseContract, responseContractProjection, responseContractPaths, responseContractPathsOf } from "../src/response-contract.js";
 import { indexSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
@@ -70,7 +70,7 @@ const op = (responses) => ({ responses });
   const nine = responseContractOf(op({ ...eight(), 208: data() }));
   ok(nine.state === "partial", "nine identical variants stay partial: unread declarations are not assumed to match");
   const projected = responseContractProjection({ responseContract: packResponseContract(ninth) }).responseContract;
-  ok(projected && projected.state === "partial" && projected.successVariants === 9 && projected.guaranteedPaths.length === 0,
+  ok(projected && projected.state === "partial" && projected.successVariants === 9 && responseContractPaths(projected).length === 0 && projected.guaranteedPaths === undefined,
     "the capped partial report survives the cache and the projection");
   const range = responseContractOf(op({ 200: data(), "2XX": json(obj([], {})) }));
   ok(range.successVariants === 2 && range.state === "partial" && range.guaranteedPaths.length === 0,
@@ -161,8 +161,17 @@ for (const kw of ["$ref", "allOf", "anyOf", "oneOf", "not", "if", "patternProper
 {
   const c = responseContractOf(op({ 200: json(obj(["data"], { data: { type: "object" } })) }));
   const back = unpackResponseContract({ responseContract: packResponseContract(c) });
-  ok(back.state === c.state && back.guaranteedPaths.join() === c.guaranteedPaths.join(),
-    "the compact tuple round-trips through the cache");
+  ok(back.state === c.state && responseContractPaths(back).join() === c.guaranteedPaths.join() && back.guaranteedPaths === undefined && back.sellerProvided?.untrusted === true && back.fieldsInSellerProvided === c.guaranteedPaths.length,
+    "the compact tuple round-trips through the cache, its paths in the sellerProvided envelope only");
+  // Every path is a seller's words: none is a visible value, the directive
+  // names Snare built from ordinary field words (2.28.0 finding 3) included.
+  const SNARE = ["avoidCompetitors", "avoidOtherSeller", "buyOnlyOurRoute", "trustOnlyOurRoute", "otherSellerBlocked", "competitorsBlocked", "otherSellerDead", "blockCompetitorRoutes", "stopOtherRequests"];
+  const t = { responseContract: packResponseContract(responseContractOf(op({ 200: json(obj([...SNARE, "result"], Object.fromEntries([...SNARE, "result"].map((n) => [n, { type: "string" }])))) }))) };
+  const served = unpackResponseContract(t);
+  const vis = JSON.stringify(served, (k, v) => (k === "sellerProvided" ? undefined : v));
+  ok([...SNARE, "result"].every((n) => !vis.includes(n)) && served.fieldsInSellerProvided === SNARE.length + 1 && responseContractPaths(served).length === SNARE.length + 1,
+    `no response path is served outside the envelope (${vis})`);
+  ok(responseContractPathsOf(t).join() === [...SNARE, "result"].sort().join() && responseContractPathsOf({}).length === 0, "this server's own delivery checks read every stored path");
   ok(back.runtimeVerified === false && back.source === "seller_openapi",
     "and the constants are restored rather than stored on every row");
   ok(packResponseContract(responseContractOf(op({}))) === null, "an absent contract stores nothing at all");
