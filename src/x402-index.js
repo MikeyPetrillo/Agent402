@@ -218,6 +218,7 @@ import { payeeAddressOk, solanaAddressOk, stellarAddressOk, algorandAddressOk } 
 import { recordSellerRegistrationSeen, getSellerRegistrations, deleteSellerRegistration, ensureSellerRegistrations } from "./stats.js";
 
 import { REPO_URL } from "./repo-link.js";
+import { unescapeTemplateSegments } from "./template-path.js";
 
 const LOCAL_SELLER = "self";
 // Unsubstituted OpenAPI path templates: "/stock/{symbol}", "/v1/x/{arg}".
@@ -3542,7 +3543,7 @@ export function bazaarItemToTool(item, originUrl) {
   const pay = paymentFieldsFromAccepts(item.accepts);
   let pathStr = "/";
   try {
-    pathStr = new URL(resource).pathname || "/";
+    pathStr = unescapeTemplateSegments(new URL(resource).pathname) || "/";
   } catch {
     /* keep "/" */
   }
@@ -4769,11 +4770,14 @@ function manifestRowsPass(manifest, originUrl, exampleOf, wideKeys, seen) {
       let u;
       try { u = new URL(ref, origin); } catch { continue; }
       if (u.host.toLowerCase() !== origin.host.toLowerCase()) continue;
-      const route = u.pathname + (u.search || "");
       if (!u.pathname || u.pathname === "/" || MANIFEST_NON_TOOL_PATH.test(u.pathname)) continue;
-      const pathOnly = u.pathname;
-      examplePath = pathOnly;
-      const slug = cleanListingSlug(name) || u.pathname.replace(/^\//, "").replace(/\//g, "-");
+      // new URL() escapes a template's braces ("{id}" -> "%7Bid%7D"); the
+      // OpenAPI keeps them as written, so the path is keyed and shown as the
+      // template, or the two descriptions of one route list apart.
+      const pathOnly = unescapeTemplateSegments(u.pathname);
+      const route = pathOnly + (u.search || "");
+      examplePath = u.pathname;
+      const slug = cleanListingSlug(name) || pathOnly.replace(/^\//, "").replace(/\//g, "-");
       if (pathOnly !== "") {
         const fromThisEntry = { name, description, price, slug, pay, priceMethods: methodList.length ? new Set(methodList) : null };
         metaByPath.set(pathOnly, pathRecordWith(metaByPath.get(pathOnly), fromThisEntry, pathOnly));
@@ -4799,7 +4803,7 @@ function manifestRowsPass(manifest, originUrl, exampleOf, wideKeys, seen) {
           ...(ref.startsWith("/") && !ref.startsWith("//") ? { [MANIFEST_HOST_RELATIVE]: true } : {}),
           route,
           slug,
-          name: name || u.pathname,
+          name: name || pathOnly,
           description: description.slice(0, 400),
           category: "other",
           tags: [],
@@ -4889,7 +4893,7 @@ export function dropDeclaredFreeEndpoints(tools = [], manifest) {
     const verb = /^([A-Za-z]+)\s+(\/.*)$/.exec(ref);
     if (verb) ref = verb[2];
     try {
-      const path = new URL(ref, "https://placeholder.invalid").pathname.replace(/\/$/, "") || "/";
+      const path = unescapeTemplateSegments(new URL(ref, "https://placeholder.invalid").pathname).replace(/\/$/, "") || "/";
       if (path && path !== "/") free.add(path);
     } catch { /* skip junk */ }
   }
@@ -5206,7 +5210,7 @@ function normaliseLlmsTxtToolsUnscoped(text, originUrl) {
     // Same-origin only. A cross-origin link in someone's llms.txt is a
     // reference, never a tool they sell.
     if (u.host.toLowerCase() !== originHost) continue;
-    const route = u.pathname;
+    const route = unescapeTemplateSegments(u.pathname);
     if (!route || route === "/" || nonToolPath.test(route)) continue;
     // A price is the buyability evidence. Without one this is a doc link.
     const price = priceRe.exec(rest);
