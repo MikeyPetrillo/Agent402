@@ -552,7 +552,8 @@ try {
     ok(pastSunset(page, RETIRED_TOOLS["coins-list"].retiredAt) && /\/tools\/coin-search>; rel="successor-version"/.test(page.headers.get("link") || ""), `...with Sunset and a successor Link to the replacement's page (${page.headers.get("link")})`);
     const api = await fetch(`${base}/api/coins-list`);
     const ab = await api.json();
-    ok(api.status === 410 && ab.replacement === "coin-search", `...while its API route keeps the 410 naming the replacement (got ${api.status} ${ab.replacement})`);
+    const repSlug = typeof ab.replacement === "string" ? ab.replacement : ab.replacement?.slug;
+    ok(api.status === 410 && repSlug === "coin-search", `...while its API route keeps the 410 naming the replacement (got ${api.status} ${repSlug})`);
     const md = await fetch(`${base}/tools/coins-list.md`, { redirect: "manual" });
     ok(md.status === 410, `...and its markdown copy stays a 410 (got ${md.status})`);
     ok((await fetch(`${base}/tools/coin-search`)).status === 200, "control: the replacement's page is served");
@@ -573,7 +574,9 @@ try {
     for (const [slug, e] of Object.entries(RETIRED_TOOLS)) {
       const r = await fetch(`${base}/tools/${slug}`, { redirect: "manual" });
       const want = e.replacement && live.has(e.replacement) ? 301 : 410;
-      if (r.status !== want || (want === 301 && r.headers.get("location") !== `/tools/${e.replacement}`)) pagesBad.push(`${slug}:${r.status}`);
+      // A pack replacement moves to its pack page, any other to its tool page.
+      const to = /^skill-/.test(e.replacement || "") ? `/skills/${e.replacement.slice(6)}` : `/tools/${e.replacement}`;
+      if (r.status !== want || (want === 301 && r.headers.get("location") !== to)) pagesBad.push(`${slug}:${r.status}:${r.headers.get("location")}`);
       if (want === 301) moved++; else gone++;
     }
     ok(pagesBad.length === 0 && moved > 0 && gone > 0, `every retired tool's page: 301 to a live replacement's page (${moved}), else 410 (${gone}) (${pagesBad.join(", ") || "all"})`);

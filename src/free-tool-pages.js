@@ -51,7 +51,7 @@ export const FREE_TOOL_PAGES = Object.freeze([
     slug: "amortization",
     run: "route",
     render: "amortization",
-    h1: "Loan amortization calculator",
+    h1: "Loan amortization schedule calculator",
     title: "Loan amortization calculator: payment and full schedule",
     intro: "Enter a loan's principal, annual rate and term to get the payment, the total interest and the schedule: how each payment splits between interest and principal, and the balance after it.",
     card: "A loan's payment, total interest and full schedule.",
@@ -125,6 +125,7 @@ export const FREE_TOOL_CSS = `
 .ft-status{font-size:var(--fs-sm);color:var(--muted);margin:0;min-height:1.4em;}
 .ft-status.ft-bad{color:var(--bad);}
 .ft-out{min-width:0;}
+.ft-paste{margin-top:16px;}
 .ft-empty{font-size:var(--fs-base);line-height:1.55;color:var(--muted);border:1px dashed var(--dash);border-radius:var(--radius);padding:22px;margin:0;}
 .ft-big{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px 18px;margin:0 0 18px;}
 .ft-big-n{font-family:var(--font-mono);font-size:var(--fs-5xl);line-height:1;color:var(--ink);font-variant-numeric:tabular-nums;}
@@ -158,7 +159,7 @@ export const FREE_TOOL_CSS = `
 .ft-bad-text{color:var(--bad);}
 .ft-ok-text{color:var(--ok);}
 @media (max-width:900px){.ft-grid{grid-template-columns:minmax(0,1fr);}}
-@media (max-width:640px){.ft-links{flex-direction:column;align-items:stretch;}.ft-wrap{padding:30px 16px 44px;}.ft-form{grid-template-columns:minmax(0,1fr);padding:16px;}.ft-facts{grid-template-columns:minmax(0,1fr);}.ft-list{grid-template-columns:minmax(0,1fr);}.ft-big-n{font-size:var(--fs-4xl);}}
+@media (max-width:640px){.ft-h1{font-size:var(--fs-2xl);}.ft-links{flex-direction:column;align-items:stretch;}.ft-wrap{padding:30px 16px 44px;}.ft-form{grid-template-columns:minmax(0,1fr);padding:16px;}.ft-facts{grid-template-columns:minmax(0,1fr);}.ft-list{grid-template-columns:minmax(0,1fr);}.ft-big-n{font-size:var(--fs-4xl);}}
 `;
 
 function fieldHtml(f) {

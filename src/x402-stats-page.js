@@ -74,7 +74,7 @@ const STATS_CSS = `
 .xs-links{display:flex;flex-wrap:wrap;gap:10px;margin:16px 0 0;}
 .xs-src code{font-family:var(--font-mono);font-size:var(--fs-code-inline);}
 @media (max-width:900px){.xs-tiles{grid-template-columns:repeat(2,minmax(0,1fr));}}
-@media (max-width:640px){.xs-links{flex-direction:column;align-items:stretch;}.xs-wrap{padding:30px 16px 44px;}.xs-tiles{grid-template-columns:minmax(0,1fr);}}
+@media (max-width:640px){.xs-links{flex-direction:column;align-items:stretch;}.xs-wrap{padding:30px 16px 44px;}.xs-tiles{grid-template-columns:repeat(2,minmax(0,1fr));}.xs-tiles dd{font-size:var(--fs-xl);}}
 `;
 
 function tiles(pairs) {

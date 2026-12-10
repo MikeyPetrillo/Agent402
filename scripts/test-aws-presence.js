@@ -96,7 +96,7 @@ const MARKS = {
   pricing: (s) => s.pricing.text.includes('id="pricing-aws"') && s.pricing.text.includes(GUIDE),
   integrations: (s) => /<div class="ml-adapter-row"[^>]*><div[^>]*><a href="\/aws\/start"/.test(s.integrations.text),
   agentcore: (s) => s.agentcore.text.includes('id="aws-bill"'),
-  docsMenu: (s) => /<a href="\/aws\/start" class="mlnav-row"><span style="font-weight:700;">AWS Marketplace<\/span>/.test(s.pricing.text),
+  docsMenu: (s) => /<a href="\/aws\/start" class="mlnav-row"><span class="mlc-b">AWS Marketplace<\/span>/.test(s.pricing.text),
   llms: (s) => /\*\*Pay on your AWS bill\.\*\* .*\/aws\/start\./.test(s.llms.text),
   llmsFull: (s) => /\*\*Pay on your AWS bill\.\*\* .*\/aws\/start\./.test(s.llmsFull.text),
   openapi: (s) => /\/aws\/start\./.test(JSON.parse(s.openapi.text).info.description),

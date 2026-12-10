@@ -56,7 +56,7 @@ setNavIndexProvider(null);
   const mobile = html.slice(html.indexOf('id="ml-mobile-menu"'));
   const desk = html.slice(0, html.indexOf('id="ml-mobile-menu"'));
   for (const [href, label] of [["/tools", "Agent402 tools"], ["/marketplace/tools", "tool directory"], ["/marketplace", "sellers by chain"], ["/mpp-marketplace", "MPP sellers"], ["/start", "add to your agent"], ["/tools/category/llm", "LLM gateway"], ["/markets", "market data"]]) {
-    const inPanel = new RegExp(`href="${href}" class="mlnav-row[^"]*"><span style="font-weight:700;">${label}</span>`).test(desk);
+    const inPanel = new RegExp(`href="${href}" class="mlnav-row[^"]*"><span class="mlc-b">${label}</span>`).test(desk);
     const inMenu = new RegExp(`href="${href}" class="ml-mm-link[^"]*">${label}(?: · [^<]*)?</a>`).test(mobile);
     ok(inPanel && inMenu, `${href} is named "${label}" in the desktop panel (${inPanel}) and the mobile menu (${inMenu})`);
   }

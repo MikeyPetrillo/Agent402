@@ -32,9 +32,13 @@ const listed = freeToolPagesFor(CATALOG).map((p) => p.slug).sort();
 ok(JSON.stringify(listed) === JSON.stringify(["amortization", "aqi-calc", "json-format", "jwt-decode"]), `a page per free tool in the catalog (${listed})`);
 const noJwt = Object.fromEntries(Object.entries(CATALOG).filter(([, d]) => d.slug !== "jwt-decode"));
 ok(!freeToolPagesFor(noJwt).some((p) => p.slug === "jwt-decode") && freeToolPage(BASE, noJwt, `${FREE_TOOLS_PATH}/jwt-decoder`) === null, "a tool not in the catalog has no page (the route answers 404)");
-// A paid tool never gets a page: the list is the proof-of-work tier's.
-const paidAsAqi = { ...CATALOG, "GET /api/aqi-calc": def("x402-quote", "GET /api/aqi-calc", "x") };
-ok(!freeToolPagesFor(paidAsAqi).some((p) => p.path.endsWith("aqi-calculator")), "control: a wallet-only tool in place of the free one takes the page out");
+// A tool on the wallet-only list never gets a page: the list is the proof-of-work tier's.
+const { WALLET_ONLY_SLUGS } = await import("../src/pow.js");
+WALLET_ONLY_SLUGS.add("aqi-calc");
+try {
+  ok(!freeToolPagesFor(CATALOG).some((p) => p.slug === "aqi-calc") && freeToolPage(BASE, CATALOG, `${FREE_TOOLS_PATH}/aqi-calculator`) === null, "a tool taken off the free tier takes its page out (404)");
+  ok(!freeToolPaths(CATALOG).includes(`${FREE_TOOLS_PATH}/aqi-calculator`), "...and out of the sitemap's list");
+} finally { WALLET_ONLY_SLUGS.delete("aqi-calc"); }
 ok(FREE_TOOL_PAGES.every((p) => !(p.query || []).some((k) => ["token", "json"].includes(k))), "no field that can hold a credential or a document is read from the address");
 
 // --- each page --------------------------------------------------------------
