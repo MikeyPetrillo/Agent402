@@ -144,10 +144,28 @@ const ctx = { baseUrl: "https://agent402.tools", catalog: {}, prices: {}, networ
 {
   const O = "https://template-registry.example";
   serve(O);
-  idx.__testSetBazaarTools(O, [{ seller: O, method: "POST", route: "/v1/orders/%7Border_id%7D/pay", slug: "pay", name: "pay", description: "pay an order", price: null, networks: ["eip155:8453"], payToByNetwork: { "eip155:8453": EVM }, provenance: "bazaar" }]);
+  // The registry's own reader: the resource URL as a registry records it.
+  const accepts = [{ scheme: "exact", network: "eip155:8453", amount: "20000", asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", payTo: EVM }];
+  const regRows = [`${O}/v1/orders/%7Border_id%7D/pay`, `${O}/v1/orders/{order_id}/pay`].map((url) => idx.bazaarItemToTool({ resource: url, method: "POST", accepts }, O));
+  ok(regRows.every((t) => t?.route === PAY_PATH), `the registry reader keys an escaped or a written template as the template (${regRows.map((t) => t?.route)})`);
+  const ctl = idx.bazaarItemToTool({ resource: `${O}/v1/files/%2Fetc`, method: "POST", accepts }, O);
+  ok(ctl?.route === "/v1/files/%2Fetc", `CONTROL: the registry reader leaves a %2F escaped (${ctl?.route})`);
+  idx.__testSetBazaarTools(O, [regRows[0]]);
   await read(O);
   const pays = rowsOf(O).filter((t) => /^\/v1\/orders\/(\{|%7b)order_id(\}|%7d)\/pay$/i.test(t.route.split("?")[0]) && t.method === "POST");
   ok(pays.length === 1 && pays[0].route.split("?")[0] === PAY_PATH, `a registry row on the escaped path meets the template row (${pays.map((t) => t.route)})`);
+}
+
+// ---- 2b. the free-endpoint list and llms.txt key a template the same way ----
+{
+  const rows = [{ route: "/v1/a/{id}", method: "GET", price: null }, { route: "/v1/b/{id}", method: "GET", price: null }];
+  const kept = idx.dropDeclaredFreeEndpoints(rows, { free_endpoints: ["/v1/a/{id}"] }).map((t) => t.route);
+  ok(same(kept, ["/v1/b/{id}"]), `a free endpoint written as a template drops the template row (${kept})`);
+  const keptCtl = idx.dropDeclaredFreeEndpoints([{ route: "/v1/files/%2Fetc", method: "GET", price: null }], { free_endpoints: ["/v1/files//etc"] }).map((t) => t.route);
+  ok(same(keptCtl, ["/v1/files/%2Fetc"]), "CONTROL: a free endpoint never meets a %2F row through a decoded slash");
+  const O = "https://template-llms.example";
+  const llms = idx.normaliseLlmsTxtTools(`- [Pay](${O}/v1/orders/{order_id}/pay): $0.02 per order\n- [File](${O}/v1/files/%2Fetc): $0.01\n`, O).map((t) => t.route);
+  ok(llms.includes(PAY_PATH) && llms.includes("/v1/files/%2Fetc"), `llms.txt keys the template as written and leaves %2F escaped (${llms})`);
 }
 
 // ---- 3. controls: distinct routes stay distinct, %2F stays escaped ---------
