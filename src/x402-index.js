@@ -26,6 +26,7 @@
 import { resolveLocalRefs } from "./openapi-deref.js";
 import { manifestEntryExample, openapiOperationExample, openapiQueryExample, probeQueryFromExample, noteProbeExample, probeExampleFor, mergeProbeExamples, ProbeExampleMemo, MAX_EXAMPLES as MAX_PROBE_EXAMPLES, MAX_EXAMPLE_BYTES as MAX_PROBE_EXAMPLE_BYTES, boundedProbeExample } from "./probe-example.js";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { isMainThread } from "node:worker_threads";
 import { dirname } from "node:path";
 import { createHash, randomUUID, hash as digestOf } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -1047,6 +1048,7 @@ class IndexCache extends Map {
     if (INTERN_ROW_TEXTS) internToolTexts(origin, v?.tools);
     if (listings) listingsChanged(origin);
     if (replicaObserver) replicaObserver("cache", "set", origin, v);
+    queueServePrewarm(origin, v);
     return this;
   }
   delete(origin) {
@@ -1060,7 +1062,7 @@ class IndexCache extends Map {
     if (had && listings) listingsChanged(origin);
     return had;
   }
-  clear() { cacheVersion++; super.clear(); routeIndexReset(); decoratedByOrigin.clear(); if (replicaObserver) replicaObserver("cache", "clear"); }
+  clear() { cacheVersion++; servePrewarmQueue.clear(); super.clear(); routeIndexReset(); decoratedByOrigin.clear(); if (replicaObserver) replicaObserver("cache", "clear"); }
 }
 const cache = new IndexCache();
 // The Bazaar maps the router reads, observed the same way (keyed by name so
@@ -12919,6 +12921,67 @@ function tokenPayees(m, list = false) {
   }
   return out;
 }
+// One detail row's listing screen, memoized on the crawled row (the served row
+// is rebuilt per request); the served row's own text is the input, so a
+// mismatch screens it afresh. Shared by the lookup and its prewarm.
+function detailListingScreen(t, rawRow, { keep = true } = {}) {
+  const category = rawRow?.category ?? t.category;
+  const compute = () => screenListingForServe({ name: t.name, description: t.description, category, tags: t.tags, slug: t.slug ?? null, route: t.route ?? null, method: t.method ?? null }, { fallbackName: t.route || null, assigned: classifyEcosystemCategory(rawRow || t) });
+  return keep ? memoServeScreen(rawRow || t, "detailListing", [t.name, t.description, category, t.tags, t.route || null, t.slug ?? null, t.method ?? null], compute) : compute();
+}
+
+// A large seller's detail rows are screened when the crawl (or a warm start)
+// stores them, in slices of the event loop, so the request turn that first
+// looks the seller up finds every verdict kept (the bounded verdict stores,
+// keyed by text) and runs no screen: a 500-row seller screened whole in one
+// lookup held the loop past 60 ms on a loaded runner. The served rows are not
+// kept here (a per-row memo for every large seller cost heap); the lookup
+// builds them from the kept verdicts. Main thread only (the router worker
+// serves no detail lookup).
+export const SERVE_PREWARM_MIN_ROWS = 64;
+const SERVE_PREWARM_SLICE_MS = 4;
+const servePrewarmQueue = new Set();
+let servePrewarmRun = null;
+function queueServePrewarm(origin, v) {
+  if (!isMainThread || !Array.isArray(v?.tools) || v.tools.length < SERVE_PREWARM_MIN_ROWS) return;
+  servePrewarmQueue.add(origin);
+  if (!servePrewarmRun) servePrewarmRun = runServePrewarm().finally(() => { servePrewarmRun = null; });
+}
+const nextTurn = () => new Promise((r) => setImmediate(r));
+// A crawl stores in bursts: the pass starts once the burst has settled.
+const SERVE_PREWARM_DELAY_MS = 250;
+async function runServePrewarm() {
+  await new Promise((r) => setTimeout(r, SERVE_PREWARM_DELAY_MS));
+  while (servePrewarmQueue.size) {
+    const origin = servePrewarmQueue.values().next().value;
+    servePrewarmQueue.delete(origin);
+    try { await prewarmSellerServe(origin); } catch { /* screened on first lookup */ }
+    await nextTurn();
+  }
+}
+async function prewarmSellerServe(origin) {
+  const entry = cache.get(origin);
+  const tools = entry?.tools;
+  if (!Array.isArray(tools)) return;
+  let t0 = performance.now();
+  const tick = async () => { if (performance.now() - t0 >= SERVE_PREWARM_SLICE_MS) { await nextTurn(); t0 = performance.now(); } };
+  // The projection the lookup screens (its served text per row), read in
+  // slices of the stored rows.
+  const d = sellerDetail(origin);
+  await tick();
+  if (!Array.isArray(d?.tools) || cache.get(origin) !== entry) return;
+  const raw = new Map(tools.map((t) => [`${t?.method || ""} ${t?.route || ""}`, t]));
+  for (const t of d.tools) {
+    if (cache.get(origin) !== entry) return; // stored again: that store queued its own pass
+    if (t && typeof t === "object") detailListingScreen(t, raw.get(`${t.method || ""} ${t.route || ""}`), { keep: false });
+    await tick();
+  }
+  // The rest of the lookup's screens (the seller's name, its payees), each
+  // memoized on the entry: the rows' screens above are all hits now.
+}
+/** Settles when every queued seller's detail rows are screened (tests). */
+export function servePrewarmIdle() { return servePrewarmRun || Promise.resolve(); }
+
 export function screenSellerDetailForServe(d) {
   if (!d || typeof d !== "object") return d;
   const out = { ...d };
@@ -12948,11 +13011,7 @@ export function screenSellerDetailForServe(d) {
     out.tools = d.tools.map((t) => {
       if (!t || typeof t !== "object") return t;
       const rawRow = raw.get(`${t.method || ""} ${t.route || ""}`);
-      const category = rawRow?.category ?? t.category;
-      // Keyed on the crawled row (the served row is rebuilt per request); the
-      // served row's own text is the input, so a mismatch screens it afresh.
-      const s = memoServeScreen(rawRow || t, "detailListing", [t.name, t.description, category, t.tags, t.route || null, t.slug ?? null, t.method ?? null],
-        () => screenListingForServe({ name: t.name, description: t.description, category, tags: t.tags, slug: t.slug ?? null, route: t.route ?? null, method: t.method ?? null }, { fallbackName: t.route || null, assigned: classifyEcosystemCategory(rawRow || t) }));
+      const s = detailListingScreen(t, rawRow);
       const row = { ...t, name: s.name ?? null, description: null };
       if (t.slug !== undefined) row.slug = s.slug ?? null;
       if (t.tags !== undefined) row.tags = undefined;
