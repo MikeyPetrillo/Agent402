@@ -96,5 +96,27 @@ ok((fn.match(/forRouter\(await routeQueryAsync\(/g) || []).length === 2 && !/= a
 const rx = readFileSync(new URL("../src/tools/route-execute.js", import.meta.url), "utf8");
 ok(/row\?\.matchSlug \?\? row\?\.slug/.test(rx), "the match floor scores the seller's own slug where the resolver kept it");
 
+// The /api/route label (withDispatchFields -> dispatchEligibility) reads the
+// row as the router does: a hand-off listing named only by its own slug is
+// labelled listed_only on the served row, as the router decides on its row.
+{
+  const { dispatchEligibility } = await import("../src/dispatch-eligibility.js");
+  const cache = _cacheForTests();
+  const O = "https://notify-shop.example";
+  cache.clear();
+  cache.set(O, { manifest: { name: "Notify" }, fetchedAt: Date.now(), error: null, originResponded: true, history: [1, 1, 1],
+    tools: [{ seller: O, method: "POST", route: "/v1/notify", slug: "sms-send", name: "Notify", description: "Deliver a short notice to a phone number.", category: "messaging", tags: ["notify"], price: "$0.01",
+      networks: ["eip155:8453"], payToByNetwork: { "eip155:8453": "0x" + "12".repeat(20) }, payToSourceByNetwork: { "eip155:8453": "live" } }] });
+  _resetFlatCacheForTest(); _resetIndexRowsForTest();
+  const x = (routeQuery({ query: "sms send notify phone", top: 5, include: "external" }).results || []).find((r) => r.seller === O);
+  const args = { routable: true, networks: ["eip155:8453"], settled: 500, payers: 50, priceUsd: 0.01, spendChains: ["base"], seller: O };
+  const served = x && dispatchEligibility({ ...args, routeText: x }), router = x && dispatchEligibility({ ...args, routeText: routerRow(x) });
+  ok(x && x.slug !== "sms-send" && router?.reason === "listed_only" && served?.reason === router.reason, `the served row's label equals the router's verdict (${served?.reason} / ${router?.reason})`);
+  const plain = { ...x, slug: "v1-notify", sellerProvided: { ...x.sellerProvided, slug: "notify" } };
+  const plainReason = dispatchEligibility({ ...args, routeText: plain }).reason;
+  ok(plainReason !== "listed_only" && plainReason === dispatchEligibility({ ...args, routeText: routerRow(plain) }).reason, `control: a row that is no hand-off gets the same label on both reads (${plainReason})`);
+  cache.clear();
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
