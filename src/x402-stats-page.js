@@ -91,7 +91,7 @@ export function x402StatsPage(baseUrl, readings = {}) {
   const f = x402StatsFigures(readings);
   const canonical = `${baseUrl}${X402_STATS_PATH}`;
   const h1 = "x402 ecosystem stats";
-  const intro = "The x402 ecosystem in figures: sellers, tools and chains from our open index of every seller our crawl finds, and chain-wide settlements on Base. The counts leave this server's own listing out.";
+  const intro = "The x402 ecosystem in figures: sellers, tools and chains from the open index our crawl keeps of x402 sellers, and chain-wide settlements on Base. The counts leave this server's own listing out.";
   const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Marketplace", "/marketplace"], [h1, X402_STATS_PATH]]);
 
   const idx = f.index;
