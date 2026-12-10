@@ -23,6 +23,7 @@ import { safeFetch } from "./fetch-guard.js";
 import { assertRobotsAllow } from "./robots-gate.js";
 import { runImageOffThread, LARGE_JOB_TIMEOUT_MS } from "./image-pool.js";
 import { mapLimit } from "./map-limit.js";
+import { reserveFetchedBytes } from "../dispatch-caller.js";
 import { readInlineImage, isDataUrl, sniffImageFormat, inlineImageDimensions, INLINE_IMAGE_MIME } from "../inline-image.js";
 import { modelHere, modelBlockedHere } from "../provider-regions.js";
 import { isSettleFirstRefusal } from "../settle-first.js";
@@ -189,6 +190,11 @@ async function ask(question, dataUrl, until) {
 
 async function imageDescribe(input, req) {
   const { question, images } = describeInput(input);
+  // The pictures read from URLs draw on the large-body budget with the body:
+  // at most AT_ONCE fetched buffers at a time, and each one's scaled copy kept
+  // until the answers return. A call that does not fit is answered busy first.
+  const fetched = images.filter(({ value }) => /^https?:\/\//i.test(String(value).trim())).length;
+  if (fetched) reserveFetchedBytes(Math.min(fetched, AT_ONCE) * IMAGE_MAX_BYTES + Math.ceil(fetched * SEND_MAX_BYTES * 4 / 3));
   const read = await mapLimit(images, AT_ONCE, async (img, i) => {
     try { return { image: named(img, i), dataUrl: await readPicture(img) }; } catch (e) { return { image: named(img, i), error: e }; }
   });

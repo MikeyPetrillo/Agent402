@@ -31,6 +31,11 @@ import { safeFetch } from "./fetch-guard.js";
 import { assertRobotsAllow } from "./robots-gate.js";
 import { imageSize } from "./image-size.js";
 import { assertPngHeader, assertJpegHeader } from "./image-headers.js";
+import { reserveFetchedBytes } from "../dispatch-caller.js";
+
+/** A fetched picture's memory as a multiple of its byte cap: the buffer, and
+ *  the base64 data URL built from it (4/3 of it). */
+export const FETCHED_PICTURE_RESERVE_FACTOR = 7 / 3;
 
 export const PICTURE_FETCH_TIMEOUT_MS = 15_000;
 export const PICTURE_URL_MAX_CHARS = 4_096;
@@ -119,6 +124,9 @@ export async function readPicture(source, opts = {}) {
     return pictureFromBytes(Buffer.from(b64, b64.includes("-") || b64.includes("_") ? "base64url" : "base64"), opts);
   }
   if (typeof source?.url !== "string") throw bad(`${label} names no picture`);
+  // The bytes read and their data URL draw on the large-body budget with the
+  // request's body, held until its response ends; busy (503) when they do not fit.
+  if (Number(maxBytes) > 0) reserveFetchedBytes(Math.ceil(maxBytes * FETCHED_PICTURE_RESERVE_FACTOR));
   await assertRobotsAllow(source.url);
   let buffer;
   try {
