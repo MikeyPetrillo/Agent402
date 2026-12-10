@@ -138,21 +138,36 @@ const NEW = `https://api.seller-${TAG}.com`;
   // it cannot follow is indistinguishable from no guard). The FETCH is still
   // injected, so the guard runs and no request leaves the machine.
   const OLD_O = "https://example.com", NEW_O = "https://example.org", THIRD = "https://iana.org";
+  // Real 40-hex addresses: a payTo is kept only when it decodes in its
+  // network's encoding (src/payee-address.js), so "0xAAA" is no payee at all.
+  const PAY_A = `0x${"Aa".repeat(20)}`, PAY_B = `0x${"Bb".repeat(20)}`;
   const tool = (o, pay) => ({ slug: "t", price: 0.002, method: "GET", seller: o, route: "/api/t", networks: ["eip155:8453"], ...(pay ? { payToByNetwork: pay } : {}) });
   const f = join(dir, "cache.json");
   wf(f, JSON.stringify({ entries: [
-    [OLD_O, { origin: OLD_O, fetchedAt: Date.now(), history: [1], tools: [tool(OLD_O, { "eip155:137": "0xAAA" })] }],
-    [NEW_O, { origin: NEW_O, fetchedAt: Date.now(), history: [1], tools: [tool(NEW_O, { "eip155:137": "0xaaa" })] }],
-    [THIRD, { origin: THIRD, fetchedAt: Date.now(), history: [1], tools: [tool(THIRD, { "eip155:137": "0xBBB" })] }],
+    [OLD_O, { origin: OLD_O, fetchedAt: Date.now(), history: [1], tools: [tool(OLD_O, { "eip155:137": PAY_A })] }],
+    [NEW_O, { origin: NEW_O, fetchedAt: Date.now(), history: [1], tools: [tool(NEW_O, { "eip155:137": PAY_A.toLowerCase() })] }],
+    [THIRD, { origin: THIRD, fetchedAt: Date.now(), history: [1], tools: [tool(THIRD, { "eip155:137": PAY_B })] }],
     ["https://example.net", { origin: "https://example.net", fetchedAt: Date.now(), history: [1], tools: [tool("https://example.net")] }],
   ] }));
   loadPersistedIndexCache(f);
 
   const m = sharesPayTo(NEW_O, OLD_O);
   ok(m && m.network === "eip155:137", "a shared payTo on ANY chain proves it, not Base alone - a Base-only rule refused a third of the index");
-  ok(m.payTo === "0xaaa", "and the comparison is case-insensitive for EVM, so a checksummed address matches a lowercase one");
+  ok(m.payTo === PAY_A.toLowerCase(), "and the comparison is case-insensitive for EVM, so a checksummed address matches a lowercase one");
   eq(sharesPayTo(NEW_O, THIRD), null, "two DIFFERENT payout wallets prove nothing");
   eq(sharesPayTo(NEW_O, "https://example.net"), null, "and an origin advertising no payTo cannot be matched on one");
+  {
+    // CONTROL: text that is no address on its network proves nothing, even
+    // when both origins print the same text.
+    const FA = "https://fake-a.example", FB = "https://fake-b.example";
+    const fake = (o) => [o, { origin: o, fetchedAt: Date.now(), history: [1], tools: [tool(o, { "eip155:137": "0xAAA" })] }];
+    const FC = "https://fake-c.example", FD = "https://fake-d.example";
+    const real = (o) => [o, { origin: o, fetchedAt: Date.now(), history: [1], tools: [tool(o, { "eip155:137": PAY_B })] }];
+    wf(f, JSON.stringify({ entries: [fake(FA), fake(FB), real(FC), real(FD)] }));
+    loadPersistedIndexCache(f);
+    eq(sharesPayTo(FB, FA), null, "a payTo that is no EVM address (0xAAA) is no payee, so two origins printing it share nothing");
+    ok(sharesPayTo(FD, FC), "CONTROL: the same load with a real address shared on both proves it");
+  }
 
   // Proof two: cross-served markers, for the ~1,000 origins with no payTo.
   const served = {};
