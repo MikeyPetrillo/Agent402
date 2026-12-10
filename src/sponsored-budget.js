@@ -14,11 +14,18 @@
 //     credits key that cannot take the budget back (its purchase refunded, or
 //     the key disabled) is booked owed the same way (network "credits", payer
 //     the key id), for the operator's credits repay.
-//   - A key whose purchase is disputed is the exception: the dispute settles
-//     that money, so its budget is never owed again. The close books nothing
-//     (state "dispute-settled"), and a row booked owed before the dispute came
-//     is voided by `voidDisputedBudgetOwed` (the same minute job), so neither
-//     the refund alarm nor a repay reads it as owed.
+//   - A dispute on the key changes this only by its outcome. While one is
+//     open, or closed with an outcome a person has not resolved, the close
+//     waits (nothing returned, booked owed or voided). A won dispute takes
+//     nothing back, so the budget closes as above. A lost one settles what it
+//     took back that the balance did not hold (src/credits.js keeps that share
+//     per key, across the campaigns outstanding when it was lost): that much of
+//     the unspent budget is settled by the dispute ("settledUsd"; state
+//     "dispute-settled" when it is all of it) and only the rest is returned or
+//     booked owed. A budget booked owed before such a loss is rebooked by
+//     `voidDisputedBudgetOwed` (the same minute job): the rest owed under a new
+//     evidence, then the earlier row voided, so the budget is never repaid on
+//     top of the dispute.
 
 export const CARD_REFUND_DAYS = 30;
 export const SPONSORED_REFUND_SLUG = "sponsored-listing";
@@ -64,40 +71,88 @@ export async function closeCampaignBudget(c, { credits, recordOwed, now = Date.n
   const method = c.funding?.method === "credits" ? "credits" : "card";
   const usd = micro / MICRO;
   if (!(micro > 0)) return { method, usd: 0, state: "nothing-unspent", at };
+  let settledMicro = 0;
   if (method === "credits" && typeof credits?.returnCampaignFunds === "function") {
     const r = await credits.returnCampaignFunds(c.funding.reference, { campaign: c.id, usd });
-    if (r && !r.refused) return { method, usd, state: "returned", at };
-    if (r?.reason === "disputed") return { method, usd, state: "dispute-settled", at };
+    // A dispute on the key is still being decided: the close waits for it.
+    if (r?.reason === "dispute-pending") return null;
+    settledMicro = Math.min(micro, Math.max(0, Math.round((Number(r?.settledUsd) || 0) * MICRO)));
+    const settled = settledMicro > 0 ? { settledUsd: settledMicro / MICRO } : {};
+    if (r && !r.refused) return settledMicro >= micro ? { method, usd, state: "dispute-settled", ...settled, at } : { method, usd, state: "returned", ...settled, ...(settledMicro > 0 ? { returnedUsd: (micro - settledMicro) / MICRO } : {}), at };
   }
+  const owedMicro = micro - settledMicro;
   const ended = Date.parse(String(c.endedAt || "")) || now;
   const dueBy = new Date(ended + CARD_REFUND_DAYS * DAY_MS).toISOString();
-  const v = await recordOwed({
+  const v = await recordOwed(owedRow(c, method, owedMicro, budgetEvidence(c.id), dueBy));
+  if (v !== "minted" && v !== "exists") throw err(503, "the refund ledger did not take the unspent budget; the next close tries again");
+  return { method, usd, state: "owed", ...(settledMicro > 0 ? { settledUsd: settledMicro / MICRO, owedUsd: owedMicro / MICRO } : {}), evidence: budgetEvidence(c.id), dueBy, at };
+}
+
+function owedRow(c, method, micro, tx, dueBy) {
+  return {
     slug: SPONSORED_REFUND_SLUG,
     network: method,
     payer: method === "credits" ? c.funding.reference : null,
-    priceUsd: usd,
-    tx: budgetEvidence(c.id),
+    priceUsd: micro / MICRO,
+    tx,
     note: `unspent budget of sponsored campaign ${c.id}, ${method === "card" ? `refund to card payment ${c.funding?.reference}` : `return to credits key ${c.funding?.reference}`} by ${dueBy.slice(0, 10)}`,
-  });
-  if (v !== "minted" && v !== "exists") throw err(503, "the refund ledger did not take the unspent budget; the next close tries again");
-  return { method, usd, state: "owed", evidence: budgetEvidence(c.id), dueBy, at };
+  };
 }
 
-export const DISPUTE_SETTLED_NOTE = "unspent sponsored budget on a credits key whose purchase is disputed: settled by the dispute, not repaid";
+export const DISPUTE_SETTLED_NOTE = "unspent sponsored budget on a credits key: settled by a lost dispute, not repaid";
+export const DISPUTE_REBOOKED_NOTE = "unspent sponsored budget on a credits key: settled in part by a lost dispute, the rest rebooked owed";
+
+/** The evidence of a credits budget's owed row once lost disputes have
+ *  settled `settledMicro` of it: the close's own evidence while nothing past
+ *  the close is settled, `sponsored:<id>#<micro>` after. */
+export const rebookedEvidence = (id, settledMicro) => `${budgetEvidence(id)}#${Math.round(settledMicro)}`;
 
 /**
- * A credits campaign whose unspent budget was booked owed, on a key whose
- * purchase is now disputed: the owed row is voided (an OWED row only, by its
- * evidence), so the budget is not repaid on top of the dispute. Returns true
- * when a row was voided, false otherwise. `voidOwed` is the refund ledger's
- * voidOwedOnClaim; `credits.campaignKeyDisputed` reads the key; `rowOf` (the
- * ledger's refundByEvidence), when given, skips a row no longer owed before
- * the key is read, so a settled campaign costs the minute job no key read.
+ * A credits campaign whose unspent budget was booked owed, on a key that has
+ * since lost a dispute: what the loss took back is settled, never repaid on
+ * top of it. All of it settled: the owed row is voided. Part of it: the rest
+ * is booked owed under rebookedEvidence, then the earlier row is voided (in
+ * that order, so a failed void is tried again next minute and a failed booking
+ * voids nothing). While a dispute is being decided nothing changes. Returns
+ * true when a row was voided. `voidOwed` is the refund ledger's
+ * voidOwedOnClaim, `recordOwed` its recordRefundOwedVerdict;
+ * `credits.campaignDisputeShare` reads and settles the key's share; `rowOf`
+ * (the ledger's refundByEvidence), when given, skips a campaign whose row is
+ * no longer owed before the key is read, so a settled campaign costs the
+ * minute job no key read.
  */
-export async function voidDisputedBudgetOwed(c, { credits, voidOwed, rowOf = null }) {
+export async function voidDisputedBudgetOwed(c, { credits, voidOwed, recordOwed = null, rowOf = null }) {
   if (!c || c.funding?.method !== "credits" || c.budgetClose?.state !== "owed") return false;
-  if (typeof rowOf === "function") { const row = await rowOf(budgetEvidence(c.id)); if (row && row.status !== "owed") return false; }
-  if (typeof credits?.campaignKeyDisputed !== "function" || typeof voidOwed !== "function") return false;
-  if ((await credits.campaignKeyDisputed(c.funding.reference)) !== true) return false;
-  return (await voidOwed(budgetEvidence(c.id), DISPUTE_SETTLED_NOTE)) === true;
+  const first = budgetEvidence(c.id);
+  if (typeof rowOf === "function") {
+    const row = await rowOf(first);
+    // A row voided by a partial settlement continues under its rebooked rows.
+    if (row && row.status !== "owed" && !(row.status === "void" && String(row.note || "").includes(DISPUTE_REBOOKED_NOTE))) return false;
+  }
+  if (typeof credits?.campaignDisputeShare !== "function" || typeof voidOwed !== "function") return false;
+  const unspent = Math.round((Number(c.budgetClose.usd) || 0) * MICRO);
+  const base = Math.max(0, Math.round((Number(c.budgetClose.settledUsd) || 0) * MICRO));
+  const share = await credits.campaignDisputeShare(c.funding.reference, { campaign: c.id, usd: unspent / MICRO });
+  if (!share || share.pending) return false;
+  const settled = Math.min(unspent, Math.round((Number(share.settledUsd) || 0) * MICRO));
+  if (!(settled > base)) return false;
+  // Every row this budget has been owed under, oldest first.
+  const steps = (Array.isArray(share.stepsUsd) ? share.stepsUsd : []).map((x) => Math.round(Number(x) * MICRO)).filter((x) => x > base && x < settled);
+  const chain = [first, ...[...new Set(steps)].sort((a, b) => a - b).map((x) => rebookedEvidence(c.id, x))];
+  const rows = typeof rowOf === "function" ? await Promise.all(chain.map((ev) => rowOf(ev))) : chain.map(() => null);
+  // A row already paid (or being paid) means the budget went back: nothing to settle.
+  if (rows.some((row) => row && row.status !== "owed" && row.status !== "void")) return false;
+  if (settled < unspent) {
+    if (typeof recordOwed !== "function") return false;
+    const dueBy = c.budgetClose.dueBy || new Date((Date.parse(String(c.endedAt || "")) || Date.now()) + CARD_REFUND_DAYS * DAY_MS).toISOString();
+    const v = await recordOwed(owedRow(c, "credits", unspent - settled, rebookedEvidence(c.id, settled), dueBy));
+    if (v !== "minted" && v !== "exists") return false;
+  }
+  const note = settled < unspent ? DISPUTE_REBOOKED_NOTE : DISPUTE_SETTLED_NOTE;
+  let voided = false;
+  for (let i = 0; i < chain.length; i++) {
+    if (rows[i] && rows[i].status !== "owed") continue;
+    if ((await voidOwed(chain[i], note)) === true) voided = true;
+  }
+  return voided;
 }
