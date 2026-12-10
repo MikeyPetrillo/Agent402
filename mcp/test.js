@@ -76,6 +76,8 @@ await import("./test-init.js");
 await import("./test-help.js");
 // 0-race) parallel paid calls against the spend caps (./test-spend-race.js).
 await import("./test-spend-race.js");
+// 0-pay) pay.fetch pays outside x402 sellers under their own caps (./test-pay-any.js).
+await import("./test-pay-any.js");
 // 0-sellers) sellers.list screens seller-written names (./test-seller-text.js).
 await import("./test-seller-text.js");
 // 0-files) local image files as tool input (./test-local-files.js).

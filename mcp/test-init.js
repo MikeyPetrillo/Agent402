@@ -366,4 +366,29 @@ if (POSIX) {
   ok(helpRun.status === 0 && /Usage: npx -y agent402-mcp@.* upgrade/.test(helpRun.stdout), "npx agent402-mcp upgrade --help prints its usage");
 }
 
+// 9) Claude Desktop: claude_desktop_config.json in its own folder, the Cursor rule.
+{
+  const { claudeDesktopEntry, clientPaths, FUNDING_OUTSIDE } = await import("./init.js");
+  const h = home();
+  const dir = join(h, ".config", "Claude");
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, "claude_desktop_config.json");
+  const before = '{\n  "mcpServers": { "other": { "command": "x" } },\n  "globalShortcut": "Ctrl+Space"\n}\n';
+  writeFileSync(file, before);
+  ok(clientPaths({ home: h, env: {}, platform: "linux" }).claudeDesktop === file && clientPaths({ home: h, env: {}, platform: "darwin" }).claudeDesktop === join(h, "Library", "Application Support", "Claude", "claude_desktop_config.json"), "Claude Desktop's config path per platform");
+  const shown = await init(h, ["--no-wallet", "--clients=claude-desktop"]);
+  ok(readFileSync(file, "utf8") === before && /Claude Desktop: will add to/.test(shown.out), "Claude Desktop: shown first, nothing written without a yes");
+  const r = await init(h, ["--no-wallet", "--yes"], { run: stubRun({ claude: false }).run });
+  const j = readJson(file);
+  ok(r.code === 0 && j.globalShortcut === "Ctrl+Space" && j.mcpServers.other.command === "x" && JSON.stringify(j.mcpServers.agent402) === JSON.stringify(claudeDesktopEntry(VERSION, "linux")), "Claude Desktop is found and its entry added, other settings kept");
+  const bk = backups(dir);
+  ok(bk.length === 1 && readFileSync(join(dir, bk[0]), "utf8") === before, "Claude Desktop: the original file is backed up byte for byte");
+  const again = await init(h, ["--no-wallet", "--yes", "--clients=claude-desktop"]);
+  ok(/Claude Desktop: already set/.test(again.out), "a second run changes nothing");
+  ok(JSON.stringify(claudeDesktopEntry(VERSION, "win32").args.slice(0, 2)) === '["/c","npx"]', "on Windows npx runs through cmd /c");
+  const h2 = home();
+  const w = await init(h2, ["--wallet", "--yes", "--clients=codex"], { generate: () => `0x${HEX}` });
+  ok(w.out.includes(FUNDING_OUTSIDE) && /AGENT402_OUTSIDE_MAX_PER_CALL, AGENT402_OUTSIDE_MAX_PER_DAY, AGENT402_OUTSIDE_MAX_PER_SELLER_DAY/.test(FUNDING_OUTSIDE) && /not a party/.test(FUNDING_OUTSIDE), "the funding step names pay.fetch, its caps and that Agent402 is not a party");
+}
+
 console.log(`init: wallet only when asked, never replaced, key never printed; Codex/Cursor/OpenCode/Claude Code written once, shown first, backed up, idempotent (${pass} checks) ✓`);

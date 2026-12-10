@@ -1,0 +1,66 @@
+// The local record of what pay.fetch (./pay-any.js) paid outside sellers:
+// receipts.jsonl (mode 0600) in the package's config folder, one JSON line
+// per paid attempt. It stays on this computer: nothing in it is sent anywhere,
+// and a seller that did not deliver is recorded here only (never reported).
+//
+// Each line: time, host, path (a query string is kept only as its sha256),
+// payTo, network, amount (base units and USD), transaction, the answer's
+// status and sha256, and the verdict: paid, paid-no-answer (the payment
+// settled and no usable answer came back) or unconfirmed (a payment was sent
+// and its settlement could not be confirmed).
+import { appendFileSync, readFileSync, chmodSync, openSync, closeSync } from "node:fs";
+import { join } from "node:path";
+import { createHash } from "node:crypto";
+import { ensureConfigDir } from "./config-dir.js";
+
+export const RECEIPTS_FILE = "receipts.jsonl";
+export const VERDICTS = Object.freeze(["paid", "paid-no-answer", "unconfirmed"]);
+const sha256 = (v) => createHash("sha256").update(v).digest("hex");
+
+/** The path with any query string kept only as its digest. */
+export function loggedPath(url) {
+  const u = new URL(url);
+  return u.search ? `${u.pathname}?sha256:${sha256(u.search.slice(1)).slice(0, 16)}` : u.pathname;
+}
+
+/** Append one receipt line; returns the line's object. */
+export function appendReceipt(dir, r) {
+  ensureConfigDir(dir);
+  const file = join(dir, RECEIPTS_FILE);
+  const line = {
+    time: new Date(r.time ?? Date.now()).toISOString(),
+    host: String(r.host || ""),
+    path: String(r.path || ""),
+    payTo: String(r.payTo || ""),
+    network: String(r.network || ""),
+    amount: String(r.amount || ""),
+    usd: Number(r.usd) || 0,
+    transaction: r.transaction ? String(r.transaction) : null,
+    status: Number.isInteger(r.status) ? r.status : null,
+    bodySha256: r.bodySha256 ? String(r.bodySha256) : null,
+    verdict: VERDICTS.includes(r.verdict) ? r.verdict : "unconfirmed",
+  };
+  closeSync(openSync(file, "a", 0o600));
+  if (process.platform !== "win32") { try { chmodSync(file, 0o600); } catch { /* owner set it */ } }
+  appendFileSync(file, JSON.stringify(line) + "\n", { mode: 0o600 });
+  return line;
+}
+
+/** The newest `limit` receipts, newest first (an unreadable line is skipped). */
+export function readReceipts(dir, { limit = 50 } = {}) {
+  let text = "";
+  try { text = readFileSync(join(dir, RECEIPTS_FILE), "utf8"); } catch (e) { if (e?.code === "ENOENT") return []; throw e; }
+  const out = [];
+  for (const l of text.split("\n")) { if (!l.trim()) continue; try { out.push(JSON.parse(l)); } catch { /* skipped */ } }
+  const n = Math.max(1, Math.min(500, Number(limit) || 50));
+  return out.slice(-n).reverse();
+}
+
+/** `npx agent402-mcp receipts [--limit N]`: print the newest receipts as JSON lines. */
+export function runReceipts({ dir, argv = [], out = process.stdout } = {}) {
+  const i = argv.indexOf("--limit");
+  const rows = readReceipts(dir, { limit: i >= 0 ? argv[i + 1] : 50 });
+  if (!rows.length) { out.write(`No outside-seller payments are recorded in ${join(dir, RECEIPTS_FILE)}.\n`); return 0; }
+  for (const r of rows) out.write(JSON.stringify(r) + "\n");
+  return 0;
+}
