@@ -193,7 +193,7 @@ export function joinSellerNamesForServe(rows) {
 }
 // The envelope carries a seller's name cut at NAME_CHARS_MAX characters.
 export const NAME_CHARS_MAX = 80;
-const NAME_TAIL_MARK = /^[\s,;:|.\-–—]$/;
+const NAME_TAIL_MARK = /^[\s,;:|.\-\u2013\u{2014}]$/u;
 /** A long name cut at NAME_CHARS_MAX code points, at a word where one is near. */
 export function cutSellerName(name) {
   const cps = Array.from(String(name ?? ""));
