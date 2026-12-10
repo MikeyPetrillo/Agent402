@@ -364,12 +364,24 @@ const toolRow = (origin, over) => ({ seller: origin, method: "POST", route: "/v1
     rest.use(sellerNoteJsonMiddleware());
     rest.get("/rows", (_q, r) => r.json({ results: [{ slug: "a", sellerProvided: sellerProvided({ name: `x ${MARK}` }) }, { slug: "b" }] }));
     rest.get("/plain", (_q, r) => r.json({ results: [{ slug: "a" }] }));
+    // JSON-RPC answers (the connector at /mcp, and any body that is a JSON-RPC
+    // message) are never rewritten: a strict client refuses an extra member.
+    const rpcBody = () => ({ jsonrpc: "2.0", id: 7, result: { content: [], structuredContent: { results: [{ slug: "a", sellerProvided: sellerProvided({ name: `x ${MARK}` }) }] } } });
+    rest.post("/mcp", (_q, r) => r.json(rpcBody()));
+    rest.get("/mcp/tasks", (_q, r) => r.json({ results: [{ slug: "a", sellerProvided: sellerProvided({ name: `x ${MARK}` }) }] }));
+    rest.get("/rpc-elsewhere", (_q, r) => r.json({ ...rpcBody(), sellerProvided: sellerProvided({ name: "y" }) }));
     const s2 = await new Promise((r) => { const s = rest.listen(0, "127.0.0.1", () => r(s)); });
     try {
       const base = `http://127.0.0.1:${s2.address().port}`;
       const rows = await (await fetch(`${base}/rows`)).json(), plain = await (await fetch(`${base}/plain`)).json();
       ok(rows.sellerProvidedNote === SELLER_PROVIDED_NOTE && rows.results[0].sellerProvided.untrusted === true && !("note" in rows.results[0].sellerProvided) && !("sellerProvidedNote" in plain),
         "a REST list answer with envelopes states the note once at its top level; control: one without states none");
+      const rpc = await (await fetch(`${base}/mcp`, { method: "POST" })).text();
+      ok(rpc === JSON.stringify(rpcBody()), "a JSON-RPC answer on /mcp holding envelopes is sent byte for byte as built, with no member added");
+      const under = await (await fetch(`${base}/mcp/tasks`)).json();
+      ok(!("sellerProvidedNote" in under), "an answer under /mcp is never rewritten");
+      const elsewhere = await (await fetch(`${base}/rpc-elsewhere`)).json();
+      ok(!("sellerProvidedNote" in elsewhere) && elsewhere.jsonrpc === "2.0", "a JSON-RPC body on any path is never rewritten");
     } finally { s2.close(); }
     const { serverSource } = await import("./lib/server-source.js");
     const ss = serverSource();

@@ -10,7 +10,7 @@ import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { LISTING_SERVE_VERSION, LISTING_SERVE_SOURCES } from "../src/listing-serve-version.js";
 
-const PIN = { version: 3, digest: "71740bd0c7288e8f" };
+const PIN = { version: 4, digest: "22ad5d3ec071886b" };
 
 const root = new URL("../", import.meta.url);
 function sourceOf(entry) {

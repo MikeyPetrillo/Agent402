@@ -445,19 +445,12 @@ export function holdsSellerProvided(body, max = SELLER_NOTE_WALK_MAX) {
 }
 /** An answer (a plain object) that holds any seller-provided envelope, with
  *  the fixed note stated once at its top level as `sellerProvidedNote`; every
- *  other value is returned as given. */
+ *  other value is returned as given. The server's answers use src/seller-note.js;
+ *  the published connector (mcp/index.js) reads this copy. */
 export function withSellerProvidedNote(body) {
   if (!body || typeof body !== "object" || Array.isArray(body) || Buffer.isBuffer?.(body)) return body;
   if (body.sellerProvidedNote === SELLER_PROVIDED_NOTE || !holdsSellerProvided(body)) return body;
   return { sellerProvidedNote: SELLER_PROVIDED_NOTE, ...body };
-}
-/** Express middleware: every res.json answer goes through withSellerProvidedNote. */
-export function sellerNoteJsonMiddleware() {
-  return (_req, res, next) => {
-    const json = res.json.bind(res);
-    res.json = (body) => json(withSellerProvidedNote(body));
-    next();
-  };
 }
 /** Text an agent reads as markdown or prose that quotes seller text: the
  *  value as JSON inside a code fence longer than any backtick run in it, so no

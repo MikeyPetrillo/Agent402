@@ -81,12 +81,19 @@ export function markNoteChecked(body) {
   return body;
 }
 
+/** True for a JSON-RPC message (an own `jsonrpc` member): its members are the
+ *  protocol's, and a strict client refuses one it does not know. */
+export const isJsonRpcBody = (body) => Boolean(body) && typeof body === "object" && !Array.isArray(body) && Object.hasOwn(body, "jsonrpc");
+
 /** Express middleware: every res.json answer goes through withSellerNote,
- *  except one already checked on its way here. */
+ *  except one already checked on its way here, the connector's own answers
+ *  (/mcp and under it) and any JSON-RPC body, which are sent as built. */
 export function sellerNoteJsonMiddleware() {
-  return (_req, res, next) => {
+  return (req, res, next) => {
+    const path = String(req?.path || "");
+    if (path === "/mcp" || path.startsWith("/mcp/")) return next();
     const json = res.json.bind(res);
-    res.json = (body) => json(body && typeof body === "object" && checked.has(body) ? body : withSellerNote(body));
+    res.json = (body) => json(body && typeof body === "object" && (checked.has(body) || isJsonRpcBody(body)) ? body : withSellerNote(body));
     next();
   };
 }
