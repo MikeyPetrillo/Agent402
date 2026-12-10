@@ -964,22 +964,14 @@ export function llmsTxt(baseUrl, catalog) {
     // The short form keeps what the page is (computed figures, not a series) and its source's credit.
     [`- [/crypto-history-stats-api](`, `- [/crypto-history-stats-api](${baseUrl}/crypto-history-stats-api): a coin's history as computed statistics, not a price series. Powered by CoinGecko (https://www.coingecko.com/en/api)`],
     [`- [/weather](`, `- [/weather](${baseUrl}/weather): weather tools for agents`],
-    [`- [/.well-known/agent-card.json](`, `- [/.well-known/agent-card.json](${baseUrl}/.well-known/agent-card.json): our A2A AgentCard`],
-    [`- [/api/wishes](`, `- [/api/wishes](${baseUrl}/api/wishes): the demand board`],
     [`- [/tools/{slug}.md](`, `- [/tools/{slug}.md](${baseUrl}/tools.md): any page as markdown (also \`Accept: text/markdown\`)`],
-    // The Form 4 page keeps its model-backed marking; the guide keeps what is paid and how.
-    [`- [/insider-trades-api](`, `- [/insider-trades-api](${baseUrl}/insider-trades-api): SEC Form 4 filings by ticker, and the model-backed insider flow report`],
+    // The guide keeps what is paid and how.
     [`- [/guides/agent-to-agent-payments](`, `- [/guides/agent-to-agent-payments](${baseUrl}/guides/agent-to-agent-payments): one agent paying another's endpoint over x402`],
     [`- [/api/search](`, `- [/api/search](${baseUrl}/api/search): live web search`],
     [`- [/api/answer](`, `- [/api/answer](${baseUrl}/api/answer): cited answer from live web search`],
     [`- [/api/route](`, `- [/api/route](${baseUrl}/api/route): Smart Order Router: rank tools across every crawled x402 seller`],
     [`- [/api/find](`, `- [/api/find](${baseUrl}/api/find): resolve a task to matching tools, also at \`/.well-known/search\` (GET or QUERY)`],
-    [`- [/api/mpp-leaderboard](`, `- [/api/mpp-leaderboard](${baseUrl}/api/mpp-leaderboard): MPP sellers ranked by USDC.e received on Tempo`],
-    [`- [/api/reliability](`, `- [/api/reliability](${baseUrl}/api/reliability): reliability report, a verification URL per claim`],
-    [`- [/api/reputation](`, `- [/api/reputation](${baseUrl}/api/reputation?seller=): one outside seller's 30-day reputation, measured here`],
     [`- [/openapi.json](`, `- [/openapi.json](${baseUrl}/openapi.json): OpenAPI 3.1 spec, every tool's schemas`],
-    [`- [/api/pricing](`, `- [/api/pricing](${baseUrl}/api/pricing): every endpoint and price, as JSON`],
-    [`- [/api/index](`, `- [/api/index](${baseUrl}/api/index): the crawled x402 seller index, one page per call; one origin with \`?seller=<host>\``],
     // Each depth's price stays here (from the decide configuration), and so
     // does the execute route's payment sentence: it is paid from a wallet only
     // (scripts/test-third-party-routes.js).
@@ -993,9 +985,6 @@ export function llmsTxt(baseUrl, catalog) {
       const tiers = (line.match(/ Proportional tiers: .* naming the tier that fits/) || [""])[0];
       return `- [/api/route/execute](${baseUrl}/api/route/execute): the SOR that also PAYS: buys the answer from a proven x402 seller and resells it with a receipt${tiers ? `.${tiers.replace(" - an over-cap task gets a self-correcting 409 naming the tier that fits", "; a 409 names the tier that fits")}` : ""}`;
     }],
-    [`- [/api/scorecard](`, `- [/api/scorecard](${baseUrl}/api/scorecard): monthly buyer scorecard`],
-    [`- [/mcp/server-card](`, `- [/mcp/server-card](${baseUrl}/mcp/server-card): MCP server card`],
-    [`- [/api/refunds](`, `- [/api/refunds](${baseUrl}/api/refunds?tx=): free refund status of one transaction's payments`],
     // The counting method, the filters and the SDK and MCP readers are in /llms-full.txt.
     [`- [/api/leaderboard](`, `- [/api/leaderboard](${baseUrl}/api/leaderboard): x402 sellers ranked by Base USDC settled (\`eth_getLogs\`, \`?sort=usd|calls\`); SDK \`topSellers()\`, MCP \`sellers.list\` (${sellersListWhere()})`],
   ];

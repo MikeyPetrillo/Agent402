@@ -39,7 +39,7 @@ const HARNESS_SETUP = Object.freeze({
     docsLabel: "Connect Claude Code to an LLM gateway",
     steps: [
       { p: "In the shell you start it from, set the base URL to the proxy and a gateway token. The proxy reads no credential and never forwards one; the token only has to be set, so Claude Code sends it in place of a saved login.", code: `export ANTHROPIC_BASE_URL=${LOCAL}\nexport ANTHROPIC_AUTH_TOKEN=agent402-local\nclaude` },
-      { p: "To keep it for every session, put the same two values in the env block of ~/.claude/settings.json:", code: `{\n  "env": {\n    "ANTHROPIC_BASE_URL": "${LOCAL}",\n    "ANTHROPIC_AUTH_TOKEN": "agent402-local"\n  }\n}` },
+      { p: "To keep it for every session, put the same two values in the env block of your user settings file, ~/.claude/settings.json:", code: `{\n  "env": {\n    "ANTHROPIC_BASE_URL": "${LOCAL}",\n    "ANTHROPIC_AUTH_TOKEN": "agent402-local"\n  }\n}` },
       { p: "Run /status in Claude Code: the Anthropic base URL line shows the proxy. Claude Code names its own Claude model ids; the proxy sends each call to the gateway's metered Messages route, which serves the Claude ids listed at /v1/models." },
     ],
   },
@@ -135,7 +135,7 @@ export function codingHarnessPage(baseUrl, slug) {
       <h2 class="hp-h2">Spending caps</h2>
       ${para(`The proxy holds every payment to a per-call cap (default $${PROXY_DEFAULTS.perCallUsd}) and a daily cap (default $${PROXY_DEFAULTS.dailyUsd} per UTC day), checked on the amount the wallet signs before the payment leaves the machine. A call over either cap is answered with a 402 that names the cap, and nothing is paid. Set them when you start it:`)}
       ${pre(`npx ${PROVIDER_PACKAGE} start --max-per-call 0.5 --daily-limit 3`)}
-      ${para("0 or off removes a cap. The day's total counts every payment signed, so it reads at or above what settles. The wallet's balance is the last bound: the proxy can never spend more than you sent it.")}
+      ${para("0 or off removes a cap. The day's total counts every payment signed, so it reads at or above what settles. The wallet's balance is the last bound: the proxy spends only what you sent it.")}
     </section>
 
     <section id="cost" class="hp-sec">

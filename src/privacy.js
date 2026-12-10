@@ -455,7 +455,7 @@ so every claim below is verifiable in code.</p>
   server-side analytics tool (PostHog). This is used to run
   the service: reliability, abuse prevention, and knowing what sells. A card credits purchase adds one event per step
   (checkout started or refused, where it started, paid, a balance's first paid call) with the pack and its price
-  only, never the email, key or address. It does not include tool inputs,
+  only: no email, key or address. It does not include tool inputs,
   prompts, outputs, cookies, or browser fingerprints, with these exceptions: a tool call can carry a keyed
   hash of one declared input field (for example the ticker), so repeat use is countable without the value;
   a refused payment carries the resource URL the payment names and a coarse balance bucket for the paying

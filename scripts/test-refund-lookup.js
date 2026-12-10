@@ -213,7 +213,8 @@ try {
     ok(r?.status === 200 && typeof rj?.status === "string" && rj.tx === ex, `openapi ${path} publishes a tx example the server answers 200 to (${r?.status ?? "no example"})`);
   }
   const llms = await (await fetch(`${base}/llms.txt`)).text();
-  ok(/\/api\/refunds\]\([^)]*\/api\/refunds\?tx=\): free refund status of one transaction's payments/.test(llms), "llms.txt names the refund lookup");
+  // The short index names it by link alone (src/seo.js LINK_ONLY); its clause is in llms-full.txt, read below.
+  ok(/^- \[\/api\/refunds\]\([^)\s]*\/api\/refunds\?tx=\)$/m.test(llms), "llms.txt names the refund lookup by its link");
   const llmsFull = await (await fetch(`${base}/llms-full.txt`)).text();
   ok(/\/api\/refunds\]\([^)]*\/api\/refunds\?tx=\): free refund status of one transaction's payments/.test(llmsFull) && /`refunds` \(every refund recorded for that transaction/.test(llmsFull) && !/free refund status for one payment/.test(llms + llmsFull), "llms-full.txt names it the same way, with the refunds list");
   let limited = null, n = 0;
