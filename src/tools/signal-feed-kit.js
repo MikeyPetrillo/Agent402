@@ -172,7 +172,10 @@ const cursorRefusal = () => bad(`"cursor" is not one this tool issued: send the 
 /** The states a cursor carries ({ coin, atMs, states }), or a 400 for anything
  *  this tool did not issue. Only the fixed signal names and states are read. */
 export function decodeCursor(raw) {
-  if (typeof raw !== "string" || raw.length > CURSOR_MAX_CHARS || !raw.startsWith(CURSOR_PREFIX)) throw cursorRefusal();
+  // Past the published maxLength the refusal says so, apart from the form
+  // refusal, so a caller sizing a value reads the cap it hit.
+  if (typeof raw === "string" && raw.length > CURSOR_MAX_CHARS) throw bad(`"cursor" is longer than the ${CURSOR_MAX_CHARS} characters a cursor this tool issues can be: send the cursor field of an earlier perp-signal answer as it came, or leave it out for the full answer.${notChargedHere()}`);
+  if (typeof raw !== "string" || !raw.startsWith(CURSOR_PREFIX)) throw cursorRefusal();
   const body = raw.slice(CURSOR_PREFIX.length);
   if (!/^[A-Za-z0-9_-]+$/.test(body)) throw cursorRefusal();
   let v;

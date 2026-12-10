@@ -62,6 +62,10 @@ const ANSWERS_BEFORE_READING = new Map([]);
 // A cap that holds on a value no generated form makes: the longest value the
 // handler takes, built here from the kit's own rule.
 const LONGEST_FORM = new Map([]);
+// A declared cap is checked at its own number (declaredCapHolds sizes its
+// long value past twice the cap), so it may reach LONG and beyond; a cap past
+// this bound is no cap a caller can size a value against.
+const DECLARED_CAP_MAX = 4 * LONG;
 
 const online = goOffline();
 try {
@@ -121,7 +125,7 @@ try {
       if (Array.isArray(schema.enum) && schema.maxLength === undefined) continue;
       if (schema.maxLength !== undefined) {
         declared++;
-        if (!Number.isInteger(schema.maxLength) || schema.maxLength < 1 || schema.maxLength >= LONG) { malformed.push(`${key} (${schema.maxLength})`); continue; }
+        if (!Number.isInteger(schema.maxLength) || schema.maxLength < 1 || schema.maxLength > DECLARED_CAP_MAX) { malformed.push(`${key} (${schema.maxLength})`); continue; }
         if (NOT_ONE_FIELD.has(key)) { declaredExempt.push(key); continue; }
         if (LONGEST_FORM.has(key)) witnessSeen.add(key);
         const r = await declaredCapHolds(tool, name, schema.maxLength, { witness: LONGEST_FORM.get(key) });
