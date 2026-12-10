@@ -14,3 +14,29 @@ export function publishedPackageDirs(workflowText = expandedDeployWorkflow()) {
   }
   return dirs;
 }
+
+// The names a package.json depends on (dependencies, peerDependencies,
+// optionalDependencies) that are packages this repo publishes too.
+export function siblingDependencyNames(pkg, siblingNames) {
+  const names = new Set();
+  for (const field of ["dependencies", "peerDependencies", "optionalDependencies"]) {
+    const deps = pkg && typeof pkg[field] === "object" && pkg[field] ? pkg[field] : {};
+    for (const n of Object.keys(deps)) if (siblingNames.has(n)) names.add(n);
+  }
+  return [...names].sort();
+}
+
+// Each publish step that ships a package before a sibling it depends on (or
+// a sibling the job never publishes): a buyer who installs it in that window
+// cannot resolve the dependency. `readManifest(dir)` answers the package.json.
+export function publishOrderProblems(dirs, readManifest) {
+  const manifests = dirs.map((d) => readManifest(d));
+  const at = new Map(manifests.map((p, i) => [p.name, i]));
+  const problems = [];
+  manifests.forEach((p, i) => {
+    for (const n of siblingDependencyNames(p, new Set(at.keys()))) {
+      if (at.get(n) >= i) problems.push(`${p.name} (${dirs[i]}) is published before its dependency ${n} (${dirs[at.get(n)]})`);
+    }
+  });
+  return problems;
+}

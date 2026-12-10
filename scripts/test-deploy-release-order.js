@@ -8,6 +8,7 @@
 import { readFileSync } from "node:fs";
 import { load } from "js-yaml";
 import { expandedDeployWorkflow } from "./lib/ci-workflow.js";
+import { publishedPackageDirs, publishOrderProblems } from "./lib/published-packages.js";
 
 const wf = load(expandedDeployWorkflow());
 let pass = 0, fail = 0;
@@ -220,6 +221,23 @@ ok(!pub.some((n) => /MCP Registry/.test(n)) && Boolean(registryStep), "the MCP R
   const preflightAt = steps.findIndex((st) => /sed -i\.bak '\/_authToken\/d'/.test(String(st.run || "")));
   const firstPublishAt = steps.findIndex((st) => /\bnpm publish\b/.test(liveRun(st)));
   ok(preflightAt >= 0 && preflightAt < firstPublishAt, `the empty auth line is deleted before the first publish (preflight ${preflightAt}, first publish ${firstPublishAt})`);
+}
+
+// A package that depends on another package this repo publishes (an adapter
+// on agent402-client) is published after it in the one publish job, whose
+// steps run in order and stop at the first failure: a buyer never meets a
+// version that names a sibling version npm does not hold yet. A control
+// proves the reader sees a reversed order.
+{
+  const manifest = (d) => JSON.parse(readFileSync(new URL(`../${d}/package.json`, import.meta.url), "utf8"));
+  const dirs = publishedPackageDirs();
+  const problems = publishOrderProblems(dirs, manifest);
+  ok(dirs.includes("client") && problems.length === 0, `every published package that depends on a sibling is published after it (${dirs.length} packages; ${problems.join("; ") || "none out of order"})`);
+  const fixture = { a: { name: "a", version: "1.0.0" }, b: { name: "b", version: "1.0.0", dependencies: { a: ">=1.0.0" } }, c: { name: "c", version: "1.0.0", peerDependencies: { a: "^1" } } };
+  ok(publishOrderProblems(["a", "b", "c"], (d) => fixture[d]).length === 0, "control: a dependency published first reads in order");
+  const rev = publishOrderProblems(["b", "a", "c"], (d) => fixture[d]);
+  ok(rev.length === 1 && /^b \(b\) is published before its dependency a/.test(rev[0]), `control: a package published before its sibling dependency is named (${rev.join("; ")})`);
+  ok(publishOrderProblems(["c", "a"], (d) => fixture[d]).length === 1, "control: a peer dependency on a sibling counts too");
 }
 
 // The consumer-install audit reads the npm registry and its advisory feed, so
