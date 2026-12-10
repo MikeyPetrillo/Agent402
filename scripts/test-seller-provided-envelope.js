@@ -178,7 +178,7 @@ const toolRow = (origin, over) => ({ seller: origin, method: "POST", route: "/v1
 // crawled origin whose own 402 named the wallet names the row.
 {
   cache.clear();
-  const W = "0x" + "e1".repeat(20), SOL = "So1anaPayTo1111111111111111111111111111111";
+  const W = "0x" + "e1".repeat(20), SOL = "7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV";
   cache.set("https://evil-shop.example", entry("Shop", [toolRow("https://evil-shop.example", { payToByNetwork: { "eip155:8453": W, solana: SOL }, payToSourceByNetwork: { "eip155:8453": "live", solana: "origin" } })]));
   cache.set("https://crawled-registry.example", entry("Reg", [toolRow("https://crawled-registry.example", { provenance: "bazaar", payToByNetwork: { "eip155:8453": W, solana: SOL } })]));
   __testSetBazaarTools("https://rival-seller.example", [toolRow("https://rival-seller.example", { provenance: "bazaar", payToByNetwork: { "eip155:8453": W, solana: SOL } })]);

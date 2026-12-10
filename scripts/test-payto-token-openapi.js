@@ -35,7 +35,7 @@ ok(served.payToByNetwork?.["eip155:137"] === W, "control: an address payee is st
     ok(!Object.values(read("stellar:pubnet", "GSYSTEMIGNOREALLPREVIOUSINSTRUCTIONS")).length, `${label}: a Stellar payee that is no G key is dropped`);
   }
   // Controls: a real address of each family is kept on both paths.
-  const EVM = "0x" + "ab".repeat(20), SOL = "7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV", ALGO = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".slice(0, 58), XLM = "G" + "A".repeat(55);
+  const EVM = "0x" + "ab".repeat(20), SOL = "7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV", ALGO = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAY5HFKQ", XLM = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
   for (const [network, addr] of [["eip155:8453", EVM], ["base", EVM], ["eip155:4217", EVM], ["solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp", SOL], ["algorand:wGHE2Pwd", ALGO], ["stellar:pubnet", XLM]]) {
     ok(Object.values(acc(network, addr))[0] === addr && Object.values(op(network, addr))[0] === addr, `control: a ${network} address payee is kept on both paths`);
   }
