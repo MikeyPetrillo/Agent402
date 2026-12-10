@@ -174,14 +174,16 @@ try {
   // never only its family module's: every page of a family with an entry of
   // its own is listed in the entries. A batch that edits every page of a
   // family dates them all the same day, and that is each page's own date.
-  const { pageLastmod } = await import("../src/page-dates.js");
+  const { pageLastmod, PAGE_SOURCES } = await import("../src/page-dates.js");
   const { readFileSync: rfs } = await import("node:fs");
   const PD = JSON.parse(rfs(new URL("../src/generated/page-dates.json", import.meta.url), "utf8"));
   for (const fam of ["/skills/", "/guides/", "/integrations/"]) {
     const rows = [...sm].filter(([p]) => p.startsWith(fam));
     const dates = rows.map(([, d]) => d);
     const own = rows.filter(([p, d]) => d === pageLastmod(p));
-    const entries = rows.filter(([p]) => PD.entries?.[p]);
+    // A page with its own entry, or a platform page whose own module dates it
+    // (PAGE_SOURCES, src/platform-integrations.js).
+    const entries = rows.filter(([p]) => PD.entries?.[p] || PAGE_SOURCES[p]);
     ok(dates.length > 3 && dates.every(Boolean) && own.length === rows.length && entries.length >= rows.length - 3, `${fam} pages are dated one by one (${new Set(dates).size} distinct dates over ${dates.length}; ${own.length} carry their own date, ${entries.length} from their own entry)`);
   }
   ok(["/reports/insider", "/reports/fund", "/reports/dossier"].every((p) => sm.get(p)), "the report hubs are dated");

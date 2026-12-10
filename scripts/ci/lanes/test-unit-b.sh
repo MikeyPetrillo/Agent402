@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (8 scripts, one process each)
+# @step 1: Offline suites (9 scripts, one process each)
 # PoW solve roundtrip (paid-mode boot, honest solver unlocks /api/hash, replay rejected)
 t node scripts/test-pow-solve-roundtrip.js
 # Tool-page PoW snippets (paid-mode boot, every GET snippet sends its documented input and answers 200)
@@ -17,6 +17,8 @@ t node scripts/test-idempotency.js
 t node scripts/test-paid-full-answer.js
 # Gateway response cache paid with the stock x402 client: the payer's paid repeat is a cache hit, not settled; another wallet's is charged (paid boot, stub facilitator and upstreams)
 t node scripts/test-gateway-cache-paid-path.js
+# agent402-model-provider's proxy on a paid boot: chat, Responses and Messages paid from a 0600 wallet file; per-call and daily caps on the signed amount; no x402 client under a cap is refused (stub facilitator and upstream)
+t node scripts/test-model-provider-paid.js
 # The URL tools and the memory family write one call-log row per call, final status (free and paid boots, stub facilitator, loopback-only fetch)
 t node scripts/test-bespoke-call-log.js
 # Large-body routes: no compressed body, no unpaid body over 100 KB read unless priced from it, one in-flight byte budget (boots paid-mode on port 0)

@@ -11,6 +11,12 @@ export interface Agent402Route {
   maxTokens: number;
   maxInputChars: number;
   stealth: boolean;
+  /** The model's flat home-tier price, which ranks metered models by cost. */
+  homePriceUsd?: number;
+  /** The metered Responses route the catalog names, when it names one. */
+  responsesEndpoint?: string;
+  /** The gateway's own metered default model, as the catalog states it. */
+  meteredDefault?: string;
 }
 export type RouteTable = Map<string, Agent402Route>;
 
@@ -35,7 +41,7 @@ export function stripTrailingSlashes(s: string): string;
 /** The route table from a /v1/models document; "metered" (the default) pays explicit models per request. */
 export function routesFromCatalog(catalog: unknown, opts?: { pricing?: "metered" | "flat" }): RouteTable;
 /** The route OpenClaw should make its primary model, or null when none fits its prompt. */
-export function defaultPrimary(routes: RouteTable, opts?: { minInputChars?: number }): Agent402Route | null;
+export function defaultPrimary(routes: RouteTable, opts?: { minInputChars?: number; preferGatewayDefault?: boolean }): Agent402Route | null;
 export function openclawModels(routes: RouteTable): OpenClawModel[];
 /** An OpenClaw ModelProviderConfig pointing at the local proxy. */
 export function providerModelsConfig(baseUrl: string, routes: RouteTable): { baseUrl: string; api: "openai-completions"; models: OpenClawModel[] };

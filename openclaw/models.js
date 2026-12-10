@@ -51,6 +51,11 @@ export function routesFromCatalog(catalog, { pricing = "metered" } = {}) {
     if (!m?.id || !x?.endpoint || typeof x.priceUsd !== "number") continue;
     if (String(m.id).endsWith("*")) continue; // family wildcard, not an id
     const useMetered = metered && typeof x.meteredEndpoint === "string" && x.meteredEndpoint.startsWith("/");
+    // An id the catalog lists on several tiers keeps its first row (its home
+    // tier), unless that row cannot take the metered route and this one can:
+    // a later routed-tier row never replaces a metered route.
+    const held = routes.get(m.id);
+    if (held && (held.metered || !useMetered)) continue;
     routes.set(m.id, {
       id: m.id,
       endpoint: useMetered ? x.meteredEndpoint : x.endpoint,
@@ -60,6 +65,13 @@ export function routesFromCatalog(catalog, { pricing = "metered" } = {}) {
       maxTokens: useMetered ? (Number(x.meteredMaxTokens) || METERED_MAX_TOKENS) : (Number(x.maxTokens) || 1024),
       maxInputChars: useMetered ? (Number(x.meteredMaxInputChars) || METERED_MAX_INPUT_CHARS) : (Number(x.maxInputChars) || 32_000),
       stealth: !!x.stealth,
+      // The model's flat home-tier price: what ranks metered models by cost,
+      // since every metered route quotes from the same floor.
+      homePriceUsd: x.priceUsd,
+      // The metered Responses route the catalog names, when it names one.
+      ...(useMetered && typeof x.meteredResponsesEndpoint === "string" && x.meteredResponsesEndpoint.startsWith("/") ? { responsesEndpoint: x.meteredResponsesEndpoint } : {}),
+      // The gateway's own default for the metered tier, as the catalog states it.
+      ...(typeof x.meteredDefaultModel === "string" ? { meteredDefault: x.meteredDefaultModel } : {}),
     });
   }
   // The routed tier accepts a bare "auto" (model optional); expose it under
@@ -85,16 +97,27 @@ export function routesFromCatalog(catalog, { pricing = "metered" } = {}) {
 // catch on its first run.
 export const PRIMARY_PREFERENCE = ["anthropic/claude-haiku-4.5", "openai/gpt-4.1-mini", "openai/gpt-4o-mini"];
 
-/** The route OpenClaw should make its primary model: the first preferred id
- *  that fits OPENCLAW_MIN_INPUT_CHARS, else the cheapest fitting one, else
+/** The route OpenClaw should make its primary model: the gateway's own metered
+ *  default (the catalog's `meteredDefaultModel`) when it fits
+ *  OPENCLAW_MIN_INPUT_CHARS, else the first preferred id that fits, else the
+ *  cheapest fitting one (floor, then home-tier price, then id), else
  *  null (nothing in this catalog can hold OpenClaw's prompt - the caller says
  *  so instead of writing a primary that fails every turn). `auto` is never
  *  chosen: its input cap is the routed tier's. */
-export function defaultPrimary(routes, { minInputChars = OPENCLAW_MIN_INPUT_CHARS } = {}) {
+export function defaultPrimary(routes, { minInputChars = OPENCLAW_MIN_INPUT_CHARS, preferGatewayDefault = true } = {}) {
   const fits = [...routes.values()].filter((r) => r.id !== AUTO_ID && !r.stealth && r.maxInputChars >= minInputChars);
   if (!fits.length) return null;
+  // The gateway's own metered default, when asked and when it fits.
+  if (preferGatewayDefault) {
+    const named = new Set(fits.map((r) => r.meteredDefault).filter(Boolean));
+    const r = fits.find((x) => x.metered && named.has(x.id));
+    if (r) return r;
+  }
   for (const id of PRIMARY_PREFERENCE) { const r = fits.find((x) => x.id === id); if (r) return r; }
-  fits.sort((a, b) => a.priceUsd - b.priceUsd || a.id.localeCompare(b.id));
+  // Cheapest first: by the call's floor, then by the model's home-tier price
+  // (metered routes share one floor), then by id.
+  const home = (r) => (Number.isFinite(r.homePriceUsd) ? r.homePriceUsd : r.priceUsd);
+  fits.sort((a, b) => a.priceUsd - b.priceUsd || home(a) - home(b) || a.id.localeCompare(b.id));
   return fits[0];
 }
 

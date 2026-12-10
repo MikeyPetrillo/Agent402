@@ -7,6 +7,12 @@ export type FetchLike = (input: string | URL | Request, init?: RequestInit) => P
 export const DEFAULT_UPSTREAM: string;
 export const PKG_VERSION: string;
 export const MESSAGES_UPSTREAM_PATH: string;
+/** The gateway's Responses route per tier. */
+export const RESPONSES_PATH_BY_TIER: Readonly<Record<string, string>>;
+/** The model id a client can name in place of one: "default". */
+export const DEFAULT_MODEL_ALIAS: "default";
+/** The route "default" names, or null when no listed model fits a coding agent's prompt. */
+export function defaultRoute(table: RouteTable): import("./models.js").Agent402Route | null;
 
 export interface ProxyOptions {
   /** Default "https://agent402.tools". */
@@ -14,7 +20,15 @@ export interface ProxyOptions {
   /** A prepaid credits key (a402_...). */
   creditsKey?: string | null;
   /** An x402-paying fetch for wallet payment. */
-  payFetch?: FetchLike | null;
+  payFetch?: (FetchLike & { x402Client?: unknown }) | null;
+  /** The @x402/core x402Client the payment fetch wraps (else payFetch.x402Client); the caps are enforced on what it signs. With a cap set and no client, paid calls are refused. */
+  x402Client?: unknown;
+  /** Per-call cap on the signed amount in USD (default 5); 0 or "off" removes it. */
+  maxPerCallUsd?: number | string | null;
+  /** Daily cap (UTC day) on the signed total in USD (default none); 0 or "off" removes it. */
+  dailyLimitUsd?: number | string | null;
+  /** A file (0600) that keeps the day's signed total across restarts; null keeps it in memory. */
+  spendFile?: string | null;
   /** Plain fetch (tests inject one). */
   fetch?: FetchLike;
   /** 0 = an ephemeral port. */
@@ -35,6 +49,14 @@ export interface RunningProxy {
   upstream: string;
   pricing: "metered" | "flat";
   stats(): { requests: number; forwarded: number; errors: number; startedAt: string };
+  /** The caps in force (Infinity = off). */
+  caps: { perCallUsd: number; dailyUsd: number };
+  /** True when a cap is set and no x402 client was handed over: paid calls are refused. */
+  refusingPaid: boolean;
+  /** The day's signed total in USD. */
+  signedTodayUsd(): number;
+  /** The model id the "default" alias names, or null. */
+  defaultModel(): string | null;
   /** Reread /v1/models; resolves to the model count. */
   refreshModels(): Promise<number>;
   close(): Promise<void>;

@@ -370,7 +370,7 @@ t node scripts/test-tempo-gas-sponsorship.js
 t node scripts/test-tempo-credential-check.js
 t node scripts/test-mpp-interop-reference-seller.js
 
-# @step 4: Offline suites (52 scripts, one process each)
+# @step 4: Offline suites (53 scripts, one process each)
 # MPP leaderboard (live-offer recipients via mppx codec, one batched Tempo getLogs per chunk, grouping/ranking/priming, split-on-error + stale-keeps-previous, page badges - offline)
 t node scripts/test-mpp-leaderboard.js
 # Agent-kit tests (token-count, text-chunk, json-validate, jsonl)
@@ -445,6 +445,8 @@ t node scripts/test-package-types.js
 t node scripts/test-package-renames.js
 # OpenClaw trust verdict: the reasons the real-install test accepts per install source (an archive install read origin-path from 2026.12.6), with controls that every other reason fails (offline)
 t node scripts/test-openclaw-trust-verdict.js
+# Coding-agent setup pages (/integrations/claude-code, codex-cli, aider, opencode): each page's config reaches the model provider's proxy on its wire, caps and port are the package's, listed in the index, sitemaps and llms.txt (offline)
+t node scripts/test-coding-harness-pages.js
 # Published packages against their registries: a repo version the registry lacks fails on main without its release tag or a publish run (warns elsewhere); every agent402-client floor is at the supported client (bounded reads; an unread registry is not measured)
 t node scripts/test-package-registry-sync.js
 t node scripts/test-pack-copy-retired.js

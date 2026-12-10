@@ -390,7 +390,7 @@ await p.close();
 {
   let paid = 0;
   const payFetch = async (url, init) => { paid++; return fetch(url, { ...init, headers: { ...init.headers, authorization: `Bearer ${key}` } }); };
-  const w = await startProxy({ upstream, payFetch, port: 0 });
+  const w = await startProxy({ upstream, payFetch, maxPerCallUsd: "off", port: 0 });
   ok(w.mode === "x402", "payFetch without a credits key -> x402 mode");
   const r = await fetch(`${w.baseUrl}/v1/chat/completions`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ messages: [] }) });
   ok(r.status === 200 && paid === 1, "the paying fetch is what reaches upstream");
@@ -413,7 +413,7 @@ await p.close();
   };
   const via = async (bearer) => {
     const payFetch = async (url, init) => fetch(url, { ...init, headers: { ...init.headers, authorization: `Bearer ${bearer}` } });
-    const w = await startProxy({ upstream, payFetch, port: 0 });
+    const w = await startProxy({ upstream, payFetch, maxPerCallUsd: "off", port: 0 });
     try {
       const r = await fetch(`${w.baseUrl}/v1/chat/completions`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ messages: [] }) });
       return { status: r.status, ct: r.headers.get("content-type") || "", raw: await r.text() };
@@ -609,7 +609,7 @@ await p.close();
 {
   let paid = 0;
   const payFetch = async (url, init) => { paid++; return fetch(url, { ...init, headers: { ...init.headers, authorization: `Bearer ${key}` } }); };
-  const w = await startProxy({ upstream, payFetch, port: 0 });
+  const w = await startProxy({ upstream, payFetch, maxPerCallUsd: "off", port: 0 });
   const post = (body, headers = {}) => fetch(`${w.baseUrl}/v1/messages?beta=true`, { method: "POST", headers: { "content-type": "application/json", "anthropic-version": "2023-06-01", "anthropic-beta": "fine-grained-tool-streaming-2025-05-14", ...headers }, body: JSON.stringify(body) });
   const r = await post({ model: "claude-sonnet-5", max_tokens: 64, messages: [{ role: "user", content: "hi" }] });
   const last = seen.at(-1);
@@ -643,7 +643,7 @@ await p.close();
 
   const viaRefusal = async (bearer) => {
     const pf = async (url, init) => fetch(url, { ...init, headers: { ...init.headers, authorization: `Bearer ${bearer}` } });
-    const x = await startProxy({ upstream, payFetch: pf, port: 0 });
+    const x = await startProxy({ upstream, payFetch: pf, maxPerCallUsd: "off", port: 0 });
     try { const rr = await fetch(`${x.baseUrl}/v1/messages`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model: "claude-sonnet-5", messages: [] }) }); return { status: rr.status, j: await rr.json() }; }
     finally { await x.close(); }
   };
@@ -655,7 +655,7 @@ await p.close();
 
   // An upstream the payment fetch cannot reach answers a 502 in each wire's
   // own error shape: Anthropic on /v1/messages, OpenAI on chat completions.
-  const down = await startProxy({ upstream, payFetch: async () => { throw new Error("connect ECONNREFUSED"); }, port: 0 });
+  const down = await startProxy({ upstream, payFetch: async () => { throw new Error("connect ECONNREFUSED"); }, maxPerCallUsd: "off", port: 0 });
   try {
     const am = await fetch(`${down.baseUrl}/v1/messages`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model: "claude-sonnet-5", messages: [] }) });
     const aj = await am.json();
@@ -673,6 +673,158 @@ await p.close();
   const INK = { network: "eip155:57073", asset: "0x2D270e6886d130D724215A266106e6832161EAEd", amount: "1000" };
   ok(acceptUsd({ ...INK, extra: { name: "USDC", version: "2" } }) === 0.001, "an Ink USDC accept under its own domain is priced");
   ok(acceptUsd({ ...INK, extra: { name: "USD Coin", version: "2" } }) === null && acceptUsd({ ...INK, extra: { name: "USDC", version: "1" } }) === null && acceptUsd(INK) === null, "an Ink accept with a wrong or missing EIP-712 domain is not priced");
+}
+
+// ---- coding harnesses (0.9.0): config directory, first-run wallet, caps ------
+{
+  const { CONFIG_DIR, createWalletFile, dailyLimitUsd, dailyLimitProblem, DEFAULT_DAILY_LIMIT_USD } = await import("./index.js");
+  const { createSpendBook, capValue } = await import("./spend.js");
+  const { RESPONSES_PATH_BY_TIER, DEFAULT_MODEL_ALIAS } = await import("./proxy.js");
+  ok(CONFIG_DIR({ AGENT402_HOME: "/x/home" }, "linux") === "/x/home", "AGENT402_HOME names the config directory");
+  ok(CONFIG_DIR({ XDG_CONFIG_HOME: "/x/cfg" }, "linux") === join("/x/cfg", "agent402"), "else $XDG_CONFIG_HOME/agent402");
+  ok(CONFIG_DIR({ APPDATA: "C:\\Users\\u\\AppData\\Roaming" }, "win32").endsWith("agent402") && CONFIG_DIR({ APPDATA: "C:\\Roaming" }, "win32").startsWith("C:\\Roaming"), "else %APPDATA%\\agent402 on Windows");
+  ok(CONFIG_DIR({}, "linux").endsWith(join(".config", "agent402")), "else ~/.config/agent402");
+  ok(capValue("off") === Infinity && capValue(0) === Infinity && capValue(null) === Infinity && capValue("2.5") === 2.5, "a cap reads a USD amount, 0 or off");
+  let threw = 0; for (const bad of ["abc", "-1", ""]) { try { capValue(bad); } catch { threw++; } }
+  ok(threw === 3, "a cap that is not a USD amount throws, never reads as off");
+  const prevDaily = process.env.AGENT402_DAILY_LIMIT_USD;
+  delete process.env.AGENT402_DAILY_LIMIT_USD;
+  ok(dailyLimitUsd({}, DEFAULT_DAILY_LIMIT_USD) === DEFAULT_DAILY_LIMIT_USD && dailyLimitUsd({}) === Infinity && dailyLimitUsd({ dailyLimitUsd: 3 }) === 3 && dailyLimitUsd({ dailyLimitUsd: "off" }, 10) === Infinity, "the daily cap: the start default, off elsewhere unless set, a set value, off");
+  ok(dailyLimitUsd({ dailyLimitUsd: "abc" }) === DEFAULT_DAILY_LIMIT_USD && /not a USD amount/.test(dailyLimitProblem({ dailyLimitUsd: "abc" }) || ""), "a daily cap that does not parse keeps a cap and says so");
+  if (prevDaily != null) process.env.AGENT402_DAILY_LIMIT_USD = prevDaily;
+
+  // An id listed on several tiers keeps its metered route (a later routed-tier
+  // row does not replace it); the gateway's metered default leads "default",
+  // and without one the cheapest by home-tier price does.
+  const dupCat = { data: [
+    { id: "m/cheap", x402: { tier: "v1-chat-nano", endpoint: "/v1/nano/chat/completions", priceUsd: 0.003, meteredEndpoint: "/v1/metered/chat/completions", meteredFromUsd: 0.001, meteredResponsesEndpoint: "/v1/metered/responses", meteredMaxInputChars: 200_000, meteredDefaultModel: "m/mid" } },
+    { id: "a/dear", x402: { tier: "v1-chat-premium", endpoint: "/v1/premium/chat/completions", priceUsd: 0.5, meteredEndpoint: "/v1/metered/chat/completions", meteredFromUsd: 0.001, meteredMaxInputChars: 200_000 } },
+    { id: "m/mid", x402: { tier: "v1-chat", endpoint: "/v1/chat/completions", priceUsd: 0.02, meteredEndpoint: "/v1/metered/chat/completions", meteredFromUsd: 0.001, meteredMaxInputChars: 200_000 } },
+    { id: "m/cheap", x402: { tier: "v1-chat-auto", endpoint: "/v1/auto/chat/completions", priceUsd: 0.01, maxInputChars: 32_000 } },
+  ] };
+  const dup = routesFromCatalog(dupCat);
+  ok(dup.get("m/cheap").metered === true && dup.get("m/cheap").endpoint === "/v1/metered/chat/completions" && dup.get("m/cheap").responsesEndpoint === "/v1/metered/responses", "a later routed-tier row never replaces an id's metered route");
+  ok(routesFromCatalog(dupCat, { pricing: "flat" }).get("m/cheap").tier === "v1-chat-nano", "with flat pricing an id keeps its first (home) tier");
+  ok(defaultPrimary(dup).id === "m/mid", "the gateway's metered default leads when it fits");
+  const noDefault = routesFromCatalog({ data: dupCat.data.map((r) => ({ ...r, x402: { ...r.x402, meteredDefaultModel: undefined } })) });
+  ok(defaultPrimary(noDefault).id === "m/cheap", "without one, the cheapest by home-tier price leads (never the alphabetical first)");
+
+  // The wallet file: 0600 in a 0700 directory, never overwritten.
+  const home = mkdtempSync(join(tmpdir(), "a402-cfg-"));
+  const file = join(home, "nested", "wallet.key");
+  const w1 = await createWalletFile(file);
+  const w2 = await createWalletFile(file);
+  ok(w1?.created === true && /^0x[0-9a-fA-F]{40}$/.test(w1.address) && (statSync(file).mode & 0o777) === 0o600 && (statSync(join(home, "nested")).mode & 0o777) === 0o700, `a new wallet file is mode 0600 in a 0700 directory (${(statSync(file).mode & 0o777).toString(8)})`);
+  ok(w2?.created === false && w2.address === w1.address && /^0x[0-9a-fA-F]{64}$/.test(readFileSync(file, "utf8").trim()), "a second call keeps the existing key and reads its address back");
+
+  // The spend record persists the day's total, 0600, and starts again on a new UTC day.
+  let t = Date.parse("2026-12-10T12:00:00Z");
+  const sf = join(home, "spend.json");
+  const b1 = createSpendBook({ file: sf, now: () => t });
+  b1.add(0.004); b1.add(0.004);
+  const b2 = createSpendBook({ file: sf, now: () => t });
+  ok(b2.spentToday() === 0.008 && (statSync(sf).mode & 0o777) === 0o600, `a restarted book reads the day's signed total (${b2.spentToday()})`);
+  t = Date.parse("2026-12-11T00:00:01Z");
+  ok(b2.spentToday() === 0, "a new UTC day starts at zero");
+
+  // A payment fetch with no x402 client and a cap set: refused before any
+  // payment on every wire. Caps off is the control (the earlier sections).
+  let calls = 0;
+  const bare = async (u, i) => { calls++; return fetch(u, i); };
+  const nc = await startProxy({ upstream, payFetch: bare, port: 0 });
+  try {
+    ok(nc.refusingPaid === true, "a payment fetch without its x402 client under the default cap refuses paid calls");
+    const post = (path, body) => fetch(`${nc.baseUrl}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, j: await r.json() }));
+    const c = await post("/v1/chat/completions", { model: "openai/gpt-5", messages: [] });
+    const r = await post("/v1/responses", { model: "openai/gpt-5", input: "hi" });
+    const m = await post("/v1/messages", { model: "claude-sonnet-5", messages: [] });
+    ok(c.status === 402 && c.j.error?.code === "x402_client_required" && r.status === 402 && r.j.error?.code === "x402_client_required" && m.status === 402 && m.j.type === "error" && /Nothing was paid/.test(m.j.error?.message || "") && calls === 0, `...on chat, Responses and Messages, and the payment fetch never runs (${c.status} ${r.status} ${m.status}, calls ${calls})`);
+    const h = await (await fetch(`${nc.baseUrl}/health`)).json();
+    ok(h.caps?.refusing === "x402_client_required" && h.caps.perCallUsd === 5 && h.caps.dailyUsd === "off", "/health says why paid calls are refused and states the caps");
+  } finally { await nc.close(); }
+
+  // The Responses wire and the "default" alias (credits mode against the stub).
+  const rp = await startProxy({ upstream, creditsKey: key, port: 0 });
+  try {
+    const before = seen.length;
+    const r1 = await fetch(`${rp.baseUrl}/v1/responses`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model: DEFAULT_MODEL_ALIAS, input: "hi" }) });
+    ok(r1.status === 200 && seen[before]?.url === RESPONSES_PATH_BY_TIER["v1-chat-metered"] && seen[before].body.model === "openai/gpt-5", `"default" on the Responses wire goes to the metered Responses route with the default model (${seen[before]?.url} ${seen[before]?.body?.model})`);
+    const r2 = await fetch(`${rp.baseUrl}/v1/chat/completions`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model: "agent402/default", messages: [] }) });
+    ok(r2.status === 200 && seen[before + 1]?.url === "/v1/metered/chat/completions" && seen[before + 1].body.model === "openai/gpt-5", "...and on chat completions, prefixed or not");
+    const r3 = await fetch(`${rp.baseUrl}/v1/responses`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model: "openai/gpt-5-nano", input: "hi" }) });
+    ok(r3.status === 200 && seen[before + 2]?.url === "/v1/nano/responses", "a flat-tier model goes to its tier's Responses route");
+    const r4 = await fetch(`${rp.baseUrl}/v1/responses`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model: "nope/model", input: "hi" }) });
+    ok(r4.status === 400 && (await r4.json()).error?.code === "model_not_found" && seen.length === before + 3, "an unknown model on the Responses wire is refused before anything is forwarded");
+    const models = await (await fetch(`${rp.baseUrl}/v1/models`)).json();
+    ok(models.data[0]?.id === DEFAULT_MODEL_ALIAS && models.data[0].agent402.alias === "openai/gpt-5", "GET /v1/models lists the alias first, naming the model it stands for");
+  } finally { await rp.close(); }
+
+  // Caps on the SIGNED amount, through the stock x402 client the wallet
+  // installs: a loopback seller quotes $0.004 a call.
+  const { generatePrivateKey } = await import("viem/accounts");
+  const BASE_USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
+  const signedValues = [];
+  const seller = createServer((req, res) => {
+    req.resume();
+    const sig = req.headers["payment-signature"] || req.headers["x-payment"];
+    if (sig) { signedValues.push(JSON.parse(Buffer.from(sig, "base64").toString("utf8")).payload?.authorization?.value); res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify({ id: "gen", choices: [{ message: { role: "assistant", content: "OK" } }] })); }
+    const doc = { x402Version: 2, resource: { url: "http://127.0.0.1/v1/metered/chat/completions" }, accepts: [{ scheme: "exact", network: "eip155:8453", asset: BASE_USDC, payTo: "0x000000000000000000000000000000000000dEaD", amount: "4000", maxTimeoutSeconds: 60, extra: { name: "USD Coin", version: "2" } }] };
+    res.writeHead(402, { "content-type": "application/json", "PAYMENT-REQUIRED": Buffer.from(JSON.stringify(doc)).toString("base64") }); res.end("{}");
+  });
+  await new Promise((r) => seller.listen(0, "127.0.0.1", r));
+  const sellerUrl = `http://127.0.0.1:${seller.address().port}`;
+  const routes = routesFromCatalog(catalog);
+  const walletKey = generatePrivateKey();
+  const proxyWith = async (caps, spendFile = null) => startProxy({ upstream: sellerUrl, routes, port: 0, spendFile, payFetch: await resolvePayFetch({ walletKey, baseRpc: "http://127.0.0.1:9", maxPerCallUsd: "off" }, () => {}), ...caps });
+  const chat = (p) => fetch(`${p.baseUrl}/v1/chat/completions`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model: "openai/gpt-5", messages: [{ role: "user", content: "hi" }] }) }).then(async (r) => ({ status: r.status, j: await r.json() }));
+  try {
+    const spendFile = join(home, "spend-cap.json");
+    const d = await proxyWith({ maxPerCallUsd: "off", dailyLimitUsd: 0.01 }, spendFile);
+    const a = await chat(d), b = await chat(d), c = await chat(d);
+    ok(a.status === 200 && b.status === 200 && signedValues.length === 2 && d.signedTodayUsd() === 0.008, `two $0.004 calls are signed under a $0.01 daily cap (${a.status} ${b.status}, today $${d.signedTodayUsd()})`);
+    ok(c.status === 402 && c.j.error?.code === "spending_cap" && /daily cap/.test(c.j.error.message) && /not sent/.test(c.j.error.message) && signedValues.length === 2, `the third is refused as a 402 naming the daily cap, and no payment reaches the seller (${c.status} ${JSON.stringify(c.j).slice(0, 200)})`);
+    await d.close();
+    const d2 = await proxyWith({ maxPerCallUsd: "off", dailyLimitUsd: 0.01 }, spendFile);
+    const e = await chat(d2);
+    ok(e.status === 402 && signedValues.length === 2, "a restarted proxy keeps the day's total and still refuses");
+    await d2.close();
+    // The per-call cap read on what is signed: $0.003 refuses a $0.004 payment.
+    const pc = await proxyWith({ maxPerCallUsd: 0.003 });
+    const f = await chat(pc);
+    ok(f.status === 402 && f.j.error?.code === "spending_cap" && /0\.003/.test(f.j.error.message) && signedValues.length === 2, `a $0.003 per-call cap refuses a $0.004 payment before it is sent (${JSON.stringify(f.j).slice(0, 200)})`);
+    await pc.close();
+    // Control: the same wallet and seller, caps off, pays.
+    const off = await proxyWith({ maxPerCallUsd: "off", dailyLimitUsd: "off" });
+    const g = await chat(off);
+    ok(g.status === 200 && signedValues.length === 3 && signedValues[2] === "4000", "control: with both caps off the same call is signed and sent for the quoted amount");
+    await off.close();
+  } finally { seller.close(); }
+
+  // `start` on first run: generates the wallet in the config directory (0600),
+  // prints the address to fund and the caps, then serves.
+  const runUntil = (cliArgs, env, done) => new Promise((resolve) => {
+    const child = spawn(process.execPath, cliArgs, { cwd: fileURLToPath(new URL(".", import.meta.url)), env });
+    let stdout = "", stderr = "", finished = false;
+    const finish = (status) => { if (finished) return; finished = true; clearTimeout(timer); child.kill(); resolve({ status, stdout, stderr }); };
+    const timer = setTimeout(() => finish("timeout"), 30_000);
+    child.stdout.on("data", (x) => { stdout += x; if (done.test(stdout)) finish("ready"); });
+    child.stderr.on("data", (x) => { stderr += x; });
+    child.on("close", (status) => finish(status));
+  });
+  const cfgHome = join(home, "cfg"), ocHome = join(home, "oc");
+  const env = { ...process.env, AGENT402_HOME: cfgHome, AGENT402_OPENCLAW_HOME: ocHome, AGENT402_WALLET_KEY: "", AGENT402_CREDITS_KEY: "", AGENT402_BASE_RPC: "http://127.0.0.1:9" };
+  delete env.AGENT402_DAILY_LIMIT_USD; delete env.AGENT402_MAX_PER_CALL_USD;
+  const first = await runUntil(["cli.js", "start", "--port", "0", "--upstream", upstream], env, /setup for each coding agent/);
+  const keyFile = join(cfgHome, "wallet.key");
+  const addr = /address: (0x[0-9a-fA-F]{40})/.exec(first.stdout)?.[1];
+  ok(first.status === "ready" && existsSync(keyFile) && (statSync(keyFile).mode & 0o777) === 0o600 && addr && /small USDC balance on Base/.test(first.stdout), `start generates a spending wallet at 0600 in the config directory and prints the address to fund (${first.status}; ${first.stdout.slice(0, 200)} ${first.stderr.slice(-200)})`);
+  ok(/spending cap: \$5 per call and \$10 per UTC day/.test(first.stdout) && /--max-per-call/.test(first.stdout) && /--daily-limit/.test(first.stdout), "...states the caps with their defaults and the flags that set them");
+  ok(/OpenAI-compatible base URL .*http:\/\/127\.0\.0\.1:\d+\/v1/.test(first.stdout) && /Anthropic Messages base URL: http:\/\/127\.0\.0\.1:\d+/.test(first.stdout) && /model "default" is openai\/gpt-5/.test(first.stdout), "...and prints both base URLs and the model the default alias names");
+  const again = await runUntil(["cli.js", "start", "--port", "0", "--upstream", upstream, "--max-per-call", "0.5", "--daily-limit", "off"], env, /setup for each coding agent/);
+  ok(again.status === "ready" && !/generated/.test(again.stdout) && again.stdout.includes(`paying from ${addr}`) && /\$0\.5 per call and off per UTC day/.test(again.stdout), `a second start reuses the wallet and takes the flags (${again.stdout.slice(0, 300)})`);
+  const badFlag = await runUntil(["cli.js", "start", "--port", "0", "--upstream", upstream, "--daily-limit", "ten"], env, /never/);
+  ok(badFlag.status === 2 && /--daily-limit takes a USD amount/.test(badFlag.stderr), "a cap flag that does not parse stops start before anything runs");
+  rmSync(home, { recursive: true, force: true });
 }
 
 stub.close();

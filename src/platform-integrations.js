@@ -24,6 +24,37 @@ export const PLATFORM_INTEGRATIONS = Object.freeze([
     llms: "attach the hosted MCP connector to a Claude Managed Agents agent definition, run the free tools in a session, and pay for the rest through a host-side custom tool that pays from your wallet",
     listedWith: "MANAGED_AGENTS_PAGE",
   }),
+  // Coding agents that take a custom model base URL (src/coding-harness-pages.js):
+  // each points at the agent402-model-provider proxy, which pays per call from
+  // a local spending wallet.
+  Object.freeze({
+    slug: "claude-code",
+    name: "Claude Code",
+    line: "Claude Code on Agent402's metered Messages route through a local proxy that pays each call from a capped spending wallet.",
+    surface: "agent402-model-provider · /v1/metered/messages",
+    llms: "point Claude Code's ANTHROPIC_BASE_URL at the agent402-model-provider proxy on your machine, which pays each model call over x402 from a spending wallet it creates, under a per-call and a daily cap",
+  }),
+  Object.freeze({
+    slug: "codex-cli",
+    name: "Codex CLI",
+    line: "Codex CLI on Agent402's Responses routes through a local proxy that pays each call from a capped spending wallet.",
+    surface: "agent402-model-provider · /v1/metered/responses",
+    llms: "add the agent402-model-provider proxy as a Codex CLI model provider (Responses wire), which pays each model call over x402 from a spending wallet it creates, under a per-call and a daily cap",
+  }),
+  Object.freeze({
+    slug: "aider",
+    name: "Aider",
+    line: "Aider on Agent402's chat completions routes through a local proxy that pays each call from a capped spending wallet.",
+    surface: "agent402-model-provider · /v1/metered/chat/completions",
+    llms: "point Aider's OpenAI compatible endpoint at the agent402-model-provider proxy, which pays each model call over x402 from a spending wallet it creates, under a per-call and a daily cap",
+  }),
+  Object.freeze({
+    slug: "opencode",
+    name: "OpenCode",
+    line: "OpenCode on Agent402's chat completions routes through a local proxy that pays each call from a capped spending wallet.",
+    surface: "agent402-model-provider · /v1/metered/chat/completions",
+    llms: "add the agent402-model-provider proxy as an OpenCode provider on its OpenAI compatible runtime, which pays each model call over x402 from a spending wallet it creates, under a per-call and a daily cap",
+  }),
 ]);
 
 /** True when the entry is listed: it names no switch, or its switch reads
