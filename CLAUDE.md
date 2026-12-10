@@ -95,6 +95,10 @@ LLC: credit the entity, never a personal name.
   `X-Agent402-Wallet` and proves in `X-Agent402-Wallet-Proof`, off unless `RETURNING_WALLET_PRICE=on`;
   an unproven hint is never read; the price is decided again from the payment's signer;
   `.claude/rules/payments.md`).
+- `src/cheaper-retry.js` (a cheaper retry of a regenerated clip, off unless `CHEAPER_RETRY=on`: a signed single-use
+  token bound to the x402 EVM exact payer and the served input, quoted under list above worst-case cost;
+  `.claude/rules/payments.md`), `src/tools/video-join-kit.js` (`video-join`: clips joined by stream copy with no
+  video decoder, optional voiceover and captions; `.claude/rules/media.md`).
 - `src/link-identity.js` (Link agent identity as a perk, off unless `LINK_IDENTITY_PERK=on`: a verified
   Link agent attestation token in `Authorization: PrivateToken` claims the first-call allowance under its
   own per-address count, `LINK_IDENTITY_IP_PER_DAY` (default 10); taken off the request before any payment gate, used

@@ -962,6 +962,20 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   agent402-client (`walletSigner`) and agent402-mcp (`AGENT_KEY`) sign a fresh proof per paid call. `/privacy` and the manifest's data handling print one shared
   text (`returningWalletDataHandling`). Figures: `/__operator/returning-wallets.json`. Suites:
   `scripts/test-returning-wallet.js`, `scripts/test-returning-wallet-paid.js`.
+- **Cheaper retry:** `src/cheaper-retry.js`, off unless `CHEAPER_RETRY=on` and `MPP_SECRET_KEY` is set (the token
+  key is an HMAC derivation of it). On the fixed-price clip routes in `CHEAPER_RETRY_SLUGS` (`v1-videos-clip`,
+  `image-animate-clip`, `v1-images-fast`, `v1-images-pro`) an x402 `exact` EIP-3009 answer on an EVM chain carries a
+  signed token (`X-Agent402-Retry-Token` answer header and `cheaperRetry` on a JSON answer; `attachRetryOffer`, set
+  through the answer-header recorder): payer digest, sha256 of the canonical served input, chain step, window end
+  (`CHEAPER_RETRY_WINDOW_MINUTES`, 15), random id. With the token in the request header, the route's EVM exact accept
+  is priced per request (`cheaperRetryQuote` in `acceptsForItem`): `CHEAPER_RETRY_DISCOUNT_BPS` (2000, at most 5000)
+  under list, never under the route's worst-case upstream cost over `CHEAPER_RETRY_MAX_COST_SHARE` (0.9;
+  `clipRouteWorstUsd`, the private table), else list; any other payer, input, route, expired, forged or used token,
+  or a store that cannot answer quotes list (a lower payment then no longer matches: 402, nothing charged). A
+  refusing onBeforeSettle hook (`HOOK_NAMES.cheaperRetry`) refuses a discounted settle whose signer is not the
+  token's payer and claims the id once in the shared store (`cheaper-retry-used`); a second use is refused
+  before its settlement. A retry's answer carries the next step up to `CHEAPER_RETRY_MAX_CHAIN` (2) inside the original's
+  window. Design note: private research report of 2026-12-10. Suite: `scripts/test-cheaper-retry.js`.
 - **Sale source:** `src/sale-source.js`: a card checkout request carries the page's `utm_source`;
   only a name in `KNOWN_SALE_SOURCES` is kept, in the checkout session's metadata and in the sale's
   `source` column (file and database), and anything else is dropped at every step.
