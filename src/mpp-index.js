@@ -659,11 +659,17 @@ function mppRegistrationHeld(origin, secs, heldBy = "registration-hour") {
   return { listed: false, origin, held: true, retryAfterSeconds: secs, error: `${why}; nothing was listed or changed, register again in ${secs} s` };
 }
 
+// The register answer is envelope-only, as /api/mpp-index serves the seller
+// (screenMppSellerForServe): its host as the name, and its own words, with
+// any marker, only in sellerProvided.
 function mppSellerSummary(v) {
+  const s = screenMppSellerForServe(v) || {};
   return {
-    name: v.name,
-    description: v.description,
-    categories: v.categories,
+    name: s.name ?? null,
+    description: null,
+    categories: [],
+    ...(s.contentFinding ? { untrustedContent: true, contentFinding: s.contentFinding, ...(s.contentWithheld ? { contentWithheld: s.contentWithheld } : {}) } : {}),
+    ...(s.sellerProvided ? { sellerProvided: s.sellerProvided } : {}),
     verified: v.verified,
     verifiedAt: v.verifiedAt ? new Date(v.verifiedAt).toISOString() : null,
   };
