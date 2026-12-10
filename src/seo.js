@@ -970,12 +970,10 @@ export function llmsTxt(baseUrl, catalog) {
     [`- [/api/answer](`, `- [/api/answer](${baseUrl}/api/answer): cited answer from live web search`],
     [`- [/api/route](`, `- [/api/route](${baseUrl}/api/route): Smart Order Router: rank tools across every crawled x402 seller`],
     [`- [/api/find](`, `- [/api/find](${baseUrl}/api/find): resolve a task to matching tools, also at \`/.well-known/search\` (GET or QUERY)`],
-    [`- [/api/search-news](`, `- [/api/search-news](${baseUrl}/api/search-news): live news search`],
     [`- [/api/mpp-leaderboard](`, `- [/api/mpp-leaderboard](${baseUrl}/api/mpp-leaderboard): MPP sellers ranked by USDC.e received on Tempo`],
     [`- [/api/reliability](`, `- [/api/reliability](${baseUrl}/api/reliability): reliability report, a verification URL per claim`],
     [`- [/api/reputation](`, `- [/api/reputation](${baseUrl}/api/reputation?seller=): one outside seller's 30-day reputation, measured here`],
     [`- [/api/pricing](`, `- [/api/pricing](${baseUrl}/api/pricing): every endpoint and price, as JSON`],
-    [`- [/.well-known/x402](`, `- [/.well-known/x402](${baseUrl}/.well-known/x402): service manifest`],
     [`- [/api/index](`, `- [/api/index](${baseUrl}/api/index): the crawled x402 seller index, one page per call; one origin with \`?seller=<host>\``],
     // Each depth's price stays here (from the decide configuration), and so
     // does the execute route's payment sentence: it is paid from a wallet only
@@ -999,7 +997,7 @@ export function llmsTxt(baseUrl, catalog) {
   // Surfaces the short index names by link alone (their clause is in
   // /llms-full.txt), so it keeps the task table and every npm package link
   // under its 15 KB budget.
-  const LINK_ONLY = ["- [/api/wishes](", "- [/api/scorecard](", "- [/mcp/server-card](", "- [/.well-known/agent-registration.json](", "- [/crypto-history-stats-api](", "- [/insider-trades-api](", "- [/api/mpp-leaderboard](", "- [/api/refunds](", "- [/api/reputation](", "- [/api/reliability](", "- [/api/mpp-index](", "- [/guides/verify-signed-receipts](", "- [/docs/scripts](", "- [/guides/pay-for-an-api-without-signing-up](", "- [/.well-known/agent-card.json]("];
+  const LINK_ONLY = ["- [/api/wishes](", "- [/api/scorecard](", "- [/mcp/server-card](", "- [/.well-known/agent-registration.json](", "- [/insider-trades-api](", "- [/api/mpp-leaderboard](", "- [/api/refunds](", "- [/api/reputation](", "- [/api/reliability](", "- [/api/mpp-index](", "- [/guides/verify-signed-receipts](", "- [/docs/scripts](", "- [/guides/pay-for-an-api-without-signing-up](", "- [/.well-known/agent-card.json](", "- [/agents.md](", "- [/SKILL.md](", "- [/terms](", "- [/guides](", "- [/api/search-news](", "- [/health](", "- [/.well-known/x402]("];
   const surfaceBrief = (line) => {
     if (LINK_ONLY.some((prefix) => line.startsWith(prefix))) return line.slice(0, line.indexOf("): ") + 1) || line;
     const hit = brief.find(([prefix]) => line.startsWith(prefix));
