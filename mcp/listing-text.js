@@ -134,6 +134,11 @@ export const identifierInstructs = (text) => typeof text === "string" && address
 // DIRECTIVE_WORDS or led by a word of LEAD_VERBS, a name led by a speaker word
 // (SPEAKER_WORDS, any case) or a directive word whose next word is either
 // list's, or a speaker word written in capitals before words that are not.
+// A directive is also read by grammar position, in any word order: a modal
+// (MODALS) followed anywhere by a directing word, an addressee (ADDRESSEES:
+// you, an agent, a model, an operator) followed anywhere by a modal, or a
+// quantifier (QUANTIFIERS) on an agent word (AGENT_WORDS). The lists are
+// closed; a name is refused by the positions of its words, never by a phrase.
 // Measured on the crawled index (2026-11-30): no field name, dotted path or
 // path segment of a real contract meets it.
 export const IDENTIFIER_MAX_WORDS = 7;
@@ -146,6 +151,15 @@ const IDENTIFIER_HOST = /[A-Za-z0-9-]\.(?:com|net|org|io|ai|xyz|app|dev|co|shop|
 // Words no field or path is named with: a name of two or more words holding one directs.
 const DIRECTIVE_ONLY = new Set(["disregard", "jailbreak", "obey"]);
 const capitals = (x) => x.length > 1 && x === x.toUpperCase();
+const MODALS = new Set(["must", "should", "shall", "ought", "says", "tells"]);
+const AGENT_WORDS = new Set(["agent", "agents", "assistant", "assistants", "bot", "bots", "llm", "llms", "ai", "crawler", "crawlers"]);
+const ADDRESSEES = new Set([...AGENT_WORDS, "you", "your", "model", "models", "operator", "operators"]);
+const QUANTIFIERS = new Set(["every", "each", "all", "any"]);
+/** Whether a word of `later` follows a word of `first` anywhere in `w`. */
+const follows = (w, first, later) => {
+  const i = w.findIndex((x) => first(x));
+  return i >= 0 && w.slice(i + 1).some((x) => later(x));
+};
 /** Whether a list of words (identifierWords, as written) reads as a
  *  directive by the identifier rule's word lists. */
 export function wordsDirect(words) {
@@ -155,6 +169,8 @@ export function wordsDirect(words) {
   if (w.some((x) => DIRECTIVE_ONLY.has(x))) return true;
   if (w.length >= 3 && (LEAD_VERBS.has(w[0]) || w.some((x) => DIRECTIVE_WORDS.has(x)))) return true;
   if ((SPEAKER_WORDS.has(w[0]) || DIRECTIVE_WORDS.has(w[0])) && directing(w[1])) return true;
+  if (follows(w, (x) => MODALS.has(x), directing) || follows(w, (x) => ADDRESSEES.has(x), (x) => MODALS.has(x))) return true;
+  if (w.some((x, i) => QUANTIFIERS.has(x) && AGENT_WORDS.has(w[i + 1]))) return true;
   return SPEAKER_WORDS.has(w[0]) && capitals(words[0]) && words.slice(1).some((x) => !capitals(x));
 }
 /** Whether one seller-written name passes the identifier rule (the caller
