@@ -1523,7 +1523,7 @@ export class OutputValidationError extends Agent402Error {
   }
 }
 
-const WALLET_REQUIRED_HINT = "construct with { x402Client } (the @x402/core client, beside the @x402/fetch payment fetch that wraps it) and/or { mppClient } (an mppx client), which pay under the spending caps, or { creditsKey } (a prepaid credits key; routes that buy from an outside seller need a wallet)";
+const WALLET_REQUIRED_HINT = "construct with { x402Client } (the @x402/core client, beside the @x402/fetch payment fetch that wraps it, for x402) and/or { mppClient } (an mppx client, for MPP), which pay under the spending caps, or { creditsKey } (a prepaid credits key; routes that buy from an outside seller need a wallet)";
 
 /** A wallet-only tool was called with no way to pay: no `fetch` that pays over
  *  x402 or MPP and no `creditsKey`. Nothing was signed and nothing was charged.

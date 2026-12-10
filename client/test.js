@@ -1981,7 +1981,7 @@ const fakeRouter = () => {
   ok(err instanceof WalletRequiredError && err instanceof Error && err.name === "WalletRequiredError" && err.code === "WALLET_REQUIRED",
     `no wallet: the error is a WalletRequiredError with code WALLET_REQUIRED (${err?.name}, ${err?.code})`);
   ok(err && err.status === 402 && err.slug === "paid" && err.paid === false, `no wallet: the error keeps status, slug and paid:false (${err?.status}, ${err?.slug}, ${err?.paid})`);
-  ok(err && /\bx402\b/.test(err.message) && /\bMPP\b/.test(err.message) && /creditsKey/.test(err.message), `no wallet: the message names x402, MPP and creditsKey (${err?.message})`);
+  ok(err && /\bx402\b/.test(err.message) && /\bMPP\b/.test(err.message) && /creditsKey/.test(err.message) && /x402Client/.test(err.message) && /mppClient/.test(err.message) && !/wrapped by mppx/.test(err.message), `no wallet: the message names x402, MPP and creditsKey (${err?.message})`);
   // Control: any other failure on the no-wallet path stays a plain error.
   const c2 = new Agent402({
     baseUrl: "https://nowallet.example", cache: false,
