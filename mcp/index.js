@@ -1665,8 +1665,8 @@ server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) =
       board = board.slice().sort((a, b) => sort === "usd"
         ? ((b.d7?.volumeUsdc || 0) - (a.d7?.volumeUsdc || 0)) || (b.transfers - a.transfers)
         : ((b.d7?.transfers || 0) - (a.d7?.transfers || 0)) || (b.transfers - a.transfers)).slice(0, limit);
-      // Seller-written names are cleaned and capped, and a name that trips the
-      // listing screen is replaced and marked: the hosted connector's rule.
+      // Each seller is named by the host the server probed; its own name rides
+      // only in sellerProvided: the hosted connector's rule.
       const rows = board.map((r, i) => {
         const sellers = (Array.isArray(r.sellers) ? r.sellers : []).map(serveSellerRow);
         const named = r.self ? null : joinSellerNamesForServe(sellers);
@@ -1725,13 +1725,14 @@ server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) =
       // Same untrusted-content marking as the hosted connector: a seller's
       // name/homepage is self-reported external content. `snap.self` (or a
       // row flagged self) is this host's own wallet when the API says so.
-      // The seller-written name is cleaned and capped, and replaced and marked
-      // when it trips the listing screen (the hosted connector's rule).
+      // An outside row is named by the host the server's crawl verified for
+      // its wallet (else the wallet), never the seller's own name, which rides
+      // only in sellerProvided (the hosted connector's rule).
       const rows = (Array.isArray(snap.leaderboard) ? snap.leaderboard : []).map((r) => {
         const s = serveSellerRow(r);
         return {
         rank: r.rank,
-        name: r.self ? r.name : s.name,
+        name: s.name,
         ...(r.self ? {} : sellerRowMarker(s)),
         network: r.network,
         wallet: r.wallet,

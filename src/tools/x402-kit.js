@@ -303,8 +303,11 @@ export const X402_TOOLS = [
       const ranked = rows.sort((a, b) => SORTS[sort](b) - SORTS[sort](a) || b.usdSettled - a.usdSettled);
       // Seller-written text in its served form (serveSellerRow).
       const provider = ({ row, usdSettled, calls, buyers, callsPerBuyer, ...rest }) => {
-        const s = serveSellerRow({ ...row, name: row.name || String(row.homepage || "").replace(/^https?:\/\//, "") || null });
-        return { provider: s.name, ...sellerRowMarker(s), ...(rest.isSelf ? {} : { sellerProvided: s.sellerProvided }), usdSettled, calls, buyers, callsPerBuyer, homepage: s.homepage ?? null, ...rest };
+        // A row is served under the host our crawl verified (else its wallet);
+        // ours is named by us (isSelf reads listing addresses, which anyone can
+        // write, so it never lets a row's own name through).
+        const s = serveSellerRow({ ...row, name: row.name ?? null });
+        return { provider: rest.isSelf ? "Agent402.Tools" : s.name, ...sellerRowMarker(s), ...(rest.isSelf ? {} : { sellerProvided: s.sellerProvided }), usdSettled, calls, buyers, callsPerBuyer, homepage: s.homepage ?? null, ...rest };
       };
       const topProviders = ranked.slice(0, top).map((r, idx) => ({ rank: idx + 1, ...provider(r) }));
       // Always surface Agent402: if our row ranks outside the top-N on this lens,
@@ -813,6 +816,9 @@ export function computeTrending(snap, input = {}, { selfWallet = "", history = [
     const row = {
       name: r?.name || String(r?.homepage || "").replace(/^https?:\/\//, "") || r?.wallet || "unknown",
       homepage: r?.homepage || null,
+      // The hosts our crawl verified for the wallet: the only names an outside
+      // row is served under (serveSellerRow).
+      ...(Array.isArray(r?.verifiedOrigins) && r.verifiedOrigins.length ? { verifiedOrigins: r.verifiedOrigins } : {}),
       network: r?.network || "base",
       wallet: r?.wallet || null,
       ...(Array.isArray(r?.wallets) && r.wallets.length > 1 ? { wallets: r.wallets } : {}),
@@ -857,9 +863,8 @@ export function computeTrending(snap, input = {}, { selfWallet = "", history = [
     // Our own row (include=all) carries no seller-provided envelope: its name
     // is ours, not an outside seller's.
     sellers: rows.slice(0, limit).map((r, i2) => {
-      const s = serveSellerRow(r);
-      if (!isOwnTrendingRow(r, self)) return { rank: i2 + 1, ...s };
-      const { sellerProvided: _own, ...rest } = s;
+      if (!isOwnTrendingRow(r, self)) return { rank: i2 + 1, ...serveSellerRow(r) };
+      const { sellerProvided: _own, self: _self, ...rest } = serveSellerRow({ ...r, self: true });
       return { rank: i2 + 1, ...rest };
     }),
     wow: baseline

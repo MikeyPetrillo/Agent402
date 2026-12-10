@@ -179,7 +179,7 @@ ok(route("current gold price")[0]?.slug !== "crypto-price" && route("jpy volatil
 {
   const origin = "https://coins.example";
   cache.set(origin, { manifest: { name: "s", homepage: origin }, tools: [{ seller: origin, method: "GET", route: "/api/crypto-price", slug: "crypto-price", name: "Crypto price", description: "A coin price.", category: "data", tags: [], price: 0.001, networks: ["eip155:8453"] }], fetchedAt: Date.now(), error: null, history: [1, 1, 1] });
-  const rows = routeQuery({ query: "current bitcoin price", top: 25, include: "all", ...CTX }).results.filter((x) => x.slug === "crypto-price");
+  const rows = routeQuery({ query: "current bitcoin price", top: 25, include: "all", ...CTX }).results.filter((x) => (x.sellerProvided?.slug ?? x.slug) === "crypto-price");
   const ours = rows.find((x) => x.seller !== origin), theirs = rows.find((x) => x.seller === origin);
   ok(ours && theirs && slugPart(ours) === 30 && slugPart(theirs) === 4, `the phrase scores this catalog's tool (${slugPart(ours)}) and not an outside row of the same slug (${slugPart(theirs)})`);
   cache.clear();

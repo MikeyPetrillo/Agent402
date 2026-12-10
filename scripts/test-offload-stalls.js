@@ -87,9 +87,10 @@ const digest = (r) => createHash("sha256").update(JSON.stringify([r.total, r.mat
   x._resetFlatCacheForTest(); x._resetIndexRowsForTest();
   const sync = digest(x.allIndexedTools({ limit: 300, offset: 40_000 }));
   ok(bg === sync, "background and synchronous builds produce the same rows in the same order");
+  // (An outside row's category is the one the index assigns.)
   // A search is one pass over every row: the routes run it in slices, with
   // the same answer as the whole pass.
-  for (const args of [{ search: "json", limit: 50, offset: 20 }, { category: "data", limit: 100 }, { source: "third-party", search: "price", limit: 10, offset: 300 }]) {
+  for (const args of [{ search: "json", limit: 50, offset: 20 }, { category: "other", limit: 100 }, { source: "third-party", search: "price", limit: 10, offset: 300 }]) {
     const whole = x.allIndexedTools(args);
     const sliced = await x.allIndexedToolsAsync(args);
     ok(isDeepStrictEqual(sliced, whole) && whole.matched > 0, `the sliced search answers as the whole pass (${JSON.stringify(args)}: ${whole.matched} matched)`);
@@ -97,7 +98,7 @@ const digest = (r) => createHash("sha256").update(JSON.stringify([r.total, r.mat
   {
     // Counted from the rows themselves, not from the pass under test.
     const narrow = await x.allIndexedToolsAsync({ search: "offload-stalls-marker", limit: 500 });
-    ok(narrow.matched === narrow.results.length && narrow.results.every((t) => /offload-stalls-marker/i.test(`${t.name} ${t.description}`)), `a search keeps only matching rows (${narrow.matched})`);
+    ok(narrow.matched === narrow.results.length && narrow.results.every((t) => /offload-stalls-marker/i.test(`${t.sellerProvided?.name ?? t.name} ${t.sellerProvided?.description ?? t.description}`)), `a search keeps only matching rows (${narrow.matched})`);
     ok(narrow.described === narrow.results.filter((t) => t.described).length, `described counts the matched rows that carry a description (${narrow.described})`);
   }
   {

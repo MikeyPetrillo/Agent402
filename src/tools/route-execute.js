@@ -295,7 +295,9 @@ const scoreTerms = (task) => [...new Set(String(task || "").toLowerCase().split(
 export function lexicalScoreOf(task, row, { name = true } = {}) {
   if (name && Number.isFinite(row?.score)) return row.score;
   const terms = scoreTerms(task);
-  const slugWords = String(row?.slug || "").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  // An outside row's own slug (matchSlug: the router reads the seller's text
+  // as data) where the resolver kept it; the served slug otherwise.
+  const slugWords = String(row?.matchSlug ?? row?.slug ?? "").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
   const nameText = String(row?.name || "").toLowerCase();
   const hay = `${row?.description || ""} ${Array.isArray(row?.tags) ? row.tags.join(" ") : ""}`.toLowerCase();
   let s = 0;

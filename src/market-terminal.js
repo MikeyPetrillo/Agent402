@@ -405,7 +405,7 @@ export function marketTerminalHtml({ chainName = "", asset = "USDC", rows = [], 
       <div class="t-col">
         <div class="t-toolbar">
           <span class="t-label">SELLERS</span>
-          <input class="t-search" type="search" data-t-search placeholder="filter by host" aria-label="Filter sellers by host" autocomplete="off" spellcheck="false">
+          <input class="t-search" type="search" data-t-search placeholder="filter hosts" aria-label="Filter sellers by host" autocomplete="off" spellcheck="false">
           <span class="t-count" data-t-count>${countText}</span>
         </div>
         ${terminalRoster(rows, selectedHost, { measured })}

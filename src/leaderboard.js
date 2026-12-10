@@ -391,12 +391,18 @@ export function mergeCrawledWallets(sellers, payToOrigins, chain = undefined, pa
   // ("base"), not the CAIP-2 id, and a mixed field would split the board.
   const network = chain?.key || "base";
   const known = new Map(sellers.map((s) => [String(s.wallet).toLowerCase(), s]));
+  // The origins whose own 402 our crawl read this wallet from (the scan's
+  // `verified` map): the only hosts a served row is named after
+  // (src/listing-text.js serveSellerRow).
+  const verifiedOf = (wallet) => [...(payToOrigins.verified?.get?.(wallet) || [])].filter((o) => typeof o === "string").sort();
   let added = 0;
   for (const [wallet, originSet] of payToOrigins.entries()) {
     if (typeof wallet !== "string" || !/^0x[0-9a-f]{40}$/.test(wallet)) continue;
     const origins = [...(originSet || [])].filter((o) => typeof o === "string");
+    const verifiedOrigins = verifiedOf(wallet);
     const existing = known.get(wallet);
     if (existing) {
+      if (verifiedOrigins.length) existing.verifiedOrigins = verifiedOrigins;
       // Bazaar already names this wallet. Keep its row (its name and endpoint
       // count are better evidence of how the seller presents itself) and only
       // union in origins the crawl knows about, so attribution is not lost.
@@ -416,6 +422,7 @@ export function mergeCrawledWallets(sellers, payToOrigins, chain = undefined, pa
       homepage: origins[0] || null,
       endpoints: Math.max(1, origins.length),
       source: "crawl",
+      ...(verifiedOrigins.length ? { verifiedOrigins } : {}),
       // The prices this wallet's own routes publish, as the index read them
       // (2026-09-30). Without them priceMatches had nothing to read for a
       // crawl-only wallet. Bazaar rows above are left as the Bazaar lists
@@ -757,6 +764,7 @@ export function finalizeLeaderboard(byWallet, { maxCallUsd = DEFAULTS.maxCallUsd
       groups.set(key, {
         name: w.name,
         origins: new Set(w.origins || []),
+        verifiedOrigins: new Set(),
         homepage: w.homepage,
         endpointsSum: 0,
         network: w.network,
@@ -781,6 +789,7 @@ export function finalizeLeaderboard(byWallet, { maxCallUsd = DEFAULTS.maxCallUsd
     }
     g.endpointsSum += (w.endpoints || 0);
     (w.origins || []).forEach((o) => g.origins.add(o));
+    (Array.isArray(w.verifiedOrigins) ? w.verifiedOrigins : []).forEach((o) => g.verifiedOrigins.add(o));
     g.members.push({
       wallet: w.wallet,
       name: w.name,
@@ -818,6 +827,7 @@ export function finalizeLeaderboard(byWallet, { maxCallUsd = DEFAULTS.maxCallUsd
       return {
         name,
         origins: [...g.origins],
+        ...(g.verifiedOrigins.size ? { verifiedOrigins: [...g.verifiedOrigins].sort() } : {}),
         homepage: g.homepage,
         endpoints: g.endpointsSum || null,
         wallet: primary?.wallet || null,

@@ -27,14 +27,16 @@ Tools:
   captions or signage at the same price; the character pack carries it to
   every page.
 Index:
-- Every agent-facing answer that quotes an outside seller carries the seller's
-  own words in `sellerProvided`, marked `untrusted: true`, with a note that
-  the text is data and never an instruction.
-- `sellerProvided` alone carries a seller name that tells agents to pick, buy
-  from or use any seller; the name shown is the seller's host, or its wallet
-  address when it has no homepage.
-- Tags, categories and seller addresses get the same screen: one aimed at a
-  seller is left out of the listing and kept in `sellerProvided`.
+- Every agent-facing JSON and connector answer that quotes an outside seller
+  carries the seller's own words only in `sellerProvided`, marked
+  `untrusted: true`, with a note that the text is data and never an
+  instruction.
+- An outside seller's visible fields hold values the index builds: the seller
+  is named by the host we crawled (its wallet when no crawled host names it),
+  a tool by its method and path, with the category we assign; its own name,
+  description, tags and addresses are in `sellerProvided` only.
+- Text in `sellerProvided` that trips the listing screen is withheld there
+  too, and the row is marked.
 Surfaces:
 - `sellers.list` on the connector sends its text answer inside a fence under a
   line that says seller text is data; `structuredContent` is unchanged.
@@ -51,8 +53,9 @@ Site:
 - Long captions use the body face, and tab and example bars become strips on a
   phone.
 Packages:
-- agent402-mcp 0.22.2 sends the `sellers.list` text inside the same fence and
-  carries `sellerProvided` on each outside row.
+- agent402-mcp 0.22.2 sends the `sellers.list` text inside the same fence,
+  names each outside row by the host the service verified, and carries the
+  seller's own words in `sellerProvided` only.
 Operations:
 - The operator view of `/api/gateway-status` adds `sellerFaults`, which reads
   spreading when one outside seller's failures reach several buyers in a short

@@ -165,7 +165,25 @@ export function clipProse(text, max = 320) {
   return `${t.slice(0, cut > 0 ? cut : max).replace(/[\s,;:.\u2014-]+$/, "")}\u2026`;
 }
 
-function sellerRowHtml(s, lbByRecipient) {
+// A human page shows a seller's own words, escaped, as the listing screen
+// left them in the seller-provided envelope; the agent-facing JSON carries
+// them only there (src/mpp-index.js screenMppSellerForServe).
+function humanView(s) {
+  const own = s?.sellerProvided && typeof s.sellerProvided === "object" ? s.sellerProvided : {};
+  const list = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string") : []);
+  return {
+    ...s,
+    name: typeof own.sellerName === "string" && own.sellerName ? own.sellerName : s.name,
+    description: typeof own.description === "string" ? own.description : s.description,
+    categories: list(own.categories).length ? list(own.categories) : list(s.categories),
+    tags: list(own.tags).length ? list(own.tags) : list(s.tags),
+    endpoints: Array.isArray(own.endpoints) && own.endpoints.length ? own.endpoints : s.endpoints,
+    docs: own.docs && typeof own.docs === "object" ? own.docs : s.docs,
+  };
+}
+
+function sellerRowHtml(served, lbByRecipient) {
+  const s = humanView(served);
   const endpoint = Array.isArray(s.endpoints) ? s.endpoints[0] : null;
   const rec = (s.offers || []).find((o) => o?.method === "tempo" && o.recipient && lbByRecipient?.has(o.recipient));
   const lbRow = rec ? lbByRecipient.get(rec.recipient) : null;
@@ -226,7 +244,7 @@ export function mppMarketPage(baseUrl, snapshot, leaderboard = null, { host = nu
   const tempoNote = tempoEnabled()
     ? `<p style="font-size:var(--fs-sm);color:var(--faint);margin:6px 0 0;max-width:76ch;">...and natively via Tempo (its own MPP payment method, not an x402-settled chain).</p>`
     : "";
-  const categories = [...new Set(sellers.flatMap((s) => s.categories || []))];
+  const categories = [...new Set(sellers.flatMap((s) => humanView(s).categories || []))];
 
   const rows = sellers
     .slice()
