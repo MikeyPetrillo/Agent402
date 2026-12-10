@@ -44,6 +44,7 @@ const ALLOW = [
   ["scripts/refund-run.js", "i < attempts", "reads a refund's on-chain proof a bounded number of times; the attempt count and delay are the caller's contract"],
   ["scripts/registry-listing-pass.js", "attempt <= 2", RETRY],
   ["scripts/registry-proof-check.js", "attempt <= TRIES", RETRY],
+  ["scripts/repeat-use-check.js", "attempt < 2; attempt++) {", RETRY + "; one more paid read of production after a 5xx"],
   ["scripts/revenue-scan-solana.js", "attempt < passes", RETRY],
   ["scripts/revenue-scan.js", "attempt < passes", RETRY],
   ["scripts/solana-sor-live.js", "i < 15 && !proof", LIVE],
