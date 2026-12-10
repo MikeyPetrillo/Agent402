@@ -1,0 +1,178 @@
+#!/usr/bin/env node
+// A templated route the seller's manifest and OpenAPI both describe is one
+// row (src/template-path.js, read by the manifest, registry, free-endpoint
+// and llms.txt readers in src/x402-index.js). A manifest path such as
+// "/v1/orders/{order_id}/pay" parses through new URL() into
+// "/v1/orders/%7Border_id%7D/pay", while the OpenAPI keeps it as written, so
+// the two descriptions of one route were listed apart: the manifest's row
+// (with the recipients) under the escaped path, the OpenAPI's row under the
+// template. Driven through the real crawl (crawlSeller -> the manifest branch
+// -> the OpenAPI merge) with the fixture scripts/fixtures/template-route-seller.json
+// (built from a seller's public manifest and OpenAPI, host, words and wallets
+// replaced):
+//   * one POST row on the template path, shown as the template, carrying the
+//     manifest's three networks and payees, on every reader (the stored rows,
+//     ?seller= detail, the /api/index/tools rows, the router);
+//   * the free GET beside it carries no payee, network or price;
+//   * a registry row on the escaped path meets the same row.
+// Controls: only a whole segment "%7B<name>%7D" (a name of letters, digits,
+// "_" and "-") is read as a template; "%2F" is never decoded into a slash, a
+// segment with any other escape, a partial segment, a double-escaped segment
+// and a name with a dot stay as written, and two distinct templates stay two
+// rows.
+// Offline: no network, no server.
+import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { ownStoreEnv } from "./lib/own-stores.js";
+import { readFileSync } from "node:fs";
+Object.assign(process.env, ownStoreEnv("template-route-merge"));
+process.env.X402_INDEX_CRAWL = "off";
+process.env.SELLER_PROBE_DAILY_BUDGET = "off";
+process.env.ROUTE_PROBE_MIN_INTERVAL_DAYS = "off";
+{
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  process.env.REMOVED_ORIGINS_FILE = join(mkdtempSync(join(tmpdir(), "template-route-merge-")), "removed-origins.json");
+}
+const idx = await import("../src/x402-index.js");
+const { unescapeTemplateSegments } = await import("../src/template-path.js");
+await idx.loadGoneRoutes();
+
+let pass = 0, fail = 0;
+const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.log(`FAIL - ${m}`); } };
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+const fixture = JSON.parse(readFileSync(new URL("./fixtures/template-route-seller.json", import.meta.url), "utf8"));
+const FIXTURE_HOST = "https://seller.example";
+const PAY_PATH = "/v1/orders/{order_id}/pay";
+const FREE_PATH = "/v1/service/discovery";
+const EVM = "0x000000000000000000000000000000000000bEEF";
+const SOL = "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T";
+
+// ---- 0. the rule on its own -------------------------------------------------
+{
+  const cases = [
+    ["/v1/orders/%7Border_id%7D/pay", "/v1/orders/{order_id}/pay"],
+    ["/v1/orders/%7border_id%7d/pay", "/v1/orders/{order_id}/pay"],
+    ["/a/%7Bx%7D/%7By-2%7D", "/a/{x}/{y-2}"],
+    // controls: written as they came
+    ["/v1/files/%2Fetc", "/v1/files/%2Fetc"],
+    ["/v1/x/%7Ba%2Fb%7D", "/v1/x/%7Ba%2Fb%7D"],
+    ["/v1/x/%7B..%7D", "/v1/x/%7B..%7D"],
+    ["/v1/x/%7Ba.b%7D", "/v1/x/%7Ba.b%7D"],
+    ["/v1/a%7Bb%7D", "/v1/a%7Bb%7D"],
+    ["/v1/%7Bb%7D.json", "/v1/%7Bb%7D.json"],
+    ["/v1/%257Bid%257D", "/v1/%257Bid%257D"],
+    ["/v1/%7B%7D", "/v1/%7B%7D"],
+    ["/v1/%7B-%7D", "/v1/%7B-%7D"],
+    [`/v1/%7B${"a".repeat(41)}%7D`, `/v1/%7B${"a".repeat(41)}%7D`],
+    ["/v1/plain/path", "/v1/plain/path"],
+  ];
+  for (const [input, want] of cases) ok(unescapeTemplateSegments(input) === want, `rule: ${input.slice(0, 60)} -> ${want.slice(0, 60)} (got ${unescapeTemplateSegments(input).slice(0, 60)})`);
+  ok(unescapeTemplateSegments(undefined) === "" && unescapeTemplateSegments(null) === "", "rule: a missing path reads as empty");
+  const long = "/%7B".repeat(200_000);
+  const t0 = performance.now();
+  unescapeTemplateSegments(long);
+  ok(performance.now() - t0 < 500, "rule: a long hostile path is read in linear time");
+}
+
+// The crawl, with stub documents.
+const docs = new Map();
+idx.__setCrawlFetchForTest(async (url) => {
+  const d = docs.get(url);
+  if (!d) throw Object.assign(new Error(`Upstream returned HTTP 404 for ${url}`), { statusCode: 422, upstreamStatus: 404 });
+  return { html: d.body, finalUrl: url, validators: null };
+});
+// The seller's own routes answer our unpaid read with a 400 (the order route
+// wants a body), so no quote changes a row.
+idx.__setProbeFetchForTest(async () => new Response("{}", { status: 400 }));
+const cache = idx._cacheForTests();
+const read = (o, opts = {}) => idx.__crawlSellerForTest(o, { scheduled: false, ...opts });
+const rehost = (v, O) => JSON.parse(JSON.stringify(v).split(FIXTURE_HOST).join(O));
+const serve = (O, { manifest = fixture.manifest, openapi = fixture.openapi } = {}) => {
+  docs.set(`${O}/.well-known/x402`, { body: JSON.stringify(rehost(manifest, O)) });
+  if (openapi) docs.set(`${O}/openapi.json`, { body: JSON.stringify(rehost(openapi, O)) });
+  else docs.delete(`${O}/openapi.json`);
+};
+const rowsOf = (o) => cache.get(o)?.tools || [];
+const routes = (o) => rowsOf(o).map((t) => `${t.method} ${t.route}`).sort();
+const ctx = { baseUrl: "https://agent402.tools", catalog: {}, prices: {}, network: "base", toolCount: 0, walletName: "w" };
+
+// ---- 1. the seller's two documents meet on one row -----------------------------
+{
+  const O = "https://template-seller.example";
+  serve(O);
+  await read(O);
+  const all = routes(O);
+  ok(!all.some((r) => /%7b|%7d/i.test(r)), `no row is listed under an escaped template (${all.filter((r) => /%7b/i.test(r))})`);
+  const pays = rowsOf(O).filter((t) => t.route.split("?")[0] === PAY_PATH && t.method === "POST");
+  ok(pays.length === 1, `one POST row on ${PAY_PATH} (${pays.length})`);
+  const pay = pays[0] || {};
+  ok(same(Object.keys(pay.payToByNetwork || {}).sort(), ["eip155:137", "eip155:8453", "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp"]),
+    `the merged row keeps the manifest's three networks (${JSON.stringify(pay.payToByNetwork)})`);
+  ok(pay.payToByNetwork?.["eip155:8453"] === EVM && pay.payToByNetwork?.["eip155:137"] === EVM && pay.payToByNetwork?.["solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp"] === SOL,
+    "and the manifest's payees on each");
+  ok(Array.isArray(pay.networks) && pay.networks.length === 3, `and its network list (${pay.networks})`);
+  ok(pay.manifestListed === true, "the merged row reads as named by the manifest");
+  const opRows = rowsOf(O).filter((t) => t.route.split("?")[0] === "/v1/orders/{order_id}" && t.method === "GET");
+  ok(opRows.length === 1, "CONTROL: an OpenAPI-only template route beside it is still listed once");
+  const free = rowsOf(O).filter((t) => t.route.split("?")[0] === FREE_PATH);
+  ok(free.length === 1, `one row on the free route (${free.length})`);
+  const f = free[0] || {};
+  ok(!Object.keys(f.payToByNetwork || {}).length && !(f.networks || []).length && !f.stellarPayTo && !f.algorandPayTo,
+    `the free route carries no recipient or network (${JSON.stringify({ p: f.payToByNetwork, n: f.networks })})`);
+  ok(!(Number(String(f.price ?? "").replace(/[^0-9.]/g, "")) > 0), `and no fee (${f.price})`);
+
+  // Every reader agrees.
+  const detail = idx.sellerDetail(O)?.tools || [];
+  const detailPays = detail.filter((t) => String(t.route || "").split("?")[0] === PAY_PATH);
+  ok(detailPays.length === 1 && !detail.some((t) => /%7b/i.test(String(t.route || ""))), `?seller= detail: one row on the template (${detailPays.length})`);
+  const listed = (idx.allIndexedTools({ ...ctx, limit: 500 }).results || []).filter((t) => t.seller === O);
+  ok(listed.length > 0 && !listed.some((t) => /%7b/i.test(String(t.route || t.url || ""))), `/api/index/tools rows: none on the escaped path (${listed.length})`);
+  ok(listed.filter((t) => String(t.route || "").split("?")[0] === PAY_PATH).length <= 1, "and at most one on the template");
+  await new Promise((r) => setTimeout(r, 5));
+  for (let i = 0; i < 20000; i++) {
+    await new Promise((r) => setImmediate(r));
+    const st = idx._routeIndexStatsForTest();
+    if (!st.pending && !st.partial && !st.rebuilding) break;
+  }
+  const routed = (idx.routeQuery({ query: "orders pay", top: 50, include: "external", ...ctx }).results || []).filter((r) => r.seller === O);
+  ok(!routed.some((r) => /%7b/i.test(String(r.url || r.route || ""))), `the router lists no row on the escaped path (${routed.length} rows)`);
+}
+
+// ---- 2. the registry's escaped URL meets the same row ---------------------
+{
+  const O = "https://template-registry.example";
+  serve(O);
+  idx.__testSetBazaarTools(O, [{ seller: O, method: "POST", route: "/v1/orders/%7Border_id%7D/pay", slug: "pay", name: "pay", description: "pay an order", price: null, networks: ["eip155:8453"], payToByNetwork: { "eip155:8453": EVM }, provenance: "bazaar" }]);
+  await read(O);
+  const pays = rowsOf(O).filter((t) => /^\/v1\/orders\/(\{|%7b)order_id(\}|%7d)\/pay$/i.test(t.route.split("?")[0]) && t.method === "POST");
+  ok(pays.length === 1 && pays[0].route.split("?")[0] === PAY_PATH, `a registry row on the escaped path meets the template row (${pays.map((t) => t.route)})`);
+}
+
+// ---- 3. controls: distinct routes stay distinct, %2F stays escaped ---------
+{
+  const O = "https://template-controls.example";
+  const accepts = [{ scheme: "exact", network: "eip155:8453", amount: "5000", asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", payTo: EVM }];
+  const entry = (method, path) => ({ method, path, name: `entry ${path}`, description: "an entry", priceUsd: 0.005, accepts });
+  serve(O, {
+    manifest: { version: 1, name: "Controls", resourceCatalog: [
+      entry("POST", "/v1/items/{id}"),
+      entry("POST", "/v1/items/{other}"),
+      entry("POST", "/v1/files/%2Fetc"),
+      entry("POST", "/v1/blobs/%7Ba%2Fb%7D"),
+      entry("POST", "/v1/twice/%257Bid%257D"),
+      entry("POST", "/v1/twice/{id}"),
+    ] },
+    openapi: null,
+  });
+  await read(O);
+  const all = routes(O);
+  ok(all.includes("POST /v1/items/{id}") && all.includes("POST /v1/items/{other}"), `two distinct templates stay two rows (${all})`);
+  ok(all.includes("POST /v1/files/%2Fetc") && !all.some((r) => r.includes("/files//etc") || r === "POST /v1/files/etc"), "a %2F is not decoded into a slash");
+  ok(all.includes("POST /v1/blobs/%7Ba%2Fb%7D"), "a segment holding another escape stays as written");
+  ok(all.includes("POST /v1/twice/%257Bid%257D") && all.includes("POST /v1/twice/{id}"), "a double-escaped segment stays its own row");
+}
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);
