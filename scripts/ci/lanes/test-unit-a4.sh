@@ -365,7 +365,7 @@ t node scripts/test-tempo-gas-sponsorship.js
 # Tempo buyer: a minted credential must move exactly the capped quote to the checked recipient, refused before it is sent; our paying scripts sign tempo/charge under the per-call
 t node scripts/test-tempo-credential-check.js
 
-# @step 4: Offline suites (51 scripts, one process each)
+# @step 4: Offline suites (52 scripts, one process each)
 # MPP leaderboard (live-offer recipients via mppx codec, one batched Tempo getLogs per chunk, grouping/ranking/priming, split-on-error + stale-keeps-previous, page badges - offline)
 t node scripts/test-mpp-leaderboard.js
 # Agent-kit tests (token-count, text-chunk, json-validate, jsonl)
@@ -438,6 +438,8 @@ t node scripts/test-adapter-catalog-tools.js
 t node scripts/test-package-types.js
 # Package renames: each new name at its version, each earlier name's forwarding release exports the same names and warns once, no published name carries another party's mark, the publish job orders them (offline)
 t node scripts/test-package-renames.js
+# OpenClaw trust verdict: the reasons the real-install test accepts per install source (an archive install read origin-path from 2026.12.6), with controls that every other reason fails (offline)
+t node scripts/test-openclaw-trust-verdict.js
 # Published packages against their registries: a repo version the registry lacks fails on main without its release tag or a publish run (warns elsewhere); every agent402-client floor is at the supported client (bounded reads; an unread registry is not measured)
 t node scripts/test-package-registry-sync.js
 t node scripts/test-pack-copy-retired.js
