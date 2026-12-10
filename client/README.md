@@ -556,11 +556,17 @@ and the picked one is checked again just before it is signed. A refusal there is
 a `SpendingLimitError` with `atSigning: true`, and nothing is signed. The ledger
 books the amount actually signed.
 
-**The one advisory mode.** A pre-wrapped payment `fetch` given without its
-`x402Client` is the only mode where the caps are advisory: they are checked on
-an unpaid preflight of the `402`, before your wallet fetch runs, but not on the
-`402` that fetch then signs. The client logs a one-time warning when caps are
-set in this mode. The adapters built on this client (agent402-action-provider,
+**A pre-wrapped `fetch` without its `x402Client`.** In this mode the client
+never sees the payment your `fetch` makes. Under a cap it reads the `402`
+unpaid first. An MPP challenge names its own amount, so a `402` that carries
+one (an `mppx` fetch pays it) is held to it: the dearest payment option the
+`402` names must fit the caps, one that cannot be priced is refused, and the
+amount is reserved before your `fetch` runs. An x402-only `402` cannot be held
+to what your `fetch` signs, so it is refused before any payment is sent, with
+`reason: "x402-client-required"` and a message that says to pass
+`x402Client`. The default $5 per-call ceiling counts as a cap; turn the caps
+off (`maxPerCallUsd: "off"`) to pay through your `fetch` alone. The client
+logs a one-time warning when caps are set in this mode. The adapters built on this client (agent402-action-provider,
 agent402-actions-plugin) construct their own x402 client and pass it, so their
 caps hold at signing by default.
 
@@ -574,7 +580,7 @@ it is skipped beside an option that can be priced and the call pays that one;
 the call is refused only when no option can be priced. With a pre-wrapped
 `fetch` and no `x402Client`, nothing stops the wallet from signing it, so a
 capped call is refused before the wallet runs when any option in the `402`
-cannot be priced. When a cap is set, the client preflights the `402` and checks the
+(an MPP challenge included) cannot be priced. When a cap is set, the client preflights the `402` and checks the
 ceiling against the **larger** of the advertised price (from the seller's
 `/api/pricing`) and the amount the `402` quotes; if no `402` comes back
 (FREE_MODE) it checks the advertised price. Caps hold under **concurrency** too:

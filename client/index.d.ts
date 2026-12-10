@@ -245,6 +245,8 @@ export class SpendingLimitError extends Agent402Error {
   heldUsd?: number;
   atSigning?: boolean;
   paid?: false | "unknown";
+  /** Set when a cap is on, no x402Client was passed and the 402 named no MPP challenge: refused unpaid. */
+  reason?: "x402-client-required";
   [key: string]: unknown;
 }
 /** The fields a call() error carries when the seller settled the payment
@@ -327,6 +329,10 @@ export const GATEWAY_VERIFYING_CONTRACTS: Readonly<Record<string, string>>;
 export const MAX_POW_DIFFICULTY: number;
 export const MAX_POW_TRIES_FACTOR: number;
 export const MAX_VALIDITY_SECONDS: number;
+/** Tempo's dollar tokens, the currencies an MPP tempo challenge is priced in. */
+export const TEMPO_DOLLAR_TOKENS: readonly string[];
+/** The USD value of one MPP charge challenge ({ method, intent, request }), or null when it cannot be priced. */
+export function mppChallengeUsd(challenge: { method?: string; intent?: string; request?: string }): number | null;
 /** The expected form of an EVM private key, as a key error words it. */
 export const EVM_KEY_FORM: string;
 /** An EVM private key read with or without its 0x prefix, surrounding whitespace or one pair of

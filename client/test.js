@@ -504,6 +504,11 @@ const advisoryWarnings = [];
 // v2 carries the challenge base64 in the PAYMENT-REQUIRED header and leaves the
 // body `{}`, which is why reading the body alone learned nothing.
 const BASE_USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
+// An MPP tempo/charge challenge for `usd` (USDC.e on Tempo), as an Agent402
+// 402 carries beside its x402 accepts. With a pre-wrapped payment fetch and no
+// x402Client, a capped call is paid only when its 402 names one.
+const TEMPO_USDC_E = "0x20C000000000000000000000b9537d11c60E8b50";
+const mppAt = (usd, currency = TEMPO_USDC_E) => `Payment id="t", realm="seller.example", method="tempo", intent="charge", request="${Buffer.from(JSON.stringify({ amount: String(Math.round(usd * 1e6)), currency, recipient: `0x${"1".repeat(40)}`, methodDetails: { chainId: 4217 } })).toString("base64url")}"`;
 const POLYGON_USDC = "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359";
 const SOL_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 {
@@ -520,7 +525,7 @@ const SOL_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
   const seller = (quotedUsd, counters) => async (_url, init = {}) => {
     if (init.headers?.Authorization) { counters.paid++; return okResp; }
     counters.preflights++;
-    return { ok: false, status: 402, headers: new Headers({ "payment-required": challengeHeader(quotedUsd) }), json: async () => ({}) };
+    return { ok: false, status: 402, headers: new Headers({ "payment-required": challengeHeader(quotedUsd), "www-authenticate": mppAt(quotedUsd) }), json: async () => ({}) };
   };
   const mk = (quotedUsd, opts = {}) => {
     const counters = { paid: 0, preflights: 0 };
@@ -551,6 +556,56 @@ const SOL_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
     const out = await c.call("chat", { model: "mid-model" });
     ok(out?.ok === true && counters.paid === 1, "a quote under the cap pays normally");
     ok(c.spendingSummary().dailyUsd === 0.05, `settled spend is the quote, not the catalog price (${c.spendingSummary().dailyUsd})`);
+  }
+
+  // wallet, no x402Client: the payment fetch pays a 402 this client never
+  // sees. A 402 that names an MPP challenge is held to that challenge's own
+  // amount (and to every other option it names); an x402-only 402 is refused.
+  {
+    const mkRaw = (headers, opts = {}) => {
+      const counters = { paid: 0, preflights: 0 };
+      const c = new Agent402({
+        baseUrl: "https://seller.example", cache: false,
+        fetch: async () => { counters.paid++; return okResp; },
+        fetchImpl: async () => { counters.preflights++; return { ok: false, status: 402, headers: new Headers(headers), json: async () => ({}) }; },
+        ...opts,
+      });
+      c._catalog = new Map([["chat", { method: "POST", path: "/v1/chat/completions", computePayable: false, price: "$0.02" }]]);
+      return { c, counters };
+    };
+    const errOf = async (p) => { try { await p; return null; } catch (e) { return e; } };
+    {
+      const { c, counters } = mkRaw({ "www-authenticate": mppAt(0.5) }, { maxPerCallUsd: 0.1 });
+      const e = await errOf(c.call("chat", {}));
+      ok(e?.name === "SpendingLimitError" && e.limit === "maxPerCallUsd" && e.priceUsd === 0.5 && counters.paid === 0, `an MPP challenge asking $0.5 is refused under a $0.1 cap before the payment fetch runs (${e?.message})`);
+    }
+    {
+      const { c, counters } = mkRaw({ "www-authenticate": mppAt(0.05) }, { maxPerCallUsd: 0.1 });
+      const out = await c.call("chat", {});
+      ok(out?.ok === true && counters.paid === 1 && c.spendingSummary().dailyUsd === 0.05, `an MPP challenge asking $0.05 is paid under a $0.1 cap and booked at its own amount (${c.spendingSummary().dailyUsd})`);
+    }
+    {
+      const { c, counters } = mkRaw({ "www-authenticate": mppAt(0.3) }, { maxPerCallUsd: null, dailyLimitUsd: 0.5 });
+      await c.call("chat", {});
+      const e = await errOf(c.call("chat", {}));
+      ok(e?.limit === "dailyLimitUsd" && counters.paid === 1, `dailyLimitUsd 0.5 counts each MPP challenge: $0.3 paid, the next $0.3 refused unpaid (${e?.message})`);
+    }
+    {
+      const { c, counters } = mkRaw({ "www-authenticate": mppAt(0.01, `0x${"3".repeat(40)}`) }, { maxPerCallUsd: 0.1 });
+      const e = await errOf(c.call("chat", {}));
+      ok(e?.name === "SpendingLimitError" && e.limit === "knownAsset" && counters.paid === 0, `an MPP challenge in a currency this client cannot price is refused unpaid (${e?.message})`);
+    }
+    {
+      const offer = Buffer.from(JSON.stringify({ x402Version: 2, accepts: [{ scheme: "exact", network: "eip155:8453", amount: "50000", asset: BASE_USDC, payTo: "0xdead" }] })).toString("base64");
+      const { c, counters } = mkRaw({ "payment-required": offer, "www-authenticate": mppAt(0.5) }, { maxPerCallUsd: 0.1 });
+      const e = await errOf(c.call("chat", {}));
+      ok(e?.priceUsd === 0.5 && counters.paid === 0, `a 402 with a $0.05 x402 accept and a $0.5 MPP challenge is held to the dearer, and refused (${e?.message})`);
+      const x = mkRaw({ "payment-required": offer }, { maxPerCallUsd: 0.1 });
+      const ex = await errOf(x.c.call("chat", {}));
+      ok(ex?.reason === "x402-client-required" && ex.limit === "maxPerCallUsd" && x.counters.paid === 0 && /x402Client/.test(ex.message), `the same 402 with no MPP challenge (x402 only) is refused unpaid for the missing x402Client (${ex?.message})`);
+      const off = mkRaw({ "payment-required": offer }, { maxPerCallUsd: "off" });
+      ok((await off.c.call("chat", {}))?.ok === true && off.counters.paid === 1 && off.counters.preflights === 0, "control: with the caps off, the x402-only 402 goes to the payment fetch with no preflight");
+    }
   }
 
   // caps turned off -> no preflight at all (the round trip buys nothing)
@@ -642,7 +697,7 @@ const SOL_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
         fetchImpl: async (_url, init = {}) => {
           if (init.headers?.Authorization) { counters.paid++; return okResp; }
           counters.preflights++;
-          return { ok: false, status: 402, headers: new Headers({ "payment-required": flooredHeader }), json: async () => ({}) };
+          return { ok: false, status: 402, headers: new Headers({ "payment-required": flooredHeader, "www-authenticate": mppAt(0.001) }), json: async () => ({}) };
         },
         ...opts,
       });
@@ -724,7 +779,7 @@ const SOL_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
         let paid = 0;
         const c = new Agent402({ baseUrl: "https://seller.example", cache: false, maxPerCallUsd: 0.004, payNetworks,
           fetch: async () => { paid++; return okResp; },
-          fetchImpl: async () => ({ ok: false, status: 402, headers: new Headers({ "payment-required": onlyRh }), json: async () => ({}) }) });
+          fetchImpl: async () => ({ ok: false, status: 402, headers: new Headers({ "payment-required": onlyRh, "www-authenticate": mppAt(0.001) }), json: async () => ({}) }) });
         c._catalog = new Map([["cheap", { method: "POST", path: "/api/cheap", computePayable: false, price: "$0.001" }]]);
         let e = null; try { await c.call("cheap", {}); } catch (err) { e = err; }
         ok(e?.name === "SpendingLimitError" && e.priceUsd === 0.006 && paid === 0, `payNetworks ${JSON.stringify(payNetworks)} with no option on those chains counts the dearest of all ($0.006) and is refused over a $0.004 cap`);
@@ -740,7 +795,7 @@ const SOL_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
       let paid = 0;
       const c = new Agent402({ baseUrl: "https://seller.example", cache: false, maxPerCallUsd: 0.004, payNetworks: ["algorand"],
         fetch: async () => { paid++; return okResp; },
-        fetchImpl: async () => ({ ok: false, status: 402, headers: new Headers({ "payment-required": legacyAlgo }), json: async () => ({}) }) });
+        fetchImpl: async () => ({ ok: false, status: 402, headers: new Headers({ "payment-required": legacyAlgo, "www-authenticate": mppAt(0.001) }), json: async () => ({}) }) });
       c._catalog = new Map([["cheap", { method: "POST", path: "/api/cheap", computePayable: false, price: "$0.001" }]]);
       let e = null; try { await c.call("cheap", {}); } catch (err) { e = err; }
       ok(!e && paid === 1, `payNetworks ["algorand"] counts an accept spelled with the legacy genesis-hash id ($0.001), not the dearest of all ($0.006) (${e?.message || "served"})`);
@@ -781,7 +836,7 @@ const SOL_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
       const c = new Agent402({
         baseUrl: "https://seller.example", cache: false, ...caps,
         fetch: async () => { counters.paid++; return okResp; },
-        fetchImpl: async () => { counters.preflights++; return { ok: false, status: 402, headers: new Headers({ "payment-required": offer }), json: async () => ({}) }; },
+        fetchImpl: async () => { counters.preflights++; return { ok: false, status: 402, headers: new Headers({ "payment-required": offer, "www-authenticate": mppAt(0.001) }), json: async () => ({}) }; },
       });
       c._catalog = new Map([["chat", { method: "POST", path: "/v1/chat/completions", computePayable: false, price: "$0.001" }]]);
       return { c, counters };
@@ -877,12 +932,22 @@ const SOL_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
   const cheap = [{ network: "eip155:8453", asset: BASE_USDC, amount: "10000" }]; // $0.01
   const dear = [{ network: "eip155:8453", asset: BASE_USDC, amount: "5000000" }]; // $5
 
-  // Control: the same exchange with no guard registered signs the dearer quote.
-  // This is what the guard exists to stop, and it shows the fixture really signs.
+  // With no guard registered, the payment fetch would sign whatever the paid
+  // request's own 402 asks ($5 here), which this client never sees. Under a cap
+  // an x402-only 402 is therefore refused before the wallet fetch runs.
   {
     const { c, seen } = build({ preflight: cheap, paid: dear, guard: false, maxPerCallUsd: 0.1 });
+    let e = null; try { await c.call("chat", {}); } catch (err) { e = err; }
+    ok(e?.name === "SpendingLimitError" && e.reason === "x402-client-required" && e.limit === "maxPerCallUsd" && /x402Client/.test(e.message) && /Nothing was paid/.test(e.message)
+      && seen.preflights === 1 && seen.unpaid === 0 && seen.signed.length === 0 && c.spendingSummary().calls === 0,
+      `without the guard, a capped x402-only 402 is refused before the wallet fetch runs (${e?.message})`);
+  }
+  // Control: with the caps off the same exchange signs the dearer quote. This
+  // is what the refusal and the guard exist to stop, and it shows the fixture really signs.
+  {
+    const { c, seen } = build({ preflight: cheap, paid: dear, guard: false, maxPerCallUsd: null, dailyLimitUsd: null });
     await c.call("chat", {});
-    ok(seen.signed.length === 1 && seen.signed[0].amount === "5000000", "control: without the guard, a 402 that changes after the preflight gets the dearer one signed");
+    ok(seen.signed.length === 1 && seen.signed[0].amount === "5000000", "control: with no guard and no cap, a 402 that changes after the preflight gets the dearer one signed");
   }
   {
     const { c, seen } = build({ preflight: cheap, paid: dear, maxPerCallUsd: 0.1 });
@@ -895,7 +960,7 @@ const SOL_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
   // The pre-wrapped-fetch mode (no x402Client) is the one where caps are
   // advisory, and says so once per process; a guarded client never warns.
   {
-    ok(advisoryWarnings.length === 1 && /not on the payment that is signed/.test(advisoryWarnings[0]), `capped calls through a pre-wrapped fetch warned exactly once (saw ${advisoryWarnings.length})`);
+    ok(advisoryWarnings.length === 1 && /x402-only 402 is refused/.test(advisoryWarnings[0]), `capped calls through a pre-wrapped fetch warned exactly once (saw ${advisoryWarnings.length})`);
     const before = advisoryWarnings.length;
     const { c } = build({ preflight: cheap, paid: cheap, maxPerCallUsd: 0.1 });
     await c.call("chat", {});
@@ -937,7 +1002,7 @@ const SOL_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
     const oddFirst = [...odd, ...cheap];
     const { c, seen } = build({ preflight: oddFirst, paid: oddFirst, guard: false, maxPerCallUsd: 0.1 });
     let e = null; try { await c.call("chat", {}); } catch (err) { e = err; }
-    ok(e?.name === "SpendingLimitError" && e.limit === "knownAsset" && e.unknownOptions === 1, `without the guard, a priced accept behind an unknown one does not make the 402 payable (${e?.message})`);
+    ok(e?.name === "SpendingLimitError" && e.reason === "x402-client-required", `without the guard, a capped x402-only 402 is refused whatever accepts it names (${e?.message})`);
     ok(seen.preflights === 1 && seen.unpaid === 0 && seen.signed.length === 0, "refused on the preflight: the wallet fetch never ran and nothing was signed");
   }
   // ... and the same 402 under the guard pays the accept that can be priced.
@@ -1058,7 +1123,9 @@ const SOL_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
   // request itself with 500 (no 402, so nothing is ever signed).
   const seller = () => {
     const st = { mode: "500", amount: "10000", paidAmount: null, signed: [], sigs: [], idems: [], resent: [], validity: 300 };
-    const answer402 = (amount = st.amount) => new Response("{}", { status: 402, headers: { "content-type": "application/json", "payment-required": offer(amount, st.validity) } });
+    // Each 402 carries an MPP challenge at the same amount, as an Agent402 402
+    // does, so the unguarded mode (a pre-wrapped fetch under a cap) can pay it.
+    const answer402 = (amount = st.amount) => new Response("{}", { status: 402, headers: { "content-type": "application/json", "payment-required": offer(amount, st.validity), "www-authenticate": mppAt(Number(amount) / 1e6) } });
     const inner = async (req) => {
       const sig = req.headers.get("payment-signature");
       if (!sig) return st.mode === "unpaid500" ? new Response(JSON.stringify({ error: "down" }), { status: 500 }) : answer402(st.paidAmount ?? st.amount);
@@ -1374,7 +1441,7 @@ const SOL_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
     if (!sig) {
       const offer = Buffer.from(JSON.stringify({ x402Version: 2, resource: { url: `http://127.0.0.1${req.url}`, description: "thing", mimeType: "application/json" },
         accepts: [{ scheme: "exact", network: "eip155:8453", asset: BASE_USDC, amount: "10000", payTo: "0x000000000000000000000000000000000000dEaD", maxTimeoutSeconds: 300, extra: { name: "USD Coin", version: "2" } }] })).toString("base64");
-      res.writeHead(402, { "content-type": "application/json", "payment-required": offer });
+      res.writeHead(402, { "content-type": "application/json", "payment-required": offer, "www-authenticate": mppAt(0.01) });
       return res.end("{}");
     }
     st.signed.push(JSON.parse(Buffer.from(sig, "base64").toString("utf8")).payload.authorization);
@@ -2057,7 +2124,7 @@ const fakeRouter = () => {
     if (req.url === "/v1/slow") {
       seen.prefer.push(["slow", req.headers.prefer || null]);
       // The spend-cap preflight (no Prefer, no payment) draws the 402, as live.
-      if (!req.headers.prefer) return send(402, { x402Version: 2, accepts: [] });
+      if (!req.headers.prefer) return send(402, { x402Version: 2, accepts: [] }, { "www-authenticate": mppAt(0.5) });
       seen.polls = 0;
       const id = "ab".repeat(24);
       return send(202, { jobId: id, status: "working", state: "queued", statusUrl: `/api/jobs/${id}`, pollIntervalSeconds: 3 }, { location: foreignLocation ? "https://elsewhere.example/api/jobs/x" : `/api/jobs/${id}`, "retry-after": "3" });
@@ -2151,7 +2218,7 @@ const fakeRouter = () => {
     const accepts = st.offer === "both" ? [plainAccept, batchedAccept] : st.offer === "plain" ? [plainAccept] : st.offer === "long" ? [plainAccept, { ...batchedAccept, maxTimeoutSeconds: 365 * 24 * 3600 }] : st.offer === "dear" ? [plainAccept, { ...batchedAccept, amount: "20000" }] : st.offer === "rogue" ? [plainAccept, { ...batchedAccept, extra: { ...batchedAccept.extra, verifyingContract: "0x1111111111111111111111111111111111111111" } }] : [plainAccept, arcBatched];
     const offer = { x402Version: st.version ?? 2, resource: { url: `http://127.0.0.1:${port}/api/thing`, description: "thing", mimeType: "application/json" }, accepts };
     const header = req.headers["payment-signature"];
-    if (!header) return send(402, {}, { "payment-required": b64(offer) });
+    if (!header) return send(402, {}, { "payment-required": b64(offer), "www-authenticate": mppAt(0.005) });
     let p = null; try { p = unb64(header); } catch { p = null; }
     st.paid.push(p);
     if (p?.accepted?.extra?.name !== GATEWAY_KIND_NAME) return send(200, { paid: "plain", accepted: p?.accepted?.extra?.name || null });

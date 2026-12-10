@@ -202,6 +202,10 @@ ok(knownAsset("eip155:8453", BASE.toLowerCase()) && !knownAsset("stellar:pubnet"
     const mod = await import(join(ROOT, `adapters/${a}/index.js`));
     ok([...mod.TEMPO_DOLLAR_TOKENS].map((x) => x.toLowerCase()).sort().join() === want, `adapters/${a} prices MPP tempo challenges from the server's Tempo dollar tokens`);
   }
+  {
+    const mod = await import(join(ROOT, "client/index.js"));
+    ok([...mod.TEMPO_DOLLAR_TOKENS].map((x) => x.toLowerCase()).sort().join() === want, "client prices MPP tempo challenges from the server's Tempo dollar tokens");
+  }
   for (const p of ["adapters/langchain-py/agent402_structured_tools/__init__.py", "adapters/virtuals-game-py/agent402_worker_functions/__init__.py"]) {
     const m = readFileSync(join(ROOT, p), "utf8").match(/^_TEMPO_DOLLAR_TOKENS = \(([^)]*)\)$/m);
     const got = m ? [...m[1].matchAll(/"(0x[0-9a-fA-F]{40})"/g)].map((x) => x[1].toLowerCase()).sort().join() : null;

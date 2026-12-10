@@ -3,12 +3,18 @@
 //    can't collectively blow a rolling cap (was a TOCTOU);
 //  - a non-settling call releases its reservation;
 //  - 402-inspection: the cap is checked against the price the 402 actually quotes,
-//    not just the seller-advertised catalog price, with fail-open on a parse miss.
+//    not just the seller-advertised catalog price, with fail-open on a parse miss
+//    (an x402-only 402 under a cap with no x402Client is refused: test-client-mpp).
 import { Agent402, SpendingLimitError } from "../client/index.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
 const okResp = async () => ({ ok: true, status: 200, json: async () => ({ ok: 1 }) });
+// An MPP challenge beside the x402 accepts, as an Agent402 402 carries: with a
+// pre-wrapped fetch and no x402Client, a capped call is paid only when its 402
+// names one (an x402-only 402 is refused for the missing client).
+const mppAt = (usd) => `Payment id="t", realm="mock.local", method="tempo", intent="charge", request="${Buffer.from(JSON.stringify({ amount: String(Math.round(usd * 1e6)), currency: "0x20C000000000000000000000b9537d11c60E8b50", recipient: "0x" + "1".repeat(40), methodDetails: { chainId: 4217 } })).toString("base64url")}"`;
+const withMpp = new Headers({ "www-authenticate": mppAt(0.001) });
 
 const mkClient = (opts) => {
   // fetch = payFetch (paid path); fetchImpl = the plain fetch used for the unpaid
@@ -42,7 +48,7 @@ const mkClient = (opts) => {
 {
   const a = mkClient({ maxPerCallUsd: 0.05 });
   // A real accept: Base USDC from the known-asset table, so the cap prices it.
-  a.f = async () => ({ status: 402, json: async () => ({ accepts: [{ network: "eip155:8453", maxAmountRequired: "1000000000", asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", extra: { decimals: 6 } }] }) });
+  a.f = async () => ({ status: 402, headers: withMpp, json: async () => ({ accepts: [{ network: "eip155:8453", maxAmountRequired: "1000000000", asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", extra: { decimals: 6 } }] }) });
   a.payFetch = async () => ({ ok: true, json: async () => ({}) }); // must NOT be reached
   let err = null;
   try { await a.call("t", {}, { cache: false }); } catch (e) { err = e; }
@@ -55,7 +61,7 @@ const mkClient = (opts) => {
 //     is refused, never priced from the seller's own decimals.
 {
   const a = mkClient({ maxPerCallUsd: 0.05 });
-  a.f = async () => ({ status: 402, json: async () => ({ accepts: [{ maxAmountRequired: "1000", asset: "USDC", extra: { decimals: 6 } }] }) });
+  a.f = async () => ({ status: 402, headers: withMpp, json: async () => ({ accepts: [{ maxAmountRequired: "1000", asset: "USDC", extra: { decimals: 6 } }] }) });
   let reached = false;
   a.payFetch = async () => { reached = true; return { ok: true, json: async () => ({}) }; };
   let err = null;

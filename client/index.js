@@ -19,7 +19,7 @@
 //   const a = new Agent402({ fetch: payFetch });
 import { createHash, randomBytes } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { quoteOf, guardSigning, networkIdsOf, acceptUsd, signedExpirySeconds, MAX_VALIDITY_SECONDS } from "./known-assets.js";
+import { quoteOf, guardSigning, networkIdsOf, acceptUsd, signedExpirySeconds, MAX_VALIDITY_SECONDS, knownAsset } from "./known-assets.js";
 export { KNOWN_ASSETS, NETWORK_NAMES, knownAsset, acceptUsd, networkIdsOf, MAX_VALIDITY_SECONDS } from "./known-assets.js";
 import { distrustFetch } from "./tls-distrust.js";
 export { distrustFetch, distrustDispatcher, distrustCheckServerIdentity, DISTRUSTED_SPKI_SHA256 } from "./tls-distrust.js";
@@ -47,7 +47,7 @@ export { MAX_POW_DIFFICULTY, MAX_POW_TRIES_FACTOR, solvePowAsync } from "./pow-s
 // `User-Agent: agent402-client/<version>` - a standard header, no extra
 // network calls - so a seller can attribute traffic (and settled payments)
 // to this SDK. Product token only; nothing about the caller rides along.
-const VERSION = "0.14.3";
+const VERSION = "0.15.0";
 const USER_AGENT = `agent402-client/${VERSION}`;
 // A package built on this SDK (an adapter) names itself first: its own
 // product token, then this one. Anything that is not one well-formed token
@@ -233,14 +233,96 @@ function markOutcomeUnknown(e, slug, heldUsd, { seen = true, credits = false } =
   return e;
 }
 
-// A pre-wrapped payment fetch with no x402Client is the one mode where the caps
-// are checked on an unpaid preflight only, not on the payment that is signed.
+// A pre-wrapped payment fetch with no x402Client is the one mode where this
+// client never sees the payment that is signed. Under a cap it pays only a 402
+// that carries an MPP challenge, held to that challenge's own amount (and to
+// every other option the 402 names); an x402-only 402 is refused unpaid.
 // Said once per process, on the first capped paid call in that mode.
 let advisoryCapsWarned = false;
 function warnAdvisoryCaps() {
   if (advisoryCapsWarned) return;
   advisoryCapsWarned = true;
-  console.warn("[agent402-client] spending caps are set with a pre-wrapped payment fetch and no x402Client, so they are checked on a preflight of the 402 only, not on the payment that is signed. Pass { x402Client } (the client your fetch wraps) to enforce them at signing.");
+  console.warn("[agent402-client] spending caps are set with a pre-wrapped payment fetch and no x402Client: a 402 with an MPP challenge is paid only when that challenge fits the caps, and an x402-only 402 is refused before any payment. Pass { x402Client } (the client your fetch wraps) to enforce the caps on the amount signed.");
+}
+
+// Tempo's dollar tokens (TIP-20, six decimals, the same address on Tempo
+// mainnet and its testnet): the currencies an MPP tempo/charge challenge from
+// an Agent402 server names. The repo's scripts/test-known-assets.js
+// holds this list to the server's own (src/tempo-currencies.js).
+export const TEMPO_DOLLAR_TOKENS = Object.freeze(["0x20C000000000000000000000b9537d11c60E8b50", "0x20c0000000000000000000000000000000000000", "0x20c0000000000000000000006a37DA5C996874BE"]);
+const TEMPO_CHAIN_IDS = new Set([4217, 42431]);
+const TEMPO_DECIMALS = 6;
+const MAX_CHALLENGE_HEADER = 65536;
+const TOKEN_CHAR = /[!#$%&'*+.^_`|~0-9A-Za-z-]/;
+
+/** The Payment challenges of a WWW-Authenticate header (MPP), as
+ *  { method, intent, request } strings. Read in one pass: a scheme token
+ *  starts a challenge, name=value pairs (quoted or not) fill it. */
+function mppChallengesOf(header) {
+  const s = typeof header === "string" ? header : "";
+  if (!s) return [];
+  if (s.length > MAX_CHALLENGE_HEADER) return [{}]; // not read: one option that cannot be priced
+  const out = [];
+  let cur = null;
+  let i = 0;
+  const n = s.length;
+  const blank = (c) => c === " " || c === "\t";
+  while (i < n) {
+    while (i < n && (blank(s[i]) || s[i] === ",")) i++;
+    let j = i;
+    while (j < n && TOKEN_CHAR.test(s[j])) j++;
+    if (j === i) { i++; continue; }
+    const name = s.slice(i, j).toLowerCase();
+    let k = j;
+    while (k < n && blank(s[k])) k++;
+    if (s[k] !== "=") { cur = { scheme: name, params: {} }; out.push(cur); i = j; continue; }
+    k++;
+    while (k < n && blank(s[k])) k++;
+    let value;
+    if (s[k] === '"') {
+      const parts = [];
+      k++;
+      while (k < n && s[k] !== '"') { if (s[k] === "\\" && k + 1 < n) k++; parts.push(s[k]); k++; }
+      k++;
+      value = parts.join("");
+    } else {
+      const st = k;
+      while (k < n && s[k] !== "," && !blank(s[k])) k++;
+      value = s.slice(st, k);
+    }
+    if (cur && !(name in cur.params)) cur.params[name] = value;
+    i = k;
+  }
+  return out.filter((c) => c.scheme === "payment").map((c) => ({ method: c.params.method, intent: c.params.intent, request: c.params.request }));
+}
+
+/** The USD value of one MPP charge challenge: its request's base-unit amount
+ *  over the known decimals of its currency (an evm challenge from the
+ *  known-asset table at eip155:<chainId>, a tempo challenge from Tempo's
+ *  dollar tokens). null when any of that cannot be read. */
+export function mppChallengeUsd(challenge) {
+  if (!challenge || String(challenge.intent || "").toLowerCase() !== "charge") return null;
+  let req;
+  try { req = JSON.parse(Buffer.from(String(challenge.request || ""), "base64url").toString("utf8")); } catch { return null; }
+  if (!req || typeof req !== "object") return null;
+  const amount = req.amount;
+  if ((typeof amount !== "string" && typeof amount !== "number") || !/^\d{1,30}$/.test(String(amount))) return null;
+  const chainId = Number(req.methodDetails?.chainId ?? req.chainId);
+  if (!Number.isSafeInteger(chainId) || typeof req.currency !== "string") return null;
+  const method = String(challenge.method || "").toLowerCase();
+  let decimals = null;
+  if (method === "evm") decimals = knownAsset(`eip155:${chainId}`, req.currency)?.decimals ?? null;
+  else if (method === "tempo" && TEMPO_CHAIN_IDS.has(chainId) && TEMPO_DOLLAR_TOKENS.some((a) => a.toLowerCase() === req.currency.toLowerCase())) decimals = TEMPO_DECIMALS;
+  if (decimals == null) return null;
+  return Number(amount) / 10 ** decimals;
+}
+
+/** A capped call through a pre-wrapped payment fetch, no x402Client, whose
+ *  402 names no MPP challenge: refused before any payment is sent. */
+function noClientRefusal(slug, limits) {
+  const limit = limits?.maxPerCall != null ? "maxPerCallUsd" : limits?.daily != null ? "dailyLimitUsd" : limits?.perHost != null ? "maxPerHostUsd" : "maxTotalUsd";
+  return new SpendingLimitError(`refusing to pay for "${slug}" - a spending cap is set (${limit}) and no x402Client was passed, and its 402 names no MPP challenge, so the cap cannot be enforced on the amount the payment fetch signs. Nothing was paid. Pass { x402Client } (the @x402/core client your fetch wraps) so the cap is enforced on the signed amount, or turn the caps off (maxPerCallUsd: "off").`,
+    { limit, slug, priceUsd: null, reason: "x402-client-required" });
 }
 
 const usdOf = (n) => Number(n.toFixed(6));
@@ -803,9 +885,10 @@ export class Agent402 {
         // the body (a token-metered route, or a chat route priced by the model
         // named in it), and a hostile one could understate the catalog outright.
         // When a cap is set, preflight the 402 and check the cap against the
-        // amount THIS request is quoted. Fail-open: a 402 we cannot read
-        // (FREE_MODE / non-402 / unparseable) falls back to the advertised
-        // price - never block a legitimate payment on a parse miss.
+        // amount THIS request is quoted. With no x402Client, a 402 is paid
+        // only when it names an MPP challenge (held to its own amount and to
+        // every option the 402 names); an x402-only 402 is refused. A non-402
+        // answer (FREE_MODE) falls back to the advertised price.
         const guarded = this._guarded;
         if (!guarded && this._spendCapsConfigured(limits)) warnAdvisoryCaps();
         const usd = await this._quotedUsd(paidSend, listUsd, { slug, mode: guarded ? "guarded" : "wallet", limits });
@@ -1102,9 +1185,22 @@ export class Agent402 {
   async _quotedUsd(send, listUsd, { slug = "", mode = "wallet", limits = this._spend } = {}) {
     if (!this._spendCapsConfigured(limits)) return listUsd;
     let q = null;
+    let mpp = null;
     try {
       const pre = await send();
       if (pre?.status !== 402) return listUsd;
+      // No x402Client: the payment fetch pays a 402 this client never sees.
+      // An MPP challenge names its own amount, so a 402 that carries one is
+      // held to it (and to every other option it names, below); an x402-only
+      // 402 cannot be held to what the fetch signs, so it is refused unpaid.
+      if (mode === "wallet") {
+        mpp = mppChallengesOf(pre.headers?.get?.("www-authenticate")).map(mppChallengeUsd);
+        if (!mpp.length) throw noClientRefusal(slug, limits);
+        if (mpp.some((u) => u == null)) {
+          throw new SpendingLimitError(`refusing to pay for "${slug}" - an MPP challenge its 402 names cannot be priced from a known asset, and a spending cap is set. Nothing was paid.`,
+            { limit: "knownAsset", slug, priceUsd: null });
+        }
+      }
       let accepts = await challengeAccepts(pre);
       if (mode === "wallet" && this._payNetworks && Array.isArray(accepts)) {
         const onChains = accepts.filter((a) => this._payNetworks.has(String(a?.network || "").toLowerCase()));
@@ -1115,8 +1211,14 @@ export class Agent402 {
       q = quoteOf(accepts);
     } catch (e) {
       // A redirect is refused here, before anything is reserved or signed.
-      if (e instanceof PaymentRedirectError) throw e;
+      if (e instanceof PaymentRedirectError || e instanceof SpendingLimitError) throw e;
       return listUsd; /* no readable 402: the advertised price */
+    }
+    // An MPP 402 with no x402 accepts: the dearest challenge is the quote.
+    if (mpp?.length) {
+      const dearMpp = Math.max(...mpp);
+      if (!q) return Math.max(listUsd, dearMpp);
+      if (q.max != null && q.unknown === 0) return Math.max(listUsd, q.max, dearMpp);
     }
     if (!q) return listUsd;
     // An option in an asset this client cannot price: with no guard the wallet

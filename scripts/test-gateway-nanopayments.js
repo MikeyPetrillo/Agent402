@@ -1820,7 +1820,9 @@ await check("agent402-client with the gateway option pays the batched accept and
     const xc = new x402Client();
     xc.setSpendControls?.(false);
     registerExactEvmScheme(xc, { signer: acct });
-    const plain = new Agent402({ baseUrl: base, cache: false, tlsDistrust: false, fetch: wrapFetchWithPayment(fetch, xc) });
+    // The x402Client rides beside its fetch: under the default cap a
+    // pre-wrapped fetch alone is refused an x402-only 402.
+    const plain = new Agent402({ baseUrl: base, cache: false, tlsDistrust: false, fetch: wrapFetchWithPayment(fetch, xc), x402Client: xc });
     st.gwHits.length = 0;
     await plain.call("demand-radar", { limit: 1 });
     assert.ok(st.payaiHits.some((h) => h.url === "/verify") && st.payaiHits.some((h) => h.url === "/settle"), "without the option the plain Base accept is paid through the plain facilitator");
