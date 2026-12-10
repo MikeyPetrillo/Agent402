@@ -10,6 +10,7 @@
 import { docMarkdownCopy, docsApi, docsPage } from "../docs.js";
 import { MOVED_GUIDES, guideMarkdown, guidePage, guidesIndex } from "../guides.js";
 import { markHtmlWithMarkdown, prefersMarkdown, sendMarkdown } from "../markdown-negotiation.js";
+import { pageRenderCache } from "../page-render-cache.js";
 import { ledgerDocsPage } from "../ledger-docs.js";
 import { CATEGORIES } from "../pages.js";
 import { isComputePayable } from "../pow.js";
@@ -36,11 +37,12 @@ app.get("/guides/:slug", (req, res) => {
   const moved = Object.hasOwn(MOVED_GUIDES, slug) ? MOVED_GUIDES[slug] : null;
   if (moved) { const q = req.originalUrl.indexOf("?"); return res.redirect(301, `/guides/${moved}${asFile ? ".md" : ""}${q >= 0 ? req.originalUrl.slice(q) : ""}`); }
   if (asFile || prefersMarkdown(req)) {
-    const md = guideMarkdown(BASE_URL, slug, CATALOG);
+    // A page rendered for a burst of reads is kept a short time (src/page-render-cache.js).
+    const md = asFile ? guideMarkdown(BASE_URL, slug, CATALOG) : pageRenderCache.rendered(req, "markdown", `/guides/${slug}`, () => guideMarkdown(BASE_URL, slug, CATALOG));
     if (md) return sendMarkdown(req, res, md, { negotiated: !asFile, pagePath: `/guides/${slug}`, canonical: `${BASE_URL}/guides/${slug}` });
     if (asFile) return res.status(404).type("text/plain").send(`No such guide. The list: ${BASE_URL}/guides\n`);
   }
-  const html = guidePage(BASE_URL, slug, CATALOG);
+  const html = pageRenderCache.rendered(req, "html", `/guides/${slug}`, () => guidePage(BASE_URL, slug, CATALOG));
   if (!html) return notFoundPage(res, { what: "Guide", href: "/guides", label: "All guides" });
   markHtmlWithMarkdown(res, `/guides/${slug}`);
   htmlCache(res, 300, 900).send(html);
@@ -109,11 +111,11 @@ app.get("/docs/:slug", (req, res) => {
   const asFile = /^([A-Za-z0-9-]+)\.md$/.exec(req.params.slug);
   const slug = asFile ? asFile[1] : req.params.slug;
   if (asFile || prefersMarkdown(req)) {
-    const md = docMarkdownCopy(BASE_URL, slug);
+    const md = asFile ? docMarkdownCopy(BASE_URL, slug) : pageRenderCache.rendered(req, "markdown", `/docs/${slug}`, () => docMarkdownCopy(BASE_URL, slug));
     if (md) return sendMarkdown(req, res, md, { negotiated: !asFile, pagePath: `/docs/${slug}`, canonical: `${BASE_URL}/docs/${slug}` });
     if (asFile) return res.status(404).type("text/plain").send(`No such doc. The list: ${BASE_URL}/docs\n`);
   }
-  const html = docsPage(BASE_URL, slug);
+  const html = pageRenderCache.rendered(req, "html", `/docs/${slug}`, () => docsPage(BASE_URL, slug));
   if (!html) return notFoundPage(res, { what: "Doc", href: "/docs", label: "All docs" });
   markHtmlWithMarkdown(res, `/docs/${slug}`);
   htmlCache(res, 300, 900).send(html);

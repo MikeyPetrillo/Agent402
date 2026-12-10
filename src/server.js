@@ -9857,9 +9857,11 @@ app.get("/openapi.json", (req, res) => {
 });
 app.get("/tools", (req, res) => {
   // An agent that prefers markdown is answered the markdown catalog index (/tools.md).
-  if (prefersMarkdown(req)) return sendMarkdown(req, res, categoriesMarkdownIndex(BASE_URL, CATALOG), { negotiated: true, pagePath: "/tools", canonical: `${BASE_URL}/tools` });
+  // A page rendered for a burst of reads is kept a short time; a request with
+  // a query string (pay, phone) is rendered for itself (src/page-render-cache.js).
+  if (prefersMarkdown(req)) return sendMarkdown(req, res, pageRenderCache.rendered(req, "markdown", "/tools", () => categoriesMarkdownIndex(BASE_URL, CATALOG)), { negotiated: true, pagePath: "/tools", canonical: `${BASE_URL}/tools` });
   markHtmlWithMarkdown(res, "/tools");
-  htmlCache(res, 300, 900).send(ledgerCatalogPage(BASE_URL, CATALOG, SKILL_PACKS, { pay: typeof req.query.pay === "string" ? req.query.pay : undefined, phone: typeof req.query.phone === "string" ? req.query.phone : undefined }));
+  htmlCache(res, 300, 900).send(pageRenderCache.rendered(req, "html", "/tools", () => ledgerCatalogPage(BASE_URL, CATALOG, SKILL_PACKS, { pay: typeof req.query.pay === "string" ? req.query.pay : undefined, phone: typeof req.query.phone === "string" ? req.query.phone : undefined })));
 });
 // One markdown catalog per category (/tools/<category>.md, also at
 // /tools/category/<category>.md beside the category page): each tool's route,
@@ -12809,6 +12811,7 @@ import { registerSocialCards } from "./server/social-cards.js";
 import { registerToolPages } from "./server/tool-pages.js";
 import { toolMarkdownServer } from "./tool-markdown.js";
 import { markHtmlWithMarkdown, prefersMarkdown, sendMarkdown } from "./markdown-negotiation.js";
+import { pageRenderCache } from "./page-render-cache.js";
 import { registerRailReports } from "./server/rail-reports.js";
 if (!FREE_MODE) {
   try {
