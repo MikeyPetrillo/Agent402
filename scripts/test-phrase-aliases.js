@@ -23,6 +23,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { serverSource } from "./lib/server-source.js";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const { SKILL_PACKS } = await import("../src/skills.js");
 const { EXEC_TIERS } = await import("../src/tools/route-execute.js");
@@ -137,7 +138,7 @@ for (const f of readdirSync(join(ROOT, "src", "tools")).filter((f) => f.endsWith
 for (const p of SKILL_PACKS) if (!ALL.has(`skill-${p.slug}`)) ALL.set(`skill-${p.slug}`, { slug: `skill-${p.slug}`, aliases: [] });
 // A few tools are written in src/server.js itself (extract): read from its source.
 {
-  const serverSrc = readFileSync(join(ROOT, "src", "server.js"), "utf8");
+  const serverSrc = serverSource();
   for (const slug of Object.keys(PHRASE_ALIASES)) if (!ALL.has(slug) && serverSrc.includes(`slug: "${slug}",`)) ALL.set(slug, { slug, aliases: [] });
 }
 // The route-and-execute tiers are built by a factory the server wires.
