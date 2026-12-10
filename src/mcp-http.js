@@ -73,7 +73,7 @@ import { partialFields, clampFields } from "./partial-answer.js";
 import { boundAnswer, withAnswerBound, mcpMaxAnswerBytes } from "./mcp-answer-bound.js";
 import { routableSellerSummaries, sellerLookupBlock } from "./x402-index.js";
 import { sellerHint } from "./seller-lookup.js";
-import { serveSellerRow, sellerRowMarker, joinSellerNamesForServe, fencedSellerData, SELLER_DATA_LEAD } from "./listing-text.js";
+import { serveSellerRow, sellerRowMarker, joinSellerNamesForServe, fencedSellerData, SELLER_DATA_LEAD, withSellerProvidedNote } from "./listing-text.js";
 import { logSafe } from "./log-safe.js";
 import { withoutPaymentRequired } from "./payment-required-body.js";
 import { recordWish } from "./wish.js";
@@ -573,7 +573,7 @@ export function mcpServerCard({ baseUrl, path = "/mcp", serverName = "agent402",
 /** An answer that quotes outside sellers' text: the JSON in the text content
  *  sits inside a fence under a lead line that says the seller text is data
  *  (src/listing-text.js fencedSellerData); structuredContent is the object. */
-export const sellerDataResult = (obj) => mcpJsonResult(obj, `${SELLER_DATA_LEAD}\n${fencedSellerData(obj)}`);
+export const sellerDataResult = (raw) => { const obj = withSellerProvidedNote(raw); return mcpJsonResult(obj, `${SELLER_DATA_LEAD}\n${fencedSellerData(obj)}`); };
 export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = () => {}, onPaidCutoff = () => {}, getLeaderboard = null, getMppLeaderboard = null, mppLoopback = null, x402Loopback = null, creditsLoopback = null, creditsJobs = null, creditsAccountOf = null, payWires = null, decideFeedback = null, taskStore = null, taskStoreDir = null, path = "/mcp", profile = null, maxToolInputElements = MCP_MAX_TOOL_INPUT_ELEMENTS, serverCardAliases = [], offerCacheMax = OFFER_CACHE_MAX, quietMiss = () => false, externalServes = null, onRoutingAnswer = () => {}, isOwnTraffic = () => false }) {
   // The wires this mount takes in the call. `payWires` is the boot's own
   // account (src/connector-pay.js connectorWires, the source the pages read):
@@ -2569,6 +2569,8 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         if (result && result.__binary) {
           return mcpBinaryResult({ slug: entry.def.slug, bytes: result.__binary, contentType: result.contentType, headers: result.headers });
         }
+        // A tool answer that carries seller envelopes states their note once (src/listing-text.js).
+        result = withSellerProvidedNote(result);
         // Named flagships: structuredContent is the native tool result (matches
         // FLAGSHIP_OUTPUT_SCHEMAS). call_tool: envelope {slug, result} so the
         // meta outputSchema has stable named fields while content text stays

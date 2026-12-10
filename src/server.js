@@ -729,7 +729,7 @@ import { CRAWL_INTERVAL_MS as REPUTATION_CRAWL_INTERVAL_MS } from "./crawl-caden
 import { partialFields, clampFields } from "./partial-answer.js";
 import { crawlSwitch } from "./crawl-switch.js";
 import { startMppCrawler, registerMppOrigin, validateOriginInput as validateMppOriginInput, mppIndexSnapshot, mppIndexServed } from "./mpp-index.js";
-import { serveSellerRow } from "./listing-text.js";
+import { serveSellerRow, sellerNoteJsonMiddleware, withSellerProvidedNote } from "./listing-text.js";
 import { startMppLeaderboard, mppLeaderboardSnapshot } from "./mpp-leaderboard.js";
 import { addBoardRefreshQuietCheck, boardRefreshStatus } from "./board-refresh-slots.js";
 import { tempoSelfRecipient, tempoDiscoveryInfo, tempoEnabled, tempoSettlementMode, tempoRefusalProblem } from "./mpp-tempo.js";
@@ -3322,6 +3322,12 @@ if (PAYMENT_REQUIRED_COMPACT_ON) app.use(paymentRequiredCompactMiddleware());
 // percent-encoding) is rewritten to the catalog spelling first, query kept,
 // so every gate and the handler see the same path.
 let catalogPathByFold = null;
+// Every JSON answer that carries an outside seller's own words (a
+// `sellerProvided` envelope on any row) states the fixed note once, at its top
+// level, as `sellerProvidedNote` (src/listing-text.js withSellerProvidedNote,
+// scripts/test-seller-provided-envelope.js);
+// each envelope keeps `untrusted: true` and no note of its own.
+app.use(sellerNoteJsonMiddleware());
 // The MCP connector's loopback marker is read and removed before anything
 // else (src/mcp-loopback.js): a client-sent one is dropped, a genuine one is
 // remembered on the request and its secret never reaches a handler.
@@ -13854,7 +13860,9 @@ for (const tool of ALL_KIT) {
       // the sale row at finish; never on streamed or binary responses.
       // Recognised request-shape fields the tool did not apply ride out as
       // `ignoredParams` on a copy; the cached `result` above stays caller-neutral.
-      const body = withIgnoredParams(result, req);
+      // The seller note is added here, before the digest, so the digest is of
+      // the bytes sent (the res.json hook then returns the answer as given).
+      const body = withSellerProvidedNote(withIgnoredParams(result, req));
       try { if (body && typeof body === "object") req.__responseSha256 = createHash("sha256").update(JSON.stringify(body), "utf8").digest("hex"); } catch { /* digest is best-effort */ }
       res.json(body);
     } catch (err) {

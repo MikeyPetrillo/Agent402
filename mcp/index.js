@@ -44,11 +44,11 @@ import { awaitJob, shouldRequestAsync, AsyncJobPendingError, DEFAULT_ASYNC_TIMEO
 import { solvePowAsync } from "./pow-solver.js";
 // The hosted connector's serve-time screen for seller-written names, shipped as
 // a byte-identical copy of src/listing-text.js and its three leaves.
-import { serveSellerRow, sellerRowMarker, joinSellerNamesForServe, fencedSellerData, SELLER_DATA_LEAD } from "./listing-text.js";
+import { serveSellerRow, sellerRowMarker, joinSellerNamesForServe, fencedSellerData, SELLER_DATA_LEAD, withSellerProvidedNote } from "./listing-text.js";
 /** An answer that quotes outside sellers' text: the JSON in the text content
  *  sits inside a fence under a lead line that says the seller text is data;
  *  structuredContent is the object (the hosted connector's rule). */
-const sellerDataResult = (obj) => mcpJsonResult(obj, `${SELLER_DATA_LEAD}\n${fencedSellerData(obj)}`);
+const sellerDataResult = (raw) => { const obj = withSellerProvidedNote(raw); return mcpJsonResult(obj, `${SELLER_DATA_LEAD}\n${fencedSellerData(obj)}`); };
 // The hosted connector's tool fingerprint, a byte-identical copy of src/tool-fingerprint.js.
 import { withFingerprints } from "./tool-fingerprint.js";
 import { callPriceLabel, quotedFields } from "./quoted-from.js";

@@ -5,7 +5,8 @@
 // description, tags, an address) carries only a neutral value we build from
 // what we measured (the host we crawled, a method and a path, a category we
 // assigned), and an outside seller's own words ride only in the labeled
-// `sellerProvided` envelope (`untrusted: true` and a fixed note). The listing
+// `sellerProvided` envelope (`untrusted: true`; the answer states the fixed
+// note once, at its top level, as `sellerProvidedNote`). The listing
 // screen stays as a second layer: text it flags is withheld from the envelope
 // too. One module with no dependency beyond src/seller-text.js,
 // src/hidden-chars.js and src/listing-screen.js, so mcp/ ships byte-identical
@@ -285,8 +286,9 @@ export const sellerRowMarker = (row) => (row?.contentFinding
 
 // ---- The seller-provided envelope ------------------------------------------
 // Every agent-facing answer carries a seller's own words in one place: a
-// `sellerProvided` object marked `untrusted: true`, with a fixed note that
-// the text is data the seller wrote. A field an agent reads as ours (a name
+// `sellerProvided` object marked `untrusted: true`. The fixed note that the
+// text is data the seller wrote is stated once per answer, at its top level
+// (`sellerProvidedNote`, withSellerProvidedNote), never repeated on each row. A field an agent reads as ours (a name
 // shown beside the row, a summary, a reason, tags, an address) carries only a
 // neutral value we built, never the seller's words. The listing screen stays
 // as a second layer: text it withholds is withheld here too.
@@ -303,7 +305,7 @@ const ENVELOPE_FIELDS = Object.freeze({
 });
 export const SELLER_PROVIDED_FIELDS = Object.freeze(Object.keys(ENVELOPE_FIELDS));
 /** An envelope that holds no seller text (every field withheld). */
-export const EMPTY_SELLER_PROVIDED = Object.freeze({ untrusted: true, note: SELLER_PROVIDED_NOTE });
+export const EMPTY_SELLER_PROVIDED = Object.freeze({ untrusted: true });
 const ENVELOPE_ITEMS_MAX = 32, ENVELOPE_KEYS_MAX = 16, ENVELOPE_DEPTH_MAX = 3;
 const ENVELOPE_KEY = /^[A-Za-z_][A-Za-z0-9_.-]{0,63}$/;
 const RESERVED_KEYS = new Set(["__proto__", "constructor", "prototype"]);
@@ -338,7 +340,7 @@ function envelopeValue(v, cap, depth = 0) {
  *  read; null and undefined fields are left out), or null when none is left. */
 export function sellerProvided(fields) {
   if (!fields || typeof fields !== "object") return null;
-  const out = { untrusted: true, note: SELLER_PROVIDED_NOTE };
+  const out = { untrusted: true };
   let n = 0;
   for (const k of SELLER_PROVIDED_FIELDS) {
     if (!Object.hasOwn(fields, k) || fields[k] == null) continue;
@@ -348,6 +350,40 @@ export function sellerProvided(fields) {
     n++;
   }
   return n ? Object.freeze(out) : null;
+}
+/** The most nodes withSellerProvidedNote walks looking for an envelope; an
+ *  answer larger than this gets the note without the walk finishing. */
+export const SELLER_NOTE_WALK_MAX = 200_000;
+/** True when `body` holds a `sellerProvided` key anywhere (an object walk,
+ *  no allocation per node beyond the stack), or is past the walk's bound. */
+export function holdsSellerProvided(body, max = SELLER_NOTE_WALK_MAX) {
+  if (!body || typeof body !== "object") return false;
+  const stack = [body];
+  let seen = 0;
+  while (stack.length) {
+    const v = stack.pop();
+    if (++seen > max) return true;
+    if (Array.isArray(v)) { for (let i = 0; i < v.length; i++) { const x = v[i]; if (x && typeof x === "object") stack.push(x); } continue; }
+    if (Object.hasOwn(v, "sellerProvided") && v.sellerProvided && typeof v.sellerProvided === "object") return true;
+    for (const k in v) { if (!Object.hasOwn(v, k)) continue; const x = v[k]; if (x && typeof x === "object") stack.push(x); }
+  }
+  return false;
+}
+/** An answer (a plain object) that holds any seller-provided envelope, with
+ *  the fixed note stated once at its top level as `sellerProvidedNote`; every
+ *  other value is returned as given. */
+export function withSellerProvidedNote(body) {
+  if (!body || typeof body !== "object" || Array.isArray(body) || Buffer.isBuffer?.(body)) return body;
+  if (body.sellerProvidedNote === SELLER_PROVIDED_NOTE || !holdsSellerProvided(body)) return body;
+  return { sellerProvidedNote: SELLER_PROVIDED_NOTE, ...body };
+}
+/** Express middleware: every res.json answer goes through withSellerProvidedNote. */
+export function sellerNoteJsonMiddleware() {
+  return (_req, res, next) => {
+    const json = res.json.bind(res);
+    res.json = (body) => json(withSellerProvidedNote(body));
+    next();
+  };
 }
 /** Text an agent reads as markdown or prose that quotes seller text: the
  *  value as JSON inside a code fence longer than any backtick run in it, so no

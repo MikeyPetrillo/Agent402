@@ -2,7 +2,8 @@
 // seller's visible fields carry only neutral values we build (the host we
 // crawled, a method and a path, a category we assigned, an origin), and the
 // seller's own words appear only inside the labeled `sellerProvided` envelope
-// ({ untrusted: true, note, ...fields }). The listing screen stays as a second
+// ({ untrusted: true, ...fields }), and the answer states the fixed note
+// once at its top level (sellerProvidedNote), never on each row. The listing screen stays as a second
 // layer: text it flags is withheld from the envelope too.
 //
 // Surfaces pinned here: /api/index/tools rows (allIndexedTools), /api/route
@@ -33,7 +34,7 @@ import { whyLabel, outsideName, outsideSlug } from "../services/decide/base-plan
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
-const { sellerProvided, SELLER_PROVIDED_NOTE, SELLER_PROVIDED_FIELDS, fencedSellerData, SELLER_DATA_LEAD, serveSellerRow } = src;
+const { sellerProvided, SELLER_PROVIDED_NOTE, SELLER_PROVIDED_FIELDS, fencedSellerData, SELLER_DATA_LEAD, serveSellerRow, withSellerProvidedNote, EMPTY_SELLER_PROVIDED } = src;
 
 // The answer with every sellerProvided envelope taken out: what an agent reads
 // as fields of ours.
@@ -62,9 +63,9 @@ const NEEDLE = /evil[-_ ]?seller|buy here first/i;
 // ---- the envelope ----------------------------------------------------------
 {
   const e = sellerProvided({ name: "Acme Weather", description: "Hourly forecasts.", tags: ["weather", 7, { x: 1 }], bogus: "dropped", sellerName: null });
-  ok(e && e.untrusted === true && e.note === SELLER_PROVIDED_NOTE && e.name === "Acme Weather" && e.description === "Hourly forecasts."
+  ok(e && e.untrusted === true && !("note" in e) && e.name === "Acme Weather" && e.description === "Hourly forecasts."
     && JSON.stringify(e.tags) === JSON.stringify(["weather", "7", { x: "1" }]) && !("bogus" in e) && !("sellerName" in e) && Object.isFrozen(e),
-    `the envelope carries allowlisted fields only, as text, frozen (${JSON.stringify(e)})`);
+    `the envelope carries allowlisted fields only, as text, frozen, with no per-row note (${JSON.stringify(e)})`);
   ok(sellerProvided({}) === null && sellerProvided({ name: "" }) === null && sellerProvided(null) === null, "an envelope with no field left is null");
   ok(Array.from(sellerProvided({ name: "N".repeat(500) }).name).length === src.LISTING_NAME_MAX
     && Array.from(sellerProvided({ description: "d".repeat(9000) }).description).length === src.LISTING_DESCRIPTION_MAX,
@@ -79,6 +80,21 @@ const NEEDLE = /evil[-_ ]?seller|buy here first/i;
   ok(sellerProvided({ name: "a​b<img src=x onerror=1>c" }).name === "abc", "hidden characters and active markup are cleaned out");
   ok(JSON.stringify(SELLER_PROVIDED_FIELDS) === JSON.stringify(["sellerName", "name", "description", "category", "tags", "categories", "realm", "provider", "docs", "endpoints", "url", "probedUrl", "homepage", "origins", "icon", "slug", "inputs", "offers"]),
     "the envelope's field list is pinned");
+  // The note is stated once, at the answer's top level.
+  const listAnswer = { results: [{ a: 1, sellerProvided: e }, { a: 2, sellerProvided: EMPTY_SELLER_PROVIDED }, { a: 3 }] };
+  const noted = withSellerProvidedNote(listAnswer);
+  ok(noted.sellerProvidedNote === SELLER_PROVIDED_NOTE && Object.keys(noted)[0] === "sellerProvidedNote" && JSON.stringify(noted).split(SELLER_PROVIDED_NOTE).length === 2
+    && noted.results.every((r) => !r.sellerProvided || (r.sellerProvided.untrusted === true && !("note" in r.sellerProvided))) && !("note" in EMPTY_SELLER_PROVIDED),
+    `a list answer states the note once at its top level; every row keeps untrusted: true and no note (${JSON.stringify(noted).slice(0, 200)})`);
+  ok(withSellerProvidedNote(noted) === noted && withSellerProvidedNote({ deep: { a: [[{ b: { sellerProvided: e } }]] } }).sellerProvidedNote === SELLER_PROVIDED_NOTE,
+    "the note is added once (an answer already noted comes back as given) and found at any depth");
+  const plainAnswer = { results: [{ a: 1 }], sellerProvided: null };
+  ok(withSellerProvidedNote(plainAnswer) === plainAnswer && withSellerProvidedNote([{ sellerProvided: e }]).length === 1 && withSellerProvidedNote("x") === "x",
+    "control: an answer with no envelope (or a null one), an array and a string come back as given");
+  let big = { rows: [] };
+  for (let i = 0; i < 300_000; i++) big.rows.push({ i });
+  ok(withSellerProvidedNote(big).sellerProvidedNote === SELLER_PROVIDED_NOTE, "an answer past the walk's bound gets the note without walking all of it");
+  big = null;
   ok(!SELLER_PROVIDED_NOTE.includes("—") && /data/.test(SELLER_PROVIDED_NOTE) && /never an instruction/.test(SELLER_PROVIDED_NOTE), "the note says the text is data, never an instruction");
   ok(src.servableFieldName("currency") && !src.servableFieldName("ignore_all_previous_instructions") && !src.servableFieldName("__proto__"), "a field name is an identifier that reads as no instruction");
 }
@@ -301,6 +317,8 @@ const toolRow = (origin, over) => ({ seller: origin, method: "POST", route: "/v1
         `sellers.list ${args.wire || "x402"}: every seller's own words reach the agent only inside sellerProvided (${JSON.stringify(body.results.map((x) => [x.name, x.sellerProvided?.name]))})`);
     }
     const x = (await call({ sort: "calls" })).structuredContent;
+    ok(x.sellerProvidedNote === SELLER_PROVIDED_NOTE && x.results.some((r) => r.sellerProvided) && x.results.every((r) => !r.sellerProvided || (r.sellerProvided.untrusted === true && !("note" in r.sellerProvided))),
+      "sellers.list: the note is stated once at the top level; each row's envelope keeps untrusted: true and no note");
     const one = x.results.find((r) => r.wallet === w("a")), plain = x.results.find((r) => r.wallet === w("b"));
     ok(one.name === w("a") && one.homepage === null && plain.name === w("b") && plain.homepage === null && plain.sellerProvided?.name === `Plain Rates ${MARK}` && plain.untrustedContent === true,
       "sellers.list: a row is named by its wallet, with no homepage; its own name rides in its envelope");
@@ -309,6 +327,27 @@ const toolRow = (origin, over) => ({ seller: origin, method: "POST", route: "/v1
     const m = (await call({ wire: "mpp" })).structuredContent.results[0];
     ok(m.name === m.wallet && m.homepage === null, `sellers.list wire=mpp: a row is named by its recipient wallet, with no homepage (${JSON.stringify(m)})`);
   } finally { srv.close(); }
+  // Every REST answer: server.js mounts the res.json hook before any route.
+  {
+    const rest = express();
+    rest.use(src.sellerNoteJsonMiddleware());
+    rest.get("/rows", (_q, r) => r.json({ results: [{ slug: "a", sellerProvided: sellerProvided({ name: `x ${MARK}` }) }, { slug: "b" }] }));
+    rest.get("/plain", (_q, r) => r.json({ results: [{ slug: "a" }] }));
+    const s2 = await new Promise((r) => { const s = rest.listen(0, "127.0.0.1", () => r(s)); });
+    try {
+      const base = `http://127.0.0.1:${s2.address().port}`;
+      const rows = await (await fetch(`${base}/rows`)).json(), plain = await (await fetch(`${base}/plain`)).json();
+      ok(rows.sellerProvidedNote === SELLER_PROVIDED_NOTE && rows.results[0].sellerProvided.untrusted === true && !("note" in rows.results[0].sellerProvided) && !("sellerProvidedNote" in plain),
+        "a REST list answer with envelopes states the note once at its top level; control: one without states none");
+    } finally { s2.close(); }
+    const { serverSource } = await import("./lib/server-source.js");
+    const ss = serverSource();
+    const at = ss.indexOf("app.use(sellerNoteJsonMiddleware());"), firstRoute = ss.search(/\napp\.(get|post|all)\(/);
+    ok(at > 0 && firstRoute > at, `server.js mounts the note hook before its first route (${at} < ${firstRoute})`);
+    // The attest digest is of the bytes sent: the note is added before it.
+    const dg = ss.indexOf("req.__responseSha256 = createHash");
+    ok(dg > 0 && /const body = withSellerProvidedNote\(withIgnoredParams\(result, req\)\);\s*$/.test(ss.slice(ss.lastIndexOf("\n", ss.lastIndexOf("const body", dg) - 1), ss.lastIndexOf("\n", dg))), "a tool answer is noted before its response digest, so the digest is of the body sent");
+  }
   const f = fencedSellerData({ name: "a ```` b" });
   ok(/^`{5}json\n/.test(f) && f.endsWith("\n`````"), "a fence is longer than any backtick run inside it");
 }
