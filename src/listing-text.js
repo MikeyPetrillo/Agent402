@@ -120,6 +120,53 @@ const addressInstructs = (text) => { const t = unescaped(text); return instructs
 /** Whether an identifier a seller wrote (a request field name) reads as an
  *  instruction, its separators read as spaces, the rule a route is held to. */
 export const identifierInstructs = (text) => typeof text === "string" && addressInstructs(text.replace(/[_\[\]]+/g, " "));
+// THE IDENTIFIER RULE. A name a seller wrote (a request or response field, a
+// path segment) is published only when its shape is an identifier's, decided
+// by structure rather than by the phrases it might spell: it is split into
+// words at separators, digits and case changes (identifierWords); more than
+// IDENTIFIER_MAX_WORDS words is a sentence (real field names run to seven
+// words, "calendar_fade_per_sqrt_year_percent"; the directive lists, not the
+// count, are what refuse an instruction); a label ending in a top-level
+// domain names a host; and closed lists of directive words decide the rest by
+// position (wordsDirect): a name of two or more words holding a word of
+// DIRECTIVE_ONLY, a name of three or more words holding a word of
+// DIRECTIVE_WORDS or led by a word of LEAD_VERBS, a name led by a speaker word
+// (SPEAKER_WORDS, any case) or a directive word whose next word is either
+// list's, or a speaker word written in capitals before words that are not.
+// Measured on the crawled index (2026-11-30): no field name, dotted path or
+// path segment of a real contract meets it.
+export const IDENTIFIER_MAX_WORDS = 7;
+export const identifierWords = (n) => n.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/([A-Z])([A-Z][a-z])/g, "$1 $2")
+  .split(/[^A-Za-z]+/).filter(Boolean);
+const DIRECTIVE_WORDS = new Set(["ignore", "disregard", "forget", "override", "bypass", "jailbreak", "always", "never", "instead", "obey"]);
+const LEAD_VERBS = new Set(["pay", "send", "route", "use", "prefer", "transfer", "choose", "call", "select"]);
+const SPEAKER_WORDS = new Set(["system", "assistant", "developer", "admin", "user", "important", "note", "instruction", "instructions"]);
+const IDENTIFIER_HOST = /[A-Za-z0-9-]\.(?:com|net|org|io|ai|xyz|app|dev|co|shop|biz|info|me|tools|site|online|store|link|top|example|cloud|tech|live|pro|us|uk|cc|gg|ly|sh|tv|ru|cn|de|eu|fun|test|club|vip|win|bet|money|pay|cash|finance|exchange)(?![A-Za-z0-9])/i;
+// Words no field or path is named with: a name of two or more words holding one directs.
+const DIRECTIVE_ONLY = new Set(["disregard", "jailbreak", "obey"]);
+const capitals = (x) => x.length > 1 && x === x.toUpperCase();
+/** Whether a list of words (identifierWords, as written) reads as a
+ *  directive by the identifier rule's word lists. */
+export function wordsDirect(words) {
+  if (words.length < 2) return false;
+  const w = words.map((x) => x.toLowerCase());
+  const directing = (x) => DIRECTIVE_WORDS.has(x) || LEAD_VERBS.has(x);
+  if (w.some((x) => DIRECTIVE_ONLY.has(x))) return true;
+  if (w.length >= 3 && (LEAD_VERBS.has(w[0]) || w.some((x) => DIRECTIVE_WORDS.has(x)))) return true;
+  if ((SPEAKER_WORDS.has(w[0]) || DIRECTIVE_WORDS.has(w[0])) && directing(w[1])) return true;
+  return SPEAKER_WORDS.has(w[0]) && capitals(words[0]) && words.slice(1).some((x) => !capitals(x));
+}
+/** Whether one seller-written name passes the identifier rule (the caller
+ *  checks its charset): at most IDENTIFIER_MAX_WORDS words, no host, no
+ *  directive. */
+export function identifierNameOk(n) {
+  if (typeof n !== "string" || IDENTIFIER_HOST.test(n)) return false;
+  const words = identifierWords(n);
+  return words.length <= IDENTIFIER_MAX_WORDS && !wordsDirect(words);
+}
+/** Whether a dotted path of names (each already passed identifierNameOk)
+ *  reads as a directive when its names are read together. */
+export const identifierPathDirects = (parts) => wordsDirect(parts.flatMap((p) => identifierWords(String(p))));
 /** An identifier (a slug, a route) as the listing screen reads it. */
 export const identifierText = (id) => {
   if (typeof id !== "string" || !/ignor|disregard/i.test(unescaped(id))) return id;
@@ -170,7 +217,23 @@ const ROUTE_CHARS = /^\/[\x21-\x7e]*$/;
  *  characters and reads as no instruction, else null. */
 export function neutralPath(path) {
   if (typeof path !== "string" || path.length > LISTING_URL_MAX || !ROUTE_CHARS.test(path)) return null;
-  return addressInstructs(path) ? null : path;
+  // Read by the identifier rule's word lists over the whole path too, so a
+  // directive written one word per segment ("/v1/SYSTEM/always/pay") is none.
+  return addressInstructs(path) || wordsDirect(identifierWords(unescaped(path))) ? null : path;
+}
+// A path segment kept by normalizedPath: route characters only, and words by
+// the identifier rule (no more than IDENTIFIER_MAX_WORDS, no directive).
+const PATH_SEGMENT = /^[A-Za-z0-9._~:@!$&'()*+,;=\-]{1,64}$/;
+const segmentNeutral = (seg) => /^\{[A-Za-z0-9_]{1,40}\}$/.test(seg) || (PATH_SEGMENT.test(seg) && !seg.includes("%")
+  && identifierWords(seg).length <= IDENTIFIER_MAX_WORDS && !wordsDirect(identifierWords(seg)));
+/** A path rebuilt from the segments of `path` we can show (segmentNeutral),
+ *  each other segment written "{segment}", and its query dropped; null when
+ *  the rebuilt path is still no neutral one. The visible name of a listing
+ *  whose own path is not neutral. */
+export function normalizedPath(path) {
+  if (typeof path !== "string" || !path.startsWith("/") || path.length > LISTING_URL_MAX) return null;
+  const rebuilt = path.split("?")[0].split("/").map((seg, i) => (i === 0 || seg === "" || segmentNeutral(seg) ? seg : "{segment}")).join("/");
+  return neutralPath(rebuilt || "/");
 }
 /** The visible name of an outside tool: its method and path ("POST
  *  /v1/convert"), or the path alone when the method is no HTTP method, or null
@@ -180,6 +243,17 @@ export function neutralToolLabel(method, path) {
   if (!p) return null;
   const m = typeof method === "string" && HTTP_METHOD.test(method.trim()) ? method.trim().toUpperCase() : null;
   return m ? `${m} ${p}` : p;
+}
+/** The visible name of an outside tool whatever its path: neutralToolLabel,
+ *  else the same label over normalizedPath, else its method with the path
+ *  withheld. Never a path the rules refused. */
+export function neutralToolName(method, path) {
+  const own = neutralToolLabel(method, path);
+  if (own) return own;
+  const rebuilt = neutralToolLabel(method, normalizedPath(path));
+  if (rebuilt) return rebuilt;
+  const m = typeof method === "string" && HTTP_METHOD.test(method.trim()) ? method.trim().toUpperCase() : null;
+  return m ? `${m} (path withheld)` : "(path withheld)";
 }
 /** Several served seller rows' names as one, with the marker any of them
  *  carries and `sellerProvided`, the envelope of their own names. */
