@@ -71,7 +71,7 @@ t node scripts/test-mcp-credits-connector.js
 # Class guard, per-key limits: every spelling of an address or mailbox is one key, every limiter in src/ registered with its identity, and the limiters batches 6 and 7 touched hold their bound rotated across a /64, a /48, mailbox spellings and payment headers, sequentially and in parallel (offline, bare express, port 0)
 t node scripts/test-limiter-identity.js
 
-# @step 2: Offline suites (54 scripts, one process each)
+# @step 2: Offline suites (56 scripts, one process each)
 # /llms.txt content lock (tool count + discovery URLs + PoW/MCP/wallet signals)
 t node scripts/test-llms-txt.js
 # Every HTML page names /llms.txt (head link + Link header); /api/pricing and the x402 manifest name EVM-only routes
@@ -85,6 +85,8 @@ t node scripts/test-recipes-page.js
 t node scripts/test-front-door-card-path.js
 # Default payer, server side: the free payee screen answers yes or no only (503 never reads as not listed), the purpose=pay seller check is counted with an install digest only, the card funnel events are a closed list, and README, the wiki, /terms and /privacy carry the lines the default payer needs (offline plus one FREE_MODE boot, port 0)
 t node scripts/test-default-payer.js
+# Sponsored first call on a Tempo pull: a sender the gate marked unverified (a multisig envelope's own named account) never claims the once-per-wallet offer; the verified sender and every other rail are judged as before, and server.js asks before every claim (offline)
+t node scripts/test-sponsored-tempo-sender.js
 # The free one-time Onramp link for a short local wallet: off unless all three Onramp settings are set (a 404, and /llms.txt, /openapi.json and /api/pricing byte for byte the same on and off), the token request signed for exactly its method, host and path with one address and no client address, 400 before minting, 429 limited, 503 naming no address (offline plus two FREE_MODE boots, port 0)
 t node scripts/test-onramp-session.js
 # No third-party seller host or counterparty name in any tracked file (hashed list)
@@ -130,6 +132,8 @@ t node scripts/test-router-envelope-readback.js
 t node scripts/test-redos-seller-text.js
 # Every public reader of seller text serves it screened: one set of hostile sellers in every store, then every public GET route in the source, the seller tools and sellers.list (boots a server)
 t node scripts/test-seller-text-readers.js
+# A Solana payee our board never saw settle is served only in sellerProvided (the base58 decode admits a phrase); a settled one, EVM and Stellar payees are served as before; the stored rows, the Solana scan list and the router keep the raw payee, and route-execute buys from a proven Solana seller (offline)
+t node scripts/test-solana-payee-serve.js
 # A directory row read back from the state database shows the crawled host, never a stored seller name (offline)
 t node scripts/test-directory-stored-name.js
 # An operation's OpenAPI externalDocs.url is kept only as a same-host https link and served as sellerDocsUrl on /api/index?seller= alone, withheld on a flagged row (boots a server and reads every other surface)

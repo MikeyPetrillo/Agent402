@@ -15,11 +15,13 @@ const reply = (body, status = 200) => {
 
 const ITEM = "thing";
 // A wallet client for one $0.01 tool; `paidBody` is what each paid request
-// answers, and `spent` counts the paid requests.
+// answers, and `spent` counts the paid requests. The caps are off: under a
+// cap, a payment fetch with no x402Client is refused before it pays.
 function walletClient({ paidBody = { n: 1 }, payFetch, ...opts } = {}) {
   const meter = { spent: 0 };
   const client = new Agent402({
     baseUrl: "https://seller.example",
+    maxPerCallUsd: "off",
     fetch: payFetch || (async () => { meter.spent++; return reply(paidBody); }),
     fetchImpl: async () => reply(paidBody),
     ...opts,

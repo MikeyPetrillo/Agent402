@@ -132,6 +132,50 @@ export async function runLightningOverdueScenario({ L, R, B, store, ok, reset })
     ok((await L.markRefundRemitted(moved.id, "NC-TEST-1", "reported", remitAt)) === true && L.refundByEvidence(late).status === "remitted", "it is remitted as unclaimed property after the dormancy period, never kept");
     const remittedClaim = await R.judgeRefundClaim({ preimage, offerProof: R.lightningRefundToken(late, secret), invoice: invoiceAt(hash(), Math.floor(remitAt / 1000), 7 * 24 * 3600) }, { store, refundByEvidence: L.refundByEvidence, network: "regtest", now: remitAt, secret, reopenUnclaimed: L.reopenUnclaimedRefund });
     ok(remittedClaim.status === 409 && remittedClaim.body?.refund === "remitted" && /^https:\/\/www\.nccash\.com$/.test(remittedClaim.body?.claimFrom) && /claim it from that program/.test(remittedClaim.body?.error) && L.refundByEvidence(late).status === "remitted", `only a remitted refund refuses a claim, and says where to claim it (${remittedClaim.status} ${remittedClaim.body?.refund})`);
+    // ---- a claim racing the sweep: one conditional update on the claim row decides ----
+    {
+      await reset();
+      const live = () => invoiceAt(hash(), Math.floor((after - 100_000) / 1000), 7 * 24 * 3600);
+      // The claim lands between the sweep's read and its close: the claim wins, the refund stays owed.
+      const a = hash();
+      await mint(a); await owe(a);
+      const raced = new Proxy(store, { get: (t, k) => (k === "getMany" ? async (...x) => { const rowsRead = await t.getMany(...x); await t.setRefundInvoice(a, live(), after); return rowsRead; } : typeof t[k] === "function" ? t[k].bind(t) : t[k]) });
+      const s2 = await R.sweepUnclaimedLightningRefunds({ store: raced, pastClaim: L.lightningPastClaim, markUnclaimed: L.markRefundUnclaimed, now: after });
+      ok(s2.moved === 0 && L.refundByEvidence(a).status === "owed" && (await store.get(a))?.refundInvoice && (await store.get(a))?.refundClosedAt == null, `a claim saved after the sweep read the row wins: the refund stays owed with its invoice (${JSON.stringify(s2)}, ${L.refundByEvidence(a).status})`);
+      // The sweep closes and moves the row between the claim's checks and its save: the claim
+      // reopens the window in its save and the refund is owed again with its invoice.
+      await reset();
+      const pre2 = randomBytes(32).toString("hex");
+      const b = B.paymentHashOfPreimage(pre2);
+      await mint(b); await owe(b);
+      const secret2 = "claim-race-secret";
+      const racedClaim = new Proxy(store, { get: (t, k) => (k === "setRefundInvoice" ? async (...x) => { await R.sweepUnclaimedLightningRefunds({ store: t, pastClaim: L.lightningPastClaim, markUnclaimed: L.markRefundUnclaimed, now: after }); return t.setRefundInvoice(...x); } : typeof t[k] === "function" ? t[k].bind(t) : t[k]) });
+      const rinv = invoiceAt(hash(), Math.floor((before - 100_000) / 1000), 7 * 24 * 3600);
+      const j = await R.judgeRefundClaim({ preimage: pre2, offerProof: R.lightningRefundToken(b, secret2), invoice: rinv }, { store: racedClaim, refundByEvidence: L.refundByEvidence, network: "regtest", now: before, secret: secret2, reopenUnclaimed: L.reopenUnclaimedRefund });
+      const crow = await store.get(b);
+      ok(j.status === 200 && j.body?.refund === "owed" && crow?.refundInvoice === rinv && crow?.refundClosedAt == null && L.refundByEvidence(b).status === "owed", `a claim whose save lands after the sweep closed the row reopens it: owed with its invoice (${j.status} ${j.body?.refund}; invoice ${crow?.refundInvoice ? "saved" : "none"}; ${L.refundByEvidence(b).status})`);
+      // The claim lands whole between the sweep's close and its move: the sweep undoes its move.
+      await reset();
+      const pre3 = randomBytes(32).toString("hex");
+      const c3 = B.paymentHashOfPreimage(pre3);
+      await mint(c3); await owe(c3);
+      let j3 = null;
+      const rinv3 = invoiceAt(hash(), Math.floor((before - 100_000) / 1000), 7 * 24 * 3600);
+      const midSweep = new Proxy(store, { get: (t, k) => (k === "closeRefundClaim" ? async (...x) => { const closed = await t.closeRefundClaim(...x); j3 = await R.judgeRefundClaim({ preimage: pre3, offerProof: R.lightningRefundToken(c3, secret2), invoice: rinv3 }, { store, refundByEvidence: L.refundByEvidence, network: "regtest", now: before, secret: secret2, reopenUnclaimed: L.reopenUnclaimedRefund }); return closed; } : typeof t[k] === "function" ? t[k].bind(t) : t[k]) });
+      const s3 = await R.sweepUnclaimedLightningRefunds({ store: midSweep, pastClaim: L.lightningPastClaim, markUnclaimed: L.markRefundUnclaimed, reopenUnclaimed: L.reopenUnclaimedRefund, now: after });
+      const c3row = await store.get(c3);
+      ok(j3?.status === 200 && s3.moved === 0 && L.refundByEvidence(c3).status === "owed" && c3row?.refundInvoice === rinv3 && c3row?.refundClosedAt == null, `a claim saved between the sweep's close and its move keeps the refund owed (${j3?.status}, ${JSON.stringify(s3)}, ${L.refundByEvidence(c3).status})`);
+      const noUndo = await R.sweepUnclaimedLightningRefunds({ store, pastClaim: L.lightningPastClaim, markUnclaimed: L.markRefundUnclaimed, reopenUnclaimed: L.reopenUnclaimedRefund, now: after });
+      ok(noUndo.moved === 0 && L.refundByEvidence(c3).status === "owed", "control: the next sweep leaves the claimed refund owed (our send)");
+      // Concurrent: many claims and the sweep at once; never a saved invoice on an unclaimed row.
+      await reset();
+      const many = [];
+      for (let i = 0; i < 8; i++) { const h = hash(); await mint(h); await owe(h); many.push(h); }
+      await Promise.all([R.sweepUnclaimedLightningRefunds({ store, pastClaim: L.lightningPastClaim, markUnclaimed: L.markRefundUnclaimed, now: after }), ...many.map((h) => store.setRefundInvoice(h, live(), after))]);
+      let bad = 0;
+      for (const h of many) { const c = await store.get(h); const st = L.refundByEvidence(h).status; if (st === "unclaimed" && c?.refundInvoice) bad++; if (st === "owed" && c?.refundClosedAt != null && !c?.refundInvoice) bad++; }
+      ok(bad === 0, `claims racing the sweep in parallel: no unclaimed row carries a saved invoice (${bad} bad of ${many.length})`);
+    }
     await reset();
     const solo = hash();
     await mint(solo);

@@ -3,7 +3,7 @@
 // and a bounded run on long hostile text (it is a proof-of-work tool).
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { isDeepStrictEqual } from "node:util";
-import { NAMED_ENTITY_TOOLS, extractNamedEntities, TEXT_MAX_CHARS, ENTITY_MAX } from "../src/tools/named-entities-kit.js";
+import { NAMED_ENTITY_TOOLS, extractNamedEntities, TEXT_MAX_CHARS, ENTITY_MAX, SPAN_MAX_TOKENS, CPU_BUDGET_MS } from "../src/tools/named-entities-kit.js";
 import { WALLET_ONLY_SLUGS } from "../src/pow.js";
 import { FREE_TIER_SLUGS } from "../src/free-tier.js";
 
@@ -69,6 +69,11 @@ for (const [input, why] of [[{}, "missing text"], [{ text: "  " }, "blank text"]
     "Mr ".repeat(TEXT_MAX_CHARS / 3),
     ("Maria Lopez said. " + "Northwind Corp. ").repeat(TEXT_MAX_CHARS / 40),
     "x'".repeat(TEXT_MAX_CHARS / 2),
+    // A chain of "<given name> of" ending in an institution word: the person
+    // and institution split reads a bounded window, never the whole chain.
+    "John of ".repeat(12498) + "University",
+    "Jo of ".repeat(16665) + "University",
+    "Dr John of ".repeat(9000) + "Acme Inc.",
     // Many distinct typed names, then many single-word mentions: the short-form lookup stays linear.
     Array.from({ length: 4000 }, (_, i) => `Dr Q${i.toString(36)} met Zed${i.toString(36)}.`).join(" "),
   ];
@@ -76,8 +81,26 @@ for (const [input, why] of [[{}, "missing text"], [{ text: "  " }, "blank text"]
     const t0 = performance.now();
     const r = tool.handler({ text: s.slice(0, TEXT_MAX_CHARS) });
     const ms = performance.now() - t0;
-    ok(ms < 1500 && r.entities.length <= ENTITY_MAX && r.unclassified.length <= 50 && JSON.stringify(r).length < 200_000, `hostile shape ${JSON.stringify(s.slice(0, 12))}: ${ms.toFixed(0)} ms, bounded answer`);
+    ok(ms < 250 && r.entities.length <= ENTITY_MAX && r.unclassified.length <= 50 && JSON.stringify(r).length < 200_000, `hostile shape ${JSON.stringify(s.slice(0, 12))}: ${ms.toFixed(0)} ms, bounded answer`);
   }
+}
+
+// A candidate span is a bounded window: no entity is longer than SPAN_MAX_TOKENS words.
+{
+  const r = extractNamedEntities("Ab ".repeat(200) + "said.");
+  const longest = Math.max(...[...r.entities, ...r.unclassified].map((e) => e.text.split(" ").length));
+  ok(SPAN_MAX_TOKENS >= 8 && longest <= SPAN_MAX_TOKENS, `a 200-word capitalized run is read in windows of at most ${SPAN_MAX_TOKENS} words (longest ${longest})`);
+  // Control: a person with an institution still splits inside one window.
+  const s = extractNamedEntities("We met Dr. Jane Smith of Stanford University and John Brown of Acme Inc. today.");
+  ok(typeOf(s, "Jane Smith") === "person" && typeOf(s, "Stanford University") === "organization" && typeOf(s, "John Brown") === "person" && typeOf(s, "Acme Inc.") === "company", "control: the person and institution split still types each half");
+}
+// The CPU budget: past it the call answers 400 and runs nothing more.
+{
+  let e = null; try { extractNamedEntities("Maria Lopez said. ".repeat(4000), { budgetMs: -1 }); } catch (x) { e = x; }
+  ok(e && e.statusCode === 400 && /more work/.test(e.message), `past the CPU budget the call answers 400 (${e?.message})`);
+  ok(CPU_BUDGET_MS > 0 && CPU_BUDGET_MS < 250, "the CPU budget sits under the free tier's event-loop bound");
+  const r = tool.handler({ text: ("Maria Lopez, chief executive of Northwind Corp., met President Elena Varga in Paris. ").repeat(Math.floor(TEXT_MAX_CHARS / 90)) });
+  ok(r.matched > 0, "control: a full-length ordinary text answers inside the budget");
 }
 
 console.log(`\n${pass} checks passed`);

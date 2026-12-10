@@ -85,13 +85,31 @@ const claimByField = (debt) => (Number(debt?.claimBy) > 0 ? { claimBy: new Date(
  *  lightningPastClaim); `markUnclaimed(id, now)` moves one. A row the claim
  *  store does not hold, or one with a live claimed invoice or held, is left
  *  owed. Never throws. */
-export async function sweepUnclaimedLightningRefunds({ store, pastClaim, markUnclaimed, now = Date.now() }) {
+export async function sweepUnclaimedLightningRefunds({ store, pastClaim, markUnclaimed, reopenUnclaimed = null, now = Date.now() }) {
   try {
     const rows = pastClaim({ now }) || [];
     if (!rows.length) return { checked: 0, moved: 0 };
-    const waiting = await refundsAwaitingClaim({ store, hashes: rows.map((r) => r.evidence), now });
+    const claimRows = new Map((await store.getMany(rows.map((r) => String(r.evidence).toLowerCase()))).map((c) => [c.paymentHash, c]));
     let moved = 0;
-    for (const r of rows) if (waiting.has(String(r.evidence).toLowerCase()) && (await markUnclaimed(r.id, now)) === true) moved++;
+    for (const r of rows) {
+      const c = claimRows.get(String(r.evidence).toLowerCase());
+      if (!c || !refundAwaitsBuyerClaim(c, now)) continue;
+      // The claim store's row is closed first, in one conditional update that
+      // holds only while the invoice on file is still the one judged above: a
+      // claim that saved an invoice since wins and the refund stays owed; once
+      // closed, only a judged claim saves one, reopening the window in the
+      // same update (setRefundInvoice `reopen`).
+      if ((await store.closeRefundClaim(c.paymentHash, c.refundInvoice ?? null, now)) !== true) continue;
+      if ((await markUnclaimed(r.id, now)) !== true) continue;
+      // A claim that reopened the window between the close and the move keeps
+      // its refund owed: the move is undone (the claim also undoes it itself).
+      const later = await store.get(c.paymentHash);
+      if (!later || later.refundClosedAt == null || (later.refundInvoice ?? null) !== (c.refundInvoice ?? null)) {
+        if (typeof reopenUnclaimed === "function") await reopenUnclaimed(r.id);
+        continue;
+      }
+      moved++;
+    }
     return { checked: rows.length, moved };
   } catch { return { checked: 0, moved: 0, failed: true }; }
 }
@@ -145,12 +163,23 @@ export async function judgeRefundClaim({ preimage, offerProof, invoice }, { stor
   // An earlier claim whose invoice has since expired may be replaced.
   const prior = row.refundInvoice ? decodeBolt11(row.refundInvoice) : null;
   const priorLive = prior && (prior.timestamp + prior.expirySeconds) * 1000 > now;
-  if (row.refundInvoice && priorLive) return { status: 409, body: { error: "a refund invoice is already on file for this payment", paymentHash: hash } };
+  const reopen = async (id) => typeof reopenUnclaimed === "function" && (await reopenUnclaimed(id)) === true;
+  const RETRY = { status: 503, body: { error: "the refund ledger did not answer; retry shortly", paymentHash: hash } };
+  if (row.refundInvoice && priorLive) {
+    // A claim whose invoice landed while its ledger row could not be reopened: the retry reopens it.
+    if (debt.status === "unclaimed") await reopen(debt.id);
+    return { status: 409, body: { error: "a refund invoice is already on file for this payment", paymentHash: hash } };
+  }
   // An unclaimed row is owed again before the invoice is kept: a reopened row
   // whose invoice did not land waits on a claim and the sweep moves it back.
-  if (debt.status === "unclaimed" && !(typeof reopenUnclaimed === "function" && (await reopenUnclaimed(debt.id)) === true)) return { status: 503, body: { error: "the refund ledger did not answer; retry shortly", paymentHash: hash } };
-  const saved = await store.setRefundInvoice(hash, invoice.trim(), now, { replace: !!row.refundInvoice });
+  if (debt.status === "unclaimed" && !(await reopen(debt.id))) return refundByEvidence(hash)?.status === "remitted" ? { status: 409, body: REMITTED_BODY(hash) } : RETRY;
+  // The save reopens a claim window the sweep closed (atomically, in the claim
+  // store's row), so a claim racing the sweep is never refused for it.
+  const saved = await store.setRefundInvoice(hash, invoice.trim(), now, { replace: !!row.refundInvoice, reopen: true });
   if (!saved) return { status: 409, body: { error: "a refund invoice is already on file for this payment", paymentHash: hash } };
+  // The sweep may have moved the ledger row to unclaimed between the reads
+  // above and the save: the kept invoice makes it owed again, never both.
+  if (refundByEvidence(hash)?.status === "unclaimed" && !(await reopen(debt.id))) return RETRY;
   return { status: 200, body: { claimed: true, paymentHash: hash, sats: row.sats, refund: "owed", ...claimByField(debt), note: "Refunds are sent by hand, in sats, to this invoice." } };
 }
 
@@ -194,7 +223,7 @@ export function mountLightningRefunds(app, { enabled = () => true, store: storeO
   const store = new Proxy({}, { get: (_t, k) => { const s = storeOf(); const v = s[k]; return typeof v === "function" ? v.bind(s) : v; } });
   // The claim window's sweep: hourly while Lightning is on (a minute after boot first).
   if (pastClaim && markUnclaimed && sweepEveryMs > 0) {
-    const sweep = () => { if (enabled()) sweepUnclaimedLightningRefunds({ store, pastClaim, markUnclaimed }).then((r) => { if (r.moved) console.log(`[lightning] ${r.moved} owed refund(s) past the ${LIGHTNING_CLAIM_DAYS}-day claim window moved to unclaimed`); }); };
+    const sweep = () => { if (enabled()) sweepUnclaimedLightningRefunds({ store, pastClaim, markUnclaimed, reopenUnclaimed }).then((r) => { if (r.moved) console.log(`[lightning] ${r.moved} owed refund(s) past the ${LIGHTNING_CLAIM_DAYS}-day claim window moved to unclaimed`); }); };
     setTimeout(sweep, 60_000).unref?.();
     setInterval(sweep, sweepEveryMs).unref?.();
   }

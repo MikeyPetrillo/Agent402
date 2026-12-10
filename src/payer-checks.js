@@ -11,7 +11,16 @@
 // two days of one install can be joined and nothing else can be. A header in
 // any other shape is dropped and the lookup is counted with no install.
 // The seller looked up is not recorded.
+//
+// The lookup is unauthenticated, so the count is bounded per client address
+// (limiterKey: an IPv6 /64 is one client): at most PAYER_CHECKS_PER_MIN and
+// PAYER_CHECKS_PER_HOUR events per address (past them the lookup is answered
+// as before and not counted), and at most INSTALLS_PER_ADDRESS_DAY distinct
+// install digests per address per UTC day (past it the event carries no
+// install). A caller can still mint ids, so the install figure is a bound on
+// what one address can add, never proof of independent installs.
 import { createHash } from "node:crypto";
+import { createLimiter, limiterKey } from "./rate-limit.js";
 
 export const INSTALL_HEADER = "x-agent402-install";
 const INSTALL_RE = /^[0-9a-f]{32}$/;
@@ -33,10 +42,43 @@ export function payerCheckEvent(req, route) {
   return { route, install: installDigest(header) };
 }
 
+export const PAYER_CHECKS_PER_MIN = 20;
+export const PAYER_CHECKS_PER_HOUR = 120;
+export const INSTALLS_PER_ADDRESS_DAY = 3;
+const ADDRESSES_MAX = 20_000;
+
+/** A counter: note(req, route, capture) counts one lookup under the bounds above. */
+export function createPayerCheckCounter({ perMin = PAYER_CHECKS_PER_MIN, perHour = PAYER_CHECKS_PER_HOUR, installsPerAddressDay = INSTALLS_PER_ADDRESS_DAY, now = () => Date.now() } = {}) {
+  const limiter = createLimiter("payer-check", { perMin, perHour });
+  const installs = new Map(); // client key -> { day, set of install digests }
+  const installFor = (client, install) => {
+    if (!install) return null;
+    const day = new Date(now()).toISOString().slice(0, 10);
+    let e = installs.get(client);
+    if (!e || e.day !== day) {
+      if (e) installs.delete(client);
+      if (installs.size >= ADDRESSES_MAX) installs.delete(installs.keys().next().value);
+      installs.set(client, (e = { day, seen: new Set() }));
+    }
+    if (e.seen.has(install)) return install;
+    if (e.seen.size >= installsPerAddressDay) return null;
+    e.seen.add(install);
+    return install;
+  };
+  return function note(req, route, capture) {
+    try {
+      const ev = payerCheckEvent(req, route);
+      if (!ev || typeof capture !== "function") return;
+      const client = limiterKey(String(req?.ip || req?.socket?.remoteAddress || "?").trim());
+      if (limiter.check(client).limited) return;
+      capture({ ...ev, install: installFor(client, ev.install) });
+    } catch { /* telemetry never changes the answer */ }
+  };
+}
+
+const counter = createPayerCheckCounter();
+
 /** Count one lookup through `capture` (capturePostHogPayerCheck); never throws. */
 export function notePayerCheck(req, route, capture) {
-  try {
-    const ev = payerCheckEvent(req, route);
-    if (ev && typeof capture === "function") capture(ev);
-  } catch { /* telemetry never changes the answer */ }
+  counter(req, route, capture);
 }

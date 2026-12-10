@@ -119,6 +119,9 @@ function stubFetch({ bytes, declare, chunks = 4 }) {
       ? new Response(JSON.stringify(walletPricing), { status: 200, headers: { "content-type": "application/json" } })
       : new Response("{}", { status: 200 })),
     fetch: payFetch,
+    // The caps are off: under a cap, a payment fetch with no x402Client is
+    // refused before it pays (client/test.js).
+    maxPerCallUsd: "off",
     maxResponseBytes: 1000,
   });
   let perr = null;

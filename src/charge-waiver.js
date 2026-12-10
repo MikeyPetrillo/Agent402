@@ -22,3 +22,20 @@ export function chargeWaived(req) {
   }
   return a.state === "served";
 }
+
+/** Whether the payer a sponsored first call would be keyed on is one the
+ *  payment gate verified. Only a Tempo pull credential can carry an
+ *  unverified one: src/mpp-tempo.js marks `req.mppTempoPull.ledger`
+ *  "unverified" when the sender is a multisig envelope's self-named account or
+ *  any shape it could not prove, and such a sender is never a per-buyer key,
+ *  so it never claims the once-per-wallet offer. Every other rail is judged by
+ *  src/sponsored-listing.js itself. */
+export function sponsoredPayerVerified(req) {
+  if (req?.mppTempoCredential !== true) return true;
+  const pull = req.mppTempoPull;
+  if (!pull || typeof pull !== "object") return true; // no pull sender: the rail rule refuses on its own
+  if (pull.ledger != null) return false;
+  const sender = typeof pull.sender === "string" ? pull.sender.toLowerCase() : "";
+  const proven = typeof req.mppTempoSender === "string" ? req.mppTempoSender.toLowerCase() : null;
+  return /^0x[0-9a-f]{40}$/.test(sender) && (proven === null || proven === sender);
+}

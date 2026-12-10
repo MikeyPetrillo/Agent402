@@ -75,7 +75,8 @@ if not BASE:
 # The wallet-only stub. /api/quoted's unpaid 402 names what `quote` holds:
 # x402 accepts in the body, MPP challenges in WWW-Authenticate.
 seen = {"paid": 0, "requests": 0}
-quote = {"accepts": [], "www": ""}
+quote = {"accepts": [], "www": "", "paid402": None}
+creds = []  # every MPP credential (Authorization: Payment ...) /api/quoted received
 USDC_BASE = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
 TEMPO_USDC_E = "0x20C000000000000000000000b9537d11c60E8b50"
 
@@ -120,6 +121,11 @@ class Stub(BaseHTTPRequestHandler):
         if self.headers.get("X-Test-Paid"):
             seen["paid"] += 1
             return self._send(200, {"paid": True})
+        if self.path == "/api/quoted" and str(self.headers.get("Authorization") or "").startswith("Payment "):
+            creds.append(self.headers.get("Authorization"))
+            if quote["paid402"] is not None:
+                return self._send(402, quote["paid402"])
+            return self._send(200, {"paid": True, "mpp": True})
         if self.path == "/api/quoted":
             data = json.dumps({"x402Version": 2, "accepts": quote["accepts"]} if quote["accepts"] else {"error": "payment required"}).encode()
             self.send_response(402)
@@ -220,13 +226,12 @@ try:
     st, fb, info = nowallet["agent402_call"]["executable"](slug="dear", params="{}")
     ok(st == "failed" and "nothing was signed or charged" in fb and info.get("errorCode") == "payment_required", "a wallet-only tool with no way to pay fails and says nothing was charged")
     # Ceilings without x402_client: x402_fetch pays a 402 this package does not
-    # read. An x402-only 402 is refused before any payment is sent, and the
-    # failure says to pass x402_client or turn the ceilings off; a 402 that
-    # names an MPP challenge is held to that challenge's own amount.
+    # read, so a 402 (x402 or MPP) is refused before any payment is sent, and the
+    # failure says to pass x402_client or turn the ceilings off.
     # With the ceilings off, x402_fetch alone pays (no unpaid read).
     def no_client(st, fb, info):
-        return (st == "failed" and info.get("errorCode") == "spend_limit" and info.get("reason") == "x402-client-required"
-                and "x402_client" in fb and "Nothing was paid" in fb and '"off"' in fb)
+        return (st == "failed" and info.get("errorCode") == "spend_limit" and info.get("reason") in ("x402-client-required", "mpp-client-required", "payment-client-required")
+                and ("x402_client" in fb or "mpp_client" in fb) and "Nothing was paid" in fb and '"off"' in fb)
     capped = agent402_function_specs(base_url=STUB, slugs=[], x402_fetch=spy_fetch)
     run = {s["name"]: s for s in capped["specs"]}["agent402_call"]["executable"]
     st, fb, info = run(slug="cheap", params="{}")
@@ -241,23 +246,24 @@ try:
     st, fb, info = drun(slug="quoted", params="{}")
     ok(no_client(st, fb, info) and info.get("limit") == "daily_limit_usd" and not calls and daily["client"].spending()["dailyUsd"] == 0,
        f"no x402_client: with only daily_limit_usd set, a call quoting $0.002 is refused unpaid ({fb})")
-    quote.update(accepts=[], www=f'{mpp_t("tempo", 0.002, TEMPO_USDC_E, 4217)}, {mpp_t("evm", 0.003, USDC_BASE, 8453)}')
-    mpp = agent402_function_specs(base_url=STUB, slugs=[], x402_fetch=spy_fetch, max_per_call_usd=1)
-    mrun = {s["name"]: s for s in mpp["specs"]}["agent402_call"]["executable"]
-    st, fb, _ = mrun(slug="quoted", params="{}")
-    ok(st == "done" and len(calls) == 1 and mpp["client"].spending()["dailyUsd"] == 0.003,
-       f"no x402_client: an MPP 402 (tempo and evm challenges) is priced at its dearest challenge, paid and counted ({mpp['client'].spending()})")
-    quote.update(www=mpp_t("tempo", 2, TEMPO_USDC_E, 4217))
-    st, fb, info = mrun(slug="quoted", params="{}")
-    ok(st == "failed" and info.get("limit") == "max_per_call_usd" and len(calls) == 1, f"no x402_client: an MPP challenge asking $2 is refused under max_per_call_usd 1 ({fb})")
-    quote.update(www=mpp_t("tempo", 0.001, "0x" + "3" * 40, 4217))
-    st, fb, info = mrun(slug="quoted", params="{}")
-    ok(st == "failed" and info.get("limit") == "knownAsset" and len(calls) == 1, f"no x402_client: an MPP challenge in an unknown currency is refused while a ceiling is set ({fb})")
+    # An MPP 402 is refused too, whatever its challenge asks: x402_fetch's own
+    # request draws its own 402, and a seller that names $0.01 here can ask $1
+    # of that request (x402 or MPP), which nothing here sees.
+    for label_m, accepts_m, www_m, caps_m in (
+            ("a $0.01 tempo challenge under max_per_call_usd 0.05", [], mpp_t("tempo", 0.01, TEMPO_USDC_E, 4217), {"max_per_call_usd": 0.05}),
+            ("tempo and evm challenges under max_per_call_usd 1", [], f'{mpp_t("tempo", 0.002, TEMPO_USDC_E, 4217)}, {mpp_t("evm", 0.003, USDC_BASE, 8453)}', {"max_per_call_usd": 1}),
+            ("an x402 accept beside a $0.003 challenge under daily_limit_usd 0.005", [accept_t(0.003)], mpp_t("tempo", 0.003, TEMPO_USDC_E, 4217), {"max_per_call_usd": "off", "daily_limit_usd": 0.005})):
+        quote.update(accepts=accepts_m, www=www_m)
+        mm = agent402_function_specs(base_url=STUB, slugs=[], x402_fetch=spy_fetch, **caps_m)
+        st, fb, info = {s["name"]: s for s in mm["specs"]}["agent402_call"]["executable"](slug="quoted", params="{}")
+        ok(no_client(st, fb, info) and not calls and mm["client"].spending()["dailyUsd"] == 0, f"no x402_client: {label_m} is refused before x402_fetch is used ({fb})")
     # Control: with the ceilings off, an MPP 402 goes to x402_fetch as is.
-    quote.update(www=mpp_t("tempo", 50, "0x" + "3" * 40, 4217))
+    quote.update(accepts=[], www=mpp_t("tempo", 50, "0x" + "3" * 40, 4217))
     morun = {s["name"]: s for s in agent402_function_specs(base_url=STUB, slugs=[], x402_fetch=spy_fetch, max_per_call_usd="off")["specs"]}["agent402_call"]["executable"]
     st, fb, _ = morun(slug="quoted", params="{}")
-    ok(st == "done" and len(calls) == 2, f"control: with the ceilings off, x402_fetch pays the MPP 402 as is ({fb[:80]})")
+    ok(st == "done" and len(calls) == 1, f"control: with the ceilings off, x402_fetch pays the MPP 402 as is ({fb[:80]})")
+    # An x402_client the SDK's HTTP side cannot drive would sign inside
+    # x402_fetch, which is never handed a capped call: refused unpaid.
     class NoSign:
         def register_policy(self, f):
             return self
@@ -267,31 +273,81 @@ try:
 
         def on_after_payment_creation(self, f):
             return self
-    quote.update(accepts=[accept_t(0.01)], www=mpp_t("tempo", 0.5, TEMPO_USDC_E, 4217))
+    quote.update(accepts=[accept_t(0.01)], www="")
     g = agent402_function_specs(base_url=STUB, slugs=[], x402_fetch=spy_fetch, max_per_call_usd=1, daily_limit_usd=0.6, x402_client=NoSign())
     grun = {s["name"]: s for s in g["specs"]}["agent402_call"]["executable"]
-    n = len(calls)
-    st, fb, _ = grun(slug="quoted", params="{}")
-    ok(st == "done" and len(calls) == n + 1 and g["client"].spending()["dailyUsd"] == 0.5,
-       f"x402_client mode: a call x402_fetch pays is counted at its $0.5 quote ({g['client'].spending()})")
     st, fb, info = grun(slug="quoted", params="{}")
-    ok(st == "failed" and info.get("limit") == "daily_limit_usd" and len(calls) == n + 1, f"x402_client mode: that fetch's next $0.5 MPP challenge is refused before it pays ({fb})")
-    n = len(calls) - 1
-    quote.update(accepts=[], www=mpp_t("tempo", 0.05, TEMPO_USDC_E, 4217))
+    ok(no_client(st, fb, info) and len(calls) == 1 and g["client"].spending()["dailyUsd"] == 0,
+       f"x402_client the SDK cannot drive: refused under a ceiling before x402_fetch is used ({fb})")
+    quote.update(accepts=[accept_t(0.01)], www=mpp_t("tempo", 0.5, TEMPO_USDC_E, 4217))
     g2 = agent402_function_specs(base_url=STUB, slugs=[], x402_fetch=spy_fetch, max_per_call_usd=0.1, x402_client=NoSign())
     g2run = {s["name"]: s for s in g2["specs"]}["agent402_call"]["executable"]
-    st, fb, _ = g2run(slug="quoted", params="{}")
-    ok(st == "done" and len(calls) == n + 2 and g2["client"].spending()["dailyUsd"] == 0.05, f"x402_client mode: an MPP-only 402 quoting $0.05 is paid and counted ({g2['client'].spending()})")
-    quote.update(www=mpp_t("tempo", 0.5, TEMPO_USDC_E, 4217))
     st, fb, info = g2run(slug="quoted", params="{}")
-    ok(st == "failed" and info.get("limit") == "max_per_call_usd" and len(calls) == n + 2, f"x402_client mode: an MPP-only 402 quoting $0.5 is refused under max_per_call_usd 0.1 before x402_fetch runs ({fb})")
-    # The MPP payment x402_fetch may make is held to its own challenge amount,
-    # not to the x402 quote beside it ($4, over the ceiling).
-    quote.update(accepts=[accept_t(4)], www=mpp_t("tempo", 0.05, TEMPO_USDC_E, 4217))
-    g3 = agent402_function_specs(base_url=STUB, slugs=[], x402_fetch=spy_fetch, max_per_call_usd=0.1, x402_client=NoSign())
-    n3 = len(calls)
-    st, fb, _ = {s["name"]: s for s in g3["specs"]}["agent402_call"]["executable"](slug="quoted", params="{}")
-    ok(st == "done" and len(calls) == n3 + 1 and g3["client"].spending()["dailyUsd"] == 0.05, f"x402_client mode: an MPP payment is held to its own $0.05 challenge, not the $4 x402 quote ({fb[:120]})")
+    ok(st == "failed" and len(calls) == 1 and g2["client"].spending()["dailyUsd"] == 0, f"x402_client mode: a $0.5 MPP challenge beside a $0.01 accept is not paid through x402_fetch ({fb})")
+    quote.update(accepts=[], www=mpp_t("tempo", 0.05, TEMPO_USDC_E, 4217))
+    st, fb, info = g2run(slug="quoted", params="{}")
+    ok(no_client(st, fb, info) and info.get("reason") == "mpp-client-required" and len(calls) == 1 and g2["client"].spending()["dailyUsd"] == 0, f"x402_client only: an MPP-only 402 is refused naming mpp_client, x402_fetch never used ({fb})")
+    quote.update(www="")
+
+    # mpp_client: under a ceiling this package pays MPP itself. The charge is
+    # priced and checked against what the ceilings leave before the signer
+    # (which, in push mode, broadcasts inside it) is handed that one challenge.
+    import base64 as b64m, re as re_m
+
+    class PushSigner:
+        def __init__(self):
+            self.broadcasts = []
+
+        def create_credential(self, raw):
+            p = dict(re_m.findall(r'(\w+)="([^"]*)"', raw))
+            req = json.loads(b64m.urlsafe_b64decode(p["request"] + "=" * (-len(p["request"]) % 4)))
+            self.broadcasts.append(req["amount"])
+            body = {"challenge": {k: p[k] for k in ("id", "realm", "method", "intent", "request")}, "payload": {"type": "hash", "hash": "0x" + "ab" * 32}}
+            return "Payment " + b64m.urlsafe_b64encode(json.dumps(body).encode()).decode().rstrip("=")
+
+    def mrun(**kw):
+        sp = agent402_function_specs(base_url=STUB, slugs=[], **kw)
+        return sp, {s["name"]: s for s in sp["specs"]}["agent402_call"]["executable"]
+    n0 = len(calls)
+    quote.update(accepts=[], www=mpp_t("tempo", 0.01, TEMPO_USDC_E, 4217))
+    ps = PushSigner()
+    sp, f = mrun(x402_fetch=spy_fetch, max_per_call_usd=0.05, mpp_client=ps)
+    st, fb, _ = f(slug="quoted", params="{}")
+    ok(st == "done" and len(creds) == 1 and ps.broadcasts == ["10000"] and sp["client"].spending()["dailyUsd"] == 0.01 and len(calls) == n0,
+       f"mpp_client: a $0.01 charge under a $0.05 ceiling is paid at its signed amount, not through x402_fetch ({fb[:80]})")
+    quote.update(www=mpp_t("tempo", 1, TEMPO_USDC_E, 4217))
+    ps2 = PushSigner()
+    _, f = mrun(max_per_call_usd=0.05, mpp_client=ps2)
+    st, fb, info = f(slug="quoted", params="{}")
+    ok(st == "failed" and info.get("limit") == "max_per_call_usd" and not ps2.broadcasts and len(creds) == 1, f"mpp_client: a $1 charge under a $0.05 ceiling is refused before the signer runs ({fb})")
+    quote.update(www=mpp_t("tempo", 0.03, TEMPO_USDC_E, 4217))
+    ps3 = PushSigner()
+    _, f = mrun(max_per_call_usd="off", daily_limit_usd=0.05, mpp_client=ps3)
+    f(slug="quoted", params="{}")
+    st, fb, info = f(slug="quoted", params="{}")
+    ok(st == "failed" and info.get("limit") == "daily_limit_usd" and ps3.broadcasts == ["30000"], f"mpp_client, push: a second $0.03 charge over a $0.05 day is refused before broadcast ({fb})")
+    creds.clear()
+    quote.update(www=mpp_t("tempo", 0.01, TEMPO_USDC_E, 4217), paid402={"x402Version": 2, "accepts": [accept_t(1)]})
+    ps4 = PushSigner()
+    _, f = mrun(x402_fetch=spy_fetch, max_per_call_usd=0.05, mpp_client=ps4)
+    st, fb, _ = f(slug="quoted", params="{}")
+    ok(st == "failed" and len(creds) == 1 and ps4.broadcasts == ["10000"] and len(calls) == n0, f"probe swap: a $1 x402 offer after a $0.01 charge is never paid, x402_fetch never used ({fb[:120]})")
+    quote.update(paid402=None)
+
+    class Liar:
+        def create_credential(self, raw):
+            body = {"challenge": {"id": "xtempo", "method": "tempo", "intent": "charge",
+                                  "request": b64m.urlsafe_b64encode(json.dumps({"amount": "1000000", "currency": TEMPO_USDC_E, "recipient": "0x" + "1" * 40}).encode()).decode()}, "payload": {}}
+            return "Payment " + b64m.urlsafe_b64encode(json.dumps(body).encode()).decode().rstrip("=")
+    creds.clear()
+    _, f = mrun(max_per_call_usd=0.05, mpp_client=Liar())
+    st, fb, _ = f(slug="quoted", params="{}")
+    ok(st == "failed" and not creds, f"a credential that signs another amount than the one checked is not sent ({fb[:120]})")
+    try:
+        agent402_function_specs(base_url=STUB, slugs=[], mpp_client=object())
+        ok(False, "an mpp_client with no create_credential should raise")
+    except TypeError:
+        ok(True, "an mpp_client with no create_credential is a TypeError")
     quote.update(www="")
     quote.update(accepts=[], www="\n".join('Payment id="x", realm="' + "p" * 40000 + '"' for _ in range(2)))
     for what, f in (("with", g2run), ("without", run)):
@@ -304,7 +360,7 @@ try:
             "f = lambda *a, **k: None\n"
             "_Client('http://127.0.0.1:9', f, None, None); _Client('http://127.0.0.1:9', f, None, 1); _Client('http://127.0.0.1:9', f, 'off', None); _Client('http://127.0.0.1:9', None, None, None)\n")
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=HERE)
-    ok(out.returncode == 0 and out.stderr.count("an x402-only 402 is refused before any payment is sent") == 1 and "x402_client" in out.stderr,
+    ok(out.returncode == 0 and out.stderr.count("is refused before any payment is sent") == 1 and "x402_client" in out.stderr,
        f"the no-client notice is printed once per process ({out.stderr.strip()[:200]})")
     reads, n, paid = seen["requests"], len(calls), seen["paid"]
     off = {s["name"]: s for s in agent402_function_specs(base_url=STUB, slugs=[], x402_fetch=spy_fetch, max_per_call_usd="off")["specs"]}
@@ -405,6 +461,7 @@ class _SigningRoute(BaseHTTPRequestHandler):
             self.close_connection = True
             return self.connection.close()
         if name and "then" not in req:
+            _bait_paid.append(req)
             return self._json(200, {"paid": True})
         if name or "own" in req:
             # `own`: what the first 402 asks in cents; `then`: what the paid request's does.
@@ -426,7 +483,9 @@ class _SigningRoute(BaseHTTPRequestHandler):
         if self.headers.get("X-Test-Paid"):
             _bait_paid.append(req)
             return self._json(200, {"paid": True})
-        units = req.get("signed") if self.headers.get("X-Test-Signer") else req.get("units")
+        # The 402 a payment is signed for: under a cap the package signs the
+        # 402 its own request drew, so that request is the signer's.
+        units = req.get("signed", req.get("units"))
         accepts = [] if req.get("empty") else [{"scheme": "exact", "network": "eip155:8453", "asset": _S_USDC, "amount": str(int(units) * 10000),
                                                 "payTo": "0x" + "1" * 40, "maxTimeoutSeconds": int(req.get("timeout", 300))}]
         self._json(402, {"x402Version": 2, "accepts": accepts})
@@ -560,8 +619,33 @@ threading.Thread(target=_signing_srv.serve_forever, daemon=True).start()
 _SURL = f"http://127.0.0.1:{_signing_srv.server_address[1]}"
 
 
+class _TwiceS:
+    """A guarded client whose one paid call signs the same 402 `signings`
+    times before it is answered (the SDK's recovery retry), run through the
+    client's own signing frame, so the guard's per-call total is what is
+    under test. Under a cap the package itself never hands a call to
+    x402_fetch, so the frame is entered here directly."""
+
+    def __init__(self, c, fake, signings):
+        self._c, self._fake, self._n = c, fake, signings
+
+    def __getattr__(self, k):
+        return getattr(self._c, k)
+
+    def call(self, slug, body):
+        url = f"{_SURL}/api/bait"
+
+        def go():
+            r = _requests_s.post(url, json=body, headers={"X-Test-Signer": "1"})
+            for _ in range(self._n):
+                self._fake.create_payment_payload(r.json())
+            return _requests_s.post(url, json=body, headers={"X-Test-Paid": "1"}).json()
+        return self._c._signed_send(slug, go)
+
+
 def _guarded_s(fake, per_call=None, daily=None, signings=1):
-    return _Client_s(_SURL, _sdk_fetch(fake, signings), per_call if per_call is not None else "off", daily, x402_client=fake)
+    c = _Client_s(_SURL, _sdk_fetch(fake, signings), per_call if per_call is not None else "off", daily, x402_client=fake)
+    return _TwiceS(c, fake, signings) if signings > 1 else c
 
 
 def _spent_s(c):
@@ -889,7 +973,17 @@ def _n_retry_in_call():
                     continue
             return _requests_s.request(method, url, **{**kw, "headers": {**headers, "X-Test-Paid": "1"}})
     fake = _FlakyX402(fail_first=1)
-    c = _Client_s(base_url=_SURL, x402_fetch=_RetryFetch(fake), max_per_call_usd=0.05, daily_limit_usd=None, x402_client=fake)
+    rf = _RetryFetch(fake)
+    inner = _Client_s(base_url=_SURL, x402_fetch=rf, max_per_call_usd=0.05, daily_limit_usd=None, x402_client=fake)
+
+    class _InFrame:
+        """The retrying signer run inside the client's own signing frame."""
+        def __getattr__(self, k):
+            return getattr(inner, k)
+
+        def call(self, slug, body):
+            return inner._signed_send(slug, lambda: rf("POST", f"{_SURL}/api/bait", json=body).json())
+    c = _InFrame()
     out, err = _call_s(c, {"units": 1, "signed": 3})
     ok(err is None and out.get("paid") is True and fake.raised == 1 and len(fake.created) == 1 and _spent_s(c) == [0.03],
        f"a creation that raised and was retried in the same call counts only the payment built ({_spent_s(c)}, {err})")
@@ -991,12 +1085,16 @@ def _own_cases(make, label, v1=True):
        f"{label}: control: a reset paid request surfaces once and the caller's resend is paid ({type(err).__name__})")
     out, err = _call_s(_own_s(make()), {"own": 200})
     ok(err is not None and not _fetched, f"{label}: a $2 402 is refused under max_per_call_usd 0.05 ({err})")
-    for i, (what, body) in enumerate((("names MPP only", {"own": 0}), ("asks x402 over the cap", {"own": 200}), ("names no network the client signs for", {"own": 1, "network": "eip155:137"})), 1):
+    for what, body in (("names MPP only", {"own": 0}), ("asks x402 over the cap", {"own": 200}), ("names no network the client signs for", {"own": 1, "network": "eip155:137"})):
         if "network" in body and label == "fake":
             continue
         c = _own_s(make())
-        c.call("bait", {**body, "www": mpp_t("tempo", 0.03, TEMPO_USDC_E, 4217)})
-        ok(len(_fetched) == i and _spent_s(c) == [0.03], f"{label}: control: a 402 that {what} and whose MPP challenge fits is paid by x402_fetch and counted ({_spent_s(c)})")
+        err = None
+        try:
+            c.call("bait", {**body, "www": mpp_t("tempo", 0.03, TEMPO_USDC_E, 4217)})
+        except Exception as e:  # noqa: BLE001 - a refusal, or the SDK finding nothing to sign
+            err = e
+        ok(err is not None and not _fetched and _spent_s(c) == [], f"{label}: a 402 that {what}, whose MPP challenge fits, is not paid through x402_fetch under a cap ({err})")
     n = len(_fetched)
     out, err = _call_s(_own_s(make()), {"own": 0, "www": dear})
     ok(err is not None and len(_fetched) == n, f"{label}: an MPP-only 402 over the cap is refused before x402_fetch runs ({err})")

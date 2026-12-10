@@ -117,7 +117,8 @@ amount the wallet signs before the payment leaves the machine. Set them with
 plugin config); `0` or `off` removes one, and a flag that does not parse stops
 `start` before anything runs. A call over a cap is answered with a 402 whose
 `code` is `spending_cap`, and nothing is paid. The day's total is kept in
-`spend.json` beside the wallet (0600) and counts every payment signed, so it
+`model-provider-spend.json` beside the wallet (0600), read and raised under a
+lock so the plugin and `start` share one total, and counts every payment signed, so it
 reads at or above what settles (an `upto` payment counts its ceiling). The
 plugin and `proxy` apply a daily cap only when one is set.
 

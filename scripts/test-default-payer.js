@@ -30,7 +30,7 @@ import { bootServer } from "./lib/boot-server.js";
 
 process.env.POSTHOG_TEST_CAPTURE = "1";
 const { createPayeeScreenRoute, payeeAddressShape } = await import("../src/payee-screen.js");
-const { payerCheckEvent, installDigest, notePayerCheck } = await import("../src/payer-checks.js");
+const { payerCheckEvent, installDigest, notePayerCheck, createPayerCheckCounter, PAYER_CHECKS_PER_MIN, INSTALLS_PER_ADDRESS_DAY } = await import("../src/payer-checks.js");
 const { capturePostHogCardFunnel, setKnownCreditPacks, CARD_FUNNEL_STEPS, _testEventsForTest } = await import("../src/posthog.js");
 const { OUTSIDE_CAPS, defaultPayerParagraph, outsideCapsSentence, TELEMETRY_OPT_OUT } = await import("../src/default-payer.js");
 
@@ -84,6 +84,29 @@ const listedFn = (a) => { reads++; return a.toLowerCase() === LISTED ? { ok: fal
   ok(!JSON.stringify(payerCheckEvent(req({ seller: "secret-seller.example", purpose: "pay" }, id), "index")).includes("secret-seller"), "the seller looked up is not in the event");
   let seen = 0; notePayerCheck(req({ purpose: "pay" }, id), "index", () => { seen++; throw new Error("sink down"); });
   ok(seen === 1, "a failing sink never throws into the route");
+}
+
+// --- the payer check count is bounded per client address ------------------------
+{
+  const hex = (i) => i.toString(16).padStart(32, "0");
+  const req = (ip, install) => ({ ip, query: { seller: "nosuch.example", purpose: "pay" }, headers: { "x-agent402-install": install } });
+  // One address (rotated inside its /64) sending forged installs on every lookup.
+  const note = createPayerCheckCounter();
+  const events = [];
+  for (let i = 0; i < 1000; i++) note(req(`2001:db8:a:b::${(i % 4000).toString(16)}`, hex(i)), "index", (e) => events.push(e));
+  const installs = new Set(events.map((e) => e.install).filter(Boolean));
+  ok(events.length <= PAYER_CHECKS_PER_MIN && events.length > 0, `1000 lookups from one /64 write at most ${PAYER_CHECKS_PER_MIN} events (${events.length})`);
+  ok(installs.size <= INSTALLS_PER_ADDRESS_DAY, `forged installs from one address count at most ${INSTALLS_PER_ADDRESS_DAY} a day (${installs.size})`);
+  // Parallel lookups from the same client share the bound.
+  const par = createPayerCheckCounter(); const pe = [];
+  await Promise.all(Array.from({ length: 200 }, (_, i) => Promise.resolve().then(() => par(req(`198.51.100.7`, hex(i)), "reputation", (e) => pe.push(e)))));
+  ok(pe.length <= PAYER_CHECKS_PER_MIN, `200 parallel lookups from one address write at most ${PAYER_CHECKS_PER_MIN} events (${pe.length})`);
+  // Controls: another address is counted with its install; a repeat install is kept past the cap.
+  const other = []; note(req("203.0.113.9", hex(7)), "index", (e) => other.push(e));
+  ok(other.length === 1 && other[0].install === installDigest(hex(7)), "CONTROL: a different address is still counted with its install");
+  const same = createPayerCheckCounter(); const se = [];
+  for (let i = 0; i < 6; i++) same(req("192.0.2.1", hex(i % 2)), "index", (e) => se.push(e));
+  ok(se.length === 6 && se.every((e) => e.install), "CONTROL: one install looking up again and again keeps its digest");
 }
 
 // --- the card funnel ----------------------------------------------------------------

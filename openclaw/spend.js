@@ -15,8 +15,13 @@
 // above what actually settles, never below.
 //
 // The record is one small JSON file (0600) when a path is given, so a
-// restarted proxy keeps the day's total; else it lives in memory.
-import { readFileSync, writeFileSync, renameSync, mkdirSync, chmodSync } from "node:fs";
+// restarted proxy keeps the day's total; else it lives in memory. The file is
+// this package's own (`model-provider-spend.json`, never another package's
+// record), and every proxy that shares it (the plugin and `start`) reads,
+// checks and raises the total in one step under a lock beside the file: the
+// file, not a process's memory, holds the day. Keys another writer put in the
+// document are kept. A lock that cannot be taken refuses the payment.
+import { readFileSync, writeFileSync, renameSync, mkdirSync, chmodSync, openSync, closeSync, unlinkSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 import { knownAsset, signedAmountOf, signedPaymentProblem, signedValidityProblem } from "./known-assets.js";
 
@@ -37,31 +42,81 @@ export function capValue(v) {
 }
 
 const dayOf = (ms) => new Date(ms).toISOString().slice(0, 10);
+const LOCK_WAIT_MS = 2_000;
+const LOCK_STALE_MS = 10_000;
+const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+/** An exclusive lock beside `file` (`<file>.lock`, made with O_EXCL); returns
+ *  the release, or null when it cannot be taken inside LOCK_WAIT_MS. A lock
+ *  older than LOCK_STALE_MS (a writer that died) is taken over. */
+function lockFile(file) {
+  const lock = `${file}.lock`;
+  const until = Date.now() + LOCK_WAIT_MS;
+  try { mkdirSync(dirname(file), { recursive: true, mode: 0o700 }); } catch { /* the open below says */ }
+  for (;;) {
+    try { closeSync(openSync(lock, "wx", 0o600)); return () => { try { unlinkSync(lock); } catch { /* gone */ } }; }
+    catch (e) {
+      if (e?.code !== "EEXIST") return null;
+      try { if (Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS) { unlinkSync(lock); continue; } } catch { continue; }
+      if (Date.now() > until) return null;
+      sleepSync(10);
+    }
+  }
+}
 
 /** The day's signed total, kept in `file` (or memory when file is null). */
 export function createSpendBook({ file = null, now = () => Date.now() } = {}) {
   let state = { day: dayOf(now()), signedUsd: 0 };
-  if (file) {
+  const readDoc = () => {
     try {
       const j = JSON.parse(readFileSync(file, "utf8"));
-      if (j && typeof j.day === "string" && Number.isFinite(j.signedUsd) && j.signedUsd >= 0) state = { day: j.day, signedUsd: j.signedUsd };
-    } catch { /* no record yet, or unreadable: start at zero for today */ }
-  }
+      return j && typeof j === "object" && !Array.isArray(j) ? j : {};
+    } catch { return {}; } // no record yet, or unreadable: start at zero for today
+  };
+  const stateOf = (doc) => {
+    const d = dayOf(now());
+    return doc.day === d && Number.isFinite(doc.signedUsd) && doc.signedUsd >= 0 ? { day: d, signedUsd: doc.signedUsd } : { day: d, signedUsd: 0 };
+  };
+  const writeDoc = (doc) => {
+    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+    const tmp = `${file}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify(doc) + "\n", { mode: 0o600 });
+    try { chmodSync(tmp, 0o600); } catch { /* best effort */ }
+    renameSync(tmp, file);
+  };
   const roll = () => { const d = dayOf(now()); if (state.day !== d) state = { day: d, signedUsd: 0 }; };
-  const persist = () => {
-    if (!file) return;
+  /** Check `usd` against what `dailyUsd` leaves and raise the total, in one
+   *  step: under the file's lock when there is a file. Returns
+   *  { ok, spent } (spent = the total before this payment). Throws when the
+   *  record cannot be locked or written: an uncounted payment is not signed. */
+  const reserve = (usd, dailyUsd = Infinity) => {
+    if (!file) {
+      roll();
+      const spent = state.signedUsd;
+      if (spent + usd > dailyUsd) return { ok: false, spent };
+      state = { day: state.day, signedUsd: Math.round((spent + usd) * 1e9) / 1e9 };
+      return { ok: true, spent };
+    }
+    const release = lockFile(file);
+    if (!release) throw new Error("the spend record is locked by another writer; the payment was not sent");
     try {
-      mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-      const tmp = `${file}.${process.pid}.tmp`;
-      writeFileSync(tmp, JSON.stringify(state) + "\n", { mode: 0o600 });
-      try { chmodSync(tmp, 0o600); } catch { /* best effort */ }
-      renameSync(tmp, file);
-    } catch { /* the in-memory total still holds for this run */ }
+      const doc = readDoc();
+      const cur = stateOf(doc);
+      if (cur.signedUsd + usd > dailyUsd) { state = cur; return { ok: false, spent: cur.signedUsd }; }
+      state = { day: cur.day, signedUsd: Math.round((cur.signedUsd + usd) * 1e9) / 1e9 };
+      writeDoc({ ...doc, day: state.day, signedUsd: state.signedUsd });
+      return { ok: true, spent: cur.signedUsd };
+    } finally { release(); }
   };
   return {
     file,
-    spentToday() { roll(); return state.signedUsd; },
-    add(usd) { roll(); state = { day: state.day, signedUsd: Math.round((state.signedUsd + usd) * 1e9) / 1e9 }; persist(); return state.signedUsd; },
+    spentToday() {
+      if (!file) { roll(); return state.signedUsd; }
+      state = stateOf(readDoc());
+      return state.signedUsd;
+    },
+    reserve,
+    add(usd) { reserve(usd); return state.signedUsd; },
   };
 }
 
@@ -91,12 +146,13 @@ export function guardSpend(client, { perCallUsd = Infinity, dailyUsd = Infinity,
     }
     const usd = Number(signed.amount) / 10 ** entry.decimals;
     if (usd > perCallUsd) throw new Error(`agent402-model-provider: spending cap: the signed amount asks $${usd}, above the $${perCallUsd} per-call cap; the payment was not sent`);
-    // From here to book.add nothing awaits.
-    const spent = book.spentToday();
-    if (spent + usd > dailyUsd) {
-      throw new Error(`agent402-model-provider: spending cap: this payment ($${usd}) would take today's signed total past the $${dailyUsd} daily cap ($${spent} signed so far, UTC day); the payment was not sent`);
+    // Checked and raised in one step (under the record's lock when it is a file).
+    let held;
+    try { held = book.reserve(usd, dailyUsd); }
+    catch (e) { throw new Error(`agent402-model-provider: spending cap: ${e.message}`); }
+    if (!held.ok) {
+      throw new Error(`agent402-model-provider: spending cap: this payment ($${usd}) would take today's signed total past the $${dailyUsd} daily cap ($${held.spent} signed so far, UTC day); the payment was not sent`);
     }
-    book.add(usd);
   });
   return client;
 }

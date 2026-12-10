@@ -29,9 +29,9 @@ const tools = await agent402Tools();
 
 // Or, for wallet-required tools (browser, search, memory), supply an
 // x402-wrapped fetch (e.g. @x402/fetch with your funded Base wallet) and the
-// x402Client it wraps, which holds the spending caps to the amount signed.
-// With a cap set (the $5 default) and no x402Client, an x402-only 402 is
-// refused, and an MPP challenge is held to its own amount:
+// x402Client it wraps, which holds the spending caps to the amount signed;
+// pass an mppx client as mppClient to pay MPP under the same caps. With a cap
+// set (the $5 default) and no signer for a 402, a paid call is refused:
 // const tools = await agent402Tools({ fetch: payFetch, x402Client: payClient });
 
 const agent = new Agent({
@@ -84,6 +84,7 @@ agent402Tools({
   fetch?: typeof fetch, // x402-wrapped fetch for wallet-required tools
   fetchImpl?: typeof fetch, // base fetch for unpaid lookups (default: global fetch)
   x402Client?: x402Client,  // the @x402/core client your fetch wraps, so the caps hold to what it signs (needed for x402 payments while a cap is set)
+  mppClient?: Mppx,         // an mppx client (or any signer with createCredential): pays MPP charges inside the caps
   maxPerCallUsd?: number | "off", // ceiling on what one paid call signs (default 5; 0 or "off" turns it off)
   dailyLimitUsd?: number,   // opt-in rolling 24-hour total of what paid calls sign
 })
@@ -98,29 +99,30 @@ assets (`known-assets.js`, the same file agent402-client ships), never from a
 decimals hint in the challenge. A tool's catalog price is a floor (a route
 priced by its request body asks more), so the caps do not read it.
 
-**With `x402Client`, the caps hold to the amount signed.** Pass
-the @x402/core client your payment `fetch` wraps. The adapter then pays over
-x402 itself: it sends the request through `fetchImpl`, reads that 402, has your
-client sign one payment option inside the caps and sends the request with it.
-The 402 that is priced is the one that is paid, and your payment `fetch` is not
-used, so no MPP charge is paid in that call. A guard on the client drops every
-option it cannot price or that asks more than the caps leave, and checks the
-signed payload before it is sent. Your `fetch` is still used for a 402 that
-offers nothing your client can sign inside the caps and whose MPP challenges
-fit them.
+**With `x402Client`, the caps hold to the amount signed.** Pass the
+@x402/core client. Under a cap the adapter pays over x402 itself: it sends the
+request through `fetchImpl`, reads that 402, has your client sign one payment
+option inside the caps and sends the request with it. The 402 that is priced is
+the one that is paid. A guard on the client drops every option it cannot price
+or that asks more than the caps leave, and checks the signed payload before it
+is sent.
 
-**With a cap set and no `x402Client`, an MPP challenge is held to its own
-amount and an x402-only 402 is refused.** Your payment `fetch` sends its own
-request and pays what that one asks, which the adapter cannot read. An MPP
-challenge names its amount, so a 402 that carries one (an `mppx` fetch pays
-it) is held to it: the dearest payment option the 402 names must fit the
-caps, one that cannot be priced is refused, and the amount counts against
-them. An x402-only 402 cannot be held to what your `fetch` signs, so it is
-refused before any payment is sent, with `reason: "x402-client-required"` and
-a message that says to pass `x402Client`. The default $5 ceiling counts as a
-cap: to pay through your `fetch` alone, turn the caps off
-(`maxPerCallUsd: "off"` and no `dailyLimitUsd`). A notice saying so is printed
-once per process when such a set of tools is built.
+**With `mppClient`, MPP is paid inside the same caps.** Pass an mppx client
+(`Mppx.create` from `mppx/client`) or any signer with
+`createCredential(response)`. The adapter prices the 402's MPP charge and
+checks it against what the caps leave before it hands the signer that one
+challenge, so a push-mode signer is never called over a cap, and a credential
+that names another challenge or amount is not sent.
+
+**Under a cap your payment `fetch` is never used.** Its own request draws its
+own 402, and an MPP push payment is broadcast before any header leaves, so a
+`fetch` that pays both wires could pay an MPP charge outside the caps. A 402
+with no signer for it is refused before any payment is sent, with `reason` set
+to `"x402-client-required"`, `"mpp-client-required"` or
+`"payment-client-required"` (both) and a message that names exactly what to
+pass. The default $5 ceiling counts as a cap: to pay through your `fetch`
+alone, turn the caps off (`maxPerCallUsd: "off"` and no `dailyLimitUsd`). A
+notice saying so is printed once per process when such a set of tools is built.
 
 A 2xx answer to the unpaid request (a free-mode server) is used as is and
 nothing is paid. A refusal throws an error with `code: "SPENDING_LIMIT"` and

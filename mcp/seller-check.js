@@ -55,7 +55,10 @@ export async function checkSeller({ base, host, payTo, network, fetchImpl, insta
     const labels = JSON.stringify(Object.fromEntries(Object.entries(index.body).filter(([k]) => /^routerDispatch/.test(k))));
     if (labels.includes("listed_only")) warnings.push("the router lists this seller and does not buy from it");
     if (labels.includes("category_excluded")) warnings.push("the router does not buy this seller's category");
-    const seen = index.body.payToByNetwork && typeof index.body.payToByNetwork === "object" ? index.body.payToByNetwork[network] : null;
+    // A payee the index serves visibly, else one it holds unproven in the envelope (compared only, never shown).
+    const visible = index.body.payToByNetwork && typeof index.body.payToByNetwork === "object" ? index.body.payToByNetwork[network] : null;
+    const held = Array.isArray(index.body.sellerProvided?.payees) ? index.body.sellerProvided.payees.find((p) => p && p.network === network && typeof p.payTo === "string")?.payTo : null;
+    const seen = typeof visible === "string" ? visible : held ?? null;
     if (typeof seen === "string" && !sameAddress(seen, String(payTo))) warnings.push("the payTo in this 402 differs from the one the index saw for this seller");
   }
   const word = rep.status === 200 ? rep.body?.reputation?.verdict : null;

@@ -174,7 +174,8 @@ const stored = () => (existsSync(FILE) ? JSON.parse(readFileSync(FILE, "utf8")) 
   ok(Number.isInteger(stuckFor) && stuckFor >= 2, `a transaction read is given up after ${stuckFor} scans of the same failure`);
   for (let i = 0; i < stuckFor; i++) {
     await lb.refreshSolanaLeaderboard({ listPayTos: list5, rpc: bad.fn, creditFromTx, prime: () => {}, windowHours: 168 });
-    const row = lb.getSolanaLeaderboardSnapshot({ window: "24h" }).rows.find((r) => r.payTo === P5);
+    // An unread payTo has no settled transfer, so the board serves it in the envelope (src/payee-proof.js).
+    const row = lb.getSolanaLeaderboardSnapshot({ window: "24h" }).rows.find((r) => (r.payTo ?? r.sellerProvided?.payees?.[0]?.payTo) === P5);
     if (i < stuckFor - 1) ok(row.unreadable === true && lb._stateForTest()[P5]?.lastSig === undefined, `scan ${i + 1}: the payTo is unreadable, the cursor has not moved`);
   }
   const row = lb.getSolanaLeaderboardSnapshot({ window: "24h" }).rows.find((r) => r.payTo === P5);

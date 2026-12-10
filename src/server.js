@@ -714,6 +714,7 @@ import { findTools, findRelatedSellers, markWeakMatches, markMissRows, FIND_TOP_
 import { sponsoredListingsEnabled, createSponsorStore, sponsoredEnvelope, sponsoredOptOut, sponsorableRefusal, parseCampaign, claimSponsoredFirstCall, finishSponsoredFirstCall, sponsoredReport, SPONSORED_POLICY_PATH, ADVERTISING_TERMS_PATH } from "./sponsored-listing.js";
 import { fundCampaignBudget, undoCampaignBudget, closeCampaignBudget } from "./sponsored-budget.js";
 import { domainPublishesRecord } from "./sponsored-domain.js";
+import { sponsoredPayerVerified } from "./charge-waiver.js";
 import { sponsoredPolicyPage, advertisingTermsPage } from "./sponsored-listing-copy.js";
 import { windowOf as payerOriginWindow, ourPayers, splitSalesByOrigin, MAX_DAYS as PAYER_ORIGIN_MAX_DAYS } from "./payer-origin.js";
 import { ownWalletMatch } from "./own-wallets.js";
@@ -13223,7 +13224,8 @@ if (!FREE_MODE) {
       }
       return false;
     };
-    const a = await claimSponsoredFirstCall(req, res, def, { store: sponsorStoreOf(), synthetic: isSyntheticRequest(req), calledBefore: calledTool, nonEvmPayer: nonEvmPayerFromRequest });
+    // A Tempo pull whose sender the gate did not verify claims no offer (src/charge-waiver.js).
+    const a = sponsoredPayerVerified(req) ? await claimSponsoredFirstCall(req, res, def, { store: sponsorStoreOf(), synthetic: isSyntheticRequest(req), calledBefore: calledTool, nonEvmPayer: nonEvmPayerFromRequest }) : null;
     if (a?.granted) onResponseEnd(req, res, () => { void finishSponsoredFirstCall(req, { store: sponsorStoreOf() }).catch(() => {}); });
     next();
   });

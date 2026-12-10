@@ -436,6 +436,13 @@ try {
       }
     }
   }
+  // named-entities types a person named with an institution ("Jane Smith of
+  // Stanford University"): a chain of "<given name> of" closed by an
+  // institution word, at the text cap, must answer inside the bound.
+  if (!ONLY || ONLY.has("named-entities")) {
+    const chains = { nameChain: "John of ".repeat(12498) + "University", shortNameChain: "Jo of ".repeat(16665) + "University", titleChain: "Dr John of ".repeat(9000) + "Acme Inc." };
+    for (const [pn, text] of Object.entries(chains)) jobs.push({ slug: "named-entities", pure: true, method: "POST", url: "/api/named-entities", body: JSON.stringify({ text }), label: `named-entities text ${pn}` });
+  }
   const slugs = new Set(jobs.map((j) => j.slug));
   ok(slugs.size >= (ONLY ? 1 : 100), `${jobs.length} adversarial calls across ${slugs.size} tools and skills`);
   // This shard's calls: the list above is built in a fixed order, so each
