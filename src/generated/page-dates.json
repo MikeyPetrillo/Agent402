@@ -22,7 +22,7 @@
     "src/how-to-pay.js": "2026-12-09",
     "src/human-reports-page.js": "2026-12-09",
     "src/index-tools-page.js": "2026-12-09",
-    "src/integration-pages.js": "2026-12-09",
+    "src/integration-pages.js": "2026-12-10",
     "src/learn.js": "2026-12-09",
     "src/ledger-catalog.js": "2026-12-09",
     "src/ledger-docs.js": "2026-12-09",
@@ -325,7 +325,7 @@
     "src/x402-test-page.js": "2026-12-03",
     "wiki/API-Reference.md": "2026-12-08",
     "wiki/AWS-Bedrock-AgentCore.md": "2026-12-06",
-    "wiki/Adapters.md": "2026-12-08",
+    "wiki/Adapters.md": "2026-12-10",
     "wiki/Agentic-Finance.md": "2026-11-24",
     "wiki/Algorand.md": "2026-11-23",
     "wiki/Arc.md": "2026-11-24",
@@ -557,7 +557,7 @@
     },
     "/integrations/langchain-python": {
       "published": "2026-09-24",
-      "modified": "2026-12-03"
+      "modified": "2026-12-10"
     },
     "/integrations/llamaindex": {
       "published": "2026-09-24",
@@ -593,7 +593,7 @@
     },
     "/integrations/virtuals-game-python": {
       "published": "2026-11-29",
-      "modified": "2026-12-03"
+      "modified": "2026-12-10"
     },
     "/learn/agent-payments": {
       "published": "2026-09-24",
