@@ -31,6 +31,12 @@ for (const s of ["algoplus", "goplusx", "notgopluslabs.io.example", "go plusher"
 // credit line, its index, API and settings), the bare word is not.
 for (const s of ["https://api.jup.ag/tokens/v2/search?query=x", "lite-api.jup.ag", "static.jup.ag", "Powered by Jupiter.", "Jupiter token index entry", "Jupiter's API", "the Jupiter API license", "JUPITER_API_KEY", "jupiter_ms"]) ok(re.test(s), `CONTROL: the pattern catches "${s}"`);
 for (const s of ['name: "Jupiter"', "Solana Token Due-Diligence Brief: Jupiter (JUP)", "jupiter-exchange-solana", "jup.agency.example", "notjup.ag.example", "Jupiter is a planet"]) ok(!re.test(s), `CONTROL: the pattern passes "${s}"`);
+// The third entry is a satellite source read only through Open-Meteo: its
+// model ids, its agency and satellite names and its hosts are matched.
+for (const s of ["jma_jaxa_himawari", "models=jma_jaxa_mtg_fci", "Himawari-9", "JAXA P-Tree", "https://www.eorc.jaxa.jp/ptree/", "JMA JAXA"]) ok(re.test(s), `CONTROL: the pattern catches "${s}"`);
+for (const s of ["ajaxapi", "jaxar", "eumetsat_sarah3", "noaa_goes19", "jaxaville"]) ok(!re.test(s), `CONTROL: the pattern passes "${s}"`);
+ok(B.BARRED_OPEN_METEO_MODELS.length >= 2 && B.BARRED_OPEN_METEO_MODELS.every((m) => re.test(m)) && B.BARRED_SATELLITE_DISKS.length >= 1, "the satellite entry lists its Open-Meteo models (each one the pattern catches) and its disk");
+ok(B.isBarredUpstream("https://www.eorc.jaxa.jp/ptree/") && !B.isBarredUpstream("https://jaxa.jp.example/"), "the host check reads the satellite source's hosts too");
 ok(B.isBarredUpstream("https://api.jup.ag/x") && B.isBarredUpstream("lite-api.jup.ag") && !B.isBarredUpstream("https://jup.ag.example/x"), "the host check reads the second source's hosts too");
 {
   // Each host is read as literal text: a backslash or a metacharacter in a

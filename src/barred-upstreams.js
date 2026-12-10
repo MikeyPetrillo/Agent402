@@ -28,7 +28,27 @@ export const BARRED_UPSTREAMS = Object.freeze([
     reason: "its API license bars passing on content obtained through the API and combining it with content from other sources",
     replacedBy: "src/tools/solana-pool-price.js and the chain reads in src/tools/solana-intel-kit.js (sol-token-safety, sol-token-search, sol-price, token-brief)",
   }),
+  Object.freeze({
+    name: "JAXA Himawari",
+    // The agency or the satellite as a word, any case, also inside a model
+    // id such as jma_jaxa_himawari.
+    mention: "jaxa|himawari",
+    hosts: Object.freeze(["jaxa.jp"]),
+    reason: "its operator tags the Himawari radiation data Commercial Use Not Allowed and bars redistribution",
+    replacedBy: "src/tools/satellite-sources.js (solar-history pins Open-Meteo's satellite API to the cleared EUMETSAT, DWD and NOAA sources)",
+    // The Open-Meteo satellite models that serve it: never sent. The
+    // satellite's sub-point longitude and visible disk let solar-history
+    // tell a place only it covers.
+    openMeteoModels: Object.freeze(["jma_jaxa_himawari", "jma_jaxa_mtg_fci"]),
+    disk: Object.freeze({ subLon: 140.7, maxAngleDeg: 81 }),
+  }),
 ]);
+
+/** Every Open-Meteo model id that serves a barred source. */
+export const BARRED_OPEN_METEO_MODELS = Object.freeze(BARRED_UPSTREAMS.flatMap((u) => u.openMeteoModels ?? []));
+
+/** The visible disks of the barred satellite sources. */
+export const BARRED_SATELLITE_DISKS = Object.freeze(BARRED_UPSTREAMS.filter((u) => u.disk).map((u) => u.disk));
 
 /** Every barred host, lowercase. */
 export const BARRED_UPSTREAM_HOSTS = Object.freeze(BARRED_UPSTREAMS.flatMap((u) => u.hosts.map((h) => h.toLowerCase())));

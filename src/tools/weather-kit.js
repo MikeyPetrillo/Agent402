@@ -18,6 +18,7 @@ import { safeFetch, retryTransient } from "./fetch-guard.js";
 import { markEndsAtCeiling } from "../run-ceiling.js";
 import { OPEN_METEO_ATTRIBUTION, ATTRIBUTIONS, CAMS_CREDIT, C3S_CREDIT, GEONAMES_ATTRIBUTION, openMeteoLicensed } from "../data-attribution.js";
 import { redactSecrets } from "./redact.js";
+import { satelliteModelsCleared } from "./satellite-sources.js";
 import { markResaleCleared } from "../resale-terms.js";
 
 export function bad(message, statusCode = 400) {
@@ -60,6 +61,12 @@ export function openMeteoRequest(api, path, params, env = process.env) {
   const publicHost = spec.host;
   const key = spec.keyed ? openMeteoKey(env) : "";
   const q = new URLSearchParams(params);
+  // A satellite read names its sources, each a cleared one: with no models,
+  // or any other, Open-Meteo would pick per place, and over part of the
+  // globe it picks a barred source (src/tools/satellite-sources.js).
+  if (api === "satellite" && !(q.getAll("models").length === 1 && satelliteModelsCleared(q.get("models")))) {
+    throw new Error("a satellite read must pin cleared models (src/tools/satellite-sources.js)");
+  }
   if (key) q.set("apikey", key);
   const host = key ? `customer-${publicHost}` : publicHost;
   return { api, url: `https://${host}${path}?${q}`, host, publicHost, keyed: Boolean(key) };

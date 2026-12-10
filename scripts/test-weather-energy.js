@@ -14,6 +14,9 @@
 //      scales the anomaly; empty periods are dropped.
 //   5. solar-forecast and solar-history: irradiation is the sum of hourly
 //      W/m² by day or month; energy = kWh/m² x kW x performance ratio.
+//      solar-history pins cleared satellite models on every read; a place
+//      only a barred source covers is answered with no read (CONTROL: a
+//      place in the Americas is read).
 //   6. wind-power-forecast: the generic curve (zero outside cut-in and
 //      cut-out, cubic between cut-in and rated, full to cut-out).
 //   7. Bad input is a 400 before any read; every tool is wallet-only, declares
@@ -193,6 +196,46 @@ const dates = (start, n) => Array.from({ length: n }, (_, k) => day(Date.parse(`
   ok(h.best.month === "2026-12" && h.totals.yieldKwhPerKwp === 6, "solar-history: yield per kW peak with the default 0.8 ratio");
   const e = await errOf(() => tool("solar-history").handler({ lat: 1, lon: 1, start: "1982-12-31", end: "1983-01-02" }));
   ok(e?.statusCode === 400 && /"start"/.test(e.message), "solar-history: a start before 1983 is a 400");
+
+  // Pinned sources (src/tools/satellite-sources.js): every satellite read
+  // names its models, each a cleared one, nearest satellite first; a place
+  // only a barred source covers is answered with no read; a place in the
+  // Americas reads the NOAA source alone.
+  const S = await import("../src/tools/satellite-sources.js");
+  const { BARRED_OPEN_METEO_MODELS } = await import("../src/barred-upstreams.js");
+  const { openMeteoRequest } = await import("../src/tools/weather-kit.js");
+  const sent = (f) => new URL(f).searchParams.get("models");
+  const pinned = sent(fetched.find((f) => new URL(f).host === "satellite-api.open-meteo.com"));
+  ok(typeof pinned === "string" && pinned.split(",")[0] === "eumetsat_sarah3" && pinned.split(",").every((m) => S.CLEARED_SATELLITE_MODELS.includes(m)) && !pinned.split(",").some((m) => BARRED_OPEN_METEO_MODELS.includes(m)), `solar-history: a Madrid read pins cleared models, the climate record first (${pinned})`);
+  ok(BARRED_OPEN_METEO_MODELS.length >= 1 && BARRED_OPEN_METEO_MODELS.every((m) => !S.CLEARED_SATELLITE_MODELS.includes(m)), "no barred satellite model is on the cleared list");
+  fetched.length = 0;
+  const tokyo = await tool("solar-history").handler({ lat: 35.68, lon: 139.69, start: "2025-06-01", end: "2025-06-30" });
+  ok(fetched.length === 0, "solar-history: a place only a barred satellite covers makes no read");
+  ok(tokyo.found === false && tokyo.totals === null && Array.isArray(tokyo.months) && tokyo.months.length === 0 && tokyo.best === null && tokyo.worst === null && tokyo.source === null && /do not allow commercial use/.test(tokyo.sourceNotCleared) && tokyo.lat === 35.68 && tokyo.start === "2025-06-01", "solar-history: it answers the same shape with null fields and a sourceNotCleared reason");
+  for (const [lat, lon, name] of [[-33.87, 151.21, "Sydney"], [61.2, -149.9, "Anchorage"], [21.3, -157.85, "Honolulu"]]) {
+    fetched.length = 0;
+    const out = await tool("solar-history").handler({ lat, lon, start: "2025-06-01", end: "2025-06-30" });
+    ok(fetched.length === 0 && typeof out.sourceNotCleared === "string", `solar-history: ${name} makes no read`);
+  }
+  fetched.length = 0;
+  const polar = await tool("solar-history").handler({ lat: -85, lon: 0, start: "2025-06-01", end: "2025-06-30" });
+  ok(fetched.length === 0 && /No satellite record/.test(polar.sourceNotCleared), "solar-history: a place no satellite sees makes no read and says so");
+  // CONTROL: a place in the Americas is read, from the NOAA source alone.
+  const tz = [...Array.from({ length: 24 }, (_, k) => `2025-06-01T${String(k).padStart(2, "0")}:00`)];
+  reply = () => json({ hourly: { time: tz, global_tilted_irradiance: tz.map((_, k) => (k >= 6 && k < 18 ? 500 : null)), is_day: tz.map((_, k) => (k >= 6 && k < 18 ? 1 : 0)) } });
+  fetched.length = 0;
+  const phx = await tool("solar-history").handler({ lat: 33.45, lon: -112.07, start: "2025-06-01", end: "2025-06-01" });
+  ok(fetched.length === 1 && sent(fetched[0]) === "noaa_goes19" && new URL(fetched[0]).searchParams.get("hourly") === "global_tilted_irradiance,is_day", "solar-history CONTROL: a Phoenix read is made, pinned to the NOAA source");
+  ok(phx.found !== false && phx.months.length === 1 && phx.months[0].irradiationKwhM2 === 6 && phx.totals.hoursMissing === 0 && /NOAA GOES-19/.test(phx.credit), "solar-history CONTROL: it answers the month, night hours read as zero, credited to its source");
+  // Several sources: an hour is taken from the first that has it.
+  const two = S.mergeSatelliteHours({ time: ["2025-06-01T11:00", "2025-06-01T12:00", "2025-06-01T23:00"], global_tilted_irradiance_eumetsat_sarah3: [null, 700, null], global_tilted_irradiance_eumetsat_lsa_saf_msg: [600, 650, null], is_day_eumetsat_sarah3: [1, 1, 0] }, S.satelliteSourcesFor(40.42, -3.7));
+  ok(JSON.stringify(two.values) === "[600,700,0]" && two.used.map((s) => s.model).join() === "eumetsat_sarah3,eumetsat_lsa_saf_msg", "satellite merge: the first source with the hour answers it; a night hour on an answered day is zero; each source used is credited");
+  const empty = S.mergeSatelliteHours({ time: ["2024-06-01T00:00", "2024-06-01T12:00"], global_tilted_irradiance: [null, null], is_day: [0, 1] }, S.satelliteSourcesFor(33.45, -112.07));
+  ok(JSON.stringify(empty.values) === "[null,null]" && empty.used.length === 0, "satellite merge: a day no source answered stays missing, nights included");
+  // The request builder refuses a satellite read that does not pin cleared models.
+  const refused = (p) => { try { openMeteoRequest("satellite", "/v1/archive", p); return false; } catch { return true; } };
+  ok(refused({ latitude: 1, longitude: 1 }) && refused({ latitude: 1, longitude: 1, models: "satellite_radiation_seamless" }) && refused({ latitude: 1, longitude: 1, models: `eumetsat_sarah3,${BARRED_OPEN_METEO_MODELS[0]}` }) && refused({ latitude: 1, longitude: 1, models: "" }), "the request builder refuses a satellite read with no models, the seamless pick or a barred model");
+  ok(!refused({ latitude: 1, longitude: 1, models: "eumetsat_sarah3,noaa_goes19" }), "CONTROL: the request builder builds a read pinned to cleared models");
 }
 
 // ---------------------------------------------------------------------------
