@@ -45,7 +45,7 @@ import {
 import { buyMcpListing, askMcpOffer, signedPaymentProblems, X402_PAYMENT_META, X402_PAYMENT_RESPONSE_META } from "./lib/mcp-x402-client.js";
 import { staleCandidates, buyMcpListings, buildPayClient, signedSpendBudget } from "./refresh-bazaar.js";
 import { decide, issueBody, mcpIssueBody, ISSUE_TITLE, MCP_ISSUE_TITLE, issueListedKeys, logLines, listingKeyOnHost, mcpCatalogRows, readListing, run as runPresence } from "./bazaar-presence.js";
-import { run as planRun, mcpPassRoutes, presenceCheckMicros } from "./keepalive-plan.js";
+import { run as planRun, mcpPassRoutes, presenceCheckMicros, repeatUseCheckMicros } from "./keepalive-plan.js";
 import { aboveCeilingRoutes, passMicros, burnerLowWaterUsd, microsToUsd } from "./lib/keepalive-plan.js";
 import { runMcpValidation, mcpListingOfferProblems } from "./bazaar-validate.js";
 import { decide as decideIssue, issueBody as issueOf, recordedSlugs } from "./mcp-listings-issue.js";
@@ -491,20 +491,26 @@ const offerFor = (toolName, micros, over = {}) => ({
   const tail = microsToUsd(passMicros(aboveCeilingRoutes(PRICING)));
   // One presence check's most counts whatever the switch says (its MCP buy runs on every check).
   const presence = microsToUsd(presenceCheckMicros(PRICING, {}));
+  // The daily repeat-use check's run cap is counted whatever the MCP switch says.
+  const repeatUse = microsToUsd(repeatUseCheckMicros({}));
   const lowOff = [];
   await planRun(["low-water"], { env: {}, log: (l) => lowOff.push(l), err: () => {}, fetchPricing });
   const lowOff2 = [];
   await planRun(["low-water"], { env: { BAZAAR_MCP_KEEPALIVE: "off" }, log: (l) => lowOff2.push(l), err: () => {}, fetchPricing });
-  ok(Number(lowOff[0]) === burnerLowWaterUsd(tail + presence) && lowOff2[0] === lowOff[0] && /BAZAAR_MCP_KEEPALIVE: \$\{\{ vars\.BAZAAR_MCP_KEEPALIVE \}\}/.test(read(".github/workflows/heartbeat.yml")), `with the scheduled pass off, the figure counts no MCP listings pass, and the heartbeat hands the switch to the plan (${lowOff[0]})`);
-  ok(Number(low[0]) === burnerLowWaterUsd(tail + 0.112 + presence) && tail === 0.85, `the burner low-water figure covers one pass above the ceiling and one MCP listings pass (${low[0]})`);
+  ok(Number(lowOff[0]) === burnerLowWaterUsd(tail + presence + repeatUse) && lowOff2[0] === lowOff[0] && /BAZAAR_MCP_KEEPALIVE: \$\{\{ vars\.BAZAAR_MCP_KEEPALIVE \}\}/.test(read(".github/workflows/heartbeat.yml")), `with the scheduled pass off, the figure counts no MCP listings pass, and the heartbeat hands the switch to the plan (${lowOff[0]})`);
+  ok(Number(low[0]) === burnerLowWaterUsd(tail + 0.112 + presence + repeatUse) && tail === 0.85 && repeatUse > 0, `the burner low-water figure covers one pass above the ceiling and one MCP listings pass (${low[0]})`);
   const big = { endpoints: [...PRICING.endpoints.filter((e) => e.slug !== "weather-current"), { slug: "weather-current", method: "GET", path: "/api/weather-current", price: "$19.50" }, { slug: "pack", method: "POST", path: "/api/pack", price: "$0.60" }] };
   const lowBig = [];
   await planRun(["low-water"], { env: { BAZAAR_MCP_KEEPALIVE: "on" }, log: (l) => lowBig.push(l), err: () => {}, fetchPricing: async () => big });
-  const tailBig = microsToUsd(passMicros(aboveCeilingRoutes(big))) + microsToUsd(presenceCheckMicros(big, {}));
+  const tailBig = microsToUsd(passMicros(aboveCeilingRoutes(big))) + microsToUsd(presenceCheckMicros(big, {})) + repeatUse;
   ok(Number(lowBig[0]) === burnerLowWaterUsd(tailBig + microsToUsd(passMicros(mcpPassRoutes(big)))) && Number(lowBig[0]) > burnerLowWaterUsd(tailBig), `a dearer MCP pass raises the figure (${lowBig[0]} over ${burnerLowWaterUsd(tailBig)})`);
   const lowBigOff = [];
   await planRun(["low-water"], { env: { BAZAAR_MCP_KEEPALIVE: "" }, log: (l) => lowBigOff.push(l), err: () => {}, fetchPricing: async () => big });
   ok(Number(lowBigOff[0]) === burnerLowWaterUsd(tailBig) && Number(lowBigOff[0]) < Number(lowBig[0]), `and with the scheduled pass off that dearer MCP pass is not counted (${lowBigOff[0]} under ${lowBig[0]})`);
+  // Control: with the MCP pass off, a dearer repeat-use run cap still raises the figure.
+  const lowRepeat = [];
+  await planRun(["low-water"], { env: { BAZAAR_MCP_KEEPALIVE: "", REPEAT_USE_CHECK_MAX_USD: "9" }, log: (l) => lowRepeat.push(l), err: () => {}, fetchPricing: async () => big });
+  ok(Number(lowRepeat[0]) === burnerLowWaterUsd(tailBig - repeatUse + 9) && Number(lowRepeat[0]) > Number(lowBigOff[0]), `and the repeat-use run cap is counted with the MCP pass off (${lowRepeat[0]} over ${lowBigOff[0]})`);
 }
 
 // ---- the script, as a process ----------------------------------------------------------
