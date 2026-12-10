@@ -754,12 +754,28 @@ export function signedInInstructions(baseUrl, { has = () => true, balanceTool = 
 // `cardConnector`: the hosted connector passes creditsConnectorOn() (credits on
 // sale and the connector sign-in on), and the instructions then name the card
 // path beside the wallet; the stdio package passes nothing.
-export function mcpInitializeInstructions(baseUrl, { decide = false, mpp = false, x402 = false, mppOffered = true, receipts = true, demand = true, stock = stockQuoteEnabled(), cardConnector = false, card = true } = {}) {
+/** The task table (src/task-table.js) as the connector's lines: a flagship
+ *  row by its listed tool name, any other by catalog.call with its slug, each
+ *  with the price the HTTP row derived from the catalog. */
+export function connectorTaskLines(rows) {
+  const out = [];
+  for (const r of rows || []) {
+    const name = FLAGSHIP_MCP_NAMES[r.slug];
+    out.push(`- ${r.task}: ${name || `catalog.call ${r.slug}`} (${r.price})`);
+  }
+  if (out.length) out.push("- find any other tool: catalog.find (free)");
+  return out;
+}
+
+export function mcpInitializeInstructions(baseUrl, { decide = false, mpp = false, x402 = false, mppOffered = true, receipts = true, demand = true, stock = stockQuoteEnabled(), cardConnector = false, card = true, tasks = [] } = {}) {
   const install = mcpInstallHints(baseUrl);
   const hosted = install.hostedUrl;
   return [
     `${frontDoorLead({ card, mpp: mppOffered })} ${leadSentence({ mpp: mppOffered, receipts })} ${SUPPORT_LINE} Per-call tools and metered models, paid in USDC, or free through proof-of-work for the pure-CPU tools; the applied layer of Agentic Finance.`,
     // market.quote only while a stock provider is active (it is listed then).
+    // The task table under the lead (the hosted connector passes it from the
+    // catalog; the stdio package keeps its own copy of these lines).
+    ...(tasks.length ? ["I need to:", ...connectorTaskLines(tasks)] : []),
     `Flagship tools: pdf.markdown (PDF to markdown), macro.series (US economic series), weather.current (current weather anywhere), browser.render, ${stock ? "market.quote, " : ""}audio.transcribe, memory.read, memory.write.`,
     "Long tail: catalog.search lists tools by keyword, catalog.find returns the best match with its input schema and price, catalog.call runs a tool by slug.",
     // Only where the decide tools are listed: an instruction must never name a

@@ -1,5 +1,5 @@
 // Operator reads: the returning-wallet price, Tempo gas sponsorship, sales by
-// payer origin, router calls, judge timing, tool failures, onchain-sql
+// payer origin, the buyer split, router calls, judge timing, tool failures, onchain-sql
 // queries, discovery refusals, people-data delivery bars, the direct upstream
 // and the tweet queue.
 //
@@ -24,7 +24,8 @@ import { openAiUpstreamReport } from "../tools/openai-upstream.js";
 import { returningWalletStatus } from "../returning-wallet.js";
 import { peopleDeliveryReport, unbarSellerForPeopleData } from "../router-people-delivery.js";
 import { MAX_DAYS as ROUTER_CALLS_MAX_DAYS, routerCallStore, routerCallsReport, windowOf as routerCallsWindow } from "../router-calls.js";
-import { externalReturnRateAsync, salesLedgerReady, x402SalesWindow } from "../sales-ledger.js";
+import { externalReturnRateAsync, salesLedgerReady, x402SalesWindow, x402SalesSlugWindow } from "../sales-ledger.js";
+import { buyerSplitReport } from "../buyer-split.js";
 import { sqlQueryStatsReport } from "../sql-query-stats.js";
 import { tempoGasSponsorshipReport } from "../tempo-charge-sponsor.js";
 import { toolFailureMonitor } from "../tool-failure-monitor.js";
@@ -85,6 +86,21 @@ app.get("/__operator/sales-by-payer-origin.json", async (req, res) => {
   const ours = await ourPayers(rows.map((r) => r.payer), (p) => ownWalletMatch(p)).catch(() => null);
   if (!ours) return res.status(503).json({ error: "the internal wallet lists could not be read; no sale is classified" });
   res.json(splitSalesByOrigin(rows, ours, w));
+});
+// The buyer split over ?days= (default 30, at most 90; src/buyer-split.js):
+// our own wallets, single-call and repeat outside payers, and the 7-day
+// return per tool. Counts only, read-only; a 503 while the internal wallet
+// lists cannot be read (never a guess).
+app.get("/__operator/buyer-split.json", async (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  res.set("Cache-Control", "private, no-store");
+  let w;
+  try { w = payerOriginWindow({ days: req.query?.days ?? 30 }); } catch { return res.status(400).json({ error: `days must be a whole number from 1 to ${PAYER_ORIGIN_MAX_DAYS}` }); }
+  try { await salesLedgerReady(); } catch { /* read what is loaded */ }
+  const rows = x402SalesSlugWindow(w.fromMs, w.toMs);
+  const ours = await ourPayers(rows.map((r) => r.payer), (p) => ownWalletMatch(p)).catch(() => null);
+  if (!ours) return res.status(503).json({ error: "the internal wallet lists could not be read; no sale is classified" });
+  res.json(buyerSplitReport(rows, ours, w));
 });
 // Each paid router call over ?days= (default 30, at most 90): what it was
 // charged and by whom (ours or outside, the payer truncated), what the run

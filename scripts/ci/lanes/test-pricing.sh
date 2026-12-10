@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (110 scripts, one process each)
+# @step 1: Offline suites (112 scripts, one process each)
 # Moved here from test-unit-a (2026-08-25 rebalance): the pricing lane was
 # one 4.5-minute test; with that test bounded (see countTokensBounded in
 # llm-gateway-kit.js) it had four minutes of headroom.
@@ -55,6 +55,8 @@ t node scripts/test-price-from-catalog.js
 t node scripts/test-payment-required-compact.js
 # The three-line front door leads /llms.txt, /agents.md, the MCP server.describe answer and the unpaid 402 body; /llms.txt keeps one clause per machine surface and stays under 16,384 bytes on a boot with production's switches
 t node scripts/test-front-door.js
+t node scripts/test-discovery-guidance.js
+t node scripts/test-hero-descriptions.js
 # HEAD paywall bypass closed (HEAD on paid GET routes 402s with challenges + empty body; free surfaces untouched - offline)
 t node scripts/test-head-paywall.js
 # Anthropic SDK base-URL alias (/v1/<tier>/v1/messages) + 1 MB body limit on the metered routes (boots a paid server, offline)

@@ -53,6 +53,16 @@ export const PHRASE_ALIASES = Object.freeze({
   // A summary of the whole crypto market is crypto-global's structure read
   // (dominance, breadth, turnover, regime flags). Phrased whole only: "stock
   // market overview" and "market summary" keep their own reading.
+  // The marketplace search queries the hero tools did not come back for
+  // (src/hero-descriptions.js), phrased whole: a page read as markdown is
+  // extract's, the model gateway's default is the metered route, a
+  // wallet's holdings across chains are wallet-positions' and the weather
+  // now is weather-current's ("current weather" is left out: the two words
+  // apart are another job). One word of a phrase earns nothing.
+  "extract": Object.freeze(["scrape-url", "scrape-webpage", "url-markdown", "webpage-markdown"]),
+  "v1-chat-metered": Object.freeze(["llm-chat-completion", "llm-chat", "chat-completion-api"]),
+  "wallet-positions": Object.freeze(["wallet-portfolio", "evm-wallet-portfolio"]),
+  "weather-current": Object.freeze(["weather-now", "weather-right-now"]),
   "crypto-global": Object.freeze(["crypto-market-summary", "crypto-market-overview", "crypto-market-intelligence"]),
   "market-calendar": Object.freeze(["market-holiday-calendar", "exchange-holiday-calendar", "trading-holiday-calendar", "nyse-holiday-calendar", "lse-holiday-calendar", "xetra-holiday-calendar", "jpx-holiday-calendar", "hkex-holiday-calendar",
     // Whether a venue is open now, and its hours, is the same calendar's read.

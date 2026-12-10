@@ -1,0 +1,92 @@
+# Records where our routes come back in the Bazaar's search for eighteen
+# fixed buyer queries, every week (scripts/bazaar-rank-record.js). The
+# presence check (bazaar-rank.yml) asks only whether a route of ours comes
+# back; this one keeps the positions, privately. The positions are sealed with
+# the Actions secret BAZAAR_RANK_RECORD_KEY, kept between runs in the cache
+# and as a 90-day artifact the operator opens locally; never printed, never
+# in an issue. With no secret nothing is kept or compared and nothing pages.
+# A drop against the kept record opens one issue with fixed text (the run
+# link only); a measured run with no drop closes it.
+name: Listing rank record (weekly)
+
+on:
+  schedule:
+    - cron: "53 7 * * 1" # Mondays 07:53 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: listing-rank-record
+  cancel-in-progress: false
+
+jobs:
+  record:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      TITLE: "Scheduled check needs review: listing-rank-drop"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: main
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Restore the sealed record of the last run
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .rank-record
+          key: listing-rank-record-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: listing-rank-record-
+      - name: Read the ranks (reads only, pays nothing)
+        id: record
+        env:
+          BAZAAR_RANK_RECORD_KEY: ${{ secrets.BAZAAR_RANK_RECORD_KEY }}
+        run: |
+          mkdir -p .rank-record
+          node scripts/bazaar-rank-record.js --prev .rank-record/record.enc --out out
+          if [ -f out/record.enc ]; then cp out/record.enc .rank-record/record.enc; fi
+          cat out/coverage.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the sealed record for the next run
+        if: always() && steps.record.outcome == 'success' && hashFiles('out/record.enc') != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .rank-record
+          key: listing-rank-record-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Keep the sealed record as an artifact
+        if: always() && steps.record.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: listing-rank-record
+          path: out/record.enc
+          retention-days: 90
+          if-no-files-found: ignore
+      # An open issue this check filed under a previous title gets the current
+      # one, so the lookup below finds it (scripts/adopt-issue-titles.js).
+      - name: Adopt an open issue filed under a previous title
+        continue-on-error: true
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/adopt-issue-titles.js
+      - name: Open or close the one issue
+        if: steps.record.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          STATUS=$(cat out/status.txt)
+          DROP=$(cat out/drop.txt)
+          OPEN=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$TITLE\"" --json number,title,author --jq '[.[] | select(.title == env.TITLE) | select((.author.login // "" | ascii_downcase) as $a | $a == "github-actions[bot]" or $a == "app/github-actions")][0].number // empty')
+          if [ "$STATUS" = "measured" ] && [ "$DROP" = "drop" ]; then
+            if [ -n "$OPEN" ]; then
+              gh issue comment "$OPEN" --repo "$GITHUB_REPOSITORY" --body "Still needs review at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            else
+              node scripts/check-issue.js --title "$TITLE"
+            fi
+          elif [ "$STATUS" = "measured" ] && [ "$DROP" = "none" ] && [ -n "$OPEN" ]; then
+            gh issue close "$OPEN" --repo "$GITHUB_REPOSITORY" --comment "Closed by the scheduled check at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          fi

@@ -53,6 +53,7 @@ const ALLOW = [
   ["scripts/tempo-subscription-canary.js", "attempt <= 3", RETRY],
   ["scripts/tempo-subscription-canary.js", "attempt <= 5", RETRY],
   ["scripts/tempo-volume.js", "i < COUNT", "sends COUNT paid calls one after another; the loop is the volume, not a wait"],
+  ["scripts/test-free-tool-bounds.js", "attempt < 5; attempt++) {", "renders a CPU-heavy markdown body up to five times; each turn is a whole judged run (a 200 ends it, a run stopped by its wall deadline is recorded with its worker CPU), not a pause counted toward an outcome"],
   ["scripts/tweet.js", "n < 60", "polls the media API at the interval it names (check_after_secs); the count bounds reads of that API"],
   // Quiet periods: each follows an outcome wait and confirms nothing more happens.
   ["scripts/test-attest-queued-sale-pg.js", "i < 50 && !settled", QUIET + "; the queued sale must not answer while its insert waits"],
