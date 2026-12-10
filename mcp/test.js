@@ -81,6 +81,8 @@ await import("./test-pay-any.js");
 // 0-upto) the x402 upto scheme: signed for the ceiling, caps held against it,
 // booked at the settled amount; an unsignable scheme said in words (./test-upto.js).
 await import("./test-upto.js");
+// 0-session) pay.fetch pays MPP sessions: open, vouchers, close, under the caps (./test-mpp-session.js).
+await import("./test-mpp-session.js");
 // 0-mpp) pay.fetch pays MPP Tempo charges, card charges through Link (opt-in), and links funding when short (./test-pay-mpp.js).
 await import("./test-pay-mpp.js");
 // 0-bundle) the one-click desktop bundle and its manifest (./test-bundle.js).

@@ -201,7 +201,7 @@ routes.set("/card", { challenges: [cardCh()] });
   const p = payer();
   const n = minted.length;
   const s = await p.payFetch({ url: `${SELLER}/session` });
-  ok(s.status === "refused" && s.reason === "mpp-session" && /never opens a session/.test(s.message), `an MPP session is refused with its reason (${s.message})`);
+  ok(s.status === "refused" && s.reason === "mpp-session" && /Not opened: this pay\.fetch has no session signer\. Nothing was signed\./.test(s.message), `an MPP session is refused with its reason (${s.message})`);
   const e = await p.payFetch({ url: `${SELLER}/eur` });
   ok(e.status === "refused" && e.reason === "mpp-unpayable", `a Tempo charge in another token is refused (${e.reason})`);
   const c = await p.payFetch({ url: `${SELLER}/card` });

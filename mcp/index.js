@@ -35,6 +35,8 @@
 //   AGENT402_OUTSIDE_MAX_PER_CALL / _PER_DAY / _PER_SELLER_DAY / AGENT402_OUTSIDE_AUTO_USD
 //                         caps for pay.fetch's payments to outside sellers (./outside-caps.js;
 //                         defaults $0.50, $5, $2, and pay without asking below $0.05, known sellers only)
+//   AGENT402_OUTSIDE_SESSIONS  when pay.fetch opens an MPP session (./mpp-session-pay.js): "only"
+//                         (default), "prefer" or "off"; AGENT402_TEMPO_RPC_URL names the Tempo RPC
 //   AGENT402_ALLOW_PRIVATE_URLS  "1" lets pay.fetch reach a private or loopback address
 //   AGENT402_LINK_PAY     "on" lets pay.fetch pay an MPP card seller through your own Link CLI session
 //                         (./link-pay.js; you approve each payment in Link); AGENT402_LINK_CLI names the CLI
@@ -45,6 +47,7 @@ import { readFileSync } from "node:fs";
 import { format } from "node:util";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { quoteOf, guardSigning, signedExpirySeconds, MAX_VALIDITY_SECONDS, knownAsset } from "./known-assets.js";
+import { sessionMode as sessionModeOf } from "./mpp-session-pay.js";
 import { exactBeforeUpto, unpayableSchemes, uptoSettledUsd, uptoClientOf, permit2ApprovalMissing, signedSchemes } from "./x402-schemes.js";
 import { parseNetworkPrefs, withNetworkPreference, distrustFetch } from "./networks.js";
 import { fetchDiscovery, discoveryFailure, getDiscoveryJson } from "./discovery.js";
@@ -135,6 +138,7 @@ Environment (all optional):
   AGENT402_OUTSIDE_MAX_PER_CALL, AGENT402_OUTSIDE_MAX_PER_DAY,
   AGENT402_OUTSIDE_MAX_PER_SELLER_DAY, AGENT402_OUTSIDE_AUTO_USD
                             caps on pay.fetch payments to outside sellers
+  AGENT402_OUTSIDE_SESSIONS only (default), prefer or off: when pay.fetch opens an MPP session
   AGENT402_LINK_PAY         on: pay.fetch may pay card sellers through your own Link CLI
   AGENT402_TELEMETRY        off: no anonymous install id
   AGENT402_URL              target service (default https://agent402.tools)
@@ -439,8 +443,19 @@ const PAY_ANY = createPayAny({
     if (!(usd <= allowance + 1e-9)) return { allowance, release: null };
     const entry = { usd };
     pendingSpend.add(entry);
-    return { allowance, release: () => { pendingSpend.delete(entry); } };
+    // shrink(): a session call served from a held deposit leaves the hold as
+    // it is booked spent (onSpent), so the two never count it twice.
+    return { allowance, release: () => { pendingSpend.delete(entry); }, shrink: (by) => { entry.usd = Math.max(0, Number((entry.usd - by).toFixed(9))); } };
   },
+  // The per-call cap a session voucher is held to (its deposit is already
+  // held against the budget and the daily caps).
+  perCallCap: () => MAX_PER_CALL,
+  // MPP sessions (./mpp-session-pay.js): the same EVM key, the Tempo RPC an
+  // opening transaction is built against, and how a session offer is used.
+  sessions: AGENT_KEY ? {
+    account: async () => { const { privateKeyToAccount } = await import("viem/accounts"); return evmAccount(privateKeyToAccount); },
+    rpcUrl: String(process.env.AGENT402_TEMPO_RPC_URL || "").trim() || null,
+  } : null,
   onSpent: (usd) => addSpent(usd),
   onHeld: (usd, untilMs) => holdPayment(usd, untilMs ? untilMs + HOLD_SLACK_MS : Infinity),
 });
@@ -1752,7 +1767,7 @@ server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) =
         // none of them is marked payableHere: false.
         x402Schemes: signedSchemes(WALLETS),
         caps: capsReport(),
-        outsideSellers: { tool: PAY_MCP_NAMES.fetch, caps: OUTSIDE_CAPS.status(), note: "pay.fetch pays an outside x402 seller, or an MPP seller's Tempo charge, directly from this computer's wallet; Agent402 is not a party to that sale and holds no funds. A credits key never pays an outside seller.", cardThroughLink: linkPayEnabled(process.env) ? "on: a card seller is paid through your own Link account, approved in Link" : "off (AGENT402_LINK_PAY=on turns it on)" },
+        outsideSellers: { tool: PAY_MCP_NAMES.fetch, caps: OUTSIDE_CAPS.status(), note: "pay.fetch pays an outside x402 seller, or an MPP seller's Tempo charge or session, directly from this computer's wallet; Agent402 is not a party to that sale and holds no funds. A session deposit sits in the channel escrow, is held against these caps while the channel is open, and its unspent part returns to the wallet when the channel closes. A credits key never pays an outside seller.", mppSessions: !AGENT_KEY ? "off (no EVM wallet)" : sessionModeOf(process.env) === "off" ? "off (AGENT402_OUTSIDE_SESSIONS=off)" : sessionModeOf(process.env) === "prefer" ? "on: a session is opened whenever a seller offers one" : "on as a fallback: a session is opened when the 402 offers nothing else this wallet pays, and an open channel is reused", cardThroughLink: linkPayEnabled(process.env) ? "on: a card seller is paid through your own Link account, approved in Link" : "off (AGENT402_LINK_PAY=on turns it on)" },
         solanaWallet: solanaAddress,
         network: pricingInfo?.payment?.network ?? "base",
         networks: pricingInfo?.payment?.networks ?? undefined,
@@ -2046,3 +2061,9 @@ log(`catalog: ${catalog.size} tools from ${BASE}; ${curated.length} first-class,
 }
 
 await server.connect(new StdioServerTransport());
+// When the client goes away, open MPP session channels are closed, so their
+// unspent deposits return to the wallet (bounded: at most 15 seconds).
+process.stdin.once("end", () => {
+  const stop = setTimeout(() => {}, 15_000);
+  PAY_ANY.closeSessions().catch(() => {}).finally(() => clearTimeout(stop));
+});

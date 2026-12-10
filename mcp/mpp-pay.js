@@ -13,8 +13,8 @@
 //                  only when the user turned that on (./link-pay.js): an integer
 //                  amount of US cents, currency usd, the seller's Stripe profile
 //                  in methodDetails.networkId.
-//   */session      never paid: a session deposits funds in a channel that stays
-//                  open across calls, which pay.fetch does not hold.
+//   tempo/session  paid through ./mpp-session-pay.js: a channel opened with a
+//                  deposit the caps hold, a voucher per call, and a close.
 //
 // Every value read here is a number, an address or an identifier of a fixed
 // shape; no text the seller wrote is passed on.

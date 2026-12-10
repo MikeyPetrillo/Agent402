@@ -13,7 +13,8 @@
 // approvals, the price held against the challenge's own amount; and, only when
 // the user turned it on (AGENT402_LINK_PAY=on), a stripe/charge by card
 // through the user's own Link session (./link-pay.js), approved in Link's own
-// app. An MPP session (a channel deposit) is never paid. When a payment fails
+// app. An MPP session is paid through a channel opened with a deposit the caps
+// hold, one voucher per call, and a close (./mpp-session-pay.js, paySession). When a payment fails
 // because the wallet is short, the answer carries a one-time link to buy USDC
 // for this wallet's address, if the Agent402 service offers one.
 //
@@ -52,7 +53,8 @@ import { checkSeller } from "./seller-check.js";
 import { appendReceipt, readReceipts, loggedPath } from "./receipt-log.js";
 import { installId } from "./install-id.js";
 import { LINK_ENV } from "./link-pay.js";
-import { readMppChallenges, isSession, tempoOption, cardOption, tempoCredentialProblem, mppReceiptOf, CARD_NETWORK } from "./mpp-pay.js";
+import { readMppChallenges, isSession, tempoOption, cardOption, tempoCredentialProblem, mppReceiptOf, CARD_NETWORK, TEMPO_CAIP2 } from "./mpp-pay.js";
+import { sessionOption, sessionChallengeProblem, sessionMode, canonicalEscrow, depositFor, sessionClient, credentialProblem, toUsd, toRaw, SESSION_LIFETIME_MS, SESSION_IDLE_MS, SESSION_MODE_ENV } from "./mpp-session-pay.js";
 
 export const QUOTE_TTL_MS = 120_000;
 export const ANSWER_MAX_BYTES = 1_000_000;
@@ -333,14 +335,23 @@ export function createPayAny(d) {
   const checkView = (check) => ({ indexed: check.indexed, verdict: check.verdict, sanctionsScreen: check.screen, known: check.known, warnings: check.warnings });
 
   /** Which offer to pay, or a refusal: x402 first, then a Tempo charge, then
-   *  (only when the user turned Link on) a card charge. */
-  function chooseOption(offer, mpp) {
+   *  (only when the user turned Link on) a card charge, then an MPP session.
+   *  A session goes first when a channel to this origin is open and can take
+   *  the call, or when AGENT402_OUTSIDE_SESSIONS=prefer. */
+  function chooseOption(offer, mpp, origin = null, escrow = null) {
+    const mode = sessionMode(env);
+    const sessions = d.sessions && d.wallets.evm && mode !== "off" && escrow ? mpp.map((c) => sessionOption(c, escrow)).filter(Boolean).sort((a, b) => a.usd - b.usd) : [];
+    const open = origin ? channels.get(origin) : null;
+    const reusable = open && !open.closing ? sessions.find((o) => sameSessionTerms(open, o)) : null;
+    if (reusable) return { chosen: reusable };
+    if (sessions.length && mode === "prefer") return { chosen: sessions[0] };
     const x402 = offer ? payable(offer) : [];
     if (x402.length) return { chosen: x402[0] };
     const tempo = d.wallets.evm ? mpp.map(tempoOption).filter(Boolean).sort((a, b) => a.usd - b.usd) : [];
     if (tempo.length) return { chosen: tempo[0] };
     const card = d.link ? mpp.map(cardOption).filter(Boolean).sort((a, b) => a.usd - b.usd) : [];
     if (card.length) return { chosen: card[0] };
+    if (sessions.length) return { chosen: sessions[0] };
     if (offer) {
       // A 402 whose schemes this package does not sign says so in words, never as a wallet problem.
       const why = unpayableSchemes(offer.paymentRequired.accepts.map((a) => (a && typeof a === "object" ? { ...a, network: caipOf(a.network) } : a)), d.wallets, { version: d.version || "" });
@@ -351,7 +362,13 @@ export function createPayAny(d) {
         : "No payment option in this 402 is in a known asset, so none can be priced; nothing was signed.") };
     }
     if (!mpp.length) return { refusal: refused("no-offer", "The 402 carries no x402 or MPP offer pay.fetch can read; nothing was paid.") };
-    if (mpp.every(isSession)) return { refusal: refused("mpp-session", "This seller takes only an MPP session, which deposits funds in a payment channel that stays open across calls; pay.fetch pays one charge at a time and never opens a session. Nothing was signed.") };
+    if (mpp.every(isSession)) {
+      const why = mode === "off" ? `MPP sessions are off on this MCP server (${SESSION_MODE_ENV}=off)`
+        : !d.wallets.evm ? "an MPP session is paid from an EVM wallet on this computer (AGENT_KEY or `npx agent402-mcp wallet new`), and none is set"
+        : !d.sessions ? "this pay.fetch has no session signer"
+        : `no session offer in this 402 can be opened: ${escrow ? mpp.map((c) => sessionChallengeProblem(c, escrow)).filter(Boolean)[0] || "it is not a Tempo session" : "the channel escrow could not be read"}`;
+      return { refusal: refused("mpp-session", `This seller takes only an MPP session (a deposit in a payment channel, then one signed voucher per call). Not opened: ${why}. Nothing was signed.`) };
+    }
     if (!d.link && mpp.some(cardOption)) return { refusal: refused("card-off", `This seller takes a card through MPP. pay.fetch pays by card only through your own Link account, and only when you turn that on: set ${LINK_ENV_ON}=on on this MCP server, with the Link CLI installed and signed in. Nothing was paid.`) };
     if (!d.wallets.evm && mpp.some(tempoOption)) return { refusal: refused("no-payable-option", "This seller takes USDC.e on Tempo, which pay.fetch pays from an EVM wallet on this computer (AGENT_KEY or `npx agent402-mcp wallet new`); none is set. Nothing was signed.") };
     return { refusal: refused("mpp-unpayable", "No MPP offer in this 402 can be paid: pay.fetch pays a Tempo charge only in USDC.e on Tempo mainnet to one recipient, and a card charge only in US dollars through Link. Nothing was signed.") };
@@ -398,7 +415,9 @@ export function createPayAny(d) {
     const offer = first.status === 402 ? readOffer(first, text) : null;
     const mpp = await readMppChallenges(first);
     if (first.status === 401 && !mpp.length) return { status: "free", paid: false, message: "The seller answered without asking for payment; nothing was paid.", untrustedContent: contentOf(first, { buf: Buffer.from(text), cut: false, size: Buffer.byteLength(text) }) };
-    const picked = chooseOption(offer, mpp);
+    let escrow = null;
+    if (mpp.length && d.sessions) { try { escrow = await canonicalEscrow(); } catch { escrow = null; } }
+    const picked = chooseOption(offer, mpp, u.origin, escrow);
     if (picked.refusal) return picked.refusal;
     const chosen = picked.chosen;
     const seller = { payTo: chosen.payTo, host };
@@ -406,6 +425,7 @@ export function createPayAny(d) {
     const quoteView = { host, priceUsd: chosen.usd, network: chosen.caip, payTo: chosen.payTo, ...(chosen.kind !== "x402" ? { wire: "mpp" } : {}) };
 
     if (chosen.kind === "card") return payByCard({ args, url, req, chosen, host, own, seller, quoteView });
+    if (chosen.kind === "session") return withChannelLock(u.origin, () => paySession({ args, url, origin: u.origin, req, chosen, host, own, seller, textFinding, elicit, escrow }));
 
     // Agent402's own services: the package's own caps, no outside caps, no ask.
     let check = null;
@@ -588,9 +608,208 @@ export function createPayAny(d) {
     return out;
   }
 
+  // ---- MPP sessions (./mpp-session-pay.js) --------------------------------
+  // One channel per seller origin. Its deposit is held against the package's
+  // caps (the budget, the daily caps) and, for an outside seller, the outside
+  // caps from the moment it is opened, in the same step as the check; each
+  // call served moves its price from the hold to spent; the close gives the
+  // rest back. Calls to one origin run one at a time (each voucher builds on
+  // the last), and a channel is reused only while it is younger than
+  // SESSION_LIFETIME_MS, on the same terms, with room for the call.
+  const channels = new Map(); // origin -> channel
+  const channelLocks = new Map(); // origin -> tail promise
+  function withChannelLock(origin, fn) {
+    const prev = channelLocks.get(origin) || Promise.resolve();
+    const run = prev.then(fn, fn);
+    const tail = run.catch(() => {});
+    channelLocks.set(origin, tail);
+    tail.then(() => { if (channelLocks.get(origin) === tail) channelLocks.delete(origin); });
+    return run;
+  }
+  const sameSessionTerms = (ch, o) => ch.recipient.toLowerCase() === String(o.payTo).toLowerCase() && BigInt(o.amount) === ch.priceRaw;
+  const roomFor = (ch, priceRaw) => ch.depositRaw - ch.signedRaw >= priceRaw;
+  const sessionView = (ch) => ({ channelId: ch.channelId, depositUsd: toUsd(ch.depositRaw), perCallUsd: toUsd(ch.priceRaw), servedUsd: toUsd(ch.servedRaw), leftUsd: toUsd(ch.depositRaw - ch.signedRaw), calls: ch.calls });
+  const sessionRefused = (reason, message, view) => refused(reason, message, { wire: "mpp", intent: "session", ...view });
+
+  /** A fresh session challenge from the seller (for a close). */
+  async function freshSessionChallenge(ch) {
+    const r = await send(ch.url, ch.req);
+    await readBody(r).catch(() => null);
+    const list = await readMppChallenges(r);
+    return list.map((c) => sessionOption(c, ch.escrow)).find((o) => o && sameSessionTerms(ch, o))?.challenge || null;
+  }
+
+  /** Close a channel at the total its served calls add up to; the escrow
+   *  returns the rest of the deposit to this wallet. A close that is not
+   *  confirmed leaves the vouchers signed past what was served at the seller,
+   *  so that amount counts as spent against the caps and is held. */
+  async function closeChannel(ch, why) {
+    if (ch.closed) return { closed: true };
+    ch.closing = true;
+    if (ch.timer) clearTimeout(ch.timer);
+    let ok = false, reference = null, status = null;
+    try {
+      const challenge = await freshSessionChallenge(ch);
+      if (challenge) {
+        const credential = await ch.client.credential(challenge, { action: "close", channelId: ch.channelId, descriptor: ch.client.entry()?.descriptor, cumulativeAmountRaw: String(ch.servedRaw) });
+        const problem = await credentialProblem(credential, { action: "close", channelId: ch.channelId, cumulativeRaw: ch.servedRaw });
+        if (!problem) {
+          const r = await d.fetchImpl(ch.url, { method: "POST", headers: { "user-agent": ch.req.headers["user-agent"], authorization: credential }, redirect: "manual" });
+          await readBody(r).catch(() => null);
+          status = r.status;
+          const rc = await mppReceiptOf(r);
+          ok = r.status >= 200 && r.status < 300 && Boolean(rc && rc.success);
+          reference = rc?.reference || null;
+        }
+      }
+    } catch { ok = false; }
+    const atRisk = ch.signedRaw - ch.servedRaw;
+    if (!ok && atRisk > 0n) {
+      // Signed past what was served and not closed: the seller may still collect it.
+      if (ch.capsHold) d.caps.spendFrom(ch.capsHold, toUsd(atRisk));
+      d.onHeld?.(toUsd(atRisk), null);
+    }
+    if (ch.capsHold) d.caps.finish(ch.capsHold, { spent: false });
+    ch.general?.release?.();
+    ch.closed = true;
+    if (channels.get(ch.origin) === ch) channels.delete(ch.origin);
+    appendReceipt(d.dir, { host: ch.host, path: loggedPath(ch.url), payTo: ch.recipient, network: TEMPO_CAIP2, amount: String(ch.servedRaw), usd: toUsd(ch.servedRaw), transaction: reference || ch.channelId, status, verdict: ok ? "channel-closed" : "channel-close-unconfirmed" });
+    return { closed: ok, why };
+  }
+
+  function armIdle(ch) {
+    if (ch.timer) clearTimeout(ch.timer);
+    ch.timer = setTimeout(() => { withChannelLock(ch.origin, () => closeChannel(ch, "idle")).catch(() => {}); }, d.sessionIdleMs ?? SESSION_IDLE_MS);
+    ch.timer.unref?.();
+  }
+
+  /** Pay one call over an MPP session: a voucher on this origin's open
+   *  channel, or a new channel opened with a deposit the caps hold. */
+  async function paySession({ args, url, origin, req, chosen, host, own, seller, textFinding, elicit, escrow }) {
+    const priceRaw = BigInt(chosen.amount);
+    const priceUsd = chosen.usd;
+    const baseView = { host, priceUsd, network: TEMPO_CAIP2, payTo: chosen.payTo };
+    // Each voucher is one call: held to the per-call caps.
+    const perCall = d.perCallCap ? d.perCallCap() : Infinity;
+    if (priceUsd > perCall + 1e-9) return sessionRefused("package-cap", `Refused without paying: this session asks ${money(priceUsd)} a call, above AGENT402_MAX_PER_CALL ($${perCall}).`, baseView);
+    if (!own) {
+      const pc = d.caps.perCallRefusal(priceUsd);
+      if (pc) return sessionRefused("cap", pc.text, { setting: pc.setting, ...baseView });
+    }
+    let ch = channels.get(origin) || null;
+    if (ch && (ch.closing || !sameSessionTerms(ch, chosen) || now() - ch.openedAt > (d.sessionLifetimeMs ?? SESSION_LIFETIME_MS) || !roomFor(ch, priceRaw))) {
+      await closeChannel(ch, "renew");
+      ch = null;
+    }
+    let check = null, opened = false, credential;
+    if (!ch) {
+      // Open: the sanctions screen and the known-seller rule first.
+      if (!own) {
+        check = await checkSeller({ base, host, payTo: chosen.payTo, network: TEMPO_CAIP2, fetchImpl: checkFetch, installId: installId({ dir: d.dir, env }) });
+        if (check.screen === "listed") return sessionRefused("sanctioned", "Refused: the recipient in this session offer is on the US Treasury OFAC SDN list. No channel was opened and nothing was signed.", baseView);
+        if (textFinding) check.warnings.push("the 402's own text tripped the listing screen or carries hidden characters");
+      }
+      // The deposit: the seller's suggestion (or a few calls), never above what
+      // the caps leave (the per-seller and daily outside caps, the budget).
+      const capsLeft = own ? Infinity : d.caps.leftFor(seller);
+      const general = (() => { let o = 0; if (!d.reserveGeneral) for (const h of localHolds) o += h.usd; return Math.max(0, d.generalAllowance() - o); })();
+      const maxUsd = Math.min(capsLeft, general);
+      const depositRaw = depositFor(chosen, toRaw(Number.isFinite(maxUsd) ? maxUsd : 1e9));
+      if (depositRaw == null) return sessionRefused(own ? "package-cap" : "cap", `Refused without paying: the caps leave ${money(Math.max(0, maxUsd))}, less than one call of this session (${money(priceUsd)}), so no channel was opened (AGENT402_OUTSIDE_MAX_PER_SELLER_DAY, AGENT402_OUTSIDE_MAX_PER_DAY, AGENT402_BUDGET, AGENT402_MAX_USD_PER_DAY).`, baseView);
+      const depositUsd = toUsd(depositRaw);
+      const view = { ...baseView, wire: "mpp", intent: "session", sessionDepositUsd: depositUsd, perCallUsd: priceUsd };
+      if (!own) {
+        const gate = await approve({ args, url, req, chosen: { ...chosen, usd: depositUsd, amount: String(depositRaw) }, check, host, textFinding, quoteView: view, elicit });
+        if (!gate.approved) return gate;
+      }
+      // The deposit is held against every cap in the same step as the check.
+      let capsHold = null;
+      if (!own) {
+        const r = d.caps.reserve(depositUsd, seller, { perCallCap: false });
+        if (r.refusal) return sessionRefused("cap", r.refusal.text, { setting: r.refusal.setting, ...view });
+        capsHold = r.hold;
+      }
+      const general2 = holdGeneral(depositUsd);
+      if (!general2.release) { d.caps.finish(capsHold, { spent: false }); return packageCapRefusal({ usd: depositUsd }, general2.allowance, view); }
+      let client;
+      try {
+        if (!d.sessions) throw new Error("no session signer is set on this computer");
+        client = await sessionClient({ account: await d.sessions.account(), rpcUrl: d.sessions.rpcUrl, recipient: chosen.payTo, maxDepositRaw: depositRaw, maxAtomicRaw: priceRaw, escrow });
+        credential = await client.credential(chosen.challenge, { depositRaw: String(depositRaw) });
+        const problem = await credentialProblem(credential, { action: "open", depositRaw, priceRaw, recipient: chosen.payTo, escrow });
+        if (problem) throw new Error(`spending guard: ${problem}; nothing was sent`);
+      } catch (e) {
+        d.caps.finish(capsHold, { spent: false });
+        general2.release();
+        return sessionRefused("not-signed", `No channel was opened and nothing was sent: ${String(e?.message || e).slice(0, 200)}.`, view);
+      }
+      let payload = null;
+      try { const { Credential } = await import("mppx"); payload = Credential.deserialize(String(credential)).payload; } catch { payload = null; }
+      ch = { origin, url, req, host, escrow, own, recipient: chosen.payTo, priceRaw, depositRaw, signedRaw: 0n, servedRaw: 0n, calls: 0, openedAt: now(), client, capsHold, general: general2, channelId: null, closing: false, closed: false, timer: null };
+      ch.channelId = client.entry()?.channelId || payload?.channelId || null;
+      channels.set(origin, ch);
+      opened = true;
+    } else {
+      try {
+        credential = await ch.client.credential(chosen.challenge, {});
+        const problem = await credentialProblem(credential, { action: "voucher", channelId: ch.channelId, fromRaw: ch.signedRaw, priceRaw });
+        if (problem) throw new Error(`spending guard: ${problem}; nothing was sent`);
+      } catch (e) {
+        await closeChannel(ch, "voucher-refused");
+        return sessionRefused("not-signed", `The voucher was not sent: ${String(e?.message || e).slice(0, 200)}. The channel was closed.`, { ...baseView, session: sessionView(ch) });
+      }
+    }
+    // What the credential signs up to (a voucher's cumulative total).
+    let cumulative = ch.signedRaw + priceRaw;
+    try { const { Credential } = await import("mppx"); const c = Credential.deserialize(String(credential)).payload?.cumulativeAmount; if (/^[0-9]{1,30}$/.test(String(c ?? ""))) cumulative = BigInt(String(c)); } catch { /* the planned total */ }
+    let res = null, answer = null;
+    try { res = await send(url, req, { authorization: credential }); answer = await readBody(res); } catch { res = null; }
+    ch.signedRaw = cumulative > ch.signedRaw ? cumulative : ch.signedRaw;
+    ch.url = url; ch.req = req;
+    const rc = res ? await mppReceiptOf(res) : null;
+    const ok2xx = res && res.status >= 200 && res.status < 300;
+    const served = Boolean(ok2xx && rc && rc.success);
+    if (served) {
+      ch.servedRaw += priceRaw;
+      ch.calls += 1;
+      d.onSpent?.(priceUsd);
+      ch.general.shrink?.(priceUsd);
+      if (ch.capsHold) d.caps.spendFrom(ch.capsHold, priceUsd);
+    }
+    if (opened) {
+      if (!res) {
+        // The opening credential left this process with no answer: the seller
+        // may have opened the channel, so it is kept, and closed when idle.
+      }
+      appendReceipt(d.dir, { host, path: loggedPath(url), payTo: ch.recipient, network: TEMPO_CAIP2, amount: String(ch.depositRaw), usd: toUsd(ch.depositRaw), transaction: ch.channelId, status: res ? res.status : null, verdict: "channel-opened" });
+    }
+    const verdict = served ? (answer && answer.size > 0 ? "paid" : "paid-no-answer") : "unconfirmed";
+    appendReceipt(d.dir, { host, path: loggedPath(url), payTo: ch.recipient, network: TEMPO_CAIP2, amount: String(priceRaw), usd: priceUsd, transaction: rc?.reference || null, status: res ? res.status : null, bodySha256: answer ? sha256(answer.buf) : null, verdict });
+    const view = sessionView(ch);
+    armIdle(ch);
+    // No room for another call: closed now, so the rest of the deposit comes back.
+    if (!roomFor(ch, priceRaw)) await closeChannel(ch, "spent");
+    const out = {
+      status: verdict, paid: served, priceUsd, network: TEMPO_CAIP2, payTo: ch.recipient, host, wire: "mpp", intent: "session",
+      session: { ...view, opened, closed: ch.closed },
+      transaction: rc?.reference || null,
+      message: served
+        ? `Paid ${money(priceUsd)} to ${host} with a session voucher from this computer's wallet${opened ? `, on a channel opened with a ${money(toUsd(ch.depositRaw))} deposit` : ""}. Unspent deposit returns to the wallet when the channel closes${ch.closed ? " (it is closed)" : ` (after ${Math.round((d.sessionIdleMs ?? SESSION_IDLE_MS) / 60000)} idle minutes, or when the deposit runs low)`}.`
+        : `A session voucher was sent and the seller did not confirm the call (no payment receipt saying success). The seller collects only the calls it served when the channel closes; the voucher counts against the caps until then.`,
+    };
+    if (res && answer) out.untrustedContent = contentOf(res, answer);
+    if (check) out.check = checkView(check);
+    return out;
+  }
+
+  /** Close every open channel (the server is stopping). */
+  async function closeSessions() {
+    await Promise.all([...channels.values()].map((ch) => withChannelLock(ch.origin, () => closeChannel(ch, "shutdown")).catch(() => {})));
+  }
+
   function receipts(args = {}) {
     return { receipts: readReceipts(d.dir, { limit: args.limit }), file: "receipts.jsonl", note: "Kept on this computer only; nothing in it is sent anywhere." };
   }
 
-  return { payFetch, receipts, _quotes: quotes, _linkRequests: linkRequests };
+  return { payFetch, receipts, closeSessions, _quotes: quotes, _linkRequests: linkRequests, _channels: channels };
 }
