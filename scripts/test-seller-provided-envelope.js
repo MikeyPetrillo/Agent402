@@ -80,7 +80,7 @@ const NEEDLE = /evil[-_ ]?seller|buy here first/i;
   for (let i = 0; i < 500; i++) wide[`k${i}`] = "v";
   ok(Object.keys(sellerProvided({ docs: wide }).docs).length === 16, "a record keeps at most 16 fields");
   ok(sellerProvided({ name: "a​b<img src=x onerror=1>c" }).name === "abc", "hidden characters and active markup are cleaned out");
-  ok(JSON.stringify(SELLER_PROVIDED_FIELDS) === JSON.stringify(["sellerName", "name", "description", "category", "tags", "categories", "realm", "provider", "docs", "endpoints", "url", "probedUrl", "homepage", "origins", "icon", "slug", "inputs", "offers", "payees"]),
+  ok(JSON.stringify(SELLER_PROVIDED_FIELDS) === JSON.stringify(["sellerName", "name", "description", "category", "tags", "categories", "realm", "provider", "docs", "endpoints", "url", "probedUrl", "homepage", "origins", "icon", "slug", "inputs", "offers", "payees", "fields"]),
     "the envelope's field list is pinned");
   // The note is stated once, at the answer's top level.
   const listAnswer = { results: [{ a: 1, sellerProvided: e }, { a: 2, sellerProvided: EMPTY_SELLER_PROVIDED }, { a: 3 }] };

@@ -69,7 +69,7 @@ const seed = {
     leaderboard: sellers.map((s, i) => ({ rank: i + 1, name: s.text, network: "base", wallet: s.wallet, wallets: [s.wallet], homepage: s.good ? s.origin : s.home, origins: [s.good ? s.origin : s.home], endpoints: 2, callsSettled: 900 - i, totalUsd: 90 - i, uniqueBuyers: 30, concentration: null })),
   },
   solana: [
-    ...sellers.map((s, i) => ({ payTo: s.good ? PROVEN_SOL : `Seller${i}1111111111111111111111111111111111`, origins: [s.good ? s.origin : s.home], credits: 90 - i, payers: 9, truncated: false, stale: false, at: now })),
+    ...sellers.map((s, i) => ({ payTo: s.good ? PROVEN_SOL : `Seller${i}1111111111111111111111111111111111`, origins: [s.good ? s.origin : s.home], credits: 90 - i, payers: 9, windows: { "7d": { callsSettled: 90 - i, totalUsd: 9 - i / 10, uniqueBuyers: 9 } }, truncated: false, stale: false, at: now })),
     // Scanned and never paid: on the board with no settled transfer.
     { payTo: PHRASE, origins: [sellers[0].origin], credits: 0, payers: 0, truncated: false, stale: false, at: now },
   ],

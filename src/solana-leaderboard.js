@@ -405,11 +405,21 @@ export async function scanSolanaSellers(payTos, { readFn, concurrency = CONCURRE
   return { at: Date.now(), rows, scanned: list.length, candidates, scanCap: maxPayTos, errors, heldForBudget: held, windowHours, durationMs: Date.now() - started, warm: false, rpcCalls, txReads };
 }
 
-// The payTos the board has seen paid: a row read (not unreadable) with a
-// settled inbound transfer in the gate window or in any published window.
+// The payTos the board has seen paid, the evidence a Solana payee is served
+// visibly by (src/payee-proof.js): a row read (not unreadable) whose inbound
+// USDC in one published window reaches SOLANA_PAYEE_SHOWN_MIN_USD. Any inbound
+// transfer is not enough: the credit rule counts a transfer from any other
+// account, so a seller's second wallet makes one for a micro-dollar. An amount
+// is the sound bar here because a payee written as a phrase in the base58
+// alphabet is an address whose key nobody holds (a whole phrase cannot be
+// ground for one), so every dollar sent to show it is burned for good; a
+// count of distinct senders is not, since x402 payments on Solana reach a
+// seller through a shared facilitator and real sellers read as one sender.
+// A row with no published windows carries no amount and is not shown.
 // Built once per board (the rows array is replaced on every publish).
+export const SOLANA_PAYEE_SHOWN_MIN_USD = 1;
 let settledPayTos = { rows: null, set: new Set() };
-const rowSettled = (r) => !r?.unreadable && ((Number(r?.credits) || 0) > 0 || Object.values(r?.windows || {}).some((w) => (Number(w?.callsSettled) || 0) > 0));
+const rowSettled = (r) => !r?.unreadable && Object.values(r?.windows || {}).some((w) => (Number(w?.totalUsd) || 0) >= SOLANA_PAYEE_SHOWN_MIN_USD);
 /** True when the board has seen `payTo` (a Solana address, case-exact) settle. */
 export function solanaPayeeSettled(payTo) {
   if (typeof payTo !== "string" || !payTo) return false;
