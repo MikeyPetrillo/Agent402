@@ -727,6 +727,43 @@ await p.close();
   t = Date.parse("2026-12-11T00:00:01Z");
   ok(b2.spentToday() === 0, "a new UTC day starts at zero");
 
+  // The record is the provider's own file, and every proxy sharing it holds one
+  // day: a read-check-raise under a lock, never a rewrite from memory.
+  {
+    const { SPEND_FILE, CONFIG_DIR: cfgDir } = await import("./index.js");
+    const { guardSpend } = await import("./spend.js");
+    const { x402Client } = await import("@x402/core/client");
+    const { registerExactEvmScheme } = await import("@x402/evm/exact/client");
+    const { privateKeyToAccount, generatePrivateKey: gpk } = await import("viem/accounts");
+    const prevHome = process.env.AGENT402_HOME;
+    const cfg = join(home, "shared-config");
+    process.env.AGENT402_HOME = cfg;
+    try {
+      ok(SPEND_FILE() === join(cfgDir(), "model-provider-spend.json") && !/(^|[\\/])spend\.json$/.test(SPEND_FILE()), `the provider keeps its own record, never agent402-mcp's spend.json (${SPEND_FILE()})`);
+      // agent402-mcp's record in the same folder is left as it was.
+      mkdirSync(cfg, { recursive: true });
+      const mcpDoc = JSON.stringify({ day: "2026-12-10", dayUsd: 2, month: "2026-12", monthUsd: 2, outside: { "x.example": 2 } }) + "\n";
+      writeFileSync(join(cfg, "spend.json"), mcpDoc);
+      const signer = privateKeyToAccount(gpk());
+      const mk = () => { const c = new x402Client(); c.setSpendControls?.(false); registerExactEvmScheme(c, { signer }); guardSpend(c, { perCallUsd: 50, dailyUsd: 10, book: createSpendBook({ file: SPEND_FILE() }) }); return c; };
+      const pr = { x402Version: 2, resource: { url: "https://x.example/v1" }, accepts: [{ scheme: "exact", network: "eip155:8453", amount: "6000000", asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", payTo: "0x" + "2".repeat(40), maxTimeoutSeconds: 60, extra: { name: "USD Coin", version: "2" } }] };
+      const signed = [];
+      for (const c of [mk(), mk()]) { try { const p = await c.createPaymentPayload(pr); signed.push(Number(p.payload.authorization.value) / 1e6); } catch (e) { signed.push(String(e.message)); } }
+      ok(signed[0] === 6 && /daily cap/.test(String(signed[1])) && /\$6 signed so far/.test(String(signed[1])), `two proxies on one record hold one $10 day: $6 signed, the second $6 refused (${JSON.stringify(signed).slice(0, 220)})`);
+      ok(readFileSync(join(cfg, "spend.json"), "utf8") === mcpDoc, "agent402-mcp's spend.json in the same folder is untouched");
+      // Keys another writer put in the provider's record are kept.
+      writeFileSync(SPEND_FILE(), JSON.stringify({ day: new Date().toISOString().slice(0, 10), signedUsd: 1, other: { kept: true } }));
+      createSpendBook({ file: SPEND_FILE() }).add(0.5);
+      const after = JSON.parse(readFileSync(SPEND_FILE(), "utf8"));
+      ok(after.signedUsd === 1.5 && after.other?.kept === true && !existsSync(`${SPEND_FILE()}.lock`), `a raise reads the file's total, keeps other keys and releases its lock (${JSON.stringify(after)})`);
+      // A record held by a live lock refuses the payment (nothing uncounted is signed).
+      writeFileSync(`${SPEND_FILE()}.lock`, "");
+      let lockErr = null; try { createSpendBook({ file: SPEND_FILE() }).reserve(0.1, 10); } catch (e) { lockErr = e; }
+      ok(lockErr && /locked/.test(lockErr.message), `a record locked by another writer refuses (${lockErr?.message})`);
+      rmSync(`${SPEND_FILE()}.lock`);
+    } finally { if (prevHome === undefined) delete process.env.AGENT402_HOME; else process.env.AGENT402_HOME = prevHome; }
+  }
+
   // A payment fetch with no x402 client and a cap set: refused before any
   // payment on every wire. Caps off is the control (the earlier sections).
   let calls = 0;

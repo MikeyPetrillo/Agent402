@@ -36,6 +36,14 @@ const bad = (message, statusCode = 400) => Object.assign(new Error(message), { s
 export const TEXT_MAX_CHARS = 100_000;
 export const ENTITY_MAX = 500;
 export const UNCLASSIFIED_MAX = 50;
+// A name is a handful of words: a candidate span ends at this many tokens and
+// the next token starts a new one, so the typing rules below read a bounded
+// window whatever the text holds (a chain of "John of John of ... University"
+// is cut into windows, never typed as one span).
+export const SPAN_MAX_TOKENS = 12;
+// The most one call may spend: past it the call answers 400 (the text is
+// refused, not cut), checked on a fixed cadence inside each pass.
+export const CPU_BUDGET_MS = 200;
 export const TYPES = Object.freeze(["person", "company", "organization", "place"]);
 
 const words = (s) => s.trim().split(/\s+/);
@@ -129,10 +137,11 @@ function places() {
 const TOKEN_RE = /[\p{L}\p{N}][\p{L}\p{M}\p{N}'’.\-]*|[&]|[!?;:,()"“”\n]/gu;
 const ABBREV = lowerSet("mr. mrs. ms. dr. prof. st. jr. sr. inc. corp. co. ltd. gen. sen. rep. gov. capt. col. rev. vs. u.s. d.c. s.a. n.v. b.v. l.l.c. s.p.a. no. vol.");
 
-function tokenize(text) {
+function tokenize(text, budget) {
   const out = [];
   let sentenceStart = true;
   for (const m of text.matchAll(TOKEN_RE)) {
+    if ((out.length & 1023) === 0) budget();
     let w = m[0];
     const start = m.index;
     if (/^[!?;:,()"“”\n]$/.test(w) || w === "&") {
@@ -157,21 +166,22 @@ const isCap = (w) => /^\p{Lu}/u.test(w);
 const isAllCaps = (w) => /^[\p{Lu}\p{N}&.\-]{2,}$/u.test(w) && /\p{Lu}/u.test(w);
 const bare = (w) => w.replace(/(?<![.'’])[.'’]+$/g, "").replace(/['’]s$/i, "");
 
-/** Candidate spans: { from, to } token index ranges [from, to). */
-function candidates(toks) {
+/** Candidate spans: { from, to } token index ranges [from, to), each at most SPAN_MAX_TOKENS long. */
+function candidates(toks, budget) {
   const spans = [];
   let i = 0;
   while (i < toks.length) {
+    if ((i & 1023) === 0) budget();
     const t = toks[i];
     if (t.punct || !isCap(t.w)) { i++; continue; }
     let j = i + 1;
-    while (j < toks.length) {
+    while (j < toks.length && j - i < SPAN_MAX_TOKENS) {
       const u = toks[j];
       if (u.sentenceStart) break;
       if (!u.punct && isCap(u.w) && !/['’]s$/i.test(toks[j - 1].w)) { j++; continue; }
       const conn = u.w === "&" || (!u.punct && CONNECTORS.has(u.w.toLowerCase()));
       const next = toks[j + 1];
-      if (conn && next && !next.punct && !next.sentenceStart && isCap(next.w) && !/['’]s$/i.test(toks[j - 1].w)) { j += 2; continue; }
+      if (conn && next && j + 2 - i <= SPAN_MAX_TOKENS && !next.punct && !next.sentenceStart && isCap(next.w) && !/['’]s$/i.test(toks[j - 1].w)) { j += 2; continue; }
       break;
     }
     spans.push({ from: i, to: j });
@@ -190,8 +200,17 @@ function lowerBefore(toks, i, n) {
   return ws.join(" ");
 }
 
-export function extractNamedEntities(text, { types = TYPES } = {}) {
-  const toks = tokenize(text);
+/** A deadline check: throws a 400 once the call has spent CPU_BUDGET_MS. */
+function cpuBudget(ms) {
+  const deadline = performance.now() + ms;
+  return () => {
+    if (performance.now() > deadline) throw bad(`"text" takes more work to read than one call allows (${ms} ms); send a shorter or plainer text`);
+  };
+}
+
+export function extractNamedEntities(text, { types = TYPES, budgetMs = CPU_BUDGET_MS } = {}) {
+  const budget = cpuBudget(budgetMs);
+  const toks = tokenize(text, budget);
   const midCaps = new Set();
   for (const t of toks) if (!t.punct && !t.sentenceStart && isCap(t.w)) midCaps.add(bare(t.w).toLowerCase());
   const P = places();
@@ -213,7 +232,30 @@ export function extractNamedEntities(text, { types = TYPES } = {}) {
   };
 
   const isConn = (t) => !t.punct && (t.w === "&" || CONNECTORS.has(t.w.toLowerCase()));
+  // A person named with an institution ("Dr. Jane Smith of Stanford
+  // University"): the person, then the institution, each typed alone. The
+  // split is a loop over a window of at most SPAN_MAX_TOKENS tokens: the
+  // person half holds no "of"/"at" past its first word, so only the rest is
+  // read again, and each turn moves `from` forward.
   const typeSpan = (from, to, title) => {
+    for (;;) {
+      if (to - from < 2 || !(title || GIVEN_NAMES.has(bare(toks[from].w).toLowerCase()))) break;
+      let k = -1;
+      for (let n = from + 1; n < to; n++) if (!toks[n].punct && (toks[n].w === "of" || toks[n].w === "at")) { k = n - from; break; }
+      if (k <= 0) break;
+      const lws = toks.slice(from, to).map((t) => bare(t.w).toLowerCase());
+      const last = lws[lws.length - 1];
+      const restName = lws.slice(k + 1).join(" ");
+      const restKnown = lws.slice(k + 1).some((w) => ORG_WORDS.has(w)) || COMPANY_SUFFIXES.has(last.replace(/\.$/, "")) || PLACE_SUFFIXES.has(last) || P.has(restName);
+      if (!restKnown || lws.slice(0, k).some((w) => ORG_WORDS.has(w))) break;
+      typeOne(from, from + k, title);
+      from = from + k + 1;
+      title = null;
+      if (from >= to) return;
+    }
+    typeOne(from, to, title);
+  };
+  const typeOne = (from, to, title) => {
     const ws = toks.slice(from, to).map((t) => bare(t.w));
     const lws = ws.map((w) => w.toLowerCase());
     const name = spanText(text, toks, from, to);
@@ -221,18 +263,6 @@ export function extractNamedEntities(text, { types = TYPES } = {}) {
     const first = lws[0], last = lws[lws.length - 1];
     const single = to - from === 1;
     const start = toks[from].start;
-    // A person named with an institution ("Dr. Jane Smith of Stanford
-    // University"): the person, then the institution, each typed alone.
-    if ((title || GIVEN_NAMES.has(first)) && !single) {
-      const k = toks.slice(from, to).findIndex((t, n) => n > 0 && !t.punct && (t.w === "of" || t.w === "at"));
-      const restName = k > 0 ? lws.slice(k + 1).join(" ") : "";
-      const restKnown = k > 0 && (lws.slice(k + 1).some((w) => ORG_WORDS.has(w)) || COMPANY_SUFFIXES.has(last.replace(/\.$/, "")) || PLACE_SUFFIXES.has(last) || P.has(restName));
-      if (restKnown && !lws.slice(0, k).some((w) => ORG_WORDS.has(w))) {
-        typeSpan(from, from + k, title);
-        typeSpan(from + k + 1, to, null);
-        return;
-      }
-    }
     // A lone sentence-initial word with no other support is grammar, not a name.
     const listed = P.has(name.toLowerCase()) || ACRONYM_ORGS.has(ws[0]);
     if (single && toks[from].sentenceStart && !midCaps.has(first) && !listed && !title) return;
@@ -264,7 +294,9 @@ export function extractNamedEntities(text, { types = TYPES } = {}) {
     if (u) u.count++; else unclassified.set(key, { text: name, count: 1, firstOffset: start });
   };
 
-  for (let { from, to } of candidates(toks)) {
+  let spanCount = 0;
+  for (let { from, to } of candidates(toks, budget)) {
+    if ((++spanCount & 255) === 0) budget();
     // Leading grammar words are not part of a name.
     while (from < to && NOT_NAMES.has(bare(toks[from].w).toLowerCase()) && !TITLES.has(bare(toks[from].w).toLowerCase())) from++;
     if (from >= to) continue;

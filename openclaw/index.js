@@ -26,7 +26,8 @@ export function CONFIG_DIR(env = process.env, platform = process.platform) {
   return join(xdg || join(homedir(), ".config"), "agent402");
 }
 export const CONFIG_WALLET_KEY_FILE = () => join(CONFIG_DIR(), "wallet.key");
-export const SPEND_FILE = () => join(CONFIG_DIR(), "spend.json");
+// The provider's own record: never the file another agent402 package keeps.
+export const SPEND_FILE = () => join(CONFIG_DIR(), "model-provider-spend.json");
 
 const WALLET_KEY_SHAPE = /^0x[0-9a-fA-F]{64}$/;
 
