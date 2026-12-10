@@ -140,7 +140,12 @@ ok(G.AI_GENERATED_HEADER === AI_VOICE_HEADER && G.AI_GENERATED_HEADER === "X-AI-
   ok(packs > 0 && mark > packs, "server.js marks the catalog after the model-backed packs are known");
   ok(/function markAiAnswer\(req, res, tool\) \{\n  if \(tool\?\.modelBacked === true\) setAnswerHeader\(req, res, AI_GENERATED_HEADER, "true"\);/.test(src), "the header is an answer header (a refused payment sends none of it)");
   const hit = src.indexOf('res.setHeader("X-Cache", "hit");\n          markAiAnswer(req, res, tool);');
-  const send = src.indexOf("markAiAnswer(req, res, tool);\n      if (result && result.__binary) {");
+  // The send mark comes before the bytes, the stream and the JSON: between it
+  // and the binary branch only header-recording lines run, nothing that answers.
+  const sendAt = src.search(/markAiAnswer\(req, res, tool\);\n {6}(?! )/);
+  const binAt = sendAt > 0 ? src.indexOf("if (result && result.__binary) {", sendAt) : -1;
+  const between = sendAt > 0 && binAt > 0 ? src.slice(sendAt, binAt) : "";
+  const send = between && !/\breturn\b|res\.(?:json|send|end|write)\(/.test(between.replace(/^\s*\/\/.*$/gm, "")) && between.length < 1500 ? sendAt : -1;
   ok(hit > 0 && send > 0, "every success form of the route binder sets it: a cache hit, and before bytes, a stream and JSON");
 }
 {
