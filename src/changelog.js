@@ -80,6 +80,14 @@ const WEBHOOK_PER_WALLET = priceWebhookMaxPerRegistrant();
 const ENTRIES = [
   {
     date: "2026-12-10",
+    title: "Revenue table rows",
+    shownWhen: cashcatAcceptOn,
+    items: [
+      "Site: On a server that sets `ROBINHOOD_CASHCAT_ACCEPT=on`, the revenue table's Robinhood Chain rows show one CASHCAT line under the chain row, in the table's own type, with its outside sales and dollars at sale; the chain row reads USDG from the chain, the CASHCAT line comes from our sale records and is not part of it, and the note under the table says so.",
+    ],
+  },
+  {
+    date: "2026-12-10",
     title: "Seller text as data, a launch pack and site fixes",
     items: [
       "Tools: `launch-pack` runs launch-check, page-speed, meta and http-headers on one URL and returns one fix list, deduplicated and ranked high, medium and low, with any check it could not make listed apart.",
