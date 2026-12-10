@@ -57,16 +57,22 @@ const refusal = () => null;
 const good = (over = {}) => ({
   slug: "hash",
   sponsor: { name: "Example Weather Co", domain: "example-weather.test" },
-  advertiser: { legalName: "Example Weather Co, Inc.", country: "US" },
+  advertiser: { legalName: "Example Weather Co, Inc.", country: "US", legalNameVerifiedAt: "2026-12-09", legalNameSource: "business-registry" },
   screening: { sdnSearchedAt: "2026-12-09", sdnResult: "no-match", stripeScreened: true },
   funding: { method: "card", reference: "pi_3AbCdEfGh1234567" },
   budgetUsd: 10,
   ...over,
 });
-const parse = (b) => m.parseCampaign(b, { catalogBySlug: bySlug, refusal });
+const parseRaw = (b) => m.parseCampaign(b, { catalogBySlug: bySlug, refusal });
+// A campaign whose domain the operator's verify has read (the placement and claim cases).
+const parse = (b) => ({ ...parseRaw(b), status: "active", domainVerifiedAt: "2026-12-09T00:00:00.000Z" });
 {
-  const c = parse(good());
-  ok(c.id.startsWith("cmp_") && c.slug === "hash" && c.offer.kind === "first-call" && c.budgetMicro === 10_000_000 && c.dailyCapMicro === 500_000_000 && c.status === "active", "a complete request makes an active first-call campaign with the $500 default daily cap");
+  const c = parseRaw(good());
+  ok(c.id.startsWith("cmp_") && c.slug === "hash" && c.offer.kind === "first-call" && c.budgetMicro === 10_000_000 && c.dailyCapMicro === 500_000_000 && c.status === "pending", "a complete request makes a pending first-call campaign with the $500 default daily cap");
+  ok(c.verification?.method === "dns-txt" && c.verification.host === "example-weather.test" && /^agent402-site-verification=[0-9a-f]{32}$/.test(c.verification.record) && c.verification.record !== parseRaw(good()).verification.record, "it carries its own DNS TXT record to publish on the advertiser's domain");
+  ok(c.advertiser.legalNameVerifiedAt === "2026-12-09" && c.advertiser.legalNameSource === "business-registry", "the legal name check's date and source are recorded");
+  ok(throwsWith(() => parse(good({ advertiser: { legalName: "Acme Inc", country: "US" } })), /legalNameVerifiedAt/), "a campaign without a recorded legal name check is refused");
+  ok(throwsWith(() => parse(good({ advertiser: { legalName: "Acme Inc", country: "US", legalNameVerifiedAt: "2026-12-09", legalNameSource: "self-declared" } })), /legalNameSource/), "a legal name check from a source off the list is refused");
   for (const kind of ["cash", "credit", "credits", "token", "discount", "rebate", "airdrop"]) {
     ok(throwsWith(() => parse(good({ offer: { kind } })), /only offer/), `offer.kind "${kind}" is refused (a free first call only, never cash to a wallet)`);
   }
@@ -80,7 +86,7 @@ const parse = (b) => m.parseCampaign(b, { catalogBySlug: bySlug, refusal });
   }
   ok(throwsWith(() => parse(good({ sponsor: { name: "Acme", domain: "http://acme.test/x" } })), /domain/), "a sponsor domain is a bare host");
   ok(throwsWith(() => parse(good({ advertiser: { legalName: "Acme GmbH", country: "DE" } })), /VAT/), "an EU advertiser without a verified VAT ID is refused");
-  ok(parse(good({ advertiser: { legalName: "Acme Ltd", country: "GB", vatId: "GB123456789", vatVerifiedAt: "2026-12-01" } })).advertiser.vatId === "GB123456789", "control: a UK advertiser with a verified VAT ID is accepted");
+  ok(parse(good({ advertiser: { legalName: "Acme Ltd", country: "GB", vatId: "GB123456789", vatVerifiedAt: "2026-12-01", legalNameVerifiedAt: "2026-12-02", legalNameSource: "vat-record" } })).advertiser.vatId === "GB123456789", "control: a UK advertiser with a verified VAT ID is accepted");
   ok(throwsWith(() => parse(good({ advertiser: { legalName: "Acme", country: "CN" } })), /country/), "an advertiser outside the US, EU and UK is refused");
   ok(throwsWith(() => parse(good({ screening: { sdnSearchedAt: "2026-12-09", sdnResult: "match", stripeScreened: true } })), /screening/), "a campaign without a clear SDN search on record is refused");
   ok(throwsWith(() => parse(good({ slug: "nope" })), /slug/), "a slug outside the catalog is refused");
@@ -466,6 +472,102 @@ const ctxOf = (pay) => ({ paymentPayload: pay.payload, requirements: pay.accepte
   const terms = copy.advertisingTermsPage("https://a.test");
   ok(/We do not accept crypto payments/.test(terms) && /never pay money or tokens to a buyer/.test(terms) && !/—/.test(terms), "switch on: /advertising-terms states card or credits only and no payment to buyers");
   ok(copy.withSponsoredDate("x last updated 2026-01-01.", { today: "2026-12-31" }) === `x last updated ${copy.SPONSORED_TERMS_DATE}.`, "switch on: a legal page prints the later of its date and the sponsored text's");
+  off();
+}
+
+// 8. The advertising terms hold in code: a verified domain before a campaign
+// shows, a credits budget taken at create and given back at its end, a card
+// budget's unspent part owed in the refund ledger, no renewal, and an
+// advertiser's records kept ADVERTISER_RECORD_KEEP_YEARS after the end.
+{
+  const budget = await import("../src/sponsored-budget.js");
+  const dom = await import("../src/sponsored-domain.js");
+  on();
+  // A pending campaign shows nowhere and is claimed by no call.
+  const store = newStore();
+  const pend = await store.create(parseRaw(good()));
+  const ranking = () => [{ slug: "uuid", score: 20, row: { slug: "uuid" } }, { slug: "hash", score: 9, row: { slug: "hash", name: "Hash", price: "$0.002" } }];
+  const env = () => m.sponsoredEnvelope({ store, query: "hash a string", organicSlugs: ["uuid", "hash"], ranking, rowFields: (r) => r, catalogBySlug: bySlug, count: false });
+  ok(env() === null && (await store.claim({ slug: "hash", payer: "0x00000000000000000000000000000000000000d1", listMicro: 2000 })).reason === "no campaign", "a campaign whose domain is not verified shows nowhere and takes no claim");
+  let refused = false;
+  try { await store.setStatus(pend.id, "active"); } catch (e) { refused = e.statusCode === 409; }
+  ok(refused, "a resume cannot start a campaign whose domain is not verified");
+  const v = await store.verifyDomain(pend.id);
+  ok(v.status === "active" && typeof v.domainVerifiedAt === "string" && env()?.sponsored?.[0]?.sponsor?.verified === true, "control: once the domain's record is read the campaign starts and shows, marked verified");
+  // The DNS check: the campaign's record, joined from its strings, and nothing else.
+  const rec = pend.verification.record;
+  ok(await dom.domainPublishesRecord("a.test", rec, { resolveTxt: async () => [["v=spf1 -all"], [rec.slice(0, 20), rec.slice(20)]] }), "a domain whose TXT records hold the campaign's record is verified");
+  ok(!(await dom.domainPublishesRecord("a.test", rec, { resolveTxt: async () => [["v=spf1 -all"], [`${rec}x`]] })) && !(await dom.domainPublishesRecord("a.test", rec, { resolveTxt: async () => { throw new Error("ENOTFOUND"); } })) && !(await dom.domainPublishesRecord("a.test", rec, { resolveTxt: () => new Promise(() => {}), timeoutMs: 20 })), "a near miss, a failed lookup and a lookup that never answers verify nothing");
+  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const verifyRoute = /app\.post\("\/__operator\/sponsored\/verify"[\s\S]*?\n\}\);/.exec(server)?.[0] || "";
+  ok(/domainPublishesRecord\(c\.verification\?\.host, c\.verification\?\.record\)/.test(verifyRoute) && verifyRoute.indexOf("domainPublishesRecord") < verifyRoute.indexOf("verifyDomain("), "the operator's verify reads the record before it starts the campaign");
+
+  // Credits: taken at create, the unspent part given back at the end, once.
+  const calls = [];
+  const credits = {
+    balance: 20_000_000, funds: {},
+    async fundCampaign(keyId, { campaign, usd }) { calls.push(["fund", keyId, usd]); const mi = Math.round(usd * 1e6); if (this.funds[campaign]) return { alreadyFunded: true, amountUsd: usd }; if (this.balance < mi) return { refused: "that key's balance is under the budget" }; this.balance -= mi; this.funds[campaign] = { m: mi }; return { amountUsd: usd }; },
+    async returnCampaignFunds(keyId, { campaign, usd }) { calls.push(["return", keyId, usd]); const f = this.funds[campaign]; if (!f) return { refused: "that key did not fund this campaign" }; if (f.r != null) return { alreadyReturned: true }; f.r = Math.round(usd * 1e6); this.balance += f.r; return { amountUsd: usd }; },
+  };
+  const cc = parse(good({ funding: { method: "credits", reference: "0123456789ab" }, budgetUsd: 10 }));
+  ok((await budget.fundCampaignBudget(cc, { credits })).funded === true && credits.balance === 10_000_000, "a credits budget is taken off its key at create");
+  ok((await budget.fundCampaignBudget(parse(good()), { credits })).funded === false && calls.length === 1, "control: a card budget takes nothing from any key");
+  let r409 = null;
+  try { await budget.fundCampaignBudget(parse(good({ funding: { method: "credits", reference: "0123456789ab" }, budgetUsd: 50 })), { credits }); } catch (e) { r409 = e.statusCode; }
+  let r503 = null;
+  try { await budget.fundCampaignBudget(cc, { credits: null }); } catch (e) { r503 = e.statusCode; }
+  ok(r409 === 409 && r503 === 503, "a key that cannot pay the budget refuses the campaign (409); with credits off a credits budget is refused (503)");
+  const owed = [];
+  const recordOwed = async (row) => { owed.push(row); return "minted"; };
+  const s2 = newStore();
+  await s2.create(cc);
+  const got = await s2.claim({ slug: "hash", payer: "0x00000000000000000000000000000000000000d2", listMicro: 2000 });
+  ok((await budget.closeCampaignBudget(s2.snapshot().campaigns[cc.id], { credits, recordOwed })) === null, "a running campaign's budget is not closed");
+  const ended = await s2.end(cc.id);
+  ok(ended.status === "ended" && (await budget.closeCampaignBudget(ended, { credits, recordOwed })) === null, "with a call in flight an ended campaign's budget waits");
+  await s2.commit(got.hold);
+  const done = s2.snapshot().campaigns[cc.id];
+  const close = await budget.closeCampaignBudget(done, { credits, recordOwed });
+  ok(close?.state === "returned" && close.usd === 9.997 && credits.balance === 19_997_000 && owed.length === 0, `the unspent budget goes back to the credits key it came from (${JSON.stringify(close)})`);
+  await s2.noteBudgetClose(cc.id, close);
+  ok((await budget.closeCampaignBudget(s2.snapshot().campaigns[cc.id], { credits, recordOwed })) === null && (await s2.end(cc.id)).budgetClose?.state === "returned", "a second end or close moves nothing");
+  // Card: the unspent part is owed in the refund ledger with its 30-day due date.
+  const card = parse(good({ budgetUsd: 4 }));
+  const s3 = newStore();
+  await s3.create(card);
+  const endedCard = await s3.end(card.id, Date.UTC(2027, 0, 1));
+  const cardClose = await budget.closeCampaignBudget(endedCard, { credits, recordOwed });
+  const row = owed[0];
+  ok(cardClose?.state === "owed" && cardClose.usd === 4 && cardClose.dueBy === "2027-01-31T00:00:00.000Z" && budget.CARD_REFUND_DAYS === 30, `a card budget's unspent part is booked owed, due ${budget.CARD_REFUND_DAYS} days after the end (${JSON.stringify(cardClose)})`);
+  ok(row && row.network === "card" && row.priceUsd === 4 && row.tx === `sponsored:${card.id}` && row.payer === null && /pi_3AbCdEfGh1234567/.test(row.note), "the owed row is the refund ledger's: network card, the campaign's evidence, the payment it goes back to");
+  let ledgerDown = null;
+  try { await budget.closeCampaignBudget(endedCard, { credits, recordOwed: async () => "failed" }); } catch (e) { ledgerDown = e.statusCode; }
+  ok(ledgerDown === 503, "a ledger that does not take the row fails the close, so the next close tries again");
+  // A credits key that cannot take it back is owed the same way.
+  const refusing = { returnCampaignFunds: async () => ({ refused: "that key cannot take the budget back (refunded)" }) };
+  const s4 = newStore();
+  const ck = parse(good({ funding: { method: "credits", reference: "fedcba987654" }, budgetUsd: 3 }));
+  await s4.create(ck);
+  const ckClose = await budget.closeCampaignBudget(await s4.end(ck.id), { credits: refusing, recordOwed });
+  ok(ckClose?.state === "owed" && owed[1]?.network === "credits" && owed[1]?.payer === "fedcba987654", "a credits key that cannot take the budget back has it booked owed to that key");
+  ok(/closeCampaignBudget\(c, \{ credits: _credits, recordOwed: recordRefundOwedVerdict \}\)/.test(server) && /fundCampaignBudget\(c, \{ credits: _credits \}\)[\s\S]{0,200}sponsorStoreOf\(\)\.create\(c\)/.test(server), "the server takes the credits budget before it stores the campaign and closes budgets through the refund ledger");
+
+  // Retention: an advertiser's records are deleted ADVERTISER_RECORD_KEEP_YEARS after the end.
+  const s5 = newStore();
+  const old = await s5.create(parse(good()));
+  await s5.end(old.id, Date.UTC(2027, 0, 1));
+  const live = await s5.create(parse(good()));
+  const year = 365.25 * 86_400_000;
+  ok(m.ADVERTISER_RECORD_KEEP_YEARS === 7 && (await s5.pruneCampaigns(Date.UTC(2027, 0, 1) + 6.9 * year)) === 0, "control: an ended campaign younger than the keep is kept");
+  ok((await s5.pruneCampaigns(Date.UTC(2027, 0, 1) + 7.1 * year)) === 1 && !s5.snapshot().campaigns[old.id] && s5.snapshot().campaigns[live.id], "an ended campaign past the keep is deleted with its advertiser's records; a running one stays");
+  const job = /setInterval\(contained\("sponsored-refresh"[\s\S]*?\}\), 60_000\)/.exec(server)?.[0] || "";
+  ok(/pruneCampaigns\(\)/.test(job) && /contained\("sponsored-records-prune", \(\) => \{ sponsorStoreOf\(\)\.pruneCampaigns\(\)/.test(server), "the daily job prunes advertiser records, and so does a daily job with the switch off");
+  ok(/as tax and accounting records, for seven years after its campaign ends; then they are deleted/.test(copy.sponsoredPrivacyItem()), "/privacy states the keep the code applies to advertiser records");
+
+  // The terms say what the code does.
+  const terms = copy.advertisingTermsPage("https://a.test");
+  ok(!/renewal/i.test(terms) && !/verified website domain and a verified legal name/.test(terms), "the terms promise no renewal screen and no verification the code does not make");
+  ok(/publishing a DNS record we give you/.test(terms) && /against a business registry or your VAT record/.test(terms) && /taken from that balance when the campaign is set up/.test(terms) && new RegExp(`refunded to the card that paid it within ${budget.CARD_REFUND_DAYS} days`).test(terms), "the terms state the DNS check, the name check, the credits debit at create and the card refund window");
   off();
 }
 

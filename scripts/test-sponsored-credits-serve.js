@@ -15,7 +15,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { looseCreditsChecks } from "./lib/credits-loose-checks.js";
 import { createServer } from "node:http";
-import { mkdtempSync, rmSync, readdirSync, readFileSync } from "node:fs";
+import { mkdtempSync, rmSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bootServer } from "./lib/boot-server.js";
@@ -80,20 +80,29 @@ const ENV = {
 };
 const op = { "x-operator-token": TOKEN, "content-type": "application/json" };
 const campaign = (slug) => ({
-  slug, sponsor: { name: "Example Data Co", domain: "example-data.test" }, advertiser: { legalName: "Example Data Co, Inc.", country: "US" },
+  slug, sponsor: { name: "Example Data Co", domain: "example-data.test" }, advertiser: { legalName: "Example Data Co, Inc.", country: "US", legalNameVerifiedAt: "2026-12-09", legalNameSource: "business-registry" },
   screening: { sdnSearchedAt: "2026-12-09", sdnResult: "no-match", stripeScreened: true }, funding: { method: "card", reference: "pi_3AbCdEfGh1234567" }, budgetUsd: 25,
 });
 
 async function run(label, minted, extraArgs, extraEnv) {
   const KEY = minted.key;
   // A fresh balance and campaign store per boot: the run's key is new to the tool.
-  const srv = await bootServer({ stores: false, args: extraArgs, env: { ...ENV, ...extraEnv, SPONSORED_LISTINGS_FILE: join(TMP, `sponsored-${label}.json`) } });
+  const TXT = join(TMP, `txt-${label.replace(/\W+/g, "-")}.json`);
+  writeFileSync(TXT, "{}");
+  const srv = await bootServer({ stores: false, args: ["--import", "./scripts/lib/sponsored-dns-preload.js", ...extraArgs], env: { ...ENV, ...extraEnv, SPONSORED_TEST_TXT_FILE: TXT, SPONSORED_LISTINGS_FILE: join(TMP, `sponsored-${label}.json`) } });
   try {
     // hash: a fixed-price, pure-CPU tool a campaign may sponsor (sponsorableRefusal).
     const r0 = await fetch(`${srv.url}/__operator/sponsored/create`, { method: "POST", headers: op, body: JSON.stringify(campaign("hash")) });
     const made = r0.status === 200 ? await r0.json() : null;
-    ok(Boolean(made?.id), `${label}: a campaign is live for hash (${r0.status})`);
+    ok(Boolean(made?.id) && made.status === "pending" && /^agent402-site-verification=/.test(made.verification?.record || ""), `${label}: a campaign is made for hash, pending its domain check (${r0.status} ${made?.status})`);
     if (!made) return;
+    const verify = () => fetch(`${srv.url}/__operator/sponsored/verify`, { method: "POST", headers: op, body: JSON.stringify({ id: made.id }) });
+    const v0 = await verify();
+    ok(v0.status === 409, `${label}: before the domain publishes the record the verify refuses (${v0.status})`);
+    writeFileSync(TXT, JSON.stringify({ [made.verification.host]: ["v=spf1 -all", made.verification.record] }));
+    const v1 = await verify();
+    const vb = v1.status === 200 ? await v1.json() : null;
+    ok(vb?.status === "active" && typeof vb.domainVerifiedAt === "string", `${label}: once it does, the campaign starts (${v1.status} ${vb?.status})`);
     const call = () => fetch(`${srv.url}/api/hash`, { method: "POST", headers: { authorization: `Bearer ${KEY}`, "content-type": "application/json" }, body: JSON.stringify({ text: "hello world", algo: "sha256" }) });
     const before = record(minted.keyId);
     const r1 = await call();
@@ -112,6 +121,22 @@ async function run(label, minted, extraArgs, extraEnv) {
     await sleep(400);
     const after2 = record(minted.keyId);
     ok(r2.status === 200 && !b2?.sponsoredOffer && after2.balanceMicro < after1.balanceMicro, `${label}: CONTROL the second call is not sponsored and is debited (balance ${after1.balanceMicro} -> ${after2.balanceMicro})`);
+    // A budget paid from this key's credits is taken at create and given back at the end.
+    const r3 = await fetch(`${srv.url}/__operator/sponsored/create`, { method: "POST", headers: op, body: JSON.stringify({ ...campaign("uuid"), funding: { method: "credits", reference: minted.keyId }, budgetUsd: 5 }) });
+    const made3 = r3.status === 200 ? await r3.json() : null;
+    const after3 = record(minted.keyId);
+    ok(made3?.creditsTakenUsd === 5 && after3.balanceMicro === after2.balanceMicro - 5_000_000 && after3.campaignFunds?.[made3.id]?.m === 5_000_000, `${label}: a credits budget is taken off the key at create (${r3.status}, balance ${after2.balanceMicro} -> ${after3.balanceMicro})`);
+    const tooBig = await fetch(`${srv.url}/__operator/sponsored/create`, { method: "POST", headers: op, body: JSON.stringify({ ...campaign("uuid"), funding: { method: "credits", reference: minted.keyId }, budgetUsd: 500 }) });
+    ok(tooBig.status === 409 && record(minted.keyId).balanceMicro === after3.balanceMicro, `${label}: a budget over the key's balance is refused and takes nothing (${tooBig.status})`);
+    const e3 = await (await fetch(`${srv.url}/__operator/sponsored/end`, { method: "POST", headers: op, body: JSON.stringify({ id: made3?.id }) })).json();
+    const after4 = record(minted.keyId);
+    ok(e3?.budgetClose?.state === "returned" && e3.budgetClose.usd === 5 && after4.balanceMicro === after2.balanceMicro, `${label}: at its end the unspent budget is back on the key (${JSON.stringify(e3?.budgetClose)}, balance ${after4.balanceMicro})`);
+    // The card campaign's unspent budget is owed in the refund ledger.
+    const e1 = await (await fetch(`${srv.url}/__operator/sponsored/end`, { method: "POST", headers: op, body: JSON.stringify({ id: made.id }) })).json();
+    ok(e1?.budgetClose?.state === "owed" && e1.budgetClose.evidence === `sponsored:${made.id}` && e1.budgetClose.usd > 0 && e1.budgetClose.usd < 25, `${label}: the card campaign's unspent budget is booked owed for its card (${JSON.stringify(e1?.budgetClose)})`);
+    const owedRows = await (await fetch(`${srv.url}/__operator/refunds.json?status=owed`, { headers: op })).json().catch(() => null);
+    const owedRow = (owedRows?.rows || owedRows?.refunds || []).find((x) => x.evidence === `sponsored:${made.id}`);
+    ok(owedRow?.network === "card" && Math.abs(owedRow.priceUsd - e1.budgetClose.usd) < 1e-9, `${label}: the refund ledger holds the owed row the alarm reads (${JSON.stringify(owedRow || owedRows)?.slice(0, 160)})`);
   } catch (e) {
     fail++; console.log(`FAIL - ${label}: ${e?.stack || e}`); console.log(srv.log().split("\n").slice(-30).join("\n"));
   } finally { await srv.stop(); }

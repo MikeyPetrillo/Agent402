@@ -242,6 +242,12 @@ const unclaimRow = db.prepare(`
   UPDATE refunds SET status = 'unclaimed', note = CASE WHEN note IS NULL OR note = '' THEN @note ELSE note || '; ' || @note END, resolvedAt = @resolvedAt
   WHERE id = @id AND status = 'owed' AND network = 'lightning' AND claimBy IS NOT NULL AND claimBy <= @now
 `);
+// A buyer's valid claim on an `unclaimed` Lightning refund (reopenUnclaimedRefund):
+// the claim window ends only the wait, never the right, so the row is owed again.
+const reopenRow = db.prepare(`
+  UPDATE refunds SET status = 'owed', note = CASE WHEN note IS NULL OR note = '' THEN @note ELSE note || '; ' || @note END, resolvedAt = NULL
+  WHERE id = @id AND status = 'unclaimed' AND network = 'lightning'
+`);
 const unclaimedQ = db.prepare("SELECT count(*) AS n, sum(priceUsd) AS usd FROM refunds WHERE status = 'unclaimed' AND synthetic = 0");
 const stuckSendingQ = db.prepare("SELECT count(*) AS n FROM refunds WHERE status = 'sending' AND (claimedAt IS NULL OR claimedAt < ?)");
 const totalsQ = db.prepare(`
@@ -1034,6 +1040,26 @@ export function markRefundUnclaimed(id, now = Date.now()) {
     }, false);
   }
   try { return unclaimRow.run({ id: Number(id), note: UNCLAIMED_NOTE, resolvedAt: now, now }).changes > 0; } catch { return false; }
+}
+/** The note a reopened Lightning refund carries. */
+export const REOPENED_NOTE = "claimed by its buyer after the claim window; owed again";
+/** Move an `unclaimed` Lightning refund back to owed on its buyer's valid
+ *  claim (src/lightning-refunds.js judgeRefundClaim): the claim window ends
+ *  only the wait for a claim, never the buyer's right to it, which lasts until
+ *  the row is remitted to the state. Only an unclaimed Lightning row moves.
+ *  Database mode: a Promise of the verdict. */
+export function reopenUnclaimedRefund(id) {
+  if (USE_PG) {
+    return pgWrite("reopen-unclaimed", async () => {
+      const r = await stateQuery(
+        `UPDATE ${T("refunds")} SET status = 'owed', note = ${NOTE_CASE("$2")}, resolved_at = NULL, updated_at = ${PG_NOW_MS}
+         WHERE id = $1 AND status = 'unclaimed' AND network = 'lightning' RETURNING *`,
+        [Number(id), REOPENED_NOTE],
+      );
+      return applyOrRefresh(r, "id = $1", [Number(id)]);
+    }, false);
+  }
+  try { return reopenRow.run({ id: Number(id), note: REOPENED_NOTE }).changes > 0; } catch { return false; }
 }
 /** Owed Lightning debts of buyers past their claim window: [{ id, evidence }],
  *  oldest deadline first, at most `limit`. */

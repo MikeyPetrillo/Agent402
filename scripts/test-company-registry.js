@@ -4,7 +4,7 @@
 // counted), the VAT numbers, the exact-number search, the licence fields each
 // register's terms ask for, the source-shape refusals and the paced starts.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { COMPANY_REGISTRY_TOOLS, companyRegistry, frVatFromSiren, FR_HOST, NO_HOST, NO_ATTRIBUTION, PACE_GAP_MS, PACE_MAX_WAIT_MS, LIMIT_MAX, __resetPaceForTest } from "../src/tools/company-registry-kit.js";
+import { COMPANY_REGISTRY_TOOLS, companyRegistry, frVatFromSiren, FR_HOST, NO_HOST, NO_ATTRIBUTION, NO_CHANGES, FR_LICENSE, PACE_GAP_MS, PACE_MAX_WAIT_MS, LIMIT_MAX, __resetPaceForTest } from "../src/tools/company-registry-kit.js";
 import { WALLET_ONLY_SLUGS } from "../src/pow.js";
 import { FREE_TIER_SLUGS } from "../src/free-tier.js";
 
@@ -68,6 +68,7 @@ ok(!tool.modelBacked, "not model-backed");
   ok(e.vatNumber === "FR03552081317" && r.entities[1].vatNumber === frVatFromSiren("552081318"), "VAT: the register's own, else derived from the SIREN");
   ok(e.latestAccounts.year === 2024 && e.latestAccounts.revenueEur === 118690000000, "the latest year of published accounts");
   ok(e.commercialProspectingOptOut === true && r.entities[1].commercialProspectingOptOut === true, "the prospecting opt-out is passed on");
+  ok(FR_LICENSE.licenseUrl === "https://www.data.gouv.fr/pages/legal/licences/etalab-2-0" && r.licenseUrl === FR_LICENSE.licenseUrl, "the Licence Ouverte link is the licence's own page on data.gouv.fr");
   ok(r.license === "Licence Ouverte 2.0 (Etalab)" && /insee/.test(r.sourceUrl) && e.dataUpdatedAt === "2026-10-23T17:00:52", "source, licence and the date of the last update (Licence Ouverte's attribution)");
   ok(r.matched === 2 && r.complete === true, "matched counts legal entities only");
 }
@@ -95,6 +96,7 @@ ok(frVatFromSiren("552081317") === "FR03552081317" && frVatFromSiren("404833048"
   ok(e.id === "923609016" && e.vatNumber === "NO923609016MVA" && e.vatRegistered === true && e.employees === 21182 && e.shareCapital.amount === 5976872600, "the entity's register fields and VAT number");
   ok(r.entities[1].status === "bankrupt" && r.entities[1].vatNumber === null, "bankruptcy read from the register; no VAT number when not VAT-registered");
   ok(r.attribution === NO_ATTRIBUTION && /nlod/.test(r.licenseUrl) && /brreg/.test(r.sourceUrl), "NLOD attribution in the licensor's form, with links to the licence and the source");
+  ok(r.changes === NO_CHANGES && /^Legal entities only/.test(r.changes), "beside the attribution, the change made to the data is noted: legal entities only");
 }
 {
   seen.length = 0;

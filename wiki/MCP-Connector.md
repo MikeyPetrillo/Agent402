@@ -55,13 +55,13 @@ Without an MPP or x402 client, flagship tools that need egress or durable state 
 
 ## 2. `agent402-mcp` (npm) - the full catalog, payment underneath
 
-One command sets it up for Claude Code, Codex, Cursor and OpenCode, then proves it with one free proof-of-work call through the server:
+One command sets it up for Claude Code, Claude Desktop, Codex, Cursor and OpenCode, then proves it with one free proof-of-work call through the server:
 
 ```bash
 npx -y agent402-mcp@0.23.0 init
 ```
 
-It shows each change before it makes it (`--yes` makes them without asking), backs up any file it edits (`~/.codex/config.toml`, `~/.cursor/mcp.json`, `~/.config/opencode/opencode.json`; Claude Code through `claude mcp add`), leaves an `agent402` entry already there as it is, and makes a new spending wallet on your computer only with `--wallet` or when you answer yes at the terminal (the key is never shown and a stored key is never replaced). By hand, Codex is `codex mcp add agent402 -- npx -y agent402-mcp@0.23.0` and OpenCode is `{ "mcp": { "agent402": { "type": "local", "command": ["npx", "-y", "agent402-mcp@0.23.0"], "enabled": true } } }` in `~/.config/opencode/opencode.json`. With a key in the config instead:
+It shows each change before it makes it (`--yes` makes them without asking), backs up any file it edits (`~/.claude.json` for Claude Code when no `claude` command is on the PATH, Claude Desktop's `claude_desktop_config.json`, `~/.codex/config.toml`, `~/.cursor/mcp.json`, `~/.config/opencode/opencode.json`; otherwise Claude Code through `claude mcp add`), leaves an `agent402` entry already there as it is, and makes a new spending wallet on your computer only with `--wallet` or when you answer yes at the terminal (the key is never shown and a stored key is never replaced). By hand, Codex is `codex mcp add agent402 -- npx -y agent402-mcp@0.23.0` and OpenCode is `{ "mcp": { "agent402": { "type": "local", "command": ["npx", "-y", "agent402-mcp@0.23.0"], "enabled": true } } }` in `~/.config/opencode/opencode.json`. With a key in the config instead:
 
 ```json
 { "mcpServers": { "agent402": {

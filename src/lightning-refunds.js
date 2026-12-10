@@ -23,12 +23,15 @@
 // person to check (the same rule as every other rail).
 //
 // The claim window (src/lightning-claim-window.js, stated on /terms): an owed
-// row records the last moment its buyer may claim it (claimBy). A claim after
-// it is refused (409 `refund: "unclaimed"`), and an hourly sweep moves an owed
-// row past it that nobody claimed (refundAwaitsBuyerClaim) to `unclaimed`:
-// held on our books as unclaimed property (src/refund-dormancy.js reports it),
-// never kept, never sent by a run, and read by no refund alarm word. A row
-// with a live claimed invoice is ours to send and stays owed.
+// row records when the wait for its buyer's claim ends (claimBy). An hourly
+// sweep moves an owed row past it that nobody claimed (refundAwaitsBuyerClaim)
+// to `unclaimed`: held on our books as unclaimed property (src/refund-dormancy.js
+// reports it), never kept, never sent by a run, and read by no refund alarm
+// word. The window ends the wait, never the right: a valid claim after it is
+// accepted as before and moves the row back to owed (reopenUnclaimed), until
+// the row is remitted to the state; only a remitted row refuses a claim, and
+// its answer says where to claim it. A row with a live claimed invoice is ours
+// to send and stays owed.
 //
 // A HELD payment (its proof was refused by the region block,
 // src/lightning-hold.js) is never claimed, planned or sent: the claim answers
@@ -69,8 +72,11 @@ export function offerProofMatches(proof, row, secret = process.env.MPP_SECRET_KE
 /** The answer for a held payment (a proof the region block refused): never repaid without a person's decision. */
 const HELD_BODY = (hash) => ({ error: "this payment is held and is not repaid without a person's decision", paymentHash: hash, refund: "held" });
 
-/** The answer for a claim after the claim window ended. */
-const UNCLAIMED_BODY = (hash, debt) => ({ error: `this refund was not claimed within ${LIGHTNING_CLAIM_DAYS} days; it is held on our books as unclaimed property under the unclaimed-property rules, never kept`, paymentHash: hash, refund: "unclaimed", ...claimByField(debt) });
+/** Where a remitted refund is claimed: the state program it was paid to
+ *  (src/refund-dormancy.js: North Carolina, the holder's home state). */
+export const UNCLAIMED_PROPERTY_PROGRAM = Object.freeze({ name: "North Carolina Unclaimed Property Program", url: "https://www.nccash.com" });
+/** The answer for a claim on a refund already reported and paid to the state. */
+const REMITTED_BODY = (hash) => ({ error: `this refund was reported and paid to the ${UNCLAIMED_PROPERTY_PROGRAM.name} as unclaimed property; claim it from that program at ${UNCLAIMED_PROPERTY_PROGRAM.url}`, paymentHash: hash, refund: "remitted", claimFrom: UNCLAIMED_PROPERTY_PROGRAM.url });
 const claimByField = (debt) => (Number(debt?.claimBy) > 0 ? { claimBy: new Date(Number(debt.claimBy)).toISOString() } : {});
 
 /** Move owed Lightning refunds whose claim window ended, and that wait on a
@@ -119,7 +125,7 @@ export function refundMaxFeeSats(env = process.env) {
 }
 
 /** Judge a refund claim. Pure apart from the reads it is given. */
-export async function judgeRefundClaim({ preimage, offerProof, invoice }, { store, refundByEvidence, network, now = Date.now(), secret = process.env.MPP_SECRET_KEY || "" }) {
+export async function judgeRefundClaim({ preimage, offerProof, invoice }, { store, refundByEvidence, network, reopenUnclaimed = null, now = Date.now(), secret = process.env.MPP_SECRET_KEY || "" }) {
   const hash = paymentHashOfPreimage(typeof preimage === "string" ? preimage : "");
   if (!hash) return { status: 400, body: { error: "preimage must be the 64 lowercase hexadecimal characters your wallet returned when it paid" } };
   const row = await store.get(hash);
@@ -127,8 +133,9 @@ export async function judgeRefundClaim({ preimage, offerProof, invoice }, { stor
   const debt = refundByEvidence(hash);
   if (!row || !debt) return { status: 404, body: { error: "no refund is owed for this payment", paymentHash: hash } };
   if (!offerProofMatches(offerProof, row, secret)) return { status: 403, body: { error: `offerProof must be ${ANY_OFFER_PROOF}; the preimage alone does not claim a refund`, paymentHash: hash } };
-  if (debt.status === "unclaimed" || (debt.status === "owed" && Number(debt.claimBy) > 0 && now > Number(debt.claimBy))) return { status: 409, body: UNCLAIMED_BODY(hash, debt) };
-  if (debt.status !== "owed") return { status: 409, body: { error: `this refund is ${debt.status}`, paymentHash: hash, refund: debt.status } };
+  if (debt.status === "remitted") return { status: 409, body: REMITTED_BODY(hash) };
+  // Past the claim window the claim is judged as before (the window ends only the wait).
+  if (debt.status !== "owed" && debt.status !== "unclaimed") return { status: 409, body: { error: `this refund is ${debt.status}`, paymentHash: hash, refund: debt.status } };
   const d = decodeBolt11(typeof invoice === "string" ? invoice.trim() : "");
   if (!d) return { status: 400, body: { error: "invoice must be a signed BOLT11 Lightning invoice" } };
   if (d.network !== network) return { status: 400, body: { error: `the invoice is not for this server's Lightning network (${network})` } };
@@ -139,6 +146,9 @@ export async function judgeRefundClaim({ preimage, offerProof, invoice }, { stor
   const prior = row.refundInvoice ? decodeBolt11(row.refundInvoice) : null;
   const priorLive = prior && (prior.timestamp + prior.expirySeconds) * 1000 > now;
   if (row.refundInvoice && priorLive) return { status: 409, body: { error: "a refund invoice is already on file for this payment", paymentHash: hash } };
+  // An unclaimed row is owed again before the invoice is kept: a reopened row
+  // whose invoice did not land waits on a claim and the sweep moves it back.
+  if (debt.status === "unclaimed" && !(typeof reopenUnclaimed === "function" && (await reopenUnclaimed(debt.id)) === true)) return { status: 503, body: { error: "the refund ledger did not answer; retry shortly", paymentHash: hash } };
   const saved = await store.setRefundInvoice(hash, invoice.trim(), now, { replace: !!row.refundInvoice });
   if (!saved) return { status: 409, body: { error: "a refund invoice is already on file for this payment", paymentHash: hash } };
   return { status: 200, body: { claimed: true, paymentHash: hash, sats: row.sats, refund: "owed", ...claimByField(debt), note: "Refunds are sent by hand, in sats, to this invoice." } };
@@ -180,7 +190,7 @@ export async function sendLightningRefund({ id, dryRun = false, claimed: preClai
 }
 
 /** Register the claim routes and the operator send route. */
-export function mountLightningRefunds(app, { enabled = () => true, store: storeOf, walletOf, network: networkOf, refundByEvidence, listRefunds, claimRefundForSend, markRefundPaid, releaseStuckSend, operatorAuthed, operatorNotFound, limiter = null, pastClaim = null, markUnclaimed = null, sweepEveryMs = 3600_000 }) {
+export function mountLightningRefunds(app, { enabled = () => true, store: storeOf, walletOf, network: networkOf, refundByEvidence, listRefunds, claimRefundForSend, markRefundPaid, releaseStuckSend, operatorAuthed, operatorNotFound, limiter = null, pastClaim = null, markUnclaimed = null, reopenUnclaimed = null, sweepEveryMs = 3600_000 }) {
   const store = new Proxy({}, { get: (_t, k) => { const s = storeOf(); const v = s[k]; return typeof v === "function" ? v.bind(s) : v; } });
   // The claim window's sweep: hourly while Lightning is on (a minute after boot first).
   if (pastClaim && markUnclaimed && sweepEveryMs > 0) {
@@ -193,7 +203,7 @@ export function mountLightningRefunds(app, { enabled = () => true, store: storeO
     if (limiter && !limiter(req, res)) return;
     const network = networkOf();
     try {
-      const r = await judgeRefundClaim(req.body || {}, { store, refundByEvidence, network });
+      const r = await judgeRefundClaim(req.body || {}, { store, refundByEvidence, network, reopenUnclaimed });
       return res.status(r.status).set("Cache-Control", "no-store").json(r.body);
     } catch { return res.status(503).json({ error: "the refund store did not answer; retry shortly" }); }
   });
@@ -206,7 +216,7 @@ export function mountLightningRefunds(app, { enabled = () => true, store: storeO
     if (isHeldRow(inv)) return res.set("Cache-Control", "no-store").json({ paymentHash: h, refund: "held", held: true, claimed: false });
     const debt = refundByEvidence(h);
     if (!debt) return res.status(404).set("Cache-Control", "no-store").json({ paymentHash: h, refund: "none" });
-    return res.set("Cache-Control", "no-store").json({ paymentHash: h, refund: debt.status, claimed: !!inv?.refundInvoice, ...(debt.status === "owed" || debt.status === "unclaimed" ? claimByField(debt) : {}) });
+    return res.set("Cache-Control", "no-store").json({ paymentHash: h, refund: debt.status, claimed: !!inv?.refundInvoice, ...(debt.status === "owed" || debt.status === "unclaimed" ? claimByField(debt) : {}), ...(debt.status === "remitted" ? { claimFrom: UNCLAIMED_PROPERTY_PROGRAM.url } : {}) });
   });
   app.get("/__operator/lightning/held.json", async (req, res) => {
     if (!operatorAuthed(req)) return operatorNotFound(req, res);

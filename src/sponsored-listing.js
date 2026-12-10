@@ -39,7 +39,20 @@
 // showing when its budget cannot cover one more redemption, and an advertiser
 // spends at most its daily cap (default ADVERTISER_DAILY_USD) per UTC day.
 // Budgets are paid by card or from a credits balance (`funding.method`), never
-// in crypto; the operator records the payment's reference at create.
+// in crypto; the operator records the payment's reference at create. The money
+// itself (a credits budget taken off its key at create and what it did not
+// spend given back at its end, a card budget's unspent part booked owed in
+// the refund ledger) is src/sponsored-budget.js's, wired by server.js: this
+// module only records it (`noteBudgetClose`).
+//
+// VERIFIED. A campaign starts `pending` and shows nowhere until the operator's
+// verify reads the advertiser's DNS TXT record (DOMAIN_VERIFICATION_PREFIX +
+// the campaign's token, src/sponsored-domain.js) and records domainVerifiedAt.
+// The legal name and country are checked by a person against a business
+// registry or a VAT record, recorded at create (legalNameVerifiedAt, source).
+//
+// KEPT. An advertiser's records are deleted ADVERTISER_RECORD_KEEP_YEARS after
+// its campaign ends (`pruneCampaigns`, the same daily job).
 //
 // THE STORE is one JSON document (src/json-document.js: the state database,
 // else SPONSORED_LISTINGS_FILE, else memory): campaigns, the claims in flight
@@ -69,10 +82,25 @@ import { resaleClearanceRefusal, resaleRefusedReason } from "./resale-terms.js";
 import { usdFigure } from "./price-usd.js";
 import { getSharedRedisClient } from "./shared-limit.js";
 import { keyOf, OP_MS } from "./shared-limits.js";
-import { sponsoredListingsEnabled, AD_LABEL, SPONSORED_POLICY_PATH, ADVERTISING_TERMS_PATH, sponsoredOptOut, REDEMPTION_KEEP_MONTHS } from "./sponsored-switch.js";
+import { sponsoredListingsEnabled, AD_LABEL, SPONSORED_POLICY_PATH, ADVERTISING_TERMS_PATH, sponsoredOptOut, REDEMPTION_KEEP_MONTHS, ADVERTISER_RECORD_KEEP_YEARS, DOMAIN_VERIFICATION_PREFIX } from "./sponsored-switch.js";
 
 export const SPONSORED_SWITCH = "SPONSORED_LISTINGS";
-export { sponsoredListingsEnabled, AD_LABEL, SPONSORED_POLICY_PATH, ADVERTISING_TERMS_PATH, sponsoredOptOut, REDEMPTION_KEEP_MONTHS };
+export { sponsoredListingsEnabled, AD_LABEL, SPONSORED_POLICY_PATH, ADVERTISING_TERMS_PATH, sponsoredOptOut, REDEMPTION_KEEP_MONTHS, ADVERTISER_RECORD_KEEP_YEARS, DOMAIN_VERIFICATION_PREFIX };
+/** Where a person checked an advertiser's legal name and country. */
+export const LEGAL_NAME_SOURCES = Object.freeze(["business-registry", "vat-record"]);
+/** The oldest campaign end still kept at `now` (ms). */
+export function advertiserRecordCutoff(now = Date.now()) {
+  const d = new Date(now);
+  d.setUTCFullYear(d.getUTCFullYear() - ADVERTISER_RECORD_KEEP_YEARS);
+  return d.getTime();
+}
+/** When a campaign ended, for its records' keep (ms), or null while it runs. */
+export function campaignEndMs(c, now = Date.now()) {
+  const ended = Date.parse(String(c?.endedAt ?? ""));
+  if (Number.isFinite(ended)) return ended;
+  const ends = Date.parse(String(c?.endsAt ?? ""));
+  return Number.isFinite(ends) && ends <= now ? ends : null;
+}
 export const OFFER_KIND = "first-call";
 export { OFFER_HEADER, OFFER_HEADER_VALUE };
 export const OFFER_BODY_FIELD = "sponsoredOffer";
@@ -201,6 +229,9 @@ export function parseCampaign(body, { catalogBySlug, refusal, now = Date.now() }
     const verified = String(own(adv, "vatVerifiedAt") ?? "");
     if (!VAT_RE.test(vatId) || !ISO_DAY.test(verified)) throw bad("advertiser.vatId and advertiser.vatVerifiedAt (YYYY-MM-DD): an EU or UK advertiser needs a verified VAT ID");
   }
+  const legalNameVerifiedAt = String(own(adv, "legalNameVerifiedAt") ?? "");
+  const legalNameSource = String(own(adv, "legalNameSource") ?? "");
+  if (!ISO_DAY.test(legalNameVerifiedAt) || !LEGAL_NAME_SOURCES.includes(legalNameSource)) throw bad(`advertiser.legalNameVerifiedAt (YYYY-MM-DD) and advertiser.legalNameSource (${LEGAL_NAME_SOURCES.join(" or ")}): the legal name and country checked by a person`);
   const screening = own(body, "screening");
   const sdnAt = String(own(screening, "sdnSearchedAt") ?? "");
   if (!ISO_DAY.test(sdnAt) || own(screening, "sdnResult") !== "no-match" || own(screening, "stripeScreened") !== true) {
@@ -226,7 +257,9 @@ export function parseCampaign(body, { catalogBySlug, refusal, now = Date.now() }
     slug: def.slug,
     sponsor: { name, domain },
     paidBy,
-    advertiser: { legalName, country, ...(vatId ? { vatId, vatVerifiedAt: String(own(adv, "vatVerifiedAt")) } : {}) },
+    advertiser: { legalName, country, legalNameVerifiedAt, legalNameSource, ...(vatId ? { vatId, vatVerifiedAt: String(own(adv, "vatVerifiedAt")) } : {}) },
+    // Shown nowhere until the domain's TXT record is read (verifyDomain).
+    verification: { method: "dns-txt", host: domain, record: `${DOMAIN_VERIFICATION_PREFIX}${randomBytes(16).toString("hex")}` },
     screening: { sdnSearchedAt: sdnAt, sdnResult: "no-match", stripeScreened: true },
     funding: { method, reference },
     offer: { kind: OFFER_KIND },
@@ -236,7 +269,7 @@ export function parseCampaign(body, { catalogBySlug, refusal, now = Date.now() }
     heldMicro: 0,
     redemptions: 0,
     excludedWallets: [...new Set(excluded.map((w) => w.toLowerCase()))], // EVM addresses only (checked above)
-    status: "active",
+    status: "pending",
     createdAt: new Date(now).toISOString(),
     endsAt,
     history: {},
@@ -342,10 +375,55 @@ export function createSponsorStore({ doc = null, marks = null } = {}) {
         const c = Object.hasOwn(b.campaigns, id) ? b.campaigns[id] : null;
         if (!c) throw Object.assign(new Error("no campaign with that id"), { statusCode: 404 });
         if (c.status === "ended") throw Object.assign(new Error("that campaign has ended"), { statusCode: 409 });
+        if (status === "active" && !c.domainVerifiedAt) throw Object.assign(new Error("that campaign's domain is not verified yet"), { statusCode: 409 });
         c.status = status;
         c[`${status}At`] = new Date(now).toISOString();
         return c;
       });
+    },
+    /** The domain's TXT record was read: a pending campaign starts. */
+    async verifyDomain(id, now = Date.now()) {
+      return update((b) => {
+        const c = Object.hasOwn(b.campaigns, id) ? b.campaigns[id] : null;
+        if (!c) throw Object.assign(new Error("no campaign with that id"), { statusCode: 404 });
+        if (c.status === "ended") throw Object.assign(new Error("that campaign has ended"), { statusCode: 409 });
+        c.domainVerifiedAt ||= new Date(now).toISOString();
+        if (c.status === "pending") { c.status = "active"; c.activeAt = new Date(now).toISOString(); }
+        return c;
+      });
+    },
+    /** End a campaign (final; a second end changes nothing). */
+    async end(id, now = Date.now()) {
+      return update((b) => {
+        const c = Object.hasOwn(b.campaigns, id) ? b.campaigns[id] : null;
+        if (!c) throw Object.assign(new Error("no campaign with that id"), { statusCode: 404 });
+        if (c.status !== "ended") { c.status = "ended"; c.endedAt = new Date(now).toISOString(); }
+        return c;
+      });
+    },
+    /** Record how an ended campaign's unspent budget went back (once). */
+    async noteBudgetClose(id, close) {
+      return update((b) => {
+        const c = Object.hasOwn(b.campaigns, id) ? b.campaigns[id] : null;
+        if (!c || c.status !== "ended") return null;
+        c.budgetClose ||= close;
+        return c;
+      });
+    },
+    /** Delete every campaign whose end is older than ADVERTISER_RECORD_KEEP_YEARS. */
+    async pruneCampaigns(now = Date.now()) {
+      const cutoff = advertiserRecordCutoff(now);
+      let removed = 0;
+      const r = await d.update((cur) => {
+        const b = bodyOf(cur);
+        for (const [id, c] of Object.entries(b.campaigns)) {
+          const end = campaignEndMs(c, now);
+          if (end != null && end < cutoff && !Object.values(b.holds).some((h) => h.campaign === id)) { delete b.campaigns[id]; removed++; }
+        }
+        return removed ? b : SKIP_UPDATE;
+      }, { fallback: emptyBody() });
+      if (r?.ok && r.changed !== false) take(r.body);
+      return removed;
     },
     /** Has this wallet redeemed an offer on this tool? Unreadable reads as yes. */
     async redeemed(slug, payer) {
@@ -669,7 +747,8 @@ export async function sponsoredReport(store, { now = Date.now(), redis = sharedR
     id: c.id, slug: c.slug, sponsor: c.sponsor, paidBy: c.paidBy, advertiser: c.advertiser, screening: c.screening,
     funding: c.funding, status: c.status, createdAt: c.createdAt, endsAt: c.endsAt, ...(c.pausedAt ? { pausedAt: c.pausedAt } : {}), ...(c.endedAt ? { endedAt: c.endedAt } : {}),
     budgetUsd: usd(c.budgetMicro), chargedUsd: usd(c.committedMicro), heldUsd: usd(c.heldMicro), remainingUsd: usd(leftMicro(c)),
-    ...(c.status === "ended" ? { unspentUsd: usd(leftMicro(c)), unspentNote: `refund to the ${c.funding?.method === "credits" ? "credits balance it came from" : "card that paid it"}` } : {}),
+    verification: { ...c.verification, ...(c.domainVerifiedAt ? { domainVerifiedAt: c.domainVerifiedAt } : {}) },
+    ...(c.status === "ended" ? { unspentUsd: usd(leftMicro(c)), budgetClose: c.budgetClose || { state: c.heldMicro > 0 ? "waiting for calls in flight" : "waiting" } } : {}),
     dailyCapUsd: usd(c.dailyCapMicro), advertiserSpentTodayUsd: usd(dr.advertisers?.[c.sponsor.domain] || 0),
     redemptions: c.redemptions, feeBps: FEE_BPS,
     impressionsToday: imp.get(c.id)?.days?.[today] || 0,

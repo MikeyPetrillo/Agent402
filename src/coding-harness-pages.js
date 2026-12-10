@@ -46,10 +46,10 @@ const HARNESS_SETUP = Object.freeze({
   "codex-cli": {
     notice: CODEX_MARK_NOTICE,
     wire: "OpenAI Responses",
-    docs: "https://developers.openai.com/codex/config-advanced",
+    docs: "https://learn.chatgpt.com/docs/config-file/config-advanced",
     docsLabel: "Codex advanced configuration",
     steps: [
-      { p: "Codex speaks the Responses wire, which the proxy serves at /v1/responses. Add a model provider to the user file ~/.codex/config.toml (a project's .codex/config.toml cannot set providers):", code: `model = "default"\nmodel_provider = "agent402"\n\n[model_providers.agent402]\nname = "Agent402"\nbase_url = "${LOCAL}/v1"` },
+      { p: "Codex speaks the Responses wire, which the proxy serves at /v1/responses. Add a model provider to the user file ~/.codex/config.toml (a project's .codex/config.toml cannot set providers):", code: `model = "default"\nmodel_provider = "agent402"\n\n[model_providers.agent402]\nname = "Agent402"\nbase_url = "${LOCAL}/v1"\nwire_api = "responses"` },
       { p: "Then run codex as usual. The model \"default\" is the proxy's alias for the gateway's default metered model; any id from the proxy's /v1/models works in its place. The gateway's Responses route serves function tools; server-side tools are not served there." },
     ],
   },
@@ -105,7 +105,7 @@ export function codingHarnessPage(baseUrl, slug) {
   if (!setup || !platform) return null;
   const path = `/integrations/${slug}`;
   const canonical = `${baseUrl}${path}`;
-  const title = `${platform.name} with Agent402 models, paid per call`;
+  const title = `Agent402 models in ${platform.name}, paid per call`;
   const description = `Use Agent402's metered model routes from ${platform.name}. A local proxy pays each call in USDC over x402 from a spending wallet it creates, under a per-call and a daily cap.`;
   const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Integrations", "/integrations"], [platform.name, path]]);
   const pageLd = { "@context": "https://schema.org", "@type": "TechArticle", headline: title, description, url: canonical, author: siteOrgRef(baseUrl) };
@@ -114,7 +114,7 @@ export function codingHarnessPage(baseUrl, slug) {
   const body = `
   <div class="hp-wrap">
     ${crumbs.nav}
-    <h1 class="hp-h1">${esc(platform.name)} with Agent402 models</h1>
+    <h1 class="hp-h1">Agent402 models in ${esc(platform.name)}</h1>
     <p class="hp-notice ml-mark-notice">${esc(setup.notice)}</p>
     <p class="hp-lead">${esc(`${platform.name} takes a custom ${setup.wire} base URL. Point it at ${PROVIDER_PACKAGE}, a proxy on your own machine: it pays each model call to Agent402's metered routes in USDC over x402, from a spending wallet it creates on first run, under a per-call and a daily cap.`)}</p>
 
