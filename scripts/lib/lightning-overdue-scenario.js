@@ -74,6 +74,56 @@ export async function runLightningOverdueScenario({ L, R, B, store, ok, reset })
   const r5 = await read();
   ok(r5.status === "overdue" && r5.awaitingClaimCount === 0, `a held Lightning payment is a decision of ours: overdue (${r5.status})`);
 
+  // ---- the claim window: past it, an unclaimed refund is held as unclaimed ----
+  {
+    await reset();
+    const DAYS = 90;
+    const sweep = (now) => R.sweepUnclaimedLightningRefunds({ store, pastClaim: L.lightningPastClaim, markUnclaimed: L.markRefundUnclaimed, now });
+    const preimage = randomBytes(32).toString("hex");
+    const { paymentHashOfPreimage } = B;
+    const late = paymentHashOfPreimage(preimage);
+    await mint(late);
+    await owe(late);
+    const row = L.refundByEvidence(late);
+    ok(Number(row?.claimBy) === Number(row?.createdAt) + DAYS * DAY, `an owed Lightning refund records its claim deadline, ${DAYS} days after it is booked (${row?.claimBy ? new Date(row.claimBy).toISOString() : "none"})`);
+    const evm = "0x" + randomBytes(32).toString("hex");
+    await L.recordRefundOwed({ slug: "hash", network: "eip155:8453", payer: "0x" + "ab".repeat(20), priceUsd: 0.01, tx: evm, httpStatus: 502 });
+    ok(L.refundByEvidence(evm)?.claimBy == null, "control: a debt on any other network records no claim deadline");
+    const before = T0 + (DAYS - 1) * DAY;
+    ok((await sweep(before)).moved === 0 && L.refundByEvidence(late).status === "owed", "inside the window the sweep moves nothing: the refund stays owed");
+    const secret = "claim-window-test-secret";
+    const judge = (now) => R.judgeRefundClaim({ preimage, offerProof: R.lightningRefundToken(late, secret), invoice: "lnbc1" }, { store, refundByEvidence: L.refundByEvidence, network: "regtest", now, secret });
+    const inside = await judge(before);
+    ok(inside.status !== 409 || inside.body?.refund !== "unclaimed", `control: a claim inside the window is judged as before (${inside.status})`);
+    const after = T0 + (DAYS + 1) * DAY;
+    const refused = await judge(after);
+    ok(refused.status === 409 && refused.body?.refund === "unclaimed" && /not claimed within 90 days/.test(refused.body?.error) && refused.body?.claimBy, `a claim after the window is refused as unclaimed (${refused.status} ${refused.body?.refund})`);
+    // A refund whose buyer claimed it with a live invoice is ours to send: it stays owed.
+    const ours = hash();
+    await mint(ours);
+    await store.setRefundInvoice(ours, invoiceAt(hash(), Math.floor((after - 100_000) / 1000), 7 * 24 * 3600), T0);
+    await owe(ours);
+    const s1 = await sweep(after);
+    ok(s1.moved === 1 && s1.checked === 2, `past the window the sweep moves the unclaimed refund only (${JSON.stringify(s1)})`);
+    const moved = L.refundByEvidence(late);
+    ok(moved.status === "unclaimed" && /unclaimed property/.test(moved.note || ""), `the unclaimed refund reads unclaimed, held as unclaimed property (${moved.status}: ${moved.note})`);
+    ok(L.refundByEvidence(ours).status === "owed", "a claimed refund past the window stays owed (our send)");
+    ok((await sweep(after)).moved === 0, "the sweep is idempotent");
+    const st = await read(after);
+    ok(st.unclaimedCount === 1 && st.overdueCount === 2, `the alarm leaves the unclaimed refund out of overdue and counts it for the operator (overdue ${st.overdueCount}: the EVM debt and our send; unclaimed ${st.unclaimedCount})`);
+    ok(L.listRefunds({ status: "unclaimed" }).some((r) => r.evidence === moved.evidence) && !L.listRefunds({ status: "owed" }).some((r) => r.evidence === moved.evidence), "the operator lists it under unclaimed, and a refund run (owed rows) never sends it");
+    ok((L.owedRowsCreatedBy(after) || []).some((r) => r.id === moved.id && r.status === "unclaimed"), "the unclaimed-property report reads it");
+    const remitAt = moved.createdAt + 3 * 366 * DAY;
+    ok((await L.markRefundRemitted(moved.id, "NC-TEST-1", "reported", remitAt)) === true && L.refundByEvidence(late).status === "remitted", "it is remitted as unclaimed property after the dormancy period, never kept");
+    await reset();
+    const solo = hash();
+    await mint(solo);
+    await owe(solo);
+    await sweep(after);
+    const only = await read(after);
+    ok(only.status === "ok" && only.unclaimedCount === 1 && only.agingCount === 0, `with only an unclaimed refund on the books no word pages (${only.status})`);
+  }
+
   // ---- every other debt reads as before --------------------------------------
   await reset();
   const lnWaiting = hash();

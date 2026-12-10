@@ -161,7 +161,7 @@ export function refundLookup(input, { byTransaction = refundsByTransaction } = {
   const seen = new Map();
   for (const k of keys) for (const r of byTransaction(k) || []) if (r && !seen.has(r.evidence)) seen.set(r.evidence, r);
   const rows = [...seen.values()];
-  const lead = LEAD_ORDER.map((s) => rows.find((r) => r.status === s)).find(Boolean) || null;
+  const lead = LEAD_ORDER.map((s) => rows.find((r) => publicStatusOf(r.status) === publicStatusOf(s))).find(Boolean) || null;
   return publicRefundView(keys[0], lead, rows);
 }
 
