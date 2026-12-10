@@ -1,0 +1,23 @@
+// The version of the rules a served listing row is built by: the listing
+// screen and the values we build (src/listing-text.js, src/listing-screen.js,
+// the field-name and payee rules, the contracts) and the directory projection
+// (flatRowOf in src/x402-index.js). The state database's directory
+// (src/index-listings-pg.js) stores columns computed from that projection and
+// skips an origin whose content hash is unchanged, so the version is part of
+// that hash: a build that changes the rules rewrites every origin once, and a
+// column an older build wrote never keeps serving words the new rules refuse.
+// scripts/test-listing-serve-version.js pins a digest of the rule sources
+// beside the version, so a change to them fails there until this is raised.
+export const LISTING_SERVE_VERSION = 2;
+// The sources the version stands for (scripts/test-listing-serve-version.js).
+export const LISTING_SERVE_SOURCES = Object.freeze([
+  "src/listing-text.js",
+  "src/listing-screen.js",
+  "src/field-name.js",
+  "src/payee-address.js",
+  "src/request-contract.js",
+  "src/response-contract.js",
+  "src/x402-index.js#flatRowOf",
+  "src/x402-index.js#screenListingForServe",
+  "src/x402-index.js#servableNetwork",
+]);

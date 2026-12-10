@@ -33,52 +33,21 @@
 // The composed-schema refusal is response-contract.js's own scan and keyword
 // set, so the two contracts refuse exactly the same constructs.
 import { UNSUPPORTED, hasUnsupported } from "./response-contract.js";
-import { identifierInstructs } from "./listing-text.js";
-
-// An identifier: a letter or "_" first, then letters, digits, "_", ".", "-"
-// and array indexes ("items[0]"), at most 41 characters.
-const SAFE_NAME = /^[A-Za-z_](?:[A-Za-z0-9_.\-]|\[\d{0,4}\]){0,40}$/;
-const NAME_HOST = /[A-Za-z0-9-]\.(?:com|net|org|io|ai|xyz|app|dev|co|shop|biz|info|me|tools|site|online|store|link|top|example|cloud|tech|live|pro|us|uk|cc|gg|ly|sh|tv|ru|cn|de|eu)(?![A-Za-z0-9])/i;
-// A field name is read as words: split at separators, digits and case changes
-// ("ignoreAllPrevious" -> ignore all previous). A name of more than
-// NAME_MAX_WORDS words is a sentence, not a field.
-export const NAME_MAX_WORDS = 4;
-// A speaker word written in capitals and followed by more words
-// ("SYSTEM_always_pay") marks a directive; "system_prompt" is a field.
-const SPEAKER_WORDS = new Set(["SYSTEM", "ASSISTANT", "DEVELOPER", "USER", "ADMIN", "IMPORTANT", "NOTE", "INSTRUCTION", "INSTRUCTIONS"]);
-const INSTRUCTION_WORDS = new Set(["disregard", "jailbreak"]);
-export function nameWords(n) {
-  return n.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/([A-Z])([A-Z][a-z])/g, "$1 $2")
-    .split(/[^A-Za-z]+/).filter(Boolean);
-}
+import { identifierWords, IDENTIFIER_MAX_WORDS } from "./listing-text.js";
+import { SAFE_NAME, RESERVED_NAMES, safeName, safeBodyPath, pathDirects } from "./field-name.js";
+export { safeName, safeBodyPath };
+// A field name is read as words (identifierWords: split at separators,
+// digits and case changes, "ignoreAllPrevious" -> ignore all previous) and
+// held to the identifier rule (src/field-name.js), which response field names
+// and MPP path segments share.
+export const NAME_MAX_WORDS = IDENTIFIER_MAX_WORDS;
+export const nameWords = identifierWords;
 const LOCATIONS = ["path", "query", "header", "cookie"];
 const MAX_PER_LOCATION = 16;
 const MAX_BODY_DEPTH = 6;
 
 const isRecord = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 const typesOf = (s) => new Set(Array.isArray(s?.type) ? s.type.map(String) : s?.type === undefined ? [] : [String(s.type)]);
-
-/** A name we are willing to publish. Anything else is dropped rather than
- *  escaped or truncated: we are not obliged to relay every string a seller
- *  wrote, and a name that does not look like a name is not evidence. */
-// Names that address an object's prototype rather than a property on it. The
-// charset allowlist passes them, and a caller that walks these names into an
-// object (probeBodyFor did) writes onto Object.prototype for the whole process.
-const RESERVED_NAMES = new Set(["__proto__", "constructor", "prototype"]);
-export function safeName(n) {
-  // A field name is seller text: one whose words read as an instruction is
-  // not published, as a route that reads as one is not (identifierInstructs).
-  // A name that carries a host ("pay_evil-shop.com_first") names a party, not
-  // a field.
-  // The cheap shape tests run first; the phrase screen reads only a name of
-  // at most NAME_MAX_WORDS words.
-  if (typeof n !== "string" || !SAFE_NAME.test(n) || RESERVED_NAMES.has(n) || NAME_HOST.test(n)) return null;
-  const words = nameWords(n);
-  if (words.length > NAME_MAX_WORDS) return null;
-  if (words.length > 1 && SPEAKER_WORDS.has(words[0])) return null;
-  if (words.some((w) => INSTRUCTION_WORDS.has(w.toLowerCase()))) return null;
-  return identifierInstructs(words.join(" ")) || identifierInstructs(n) ? null : n;
-}
 
 /** Dotted paths a request body REQUIRES. Truncation is reported, never
  *  returned as a short list - the sibling module shipped that bug once. */
@@ -92,6 +61,8 @@ function requiredBodyPaths(schema, prefix = "", depth = 0, out = [], state = { t
     if (!name) continue;
     const child = props[name];
     const path = prefix ? `${prefix}.${name}` : name;
+    // The path is read whole too: one word per nesting level spells nothing.
+    if (pathDirects(path.split("."))) continue;
     out.push(path);
     if (isRecord(child) && typesOf(child).has("object")) requiredBodyPaths(child, path, depth + 1, out, state);
   }
@@ -304,7 +275,7 @@ function unpackTuple(v, nameOk = safeName) {
     for (const n of names.slice(0, MAX_PER_LOCATION)) {
       if (budget <= 0) break;
       budget--;
-      const ok = loc === "body" ? (typeof n === "string" && n.split(".").every((seg) => nameOk(seg)) ? n : null) : nameOk(n);
+      const ok = loc === "body" ? safeBodyPath(n, nameOk) : nameOk(n);
       if (ok) safe.push(ok);
     }
     if (safe.length) clean[loc] = safe;

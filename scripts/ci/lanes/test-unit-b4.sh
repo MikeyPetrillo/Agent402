@@ -154,7 +154,7 @@ t node scripts/test-operator-seed.js
 # "MPP self-registration probe hint (optional path/method: validated, probed, kept only on success, persisted with the seed - offline)"
 t node scripts/test-mpp-index-hint.js
 
-# @step 3: Offline suites (177 scripts, one process each)
+# @step 3: Offline suites (179 scripts, one process each)
 # Tollbooth CLI settles x402 + MPP from env (real CLI process vs stub facilitator; mppx + @x402/fetch buys settle once each; misconfig fails closed)
 t node scripts/test-tollbooth-cli.js
 # Tollbooth init: one command writes a 0600 config (fresh secret and admin token, refusals for a payTo without a facilitator and a root listing) that boots with --config (bots 402, browsers proxied free, the environment wins); a listed gate serves /.well-known/x402, answers the index probe and router 402, and the index's manifest reader lists it (real CLI process vs stub facilitator)
@@ -343,6 +343,11 @@ t node scripts/test-single-resource-manifest.js
 t node scripts/test-manifest-catalogue-payment.js
 # Manifest payment terms become seller payment fields (clean-room behavior test, offline)
 t node scripts/test-cleanroom-payment-fields.js
+# Seller text served as values we build, by structure: networks, contract field names and
+# body paths, a row's name, payee and currency decoding, MPP paths, the human board (offline)
+t node scripts/test-seller-text-structural.js
+# The serve rules' version moves with their sources, so the directory store rewrites old rows (offline)
+t node scripts/test-listing-serve-version.js
 # Submission slot release (30d dead, outage guard fails closed, settled sellers never released — offline)
 t node scripts/test-submission-release.js
 # Slot release: rowless submissions age out, each cycle logs the release outcome (offline)

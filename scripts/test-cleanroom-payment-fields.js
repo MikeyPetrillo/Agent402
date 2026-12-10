@@ -25,6 +25,9 @@ function verify(label, actual, expected) {
 }
 
 // [label, accepts, { field: expected }] read straight off the result.
+// Addresses that decode with their checksums (the all-zero key of each family).
+const XLM_MAIN = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
+const ALGO_MAIN = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAY5HFKQ";
 const readings = [
   ["USDC on Base prices the row ahead of USDC listed first on another chain",
     [{ network: "eip155:137", amount: "50000", payTo: "0x0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b", extra: { name: "USD Coin" } },
@@ -36,11 +39,16 @@ const readings = [
   ["a Stellar testnet payee is never the Stellar payee",
     [{ network: "stellar:testnet", payTo: "GTEST" }], { stellarPayTo: null }],
   ["the mainnet Stellar payee is found after a testnet one",
-    [{ network: "stellar:testnet", payTo: "GTEST" }, { network: "stellar:pubnet", payTo: "GMAIN" }], { stellarPayTo: "GMAIN" }],
+    [{ network: "stellar:testnet", payTo: "GTEST" }, { network: "stellar:pubnet", payTo: XLM_MAIN }], { stellarPayTo: XLM_MAIN }],
   ["an Algorand testnet payee is never the Algorand payee",
     [{ network: ALGORAND_TEST, payTo: "TESTADDR" }], { algorandPayTo: null }],
   ["the mainnet Algorand payee is found after a testnet one",
-    [{ network: ALGORAND_TEST, payTo: "TESTADDR" }, { network: ALGORAND_MAIN, payTo: "MAINADDR" }], { algorandPayTo: "MAINADDR" }],
+    [{ network: ALGORAND_TEST, payTo: "TESTADDR" }, { network: ALGORAND_MAIN, payTo: ALGO_MAIN }], { algorandPayTo: ALGO_MAIN }],
+  // A payee is kept only when it decodes in its family's encoding with its checksum.
+  ["a Stellar payee that fails its checksum is no payee",
+    [{ network: "stellar:pubnet", payTo: "G" + "A".repeat(55) }], { stellarPayTo: null, payToByNetwork: {} }],
+  ["an Algorand payee that fails its checksum is no payee",
+    [{ network: ALGORAND_MAIN, payTo: "A".repeat(58) }], { algorandPayTo: null, payToByNetwork: {} }],
   ["an amount given as an object is not a figure", [{ network: BASE, amount: { v: 1 } }], { price: null }],
   // A non-string network names no chain and no payee; the element can still
   // price the row as the first accept.
@@ -67,24 +75,25 @@ for (const [label, accepts, want] of readings) {
   for (const [field, value] of Object.entries(want)) verify(`${label} [${field}]`, got[field], value);
 }
 
-// Network names that are also Object.prototype keys stay plain own keys.
+// Network names that are also Object.prototype keys stay plain own keys; a
+// name that is no network by structure (servableNetwork) is not kept at all.
 {
   const got = paymentFieldsFromAccepts([
     { network: "constructor", payTo: "0x0101010101010101010101010101010101010101" },
     { network: "__proto__", payTo: "0x0202020202020202020202020202020202020202" },
     { network: "toString", payTo: "0x0303030303030303030303030303030303030303" },
   ]);
-  verify("prototype-named networks are listed as written", got.networks, ["constructor", "__proto__", "toString"]);
-  verify("each prototype-named network is an own key", ["constructor", "__proto__", "toString"].map((k) => Object.hasOwn(got.payToByNetwork, k)), [true, true, true]);
+  verify("a prototype-named network of a slug's shape is listed as written; the others are none", got.networks, ["constructor"]);
+  verify("the slug-shaped one is an own key; the others are not recorded", ["constructor", "__proto__", "toString"].map((k) => Object.hasOwn(got.payToByNetwork, k)), [true, false, false]);
   verify("the payee map keeps the plain object prototype", Object.getPrototypeOf(got.payToByNetwork) === Object.prototype, true);
-  verify("its __proto__ entry is the payee", Object.getOwnPropertyDescriptor(got.payToByNetwork, "__proto__")?.value, "0x0202020202020202020202020202020202020202");
-  const lone = paymentFieldsFromAccepts([{ network: "hasOwnProperty", payTo: "0x0404040404040404040404040404040404040404" }]);
-  verify("an inherited name is not mistaken for a recorded network", lone.payToByNetwork.hasOwnProperty, "0x0404040404040404040404040404040404040404");
+  verify("its constructor entry is the payee", Object.getOwnPropertyDescriptor(got.payToByNetwork, "constructor")?.value, "0x0101010101010101010101010101010101010101");
+  const lone = paymentFieldsFromAccepts([{ network: "hasownproperty", payTo: "0x0404040404040404040404040404040404040404" }]);
+  verify("an inherited name is not mistaken for a recorded network", Object.getOwnPropertyDescriptor(lone.payToByNetwork, "hasownproperty")?.value, "0x0404040404040404040404040404040404040404");
 }
 
 // EIP-712 domain: present only when an EVM accept supplies one.
 verify("no EVM accept gives no evmDomainByNetwork key",
-  Object.hasOwn(paymentFieldsFromAccepts([{ network: "stellar:pubnet", payTo: "GMAIN" }]), "evmDomainByNetwork"), false);
+  Object.hasOwn(paymentFieldsFromAccepts([{ network: "stellar:pubnet", payTo: XLM_MAIN }]), "evmDomainByNetwork"), false);
 verify("a named Base USDC accept gives its domain name",
   paymentFieldsFromAccepts([{ network: BASE, asset: USDC_ON_BASE, amount: "1", extra: { name: "USD Coin", version: "2" } }]).evmDomainByNetwork?.[BASE]?.name, "USD Coin");
 

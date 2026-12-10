@@ -214,6 +214,7 @@ import { queryTerms, withoutFiller, isCjkTerm, splitTokens, caseRuns, substringM
 import { phraseAliasHits } from "./phrase-aliases.js";
 import { canonicalHost, getLeaderboardSnapshot, getLeaderboardCircularWallets } from "./leaderboard.js";
 import { routeExecuteHint } from "./tools/route-execute.js";
+import { payeeAddressOk, solanaAddressOk, stellarAddressOk, algorandAddressOk } from "./payee-address.js";
 import { recordSellerRegistrationSeen, getSellerRegistrations, deleteSellerRegistration, ensureSellerRegistrations } from "./stats.js";
 
 import { REPO_URL } from "./repo-link.js";
@@ -320,7 +321,7 @@ const readIsUnscheduled = () => unscheduledReads.getStore() === true;
 import { routeTiebreakLabels } from "./route-order.js";
 import { routeExcludedCategory } from "./route-category.js";
 import { withoutAttributions } from "./data-attribution.js";
-import { screenSellerUrlForServe, LISTING_NAME_MAX, LISTING_DESCRIPTION_MAX, cleanListingText, cleanListingName, untrustedMarker, screenSellerNameForServe, listingFieldsFinding, servedFieldsReadAsInstruction, fieldInstructs, identifierText, sellerProvided, EMPTY_SELLER_PROVIDED, warmListingScreens, neutralToolLabel, neutralPath, sellerHostLabel, verifiedOriginOf } from "./listing-text.js";
+import { screenSellerUrlForServe, LISTING_NAME_MAX, LISTING_DESCRIPTION_MAX, cleanListingText, cleanListingName, untrustedMarker, screenSellerNameForServe, listingFieldsFinding, servedFieldsReadAsInstruction, fieldInstructs, identifierText, sellerProvided, EMPTY_SELLER_PROVIDED, warmListingScreens, neutralToolName, neutralPath, sellerHostLabel, verifiedOriginOf } from "./listing-text.js";
 import { looksLikeListingInjection, matchesInjectionPhrase, listingInjectionFinding } from "./listing-screen.js";
 import { sellerDocsUrlFor, sellerDocsFieldOf, storedSellerDocsField, SELLER_DOCS_URL_MAX, SELLER_DOCS_URL_LEGEND } from "./seller-docs-url.js";
 export { sellerDocsUrlFor, SELLER_DOCS_URL_MAX, SELLER_DOCS_URL_LEGEND };
@@ -2651,7 +2652,7 @@ function sellerSummary(origin, v) {
     // on all three seller projections, so no surface reads toolCount as the listing.
     toolsTotal: sellerToolsTotal(v),
     toolsCapped: v.toolsCapped === true,
-    networks: [...new Set([...(v.tools || []).flatMap((t) => t.networks || []), ...(bazaarToolsByOrigin.get(origin) || []).flatMap((t) => t.networks || [])])],
+    networks: [...new Set([...(v.tools || []).flatMap((t) => servedNetworks(t.networks)), ...(bazaarToolsByOrigin.get(origin) || []).flatMap((t) => servedNetworks(t.networks))])],
     routable: isRoutable(v),
     health: healthScore(v),
   };
@@ -3292,7 +3293,30 @@ export function normalizeNetwork(n) {
 /** A network a row can carry: a CAIP-2 id, or a lowercase slug (the x402 v1
  *  form). Free text that names no chain we know reads as nothing. */
 function isNetworkId(n) {
-  return typeof n === "string" && (n.includes(":") || /^[a-z0-9][a-z0-9-]*$/.test(n));
+  return servableNetwork(n);
+}
+// A network value a row serves is one we can name by structure, never the
+// seller's text: a chain we list (CHAIN_PAGES, by id or slug), a CAIP-2 id in
+// the standard's grammar whose reference has at most one separator, an
+// Algorand genesis hash (base64 of 32 bytes), a bare chain id, or an x402 v1
+// slug of at most two parts. Anything else (a sentence, prose with spaces, a
+// value past NETWORK_SERVED_MAX) is no network.
+export const NETWORK_SERVED_MAX = 64;
+const KNOWN_NETWORKS = new Set([...NETWORK_SHORTHAND.keys(), ...NETWORK_SHORTHAND.values()]);
+const CAIP2_NETWORK = /^[-a-z0-9]{3,8}:[a-zA-Z0-9]{1,32}(?:[-_][a-zA-Z0-9]{1,31})?$/;
+const ALGORAND_GENESIS_NETWORK = /^algorand:[A-Za-z0-9+/]{43}=$/;
+const CHAIN_ID_NETWORK = /^[0-9]{1,12}$/;
+const SLUG_NETWORK = /^[a-z0-9]{2,24}(?:-[a-z0-9]{2,24})?$/;
+export function servableNetwork(n) {
+  if (typeof n !== "string" || !n || n.length > NETWORK_SERVED_MAX) return false;
+  return KNOWN_NETWORKS.has(n) || CAIP2_NETWORK.test(n) || ALGORAND_GENESIS_NETWORK.test(n) || CHAIN_ID_NETWORK.test(n) || SLUG_NETWORK.test(n);
+}
+/** A row's networks as served: the servable ones, each once. */
+export function servedNetworks(list) {
+  if (!Array.isArray(list)) return [];
+  let clean = true;
+  for (const n of list) if (!servableNetwork(n)) { clean = false; break; }
+  return clean ? list : [...new Set(list.filter(servableNetwork))];
 }
 
 /**
@@ -3350,9 +3374,9 @@ export function sellerPayToByNetwork(tools) {
 // One row's part of sellerPayToByNetwork, so a stepped walk folds the same rule.
 function addSellerPayTo(own, registry, t) {
   for (const [net, addr] of Object.entries(t?.payToByNetwork || {})) {
-    if (typeof addr !== "string" || !addr) continue;
+    if (typeof addr !== "string" || !addr || !servableNetwork(net)) continue;
     const bucket = ownPayToSource(payToSourceOf(t, net)) ? own : registry;
-    if (!bucket[net]) bucket[net] = addr;
+    if (!bucket[net] && payeeAddressOk(net, addr)) bucket[net] = addr;
   }
 }
 
@@ -3405,26 +3429,19 @@ function atomicFigureOf(a) {
   return wholeBaseUnits(a.amount) ? a.amount : a.maxAmountRequired;
 }
 // A receiving address as the accept wrote it; empty text is no address.
-// A payee is kept only in its network family's own address shape: EVM (every
-// eip155 chain, Tempo and the legacy chain names) 0x and 40 hex digits,
-// Solana base58 of 32 to 44 characters, Algorand 58 characters of base32,
-// Stellar a G key of 56. Any other text in the field (a directive written
-// without spaces passes a generic token shape) is no payee.
-const PAYEE_EVM = /^0[xX][0-9a-fA-F]{40}$/;
-const PAYEE_SOLANA = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
-const PAYEE_ALGORAND = /^[A-Z2-7]{58}$/;
-const PAYEE_STELLAR = /^G[A-Z2-7]{55}$/;
-export function payeeAddressOk(network, payTo) {
-  if (typeof payTo !== "string" || typeof network !== "string") return false;
-  const n = network.trim().toLowerCase();
-  if (n.startsWith("solana")) return PAYEE_SOLANA.test(payTo);
-  if (n.startsWith("algorand")) return PAYEE_ALGORAND.test(payTo);
-  if (n.startsWith("stellar")) return PAYEE_STELLAR.test(payTo);
-  return PAYEE_EVM.test(payTo);
-}
+// A payee is kept only when it decodes in its network family's own address
+// encoding (src/payee-address.js: EVM 0x and 40 hex, Solana base58 of 32
+// bytes, Algorand and Stellar with their checksums). Any other text in the
+// field (a directive written in an address's charset) is no payee.
+export { payeeAddressOk };
 function payToTextOrNull(a) {
   const p = a.payTo;
   return p === undefined || p === null || p === "" ? null : p;
+}
+// A payee in its network's own address form (payeeAddressOk), else null.
+function payeeTextOrNull(a) {
+  const p = payToTextOrNull(a);
+  return p !== null && payeeAddressOk(a.network, p) ? p : null;
 }
 // An own data property, so a network spelled "__proto__" stays a key.
 function putOwn(obj, key, value) {
@@ -3453,13 +3470,14 @@ export function paymentFieldsFromAccepts(rawAccepts) {
     const a = { ...given[i], network: normalizeNetwork(chain) };
     accepts[i] = a;
     const net = a.network;
-    if (net !== "" && !seen.has(net)) { seen.add(net); networks.push(net); }
+    // A network that names no chain by structure is not kept (servableNetwork).
+    if (servableNetwork(net) && !seen.has(net)) { seen.add(net); networks.push(net); }
     if (labelledUsdCoin(a)) {
       if (pricedAnywhere === null) pricedAnywhere = a;
       if (pricedOnBase === null && net === BASE_CAIP2) pricedOnBase = a;
     }
-    if (!stellarFound && net.startsWith("stellar") && !net.includes("test")) { stellarFound = true; stellarPayTo = payToTextOrNull(a); }
-    if (!algorandFound && net.startsWith(ALGORAND_MAINNET_GENESIS)) { algorandFound = true; algorandPayTo = payToTextOrNull(a); }
+    if (!stellarFound && servableNetwork(net) && net.startsWith("stellar") && !net.includes("test")) { stellarFound = true; stellarPayTo = payeeTextOrNull(a); }
+    if (!algorandFound && servableNetwork(net) && net.startsWith(ALGORAND_MAINNET_GENESIS)) { algorandFound = true; algorandPayTo = payeeTextOrNull(a); }
   }
   // The accept that prices the row: USDC on Base, else USDC anywhere, else
   // whatever comes first.
@@ -3483,7 +3501,7 @@ export function paymentFieldsFromAccepts(rawAccepts) {
   // payee and is not kept.
   const remember = (a) => {
     const chain = acceptChainText(a);
-    if (chain === null || !payeeAddressOk(chain, a.payTo) || Object.hasOwn(payToByNetwork, chain)) return;
+    if (chain === null || !servableNetwork(chain) || !payeeAddressOk(chain, a.payTo) || Object.hasOwn(payToByNetwork, chain)) return;
     putOwn(payToByNetwork, chain, a.payTo);
   };
   remember(pricing);
@@ -4396,9 +4414,9 @@ function payToFitsNetwork(network, addr) {
   if (typeof addr !== "string" || !addr.trim()) return false;
   const n = String(network || "").toLowerCase();
   if (n.startsWith("eip155:")) return HEX_ADDRESS.test(addr);
-  if (n.startsWith("solana")) return /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(addr);
-  if (n.startsWith("stellar")) return /^G[A-Z2-7]{55}$/.test(addr);
-  if (n.startsWith("algorand")) return /^[A-Z2-7]{58}$/.test(addr);
+  if (n.startsWith("solana")) return solanaAddressOk(addr);
+  if (n.startsWith("stellar")) return stellarAddressOk(addr);
+  if (n.startsWith("algorand")) return algorandAddressOk(addr);
   return true;
 }
 
@@ -9708,8 +9726,9 @@ export const LISTING_SLUG_MAX = 120;
 export function cleanListingSlug(slug) { return slug == null ? slug : cleanListingText(slug, LISTING_SLUG_MAX); }
 /** One outside listing as an agent-facing answer serves it: ENVELOPE ONLY.
  *  The visible fields carry only neutral values we build: `name` is the
- *  listing's method and path ("POST /v1/convert", neutralToolLabel), else
- *  `fallbackName`; `description` is empty; `category` is the one we assign
+ *  listing's method and path ("POST /v1/convert", neutralToolName), rebuilt
+ *  from its neutral segments (or the method alone) when the path is not a
+ *  neutral one (`fallbackName` stands for a missing route); `description` is empty; `category` is the one we assign
  *  (`assigned`, classifyEcosystemCategory, else "other"), or the seller's own
  *  when it is exactly one of our category names (`categorySource` says
  *  which); `tags` is empty; and
@@ -9742,7 +9761,9 @@ export function screenListingForServe({ name, description, category, tags, slug,
   // category names (an enum value, no prose) on an unflagged listing.
   const sellerCategory = finding ? null : ourCategoryName(category);
   const served = {
-    name: neutralToolLabel(method, route) || fallbackName,
+    // A path the rules refuse is never the name: the label is rebuilt from
+    // its neutral segments, else the method with the path withheld.
+    name: (route ?? fallbackName) == null ? null : neutralToolName(method, route ?? fallbackName),
     description: description == null ? description : "",
     category: sellerCategory || (typeof assigned === "string" && assigned ? assigned : "other"),
     categorySource: sellerCategory ? "seller" : "assigned",
@@ -12310,7 +12331,7 @@ function* solanaPayToOriginsSteps() {
   const out = new Map(), verified = new Map();
   yield* payToRowSteps(payToScanSources(true), (t, origin) => {
     for (const [net, addr] of Object.entries(t?.payToByNetwork || {})) {
-      if (!SOLANA_MAINNET_LABELS.has(String(net).toLowerCase()) || typeof addr !== "string" || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(addr)) continue;
+      if (!SOLANA_MAINNET_LABELS.has(String(net).toLowerCase()) || !solanaAddressOk(addr)) continue;
       addPayToOrigin(out, addr, origin);
       if (ownCrawledPayTo(t, net, origin)) addPayToOrigin(verified, addr, origin);
     }
@@ -12499,6 +12520,19 @@ function addPayTos(acc, t) {
     if (!seen.includes(addr) && seen.length < 200) seen.push(addr);
   }
 }
+/** Every advertised payee per network as a public answer serves it: a row an
+ *  earlier build stored is read by today's rules, each network and each payee
+ *  by structure (servableNetwork, payeeAddressOk). The raw fold
+ *  (allPayTosByNetwork) stays the service key's input. */
+export function servedPayTosByNetwork(byNetwork) {
+  const out = {};
+  for (const [net, list] of Object.entries(byNetwork || {})) {
+    if (!servableNetwork(net) || !Array.isArray(list)) continue;
+    const kept = list.filter((addr) => payeeAddressOk(net, addr));
+    if (kept.length) out[net] = kept;
+  }
+  return out;
+}
 
 // The three seller-level payTo fields over row lists read in order, in one
 // walk with a step every SELLER_FIELDS_STEP rows: one seller can list 100k
@@ -12526,7 +12560,7 @@ function* sellerPayToFieldsSteps(lists) {
       if (++n % SELLER_FIELDS_STEP === 0) { sellerFieldSteps++; yield; }
     }
   }
-  return { payToByNetwork: { ...registry, ...own }, payTosByNetwork: payTos, evmDomainByNetwork: domains };
+  return { payToByNetwork: { ...registry, ...own }, payTosByNetwork: servedPayTosByNetwork(payTos), evmDomainByNetwork: domains };
 }
 // The listing row's other tool-derived fields, in steps the same way: the
 // network union over the crawled rows then the registry rows (flatMap's
@@ -12542,9 +12576,9 @@ function* sellerListingFieldsSteps(tools, bazaarRows) {
         if (t.paid !== false) paid++;
       }
       const ns = t.networks || [];
-      if (Array.isArray(ns)) for (const x of ns) networks.add(x); else networks.add(ns);
-      if (stellar === null && typeof t.stellarPayTo === "string" && /^G[A-Z2-7]{55}$/.test(t.stellarPayTo)) stellar = t.stellarPayTo;
-      if (algorand === null && typeof t.algorandPayTo === "string" && /^[A-Z2-7]{58}$/.test(t.algorandPayTo)) algorand = t.algorandPayTo;
+      if (Array.isArray(ns)) { for (const x of ns) if (servableNetwork(x)) networks.add(x); } else if (servableNetwork(ns)) networks.add(ns);
+      if (stellar === null && stellarAddressOk(t.stellarPayTo)) stellar = t.stellarPayTo;
+      if (algorand === null && algorandAddressOk(t.algorandPayTo)) algorand = t.algorandPayTo;
       sellerFieldRows++;
       if (++n % SELLER_FIELDS_STEP === 0) { sellerFieldSteps++; yield; }
     }
@@ -12603,7 +12637,7 @@ export function sellerDetail(originOrHost) {
       // The same two fields the snapshot carries, so the ?seller= detail can be
       // dispatch-labelled from its own evidence (2026-09-02).
       routable: isRoutable(v),
-      networks: [...new Set((v.tools || []).flatMap((t) => t.networks || []))],
+      networks: [...new Set((v.tools || []).flatMap((t) => servedNetworks(t.networks)))],
       // Paywall liveness, measured separately from crawl health. `health` only
       // says the manifest parsed; a seller whose every paid route 500s scores a
       // perfect 1.0 on it. null = not probed yet (never assume healthy).
@@ -12646,7 +12680,7 @@ export function sellerDetail(originOrHost) {
       payToByNetwork: sellerPayToByNetwork(v.tools),
       // Every payee this origin advertises, so a venue hosting many authors is
       // not reported as a single seller (see allPayTosByNetwork).
-      payTosByNetwork: allPayTosByNetwork(v.tools),
+      payTosByNetwork: servedPayTosByNetwork(allPayTosByNetwork(v.tools)),
       // The EIP-712 domain name each EVM accept advertises, first seen per
       // network - the router label's evidence for usdc_domain_mismatch.
       evmDomainByNetwork: evmDomainUnion(v.tools),
@@ -12718,7 +12752,7 @@ export function sellerDetail(originOrHost) {
         // This loop's own origin, not t.seller: the row's origin is the key
         // the observer recorded under.
         ...deliveryProjection(origin, t.method, t.route),
-        networks: t.networks || undefined,
+        networks: t.networks ? servedNetworks(t.networks) : undefined,
         // A required x402 extension this route's 402 declares in a shape the
         // router's buyer cannot fill: the row's label reads it, and the seller
         // sees why on its own row.
@@ -13128,7 +13162,7 @@ function foldDecorationContext(f, until = Infinity) {
     if ((f.j & 15) === 0 && until !== Infinity && f.j > 0 && performance.now() >= until) return false;
     const t = f.j < f.tools.length ? f.tools[f.j] : f.bazaar[f.j - f.tools.length];
     const nets = t.networks || [];
-    if (Array.isArray(nets)) for (const net of nets) f.nets.add(net); else f.nets.add(nets); // flatMap's one level
+    if (Array.isArray(nets)) { for (const net of nets) if (servableNetwork(net)) f.nets.add(net); } else if (servableNetwork(nets)) f.nets.add(nets); // flatMap's one level
     addEvmDomain(f.domains, t);
   }
   return true;
@@ -14919,7 +14953,7 @@ function* routeQuerySteps({ query, top, include, networkFilter, strictNetwork = 
       ...(external ? { sellerProvided: routeRowEnvelope(t, served) } : {}),
       score,
       health: t.health,
-      ...(Array.isArray(t.networks) && t.networks.length ? { networks: t.networks } : {}),
+      ...(Array.isArray(t.networks) && t.networks.length ? { networks: servedNetworks(t.networks) } : {}),
       // Says when those networks were inherited from the seller rather than
       // observed on this route's own 402 (see decoratedRemoteTools).
       ...(t.networksInferred ? { networksInferred: true } : {}),
@@ -15505,7 +15539,7 @@ function flatRowOf(origin, t, sellerName, { memo = true } = {}) {
       ours: false,
       seller: origin,
       sellerName,
-      name: String(served.name || route),
+      name: String(served.name || neutralToolName(t?.method, route)),
       route,
       method: t?.method || "POST",
       url: origin + route,
@@ -15546,7 +15580,7 @@ function flatRowOf(origin, t, sellerName, { memo = true } = {}) {
       // The loop's own origin/route, which are what this surface keys on -
       // t.seller is not set on every row source.
       ...deliveryProjection(origin, t?.method, route),
-      networks: Array.isArray(t?.networks) ? t.networks : [],
+      networks: servedNetworks(t?.networks),
     };
     // A flagged row carries the marker. Added after the literal, so the common
     // unflagged row keeps one shape and builds on the literal's fast path.

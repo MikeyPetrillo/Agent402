@@ -417,7 +417,11 @@ export function mergeCrawledWallets(sellers, payToOrigins, chain = undefined, pa
     known.set(wallet, {
       wallet,
       network,
-      name: origins[0] ? origins[0].replace(/^https?:\/\//, "") : wallet,
+      // Named by its wallet: an origin is tied to a wallet when its own
+      // manifest or 402 names it, which any origin can write for another's
+      // wallet, so no origin (the first, or any) names a crawl-only row; the
+      // human board shows the short wallet.
+      name: wallet,
       origins,
       homepage: origins[0] || null,
       endpoints: Math.max(1, origins.length),

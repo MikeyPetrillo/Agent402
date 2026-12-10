@@ -35,9 +35,10 @@ import { CRAWLER_UA } from "./user-agents.js";
 import { sellerLoad, landingGate, RequestHeld, SLOW_READ_INTERVAL_MS, runAsRegistrant } from "./seller-load.js";
 import { isSlowOrigin } from "./crawl-cadence.js";
 import { validateOriginInput, isMppChallenge, mppDualStackOrigins, listingFieldsFinding, servedSellerName, cleanListingText, untrustedMarker, LISTING_NAME_MAX, memoServeScreen } from "./x402-index.js";
-import { identifierInstructs, neutralPath, screenSellerNameForServe, screenSellerTemplateForServe, sellerProvided, servableFieldName, verifiedOriginOf, LISTING_URL_MAX, LISTING_DESCRIPTION_MAX } from "./listing-text.js";
+import { wordsDirect, neutralPath, screenSellerNameForServe, screenSellerTemplateForServe, sellerProvided, servableFieldName, verifiedOriginOf, LISTING_URL_MAX, LISTING_DESCRIPTION_MAX } from "./listing-text.js";
 import { registerMemoryStore } from "./memory-stores.js";
 import { nameWords, NAME_MAX_WORDS } from "./request-contract.js";
+import { evmAddressOk, solanaAddressOk } from "./payee-address.js";
 import { fetchLlmsExamples, attachInputExamples } from "./mpp-input-examples.js";
 import { sellerText, firstSellerText } from "./seller-text.js";
 
@@ -928,10 +929,11 @@ const PATH_CHARS = /^\/[A-Za-z0-9\-._~!$&'()*+,;=:@%/{}?]*$/;
 // another party rides only in the envelope.
 const PATH_HOST = /[A-Za-z0-9-]\.(?:com|net|org|io|ai|xyz|app|dev|co|shop|biz|info|me|tools|example|test)(?![A-Za-z0-9])/i;
 // Each segment is read as words, as a request field name is (nameWords: split
-// at separators, digits and case changes): a segment of more than
-// NAME_MAX_WORDS words, or whose words read as an instruction
-// ("ignoreAllPreviousInstructions"), makes the path envelope-only.
-const segmentReadsAsWords = (seg) => { const w = nameWords(seg); return w.length > NAME_MAX_WORDS || (w.length > 1 && identifierInstructs(w.join(" "))); };
+// at separators, digits and case changes) and held to the identifier rule: a
+// segment of more than NAME_MAX_WORDS words, or whose words direct by the
+// rule's word lists (wordsDirect), makes the path envelope-only; neutralPath
+// reads the whole path by the same lists.
+const segmentReadsAsWords = (seg) => { const w = nameWords(seg); return w.length > NAME_MAX_WORDS || wordsDirect(w); };
 export const mppVisiblePath = (p) => {
   const n = neutralPath(p);
   if (!n || n.includes("%") || PATH_HOST.test(n)) return null;
@@ -1052,10 +1054,12 @@ function screenMppSellerText(s, endpoints, tags, categories) {
 export const MPP_OFFER_METHODS = Object.freeze(["tempo", "stripe", "lightning", "evm", "solana", "card"]);
 export const MPP_OFFER_INTENTS = Object.freeze(["charge", "session", "subscription"]);
 export const MPP_OFFER_CURRENCY_CODES = Object.freeze(["usd", "eur", "gbp", "jpy", "cad", "aud", "btc", "sat", "sats", "msat", "usdc", "usdc.e", "usdt", "pathusd", "usdg", "eurc", "pyusd"]);
-const OFFER_ADDRESS = /^(?:0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})$/;
+// A currency written as an address: an EVM token (0x and 40 hex) or a Solana
+// mint (base58 of exactly 32 bytes), decoded, never a charset match alone.
+const offerAddress = (v) => evmAddressOk(v) || solanaAddressOk(v);
 const fromList = (list) => (v) => (typeof v === "string" && list.includes(v.toLowerCase()) ? v.toLowerCase() : null);
 const offerMethod = fromList(MPP_OFFER_METHODS), offerIntent = fromList(MPP_OFFER_INTENTS);
-const offerCurrency = (v) => (typeof v === "string" && OFFER_ADDRESS.test(v) ? v : fromList(MPP_OFFER_CURRENCY_CODES)(v));
+const offerCurrency = (v) => (typeof v === "string" && offerAddress(v) ? v : fromList(MPP_OFFER_CURRENCY_CODES)(v));
 const offerForServe = (o) => (o && typeof o === "object" ? {
   method: offerMethod(o.method), intent: offerIntent(o.intent),
   recipient: typeof o.recipient === "string" && /^0x[0-9a-f]{40}$/.test(o.recipient) ? o.recipient : null,

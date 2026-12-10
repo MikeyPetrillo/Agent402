@@ -24,6 +24,18 @@ import { serverSource, indexSource } from "./lib/server-source.js";
 
 let n = 0;
 const ok = (c, m) => { n++; assert.ok(c, m); console.log(`ok - ${m}`); };
+// A Solana address that decodes to 32 bytes (a payee is kept only then,
+// src/payee-address.js), one per tag and number.
+const B58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+const solAddr = (tag, i) => {
+  const bytes = [...createHash("sha256").update(`${tag}${i}`).digest()];
+  let n = BigInt("0x" + Buffer.from(bytes).toString("hex")), out = "";
+  while (n > 0n) { out = B58_ALPHABET[Number(n % 58n)] + out; n /= 58n; }
+  for (const b of bytes) { if (b !== 0) break; out = "1" + out; }
+  return out;
+};
+// Addresses that decode with their checksums (the all-zero key of each family).
+const XLM_ZERO = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF", ALGO_ZERO = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAY5HFKQ";
 // Loop gaps below are read on the ours clock (scripts/lib/ours-clock.js): the
 // smaller of a gap's wall length and the time the thread had a core inside
 // it. A host busy with other suites deschedules the thread mid-turn, and that
@@ -238,7 +250,7 @@ const digest = (r) => createHash("sha256").update(JSON.stringify([r.total, r.mat
   const bazaar = [];
   for (let i = 0; i < 400; i++) {
     const origin = `https://bazaar${i % 120}.example`;
-    bazaar.push([origin, Array.from({ length: 5 }, (_, j) => ({ route: `${origin}/r${i}-${j}`, price: (j + 1) / 1000, payToByNetwork: { "eip155:8453": `0x${String(9000 + i).padStart(40, "a")}`, [SOL]: `So1${String(i).padStart(40, "1")}`.slice(0, 43) } }))]);
+    bazaar.push([origin, Array.from({ length: 5 }, (_, j) => ({ route: `${origin}/r${i}-${j}`, price: (j + 1) / 1000, payToByNetwork: { "eip155:8453": `0x${String(9000 + i).padStart(40, "a")}`, [SOL]: solAddr("So1", i) } }))]);
   }
   const byOrigin = new Map();
   for (const [o, rows] of bazaar) byOrigin.set(o, [...(byOrigin.get(o) || []), ...rows]);
@@ -247,7 +259,7 @@ const digest = (r) => createHash("sha256").update(JSON.stringify([r.total, r.mat
   let k = 0;
   for (const [o, v] of [...cache]) {
     if (k++ % 40 !== 0) continue;
-    cache.set(o, { ...v, tools: v.tools.map((t, j) => (j % 3 === 0 ? { ...t, payToByNetwork: { ...t.payToByNetwork, solana: `Sol${String(j).padStart(40, "2")}`.slice(0, 44) } } : j % 3 === 1 ? { ...t, paid: false } : { ...t, price: null })) });
+    cache.set(o, { ...v, tools: v.tools.map((t, j) => (j % 3 === 0 ? { ...t, payToByNetwork: { ...t.payToByNetwork, solana: solAddr("Sol", j) } } : j % 3 === 1 ? { ...t, paid: false } : { ...t, price: null })) });
   }
   // The one-pass reference, written out here: the loops the scans ran before
   // they were sliced, over the same cache and registry rows.
@@ -327,11 +339,11 @@ const digest = (r) => createHash("sha256").update(JSON.stringify([r.total, r.mat
   const tools = Array.from({ length: N }, (_, i) => ({
     seller: BIG, method: i % 3 ? "GET" : "POST", route: `/v1/item/${i % 5 ? i : `{id}`}/${i % 7}`, slug: `item-${i}`, name: `item ${i}`,
     description: "catalog row", price: (i % 9) / 1000, networks: i % 4 ? ["eip155:8453"] : ["eip155:8453", SOL],
-    payToByNetwork: { "eip155:8453": `0x${String(i % 300).padStart(40, "b")}`, ...(i % 4 ? {} : { [SOL]: `Big${String(i % 50).padStart(40, "3")}` }) },
+    payToByNetwork: { "eip155:8453": `0x${String(i % 300).padStart(40, "b")}`, ...(i % 4 ? {} : { [SOL]: solAddr("Big", i % 50) }) },
     ...(i % 11 === 0 ? { payToSourceByNetwork: { "eip155:8453": "registry" } } : {}),
     ...(i % 13 === 0 ? { evmDomainByNetwork: { "eip155:8453": { asset: `0x${"c".repeat(40)}`, name: `USD Coin ${i % 2}` } } } : {}),
-    ...(i === 777 ? { stellarPayTo: `G${"A".repeat(55)}` } : {}),
-    ...(i === 999 ? { algorandPayTo: "B".repeat(58) } : {}),
+    ...(i === 777 ? { stellarPayTo: XLM_ZERO } : {}),
+    ...(i === 999 ? { algorandPayTo: ALGO_ZERO } : {}),
     ...(i % 17 === 0 ? { paid: false } : i % 19 === 0 ? { paid: true } : {}),
   }));
   const bazaarRows = Array.from({ length: 3000 }, (_, i) => ({ route: `${BIG}/v1/reg/${i}`, networks: ["eip155:137"], payToByNetwork: { "eip155:137": `0x${String(i % 40).padStart(40, "d")}`, "eip155:8453": `0x${String(i % 30).padStart(40, "e")}` }, ...(i === 5 ? { stellarPayTo: `G${"B".repeat(55)}` } : {}) }));
@@ -385,11 +397,12 @@ const digest = (r) => createHash("sha256").update(JSON.stringify([r.total, r.mat
     const reg = origin === BIG ? bazaarRows : [];
     const both = [...reg, ...(e.tools || [])];
     return {
-      networks: [...new Set([...(e.tools || []).flatMap((t) => t.networks || []), ...reg.flatMap((t) => t.networks || [])])],
-      stellarWallet: [...(e.tools || []), ...reg].map((t) => t.stellarPayTo).find((w) => typeof w === "string" && /^G[A-Z2-7]{55}$/.test(w)) || null,
-      algorandWallet: [...(e.tools || []), ...reg].map((t) => t.algorandPayTo).find((w) => typeof w === "string" && /^[A-Z2-7]{58}$/.test(w)) || null,
+      // As a public answer serves them: networks and payees by structure.
+      networks: [...new Set([...(e.tools || []).flatMap((t) => t.networks || []), ...reg.flatMap((t) => t.networks || [])])].filter(x.servableNetwork),
+      stellarWallet: [...(e.tools || []), ...reg].map((t) => t.stellarPayTo).find((w) => x.payeeAddressOk("stellar:pubnet", w)) || null,
+      algorandWallet: [...(e.tools || []), ...reg].map((t) => t.algorandPayTo).find((w) => x.payeeAddressOk("algorand:mainnet", w)) || null,
       payToByNetwork: x.sellerPayToByNetwork(both),
-      payTosByNetwork: x.allPayTosByNetwork(both),
+      payTosByNetwork: x.servedPayTosByNetwork(x.allPayTosByNetwork(both)),
       ...(e.tools?.some((t) => t.paid !== undefined) ? { paidToolCount: e.tools.filter((t) => t.paid !== false).length } : {}),
     };
   };
@@ -429,7 +442,7 @@ const digest = (r) => createHash("sha256").update(JSON.stringify([r.total, r.mat
     ok(turns >= 2, `the routable summary's walk of it advances across ${turns} turns`);
     const rows = x.routableSellerSummaries();
     const row = rows.find((r) => r.origin === BIG);
-    const want = { payToByNetwork: x.sellerPayToByNetwork(v.tools), payTosByNetwork: x.allPayTosByNetwork(v.tools) };
+    const want = { payToByNetwork: x.sellerPayToByNetwork(v.tools), payTosByNetwork: x.servedPayTosByNetwork(x.allPayTosByNetwork(v.tools)) };
     ok(row && x._sellerFieldStepsForTest() - steps0 >= N / 2000 && isDeepStrictEqual({ payToByNetwork: row.payToByNetwork, payTosByNetwork: row.payTosByNetwork }, want), `the routable summary walks it in steps too, with the one-pass payTo fields`);
     // A fresh copy of the entry, so its summary row is built again.
     cache.set(BIG, { ...v });
