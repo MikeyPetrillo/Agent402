@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (291 scripts, one process each)
+# @step 1: Offline suites (292 scripts, one process each)
 # The example sweeps wait a browser-pool call out to the pool's own bound (offline)
 t node scripts/test-browser-call-budget.js
 # Buyer contact points by product: counts only, an unread store never reads empty, operator route on the app (offline)
@@ -341,6 +341,8 @@ t node scripts/test-mutation-smoke-verdict.js
 t node scripts/test-invariants.js
 # CDP kit unit tests (JWT signing both key formats, validation, faucet gate — offline)
 t node scripts/test-cdp-kit.js
+# onchain-sql-lean: one query sent at most, the lean row cap, the same input refusals as onchain-sql (offline, stubbed service)
+t node scripts/test-onchain-sql-lean.js
 # onchain-sql day windows for a long-range select, against a stub query service (offline)
 t node scripts/test-onchain-sql-windows.js
 # onchain SQL reads sign with their own CDP key pair, the main pair when it is unset (offline)
@@ -569,7 +571,7 @@ t node scripts/test-barcode.js
 # Lazy tool dependencies stay out of the boot graph; first call of each tool still answers (boots a server)
 t node scripts/test-lazy-deps.js
 
-# @step 2: Offline suites (52 scripts, one process each)
+# @step 2: Offline suites (53 scripts, one process each)
 # Demand-radar seller intel (signalType, near-threshold, noise flag, wallet-only — offline)
 t node scripts/test-demand-radar.js
 # Correctness corpus harness (expectation checking + outcome classification, offline)
@@ -668,6 +670,8 @@ t node scripts/test-openai-upstream.js
 t node scripts/test-judge-timing.js
 # The returning-wallet price: settings, routes never discounted, price math, the payment signer decides (never the hint), settle check, bounded ledger read (offline)
 t node scripts/test-returning-wallet.js
+# Steady outside buyers: two paid days in each of two weeks, by rail, operator only (offline ledger)
+t node scripts/test-steady-buyers.js
 # Decision-1: the shared client, the internal fallback at every Jev call site, the third paid backend and its private-table bound (offline, stubbed)
 t node scripts/test-decision-one.js
 # Wish-board input hygiene (a client bug is not market demand)

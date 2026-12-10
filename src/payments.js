@@ -1,3 +1,4 @@
+import { isRepeatUseSlug, baseSolanaFirst } from "./repeat-use-tools.js";
 import { withoutReadTimeOutput } from "./read-time.js";
 import { usdToBaseUnits } from "./base-units.js";
 import { stashVerifiedPayment, verifiedPaymentOf } from "./verified-payment.js";
@@ -966,7 +967,12 @@ export function acceptsForItem(item, rails) {
     ? rails.batchCaip2.filter((caip2) => evmCaip2.includes(caip2) && (!allowed || allowed.has(caip2)))
     : [];
   const channel = channelNets.map((caip2) => ({ scheme: "batch-settlement", payTo: rails.walletAddress, price: priceOf(caip2), network: caip2 }));
-  return [
+  // A repeat-use route (src/repeat-use-tools.js) lists its plain Base accept
+  // first and its Solana accept second; every other accept follows in the
+  // order below. Nothing is added or removed, and every other route's list
+  // is the one this builder always made.
+  const order = isRepeatUseSlug(item.slug) ? baseSolanaFirst : (list) => list;
+  return order([
     ...(uptoFirst ? [...upto, ...evm] : [...evm, ...upto]),
     ...(solanaWallet ? svmCaip2.map((caip2) => ({ scheme: "exact", payTo: payToFor(caip2), price: priceOf(caip2), network: caip2 })) : []),
     ...(stellarWallet ? stellarCaip2.map((caip2) => ({ scheme: "exact", payTo: payToFor(caip2), price: priceOf(caip2), network: caip2 })) : []),
@@ -981,7 +987,7 @@ export function acceptsForItem(item, rails) {
     // run's first-accept read keep the USDG accept. Priced from that accept's
     // own price on 4663; flat routes to the treasury only.
     ...cashcatAcceptsFor(item, evmCaip2, allowed, payToFor, priceOf, rails),
-  ];
+  ]);
 }
 
 /** The CASHCAT accept for a route, as a list (empty while it is off or the

@@ -202,6 +202,10 @@ LLC: credit the entity, never a personal name.
   (`src/response-events.js`), never `res.on("finish")` or `res.on("close")`: the response carries one
   shared listener per event, so a paid call stays under Node's listener bound, which is never raised
   (`scripts/test-response-listeners.js` scans src/ and counts a paid call's listeners).
+- A repeat-use tool (`src/repeat-use-tools.js`: the perp, onchain SQL, price and chat routes buyers poll)
+  never changes its answer shape in place: its example's fields are pinned in `scripts/repeat-use-shapes.json`
+  (`scripts/test-repeat-use-shapes.js`) and a change ships as a new versioned route; its 402 lists Base then
+  Solana first; `repeat-use-check.yml` buys each once a day and pages on a degraded answer.
 - A tool is `{ route, name, slug, category, price, description, tags, discovery:{inputSchema,
   input/example}, handler }`. `handler(input)` returns JSON or throws an `Error` with
   `.statusCode`.

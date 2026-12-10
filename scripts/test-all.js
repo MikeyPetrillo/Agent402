@@ -93,6 +93,7 @@ const NETWORK = new Set([
   "/api/site-map", "/api/site-crawl", "/api/site-crawl-large",  // crawl-kit.js, crawl-large-kit.js
   "/api/perp-markets", "/api/perp-funding", "/api/perp-funding-screener", "/api/perp-open-interest", "/api/perp-klines", "/api/perp-orderbook", "/api/perp-basis",
   "/api/perp-dexs", "/api/perp-dex-markets", "/api/perp-dex-limits",
+  "/api/perp-signal",  // signal-feed-kit.js (runs five perpetuals tools)
   
   "/api/token-safety", "/api/sol-token-safety", "/api/sol-token-report", "/api/sol-token-holders", "/api/sol-token-pairs", "/api/sol-token-search", "/api/sol-trending", "/api/sol-price", 
   "/api/x-search-recent", "/api/x-user", "/api/x-user-tweets", "/api/x-tweet", "/api/x-users-lookup", 
@@ -186,7 +187,7 @@ const NETWORK = new Set([
   // stock-token-kit: history reads the bars its swap reader builds; CI runs no
   // reader, so the example answers an uncharged 503 (metered-slugs.js).
   "/api/stock-token-history",
-  "/api/onchain-sql", "/api/onchain-sql-schema", 
+  "/api/onchain-sql", "/api/onchain-sql-lean", "/api/onchain-sql-schema", 
   "/api/x402-quote", "/api/usdc-balance", "/api/tx-status", "/api/gas-estimate", "/api/x402-verify", "/api/ens-resolve",
   // Macro-kit: all routes hit live upstreams (Treasury Fiscal Data, ECB,
   // World Bank, BLS, the New York Fed). An upstream outage is a 502/503/504,

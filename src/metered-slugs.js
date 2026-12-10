@@ -102,7 +102,7 @@ export const METERED_SLUGS = new Set([
   "stock-token-history",
   // CDP (Coinbase Developer Platform keys). onchain-sql-schema is served from
   // a schema kept here and needs no key, so the sweeps drive it.
-  "testnet-fund", "onramp-link", "onchain-sql",
+  "testnet-fund", "onramp-link", "onchain-sql", "onchain-sql-lean",
 ]);
 
 /** Pack slugs (the name after "skill-") whose advertised toolSlugs reach a
