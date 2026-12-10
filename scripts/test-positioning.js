@@ -116,7 +116,7 @@ ok(mcpServerDescription() === HOSTED_DESC && HOSTED_DESC === STDIO_DESC, "the de
   ok(/description: (?:plainText\()?mcpServerDescription\(\{ mpp: payWires \? Boolean\(payWires\.mpp\) : mppMethodsSummary\(\)\.enabled, receipts: receiptsServed\(\), stock: stockQuoteEnabled\(\), card: creditsSalesEnabled\(\) \}\)/.test(src), "the hosted connector's description reads the mount's pay wires (the MPP switch without them), the receipt switch and the credits switch");
   // The initialize lead names MPP from the mount's own pay wires (the boot's
   // account, src/connector-pay.js), and from the MPP switch on a mount given none.
-  ok(/mppOffered: payWires \? Boolean\(payWires\.mpp\) : mppMethodsSummary\(\)\.enabled, receipts: receiptsServed\(\) \}/.test(src), "the hosted connector's initialize lead reads the mount's pay wires (the MPP switch without them) and the receipt switch");
+  ok(/mppOffered: payWires \? Boolean\(payWires\.mpp\) : mppMethodsSummary\(\)\.enabled, receipts: receiptsServed\(\)(?:, tasks: taskTableRows\(catalog\))? \}/.test(src), "the hosted connector's initialize lead reads the mount's pay wires (the MPP switch without them) and the receipt switch");
   ok(/import \{ leadSentence, SUPPORT_LINE \} from "\.\/positioning\.js";/.test(src) && /positioning: `\$\{leadSentence\(\{ mpp: mppMethodsSummary\(\)\.enabled, receipts: receiptsServed\(\) \}\)\} \$\{SUPPORT_LINE\} /.test(src), "hosted server.describe positioning opens with the lead sentence for the MPP and receipt switches, then the supporting line, read from the module");
   const stdio = read("mcp/index.js");
   const lines = stdio.match(/positioning: `[^`]*`/g) || [];

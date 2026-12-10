@@ -1708,6 +1708,22 @@ export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershi
       },
     },
   };
+  paths["/api/payee-screen"] = {
+    get: {
+      operationId: "getPayeeScreen",
+      security: [],
+      summary: "Whether a payee address is on the OFAC SDN list",
+      description: "Free. The sanctions check the local install (agent402-mcp pay.fetch) makes before it pays another seller from the user's own wallet: whether one payee address is on the OFAC SDN list this server holds. The answer is yes or no only; it names no entity. Nothing about the address or the caller is kept. A screening aid, not a compliance determination.",
+      tags: ["transparency"],
+      parameters: [{ name: "address", in: "query", required: true, description: "The payee address: 0x-prefixed EVM, or a chain address (base58, base32 or bech32).", schema: { type: "string", maxLength: 128 } }],
+      responses: {
+        200: { description: "The screen's answer.", content: { "application/json": { schema: { type: "object", required: ["address", "listed", "list", "loaded"], properties: { address: { type: "string" }, listed: { type: "boolean" }, list: { type: "string" }, loaded: { type: "boolean" } } } } } },
+        400: { description: "No address, or one that is not an address shape." },
+        429: { description: "Too many screens from this address; retry after Retry-After seconds." },
+        503: { description: "The list is not loaded, so the address cannot be screened now; this is not a \"not listed\" answer." },
+      },
+    },
+  };
   paths["/api/router-benchmarks"] = {
     get: {
       operationId: "getRouterBenchmarks",

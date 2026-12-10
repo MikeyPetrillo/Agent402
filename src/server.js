@@ -570,7 +570,7 @@ import { monitorsPage, monitorThanksPage } from "./monitors-page.js";
 import { createManageLinkHandler, createManageOpenHandler, createFreshLinkHandler, subManageMessage, reportManageMessage, manageExpiryAt } from "./monitor-manage-link.js";
 import { insiderPage, fundPage, dossierPage, hubPage, loadTeaser, normalizeTicker, normalizeManagerSlug, isSeededTicker, seededManager, programmaticThinReady } from "./programmatic-pages.js";
 import { createMonitorScheduler } from "./monitor-scheduler.js";
-import { createCredits, sellablePacks } from "./credits.js";
+import { createCredits, sellablePacks, CREDIT_PACKS } from "./credits.js";
 import { callsLeft as creditsCallsLeft, offeredPackCoverage, setCoverageReadiness } from "./credits-coverage.js";
 import { openAiRoutes } from "./tools/openai-upstream.js";
 import { creditsPage, creditsThanksPage } from "./credits-page.js";
@@ -632,7 +632,9 @@ import { nonEvmPayerFromRequest } from "./non-evm-payer.js";
 import { captureServerException } from "./posthog-observability.js";
 import { webBotAuthEnabled, createWebBotAuth } from "./web-bot-auth.js";
 import { configureWalletSignIn, mountWalletSignIn, resolveRouteIdentity, memoryScopeOf } from "./wallet-sign-in.js";
-import { initPostHog, capturePostHogWrongMethod, capturePostHogToolError, capturePostHogToolCall, telemetryKeyOf, capturePostHogDiscovery, capturePostHogPaywall, capturePostHogPowChallenge, capturePostHogSettlement, capturePostHogChargedFailure, capturePostHogSettleFailed, capturePostHogToolGone, toolGoneSourceOf, capturePostHogHumanFunnel, shutdownPostHog, posthogEnabled } from "./posthog.js";
+import { initPostHog, capturePostHogWrongMethod, capturePostHogToolError, capturePostHogToolCall, telemetryKeyOf, capturePostHogDiscovery, capturePostHogPaywall, capturePostHogPowChallenge, capturePostHogSettlement, capturePostHogChargedFailure, capturePostHogSettleFailed, capturePostHogToolGone, toolGoneSourceOf, capturePostHogHumanFunnel, capturePostHogCardFunnel, capturePostHogPayerCheck, setKnownCreditPacks, shutdownPostHog, posthogEnabled } from "./posthog.js";
+import { createPayeeScreenRoute, PAYEE_SCREEN_PATH } from "./payee-screen.js";
+import { notePayerCheck } from "./payer-checks.js";
 import { analyticsPage } from "./analytics-page.js";
 import { operatorPage, operatorLoginPage } from "./operator.js";
 import { privacyPage } from "./privacy.js";
@@ -962,7 +964,7 @@ const SOLANA_INTEL_TOOLS = solanaIntelToolsEnabled();
 // The token brief's safety and holder facts are RugCheck reads, so it is
 // listed under the same switch.
 const TOKEN_BRIEF_TOOLS = rugcheckEnabled() ? TOKEN_BRIEF_TOOLS_ALL : [];
-import { SANCTIONS_TOOLS, startSanctionsRefresh, startSanctionsPayoutStore, sanctionsStatus, sanctionsHealth } from "./tools/sanctions-kit.js";
+import { SANCTIONS_TOOLS, startSanctionsRefresh, startSanctionsPayoutStore, sanctionsStatus, sanctionsHealth, sanctionsAddressListed } from "./tools/sanctions-kit.js";
 import { IMAGES_FAST_TOOLS } from "./tools/llm-images-fast-kit.js";
 import { settleFirstSlugs, settleFirstCountedSlugs } from "./settle-first-tools.js";
 import { ALCHEMY_DATA_TOOLS } from "./tools/alchemy-data-kit.js";
@@ -4291,6 +4293,10 @@ if (_mppSubs) {
 // (before x402mw); the routes/pages mount with the other storefront routes.
 let _credits = null;
 let _creditsAccount = null;
+// A debit split across tax parts reaches onDebit once per part: the first
+// paid call of a key is counted once (a bounded set of key ids, this process).
+const _firstCallSeen = new Set();
+const firstCallOnce = (keyId) => { const k = String(keyId || ""); if (!k || _firstCallSeen.has(k)) return false; if (_firstCallSeen.size >= 10_000) _firstCallSeen.delete(_firstCallSeen.values().next().value); _firstCallSeen.add(k); return true; };
 try {
   _credits = humanCheckoutEnabled() ? createCredits({
     stripe: newStripeClient(process.env.STRIPE_SECRET_KEY), baseUrl: BASE_URL,
@@ -4301,8 +4307,10 @@ try {
     // Both carry the key's billing country and region (src/buyer-location.js).
     // taxStatus: consumer-unverified for a VAT number not yet confirmed,
     // reverse-charge once it is (src/credits.js taxStatusOf).
-    onLoad: ({ pack, priceUsd, keyId, paymentIntent, source, billing, taxStatus }) => recordSale({ slug: `credits:${pack}`, priceUsd, rail: "card-prepaid", network: "stripe", payer: keyId, tx: paymentIntent, wire: "stripe-checkout", source, ...billingLocationOf(billing), taxStatus, creditsKey: keyId }),
-    onDebit: ({ slug, priceUsd, keyId, via, billing, taxStatus, runKey = null }) => recordSale({ slug, priceUsd, runKey, rail: "credits", network: "stripe", payer: keyId, tx: null, wire: "credits", via, ...billingLocationOf(billing), taxStatus, creditsKey: keyId }),
+    // The card funnel (src/posthog.js capturePostHogCardFunnel): a pack paid,
+    // and a key's first paid call. Product, price and step only.
+    onLoad: ({ pack, priceUsd, keyId, paymentIntent, source, billing, taxStatus }) => { try { capturePostHogCardFunnel({ step: "paid", pack, priceUsd }); } catch { /* telemetry never breaks the sale */ } return recordSale({ slug: `credits:${pack}`, priceUsd, rail: "card-prepaid", network: "stripe", payer: keyId, tx: paymentIntent, wire: "stripe-checkout", source, ...billingLocationOf(billing), taxStatus, creditsKey: keyId }); },
+    onDebit: ({ slug, priceUsd, keyId, via, billing, taxStatus, runKey = null, calls = null }) => { if (calls === 1 && firstCallOnce(keyId)) { try { capturePostHogCardFunnel({ step: "first_call" }); } catch { /* telemetry never breaks the debit */ } } return recordSale({ slug, priceUsd, runKey, rail: "credits", network: "stripe", payer: keyId, tx: null, wire: "credits", via, ...billingLocationOf(billing), taxStatus, creditsKey: keyId }); },
     // A VAT number confirmed after the sale: the key's sales are relabeled
     // reverse-charge; no balance changes.
     onTaxVerified: ({ paymentIntents }) => relabelCreditsTax(paymentIntents),
@@ -4315,6 +4323,24 @@ try {
     tagSecret: accountSecretFrom(process.env.STRIPE_SECRET_KEY),
   }) : null;
 } catch (e) { console.warn("[credits] init failed:", String(e?.message || e).slice(0, 200)); _credits = null; }
+// The card funnel's first step: a credits checkout started, from the balance
+// page (door "account") or the connector sign-in (door "connector"), each
+// caller naming its door; a refused start is its own step.
+setKnownCreditPacks(Object.keys(CREDIT_PACKS));
+if (_credits) {
+  const startCheckout = _credits.createCheckout;
+  _credits.createCheckout = async (pack, opts = {}) => {
+    const door = opts?.door;
+    try {
+      const co = await startCheckout(pack, opts);
+      try { capturePostHogCardFunnel({ step: "checkout_started", door, pack, priceUsd: Object.hasOwn(CREDIT_PACKS, String(pack)) ? CREDIT_PACKS[pack].cents / 100 : null }); } catch { /* telemetry never breaks the checkout */ }
+      return co;
+    } catch (e) {
+      try { capturePostHogCardFunnel({ step: "checkout_refused", door, pack }); } catch { /* telemetry never breaks the checkout */ }
+      throw e;
+    }
+  };
+}
 // The balance page's sign-in and emails (src/credits-account.js): built with
 // the credits store, served only while credits are on sale. Sessions and spent
 // sign-in links live in one small document beside the key records.
@@ -8888,6 +8914,7 @@ app.get("/sell", (_req, res) => {
   }
 });
 app.get("/api/index", (req, res) => {
+  if (req.query.seller) notePayerCheck(req, "index", capturePostHogPayerCheck);
   // ?seller=<origin or host> — the per-seller drill-down, so a seller can
   // self-diagnose exactly what we hold for them: their crawl history, their
   // paid flags, and their tool list up to SELLER_TOOLS_CAP, which the row
@@ -9108,7 +9135,12 @@ app.get(OWNER_DETAIL_PATH, createOwnerDetailRoute({
   resolveKey: (raw) => (isSelfSellerQuery(raw, BASE_URL) ? null : reputationKeyOf(raw)),
   readiness: () => indexReadiness(), detail: (key) => ownerReputationDetail(key), markWarming, redact: redactSecrets,
 }));
+// The free payee screen pay.fetch (agent402-mcp) reads before it signs a
+// payment from the user's own wallet to an outside seller (src/payee-screen.js).
+const payeeScreenLimiter = createRateLimiter("payee-screen", { perMin: 30, perHour: 300 });
+app.get(PAYEE_SCREEN_PATH, createPayeeScreenRoute({ listed: (a) => sanctionsAddressListed(a), limit: (req) => payeeScreenLimiter.check(clientIp(req)) }));
 app.get("/api/reputation", (req, res) => {
+  notePayerCheck(req, "reputation", capturePostHogPayerCheck);
   const raw = typeof req.query.seller === "string" ? req.query.seller.trim() : "";
   if (!raw) return res.status(400).json({ error: "name one seller: ?seller=<host or origin>", example: `${BASE_URL}/api/reputation?seller=seller.example` });
   if (raw.length > 512) return res.status(400).json({ error: "seller is at most 512 characters" });

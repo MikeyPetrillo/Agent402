@@ -7,6 +7,7 @@
 // table live on /docs#why; the seller board on /leaderboard; the demand lanes
 // on /tools/bestsellers; the proof-of-work demo on /playground.
 
+import { LOCAL_WALLET_ID } from "./default-payer.js";
 import { monitorSalesEnabled } from "./wind-down.js";
 import { siteOrgLd } from "./site-org.js";
 import { ledgerShell, ledgerFooterCompact, esc, decideLive, sectionMeta, fmtNum, codeBlock } from "./ledger-chrome.js";
@@ -190,12 +191,12 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
   const cardDoorHtml = lead.card ? `<div class="hm-card hm-paydoor" id="hm-pay-card">
             <h2 class="hm-paydoor-h">${esc(PAY_BY_CARD_DOOR)}</h2>
             <p>${esc(lead.connector ? lead.connectorLine : "Buy prepaid credits: a credits key pays most paid tools with no wallet.")}</p>
-            <div class="hm-paydoor-act"><a class="btn btn-primary" id="hm-card-path" href="/credits">Buy credits</a>${lead.connector ? `<a ${doorLink} href="/start#apps">Connect your app</a>` : ""}</div>
+            <div class="hm-paydoor-act"><a data-a402-door="card" class="btn btn-primary" id="hm-card-path" href="/credits">Buy credits</a>${lead.connector ? `<a ${doorLink} href="/start#apps">Connect your app</a>` : ""}</div>
           </div>` : "";
   const walletDoorHtml = `<div class="hm-card hm-paydoor" id="hm-pay-wallet">
             <h2 class="hm-paydoor-h">${esc(PAY_FROM_WALLET_DOOR)}</h2>
             <p>Your agent pays each call from its own wallet over ${mpp ? "x402 or MPP" : "x402"}, with no API key. An x402 payment settles after a successful answer.${SETTLE_FIRST_SENTENCE ? ` ${SETTLE_FIRST_SENTENCE}` : ""}</p>
-            <div class="hm-paydoor-act"><a class="btn btn-primary" href="/start">Add to your agent</a></div>
+            <div class="hm-paydoor-act"><a data-a402-door="wallet" class="btn btn-primary" href="/start">Add to your agent</a><a ${doorLink} data-a402-door="local" href="/start#${LOCAL_WALLET_ID}">Install a local wallet</a></div>
           </div>`;
   const viaPow = Number(served.viaProofOfWork) || 0;
   const rails = railsByVolume(stats);

@@ -65,7 +65,7 @@ t node scripts/test-mcp-credits-connector.js
 # Class guard, per-key limits: every spelling of an address or mailbox is one key, every limiter in src/ registered with its identity, and the limiters batches 6 and 7 touched hold their bound rotated across a /64, a /48, mailbox spellings and payment headers, sequentially and in parallel (offline, bare express, port 0)
 t node scripts/test-limiter-identity.js
 
-# @step 2: Offline suites (52 scripts, one process each)
+# @step 2: Offline suites (53 scripts, one process each)
 # /llms.txt content lock (tool count + discovery URLs + PoW/MCP/wallet signals)
 t node scripts/test-llms-txt.js
 # Every HTML page names /llms.txt (head link + Link header); /api/pricing and the x402 manifest name EVM-only routes
@@ -77,6 +77,8 @@ t node scripts/test-start-page.js
 t node scripts/test-recipes-page.js
 # Front-door card path: with credits on sale the first screen of /, /start, /pricing and a tool page (inside <main>, before the fold marker) offers card, the home page shows both pay doors and the tool page the credits connector address; with credits off none of them names card (two FREE_MODE boots, port 0)
 t node scripts/test-front-door-card-path.js
+# Default payer, server side: the free payee screen answers yes or no only (503 never reads as not listed), the purpose=pay seller check is counted with an install digest only, the card funnel events are a closed list, and README, the wiki, /terms and /privacy carry the lines the default payer needs (offline plus one FREE_MODE boot, port 0)
+t node scripts/test-default-payer.js
 # No third-party seller host or counterparty name in any tracked file (hashed list)
 t node scripts/test-no-third-party-names.js
 # No hidden character (TAG text, zero-width, bidi, variation-selector carrier, soft hyphen) in an instruction file: CLAUDE.md, .claude, wiki, docs, READMEs, the MCP instructions module

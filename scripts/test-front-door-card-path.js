@@ -117,6 +117,12 @@ for (const p of PAGES) {
   ok(on.includes(CONNECTOR_SIGN_IN_LINE), "home, credits and the sign-in on: the card door names the connector sign-in");
   ok(!off.includes(PAY_BY_CARD_DOOR) && off.includes(PAY_FROM_WALLET_DOOR) && !off.includes(CONNECTOR_SIGN_IN_LINE), "home, credits off: the wallet door alone");
   ok(on.startsWith(LEAD_H1) || on.includes(LEAD_H1), "home: the h1 is the lead");
+  // The doors are marked for the card funnel's door step (assets/js/home-hero.js),
+  // and the wallet door also offers the local install that pays other sellers.
+  const fsOn = firstScreen(onPages["/"].html), fsOff = firstScreen(offPages["/"].html);
+  ok(/data-a402-door="card"[^>]*href="\/credits"/.test(fsOn) && !/data-a402-door="card"/.test(fsOff), "home: the card door is marked for the funnel only while credits are on sale");
+  ok([fsOn, fsOff].every((h) => /data-a402-door="wallet"[^>]*href="\/start"/.test(h) && /data-a402-door="local" href="\/start#local-wallet"/.test(h)), "home: the wallet door is marked and links the local install's section, credits on and off");
+  ok([onPages["/start"].html, offPages["/start"].html].every((h) => /id="local-wallet"/.test(h) && /pay\.fetch/.test(h)), "/start: the local install's section is there, credits on and off");
   ok(/<title>Agent402: let your AI act on the world, one call at a time<\/title>/.test(onPages["/"].html), "home: the title is the lead's");
   const t = firstScreen(onPages["/tools/render"].html), tOff = firstScreen(offPages["/tools/render"].html);
   ok(/<a class="tp-card-path" href="\/credits"[^>]*>card<\/a> or x402/.test(t) && !/tp-card-path/.test(tOff) && /USDC via x402/.test(textOf(tOff)), "tool page: the price line offers card (linked to /credits) or a wallet over x402 only while credits are on sale; x402 stays named either way");

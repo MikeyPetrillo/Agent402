@@ -159,6 +159,11 @@ LLC: credit the entity, never a personal name.
   `PAID_ANSWER_CONTRACT=on`), `src/spend-statement.js` (`/api/spend-statement`: a buyer's own paid calls,
   signed with the receipt key, for a credits key, a wallet session or a one-time EVM wallet signature; reads only),
   and catalog fingerprints in `src/mcp-fingerprints.js` (`/api/tool-fingerprints`, beside the connector's).
+- `src/default-payer.js` (what the site says about the stdio package's `pay.fetch`: it pays other x402 sellers from
+  the user's own wallet under default caps, never on the hosted connector; held equal to the package's caps),
+  `src/payee-screen.js` (`/api/payee-screen`: free OFAC SDN yes or no for one payee, nothing kept),
+  `src/payer-checks.js` (a `purpose=pay` seller lookup counted with a one-way digest of the install id;
+  `scripts/test-default-payer.js`).
 - `src/status.js`, `src/status-store.js`: `/status`, measured from outside production.
 - `src/solana-history-rpc.js` (Solana transaction reads: public lane first, keyed lane behind it),
   `src/solana-activity-store.js` (the activity scans' state across restarts),
@@ -325,7 +330,7 @@ LLC: credit the entity, never a personal name.
 
 ## Key machine-readable surfaces (free)
 `/health`, `/api/pricing`, `/openapi.json`, `/llms.txt`, `/.well-known/x402`,
-`/api/reliability`, `/api/find?q=<task>`, `/.well-known/search`, `/api/route`, `/api/index`, `/api/reputation?seller=<host>`, `/api/stats`,
+`/api/reliability`, `/api/find?q=<task>`, `/.well-known/search`, `/api/route`, `/api/index`, `/api/reputation?seller=<host>`, `/api/payee-screen?address=<payTo>`, `/api/stats`,
 `/api/tool-fingerprints`, `/api/spend-statement` (the caller's own account only),
 `/api/status`, `/api/gateway-status` (bucketed status words only, never numbers; its `legend` is one
 sentence per word from `src/gateway-status-legend.js`, a new field or word adds its line there), `/robots.txt`,
