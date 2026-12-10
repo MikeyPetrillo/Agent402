@@ -60,6 +60,11 @@ commits = [
 ]
 # Matched against each finding's captured secret.
 regexes = [
+  # scripts/test-onramp-session.js: fake Onramp session tokens the stub
+  # upstream returns (no Onramp key exists in the repo or CI). Exact values.
+  '''ZWJjMTIzNDU2Nzg5''',
+  '''tok123456789''',
+  '''^ebc123456789$''',
   # src/cashcat-quote.js: CASHCAT_TOKEN_CODE_HASH, the keccak-256 hash of the
   # CASHCAT token's public runtime bytecode on Robinhood Chain (anyone can
   # read it from the chain). A pin, not a credential; allowlisted exactly.
