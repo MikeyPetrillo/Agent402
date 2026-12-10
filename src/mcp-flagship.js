@@ -255,8 +255,9 @@ export function mcpServerDescription({ mpp = true, receipts = true, stock = fals
 }
 /** The short description (100 characters at most) the MCP Registry entry
  *  (mcp/server.json) and the server card carry. */
-export function mcpShortDescription({ mpp = true } = {}) {
-  return `Agentic Finance: your AI acts on live pages, market data, images and voice, paid over ${mpp ? "x402 and MPP" : "x402"}`;
+export function mcpShortDescription({ mpp = true, card = true } = {}) {
+  // Card first while credits are on sale (a served card passes the switch); 100 characters at most.
+  return `Agentic Finance: your AI acts on live pages, market data, images and voice, paid ${card ? `by card or ${mpp ? "x402/MPP" : "x402"}` : `over ${mpp ? "x402 and MPP" : "x402"}`}`;
 }
 /** The published description (both wires), identical to the stdio package's. */
 export const MCP_SERVER_DESCRIPTION = mcpServerDescription();
