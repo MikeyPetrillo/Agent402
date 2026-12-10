@@ -411,7 +411,7 @@ export const servableFieldName = (k) => typeof k === "string" && ENVELOPE_KEY.te
 /** One value as the envelope carries it: a string cleaned and capped, a number
  *  or boolean as its text, a list or record bounded in size and depth with
  *  every name an identifier; anything else is dropped (undefined). */
-function envelopeValue(v, cap, depth = 0) {
+function envelopeValue(v, cap, depth = 0, keysMax = ENVELOPE_KEYS_MAX) {
   if (typeof v === "string") { const t = cleanListingText(v, cap); return t ? t : undefined; }
   if (typeof v === "number" || typeof v === "boolean") return Number.isFinite(v) || typeof v === "boolean" ? String(v) : undefined;
   if (!v || typeof v !== "object" || depth >= ENVELOPE_DEPTH_MAX) return undefined;
@@ -424,7 +424,7 @@ function envelopeValue(v, cap, depth = 0) {
   const out = {};
   let n = 0;
   for (const k of Object.keys(v)) {
-    if (n >= ENVELOPE_KEYS_MAX) break;
+    if (n >= keysMax) break;
     if (!servableFieldName(k)) continue;
     const x = envelopeValue(v[k], cap, depth + 1);
     if (x === undefined) continue;
@@ -441,7 +441,9 @@ export function sellerProvided(fields) {
   let n = 0;
   for (const k of SELLER_PROVIDED_FIELDS) {
     if (!Object.hasOwn(fields, k) || fields[k] == null) continue;
-    const v = envelopeValue(fields[k], ENVELOPE_FIELDS[k]);
+    // `fields` as a record (a decide plan's token -> seller name map,
+    // src/decide/field-tokens.js) holds as many entries as its list form.
+    const v = envelopeValue(fields[k], ENVELOPE_FIELDS[k], 0, k === "fields" ? ENVELOPE_ITEMS_MAX : ENVELOPE_KEYS_MAX);
     if (v === undefined) continue;
     out[k] = v;
     n++;
