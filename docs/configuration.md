@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1278 variables in 124 groups.
+1279 variables in 124 groups.
 
 ## Contents
 
@@ -306,6 +306,7 @@ holds it.
 | `CREDITS_HOLD_REFRESH_MAX_MS` | Credits hold refresh maximum, in milliseconds. |  | `src/credits.js` |
 | `CREDITS_INDEXES` | Prepaid credits table indexes built in the background; off leaves them to an operator. | `on` | `src/credits.js` |
 | `CREDITS_INDEX_DELAY_MS` | Delay before the prepaid credits index build starts after the store's first load, in milliseconds. | `60000` | `src/credits.js` |
+| `CREDITS_OPS_COUNTS_FILE` | File the operator credits counts (checkouts, sign-ins, daily-cap refusals) are kept in on a build with no state database. |  | `src/credits-ops-counts.js` |
 | `CREDITS_PERSONAL_ALL` | on, together with CREDITS_PERSONAL_US, offers personal-use credits keys to buyers everywhere outside the regions under comprehensive US sanctions, with Stripe Tax computing any sales tax, VAT or GST inside the price at checkout; unset keeps personal use to the US. |  | `src/credits-sales.js` |
 | `CREDITS_PERSONAL_US` | on opens personal-use credits keys to people in the US (US billing, a checkout started from the US, and a card issued there when a card pays), while CREDITS_SALES is on; unset keeps keys to business and builder use. |  | `src/credits-sales.js` |
 | `CREDITS_PROMO_CODES` | on lets a credits checkout or top-up checkout take a promotion code made in the Stripe dashboard, while CREDITS_SALES is on; the credits loaded are unchanged and the sale, tax figures and any refund follow the amount paid. Unset, no checkout takes a code. |  | `src/credits-sales.js` |
@@ -1041,7 +1042,7 @@ holds it.
 | `RAILWAY_DEPLOYMENT_ID` | Railway deployment id. | `local` | `src/state-db.js` |
 | `RAILWAY_ENVIRONMENT` | Railway environment. |  | `src/model-catalog.js`, `src/production-env.js`, `src/speech-live-voices.js` |
 | `RAILWAY_ENVIRONMENT_NAME` | Railway environment name. |  | `src/mcp-loopback.js`, `src/model-catalog.js`, `src/production-env.js` and 2 more |
-| `RAILWAY_GIT_COMMIT_SHA` | Build id the host platform provides; read for /health, the MCP version and asset URLs. |  | `src/ledger-chrome.js`, `src/mcp-http.js`, `src/posthog.js` and 2 more |
+| `RAILWAY_GIT_COMMIT_SHA` | Build id the host platform provides; read for /health, the MCP version and asset URLs. |  | `src/ledger-chrome.js`, `src/mcp-http.js`, `src/page-render-cache.js` and 3 more |
 | `RAILWAY_PUBLIC_DOMAIN` | Railway public domain. |  | `src/x402-index.js` |
 | `RAILWAY_REPLICA_ID` | Railway replica id. | `local` | `src/monitor-scheduler.js`, `src/state-db.js`, `src/tool-failure-monitor.js` |
 | `RAILWAY_STATIC_URL` | Railway static URL. |  | `src/x402-index.js` |
@@ -1809,7 +1810,7 @@ holds it.
 | `GATED_RAIL_HISTORY_FILE` | Gated rail history file path. | `/data/gated-rail-history.json` | `src/gated-rail-history.js` |
 | `GA_MEASUREMENT_ID` | Analytics measurement id. |  | `src/ledger-chrome.js` |
 | `GITHUB_TRAFFIC_TOKEN` | Github traffic token (a credential, set on the host). |  | `src/transparency.js` |
-| `GIT_COMMIT_SHA` | Build id for /health, the MCP version and asset URLs when the host platform does not provide one. | `dev` | `src/ledger-chrome.js`, `src/mcp-http.js`, `src/posthog.js` and 2 more |
+| `GIT_COMMIT_SHA` | Build id for /health, the MCP version and asset URLs when the host platform does not provide one. | `dev` | `src/ledger-chrome.js`, `src/mcp-http.js`, `src/page-render-cache.js` and 3 more |
 | `GLAMA_MAINTAINER_EMAIL` | Maintainer address published in /.well-known/glama.json (a fork sets its own). | `help@agent402.tools` | `src/server.js` |
 | `GOOGLE_SITE_VERIFICATION` | Google site verification. |  | `src/ledger-chrome.js` |
 | `GSC_SERVICE_ACCOUNT_JSON` | Search Console service account JSON. |  | `src/search-data.js` |
