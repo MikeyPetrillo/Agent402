@@ -7,9 +7,128 @@ carries its own version on npm.
 Older releases, v2.11.0 and earlier, are in
 [CHANGELOG-archive.md](CHANGELOG-archive.md).
 
-## v2.27.6 - 2026-12-10
+## v2.28.0 - 2026-12-10
 
-### 2026-12-10 (Ads in tool search)
+### 2026-12-10 (Pay other sellers from your own wallet, new tools and site fixes)
+Packages:
+- agent402-mcp 0.23.0: `pay.fetch` pays other x402 sellers straight from your
+  local wallet, after a seller check and a sanctions screen, under
+  outside-seller spend caps that are on by default; `pay.receipts` and
+  `npx agent402-mcp receipts` read a local log of those payments, and `init`
+  sets up Claude Desktop.
+- The framework adapters (structured-tools 0.5.0, stream-tools 0.5.0,
+  dev-kit-tools 0.4.0, runner-tools 0.4.0, and for Python structured-tools
+  0.3.0 and worker-functions 0.2.0) and agent402-client 0.15.0: with a
+  spending cap set and no x402 client, a paid call is held to the cap against
+  the 402's own MPP challenge, and refused unpaid when it cannot be priced or
+  is x402-only.
+- agent402-model-provider 0.9.0: `start` makes a local spending wallet (file
+  mode 0600) on first run and prints the address to fund; per-call and daily
+  caps hold the signed amount; the proxy serves OpenAI Responses beside chat
+  completions and Messages; model `default` names the gateway's default
+  metered model.
+Tools:
+- `perp-signal` gives a bot one read of a perpetual's funding, crowding,
+  leverage, order-book pressure and trends, with a cursor that returns only
+  what changed, at the same price.
+- `onchain-sql-lean` runs the same read-only SQL held to one query and 100
+  rows, at a lower price.
+- `video-join` joins 2 to 8 video clips into one MP4, with an optional voiceover
+  and captions as WebVTT, a subtitle track, or burned in (model-backed when a
+  voiceover is used).
+- `company-registry` looks up a company in the French (Sirene) or Norwegian
+  (Brønnøysund) business register by name or number: legal entities only, with
+  VAT number, status and the source's license.
+- `named-entities` lists the people, companies, organizations and places in a
+  text, rule-based and free through proof of work.
+- Wallet positions include Compound v3 USDC market supply, borrow and
+  collateral on all five chains.
+- The perp, onchain SQL, price and chat routes keep their answer fields fixed,
+  and their 402s list Base, then Solana, first.
+- The whois answer says up front which fields read null.
+Discovery:
+- /.well-known/x402 carries a description, how-to-pay instructions, and
+  ownership proofs when they are set.
+- The hero tools lead with the noun buyers search for and a "Use when" line,
+  and tool search ranks them first for common asks.
+- /llms.txt and the connector instructions carry a task table under the lead,
+  with prices read from the catalog.
+Surfaces:
+- `GET /api/payee-screen` answers free whether one payee address is on the
+  OFAC SDN list; nothing is kept.
+- An answer carrying seller words states the seller note once, at the top
+  level (`sellerProvidedNote`).
+Index:
+- An outside seller's fields are kept only in shapes we build: networks are
+  known chains or network ids, payee addresses must decode (Solana 32 bytes,
+  Algorand and Stellar checksums), field names pass one identifier rule, and a
+  wallet seen only in the crawl is named by its wallet.
+- Stored directory rows are rewritten when the listing rules change.
+- Seller cards link reputation only when the seller resolves.
+Security:
+- Pictures fetched by URL on image edits, animate and image-describe count
+  against the large-body memory budget.
+- Pooled browser pages refuse downloads.
+- The SQL guard reads dollar-quoted strings.
+- One credits balance runs at most 8 long jobs at once.
+- A refused keyed call leaves nothing behind, and a revoked credits key stays
+  revoked.
+- DNS tools ask public resolvers when the host resolver returns a private
+  address.
+Credits:
+- A credits key sent with stray quotes or spaces is accepted, and a malformed
+  key's answer names the expected form.
+Site:
+- The homepage wallet door links the local install; /start adds "Pay other
+  x402 sellers from the same wallet"; payment.info, /llms-full.txt, the README
+  and the wiki describe it.
+- /terms adds "Paying other sellers from your own wallet"; /privacy adds the
+  install id and the payee screen.
+- /terms and /privacy name safety@agent402.tools for reports of child sexual
+  exploitation.
+- Free tool pages that need no wallet: AQI, loan amortization, JSON formatter,
+  JWT decoder and an x402 payment tester (/free-tools).
+- A retired tool's page moves to its replacement's page; the API route keeps
+  its 410.
+- /x402-stats shows ecosystem figures from public data.
+- Setup pages for Claude Code, Codex CLI, Aider and OpenCode under
+  /integrations.
+- Pages are served with no style attribute; each page's inline styles move
+  into its stylesheet.
+- Header menus open from the caret button (click, Enter, Space, ArrowDown) or
+  hover, never on focus alone, and Escape closes them.
+- The phone menu closes on Escape or a tap outside, and the page underneath
+  stays still.
+- Standalone links, summaries and filter chips are at least 24px targets.
+- Negotiated pages keep their rendered HTML for 60 seconds per build.
+Operations:
+- The operator view counts credits checkouts, connector sign-ins and daily-cap
+  refusals, and splits buyers.
+- The listing presence check gains an hourly fallback when no check has run
+  in 5 hours.
+- A markdown render stopped at its deadline is judged by its worker's CPU
+  time.
+- A spreading seller fault pages under one neutral issue.
+- The paid canary's Tempo leg waits out an RPC refusal, and the OpenClaw
+  check accepts the newest host's trust label.
+- The settlement claim no longer reads the earlier build's name.
+
+### 2026-12-10 (Lightning refund claims; on a server with Lightning payments on)
+Payments:
+- On a server with Lightning payments on, an owed Lightning refund must be
+  claimed within 90 days; after that it is held as unclaimed property, never
+  kept.
+Site:
+- On a server with Lightning payments on, the legal pages say "bitcoin payment
+  over Lightning".
+
+### 2026-12-10 (Cheaper retry; on a server that sets `CHEAPER_RETRY=on`)
+Payments:
+- On a server that sets `CHEAPER_RETRY=on`, a regenerated video clip or image
+  can be retried for less: the answer carries a single-use token that prices
+  the same request from the same wallet below list for 15 minutes.
+
+### 2026-12-10 (Ads in tool search; on a server that sets `SPONSORED_LISTINGS=on`)
 Search:
 - On a server that sets `SPONSORED_LISTINGS=on`, /api/find, /.well-known/search,
   catalog.search, catalog.find and the /search page may show one ad in its own
@@ -19,8 +138,10 @@ Search:
 - On a server that sets `SPONSORED_LISTINGS=on`, an ad's offer is a free first
   call to its tool for a wallet or credits key that has not called it, on x402
   (EVM, Solana, Stellar, Algorand), a Tempo payment the server sends, or
-  credits: the payment is checked and never taken. The offer names the rails it
-  is not honored on, with the reason.
+  credits: the payment is checked and never taken, and nothing is sent to the
+  buyer. The offer names the rails it is not honored on, with the reason.
+
+## v2.27.6 - 2026-12-10
 
 ### 2026-12-10 (Seller directory names)
 Index:
