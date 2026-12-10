@@ -1695,7 +1695,7 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
-| `WALLET_ADDRESS` | EVM address that receives payments (payTo on Base and the other EVM rails). Required unless FREE_MODE is true. |  | `src/first-call-allowance.js`, `src/mcp-http.js`, `src/mpp-sessions.js` and 5 more |
+| `WALLET_ADDRESS` | EVM address that receives payments (payTo on Base and the other EVM rails). Required unless FREE_MODE is true. |  | `src/first-call-allowance.js`, `src/mcp-http.js`, `src/mpp-sessions.js` and 6 more |
 | `WALLET_BLOCKLIST` | Wallet blocklist. |  | `src/wallet-blocklist-extra.js` |
 | `WALLET_CHUNK` | Wallet chunk. | `200` | `src/leaderboard.js` |
 | `WALLET_DAILY_LEDGER_FILE` | Wallet daily ledger file path. | `/data/wallet-daily-spend.json` | `src/external-spend-guard.js` |
