@@ -10,7 +10,7 @@
 //     payment @x402/fetch would send for the same 402, and the payment fetch
 //     is not used;
 //   - with a cap set and no x402Client, a paid call is refused before any
-//     payment is sent (the payment fetch pays a 402 the adapter never reads),
+//     payment is sent (the payment fetch pays a 402 the adapter does not read),
 //     whatever its 402 quotes; with the caps off the payment fetch pays;
 //   - a proof-of-work challenge above MAX_POW_DIFFICULTY bits is refused
 //     before any search, and the search yields to the event loop.

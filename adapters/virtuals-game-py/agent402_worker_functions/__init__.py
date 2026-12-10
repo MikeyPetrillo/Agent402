@@ -49,7 +49,7 @@ them.
 Without `x402_client` (a plain `x402_fetch`), a capped paid call is refused
 with SpendingLimitError (`reason` "x402-client-required") before any payment
 is sent: `x402_fetch` sends its own request and pays what that one asks, which
-this package never reads, so no ceiling could be enforced on the amount it
+this package does not read, so no ceiling could be enforced on the amount it
 signs. The default $5 ceiling counts. An unpaid 2xx answer (a free-mode server)
 is still used with nothing paid. A notice saying so is printed once per
 process. With the ceilings off (max_per_call_usd=0 or "off", and
@@ -645,7 +645,7 @@ class _Client:
 
     def _no_client_refusal(self, slug: str) -> SpendingLimitError:
         """A capped paid call with no x402_client, refused before any payment is
-        sent: x402_fetch pays a 402 this package never reads, so no cap could
+        sent: x402_fetch pays a 402 this package does not read, so no cap could
         be enforced on what it signs."""
         limit = "max_per_call_usd" if self.max_per_call is not None else "daily_limit_usd"
         return SpendingLimitError(f'refusing to pay for "{slug}": a spending cap is set ({limit}) and no x402_client was passed, so the cap '

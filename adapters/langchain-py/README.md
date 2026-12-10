@@ -84,7 +84,7 @@ cap set and no `x402_client`, paid calls are refused:
   fit them.
 - **With a cap set and no `x402_client`, paid calls are refused.**
   `x402_fetch` sends its own request and pays what that one asks, which the
-  toolkit never reads, so no cap could be enforced on the amount it signs. A
+  toolkit does not read, so no cap could be enforced on the amount it signs. A
   paid call is refused with `SpendingLimitError` (`reason`
   `"x402-client-required"`) before any payment is sent, and the message says
   to pass `x402_client`. The default $5 ceiling counts as a cap. An unpaid 2xx

@@ -192,7 +192,7 @@ try:
     ok(not _elsewhere_hits, f"the other origin got no request ({_elsewhere_hits})")
 
     # Spending caps without x402_client: x402_fetch pays a 402 this package
-    # never reads, so no cap could hold to what it signs. A capped paid call is
+    # does not read, so no cap could hold to what it signs. A capped paid call is
     # refused before any payment is sent, whatever its 402 quotes (x402 or
     # MPP), with an error that says to pass x402_client or turn the caps off.
     # With the caps off, x402_fetch alone pays (no unpaid read).

@@ -62,7 +62,7 @@ agent402Tools(opts?: {
 }): Promise<<framework-shape>>   // the tools themselves: an object keyed by name (AI SDK) or an array
 ```
 
-The meta-tool adapters hold every paid call to their spending caps (`maxPerCallUsd` is set by default). Passing `x402Client` beside `fetch` holds the caps to the amount signed. With a cap set and no `x402Client` (a plain payment fetch or an `mppx` fetch), a paid call is refused before any payment is sent, with `code: "SPENDING_LIMIT"` and `reason: "x402-client-required"`: that fetch pays a 402 the adapter never reads, so no cap could be enforced on the amount it signs. `maxPerCallUsd: "off"` (or `0`) with no `dailyLimitUsd` turns the caps off, and the payment fetch then pays as is.
+The meta-tool adapters hold every paid call to their spending caps (`maxPerCallUsd` is set by default). Passing `x402Client` beside `fetch` holds the caps to the amount signed. With a cap set and no `x402Client` (a plain payment fetch or an `mppx` fetch), a paid call is refused before any payment is sent, with `code: "SPENDING_LIMIT"` and `reason: "x402-client-required"`: that fetch pays a 402 the adapter does not read, so no cap could be enforced on the amount it signs. `maxPerCallUsd: "off"` (or `0`) with no `dailyLimitUsd` turns the caps off, and the payment fetch then pays as is.
 
 `agent402ToolSpecs(opts)` returns the same four entries as framework-agnostic specs (plain JSON Schema plus an `execute`).
 
