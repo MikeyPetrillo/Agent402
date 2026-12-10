@@ -60,9 +60,9 @@ const ru = at(read, "unrelated.example") || routerRow({ seller: "https://unrelat
 ok(rd?.description?.includes("markdown") && rd?.slug === "api-x7" && rd?.matchSlug === "x7",
   `forRouter reads the description and slug back from the envelope; the served slug stays (${JSON.stringify({ slug: rd?.slug, matchSlug: rd?.matchSlug })})`);
 const kept = routeMatchOrder(TASK, [rd, rs, ru].filter(Boolean)).items.map((r) => r.seller);
-ok(kept.includes("https://described.example"), `a row matched only by its envelope description is kept (${kept.join(", ")})`);
-ok(kept.includes("https://slugonly.example"), `a row matched only by its own slug (matchSlug) is kept (${kept.join(", ")})`);
-ok(!kept.includes("https://unrelated.example"), "control: a row whose own words share nothing with the task is still dropped");
+ok(kept.some((k) => k === "https://described.example"), `a row matched only by its envelope description is kept (${kept.join(", ")})`);
+ok(kept.some((k) => k === "https://slugonly.example"), `a row matched only by its own slug (matchSlug) is kept (${kept.join(", ")})`);
+ok(!kept.some((k) => k === "https://unrelated.example"), "control: a row whose own words share nothing with the task is still dropped");
 ok(lexicalScoreOf(TASK, rs, { name: false }) >= 10 && lexicalScoreOf(TASK, { ...rs, matchSlug: undefined }, { name: false }) === 0,
   "the slug-only row scores on matchSlug and on nothing else");
 
