@@ -5329,7 +5329,8 @@ function openapiOperationPaymentOnce(op) {
       }
     }
     const net = addNetwork(v.network ?? v.network_default ?? v.chain ?? null);
-    if (net && typeof v.payTo === "string" && v.payTo) out.payToByNetwork[net] = v.payTo;
+    // A receiving address is a token, as on the accepts path (PAYTO_TOKEN).
+    if (net && typeof v.payTo === "string" && PAYTO_TOKEN.test(v.payTo)) out.payToByNetwork[net] = v.payTo;
     if (Array.isArray(v.accepts)) {
       const f = paymentFieldsFromAccepts(v.accepts);
       if (!out.price && f.price != null) takePrice(`$${f.price}`);
@@ -12708,9 +12709,22 @@ export function sellerDetail(originOrHost) {
  *  and tags, marked with the finding. sellerDetail() itself stays as written,
  *  since the dossier and trust tools screen its raw text. The screen reads
  *  the crawled row's category too, as the router's does. */
+// A payee map as served: only values that are address tokens (PAYTO_TOKEN),
+// so a value stored before the ingest rule never reaches a visible field.
+function tokenPayees(m, list = false) {
+  if (!m || typeof m !== "object") return m;
+  const out = {};
+  for (const [net, v] of Object.entries(m)) {
+    if (list) { const kept = Array.isArray(v) ? v.filter((a) => typeof a === "string" && PAYTO_TOKEN.test(a)) : []; if (kept.length) out[net] = kept; }
+    else if (typeof v === "string" && PAYTO_TOKEN.test(v)) out[net] = v;
+  }
+  return out;
+}
 export function screenSellerDetailForServe(d) {
   if (!d || typeof d !== "object") return d;
   const out = { ...d };
+  if ("payToByNetwork" in d) out.payToByNetwork = tokenPayees(d.payToByNetwork);
+  if ("payTosByNetwork" in d) out.payTosByNetwork = tokenPayees(d.payTosByNetwork, true);
   // Memoized on the crawled entry and its tool rows (memoServeScreen), so a
   // repeated lookup of the same seller does no screening work.
   const entry = cache.get(d.origin);

@@ -85,6 +85,7 @@ t node scripts/test-index-live-proof.js
 # A price belongs to the verb it was written for: a free GET beside a priced POST stays unpriced and the paywall probe asks the POST (offline, loopback)
 t node scripts/test-index-method-price.js
 t node scripts/test-manifest-price-string.js
+t node scripts/test-payto-token-openapi.js
 # A path the seller's manifest took back leaves the index though a registry row or its OpenAPI carries it; failed, partial and empty reads withdraw nothing (offline)
 t node scripts/test-manifest-withdrawn-routes.js
 # Request/response contracts read through local OpenAPI $refs (FastAPI shape); external, dangling and cyclic refs stay partial (offline)
