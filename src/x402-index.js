@@ -12198,7 +12198,8 @@ function* payToOriginsSteps(network) {
     addPayToOrigin(out, k, origin);
     if (ownCrawledPayTo(t, network, origin)) addPayToOrigin(verified, k, origin);
   });
-  out.verified = verified;
+  // Not enumerable: the Map compares and copies as the attribution map it is.
+  Object.defineProperty(out, "verified", { value: verified });
   return out;
 }
 
@@ -12242,7 +12243,8 @@ function* solanaPayToOriginsSteps() {
       if (ownCrawledPayTo(t, net, origin)) addPayToOrigin(verified, addr, origin);
     }
   });
-  out.verified = verified;
+  // Not enumerable: the Map compares and copies as the attribution map it is.
+  Object.defineProperty(out, "verified", { value: verified });
   return out;
 }
 

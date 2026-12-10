@@ -16,7 +16,7 @@ const catalog = Object.fromEntries([
   tool("html-strip", "HTML strip", "Strip tags from HTML."),
   tool("qr", "QR code", "Render a QR code."),
 ]);
-const run = (q) => routeQuery({ query: q, top: 5, include: "local", baseUrl: "http://agent402.test", catalog, toolCount: 5 }).results.map((r) => r.slug);
+const run = (q) => routeQuery({ query: q, top: 5, include: "local", baseUrl: "http://agent402.test", catalog, toolCount: 5 }).results.map((r) => (r.sellerProvided?.slug ?? r.slug));
 ok(run("geoip")[0] === "asn-info", `an alias matches exactly like a slug (geoip -> ${run("geoip")[0]})`);
 ok(run("ip geolocation")[0] === "asn-info", `alias substring + name beat a plain name match (ip geolocation -> ${run("ip geolocation").join(",")})`);
 const ipq = run("ip geolocation");
@@ -37,10 +37,10 @@ ok(scored.slug === "asn-info" && (scored.matched?.slug ?? 0) <= 20, "two alias h
     tool("csv-to-json", "CSV to JSON", "Convert CSV rows to JSON."),
   ]);
   const run2 = (q) => routeQuery({ query: q, top: 5, include: "local", baseUrl: "http://agent402.test", catalog: cat2, toolCount: 4 }).results;
-  ok(run2("json diff")[0]?.slug === "json-diff", `a query covering every slug token outranks a one-word slug sharing one word (json diff -> ${run2("json diff").map((r) => r.slug).join(",")})`);
+  ok(run2("json diff")[0]?.slug === "json-diff", `a query covering every slug token outranks a one-word slug sharing one word (json diff -> ${run2("json diff").map((r) => (r.sellerProvided?.slug ?? r.slug)).join(",")})`);
   ok(run2("json diff")[0]?.why?.matchedOn?.slug === 20, "both covered tokens score as exact (10 each), not as substrings");
-  ok(run2("diff")[0]?.slug === "diff", `a bare one-word query still prefers the exact one-word slug (diff -> ${run2("diff").map((r) => r.slug).join(",")})`);
-  ok(run2("text diff")[0]?.slug === "text-diff" && run2("text diff").find((r) => r.slug === "json-diff")?.why?.matchedOn?.slug === 4, "coverage is per slug: json-diff is NOT covered by \"text diff\" and keeps the substring score for its shared word");
+  ok(run2("diff")[0]?.slug === "diff", `a bare one-word query still prefers the exact one-word slug (diff -> ${run2("diff").map((r) => (r.sellerProvided?.slug ?? r.slug)).join(",")})`);
+  ok(run2("text diff")[0]?.slug === "text-diff" && run2("text diff").find((r) => (r.sellerProvided?.slug ?? r.slug) === "json-diff")?.why?.matchedOn?.slug === 4, "coverage is per slug: json-diff is NOT covered by \"text diff\" and keeps the substring score for its shared word");
   ok(run2("csv to json")[0]?.slug === "csv-to-json" && run2("csv to json")[0]?.why?.matchedOn?.slug === 30, "the rule is neutral: it applies to any row, including a three-token slug fully covered by its query");
 }
 // A row's own name is an implicit alias (2026-09-10, second pass): an outside
@@ -52,9 +52,9 @@ ok(scored.slug === "asn-info" && (scored.matched?.slug ?? 0) <= 20, "two alias h
   cache3.set("https://fm.example", { manifest: { name: "fm", homepage: "https://fm.example" }, openapiSummary: null, tools: [{ seller: "https://fm.example", method: "POST", route: "/cron_next_runs", slug: "cron_next_runs", name: "cron_next_runs", description: "Next runs of a cron expression.", category: "time", tags: [], price: 0.002, networks: ["eip155:8453"] }], fetchedAt: Date.now(), error: null, history: [1, 1, 1] });
   const ctx3 = { baseUrl: "https://agent402.tools", catalog: { "POST /api/cron-next": { name: "Cron next runs", slug: "cron-next", category: "time", price: "$0.001", description: "Next run times for a cron expression.", tags: [], discovery: { input: {} } } }, prices: { "cron-next": 0.001 }, network: "base", toolCount: 1, walletName: "w" };
   const r3 = routeQuery({ query: "cron next runs", top: 3, include: "all", ...ctx3 }).results;
-  const ours = r3.find((r) => r.slug === "cron-next"), theirs = r3.find((r) => r.slug === "cron_next_runs");
+  const ours = r3.find((r) => (r.sellerProvided?.slug ?? r.slug) === "cron-next"), theirs = r3.find((r) => (r.sellerProvided?.slug ?? r.slug) === "cron_next_runs");
   ok(ours && theirs && ours.why.matchedOn.slug === theirs.why.matchedOn.slug && ours.why.matchedOn.slug === 30, `our name in slug form scores like their full-name slug (ours ${ours?.why.matchedOn.slug}, theirs ${theirs?.why.matchedOn.slug})`);
-  ok(r3[0]?.slug === "cron-next", `on a tie the cheaper row leads (first: ${r3[0]?.slug})`);
+  ok((r3[0]?.sellerProvided?.slug ?? r3[0]?.slug) === "cron-next", `on a tie the cheaper row leads (first: ${(r3[0]?.sellerProvided?.slug ?? r3[0]?.slug)})`);
   cache3.clear();
 }
 // A SENTENCE in the name field is not a slug alias (2026-11-09): an outside
@@ -73,8 +73,8 @@ ok(scored.slug === "asn-info" && (scored.matched?.slug ?? 0) <= 20, "two alias h
   cache4.set("https://stk.example", { manifest: { name: "stk", homepage: "https://stk.example" }, openapiSummary: null, tools: [{ seller: "https://stk.example", method: "GET", route: "/api/board/buylist", slug: "getBoardBuylist", name: buy, description: buy, category: "x", tags: [], price: 0.05, networks: ["eip155:8453"] }], fetchedAt: Date.now(), error: null, history: [1, 1, 1] });
   const ctx4 = { baseUrl: "https://agent402.tools", catalog: {}, prices: {}, network: "base", toolCount: 0, walletName: "w" };
   const r4 = routeQuery({ query: "which stocks are set up to buy today", top: 5, include: "external", ...ctx4 }).results;
-  const mkt = r4.find((r) => r.slug === "v1_payability"), stk = r4.find((r) => r.slug === "getBoardBuylist");
-  ok(r4[0]?.slug === "getBoardBuylist" && stk && mkt && stk.score > mkt.score, `the stock row outranks the sentence-named row on a stock question (${r4.map((r) => `${r.slug}:${r.score}`).join(", ")})`);
+  const mkt = r4.find((r) => (r.sellerProvided?.slug ?? r.slug) === "v1_payability"), stk = r4.find((r) => (r.sellerProvided?.slug ?? r.slug) === "getBoardBuylist");
+  ok((r4[0]?.sellerProvided?.slug ?? r4[0]?.slug) === "getBoardBuylist" && stk && mkt && stk.score > mkt.score, `the stock row outranks the sentence-named row on a stock question (${r4.map((r) => `${(r.sellerProvided?.slug ?? r.slug)}:${r.score}`).join(", ")})`);
   ok(mkt?.why.matchedOn.slug === 0, `a sentence-long name earns no slug points (got ${mkt?.why.matchedOn.slug})`);
   ok(NAME_SLUG_MAX_TOKENS >= 9, "the cap covers every name length in our own catalog (9 words at most)");
   cache4.clear();
@@ -106,7 +106,7 @@ _setBazaarQualityForTest("https://agent402.tools", null); _setBazaarQualityForTe
   ], fetchedAt: Date.now(), error: null, history: [1, 1, 1, 1, 1] });
   const rows = routeQuery({ query: "stock quote", top: 5, include: "external", baseUrl: "https://agent402.tools", catalog: {}, toolCount: 0 }).results;
   const tpl = rows.find((r) => String(r.url).includes("{symbol}"));
-  const plain = rows.find((r) => r.slug === "stock-quote-plain");
+  const plain = rows.find((r) => (r.sellerProvided?.slug ?? r.slug) === "stock-quote-plain");
   ok(tpl && tpl.urlTemplate === true && Array.isArray(tpl.pathParams) && tpl.pathParams[0] === "symbol", `a template URL is returned but flagged (${JSON.stringify(tpl?.pathParams)})`);
   ok(plain && plain.urlTemplate === undefined, "a substituted URL carries no flag");
   const twice = [1, 2, 3].map(() => routeQuery({ query: "stock quote", top: 5, include: "external", baseUrl: "https://agent402.tools", catalog: {}, toolCount: 0 }).results.find((r) => String(r.url).includes("{symbol}"))?.urlTemplate);
@@ -120,8 +120,8 @@ _setBazaarQualityForTest("https://agent402.tools", null); _setBazaarQualityForTe
     { seller: "https://qtpl.example", method: "GET", route: "/v1/validate?product=basic", slug: "validate-basic", name: "Validate basic", description: "batch validate envelopes", category: "other", tags: [], price: 0.01 },
   ], fetchedAt: Date.now(), error: null, history: [1, 1, 1, 1, 1] });
   const qrows = routeQuery({ query: "batch validate envelopes", top: 5, include: "external", baseUrl: "https://agent402.tools", catalog: {}, toolCount: 0 }).results;
-  const qtpl = qrows.find((r) => r.slug === "batch-validate");
-  const qplain = qrows.find((r) => r.slug === "validate-basic");
+  const qtpl = qrows.find((r) => (r.sellerProvided?.slug ?? r.slug) === "batch-validate");
+  const qplain = qrows.find((r) => (r.sellerProvided?.slug ?? r.slug) === "validate-basic");
   ok(qtpl && qtpl.urlTemplate === true && qtpl.pathParams?.[0] === "url-encoded-json-array", `a query placeholder is returned but flagged (${JSON.stringify({ flag: qtpl?.urlTemplate, params: qtpl?.pathParams })})`);
   ok(qplain && qplain.urlTemplate === undefined, "a real query value carries no flag");
   cache2.clear();

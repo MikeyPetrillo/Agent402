@@ -46,13 +46,13 @@ const cache = _cacheForTests();
 cache.clear();
 const CTX = { baseUrl: "https://agent402.tools", catalog, prices: {}, network: "base", toolCount: Object.keys(catalog).length, walletName: "w" };
 const route = (q, include = "local") => routeQuery({ query: q, top: 25, include, ...CTX }).results;
-const row = (q, slug, include) => route(q, include).find((r) => r.slug === slug) || null;
-const has = (slug) => KIT.some((t) => t.slug === slug);
-ok(has("calc") && has("ip-info") && /address/i.test(KIT.find((t) => t.slug === "ip-info").name), "the kit holds calc and ip-info, whose name holds the word address");
+const row = (q, slug, include) => route(q, include).find((r) => (r.sellerProvided?.slug ?? r.slug) === slug) || null;
+const has = (slug) => KIT.some((t) => (t.sellerProvided?.slug ?? t.slug) === slug);
+ok(has("calc") && has("ip-info") && /address/i.test(KIT.find((t) => (t.sellerProvided?.slug ?? t.slug) === "ip-info").name), "the kit holds calc and ip-info, whose name holds the word address");
 for (const q of ["calculator: add, subtract, multiply, divide", "add"]) {
   const r = route(q);
   ok(row(q, "ip-info") === null, `"${q}": ip-info is not a result at all (its only hit was "address")`);
-  ok(q === "add" || r[0]?.slug === "calc", `"${q}": calc is first (${r.slice(0, 3).map((x) => x.slug).join(", ")})`);
+  ok(q === "add" || (r[0]?.sellerProvided?.slug ?? r[0]?.slug) === "calc", `"${q}": calc is first (${r.slice(0, 3).map((x) => (x.sellerProvided?.slug ?? x.slug)).join(", ")})`);
 }
 {
   // "and" in ip-info's name still scores as it always has; "add" adds nothing to it.
@@ -64,10 +64,10 @@ for (const q of ["calculator: add, subtract, multiply, divide", "add"]) {
 // a bare "add" or "sum" is not the calculator's word.
 for (const q of ["add two numbers", "sum of two numbers", "subtract two numbers", "multiply two numbers", "divide two numbers"]) {
   const r = route(q);
-  ok(r[0]?.slug === "calc", `"${q}": calc is first (${r.slice(0, 3).map((x) => x.slug).join(", ")})`);
+  ok((r[0]?.sellerProvided?.slug ?? r[0]?.slug) === "calc", `"${q}": calc is first (${r.slice(0, 3).map((x) => (x.sellerProvided?.slug ?? x.slug)).join(", ")})`);
 }
 {
-  const calc = KIT.find((t) => t.slug === "calc");
+  const calc = KIT.find((t) => (t.sellerProvided?.slug ?? t.slug) === "calc");
   ok(!calc.aliases.includes("add") && !calc.aliases.includes("sum") && !calc.aliases.includes("plus"), `calc holds no bare "add", "sum" or "plus" alias (${calc.aliases.join(", ")})`);
   // /api/find reads a query word inside a longer word of a tool's text, so an alias never holds "tip" ("multiply" does:
   // "tip calculator dollars" would read as covered by the calculator).
@@ -75,23 +75,23 @@ for (const q of ["add two numbers", "sum of two numbers", "subtract two numbers"
   for (const [q, want] of [["add days to a date", "add-time"], ["add", "add-time"]]) {
     if (!has(want)) { ok(false, `the kit holds ${want}`); continue; }
     const r = route(q);
-    ok(r[0]?.slug === want, `CONTROL "${q}": ${want} is still first (${r.slice(0, 3).map((x) => x.slug).join(", ")})`);
+    ok((r[0]?.sellerProvided?.slug ?? r[0]?.slug) === want, `CONTROL "${q}": ${want} is still first (${r.slice(0, 3).map((x) => (x.sellerProvided?.slug ?? x.slug)).join(", ")})`);
   }
 }
 // Controls: an address query reaches ip-info as before.
 for (const q of ["ip address", "classify an address", "addr"]) ok(row(q, "ip-info") !== null, `"${q}" still reaches ip-info`);
 
 // ---- the router, an outside seller's rows ----
-const seller = (origin, tools) => ({ manifest: { name: "s", homepage: origin }, tools: tools.map((t) => ({ seller: origin, method: "POST", route: `/api/${t.slug}`, category: "data", tags: [], price: 0.01, networks: ["eip155:8453"], description: "", ...t })), fetchedAt: Date.now(), error: null, history: [1, 1, 1] });
+const seller = (origin, tools) => ({ manifest: { name: "s", homepage: origin }, tools: tools.map((t) => ({ seller: origin, method: "POST", route: `/api/${(t.sellerProvided?.slug ?? t.slug)}`, category: "data", tags: [], price: 0.01, networks: ["eip155:8453"], description: "", ...t })), fetchedAt: Date.now(), error: null, history: [1, 1, 1] });
 cache.set("https://s.example", seller("https://s.example", [
   { slug: "address-validate", name: "Address validation", description: "Validate a postal address" },
   { slug: "add-numbers", name: "Add numbers", description: "Adds a list of numbers" },
   { slug: "padding-oracle", name: "Padding check", description: "Checks padding" },
 ]));
 {
-  const r = route("add", "external").map((x) => x.slug);
+  const r = route("add", "external").map((x) => (x.sellerProvided?.slug ?? x.slug));
   ok(r.includes("add-numbers") && r.includes("padding-oracle") && !r.includes("address-validate"), `outside rows: "add" matches add-numbers and padding-oracle, not address-validate (${r.join(", ")})`);
-  const a = route("address", "external").map((x) => x.slug);
+  const a = route("address", "external").map((x) => (x.sellerProvided?.slug ?? x.slug));
   ok(a.join() === "address-validate", `outside rows: "address" matches address-validate alone, as before (${a.join(", ")})`);
   // The slug weight of a match is unchanged: 10 exact-covered, 4 substring, 2 name, 1 text.
   const s = row("add numbers", "add-numbers", "external");
@@ -105,8 +105,8 @@ cache.set("https://s.example", seller("https://s.example", [
   for (const t of [...CRYPTO_MARKETS_TOOLS, ...KIT3]) wide[t.route] = t;
   const ctx = { ...CTX, catalog: wide, toolCount: Object.keys(wide).length };
   const rows = (q) => routeQuery({ query: q, top: 25, include: "local", ...ctx }).results;
-  const ohlc = (q) => rows(q).find((r) => r.slug === "coin-ohlc") || null;
-  ok(/candle/i.test(CRYPTO_MARKETS_TOOLS.find((t) => t.slug === "coin-ohlc").name), "coin-ohlc's name holds the word candle");
+  const ohlc = (q) => rows(q).find((r) => (r.sellerProvided?.slug ?? r.slug) === "coin-ohlc") || null;
+  ok(/candle/i.test(CRYPTO_MARKETS_TOOLS.find((t) => (t.sellerProvided?.slug ?? t.slug) === "coin-ohlc").name), "coin-ohlc's name holds the word candle");
   // (Its description holds the word "and" itself, which scores as text; the slug and name parts do not move.)
   const parts = (r) => { const m = r?.matchedOn || r?.match?.matchedOn || {}; return `${m.slug}/${m.name}`; };
   const withAnd = ohlc("candle statistics and"), without = ohlc("candle statistics");
@@ -116,7 +116,7 @@ cache.set("https://s.example", seller("https://s.example", [
   const { STATS_TOOLS } = await import("../src/tools/stats-kit.js");
   const all = { ...wide };
   for (const t of STATS_TOOLS) all[t.route] = t;
-  const top = routeQuery({ query: "statistics on numerical data: mean, range, anomalies and outliers", top: 5, include: "local", ...CTX, catalog: all, toolCount: Object.keys(all).length }).results.map((r) => r.slug);
+  const top = routeQuery({ query: "statistics on numerical data: mean, range, anomalies and outliers", top: 5, include: "local", ...CTX, catalog: all, toolCount: Object.keys(all).length }).results.map((r) => (r.sellerProvided?.slug ?? r.slug));
   ok(top[0] === "outliers", `"statistics on numerical data: mean, range, anomalies and outliers" ranks outliers first (${top.join(", ")})`);
   const m = ohlc("and")?.matchedOn || ohlc("and")?.match?.matchedOn;
   ok(!ohlc("and") || !m || (m.slug === 0 && m.name === 0), `a bare "and" scores nothing on coin-ohlc's slug or name (${JSON.stringify(m || null)})`);

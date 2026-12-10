@@ -75,9 +75,9 @@ const cache = _cacheForTests();
 // ---------------------------------------------------------------- 3. maintenance (small pool)
 {
   cache.clear();
-  const entry = (origin, tools, extra = {}) => ({ manifest: { name: origin, homepage: origin }, tools: tools.map((t) => ({ seller: origin, method: "POST", route: `/api/${t.slug}`, category: "data", tags: [], price: 0.002, networks: ["eip155:8453"], description: "", ...t })), fetchedAt: Date.now(), error: null, history: [1, 1, 1], ...extra });
+  const entry = (origin, tools, extra = {}) => ({ manifest: { name: origin, homepage: origin }, tools: tools.map((t) => ({ seller: origin, method: "POST", route: `/api/${(t.sellerProvided?.slug ?? t.slug)}`, category: "data", tags: [], price: 0.002, networks: ["eip155:8453"], description: "", ...t })), fetchedAt: Date.now(), error: null, history: [1, 1, 1], ...extra });
   const ctx = { baseUrl: "https://agent402.tools", catalog: {}, prices: {}, network: "base", toolCount: 0, walletName: "w" };
-  const slugs = (q, o = {}) => routeQuery({ query: q, top: 10, include: "external", ...ctx, ...o }).results.map((r) => `${r.seller}|${r.slug}`);
+  const slugs = (q, o = {}) => routeQuery({ query: q, top: 10, include: "external", ...ctx, ...o }).results.map((r) => `${r.seller}|${(r.sellerProvided?.slug ?? r.slug)}`);
 
   cache.set("https://a.example", entry("https://a.example", [
     { slug: "alpha-tool", name: "Alpha tool", description: "Turns pumpkins into carriages overnight." },
@@ -142,7 +142,7 @@ const cache = _cacheForTests();
   // count, which would also miss the memo, so pinning the key-count belt needs
   // a caller that does not (the one class of caller that can be served stale).
   const prices = {}; // one identity across calls, like the server's TOOL_PRICES
-  const l = (catalog, q) => routeQuery({ query: q, top: 5, include: "local", baseUrl: "https://agent402.tools", catalog, prices, network: "base", toolCount: 1, walletName: "w" }).results.map((r) => r.slug);
+  const l = (catalog, q) => routeQuery({ query: q, top: 5, include: "local", baseUrl: "https://agent402.tools", catalog, prices, network: "base", toolCount: 1, walletName: "w" }).results.map((r) => (r.sellerProvided?.slug ?? r.slug));
   ok(l(cat1, "first")[0] === "one", "local pool serves the catalog");
   const cat2 = { ...cat1, "POST /api/two": { route: "POST /api/two", slug: "two", name: "Two", description: "second local", price: "$0.001", category: "x", tags: [] } };
   ok(l(cat2, "second")[0] === "two", "a catalog rebuilt as a new object is served, not the memoized pool of the old one");
@@ -183,7 +183,7 @@ const cache = _cacheForTests();
     times.sort((a, b) => a - b);
     const med = times[2];
     worst.push(med);
-    const got = res.results.map((r) => `${r.seller}|${r.slug}|${r.score}`);
+    const got = res.results.map((r) => `${r.seller}|${(r.sellerProvided?.slug ?? r.slug)}|${r.score}`);
     const same = JSON.stringify(got) === JSON.stringify(golden[q]);
     ok(same, `ranking unchanged vs the full-scan golden: "${q}"${same ? "" : ` (got ${got.slice(0, 3).join(" ; ")} ...)`}`);
     ok(med < ROUTE_PERF_BOUND_MS, `"${q}" median of 5 = ${med.toFixed(1)} ms < ${ROUTE_PERF_BOUND_MS} ms`);
@@ -200,10 +200,10 @@ const cache = _cacheForTests();
     cache.set(origin, { ...old, tools: [{ seller: origin, method: "POST", route: "/api/quokka", slug: "quokka-census", name: "Quokka census", description: "counts quokkas on rottnest", category: "data", tags: [], price: 0.001, networks: ["eip155:8453"] }] });
     const r = routeQuery({ query: "quokkas", top: 5, include: "external", ...ctx }).results;
     const s = _routeIndexStatsForTest();
-    ok(r[0]?.slug === "quokka-census" && r[0]?.seller === origin, "a re-crawled seller's new row is found on the next query (incremental drain)");
+    ok((r[0]?.sellerProvided?.slug ?? r[0]?.slug) === "quokka-census" && r[0]?.seller === origin, "a re-crawled seller's new row is found on the next query (incremental drain)");
     ok(s.builds === b0 && s.staleTools === oldRows, `no rebuild for one re-crawl (${s.builds} builds), its ${oldRows} old rows counted stale (${s.staleTools})`);
     const oldSlug = old.tools[0].slug;
-    ok(!routeQuery({ query: oldSlug.split("-").join(" "), top: 25, include: "external", ...ctx }).results.some((x) => x.seller === origin && x.slug === oldSlug), "the re-crawled seller's old row is no longer served");
+    ok(!routeQuery({ query: oldSlug.split("-").join(" "), top: 25, include: "external", ...ctx }).results.some((x) => x.seller === origin && (x.sellerProvided?.slug ?? x.slug) === oldSlug), "the re-crawled seller's old row is no longer served");
   }
   // include=external and a network filter ride the same index path.
   const ext = routeQuery({ query: "json to csv", top: 10, include: "external", ...ctx }).results;
@@ -213,8 +213,8 @@ const cache = _cacheForTests();
 
   // Words that name no capability do not select candidates (they still score).
   {
-    const withStop = routeQuery({ query: "get the weather forecast for a city", top: 10, include: "all", ...ctx }).results.map((r) => `${r.seller}|${r.slug}`);
-    const bare = routeQuery({ query: "weather forecast city", top: 10, include: "all", ...ctx }).results.map((r) => `${r.seller}|${r.slug}`);
+    const withStop = routeQuery({ query: "get the weather forecast for a city", top: 10, include: "all", ...ctx }).results.map((r) => `${r.seller}|${(r.sellerProvided?.slug ?? r.slug)}`);
+    const bare = routeQuery({ query: "weather forecast city", top: 10, include: "all", ...ctx }).results.map((r) => `${r.seller}|${(r.sellerProvided?.slug ?? r.slug)}`);
     ok(withStop.length === 10 && withStop.some((x) => bare.includes(x)), `a query padded with common words still answers the task's rows (${withStop.slice(0, 2).join(" ; ")})`);
     const t0 = oursMs(); routeQuery({ query: "get the data for a thing from the api", top: 10, include: "all", ...ctx }); const tStop = oursMs() - t0;
     ok(tStop < ROUTE_PERF_BOUND_MS, `a query of common words plus one term stays under the bound (${tStop.toFixed(1)} ms)`);
@@ -229,7 +229,7 @@ const cache = _cacheForTests();
     const b = routeQuery({ query: "wallet balance", top: 25, include: "all", scoredMemo: memo, ...ctx });
     const tMemo = oursMs() - t0;
     const plain = routeQuery({ query: "wallet balance", top: 25, include: "all", ...ctx });
-    ok(JSON.stringify(b.results.map((r) => r.slug)) === JSON.stringify(plain.results.map((r) => r.slug)) && a.results[0].slug === plain.results[0].slug, "a shared scoredMemo returns the same ranking as a fresh score");
+    ok(JSON.stringify(b.results.map((r) => (r.sellerProvided?.slug ?? r.slug))) === JSON.stringify(plain.results.map((r) => (r.sellerProvided?.slug ?? r.slug))) && (a.results[0].sellerProvided?.slug ?? a.results[0].slug) === (plain.results[0].sellerProvided?.slug ?? plain.results[0].slug), "a shared scoredMemo returns the same ranking as a fresh score");
     ok(tMemo < MEMO.ms, `the second call of one request reuses the scored ranking (${tMemo.toFixed(1)} ms; ${MEMO.note})`);
     const origin = "https://seller9.example";
     cache.set(origin, { ...cache.get(origin), tools: [{ seller: origin, method: "POST", route: "/w", slug: "wallet-balance-now", name: "Wallet balance", description: "wallet balance", category: "data", tags: [], price: 0.0001, networks: ["eip155:8453"] }] });
@@ -291,7 +291,7 @@ const cache = _cacheForTests();
     ok(!_routeIndexStatsForTest().partial, "an 80,000-tool seller's background index finishes inside the 60 s deadline");
     ok(worst < BG_GAP.ms, `an 80,000-tool seller with ${REGISTRY_ROWS} registry rows is stored and indexed in the background without a long event-loop gap (worst ${worst.toFixed(0)} ms ours, ${worstWall.toFixed(0)} ms wall; ${BG_GAP.note})`);
     ok(setMs < BG_GAP.ms, `...of which the store's own turn, the clean of all 80,000 rows with the cap lifted, is ${setMs.toFixed(0)} ms (${BG_GAP.note})`);
-    const served = routeQuery({ query: "quux79999", top: 5, include: "external", ...ctx }).results.find((x) => x.slug === "zanzibar-79999");
+    const served = routeQuery({ query: "quux79999", top: 5, include: "external", ...ctx }).results.find((x) => (x.sellerProvided?.slug ?? x.slug) === "zanzibar-79999");
     ok(served && onePassNets.length > 16000 && JSON.stringify(served.networks) === JSON.stringify(onePassNets), `...and a row with no networks of its own reads the folded union exactly as one pass over the entry's rows and then the registry's gives it (${served?.networks?.length} networks, ${onePassNets.length} in one pass)`);
     ok(JSON.stringify(served?.evmDomainByNetwork) === JSON.stringify({ "eip155:8453": { asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", name: "USD Coin" }, "eip155:137": { asset: "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359", name: "USD Coin" } }), "...and the seller's signing domains, the first seen per network, the last row's included");
     // What production's store does with the same listing. IndexCache.set caps
@@ -314,12 +314,12 @@ const cache = _cacheForTests();
     const capGap = capMeter.stop();
     ok(capSetMs < STORE_TURN.ms && capGap.worst < BG_GAP.ms, `a seller at the cap is stored in ${capSetMs.toFixed(1)} ms (${STORE_TURN.note}) and indexed with no long gap (worst ${capGap.worst.toFixed(0)} ms; ${BG_GAP.note})`);
     __testSetBazaarTools(big, null); __testSetBazaarTools(atCap, null); cache.delete(atCap);
-    ok(routeQuery({ query: "quux79999", top: 5, include: "external", ...ctx }).results.some((x) => x.slug === "zanzibar-79999"), "...and all of its rows are served once indexed");
+    ok(routeQuery({ query: "quux79999", top: 5, include: "external", ...ctx }).results.some((x) => (x.sellerProvided?.slug ?? x.slug) === "zanzibar-79999"), "...and all of its rows are served once indexed");
     const big2 = "https://huge-seller-2.example";
     cache.set(big2, bigEntry(big2, 40000));
     await new Promise((r) => setImmediate(r)); await new Promise((r) => setImmediate(r)); // a slice or two, not the whole entry
     const midway = routeQuery({ query: "quux39999", top: 5, include: "external", ...ctx }).results;
-    ok(midway.some((x) => x.seller === big2 && x.slug === "zanzibar-39999"), "a query mid-index sees the entry's LAST row (the query finishes a partly indexed seller)");
+    ok(midway.some((x) => x.seller === big2 && (x.sellerProvided?.slug ?? x.slug) === "zanzibar-39999"), "a query mid-index sees the entry's LAST row (the query finishes a partly indexed seller)");
     cache.delete(big); cache.delete(big2);
   }
 
@@ -337,7 +337,7 @@ const cache = _cacheForTests();
   // object, equal to the last): each row is kept as the object it replaced, its
   // postings serve the new entry, and nothing goes stale, so no compaction runs.
   {
-    const ranked = () => routeQuery({ query: "json to csv", top: 10, include: "all", ...ctx }).results.map((r) => `${r.seller}|${r.slug}|${r.score}`);
+    const ranked = () => routeQuery({ query: "json to csv", top: 10, include: "all", ...ctx }).results.map((r) => `${r.seller}|${(r.sellerProvided?.slug ?? r.slug)}|${r.score}`);
     const was = ranked(); // past the share (the sellers deleted above), this query starts their compaction
     const before = await settled();
     for (const [o, v] of [...cache]) cache.set(o, { ...v, tools: (v.tools || []).map((t) => ({ ...t })) });
@@ -351,7 +351,7 @@ const cache = _cacheForTests();
   {
     const b0 = _routeIndexStatsForTest().builds;
     for (const [o, v] of [...cache]) cache.set(o, { ...v, tools: (v.tools || []).map((t) => ({ ...t, recrawled: 1 })) });
-    const during = routeQuery({ query: "json to csv", top: 10, include: "all", ...ctx }).results.map((r) => `${r.seller}|${r.slug}|${r.score}`);
+    const during = routeQuery({ query: "json to csv", top: 10, include: "all", ...ctx }).results.map((r) => `${r.seller}|${(r.sellerProvided?.slug ?? r.slug)}|${r.score}`);
     const meter = gapMeter();
     const st = await settled();
     await new Promise((r) => setTimeout(r, 10));
@@ -359,7 +359,7 @@ const cache = _cacheForTests();
     ok(st.builds > b0, `past the stale share on a prod-sized pool the index is compacted in the background (builds ${b0} -> ${st.builds})`);
     ok(!st.rebuilding && st.staleTools === 0 && st.indexedTools > 100000, `the compaction completed with no stale rows (${st.indexedTools} live, ${st.staleTools} stale)`);
     ok(worst < REBUILD_GAP.ms, `no event-loop turn blocked for the re-crawl's indexing and compaction (worst gap ${worst.toFixed(0)} ms ours, ${worstWall.toFixed(0)} ms wall; ${REBUILD_GAP.note}; a synchronous rebuild is ~1 s here)`);
-    const after = routeQuery({ query: "json to csv", top: 10, include: "all", ...ctx }).results.map((r) => `${r.seller}|${r.slug}|${r.score}`);
+    const after = routeQuery({ query: "json to csv", top: 10, include: "all", ...ctx }).results.map((r) => `${r.seller}|${(r.sellerProvided?.slug ?? r.slug)}|${r.score}`);
     ok(JSON.stringify(during) === JSON.stringify(after), "the ranking during the compaction equals the ranking after it");
   }
   cache.clear();
