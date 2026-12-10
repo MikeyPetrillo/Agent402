@@ -35,7 +35,7 @@ import { CRAWLER_UA } from "./user-agents.js";
 import { sellerLoad, landingGate, RequestHeld, SLOW_READ_INTERVAL_MS, runAsRegistrant } from "./seller-load.js";
 import { isSlowOrigin } from "./crawl-cadence.js";
 import { validateOriginInput, isMppChallenge, mppDualStackOrigins, listingFieldsFinding, servedSellerName, cleanListingText, untrustedMarker, LISTING_NAME_MAX, memoServeScreen } from "./x402-index.js";
-import { screenSellerNameForServe, screenSellerTemplateForServe, sellerProvided, servableFieldName, verifiedOriginOf, LISTING_URL_MAX, LISTING_DESCRIPTION_MAX } from "./listing-text.js";
+import { neutralPath, screenSellerNameForServe, screenSellerTemplateForServe, sellerProvided, servableFieldName, verifiedOriginOf, LISTING_URL_MAX, LISTING_DESCRIPTION_MAX } from "./listing-text.js";
 import { registerMemoryStore } from "./memory-stores.js";
 import { fetchLlmsExamples, attachInputExamples } from "./mpp-input-examples.js";
 import { sellerText, firstSellerText } from "./seller-text.js";
@@ -1006,7 +1006,9 @@ function screenMppSellerText(s, endpoints, tags, categories) {
   out.description = null;
   out.tags = [];
   out.categories = [];
-  out.endpoints = endpoints.map((e) => endpointForServe(e, () => null, null, () => null));
+  // An endpoint's path is the address a caller needs: shown by the rule an
+  // x402 row's route is (neutralPath), its description only in the envelope.
+  out.endpoints = endpoints.map((e) => endpointForServe(e, () => null, null, neutralPath));
   if (!finding) {
     Object.assign(provided, {
       description: descOf(s.description), tags: text(tags).map((x) => cleanListingText(x, LISTING_NAME_MAX)), categories: text(categories).map((x) => cleanListingText(x, LISTING_NAME_MAX)),
