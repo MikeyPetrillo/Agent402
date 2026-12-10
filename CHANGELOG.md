@@ -7,6 +7,22 @@ carries its own version on npm.
 Older releases, v2.11.0 and earlier, are in
 [CHANGELOG-archive.md](CHANGELOG-archive.md).
 
+## v2.27.6 - 2026-12-10
+
+### 2026-12-10 (Seller directory names)
+Index:
+- A directory row read back from the state database shows the host we
+  crawled as its seller name, as every other surface does, not a name stored
+  by an earlier build.
+
+### 2026-12-10 (Revenue table rows)
+Site:
+- On a server that sets `ROBINHOOD_CASHCAT_ACCEPT=on`, the revenue table's
+  Robinhood Chain rows show one CASHCAT line under the chain row, in the
+  table's own type, with its outside sales and dollars at sale; the chain row
+  reads USDG from the chain, the CASHCAT line comes from our sale records and
+  is not part of it, and the note under the table says so.
+
 ## v2.27.5 - 2026-12-10
 
 ### 2026-12-10 (Seller text as data, a launch pack and site fixes)

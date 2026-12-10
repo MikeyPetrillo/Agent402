@@ -139,25 +139,39 @@ ok(!("bySource" in publicRevenueBody({ ...snap, bySource: bs }, { bySource: bs }
 ok(!/"byAsset"|"byChain"|"usdBasis"|CASHCAT/.test(JSON.stringify(publicRevenueBody({ ...snap, bySource: bs }, { sales: sum, bySource: bs }))) && !/"byAsset"|"usdBasis"/.test(JSON.stringify(sum)), "no public body (/api/revenue, /api/sales) carries a per-asset sub-row or a token amount");
 const html = revenuePage("https://example.test", { ...snap, bySource: bs, allTime: {}, card: null, mpp: null, decide: null, agents: null, range: null });
 ok(!/By payment source|rvSources|rv-src|data-rv-live="sources"/.test(html) && !html.includes("1234.5") && !/byAsset|USDG<\/|CASHCAT/.test(html), "/revenue renders no by-source section, and no per-asset sub-row unless its ledger hands it the Robinhood split");
-// Owner decision 2026-12-09: /revenue shows Robinhood Chain's per-token split,
-// the operator breakdown's own sub-rows, sales and dollars at sale only.
+// Owner decision 2026-12-09: /revenue shows Robinhood Chain's CASHCAT sales
+// under its row, sales and dollars at sale only. The chain row reads USDG
+// from the chain, so no USDG line from the sale records is shown under it
+// (it would not add up to the row): only the CASHCAT line.
 {
   const { publicChainAssetSplit } = await import("../src/revenue-sources.js");
   const split = publicChainAssetSplit(bs, "robinhood");
-  ok(JSON.stringify(split) === JSON.stringify([{ asset: "USDG", sales: 1, usd: 0.02 }, { asset: "CASHCAT", sales: 1, usd: 0.05, usdBasis: "at sale" }]), `the public split mirrors the operator's all-time Robinhood sub-rows, with no token amount (${JSON.stringify(split)})`);
+  ok(JSON.stringify(split) === JSON.stringify([{ asset: "CASHCAT", sales: 1, usd: 0.05, usdBasis: "at sale" }]), `the public split is the CASHCAT line alone, with no USDG line and no token amount (${JSON.stringify(split)})`);
   ok(publicChainAssetSplit(bs, "base") === null && publicChainAssetSplit(null) === null && publicChainAssetSplit({ allTime: { sources: [] } }) === null, "a chain with one asset, or no breakdown, has no split");
+  const usdgOnly = { allTime: { sources: [{ source: "x402", byChain: [{ chain: "robinhood", byAsset: [{ asset: "USDG", sales: 3, usd: 0.06 }, { asset: "USDG", sales: 1, usd: 0.02 }] }] }] } };
+  ok(publicChainAssetSplit(usdgOnly, "robinhood") === null, "a split with no non-dollar line hands out nothing");
   const rhRail = { rail: "Robinhood Chain", asset: "USDG", explorer: null, recent: [] };
   const baseRail = { rail: "Base", asset: "USDC", explorer: null, recent: [] };
   const page = revenuePage("https://example.test", { ...snap, rails: [rhRail, baseRail], robinhoodByAsset: split, allTime: {}, card: null, mpp: null, decide: null, agents: null, range: null });
   const rows = page.match(/<tr data-asset="[^"]+">[\s\S]*?<\/tr>/g) || [];
-  ok(rows.length === 2 && /data-asset="USDG"/.test(rows[0]) && /data-asset="CASHCAT"/.test(rows[1]), `/revenue: a USDG row then a CASHCAT row (${rows.length})`);
-  const rhAt = page.indexOf("<strong>Robinhood Chain</strong>"), baseAt = page.indexOf("<strong>Base</strong>"), firstSub = page.indexOf('<tr data-asset="USDG"');
+  // A cell's text: its inner markup removed until none is left (one pass can
+  // leave a tag behind), then trimmed.
+  const cellText = (c) => { let t = c, prev; do { prev = t; t = t.replace(/<[^>]*>/g, ""); } while (t !== prev); return t.trim(); };
+  ok(rows.length === 1 && /data-asset="CASHCAT"/.test(rows[0]) && !/data-asset="USDG"/.test(page), `/revenue: one CASHCAT line and no USDG line (${rows.length})`);
+  const rhAt = page.indexOf("<strong>Robinhood Chain</strong>"), baseAt = page.indexOf("<strong>Base</strong>"), firstSub = page.indexOf('<tr data-asset="CASHCAT"');
   ok(rhAt > 0 && firstSub > rhAt && (baseAt < rhAt || firstSub < baseAt), "...directly under the Robinhood Chain row");
-  ok(/>1<\/td>[\s\S]*?\$0\.020</.test(rows[0]) && /\$0\.050</.test(rows[1]) && /dollars at sale/.test(rows[1]), "...each with its sales and dollars, CASHCAT's at sale");
+  const cells = ((rows[0] || "").match(/<td[^>]*>[\s\S]*?<\/td>/g) || []).map(cellText);
+  ok(cells.length === 7 && /^└ CASHCAT$/.test(cells[0].replace("&#9492;", "└")) && cells[2] === "1" && cells[3] === "$0.050" && cells[1] === "·" && cells[4] === "·" && cells[5] === "·" && cells[6] === "·", `...as a data row: a marked label, its sales and dollars, and a dot in the other cells (${JSON.stringify(cells)})`);
+  ok(rows.length === 1 && !/color:var\(--muted\)|font-size|font-weight|sale records/.test(rows[0]), "...in the table's own ink, size and weight, with no note in its cells");
   ok(!page.includes("1234.5") && !/tokenAmount|byAsset|By payment source/.test(page), "...and no token amount and no other split");
-  ok(/The rows under Robinhood Chain split its outside sales by token/.test(page), "the table's note says what the sub-rows are");
-  const one = revenuePage("https://example.test", { ...snap, rails: [rhRail], robinhoodByAsset: [{ asset: "USDG", sales: 1, usd: 0.02 }], allTime: {}, card: null, mpp: null, decide: null, agents: null, range: null });
-  ok(!/data-asset=/.test(one) && !/split its outside sales by token/.test(one), "one token on the chain (CASHCAT not shown): no sub-rows and no note");
+  ok(/Robinhood Chain's row reads USDG from the chain; the CASHCAT line under it counts outside sales paid in CASHCAT, from our sale records in dollars at the time of sale, and is not part of that row\./.test(page), "the table's note says where each figure comes from and that the line is not part of the row");
+  // The live shape (2.27.5): the operator split carries a USDG line too. The page shows only what the public split hands it.
+  const full = { allTime: { sources: [{ source: "x402", byChain: [{ chain: "robinhood", byAsset: [{ asset: "USDG", sales: 13369, usd: 223.8 }, { asset: "CASHCAT", sales: 0, usd: 0, tokenAmount: "0", usdBasis: "at sale" }] }] }] } };
+  const zero = revenuePage("https://example.test", { ...snap, rails: [rhRail], robinhoodByAsset: publicChainAssetSplit(full, "robinhood"), allTime: {}, card: null, mpp: null, decide: null, agents: null, range: null });
+  const zeroRows = zero.match(/<tr data-asset="[^"]+">[\s\S]*?<\/tr>/g) || [];
+  ok(zeroRows.length === 1 && /data-asset="CASHCAT"/.test(zeroRows[0]) && !zero.includes("13,369") && !zero.includes("223.8"), "with the live 2.27.5 shape, only the CASHCAT line shows: no USDG line that disagrees with the chain row");
+  const none = revenuePage("https://example.test", { ...snap, rails: [rhRail], robinhoodByAsset: publicChainAssetSplit({ allTime: { sources: [{ source: "x402", byChain: [{ chain: "robinhood", asset: "USDG", sales: 1, usd: 0.02 }] }] } }, "robinhood"), allTime: {}, card: null, mpp: null, decide: null, agents: null, range: null });
+  ok(!/data-asset=/.test(none) && !/the CASHCAT line under it/.test(none), "CASHCAT not shown: no line and no note");
   const src = serverSource();
   const build = src.slice(src.indexOf("async function buildRevenuePageLedger"), src.indexOf("async function buildRevenuePageLedger") + 2000);
   ok(/publicChainAssetSplit\(await revenueBySourceMemo\(\), "robinhood"\)/.test(build) && /robinhoodByAsset/.test(build.slice(build.indexOf("return {"))), "the /revenue ledger reads the split from the operator breakdown's memo and hands it to the page");

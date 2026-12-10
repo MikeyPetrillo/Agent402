@@ -3,7 +3,7 @@
 // under. Pure (no store, no network): src/sales-ledger.js salesBySource feeds
 // it grouped rows. No public surface carries the breakdown: /api/revenue and
 // /transparency show only the totals it adds up to, and /revenue reads one
-// piece of it, Robinhood Chain's per-token sub-rows (sales and dollars at sale,
+// piece of it, Robinhood Chain's CASHCAT sales (sales and dollars at sale,
 // never a token amount; publicChainAssetSplit), under that chain's row.
 //
 // The sources, in the order they are shown:
@@ -254,20 +254,26 @@ export function buildSourceBreakdown(groups = [], tokens = [], { nonDollarAccept
 
 /**
  * The one piece of the breakdown /revenue shows (owner decision 2026-12-09):
- * one chain's per-token sub-rows in the all-time window, as the operator page
- * reads them, with sales and dollars only (a non-dollar token's dollars are
- * at sale, as booked; never its token amount). Null when the chain carries no
- * split (one asset shown: CASHCAT appears only while its accept is on or a
- * sale in it is on the books). Pure.
+ * one chain's sales in its non-dollar tokens (CASHCAT on Robinhood Chain) in
+ * the all-time window, as the operator page reads them, with sales and
+ * dollars at sale only (never a token amount). The chain's own row on
+ * /revenue reads its dollar token's transfers from the chain, which a
+ * non-dollar token is never part of, so only the non-dollar lines are handed
+ * out: a dollar-token line from the sale records would sit under a row read
+ * from another source and not add up to it. Null when the chain carries no
+ * split (CASHCAT appears only while its accept is on or a sale in it is on
+ * the books). Pure.
  */
 export function publicChainAssetSplit(bySource, chain = "robinhood") {
   const x = (bySource?.allTime?.sources || []).find((s) => s?.source === "x402");
   const row = (x?.byChain || []).find((c) => c?.chain === chain);
   if (!row || !Array.isArray(row.byAsset) || row.byAsset.length < 2) return null;
-  return row.byAsset.map((a) => ({
+  const nonDollar = new Set(Object.values(NON_DOLLAR_ASSET_META).map((m) => m.symbol));
+  const lines = row.byAsset.filter((a) => nonDollar.has(String(a?.asset))).map((a) => ({
     asset: String(a.asset),
     sales: Number(a.sales) || 0,
     usd: Number(a.usd) || 0,
-    ...(a.usdBasis ? { usdBasis: String(a.usdBasis) } : {}),
+    usdBasis: "at sale",
   }));
+  return lines.length ? lines : null;
 }
