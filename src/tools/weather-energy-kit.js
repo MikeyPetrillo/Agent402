@@ -695,7 +695,7 @@ export const WEATHER_ENERGY_TOOLS = [
     category: "data",
     price: "$0.005",
     description:
-      `Satellite-measured solar resource for a past range of up to a year in Europe, Africa, the Middle East, India and the Americas (Alaska and Hawaii are outside): plane-of-array irradiation for your tilt and azimuth and the PV yield per kW peak by month, with the year's total and its best and worst months, for siting and finance. Read from EUMETSAT and NOAA geostationary satellite records and a radiation product Deutscher Wetterdienst derives from them. Records reach back to 1983 over Africa, the Middle East, Europe south of about 65N and South America east of 65W, and start in 2025 in northern Scandinavia, northern Iceland, India and the rest of the Americas, and a place or range outside them answers 422 (reason source_not_cleared or out_of_record) with no read; an error answer is never settled on x402. By coordinates or place name. ${cacheNote("satellite")} ?place=Madrid&start=2024-01-01&end=2024-12-31. ${SOLAR_HISTORY_CREDIT} ${OPEN_METEO_ATTRIBUTION}`,
+      `Solar resource for any past range up to a year in Europe, Africa, the Middle East, India and the Americas (Alaska and Hawaii outside): plane-of-array irradiation for your tilt and azimuth and PV yield per kW peak by month, with the year's total, best and worst months, for siting and finance. Read from geostationary satellite records of EUMETSAT and NOAA and a radiation product Deutscher Wetterdienst derives from them; none of them endorses this tool. Records reach back to 1983 over Africa, the Middle East, Europe south of about 65N and South America east of 65W, and start in 2025 in northern Scandinavia, northern Iceland, India and the rest of the Americas, and a place or range outside them answers 422 (reason source_not_cleared or out_of_record) with no read; an error answer is never settled on x402. By coordinates or place name. ${cacheNote("satellite")} ?place=Madrid&start=2024-01-01&end=2024-12-31. ${SOLAR_HISTORY_CREDIT} ${OPEN_METEO_ATTRIBUTION}`,
     tags: ["weather", "solar", "pv", "satellite", "irradiance", "history", "siting"],
     discovery: {
       input: { lat: 40.4168, lon: -3.7038, start: "2024-01-01", end: "2024-12-31", tilt: 30 },
@@ -753,7 +753,7 @@ export const WEATHER_ENERGY_TOOLS = [
       });
       const missing = [...byMonth.values()].reduce((a, r) => a + r.missing, 0);
       if (!months.length) countSolarRefusedRead();
-      if (!months.length) throw solarRefusal("out_of_record", `The satellite records this tool reads hold no irradiance for this place and range.${notChargedHere()}`, "Ask for a later range, or a place in Africa, the Middle East or Europe south of about 65N for years before 2025.");
+      if (!months.length) throw solarRefusal("out_of_record", `The satellite records this tool reads hold no irradiance for this place and range.${notChargedHere()}`, "Ask for a later range, or a place in Africa, the Middle East, Europe south of about 65N or South America east of 65W for years before 2025.");
       const tot = (k) => round(months.reduce((a, m) => a + m[k], 0), 1);
       const ranked = [...months].sort((a, b) => b.yieldKwhPerKwp - a.yieldKwhPerKwp);
       return {

@@ -22,8 +22,8 @@ const YEAR = new Date().getUTCFullYear();
 
 // The LSA SAF data-access page's long form ("Data source: EUMETSAT LSA SAF,
 // <product>, <acronym>, <LSA id>"), with the product its radiation page
-// lists for both disks (the IODC product has no LSA id listed), and art. 6.3.
-const LSA_SAF_CREDIT = `Data source: EUMETSAT LSA SAF, MSG and MSG-IODC Total and Diffuse DSSF, MDSSFTD (LSA-207 over 0°), CC BY 4.0; contains modified EUMETSAT Meteosat product ${YEAR}.`;
+// lists for both disks (LSA-207 for MSG and MSG-IODC), and art. 6.3.
+const LSA_SAF_CREDIT = `Data source: EUMETSAT LSA SAF, Total and Diffuse DSSF, MDSSFTD, LSA-207 (MSG and MSG-IODC), CC BY 4.0; contains modified EUMETSAT Meteosat product ${YEAR}.`;
 
 /** The farthest a place may lie from a geostationary satellite's sub-point,
  *  in degrees of arc, and still be inside its usable disk. */
