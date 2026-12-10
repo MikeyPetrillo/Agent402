@@ -110,7 +110,9 @@ LLC: credit the entity, never a personal name.
 - `src/sponsored-listing.js` (sponsored listings, off unless `SPONSORED_LISTINGS=on`: one labeled ad row beside the
   organic results of a tool search, and a sponsored first call the advertiser funds; campaigns in a state document
   (`SPONSORED_LISTINGS_FILE` without a state database), each (tool, wallet) redemption record kept 13 months; the
-  copy and switch in `src/sponsored-listing-copy.js` and `src/sponsored-switch.js`).
+  copy and switch in `src/sponsored-listing-copy.js` and `src/sponsored-switch.js`), `src/charge-waiver.js` (the one
+  rule a sponsored first call's waiving rails, credits and a Tempo pull, read before they take a charge;
+  `.claude/rules/payments.md`).
 - `src/onramp-session.js` (`POST /api/onramp-session`, off unless `CDP_ONRAMP_PROJECT_ID`, `CDP_ONRAMP_API_KEY_ID`
   and `CDP_ONRAMP_API_KEY_SECRET` are all set: a one-time buy link for a local wallet short of funds; the address is
   never kept, and no page names the route while it is off).
