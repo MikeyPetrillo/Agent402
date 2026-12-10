@@ -37,9 +37,12 @@ export function outsideCapsSentence() {
 /** The short form, for a door or a listing line. */
 export const DEFAULT_PAYER_SHORT = "The local install can also pay other x402 sellers straight from your wallet, under spend caps.";
 
-/** The paragraph a page or a machine surface carries. `credits` names the
+/** The paragraph a page or a machine surface carries. It names the tool only
+ *  as the local install's, never in a call-this position ("its pay.fetch
+ *  tool"): the hosted connector's payment.info carries it, and an agent there
+ *  cannot call it (scripts/test-mcp-self-consistency.js). `credits` names the
  *  credits rule only while credits are on sale (a served surface passes
  *  creditsSalesEnabled(); the static README and wiki take the default). */
 export function defaultPayerParagraph({ credits = true } = {}) {
-  return `The local install (agent402-mcp) can also pay other x402 sellers: its ${PAY_FETCH_TOOL} tool signs a payment from the wallet on your computer straight to the seller's own address, after a free seller check and a sanctions screen. ${outsideCapsSentence()} Agent402 never receives or holds that payment and is not a party to that sale; ${credits ? "credits and the hosted connector never pay" : "the hosted connector never pays"} another seller.`;
+  return `The local install (agent402-mcp) can also pay other x402 sellers: there, ${PAY_FETCH_TOOL} signs a payment from the wallet on your computer straight to the seller's own address, after a free seller check and a sanctions screen. ${outsideCapsSentence()} Agent402 never receives or holds that payment and is not a party to that sale; ${credits ? "credits and the hosted connector never pay" : "the hosted connector never pays"} another seller.`;
 }
