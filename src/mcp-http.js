@@ -167,6 +167,7 @@ import { paidPriceUsd } from "./paid-price.js";
 import { creditsSalesEnabled, creditsKeyQualifier, creditsConnectorOn, CREDITS_CONNECTOR_PATH, noSignupSentence, creditsPayPhrase } from "./credits-sales.js";
 import { connectorNextStep, waitInWords, freeModeServer } from "./next-step-copy.js";
 import { frontDoorLead, cardPaySentence, FEATURED_TOOLS } from "./front-door-copy.js";
+import { defaultPayerParagraph } from "./default-payer.js";
 import { taskTableRows } from "./task-table.js";
 import { attributionOf, notCallersInput, faultAdvice } from "./tool-error-fields.js";
 import { redactSecrets } from "./tools/redact.js";
@@ -581,7 +582,7 @@ export function mcpServerCard({ baseUrl, path = "/mcp", serverName = "agent402",
     name: `${MCP_REGISTRY_NAMESPACE}/${serverName}`,
     version: VERSION,
     title: "Agent402",
-    description: mcpShortDescription({ mpp }),
+    description: mcpShortDescription({ mpp, card: creditsSalesEnabled() }),
     websiteUrl: site,
     repository: { url: REPO_URL, source: "github" },
     icons: [{ src: `${site}/logo.svg`, mimeType: "image/svg+xml", sizes: ["any"] }, { src: `${site}/logo.png`, mimeType: "image/png", sizes: ["512x512"] }],
@@ -2366,6 +2367,9 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
             // first while it is on); absent otherwise, and on an app already
             // signed in to credits.
             ...(!grant && cardPaySentence(baseUrl) ? { payByCard: cardPaySentence(baseUrl) } : {}),
+            // The local install as a default payer (src/default-payer.js): it
+            // pays other x402 sellers from the user's own wallet, never here.
+            payOtherSellers: defaultPayerParagraph({ credits: creditsSalesEnabled() }),
             // Every tool's answer contract and its rule (src/paid-answer-contract.js; absent while its switch is off).
             ...((ac) => (ac ? { answerContracts: ac } : {}))(paidAnswerContractsSummary(catalog, { baseUrl })),
             connector: grant ? `signed in to credits: call a paid tool and it is paid from this account's balance, under a daily cap, with no wallet. A tool that takes minutes answers with a link to its result. Balance and caps: ${baseUrl}/credits/account` : "hosted free tier - no wallet is held on this connector (authless)",

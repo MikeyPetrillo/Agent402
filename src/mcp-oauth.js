@@ -897,7 +897,7 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
         if (!r.email) return render(res, rid, p, { error: "Sign in with your email first.", status: 400 });
         if (await over("buy", netKey(ip), cfg.sendsPerIp())) return render(res, rid, p, { error: "Too many requests. Try again later.", status: 429, retryAfter: cfg.windowMs() / 1000 });
         try {
-          const co = await credits.createCheckout(String(req.body?.pack || ""), { email: r.email, ip, returnTo: { success: `${baseUrl}${OAUTH_CONSENT_PATH}/bought?rid=${rid}&session={CHECKOUT_SESSION_ID}`, cancel: `${baseUrl}${OAUTH_CONSENT_PATH}?rid=${rid}` }, country: saleLocationOf(req).buyerCountry });
+          const co = await credits.createCheckout(String(req.body?.pack || ""), { email: r.email, ip, returnTo: { success: `${baseUrl}${OAUTH_CONSENT_PATH}/bought?rid=${rid}&session={CHECKOUT_SESSION_ID}`, cancel: `${baseUrl}${OAUTH_CONSENT_PATH}?rid=${rid}` }, country: saleLocationOf(req).buyerCountry, door: "connector" });
           return noStore(res).redirect(303, co.url);
         } catch (e) {
           if (e?.buyerSafe) return render(res, rid, p, { error: String(e.message).slice(0, 200), status: e.statusCode === 429 ? 429 : 400, retryAfter: e.retryAfter });

@@ -8,7 +8,8 @@
 //   2. Clients: adds this package, pinned to its own version, to Claude Code
 //      (through `claude mcp add`, or, with no `claude` command on the PATH as
 //      for Claude Code in the desktop app, the user-level entry in ~/.claude.json
-//      when that file exists), Codex (~/.codex/config.toml), Cursor
+//      when that file exists), Claude Desktop (claude_desktop_config.json in
+//      its own folder), Codex (~/.codex/config.toml), Cursor
 //      (~/.cursor/mcp.json) and OpenCode (~/.config/opencode/opencode.json).
 //      Each change is shown exactly before it is made and needs a yes (or
 //      --yes); a file it edits is backed up beside itself first. An agent402
@@ -22,7 +23,8 @@
 // `npx agent402-mcp upgrade` (runUpgrade) moves an agent402 entry init would
 // not rewrite to the running version: the user-level entry in ~/.claude.json
 // (Claude Code's own file, including Claude Code in the desktop app; Claude
-// Desktop's chat reads claude_desktop_config.json, never edited here), its pin only. Its
+// Desktop's chat reads claude_desktop_config.json, which init adds to and
+// upgrade never edits), its pin only. Its
 // env (wallet key, caps) and every other setting are kept and never printed,
 // the file is backed up and replaced atomically, and the new version is run
 // once with --version so the first launch after the upgrade has nothing to
@@ -39,8 +41,8 @@ import { openStdioSession, resultText } from "./stdio-call.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const VERSION = JSON.parse(readFileSync(join(HERE, "package.json"), "utf8")).version;
-export const CLIENTS = ["claude-code", "codex", "cursor", "opencode"];
-const CLIENT_NAMES = { "claude-code": "Claude Code", codex: "Codex", cursor: "Cursor", opencode: "OpenCode" };
+export const CLIENTS = ["claude-code", "claude-desktop", "codex", "cursor", "opencode"];
+const CLIENT_NAMES = { "claude-code": "Claude Code", "claude-desktop": "Claude Desktop", codex: "Codex", cursor: "Cursor", opencode: "OpenCode" };
 export const SERVER_NAME = "agent402";
 export const PROOF_SLUG = "hash";
 export const PROOF_TEXT = "agent402";
@@ -84,6 +86,10 @@ export function codexBlock(version = VERSION) {
   return `[mcp_servers.${SERVER_NAME}]\ncommand = "npx"\nargs = [${npxArgs(version).map((a) => JSON.stringify(a)).join(", ")}]\n`;
 }
 export function cursorEntry(version = VERSION) { return { command: "npx", args: npxArgs(version) }; }
+/** Claude Desktop's entry in claude_desktop_config.json; on Windows npx runs through `cmd /c`. */
+export function claudeDesktopEntry(version = VERSION, platform = process.platform) {
+  return platform === "win32" ? { command: "cmd", args: ["/c", "npx", ...npxArgs(version)] } : { command: "npx", args: npxArgs(version) };
+}
 export function opencodeEntry(version = VERSION) { return { type: "local", command: ["npx", ...npxArgs(version)], enabled: true }; }
 /** Claude Code's user-level stdio entry in ~/.claude.json; on Windows npx runs through `cmd /c`. */
 export function claudeJsonEntry(version = VERSION, platform = process.platform) {
@@ -95,11 +101,16 @@ export function npxCommand(version, rest = [], platform = process.platform) {
 }
 
 /** Where each file-backed client keeps its config. */
-export function clientPaths({ home = homedir(), env = process.env } = {}) {
+export function clientPaths({ home = homedir(), env = process.env, platform = process.platform } = {}) {
+  const desktopDir = platform === "darwin" ? join(home, "Library", "Application Support", "Claude")
+    : platform === "win32" ? join(String(env.APPDATA || "").trim() || join(home, "AppData", "Roaming"), "Claude")
+    : join(String(env.XDG_CONFIG_HOME || "").trim() || join(home, ".config"), "Claude");
   const codexHome = String(env.CODEX_HOME || "").trim() || join(home, ".codex");
   const xdg = String(env.XDG_CONFIG_HOME || "").trim() || join(home, ".config");
   return {
     claudeJson: join(home, ".claude.json"),
+    claudeDesktopDir: desktopDir,
+    claudeDesktop: join(desktopDir, "claude_desktop_config.json"),
     codexDir: codexHome,
     codex: join(codexHome, "config.toml"),
     cursorDir: join(home, ".cursor"),
@@ -111,10 +122,11 @@ export function clientPaths({ home = homedir(), env = process.env } = {}) {
 }
 
 /** Which clients look installed here. */
-export function detectClients({ home = homedir(), env = process.env, run = runCommand } = {}) {
-  const p = clientPaths({ home, env });
+export function detectClients({ home = homedir(), env = process.env, run = runCommand, platform = process.platform } = {}) {
+  const p = clientPaths({ home, env, platform });
   const found = [];
   if (!run("claude", ["--version"]).missing || existsSync(p.claudeJson)) found.push("claude-code");
+  if (existsSync(p.claudeDesktopDir)) found.push("claude-desktop");
   if (existsSync(p.codexDir)) found.push("codex");
   if (existsSync(p.cursorDir)) found.push("cursor");
   if (existsSync(p.opencodeDir) || !run("opencode", ["--version"]).missing) found.push("opencode");
@@ -149,7 +161,17 @@ function codexTable(text) {
  * "missing" (the client's command is not installed).
  */
 export function planClient(client, { home = homedir(), env = process.env, run = runCommand, version = VERSION, platform = process.platform } = {}) {
-  const p = clientPaths({ home, env });
+  const p = clientPaths({ home, env, platform });
+  if (client === "claude-desktop") {
+    // Same rule as Cursor's file: shown first, backed up, our one entry only.
+    const path = p.claudeDesktop;
+    const entry = claudeDesktopEntry(version, platform);
+    const show = JSON.stringify({ mcpServers: { [SERVER_NAME]: entry } }, null, 2);
+    const obj = readJsonObject(path);
+    if (obj == null || (obj.mcpServers != null && (typeof obj.mcpServers !== "object" || Array.isArray(obj.mcpServers)))) return { client, kind: "file", where: path, show, state: "unreadable" };
+    if (obj.mcpServers && Object.prototype.hasOwnProperty.call(obj.mcpServers, SERVER_NAME)) return { client, kind: "file", where: path, show, state: same(obj.mcpServers[SERVER_NAME], entry) ? "same" : "conflict" };
+    return { client, kind: "file", where: path, show, state: "add", apply: () => setJsonEntry(path, "mcpServers", entry) };
+  }
   if (client === "claude-code") {
     const cmd = `claude ${claudeCodeArgs(version).join(" ")}`;
     if (run("claude", ["--version"]).missing) {
@@ -360,10 +382,11 @@ export async function runInit({ argv = [], input = process.stdin, output = proce
   say("");
 
   // 2) Clients.
-  const targets = o.clients || detectClients({ home, env, run });
+  const targets = o.clients || detectClients({ home, env, run, platform });
   if (!targets.length) {
     say(`No MCP client was found here. Pick one with --clients=${CLIENTS.join(",")}, or add this by hand:`);
     say(`  Claude Code: claude ${claudeCodeArgs().join(" ")}`);
+    say(`  Claude Desktop (${clientPaths({ home, env, platform }).claudeDesktop}): ${JSON.stringify({ mcpServers: { [SERVER_NAME]: claudeDesktopEntry(VERSION, platform) } })}`);
     say(`  Codex (~/.codex/config.toml):\n${codexBlock().trimEnd().split("\n").map((l) => `    ${l}`).join("\n")}`);
     say(`  Cursor (~/.cursor/mcp.json): ${JSON.stringify({ mcpServers: { [SERVER_NAME]: cursorEntry() } })}`);
     say(`  OpenCode (~/.config/opencode/opencode.json): ${JSON.stringify({ mcp: { [SERVER_NAME]: opencodeEntry() } })}`);
@@ -405,6 +428,7 @@ export async function runInit({ argv = [], input = process.stdin, output = proce
     say(`To use paid tools, send a small balance of USDC on the Base network to ${address}.`);
     say("A Base payment needs no ETH: you sign an authorization and the facilitator pays the network fee. Keep only what you mean to spend there; it is a spending wallet, not savings.");
     say("The per-call cap the package sets by default stays on (AGENT402_MAX_PER_CALL).");
+    say(FUNDING_OUTSIDE);
     say(DAY_CAP_HOW);
   } else if (existingAddress) {
     say(`This run did not make the stored wallet, so it gives no funding address. The server uses that wallet (${existingAddress}) whenever AGENT_KEY is not set; fund it only if it is a wallet you set up yourself.`);
@@ -415,6 +439,9 @@ export async function runInit({ argv = [], input = process.stdin, output = proce
   say("Restart your MCP client to load the server.");
   return failed ? 1 : 0;
 }
+
+/** What the same wallet can do with other x402 sellers, printed with the funding step. */
+export const FUNDING_OUTSIDE = "The same wallet can pay other x402 sellers through the pay.fetch tool, directly from this computer. It asks you first unless the seller is known and the price is under the auto-pay threshold (AGENT402_OUTSIDE_AUTO_USD), and outside payments have their own caps, on by default, per call, per day and per seller per day (AGENT402_OUTSIDE_MAX_PER_CALL, AGENT402_OUTSIDE_MAX_PER_DAY, AGENT402_OUTSIDE_MAX_PER_SELLER_DAY). You pay those sellers directly; Agent402 is not a party to those sales.";
 
 // --- upgrade ----------------------------------------------------------------
 

@@ -191,6 +191,25 @@ try {
       console.log("wallet: a parallel burst cannot pass the session budget together ✓");
     } finally { await c.close().catch(() => {}); }
   }
+
+  // 6) Outside-seller holds (./outside-caps.js): a hold counts before it is
+  // booked, and two servers on one machine read one day total from spend.json.
+  {
+    const { OutsideCaps } = await import("./outside-caps.js");
+    const d = tmp();
+    const env = { AGENT402_OUTSIDE_MAX_PER_DAY: "0.03" };
+    const a = new OutsideCaps({ file: join(d, "spend.json"), env });
+    const b = new OutsideCaps({ file: join(d, "spend.json"), env });
+    const seller = { payTo: "0x000000000000000000000000000000000000dEaD", host: "s.example" };
+    const held = [a.reserve(0.01, seller), a.reserve(0.01, seller), a.reserve(0.01, seller), a.reserve(0.01, seller)];
+    ok(held.filter((h) => h.hold).length === 3 && held[3].refusal?.setting === "AGENT402_OUTSIDE_MAX_PER_DAY", "four $0.01 holds under a $0.03 outside day: three held, the fourth refused by its setting");
+    for (const h of held) if (h.hold) a.finish(h.hold, { spent: true });
+    ok(b.refusal(0.01, seller)?.setting === "AGENT402_OUTSIDE_MAX_PER_DAY", "a second server on the machine reads the booked day total");
+    const c = new OutsideCaps({ file: join(d, "spend.json"), env: { AGENT402_OUTSIDE_MAX_PER_DAY: "0.05" } });
+    const r = c.reserve(0.01, seller); c.finish(r.hold, { spent: false });
+    ok(c.refusal(0.02, seller) === null, "a released hold books nothing");
+    console.log("outside sellers: holds and the shared day total hold across servers ✓");
+  }
 } finally {
   stub.close();
   for (const d of dirs) rmSync(d, { recursive: true, force: true });

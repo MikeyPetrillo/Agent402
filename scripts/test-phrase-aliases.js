@@ -138,7 +138,7 @@ for (const f of readdirSync(join(ROOT, "src", "tools")).filter((f) => f.endsWith
 for (const p of SKILL_PACKS) if (!ALL.has(`skill-${p.slug}`)) ALL.set(`skill-${p.slug}`, { slug: `skill-${p.slug}`, aliases: [] });
 // A few tools are written in src/server.js itself (extract): read from its source.
 {
-  const serverSrc = serverSource();
+  const serverSrc = serverSource(ROOT);
   for (const slug of Object.keys(PHRASE_ALIASES)) if (!ALL.has(slug) && serverSrc.includes(`slug: "${slug}",`)) ALL.set(slug, { slug, aliases: [] });
 }
 // The route-and-execute tiers are built by a factory the server wires.

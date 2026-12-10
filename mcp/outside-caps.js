@@ -1,0 +1,171 @@
+// Spending caps for outside sellers: what pay.fetch (./pay-any.js) may pay a
+// seller that is not Agent402, from this computer's own wallet. On by default.
+//
+//   AGENT402_OUTSIDE_MAX_PER_CALL        most one outside payment may be (default $0.50)
+//   AGENT402_OUTSIDE_MAX_PER_DAY         most all outside payments may be per UTC day (default $5)
+//   AGENT402_OUTSIDE_MAX_PER_SELLER_DAY  most one seller may be paid per UTC day (default $2);
+//                                        a seller is counted by its payTo address AND by its host,
+//                                        so neither a new host nor a new address resets it
+//   AGENT402_OUTSIDE_AUTO_USD            pay without asking only BELOW this amount, and only a
+//                                        known seller (default $0.05); everything else asks
+//
+// `off` turns a cap off (for AGENT402_OUTSIDE_AUTO_USD, `off` means never pay
+// without asking). A value that does not read as a USD amount keeps the
+// default and is named once on stderr. Agent402's own services are never held
+// to these: they keep AGENT402_MAX_PER_CALL and the other package caps.
+//
+// The day's totals are kept in spend.json (./spend-ledger.js, mode 0600) under
+// `outside`, so a restart or a second server on the machine reads the same
+// figures; calls in flight hold their amount in this process until they end.
+// A payment whose outcome is unknown is counted as spent (the safe direction).
+import { readFileSync, writeFileSync, renameSync, chmodSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { ensureConfigDir } from "./config-dir.js";
+import { dayKey, nextDayStart, lockFile } from "./spend-ledger.js";
+
+export const OUTSIDE_ENV = Object.freeze({
+  perCall: "AGENT402_OUTSIDE_MAX_PER_CALL",
+  perDay: "AGENT402_OUTSIDE_MAX_PER_DAY",
+  perSellerDay: "AGENT402_OUTSIDE_MAX_PER_SELLER_DAY",
+  auto: "AGENT402_OUTSIDE_AUTO_USD",
+});
+export const OUTSIDE_DEFAULTS = Object.freeze({ perCall: 0.5, perDay: 5, perSellerDay: 2, auto: 0.05 });
+
+const MICRO = 1_000_000;
+const toMicro = (usd) => Math.round(Number(usd) * MICRO);
+const usd = (micro) => Number((micro / MICRO).toFixed(6));
+const money = (n) => `$${Number(n).toFixed(4)}`;
+
+/** One cap from the environment: { usd, source, setting }. `off` is Infinity
+ *  (0 for the auto-pay threshold: never without asking); malformed keeps the default. */
+export function outsideCapOf(env, which, warn = () => {}) {
+  const name = OUTSIDE_ENV[which];
+  const def = OUTSIDE_DEFAULTS[which];
+  const fromDefault = { usd: def, source: "package default", setting: name };
+  if (!Object.prototype.hasOwnProperty.call(env, name)) return fromDefault;
+  const raw = String(env[name]).trim().toLowerCase();
+  if (raw === "off") return { usd: which === "auto" ? 0 : Infinity, source: `environment variable ${name}`, setting: name };
+  const n = raw === "" ? NaN : Number(raw);
+  if (Number.isFinite(n) && n >= 0) return { usd: n, source: `environment variable ${name}`, setting: name };
+  warn(`${name} is not a USD amount or "off"; keeping the default ($${def})`);
+  return { ...fromDefault, source: `package default (${name} is set but is not a USD amount)` };
+}
+
+/** The keys one seller is counted under: its payTo address and its host. */
+export function sellerKeys({ payTo, host }) {
+  const p = String(payTo || "");
+  const addr = /^0x[0-9a-fA-F]{40}$/.test(p) ? p.toLowerCase() : p; // base58 is never case-folded
+  return [`payto:${addr}`, `host:${String(host || "").toLowerCase()}`];
+}
+
+export class OutsideCaps {
+  constructor({ file, env = process.env, now = () => Date.now(), warn = () => {} }) {
+    this.file = file;
+    this.now = now;
+    this.caps = Object.fromEntries(Object.keys(OUTSIDE_ENV).map((k) => [k, outsideCapOf(env, k, warn)]));
+    this.inflight = new Set(); // { micro, keys }
+  }
+
+  /** The file's `outside` block for today: { totalMicro, sellers }. Throws when the file cannot be read. */
+  _today(ms = this.now()) {
+    let doc = {};
+    try { doc = JSON.parse(readFileSync(this.file, "utf8")); } catch (e) {
+      if (e?.code !== "ENOENT") throw new Error(`the spend ledger at ${this.file} cannot be read, so the outside-seller caps cannot be checked; fix or remove that file`);
+      doc = {};
+    }
+    const o = doc && typeof doc === "object" ? doc.outside : null;
+    if (!o || o.day !== dayKey(ms)) return { totalMicro: 0, sellers: {} };
+    return { totalMicro: Math.max(0, Number(o.totalMicro) || 0), sellers: o.sellers && typeof o.sellers === "object" ? o.sellers : {} };
+  }
+
+  _inflight(keys = null) {
+    let total = 0, seller = 0;
+    for (const h of this.inflight) {
+      total += h.micro;
+      if (keys && h.keys.some((k) => keys.includes(k))) seller += h.micro;
+    }
+    return { total, seller };
+  }
+
+  /** Each cap, what is spent today and what is left, for payment.info. */
+  status(ms = this.now()) {
+    let t;
+    try { t = this._today(ms); } catch (e) { return { error: e.message }; }
+    const one = (c) => ({ usd: c.usd === Infinity ? "unlimited" : c.usd, source: c.source, setting: c.setting });
+    return {
+      perCall: one(this.caps.perCall),
+      perDay: { ...one(this.caps.perDay), spentTodayUsd: usd(t.totalMicro) },
+      perSellerDay: one(this.caps.perSellerDay),
+      autoPayBelowUsd: { usd: this.caps.auto.usd, source: this.caps.auto.source, setting: this.caps.auto.setting, knownSellersOnly: true },
+      resetsAt: new Date(nextDayStart(ms)).toISOString(),
+    };
+  }
+
+  /** True when `priceUsd` may be paid without asking (the seller must also be known). */
+  autoPayable(priceUsd) { return priceUsd < this.caps.auto.usd; }
+
+  /** The refusal for paying `priceUsd` to this seller now, naming the setting that raises it, or null. */
+  refusal(priceUsd, seller, ms = this.now()) {
+    const keys = sellerKeys(seller);
+    const price = toMicro(priceUsd);
+    const { perCall, perDay, perSellerDay } = this.caps;
+    if (Number.isFinite(perCall.usd) && price > toMicro(perCall.usd)) {
+      return { setting: perCall.setting, text: `Refused without paying: this outside seller asks ${money(priceUsd)}, above the per-call cap for outside sellers (${perCall.setting}, $${perCall.usd}). Raise ${perCall.setting}, or set it to off, on this MCP server to pay it.` };
+    }
+    let t;
+    try { t = this._today(ms); } catch (e) { return { setting: null, text: `Refused without paying: ${e.message}.` }; }
+    const fl = this._inflight(keys);
+    const resets = new Date(nextDayStart(ms)).toISOString();
+    if (Number.isFinite(perDay.usd)) {
+      const left = toMicro(perDay.usd) - t.totalMicro - fl.total;
+      if (price > left) return { setting: perDay.setting, text: `Refused without paying: this outside seller asks ${money(priceUsd)}, and the daily cap for outside sellers (${perDay.setting}, $${perDay.usd}) has ${money(usd(Math.max(0, left)))} left today. It resets at ${resets} (UTC). Raise ${perDay.setting}, or set it to off, on this MCP server to continue sooner.` };
+    }
+    if (Number.isFinite(perSellerDay.usd)) {
+      const spent = Math.max(...keys.map((k) => Math.max(0, Number(t.sellers[k]) || 0)));
+      const left = toMicro(perSellerDay.usd) - spent - fl.seller;
+      if (price > left) return { setting: perSellerDay.setting, text: `Refused without paying: this outside seller asks ${money(priceUsd)}, and the per-seller daily cap (${perSellerDay.setting}, $${perSellerDay.usd}) has ${money(usd(Math.max(0, left)))} left today for this seller (counted by its address and by its host). It resets at ${resets} (UTC). Raise ${perSellerDay.setting}, or set it to off, on this MCP server to continue sooner.` };
+    }
+    return null;
+  }
+
+  /** Check and hold `priceUsd` for this seller in one step (no await between):
+   *  { hold } to release or settle later, or { refusal }. */
+  reserve(priceUsd, seller) {
+    const r = this.refusal(priceUsd, seller);
+    if (r) return { refusal: r };
+    const h = { micro: toMicro(priceUsd), keys: sellerKeys(seller) };
+    this.inflight.add(h);
+    return { hold: h };
+  }
+
+  /** End a hold: `spent` writes its amount to today's totals. */
+  finish(hold, { spent }) {
+    if (!hold || !this.inflight.has(hold)) return;
+    try { if (spent) this._record(hold.micro, hold.keys); } finally { this.inflight.delete(hold); }
+  }
+
+  _record(micro, keys, ms = this.now()) {
+    if (!(micro > 0)) return;
+    ensureConfigDir(dirname(this.file));
+    const unlock = lockFile(this.file);
+    try {
+      let doc = {};
+      try { doc = JSON.parse(readFileSync(this.file, "utf8")); } catch (e) { if (e?.code !== "ENOENT") return; }
+      if (!doc || typeof doc !== "object" || Array.isArray(doc)) return;
+      const day = dayKey(ms);
+      const prev = doc.outside && doc.outside.day === day ? doc.outside : { day, totalMicro: 0, sellers: {} };
+      const sellers = { ...(prev.sellers || {}) };
+      for (const k of keys) sellers[k] = (Number(sellers[k]) || 0) + micro;
+      const out = { version: 1, unit: "micro-USD", ...doc, outside: { day, totalMicro: (Number(prev.totalMicro) || 0) + micro, sellers } };
+      const tmp = `${this.file}.${process.pid}.tmp`;
+      writeFileSync(tmp, JSON.stringify(out) + "\n", { mode: 0o600 });
+      if (process.platform !== "win32") { try { chmodSync(tmp, 0o600); } catch { /* umask applied */ } }
+      renameSync(tmp, this.file);
+    } finally { unlock(); }
+  }
+}
+
+/** The caps for this process's environment, kept in the config folder's spend.json. */
+export function outsideCapsFromEnv({ env = process.env, dir, warn = () => {} } = {}) {
+  return new OutsideCaps({ file: join(dir, "spend.json"), env, warn });
+}

@@ -37,6 +37,14 @@ const defaults = PACKAGES.map(([name, file]) => {
   return { name, usd: m ? Number(m[1]) : NaN };
 });
 
+// agent402-mcp's outside-seller caps (pay.fetch, mcp/outside-caps.js) are the
+// owner's decided defaults and never apply to Agent402's own tools.
+{
+  const { OUTSIDE_DEFAULTS, OUTSIDE_ENV } = await import("../mcp/outside-caps.js");
+  ok(OUTSIDE_DEFAULTS.perCall === 0.5 && OUTSIDE_DEFAULTS.perDay === 5 && OUTSIDE_DEFAULTS.perSellerDay === 2 && OUTSIDE_DEFAULTS.auto === 0.05, "agent402-mcp outside-seller defaults: $0.50 per call, $5 per day, $2 per seller per day, pay without asking below $0.05");
+  ok(Object.values(OUTSIDE_ENV).every((n) => /^AGENT402_OUTSIDE_/.test(n)) && !Object.values(OUTSIDE_ENV).includes("AGENT402_MAX_PER_CALL"), "the outside caps have their own settings, apart from AGENT402_MAX_PER_CALL");
+}
+
 const usdOf = (price) => {
   const m = /^\$(\d+(?:\.\d+)?)$/.exec(String(price ?? "").trim());
   return m ? Number(m[1]) : null;

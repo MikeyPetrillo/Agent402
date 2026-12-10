@@ -1,6 +1,6 @@
 {
   "name": "agent402-mcp",
-  "version": "0.22.3",
+  "version": "0.23.0",
   "mcpName": "tools.agent402/agent402",
   "author": "Havok Holdings LLC (formerly CardHavok LLC) <mike@agent402.tools> (https://agent402.tools)",
   "homepage": "https://agent402.tools",
@@ -40,7 +40,12 @@
     "seller-text.js",
     "tool-fingerprint.js",
     "required-fields.js",
-    "quoted-from.js"
+    "quoted-from.js",
+    "pay-any.js",
+    "outside-caps.js",
+    "seller-check.js",
+    "receipt-log.js",
+    "install-id.js"
   ],
   "engines": {
     "node": ">=22"

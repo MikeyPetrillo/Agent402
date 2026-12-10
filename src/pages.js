@@ -734,8 +734,8 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   // --- MCP usage.
   const mcpArgs = JSON.stringify({ slug: tool.slug, params: input }, null, 2);
   const mcpNote = computePayable
-    ? `Hosted connector (<code>${e(baseUrl)}/mcp</code>): free, rate-limited. Stdio package: <code>npx -y agent402-mcp@0.22.3</code>.`
-    : `Hosted connector (<code>${e(baseUrl)}/mcp</code>): paid in the call. Stdio package (<code>npx -y agent402-mcp@0.22.3</code>): pays from a wallet${tool.identityBound || paysThirdParty(tool) ? "" : creditsSalesEnabled() ? " or <code>AGENT402_CREDITS_KEY</code>" : " or an <code>AGENT402_CREDITS_KEY</code> issued earlier"}.`;
+    ? `Hosted connector (<code>${e(baseUrl)}/mcp</code>): free, rate-limited. Stdio package: <code>npx -y agent402-mcp@0.23.0</code>.`
+    : `Hosted connector (<code>${e(baseUrl)}/mcp</code>): paid in the call. Stdio package (<code>npx -y agent402-mcp@0.23.0</code>): pays from a wallet${tool.identityBound || paysThirdParty(tool) ? "" : creditsSalesEnabled() ? " or <code>AGENT402_CREDITS_KEY</code>" : " or an <code>AGENT402_CREDITS_KEY</code> issued earlier"}.`;
 
   const aliases = (Array.isArray(tool.aliases) ? tool.aliases : []).filter((a) => a && a !== tool.slug);
   const tagsLine = (tool.tags || []).length ? (tool.tags || []).slice(0, 8).map((t) => `<code>${e(t)}</code>`).join(" ") : "";
@@ -1705,6 +1705,22 @@ export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershi
         400: { description: "No seller named, or one longer than 512 characters." },
         404: { description: "The seller is not in this server's index (or names this server's own host)." },
         503: { description: "The index is still loading; retry after Retry-After seconds." },
+      },
+    },
+  };
+  paths["/api/payee-screen"] = {
+    get: {
+      operationId: "getPayeeScreen",
+      security: [],
+      summary: "Whether a payee address is on the OFAC SDN list",
+      description: "Free. The sanctions check the local install (agent402-mcp pay.fetch) makes before it pays another seller from the user's own wallet: whether one payee address is on the OFAC SDN list this server holds. The answer is yes or no only; it names no entity. Nothing about the address or the caller is kept. A screening aid, not a compliance determination.",
+      tags: ["transparency"],
+      parameters: [{ name: "address", in: "query", required: true, description: "The payee address: 0x-prefixed EVM, or a chain address (base58, base32 or bech32).", schema: { type: "string", maxLength: 128 } }],
+      responses: {
+        200: { description: "The screen's answer.", content: { "application/json": { schema: { type: "object", required: ["address", "listed", "list", "loaded"], properties: { address: { type: "string" }, listed: { type: "boolean" }, list: { type: "string" }, loaded: { type: "boolean" } } } } } },
+        400: { description: "No address, or one that is not an address shape." },
+        429: { description: "Too many screens from this address; retry after Retry-After seconds." },
+        503: { description: "The list is not loaded, so the address cannot be screened now; this is not a \"not listed\" answer." },
       },
     },
   };

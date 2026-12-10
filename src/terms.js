@@ -329,6 +329,15 @@ Agent402 buys that result from the seller for its own account, with its own fund
 your payment is a payment to Agent402 for the result, at the price shown before you pay. Agent402 does not
 send, hold or exchange funds for you on these routes, and you have no account with the seller through us.
 On <code>/api/decide/execute</code> you pay only for what a run spent: on an x402 <code>upto</code> payment the budget you sign is a ceiling and only the amount spent is settled; on an <code>exact</code> payment any part of the price the run does not spend is owed back to the paying wallet and repaid on chain under these refund terms. No part of a run's budget is kept as a credit. A decision paid with a wallet, when its answer includes a plan, comes with an execution credit worth ${decideCreditShare()}, usable only toward running that decision's plan on <code>/api/decide/execute</code> until the expiry its answer states; it has no cash value, is not transferable and is not paid out if unused.</p>
+<p id="paying-other-sellers"><b>Paying other sellers from your own wallet.</b> Our local install (the
+<code>agent402-mcp</code> package) can pay other sellers from a wallet whose key is kept only on your computer. You make
+that payment directly to the seller: Agent402 does not receive, hold, transmit or exchange it, takes no fee on it, and
+is not a party to your purchase, which the seller's own terms govern. A payment on chain is final, and Agent402 cannot
+refund or reverse it; the refund terms below cover only payments made to Agent402. Seller checks, verdicts and the
+sanctions screen are information, not a promise about a seller's identity or delivery, and you decide whether to pay.
+The local install refuses to sign a payment to an address our screen finds on the OFAC SDN list, and you are responsible for following the
+sanctions and other laws that apply to your payments. The default spend caps are a convenience you can change or turn
+off, and you are responsible for what your wallet signs. Credits and the hosted connector never pay another seller.</p>
 <h2 id="refunds">Refunds</h2>
 <p><b>Refunds on-chain.</b> ${clause("ordinary-failure")} ${clause("charged-but-failed")} ${clause("unused-quote")}
 ${clause("repayment-process")} ${clause("repayment-proof")}

@@ -711,7 +711,7 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
       // The source in the request (the page's own address), else the one the
       // sign-in carried: the emailed link opens the page with no tag.
       const source = cleanSaleSource(req.body?.source) || await account.sessionSource(readCookie(req, ACCOUNT_COOKIE)).catch(() => null);
-      const co = await credits.createCheckout(req.body?.pack, { email, ip: clientIp(req), revealDigest: digest(nonce), source, country: saleLocationOf(req).buyerCountry });
+      const co = await credits.createCheckout(req.body?.pack, { email, ip: clientIp(req), revealDigest: digest(nonce), source, country: saleLocationOf(req).buyerCountry, door: "account" });
       res.setHeader("Set-Cookie", revealCookie(nonce));
       res.json({ url: co.url });
     }

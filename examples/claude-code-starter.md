@@ -33,8 +33,8 @@ Claude Code's slash-command list without any extra wiring.
 For wallet-only tools (search, finance, EDGAR), add a funded wallet:
 
 ```bash
-npx -y agent402-mcp@0.22.3 setup   # asks for the wallet key at a hidden prompt and stores it in the OS keychain
-claude mcp add agent402 -- npx -y agent402-mcp@0.22.3
+npx -y agent402-mcp@0.23.0 setup   # asks for the wallet key at a hidden prompt and stores it in the OS keychain
+claude mcp add agent402 -- npx -y agent402-mcp@0.23.0
 ```
 
 ## Links

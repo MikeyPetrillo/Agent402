@@ -180,7 +180,8 @@ export function privacyPage(baseUrl) {
 you scrolled) and page load timings (web vitals), with your browser, user agent string, operating system,
 device type, screen and window size, browser language and time zone, the page address with any query
 string cut to its <code>utm_*</code> campaign parameters, and the address of the page that linked you here,
-cut the same way. When that page belongs to an AI assistant on a fixed list of sites, the counters (this one and
+cut the same way. On the home page it also notes which pay door you open (card, wallet or local install), by
+that name only. When that page belongs to an AI assistant on a fixed list of sites, the counters (this one and
 Google Analytics below) also note the assistant's name. It keeps nothing in your browser (no cookie, no storage, not even a per-visit id), so each
 page view stands alone; our server relays the
 events and forwards only their body and content type, so your IP address is not passed on to the
@@ -255,6 +256,15 @@ so every claim below is verifiable in code.</p>
     keyed hash of the address (never the address) on a stop list, kept for as long as job-done notices are offered so
     the stop lasts, and checked before every notice email; a nightly backup made in that time copies the list (see
     Backups below);</li>
+    <li id="payee-screen">an address sent to <code>/api/payee-screen</code> (the sanctions check our local install
+    makes before it pays another seller from your wallet) is read against the OFAC SDN list and not kept; the
+    answer is only whether it is listed, and nothing about who asked is stored beyond the in-memory rate limit;</li>
+    <li id="install-id">our local install (the <code>agent402-mcp</code> package) makes a random install id on your
+    computer, tied to no wallet, key, email or address, and sends it only to us, only with the seller checks it
+    makes before paying another seller from your wallet. We never store the id itself: each check is counted in
+    our product analytics (PostHog) with the kind of check and a one-way digest of the id, never the seller looked
+    up, so we can tell whether an install is used on more than one day. Setting <code>AGENT402_TELEMETRY=off</code>
+    means the id is never made or sent. The record of payments that install makes stays on your computer;</li>
     <li>for a decision bought on <code>/api/decide</code>, we keep the task you describe, the plan we
     returned, the paying wallet and any feedback you report on its steps, for 30 days;</li>
     <li>a registration on <code>/api/price-webhook</code> keeps the URL you register, the tools it watches
@@ -443,7 +453,9 @@ so every claim below is verifiable in code.</p>
   User-Agent; a call to a retired route carries the first word of the User-Agent, the host name of the
   Referer (no path or query) and which kind of payment header was present (not its value) - in a
   server-side analytics tool (PostHog). This is used to run
-  the service: reliability, abuse prevention, and knowing what sells. It does not include tool inputs,
+  the service: reliability, abuse prevention, and knowing what sells. A card credits purchase adds one event per step
+  (checkout started or refused, where it started, paid, a balance's first paid call) with the pack and its price
+  only, never the email, key or address. It does not include tool inputs,
   prompts, outputs, cookies, or browser fingerprints, with these exceptions: a tool call can carry a keyed
   hash of one declared input field (for example the ticker), so repeat use is countable without the value;
   a refused payment carries the resource URL the payment names and a coarse balance bucket for the paying
