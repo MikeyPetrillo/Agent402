@@ -42,6 +42,7 @@
 // to the key's file (best effort, never the verdict), so a rollback to the
 // previous build reads current balances.
 import { dataRoot } from "./data-root.js";
+import { chargeWaived } from "./charge-waiver.js";
 import { existsSync, readdirSync, statSync, unlinkSync } from "node:fs";
 import { ensurePrivateDir, privateReadFile, privateWriteAtomic } from "./private-file.js";
 import { join, basename } from "node:path";
@@ -549,7 +550,9 @@ export function reducedCreditRecord(rec, at, lastAt) {
 // idempotent replay of a call this key already paid for.
 function servedWithoutRun(req, res) {
   return req?.gatewayCacheHit === true
-    || String(res.getHeader?.("X-Idempotent-Replay") || "").toLowerCase() === "true";
+    || String(res.getHeader?.("X-Idempotent-Replay") || "").toLowerCase() === "true"
+    // A sponsored first call (src/charge-waiver.js): the hold goes back.
+    || chargeWaived(req);
 }
 
 export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLowBalance = null, onReceipt = null, onNewKey = null, onSpendLimit = null, onTaxVerified = null, tagSecret = null, recordSanctions = recordSanctionsEvent, heldRefusalRefs = () => sanctionsEventPaymentRefs({ kind: "blocked-payment", via: HELD_REFUSAL_VIA }), now = () => Date.now(), log = console.log }) {

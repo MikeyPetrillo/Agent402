@@ -9,6 +9,19 @@ Older releases, v2.11.0 and earlier, are in
 
 ## v2.27.6 - 2026-12-10
 
+### 2026-12-10 (Ads in tool search)
+Search:
+- On a server that sets `SPONSORED_LISTINGS=on`, /api/find, /.well-known/search,
+  catalog.search, catalog.find and the /search page may show one ad in its own
+  `sponsored` list after the results, labeled Ad with the sponsor's name;
+  results and their order never change, and `sponsored=off` (or
+  `sponsored: false`) leaves ads out. About ads: /sponsored.
+- On a server that sets `SPONSORED_LISTINGS=on`, an ad's offer is a free first
+  call to its tool for a wallet or credits key that has not called it, on x402
+  (EVM, Solana, Stellar, Algorand), a Tempo payment the server sends, or
+  credits: the payment is checked and never taken. The offer names the rails it
+  is not honored on, with the reason.
+
 ### 2026-12-10 (Seller directory names)
 Index:
 - A directory row read back from the state database shows the host we

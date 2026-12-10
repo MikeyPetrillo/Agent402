@@ -35,6 +35,7 @@ const { upstreamKeyEnabled, upstreamKeyAnyTool, UPSTREAM_KEY_TOOLS } = await imp
 const { jobNotifyEnabled } = await import("../src/job-notify.js");
 const cashcat = await import("../src/cashcat-accept.js");
 const { contractorReportEnabled } = await import("../src/contractor-report-switch.js");
+const { sponsoredListingsEnabled } = await import("../src/sponsored-switch.js");
 // `offs`: values that leave the switch off (default: unset, empty, off, yes);
 // `also`: settings the switch needs beside it, set for every render.
 const SWITCHED = [
@@ -54,6 +55,8 @@ const SWITCHED = [
   { route: "CREDITS_PROMO_CODES", env: "CREDITS_PROMO_CODES", on: "on", fn: creditsPromoCodesOn, also: { CREDITS_SALES: "on" } },
   // The federal contractor report (src/contractor-report-switch.js): off unless CONTRACTOR_REPORT=on.
   { route: "contractor-report", env: "CONTRACTOR_REPORT", on: "on", fn: contractorReportEnabled },
+  // Sponsored listings (src/sponsored-listing.js): off unless SPONSORED_LISTINGS=on exactly.
+  { route: "/sponsored", env: "SPONSORED_LISTINGS", on: "on", fn: sponsoredListingsEnabled, offs: [undefined, "", "off", "yes", "ON"] },
 ];
 
 for (const s of SWITCHED) {
