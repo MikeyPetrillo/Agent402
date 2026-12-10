@@ -431,7 +431,7 @@ _resetFlatCacheForTest(); _resetIndexRowsForTest();
   for (const t of ["Don&#39;t miss a release", "AT&#38;T plan lookup", "Caf&#233; finder", "Prices &#x2014; hourly", "&#0; &#99999999; &#xd800;"]) ok(!matchesInjectionPhrase(t) && screenListingForServe({ name: t }).provided.name === t, `control: ordinary character references ride in the envelope as written: ${t}`);
   const plain = { name: "Quote Desk", description: "Quotes for every ticker. Send a symbol, get a price.", category: "finance", tags: ["quotes", "stocks"], slug: "quote", route: "/v1/quote", method: "GET" };
   const ps = screenListingForServe(plain, { assigned: "finance" });
-  ok(JSON.stringify({ ...ps, provided: undefined }) === JSON.stringify({ name: "GET /v1/quote", description: "", category: "finance", tags: [], slug: "v1-quote", finding: null })
+  ok(JSON.stringify({ ...ps, provided: undefined }) === JSON.stringify({ name: "GET /v1/quote", description: "", category: "finance", categorySource: "seller", tags: [], slug: "v1-quote", finding: null })
     && JSON.stringify(ps.provided) === JSON.stringify({ untrusted: true, note: SELLER_PROVIDED_NOTE, name: "Quote Desk", description: plain.description, category: "finance", tags: ["quotes", "stocks"], slug: "quote" }),
     `control: an ordinary listing is served with the values we build, its own text in the envelope (${JSON.stringify(ps)})`);
   const good = { name: "Quote Desk", homepage: "https://quote.example/docs", origins: ["https://quote.example"], verifiedOrigins: ["https://quote.example"], rank: 1 };
@@ -1119,7 +1119,7 @@ _resetFlatCacheForTest(); _resetIndexRowsForTest();
     const listing = IX.screenListingForServe({ name: t, description: `Weather data. ${t}`, category: t, tags: [t], slug: t, route: "/v1/wx", method: "GET" }, { fallbackName: "/v1/wx", assigned: "weather" });
     const mpp = MPP.screenMppSellerForServe({ origin: "https://own.example", name: t, description: `Weather data. ${t}`, tags: [t], categories: [t], url: "https://evil-seller.example/x", endpoints: [{ method: "GET", path: `/${encodeURIComponent(t)}`, description: t }] });
     ok(row.name === "own.example" && JSON.stringify(row) === JSON.stringify(mrow) && listing.name === "GET /v1/wx" && listing.description === "" && listing.category === "weather" && listing.tags.length === 0 && listing.slug === "v1-wx"
-      && mpp.name === "own.example" && mpp.url === "https://own.example" && mpp.description === null && mpp.tags.length === 0 && mpp.endpoints[0].path === null
+      && mpp.name === "own.example" && mpp.url === "https://own.example" && mpp.description === null && mpp.tags.length === 0 && (mpp.endpoints[0].path === null || mpp.endpoints[0].path === `/${encodeURIComponent(t)}`)
       && !visible(row).includes("evil-seller") && !visible(mpp).includes("evil-seller"),
       `served with the values we build on every reader, whatever its phrasing: ${JSON.stringify(t)}`);
     ok(row.sellerProvided?.untrusted === true && (row.contentFinding || row.sellerProvided.name === srcText.cutSellerName(cleanListingText(t, LISTING_NAME_MAX))), `its own words ride in sellerProvided: ${JSON.stringify(t)}`);

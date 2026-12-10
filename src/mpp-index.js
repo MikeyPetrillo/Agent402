@@ -922,6 +922,11 @@ export const mppMethodForServe = (m) => (typeof m === "string" && HTTP_METHOD.te
  *  instruction, else null. A registry's endpoint path is the seller's writing:
  *  the visible endpoint carries none (null). */
 const PATH_CHARS = /^\/[A-Za-z0-9\-._~!$&'()*+,;=:@%/{}?]*$/;
+// The visible path of an MPP endpoint: a neutral path (neutralPath) with no
+// percent escape and no host in it, so a path that spells a sentence or names
+// another party rides only in the envelope.
+const PATH_HOST = /[A-Za-z0-9-]\.(?:com|net|org|io|ai|xyz|app|dev|co|shop|biz|info|me|tools|example|test)(?![A-Za-z0-9])/i;
+export const mppVisiblePath = (p) => { const n = neutralPath(p); return n && !n.includes("%") && !PATH_HOST.test(n) ? n : null; };
 export const mppPathForServe = (p) => (typeof p === "string" && p.length <= LISTING_URL_MAX && PATH_CHARS.test(p) ? screenSellerTemplateForServe(p) : null);
 // Seller-written records (an endpoint's payment terms, the key shapes of its
 // request example): at most MPP_RECORD_KEYS fields of MPP_RECORD_SCAN read, two
@@ -1013,8 +1018,9 @@ function screenMppSellerText(s, endpoints, tags, categories) {
   out.tags = [];
   out.categories = [];
   // An endpoint's path is the address a caller needs: shown by the rule an
-  // x402 row's route is (neutralPath), its description only in the envelope.
-  out.endpoints = endpoints.map((e) => endpointForServe(e, () => null, null, neutralPath));
+  // x402 row's tool label is (neutralPath), and on a flagged listing only in
+  // the envelope; its description only in the envelope.
+  out.endpoints = endpoints.map((e) => endpointForServe(e, () => null, null, finding ? () => null : mppVisiblePath));
   if (!finding) {
     Object.assign(provided, {
       description: descOf(s.description), tags: text(tags).map((x) => cleanListingText(x, LISTING_NAME_MAX)), categories: text(categories).map((x) => cleanListingText(x, LISTING_NAME_MAX)),

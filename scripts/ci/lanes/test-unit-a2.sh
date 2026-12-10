@@ -14,6 +14,7 @@ t node scripts/test-mpp-manage-token.js
 # /api/leaderboard envelope (spec, defaults, per-row shape — MCP top_x402_sellers piggybacks on this)
 t node scripts/test-leaderboard-envelope.js
 t node scripts/test-leaderboard-self-view.js
+t node scripts/test-contested-wallet-name.js
 # Payer concentration on leaderboard rows (no payer address leaks; both axes trip the flag)
 t node scripts/test-payer-concentration.js
 # MCP call_tool contract (canonical + flattened + stringified + wallet-refusal + self-correction envelope)

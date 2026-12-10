@@ -233,6 +233,16 @@ export function screenSellerNameForServe(name, fallback = null) {
 }
 // A wallet address (an EVM one, or a base58 one) as a row's visible name when
 // no origin was crawled for it: a value read from the chain, never prose.
+// A host's registrable domain: its last two labels, or three under a
+// country's second level ("co.uk"); an IP address whole (the rule the seller
+// fault keys use, src/tool-failure-monitor.js).
+const SECOND_LEVEL_DOMAIN = /^(?:co|com|org|net|gov|ac|edu|ne|or|go|mil|nom|gob|gv|biz|info|me|ltd|plc|nhs|nic|res|firm|gen|ind|web|lg|ad|ed|gr|id|asn)\.[a-z]{2}$/;
+function registrableHost(host) {
+  const labels = String(host).split(".");
+  if (labels.every((l) => /^\d+$/.test(l)) || host.startsWith("[")) return host;
+  const tail = labels.slice(-2).join(".");
+  return labels.length > 2 && SECOND_LEVEL_DOMAIN.test(tail) ? labels.slice(-3).join(".") : tail;
+}
 const WALLET_SHAPE = /^(?:0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})$/;
 const walletLabel = (w) => (typeof w === "string" && WALLET_SHAPE.test(w) ? w : null);
 // Fields a seller row carries that hold an address the seller wrote.
@@ -253,12 +263,24 @@ export function serveSellerRow(row) {
   if (!row || typeof row !== "object") return row;
   if (row.self === true) return "name" in row ? { ...row, name: SELF_ROW_NAME } : row;
   const out = { ...row };
-  const verified = [];
+  let verified = [];
   for (const o of [row.origin, ...(Array.isArray(row.verifiedOrigins) ? row.verifiedOrigins : [])]) {
     const v = verifiedOriginOf(o);
     if (v && !verified.includes(v)) verified.push(v);
   }
-  const host = verified.length ? sellerHostLabel(verified[0]) : null;
+  // An origin is verified for a wallet when its own 402 names the wallet,
+  // which any seller can write for another's wallet. A wallet verified under
+  // more than one registrable domain is contested: it is served as its
+  // wallet, with no host and no homepage, so a seller cannot take another's
+  // row by naming its payee. Several hosts under one domain name the row by
+  // that domain, with no homepage (one tenant of a shared host is not the
+  // others). The origins a listing names (the registry's) never name a row.
+  const hosts = [...new Set(verified.map((v) => new URL(v).hostname.toLowerCase()))];
+  const domains = new Set(hosts.map(registrableHost));
+  const contested = domains.size > 1;
+  if (contested) verified = [];
+  const shared = !contested && hosts.length > 1;
+  const host = shared ? [...domains][0] : verified.length ? sellerHostLabel(verified[0]) : null;
   const own = {};
   if ("name" in row) {
     const named = screenSellerNameForServe(row.name, host);
@@ -268,7 +290,7 @@ export function serveSellerRow(row) {
   }
   for (const k of ROW_ADDRESS_FIELDS) {
     if (!(k in row)) continue;
-    out[k] = verified[0] || null;
+    out[k] = shared ? null : verified[0] || null;
     const written = screenSellerUrlForServe(row[k]);
     if (written && written !== out[k]) own[k === "homepage" ? "homepage" : "url"] = written;
   }
