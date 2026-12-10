@@ -73,6 +73,7 @@ export const PREVIOUS_TITLES = Object.freeze({
   "listing-pass": ["Listing pass FAILED"],
   "listing-presence": ["Bazaar presence check"],
   "listing-rank": ["Bazaar listing check"],
+  "listing-rank-drop": [],
   "listing-validation": ["Bazaar listing validation FAILED"],
   "listing-validation-read": ["Bazaar listing validator unreadable"],
   "log-reads": ["EVM log reads FAILING on every lane"],

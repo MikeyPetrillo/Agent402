@@ -2064,6 +2064,13 @@ export function x402SalesWindow(sinceMs, untilMs = Date.now()) {
   return qX402Window.all(sinceMs, untilMs);
 }
 
+let qX402SlugWindow = null;
+/** The same x402 settled sales with each sale's slug (src/buyer-split.js). */
+export function x402SalesSlugWindow(sinceMs, untilMs = Date.now()) {
+  qX402SlugWindow ||= db.prepare(x402SalesSql("sales", () => "?", { slug: true }));
+  return qX402SlugWindow.all(sinceMs, untilMs);
+}
+
 export function externalSlugWindow(sinceMs, untilMs) {
   return qExtSlugWindow.all(sinceMs, untilMs);
 }

@@ -1281,7 +1281,7 @@ const SKILL_PACK_PROMPT_SCHEMA = Object.freeze({
   },
 });
 
-export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null } = {}) {
+export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershipProofs = [] } = {}) {
   const geoBlockOn = sanctionsGeoBlockEnabled();
   const paths = {};
   // MPP start-here set (src/mpp-flagship.js), already filtered to routes the
@@ -1776,6 +1776,9 @@ export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null } = {}) {
         `Every operation in this document that carries x-price is pay-per-call: request it unauthenticated, read the 402 (x402 PAYMENT-REQUIRED or MPP WWW-Authenticate: Payment), pay and retry.${offerGateSentence ? ` ${offerGateSentence}` : ""}${cashcatGuidanceSentence()} Find the right tool with GET /api/find?q=<task> and read prices at GET /api/pricing, both free (its payment.premiumUsdByNetwork names a chain's settlement premium, added to every price quoted on that chain, and payment.minPriceUsdByNetwork a chain's floor; an operation's x-payment-info carries the premium too); many tools also accept free proof-of-work (GET /api/pow). To call a model, use the metered routes (${meteredRoutesInline().replace(/`/g, "")}), the default. ${meteredQuoteSentence().replace(/`/g, "")} ${flatTiersLine().replace(/`/g, "")} Retries: an Idempotency-Key replays a served paid call without a second charge, and a request re-sent with the same signed EVM payment is replayed without one (X-Replayed-Answer: 1).`,
     },
     servers: [{ url: baseUrl }],
+    // Ownership proofs (src/ownership-proofs.js): only verified ones, and only
+    // when configured; absent otherwise.
+    ...(Array.isArray(ownershipProofs) && ownershipProofs.length ? { "x-discovery": { ownershipProofs: ownershipProofs.slice() } } : {}),
     // These exist ONLY so the openapi-resolve-refs tool's example (which
     // embeds a mini-spec whose `$ref`s point at #/components/...) resolves
     // against THIS document's root too. Naive ecosystem dereferencers (e.g.

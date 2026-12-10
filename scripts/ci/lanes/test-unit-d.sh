@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (288 scripts, one process each)
+# @step 1: Offline suites (289 scripts, one process each)
 # The example sweeps wait a browser-pool call out to the pool's own bound (offline)
 t node scripts/test-browser-call-budget.js
 # Buyer contact points by product: counts only, an unread store never reads empty, operator route on the app (offline)
@@ -434,6 +434,7 @@ t node scripts/test-own-sales.js
 t node scripts/test-card-payments-line.js
 # x402 sales split into our own wallets and outside wallets per UTC day: provenance only, counts only, read-only on a seeded ledger, refused when the wallet lists cannot be read; the CLI refused under CI; operator-only route (offline)
 t node scripts/test-sales-by-payer-origin.js
+t node scripts/test-buyer-split.js
 # One settlement, one sale: the writer does not write a second sale for a Solana signature, every counting reader reads a file with repeat rows as the file without them, the operator script's dry run changes nothing (offline)
 t node scripts/test-sale-repeats.js
 # Referral sales in the sales figures: once, outside, under the slug, at the gross (never the net, never named); the on-chain buyer behind the split contract; the operator reconciliation against a seeded book

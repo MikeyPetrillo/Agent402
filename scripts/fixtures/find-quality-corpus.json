@@ -101,7 +101,11 @@
       ["what does this website use to build its frontend", ["tech-stack", "skill-competitor-scan"]],
       ["resolve a shortened url", ["unshorten-url"]],
       ["follow a short link to its destination", ["unshorten-url"]],
-      ["expand this link", ["unshorten-url"]]
+      ["expand this link", ["unshorten-url"]],
+      ["scrape url to markdown", ["extract", "render"]],
+      ["scrape a webpage to markdown", ["extract", "render"]],
+      ["url to markdown", ["extract", "render", "html-to-markdown"]],
+      ["webpage to markdown", ["extract", "render", "html-to-markdown"]]
     ],
     "search": [
       ["search the web for the best laptops this year", ["search", "search-lite", "multi-search"]],
@@ -449,7 +453,10 @@
       ["dry hours for painting outside this week", ["weather-window"]],
       ["best hours for a run tomorrow", ["weather-window"]],
       ["city coordinates", ["place-lookup"]],
-      ["latitude of a city", ["place-lookup"]]
+      ["latitude of a city", ["place-lookup"]],
+      ["weather now in london", ["weather-current"]],
+      ["current weather in berlin", ["weather-current"]],
+      ["weather right now", ["weather-current"]]
     ],
     "gov-data": [
       ["us inflation rate", ["cpi-yoy"]],
@@ -568,7 +575,9 @@
       ["total supply of an erc20", ["chain-total-supply"]],
       ["explain what this transaction did", ["skill-tx-forensics", "tx-receipt"]],
       ["list the wallet nfts for an address", ["nft-holdings"]],
-      ["who owns token 42 of a contract", ["erc721-owner"]]
+      ["who owns token 42 of a contract", ["erc721-owner"]],
+      ["wallet portfolio", ["wallet-positions", "wallet-balances"]],
+      ["evm wallet portfolio", ["wallet-positions", "wallet-balances"]]
     ],
     "x402": [
       ["decode a 402 payment required response", ["x402-quote"]],
@@ -650,7 +659,10 @@
       ["scan a qr code in a photo", ["barcode-decode"]],
       ["decode a qr code picture", ["barcode-decode"]],
       ["video duration of an mp4 url", ["media-info"]],
-      ["audio duration of a podcast file", ["media-info"]]
+      ["audio duration of a podcast file", ["media-info"]],
+      ["llm chat completion", ["v1-chat-metered", "v1-chat"]],
+      ["llm chat", ["v1-chat-metered", "v1-chat"]],
+      ["chat completion api", ["v1-chat-metered", "v1-chat"]]
     ],
     "pdf": [
       ["extract text from a pdf", ["pdf", "pdf-to-markdown"]],

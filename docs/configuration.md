@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1278 variables in 124 groups.
+1279 variables in 124 groups.
 
 ## Contents
 
@@ -1745,6 +1745,7 @@ holds it.
 | `X402_INDEX_CRAWL` | on crawls the external seller index regardless of environment detection; off stops it. |  | `src/revenue-live.js`, `src/router-pool.js`, `src/server.js` |
 | `X402_INDEX_SEEDS` | X402 index seeds. |  | `src/x402-index.js` |
 | `X402_LNBTC` | on offers the x402 exact scheme on lnbtc (mainnet only) once the wallet, network, MPP secret and state database are set; anything else: off. |  | `src/lightning-config.js` |
+| `X402_OWNERSHIP_PROOFS` | Ownership proofs served at /.well-known/x402 and in /openapi.json x-discovery: a comma list of 0x-prefixed signatures of this server's origin by a receiving EVM address; each is checked at boot and only one that recovers to a receiving address over this origin is served. Unset serves none. |  | `src/ownership-proofs.js` |
 | `X402_PAYWALL_FAILED_RECHECK_HOURS` | X402 paywall failed recheck, in hours. |  | `src/x402-index.js` |
 | `X402_PAYWALL_PROBES_PER_CYCLE` | X402 paywall probes per cycle. | `25` | `src/x402-index.js` |
 | `X402_PAYWALL_RECHECKS_PER_CYCLE` | X402 paywall rechecks per cycle. |  | `src/x402-index.js` |

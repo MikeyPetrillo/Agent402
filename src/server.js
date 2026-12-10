@@ -698,6 +698,8 @@ import { agentsMd, frontDoor402Json, AGENTS_MD_PATH } from "./front-door.js";
 import { createMcpMppLoopback } from "./mcp-mpp.js";
 import { connectorWires } from "./connector-pay.js";
 import { serviceManifest, reliabilityReport, settlementFacilitatorsPublic } from "./discovery.js";
+import { initOwnershipProofs, ownershipProofsServed } from "./ownership-proofs.js";
+import { applyHeroLeads } from "./hero-descriptions.js";
 import { mppMethodsSummary } from "./mpp-offers.js";
 import { meteredSkip } from "./metered-slugs.js";
 import { runSelfCheck, createSelfCheckRoute } from "./selfcheck.js";
@@ -3018,6 +3020,10 @@ for (const def of Object.values(CATALOG)) {
   const asyncProfile = asyncProfileOf(def);
   if (asyncProfile) def.asyncProfile = Object.freeze({ ...asyncProfile, basisSeconds: estimateBasisSeconds(asyncProfile) });
 }
+// The hero tools' opening words (src/hero-descriptions.js): the noun a buyer
+// searches for and a "Use when" line, added in front of the description
+// before any surface reads it.
+applyHeroLeads(Object.values(CATALOG));
 // Captured output examples (src/tool-output-examples.js): a real paid answer
 // from the weekly catalog buy fills in a tool's published output example ONLY
 // where its definition has none; a hand-written example is never overwritten.
@@ -7079,6 +7085,13 @@ function payToByRouteNow() {
 }
 let MANIFEST = buildManifest();
 onGatedRailOffered(() => { MANIFEST = buildManifest(); });
+// Ownership proofs (src/ownership-proofs.js): X402_OWNERSHIP_PROOFS, kept only
+// when each signature recovers to a receiving EVM address over this origin.
+// The OpenAPI document is built on first read; a proof verified after that
+// read rebuilds it.
+initOwnershipProofs({ baseUrl: BASE_URL, payTos: [WALLET_ADDRESS] })
+  .then((list) => { if (list.length) OPENAPI_CACHE = null; })
+  .catch(() => {});
 // The accept kinds each offered network's 402 carries, keyed by the short
 // network name: "exact" on every rail, "upto" where it is on, and the Circle
 // Gateway batched kind ("exact:GatewayWalletBatched") where that option is
@@ -7178,8 +7191,10 @@ const serveManifest = (_req, res) => {
   const payment = gw || kinds
     ? { payment: { ...MANIFEST.payment, x402: { ...MANIFEST.payment.x402, ...(kinds ? { acceptKinds: kinds } : {}), ...(gw ? { gatewayNanopayments: gw } : {}) } } }
     : {};
-  if (perf) res.json({ ...MANIFEST, ...payment, ...settlement, performance24h: perf });
-  else res.json({ ...MANIFEST, ...payment, ...settlement });
+  const proofs = ownershipProofsServed();
+  const owned = proofs.length ? { ownershipProofs: proofs } : {};
+  if (perf) res.json({ ...MANIFEST, ...owned, ...payment, ...settlement, performance24h: perf });
+  else res.json({ ...MANIFEST, ...owned, ...payment, ...settlement });
 };
 // Indexers guess these names for the manifest (sentinel402, mpp32-indexer,
 // bare "node" crawlers - 2026-08-28 HTTP log); a 404 there reads as "no
@@ -9781,7 +9796,7 @@ app.get("/api/chain", chainIndex);
 let OPENAPI_CACHE = null;
 const openapiDocument = () => {
   if (!OPENAPI_CACHE) {
-    const json = JSON.stringify(openapiSpec(BASE_URL, CATALOG, { jsonBodyLimitOf }));
+    const json = JSON.stringify(openapiSpec(BASE_URL, CATALOG, { jsonBodyLimitOf, ownershipProofs: ownershipProofsServed() }));
     OPENAPI_CACHE = { json, etag: `"${createHash("sha256").update(json).digest("hex").slice(0, 32)}"` };
   }
   return OPENAPI_CACHE;

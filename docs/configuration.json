@@ -1342,6 +1342,7 @@
     "X402_RAIL_RECHECK_MS": "X402 rail recheck, in milliseconds.",
     "X402_SUPPORTED_BOOT_MS": "X402 supported boot, in milliseconds.",
     "X402_SUPPORTED_GUARD": "X402 supported guard.",
+    "X402_OWNERSHIP_PROOFS": "Ownership proofs served at /.well-known/x402 and in /openapi.json x-discovery: a comma list of 0x-prefixed signatures of this server's origin by a receiving EVM address; each is checked at boot and only one that recovers to a receiving address over this origin is served. Unset serves none.",
     "X402_SUPPORTED_TRY_MS": "X402 supported try, in milliseconds.",
     "X402_SYNC_ON_START": "X402 sync on start.",
     "X402_UPSTREAM_BUYER_ADDRESS": "X402 upstream buyer address.",

@@ -45,8 +45,23 @@ import { referralOffered } from "./referral-gate.js";
 import { GOOD_READ_MAX_MS, SETTLED_MARK_MS, COVER_WALLETS_MAX, sharedWindowMs } from "./inflight-cover.js";
 import { gatewayOfferPublic } from "./gateway-nanopayments.js";
 import { toolReliabilityEnabled, TOOL_RELIABILITY_PATH } from "./tool-reliability.js";
+import { frontDoorLead } from "./front-door-copy.js";
+import { taskTableLines } from "./task-table.js";
 const REPO = REPO_URL;
 const MAINTAINER = { name: "Havok Holdings LLC", email: "help@agent402.tools", url: REPO };
+
+/** The manifest's `instructions`: agent-readable guidance (the field the
+ *  x402 discovery readers show an agent): how a call is paid, the task table
+ *  with each price from the catalog, and the failed-call rule with its
+ *  settle-first sentence. */
+export function manifestInstructions(catalog) {
+  const lines = taskTableLines(catalog);
+  return [
+    "Call a route unauthenticated: it answers HTTP 402 with the price (x402 PAYMENT-REQUIRED, and MPP WWW-Authenticate: Payment where offered); pay from a wallet and send the same request again.",
+    ...(lines.length ? ["What to call:", ...lines.map((l) => `- ${l}`)] : []),
+    `Every price is in GET /api/pricing and quoted in the 402. Pure-CPU tools are also free with proof-of-work (GET /api/pow). A failed x402 call is not charged.${SETTLE_FIRST_SENTENCE ? ` ${SETTLE_FIRST_SENTENCE}` : ""}`,
+  ].join("\n");
+}
 
 /** A dollar figure exactly as priced: cents at a cent or more ($3.30, $0.50),
  *  and every significant sub-cent digit ($0.0005, $0.0025), never rounded. */
@@ -133,6 +148,12 @@ export function serviceManifest({ baseUrl, network, networks, wallet, walletName
     resourcesSharedByRoutes: [...resourceUrls(catalog, baseUrl)].filter(([, methods]) => methods.length > 1).map(([url, methods]) => ({ url, methods })),
     about: `${REPO}#agent402-in-the-x402-ecosystem`,
     name: "Agent402.Tools",
+    // The owner's lead (src/positioning.js via src/front-door-copy.js), word
+    // for word, and the agent guidance the x402 discovery readers show; the
+    // ownership proofs, when configured and verified, are added where the
+    // manifest is served (src/ownership-proofs.js).
+    description: frontDoorLead({ mpp: mppMethodsSummary().enabled }),
+    instructions: manifestInstructions(catalog),
     summary:
       `${frontDoorOneLine(catalog)} Agent402.Tools - open-source, self-hostable, x402 + MPP (+ MCP server): 500+ pay-per-call tools for AI agents in one integration (the applied layer of Agentic Finance) - browser, search, PDFs, images, OCR, live financial/crypto/macro data, SEC EDGAR, ${SKILL_PACKS.length} curated multi-tool skill packs callable as MCP prompts, wallet-keyed memory, and an OpenAI-compatible LLM gateway at /v1 (${gatewayPrices ? `${gatewayPrices} - ` : ""}no API key, the wallet is the account). Free via proof-of-work, or pay per call in USDC via x402 or over MPP (native Tempo, Base/Celo USDC, cards on routes of $0.50 or more).`,
     // The MPP methods the 402 offers, in its order (src/mpp-offers.js - the

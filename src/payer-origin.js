@@ -27,11 +27,12 @@ const DAY_MS = 86_400_000;
 
 /** SQL (SQLite and Postgres alike) for the x402 settled sales in [$from, $to):
  *  ts, payer and the ledger's internal mark, each Solana settlement once
- *  (src/sale-repeats.js). `ph(i)` writes the i-th placeholder. */
-export function x402SalesSql(table = "sales", ph = () => "?") {
+ *  (src/sale-repeats.js). `ph(i)` writes the i-th placeholder; `slug` adds
+ *  the sale's slug (the buyer split, src/buyer-split.js). */
+export function x402SalesSql(table = "sales", ph = () => "?", { slug = false } = {}) {
   const wires = X402_SALE_WIRES.map((w) => `'${w}'`).join(", ");
   const once = `NOT EXISTS (SELECT 1 FROM ${table} f WHERE f.tx = s.tx AND f.id < s.id AND ${oneSaleScopeSql("f")})`;
-  return `SELECT s.ts, s.payer, s.internal FROM ${table} s
+  return `SELECT s.ts, s.payer, s.internal${slug ? ", s.slug" : ""} FROM ${table} s
     WHERE s.rail = 'usdc' AND s.ts >= ${ph(1)} AND s.ts < ${ph(2)}
       AND (s.wire IN (${wires}) OR (s.wire IS NULL AND (s.network IS NULL OR s.network NOT LIKE 'tempo%')))
       AND (NOT (${oneSaleScopeSql("s")}) OR ${once})
