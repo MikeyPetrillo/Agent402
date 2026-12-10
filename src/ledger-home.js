@@ -187,7 +187,7 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
     .replace("by card", wireLink("/credits", "by card"))
     .replace(mpp ? "over x402 and MPP" : "over x402", `over ${wireLink("/what-is-x402", "x402")}${mpp ? ` and ${wireLink("/what-is-mpp", "MPP")}` : ""}`);
   const leadHtml = `${leadActionsHtml(tools)} ${esc(LEAD_FRESH)}`;
-  const doorLink = 'class="hm-paydoor-link" style="font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1px solid var(--dash);white-space:nowrap;"';
+  const doorLink = 'class="hm-paydoor-link ml-tap" style="font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1px solid var(--dash);white-space:nowrap;"';
   const cardDoorHtml = lead.card ? `<div class="hm-card hm-paydoor" id="hm-pay-card">
             <h2 class="hm-paydoor-h">${esc(PAY_BY_CARD_DOOR)}</h2>
             <p>${esc(lead.connector ? lead.connectorLine : "Buy prepaid credits: a credits key pays most paid tools with no wallet.")}</p>
