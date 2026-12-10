@@ -179,7 +179,10 @@ try {
 
     const sup = await text("/support");
     ok(sup.r.status === 200 && /<h1[^>]*>Support\.<\/h1>/.test(sup.body), `/support answers a page (${sup.r.status})`);
-    const main = sup.body.slice(sup.body.indexOf("<header style"), sup.body.lastIndexOf("<footer"));
+    // The page header carries its style as data-style once served (src/style-attributes.js).
+    const headAt = sup.body.search(/<header\s(?:data-)?style=/);
+    ok(headAt > 0, `control: /support's page header is found (${headAt})`);
+    const main = sup.body.slice(headAt, sup.body.lastIndexOf("<footer"));
     const links = [...new Set([...main.matchAll(/href="(\/[^"#]*)(?:#[^"]*)?"/g)].map((m) => m[1]))].filter((h) => h !== "/");
     ok(links.length >= 9, `/support links the help surfaces (${links.length})`);
     for (const href of links) { const lr = await get(href); ok(lr.status === 200, `/support links ${href}, which answers 200 (${lr.status})`); }
