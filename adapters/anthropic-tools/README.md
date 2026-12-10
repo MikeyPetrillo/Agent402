@@ -112,7 +112,7 @@ const { tools, execute } = await agent402Tools({
 
 Pass an mppx client as `mppClient` (agent402-client 0.15.0 or later, which
 this version requires). Under a cap, MPP charges are paid only through it,
-never through a payment `fetch`: each charge is priced from its challenge and
+not through a payment `fetch`: each charge is priced from its challenge and
 checked against every cap before the signer runs. Pass `x402Client` and
 `mppClient` together to pay either wire under the same caps.
 

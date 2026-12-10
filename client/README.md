@@ -570,8 +570,8 @@ cap the client pays itself, over its own fetch: an x402 offer through the
 for is refused before anything is signed, with `reason` set to
 `"x402-client-required"`, `"mpp-client-required"` or
 `"payment-client-required"` (both) and a message that names exactly what to
-pass. A `fetch` that pays both wires, given only an `x402Client`, therefore
-never pays an MPP charge under a cap. The default $5 per-call ceiling counts as a cap; turn the caps
+pass. Under a cap, a `fetch` that pays both wires, given only an `x402Client`,
+therefore pays no MPP charge. The default $5 per-call ceiling counts as a cap; turn the caps
 off (`maxPerCallUsd: "off"`) to pay through your `fetch` alone. The client
 logs a one-time warning when caps are set in this mode. The adapters built on this client (agent402-action-provider,
 agent402-actions-plugin) construct their own x402 client and pass it, so their

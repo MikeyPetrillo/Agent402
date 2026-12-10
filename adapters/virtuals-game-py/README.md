@@ -134,9 +134,9 @@ set, a 402 with no signer for it is refused:
   given the `WWW-Authenticate` value of one challenge and returns the
   `Authorization` value. The worker prices the 402's MPP charge and checks it
   against what the ceilings leave before it hands the signer that one challenge,
-  so a push-mode signer is never called over a ceiling, and a credential that
-  names another challenge or amount is not sent.
-- **Under a ceiling, `x402_fetch` is never used.** It sends its own request
+  so a push-mode signer is called only for a charge within what the ceilings
+  leave, and a credential that names another challenge or amount is not sent.
+- **Under a ceiling, only `x402_client` and `mpp_client` pay.** It sends its own request
   and pays what that one asks, which the worker does not read, and an MPP push
   payment is broadcast before any header leaves. So a 402 with no signer for
   it is refused with `SpendingLimitError` before any payment is sent, its

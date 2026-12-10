@@ -111,10 +111,11 @@ is sent.
 (`Mppx.create` from `mppx/client`) or any signer with
 `createCredential(response)`. The adapter prices the 402's MPP charge and
 checks it against what the caps leave before it hands the signer that one
-challenge, so a push-mode signer is never called over a cap, and a credential
-that names another challenge or amount is not sent.
+challenge, so a push-mode signer is called only for a charge within what the
+caps leave, and a credential that names another challenge or amount is not
+sent.
 
-**Under a cap your payment `fetch` is never used.** Its own request draws its
+**Under a cap only `x402Client` and `mppClient` pay.** Its own request draws its
 own 402, and an MPP push payment is broadcast before any header leaves, so a
 `fetch` that pays both wires could pay an MPP charge outside the caps. A 402
 with no signer for it is refused before any payment is sent, with `reason` set

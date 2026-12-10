@@ -162,6 +162,18 @@
           "description": "Pay a known outside seller without asking only below this, in USD (default 0.05; off always asks).",
           "isRequired": false,
           "isSecret": false
+        },
+        {
+          "name": "AGENT402_OUTSIDE_SESSIONS",
+          "description": "When pay.fetch opens an MPP session: only (default), prefer or off.",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "AGENT402_TEMPO_RPC_URL",
+          "description": "The Tempo RPC an MPP session's opening transaction is built against (default: Tempo's public RPC).",
+          "isRequired": false,
+          "isSecret": false
         }
       ]
     }
