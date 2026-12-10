@@ -4,6 +4,12 @@
 //   Anthropic  POST /v1/messages         -> the gateway's metered Messages
 //              route (/v1/metered/messages), so Claude Code and the Anthropic
 //              SDK pay from a wallet too (ANTHROPIC_BASE_URL=http://127.0.0.1:<port>).
+//   Responses  POST /v1/responses        -> the Responses route of the model's
+//              tier (the metered one for explicit models by default), for
+//              clients that speak only the OpenAI Responses wire.
+// The model id "default" names the gateway's own metered default model when it
+// holds a coding agent's prompt, else the cheapest listed model that does
+// (defaultPrimary), read from the same catalog at start.
 //
 // Two ways to pay, chosen at start:
 //   creditsKey  - a prepaid credits key (a402_...) sent as a Bearer; the
@@ -13,6 +19,14 @@
 //                 wallet signer) used for the upstream call; the gateway's 402
 //                 is settled per call in USDC. The proxy never sees a key.
 // With neither, paid calls answer a 402-shaped JSON that says how to set up.
+//
+// Spending caps (wallet payment only; credits keys carry their own): a
+// per-call cap (default $5) and an optional daily cap, both enforced on the
+// amount the wallet SIGNS, inside the x402 client (./spend.js). With a cap
+// set, a payFetch whose x402 client is not handed over (`x402Client`, or the
+// `x402Client` property resolvePayFetch puts on its fetch) is refused before
+// any payment: nothing here could read what it signs. Caps off ("off" or 0
+// for both) pays through it as is.
 //
 // Routing: the model id decides the upstream tier endpoint, read from the
 // gateway's own GET /v1/models at start (never a hand-typed table). "auto"
@@ -41,7 +55,8 @@
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { AUTO_ID, routesFromCatalog, stripTrailingSlashes } from "./models.js";
+import { AUTO_ID, routesFromCatalog, stripTrailingSlashes, defaultPrimary } from "./models.js";
+import { DEFAULT_MAX_PER_CALL_USD, capValue, capsSet, createSpendBook, guardSpend } from "./spend.js";
 
 export const DEFAULT_UPSTREAM = "https://agent402.tools";
 export const PKG_VERSION = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")).version;
@@ -161,11 +176,50 @@ export function refusalAsAnthropicError(status, doc) {
 // body, any model id the gateway lists (dated Claude ids resolve to the live one).
 export const MESSAGES_UPSTREAM_PATH = "/v1/metered/messages";
 
+// The gateway's Responses route per tier (src/tools/llm-responses-kit.js
+// RESPONSES_PATH_BY_TIER); a route whose tier is not here has no Responses route.
+export const RESPONSES_PATH_BY_TIER = Object.freeze({
+  "v1-chat-nano": "/v1/nano/responses",
+  "v1-chat-auto": "/v1/auto/responses",
+  "v1-chat": "/v1/responses",
+  "v1-chat-pro": "/v1/pro/responses",
+  "v1-chat-premium": "/v1/premium/responses",
+  "v1-chat-metered": "/v1/metered/responses",
+});
+
+/** The alias a coding harness can name in place of a model id. */
+export const DEFAULT_MODEL_ALIAS = "default";
+
+// What a coding agent sends before its first word: a long system prompt and
+// tool schemas (the same measure the OpenClaw primary uses).
+const CODING_MIN_INPUT_CHARS = 80_000;
+
+/** The route "default" names: the cheapest listed model that fits a coding
+ *  agent's prompt (defaultPrimary), or null when none does. */
+export function defaultRoute(table) {
+  return defaultPrimary(table, { minInputChars: CODING_MIN_INPUT_CHARS });
+}
+
+// A refusal this package's own payment step made (a cap, an accept it will not
+// sign): every such message starts with the package name or the guard's own.
+const OWN_REFUSAL = /^(?:agent402-model-provider: |spending guard: )/;
+function ownRefusal(e) {
+  for (let x = e, i = 0; x && i < 4; x = x.cause, i++) {
+    const m = String(x?.message || "");
+    const at = m.search(/agent402-model-provider: |spending guard: /);
+    if (at >= 0 && OWN_REFUSAL.test(m.slice(at))) return m.slice(at);
+  }
+  return null;
+}
+
 // Each client wire's own error shapes: mapRefusal turns an upstream refusal
 // that carries an offer into the wire's error; error(type, message) is an
 // error the proxy makes itself (a refused redirect, an unreachable upstream).
-const OPENAI_WIRE = { mapRefusal: refusalAsOpenAIError, error: (type, message) => ({ error: { message, type } }) };
+const OPENAI_WIRE = { mapRefusal: refusalAsOpenAIError, error: (type, message, code) => ({ error: { message, type, ...(code ? { code } : {}) } }) };
 const ANTHROPIC_WIRE = { mapRefusal: refusalAsAnthropicError, error: (type, message) => ({ type: "error", error: { type, message } }) };
+
+const UNCONFIGURED = "No payment method configured. Run `agent402-model-provider start` (it generates a spending wallet on first run and prints the address to fund), set AGENT402_WALLET_KEY, or set AGENT402_CREDITS_KEY to a prepaid credits key.";
+const SIGNER_MISSING = "Refused before any payment: a spending cap is set and the proxy was given a payment fetch without its x402 client, so the cap cannot be enforced on the signed amount. Nothing was paid.";
 
 const json = (res, status, obj, headers = {}) => {
   res.writeHead(status, { "content-type": "application/json; charset=utf-8", ...headers });
@@ -184,13 +238,24 @@ const json = (res, status, obj, headers = {}) => {
  * @param {"metered"|"flat"} [o.pricing]  metered (default): explicit models pay per-request quotes; flat: home tiers
  * @param {(msg:string)=>void} [o.log]
  */
-export async function startProxy({ upstream = DEFAULT_UPSTREAM, creditsKey = null, payFetch = null, fetch: fetchImpl = fetch, port = 0, host = "127.0.0.1", routes = null, pricing = "metered", log = () => {} } = {}) {
+export async function startProxy({ upstream = DEFAULT_UPSTREAM, creditsKey = null, payFetch = null, x402Client = null, maxPerCallUsd = DEFAULT_MAX_PER_CALL_USD, dailyLimitUsd = null, spendFile = null, fetch: fetchImpl = fetch, port = 0, host = "127.0.0.1", routes = null, pricing = "metered", log = () => {} } = {}) {
   upstream = stripTrailingSlashes(upstream);
   pricing = pricing === "flat" ? "flat" : "metered";
   const key = typeof creditsKey === "string" && /^a402_[A-Za-z0-9_-]{16,80}$/.test(creditsKey) ? creditsKey : null;
   const paid = key ? fetchImpl : payFetch;
   const mode = key ? "credits" : payFetch ? "x402" : "unpaid";
+  // Caps on what the wallet signs (x402 only).
+  const caps = { perCallUsd: capValue(maxPerCallUsd), dailyUsd: capValue(dailyLimitUsd) };
+  const signer = x402Client || (payFetch && payFetch.x402Client) || null;
+  const book = createSpendBook({ file: spendFile });
+  let signerMissing = false;
+  if (mode === "x402" && capsSet(caps)) {
+    if (signer) guardSpend(signer, { ...caps, book });
+    else signerMissing = true;
+  }
+  if (signerMissing) log("[agent402-model-provider] a spending cap is set and the payment fetch came without its x402 client, so paid calls are refused before any payment. Pass { x402Client } beside { payFetch }, or set both caps to \"off\".");
   let table = routes || await loadRoutes(upstream, fetchImpl, { pricing });
+  const resolveModel = (id) => (id === DEFAULT_MODEL_ALIAS && !table.has(id) ? defaultRoute(table) : table.get(id)) || null;
   const stats = { requests: 0, forwarded: 0, errors: 0, startedAt: new Date().toISOString() };
 
   // Pays and forwards one call. Streams pass through byte for byte; a refused
@@ -249,26 +314,46 @@ export async function startProxy({ upstream = DEFAULT_UPSTREAM, creditsKey = nul
         return json(res, 403, { error: { message: `Host "${hostName.slice(0, 64)}" is not loopback; refused.`, type: "forbidden" } });
       }
       if (req.method === "GET" && url.pathname === "/health") {
-        return json(res, 200, { ok: true, upstream, mode, pricing, models: table.size, stats });
+        return json(res, 200, { ok: true, upstream, mode, pricing, models: table.size, stats, ...(mode === "x402" ? { caps: { perCallUsd: Number.isFinite(caps.perCallUsd) ? caps.perCallUsd : "off", dailyUsd: Number.isFinite(caps.dailyUsd) ? caps.dailyUsd : "off", signedTodayUsd: book.spentToday(), ...(signerMissing ? { refusing: "x402_client_required" } : {}) } } : {}) });
       }
       if (req.method === "GET" && url.pathname === "/v1/models") {
-        return json(res, 200, { object: "list", data: [...table.values()].filter((r) => !r.stealth).map((r) => ({ id: r.id, object: "model", owned_by: "agent402", agent402: { endpoint: r.endpoint, priceUsd: r.priceUsd, tier: r.tier, metered: !!r.metered } })) });
+        const d = defaultRoute(table);
+        const rows = [...table.values()].filter((r) => !r.stealth).map((r) => ({ id: r.id, object: "model", owned_by: "agent402", agent402: { endpoint: r.endpoint, priceUsd: r.priceUsd, tier: r.tier, metered: !!r.metered } }));
+        if (d) rows.unshift({ id: DEFAULT_MODEL_ALIAS, object: "model", owned_by: "agent402", agent402: { alias: d.id, endpoint: d.endpoint, priceUsd: d.priceUsd, tier: d.tier, metered: !!d.metered } });
+        return json(res, 200, { object: "list", data: rows });
       }
       if (req.method === "POST" && url.pathname === "/v1/chat/completions") {
         const raw = await readBody(req);
         let body;
         try { body = JSON.parse(raw.toString("utf8") || "{}"); } catch { return json(res, 400, { error: { message: "Request body must be JSON", type: "invalid_request_error" } }); }
         const requested = typeof body.model === "string" && body.model.trim() ? body.model.trim().replace(/^agent402\//, "") : AUTO_ID;
-        const route = table.get(requested);
+        const route = resolveModel(requested);
         if (!route) {
-          return json(res, 400, { error: { message: `Unknown model "${requested}". Use "auto" or an id from GET /v1/models (${table.size} available).`, type: "invalid_request_error", code: "model_not_found" } });
+          return json(res, 400, { error: { message: `Unknown model "${requested}". Use "${DEFAULT_MODEL_ALIAS}", "auto" or an id from GET /v1/models (${table.size} available).`, type: "invalid_request_error", code: "model_not_found" } });
         }
         if (!paid) {
-          return json(res, 402, { error: { message: "No payment method configured. Run `agent402-model-provider setup` to generate an x402 wallet, set AGENT402_WALLET_KEY, or set AGENT402_CREDITS_KEY to a prepaid credits key.", type: "payment_required", code: "agent402_unconfigured" }, topup: `${upstream}/credits`, priceUsd: route.priceUsd });
+          return json(res, 402, { error: { message: UNCONFIGURED, type: "payment_required", code: "agent402_unconfigured" }, topup: `${upstream}/credits`, priceUsd: route.priceUsd });
         }
+        if (signerMissing) return json(res, 402, OPENAI_WIRE.error("payment_required", SIGNER_MISSING, "x402_client_required"));
         const outbound = { ...body };
-        if (requested === AUTO_ID) delete outbound.model; else outbound.model = route.id;
+        if (route.id === AUTO_ID) delete outbound.model; else outbound.model = route.id;
         return await forward(req, res, route.endpoint, outbound, {}, OPENAI_WIRE);
+      }
+      if (req.method === "POST" && url.pathname === "/v1/responses") {
+        const raw = await readBody(req);
+        let body;
+        try { body = JSON.parse(raw.toString("utf8") || "{}"); } catch { return json(res, 400, { error: { message: "Request body must be JSON", type: "invalid_request_error" } }); }
+        const requested = typeof body.model === "string" && body.model.trim() ? body.model.trim().replace(/^agent402\//, "") : DEFAULT_MODEL_ALIAS;
+        const route = resolveModel(requested);
+        const path = route && (route.responsesEndpoint || RESPONSES_PATH_BY_TIER[route.tier]);
+        if (!route || !path) {
+          return json(res, 400, { error: { message: `Unknown model "${requested}". Use "${DEFAULT_MODEL_ALIAS}" or an id from GET /v1/models (${table.size} available).`, type: "invalid_request_error", code: "model_not_found" } });
+        }
+        if (!paid) return json(res, 402, { error: { message: UNCONFIGURED, type: "payment_required", code: "agent402_unconfigured" }, topup: `${upstream}/credits`, priceUsd: route.priceUsd });
+        if (signerMissing) return json(res, 402, OPENAI_WIRE.error("payment_required", SIGNER_MISSING, "x402_client_required"));
+        const outbound = { ...body };
+        if (route.id === AUTO_ID) delete outbound.model; else outbound.model = route.id;
+        return await forward(req, res, path, outbound, {}, OPENAI_WIRE);
       }
       if (req.method === "POST" && url.pathname === "/v1/messages") {
         const raw = await readBody(req);
@@ -278,8 +363,9 @@ export async function startProxy({ upstream = DEFAULT_UPSTREAM, creditsKey = nul
           return json(res, 400, { type: "error", error: { type: "invalid_request_error", message: "\"model\" is required (any id from GET /v1/models, or a Claude id such as claude-sonnet-5)" } });
         }
         if (!paid) {
-          return json(res, 402, { type: "error", error: { type: "payment_required", message: "No payment method configured. Set AGENT402_WALLET_KEY to an EVM key holding USDC on Base (or run `agent402-model-provider setup`), or set AGENT402_CREDITS_KEY to a prepaid credits key." } });
+          return json(res, 402, { type: "error", error: { type: "payment_required", message: UNCONFIGURED } });
         }
+        if (signerMissing) return json(res, 402, ANTHROPIC_WIRE.error("payment_required", SIGNER_MISSING));
         const outbound = { ...body, model: body.model.trim().replace(/^agent402\//, "") };
         const extra = {};
         for (const h of ["anthropic-version", "anthropic-beta"]) { const v = req.headers[h]; if (typeof v === "string" && v.length <= 512) extra[h] = v; }
@@ -293,6 +379,10 @@ export async function startProxy({ upstream = DEFAULT_UPSTREAM, creditsKey = nul
       const msg = key ? String(e?.message || e).split(key).join("[redacted]") : String(e?.message || e);
       log(`[agent402-model-provider] ${req.method} ${url.pathname}: ${msg}`);
       const wire = url.pathname === "/v1/messages" ? ANTHROPIC_WIRE : OPENAI_WIRE;
+      // A payment this package refused to sign or send (a cap): a 402 that
+      // says so, never an upstream error. Nothing was paid.
+      const own = ownRefusal(e);
+      if (own && !res.headersSent) return json(res, 402, wire.error("payment_required", `${own.slice(0, 400)}`, "spending_cap"));
       if (!res.headersSent) return json(res, 502, wire.error("upstream_error", `Upstream error: ${msg.slice(0, 200)}`));
       try { res.end(); } catch { /* ignore */ }
     }
@@ -304,6 +394,8 @@ export async function startProxy({ upstream = DEFAULT_UPSTREAM, creditsKey = nul
   log(`[agent402-model-provider] proxy on ${baseUrl}/v1 -> ${upstream} (${mode}, ${pricing} pricing, ${table.size} models)`);
   return {
     baseUrl, port: actualPort, mode, upstream, pricing,
+    caps: { ...caps }, refusingPaid: signerMissing, signedTodayUsd: () => book.spentToday(),
+    defaultModel: () => defaultRoute(table)?.id || null,
     stats: () => ({ ...stats }),
     refreshModels: async () => { table = await loadRoutes(upstream, fetchImpl, { pricing }); return table.size; },
     close: () => new Promise((resolve) => server.close(() => resolve())),

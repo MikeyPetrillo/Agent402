@@ -74,15 +74,59 @@ client at `http://127.0.0.1:8412/v1`. An explicit model rides the metered route
 by default (each request quoted from its body, and settlement never exceeds the
 quote); model `auto` takes the flat routed tier.
 
-**Claude Code and other Anthropic-wire clients** (0.5.0): the proxy also answers
-`POST /v1/messages` and forwards it to the gateway's metered Messages route,
-paid from the same wallet:
+## Coding agents
+
+A coding agent that takes a custom model base URL uses the proxy as its model
+provider (0.9.0). The proxy serves three wires on one loopback port: OpenAI
+chat completions (`POST /v1/chat/completions`), OpenAI Responses
+(`POST /v1/responses`) and Anthropic Messages (`POST /v1/messages`, forwarded
+to the gateway's metered Messages route). The model id `default` names the
+gateway's own default metered model (any id from the proxy's `/v1/models`
+works in its place).
+
+```bash
+mkdir -p ~/agent402 && cd ~/agent402
+npm i agent402-model-provider @x402/fetch @x402/evm viem
+npx agent402-model-provider start
+```
+
+On first run `start` generates a new spending key on this machine and stores it
+with file mode 0600 in your config directory (`~/.config/agent402/wallet.key`;
+`%APPDATA%\agent402` on Windows; `AGENT402_HOME` moves it), then prints the
+wallet's address: send it a small USDC balance on Base. It never asks for an
+existing key (a wallet `setup` made, or `AGENT402_WALLET_KEY`, is used when one
+is present). It then states the spending caps and prints both base URLs.
+
+Setup pages, with each agent's documented config keys:
+[Claude Code](https://agent402.tools/integrations/claude-code),
+[Codex CLI](https://agent402.tools/integrations/codex-cli),
+[Aider](https://agent402.tools/integrations/aider),
+[OpenCode](https://agent402.tools/integrations/opencode). Claude Code, for example:
 
 ```bash
 export ANTHROPIC_BASE_URL=http://127.0.0.1:8412
-export ANTHROPIC_AUTH_TOKEN=unused     # the proxy pays; this value is ignored
-claude --model claude-sonnet-5
+export ANTHROPIC_AUTH_TOKEN=agent402-local   # only has to be set; the proxy reads none and forwards none
+claude
 ```
+
+**Spending caps.** Every payment is held to a per-call cap (default $5) and,
+under `start`, a daily cap (default $10 per UTC day), both checked on the
+amount the wallet signs before the payment leaves the machine. Set them with
+`--max-per-call` and `--daily-limit` (or `AGENT402_MAX_PER_CALL_USD`,
+`AGENT402_DAILY_LIMIT_USD`, or `maxPerCallUsd` and `dailyLimitUsd` in the
+plugin config); `0` or `off` removes one, and a flag that does not parse stops
+`start` before anything runs. A call over a cap is answered with a 402 whose
+`code` is `spending_cap`, and nothing is paid. The day's total is kept in
+`spend.json` beside the wallet (0600) and counts every payment signed, so it
+reads at or above what settles (an `upto` payment counts its ceiling). The
+plugin and `proxy` apply a daily cap only when one is set.
+
+**Library use.** `startProxy({ payFetch })` takes the `x402Client` the payment
+fetch wraps (`resolvePayFetch` attaches it as `payFetch.x402Client`), and the
+caps are enforced on what that client signs. With a cap set (the $5 per-call
+default included) and no client handed over, paid calls are refused with a 402
+whose `code` is `x402_client_required` before any payment, since nothing could
+read what the fetch signs; pass `{ x402Client }` or set both caps to `"off"`.
 
 ## Pay from a wallet instead
 
@@ -160,7 +204,8 @@ error is logged and answered (the 502 body) with the key cut out as
 ## Commands
 
 - `agent402-model-provider setup [--credits-key K | --credits-key - (stdin) | AGENT402_CREDITS_KEY env] [--no-wallet] [--write] [--port N] [--flat]`
-- `agent402-model-provider proxy [--port N] [--upstream URL]`
+- `agent402-model-provider start [--port N] [--max-per-call USD] [--daily-limit USD] [--no-wallet] [--flat]` (first run generates the spending wallet; `--port 0` takes an ephemeral port)
+- `agent402-model-provider proxy [--port N] [--upstream URL] [--max-per-call USD] [--daily-limit USD]`
 - `agent402-model-provider doctor`
 - `agent402-model-provider wallet [--rpc URL]` (address + USDC balance of the wallet the proxy pays from)
 - `agent402-model-provider permit2-approve [--rpc URL]` (one-time USDC approval so the wallet pays actual usage plus the per-request fixed part the quote carries over upto)

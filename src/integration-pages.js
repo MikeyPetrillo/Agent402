@@ -792,19 +792,21 @@ openclaw gateway restart`,
     walletExample: `# ${CREDITS_ON ? `pay by ${creditsPayShort()} instead: buy a credits pack, then` : "already hold a credits key? use it instead of a wallet"}
 AGENT402_CREDITS_KEY=a402_... npx agent402-model-provider setup --write
 
-# no OpenClaw? run the proxy alone and point any OpenAI client at it;
+# a coding agent, or any OpenAI or Anthropic client? run the proxy alone;
 # install it with its wallet peers in one folder and run it from there
 npm i agent402-model-provider @x402/fetch @x402/evm viem
-npx agent402-model-provider setup   # makes a wallet key file (0600) and prints the address to fund with USDC on Base
-npx agent402-model-provider proxy   # http://127.0.0.1:8412/v1, model "auto"`,
+npx agent402-model-provider start   # first run: makes a wallet key file (0600) and prints the address to fund with USDC on Base
+# then http://127.0.0.1:8412/v1 (chat completions, Responses) and http://127.0.0.1:8412 (Messages), model "default"`,
     exposes: [
       "`auto` (routed per prompt) plus every model id from GET /v1/models.",
       "Explicit models go to the metered route by default, where each request is quoted from its body; `--flat` keeps them on flat per-call tiers.",
-      "CLI commands: `setup`, `proxy`, `doctor`, `wallet`, `permit2-approve`.",
+      "Three wires on one loopback proxy: OpenAI chat completions, OpenAI Responses and Anthropic Messages, so a coding agent that takes a custom base URL uses it as its model provider (setup pages: /integrations/claude-code, /integrations/codex-cli, /integrations/aider, /integrations/opencode).",
+      "CLI commands: `start`, `setup`, `proxy`, `doctor`, `wallet`, `permit2-approve`.",
     ],
     payment: [
       `${CREDITS_ON ? "A prepaid credits key" : "A credits key bought earlier"}: metered calls debited at actual usage.`,
       "A wallet: USDC on Base over x402, exact by default; after a one-time `permit2-approve`, the quote becomes a ceiling and the call settles actual usage plus the per-request fixed part the quote carries.",
+      "Spending caps on what the wallet signs: a per-call cap and, with `start`, a daily cap, set with `--max-per-call` and `--daily-limit`; a call over either is refused before the payment leaves the machine.",
       "The proxy answers loopback only and refuses browser-originated requests, so a web page cannot spend the key.",
     ],
     tools: ["v1-chat-metered", "v1-chat", "v1-embeddings", "search", "answer"],

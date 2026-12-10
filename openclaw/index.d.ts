@@ -13,6 +13,8 @@ export interface Agent402PluginConfig {
   creditsKey?: string;
   /** Ceiling on one paid call in USD (default 5); 0 or "off" turns it off. */
   maxPerCallUsd?: number | string;
+  /** Daily cap (UTC day) on the signed total in USD; off unless set (the `start` command defaults it to 10). 0 or "off" turns it off. */
+  dailyLimitUsd?: number | string;
   allowUncappedPayments?: boolean | string;
   baseRpc?: string;
   port?: number;
@@ -46,6 +48,12 @@ export function signedPaymentProblem(paymentPayload: unknown, requirements: Paym
 export const STATE_DIR: () => string;
 export const CREDITS_KEY_FILE: () => string;
 export const WALLET_KEY_FILE: () => string;
+/** The harness-neutral config directory: AGENT402_HOME, else %APPDATA%\agent402 on Windows, else $XDG_CONFIG_HOME/agent402, else ~/.config/agent402. */
+export function CONFIG_DIR(env?: Record<string, string | undefined>, platform?: string): string;
+export const CONFIG_WALLET_KEY_FILE: () => string;
+export const SPEND_FILE: () => string;
+/** Generate a fresh spending key into `file` (0600, never overwriting); null when viem is not installed. */
+export function createWalletFile(file: string): Promise<{ address: string; file: string; created: boolean } | null>;
 export function resolveWalletKey(pluginConfig?: Agent402PluginConfig): string | null;
 export function resolveCreditsKey(pluginConfig?: Agent402PluginConfig): string | null;
 
@@ -58,6 +66,12 @@ export const DEFAULT_MAX_PER_CALL_USD: number;
 export function uncappedAcknowledged(pluginConfig?: Agent402PluginConfig): boolean;
 /** Kept for callers of earlier releases; always false. */
 export const uncappedRefused: () => false;
+/** The daily cap the `start` command applies by default (USD). */
+export const DEFAULT_DAILY_LIMIT_USD: number;
+/** The daily cap in USD: the configured value, else `fallback` (Infinity = off). */
+export function dailyLimitUsd(pluginConfig?: Agent402PluginConfig, fallback?: number): number;
+/** A one-line warning when the configured daily cap does not parse, else null. */
+export function dailyLimitProblem(pluginConfig?: Agent402PluginConfig): string | null;
 /** The per-call ceiling in USD; Infinity when turned off. */
 export function maxPerCallUsd(pluginConfig?: Agent402PluginConfig): number;
 /** A one-line warning when the configured ceiling does not parse, else null. */
@@ -66,7 +80,7 @@ export function maxPerCallProblem(pluginConfig?: Agent402PluginConfig): string |
 export function selectAccept(accepts: PaymentAccept[], opts?: { preferUpto?: boolean; maxUsd?: number; x402Version?: number }): PaymentAccept | undefined;
 export function uptoReady(allowance: unknown): boolean;
 /** An x402-paying fetch for the configured wallet key, or null (no key, or the optional x402 packages are missing). */
-export function resolvePayFetch(pluginConfig?: Agent402PluginConfig, log?: (message: string) => void): Promise<FetchLike | null>;
+export function resolvePayFetch(pluginConfig?: Agent402PluginConfig, log?: (message: string) => void): Promise<(FetchLike & { x402Client: unknown; walletAddress: string }) | null>;
 
 /** The OpenClaw provider registration. */
 export interface Agent402Provider {

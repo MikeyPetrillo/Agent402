@@ -12,6 +12,7 @@
     "src/base-no-gas.js": "2026-11-23",
     "src/blog.js": "2026-12-09",
     "src/changelog.js": "2026-12-09",
+    "src/coding-harness-pages.js": "2026-12-10",
     "src/company.js": "2026-12-09",
     "src/contribute.js": "2026-12-01",
     "src/crawler-page.js": "2026-12-08",
@@ -24,7 +25,7 @@
     "src/how-to-pay.js": "2026-12-09",
     "src/human-reports-page.js": "2026-12-09",
     "src/index-tools-page.js": "2026-12-09",
-    "src/integration-pages.js": "2026-12-09",
+    "src/integration-pages.js": "2026-12-10",
     "src/learn.js": "2026-12-09",
     "src/ledger-catalog.js": "2026-12-09",
     "src/ledger-docs.js": "2026-12-09",
@@ -394,6 +395,7 @@
   "filesFirst": {
     "src/agentcore-page.js": "2026-11-21",
     "src/agentic-finance.js": "2026-08-18",
+    "src/coding-harness-pages.js": "2026-12-10",
     "src/ledger-docs.js": "2026-06-24",
     "src/managed-agents-page.js": "2026-11-24",
     "src/search-landings.js": "2026-11-23",
@@ -580,7 +582,7 @@
     },
     "/integrations/openclaw": {
       "published": "2026-09-24",
-      "modified": "2026-12-07"
+      "modified": "2026-12-10"
     },
     "/integrations/strands": {
       "published": "2026-09-24",

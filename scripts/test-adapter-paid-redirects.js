@@ -54,7 +54,10 @@ try {
     ok(elsewhereSeen.requests === before, `${name}: the other origin got no request`);
   }
 
-  for (const [mode, opts] of [["credits", { creditsKey: "a402_testkey0000000000000000" }], ["x402", { payFetch: (url, init) => fetch(url, init) }]]) {
+  // The x402 case hands over a bare payment fetch, so its caps are off: with a
+  // cap set and no x402 client the proxy refuses before any request
+  // (scripts/test-model-provider-paid.js reads that rule).
+  for (const [mode, opts] of [["credits", { creditsKey: "a402_testkey0000000000000000" }], ["x402", { payFetch: (url, init) => fetch(url, init), maxPerCallUsd: "off" }]]) {
     const p = await startProxy({ upstream: SELLER, port: 0, ...opts });
     try {
       const ask = (model) => fetch(`${p.baseUrl}/v1/chat/completions`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model, messages: [{ role: "user", content: "hi" }] }) });

@@ -21,7 +21,7 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
 // so a package with its own install tree needs no dependencies here.
 const PACKAGES = [
   ["agent402-mcp", "mcp/index.js"],
-  ["agent402-model-provider", "openclaw/index.js"],
+  ["agent402-model-provider", "openclaw/spend.js"],
   ["agent402-action-provider", "adapters/agentkit/index.js"],
   ["agent402-actions-plugin", "adapters/eliza/index.js"],
   ["agent402-structured-tools", "adapters/langchain/index.js"],

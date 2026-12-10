@@ -3,13 +3,19 @@
 //   setup [--credits-key a402_...] [--write]   store the key, print (or merge) the openclaw.json block
 //   proxy [--port N] [--upstream URL]          run the local proxy on its own (no OpenClaw needed;
 //                                              serves the OpenAI wire and Anthropic POST /v1/messages)
+//   start [--port N] [--max-per-call USD] [--daily-limit USD] [--no-wallet]
+//                                              the coding-agent path: on first run generate a
+//                                              spending wallet (0600, in the config directory),
+//                                              print the address to fund and the caps, then run
+//                                              the proxy (OpenAI chat, Responses and Messages wires)
 //   doctor                                     show what is configured and whether the gateway answers
 import { mkdirSync, writeFileSync, readFileSync, existsSync, chmodSync, statSync, realpathSync, renameSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { STATE_DIR, CREDITS_KEY_FILE, WALLET_KEY_FILE, resolveCreditsKey, resolveWalletKey, resolvePayFetch, USDC_BASE, DEFAULT_BASE_RPC, uptoReady } from "./index.js";
-import { startProxy, loadRoutes, DEFAULT_UPSTREAM } from "./proxy.js";
+import { STATE_DIR, CREDITS_KEY_FILE, WALLET_KEY_FILE, CONFIG_WALLET_KEY_FILE, SPEND_FILE, resolveCreditsKey, resolveWalletKey, resolvePayFetch, createWalletFile, maxPerCallUsd, maxPerCallProblem, dailyLimitUsd, dailyLimitProblem, DEFAULT_DAILY_LIMIT_USD, USDC_BASE, DEFAULT_BASE_RPC, uptoReady } from "./index.js";
+import { startProxy, loadRoutes, DEFAULT_UPSTREAM, DEFAULT_MODEL_ALIAS } from "./proxy.js";
+import { capValue } from "./spend.js";
 import { providerModelsConfig, stripTrailingSlashes, defaultPrimary, AUTO_ID, OPENCLAW_MIN_INPUT_CHARS } from "./models.js";
 import { DEFAULT_PORT, PLUGIN_ID, PROVIDER_ID } from "./provider.js";
 
@@ -48,27 +54,32 @@ function mergeInto(target, block, { port = DEFAULT_PORT } = {}) {
 // peer, same as x402 payment itself); returns null when it is not installed so
 // setup can fall back to the card path instead of failing.
 async function generateWallet() {
-  try {
-    const [{ generatePrivateKey, privateKeyToAccount }] = await Promise.all([import("viem/accounts")]);
-    const pk = generatePrivateKey();
-    const account = privateKeyToAccount(pk);
-    mkdirSync(STATE_DIR(), { recursive: true });
-    writeFileSync(WALLET_KEY_FILE(), pk + "\n", { mode: 0o600, flag: "wx" }); // never overwrite an existing key
-    try { chmodSync(WALLET_KEY_FILE(), 0o600); } catch { /* best effort */ }
-    return { address: account.address };
-  } catch (e) {
-    if (e?.code === "EEXIST") { try { return { address: (await import("viem/accounts")).privateKeyToAccount(readFileSync(WALLET_KEY_FILE(), "utf8").trim()).address }; } catch { return null; } }
-    return null;
-  }
+  try { return await createWalletFile(WALLET_KEY_FILE()); } catch { return null; }
 }
+
+// The cap flags, read strictly: a flag that does not parse is an error, so a
+// typo never runs the proxy without the cap its user meant to set.
+function capFlags() {
+  const cfg = {};
+  for (const [flag, key] of [["--max-per-call", "maxPerCallUsd"], ["--daily-limit", "dailyLimitUsd"]]) {
+    if (!has(flag)) continue;
+    const v = opt(flag);
+    try { if (v == null || v.startsWith("--")) throw new TypeError("missing value"); capValue(v); } catch (e) { return { error: `${flag} takes a USD amount, 0 or "off" (${e.message})` }; }
+    cfg[key] = v;
+  }
+  return { cfg };
+}
+const usd = (n) => (Number.isFinite(n) ? `$${n}` : "off");
 
 async function main() {
   if (cmd === "help" || has("--help")) {
-    out("agent402-model-provider setup [--credits-key a402_...|-] [--no-wallet] [--write] [--flat] | proxy [--port N] [--upstream URL] [--flat] | wallet [--rpc URL] | doctor | permit2-approve [--rpc URL]");
+    out("agent402-model-provider setup [--credits-key a402_...|-] [--no-wallet] [--write] [--flat] | start [--port N] [--max-per-call USD] [--daily-limit USD] [--no-wallet] [--flat] | proxy [--port N] [--upstream URL] [--flat] [--max-per-call USD] [--daily-limit USD] | wallet [--rpc URL] | doctor | permit2-approve [--rpc URL]");
     return 0;
   }
   const upstream = stripTrailingSlashes(opt("--upstream") || process.env.AGENT402_UPSTREAM || DEFAULT_UPSTREAM);
-  const port = Number(opt("--port")) || DEFAULT_PORT;
+  // --port 0 asks for an ephemeral port (the proxy prints the one it got).
+  const portOpt = opt("--port");
+  const port = portOpt != null && /^\d{1,5}$/.test(portOpt) && Number(portOpt) <= 65535 && (Number(portOpt) > 0 || cmd === "proxy" || cmd === "start") ? Number(portOpt) : DEFAULT_PORT;
   // Pricing: metered by default (explicit models pay a per-request quote, from
   // $0.001); --flat (or AGENT402_PRICING=flat) keeps every model on its flat tier.
   const pricing = has("--flat") || String(process.env.AGENT402_PRICING || "").toLowerCase() === "flat" ? "flat" : "metered";
@@ -137,11 +148,48 @@ async function main() {
     return 0;
   }
 
-  if (cmd === "proxy") {
+  if (cmd === "proxy" || cmd === "start") {
+    const flags = capFlags();
+    if (flags.error) { console.error(flags.error); return 2; }
+    const cfg = flags.cfg;
+    const log = (m) => console.error(m);
+    for (const problem of [maxPerCallProblem(cfg), dailyLimitProblem(cfg)]) if (problem) log(problem);
     const creditsKey = resolveCreditsKey();
-    const payFetch = creditsKey ? null : await resolvePayFetch({}, (m) => console.error(m));
-    const p = await startProxy({ upstream, creditsKey, payFetch, port, pricing, log: (m) => console.error(m) });
-    out(`${p.baseUrl}/v1 (${p.mode}, ${p.pricing} pricing)`);
+    if (cmd === "start" && !creditsKey && !resolveWalletKey()) {
+      // First run: a fresh spending key made here, never one asked for.
+      if (has("--no-wallet")) {
+        console.error("no payment method: rerun without --no-wallet to generate a spending wallet, or set AGENT402_CREDITS_KEY to a credits key you hold");
+        return 2;
+      }
+      let w = null;
+      try { w = await createWalletFile(CONFIG_WALLET_KEY_FILE()); } catch (e) { console.error(`could not write ${CONFIG_WALLET_KEY_FILE()}: ${e?.message || e}`); return 2; }
+      if (!w) { console.error("generating a wallet needs the wallet packages: npm i agent402-model-provider @x402/fetch @x402/evm viem, then rerun"); return 2; }
+      out("A new spending wallet was generated on this machine for the proxy:");
+      out(`  address: ${w.address}`);
+      out(`  key:     ${w.file} (file mode 0600; the only copy, back it up)`);
+      out(`Fund it with a small USDC balance on Base (eip155:8453); each model call is paid from it over x402.`);
+    }
+    const payFetch = creditsKey ? null : await resolvePayFetch(cfg, log);
+    if (cmd === "start" && !creditsKey && !payFetch) {
+      console.error("the wallet cannot pay yet: install the wallet packages beside this one (npm i agent402-model-provider @x402/fetch @x402/evm viem) and rerun");
+      return 2;
+    }
+    const perCall = maxPerCallUsd(cfg);
+    const daily = dailyLimitUsd(cfg, cmd === "start" ? DEFAULT_DAILY_LIMIT_USD : Infinity);
+    const p = await startProxy({ upstream, creditsKey, payFetch, port, pricing, log, maxPerCallUsd: perCall, dailyLimitUsd: daily, spendFile: Number.isFinite(daily) ? SPEND_FILE() : null });
+    if (p.mode === "x402") {
+      out(`spending cap: ${usd(perCall)} per call and ${usd(daily)} per UTC day, on the amount the wallet signs (today so far: $${p.signedTodayUsd()}). Set them with --max-per-call and --daily-limit (USD; 0 or off removes one).`);
+      if (payFetch.walletAddress) out(`paying from ${payFetch.walletAddress} (USDC on Base)`);
+    }
+    if (cmd === "start") {
+      const d = p.defaultModel();
+      out(`OpenAI-compatible base URL (chat completions and Responses): ${p.baseUrl}/v1`);
+      out(`Anthropic Messages base URL: ${p.baseUrl}`);
+      if (d) out(`model "${DEFAULT_MODEL_ALIAS}" is ${d}; any id from ${p.baseUrl}/v1/models works`);
+      out(`setup for each coding agent: ${upstream}/integrations`);
+    } else {
+      out(`${p.baseUrl}/v1 (${p.mode}, ${p.pricing} pricing)`);
+    }
     await new Promise(() => {}); // run until killed
   }
 
