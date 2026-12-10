@@ -33,7 +33,8 @@ const tools = await agent402Tools();
 // Or, for wallet-required tools (browser, search, memory), supply an
 // x402-wrapped fetch (e.g. @x402/fetch with your funded Base wallet) and the
 // x402Client it wraps, which holds the spending caps to the amount signed.
-// With a cap set (the $5 default) and no x402Client, paid calls are refused:
+// With a cap set (the $5 default) and no x402Client, an x402-only 402 is
+// refused, and an MPP challenge is held to its own amount:
 // const tools = await agent402Tools({ fetch: payFetch, x402Client: payClient });
 
 const { text } = await generateText({
@@ -91,7 +92,7 @@ agent402Tools({
   baseUrl?: string,    // default: "https://agent402.tools"
   fetch?: typeof fetch, // x402-wrapped fetch for wallet-required tools
   fetchImpl?: typeof fetch, // base fetch for unpaid lookups (default: global fetch)
-  x402Client?: x402Client,  // the @x402/core client your fetch wraps, so the caps hold to what it signs (needed while a cap is set)
+  x402Client?: x402Client,  // the @x402/core client your fetch wraps, so the caps hold to what it signs (needed for x402 payments while a cap is set)
   maxPerCallUsd?: number | "off", // ceiling on what one paid call signs (default 5; 0 or "off" turns it off)
   dailyLimitUsd?: number,   // opt-in rolling 24-hour total of what paid calls sign
 })
@@ -117,12 +118,16 @@ signed payload before it is sent. Your `fetch` is still used for a 402 that
 offers nothing your client can sign inside the caps and whose MPP challenges
 fit them.
 
-**With a cap set and no `x402Client`, paid calls are refused.** Your payment
-`fetch` sends its own request and pays what that one asks, which the adapter
-cannot read, so no cap could be enforced on the amount it signs. A paid call
-is refused before any payment is sent, with `reason: "x402-client-required"`
-and a message that says to pass `x402Client`. The default $5 ceiling counts as
-a cap: to pay through your `fetch` alone, turn the caps off
+**With a cap set and no `x402Client`, an MPP challenge is held to its own
+amount and an x402-only 402 is refused.** Your payment `fetch` sends its own
+request and pays what that one asks, which the adapter cannot read. An MPP
+challenge names its amount, so a 402 that carries one (an `mppx` fetch pays
+it) is held to it: the dearest payment option the 402 names must fit the
+caps, one that cannot be priced is refused, and the amount counts against
+them. An x402-only 402 cannot be held to what your `fetch` signs, so it is
+refused before any payment is sent, with `reason: "x402-client-required"` and
+a message that says to pass `x402Client`. The default $5 ceiling counts as a
+cap: to pay through your `fetch` alone, turn the caps off
 (`maxPerCallUsd: "off"` and no `dailyLimitUsd`). A notice saying so is printed
 once per process when such a set of tools is built.
 

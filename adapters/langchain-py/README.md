@@ -55,7 +55,7 @@ the free proof-of-work tier keeps working regardless.
 client; `0` or `"off"` turns it off) and `daily_limit_usd` (opt-in, over a
 rolling 24 hours) hold paid calls through `x402_client`, the x402 SDK client
 your `x402_fetch` signs with, which holds the caps to the amount signed. With a
-cap set and no `x402_client`, paid calls are refused:
+cap set and no `x402_client`, an x402-only 402 is refused:
 
 - **With `x402_client`, the caps bound the amount signed.** The toolkit
   registers a policy on that client that drops every payment option it cannot
@@ -82,12 +82,14 @@ cap set and no `x402_client`, paid calls are refused:
   MPP charge is paid in that call. `x402_fetch` is still used for a 402 that
   offers nothing your client can sign inside the caps and whose MPP challenges
   fit them.
-- **With a cap set and no `x402_client`, paid calls are refused.**
-  `x402_fetch` sends its own request and pays what that one asks, which the
-  toolkit does not read, so no cap could be enforced on the amount it signs. A
-  paid call is refused with `SpendingLimitError` (`reason`
-  `"x402-client-required"`) before any payment is sent, and the message says
-  to pass `x402_client`. The default $5 ceiling counts as a cap. An unpaid 2xx
+- **With a cap set and no `x402_client`, an MPP challenge is held to its own
+  amount and an x402-only 402 is refused.** `x402_fetch` sends its own request
+  and pays what that one asks, which the toolkit does not read. An MPP
+  challenge names its amount, so a 402 that carries one is held to it: the
+  dearest payment option the 402 names must fit the caps, one that cannot be
+  priced is refused, and the amount counts against them. An x402-only 402 is
+  refused with `SpendingLimitError` (`reason` `"x402-client-required"`) before
+  any payment is sent, and the message says to pass `x402_client`. The default $5 ceiling counts as a cap. An unpaid 2xx
   answer (a free-mode server) is still used with nothing paid. A notice saying
   so is printed once per process. With the caps off (`max_per_call_usd=0` or
   `"off"`, and `daily_limit_usd` unset), `x402_fetch` pays what its own 402

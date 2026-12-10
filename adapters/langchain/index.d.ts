@@ -16,8 +16,10 @@ export interface Agent402ToolOptions {
    * Ceiling on what one paid call signs, in USD (default 5; 0, "off" or null
    * turns it off). With `x402Client` (recommended), the caps hold to the
    * amount signed, and every payment the call signs counts toward it. Without
-   * it, a paid call is refused before any payment is sent (a SpendingLimitError
-   * with `reason: "x402-client-required"`); turn the caps off to pay through
+   * it, a 402 that names an MPP challenge is held to that challenge's own
+   * amount (and to every option the 402 names), and an x402-only 402 is
+   * refused before any payment is sent (a SpendingLimitError with
+   * `reason: "x402-client-required"`); turn the caps off to pay through
    * `fetch` alone.
    */
   maxPerCallUsd?: number | string | null;
@@ -62,7 +64,7 @@ export interface SpendingLimitError extends Error {
   spent?: number;
   /** What the call had already signed when a later payment was refused. */
   signedUsd?: number;
-  /** Set when a cap is on and no `x402Client` was passed: the call was refused unpaid. */
+  /** Set when a cap is on, no `x402Client` was passed and the 402 named no MPP challenge: the call was refused unpaid. */
   reason?: "x402-client-required";
 }
 

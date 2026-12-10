@@ -155,11 +155,13 @@ async function solvePow(pow) {
 // payment fetch is not used for such a call, so no MPP charge is paid in it.
 // Every payment a call signs counts, and the ledger keeps one entry per call.
 //
-// With a cap set and no x402Client, a paid call is refused before any payment
-// is sent: the payment fetch sends its own request and pays the 402 that
-// request draws, which nothing here reads, so no cap could be held to what it
-// signs. An unpaid 2xx answer (a free-mode server) is still used. With the caps
-// off, the payment fetch pays as is.
+// With a cap set and no x402Client, the payment fetch sends its own request
+// and pays the 402 that request draws, which nothing here reads. A 402 that
+// names an MPP challenge is held to that challenge's own amount (and to every
+// other option it names: the dearest must fit, and one that cannot be priced
+// is refused); an x402-only 402 is refused before any payment is sent. An
+// unpaid 2xx answer (a free-mode server) is still used. With the caps off, the
+// payment fetch pays as is.
 //
 // With an x402Client, the payment fetch is used only when a 402 offers nothing
 // that client can sign inside the caps but its MPP challenges fit them (and
@@ -380,7 +382,7 @@ let noClientNoticed = false;
 function noClientNotice() {
   if (noClientNoticed) return;
   noClientNoticed = true;
-  console.warn(`[agent402-dev-kit-tools] a spending cap is set and no x402Client was passed, so paid calls are refused before any payment is sent. Pass { x402Client } (the @x402/core client your payment fetch wraps) beside { fetch } so the caps are enforced on the amount signed, or turn the caps off (maxPerCallUsd: "off" and no dailyLimitUsd).`);
+  console.warn(`[agent402-dev-kit-tools] a spending cap is set and no x402Client was passed: a paid call is made only when its 402 names an MPP challenge that fits the caps, and an x402-only 402 is refused before any payment is sent. Pass { x402Client } (the @x402/core client your payment fetch wraps) beside { fetch } so the caps are enforced on the amount signed, or turn the caps off (maxPerCallUsd: "off" and no dailyLimitUsd).`);
 }
 
 // Tempo's dollar tokens (TIP-20, six decimals, the same address on Tempo
@@ -496,16 +498,18 @@ async function read402(res) {
   return { env, q: quoteOf(env?.accepts, version === 1 || version === 2 ? version : undefined) };
 }
 
-/** A capped paid call with no x402Client: refused before any payment is sent.
- *  Nothing here reads what the payment fetch signs, so no cap could hold to
- *  it; the caller is told to pass the client or turn the caps off. */
+/** A capped paid call with no x402Client whose 402 names no MPP challenge:
+ *  refused before any payment is sent. Nothing here reads what the payment
+ *  fetch signs for an x402 accept, so no cap could hold to it; the caller is
+ *  told to pass the client or turn the caps off. */
 function noClientRefusal(slug, spend) {
   const limit = spend.maxPerCall != null ? "maxPerCallUsd" : "dailyLimitUsd";
-  return spendingLimitError(`refusing to pay for "${slug}": a spending cap is set (${limit}) and no x402Client was passed, so the cap cannot be enforced on the amount the payment fetch signs. Nothing was paid. Pass { x402Client } (the @x402/core client your payment fetch wraps) beside { fetch } so the cap is enforced on the signed amount, or turn the caps off (maxPerCallUsd: "off" and no dailyLimitUsd).`, { limit, slug, reason: "x402-client-required" });
+  return spendingLimitError(`refusing to pay for "${slug}": a spending cap is set (${limit}), no x402Client was passed and its 402 names no MPP challenge, so the cap cannot be enforced on the amount the payment fetch signs. Nothing was paid. Pass { x402Client } (the @x402/core client your payment fetch wraps) beside { fetch } so the cap is enforced on the signed amount, or turn the caps off (maxPerCallUsd: "off" and no dailyLimitUsd).`, { limit, slug, reason: "x402-client-required" });
 }
 
-/** A capped paid call whose x402Client has no createPaymentPayload (it signs
- *  inside the payment fetch, under the guard): the 402 the unpaid read drew is
+/** A capped paid call with no x402Client whose 402 names an MPP challenge, or
+ *  one whose x402Client has no createPaymentPayload (it signs inside the
+ *  payment fetch, under the guard) and whose 402 names none: the 402 the unpaid read drew is
  *  priced at its dearest payment option (the payment fetch may sign any of
  *  them), refused when an option cannot be priced or the quote is over what
  *  the caps leave, else counted before the payment fetch runs. */
@@ -655,8 +659,26 @@ async function callTool({ base, slug, params, payFetch, fetchImpl, spend }) {
     const pre = await send({}, fetchImpl, own ? { direct: true } : { unpaid: true });
     if (pre.ok) return pre.json();
     if (pre.status !== 402) throw await responseError(`call "${slug}" failed: HTTP ${pre.status}`, pre);
-    // No x402Client: refused here, before any payment is sent.
-    if (!spend.client) throw noClientRefusal(slug, spend);
+    // No x402Client: the payment fetch pays a 402 nothing here reads. An MPP
+    // challenge names its own amount, so a 402 that carries one is held to it
+    // (and to every other option it names); an x402-only 402 is refused here,
+    // before any payment is sent.
+    const mppHere = mppChallengesOf(pre.headers?.get?.("www-authenticate")).map(mppChallengeUsd);
+    if (!spend.client) {
+      if (!mppHere.length) throw noClientRefusal(slug, spend);
+      return quotedPaidCall({ slug, pre, send, payFetch, spend });
+    }
+    // A client with no createPaymentPayload signs inside the payment fetch,
+    // under the guard. An MPP payment the fetch may make instead is held to
+    // its own challenge amount; an x402-only 402 to its quote.
+    if (!own && mppHere.length) {
+      const limit = spend.maxPerCall != null ? "maxPerCallUsd" : "dailyLimitUsd";
+      if (mppHere.some((u) => u == null)) throw spendingLimitError(`refusing to pay for "${slug}": an MPP challenge its 402 names cannot be priced from a known asset, and a spending cap is set. Nothing was paid.`, { limit, slug });
+      const mppDear = Math.max(...mppHere);
+      const a = allowanceOf(spend);
+      if (mppDear > a.cap + 1e-9) throw spendingLimitError(`refusing to pay for "${slug}": its dearest MPP challenge asks $${mppDear}, over the $${a.cap} that ${a.limit} leaves. Nothing was paid.`, { limit: a.limit, slug, priceUsd: mppDear, spent: a.spent, cap: a.cap });
+      return payThroughFetch({ slug, usd: mppDear, send, payFetch, spend });
+    }
     if (!own) return quotedPaidCall({ slug, pre, send, payFetch, spend });
     // The x402Client pays this very 402. Its MPP challenges matter only when
     // it names nothing that client can sign inside the caps.
