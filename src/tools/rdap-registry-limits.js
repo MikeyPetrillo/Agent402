@@ -20,14 +20,16 @@
 // it (registryCallerReserveMax), counted under EVERY key its call carries
 // (src/dispatch-caller.js admissionCallerOf: its signed key, a credits key or
 // Tempo sender, and its client address, an IPv6 one as its /64; a request that
-// names no caller counts under the one anonymous key). So one caller never
-// spends the whole day for every other buyer. A lookup past a caller's part
+// names no caller counts under the one anonymous key) and under each wider
+// network of that address (networkGroupKeys: an IPv6 /64's /56 and /48, an
+// IPv4 address's /24). So one caller, or one delegation spread over many
+// addresses, never spends the whole day for every other buyer. A lookup past a caller's part
 // answers a retryable 429 (attribution ours, nothing sent, not charged). A
 // call our own code makes outside any request (the in-process key) is no
 // caller and is held to the day alone.
 import { capByCeiling } from "../run-ceiling.js";
 import { CAP_NAMES } from "../upstream-cap-refusals.js";
-import { admissionCallerOf, IN_PROCESS_CALLER } from "../dispatch-caller.js";
+import { admissionCallerOf, IN_PROCESS_CALLER, networkGroupKeys } from "../dispatch-caller.js";
 
 export const PACE_MS = 100;
 export const PACE_MAX_WAIT_MS = 3000;
@@ -85,7 +87,11 @@ export function createRegistryLimits({ paceMs = PACE_MS, dailyMax = () => regist
     if (cur.count >= max) {
       throw Object.assign(new Error(`Lookups to this registry's RDAP service (${host}) reached this service's daily limit, so this one was not sent; retry after 00:00 UTC (in ${retryAfter}s)`), { statusCode: 503, retryAfter, attribution: "ours", registryDailyLimit: true, capRefusal: CAP_NAMES.rdapRegistryDay });
     }
-    const keys = [...new Set((callerOf() || []).filter((k) => typeof k === "string" && k && k !== IN_PROCESS_CALLER))];
+    // Every key the call carries, and the wider networks of its client
+    // address (an IPv6 /64's /56 and /48, an IPv4 address's /24): one
+    // delegation spread over many addresses takes one part of the reserve.
+    const own = (callerOf() || []).filter((k) => typeof k === "string" && k && k !== IN_PROCESS_CALLER);
+    const keys = [...new Set([...own, ...own.flatMap(networkGroupKeys)])];
     // Below the contention point a caller is counted but never refused for
     // its share; past it, each key is held to its part of the reserve.
     const contended = cur.count >= registryContentionPoint(max);

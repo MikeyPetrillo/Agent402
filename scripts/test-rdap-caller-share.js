@@ -3,7 +3,8 @@
 // (src/tools/rdap-registry-limits.js) is shared by whois and
 // domain-availability across callers; below its contention point
 // (CONTENTION_SHARES) nobody is refused for its share, and past it each caller
-// key (its signed key and its client address, an IPv6 one as its /64:
+// key (its signed key and its client address, an IPv6 one as its /64, and
+// that address's wider networks: an IPv6 /56 and /48, an IPv4 /24;
 // src/dispatch-caller.js) takes at most its part of the reserve left and is
 // then answered a 429, while every other caller is served and counted. whois
 // still answers a name the registry does not hold as its uncharged 404.
@@ -57,18 +58,53 @@ ok(CONTENTION_SHARES.contentionAt === 0.8 && registryContentionPoint(1000) === 8
   // One credits key from fresh addresses is one caller.
   for (let k = 0; k < 20; k++) await as(`192.0.2.${k + 1}`, () => lim.admit(H), { creditsKeyId: "k2" });
   ok((await errOf(as("192.0.2.99", () => lim.admit(H), { creditsKeyId: "k2" })))?.statusCode === 429, "one credits key from many addresses is one caller");
-  // IPv6: two addresses of one /64 are one caller; another /64 is not.
+  // IPv6: two addresses of one /64 are one caller; so are the /64s of its
+  // /56 and the /56s of its /48 (networkGroupKeys); another /48 is not.
   for (let k = 0; k < 20; k++) await as(`2001:db8:1:1::${k + 1}`, () => lim.admit(H));
   const same64 = await errOf(as("2001:db8:1:1::ffff", () => lim.admit(H)));
   const other64 = await errOf(as("2001:db8:1:2::1", () => lim.admit(H)));
-  ok(same64?.statusCode === 429 && !other64, `an IPv6 /64 is one caller (${same64?.statusCode}); the next /64 is served (${other64?.statusCode ?? "sent"})`);
+  const other56 = await errOf(as("2001:db8:1:ff00::1", () => lim.admit(H)));
+  const other48 = await errOf(as("2001:db8:2:1::1", () => lim.admit(H)));
+  ok(same64?.statusCode === 429 && other64?.statusCode === 429 && other56?.statusCode === 429 && !other48, `an IPv6 /64 is one caller (${same64?.statusCode}), as are the other /64s of its /56 (${other64?.statusCode}) and the other /56s of its /48 (${other56?.statusCode}); another /48 is served (${other48?.statusCode ?? "sent"})`);
+}
+
+// ---- Snare 2.28.0 (04d): one delegation spread over many addresses takes one part ----
+// Past the contention point a caller's part is counted under its /64, its /56
+// and its /48 (an IPv4 address: itself and its /24), so the /64s of one /56
+// cannot each take a part and spend the day; every other network is served.
+{
+  const lim = createRegistryLimits({ paceMs: 0, dailyMax: 1000 });
+  const part = registryCallerReserveMax(1000);
+  let sent = 0;
+  for (let k = 0; k < 800; k++) if (!(await errOf(as("2001:db8:4400:ab00::1", () => lim.admit(H))))) sent++;
+  ok(sent === 800 && lim._count(H) === registryContentionPoint(1000), `below the contention point one /64 is served for every lookup (${sent})`);
+  const st = {};
+  for (let s = 0; s < 256; s++) {
+    const ip = `2001:db8:4400:ab${s.toString(16).padStart(2, "0")}::1`;
+    for (let k = 0; k < 25; k++) { const e = await errOf(as(ip, () => lim.admit(H))); const c = e ? e.statusCode : 200; st[c] = (st[c] || 0) + 1; if (e) break; }
+  }
+  ok(st[200] === part && st[503] === undefined && lim._count(H) === 800 + part, `the 256 /64s of one /56 take one part of the reserve between them (${JSON.stringify(st)}, day ${lim._count(H)})`);
+  let s48 = 0;
+  for (let i = 1; i < 256; i++) if (!(await errOf(as(`2001:db8:4400:${(i << 8).toString(16)}::1`, () => lim.admit(H))))) s48++;
+  ok(s48 === 0, `the other /56s of its /48 are held to the same part (${s48} sent)`);
+  const v = await errOf(as("198.51.100.9", () => lim.admit(H)));
+  const w = await errOf(as("2001:db8:77:1::5", () => lim.admit(H)));
+  ok(!v && !w && lim._count(H) === 800 + part + 2, `control: an IPv4 caller and another /48 are served (${v?.statusCode ?? "sent"}, ${w?.statusCode ?? "sent"})`);
+  // IPv4: the addresses of one /24 share a part; the next /24 does not.
+  let s24 = 0;
+  for (let k = 1; k <= 40; k++) if (!(await errOf(as(`203.0.113.${k}`, () => lim.admit(H))))) s24++;
+  const next24 = await errOf(as("203.0.114.1", () => lim.admit(H)));
+  ok(s24 === part && !next24, `the addresses of one IPv4 /24 take one part between them (${s24}); the next /24 is served (${next24?.statusCode ?? "sent"})`);
+  // A signed key from a fresh network is its own caller, and still held to its own part.
+  const keyed = await errOf(as("192.0.2.200", () => lim.admit(H), { creditsKeyId: "k9" }));
+  ok(!keyed, `control: a credits key from a fresh network is served (${keyed?.statusCode ?? "sent"})`);
 }
 
 // ---- the day, pacing, our own calls, a lifted day ----
 {
   const day = createRegistryLimits({ paceMs: 0, dailyMax: 10 });
-  for (let k = 0; k < 10; k++) await as(`198.18.0.${k + 1}`, () => day.admit(H));
-  const past = await errOf(as("198.18.1.1", () => day.admit(H)));
+  for (let k = 0; k < 10; k++) await as(`198.18.${k}.1`, () => day.admit(H));
+  const past = await errOf(as("198.19.0.1", () => day.admit(H)));
   ok(past?.statusCode === 503 && past.registryDailyLimit === true, `past the day a fresh caller is answered the day's 503 (${past?.statusCode})`);
   const pl = createRegistryLimits({ paceMs: 50_000, dailyMax: 5 });
   await as("203.0.113.40", () => pl.admit("a.test"));
@@ -117,7 +153,7 @@ ok(CONTENTION_SHARES.contentionAt === 0.8 && registryContentionPoint(1000) === 8
     const v = await post("/api/domain-availability", { domain: "victim-new-brand.com" }, "198.51.100.9");
     const vb = await v.json().catch(() => ({}));
     ok(v.status === 200 && vb.registered === false, `another caller's domain-availability on the same registry is served (${v.status} ${vb.registered})`);
-    const w = await post("/api/whois", { domain: "example.com" }, "198.51.100.10");
+    const w = await post("/api/whois", { domain: "example.com" }, "192.0.2.10");
     const wb = await w.json().catch(() => ({}));
     ok(w.status === 200 && wb.registered === true, `another caller's whois is served (${w.status} ${wb.registered})`);
   } finally { await srv.stop(); }
