@@ -221,6 +221,32 @@ if (haveFfmpeg) {
     open();
     const fin = await Promise.all([...mine, newcomer]);
     ok(fin.every((d) => d?.contentType === "video/mp4"), "the held runs and the newcomer all finish");
+    // Per address, whatever keys it carries: one address with four credits keys
+    // holds READS_PER_CALLER read places, not the pool; two other addresses
+    // (control) are both served; one key from a second address is still one caller.
+    let open2;
+    const wait2 = new Promise((r) => { open2 = r; });
+    K.__setClipReaderForTest(async (url) => { await wait2; return clipsByUrl.get(url); });
+    const keyed = (ip, key, fn) => runAsCallerOf({ ip, headers: {}, cdnUnproven: false, creditsKeyId: key }, fn);
+    const held = [], refused = [];
+    for (let k = 0; k < 4; k++) for (let j = 0; j < 2; j++) {
+      const p = keyed("203.0.113.7", `k${k}aaaaaaaaaaa`, () => runAsRouteCall(() => tool.handler({ clips: tool.discovery.input.clips }))).catch((x) => x);
+      held.push(p);
+    }
+    await new Promise((r) => setTimeout(r, 20));
+    const afterFlood = K.__joinPoolForTest().reading;
+    const sameKeyOtherIp = await keyed("192.0.2.44", "k0aaaaaaaaaaa", () => caught(() => tool.handler({ clips: tool.discovery.input.clips })));
+    const v1 = keyed("198.51.100.9", "victimkey0001", () => runAsRouteCall(() => tool.handler({ clips: tool.discovery.input.clips }))).catch((x) => x);
+    const v2 = keyed("198.51.100.10", "victimkey0002", () => runAsRouteCall(() => tool.handler({ clips: tool.discovery.input.clips }))).catch((x) => x);
+    await new Promise((r) => setTimeout(r, 20));
+    const during2 = K.__joinPoolForTest().reading;
+    open2();
+    const flood = await Promise.all(held);
+    const [r1, r2] = await Promise.all([v1, v2]);
+    for (const f of flood) if (f?.statusCode === 503) refused.push(f);
+    ok(afterFlood === K.READS_PER_CALLER && refused.length === 8 - K.READS_PER_CALLER, `one address with four caller keys holds ${K.READS_PER_CALLER} read places, not the pool (${afterFlood} reading, ${refused.length} answered busy)`);
+    ok(sameKeyOtherIp?.statusCode === 503, `one key already reading ${K.READS_PER_CALLER} runs is answered busy from another address too (${sameKeyOtherIp?.statusCode})`);
+    ok(during2 === K.READS_PER_CALLER + 2 && r1?.contentType === "video/mp4" && r2?.contentType === "video/mp4", `control: two other addresses are both served while that address reads (${during2} reading; ${r1?.statusCode || "200"}, ${r2?.statusCode || "200"})`);
     K.__setClipReaderForTest(async (url) => clipsByUrl.get(url));
   }
 
