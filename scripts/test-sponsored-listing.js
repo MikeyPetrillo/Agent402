@@ -1,0 +1,309 @@
+// Sponsored listings, offline (src/sponsored-listing.js, src/sponsored-switch.js,
+// src/sponsored-listing-copy.js):
+//   - the fee: each redemption draws the list price plus 50%, the fee rounded up
+//     to the micro-dollar;
+//   - a campaign is created only as a sponsored first call paid by card or
+//     credits: every other offer (cash, credit, tokens, a discount) and every
+//     other funding method (crypto, USDC, a wallet) is refused; advertiser
+//     text is held to an allowlist; EU and UK advertisers need a verified VAT
+//     ID; the screening record is required; an unsponsorable tool is refused;
+//   - placement: off means null; on, one labeled row (sponsored: true, label
+//     "Ad", the disclosure naming the sponsor) in its own array, never when the
+//     tool is the organic top pick, on a weak answer, or below the weak floor,
+//     and never once the budget, the daily cap, a pause or the end stops it;
+//   - the redemption is the first-call allowance's own grant: the settle hook
+//     skips it, the body says charged:false and the receipt header is dropped;
+//     a served one draws list + fee from the budget, once per wallet per tool;
+//     one that is not served gives every reservation back; the wallet, service
+//     and advertiser caps; a wallet that called the tool, our own wallet, a
+//     call already holding an allowance grant and a share request take none;
+//   - no cash path: the module imports nothing that pays or refunds anyone;
+//   - every copy function is empty (a page null) with the switch off.
+//
+//   node scripts/test-sponsored-listing.js
+import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { readFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+
+delete process.env.SPONSORED_LISTINGS;
+process.env.ANSWER_SHARE = "on";
+const m = await import("../src/sponsored-listing.js");
+const fca = await import("../src/first-call-allowance.js");
+const copy = await import("../src/sponsored-listing-copy.js");
+const { createJsonDocument } = await import("../src/json-document.js");
+
+let pass = 0, fail = 0;
+const ok = (c, msg) => { if (c) { pass++; console.log(`ok - ${msg}`); } else { fail++; console.error(`FAIL - ${msg}`); } };
+const throwsWith = (fn, re) => { try { fn(); return false; } catch (e) { return e?.statusCode === 400 && re.test(String(e.message)); } };
+const on = () => { process.env.SPONSORED_LISTINGS = "on"; };
+const off = () => { delete process.env.SPONSORED_LISTINGS; };
+
+// 1. The fee.
+{
+  const a = m.redemptionCharge(1000);
+  ok(a.listMicro === 1000 && a.feeMicro === 500 && a.chargeMicro === 1500, "a $0.001 call draws $0.0015: list plus 50%");
+  const b = m.redemptionCharge(1001);
+  ok(b.feeMicro === 501 && b.chargeMicro === 1502, "an odd list rounds the fee up to the micro-dollar");
+  ok(m.redemptionCharge(20_000).chargeMicro === 30_000 && m.FEE_BPS === 5000, "a $0.02 call draws $0.03 (FEE_BPS 5000)");
+  ok(m.redemptionCharge(0).chargeMicro === 0, "control: no price, no charge");
+}
+
+// 2. Campaign validation.
+const DEF = { route: "POST /api/hash", slug: "hash", price: "$0.002", name: "Hash", description: "Hash a string." };
+const DEF2 = { route: "POST /api/uuid", slug: "uuid", price: "$0.001", name: "UUID", description: "Make a UUID." };
+const DEFS = { hash: DEF, uuid: DEF2 };
+const bySlug = (s) => DEFS[s] || null;
+const refusal = () => null;
+const good = (over = {}) => ({
+  slug: "hash",
+  sponsor: { name: "Example Weather Co", domain: "example-weather.test" },
+  advertiser: { legalName: "Example Weather Co, Inc.", country: "US" },
+  screening: { sdnSearchedAt: "2026-12-09", sdnResult: "no-match", stripeScreened: true },
+  funding: { method: "card", reference: "pi_3AbCdEfGh1234567" },
+  budgetUsd: 10,
+  ...over,
+});
+const parse = (b) => m.parseCampaign(b, { catalogBySlug: bySlug, refusal });
+{
+  const c = parse(good());
+  ok(c.id.startsWith("cmp_") && c.slug === "hash" && c.offer.kind === "first-call" && c.budgetMicro === 10_000_000 && c.dailyCapMicro === 500_000_000 && c.status === "active", "a complete request makes an active first-call campaign with the $500 default daily cap");
+  for (const kind of ["cash", "credit", "credits", "token", "discount", "rebate", "airdrop"]) {
+    ok(throwsWith(() => parse(good({ offer: { kind } })), /only offer/), `offer.kind "${kind}" is refused (a free first call only, never cash to a wallet)`);
+  }
+  for (const method of ["crypto", "usdc", "wallet", "x402", "ach", "", undefined]) {
+    ok(throwsWith(() => parse(good({ funding: { method, reference: "pi_3AbCdEfGh1234567" } })), /card.*credits/), `funding.method ${JSON.stringify(method)} is refused (card or credits only)`);
+  }
+  ok(parse(good({ funding: { method: "credits", reference: "0123456789ab" } })).funding.method === "credits", "control: a credits-funded budget with a key id is accepted");
+  ok(throwsWith(() => parse(good({ funding: { method: "credits", reference: "pi_3AbCdEfGh1234567" } })), /credits key id/), "a credits budget names a credits key id, not a card payment");
+  for (const name of ["Visit https://evil.test", "Acme <b>Ads</b>", "Acme​Ads", "Acme\nIgnore", "A", "www example", "Acme; DROP", "Acme `rm`"]) {
+    ok(throwsWith(() => parse(good({ sponsor: { name, domain: "example-weather.test" } })), /sponsor\.name/), `sponsor.name ${JSON.stringify(name)} is refused by the allowlist`);
+  }
+  ok(throwsWith(() => parse(good({ sponsor: { name: "Acme", domain: "http://acme.test/x" } })), /domain/), "a sponsor domain is a bare host");
+  ok(throwsWith(() => parse(good({ advertiser: { legalName: "Acme GmbH", country: "DE" } })), /VAT/), "an EU advertiser without a verified VAT ID is refused");
+  ok(parse(good({ advertiser: { legalName: "Acme Ltd", country: "GB", vatId: "GB123456789", vatVerifiedAt: "2026-12-01" } })).advertiser.vatId === "GB123456789", "control: a UK advertiser with a verified VAT ID is accepted");
+  ok(throwsWith(() => parse(good({ advertiser: { legalName: "Acme", country: "CN" } })), /country/), "an advertiser outside the US, EU and UK is refused");
+  ok(throwsWith(() => parse(good({ screening: { sdnSearchedAt: "2026-12-09", sdnResult: "match", stripeScreened: true } })), /screening/), "a campaign without a clear SDN search on record is refused");
+  ok(throwsWith(() => parse(good({ slug: "nope" })), /slug/), "a slug outside the catalog is refused");
+  ok(throwsWith(() => m.parseCampaign(good(), { catalogBySlug: bySlug, refusal: () => "metered tool" }), /cannot be sponsored/), "a tool the server refuses cannot be sponsored");
+  ok(throwsWith(() => parse(good({ budgetUsd: 0 })), /budgetUsd/) && throwsWith(() => parse(good({ budgetUsd: "1e9" })), /budgetUsd/), "a budget is a dollar amount in range");
+  ok(throwsWith(() => parse(good({ endsAt: "2001-01-01" })), /endsAt/), "an end time in the past is refused");
+}
+
+// 3. sponsorableRefusal reads the money rules.
+{
+  ok(m.sponsorableRefusal({ slug: "x", price: "$0.01", quote: () => 1 }) === "metered tool", "a metered tool is not sponsorable");
+  ok(m.sponsorableRefusal({ slug: "memory-write", category: "memory", price: "$0.01" }) !== null, "an identity-bound tool is not sponsorable");
+  ok(m.sponsorableRefusal({ slug: "tts", price: "$0.01" }, { compute: true }) === "a taxable digital work", "a taxable digital work is not sponsorable");
+  ok(m.sponsorableRefusal({ slug: "hash", price: "$0.002" }, { settleFirst: new Set(["hash"]), compute: true }) === "a settle-first tool", "a settle-first tool is not sponsorable");
+  ok(/data terms/.test(m.sponsorableRefusal({ slug: "zz", price: "$0.01" }) || ""), "a tool whose terms are not cleared is not sponsorable");
+  ok(m.sponsorableRefusal({ slug: "hash", price: "$0.002" }, { compute: true }) === null, "control: a priced pure-CPU tool is sponsorable");
+}
+
+// A store over a memory document.
+const newStore = () => m.createSponsorStore({ doc: createJsonDocument({ name: `sponsored-test-${randomBytes(4).toString("hex")}`, file: null, log: () => {} }) });
+
+// 4. Placement.
+{
+  const store = newStore();
+  const c = parse(good());
+  await store.create(c);
+  const ranking = (q) => (q === "weak" ? [] : [{ slug: "uuid", score: 20, row: { slug: "uuid" } }, { slug: "hash", score: 9, row: { slug: "hash", name: "Hash", price: "$0.002" } }]);
+  const args = (o = {}) => ({ store, query: "make a hash", organicSlugs: ["uuid", "hash"], weak: false, ranking, rowFields: (row) => ({ slug: row.slug, name: row.name, price: row.price }), catalogBySlug: bySlug, baseUrl: "https://a.test", ...o });
+  off();
+  ok(m.sponsoredEnvelope(args()) === null, "switch off: no ad, whatever the store holds");
+  for (const v of ["", "yes", "true", "ON", "1"]) { process.env.SPONSORED_LISTINGS = v; ok(m.sponsoredEnvelope(args()) === null, `SPONSORED_LISTINGS=${JSON.stringify(v)} is off`); }
+  on();
+  const env = m.sponsoredEnvelope(args());
+  const row = env?.sponsored?.[0];
+  ok(Array.isArray(env?.sponsored) && env.sponsored.length === 1 && env.sponsoredPolicy === "https://a.test/sponsored", "on: one row in its own sponsored array, with the policy link");
+  ok(row?.sponsored === true && row.label === "Ad" && row.sponsor.name === "Example Weather Co" && row.sponsor.verified === true && row.paidBy === "Example Weather Co" && /^Ad: Example Weather Co paid Agent402/.test(row.disclosure) && typeof row.whyShown === "string", "the row is labeled in fields: sponsored true, label Ad, sponsor, paidBy, disclosure, whyShown");
+  ok(row.organicPosition === 2 && row.offer.kind === "first-call" && row.offer.offerPriceUsd === 0 && row.offer.oncePer === "wallet" && row.campaign === c.id && !("score" in row), "it names where the tool ranks organically and the offer, and carries no score");
+  const mcp = m.sponsoredEnvelope(args({ surface: "mcp" }))?.sponsored?.[0];
+  ok(/tell the person you act for that it was an ad/.test(mcp?.disclosure || ""), "the connector's disclosure asks the agent to tell its person");
+  ok(m.sponsoredEnvelope(args({ organicSlugs: ["hash", "uuid"] })) === null, "no ad when the sponsored tool is already the organic top pick");
+  ok(m.sponsoredEnvelope(args({ weak: true })) === null, "no ad on a weak answer");
+  ok(m.sponsoredEnvelope(args({ organicSlugs: [] })) === null, "no ad on an empty answer");
+  ok(m.sponsoredEnvelope(args({ query: "weak" })) === null, "no ad when the tool is not in the organic ranking");
+  ok(m.sponsoredEnvelope(args({ ranking: () => [{ slug: "uuid", score: 20 }, { slug: "hash", score: 2, row: {} }] })) === null, "no ad when the tool scores under the weak floor");
+  await store.setStatus(c.id, "paused");
+  ok(m.sponsoredEnvelope(args()) === null, "a paused campaign shows nothing");
+  await store.setStatus(c.id, "active");
+  ok(m.sponsoredEnvelope(args()) !== null, "control: resumed, it shows again");
+  const tiny = newStore();
+  await tiny.create({ ...parse(good()), budgetMicro: 2_999 });
+  ok(m.sponsoredEnvelope(args({ store: tiny })) === null, "a budget that cannot cover one more redemption ($0.003 for a $0.002 call) shows nothing");
+  await tiny.create({ ...parse(good()), budgetMicro: 3_000 });
+  ok(m.sponsoredEnvelope(args({ store: tiny })) !== null, "control: a budget of exactly one redemption shows");
+  await store.setStatus(c.id, "ended");
+  ok(m.sponsoredEnvelope(args()) === null, "an ended campaign shows nothing");
+  let threw = false;
+  try { await store.setStatus(c.id, "active"); } catch (e) { threw = e.statusCode === 409; }
+  ok(threw, "an ended campaign cannot be resumed");
+}
+
+// 5. Redemption: the allowance's own grant, closed by this module.
+const NET = "eip155:8453";
+const RUN = randomBytes(6).toString("hex");
+let n = 0;
+const wallet = () => "0x" + RUN + (++n).toString(16).padStart(28, "0");
+function payment(from) {
+  const accepted = { scheme: "exact", network: NET, amount: "2000", asset: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", payTo: "0x000000000000000000000000000000000000dead", maxTimeoutSeconds: 60 };
+  const payload = { x402Version: 2, accepted, payload: { signature: "0x" + "11".repeat(65), authorization: { from, to: accepted.payTo, value: "2000", validAfter: "0", validBefore: "9999999999", nonce: "0x" + randomBytes(32).toString("hex") } } };
+  return { payload, header: Buffer.from(JSON.stringify(payload)).toString("base64"), accepted };
+}
+function fakeCall(pay, body = {}) {
+  const headers = { "payment-signature": pay.header };
+  const res = {
+    statusCode: 200, sent: null, hdrs: {},
+    setHeader(k, v) { this.hdrs[String(k).toLowerCase()] = v; return this; },
+    getHeader(k) { return this.hdrs[String(k).toLowerCase()]; },
+    json(b) { this.sent = b; return this; },
+  };
+  const req = { headers, header: (k) => headers[String(k).toLowerCase()], body, method: "POST", path: "/api/hash", res };
+  return { req, res };
+}
+const ctxOf = (pay) => ({ paymentPayload: pay.payload, requirements: pay.accepted });
+{
+  on();
+  const store = newStore();
+  const c = await store.create({ ...parse(good()), budgetMicro: 4_500 }); // three $0.0015 redemptions of a $0.001... here $0.003 each: one and a half
+  const claim = (req, res, o = {}) => m.claimSponsoredFirstCall(req, res, DEF, { store, calledBefore: () => false, readBalance: async () => 10n ** 12n, ...o });
+  // A served call.
+  const w1 = wallet();
+  const p1 = payment(w1); const a1 = fakeCall(p1, { input: "x" });
+  const g = await claim(a1.req, a1.res);
+  ok(g?.granted === true && g.kind === "sponsored", "a new wallet's paid call to the sponsored tool is held as a sponsored first call");
+  a1.res.json({ hash: "abc" });
+  ok(a1.res.sent?.sponsoredOffer?.charged === false && a1.res.sent.sponsoredOffer.label === "Ad" && a1.res.sent.sponsoredOffer.campaign === c.id && a1.res.sent.hash === "abc", "its body keeps the tool's answer and says charged:false, labeled Ad");
+  const d = fca.allowanceSettleDecision(ctxOf(p1));
+  ok(d?.skip === true && d.result.transaction === "" && d.result.success === true, "the allowance's settle hook skips it: nothing is settled, no transaction");
+  ok(a1.res.getHeader("x-agent402-offer") === "sponsored-first-call" && a1.res.getHeader("x-agent402-allowance") === "first-call", "the answer carries the offer header beside the allowance header");
+  a1.res.setHeader("PAYMENT-RESPONSE", "x");
+  ok(a1.res.getHeader("payment-response") === undefined, "no receipt header on a served sponsored call");
+  ok(await fca.finishFirstCallAllowance(a1.req) === false, "the allowance's own finish leaves a sponsored grant to this module");
+  await m.finishSponsoredFirstCall(a1.req, { store });
+  const after = store.snapshot().campaigns[c.id];
+  ok(after.committedMicro === 3_000 && after.heldMicro === 0 && after.redemptions === 1, `the served redemption draws list + 50% from the budget (${after.committedMicro} micro-dollars for a $0.002 call)`);
+  const hist = Object.values(after.history)[0];
+  ok(hist?.redemptions === 1 && hist.listMicro === 2_000 && hist.feeMicro === 1_000 && hist.chargeMicro === 3_000, "the day's history splits the charge into list and fee");
+  ok(fca._allowanceClaimsHeld() === 0, "the payment holds nothing once closed");
+  // Once per wallet per tool.
+  const a1b = fakeCall(payment(w1), { input: "y" });
+  ok(await claim(a1b.req, a1b.res) === null, "the same wallet never redeems twice on the tool");
+  // The budget left ($0.0015) cannot cover another: the call is paid as usual.
+  const a2 = fakeCall(payment(wallet()), { input: "x" });
+  ok(await claim(a2.req, a2.res) === null && fca.allowanceSettleDecision(ctxOf(payment(wallet()))) === undefined, "a budget that cannot cover one more redemption grants nothing; the call settles as usual");
+}
+{
+  on();
+  const store = newStore();
+  const c = await store.create(parse(good()));
+  const claim = (req, res, o = {}) => m.claimSponsoredFirstCall(req, res, DEF, { store, calledBefore: () => false, readBalance: async () => 10n ** 12n, ...o });
+  // Not served: everything given back.
+  const pf = payment(wallet()); const f = fakeCall(pf, { input: "x" });
+  await claim(f.req, f.res);
+  ok(store.snapshot().campaigns[c.id].heldMicro === 3_000, "a claim reserves list + fee");
+  f.res.statusCode = 502;
+  ok(fca.allowanceSettleDecision(ctxOf(pf)) === undefined, "a failed call is not skipped (a 4xx/5xx is never settled anyway)");
+  await m.finishSponsoredFirstCall(f.req, { store });
+  const s1 = store.snapshot();
+  ok(s1.campaigns[c.id].heldMicro === 0 && s1.campaigns[c.id].committedMicro === 0 && Object.keys(s1.holds).length === 0 && Object.values(s1.days)[0].service === 0, "a call that is not served gives the reservation and the counters back");
+  const again = fakeCall(payment(pf.payload.payload.authorization.from), { input: "x" });
+  ok((await claim(again.req, again.res))?.granted === true, "control: that wallet can still redeem after a failed call");
+  await m.finishSponsoredFirstCall(again.req, { store });
+  // Who takes none.
+  const t = fakeCall(payment(wallet()), { input: "x" });
+  ok(await claim(t.req, t.res, { calledBefore: () => true }) === null, "a wallet that called the tool before takes none (new users only)");
+  const t2 = fakeCall(payment(wallet()), { input: "x" });
+  ok(await claim(t2.req, t2.res, { calledBefore: () => { throw new Error("ledger"); } }) === null, "an unreadable ledger reads as called before");
+  const t3 = fakeCall(payment(wallet()), { input: "x" });
+  ok(await claim(t3.req, t3.res, { readBalance: async () => 1n }) === null && store.snapshot().campaigns[c.id].heldMicro === 0, "a wallet that cannot cover the call takes none, and the claim is given back");
+  const t4 = fakeCall(payment(wallet()), { input: "x" });
+  ok(await claim(t4.req, t4.res, { synthetic: true }) === null, "our own traffic takes none");
+  const t5 = fakeCall(payment(wallet()), { input: "x", share: true });
+  ok(await claim(t5.req, t5.res) === null, "a call asking for a share link takes none");
+  const t6 = fakeCall(payment(wallet()), { input: "x" });
+  Object.defineProperty(t6.req, "__a402Allowance", { value: { granted: true, state: "claimed" }, writable: true, configurable: true });
+  ok(await claim(t6.req, t6.res) === null, "a call holding a first-call allowance grant takes no second free grant");
+  const t7 = fakeCall(payment(wallet()), { input: "x" });
+  t7.req.headers["payment-signature"] = undefined;
+  ok(await claim(t7.req, t7.res) === null, "a call with no plain x402 EVM payment takes none");
+  const excluded = wallet();
+  const ex = newStore();
+  await ex.create(parse(good({ excludedWallets: [excluded] })));
+  const t8 = fakeCall(payment(excluded), { input: "x" });
+  ok(await m.claimSponsoredFirstCall(t8.req, t8.res, DEF, { store: ex, calledBefore: () => false, readBalance: async () => 10n ** 12n }) === null, "the sponsor's own declared wallet takes none");
+  off();
+  const t9 = fakeCall(payment(wallet()), { input: "x" });
+  ok(await claim(t9.req, t9.res) === null, "switch off: no call is claimed");
+  on();
+}
+// Caps: a wallet's 20 a day across offers, the service's 500 a day, the advertiser's daily cap.
+{
+  on();
+  const store = newStore();
+  const now = Date.parse("2026-12-10T12:00:00Z");
+  const w = wallet();
+  const slugs = [];
+  for (let i = 0; i < 21; i++) {
+    const slug = `tool-${i}`;
+    slugs.push(slug);
+    await store.create({ ...parse(good()), slug, id: `cmp_${String(i).padStart(12, "0")}` });
+  }
+  let granted = 0;
+  for (const slug of slugs) { const r = await store.claim({ slug, payer: w, listMicro: 1_000, now }); if (r.hold) granted++; }
+  ok(granted === m.WALLET_DAILY_MAX, `one wallet takes at most ${m.WALLET_DAILY_MAX} sponsored first calls a day across offers (${granted})`);
+  const r21 = await store.claim({ slug: "tool-20", payer: w, listMicro: 1_000, now: now + 86_400_000 });
+  ok(Boolean(r21.hold), "control: the next UTC day it takes one again");
+  const svc = newStore();
+  await svc.create({ ...parse(good()), slug: "s" });
+  await svc.create({ ...parse(good()), slug: "s", id: "cmp_aaaaaaaaaaaa" });
+  // Seed the day at the service cap through the store's own claims.
+  for (let i = 0; i < m.SERVICE_DAILY_MAX; i++) await svc.claim({ slug: i % 2 ? "s" : "s", payer: `0x${String(i).padStart(40, "0")}`, listMicro: 1, now });
+  const over = await svc.claim({ slug: "s", payer: wallet(), listMicro: 1, now });
+  ok(over.reason === "service cap", `the service grants at most ${m.SERVICE_DAILY_MAX} sponsored first calls a day`);
+  const adv = newStore();
+  await adv.create({ ...parse(good({ dailyCapUsd: 0.005 + 1 })), dailyCapMicro: 4_500 }); // 1.5 redemptions of $0.003
+  const ra = await adv.claim({ slug: "hash", payer: wallet(), listMicro: 2_000, now });
+  const rb = await adv.claim({ slug: "hash", payer: wallet(), listMicro: 2_000, now });
+  ok(Boolean(ra.hold) && rb.reason === "no campaign", "an advertiser spends at most its daily cap; past it the call is paid as usual");
+  const rc = await adv.claim({ slug: "hash", payer: wallet(), listMicro: 2_000, now: now + 86_400_000 });
+  ok(Boolean(rc.hold), "control: its cap opens again the next UTC day");
+  // A stale hold (a process that died) is given back by the next claim.
+  const st = newStore();
+  const sc = await st.create(parse(good()));
+  const h = await st.claim({ slug: "hash", payer: wallet(), listMicro: 2_000, now });
+  ok(st.snapshot().campaigns[sc.id].heldMicro === 3_000, "a claim holds its charge");
+  await st.claim({ slug: "hash", payer: wallet(), listMicro: 2_000, now: now + m.CLAIM_TTL_MS + 1 });
+  ok(!Object.hasOwn(st.snapshot().holds, h.hold.id), "a claim older than the claim window is given back by the next claim");
+}
+
+// 6. No cash path: the module reaches nothing that pays, refunds or credits anyone.
+{
+  const src = readFileSync(new URL("../src/sponsored-listing.js", import.meta.url), "utf8");
+  const imports = [...src.matchAll(/^import [^;]*? from "([^"]+)";/gm)].map((x) => x[1]);
+  const allowed = new Set(["node:crypto", "./json-document.js", "./state-db.js", "./first-call-allowance.js", "./hangup-forgiveness.js", "./composite-spend-guard.js", "./slow-routes.js", "./async-jobs.js", "./inflight-cover.js", "./loop-deadline.js", "./handler-input.js", "./nc-sales-tax.js", "./resale-terms.js", "./price-usd.js", "./sponsored-switch.js"]);
+  const extra = imports.filter((i) => !allowed.has(i));
+  ok(imports.length > 5 && extra.length === 0, `the module imports only the stores, the grant and the read-only rules (no buyer, refund, credits or transfer module)${extra.length ? `: ${extra.join(", ")}` : ""}`);
+  const code = src.replace(/^\s*\/\/.*$/gm, "").replace(/`(?:[^`\\]|\\.)*`|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, '""');
+  ok(!/\b(?:sendTransaction|transfer|refund\w*|creditBalance|topUp|payout)\s*\(/i.test(code), "its code calls no transfer, refund, credit or payout function");
+  ok(m.FUNDING_METHODS.join(",") === "card,credits" && m.OFFER_KIND === "first-call", "card and credits are the only funding methods, a first call the only offer");
+}
+
+// 7. Copy reads the switch.
+{
+  off();
+  ok(copy.sponsoredToolSentence() === "" && copy.sponsoredLlmsParagraph("https://a.test") === "" && copy.sponsoredTermsItem() === "" && copy.sponsoredPrivacyItem() === "" && copy.sponsoredPolicyPage("https://a.test") === null && copy.advertisingTermsPage("https://a.test") === null, "switch off: every copy function is empty and both pages are null");
+  ok(copy.withSponsoredDate("x last updated 2026-01-01.") === "x last updated 2026-01-01.", "switch off: a legal page keeps its own date");
+  on();
+  ok(/sponsored: false/.test(copy.sponsoredToolSentence()) && /sponsored=off/.test(copy.sponsoredLlmsParagraph("https://a.test")) && /advertising-terms/.test(copy.sponsoredTermsItem()) && /never displace the best match/.test(copy.sponsoredTermsItem()) && /wallet address/.test(copy.sponsoredPrivacyItem()), "switch on: the tool sentence, the llms paragraph, the /terms ranking item and the /privacy item");
+  const page = copy.sponsoredPolicyPage("https://a.test");
+  ok(/Ads in tool search/.test(page) && /id="offers"/.test(page) && /sponsored=off/.test(page) && !/—/.test(page), "switch on: /sponsored explains labels, offers and the opt-out, with no em dash");
+  const terms = copy.advertisingTermsPage("https://a.test");
+  ok(/We do not accept crypto payments/.test(terms) && /never pay money or tokens to a buyer/.test(terms) && !/—/.test(terms), "switch on: /advertising-terms states card or credits only and no payment to buyers");
+  ok(copy.withSponsoredDate("x last updated 2026-01-01.", { today: "2026-12-31" }) === `x last updated ${copy.SPONSORED_TERMS_DATE}.`, "switch on: a legal page prints the later of its date and the sponsored text's");
+  off();
+}
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

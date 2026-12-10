@@ -22,6 +22,7 @@ import { refundClauseText } from "./refund-terms.js";
 import { lightningAnyEnabled } from "./lightning-config.js";
 import { cashcatAcceptOn, CASHCAT_REFUND_TERMS } from "./cashcat-accept.js";
 import { upstreamKeyTermsItem, withUpstreamKeyDate } from "./upstream-key.js";
+import { sponsoredTermsItem, withSponsoredDate } from "./sponsored-listing-copy.js";
 import { CONFORMANCE_PATH } from "./conformance-path.js";
 import { connectorWires } from "./connector-pay.js";
 import { COMPANY_PHONE } from "./company.js";
@@ -209,7 +210,7 @@ If you do not agree to these terms, do not use the service.</p>
   <li>Don't use the service to create malware or exploits for unauthorized use, to defraud, phish, spam, or deceive, or to process other people's personal data unlawfully.</li>
   <li><b>High-risk use is prohibited:</b> the service is not designed for, and must not be relied on in, any context where failure or inaccuracy could lead to death, personal injury, or severe damage - including medical treatment, life-safety systems, and operation of critical infrastructure.</li>
   <li><b>Sanctions and export controls:</b> don't use or export the service or its outputs in violation of U.S. sanctions or U.S. export control laws (the Export Administration Regulations), including for a prohibited end use or by a prohibited end user. We screen the paying wallets on our crypto rails against U.S. sanctions lists.${sanctionsGeoBlockEnabled() ? ` ${esc(refusedRegionsText())}` : ""}</li>
-${upstreamKeyTermsItem()}  <li>You are responsible for the inputs you send and how you use the outputs.</li>
+${upstreamKeyTermsItem()}${sponsoredTermsItem()}  <li>You are responsible for the inputs you send and how you use the outputs.</li>
 </ul>
 
 <h2 id="generated-content">Generated content</h2>
@@ -491,5 +492,5 @@ ${ledgerFooterCompact()}`;
   ]);
   const page = body.replace("<!--lg-top-->", `${summary}\n${legalJumpList(body)}`);
 
-  return ledgerShell({ title, description, canonical, baseUrl, activePath: "/terms", extraCss: extraCss + LEGAL_SUMMARY_CSS, body: withUpstreamKeyDate(withPublicIndexDate(withCreditsSalesDate(page))) });
+  return ledgerShell({ title, description, canonical, baseUrl, activePath: "/terms", extraCss: extraCss + LEGAL_SUMMARY_CSS, body: withSponsoredDate(withUpstreamKeyDate(withPublicIndexDate(withCreditsSalesDate(page)))) });
 }

@@ -707,7 +707,9 @@ import { meteredSkip } from "./metered-slugs.js";
 import { runSelfCheck, createSelfCheckRoute } from "./selfcheck.js";
 import { installEgressMeter, egressReport, setEgressOutcomeObserver } from "./egress-meter.js";
 import { acpFeed, acpManifest } from "./acp.js";
-import { findTools, findRelatedSellers, markWeakMatches, markMissRows } from "./find.js";
+import { findTools, findRelatedSellers, markWeakMatches, markMissRows, FIND_TOP_MAX } from "./find.js";
+import { sponsoredListingsEnabled, createSponsorStore, sponsoredEnvelope, sponsoredOptOut, sponsorableRefusal, parseCampaign, claimSponsoredFirstCall, finishSponsoredFirstCall, sponsoredReport, SPONSORED_POLICY_PATH, ADVERTISING_TERMS_PATH } from "./sponsored-listing.js";
+import { sponsoredPolicyPage, advertisingTermsPage } from "./sponsored-listing-copy.js";
 import { windowOf as payerOriginWindow, ourPayers, splitSalesByOrigin, MAX_DAYS as PAYER_ORIGIN_MAX_DAYS } from "./payer-origin.js";
 import { ownWalletMatch } from "./own-wallets.js";
 import { isRouterCallSlug, recordRouterCall, routerCallStore, routerCallsReport, windowOf as routerCallsWindow, MAX_DAYS as ROUTER_CALLS_MAX_DAYS } from "./router-calls.js";
@@ -1090,7 +1092,7 @@ import { spend as sharedSpend, refund as sharedRefund, sharedLimitEnabled } from
 import { x402SalesWindow, operatorSalesByToolAsync, operatorSalesByWalletAsync } from "./sales-ledger.js";
 import { createCardReversalHooks } from "./card-reversal-hooks.js";
 import { isOwnCreditsKey } from "./own-sales.js";
-import { topExternalPayersAsync, payerPaidDays, externalReturnRateAsync, answerDigestWindow, recordSale, relabelCreditsTax, externalSalesForSlugs, salesSummary, salesSummaryAsync, salesBySourceAsync, externalByNetwork, externalByNetworkAsync, salesLedgerReady, externalTempoPayments, lightningSales, lightningDailyRevenue, mppSales, cardSales, markCardChargeReversed, markCardDisputeClosed, decideSales, SWEEP_DISTINCT_TOOLS_PER_DAY, mppTxHashes, txFromPaymentResponse, tempoDailyRevenue, tempoDailyRecordingSince, proofFeed, externalDailyRevenue, feedbackByTool, badFeedback, mppLedgerRows, mppAgentsWeekly, mppAgentsThisWeek as mppAgentsThisWeekCount, salesLedgerFlush, salesCohorts, returningBuyersAsync, funnelLedgerAsync, FUNNEL_MAX_DAYS, payerHasPaidSale, salesLedgerLoaded, firstPaidSaleAfterAsync, scoreboardLedgerAsync, buyerScorecardAsync, firstRecordedTs, amendPrivateRailSaleNet, privateRailSaleCount, payerHasPrivateRailSale, privateRailSlugWindow, saleRepeatStats, salesLedgerFilePath, markAwsSalesInternal, awsMarkRequestOf, awsSalesPage } from "./sales-ledger.js";
+import { topExternalPayersAsync, payerPaidDays, externalReturnRateAsync, answerDigestWindow, recordSale, relabelCreditsTax, externalSalesForSlugs, salesSummary, salesSummaryAsync, salesBySourceAsync, externalByNetwork, externalByNetworkAsync, salesLedgerReady, externalTempoPayments, lightningSales, lightningDailyRevenue, mppSales, cardSales, markCardChargeReversed, markCardDisputeClosed, decideSales, SWEEP_DISTINCT_TOOLS_PER_DAY, mppTxHashes, txFromPaymentResponse, tempoDailyRevenue, tempoDailyRecordingSince, proofFeed, externalDailyRevenue, feedbackByTool, badFeedback, mppLedgerRows, mppAgentsWeekly, mppAgentsThisWeek as mppAgentsThisWeekCount, salesLedgerFlush, salesCohorts, returningBuyersAsync, funnelLedgerAsync, FUNNEL_MAX_DAYS, payerHasPaidSale, salesLedgerLoaded, firstPaidSaleAfterAsync, scoreboardLedgerAsync, buyerScorecardAsync, firstRecordedTs, amendPrivateRailSaleNet, privateRailSaleCount, payerHasPrivateRailSale, privateRailSlugWindow, saleRepeatStats, salesLedgerFilePath, markAwsSalesInternal, awsMarkRequestOf, awsSalesPage, payerSalesOfTool } from "./sales-ledger.js";
 import { correctServerLedger, summaryOf as saleRepeatsSummary } from "./sale-repeats-correction.js";
 import { createScorecard, scorecardBody, scorecardPage, sampleOk as scorecardSampleOk, scorecardNetworkKey, SCORECARD_MONTHS, SCORECARD_MIN_GROUP, SCORECARD_SAMPLES, scorecardPublishesTx } from "./scorecard.js";
 import { reconcileSettlements } from "./settlement-reconcile.js";
@@ -7029,6 +7031,46 @@ app.post("/__operator/seller-funding", express.json(), async (req, res) => {
   if (r.changed) dispatchEvidenceCache = null;
   res.set("Cache-Control", "no-store").json({ ok: true, wallet: r.wallet, cleared: r.listed, source: r.source ?? null, changed: r.changed });
 });
+// Sponsored listings (src/sponsored-listing.js): the operator creates, pauses,
+// resumes and ends a campaign, and reads every campaign's figures here only.
+// Campaigns can be staged with the switch off; nothing shows until it is on.
+app.get("/__operator/sponsored.json", async (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  res.set("Cache-Control", "no-store");
+  try { await sponsorStoreOf().refresh(); } catch (e) { return res.status(503).json({ error: redactSecrets(String(e?.message || e)).slice(0, 200) }); }
+  res.json(sponsoredReport(sponsorStoreOf()));
+});
+app.post("/__operator/sponsored/create", express.json({ limit: "8kb" }), async (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  res.set("Cache-Control", "no-store");
+  try {
+    const c = parseCampaign(req.body, { catalogBySlug: sponsorDefOf, refusal: sponsorRefusal });
+    await sponsorStoreOf().create(c);
+    res.json({ ok: true, id: c.id, slug: c.slug, status: c.status, switchOn: sponsoredListingsEnabled() });
+  } catch (e) { res.status(e?.statusCode || 400).json({ error: redactSecrets(String(e?.message || e)).slice(0, 300) }); }
+});
+// {"id", "paused": true|false}
+app.post("/__operator/sponsored/pause", express.json({ limit: "2kb" }), async (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  res.set("Cache-Control", "no-store");
+  const id = typeof req.body?.id === "string" ? req.body.id : "";
+  if (!/^cmp_[0-9a-f]{12}$/.test(id) || typeof req.body?.paused !== "boolean") return res.status(400).json({ error: 'pass {"id": "cmp_...", "paused": true|false}' });
+  try { const c = await sponsorStoreOf().setStatus(id, req.body.paused ? "paused" : "active"); res.json({ ok: true, id, status: c.status }); }
+  catch (e) { res.status(e?.statusCode || 503).json({ error: redactSecrets(String(e?.message || e)).slice(0, 200) }); }
+});
+// {"id"}: final. The unspent budget is named on the report, to refund to the card or credits balance that paid it.
+app.post("/__operator/sponsored/end", express.json({ limit: "2kb" }), async (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  res.set("Cache-Control", "no-store");
+  const id = typeof req.body?.id === "string" ? req.body.id : "";
+  if (!/^cmp_[0-9a-f]{12}$/.test(id)) return res.status(400).json({ error: 'pass {"id": "cmp_..."}' });
+  try { const c = await sponsorStoreOf().setStatus(id, "ended"); res.json({ ok: true, id, status: c.status }); }
+  catch (e) { res.status(e?.statusCode || 503).json({ error: redactSecrets(String(e?.message || e)).slice(0, 200) }); }
+});
+// The buyer-facing page about ads and the advertiser terms: served only while
+// the switch is on (otherwise the ordinary 404).
+app.get(SPONSORED_POLICY_PATH, (req, res, next) => { const html = sponsoredPolicyPage(BASE_URL); return html ? htmlCache(res, 300, 900).send(html) : next(); });
+app.get(ADVERTISING_TERMS_PATH, (req, res, next) => { const html = advertisingTermsPage(BASE_URL); return html ? htmlCache(res, 300, 900).send(html) : next(); });
 // @inline src/server/operator-index.js
 registerOperatorIndex(app, { BASE_URL, operatorAuthed, operatorDossier, operatorHeavyLimited, operatorLedgerLimited, operatorNotFound, creditsStore: () => _credits, creditsJobs: () => creditsJobs });
 // Lightning refunds in sats on the buyer's claim (src/lightning-refunds.js).
@@ -7785,6 +7827,70 @@ const withRouteAnswerNote = (req, res, source) => {
   const orig = res.json.bind(res);
   res.json = (body) => { try { if (res.statusCode === 200) noteRouteAnswer(clientIp(req), body, Date.now(), { source, synthetic: isSyntheticRequest(req) }); } catch { /* telemetry never breaks a search */ } return orig(body); };
 };
+// Sponsored listings (src/sponsored-listing.js), off unless
+// SPONSORED_LISTINGS=on: one labeled ad row in its own `sponsored` array,
+// chosen per request AFTER the organic answer (computed and cached by code
+// that never reads campaigns), so `results` and their order are the same
+// bytes with ads on, off or opted out. The store is made on first use and,
+// while the switch is on at boot, re-read every minute for other replicas'
+// changes.
+let sponsorStore = null;
+const sponsorStoreOf = () => (sponsorStore ||= createSponsorStore());
+if (sponsoredListingsEnabled()) {
+  sponsorStoreOf().refresh().catch((e) => console.warn(`[sponsored] store read failed (${String(e?.message || e).slice(0, 80)})`));
+  setInterval(() => { sponsorStoreOf().refresh().catch(() => {}); }, 60_000).unref();
+}
+const sponsorDefOf = (slug) => { if (typeof slug !== "string") return null; const map = sponsorDefsBySlug(); return Object.hasOwn(map, slug) ? map[slug] : null; };
+let sponsorSlugIndex = null;
+function sponsorDefsBySlug() {
+  if (sponsorSlugIndex && sponsorSlugIndex.size === Object.keys(CATALOG).length) return sponsorSlugIndex.map;
+  const map = Object.create(null);
+  for (const def of Object.values(CATALOG)) if (def?.slug && !map[def.slug]) map[def.slug] = def;
+  sponsorSlugIndex = { size: Object.keys(CATALOG).length, map };
+  return map;
+}
+// The organic ranking an ad is judged against: the find ranking's top
+// FIND_TOP_MAX for the query, kept a minute (bounded), read only while a
+// campaign could be shown.
+const sponsoredRankingMemo = new Map();
+function sponsoredRanking(q) {
+  const key = String(q).slice(0, 500);
+  const hit = sponsoredRankingMemo.get(key);
+  if (hit && Date.now() - hit.at < 60_000) return hit.rows;
+  const r = findTools(CATALOG, key, { k: FIND_TOP_MAX, baseUrl: BASE_URL, powSlugs: POW_SLUGS });
+  const top = r.results?.[0]?.score ?? 0;
+  const rows = r.usageQuestion || r.rarestTermCovered === false || top < FIND_WEAK_SCORE ? [] : r.results.map((row) => ({ slug: row.slug, score: row.score, row }));
+  if (sponsoredRankingMemo.size >= 2_000) sponsoredRankingMemo.delete(sponsoredRankingMemo.keys().next().value);
+  sponsoredRankingMemo.set(key, { at: Date.now(), rows });
+  return rows;
+}
+const sponsoredSettleFirst = () => SETTLE_FIRST_SLUGS;
+/** Why a catalog tool cannot be sponsored on this server, or null. */
+const sponsorRefusal = (def) => sponsorableRefusal(def, { settleFirst: sponsoredSettleFirst(), compute: POW_SLUGS.has(def?.slug) });
+/** The ad fields for one answer (or null): `surface` http, mcp or html. */
+function sponsoredFor({ query, organicSlugs, weak, rowFields, surface = "http", count = true, bySlug = sponsorDefOf }) {
+  if (!sponsoredListingsEnabled()) return null;
+  return sponsoredEnvelope({ store: sponsorStoreOf(), query, organicSlugs, weak, ranking: sponsoredRanking, rowFields, weakScore: FIND_WEAK_SCORE, surface, baseUrl: BASE_URL, catalogBySlug: (slug) => { const d = bySlug(slug); return d && !sponsorRefusal(d) ? d : null; }, count });
+}
+// A find answer is weak for an ad when it is a miss, a plan sketch, a usage
+// question, a seller lookup or a capability gap: an ad never stands in for an answer.
+const findAnswerWeak = (b) => !Array.isArray(b?.results) || !b.results.length || (b.results[0]?.score ?? 0) < FIND_WEAK_SCORE || b.rarestTermCovered === false || b.weakMatches === true || Boolean(b.plan || b.usageQuestion || b.seller || b.relatedSellers) || b.capabilityGapCovered === false || b.results.some((r) => r?.weak);
+const findRowFields = (row) => ({ slug: row.slug, name: row.name, price: row.price, priceUsd: row.priceUsd, route: row.route, callExample: row.callExample, ...(row.docs ? { docs: row.docs } : {}) });
+function withSponsoredAnswer(req, res, q, { quiet = false } = {}) {
+  if (!sponsoredListingsEnabled()) return;
+  const optOut = sponsoredOptOut(req.query?.sponsored) || (req.body && typeof req.body === "object" && !Array.isArray(req.body) && sponsoredOptOut(req.body.sponsored));
+  if (optOut) return;
+  const orig = res.json.bind(res);
+  res.json = (body) => {
+    try {
+      if (res.statusCode === 200 && body && typeof body === "object" && Array.isArray(body.results) && !Object.hasOwn(body, "sponsored")) {
+        const env = sponsoredFor({ query: q, organicSlugs: body.results.map((r) => r?.slug), weak: findAnswerWeak(body), rowFields: findRowFields, count: !quiet && !isSyntheticRequest(req) });
+        if (env) return orig({ ...body, ...env });
+      }
+    } catch { /* an ad is an extra; the organic answer is sent as it is */ }
+    return orig(body);
+  };
+}
 // The operator's own searches (a valid X-Operator-Token, the header only on
 // this public surface) record no find-miss: re-running the demand board's
 // queries must not add to it. The answer body is unchanged; operatorView keys
@@ -7794,6 +7900,7 @@ const withRouteAnswerNote = (req, res, source) => {
 const serveFindQuery = (req, res, { q, k }) => {
   withRouteAnswerNote(req, res, "find");
   const quiet = operatorView(req, res);
+  withSponsoredAnswer(req, res, q, { quiet });
   return serveCachedDiscovery(findCachePath, findCachePolicy, { q, task: q, query: q, k }, (meter) => computeFind(q, k, meter, req.ip, { quiet }), "_find", req, res);
 };
 app.get("/api/find", (req, res) => {
@@ -7824,7 +7931,7 @@ app.get(SEARCH_PATH, (req, res) => {
   if (clientBudget?.over()) return refuse(429, clientBudget.retryAfterSeconds(), "Too many searches from this address at once. Try again in a few seconds.");
   if (outside && discoveryCpuBudget.over()) { noteShed("discovery-budget"); return refuse(503, 2, "Search is busy right now. Try again in a few seconds."); }
   const started = Date.now();
-  const html = searchPage(BASE_URL, { q, catalog: CATALOG, powSlugs: POW_SLUGS, weakScore: FIND_WEAK_SCORE });
+  const html = searchPage(BASE_URL, { q, catalog: CATALOG, powSlugs: POW_SLUGS, weakScore: FIND_WEAK_SCORE, ...(sponsoredListingsEnabled() && !sponsoredOptOut(req.query?.sponsored) ? { sponsoredFor: (args) => sponsoredFor({ ...args, surface: "html", count: outside }) } : {}) });
   const ms = Date.now() - started;
   discoveryCpuBudget.record(ms);
   clientBudget?.record(ms);
@@ -10260,6 +10367,9 @@ const mcpMountOpts = {
   // catalog.find's capability bridge: the same outside-seller check /api/find runs.
   externalServes: (task) => externalServes(task),
   isComputePayable,
+  // Ads in catalog.search and catalog.find (src/sponsored-listing.js): read
+  // per call, so nothing changes while SPONSORED_LISTINGS is off.
+  sponsoredFor: (args) => sponsoredFor(args),
   // Native MPP on /mcp (2026-08-19): paid tools are payable on the connector
   // with an MPP credential in _meta; the call is replayed to our own paid
   // route so the real gates settle (src/mcp-mpp.js). Same rollout switch as
@@ -12980,6 +13090,24 @@ if (!FREE_MODE) {
     try { a = await claimFirstCallAllowance(req, res, def, { ip: req.ip, synthetic: isSyntheticRequest(req), hasPaidSale: payerHasPaidSale }); }
     catch (err) { console.warn(`[allowance] claim failed (${redactSecrets(String(err?.message || err)).slice(0, 80)}); the call is paid as usual`); }
     if (a?.granted) onResponseEnd(req, res, () => { void finishFirstCallAllowance(req).catch(() => {}); });
+    next();
+  });
+}
+
+// Sponsored first call (src/sponsored-listing.js), off unless
+// SPONSORED_LISTINGS=on. Mounted after the first-call allowance, so a call
+// holds at most one free grant: a wallet that never called a sponsored tool
+// may take one sponsored first call, held like an allowance grant (its 200 is
+// never settled) and drawn from the campaign's budget only when served.
+if (!FREE_MODE) {
+  app.use(async (req, res, next) => {
+    const def = CATALOG[`${req.method} ${req.path}`];
+    if (!def || !sponsoredListingsEnabled() || !ownTrue(req, "__a402Dispatched")) return next();
+    if (res.getHeader("X-Pow-Accepted") || res.getHeader("X-Trial-Accepted")) return next();
+    if (sponsorRefusal(def)) return next();
+    const calledTool = (payer, slug) => { const rows = payerSalesOfTool(String(payer).toLowerCase(), slug, { fromMs: 0, toMs: Date.now() + 60_000, limit: 1 }); return rows === null || rows.length > 0; };
+    const a = await claimSponsoredFirstCall(req, res, def, { store: sponsorStoreOf(), synthetic: isSyntheticRequest(req), calledBefore: calledTool });
+    if (a?.granted) onResponseEnd(req, res, () => { void finishSponsoredFirstCall(req, { store: sponsorStoreOf() }).catch(() => {}); });
     next();
   });
 }

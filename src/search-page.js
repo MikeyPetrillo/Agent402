@@ -97,7 +97,23 @@ export function searchTools(q, { catalog, powSlugs, weakScore = 3, max = SEARCH_
   try { r = findTools(catalog, q, { k: max, baseUrl: "", powSlugs }); } catch { return []; }
   const rows = Array.isArray(r?.results) ? r.results : [];
   if (!rows.length || !(rows[0].score >= weakScore) || r.rarestTermCovered === false) return [];
-  return rows.slice(0, max).map((t) => ({ href: `/tools/${t.slug}`, title: t.name, description: sentenceFit(t.description, 200) || "", price: t.price || "" }));
+  return rows.slice(0, max).map((t) => ({ slug: t.slug, href: `/tools/${t.slug}`, title: t.name, description: sentenceFit(t.description, 200) || "", price: t.price || "" }));
+}
+
+// The sponsored card (src/sponsored-listing.js): its own labeled section after
+// the results, written only when the server hands the page an ad. Its CSS is
+// added with it, so a page without an ad is the same bytes as before.
+const AD_CSS = `
+.sp-ad{border:1px solid var(--hairline);border-radius:var(--radius);padding:4px 18px 8px;background:var(--card);}
+.sp-ad h2{border-bottom:0;}
+.sp-ad-label{font-family:var(--font-mono);font-size:var(--fs-sm);font-weight:600;color:var(--ink);margin:0 0 6px;}
+.sp-ad .sp-list li{border-bottom:0;}
+.sp-ad .sp-ad-note{font-size:var(--fs-sm);margin:8px 0 0;}
+`;
+function adCard(ad) {
+  if (!ad || !Array.isArray(ad.sponsored) || !ad.sponsored[0]) return "";
+  const r = ad.sponsored[0];
+  return `<section class="sp-group sp-ad" aria-label="Ad"><h2>Ad</h2><ul class="sp-list"><li><p class="sp-ad-label">${esc(r.label)}: paid for by ${esc(r.sponsor?.name)}</p><h3><a href="${esc(`/tools/${r.slug}`)}">${esc(r.name || r.slug)}</a></h3>${r.price ? `<span class="sp-price">${esc(r.price)} a call, first call free for a new wallet</span>` : ""}${r.description ? `<p>${esc(r.description)}</p>` : ""}<p class="sp-ad-note">${esc(r.disclosure)} <a href="${esc(ad.sponsoredPolicy)}">About ads</a></p></li></ul></section>`;
 }
 
 const SEARCH_CSS = `
@@ -140,12 +156,13 @@ const exampleLinks = () => `<div class="sp-try"><h2>Try a search</h2><ul>${SEARC
  * @param {number} [o.weakScore]  the find score under which a tool answer is a miss
  * @param {string} [o.notice]     shown in place of results (a search refused for load)
  */
-export function searchPage(baseUrl, { q = "", catalog = null, powSlugs, weakScore, notice = "" } = {}) {
+export function searchPage(baseUrl, { q = "", catalog = null, powSlugs, weakScore, notice = "", sponsoredFor = null } = {}) {
   const query = searchQueryOf(q);
   const canonical = `${baseUrl}${SEARCH_PATH}`;
   const title = query ? `Search: ${query}` : "Search Agent402";
   const description = "Search Agent402: the tool catalog, the guides and the docs from one box.";
   let results = "";
+  let adCss = "";
   if (query && notice) {
     results = `<p class="sp-none" role="status">${esc(notice)}</p>`;
   } else if (query) {
@@ -154,6 +171,12 @@ export function searchPage(baseUrl, { q = "", catalog = null, powSlugs, weakScor
     const groups = GROUPS.filter(([key]) => found[key].length)
       .map(([key, label]) => `<section class="sp-group" aria-label="${label}"><h2>${label}</h2><ul class="sp-list">${found[key].map(row).join("")}</ul></section>`).join("");
     results = groups || `<p class="sp-none" role="status">Nothing matched ${esc(query)}.</p>${exampleLinks()}`;
+    if (groups && found.tools.length && typeof sponsoredFor === "function") {
+      let ad = null;
+      try { ad = sponsoredFor({ query, organicSlugs: found.tools.map((t) => t.slug), weak: false, rowFields: (row) => ({ slug: row.slug, name: row.name, price: row.price, description: sentenceFit(row.description, 200) || "" }) }); } catch { ad = null; }
+      const card = adCard(ad);
+      if (card) { results += card; adCss = AD_CSS; }
+    }
   } else {
     results = exampleLinks();
   }
@@ -174,7 +197,7 @@ ${ledgerFooterCompact()}`;
     { "@type": "SearchResultsPage", "@id": canonical, name: "Search Agent402", description, publisher: siteOrgRef(baseUrl) },
   ];
   return ledgerShell({
-    title, description, canonical, baseUrl, activePath: "__none__", extraCss: SEARCH_CSS, jsonLd, body,
+    title, description, canonical, baseUrl, activePath: "__none__", extraCss: SEARCH_CSS + adCss, jsonLd, body,
     // A result page is one of an open set of URLs: never indexed.
     ...(query ? { robots: "noindex, follow" } : {}),
   });

@@ -484,28 +484,72 @@ export async function claimFirstCallAllowance(req, res, def, { ip = null, synthe
   }
   Object.assign(a, { granted: true, state: "claimed", payer, micro, keys, token, network, res, paymentKey, claimedAt: now, attested });
   if (attested) noteLinkAttestation("granted");
-  store(req, a);
-  pruneClaims(now);
-  claimsByPayment.set(paymentKey, a);
+  attachGrant(req, res, a, { field: ALLOWANCE_BODY_FIELD, value: { granted: true, charged: false, note: ALLOWANCE_NOTE } });
   noteLifecycle("claimed", now);
+  return a;
+}
+
+/**
+ * Hold a claimed grant on a request: the state every money reader reads
+ * (src/allowance-state.js), the payment identity the settle hook finds it by,
+ * the receipt header dropped once it is served, and `field` on a JSON object
+ * 200 body. The first-call allowance and the sponsored first call
+ * (src/sponsored-listing.js) share it, so both are skipped by the one settle
+ * hook and read as unsettled by every reader. `a` carries granted, state
+ * "claimed", payer, network, paymentKey, claimedAt and res; `a.extraHeaders`
+ * (optional) are set beside the allowance header when the settle is skipped.
+ */
+export function attachGrant(req, res, a, { field, value }) {
+  store(req, a);
+  pruneClaims(Number.isFinite(a.claimedAt) ? a.claimedAt : Date.now());
+  claimsByPayment.set(a.paymentKey, a);
   // No receipt on a served grant: nothing settled. Dropped at the source so
   // no reader of the header can mistake the call for a settlement.
   const origSetHeader = res.setHeader;
-  res.setHeader = function allowanceSetHeader(name, value) {
+  res.setHeader = function allowanceSetHeader(name, v) {
     if (a.state === "served" && typeof name === "string" && /^(x-)?payment-response$/i.test(name)) return this;
-    return origSetHeader.call(this, name, value);
+    return origSetHeader.call(this, name, v);
   };
   // The body says so where the route answers a JSON object. Added only to a
   // 200, the one status whose settlement the hook skips.
   const origJson = res.json;
   res.json = function allowanceJson(body) {
-    if (a.state === "claimed" && res.statusCode === 200 && body && typeof body === "object" && !Array.isArray(body) && !Object.hasOwn(body, ALLOWANCE_BODY_FIELD)) {
-      body = { ...body, [ALLOWANCE_BODY_FIELD]: { granted: true, charged: false, note: ALLOWANCE_NOTE } };
+    if (a.state === "claimed" && res.statusCode === 200 && body && typeof body === "object" && !Array.isArray(body) && !Object.hasOwn(body, field)) {
+      body = { ...body, [field]: value };
     }
     return origJson.call(this, body);
   };
   return a;
 }
+
+/** Take a grant off its payment when its response ended (idempotent): the
+ *  grant, or null when the request holds none or it was already taken. */
+export function detachGrant(req) {
+  const a = allowanceOf(req);
+  if (!a || !a.granted || a.done) return null;
+  a.done = true;
+  if (a.paymentKey && claimsByPayment.get(a.paymentKey) === a) claimsByPayment.delete(a.paymentKey);
+  a.res = null;
+  return a;
+}
+
+/** The signed payment a grant would be held against, read as the allowance
+ *  reads it: `{ why }` naming the refusal, or the header, network, signed
+ *  payer, the payment's cover terms (network, asset, atomic amount) and the
+ *  payment key the settle hook finds a grant by. No store or RPC read. */
+export function grantPaymentOf(req) {
+  const rail = plainEvmExactPayer(req);
+  if (rail.why) return rail;
+  const terms = coverTermsOf(rail.header);
+  if (!terms || terms.payer !== rail.payer) return { why: "rail" };
+  const ident = paymentNonceIdentityOf(req);
+  const paymentKey = ident && ident.from === rail.payer ? allowancePaymentKey(ident.network, ident.from, ident.nonce) : null;
+  if (!paymentKey) return { why: "rail" };
+  return { why: null, header: rail.header, network: rail.network, payer: rail.payer, terms, paymentKey };
+}
+
+/** Our own wallets (and the treasury) never take a grant. */
+export function isOwnGrantPayer(payer) { return isOurs(payer); }
 
 /**
  * The x402 onBeforeSettle decision: the protocol's `skip` with an unsettled
@@ -531,7 +575,10 @@ export function allowanceSettleDecision(ctx) {
   if (!res || res.statusCode !== 200) return undefined;
   const network = String(ctx?.requirements?.network || a.network || "");
   a.state = "served";
-  try { res.setHeader(ALLOWANCE_HEADER, ALLOWANCE_HEADER_VALUE); } catch { /* headers already out: the body field still says so */ }
+  try {
+    res.setHeader(ALLOWANCE_HEADER, ALLOWANCE_HEADER_VALUE);
+    for (const [k, v] of Object.entries(a.extraHeaders || {})) res.setHeader(k, v);
+  } catch { /* headers already out: the body field still says so */ }
   return { skip: true, result: { success: true, transaction: "", network, payer: a.payer } };
 }
 
@@ -551,11 +598,11 @@ export function registerFirstCallAllowanceSettleHook(server) {
  * database), any other is given back. Idempotent; never throws.
  */
 export async function finishFirstCallAllowance(req, { now = Date.now() } = {}) {
-  const a = allowanceOf(req);
-  if (!a || !a.granted || a.done) return false;
-  a.done = true;
-  if (a.paymentKey && claimsByPayment.get(a.paymentKey) === a) claimsByPayment.delete(a.paymentKey);
-  a.res = null;
+  const held = allowanceOf(req);
+  // A sponsored first call is closed by its own module (src/sponsored-listing.js).
+  if (held?.kind === "sponsored") return false;
+  const a = detachGrant(req);
+  if (!a) return false;
   const k = a.keys;
   if (a.state === "served") {
     await evalBounded(COMMIT, [k.wallet], [a.token, `granted:${now}`, firstCallAllowanceConfig().walletTtlSeconds]);
