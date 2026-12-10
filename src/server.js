@@ -634,6 +634,7 @@ import { webBotAuthEnabled, createWebBotAuth } from "./web-bot-auth.js";
 import { configureWalletSignIn, mountWalletSignIn, resolveRouteIdentity, memoryScopeOf } from "./wallet-sign-in.js";
 import { initPostHog, capturePostHogWrongMethod, capturePostHogToolError, capturePostHogToolCall, telemetryKeyOf, capturePostHogDiscovery, capturePostHogPaywall, capturePostHogPowChallenge, capturePostHogSettlement, capturePostHogChargedFailure, capturePostHogSettleFailed, capturePostHogToolGone, toolGoneSourceOf, capturePostHogHumanFunnel, capturePostHogCardFunnel, capturePostHogPayerCheck, setKnownCreditPacks, shutdownPostHog, posthogEnabled } from "./posthog.js";
 import { createPayeeScreenRoute, PAYEE_SCREEN_PATH } from "./payee-screen.js";
+import { createOnrampSessionRoute, onrampConfig, ONRAMP_SESSION_PATH } from "./onramp-session.js";
 import { notePayerCheck } from "./payer-checks.js";
 import { analyticsPage } from "./analytics-page.js";
 import { operatorPage, operatorLoginPage } from "./operator.js";
@@ -9265,6 +9266,14 @@ app.get(OWNER_DETAIL_PATH, createOwnerDetailRoute({
 // payment from the user's own wallet to an outside seller (src/payee-screen.js).
 const payeeScreenLimiter = createRateLimiter("payee-screen", { perMin: 30, perHour: 300 });
 app.get(PAYEE_SCREEN_PATH, createPayeeScreenRoute({ listed: (a) => sanctionsAddressListed(a), limit: (req) => payeeScreenLimiter.check(clientIp(req)) }));
+// The free one-time Onramp link pay.fetch prints when the local wallet is
+// short (src/onramp-session.js). Registered only while the Onramp key is set:
+// unset, the path is an unknown 404 and no surface names it.
+const ONRAMP_CONFIG = onrampConfig();
+if (ONRAMP_CONFIG) {
+  const onrampLimiter = createRateLimiter("onramp-session", { perMin: 3, perHour: 20 });
+  app.post(ONRAMP_SESSION_PATH, createOnrampSessionRoute({ config: ONRAMP_CONFIG, limit: (req) => onrampLimiter.check(clientIp(req)), log: (m) => console.warn(m) }));
+}
 app.get("/api/reputation", (req, res) => {
   notePayerCheck(req, "reputation", capturePostHogPayerCheck);
   const raw = typeof req.query.seller === "string" ? req.query.seller.trim() : "";
