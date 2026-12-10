@@ -29,7 +29,7 @@ import { toolClassOf } from "../src/tool-failure-monitor.js";
 import { FREE_TIER_SLUGS } from "../src/free-tier.js";
 import { splitSteps } from "../src/plan-sketch.js";
 import { runHtml, htmlPoolState } from "../src/tools/html-pool.js";
-import { marked, headingId, MARKDOWN_INLINE_MAX_CHARS, markdownLooksCostly } from "../src/tools/markdown-render.js";
+import { marked, headingId, MARKDOWN_INLINE_MAX_CHARS, markdownLooksCostly, renderMarkdown } from "../src/tools/markdown-render.js";
 import { runMarkdown, markdownPoolState, markdownPoolEvents, RENDER_DEADLINE_MS, ORDINARY_BUDGET_MS, ORDINARY_QUEUE_MAX, ORDINARY_CALLER_MAX, COSTLY_AHEAD_MAX, COSTLY_WAIT_MAX_MS } from "../src/tools/markdown-pool.js";
 import { headingId as guidesHeadingId } from "../src/guides.js";
 import { sentenceEnds, countSentenceEnds, splitOnSentenceEnds } from "../src/tools/sentence-ends.js";
@@ -739,17 +739,41 @@ function rng(seed) {
     ok(passedOver === 0, "markdown-to-html: no move took a spare still loading while one that had loaded waited (" + passedOver + ")");
   }
   // A document that is only slow is still served: 100,000 characters of
-  // unfenced C source, with the costly lane free (up to five attempts: a
-  // busy runner can stretch one render past the deadline).
+  // unfenced C source, with the costly lane free. The render's own cost is
+  // its thread CPU, read here on this thread (on a laptop about 3.4 s, on a
+  // CI runner about 5 s), and must fit the deadline with room. The deadline
+  // is wall time, so on a host whose cores are all busy (seen with 24 busy
+  // loops beside the suite) the worker can sit off a core until the deadline
+  // ends it: each attempt so stopped is read by the worker's own CPU time at
+  // the stop ("stopped" event), and is the host's, not the render's, only
+  // while that CPU is short of what the render needs. Up to five attempts;
+  // the last must answer 200 unless every one was stopped short of its CPU.
   {
     const big = fill("int *p = &x; char **argv; a = b * c; /* comment */ x_y = *ptr * 2;\n", 100_000);
+    const c0 = process.threadCpuUsage();
+    renderMarkdown(big);
+    const cu = process.threadCpuUsage(c0);
+    const needMs = (cu.user + cu.system) / 1000;
+    ok(needMs < 0.8 * RENDER_DEADLINE_MS, "markdown-to-html: 100,000 characters of unfenced C source take " + needMs.toFixed(0) + "ms of thread CPU to render, inside 80% of the " + RENDER_DEADLINE_MS / 1000 + " s deadline");
+    const stopped = [];
+    const onStopped = (e) => stopped.push(e);
+    markdownPoolEvents.on("stopped", onStopped);
+    const tries = [];
     let got;
-    for (let attempt = 0; attempt < 5; attempt++) {
-      const t = performance.now();
-      got = await tool.handler({ markdown: big }, { ip: "198.51.100.90" }).then((r) => "200 in " + (performance.now() - t).toFixed(0) + "ms", (e) => e.statusCode + " " + e.message);
-      if (got.startsWith("200")) break;
-    }
-    ok(got.startsWith("200"), "markdown-to-html: 100,000 characters of unfenced C source answer " + got);
+    try {
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const t = performance.now(), mark = stopped.length;
+        got = await tool.handler({ markdown: big }, { ip: "198.51.100.90" }).then((r) => "200 in " + (performance.now() - t).toFixed(0) + "ms", (e) => e.statusCode + " " + e.message);
+        if (got.startsWith("200")) break;
+        for (const until = performance.now() + 2000; stopped.length <= mark && performance.now() < until;) await new Promise((r) => setTimeout(r, 10));
+        const cpuMs = stopped[mark]?.cpuMs;
+        tries.push({ deadline: got.startsWith("400") && /took longer than/.test(got), cpuMs: cpuMs ?? null, wallMs: performance.now() - t });
+      }
+    } finally { markdownPoolEvents.off("stopped", onStopped); }
+    const starved = tries.length === 5 && tries.every((r) => r.deadline && typeof r.cpuMs === "number" && r.cpuMs < 0.9 * needMs);
+    const why = tries.map((r) => (r.deadline ? "stopped at " + r.wallMs.toFixed(0) + "ms wall with " + (r.cpuMs == null ? "unread" : r.cpuMs.toFixed(0) + "ms") + " of worker CPU" : "not the deadline")).join("; ");
+    ok(got.startsWith("200") || starved, "markdown-to-html: 100,000 characters of unfenced C source answer " + (got.startsWith("200") ? got : "no 200: every attempt was stopped by the wall-time deadline before its worker had the " + needMs.toFixed(0) + "ms of CPU the render needs (" + why + ")") + (tries.length && got.startsWith("200") ? " after " + tries.length + " stopped short (" + why + ")" : ""));
+    ok(tries.every((r) => r.deadline && typeof r.cpuMs === "number" && r.cpuMs < 0.9 * needMs), "markdown-to-html: no attempt was stopped after its worker had the CPU the render needs (" + (why || "none stopped") + ")");
   }
   const quotes = await tool.handler({ markdown: "> ".repeat(45_000) }).then(() => null, (e) => e);
   ok(quotes?.statusCode === 400, "markdown-to-html: 45,000 quote levels answer 400 (" + quotes?.statusCode + " " + quotes?.message + ")");
