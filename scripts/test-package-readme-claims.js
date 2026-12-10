@@ -142,13 +142,14 @@ ok(distinct.length === 1, `every adapter README's OpenAI example names one model
 // 6. The GAME packages' release line says how each one pays: the JavaScript
 // package through agent402-client's spend caps, the Python one through the
 // caller's own x402 fetch. The Python package's ceilings hold to the signed
-// amount through x402_client, and without it to the amount the call's 402
-// quotes; nothing is refused for the missing client (README and code).
+// amount through x402_client; with a ceiling set and no x402_client, a paid
+// call is refused before any payment is sent (owner decision 2026-12-10: the
+// payment fetch pays a 402 the package never reads), README and code alike.
 {
   const py = read("adapters/virtuals-game-py/README.md"), pyCode = read("adapters/virtuals-game-py/agent402_worker_functions/__init__.py");
-  ok(/hold to the amount signed|holds them to the amount\s+signed/.test(py) && /Without `x402_client`, the ceilings hold to the amount the call's 402\s+quotes/.test(py) && /def _quoted_usd/.test(pyCode) && /self\._check_spend\(slug, self\._quoted_usd\(slug, pre\)\)/.test(pyCode)
-    && !/_unguarded_refusal/.test(pyCode) && !/a capped paid call is refused/.test(py) && !/checked\s+against the tool.s listed price/.test(py),
-    "the Python package holds its ceilings to the signed amount with x402_client and to the 402's quote without it, refusing nothing for the missing client (README and code)");
+  ok(/hold to the amount signed|holds them to the amount\s+signed/.test(py) && /With a ceiling\s+set and no `x402_client`, paid calls are\s+refused/.test(py) && /def _no_client_refusal/.test(pyCode) && /raise self\._no_client_refusal\(slug\)/.test(pyCode)
+    && !/Without `x402_client`, the ceilings hold to the amount the call's 402/.test(py) && !/self\._check_spend\(slug, self\._quoted_usd\(slug, pre\)\)/.test(pyCode) && !/checked\s+against the tool.s listed price/.test(py),
+    "the Python package holds its ceilings to the signed amount with x402_client and refuses a capped paid call without it, before any payment (README and code)");
   for (const f of ["CHANGELOG.md", "src/changelog.js"]) {
     const t = read(f).replace(/\s+/g, " ");
     const line = (t.match(/agent402-worker-functions for JavaScript and Python[^"]{0,600}/) || [""])[0];
