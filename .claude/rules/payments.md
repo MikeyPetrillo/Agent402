@@ -58,12 +58,27 @@ paths:
   - "facilitator/**"
   - "src/sanctioned-regions.js"
   - "src/sanctions-events.js"
+  - "scripts/fund-*.js"
+  - "scripts/drain-burner.js"
+  - "scripts/gateway-withdraw.js"
+  - "scripts/refund-run.js"
+  - "scripts/canary-*.js"
+  - "scripts/paid-canary.js"
 ---
 
 # Payments: gates, settlement, facilitators, breakers
 
 Loaded when a payment-path file is read. The settlement-ordering rule in the root
 `CLAUDE.md` governs everything here.
+
+- **Recipient addresses come from configuration, never from explorer history.** A wallet's
+  explorer history holds lookalike addresses an attacker sent from (address poisoning: same first
+  and last characters as an address we pay; seen on the CI burner, nothing lost). Every script,
+  workflow or service that moves money takes each recipient from an environment variable, a
+  secret, a committed constant or a record we signed, and a person copying an address for a
+  transfer copies it from the same place, never from a transaction list.
+  `scripts/test-address-sources.js` fails a file that moves money and reads an explorer's address
+  history API.
 
 - **One settlement, one sale:** a Solana settlement signature stands behind one sale
   (`src/sale-repeats.js`). The ledger's writer does not write a second sale under one (file and

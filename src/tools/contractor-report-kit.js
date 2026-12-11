@@ -198,37 +198,53 @@ export const subAwardReadLimit = (n) => Math.min(100, Math.max(1, n) * SUB_AWARD
 export const subAwardIdKey = (id) => { const v = String(id ?? "").trim().toUpperCase(); return /^\d+$/.test(v) ? v.replace(/^0+(?=\d)/, "") : v; };
 /** One row per sub-award record. A prime contractor reports one sub-award
  *  again with each report it files (a live read listed one record five times
- *  at different amounts), so rows of the same sub-award id
- *  (subAwardIdKey), sub-awardee, prime recipient and date are one record:
- *  listed once, at the largest amount reported (`amountUsd`), with the
- *  number of reports (`reports`), every distinct amount reported
- *  (`reportedAmountsUsd`, largest first) and every prime award id it was
- *  reported under (`primeAwardIds`; `primeAwardId` joins them). A row with
- *  no sub-award id is a record of its own. The first `n` distinct records,
- *  in the order read. */
+ *  at different amounts, and another under one id on two dates years apart),
+ *  so rows of the same sub-award id (subAwardIdKey), sub-awardee and prime
+ *  recipient are one record, whatever the date of each report: listed once,
+ *  at the largest amount reported (`amountUsd`, with that report's `date`),
+ *  with the number of reports (`reports`), every distinct amount reported
+ *  (`reportedAmountsUsd`, largest first), every distinct report date
+ *  (`reportDates`, earliest first) and every prime award id it was reported
+ *  under (`primeAwardIds`; `primeAwardId` joins them). A row with no
+ *  sub-award id is a record of its own. The first `n` distinct records, in
+ *  the order read. */
 export function distinctSubAwards(rows, n) {
   const out = [];
   const seen = new Map();
   for (const r of rows || []) {
     const id = subAwardIdKey(r.subAwardId);
-    const key = id ? [id, r.subAwardee, r.primeRecipient, r.date].map((v) => String(v ?? "").toUpperCase()).join("|") : null;
+    const key = id ? [id, r.subAwardee, r.primeRecipient].map((v) => String(v ?? "").toUpperCase()).join("|") : null;
     const had = key ? seen.get(key) : null;
     if (had) {
       had.reports++;
       if (r.primeAwardId && !had.primeAwardIds.includes(r.primeAwardId)) { had.primeAwardIds.push(r.primeAwardId); had.primeAwardId = had.primeAwardIds.join("; "); }
+      if (r.date && !had.reportDates.includes(r.date)) { had.reportDates.push(r.date); had.reportDates.sort(); }
       if (r.amountUsd != null && !had.reportedAmountsUsd.includes(r.amountUsd)) {
         had.reportedAmountsUsd.push(r.amountUsd);
         had.reportedAmountsUsd.sort((a, b) => b - a);
-        had.amountUsd = had.reportedAmountsUsd[0];
+        if (had.amountUsd == null || r.amountUsd > had.amountUsd) { had.amountUsd = r.amountUsd; if (r.date) had.date = r.date; }
       }
       continue;
     }
     if (out.length >= n) continue;
-    const row = { ...r, reports: 1, reportedAmountsUsd: r.amountUsd != null ? [r.amountUsd] : [], primeAwardIds: r.primeAwardId ? [r.primeAwardId] : [] };
+    const row = { ...r, reports: 1, reportedAmountsUsd: r.amountUsd != null ? [r.amountUsd] : [], reportDates: r.date ? [r.date] : [], primeAwardIds: r.primeAwardId ? [r.primeAwardId] : [] };
     if (key) seen.set(key, row);
     out.push(row);
   }
   return out;
+}
+/** The award list of an exact-name or UEI search is read deeper than it is
+ *  shown, so the awards under the searched UEIs can fill it once the child
+ *  records of a parent UEI (another UEI, often another company) are left out. */
+export const AWARD_READ_FACTOR = 4;
+export const awardReadLimit = (n) => Math.min(100, Math.max(1, n) * AWARD_READ_FACTOR);
+/** The first `n` awards recorded under one of `ueis` (all of them, and no
+ *  count, when `ueis` is null); `outside` counts the rows read under any
+ *  other UEI or none, so the material can say how many were left out. */
+export function ownAwards(rows, ueis, n) {
+  if (!ueis) return Object.assign(rows.slice(0, n), { outside: 0 });
+  const own = rows.filter((a) => a.uei && ueis.includes(a.uei));
+  return Object.assign(own.slice(0, n), { outside: rows.length - own.length });
 }
 export function yearRow(r) {
   const fy = parseInt(r?.time_period?.fiscal_year, 10);
@@ -267,10 +283,14 @@ export async function probeContractor(query, { topAwards = 15, agencies = 10, su
       return { query: q, queryType, ambiguous: true, match: { kind: fit.kind, organization: null, ueis: [], organizations: fit.organizations, candidates: fit.candidates }, scope, figureUeis: [] };
     }
   }
+  // An exact-name or UEI search lists only awards recorded under the searched
+  // UEIs themselves: the search also matches a parent UEI's child records,
+  // which can be another company's.
+  const ownUeis = scope === "exact" || scope === "uei" ? terms.map((u) => String(u).toUpperCase()) : null;
   const all = { recipient_search_text: terms, time_period: [{ start_date: EARLIEST_SEARCH_DATE, end_date: endDate }] };
   const contracts = { ...all, award_type_codes: CONTRACT_TYPE_CODES };
   const reads = {
-    awards: () => usaPost("/search/spending_by_award/", { filters: contracts, fields: ["Award ID", "Recipient Name", "Recipient UEI", "Award Amount", "Awarding Agency", "Awarding Sub Agency", "Contract Award Type", "Start Date", "End Date", "Description"], limit: topAwards, sort: "Award Amount", order: "desc" }).then((d) => resultsOf(d, "award").map(awardRow)),
+    awards: () => usaPost("/search/spending_by_award/", { filters: contracts, fields: ["Award ID", "Recipient Name", "Recipient UEI", "Award Amount", "Awarding Agency", "Awarding Sub Agency", "Contract Award Type", "Start Date", "End Date", "Description"], limit: ownUeis ? awardReadLimit(topAwards) : topAwards, sort: "Award Amount", order: "desc" }).then((d) => ownAwards(resultsOf(d, "award").map(awardRow), ownUeis, topAwards)),
     years: () => usaPost("/search/spending_over_time/", { group: "fiscal_year", filters: all }).then((d) => resultsOf(d, "fiscal year").map(yearRow).filter(Boolean)),
     agencies: () => usaPost("/search/spending_by_category/awarding_agency/", { filters: contracts, limit: agencies }).then((d) => resultsOf(d, "agency").map((r) => ({ name: line(r?.name), code: line(r?.code, 20), amountUsd: num(r?.amount) }))),
     counts: () => usaPost("/search/spending_by_award_count/", { filters: all }).then((d) => { const r = d?.results; if (!r || typeof r !== "object" || Array.isArray(r)) throw bad(`${USASPENDING_API_HOST} answered the count search without counts`, 502); return Object.fromEntries(COUNT_KEYS.map((k) => [k, Math.max(0, Math.trunc(num(r[k]) ?? 0))])); }),
@@ -319,7 +339,7 @@ export async function probeContractor(query, { topAwards = 15, agencies = 10, su
   ].filter((s) => got[s.key]);
   return {
     query: q, queryType, match, scope, figureUeis: scope === "exact" ? terms.slice() : [], status, window: { start: EARLIEST_SEARCH_DATE, end: endDate }, currentFy,
-    awards: got.awards, years, agencies: got.agencies || null, counts: got.counts || null, subawards: got.subawards || null,
+    awards: [...got.awards], awardsOutsideUeis: got.awards.outside || 0, years, agencies: got.agencies || null, counts: got.counts || null, subawards: got.subawards || null,
     recipients: got.recipients?.rows || null, recipientsTotal: got.recipients ? got.recipients.total : null,
     totals, recipientNames, filters: { all, contracts }, sources,
   };
@@ -379,7 +399,7 @@ function contractorMaterial(pr, nm) {
   ])}`).join("\n");
   const reported = (s) => (s.reports > 1 ? `reported ${s.reports} times${s.reportedAmountsUsd.length > 1 ? ` at ${s.reportedAmountsUsd.length} different amounts, from ${fmtUsd(s.reportedAmountsUsd.at(-1))} to ${fmtUsd(s.reportedAmountsUsd[0])} (the largest is shown; the reports are one record and are never added together)` : ""}` : "");
   const subLines = (pr.subawards || []).map((s, i) => `${i + 1}. ${fieldsLine([
-    ["", s.subAwardId || "(no sub-award id)"], ["", fmtUsd(s.amountUsd)], ["", reported(s)], ["DATE", s.date],
+    ["", s.subAwardId || "(no sub-award id)"], ["", fmtUsd(s.amountUsd)], ["", reported(s)], ["DATE", s.reportDates?.length > 1 ? `${s.date || "not recorded"} (the largest report; reported on ${s.reportDates.length} dates, ${s.reportDates[0]} to ${s.reportDates.at(-1)})` : s.date],
     ["SUB-AWARDEE", s.subAwardee ? nm(s.subAwardee) : ""], ["PRIME RECIPIENT", s.primeRecipient ? nm(s.primeRecipient) : ""],
     ["PRIME AWARD", s.primeAwardId], ["AGENCY", s.agency], ["DESCRIPTION", s.description],
   ])}`).join("\n");
@@ -394,9 +414,10 @@ function contractorMaterial(pr, nm) {
     pr.recipients ? `Recipient profiles shown ${tag("recipients")}: ${pr.recipients.length} of ${pr.recipientsTotal} matching.` : "Recipient profiles: not read.",
   ].join("\n") + (pr.recipientNames.length ? `\n${quotedMaterial("RECIPIENT NAMES", pr.recipientNames.map((n, i) => `${i + 1}. ${nm(n)}`).join("\n"))}` : "");
   const block = (label, text) => (text ? quotedMaterial(label, text) : "(none)");
+  const outsideNote = pr.awardsOutsideUeis > 0 ? ` ${pr.awardsOutsideUeis} of the largest award records read were recorded under another UEI (such as a child record of a parent UEI) and are not listed.` : "";
   const material = `=== SEARCH ===
 "${pr.query}" (${pr.queryType === "uei" ? "read as a UEI, the federal unique entity identifier" : "read as a name: a text search of the recipient names and identifiers on award records, which can match more than one organization"}). Window: ${pr.window.start} to ${pr.window.end}. Current fiscal year: FY${pr.currentFy} (in progress). Reads: ${Object.entries(pr.status).map(([k, v]) => `${k}: ${v}`).join("; ")}.
-${pr.scope === "exact" ? `Every figure below (totals, fiscal years, agencies, awards, sub-awards) is filtered to the ${pr.figureUeis.length} UEI${pr.figureUeis.length === 1 ? "" : "s"} of the organization of exactly the searched name in the recipient profiles: ${pr.figureUeis.join(", ")} (a parent UEI includes its child records). Records under any other UEI are not in these figures.` : pr.queryType === "uei" ? "Every figure below is the records reported under that UEI." : "Every figure below is the text match: every record whose recipient name or identifier matched the searched text, whichever organization it belongs to."}${exactName ? `\nThe recipient profiles hold an organization of exactly the searched name (marked EXACT NAME MATCH, listed first); ${pr.match.organizations > 1 ? `${pr.match.organizations - 1} other organization name${pr.match.organizations === 2 ? "" : "s"} also matched the text. An award or sub-award that names another recipient belongs to that other recipient.` : "no other organization name is among the profiles shown."}` : ""}
+${pr.scope === "exact" ? `Every figure below (totals, fiscal years, agencies, sub-awards) is filtered to the ${pr.figureUeis.length} UEI${pr.figureUeis.length === 1 ? "" : "s"} of the organization of exactly the searched name in the recipient profiles: ${pr.figureUeis.join(", ")} (a parent UEI includes its child records). The largest prime contract awards are only those recorded under these UEIs themselves.${outsideNote}` : pr.queryType === "uei" ? `Every figure below is the records reported under that UEI (a parent UEI includes its child records). The largest prime contract awards are only those recorded under that UEI itself.${outsideNote}` : "Every figure below is the text match: every record whose recipient name or identifier matched the searched text, whichever organization it belongs to."}${exactName ? `\nThe recipient profiles hold an organization of exactly the searched name (marked EXACT NAME MATCH, listed first); ${pr.match.organizations > 1 ? `${pr.match.organizations - 1} other organization name${pr.match.organizations === 2 ? "" : "s"} also matched the text. An award or sub-award that names another recipient belongs to that other recipient.` : "no other organization name is among the profiles shown."}` : ""}
 === TOTALS ===
 ${totalsLines}
 === OBLIGATIONS BY FISCAL YEAR ${tag("years")} ===
