@@ -16,6 +16,21 @@ const BASE = process.env.TARGET_URL || "http://127.0.0.1:3000";
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
 
+// A finger drag, as touch events (start, moves, end) sent to the page: the
+// browser turns them into a scroll as it does a reader's finger. A synthesized
+// touch scroll gesture never scrolls any page in headless Chromium on Linux
+// (the CI runner), so the controls below would read nothing there.
+async function touchDrag(cdp, x, y, up) {
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+  for (let i = 1; i <= 10; i++) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y - (up * i) / 10 }] });
+  // The finger rests before it lifts, so the drag ends with no fling and the
+  // page stops where the drag left it (a later scrollTo is not overridden).
+  await new Promise((r) => setTimeout(r, 200));
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y - up }] });
+  await new Promise((r) => setTimeout(r, 200));
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+}
+
 const browser = await chromium.launch();
 try {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } }); // burger only shows below the collapse breakpoint
@@ -96,7 +111,7 @@ try {
     await p.evaluate(() => window.scrollTo(0, 120));
     await p.waitForFunction(() => Math.round(scrollY) === 120);
     await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
-    await cdp.send("Input.synthesizeScrollGesture", { x: 195, y: 700, yDistance: -300, gestureSourceType: "touch", speed: 1200 });
+    await touchDrag(cdp, 195, 700, 300);
     await p.waitForFunction(() => Math.round(scrollY) !== 120, null, { timeout: 5000 }).catch(() => {});
     const dragged = await p.evaluate(() => Math.round(scrollY));
     ok(dragged !== 120, `${path}: control, a touch drag on the page before the menu opens scrolls it (scrollY ${dragged})`);
@@ -121,7 +136,7 @@ try {
     await p.waitForTimeout(400);
     const afterWheel = await p.evaluate(() => Math.round(scrollY));
     ok(afterWheel === held, `${path}: a wheel under the open menu leaves the page still (scrollY ${afterWheel}, held at ${held})`);
-    await cdp.send("Input.synthesizeScrollGesture", { x: 195, y: shade.y, yDistance: -300, gestureSourceType: "touch", speed: 1200 });
+    await touchDrag(cdp, 195, shade.y, 300);
     await p.waitForTimeout(400);
     const afterTouch = await p.evaluate(() => Math.round(scrollY));
     ok(afterTouch === held, `${path}: a touch drag under the open menu leaves the page still (scrollY ${afterTouch}, held at ${held})`);
@@ -134,7 +149,7 @@ try {
     // its next frame; a reader's next touch comes long after it), and the
     // scroll is read when it lands, up to 5 s.
     await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
-    await cdp.send("Input.synthesizeScrollGesture", { x: 195, y: 700, yDistance: -300, gestureSourceType: "touch", speed: 1200 });
+    await touchDrag(cdp, 195, 700, 300);
     await p.waitForFunction(() => Math.round(scrollY) !== 120, null, { timeout: 5000 }).catch(() => {});
     const freed = await p.evaluate(() => Math.round(scrollY));
     ok(freed !== 120, `${path}: control, a touch drag on the closed page scrolls it (scrollY ${freed})`);
