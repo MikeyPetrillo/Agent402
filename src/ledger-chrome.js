@@ -805,6 +805,16 @@ p a:not([class]):not([style*="border"]):not([data-style*="border"]), li a:not([c
    inline block of its own instead, so a row above or below never covers it. */
 .ml-meta a.ml-tap { display: inline-flex; align-items: center; min-height: 24px; padding-block: 0; margin-block: 0; }
 .ml-tap-up { padding-top: 6px; margin-top: -6px; }
+/* A FAQ list that spans its column: the question on the left, the answer at a
+   reading measure on the right; one column under 900px. */
+.ml-faq-row { display: grid; grid-template-columns: minmax(0, 320px) minmax(0, 1fr); gap: 10px 40px; padding: 22px 0; border-bottom: 1px solid var(--hairline); }
+.ml-faq-row > p { max-width: 76ch; }
+@media (max-width: 900px) { .ml-faq-row { grid-template-columns: minmax(0, 1fr); } }
+/* A table's column heads (DESIGN.md components.table.head): 2xs mono uppercase in
+   --faint. Zero specificity, so a page's own th rule sets anything else it needs;
+   a header row is one in thead or one with no td; a row head beside its cells
+   keeps its row's type. */
+:where(thead th, tr:not(:has(td)) > th) { font-family: var(--font-mono); font-size: var(--fs-2xs); font-weight: 500; letter-spacing: .08em; text-transform: uppercase; color: var(--faint); }
 /* --- controls and focus (DESIGN.md "Controls and focus") -------------------
    One focus ring for every interactive element, keyboard focus only: 2px of
    --accent, 2px off the element (6.2:1 or more on every page ground, both
@@ -855,6 +865,13 @@ main:focus, main:focus-visible { outline: none !important; }
   button, select, [role="tab"], .mfb-tab,
   input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]):not([type="hidden"]) { min-height: var(--tap-min) !important; }
   .mfb-tab { display: inline-flex !important; align-items: center; }
+  /* A row of standalone links (.ml-taprow) drawn with a bottom border: each link is
+     a flex box at the 44px floor, tall and wide, with its text and rule at the bottom, so the rule
+     still sits under the words. A link alone in a table cell (.ml-cell-link) fills
+     the floor the same way, centered. */
+  .ml-taprow { row-gap: 0 !important; }
+  .ml-taprow > a { display: inline-flex; align-items: flex-end; justify-content: center; min-height: var(--tap-min); min-width: var(--tap-min); }
+  .ml-cell-link { display: inline-flex; align-items: center; min-height: var(--tap-min); }
 }
 /* Home hero color field (assets/js/hero-aura.js): a canvas behind the hero,
    faded out toward the bottom so the hero meets the page ground without an

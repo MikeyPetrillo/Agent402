@@ -80,7 +80,7 @@ spacing:          # px; --sp-* in ledger-chrome.js, value for value (the guard c
   tokens: { sp-1: 4, sp-2: 8, sp-3: 12, sp-3h: 14, sp-4: 16, sp-4h: 18, sp-5: 22, sp-6: 30, sp-7: 40, sp-8: 56, sp-9: 80 }
   layout: { container: "--container 1180px", gutter: "--gutter 30px desktop, 16px phone", measure: "--measure 76ch", section: "--section-gap 56px between sections, 40px on a phone" }
   head: { top: "--head-top 22px (12 phone), nav to trail", crumb: "--crumb-gap 16px, trail to h1", h1: "--h1-gap 16px, h1 to lede", bottom: "--head-bottom 40px (30 phone), lede to the first section" }
-  tap: "--tap-min 44px: a tab, a tap-menu row, the phone's one-link trail; on a coarse pointer also the header brand, theme toggle and burger, every footer link, a code Copy button, every button, text field and select"
+  tap: "--tap-min 44px: a tab, a tap-menu row, the phone's one-link trail; on a coarse pointer also the header brand, theme toggle and burger, every footer link, a code Copy button, every button, text field and select, a link in a row of standalone links (.ml-taprow) and a link alone in a table cell (.ml-cell-link)"
 radius:           # stance: square-ish surfaces, one expressive shape for the money action
   radius: 4px     # --radius: every surface, card, panel, input, chip, tab, secondary button
   pill: 999px     # --radius-pill: the primary button only
@@ -113,7 +113,7 @@ components:
   button-small: { class: btn-sm, font: "sm", padding: "9px 14px" }
   card: { bg: --card, border: 1px --hairline, radius: 4px, padding: 18-24px }
   receipt-edge: { class: receipt, what: "half-circle notches in --receipt-ground (default --paper) along the bottom edge plus a dashed tear line 13px above it; gradients only", where: "home live panel, report product cards on /reports, the pricing pair; nowhere else", needs: ">= 20px bottom padding" }
-  table: { head: "2xs mono uppercase --faint", body: "md", rule: 1px --hairline, zebra: --card-zebra, numbers: tabular }
+  table: { head: "2xs mono uppercase --faint (the chrome sets it on every header row: a th in thead or in a row with no td)", body: "md", rule: 1px --hairline, zebra: --card-zebra, numbers: tabular }
   chip: { bg: --chip-bg, border: 1px --hairline, radius: 4px, size: sm }
   segmented: { class: ml-seg, what: "toggle buttons in one 4px box, --control rules, Geist 500 sm, the chosen one --ink on --paper", use: "view toggles and in-page tab choices (revenue, quickstart); never navigation" }
   nav: { bg: --nav-bg (glass), link: "md --muted, active --ink with 1.5px underline", cta: button-primary, wrap: never, dropdown: "disclosure: the section word is a link, the caret a .mlnav-toggle button (aria-expanded, aria-controls)", tap-menu: "the burger; built from the header's own rows (navPanels), <details> groups, 44px rows; Escape and a tap outside close it, the page under it holds still" }

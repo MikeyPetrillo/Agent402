@@ -33,7 +33,7 @@ const section = (h, inner, links = []) => `
     <h2 style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);font-weight:700;margin:4px 0 0;">${esc(h)}</h2>
     <div>
       ${inner}
-      ${links.length ? `<div style="display:flex;gap:18px;flex-wrap:wrap;">${links.map(([href, label]) => `<a href="${esc(href)}" style="${LINK}">${esc(label)}</a>`).join("")}</div>` : ""}
+      ${links.length ? `<div class="ml-taprow" style="display:flex;gap:18px;flex-wrap:wrap;">${links.map(([href, label]) => `<a href="${esc(href)}" style="${LINK}">${esc(label)}</a>`).join("")}</div>` : ""}
     </div>
   </div>
 </section>`;

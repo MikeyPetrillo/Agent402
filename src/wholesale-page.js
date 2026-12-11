@@ -24,7 +24,7 @@ function section(h, inner) {
 }
 
 function table(head, rows) {
-  const th = head.map((h) => `<th style="text-align:left;font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);font-weight:400;padding:8px 12px 8px 0;border-bottom:1px solid var(--hairline);">${esc(h)}</th>`).join("");
+  const th = head.map((h) => `<th style="text-align:left;padding:8px 12px 8px 0;border-bottom:1px solid var(--hairline);">${esc(h)}</th>`).join("");
   const tr = rows.map((r) => `<tr>${r.map((c) => `<td style="font-size:var(--fs-sm);color:var(--muted);padding:8px 12px 8px 0;border-bottom:1px solid var(--hairline);vertical-align:top;">${c}</td>`).join("")}</tr>`).join("");
   return `<div style="overflow-x:auto;margin:0 0 14px;"><table style="border-collapse:collapse;width:100%;min-width:520px;"><thead><tr>${th}</tr></thead><tbody>${tr}</tbody></table></div>`;
 }
