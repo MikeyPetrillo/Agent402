@@ -59,12 +59,26 @@ try {
     writeFileSync(ctLog, `${JSON.stringify({ t: 1000, host: "crt.sh", url: ctUrl, method: "GET", keyed: false, error: "AbortError" })}\n`);
     const ct = (o) => upstreamOutageVerdict({ slug: "cert-transparency", status: 502, body: ctLate, t0: 900, t1: 1100, logPath: ctLog, ...o });
     let readUrl = null;
-    const v1 = await ct({ readFails: async (u) => { readUrl = u; return true; } });
+    // crt.sh has a content rule (RUNNER_SOURCE_READS): the runner's read is judged by what it holds.
+    const statusOnly = async () => { throw new Error("the status-only read is not used for a host with a content rule"); };
+    const answer = (st, text) => async (u) => { readUrl = u; return { status: st, text }; };
+    const v1 = await ct({ readFails: statusOnly, readAnswer: answer(0, "") });
     ok(v1.verdict === "upstream" && readUrl === ctUrl, `cert-transparency's log deadline, recorded in the call and refused to the runner's direct read of the same request: excused (${v1.evidence || v1.reason})`);
-    const v2 = await ct({ readFails: async () => false });
-    ok(v2.verdict === "fail", `control: the same answer while crt.sh answers the runner's direct read FAILS (${v2.reason})`);
-    const v3 = await ct({ t0: 1200, t1: 1300, readFails: async () => true });
+    const v2 = await ct({ readFails: statusOnly, readAnswer: answer(200, JSON.stringify([{ name_value: "a.example.com" }])) });
+    ok(v2.verdict === "fail" && /HTTP 200, 1 row\)/.test(v2.reason), `control: the same answer while crt.sh answers the runner's direct read with rows FAILS (${v2.reason})`);
+    const v3 = await ct({ t0: 1200, t1: 1300, readFails: async () => true, readAnswer: answer(0, "") });
     ok(v3.verdict === "fail", "control: no crt.sh failure recorded during the call excuses nothing");
+    // The content, not only the status: a 200 with an empty list is the same
+    // degraded answer the server got (its "empty list it may not have finished").
+    const empty = { error: "The certificate log returned an empty list it may not have finished; try again shortly" };
+    const v4 = await ct({ body: empty, readFails: statusOnly, readAnswer: answer(200, "[]") });
+    ok(v4.verdict === "upstream" && /HTTP 200, an empty list\)/.test(v4.evidence), `an empty list to the runner too (HTTP 200) is excused by its content (${v4.evidence || v4.reason})`);
+    const v5 = await ct({ body: empty, readFails: statusOnly, readAnswer: answer(200, JSON.stringify([{ name_value: "a.example.com" }, { name_value: "b.example.com" }])) });
+    ok(v5.verdict === "fail" && /2 rows/.test(v5.reason), `control: rows to the runner (HTTP 200) fail the empty-list answer (${v5.reason})`);
+    const v6 = await ct({ body: empty, readFails: statusOnly, readAnswer: answer(200, '{"error":"busy"}') });
+    ok(v6.verdict === "upstream" && /an object, not a list/.test(v6.evidence), `a 200 that is not a list to the runner is excused (${v6.evidence || v6.reason})`);
+    const v7 = await ct({ body: empty, readFails: statusOnly, readAnswer: answer(404, "<html>502 Bad Gateway</html>") });
+    ok(v7.verdict === "upstream", `crt.sh's mislabelled 404 to the runner is excused (${v7.evidence || v7.reason})`);
   }
 
   // ---- keyed requests are never re-read
@@ -339,7 +353,7 @@ try {
     v = await declaredSourceVerdict({ slug: "cert-transparency", error: "crt.sh returned HTTP 404", read: async () => ({ status: 200, text: rowsText }), paired: new Map([[crt.url, { status: 404, text: "", ms: 300 }]]) });
     ok(v?.verdict === "upstream" && /read beside the call/.test(v.evidence), `(paired) a 404 while crt.sh refuses the read beside the call is excused, whatever a kept read says (${v?.evidence || v?.reason})`);
     v = await declaredSourceVerdict({ slug: "cert-transparency", error: "crt.sh returned HTTP 502", read: keptRead, paired: new Map([[crt.url, { status: 200, text: rowsText, ms: 300 }]]) });
-    ok(v?.verdict === "fail" && kept === 1 && /crt\.sh HTTP 200, read beside the call/.test(v.reason), `(paired) a 502 while crt.sh answers the read beside the call FAILS, the kept read unused (${v?.reason || v?.evidence})`);
+    ok(v?.verdict === "fail" && kept === 1 && /crt\.sh HTTP 200, 1 row, read beside the call/.test(v.reason), `(paired) a 502 while crt.sh answers the read beside the call FAILS, the kept read unused (${v?.reason || v?.evidence})`);
     // The pack path reads the step's timeout the same way.
     timed = [];
     const packV = await packOutageVerdict({ pack: "security-audit", status: 502, body: { pack: "security-audit", failedSteps: [{ slug: "cert-transparency", statusCode: 502, error: LATE }] }, read: keptRead, readWithin: timedRead({ status: 200, text: rowsText, ms: 500 }) });
