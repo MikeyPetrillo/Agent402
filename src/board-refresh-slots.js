@@ -197,6 +197,8 @@ export function scheduleBoardRefresh({ board, run, snapshotAt = () => 0, bootDel
   // The one pending retry of a given-up rebuild (a second give-up while it
   // waits adds none; a rebuild that starts cancels it).
   let givenUpRetry = null;
+  // The one pending continuation of a run cut at its own limit.
+  let continuation = null;
   // One due rebuild: wait while held, then run under the shared gate.
   const attempt = (label, since, after = null) => {
     if (stopped) return;
@@ -215,6 +217,7 @@ export function scheduleBoardRefresh({ board, run, snapshotAt = () => 0, bootDel
       log.warn(`[board-refresh] ${board}: ${label} runs after waiting ${Math.round(waited / 60_000)} min (${h.why})`);
     }
     if (givenUpRetry) { clearTimer(givenUpRetry); timers.delete(givenUpRetry); givenUpRetry = null; }
+    if (continuation) { clearTimer(continuation); timers.delete(continuation); continuation = null; }
     st.givenUp = 0; st.givenUpSince = 0;
     st.lastStartedAt = now();
     const token = {};
@@ -255,6 +258,14 @@ export function scheduleBoardRefresh({ board, run, snapshotAt = () => 0, bootDel
         }
         running = null; runningToken = null;
         st.overran = false; st.overranToken = null; st.lastFinishedAt = now();
+        // A run that stopped at its own limit with work left asks for a
+        // continuation (`continueAfterMs`): one, after that quiet, under the
+        // same gate (the Solana board's pass spans runs).
+        const cont = Number(result?.continueAfterMs);
+        if (result?.aborted === true && cont > 0 && !continuation) {
+          continuation = later(() => { continuation = null; attempt("continuation", now(), after); }, cont);
+          return;
+        }
         if (after) after();
       });
   };
