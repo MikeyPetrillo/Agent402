@@ -853,6 +853,14 @@ main:focus, main:focus-visible { outline: none !important; }
 .btn:hover { transform:translateY(-1px); }
 .btn:disabled { opacity:.5; cursor:default; transform:none; }
 .btn-sm { font-size:var(--fs-sm); padding:9px 14px; }
+/* Segmented control (DESIGN.md "segmented"): a row of toggle buttons in one
+   4px box, --control rules, Geist 500, the chosen one inked. Used for view
+   toggles and tab-like choices inside a page (never navigation). */
+.ml-seg { display:inline-flex; max-width:100%; overflow-x:auto; border:1px solid var(--control); border-radius:var(--radius); }
+.ml-seg > button { min-height:32px; padding:0 var(--sp-3); background:transparent; border:0; border-left:1px solid var(--control); color:var(--muted); font-family:var(--font-body); font-size:var(--fs-sm); font-weight:500; white-space:nowrap; cursor:pointer; }
+.ml-seg > button:first-child { border-left:0; }
+.ml-seg > button:hover { color:var(--ink); }
+.ml-seg > button.on, .ml-seg > button.active, .ml-seg > button[aria-pressed="true"], .ml-seg > button[aria-selected="true"] { background:var(--ink); color:var(--paper); }
 .btn-primary { background:var(--btn-bg); color:var(--btn-fg); box-shadow:var(--btn-shadow); border-radius:var(--radius-pill); }
 .btn-secondary { background:transparent; color:var(--ink); border-color:var(--control); border-radius:var(--radius); }
 .btn-secondary:hover { border-color:var(--ink); }

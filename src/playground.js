@@ -86,10 +86,10 @@ export function playgroundPage(baseUrl, catalog, { variant = false, slug = null 
   .pg-label{display:block;font-size:var(--fs-sm);font-weight:500;color:var(--ink);margin:0 0 6px}
   .pg-note{margin:0 0 14px;padding:12px 14px;border:1px solid var(--hairline);border-left:3px solid var(--warn);border-radius:var(--radius);background:var(--card);font-size:var(--fs-base);line-height:1.55;color:var(--ink)}
   .pg-note a{color:var(--accent)}
-  .pg-search{width:100%;padding:10px 14px;border:1px solid var(--control);background:var(--card);color:var(--ink);font-size:var(--fs-base);outline:none;font-family:var(--font-body)}
+  .pg-search{width:100%;padding:10px 14px;border:1px solid var(--control);border-radius:var(--radius);background:var(--card);color:var(--ink);font-size:var(--fs-base);outline:none;font-family:var(--font-body)}
   .pg-search:focus{border-color:var(--accent)}
   .pg-search::placeholder{color:var(--faint)}
-  .pg-select{width:100%;margin-top:10px;padding:10px 14px;border:1px solid var(--control);background:var(--card);color:var(--ink);font-size:var(--fs-base);outline:none;font-family:var(--font-body);cursor:pointer}
+  .pg-select{width:100%;margin-top:10px;padding:10px 14px;border:1px solid var(--control);border-radius:var(--radius);background:var(--card);color:var(--ink);font-size:var(--fs-base);outline:none;font-family:var(--font-body);cursor:pointer}
   .pg-select:focus{border-color:var(--accent)}
   .pg-select optgroup{color:var(--faint);font-style:normal}
   .pg-select option{color:var(--ink);background:var(--card)}
@@ -101,14 +101,12 @@ export function playgroundPage(baseUrl, catalog, { variant = false, slug = null 
   .pg-fields{margin-top:14px}
   .pg-field{margin-bottom:10px}
   .pg-field label{display:block;font-size:var(--fs-md);color:var(--faint);margin-bottom:3px;font-family:var(--font-mono)}
-  .pg-field input[type="text"],.pg-field input[type="number"]{width:100%;padding:8px 12px;border:1px solid var(--control);background:var(--paper);color:var(--ink);font-size:var(--fs-md);font-family:var(--font-mono);outline:none}
+  .pg-field input[type="text"],.pg-field input[type="number"]{width:100%;padding:8px 12px;border:1px solid var(--control);border-radius:var(--radius);background:var(--paper);color:var(--ink);font-size:var(--fs-md);font-family:var(--font-mono);outline:none}
   .pg-field input:focus{border-color:var(--accent)}
   .pg-field .chk-wrap{display:flex;align-items:center;gap:8px}
   .pg-field input[type="checkbox"]{accent-color:var(--accent);width:16px;height:16px}
-  .pg-btn{margin-top:14px;padding:10px 22px;border:none;font-size:var(--fs-base);font-family:var(--font-mono);font-weight:700;cursor:pointer;transition:opacity var(--dur-fast)}
-  .pg-btn.run{background:var(--panel);color:var(--on-panel)}
-  .pg-btn.run:hover{opacity:.85}
-  .pg-btn.run:disabled{opacity:.5;cursor:not-allowed}
+  .pg-run{margin-top:14px}
+  .pg-run:disabled{opacity:.5;cursor:not-allowed}
   .pg-paid{margin:16px 0 0;font-size:var(--fs-base);line-height:1.55;color:var(--muted)}
   .pg-paid a{color:var(--accent);white-space:nowrap}
   .pg-status{margin-top:10px;font-size:var(--fs-md);color:var(--faint);font-family:var(--font-mono)}

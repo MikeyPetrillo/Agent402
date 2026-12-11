@@ -16,10 +16,7 @@ export function quickstartPage(baseUrl) {
 .qs-subtitle{font-size:var(--fs-base);line-height:1.55;color:var(--muted);margin:0 0 36px}
 
 /* tabs */
-.qs-tab-bar{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:0;border-bottom:1px solid var(--hairline);padding-bottom:10px}
-.qs-tab{background:transparent;border:1px solid var(--hairline);color:var(--muted);font-family:var(--font-mono);font-size:var(--fs-sm);padding:8px 16px;cursor:pointer;transition:all var(--dur-fast)}
-.qs-tab:hover{color:var(--ink);border-color:var(--ink)}
-.qs-tab.active{background:var(--panel);color:var(--on-panel);border-color:var(--ink);font-weight:700}
+.qs-tab-bar{margin-bottom:var(--sp-3)}
 
 .qs-panel{display:none;padding:28px 0 0}
 .qs-panel.active{display:block}
@@ -42,7 +39,6 @@ export function quickstartPage(baseUrl) {
 
 @media(max-width:600px){
   .qs-title{font-size:var(--fs-3xl) !important}
-  .qs-tab-bar{gap:4px}
   .qs-tab{font-size:var(--fs-xs);padding:6px 10px}
 }
 `;
@@ -58,7 +54,7 @@ export function quickstartPage(baseUrl) {
 
 <section>
 <!-- Tab bar -->
-<div class="qs-tab-bar ml-strip" role="tablist">
+<div class="qs-tab-bar ml-seg" role="tablist">
   <button class="qs-tab active" role="tab" aria-selected="true" data-tab="mcp">Claude / MCP</button>
   <button class="qs-tab" role="tab" aria-selected="false" data-tab="curl">curl / HTTP</button>
   <button class="qs-tab" role="tab" aria-selected="false" data-tab="js">JavaScript</button>

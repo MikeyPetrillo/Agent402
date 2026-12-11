@@ -44,8 +44,7 @@ const CSS = `
 .ix-stats li{border:1px solid var(--hairline);background:var(--card);padding:9px 13px;font-family:var(--font-mono);font-size:var(--fs-sm);border-radius:var(--radius);}
 .ix-stats b{font-family:var(--font-body)}
 .ix-search{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 16px}
-.ix-search input{flex:1;min-width:220px;border:1px solid var(--control);background:var(--paper);color:var(--ink);font-family:var(--font-mono);font-size:var(--fs-sm);padding:10px 12px}
-.ix-search button{border:1px solid var(--control);background:var(--ink);color:var(--paper);font-family:var(--font-mono);font-size:var(--fs-sm);font-weight:700;padding:10px 18px;cursor:pointer}
+.ix-search input{flex:1;min-width:220px;border:1px solid var(--control);border-radius:var(--radius);background:var(--paper);color:var(--ink);font-family:var(--font-mono);font-size:var(--fs-sm);padding:10px 12px}
 .ix-chips{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 22px}
 .ix-chips a{border:1px solid var(--hairline);background:var(--card);color:var(--muted);font-family:var(--font-mono);font-size:var(--fs-xs);text-decoration:none;padding:5px 10px;border-radius:var(--radius);}
 .ix-chips a.on{background:var(--ink);color:var(--paper);border-color:var(--ink)}
@@ -202,7 +201,7 @@ export function indexToolsPage(baseUrl, data, categories, params = {}) {
   <input type="search" name="q" value="${esc(search)}" placeholder="Search ${fmtNum(data.total)} tools…" aria-label="Search indexed tools">
   ${category ? `<input type="hidden" name="category" value="${esc(category)}">` : ""}
   ${source ? `<input type="hidden" name="source" value="${esc(source)}">` : ""}
-  <button type="submit">Search</button>
+  <button class="btn btn-secondary" type="submit">Search</button>
 </form>
 
 <div class="ix-chips">${chips}</div>

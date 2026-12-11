@@ -287,6 +287,21 @@ function checkControlsAndFocus() {
     for (const f of srcFiles()) if (f.endsWith(".js") && !EXEMPT_FILES[`src/${f}`] && !LITERAL_FILES[`src/${f}`]) found.push(...squareCards(`src/${f}`, readFileSync(new URL(`src/${f}`, ROOT), "utf8")));
     ok(found.length === 0, `every card surface has the 4px radius (${found.slice(0, 6).join("; ") || "all do"})`);
   }
+  // Buttons: no page styles its own button in bold or uppercase mono (DESIGN.md
+  // "Buttons": the shared .btn classes, Geist, sentence case).
+  {
+    const ownButtons = (rel, src) => {
+      const out = [];
+      const loud = (d) => /font-family:\s*var\(--font-mono\)/.test(d) && (/font-weight:\s*(700|800)/.test(d) || /uppercase/.test(d));
+      for (const m of src.matchAll(/([.#\w][^{}\n`<>"]{0,80})\{([^{}]*)\}/g)) if (/(^|[\s,>.])button\b|btn/.test(m[1]) && loud(m[2])) out.push(`${rel}: ${m[1].trim().slice(0, 40)}`);
+      for (const m of src.matchAll(/<button\b[^>]*style="([^"]*)"/g)) if (loud(m[1])) out.push(`${rel}: <button style>`);
+      return out;
+    };
+    ok(ownButtons("x", `.pg-btn{font-family:var(--font-mono);font-weight:700}`).length === 1 && ownButtons("x", `<button style="font-family:var(--font-mono);font-weight:700">FIND</button>`).length === 1 && ownButtons("x", `.pg-note{font-family:var(--font-mono);font-weight:700}`).length === 0, "the own-button check catches a bold mono button rule and inline button, and leaves other rules alone");
+    const found = [];
+    for (const f of srcFiles()) if (f.endsWith(".js") && !EXEMPT_FILES[`src/${f}`] && !LITERAL_FILES[`src/${f}`]) found.push(...ownButtons(`src/${f}`, readFileSync(new URL(`src/${f}`, ROOT), "utf8")));
+    ok(found.length === 0, `no page styles its own bold or uppercase mono button (${found.slice(0, 6).join("; ") || "none"})`);
+  }
   // Spacing: the --sp-* steps in the token file are DESIGN.md's spacing tokens,
   // value for value, and no module reads a spacing or layout token that is not declared.
   {

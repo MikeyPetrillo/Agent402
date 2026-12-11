@@ -38,10 +38,6 @@ export function tollboothLandingPage(baseUrl) {
   .config input, .config select { width:100%; box-sizing:border-box; background:var(--paper); color:var(--ink); border:1px solid var(--control); padding:9px 11px; font:inherit; font-family:var(--font-mono); font-size:var(--fs-base); }
   .config input:focus, .config select:focus { outline:none; border-color:var(--accent); }
   @media (max-width:720px){ .config { grid-template-columns:1fr; } }
-  .install { background:var(--panel); border:1.5px solid var(--panel-rule); padding:16px 18px; position:relative; overflow:auto; }
-  .install pre { margin:0; font-family:var(--font-mono); font-size:var(--fs-md); color:var(--on-panel); white-space:pre; }
-  .install .copy { position:absolute; top:10px; right:10px; background:var(--panel); color:var(--on-panel); border:1px solid var(--panel-rule); padding:4px 9px; cursor:pointer; font-family:var(--font-mono); font-size:var(--fs-xs); }
-  .install .copy:hover { border-color:var(--accent); color:var(--accent); }
   .install + .install { margin-top:10px; }
   .kw { color:var(--on-panel-violet); } .str { color:var(--accent-lit); } .com { color:var(--on-panel-faint); } .num { color:var(--on-panel-warn); }
   .phase { display:grid; gap:12px; grid-template-columns:repeat(3,1fr); margin:18px 0; }
@@ -94,9 +90,9 @@ export function tollboothLandingPage(baseUrl) {
 <p class="note">Tip: start with <code>observe: true</code> for a day. A request the gate would charge passes with an <code>X-Tollbooth-Observed: would-charge</code> header and is counted in <code>gate.stats().wouldCharge</code>, so you see what is crawling you before you charge anyone.</p>
 
 <h2>2 · Install</h2>
-<div class="install"><button class="copy" data-target="cmd">copy</button><pre id="cmd"><span class="kw">npm</span> install agent402-tollbooth express @x402/express @x402/core @x402/evm</pre></div>
+<div class="ml-code install" data-name="the install command"><pre id="cmd"><span class="kw">npm</span> install agent402-tollbooth express @x402/express @x402/core @x402/evm</pre></div>
 
-<div class="install"><button class="copy" data-target="snip">copy</button><pre id="snip"></pre></div>
+<div class="ml-code install" data-name="the snippet"><pre id="snip"></pre></div>
 
 <p class="note">Set <code>X402_FACILITATOR_URL</code> to an x402 facilitator that settles USDC on Base, then start your server normally. The <code>x402</code> middleware is what collects USDC, and with it the same 402 also carries MPP challenges; without it the gate still answers crawlers with a 402 and lets through any that solve the proof-of-work, but no payment can be accepted. <code>gate.stats()</code> returns the counts: requests, charged, and paid by x402, MPP or proof-of-work.</p>
 <p class="note">The reverse proxy (<code>npx agent402-tollbooth</code>) and the Cloudflare Worker also serve a dashboard at <code>/__tollbooth</code> with JSON at <code>/__tollbooth/stats</code>. On the proxy, <code>TOLLBOOTH_ADMIN_TOKEN</code> gates both and is read from an <code>Authorization: Bearer</code> header; on the Worker, <code>TOLLBOOTH_STATS_TOKEN</code> gates the JSON the same way.</p>

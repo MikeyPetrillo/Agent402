@@ -211,9 +211,9 @@
 
     if(t.computePayable){
       var btn=document.createElement('button');
-      btn.className='pg-btn run';
+      btn.className='btn btn-primary pg-run';
       btn.id='pgRun';
-      btn.textContent='Run free (proof-of-work)';
+      btn.textContent='Run free with proof-of-work';
       btn.addEventListener('click',function(){runTool(t)});
       info.appendChild(btn);
     }else{

@@ -2581,10 +2581,6 @@ export function revenueChartSection(range = null) {
   /* design-tokens: off-end */
   .rvz{border:1px solid var(--hairline);background:var(--card);padding:18px 20px;margin:0 0 26px;border-radius:var(--radius);}
   .rvz-controls{display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin-bottom:14px}
-  .rvz-seg{display:inline-flex;border:1px solid var(--hairline);max-width:100%;overflow-x:auto}
-  .rvz-seg button{background:transparent;border:none;border-right:1px solid var(--hairline);color:var(--muted);font-family:var(--font-mono);font-size:var(--fs-xs);padding:6px 12px;cursor:pointer;white-space:nowrap}
-  .rvz-seg button:last-child{border-right:none}
-  .rvz-seg button.on{background:var(--panel);color:var(--on-panel);font-weight:700}
   /* On a phone the widest row of segments fits its card: tighter side padding, and a row still too wide scrolls in place. */
   @media (max-width:480px){.rvz-seg button{padding:6px 8px}}
   .rvz-legend{display:flex;gap:12px;flex-wrap:wrap;font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);margin:10px 0 0}
@@ -2622,16 +2618,16 @@ export function revenueChartSection(range = null) {
       <a id="rvzRaw" href="/api/revenue/daily${w ? `?from=${esc(w.from)}&amp;to=${esc(w.to)}` : ""}" class="ml-tap" style="font-family:var(--font-mono);font-size:var(--fs-xs);">raw data →</a>
     </div>${revenueRangeControl(range)}
     <div class="rvz-controls" style="margin-top:12px">
-      <span class="rvz-seg" id="rvzMode"><button data-v="cum" class="on">Cumulative</button><button data-v="daily">Daily</button><button data-v="weekly">Weekly</button><button data-v="monthly">Monthly</button></span>
-      <span class="rvz-seg" id="rvzMetric"><button data-v="usd" class="on">Revenue $</button><button data-v="tx">Transactions</button><button data-v="buyers">Buyers</button></span>
+      <span class="rvz-seg ml-seg" id="rvzMode"><button data-v="cum" class="on">Cumulative</button><button data-v="daily">Daily</button><button data-v="weekly">Weekly</button><button data-v="monthly">Monthly</button></span>
+      <span class="rvz-seg ml-seg" id="rvzMetric"><button data-v="usd" class="on">Revenue $</button><button data-v="tx">Transactions</button><button data-v="buyers">Buyers</button></span>
     </div>
     <details class="rvz-adv" style="margin:0 0 12px;">
       <summary class="ml-tap">filters: scope, wire, tier</summary>
       <div class="rvz-controls" style="margin-top:10px">
-        <span class="rvz-seg" id="rvzScope"><button data-v="ext" class="on">External</button><button data-v="int">Internal (canary)</button><button data-v="both">Both</button></span>
-        <span class="rvz-seg" id="rvzWire"><button data-v="all" class="on">All wires</button><button data-v="x402">x402</button><button data-v="mpp">MPP</button></span>
-        <span class="rvz-seg" id="rvzTraffic"><button data-v="paid" class="on">Paid</button><button data-v="free">Free (PoW)</button><button data-v="both">Both</button></span>
-        <span class="rvz-seg" id="rvzSettle"><button data-v="all" class="on">All revenue</button><button data-v="sor">SOR (self-funded)</button><button data-v="direct">Direct</button></span>
+        <span class="rvz-seg ml-seg" id="rvzScope"><button data-v="ext" class="on">External</button><button data-v="int">Internal (canary)</button><button data-v="both">Both</button></span>
+        <span class="rvz-seg ml-seg" id="rvzWire"><button data-v="all" class="on">All wires</button><button data-v="x402">x402</button><button data-v="mpp">MPP</button></span>
+        <span class="rvz-seg ml-seg" id="rvzTraffic"><button data-v="paid" class="on">Paid</button><button data-v="free">Free (PoW)</button><button data-v="both">Both</button></span>
+        <span class="rvz-seg ml-seg" id="rvzSettle"><button data-v="all" class="on">All revenue</button><button data-v="sor">SOR (self-funded)</button><button data-v="direct">Direct</button></span>
       </div>
     </details>
     <p id="rvzBuyersNote" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);margin:0 0 10px;display:none;"></p>
