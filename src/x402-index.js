@@ -204,6 +204,7 @@ import { toolList } from "./pages.js";
 import { walkBazaarPages, isBazaarDiscoveryUrl } from "./bazaar-pager.js";
 import { RAILS } from "./rails.js";
 import { CHAIN_PAGES } from "./market-page.js";
+import { TESTNET_NET_RE, TESTNET_CAIP2, dropTestnetOnlyRows, testnetOnlyRow, TESTNET_ONLY_ERROR } from "./testnet-networks.js";
 import { WELL_KNOWN_PATH, discoveryNote } from "./discovery-note.js";
 import { judgeFreeResponse } from "./tool-judge.js";
 import { acceptsOfChallenge, challengeFromLive402, unfillableExtensionOf, quoteFromAccepts, probeMethodsFor, probeAttemptsFor, isQuoteResponse, joinSellerRoute } from "./x402-live-quote.js";
@@ -1030,6 +1031,9 @@ export function markIndexDirty(origin) { if (typeof origin === "string") persist
 // The screens every served seller row runs, compiled here at import rather
 // inside the first sliced step that serves one (src/listing-text.js).
 warmListingScreens();
+// Origins whose last stored read held only testnet-only rows (and so is not
+// listed): a registration answers them with the reason. One per origin read.
+const testnetOnlyOrigins = new Set();
 class IndexCache extends Map {
   set(origin, v) {
     if (isRemovedOrigin(origin)) { this.delete(origin); return this; }
@@ -1037,6 +1041,15 @@ class IndexCache extends Map {
     // (src/seller-tool-cap.js) and then cleaned, so the route index, the
     // persist, the replica and every reader hold the same list.
     v = cleanSellerEntry(capSellerEntry(v));
+    // Mainnet only (src/testnet-networks.js): a row offered only on testnets
+    // is never stored, and an entry left with no row is not listed at all,
+    // whichever path found the seller (a registration, the crawl, a registry).
+    const net = dropTestnetOnlyRows(v);
+    if (net.dropped) {
+      v = net.entry;
+      if (!v.tools.length) { testnetOnlyOrigins.add(origin); this.delete(origin); return this; }
+    }
+    testnetOnlyOrigins.delete(origin);
     const prev = super.get(origin);
     // A row equal in every field to the one it replaces stays that object
     // (see keepUnchangedRows): what readers built from it is kept with it.
@@ -2610,6 +2623,8 @@ async function registerOriginNow(origin, { crawl, replaces = null, deadlineAt = 
         // The seller asked us to look again: its paywall is re-probed on this
         // crawl, whatever the rotation or a stored verdict's age says.
         if (crawl) await crawl(origin, { deadlineAt, forcePaywall: true }); else await crawlSeller(origin, { deadlineAt, forcePaywall: true });
+        // The re-read found only testnet routes: the store did not keep it.
+        if (testnetOnlyOrigins.has(origin)) return { listed: false, origin, error: TESTNET_ONLY_ERROR };
       }
       const fresh = cache.get(origin);
       const tools = Array.isArray(fresh?.tools) && fresh.tools.length ? fresh.tools : existing.tools;
@@ -2686,12 +2701,15 @@ async function registerOriginNow(origin, { crawl, replaces = null, deadlineAt = 
   const doCrawl = crawl || (async (o, opts) => {
     const read = await crawlSeller(o, opts);
     if (read?.heldBy && !cache.has(o)) return { error: read.error, registrationHeldFor: read.retryAfterSeconds || 60, heldBy: read.heldBy };
-    return cache.get(o) || (read?.landingHeld || read?.keptPrevious ? { error: read.error } : undefined);
+    return cache.get(o) || (testnetOnlyOrigins.has(o) ? { error: TESTNET_ONLY_ERROR } : read?.landingHeld || read?.keptPrevious ? { error: read.error } : undefined);
   });
   let v;
   // A first registration reads the paywall on its first crawl, as a re-registration does.
   try { v = await doCrawl(origin, { deadlineAt, forcePaywall: true }); } catch (e) { v = { error: String(e?.message || e) }; }
   if (v?.registrationHeldFor > 0) return registrationHeld(origin, v.registrationHeldFor, v.heldBy);
+  // Mainnet only: an entry whose every row is offered only on testnets is not
+  // listed (the store refuses it too; an injected crawler's entry is read here).
+  if (v && !v.error && Array.isArray(v.tools) && v.tools.length && v.tools.every(testnetOnlyRow)) v = { error: TESTNET_ONLY_ERROR };
   // Injected test crawlers return the entry directly; the real path re-reads cache.
   if (v && !v.error && (v.tools?.length || v.manifest)) {
     submittedSeeds.add(origin);
@@ -3008,26 +3026,8 @@ function extractOrigin(rawUrl) {
 // origins the CDP Bazaar doesn't. A `strict` source drops both before they hit
 // the index. Testnet networks by CAIP-2/name; a listing offered ONLY on testnets
 // is skipped, but a mainnet+testnet listing still counts (via its mainnet leg).
-const TESTNET_NET_RE = /sepolia|testnet|devnet/i;
-const TESTNET_CAIP2 = new Set([
-  "eip155:84532", // base sepolia
-  "eip155:11155111", // ethereum sepolia
-  "eip155:80002", // polygon amoy
-  "eip155:421614", // arbitrum sepolia
-  "eip155:11155420", // optimism sepolia
-  // Added 2026-08-13: this set was never extended when Monad/Celo/Avalanche/Sei
-  // joined as rails (their mainnet ids were added to CHAIN_PAGES, but their
-  // testnet ids - none of which contain "sepolia"/"testnet"/"devnet", the
-  // only strings TESTNET_NET_RE above can see - were not added here). Latent
-  // gap: a strict-source listing whose only accept is one of these would have
-  // incorrectly passed itemHasMainnetAccept. Values per each chain's own
-  // isNetwork comment in src/market-page.js.
-  "eip155:10143", // monad testnet
-  "eip155:11142220", // celo sepolia
-  "eip155:43113", // avalanche fuji
-  "eip155:1328", // sei testnet (atlantic-2)
-  "eip155:5042002", // arc testnet
-]);
+// TESTNET_NET_RE and TESTNET_CAIP2 live in src/testnet-networks.js, shared
+// with the store's own rule (IndexCache.set drops testnet-only rows).
 export function itemHasMainnetAccept(item) {
   const accepts = Array.isArray(item?.accepts) ? item.accepts : [];
   if (!accepts.length) return true; // no accepts info → don't over-filter it out
