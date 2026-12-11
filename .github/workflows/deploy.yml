@@ -3414,6 +3414,12 @@ jobs:
       - name: Rendered design tokens (computed font sizes and colors are token values, 375 + 1440 px; real browser)
         run: TARGET_URL=http://127.0.0.1:3000 node scripts/test-rendered-tokens.js
 
+      # axe-core (a dev dependency) on the main pages and one page of each
+      # generated family: 1440 px light and 375 px dark, WCAG 2.2 AA. Any
+      # violation fails; a missing axe-core fails too.
+      - name: Accessibility (axe-core, WCAG 2.2 AA, 1440 light + 375 dark; real browser)
+        run: TARGET_URL=http://127.0.0.1:3000 node scripts/test-axe.js
+
       - name: gov-data Catalog API v4 (retired CKAN v3 proxy 404s on catalog-old)
         run: node scripts/test-gov-data.js
       # The sweep server's own log (the boot step wrote it to a file), its last

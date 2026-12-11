@@ -638,7 +638,7 @@ a { color: inherit; }
 .mlnav-g:hover > .mlnav-dd, .mlnav-g.mlnav-open > .mlnav-dd { display: block; }
 /* The caret is the panel's button: no box of its own, a 24px target that keeps the caret where it sat
    (a space after the word) and the bar's spacing as it was. */
-.mlnav-toggle { display: inline-flex; align-items: center; justify-content: center; width: 24px; min-height: 24px; margin: 0 -6px 0 -2px; padding: 0 0 2px; border: 0; background: none; color: var(--muted); font: inherit; cursor: pointer; }
+.mlnav-toggle { display: inline-flex; align-items: center; justify-content: center; width: 24px; min-height: 24px; margin: 0 -6px 0 0; padding: 0 0 2px; border: 0; background: none; color: var(--muted); font: inherit; cursor: pointer; }
 .mlnav-g:hover > .mlnav-toggle, .mlnav-toggle[aria-expanded="true"], .ml-nav-link-on + .mlnav-toggle { color: var(--ink); }
 .mlnav-g--end > .mlnav-dd { left: auto; right: -18px; }
 /* Escape closes an open panel until the pointer or focus leaves its group (site-chrome.js). */
@@ -780,6 +780,9 @@ p a:not([class]):not([style*="border"]):not([data-style*="border"]), li a:not([c
    only, for a link drawn with a bottom border, whose rule stays put. Neither
    goes on an inline-block element (its margin would shrink the line). */
 .ml-tap { padding-block: 4px; margin-block: -4px; }
+/* In a wrapping row of tags the lines sit close: a tapped link there is a 24px
+   inline block of its own instead, so a row above or below never covers it. */
+.ml-meta a.ml-tap { display: inline-flex; align-items: center; min-height: 24px; padding-block: 0; margin-block: 0; }
 .ml-tap-up { padding-top: 6px; margin-top: -6px; }
 /* --- controls and focus (DESIGN.md "Controls and focus") -------------------
    One focus ring for every interactive element, keyboard focus only: 2px of
@@ -1175,7 +1178,8 @@ const MARKET_GLYPH = `<svg class="ml-nav-glyph" width="13" height="13" viewBox="
 // opens it and the word still leads to the index page.
 function groupTriggerHtml(item, active, panelHtml, current = "") {
   const glyph = item.icon === "market" ? `${MARKET_GLYPH} ` : "";
-  const title = item.title ? ` title="${esc(item.title)}" aria-label="${esc(item.title)}"` : "";
+  // A title only: an aria-label would name the link something other than the word it shows (WCAG 2.5.3).
+  const title = item.title ? ` title="${esc(item.title)}"` : "";
   const id = `mlnav-dd-${item.panel}`;
   const menuName = `${item.title || item.label} menu`;
   return `<span class="mlnav-g${item.align === "end" ? " mlnav-g--end" : ""} mlc-g">
