@@ -160,6 +160,10 @@ const run = (input, req = null) => runAsRouteCall(() => K.runPolicyFinder(input,
   let e = null; try { await run({ url: `${H}/` }); } catch (x) { e = x; }
   ok(e?.statusCode === 422 && Array.isArray(e.notReached) && e.notReached[0].reason === "blocked", `no page read: a 422 naming why (${e?.message})`);
   blocked = new Set();
+  robotsDeny = new Set([`${H}/`]);
+  e = null; try { await run({ url: `${H}/` }); } catch (x) { e = x; }
+  ok(e?.statusCode === 403 && e.robotsDisallowed === true, `a start page robots.txt refuses: the gate's own 403 (${e?.statusCode})`);
+  robotsDeny = new Set([`${H}/terms/`]);
 }
 
 // ---- 5. money ---------------------------------------------------------------------

@@ -301,6 +301,7 @@ export async function runPolicyFinder(input, req, { deps = realDeps, perPageUsd 
   const read = [], notReached = [];
   let stoppedBy = null;
   let duplicates = 0;
+  let robotsRefusal = null;
   const lastmods = new Map();
   let queue;
   let discovery = null;
@@ -328,6 +329,7 @@ export async function runPolicyFinder(input, req, { deps = realDeps, perPageUsd 
       startLinks = start.links;
       if (start.page) read.push(start.page);
     } catch (e) {
+      if (isRobotsRefusal(e)) robotsRefusal = e;
       notReached.push({ url: inp.url, reason: reasonOf(e) });
       if (["blocked", "rate_limited"].includes(reasonOf(e))) stoppedBy = `site-${reasonOf(e) === "blocked" ? "blocked" : "rate-limited"}`;
     }
@@ -352,6 +354,7 @@ export async function runPolicyFinder(input, req, { deps = realDeps, perPageUsd 
         if (read.some((p) => pageKey(p.url) === pageKey(page.url))) { duplicates++; continue; }
         read.push(page);
       } catch (e) {
+        if (isRobotsRefusal(e)) robotsRefusal = robotsRefusal || e;
         const reason = reasonOf(e);
         notReached.push({ url: item.url, reason });
         if (reason === "blocked" || reason === "rate_limited") stoppedBy = stoppedBy || `site-${reason === "blocked" ? "blocked" : "rate-limited"}`;
@@ -361,6 +364,8 @@ export async function runPolicyFinder(input, req, { deps = realDeps, perPageUsd 
   await Promise.all(Array.from({ length: Math.min(parallel, Math.max(1, queue.length)) }, worker));
 
   if (!read.length) {
+    // Every page refused by robots.txt: the gate's own 403, as every robots-gated tool answers.
+    if (robotsRefusal && notReached.every((n) => n.reason === "robots_disallowed")) throw robotsRefusal;
     const reasons = {};
     for (const n of notReached) reasons[n.reason] = (reasons[n.reason] || 0) + 1;
     throw bad(`No page of ${inp.site} could be read (${Object.entries(reasons).map(([k, v]) => `${v} ${k}`).join(", ") || "no candidate page found"}), so there is nothing to return.${notChargedHere()}`, 422, { notReached });
@@ -455,7 +460,8 @@ export const POLICY_FINDER_TOOL = {
   quoteMinUsd: usd6(POLICY_PAGE_USD),
   quoteMaxUsd: usd6(MAX_PAGES * POLICY_PAGE_USD),
   quoteFormula: `${label(POLICY_PAGE_USD)} per page read, up to ${MAX_PAGES} pages (default ${DEFAULT_PAGES})`,
-  fromInput: EXAMPLE,
+  // One page (the terms page, read as the start page): quoted at the list price.
+  fromInput: { url: "https://agent402.tools/terms", maxPages: 1, topics: ["refunds", "terms"] },
   chargesActualSpend: true,
   cardOffer: false,
   paymentRefusal: (req, body) => multiPagePaymentRefusal(req, body, { always: true }),
@@ -485,14 +491,14 @@ export const POLICY_FINDER_TOOL = {
         url: "https://agent402.tools/",
         site: "agent402.tools",
         asOf: "2026-12-11",
-        pagesFound: [{ url: "https://agent402.tools/terms", title: "Terms of Service", kind: "terms", status: "current", pageStatus: "ok", dates: { effective: null, updated: "2026-12-08", modified: null, published: null, lastmod: null, httpLastModified: null, inUrl: null } }],
-        current: { refunds: { value: { rule: "no refund" }, state: "posted", quote: "…", url: "https://agent402.tools/terms", effectiveFrom: null, effectiveTo: null } },
+        pagesFound: [{ url: "https://agent402.tools/terms", title: "Terms of Service", kind: "terms", status: "current", pageStatus: "ok", dates: { effective: null, updated: "2026-12-10", modified: null, published: null, lastmod: null, httpLastModified: "2026-12-10", inUrl: null } }],
+        current: { refunds: { value: { window: "7 days" }, state: "posted", quote: "An owed refund is reviewed within 7 days.", url: "https://agent402.tools/terms", effectiveFrom: null, effectiveTo: null }, governingLaw: { value: { law: "North Carolina" }, state: "posted", quote: "These terms are governed by the laws of the State of North Carolina and applicable U.S.", url: "https://agent402.tools/terms", effectiveFrom: null, effectiveTo: null }, arbitration: { value: null, state: "not_posted", quote: null, url: null } },
         upcoming: [],
         superseded: [],
         conflicts: [],
         notices: [],
         notReached: [],
-        summary: { pagesRead: 2, pagesNotReached: 0, fieldsPosted: 3, fieldsAsked: 6, conflicts: 0 },
+        summary: { pagesRead: 2, pagesNotReached: 0, fieldsPosted: 2, fieldsAsked: 6, conflicts: 0 },
         pricing: { perPageUsd: POLICY_PAGE_USD, pagesQuoted: 2, quotedUsd: usd6(2 * POLICY_PAGE_USD), pagesRead: 2, chargedUsd: usd6(2 * POLICY_PAGE_USD), payment: "upto", rule: PRICING_RULE },
         partial: { returned: 2, matched: 2, complete: true, truncated: false },
         method: "deterministic",

@@ -85,6 +85,8 @@ const BODIES = {
   // site-crawl-large: maxPages times the page price; the example is the floor.
   "site-crawl-large": ["example", { url: "https://a.example", maxPages: 250 }, { url: "https://a.example", maxPages: 500 }],
   // room-types-batch: one page is the floor (the example); then 5 and 25 pages.
+  // policy-finder: one page is the floor; the example lists two; then the most pages.
+  "policy-finder": [{ url: "https://a.example/", maxPages: 1 }, "example", { url: "https://a.example/", maxPages: 12 }],
   "room-types-batch": ["example", { urls: ["https://a.example/1", "https://a.example/2", "https://a.example/3", "https://a.example/4", "https://a.example/5"] }, { urls: Array.from({ length: 25 }, (_, i) => `https://a.example/${i}`) }],
   "tts": [{ text: "" }, { text: "a" }, "example"],
   "tts-hd": [{ text: "" }, { text: "a" }, "example"],
