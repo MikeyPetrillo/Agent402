@@ -477,7 +477,8 @@ body { transition: background-color var(--dur-fast) ease, color var(--dur-fast) 
    toggle and the primary action on one row, with room to spare under wider fallback fonts: 16px between
    words at full width (the inline style), 10px from 1101px up to where the container's full width is free
    (at 1101px a Linux runner's text measured 4px over the container with 12px). */
-@media (min-width:1101px) and (max-width:1240px){ .ml-nav-in { gap:12px !important; } .ml-nav-links { gap:10px !important; } }
+/* The narrowest desktop band: Live keeps its place in the bar, drawn without its off-site arrow and with a closer dot, so the words keep room before the toggle on any platform's text. */
+@media (min-width:1101px) and (max-width:1240px){ .ml-nav-in { gap:12px !important; } .ml-nav-links { gap:9px !important; } .ml-nav-links .ml-nav-live { gap:4px; } .ml-nav-live .ml-ext { display:none; } }
 *, *::before, *::after { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
 body { background: var(--paper); font-family: var(--font-body); color: var(--ink); -webkit-font-smoothing: antialiased; }
