@@ -961,10 +961,10 @@ const NAV_ZONES = [
     // so its panel opens right-aligned.
     { href: "/docs", label: "Docs", panel: "docs", align: "end" },
   ],
-  // The three a newcomer looks for first, as plain links. Pricing stays in the
-  // Tools panel and Status in the Docs panel too. Credits (the card path for a
-  // caller with no wallet) leads them only while credits are on sale: an item
-  // marked `sales` is read from creditsSalesEnabled() on every render.
+  // The plain links after the dropdowns, in this order: Credits (the card path
+  // for a caller with no wallet, only while credits are on sale: an item marked
+  // `sales` is read from creditsSalesEnabled() on every render), Pricing,
+  // Company, Status and Live. They are header words only; no panel repeats them.
   [
     { href: "/credits", label: "Credits", sales: true },
     { href: "/pricing", label: "Pricing" },
