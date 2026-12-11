@@ -175,6 +175,8 @@ export function switchedRailKeysOn() {
 // an entry here, so a new leg's observation can never be posted to nowhere.
 export const CANARY_LEGS_NOT_ROWS = Object.freeze({
   "metered-upto": "the upto scheme on the metered model route, paid in USDC on Base: a scheme check on the rail the Base row already proves",
+  "lightning-lnbtc": "the x402 lnbtc wire over Lightning, paid by the Lightning leg's own wallet in the same job: a wire check on the rail the Lightning row already proves",
+  "lightning-l402": "the L402 wire over Lightning, paid by the Lightning leg's own wallet in the same job: a wire check on the rail the Lightning row already proves",
 });
 
 /** Every rail row /status can show, whatever its switch reads now. */

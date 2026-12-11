@@ -303,14 +303,18 @@ if (haveFfmpeg) {
     // place, no signed key) fills every read place and the whole line to its
     // hard bound. Its /56s are one party under their /48 (withNetworkKeys), so
     // a newcomer takes that party's newest waiting place and is read next.
-    // Control: 24 callers on 24 different networks each holding one place
-    // still refuse the newcomer at the hard bound ("full"), as before.
-    const floodLine = async (ipOf) => {
+    // Snare 2.28.0 final (MEDIUM): 24 IPv4 addresses, one per /24, no signed
+    // key, each holding one place, no longer hold the line: a newcomer takes
+    // the newest waiting place of a caller that signs nothing (caller-places
+    // rule 3) and, signed, is read next. Control: 24 callers with signed keys
+    // holding one place each still refuse the newcomer at the hard bound.
+    const floodLine = async (ipOf, { victimKey = "victimkey0030", victimIp = "198.51.100.30", runOf = null } = {}) => {
       const runs = [];
-      for (let i = 0; i < K.READ_PLACES + K.READ_QUEUE_HARD_MAX; i++) runs.push(plain(ipOf(i), () => caught(() => tool.handler({ clips: HOLD }))));
+      for (let i = 0; i < K.READ_PLACES + K.READ_QUEUE_HARD_MAX; i++) runs.push(runOf ? runOf(i) : plain(ipOf(i), () => caught(() => tool.handler({ clips: HOLD }))));
       await waitUntil(() => gates.length === K.READ_PLACES && K.__joinPoolForTest().readWaiting === K.READ_QUEUE_HARD_MAX, { stepMs: 10 });
       let done = false;
-      const vic = keyed("198.51.100.30", "victimkey0030", () => runAsRouteCall(() => tool.handler({ clips: tool.discovery.input.clips }))).catch((x) => x).finally(() => { done = true; });
+      const victimRun = () => runAsRouteCall(() => tool.handler({ clips: tool.discovery.input.clips }));
+      const vic = (victimKey ? keyed(victimIp, victimKey, victimRun) : plain(victimIp, victimRun)).catch((x) => x).finally(() => { done = true; });
       await waitUntil(() => done || runs.length && K.__joinPoolForTest().readWaiting === K.READ_QUEUE_HARD_MAX, { stepMs: 10 });
       await new Promise((r) => setTimeout(r, 30));
       const early = done;
@@ -320,15 +324,21 @@ if (haveFfmpeg) {
       const ends = await Promise.all(runs);
       const victim48 = next === "pending" ? await vic : next;
       clearInterval(pumpF);
-      return { early, victim: victim48, ends };
+      return { early, victim: victim48, ends, servedNext: next !== "pending" };
     };
     const in48 = await floodLine((i) => `2001:db8:4400:${(i << 8).toString(16)}::1`);
     ok(!in48.early && in48.victim?.contentType === "video/mp4" && in48.ends.filter((e) => e?.statusCode === 503).length === 1 && in48.ends.every((e) => e?.statusCode === 422 || e?.statusCode === 503),
       `one /48 over 24 of its /56s holds every place and the line: a newcomer takes its newest waiting place and is served (${in48.victim?.statusCode || "200"}; /48 runs ${JSON.stringify([...new Set(in48.ends.map((e) => e?.statusCode))])})`);
     const spread = await floodLine((i) => `198.18.${20 + i}.1`);
-    ok(spread.early && spread.victim?.statusCode === 503 && spread.ends.every((e) => e?.statusCode === 422),
-      `control: 24 callers on 24 networks holding one place each refuse the newcomer at the hard bound, as before (${spread.victim?.statusCode || "200"})`);
-    ok(K.__joinPoolForTest().reading === 0 && K.__joinPoolForTest().readWaiting === 0 && K.__joinPoolForTest().readBytes === 0, "every read place is free after both floods");
+    ok(!spread.early && spread.servedNext && spread.victim?.contentType === "video/mp4" && spread.ends.filter((e) => e?.statusCode === 503).length === 1 && spread.ends.every((e) => e?.statusCode === 422 || e?.statusCode === 503),
+      `24 IPv4 addresses on 24 /24s with no signed key no longer hold the line: a signed newcomer takes the newest unsigned place and is read next (${spread.victim?.statusCode || "200"}, read next: ${spread.servedNext}; runs ${JSON.stringify([...new Set(spread.ends.map((e) => e?.statusCode))])})`);
+    const spreadV6 = await floodLine((i) => `198.18.${20 + i}.1`, { victimKey: null, victimIp: "2001:db8:77:1::5" });
+    ok(!spreadV6.early && spreadV6.ends.filter((e) => e?.statusCode === 503).length === 1,
+      `an unsigned newcomer (IPv6) is queued in the newest unsigned place, not answered busy at once (${spreadV6.victim?.statusCode || "200"}; answered early: ${spreadV6.early})`);
+    const signedLine = await floodLine(null, { runOf: (i) => keyed(`198.18.${20 + i}.1`, `linekey${String(i).padStart(6, "0")}`, () => caught(() => tool.handler({ clips: HOLD }))) });
+    ok(signedLine.early && signedLine.victim?.statusCode === 503 && signedLine.ends.every((e) => e?.statusCode === 422),
+      `control: 24 callers with signed keys holding one place each keep their places; the newcomer is refused at the hard bound (${signedLine.victim?.statusCode || "200"})`);
+    ok(K.__joinPoolForTest().reading === 0 && K.__joinPoolForTest().readWaiting === 0 && K.__joinPoolForTest().readBytes === 0, "every read place is free after the floods");
 
     // Control: one caller on an idle pool reads at once, never queued, served as before.
     let openCtl;

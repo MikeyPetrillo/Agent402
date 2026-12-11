@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1290 variables in 125 groups.
+1291 variables in 125 groups.
 
 ## Contents
 
@@ -1773,6 +1773,7 @@ holds it.
 | `X402_UPSTREAM_BUYER_KEY` | Private key of the Base spending wallet route-execute buys with (a credential, set on the host). |  | `src/payee-totals.js`, `src/tools/attest-kit.js`, `src/upstream-buyer-status.js` and 1 more |
 | `X402_UPTO_GAS_REFRESH_MS` | How often the facilitators are read again for the upto gas sponsoring keys the 402s declare, in milliseconds. |  | `src/payments.js` |
 | `X402_UPTO_GAS_SPONSORING` | X402 upto gas sponsoring. |  | `src/upto-gas-sponsoring.js` |
+| `X402_UPTO_GAS_SPONSOR_DAILY_MAX` | Most sponsored Permit2 approvals in a rolling 24 hours, all payers together (default 50; 0 sponsors none). |  | `src/upto-gas-budget.js` |
 | `X402_UPTO_NETWORKS` | X402 upto networks. |  | `src/payments.js`, `src/tools/room-types-multi.js`, `src/upto-gas-sponsoring.js` |
 
 ## Other

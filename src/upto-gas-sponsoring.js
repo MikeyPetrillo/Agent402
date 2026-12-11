@@ -143,12 +143,20 @@ export function uptoExtensionsByNetwork(reads) {
  * @param readSupported async () => one /supported answer per routing client,
  *                      in routing order, null for a client that could not be read
  */
-export function createGasSponsoringRefresher({ bootKeys, uptoCaip2, declarations, routeExtensions, readSupported, log = console.log }) {
+export function createGasSponsoringRefresher({ bootKeys, uptoCaip2, declarations, routeExtensions, readSupported, log = console.log, open = () => true }) {
   let live = [...bootKeys];
+  // `open()` is the day's sponsored-approval budget (src/upto-gas-budget.js):
+  // while it is spent no key is declared, and the keys the settlers list come
+  // back when it has room (sync()).
+  let shown = null;
   const apply = (keys) => {
+    const now = open() ? keys : [];
+    const sig = now.join(",");
+    if (sig === shown) return;
+    shown = sig;
     for (const ext of routeExtensions) {
       for (const key of bootKeys) {
-        if (keys.includes(key)) ext[key] = { info: { ...declarations[key].info } };
+        if (now.includes(key)) ext[key] = { info: { ...declarations[key].info } };
         else delete ext[key];
       }
     }
@@ -167,7 +175,9 @@ export function createGasSponsoringRefresher({ bootKeys, uptoCaip2, declarations
     if (restored.length) log(`x402 upto gas sponsoring: declaring ${restored.join(", ")} again: every facilitator settling upto advertises it.`);
     return { keys: live, changed: true, read: true, withdrawn, restored };
   }
-  return { refresh, live: () => [...live] };
+  /** Apply the budget's word now (after a booking, a release or a window read). */
+  const sync = () => apply(live);
+  return { refresh, sync, live: () => [...live], declared: () => (open() ? [...live] : []) };
 }
 
 /** The PaymentRequired.extensions entries for `keys`: the SDK helper's

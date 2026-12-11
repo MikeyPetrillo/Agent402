@@ -414,6 +414,93 @@ const L = await import("../src/lightning-rail.js");
   ok((await runLightningLeg({ target: "http://t", fetchImpl: async () => new Response("{}", { status: 402, headers: { "www-authenticate": 'Payment id="e", realm="x", method="evm", intent="charge", request="e30"' } }), walletOf: async () => payer, rateUsd: async () => rate })).kind === "skip", "no lightning challenge: the leg skips");
 }
 
+// ---- The paid canary's x402 lnbtc and L402 legs (same wallet, same child).
+// Each stub site answers with the server's own pieces: the lnbtc accept
+// (lnbtcAcceptFor) and its settle checks (checkLnbtcPayment), and the L402
+// challenge (createL402Surface) and its macaroon check (verifyL402Macaroon).
+{
+  const { runLnbtcLeg, runL402Leg, lnbtcAcceptOf, l402ChallengeOf, macaroonPaymentHash } = await import("./canary-lightning-leg.js");
+  const X = await import("../src/x402-lnbtc.js");
+  const LQ = await import("../src/l402.js");
+  const server = W.createFakeLightningWallet({ seed: "canary-wires", network: "mainnet" });
+  const rate = randomInt(20_000, 200_000);
+  const UNDER_CAP = Math.max(1, Math.floor(0.02 / rate * 1e8));
+  const payer = { paid: [], payInvoice: async ({ invoice }) => { const d = B.decodeBolt11(invoice); payer.paid.push(d.paymentHash); return { status: "paid", preimage: server.__preimageOf(d.paymentHash) }; } };
+  const url = "http://t/api/x402-trending";
+  const requestHash = X.httpRequestHash({ method: "GET", url });
+  const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64");
+  // An lnbtc site: its 402 offers the accept; a proof passes the scheme's checks.
+  const lnSite = async (sats, { answer = 200, response = true, tamper = null } = {}) => {
+    const o = await server.createInvoice({ amountSats: sats, descriptionHash: requestHash, expirySeconds: 600 });
+    const payee = B.decodeBolt11(o.invoice).payee;
+    const accept = X.lnbtcAcceptFor({ sats, payee, expirySeconds: 600, invoice: o.invoice, paymentHash: o.paymentHash }, requestHash);
+    if (tamper) tamper(accept);
+    const pr = { x402Version: 2, resource: { url }, accepts: [{ scheme: "exact", network: "eip155:8453" }, accept] };
+    const seen = { checks: [] };
+    const fetchImpl = async (_u, init = {}) => {
+      const sig = init.headers?.["PAYMENT-SIGNATURE"];
+      if (!sig) return new Response("{}", { status: 402, headers: { "payment-required": b64(pr) } });
+      const payload = JSON.parse(Buffer.from(sig, "base64").toString("utf8"));
+      const c = X.checkLnbtcPayment(payload, X.lnbtcAcceptFor({ sats, payee, expirySeconds: 600, invoice: o.invoice, paymentHash: o.paymentHash }, requestHash));
+      seen.checks.push(c);
+      if (!c.ok) return new Response("{}", { status: 402 });
+      return new Response("{}", { status: answer, headers: response ? { "payment-response": b64({ success: true, transaction: c.paymentHash, network: X.LNBTC_MAINNET }) } : {} });
+    };
+    return { o, fetchImpl, seen };
+  };
+  const a = await lnSite(UNDER_CAP);
+  const good = await runLnbtcLeg({ target: "http://t", fetchImpl: a.fetchImpl, walletOf: async () => payer, rateUsd: async () => rate });
+  ok(good.kind === "ok" && good.paymentHash === a.o.paymentHash && a.seen.checks.length === 1 && a.seen.checks[0].ok, `lnbtc: the leg pays the accept's invoice, its proof passes the scheme's own checks, and the PAYMENT-RESPONSE names the payment hash (${good.detail})`);
+  const b = await lnSite(UNDER_CAP, { answer: 402 });
+  ok((await runLnbtcLeg({ target: "http://t", fetchImpl: b.fetchImpl, walletOf: async () => payer, rateUsd: async () => rate })).kind === "page", "lnbtc: a paid proof answered 402 pages (the payment was final)");
+  const nr = await lnSite(UNDER_CAP, { response: false });
+  ok((await runLnbtcLeg({ target: "http://t", fetchImpl: nr.fetchImpl, walletOf: async () => payer, rateUsd: async () => rate })).kind === "page", "lnbtc: a 200 with no PAYMENT-RESPONSE naming the hash pages");
+  let before = payer.paid.length;
+  const c = await lnSite(Math.ceil(0.5 / rate * 1e8));
+  ok((await runLnbtcLeg({ target: "http://t", fetchImpl: c.fetchImpl, walletOf: async () => payer, rateUsd: async () => rate })).kind === "page" && payer.paid.length === before, "lnbtc: an accept above the leg's cap pages and pays nothing");
+  const t1 = await lnSite(UNDER_CAP, { tamper: (acc) => { acc.amount = String(BigInt(acc.amount) + 1000n); } });
+  const t2 = await lnSite(UNDER_CAP, { tamper: (acc) => { acc.extra.requestHash = "ab".repeat(32); } });
+  const t3 = await lnSite(UNDER_CAP, { tamper: (acc) => { acc.payTo = "02" + "11".repeat(32); } });
+  before = payer.paid.length;
+  const tampered = await Promise.all([t1, t2, t3].map((t) => runLnbtcLeg({ target: "http://t", fetchImpl: t.fetchImpl, walletOf: async () => payer, rateUsd: async () => rate })));
+  ok(tampered.every((r) => r.kind === "page") && payer.paid.length === before, `lnbtc: an invoice that is not for the accept's amount, request hash or payee pages and pays nothing (${tampered.map((r) => r.kind)})`);
+  ok((await runLnbtcLeg({ target: "http://t", fetchImpl: async () => new Response("{}", { status: 402, headers: { "payment-required": b64({ x402Version: 2, accepts: [{ scheme: "exact", network: "eip155:8453" }] }) } }), walletOf: async () => payer, rateUsd: async () => rate })).kind === "skip", "lnbtc: no lnbtc accept on the 402: the leg skips");
+  ok(lnbtcAcceptOf("not base64 json") === null && lnbtcAcceptOf(null) === null, "lnbtc: an unreadable PAYMENT-REQUIRED offers nothing");
+
+  // L402: the surface's own challenge; the proof passes the macaroon check.
+  const rootKey = randomBytes(32);
+  const surface = LQ.createL402Surface({ rootKey: () => rootKey });
+  const l402Site = async (sats, { answer = 200, macaroonFor = null } = {}) => {
+    const o = await server.createInvoice({ amountSats: sats, memo: "c", expirySeconds: 600 });
+    const offer = { paymentHash: macaroonFor || o.paymentHash, invoice: o.invoice, expiresAt: Date.now() + 600_000 };
+    surface.bind({}, offer);
+    const seen = { verified: [] };
+    const fetchImpl = async (_u, init = {}) => {
+      const auth = init.headers?.Authorization;
+      if (!auth) return new Response("{}", { status: 402, headers: { "www-authenticate": `${offer.__l402Header}, Payment id="e", realm="x", method="evm", intent="charge", request="e30"` } });
+      const r = LQ.readL402Authorization(auth);
+      const v = r ? LQ.verifyL402Macaroon(r.macaroon, { rootKey }) : { ok: false };
+      const fine = v.ok && createHash("sha256").update(Buffer.from(r.preimage, "hex")).digest("hex") === v.paymentHash;
+      seen.verified.push(fine);
+      return new Response("{}", { status: fine ? answer : 402 });
+    };
+    return { o, fetchImpl, seen, offer };
+  };
+  const l = await l402Site(UNDER_CAP);
+  ok(l402ChallengeOf(`${l.offer.__l402Header}, Payment id="e"`)?.invoice === l.o.invoice && macaroonPaymentHash(l402ChallengeOf(l.offer.__l402Header).macaroon) === l.o.paymentHash, "L402: the challenge is read first in the header, and its macaroon names the payment hash");
+  const lg = await runL402Leg({ target: "http://t", fetchImpl: l.fetchImpl, walletOf: async () => payer, rateUsd: async () => rate });
+  ok(lg.kind === "ok" && lg.paymentHash === l.o.paymentHash && l.seen.verified.join() === "true", `L402: the leg pays, its macaroon and preimage pass the server's check, and it is served (${lg.detail})`);
+  const l2 = await l402Site(UNDER_CAP, { answer: 500 });
+  ok((await runL402Leg({ target: "http://t", fetchImpl: l2.fetchImpl, walletOf: async () => payer, rateUsd: async () => rate })).kind === "page", "L402: a paid proof answered 500 pages");
+  before = payer.paid.length;
+  const l3 = await l402Site(UNDER_CAP, { macaroonFor: "cd".repeat(32) });
+  const l4 = await l402Site(Math.ceil(0.5 / rate * 1e8));
+  ok((await runL402Leg({ target: "http://t", fetchImpl: l3.fetchImpl, walletOf: async () => payer, rateUsd: async () => rate })).kind === "page" && (await runL402Leg({ target: "http://t", fetchImpl: l4.fetchImpl, walletOf: async () => payer, rateUsd: async () => rate })).kind === "page" && payer.paid.length === before, "L402: a macaroon naming another payment hash, or an invoice above the cap, pages and pays nothing");
+  ok((await runL402Leg({ target: "http://t", fetchImpl: async () => new Response("{}", { status: 402, headers: { "www-authenticate": 'Payment id="e", realm="x", method="evm", intent="charge", request="e30"' } }), walletOf: async () => payer, rateUsd: async () => rate })).kind === "skip", "L402: no L402 challenge: the leg skips");
+  const noWallet = await l402Site(UNDER_CAP);
+  ok((await runL402Leg({ target: "http://t", fetchImpl: noWallet.fetchImpl, walletOf: async () => null, rateUsd: async () => rate })).kind === "skip" && (await runLnbtcLeg({ target: "http://t", fetchImpl: (await lnSite(UNDER_CAP)).fetchImpl, walletOf: async () => null, rateUsd: async () => rate })).kind === "skip", "no canary wallet: both legs skip");
+}
+
 // ---- The Lightning leg runs in a workflow job of its own; the canary reads its result.
 // The leg's job holds the leg's own seed and network, the target and the
 // sealed heartbeat tokens (.github/workflows/paid-canary.yml, checked in
@@ -479,7 +566,8 @@ const L = await import("../src/lightning-rail.js");
   ok(r1.code === 0 && skipped.kind === "skip" && /no canary Lightning wallet/.test(skipped.detail), `no seed: the leg's step writes a skip with the same reason, and the canary reads it (${skipped.kind}: ${skipped.detail})`);
   const minute = Math.floor(Date.now() / 60_000);
   const want = [minute, minute - 1].map((m) => createHmac("sha256", pow).update(`heartbeat:${m}`).digest("base64url").slice(0, 32));
-  ok(seen.length === 1 && want.includes(seen[0]), "the leg's call carries the heartbeat marker the tokens job made");
+  ok(seen.length === 3 && seen.every((t) => want.includes(t)), `each leg's call (MPP, x402 lnbtc, L402) carries the heartbeat marker the tokens job made, so its sale is booked as our own (${seen.length} calls)`);
+  ok(skipped.legs?.lnbtc?.kind === "skip" && skipped.legs?.l402?.kind === "skip" && /no x402 lnbtc accept/.test(skipped.legs.lnbtc.detail) && /no L402 challenge/.test(skipped.legs.l402.detail), `the result line carries the x402 lnbtc and L402 legs beside the MPP one (${JSON.stringify(skipped.legs)})`);
   srv.close();
 
   // The environment report: the step's process sees only what it was given.
@@ -520,7 +608,7 @@ const L = await import("../src/lightning-rail.js");
     writeFileSync(hang, "setInterval(() => {}, 1000);\n");
     writeFileSync(bad, "process.exit(2);\n");
     const drive = (script) => {
-      const run = legStep.run.replace("timeout -s KILL 150", "timeout -s KILL 1").replace("node scripts/canary-lightning-child.js", "\"$LEG_NODE\" \"$LEG_SCRIPT\"");
+      const run = legStep.run.replace(`timeout -s KILL ${secs}`, "timeout -s KILL 1").replace("node scripts/canary-lightning-child.js", "\"$LEG_NODE\" \"$LEG_SCRIPT\"");
       // The node binary and the stand-in script reach the shell as variables,
       // never spliced into the command text.
       const r = spawnSync("bash", ["-e", "-c", run], { cwd: REPO, env: { PATH: process.env.PATH, RUNNER_TEMP: dir, CANARY_CONFIGURED: "true", LEG_NODE: process.execPath, LEG_SCRIPT: script }, encoding: "utf8" });

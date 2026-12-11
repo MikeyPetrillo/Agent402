@@ -823,7 +823,12 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   and put back when it lists it again, a round with an unreadable client changes nothing, and a key
   not declared at boot is never added (its bytes were not fitted) (`createGasSponsoringRefresher`). Sponsorship moves the one-time Permit2
   approval's gas to the facilitator; the settled amount is still the meter's, capped at the quote
-  (`src/upto-gas-sponsoring.js`, `scripts/test-upto-gas-sponsoring.js`). An upto accept past the first
+  (`src/upto-gas-sponsoring.js`, `scripts/test-upto-gas-sponsoring.js`). A payment that asks for
+  sponsorship (a sponsoring key in its `extensions`) is refused before x402 verification, uncharged,
+  unless that key is declared now; admitted, it holds one place of `X402_UPTO_GAS_SPONSOR_DAILY_MAX`
+  (default 50, rolling 24 h, shared store plus this process's copy), booked by a passing note after
+  the settle-sent mark and given back when the request ends without a settle; at the cap the
+  refresher stops declaring (`open`) (`src/upto-gas-budget.js`, `scripts/test-upto-gas-budget.js`). An upto accept past the first
   and the declaration are charged to the route's 402 budget (`uptoChallengeBytes`), so Arc upto and
   sponsoring on shrink about 320 listings; a route still over budget keeps every exact accept and one
   upto accept on the first network that is not explicit-only (Base; `uptoNetworkKept`), whatever the
