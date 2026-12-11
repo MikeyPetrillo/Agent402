@@ -1106,8 +1106,15 @@ export async function runVerdictStubControls() {
       g = await sourceRefusalGrade(ct, { status: 502, body: { error }, paired: new Map([[CT_URL, { status: 404, text: "<html>404</html>", ms: 300 }]]) }, crtAnswers);
       ok(/refuses \(HTTP 404\) the runner's direct read of the same request too, read beside the call/.test(g?.skip || ""), `control (stub): "${error}" while crt.sh refuses the read beside the call is excused, though a kept read answers (${g?.skip || g?.fail})`);
       g = await sourceRefusalGrade(ct, { status: 502, body: { error }, paired: new Map([[CT_URL, { status: 200, text: rows, ms: 300 }]]) }, crtRefuses);
-      ok(/not excused: .*crt\.sh HTTP 200, read beside the call/.test(g?.fail || ""), `control (stub): "${error}" FAILS while crt.sh answers the read beside the call, though a kept read is refused (${g?.fail || g?.skip})`);
+      ok(/not excused: .*crt\.sh HTTP 200, \d+ rows?, read beside the call/.test(g?.fail || ""), `control (stub): "${error}" FAILS while crt.sh answers the read beside the call, though a kept read is refused (${g?.fail || g?.skip})`);
     }
+    // The empty-list answer is graded by the content of the read beside the
+    // call: an empty list (HTTP 200) there too is excused, rows fail it.
+    const EMPTY = "The certificate log returned an empty list it may not have finished; try again shortly";
+    g = await sourceRefusalGrade(ct, { status: 502, body: { error: EMPTY }, paired: new Map([[CT_URL, { status: 200, text: "[]", ms: 300 }]]) }, crtAnswers);
+    ok(/refuses \(HTTP 200\) the runner's direct read of the same request too, read beside the call/.test(g?.skip || ""), `control (stub): the empty-list answer while the read beside the call gets an empty list (HTTP 200) too is excused by its content (${g?.skip || g?.fail})`);
+    g = await sourceRefusalGrade(ct, { status: 502, body: { error: EMPTY }, paired: new Map([[CT_URL, { status: 200, text: rows, ms: 300 }]]) }, crtRefuses);
+    ok(/not excused: .*crt\.sh HTTP 200, 1 row, read beside the call/.test(g?.fail || ""), `control (stub): the empty-list answer FAILS while the read beside the call gets rows (${g?.fail || g?.skip})`);
     const sweepSrc = readFileSync(fileURLToPath(import.meta.url), "utf8");
     // Built from parts, so this check's own text never matches itself.
     const at = (...parts) => sweepSrc.indexOf(parts.join(""));

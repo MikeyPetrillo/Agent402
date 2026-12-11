@@ -152,6 +152,17 @@ export const DEFAULT_MAX_SPEND_USD = PRESENCE_MAX_SPEND_USD;
 export const DEFAULT_ABOVE_MAX_ROUTES = PRESENCE_ABOVE_CEILING_MAX_ROUTES;
 export const DEFAULT_ABOVE_MAX_SPEND_USD = PRESENCE_ABOVE_CEILING_MAX_SPEND_USD;
 export const UNREADABLE_PAGE_AFTER = 3;
+// A route pages only once it has been absent this long, counted from the
+// first check that found it absent (the state's absentSince). The listing
+// drops rows for hours and they return unaided, and two checks in a row can be
+// under an hour apart (the fallback schedule), so a count of checks paged on
+// absences that ended by themselves. The buy is unchanged: a missing route is
+// still bought on the first check that finds it.
+export const PAGE_AFTER_ABSENT_MS = 24 * 60 * 60_000;
+// A buy step that did not succeed leaves its routes "buy-failed"; the next
+// check that finds one still missing buys it once more ("bought-retry"), and
+// a retry that fails too ("retry-failed") is not bought again this absence.
+export const BUY_FAILED_NOTES = { bought: "buy-failed", "bought-retry": "retry-failed" };
 export const ISSUE_TITLE = "Scheduled check needs review: listing-presence";
 // The MCP tool listings page under their own issue, never the route issue.
 export const MCP_ISSUE_TITLE = "Scheduled check needs review: mcp-listing-presence";
@@ -323,7 +334,7 @@ export async function feedPendingRoutes({ reading, prev = null, target, validate
  *  their own issue, `mcpOpenIssue` whether it is open); `mcpKeepalive` (the
  *  scheduled MCP pass is on) changes only what the log says, never whether a
  *  listing counts. */
-export function decide({ reading, prev, now = Date.now(), pendingFeed = new Map(), openIssue = false, issueListed = new Set(), mcpOpenIssue = false, hold = false, mcpKeepalive = false, maxSpendUsd = DEFAULT_MAX_SPEND_USD, maxRoutes = DEFAULT_MAX_ROUTES, aboveMaxSpendUsd = DEFAULT_ABOVE_MAX_SPEND_USD, aboveMaxRoutes = DEFAULT_ABOVE_MAX_ROUTES, mcpMaxSpendUsd = "", unreadablePageAfter = UNREADABLE_PAGE_AFTER }) {
+export function decide({ reading, prev, now = Date.now(), pendingFeed = new Map(), openIssue = false, issueListed = new Set(), mcpOpenIssue = false, hold = false, mcpKeepalive = false, maxSpendUsd = DEFAULT_MAX_SPEND_USD, maxRoutes = DEFAULT_MAX_ROUTES, aboveMaxSpendUsd = DEFAULT_ABOVE_MAX_SPEND_USD, aboveMaxRoutes = DEFAULT_ABOVE_MAX_ROUTES, mcpMaxSpendUsd = "", unreadablePageAfter = UNREADABLE_PAGE_AFTER, pageAfterAbsentMs = PAGE_AFTER_ABSENT_MS }) {
   const lost = !prev || typeof prev !== "object";
   const prevMissing = prev && prev.missing && typeof prev.missing === "object" ? prev.missing : {};
   const prevStreak = Number.isInteger(prev?.unreadable) && prev.unreadable > 0 ? prev.unreadable : 0;
@@ -392,6 +403,10 @@ export function decide({ reading, prev, now = Date.now(), pendingFeed = new Map(
   // miss of one does not open or keep the issue.
   const unbuyable = missing.filter((m) => wasMissing(m) && notBuyableHere(m));
   const repeat = missing.filter((m) => wasMissing(m) && !notBuyableHere(m));
+  // A repeat miss pages once its absence is a day old; a route the open issue
+  // listed when the state was lost has been absent at least that long.
+  const absentFor = (m) => now - Date.parse(absentSince[m.key]);
+  const paging = repeat.filter((m) => (inherited.has(m.key) && !Object.hasOwn(prevSince, m.key)) || absentFor(m) >= pageAfterAbsentMs);
   const pagingMissing = missing.filter((m) => !notBuyableHere(m));
   const newlyMissing = missing.filter((m) => !wasMissing(m));
   // State lost and the open issue unreadable: no way to tell a repeat, so no buy.
@@ -409,6 +424,9 @@ export function decide({ reading, prev, now = Date.now(), pendingFeed = new Map(
   // cleanup rule, or as quoted that now publishes a fromInput (decide-execute),
   // is bought once now: it still pages as a repeat.
   for (const m of repeat) if (REBUY_ONCE_NOTES.has(prevMissing[m.key]) && !presenceExemption(m)) (tailSlugs.has(m.slug) ? wantAbove : wantLow).push(m);
+  // A route whose buy step failed on an earlier check is bought once more.
+  const retry = repeat.filter((m) => prevMissing[m.key] === "buy-failed" && !presenceExemption(m));
+  for (const m of retry) (tailSlugs.has(m.slug) ? wantAbove : wantLow).push(m);
   let wantMcp = mcpNew.filter((m) => mcpBuyable.has(m.slug));
   const aboveAsked = [...wantAbove];
   const heldBuy = held ? [...wantLow, ...wantAbove] : [];
@@ -419,21 +437,30 @@ export function decide({ reading, prev, now = Date.now(), pendingFeed = new Map(
   const mcp = capped(wantMcp, { maxSpendUsd: mcpCapUsd(reading.pricing, mcpMaxSpendUsd) });
   const buy = low.buy, refused = low.refused;
   // A held listing is not remembered as missing: the next check sees it as new and may buy it.
-  const state = { missing: {}, unreadable: 0, mcpSeen: [...seen].sort(), mcpMissing: mcpMissing.filter((m) => !mcpHeld.includes(m)).map((m) => m.key).sort(), absentSince };
+  const state = { at: nowIso, missing: {}, unreadable: 0, mcpSeen: [...seen].sort(), mcpMissing: mcpMissing.filter((m) => !mcpHeld.includes(m)).map((m) => m.key).sort(), absentSince };
   for (const m of repeat) state.missing[m.key] = Object.hasOwn(prevMissing, m.key) ? prevMissing[m.key] : "listed";
   for (const m of exempt) state.missing[m.key] = m.why;
   for (const m of unbuyable) state.missing[m.key] = "lasting-effect";
   // A held route is not remembered: the next check sees it as new and may buy it.
-  for (const m of [...buy, ...above.buy]) state.missing[m.key] = "bought";
+  for (const m of [...buy, ...above.buy]) state.missing[m.key] = retry.includes(m) ? "bought-retry" : "bought";
+  // Which keys each buy step was handed, so a failed step marks only its own
+  // (markBuyFailed, run after the buys).
+  state.lastBuy = { low: buy.map((m) => m.key).sort(), above: above.buy.map((m) => m.key).sort() };
   if (low.refused) for (const m of wantLow) state.missing[m.key] = "refused";
   if (above.refused) for (const m of wantAbove) state.missing[m.key] = "refused";
-  // Never close on lost state while a route is missing: the issue may be about it.
-  const action = repeat.length ? (openIssue ? "update" : "open") : !openIssue ? "none" : lost && pagingMissing.length ? "none" : "close";
-  return { readable: true, buy, refused, unbuyable, aboveBuy: above.buy, aboveRefused: above.refused, aboveAsked, mcpBuy: mcp.buy, mcpRefused: mcp.refused, mcpHeld, mcpExempt, held: heldBuy, repeat, pendingFeed: pendingRoutes, exempt, newlyMissing, notYetListed, mcpMissing, mcpRepeat, mcpRetiredListed, mcpAction, mcpKeepalive, state, action, cause: repeat.length ? "missing" : null };
+  // Opens or updates only on a repeat miss a day old. An open issue stays open
+  // while any route is missing twice in a row, however young its absence, and
+  // closes on a readable check with none. Never close on lost state while a
+  // route is missing: the issue may be about it.
+  const action = paging.length ? (openIssue ? "update" : "open") : !openIssue ? "none" : repeat.length ? "none" : lost && pagingMissing.length ? "none" : "close";
+  return { readable: true, buy, refused, unbuyable, aboveBuy: above.buy, aboveRefused: above.refused, aboveAsked, mcpBuy: mcp.buy, mcpRefused: mcp.refused, mcpHeld, mcpExempt, held: heldBuy, repeat, paging, retry, pendingFeed: pendingRoutes, exempt, newlyMissing, notYetListed, mcpMissing, mcpRepeat, mcpRetiredListed, mcpAction, mcpKeepalive, state, action, cause: paging.length ? "missing" : null };
 }
 
 const NOTE = {
-  bought: "a buy was sent on the check before",
+  bought: "a buy was sent on an earlier check",
+  "bought-retry": "a buy failed on an earlier check; it was sent once more",
+  "buy-failed": "a buy failed on the check before; it is sent once more",
+  "retry-failed": "a buy and its one retry failed; not bought again",
   listed: "listed here before; not bought again",
   refused: "not bought: the check before refused the buy under its caps",
   quoted: "not bought here: quoted route with no fromInput, which no keep-alive pass buys (its example quotes over the list price)",
@@ -460,11 +487,11 @@ export function issueBody(decision, runUrl = "") {
   if (decision.cause === "unreadable") {
     return "The presence check could not complete a reading on several checks in a row, so it cannot tell whether every route of ours is listed. Nothing is bought until a reading completes. This issue closes on the next completed check that finds no route missing twice in a row." + run;
   }
-  const lines = decision.repeat
+  const lines = (decision.paging || decision.repeat)
     .filter((m) => PATH_RE.test(m.path))
     .map((m) => `- \`${m.method} ${m.path}\`: ${NOTE[decision.state.missing[m.key]] || "not bought here"}`);
   return [
-    "These routes of ours were observed to leave the Bazaar discovery listing and were still missing on the next check (each check reads the listing in two full passes at least, and a route counts as missing only when every pass lacks it).",
+    "These routes of ours were observed to leave the Bazaar discovery listing and have been missing for a day or more (each check reads the listing in two full passes at least, and a route counts as missing only when every pass lacks it).",
     "",
     ...lines,
     "",
@@ -495,7 +522,13 @@ export function logLines(d) {
     const above = (d.aboveAsked || []).includes(m);
     out.push(`  missing ${m.method} ${m.path}${ex ? ` (not bought: ${ex.why})` : (d.held || []).includes(m) ? " (held: a keep-alive pass is running or queued, or the open issue could not be read)" : above ? " (above the ceiling)" : ""}`);
   }
-  for (const m of d.repeat) if (PATH_RE.test(m.path)) out.push(`  still missing ${m.method} ${m.path}`);
+  const since = d.state?.absentSince || {};
+  for (const m of d.repeat) {
+    if (!PATH_RE.test(m.path)) continue;
+    const h = Math.floor((Date.parse(d.state?.at || "") - Date.parse(since[m.key] || "")) / 3_600_000);
+    const notes = [Number.isFinite(h) ? `absent ${h} h` : null, (d.paging || []).includes(m) ? "pages" : `pages once absent ${Math.round(PAGE_AFTER_ABSENT_MS / 3_600_000)} h`, (d.retry || []).includes(m) ? ((d.buy || []).includes(m) || (d.aboveBuy || []).includes(m) ? "its failed buy is sent once more" : "its failed buy is not sent again now") : null].filter(Boolean);
+    out.push(`  still missing ${m.method} ${m.path} (${notes.join("; ")})`);
+  }
   for (const m of d.unbuyable || []) if (PATH_RE.test(m.path)) out.push(`  still missing ${m.method} ${m.path} (not buyable here: lasting-effect; never paged)`);
   const pend = d.pendingFeed || [];
   if (pend.length) {
@@ -575,6 +608,23 @@ export async function readListing({ target, registryUrl = BAZAAR_REGISTRY_URL, f
   return out;
 }
 
+/** After the buys: the routes a buy step that did not succeed was handed are
+ *  marked so the next check buys each once more (`bought` -> `buy-failed`), or
+ *  never again this absence when that was the retry (`bought-retry` ->
+ *  `retry-failed`). `groups` names the failed steps: "low" (the route buy),
+ *  "above" (the buy above the ceiling). Only keys the step was handed change. */
+export function markBuyFailed(state, groups) {
+  if (!state || typeof state !== "object" || !state.missing || typeof state.missing !== "object") return { state, marked: [] };
+  const handed = new Set();
+  for (const g of groups) for (const k of Array.isArray(state.lastBuy?.[g]) ? state.lastBuy[g] : []) handed.add(k);
+  const marked = [];
+  for (const k of handed) {
+    const next = Object.hasOwn(BUY_FAILED_NOTES, state.missing[k]) ? BUY_FAILED_NOTES[state.missing[k]] : null;
+    if (next) { state.missing[k] = next; marked.push(k); }
+  }
+  return { state, marked };
+}
+
 function readState(file) {
   if (!file) return null;
   try { return JSON.parse(readFileSync(file, "utf8")); } catch { return null; }
@@ -643,6 +693,20 @@ export async function run({ env = process.env, log = console.log, fetchJson = ge
   return 0;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+/** `--mark-buy-failed`: BUY_FAILED (comma list of low, above) against STATE_FILE. */
+export function runMarkBuyFailed({ env = process.env, log = console.log } = {}) {
+  const groups = String(env.BUY_FAILED || "").split(",").map((g) => g.trim()).filter((g) => g === "low" || g === "above");
+  const prev = readState(env.STATE_FILE);
+  if (!prev || !groups.length) { log("No failed buy to record."); return 0; }
+  const { state, marked } = markBuyFailed(prev, groups);
+  writeFileSync(env.STATE_FILE, JSON.stringify(state));
+  log(`A buy step did not succeed (${groups.join(", ")}): ${marked.length} route(s) marked; the next check that finds one still missing buys it once more, and a retry that fails is not sent again.`);
+  for (const k of marked) if (PATH_RE.test(k.split(" ")[1] || "")) log(`  ${k}: ${state.missing[k]}`);
+  return 0;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href && process.argv.includes("--mark-buy-failed")) {
+  process.exit(runMarkBuyFailed());
+} else if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   run().then((code) => process.exit(code), (e) => { console.error("bazaar-presence:", String(e?.message || e).slice(0, 160)); process.exit(2); });
 }

@@ -410,4 +410,59 @@ if (process.env.AGENT402_SHOW_ROUTER === "1") {
   assert(res.status === 400 && j?.jsonrpc === "2.0" && j?.error?.code === -32700 && j?.id === null, `malformed JSON answers -32700 (got ${res.status} ${JSON.stringify(j)?.slice(0, 120)})`);
 }
 
+// Every listed description within 400 characters with ads ON and OFF, on a
+// mount that is paid in the call over both wires and on one that is not, with
+// four-digit tool counts (the longest the counts can make it). The booted
+// target above reads one switch state only; this mounts the connector in
+// process and turns SPONSORED_LISTINGS over between reads.
+{
+  const { default: express } = await import("express");
+  const { mountMcp } = await import("../src/mcp-http.js");
+  const { createMcpMppLoopback } = await import("../src/mcp-mpp.js");
+  const { sponsoredToolSentence } = await import("../src/sponsored-listing-copy.js");
+  const CAT = {};
+  const def = (slug, i) => ({ route: `POST /api/${slug}`, slug, name: slug, category: "test", price: "$0.001", description: `${slug} test tool ${i}. ${"Reads one input and answers JSON. ".repeat(12)}`, tags: [slug], discovery: { inputSchema: { properties: {} }, input: {} }, handler: async () => ({ ok: true }) });
+  for (let i = 0; i < 2400; i++) CAT[`POST /api/t-${i}`] = def(`t-${i}`, i);
+  for (const slug of FLAGSHIP_SLUGS) CAT[`POST /api/${slug}`] = def(slug, 0);
+  const free = (d) => /^t-\d*[02468]$/.test(d.slug);
+  const stub = async () => new Response("{}", { status: 402 });
+  const mounts = {
+    "paid in the call over x402 and MPP": { x402Loopback: createMcpMppLoopback({ port: 1, fetchImpl: stub }), mppLoopback: createMcpMppLoopback({ port: 1, fetchImpl: stub }) },
+    "no in-call wire": {},
+  };
+  const before = process.env.SPONSORED_LISTINGS;
+  const servers = [];
+  try {
+    for (const [label, loops] of Object.entries(mounts)) {
+      const app = express();
+      app.use(express.json({ limit: "1mb" }));
+      mountMcp(app, CAT, { baseUrl: "http://localhost", isComputePayable: free, sponsoredFor: () => null, ...loops });
+      const srv = app.listen(0, "127.0.0.1");
+      servers.push(srv);
+      await new Promise((r) => srv.once("listening", r));
+      const list = async () => {
+        const res = await fetch(`http://127.0.0.1:${srv.address().port}/mcp`, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }) });
+        const text = await res.text();
+        const body = (res.headers.get("content-type") || "").startsWith("text/event-stream") ? text.split("\n").filter((l) => l.startsWith("data:")).map((l) => l.slice(5).trim()).join("") : text;
+        return JSON.parse(body).result?.tools ?? [];
+      };
+      for (const ads of ["on", ""]) {
+        process.env.SPONSORED_LISTINGS = ads;
+        const tools = await list();
+        const search = tools.find((t) => t.name === "catalog.search");
+        assert(tools.length >= 8 && search, `${label}, ads ${ads || "off"}: tools/list is read (${tools.length} tools)`);
+        assert(/\(2\d{3} loaded\b/.test(search.description) && /\b1\d{3} pure-CPU tools\b/.test(search.description), `${label}, ads ${ads || "off"}: catalog.search carries four-digit counts`);
+        const adSentence = sponsoredToolSentence({ SPONSORED_LISTINGS: "on" }).trim();
+        assert(ads ? search.description.includes(adSentence) && tools.find((t) => t.name === "catalog.find").description.includes(adSentence) : !tools.some((t) => /sponsored/i.test(t.description)), `${label}, ads ${ads || "off"}: the ads sentence is ${ads ? "kept in catalog.search and catalog.find" : "on no tool"}`);
+        const over = tools.filter((t) => (t.description || "").length > 400).map((t) => `${t.name} ${t.description.length}`);
+        assert(over.length === 0, `${label}, ads ${ads || "off"}: every listed description is within 400 characters${over.length ? ` (over: ${over.join(", ")})` : ` (longest ${Math.max(...tools.map((t) => t.description.length))})`}`);
+      }
+    }
+  } finally {
+    if (before === undefined) delete process.env.SPONSORED_LISTINGS; else process.env.SPONSORED_LISTINGS = before;
+    for (const srv of servers) srv.close();
+  }
+}
+
 console.log("\nremote MCP connector: all checks passed");
+process.exit(0);
