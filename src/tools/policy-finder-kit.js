@@ -351,6 +351,15 @@ function withText(page, text) {
   return { ...page, sentences, dates: { ...page.dates, effective: td.effective || page.dates.effective, updated: td.updated || page.dates.updated } };
 }
 
+/** Whether a body is no page to read: a content type that is neither HTML,
+ *  text nor PDF (an absent type is read as HTML), or one with nothing but
+ *  whitespace in it. */
+function notAPage(type, buffer) {
+  if (!buffer.length || !buffer.toString("utf-8", 0, 4096).trim()) return true;
+  if (!type) return false;
+  return !/html|text\/|xhtml/.test(type);
+}
+
 /** A failed read's notReached reason. */
 export function reasonOf(err) {
   if (isRobotsRefusal(err)) return "robots_disallowed";
@@ -380,6 +389,10 @@ async function readPage(url, deps, { meta = {}, lastmod = null, polite, signal }
   const buffer = Buffer.isBuffer(got.buffer) ? got.buffer : Buffer.from(got.buffer || "");
   const pdf = type.includes("pdf") || buffer.subarray(0, 5).toString("latin1") === "%PDF-";
   if (!pdf && buffer.length > HTML_MAX_BYTES) throw Object.assign(new Error("page too large"), { reason: "too_large" });
+  // A body that is no page (JSON, XML that is not HTML, an image): not read,
+  // so it is never a page charged for, and a site that serves nothing else
+  // answers the no-page error, uncharged.
+  if (!pdf && notAPage(type, buffer)) throw Object.assign(new Error("the URL did not answer a page (HTML, text or PDF)"), { reason: "not_a_page" });
   if (LOGIN_PATH.test(new URL(finalUrl).pathname) && finalUrl !== url) throw Object.assign(new Error("the page sends readers to a sign-in"), { reason: "login" });
   let title = null, text = "", dates = {};
   if (pdf) {

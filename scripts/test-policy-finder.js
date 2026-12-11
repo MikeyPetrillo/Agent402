@@ -247,7 +247,10 @@ const charged = (out, req) => {
   const quote = round(3 * PRICE + K.MAX_RENDERS * RENDER);
   const req = mkReq({ scheme: "upto", quote });
   const rend = await run({ url: `${H}/`, pages: [`${H}/pets/`, `${H}/pets2/`, `${H}/pets3/`, ], topics: ["pets", "checkin"], render: true }, req);
-  ok(renders.length === K.MAX_RENDERS && rend.pagesFound.filter((p) => p.rendered).length === 2 && rend.pagesFound.find((p) => p.url === `${H}/pets3/`)?.renderSkipped === "render_limit", `render: true renders at most ${K.MAX_RENDERS} shells (${renders.length})`);
+  // The three shells are read in parallel (RUN.PARALLEL): which one finds the
+  // render limit spent depends on which reads end first, so the rule is read
+  // as counts, not as a named page.
+  ok(renders.length === K.MAX_RENDERS && rend.pagesFound.filter((p) => p.rendered).length === 2 && rend.pagesFound.filter((p) => p.renderSkipped === "render_limit").length === 1, `render: true renders at most ${K.MAX_RENDERS} shells (${renders.length}) ${JSON.stringify(rend.pagesFound.map((p) => [p.url, p.rendered, p.renderSkipped]))}`);
   ok(rend.current.pets.value?.allowed === true && rend.current.checkIn.value?.time === "3:00 pm", `the rendered text is read for fields (${JSON.stringify(rend.current.pets.value)})`);
   const want = round(3 * PRICE + 2 * RENDER);
   ok(rend.pricing.pagesRendered === 2 && rend.pricing.chargedUsd === want && want === quote && charged(rend, req).amount === null, `charged pages read plus pages rendered ($${want}; ${JSON.stringify(rend.pricing)})`);
@@ -292,6 +295,23 @@ const charged = (out, req) => {
   const sliced = await K.rankCandidatesInSlices(links, [], opts, { sliceMs: 1, yieldTurn: async () => { turns++; } });
   const whole = K.rankCandidates(links, [], opts);
   ok(turns > 0 && JSON.stringify(sliced) === JSON.stringify(whole), `the ranking in slices gives way (${turns} turns) and ranks as the whole call does`);
+}
+
+// A source that answers {} (or nothing) for every URL: no page read, so the
+// call is an error, never a charged answer of empty fields.
+{
+  const depsFor = (body, contentType) => ({
+    robots: async () => {}, politeTurn: async () => {}, render: async () => ({ markdown: "" }), pdfText: async () => ({ text: "" }),
+    fetch: async (url) => ({ finalUrl: url, buffer: Buffer.from(body), contentType }),
+    visibleText: async (html) => ({ title: null, text: html.replace(/<[^>]*>/g, " ") }),
+  });
+  for (const [body, type] of [["{}", "application/json"], ["", "text/html"], ["   ", ""]]) {
+    let e = null, out = null;
+    try { out = await K.runPolicyFinder({ url: "https://empty.example/" }, null, { deps: depsFor(body, type), now: () => Date.UTC(2026, 11, 10) }); } catch (x) { e = x; }
+    ok(e && e.statusCode >= 400 && !out, `a source that answers ${JSON.stringify(body)} (${type || "no type"}) is no page read: an error, nothing charged (${e?.statusCode} ${String(e?.message).slice(0, 80)})`);
+  }
+  const plain = await K.runPolicyFinder({ url: "https://plain.example/", maxPages: 1 }, null, { deps: depsFor("Refunds are issued within 7 days of a request.", "text/plain"), now: () => Date.UTC(2026, 11, 10) });
+  ok(plain.pagesRead >= 1 || plain.pagesFound?.length >= 1, `control: a plain-text policy page is a page read (${plain.pagesRead ?? plain.pagesFound?.length})`);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
