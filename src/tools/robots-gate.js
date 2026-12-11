@@ -170,6 +170,10 @@ export function robotsRefusal({ robotsUrl, rule, token = FETCH_TOKEN }) {
       statusCode: 403,
       hint: "robots-disallowed",
       robotsDisallowed: true,
+      // A page the site closed to us: errorCode blocked, blockedReason
+      // robots_txt (src/stable-error-code.js), on a route and in a pack.
+      pageStatus: "blocked",
+      blockedReason: "robots_txt",
       robotsRule: r,
       robotsUrl,
       fix: `The site asks ${token} not to read this path. Send a URL whose robots.txt allows ${token}.`,
