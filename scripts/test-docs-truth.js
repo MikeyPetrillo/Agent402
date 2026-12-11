@@ -154,6 +154,8 @@ const KNOWN_NON_CATALOG = new Set([
   "/api/price-webhook/unsubscribe",
   // Free removal of a coin price alert (src/coin-alerts.js CANCEL_PATH).
   "/api/coin-alert/cancel",
+  // Free removal of a policy change alert (src/policy-alerts.js POLICY_ALERT_CANCEL_PATH).
+  "/api/policy-alert/cancel",
   // Free signed-receipt check (src/receipt-signing.js RECEIPT_VERIFY_PATH), outside CATALOG.
   "/api/receipts/verify",
   "/api/cacheable", "/api/cache-stats", "/api/pow", "/api/pow/challenge", "/api/skill-packs.json",

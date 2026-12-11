@@ -47,6 +47,9 @@ async function extract(data) {
       wordCount: text.split(/\s+/).filter(Boolean).length,
       text,
       truncated,
+      // Read by policy-finder (its PDF dating); pdfToText (src/tools/pdf.js) names
+      // its own fields, so pdf-to-markdown's answer does not carry it.
+      modDate: info.ModDate || null,
     };
   } finally {
     await parser.destroy().catch(() => {});

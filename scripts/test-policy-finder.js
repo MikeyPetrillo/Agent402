@@ -95,6 +95,7 @@ const deps = {
   robots: async (u) => { if (robotsDeny.has(u) || robotsDeny.has("*")) throw Object.assign(new Error("robots"), { statusCode: 403, robotsDisallowed: true }); },
   fetch: async (u) => {
     reads.push(u);
+    fakeNow += fetchCostMs;
     if (u.endsWith("/sitemap.xml")) return { finalUrl: u, buffer: Buffer.from(SITEMAP), contentType: "application/xml" };
     if (blocked.has(u)) throw Object.assign(new Error("refused"), { statusCode: 422, upstreamStatus: 403 });
     const key = u === `${H}/faq` || u === `${H}/help/faq-old` ? `${H}/faq/` : u; // redirects to the FAQ
@@ -103,11 +104,22 @@ const deps = {
     return { finalUrl: key, buffer: Buffer.from(SITE[key]), contentType: pdf ? "application/pdf" : "text/html", validators: { lastModified: pdf ? "Wed, 15 Jan 2025 10:00:00 GMT" : null } };
   },
   visibleText: K.realDeps.visibleText,
-  pdfText: async () => ({ text: "2025 Policies\nA resort fee of $10 per night applies.\nCheck-in after 3 pm.", info: { title: "2025 Policies", creationDate: "D:20250110000000Z" } }),
+  pdfText: async () => ({ text: "2025 Policies\nA resort fee of $10 per night applies.\nCheck-in after 3 pm.", info: { title: "2025 Policies", creationDate: "D:20250110000000Z" }, modDate: "D:20250301000000Z" }),
+  render: async (u, { signal }) => {
+    renders.push(u);
+    if (renderDelayMs) await new Promise((res, rej) => { const t = setTimeout(res, renderDelayMs); signal?.addEventListener("abort", () => { clearTimeout(t); rej(Object.assign(new Error("aborted"), { statusCode: 504 })); }); });
+    return { markdown: "# Pet policy\n\nPets are welcome for $25 per night.\n\n**Check-in** after 3 pm." };
+  },
   politeTurn: async () => {},
 };
 const today = new Date("2026-12-10T12:00:00Z");
-const run = (input, req = null) => runAsRouteCall(() => K.runPolicyFinder(input, req, { deps, today }));
+const renders = [];
+// A clock the stub fetch moves: each page read spends fetchCostMs of the run's budget.
+let fakeNow = 0, fetchCostMs = 0;
+const fakeClock = () => fakeNow;
+let renderDelayMs = 0;
+const RENDER = 0.003;
+const run = (input, req = null, opts = {}) => runAsRouteCall(() => K.runPolicyFinder(input, req, { deps, today, renderUsd: RENDER, ...opts }));
 
 {
   reads.length = 0;
@@ -202,6 +214,57 @@ const charged = (out, req) => {
   let e = null; try { await run({ url: `${H}/` }, mkReq({ scheme: "exact", quote: PRICE })); } catch (x) { e = x; }
   ok(e?.statusCode === 402 && e.code === "multi_page_needs_upto_or_credits" && reads.length === 0, `an exact payment is refused before any read (${e?.statusCode} ${e?.code})`);
   ok(def.paymentRefusal(mkReq({ scheme: "exact" }), { url: `${H}/` })?.refused === true && def.paymentRefusal(mkReq({ scheme: "upto" }), { url: `${H}/` }) === null, "the gate-side refusal drops exact and passes upto");
+}
+
+// ---- 7. second-pass reads: rate tables, FAQ data, PDF modified date, sitemap order, render ----
+{
+  const t = T.tableRows(["Daily Housekeeping Fee:Standard Room \u2013 $15.95", "One Bedroom \u2013 $24.95", "Four Bedroom \u2013 $39.95", "An optional plan costs $49.99 and covers damage.", "Monthly \u2013 $99.00"], 0);
+  ok(t?.amount === "$15.95-$39.95" && t.rows.length === 3, `a rate table across lines reads as its range, and stops at the first line that is not a row (${JSON.stringify(t)})`);
+  ok(T.tableRows(["A resort fee of $20 per night applies.", "One Bedroom \u2013 $24.95"], 0) === null, "control: a sentence that is not a table head joins nothing");
+  const faq = K.faqLines(`<script type="application/ld+json">{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What does the resort fee cover?","acceptedAnswer":{"@type":"Answer","text":"The Resort Fee is standard for all reservations and includes: waterpark access, pool towels."}}]}</script><script type="application/ld+json">{"@type":"Organization","name":"x"}</script>`);
+  ok(faq.length === 1 && /^What does the resort fee cover\? The Resort Fee/.test(faq[0]), `FAQPage data is read as question and answer (${JSON.stringify(faq)})`);
+  const rf = T.fieldsOnPage(faq, "u", ["resortFee"])[0]?.value;
+  ok(rf?.amount === null && rf.amountState === "not_posted" && /^waterpark access/.test(rf.covers), `a resort fee stated without an amount: charged, amountState not_posted, with what it covers (${JSON.stringify(rf)})`);
+  ok(K.faqLines("<script type=\"application/ld+json\">{not json</script>").length === 0, "control: a block that is not JSON adds nothing");
+  const ck = T.fieldsOnPage(["What time is check-in and check-out? Check-in time starts after 4:00 PM.", "Check-out time is before 11:00 AM"], "u", ["checkIn", "checkOut"]).map((c) => `${c.field}=${c.value.time}`).join(" ");
+  ok(ck === "checkIn=4:00 pm checkOut=11:00 am", `a question naming both keeps each time with its own keyword (${ck})`);
+  const order = ["https://x.example/post-sitemap.xml", "https://x.example/page-sitemap.xml"].sort((a, b) => K.sitemapRank(a) - K.sitemapRank(b));
+  ok(order[0].includes("page-sitemap"), "the page sitemap is read before the post sitemap");
+
+  robotsDeny = new Set();
+  SITE[`${H}/faq-data/`] = html("Questions", `<p>Answers below.</p><script type="application/ld+json">{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What does the resort fee cover?","acceptedAnswer":{"@type":"Answer","text":"The Resort Fee is charged on every stay and includes: waterpark access."}}]}</script>`);
+  const fd = await run({ url: `${H}/`, pages: [`${H}/faq-data/`], topics: ["resort-fee"] });
+  ok(fd.current.resortFee.state === "posted" && fd.current.resortFee.value.amountState === "not_posted" && /waterpark/.test(fd.current.resortFee.value.covers), `a page's FAQ data is read on the run (${JSON.stringify(fd.current.resortFee)})`);
+  const out = await run({ url: `${H}/`, pages: [`${H}/docs/2025-policies.pdf`] });
+  ok(out.pagesFound[0].dates.pdfModified === "2025-03-01" && out.pagesFound[0].dates.pdfCreated === "2025-01-10", `a PDF's modified and created dates (${JSON.stringify(out.pagesFound[0].dates)})`);
+
+  SITE[`${H}/pets/`] = html("Pets", '<div id="root"></div>');
+  SITE[`${H}/pets2/`] = html("Pets 2", '<div id="app"></div>');
+  SITE[`${H}/pets3/`] = html("Pets 3", '<div id="app"></div>');
+  renders.length = 0;
+  const plain = await run({ url: `${H}/`, pages: [`${H}/pets/`], topics: ["pets"] });
+  ok(renders.length === 0 && plain.pagesFound[0].needsRender === true && plain.current.pets.state !== "posted" && plain.pricing.perRenderUsd === undefined, "without render a shell page is marked needsRender and nothing is rendered");
+  const quote = round(3 * PRICE + K.MAX_RENDERS * RENDER);
+  const req = mkReq({ scheme: "upto", quote });
+  const rend = await run({ url: `${H}/`, pages: [`${H}/pets/`, `${H}/pets2/`, `${H}/pets3/`, ], topics: ["pets", "checkin"], render: true }, req);
+  ok(renders.length === K.MAX_RENDERS && rend.pagesFound.filter((p) => p.rendered).length === 2 && rend.pagesFound.find((p) => p.url === `${H}/pets3/`)?.renderSkipped === "render_limit", `render: true renders at most ${K.MAX_RENDERS} shells (${renders.length})`);
+  ok(rend.current.pets.value?.allowed === true && rend.current.checkIn.value?.time === "3:00 pm", `the rendered text is read for fields (${JSON.stringify(rend.current.pets.value)})`);
+  const want = round(3 * PRICE + 2 * RENDER);
+  ok(rend.pricing.pagesRendered === 2 && rend.pricing.chargedUsd === want && want === quote && charged(rend, req).amount === null, `charged pages read plus pages rendered ($${want}; ${JSON.stringify(rend.pricing)})`);
+  renders.length = 0;
+  renderDelayMs = 60_000;
+  fakeNow = 0; fetchCostMs = K.RUN.TOTAL_MS - K.RENDER_RESERVE_MS; // the reserve exactly is left: the render starts, and is aborted at the budget's end
+  const slowReq = mkReq({ scheme: "upto", quote: round(PRICE + 2 * RENDER) });
+  const t0 = Date.now();
+  const slow = await run({ url: `${H}/`, pages: [`${H}/pets/`], topics: ["pets"], render: true }, slowReq, { now: fakeClock });
+  ok(renders.length === 1 && slow.pagesFound[0].renderSkipped === "time_budget" && slow.pricing.pagesRendered === 0 && slow.pricing.chargedUsd === round(PRICE) && Date.now() - t0 < K.RENDER_RESERVE_MS + 2000, `a render that outlives the budget is aborted and not charged (${Date.now() - t0} ms, ${JSON.stringify(slow.pricing)})`);
+  renderDelayMs = 0;
+  renders.length = 0;
+  fakeNow = 0; fetchCostMs = K.RUN.TOTAL_MS - K.RENDER_RESERVE_MS + 1;
+  const late = await run({ url: `${H}/`, pages: [`${H}/pets/`], topics: ["pets"], render: true }, null, { now: fakeClock });
+  fetchCostMs = 0;
+  ok(renders.length === 0 && late.pagesFound[0].renderSkipped === "time_budget", "no render starts without its reserve of the budget");
+  ok(K.policyQuoteUsd({ url: `${H}/`, render: true, maxPages: 2 }) === round(2 * PRICE + K.MAX_RENDERS * K.policyRenderUsd()) && K.policyQuoteUsd({ url: `${H}/`, maxPages: 2 }) === round(2 * PRICE), "the quote adds the renders only with render: true");
 }
 
 // ---- 6. the catalog entry ----------------------------------------------------------

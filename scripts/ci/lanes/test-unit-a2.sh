@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (24 scripts, one process each)
+# @step 1: Offline suites (25 scripts, one process each)
 # /.well-known/x402 manifest contract (envelope + payment + capabilities + discovery)
 t node scripts/test-x402-manifest.js
 # MPP subscription rail-canary gate (canary product is never advertised and is mintable only for a heartbeat-token caller; boots a real server, spends nothing)
@@ -38,6 +38,8 @@ t node scripts/test-ai-visibility.js
 t node scripts/test-page-change-kit.js
 # policy-finder (offline stub site: discovery on one domain, dates, the version current as of a date, conflicts, per-page price)
 t node scripts/test-policy-finder.js
+# policy change alerts (offline: the baseline read, daily checks, one signed POST per change, the shared store's cap and cancel)
+t node scripts/test-policy-alerts.js
 # robots.txt gate for caller-named URLs: the rule, its cache, every gated route against a stubbed robots.txt, and no kept page content (boots free mode on port 0, offline)
 t node scripts/test-robots-gate.js
 # email-guard (offline: MIME reader, HTML worker, header, link and text signals)

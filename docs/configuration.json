@@ -309,6 +309,8 @@
     "COHORT_TOOLS_PER_DAY": "Cohort tools per day.",
     "COIN_ALERTS": "off stops new coin price alerts (unlisted, free 503); alerts already kept are still checked. They are offered only while COINGECKO_API_KEY is set.",
     "COIN_ALERTS_FILE": "File for coin price alerts and their queued deliveries.",
+    "POLICY_ALERTS_FILE": "File for policy change alerts and their queued deliveries.",
+    "POLICY_ALERT_MAX": "The most policy change alerts this server keeps; each is a site read once a day.",
     "COINGECKO_API_KEY": "Key for the crypto market data provider (a credential, set on the host).",
     "COINGECKO_API_TIER": "Plan tier of the crypto market data key (selects its host).",
     "COINGECKO_DAILY_MAX": "Coingecko daily maximum.",
