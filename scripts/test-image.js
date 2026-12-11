@@ -905,5 +905,48 @@ const hex = (n) => (n >>> 0).toString(16).padStart(8, "0");
   ok(back.width === 40 && back.height === 2000, `control: a derived height under the caps keeps the aspect ratio (${back.width}x${back.height})`);
 }
 
+// cover and thumbnail crop the source to the box's aspect at its own
+// resolution, then resize: no bitmap is made larger than the source or the
+// box. jimp's cover() alone scales the whole of a narrow, tall source first
+// (32x32768 to a 256 box: a 256x262144 bitmap). jimp's cover reaches its
+// resampler through the plugin's shared methods object, so a watch there
+// reads every size it is asked for and refuses one over 16M pixels before
+// any bitmap is made: the old path fails here without allocating it.
+{
+  const { runImageOp, declaredDimensions } = await import("../src/tools/image-ops.js");
+  const { methods: resizeMethods } = await import("@jimp/plugin-resize");
+  const narrow = await new Jimp({ width: 32, height: 32768, color: 0x808080ff }).getBuffer(JimpMime.png);
+  const LIMIT = 16 * 1048576;
+  let largest = 0;
+  const realResize = resizeMethods.resize;
+  resizeMethods.resize = function (image, options) {
+    const w = Math.round(options.w ?? 0), h = Math.round(options.h ?? 0);
+    largest = Math.max(largest, w * h);
+    if (w * h > LIMIT) throw new RangeError(`an intermediate bitmap of ${w}x${h}`);
+    return realResize.call(this, image, options);
+  };
+  const run = async (op, params) => { try { const r = await runImageOp({ op, buffer: narrow, params }); return { r, dim: declaredDimensions(r.__binary) }; } catch (e) { return { e }; } };
+  try {
+    // The watch is live: a direct cover() on a small picture is read by it.
+    new Jimp({ width: 20, height: 10, color: 0x000000ff }).cover({ w: 8, h: 8 });
+    ok(largest === 16 * 8, `control: the watch reads jimp's own cover() (${largest} px)`);
+    largest = 0;
+    const th = await run("thumbnail", { size: 256 });
+    ok(th.dim?.width === 256 && th.dim?.height === 256 && largest <= LIMIT, `thumbnail of a 32x32768 source: 256x256 with no intermediate over 16M pixels (largest ${largest}${th.e ? `; ${th.e.message}` : ""})`);
+    largest = 0;
+    const cv = await run("cover", { width: 1024, height: 1024 });
+    ok(cv.dim?.width === 1024 && cv.dim?.height === 1024 && largest <= LIMIT, `cover 1024x1024 of a 32x32768 source: no intermediate over 16M pixels (largest ${largest}${cv.e ? `; ${cv.e.message}` : ""})`);
+    const over = await run("cover", { width: 4096, height: 4096 });
+    ok(over.e?.statusCode === 422 && /over 16,000,000 pixels/.test(over.e.message), `a cover box over the source cap is refused before any bitmap is made (${over.e?.statusCode} ${String(over.e?.message).slice(0, 80)})`);
+  } finally { resizeMethods.resize = realResize; }
+  // Control: an ordinary picture keeps its centered framing and exact box.
+  const wide = new Jimp({ width: 300, height: 100, color: 0x000000ff });
+  for (let y = 0; y < 100; y++) for (let x = 100; x < 200; x++) wide.setPixelColor(0xff0000ff, x, y);
+  const t = await runImageOp({ op: "thumbnail", buffer: await wide.getBuffer(JimpMime.png), params: { size: 50 } });
+  const back = await Jimp.read(t.__binary);
+  const mid = back.getPixelColor(25, 25), edge = back.getPixelColor(0, 0);
+  ok(back.width === 50 && back.height === 50 && mid === 0xff0000ff && edge === 0xff0000ff, `control: a 300x100 picture's thumbnail is its centered square (${back.width}x${back.height}, ${mid.toString(16)} ${edge.toString(16)})`);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

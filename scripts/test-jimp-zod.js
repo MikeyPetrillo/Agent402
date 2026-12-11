@@ -14,7 +14,9 @@
 //      partly transparent pixels with premultiplied alpha and writes smaller
 //      PNGs; opaque pixels are unchanged from 1.7. 2.2 moved one digest, the bytes of a PNG of few
 //      colors, now written with a palette: same pixels. Every JPEG digest
-//      holds because src/tools/image-codecs.js keeps its own JPEG codec);
+//      holds because src/tools/image-codecs.js keeps its own JPEG codec.
+//      The cover and thumbnail digests are image-ops.js's coverBox: the
+//      source cropped to the box's aspect, then resized to the box);
 //   3. jimp's option checks accept and refuse the same values on every run
 //      ("throws" covers a zod refusal and a later RangeError alike). jimp 2
 //      clamps a crop box to the image where 1.x threw, and refuses a 0x0
@@ -73,11 +75,11 @@ const BASELINE = {
   "png.convert.{\"format\":\"bmp\"}": "image/bmp 49bb985674942bcd",
   "png.convert.{\"format\":\"png\"}": "image/png 32e600dbff050d70",
   "png.convert.{\"format\":\"jpeg\",\"quality\":1}": "image/jpeg da39df6b8a935cdf",
-  "png.cover.{\"width\":50,\"height\":50}": "image/png bbc73573eb383131",
-  "png.cover.{\"width\":120,\"height\":30,\"format\":\"jpeg\"}": "image/jpeg d6e7bb2f1c670a75",
-  "png.thumbnail.{}": "image/png 61612a9e839a025f",
-  "png.thumbnail.{\"size\":17}": "image/png 3f3d4b0c47d6088b",
-  "png.thumbnail.{\"size\":64,\"format\":\"bmp\"}": "image/bmp a54d1020c32ac7b7",
+  "png.cover.{\"width\":50,\"height\":50}": "image/png 5d2497bb0bdf03c2",
+  "png.cover.{\"width\":120,\"height\":30,\"format\":\"jpeg\"}": "image/jpeg 365f13546e3cbf30",
+  "png.thumbnail.{}": "image/png 2da05bbe7f156df3",
+  "png.thumbnail.{\"size\":17}": "image/png 149530d446b2d5ff",
+  "png.thumbnail.{\"size\":64,\"format\":\"bmp\"}": "image/bmp 15b96ffa7b6af0fd",
   "jpeg.resize.{\"width\":40}": "image/png 7537b2ab07980650",
   "jpeg.resize.{\"height\":33}": "image/png 08edcf4e109629f8",
   "jpeg.resize.{\"width\":200,\"height\":15}": "image/png 7e13605bbaba8811",
@@ -86,11 +88,11 @@ const BASELINE = {
   "jpeg.convert.{\"format\":\"bmp\"}": "image/bmp 9e1cbaf7e6cae108",
   "jpeg.convert.{\"format\":\"png\"}": "image/png 7d3b44d3a355f61a",
   "jpeg.convert.{\"format\":\"jpeg\",\"quality\":1}": "image/jpeg 91dfeca90e9ac925",
-  "jpeg.cover.{\"width\":50,\"height\":50}": "image/png 64d39d7b0009d2cb",
-  "jpeg.cover.{\"width\":120,\"height\":30,\"format\":\"jpeg\"}": "image/jpeg 4992c7b9ae06f004",
-  "jpeg.thumbnail.{}": "image/png be8a1e2d41d26657",
-  "jpeg.thumbnail.{\"size\":17}": "image/png b5822ca10a8980b5",
-  "jpeg.thumbnail.{\"size\":64,\"format\":\"bmp\"}": "image/bmp 98fd98b88bc9d14c",
+  "jpeg.cover.{\"width\":50,\"height\":50}": "image/png d53880e47cceea06",
+  "jpeg.cover.{\"width\":120,\"height\":30,\"format\":\"jpeg\"}": "image/jpeg 54eea630818b056d",
+  "jpeg.thumbnail.{}": "image/png dab9b7fb70bdb3a3",
+  "jpeg.thumbnail.{\"size\":17}": "image/png 0a5d46417828f2d8",
+  "jpeg.thumbnail.{\"size\":64,\"format\":\"bmp\"}": "image/bmp 08cf7a0996409cb7",
   "bmp.resize.{\"width\":40}": "image/png eca3f25eeeae5750",
   "bmp.resize.{\"height\":33}": "image/png fe3f01433f31d8d4",
   "bmp.resize.{\"width\":200,\"height\":15}": "image/png ee86b91514a56dda",
@@ -99,11 +101,11 @@ const BASELINE = {
   "bmp.convert.{\"format\":\"bmp\"}": "image/bmp b03b61e804cf9019",
   "bmp.convert.{\"format\":\"png\"}": "image/png 033ad6d56d3d7879",
   "bmp.convert.{\"format\":\"jpeg\",\"quality\":1}": "image/jpeg c918b6d3ea4429b7",
-  "bmp.cover.{\"width\":50,\"height\":50}": "image/png c1ed02c243f26902",
-  "bmp.cover.{\"width\":120,\"height\":30,\"format\":\"jpeg\"}": "image/jpeg ab46727886d02886",
-  "bmp.thumbnail.{}": "image/png 4911e4a00f908990",
-  "bmp.thumbnail.{\"size\":17}": "image/png edcfb3ca8fa2c5e2",
-  "bmp.thumbnail.{\"size\":64,\"format\":\"bmp\"}": "image/bmp e919d83f4c5f5914",
+  "bmp.cover.{\"width\":50,\"height\":50}": "image/png 961f8662a983d450",
+  "bmp.cover.{\"width\":120,\"height\":30,\"format\":\"jpeg\"}": "image/jpeg 4a11351373684213",
+  "bmp.thumbnail.{}": "image/png a8fb60f4f3b3bd27",
+  "bmp.thumbnail.{\"size\":17}": "image/png 4a7e8c58830af9fe",
+  "bmp.thumbnail.{\"size\":64,\"format\":\"bmp\"}": "image/bmp c204506ecac1baec",
   "direct.crop": "20x10 3209d726457af058 afd185fe68a21253",
   "direct.rotate90": "61x97 84e6ea91595c8dde 23ccffb30ca354da",
   "direct.rotate180": "97x61 e204821e1976a51c 273bb5e39b0e1de8",
