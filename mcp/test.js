@@ -85,6 +85,8 @@ await import("./test-pay-any.js");
 await import("./test-upto.js");
 // The sponsored Permit2 approval: an EIP-2612 permit for exactly the ceiling, only when the allowance is short (./test-upto-permit.js).
 await import("./test-upto-permit.js");
+// A Solana payment's RPC: AGENT402_SOLANA_RPC_URL, and a rate-limited build tried again before anything is sent (./test-solana-rpc.js).
+await import("./test-solana-rpc.js");
 // 0-session) pay.fetch pays MPP sessions: open, vouchers, close, under the caps (./test-mpp-session.js).
 await import("./test-mpp-session.js");
 // 0-mpp) pay.fetch pays MPP Tempo charges, card charges through Link (opt-in), and links funding when short (./test-pay-mpp.js).

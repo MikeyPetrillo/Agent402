@@ -102,6 +102,7 @@ const ENTRIES = [
       "Index: The seller index lists mainnet routes only, whichever way a seller comes in, and the /sell FAQ answers testing, routing, hosts, retries, mainnet and fields.",
       "Index: Response times hold steadier while the seller index and the seller boards refresh.",
       "MCP: agent402-mcp 0.23.2 pays an upto-only route (room-types-batch, policy-finder) from a wallet that never approved Permit2: those routes offer to sponsor the approval, and the package signs an EIP-2612 permit for exactly the call's ceiling, which the facilitator submits and pays the gas for.",
+      "MCP: agent402-mcp 0.23.2 builds a Solana payment from the https RPC named in `AGENT402_SOLANA_RPC_URL` when it is set, and tries again, up to twice and before anything is sent, when Solana's public RPC refuses for rate limit.",
       "MCP: The credits connector's catalog text says how a call is paid from credits where it named a wallet payment, and keeps every sentence about what each tool does.",
       "Live view: Top sellers rank by dollars, by calls or by distinct payers (each with at least $0.001 paid to that seller, Agent402's own wallets apart), and payments to Agent402 are drawn with the brand mark.",
       "Privacy: A data request by wallet also erases the alert subscriptions that wallet registered.",
