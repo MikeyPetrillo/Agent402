@@ -568,7 +568,11 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
   reads per lane (`authorReads`), and `xSearchAuthors` on `/api/gateway-status` reads `alert` once
   the day's reads (both lanes, stored and unflushed) pass `X_SEARCH_AUTHOR_DAILY_ALERT` (default
   500: at most `X_MAX_POSTS_PER_CALL` authors a page, so 50 full pages a day at its default of 10), `ok` under it,
-  `unknown` when the stored day cannot be read. One store read per status answer, reused 30 s.
+  `unknown` when the stored day cannot be read. One store read per status answer, reused 30 s,
+  bounded at `X_SEARCH_STATUS_READ_MS` (400 ms of loop time). A read that fails or runs past it
+  keeps the last good read's figure (plus this process's own counts) for up to
+  `X_SEARCH_STATUS_LAST_GOOD_MS` (5 min; scope `last-good` on the operator view) and is retried
+  after 5 s; past that age, or with no good read since boot, the word reads `unknown`.
   An alarm only: no call is refused or capped for it. Paged under "X search author reads OVER the
   daily alert", closed on `ok` (`scripts/test-x-search-stats.js`, `scripts/test-status-word-pagers.js`).
 - **Router per-minute spend word:** `routerSpendWindow` carries the same words (`over` serves,
