@@ -73,6 +73,7 @@ const def = {
   pageSummary: `A form endpoint for a static site: allowed fields and origins in, a POST address and a private read key out. Posts for ${FORM_INBOX_DAYS} days, submissions deleted after their retention, JSON and CSV export, a daily count by email. Credentials and card data are refused. Credits only.`,
   tags: ["form", "contact form", "static site", "inbox", "submissions", "webhook alternative", "csv export"],
   discovery: {
+    bodyType: "json",
     inputSchema: {
       type: "object",
       required: ["fields", "allowedOrigins"],
@@ -95,8 +96,8 @@ const def = {
         allowedOrigins: { type: "array", minItems: 1, maxItems: MAX_ORIGINS, items: { type: "string" }, description: "The https origins whose pages post to the inbox, such as https://example.com." },
         redirect: { type: "string", description: "A page on an allowed origin to send the visitor to after a post." },
         retentionDays: { type: "integer", minimum: 1, maximum: MAX_RETENTION_DAYS, default: DEFAULT_RETENTION_DAYS },
-        honeypot: { type: "string", default: "_hp", description: "A hidden field a person leaves empty; a post that fills it is answered and not stored." },
-        turnstileSecret: { type: "string", description: "Your Turnstile widget's secret key, to check each post's bot-check token. Kept encrypted and never shown again." },
+        honeypot: { type: "string", maxLength: 64, default: "_hp", description: "A hidden field a person leaves empty; a post that fills it is answered and not stored." },
+        turnstileSecret: { type: "string", maxLength: 200, description: "Your Turnstile widget's secret key, to check each post's bot-check token. Kept encrypted and never shown again." },
         digest: { type: "boolean", default: true, description: "A daily email counting new submissions, to your credits sign-in email." },
       },
     },
