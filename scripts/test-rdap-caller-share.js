@@ -16,7 +16,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { bootServer } from "./lib/boot-server.js";
 
-const { createRegistryLimits, registryContentionPoint, registryCallerReserveMax, CONTENTION_SHARES } = await import("../src/tools/rdap-registry-limits.js");
+const { createRegistryLimits, registryContentionPoint, registryCallerReserveMax, registryLastPart, registryLastPartUnsigned, isSignedCallerKey, CONTENTION_SHARES } = await import("../src/tools/rdap-registry-limits.js");
 const { runAsCallerOf } = await import("../src/dispatch-caller.js");
 const { KIT } = await import("../src/tools/kit.js");
 
@@ -53,8 +53,9 @@ ok(CONTENTION_SHARES.contentionAt === 0.8 && registryContentionPoint(1000) === 8
   const v = await errOf(as("198.51.100.9", () => lim.admit(H)));
   const w = await errOf(as("198.51.100.10", () => lim.admit(H)));
   ok(!v && !w && lim._count(H) === 822, `other callers are served (${v?.statusCode ?? "sent"}, ${w?.statusCode ?? "sent"}); the day has room left (${lim._count(H)})`);
-  // Every key counts: the attacker's address under a credits key is still held.
-  ok((await errOf(as("203.0.113.7", () => lim.admit(H), { creditsKeyId: "k1" })))?.statusCode === 429, "the same address with a credits key is still held to its part");
+  // A signed key is judged by itself alone: the attacker's address under a
+  // credits key of its own is that key's first lookup (Snare 2.28.0 final, LOW).
+  ok(!(await errOf(as("203.0.113.7", () => lim.admit(H), { creditsKeyId: "k1" }))), "the same address with a credits key of its own is judged by that key alone and served");
   // One credits key from fresh addresses is one caller.
   for (let k = 0; k < 20; k++) await as(`192.0.2.${k + 1}`, () => lim.admit(H), { creditsKeyId: "k2" });
   ok((await errOf(as("192.0.2.99", () => lim.admit(H), { creditsKeyId: "k2" })))?.statusCode === 429, "one credits key from many addresses is one caller");
@@ -98,6 +99,54 @@ ok(CONTENTION_SHARES.contentionAt === 0.8 && registryContentionPoint(1000) === 8
   // A signed key from a fresh network is its own caller, and still held to its own part.
   const keyed = await errOf(as("192.0.2.200", () => lim.admit(H), { creditsKeyId: "k9" }));
   ok(!keyed, `control: a credits key from a fresh network is served (${keyed?.statusCode ?? "sent"})`);
+}
+
+// ---- Snare 2.28.0 final (LOW, regression): a signed key is judged by itself alone ----
+// A neighbor in the same IPv4 /24 or IPv6 /48 spends to the contention point
+// and its network's part; a credits key (or signed payer) behind that network
+// that made no lookup is still served, and is held to its own part only.
+{
+  ok(isSignedCallerKey("payer:0xabc") && isSignedCallerKey("credits:k") && isSignedCallerKey("tempo:0xabc") && !isSignedCallerKey("ip:198.18.0.1") && !isSignedCallerKey("net:198.18.0.0/24") && !isSignedCallerKey("anonymous"), "signed keys are the payer, credits and Tempo keys; addresses, networks and the anonymous key are not");
+  for (const [neighbor, buyer, label] of [["198.18.0.10", "198.18.0.200", "IPv4 /24"], ["2001:db8:4400:ab00::1", "2001:db8:4400:7700::9", "IPv6 /48"]]) {
+    const lim = createRegistryLimits({ paceMs: 0, dailyMax: 1000 });
+    let sent = 0;
+    for (let k = 0; k < 900; k++) if (!(await errOf(as(neighbor, () => lim.admit(H))))) sent++;
+    const plainNeighbor = await errOf(as(buyer, () => lim.admit(H)));
+    const keyed = await errOf(as(buyer, () => lim.admit(H), { creditsKeyId: "honestbuyerkey01" }));
+    const payer = await errOf(as(buyer, () => lim.admit(H), { creditsKeyId: "honestbuyerkey02" }));
+    ok(sent === 820 && plainNeighbor?.statusCode === 429 && !keyed && !payer, `${label}: past a neighbor's part, an unsigned address of its network is held (${plainNeighbor?.statusCode}) and a credits key there is judged by itself and served (${keyed?.statusCode ?? "sent"}, ${payer?.statusCode ?? "sent"})`);
+    // The signed key is still held to its own part, from any address.
+    let mine = 0, last = null;
+    for (let k = 0; k < 30; k++) { const e = await errOf(as(`192.0.2.${k + 1}`, () => lim.admit(H), { creditsKeyId: "honestbuyerkey01" })); if (!e) mine++; else { last = e; break; } }
+    ok(mine === registryCallerReserveMax(1000) - 1 && last?.statusCode === 429, `${label}: the signed key is held to its own part from any address (${mine + 1} lookups, then ${last?.statusCode})`);
+  }
+}
+
+// ---- Snare 2.28.0 final (MEDIUM): ten IPv4 /24s cannot spend the day ----
+// The last part of the day is held: an unsigned network that already made a
+// lookup today takes none of it, unsigned newcomers take at most half of it,
+// and the rest is kept for signed callers.
+{
+  ok(registryLastPart(1000) === 20 && registryLastPartUnsigned(1000) === 10 && registryLastPart(20) === 1 && registryLastPartUnsigned(20) === 1 && registryLastPart(null) === null, "the last part is one caller's part; unsigned newcomers take at most half of it, rounded up");
+  const lim = createRegistryLimits({ paceMs: 0, dailyMax: 1000 });
+  const att = {};
+  for (let n = 0; n < 10; n++) {
+    for (let k = 0; k < 1000; k++) { const e = await errOf(as(`198.18.${n}.10`, () => lim.admit(H))); const c = e ? e.statusCode : 200; att[c] = (att[c] || 0) + 1; if (e) break; }
+  }
+  ok(lim._count(H) < 1000 - registryLastPartUnsigned(1000) && att[503] === undefined, `ten IPv4 /24s, each until refused, leave the day unspent (day ${lim._count(H)} of 1000; ${JSON.stringify(att)})`);
+  const v = await errOf(as("203.0.113.50", () => lim.admit(H)));
+  const c = await errOf(as("203.0.113.51", () => lim.admit(H), { creditsKeyId: "victimkey0001" }));
+  ok(!v && !c, `after them an unsigned newcomer (${v?.statusCode ?? "sent"}) and a credits key (${c?.statusCode ?? "sent"}) are both served`);
+  // Fresh /24s, one lookup each, take only the unsigned half of the last part.
+  let fresh = 0;
+  for (let n = 0; n < 60; n++) if (!(await errOf(as(`198.19.${n}.10`, () => lim.admit(H))))) fresh++;
+  const freshAgain = await errOf(as("198.19.0.10", () => lim.admit(H)));
+  // The last part began at 980: unsigned newcomers hold 10 of its 20, the credits key above 1.
+  ok(lim._count(H) === 1000 - registryLastPart(1000) + registryLastPartUnsigned(1000) + 1 && freshAgain?.statusCode === 429, `fresh /24s take only the unsigned half of the last part (${fresh} more; day ${lim._count(H)}; a repeat ${freshAgain?.statusCode})`);
+  let signed = 0;
+  for (let k = 0; k < 20; k++) if (!(await errOf(as("203.0.113.60", () => lim.admit(H), { creditsKeyId: `signed${k}aaaaaaaa` })))) signed++;
+  const after = await errOf(as("203.0.113.61", () => lim.admit(H), { creditsKeyId: "signedlastaaaaaa" }));
+  ok(signed === registryLastPart(1000) - registryLastPartUnsigned(1000) - 1 && after?.statusCode === 503, `the kept half serves signed callers (${signed}) up to the day's own limit (${after?.statusCode})`);
 }
 
 // ---- the day, pacing, our own calls, a lifted day ----
