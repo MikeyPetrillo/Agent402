@@ -5,6 +5,7 @@ import { frontDoorLead, cardPaySentence } from "./front-door-copy.js";
 import { EDGAR_MARK_NOTICE, namesEdgar } from "./mark-notices.js";
 import { SERVER_VERSION } from "./server-version.js";
 import { siteOrgRef } from "./site-org.js";
+import { BLOCKING_DOMAINS_PATH, BLOCKING_DOMAINS_WINDOW_DAYS, LIST_MAX as BLOCKING_DOMAINS_LIST_MAX, blockingDomainsEnabled, minCallers as blockingDomainsMinCallers } from "./blocking-domains.js";
 import { usdToBaseUnits } from "./base-units.js";
 import { frontDoorOneLine } from "./front-door.js";
 import { leadSentence, SUPPORT_LINE, FOLD_MARKER } from "./positioning.js";
@@ -1722,6 +1723,23 @@ export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershi
         400: { description: "No address, or one that is not an address shape." },
         429: { description: "Too many screens from this address; retry after Retry-After seconds." },
         503: { description: "The list is not loaded, so the address cannot be screened now; this is not a \"not listed\" answer." },
+      },
+    },
+  };
+  // Listed only while the route is served (BLOCKING_DOMAINS=on, src/blocking-domains.js).
+  if (blockingDomainsEnabled()) paths[BLOCKING_DOMAINS_PATH] = {
+    get: {
+      operationId: "getBlockingDomains",
+      security: [],
+      summary: "Domains whose sites block this server's page-reading tools",
+      description: `Free. Each domain whose site refused this server's page-reading tools (reason http_401 or http_403, bot_check for a bot check page, robots_txt for its robots.txt) in a final answer to at least ${blockingDomainsMinCallers()} separate callers, with the reason and the first and last day (UTC dates) a block was seen. A domain is dropped after ${BLOCKING_DOMAINS_WINDOW_DAYS} days with no new block. Only the registrable domain is kept: never a page's path or query, and nothing about who asked. Newest lastSeen first, at most ${BLOCKING_DOMAINS_LIST_MAX} rows (returned, matched, complete and truncated say so).`,
+      tags: ["transparency"],
+      parameters: [{ name: "limit", in: "query", required: false, description: `Rows to return, 1 to ${BLOCKING_DOMAINS_LIST_MAX}.`, schema: { type: "integer", minimum: 1, maximum: BLOCKING_DOMAINS_LIST_MAX } }],
+      responses: {
+        200: { description: "The list.", content: { "application/json": { schema: { type: "object", required: ["domains", "minCallers", "windowDays", "returned", "matched", "complete", "truncated"], properties: { about: { type: "string" }, reasons: { type: "array", items: { type: "string" } }, minCallers: { type: "integer" }, windowDays: { type: "integer" }, domains: { type: "array", items: { type: "object", required: ["domain", "reason", "firstSeen", "lastSeen"], properties: { domain: { type: "string" }, reason: { type: "string", enum: ["http_401", "http_403", "bot_check", "robots_txt"] }, firstSeen: { type: "string", format: "date" }, lastSeen: { type: "string", format: "date" } } } }, returned: { type: "integer" }, matched: { type: "integer" }, complete: { type: "boolean" }, truncated: { type: "boolean" } } } } } },
+        400: { description: "A limit that is not a whole number." },
+        429: { description: "Too many reads from this address; retry after Retry-After seconds." },
+        503: { description: "The list could not be read right now; retry after Retry-After seconds." },
       },
     },
   };

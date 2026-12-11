@@ -627,6 +627,8 @@ t node scripts/test-upstream-budgets.js
 t node scripts/test-upstream-call-days.js
 # Web answer usage record (figures only, kept across a restart) and its boot-time price floor (offline)
 t node scripts/test-answer-usage.js
+# Blocking-domains record and list: final answer only, digests not identities, threshold, window, cap, route on and off (boots free-mode)
+t node scripts/test-blocking-domains.js
 t node scripts/test-credits-ops-counts.js
 t node scripts/test-upstream-hard-caps.js
 # /api/gateway-status is public: verdicts only, never limits or balances
