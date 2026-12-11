@@ -645,6 +645,15 @@ worker = agent402_worker_config(x402_fetch=my_signed_fetch, x402_client=my_x402_
     }
   }
 }`,
+    windowsExample: `{
+  "mcpServers": {
+    "agent402": {
+      "command": "cmd",
+      "args": ["/c", "npx", "-y", "agent402-mcp@0.23.1"],
+      "env": { "AGENT_KEY": "0xYOUR_EVM_PRIVATE_KEY" }
+    }
+  }
+}`,
     walletExample: `# Paste this prompt into Claude Code to install and check the connector:
 # "Add the agent402 MCP server with claude mcp add --transport http -s user agent402 https://agent402.tools/mcp, then call server.describe and tell me what it returns."
 
@@ -932,6 +941,8 @@ export function integrationPage(baseUrl, slug, catalog, guideTitles = {}) {
     <section style="margin-bottom:34px;">
       <h2 ${H2}>Example</h2>
       ${pre(esc(i.example))}
+      ${i.windowsExample ? `<p style="color:var(--muted);font-size:var(--fs-base);line-height:1.6;margin:16px 0 10px;"><strong style="color:var(--ink);">On Windows,</strong> <code>npx</code> is a <code>.cmd</code> script a client cannot start directly, so the same entry runs through <code>cmd</code>:</p>
+      ${pre(esc(i.windowsExample))}` : ""}
       ${i.noWalletExample ? `<p style="color:var(--muted);font-size:var(--fs-base);line-height:1.6;margin:16px 0 10px;"><strong style="color:var(--ink);">No wallet yet?</strong> ${inline(NO_WALLET_NOTE)}</p>
       ${pre(esc(i.noWalletExample))}` : ""}
     </section>
