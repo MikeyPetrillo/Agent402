@@ -69,8 +69,8 @@ export function datesIn(text) {
   return out;
 }
 
-const RANGE_GAP = /^\s{0,3}(?:-|–|—|to|through|thru|until|till|and)\s{0,3}$/i;
-const SAME_MONTH_RANGE = new RegExp(`\\b${MONTH_RE}\\.?\\s{1,3}(\\d{1,2})\\s{0,2}(?:-|–|—|to|through)\\s{0,2}(\\d{1,2}),?\\s{1,3}(\\d{4})\\b`, "gi");
+const RANGE_GAP = /^\s{0,3}(?:-|\u2013|\u2014|to|through|thru|until|till|and)\s{0,3}$/i;
+const SAME_MONTH_RANGE = new RegExp(`\\b${MONTH_RE}\\.?\\s{1,3}(\\d{1,2})\\s{0,2}(?:-|\\u2013|\\u2014|to|through)\\s{0,2}(\\d{1,2}),?\\s{1,3}(\\d{4})\\b`, "gi");
 
 /** Date ranges in a sentence: [{ from, to }] as ISO days. A start with no year
  *  takes the end's (the year before when its month is later). */
@@ -201,7 +201,7 @@ function moneyNear(s, at, opts) {
   if (!m) return null;
   // A range: "$15.95-$39.95" or "$15.95 to $39.95".
   const rest = s.slice(m.index + m[0].length, m.index + m[0].length + 12);
-  const r = /^\s{0,2}(?:-|–|—|to)\s{0,2}\$\s?(\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)/.exec(rest);
+  const r = /^\s{0,2}(?:-|\u2013|\u2014|to)\s{0,2}\$\s?(\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)/.exec(rest);
   return r ? `${usd(m)}-$${cents(r[1])}` : usd(m);
 }
 function timeNear(s, at) {
