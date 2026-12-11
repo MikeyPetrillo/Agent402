@@ -77,7 +77,7 @@ export function transparencyPage(baseUrl, traffic = null) {
 .tp-receipts td a{word-break:break-all}
 .tp-note{border:1px solid var(--hairline);background:var(--card);padding:16px 18px;margin:22px 0;border-radius:var(--radius);}
 .tp-note p{margin:0}
-.tp-fold{border:1.5px solid var(--hairline);background:var(--card);padding:14px 18px;margin:0 0 26px}
+.tp-fold{border:1.5px solid var(--hairline);background:var(--card);padding:14px 18px;margin:0 0 26px;border-radius:var(--radius);}
 .tp-fold summary{cursor:pointer;font-size:var(--fs-base);color:var(--ink)}
 .tp-fold[open]{padding-bottom:20px}
 .tp-fold h3{font-size:var(--fs-lg) !important;margin:22px 0 8px !important}

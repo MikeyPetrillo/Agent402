@@ -157,7 +157,7 @@ export function glossaryPage(baseUrl) {
 </header>
 
 <section style="max-width:1180px;margin:0 auto;padding:48px 30px 0;">
-  <div style="border:1px solid var(--hairline);background:var(--paper);">${termsHtml}</div>
+  <div style="border:1px solid var(--hairline);background:var(--paper);border-radius:var(--radius);">${termsHtml}</div>
 </section>
 
 <section style="max-width:1180px;margin:0 auto;padding:56px 30px 56px;">
