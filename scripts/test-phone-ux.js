@@ -712,6 +712,41 @@ document.addEventListener('DOMContentLoaded',function(){
     ok(r.sideways <= 0, `/recipes at ${width} px: the page does not scroll sideways (${r.sideways})`);
     await p.close();
   }
+
+  // Touch targets: on a phone (a coarse pointer) the header's brand link, theme
+  // toggle and burger, the footer links, a code block's copy button, a small
+  // button and the report alert's "Email me" button are each 44x44 px or more
+  // (--tap-min), on three pages that between them carry every one. Control: a
+  // desktop mouse keeps the compact sizes, so the desktop look does not change.
+  {
+    const TOUCH = { ".mlc-brand": "header brand link", ".ml-theme-toggle": "theme toggle", ".ml-burger": "menu button", ".ml-foot-links > a": "footer link", ".ml-foot-legal a": "footer legal link", ".ml-code-copy": "code Copy button", ".btn-sm": "small button", ".al-submit": "report Email me button" };
+    const PAGES = ["/what-is-x402", "/quickstart", "/reports/sample/fund-report"];
+    const measure = (sels) => Object.fromEntries(Object.keys(sels).map((sel) => [sel, [...document.querySelectorAll(sel)].filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== "hidden"; }).map((el) => { const r = el.getBoundingClientRect(); return [Math.round(r.width * 10) / 10, Math.round(r.height * 10) / 10, (el.textContent || el.getAttribute("aria-label") || "").trim().slice(0, 24)]; })]));
+    const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+    const seen = new Set();
+    for (const path of PAGES) {
+      const p = await phone.newPage();
+      await p.goto(`${BASE}${path}`, { waitUntil: "load" });
+      await p.waitForFunction(() => document.documentElement.getAttribute("data-wrap-passes") === "done", null, { timeout: 30000 }).catch(() => {});
+      ok(await p.evaluate(() => matchMedia("(pointer: coarse)").matches), `${path}: the phone context reads as a coarse pointer`);
+      const got = await p.evaluate(measure, TOUCH);
+      for (const [sel, boxes] of Object.entries(got)) {
+        if (!boxes.length) continue;
+        seen.add(sel);
+        const small = boxes.filter(([w, h]) => w < 44 || h < 44);
+        ok(small.length === 0, `${path} at 390 px on touch: every ${TOUCH[sel]} is 44x44 px or more (${boxes.length} read; under: ${JSON.stringify(small.slice(0, 4))})`);
+      }
+      await p.close();
+    }
+    await phone.close();
+    const missing = Object.keys(TOUCH).filter((sel) => !seen.has(sel));
+    ok(missing.length === 0, `the three pages carry every measured component (missing: ${missing.map((s) => TOUCH[s]).join(", ") || "none"})`);
+    const desk = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await desk.goto(`${BASE}/what-is-x402`, { waitUntil: "load" });
+    const d = await desk.evaluate(() => ({ coarse: matchMedia("(pointer: coarse)").matches, sm: Math.round(document.querySelector(".btn-sm").getBoundingClientRect().height), toggle: Math.round(document.querySelector(".ml-theme-toggle").getBoundingClientRect().height) }));
+    ok(!d.coarse && d.sm < 44 && d.toggle < 44, `control: with a desktop mouse the small button and theme toggle keep their compact sizes (${JSON.stringify(d)})`);
+    await desk.close();
+  }
 } finally {
   await browser.close();
 }

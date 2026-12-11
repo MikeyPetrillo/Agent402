@@ -838,6 +838,16 @@ main:focus, main:focus-visible { outline: none !important; }
 .ml-code-copy { position: absolute; top: 7px; right: 8px; z-index: 1; display: inline-flex; align-items: center; justify-content: center; min-width: 24px; min-height: 28px; padding: 4px 10px; background: var(--panel); color: var(--on-panel); border: 1px solid var(--on-panel-faint); border-radius: var(--radius); font-family: var(--font-mono); font-size: var(--fs-xs); line-height: 1; cursor: pointer; }
 .ml-code-copy:hover { border-color: var(--on-panel); }
 .ml-code-copy.is-done { color: var(--accent-lit); border-color: var(--accent-lit); }
+/* Touch targets (DESIGN.md "Controls and focus"): on a coarse pointer the header's brand link, theme
+   toggle and burger, every footer link, a code block's copy button and every button take a 44px hit
+   area (--tap-min) each way; a mouse keeps the compact sizes, so the desktop look does not change. */
+@media (pointer: coarse) {
+  .mlc-brand { min-height: var(--tap-min); }
+  .ml-theme-toggle, .ml-burger { width: var(--tap-min); height: var(--tap-min); }
+  .ml-foot-links > a, .ml-foot-links > button, .ml-foot-legal a, .mlc-foot-brand { min-height: var(--tap-min); min-width: var(--tap-min); }
+  .ml-code-copy { min-width: var(--tap-min); min-height: var(--tap-min); }
+  .btn { min-height: var(--tap-min); }
+}
 /* Home hero color field (assets/js/hero-aura.js): a canvas behind the hero,
    faded out toward the bottom so the hero meets the page ground without an
    edge. Hidden until the script has drawn, so a browser without WebGL keeps
