@@ -1,0 +1,84 @@
+# Load run: N paid x402 calls to production from the CI burner (BURNER_KEY),
+# each to a random tool of the load set (pure-CPU tools at a fixed price at or
+# under the load ceiling, read from the live /api/pricing; scripts/load-run.js
+# names the filters). Dispatch only, never scheduled, and only from main.
+#
+# Caps (scripts/load-run.js): the money cap max_usd (refused above 30) is
+# checked before every call against what has been signed and what in-flight
+# calls may sign; 20 failures in a row stop the run; /health and every status
+# word on /api/gateway-status are read before the first call and every 200
+# calls, and any word other than a healthy one stops it. Every request carries
+# the signed X-Heartbeat-Token (POW_SECRET), so the buys are booked as ours.
+#
+# The log carries counts per status class, the settled count, latency and the
+# stop reason; PUBLIC_LOG=1 withholds the dollar figures. The summary JSON is
+# uploaded as an artifact (written through forPublicFile).
+name: Load run
+
+on:
+  workflow_dispatch:
+    inputs:
+      count:
+        description: "Paid calls to make (1 to 10000)."
+        default: "10000"
+      max_usd:
+        description: "Hard cap for the whole run in USD; refused above 30."
+        default: "25"
+      per_second:
+        description: "Calls started per second (above 0, at most 5)."
+        default: "2"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: load-run
+  cancel-in-progress: false
+
+jobs:
+  load:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      PUBLIC_LOG: "1"
+      TARGET_URL: https://agent402.tools
+    steps:
+      - name: Refuse a run off main
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          if [ "$REF" != "refs/heads/main" ]; then
+            echo "load-run pays production and runs only from main; this run is on $REF"
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Install the x402 client
+        run: |
+          npm ci --ignore-scripts
+          VIEM=$(node -p "require('./package-lock.json').packages['node_modules/viem'].version")
+          npm install --no-save --ignore-scripts @x402/fetch@2.32.0 @x402/core@2.32.0 @x402/evm@2.32.0 "viem@$VIEM"
+      - name: Load run (real USDC)
+        timeout-minutes: 110
+        env:
+          BURNER_KEY: ${{ secrets.BURNER_KEY }}
+          POW_SECRET: ${{ secrets.POW_SECRET }}
+          LOAD_COUNT: ${{ inputs.count }}
+          LOAD_MAX_USD: ${{ inputs.max_usd }}
+          LOAD_PER_SECOND: ${{ inputs.per_second }}
+          LOAD_SUMMARY_FILE: ${{ runner.temp }}/load-run-summary.json
+        run: |
+          [ -n "$BURNER_KEY" ] && echo "::add-mask::$BURNER_KEY"
+          node scripts/load-run.js
+      - name: Upload the summary
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: load-run-summary
+          path: ${{ runner.temp }}/load-run-summary.json
+          if-no-files-found: ignore
+          retention-days: 14
