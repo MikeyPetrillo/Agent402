@@ -22,7 +22,8 @@ export const METERED_MAX_TOKENS = 8192;
  *  refuses the turn ("Context overflow") when that exceeds the model's
  *  contextWindow. The routed `auto` tier caps input at 16k chars, so a primary
  *  of `agent402/auto` never completes a single turn - found by the real-install
- *  test, invisible to every stub. */
+ *  test, invisible to every stub. The size is the host's: 2026.12.9 sends
+ *  about 36k chars, still over auto's cap (scripts/lib/openclaw-prompt.js). */
 export const OPENCLAW_MIN_INPUT_CHARS = 80_000;
 
 /** Linear trailing-slash strip (a regex like /\/+$/ is polynomial on long runs of "/"). */

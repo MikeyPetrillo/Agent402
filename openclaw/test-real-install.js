@@ -13,8 +13,8 @@
 //   openclaw gateway run             (the plugin service must start the loopback proxy)
 //   openclaw agent -m ...            (ONE agent turn: OpenClaw -> proxy -> stub, paid with the key)
 // The last step is the one that found `agent402/auto` as primary could never
-// complete a turn: OpenClaw sends ~70k chars of system prompt + tool schemas
-// before the user's first word and its precheck refuses a model whose
+// complete a turn: OpenClaw sends tens of thousands of chars of system prompt +
+// tool schemas before the user's first word (~70k on 2026.7.1, ~36k on 2026.12.9) and its precheck refuses a model whose
 // contextWindow cannot hold that. No stub can see that; only the host can.
 // Network: npm registry only (the model gateway is a loopback stub; no money).
 import { fileURLToPath } from "node:url";
@@ -24,6 +24,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { judgeTrust } from "../scripts/lib/openclaw-trust.js";
+import { judgePromptSize } from "../scripts/lib/openclaw-prompt.js";
+import { OPENCLAW_MIN_INPUT_CHARS } from "./models.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { c ? pass++ : fail++; console.log(`${c ? "ok" : "FAIL"} - ${m}`); };
@@ -278,7 +280,13 @@ try {
   const r = result?.result || result || {};
   const paid = seen.slice(before).filter((s) => s.auth === `Bearer ${key}`);
   ok(paid.length >= 1 && paid.every((s) => s.url === "/v1/metered/chat/completions" && s.model === "anthropic/claude-haiku-4.5"), `the turn reached the stub on the METERED route with the credits key (${paid.length} call(s): ${paid.map((s) => `${s.url} ${s.model} ${s.chars} chars`).join("; ").slice(0, 200)})`);
-  ok(paid.some((s) => s.chars > 40_000), `OpenClaw's real prompt is big (${Math.max(0, ...paid.map((s) => s.chars))} chars) - the reason auto cannot be primary`);
+  // The invariant, not a size: the real prompt is over the routed auto tier's
+  // cap (why auto cannot be primary) and within the threshold setup picks the
+  // primary by (scripts/lib/openclaw-prompt.js). The host sets the size.
+  const autoRow = catalog.data.find((m) => m.x402?.tier === "v1-chat-auto");
+  const primaryRow = catalog.data.find((m) => `agent402/${m.id}` === primary);
+  const pj = judgePromptSize({ promptChars: Math.max(0, ...paid.map((s) => s.chars)), autoMaxInputChars: autoRow?.x402?.maxInputChars, minInputChars: OPENCLAW_MIN_INPUT_CHARS, primaryMaxInputChars: primaryRow?.x402?.meteredMaxInputChars });
+  ok(pj.pass, `OpenClaw's real prompt cannot fit auto and fits the primary (${pj.verdict})`);
   ok(!r.error, `no error on the turn (${r.error ? JSON.stringify(r.error).slice(0, 200) : "clean"})`);
   // `openclaw agent --json` answers { payloads: [{ text }], meta } (2026.7.1).
   const said = [r.finalAssistantVisibleText, r.finalAssistantRawText, ...(Array.isArray(r.payloads) ? r.payloads.map((x) => x?.text) : [])].filter(Boolean).join(" ");

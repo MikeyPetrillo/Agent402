@@ -476,8 +476,8 @@ await p.close();
   const good = await run(["cli.js", "setup", "--credits-key", key, "--write"], env);
   if (good.status !== 0) console.log("setup --write:", good.status, good.stdout, good.stderr);
   const cfg = JSON.parse(readFileSync(join(home, "openclaw.json"), "utf8"));
-  // The primary is a model that can hold OpenClaw's own prompt (~70k chars before
-  // the user's first word): in this catalog only the metered gpt-5 route can.
+  // The primary is a model that can hold OpenClaw's own prompt (tens of thousands
+  // of chars before the user's first word): in this catalog only the metered gpt-5 route can.
   // `auto` (routed tier, 32k-char cap here, 16k on prod) would fail every turn.
   ok(good.status === 0 && cfg.agents.defaults.model.primary === "agent402/openai/gpt-5" && cfg.models.providers.agent402.api === "openai-completions", "setup --write stores the key and writes provider + a primary that fits OpenClaw's prompt (metered, never auto) into openclaw.json");
   const gpt5Row = cfg.models.providers.agent402.models.find((m) => m.id === "openai/gpt-5");
