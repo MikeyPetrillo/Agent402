@@ -362,15 +362,15 @@ function checkControlsAndFocus() {
   {
     const start = chromeJs.indexOf("(function(){function mark(){");
     const block = chromeJs.slice(start, chromeJs.indexOf("})();", start) + 5);
-    const dom = new JSDOM('<!doctype html><body><main><div class="tp-tw" id="a" style="overflow-x:auto"></div><div class="sk-scroll" id="b" style="overflow-x:auto"></div><div class="sk-tt-wrap" id="c" style="overflow-x:auto"></div><div class="tp-tw" id="fits" style="overflow-x:auto"></div><div class="s101-table" id="d" style="overflow-x:auto"></div><div class="hero-wrap" id="visible"></div></main></body>', { runScripts: "outside-only" });
+    const dom = new JSDOM('<!doctype html><body><main><div class="tp-tw" id="a" style="overflow-x:auto"></div><div class="sk-scroll" id="b" style="overflow-x:auto"></div><div class="sk-tt-wrap" id="c" style="overflow-x:auto"></div><div class="tp-tw" id="fits" style="overflow-x:auto"></div><div class="s101-table" id="d" style="overflow-x:auto"></div><div class="pg-agent" id="e" style="overflow-x:auto"></div><div class="hero-wrap" id="visible"></div></main></body>', { runScripts: "outside-only" });
     const w = dom.window;
-    for (const id of ["a", "b", "c", "fits", "d", "visible"]) { const el = w.document.getElementById(id); Object.defineProperty(el, "scrollWidth", { value: id === "fits" ? 100 : 900 }); Object.defineProperty(el, "clientWidth", { value: 100 }); }
+    for (const id of ["a", "b", "c", "fits", "d", "e", "visible"]) { const el = w.document.getElementById(id); Object.defineProperty(el, "scrollWidth", { value: id === "fits" ? 100 : 900 }); Object.defineProperty(el, "clientWidth", { value: 100 }); }
     w.eval(block);
-    const got = ["a", "b", "c", "d"].map((id) => w.document.getElementById(id));
+    const got = ["a", "b", "c", "d", "e"].map((id) => w.document.getElementById(id));
     const fits = w.document.getElementById("fits");
     ok(!w.document.getElementById("visible").hasAttribute("tabindex"), "control: a wrapper in main that does not scroll sideways (overflow visible) takes no tabindex, however wide its content");
     ok(start > 0 && got.every((el) => el.getAttribute("tabindex") === "0" && el.getAttribute("role") === "region" && /scrolls sideways/.test(el.getAttribute("aria-label") || "")) && !fits.hasAttribute("tabindex") && !fits.hasAttribute("role"),
-      `an overflowing .tp-tw, .sk-scroll and .sk-tt-wrap get tabindex=0, role=region and a label; one that fits gets none (${got.map((el) => `${el.className}:${el.getAttribute("tabindex")}/${el.getAttribute("role")}`).join(", ")})`);
+      `an overflowing .tp-tw, .sk-scroll, .sk-tt-wrap, and a scroller in main whose class names no scroll (.pg-agent) get tabindex=0, role=region and a label; one that fits gets none (${got.map((el) => `${el.className}:${el.getAttribute("tabindex")}/${el.getAttribute("role")}`).join(", ")})`);
     const pageSrc = srcFiles().filter((f) => f.endsWith(".js")).map((f) => readFileSync(new URL(`src/${f}`, ROOT), "utf8"));
     const used = (cls) => pageSrc.some((t) => new RegExp(`class="${cls}"`).test(t));
     // The named classes (the attribute and \`main [class*=...]\` selectors are the generic sweep).
