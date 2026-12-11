@@ -4,7 +4,7 @@
 // reachable from the marketplace directory. This pins that the menus neither
 // list a chain nor drop the single link, whatever the live index reports.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { ledgerShell, setNavIndexProvider } from "../src/ledger-chrome.js";
+import { ledgerShell, setNavIndexProvider, h1Text } from "../src/ledger-chrome.js";
 import { RAILS as RAIL_TABLE, railKey } from "../src/rails.js";
 
 let failed = 0;
@@ -56,7 +56,8 @@ setNavIndexProvider(null);
   const html = shellFor(null);
   const mobile = html.slice(html.indexOf('id="ml-mobile-menu"'));
   const desk = html.slice(0, html.indexOf('id="ml-mobile-menu"'));
-  const strip = (x) => x.replace(/<[^>]*>/g, "").replace(/\s*↗$/, "").replace(/&amp;/g, "&").trim();
+  const dropTags = (x) => { let o = "", inTag = false; for (const c of x) { if (c === "<") inTag = true; else if (c === ">") inTag = false; else if (!inTag) o += c; } return o; };
+  const strip = (x) => dropTags(x).replace(/\s*↗$/, "").replace(/&amp;/g, "&").trim();
   const deskRows = [...desk.matchAll(/<a href="([^"]+)"[^>]*class="mlnav-row[^"]*"><span class="mlc-b">([\s\S]*?)<\/span><span class="mlnav-faint">/g)].map((m) => `${m[1]} ${strip(m[2])}`);
   const menuRows = [...mobile.matchAll(/<a href="([^"]+)"[^>]*class="ml-mm-link(?! ml-mm-top)[^"]*">([\s\S]*?)<\/a>/g)].map((m) => `${m[1]} ${strip(m[2])}`).filter((r) => !/^\/guides\/smart-order-router /.test(r));
   ok(deskRows.length > 20 && deskRows.join("|") === menuRows.join("|"), `the tap menu lists every panel row with the same label, in the same order (${deskRows.length} rows; first difference: ${deskRows.find((r, i) => r !== menuRows[i]) || "none"})`);
@@ -148,6 +149,21 @@ setNavIndexProvider(null);
   }
   const { playgroundPage } = await import("../src/playground.js");
   ok(/<label class="pg-label" for="pgSearch">[^<]+<\/label>\s*<input class="pg-search" id="pgSearch"/.test(playgroundPage("https://x", {})), "the playground search box has a visible label tied to it");
+}
+
+// The breadcrumb's page name read from the h1: one pass, linear on a hostile page,
+// and an entity is decoded once (an escaped "&quot;" stays as written).
+{
+  ok(h1Text('<h2>x</h2><h1 class="t">Fees &amp; <em>terms</em></h1>') === "Fees & terms", "h1Text reads the first h1 as text, tags dropped");
+  ok(h1Text("<H1>Upper</H1>") === "Upper", "h1Text reads an upper-case h1");
+  ok(h1Text("<h1x>no</h1x><h1>yes</h1>") === "yes", "h1Text skips a tag that only starts with h1");
+  ok(h1Text("<h1>Quote &amp;quot;here&amp;quot;</h1>") === "Quote &quot;here&quot;", `h1Text decodes &amp; last, so nothing is decoded twice (${h1Text("<h1>Quote &amp;quot;here&amp;quot;</h1>")})`);
+  ok(h1Text("<h1>" + "word ".repeat(30) + "</h1>") === null, "h1Text gives no name over 80 characters (control)");
+  const hostile = "<h1 " + "<h1".repeat(200000);
+  const t0 = performance.now();
+  const r = h1Text(hostile) ?? h1Text("<h1>" + "<".repeat(300000) + "</h1>") ?? h1Text("<h1>" + "<a ".repeat(100000));
+  const ms = performance.now() - t0;
+  ok(r === null && ms < 200, `h1Text stays linear on unclosed and tag-heavy h1 runs (${ms.toFixed(1)} ms)`);
 }
 
 if (failed) {

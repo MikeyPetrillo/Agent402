@@ -1551,10 +1551,26 @@ function crumbNameFor(path) {
   for (const it of NAV_ZONES.flat()) if (it.href === path) return it.label;
   return null;
 }
-function h1Text(html) {
-  const m = /<h1\b[^>]*>([\s\S]*?)<\/h1>/i.exec(String(html || ""));
-  if (!m) return null;
-  const t = m[1].replace(/<[^>]*>/g, "").replace(/&amp;/g, "&").replace(/&#39;|&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&nbsp;|&#160;/g, " ").replace(/\s+/g, " ").trim();
+// The page's first h1 as text: found with indexOf (linear on any page), its tags
+// dropped by a one-pass walk, and &amp; decoded last so no entity is decoded twice.
+const H1_MAX_CHARS = 4000;
+export function h1Text(html) {
+  const s = String(html || "");
+  const lo = s.toLowerCase();
+  let i = lo.indexOf("<h1");
+  while (i !== -1 && !/[\s>]/.test(lo.charAt(i + 3))) i = lo.indexOf("<h1", i + 3);
+  if (i === -1) return null;
+  const open = s.indexOf(">", i);
+  if (open === -1) return null;
+  const close = lo.indexOf("</h1>", open + 1);
+  if (close === -1 || close - open > H1_MAX_CHARS) return null;
+  let text = "", inTag = false;
+  for (const ch of s.slice(open + 1, close)) {
+    if (ch === "<") inTag = true;
+    else if (ch === ">") inTag = false;
+    else if (!inTag) text += ch;
+  }
+  const t = text.replace(/&#39;|&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&nbsp;|&#160;/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
   return t && t.length <= 80 ? t : null;
 }
 function autoTrail(baseUrl, canonical, content) {
