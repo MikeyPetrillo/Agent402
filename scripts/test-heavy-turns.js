@@ -9,7 +9,7 @@
 //     persist never yielding) no two kinds ever hold the turn at once, and
 //     every kind finishes all its runs (no starvation);
 //   * the Solana scan holds the turn while it reads and gives way before a
-//     payTo to a waiting persist; the Base scan, the discovery walk and the
+//     payTo to a waiting persist, and the MPP scan before an RPC range; the Base scan, the discovery walk and the
 //     export are wired the same way (source pins).
 // Offline.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
@@ -21,6 +21,7 @@ import { waitUntil } from "./lib/wait-until.js";
 process.env.SOLANA_LB_CACHE_FILE = join(mkdtempSync(join(tmpdir(), "heavy-turns-")), "lb.json");
 process.env.SOLANA_LB_RETRY_PAUSE_MS = "0";
 process.env.SOLANA_LB_CONCURRENCY = "1";
+process.env.MPP_LB_CACHE_FILE = join(mkdtempSync(join(tmpdir(), "heavy-turns-mpp-")), "mpp-lb.json");
 
 const H = await import("../src/heavy-turns.js");
 let pass = 0, fail = 0;
@@ -92,6 +93,7 @@ H._setHeavyPollForTest(2);
     { name: "decide-export", runs: 6, yields: true, steps: 8 },
     { name: "solana-board", runs: 4, yields: true, steps: 12 },
     { name: "base-board", runs: 4, yields: true, steps: 12 },
+    { name: "mpp-board", runs: 4, yields: true, steps: 12 },
     { name: "index-discovery", runs: 4, yields: true, steps: 10 },
   ];
   const loops = kinds.map(async (k) => {
@@ -132,6 +134,43 @@ H._setHeavyPollForTest(2);
   rel();
   await run;
   ok(got === true && duringPersist === 0 && reads.length === 12, `a waiting persist gets the turn before the scan's next payTo, and the scan reads none while it runs, then finishes (${duringPersist} read during it, ${reads.length} in all)`);
+}
+
+// ---- the MPP scan holds the turn and gives way before an RPC range ----------
+{
+  H._resetHeavyForTest();
+  const mpp = await import("../src/mpp-leaderboard.js");
+  mpp.__testReset();
+  const recipient = "0x" + "ab".repeat(20);
+  const snapshot = { sellers: [{ verified: true, name: "seller", origin: "https://s.example", offers: [{ method: "tempo", intent: "charge", recipient, currency: "0x20c000000000000000000000b9537d11c60e8b50", chainId: 4217 }] }] };
+  const ranges = [];
+  const rpcFn = async (method, params) => {
+    if (method === "eth_blockNumber") return "0x" + (33_000 * 12).toString(16);
+    ranges.push(params[0].fromBlock);
+    await sleep(30);
+    return [];
+  };
+  // The window is three ranges (99,000 blocks in 33,000-block reads).
+  // Control first: with nothing waiting the scan reads all three and holds the turn throughout.
+  const before = H.heavyStats().yields;
+  const run0 = mpp.refreshMppLeaderboard({ snapshot, rpcFn, feed: null, peerFreshMs: 0 });
+  await waitUntil(() => ranges.length >= 1, { deadlineMs: 5000 });
+  ok(H.heavyStats().held["mpp-board"] === 1, "the MPP scan holds the turn while it reads");
+  await run0;
+  ok(ranges.length === 3 && H.heavyStats().yields === before && !H.heavyStats().held["mpp-board"], `control: with nothing waiting it reads every range without giving way, then lets the turn go (${ranges.length} ranges)`);
+  ranges.length = 0;
+  const yieldsBefore = H.heavyStats().yields;
+  const run = mpp.refreshMppLeaderboard({ snapshot, rpcFn, feed: null, peerFreshMs: 0 });
+  await waitUntil(() => ranges.length >= 1, { deadlineMs: 5000 });
+  const rel = await H.acquireHeavy("index-persist", 5000);
+  const at = ranges.length;
+  await sleep(20);
+  const during = ranges.length - at;
+  ok(rel !== null && during === 0 && at < 3 && H.heavyStats().yields > yieldsBefore, `a waiting persist gets the turn before the MPP scan's next range, and the scan reads none while it runs (${at} read before it, ${during} during it)`);
+  rel?.();
+  const board = await run;
+  ok(ranges.length === 3 && board?.rows?.length === 1, `the MPP scan then finishes every range and ranks its recipient (${ranges.length} ranges, ${board?.rows?.length} row)`);
+  mpp.__testReset();
 }
 
 // ---- wiring --------------------------------------------------------------------

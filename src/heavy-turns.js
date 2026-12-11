@@ -1,5 +1,5 @@
 // Heavy runs that allocate across the whole index take turns in this process:
-// the crawl cycle's persist, the decide export, the Solana and Base board
+// the crawl cycle's persist, the decide export, the Solana, Base and MPP board
 // scans and the registry discovery walk. Measured on production 2026-12-11:
 // the stalls clustered where two of them ran at once (the persist beside the
 // decide export at the end of each crawl cycle, the Solana scan beside the
