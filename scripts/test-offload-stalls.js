@@ -622,7 +622,7 @@ const digest = (r) => createHash("sha256").update(JSON.stringify([r.total, r.mat
   // seller's took 0.7 s in one call), the hash the pull takes the same way.
   const warmAt = idx.indexOf("async function warmStartIndexOnce(");
   const warm = idx.slice(warmAt, idx.indexOf("  warmStartLastCount = n;\n", warmAt));
-  ok(/pgOriginHashes\.set\(id, (?:noteCapOnFold\(id, body\) \? null : )?await persistedHashSliced\(id, cache\.get\(id\), tick\)\)/.test(warm) && !/persistedHashOf\(/.test(warm), "the warm start hashes each row in pieces");
+  ok(/const h = capped \? null : await persistedHashSliced\(id, folded, tick\);\s*pgOriginHashes\.set\(id, h\);/.test(warm) && /const capped = noteCapOnFold\(id, body\);/.test(warm) && !/persistedHashOf\(/.test(warm), "the warm start hashes each row in pieces");
 }
 
 // --- 1i. a chain page (/base lists thousands of sellers) is built in steps:
