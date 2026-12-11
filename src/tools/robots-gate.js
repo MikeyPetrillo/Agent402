@@ -58,7 +58,7 @@ export const ROBOTS_GATED_SLUGS = Object.freeze([
   "pdf-info", "pdf-merge", "pdf-extract-pages", "pdf-rotate", "images-to-pdf",
   "media-info", "audio-convert", "audio-normalize", "transcribe", "transcribe-pro", "transcribe-long",
   "image-ocr", "image-describe", "page-images", "image-exif", "image-dominant-color", "image-crop",
-  "feed-parse", "fetch-json", "favicon-grab", "page-change", "page-speed", "html-frames", "site-map", "browser-session",
+  "feed-parse", "fetch-json", "favicon-grab", "page-change", "policy-finder", "page-speed", "html-frames", "site-map", "browser-session",
   "v1-images-edit", "v1-images-edit-pro", "image-animate", "image-animate-clip",
 ]);
 
