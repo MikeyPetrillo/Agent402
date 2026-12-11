@@ -12735,180 +12735,184 @@ export function sellerDetail(originOrHost) {
   const key = findSellerKey(originOrHost);
   if (!key) return null;
   for (const [origin, v] of cache.entries()) {
-    if (origin !== key) continue;
-    // The router's delivery outcomes per route, read once for the rows below.
-    const deliveryRoutes = sellerDeliveryRoutes(origin);
-    const detail = {
-      origin,
-      // Present only for a path seller, so a bare origin's detail is unchanged.
-      ...(sellerPrefixOf(origin) ? { pathPrefix: sellerPrefixOf(origin) } : {}),
-      displayName: v.manifest?.name || origin.replace(/^https?:\/\//, ""),
-      homepage: v.manifest?.homepage || origin,
-      // The routes this lookup returns, counted. It used to fall back to the
-      // manifest's own capabilities.tools when we held no rows, so a seller
-      // whose one route we had dropped read "toolCount 1, toolsReturned 0".
-      // The seller's own figure is still published, under its own name, when
-      // it differs from what we hold.
-      toolCount: (v.tools || []).length,
-      // The count the listing held and whether the index cut it at the
-      // per-seller cap (src/seller-tool-cap.js), with the cap and its legend:
-      // a seller auditing the row reads why toolCount is under its own count.
-      toolsTotal: sellerToolsTotal(v),
-      toolsCapped: v.toolsCapped === true,
-      toolCap: SELLER_TOOL_CAP,
-      toolCapLegend: toolCapLegend(),
-      ...(manifestToolCount(v.manifest) > 0 && manifestToolCount(v.manifest) !== (v.tools || []).length
-        ? { declaredToolCount: manifestToolCount(v.manifest), declaredToolCountNote: "the tool count the seller's own manifest states (capabilities.tools); toolCount is the routes this index holds and returns" }
-        : {}),
-      ...(v.tools?.some((t) => t.paid !== undefined)
-        ? { paidToolCount: v.tools.filter((t) => t.paid !== false).length }
-        : {}),
-      fetchedAt: v.fetchedAt ?? null,
-      error: v.error || null,
-      ...crawlReadFields(v),
-      health: healthScore(v),
-      // A superseded origin still answers here and says where it went. An old
-      // link that 404s teaches nothing; one that names its successor is how
-      // anyone holding a stale reference finds the live seller. Ranked
-      // listings hide it (it is the same seller twice); direct lookup does not.
-      ...(succeededBy(origin) ? { succeededBy: succeededBy(origin), listed: false, listedNote: "this origin was replaced by the one named in succeededBy, so it is not ranked or listed; it still answers here" } : {}),
-      // The same two fields the snapshot carries, so the ?seller= detail can be
-      // dispatch-labelled from its own evidence (2026-09-02).
-      routable: isRoutable(v),
-      networks: [...new Set((v.tools || []).flatMap((t) => servedNetworks(t.networks)))],
-      // Paywall liveness, measured separately from crawl health. `health` only
-      // says the manifest parsed; a seller whose every paid route 500s scores a
-      // perfect 1.0 on it. null = not probed yet (never assume healthy).
-      // A verdict other than a 402 carries `reason` (PAYWALL_REASONS).
-      paywall: paywallWithReason(v.paywall),
-      // What our own crawl and paid calls say about this seller over a rolling
-      // window (src/seller-reputation.js), as the free summary: a verdict and
-      // a word per metric, no score, sample size or count. The paid
-      // seller-reputation tool carries the measurements behind each word.
-      reputation: reputationSummaryOf(sellerReputation(origin)),
-      toolReputationLegend: TOOL_REPUTATION_SUMMARY_LEGEND,
-      // The origin this seller's manifest is served from by permanent redirect,
-      // when the crawl recorded one: live probes (and paywall.url) go there.
-      ...(v.redirectedTo ? { redirectedTo: v.redirectedTo } : {}),
-      // Same probe, no extra request: does this seller's paid route also
-      // carry WWW-Authenticate: Payment (native MPP dual-stack)? null = never
-      // probed yet, matching paywall's own convention.
-      mpp: v.paywall?.mpp ?? null,
-      // Registry-only records (the origin never answered) are not evidence the
-      // seller works. Surfaced so a consumer can tell a crawled seller from a
-      // listed one.
-      originResponded: v.originResponded !== false,
-      // Rides with originResponded on ALL THREE accessors on purpose: this
-      // file has twice shipped a field present on two of three, which is
-      // inert on whichever surface happens to render.
-      discoveryPath: v.discoveryPath || null,
-      // Why each fallback surface (openapi, agents.json, llms.txt) gave
-      // nothing on the last crawl that fell back; absent when the manifest or
-      // a fallback served the catalogue. A backed-off path says so, and an
-      // explicit re-registration at /sell clears every backoff.
-      ...(Array.isArray(v.fallbackErrors) && v.fallbackErrors.length ? { fallbackErrors: v.fallbackErrors } : {}),
-      // payTo per advertised network, from the origin's own live 402 and its
-      // own documents as well as from a registry listing about it (see the
-      // same field on routableSellerSummaries). Omitting it made
-      // advertisedPayToEvidence inert: server.js passes THIS object as `seller`,
-      // so baseNetworkPayTo() read undefined and the paid seller-trust tool
-      // reported "advertises no payTo" for every seller, including the many that
-      // plainly do.
-      // The origin's own address first per network (sellerPayToByNetwork).
-      payToByNetwork: sellerPayToByNetwork(v.tools),
-      // Every payee this origin advertises, so a venue hosting many authors is
-      // not reported as a single seller (see allPayTosByNetwork).
-      payTosByNetwork: servedPayTosByNetwork(allPayTosByNetwork(v.tools)),
-      // The EIP-712 domain name each EVM accept advertises, first seen per
-      // network - the router label's evidence for usdc_domain_mismatch.
-      evmDomainByNetwork: evmDomainUnion(v.tools),
-      routable: isRoutable(v),
-      // THE AUDIT TRAIL, on the one surface that promised it. The listing page
-      // strips `history` on purpose (the bulk snapshot is the crawl-and-score
-      // work, and shipping every origin's in one unauthenticated GET gives a
-      // competing router it for free), and server.js's own comment says the
-      // field is "kept for the single-seller drill-down" - it never was. So
-      // three published claims were false in the most expensive direction:
-      // the wiki told an operator that the bulk listing published each
-      // seller's rolling history for auditing, and that the history behind our
-      // health scores was there for anyone to verify. Neither was true on any
-      // public surface, and a seller who went looking for it found nothing and
-      // could not tell "withheld" from "we
-      // hold none". One origin's own five crawl outcomes are not the bulk this
-      // was ever protecting: it is their result, about their origin, on the
-      // surface we tell them to self-diagnose with. `healthWindow` rides with
-      // it because a bare [1,0,1] is its own quiet contract - a reader cannot
-      // otherwise tell a short history from a truncated one.
-      history: Array.isArray(v.history) ? v.history.slice(-HEALTH_WINDOW) : [],
-      healthWindow: HEALTH_WINDOW,
-      listingLegend: "Per tool: declared = your own manifest, OpenAPI, agents.json or llms.txt names the route; source = manifest, or registry for a row minted by a settled payment (omitted for rows read from your OpenAPI, agents.json or llms.txt); lastVerifiedAt = when the route last answered us live. A route you do not declare must answer a live 402 at least every 7 days: one that answers our reads without a 402 for 7 days leaves the listing (we read a route about once a week, so that takes about two weeks or more), as does one whose method answers 404 or 405 twice at least an hour apart, or 410 once. A 410 removes even a declared route. A route your /.well-known/x402 listed and no longer lists leaves the listing at our next complete read of it, whatever else lists it, and returns when the manifest lists it again. Re-registering at /sell re-checks every route now.",
-      historyLegend: `the last ${HEALTH_WINDOW} crawl outcomes, oldest first: 1 = the crawl found routes (the manifest parsed, or an OpenAPI, agents.json or llms.txt read listed them), 0 = it found none. Fewer than ${HEALTH_WINDOW} entries means we have crawled this origin that many times, not that entries were dropped. Paywall liveness is measured separately and reported as \`paywall\`.`,
-      // THE CAP HAS TO ANNOUNCE ITSELF. This list has been cut at 500 with
-      // nothing saying so, on the one surface we tell a seller to use to check
-      // what we hold for them ("?seller=<host> ... returns its full row").
-      // Measured 2026-09-22: one indexed origin declares 3,638 tools and got
-      // 500 back, so a seller auditing their own catalogue here would conclude
-      // we had lost 3,138 of their routes. Same defect as the listing page that
-      // read as the whole index, one branch away in the same handler, and the
-      // count beside it (toolCount) was right the whole time - which is exactly
-      // what makes the silence convincing.
-      toolsReturned: Math.min((v.tools || []).length, SELLER_TOOLS_CAP),
-      toolsTruncated: (v.tools || []).length > SELLER_TOOLS_CAP,
-      toolsCap: SELLER_TOOLS_CAP,
-      tools: (v.tools || []).slice(0, SELLER_TOOLS_CAP).map((t) => ({
-        // The seller's OWN published text, echoed back (detailRowText). Omitted until
-        // 2026-09-18, which made this view useless for the one thing a seller
-        // uses it for: checking whether the description and tags they just
-        // deployed reached our index. Measured that day - a seller deployed
-        // both on our advice, this view showed neither, and the row had
-        // carried them the whole time (a distinctive phrase from the new
-        // description ranked their route first on /api/route). We told them to
-        // improve metadata and then showed them a surface that could not
-        // confirm it landed. Nothing here is secret: it is their document.
-        ...detailRowText(t),
-        // A price is served only as a figure we parsed, as on /api/index/tools
-        // and /api/route: a stored sentence reads null here too.
-        price: servedListingPrice(t.price ?? null),
-        ...priceKnownProjection(t),
-        // The route-execute tier that covers this row's price, as the route
-        // rows carry it: the seller view turns it into the same callable-now
-        // or when-eligible affordance, so the two surfaces never disagree.
-        ...(executeViaOf(t) ? { executeVia: executeViaOf(t) } : {}),
-      ...priceConflictProjection(t),
-        ...urlTemplateProjection(t),
-        ...(t.paid !== undefined ? { paid: t.paid } : {}),
-        // What the seller's own OpenAPI guarantees on success. Omitted rather
-        // than nulled when there is nothing to report: most rows have no
-        // contract and this surface serves up to 500 of them.
-        ...responseContractProjection(t),
-        ...requestContractProjection(t),
-        // This loop's own origin, not t.seller: the row's origin is the key
-        // the observer recorded under.
-        ...deliveryProjection(origin, t.method, t.route),
-        networks: t.networks ? servedNetworks(t.networks) : undefined,
-        // A required x402 extension this route's 402 declares in a shape the
-        // router's buyer cannot fill: the row's label reads it, and the seller
-        // sees why on its own row.
-        ...(t.unfillableExtension && typeof t.unfillableExtension === "object" ? { unfillableExtension: t.unfillableExtension } : {}),
-        // Why this row is listed, so a seller can check a listing without
-        // asking us: whether their own documents declare it, where the row
-        // came from, and when it last answered us live. An undeclared row
-        // that stops answering leaves the listing (see stampDeclared).
-        ...listingBasisProjection(t),
-        // This route's price reading and the router's delivery on it (the
-        // method is stated once, in toolReputationLegend).
-        reputation: toolReputationSummaryOf(t, { routes: deliveryRoutes, url: sellerRouteUrl(origin, t.route) }),
-        // The seller's documentation link, checked once per stored row and
-        // origin (src/seller-docs-url.js). This record is the only surface
-        // that carries it.
-        ...storedSellerDocsField(t, origin),
-      })),
-    };
-    if (detail.tools.some((t) => t.sellerDocsUrl)) detail.sellerDocsUrlLegend = SELLER_DOCS_URL_LEGEND;
-    if (detail.tools.some((t) => t.pricing === PRICING_PER_REQUEST)) detail.pricingLegend = PER_REQUEST_LEGEND;
-    return detail;
+    if (origin === key) return sellerDetailOf(origin, v);
   }
   return null;
+}
+/** sellerDetail's answer for the stored entry `v` of `origin` (also run, on a
+ *  synthetic entry no lookup reaches, by warmSellerServeCode). */
+function sellerDetailOf(origin, v) {
+  // The router's delivery outcomes per route, read once for the rows below.
+  const deliveryRoutes = sellerDeliveryRoutes(origin);
+  const detail = {
+    origin,
+    // Present only for a path seller, so a bare origin's detail is unchanged.
+    ...(sellerPrefixOf(origin) ? { pathPrefix: sellerPrefixOf(origin) } : {}),
+    displayName: v.manifest?.name || origin.replace(/^https?:\/\//, ""),
+    homepage: v.manifest?.homepage || origin,
+    // The routes this lookup returns, counted. It used to fall back to the
+    // manifest's own capabilities.tools when we held no rows, so a seller
+    // whose one route we had dropped read "toolCount 1, toolsReturned 0".
+    // The seller's own figure is still published, under its own name, when
+    // it differs from what we hold.
+    toolCount: (v.tools || []).length,
+    // The count the listing held and whether the index cut it at the
+    // per-seller cap (src/seller-tool-cap.js), with the cap and its legend:
+    // a seller auditing the row reads why toolCount is under its own count.
+    toolsTotal: sellerToolsTotal(v),
+    toolsCapped: v.toolsCapped === true,
+    toolCap: SELLER_TOOL_CAP,
+    toolCapLegend: toolCapLegend(),
+    ...(manifestToolCount(v.manifest) > 0 && manifestToolCount(v.manifest) !== (v.tools || []).length
+      ? { declaredToolCount: manifestToolCount(v.manifest), declaredToolCountNote: "the tool count the seller's own manifest states (capabilities.tools); toolCount is the routes this index holds and returns" }
+      : {}),
+    ...(v.tools?.some((t) => t.paid !== undefined)
+      ? { paidToolCount: v.tools.filter((t) => t.paid !== false).length }
+      : {}),
+    fetchedAt: v.fetchedAt ?? null,
+    error: v.error || null,
+    ...crawlReadFields(v),
+    health: healthScore(v),
+    // A superseded origin still answers here and says where it went. An old
+    // link that 404s teaches nothing; one that names its successor is how
+    // anyone holding a stale reference finds the live seller. Ranked
+    // listings hide it (it is the same seller twice); direct lookup does not.
+    ...(succeededBy(origin) ? { succeededBy: succeededBy(origin), listed: false, listedNote: "this origin was replaced by the one named in succeededBy, so it is not ranked or listed; it still answers here" } : {}),
+    // The same two fields the snapshot carries, so the ?seller= detail can be
+    // dispatch-labelled from its own evidence (2026-09-02).
+    routable: isRoutable(v),
+    networks: [...new Set((v.tools || []).flatMap((t) => servedNetworks(t.networks)))],
+    // Paywall liveness, measured separately from crawl health. `health` only
+    // says the manifest parsed; a seller whose every paid route 500s scores a
+    // perfect 1.0 on it. null = not probed yet (never assume healthy).
+    // A verdict other than a 402 carries `reason` (PAYWALL_REASONS).
+    paywall: paywallWithReason(v.paywall),
+    // What our own crawl and paid calls say about this seller over a rolling
+    // window (src/seller-reputation.js), as the free summary: a verdict and
+    // a word per metric, no score, sample size or count. The paid
+    // seller-reputation tool carries the measurements behind each word.
+    reputation: reputationSummaryOf(sellerReputation(origin)),
+    toolReputationLegend: TOOL_REPUTATION_SUMMARY_LEGEND,
+    // The origin this seller's manifest is served from by permanent redirect,
+    // when the crawl recorded one: live probes (and paywall.url) go there.
+    ...(v.redirectedTo ? { redirectedTo: v.redirectedTo } : {}),
+    // Same probe, no extra request: does this seller's paid route also
+    // carry WWW-Authenticate: Payment (native MPP dual-stack)? null = never
+    // probed yet, matching paywall's own convention.
+    mpp: v.paywall?.mpp ?? null,
+    // Registry-only records (the origin never answered) are not evidence the
+    // seller works. Surfaced so a consumer can tell a crawled seller from a
+    // listed one.
+    originResponded: v.originResponded !== false,
+    // Rides with originResponded on ALL THREE accessors on purpose: this
+    // file has twice shipped a field present on two of three, which is
+    // inert on whichever surface happens to render.
+    discoveryPath: v.discoveryPath || null,
+    // Why each fallback surface (openapi, agents.json, llms.txt) gave
+    // nothing on the last crawl that fell back; absent when the manifest or
+    // a fallback served the catalogue. A backed-off path says so, and an
+    // explicit re-registration at /sell clears every backoff.
+    ...(Array.isArray(v.fallbackErrors) && v.fallbackErrors.length ? { fallbackErrors: v.fallbackErrors } : {}),
+    // payTo per advertised network, from the origin's own live 402 and its
+    // own documents as well as from a registry listing about it (see the
+    // same field on routableSellerSummaries). Omitting it made
+    // advertisedPayToEvidence inert: server.js passes THIS object as `seller`,
+    // so baseNetworkPayTo() read undefined and the paid seller-trust tool
+    // reported "advertises no payTo" for every seller, including the many that
+    // plainly do.
+    // The origin's own address first per network (sellerPayToByNetwork).
+    payToByNetwork: sellerPayToByNetwork(v.tools),
+    // Every payee this origin advertises, so a venue hosting many authors is
+    // not reported as a single seller (see allPayTosByNetwork).
+    payTosByNetwork: servedPayTosByNetwork(allPayTosByNetwork(v.tools)),
+    // The EIP-712 domain name each EVM accept advertises, first seen per
+    // network - the router label's evidence for usdc_domain_mismatch.
+    evmDomainByNetwork: evmDomainUnion(v.tools),
+    routable: isRoutable(v),
+    // THE AUDIT TRAIL, on the one surface that promised it. The listing page
+    // strips `history` on purpose (the bulk snapshot is the crawl-and-score
+    // work, and shipping every origin's in one unauthenticated GET gives a
+    // competing router it for free), and server.js's own comment says the
+    // field is "kept for the single-seller drill-down" - it never was. So
+    // three published claims were false in the most expensive direction:
+    // the wiki told an operator that the bulk listing published each
+    // seller's rolling history for auditing, and that the history behind our
+    // health scores was there for anyone to verify. Neither was true on any
+    // public surface, and a seller who went looking for it found nothing and
+    // could not tell "withheld" from "we
+    // hold none". One origin's own five crawl outcomes are not the bulk this
+    // was ever protecting: it is their result, about their origin, on the
+    // surface we tell them to self-diagnose with. `healthWindow` rides with
+    // it because a bare [1,0,1] is its own quiet contract - a reader cannot
+    // otherwise tell a short history from a truncated one.
+    history: Array.isArray(v.history) ? v.history.slice(-HEALTH_WINDOW) : [],
+    healthWindow: HEALTH_WINDOW,
+    listingLegend: "Per tool: declared = your own manifest, OpenAPI, agents.json or llms.txt names the route; source = manifest, or registry for a row minted by a settled payment (omitted for rows read from your OpenAPI, agents.json or llms.txt); lastVerifiedAt = when the route last answered us live. A route you do not declare must answer a live 402 at least every 7 days: one that answers our reads without a 402 for 7 days leaves the listing (we read a route about once a week, so that takes about two weeks or more), as does one whose method answers 404 or 405 twice at least an hour apart, or 410 once. A 410 removes even a declared route. A route your /.well-known/x402 listed and no longer lists leaves the listing at our next complete read of it, whatever else lists it, and returns when the manifest lists it again. Re-registering at /sell re-checks every route now.",
+    historyLegend: `the last ${HEALTH_WINDOW} crawl outcomes, oldest first: 1 = the crawl found routes (the manifest parsed, or an OpenAPI, agents.json or llms.txt read listed them), 0 = it found none. Fewer than ${HEALTH_WINDOW} entries means we have crawled this origin that many times, not that entries were dropped. Paywall liveness is measured separately and reported as \`paywall\`.`,
+    // THE CAP HAS TO ANNOUNCE ITSELF. This list has been cut at 500 with
+    // nothing saying so, on the one surface we tell a seller to use to check
+    // what we hold for them ("?seller=<host> ... returns its full row").
+    // Measured 2026-09-22: one indexed origin declares 3,638 tools and got
+    // 500 back, so a seller auditing their own catalogue here would conclude
+    // we had lost 3,138 of their routes. Same defect as the listing page that
+    // read as the whole index, one branch away in the same handler, and the
+    // count beside it (toolCount) was right the whole time - which is exactly
+    // what makes the silence convincing.
+    toolsReturned: Math.min((v.tools || []).length, SELLER_TOOLS_CAP),
+    toolsTruncated: (v.tools || []).length > SELLER_TOOLS_CAP,
+    toolsCap: SELLER_TOOLS_CAP,
+    tools: (v.tools || []).slice(0, SELLER_TOOLS_CAP).map((t) => ({
+      // The seller's OWN published text, echoed back (detailRowText). Omitted until
+      // 2026-09-18, which made this view useless for the one thing a seller
+      // uses it for: checking whether the description and tags they just
+      // deployed reached our index. Measured that day - a seller deployed
+      // both on our advice, this view showed neither, and the row had
+      // carried them the whole time (a distinctive phrase from the new
+      // description ranked their route first on /api/route). We told them to
+      // improve metadata and then showed them a surface that could not
+      // confirm it landed. Nothing here is secret: it is their document.
+      ...detailRowText(t),
+      // A price is served only as a figure we parsed, as on /api/index/tools
+      // and /api/route: a stored sentence reads null here too.
+      price: servedListingPrice(t.price ?? null),
+      ...priceKnownProjection(t),
+      // The route-execute tier that covers this row's price, as the route
+      // rows carry it: the seller view turns it into the same callable-now
+      // or when-eligible affordance, so the two surfaces never disagree.
+      ...(executeViaOf(t) ? { executeVia: executeViaOf(t) } : {}),
+    ...priceConflictProjection(t),
+      ...urlTemplateProjection(t),
+      ...(t.paid !== undefined ? { paid: t.paid } : {}),
+      // What the seller's own OpenAPI guarantees on success. Omitted rather
+      // than nulled when there is nothing to report: most rows have no
+      // contract and this surface serves up to 500 of them.
+      ...responseContractProjection(t),
+      ...requestContractProjection(t),
+      // This loop's own origin, not t.seller: the row's origin is the key
+      // the observer recorded under.
+      ...deliveryProjection(origin, t.method, t.route),
+      networks: t.networks ? servedNetworks(t.networks) : undefined,
+      // A required x402 extension this route's 402 declares in a shape the
+      // router's buyer cannot fill: the row's label reads it, and the seller
+      // sees why on its own row.
+      ...(t.unfillableExtension && typeof t.unfillableExtension === "object" ? { unfillableExtension: t.unfillableExtension } : {}),
+      // Why this row is listed, so a seller can check a listing without
+      // asking us: whether their own documents declare it, where the row
+      // came from, and when it last answered us live. An undeclared row
+      // that stops answering leaves the listing (see stampDeclared).
+      ...listingBasisProjection(t),
+      // This route's price reading and the router's delivery on it (the
+      // method is stated once, in toolReputationLegend).
+      reputation: toolReputationSummaryOf(t, { routes: deliveryRoutes, url: sellerRouteUrl(origin, t.route) }),
+      // The seller's documentation link, checked once per stored row and
+      // origin (src/seller-docs-url.js). This record is the only surface
+      // that carries it.
+      ...storedSellerDocsField(t, origin),
+    })),
+  };
+  if (detail.tools.some((t) => t.sellerDocsUrl)) detail.sellerDocsUrlLegend = SELLER_DOCS_URL_LEGEND;
+  if (detail.tools.some((t) => t.pricing === PRICING_PER_REQUEST)) detail.pricingLegend = PER_REQUEST_LEGEND;
+  return detail;
 }
 
 /** The served form of a sellerDetail() answer (or anything built on one, such
@@ -12978,6 +12982,50 @@ async function runServePrewarm() {
     await nextTurn();
   }
 }
+// THE LOOKUP'S OWN CODE, COMPILED BEFORE THE FIRST LOOKUP. The prewarm keeps
+// every verdict, but a seller lookup also builds each served row (the detail
+// projections, the cleaned text, the envelopes, the request contract's names):
+// code that ran in the interpreter on the process's first lookup, so the first
+// lookup of a 500-row seller took about five times the later ones (about 10 ms
+// here, 22 ms on a loaded CI runner, against 2 to 5 ms warm). Once per
+// process, before the first large seller's pass, the same two calls a lookup
+// makes run over a synthetic seller no lookup can reach (it is never stored),
+// at import, at the end of this module (as the listing screens' warm-up runs
+// at import): the first pass compiles the code (about 10 ms here), which
+// inside a large seller's sliced pass or a request turn is a held loop.
+export const SELLER_LOOKUP_WARM_ROWS = 6;
+export const SELLER_LOOKUP_WARM_PASSES = 40;
+let sellerLookupWarm = false;
+function warmSellerEntry() {
+  const names = (i) => Array.from({ length: 12 }, (_, j) => `field${i}x${j}`);
+  const contract = (i) => {
+    const props = Object.fromEntries(names(i).map((n) => [n, { type: "string" }]));
+    return packRequestContract(requestContractOf({
+      parameters: names(i).slice(0, 8).map((n) => ({ name: `q${n}`, in: "query", required: true, schema: { type: "string" } })),
+      requestBody: { required: true, content: { "application/json": { schema: { type: "object", properties: props, required: names(i).slice(0, 4) } } } },
+    }));
+  };
+  return {
+    manifest: { name: "Warm &amp; <b>seller</b>", homepage: "https://warm-up.invalid/" },
+    tools: Array.from({ length: SELLER_LOOKUP_WARM_ROWS }, (_, i) => ({
+      seller: "https://warm-up.invalid", method: i % 2 ? "GET" : "POST", route: `/v1/warm/${i}`, slug: `warm-${i}`, name: `Warm &amp; tool ${i}`,
+      description: `Reads <i>one</i> thing &amp; answers JSON, row ${i}.`, category: i % 3 ? "utility" : "other", tags: ["warm", `tag${i}`], price: "$0.01",
+      networks: ["eip155:8453"], payToByNetwork: { "eip155:8453": "0x" + "11".repeat(20) }, payToSourceByNetwork: { "eip155:8453": "live" }, requestContract: contract(i),
+    })),
+    fetchedAt: Date.now(), error: null, originResponded: true, history: [1, 1, 1],
+  };
+}
+function warmSellerServeCode() {
+  if (sellerLookupWarm || !isMainThread) return;
+  sellerLookupWarm = true;
+  const origin = "https://warm-up.invalid";
+  for (let i = 0; i < SELLER_LOOKUP_WARM_PASSES; i++) {
+    // A fresh entry each pass: nothing it builds is kept between passes.
+    try { screenSellerDetailForServe(sellerDetailOf(origin, warmSellerEntry())); } catch { return; }
+  }
+}
+/** Test seam: whether this process has warmed the lookup code. */
+export const _sellerLookupWarmForTest = () => sellerLookupWarm;
 async function prewarmSellerServe(origin) {
   const entry = cache.get(origin);
   const tools = entry?.tools;
@@ -16130,3 +16178,7 @@ registerMemoryStore("x402-index.crawlBackoff", () => crawlBackoff, { note: "craw
 registerMemoryStore("x402-index.pgOriginHashes", () => pgOriginHashes, { note: "persisted row hashes per origin" });
 registerMemoryStore("x402-index.pgRowHashes", () => pgRowHashes, { note: "stored content hash of the copy held per origin" });
 registerMemoryStore("x402-index.marketMemo", () => marketMemo, { note: "market pulse build" });
+
+// The seller lookup's code, compiled at import (warmSellerServeCode): last in
+// this module, after every declaration it reads.
+warmSellerServeCode();
