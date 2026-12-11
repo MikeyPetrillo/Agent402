@@ -22,7 +22,7 @@ const decode = (s) => s.replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/
 const titleOf = (html) => decode((html.match(/<title>([^<]*)<\/title>/) || [])[1] || "");
 const canonOf = (html) => (html.match(/<link rel="canonical" href="([^"]*)"/) || [])[1] || null;
 const descOf = (html) => decode((html.match(/<meta name="description" content="([^"]*)"/) || [])[1] || "");
-const mainOf = (html) => { const start = html.indexOf('class="sl-wrap"'); const end = html.indexOf("<footer", start); return html.slice(start, end > start ? end : undefined); };
+const mainOf = (html) => { const start = html.search(/class="sl-wrap[" ]/); if (start < 0) return ""; const end = html.indexOf("<footer", start); return html.slice(start, end > start ? end : undefined); };
 /** The page's own prose: the main column with code blocks, scripts and styles removed. */
 const proseOf = (html) => decode(stripTags(stripElements(mainOf(html), ["script", "style", "pre"]), " ")).replace(/\s+/g, " ").trim();
 const words = (s) => s.split(/\s+/).filter(Boolean).length;
