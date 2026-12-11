@@ -311,6 +311,8 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
 .hm-marks .hm-marks-k { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--faint); letter-spacing: .14em; text-transform: uppercase; }
 @media (max-width: 900px) { .hm-hero, .hm-doors, .hm-claims { grid-template-columns: minmax(0,1fr) !important; } .hm-h2 { font-size: var(--fs-2xl); } }
 @media (max-width: 600px) { .hm-live-stats, .hm-own { grid-template-columns: 1fr 1fr !important; } .hm-own { column-gap: 10px; } .hm-own-l { letter-spacing: .08em; } .hm-live-tail { display: none; } .hm-ptable a { flex-wrap: wrap; } .hm-ptable a > span { white-space: nowrap; } }
+/* Under 360px a long route (POST /v1/metered/...) breaks inside its row instead of being clipped. */
+@media (max-width: 359px) { .hm-ptable a > span:first-child { white-space: normal; min-width: 0; overflow-wrap: anywhere; } }
 `;
 
   // The networks as one compact row of plain-text chips, each to that chain's

@@ -6253,7 +6253,7 @@ app.get("/revenue", async (req, res) => {
     if (e?.snapshotWarming) {
       res.status(200).type("html").send('<!doctype html><meta http-equiv="refresh" content="6"><title>Transactions</title><body style="font-family:system-ui,sans-serif;max-width:560px;margin:12vh auto;padding:0 24px;color:#111315"><h2 style="font-weight:700">Warming up…</h2><p style="color:#626970">The live on-chain transaction view is loading for the first time since a deploy. It refreshes here automatically in a few seconds.</p><p><a href="/" style="color:#0F5E43">Home</a></p></body>'); // design-tokens: literal (standalone fallback page, no stylesheet)
     } else {
-      res.status(500).type("html").send('<p>Revenue view temporarily unavailable. <a href="/">Home</a></p>');
+      sendErrorPage(res, 500);
     }
   }
 });
@@ -8332,7 +8332,7 @@ app.get("/stellar", async (req, res) => {
       : null;
     htmlCache(res, 120, 600).send(stellarPage(BASE_URL, { snapshot: await labelledSnapshotAsync(snapshot), rail, activity, selectedSeller, stellarWallet: selfWallet || undefined, host: hostEntryFigures("stellar"), payable: chainPayable("stellar"), ...chainPageExtras("stellar") }));
   } catch (e) {
-    res.status(500).type("text/plain").send("temporarily unavailable");
+    sendErrorPage(res, 500);
   }
 });
 // /algorand's receipt strip reuses algorandRail with the same 60s cache
@@ -8425,7 +8425,7 @@ app.get("/algorand", async (req, res) => {
       : null;
     htmlCache(res, 120, 600).send(algorandPage(BASE_URL, { snapshot: await labelledSnapshotAsync(snapshot), rail, activity, selectedSeller, algorandWallet: selfWallet || undefined, host: hostEntryFigures("algorand"), payable: chainPayable("algorand"), ...chainPageExtras("algorand") }));
   } catch (e) {
-    res.status(500).type("text/plain").send("temporarily unavailable");
+    sendErrorPage(res, 500);
   }
 });
 // 30-day activity scan (Transactions/Volume/Buyers cards) for the five
@@ -8788,7 +8788,7 @@ for (const chainKey of Object.keys(SNAPSHOT_RAIL_LABEL)) {
       }
       htmlCache(res, 120, 600).send(html);
     } catch (e) {
-      res.status(500).type("text/plain").send("temporarily unavailable");
+      sendErrorPage(res, 500);
     }
   });
 }
@@ -9065,7 +9065,7 @@ app.get("/mpp-marketplace", (_req, res) => {
   try {
     htmlCache(res, 120, 600).send(mppMarketPage(BASE_URL, mppIndexServed(), mppLeaderboardSnapshot(), { host: mppHostFigures() }));
   } catch (e) {
-    res.status(500).type("text/plain").send("temporarily unavailable");
+    sendErrorPage(res, 500);
   }
 });
 // Machine-readable MPP index + leaderboard (the JSON behind /mpp-marketplace;
@@ -9108,7 +9108,7 @@ app.get("/sell", (_req, res) => {
   try {
     htmlCache(res, 120, 600).send(sellPage(BASE_URL, CATALOG));
   } catch (e) {
-    res.status(500).type("text/plain").send("temporarily unavailable");
+    sendErrorPage(res, 500);
   }
 });
 app.get("/api/index", (req, res) => {
@@ -14464,6 +14464,29 @@ app.use((req, res) => {
     </div>${ledgerFooterCompact()}`;
   res.status(404).type("html").send(ledgerShell({ title: "Page not found - Agent402", description: "Page not found", canonical: null, baseUrl: BASE_URL, activePath: NOT_FOUND_PATH, robots: "noindex, nofollow", body }));
 });
+// The site's error page (nav, footer, the way back): the generic handler's
+// answer, and a page route's own 5xx, so no error page is a bare line of text.
+function errorPageHtml(status) {
+    const is404 = status === 404;
+    const t = is404 ? "Page not found" : `Error ${status}`;
+    const m = is404 ? "The page you\u2019re looking for doesn\u2019t exist." : "Something went wrong. Try again in a moment.";
+    const errBody = `<div class="ml-gone">
+      <div class="ml-gone-code">${status}</div>
+      <h1 class="ml-gone-h1">${t}</h1>
+      <p class="ml-gone-p">${m}</p>
+      <div class="ml-gone-acts">
+        <a class="btn btn-secondary" href="/">Home</a>
+        <a class="btn btn-secondary" href="/tools">Browse tools</a>
+        <a class="btn btn-secondary" href="/api/find">Find a tool</a>
+      </div>
+      <div class="ml-gone-more">or try: <a href="/playground">playground</a> · <a href="/docs">docs</a> · <a href="/quickstart">quickstart</a></div>
+    </div>${ledgerFooterCompact()}`;
+    return ledgerShell({ title: `${t} - Agent402`, description: t, canonical: `${BASE_URL}/`, baseUrl: BASE_URL, activePath: "__none__", robots: "noindex, nofollow", body: errBody });
+}
+/** A page route that fails answers the site's error page, never a bare line. */
+function sendErrorPage(res, status = 500) {
+  res.status(status).set("Cache-Control", "no-store").type("html").send(errorPageHtml(status));
+}
 app.use((err, req, res, _next) => {
   if (res.headersSent) return; // already started streaming — let it go
   const status = err && typeof err.statusCode === "number" ? err.statusCode
@@ -14494,21 +14517,7 @@ app.use((err, req, res, _next) => {
     const tooLarge = status === 413 ? { hint: `Body over the ${req.path.startsWith("/v1/") ? "100 KB" : "size"} limit for ${req.path}. ${req.path.startsWith("/v1/") && !req.path.startsWith("/v1/metered") ? "The metered tier accepts 1 MB and prices from the body: POST /v1/metered/chat/completions (or /messages, /responses)." : "Split the input or use the route's documented size cap."}`, ...(req.path.startsWith("/v1/") && !req.path.startsWith("/v1/metered") ? { metered: `${BASE_URL}/v1/metered/chat/completions` } : {}) } : {};
     res.status(status).json({ ok: false, error: status === 400 ? "bad-request" : status === 413 ? "payload-too-large" : status === 429 ? "rate-limited" : "internal", ...tooLarge, ...errorCodeField(status) });
   } else {
-    const is404 = status === 404;
-    const t = is404 ? "Page not found" : `Error ${status}`;
-    const m = is404 ? "The page you\u2019re looking for doesn\u2019t exist." : "Something went wrong. Try again in a moment.";
-    const errBody = `<div class="ml-gone">
-      <div class="ml-gone-code">${status}</div>
-      <h1 class="ml-gone-h1">${t}</h1>
-      <p class="ml-gone-p">${m}</p>
-      <div class="ml-gone-acts">
-        <a class="btn btn-secondary" href="/">Home</a>
-        <a class="btn btn-secondary" href="/tools">Browse tools</a>
-        <a class="btn btn-secondary" href="/api/find">Find a tool</a>
-      </div>
-      <div class="ml-gone-more">or try: <a href="/playground">playground</a> · <a href="/docs">docs</a> · <a href="/quickstart">quickstart</a></div>
-    </div>${ledgerFooterCompact()}`;
-    res.status(status).type("html").send(ledgerShell({ title: `${t} - Agent402`, description: t, canonical: `${BASE_URL}/`, baseUrl: BASE_URL, activePath: "__none__", body: errBody }));
+    res.status(status).type("html").send(errorPageHtml(status));
   }
 });
 

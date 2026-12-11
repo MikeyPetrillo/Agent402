@@ -69,7 +69,10 @@ export function decidePage(baseUrl, catalog) {
     offers: { "@type": "AggregateOffer", priceCurrency: "USD", lowPrice: String(p.quick), highPrice: String(p.full), offerCount: 3 } };
 
   const extraCss = `
-.dc-hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:34px;align-items:start}
+/* One column: the hero's text, then the call and the plan across the width. Side by
+   side, the text stood beside a plan four times its height and left a blank column. */
+.dc-hero{display:grid;grid-template-columns:minmax(0,1fr);gap:30px;align-items:start}
+.dc-hero-text > p{max-width:760px}
 .dc-steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
 .dc-depths{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
 .dc-card{background:var(--card);border:1px solid var(--hairline);padding:20px 22px;border-radius:var(--radius);}
@@ -79,7 +82,10 @@ export function decidePage(baseUrl, catalog) {
 .dc-price{font-family:var(--font-mono);font-size:var(--fs-xl);letter-spacing:-.02em;color:var(--ink);margin:6px 0 10px}
 .dc-h2{font-weight:700;font-size:var(--fs-2xl);line-height:1.05;letter-spacing:-.025em;margin:0 0 12px;color:var(--ink)}
 .dc-lede{font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:0 0 22px;max-width:720px}
-@media (max-width:900px){.dc-hero,.dc-steps,.dc-depths{grid-template-columns:minmax(0,1fr)}}
+.dc-route{display:grid;grid-template-columns:70px minmax(0,1fr) auto;gap:4px 14px;padding:12px 18px}
+@media (max-width:900px){.dc-steps,.dc-depths{grid-template-columns:minmax(0,1fr)}}
+/* On a phone the MCP name and price take a line of their own under the route. */
+@media (max-width:600px){.dc-route{grid-template-columns:56px minmax(0,1fr)}.dc-route > span:last-child{grid-column:2}}
 `;
   const sec = (inner, pad = "56px 30px 0") => `<section style="max-width:1180px;margin:0 auto;padding:${pad};">${inner}</section>`;
 
@@ -100,7 +106,7 @@ export function decidePage(baseUrl, catalog) {
   <div style="max-width:1180px;margin:0 auto;padding:52px 30px 44px;">
     ${crumbs.nav}
     <div class="dc-hero">
-      <div>
+      <div class="dc-hero-text">
         <div class="dc-num">Agent402 Decide</div>
         <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-4xl);line-height:.98;margin:0 0 18px;color:var(--ink);">A plan for any job</h1>
         <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);margin:0 0 18px;">One paid call returns a call-ready plan over this catalog and outside x402 sellers with a recently verified 402: which tools, in what order, with fallbacks and params that validate. Run it yourself, or have Agent402 run it and the fee comes back as credit.</p>
@@ -130,12 +136,12 @@ ${sec(`<div style="background:var(--panel);border:1px solid var(--hairline);padd
 </div>`)}
 ${sec(`<div id="connect"><h2 class="dc-h2">Connect.</h2><p class="dc-lede">Three routes, the same on every surface.</p>
   <div style="border:1px solid var(--hairline);background:var(--card);font-family:var(--font-mono);font-size:var(--fs-sm);border-radius:var(--radius);">
-    <div style="display:grid;grid-template-columns:70px 1fr auto;gap:14px;padding:12px 18px;border-bottom:1px solid var(--hairline);"><span style="color:var(--accent);font-weight:700;">POST</span><span>/api/decide</span><span style="color:var(--faint);">MCP: decide.plan · ${usd(p.quick)}-${usd(p.full)}</span></div>
-    <div style="display:grid;grid-template-columns:70px 1fr auto;gap:14px;padding:12px 18px;border-bottom:1px solid var(--hairline);"><span style="color:var(--accent);font-weight:700;">POST</span><span>/api/decide/execute</span><span style="color:var(--faint);">MCP: decide.execute · plan budget less credit</span></div>
-    <div style="display:grid;grid-template-columns:70px 1fr auto;gap:14px;padding:12px 18px;"><span style="color:var(--accent);font-weight:700;">POST</span><span>/api/decide/feedback</span><span style="color:var(--faint);">MCP: decide.feedback · free</span></div>
+    <div class="dc-route" style="border-bottom:1px solid var(--hairline);"><span style="color:var(--accent);font-weight:700;">POST</span><span>/api/decide</span><span style="color:var(--faint);">MCP: decide.plan · ${usd(p.quick)}-${usd(p.full)}</span></div>
+    <div class="dc-route" style="border-bottom:1px solid var(--hairline);"><span style="color:var(--accent);font-weight:700;">POST</span><span>/api/decide/execute</span><span style="color:var(--faint);">MCP: decide.execute · plan budget less credit</span></div>
+    <div class="dc-route"><span style="color:var(--accent);font-weight:700;">POST</span><span>/api/decide/feedback</span><span style="color:var(--faint);">MCP: decide.feedback · free</span></div>
   </div>
   ${codeBlock(`claude mcp add --transport http -s user agent402 ${baseUrl}/mcp`, { name: "the install command", style: "margin:14px 0 0" })}</div>`)}
-${sec(`<h2 class="dc-h2">Questions.</h2>${faqs.map((f) => `<details style="border-top:1px solid var(--hairline);padding:16px 0;"><summary style="font-weight:600;font-size:var(--fs-lg);cursor:pointer;color:var(--ink);">${esc(f.q)}</summary><p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:10px 0 0;max-width:760px;">${esc(f.a)}</p></details>`).join("")}`, "56px 30px 64px")}
+${sec(`<h2 class="dc-h2">Questions.</h2>${faqs.map((f) => `<details style="border-top:1px solid var(--hairline);padding:16px 0;"><summary class="ml-tap" style="font-weight:600;font-size:var(--fs-lg);cursor:pointer;color:var(--ink);">${esc(f.q)}</summary><p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:10px 0 0;max-width:760px;">${esc(f.a)}</p></details>`).join("")}`, "56px 30px 64px")}
 ${ledgerFooterCompact()}`;
 
   return ledgerShell({ title, description, canonical, baseUrl, activePath: "/decide", extraCss, jsonLd: [crumbs.ld, productLd, faqLd], body });

@@ -849,6 +849,12 @@ main:focus, main:focus-visible { outline: none !important; }
   .ml-foot-links > a, .ml-foot-links > button, .ml-foot-legal a, .mlc-foot-brand { min-height: var(--tap-min); min-width: var(--tap-min); }
   .ml-code-copy { min-width: var(--tap-min); min-height: var(--tap-min); }
   .btn { min-height: var(--tap-min); }
+  /* Every other control a finger presses: a button (a segmented choice, a tab, a toggle), a
+     text field and a select, and the filter tabs drawn as links. A floor, so it outranks a
+     page's compact min-height; the 4px box, the type and the desktop sizes are unchanged. */
+  button, select, [role="tab"], .mfb-tab,
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]):not([type="hidden"]) { min-height: var(--tap-min) !important; }
+  .mfb-tab { display: inline-flex !important; align-items: center; }
 }
 /* Home hero color field (assets/js/hero-aura.js): a canvas behind the hero,
    faded out toward the bottom so the hero meets the page ground without an
