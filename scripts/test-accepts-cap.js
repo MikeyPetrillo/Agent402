@@ -83,7 +83,9 @@ for (const [name, rails] of [["production's rails", prodRails], ["the widest rai
   ok([SOL, XLM, ALGO].every((n) => qr.some((a) => a.network === n)), "and every non-EVM rail");
   const chat = acceptsForItem(defs.find((d) => d.slug === "v1-chat"), prodRails);
   ok(chat.length === 16 && chat.some((a) => a.scheme === "upto" && a.network === BASE), `a /v1 chat route keeps upto on Base within 16 (${chat.length}: ${chat.map(label).join(" ")})`);
-  ok(chat.some((a) => a.extra?.name === "GatewayWalletBatched" && a.network === BASE), "and keeps the Base Gateway accept (the Arc one is the list's tail)");
+  ok(chat.filter((a) => a.extra?.name === "GatewayWalletBatched").length === 2, "and keeps both Gateway batched accepts (Base and Arc)");
+  ok(!chat.some((a) => a.scheme === "exact" && a.network === "eip155:10" && !a.extra?.verifyingContract), "and gives up OP Mainnet's plain exact accept first (CAP_DROP_FIRST, the owner's choice)");
+  ok(qr.some((a) => a.scheme === "exact" && a.network === "eip155:10"), "control: a fixed-price route at 16 keeps OP Mainnet");
   const fixedWithUpto = defs.filter((d) => !offersUpto(d) && acceptsForItem(d, prodRails).some((a) => a.scheme === "upto")).map((d) => d.slug);
   ok(fixedWithUpto.length === 0, `no fixed-price route offers upto (${fixedWithUpto.slice(0, 8).join(", ")})`);
 }

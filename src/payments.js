@@ -830,12 +830,25 @@ export function offersUpto(item) {
   return settles === true;
 }
 
-/** A route's accepts held to MAX_ACCEPTS_PER_402. Every optional accept is
- *  built LAST (the Gateway batched accepts, the channel, CASHCAT), so a list
- *  over the cap loses its tail and keeps every plain accept a stock client
- *  takes first. */
-function capAccepts(list) {
-  return list.length > MAX_ACCEPTS_PER_402 ? list.slice(0, MAX_ACCEPTS_PER_402) : list;
+/** The plain accepts a list over the cap gives up first, in order (owner's
+ *  choice, 2026-12-11): OP Mainnet's plain exact accept, which no outside buyer
+ *  has used. Only when the list is still over the cap is the tail cut. */
+export const CAP_DROP_FIRST = Object.freeze([{ scheme: "exact", network: "eip155:10" }]);
+
+/** A route's accepts held to MAX_ACCEPTS_PER_402. A list over the cap first
+ *  loses the accepts named in CAP_DROP_FIRST (a plain exact accept only; a
+ *  Gateway batched accept, which carries extra.verifyingContract, is kept),
+ *  then its tail: every
+ *  optional accept is built LAST (the Gateway batched accepts, the channel,
+ *  CASHCAT), so a cut keeps every plain accept a stock client takes first. */
+export function capAccepts(list) {
+  let out = list;
+  for (const d of CAP_DROP_FIRST) {
+    if (out.length <= MAX_ACCEPTS_PER_402) break;
+    const i = out.findIndex((a) => a && a.scheme === d.scheme && a.network === d.network && !a.extra?.verifyingContract);
+    if (i >= 0) out = [...out.slice(0, i), ...out.slice(i + 1)];
+  }
+  return out.length > MAX_ACCEPTS_PER_402 ? out.slice(0, MAX_ACCEPTS_PER_402) : out;
 }
 
 export function acceptsForItem(item, rails) {
