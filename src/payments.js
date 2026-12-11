@@ -24,7 +24,7 @@ import { UptoEvmScheme } from "@x402/evm/upto/server";
 import { pinFacilitatorSigners } from "./upto-signer.js";
 import { attributionTailOf, ATTRIBUTIONS, COINGECKO_ATTRIBUTION, withoutLicenseFields, withoutAnswerOnlyFields } from "./data-attribution.js";
 import { isBinaryListing, listingMimeTypeOf, binaryOutputExample, binaryOutputSchema, binaryListingsEnabled, withBinaryOutputType, JSON_MIME } from "./tool-media-type.js";
-import { createUptoGasBudget, uptoGasVerifyCheck, uptoGasBookNote, UPTO_GAS_CHECK_REFUSAL } from "./upto-gas-budget.js";
+import { createUptoGasBudget, uptoGasVerifyCheck, uptoGasPlaceCheck, uptoGasBookNote, UPTO_GAS_CHECK_REFUSAL } from "./upto-gas-budget.js";
 import { uptoNetworksWanted, uptoListedByName, gasSponsoringWanted, gasSponsoringKeys, gasSponsoringDeclarations, isMeteredGatewayRoute, uptoNetworkKept, uptoExtensionsByNetwork as uptoExtensionsOf, createGasSponsoringRefresher } from "./upto-gas-sponsoring.js";
 import { installSettlePreference, registerSettlePreference } from "./settle-preference.js";
 import { createSvmFacilitatorSplit, parseSvmShare, SOLANA_MAINNET as SVM_SPLIT_NETWORK, SVM_REQUOTE_SENTENCE } from "./svm-facilitator-split.js";
@@ -3206,9 +3206,12 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   // that settles before its upstream work (src/settle-first.js).
   registerVerifiedPaymentStash(server);
   // A payment that asks for its Permit2 approval's gas to be sponsored is
-  // admitted only while this server declares that key and the day's cap has
-  // room (src/upto-gas-budget.js); a throw refuses it, uncharged.
-  server.onBeforeVerify(refusingHook(HOOK_NAMES.uptoGasBudget, uptoGasVerifyCheck({ budget: uptoGasBudget, declared: uptoGasDeclaredNow, responseOnce }), UPTO_GAS_CHECK_REFUSAL));
+  // admitted only on the upto scheme while this server declares that key and
+  // the day's cap reads open (src/upto-gas-budget.js), a cheap check that
+  // takes no place; a verified one then takes its place, keyed to its payer,
+  // before the handler runs. A throw in either refuses it, uncharged.
+  server.onBeforeVerify(refusingHook(HOOK_NAMES.uptoGasBudget, uptoGasVerifyCheck({ budget: uptoGasBudget, declared: uptoGasDeclaredNow }), UPTO_GAS_CHECK_REFUSAL));
+  server.onAfterVerify(refusingHook(HOOK_NAMES.uptoGasPlace, uptoGasPlaceCheck({ budget: uptoGasBudget, responseOnce }), UPTO_GAS_CHECK_REFUSAL));
   registerWalletBlocklistHook(server);
   registerClientGoneSettleHook(server);
   registerInflightCoverSettleHook(server);

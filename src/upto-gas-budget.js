@@ -11,17 +11,26 @@
 // 56,529), at a gas price near 0.006 gwei: under a tenth of a cent each.
 //
 // The rule, enforced by the x402 hooks below:
-//   - A payment that asks for sponsorship is refused before verification
-//     (nothing runs, nothing is charged) unless the key it names is declared
-//     on this server's 402s now (X402_UPTO_GAS_SPONSORING on, the settling
-//     facilitator lists it, and the day has room). So a wallet that merely
-//     appears, or a client that adds the extension to an offer that never
-//     carried it, gets nothing sponsored.
-//   - Admitted, it takes one place in the day before verification. The place
-//     is booked into the rolling 24 h window when the facilitator is asked to
-//     settle (the approval's gas may be spent from then on), and given back
-//     when the request ends without that settle: a refused verification, a
-//     handler error (no settle), a buyer gone.
+//   - A payment asks for sponsorship only when an extension under a
+//     sponsoring key carries the signed approval itself (for
+//     eip2612GasSponsoring: from, asset, spender, amount, nonce, deadline and
+//     signature; for erc20ApprovalGasSponsoring: signedTransaction). A client
+//     that copies the route's declaration (description and version only)
+//     onto its payment asks for nothing, and is served as any other payment.
+//   - Before verification (cheap, no place taken): a payment that asks is
+//     refused (nothing runs, nothing is charged) unless it pays with the upto
+//     scheme and the key it names is declared on this server's 402s now
+//     (X402_UPTO_GAS_SPONSORING on, the settling facilitator lists it, and the
+//     day has room). So a wallet that merely appears, or a client that adds
+//     the extension to an offer that never carried it, gets nothing sponsored.
+//   - After a verification that passed, and before the handler runs, it takes
+//     one place in the day, keyed to the verified payer and the payment; at
+//     the cap it is refused there, uncharged. An unverified payment never
+//     holds a place. The place is booked into the rolling 24 h window when
+//     the facilitator is asked to settle (the approval's gas may be spent from
+//     then on), and given back at once when the request ends without that
+//     settle: a handler error (no settle), a buyer gone. A settle asked after
+//     the place was given back is still booked.
 //   - At most X402_UPTO_GAS_SPONSOR_DAILY_MAX approvals (default
 //     UPTO_GAS_SPONSOR_DEFAULTS.dailyMax) are booked or held in a rolling 24 h,
 //     all payers together; at the cap the 402s stop declaring the keys
@@ -35,8 +44,6 @@ import { NOT_CHARGED } from "./not-charged.js";
 
 export const UPTO_GAS_SPONSOR_DEFAULTS = Object.freeze({ dailyMax: 50 });
 export const UPTO_GAS_SPONSOR_WINDOW_MS = 24 * 3_600_000;
-/** How long the place of a request whose buyer left stays held (longer than any run). */
-export const UPTO_GAS_ABANDONED_HOLD_MS = 15 * 60_000;
 const NAME = "upto-gas-sponsor";
 const ALL = "all";
 
@@ -53,18 +60,37 @@ export function uptoGasSponsorDailyMax(env = process.env) {
   return raw && Number.isInteger(n) && n >= 0 ? n : UPTO_GAS_SPONSOR_DEFAULTS.dailyMax;
 }
 
-/** The sponsoring key a payment payload asks for (its `extensions`), or null. */
+// The signed fields each sponsoring key's info carries when a payment really
+// asks (the x402 gas sponsoring extensions); the route's own declaration
+// (description, version) carries none of them.
+export const SPONSORED_APPROVAL_FIELDS = Object.freeze({
+  eip2612GasSponsoring: Object.freeze(["from", "asset", "spender", "amount", "nonce", "deadline", "signature"]),
+  erc20ApprovalGasSponsoring: Object.freeze(["signedTransaction"]),
+});
+const filled = (v) => (typeof v === "string" && v.trim() !== "") || (typeof v === "number" && Number.isFinite(v));
+
+/** The sponsoring key a payment payload asks for (its `extensions`, with the
+ *  signed approval in the key's info), or null. */
 export function sponsoredApprovalOf(paymentPayload) {
   const ext = paymentPayload && typeof paymentPayload === "object" ? paymentPayload.extensions : null;
   if (!ext || typeof ext !== "object") return null;
-  for (const k of GAS_SPONSORING_KEYS) if (Object.hasOwn(ext, k) && ext[k] !== undefined && ext[k] !== null) return k;
+  for (const k of GAS_SPONSORING_KEYS) {
+    if (!Object.hasOwn(ext, k)) continue;
+    const info = ext[k] && typeof ext[k] === "object" ? ext[k].info : null;
+    const fields = SPONSORED_APPROVAL_FIELDS[k] || [];
+    if (info && typeof info === "object" && fields.length && fields.every((f) => Object.hasOwn(info, f) && filled(info[f]))) return k;
+  }
   return null;
 }
 
-/** One payment's place: the digest of its signed payload and its extension. */
-export function sponsoredApprovalId(paymentPayload) {
+/** The scheme a payment pays with (its requirements, else what it accepted). */
+const schemeOf = (ctx) => String(ctx?.requirements?.scheme ?? ctx?.paymentPayload?.accepted?.scheme ?? "");
+
+/** One payment's place: the digest of its verified payer, its signed payload
+ *  and its extension. */
+export function sponsoredApprovalId(paymentPayload, payer = "") {
   let text = "";
-  try { text = JSON.stringify([paymentPayload?.payload ?? null, paymentPayload?.extensions ?? null]); } catch { text = String(Math.random()); }
+  try { text = JSON.stringify([String(payer || "").toLowerCase(), paymentPayload?.payload ?? null, paymentPayload?.extensions ?? null]); } catch { text = String(Math.random()); }
   return createHash("sha256").update(text).digest("hex").slice(0, 32);
 }
 
@@ -74,6 +100,7 @@ export function sponsoredApprovalId(paymentPayload) {
  */
 export function createUptoGasBudget({ max = () => uptoGasSponsorDailyMax(), now = () => Date.now(), store = shared, local = createMemoryLimits(), onChange = () => {} } = {}) {
   const held = new Map(); // id -> at (admitted, not yet booked or given back)
+  const bookedIds = new Set(); // ids booked lately (a place is booked once)
   let booked = 0; // the window's count at the last read or booking
   let readAt = 0;
   const counts = { admitted: 0, refusedSpent: 0, booked: 0, released: 0 };
@@ -114,7 +141,11 @@ export function createUptoGasBudget({ max = () => uptoGasSponsorDailyMax(), now 
 
   /** The facilitator is asked to settle the payment `id`: its place is booked into the window. */
   async function book(id) {
-    if (!held.delete(id)) return false;
+    // A place given back (its buyer left) whose settle is asked anyway is
+    // still booked: the approval's gas may be spent. Booked once per id.
+    if (!held.delete(id) && bookedIds.has(id)) return false;
+    bookedIds.add(id);
+    if (bookedIds.size > 4096) bookedIds.delete(bookedIds.values().next().value);
     const t = now();
     const args = { windowMs: UPTO_GAS_SPONSOR_WINDOW_MS, member: id, weight: 1, now: t };
     await local.windowAdd(NAME, ALL, args);
@@ -132,16 +163,7 @@ export function createUptoGasBudget({ max = () => uptoGasSponsorDailyMax(), now 
     return true;
   }
 
-  /** The buyer's connection closed before its response finished: the run may
-   *  still settle, so the place is held until it is booked or `holdMs` passes. */
-  function releaseLater(id, holdMs = UPTO_GAS_ABANDONED_HOLD_MS) {
-    if (!held.has(id)) return false;
-    const t = setTimeout(() => release(id), holdMs);
-    if (typeof t.unref === "function") t.unref();
-    return true;
-  }
-
-  return { admit, book, release, releaseLater, open, readBooked, state: () => ({ max: max(), booked, held: held.size, readAt, ...counts }) };
+  return { admit, book, release, open, readBooked, state: () => ({ max: max(), booked, held: held.size, readAt, ...counts }) };
 }
 
 const reqOf = (ctx) => ctx?.transportContext?.request?.adapter?.req || null;
@@ -149,33 +171,49 @@ const reqOf = (ctx) => ctx?.transportContext?.request?.adapter?.req || null;
 /** The refusal a hook guard gives when the verify check below throws. */
 export const UPTO_GAS_CHECK_REFUSAL = Object.freeze({ reason: UPTO_GAS_CHECK_FAILED, message: `The sponsored-approval check could not run for this payment. ${NOT_CHARGED} Retry shortly, or approve Permit2 from the paying wallet.` });
 
+const NOT_OFFERED_MESSAGE = `This payment asks for its Permit2 approval's gas to be sponsored, which this server does not offer now. ${NOT_CHARGED} Approve Permit2 from the paying wallet, or pay with the exact scheme.`;
+const SPENT_MESSAGE = `Sponsored Permit2 approvals for today are used up. ${NOT_CHARGED} Approve Permit2 from the paying wallet, or pay with the exact scheme.`;
+
 /**
- * The beforeVerify check (payments.js wraps it in refusingHook). `declared()`
- * is the keys the 402s declare now (empty while the switch is off, the
- * facilitator does not list a key, or the day is spent); `budget` a
- * createUptoGasBudget; `responseOnce` the response-end helper
- * (src/response-events.js).
+ * The beforeVerify check (payments.js wraps it in refusingHook): cheap, and it
+ * takes no place. A payment that asks for sponsorship is refused unless it
+ * pays with the upto scheme, names a key `declared()` lists now (empty while
+ * the switch is off, the facilitator does not list a key, or the day is
+ * spent) and the day reads open.
  */
-export function uptoGasVerifyCheck({ budget, declared, responseOnce }) {
+export function uptoGasVerifyCheck({ budget, declared }) {
   return async (ctx) => {
     const key = sponsoredApprovalOf(ctx?.paymentPayload);
     if (!key) return undefined;
-    if (!declared().includes(key)) {
-      return { abort: true, reason: UPTO_GAS_NOT_OFFERED, message: `This payment asks for its Permit2 approval's gas to be sponsored, which this server does not offer now. ${NOT_CHARGED} Approve Permit2 from the paying wallet, or pay with the exact scheme.` };
-    }
-    const id = sponsoredApprovalId(ctx.paymentPayload);
+    if (schemeOf(ctx) !== "upto" || !declared().includes(key)) return { abort: true, reason: UPTO_GAS_NOT_OFFERED, message: NOT_OFFERED_MESSAGE };
+    if (!budget.open()) return { abort: true, reason: UPTO_GAS_SPENT, message: SPENT_MESSAGE };
+    return undefined;
+  };
+}
+
+/**
+ * The afterVerify place (payments.js wraps it in refusingHook; it runs before
+ * the handler): a verified payment that asks for sponsorship takes one place,
+ * keyed to its verified payer, or is refused at the cap, uncharged. The place
+ * is given back at once when the response ends with no settle asked;
+ * `responseOnce` is the response-end helper (src/response-events.js).
+ */
+export function uptoGasPlaceCheck({ budget, responseOnce }) {
+  return async (ctx) => {
+    if (!ctx?.result?.isValid) return undefined;
+    const key = sponsoredApprovalOf(ctx?.paymentPayload);
+    if (!key || schemeOf(ctx) !== "upto") return undefined;
+    const id = sponsoredApprovalId(ctx.paymentPayload, ctx.result.payer);
     const a = await budget.admit(id);
-    if (!a.ok) {
-      return { abort: true, reason: a.reason, message: `Sponsored Permit2 approvals for today are used up. ${NOT_CHARGED} Approve Permit2 from the paying wallet, or pay with the exact scheme.` };
-    }
+    if (!a.ok) return { abort: true, reason: a.reason, message: SPENT_MESSAGE };
     const req = reqOf(ctx);
     const res = req?.res;
     // No request to follow: nothing can book the place, so it is not kept.
     if (!req || !res || typeof responseOnce !== "function") { budget.release(id); return undefined; }
     try { Object.defineProperty(req, "__uptoGasPlace", { value: id, configurable: true, writable: true }); } catch { budget.release(id); return undefined; }
-    // Given back when the request ends without the settle having been asked;
-    // a request whose buyer left first keeps it a while (its run may still settle).
-    responseOnce(res, "close", () => (res.writableFinished === false ? budget.releaseLater(id) : budget.release(id)));
+    // Given back when the request ends (finished or its buyer gone) without
+    // the settle having been asked; a settle asked later still books.
+    responseOnce(res, "close", () => { budget.release(id); });
     return undefined;
   };
 }
