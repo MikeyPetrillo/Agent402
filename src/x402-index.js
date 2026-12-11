@@ -11928,11 +11928,30 @@ export function _setWarmListForTests(fn) {
   warmList = fn ? (o) => fn(o, real) : real;
 }
 let warmStartLastCount = 0;
+// What the warm start's log line reports about the loop. A page's rows are
+// folded across many turns (each row's hash and contract screen yield on the
+// slice clock, a parted row reads its parts), so the time from a page's first
+// row to its last is the page's wall time, other work's turns included, not a
+// hold: "longest page" says so. The hold is read by a timer that runs while
+// the warm start does: the longest gap between its firings, less its own
+// period, is the longest the loop was held while the warm start ran (its own
+// turns or any other work's). Kept for the suite that bounds it.
+const WARM_HOLD_SAMPLE_MS = 5;
+function loopHoldSampler(everyMs = WARM_HOLD_SAMPLE_MS) {
+  let last = performance.now(), worst = 0;
+  const iv = setInterval(() => { const now = performance.now(); worst = Math.max(worst, now - last - everyMs); last = now; }, everyMs);
+  iv.unref?.();
+  return { stop() { clearInterval(iv); worst = Math.max(worst, performance.now() - last - everyMs); return Math.max(0, worst); } };
+}
+let warmStartTiming = null;
+/** Test hook: the last warm start's { sellers, pages, longestPageMs, longestHoldMs }. */
+export function _warmStartTimingForTest() { return warmStartTiming; }
 /** One warm start that THROWS on a database error (after logging what it folded). */
 async function warmStartIndexOnce() {
   warmStartInProgress = true;
   const t0 = performance.now();
-  let n = 0, pages = 0, maxTurnMs = 0;
+  let n = 0, pages = 0, maxPageMs = 0, holdMs = 0;
+  const holds = loopHoldSampler();
   try {
     const imp = await importOnce(INDEX_IMPORT_NAME, { source: INDEX_CACHE_NDJSON_FILE, run: importIndexCacheFile });
     if (imp.imported && imp.source && imp.source !== "none") console.log(`[x402-index] cache file imported once (${imp.rows} origin(s), ${imp.source})`);
@@ -11979,7 +11998,7 @@ async function warmStartIndexOnce() {
         }
         else pgOriginHashes.set(id, null);
       }
-      maxTurnMs = Math.max(maxTurnMs, performance.now() - turn0);
+      maxPageMs = Math.max(maxPageMs, performance.now() - turn0);
       pages++;
       after = page[page.length - 1].id;
       if (!single && page.length < WARM_START_BATCH) break;
@@ -11990,6 +12009,8 @@ async function warmStartIndexOnce() {
     console.warn(`[x402-index] state database warm-start stopped after ${n} seller(s): ${String(e?.message || e).slice(0, 120)}`);
     throw e;
   } finally {
+    holdMs = holds.stop();
+    warmStartTiming = { sellers: n, pages, longestPageMs: maxPageMs, longestHoldMs: holdMs };
     warmStartInProgress = false;
     warmShared = null;
   }
@@ -11997,7 +12018,7 @@ async function warmStartIndexOnce() {
   // The whole table is read: every origin it holds is held at its row's hash
   // (or marked), so the boot's first persist rebuilds only what changed.
   if (bootAllPending) { persistDirty.all = false; bootAllPending = false; }
-  console.log(`[x402-index] warm-started ${n} sellers from the state database in ${Math.round(performance.now() - t0)}ms (${pages} page(s), longest turn ${Math.round(maxTurnMs)}ms` +
+  console.log(`[x402-index] warm-started ${n} sellers from the state database in ${Math.round(performance.now() - t0)}ms (${pages} page(s), longest page ${Math.round(maxPageMs)}ms across turns, longest loop hold while it ran ${Math.round(holdMs)}ms` +
     (partStats.assembled || partStats.unreadable ? `, ${partStats.assembled} assembled from parts, ${partStats.unreadable} unreadable` : "") + ")");
   return n;
 }

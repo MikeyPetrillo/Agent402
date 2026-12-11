@@ -159,6 +159,28 @@ export function addBoardRefreshQuietCheck(fn) { if (typeof fn === "function") qu
 export function __resetBoardRefresh() { running = null; runningToken = null; quietChecks.length = 0; boardState.clear(); }
 
 /**
+ * A board's slot hours: BOARD_SLOT_HOURS_UTC, unless the test seam
+ * BOARD_SLOT_HOURS_TEST names the board ("base=14,2;solana=15,3;mpp=16,4",
+ * whole UTC hours 0 to 23). A suite that boots the server picks hours away
+ * from its own clock, so whether a slot falls inside its run never depends on
+ * the time of day (scripts/test-evm-boot-resume.js). Never read in production
+ * (NODE_ENV=production), and a malformed entry keeps the board's own hours.
+ */
+export function boardSlotHours(board, env = process.env) {
+  const own = BOARD_SLOT_HOURS_UTC[board];
+  const raw = String(env.BOARD_SLOT_HOURS_TEST ?? "").trim();
+  if (!raw || env.NODE_ENV === "production") return own;
+  for (const part of raw.split(";")) {
+    const [name, list] = part.split("=").map((x) => String(x ?? "").trim());
+    if (name !== board || !list) continue;
+    const hours = list.split(",").map((h) => h.trim());
+    if (!hours.length || !hours.every((h) => /^\d{1,2}$/.test(h) && Number(h) <= 23)) return own;
+    return Object.freeze(hours.map(Number));
+  }
+  return own;
+}
+
+/**
  * Schedule one board.
  *
  * @param {object} o
@@ -171,7 +193,7 @@ export function __resetBoardRefresh() { running = null; runningToken = null; qui
  * @param {number} [o.givenUpRetryMs]    how long after a given-up attempt the rebuild tries again
  * @returns {{ stop: () => void }}
  */
-export function scheduleBoardRefresh({ board, run, snapshotAt = () => 0, bootDelayMs = null, secondKickMs = null, hoursUtc = BOARD_SLOT_HOURS_UTC[board], now = () => Date.now(), setTimer = setTimeout, clearTimer = clearTimeout, heapHigh = () => heapIsHigh(), retryMs = DEFER_RETRY_MS, maxDeferMs = MAX_DEFER_MS, runMaxMs = boardRefreshRunMaxMs(), givenUpRetryMs = GIVEN_UP_RETRY_MS, log = console }) {
+export function scheduleBoardRefresh({ board, run, snapshotAt = () => 0, bootDelayMs = null, secondKickMs = null, hoursUtc = boardSlotHours(board), now = () => Date.now(), setTimer = setTimeout, clearTimer = clearTimeout, heapHigh = () => heapIsHigh(), retryMs = DEFER_RETRY_MS, maxDeferMs = MAX_DEFER_MS, runMaxMs = boardRefreshRunMaxMs(), givenUpRetryMs = GIVEN_UP_RETRY_MS, log = console }) {
   if (!Array.isArray(hoursUtc) || !hoursUtc.length) throw new Error(`board-refresh-slots: no slots for ${board}`);
   let stopped = false;
   const timers = new Set();

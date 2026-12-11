@@ -1204,7 +1204,7 @@ export async function runVerdictStubControls() {
       let readUrl = null;
       const within = (status, ms = 100) => async (u, d) => { readUrl = [u, d]; return { status, text: "", ms }; };
       const down = await degradedKeysGrade(er, { check: "unavailable" }, KEYS, within(0, 2600));
-      ok(Boolean(down.skip) && /api\.frankfurter\.dev/.test(down.skip) && readUrl?.[0] === "https://api.frankfurter.dev/v2/rates?providers=ecb&base=USD" && readUrl?.[1] === 2500, `control (stub): exchange-rates says its reference was unavailable and the runner's read gets nothing within 2.5 s: excused, named (${down.skip || down.fail})`);
+      ok(Boolean(down.skip) && /api\.frankfurter\.dev/.test(down.skip) && readUrl?.[0] === "https://api.frankfurter.dev/v2/rates?providers=ecb&base=USD" && readUrl?.[1] === ECB_READ_MS, `control (stub): exchange-rates says its reference was unavailable and the runner's read gets nothing within its cap (${ECB_READ_MS} ms): excused, named (${down.skip || down.fail})`);
       ok(Boolean((await degradedKeysGrade(er, { check: "unavailable" }, KEYS, within(200))).fail), "control (stub): the same answer while the reference answers the runner: FAILS");
       ok(Boolean((await degradedKeysGrade(er, { check: "ecb-reference" }, KEYS, within(0))).fail), "control (stub): the keys missing from an answer that does not say its reference was unavailable: FAILS");
       ok(Boolean((await degradedKeysGrade(er, { check: "unavailable" }, [...KEYS, "rates"], within(0))).fail), "control (stub): a missing key that is not the reference's: FAILS");

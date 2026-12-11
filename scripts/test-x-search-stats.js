@@ -181,8 +181,35 @@ try {
     d.read = () => new Promise(() => {});
     const t0 = Date.now();
     const hung = await Promise.race([stats.xSearchAuthorsStatus({ now: noon + 62_000 }), new Promise((r) => setTimeout(() => r({ status: "still waiting" }), 3_000).unref())]);
-    ok(hung.status === "unknown" && Date.now() - t0 < 2_000, `a store read that never answers is cut at its deadline and reads unknown (${hung.status}, ${Date.now() - t0} ms)`);
-    d.read = realRead;
+    ok(hung.status === "ok" && Date.now() - t0 < 2_000, `a store read that never answers is cut at its deadline; the good read 31 s before still stands (${hung.status}, ${Date.now() - t0} ms)`);
+    let full = await stats.xSearchAuthorsStatus({ now: noon + 63_000, full: true });
+    ok(full.status === "ok" && full.scope === "last-good" && full.lastGoodAgeMs === 32_000, `the operator view names the last good read and its age (${JSON.stringify(full)})`);
+    // A failed read is asked again after the short retry, not the 30 s reuse.
+    let tries = 0;
+    d.read = () => { tries++; return Promise.reject(new Error("statement timeout")); };
+    await stats.xSearchAuthorsStatus({ now: noon + 62_000 + stats.X_SEARCH_STATUS_RETRY_MS + 1 });
+    ok(tries === 1, `a failed read is retried after ${stats.X_SEARCH_STATUS_RETRY_MS} ms (${tries})`);
+    // A landed batch and unflushed counts still add to the last good figure.
+    stats.noteXSearchAuthorReads({ authors: 3, now: noon });
+    full = await stats.xSearchAuthorsStatus({ now: noon + 70_000, full: true });
+    const base = full.authorReadsToday - 3;
+    process.env.X_SEARCH_AUTHOR_DAILY_ALERT = String(base + 2);
+    ok((await stats.xSearchAuthorsStatus({ now: noon + 71_000 })).status === "alert", "on the last good figure, this process's own counts still raise alert");
+    delete process.env.X_SEARCH_AUTHOR_DAILY_ALERT;
+    // Past the last good read's age the word reads unknown.
+    const stale = await stats.xSearchAuthorsStatus({ now: noon + 31_000 + stats.X_SEARCH_STATUS_LAST_GOOD_MS + 1, full: true });
+    ok(stale.status === "unknown" && stale.scope === "unread", `a last good read older than ${stats.X_SEARCH_STATUS_LAST_GOOD_MS} ms no longer stands (${stale.status})`);
+    // With no good read since boot a failed read reads unknown.
+    stats._resetXSearchStats();
+    const d0 = stats._xSearchStatsDoc();
+    d0.read = () => Promise.reject(new Error("statement timeout"));
+    ok((await stats.xSearchAuthorsStatus({ now: noon })).status === "unknown", "with no good read since boot, a failed read reads unknown");
+    // Control: a good read after failures returns the stored scope.
+    d0.read = realRead;
+    stats._resetXSearchStats();
+    full = await stats.xSearchAuthorsStatus({ now: noon, full: true });
+    ok(full.status === "ok" && full.scope === "stored", `control: a good read reads stored (${full.scope})`);
+    stats._xSearchStatsDoc().read = realRead;
   }
 
   // A flush keeps the flushed reads in the word: no alert -> ok -> alert flap.

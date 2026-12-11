@@ -104,7 +104,7 @@
     "src/tools/crawl-large-price.js": "2026-12-08",
     "src/tools/crypto-hash-kit.js": "2026-10-29",
     "src/tools/crypto-kit.js": "2026-12-07",
-    "src/tools/crypto-markets-kit.js": "2026-12-05",
+    "src/tools/crypto-markets-kit.js": "2026-12-11",
     "src/tools/crypto-screens-kit.js": "2026-12-08",
     "src/tools/crypto-signals-kit.js": "2026-11-23",
     "src/tools/cve-kit.js": "2026-12-05",

@@ -11,7 +11,7 @@ import { readFileSync } from "node:fs";
 // input validation (400), and fixture output shapes per tool. Live coverage
 // is the examples themselves (every example answers live; see test-all).
 
-import { CRYPTO_MARKETS_TOOLS, clearCryptoMarketsCache, __test , resetCgRateLimit, ECB_CHECK, COMPUTED_MARKET_SLUGS, COMPUTED_HISTORY_SLUGS, COIN_PROFILE_LEG, matchOf, profileMarket, rwaComputed } from "../src/tools/crypto-markets-kit.js";
+import { CRYPTO_MARKETS_TOOLS, clearCryptoMarketsCache, __test , resetCgRateLimit, ECB_CHECK, ECB_READ_MS, ECB_READ_ATTEMPTS, COMPUTED_MARKET_SLUGS, COMPUTED_HISTORY_SLUGS, COIN_PROFILE_LEG, matchOf, profileMarket, rwaComputed } from "../src/tools/crypto-markets-kit.js";
 import { COINGECKO_CREDIT } from "../src/data-attribution.js";
 import { RAW_SOURCE_FIELDS, RESALE_BARRED, RESALE_COMPUTED, MARKET_DATA_CLEARANCE } from "../src/resale-terms.js";
 import { resetPriceCheck } from "../src/tools/crypto-kit.js";
@@ -198,8 +198,33 @@ ok(calls.length === 2, "cache: cleared cache fetches again");
   reset(); setRoutes(); ecb = () => jsonRes(500, "down");
   const x6 = await h("exchange-rates")({ base: "usd" });
   ok(x6.check === "unavailable" && row(x6, "eur").rate === 0.85 && row(x6, "eur").referenceRate === null && row(x6, "eur").divergencePct === null && !("referenceDate" in x6), "exchange-rates: a reference that cannot be read answers the rates with check unavailable");
+  ok(ecbCalls().length === ECB_READ_ATTEMPTS && ECB_READ_ATTEMPTS === 2, `exchange-rates: a reference 5xx is tried once more, no further (${ecbCalls().length} reads)`);
   await h("exchange-rates")({ base: "eur" });
-  ok(ecbCalls().length === 1, "exchange-rates: a failed reference read is not tried again inside the back-off");
+  ok(ecbCalls().length === ECB_READ_ATTEMPTS, "exchange-rates: a failed reference read is not tried again inside the back-off");
+  // A slow day: the reference answers after about 2.2 s (measured on the
+  // source); the cap per attempt holds it with room.
+  ok(ECB_READ_MS >= 4_000, `exchange-rates: the reference read's cap per attempt is at least 4 s (${ECB_READ_MS} ms)`);
+  const later = (ms, res) => (u) => new Promise((resolve, reject) => {
+    const sig = calls[calls.length - 1].signal;
+    const t = setTimeout(() => resolve(res(u)), ms);
+    sig?.addEventListener("abort", () => { clearTimeout(t); reject(sig.reason); }, { once: true });
+  });
+  reset(); setRoutes(); ecb = later(3_000, () => jsonRes(200, ecbRows));
+  const slow = await h("exchange-rates")({});
+  ok(slow.check === "ecb-reference" && ecbCalls().length === 1 && row(slow, "eur").referenceRate === 0.8, `exchange-rates: a reference that answers in 3 s (past the earlier 2.5 s cap) is read on the first attempt (${slow.check}, ${ecbCalls().length} read)`);
+  // An attempt our cap ends, then one that answers: the second is used.
+  reset(); setRoutes();
+  { let n = 0; ecb = (u) => (++n === 1 ? later(ECB_READ_MS + 5_000, () => jsonRes(200, ecbRows))(u) : jsonRes(200, ecbRows)); }
+  const t0 = Date.now();
+  const retried = await h("exchange-rates")({});
+  ok(retried.check === "ecb-reference" && ecbCalls().length === 2 && Date.now() - t0 < ECB_READ_MS + 1_500, `exchange-rates: an attempt that did not answer within the cap is tried once more and its answer used (${ecbCalls().length} reads, ${Date.now() - t0} ms)`);
+  // A 4xx is the source's answer: not retried. A ceiling that has passed starts no second attempt.
+  reset(); setRoutes(); ecb = () => jsonRes(422, { message: "invalid" });
+  ok((await h("exchange-rates")({})).check === "unavailable" && ecbCalls().length === 1, "exchange-rates: a reference 4xx is not retried");
+  reset(); setRoutes(); ecb = () => jsonRes(503, "busy");
+  const { withRunCeiling } = await import("../src/run-ceiling.js");
+  const cut = await withRunCeiling(1_200, () => h("exchange-rates")({}));
+  ok(cut.check === "unavailable" && ecbCalls().length === 1, `exchange-rates: under a run's ceiling too short for an optional read, no second attempt starts (${ecbCalls().length} read)`);
   reset(); setRoutes(); ecb = () => jsonRes(200, []);
   ok((await h("exchange-rates")({})).check === "unavailable", "exchange-rates: an empty reference answer is unavailable, never a comparison");
   const def = CRYPTO_MARKETS_TOOLS.find((t) => t.slug === "exchange-rates");

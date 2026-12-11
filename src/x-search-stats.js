@@ -210,12 +210,34 @@ export const xSearchAuthorDailyAlert = () => {
   return Number.isFinite(n) && n > 0 ? n : X_SEARCH_AUTHOR_DAILY_ALERT_DEFAULT;
 };
 const STATUS_READ_TTL_MS = 30_000;
-// The longest a status read waits on the store (loop time); past it the word
-// reads as a failed read would.
+// The longest a status read waits on the store (loop time); past it the read
+// counts as failed.
 export const X_SEARCH_STATUS_READ_MS = 400;
+// A failed or late store read does not turn the word to unknown at once. The
+// stored figure only grows within a day, and this process adds its own landed
+// batches and unflushed counts to it, so the last good read's figure, no older
+// than X_SEARCH_STATUS_LAST_GOOD_MS, is still a floor under today's reads: the
+// word stays ok or alert on it (scope "last-good" on the operator view) and the
+// store is asked again after X_SEARCH_STATUS_RETRY_MS instead of the 30 s reuse.
+// Past that age, or with no good read since boot, the word reads unknown.
+export const X_SEARCH_STATUS_LAST_GOOD_MS = 5 * 60_000;
+export const X_SEARCH_STATUS_RETRY_MS = 5_000;
 let storedToday = { day: null, reads: 0, at: 0, ok: false, landed: new Set() };
+// The last read the store answered: its time, each day's stored reads and the batch ids it listed.
+let lastGood = null;
 let statusRead = null;
 const readsOf = (day) => LANES.reduce((a, l) => a + (Number(day?.[l]?.authorReads) || 0), 0);
+
+// Day d's figure from a read's stored days, with each batch this process
+// landed that the read did not list added back from memory.
+function storedFigure(readsByDay, landedIds, d) {
+  const landed = new Set(landedIds);
+  let reads = readsByDay.get(d) || 0;
+  for (const [id, batch] of landedLocal) {
+    if (!landed.has(id)) { reads += readsOf(batch[d]); landed.add(id); }
+  }
+  return { reads, landed };
+}
 
 // One store read shared by every concurrent status request, bounded by
 // X_SEARCH_STATUS_READ_MS. A batch this process landed that the row does not
@@ -226,13 +248,20 @@ function refreshStoredToday(d, now) {
     .catch(() => null)
     .then((r) => {
       statusRead = null;
-      if (!r?.ok) { storedToday = { day: d, reads: 0, at: now, ok: false, landed: new Set() }; return; }
-      const body = bodyOf(r.body);
-      const landed = new Set(Array.isArray(body.landed) ? body.landed : []);
-      let reads = readsOf(body.days[d]);
-      for (const [id, batch] of landedLocal) {
-        if (!landed.has(id)) { reads += readsOf(batch[d]); landed.add(id); }
+      if (!r?.ok) {
+        if (lastGood && now - lastGood.at <= X_SEARCH_STATUS_LAST_GOOD_MS) {
+          const { reads, landed } = storedFigure(lastGood.readsByDay, lastGood.landed, d);
+          storedToday = { day: d, reads, at: now, ok: true, lastGoodAt: lastGood.at, landed };
+        } else {
+          storedToday = { day: d, reads: 0, at: now, ok: false, landed: new Set() };
+        }
+        return;
       }
+      const body = bodyOf(r.body);
+      const readsByDay = new Map(Object.entries(body.days).map(([day, lanes]) => [day, readsOf(lanes)]));
+      const ids = Array.isArray(body.landed) ? body.landed : [];
+      lastGood = { at: now, readsByDay, landed: ids };
+      const { reads, landed } = storedFigure(readsByDay, ids, d);
       storedToday = { day: d, reads, at: now, ok: true, landed };
     });
   return statusRead;
@@ -241,23 +270,27 @@ function refreshStoredToday(d, now) {
 /**
  * The xSearchAuthors word: today's expanded-author reads (both lanes: our own
  * probes cost the same) against X_SEARCH_AUTHOR_DAILY_ALERT. ok / alert, or
- * unknown when the stored day cannot be read and this process has counted
- * nothing over the mark. One bounded store read, reused for 30 s; never
+ * unknown when the stored day cannot be read (and no good read is recent
+ * enough to stand for it) and this process has counted nothing over the mark.
+ * One bounded store read, reused for 30 s (5 s after a failed one); never
  * rejects. `full` adds the figures for the operator view.
  */
 export async function xSearchAuthorsStatus({ now = Date.now(), full = false } = {}) {
   const d = utcDay(now);
-  if (storedToday.day !== d || now - storedToday.at >= STATUS_READ_TTL_MS) await refreshStoredToday(d, now);
+  const reuse = storedToday.ok && !storedToday.lastGoodAt ? STATUS_READ_TTL_MS : X_SEARCH_STATUS_RETRY_MS;
+  if (storedToday.day !== d || now - storedToday.at >= reuse) await refreshStoredToday(d, now);
   // A batch being written counts too (the alarm errs toward alert while a
   // write is in flight), so a flush never dips the figure.
   const inflight = inflightId && !(storedToday.ok && storedToday.landed.has(inflightId)) ? readsOf(inflightBatch?.[d]) : 0;
   const reads = (storedToday.day === d ? storedToday.reads : 0) + readsOf(pending[d]) + inflight;
   const mark = xSearchAuthorDailyAlert();
   const status = reads > mark ? "alert" : storedToday.ok ? "ok" : "unknown";
-  return full ? { status, authorReadsToday: reads, alertAbove: mark, scope: storedToday.ok ? "stored" : "unread" } : { status };
+  if (!full) return { status };
+  const scope = !storedToday.ok ? "unread" : storedToday.lastGoodAt ? "last-good" : "stored";
+  return { status, authorReadsToday: reads, alertAbove: mark, scope, ...(scope === "last-good" ? { lastGoodAgeMs: Math.max(0, now - storedToday.lastGoodAt) } : {}) };
 }
 
 /** Test seam. */
-export function _resetXSearchStats() { pending = {}; inflightBatch = null; inflightId = null; landedLocal.clear(); statusRead = null; if (timer) { clearInterval(timer); timer = null; } doc = null; storedToday = { day: null, reads: 0, at: 0, ok: false, landed: new Set() }; }
+export function _resetXSearchStats() { pending = {}; inflightBatch = null; inflightId = null; landedLocal.clear(); statusRead = null; lastGood = null; if (timer) { clearInterval(timer); timer = null; } doc = null; storedToday = { day: null, reads: 0, at: 0, ok: false, landed: new Set() }; }
 /** Test seam: the document the module reads and writes. */
 export function _xSearchStatsDoc() { return docOf(); }

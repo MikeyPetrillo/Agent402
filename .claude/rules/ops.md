@@ -103,7 +103,7 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
   `held` after a give-up and `stalled` after three in a row or a run past its bound with none
   finished since (that run's own late finish counts: it clears the word without taking the gate back); the heartbeat and the status Worker page on `stalled` under the `containedTurns`
   issue, which clears only when both words read ok. A boot rebuilds a board only when
-  its snapshot is older than its last slot. `LEADERBOARD_REFRESH_MS` puts the Base board on a
+  its snapshot is older than its last slot. `BOARD_SLOT_HOURS_TEST` (a test seam, never read in production) moves a board's hours, so a booting suite places them away from its clock (`scripts/lib/quiet-slot-hours.js`). `LEADERBOARD_REFRESH_MS` puts the Base board on a
   plain interval of that length. Suite: `scripts/test-board-refresh-slots.js`.
 - **Solana history reads:** `src/solana-history-rpc.js` reads a transaction by signature from the
   public lane first (paced, cooled on a rate limit) and the keyed lane behind it. A reader nobody
@@ -568,7 +568,11 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
   reads per lane (`authorReads`), and `xSearchAuthors` on `/api/gateway-status` reads `alert` once
   the day's reads (both lanes, stored and unflushed) pass `X_SEARCH_AUTHOR_DAILY_ALERT` (default
   500: at most `X_MAX_POSTS_PER_CALL` authors a page, so 50 full pages a day at its default of 10), `ok` under it,
-  `unknown` when the stored day cannot be read. One store read per status answer, reused 30 s.
+  `unknown` when the stored day cannot be read. One store read per status answer, reused 30 s,
+  bounded at `X_SEARCH_STATUS_READ_MS` (400 ms of loop time). A read that fails or runs past it
+  keeps the last good read's figure (plus this process's own counts) for up to
+  `X_SEARCH_STATUS_LAST_GOOD_MS` (5 min; scope `last-good` on the operator view) and is retried
+  after 5 s; past that age, or with no good read since boot, the word reads `unknown`.
   An alarm only: no call is refused or capped for it. Paged under "X search author reads OVER the
   daily alert", closed on `ok` (`scripts/test-x-search-stats.js`, `scripts/test-status-word-pagers.js`).
 - **Router per-minute spend word:** `routerSpendWindow` carries the same words (`over` serves,
