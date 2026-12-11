@@ -357,12 +357,19 @@ const offerFor = (toolName, micros, over = {}) => ({
     // An unreadable check keeps what was seen and missing, and touches no MCP issue.
     const blind = dec({ reading: null, prev: d2.state, mcpOpenIssue: true });
     ok(blind.state.mcpSeen.length === 6 && blind.state.mcpMissing.join() === "MCP /mcp#weather.current" && blind.mcpAction === "none", `${tag}: an unreadable check keeps the seen and missing listings`);
-    // A route missing beside the absent listing is bought, then pages under the route issue alone.
+    // A route missing beside the absent listing is bought on the first miss;
+    // it pages under the route issue alone once absent PAGE_AFTER_ABSENT_MS
+    // (24 hours), while the listing's own issue opens on its second check.
     const routeGone = [...httpKeys.filter((k) => k !== "/api/hash"), ...mcpKeys.filter((k) => k !== "/mcp#weather.current")];
-    const r1 = dec({ reading: reading(routeGone), prev: d.state });
-    const r2 = dec({ reading: reading(routeGone), prev: r1.state });
-    ok(r1.buy.map((b) => b.slug).join() === "hash" && r2.repeat.map((m) => m.key).join() === "POST /api/hash" && r2.action === "open" && [...issueListedKeys(issueBody(r2))].join() === "POST /api/hash" && r2.mcpAction === "open",
-      `${tag}: a route missing beside the absent listing is bought, then pages in the route issue, which never lists the listing`);
+    const T0 = Date.UTC(2026, 11, 1), H = 3_600_000;
+    const r1 = dec({ reading: reading(routeGone), prev: d.state, now: T0 });
+    const r2 = dec({ reading: reading(routeGone), prev: r1.state, now: T0 + 2 * H });
+    const r3 = dec({ reading: reading(routeGone), prev: r2.state, now: T0 + 25 * H });
+    ok(r1.buy.map((b) => b.slug).join() === "hash" && r1.action === "none", `${tag}: a route missing beside the absent listing is bought on the first miss, no page`);
+    ok(r2.repeat.map((m) => m.key).join() === "POST /api/hash" && r2.action === "none" && r2.mcpAction === "open",
+      `${tag}: two hours on, the route is still missing and does not page yet; the listing's own issue opens`);
+    ok(r3.paging.map((m) => m.key).join() === "POST /api/hash" && r3.action === "open" && [...issueListedKeys(issueBody(r3))].join() === "POST /api/hash",
+      `${tag}: a route missing beside the absent listing is bought, then pages in the route issue once absent a day, which never lists the listing`);
     // The route issue opened over a route closes when the route is back, the listing still absent.
     const routeBack = dec({ reading: reading(without), prev: r2.state, openIssue: true, mcpOpenIssue: true });
     ok(routeBack.action === "close" && routeBack.mcpAction === "none", `${tag}: the route issue closes on its own; the MCP issue stays open`);
