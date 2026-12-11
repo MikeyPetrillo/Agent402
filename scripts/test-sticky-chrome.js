@@ -117,6 +117,11 @@ async function main() {
       });
       if (width >= 1101) ok(f.shown && f.live && f.rows === 1 && f.wrapped.length === 0 && f.over <= 0 && f.clear >= 16, `${width}px: the desktop bar (Live and Decide in it) fits on one row inside the container (${JSON.stringify(f)})`);
       else ok(!f.shown && f.over <= 0, `${width}px: the tap menu takes the bar; its controls stay inside the container (${JSON.stringify(f)})`);
+      // Room to spare where the bar is tightest: a Linux runner's text set the
+      // same words about 36px wider than this machine's did (the bar ran 3.9px
+      // past the container at 1101px), so the narrowest desktop width keeps
+      // more than that clear between the words and the toggle.
+      if (width === 1101) ok(f.clear >= 48, `1101px: the bar keeps at least 48px clear before the toggle, room for wider text (${f.clear})`);
       await ctx.close();
     }
   } finally {

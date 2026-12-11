@@ -475,8 +475,9 @@ body { transition: background-color var(--dur-fast) ease, color var(--dur-fast) 
 @media (min-width:1101px){ .ml-mobile-menu { display:none !important; } }
 /* The desktop bar holds every word (Decide, and Credits while credits are on sale, included), the theme
    toggle and the primary action on one row, with room to spare under wider fallback fonts: 16px between
-   words at full width (the inline style), 12px from 1101px up to where the container's full width is free. */
-@media (min-width:1101px) and (max-width:1240px){ .ml-nav-in { gap:14px !important; } .ml-nav-links { gap:12px !important; } }
+   words at full width (the inline style), 10px from 1101px up to where the container's full width is free
+   (at 1101px a Linux runner's text measured 4px over the container with 12px). */
+@media (min-width:1101px) and (max-width:1240px){ .ml-nav-in { gap:12px !important; } .ml-nav-links { gap:10px !important; } }
 *, *::before, *::after { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
 body { background: var(--paper); font-family: var(--font-body); color: var(--ink); -webkit-font-smoothing: antialiased; }
