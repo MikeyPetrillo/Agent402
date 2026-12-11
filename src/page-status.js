@@ -38,6 +38,44 @@ export function blockedReasonOf(err) {
   if (err?.upstreamStatus === 403) return "http_403";
   return null;
 }
+/** The blocked reason of a failed page read whose error may not carry
+ *  pageStatus (a plain fetch's 401 or 403, a bot check hint, robots.txt):
+ *  blockedReasonOf first, else read from the error's own fields; null when
+ *  the read was not refused. */
+export function readBlockedReason(err) {
+  const r = blockedReasonOf(err);
+  if (r) return r;
+  if (err?.hint === "bot-challenge" || err?.challenge === true) return "bot_check";
+  if (err?.upstreamStatus === 401) return "http_401";
+  if (err?.upstreamStatus === 403) return "http_403";
+  return null;
+}
+/**
+ * The page a tool's input names, for an answer that says the page was
+ * blocked but not which address. Every tool reads `url` unless it is named
+ * here with the fields its input names the page in (a narrow named list:
+ * scripts/test-blocking-domains.js holds a control for each kind). A list
+ * field names the page only when it holds exactly one address.
+ */
+export const PAGE_URL_FIELDS = Object.freeze({
+  "image-describe": Object.freeze(["imageUrl", "imageUrls"]),
+  "pdf-merge": Object.freeze(["urls"]),
+  "images-to-pdf": Object.freeze(["urls"]),
+  "room-types-batch": Object.freeze(["urls"]),
+  "skill-content-extraction": Object.freeze(["urls"]),
+});
+/** The page address `input` names for tool `slug` (PAGE_URL_FIELDS, else `url`), or null. */
+export function pageUrlOf(slug, input) {
+  if (!input || typeof input !== "object") return null;
+  const fields = Object.hasOwn(PAGE_URL_FIELDS, String(slug)) ? PAGE_URL_FIELDS[slug] : ["url"];
+  for (const f of fields) {
+    const v = input[f];
+    if (typeof v === "string" && v.trim()) return v;
+    if (Array.isArray(v) && v.length === 1 && typeof v[0] === "string") return v[0];
+  }
+  return null;
+}
+
 export const RETRY_AFTER_MAX_SECONDS = 3600;
 
 /** Seconds from a Retry-After value (delta seconds or an HTTP date), or null. */

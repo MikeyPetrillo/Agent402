@@ -30,7 +30,7 @@ import { createHmac, randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { dataRoot } from "./data-root.js";
 import { createJsonDocument } from "./json-document.js";
-import { BLOCKED_REASONS } from "./page-status.js";
+import { BLOCKED_REASONS, PAGE_URL_FIELDS, pageUrlOf } from "./page-status.js";
 import { normalizeHost, registrableDomain } from "./operator-key.js";
 import { partialFields } from "./partial-answer.js";
 import { observeJsonAnswer } from "./answer-shape.js";
@@ -96,14 +96,27 @@ export function blockedDomainOf(rawUrl) {
   return d && d.includes(".") && HOST_RE.test(d) ? d : null;
 }
 
+// PAGE_URL_FIELDS and pageUrlOf live in src/page-status.js (pure; a skill
+// pack reads them too) and are re-exported here.
+export { PAGE_URL_FIELDS, pageUrlOf };
+
+// The lists an answer names pages in, each entry { url, blockedReason } with
+// pageStatus (or reason) saying the page was refused: a multi-page answer's
+// pages, policy-finder's notReached, room-types-batch's pageStatuses, and a
+// skill pack's steps (a 200's) or failedSteps (its error's).
+const PAGE_LISTS = ["pages", "notReached", "pageStatuses", "steps", "failedSteps"];
+const REFUSED_WORDS = new Set(["blocked", "robots_disallowed"]);
+
 /**
  * The blocked pages a final answer names: [{ domain, reason }], one per
- * (domain, reason). Read from the answer's own fields only:
- *  - an error answer (4xx other than 402, 429 and 499) whose top level reads
- *    pageStatus "blocked" with a listed blockedReason: the page is its
- *    robotsTxt address for robots_txt, else the input's `url`;
- *  - a 200 whose `pages` list holds entries { url, pageStatus "blocked",
- *    blockedReason } (the first PAGES_READ_MAX entries).
+ * (domain, reason). Read from the answer's own fields only, on a 200 or a 4xx
+ * other than 402, 429 and 499:
+ *  - a 4xx whose top level reads pageStatus "blocked" with a listed
+ *    blockedReason: the page is its robotsTxt address for robots_txt, else
+ *    the page the input names (`inputUrl`, pageUrlOf);
+ *  - every entry of the PAGE_LISTS lists (the first PAGES_READ_MAX of each)
+ *    with a url, a listed blockedReason and pageStatus or reason blocked or
+ *    robots_disallowed.
  * Anything else names nothing.
  */
 export function blockedPagesOf(status, body, inputUrl = null) {
@@ -115,20 +128,66 @@ export function blockedPagesOf(status, body, inputUrl = null) {
   };
   try {
     if (!body || typeof body !== "object" || Array.isArray(body)) return [];
-    if (status >= 400 && status < 500 && status !== 402 && status !== 429 && status !== 499) {
-      if (body.pageStatus === "blocked") {
-        const reason = body.blockedReason;
-        add(reason === "robots_txt" && typeof body.robotsTxt === "string" ? body.robotsTxt : inputUrl, reason);
-      }
-    } else if (status === 200 && Array.isArray(body.pages)) {
-      const n = Math.min(body.pages.length, PAGES_READ_MAX);
+    const errorAnswer = status >= 400 && status < 500 && status !== 402 && status !== 429 && status !== 499;
+    if (!errorAnswer && status !== 200) return [];
+    if (errorAnswer && body.pageStatus === "blocked") {
+      const reason = body.blockedReason;
+      add(reason === "robots_txt" && typeof body.robotsTxt === "string" ? body.robotsTxt : inputUrl, reason);
+    }
+    for (const name of PAGE_LISTS) {
+      const list = body[name];
+      if (!Array.isArray(list)) continue;
+      const n = Math.min(list.length, PAGES_READ_MAX);
       for (let i = 0; i < n; i++) {
-        const p = body.pages[i];
-        if (p && typeof p === "object" && p.pageStatus === "blocked") add(p.url, p.blockedReason);
+        const p = list[i];
+        if (!p || typeof p !== "object" || typeof p.url !== "string") continue;
+        if (REFUSED_WORDS.has(p.pageStatus) || REFUSED_WORDS.has(p.reason)) add(p.url, p.blockedReason);
       }
     }
   } catch { return []; }
   return [...out.values()];
+}
+
+/** The caller key a connector call is counted under: the connector's own
+ *  limit key (src/mcp-http.js connectorLimitKey), in the namespace a direct
+ *  call uses, so one caller reads as one caller on either surface: a grant's
+ *  credits key id, else the caller's address as the limiter derives it. */
+export function connectorCallerKey(limitKey) {
+  const k = typeof limitKey === "string" ? limitKey : "";
+  if (!k) return null;
+  return k.startsWith("acct:") ? `credits:${k.slice(5)}` : `ip:${k}`;
+}
+
+/**
+ * The caller key of an HTTP request (a direct call or the connector's
+ * loopback replay): a credits key id, the grant the connector replay is paid
+ * under (loopbackGrantOf), the verified payer (`verifiedPayer(req, res)`,
+ * not in FREE_MODE), else the client address as the limiter derives it
+ * (`clientKey(req)`; on the connector's genuine replay req.ip is the
+ * caller's own address, src/cdn-client-ip.js).
+ */
+export async function requestCallerKey(req, res, { freeMode = false, verifiedPayer = async () => null, clientKey, grantOf = () => null } = {}) {
+  if (typeof req?.creditsKeyId === "string" && req.creditsKeyId) return `credits:${req.creditsKeyId}`;
+  let grant = null;
+  try { grant = grantOf(req); } catch { grant = null; }
+  if (grant && typeof grant.keyId === "string" && grant.keyId) return `credits:${grant.keyId}`;
+  if (!freeMode) {
+    let payer = null;
+    try { payer = await verifiedPayer(req, res); } catch { payer = null; }
+    if (payer) return `payer:${payer}`;
+  }
+  return `ip:${clientKey(req)}`;
+}
+
+/** Note one connector answer served in process (src/mcp-http.js): `status`
+ *  and `body` as the HTTP route would answer them, `limitKey` the
+ *  connector's own limit key for the caller. Never throws. */
+export function noteConnectorAnswer({ slug, input, status, body, limitKey }) {
+  try {
+    if (!blockingDomainsEnabled()) return 0;
+    const pages = blockedPagesOf(status, body, pageUrlOf(slug, input));
+    return pages.length ? noteBlockedPages(pages, connectorCallerKey(limitKey)) : 0;
+  } catch { return 0; }
 }
 
 // ---- the store ---------------------------------------------------------------

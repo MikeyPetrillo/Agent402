@@ -20,7 +20,7 @@ delete process.env.BLOCKING_DOMAINS_MIN_CALLERS;
 delete process.env.BLOCKING_DOMAINS_MAX_ENTRIES;
 
 const M = await import("../src/blocking-domains.js");
-const { blockedPagesOf, blockedDomainOf, foldNotes, noteBlockedPages, flushBlockingDomains, blockingDomainsList, callerDigest, windowOf, blockingDomainsMiddleware, __resetBlockingDomainsForTest } = M;
+const { blockedPagesOf, blockedDomainOf, foldNotes, noteBlockedPages, flushBlockingDomains, blockingDomainsList, callerDigest, windowOf, blockingDomainsMiddleware, __resetBlockingDomainsForTest, PAGE_URL_FIELDS, pageUrlOf, requestCallerKey, connectorCallerKey, noteConnectorAnswer } = M;
 
 let failed = 0, passed = 0;
 const ok = (cond, name, extra = "") => { if (cond) passed++; else { failed++; console.log(`FAIL ${name}${extra ? `: ${extra}` : ""}`); } };
@@ -50,7 +50,75 @@ const multi = { pages: [
 ] };
 eq(blockedPagesOf(200, multi), [{ domain: "example-one.com", reason: "http_403" }], "200 pages: one row per domain and reason, ok and not_reached pages left out");
 eq(blockedPagesOf(200, { pageStatus: "blocked", blockedReason: "http_403" }, "https://example.com/"), [], "a 200 top level names nothing");
-eq(blockedPagesOf(422, multi), [], "a 4xx pages list is not read");
+eq(blockedPagesOf(422, multi), [{ domain: "example-one.com", reason: "http_403" }], "a 4xx answer's page list is read too");
+eq(blockedPagesOf(502, multi), [], "control: a 5xx answer's list is not read");
+
+// ---- every list a page-reading tool names pages in --------------------------
+// policy-finder's notReached (200 and its all-pages 422), with the reason each page was refused with.
+const pf = { notReached: [
+  { url: "https://www.example-policy.com/terms", reason: "blocked", blockedReason: "http_403" },
+  { url: "https://example-policy.com/faq", reason: "robots_disallowed", blockedReason: "robots_txt" },
+  { url: "https://example-policy.com/x", reason: "site-blocked" },
+  { url: "https://example-policy.com/y", reason: "not_found" },
+  { url: "https://example-policy.com/z", reason: "blocked" },
+] };
+eq(blockedPagesOf(200, pf), [{ domain: "example-policy.com", reason: "http_403" }, { domain: "example-policy.com", reason: "robots_txt" }], "policy-finder notReached: blocked and robots_disallowed pages with their blockedReason; a page not reached after the block, a 404 and a block with no reason are not");
+eq(blockedPagesOf(422, pf).length, 2, "policy-finder's all-pages 422 carries the same list");
+// room-types-batch: pages (200) and pageStatuses (its 422), robots_disallowed included.
+eq(blockedPagesOf(422, { pageStatuses: [{ url: "https://example-rooms.com/a", pageStatus: "robots_disallowed", blockedReason: "robots_txt" }, { url: "https://example-rooms.com/b", pageStatus: "not_found" }] }), [{ domain: "example-rooms.com", reason: "robots_txt" }], "room-types-batch pageStatuses: a robots_disallowed page is recorded, a 404 is not");
+eq(blockedPagesOf(200, { pages: [{ url: "https://example-rooms.org/a", pageStatus: "robots_disallowed", blockedReason: "robots_txt" }] }), [{ domain: "example-rooms.org", reason: "robots_txt" }], "room-types-batch pages: robots_disallowed is recorded");
+// A skill pack: a 200's failed steps and an error's failedSteps name the step's page.
+eq(blockedPagesOf(200, { pack: "p", steps: [{ slug: "page-images", ok: false, pageStatus: "blocked", blockedReason: "bot_check", url: "https://example-pack.com/r" }, { slug: "meta", ok: true, result: { url: "https://example-ok.com/" } }] }), [{ domain: "example-pack.com", reason: "bot_check" }], "a pack's 200: the failed step's page, never an ok step's");
+eq(blockedPagesOf(422, { pageStatus: "blocked", blockedReason: "http_403", failedSteps: [{ slug: "page-images", pageStatus: "blocked", blockedReason: "http_403", url: "https://example-step.com/p" }] }, null), [{ domain: "example-step.com", reason: "http_403" }], "a pack's error: failedSteps names the page when the pack's own input names none");
+
+// ---- the named list of tools whose input names the page in another field ------
+eq(Object.keys(PAGE_URL_FIELDS).sort(), ["image-describe", "images-to-pdf", "pdf-merge", "room-types-batch", "skill-content-extraction"], "the named list is exactly these tools");
+eq(pageUrlOf("image-describe", { imageUrl: "https://img.example-cdn.com/a.jpg" }), "https://img.example-cdn.com/a.jpg", "image-describe: imageUrl");
+eq(pageUrlOf("image-describe", { imageUrls: ["https://img.example-cdn.com/b.jpg"] }), "https://img.example-cdn.com/b.jpg", "image-describe: a one-address imageUrls");
+eq(pageUrlOf("pdf-merge", { urls: ["https://a.example.com/1.pdf", "https://b.example.com/2.pdf"] }), null, "control: a list of two names no one page");
+eq(pageUrlOf("room-types-batch", { urls: ["https://example-r.com/1"] }), "https://example-r.com/1", "room-types-batch: a one-address urls");
+eq(pageUrlOf("extract", { imageUrl: "https://example.com/x" }), null, "control: a tool off the list reads url only");
+eq(pageUrlOf("extract", { url: "https://example.com/x" }), "https://example.com/x", "control: a tool off the list reads url");
+eq(pageUrlOf("image-describe", { url: "https://example.com/x" }), null, "control: a listed tool reads only its named fields");
+eq(blockedPagesOf(422, { pageStatus: "blocked", blockedReason: "http_403" }, pageUrlOf("image-describe", { imageUrl: "https://img.example-pics.com/a.jpg" })), [{ domain: "example-pics.com", reason: "http_403" }], "a listed tool's block is recorded for a reason other than robots_txt");
+
+// ---- policy-finder's notReached entries carry their blockedReason -------------
+{
+  const { notReachedOf } = await import("../src/tools/policy-finder-kit.js");
+  const { robotsRefusal } = await import("../src/tools/robots-gate.js");
+  eq(notReachedOf("https://example.com/a", Object.assign(new Error("403"), { upstreamStatus: 403 })), { url: "https://example.com/a", reason: "blocked", blockedReason: "http_403" }, "policy-finder: a 403 read is blocked with http_403");
+  eq(notReachedOf("https://example.com/a", Object.assign(new Error("401"), { upstreamStatus: 401 })).blockedReason, "http_401", "policy-finder: a 401 read is http_401");
+  eq(notReachedOf("https://example.com/a", robotsRefusal({ robotsUrl: "https://example.com/robots.txt", rule: "Disallow: /" })), { url: "https://example.com/a", reason: "robots_disallowed", blockedReason: "robots_txt" }, "policy-finder: a robots refusal is robots_txt");
+  eq(notReachedOf("https://example.com/a", Object.assign(new Error("404"), { upstreamStatus: 404 })), { url: "https://example.com/a", reason: "not_found" }, "control: a 404 carries no blockedReason");
+  eq(notReachedOf("https://example.com/a", Object.assign(new Error("429"), { upstreamStatus: 429 })), { url: "https://example.com/a", reason: "rate_limited" }, "control: a 429 carries no blockedReason");
+  const { toolErrorFields } = await import("../src/tool-error-fields.js");
+  const fields = toolErrorFields(Object.assign(new Error("none read"), { statusCode: 422, notReached: [notReachedOf("https://www.example-pf.com/t", Object.assign(new Error("x"), { upstreamStatus: 403 })), { url: "javascript:alert(1)", reason: "blocked", blockedReason: "http_403" }] }));
+  eq(fields.notReached, [{ url: "https://www.example-pf.com/t", reason: "blocked", blockedReason: "http_403" }], "the 422's answer carries notReached, each entry checked");
+  eq(blockedPagesOf(422, fields), [{ domain: "example-pf.com", reason: "http_403" }], "and the record reads it");
+  eq(toolErrorFields(Object.assign(new Error("x"), { statusCode: 502, notReached: pf.notReached })).notReached, undefined, "control: only a 422 carries the list");
+}
+
+// ---- a skill pack's failed steps carry the step's page and reason --------------
+{
+  const { __test: runner } = await import("../src/tools/skill-runner.js");
+  const { ALL_SKILL_PACKS } = await import("../src/skills.js");
+  const { toolErrorFields } = await import("../src/tool-error-fields.js");
+  const packIndex = new Map(ALL_SKILL_PACKS.map((p) => [p.slug, p]));
+  const blocked = () => Object.assign(new Error("refused"), { statusCode: 422, pageStatus: "blocked", upstreamStatus: 403 });
+  const okH = async () => ({ ok: true });
+  const part = await runner.runPack("launch-pack", { url: "https://shop.example-launch.com/" }, { packIndex, catalog: {}, inlineHandlers: { "launch-check": async () => { throw blocked(); }, "page-speed": okH, meta: okH, "http-headers": okH } });
+  const st = part.steps.find((x) => x.slug === "launch-check");
+  eq([st.ok, st.pageStatus, st.blockedReason, st.url], [false, "blocked", "http_403", "https://shop.example-launch.com/"], "a pack's 200: the blocked step names its page and reason");
+  ok(part.steps.filter((x) => x.ok).every((x) => !("blockedReason" in x)), "control: a step that answered carries no block");
+  eq(blockedPagesOf(200, part), [{ domain: "example-launch.com", reason: "http_403" }], "and the record reads it from the 200");
+  let err = null;
+  try { await runner.runPack("launch-pack", { url: "https://shop.example-launch2.com/" }, { packIndex, catalog: {}, inlineHandlers: { "launch-check": async () => { throw blocked(); }, "page-speed": async () => { throw blocked(); }, meta: async () => { throw blocked(); }, "http-headers": async () => { throw blocked(); } } }); } catch (e) { err = e; }
+  const ef = err ? toolErrorFields(err) : {};
+  ok(Array.isArray(ef.failedSteps) && ef.failedSteps.every((x) => x.url === "https://shop.example-launch2.com/" && x.blockedReason === "http_403"), "a pack's error: every failed step carries its page and reason", JSON.stringify(ef.failedSteps));
+  eq(blockedPagesOf(err?.statusCode || 0, ef), [{ domain: "example-launch2.com", reason: "http_403" }], "and the record reads it from the error");
+  const plain = await runner.runPack("launch-pack", { url: "https://shop.example-launch3.com/" }, { packIndex, catalog: {}, inlineHandlers: { "launch-check": async () => { throw Object.assign(new Error("down"), { statusCode: 502 }); }, "page-speed": okH, meta: okH, "http-headers": okH } });
+  ok(!("url" in plain.steps.find((x) => x.slug === "launch-check")), "control: a step that failed for another reason names no page");
+}
 
 // ---- the fold: threshold, digests dropped, window turn, retention, cap --------
 const now = Date.UTC(2026, 11, 11, 12);
@@ -189,6 +257,65 @@ async function boot(on) {
     const full = await (await fetch(`${s.url}/llms-full.txt`)).text();
     ok(!full.includes("/api/blocking-domains"), "off: not on /llms-full.txt");
   } finally { await s.stop(); }
+}
+
+// ---- connector calls: each caller counted as itself, never one loopback caller --
+{
+  process.env.BLOCKING_DOMAINS = "on";
+  process.env.BLOCKING_DOMAINS_FILE = join(dir, "connector.json");
+  __resetBlockingDomainsForTest();
+  const { stripMcpMarker, openGrantHandle, loopbackGrantOf } = await import("../src/mcp-loopback.js");
+  const { createMcpMppLoopback } = await import("../src/mcp-mpp.js");
+  const { limiterKey } = await import("../src/rate-limit.js");
+  const { connectorLimitKey } = await import("../src/mcp-http.js");
+  const app2 = express();
+  app2.set("trust proxy", 1); // as production: the replay's buyer address is req.ip
+  app2.use(stripMcpMarker);
+  app2.use(express.json());
+  const sockets = new Set();
+  app2.use(blockingDomainsMiddleware({
+    defOf: (req) => (req.path === "/api/conn-blocked" ? { slug: "conn-blocked" } : null),
+    inputUrlOf: (req, def) => pageUrlOf(def.slug, req.body),
+    callerKeyOf: (req, res) => { sockets.add(req.socket.remoteAddress); return requestCallerKey(req, res, { freeMode: true, clientKey: (r) => limiterKey(r.ip), grantOf: loopbackGrantOf }); },
+  }));
+  app2.post("/api/conn-blocked", (req, res) => res.status(422).json({ pageStatus: "blocked", blockedReason: "bot_check" }));
+  const s2 = await new Promise((r) => { const x = app2.listen(0, "127.0.0.1", () => r(x)); });
+  const payCall = createMcpMppLoopback({ port: s2.address().port });
+  const def = { slug: "conn-blocked", route: "POST /api/conn-blocked" };
+  const replay = (domain, extra) => payCall({ def, params: { url: `https://${domain}/page` }, ...extra });
+  // Two callers at two addresses: two.
+  await replay("example-two-conn.com", { ip: "198.51.100.10" });
+  await replay("example-two-conn.com", { ip: "198.51.100.20" });
+  // One caller three times: one.
+  for (let i = 0; i < 3; i++) await replay("example-one-conn.com", { ip: "198.51.100.30" });
+  // Two signed-in accounts behind one shared address: two; one account from two addresses: one.
+  await replay("example-grants.com", { ip: "203.0.113.9", grantHandle: openGrantHandle({ id: "g1", keyId: "ck_one", capUsd: 5 }) });
+  await replay("example-grants.com", { ip: "203.0.113.9", grantHandle: openGrantHandle({ id: "g2", keyId: "ck_two", capUsd: 5 }) });
+  await replay("example-one-grant.com", { ip: "203.0.113.1", grantHandle: openGrantHandle({ id: "g3", keyId: "ck_same", capUsd: 5 }) });
+  await replay("example-one-grant.com", { ip: "203.0.113.2", grantHandle: openGrantHandle({ id: "g4", keyId: "ck_same", capUsd: 5 }) });
+  await settle();
+  ok(sockets.size === 1 && [...sockets][0].includes("127.0.0.1"), "control: every replay arrived from the one loopback socket", [...sockets].join());
+  await flushBlockingDomains();
+  const body2 = JSON.parse(readFileSync(process.env.BLOCKING_DOMAINS_FILE, "utf8"));
+  const count = (d) => body2.entries[`${d}|bot_check`]?.c?.length ?? null;
+  eq(count("example-two-conn.com"), 2, "two connector callers at two addresses count as two");
+  eq(count("example-one-conn.com"), 1, "one connector caller three times counts once");
+  eq(count("example-grants.com"), 2, "two connector accounts behind one address count as two");
+  eq(count("example-one-grant.com"), 1, "one connector account from two addresses counts once");
+  // A call the connector serves in process (no HTTP route): counted under the connector's own limit key.
+  noteConnectorAnswer({ slug: "page-images", input: { url: "https://example-inproc.com/a" }, status: 422, body: { pageStatus: "blocked", blockedReason: "http_403" }, limitKey: connectorLimitKey("198.51.100.40") });
+  noteConnectorAnswer({ slug: "page-images", input: { url: "https://example-inproc.com/b" }, status: 422, body: { pageStatus: "blocked", blockedReason: "http_403" }, limitKey: connectorLimitKey("198.51.100.41") });
+  noteConnectorAnswer({ slug: "page-images", input: { url: "https://example-inproc.com/c" }, status: 422, body: { pageStatus: "blocked", blockedReason: "http_403" }, limitKey: connectorLimitKey("198.51.100.40", { keyId: "ck_three" }) });
+  noteConnectorAnswer({ slug: "page-images", input: { url: "https://example-inproc.com/d" }, status: 200, body: { pages: [] }, limitKey: connectorLimitKey("198.51.100.42") });
+  await flushBlockingDomains();
+  const body3 = JSON.parse(readFileSync(process.env.BLOCKING_DOMAINS_FILE, "utf8"));
+  ok(body3.entries["example-inproc.com|http_403"]?.p === true, "three in-process connector callers (two addresses, one account) publish the domain", JSON.stringify(body3.entries["example-inproc.com|http_403"]));
+  eq([connectorCallerKey("acct:ck_x"), connectorCallerKey("198.51.100.0")], ["credits:ck_x", "ip:198.51.100.0"], "a connector key reads in the namespace a direct call uses");
+  const stored2 = readFileSync(process.env.BLOCKING_DOMAINS_FILE, "utf8");
+  for (const raw of ["198.51.100", "203.0.113", "ck_one", "ck_two", "ck_same", "ck_three"]) ok(!stored2.includes(raw), `connector: no raw address or key stored (${raw})`);
+  await new Promise((r) => s2.close(r));
+  delete process.env.BLOCKING_DOMAINS;
+  __resetBlockingDomainsForTest();
 }
 
 rmSync(dir, { recursive: true, force: true });

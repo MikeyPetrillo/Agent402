@@ -1002,7 +1002,7 @@ import { noteRouteAnswer, noteRoutePurchase } from "./route-conversion.js";
 import { upstreamBudgetStatus, startUpstreamBudgetSync } from "./upstream-budgets.js";
 import { flushUpstreamCallDays, upstreamCallDaysReport } from "./upstream-call-days.js";
 import { flushAnswerUsage } from "./answer-usage.js";
-import { BLOCKING_DOMAINS_PATH, blockingDomainsEnabled, blockingDomainsMiddleware, createBlockingDomainsRoute, flushBlockingDomains } from "./blocking-domains.js";
+import { BLOCKING_DOMAINS_PATH, blockingDomainsEnabled, blockingDomainsMiddleware, createBlockingDomainsRoute, flushBlockingDomains, pageUrlOf, requestCallerKey } from "./blocking-domains.js";
 import { flushCreditsOps } from "./credits-ops-counts.js";
 import { hardCapStatus, startHardCapSync } from "./upstream-hard-caps.js";
 import { b2bEnrichEnabled } from "./tools/b2b-enrich-kit.js";
@@ -13197,15 +13197,11 @@ import { registerRailReports } from "./server/rail-reports.js";
 if (blockingDomainsEnabled()) {
   app.use(blockingDomainsMiddleware({
     defOf: (req) => CATALOG[`${req.method} ${req.path}`] || null,
-    inputUrlOf: (req, def) => handlerInputOf(req, def)?.url,
+    inputUrlOf: (req, def) => pageUrlOf(def.slug, handlerInputOf(req, def)),
     isOurs: (req) => callIsOurs(req),
-    callerKeyOf: async (req, res) => {
-      const viaIp = `ip:${limiterKey(clientIp(req))}`;
-      if (typeof req.creditsKeyId === "string" && req.creditsKeyId) return `credits:${req.creditsKeyId}`;
-      if (FREE_MODE) return viaIp;
-      const payer = await verifiedPayerOf(req, res).catch(() => null);
-      return payer ? `payer:${payer}` : viaIp;
-    },
+    // A connector replay is counted by the connector's own caller: its grant's
+    // credits key, else the caller's address the replay carries (req.ip).
+    callerKeyOf: (req, res) => requestCallerKey(req, res, { freeMode: FREE_MODE, verifiedPayer: verifiedPayerOf, clientKey: (r) => limiterKey(clientIp(r)), grantOf: loopbackGrantOf }),
   }));
 }
 if (!FREE_MODE) {
