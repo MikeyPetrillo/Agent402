@@ -133,9 +133,12 @@ export function createPolicyAlerts({ doc, now = () => Date.now(), read = readSit
           const cur = bodyOf(b);
           const sub = cur.subs[d.id];
           if (!sub || !liveAt(sub, now2)) return cur;
-          const changes = changesSince(Object.fromEntries(Object.entries(sub.base || {}).map(([f, v]) => [f, { value: v }])), Object.fromEntries(Object.entries(out.current).map(([f, v]) => [f, { ...v, value: valuesOf({ [f]: v })[f] }])));
+          // A field this check did not reach (not_on_pages_read: its page timed
+          // out or was not read) is no change, and its last value stays the baseline.
+          const reached = Object.fromEntries(Object.entries(out.current || {}).filter(([, v]) => v?.state !== "not_on_pages_read"));
+          const changes = changesSince(Object.fromEntries(Object.entries(sub.base || {}).map(([f, v]) => [f, { value: v }])), Object.fromEntries(Object.entries(reached).map(([f, v]) => [f, { ...v, value: valuesOf({ [f]: v })[f] }])));
           if (!changes.length) return cur;
-          sub.base = valuesOf(out.current);
+          sub.base = { ...(sub.base || {}), ...valuesOf(reached) };
           cur.queue.push({ k: `pad_${randomBytes(12).toString("hex")}`, sub: d.id, at: now2, tries: 0, next: now2, changes: changes.slice(0, 40) });
           changed++;
           return cur;

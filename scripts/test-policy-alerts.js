@@ -44,6 +44,7 @@ function rig() {
     read: async (input) => {
       r.reads.push(input.url);
       if (r.blocked) throw Object.assign(new Error("No page could be read"), { statusCode: 422 });
+      if (r.unreached) return { current: { resortFee: { value: null, state: "not_on_pages_read", quote: null, url: null }, checkIn: field({ time: "4:00 pm" }) }, pagesFound: [{ url: SITE }] };
       return { current: { resortFee: field({ amount: r.fee }, `A resort fee of ${r.fee} applies.`), checkIn: field({ time: "4:00 pm" }) }, pagesFound: [{ url: `${SITE}policies/` }] };
     },
   });
@@ -98,6 +99,20 @@ try {
     const reads = r.reads.length;
     await r.next(CHECK_EVERY_MS);
     ok(gone.removed === true && r.reads.length === reads, "a cancelled alert is never read again");
+  }
+
+  { // a field the check did not reach is no change, and its baseline is kept
+    const r = rig();
+    await r.alert();
+    r.unreached = true;
+    await r.next(CHECK_EVERY_MS);
+    ok(r.sent.length === 0, "a field not on the pages read this check sends nothing");
+    r.unreached = false;
+    await r.next(CHECK_EVERY_MS);
+    ok(r.sent.length === 0, "read again with the same value: still nothing (its baseline was kept)");
+    r.fee = "$22";
+    await r.next(CHECK_EVERY_MS);
+    ok(r.sent.length === 1 && JSON.parse(r.sent[0].body).changes[0].from.amount === "$20", "control: a real change after it is sent, from the kept baseline");
   }
 
   { // at most CHECKS_PER_TURN alerts a turn
