@@ -83,6 +83,18 @@ const lastCheck = (s) => Number(s.checkedAt) || Number(s.at) || 0;
 /** One policy-finder run for an alert, with no payment (the alert's price covers it). */
 const readSite = (input) => runPolicyFinder(input, null);
 
+// Whether any alert is due a check at `t`, and whether the store's sweep
+// (src/price-webhooks.js) would change anything: the same tests, read only.
+const anyDue = (body, t) => Object.values(body.subs).some((s) => s && typeof s === "object" && liveAt(s, t) && t - lastCheck(s) >= CHECK_EVERY_MS);
+function sweepWanted(body, t) {
+  for (const sub of Object.values(body.subs)) {
+    if (!sub || typeof sub !== "object" || !Number.isFinite(sub.exp) || sub.exp <= t) return true;
+    if (sub.pending && sub.pending <= t) return true;
+    if (sub.renew && !(sub.renew.until > t)) return true;
+  }
+  return (body.queue || []).some((q) => !body.subs[q.sub]);
+}
+
 export function createPolicyAlerts({ doc, now = () => Date.now(), read = readSite, log = console.warn, ...rest }) {
   const store = createPriceWebhooks({ doc, now, log, kind: kindOf({ read }), ...rest });
   let checking = false;
@@ -95,7 +107,11 @@ export function createPolicyAlerts({ doc, now = () => Date.now(), read = readSit
       const t = now();
       const got = await doc.read({ quiet: true });
       if (!got?.ok) return { skipped: "unread" };
-      if (!Object.keys(bodyOf(got.body).subs).length) return { none: true };
+      const seen = bodyOf(got.body);
+      if (!Object.keys(seen.subs).length) return { none: true };
+      // Nothing due and nothing to sweep (read, never changed, here): no write.
+      // A minutely turn otherwise rewrote the whole document every time.
+      if (!anyDue(seen, t) && !sweepWanted(seen, t)) return { checked: 0, changed: 0, failed: 0 };
       // Marked first: a store that cannot take the mark reads no site.
       let due = [];
       const r = await doc.update((b) => {

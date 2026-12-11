@@ -14,7 +14,7 @@
 //
 //   node scripts/test-policy-alerts.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports
-import { mkdtempSync, rmSync, readFileSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createJsonDocument } from "../src/json-document.js";
@@ -67,8 +67,11 @@ try {
 
     // 2. not due: nothing read
     const before = r.reads.length;
+    const written = statSync(r.file).mtimeMs;
+    await new Promise((res) => setTimeout(res, 20)); // a write now would carry a later mtime
     await r.next(60_000);
     ok(r.reads.length === before && r.sent.length === 0, "a check that is not due reads nothing");
+    ok(statSync(r.file).mtimeMs === written, "and writes nothing (no due alert, nothing to sweep: the document is left as it is)");
     // due, no change: read, nothing sent
     const quiet = await r.next(CHECK_EVERY_MS);
     ok(r.reads.length === before + 1 && r.sent.length === 0 && quiet.checked.changed === 0 && JSON.parse(readFileSync(r.file, "utf8")).queue.length === 0, `a due check with no change sends nothing and queues nothing (${JSON.stringify(quiet.checked)})`);
