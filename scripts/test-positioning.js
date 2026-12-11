@@ -68,7 +68,9 @@ ok(/\bx402 and MPP\b/.test(CATEGORY_LINE) && categoryLine({ mpp: false }) === "P
   ok(cardSupport === `${payLine({ cards: true, mpp: true })} ${SUPPORT_LINE}`, `credits on sale: the approved pay sentence ("${cardSupport}")`);
   const noMpp = ledgerHomePage("https://agent402.tools", {}, {}, {}, [], { mpp: false, credits: false });
   const noMppSupport = pageText(stripInlineTags((noMpp.match(/<p class="hm-support"[^>]*>([\s\S]*?)<\/p>/) || [])[1] || "")).trim();
-  ok(!/MPP/.test(noMppSupport) && /href="\/what-is-x402"/.test((noMpp.match(/<p class="hm-support"[^>]*>[\s\S]*?<\/p>/) || [""])[0]), `with MPP off the pay sentence offers x402 alone, linked ("${noMppSupport}")`);
+  // The pay line's words stay unlinked (the hero holds few links); the page
+  // still reaches /what-is-x402 from its nav and footer.
+  ok(!/MPP/.test(noMppSupport) && noMppSupport.replace(/\s+/g, " ") === `${payLine({ cards: false, mpp: false })} ${SUPPORT_LINE}` && /href="\/what-is-x402"/.test(noMpp), `with MPP off the pay sentence offers x402 alone, and the page links /what-is-x402 ("${noMppSupport}")`);
   ok(!/\d+\+? (ready )?tools/.test(pageText(h1)) && !/\d+\+? (ready )?tools/.test((html.match(/<title>([^<]*)<\/title>/) || [])[1] || ""), "neither the h1 nor the title leads with a tool count");
   ok(((html.match(/<title>([^<]*)<\/title>/) || [])[1] || "") === LEAD_TITLE, "the home title is the lead's");
   ok((html.match(/<h1\b/g) || []).length === 1, "the home page has one h1");
@@ -120,7 +122,7 @@ for (const mpp of [true, false]) {
 ok(mcpServerDescription() === HOSTED_DESC && HOSTED_DESC === STDIO_DESC, "the default description is the published one, identical to the stdio package's");
 {
   const src = read("src/mcp-http.js");
-  ok(/description: (?:plainText\()?mcpServerDescription\(\{ mpp: payWires \? Boolean\(payWires\.mpp\) : mppMethodsSummary\(\)\.enabled, receipts: receiptsServed\(\), stock: stockQuoteEnabled\(\), card: creditsSalesEnabled\(\) \}\)/.test(src), "the hosted connector's description reads the mount's pay wires (the MPP switch without them), the receipt switch and the credits switch");
+  ok(/description: (?:directory \? DIRECTORY_SERVER_DESCRIPTION : )?(?:plainText\()?mcpServerDescription\(\{ mpp: payWires \? Boolean\(payWires\.mpp\) : mppMethodsSummary\(\)\.enabled, receipts: receiptsServed\(\), stock: stockQuoteEnabled\(\), card: creditsSalesEnabled\(\) \}\)/.test(src), "the hosted connector's description reads the mount's pay wires (the MPP switch without them), the receipt switch and the credits switch");
   // The initialize lead names MPP from the mount's own pay wires (the boot's
   // account, src/connector-pay.js), and from the MPP switch on a mount given none.
   ok(/mppOffered: payWires \? Boolean\(payWires\.mpp\) : mppMethodsSummary\(\)\.enabled, receipts: receiptsServed\(\)(?:, tasks: taskTableRows\(catalog\))? \}/.test(src), "the hosted connector's initialize lead reads the mount's pay wires (the MPP switch without them) and the receipt switch");
