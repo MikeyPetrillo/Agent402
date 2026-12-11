@@ -1220,6 +1220,7 @@ import { payTempo, tempoBuyerConfigured, tempoBuyerStatus, tempoRpc } from "./te
 import { withCallerInputErrors, readableAsText } from "./caller-input-errors.js";
 import { withPaidAnswerContract, paidAnswerContractField } from "./paid-answer-contract.js";
 import { catalogFingerprintsDocument, CATALOG_FINGERPRINTS_PATH } from "./mcp-fingerprints.js";
+import { buildCatalogChanges, catalogChangesAnswer, parseCatalogChangesQuery, CATALOG_CHANGES_PATH } from "./catalog-changes.js";
 import { createSpendStatement, SPEND_STATEMENT_PATH, STATEMENT_WALLET_HEADER, STATEMENT_PROOF_HEADER } from "./spend-statement.js";
 import { withCapRefusalCount, upstreamCapsWord, upstreamCapRefusals } from "./upstream-cap-refusals.js";
 import { issueChallenge, verifySolution, isComputePayable, powInfo, POW_DIFFICULTY, verifyHeartbeatToken, PROBE_POW_SLUG, powReplayFlush, WALLET_ONLY_SLUGS } from "./pow.js";
@@ -5812,6 +5813,17 @@ app.get(CATALOG_FINGERPRINTS_PATH, (req, res) => {
   if (slug && !Object.values(CATALOG).some((d) => d.slug === slug)) return res.status(404).json({ error: `No tool with slug ${JSON.stringify(slug)}.`, reason: "unknown-slug", list: `${BASE_URL}${CATALOG_FINGERPRINTS_PATH}` });
   res.set("Cache-Control", "public, max-age=300");
   return res.json(catalogFingerprintsDocument({ catalog: CATALOG, baseUrl: BASE_URL, slug, signed: catalogFingerprintSigned, rowsCache: catalogFingerprintRows }));
+});
+// The catalog's dated changes (src/catalog-changes.js): tools and packs added,
+// retired and repriced, from the changelog and the retirement registry. Free;
+// the rows are built once, on the first read, and filtered per request.
+let catalogChangesBuilt = null;
+app.get(CATALOG_CHANGES_PATH, (req, res) => {
+  const q = parseCatalogChangesQuery(req.query);
+  if (q.error) return res.status(400).json({ ok: false, error: "invalid_input", hint: q.error, list: `${BASE_URL}${CATALOG_CHANGES_PATH}` });
+  catalogChangesBuilt ||= buildCatalogChanges(CATALOG);
+  res.set("Cache-Control", "public, max-age=300");
+  return res.json(catalogChangesAnswer(catalogChangesBuilt, q, BASE_URL));
 });
 // Signed offers: the public keys as a JWK Set and as a did:web document, and
 // a free check. The routes exist only with a usable key, so a server without

@@ -176,6 +176,9 @@ async function main() {
     };
     writeFileSync(SNAPSHOT_URL, JSON.stringify(out, null, 2) + "\n");
     console.log(`published-slugs: wrote ${out.tools.length} tools and ${out.packs.length} packs`);
+    // The day each one was first published (/api/catalog-changes) follows the
+    // snapshot's history: regenerated here so the two never drift apart.
+    try { const { writeTable } = await import("./gen-catalog-added.js"); console.log(`published-slugs: ${writeTable()}`); } catch (e) { console.error(`published-slugs: run node scripts/gen-catalog-added.js --write (${e.message})`); }
   }
   const { unaccounted, missingFromSnapshot } = accountFor({ snapshot: loadSnapshot(), live, gated });
   if (missingFromSnapshot.length) console.error(`published-slugs: live or retired but missing from the snapshot (run --write): ${missingFromSnapshot.join(", ")}`);
