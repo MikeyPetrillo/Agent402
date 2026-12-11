@@ -254,6 +254,7 @@ Outside payments have their own caps, on by default and kept across restarts in 
 | `AGENT402_OUTSIDE_AUTO_USD` | 0.05 | pay without asking only below this, known sellers only |
 | `AGENT402_OUTSIDE_SESSIONS` | `only` | when an MPP session is opened: `only` (no other offer this wallet pays, or a channel to that seller is open), `prefer` (whenever offered) or `off` (see MPP sessions below) |
 | `AGENT402_TEMPO_RPC_URL` | Tempo's public RPC | the Tempo RPC an MPP session's opening transaction is built against |
+| `AGENT402_BASE_RPC_URL` | Base's public RPC (`https://mainnet.base.org`) | the Base RPC read for the token allowance and permit nonce before a sponsored Permit2 approval is signed on an `upto` payment |
 
 `off` turns a cap off (for `AGENT402_OUTSIDE_AUTO_USD`, `off` means it asks before every outside payment). A value that is not a USD amount keeps the default. A refusal names the setting that raises it.
 
