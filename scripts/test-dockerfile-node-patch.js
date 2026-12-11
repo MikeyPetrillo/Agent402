@@ -51,6 +51,30 @@ ok(files.length >= 6, `the tracked Dockerfiles are found (${files.length}: ${fil
 ok(nodeBases >= files.length, `every tracked Dockerfile builds on a node base (${nodeBases} bases)`);
 ok(patches.size === 1, `every node base runs one Node patch (${[...patches].map(([v, fs]) => `${v}: ${fs.join(", ")}`).join("; ")})`);
 
+// The services Railway builds with Railpack (no Dockerfile) run the same
+// patch at least. Railpack takes package.json engines.node FIRST and reads
+// .nvmrc / .node-version only when engines is absent; a ">=X.Y.Z" range
+// resolves to the newest release of major X. So each Railpack-built
+// package.json floors engines.node at the images' patch (an older 24.x can
+// never be chosen), and the version files name the patch exactly for nvm and
+// for a build that drops engines.
+{
+  const patch = [...patches.keys()][0] || "";
+  const engineOf = (rel) => { try { return JSON.parse(readFileSync(join(ROOT, rel), "utf8")).engines?.node || null; } catch { return null; } };
+  const lockEngineOf = (rel) => { try { return JSON.parse(readFileSync(join(ROOT, rel), "utf8")).packages?.[""]?.engines?.node || null; } catch { return null; } };
+  for (const dir of [".", "services/live", "services/lightning-wallet"]) {
+    const pj = dir === "." ? "package.json" : `${dir}/package.json`;
+    ok(engineOf(pj) === `>=${patch}`, `${pj}: engines.node is the images' patch as its floor (${engineOf(pj)}; want >=${patch})`);
+    const lock = dir === "." ? "package-lock.json" : `${dir}/package-lock.json`;
+    const le = lockEngineOf(lock);
+    if (le !== null || dir === ".") ok(le === `>=${patch}`, `${lock}: the lockfile records the same engines.node (${le})`);
+  }
+  for (const f of [".nvmrc", "services/live/.node-version"]) {
+    let v = null; try { v = readFileSync(join(ROOT, f), "utf8").trim(); } catch {}
+    ok(v === patch, `${f} names the images' exact patch (${v}; want ${patch})`);
+  }
+}
+
 // The tollbooth image: the proxy runs as node, reached through an entrypoint
 // that starts as root only to hand the replay record (TOLLBOOTH_REPLAY_SQLITE)
 // to node. A record an earlier root image wrote stays root's on its volume, and

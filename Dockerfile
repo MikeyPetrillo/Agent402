@@ -7,9 +7,9 @@
 # that mounts /data keeps working. See the Security-Model wiki page.
 #
 # Base image pinned by DIGEST for reproducible builds and CVE traceability
-# (audit: "mutable deployment artifacts"). node:24-slim = 24.22.3-slim, the
-# November 2026 security release on the Node 24 LTS line (moved from
-# 22.23.5-slim on 2026-11-23). All five slim Dockerfiles share this digest;
+# (audit: "mutable deployment artifacts"). node:24-slim = 24.24.0-slim, the
+# December 2026 security release on the Node 24 LTS line (moved from
+# 24.22.3-slim on 2026-12-10). All five slim Dockerfiles share this digest;
 # the tollbooth image runs the same patch on alpine
 # (scripts/test-dockerfile-node-patch.js keeps every node base on one patch).
 # Re-pin after a deliberate base bump with:
@@ -22,7 +22,7 @@
 # runs better-sqlite3's node-gyp build even though the package ships
 # prebuilds), and the runtime image gets only the resulting node_modules, no
 # compiler and no npm cache.
-FROM node:24.22.3-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS deps
+FROM node:24.24.0-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS deps
 WORKDIR /app
 ENV NODE_ENV=production
 RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ \
@@ -34,7 +34,7 @@ RUN { npm ci --omit=dev || { s=$?; echo "npm ci failed (exit $s); npm debug log:
       for f in "${HOME:-/root}"/.npm/_logs/*-debug-0.log; do [ -f "$f" ] && tail -n 200 "$f" >&2; done; exit $s; }; } \
   && node -e "new (require('better-sqlite3'))(':memory:').prepare('select 1').get()"
 
-FROM node:24.22.3-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54
+FROM node:24.24.0-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8
 
 WORKDIR /app
 ENV NODE_ENV=production
