@@ -30,17 +30,27 @@ Tools:
   `not_posted`), which says nothing of the property's other pages; parking
   reads `included_in_resort_fee` where the page says the resort fee covers it.
 - room-types answers a page the site blocks with a 422 whose `errorCode` is
-  `blocked`, with the reason (`http_403`, `bot_check`), never
-  `invalid_input`; its photo questions run on one pinned vision model, with a
-  closer look at a photo that shows the place but not clearly enough.
+  `blocked`, with the reason (`http_403`, `bot_check`, `robots_txt`), never
+  `invalid_input`; its photo questions are asked first of one pinned vision
+  model, the answer names the model used, and a photo that shows the place but
+  not clearly enough gets a closer look.
+- image-describe takes `model`, the image-reading model asked first (the
+  answer names the one used), and `closerLook: true`, which asks a picture
+  that shows the place but not clearly enough once more about an enlarged
+  crop.
 - sql-guard reads the dollar-quoted body of a `CREATE FUNCTION` or
-  `CREATE PROCEDURE` as SQL and judges every statement in it as a top-level
-  one; a backslash in a string and any second statement inside a quoted span
-  are judged as another dialect's reading.
+  `CREATE PROCEDURE` written in `LANGUAGE sql` as SQL and judges every
+  statement in it as a top-level one; a body in another language that holds a
+  second statement, a backslash in a string, and any second statement inside a
+  quoted span are refused as another dialect's reading.
+- A tool that honors robots.txt answers a page it closes with `pageStatus`
+  `blocked` and `blockedReason` `robots_txt`, so its `errorCode` reads
+  `blocked`.
 - name-records answers a retryable 503 when its source answers without a
   result list, and marks an empty list incomplete.
-- The registration lookups judge a call that carries a signed key or a
-  credits key by that key alone for its daily share.
+- The registration lookups judge a call that carries a signed key or a credits
+  key by that key and its own address for its daily share, never by its
+  neighbors' lookups.
 
 Index:
 - The seller index lists mainnet routes only, whichever way a seller comes
@@ -50,22 +60,28 @@ Index:
   refresh.
 
 MCP:
-- The credits connector's catalog text no longer carries any sentence about
-  wallet payment.
+- The credits connector's catalog text says how a call is paid from credits
+  where it named a wallet payment, and keeps every sentence about what each
+  tool does.
 
 Live view:
-- Top sellers rank by dollars, by calls or by distinct buyers, and payments
-  to Agent402 are drawn with the brand mark.
+- Top sellers rank by dollars, by calls or by distinct payers (each with at
+  least $0.001 paid to that seller, Agent402's own wallets apart), and
+  payments to Agent402 are drawn with the brand mark.
+
+Privacy:
+- A data request by wallet also erases the alert subscriptions that wallet
+  registered.
 
 Site:
 - One menu serves every width, the header lights the current section, each
   section has its own tabs, and every page carries a trail of Home, its
   section and the page.
-- The home page hero holds three examples and at most six links; the live
-  panel and the ways to pay move to a band after it.
-- Buttons, cards and page columns share one set of classes and spacing
-  tokens; any sideways scroller takes keyboard focus, the menu's tap action
-  is a 44px target, and the main pages are checked against WCAG 2.2 AA.
+- The home page hero holds three examples and the ways to pay; the live panel
+  moves to a band after it.
+- Buttons, cards and page columns share one set of classes and spacing tokens;
+  any sideways scroller takes keyboard focus, the menu's tap action is a 44px
+  target, and the main pages are checked with automated WCAG 2.2 AA rules.
 - The footer says analytics are off when the browser sends Global Privacy
   Control, and the playground names a slug it does not know.
 
