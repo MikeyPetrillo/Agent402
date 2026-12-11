@@ -140,9 +140,12 @@ Loaded when an index, discovery, router or buyer file is read.
   that lands while its own run waits is that run. A run holds the turn at most its lease length
   (`TURN_MAX_MS`: crawl 60 minutes, discovery 20), so one that never settles cannot stop the other kind
   (`scripts/test-index-work-turns.js`, a fake clock). The crawl's persist and the decide export
-  (`/__internal/decide/tools.ndjson`) also take turns in-process (`src/heavy-turns.js`): a persist waits
-  up to 5 minutes for a running export, an export waits up to a minute for a running persist and then
-  answers 503 with Retry-After (the decide service retries soon). The export streams only the rows
+  (`/__internal/decide/tools.ndjson`), the Solana and Base board scans and the discovery walk take turns
+  in-process (`src/heavy-turns.js`): first come, first served, the turn taken in the same turn the wait
+  ends; the long runs give way at yield points (`heavyCheckpoint`: before each payTo, log range, registry
+  page, every 2,000 export rows) and take the turn back after; a persist waits up to 5 minutes, then goes
+  on; an export waits up to a minute, then answers 503 with Retry-After (the decide service retries soon);
+  a scan or the walk waits up to 10 minutes, then goes on (`scripts/test-heavy-turns.js`). The export streams only the rows
   changed since the cursor its reader sends (`?since=`), and the whole index without a known cursor or
   once a day (`scripts/test-decide-export-changes.js`).
 - **Persist only what changed:** with the state database and no cache file to write through, a persist

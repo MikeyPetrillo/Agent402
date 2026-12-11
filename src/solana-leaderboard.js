@@ -41,6 +41,7 @@
 // from the newest saved cursors (its own or the other container's), and a read
 // that fails the same way scan after scan is skipped visibly instead of
 // holding that payTo's history open forever.
+import { runHeavy, heavyCheckpoint } from "./heavy-turns.js";
 import { createDocumentCache } from "./json-document.js";
 import { trackStoreReady, leased, leaseStillHeld } from "./state-db.js";
 // Each store is one JSON document: on the volume, or in the state database
@@ -355,6 +356,10 @@ export async function scanSolanaSellers(payTos, { readFn, concurrency = CONCURRE
       // The run's signal (src/board-refresh-slots.js) is read before each
       // payTo: a scan past its bound stops here, every row read so far has
       // moved its cursor, and the caller keeps the published board.
+      if (signal?.aborted) { if (cursor < list.length) aborted = true; return; }
+      // A yield point: a persist, an export or another scan waiting gets the
+      // turn first (src/heavy-turns.js; a no-op outside a heavy run).
+      if (cursor < list.length) await heavyCheckpoint();
       if (signal?.aborted) { if (cursor < list.length) aborted = true; return; }
       const entry = list[cursor++];
       if (!entry) return;
@@ -819,7 +824,9 @@ async function refreshSolanaLeaderboardUnleased({ listPayTos, rpc, creditFromTx,
   };
   signal?.addEventListener?.("abort", onAbort, { once: true });
   inFlightRun = run;
-  inFlight = (async () => {
+  // The scan takes its turn among the heavy runs (src/heavy-turns.js) and
+  // gives way before each payTo while another kind waits.
+  inFlight = runHeavy("solana-board", async () => {
     try {
       // Start from the newest cursors in the store: a restart lands this
       // container on the board it loaded at boot, which a checkpoint of the
@@ -891,7 +898,7 @@ async function refreshSolanaLeaderboardUnleased({ listPayTos, rpc, creditFromTx,
     } catch (e) {
       console.warn(`[solana-leaderboard] rebuild failed (previous board kept): ${String(e?.message || e).slice(0, 120)}`);
     } finally { clearTimeout(limitTimer); inFlight = null; inFlightRun = null; signal?.removeEventListener?.("abort", onAbort); }
-  })();
+  });
   return inFlight;
 }
 

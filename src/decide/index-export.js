@@ -23,7 +23,7 @@ import { routeExcludedCategory } from "../route-category.js";
 import { sellerListedOnly } from "../router-listed-only.js";
 import { isExpensiveCompositeSlug } from "../composite-spend-guard.js";
 import { responseOff, responseOnce } from "../response-events.js";
-import { beginHeavy, heavyIdle } from "../heavy-turns.js";
+import { holdHeavy, withHeavy, acquireHeavy, heavyCheckpoint } from "../heavy-turns.js";
 
 /** Whether POST /api/decide/execute can run this tool as a step: the router's
  *  dispatch rules, and no report product or per-request-priced tier (those
@@ -171,6 +171,8 @@ export function exportModeFor(since, now = Date.now()) {
 let exporting = false;
 // How long an export waits for a running persist, and the retry it names past that.
 export const EXPORT_HEAVY_WAIT_MS = 60_000;
+// Rows between the export's yield points (src/heavy-turns.js heavyCheckpoint).
+const EXPORT_YIELD_ROWS = 2000;
 const EXPORT_HEAVY_RETRY_S = 60;
 
 /** Express handler for GET /__internal/decide/tools.ndjson */
@@ -191,14 +193,25 @@ export function decideIndexExportHandler({ getCatalog, baseUrl, getNetworks, rem
     let rows = 0;
     let releaseHeavy = null;
     try {
-      // The crawl's persist allocates across the whole index too: the export
-      // waits for one that is running (bounded), else answers 503 and the
-      // service retries soon; while it runs it holds its own mark, so a
-      // persist waits for it (src/heavy-turns.js).
-      if (!(await heavyIdle("decide-export", heavyWaitMs))) {
-        return res.status(503).set("Retry-After", String(EXPORT_HEAVY_RETRY_S)).json({ error: "index persist running" });
+      // The crawl's persist, the board scans and the discovery walk allocate
+      // across the whole index too: the export waits its turn (bounded), else
+      // answers 503 and the service retries soon; while it runs it holds its
+      // own mark and gives way at its yield points (src/heavy-turns.js).
+      const taken = await acquireHeavy("decide-export", heavyWaitMs);
+      if (!taken) {
+        return res.status(503).set("Retry-After", String(EXPORT_HEAVY_RETRY_S)).json({ error: "heavy index work running" });
       }
-      releaseHeavy = beginHeavy("decide-export");
+      const heavy = holdHeavy("decide-export", taken);
+      releaseHeavy = heavy.release;
+      await withHeavy(heavy, () => streamExport());
+    } catch (e) {
+      if (!res.headersSent) res.status(500).json({ error: "export failed" });
+      else res.destroy(e);
+    } finally {
+      releaseHeavy?.();
+      exporting = false;
+    }
+    async function streamExport() {
       // A warm that fails costs only its head start: the rows rebuild in line.
       if (typeof prepare === "function") { try { await prepare(); } catch { /* the rows read the same views either way */ } }
       if (res.destroyed) return;
@@ -215,10 +228,12 @@ export function decideIndexExportHandler({ getCatalog, baseUrl, getNetworks, rem
         await new Promise((r) => { const done = () => { res.off("drain", done); responseOff(res, "close", done); res.off("error", done); r(); }; res.once("drain", done); responseOnce(res, "close", done); res.once("error", done); });
         return !res.destroyed;
       };
-      let open = true;
+      let open = true, seenEntries = 0;
       for await (const e of unifiedRows({ catalog: getCatalog(), baseUrl, networks: getNetworks(), remoteExecutable, lines: true, emitted,
         unchanged: mode === "changes" ? (id, d) => held.get(id) === d : null })) {
         if (res.destroyed) { open = false; break; }
+        // A yield point: a persist or a board scan waiting gets the turn.
+        if (++seenEntries % EXPORT_YIELD_ROWS === 0) await heavyCheckpoint();
         if (e.unchanged) continue;
         if (next) next.set(e.id, e.digest);
         else { if (held.get(e.id) === e.digest) continue; changed.set(e.id, e.digest); }
@@ -243,12 +258,6 @@ export function decideIndexExportHandler({ getCatalog, baseUrl, getNetworks, rem
       }
       exportState.gen++;
       res.end(JSON.stringify({ __end: true, rows, mode, cursor: cursorNow(), ...(mode === "changes" ? { removed } : {}) }) + "\n");
-    } catch (e) {
-      if (!res.headersSent) res.status(500).json({ error: "export failed" });
-      else res.destroy(e);
-    } finally {
-      releaseHeavy?.();
-      exporting = false;
     }
   };
 }

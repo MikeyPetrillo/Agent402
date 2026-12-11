@@ -435,7 +435,7 @@ import { registerMemoryStore, approxBytes } from "./memory-stores.js";
 import { contained } from "./contained-turn.js";
 import { noteTurn, timeSpan, runAsJob } from "./active-jobs.js";
 import { createTurns, scheduleIndexWork, TURN_MAX_MS } from "./index-work-turns.js";
-import { beginHeavy, heavyIdle } from "./heavy-turns.js";
+import { acquireHeavy, runHeavy, heavyCheckpoint } from "./heavy-turns.js";
 import { parsesOffLoop, parseOffLoop, inPlaceRefusal, crawlParseRecallMs, KEEP_PREVIOUS } from "./crawl-parse.js";
 import { sellerText, firstSellerText, resourceUrlText, malformedRoute } from "./seller-text.js";
 // A seller's host for a span name (bounded; the origin itself when it does not parse).
@@ -3209,7 +3209,8 @@ async function discoverOneSource(source, selfOrigin) {
           pageSize: parseInt(process.env.BAZAAR_PAGE_SIZE || "1000", 10),
           maxPages: parseInt(process.env.BAZAAR_MAX_PAGES || "200", 10),
         },
-        discoveryFetchJson,
+        // A yield point before each page (src/heavy-turns.js).
+        async (...a) => { await heavyCheckpoint(); return discoveryFetchJson(...a); },
         fold
       );
       status.resources = count;
@@ -3229,6 +3230,7 @@ async function discoverOneSource(source, selfOrigin) {
       else {
         const from = { origin: source.url, doc: `registry-list ${list.length}-rows` };
         for (let i = 0; i < list.length; i += DISCOVERY_FOLD_TURN_ROWS) {
+          await heavyCheckpoint();
           await crawlLaneTurn();
           crawlWalk("registry-fold", from, () => fold(list.slice(i, i + DISCOVERY_FOLD_TURN_ROWS)));
         }
@@ -3287,7 +3289,9 @@ let selfOriginCache = null;
 const runDiscoveryLeased = leased("x402-index-discovery", { ttlMs: 20 * 60_000, failOpen: true }, (selfOrigin) => runDiscovery(selfOrigin));
 async function runDiscovery(selfOrigin) {
   selfOriginCache = selfOrigin || selfOriginCache;
-  await Promise.allSettled(DISCOVERY_SOURCES.map((s) => discoverOneSource(s, selfOriginCache)));
+  // The walk takes its turn among the heavy runs (src/heavy-turns.js) and
+  // gives way before each registry page while another kind waits.
+  await runHeavy("index-discovery", () => Promise.allSettled(DISCOVERY_SOURCES.map((s) => discoverOneSource(s, selfOriginCache))));
 }
 
 function parsePrice(p) {
@@ -11153,8 +11157,7 @@ export async function persistIndexCacheAsync(file = INDEX_CACHE_FILE) {
     // The decide export allocates across the whole index too: the persist
     // waits for one that is running (bounded), and holds its own mark while
     // it runs, so the export does not start beside it.
-    await heavyIdle("index-persist", PERSIST_HEAVY_WAIT_MS);
-    releaseHeavy = beginHeavy("index-persist");
+    releaseHeavy = await acquireHeavy("index-persist", PERSIST_HEAVY_WAIT_MS, { goOn: true });
     // The other container's removals and newer entries first (no-op without a database).
     await pullIndexChanges();
     if (cache.size === 0) return false;
