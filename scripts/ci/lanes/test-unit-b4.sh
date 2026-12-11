@@ -155,7 +155,7 @@ t node scripts/test-operator-seed.js
 # "MPP self-registration probe hint (optional path/method: validated, probed, kept only on success, persisted with the seed - offline)"
 t node scripts/test-mpp-index-hint.js
 
-# @step 3: Offline suites (180 scripts, one process each)
+# @step 3: Offline suites (181 scripts, one process each)
 # Tollbooth CLI settles x402 + MPP from env (real CLI process vs stub facilitator; mppx + @x402/fetch buys settle once each; misconfig fails closed)
 t node scripts/test-tollbooth-cli.js
 # Tollbooth init: one command writes a 0600 config (fresh secret and admin token, refusals for a payTo without a facilitator and a root listing) that boots with --config (bots 402, browsers proxied free, the environment wins); a listed gate serves /.well-known/x402, answers the index probe and router 402, and the index's manifest reader lists it (real CLI process vs stub facilitator)
@@ -181,6 +181,8 @@ t node scripts/test-avm-validity.js
 t node scripts/test-decide-index.js
 # The decide export and concurrent crawls of large OpenAPI documents hold the event loop in bounded slices, with the same rows as one turn (offline)
 t node scripts/test-loop-slices.js
+# The decide export streams only the rows changed since the service's cursor, the whole index without one (offline)
+t node scripts/test-decide-export-changes.js
 # Decide BM25 index in typed arrays: same scores, tie order, filtered searches and suite plans as the Map-and-Set index it replaced, over a mutation sequence (offline)
 t node scripts/test-decide-lexical.js
 t node scripts/test-decide-planner.js

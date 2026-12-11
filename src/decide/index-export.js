@@ -12,7 +12,7 @@
 // Unset DECIDE_INTERNAL_TOKEN = not mounted (404), the same "key present =
 // feature on" rule as every rollout.
 
-import { timingSafeEqual } from "node:crypto";
+import { timingSafeEqual, createHash, randomBytes } from "node:crypto";
 import { markWarming } from "../request-timing.js";
 import { localToolRow, remoteToolRow } from "./tool-rows.js";
 import { routableRemoteEntriesSliced, looksLikeListingInjection, servedFieldsReadAsInstruction, liveProofAt, mppDualStackOrigins, indexReadiness } from "../x402-index.js";
@@ -78,37 +78,93 @@ export function remoteRowOf(t, ctx = {}) {
   return remoteToolRow(t, { ...ctx, injected });
 }
 
-/** Rows for every priced local tool, then every routable outside tool. */
-export async function* unifiedRows({ catalog, baseUrl, networks = [], now = Date.now(), remoteExecutable = null, sliceMs = EXPORT_SLICE_MS } = {}) {
+// What an outside row was built from, per crawled row object: when every
+// input reads the same, the row is the one built last time (`id` null: no
+// row), and an incremental export passes it over without building it.
+const remoteRowMemo = new WeakMap();
+let outsideRowsBuilt = 0;
+/** Test hook: how many outside rows were built (screened and projected). */
+export function _outsideRowsBuiltForTest() { return outsideRowsBuilt; }
+/** A line's digest as a number (48 bits of its SHA-1). */
+export const lineDigest = (line) => createHash("sha1").update(line).digest().readUIntBE(0, 6);
+const originOfSeller = (t) => (typeof t?.seller === "string" ? t.seller.replace(/(?<!\/)\/+$/, "") : "");
+
+/** Rows for every priced local tool, then every routable outside tool.
+ *  With `lines`, each entry is `{ id, line, digest }` (the row's NDJSON line
+ *  and its digest); with `unchanged(id, digest)` as well, an outside row whose
+ *  inputs are the ones its last line was built from, and which the reader
+ *  holds as that line (unchanged answers true), is `{ id, unchanged: true }`
+ *  and is not built. `emitted`, when given, collects every id. */
+export async function* unifiedRows({ catalog, baseUrl, networks = [], now = Date.now(), remoteExecutable = null, sliceMs = EXPORT_SLICE_MS, lines = false, unchanged = null, emitted = new Set() } = {}) {
   const tick = sliceClock(sliceMs);
   // One row per id: the same route can reach the crawl twice (a seller listed
   // under two origins that resolve to one row id), and the service stores rows
   // by id.
-  const emitted = new Set();
+  const out = (row) => { if (!lines) return row; const line = JSON.stringify(row); return { id: row.id, line, digest: lineDigest(line) }; };
   for (const def of Object.values(catalog || {})) {
     // The decision tools never recommend themselves.
     if (/^decide(?:-|$)/.test(String(def?.slug || ""))) continue;
     const row = localToolRow(def, { baseUrl, networks, now, executable: executableStep(def) });
-    if (row && !emitted.has(row.id)) { emitted.add(row.id); yield row; }
+    if (row && !emitted.has(row.id)) { emitted.add(row.id); yield out(row); }
     await tick();
   }
   const mppOrigins = new Set(mppDualStackOrigins().map((o) => String(o).replace(/(?<!\/)\/+$/, "")));
   for await (const [, tools] of routableRemoteEntriesSliced({ baseUrl, sliceMs })) {
     for (const t of tools) {
-      const row = remoteRowOf(t, {
-        requestContract: unpackRequestContract(t),
-        lastLiveAt: liveProofAt(t),
-        mppOrigins,
-        // Unknown (no verdict function) keeps the old behavior; a function
-        // that throws reads as not executable, never as a guess that it is.
-        // A route in a category the router never buys, or from a seller the
-        // router lists and never buys from, is never executable.
-        executable: routeExcludedCategory(t) !== null || sellerListedOnly(t.url) || sellerListedOnly(t.seller) ? false : typeof remoteExecutable === "function" ? (() => { try { return remoteExecutable(t) === true; } catch { return false; } })() : true,
-      });
-      if (row && !emitted.has(row.id)) { emitted.add(row.id); yield row; }
+      // Unknown (no verdict function) keeps the old behavior; a function
+      // that throws reads as not executable, never as a guess that it is.
+      // A route in a category the router never buys, or from a seller the
+      // router lists and never buys from, is never executable.
+      const executable = routeExcludedCategory(t) !== null || sellerListedOnly(t.url) || sellerListedOnly(t.seller) ? false : typeof remoteExecutable === "function" ? (() => { try { return remoteExecutable(t) === true; } catch { return false; } })() : true;
+      const requestContract = unpackRequestContract(t);
+      const lastLiveAt = liveProofAt(t);
+      const mpp = mppOrigins.has(originOfSeller(t));
+      const m = t && typeof t === "object" ? remoteRowMemo.get(t) : undefined;
+      const same = m && m.x === executable && m.rc === requestContract && m.l === lastLiveAt && m.mp === mpp
+        && m.nm === t.name && m.ds === t.description && m.pr === t.price && m.ct === t.category && m.sn === t.sellerName && Object.is(m.h, t.health);
+      if (same && m.id === null) { await tick(); continue; }
+      if (same && unchanged && !emitted.has(m.id) && unchanged(m.id, m.d)) {
+        emitted.add(m.id);
+        yield { id: m.id, unchanged: true };
+        await tick();
+        continue;
+      }
+      outsideRowsBuilt++;
+      const row = remoteRowOf(t, { requestContract, lastLiveAt, mppOrigins, executable });
+      let e = null;
+      if (row && !emitted.has(row.id)) { emitted.add(row.id); e = out(row); }
+      if (lines && t && typeof t === "object") {
+        remoteRowMemo.set(t, { x: executable, rc: requestContract, l: lastLiveAt, mp: mpp, nm: t.name, ds: t.description, pr: t.price, ct: t.category, sn: t.sellerName, h: t.health,
+          id: row ? row.id : null, d: row ? (e ? e.digest : lineDigest(JSON.stringify(row))) : 0 });
+      }
+      if (e) yield e;
       await tick();
     }
   }
+}
+
+// ---- incremental exports -------------------------------------------------
+// The service sends the cursor its last complete sync ended on
+// (`?since=<cursor>`). When it is this process's current cursor and the last
+// full export is under FULL_EXPORT_EVERY_MS old, the export streams only the
+// rows whose line changed since, then `{"__removed":[ids]}` lines for the ids
+// no longer exported, and ends `{"__end":true,"mode":"changes",...}`. Any
+// other request (no cursor: an older reader; an unknown cursor: a restart or
+// another reader's export since) is the full export, as before, ending with
+// `"mode":"full"`. Each end line carries the next cursor. The digests of the
+// last lines exported are held per id (a number each) to tell what changed.
+export const FULL_EXPORT_EVERY_MS = 24 * 3_600_000;
+const REMOVED_PER_LINE = 1000;
+const exportState = { boot: randomBytes(6).toString("hex"), gen: 0, digests: null, fullAt: 0 };
+const cursorNow = () => `${exportState.boot}.${exportState.gen}`;
+/** Test hook: forget the held digests (as a restart does), or age the last full export. */
+export function __resetExportStateForTest({ fullAgeMs = null } = {}) {
+  if (fullAgeMs === null) { exportState.digests = null; exportState.fullAt = 0; exportState.boot = randomBytes(6).toString("hex"); exportState.gen = 0; }
+  else exportState.fullAt = Date.now() - fullAgeMs;
+}
+/** The export's mode for a request's cursor. */
+export function exportModeFor(since, now = Date.now()) {
+  return typeof since === "string" && since && exportState.digests && since === cursorNow() && now - exportState.fullAt < FULL_EXPORT_EVERY_MS ? "changes" : "full";
 }
 
 let exporting = false;
@@ -133,17 +189,47 @@ export function decideIndexExportHandler({ getCatalog, baseUrl, getNetworks, rem
       // A warm that fails costs only its head start: the rows rebuild in line.
       if (typeof prepare === "function") { try { await prepare(); } catch { /* the rows read the same views either way */ } }
       if (res.destroyed) return;
+      const since = typeof req.query?.since === "string" ? req.query.since.slice(0, 64) : "";
+      const mode = exportModeFor(since);
+      const held = exportState.digests;
+      const next = mode === "full" ? new Map() : null;
+      const changed = mode === "changes" ? new Map() : null;
+      const emitted = new Set();
       res.status(200).set({ "Content-Type": "application/x-ndjson", "Cache-Control": "no-store" });
-      for await (const row of unifiedRows({ catalog: getCatalog(), baseUrl, networks: getNetworks(), remoteExecutable })) {
-        if (res.destroyed) break;
-        if (!res.write(JSON.stringify(row) + "\n")) {
-          // A socket that closes while we wait never drains: wait on either.
-          await new Promise((r) => { const done = () => { res.off("drain", done); responseOff(res, "close", done); res.off("error", done); r(); }; res.once("drain", done); responseOnce(res, "close", done); res.once("error", done); });
-          if (res.destroyed) break;
-        }
+      const send = async (text) => {
+        if (res.write(text)) return !res.destroyed;
+        // A socket that closes while we wait never drains: wait on either.
+        await new Promise((r) => { const done = () => { res.off("drain", done); responseOff(res, "close", done); res.off("error", done); r(); }; res.once("drain", done); responseOnce(res, "close", done); res.once("error", done); });
+        return !res.destroyed;
+      };
+      let open = true;
+      for await (const e of unifiedRows({ catalog: getCatalog(), baseUrl, networks: getNetworks(), remoteExecutable, lines: true, emitted,
+        unchanged: mode === "changes" ? (id, d) => held.get(id) === d : null })) {
+        if (res.destroyed) { open = false; break; }
+        if (e.unchanged) continue;
+        if (next) next.set(e.id, e.digest);
+        else { if (held.get(e.id) === e.digest) continue; changed.set(e.id, e.digest); }
+        if (!(await send(e.line + "\n"))) { open = false; break; }
         rows++;
       }
-      res.end(JSON.stringify({ __end: true, rows }) + "\n");
+      if (!open || res.destroyed) return;
+      let removed = 0;
+      if (mode === "changes") {
+        const gone = [];
+        for (const id of held.keys()) if (!emitted.has(id)) gone.push(id);
+        removed = gone.length;
+        for (let i = 0; i < gone.length; i += REMOVED_PER_LINE) {
+          if (!(await send(JSON.stringify({ __removed: gone.slice(i, i + REMOVED_PER_LINE) }) + "\n"))) return;
+        }
+        // The stream reached its end: what the reader now holds is held here.
+        for (const [id, d] of changed) held.set(id, d);
+        for (const id of gone) held.delete(id);
+      } else {
+        exportState.digests = next;
+        exportState.fullAt = Date.now();
+      }
+      exportState.gen++;
+      res.end(JSON.stringify({ __end: true, rows, mode, cursor: cursorNow(), ...(mode === "changes" ? { removed } : {}) }) + "\n");
     } catch (e) {
       if (!res.headersSent) res.status(500).json({ error: "export failed" });
       else res.destroy(e);
