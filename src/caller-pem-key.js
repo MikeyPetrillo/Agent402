@@ -24,8 +24,8 @@ export function pemEncryptionReason(pem) {
   for (const m of text.matchAll(BEGIN_RE)) {
     if (/ENCRYPTED/i.test(m[1])) return `an "${m[1].trim()}" block is encrypted`;
   }
-  if (/^\s*Proc-Type\s*:/im.test(text)) return "the PEM carries a Proc-Type header (an encrypted key)";
-  if (/^\s*DEK-Info\s*:/im.test(text)) return "the PEM carries a DEK-Info header (an encrypted key)";
+  if (/^[ \t]*Proc-Type[ \t]*:/im.test(text)) return "the PEM carries a Proc-Type header (an encrypted key)";
+  if (/^[ \t]*DEK-Info[ \t]*:/im.test(text)) return "the PEM carries a DEK-Info header (an encrypted key)";
   // Any RFC 1421 header line inside an armor block: a public key has none.
   const blocks = text.split(/-----BEGIN [^-\r\n]*-----/).slice(1);
   for (const b of blocks) {
