@@ -649,7 +649,7 @@ worker = agent402_worker_config(x402_fetch=my_signed_fetch, x402_client=my_x402_
   "mcpServers": {
     "agent402": {
       "command": "cmd",
-      "args": ["/c", "npx", "-y", "agent402-mcp@0.23.1"],
+      "args": ["/c", "npx", "-y", "agent402-mcp@0.23.2"],
       "env": { "AGENT_KEY": "0xYOUR_EVM_PRIVATE_KEY" }
     }
   }
