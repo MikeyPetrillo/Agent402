@@ -64,6 +64,12 @@ try {
   await page.locator("#ml-mobile-menu .ml-mm-h").first().click();
   const s5 = await st();
   ok(s5.expanded === "true", `a tap inside the menu leaves it open (${JSON.stringify(s5)})`);
+  // A group heading is a disclosure: the tap above opened the first group. Every
+  // row and heading is a 44px touch target, with every group open.
+  const firstOpen = await page.evaluate(() => document.querySelector("#ml-mobile-menu details.ml-mm-d").open);
+  ok(firstOpen, "a tap on a group heading opens that group (<details>)");
+  const short = await page.evaluate(() => { document.querySelectorAll("#ml-mobile-menu details").forEach((d) => { d.open = true; }); return [...document.querySelectorAll("#ml-mobile-menu a[href], #ml-mobile-menu summary")].filter((el) => el.getBoundingClientRect().height > 0).map((el) => [el.textContent.trim().slice(0, 30), Math.round(el.getBoundingClientRect().height)]).filter(([, h]) => h < 44); });
+  ok(short.length === 0, `every tap-menu row and group heading is at least 44px tall (short: ${JSON.stringify(short)})`);
 } finally {
   await browser.close();
 }

@@ -46,8 +46,8 @@ for (const [path, html] of Object.entries(PAGES)) {
   const d = doc(html);
   const desktop = guideLinks(d).filter((a) => a.classList.contains("mlnav-row"));
   const mobile = guideLinks(d).filter((a) => a.classList.contains("ml-mm-link"));
-  ok(desktop.length === 1 && desktop[0].getAttribute("href") === GUIDE_SITE && text(desktop[0]) === "ask402.aix402 and MPP guide", `${path}: the menu names the guide once (${desktop.map(text).join(" | ")})`);
-  ok(mobile.length === 1 && mobile[0].getAttribute("href") === GUIDE_SITE && text(mobile[0]) === "ask402.ai · x402 and MPP guide", `${path}: the phone menu names it once (${mobile.map(text).join(" | ")})`);
+  ok(desktop.length === 1 && desktop[0].getAttribute("href") === GUIDE_SITE && text(desktop[0]) === "ask402.ai ↗x402 and MPP guide" && desktop[0].getAttribute("rel") === "noopener", `${path}: the menu names the guide once (${desktop.map(text).join(" | ")})`);
+  ok(mobile.length === 1 && mobile[0].getAttribute("href") === GUIDE_SITE && text(mobile[0]) === "ask402.ai ↗" && mobile[0].getAttribute("rel") === "noopener", `${path}: the phone menu names it once (${mobile.map(text).join(" | ")})`);
 }
 {
   // Beside the other "what this is" entries, where a reader looks for an explainer.
@@ -163,13 +163,15 @@ for (const [path, html] of Object.entries({ ...PAGES, "/what-is-x402": whatIsX40
   for (const path of ["/what-is-x402", "/what-is-mpp"]) {
     const here = [...live.querySelectorAll(`a[href="${B}${path}"]`)].map(text), there = text(menu.querySelector(`a.ml-mm-link[href="${path}"]`) || menu.createElement("a"));
     const desk = [...(menu.querySelector(`a.mlnav-row[href="${path}"]`)?.children || [])].map(text).join(" ");
-    ok(here.length === 1 && here[0] === there && there === desk, `the live view and both menus name ${path} the same (${here.join(", ")} | ${there} | ${desk})`);
+    // The tap menu shows the panel row's label (the note stays on the desktop panel).
+    const deskLabel = text(menu.querySelector(`a.mlnav-row[href="${path}"] .mlc-b`) || menu.createElement("a"));
+    ok(here.length === 1 && here[0] === desk && there === deskLabel, `the live view and both menus name ${path} the same (${here.join(", ")} | ${there} | ${desk})`);
   }
   const LIVE = "https://live.agent402.tools/", meta = (p) => live.querySelector(`meta[property="${p}"]`)?.getAttribute("content");
   ok(live.querySelector('link[rel="canonical"]')?.getAttribute("href") === LIVE && meta("og:url") === LIVE && meta("og:site_name") === "Agent402", "the live view states its canonical address and the site's name");
   // The anchors in use name the page.
   const nav = readFileSync(new URL("src/ledger-chrome.js", root), "utf8");
-  ok(nav.includes('mmLink("/what-is-x402", "x402 and MPP on Agent402"') && /href="\/what-is-x402" class="mlnav-row"><span[^>]*>x402 and MPP<\/span><span class="mlnav-faint">on Agent402<\/span>/.test(nav), "the menus name the page for what it is");
+  ok(nav.includes('["/what-is-x402", "x402 and MPP", "on Agent402"]'), "the menus name the page for what it is");
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

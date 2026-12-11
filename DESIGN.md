@@ -115,7 +115,8 @@ components:
   receipt-edge: { class: receipt, what: "half-circle notches in --receipt-ground (default --paper) along the bottom edge plus a dashed tear line 13px above it; gradients only", where: "home live panel, report product cards on /reports, the pricing pair; nowhere else", needs: ">= 20px bottom padding" }
   table: { head: "2xs mono uppercase --faint", body: "md", rule: 1px --hairline, zebra: --card-zebra, numbers: tabular }
   chip: { bg: --chip-bg, border: 1px --hairline, radius: 4px, size: sm }
-  nav: { bg: --nav-bg (glass), link: "md --muted, active --ink with 1.5px underline", cta: button-primary, wrap: never, dropdown: "disclosure: the section word is a link, the caret a .mlnav-toggle button (aria-expanded, aria-controls)", tap-menu: "the burger; Escape and a tap outside close it, the page under it holds still" }
+  nav: { bg: --nav-bg (glass), link: "md --muted, active --ink with 1.5px underline", cta: button-primary, wrap: never, dropdown: "disclosure: the section word is a link, the caret a .mlnav-toggle button (aria-expanded, aria-controls)", tap-menu: "the burger; built from the header's own rows (navPanels), <details> groups, 44px rows; Escape and a tap outside close it, the page under it holds still" }
+  footer: { rows: "site links; then four labeled groups (help, trust, legal, source) as short columns; then for agents", external: "↗ and rel=noopener" }
   code-block: { helper: "codeBlock() / wrapCodeBlocks() in ledger-chrome.js", class: ml-code, bg: --panel, border: 1px --panel-rule, fg: --on-panel, comment: --on-panel-faint, string: --accent-lit, number: --on-panel-warn, keyword: --on-panel-violet, size: "sm mono (xs for dense snippets)", copy: "button added by site-chrome.js, announced in a polite live region; no script = plain <pre>" }
   field: { class: "field (wrapper) or the input itself", border: 1px --control, label: "visible <label for>, sm 500 --ink", error: "line tied by aria-describedby, aria-live polite, --bad" }
   focus-ring: { rule: ":focus-visible", outline: "2px solid --accent, 2px offset", on-panel: --accent-lit }
@@ -188,6 +189,15 @@ token value, so an unstyled control or a bare `<small>` fails as a literal would
   keyboard walks the bar word by word. Escape closes it and returns focus to the button; focus
   leaving the group or a click outside closes it. The tap menu closes on Escape (focus back on the
   burger) and on a tap outside it, and the page under it does not scroll while it is open.
+- **One menu, two widths.** The header's panels and the tap menu render the same rows
+  (`navPanels()` in ledger-chrome.js): same sentence-case labels, same order. In the tap menu a
+  dropdown word is a `<details>` group (the current section's open) and every row is at least
+  44px tall. A destination is listed once: Pricing and Status are header links, so no panel
+  repeats them. A link off this site carries ` ↗` and `rel="noopener"`; a link on it never
+  carries the arrow (`scripts/test-nav-chains.js`).
+- **Sections own URLs.** `sectionFor(path)` maps a path to Tools, Reports, Marketplace, Sell,
+  Docs or Decide (or none: top level). The header lights that section (`aria-current="true"`,
+  `"page"` on the index itself) and the tap menu opens its group.
   `scripts/test-a11y-controls.js` measures all of this in a browser, both themes, at 1280 and 375 px.
 
 ## Code blocks

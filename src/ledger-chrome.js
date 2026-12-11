@@ -379,13 +379,20 @@ body { transition: background-color var(--dur-fast) ease, color var(--dur-fast) 
 .ml-theme-toggle { display:inline-flex; align-items:center; justify-content:center; width:36px; height:34px; padding:0; border:1px solid var(--control); border-radius:var(--radius); background:var(--card); color:var(--ink); cursor:pointer; }
 .ml-theme-toggle .ml-moon { display:none; } :root[data-theme="dark"] .ml-theme-toggle .ml-moon { display:inline; } :root[data-theme="dark"] .ml-theme-toggle .ml-sun { display:none; }
 .ml-mobile-menu { display:none; border-top:1px solid var(--hairline); background:var(--paper); max-height:calc(100vh - 62px); overflow-y:auto; -webkit-overflow-scrolling:touch; }
-.ml-mm-h { padding:12px 20px 4px; font-family:var(--font-mono); font-size:var(--fs-2xs); letter-spacing:.14em; text-transform:uppercase; color:var(--faint); }
+/* The tap menu's rows: one header word per row, a dropdown word as a
+   collapsible group (<details>) whose rows sit indented under it. Every row and
+   group heading is at least 44px tall (a touch target). */
 .ml-mm-group { display:flex; flex-direction:column; }
-.ml-mm-link { padding:12px 20px; font-family:var(--font-body); font-size:var(--fs-base); color:var(--ink); text-decoration:none; border-bottom:1px solid var(--hairline); }
-.ml-mm-chains { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:8px; padding:12px 20px; border-bottom:1px solid var(--hairline); }
-.ml-mm-chip { display:block; padding:9px 12px; border:1px solid var(--hairline); border-radius:var(--radius); background:var(--card); color:var(--ink); text-decoration:none; font-family:var(--font-mono); font-size:var(--fs-sm); text-align:center; }
-.ml-mm-chip.ml-mm-active { border-color:var(--accent); color:var(--accent); }
-.ml-mm-link:hover, .ml-mm-link:active { background:var(--card-zebra); }
+.ml-mm-link { display:flex; align-items:center; min-height:44px; box-sizing:border-box; padding:10px 20px 10px 32px; font-family:var(--font-body); font-size:var(--fs-base); color:var(--ink); text-decoration:none; border-bottom:1px solid var(--hairline); }
+.ml-mm-link.ml-mm-top { padding-left:20px; font-weight:600; }
+.ml-mm-h { display:flex; align-items:center; justify-content:space-between; min-height:44px; box-sizing:border-box; padding:10px 20px; font-family:var(--font-body); font-size:var(--fs-base); font-weight:600; color:var(--ink); cursor:pointer; list-style:none; border-bottom:1px solid var(--hairline); }
+.ml-mm-h::-webkit-details-marker { display:none; }
+.ml-mm-h::after { content:"\\25BE"; color:var(--faint); transition:transform var(--dur-fast) var(--ease-out); }
+.ml-mm-d[open] > .ml-mm-h::after { transform:rotate(180deg); }
+.ml-mm-sub { padding:12px 20px 4px 32px; font-family:var(--font-mono); font-size:var(--fs-2xs); letter-spacing:.12em; text-transform:uppercase; color:var(--faint); }
+.ml-mm-plain { border-top:1px solid var(--hairline); }
+.ml-mm-link:hover, .ml-mm-link:active, .ml-mm-h:hover { background:var(--card-zebra); }
+.ml-ext { color:var(--faint); font-weight:400; }
 /* The header's primary action sits in the bar down to 600px, then first in the
    tap menu, so exactly one copy shows at any width. */
 .ml-mm-cta { display:none; padding:14px 20px; border-bottom:1px solid var(--hairline); }
@@ -566,7 +573,14 @@ a { color: inherit; }
 .mlc-foot-kicker { letter-spacing: .1em; text-transform: uppercase; }
 .mlc-fl { color: var(--muted); text-decoration: none; }
 .mlc-fl-u { color: var(--muted); text-decoration: underline; }
-.mlc-fl.mlc-fl-icon { display: inline-flex; align-items: center; }
+.mlc-fl.mlc-fl-icon { display: inline-flex; align-items: center; gap: 6px; }
+/* The footer's second row: four labeled groups (help, trust, legal, source),
+   each a short column of links, so no group ever breaks into a stray row. */
+.mlc-fgroups { display: grid; grid-template-columns: repeat(4, max-content); gap: 8px 44px; }
+.mlc-fg { display: flex; flex-direction: column; gap: 2px; }
+.mlc-fg > .ml-foot-links { display: flex; flex-direction: column; align-items: flex-start; line-height: 1.5; width: auto; }
+.mlc-fg > .ml-foot-links > a, .mlc-fg > .ml-foot-links > button { margin-right: 0; }
+@media (max-width: 760px) { .mlc-fgroups { grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; gap: 14px 24px; } }
 .mlc-gpc { color: var(--faint); font-size: var(--fs-sm); white-space: nowrap; }
 .ml-foot-marks { margin: 12px 0 0; padding-top: 12px; border-top: 1px solid var(--hairline); font-family: var(--font-body); line-height: 1.5; }
 .mlc-minhead { border-bottom: 1px solid var(--hairline); background: var(--nav-bg); }
@@ -839,7 +853,7 @@ main:focus, main:focus-visible { outline: none !important; }
 let DECIDE_LIVE = false;
 export function setDecideLive(v) { DECIDE_LIVE = Boolean(v); }
 export function decideLive() { return DECIDE_LIVE; }
-const DECIDE_NAV_ITEM = { href: "/decide", label: "Decide" };
+const DECIDE_NAV_ITEM = { href: "/decide", label: "Decide", section: "decide" };
 
 const NAV_ZONES = [
   [
@@ -847,7 +861,7 @@ const NAV_ZONES = [
     // monitors), then every seller's.
     { href: "/tools", label: "Tools", panel: "tools" },
     // /monitors is the report products' recurring form: it lights Reports.
-    { href: "/reports", label: "Reports", also: ["/monitors"] },
+    { href: "/reports", label: "Reports", section: "reports" },
     // ONE marketplace word: the x402 index, the MPP index and the leaderboard
     // are three views of the same seller set and live in one dropdown.
     { href: "/marketplace", label: "Marketplace", panel: "marketplace", icon: "market", title: "x402 and MPP marketplaces" },
@@ -947,102 +961,132 @@ function chainRowHtml(c, live) {
   return `<a href="${esc(c.href)}" class="mlnav-row"><span class="mlc-b">${esc(c.label)}</span><span class="mlc-health mlc-faint"><span class="mlc-dot"></span>unavailable</span></a>`;
 }
 
-// Marketplace dropdown - the single buy-side door (the old separate
-// "marketplaces" and "index" panels, merged): one row per rail (live
-// chainRows/health), and the ink footer row linking the unified /marketplace
-// directory. No leaderboard row here (Aug 2026 revamp) - leaderboard is now
-// its own top-level nav item, so a row here would just duplicate it one hover
-// away from itself.
-function marketPanelNav(chainInfo) {
-  // Marketplaces ONLY (2026-09-09): the x402 index, the MPP index, the
-  // leaderboard and the transactions ledger are four views of one seller
-  // set. Explainers (what is x402, agentic finance) live under Docs.
+// One source for every menu (navPanels): the desktop dropdown panels and the
+// tap menu render the same rows, in the same order, with the same sentence-case
+// labels, so the two never drift. A row is [href, label, note, { sep }]; a link
+// off this site carries an arrow (↗) and rel="noopener". Each destination is
+// listed once: Pricing and Status are header links, so no panel repeats them,
+// and a panel's index page is its first row, not a second footer link.
+const OFF_SITE = /^https?:\/\//i;
+const extMark = (href) => (OFF_SITE.test(href) ? `<span class="ml-ext" aria-hidden="true"> ↗</span>` : "");
+const extRel = (href) => (OFF_SITE.test(href) ? ' rel="noopener"' : "");
+function navPanels() {
+  const aws = awsPresence();
+  return {
+    tools: { width: "mlc-w280", cols: [[{ label: "OUR 500+ TOOLS", rows: [
+      ["/tools", "Agent402 tools", "browse by category"],
+      ["/skills", "Skill packs", "one payment, several tools"],
+      ["/tools/category/llm", "LLM gateway", "chat · messages · metered · images"],
+      ["/weather", "Weather", "forecasts · history · site risk"],
+      ["/speech", "Speech and transcription", "text-to-speech · audio to text"],
+      ["/markets", "Market data", "quotes · funding · on-chain"],
+      ["/tools/category/crypto", "Crypto, DeFi and Solana", "perps · yields · token risk"],
+      ["/playground", "Playground", "try free · PoW"],
+    ] }]] },
+    // Marketplaces only: the x402 index, the MPP index, the leaderboard and the
+    // transactions ledger are views of one seller set. Explainers live under Docs.
+    marketplace: { width: "mlc-w340", cols: [[{ label: "SELLERS, INDEXED AND VERIFIED", rows: [
+      ["/marketplace", "Sellers by chain", "every indexed x402 seller"],
+      ["/mpp-marketplace", "MPP sellers", "verified sellers"],
+      ["/leaderboard", "Leaderboard", "settled on-chain"],
+      ["/revenue", "Transactions", "every settlement on our rails"],
+      ["/marketplace/tools", "Tool directory", "ours + third-party", { sep: true }],
+    ] }]], foot: ["/guides/smart-order-router", "Route a task to a proven seller"] },
+    sell: { width: "mlc-w330", cols: [[{ label: "FOR API SELLERS - GET PAID PER CALL", rows: [
+      ["/sell", "List your API", "free · health-ranked"],
+      ["/tollbooth", "Tollbooth", "pay-per-crawl"],
+      ["/contribute", "Contribute a tool", "add a tool to the open catalog"],
+    ] }]] },
+    // Docs: Build on the left; Learn and Updates on the right.
+    docs: { width: "mlc-w560", cols: [
+      [{ label: "BUILD", rows: [
+        [NAV_PRIMARY_ACTION.href, NAV_PRIMARY_ACTION.label, "Claude, Cursor"],
+        ["/docs", "Docs", "API, MCP, SDKs"],
+        ["/quickstart", "Quickstart", "first paid call"],
+        ["/how-to-pay", "How to pay", "every rail, step by step"],
+        ...(aws ? [[aws.guidePath, "AWS Marketplace", "pay on your AWS bill"]] : []),
+        ["/integrations", "Integrations", "frameworks"],
+        ["/x402-test", "Test your client", "refusal diagnostics"],
+        ["/llms.txt", "llms.txt", "for agents"],
+      ] }],
+      [{ label: "LEARN", rows: [
+        ["/101", "x402 & MPP 101", "walkthrough"],
+        ["/what-is-x402", "x402 and MPP", "on Agent402"],
+        ["/what-is-mpp", "MPP", "on Agent402"],
+        ["/agentic-finance", "Agentic finance", "the category"],
+        ["/glossary", "Glossary", "the terms"],
+        ["/guides", "Guides", "hosts, router, selling"],
+        [GUIDE_SITE, GUIDE_SITE_NAME, "x402 and MPP guide"],
+      ] },
+      { label: "UPDATES", rows: [
+        ["/blog", "Blog", "posts"],
+        ["/changelog", "Changelog", "what shipped"],
+        ["/proof", "Receipts", "calls vs quotes"],
+      ] }],
+    ] },
+  };
+}
+
+function panelRowHtml([href, label, note, opts = {}]) {
+  return `<a href="${esc(href)}"${extRel(href)} class="mlnav-row${opts.sep ? " mlnav-row--sep" : ""}"><span class="mlc-b">${esc(label)}${extMark(href)}</span><span class="mlnav-faint">${esc(note || "")}</span></a>`;
+}
+function panelHtml(name) {
+  const p = navPanels()[name];
+  const colHtml = (groups) => groups.map((g) => `<span class="mlnav-label">${esc(g.label)}</span>\n${g.rows.map(panelRowHtml).join("\n")}`).join("\n");
+  const body = p.cols.length > 1
+    ? `<span class="mlnav-cols">${p.cols.map((c) => `<span class="mlc-col">${colHtml(c)}</span>`).join("")}</span>`
+    : colHtml(p.cols[0]);
+  const foot = p.foot ? `\n<a href="${esc(p.foot[0])}" class="mlc-panel-foot"><span class="mlc-b">${esc(p.foot[1])}</span><span class="mlc-arrow">→</span></a>` : "";
   return `<span class="mlnav-dd">
-              <span class="mlc-panel mlc-w340">
-                <span class="mlnav-label">SELLERS, INDEXED AND VERIFIED</span>
-                <a href="/marketplace" class="mlnav-row"><span class="mlc-b">sellers by chain</span><span class="mlnav-faint">every indexed x402 seller</span></a>
-                <a href="/mpp-marketplace" class="mlnav-row"><span class="mlc-b">MPP sellers</span><span class="mlnav-faint">verified sellers</span></a>
-                <a href="/leaderboard" class="mlnav-row"><span class="mlc-b">leaderboard</span><span class="mlnav-faint">settled on-chain</span></a>
-                <a href="/revenue" class="mlnav-row"><span class="mlc-b">transactions</span><span class="mlnav-faint">every settlement on our rails</span></a>
-                <a href="/marketplace/tools" class="mlnav-row mlnav-row--sep"><span class="mlc-b">tool directory</span><span class="mlnav-faint">ours + third-party</span></a>
-                <a href="/guides/smart-order-router" class="mlc-panel-foot"><span class="mlc-b">route a task to a proven seller</span><span class="mlc-arrow">→</span></a>
+              <span class="mlc-panel ${p.width}">
+${body}${foot}
               </span>
             </span>`;
 }
 
-// Docs dropdown: two columns. Left, the build pages (blog, changelog,
-// quickstart and guides have their chrome link here). Right, the receipts
-// page and the concept pages: what x402, MPP and agentic finance are.
-function docsPanelNav() {
-  return `<span class="mlnav-dd">
-              <span class="mlc-panel mlc-w560">
-                <span class="mlnav-cols">
-                <span class="mlc-col">
-                <span class="mlnav-label">BUILD ON AGENT402</span>
-                <a href="/start" class="mlnav-row"><span class="mlc-b">add to your agent</span><span class="mlnav-faint">Claude, Cursor</span></a>
-                <a href="/docs" class="mlnav-row"><span class="mlc-b">docs</span><span class="mlnav-faint">API, MCP, SDKs</span></a>
-                <a href="/quickstart" class="mlnav-row"><span class="mlc-b">quickstart</span><span class="mlnav-faint">first paid call</span></a>
-                <a href="/how-to-pay" class="mlnav-row"><span class="mlc-b">how to pay</span><span class="mlnav-faint">every rail, step by step</span></a>
-${awsPresence() ? `                <a href="${esc(awsPresence().guidePath)}" class="mlnav-row"><span class="mlc-b">AWS Marketplace</span><span class="mlnav-faint">pay on your AWS bill</span></a>\n` : ""}                <a href="/guides" class="mlnav-row"><span class="mlc-b">guides</span><span class="mlnav-faint">hosts, router, selling</span></a>
-                <a href="/integrations" class="mlnav-row mlnav-row--sep"><span class="mlc-b">integrations</span><span class="mlnav-faint">frameworks</span></a>
-                <a href="/x402-test" class="mlnav-row"><span class="mlc-b">test your client</span><span class="mlnav-faint">refusal diagnostics</span></a>
-                <a href="/llms.txt" class="mlnav-row mlnav-row--sep"><span class="mlc-b">llms.txt</span><span class="mlnav-faint">for agents</span></a>
-                <a href="/blog" class="mlnav-row"><span class="mlc-b">blog</span><span class="mlnav-faint"></span></a>
-                <a href="/changelog" class="mlnav-row"><span class="mlc-b">changelog</span><span class="mlnav-faint">what shipped</span></a>
-                </span>
-                <span class="mlc-col">
-                <span class="mlnav-label">PROOF</span>
-                <a href="/proof" class="mlnav-row"><span class="mlc-b">receipts</span><span class="mlnav-faint">calls vs quotes</span></a>
-                <a href="/status" class="mlnav-row mlnav-row--sep"><span class="mlc-b">status</span><span class="mlnav-faint">uptime from outside probes</span></a>
-                <span class="mlnav-label">WHAT THIS IS</span>
-                <a href="/101" class="mlnav-row"><span class="mlc-b">x402 &amp; MPP 101</span><span class="mlnav-faint">walkthrough</span></a>
-                <a href="/what-is-x402" class="mlnav-row"><span class="mlc-b">x402 and MPP</span><span class="mlnav-faint">on Agent402</span></a>
-                <a href="/what-is-mpp" class="mlnav-row"><span class="mlc-b">MPP</span><span class="mlnav-faint">on Agent402</span></a>
-                <a href="/agentic-finance" class="mlnav-row"><span class="mlc-b">agentic finance</span><span class="mlnav-faint">the category</span></a>
-                <a href="/glossary" class="mlnav-row"><span class="mlc-b">glossary</span><span class="mlnav-faint">the terms</span></a>
-                <a href="${GUIDE_SITE}" rel="noopener" class="mlnav-row"><span class="mlc-b">${GUIDE_SITE_NAME}</span><span class="mlnav-faint">x402 and MPP guide</span></a>
-                </span>
-                </span>
-                <a href="/docs" class="mlc-panel-foot"><span class="mlc-b">read the docs</span><span class="mlc-arrow">→</span></a>
-              </span>
-            </span>`;
+const PANEL_HTML = { marketplace: () => panelHtml("marketplace"), sell: () => panelHtml("sell"), tools: () => panelHtml("tools"), docs: () => panelHtml("docs") };
+
+// Sections own URLs (sectionFor): the header lights the section a page sits in,
+// the tap menu opens that section's group, and the section tabs and the
+// breadcrumb read the same map. A path outside every section is top level
+// (/pricing, /company, the legal pages): it lights its own link, if any.
+const SECTION_RULES = [
+  ["tools", /^\/(tools|skills)(\/|$)/, ["/playground", "/sdk-playground", "/weather", "/speech", "/markets", "/free-tools"]],
+  ["reports", /^\/(reports|monitors)(\/|$)/, []],
+  ["marketplace", /^\/marketplace(\/|$)/, ["/mpp-marketplace", "/leaderboard", "/revenue"]],
+  ["sell", /^\/(sell|tollbooth|contribute)(\/|$)/, []],
+  ["docs", /^\/(docs|integrations|guides|learn|blog|changelog|aws)(\/|$)/, ["/start", "/quickstart", "/how-to-pay", "/101", "/what-is-x402", "/what-is-mpp", "/agentic-finance", "/glossary", "/proof", "/x402-test", "/workflows", "/recipes", "/faq"]],
+  ["decide", /^\/decide(\/|$)/, []],
+];
+/** The section a path belongs to ("tools", "reports", "marketplace", "sell",
+ *  "docs", "decide"), or null for a top-level page. Trailing slashes and a
+ *  query are ignored; an odd value never throws. */
+export function sectionFor(path) {
+  let p;
+  try { p = String(path ?? "").split(/[?#]/)[0].replace(/\/+$/, "") || "/"; } catch { return null; }
+  if (!p.startsWith("/")) return null;
+  for (const [name, re, exact] of SECTION_RULES) if (re.test(p) || exact.includes(p)) return name;
+  // Every chain page is a marketplace view (a new rail needs no edit here).
+  if (STATIC_CHAINS.some((c) => c.href === p) || chainRows().chains.some((c) => c.href === p)) return "marketplace";
+  return null;
+}
+// The path the page is rendered for: the page's own activePath when it names
+// one, else the request path (renderPathStore), so a module that passes no
+// activePath still lights its section.
+function currentPath(activePath) {
+  if (activePath && activePath !== "__none__") return activePath;
+  try { return renderPathStore.getStore() || ""; } catch { return ""; }
 }
 
-function ourToolsPanelNav() {
-  return `<span class="mlnav-dd">
-              <span class="mlc-panel mlc-w280">
-                <span class="mlnav-label">OUR 500+ TOOLS</span>
-                <a href="/tools" class="mlnav-row"><span class="mlc-b">Agent402 tools</span><span class="mlnav-faint">browse by category</span></a>
-                <a href="/skills" class="mlnav-row"><span class="mlc-b">skill packs</span><span class="mlnav-faint">one payment, several tools</span></a>
-                <a href="/tools/category/llm" class="mlnav-row"><span class="mlc-b">LLM gateway</span><span class="mlnav-faint">chat · messages · metered · images</span></a>
-                <a href="/weather" class="mlnav-row"><span class="mlc-b">weather</span><span class="mlnav-faint">forecasts · history · site risk</span></a>
-                <a href="/speech" class="mlnav-row"><span class="mlc-b">speech &amp; transcription</span><span class="mlnav-faint">text-to-speech · audio to text</span></a>
-                <a href="/markets" class="mlnav-row"><span class="mlc-b">market data</span><span class="mlnav-faint">quotes · funding · on-chain</span></a>
-                <a href="/tools/category/crypto" class="mlnav-row"><span class="mlc-b">crypto, DeFi &amp; Solana</span><span class="mlnav-faint">perps · yields · token risk</span></a>
-                <a href="/playground" class="mlnav-row"><span class="mlc-b">playground</span><span class="mlnav-faint">try free · PoW</span></a>
-                <a href="/pricing" class="mlc-panel-foot"><span class="mlc-b">pricing →</span><span class="mlc-on-panel-dim">/pricing</span></a>
-              </span>
-            </span>`;
-}
-
-function sellPanelHtml() {
-  return `<span class="mlnav-dd">
-              <span class="mlc-panel mlc-w330">
-                <span class="mlnav-label">FOR API SELLERS - GET PAID PER CALL</span>
-                <a href="/sell" class="mlnav-row"><span class="mlc-b">list your API</span><span class="mlnav-faint">free · health-ranked</span></a>
-                <a href="/tollbooth" class="mlnav-row"><span class="mlc-b">tollbooth</span><span class="mlnav-faint">pay-per-crawl</span></a>
-                <a href="/contribute" class="mlnav-row"><span class="mlc-b">contribute a tool</span><span class="mlnav-faint">add a tool to the open catalog</span></a>
-                <a href="/sell" class="mlc-panel-foot"><span class="mlc-b">start selling →</span><span class="mlc-on-panel-dim">/sell</span></a>
-              </span>
-            </span>`;
-}
-
-const PANEL_HTML = { marketplace: marketPanelNav, sell: sellPanelHtml, tools: () => ourToolsPanelNav(), docs: () => docsPanelNav() };
-
+// A plain header link lights on its own page (aria-current="page") or, for a
+// word that is a section (Reports, Decide), anywhere in that section
+// (aria-current="true").
 function directLinkHtml(l, activePath) {
-  const active = l.href === activePath || (Array.isArray(l.also) && l.also.includes(activePath));
-  if (l.live) return `<a class="ml-nav-link ml-nav-live" href="${l.href}"><span class="ml-live-dot" aria-hidden="true"></span>${l.label}</a>`;
-  return `<a class="ml-nav-link${active ? " ml-nav-link-on" : ""}" href="${l.href}">${l.label}</a>`;
+  const path = currentPath(activePath);
+  const exact = l.href === path;
+  const inSection = !exact && l.section && sectionFor(path) === l.section;
+  if (l.live) return `<a class="ml-nav-link ml-nav-live" href="${l.href}" rel="noopener"><span class="ml-live-dot" aria-hidden="true"></span>${l.label}<span class="ml-ext" aria-hidden="true"> ↗</span></a>`;
+  return `<a class="ml-nav-link${exact || inSection ? " ml-nav-link-on" : ""}" href="${l.href}"${exact ? ' aria-current="page"' : inSection ? ' aria-current="true"' : ""}>${l.label}</a>`;
 }
 
 // Storefront glyph marking a nav word as a MARKETPLACE (x402 / MPP indexes).
@@ -1055,13 +1099,13 @@ const MARKET_GLYPH = `<svg class="ml-nav-glyph" width="13" height="13" viewBox="
 // alone, so a keyboard walks the bar word by word; Escape closes it and
 // returns focus to the button (/js/site-chrome.js). With no script, hover
 // opens it and the word still leads to the index page.
-function groupTriggerHtml(item, active, panelHtml) {
+function groupTriggerHtml(item, active, panelHtml, current = "") {
   const glyph = item.icon === "market" ? `${MARKET_GLYPH} ` : "";
   const title = item.title ? ` title="${esc(item.title)}" aria-label="${esc(item.title)}"` : "";
   const id = `mlnav-dd-${item.panel}`;
   const menuName = `${item.title || item.label} menu`;
   return `<span class="mlnav-g${item.align === "end" ? " mlnav-g--end" : ""} mlc-g">
-        <a class="ml-nav-link${active ? " ml-nav-link-on" : ""}${item.icon ? " ml-nav-link-market" : ""}" href="${item.href}"${title}>${glyph}${item.label}</a><button type="button" class="mlnav-toggle" aria-expanded="false" aria-controls="${id}" aria-label="${esc(menuName)}"><span aria-hidden="true" class="mlc-caret">▾</span></button>
+        <a class="ml-nav-link${active ? " ml-nav-link-on" : ""}${item.icon ? " ml-nav-link-market" : ""}" href="${item.href}"${title}${active ? ` aria-current="${current === item.href ? "page" : "true"}"` : ""}>${glyph}${item.label}</a><button type="button" class="mlnav-toggle" aria-expanded="false" aria-controls="${id}" aria-label="${esc(menuName)}"><span aria-hidden="true" class="mlc-caret">▾</span></button>
         ${panelHtml.replace('<span class="mlnav-dd">', `<span class="mlnav-dd" id="${id}">`)}
       </span>`;
 }
@@ -1069,83 +1113,40 @@ function groupTriggerHtml(item, active, panelHtml) {
 // A zone can mix direct links and dropdown triggers now (sell/marketplace/
 // leaderboard share zone1) - render per item on whether it carries a panel,
 // rather than assuming a whole zone is uniformly one or the other.
-function navItemHtml(item, activePath, chainInfo, groupHrefs) {
+function navItemHtml(item, activePath) {
   if (!item.panel) return directLinkHtml(item, activePath);
-  return groupTriggerHtml(item, groupHrefs[item.panel].has(activePath), PANEL_HTML[item.panel](chainInfo));
+  const path = currentPath(activePath);
+  return groupTriggerHtml(item, sectionFor(path) === item.panel, PANEL_HTML[item.panel](), path);
 }
 
-const mmLink = (href, label, active, extra = "", attrs = "") =>
-  `<a href="${esc(href)}"${attrs} class="ml-mm-link${active ? " ml-mm-active" : ""}${extra}">${esc(label)}</a>`;
+const mmLink = (href, label, active, extra = "") =>
+  `<a href="${esc(href)}"${extRel(href)}${active ? ' aria-current="page"' : ""} class="ml-mm-link${active ? " ml-mm-active" : ""}${extra}">${esc(label)}${extMark(href)}</a>`;
 
-// Mobile menu - every destination flattened into a tap list (the hover
-// dropdowns don't work on touch, so the chains, sell, marketplace, and "our
-// tools" sub-items all live here directly). Shown ≤1100px via the hamburger;
-// hidden on desktop. Groups match the desktop dropdown panels one-for-one
-// (Sell / The index / Buy=our-tools / More) - Aug 2026 revamp.
-function mobileMenuHtml(chainInfo, activePath, credits = true) {
-  // Chains as a compact 2-column chip grid (12 full-width rows pushed every
-  // other destination below the fold on a phone); each still a real <a href>
-  // (test-nav-chains asserts every rail's href is present here).
+// The tap menu (below 1100px, behind the burger): built from the same data as
+// the header, in the header's order. The primary action first; then each
+// header word: a plain link where the header has one, a collapsible group
+// (<details>) holding the panel's rows where it has a dropdown, the current
+// section's group open; then the plain links (Credits while on sale, Pricing,
+// Company, Status, Live). Every row is at least 44px tall.
+function mobileMenuHtml(activePath, credits = true) {
+  const path = currentPath(activePath);
+  const section = sectionFor(path);
+  const panels = navPanels();
+  const sub = (label) => label.charAt(0) + label.slice(1).toLowerCase();
+  const item = (it) => {
+    if (!it.panel) return mmLink(it.href, it.label, !it.live && path === it.href, " ml-mm-top");
+    const p = panels[it.panel];
+    const groups = p.cols.flat();
+    const rows = groups.map((g) => `${groups.length > 1 ? `<div class="ml-mm-sub">${esc(sub(g.label))}</div>` : ""}${g.rows.map(([href, label]) => mmLink(href, label, path === href)).join("")}`).join("");
+    const foot = p.foot ? mmLink(p.foot[0], p.foot[1], path === p.foot[0]) : "";
+    return `<details class="ml-mm-d"${section === it.panel ? " open" : ""}><summary class="ml-mm-h">${esc(it.label)}</summary><div class="ml-mm-group">${rows}${foot}</div></details>`;
+  };
+  const words = [...(DECIDE_LIVE ? [DECIDE_NAV_ITEM] : []), ...NAV_ZONES[0], ...NAV_ZONES[1]];
+  const plain = NAV_ZONES[2].filter((it) => !it.sales || (credits && creditsSalesEnabled()));
   return `<div id="ml-mobile-menu" class="ml-mobile-menu">
     ${activePath === "" ? "" : `<div class="ml-mm-cta"><a class="btn btn-primary" href="${esc(NAV_PRIMARY_ACTION.href)}">${esc(NAV_PRIMARY_ACTION.label)}</a></div>`}
-    <div class="ml-mm-group">
-      ${credits && creditsSalesEnabled() ? mmLink("/credits", `credits · pay by ${creditsPayShort()}, no wallet`, activePath === "/credits") : ""}
-      ${mmLink("/pricing", "pricing", activePath === "/pricing")}
-      ${mmLink("/company", "company", activePath === "/company")}
-      ${mmLink("/status", "status · uptime", activePath === "/status")}
-    </div>
-    <div class="ml-mm-group">${mmLink("/reports", "reports · finished reports and monitors", activePath === "/reports")}</div>
-    ${DECIDE_LIVE ? `<div class="ml-mm-h">Decide</div>
-    <div class="ml-mm-group">
-      ${mmLink("/decide", "decide · a plan for any job", activePath === "/decide")}
-    </div>` : ""}
-    <div class="ml-mm-h">Tools</div>
-    <div class="ml-mm-group">
-      ${mmLink("/tools", "Agent402 tools · 500+", activePath === "/tools")}
-      ${mmLink("/skills", "skill packs", activePath === "/skills")}
-      ${mmLink("/tools/category/llm", "LLM gateway", activePath === "/tools/category/llm")}
-      ${mmLink("/weather", "weather", activePath === "/weather")}
-      ${mmLink("/speech", "speech & transcription", activePath === "/speech")}
-      ${mmLink("/tools/category/crypto", "crypto, DeFi & Solana", activePath === "/tools/category/crypto")}
-      ${mmLink("/playground", "playground · free", activePath === "/playground")}
-    </div>
-    <div class="ml-mm-h">Marketplaces</div>
-    <div class="ml-mm-group">
-      ${mmLink("/marketplace", "sellers by chain", activePath === "/marketplace")}
-      ${mmLink("/mpp-marketplace", "MPP sellers · verified", activePath === "/mpp-marketplace")}
-      ${mmLink("/leaderboard", "leaderboard", activePath === "/leaderboard")}
-      ${mmLink("/guides/smart-order-router", "smart order router", activePath === "/guides/smart-order-router")}
-      ${mmLink("/marketplace/tools", "tool directory", activePath === "/marketplace/tools")}
-    </div>
-    <div class="ml-mm-h">Sell</div>
-    <div class="ml-mm-group">
-      ${mmLink("/sell", "list your API", activePath === "/sell")}
-      ${mmLink("/tollbooth", "tollbooth · pay-per-crawl", activePath === "/tollbooth")}
-      ${mmLink("/contribute", "contribute a tool", activePath === "/contribute")}
-    </div>
-    <div class="ml-mm-h">More</div>
-    <div class="ml-mm-group">
-      ${mmLink("/markets", "market data", activePath === "/markets")}
-      ${mmLink("/docs", "docs", activePath === "/docs")}
-      ${mmLink("/proof", "receipts", activePath === "/proof")}
-      ${mmLink("/101", "x402 & MPP 101 · walkthrough", activePath === "/101")}
-      ${mmLink("/what-is-x402", "x402 and MPP on Agent402", activePath === "/what-is-x402")}
-      ${mmLink("/what-is-mpp", "MPP on Agent402", activePath === "/what-is-mpp")}
-      ${mmLink("/agentic-finance", "agentic finance", activePath === "/agentic-finance")}
-      ${mmLink("/glossary", "glossary", activePath === "/glossary")}
-      ${mmLink(GUIDE_SITE, `${GUIDE_SITE_NAME} · x402 and MPP guide`, false, "", ' rel="noopener"')}
-      ${mmLink("/start", "add to your agent", activePath === "/start")}
-      ${mmLink("/quickstart", "quickstart", activePath === "/quickstart")}
-      ${mmLink("/how-to-pay", "how to pay · every rail", activePath === "/how-to-pay")}
-      ${mmLink("/guides", "guides", activePath === "/guides")}
-      ${mmLink("/blog", "blog", activePath === "/blog")}
-      ${mmLink("/changelog", "changelog", activePath === "/changelog")}
-      ${mmLink("https://live.agent402.tools", "live · payments as they settle", false)}
-      ${mmLink("/revenue", "transactions · on-chain", activePath === "/revenue")}
-      ${mmLink("/integrations", "integrations", activePath === "/integrations")}
-      ${mmLink("/x402-test", "test your client", activePath === "/x402-test")}
-      ${mmLink("/llms.txt", "llms.txt · for agents", false)}
-    </div>
+    <div class="ml-mm-group">${words.map(item).join("")}</div>
+    <div class="ml-mm-group ml-mm-plain">${plain.map(item).join("")}</div>
   </div>`;
 }
 
@@ -1154,22 +1155,9 @@ function mobileMenuHtml(chainInfo, activePath, credits = true) {
 // (NAV_PRIMARY_ACTION), which the home page leaves to its hero. `credits`
 // false drops the Credits link on a page whose route credits do not pay.
 function nav(activePath, credits = true) {
-  const chainInfo = chainRows();
-  const groupHrefs = {
-    // Marketplace trigger lights for /marketplace + every chain page - a
-    // future chain page lights it up with zero nav edits. Leaderboard is now
-    // its own top-level item (not folded into this set) since it's no longer
-    // inside the marketplace panel either.
-    marketplace: new Set(["/marketplace", "/mpp-marketplace", "/leaderboard", "/revenue", "/marketplace/tools", ...chainInfo.chains.map((c) => c.href)]),
-    // /status and /pricing light their own top-level link, not a panel's.
-    docs: new Set(["/docs", "/start", "/quickstart", "/how-to-pay", "/guides", "/integrations", "/blog", "/changelog", "/proof", "/101", "/what-is-x402", "/what-is-mpp", "/agentic-finance", "/glossary"]),
-    sell: new Set(["/sell", "/tollbooth", "/contribute"]),
-    tools: new Set(["/tools", "/skills", "/weather", "/speech", "/playground"]),
-  };
-
-  const zone1 = (DECIDE_LIVE ? [DECIDE_NAV_ITEM, ...NAV_ZONES[0]] : NAV_ZONES[0]).map((item) => navItemHtml(item, activePath, chainInfo, groupHrefs)).join("\n      ");
-  const zone2 = NAV_ZONES[1].map((item) => navItemHtml(item, activePath, chainInfo, groupHrefs)).join("\n      ");
-  const zone3 = NAV_ZONES[2].filter((item) => !item.sales || (credits && creditsSalesEnabled())).map((item) => navItemHtml(item, activePath, chainInfo, groupHrefs)).join("\n      ");
+  const zone1 = (DECIDE_LIVE ? [DECIDE_NAV_ITEM, ...NAV_ZONES[0]] : NAV_ZONES[0]).map((item) => navItemHtml(item, activePath)).join("\n      ");
+  const zone2 = NAV_ZONES[1].map((item) => navItemHtml(item, activePath)).join("\n      ");
+  const zone3 = NAV_ZONES[2].filter((item) => !item.sales || (credits && creditsSalesEnabled())).map((item) => navItemHtml(item, activePath)).join("\n      ");
   const cta = activePath === "" ? "" : `<a class="btn btn-primary btn-sm ml-nav-cta" href="${esc(NAV_PRIMARY_ACTION.href)}">${esc(NAV_PRIMARY_ACTION.label)}</a>`;
   const divider = `<span class="mlc-divider"></span>`;
 
@@ -1198,7 +1186,7 @@ function nav(activePath, credits = true) {
       </button>
     </div>
   </div>
-  ${mobileMenuHtml(chainInfo, activePath, credits)}
+  ${mobileMenuHtml(activePath, credits)}
 </nav>`;
 }
 
@@ -1236,8 +1224,13 @@ export function ledgerFooterCompact({ credits = true } = {}) {
       <span class="ml-foot-links"><a href="/reports" class="mlc-fl">reports</a><a href="/monitors" class="mlc-fl">monitors</a><a href="/tools" class="mlc-fl">tools</a>${DECIDE_LIVE ? `<a href="/decide" class="mlc-fl">decide</a>` : ""}${credits && creditsSalesEnabled() ? `<a href="/credits" class="mlc-fl">credits</a>` : ""}<a href="/pricing" class="mlc-fl">pricing</a><a href="/marketplace" class="mlc-fl">marketplace</a><a href="/revenue" class="mlc-fl">transactions</a><a href="/sell" class="mlc-fl">sell</a><a href="/docs" class="mlc-fl">docs</a><a href="/search" class="mlc-fl">search</a></span>
     </div>
     <div class="mlc-foot-row mlc-foot-rule">
-      <span class="ml-foot-legal"><span>© 2026 <a href="https://havok.holdings" rel="noopener" class="mlc-fl-u">Havok Holdings LLC</a></span></span>
-      <span class="ml-foot-links"><a href="mailto:help@agent402.tools" class="mlc-fl">contact</a><a href="/support" class="mlc-fl">support</a><a href="/refunds" class="mlc-fl">refunds</a><a href="/status" class="mlc-fl">status</a><a href="/scorecard" class="mlc-fl">scorecard</a><a href="/security" class="mlc-fl">security</a><a href="/trust" class="mlc-fl">trust</a><a href="/transparency" class="mlc-fl">transparency</a><a href="/privacy" class="mlc-fl">privacy</a><a href="/terms" class="mlc-fl">terms</a><a href="/terms#trademarks" class="mlc-fl">trademarks</a><a href="/accessibility" class="mlc-fl">accessibility</a>${RUNNING_SOURCE ? `<a href="${RUNNING_SOURCE}" rel="noopener" title="Source of this version" aria-label="Source of this version" class="mlc-fl">source</a>` : ""}<a href="${REPO_URL}" rel="noopener" aria-label="GitHub" title="GitHub" class="mlc-fl mlc-fl-icon">${GITHUB_ICON_SVG}</a><a href="https://x.com/Agent402Tools" rel="noopener" aria-label="X" title="X" class="mlc-fl mlc-fl-icon">${X_ICON_SVG}</a><button type="button" data-analytics-choices hidden>analytics choices</button></span>
+      <span class="ml-foot-legal"><span>© 2026 <a href="https://havok.holdings" rel="noopener" class="mlc-fl-u">Havok Holdings LLC<span class="ml-ext" aria-hidden="true"> ↗</span></a></span></span>
+      <span class="mlc-fgroups">
+        <span class="mlc-fg"><span class="mlc-foot-kicker">help</span><span class="ml-foot-links"><a href="mailto:help@agent402.tools" class="mlc-fl">contact</a><a href="/support" class="mlc-fl">support</a><a href="/refunds" class="mlc-fl">refunds</a><a href="/status" class="mlc-fl">status</a></span></span>
+        <span class="mlc-fg"><span class="mlc-foot-kicker">trust</span><span class="ml-foot-links"><a href="/security" class="mlc-fl">security</a><a href="/trust" class="mlc-fl">trust</a><a href="/transparency" class="mlc-fl">transparency</a><a href="/scorecard" class="mlc-fl">scorecard</a></span></span>
+        <span class="mlc-fg"><span class="mlc-foot-kicker">legal</span><span class="ml-foot-links"><a href="/privacy" class="mlc-fl">privacy</a><a href="/terms" class="mlc-fl">terms</a><a href="/terms#trademarks" class="mlc-fl">trademarks</a><a href="/accessibility" class="mlc-fl">accessibility</a><button type="button" data-analytics-choices hidden>analytics choices</button></span></span>
+        <span class="mlc-fg"><span class="mlc-foot-kicker">source</span><span class="ml-foot-links">${RUNNING_SOURCE ? `<a href="${RUNNING_SOURCE}" rel="noopener" title="Source of this version" class="mlc-fl">this version<span class="ml-ext" aria-hidden="true"> ↗</span></a>` : ""}<a href="${REPO_URL}" rel="noopener" class="mlc-fl mlc-fl-icon">${GITHUB_ICON_SVG}<span>GitHub</span><span class="ml-ext" aria-hidden="true"> ↗</span></a><a href="https://x.com/Agent402Tools" rel="noopener" class="mlc-fl mlc-fl-icon">${X_ICON_SVG}<span>X</span><span class="ml-ext" aria-hidden="true"> ↗</span></a></span></span>
+      </span>
     </div>
     <div class="mlc-foot-row mlc-foot-gap">
       <span class="mlc-foot-kicker">for agents</span>

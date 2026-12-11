@@ -68,7 +68,7 @@ delete process.env.AGENT402_REPO_URL;
   const on = (await import(`../src/ledger-chrome.js?source=on${Date.now()}`)).ledgerFooterCompact();
   if (keep[0] === undefined) delete process.env.RAILWAY_GIT_COMMIT_SHA; else process.env.RAILWAY_GIT_COMMIT_SHA = keep[0];
   if (keep[1] !== undefined) process.env.GIT_COMMIT_SHA = keep[1];
-  ok(on.includes(`<a href="${REPO_URL}/tree/${SHA}" rel="noopener" title="Source of this version"`) && />source<\/a>/.test(on), "a build that names its commit: the footer links the source of this version");
+  ok(on.includes(`<a href="${REPO_URL}/tree/${SHA}" rel="noopener" title="Source of this version"`) && />this version<span class="ml-ext" aria-hidden="true"> ↗<\/span><\/a>/.test(on), "a build that names its commit: the footer links the source of this version");
   ok(!/Source of this version/.test(off) && !/\/tree\//.test(off), "a build that names none: the footer carries no such link");
 }
 
