@@ -38,7 +38,7 @@ import { __testOutsideText as solidity } from "../src/tools/contract-kit.js";
 import { scrubSql } from "../src/tools/sql-guard.js";
 import { cappedSql, SQL_MAX_CHARS } from "../src/tools/cdp-kit.js";
 import { normDomain } from "../src/tools/domain-audit-kit.js";
-import { linksOf as policyLinks, faqLines as policyFaq, pageKey as policyPageKey } from "../src/tools/policy-finder-kit.js";
+import { linksOf as policyLinks, faqLines as policyFaq, htmlDates as policyDates, pageKey as policyPageKey } from "../src/tools/policy-finder-kit.js";
 import { sellerFieldReadings } from "./lib/seller-fields.js";
 
 let pass = 0, fail = 0;
@@ -110,7 +110,7 @@ const MB = 1_000_000;
     pageTech: [(t) => tech.detectTech({}, t), 2 * MB], pageIcons: [(t) => enrich.pickIcon(enrich.parseDeclaredIcons(t, U)), MB], scanSolidity: [solidity.scanSolidity, 512 * 1024],
     scrubSql: [scrubSql, 95_000], cappedSql: [cappedSql, SQL_MAX_CHARS], normDomain: [noThrow((t) => normDomain({ domain: t })), 95_000],
     // policy-finder's page reads: a page up to its 3 MB cap, a link up to 2 KB.
-    policyLinks: [(t) => policyLinks(t, U), 3 * MB], policyFaq: [policyFaq, 3 * MB], policyPageKey: [(t) => policyPageKey(U + t), 2048],
+    policyLinks: [(t) => policyLinks(t, U), 3 * MB], policyFaq: [policyFaq, 3 * MB], policyDates: [policyDates, 3 * MB], policyPageKey: [(t) => policyPageKey(U + t), 2048],
   };
   // [before, repeated, after]
   const SHAPES = [
@@ -120,6 +120,13 @@ const MB = 1_000_000;
     ["<urlset><url><loc>", " ", "<</url></urlset>"], ["", "application/ld+json", ""], ["<a href=\"/p\">", "<a ", ""],
     // Many anchors sharing one ">": each anchor's tag ends at the next "<".
     ["", "<a\thref\t\t\t=\t\t\t ".repeat(132) + ">", ""], ["<link rel=icon href=/a sizes=\"", "1", "\">"], ["Sitemap:", "\n", ""], ["a.example", "/", "\nx"], ["SELECT 1;", " ", "x"],
+    // An anchor whose text (or tag) is a run of "<" with no ">": each window's
+    // tag strip fails every start at the next "<".
+    ["", "<a href=x>" + "<".repeat(600), "</a>"], ["", "<a href=x" + "<".repeat(600), "></a>"],
+    // Meta tags that never close and never name content=.
+    ["", "<meta og:updated_time ", ""], ["", "<meta article:published_time ", ""],
+    // FAQPage blocks whose question and answer are long runs of "<".
+    ["", `<script type="application/ld+json">${JSON.stringify({ "@type": "FAQPage", mainEntity: [{ "@type": "Question", name: "<".repeat(95_000), acceptedAnswer: { text: "<".repeat(95_000) } }] })}</script>`, ""],
   ];
   const slow = [];
   let worst = { ms: 0, label: "" };

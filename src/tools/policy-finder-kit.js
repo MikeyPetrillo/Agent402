@@ -154,7 +154,9 @@ export function linksOf(html, base) {
     if (endA !== -1 && endA < tagEnd) endA = lower.indexOf("</a", tagEnd);
     const end = endA;
     const inner = end === -1 ? "" : s.slice(tagEnd, Math.min(end, tagEnd + 600));
-    const text = inner.replace(/<[^>]{0,500}>/g, " ").replace(/&amp;/g, "&").replace(/&#?\w{1,8};/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
+    // A tag inside the text ends at its ">" and never crosses a "<", so a run
+    // of "<" with no ">" fails each start at once (linear on any window).
+    const text = inner.replace(/<[^<>]{0,500}>/g, " ").replace(/&amp;/g, "&").replace(/&#?\w{1,8};/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
     let href;
     try { const u = new URL((m[1] ?? m[2] ?? m[3]).replace(/&amp;/g, "&"), base); if (u.protocol !== "http:" && u.protocol !== "https:") continue; u.hash = ""; href = u.href; } catch { continue; }
     out.push({ href, text });
@@ -265,8 +267,8 @@ export function htmlDates(html) {
   const s = String(html ?? "").slice(0, HTML_MAX_BYTES);
   const pick = (re) => { const m = re.exec(s); return m ? dayOf(m[1]) : null; };
   return {
-    modified: pick(/"dateModified"\s{0,3}:\s{0,3}"([^"]{4,40})"/) || pick(/<meta[^>]{0,200}(?:article:modified_time|og:updated_time)[^>]{0,200}content=["']([^"']{4,40})["']/i),
-    published: pick(/"datePublished"\s{0,3}:\s{0,3}"([^"]{4,40})"/) || pick(/<meta[^>]{0,200}article:published_time[^>]{0,200}content=["']([^"']{4,40})["']/i),
+    modified: pick(/"dateModified"\s{0,3}:\s{0,3}"([^"]{4,40})"/) || pick(/<meta[^<>]{0,200}(?:article:modified_time|og:updated_time)[^<>]{0,200}content=["']([^"']{4,40})["']/i),
+    published: pick(/"datePublished"\s{0,3}:\s{0,3}"([^"]{4,40})"/) || pick(/<meta[^<>]{0,200}article:published_time[^<>]{0,200}content=["']([^"']{4,40})["']/i),
   };
 }
 /** Sitemaps of pages first, then everything else, posts and products last. */
@@ -274,12 +276,14 @@ export const sitemapRank = (loc) => (/page|polic|legal|info/i.test(loc) ? 0 : /p
 
 /** "Question? Answer." lines from a page's JSON-LD FAQPage blocks (at most
  *  MAX_FAQ blocks of MAX_FAQ_BYTES each, parsed as JSON, never evaluated). */
-const MAX_FAQ = 10, MAX_FAQ_BYTES = 200_000, MAX_FAQ_ITEMS = 200;
+const MAX_FAQ = 10, MAX_FAQ_BYTES = 200_000, MAX_FAQ_ITEMS = 200, FAQ_TEXT_READ = 4 * 1200;
 export function faqLines(html) {
   const s = String(html ?? "").slice(0, HTML_MAX_BYTES);
   const lower = s.toLowerCase();
   const out = [];
-  const textOf = (v) => String(typeof v === "string" ? v : v?.text ?? "").replace(/<[^>]{0,300}>/g, " ").replace(/\s+/g, " ").trim().slice(0, 1200);
+  // Each string is cut to a few times its kept length before its tags go, and
+  // a tag never crosses a "<": the strip is linear on any string.
+  const textOf = (v) => String(typeof v === "string" ? v : v?.text ?? "").slice(0, FAQ_TEXT_READ).replace(/<[^<>]{0,300}>/g, " ").replace(/\s+/g, " ").trim().slice(0, 1200);
   const visit = (node, depth) => {
     if (!node || typeof node !== "object" || depth > 6 || out.length >= MAX_FAQ_ITEMS) return;
     if (Array.isArray(node)) { for (const n of node) visit(n, depth + 1); return; }
@@ -407,7 +411,7 @@ async function readPage(url, deps, { meta = {}, lastmod = null, polite, signal }
     dates = { pdfCreated: dayOf(r?.info?.creationDate), pdfModified: dayOf(r?.modDate) };
   } else {
     const html = buffer.toString("utf-8");
-    if (/<input[^>]{0,200}type\s{0,2}=\s{0,2}["']?password/i.test(html.slice(0, 400_000)) && html.length < 60_000) throw Object.assign(new Error("the page is a sign-in form"), { reason: "login" });
+    if (html.length < 60_000 && /<input[^<>]{0,200}type\s{0,2}=\s{0,2}["']?password/i.test(html)) throw Object.assign(new Error("the page is a sign-in form"), { reason: "login" });
     const v = await deps.visibleText(html, finalUrl);
     title = v?.title || null;
     text = String(v?.text || "");
@@ -604,10 +608,11 @@ async function readStart(url, deps, polite, signal) {
     const page = await readPage(url, { ...deps, robots: async () => {}, politeTurn: async () => {}, fetch: async () => got }, { polite: false });
     return { links: [], page };
   }
-  const html = buffer.toString("utf-8");
-  const links = linksOf(html, finalUrl);
   // The start page is read as a candidate too (a policies page named directly).
+  // It is read first: a start page that sends readers to a sign-in (or is no
+  // page) throws there, and its links, which the caller drops then, are never scanned.
   const page = await readPage(url, { ...deps, robots: async () => {}, politeTurn: async () => {}, fetch: async () => got }, { polite: false });
+  const links = linksOf(buffer.toString("utf-8"), finalUrl);
   return { links, page };
 }
 
