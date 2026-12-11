@@ -12,6 +12,7 @@
   const params = new URLSearchParams(location.search);
   let rail = ["all", "x402", "mpp"].includes(params.get("rail")) ? params.get("rail") : "all";
   let win = params.get("window") === "24h" ? "h24" : "h1";
+  let rank = ["calls", "buyers"].includes(params.get("rank")) ? params.get("rank") : "usd";
   let W = 0, H = 0, DPR = 1;
   const payments = [];            // last hour, oldest first
   const walkers = [], puffs = [], floaters = [], bursts = [];
@@ -27,7 +28,6 @@
   const MAX_WALKERS = 160, MAX_FLOATERS = 14, REPLAY_SPEED = 10, QUIET_MS = 45_000;
 
   // ---- images, colors ------------------------------------------------------
-  const mascot = new Image(); mascot.src = "/mascot.svg";
   const logos = new Map();        // seller key -> { img, ok, color }
   const hash = (s) => { let h = 2166136261; for (const c of String(s)) h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0; return h; };
   function sellerStyle(seller) {
@@ -37,7 +37,9 @@
       logos.set(seller.key, e);
     }
     // A logo can arrive on a later payment (the server publishes it once cached).
-    if (seller.logo && !e.loading) { e.loading = true; const img = new Image(); img.onload = () => { e.img = img; e.ok = img.naturalWidth > 0; const c = dominantColor(img); if (c) e.color = c; }; img.src = seller.logo; }
+    // Agent402's own payments wear the brand mark, as every seller wears its logo.
+    const logoUrl = seller.agent402 ? "/brand.svg" : seller.logo;
+    if (logoUrl && !e.loading) { e.loading = true; const img = new Image(); img.onload = () => { e.img = img; e.ok = img.naturalWidth > 0; const c = dominantColor(img); if (c) e.color = c; }; img.src = logoUrl; }
     return e;
   }
   function dominantColor(img) {
@@ -100,7 +102,7 @@
     walkers.push({
       p, gi: g.i, sx: geo.leftW + 6, sy: slotY(si), tx: g.x - 10, ty: g.y + 18 + ((h >> 4) % Math.max(4, g.h - 36)),
       t0: performance.now(), dur, gait, hat: p.amountUsd >= 0.1 ? "crown" : HATS[(h >> 8) % HATS.length],
-      bag: p.amountUsd >= 0.05, big: !!p.seller.agent402, scale: p.amountUsd >= 0.1 ? 1.25 : 1, phase: (h % 628) / 100,
+      bag: p.amountUsd >= 0.05, scale: p.amountUsd >= 0.1 ? 1.25 : 1, phase: (h % 628) / 100,
       quip: !REDUCED && ((h >> 12) % 14 === 0 || (p.seller.agent402 && (h >> 12) % 4 === 0)) ? (p.seller.agent402 ? "402!" : QUIPS[(h >> 16) % QUIPS.length]) : null,
     });
   }
@@ -179,13 +181,6 @@
       ctx.restore();
     }
     if (!REDUCED && lift > 0.02) { const s = 1 + lift * 0.14; ctx.translate(x, y); ctx.scale(s, s); ctx.translate(-x, -y); }
-    if (w.big) {
-      const s = 0.6;
-      ctx.shadowColor = "rgba(158,240,176,.85)"; ctx.shadowBlur = 16;
-      if (mascot.complete) ctx.drawImage(mascot, x - 32 * s, y - 80 * s, 64 * s, 80 * s);
-      ctx.shadowBlur = 0; if (w.quip && k > 0.25 && k < 0.6) bubble(w.quip, x, y - 54);
-      ctx.restore(); w.hit = { x: x - 20, y: y - 50, w: 40, h: 50 }; return;
-    }
     const st = sellerStyle(w.p.seller), r = 13 * w.scale, cy = y - 30 * w.scale, rc = RAIL[w.p.chain] || RAIL.x402;
     // legs and feet
     ctx.strokeStyle = "#9AA1A9"; ctx.lineWidth = 2.4; ctx.lineCap = "round";
@@ -240,8 +235,7 @@
     for (const g of gates) { drawGate(g); if (g.hit > 0) g.hit--; }
     drawSlots();
     for (let i = walkers.length - 1; i >= 0; i--) { const w = walkers[i]; if (now - w.t0 >= w.dur) { arrive(w); walkers.splice(i, 1); } }
-    for (const w of walkers) if (!w.big) drawWalker(w, now);
-    for (const w of walkers) if (w.big) drawWalker(w, now);
+    for (const w of walkers) drawWalker(w, now);
     for (let i = bursts.length - 1; i >= 0; i--) {
       const b = bursts[i], k = (now - b.t0) / BURST_MS;
       if (k >= 1) { bursts.splice(i, 1); continue; }
@@ -296,7 +290,7 @@
     const partial = win === "h24" && lastStats.coverage24hSince && Date.now() - lastStats.coverage24hSince < 23.5 * 3600_000;
     $("board-title").textContent = `Top sellers · ${win === "h1" ? "last hour" : "last 24 hours"}${partial ? ` (since ${new Date(lastStats.coverage24hSince).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })})` : ""}`;
     const cards = $("cards"); cards.textContent = "";
-    for (const t of s[win].topSellers) {
+    for (const t of (rank === "calls" && s[win].topSellersByCalls) || (rank === "buyers" && s[win].topSellersByBuyers) || s[win].topSellers) {
       const shared = /^Shared recipient/.test(t.name), href = t.agent402 ? "https://agent402.tools/" : t.listed && t.host && !shared ? `https://${t.host}` : shared ? "https://agent402.tools/mpp-marketplace" : null;
       const card = document.createElement(href ? "a" : "div"); card.className = "card";
       if (href) { card.href = href; card.target = "_blank"; card.rel = "nofollow noopener noreferrer"; card.title = t.host || t.name; }
@@ -305,7 +299,7 @@
       if (t.agent402 || t.logo) { const img = document.createElement("img"); img.alt = ""; img.src = t.agent402 ? "/brand.svg" : t.logo; img.onerror = fallback; tile.appendChild(img); } else fallback();
       const mid = document.createElement("div"); mid.style.minWidth = "0";
       const nm = document.createElement("div"); nm.className = "nm"; nm.textContent = t.name + (href ? " ↗" : "");
-      const sub = document.createElement("div"); sub.className = "sub"; sub.textContent = `×${t.payments.toLocaleString()}${t.host ? ` · ${t.host}` : ""}`;
+      const sub = document.createElement("div"); sub.className = "sub"; sub.textContent = `×${t.payments.toLocaleString()}${t.buyers ? ` · ${t.buyers.toLocaleString()} ${t.buyers === 1 ? "buyer" : "buyers"}` : ""}${t.host ? ` · ${t.host}` : ""}`;
       mid.append(nm, sub);
       const usd = document.createElement("div"); usd.className = "usd"; usd.textContent = t.usd >= 1 ? fmtUsd(t.usd) : `$${t.usd.toFixed(3)}`;
       card.append(tile, mid, usd); cards.appendChild(card);
@@ -375,11 +369,12 @@
   }
 
   // ---- controls, tooltip, resize, clock ------------------------------------------
-  function syncUrl() { const q = new URLSearchParams(); if (rail !== "all") q.set("rail", rail); if (win === "h24") q.set("window", "24h"); history.replaceState(null, "", q.toString() ? `?${q}` : location.pathname); }
+  function syncUrl() { const q = new URLSearchParams(); if (rail !== "all") q.set("rail", rail); if (win === "h24") q.set("window", "24h"); if (rank !== "usd") q.set("rank", rank); history.replaceState(null, "", q.toString() ? `?${q}` : location.pathname); }
   function press(sel, v, attr) { document.querySelectorAll(sel).forEach((b) => b.setAttribute("aria-pressed", String(b.dataset[attr] === v))); }
   document.querySelectorAll("[data-rail]").forEach((b) => b.addEventListener("click", () => { rail = b.dataset.rail; press("[data-rail]", rail, "rail"); for (let i = walkers.length - 1; i >= 0; i--) if (!inRail(walkers[i].p)) walkers.splice(i, 1); replay = null; layout(); renderStats(); renderLatest(); syncUrl(); setMode(); }));
   document.querySelectorAll("[data-win]").forEach((b) => b.addEventListener("click", () => { win = b.dataset.win; press("[data-win]", win, "win"); renderStats(); syncUrl(); }));
-  press("[data-rail]", rail, "rail"); press("[data-win]", win, "win");
+  document.querySelectorAll("[data-rank]").forEach((b) => b.addEventListener("click", () => { rank = b.dataset.rank; press("[data-rank]", rank, "rank"); renderStats(); syncUrl(); }));
+  press("[data-rail]", rail, "rail"); press("[data-win]", win, "win"); press("[data-rank]", rank, "rank");
   function showTip(w, cx, cy) {
     const p = w.p; tip.textContent = "";
     const add = (text, cls, tag = "div") => { const el = document.createElement(tag); el.textContent = text; if (cls) el.className = cls; tip.appendChild(el); return el; };

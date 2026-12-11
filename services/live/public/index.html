@@ -65,6 +65,8 @@
   .seg { display: inline-flex; padding: 3px; gap: 2px; border: 1px solid var(--hairline); border-radius: 999px; background: var(--card); }
   .seg button { font: 12px var(--mono); padding: 6px 14px; border-radius: 999px; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
   .seg button[aria-pressed="true"] { background: var(--accent); color: #0B0C0E; }
+  .board-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .board-head .label { margin: 0; }
   .segs { display: flex; gap: 10px; flex-wrap: wrap; }
   .legend { display: flex; gap: 16px; font: 11px var(--mono); color: var(--t-dim); }
   .legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 0; }
@@ -160,14 +162,14 @@
   </div>
 
   <section class="board">
-    <p class="label" id="board-title">Top sellers · last hour</p>
+    <div class="board-head"><p class="label" id="board-title">Top sellers · last hour</p><div class="seg" role="group" aria-label="Rank by"><button data-rank="usd" aria-pressed="true">By $</button><button data-rank="calls" aria-pressed="false">By calls</button><button data-rank="buyers" aria-pressed="false">By buyers</button></div></div>
     <div class="cards" id="cards"></div>
   </section>
 </main>
 
 <section class="wrap read">
   <p class="label">How to read this</p>
-  <p>Each walker is one settled payment, read from the chain, wearing the logo of the seller it paid and hopping into the gate for its price: x402 on Base (USDC) to sellers listed in public x402 discovery, and MPP on Tempo (USDC.e) to recipients named in MPP sellers' own 402s. The courier is a payment to Agent402. Names and logos come from sellers' public listings. Tap a walker for the payment and its transaction.</p>
+  <p>Each walker is one settled payment, read from the chain, wearing the logo of the seller it paid and hopping into the gate for its price: x402 on Base (USDC) to sellers listed in public x402 discovery, and MPP on Tempo (USDC.e) to recipients named in MPP sellers' own 402s. A payment to Agent402 wears the Agent402 mark. Names and logos come from sellers' public listings. Tap a walker for the payment and its transaction.</p>
 </section>
 
 <footer><div class="wrap">
