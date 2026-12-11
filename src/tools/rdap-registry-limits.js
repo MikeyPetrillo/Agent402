@@ -25,11 +25,12 @@
 // IPv4 address's /24). So one caller, or one delegation spread over many
 // addresses, never spends the whole day for every other buyer. A call that
 // carries a signed key (a verified payer, a credits key, a Tempo sender) is
-// judged by its signed keys and its own address, never the wider network: a
-// neighbor's lookups from its /24 or /48 never refuse it, and one address
-// holding several keys is one caller. The network keys judge only a call that
-// signs nothing. A lookup past a caller's part answers a retryable 429 (attribution
-// ours, nothing sent, not charged).
+// judged by its signed keys, its own address and its wider networks counted
+// among signed calls only ("signed-net:", SIGNED_NET_PARTS parts each): an
+// unsigned neighbor's lookups never refuse it, one signed caller never shuts
+// its range alone, and one address holding several keys is one caller. A
+// lookup past a caller's part answers a retryable 429 (attribution ours,
+// nothing sent, not charged).
 //
 // The last part of the day (one caller's part, registryLastPart) is held: a
 // call that signs nothing takes a lookup there only when none of its keys
@@ -70,6 +71,19 @@ export function registryContentionPoint(dayMax) {
  *  passed its contention point (null: no ceiling, so no share). */
 export function registryCallerReserveMax(dayMax) {
   return dayMax ? Math.max(1, Math.floor((dayMax - registryContentionPoint(dayMax)) * CONTENTION_SHARES.reservePart)) : null;
+}
+
+/** The parts of the reserve one wider network (an IPv4 /24, an IPv6 /56 or
+ *  /48) takes among signed calls ("signed-net:"): several callers' parts, so
+ *  one wallet or one address that spent its own part never refuses every
+ *  other signed buyer in its range, while many wallets in one range still
+ *  meet a bound. */
+export const SIGNED_NET_PARTS = 3;
+/** The most one caller key may take past the contention point: a signed
+ *  network key SIGNED_NET_PARTS parts, every other key one part. */
+export function registryKeyReserveMax(key, dayMax) {
+  const part = registryCallerReserveMax(dayMax);
+  return part && typeof key === "string" && key.startsWith("signed-net:") ? part * SIGNED_NET_PARTS : part;
 }
 
 /** The lookups at the end of a day of `dayMax` held back from callers that
@@ -119,8 +133,9 @@ export function createRegistryLimits({ paceMs = PACE_MS, dailyMax = () => regist
     // A call that carries a signed key is judged by its signed keys, the
     // address keys it carries beside them (its client address) and the wider
     // networks of that address (an IPv6 /64's /56 and /48, an IPv4 address's
-    // /24) counted among signed calls only ("signed-net:"): one address or
-    // one delegation holding many wallets takes one part of the reserve, and
+    // /24) counted among signed calls only ("signed-net:"): one address
+    // holding many wallets takes one part of the reserve, one delegation
+    // SIGNED_NET_PARTS parts (so one caller never shuts its range alone), and
     // a signed caller behind a busy unsigned neighbor is still served (the
     // neighbor's lookups count on "net:", never on "signed-net:"). One that
     // signs nothing is judged by every key it carries and the wider networks
@@ -137,7 +152,7 @@ export function createRegistryLimits({ paceMs = PACE_MS, dailyMax = () => regist
     let lastNewcomer = false;
     if (contended) {
       const part = registryCallerReserveMax(max);
-      if (keys.some((k) => (cur.callers.get(k) || 0) >= part)) {
+      if (keys.some((k) => (cur.callers.get(k) || 0) >= registryKeyReserveMax(k, max))) {
         throw Object.assign(new Error(`Lookups to this registry's RDAP service (${host}) are near this service's daily limit, and this caller has used its part of what is left (${part}), so this one was not sent; retry after 00:00 UTC (in ${retryAfter}s)`), { statusCode: 429, retryAfter, attribution: "ours", registryCallerDailyLimit: true });
       }
       // The last part of the day: an unsigned call takes a lookup there only

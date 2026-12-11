@@ -16,7 +16,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { bootServer } from "./lib/boot-server.js";
 
-const { createRegistryLimits, registryContentionPoint, registryCallerReserveMax, registryLastPart, registryLastPartUnsigned, isSignedCallerKey, CONTENTION_SHARES } = await import("../src/tools/rdap-registry-limits.js");
+const { createRegistryLimits, registryContentionPoint, registryCallerReserveMax, registryLastPart, registryLastPartUnsigned, isSignedCallerKey, CONTENTION_SHARES, SIGNED_NET_PARTS, registryKeyReserveMax } = await import("../src/tools/rdap-registry-limits.js");
 const { runAsCallerOf } = await import("../src/dispatch-caller.js");
 const { KIT } = await import("../src/tools/kit.js");
 
@@ -126,11 +126,32 @@ ok(CONTENTION_SHARES.contentionAt === 0.8 && registryContentionPoint(1000) === 8
   }
 }
 
+// ---- Snare 2.28.1 round 2 (LOW): one signed caller never shuts its range ----
+// Past the contention point, one address spends its own part with several
+// wallets; another signed buyer in the same /24 (or /48) is still served,
+// because a signed network holds SIGNED_NET_PARTS parts. Control: a second
+// and third caller in the range fill the network's parts, and a fourth is held.
+{
+  ok(SIGNED_NET_PARTS === 3 && registryKeyReserveMax("signed-net:198.19.5.0/24", 1000) === 3 * registryCallerReserveMax(1000) && registryKeyReserveMax("net:198.19.5.0/24", 1000) === registryCallerReserveMax(1000) && registryKeyReserveMax("payer:0xabc", 1000) === registryCallerReserveMax(1000) && registryKeyReserveMax("signed-net:x", null) === null, "a signed network key holds three parts; every other key one part");
+  for (const [addrOf, label] of [[(n) => `198.19.5.${n}`, "IPv4 /24"], [(n) => `2001:db8:9:${n.toString(16)}::5`, "IPv6 /48"]]) {
+    const lim = createRegistryLimits({ paceMs: 0, dailyMax: 1000 });
+    for (let k = 0; k < 800; k++) await errOf(as(`10.${k % 200}.${k % 250}.1`, () => lim.admit(H), { creditsKeyId: `filler${k}aaaaaaaaa` }));
+    let first = 0;
+    for (const w of ["a", "b", "c"]) for (let j = 0; j < 40; j++) { if (await errOf(as(addrOf(7), () => lim.admit(H), { creditsKeyId: `attacker${w}aaaaaaaa` }))) break; first++; }
+    const neighbor = await errOf(as(addrOf(200), () => lim.admit(H), { creditsKeyId: "neighborbuyeraaa" }));
+    ok(first === registryCallerReserveMax(1000) && !neighbor, `${label}: one address's wallets take its one part (${first}); a signed neighbor in the range is served (${neighbor?.statusCode ?? "sent"})`);
+    // Control: more callers in the range meet the network's bound.
+    let more = 0, held = null;
+    for (let n = 20; n < 30 && !held; n++) for (let j = 0; j < 40; j++) { const e = await errOf(as(addrOf(n), () => lim.admit(H), { creditsKeyId: `range${n}aaaaaaaaa` })); if (e) { if (j === 0) held = e; break; } more++; }
+    ok(first + 1 + more === SIGNED_NET_PARTS * registryCallerReserveMax(1000) && held?.statusCode === 429, `${label}: control: callers in the range together take ${SIGNED_NET_PARTS} parts (${first + 1 + more}), then a new one is held (${held?.statusCode})`);
+  }
+}
+
 // ---- Snare 2.28.0 final (MEDIUM): ten IPv4 /24s cannot spend the day ----
 // ---- Snare 2.28.1 final (MEDIUM, regression): signed calls keep their networks ----
 // One operator with one IPv6 /48 sends ten payer wallets, each from its own
-// /64: past the contention point they share one part of the reserve (the /48
-// counted among signed calls), and another buyer is still served. The same
+// /64: past the contention point they share SIGNED_NET_PARTS parts of the
+// reserve (the /48 counted among signed calls), and another buyer is still served. The same
 // for wallets across one IPv4 /24. A signed key behind a busy unsigned
 // neighbor is still served (the test above), and wallets on other networks
 // each take their own part.
@@ -141,7 +162,7 @@ ok(CONTENTION_SHARES.contentionAt === 0.8 && registryContentionPoint(1000) === 8
     let took = 0;
     for (let w = 0; w < 10; w++) for (let j = 0; j < 40; j++) { if (await errOf(as(addrOf(w), () => lim.admit(H), { creditsKeyId: `wallet${w}aaaaaaaaaa` }))) break; took++; }
     const other = await errOf(as("192.0.2.55", () => lim.admit(H), { creditsKeyId: "otherbuyeraaaaaa" }));
-    ok(took === registryCallerReserveMax(1000) && !other, `${label}: ten signed wallets across one network take one part between them (${took} of ${registryCallerReserveMax(1000)}); another buyer is served (${other?.statusCode ?? "sent"})`);
+    ok(took === SIGNED_NET_PARTS * registryCallerReserveMax(1000) && !other, `${label}: ten signed wallets across one network take ${SIGNED_NET_PARTS} parts between them (${took} of ${SIGNED_NET_PARTS * registryCallerReserveMax(1000)}); another buyer is served (${other?.statusCode ?? "sent"})`);
   }
   // Control: ten signed wallets on ten different /48s each take their own part.
   const lim = createRegistryLimits({ paceMs: 0, dailyMax: 1000 });
