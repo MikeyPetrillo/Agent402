@@ -367,7 +367,7 @@ export function mppMarketPage(baseUrl, snapshot, leaderboard = null, { host = nu
   ];
 
   const body = `
-<div style="max-width:1080px;margin:0 auto;padding:36px 24px;">
+<div class="ml-col ml-col-1080">
   <section>${breadcrumbNavFromLd(baseUrl, jsonLd)}${headerHtml}</section>
   <section>${leaderboardHtml(leaderboard, host)}</section>
   <section>${rosterHtml}</section>

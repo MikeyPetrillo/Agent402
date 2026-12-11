@@ -476,7 +476,7 @@ export function blogPost(baseUrl, slug) {
 .bp-back:hover{text-decoration:underline;}
 `;
 
-  const body = `<div class="bp-wrap">
+  const body = `<div class="bp-wrap ml-col">
   ${crumbs.nav}
   <span class="bp-date">${esc(post.date)}</span>
   <h1>${esc(post.title)}</h1>

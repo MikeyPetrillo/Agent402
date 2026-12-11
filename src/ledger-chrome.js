@@ -423,6 +423,15 @@ body { transition: background-color var(--dur-fast) ease, color var(--dur-fast) 
 .ml-mm-plain { border-top:1px solid var(--hairline); }
 .ml-mm-link:hover, .ml-mm-link:active, .ml-mm-h:hover { background:var(--card-zebra); }
 .ml-ext { color:var(--faint); font-weight:400; }
+/* One left edge (DESIGN.md "Layout"): a page column narrower than the 1180px
+   container keeps its reading width but starts where the container's content
+   does, under the brand mark; on a phone it takes the 16px gutter. */
+.ml-col { margin-left:max(0px, calc((100% - var(--container)) / 2)) !important; margin-right:auto !important; padding-left:var(--gutter) !important; }
+/* The page columns that used to set these inline. */
+.ml-col-980 { max-width:980px;padding-top:50px;padding-right:var(--gutter);padding-bottom:64px; }
+.ml-col-1100 { max-width:1100px;padding-top:56px;padding-right:var(--gutter);padding-bottom:56px; }
+.ml-col-1080 { max-width:1080px;padding-top:36px;padding-right:var(--gutter);padding-bottom:36px; }
+.ml-col-1000 { max-width:1000px;padding-top:50px;padding-right:var(--gutter);padding-bottom:60px; }
 /* Section tabs (sectionTabs): one strip under the header, 44px tabs, the current
    tab underlined in the accent; on a phone it scrolls sideways in place. */
 .ml-tabs { border-bottom:1px solid var(--hairline); background:var(--footer-bg); }
@@ -582,11 +591,12 @@ a { color: inherit; }
 .mlc-body { overflow-x: clip; }
 .ml-mark { display: block; flex: none; }
 /* The 404 and 410 pages (server.js notFoundPage, retiredPage). */
-.ml-gone { max-width: 640px; margin: 0 auto; padding: 96px 26px 80px; text-align: center; }
+/* Error pages (404, 410, 500) read like the rest: left-aligned in the page column, the h1 under the brand. */
+.ml-gone { max-width: 760px; margin-left: max(0px, calc((100% - var(--container)) / 2)); margin-right: auto; padding: 72px var(--gutter) 80px; }
 .ml-gone-code { font-family: var(--font-mono); font-weight: 500; font-size: var(--fs-hero); line-height: 1; letter-spacing: -.03em; color: var(--ink); margin-bottom: 14px; }
 .ml-gone-h1 { font-weight: 800; font-size: var(--fs-2xl); letter-spacing: -.02em; margin: 0 0 10px; color: var(--ink); }
 .ml-gone-p { color: var(--muted); margin: 0 0 28px; font-weight: 300; }
-.ml-gone-acts { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+.ml-gone-acts { display: flex; gap: 10px; flex-wrap: wrap; }
 .ml-gone-more { margin-top: 30px; color: var(--faint); font-size: var(--fs-md); font-family: var(--font-mono); }
 .ml-gone-more a { color: var(--ink); }
 .mlc-nav { border-bottom: 1px solid var(--hairline); background: var(--nav-bg); backdrop-filter: saturate(1.4) blur(14px); -webkit-backdrop-filter: saturate(1.4) blur(14px); position: sticky; top: 0; z-index: 50; }

@@ -1202,7 +1202,7 @@ function* marketPageChainSteps(chainKey, baseUrl, opts = {}) {
   </div>`;
 
   const body = `
-<div style="max-width:1080px;margin:0 auto;padding:36px 24px;">
+<div class="ml-col ml-col-1080">
   <section>${breadcrumbNavFromLd(baseUrl, jsonLd)}${headerHtml}</section>
   <!-- One surface over the sellers: every seller on the rail as one comparable
        row, sortable, searchable and keyboard-navigable. The per-seller facts
@@ -1699,7 +1699,7 @@ function* marketPageAllSteps(baseUrl, { snapshot, leaderboardSnap, economySnap, 
 
   yield;
   const body = `
-<div style="max-width:1080px;margin:0 auto;padding:36px 24px;">
+<div class="ml-col ml-col-1080">
   <section>${breadcrumbNavFromLd(baseUrl, jsonLd)}${headerHtml}</section>
   <section>
     ${hostCardHtml(host)}

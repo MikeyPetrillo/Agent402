@@ -3682,7 +3682,7 @@ export function guidePage(baseUrl, slug, catalog = null) {
   };
 
   const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Guides", "/guides"], [g.title, `/guides/${g.slug}`]]);
-  const body = `<div class="gp-wrap">
+  const body = `<div class="gp-wrap ml-col">
   ${crumbs.nav}
   <h1 title="${esc(g.title)}">${esc(g.title)}</h1>
   <div class="gp-body">

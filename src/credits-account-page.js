@@ -57,7 +57,7 @@ const shell = ({ title, description, body, baseUrl }) => ledgerShell({
 export function creditsAccountPage(baseUrl, { packs = [], payPhrase = "card" } = {}) {
   const listed = JSON.stringify((Array.isArray(packs) ? packs : []).filter((p) => p && typeof p.id === "string" && Number.isFinite(p.usd)).map((p) => ({ id: p.id, usd: p.usd })));
   const body = `
-<div class="wrap">
+<div class="wrap ml-col">
   <section class="hero">
     <div class="eyebrow">Prepaid credits · your balance</div>
     <h1>Your credits <em>balance.</em></h1>
@@ -104,7 +104,7 @@ ${ledgerFooterCompact()}
 /** The page the email's sign-in link opens: one button spends the token (a mail scanner's fetch does not). */
 export function creditsVerifyPage(baseUrl, token) {
   const body = `
-<div class="wrap" style="padding-top:28px;">
+<div class="wrap ml-col" style="padding-top:28px;">
   <div class="status">
     <h2>Sign in to your balance</h2>
     <p>This link works once. Press the button to sign in on this device.</p>
@@ -120,7 +120,7 @@ ${ledgerFooterCompact()}`;
 
 export function creditsNoticePage(baseUrl, title, html) {
   const body = `
-<div class="wrap" style="padding-top:28px;">
+<div class="wrap ml-col" style="padding-top:28px;">
   <div class="status"><h2>${esc(title)}</h2>${html}</div>
 </div>
 ${ledgerFooterCompact()}`;
@@ -129,7 +129,7 @@ ${ledgerFooterCompact()}`;
 
 export function creditsNoticeOffPage(baseUrl, keyId, k) {
   const body = `
-<div class="wrap" style="padding-top:28px;">
+<div class="wrap ml-col" style="padding-top:28px;">
   <div class="status">
     <h2>Stop low-balance emails</h2>
     <p>We email you once each time the balance on key <span style="font-family:var(--font-mono)">${esc(keyId)}</span> drops under ${lowBalanceWords()}. Receipts and sign-in links still arrive.</p>

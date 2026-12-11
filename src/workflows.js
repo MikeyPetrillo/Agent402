@@ -143,7 +143,7 @@ export function workflowsPage(baseUrl, catalog = {}) {
 `;
 
   const body = `
-<div class="wf-wrap">
+<div class="wf-wrap ml-col">
 <section>
 <div class="wf-eyebrow">$ GET /workflows</div>
 <h1 class="wf-h1">Workflows</h1>

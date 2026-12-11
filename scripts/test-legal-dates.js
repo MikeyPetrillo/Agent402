@@ -29,8 +29,8 @@ const PINS = {
   // conformance document reads them too), so that file is hashed with it.
   // Both print the credits figures (src/credits-figures.js), so it is hashed with them.
   // The router ranking paragraph prints routerRankingSentence (src/routing-proof.js over src/route-order.js).
-  "src/terms.js": { date: "2026-12-10", sha: "ee7d6d5b79b06481", with: ["src/refund-terms.js", "src/credits-figures.js", "src/aws-unanswered-copy.js", "src/routing-proof.js", "src/route-order.js"] },
-  "src/privacy.js": { date: "2026-12-10", sha: "6297d0b280cab226", with: ["src/credits-figures.js"] },
+  "src/terms.js": { date: "2026-12-10", sha: "4fee1dc602c91ab7", with: ["src/refund-terms.js", "src/credits-figures.js", "src/aws-unanswered-copy.js", "src/routing-proof.js", "src/route-order.js"] },
+  "src/privacy.js": { date: "2026-12-10", sha: "06b0b334777b956b", with: ["src/credits-figures.js"] },
 };
 let pass = 0, fail = 0;
 const TODAY = new Date().toISOString().slice(0, 10);
@@ -126,6 +126,8 @@ const RENDERED = {
   const mainText = (html, { footer = true } = {}) => {
     const m = /<main[\s\S]*?<\/main>/.exec(String(html));
     let main = m ? m[0] : String(html);
+    // The shell's own trail (added to a page that renders none) and section tabs are chrome too.
+    main = main.replace(/<div class="ml-crumb-auto">[\s\S]*?<\/nav><\/div>/g, "").replace(/<nav class="ml-tabs"[\s\S]*?<\/nav>/g, "");
     if (!footer) main = main.replace(/<footer\b[\s\S]*?<\/footer>/g, "");
     return stripTags(stripScripts(main)).replace(/\s+/g, " ").trim();
   };
@@ -199,7 +201,7 @@ const RENDERED = {
 // already authorized. So the page's source, its sub-processor list and its
 // rendered text are pinned to DPA_DATE: any change fails here until the date
 // moves (after the written request the addendum promises) and the pins with it.
-const DPA_PIN = { date: "2026-11-30", sha: "6c058707d9a47fec", subs: "803808ab1b084421" };
+const DPA_PIN = { date: "2026-11-30", sha: "1234d56330a9e463", subs: "803808ab1b084421" };
 {
   const DPA_DATE_RE = /DPA_DATE = "(\d{4}-\d{2}-\d{2})"/;
   const src = readFileSync(new URL("../src/dpa.js", import.meta.url), "utf8");

@@ -44,7 +44,7 @@ export function quickstartPage(baseUrl) {
 `;
 
   const body = `
-<div class="qs-wrap">
+<div class="qs-wrap ml-col">
 
 <section>
 <div class="qs-eyebrow">$ GET /quickstart</div>

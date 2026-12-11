@@ -59,7 +59,7 @@ const CSS = `
 .sl-body code{font-family:var(--font-mono);font-size:var(--fs-sm)}
 `;
 function shell(baseUrl, path, title, description, h1, inner) {
-  const body = `<div class="sl-wrap">
+  const body = `<div class="sl-wrap ml-col">
 <h1 class="sl-h1">${h1}</h1>
 <p class="sl-updated">Agent402 - last updated ${SPONSORED_TERMS_DATE}.</p>
 <div class="sl-body">

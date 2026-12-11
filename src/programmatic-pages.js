@@ -639,7 +639,7 @@ function shell({ title, description, canonical, baseUrl, body, jsonLd, degraded 
     // the X-Robots-Tag header the route sends with it.
     ...(degraded ? { robots: "noindex, follow" } : {}),
     extraCss: REPORTS_CSS + PROGRAMMATIC_CSS,
-    body: `<div class="wrap">${breadcrumbNavFromLd(baseUrl, jsonLd)}${body}</div>${ledgerFooterCompact()}<script src="/js/report-buy.js"></script><script src="/js/alert-signup.js"></script>`,
+    body: `<div class="wrap ml-col">${breadcrumbNavFromLd(baseUrl, jsonLd)}${body}</div>${ledgerFooterCompact()}<script src="/js/report-buy.js"></script><script src="/js/alert-signup.js"></script>`,
     jsonLd,
   });
 }

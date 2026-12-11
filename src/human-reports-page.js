@@ -155,7 +155,7 @@ export function humanReportsPage(baseUrl) {
   const buyBtn = (kind, key, label) => `<button type="submit" class="btn btn-primary" style="width:100%;justify-content:center;margin-top:12px" data-buy="${esc(kind)}" data-price-for="${esc(kind)}">${esc(label)} <span class="bprice">${usd(R[key].price)}</span></button>`;
   const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Reports", "/reports"]]);
   const body = `
-<div class="wrap">
+<div class="wrap ml-col">
   ${crumbs.nav}
   <div id="checkout-note" hidden class="note" style="margin:0 0 18px;padding:12px 16px;border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card);">
     Checkout canceled, the card was not charged. Pick a report below whenever you are ready. Every price is on its button.
@@ -326,7 +326,7 @@ export function reportDeliveryPage(sessionId, { api = "/api/r/", waitCopy = `Rep
     ? reportDoneHtml(record, { modelNote: REPORT_MODEL_NOTE, codeKinds: CODE_WRITTEN_REPORT_KINDS, monitors: JSON.parse(monitors), origin: baseUrl })
     : null;
   const body = `
-<div class="wrap" style="padding-top:28px;">
+<div class="wrap ml-col" style="padding-top:28px;">
   ${jsonLd ? breadcrumbNavFromLd(baseUrl, jsonLd) : ""}
   <div id="app" data-session="${esc(sessionId)}" data-api="${esc(api)}" data-monitors="${esc(monitors)}" data-model-note="${esc(REPORT_MODEL_NOTE)}" data-code-kinds="${esc(CODE_WRITTEN_REPORT_KINDS.join(","))}"${drawn ? ` data-rendered="1">${drawn}</div>` : `><div class="status">${/^index/.test(robots) ? `<h1>${esc(title)}</h1><p><span class="spin"></span>${esc(waitCopy)}</p>` : `<h2><span class="spin"></span>Preparing your report…</h2><p>${esc(waitCopy)}</p>`}<p id="rv-elapsed" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);"></p></div></div>`}
   ${extraHtml}

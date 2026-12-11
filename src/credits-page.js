@@ -108,7 +108,7 @@ export function creditsPage(baseUrl, salesEnabled = false, catalog = {}, { conne
       MPP, with no account and no balance to top up, or <a href="/reports">buy a finished report by card</a>.</p>
     </div>`;
   const body = `
-<div class="wrap">
+<div class="wrap ml-col">
   <section class="hero">
     <div class="eyebrow">Prepaid credits · ${salesEnabled ? "no wallet" : "issued keys"}</div>
     <h1>${salesEnabled ? `One ${creditsCryptoOn() ? "balance" : "card"}, <em>500+ tools.</em>` : "Prepaid credits, <em>for keys already issued.</em>"}</h1>
@@ -178,7 +178,7 @@ export function dollarRange(ps) {
 
 export function creditsThanksPage(sessionId, baseUrl, { connector = creditsConnectorOn() } = {}) {
   const body = `
-<div class="wrap" style="padding-top:28px;">
+<div class="wrap ml-col" style="padding-top:28px;">
   <div id="app" data-session="${esc(sessionId)}"${connector ? ` data-connector="${esc(baseUrl)}${CREDITS_CONNECTOR_PATH}"` : ""}><div class="status"><h2><span class="spin"></span>Minting your key…</h2><p>One moment.</p></div></div>
 </div>
 ${ledgerFooterCompact()}

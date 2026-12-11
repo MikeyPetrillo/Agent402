@@ -41,7 +41,7 @@ export function contributePage(baseUrl) {
 `;
 
   const body = `
-<div class="ct-wrap">
+<div class="ct-wrap ml-col">
 
 <div class="ct-eyebrow">$ GET /contribute</div>
 <h1 class="ct-title">Contribute to Agent402</h1>

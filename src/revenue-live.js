@@ -2813,7 +2813,7 @@ export function revenuePage(baseUrl, snap) {
     ${secondary ? `<p id="rvThroughput" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);margin:0 0 4px;">${secondary}</p>` : ""}` : "";
 
   const body = `
-  <div style="max-width:1100px;margin:0 auto;padding:56px 30px;">
+  <div class="ml-col ml-col-1100">
     <section data-rv-live="head">
     <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;"><code>$ GET /api/revenue</code></div>
     <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-4xl);line-height:1.05;margin:0 0 8px;color:var(--ink);">Transactions.</h1>

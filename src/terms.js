@@ -171,7 +171,7 @@ sessions and the skill packs built on them. When you use them:</p>
 `;
 
   const body = `
-<div class="tm-wrap">
+<div class="tm-wrap ml-col">
 <section>
 <div class="tm-eyebrow">$ GET /terms</div>
 <h1 class="tm-h1">Terms of Service</h1>

@@ -95,7 +95,7 @@ export function agentcorePage(baseUrl, catalog = {}, { tempo = tempoEnabled(), e
   };
 
   const body = `
-  <div style="max-width:980px;margin:0 auto;padding:50px 30px 64px;">
+  <div class="ml-col ml-col-980">
     ${crumbs.nav}
     <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-4xl);line-height:1.02;margin:0 0 10px;">Agent402 with ${esc(AGENTCORE_NAME)}</h1>
     <p class="ml-mark-notice" style="color:var(--faint);font-size:var(--fs-xs);margin:0 0 18px;max-width:760px;">${esc(AWS_MARK_NOTICE)}</p>

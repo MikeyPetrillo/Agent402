@@ -88,7 +88,7 @@ function page(baseUrl, { path, title, description, h1, crumb, body }) {
   return ledgerShell({
     title, description, canonical, baseUrl, activePath: "__none__", extraCss: CSS,
     jsonLd: [articleLd, crumbs.ld], article: dates,
-    body: `<div class="sl-wrap">${crumbs.nav}<h1>${esc(h1)}</h1>${body}</div>${ledgerFooterCompact()}`,
+    body: `<div class="sl-wrap ml-col">${crumbs.nav}<h1>${esc(h1)}</h1>${body}</div>${ledgerFooterCompact()}`,
   });
 }
 

@@ -245,6 +245,12 @@ token value, so an unstyled control or a bare `<small>` fails as a literal would
 - Eyebrows: `--fs-2xs` mono, uppercase, 0.12em tracking, `--faint`.
 
 ## Layout
+- **One left edge.** At a desktop width every page's h1 starts under the brand mark, the 1180px
+  container's content edge. A page column narrower than the container (legal, guides, blog,
+  reports, quickstart) takes `.ml-col`: it keeps its reading width and starts at that edge; error
+  pages do the same. Two templates sit elsewhere on purpose: the docs layout (its sidebar to the
+  left) and a delivered report (its h1 heads the report's card). `scripts/test-rendered-tokens.js`
+  reads every page's h1 against the brand at 1440 px.
 - Spacing reads the `--sp-*` steps (4 to 80px) and the layout tokens (`--container`,
   `--gutter`, `--measure`, `--section-gap`, the page-head steps); new CSS uses them, never a
   raw step. Container 1180px, 30px gutter (16px on phones). Sections 56px apart. A page module sets the

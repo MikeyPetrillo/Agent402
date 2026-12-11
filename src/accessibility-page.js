@@ -30,7 +30,7 @@ export function accessibilityPage(baseUrl) {
 @media(max-width:600px){.ac-h1{font-family:var(--font-body);font-weight:800;letter-spacing:-.02em;font-size:var(--fs-3xl) !important}}
 `;
   const body = `
-<div class="ac-wrap">
+<div class="ac-wrap ml-col">
 <section>
 <div class="ac-eyebrow">$ GET /accessibility</div>
 <h1 class="ac-h1">Accessibility statement</h1>

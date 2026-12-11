@@ -85,7 +85,7 @@ export function transparencyPage(baseUrl, traffic = null) {
 `;
 
   const body = `
-<div class="tp-wrap">
+<div class="tp-wrap ml-col">
 <section>
 <div class="tp-eyebrow">$ GET /transparency</div>
 <h1 class="tp-h1">Disclosures</h1>

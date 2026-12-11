@@ -166,7 +166,7 @@ export function privacyPage(baseUrl) {
 `;
 
   const body = `
-<div class="pv-wrap">
+<div class="pv-wrap ml-col">
 <section>
 <div class="pv-eyebrow">$ GET /privacy</div>
 <h1 class="pv-h1">Privacy policy</h1>

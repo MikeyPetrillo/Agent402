@@ -408,7 +408,7 @@ export function learnPage(baseUrl, slug) {
   const sections = l.sections.map(([h, blocks]) => `<h2>${esc(h)}</h2>\n${blocks.map(renderBlock).join("\n")}`).join("\n");
   const others = LEARN.filter((x) => x.slug !== l.slug).map((x) => `<a href="/learn/${x.slug}">${esc(x.term)}</a>`).join(" &middot; ");
   const body = `
-  <article style="max-width:1000px;margin:0 auto;padding:50px 30px 60px;">
+  <article class="ml-col ml-col-1000">
     ${crumbs.nav}
     <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-4xl);line-height:1.02;margin:0 0 18px;max-width:860px;">${esc(l.term)}</h1>
     <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--ink);margin:0 0 8px;max-width:780px;">${esc(l.summary)}</p>

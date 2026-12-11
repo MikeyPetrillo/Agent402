@@ -203,7 +203,7 @@ export function x402101Page(baseUrl, { demoTool = null } = {}) {
   const description = "A walkthrough of how an AI agent pays over x402 and MPP: the 402 quote, the payment and the receipt, with a live demo against a real server.";
   const slides = SLIDES.map((s, i) => `
 <section class="s101-slide" id="${esc(s.id)}" data-index="${i}">
-  <div class="s101-in">
+  <div class="s101-in ml-col">
     <div class="s101-kicker">${esc(s.kicker)}</div>
     ${i === 0 ? `<h1 class="s101-h">${s.headline}</h1>` : `<h2 class="s101-h">${s.headline}</h2>`}
     ${resolveRailCountTokens(s.body)}${s.id === "recap" ? recapFigure : ""}

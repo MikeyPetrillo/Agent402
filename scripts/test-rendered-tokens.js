@@ -172,6 +172,17 @@ function audit() {
     }
     if (!colorOk(cs.backgroundColor)) note("background", cs.backgroundColor, el);
   }
+  // One left edge: at a desktop width the page's h1 starts where the header's
+  // brand mark starts (the 1180px container and its gutter), except two
+  // templates of their own: the docs layout (its sidebar sits to the left, on
+  // /docs/* and /docs/webhooks) and a delivered report, whose h1 heads the
+  // report's own card (.report), one position on every report.
+  const h1 = document.querySelector("main h1");
+  const brand = document.querySelector(".mlc-brand");
+  if (h1 && brand && innerWidth >= 1200 && !h1.closest(".ml-docs-main, .ml-wh-grid, .report") && h1.getBoundingClientRect().width > 0) {
+    const dx = Math.round(h1.getBoundingClientRect().left - brand.getBoundingClientRect().left);
+    if (Math.abs(dx) > 2) note("left-edge", `h1 ${dx > 0 ? "+" : ""}${dx}px from the brand`, h1);
+  }
   return { steps: stepPx.length, palette: palette.size, read, problems: [...problems.values()] };
 }
 
@@ -203,7 +214,7 @@ try {
         if (r.steps < 10 || r.palette < 20) { fail(`${path} @${width}: the token sets were not read from the stylesheet (${r.steps} steps, ${r.palette} colors)`); continue; }
         if (r.read < 10) { fail(`${path} @${width}: only ${r.read} text elements read`); continue; }
         pagesRead++; elements += r.read;
-        for (const p of r.problems) fail(`${path} @${width}: ${p.kind} ${p.value} ${p.kind === "serif-size" ? "(the serif is for --fs-4xl and up)" : p.kind === "accent-on-panel" ? "(accent text on a dark panel: use --accent-lit)" : "is not a token value"} (${p.count} element${p.count === 1 ? "" : "s"}, first ${p.first})`);
+        for (const p of r.problems) fail(`${path} @${width}: ${p.kind} ${p.value} ${p.kind === "serif-size" ? "(the serif is for --fs-4xl and up)" : p.kind === "accent-on-panel" ? "(accent text on a dark panel: use --accent-lit)" : p.kind === "left-edge" ? "(an h1 starts at the container's left edge, under the brand)" : "is not a token value"} (${p.count} element${p.count === 1 ? "" : "s"}, first ${p.first})`);
       } catch (e) { fail(`${path} @${width}: ${String(e.message).split("\n")[0].slice(0, 160)}`); }
     }
     console.log(`@${width}: ${pagesRead} of ${PAGES.length} pages read, ${elements} text elements`);
@@ -217,12 +228,14 @@ try {
         // A serif label under 4xl, and accent text on a panel: each must be reported.
         const serif = document.createElement("p"); serif.textContent = "Serif control"; serif.style.cssText = "font-family:var(--font-display);font-size:var(--fs-3xl)"; document.body.appendChild(serif);
         const panel = document.createElement("div"); panel.style.background = "var(--panel)"; const acc = document.createElement("p"); acc.textContent = "Accent control"; acc.style.color = "var(--accent)"; panel.appendChild(acc); document.body.appendChild(panel);
+        const mh = document.createElement("h1"); mh.textContent = "Edge control"; mh.style.cssText = "margin-left:40px;font-size:var(--fs-3xl)"; const mainEl = document.querySelector("main"); if (mainEl) mainEl.prepend(mh);
         const lit = document.createElement("div"); lit.style.background = "var(--panel)"; const ok = document.createElement("p"); ok.textContent = "Lit control"; ok.style.color = "var(--accent-lit)"; lit.appendChild(ok); document.body.appendChild(lit);
         // eslint-disable-next-line no-new-func
         return new Function(`return (${fn})()`)().problems.map((p) => `${p.kind} ${p.value} ${p.first}`);
       }, audit.toString());
       const seen = (control || []).join("; ");
       if (!control || !/size 13\.5px/.test(seen) || !/color rgb\(18, 52, 86\)/.test(seen) || !/background rgb\(254, 220, 186\)/.test(seen)) fail(`control @${width}: a literal size and literal colors set in the page were not reported (${seen || "nothing"})`);
+      else if (width >= 1200 && !/left-edge/.test(seen)) fail(`control @${width}: an h1 moved off the left edge was not reported (${seen})`);
       else if (!/serif-size [^;]*Serif control/.test(seen) || !/accent-on-panel [^;]*Accent control/.test(seen) || /Lit control/.test(seen)) fail(`control @${width}: a small serif and accent text on a panel were not both reported, or --accent-lit on a panel was (${seen})`);
       else console.log(`ok - control @${width}: a literal size, color and background, a small serif and accent text on a panel are each reported; --accent-lit on a panel is not`);
     } catch (e) { fail(`control @${width}: ${String(e.message).split("\n")[0].slice(0, 160)}`); }
