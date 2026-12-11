@@ -106,12 +106,12 @@ export function operatorWishesPage(baseUrl, aggregate) {
 .ow-sub{color:var(--muted);margin:0 0 22px;font-size:var(--fs-md);line-height:1.55}
 .ow-sub a{color:var(--accent);text-decoration:none}
 .ow-sub a:hover{text-decoration:underline}
-.ow-sub code{font-family:var(--font-mono);font-size:var(--fs-xs);background:var(--panel);color:var(--on-panel);padding:2px 7px;border:1px solid var(--hairline)}
+.ow-sub code{font-family:var(--font-mono);font-size:var(--fs-xs);background:var(--panel);color:var(--on-panel);padding:2px 7px;border:1px solid var(--hairline);border-radius:var(--radius);}
 .ow-grid{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));margin:0 0 22px}
-.ow-stat{background:var(--panel);border:1px solid var(--hairline);padding:12px 16px}
+.ow-stat{background:var(--panel);border:1px solid var(--hairline);padding:12px 16px;border-radius:var(--radius);}
 .ow-stat .ow-k{color:var(--on-panel-dim);font-family:var(--font-mono);font-size:var(--fs-2xs);text-transform:uppercase;letter-spacing:.06em}
 .ow-stat .ow-v{font-family:var(--font-mono);font-size:var(--fs-lg);color:var(--on-panel);margin-top:2px}
-.ow-tbl-wrap{background:var(--panel);border:1px solid var(--hairline);overflow:hidden}
+.ow-tbl-wrap{background:var(--panel);border:1px solid var(--hairline);overflow:hidden;border-radius:var(--radius);}
 table{width:100%;border-collapse:collapse}
 th{text-align:left;color:var(--on-panel-dim);font-weight:500;font-family:var(--font-mono);font-size:var(--fs-2xs);text-transform:uppercase;letter-spacing:.04em;padding:10px 14px;border-bottom:1px solid var(--panel-rule);background:var(--ink-panel)}
 td{padding:10px 14px;border-bottom:1px solid var(--panel-rule);vertical-align:top;font-size:var(--fs-sm);color:var(--on-panel)}

@@ -274,8 +274,8 @@ function checkControlsAndFocus() {
   // Cards: a surface drawn as a card (--card ground, 1px --hairline border) has
   // the 4px radius (DESIGN.md "card"); table parts keep their square edges.
   {
-    const TABLEISH = /\b(table|thead|tbody|tr|td|th|input|select|textarea|option)\b|-(row|cell|tr|td|th)\b/;
-    const isCard = (d) => /background:\s*var\(--card\)/.test(d) && /border:\s*1px solid var\(--hairline\)/.test(d) && !/radius/.test(d);
+    const TABLEISH = /\b(table|thead|tbody|tr|td|th|input|select|textarea|option|code)\b|-(row|cell|tr|td|th)\b/;
+    const isCard = (d) => /background:\s*var\(--(card|panel|card-zebra)\)/.test(d) && /border:\s*1px solid var\(--(hairline|panel-rule)\)/.test(d) && !/radius/.test(d);
     const squareCards = (rel, src) => {
       const out = [];
       for (const m of src.matchAll(/([.#\w][^{}\n`<>"]{0,80})\{([^{}]*)\}/g)) if (isCard(m[2]) && !TABLEISH.test(m[1])) out.push(`${rel}: ${m[1].trim().slice(0, 40)}`);
@@ -293,7 +293,7 @@ function checkControlsAndFocus() {
     const ownButtons = (rel, src) => {
       const out = [];
       const loud = (d) => /font-family:\s*var\(--font-mono\)/.test(d) && (/font-weight:\s*(700|800)/.test(d) || /uppercase/.test(d));
-      for (const m of src.matchAll(/([.#\w][^{}\n`<>"]{0,80})\{([^{}]*)\}/g)) if (/(^|[\s,>.])button\b|btn/.test(m[1]) && loud(m[2])) out.push(`${rel}: ${m[1].trim().slice(0, 40)}`);
+      for (const m of src.matchAll(/([.#\w][^{}\n`<>"]{0,80})\{([^{}]*)\}/g)) if (/(^|[\s,>.])button\b|btn|toggle/.test(m[1]) && loud(m[2])) out.push(`${rel}: ${m[1].trim().slice(0, 40)}`);
       for (const m of src.matchAll(/<button\b[^>]*style="([^"]*)"/g)) if (loud(m[1])) out.push(`${rel}: <button style>`);
       return out;
     };

@@ -228,7 +228,7 @@ table{border-collapse:collapse;width:100%}
           <a class="btn btn-secondary" href="/tollbooth">Tollbooth a site</a>
         </div>
       </div>
-      <div style="border:1px solid var(--hairline);background:var(--panel);">
+      <div style="border:1px solid var(--hairline);background:var(--panel);border-radius:var(--radius);">
         <div style="padding:12px 18px;border-bottom:1px solid var(--panel-rule-2);font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.08em;color:var(--on-panel-dim);">WHAT IT COSTS YOU</div>
         <table class="ml-kv" style="font-family:var(--font-mono);font-size:var(--fs-sm);"><tbody>${costsHtml}</tbody></table>
         <a href="#earn" style="display:block;padding:12px 18px;border-top:1px solid var(--panel-rule-2);font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent-lit);text-decoration:none;">How we make money ↓</a>

@@ -32,7 +32,7 @@ export function apiExplorerPage(baseUrl) {
 .ae-endpoint.open .ae-ep-body{display:block}
 .ae-section{margin-bottom:12px}
 .ae-section-title{font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);text-transform:uppercase;letter-spacing:.1em;margin-bottom:6px}
-.ae-schema{background:var(--panel);border:1px solid var(--hairline);padding:12px 16px;font-family:var(--font-mono);font-size:var(--fs-xs);line-height:1.6;overflow-x:auto;color:var(--on-panel)}
+.ae-schema{background:var(--panel);border:1px solid var(--hairline);padding:12px 16px;font-family:var(--font-mono);font-size:var(--fs-xs);line-height:1.6;overflow-x:auto;color:var(--on-panel);border-radius:var(--radius);}
 .ae-prop{margin:4px 0}
 .ae-prop-name{color:var(--accent)}
 .ae-prop-type{color:var(--on-panel-dim)}

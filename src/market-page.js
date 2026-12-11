@@ -797,7 +797,7 @@ export function sellerCardHtml(chainKey, seller, sel, activity, stat, payTo, win
       <div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.08em;color:var(--on-panel-dim);">${label}</div>
       <div style="font-size:var(--fs-xl);font-weight:800;color:var(--on-panel-soft);margin-top:2px;font-variant-numeric:tabular-nums;">${value}</div></div>`;
   return `
-  <div id="seller-card" style="background:var(--panel);--accent:var(--accent-lit);border:1px solid var(--hairline);margin:28px 0 0;">
+  <div id="seller-card" style="background:var(--panel);--accent:var(--accent-lit);border:1px solid var(--hairline);margin:28px 0 0;border-radius:var(--radius);">
     <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:14px 16px;border-bottom:1px solid var(--panel-rule-2);">
       <div style="min-width:0;">
         <div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--on-panel-dim);letter-spacing:.08em;">SELLER &middot; ${esc(C.chainName.toUpperCase())}</div>
@@ -1188,7 +1188,7 @@ function* marketPageChainSteps(chainKey, baseUrl, opts = {}) {
       <p style="font-size:var(--fs-base);line-height:1.65;">${sellParagraphHtml(C)}</p>
       ${formHtml}
     </div>
-    <div style="background:var(--panel);border:1px solid var(--hairline);">
+    <div style="background:var(--panel);border:1px solid var(--hairline);border-radius:var(--radius);">
       <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 10px;padding:10px 15px;border-bottom:1px solid var(--panel-rule-2);font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--on-panel-dim);letter-spacing:.06em;"><span>402 challenge · accepts[]</span><span>JSON</span></div>
       ${codeBlock(`{
   <span style="color:var(--on-panel-faint);">"scheme"</span>: "exact",
@@ -1642,7 +1642,7 @@ function* marketPageAllSteps(baseUrl, { snapshot, leaderboardSnap, economySnap, 
   </div>`;
 
   const closingCta = `
-  <div class="ml-cta-panel" style="margin:48px 0 0;background:var(--panel);border:1px solid var(--hairline);padding:40px 36px;position:relative;overflow:hidden;">
+  <div class="ml-cta-panel" style="margin:48px 0 0;background:var(--panel);border:1px solid var(--hairline);padding:40px 36px;position:relative;overflow:hidden;border-radius:var(--radius);">
     <div style="position:relative;">
       <h2 style="font-weight:700;font-size:var(--fs-2xl);letter-spacing:-.02em;margin:0 0 12px;color:var(--on-panel);">Add your API to the index.</h2>
       <p style="font-size:var(--fs-base);line-height:1.6;color:var(--on-panel-muted);margin:0 0 22px;max-width:64ch;">Listing is free, takes no signup and deducts nothing from your price. Serve a 402 and register the origin: the crawler reads it at once and re-probes it ${crawlIntervalLabel()}.</p>

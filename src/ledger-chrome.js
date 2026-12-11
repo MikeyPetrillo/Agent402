@@ -817,7 +817,7 @@ main:focus, main:focus-visible { outline: none !important; }
    codeBlock() renders it: a panel holding one pre block. site-chrome.js adds the
    copy button and the live region that says the copy happened, so with no
    script it is a plain pre block. The right padding keeps the button off the text. */
-.ml-code { position: relative; margin: 0 0 16px; background: var(--panel); border: 1px solid var(--panel-rule); }
+.ml-code { position: relative; margin: 0 0 16px; background: var(--panel); border: 1px solid var(--panel-rule);border-radius:var(--radius); }
 .ml-code > pre { margin: 0; padding: 16px 84px 16px 20px; background: transparent; border: 0; font-family: var(--font-mono); font-size: var(--fs-sm); line-height: 1.6; color: var(--on-panel); white-space: pre; overflow-x: auto; overflow-wrap: normal; word-break: normal; }
 .ml-code > pre code { font: inherit; color: inherit; background: none; border: 0; padding: 0; }
 .ml-code-xs > pre { font-size: var(--fs-xs); }

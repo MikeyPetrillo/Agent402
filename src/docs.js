@@ -295,7 +295,7 @@ export const DOCS_LAYOUT_CSS = `
   .ml-docs-search { margin-bottom:14px; }
   .ml-docs-search input { width:100%;box-sizing:border-box;background:var(--card);border:1px solid var(--control);color:var(--ink);font-family:var(--font-mono);font-size:var(--fs-md);padding:8px 10px;outline:none; }
   .ml-docs-search input:focus { border-color:var(--accent); }
-  .ml-docs-mobile-toggle { display:block;width:100%;box-sizing:border-box;margin-bottom:16px;padding:11px 14px;background:var(--card);border:1px solid var(--ink);color:var(--ink);font-family:var(--font-mono);font-weight:700;font-size:var(--fs-sm);text-align:left;cursor:pointer; }
+  .ml-docs-mobile-toggle { display:block;width:100%;box-sizing:border-box;margin-bottom:16px;padding:11px 14px;background:var(--card);border:1px solid var(--control);border-radius:var(--radius);color:var(--ink);font-family:var(--font-body);font-weight:500;font-size:var(--fs-sm);text-align:left;cursor:pointer; }
   .ml-docs-side.ml-docs-side-open { display:block !important; }
   /* Reference rows: method, path, note. The note is prose in the body face, so it may wrap; at phone width it takes its own line under the path. */
   .ml-ref-row { display:grid;grid-template-columns:60px minmax(0,auto) minmax(0,1fr);gap:4px 14px;padding:12px 18px; }

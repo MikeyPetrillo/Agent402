@@ -19,7 +19,7 @@ export function contributePage(baseUrl) {
 .ct-section p{color:var(--muted);margin:0 0 12px;font-size:var(--fs-base);line-height:1.55}
 .ct-section ul,.ct-section ol{margin:0 0 16px;padding:0 0 0 22px;font-size:var(--fs-base);line-height:1.55;color:var(--muted)}
 .ct-section li{margin-bottom:6px}
-.ct-section li code{font-family:var(--font-mono);background:var(--panel);color:var(--on-panel);padding:2px 7px;font-size:var(--fs-sm);border:1px solid var(--hairline)}
+.ct-section li code{font-family:var(--font-mono);background:var(--panel);color:var(--on-panel);padding:2px 7px;font-size:var(--fs-sm);border:1px solid var(--hairline);border-radius:var(--radius);}
 
 
 .ct-label{display:inline-block;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);margin-bottom:8px}

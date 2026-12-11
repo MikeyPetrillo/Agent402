@@ -42,7 +42,7 @@ const X402_TEST_CSS = `
 .xt-means{padding:10px 0;vertical-align:top;font-size:var(--fs-base);line-height:1.6;color:var(--muted);}
 .xt-links{display:flex;gap:18px;flex-wrap:wrap;margin-bottom:8px;}
 .xt-link{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1px solid var(--ink);padding-bottom:1px;}
-.xt-cta{background:var(--panel);border:1px solid var(--hairline);padding:44px 40px;}
+.xt-cta{background:var(--panel);border:1px solid var(--hairline);padding:44px 40px;border-radius:var(--radius);}
 .xt-cta-h2{font-weight:700;font-size:var(--fs-2xl);line-height:1.05;letter-spacing:-.025em;margin:0 0 14px;color:var(--on-panel);}
 .xt-cta-p{font-size:var(--fs-lg);line-height:1.6;color:var(--on-panel-muted);margin:0 0 24px;max-width:640px;}
 .xt-cta-acts{display:flex;gap:11px;flex-wrap:wrap;}

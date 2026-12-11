@@ -198,7 +198,7 @@ console.log(res.status, res.headers.get("payment-receipt"), await res.json());`;
         <p style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0 0 20px;"><strong style="color:var(--ink);font-weight:700;">Every paid route answers an unpaid request with a 402 naming the price and every way to pay it.</strong> Pay with a stablecoin from a wallet over ${link("/what-is-x402", "x402")} or ${link("/what-is-mpp", "MPP")}${ln ? `, in bitcoin over ${link("#lightning", "Lightning")}` : ""}, with a card where the price allows it, with ${creditsOn ? "a prepaid key" : "a prepaid key bought earlier"}${aws ? `, on your ${link("#aws", "AWS bill")} through AWS Marketplace` : ""}, or with a solved puzzle on the pure-CPU tools. Same URL, same answer, same receipt.</p>
         <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:0;">New to x402 or MPP? ${guideLink(GUIDE_SITE, GUIDE_SITE_NAME)} explains both.</p>
       </div>
-      <div style="border:1px solid var(--hairline);background:var(--panel);">
+      <div style="border:1px solid var(--hairline);background:var(--panel);border-radius:var(--radius);">
         <div style="padding:12px 18px;border-bottom:1px solid var(--panel-rule-2);${mono}font-size:var(--fs-2xs);letter-spacing:.08em;color:var(--on-panel-dim);">ON THIS PAGE</div>
         <nav aria-label="On this page" style="display:flex;flex-direction:column;">${tocHtml}</nav>
       </div>
@@ -383,7 +383,7 @@ ${section("check", `
 `)}
 
 <section style="max-width:1180px;margin:0 auto;padding:56px 30px 56px;">
-  <div class="ml-cta-panel" style="background:var(--panel);border:1px solid var(--hairline);padding:52px 44px;position:relative;overflow:hidden;">
+  <div class="ml-cta-panel" style="background:var(--panel);border:1px solid var(--hairline);padding:52px 44px;position:relative;overflow:hidden;border-radius:var(--radius);">
     <div style="position:relative;">
       ${h2("Make the first call.", true)}
       <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--on-panel-muted);margin:0 0 28px;max-width:540px;">Start on the free tier with no wallet, then fund a key on one chain and the same client pays 500+ tools.</p>

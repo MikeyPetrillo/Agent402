@@ -215,7 +215,7 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
 
   <!-- CTA -->
   <section style="max-width:1180px;margin:0 auto;padding:56px 30px 64px;">
-    <div style="border:1px solid var(--hairline);background:var(--panel);padding:32px 30px;display:flex;align-items:center;justify-content:space-between;gap:24px;flex-wrap:wrap;">
+    <div style="border:1px solid var(--hairline);background:var(--panel);padding:32px 30px;display:flex;align-items:center;justify-content:space-between;gap:24px;flex-wrap:wrap;border-radius:var(--radius);">
       <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-2xl);line-height:1;letter-spacing:-.02em;margin:0;color:var(--on-panel);">Start on the free tier</h2>
       <div style="display:flex;flex-wrap:wrap;gap:11px;">
         <a class="btn btn-secondary on-panel" href="/docs">Quickstart \u2192</a>

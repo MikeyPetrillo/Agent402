@@ -131,7 +131,7 @@ export function solanaSectionHtml(sol) {
     <h2 class="lb-h2" style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0;color:var(--ink);">Solana, ranked by USDC received.</h2>
     <div class="ml-meta" style="margin:10px 0 16px;"><span>${esc(win)} window</span><span>USDC on Solana${notes.length ? `</span><span>${notes.map(esc).join("</span><span>")}` : ""}</span></div>
     <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);max-width:76ch;margin:0 0 26px;">Every inbound USDC transfer into each seller's Solana payTo, read from the chain. Unlike the Base table there is no price match and no per-call ceiling, so a transfer here may be a tool call or any other payment: these are transfers, not calls. A buyer is the wallet whose USDC paid, and transfers a seller sends itself are excluded.</p>
-    <div class="lb-scroll" style="border:1px solid var(--hairline);background:var(--panel);overflow-x:auto;">
+    <div class="lb-scroll" style="border:1px solid var(--hairline);background:var(--panel);overflow-x:auto;border-radius:var(--radius);">
       <div class="lb-head" style="display:grid;grid-template-columns:36px 1fr 100px 80px 64px 78px 64px;gap:12px;padding:12px 18px;min-width:820px;font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.1em;text-transform:uppercase;color:var(--on-panel-faint);border-bottom:1.5px solid var(--panel-rule-2);white-space:nowrap;"><span>#</span><span>seller · payTo</span><span style="text-align:right;">usdc received</span><span style="text-align:right;">transfers</span><span style="text-align:right;">buyers</span><span style="text-align:right;">avg transfer</span><span style="text-align:right;">organic</span></div>
       ${body}
     </div>
@@ -256,7 +256,7 @@ export function ledgerLeaderboardPage(baseUrl, snapshot, { stats, walletAddress,
             <a class="btn btn-secondary ml-cta" href="/marketplace">Browse every seller</a>
           </div>
         </div>
-        <div style="border:1px solid var(--hairline);background:var(--panel);">
+        <div style="border:1px solid var(--hairline);background:var(--panel);border-radius:var(--radius);">
           <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 18px;border-bottom:1px solid var(--panel-rule-2);font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.08em;color:var(--on-panel-dim);">
             <span>SNAPSHOT</span>
             <span style="display:inline-flex;align-items:center;gap:6px;color:var(--accent-lit);"><span style="width:6px;height:6px;border-radius:50%;background:var(--accent-lit);display:inline-block;animation:ml-pulse var(--dur-pulse) ease-in-out infinite;"></span>${cadenceBadge(LEADERBOARD_REFRESH_MS)}</span>
@@ -273,7 +273,7 @@ ${standingBand(standing || {})}
     <div class="ml-meta" style="margin:10px 0 16px;"><span>${esc(windowLabel)} window</span><span>top ${rows.length} of ${fmtNum(boardRows)} ranked rows</span><span>include=external</span></div>
     <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);max-width:76ch;margin:0 0 26px;">Volume alone can be manufactured by paying yourself, so every row also carries distinct paying wallets and an organic ratio of buyers to calls.</p>
     ${hasData ? leaderboardChartHtml(snapshot, walletAddress) : ""}
-    <div class="lb-scroll" style="border:1px solid var(--hairline);background:var(--panel);overflow-x:auto;">
+    <div class="lb-scroll" style="border:1px solid var(--hairline);background:var(--panel);overflow-x:auto;border-radius:var(--radius);">
       <div class="lb-head" style="display:grid;grid-template-columns:36px 1fr 100px 80px 64px 78px 64px;gap:12px;padding:12px 18px;min-width:820px;font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.1em;text-transform:uppercase;color:var(--on-panel-faint);border-bottom:1.5px solid var(--panel-rule-2);white-space:nowrap;"><span>#</span><span>seller · payTo</span><span style="text-align:right;">usdc settled</span><span style="text-align:right;">calls</span><span style="text-align:right;">buyers</span><span style="text-align:right;">avg ticket</span><span style="text-align:right;">organic</span></div>
       <div style="min-width:820px;">${hasData ? tableRows : warmingHtml}</div>
     </div>
@@ -323,7 +323,7 @@ ${solanaSectionHtml(solana)}
   </section>
 
   <section style="max-width:1180px;margin:0 auto;padding:56px 30px 64px;">
-    <div class="ml-cta-panel" style="background:var(--panel);border:1px solid var(--hairline);padding:48px 44px;position:relative;overflow:hidden;">
+    <div class="ml-cta-panel" style="background:var(--panel);border:1px solid var(--hairline);padding:48px 44px;position:relative;overflow:hidden;border-radius:var(--radius);">
       <div style="position:relative;">
         <h2 class="lb-h2" style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 14px;color:var(--on-panel);">Want a row here?</h2>
         <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--on-panel-muted);margin:0 0 26px;max-width:64ch;">Serve x402 challenges, register your origin, and the crawler picks you up on the next pass. Listing is free and nothing is deducted from your price.</p>

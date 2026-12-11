@@ -27,7 +27,7 @@ export function quickstartPage(baseUrl) {
 .qs-label{display:flex;flex-wrap:wrap;column-gap:.6em;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);margin-bottom:8px}
 .qs-label>span{white-space:nowrap}
 .qs-alt{color:var(--muted);font-size:var(--fs-base);line-height:1.55;margin-top:18px}
-.qs-alt code{font-family:var(--font-mono);background:var(--panel);color:var(--on-panel);padding:2px 7px;font-size:var(--fs-sm);border:1px solid var(--hairline)}
+.qs-alt code{font-family:var(--font-mono);background:var(--panel);color:var(--on-panel);padding:2px 7px;font-size:var(--fs-sm);border:1px solid var(--hairline);border-radius:var(--radius);}
 
 .qs-next{margin-top:18px}
 .qs-next-title{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);text-transform:uppercase;letter-spacing:.06em;margin-bottom:8px}

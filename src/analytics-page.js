@@ -52,11 +52,11 @@ const AN_EXTRA_CSS = `
 .an-sub{color:var(--muted);margin:0 0 22px;font-size:var(--fs-base);max-width:680px;line-height:1.55}
 .an-sub b{color:var(--ink);font-weight:600}
 .an-grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));margin:0 0 22px}
-.an-stat{background:var(--panel);border:1px solid var(--hairline);padding:18px}
+.an-stat{background:var(--panel);border:1px solid var(--hairline);padding:18px;border-radius:var(--radius);}
 .an-stat .an-k{color:var(--on-panel-dim);font-family:var(--font-mono);font-size:var(--fs-2xs);text-transform:uppercase;letter-spacing:.06em}
 .an-stat .an-v{font-family:var(--font-mono);font-size:var(--fs-2xl);color:var(--on-panel);margin-top:4px;word-break:break-word}
 .an-stat .an-s{color:var(--on-panel-dim);font-family:var(--font-mono);font-size:var(--fs-xs);margin-top:3px}
-.an-panel{background:var(--panel);border:1px solid var(--hairline);overflow:hidden;margin-bottom:18px}
+.an-panel{background:var(--panel);border:1px solid var(--hairline);overflow:hidden;margin-bottom:18px;border-radius:var(--radius);}
 .an-ph{padding:14px 18px;border-bottom:1px solid var(--panel-rule)}
 .an-ph h2{margin:0;font-size:var(--fs-lg);color:var(--accent);font-family:var(--font-body);font-weight:700}
 .an-ph .an-pn{color:var(--on-panel-dim);font-family:var(--font-mono);font-size:var(--fs-xs);margin-top:2px}
