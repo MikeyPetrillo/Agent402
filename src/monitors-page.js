@@ -141,7 +141,7 @@ const THANKS_CSS = `
 export function monitorThanksPage(sessionId, baseUrl = "https://agent402.tools") {
   const body = `
 <div class="wrap ml-col" style="padding-top:28px;">
-  <div id="app" data-session="${esc(sessionId)}"><div class="status"><h2><span class="spin"></span>Confirming your subscription…</h2><p>One moment.</p></div></div>
+  <div id="app" data-session="${esc(sessionId)}"><div class="status"><h1><span class="spin"></span>Confirming your subscription…</h1><p>One moment.</p></div></div>
   <p class="renew-after">${esc(RENEWAL_TERMS)} ${esc(CANCEL_EFFECT)} <a href="/terms">Terms</a></p>
 </div>
 ${ledgerFooterCompact()}
