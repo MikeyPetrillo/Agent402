@@ -195,6 +195,13 @@ token value, so an unstyled control or a bare `<small>` fails as a literal would
   44px tall. A destination is listed once: Pricing and Status are header links, so no panel
   repeats them. A link off this site carries ` ↗` and `rel="noopener"`; a link on it never
   carries the arrow (`scripts/test-nav-chains.js`).
+- **Trails and tabs follow the sections.** Every trail runs Home / Section / [Category] / Page
+  (`withSectionCrumb`, applied to the visible trail and the BreadcrumbList alike), and a page that
+  renders no trail gets one from the shell. A section with more than one page (Tools, Reports,
+  Marketplace, Sell) shows its own pages as tabs under the header (`sectionTabs`, `.ml-tabs`:
+  44px, the current tab underlined in the accent, a sideways strip on a phone); a tab never
+  leaves its section. Docs has its sidebar instead (`scripts/test-seo-structure.js`,
+  `scripts/test-nav-chains.js`).
 - **Sections own URLs.** `sectionFor(path)` maps a path to Tools, Reports, Marketplace, Sell,
   Docs or Decide (or none: top level). The header lights that section (`aria-current="true"`,
   `"page"` on the index itself) and the tap menu opens its group.
@@ -313,8 +320,8 @@ lower counts; no count may exceed main's copy).
   description), so it never sets a column's width or leaves a short piece alone on a line.
 - **A page's own title is whole**: an h1 wraps with `text-wrap: balance`, never a
   line clamp or an ellipsis; a long catalog name steps down to `--fs-2xl` on a phone.
-  Breadcrumbs (`.ml-crumb`) keep each link whole and drop the current page's name on a
-  phone, where the h1 below repeats it.
+  Breadcrumbs (`.ml-crumb`) keep each link whole; on a phone the trail is one link up,
+  "← Parent" (a 44px target), and the current page's name drops, since the h1 below repeats it.
 - **A label never breaks inside itself**: small mono text, uppercase letter-spaced labels,
   chips, buttons, kickers, stat labels and each link of a link row stay on one line. A run
   of tags is `.ml-meta` (or `sectionMeta([...])`): one `<span>` per tag, wrapping between

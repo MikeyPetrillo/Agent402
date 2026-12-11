@@ -64,7 +64,7 @@ const crumbOf = (html) => ldBlocks(html).find((j) => j["@type"] === "BreadcrumbL
   const catKey = Object.keys(CATEGORIES)[0];
   const catalog = { "POST /api/x": { name: "X", slug: "x", category: catKey, price: "$0.001", description: "x", tags: [] } };
   const catHtml = categoryPage("https://agent402.tools", catalog, catKey);
-  for (const [label, html, n] of [["guide", guideHtml, 3], ["docs page", docHtml, 3], ["category page", catHtml, 3]]) {
+  for (const [label, html, n] of [["guide", guideHtml, 4], ["docs page", docHtml, 3], ["category page", catHtml, 3]]) {
     const b = crumbOf(html);
     ok(b && b.itemListElement.length === n && b.itemListElement.every((it, i) => it.position === i + 1 && /^https:\/\/agent402\.tools\//.test(it.item)), `${label}: BreadcrumbList with ${n} absolute items`);
     ok(ldBlocks(html).every((j) => j["@context"] === "https://schema.org"), `${label}: every JSON-LD block carries @context`);

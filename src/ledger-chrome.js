@@ -485,7 +485,15 @@ ${sepRowCss(".ml-meta", 10, { balance: true })}
 /* The current page's name is one line: a title longer than the row ends in an ellipsis. overflow: clip (not
    hidden) keeps its text on the trail's baseline: a hidden-overflow inline block sits on its bottom edge instead. */
 .ml-crumb-cur { display: inline-block; max-width: 100%; white-space: nowrap; overflow: clip; text-overflow: ellipsis; vertical-align: baseline; }
-@media (max-width: 640px) { .ml-crumb-cur { display: none; } }
+@media (max-width: 640px) {
+  .ml-crumb-cur, .ml-crumb-sep, .ml-crumb-nav a:not(.ml-crumb-up) { display: none; }
+  .ml-crumb-nav a.ml-crumb-up { display: inline-flex; align-items: center; min-height: 44px; }
+  .ml-crumb-nav a.ml-crumb-up::before { content: "\\2190\\00a0"; text-decoration: none; display: inline-block; }
+}
+/* A page that renders no trail of its own gets one from the shell (autoTrail). */
+.ml-crumb-auto { max-width: 1180px; margin: 0 auto; padding: 22px 30px 0; }
+.ml-crumb-auto .ml-crumb-nav { margin: 0; }
+@media (max-width: 600px) { .ml-crumb-auto { padding: 10px 16px 0; } }
 /* The legal pages' date line is a sentence, set in the body face so it wraps as prose. */
 .pv-updated, .tm-updated { font-family: var(--font-body) !important; }
 /* Footer link rows: whole links as inline atoms in a balanced text block, so a row that wraps splits into even
@@ -1416,13 +1424,58 @@ export function analyticsSnippets(baseUrl, canonical) {
 /** The first item of every trail: the home page under its one label. */
 export const HOME_CRUMB = Object.freeze(["Home", "/"]);
 
+// Every trail runs Home / Section / [Category] / Page: a trail whose page sits
+// in a section (sectionFor) and that does not already name the section's index
+// gets it after Home. Applied in both breadcrumbNav and breadcrumbLd, and
+// idempotent, so the visible trail and the BreadcrumbList stay one list.
+const SECTION_CRUMB = { tools: ["Tools", "/tools"], reports: ["Reports", "/reports"], marketplace: ["Marketplace", "/marketplace"], sell: ["Sell", "/sell"], docs: ["Docs", "/docs"], decide: ["Decide", "/decide"] };
+export function withSectionCrumb(crumbs) {
+  const list = Array.isArray(crumbs) ? crumbs : [];
+  if (list.length < 2 || list[0]?.[1] !== "/") return list;
+  const page = String(list[list.length - 1]?.[1] || "");
+  const crumb = SECTION_CRUMB[sectionFor(page)];
+  if (!crumb || page.split(/[?#]/)[0] === crumb[1] || list.some((c) => c?.[1] === crumb[1])) return list;
+  return [list[0], crumb, ...list.slice(1)];
+}
+
+// The shell's trail for a page that renders none (autoTrail): the page's own
+// label from the menus (a panel row, a header word, a section tab, a footer
+// link), else its h1. Built for the page's canonical path only when the request
+// is for that path, so a bearer page (/r/<id>, canonical /reports) gets none.
+const TOP_CRUMB_NAMES = { "/privacy": "Privacy", "/terms": "Terms", "/accessibility": "Accessibility", "/security": "Security", "/trust": "Trust", "/transparency": "Transparency", "/refunds": "Refunds", "/support": "Support", "/scorecard": "Scorecard", "/faq": "FAQ", "/workflows": "Workflows", "/monitors": "Monitors", "/search": "Search", "/crawler": "Our crawler", "/dpa": "Data processing" };
+function crumbNameFor(path) {
+  if (TOP_CRUMB_NAMES[path]) return TOP_CRUMB_NAMES[path];
+  for (const p of Object.values(navPanels())) for (const g of p.cols.flat()) for (const [h, label] of g.rows) if (h === path) return label;
+  for (const it of NAV_ZONES.flat()) if (it.href === path) return it.label;
+  return null;
+}
+function h1Text(html) {
+  const m = /<h1\b[^>]*>([\s\S]*?)<\/h1>/i.exec(String(html || ""));
+  if (!m) return null;
+  const t = m[1].replace(/<[^>]*>/g, "").replace(/&amp;/g, "&").replace(/&#39;|&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&nbsp;|&#160;/g, " ").replace(/\s+/g, " ").trim();
+  return t && t.length <= 80 ? t : null;
+}
+function autoTrail(baseUrl, canonical, content) {
+  if (/aria-label="Breadcrumb"/.test(content)) return null;
+  const path = canonicalPath(canonical, baseUrl);
+  if (!path || path === "/" || !path.startsWith("/")) return null;
+  let req = "";
+  try { req = renderPathStore.getStore() || ""; } catch { /* unit render */ }
+  if (req && req !== path) return null;
+  const name = crumbNameFor(path) || h1Text(content);
+  return name ? [HOME_CRUMB, [name, path]] : null;
+}
+
 /** The visible trail from the same [name, path] pairs breadcrumbLd reads, so
  *  the trail a reader sees and the BreadcrumbList a crawler reads name the
  *  same items in the same order. The last pair is the current page: plain
  *  text, dropped on a phone where the h1 below repeats it. */
 export function breadcrumbNav(crumbs, { style = "" } = {}) {
-  const list = Array.isArray(crumbs) ? crumbs : [];
-  const links = list.slice(0, -1).map(([name, path]) => `<a href="${esc(path)}">${esc(name)}</a>`).join(" / ");
+  const list = withSectionCrumb(crumbs);
+  // On a phone the trail is one link up: the parent (.ml-crumb-up) shows as
+  // "← Parent" with a 44px target; Home and the rest hide with the current page.
+  const up = list.length - 2;
+  const links = list.slice(0, -1).map(([name, path], i) => `<a href="${esc(path)}"${i === up ? ' class="ml-crumb-up"' : ""}>${esc(name)}</a>`).join('<span class="ml-crumb-sep"> / </span>');
   const last = list[list.length - 1];
   // The separator rides inside the current crumb so it drops out with it on a
   // phone. Its leading space is a no-break space: an inline-block strips plain
@@ -1450,7 +1503,7 @@ export function breadcrumbLd(baseUrl, crumbs) {
   return {
     "@context": "https://schema.org",
     "@type": "BreadcrumbList",
-    itemListElement: crumbs.map(([name, path], i) => ({ "@type": "ListItem", position: i + 1, name, item: `${baseUrl}${path}` })),
+    itemListElement: withSectionCrumb(crumbs).map(([name, path], i) => ({ "@type": "ListItem", position: i + 1, name, item: `${baseUrl}${path}` })),
   };
 }
 
@@ -1557,7 +1610,11 @@ export function ledgerShell({ title: rawTitle, description: rawDescription, cano
     .map((j) => (j && typeof j === "object" && Array.isArray(j["@graph"]) ? { ...j, "@graph": j["@graph"].filter((n) => !(n && n["@id"] === orgId)).map(fillArticle) } : fillArticle(j)));
   // `mpp` is the server's MPP switch (mppOffered, src/site-org.js) unless a
   // page passes its own, so the site entity names MPP only where the page may.
-  const allLd = [baseEcosystemLd, siteOrgLd(baseUrl, { mpp }), ...pageLd].filter(Boolean)
+  // A page with no trail of its own: the shell adds one, visible and as data.
+  const trail = minimal || operatorPage ? null : autoTrail(baseUrl, canonical, body);
+  const hasLdTrail = pageLd.some((j) => j && (j["@type"] === "BreadcrumbList" || (Array.isArray(j["@graph"]) && j["@graph"].some((n) => n && n["@type"] === "BreadcrumbList"))));
+  const autoCrumbs = trail && !hasLdTrail ? breadcrumbTrail(baseUrl, trail) : null;
+  const allLd = [baseEcosystemLd, siteOrgLd(baseUrl, { mpp }), ...pageLd, autoCrumbs ? autoCrumbs.ld : null].filter(Boolean)
     .map((j) => (j && typeof j === "object" && !j["@context"] ? { "@context": "https://schema.org", ...j } : j));
   // Every "<" is escaped as \u003c, exactly as jsonScriptTag does and for the
   // same reason: JSON.stringify never escapes it, so a string field carrying
@@ -1610,7 +1667,7 @@ ${analyticsSnippets(baseUrl, canonical)}
 <body class="mlc-body"><!--email_off-->
 <a class="ml-skip" href="#main">Skip to content</a>
 ${minimal ? minimalHeader() : nav(activePath, credits)}
-<main id="main" tabindex="-1">${minimal || operatorPage ? "" : sectionTabs(tabsPath(activePath))}${content}</main>
+<main id="main" tabindex="-1">${minimal || operatorPage ? "" : sectionTabs(tabsPath(activePath))}${autoCrumbs ? `<div class="ml-crumb-auto">${autoCrumbs.nav}</div>` : ""}${content}</main>
 ${afterMain}
 <!--/email_off--></body>
 </html>`;

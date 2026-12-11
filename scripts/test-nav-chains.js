@@ -106,6 +106,18 @@ setNavIndexProvider(null);
   ok(["/docs", "/start", "/pricing", "/", "/decide", "/credits/account"].every((p) => sectionTabs(p) === ""), "no tabs on Docs, Decide or a top-level page");
 }
 
+// Breadcrumbs: a trail names its section after Home (once, idempotent, in the
+// visible trail and the BreadcrumbList alike), and on a phone the parent link
+// is the one shown ("← Parent").
+{
+  const { withSectionCrumb, breadcrumbTrail, HOME_CRUMB } = await import("../src/ledger-chrome.js");
+  const t = withSectionCrumb([HOME_CRUMB, ["Guides", "/guides"], ["A guide", "/guides/a"]]);
+  ok(JSON.stringify(t) === JSON.stringify([HOME_CRUMB, ["Docs", "/docs"], ["Guides", "/guides"], ["A guide", "/guides/a"]]) && JSON.stringify(withSectionCrumb(t)) === JSON.stringify(t), "a guide's trail gains Docs after Home, once");
+  ok(JSON.stringify(withSectionCrumb([HOME_CRUMB, ["Pricing", "/pricing"]])) === JSON.stringify([HOME_CRUMB, ["Pricing", "/pricing"]]) && withSectionCrumb([HOME_CRUMB, ["Tools", "/tools"]]).length === 2, "control: a top-level page and a section index keep their trail");
+  const tr = breadcrumbTrail("https://x", [HOME_CRUMB, ["Hash", "/tools/hash"]]);
+  ok(tr.ld.itemListElement.map((e) => e.name).join("/") === "Home/Tools/Hash" && /<a href="\/tools" class="ml-crumb-up">Tools<\/a>/.test(tr.nav) && !/href="\/" class="ml-crumb-up"/.test(tr.nav), "the trail and its BreadcrumbList agree; the parent link is the phone's one link up");
+}
+
 // External links: a link off this site in the menus and the footer carries
 // rel="noopener" and the arrow; a link on this site carries no arrow.
 {

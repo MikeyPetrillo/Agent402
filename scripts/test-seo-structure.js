@@ -31,6 +31,7 @@ import { SEED_TICKERS, SEED_MANAGERS } from "../src/programmatic-seeds.js";
 import { REPO_URL } from "../src/repo-link.js";
 import { siteOrgLd } from "../src/site-org.js";
 import { MCP_REGISTRY_ENTRY_URL } from "../src/org-profiles.js";
+import { sectionFor } from "../src/ledger-chrome.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -75,6 +76,7 @@ const foreignSameAs = (org) => [].concat(org?.sameAs ?? []).filter((u) => !FIRST
 
 // path -> label -> a page that uses it, over every trail read.
 const crumbLabels = new Map();
+const SECTION_INDEX = { tools: "/tools", reports: "/reports", marketplace: "/marketplace", sell: "/sell", docs: "/docs", decide: "/decide" };
 function pageProblems(base, path, html, { selfCanonical = true } = {}) {
   const problems = [];
   const canon = (html.match(/<link rel="canonical" href="([^"]*)"/) || [])[1];
@@ -128,8 +130,14 @@ function pageProblems(base, path, html, { selfCanonical = true } = {}) {
         if (!crumbLabels.get(to).has(name)) crumbLabels.get(to).set(name, path);
       }
       if (ld.length && ld[ld.length - 1][1] !== path) problems.push(`the BreadcrumbList ends at ${ld[ld.length - 1][1]}, not the page`);
+      // 7. a page in a section names the section's index right after Home
+      // (Home / Section / [Category] / Page), unless it is that index.
+      const sec = SECTION_INDEX[sectionFor(path)];
+      if (sec && path !== sec && ld[1]?.[1] !== sec) problems.push(`the trail's parent is ${JSON.stringify(ld[1] || null)}, not its section ${sec}`);
     }
   }
+  // 8. every page but the home page carries a trail.
+  if (path !== "/" && !bls.length && !navs.length) problems.push("no breadcrumb");
   return problems;
 }
 
