@@ -18,6 +18,7 @@ import { readFileSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { waitUntil } from "./lib/wait-until.js";
+import { indexSource } from "./lib/server-source.js";
 process.env.SOLANA_LB_CACHE_FILE = join(mkdtempSync(join(tmpdir(), "heavy-turns-")), "lb.json");
 process.env.SOLANA_LB_RETRY_PAUSE_MS = "0";
 process.env.SOLANA_LB_CONCURRENCY = "1";
@@ -177,9 +178,9 @@ H._setHeavyPollForTest(2);
 {
   const src = (f) => readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8");
   ok(/runHeavy\("base-board", \(\) => refreshOnceUnleased\(\.\.\.args\)\)/.test(src("leaderboard.js")) && (src("leaderboard.js").match(/await heavyCheckpoint\(\);/g) || []).length === 2, "the Base scan takes its turn and gives way before each log range");
-  ok(/runHeavy\("index-discovery"/.test(src("x402-index.js")) && (src("x402-index.js").match(/await heavyCheckpoint\(\);/g) || []).length >= 2, "the discovery walk takes its turn and gives way before each page");
+  ok(/runHeavy\("index-discovery"/.test(indexSource()) && (indexSource().match(/await heavyCheckpoint\(\);/g) || []).length >= 2, "the discovery walk takes its turn and gives way before each page");
   ok(/holdHeavy\("decide-export", taken\)/.test(src("decide/index-export.js")) && /await heavyCheckpoint\(\)/.test(src("decide/index-export.js")), "the export holds its turn and gives way at its yield points");
-  ok(/await acquireHeavy\("index-persist", PERSIST_HEAVY_WAIT_MS, \{ goOn: true \}\)/.test(src("x402-index.js")) && /runHeavy\("solana-board"/.test(src("solana-leaderboard.js")), "the persist and the Solana scan take their turns");
+  ok(/await acquireHeavy\("index-persist", PERSIST_HEAVY_WAIT_MS, \{ goOn: true \}\)/.test(indexSource()) && /runHeavy\("solana-board"/.test(src("solana-leaderboard.js")), "the persist and the Solana scan take their turns");
 }
 
 console.log(`test-heavy-turns: ${pass} passed, ${fail} failed`);
