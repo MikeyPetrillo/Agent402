@@ -174,10 +174,53 @@ H._setHeavyPollForTest(2);
   mpp.__testReset();
 }
 
+// ---- yield points of one run reached at once share one yield -----------------
+{
+  H._resetHeavyForTest();
+  // The discovery walk's sources run in parallel under one handle; a persist
+  // arrives while they run. Every mark is given back at the end.
+  const walk = H.runHeavy("index-discovery", async () => {
+    const source = async () => { for (let page = 0; page < 6; page++) { await H.heavyCheckpoint({ pollMs: 2 }); await sleep(3); } };
+    await Promise.allSettled([source(), source(), source()]);
+  });
+  await sleep(5);
+  const persist = (async () => { const rel = await H.acquireHeavy("index-persist", 2000, { goOn: true }); await sleep(20); rel?.(); })();
+  await Promise.all([walk, persist]);
+  const st = H.heavyStats();
+  ok(JSON.stringify(st.held) === "{}" && st.waiting === 0, `concurrent yield points under one run leave no mark behind (${JSON.stringify(st)})`);
+  const t0 = Date.now();
+  const got = await H.acquireHeavy("decide-export", 300);
+  ok(!!got && Date.now() - t0 < 100, "and the next kind takes the turn at once");
+  got?.();
+}
+
+// ---- an aborted run stops waiting at its yield point --------------------------
+{
+  H._resetHeavyForTest();
+  const ac = new AbortController();
+  const relOther = H.beginHeavy("index-persist");
+  let waited = -1;
+  const run = H.runHeavy("solana-board", async () => {
+    const w = H.heavyIdle("decide-export", 5000); // a waiter, so the checkpoint yields
+    const t0 = Date.now();
+    setTimeout(() => ac.abort(), 30);
+    await H.heavyCheckpoint({ pollMs: 1000, signal: ac.signal, maxWaitMs: 5000 });
+    waited = Date.now() - t0;
+    return w;
+  }, { waitMs: 0 });
+  relOther();
+  await sleep(50);
+  ok(waited >= 0 && waited < 500, `an aborted run's yield wait ends with its signal, not its poll or bound (${waited} ms)`);
+  await run;
+  await sleep(20);
+  ok(JSON.stringify(H.heavyStats().held) === "{}", `and it holds no mark after it ends (${JSON.stringify(H.heavyStats().held)})`);
+}
+
 // ---- wiring --------------------------------------------------------------------
 {
   const src = (f) => readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8");
-  ok(/runHeavy\("base-board", \(\) => refreshOnceUnleased\(\.\.\.args\)\)/.test(src("leaderboard.js")) && (src("leaderboard.js").match(/await heavyCheckpoint\(\);/g) || []).length === 2, "the Base scan takes its turn and gives way before each log range");
+  ok(/runHeavy\("base-board", \(\) => refreshOnceUnleased\(\.\.\.args\)\)/.test(src("leaderboard.js")) && (src("leaderboard.js").match(/await heavyCheckpoint\(\{ signal \}\);/g) || []).length === 2, "the Base scan takes its turn and gives way before each log range");
+  for (const f of ["solana-leaderboard.js", "mpp-leaderboard.js"]) ok(!/await heavyCheckpoint\(\);/.test(src(f)) && /await heavyCheckpoint\(\{ signal \}\);/.test(src(f)), `${f}: each yield point reads the scan's abort signal`);
   ok(/runHeavy\("index-discovery"/.test(indexSource()) && (indexSource().match(/await heavyCheckpoint\(\);/g) || []).length >= 2, "the discovery walk takes its turn and gives way before each page");
   ok(/holdHeavy\("decide-export", taken\)/.test(src("decide/index-export.js")) && /await heavyCheckpoint\(\)/.test(src("decide/index-export.js")), "the export holds its turn and gives way at its yield points");
   ok(/await acquireHeavy\("index-persist", PERSIST_HEAVY_WAIT_MS, \{ goOn: true \}\)/.test(indexSource()) && /runHeavy\("solana-board"/.test(src("solana-leaderboard.js")), "the persist and the Solana scan take their turns");

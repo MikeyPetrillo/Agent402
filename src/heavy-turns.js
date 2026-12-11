@@ -61,7 +61,17 @@ export function heavyWaitersOtherThan(name) {
  *  ends (so two waiters never both read the turn free); `onTimeout: "take"`
  *  takes it past the bound too (a run that goes on anyway). `out.release`
  *  is the taken mark's release. */
-export async function heavyIdle(name, maxMs, { pollMs = POLL_MS, take = false, onTimeout = "none", out = null } = {}) {
+// A poll's pause, cut short when `signal` aborts.
+function pause(ms, signal) {
+  return new Promise((resolve) => {
+    if (signal?.aborted) return resolve();
+    const t = setTimeout(done, ms);
+    function done() { clearTimeout(t); signal?.removeEventListener?.("abort", done); resolve(); }
+    signal?.addEventListener?.("abort", done, { once: true });
+  });
+}
+
+export async function heavyIdle(name, maxMs, { pollMs = POLL_MS, take = false, onTimeout = "none", out = null, signal = null } = {}) {
   const t0 = Date.now();
   const until = t0 + Math.max(0, Number(maxMs) || 0);
   const ticket = ++ticketSeq;
@@ -69,12 +79,14 @@ export async function heavyIdle(name, maxMs, { pollMs = POLL_MS, take = false, o
   const olderOther = () => { for (const [t, w] of waiters) if (t < ticket && w.name !== name) return true; return false; };
   try {
     while (heavyOthers(name).length || olderOther()) {
+      // An aborted run stops waiting and takes no mark: it is ending.
+      if (signal?.aborted) return false;
       if (Date.now() >= until) {
         stats.timedOut++;
         if (take && onTimeout === "take" && out) out.release = beginHeavy(name);
         return false;
       }
-      await new Promise((r) => setTimeout(r, pollMs));
+      await pause(pollMs, signal);
     }
     if (take && out) out.release = beginHeavy(name);
     return true;
@@ -93,7 +105,7 @@ export async function acquireHeavy(name, maxMs, { goOn = false } = {}) {
 
 /** A mark held for `name` now: `{ name, release() }`; `withHeavy` runs code as its holder. */
 export function holdHeavy(name, rel = beginHeavy(name)) {
-  const h = { name, done: false, rel };
+  const h = { name, done: false, rel, yielding: null };
   h.release = () => { h.done = true; h.rel(); };
   return h;
 }
@@ -110,15 +122,26 @@ export async function runHeavy(name, fn, { waitMs = YIELD_WAIT_MS } = {}) {
 }
 /** A yield point of the run in progress (a no-op outside a heavy run): when
  *  another kind is waiting, give the turn to it and take it back after. */
-export async function heavyCheckpoint({ maxWaitMs = YIELD_WAIT_MS, pollMs = POLL_MS } = {}) {
+//
+// One yield is in flight per handle: yield points of one run reached at once
+// (the discovery walk's sources in parallel) share it, so the run gives back
+// and takes back exactly one mark. `signal` is the run's abort signal: an
+// aborted run stops waiting at once and takes no mark back.
+export async function heavyCheckpoint({ maxWaitMs = YIELD_WAIT_MS, pollMs = POLL_MS, signal = null } = {}) {
   const h = current.getStore();
-  if (!h || h.done || !heavyWaitersOtherThan(h.name)) return false;
+  if (!h || h.done) return false;
+  if (h.yielding) { await h.yielding; return true; }
+  if (!heavyWaitersOtherThan(h.name)) return false;
   stats.yields++;
-  h.rel();
-  const out = { release: null };
-  await heavyIdle(h.name, maxWaitMs, { pollMs, take: true, onTimeout: "take", out });
-  if (h.done) { out.release?.(); return true; } // the run ended while it waited: nothing to hold
-  h.rel = out.release || (() => {});
+  h.yielding = (async () => {
+    h.rel();
+    h.rel = () => {};
+    const out = { release: null };
+    await heavyIdle(h.name, maxWaitMs, { pollMs, take: true, onTimeout: "take", out, signal });
+    if (h.done) { out.release?.(); return; } // the run ended while it waited: nothing to hold
+    h.rel = out.release || (() => {});
+  })();
+  try { await h.yielding; } finally { h.yielding = null; }
   return true;
 }
 
