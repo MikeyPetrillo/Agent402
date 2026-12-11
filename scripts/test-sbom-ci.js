@@ -79,6 +79,7 @@ try {
 // adapters that need an unreleased client): the sibling resolves from its own
 // packed tarball, siblings of siblings likewise, so the SBOM is still written.
 // Fixture packages with no registry dependency, so this runs offline.
+let adapterPkgOf = () => ({});
 {
   const fx = mkdtempSync(join(tmpdir(), "a402-sbom-sib-"));
   try {
@@ -95,6 +96,7 @@ try {
     const lone = mk("a402-sbomfx-lone", "1.0.0");
     const sibs = new Map([["a402-sbomfx-base", base], ["a402-sbomfx-client", client], ["a402-sbomfx-adapter", adapter]]);
     const adapterPkg = JSON.parse(readFileSync(join(adapter, "package.json"), "utf8"));
+    adapterPkgOf = () => adapterPkg;
     const none = unpublishedSiblings(adapterPkg, sibs, () => false).map((x) => `${x.name}@${x.version}`);
     ok(JSON.stringify(none) === JSON.stringify(["a402-sbomfx-client@0.15.0", "a402-sbomfx-base@0.3.0"]), `an unreleased sibling and its own unreleased sibling are both found (${none.join(", ")})`);
     ok(unpublishedSiblings(adapterPkg, sibs, () => true).length === 0, "control: siblings npm holds are left to the registry");
@@ -111,8 +113,15 @@ try {
     const loneLock = lockTextFor(lone, { siblings: sibs, published: () => { throw new Error("no sibling, no read"); } });
     ok(buildSbom(loneLock).metadata.component.name === "a402-sbomfx-lone", "control: a package with no sibling dependency resolves as before, with no npm read for a sibling");
   } finally { rmSync(fx, { recursive: true, force: true }); }
+  // The same sibling rule as the package audit's (scripts/lib/published-packages.js).
+  const { siblingDependencyNames } = await import("./lib/published-packages.js");
+  ok(JSON.stringify(unpublishedSiblings(adapterPkgOf(), new Map([["a402-x", "/nowhere"]]), () => true)) === "[]" && JSON.stringify(siblingDependencyNames({ dependencies: { b: "1" }, peerDependencies: { a: "1" }, devDependencies: { c: "1" } }, new Set(["a", "b", "c"]))) === '["a","b"]', "the sibling rule reads dependencies, peers and optionals, never dev dependencies (the audit's rule)");
   // The release list's siblings are read by name from the tree.
   const real = siblingDirs();
+  // The sbom job installs nothing: the generator imports node built-ins and ./sbom.js only.
+  const genSrc = readFileSync(join(ROOT, "scripts", "sbom-release.js"), "utf8");
+  const genImports = [...genSrc.matchAll(/^import\s[^"']*["']([^"']+)["']/gm)].map((m) => m[1]);
+  ok(genImports.every((i) => i.startsWith("node:") || i === "./sbom.js"), `the generator loads no package (${genImports.join(", ")})`);
   ok(real.get("agent402-client")?.endsWith("/client") && real.size === PACKAGE_DIRS.length, `the published packages are the siblings (${real.size})`);
 }
 

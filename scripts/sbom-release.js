@@ -25,7 +25,17 @@ import { tmpdir } from "node:os";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildSbom } from "./sbom.js";
-import { siblingDependencyNames } from "./lib/published-packages.js";
+// The sbom job installs nothing, so this file imports node built-ins and
+// ./sbom.js only (scripts/test-ci-gating.js): the rule below is the one
+// scripts/lib/published-packages.js siblingDependencyNames applies.
+function siblingDependencyNames(pkg, siblingNames) {
+  const names = new Set();
+  for (const field of ["dependencies", "peerDependencies", "optionalDependencies"]) {
+    const deps = pkg && typeof pkg[field] === "object" && pkg[field] ? pkg[field] : {};
+    for (const n of Object.keys(deps)) if (siblingNames.has(n)) names.add(n);
+  }
+  return [...names].sort();
+}
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
