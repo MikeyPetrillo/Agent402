@@ -67,9 +67,19 @@ MCP:
 - agent402-mcp 0.23.2 builds a Solana payment from the https RPC named in
   `AGENT402_SOLANA_RPC_URL` when it is set, and tries again, up to twice and
   before anything is sent, when Solana's public RPC refuses for rate limit.
+- agent402-mcp 0.23.2 builds a Solana mainnet payment in a listed mint from
+  `POST /api/solana-rpc` when `AGENT402_SOLANA_RPC_URL` is unset, and from
+  Solana's public RPC when the relay cannot answer; `AGENT402_SOLANA_RELAY=off`
+  never uses it.
 - The credits connector's catalog text says how a call is paid from credits
   where it named a wallet payment, and keeps every sentence about what each
   tool does.
+
+Surfaces:
+- `POST /api/solana-rpc` is a free Solana JSON-RPC relay for building an x402
+  payment: it answers `getLatestBlockhash` and `getAccountInfo` for the
+  payment mints our Solana accepts carry, from cache, and refuses every other
+  method, address and option.
 
 Live view:
 - Top sellers rank by dollars, by calls or by distinct payers (each with at

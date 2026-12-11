@@ -634,6 +634,7 @@ import { webBotAuthEnabled, createWebBotAuth } from "./web-bot-auth.js";
 import { configureWalletSignIn, mountWalletSignIn, resolveRouteIdentity, memoryScopeOf } from "./wallet-sign-in.js";
 import { initPostHog, capturePostHogWrongMethod, capturePostHogToolError, capturePostHogToolCall, telemetryKeyOf, capturePostHogDiscovery, capturePostHogPaywall, capturePostHogPowChallenge, capturePostHogSettlement, capturePostHogChargedFailure, capturePostHogSettleFailed, capturePostHogToolGone, toolGoneSourceOf, capturePostHogHumanFunnel, capturePostHogCardFunnel, capturePostHogPayerCheck, setKnownCreditPacks, shutdownPostHog, posthogEnabled } from "./posthog.js";
 import { createPayeeScreenRoute, PAYEE_SCREEN_PATH } from "./payee-screen.js";
+import { createSolanaRelay, solanaRelaySetting, solanaAcceptMints, SOLANA_RPC_RELAY_PATH } from "./solana-rpc-relay.js";
 import { createOnrampSessionRoute, onrampConfig, ONRAMP_SESSION_PATH } from "./onramp-session.js";
 import { notePayerCheck } from "./payer-checks.js";
 import { analyticsPage } from "./analytics-page.js";
@@ -4121,6 +4122,18 @@ const alertPage = (title, body) => ledgerShell({ title: `${title} - Agent402`, d
 // Form inboxes' free routes: a site's form posts, the owner's reads and
 // deletes, and the operator's takedown, hold and export (src/form-inbox-routes.js).
 mountFormInboxRoutes(app, { express, clientIp, operatorAuthed, operatorNotFound, limiter: createRateLimiter("form-inbox-owner", { perMin: 60, perHour: 600 }) });
+// The narrow Solana RPC relay a Solana x402 payment is built from (agent402-mcp):
+// getLatestBlockhash and the listed payment mints only, from cache
+// (src/solana-rpc-relay.js). Registered before the global body parser: it
+// reads its own small body. Off (SOLANA_RPC_RELAY=off, or no keyed RPC): 404.
+const solanaRelaySet = solanaRelaySetting(process.env);
+const solanaRelayLimiter = createRateLimiter("solana-rpc-relay", { perMin: 60, perHour: 1200 });
+const solanaRelay = createSolanaRelay({
+  upstreamUrl: solanaRelaySet.upstreamUrl,
+  mints: solanaRelaySet.on ? await solanaAcceptMints(PAY_NETWORKS.solana).catch(() => []) : [],
+  limit: (req) => solanaRelayLimiter.check(clientIp(req)),
+});
+app.post(SOLANA_RPC_RELAY_PATH, solanaRelay.handler);
 app.post("/api/alerts", express.json({ limit: "4kb" }), async (req, res) => {
   if (limitedWithRetryAfter(res, alertsSignupLimiter.check(clientIp(req)))) return res.status(429).json({ error: "Too many signups from this address. Try again in a few minutes." });
   const b = req.body || {};
@@ -10122,7 +10135,7 @@ app.get("/api/chain", chainIndex);
 let OPENAPI_CACHE = null;
 const openapiDocument = () => {
   if (!OPENAPI_CACHE) {
-    const json = JSON.stringify(openapiSpec(BASE_URL, CATALOG, { jsonBodyLimitOf, ownershipProofs: ownershipProofsServed() }));
+    const json = JSON.stringify(openapiSpec(BASE_URL, CATALOG, { jsonBodyLimitOf, ownershipProofs: ownershipProofsServed(), solanaRelay: solanaRelaySet.on }));
     OPENAPI_CACHE = { json, etag: `"${createHash("sha256").update(json).digest("hex").slice(0, 32)}"` };
   }
   return OPENAPI_CACHE;
