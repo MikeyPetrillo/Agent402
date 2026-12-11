@@ -88,7 +88,13 @@ let outsideRowsBuilt = 0;
 export function _outsideRowsBuiltForTest() { return outsideRowsBuilt; }
 /** A line's digest as a number (48 bits of its SHA-1). */
 export const lineDigest = (line) => createHash("sha1").update(line).digest().readUIntBE(0, 6);
-const originOfSeller = (t) => (typeof t?.seller === "string" ? t.seller.replace(/(?<!\/)\/+$/, "") : "");
+// Its trailing slashes trimmed by a loop (a /\/+$/ replace is quadratic on a run of them).
+const originOfSeller = (t) => {
+  if (typeof t?.seller !== "string") return "";
+  let end = t.seller.length;
+  while (end > 0 && t.seller.charCodeAt(end - 1) === 47) end--;
+  return t.seller.slice(0, end);
+};
 
 /** Rows for every priced local tool, then every routable outside tool.
  *  With `lines`, each entry is `{ id, line, digest }` (the row's NDJSON line
@@ -171,8 +177,10 @@ export function exportModeFor(since, now = Date.now()) {
 let exporting = false;
 // How long an export waits for a running persist, and the retry it names past that.
 export const EXPORT_HEAVY_WAIT_MS = 60_000;
-// Rows between the export's yield points (src/heavy-turns.js heavyCheckpoint).
-const EXPORT_YIELD_ROWS = 2000;
+// Time the export builds rows between its yield points (src/heavy-turns.js
+// heavyCheckpoint): read by the clock, since rows differ widely in cost and an
+// unchanged row (skipped without being built) costs next to nothing.
+export const EXPORT_YIELD_MS = 50;
 const EXPORT_HEAVY_RETRY_S = 60;
 
 /** Express handler for GET /__internal/decide/tools.ndjson */
@@ -228,13 +236,14 @@ export function decideIndexExportHandler({ getCatalog, baseUrl, getNetworks, rem
         await new Promise((r) => { const done = () => { res.off("drain", done); responseOff(res, "close", done); res.off("error", done); r(); }; res.once("drain", done); responseOnce(res, "close", done); res.once("error", done); });
         return !res.destroyed;
       };
-      let open = true, seenEntries = 0;
+      let open = true, sinceYield = performance.now();
       for await (const e of unifiedRows({ catalog: getCatalog(), baseUrl, networks: getNetworks(), remoteExecutable, lines: true, emitted,
         unchanged: mode === "changes" ? (id, d) => held.get(id) === d : null })) {
         if (res.destroyed) { open = false; break; }
-        // A yield point: a persist or a board scan waiting gets the turn.
-        if (++seenEntries % EXPORT_YIELD_ROWS === 0) await heavyCheckpoint();
         if (e.unchanged) continue;
+        // A yield point, after EXPORT_YIELD_MS of rows built: a persist or a
+        // board scan waiting gets the turn.
+        if (performance.now() - sinceYield >= EXPORT_YIELD_MS) { await heavyCheckpoint(); sinceYield = performance.now(); }
         if (next) next.set(e.id, e.digest);
         else { if (held.get(e.id) === e.digest) continue; changed.set(e.id, e.digest); }
         if (!(await send(e.line + "\n"))) { open = false; break; }

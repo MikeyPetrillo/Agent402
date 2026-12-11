@@ -222,6 +222,11 @@ H._setHeavyPollForTest(2);
   ok(/runHeavy\("base-board", \(\) => refreshOnceUnleased\(\.\.\.args\)\)/.test(src("leaderboard.js")) && (src("leaderboard.js").match(/await heavyCheckpoint\(\{ signal \}\);/g) || []).length === 2, "the Base scan takes its turn and gives way before each log range");
   for (const f of ["solana-leaderboard.js", "mpp-leaderboard.js"]) ok(!/await heavyCheckpoint\(\);/.test(src(f)) && /await heavyCheckpoint\(\{ signal \}\);/.test(src(f)), `${f}: each yield point reads the scan's abort signal`);
   ok(/runHeavy\("index-discovery"/.test(indexSource()) && (indexSource().match(/await heavyCheckpoint\(\);/g) || []).length >= 2, "the discovery walk takes its turn and gives way before each page");
+  {
+    const ex = src("decide/index-export.js");
+    const skip = ex.indexOf("if (e.unchanged) continue;"), yieldAt = ex.indexOf("if (performance.now() - sinceYield >= EXPORT_YIELD_MS) { await heavyCheckpoint();");
+    ok(skip > 0 && yieldAt > skip && !/% EXPORT_YIELD_ROWS/.test(ex), "the export gives way by the time spent on rows it built, an unchanged row skipped first");
+  }
   ok(/holdHeavy\("decide-export", taken\)/.test(src("decide/index-export.js")) && /await heavyCheckpoint\(\)/.test(src("decide/index-export.js")), "the export holds its turn and gives way at its yield points");
   ok(/await acquireHeavy\("index-persist", PERSIST_HEAVY_WAIT_MS, \{ goOn: true \}\)/.test(indexSource()) && /runHeavy\("solana-board"/.test(src("solana-leaderboard.js")), "the persist and the Solana scan take their turns");
 }
