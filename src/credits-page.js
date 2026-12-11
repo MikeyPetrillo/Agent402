@@ -179,7 +179,7 @@ export function dollarRange(ps) {
 export function creditsThanksPage(sessionId, baseUrl, { connector = creditsConnectorOn() } = {}) {
   const body = `
 <div class="wrap ml-col" style="padding-top:28px;">
-  <div id="app" data-session="${esc(sessionId)}"${connector ? ` data-connector="${esc(baseUrl)}${CREDITS_CONNECTOR_PATH}"` : ""}><div class="status"><h2><span class="spin"></span>Minting your key…</h2><p>One moment.</p></div></div>
+  <div id="app" data-session="${esc(sessionId)}"${connector ? ` data-connector="${esc(baseUrl)}${CREDITS_CONNECTOR_PATH}"` : ""}><div class="status"><h1><span class="spin"></span>Minting your key…</h1><p>One moment.</p></div></div>
 </div>
 ${ledgerFooterCompact()}
 <script src="/js/credits-thanks.js"></script>`;

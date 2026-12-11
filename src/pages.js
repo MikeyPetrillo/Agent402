@@ -790,7 +790,7 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   .tp-h2 { font-weight:700; font-size:var(--fs-xl); margin:40px 0 10px; letter-spacing:-.01em; }
   .tp-table { border-collapse:collapse; width:100%; font-size:var(--fs-md); }
   .tp-table td, .tp-table th { border:1px solid var(--hairline); padding:10px 12px; text-align:left; vertical-align:top; }
-  .tp-table th { background:var(--card); font-weight:700; }
+  .tp-table th { background:var(--card); }
   .tp-hash { overflow-wrap:anywhere; }
   @media (max-width:600px){ .tp-hash { word-break:break-all; } }
   .tp-tw { overflow-x:auto; }
