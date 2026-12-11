@@ -20,6 +20,7 @@ import { LEGAL_ENTITY_NAME, FORMER_LEGAL_NAME } from "./legal-entity.js";
 import { companyPostalLine } from "./email.js";
 import { OP_SESSION_TTL_MS, opSessionIdleMs, durationWords } from "./operator-session-limits.js";
 import { representativesText, withRepresentativesDate } from "./privacy-representatives.js";
+import { formInboxDpaSubject, formInboxDpaSubjects, formInboxDpaDuration, formInboxDpaRecipient, withFormInboxDate } from "./form-inbox-copy.js";
 
 export const DPA_DATE = "2026-11-30";
 export const DPA_SUBPROCESSOR_REQUEST_DAYS = 30;
@@ -82,12 +83,12 @@ records, logs, rate limits, analytics), we are an independent controller, as the
 <h2>2. The processing</h2>
 <ul>
   <li><b>Subject matter and purpose:</b> computing the answer to each call you make, and keeping it only where
-  the tool's purpose is storage (memory) or you asked to fetch the result later (async jobs and tasks).</li>
+  the tool's purpose is storage (memory) or you asked to fetch the result later (async jobs and tasks).${formInboxDpaSubject()}</li>
   <li><b>Data subjects and categories:</b> whatever people and data you choose to send; the service asks for
-  none. Do not send special category data unless the tool needs it and you have a lawful basis.</li>
+  none. Do not send special category data unless the tool needs it and you have a lawful basis.${formInboxDpaSubjects()}</li>
   <li><b>Duration:</b> in memory for the call, then deleted, except: short caches of identical calls (up to
   one day), memory data until you delete it or its time to live ends, and job and task results
-  for the periods the privacy policy states. Nightly backups are deleted after ${backupKeepDays()} days.</li>
+  for the periods the privacy policy states.${formInboxDpaDuration()} Nightly backups are deleted after ${backupKeepDays()} days.</li>
   <li><b>Instructions:</b> your calls and this addendum are your complete instructions. We process your data
   for no other purpose, never sell it, and never use it to train a model.</li>
 </ul>
@@ -124,7 +125,7 @@ the service for the affected processing.</p>
 their own terms, not as our sub-processors, and this addendum does not cover what they do with it; do not send
 personal data to them under this addendum.</p>
 <ul>
-  <li><b>Outside sellers.</b> A route-and-execute or <code>/api/decide/execute</code> run buys the answer from an
+${formInboxDpaRecipient()}  <li><b>Outside sellers.</b> A route-and-execute or <code>/api/decide/execute</code> run buys the answer from an
   outside seller and sends that seller your inputs, sometimes to more than one seller and sometimes more than
   once (a retry or a fallback), as the <a href="/privacy">privacy policy</a> describes.</li>
   <li><b>Data sources.</b> A lookup sends the value it looks up to the source that answers it: a wallet address
@@ -169,5 +170,5 @@ the competent authority.</p>
 </section>
 </div>
 ${ledgerFooterCompact()}`;
-  return ledgerShell({ title, description, canonical, baseUrl, activePath: "/dpa", extraCss, body: withRepresentativesDate(body), robots: "noindex" });
+  return ledgerShell({ title, description, canonical, baseUrl, activePath: "/dpa", extraCss, body: withFormInboxDate(withRepresentativesDate(body)), robots: "noindex" });
 }

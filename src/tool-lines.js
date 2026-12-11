@@ -432,6 +432,7 @@ export const TOOL_LINES = Object.freeze({
   "chain-erc1155-balance": "How many of one ERC-1155 token id an account holds.",
   "page-change": "Tell whether a public web page changed since you last looked.",
   "policy-alert": "Get a signed POST when a watched policy field on a site changes.",
+  "form-inbox": "A POST address for a static site's form, read back with a private key.",
   "policy-finder": "Find a site's policy pages and read the version current on a date.",
   "email-guard": "Read one email as a triage agent should: observations with evidence, no verdict.",
   "redact-chat": "Mask personal details in a text, then send only that to a chat model.",

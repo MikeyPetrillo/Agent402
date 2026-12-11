@@ -37,6 +37,7 @@ const cashcat = await import("../src/cashcat-accept.js");
 const { contractorReportEnabled } = await import("../src/contractor-report-switch.js");
 const { sponsoredListingsEnabled } = await import("../src/sponsored-switch.js");
 const { burnEnabled } = await import("../src/tools/video-join-kit.js");
+const { formInboxOffered } = await import("../src/form-inbox-copy.js");
 // `offs`: values that leave the switch off (default: unset, empty, off, yes);
 // `also`: settings the switch needs beside it, set for every render.
 const SWITCHED = [
@@ -59,6 +60,8 @@ const SWITCHED = [
   // Sponsored listings (src/sponsored-listing.js): off unless SPONSORED_LISTINGS=on exactly.
   { route: "/sponsored", env: "SPONSORED_LISTINGS", on: "on", fn: sponsoredListingsEnabled, offs: [undefined, "", "off", "yes", "ON"] },
   // Burned-in captions on video-join (src/tools/video-join-kit.js): off unless VIDEO_JOIN_BURN=on.
+  // Form inboxes (src/form-inbox-switch.js): the switch with its key, sold only while credits are on sale.
+  { route: "form-inbox", env: "FORM_INBOX", on: "on", fn: formInboxOffered, also: { FORM_INBOX_KEY: "cd".repeat(32), CREDITS_SALES: "on" }, offs: [undefined, "", "off", "yes", "ON", "closing"] },
   { route: "into the picture", env: "VIDEO_JOIN_BURN", on: "on", fn: burnEnabled, offs: [undefined, "", "off", "yes"] },
 ];
 

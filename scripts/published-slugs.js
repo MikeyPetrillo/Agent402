@@ -87,6 +87,8 @@ export async function envGatedTools() {
     import("../src/tools/contractor-report-kit.js").then((m) => m.CONTRACTOR_TOOLS),
     // Listed only while the market data key is set (src/coin-alert-switch.js).
     import("../src/tools/coin-alert-kit.js").then((m) => m.COIN_ALERT_TOOLS),
+    // Listed only with FORM_INBOX=on and credits on sale (src/form-inbox-switch.js).
+    import("../src/tools/form-inbox-kit.js").then((m) => m.FORM_INBOX_TOOLS_ALL),
     // Listed only with KALSHI_TOOLS=on (src/kalshi-switch.js).
     import("../src/tools/prediction-market-kit.js").then((m) => m.PREDICTION_MARKET_TOOLS),
     // Listed only when FLIGHT_SELLERS_JSON names sellers; built here with a

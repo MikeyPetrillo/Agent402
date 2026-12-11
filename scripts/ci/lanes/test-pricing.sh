@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (112 scripts, one process each)
+# @step 1: Offline suites (114 scripts, one process each)
 # Moved here from test-unit-a (2026-08-25 rebalance): the pricing lane was
 # one 4.5-minute test; with that test bounded (see countTokensBounded in
 # llm-gateway-kit.js) it had four minutes of headroom.
@@ -87,6 +87,10 @@ t node scripts/test-recall-nomatch.js
 t node scripts/test-contractor-report.js
 # The contractor report switch: off (default) unlisted on every surface, unsold, 503 not-offered with no payment challenge; on, listed and served (offline)
 t node scripts/test-contractor-report-switch.js
+# Form inboxes: refusal lists with controls, sealed bot-check secret, posts, reads, CSV, deletion, takedown, records hold, retention, digest, file store, routes (offline)
+t node scripts/test-form-inbox.js
+# The form inbox switch on booted servers: off unlisted and 503 everywhere; on, its example answers; paid mode takes a credits key only (offline)
+t node scripts/test-form-inbox-switch.js
 # Free email alerts engine: double opt-in, signed links, change-only daily email, caps (offline)
 t node scripts/test-free-alerts.js
 t node scripts/test-free-alert-probes.js

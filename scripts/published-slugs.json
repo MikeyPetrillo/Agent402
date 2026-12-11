@@ -237,6 +237,7 @@
     "forecast-naive",
     "forecast-ses",
     "forecast-skill",
+    "form-inbox",
     "fred-release-calendar",
     "fred-release-observations",
     "fred-search",

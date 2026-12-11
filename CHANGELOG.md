@@ -85,6 +85,18 @@ Site:
 - The footer says analytics are off when the browser sends Global Privacy
   Control, and the playground names a slug it does not know.
 
+### 2026-12-11 (Form inboxes; on a server that sets `FORM_INBOX=on`)
+Tools:
+- On a server that sets `FORM_INBOX=on`, `form-inbox` gives a static site's
+  form a POST address and a private read key, paid from a prepaid credits
+  key: name the fields to keep and the site origins allowed to post; posts
+  are taken for 30 days, each submission is deleted after its retention (30
+  days by default, 1 to 90), submissions are read, filtered and exported as
+  JSON or CSV with the key and deleted one at a time or all at once, and a
+  daily email counts new ones. Fields that ask for passwords, card numbers or
+  government id numbers are refused, and so is a post holding a value shaped
+  as one.
+
 ### 2026-12-11 (Federal contractor report rows; on a server that sets `CONTRACTOR_REPORT=on`)
 Reports:
 - On a server that sets `CONTRACTOR_REPORT=on`, contractor-report lists one

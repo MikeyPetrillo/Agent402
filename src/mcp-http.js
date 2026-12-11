@@ -178,6 +178,7 @@ import { STOCK_SLUGS, stockNotOffered } from "./tools/stock-provider.js";
 import { KALSHI_SLUGS, kalshiNotOffered } from "./kalshi-switch.js";
 import { CONTRACTOR_REPORT_SLUGS } from "./contractor-report-switch.js";
 import { COIN_ALERT_SLUGS } from "./coin-alert-switch.js";
+import { FORM_INBOX_SLUGS } from "./form-inbox-switch.js";
 import {
   FLAGSHIP_SLUGS,
   FLAGSHIP_MCP_NAMES,
@@ -2556,7 +2557,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
           return { content: [{ type: "text", text: `${stockNotOffered().message} (${unlistedStock})` }], isError: true };
         }
         // Same for a Kalshi tool while KALSHI_TOOLS is off (src/kalshi-switch.js).
-        const unlistedKalshi = name === "catalog.call" && !entry && (KALSHI_SLUGS.has(resolvedSlug) || CONTRACTOR_REPORT_SLUGS.has(resolvedSlug) || COIN_ALERT_SLUGS.has(resolvedSlug)) ? resolvedSlug : null;
+        const unlistedKalshi = name === "catalog.call" && !entry && (KALSHI_SLUGS.has(resolvedSlug) || CONTRACTOR_REPORT_SLUGS.has(resolvedSlug) || COIN_ALERT_SLUGS.has(resolvedSlug) || FORM_INBOX_SLUGS.has(resolvedSlug)) ? resolvedSlug : null;
         if (unlistedKalshi) {
           return { content: [{ type: "text", text: `${kalshiNotOffered().message} (${unlistedKalshi})` }], isError: true };
         }

@@ -1,0 +1,759 @@
+// Form inboxes: a place a static site's form posts to, with no server of the
+// site's own. An owner makes one (src/tools/form-inbox-kit.js, paid from a
+// prepaid credits key only) and gets a public POST address for the form and a
+// private read key. Off unless FORM_INBOX=on with FORM_INBOX_KEY
+// (src/form-inbox-switch.js).
+//
+// ROLES. For what a form's visitors submit, the inbox's owner is the
+// controller and we are its processor (/privacy, /terms, /dpa through
+// src/form-inbox-copy.js). So we keep the least that serves the owner:
+//   - a submission is the allowed fields only, as text, and the time it
+//     arrived. No address, no user agent, no cookie, nothing else.
+//   - a visitor's address is read only to bound how often one address posts:
+//     a keyed hash of it (HMAC under a key derived from FORM_INBOX_KEY, the
+//     address folded to its /64 first) lives in this process's rate windows
+//     for at most a day and is never written to a store.
+//   - the owner is the credits key that paid (its id); its email is read from
+//     the credits record when a digest is sent, never copied here.
+//   - an owner's bot-check secret is kept encrypted (AES-256-GCM under a key
+//     derived from FORM_INBOX_KEY), sent only to the bot-check service, and
+//     never logged or returned.
+//
+// RETENTION, enforced by the sweep (leased, every SWEEP_MS):
+//   - a submission is deleted retentionDays after it arrives (default
+//     DEFAULT_RETENTION_DAYS, at most MAX_RETENTION_DAYS, the owner may choose
+//     fewer);
+//   - an inbox takes posts for FORM_INBOX_DAYS after it is made; its record
+//     is deleted once that period and the retention after it have passed;
+//   - an owner deletes one submission or the whole inbox at once
+//     (deleteSubmission, deleteInbox);
+//   - a records hold (operator, a legal request) suspends every deletion of
+//     that inbox until it is released; an owner's delete is then done at release.
+//
+// REFUSED, NEVER STORED (narrow named lists, each with controls in
+// scripts/test-form-inbox.js):
+//   - CREDENTIAL_FIELD_RULES: a field whose name asks for a password, a card
+//     number or code, a government id number, a bank account or a secret key
+//     is refused when the inbox is made (and a field of type "password");
+//   - CREDENTIAL_VALUE_RULES: a posted value shaped as a payment card number
+//     (13 to 19 digits that pass the Luhn check), a US social security number
+//     or a private key block is refused, and nothing of that post is stored.
+//
+// VALUES ARE TEXT. Nothing a visitor sends is run, rendered or fetched: the
+// read answers mark it untrustedContent, the CSV export prefixes a cell that
+// a spreadsheet would read as a formula, and the post answer is fixed text.
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { join } from "node:path";
+import { readdirSync, unlinkSync } from "node:fs";
+import { ensurePrivateDir, privateReadFile, privateWriteAtomic } from "./private-file.js";
+import { dataRoot } from "./data-root.js";
+import { stateDbEnabled, stateDbSchema, stateQuery, records, leased } from "./state-db.js";
+import { limiterKey } from "./rate-limit.js";
+import { contained } from "./contained-turn.js";
+import { formInboxKeyOf, FORM_INBOX_SLUG } from "./form-inbox-switch.js";
+
+export { FORM_INBOX_SLUG };
+/** Days an inbox takes posts: its price covers this period. */
+export const FORM_INBOX_DAYS = 30;
+export const DEFAULT_RETENTION_DAYS = 30;
+export const MAX_RETENTION_DAYS = 90;
+/** Posts one inbox stores in its period, and the bytes it holds at once. */
+export const MAX_POSTS_PER_INBOX = 1000;
+export const MAX_INBOX_BYTES = 2 * 1024 * 1024;
+export const MAX_FIELDS = 20;
+export const DEFAULT_FIELD_CHARS = 1000;
+export const MAX_FIELD_CHARS = 5000;
+export const MAX_ORIGINS = 5;
+export const MAX_CHOICES = 30;
+export const NAME_MAX_CHARS = 80;
+/** One post's body, as the routes read it. */
+export const MAX_POST_BYTES = 64 * 1024;
+/** Per address (its keyed hash) per inbox, and per inbox. */
+export const PER_ADDRESS_PER_MINUTE = 5;
+export const PER_ADDRESS_PER_DAY = 50;
+export const PER_INBOX_PER_MINUTE = 60;
+/** Owner reads per inbox per minute. */
+export const READS_PER_MINUTE = 60;
+export const PAGE_DEFAULT = 100;
+export const PAGE_MAX = 500;
+export const DEFAULT_HONEYPOT = "_hp";
+export const TURNSTILE_TOKEN_FIELD = "cf-turnstile-response";
+export const TURNSTILE_VERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
+export const TURNSTILE_TIMEOUT_MS = 5000;
+/** An inbox made but not yet paid is removed after this. */
+export const PENDING_MS = 10 * 60_000;
+export const SWEEP_MS = 10 * 60_000;
+export const DIGEST_EVERY_MS = 24 * 60 * 60_000;
+export const POST_PATH_PREFIX = "/forms/";
+export const READ_KEY_PREFIX = "fir_";
+const DAY_MS = 86_400_000;
+const ID_RE = /^fi_[0-9a-f]{24}$/;
+const SUB_ID_RE = /^[0-9a-z]{10}[0-9a-f]{12}$/;
+const FIELD_NAME_RE = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
+const READ_KEY_RE = /^fir_[A-Za-z0-9_-]{43}$/;
+export const FIELD_TYPES = Object.freeze(["text", "email", "number", "url", "tel", "choice", "checkbox"]);
+
+const envInt = (name, dflt, env) => { const n = Number(env[name]); return Number.isInteger(n) && n > 0 ? n : dflt; };
+/** The most inboxes this server keeps, and the most one credits key holds. */
+export const formInboxesMax = (env = process.env) => envInt("FORM_INBOX_MAX", 500, env);
+export const formInboxesPerOwner = (env = process.env) => envInt("FORM_INBOX_MAX_PER_OWNER", 20, env);
+const bad = (message, statusCode = 400, extra = {}) => Object.assign(new Error(message), { statusCode, ...extra });
+
+// ---- refusal rules ---------------------------------------------------------
+
+/** The words of a field name: camelCase and every separator split, lowercased. */
+export function nameWords(name) {
+  return String(name ?? "").slice(0, 200).replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+}
+/** Field names that ask for a credential, a payment card or a government id.
+ *  Each rule is a list of word sets: a name matches when its words hold every
+ *  word of one set, or one word equals a single joined form. */
+export const CREDENTIAL_FIELD_RULES = Object.freeze([
+  { what: "a password", any: ["password", "passwd", "pwd", "passcode", "passphrase"] },
+  { what: "a PIN", any: ["pin"] },
+  { what: "a card security code", any: ["cvv", "cvv2", "cvc", "cvc2", "csc"], all: [["security", "code"]] },
+  { what: "a card number", any: ["cardnumber", "ccnumber", "ccnum", "creditcard", "debitcard", "pan"], all: [["card", "number"], ["card", "no"], ["card", "num"], ["credit", "card"], ["debit", "card"], ["cc", "number"], ["cc", "num"]] },
+  { what: "a card expiry", any: ["ccexp"], all: [["card", "expiry"], ["card", "exp"], ["card", "expiration"]] },
+  { what: "a social security number", any: ["ssn"], all: [["social", "security"]] },
+  { what: "a tax or national id number", any: ["itin", "tin", "nino", "sin"], all: [["tax", "id"], ["national", "id"], ["passport", "number"], ["driver", "license"], ["drivers", "license"]] },
+  { what: "a bank account", any: ["iban"], all: [["routing", "number"], ["bank", "account"], ["sort", "code"]] },
+  { what: "a secret key", any: ["apikey", "secretkey", "privatekey", "mnemonic", "otp", "totp", "2fa", "mfa"], all: [["api", "key"], ["secret", "key"], ["private", "key"], ["client", "secret"], ["seed", "phrase"], ["recovery", "phrase"], ["access", "token"], ["auth", "token"], ["one", "time", "code"], ["verification", "code"]] },
+]);
+/** The rule a field name breaks, or null. */
+export function credentialFieldRule(name) {
+  const words = nameWords(name);
+  const set = new Set(words);
+  for (const r of CREDENTIAL_FIELD_RULES) {
+    if ((r.any || []).some((w) => set.has(w))) return r.what;
+    if ((r.all || []).some((ws) => ws.every((w) => set.has(w)))) return r.what;
+  }
+  return null;
+}
+
+const luhn = (digits) => {
+  let sum = 0;
+  for (let i = 0; i < digits.length; i++) {
+    let d = digits.charCodeAt(digits.length - 1 - i) - 48;
+    if (i % 2 === 1) { d *= 2; if (d > 9) d -= 9; }
+    sum += d;
+  }
+  return sum % 10 === 0;
+};
+/** Posted values shaped as a credential. Each test is linear in the value's
+ *  length (values are cut to their field's length first). */
+export const CREDENTIAL_VALUE_RULES = Object.freeze([
+  {
+    what: "a payment card number",
+    test: (v) => {
+      for (const m of v.matchAll(/(?<![0-9])[2-6](?:[ -]?[0-9]){12,18}(?![0-9])/g)) {
+        const digits = m[0].replace(/[^0-9]/g, "");
+        if (digits.length >= 13 && digits.length <= 19 && luhn(digits) && !/^(\d)\1+$/.test(digits)) return true;
+      }
+      return false;
+    },
+  },
+  { what: "a social security number", test: (v) => /(?<![0-9-])(?!000|666|9[0-9]{2})[0-9]{3}-(?!00)[0-9]{2}-(?!0000)[0-9]{4}(?![0-9-])/.test(v) },
+  { what: "a private key", test: (v) => /-----BEGIN [A-Z ]{0,20}PRIVATE KEY-----/.test(v) },
+]);
+/** The rule a posted value breaks, or null. */
+export function credentialValueRule(value) {
+  const v = String(value ?? "");
+  for (const r of CREDENTIAL_VALUE_RULES) if (r.test(v)) return r.what;
+  return null;
+}
+
+// ---- keys ------------------------------------------------------------------
+
+const derived = (label, env = process.env) => {
+  const k = formInboxKeyOf(env);
+  if (!k) throw bad("form inboxes are not configured on this server", 503, { notOffered: true });
+  return createHmac("sha256", k).update(`agent402 form-inbox ${label} v1`).digest();
+};
+/** The owner's bot-check secret, encrypted for storage. */
+export function sealSecret(secret, env = process.env) {
+  const iv = randomBytes(12);
+  const c = createCipheriv("aes-256-gcm", derived("turnstile", env), iv);
+  const ct = Buffer.concat([c.update(String(secret), "utf8"), c.final()]);
+  return { v: 1, iv: iv.toString("base64"), ct: ct.toString("base64"), tag: c.getAuthTag().toString("base64") };
+}
+export function openSecret(sealed, env = process.env) {
+  const d = createDecipheriv("aes-256-gcm", derived("turnstile", env), Buffer.from(sealed.iv, "base64"));
+  d.setAuthTag(Buffer.from(sealed.tag, "base64"));
+  return Buffer.concat([d.update(Buffer.from(sealed.ct, "base64")), d.final()]).toString("utf8");
+}
+/** A visitor's address as the rate windows key it: a keyed hash of its /64, never the address. */
+export function addressHash(ip, env = process.env) {
+  return createHmac("sha256", derived("address", env)).update(limiterKey(String(ip || ""))).digest("hex").slice(0, 32);
+}
+const digestOf = (s) => createHash("sha256").update(String(s)).digest();
+export const newReadKey = () => `${READ_KEY_PREFIX}${randomBytes(32).toString("base64url")}`;
+const newInboxId = () => `fi_${randomBytes(12).toString("hex")}`;
+// A submission id starts with its time in ms, base 36; this process never
+// gives two the same ms, so ids sort in arrival order and a cursor is stable.
+let lastSubMs = 0;
+const newSubId = (t) => { const ms = Math.max(Math.floor(t), lastSubMs + 1); lastSubMs = ms; return `${ms.toString(36).padStart(10, "0")}${randomBytes(6).toString("hex")}`; };
+/** True when `key` is this inbox's read key (compared as digests, in constant time). */
+export function readKeyMatches(inbox, key) {
+  if (!inbox || typeof key !== "string" || !READ_KEY_RE.test(key) || typeof inbox.readKeyDigest !== "string") return false;
+  const want = Buffer.from(inbox.readKeyDigest, "hex");
+  const got = digestOf(key);
+  return want.length === got.length && timingSafeEqual(want, got);
+}
+/** m***@example.com: enough for the owner to know which address, nothing more. */
+export const maskEmail = (email) => { const [u, d] = String(email || "").split("@"); return u && d ? `${u.slice(0, 1)}***@${d}` : null; };
+
+// ---- the inbox spec --------------------------------------------------------
+
+const DOC_ORIGIN = /^https:\/\/(?:[a-z0-9-]+\.)*example\.(?:com|org|net)$/;
+/** An origin from a caller: https only (http only for localhost), no path. */
+export function cleanOrigin(raw) {
+  let u;
+  try { u = new URL(String(raw ?? "").trim()); } catch { return null; }
+  if (u.username || u.password) return null;
+  const local = u.hostname === "localhost" || u.hostname === "127.0.0.1";
+  if (u.protocol !== "https:" && !(u.protocol === "http:" && local)) return null;
+  if ((u.pathname && u.pathname !== "/") || u.search || u.hash) return null;
+  return u.origin;
+}
+
+/** The inbox an input asks for, checked; throws a 400 naming the field. */
+export function parseInboxSpec(input) {
+  const b = input && typeof input === "object" && !Array.isArray(input) ? input : {};
+  const name = typeof b.name === "string" ? b.name.trim().slice(0, NAME_MAX_CHARS + 1) : "";
+  if (name.length > NAME_MAX_CHARS) throw bad(`"name" is longer than ${NAME_MAX_CHARS} characters`);
+  if (!Array.isArray(b.fields) || !b.fields.length) throw bad('"fields" is required: the form fields to keep, each { name, type }');
+  if (b.fields.length > MAX_FIELDS) throw bad(`"fields" holds at most ${MAX_FIELDS} fields`);
+  const fields = [];
+  const seen = new Set();
+  for (const [i, f] of b.fields.entries()) {
+    const at = `fields[${i}]`;
+    if (!f || typeof f !== "object" || Array.isArray(f)) throw bad(`"${at}" must be an object { name, type }`);
+    const fname = typeof f.name === "string" ? f.name.trim() : "";
+    if (!FIELD_NAME_RE.test(fname)) throw bad(`"${at}.name" must start with a letter and hold letters, digits, _ . or - (64 at most)`);
+    if (seen.has(fname.toLowerCase())) throw bad(`"${at}.name" repeats "${fname}"`);
+    seen.add(fname.toLowerCase());
+    if (fname === TURNSTILE_TOKEN_FIELD) throw bad(`"${at}.name" is the bot check's own field`);
+    const type = f.type === undefined ? "text" : f.type;
+    if (type === "password") throw bad(`"${at}": a password field is refused: a form inbox never stores credentials`, 400, { refusedField: fname });
+    if (!FIELD_TYPES.includes(type)) throw bad(`"${at}.type" must be one of ${FIELD_TYPES.join(", ")}`);
+    const rule = credentialFieldRule(fname);
+    if (rule) throw bad(`"${at}.name" ("${fname}") asks for ${rule}: a form inbox never stores credentials, card data or government id numbers`, 400, { refusedField: fname });
+    let maxLength = DEFAULT_FIELD_CHARS;
+    if (f.maxLength !== undefined) {
+      if (!Number.isInteger(f.maxLength) || f.maxLength < 1 || f.maxLength > MAX_FIELD_CHARS) throw bad(`"${at}.maxLength" must be a whole number from 1 to ${MAX_FIELD_CHARS}`);
+      maxLength = f.maxLength;
+    }
+    const out = { name: fname, type, maxLength, required: f.required === true };
+    if (type === "choice") {
+      if (!Array.isArray(f.options) || !f.options.length || f.options.length > MAX_CHOICES || !f.options.every((o) => typeof o === "string" && o.length > 0 && o.length <= 200)) throw bad(`"${at}.options" must list 1 to ${MAX_CHOICES} choices (text, 200 characters at most)`);
+      out.options = [...new Set(f.options)];
+    }
+    fields.push(out);
+  }
+  if (!Array.isArray(b.allowedOrigins) || !b.allowedOrigins.length) throw bad('"allowedOrigins" is required: the site origins whose pages post to the inbox, such as "https://example.com"');
+  if (b.allowedOrigins.length > MAX_ORIGINS) throw bad(`"allowedOrigins" holds at most ${MAX_ORIGINS} origins`);
+  const origins = [];
+  for (const [i, o] of b.allowedOrigins.entries()) {
+    const c = cleanOrigin(o);
+    if (!c) throw bad(`"allowedOrigins[${i}]" must be an https origin with no path (http only for localhost)`);
+    if (!origins.includes(c)) origins.push(c);
+  }
+  let retentionDays = DEFAULT_RETENTION_DAYS;
+  if (b.retentionDays !== undefined) {
+    if (!Number.isInteger(b.retentionDays) || b.retentionDays < 1 || b.retentionDays > MAX_RETENTION_DAYS) throw bad(`"retentionDays" must be a whole number from 1 to ${MAX_RETENTION_DAYS}`);
+    retentionDays = b.retentionDays;
+  }
+  let honeypot = DEFAULT_HONEYPOT;
+  if (b.honeypot !== undefined) {
+    if (typeof b.honeypot !== "string" || (!FIELD_NAME_RE.test(b.honeypot) && b.honeypot !== DEFAULT_HONEYPOT)) throw bad('"honeypot" must be a field name');
+    honeypot = b.honeypot;
+  }
+  if (seen.has(honeypot.toLowerCase())) throw bad('"honeypot" must not be one of the fields kept');
+  let redirect = null;
+  if (b.redirect !== undefined && b.redirect !== null && b.redirect !== "") {
+    let u;
+    try { u = new URL(String(b.redirect)); } catch { throw bad('"redirect" must be a page on one of the allowed origins'); }
+    if (!origins.includes(u.origin) || u.username || u.password || String(b.redirect).length > 2048) throw bad('"redirect" must be a page on one of the allowed origins');
+    redirect = u.href;
+  }
+  let turnstileSecret = null;
+  if (b.turnstileSecret !== undefined && b.turnstileSecret !== null && b.turnstileSecret !== "") {
+    if (typeof b.turnstileSecret !== "string" || !/^[A-Za-z0-9_.-]{20,200}$/.test(b.turnstileSecret)) throw bad('"turnstileSecret" must be the secret key of your Turnstile widget');
+    turnstileSecret = b.turnstileSecret;
+  }
+  const digest = b.digest === undefined ? true : b.digest === true;
+  if (b.digest !== undefined && typeof b.digest !== "boolean") throw bad('"digest" must be true or false');
+  return { name: name || null, fields, allowedOrigins: origins, retentionDays, honeypot, redirect, turnstileSecret, digest };
+}
+/** True for an inbox spec whose every origin is a documentation host: answered in full, nothing stored. */
+export const isDocumentationSpec = (spec) => spec.allowedOrigins.every((o) => DOC_ORIGIN.test(o));
+
+// ---- one post --------------------------------------------------------------
+
+const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,253}\.[^\s@]{2,63}$/;
+const TEL_RE = /^[0-9+().\s-]{3,32}$/;
+/** The fields one post keeps, checked against the inbox's fields; throws a 400 or 422 naming the field. */
+export function checkPost(inbox, body) {
+  const b = body && typeof body === "object" && !Array.isArray(body) ? body : {};
+  const kept = {};
+  for (const f of inbox.fields) {
+    let v = b[f.name];
+    if (Array.isArray(v)) v = v[0];
+    if (v === undefined || v === null || v === "") {
+      if (f.required) throw bad(`"${f.name}" is required`, 400, { field: f.name });
+      continue;
+    }
+    if (typeof v === "number" || typeof v === "boolean") v = String(v);
+    if (typeof v !== "string") throw bad(`"${f.name}" must be text`, 400, { field: f.name });
+    v = v.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "");
+    if (v.length > f.maxLength) throw bad(`"${f.name}" is longer than ${f.maxLength} characters`, 400, { field: f.name });
+    if (f.type === "email" && !EMAIL_RE.test(v)) throw bad(`"${f.name}" must be an email address`, 400, { field: f.name });
+    if (f.type === "number" && !(v.trim() !== "" && Number.isFinite(Number(v)))) throw bad(`"${f.name}" must be a number`, 400, { field: f.name });
+    if (f.type === "url") { let u = null; try { u = new URL(v); } catch { /* below */ } if (!u || (u.protocol !== "https:" && u.protocol !== "http:")) throw bad(`"${f.name}" must be an http or https address`, 400, { field: f.name }); }
+    if (f.type === "tel" && !TEL_RE.test(v)) throw bad(`"${f.name}" must be a phone number`, 400, { field: f.name });
+    if (f.type === "choice" && !f.options.includes(v)) throw bad(`"${f.name}" must be one of the listed choices`, 400, { field: f.name });
+    if (f.type === "checkbox") v = "on";
+    const rule = credentialValueRule(v);
+    if (rule) throw bad(`"${f.name}" holds what looks like ${rule}; this form does not take it and nothing was stored`, 422, { field: f.name, error: "credential_refused" });
+    kept[f.name] = v;
+  }
+  if (!Object.keys(kept).length) throw bad("the post holds none of this form's fields", 400);
+  return kept;
+}
+export const postBytes = (fields) => Buffer.byteLength(JSON.stringify(fields), "utf8");
+
+/** CSV cell: quoted, and a value a spreadsheet would read as a formula is prefixed with '. */
+export function csvCell(v) {
+  let s = String(v ?? "");
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  return `"${s.replace(/"/g, '""')}"`;
+}
+
+// ---- stores ----------------------------------------------------------------
+// Both keep inbox records and, per inbox, its submissions in id order (an id
+// starts with the time it was made, so id order is arrival order).
+
+const INBOX_COLL = "form-inbox";
+const subColl = (id) => `form-inbox-subs:${id}`;
+
+export function createMemoryStore({ dir = null } = {}) {
+  const inboxes = new Map();
+  const subs = new Map(); // id -> array of { id, at, fields }, in id order
+  const file = (id) => join(dir, `${id}.json`);
+  const save = (id) => {
+    if (!dir) return;
+    const rec = inboxes.get(id);
+    if (!rec) { try { unlinkSync(file(id)); } catch { /* gone */ } return; }
+    ensurePrivateDir(dir);
+    privateWriteAtomic(file(id), JSON.stringify({ inbox: rec, subs: subs.get(id) || [] }));
+  };
+  if (dir) {
+    let names = [];
+    try { names = readdirSync(dir); } catch { names = []; }
+    for (const n of names) {
+      const id = n.endsWith(".json") ? n.slice(0, -5) : "";
+      if (!ID_RE.test(id)) continue;
+      try { const d = JSON.parse(privateReadFile(file(id))); if (d?.inbox?.id === id) { inboxes.set(id, d.inbox); subs.set(id, Array.isArray(d.subs) ? d.subs : []); } } catch { /* unreadable: skipped */ }
+    }
+  }
+  return {
+    backend: dir ? "file" : "memory",
+    async getInbox(id) { const r = inboxes.get(id); return r ? structuredClone(r) : null; },
+    async putInbox(rec) { inboxes.set(rec.id, structuredClone(rec)); save(rec.id); return true; },
+    async delInbox(id) { const had = inboxes.delete(id); subs.delete(id); save(id); return had; },
+    async listInboxes() { return [...inboxes.values()].map((r) => structuredClone(r)); },
+    async addSub(id, sub) { const list = subs.get(id) || []; let i = list.length; while (i > 0 && list[i - 1].id > sub.id) i--; list.splice(i, 0, structuredClone(sub)); subs.set(id, list); save(id); return true; },
+    async pageSubs(id, { after = "", limit = PAGE_DEFAULT } = {}) { return (subs.get(id) || []).filter((s) => s.id > after).slice(0, limit).map((s) => structuredClone(s)); },
+    async delSub(id, sid) { const list = subs.get(id) || []; const i = list.findIndex((s) => s.id === sid); if (i < 0) return null; const [gone] = list.splice(i, 1); save(id); return gone; },
+    async pruneSubs(id, before) { const list = subs.get(id) || []; const keep = list.filter((s) => s.at >= before); const gone = list.filter((s) => s.at < before); if (gone.length) { subs.set(id, keep); save(id); } return gone; },
+    async countSubs(id) { return (subs.get(id) || []).length; },
+  };
+}
+
+export function createPgStore() {
+  const RT = () => `${stateDbSchema()}.records`;
+  return {
+    backend: "pg",
+    async getInbox(id) { return ID_RE.test(id) ? records.get(INBOX_COLL, id) : null; },
+    async putInbox(rec) { return records.put(INBOX_COLL, rec.id, rec); },
+    async delInbox(id) {
+      await stateQuery(`DELETE FROM ${RT()} WHERE collection = $1`, [subColl(id)]);
+      return records.del(INBOX_COLL, id);
+    },
+    async listInboxes() { return (await records.list(INBOX_COLL, { limit: 100_000 })).map((x) => x.body).filter(Boolean); },
+    async addSub(id, sub) { return records.put(subColl(id), sub.id, sub); },
+    async pageSubs(id, { after = "", limit = PAGE_DEFAULT } = {}) { return (await records.list(subColl(id), { after, limit })).map((x) => x.body).filter(Boolean); },
+    async delSub(id, sid) {
+      const r = await stateQuery(`DELETE FROM ${RT()} WHERE collection = $1 AND id = $2 RETURNING body`, [subColl(id), sid]);
+      return r.rows[0]?.body || null;
+    },
+    async pruneSubs(id, before) {
+      const r = await stateQuery(`DELETE FROM ${RT()} WHERE collection = $1 AND (body ->> 'at')::bigint < $2 RETURNING body`, [subColl(id), before]);
+      return r.rows.map((x) => x.body);
+    },
+    async countSubs(id) { return records.count(subColl(id)); },
+  };
+}
+
+// ---- the inbox service -----------------------------------------------------
+
+/** A sliding window per key, in this process (one bounded map per limit). */
+function windowLimiter({ max, ms, maxKeys = 50_000, now }) {
+  const m = new Map();
+  return {
+    take(key) {
+      const t = now();
+      let hits = m.get(key);
+      if (!hits) { if (m.size >= maxKeys) m.delete(m.keys().next().value); hits = []; m.set(key, hits); }
+      while (hits.length && hits[0] <= t - ms) hits.shift();
+      if (hits.length >= max) return Math.max(1, Math.ceil((hits[0] + ms - t) / 1000));
+      hits.push(t);
+      return 0;
+    },
+    size: () => m.size,
+    sweep() { const t = now(); for (const [k, hits] of m) { while (hits.length && hits[0] <= t - ms) hits.shift(); if (!hits.length) m.delete(k); } },
+  };
+}
+
+/** The Turnstile verdict for one token: true, false, or throws (could not ask). The visitor's address is never sent. */
+export async function verifyTurnstile({ secret, token, fetchImpl = fetch }) {
+  const body = new URLSearchParams({ secret, response: token });
+  const r = await fetchImpl(TURNSTILE_VERIFY_URL, { method: "POST", body, headers: { "content-type": "application/x-www-form-urlencoded" }, signal: AbortSignal.timeout(TURNSTILE_TIMEOUT_MS), redirect: "error" });
+  if (!r.ok) throw new Error(`bot check answered ${r.status}`);
+  const j = await r.json();
+  return j?.success === true;
+}
+
+export function createFormInboxes({
+  store,
+  now = () => Date.now(),
+  env = process.env,
+  baseUrl = "",
+  ownerEmailOf = async () => null,
+  sendEmail = async () => false,
+  verifyBotCheck = verifyTurnstile,
+  log = console.warn,
+} = {}) {
+  if (!store) throw new Error("createFormInboxes needs a store");
+  const addrMinute = windowLimiter({ max: PER_ADDRESS_PER_MINUTE, ms: 60_000, now });
+  const addrDay = windowLimiter({ max: PER_ADDRESS_PER_DAY, ms: DAY_MS, now });
+  const inboxMinute = windowLimiter({ max: PER_INBOX_PER_MINUTE, ms: 60_000, maxKeys: 10_000, now });
+  const readMinute = windowLimiter({ max: READS_PER_MINUTE, ms: 60_000, maxKeys: 10_000, now });
+  const counts = { posts: 0, refusedCredential: 0, honeypot: 0, botCheckFailed: 0, rateLimited: 0, full: 0 };
+  // One change to an inbox at a time in this process (its counters and its submissions move together).
+  const chains = new Map();
+  const serial = (id, fn) => {
+    const prev = chains.get(id) || Promise.resolve();
+    const next = prev.catch(() => {}).then(fn);
+    const tail = next.catch(() => {});
+    chains.set(id, tail);
+    tail.then(() => { if (chains.get(id) === tail) chains.delete(id); });
+    return next;
+  };
+  const postUrlOf = (id) => `${baseUrl}${POST_PATH_PREFIX}${id}`;
+  const apiUrlOf = (id) => `${baseUrl}/api/form-inbox/${id}`;
+  const postsUntil = (rec) => rec.at + FORM_INBOX_DAYS * DAY_MS;
+  const endsAt = (rec) => postsUntil(rec) + rec.retentionDays * DAY_MS;
+
+  /** What the owner is told about an inbox (never the read key, the secret or the owner's key). */
+  function shown(rec, { count = null } = {}) {
+    return {
+      id: rec.id,
+      name: rec.name,
+      postUrl: postUrlOf(rec.id),
+      fields: rec.fields,
+      allowedOrigins: rec.allowedOrigins,
+      honeypot: rec.honeypot,
+      redirect: rec.redirect,
+      botCheck: rec.turnstile ? "turnstile" : null,
+      digest: rec.digest,
+      retentionDays: rec.retentionDays,
+      acceptsPostsUntil: new Date(postsUntil(rec)).toISOString(),
+      deletedBy: new Date(endsAt(rec)).toISOString(),
+      postsThisPeriod: rec.posts || 0,
+      ...(count === null ? {} : { stored: count }),
+      limits: { postsPerPeriod: MAX_POSTS_PER_INBOX, bytesStored: MAX_INBOX_BYTES, perAddressPerMinute: PER_ADDRESS_PER_MINUTE, perAddressPerDay: PER_ADDRESS_PER_DAY, perInboxPerMinute: PER_INBOX_PER_MINUTE },
+      status: rec.disabled ? "disabled" : now() > postsUntil(rec) ? "closed" : "open",
+      ...(rec.hold ? { recordsHold: true } : {}),
+    };
+  }
+  function howTo(rec, readKey) {
+    const inputs = rec.fields.map((f) => `  <input name="${f.name}"${f.type === "email" ? ' type="email"' : ""}${f.required ? " required" : ""}>`).join("\n");
+    return {
+      read: { method: "GET", url: `${apiUrlOf(rec.id)}/submissions`, header: `Authorization: Bearer ${readKey}`, query: "format=json|csv, since=<ISO time>, field=<name>&equals=<value>, limit (at most 500), cursor" },
+      deleteSubmission: { method: "POST", url: `${apiUrlOf(rec.id)}/submissions/<submission id>/delete`, header: "Authorization: Bearer <readKey>" },
+      deleteInbox: { method: "POST", url: `${apiUrlOf(rec.id)}/delete`, header: "Authorization: Bearer <readKey>" },
+      htmlForm: `<form action="${postUrlOf(rec.id)}" method="POST">\n${inputs}\n  <input name="${rec.honeypot}" style="display:none" tabindex="-1" autocomplete="off">\n  <button type="submit">Send</button>\n</form>`,
+    };
+  }
+
+  /** Make an inbox (pending until its call settles, `settle(true)`), or answer a documentation one. */
+  async function create(input, { owner = null, ownerEmail = null, pending = true } = {}) {
+    const spec = parseInboxSpec(input);
+    const t = now();
+    const id = newInboxId();
+    const readKey = newReadKey();
+    const rec = {
+      v: 1, id, at: t, name: spec.name, fields: spec.fields, allowedOrigins: spec.allowedOrigins,
+      retentionDays: spec.retentionDays, honeypot: spec.honeypot, redirect: spec.redirect, digest: spec.digest,
+      readKeyDigest: digestOf(readKey).toString("hex"), owner, posts: 0, bytes: 0, newSinceDigest: 0, lastDigestAt: t,
+      ...(spec.turnstileSecret ? { turnstile: sealSecret(spec.turnstileSecret, env) } : {}),
+    };
+    const answerOf = (registered) => ({
+      ...shown(rec, { count: 0 }), readKey, ...howTo(rec, readKey),
+      ownerEmail: ownerEmail ? maskEmail(ownerEmail) : null,
+      registered,
+      untrustedContent: true,
+      note: registered
+        ? `Keep readKey secret: it reads, exports and deletes this inbox, and it is shown only now. Posts are taken for ${FORM_INBOX_DAYS} days; each submission is deleted ${spec.retentionDays} days after it arrives, and you can delete one or all of them at any time.`
+        : "example.com is a documentation host: the inbox is answered as a real one would be, and nothing is stored.",
+    });
+    if (isDocumentationSpec(spec)) return { answer: answerOf(false), settle: async () => false };
+    if (!owner) throw bad("A form inbox is paid from a prepaid credits key, whose signed-in email receives the inbox's digest: send the key as Authorization: Bearer <credits key>.", 403, { error: "credits_key_required" });
+    if (!ownerEmail) throw bad("This credits key has no signed-in email on record to send the inbox's digest to; buy or top up credits signed in at /credits/account and use that key.", 403, { error: "owner_email_unproven" });
+    const all = await store.listInboxes();
+    if (all.length >= formInboxesMax(env)) throw bad("This server holds as many form inboxes as it keeps; try again later.", 503, { retryAfterSeconds: 3600 });
+    if (all.filter((r) => r.owner === owner).length >= formInboxesPerOwner(env)) throw bad(`One credits key holds at most ${formInboxesPerOwner(env)} form inboxes; delete one first.`, 409);
+    if (pending) rec.pending = t;
+    await store.putInbox(rec);
+    const settle = (ok) => serial(id, async () => {
+      const cur = await store.getInbox(id);
+      if (!cur || !cur.pending) return false;
+      if (!ok) { await store.delInbox(id); return false; }
+      delete cur.pending;
+      await store.putInbox(cur);
+      return true;
+    });
+    return { answer: answerOf(true), settle };
+  }
+
+  /** The inbox a read key opens, or a throw (404 for an unknown id or a wrong key alike). */
+  async function opened(id, key, { forDelete = false } = {}) {
+    if (!ID_RE.test(String(id))) throw bad("no form inbox with that id and key", 404);
+    const rec = await store.getInbox(id);
+    if (!rec || rec.pending || (rec.deleteRequested && !forDelete) || !readKeyMatches(rec, key)) throw bad("no form inbox with that id and key", 404);
+    // Counted only for the holder of the key, so nobody else can spend an owner's reads.
+    const wait = readMinute.take(id);
+    if (wait) throw bad("Too many reads of this inbox; retry after Retry-After.", 429, { retryAfterSeconds: wait });
+    if (rec.disabled && !forDelete) throw bad("This form inbox was disabled by the operator; you can still delete it.", 410, { error: "inbox_disabled" });
+    return rec;
+  }
+
+  async function info(id, key) {
+    const rec = await opened(id, key);
+    return { ...shown(rec, { count: await store.countSubs(id) }), untrustedContent: true };
+  }
+
+  /** One page of submissions, oldest first, with the filters applied. */
+  async function read(id, key, { since = null, field = null, equals = null, limit = PAGE_DEFAULT, cursor = "" } = {}) {
+    const rec = await opened(id, key);
+    const lim = Math.max(1, Math.min(PAGE_MAX, Number.isInteger(limit) ? limit : PAGE_DEFAULT));
+    let sinceMs = null;
+    if (since !== null && since !== undefined && since !== "") { sinceMs = Date.parse(String(since)); if (!Number.isFinite(sinceMs)) throw bad('"since" must be an ISO date or time'); }
+    if (field !== null && field !== undefined && field !== "" && !rec.fields.some((f) => f.name === field)) throw bad('"field" must be one of this inbox\'s fields');
+    if ((equals !== null && equals !== undefined) && !field) throw bad('"equals" needs "field"');
+    if (cursor && !SUB_ID_RE.test(String(cursor))) throw bad('"cursor" is not one this inbox gave');
+    // Scan in id order from the cursor, filtering, until a page is full or
+    // the inbox ends; bounded by the inbox's own size (MAX_POSTS_PER_INBOX).
+    const out = [];
+    let after = String(cursor || "");
+    let more = false;
+    for (let scanned = 0; scanned <= MAX_POSTS_PER_INBOX * 2;) {
+      const batch = await store.pageSubs(id, { after, limit: PAGE_MAX });
+      if (!batch.length) break;
+      scanned += batch.length;
+      for (const s of batch) {
+        after = s.id;
+        if (sinceMs !== null && s.at < sinceMs) continue;
+        if (field && (equals === null || equals === undefined ? !(field in s.fields) : s.fields[field] !== String(equals))) continue;
+        if (out.length === lim) { more = true; break; }
+        out.push({ id: s.id, at: new Date(s.at).toISOString(), fields: s.fields });
+      }
+      if (more || batch.length < PAGE_MAX) break;
+    }
+    const nextCursor = more ? out[out.length - 1].id : null;
+    return { inbox: rec.id, fields: rec.fields.map((f) => f.name), submissions: out, returned: out.length, complete: !more, truncated: more, nextCursor, untrustedContent: true };
+  }
+
+  function toCsv(page) {
+    const head = ["id", "at", ...page.fields].map(csvCell).join(",");
+    const rows = page.submissions.map((s) => [s.id, s.at, ...page.fields.map((f) => s.fields[f] ?? "")].map(csvCell).join(","));
+    return `${[head, ...rows].join("\r\n")}\r\n`;
+  }
+
+  async function deleteSubmission(id, key, sid) {
+    const rec = await opened(id, key, { forDelete: true });
+    if (!SUB_ID_RE.test(String(sid))) throw bad("no submission with that id", 404);
+    if (rec.hold) throw bad("This inbox is kept under a records hold; nothing in it is deleted until the hold ends.", 409, { error: "records_hold" });
+    return serial(id, async () => {
+      const gone = await store.delSub(id, sid);
+      if (!gone) throw bad("no submission with that id", 404);
+      const cur = await store.getInbox(id);
+      if (cur) { cur.bytes = Math.max(0, (cur.bytes || 0) - postBytes(gone.fields)); await store.putInbox(cur); }
+      return { deleted: true, id: sid };
+    });
+  }
+
+  async function deleteInbox(id, key) {
+    const rec = await opened(id, key, { forDelete: true });
+    return serial(id, async () => {
+      if (rec.hold) {
+        const cur = await store.getInbox(id);
+        if (cur) { cur.deleteRequested = now(); cur.disabled = cur.disabled || "owner-deleted"; await store.putInbox(cur); }
+        return { deleted: false, held: true, note: "This inbox is kept under a records hold: it takes no more posts and is deleted with everything in it when the hold ends." };
+      }
+      await store.delInbox(id);
+      return { deleted: true, id };
+    });
+  }
+
+  /** One post from a form. `origin` the request's Origin, `ip` its client address. */
+  async function post(id, { origin = "", ip = "", body = {} } = {}) {
+    if (!ID_RE.test(String(id))) throw bad("no form inbox at this address", 404);
+    const rec = await store.getInbox(id);
+    if (!rec || rec.pending || rec.deleteRequested) throw bad("no form inbox at this address", 404);
+    if (rec.disabled) throw bad("This form no longer takes posts.", 410, { error: "inbox_disabled" });
+    if (now() > postsUntil(rec)) throw bad("This form no longer takes posts.", 410, { error: "inbox_closed" });
+    if (!rec.allowedOrigins.includes(String(origin))) throw bad("This form takes posts only from its own site.", 403, { error: "origin_not_allowed" });
+    const h = addressHash(ip, env);
+    const wait = addrMinute.take(`${id}|${h}`) || addrDay.take(`${id}|${h}`) || inboxMinute.take(id);
+    if (wait) { counts.rateLimited++; throw bad("Too many posts; retry after Retry-After.", 429, { retryAfterSeconds: wait }); }
+    const b = body && typeof body === "object" && !Array.isArray(body) ? body : {};
+    // A filled honeypot is a bot: answered as a success, nothing stored.
+    const pot = b[rec.honeypot];
+    if (pot !== undefined && pot !== null && pot !== "" && !(Array.isArray(pot) && pot.every((x) => x === ""))) { counts.honeypot++; return { ok: true, stored: false, redirect: rec.redirect }; }
+    let fields;
+    try { fields = checkPost(rec, b); } catch (e) { if (e.error === "credential_refused") counts.refusedCredential++; throw e; }
+    if (rec.turnstile) {
+      const token = typeof b[TURNSTILE_TOKEN_FIELD] === "string" ? b[TURNSTILE_TOKEN_FIELD] : "";
+      if (!token || token.length > 2048) { counts.botCheckFailed++; throw bad("The bot check was not completed; reload the page and try again.", 403, { error: "bot_check_failed" }); }
+      let passed;
+      try { passed = await verifyBotCheck({ secret: openSecret(rec.turnstile, env), token }); } catch { throw bad("The bot check could not be completed right now; try again shortly.", 503, { retryAfterSeconds: 5, error: "bot_check_unavailable" }); }
+      if (!passed) { counts.botCheckFailed++; throw bad("The bot check did not pass; reload the page and try again.", 403, { error: "bot_check_failed" }); }
+    }
+    const size = postBytes(fields);
+    return serial(id, async () => {
+      const cur = await store.getInbox(id);
+      if (!cur || cur.pending || cur.disabled || cur.deleteRequested) throw bad("no form inbox at this address", 404);
+      if ((cur.posts || 0) >= MAX_POSTS_PER_INBOX || (cur.bytes || 0) + size > MAX_INBOX_BYTES) { counts.full++; throw bad("This form is not taking more posts right now.", 429, { retryAfterSeconds: 3600, error: "inbox_full" }); }
+      const t = now();
+      const sub = { id: newSubId(t), at: t, fields };
+      await store.addSub(id, sub);
+      cur.posts = (cur.posts || 0) + 1;
+      cur.bytes = (cur.bytes || 0) + size;
+      cur.newSinceDigest = (cur.newSinceDigest || 0) + 1;
+      await store.putInbox(cur);
+      counts.posts++;
+      return { ok: true, stored: true, redirect: cur.redirect };
+    });
+  }
+
+  // ---- operator ----
+  async function operatorSet(id, change) {
+    if (!ID_RE.test(String(id))) return { status: "unknown" };
+    return serial(id, async () => {
+      const cur = await store.getInbox(id);
+      if (!cur) return { status: "unknown" };
+      const note = typeof change.note === "string" ? change.note.slice(0, 300) : "";
+      if (change.takedown === true) { cur.disabled = "operator"; cur.takedown = { at: now(), note }; }
+      if (change.takedown === false) { delete cur.disabled; delete cur.takedown; }
+      if (change.hold === true) cur.hold = { at: now(), note };
+      if (change.hold === false) delete cur.hold;
+      await store.putInbox(cur);
+      return { status: "ok", id, disabled: Boolean(cur.disabled), hold: Boolean(cur.hold) };
+    });
+  }
+  /** Operator read of one inbox (a legal request): its settings and a page of its submissions. */
+  async function operatorExport(id, { cursor = "", limit = PAGE_MAX } = {}) {
+    const rec = ID_RE.test(String(id)) ? await store.getInbox(id) : null;
+    if (!rec) return null;
+    const subs = await store.pageSubs(id, { after: SUB_ID_RE.test(String(cursor)) ? cursor : "", limit: Math.max(1, Math.min(PAGE_MAX, Number(limit) || PAGE_MAX)) });
+    return { inbox: { ...shown(rec, { count: await store.countSubs(id) }), owner: rec.owner, at: new Date(rec.at).toISOString(), takedown: rec.takedown || null, hold: rec.hold || null }, submissions: subs.map((s) => ({ id: s.id, at: new Date(s.at).toISOString(), fields: s.fields })), nextCursor: subs.length ? subs[subs.length - 1].id : null, untrustedContent: true };
+  }
+  /** Operator deletion of one submission (a visitor's request through us). Refused under a hold. */
+  async function operatorDeleteSubmission(id, sid) {
+    if (!ID_RE.test(String(id)) || !SUB_ID_RE.test(String(sid))) return { status: "unknown" };
+    return serial(id, async () => {
+      const cur = await store.getInbox(id);
+      if (!cur) return { status: "unknown" };
+      if (cur.hold) return { status: "held" };
+      const gone = await store.delSub(id, sid);
+      if (!gone) return { status: "unknown" };
+      cur.bytes = Math.max(0, (cur.bytes || 0) - postBytes(gone.fields));
+      await store.putInbox(cur);
+      return { status: "deleted", id, submission: sid };
+    });
+  }
+  async function status() {
+    const all = await store.listInboxes();
+    const t = now();
+    return {
+      backend: store.backend,
+      inboxes: all.length,
+      open: all.filter((r) => !r.pending && !r.disabled && t <= postsUntil(r)).length,
+      pending: all.filter((r) => r.pending).length,
+      disabled: all.filter((r) => r.disabled).length,
+      held: all.filter((r) => r.hold).length,
+      counts: { ...counts },
+      max: formInboxesMax(env),
+    };
+  }
+
+  // ---- the sweep: retention, pending, owner deletes under a released hold, digests ----
+  async function sweep() {
+    const t = now();
+    const out = { prunedSubmissions: 0, deletedInboxes: 0, droppedPending: 0, digests: 0, digestSkipped: 0 };
+    addrMinute.sweep(); addrDay.sweep(); inboxMinute.sweep(); readMinute.sweep();
+    for (const rec of await store.listInboxes()) {
+      await serial(rec.id, async () => {
+        const cur = await store.getInbox(rec.id);
+        if (!cur) return;
+        if (cur.pending) { if (t - cur.pending >= PENDING_MS) { await store.delInbox(cur.id); out.droppedPending++; } return; }
+        if (cur.hold) return; // a records hold suspends every deletion
+        if (cur.deleteRequested || t >= endsAt(cur)) { await store.delInbox(cur.id); out.deletedInboxes++; return; }
+        const gone = await store.pruneSubs(cur.id, t - cur.retentionDays * DAY_MS);
+        if (gone.length) {
+          out.prunedSubmissions += gone.length;
+          cur.bytes = Math.max(0, (cur.bytes || 0) - gone.reduce((a, s) => a + postBytes(s.fields), 0));
+          await store.putInbox(cur);
+        }
+        if (cur.digest && !cur.disabled && (cur.newSinceDigest || 0) > 0 && t - (cur.lastDigestAt || 0) >= DIGEST_EVERY_MS) {
+          const to = await ownerEmailOf(cur.owner).catch(() => null);
+          const n = cur.newSinceDigest;
+          cur.lastDigestAt = t;
+          cur.newSinceDigest = 0;
+          await store.putInbox(cur);
+          if (!to) { out.digestSkipped++; return; }
+          const label = cur.name ? `"${cur.name}"` : cur.id;
+          // Counts and the read address only: no submitted value leaves this server by email.
+          const text = `Your form inbox ${label} received ${n} new submission${n === 1 ? "" : "s"} since the last notice.\n\nRead them with your read key: GET ${apiUrlOf(cur.id)}/submissions (Authorization: Bearer <readKey>).\nEach submission is deleted ${cur.retentionDays} days after it arrives.\n\nAgent402.tools`;
+          try { await sendEmail({ to, subject: `Form inbox ${cur.name ? cur.name.slice(0, 60) : cur.id}: ${n} new submission${n === 1 ? "" : "s"}`, text, html: `<p>${text.split("\n\n").map((p) => p.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\n/g, "<br>")).join("</p><p>")}</p>` }); out.digests++; } catch { log("[form-inbox] a digest could not be sent"); }
+        }
+      });
+    }
+    return out;
+  }
+
+  return { create, info, read, toCsv, deleteSubmission, deleteInbox, post, operatorSet, operatorExport, operatorDeleteSubmission, status, sweep, shown, _store: store };
+}
+
+let instance = null;
+let deps = {};
+/** server.js hands over what the service reads at run time (base URL, the credits email lookup, mail). */
+export function configureFormInboxes(d = {}) { deps = { ...deps, ...d }; instance = null; }
+function storeFromEnv(env = process.env) {
+  if (stateDbEnabled(env)) return createPgStore();
+  const dir = String(env.FORM_INBOX_DIR || "").trim() || join(dataRoot(env), "form-inbox");
+  return createMemoryStore({ dir });
+}
+export function formInboxes() { return (instance ||= createFormInboxes({ store: deps.store || storeFromEnv(), ...deps })); }
+let timer = null;
+/** Start the sweep (leased, so one replica runs it) while inboxes may hold data. */
+export function startFormInboxSweep({ intervalMs = SWEEP_MS, enabled = true } = {}) {
+  if (!enabled || timer) return false;
+  const turn = leased("form-inbox-sweep", { ttlMs: 5 * 60_000 }, () => formInboxes().sweep());
+  timer = setInterval(contained("form-inbox-sweep", () => turn()), intervalMs);
+  timer.unref?.();
+  return true;
+}
+export function __resetFormInboxesForTest() { if (timer) clearInterval(timer); timer = null; instance = null; deps = {}; }
