@@ -223,5 +223,15 @@ ok(!html.includes("—"), "no em dashes anywhere in the page copy");
 
 function FAQ_TEXT_OF(h) { const i = h.indexOf("What is the settlement floor"); return i < 0 ? "" : h.slice(i, i + 1500); }
 
+// The retry answer matches the buyer: any resend carries the same signed
+// payment (src/x402-buyer.js resends the same credential on an unreadable
+// answer, payment-identifier or not), never a second one.
+{
+  const ld = JSON.parse((html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g) || []).map((b) => b.replace(/<\/?script[^>]*>/g, "")).find((b) => b.includes("FAQPage")) || "{}");
+  const nodes = (ld["@graph"] || [ld]).flatMap((n) => n.mainEntity || []);
+  const a = nodes.find((q) => /charged twice/.test(q.name))?.acceptedAnswer?.text || "";
+  ok(/never signs a second payment/.test(a) && /any resend carries the same signed payment/.test(a) && /settles at most once/.test(a) && !/only when your 402 declares/.test(a), `the /sell retry answer says a resend carries the same payment, never a second one ("${a.slice(0, 120)}")`);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
