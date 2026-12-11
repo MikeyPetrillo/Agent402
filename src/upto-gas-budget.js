@@ -31,6 +31,7 @@
 import { createHash } from "node:crypto";
 import { shared, createMemoryLimits } from "./shared-limits.js";
 import { GAS_SPONSORING_KEYS } from "./upto-gas-sponsoring.js";
+import { NOT_CHARGED } from "./not-charged.js";
 
 export const UPTO_GAS_SPONSOR_DEFAULTS = Object.freeze({ dailyMax: 50 });
 export const UPTO_GAS_SPONSOR_WINDOW_MS = 24 * 3_600_000;
@@ -146,7 +147,7 @@ export function createUptoGasBudget({ max = () => uptoGasSponsorDailyMax(), now 
 const reqOf = (ctx) => ctx?.transportContext?.request?.adapter?.req || null;
 
 /** The refusal a hook guard gives when the verify check below throws. */
-export const UPTO_GAS_CHECK_REFUSAL = Object.freeze({ reason: UPTO_GAS_CHECK_FAILED, message: "The sponsored-approval check could not run for this payment. Nothing was charged; retry shortly, or approve Permit2 from the paying wallet." });
+export const UPTO_GAS_CHECK_REFUSAL = Object.freeze({ reason: UPTO_GAS_CHECK_FAILED, message: `The sponsored-approval check could not run for this payment. ${NOT_CHARGED} Retry shortly, or approve Permit2 from the paying wallet.` });
 
 /**
  * The beforeVerify check (payments.js wraps it in refusingHook). `declared()`
@@ -160,12 +161,12 @@ export function uptoGasVerifyCheck({ budget, declared, responseOnce }) {
     const key = sponsoredApprovalOf(ctx?.paymentPayload);
     if (!key) return undefined;
     if (!declared().includes(key)) {
-      return { abort: true, reason: UPTO_GAS_NOT_OFFERED, message: "This payment asks for its Permit2 approval's gas to be sponsored, which this server does not offer now. Nothing was charged; approve Permit2 from the paying wallet, or pay with the exact scheme." };
+      return { abort: true, reason: UPTO_GAS_NOT_OFFERED, message: `This payment asks for its Permit2 approval's gas to be sponsored, which this server does not offer now. ${NOT_CHARGED} Approve Permit2 from the paying wallet, or pay with the exact scheme.` };
     }
     const id = sponsoredApprovalId(ctx.paymentPayload);
     const a = await budget.admit(id);
     if (!a.ok) {
-      return { abort: true, reason: a.reason, message: "Sponsored Permit2 approvals for today are used up. Nothing was charged; approve Permit2 from the paying wallet, or pay with the exact scheme." };
+      return { abort: true, reason: a.reason, message: `Sponsored Permit2 approvals for today are used up. ${NOT_CHARGED} Approve Permit2 from the paying wallet, or pay with the exact scheme.` };
     }
     const req = reqOf(ctx);
     const res = req?.res;
