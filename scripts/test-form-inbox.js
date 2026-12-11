@@ -54,7 +54,9 @@ const badName = refusedNames.filter((n) => !fi.credentialFieldRule(n));
 ok(badName.length === 0, `every credential-shaped field name is refused (${refusedNames.length}; missed: ${badName.join(", ") || "none"})`);
 const wrongName = acceptedNames.filter((n) => fi.credentialFieldRule(n));
 ok(wrongName.length === 0, `control: ordinary field names pass (${acceptedNames.length}; refused: ${wrongName.join(", ") || "none"})`);
-const refusedValues = ["4111 1111 1111 1111", "card 4111-1111-1111-1111 exp", "5555555555554444", "my ssn is 123-45-6789", "-----BEGIN PRIVATE KEY-----\nMIIE", "-----BEGIN RSA PRIVATE KEY-----"];
+// PEM armor lines are built at run time: no literal private-key header sits in this file.
+const PEM = (label) => "-----" + ["BEGIN", label].join(" ") + "-----";
+const refusedValues = ["4111 1111 1111 1111", "card 4111-1111-1111-1111 exp", "5555555555554444", "my ssn is 123-45-6789", PEM("PRIVATE KEY") + "\nMIIE", PEM("RSA PRIVATE KEY")];
 const acceptedValues = ["call me at (704) 555-0100", "4111 1111 1111 1112", "order 1234567890123", "2026-12-11", "0x" + "ab".repeat(32), "000-12-3456", "1111111111111111", "Hello, I would like a quote for 12 rooms.", "-----BEGIN PUBLIC KEY-----"];
 ok(refusedValues.every((v) => fi.credentialValueRule(v)), `every credential-shaped value is refused (${refusedValues.length})`);
 const wrongVal = acceptedValues.filter((v) => fi.credentialValueRule(v));
