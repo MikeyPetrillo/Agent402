@@ -171,7 +171,7 @@ ok(html.includes('"@type":"ItemList"'), "ItemList JSON-LD present for the 6 flag
 }
 
 // --- tab strip + breadcrumb ----------------------------------------------------
-ok(html.includes(">Skill packs<") && html.includes("border-bottom:2px solid var(--accent)"), "tab strip marks Skill packs as the active tab");
+ok(/<nav class="ml-tabs" aria-label="Tools pages">[\s\S]*?<a href="\/skills" aria-current="page">Skill packs<\/a>/.test(html), "the Tools section tabs mark Skill packs as the current page");
 ok(html.includes('href="/tools"') && html.includes('href="/marketplace/tools"'), "tab strip links to Tools and the all-indexed-tools escape hatch");
 ok(/>Home<.*>Tools<.*Skill packs/s.test(html.split("<header")[1]?.slice(0, 500) || ""), "breadcrumb reads Home / Tools / Skill packs");
 

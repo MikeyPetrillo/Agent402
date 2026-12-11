@@ -2579,18 +2579,14 @@ export function revenueChartSection(range = null) {
   /* design-tokens: off-start (categorical chart series, a data-viz palette pinned by test-theme.js) */
   .rvz{--s1:#3987e5;--s2:#d95926;--s3:#199e70;--s4:#c98500;--s5:#d55181;--s6:#008300;--s7:#9085e9;--s8:#e66767;--sfree:#9aa0aa;--stempo:#0ea5b8;--snewbuyers:#199e70;--sretbuyers:#9085e9;--scumbuyers:#3987e5;--vsurf:var(--card)}
   /* design-tokens: off-end */
-  .rvz{border:1px solid var(--hairline);background:var(--card);padding:18px 20px;margin:0 0 26px}
+  .rvz{border:1px solid var(--hairline);background:var(--card);padding:18px 20px;margin:0 0 26px;border-radius:var(--radius);}
   .rvz-controls{display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin-bottom:14px}
-  .rvz-seg{display:inline-flex;border:1px solid var(--hairline);max-width:100%;overflow-x:auto}
-  .rvz-seg button{background:transparent;border:none;border-right:1px solid var(--hairline);color:var(--muted);font-family:var(--font-mono);font-size:var(--fs-xs);padding:6px 12px;cursor:pointer;white-space:nowrap}
-  .rvz-seg button:last-child{border-right:none}
-  .rvz-seg button.on{background:var(--panel);color:var(--on-panel);font-weight:700}
   /* On a phone the widest row of segments fits its card: tighter side padding, and a row still too wide scrolls in place. */
   @media (max-width:480px){.rvz-seg button{padding:6px 8px}}
   .rvz-legend{display:flex;gap:12px;flex-wrap:wrap;font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);margin:10px 0 0}
   .rvz-legend span{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
   .rvz-legend i{width:10px;height:10px;display:inline-block}
-  .rvz-tip{position:absolute;pointer-events:none;background:var(--panel);color:var(--on-panel);border:1px solid var(--hairline);font-family:var(--font-mono);font-size:var(--fs-xs);line-height:1.6;padding:8px 11px;display:none;z-index:5;max-width:260px}
+  .rvz-tip{position:absolute;pointer-events:none;background:var(--panel);color:var(--on-panel);border:1px solid var(--hairline);font-family:var(--font-mono);font-size:var(--fs-xs);line-height:1.6;padding:8px 11px;display:none;z-index:5;max-width:260px;border-radius:var(--radius);}
   .rvz-wrap{position:relative}
   .rvz-empty{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--muted);padding:30px 0;text-align:center}
   .rvz details{margin-top:12px;font-size:var(--fs-sm)}
@@ -2622,16 +2618,16 @@ export function revenueChartSection(range = null) {
       <a id="rvzRaw" href="/api/revenue/daily${w ? `?from=${esc(w.from)}&amp;to=${esc(w.to)}` : ""}" class="ml-tap" style="font-family:var(--font-mono);font-size:var(--fs-xs);">raw data →</a>
     </div>${revenueRangeControl(range)}
     <div class="rvz-controls" style="margin-top:12px">
-      <span class="rvz-seg" id="rvzMode"><button data-v="cum" class="on">Cumulative</button><button data-v="daily">Daily</button><button data-v="weekly">Weekly</button><button data-v="monthly">Monthly</button></span>
-      <span class="rvz-seg" id="rvzMetric"><button data-v="usd" class="on">Revenue $</button><button data-v="tx">Transactions</button><button data-v="buyers">Buyers</button></span>
+      <span class="rvz-seg ml-seg" id="rvzMode"><button data-v="cum" class="on">Cumulative</button><button data-v="daily">Daily</button><button data-v="weekly">Weekly</button><button data-v="monthly">Monthly</button></span>
+      <span class="rvz-seg ml-seg" id="rvzMetric"><button data-v="usd" class="on">Revenue $</button><button data-v="tx">Transactions</button><button data-v="buyers">Buyers</button></span>
     </div>
     <details class="rvz-adv" style="margin:0 0 12px;">
       <summary class="ml-tap">filters: scope, wire, tier</summary>
       <div class="rvz-controls" style="margin-top:10px">
-        <span class="rvz-seg" id="rvzScope"><button data-v="ext" class="on">External</button><button data-v="int">Internal (canary)</button><button data-v="both">Both</button></span>
-        <span class="rvz-seg" id="rvzWire"><button data-v="all" class="on">All wires</button><button data-v="x402">x402</button><button data-v="mpp">MPP</button></span>
-        <span class="rvz-seg" id="rvzTraffic"><button data-v="paid" class="on">Paid</button><button data-v="free">Free (PoW)</button><button data-v="both">Both</button></span>
-        <span class="rvz-seg" id="rvzSettle"><button data-v="all" class="on">All revenue</button><button data-v="sor">SOR (self-funded)</button><button data-v="direct">Direct</button></span>
+        <span class="rvz-seg ml-seg" id="rvzScope"><button data-v="ext" class="on">External</button><button data-v="int">Internal (canary)</button><button data-v="both">Both</button></span>
+        <span class="rvz-seg ml-seg" id="rvzWire"><button data-v="all" class="on">All wires</button><button data-v="x402">x402</button><button data-v="mpp">MPP</button></span>
+        <span class="rvz-seg ml-seg" id="rvzTraffic"><button data-v="paid" class="on">Paid</button><button data-v="free">Free (PoW)</button><button data-v="both">Both</button></span>
+        <span class="rvz-seg ml-seg" id="rvzSettle"><button data-v="all" class="on">All revenue</button><button data-v="sor">SOR (self-funded)</button><button data-v="direct">Direct</button></span>
       </div>
     </details>
     <p id="rvzBuyersNote" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);margin:0 0 10px;display:none;"></p>
@@ -2661,7 +2657,7 @@ export function revenueChartSection(range = null) {
 export function revenueNextStep(hashPriceUsd = null) {
   const p = Number(hashPriceUsd);
   const cost = Number.isFinite(p) && p > 0 ? `It costs $${String(p)} a call` : "It is priced in the 402 it answers";
-  return `<div style="margin:36px 0 0;border:1px solid var(--hairline);background:var(--card);padding:22px 20px;">
+  return `<div style="margin:36px 0 0;border:1px solid var(--hairline);background:var(--card);padding:22px 20px;border-radius:var(--radius);">
     <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);letter-spacing:-.01em;margin:0 0 6px;">Put a line on this table.</h2>
     <p style="font-size:var(--fs-md);line-height:1.6;color:var(--muted);margin:0 0 14px;">Every number above is a settlement through the same gate this command hits. ${cost} and needs no account: the 402 comes back with the price and the rails, your client signs, the call is served.</p>
     ${codeBlock(`<code>curl -i https://agent402.tools/api/hash?text=hello</code>`, { html: true, style: "margin:0 0 16px" })}
@@ -2817,7 +2813,7 @@ export function revenuePage(baseUrl, snap) {
     ${secondary ? `<p id="rvThroughput" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);margin:0 0 4px;">${secondary}</p>` : ""}` : "";
 
   const body = `
-  <div style="max-width:1100px;margin:0 auto;padding:56px 30px;">
+  <div class="ml-col ml-col-1100">
     <section data-rv-live="head">
     <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;"><code>$ GET /api/revenue</code></div>
     <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-4xl);line-height:1.05;margin:0 0 8px;color:var(--ink);">Transactions.</h1>
@@ -2865,7 +2861,7 @@ export function revenuePage(baseUrl, snap) {
   return ledgerShell({
     title, description, canonical, baseUrl, activePath: "/revenue",
     jsonLd: { "@context": "https://schema.org", "@type": "WebPage", name: title, url: canonical, description },
-    extraCss: `.rv-tablewrap{overflow-x:auto;border:1px solid var(--hairline);background:var(--card)}
+    extraCss: `.rv-tablewrap{overflow-x:auto;border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);}
 .rv-table{border-collapse:collapse;width:100%;min-width:640px;font-family:var(--font-mono);font-size:var(--fs-sm)}
 .rv-table th,.rv-table td{padding:8px 12px;border-bottom:1px solid var(--dash);text-align:left;white-space:nowrap;vertical-align:baseline}
 .rv-table th{font-size:var(--fs-2xs);font-weight:600;color:var(--muted);letter-spacing:.04em;text-transform:uppercase}

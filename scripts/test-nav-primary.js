@@ -51,7 +51,7 @@ for (const decide of [false, true]) {
   const items = [...row.slice(0, row.indexOf("</div>")).matchAll(/<a class="(ml-nav-link[^"]*)" href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)].map((m) => ({ cls: m[1], href: m[2], text: stripTags(m[3]).trim() }));
   const st = items.findIndex((i) => i.href === "/status");
   const live = items[st + 1];
-  ok(st >= 0 && live && live.href === "https://live.agent402.tools" && live.text === "Live" && /ml-nav-live/.test(live.cls), `the bar's link row carries Live (live.agent402.tools) right after Status${tag} (row: ${items.map((i) => i.text).join(", ")})`);
+  ok(st >= 0 && live && live.href === "https://live.agent402.tools" && live.text.replace(/\s*↗$/, "") === "Live" && /ml-nav-live/.test(live.cls), `the bar's link row carries Live (live.agent402.tools) right after Status${tag} (row: ${items.map((i) => i.text).join(", ")})`);
   ok(hrefs(page.mobile).has("https://live.agent402.tools"), `the tap menu keeps the live payments view${tag}`);
   ok(/^<nav aria-label="Main"/.test(page.nav), `the header landmark is labeled Main${tag}`);
   // Each dropdown is a disclosure: the section word is a plain link to its
@@ -113,12 +113,12 @@ for (const decide of [false, true]) {
       const at = plain.indexOf("Pricing /pricing");
       if (sales) {
         ok(at > 0 && plain[at - 1] === "Credits /credits" && plain[at + 1] === "Company /company" && plain[at + 2] === "Status /status", `sales on${tag}: the bar lists Credits as a plain link just before Pricing, Company, Status (plain links: ${plain.join(", ")})`);
-        ok(/<a href="\/credits" class="ml-mm-link">credits · pay by card, no wallet<\/a>/.test(page.mobile), `sales on${tag}: the tap menu lists credits`);
+        ok(/<a href="\/credits" class="ml-mm-link ml-mm-top">Credits<\/a>/.test(page.mobile), `sales on${tag}: the tap menu lists Credits, labeled as in the bar`);
         ok(/<a href="\/credits"[^>]*>credits<\/a><a href="\/pricing"/.test(page.footer), `sales on${tag}: the footer links credits beside pricing`);
         ok(new Set(primaries(page.nav).map((p) => p.href)).size === 1 && !primaries(page.nav).some((p) => p.href === "/credits"), `sales on${tag}: Credits is a link, and the header keeps its one primary action`);
         const lit = render("/credits");
         const on = [...lit.desktop.matchAll(/class="ml-nav-link ml-nav-link-on[^"]*" href="([^"]+)"/g)].map((m) => m[1]);
-        ok(on.length === 1 && on[0] === "/credits" && /class="ml-mm-link ml-mm-active">credits/.test(lit.mobile), `sales on${tag}: /credits lights its own link alone (lit: ${on.join(", ") || "none"})`);
+        ok(on.length === 1 && on[0] === "/credits" && /aria-current="page" class="ml-mm-link ml-mm-active ml-mm-top">Credits/.test(lit.mobile), `sales on${tag}: /credits lights its own link alone (lit: ${on.join(", ") || "none"})`);
       } else {
         ok(at >= 0 && !plain.includes("Credits /credits"), `sales off${tag}: the bar has no Credits link (plain links: ${plain.join(", ")})`);
         ok(!hrefs(page.mobile).has("/credits") && !hrefs(page.footer).has("/credits") && !hrefs(page.desktop).has("/credits"), `sales off${tag}: no header region or footer links /credits`);

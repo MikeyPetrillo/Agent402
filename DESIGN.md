@@ -76,11 +76,11 @@ typography:
     code-inline: .88em   # inline code relative to its paragraph
   line-height: { tight: 0.98, heading: 1.02, body: 1.55, dense: 1.4 }
   tracking: { display: "-0.03em", heading: "-0.02em", eyebrow: "0.12em to 0.14em uppercase mono" }
-spacing:          # px; the steps in use, in order of frequency
-  scale: [4, 8, 12, 14, 16, 18, 22, 30, 56]
-  page-gutter: 30px desktop, 16px phone
-  section: 56px between sections
-  container: 1180px
+spacing:          # px; --sp-* in ledger-chrome.js, value for value (the guard compares the two)
+  tokens: { sp-1: 4, sp-2: 8, sp-3: 12, sp-3h: 14, sp-4: 16, sp-4h: 18, sp-5: 22, sp-6: 30, sp-7: 40, sp-8: 56, sp-9: 80 }
+  layout: { container: "--container 1180px", gutter: "--gutter 30px desktop, 16px phone", measure: "--measure 76ch", section: "--section-gap 56px between sections, 40px on a phone" }
+  head: { top: "--head-top 22px (12 phone), nav to trail", crumb: "--crumb-gap 16px, trail to h1", h1: "--h1-gap 16px, h1 to lede", bottom: "--head-bottom 40px (30 phone), lede to the first section" }
+  tap: "--tap-min 44px: a tab, a tap-menu row, the phone's one-link trail"
 radius:           # stance: square-ish surfaces, one expressive shape for the money action
   radius: 4px     # --radius: every surface, card, panel, input, chip, tab, secondary button
   pill: 999px     # --radius-pill: the primary button only
@@ -115,7 +115,9 @@ components:
   receipt-edge: { class: receipt, what: "half-circle notches in --receipt-ground (default --paper) along the bottom edge plus a dashed tear line 13px above it; gradients only", where: "home live panel, report product cards on /reports, the pricing pair; nowhere else", needs: ">= 20px bottom padding" }
   table: { head: "2xs mono uppercase --faint", body: "md", rule: 1px --hairline, zebra: --card-zebra, numbers: tabular }
   chip: { bg: --chip-bg, border: 1px --hairline, radius: 4px, size: sm }
-  nav: { bg: --nav-bg (glass), link: "md --muted, active --ink with 1.5px underline", cta: button-primary, wrap: never, dropdown: "disclosure: the section word is a link, the caret a .mlnav-toggle button (aria-expanded, aria-controls)", tap-menu: "the burger; Escape and a tap outside close it, the page under it holds still" }
+  segmented: { class: ml-seg, what: "toggle buttons in one 4px box, --control rules, Geist 500 sm, the chosen one --ink on --paper", use: "view toggles and in-page tab choices (revenue, quickstart); never navigation" }
+  nav: { bg: --nav-bg (glass), link: "md --muted, active --ink with 1.5px underline", cta: button-primary, wrap: never, dropdown: "disclosure: the section word is a link, the caret a .mlnav-toggle button (aria-expanded, aria-controls)", tap-menu: "the burger; built from the header's own rows (navPanels), <details> groups, 44px rows; Escape and a tap outside close it, the page under it holds still" }
+  footer: { rows: "site links; then four labeled groups (help, trust, legal, source) as short columns; then for agents", external: "↗ and rel=noopener" }
   code-block: { helper: "codeBlock() / wrapCodeBlocks() in ledger-chrome.js", class: ml-code, bg: --panel, border: 1px --panel-rule, fg: --on-panel, comment: --on-panel-faint, string: --accent-lit, number: --on-panel-warn, keyword: --on-panel-violet, size: "sm mono (xs for dense snippets)", copy: "button added by site-chrome.js, announced in a polite live region; no script = plain <pre>" }
   field: { class: "field (wrapper) or the input itself", border: 1px --control, label: "visible <label for>, sm 500 --ink", error: "line tied by aria-describedby, aria-live polite, --bad" }
   focus-ring: { rule: ":focus-visible", outline: "2px solid --accent, 2px offset", on-panel: --accent-lit }
@@ -158,7 +160,8 @@ token value, so an unstyled control or a bare `<small>` fails as a literal would
   accent green as a status color: users read it as "fine".
 - **Panels never borrow page tokens.** Inside an obsidian panel (`--panel`, `--obsidian-bg`)
   text is `--on-panel*` and rules are `--panel-rule*`, because the panel is dark in both
-  themes. Page tokens (`--ink`, `--muted`, `--hairline`, `--footer-bg`) on a panel are
+  themes. Accent text there is `--accent-lit`, never `--accent`: `scripts/test-rendered-tokens.js`
+  fails any text computed in `--accent` whose painted ground is a panel, on every page it reads. Page tokens (`--ink`, `--muted`, `--hairline`, `--footer-bg`) on a panel are
   invisible in one theme.
 - New color: add a token to both theme blocks in `ledger-chrome.js` and to this file. A page
   never defines its own palette. `rgba()` overlays and `color-mix()` over a token are fine.
@@ -187,6 +190,22 @@ token value, so an unstyled control or a bare `<small>` fails as a literal would
   keyboard walks the bar word by word. Escape closes it and returns focus to the button; focus
   leaving the group or a click outside closes it. The tap menu closes on Escape (focus back on the
   burger) and on a tap outside it, and the page under it does not scroll while it is open.
+- **One menu, two widths.** The header's panels and the tap menu render the same rows
+  (`navPanels()` in ledger-chrome.js): same sentence-case labels, same order. In the tap menu a
+  dropdown word is a `<details>` group (the current section's open) and every row is at least
+  44px tall. A destination is listed once: Pricing and Status are header links, so no panel
+  repeats them. A link off this site carries ` ↗` and `rel="noopener"`; a link on it never
+  carries the arrow (`scripts/test-nav-chains.js`).
+- **Trails and tabs follow the sections.** Every trail runs Home / Section / [Category] / Page
+  (`withSectionCrumb`, applied to the visible trail and the BreadcrumbList alike), and a page that
+  renders no trail gets one from the shell. A section with more than one page (Tools, Reports,
+  Marketplace, Sell) shows its own pages as tabs under the header (`sectionTabs`, `.ml-tabs`:
+  44px, the current tab underlined in the accent, a sideways strip on a phone); a tab never
+  leaves its section. Docs has its sidebar instead (`scripts/test-seo-structure.js`,
+  `scripts/test-nav-chains.js`).
+- **Sections own URLs.** `sectionFor(path)` maps a path to Tools, Reports, Marketplace, Sell,
+  Docs or Decide (or none: top level). The header lights that section (`aria-current="true"`,
+  `"page"` on the index itself) and the tap menu opens its group.
   `scripts/test-a11y-controls.js` measures all of this in a browser, both themes, at 1280 and 375 px.
 
 ## Code blocks
@@ -208,9 +227,11 @@ token value, so an unstyled control or a bare `<small>` fails as a literal would
 ## Type
 - Three families, each with one job: Geist for language, Geist Mono for things that are
   literal, Instrument Serif (`--font-display`) for the largest headline on a page.
-- **The serif is for h1 at `--fs-4xl` and up only**, at weight 400 with -0.01em tracking.
+- **The serif is for h1 at `--fs-4xl` and up only**, at weight 400 with -0.01em tracking, at
+  every width: a phone rule that steps a serif h1 under `--fs-4xl` sets it in Geist 800 too.
   Smaller h1s, every h2 and h3, and all UI stay Geist. The guard rejects the serif anywhere
-  but an h1.
+  but an h1, and a serif selector stepped under `--fs-4xl` in any rule of its file;
+  `scripts/test-rendered-tokens.js` reads the computed serif size on every page at 375 and 1440 px.
 - **Mono means literal**: routes, commands, prices in tables, hashes, addresses, numbers in a
   ledger, eyebrows. Prose is never mono, even short notes under a table.
 - **Numbers are tabular**: any column or stat of figures uses
@@ -224,7 +245,15 @@ token value, so an unstyled control or a bare `<small>` fails as a literal would
 - Eyebrows: `--fs-2xs` mono, uppercase, 0.12em tracking, `--faint`.
 
 ## Layout
-- Container 1180px, 30px gutter (16px on phones). Sections 56px apart. A page module sets the
+- **One left edge.** At a desktop width every page's h1 starts under the brand mark, the 1180px
+  container's content edge. A page column narrower than the container (legal, guides, blog,
+  reports, quickstart) takes `.ml-col`: it keeps its reading width and starts at that edge; error
+  pages do the same. Two templates sit elsewhere on purpose: the docs layout (its sidebar to the
+  left) and a delivered report (its h1 heads the report's card). `scripts/test-rendered-tokens.js`
+  reads every page's h1 against the brand at 1440 px.
+- Spacing reads the `--sp-*` steps (4 to 80px) and the layout tokens (`--container`,
+  `--gutter`, `--measure`, `--section-gap`, the page-head steps); new CSS uses them, never a
+  raw step. Container 1180px, 30px gutter (16px on phones). Sections 56px apart. A page module sets the
   container inline (`max-width:1180px` with a 30px side padding); the 16px phone gutter is one rule
   in `ledger-chrome.js` (a container set by a class, the tool page's `.tp-wrap`, states the same gutter itself), and a closing call-to-action panel (`.ml-cta-panel`) narrows its inset there too.
 - Nothing scrolls the page sideways at 360px; wide tables scroll inside their own wrapper. On a phone a
@@ -300,8 +329,8 @@ lower counts; no count may exceed main's copy).
   description), so it never sets a column's width or leaves a short piece alone on a line.
 - **A page's own title is whole**: an h1 wraps with `text-wrap: balance`, never a
   line clamp or an ellipsis; a long catalog name steps down to `--fs-2xl` on a phone.
-  Breadcrumbs (`.ml-crumb`) keep each link whole and drop the current page's name on a
-  phone, where the h1 below repeats it.
+  Breadcrumbs (`.ml-crumb`) keep each link whole; on a phone the trail is one link up,
+  "← Parent" (a 44px target), and the current page's name drops, since the h1 below repeats it.
 - **A label never breaks inside itself**: small mono text, uppercase letter-spaced labels,
   chips, buttons, kickers, stat labels and each link of a link row stay on one line. A run
   of tags is `.ml-meta` (or `sectionMeta([...])`): one `<span>` per tag, wrapping between

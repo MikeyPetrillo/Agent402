@@ -617,7 +617,7 @@ table.rails .comp-b{margin:4px 0 0;font-size:var(--fs-sm)}
 table.rails td.rail-bars{width:40%;min-width:120px;vertical-align:middle}
 table.rails .bars{height:22px}
 h2{font-family:var(--font-body);font-size:var(--fs-xl);font-weight:700;letter-spacing:-.02em;margin:34px 0 6px}
-.st-links{margin-top:26px;color:var(--faint);font-family:var(--font-mono);font-size:var(--fs-sm)}
+.st-links{margin-top:26px;color:var(--faint);font-family:var(--font-mono);font-size:var(--fs-sm);row-gap:var(--sp-2)}
 .st-links a{color:var(--accent);text-decoration:none}
 .st-links a:hover{text-decoration:underline}
 /* The strip is one bar per day in a flex row, and at 90 days it pushed a
@@ -638,7 +638,7 @@ h2{font-family:var(--font-body);font-size:var(--fs-xl);font-weight:700;letter-sp
    deliberately stay ABOVE a hairline - the strip exists so that a bad day
    is visible, and one that fits by collapsing to invisible lines passes
    an overflow check while failing the reader. */
-@media(max-width:640px){table.rails td.rail-bars{width:auto}.st-h1{font-size:var(--fs-3xl)}.st-wrap{padding:36px 18px}.bars{height:26px;gap:1px}.bars .b{min-width:1.5px}.comp-s{margin-left:0;width:100%}
+@media(max-width:640px){table.rails td.rail-bars{width:auto}.st-h1{font-family:var(--font-body);font-weight:800;letter-spacing:-.02em;font-size:var(--fs-3xl)}.st-wrap{padding:36px 18px}.bars{height:26px;gap:1px}.bars .b{min-width:1.5px}.comp-s{margin-left:0;width:100%}
 /* Incidents reflow to stacked cards on phones: no 520px min-width, no
    left-right scrolling - each row becomes a bordered card with per-cell
    labels (data-l), the timestamp wraps instead of forcing width. */

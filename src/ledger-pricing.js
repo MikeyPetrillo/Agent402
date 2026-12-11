@@ -63,8 +63,9 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
   const description = `Two ways to pay: free via proof-of-work, or ${RAILS_SHORT} from ${floor}/call over ${wires}. No signup${credits ? " to pay from a wallet" : ""}, no minimum; card welcome for reports; monitors are the one subscription. ${fmtNum(freeCount)} tools free, all ${fmtNum(totalCount)} tools from ${floor}.`;
 
   // -- feature-list helpers --------------------------------------------------
-  const check = (text) =>
-    `<div style="display:flex;gap:9px;"><span style="color:var(--accent);font-family:var(--font-mono);font-weight:700;">\u2713</span> ${esc(text)}</div>`;
+  // On the dark paid card the tick is --accent-lit: panels never take the page accent.
+  const check = (text, onPanel = false) =>
+    `<div style="display:flex;gap:9px;"><span style="color:var(${onPanel ? "--accent-lit" : "--accent"});font-family:var(--font-mono);font-weight:700;">\u2713</span> ${esc(text)}</div>`;
   const dim = (text) =>
     `<div style="display:flex;gap:9px;"><span style="color:var(--faint);font-family:var(--font-mono);font-weight:700;">\u00b7</span> <span style="color:var(--faint);">${esc(text)}</span></div>`;
 
@@ -166,11 +167,11 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
         <p id="chains" style="font-size:var(--fs-sm);line-height:1.5;color:var(--on-panel-muted);margin:0 0 20px;">x402 takes ${esc(RAILS_OR)}${tempoEnabled() ? "; MPP also settles natively on Tempo" : ""}.</p>${lightning ? `
         <p id="lightning" style="font-size:var(--fs-sm);line-height:1.5;color:var(--on-panel-muted);margin:0 0 20px;">${lightning.pricing('style="color:var(--on-panel);"')}</p>` : ""}
         <div style="display:flex;flex-direction:column;gap:10px;font-size:var(--fs-md);color:var(--on-panel);border-top:1px solid var(--panel-rule-2);padding-top:18px;">
-          ${check(`All ${fmtNum(totalCount)} tools on an EVM chain, including browser & memory`)}
-          ${identityCount ? check(`${fmtNum(identityCount)} wallet-identity ${identityCount === 1 ? "tool takes" : "tools (memory among them) take"} an EVM payment only`) : ""}
-          ${check("A fixed price per tool call; an upto payment for a metered model call settles actual usage plus the per-request fixed part the quote carries")}
-          ${check("Non-custodial on this rail - you sign, we hold no balance")}
-          ${check("Spend caps refuse a runaway model before paying")}
+          ${check(`All ${fmtNum(totalCount)} tools on an EVM chain, including browser & memory`, true)}
+          ${identityCount ? check(`${fmtNum(identityCount)} wallet-identity ${identityCount === 1 ? "tool takes" : "tools (memory among them) take"} an EVM payment only`, true) : ""}
+          ${check("A fixed price per tool call; an upto payment for a metered model call settles actual usage plus the per-request fixed part the quote carries", true)}
+          ${check("Non-custodial on this rail - you sign, we hold no balance", true)}
+          ${check("Spend caps refuse a runaway model before paying", true)}
         </div>
       </div>
     </div>
@@ -179,7 +180,7 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
   <!-- PRICE BY CATEGORY -->
   <section style="max-width:1180px;margin:0 auto;padding:56px 30px 0;">
     <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-3xl);line-height:1;letter-spacing:-.02em;margin:0 0 22px;">What each call costs.</h2>
-    <div style="border:1px solid var(--hairline);background:var(--card);font-family:var(--font-mono);font-size:var(--fs-md);">
+    <div style="border:1px solid var(--hairline);background:var(--card);font-family:var(--font-mono);font-size:var(--fs-md);border-radius:var(--radius);">
       ${receiptRows.map((r, i) => receiptRow(r[0], r[1], i === receiptRows.length - 1)).join("\n      ")}
     </div>
     <div class="ml-meta" style="font-size:var(--fs-xs);margin-top:12px;"><span>live machine-readable prices</span><span>GET /api/pricing</span><span>GET /openapi.json</span></div>
@@ -189,7 +190,7 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
   <section style="max-width:1180px;margin:0 auto;padding:56px 30px 0;">
     <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-3xl);line-height:1;letter-spacing:-.02em;margin:0 0 12px;">The /v1 LLM gateway.</h2>
     <p style="font-size:var(--fs-base);line-height:1.55;color:var(--muted);max-width:76ch;margin:0 0 22px;">Point any OpenAI SDK at <code>base_url https://agent402.tools/v1/metered</code> and every request is quoted from its own body before payment, then settled at what the call actually used, under that quote. ${esc(meteredTimeoutSentence())} The flat tiers below stay for callers that want one fixed price; omit the model on the auto tier and the gateway picks one for the prompt.</p>
-    <div style="border:1px solid var(--hairline);background:var(--card);font-family:var(--font-mono);font-size:var(--fs-md);">
+    <div style="border:1px solid var(--hairline);background:var(--card);font-family:var(--font-mono);font-size:var(--fs-md);border-radius:var(--radius);">
       ${gatewayRows.map((r, i) => receiptRow(r[0], r[1], i === gatewayRows.length - 1)).join("\n      ")}
     </div>
     <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin-top:12px;">full wire format: <a href="/docs#gateway" class="ml-tap" style="color:var(--faint);">/docs</a></div>
@@ -200,7 +201,7 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
        one settlement waited on per call; a one-time approval on the metered
        gateway turns each quote into a ceiling instead. -->
   <section style="max-width:1180px;margin:0 auto;padding:56px 30px 0;">
-    <div style="border:1px solid var(--hairline);background:var(--card);padding:28px 30px;">
+    <div style="border:1px solid var(--hairline);background:var(--card);padding:28px 30px;border-radius:var(--radius);">
       <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-3xl);line-height:1;letter-spacing:-.02em;margin:0 0 10px;">Paying for many calls</h2>
       <p style="font-size:var(--fs-base);line-height:1.55;color:var(--muted);max-width:76ch;margin:0 0 22px;">Paying exact over x402 signs one authorization and waits on one settlement per request: fine for ten calls, the wrong shape for ten thousand. On the metered gateway one approval turns each quote into a ceiling, still priced per request and settled only on a 200.</p>
       <div>
@@ -214,7 +215,7 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
 
   <!-- CTA -->
   <section style="max-width:1180px;margin:0 auto;padding:56px 30px 64px;">
-    <div style="border:1px solid var(--hairline);background:var(--panel);padding:32px 30px;display:flex;align-items:center;justify-content:space-between;gap:24px;flex-wrap:wrap;">
+    <div style="border:1px solid var(--hairline);background:var(--panel);padding:32px 30px;display:flex;align-items:center;justify-content:space-between;gap:24px;flex-wrap:wrap;border-radius:var(--radius);">
       <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-2xl);line-height:1;letter-spacing:-.02em;margin:0;color:var(--on-panel);">Start on the free tier</h2>
       <div style="display:flex;flex-wrap:wrap;gap:11px;">
         <a class="btn btn-secondary on-panel" href="/docs">Quickstart \u2192</a>

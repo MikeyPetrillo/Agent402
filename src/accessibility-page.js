@@ -27,10 +27,10 @@ export function accessibilityPage(baseUrl) {
 .ac-body a{color:var(--accent);text-decoration:none}
 .ac-body a:hover{text-decoration:underline}
 .ac-body b{color:var(--ink);font-weight:600}
-@media(max-width:600px){.ac-h1{font-size:var(--fs-3xl) !important}}
+@media(max-width:600px){.ac-h1{font-family:var(--font-body);font-weight:800;letter-spacing:-.02em;font-size:var(--fs-3xl) !important}}
 `;
   const body = `
-<div class="ac-wrap">
+<div class="ac-wrap ml-col">
 <section>
 <div class="ac-eyebrow">$ GET /accessibility</div>
 <h1 class="ac-h1">Accessibility statement</h1>

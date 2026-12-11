@@ -70,7 +70,7 @@ export function creditsSpendPage(baseUrl, { salesOn = false } = {}) {
     ? `<p class="sp-note">To change a limit, add to the balance, disconnect an app or ask for the unspent balance back, <a href="${ACCOUNT_PATH}">sign in to your balance page</a> with your purchase email.</p>`
     : "";
   const body = `
-<div class="wrap">
+<div class="wrap ml-col">
   <section class="hero">
     <div class="eyebrow">Prepaid credits · your spend</div>
     <h1>Your credits <em>spend.</em></h1>

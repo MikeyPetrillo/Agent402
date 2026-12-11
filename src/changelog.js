@@ -3814,7 +3814,7 @@ const CHANGELOG_CSS = `
 .timeline::before{content:"";position:absolute;left:7px;top:0;bottom:0;width:1.5px;background:var(--hairline);}
 .tl-entry{position:relative;margin-bottom:24px;}
 .tl-dot{position:absolute;left:-28px;top:8px;width:16px;height:16px;background:var(--accent);border:3px solid var(--paper);}
-.tl-card{background:var(--card);border:1px solid var(--hairline);padding:20px 24px;}
+.tl-card{background:var(--card);border:1px solid var(--hairline);padding:20px 24px;border-radius:var(--radius);}
 .tl-date{display:inline-block;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:4px;}
 .tl-card h2,.tl-card h3{font-family:var(--font-body);font-size:var(--fs-lg);line-height:1.15;letter-spacing:-.02em;margin:4px 0 12px;color:var(--ink);}
 .tl-card h2{font-weight:700;}
@@ -3822,7 +3822,7 @@ const CHANGELOG_CSS = `
 .tl-card ul{margin:0;padding-left:20px;color:var(--muted);font-size:var(--fs-base);line-height:1.55;}
 .tl-card li{margin-bottom:5px;}
 .tl-card li:last-child{margin-bottom:0;}
-@media(max-width:600px){.cl-wrap h1{font-size:var(--fs-3xl);}.tl-card{padding:16px 18px;}}
+@media(max-width:600px){.cl-wrap h1{font-family:var(--font-body);font-weight:800;letter-spacing:-.02em;font-size:var(--fs-3xl);}.tl-card{padding:16px 18px;}}
 `;
 
 export function changelogPage(baseUrl) {

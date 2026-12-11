@@ -107,7 +107,7 @@ export function ledgerDocsPage(baseUrl, catalog) {
 
   const extraCss = `${DOCS_LAYOUT_CSS}${WHY_SECTION_CSS}
   #quickstart, #why, #how, #add, #free, #gateway, #endpoints { scroll-margin-top: 110px; }
-  .doc-more { border:1px solid var(--hairline);background:var(--card);margin:0 0 44px; }
+  .doc-more { border:1px solid var(--hairline);background:var(--card);margin:0 0 44px;border-radius:var(--radius); }
   .doc-more > summary { cursor:pointer;padding:14px 18px;font-weight:600;font-size:var(--fs-base);color:var(--ink); }
   .doc-more[open] > summary { border-bottom:1px solid var(--hairline); }
   .doc-more .ex-grid { margin:14px; }
@@ -140,7 +140,7 @@ node demo.js`, { label: "terminal", name: "the terminal commands", html: true, w
       <!-- HOW -->
       <section>
       ${H2("how", "How payment works.", 18)}
-      <div style="border:1px solid var(--hairline);background:var(--card);margin-bottom:44px;">
+      <div style="border:1px solid var(--hairline);background:var(--card);margin-bottom:44px;border-radius:var(--radius);">
         ${STEP("01", "Your agent calls a paid endpoint and gets <strong>HTTP 402</strong> with the price.")}
         ${STEP("02", `An x402 client (<span style="font-family:var(--font-mono);font-size:var(--fs-sm);">@x402/fetch</span> or any adapter) signs the payment and retries.`)}
         ${STEP("03", "It settles on chain and the answer returns: <strong>one extra round trip</strong>.", true)}
@@ -205,7 +205,7 @@ const out = await a.call("hash", { text: "hello", algo: "sha256" });`, { name: "
       <section>
       ${H2("free", "Free tier - proof-of-work.")}
       ${P(`The ${fmtNum(freeCount)} pure-CPU tools need no wallet: your machine solves a short sha256 puzzle instead of paying. Details: ${DOC_LINK("/docs/Paying-with-Compute", "Paying with compute")}.`)}
-      <div style="border:1px solid var(--hairline);background:var(--card);font-family:var(--font-mono);font-size:var(--fs-sm);margin-bottom:44px;"><div class="ml-ref-row"><span style="color:var(--ok);font-weight:700;">GET</span><span style="color:var(--ink);text-decoration:underline;text-underline-offset:3px;">/api/pow/challenge?slug=&lt;tool&gt;</span><span style="color:var(--faint);">solve, then resend with X-Pow-Solution</span></div></div>
+      <div style="border:1px solid var(--hairline);background:var(--card);font-family:var(--font-mono);font-size:var(--fs-sm);margin-bottom:44px;border-radius:var(--radius);"><div class="ml-ref-row"><span style="color:var(--ok);font-weight:700;">GET</span><span style="color:var(--ink);text-decoration:underline;text-underline-offset:3px;">/api/pow/challenge?slug=&lt;tool&gt;</span><span style="color:var(--faint);">solve, then resend with X-Pow-Solution</span></div></div>
       </section>
 
       <!-- GATEWAY -->
@@ -223,7 +223,7 @@ ${gateway.rows}
       <section>
       ${H2("decide", "Decide - a plan for any job.")}
       ${P(`Describe a job and get a call-ready plan, each step with its tool, price and fallbacks; third-party steps cost the seller's price plus a ${c.resaleMarginPct}% markup. Rules: ${DOC_LINK("/docs/Decide", "Decide")}.`)}
-      <div style="border:1px solid var(--hairline);background:var(--card);font-family:var(--font-mono);font-size:var(--fs-sm);margin-bottom:44px;">
+      <div style="border:1px solid var(--hairline);background:var(--card);font-family:var(--font-mono);font-size:var(--fs-sm);margin-bottom:44px;border-radius:var(--radius);">
         <div class="ml-ref-row" style="border-bottom:1px solid var(--hairline);"><span style="color:var(--accent);font-weight:700;">POST</span><span>/api/decide</span><span style="color:var(--faint);">quick $${c.prices.quick} &middot; plan $${c.prices.plan} &middot; full $${c.prices.full}</span></div>
         <div class="ml-ref-row" style="border-bottom:1px solid var(--hairline);"><span style="color:var(--accent);font-weight:700;">POST</span><span>/api/decide/execute</span><span style="color:var(--faint);">plan budget less credit</span></div>
         <div class="ml-ref-row"><span style="color:var(--accent);font-weight:700;">POST</span><span>/api/decide/feedback</span><span style="color:var(--faint);">no charge</span></div>
@@ -235,7 +235,7 @@ ${gateway.rows}
       <!-- ENDPOINTS -->
       <section>
       ${H2("endpoints", "Reference endpoints.", 18)}
-      <div style="border:1px solid var(--hairline);background:var(--card);font-family:var(--font-mono);font-size:var(--fs-sm);">
+      <div style="border:1px solid var(--hairline);background:var(--card);font-family:var(--font-mono);font-size:var(--fs-sm);border-radius:var(--radius);">
         <div class="ml-ref-row" style="border-bottom:1px solid var(--hairline);"><span style="color:var(--ok);font-weight:700;">GET</span><span>/api/pricing</span><span style="color:var(--faint);">machine-readable catalog</span></div>
         <div class="ml-ref-row" style="border-bottom:1px solid var(--hairline);"><span style="color:var(--ok);font-weight:700;">GET</span><span>/openapi.json</span><span style="color:var(--faint);">OpenAPI 3.1 spec</span></div>
         <div class="ml-ref-row" style="border-bottom:1px solid var(--hairline);"><span style="color:var(--ok);font-weight:700;">GET</span><span>/api/stats</span><span style="color:var(--faint);">live counts &amp; receiving wallet</span></div>

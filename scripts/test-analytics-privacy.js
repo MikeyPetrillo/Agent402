@@ -127,6 +127,7 @@ for (const [label, opts] of [
   const w = await run(page({ tz: "America/Chicago" }));
   ok(w.__regionReads === 1, "a non-European zone reads the region once");
   ok(gtagLoaded(w) && !!posthogInit(w) && !stripOf(w), "outside the asked region both counters load, no strip");
+  ok(!w.document.querySelector(".mlc-gpc") && w.document.querySelector("[data-analytics-choices]").hidden === false, "control: with no GPC signal the analytics choices control shows and no GPC line is written");
 }
 {
   const w = await run(page({ tz: "America/Chicago" }), { consent: false });
@@ -220,6 +221,8 @@ for (const [label, opts] of [
   ok(nothingLoaded(w), "GPC: neither counter loads (no stub, no library request, no tag)");
   ok(!stripOf(w), "GPC: no consent strip, even in a European time zone");
   ok(w.document.querySelector("[data-analytics-choices]").hidden === true, "GPC: the analytics choices button stays hidden");
+  const gpcNote = w.document.querySelector(".mlc-gpc");
+  ok(gpcNote && gpcNote.textContent === "Analytics off (Global Privacy Control)" && gpcNote.previousSibling === w.document.querySelector("[data-analytics-choices]"), "GPC: a status line beside the hidden control says analytics are off under Global Privacy Control (Consent-3)");
   ok(w.__regionReads === 0, "GPC: no region read");
 }
 {

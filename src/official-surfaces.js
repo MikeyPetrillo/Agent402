@@ -110,7 +110,7 @@ export function officialSurfacesRows() {
 }
 /** The page's one clause about earlier package names, with the README link. */
 export const OFFICIAL_EARLIER_NOTE_HTML = `Earlier package names are listed in the <a href="${REPO_URL}#official-packages-and-endpoints" rel="noopener" style="color:var(--ink);">README</a>.`;
-export const OFFICIAL_LIST_CSS = `.official-names{list-style:none;margin:0;padding:0}.official-names li{display:inline}.official-names li:not(:last-child)::after{content:", "}
+export const OFFICIAL_LIST_CSS = `.official-names{list-style:none;margin:0;padding:0}.official-names li{display:inline}.official-names li:not(:last-child)::after{content:", "}.official-names li>a{padding-block:4px}.official-names li{line-height:2}
 @media (max-width:600px){.official-names li{display:block;padding:2px 0}.official-names li:not(:last-child)::after{content:none}}`;
 
 /** The list as the README section body (no heading), in markdown. */

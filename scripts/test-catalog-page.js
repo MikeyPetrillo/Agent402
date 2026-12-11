@@ -41,8 +41,15 @@ const skillPacks = [{ slug: "demo-pack", title: "Demo pack", tagline: "fixture" 
 const html = ledgerCatalogPage("https://agent402.tools", catalog, skillPacks);
 
 // --- tab strip --------------------------------------------------------
-ok(html.includes(">Tools<") && html.includes("Skill packs") && html.includes("Playground") && html.includes("Pricing") && html.includes("Integrations"), "tab strip renders all five tabs");
-ok(html.includes("All indexed tools"), "dimmed all-indexed-tools tab renders, pointing at /marketplace/tools");
+// The section tabs come from the shell (sectionTabs): the Tools section's own
+// pages only, this page current; nothing outside the section (the old strip
+// linked Pricing and Integrations, which have no tabs: a loop).
+{
+  const strip = (html.match(/<nav class="ml-tabs" aria-label="Tools pages">[\s\S]*?<\/nav>/) || [""])[0];
+  const hrefs = [...strip.matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
+  ok(strip && /<a href="\/tools" aria-current="page">Agent402 tools<\/a>/.test(strip) && hrefs.includes("/skills") && hrefs.includes("/playground"), `the Tools section tabs render with /tools current (${hrefs.join(", ")})`);
+  ok(!hrefs.some((h) => ["/pricing", "/integrations", "/marketplace/tools"].includes(h)) && (html.match(/class="ml-tabs"/g) || []).length === 1, "the tabs never leave the section, and the page has one tab strip");
+}
 
 // --- category derivation: cpu / usdc / mixed, from real per-tool data -----
 {

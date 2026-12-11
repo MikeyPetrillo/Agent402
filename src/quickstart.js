@@ -16,10 +16,7 @@ export function quickstartPage(baseUrl) {
 .qs-subtitle{font-size:var(--fs-base);line-height:1.55;color:var(--muted);margin:0 0 36px}
 
 /* tabs */
-.qs-tab-bar{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:0;border-bottom:1px solid var(--hairline);padding-bottom:10px}
-.qs-tab{background:transparent;border:1px solid var(--hairline);color:var(--muted);font-family:var(--font-mono);font-size:var(--fs-sm);padding:8px 16px;cursor:pointer;transition:all var(--dur-fast)}
-.qs-tab:hover{color:var(--ink);border-color:var(--ink)}
-.qs-tab.active{background:var(--panel);color:var(--on-panel);border-color:var(--ink);font-weight:700}
+.qs-tab-bar{margin-bottom:var(--sp-3)}
 
 .qs-panel{display:none;padding:28px 0 0}
 .qs-panel.active{display:block}
@@ -30,7 +27,7 @@ export function quickstartPage(baseUrl) {
 .qs-label{display:flex;flex-wrap:wrap;column-gap:.6em;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);margin-bottom:8px}
 .qs-label>span{white-space:nowrap}
 .qs-alt{color:var(--muted);font-size:var(--fs-base);line-height:1.55;margin-top:18px}
-.qs-alt code{font-family:var(--font-mono);background:var(--panel);color:var(--on-panel);padding:2px 7px;font-size:var(--fs-sm);border:1px solid var(--hairline)}
+.qs-alt code{font-family:var(--font-mono);background:var(--panel);color:var(--on-panel);padding:2px 7px;font-size:var(--fs-sm);border:1px solid var(--hairline);border-radius:var(--radius);}
 
 .qs-next{margin-top:18px}
 .qs-next-title{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);text-transform:uppercase;letter-spacing:.06em;margin-bottom:8px}
@@ -42,13 +39,12 @@ export function quickstartPage(baseUrl) {
 
 @media(max-width:600px){
   .qs-title{font-size:var(--fs-3xl) !important}
-  .qs-tab-bar{gap:4px}
   .qs-tab{font-size:var(--fs-xs);padding:6px 10px}
 }
 `;
 
   const body = `
-<div class="qs-wrap">
+<div class="qs-wrap ml-col">
 
 <section>
 <div class="qs-eyebrow">$ GET /quickstart</div>
@@ -58,7 +54,7 @@ export function quickstartPage(baseUrl) {
 
 <section>
 <!-- Tab bar -->
-<div class="qs-tab-bar ml-strip" role="tablist">
+<div class="qs-tab-bar ml-seg" role="tablist">
   <button class="qs-tab active" role="tab" aria-selected="true" data-tab="mcp">Claude / MCP</button>
   <button class="qs-tab" role="tab" aria-selected="false" data-tab="curl">curl / HTTP</button>
   <button class="qs-tab" role="tab" aria-selected="false" data-tab="js">JavaScript</button>

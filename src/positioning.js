@@ -96,15 +96,14 @@ export const LEAD_ACTIONS_LINE = (() => { const rest = LEAD_WHAT.slice(LEAD_WHAT
 /** The home title (60 characters or fewer), from the same words. */
 export const LEAD_TITLE = "Agent402: let your AI act on the world, one call at a time";
 
-/** The actions the first sentence names, each with the tool page it links to
- *  (a phrase whose tool this boot does not list stays plain text). */
+/** Three of the actions the first sentence names, each with the tool page it
+ *  links to (a phrase whose tool this boot does not list stays plain text). The
+ *  other actions stay in the sentence as plain words: a first screen carries at
+ *  most three inline examples, so the hero's links stay few. */
 export const LEAD_ACTION_LINKS = Object.freeze([
   { phrase: "Open a live page", slug: "render" },
   { phrase: "today's rates", slug: "treasury-yield-curve" },
-  { phrase: "market data", slug: "perp-funding" },
   { phrase: "decode a barcode", slug: "barcode-decode" },
-  { phrase: "an image", slug: "v1-images-fast" },
-  { phrase: "a voice clip", slug: "tts" },
 ]);
 
 /** The connector sign-in, named only while creditsConnectorOn(). */

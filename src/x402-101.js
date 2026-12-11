@@ -161,7 +161,7 @@ html{scroll-behavior:smooth}
 .s101-table thead th{font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.1em;text-transform:uppercase;color:var(--accent);border-bottom:1px solid var(--hairline)}
 .s101-table tbody th{color:var(--ink);font-weight:700;width:180px}
 .s101-table code{font-family:var(--font-mono);font-size:var(--fs-md);color:var(--ink)}
-.s101-grid{display:grid;grid-template-columns:1fr 1fr;gap:0;border:1px solid var(--hairline);background:var(--card);margin-bottom:18px}
+.s101-grid{display:grid;grid-template-columns:1fr 1fr;gap:0;border:1px solid var(--hairline);background:var(--card);margin-bottom:18px;border-radius:var(--radius);}
 .s101-grid>div{padding:20px 22px;border-right:1px solid var(--hairline);border-bottom:1px solid var(--hairline)}
 .s101-grid>div strong{display:block;font-size:var(--fs-lg);color:var(--ink);margin:0 0 6px}
 .s101-grid>div p{font-size:var(--fs-base)!important;margin:0 0 8px}
@@ -170,7 +170,7 @@ html{scroll-behavior:smooth}
 .s101-tag{font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;color:var(--accent);margin-bottom:8px}
 .s101-links{display:flex;flex-wrap:wrap;gap:8px 18px}
 .s101-links a{font-family:var(--font-mono);font-size:var(--fs-md);color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent)}
-.s101-demo{border:1px solid var(--hairline);background:var(--card)}
+.s101-demo{border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);}
 .s101-step{padding:18px 22px;border-bottom:1px solid var(--hairline)}
 .s101-step-h{font-size:var(--fs-lg);line-height:1.5;color:var(--ink);margin-bottom:10px}
 .s101-num{display:inline-block;width:24px;height:24px;border:1px solid var(--hairline);text-align:center;font-family:var(--font-mono);font-size:var(--fs-xs);line-height:22px;margin-right:10px}
@@ -203,7 +203,7 @@ export function x402101Page(baseUrl, { demoTool = null } = {}) {
   const description = "A walkthrough of how an AI agent pays over x402 and MPP: the 402 quote, the payment and the receipt, with a live demo against a real server.";
   const slides = SLIDES.map((s, i) => `
 <section class="s101-slide" id="${esc(s.id)}" data-index="${i}">
-  <div class="s101-in">
+  <div class="s101-in ml-col">
     <div class="s101-kicker">${esc(s.kicker)}</div>
     ${i === 0 ? `<h1 class="s101-h">${s.headline}</h1>` : `<h2 class="s101-h">${s.headline}</h2>`}
     ${resolveRailCountTokens(s.body)}${s.id === "recap" ? recapFigure : ""}

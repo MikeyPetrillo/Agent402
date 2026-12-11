@@ -408,13 +408,13 @@ export function blogIndex(baseUrl) {
 .blog-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;}
 .blog-grid>:last-child:nth-child(odd){grid-column:1/-1;}
 @media(max-width:700px){.blog-grid{grid-template-columns:1fr;}}
-.blog-card{display:block;background:var(--card);border:1px solid var(--hairline);padding:24px 26px;text-decoration:none;transition:border-color var(--dur-fast);}
+.blog-card{display:block;background:var(--card);border:1px solid var(--hairline);padding:24px 26px;text-decoration:none;transition:border-color var(--dur-fast);border-radius:var(--radius);}
 .blog-card:hover{border-color:var(--accent);}
 .blog-date{display:inline-block;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:6px;}
 .blog-card h2{font-family:var(--font-body);font-weight:700;font-size:var(--fs-lg);line-height:1.15;letter-spacing:-.02em;margin:4px 0 12px;color:var(--ink);}
 .blog-excerpt{font-size:var(--fs-base);line-height:1.55;color:var(--muted);margin:0 0 14px;}
 .blog-read{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);font-weight:700;}
-@media(max-width:600px){.bl-wrap h1{font-size:var(--fs-3xl);}}
+@media(max-width:600px){.bl-wrap h1{font-family:var(--font-body);font-weight:800;letter-spacing:-.02em;font-size:var(--fs-3xl);}}
 `;
 
   const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Blog", "/blog"]]);
@@ -469,14 +469,14 @@ export function blogPost(baseUrl, slug) {
 .post-body ul,.post-body ol{margin:0 0 16px;padding-left:24px;}
 .post-body li{margin-bottom:6px;}
 .post-body strong{color:var(--ink);}
-.post-body code{font-family:var(--font-mono);font-size:var(--fs-sm);background:var(--card);border:1px solid var(--hairline);padding:2px 6px;}
+.post-body code{font-family:var(--font-mono);font-size:var(--fs-sm);background:var(--card);border:1px solid var(--hairline);padding:2px 6px;border-radius:var(--radius);}
 .post-body a{color:var(--accent);text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:1px;}
 .post-body a:hover{text-decoration:underline;}
 .bp-back{display:inline-block;margin:24px 0 -4px;padding:4px 0;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);text-decoration:none;font-weight:700;}
 .bp-back:hover{text-decoration:underline;}
 `;
 
-  const body = `<div class="bp-wrap">
+  const body = `<div class="bp-wrap ml-col">
   ${crumbs.nav}
   <span class="bp-date">${esc(post.date)}</span>
   <h1>${esc(post.title)}</h1>

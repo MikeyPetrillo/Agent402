@@ -64,7 +64,7 @@ export function monitorsPage(baseUrl = "https://agent402.tools", prefill = null,
     <p>The first answer is a 402 with a tempo/subscription challenge: sign it with an MPP client and send the same request with the credential. Product names: ${Object.keys(MONITOR_PRODUCTS).map((k) => `<code>${esc(k)}</code>`).join(", ")}. Prices, the billing period and each product's input: <a href="/api/mpp/monitors" style="color:var(--ink);">/api/mpp/monitors</a>.</p>
   </section>` : "";
   const body = `
-<div class="wrap">
+<div class="wrap ml-col">
   <section class="hero">
     <div class="eyebrow eyebrow-tags"><span>Recurring monitoring</span><span>cancel anytime</span></div>
     <h1>Set it once. <em>We watch it for you.</em></h1>
@@ -106,7 +106,7 @@ ${ledgerFooterCompact()}
 // or change a card.
 function monitorsClosedPage(baseUrl) {
   const body = `
-<div class="wrap">
+<div class="wrap ml-col">
   <section class="hero">
     <div class="eyebrow">Recurring monitoring</div>
     <h1>Monitors are <em>closed.</em></h1>
@@ -140,7 +140,7 @@ const THANKS_CSS = `
 `;
 export function monitorThanksPage(sessionId, baseUrl = "https://agent402.tools") {
   const body = `
-<div class="wrap" style="padding-top:28px;">
+<div class="wrap ml-col" style="padding-top:28px;">
   <div id="app" data-session="${esc(sessionId)}"><div class="status"><h2><span class="spin"></span>Confirming your subscription…</h2><p>One moment.</p></div></div>
   <p class="renew-after">${esc(RENEWAL_TERMS)} ${esc(CANCEL_EFFECT)} <a href="/terms">Terms</a></p>
 </div>
