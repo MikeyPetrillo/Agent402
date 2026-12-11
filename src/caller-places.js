@@ -36,6 +36,12 @@
 // gives up its newest queued place at the hard bound to any newcomer, but one
 // such request holding a place never refuses the next; it takes nothing under
 // rule 2.
+// A queue may also ask for rule 3 (`unsignedYield`, the video-join reads):
+//   3. failing 1 and 2, the newest waiting place of a caller that signs
+//      nothing (its own key an address, a network or the anonymous key), so
+//      many addresses on as many networks, each holding one place, cannot hold
+//      the whole line; a caller with a signed key keeps its place. Never for an
+//      anonymous or request-less newcomer, as under rule 2.
 import { IN_PROCESS_CALLER, ANONYMOUS_CALLER, networkGroupKeys } from "./dispatch-caller.js";
 
 /** The keys a place is counted under: `who` itself, or each of a list of
@@ -58,6 +64,9 @@ export function withNetworkKeys(who) {
   return out;
 }
 
+/** A caller's own key that signs nothing: an address, a network or the anonymous key. */
+export const isUnsignedPlaceKey = (k) => k === ANONYMOUS_CALLER || (typeof k === "string" && /^(?:ip|net):/.test(k));
+
 const bump = (map, k, d) => { const n = (map.get(k) || 0) + d; if (n > 0) map.set(k, n); else map.delete(k); };
 
 export function createCallerPlaces() {
@@ -73,7 +82,7 @@ export function createCallerPlaces() {
    *  holds more than one. Never more places than `fits` needs. null when the
    *  caller's own key already holds a place (an anonymous request never
    *  does) or no such set fits. */
-  function victims(waiters, who, fits = (idx) => idx.length >= 1) {
+  function victims(waiters, who, fits = (idx) => idx.length >= 1, { unsignedYield = false } = {}) {
     const mine = placeKeysOf(who)[0];
     if (!newcomer(who)) return null;
     const left = new Map(own), leftAny = new Map(held);
@@ -109,6 +118,14 @@ export function createCallerPlaces() {
     if (takeFromMost((ks) => left.get(ks[0]) || 0)) return needed();
     if (mine === ANONYMOUS_CALLER || mine === IN_PROCESS_CALLER) return null;
     if (takeFromMost((ks) => { let n = 0; for (const k of ks) n = Math.max(n, leftAny.get(k) || 0); return n; })) return needed();
+    if (unsignedYield) {
+      // Rule 3: the newest waiting places of callers that sign nothing.
+      for (let i = waiters.length - 1; i >= 0; i--) {
+        if (chosen.includes(i) || !isUnsignedPlaceKey(placeKeysOf(waiters[i].who)[0])) continue;
+        take(i);
+        if (fits(chosen)) return needed();
+      }
+    }
     return null;
   }
   return {
@@ -131,12 +148,13 @@ export function createCallerPlaces() {
      * bound in the places of those waiters, which the caller answers busy),
      * or `{ refused: "own" }` (the caller's own key already holds a place)
      * or `{ refused: "full" }` (the hard bound, and nobody gives way).
+     * `unsignedYield` adds rule 3 at the hard bound (see the header).
      */
-    admit(waiters, who, { fits, fitsHard = fits }) {
+    admit(waiters, who, { fits, fitsHard = fits, unsignedYield = false }) {
       if (fits([])) return { taken: [], over: false };
       if (!newcomer(who)) return { refused: "own" };
       if (fitsHard([])) return { taken: [], over: true };
-      const taken = victims(waiters, who, fitsHard);
+      const taken = victims(waiters, who, fitsHard, { unsignedYield });
       return taken ? { taken, over: true } : { refused: "full" };
     },
   };

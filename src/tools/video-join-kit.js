@@ -50,7 +50,7 @@ import { createReadStream } from "node:fs";
 import { privateWriteStream } from "../private-file.js";
 import { pipeline } from "node:stream/promises";
 import { createCallerTurns, TurnRefused } from "../caller-turns.js";
-import { placeKeysOf, createCallerPlaces, withNetworkKeys } from "../caller-places.js";
+import { placeKeysOf, createCallerPlaces, withNetworkKeys, isUnsignedPlaceKey } from "../caller-places.js";
 import { admissionCallerOf, reserveFetchedBytes, currentCallerLeftSignal, ANONYMOUS_CALLER, IN_PROCESS_CALLER } from "../dispatch-caller.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -138,7 +138,11 @@ export const __joinPoolForTest = () => { const st = joinRoom.state(JOIN_LANE); r
 // its own key and also its wider networks (withNetworkKeys: an IPv6 /64's /56
 // and /48, an IPv4 address's /24), so the addresses of one delegation are one
 // party for that order and for whose place is taken; they are not refused for
-// it.
+// it. When nobody holds more than one place, a newcomer at the hard bound
+// takes the newest waiting place of a caller that signs nothing
+// (`unsignedYield`, caller-places rule 3), so addresses on as many networks
+// cannot hold the whole line; and among waiters holding as many places, a
+// caller with a signed key is granted first.
 export const READ_PLACES = Math.floor(READ_INFLIGHT_MAX_BYTES / CLIP_MAX_BYTES);
 export const READ_QUEUE_MAX = READ_PLACES;
 export const READ_QUEUE_HARD_MAX = 2 * READ_PLACES;
@@ -153,10 +157,11 @@ const readPlaces = createCallerPlaces();
 const sharedKey = (k) => k === ANONYMOUS_CALLER || k === IN_PROCESS_CALLER;
 function grantReads() {
   while (readWaiters.length) {
+    // Fewest places first; among equals a signed caller, then first come.
     let at = -1, least = Infinity;
     for (let i = 0; i < readWaiters.length; i++) {
       if (readBytesHeld + readWaiters[i].bytes > READ_INFLIGHT_MAX_BYTES) continue;
-      const n = readPlaces.most(readWaiters[i].who);
+      const n = 2 * readPlaces.most(readWaiters[i].who) + (isUnsignedPlaceKey(placeKeysOf(readWaiters[i].who)[0]) ? 1 : 0);
       if (n < least) { least = n; at = i; }
     }
     if (at < 0) return;
@@ -188,7 +193,7 @@ async function reserveReads(caller, bytes) {
   const fitsBelow = (max) => (taken = []) => readWaiters.length - taken.length < max;
   const fits = fitsBelow(READ_QUEUE_MAX);
   if (!fits()) {
-    const admitted = readPlaces.admit(readWaiters, who, { fits, fitsHard: fitsBelow(READ_QUEUE_HARD_MAX) });
+    const admitted = readPlaces.admit(readWaiters, who, { fits, fitsHard: fitsBelow(READ_QUEUE_HARD_MAX), unsignedYield: true });
     if (admitted.refused) throw busy();
     for (const i of admitted.taken.sort((a, b) => b - a)) readWaiters.splice(i, 1)[0].evict();
   }
