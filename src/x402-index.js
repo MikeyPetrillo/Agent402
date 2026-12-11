@@ -11969,7 +11969,7 @@ async function warmStartIndexOnce() {
           n++;
           const capped = noteCapOnFold(id, body);
           const folded = cache.get(id);
-          const h = capped ? null : await persistedHashSliced(id, folded, tick);
+          const h = capped || !folded ? null : await persistedHashSliced(id, folded, tick);
           pgOriginHashes.set(id, h);
           pgRowHashes.set(id, typeof rowHash === "string" ? rowHash : null);
           // Held as the row stores it: its fold's mark is not a change. A
@@ -12064,7 +12064,11 @@ function foldWarmEntry(origin, v) {
   // CRITICAL: re-seed the crawler with every warm-started origin (see the
   // legacy loader below for the incident that made this load-bearing).
   discoveredSeeds.add(origin);
-  return true;
+  // The cache may refuse the row for any reason of its own (IndexCache.set:
+  // every row offered only on testnets is one): a row it did not take is not
+  // folded, so the warm start never hashes an entry that is not there. The
+  // origin stays seeded, so a seller that adds a mainnet accept comes back.
+  return cache.has(origin);
 }
 
 /** Incremental warm-start from the NDJSON twin: the file is read off the
