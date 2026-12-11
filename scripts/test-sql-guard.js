@@ -167,6 +167,45 @@ for (const tool of SQL_GUARD_TOOLS) {
   }
 }
 
+// Owner decision (2.28.1): a stacked dollar body is allowed only as the body
+// of a CREATE [OR REPLACE] FUNCTION or PROCEDURE, read narrowly: LANGUAGE sql,
+// read as SQL, every statement in it judged as a top-level one. Any other
+// body (plpgsql, a DO block, a body with a backslash or `--1`) still refuses,
+// and so does every Snare input above.
+{
+  const fn = [
+    "CREATE OR REPLACE FUNCTION f(a int) RETURNS void LANGUAGE sql AS $fn$ UPDATE t SET x = 1 WHERE id = a; INSERT INTO log VALUES (a); $fn$",
+    "CREATE PROCEDURE p(a int) LANGUAGE sql AS $$ UPDATE t SET x = 1 WHERE id = a; UPDATE u SET y = 2 WHERE id = a $$",
+    "CREATE FUNCTION g(a int) RETURNS int AS $$ SELECT 1; SELECT a $$ LANGUAGE sql",
+  ];
+  for (const q of fn) {
+    const a = analyzeSql(q);
+    ok(a.verdict !== "block" && !a.blocked.length && !a.risks.some((r) => r.id === "other-dialect"), `a LANGUAGE sql function or procedure body with several statements is judged, not refused (${a.verdict} ${a.risks.map((r) => r.id).join()}): ${q.slice(0, 60)}`);
+  }
+  // Control: a write in the body is judged as the top-level rules judge it.
+  const unbounded = analyzeSql("CREATE FUNCTION f() RETURNS void LANGUAGE sql AS $$ SELECT 1; DELETE FROM users $$");
+  const top = analyzeSql("DELETE FROM users");
+  ok(unbounded.verdict === "block" && unbounded.blocked.includes("unbounded-delete") && top.blocked.includes("unbounded-delete") && !unbounded.blocked.includes("other-dialect"), `control: an unbounded DELETE in the body blocks as unbounded-delete, as it does at top level (${unbounded.blocked.join()})`);
+  const trunc = analyzeSql("CREATE PROCEDURE p() LANGUAGE sql AS $$ SELECT 1; TRUNCATE users $$");
+  ok(trunc.blocked.includes("truncate"), `control: a TRUNCATE in the body blocks as truncate (${trunc.blocked.join()})`);
+  for (const q of [
+    "CREATE FUNCTION f() RETURNS int LANGUAGE plpgsql AS $$ BEGIN RETURN 1; END $$",
+    "CREATE FUNCTION f() RETURNS void LANGUAGE sql AS $$ SELECT 1 --1; DELETE FROM users WHERE id = 1 $$",
+    "CREATE FUNCTION f() RETURNS void LANGUAGE sql AS $$ SELECT 'a\\'; SELECT 2 $$",
+    "CREATE FUNCTION f() RETURNS void LANGUAGE c AS $a$ x $a$, $b$ ;DELETE FROM users $b$",
+    "COMMENT ON TABLE t IS $$ x; CREATE FUNCTION $$",
+    "SELECT $q$x;WITH a AS (SELECT 1) DELETE FROM users;$q$ AS c",
+    "SELECT $q$x;VACUUM INTO '/tmp/copy.db';$q$ AS c",
+    "SELECT '\\' AS a, ';DELETE FROM users;-- ' AS b",
+  ]) {
+    const a = analyzeSql(q);
+    ok(a.verdict === "block" && a.blocked.includes("other-dialect"), `still refused as other-dialect: ${q.slice(0, 70)} (${a.blocked.join()})`);
+  }
+  const doBlock = analyzeSql("DO $$ BEGIN DELETE FROM t WHERE id = 1; SELECT 1; END $$");
+  ok(doBlock.verdict === "block" && doBlock.blocked.includes("unread-statement"), `a DO block is still refused (${doBlock.blocked.join()})`);
+  ok(!("sqlBodies" in analyzeSql(fn[0]).statements[0]), "the judged bodies are not part of the answer");
+}
+
 // Every place a write or a risk can sit, each with an ordinary control beside it.
 {
   const B = (id, ...qs) => { for (const q of qs) { const a = analyzeSql(q); ok(a.verdict === "block" && a.blocked.includes(id), `${id}: ${q.slice(0, 70).replace("\0", "\\0")} (${a.verdict} ${a.blocked.join()})`); } };

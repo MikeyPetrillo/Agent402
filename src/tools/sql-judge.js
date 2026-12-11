@@ -168,6 +168,7 @@ function judgeTree(root) {
   for (let inner; (inner = (top.ExplainStmt ?? top.PrepareStmt ?? top.CopyStmt)?.query);) top = inner;
   top = Object.values(top)[0];
   let dml = false, creates = false, tautology = false, repaths = false;
+  const sqlBodies = [];
   const stack = [root];
   const order = [];
   // Positions first, so that two writings of one expression compare equal.
@@ -207,6 +208,21 @@ function judgeTree(root) {
       case "RangeVar": case "relation":
         if ((!n.schemaname || /^(?:pg_catalog|information_schema)$/.test(n.schemaname)) && SERVER_RELATION.test(n.relname)) ids.add("server-access");
         break;
+      case "CreateFunctionStmt": {
+        // A LANGUAGE sql body held as a string is read as SQL and every
+        // statement in it judged as a top-level one; its write risks are the
+        // CREATE's. Any other language's body is not read here.
+        const opt = (name) => n.options?.find((o) => o.DefElem?.defname === name)?.DefElem?.arg;
+        const lang = opt("language")?.String?.sval?.toLowerCase();
+        const as = opt("as")?.List?.items;
+        if (lang === "sql" && as?.length === 1 && typeof as[0]?.String?.sval === "string") {
+          const body = as[0].String.sval;
+          const read = parseAll(body);
+          if (!read) ids.add("unread-statement");
+          else { sqlBodies.push(body); for (const st of read) for (const id of st.riskIds) if (id !== "ddl") ids.add(id); }
+        }
+        break;
+      }
       case "CreateTableAsStmt": case "intoClause":
         creates = true;
         break;
@@ -283,11 +299,11 @@ function judgeTree(root) {
     }
   };
   for (const node of order) for (const k in node) if (node[k] !== null && typeof node[k] === "object") visit(k, node[k]);
-  return { ids, dml, creates, tautology, repaths };
+  return { ids, dml, creates, tautology, repaths, sqlBodies };
 }
 
 function judgeStatement(text, tree) {
-  const { ids, dml, creates, tautology, repaths } = judgeTree(tree);
+  const { ids, dml, creates, tautology, repaths, sqlBodies } = judgeTree(tree);
   const verb = /[A-Z]+/.exec(scrubSql(text).scrubbed.toUpperCase())?.[0] ?? null;
   const named = creates ? "ddl" : KIND_OF.get(verb) ?? "other"; // SELECT INTO and EXPLAIN ANALYZE CREATE TABLE AS create too
   if (named === "ddl" && !["drop-object", "truncate", "drop-column"].some((id) => ids.has(id))) ids.add("ddl");
@@ -301,6 +317,7 @@ function judgeStatement(text, tree) {
     mutating,
     repaths,
     riskIds: [...ids],
+    sqlBodies,
   };
 }
 
@@ -329,12 +346,19 @@ function parseAll(text) {
  */
 export function analyzeSql(sql, opts = {}) {
   const text = String(sql);
-  const { scrubbed, unterminated, dialect } = scrubSql(text);
+  const { scrubbed, unterminated, dialect: spanDialect, functionBodies } = scrubSql(text);
   const allow = new Set((opts.allow || []).map((a) => String(a)));
   const read = text.trim() === "" ? [] : parseAll(text);
   const statements = read ?? splitStatements(text, scrubbed).map(({ raw, scrub }) => ({
     statement: norm(raw), verb: /[A-Z]+/.exec(scrub.toUpperCase())?.[0] ?? null, kind: "other", mutating: true, riskIds: [],
   }));
+
+  // A stacked dollar body is allowed only as a CREATE FUNCTION or PROCEDURE's
+  // LANGUAGE sql body that was read and judged; anything else stays another
+  // dialect's reading.
+  const judgedBodies = new Set(statements.flatMap((s) => s.sqlBodies || []));
+  for (const s of statements) delete s.sqlBodies;
+  const dialect = spanDialect || functionBodies.some((b) => !judgedBodies.has(b));
 
   // A search_path changed beside a write can point its table's name at another table.
   if (statements.some((s) => s.repaths)) {

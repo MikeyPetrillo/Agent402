@@ -48,6 +48,7 @@ export function scrubSql(sql) {
   let hadComment = false;
   let unterminated = null;
   let dialect = false; // text another database runs as code
+  const functionBodies = []; // stacked dollar bodies held for the judgment (functionBodyAt)
   while (i < src.length) {
     const c = src[i];
     const two = src.slice(i, i + 2);
@@ -88,10 +89,20 @@ export function scrubSql(sql) {
         const end = close === -1 ? src.length : close + tag.length;
         if (close === -1) unterminated = unterminated || "dollar-quoted string";
         // A body is a string only to PostgreSQL. Another database reads the
-        // tag as a name, so a statement separator followed by a writing verb
-        // inside the body is a second statement there.
+        // tag as a name, so a statement separator followed by a token inside
+        // the body is a second statement there. One exception: the body that
+        // follows AS in a CREATE [OR REPLACE] FUNCTION or PROCEDURE, when it
+        // carries none of the forms engines read differently (a backslash,
+        // `--` with no space after it). It is held for the judgment
+        // (functionBodies), which reads it as SQL and judges every statement
+        // in it as a top-level one, or refuses it as other-dialect.
         const body = src.slice(i, end);
-        if (/\/\*M?!|`|#(?![>#=-])/.test(body) || stackedWriteInSpan(src.slice(i + tag.length, close === -1 ? src.length : close))) dialect = true;
+        const inner = src.slice(i + tag.length, close === -1 ? src.length : close);
+        if (/\/\*M?!|`|#(?![>#=-])/.test(body)) dialect = true;
+        else if (stackedWriteInSpan(inner)) {
+          if (close !== -1 && functionBodyAt(out) && !/\\|--+[^\s=*>-]/.test(inner)) functionBodies.push(inner);
+          else dialect = true;
+        }
         out += FILL.repeat(end - i);
         i = end;
         continue;
@@ -130,7 +141,14 @@ export function scrubSql(sql) {
     out += c;
     i++;
   }
-  return { scrubbed: out, hadComment, unterminated, dialect: dialect || /`|#(?![>#=-])/.test(out) };
+  return { scrubbed: out, hadComment, unterminated, dialect: dialect || /`|#(?![>#=-])/.test(out), functionBodies };
+}
+
+/** True when the scrubbed text so far ends a CREATE [OR REPLACE] FUNCTION or
+ *  PROCEDURE statement's head at its AS: a dollar string here is its body. */
+function functionBodyAt(scrubbedSoFar) {
+  const stmt = scrubbedSoFar.slice(scrubbedSoFar.lastIndexOf(";") + 1);
+  return /^\s*CREATE\s+(?:OR\s+REPLACE\s+)?(?:FUNCTION|PROCEDURE)\s/i.test(stmt) && /(?:^|\s)AS\s*$/i.test(stmt);
 }
 
 /** Split on top-level semicolons using the scrubbed text, returning slices of
@@ -164,7 +182,7 @@ export const RISK_CATALOGUE = {
   "disable-trigger-or-constraint": { severity: "block", why: "disabling triggers or constraints removes the integrity checks the schema relies on" },
   "system-catalog-write": { severity: "block", why: "writing to pg_catalog / information_schema corrupts the database's own metadata" },
   "unread-statement": { severity: "block", why: "the text does not parse as PostgreSQL (a ? or :name placeholder does not, $1 does) or nests too deep to read, or the statement runs code this check cannot see (DO, CALL, EXECUTE)" },
-  "other-dialect": { severity: "block", why: "this check reads PostgreSQL, and another database runs part of this text differently (/*! or nested comments, -- with no space after it, # or a backtick, a backslash in a standard string, a second statement inside a dollar-quoted string)" },
+  "other-dialect": { severity: "block", why: "this check reads PostgreSQL, and another database runs part of this text differently (/*! or nested comments, -- with no space after it, # or a backtick, a backslash in a standard string, a second statement inside a dollar-quoted string other than a LANGUAGE sql function or procedure body, whose statements are judged as top-level ones)" },
   "server-access": { severity: "block", why: "the statement reaches past its tables: a server file, another session, the server's configuration, or SQL held in a string (a named system function, COPY with a file, LOAD, ALTER SYSTEM)" },
   "drop-column": { severity: "block", why: "DROP COLUMN destroys the data in that column" },
   "ddl": { severity: "warn", why: "schema change - review that a migration path exists" },
