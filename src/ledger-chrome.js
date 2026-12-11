@@ -1149,9 +1149,33 @@ const SECTION_RULES = [
 /** The section a path belongs to ("tools", "reports", "marketplace", "sell",
  *  "docs", "decide"), or null for a top-level page. Trailing slashes and a
  *  query are ignored; an odd value never throws. */
+// A request path is caller input: it is read up to PATH_READ_MAX characters,
+// cut at its query or fragment, and its trailing slashes trimmed by a loop
+// (a /\/+$/ replace is quadratic on a long run of slashes, and the shell reads
+// the section many times a render).
+const PATH_READ_MAX = 2048;
+export function pathKey(path) {
+  let s = String(path ?? "");
+  if (s.length > PATH_READ_MAX) s = s.slice(0, PATH_READ_MAX);
+  const q = s.search(/[?#]/);
+  if (q >= 0) s = s.slice(0, q);
+  let end = s.length;
+  while (end > 0 && s.charCodeAt(end - 1) === 47) end--;
+  return s.slice(0, end) || "/";
+}
+// One render asks for the same path's section many times: the last answer is
+// kept for a second (a chain page added since is read again after it).
+let sectionMemo = { key: undefined, section: null, at: 0 };
 export function sectionFor(path) {
   let p;
-  try { p = String(path ?? "").split(/[?#]/)[0].replace(/\/+$/, "") || "/"; } catch { return null; }
+  try { p = pathKey(path); } catch { return null; }
+  const now = Date.now();
+  if (sectionMemo.key === p && now - sectionMemo.at < 1000) return sectionMemo.section;
+  const section = sectionOfKey(p);
+  sectionMemo = { key: p, section, at: now };
+  return section;
+}
+function sectionOfKey(p) {
   if (!p.startsWith("/")) return null;
   for (const [name, re, exact] of SECTION_RULES) if (re.test(p) || exact.includes(p)) return name;
   // Every chain page is a marketplace view (a new rail needs no edit here).
@@ -1170,7 +1194,7 @@ export function sectionTabs(path) {
   const panel = section && section !== "docs" ? navPanels()[section] : null;
   const rows = section === "reports" ? REPORTS_TABS : panel ? panel.cols.flat().flatMap((g) => g.rows).filter(([h]) => sectionFor(h) === section) : [];
   if (rows.length < 2) return "";
-  const p = String(path).split(/[?#]/)[0].replace(/\/+$/, "") || "/";
+  const p = pathKey(path);
   const exact = rows.find(([h]) => h === p);
   const near = exact || rows.filter(([h]) => p.startsWith(`${h}/`)).sort((a, b) => b[0].length - a[0].length)[0] || (section === "marketplace" ? rows.find(([h]) => h === "/marketplace") : null);
   const name = { tools: "Tools", reports: "Reports", marketplace: "Marketplace", sell: "Sell" }[section];
