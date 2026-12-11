@@ -48,6 +48,9 @@ Tools:
   `blocked`.
 - name-records answers a retryable 503 when its source answers without a
   result list, and marks an empty list incomplete.
+- mev-builder-share and mev-recent-blocks read the next relay when one holds
+  fewer recent blocks than asked, and say so with `complete: false` when no
+  relay holds them; mev-builder-share adds `requestedWindow`.
 - The registration lookups judge a call that carries a signed key or a credits
   key by that key and its own address for its daily share, never by its
   neighbors' lookups.
