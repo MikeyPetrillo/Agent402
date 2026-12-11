@@ -10,7 +10,6 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import "./lib/file-mode.js";
 import assert from "node:assert/strict";
-import { getFreePort } from "./lib/free-port.js";
 import { bootServer } from "./lib/boot-server.js";
 import { readFileSync } from "node:fs";
 import { outcomeRailOf } from "../src/payment-rail.js";
@@ -1091,13 +1090,19 @@ await check("settle demotion safety: an alternate's ambiguous failure stops the 
 // first render call meets a cold start: refused connections, then an answer.
 // That port is the one a test must know before anything binds it, so it is
 // picked ahead; the server itself binds port 0 (scripts/lib/boot-server.js).
-const WORKER_PORT = await getFreePort();
 const { createServer } = await import("node:http");
 let workerCalls = 0;
+// The worker holds its port while the server under test boots (a port read
+// free and listened on later was taken by that server booting on port 0, which
+// then answered the worker's path with its own 404). After the boot it lets
+// the port go, so the cold-start check meets a refused connect, and listens
+// again when that check wakes it.
 const worker = createServer((req, res) => {
   let raw = ""; req.on("data", (c) => { raw += c; });
   req.on("end", () => { workerCalls++; res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ url: "https://example.com/", title: "stub", markdown: "# stub", words: 1 })); });
 });
+await new Promise((res) => worker.listen(0, "127.0.0.1", res));
+const WORKER_PORT = worker.address().port;
 const TOKEN = "tool-failure-test-operator-token-0123456789";
 const log = [];
 // Ready is the health poll below, so the helper waits for the listening line only.
@@ -1106,6 +1111,7 @@ const srv = await bootServer({ stores: "tool-failure-monitor", readyPath: null,
     RENDER_WORKER_URL: `http://127.0.0.1:${WORKER_PORT}`, RENDER_WORKER_TOKEN: "tfm-worker-token", RENDER_WORKER_TIMEOUT_MS: "9000", RENDER_WORKER_MIN_ATTEMPT_MS: "2000" },
 });
 const child = srv.child;
+await new Promise((res) => worker.close(res)); // the server is bound; the cold-start check starts refused
 log.push(...srv.log().split("\n"));
 child.stdout.on("data", (d) => log.push(...String(d).split("\n")));
 child.stderr.on("data", (d) => log.push(...String(d).split("\n")));
