@@ -208,6 +208,8 @@ function timeNear(s, at) {
   // After the keyword only: "check-in 4 pm, check-out 11 am" gives each its own.
   const m = nearest(TIME_RE, s, at, { after: 60, before: 0 });
   if (!m) return null;
+  // "check-in and check-out? Check-in starts after 4 pm": a time past the other keyword is not this one's.
+  if (/check\s{0,2}[- ]?\s{0,2}(?:in|out)\b/i.test(s.slice(at + 5, m.index))) return null;
   if (m[4]) return m[4].toLowerCase() === "noon" ? "12:00 pm" : "12:00 am";
   const h = +m[1];
   if (h < 1 || h > 12) return null;
@@ -262,7 +264,7 @@ const F = {
   earlyDepartureFee: { kw: /\bearly (?:departure|check[- ]?out)\b/i, get: (s, at) => { const a = moneyNear(s, at); return a ? { amount: a } : stated(); } },
   resortFee: { kw: /\b(?:resort|amenity|facility|destination|hospitality) fees?\b/i, get: (s, at) => {
     const amount = moneyNear(s, at, { after: 80, before: 40 });
-    const cov = /\b(?:includes?|including|covers?|provides?)\b\s{0,3}(?::\s{0,2})?([^.;]{3,200})/i.exec(s.slice(at));
+    const cov = /\b(?:includes?|including|covers?|provides?)\b(?!\s{0,2}\?)\s{0,3}(?::\s{0,2})?([^.;?]{3,200})/i.exec(s.slice(at));
     const noParking = /(?:not|doesn't|does not|excludes?)[^.;]{0,30}parking/i.test(s);
     const parking = noParking ? false : /parking/i.test(s) ? true : null;
     return { amount, amountState: amount ? "posted" : "not_posted", ...(cov ? { covers: cov[1].trim().slice(0, 200) } : {}), includesParking: parking }; } },
@@ -398,6 +400,27 @@ export function disagree(a, b) {
 // Fields read from a privacy or cookie page; every other field skips those pages.
 const PRIVACY_FIELDS = new Set(["privacyContact", "dataSale", "cookieConsent", "contact", "governingLaw", "arbitration"]);
 
+// Fields whose amount may be a table of rows, one per line.
+const TABLE_FIELDS = new Set(["housekeepingFee", "resortFee", "parking", "lateCheckoutFee", "smokingFee", "deposit"]);
+const ROW_RE = /^([^.$]{1,60}?)\s{0,3}(?:[:\u2013\u2014-])\s{0,3}\$\s?(\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?)(?:\s{0,3}\([^)]{0,20}\))?\s{0,3}$/;
+const MAX_TABLE_ROWS = 12;
+/** The rows of a rate table that starts at sentences[i] ("Label – $X" lines), when
+ *  there are at least two: { amount: "$min-$max", rows: [{ label, amount }] }. */
+export function tableRows(sentences, i) {
+  const head = /[:]\s{0,3}([^:$]{1,60}?)\s{0,3}[\u2013\u2014-]\s{0,3}\$\s?(\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?)\s{0,3}(?:\([^)]{0,20}\))?\s{0,3}$/.exec(sentences[i] || "");
+  const rows = head ? [{ label: head[1].trim(), amount: `$${cents(head[2])}` }] : [];
+  if (!rows.length) return null;
+  for (let j = i + 1; j < sentences.length && rows.length < MAX_TABLE_ROWS; j++) {
+    const m = sentences[j].length <= 90 ? ROW_RE.exec(sentences[j]) : null;
+    if (!m) break;
+    rows.push({ label: m[1].trim(), amount: `$${cents(m[2])}` });
+  }
+  if (rows.length < 2) return null;
+  const nums = rows.map((r) => Number(r.amount.slice(1)));
+  const lo = Math.min(...nums), hi = Math.max(...nums);
+  return { amount: lo === hi ? `$${cents(String(lo))}` : `$${cents(String(lo))}-$${cents(String(hi))}`, rows };
+}
+
 /** Every field candidate on one page: { field, value, quote, url, window }. */
 export function fieldsOnPage(sentences, url, fields, { family = "other" } = {}) {
   const out = [];
@@ -405,13 +428,22 @@ export function fieldsOnPage(sentences, url, fields, { family = "other" } = {}) 
     if ((family === "privacy" || family === "cookie") && !PRIVACY_FIELDS.has(field)) continue;
     const def = F[field];
     let found = 0;
-    for (const s of sentences) {
-      def.kw.lastIndex = 0;
-      const k = def.kw.exec(s);
-      if (!k) continue;
-      const value = def.get(s, k.index);
-      if (!value || (Array.isArray(value) && !value.length)) continue;
-      out.push({ field, value, quote: quoteOf(s), url, window: clauseWindow(s) });
+    for (let i = 0; i < sentences.length; i++) {
+      const s = sentences[i];
+      // Each place the field is named, until one states a value.
+      const kwAll = def.kwAll || (def.kwAll = new RegExp(def.kw.source, "gi"));
+      kwAll.lastIndex = 0;
+      let value = null;
+      for (let k, tries = 0; !value && tries < 5 && (k = kwAll.exec(s)); tries++) {
+        const v = def.get(s, k.index);
+        if (v && !(Array.isArray(v) && !v.length)) value = v;
+      }
+      if (!value) continue;
+      let quote = s;
+      // A rate table: "Housekeeping Fee: Standard Room – $15.95" then one row per line.
+      const table = TABLE_FIELDS.has(field) ? tableRows(sentences, i) : null;
+      if (table) { value = { ...value, amount: table.amount, rows: table.rows }; quote = sentences.slice(i, i + table.rows.length).join(" | "); }
+      out.push({ field, value, quote: quoteOf(quote), url, window: clauseWindow(s) });
       if (++found >= 6) break;
     }
   }
@@ -428,7 +460,7 @@ export function pageWindow(dates) {
   return { from, to };
 }
 /** The newest date a page states anywhere, for ordering versions. */
-export const dateKeyOf = (d) => [d.effective, d.updated, d.modified, d.published, d.lastmod, d.httpLastModified, d.pdfCreated, d.scope?.from].filter(Boolean).sort().at(-1) || null;
+export const dateKeyOf = (d) => [d.effective, d.updated, d.modified, d.published, d.lastmod, d.httpLastModified, d.pdfModified, d.pdfCreated, d.scope?.from].filter(Boolean).sort().at(-1) || null;
 const statusOfWindow = (w, asOf) => (w.from && w.from > asOf ? "future" : w.to && w.to < asOf ? "superseded" : null);
 
 /** Each read page's status as of `asOf`: future, superseded, current or

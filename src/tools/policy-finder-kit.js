@@ -159,14 +159,19 @@ export function sitemapEntries(xml) {
   return out;
 }
 
-const BASE_WORDS = ["polic", "terms", "condition", "faq", "fee", "return", "refund", "cancel", "rules", "important", "information", "info", "legal", "shipping", "privacy", "cookie", "deposit", "booking"];
+// Words that name a policy page, and words that only hint at one (each hint counts once, and
+// all hints together never outrank one policy word).
+const POLICY_WORDS = ["polic", "terms", "condition", "faq", "fee", "refund", "cancel", "rules", "regulation", "return", "shipping", "deposit", "legal", "important-information", "know-before"];
+const HINT_WORDS = ["information", "info", "booking", "guest", "check-in", "checkin"];
 const PACK_WORDS = {
-  lodging: ["resort", "hotel", "check-in", "checkin", "pets", "parking", "amenit", "guest", "stay"],
-  retail: ["return", "exchange", "shipping", "warranty", "price"],
+  lodging: ["resort", "hotel", "pets", "parking", "amenit", "stay"],
+  retail: ["exchange", "warranty", "price"],
   subscription: ["billing", "subscription", "renew", "pricing", "trial"],
   events: ["ticket", "event", "weather"],
   rental: ["rental", "requirement", "insurance", "mileage", "fuel"],
 };
+// Privacy and cookie pages are read when a topic asks for them; else they rank as hints.
+const PRIVACY_WORDS = ["privacy", "cookie"];
 const NOISE = /\.(?:jpe?g|png|gif|webp|svg|css|js|ico|mp4|mp3|zip|xml)(?:$|\?)|\/(?:wp-json|feed|tag|author|cart|checkout|login|signin|account)\b|[?&](?:replytocom|share)=/i;
 
 /** One key per page: host lowercased, no trailing slash, no fragment. */
@@ -176,7 +181,9 @@ export function pageKey(u) {
 
 /** Ranked candidate pages: [{ url, text, score, pdf }]. */
 export function rankCandidates(links, sitemap, { inScope, words, pack, startUrl }) {
-  const want = [...BASE_WORDS, ...(pack ? PACK_WORDS[pack] : []), ...words.flatMap((w) => [w.replace(/s$/, "")])];
+  const asked = words.map((w) => w.replace(/s$/, ""));
+  const strong = [...POLICY_WORDS, ...asked.filter((w) => !Object.hasOwn(PACK_WORDS, w)), ...(asked.some((w) => /privacy|cookie|terms/.test(w)) ? PRIVACY_WORDS : [])];
+  const hints = [...HINT_WORDS, ...(pack ? PACK_WORDS[pack] : []), ...PRIVACY_WORDS.filter((w) => !strong.includes(w))];
   const seen = new Map();
   const start = pageKey(startUrl);
   const add = (raw, text, fromSitemap) => {
@@ -184,15 +191,16 @@ export function rankCandidates(links, sitemap, { inScope, words, pack, startUrl 
     if (!inScope(url) || NOISE.test(url) || pageKey(url) === start) return;
     let path = "";
     try { path = decodeURIComponent(new URL(url).pathname).toLowerCase(); } catch { return; }
-    const hay = `${path} ${String(text).toLowerCase()}`;
-    let score = 0;
-    for (const w of want) if (hay.includes(w)) score += path.includes(w) ? 3 : 2;
-    if (!score) return;
+    const hay = `${path} ${String(text).toLowerCase()}`.replace(/\s+/g, "-");
+    const strongHits = strong.filter((w) => hay.includes(w)).length;
+    const hintHits = Math.min(3, hints.filter((w) => hay.includes(w)).length);
+    if (!strongHits && !hintHits) return;
+    let score = strongHits * 4 + hintHits;
     const pdf = /\.pdf$/i.test(path);
     if (pdf) score += 1;
-    if (/polic|terms|faq/.test(hay)) score += 2;
     // Deep paths (blog posts, products) rank under section pages.
-    score -= Math.max(0, path.split("/").filter(Boolean).length - 2);
+    score -= Math.max(0, path.split("/").filter(Boolean).length - 1);
+    if (/\/(?:blog|news|posts?)\//.test(path)) score -= 3;
     const key = pageKey(url);
     const prev = seen.get(key);
     if (!prev || prev.score < score) seen.set(key, { url: prev?.url || url, text: text || prev?.text || "", score, pdf, fromSitemap: fromSitemap || prev?.fromSitemap || false });
@@ -213,6 +221,40 @@ export function htmlDates(html) {
     published: pick(/"datePublished"\s{0,3}:\s{0,3}"([^"]{4,40})"/) || pick(/<meta[^>]{0,200}article:published_time[^>]{0,200}content=["']([^"']{4,40})["']/i),
   };
 }
+/** Sitemaps of pages first, then everything else, posts and products last. */
+export const sitemapRank = (loc) => (/page|polic|legal|info/i.test(loc) ? 0 : /post|product|blog|news|image|video|tag|categor|author/i.test(loc) ? 2 : 1);
+
+/** "Question? Answer." lines from a page's JSON-LD FAQPage blocks (at most
+ *  MAX_FAQ blocks of MAX_FAQ_BYTES each, parsed as JSON, never evaluated). */
+const MAX_FAQ = 10, MAX_FAQ_BYTES = 200_000, MAX_FAQ_ITEMS = 200;
+export function faqLines(html) {
+  const s = String(html ?? "").slice(0, HTML_MAX_BYTES);
+  const lower = s.toLowerCase();
+  const out = [];
+  const textOf = (v) => String(typeof v === "string" ? v : v?.text ?? "").replace(/<[^>]{0,300}>/g, " ").replace(/\s+/g, " ").trim().slice(0, 1200);
+  const visit = (node, depth) => {
+    if (!node || typeof node !== "object" || depth > 6 || out.length >= MAX_FAQ_ITEMS) return;
+    if (Array.isArray(node)) { for (const n of node) visit(n, depth + 1); return; }
+    const type = [].concat(node["@type"] || []).join(" ");
+    if (/\bQuestion\b/.test(type)) {
+      const q = textOf(node.name), a = textOf(node.acceptedAnswer);
+      if (q && a) out.push(`${/[?.!]$/.test(q) ? q : `${q}?`} ${a}`);
+      return;
+    }
+    for (const k of ["mainEntity", "@graph", "hasPart"]) if (node[k]) visit(node[k], depth + 1);
+  };
+  let blocks = 0;
+  for (let i = lower.indexOf("application/ld+json"); i !== -1 && blocks < MAX_FAQ; i = lower.indexOf("application/ld+json", i + 19)) {
+    const open = lower.indexOf(">", i), close = lower.indexOf("</script", i);
+    if (open === -1 || close === -1 || close < open || close - open > MAX_FAQ_BYTES) continue;
+    blocks++;
+    const body = s.slice(open + 1, close);
+    if (!/faqpage|"question"/i.test(body)) continue;
+    try { visit(JSON.parse(body), 0); } catch { /* not JSON */ }
+  }
+  return out;
+}
+
 const LOGIN_PATH = /\/(?:login|log-in|signin|sign-in|account\/login|auth)\b/i;
 
 /** The real network reads, replaced in the offline suite. */
@@ -259,7 +301,7 @@ async function readPage(url, deps, { meta = {}, lastmod = null, polite, signal }
     const r = await deps.pdfText(buffer);
     title = r?.info?.title || null;
     text = String(r?.text || "");
-    dates = { pdfCreated: dayOf(r?.info?.creationDate) };
+    dates = { pdfCreated: dayOf(r?.info?.creationDate), pdfModified: dayOf(r?.modDate) };
   } else {
     const html = buffer.toString("utf-8");
     if (/<input[^>]{0,200}type\s{0,2}=\s{0,2}["']?password/i.test(html.slice(0, 400_000)) && html.length < 60_000) throw Object.assign(new Error("the page is a sign-in form"), { reason: "login" });
@@ -267,6 +309,9 @@ async function readPage(url, deps, { meta = {}, lastmod = null, polite, signal }
     title = v?.title || null;
     text = String(v?.text || "");
     dates = htmlDates(html);
+    // FAQ answers a page keeps in its FAQPage data (often folded away in the page itself).
+    const faq = faqLines(html);
+    if (faq.length) text = `${text}\n${faq.join("\n")}`;
   }
   const { lines, sentences } = sentencesOf(text);
   const td = textDates(lines);
@@ -281,7 +326,7 @@ async function readPage(url, deps, { meta = {}, lastmod = null, polite, signal }
     pageStatus: "ok",
     dates: {
       effective: td.effective, updated: td.updated, modified: dates.modified || null, published: dates.published || null,
-      lastmod, httpLastModified: dayOf(got.validators?.lastModified), ...(pdf ? { pdfCreated: dates.pdfCreated || null } : {}),
+      lastmod, httpLastModified: dayOf(got.validators?.lastModified), ...(pdf ? { pdfCreated: dates.pdfCreated || null, pdfModified: dates.pdfModified || null } : {}),
       inUrl: scope ? { years: scope.years, season: scope.season } : null, scope,
     },
     sentences,
@@ -315,7 +360,7 @@ export async function runPolicyFinder(input, req, { deps = realDeps, perPageUsd 
       .then(async (r) => {
         let entries = sitemapEntries(Buffer.from(r.buffer || "").toString("utf-8"));
         // An index: read its first few child sitemaps of the same site.
-        const children = entries.filter((e) => /\.xml(?:$|\?)/i.test(e.loc) && inp.inScope(e.loc)).slice(0, 3);
+        const children = entries.filter((e) => /\.xml(?:$|\?)/i.test(e.loc) && inp.inScope(e.loc)).sort((a, b) => sitemapRank(a.loc) - sitemapRank(b.loc)).slice(0, 3);
         if (children.length && children.length === entries.length) {
           const kids = await Promise.all(children.map((c) => deps.fetch(c.loc, { maxBytes: SITEMAP_MAX_BYTES, timeoutMs: RUN.SITEMAP_MS }).then((x) => sitemapEntries(Buffer.from(x.buffer || "").toString("utf-8"))).catch(() => [])));
           entries = kids.flat();
@@ -395,7 +440,7 @@ export async function runPolicyFinder(input, req, { deps = realDeps, perPageUsd 
     topics: inp.pack ? { pack: inp.pack, fields: inp.fields } : { fields: inp.fields },
     pagesFound: read.map((p) => ({
       url: p.url, title: p.title, kind: p.kind, status: p.status, pageStatus: p.pageStatus,
-      dates: { effective: p.dates.effective, updated: p.dates.updated, modified: p.dates.modified, published: p.dates.published, lastmod: p.dates.lastmod, httpLastModified: p.dates.httpLastModified, ...(p.kind === "pdf" ? { pdfCreated: p.dates.pdfCreated } : {}), inUrl: p.dates.inUrl },
+      dates: { effective: p.dates.effective, updated: p.dates.updated, modified: p.dates.modified, published: p.dates.published, lastmod: p.dates.lastmod, httpLastModified: p.dates.httpLastModified, ...(p.kind === "pdf" ? { pdfCreated: p.dates.pdfCreated, pdfModified: p.dates.pdfModified } : {}), inUrl: p.dates.inUrl },
       ...(p.window.from || p.window.to ? { effectiveFrom: p.window.from, effectiveTo: p.window.to } : {}),
       ...(p.supersededBy ? { supersededBy: p.supersededBy } : {}),
     })),
