@@ -218,7 +218,7 @@ const charged = (out, req) => {
 
 // ---- 7. second-pass reads: rate tables, FAQ data, PDF modified date, sitemap order, render ----
 {
-  const t = T.tableRows(["Daily Housekeeping Fee:Standard Room \u2013 $15.95", "One Bedroom \u2013 $24.95", "Four Bedroom \u2013 $39.95", "An optional plan costs $49.99 and covers damage."], 0);
+  const t = T.tableRows(["Daily Housekeeping Fee:Standard Room \u2013 $15.95", "One Bedroom \u2013 $24.95", "Four Bedroom \u2013 $39.95", "An optional plan costs $49.99 and covers damage.", "Monthly \u2013 $99.00"], 0);
   ok(t?.amount === "$15.95-$39.95" && t.rows.length === 3, `a rate table across lines reads as its range, and stops at the first line that is not a row (${JSON.stringify(t)})`);
   ok(T.tableRows(["A resort fee of $20 per night applies.", "One Bedroom \u2013 $24.95"], 0) === null, "control: a sentence that is not a table head joins nothing");
   const faq = K.faqLines(`<script type="application/ld+json">{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What does the resort fee cover?","acceptedAnswer":{"@type":"Answer","text":"The Resort Fee is standard for all reservations and includes: waterpark access, pool towels."}}]}</script><script type="application/ld+json">{"@type":"Organization","name":"x"}</script>`);
@@ -232,6 +232,9 @@ const charged = (out, req) => {
   ok(order[0].includes("page-sitemap"), "the page sitemap is read before the post sitemap");
 
   robotsDeny = new Set();
+  SITE[`${H}/faq-data/`] = html("Questions", `<p>Answers below.</p><script type="application/ld+json">{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What does the resort fee cover?","acceptedAnswer":{"@type":"Answer","text":"The Resort Fee is charged on every stay and includes: waterpark access."}}]}</script>`);
+  const fd = await run({ url: `${H}/`, pages: [`${H}/faq-data/`], topics: ["resort-fee"] });
+  ok(fd.current.resortFee.state === "posted" && fd.current.resortFee.value.amountState === "not_posted" && /waterpark/.test(fd.current.resortFee.value.covers), `a page's FAQ data is read on the run (${JSON.stringify(fd.current.resortFee)})`);
   const out = await run({ url: `${H}/`, pages: [`${H}/docs/2025-policies.pdf`] });
   ok(out.pagesFound[0].dates.pdfModified === "2025-03-01" && out.pagesFound[0].dates.pdfCreated === "2025-01-10", `a PDF's modified and created dates (${JSON.stringify(out.pagesFound[0].dates)})`);
 

@@ -14,7 +14,7 @@
 //
 //   node scripts/test-policy-alerts.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createJsonDocument } from "../src/json-document.js";
@@ -37,7 +37,7 @@ const field = (value, quote = "q") => ({ value, state: value === null ? "not_pos
 function rig() {
   const file = join(dir, `s${++n}.json`);
   const doc = createJsonDocument({ name: null, file, log: () => {} });
-  const r = { clock: { t: Date.UTC(2026, 11, 10, 12) }, sent: [], reads: [], fee: "$20", blocked: false };
+  const r = { clock: { t: Date.UTC(2026, 11, 10, 12) }, sent: [], reads: [], fee: "$20", blocked: false, file };
   r.pa = createPolicyAlerts({
     doc, now: () => r.clock.t, env: { PRICE_WEBHOOK_SIGNING_KEY: KEY }, baseUrl: () => "https://tools.test", log: () => {}, deliveriesOn: () => true, settleRetryDelaysMs: [], attemptTimeoutMs: 200,
     checkUrl: async () => {}, send: async (url, init) => { r.sent.push({ url, ...init }); return { status: 200 }; },
@@ -70,8 +70,8 @@ try {
     await r.next(60_000);
     ok(r.reads.length === before && r.sent.length === 0, "a check that is not due reads nothing");
     // due, no change: read, nothing sent
-    await r.next(CHECK_EVERY_MS);
-    ok(r.reads.length === before + 1 && r.sent.length === 0, "a due check with no change sends nothing");
+    const quiet = await r.next(CHECK_EVERY_MS);
+    ok(r.reads.length === before + 1 && r.sent.length === 0 && quiet.checked.changed === 0 && JSON.parse(readFileSync(r.file, "utf8")).queue.length === 0, `a due check with no change sends nothing and queues nothing (${JSON.stringify(quiet.checked)})`);
     // change: one signed POST with from, to and the quote
     r.fee = "$25";
     await r.next(CHECK_EVERY_MS);
