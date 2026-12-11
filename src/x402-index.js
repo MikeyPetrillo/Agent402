@@ -16104,8 +16104,11 @@ let listingsSelf = "";
 let listingsFlushTimer = null;
 const LISTINGS_FLUSH_MS = 2_000;
 function listingsOn() { return Boolean(listings) && listingsStoreEnabled(); }
-function listingRowsForOrigin(origin) {
-  if (origin === listings.oursOrigin) return listings.oursListing();
+/** One origin's directory rows, a step per row: the entry is read once at
+ *  the start, so a run spread over turns builds from one copy of it (a store
+ *  since marks the origin again, and its next flush writes the new rows). */
+function* listingRowsSteps(origin) {
+  if (listings && origin === listings.oursOrigin) return listings.oursListing();
   const v = cache.get(origin);
   if (!v) return null; // gone from the cache: its rows go too
   const sellerName = servedSellerNameOn(v, v?.manifest?.name, origin);
@@ -16114,15 +16117,40 @@ function listingRowsForOrigin(origin) {
   // origin keeps its place in insertion order, as the cache keeps it.
   if (!directoryListsEntry(origin, v, listingsSelf)) return out;
   const seen = new Set();
-  for (const t of v?.tools || []) {
+  const tools = Array.isArray(v?.tools) ? v.tools : [];
+  for (let i = 0; i < tools.length; i++) {
+    const t = tools[i];
     const route = t?.route || "/";
     const method = t?.method || "POST";
     const key = `${method} ${route}`;
     if (seen.has(key)) continue;
     seen.add(key);
     out.rows.push({ method, route, t, flat: flatRowOf(origin, t, sellerName, { memo: false }) });
+    yield;
   }
   return out;
+}
+function listingRowsForOrigin(origin) { return runSteps(listingRowsSteps(origin)); }
+// Each row is screened and flattened (up to SELLER_TOOL_CAP of them for one
+// seller): built whole, one origin's rows held the loop 1.5 s in production
+// inside a full collection's marking. Built in slices of this long, each slice
+// timed as an `index-listings-rows` turn.
+const LISTINGS_ROWS_SLICE_MS = 8;
+async function listingRowsForOriginSliced(origin, sliceMs = LISTINGS_ROWS_SLICE_MS) {
+  const gen = listingRowsSteps(origin);
+  let at = Date.now(), t0 = performance.now();
+  let r = gen.next();
+  while (!r.done) {
+    const ms = performance.now() - t0;
+    if (ms >= sliceMs) {
+      noteTurn("index-listings-rows", at, ms);
+      await yieldToLoop();
+      at = Date.now(); t0 = performance.now();
+    }
+    r = gen.next();
+  }
+  noteTurn("index-listings-rows", at, performance.now() - t0);
+  return r.value;
 }
 /** The warm load is over: no warm start is folding rows, and the state
  *  database's warm load (when this process started one) has landed. */
@@ -16176,9 +16204,9 @@ export function configureListingsStore({ excludeOrigin = "", ourTools = null } =
   listingsSelf = String(excludeOrigin || "").replace(/\/+$/, "").toLowerCase();
   if (!listings) {
     listings = createListingsStore({
-      // Timed as a span: one origin's rows are screened in one turn, and a
-      // stall inside it names the turn (src/active-jobs.js).
-      rowsForOrigin: (origin) => timeSpan("index-listings-rows", () => listingRowsForOrigin(origin)),
+      // Built in slices, each timed as an `index-listings-rows` turn: a stall
+      // inside one names it (src/active-jobs.js).
+      rowsForOrigin: (origin) => listingRowsForOriginSliced(origin),
       keyForOrigin: (origin) => {
         if (origin === listings?.oursOrigin) return listings.oursListing().sellerKey || null;
         const v = cache.get(origin);
@@ -16244,6 +16272,8 @@ export function directoryReadiness() {
 export function _listingsStoreForTest() { return listings; }
 export function _setWarmLoaderForTest(loader) { warmLoader = loader; }
 export function _listingRowsForOriginForTest(origin) { return listingRowsForOrigin(origin); }
+/** Test hook: the same rows built in slices of `sliceMs`. */
+export function _listingRowsForOriginSlicedForTest(origin, sliceMs) { return listingRowsForOriginSliced(origin, sliceMs); }
 /** How many times the in-memory flattened directory was built (the store keeps it at zero). */
 export function _flatBuildsForTest() { return flatBuilds; }
 

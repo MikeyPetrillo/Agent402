@@ -180,10 +180,10 @@ ok(warm.collections < cold.collections, `...and starts fewer collections (${warm
   ok(IX._listingVerdictStatsForTest().kept === 50, `past its bound the oldest verdict is given up (${IX._listingVerdictStatsForTest().kept} kept of 50)`);
   IX.__setListingVerdictsMaxForTest(was);
 }
-// The directory's per-origin projection is a named span, so a stall inside it names the turn.
+// The directory's per-origin projection runs in slices, each a named turn, so a stall inside one names it.
 {
   const src = indexSource();
-  ok(/rowsForOrigin:\s*\(origin\)\s*=>\s*timeSpan\("index-listings-rows",\s*\(\)\s*=>\s*listingRowsForOrigin\(origin\)\)/.test(src), "the directory write of one origin runs as the span index-listings-rows");
+  ok(/rowsForOrigin:\s*\(origin\)\s*=>\s*listingRowsForOriginSliced\(origin\)/.test(src) && /noteTurn\("index-listings-rows", at, ms\)/.test(src), "the directory write of one origin runs in slices, each the turn index-listings-rows");
 }
 console.log(`test-crawl-pass-alloc: ${n} passed`);
 process.exit(0);
