@@ -61,7 +61,9 @@ export const MULTI_PAGE_PAYMENT_ERROR = "multi_page_needs_upto_or_credits";
 // The first agent402-mcp release that signs x402 upto (mcp/x402-schemes.js):
 // an older one answers "No network/scheme registered" on this route's 402.
 export const UPTO_MCP_MIN_VERSION = "0.23.0";
-export const MULTI_PAGE_HINT = `A call that lists several room pages (urls) is paid with x402 upto or a prepaid credits key, for the pages it reads: sign one of the upto accepts in this 402 (PAYMENT-REQUIRED; its amount is a ceiling) or send a credits key. An exact payment, or any payment that is final before the run, is not taken here. The agent402-mcp package signs upto from version ${UPTO_MCP_MIN_VERSION}: an older one cannot pay this route, so update it. An upto payment moves USDC through the Permit2 contract, which the wallet approves once per network. The one-page pack (skill-room-types, "url") takes an exact payment, and there a blocked page answers an error that x402 does not settle.`;
+/** What an upto payment asks of the wallet, said the same on every route that takes only upto. */
+export const UPTO_PERMIT2_SENTENCE = "An upto payment moves USDC through the Permit2 contract, which the wallet approves once per network.";
+export const MULTI_PAGE_HINT = `A call that lists several room pages (urls) is paid with x402 upto or a prepaid credits key, for the pages it reads: sign one of the upto accepts in this 402 (PAYMENT-REQUIRED; its amount is a ceiling) or send a credits key. An exact payment, or any payment that is final before the run, is not taken here. The agent402-mcp package signs upto from version ${UPTO_MCP_MIN_VERSION}: an older one cannot pay this route, so update it. ${UPTO_PERMIT2_SENTENCE} The one-page pack (skill-room-types, "url") takes an exact payment, and there a blocked page answers an error that x402 does not settle.`;
 
 // Mutable only through the test seam, so the offline suite can drive the
 // budget paths in milliseconds; the run reads it at call time.
