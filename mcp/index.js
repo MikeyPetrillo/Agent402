@@ -17,6 +17,8 @@
 //                         with or without 0x. Unset, the key `npx agent402-mcp setup` stored is read
 //                         from the OS keychain (./key-store.js; AGENT402_KEY_STORE=off skips it)
 //   SOLANA_AGENT_KEY      base58 (or JSON byte-array) secret key of a funded Solana wallet (USDC on Solana), optional
+//   AGENT402_SOLANA_RPC_URL  an https Solana RPC a Solana payment is built from (./solana-rpc.js);
+//                         unset, Solana's public RPC; never printed
 //   AGENT402_TOOLS        comma-separated slugs to expose first-class (overrides default)
 //   AGENT402_MAX_PER_CALL refuse any single call priced above this many USD (default 5; 0 or off disables)
 //   AGENT402_CREDITS_KEY  a prepaid credits key (a402_...); pays per successful call with no wallet,
@@ -67,6 +69,7 @@ import { normalizeEvmKey, evmKeyOrNull, walletKeyError } from "./wallet-key.js";
 import { configDir } from "./config-dir.js";
 import { ledgerFromEnv } from "./spend-ledger.js";
 import { outsideCapsFromEnv } from "./outside-caps.js";
+import { solanaRpcUrlOf, registerSolanaExact } from "./solana-rpc.js";
 import { createPayAny } from "./pay-any.js";
 import { createLinkPayer, linkPayEnabled } from "./link-pay.js";
 import { keyStoreKind, readStoredKey, keyFileProblem } from "./key-store.js";
@@ -131,6 +134,7 @@ Commands:
 Environment (all optional):
   AGENT_KEY                 EVM wallet key that pays in USDC over x402
   SOLANA_AGENT_KEY          Solana wallet key that pays in USDC over x402
+  AGENT402_SOLANA_RPC_URL   https Solana RPC to build Solana payments from (default: the public RPC)
   AGENT402_CREDITS_KEY      prepaid credits key (a402_...)
   AGENT402_MAX_PER_CALL     refuse any single call priced above this many USD
   AGENT402_BUDGET           cap on total USD spent this session
@@ -227,6 +231,10 @@ const AGENT_KEY_NAME = STORED_KEY ? "the wallet key stored by `npx agent402-mcp 
 // byte array. Either key alone enables paid calls; with both, the buyer can
 // settle on whichever chain the seller offers (EVM accepts are tried first).
 const SOLANA_AGENT_KEY = process.env.SOLANA_AGENT_KEY || "";
+// The RPC a Solana payment is built from (./solana-rpc.js): an https address
+// in AGENT402_SOLANA_RPC_URL, else Solana's public RPC. Read only with a
+// Solana key, and never printed (it can hold a key; SECRET_FORMS below).
+const SOLANA_RPC_URL = SOLANA_AGENT_KEY ? solanaRpcUrlOf(process.env) : null;
 const HAS_WALLET = Boolean(AGENT_KEY || SOLANA_AGENT_KEY);
 // A prepaid credits key (no wallet), already issued or bought where the
 // service sells them (creditsSale() below reads which).
@@ -247,7 +255,7 @@ const HAS_CREDITS = /^a402_[A-Za-z0-9_-]{32,64}$/.test(CREDITS_KEY);
 // input.
 const SECRET_FORMS = (() => {
   const out = new Set();
-  for (const raw of [AGENT_KEY, SOLANA_AGENT_KEY, CREDITS_KEY]) {
+  for (const raw of [AGENT_KEY, SOLANA_AGENT_KEY, CREDITS_KEY, SOLANA_RPC_URL]) {
     const v = String(raw || "").trim();
     if (v.length < 8) continue;
     out.add(v);
@@ -421,8 +429,7 @@ const PAY_ANY = createPayAny({
       await registerUpto(client, privateKeyToAccount);
     }
     if (SOLANA_AGENT_KEY) {
-      const { registerExactSvmScheme } = await import("@x402/svm/exact/client");
-      registerExactSvmScheme(client, { signer: await solanaSigner() });
+      await registerSolanaExact(client, await solanaSigner(), { rpcUrl: SOLANA_RPC_URL });
     }
   },
   // A Tempo (MPP) charge is paid from the same EVM key (./mpp-pay.js).
@@ -567,8 +574,7 @@ function getPayFetch() {
       await registerUpto(client, privateKeyToAccount);
     }
     if (SOLANA_AGENT_KEY) {
-      const { registerExactSvmScheme } = await import("@x402/svm/exact/client");
-      registerExactSvmScheme(client, { signer: await solanaSigner() });
+      await registerSolanaExact(client, await solanaSigner(), { rpcUrl: SOLANA_RPC_URL });
     }
     // A 402 that offers no scheme this wallet signs is answered in words
     // (./x402-schemes.js): the schemes offered, the ones signed here, and

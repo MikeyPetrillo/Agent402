@@ -52,6 +52,7 @@
     "mpp-pay.js",
     "link-pay.js",
     "x402-schemes.js",
+    "solana-rpc.js",
     "mpp-session-pay.js"
   ],
   "engines": {

@@ -64,6 +64,9 @@ MCP:
   policy-finder) from a wallet that never approved Permit2: those routes offer
   to sponsor the approval, and the package signs an EIP-2612 permit for exactly
   the call's ceiling, which the facilitator submits and pays the gas for.
+- agent402-mcp 0.23.2 builds a Solana payment from the https RPC named in
+  `AGENT402_SOLANA_RPC_URL` when it is set, and tries again, up to twice and
+  before anything is sent, when Solana's public RPC refuses for rate limit.
 - The credits connector's catalog text says how a call is paid from credits
   where it named a wallet payment, and keeps every sentence about what each
   tool does.
