@@ -225,9 +225,13 @@ if (!process.argv[2]) {
   const slugs = new Set([...SETTLE_FIRST_CATALOG_TOOLS, ...SETTLE_FIRST_REPORT_TOOLS, ...SETTLE_FIRST_SHARED_TOOLS].map((t) => t.slug));
   const { CHANGELOG_ENTRIES: entries } = await import("../src/changelog.js");
   const newest = entries.filter((e) => e.date === entries[0].date).flatMap((e) => e.items);
-  const bad = newest.filter((t) => /\buncharged\b|\bnot charged\b/.test(t) && !t.includes(mark) && [...t.matchAll(/`([a-z0-9-]+)`/g)].some((m) => slugs.has(m[1])));
+  const callsUncharged = (t) => /\buncharged\b|\bnot charged\b/.test(t) && !t.includes(mark) && [...t.matchAll(/`([a-z0-9-]+)`/g)].some((m) => slugs.has(m[1]));
+  const bad = newest.filter(callsUncharged);
   ok(slugs.has("official-site") && bad.length === 0, `no item of the newest release calls a settle-first route's failure uncharged (${bad.map((t) => t.slice(0, 60)).join(" | ") || "none"})`);
-  ok(newest.some((t) => t.includes("`site-from-data`")), "control: the newest release's items are read (site-from-data is named)");
+  // Controls: the newest release's items are read, and the same rule flags an
+  // item that calls a settle-first route's failure uncharged without the mark.
+  ok(newest.length > 0 && newest.every((t) => typeof t === "string" && t.length > 0), `control: the newest release's items are read (${newest.length})`);
+  ok(callsUncharged("Tools: `official-site` answers 502 and is not charged.") && !callsUncharged(`Tools: \`official-site\` answers 502 and is not charged. ${mark}`), "control: the rule flags a settle-first route's failure called uncharged, and passes one that carries the mark");
 }
 
 // No item carries a doubled mark where one sentence ends (",." or ".,").

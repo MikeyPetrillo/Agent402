@@ -17,6 +17,13 @@ Tools:
   with its state, the exact quote and its URL; upcoming, superseded and
   conflicting statements are listed with their quotes. Fields come from fixed
   text patterns, robots.txt is honored, and it is priced per page read.
+- `policy-alert` sends a signed POST to your https URL when a watched policy
+  field on a site changes value (a fee, a deposit, check-in times, a refund
+  or cancellation window, return rules), checked daily for 30 days, at $0.10
+  per alert; an alert can be canceled free.
+- policy-finder takes `render: true` to read a page that draws its policy
+  text in the browser, priced per page rendered, and dates a linked PDF by
+  the modified date it carries.
 - room-types names each page's `pageType` (`room_list`, `room_detail`,
   `policies` or `other`), and a page that lists no room type returns no rows.
   A term the page does not state reads `not_on_this_page` (formerly
@@ -39,6 +46,8 @@ Index:
 - The seller index lists mainnet routes only, whichever way a seller comes
   in, and the /sell FAQ answers testing, routing, hosts, retries, mainnet and
   fields.
+- Response times hold steadier while the seller index and the seller boards
+  refresh.
 
 MCP:
 - Catalog text on the credits connector no longer carries wallet payment
