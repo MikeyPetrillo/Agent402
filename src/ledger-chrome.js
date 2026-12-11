@@ -436,7 +436,7 @@ body { transition: background-color var(--dur-fast) ease, color var(--dur-fast) 
 /* The header's primary action sits in the bar down to 600px, then first in the
    tap menu, so exactly one copy shows at any width. */
 .ml-mm-cta { display:none; padding:14px 20px; border-bottom:1px solid var(--hairline); }
-@media (max-width:600px){ .ml-nav-cta { display:none !important; } .ml-mm-cta { display:block; } .ml-mm-cta .btn { width:100%; } }
+@media (max-width:600px){ .ml-nav-cta { display:none !important; } .ml-mm-cta { display:block; } .ml-mm-cta .btn { width:100%; min-height:var(--tap-min); } }
 .ml-mm-active { color:var(--accent); font-weight:700; }
 /* Two-stage collapse (Aug 2026 revamp): the link row + github hide first at
    1100px and the burger takes over; the CTA button keeps its own slot next to
@@ -614,6 +614,7 @@ a { color: inherit; }
 .mlc-foot-in { max-width: 1180px; margin: 0 auto; padding: 26px 30px; font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--faint); }
 .mlc-foot-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .mlc-foot-row.mlc-foot-rule { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--hairline); }
+.mlc-foot-row.mlc-foot-rule { align-items: flex-start; }
 .mlc-foot-row.mlc-foot-gap { margin-top: 10px; }
 .mlc-foot-brand { display: flex; align-items: center; gap: 10px; text-decoration: none; color: var(--ink); }
 .mlc-foot-name { font-weight: 600; font-size: var(--fs-md); font-family: var(--font-body); letter-spacing: -.01em; }
