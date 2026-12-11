@@ -58,6 +58,7 @@ try {
   { // 1. made: one read, the values watched shown
     const r = rig();
     const a = await r.alert();
+    ok(a.untrustedContent === true, "the answer marks the site's own words it shows (watching) untrustedContent");
     ok(a.registered === true && r.reads.length === 1 && a.watching?.resortFee?.amount === "$20" && a.site === SITE && Date.parse(a.expiresAt) - r.clock.t === POLICY_ALERT_DAYS * 86_400_000, `an alert reads the site once and shows what it watches (${JSON.stringify(a).slice(0, 200)})`);
     r.blocked = true;
     let e = null; try { await r.alert({ site: "https://other.test/" }); } catch (x) { e = x; }
@@ -83,6 +84,7 @@ try {
     const body = post ? JSON.parse(post.body) : null;
     const sig = post?.headers?.[SIGNATURE_HEADER];
     ok(r.sent.length === 1 && body.type === EVENT_POLICY_CHANGED && body.site === SITE && body.changes.length === 1 && body.changes[0].field === "resortFee" && body.changes[0].from.amount === "$20" && body.changes[0].to.amount === "$25" && /\$25/.test(body.changes[0].quote), `one POST names the field that moved, from, to and the quote (${post?.body?.slice(0, 220)})`);
+    ok(body.untrustedContent === true, "each delivery marks the changes it quotes untrustedContent");
     ok(verifySignature(a.secret, sig, post.body, { now: r.clock.t }) === true && !verifySignature(a.secret, sig, `${post.body} `, { now: r.clock.t }), "the POST is signed with the alert's secret (and a changed body fails)");
     // the new value is the baseline: the next check sends nothing
     await r.next(CHECK_EVERY_MS);

@@ -74,8 +74,10 @@ const kindOf = ({ read }) => Object.freeze({
     const out = await read({ url: site, topics: topics ?? undefined, maxPages });
     return { base: valuesOf(out.current), pages: out.pagesFound.map((p) => p.url).slice(0, MAX_PAGES) };
   },
-  shown: (sub) => ({ site: sub.site, topics: sub.topics || "common", maxPages: sub.maxPages, checkEveryHours: CHECK_EVERY_MS / 3_600_000, ...(sub.base ? { watching: sub.base } : {}) }),
-  content: (_body, item, sub) => (Array.isArray(item.changes) && item.changes.length ? { site: sub.site, changes: item.changes, checkedAt: new Date(item.at).toISOString() } : null),
+  shown: (sub) => ({ site: sub.site, topics: sub.topics || "common", maxPages: sub.maxPages, checkEveryHours: CHECK_EVERY_MS / 3_600_000, ...(sub.base ? { watching: sub.base, untrustedContent: true } : {}) }),
+  // The values watched and every change quote the site's own words: marked
+  // untrusted, as policy-finder's answer over the same text is.
+  content: (_body, item, sub) => (Array.isArray(item.changes) && item.changes.length ? { site: sub.site, changes: item.changes, untrustedContent: true, checkedAt: new Date(item.at).toISOString() } : null),
 });
 
 /** When an alert's site was last read: its last check, else when it was made (the baseline read). */
