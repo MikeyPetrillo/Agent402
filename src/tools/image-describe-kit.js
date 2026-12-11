@@ -153,6 +153,8 @@ async function toSend(buffer, format, { width, height }) {
   return { dataUrl: `data:${INLINE_IMAGE_MIME[format]};base64,${buffer.toString("base64")}`, buffer, format, width, height };
 }
 
+/** The widest aspect ratio (long side over short) a closer look's crop may have. */
+export const CLOSER_MAX_ASPECT = 4;
 /** The closer look's picture: CLOSER_LOOK_REGION of the sent picture,
  *  enlarged to CLOSER_MIN_SIDE wide when it is smaller, as a JPEG data URL.
  *  Null when the picture cannot be cropped here (WebP has no decoder). */
@@ -160,6 +162,9 @@ export async function closerView(sent) {
   if (!sent?.buffer || sent.format === "webp" || !(sent.width > 0) || !(sent.height > 0)) return null;
   const R = CLOSER_LOOK_REGION;
   const box = { left: Math.round(sent.width * R.left), top: Math.round(sent.height * R.top), width: Math.max(1, Math.round(sent.width * R.width)), height: Math.max(1, Math.round(sent.height * R.height)) };
+  // A crop far from square enlarged to CLOSER_MIN_SIDE wide is a strip, or a
+  // bitmap far past any picture's size: no closer look for it.
+  if (Math.max(box.width / box.height, box.height / box.width) > CLOSER_MAX_ASPECT) return null;
   const cut = await runImageOffThread({ op: "crop", buffer: sent.buffer, params: { ...box, format: "jpeg", quality: 85 }, maxPixels: IMAGE_MAX_PIXELS, timeoutMs: LARGE_JOB_TIMEOUT_MS });
   let out = Buffer.from(cut.__binary);
   if (box.width < CLOSER_MIN_SIDE) {
