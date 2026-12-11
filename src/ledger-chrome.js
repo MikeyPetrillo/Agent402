@@ -270,6 +270,33 @@ html { overflow-x: clip; }
      primary (money) button alone; 50% only draws a dot. */
   --radius: 4px;
   --radius-pill: 999px;
+  /* Spacing (DESIGN.md "spacing"): the steps in use, named. A page module's
+     padding, margin and gap read these; 14, 18 and 22 stay for dense UI. */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-3h: 14px;
+  --sp-4: 16px;
+  --sp-4h: 18px;
+  --sp-5: 22px;
+  --sp-6: 30px;
+  --sp-7: 40px;
+  --sp-8: 56px;
+  --sp-9: 80px;
+  /* Layout and rhythm: the container, its gutter (16px on a phone), the prose
+     measure, the gap between sections, and a page head's steps (nav to trail,
+     trail to h1, h1 to lede, lede to the first section). */
+  --container: 1180px;
+  --gutter: var(--sp-6);
+  --measure: 76ch;
+  --section-gap: var(--sp-8);
+  --head-top: var(--sp-5);
+  --crumb-gap: var(--sp-4);
+  --h1-gap: var(--sp-4);
+  --head-bottom: var(--sp-7);
+  /* A touch target and a control's height. */
+  --tap-min: 44px;
+  --ctl-h: 44px;
   /* Motion (DESIGN.md "Motion"): UI moves take 200 to 400 ms, an exit takes
      70% of its entrance, and a staggered group of up to six starts inside
      500 ms. The loops (a live dot, a spinner, a figure's beat) run at their
@@ -367,6 +394,9 @@ html { overflow-x: clip; }
 }
 
 body { transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease; }
+@media (max-width: 600px) {
+  :root { --gutter: var(--sp-4); --section-gap: var(--sp-7); --head-top: var(--sp-3); --head-bottom: var(--sp-6); }
+}
 @media (prefers-reduced-motion: reduce) {
   :root { --dur-fast: 0ms; --dur-base: 0ms; --dur-slow: 0ms; --dur-fast-exit: 0ms; --dur-base-exit: 0ms; --dur-slow-exit: 0ms; --stagger: 0ms; --dur-spin: 0ms; --dur-pulse: 0ms; --dur-beat: 0ms; }
   html { scroll-behavior: auto !important; }
@@ -383,9 +413,9 @@ body { transition: background-color var(--dur-fast) ease, color var(--dur-fast) 
    collapsible group (<details>) whose rows sit indented under it. Every row and
    group heading is at least 44px tall (a touch target). */
 .ml-mm-group { display:flex; flex-direction:column; }
-.ml-mm-link { display:flex; align-items:center; min-height:44px; box-sizing:border-box; padding:10px 20px 10px 32px; font-family:var(--font-body); font-size:var(--fs-base); color:var(--ink); text-decoration:none; border-bottom:1px solid var(--hairline); }
+.ml-mm-link { display:flex; align-items:center; min-height:var(--tap-min); box-sizing:border-box; padding:10px 20px 10px 32px; font-family:var(--font-body); font-size:var(--fs-base); color:var(--ink); text-decoration:none; border-bottom:1px solid var(--hairline); }
 .ml-mm-link.ml-mm-top { padding-left:20px; font-weight:600; }
-.ml-mm-h { display:flex; align-items:center; justify-content:space-between; min-height:44px; box-sizing:border-box; padding:10px 20px; font-family:var(--font-body); font-size:var(--fs-base); font-weight:600; color:var(--ink); cursor:pointer; list-style:none; border-bottom:1px solid var(--hairline); }
+.ml-mm-h { display:flex; align-items:center; justify-content:space-between; min-height:var(--tap-min); box-sizing:border-box; padding:10px 20px; font-family:var(--font-body); font-size:var(--fs-base); font-weight:600; color:var(--ink); cursor:pointer; list-style:none; border-bottom:1px solid var(--hairline); }
 .ml-mm-h::-webkit-details-marker { display:none; }
 .ml-mm-h::after { content:"\\25BE"; color:var(--faint); transition:transform var(--dur-fast) var(--ease-out); }
 .ml-mm-d[open] > .ml-mm-h::after { transform:rotate(180deg); }
@@ -396,13 +426,13 @@ body { transition: background-color var(--dur-fast) ease, color var(--dur-fast) 
 /* Section tabs (sectionTabs): one strip under the header, 44px tabs, the current
    tab underlined in the accent; on a phone it scrolls sideways in place. */
 .ml-tabs { border-bottom:1px solid var(--hairline); background:var(--footer-bg); }
-.ml-tabs-in { max-width:1180px; margin:0 auto; padding:0 30px; display:flex; overflow-x:auto; scrollbar-width:none; }
+.ml-tabs-in { max-width:var(--container); margin:0 auto; padding:0 var(--gutter); display:flex; overflow-x:auto; scrollbar-width:none; }
 .ml-tabs-in::-webkit-scrollbar { display:none; }
-.ml-tabs a { display:flex; align-items:center; min-height:44px; box-sizing:border-box; padding:0 16px; font-family:var(--font-body); font-size:var(--fs-sm); font-weight:500; color:var(--muted); text-decoration:none; border-bottom:2px solid transparent; white-space:nowrap; flex:none; }
+.ml-tabs a { display:flex; align-items:center; min-height:var(--tap-min); box-sizing:border-box; padding:0 var(--sp-4); font-family:var(--font-body); font-size:var(--fs-sm); font-weight:500; color:var(--muted); text-decoration:none; border-bottom:2px solid transparent; white-space:nowrap; flex:none; }
 .ml-tabs a:first-child { padding-left:0; }
 .ml-tabs a:hover { color:var(--ink); }
 .ml-tabs a[aria-current] { color:var(--ink); border-bottom-color:var(--accent); }
-@media (max-width:600px) { .ml-tabs-in { padding:0 16px; } }
+
 /* The header's primary action sits in the bar down to 600px, then first in the
    tap menu, so exactly one copy shows at any width. */
 .ml-mm-cta { display:none; padding:14px 20px; border-bottom:1px solid var(--hairline); }
@@ -487,13 +517,12 @@ ${sepRowCss(".ml-meta", 10, { balance: true })}
 .ml-crumb-cur { display: inline-block; max-width: 100%; white-space: nowrap; overflow: clip; text-overflow: ellipsis; vertical-align: baseline; }
 @media (max-width: 640px) {
   .ml-crumb-cur, .ml-crumb-sep, .ml-crumb-nav a:not(.ml-crumb-up) { display: none; }
-  .ml-crumb-nav a.ml-crumb-up { display: inline-flex; align-items: center; min-height: 44px; }
+  .ml-crumb-nav a.ml-crumb-up { display: inline-flex; align-items: center; min-height: var(--tap-min); }
   .ml-crumb-nav a.ml-crumb-up::before { content: "\\2190\\00a0"; text-decoration: none; display: inline-block; }
 }
 /* A page that renders no trail of its own gets one from the shell (autoTrail). */
-.ml-crumb-auto { max-width: 1180px; margin: 0 auto; padding: 22px 30px 0; }
+.ml-crumb-auto { max-width: var(--container); margin: 0 auto; padding: var(--head-top) var(--gutter) 0; }
 .ml-crumb-auto .ml-crumb-nav { margin: 0; }
-@media (max-width: 600px) { .ml-crumb-auto { padding: 10px 16px 0; } }
 /* The legal pages' date line is a sentence, set in the body face so it wraps as prose. */
 .pv-updated, .tm-updated { font-family: var(--font-body) !important; }
 /* Footer link rows: whole links as inline atoms in a balanced text block, so a row that wraps splits into even
@@ -594,11 +623,11 @@ a { color: inherit; }
 .mlc-fl.mlc-fl-icon { display: inline-flex; align-items: center; gap: 6px; }
 /* The footer's second row: four labeled groups (help, trust, legal, source),
    each a short column of links, so no group ever breaks into a stray row. */
-.mlc-fgroups { display: grid; grid-template-columns: repeat(4, max-content); gap: 8px 44px; }
+.mlc-fgroups { display: grid; grid-template-columns: repeat(4, max-content); gap: var(--sp-2) var(--sp-7); }
 .mlc-fg { display: flex; flex-direction: column; gap: 2px; }
 .mlc-fg > .ml-foot-links { display: flex; flex-direction: column; align-items: flex-start; line-height: 1.5; width: auto; }
 .mlc-fg > .ml-foot-links > a, .mlc-fg > .ml-foot-links > button { margin-right: 0; }
-@media (max-width: 760px) { .mlc-fgroups { grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; gap: 14px 24px; } }
+@media (max-width: 760px) { .mlc-fgroups { grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; gap: var(--sp-3h) var(--sp-5); } }
 .mlc-gpc { color: var(--faint); font-size: var(--fs-sm); white-space: nowrap; }
 .ml-foot-marks { margin: 12px 0 0; padding-top: 12px; border-top: 1px solid var(--hairline); font-family: var(--font-body); line-height: 1.5; }
 .mlc-minhead { border-bottom: 1px solid var(--hairline); background: var(--nav-bg); }

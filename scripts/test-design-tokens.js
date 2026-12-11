@@ -271,6 +271,20 @@ function checkControlsAndFocus() {
     }
   }
   ok(/--fs-prose:\s*16px;/.test(LIGHT) && SCALE_PX.has(16), "the type scale has the 16px prose step (--fs-prose)");
+  // Spacing: the --sp-* steps in the token file are DESIGN.md's spacing tokens,
+  // value for value, and no module reads a spacing or layout token that is not declared.
+  {
+    const design = readFileSync(new URL("DESIGN.md", ROOT), "utf8");
+    const docSteps = Object.fromEntries([...((design.match(/\n  tokens: \{([^}]*)\}/) || [, ""])[1]).matchAll(/(sp-[0-9a-z]+):\s*(\d+)/g)].map((m) => [m[1], Number(m[2])]));
+    const codeSteps = Object.fromEntries([...LIGHT.matchAll(/--(sp-[0-9a-z]+):\s*(\d+)px;/g)].map((m) => [m[1], Number(m[2])]));
+    ok(Object.keys(codeSteps).length >= 9 && JSON.stringify(docSteps) === JSON.stringify(codeSteps), `DESIGN.md's spacing tokens are the token file's --sp-* steps (${JSON.stringify(docSteps)} vs ${JSON.stringify(codeSteps)})`);
+    const declared = new Set([...tokenSrc.matchAll(/(--[a-z0-9-]+):/g)].map((m) => m[1]));
+    const LAYOUT = /var\((--(?:sp-[0-9a-z]+|container|gutter|measure|section-gap|head-top|crumb-gap|h1-gap|head-bottom|tap-min|ctl-h))\)/g;
+    const unknown = [];
+    for (const f of srcFiles()) if (f.endsWith(".js")) for (const m of readFileSync(new URL(`src/${f}`, ROOT), "utf8").matchAll(LAYOUT)) if (!declared.has(m[1])) unknown.push(`src/${f}: ${m[1]}`);
+    ok(unknown.length === 0, `every spacing and layout token a module reads is declared (${unknown.slice(0, 5).join(", ") || "all declared"})`);
+    ok(/@media \(max-width: 600px\) \{\n  :root \{ --gutter: var\(--sp-4\);/.test(tokenSrc), "the phone gutter is one token override (16px)");
+  }
   const css = tokenSrc;
   ok(/\n:focus-visible \{ outline: 2px solid var\(--accent\) !important; outline-offset: 2px; \}/.test(css), "one 2px --accent focus ring for every interactive element");
   ok(/\.on-panel :focus-visible[^{]*\.ml-code :focus-visible[^{]*\{ outline-color: var\(--accent-lit\) !important; \}/.test(css), "on a panel or a code block the ring is --accent-lit");

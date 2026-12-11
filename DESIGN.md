@@ -76,11 +76,11 @@ typography:
     code-inline: .88em   # inline code relative to its paragraph
   line-height: { tight: 0.98, heading: 1.02, body: 1.55, dense: 1.4 }
   tracking: { display: "-0.03em", heading: "-0.02em", eyebrow: "0.12em to 0.14em uppercase mono" }
-spacing:          # px; the steps in use, in order of frequency
-  scale: [4, 8, 12, 14, 16, 18, 22, 30, 56]
-  page-gutter: 30px desktop, 16px phone
-  section: 56px between sections
-  container: 1180px
+spacing:          # px; --sp-* in ledger-chrome.js, value for value (the guard compares the two)
+  tokens: { sp-1: 4, sp-2: 8, sp-3: 12, sp-3h: 14, sp-4: 16, sp-4h: 18, sp-5: 22, sp-6: 30, sp-7: 40, sp-8: 56, sp-9: 80 }
+  layout: { container: "--container 1180px", gutter: "--gutter 30px desktop, 16px phone", measure: "--measure 76ch", section: "--section-gap 56px between sections, 40px on a phone" }
+  head: { top: "--head-top 22px (12 phone), nav to trail", crumb: "--crumb-gap 16px, trail to h1", h1: "--h1-gap 16px, h1 to lede", bottom: "--head-bottom 40px (30 phone), lede to the first section" }
+  tap: "--tap-min 44px: a tab, a tap-menu row, the phone's one-link trail"
 radius:           # stance: square-ish surfaces, one expressive shape for the money action
   radius: 4px     # --radius: every surface, card, panel, input, chip, tab, secondary button
   pill: 999px     # --radius-pill: the primary button only
@@ -244,7 +244,9 @@ token value, so an unstyled control or a bare `<small>` fails as a literal would
 - Eyebrows: `--fs-2xs` mono, uppercase, 0.12em tracking, `--faint`.
 
 ## Layout
-- Container 1180px, 30px gutter (16px on phones). Sections 56px apart. A page module sets the
+- Spacing reads the `--sp-*` steps (4 to 80px) and the layout tokens (`--container`,
+  `--gutter`, `--measure`, `--section-gap`, the page-head steps); new CSS uses them, never a
+  raw step. Container 1180px, 30px gutter (16px on phones). Sections 56px apart. A page module sets the
   container inline (`max-width:1180px` with a 30px side padding); the 16px phone gutter is one rule
   in `ledger-chrome.js` (a container set by a class, the tool page's `.tp-wrap`, states the same gutter itself), and a closing call-to-action panel (`.ml-cta-panel`) narrows its inset there too.
 - Nothing scrolls the page sideways at 360px; wide tables scroll inside their own wrapper. On a phone a
