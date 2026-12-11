@@ -1,0 +1,147 @@
+#!/usr/bin/env node
+// The heavy runs take turns (src/heavy-turns.js): the crawl persist, the
+// decide export, the Solana and Base board scans and the discovery walk.
+//   * a waiter is never passed over by a later one (first come, first served);
+//   * a long run gives way at its yield point to a waiting short one and takes
+//     its turn back after; a checkpoint outside a heavy run does nothing;
+//   * a wait past its bound answers false (the caller goes on or retries);
+//   * under contention (five kinds, each starting runs over and over, the
+//     persist never yielding) no two kinds ever hold the turn at once, and
+//     every kind finishes all its runs (no starvation);
+//   * the Solana scan holds the turn while it reads and gives way before a
+//     payTo to a waiting persist; the Base scan, the discovery walk and the
+//     export are wired the same way (source pins).
+// Offline.
+import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import "./lib/file-mode.js";
+import { readFileSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { waitUntil } from "./lib/wait-until.js";
+process.env.SOLANA_LB_CACHE_FILE = join(mkdtempSync(join(tmpdir(), "heavy-turns-")), "lb.json");
+process.env.SOLANA_LB_RETRY_PAUSE_MS = "0";
+process.env.SOLANA_LB_CONCURRENCY = "1";
+
+const H = await import("../src/heavy-turns.js");
+let pass = 0, fail = 0;
+const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+H._setHeavyPollForTest(2);
+
+// ---- first come, first served -------------------------------------------------
+{
+  H._resetHeavyForTest();
+  const order = [];
+  const rel = H.beginHeavy("persist");
+  const a = H.heavyIdle("export", 5000).then((r) => { order.push("export"); return r; });
+  await sleep(5);
+  const b = H.heavyIdle("solana-board", 5000).then((r) => { order.push("solana-board"); return r; });
+  await sleep(5);
+  rel();
+  const ra = await a;
+  const releaseA = H.beginHeavy("export");
+  await sleep(20);
+  ok(ra === true && order.join() === "export", `the earlier waiter gets the turn; the later one waits behind it (${order.join()})`);
+  releaseA();
+  ok((await b) === true && order.join() === "export,solana-board", "the later waiter runs once the earlier one ends");
+}
+
+// ---- a wait past its bound answers false ------------------------------------
+{
+  H._resetHeavyForTest();
+  const rel = H.beginHeavy("persist");
+  const t0 = Date.now();
+  const r = await H.heavyIdle("export", 40);
+  ok(r === false && Date.now() - t0 >= 35, `a wait past its bound answers false (${Date.now() - t0} ms)`);
+  rel();
+  ok((await H.heavyIdle("export", 40)) === true, "control: with nothing held the turn is given at once");
+}
+
+// ---- a long run gives way at its yield point ----------------------------------
+{
+  H._resetHeavyForTest();
+  ok((await H.heavyCheckpoint()) === false, "a checkpoint outside a heavy run does nothing");
+  const events = [];
+  let steps = 0;
+  const long = H.runHeavy("solana-board", async () => {
+    for (let i = 0; i < 20; i++) { await H.heavyCheckpoint(); events.push(`scan${i}`); steps++; await sleep(2); }
+  });
+  await waitUntil(() => steps >= 3, { deadlineMs: 5000 });
+  const short = (async () => {
+    const rel = await H.acquireHeavy("index-persist", 5000);
+    const got = rel !== null;
+    events.push("persist-start"); await sleep(15); events.push("persist-end");
+    rel();
+    return got;
+  })();
+  ok((await short) === true, "the waiting persist got the turn without waiting out the scan");
+  await long;
+  const i0 = events.indexOf("persist-start"), i1 = events.indexOf("persist-end");
+  ok(i0 > 0 && i1 === i0 + 1 && events.filter((e) => e.startsWith("scan")).length === 20, `the scan paused for the whole persist, then finished every step (${events.slice(Math.max(0, i0 - 1), i1 + 2).join(" ")})`);
+  ok(H.heavyStats().yields >= 1, `the scan gave way at a yield point (${H.heavyStats().yields})`);
+}
+
+// ---- contention: never two at once, nobody starves ---------------------------
+{
+  H._resetHeavyForTest();
+  let worstHolders = 0, sampling = true;
+  (async () => { while (sampling) { const held = H.heavyStats().held; worstHolders = Math.max(worstHolders, Object.keys(held).length); await new Promise((r) => setImmediate(r)); } })();
+  const done = {};
+  const kinds = [
+    { name: "index-persist", runs: 6, yields: false, steps: 3 },
+    { name: "decide-export", runs: 6, yields: true, steps: 8 },
+    { name: "solana-board", runs: 4, yields: true, steps: 12 },
+    { name: "base-board", runs: 4, yields: true, steps: 12 },
+    { name: "index-discovery", runs: 4, yields: true, steps: 10 },
+  ];
+  const loops = kinds.map(async (k) => {
+    done[k.name] = 0;
+    for (let r = 0; r < k.runs; r++) {
+      if (k.yields) await H.runHeavy(k.name, async () => { for (let s = 0; s < k.steps; s++) { await H.heavyCheckpoint(); await sleep(1); } }, { waitMs: 60_000 });
+      else { const rel = await H.acquireHeavy(k.name, 60_000, { goOn: true }); try { await sleep(3); } finally { rel(); } }
+      done[k.name]++;
+      await sleep(Math.floor(Math.random() * 3));
+    }
+  });
+  const t0 = Date.now();
+  await Promise.race([Promise.all(loops), sleep(30_000)]);
+  sampling = false;
+  ok(kinds.every((k) => done[k.name] === k.runs), `every kind finished all its runs under contention, none starved (${JSON.stringify(done)} in ${Date.now() - t0} ms)`);
+  ok(worstHolders <= 1, `no two kinds ever held the turn at once (most at once: ${worstHolders})`);
+  ok(H.heavyStats().timedOut === 0, `no wait reached its bound (${H.heavyStats().timedOut})`);
+}
+
+// ---- the Solana scan holds the turn and gives way before a payTo -------------
+{
+  H._resetHeavyForTest();
+  const sol = await import("../src/solana-leaderboard.js");
+  sol.__resetSolanaLeaderboardForTest();
+  const P = Array.from({ length: 12 }, (_, i) => `PayH${String(i).padStart(2, "0")}x`.padEnd(44, "1"));
+  const listPayTos = async () => new Map(P.map((p, i) => [p, new Set([`https://h${i}.example`])]));
+  const reads = [];
+  let persistAt = -1;
+  const readFn = async (payTo) => { reads.push(payTo); await sleep(3); return { credits: 1, payers: 1, rpcCalls: 1, read: 1 }; };
+  const run = sol.refreshSolanaLeaderboard({ listPayTos, readFn, prime: () => {}, windowHours: 168 });
+  await waitUntil(() => reads.length >= 3, { deadlineMs: 5000 });
+  ok(H.heavyStats().held["solana-board"] === 1, "the Solana scan holds the turn while it reads");
+  const rel = await H.acquireHeavy("index-persist", 5000);
+  const got = rel !== null;
+  persistAt = reads.length;
+  await sleep(20);
+  const duringPersist = reads.length - persistAt;
+  rel();
+  await run;
+  ok(got === true && duringPersist === 0 && reads.length === 12, `a waiting persist gets the turn before the scan's next payTo, and the scan reads none while it runs, then finishes (${duringPersist} read during it, ${reads.length} in all)`);
+}
+
+// ---- wiring --------------------------------------------------------------------
+{
+  const src = (f) => readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8");
+  ok(/runHeavy\("base-board", \(\) => refreshOnceUnleased\(\.\.\.args\)\)/.test(src("leaderboard.js")) && (src("leaderboard.js").match(/await heavyCheckpoint\(\);/g) || []).length === 2, "the Base scan takes its turn and gives way before each log range");
+  ok(/runHeavy\("index-discovery"/.test(src("x402-index.js")) && (src("x402-index.js").match(/await heavyCheckpoint\(\);/g) || []).length >= 2, "the discovery walk takes its turn and gives way before each page");
+  ok(/holdHeavy\("decide-export", taken\)/.test(src("decide/index-export.js")) && /await heavyCheckpoint\(\)/.test(src("decide/index-export.js")), "the export holds its turn and gives way at its yield points");
+  ok(/await acquireHeavy\("index-persist", PERSIST_HEAVY_WAIT_MS, \{ goOn: true \}\)/.test(src("x402-index.js")) && /runHeavy\("solana-board"/.test(src("solana-leaderboard.js")), "the persist and the Solana scan take their turns");
+}
+
+console.log(`test-heavy-turns: ${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

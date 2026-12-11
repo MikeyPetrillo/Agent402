@@ -160,9 +160,12 @@ export function safeInternalUrl(u) {
   } catch { return false; }
 }
 
-async function source() {
+async function source(cursor = null) {
   if (!safeInternalUrl(SOURCE)) throw new Error("DECIDE_SOURCE_URL must be https or a private-network address");
-  const res = await fetch(`${SOURCE}/__internal/decide/tools.ndjson`, {
+  // The cursor of the last complete sync: the main app answers with the rows
+  // changed since (or the whole index when it does not know the cursor).
+  const since = typeof cursor === "string" && cursor ? `?since=${encodeURIComponent(cursor)}` : "";
+  const res = await fetch(`${SOURCE}/__internal/decide/tools.ndjson${since}`, {
     headers: { Authorization: `Bearer ${TOKEN}` },
     signal: AbortSignal.timeout(10 * 60_000),
   });
@@ -174,10 +177,14 @@ export async function runSync() {
   if (state.syncing || !SOURCE || TOKEN.length < 24) return null;
   state.syncing = true;
   try {
-    state.lastSync = await syncIndex({ index: state.index, store: state.store, source, embed: (t) => embedTexts(t) });
+    state.lastSync = await syncIndex({ index: state.index, store: state.store, source, embed: (t) => embedTexts(t), cursor: state.cursor || null });
+    // Kept only from a sync that completed (store writes included); any other
+    // outcome sends no cursor next time, so the next export is the whole index.
+    state.cursor = state.lastSync.complete ? state.lastSync.cursor : null;
     console.log("[decide] sync", JSON.stringify(state.lastSync));
   } catch (e) {
     state.lastSync = { error: String(e?.message || e).slice(0, 200), at: Date.now() };
+    state.cursor = null;
     console.warn("[decide] sync failed:", state.lastSync.error);
     // The main app answers 503 while its index is still loading: try again
     // soon rather than at the next full period (bounded, at most 5 minutes).

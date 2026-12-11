@@ -12,6 +12,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { requireTestPg } from "./lib/test-pg.js";
 import { serverSource } from "./lib/server-source.js";
+import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
+import { oursMs, OURS_READING } from "./lib/ours-clock.js";
 requireTestPg({ label: "test-index-listings-pg" });
 process.env.X402_INDEX_CRAWL = "off";
 delete process.env.INDEX_LISTINGS_STORE;
@@ -565,6 +568,61 @@ try {
     ok(failLines.length === 2, `its failures log two lines, the first and the give-up (${failLines.length})`);
     for (let k = 0; k < 5; k++) await F.flush();
     ok(logs.filter(namesBad).length === 2, "later failed retries add no line");
+  }
+
+  // ---- a 5,000-row seller is built, hashed and written in slices -----------
+  // Built whole, one origin's rows were one turn: 1.5 s in production inside
+  // a full collection's marking. The sliced build gives the one-turn rows
+  // across many turns, and the flush that writes them never holds the loop
+  // past the bound; the stored hash is the one-pass hash.
+  {
+    const BIG5 = "https://five-thousand.example";
+    const long = "A long description of what this route does for agents, with enough words to screen. ".repeat(10);
+    // Each row carries a request schema of about 2 KB, as large sellers' rows do.
+    const schema = (j) => ({ type: "object", properties: Object.fromEntries(Array.from({ length: 24 }, (_, k) => [`field_${k}_${j}`, { type: "string", description: `the ${pick(words)} value ${k} for this call` }])) });
+    const tools = Array.from({ length: 5000 }, (_, j) => ({ route: `/api/big-${j}`, method: j % 3 ? "POST" : "GET", name: `big ${pick(words)} ${j}`, description: `${long}${j}`, category: pick(cats), tags: [pick(words), `t${j % 50}`], price: "$0.002", networks: [pick(nets)], inputSchema: schema(j) }));
+    // One row's text carries a lone surrogate, quotes and a backslash.
+    tools[7] = { ...tools[7], name: "odd \ud800 name", description: `${long} with "quotes", a \\ backslash and a \u0001 control` };
+    cache.set(BIG5, { manifest: { name: "Five Thousand Co" }, tools, fetchedAt: Date.now(), error: null, history: [1, 1, 1] });
+    // The one turn the old flush took for this seller: the rows built whole
+    // and hashed whole, timed on the ours clock (a second build, so the
+    // screens' verdict stores are as warm as the flush finds them).
+    x._listingRowsForOriginForTest(BIG5);
+    const tw = oursMs();
+    const whole = x._listingRowsForOriginForTest(BIG5);
+    createHash("sha256").update(JSON.stringify([whole.sellerKey, whole.sellerName, whole.rows.map((r) => [r.method, r.route, r.t, r.ours ? r.flat : null])])).digest("hex");
+    const wholeTurnMs = oursMs() - tw;
+    let ticks = 0, spinning = true;
+    const spin = () => { if (!spinning) return; ticks++; setImmediate(spin); };
+    setImmediate(spin);
+    // 1 ms slices here: the fixture's build is tens of milliseconds on a
+    // laptop, so the turn count shows the slicing at any machine speed.
+    const tb = performance.now();
+    const sliced = await x._listingRowsForOriginSlicedForTest(BIG5, 1);
+    const buildMs = Math.round(performance.now() - tb);
+    spinning = false;
+    ok(whole.rows.length === 5000 && isDeepStrictEqual(sliced, whole), `the sliced build gives the one-turn rows (${sliced.rows.length})`);
+    ok(ticks >= 10, `...across ${ticks} turns of the loop (${buildMs} ms in all)`);
+    let worst = 0, last = performance.now(), lastOurs = oursMs();
+    const iv = setInterval(() => { const t = performance.now(), c = oursMs(); worst = Math.max(worst, Math.min(t - last, c - lastOurs)); last = t; lastOurs = c; }, 1);
+    const tf = performance.now();
+    try { await store.flush(); } finally { clearInterval(iv); }
+    const flushMs = Math.round(performance.now() - tf);
+    // 40% of the one turn the unsliced flush took, at least 25 ms.
+    const BOUND = Math.max(Number(process.env.LISTINGS_GAP_MS || 25), 0.4 * wholeTurnMs);
+    ok(worst < BOUND, `the flush that writes the 5,000-row seller never holds the loop past ${Math.round(BOUND)} ms (worst ${Math.round(worst)} ms over ${flushMs} ms; the whole build and hash were one ${Math.round(wholeTurnMs)} ms turn; read as ${OURS_READING})`);
+    const want = createHash("sha256").update(JSON.stringify([whole.sellerKey, whole.sellerName, whole.rows.map((r) => [r.method, r.route, r.t, r.ours ? r.flat : null])])).digest("hex").slice(0, 32);
+    const got = (await sdb.stateQuery(`SELECT hash, n_rows FROM ${sdb.stateDbSchema()}.index_listing_origins WHERE origin = $1`, [BIG5])).rows[0];
+    ok(got?.hash === want && got?.n_rows === 5000, `the stored hash is the one-pass hash (${got?.hash === want}, ${got?.n_rows} rows)`);
+    const stored = (await sdb.stateQuery(`SELECT l.pos, l.hay, l.method, l.route, b.body FROM ${sdb.stateDbSchema()}.index_listings l JOIN ${sdb.stateDbSchema()}.index_listing_bodies b USING (origin, pos) WHERE l.origin = $1 ORDER BY l.pos`, [BIG5])).rows;
+    const odd = stored.find((r) => r.route === "/api/big-7");
+    ok(stored.length === 5000 && stored.every((r, i) => r.pos === i && r.route === whole.rows[i].route && r.method === whole.rows[i].method), "every row is stored at its place with its method and route");
+    ok(odd && JSON.parse(odd.body).t.name === "odd \ud800 name" && JSON.parse(odd.body).t.description.endsWith('with "quotes", a \\ backslash and a \u0001 control') && odd.hay.includes("\ufffd"), "a body keeps its text exactly; a lone surrogate in the search text reads as U+FFFD, as a text parameter stored it");
+    const before = store._statsForTest();
+    x._listingsStoreForTest().markDirty(BIG5);
+    await store.flush();
+    const after = store._statsForTest();
+    ok(after.skipped - before.skipped === 1 && after.writes === before.writes, "control: a flush of the same rows matches the stored hash and writes nothing");
   }
 
   // ---- a failing flush backs off: doubling, 1 s to 60 s, a line per step ----

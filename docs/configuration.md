@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1293 variables in 125 groups.
+1294 variables in 125 groups.
 
 ## Contents
 
@@ -639,6 +639,7 @@ holds it.
 | `INDEX_ROW_INTERN` | off stores each crawled row as parsed; unset, a stored seller's rows hold each repeated short text (origin, method, networks, payTo addresses, tags) once. |  | `src/x402-index.js` |
 | `INDEX_SELLER_TOOL_CAP` | Index seller tool cap. |  | `src/seller-tool-cap.js` |
 | `INDEX_SETTLED_RELEASE_AFTER_DAYS` | Index settled release after, in days. | `90` | `src/x402-index.js` |
+| `INDEX_STAMP_ONLY` | off stores every crawl read as a change (a persist rebuild and a directory rewrite); unset, a read that moved only the seller's read time writes that time alone onto its stored row. |  | `src/x402-index.js` |
 | `INDEX_TUNNEL_RELEASE_AFTER_DAYS` | Index tunnel release after, in days. | `3` | `src/x402-index.js` |
 | `INDEX_TUNNEL_SUBMISSION_SHARE` | Index tunnel submission share. | `0.25` | `src/x402-index.js` |
 | `INDEX_WARM_START_BATCH` | Index warm start batch. | `250` | `src/x402-index.js` |

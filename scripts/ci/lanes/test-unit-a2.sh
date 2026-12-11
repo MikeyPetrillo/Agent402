@@ -171,6 +171,8 @@ t node scripts/test-index-replicas-pg.js
 t node scripts/test-index-equal-rev-pg.js
 # The persist rebuilds only the origins written since their row (quotes in place, a re-price, a gone route, a removal, a new tool, a quote landing during a persist); a full persist then changes nothing (REAL postgres)
 t node scripts/test-index-persist-changed-pg.js
+# A crawl cycle over unchanged sellers writes each read time alone (no rebuild, no directory rewrite); a real change still rebuilds; the stamp survives a restart (REAL postgres)
+t node scripts/test-index-stamp-only-pg.js
 # The index's save and pull yield on time at production scale (5,800 origins, 198k tools).
 t node scripts/test-index-persist-slices-pg.js
 # A row of tens of megabytes is written and warm-started under a statement limit it outlasts (the one-row fallback)

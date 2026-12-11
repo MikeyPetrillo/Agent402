@@ -296,5 +296,35 @@ ok(cad.cadenceWords(cad.LEADERBOARD_DEFAULT_REFRESH_MS) === "every 12 hours" && 
   ok(S.boardRefreshRunMaxMs({}) === 2 * H && S.boardRefreshRunMaxMs({ BOARD_REFRESH_RUN_MAX_MS: "600000" }) === 600_000 && S.boardRefreshRunMaxMs({ BOARD_REFRESH_RUN_MAX_MS: "5" }) === 2 * H && S.boardRefreshRunMaxMs({ BOARD_REFRESH_RUN_MAX_MS: "soon" }) === 2 * H, "BOARD_REFRESH_RUN_MAX_MS sets the bound; under a minute or malformed reads as two hours");
 }
 
+// --- a run cut at its own limit with work left asks for one continuation ------------
+// (the Solana board's pass spans runs: 2026-12-11 every run was cut and the
+// next slot was twelve hours away, or a boot started over).
+{
+  S.__resetBoardRefresh();
+  const c = clock(DAY0 + 8 * H + 50 * MIN);
+  const runs = [];
+  let left = 2;
+  const sched = S.scheduleBoardRefresh({
+    board: "solana", now: c.now, setTimer: c.setTimer, clearTimer: c.clearTimer, heapHigh: () => false, log: quiet,
+    run: () => new Promise((res) => { runs.push(c.now()); c.setTimer(() => { left--; res(left > 0 ? { aborted: true, limit: "run", remaining: left, continueAfterMs: 30 * MIN } : { scanned: 1 }); }, 30 * MIN); }),
+  });
+  await c.runTo(DAY0 + 20 * H);
+  sched.stop();
+  const rel = runs.map((t) => Math.round((t - DAY0) / MIN));
+  ok(runs.length === 2 && rel[0] === 9 * 60 && rel[1] === 9 * 60 + 60, `the slot's run is cut with work left, one continuation runs 30 min after it, and none follows a finished run (runs at minute ${rel.join(", ")})`);
+}
+{
+  S.__resetBoardRefresh();
+  const c = clock(DAY0 + 8 * H + 50 * MIN);
+  const runs = [];
+  const sched = S.scheduleBoardRefresh({
+    board: "solana", now: c.now, setTimer: c.setTimer, clearTimer: c.clearTimer, heapHigh: () => false, log: quiet,
+    run: () => new Promise((res) => { runs.push(c.now()); c.setTimer(() => res({ aborted: true }), 30 * MIN); }),
+  });
+  await c.runTo(DAY0 + 20 * H);
+  sched.stop();
+  ok(runs.length === 1, `control: a cut run that asks for nothing is not continued (${runs.length} run)`);
+}
+
 console.log(`\ntest-board-refresh-slots: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

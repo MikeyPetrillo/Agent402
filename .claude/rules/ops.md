@@ -95,7 +95,11 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
   and a run start reads the stored board once (`readText`, one statement), parsed a payTo per piece across
   turns (`scripts/test-solana-board-bound.js`, `scripts/test-board-scan-once-pg.js`). A Solana run also stops at its
   lease's length (`SOLANA_LB_RUN_MAX_MS`, 30 minutes) at its next payTo, a read that does not end left behind, its
-  cursors saved with the kept board (`scripts/test-solana-board-run-limit.js`). `boardRefresh` on `/api/gateway-status` reads
+  cursors saved with the kept board (`scripts/test-solana-board-run-limit.js`). A pass spans runs: a cut run keeps
+  the rows it finished in the open pass (`current.pass`, saved with the cursors), the next run reads only the payTos
+  the pass has not read and publishes the whole board once none is left (a pass older than 12 hours starts over),
+  and a run cut at its limit with payTos left answers `continueAfterMs`, which the slot schedule honors once
+  (`SOLANA_LB_CONTINUE_AFTER_MS`, 30 minutes; `scripts/test-board-refresh-slots.js`). `boardRefresh` on `/api/gateway-status` reads
   `held` after a give-up and `stalled` after three in a row or a run past its bound with none
   finished since (that run's own late finish counts: it clears the word without taking the gate back); the heartbeat and the status Worker page on `stalled` under the `containedTurns`
   issue, which clears only when both words read ok. A boot rebuilds a board only when
