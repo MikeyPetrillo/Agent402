@@ -18,9 +18,8 @@
 // or sprite (by its file name, alt text or class, or because it sits in the
 // page's header or navigation), a banner (a wide, short tile in the header or
 // navigation), and an image on a host that is neither the page's own site nor
-// a host the page itself loads its pictures from. A large picture in the
-// header (a hero, at least HERO_MIN_WIDTH by HERO_MIN_HEIGHT) is a photo, and
-// the page's own main picture (its og:image) is never a logo or a banner.
+// a host the page itself loads its pictures from. The page's own main picture
+// (its og:image) is never a logo or a banner.
 
 export const PAGE_STATUSES = Object.freeze(["ok", "blocked", "rate_limited", "server_error", "not_found", "http_error", "timeout", "dns", "unreachable"]);
 const STATUS_SET = new Set(PAGE_STATUSES);
@@ -125,13 +124,13 @@ const PIXEL_PATH = /\/(?:pixel|beacon|tr|track(?:ing)?|collect|impression|hit|pi
 const LOGO = /logo|(?:^|[^a-z])(?:icons?|sprites?|favicon)(?![a-z])/i; // "crrlogo" and "site-icon", never "iconic"
 const fileOf = (u) => { try { return decodeURIComponent(new URL(u).pathname.split("/").pop() || ""); } catch { return ""; } };
 
-export const HERO_MIN_WIDTH = 600, HERO_MIN_HEIGHT = 300;
-const BANNER_RATIO = 2.2;
-/** The largest width and height an image is known by: its row, decoded, declared or drawn. */
+export const BANNER_RATIO = 2.2;
+/** An image's width and height from one source: decoded, else declared, else its row (never as drawn: a broken image draws its alt text). */
 function sizeOf(row) {
   const f = row.facts || {};
-  const pick = (...v) => Math.max(0, ...v.filter((n) => Number.isFinite(n) && n > 0));
-  return { w: pick(row.width, f.naturalWidth, f.declaredWidth, row.position?.width), h: pick(row.height, f.naturalHeight, f.declaredHeight, row.position?.height) };
+  const pos = (n) => Number.isFinite(n) && n > 0;
+  for (const [w, h] of [[f.naturalWidth, f.naturalHeight], [f.declaredWidth, f.declaredHeight], [row.width, row.height]]) if (pos(w) && pos(h)) return { w, h };
+  return { w: 0, h: 0 };
 }
 /** The page's main picture (its og:image): the same address, query aside. */
 export const isMainPhoto = (url, mainPhoto) => {
@@ -154,10 +153,8 @@ export function ownSkipReason(row, { minWidth = 0, mainPhoto = null } = {}) {
   if (isMainPhoto(row.url, mainPhoto)) return null;
   if (LOGO.test(fileOf(row.url)) || LOGO.test(row.alt || "") || LOGO.test(f.cls || "")) return "logo";
   if (f.inChrome === true) {
-    // In the header or navigation: a large picture is the page's hero, a wide
-    // short tile a banner, anything else a logo.
+    // In the header or navigation: a wide tile is a banner, anything else a logo.
     const { w, h } = sizeOf(row);
-    if (w >= HERO_MIN_WIDTH && h >= HERO_MIN_HEIGHT) return null;
     if (w && h && w / h >= BANNER_RATIO) return "banner";
     return "logo";
   }

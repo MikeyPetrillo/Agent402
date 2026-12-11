@@ -281,14 +281,14 @@ export const PASSES_MAX = 10;
 /** Parking passes the page posts per unit: [{ count, unit?, quote }]. */
 export function parkingPassesOf(statements) {
   const out = [];
-  for (const s of statements) {
-    if (!/\bpark/i.test(s) && !/\bpass(?:es)?\b/i.test(s)) continue;
+  // One statement may list several ("Studios get 1 parking pass; two bedroom units get 2").
+  for (const s of statements.flatMap((x) => (/\bpark/i.test(x) ? x.split(/;\s*/) : [])).slice(0, 400)) {
     const m = PASS.exec(s);
     if (!m || !(/\bparking\b/i.test(s) || /\bparking\b/i.test(m[0]))) continue;
     const count = numberOf(m[1]);
     if (!Number.isInteger(count) || count < 0 || count > 20) continue;
     // The unit the count is for: the words before it ("Two bedroom units: 2 passes"), or after "per"/"for".
-    const before = s.slice(0, m.index).replace(/[\s:,\-\u2013\u2014]+$/, "").replace(/^.*[.!?]\s+/, "").trim();
+    const before = s.slice(0, m.index).replace(/[\s:,\-\u2013\u2014]+$/, "").replace(/^.*[.!?]\s+/, "").replace(/^parking(?: passes)?\s*:\s*/i, "").replace(/\s+(?:receive|receives|get|gets|include|includes|have|has|are allowed|is allowed|allowed)$/i, "").trim();
     const after = /^\s*(?:per|for|with|in)\s+(?:each\s+|every\s+|a\s+|an\s+)?([^.,;]{1,60})/i.exec(s.slice(m.index + m[0].length));
     const unit = (after ? after[1] : before).trim().slice(0, 80);
     out.push({ count, ...(unit && TYPE.test(unit) ? { unit } : {}), quote: around(s, m.index) });

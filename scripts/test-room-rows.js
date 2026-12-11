@@ -28,49 +28,7 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
 const fixture = (f) => readFileSync(new URL(`./fixtures/room-pages/${f}`, import.meta.url), "utf8");
 const lines = (t) => t.split("\n").map((l) => l.trim()).filter(Boolean);
 
-// The page as page-images answers it: visible text with headings marked by #
-// (form controls left out, as its reader leaves them out), and each image with
-// its real address (a lazy image's base64 placeholder skipped for bv-img-url,
-// data-src or data-lazy-src). A stand-in for the browser, for these fixtures only.
-function pageOf(html, url) {
-  // One pass over the entities, so "&amp;lt;" reads "&lt;" and is never decoded twice.
-  const ENTITY = { amp: "&", "#39": "'", quot: '"', lt: "<", gt: ">" };
-  const decode = (s) => s.replace(/&(amp|#39|quot|lt|gt);/g, (_, e) => ENTITY[e]);
-  // Each removal runs until the text stops changing, so a removal never leaves a new tag behind.
-  const noTags = (s) => { let prev; do { prev = s; s = s.replace(/<[^>]+>/g, ""); } while (s !== prev); return s; };
-  // Comments are cut by position, not by a pattern: an unclosed "<!--" drops the rest.
-  const stripComments = (s) => { let out = "", i = 0; for (;;) { const a = s.indexOf("<!--", i); if (a < 0) return out + s.slice(i); out += s.slice(i, a); const b = s.indexOf("-->", a + 4); if (b < 0) return out; i = b + 3; } };
-  // script, style, form, select and head blocks are cut by position too: from "<tag"
-  // to the end of its "</tag ...>", or to the end of the text when it never closes.
-  const stripBlocks = (s) => {
-    for (const tag of ["script", "style", "form", "select", "head"]) {
-      let out = "", i = 0; const low = s.toLowerCase();
-      for (;;) {
-        let a = low.indexOf("<" + tag, i);
-        while (a >= 0 && /[a-z0-9-]/.test(low[a + tag.length + 1] || "")) a = low.indexOf("<" + tag, a + 1);
-        if (a < 0) { out += s.slice(i); break; }
-        out += s.slice(i, a);
-        const c = low.indexOf("</" + tag, a); if (c < 0) break;
-        const e = low.indexOf(">", c); if (e < 0) break;
-        i = e + 1;
-      }
-      s = out;
-    }
-    return s;
-  };
-  let body = html, prev;
-  do { prev = body; body = stripBlocks(stripComments(body)); } while (body !== prev);
-  const text = decode(noTags(body
-    .replace(/<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi, (_, n, t) => `\n${"#".repeat(Number(n))} ${noTags(t).trim()}\n`)
-    .replace(/<\/?(?:p|div|li|ul|ol|section|details|summary|br|tr|table)\b[^>]*>/gi, "\n"))).split("\n").map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean).join("\n");
-  const images = [...html.matchAll(/<img\b([^>]*)>/gi)].map(([, a]) => {
-    const attr = (n) => new RegExp(`\\b${n}="([^"]*)"`, "i").exec(a)?.[1] ?? null;
-    const src = [attr("bv-img-url"), attr("data-src"), attr("data-lazy-src"), attr("src")].find((s) => s && !/^data:/i.test(s));
-    return { url: new URL(src, url).href, alt: attr("alt") ? decode(attr("alt")) : null, width: Number(attr("width")) || null, height: Number(attr("height")) || null, inGallery: /gallery/i.test(attr("class") || ""), foundIn: "img" };
-  });
-  const title = /<title>([^<]*)<\/title>/i.exec(html)?.[1] ?? "";
-  return { url, finalUrl: url, title: decode(title), text, images, notReached: [], untrustedContent: true };
-}
+import { pageOf } from "./lib/room-page-of.js";
 
 const { __test: { runPack }, PACK_STEPS } = await import("../src/tools/skill-runner.js");
 const { ALL_SKILL_PACKS } = await import("../src/skills.js");
@@ -203,6 +161,14 @@ const IMG = "https://media.coralcrest.example/rooms/";
   ok(queen.balcony === NOT_LISTED && queen.sleeps === NOT_LISTED, "a panel naming one room type fills no other row");
   ok(shown.resortFee.state === "none" && shown.parking.state === "amount" && shown.revealed?.panels === 2 && shown.revealed.featuresFilled > 0, `the hotel information panel answers the resort fee and parking (${JSON.stringify(shown.resortFee)}, ${JSON.stringify(shown.parking)})`);
   ok(hidden.rows.find((r) => /King Studio/.test(r.name)).balcony === NOT_LISTED && hidden.resortFee.state === "not_on_this_page" && !("revealed" in hidden), "control: without the render step the same page reads not listed and not_on_this_page");
+}
+// --- a rule or a fee line is never a feature's or a count's evidence ---
+{
+  const rule = roomRows({ text: "### Sea Suite\nSleeps 4.\nNo smoking or vaping in units or on balconies.\nOne Bedroom – $24.95\n", title: "Sea Suite", sourcePage: "https://h.example/rooms/sea-suite/" }).rows[0];
+  ok(rule.balcony === NOT_LISTED && rule.features.balcony.evidence === "not_listed" && rule.bedrooms === NOT_LISTED, `a smoking rule naming balconies and a housekeeping price naming a bedroom are no evidence (${rule.balcony}, ${rule.bedrooms})`);
+  const own = roomRows({ text: "### Sea Suite\nSleeps 4. One bedroom with a private balcony.\n", title: "Sea Suite", sourcePage: "https://h.example/rooms/sea-suite/" }).rows[0];
+  ok(own.balcony === "yes" && own.bedrooms === 1, "control: the room's own words still read yes and 1");
+  ok(roomRows({ text: "# Terms and Conditions\n## Fees\nOne Bedroom – $24.95\n", title: "Policies", sourcePage: "https://h.example/policies/" }).pageType === "policies" && roomRows({ text: "## Oceanfront Suite\nSleeps 4.\n## Garden Suite\nSleeps 2.", title: "Rooms", sourcePage: "https://h.example/rooms/" }).pageType === "room_list", "pageType: a policies page and a room list");
 }
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

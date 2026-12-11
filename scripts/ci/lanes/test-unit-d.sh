@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (296 scripts, one process each)
+# @step 1: Offline suites (297 scripts, one process each)
 # The example sweeps wait a browser-pool call out to the pool's own bound (offline)
 t node scripts/test-browser-call-budget.js
 # Buyer contact points by product: counts only, an unread store never reads empty, operator route on the app (offline)
@@ -257,6 +257,8 @@ t node scripts/test-image-describe.js
 t node scripts/test-fetched-picture-budget.js
 # Room-types rows as typed fields (hand-written page fixtures, every pack step stubbed): numbers for sleeps and bedrooms, yes, no or not listed per feature with its evidence, shared photos flagged, fees and rate options as posted (offline)
 t node scripts/test-room-rows.js
+# Room-types regression set (made-up copies of a buyer's pages, the photo replies recorded per picture and look, no model call): premium dishwasher yes through the closer look, oceanfront no, the pinned model matches the recordings, the main photo kept, a policies page zero rows with parking in the resort fee, blocked pages answer errorCode blocked (offline)
+t node scripts/test-room-regression.js
 # room-types-batch, the pack over several room pages of one site (every pack step stubbed, a paid port-0 boot on a stub facilitator): one site per call, quoted per page and charged per page read on upto and credits, exact refused before any gate with an upto-only 402, no owed row, stop on a block, shared photos named, the pack itself a fixed price that refuses urls, a job, two unsettled runs refuse the wallet (offline)
 t node scripts/test-room-types-multi.js
 # /.well-known/x402list.txt: unset or not one line answers 404, set serves exactly the token, no-store, exempt from the sanctioned-regions gate like security.txt (offline)
