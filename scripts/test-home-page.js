@@ -61,9 +61,12 @@ const catalog = {
   // meta line and /sell, and carried a hand-typed router-chain row. Gone; one
   // link to /sell stays under the two seller cards.
   const sellSec = html.slice(html.indexOf('id="sell"'), html.indexOf("</section>", html.indexOf('id="sell"')));
+  // One band heading size: every section h2 takes .hm-h2's own size (no band sets its own).
+  const bandH2 = [...html.matchAll(/<h2 class="hm-h2"([^>]*)>/g)];
+  ok(bandH2.length >= 6 && bandH2.every((m) => !/font-size/.test(m[1])), `every band h2 is one size (${bandH2.filter((m) => /font-size/.test(m[1])).length} set their own)`);
   ok(sellSec.length > 200, "control: the seller section was located");
   ok(!/What a seller gets|Cross-chain buyers|No listing fee and no commission/.test(sellSec), "no seller-terms table or paragraph beside it");
-  ok(/href="\/sell"[^>]*>everything for sellers → \/sell</.test(sellSec), "one everything-for-sellers link to /sell stays");
+  ok(/<a class="btn btn-secondary" href="\/sell">List your API<\/a>/.test(sellSec) && (sellSec.match(/class="btn /g) || []).length === 1, "the seller band ends on one action, List your API (/sell)");
   ok(!/\b41\b/.test(sellSec), "no router call count in the seller section");
   ok(!/of [\d,]+ paid calls/.test(sellSec) && !/%/.test(sellSec), "no share-of-our-volume figure in the seller section");
   ok(!html.includes("went buyer wallet to seller wallet"), "the claim that every other paid call bypassed us is gone");

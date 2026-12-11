@@ -77,7 +77,7 @@ const textOf = (html) => pageText(html).replace(/\s+/g, " ");
   const on = home({ credits: true, connector: true }), signOff = home({ credits: true, connector: false }), off = home({ credits: false, connector: false });
   ok(on && signOff && off, "offline: the home page writes the fold marker inside <main>");
   const acts = [...(off || "").matchAll(/<a class="hm-act" data-slug="([^"]+)" href="\/tools\/([^"]+)"/g)];
-  ok(acts.length >= 4 && acts.length <= 6 && acts.every((m) => m[1] === m[2]), `the hero links four to six example actions to their tool pages (${acts.map((m) => m[1]).join(", ")})`);
+  ok(acts.length >= 2 && acts.length <= 3 && acts.every((m) => m[1] === m[2]), `the hero links two or three example actions to their tool pages, no more (${acts.map((m) => m[1]).join(", ")})`);
   ok(!/company-financials|image-ocr/.test(on + off), "the hero promotes neither company-financials nor image-ocr");
   const partial = firstScreen(ledgerHomePage("https://agent402.tools", { "GET /api/render": catalog["GET /api/render"] }, {}, {}, [], { credits: false }));
   ok((partial.match(/class="hm-act"/g) || []).length === 1 && textOf(partial).includes("decode a barcode"), "an action whose tool is not listed stays plain text");

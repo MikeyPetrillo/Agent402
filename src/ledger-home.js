@@ -340,7 +340,7 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
   const [wxFirst, ...wxRest] = weatherJobs(catalog);
   const wxRows = wxLead && wxFirst ? [{ id: wxFirst.id, h: `Up to ${wxLead.maxSites} sites`, price: wxLead.price }, ...wxRest] : [];
   const weatherCardHtml = wxRows.length ? `<div class="hm-card hm-door hm-door-people" id="hm-weather">
-      <h2 class="hm-h2" style="font-size:var(--fs-2xl);">${esc(WEATHER_LEAD_HEADING)}.</h2>
+      <h2 class="hm-h2">${esc(WEATHER_LEAD_HEADING)}.</h2>
       <div class="hm-ptable" style="font-family:var(--font-mono);display:flex;flex-direction:column;border:1px solid var(--hairline);border-radius:var(--radius);overflow:hidden;font-size:var(--fs-sm);">
         ${wxRows.map((j, i) => `<a href="${WEATHER_PATH}#${esc(j.id)}" style="display:flex;justify-content:space-between;gap:12px;padding:11px 16px;${i < wxRows.length - 1 ? "border-bottom:1px solid var(--hairline);" : ""}text-decoration:none;color:var(--ink);"><span>${esc(j.h)}</span><span style="color:var(--accent);white-space:nowrap;">${esc(j.price)}</span></a>`).join("\n        ")}
       </div>
@@ -394,7 +394,7 @@ ${FOLD_MARKER}
   <div class="hm-doors">
     <div class="hm-obsidian hm-door hm-door-agents on-panel">
       <div style="font-family:var(--font-mono);font-size:var(--fs-xs);letter-spacing:.18em;text-transform:uppercase;color:var(--on-panel-dim);">For agents</div>
-      <h2 class="hm-h2" style="font-size:var(--fs-2xl);color:var(--on-panel);">Find a tool, pay the 402, get JSON.</h2>
+      <h2 class="hm-h2" style="color:var(--on-panel);">Find a tool, pay the 402, get JSON.</h2>
       <p><strong>One free call</strong> finds the tool for any task. Pay per request in <strong>${esc(RAILS_SHORT)}</strong>, or over <strong>MPP</strong>${tempoMarkHtml ? ", natively on Tempo" : ""}.${lightning ? ` ${lightning.home(panelLink)}` : ""} <strong>No API key.</strong></p>
       ${codeBlock(`<span style="color:var(--on-panel-faint);"># find the tool for a task: its input schema and its price (free)
 </span>curl "${esc(baseUrl)}/api/find?q=whois+lookup"
@@ -416,7 +416,7 @@ ${FOLD_MARKER}
     <div class="hm-door-side">
     <div class="hm-milled hm-door hm-door-people">
       <div style="font-family:var(--font-mono);font-size:var(--fs-xs);letter-spacing:.18em;text-transform:uppercase;color:var(--faint);">For people</div>
-      <h2 class="hm-h2" style="font-size:var(--fs-2xl);">A cited report, by card.</h2>
+      <h2 class="hm-h2">A cited report, by card.</h2>
       <p>Built from live data, with <strong>a PDF and data tables</strong>. Pay by card, <strong>no account</strong>.</p>
       <div class="hm-ptable" style="font-family:var(--font-mono);display:flex;flex-direction:column;border:1px solid var(--hairline);border-radius:var(--radius);overflow:hidden;font-size:var(--fs-sm);background:var(--card);">
         ${[["research", "Deep research"], ["dossier", "Company dossier"], ["fund-report", "Fund 13F report"], ["domain-audit", "Domain security audit"]]
@@ -452,7 +452,7 @@ ${paidCallHtml ? `<section id="paid-call" style="max-width:1180px;margin:0 auto;
   <h2 class="hm-h2">Sell to agents.</h2>
   ${sectionMeta(["free listing", "nothing deducted", "buyer wallet → your wallet"], "margin:10px 0 14px;")}
   <p class="hm-lede ml-measure" style="margin:0 0 18px;text-wrap:pretty;">List an x402 API on the <a href="/marketplace" style="color:var(--ink);">open seller index</a> and the router can send agents your way; it pays you on ${esc(routerChains.map(chainDisplayName).join(", "))}. Or put agent402-tollbooth in front of a site to charge AI crawlers per page. Sellers rank by settled volume on the <a href="/leaderboard" style="color:var(--ink);">leaderboard</a>.</p>
-  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);"><a href="/sell" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--ink);padding:6px 0 1px;margin-top:-6px;white-space:nowrap;">everything for sellers → /sell</a></div>
+  <div><a class="btn btn-secondary" href="/sell">List your API</a></div>
 </section>
 
 <section style="max-width:1180px;margin:0 auto;padding:64px 30px 64px;">
