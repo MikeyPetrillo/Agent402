@@ -12,7 +12,7 @@
   const params = new URLSearchParams(location.search);
   let rail = ["all", "x402", "mpp"].includes(params.get("rail")) ? params.get("rail") : "all";
   let win = params.get("window") === "24h" ? "h24" : "h1";
-  let rank = params.get("rank") === "calls" ? "calls" : "usd";
+  let rank = ["calls", "buyers"].includes(params.get("rank")) ? params.get("rank") : "usd";
   let W = 0, H = 0, DPR = 1;
   const payments = [];            // last hour, oldest first
   const walkers = [], puffs = [], floaters = [], bursts = [];
@@ -290,7 +290,7 @@
     const partial = win === "h24" && lastStats.coverage24hSince && Date.now() - lastStats.coverage24hSince < 23.5 * 3600_000;
     $("board-title").textContent = `Top sellers · ${win === "h1" ? "last hour" : "last 24 hours"}${partial ? ` (since ${new Date(lastStats.coverage24hSince).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })})` : ""}`;
     const cards = $("cards"); cards.textContent = "";
-    for (const t of (rank === "calls" && s[win].topSellersByCalls) || s[win].topSellers) {
+    for (const t of (rank === "calls" && s[win].topSellersByCalls) || (rank === "buyers" && s[win].topSellersByBuyers) || s[win].topSellers) {
       const shared = /^Shared recipient/.test(t.name), href = t.agent402 ? "https://agent402.tools/" : t.listed && t.host && !shared ? `https://${t.host}` : shared ? "https://agent402.tools/mpp-marketplace" : null;
       const card = document.createElement(href ? "a" : "div"); card.className = "card";
       if (href) { card.href = href; card.target = "_blank"; card.rel = "nofollow noopener noreferrer"; card.title = t.host || t.name; }
@@ -299,7 +299,7 @@
       if (t.agent402 || t.logo) { const img = document.createElement("img"); img.alt = ""; img.src = t.agent402 ? "/brand.svg" : t.logo; img.onerror = fallback; tile.appendChild(img); } else fallback();
       const mid = document.createElement("div"); mid.style.minWidth = "0";
       const nm = document.createElement("div"); nm.className = "nm"; nm.textContent = t.name + (href ? " ↗" : "");
-      const sub = document.createElement("div"); sub.className = "sub"; sub.textContent = `×${t.payments.toLocaleString()}${t.host ? ` · ${t.host}` : ""}`;
+      const sub = document.createElement("div"); sub.className = "sub"; sub.textContent = `×${t.payments.toLocaleString()}${t.buyers ? ` · ${t.buyers.toLocaleString()} ${t.buyers === 1 ? "buyer" : "buyers"}` : ""}${t.host ? ` · ${t.host}` : ""}`;
       mid.append(nm, sub);
       const usd = document.createElement("div"); usd.className = "usd"; usd.textContent = t.usd >= 1 ? fmtUsd(t.usd) : `$${t.usd.toFixed(3)}`;
       card.append(tile, mid, usd); cards.appendChild(card);
@@ -369,7 +369,7 @@
   }
 
   // ---- controls, tooltip, resize, clock ------------------------------------------
-  function syncUrl() { const q = new URLSearchParams(); if (rail !== "all") q.set("rail", rail); if (win === "h24") q.set("window", "24h"); if (rank === "calls") q.set("rank", "calls"); history.replaceState(null, "", q.toString() ? `?${q}` : location.pathname); }
+  function syncUrl() { const q = new URLSearchParams(); if (rail !== "all") q.set("rail", rail); if (win === "h24") q.set("window", "24h"); if (rank !== "usd") q.set("rank", rank); history.replaceState(null, "", q.toString() ? `?${q}` : location.pathname); }
   function press(sel, v, attr) { document.querySelectorAll(sel).forEach((b) => b.setAttribute("aria-pressed", String(b.dataset[attr] === v))); }
   document.querySelectorAll("[data-rail]").forEach((b) => b.addEventListener("click", () => { rail = b.dataset.rail; press("[data-rail]", rail, "rail"); for (let i = walkers.length - 1; i >= 0; i--) if (!inRail(walkers[i].p)) walkers.splice(i, 1); replay = null; layout(); renderStats(); renderLatest(); syncUrl(); setMode(); }));
   document.querySelectorAll("[data-win]").forEach((b) => b.addEventListener("click", () => { win = b.dataset.win; press("[data-win]", win, "win"); renderStats(); syncUrl(); }));

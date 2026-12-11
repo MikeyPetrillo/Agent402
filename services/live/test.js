@@ -113,6 +113,10 @@ const A = "0x" + "a".repeat(40), B = "0x" + "b".repeat(40), C = "0x" + "c".repea
   for (let i = 0; i < 4; i++) st3.add({ ...e(60 + i, A, t - 2000 - i, 0.001), seller: many, payTo: "0x" + "c".repeat(40) });
   const s3 = st3.stats((k) => ({ key: k, name: k })).x402.h1;
   ok(s3.topSellers[0].key === big.key && s3.topSellersByCalls[0].key === many.key && s3.topSellersByCalls[0].payments === 4, "store: top sellers by dollars and by calls rank differently");
+  const wide = { key: "x402:0x" + "d".repeat(40) };
+  for (const [i, payer] of [A, C, "0x" + "e".repeat(40)].entries()) st3.add({ ...e(70 + i, payer, t - 3000 - i, 0.001), seller: wide, payTo: "0x" + "d".repeat(40) });
+  const s4 = st3.stats((k) => ({ key: k, name: k })).x402.h1;
+  ok(s4.topSellersByBuyers[0].key === wide.key && s4.topSellersByBuyers[0].buyers === 3 && s4.topSellersByCalls[0].key === many.key && s4.topSellersByCalls[0].buyers === 1, "store: top sellers by distinct buyers count each payer once per seller");
 }
 
 // --- HTTP surface, booted offline
