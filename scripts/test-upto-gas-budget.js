@@ -21,6 +21,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.log(`FAIL - ${m}`); } };
@@ -125,7 +126,7 @@ async function harness({ max, declared, store = createMemoryLimits(), verifyVali
   };
   return { calls, budget, pay, close: () => listener.close() };
 }
-const settled = async (h, want) => { for (let i = 0; i < 100 && h.budget.state().held !== want; i++) await new Promise((r) => setTimeout(r, 10)); return h.budget.state().held === want; };
+const settled = (h, want) => waitUntil(() => h.budget.state().held === want, { deadlineMs: 5_000 });
 
 // Off: no key declared. A wallet that asks for sponsorship gets nothing; a
 // payment that asks for nothing is served as before.
