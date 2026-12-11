@@ -135,6 +135,41 @@ try {
   const again = privateLockSync(lock, { waitMs: 5000 });
   ok(typeof again === "function", "control: with no turn standing the lock is taken");
   again?.();
+  // THE LINE: with several waiters the turn goes in arrival order. Three
+  // waiters join; only the first may claim the turn, then the next once it
+  // leaves, and a ticket left by a process that is gone is passed over. (The
+  // spend guard's four-process burst on a loaded runner read
+  // spend_ledger_unreadable when a waiter lost the turn race again and again.)
+  {
+    const { __waiterLineForTests: lineFor } = await import("../src/private-file.js");
+    const L = join(dir, "line.lock");
+    const tok = (c) => c.repeat(32);
+    const a = lineFor(L, tok("a")), b = lineFor(L, tok("b")), c = lineFor(L, tok("c"));
+    ok(a.first() === true, "the first waiter to join is first in line");
+    await new Promise((r) => setTimeout(r, 3)); // a later arrival time
+    ok(b.first() === false, "a waiter that joins later is not first while the earlier one waits");
+    await new Promise((r) => setTimeout(r, 3));
+    ok(c.first() === false && b.first() === false, "nor is the one after it");
+    a.leave();
+    ok(b.first() === true && c.first() === false, "once the first leaves, the next in arrival order is first, and only it");
+    b.leave();
+    ok(c.first() === true, "then the last");
+    c.leave();
+    // A ticket of a process that is gone, ahead in line, is passed over and removed.
+    const goneProc = spawn(process.execPath, ["-e", ""], { stdio: "ignore" });
+    await new Promise((r) => goneProc.on("exit", r));
+    const { mkdirSync, writeFileSync: wf, readdirSync } = await import("node:fs");
+    mkdirSync(`${L}.q`, { recursive: true });
+    const oldName = `${String(Date.now() - 1000).padStart(15, "0")}.${tok("d")}`;
+    wf(`${L}.q/${oldName}`, JSON.stringify({ token: tok("d"), pid: goneProc.pid, host: privateLockHost(), at: Date.now() - 1000 }), { mode: 0o600 });
+    const e = lineFor(L, tok("e"));
+    ok(e.first() === true && !readdirSync(`${L}.q`).includes(oldName), "a ticket left by a process that is gone is passed over and removed");
+    // Control: a live process's older ticket keeps its place.
+    const liveName = `${String(Date.now() - 1000).padStart(15, "0")}.${tok("f")}`;
+    wf(`${L}.q/${liveName}`, JSON.stringify({ token: tok("f"), pid: process.ppid, host: privateLockHost(), at: Date.now() }), { mode: 0o600 });
+    ok(e.first() === false, "control: a live waiter's older ticket keeps its place ahead");
+    e.leave();
+  }
 } finally {
   writeFileSync(stop, "");
   rmSync(dir, { recursive: true, force: true });
