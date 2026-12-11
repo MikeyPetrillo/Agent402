@@ -191,9 +191,9 @@ jobs:
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           (cd services/lightning-wallet && npm ci --ignore-scripts --no-audit --no-fund)
-      - name: Pay one call over Lightning (the canary's own wallet)
+      - name: Pay one call over each Lightning wire (the canary's own wallet)
         continue-on-error: true
-        timeout-minutes: 4
+        timeout-minutes: 7
         env:
           # The leg's own payer wallet (scripts/canary-lightning-leg.js); unset
           # skips the leg. Never printed.
@@ -213,13 +213,13 @@ jobs:
           rm -f "$OUT"
           node scripts/canary-lightning-result.js unseal "$HB" || echo '{}' > "$HB"
           CODE=0
-          LIGHTNING_LEG_HEARTBEAT_FILE="$HB" LIGHTNING_LEG_RESULT_FILE="$OUT" timeout -s KILL 150 node scripts/canary-lightning-child.js || CODE=$?
+          LIGHTNING_LEG_HEARTBEAT_FILE="$HB" LIGHTNING_LEG_RESULT_FILE="$OUT" timeout -s KILL 300 node scripts/canary-lightning-child.js || CODE=$?
           rm -f "$HB"
           # A leg stopped at its deadline is a warn, as before: whether an
           # invoice was paid is not known. Any other end with no result line is
           # read by the buy job as an errored leg.
           if [ "$CODE" = "137" ] && ! grep -q '^LIGHTNING_LEG_RESULT ' "$OUT" 2>/dev/null; then
-            printf 'LIGHTNING_LEG_RESULT {"kind":"warn","detail":"the leg did not finish within 150s and was stopped (whether an invoice was paid is not known)"}\n' > "$OUT"
+            printf 'LIGHTNING_LEG_RESULT {"kind":"warn","detail":"the leg did not finish within 300s and was stopped (whether an invoice was paid is not known)"}\n' > "$OUT"
           fi
           exit 0
       - name: Hand the result to the buy job
