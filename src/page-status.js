@@ -16,14 +16,28 @@
 // decoded), a beacon (a .gif with a query or a pixel's file name, or a pixel
 // endpoint's path), an image narrower than the caller's minWidth, a logo, icon
 // or sprite (by its file name, alt text or class, or because it sits in the
-// page's header or navigation), and an image on a host that is neither the
-// page's own site nor a host the page itself loads its pictures from.
+// page's header or navigation), a banner (a wide, short tile in the header or
+// navigation), and an image on a host that is neither the page's own site nor
+// a host the page itself loads its pictures from. The page's own main picture
+// (its og:image) is never a logo or a banner.
 
 export const PAGE_STATUSES = Object.freeze(["ok", "blocked", "rate_limited", "server_error", "not_found", "http_error", "timeout", "dns", "unreachable"]);
 const STATUS_SET = new Set(PAGE_STATUSES);
 export const isPageStatus = (v) => typeof v === "string" && STATUS_SET.has(v);
 
-export const SKIP_REASONS = Object.freeze(["tracking_pixel", "beacon", "below_min_width", "logo", "off_host"]);
+export const SKIP_REASONS = Object.freeze(["tracking_pixel", "beacon", "below_min_width", "logo", "banner", "off_host"]);
+
+// Why a site refused a page (pageStatus blocked), in one fixed word.
+export const BLOCKED_REASONS = Object.freeze(["http_401", "http_403", "bot_check", "robots_txt"]);
+/** The blocked reason an error carries: robots.txt, a bot check, else the HTTP status; null when it is not a block. */
+export function blockedReasonOf(err) {
+  if (err?.robotsDisallowed === true) return "robots_txt";
+  if (err?.pageStatus !== "blocked") return null;
+  if (err?.hint === "bot-challenge" || err?.challenge === true) return "bot_check";
+  if (err?.upstreamStatus === 401) return "http_401";
+  if (err?.upstreamStatus === 403) return "http_403";
+  return null;
+}
 export const RETRY_AFTER_MAX_SECONDS = 3600;
 
 /** Seconds from a Retry-After value (delta seconds or an HTTP date), or null. */
@@ -110,8 +124,24 @@ const PIXEL_PATH = /\/(?:pixel|beacon|tr|track(?:ing)?|collect|impression|hit|pi
 const LOGO = /logo|(?:^|[^a-z])(?:icons?|sprites?|favicon)(?![a-z])/i; // "crrlogo" and "site-icon", never "iconic"
 const fileOf = (u) => { try { return decodeURIComponent(new URL(u).pathname.split("/").pop() || ""); } catch { return ""; } };
 
-/** One image's own reason to be left out (everything but the host), or null. */
-export function ownSkipReason(row, { minWidth = 0 } = {}) {
+export const BANNER_RATIO = 2.2;
+/** An image's width and height from one source: decoded, else declared, else its row (never as drawn: a broken image draws its alt text). */
+function sizeOf(row) {
+  const f = row.facts || {};
+  const pos = (n) => Number.isFinite(n) && n > 0;
+  for (const [w, h] of [[f.naturalWidth, f.naturalHeight], [f.declaredWidth, f.declaredHeight], [row.width, row.height]]) if (pos(w) && pos(h)) return { w, h };
+  return { w: 0, h: 0 };
+}
+/** The page's main picture (its og:image): the same address, query aside. */
+export const isMainPhoto = (url, mainPhoto) => {
+  if (!mainPhoto || typeof url !== "string") return false;
+  const strip = (u) => String(u).split(/[?#]/, 1)[0].toLowerCase();
+  return strip(url) === strip(mainPhoto);
+};
+
+/** One image's own reason to be left out (everything but the host), or null.
+ *  `mainPhoto`: the page's og:image, never a logo or a banner. */
+export function ownSkipReason(row, { minWidth = 0, mainPhoto = null } = {}) {
   const f = row.facts || {};
   const sizes = [f.naturalWidth, f.naturalHeight, f.declaredWidth, f.declaredHeight].filter((n) => Number.isFinite(n) && n > 0);
   if (sizes.some((n) => n <= 2)) return "tracking_pixel";
@@ -120,7 +150,14 @@ export function ownSkipReason(row, { minWidth = 0 } = {}) {
   if ((/\.gif$/i.test(path) && (query.length > 1 || PIXEL_GIF_NAME.test(path))) || PIXEL_PATH.test(path)) return "beacon";
   const width = row.width || f.naturalWidth || f.declaredWidth || null;
   if (minWidth > 0 && width && width < minWidth) return "below_min_width";
-  if (LOGO.test(fileOf(row.url)) || LOGO.test(row.alt || "") || LOGO.test(f.cls || "") || f.inChrome === true) return "logo";
+  if (isMainPhoto(row.url, mainPhoto)) return null;
+  if (LOGO.test(fileOf(row.url)) || LOGO.test(row.alt || "") || LOGO.test(f.cls || "")) return "logo";
+  if (f.inChrome === true) {
+    // In the header or navigation: a wide tile is a banner, anything else a logo.
+    const { w, h } = sizeOf(row);
+    if (w && h && w / h >= BANNER_RATIO) return "banner";
+    return "logo";
+  }
   return null;
 }
 
@@ -145,11 +182,11 @@ export function cdnHostsOf(rows, pageSites) {
  * sizes, class, whether it sits in the header or navigation). Pure.
  * @returns {{ kept: object[], skipped: {url:string, reason:string}[], cdnHosts: string[] }}
  */
-export function judgePhotos(rows, { pageUrls = [], minWidth = 0, allowHosts = [] } = {}) {
+export function judgePhotos(rows, { pageUrls = [], minWidth = 0, allowHosts = [], mainPhoto = null } = {}) {
   const pageSites = new Set(pageUrls.map((u) => siteOf(hostOf(u))).filter(Boolean));
   const skipped = [], first = [];
   for (const r of rows) {
-    const reason = ownSkipReason(r, { minWidth });
+    const reason = ownSkipReason(r, { minWidth, mainPhoto });
     if (reason) skipped.push({ url: r.url, reason }); else first.push(r);
   }
   const cdnHosts = cdnHostsOf(first, pageSites);

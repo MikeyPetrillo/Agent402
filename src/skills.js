@@ -2107,7 +2107,7 @@ const SKILL_PACKS_ALL = [
     tagline:
       "One row per room or unit type on a hotel or rental page, ready to store: sleeps and bedrooms as numbers, each appliance, balcony, whirlpool and view as yes, no or \"not listed\" with the page's words beside it, the size in square feet, the resort fee, parking and special rates as posted, and one question answered from its photos (model-backed).",
     useCase:
-      "A travel, directory or rental agent needs room-level facts that pages word loosely or show only in photos: which suites have a dishwasher, a balcony or free parking. Send a page that lists room types for the whole table, or one type's own page to ask its photos a question. Each row's features object holds one { value, evidence } per feature (evidence listed, photo_yes, photo_no or not_listed, with the quote or the photo): listed text wins over a photo, and a photo answers only what the text does not list. A photo whose file is also used for another room type is flagged photoShared. Nothing is guessed: \"not listed\" and not_posted where the page is silent, and every row names its source page.",
+      "A travel, directory or rental agent needs room-level facts that pages word loosely or show only in photos: which suites have a dishwasher, a balcony or free parking. Send a page that lists room types for the whole table, or one type's own page to ask its photos a question. Each row's features object holds one { value, evidence } per feature (evidence listed, photo_yes, photo_no or not_listed, with the quote or the photo): listed text wins over a photo, and a photo answers only what the text does not list. A photo whose file is also used for another room type is flagged photoShared. Nothing is guessed: \"not listed\" and not_on_this_page where the page is silent (each term is read from that one page), and every row names its source page. pageType says what was read (room_list, room_detail, policies or other); a policies or other page has no rows, and a rule such as \"no smoking on balconies\" is never a feature.",
     searchTags: ["hotel", "rooms", "rental", "amenities", "units"],
     promptArgs: [
       { name: "url", description: "Page with the room or unit types, or one type's own page", required: true, substitute: `${FIXTURE_BASE}/fixtures/sample-rooms.html` },
@@ -2131,6 +2131,7 @@ const SKILL_PACKS_ALL = [
     // room-types-batch (src/tools/room-types-multi.js) charges it for each page it reads.
     priceUnit: "room page",
     answerExample: {
+      pageType: "room_list",
       rows: [{
         name: "Garden Studio", sleeps: 2, bedrooms: 0, beds: "One queen bed.", bathrooms: "not listed", size: "not listed",
         kitchen: "Full kitchen with a refrigerator, stove and oven.", parking: "Free parking.", sqFt: "not listed",
@@ -2154,8 +2155,8 @@ const SKILL_PACKS_ALL = [
         photoAnswer: { answer: "yes", confidence: "high", image: "https://agent402.tools/fixtures/sample-kitchen.png" },
         photoShared: false,
       }],
-      resortFee: { state: "not_posted" },
-      parking: { state: "none", quote: "Free parking." },
+      resortFee: { state: "not_on_this_page", scope: "page" },
+      parking: { state: "none", quote: "Free parking.", scope: "page" },
       rateOptions: [],
       discounts: [],
       structuredRooms: [
@@ -2167,7 +2168,7 @@ const SKILL_PACKS_ALL = [
     workflow: [
       "Call page-images with the page's URL and includeText: true for the page's visible text and every photo, galleries included.",
       "Read one row per room type from the text: sleeps and bedrooms as numbers, the size as { min, max } square feet, each appliance, balcony, whirlpool and view as a value from a fixed set with the page's words in features, \"not listed\" where it states nothing.",
-      "Read the resort fee and parking (none, amount or not_posted; self and valet apart), the booking box's rate options and any discount posted with an amount.",
+      "Read the resort fee and parking (none, amount, included_in_resort_fee for parking, or not_on_this_page; self and valet apart, and parking passes per unit), the booking box's rate options and any discount posted with an amount.",
       "Call html-meta on the page's HTML and list the room types its schema.org data publishes (occupancy, beds, size, amenities), as stated.",
       "Call render with expand: true to open the page's closed sections, tabs, \"View more\" buttons and room dialogs; what they reveal fills a feature or a term the visible text does not state.",
       "When a question is given, call image-describe with it on up to 6 of the page's photos; the answer is yes, no, can't tell or a short phrase, per photo, and a photo used for another room type is flagged photoShared.",

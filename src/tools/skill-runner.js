@@ -31,8 +31,9 @@ import { SKILL_PACKS, PACK_PRICES, STOCK_TRIMMED_PACK_SLUGS, packServedInFull } 
 import { STOCK_SLUGS, stockDataEnabled } from "./stock-provider.js";
 import { packAttributions, withAttributions } from "../data-attribution.js";
 import { safeFetch } from "./fetch-guard.js";
-import { photosFor, photoQuestion, rememberPageHtml, roomTypesAnswer } from "./room-rows.js";
+import { photosFor, photoQuestion, rememberPageHtml, roomTypesAnswer, hasRoomRows, ROOM_TYPES_VISION_MODEL } from "./room-rows.js";
 import { politeTurnFor } from "./polite-hosts.js";
+import { blockedReasonOf } from "../page-status.js";
 import { roomTypesBatchDef, roomTypesBatchListed, listsPages, ROOM_TYPES_BATCH_SLUG, ROOM_TYPES_BATCH_ROUTE, ROOM_TYPES_BATCH_POINTER } from "./room-types-multi.js";
 import { assertRobotsAllow } from "./robots-gate.js";
 import { capturePostHogPackStep } from "../posthog.js";
@@ -1524,11 +1525,14 @@ export const PACK_STEPS = {
           if (a.polite === true || a.polite === "true") await politeTurnFor(a.url);
           return { url: a.url, expand: true };
         } },
-      { slug: "image-describe", when: (a) => !!String(a.question ?? "").trim(), skipReason: "no question was asked of the photos",
+      // Asked only of a page with room types (a policies or other page has no
+      // row a photo could answer for), on the pack's pinned model, with a
+      // closer look at a picture that shows the place but not clearly enough.
+      { slug: "image-describe", when: (a, p) => !!String(a.question ?? "").trim() && hasRoomRows(p["page-images"]), skipReason: "no question was asked of the photos, or the page lists no room type",
         mapInput: (a, p) => {
-          const imageUrls = photosFor(p["page-images"]?.images).map((i) => i.url);
+          const imageUrls = photosFor(p["page-images"]?.images, p["page-images"]?.mainPhoto).map((i) => i.url);
           if (!imageUrls.length) throw Object.assign(new Error("the page showed no photo to ask about"), { statusCode: 424 });
-          return { question: photoQuestion(a.question), imageUrls };
+          return { question: photoQuestion(a.question), imageUrls, model: ROOM_TYPES_VISION_MODEL, closerLook: true };
         } },
     ],
     finish: roomTypesAnswer,
@@ -2364,6 +2368,8 @@ async function runPack(packSlug, args, ctx) {
         ...(Number.isInteger(err?.upstreamStatus) ? { upstreamStatus: err.upstreamStatus } : {}),
         // The page a step read: blocked, rate_limited, server_error... (src/page-status.js).
         ...(typeof err?.pageStatus === "string" ? { pageStatus: err.pageStatus } : {}),
+        // Why a blocked page was refused (src/page-status.js blockedReasonOf).
+        ...(blockedReasonOf(err) ? { blockedReason: blockedReasonOf(err) } : {}),
         // A page its robots.txt closes to us (src/tools/robots-gate.js).
         ...(err?.robotsDisallowed === true ? { robotsDisallowed: true } : {}),
         // Its input was mapped from the output of earlier steps that had
@@ -2405,9 +2411,15 @@ async function runPack(packSlug, args, ctx) {
     const failedAll = attempted.filter((s) => !s.ok);
     const allClientErrors = requiredFailed.every((s) => s.statusCode >= 400 && s.statusCode < 500);
     const reasons = failedAll.map((s) => `${s.slug}: ${s.error}`).join("; ");
+    // A required step that read a page the site blocked: the pack answers the
+    // page's own status (pageStatus blocked, its reason, 422 as page-images
+    // answers it), so a caller reads errorCode blocked, never invalid_input.
+    const facts = requiredFailed.map((s) => failureFacts.get(s) || {});
+    const blocked = facts.length > 0 && facts.every((f) => f.pageStatus === "blocked");
     throw Object.assign(
       new Error(`The "${packSlug}" pack's answer is read from its ${requiredFailed.map((s) => s.slug).join(", ")} step, which did not succeed, so there is nothing to return.${notChargedHere()} ${reasons}`),
-      { statusCode: allClientErrors ? 400 : 502, pack: packSlug, failedSteps: failedAll.map((s) => ({ slug: s.slug, ...(s.as ? { as: s.as } : {}), statusCode: s.statusCode, error: s.error, ...(failureFacts.get(s) || {}) })) }
+      { statusCode: blocked ? 422 : allClientErrors ? 400 : 502, pack: packSlug, failedSteps: failedAll.map((s) => ({ slug: s.slug, ...(s.as ? { as: s.as } : {}), statusCode: s.statusCode, error: s.error, ...(failureFacts.get(s) || {}) })),
+        ...(blocked ? { pageStatus: "blocked", ...(facts[0].blockedReason ? { blockedReason: facts[0].blockedReason } : {}) } : {}) }
     );
   }
   // Zero successful steps is not a partial success, it is a non-delivery, and

@@ -93,6 +93,16 @@ export function imagesOf(input) {
 const countOf = (input) => { const n = imagesOf(input).length; return n >= 1 && n <= MAX_IMAGES_PER_CALL ? n : 1; };
 const usd = (n) => Math.round(n * PRICE_PER_IMAGE_USD * 1e6) / 1e6;
 
+// A closer look: a picture whose answer was "can't tell" while the place the
+// question is about was in view is asked once more about a crop of its lower
+// part (where counters, cabinets, appliances and fixtures sit), enlarged, on
+// the model that answered it. Only on request (closerLook), only for a yes or
+// no question, and only while the call's time allows.
+export const CLOSER_LOOK_REGION = Object.freeze({ name: "lower part", top: 0.4, left: 0, width: 1, height: 0.6 });
+export const CLOSER_LOOK_NOTE = "(This is a closer, enlarged view of the lower part of the same picture.)";
+const CLOSER_MIN_SIDE = 1024;
+const CLOSER_MIN_MS = 6_000;
+
 function describeInput(input) {
   const question = typeof input?.question === "string" ? input.question.trim() : "";
   if (!question) throw bad('"question" is required: one question about the image, for example "Is there a dishwasher in this kitchen?"');
@@ -101,7 +111,11 @@ function describeInput(input) {
   if (!images.length) throw bad('Send "imageUrl" (one public image URL), "imageUrls" (several) or "image" (base64 or a data: URL)');
   if (images.length > MAX_IMAGES_PER_CALL) throw bad(`Send at most ${MAX_IMAGES_PER_CALL} images a call (this body names more)`);
   for (const { field, value } of images) if (typeof value !== "string") throw bad(`"${field}" must hold image URLs or base64 text`);
-  return { question, images };
+  const model = input?.model === undefined || input?.model === null || input?.model === "" ? null : input.model;
+  if (model !== null && !VISION_MODELS.includes(model)) throw bad(`"model" must be one of ${VISION_MODELS.join(", ")}`);
+  const c = input?.closerLook;
+  if (c !== undefined && c !== null && c !== "" && ![true, false, "true", "false"].includes(c)) throw bad('"closerLook" must be true or false');
+  return { question, images, model, closerLook: c === true || c === "true" };
 }
 
 const named = ({ value }, i) => (/^https?:\/\//i.test(value.trim()) ? value.trim().slice(0, 2_000) : `inline image ${i + 1}`);
@@ -125,6 +139,7 @@ async function readPicture({ field, value }) {
   const read = readInlineImage(v, { field, tool: IMAGE_DESCRIBE_SLUG, formats: [...FORMATS], maxBytes: IMAGE_MAX_BYTES, maxPixels: IMAGE_MAX_PIXELS, maxSide: IMAGE_MAX_SIDE });
   return toSend(read.buffer, read.format, read);
 }
+/** The picture as the model call carries it: { dataUrl, buffer, format, width, height } (the bytes sent). */
 async function toSend(buffer, format, { width, height }) {
   if (buffer.length > SEND_MAX_BYTES || (Math.max(width, height) > SEND_MAX_SIDE && format !== "webp")) {
     // No WebP decoder is installed (src/tools/image-headers.js).
@@ -133,8 +148,26 @@ async function toSend(buffer, format, { width, height }) {
     const small = await runImageOffThread({ op: "resize", buffer, params: { [width >= height ? "width" : "height"]: side, format: "jpeg", quality: 82 }, maxPixels: IMAGE_MAX_PIXELS, timeoutMs: LARGE_JOB_TIMEOUT_MS });
     buffer = Buffer.from(small.__binary); format = "jpeg";
     if (buffer.length > SEND_MAX_BYTES) throw bad("The image is too large to send even scaled down; send a smaller copy", 413);
+    ({ width, height } = small.width && small.height ? small : inlineImageDimensions(buffer, "jpeg") || { width, height });
   }
-  return `data:${INLINE_IMAGE_MIME[format]};base64,${buffer.toString("base64")}`;
+  return { dataUrl: `data:${INLINE_IMAGE_MIME[format]};base64,${buffer.toString("base64")}`, buffer, format, width, height };
+}
+
+/** The closer look's picture: CLOSER_LOOK_REGION of the sent picture,
+ *  enlarged to CLOSER_MIN_SIDE wide when it is smaller, as a JPEG data URL.
+ *  Null when the picture cannot be cropped here (WebP has no decoder). */
+export async function closerView(sent) {
+  if (!sent?.buffer || sent.format === "webp" || !(sent.width > 0) || !(sent.height > 0)) return null;
+  const R = CLOSER_LOOK_REGION;
+  const box = { left: Math.round(sent.width * R.left), top: Math.round(sent.height * R.top), width: Math.max(1, Math.round(sent.width * R.width)), height: Math.max(1, Math.round(sent.height * R.height)) };
+  const cut = await runImageOffThread({ op: "crop", buffer: sent.buffer, params: { ...box, format: "jpeg", quality: 85 }, maxPixels: IMAGE_MAX_PIXELS, timeoutMs: LARGE_JOB_TIMEOUT_MS });
+  let out = Buffer.from(cut.__binary);
+  if (box.width < CLOSER_MIN_SIDE) {
+    const big = await runImageOffThread({ op: "resize", buffer: out, params: { width: Math.min(SEND_MAX_SIDE, CLOSER_MIN_SIDE), format: "jpeg", quality: 85 }, maxPixels: IMAGE_MAX_PIXELS, timeoutMs: LARGE_JOB_TIMEOUT_MS });
+    out = Buffer.from(big.__binary);
+  }
+  if (out.length > SEND_MAX_BYTES) return null;
+  return `data:image/jpeg;base64,${out.toString("base64")}`;
 }
 
 const clip = (s, n) => String(s).replace(/\s+/g, " ").trim().slice(0, n);
@@ -150,7 +183,9 @@ export function readReply(content) {
   const plain = raw.toLowerCase().replace(/[.!]$/, "").replace(/’/g, "'");
   // "No dishwasher" said of a bedroom answers nothing about the kitchen.
   const answer = plain === "no" && j.subjectInView === false ? CANT_TELL : /^(?:yes|no)$/.test(plain) ? plain : /^(?:can't|cannot|can not) tell$/.test(plain) ? CANT_TELL : raw;
-  return { answer, confidence: ["high", "medium", "low"].includes(j.confidence) ? j.confidence : "low", reason: clip(j.reason ?? "", 300) };
+  // inView: the model said the place the question is about is in the picture
+  // (read by the closer look, never answered).
+  return { answer, confidence: ["high", "medium", "low"].includes(j.confidence) ? j.confidence : "low", reason: clip(j.reason ?? "", 300), inView: j.subjectInView === true || j.subjectInView === "true" };
 }
 
 /** One yes or no over every picture: yes when any shows it, no when one shows
@@ -164,9 +199,12 @@ export function overallOf(results) {
   return { answer: pick || CANT_TELL, confidence: from?.confidence || "high", image: from?.image || null };
 }
 
-async function ask(question, dataUrl, until) {
-  const first = modelHere(...VISION_MODELS);
-  const models = [first, ...VISION_MODELS.filter((m) => m !== first && !modelBlockedHere(m))];
+async function ask(question, dataUrl, until, { pinned = null, only = false } = {}) {
+  // A model the caller names is asked first where its company serves the
+  // buyer; `only`: that model and no other (the closer look stays on the
+  // model that gave the first answer).
+  const first = pinned && !modelBlockedHere(pinned) ? pinned : modelHere(...VISION_MODELS);
+  const models = only ? [first] : [first, ...VISION_MODELS.filter((m) => m !== first && !modelBlockedHere(m))];
   let last = null;
   for (const model of models) {
     const left = until - Date.now();
@@ -176,7 +214,7 @@ async function ask(question, dataUrl, until) {
       const late = new Promise((_, reject) => { timer = setTimeout(() => reject(bad("The model did not answer in time", 504)), left); });
       const completion = await Promise.race([steps.chat(visionBody(model, question, dataUrl)), late]);
       const reply = readReply(completion?.choices?.[0]?.message?.content);
-      if (reply) return { ...reply, model: completion.model || model };
+      if (reply) return { ...reply, model: completion.model || model, askedModel: model };
       last = bad("The model gave no readable answer", 502);
     } catch (e) {
       if (isSettleFirstRefusal(e)) throw e;
@@ -188,22 +226,43 @@ async function ask(question, dataUrl, until) {
   throw last || bad("The model did not answer in time", 504);
 }
 
+/** The closer look at one picture whose first answer was can't tell with the
+ *  place in view: the new answer when it is yes or no, else the first one;
+ *  `closerLook` says what the second look saw. */
+async function lookCloser(question, sent, first, until) {
+  if (first.answer !== CANT_TELL || first.inView !== true || until - Date.now() < CLOSER_MIN_MS) return first;
+  let view = null;
+  try { view = await closerView(sent); } catch { view = null; }
+  if (!view) return first;
+  let second;
+  try { second = await ask(`${question} ${CLOSER_LOOK_NOTE}`, view, until, { pinned: first.askedModel, only: true }); } catch (e) {
+    if (isSettleFirstRefusal(e)) throw e;
+    return { ...first, closerLook: { region: CLOSER_LOOK_REGION.name, answer: null } };
+  }
+  const closer = { region: CLOSER_LOOK_REGION.name, answer: second.answer };
+  return ["yes", "no"].includes(second.answer)
+    ? { ...second, model: first.model, askedModel: first.askedModel, closerLook: closer }
+    : { ...first, closerLook: closer };
+}
+
 async function imageDescribe(input, req) {
-  const { question, images } = describeInput(input);
+  const { question, images, model: pinned, closerLook } = describeInput(input);
   // The pictures read from URLs draw on the large-body budget with the body:
   // at most AT_ONCE fetched buffers at a time, and each one's scaled copy kept
   // until the answers return. A call that does not fit is answered busy first.
   const fetched = images.filter(({ value }) => /^https?:\/\//i.test(String(value).trim())).length;
   if (fetched) reserveFetchedBytes(Math.min(fetched, AT_ONCE) * IMAGE_MAX_BYTES + Math.ceil(fetched * SEND_MAX_BYTES * 4 / 3));
   const read = await mapLimit(images, AT_ONCE, async (img, i) => {
-    try { return { image: named(img, i), dataUrl: await readPicture(img) }; } catch (e) { return { image: named(img, i), error: e }; }
+    try { return { image: named(img, i), sent: await readPicture(img) }; } catch (e) { return { image: named(img, i), error: e }; }
   });
   const until = Date.now() + IMAGE_MS;
   let refusal = null, model = null;
   const rows = await mapLimit(read, AT_ONCE, async (p) => {
     if (p.error || refusal) return p;
     try {
-      const { model: by, ...answer } = await ask(question, p.dataUrl, until);
+      let got = await ask(question, p.sent.dataUrl, until, { pinned });
+      if (closerLook) got = await lookCloser(question, p.sent, got, until);
+      const { model: by, inView: _inView, askedModel: _asked, ...answer } = got;
       model ||= by;
       return { image: p.image, ...answer };
     } catch (e) {
@@ -243,7 +302,7 @@ export const IMAGE_DESCRIBE_TOOLS = [
     fromInput: { question: "Is there a refrigerator in this kitchen?", imageUrl: `${SITE}/sample-kitchen.png` },
     modelBacked: true,
     description:
-      `Image understanding: ask one question about a photo or picture, or about up to ${MAX_IMAGES_PER_CALL} at once, and get an answer for each: what is in this photo, is there a dishwasher in this picture, what color is the door. Each result carries answer, confidence (high, medium or low, the model's own word) and a short reason; "${CANT_TELL}" is an answer when the picture does not show enough. For a yes or no question, overall combines the pictures. Send imageUrl, imageUrls or image (base64); PNG, JPEG, WebP or GIF up to ${IMAGE_MAX_BYTES / 1048576} MB. It is told never to identify a person, and an answer it flags as naming one is withheld. ${PRICE} per image, quoted in the 402. An image that failed is named in its result; upto and credits payments cover only the images answered. ${SETTLE_FIRST_SENTENCE} Model-backed: answers can be wrong. To read printed text use image-ocr; to list a page's photos use page-images.`,
+      `Image understanding: ask one question about a photo or picture, or about up to ${MAX_IMAGES_PER_CALL} at once, and get an answer for each: what is in this photo, is there a dishwasher in this picture, what color is the door. Each result carries answer, confidence (high, medium or low, the model's own word) and a short reason; "${CANT_TELL}" is an answer when the picture does not show enough. For a yes or no question, overall combines the pictures, and closerLook: true asks a picture that shows the place but not clearly enough once more about an enlarged crop of its lower part (closerLook in its result says what that saw). model picks which image-reading model is asked first. Send imageUrl, imageUrls or image (base64); PNG, JPEG, WebP or GIF up to ${IMAGE_MAX_BYTES / 1048576} MB. It is told never to identify a person, and an answer it flags as naming one is withheld. ${PRICE} per image, quoted in the 402. An image that failed is named in its result; upto and credits payments cover only the images answered. ${SETTLE_FIRST_SENTENCE} Model-backed: answers can be wrong. To read printed text use image-ocr; to list a page's photos use page-images.`,
     tags: ["vision", "image-understanding", "photo", "picture", "describe", "visual-question-answering", "image-analysis", "ai"],
     discovery: {
       bodyType: "json",
@@ -254,6 +313,8 @@ export const IMAGE_DESCRIBE_TOOLS = [
           imageUrl: { type: "string", description: "Public http(s) URL of one image (robots.txt honored)" },
           imageUrls: { type: "array", items: { type: "string" }, maxItems: MAX_IMAGES_PER_CALL, description: `Several image URLs, up to ${MAX_IMAGES_PER_CALL} images a call` },
           image: { type: "string", description: "One image inline: base64 or a data: URL" },
+          model: { type: "string", enum: [...VISION_MODELS], description: `The model asked first (default ${VISION_MODELS[0]}); the answer's model field names the one that answered` },
+          closerLook: { type: "boolean", description: "true: a picture answered can't tell while the place is in view is asked once more about an enlarged crop of its lower part, on the same model (default false)" },
         },
         required: ["question"],
       },

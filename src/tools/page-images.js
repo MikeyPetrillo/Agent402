@@ -217,7 +217,8 @@ function pageReader(L) {
       if (document.body) walk(document.body);
       return out.replace(/[ \t]+/g, " ").replace(/ ?\n[ \n]*/g, "\n").trim();
     },
-    dump: () => ({ title: document.title.slice(0, 300), images: [...found.values()], ...state }),
+    // The page's own main picture (og:image): judged as a photo, never a logo.
+    dump: () => ({ title: document.title.slice(0, 300), mainPhoto: (() => { const c = (document.querySelector('meta[property="og:image" i],meta[name="og:image" i]')?.getAttribute("content") || "").trim(); return c ? abs(c) : null; })(), images: [...found.values()], ...state }),
   };
   return true;
 }
@@ -268,9 +269,9 @@ export const SKIPPED_MAX = 100;
 /** The page's photos from the reader's rows: resized copies folded, then each
  *  image judged (src/page-status.js judgePhotos), at most maxImages kept and
  *  SKIPPED_MAX of the left-out ones named with their reason. Pure. */
-export function photoRows(rows, { minWidth = 0, pageUrls = [], allowHosts = [], limits = PAGE_IMAGES_LIMITS } = {}) {
+export function photoRows(rows, { minWidth = 0, pageUrls = [], allowHosts = [], mainPhoto = null, limits = PAGE_IMAGES_LIMITS } = {}) {
   const { images: all } = shapeImages(rows, { limits: { maxImages: Infinity }, withFacts: true });
-  const { kept, skipped, cdnHosts } = judgePhotos(all, { pageUrls, minWidth, allowHosts });
+  const { kept, skipped, cdnHosts } = judgePhotos(all, { pageUrls, minWidth, allowHosts, mainPhoto });
   const strip = ({ facts: _facts, ...row }) => row;
   return {
     images: kept.slice(0, limits.maxImages).map(strip), matched: kept.length,
@@ -359,7 +360,8 @@ export async function readPageImages(input, { signal, limits = PAGE_IMAGES_LIMIT
         got = await run("__a402.dump()");
       } catch { got = null; }
       if (!got || !Array.isArray(got.images)) throw bad("The page stopped answering before its images could be read", 504, { attribution: "upstream" });
-      const { images, matched, skipped, skippedPartial, cdnHosts } = photoRows(got.images, { minWidth, pageUrls: [url, finalUrl], allowHosts, limits: L });
+      const mainPhoto = typeof got.mainPhoto === "string" && /^https?:\/\//.test(got.mainPhoto) ? got.mainPhoto.slice(0, L.maxUrlChars) : null;
+      const { images, matched, skipped, skippedPartial, cdnHosts } = photoRows(got.images, { minWidth, pageUrls: [url, finalUrl], allowHosts, mainPhoto, limits: L });
       if (got.full || matched > images.length) notReached.push(`Images past the first ${images.length}`);
       if (got.skipped) notReached.push(`${got.skipped} image address(es) longer than ${L.maxUrlChars} characters`);
       if (got.frames) notReached.push(`${got.frames} embedded frame(s): another page inside this one is not read`);
@@ -367,6 +369,7 @@ export async function readPageImages(input, { signal, limits = PAGE_IMAGES_LIMIT
       if (refused) notReached.push(`What ${refused} request(s) to this site would have added: a click may only read, never send`);
       return {
         url, finalUrl, title: String(got.title || "") || null, pageStatus: "ok",
+        ...(mainPhoto ? { mainPhoto } : {}),
         images, imagesPartial: partialFields(matched, images.length),
         skipped, skippedPartial, cdnHosts,
         gallery, notReached, complete: notReached.length === 0,
@@ -407,7 +410,7 @@ export const PAGE_IMAGES_TOOL = {
   route: "POST /api/page-images", name: "Page images (galleries included)", slug: PAGE_IMAGES_SLUG, category: "web", price: "$0.01",
   aliases: ["image-urls", "extract-images", "gallery-images", "page-photos"],
   description:
-    `List the photos on a public web page, sliders and lightbox galleries included: the page is loaded in headless Chromium and each photo comes back with its largest srcset URL, alt text, size in pixels where known, and position on the page. "Next" and "view photos" buttons are clicked (up to ${L0.maxClicks} clicks), a gallery's own list is read, and a lazy loader's real address is read from data-src, data-srcset, data-original and similar attributes. Tracking pixels, beacons, logos, icons, sprites, header and navigation images, images narrower than minWidth (unknown width is kept) and images on hosts that are neither the page's own site nor one it loads most of its pictures from (cdnHosts) are left out, each named in skipped with its reason; allowHosts keeps more hosts. pageStatus is ok on an answer; a blocked (401, 403, bot check), rate_limited (429, Retry-After), server_error, not_found, timeout or dns page is an error naming it. polite: true spaces reads of one host and stops them on a 429 or Retry-After; a bot check stops only that page. includeText: true adds the page's visible text with its headings. notReached says what was left out and complete is true when nothing was. Up to ${L0.maxImages} images. robots.txt is honored. Addresses only: no image is stored or returned. Deterministic code, no model; to ask what a photo shows, send the URLs to image-describe.`,
+    `List the photos on a public web page, sliders and lightbox galleries included: the page is loaded in headless Chromium and each photo comes back with its largest srcset URL, alt text, size in pixels where known, and position on the page. "Next" and "view photos" buttons are clicked (up to ${L0.maxClicks} clicks), a gallery's own list is read, and a lazy loader's real address is read from data-src, data-srcset, data-original and similar attributes. Tracking pixels, beacons, logos, icons, sprites, header and navigation images (banners), images narrower than minWidth (unknown width is kept) and images on hosts that are neither the page's own site nor one it loads most of its pictures from (cdnHosts) are left out, each named in skipped with its reason; allowHosts keeps more hosts. pageStatus is ok on an answer; a blocked (401, 403, bot check), rate_limited (429, Retry-After), server_error, not_found, timeout or dns page is an error naming it. polite: true spaces reads of one host and stops them on a 429 or Retry-After; a bot check stops only that page. includeText: true adds the page's visible text with its headings. notReached says what was left out and complete is true when nothing was. Up to ${L0.maxImages} images. robots.txt is honored. Addresses only: no image is stored or returned. Deterministic code, no model; to ask what a photo shows, send the URLs to image-describe.`,
   tags: ["images", "photos", "gallery", "slider", "carousel", "lightbox", "srcset", "alt-text", "browser", "scraping"],
   discovery: {
     bodyType: "json",
@@ -434,7 +437,10 @@ export const PAGE_IMAGES_TOOL = {
         skipped: [], skippedPartial: { returned: 0, matched: 0, complete: true, truncated: false }, cdnHosts: [],
         gallery: { controls: 0, clicks: 0, stopped: "none found" }, notReached: [], complete: true, untrustedContent: true,
       },
-      optional: { text: { type: "string", description: "The page's visible text, headings marked with #: present when includeText is true" } },
+      optional: {
+        text: { type: "string", description: "The page's visible text, headings marked with #: present when includeText is true" },
+        mainPhoto: { type: "string", description: "The page's own main picture (its og:image), present when the page declares one; it is never skipped as a logo or a banner" },
+      },
     },
   },
   handler: async (input, ctx) => {

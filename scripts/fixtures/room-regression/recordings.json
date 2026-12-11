@@ -1,0 +1,16 @@
+{
+  "note": "The photo question's replies, per picture file and look (full, or closer: the enlarged crop of its lower part), for the regression set's room pages. recordedWith is the model they stand for: scripts/test-room-regression.js fails while it differs from ROOM_TYPES_VISION_MODEL (src/tools/room-rows.js), so a model change re-records them first. The full-picture replies follow what a buyer's runs read (the premium kitchen: can't tell at medium on the second run, yes at high on the first); the closer replies follow the first run's reading of the same kitchen.",
+  "recordedWith": "openai/gpt-6-luna",
+  "question": "Is there a dishwasher in this kitchen?",
+  "replies": {
+    "Suite-Kitchen.jpg|full": { "answer": "no", "confidence": "medium", "reason": "The kitchen counters and cabinets are in view and no dishwasher panel is among them.", "subjectInView": true },
+    "Suite-Kitchen.jpg|closer": { "answer": "no", "confidence": "medium", "reason": "The lower cabinets are plain doors; no dishwasher.", "subjectInView": true },
+    "Oceanfront-1BR-Bedroom.jpg|full": { "answer": "no", "confidence": "high", "reason": "The picture shows a bedroom, not a kitchen.", "subjectInView": false },
+    "Oceanfront-1BR-Living.jpg|full": { "answer": "can't tell", "confidence": "high", "reason": "The picture shows a living area, not a kitchen.", "subjectInView": false },
+    "suite-main.jpg|full": { "answer": "can't tell", "confidence": "high", "reason": "The picture shows a living room with a view.", "subjectInView": false },
+    "Kitchen-sanbar-calypso-suite-8-web.jpg|full": { "answer": "can't tell", "confidence": "medium", "reason": "The kitchen is in view but the area beside the oven is too small to read.", "subjectInView": true },
+    "Kitchen-sanbar-calypso-suite-8-web.jpg|closer": { "answer": "yes", "confidence": "high", "reason": "A stainless dishwasher panel sits right of the oven under the counter.", "subjectInView": true },
+    "Premium-King-Bedroom.jpg|full": { "answer": "no", "confidence": "high", "reason": "The picture shows a bedroom, not a kitchen.", "subjectInView": false },
+    "prem-suite-main.jpg|full": { "answer": "can't tell", "confidence": "high", "reason": "The picture shows a living room.", "subjectInView": false }
+  }
+}

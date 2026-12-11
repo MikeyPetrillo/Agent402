@@ -46,7 +46,7 @@
 // listed room page also uses names those pages in photoSharedWith (photoKeys,
 // src/tools/room-rows.js: the same address, or the same file name less its
 // size suffix), so a buyer can hold that answer for a person to check.
-import { siteOf } from "../page-status.js";
+import { siteOf, BLOCKED_REASONS } from "../page-status.js";
 import { photoKeys } from "./room-rows.js";
 import { setActualCharge, chargesActualSpend } from "../actual-charge.js";
 import { paymentHeaderOf, paymentSchemeOf } from "../payer.js";
@@ -140,6 +140,13 @@ function statusOfFailure(err) {
   const ps = page?.pageStatus || err?.pageStatus;
   return typeof ps === "string" && MULTI_PAGE_STATUSES.includes(ps) && ps !== "ok" ? ps : "error";
 }
+/** Why a blocked page was refused (src/page-status.js BLOCKED_REASONS), from the pack's refusal. */
+function blockedReasonOfFailure(err) {
+  const page = (Array.isArray(err?.failedSteps) ? err.failedSteps : []).find((s) => s.slug === "page-images");
+  if (page?.robotsDisallowed === true || err?.robotsDisallowed === true) return "robots_txt";
+  const r = page?.blockedReason || err?.blockedReason;
+  return BLOCKED_REASONS.includes(r) ? r : null;
+}
 const failureText = (err) => String(err?.failedSteps?.find((s) => s.slug === "page-images")?.error || err?.message || "the page could not be read").slice(0, 300);
 
 /** Photos each read page shows, by page URL (from its page-images step). */
@@ -202,7 +209,8 @@ export async function runRoomTypesMulti(input, req, { runOne, perPageUsd }) {
       continue;
     }
     const pageStatus = statusOfFailure(err);
-    pages.push({ url, pageStatus, error: failureText(err) });
+    const blockedReason = pageStatus === "blocked" || pageStatus === "robots_disallowed" ? blockedReasonOfFailure(err) : null;
+    pages.push({ url, pageStatus, ...(blockedReason ? { blockedReason } : {}), error: failureText(err) });
     // Stop on a block: no further page of this site is requested.
     if (STOP_ON.has(pageStatus)) stoppedBy = `site-${pageStatus === "blocked" ? "blocked" : "rate-limited"}`;
   }
