@@ -116,17 +116,20 @@ export function createRegistryLimits({ paceMs = PACE_MS, dailyMax = () => regist
     if (cur.count >= max) {
       throw Object.assign(new Error(`Lookups to this registry's RDAP service (${host}) reached this service's daily limit, so this one was not sent; retry after 00:00 UTC (in ${retryAfter}s)`), { statusCode: 503, retryAfter, attribution: "ours", registryDailyLimit: true, capRefusal: CAP_NAMES.rdapRegistryDay });
     }
-    // A call that carries a signed key is judged by its signed keys and the
-    // address keys it carries beside them (its client address), never the
-    // wider networks: one address holding several wallets takes one part of
-    // the reserve, and a signed caller behind a busy neighbor is still
-    // served. One that signs nothing is judged by every key it carries and
-    // the wider networks of its client address (an IPv6 /64's /56 and /48, an
-    // IPv4 address's /24): one delegation spread over many addresses takes
-    // one part of the reserve.
+    // A call that carries a signed key is judged by its signed keys, the
+    // address keys it carries beside them (its client address) and the wider
+    // networks of that address (an IPv6 /64's /56 and /48, an IPv4 address's
+    // /24) counted among signed calls only ("signed-net:"): one address or
+    // one delegation holding many wallets takes one part of the reserve, and
+    // a signed caller behind a busy unsigned neighbor is still served (the
+    // neighbor's lookups count on "net:", never on "signed-net:"). One that
+    // signs nothing is judged by every key it carries and the wider networks
+    // of its client address on "net:": one delegation spread over many
+    // addresses takes one part of the reserve.
     const own = (callerOf() || []).filter((k) => typeof k === "string" && k && k !== IN_PROCESS_CALLER);
     const signed = own.filter(isSignedCallerKey);
-    const keys = signed.length ? [...new Set(own)] : [...new Set([...own, ...own.flatMap(networkGroupKeys)])];
+    const groups = own.flatMap(networkGroupKeys);
+    const keys = signed.length ? [...new Set([...own, ...groups.map((g) => `signed-${g}`)])] : [...new Set([...own, ...groups])];
     const unsigned = !signed.length && keys.length > 0;
     // Below the contention point a caller is counted but never refused for
     // its share; past it, each key is held to its part of the reserve.

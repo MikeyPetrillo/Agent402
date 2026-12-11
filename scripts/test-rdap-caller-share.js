@@ -127,6 +127,30 @@ ok(CONTENTION_SHARES.contentionAt === 0.8 && registryContentionPoint(1000) === 8
 }
 
 // ---- Snare 2.28.0 final (MEDIUM): ten IPv4 /24s cannot spend the day ----
+// ---- Snare 2.28.1 final (MEDIUM, regression): signed calls keep their networks ----
+// One operator with one IPv6 /48 sends ten payer wallets, each from its own
+// /64: past the contention point they share one part of the reserve (the /48
+// counted among signed calls), and another buyer is still served. The same
+// for wallets across one IPv4 /24. A signed key behind a busy unsigned
+// neighbor is still served (the test above), and wallets on other networks
+// each take their own part.
+{
+  for (const [addrOf, label] of [[(w) => `2001:db8:7:${(w + 1).toString(16)}::5`, "IPv6 /48"], [(w) => `198.19.4.${w + 1}`, "IPv4 /24"]]) {
+    const lim = createRegistryLimits({ paceMs: 0, dailyMax: 1000 });
+    for (let k = 0; k < 800; k++) await errOf(as(`10.${k % 200}.${k % 250}.1`, () => lim.admit(H), { creditsKeyId: `filler${k}aaaaaaaaa` }));
+    let took = 0;
+    for (let w = 0; w < 10; w++) for (let j = 0; j < 40; j++) { if (await errOf(as(addrOf(w), () => lim.admit(H), { creditsKeyId: `wallet${w}aaaaaaaaaa` }))) break; took++; }
+    const other = await errOf(as("192.0.2.55", () => lim.admit(H), { creditsKeyId: "otherbuyeraaaaaa" }));
+    ok(took === registryCallerReserveMax(1000) && !other, `${label}: ten signed wallets across one network take one part between them (${took} of ${registryCallerReserveMax(1000)}); another buyer is served (${other?.statusCode ?? "sent"})`);
+  }
+  // Control: ten signed wallets on ten different /48s each take their own part.
+  const lim = createRegistryLimits({ paceMs: 0, dailyMax: 1000 });
+  for (let k = 0; k < 800; k++) await errOf(as(`10.${k % 200}.${k % 250}.1`, () => lim.admit(H), { creditsKeyId: `filler${k}aaaaaaaaa` }));
+  let spread = 0;
+  for (let w = 0; w < 3; w++) for (let j = 0; j < 40; j++) { if (await errOf(as(`2001:db8:${(w + 0x10).toString(16)}:1::5`, () => lim.admit(H), { creditsKeyId: `wallet${w}aaaaaaaaaa` }))) break; spread++; }
+  ok(spread === 3 * registryCallerReserveMax(1000), `control: signed wallets on different /48s each take their own part (${spread})`);
+}
+
 // The last part of the day is held: an unsigned network that already made a
 // lookup today takes none of it, unsigned newcomers take at most half of it,
 // and the rest is kept for signed callers.
