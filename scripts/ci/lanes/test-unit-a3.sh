@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (34 scripts, one process each)
+# @step 1: Offline suites (36 scripts, one process each)
 # /api/route neutral cross-seller router envelope (per-row shape, include filter, missing-query)
 t node scripts/test-route-envelope.js
 # Tool correctness regressions (20 wrong-answer bugs from the review; boots free-mode, TZ=UTC)
@@ -70,6 +70,10 @@ t node scripts/test-mcp-oauth.js
 t node scripts/test-mcp-oauth-pages.js
 # Credits connector: every answer paid from credits ends with what the debit took, never a balance, never a charge a header names; a long tool answers with a private link, held then debited only on success (real connector, loopback and credits gate over a file store, port 0)
 t node scripts/test-mcp-credits-connector.js
+# Directory connector (/mcp/claude): the allowlist cleared and inside the directory policy, a tool of each denied class refused even when the allowlist names it, the served list, instructions and search held to it, each allowed tool served and charged from credits, a denied slug, a catch-all call, an unlisted input and a payment in the call refused with nothing charged (real kit definitions, real connector and credits gate, port 0)
+t node scripts/test-claude-directory.js
+# Credits connector descriptions: no tool, catalog.search or catalog.find row an app signed in to credits reads tells a wallet how to pay, the wallet connector keeps the catalog's text, and every catalog description is clean after the rewrite (offline connector, then one free-mode boot)
+t node scripts/test-credits-description.js
 # Class guard, per-key limits: every spelling of an address or mailbox is one key, every limiter in src/ registered with its identity, and the limiters batches 6 and 7 touched hold their bound rotated across a /64, a /48, mailbox spellings and payment headers, sequentially and in parallel (offline, bare express, port 0)
 t node scripts/test-limiter-identity.js
 
