@@ -160,8 +160,8 @@ node demo.js`, { label: "terminal", name: "the terminal commands", html: true, w
 <span style="color:var(--on-panel-faint);"># Claude Code - npm server with a funded EVM key (paid tools settle via x402)
 # Use a new wallet holding only a few dollars of USDC. Never your main wallet.
 # setup asks for the key once (hidden) and stores it in the OS keychain
-</span>npx -y agent402-mcp@0.23.0 setup
-claude mcp add agent402 -s user -- npx -y agent402-mcp@0.23.0
+</span>npx -y agent402-mcp@0.23.1 setup
+claude mcp add agent402 -s user -- npx -y agent402-mcp@0.23.1
 
 <span style="color:var(--on-panel-faint);"># Cursor - ~/.cursor/mcp.json
 </span>{
