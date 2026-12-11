@@ -25,6 +25,12 @@
 //   first-call grant the record moved from the address to a keyed hash, so the
 //                    same wallet is still never granted twice
 //                    (allowanceRecordKey; src/first-call-allowance.js reads both).
+//   alerts           price webhooks, coin alerts and policy alerts the wallet
+//                    registered: each names its registrant only by a keyed
+//                    digest (src/price-webhooks.js ownerDigest), so the digest
+//                    is computed for each way the wallet pays and every
+//                    subscription under it is deleted, with its queued
+//                    deliveries.
 //   refused payments the payment refusal rows naming the wallet as their
 //                    verified payer deleted (src/payment-refusals.js). A running
 //                    server's own refusals not yet flushed (a few seconds) are
@@ -37,6 +43,9 @@
 // telemetryPayerKey), so they hold no address to erase.
 import { createHash, createHmac, createPublicKey, verify as edVerify } from "node:crypto";
 import { PAYMENT_REFUSALS_COLLECTION } from "./payment-refusals.js";
+import { ownerDigest, signingKeyOf, PRICE_WEBHOOKS_DOC } from "./price-webhooks.js";
+import { COIN_ALERTS_DOC } from "./coin-alerts.js";
+import { POLICY_ALERTS_DOC } from "./policy-alerts.js";
 
 export const REQUEST_MAX_AGE_DAYS = 14;
 export const SUBJECT_ACTIONS = Object.freeze(["erase", "export"]);
@@ -214,6 +223,34 @@ export async function walletSubjectRun({ query, schema, wallet, action, dry = fa
     const n = action === "export" ? await read("payment-refusals", `SELECT id, body FROM ${T("records")} WHERE ${where} ORDER BY id`)
       : (await query(`${erase ? "DELETE" : "SELECT 1"} FROM ${T("records")} WHERE ${where}`, [w])).rowCount;
     report.push({ store: "payment-refusals", count: n, note: action === "export" ? "refused payment records" : `refused payment records ${erase ? "deleted" : "would be deleted"}` });
+  });
+  // The alert stores (whole JSON documents): a subscription names its
+  // registrant by a keyed digest only, for each way the wallet pays.
+  await step("alerts", async () => {
+    const key = signingKeyOf();
+    const ways = evm ? [`payer:${w}`, `payer:${w.toLowerCase()}`, `tempo:${w.toLowerCase()}`] : [`svm:${w}`, `avm:${w}`, `stellar:${w}`];
+    const owners = new Set(key ? ways.map((r) => ownerDigest(key, r)) : []);
+    if (!owners.size) { report.push({ store: "alerts", count: 0, note: "no signing key: no subscription can name an owner" }); return; }
+    let n = 0;
+    for (const name of [PRICE_WEBHOOKS_DOC, COIN_ALERTS_DOC, POLICY_ALERTS_DOC]) {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const r = await query(`SELECT body, version FROM ${T("documents")} WHERE name = $1`, [name]);
+        const row = r.rows[0];
+        const subs = row?.body && typeof row.body === "object" && row.body.subs && typeof row.body.subs === "object" ? row.body.subs : null;
+        if (!subs) break;
+        const mine = Object.entries(subs).filter(([, sub]) => sub && owners.has(sub.owner));
+        if (action === "export") { data[`alerts:${name}`] = mine.map(([id, sub]) => ({ id, ...sub, secretHash: undefined })); n += mine.length; break; }
+        if (!mine.length) break;
+        if (!erase) { n += mine.length; break; }
+        const body = { ...row.body, subs: { ...subs } };
+        for (const [id] of mine) delete body.subs[id];
+        if (Array.isArray(body.queue)) body.queue = body.queue.filter((q) => !mine.some(([id]) => id === q?.sub));
+        // Written only over the version read: a server write in between is read again.
+        const u = await query(`UPDATE ${T("documents")} SET body = $2::jsonb, version = version + 1, updated_at = now() WHERE name = $1 AND version = $3`, [name, JSON.stringify(body), row.version]);
+        if (u.rowCount) { n += mine.length; break; }
+      }
+    }
+    report.push({ store: "alerts", count: n, note: action === "export" ? "price webhooks, coin alerts and policy alerts" : `subscriptions ${erase ? "deleted" : "would be deleted"} (price webhooks, coin alerts, policy alerts)` });
   });
   if (action === "export") {
     await step("sales", async () => {

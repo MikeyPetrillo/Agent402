@@ -104,6 +104,16 @@ if (!url) {
   await q(`CREATE TABLE ${T("records")} (collection TEXT, id TEXT, body JSONB, PRIMARY KEY (collection, id))`);
   await q(`CREATE TABLE ${T("sales")} (ts BIGINT, slug TEXT, price_usd FLOAT, rail TEXT, network TEXT, payer TEXT, tx TEXT, response_sha256 TEXT, attest_uid TEXT)`);
   await q(`CREATE TABLE ${T("refunds")} (evidence TEXT, payer TEXT)`);
+  await q(`CREATE TABLE ${T("documents")} (name TEXT PRIMARY KEY, body JSONB, version BIGINT NOT NULL DEFAULT 1, updated_at TIMESTAMPTZ DEFAULT now())`);
+  // The alert stores name a registrant only by its keyed digest.
+  process.env.PRICE_WEBHOOK_SIGNING_KEY = "test-webhook-key";
+  const { ownerDigest } = await import("../src/price-webhooks.js");
+  const own = (who) => ownerDigest("test-webhook-key", `payer:${who}`);
+  for (const [name, n] of [["price-webhooks", 1], ["coin-alerts", 2], ["policy-alerts", 1]]) {
+    const subs = {}, queue = [];
+    for (const who of [W, other.address]) for (let i = 0; i < n; i++) { const id = `s_${name}_${who.slice(2, 8)}_${i}`; subs[id] = { url: "https://hooks.example.test/", owner: own(who), exp: 9e15 }; queue.push({ k: `q_${id}`, sub: id }); }
+    await q(`INSERT INTO ${T("documents")} (name, body) VALUES ($1, $2::jsonb)`, [name, JSON.stringify({ v: 2, subs, queue })]);
+  }
   const O = other.address;
   for (const who of [W, O]) {
     await q(`INSERT INTO ${T("memory_kv")} VALUES ($1, 'k', 'v')`, [who.toLowerCase()]);
@@ -125,6 +135,7 @@ if (!url) {
   const run = (action, dry = false) => S.walletSubjectRun({ query: q, schema, wallet: W, action, dry, secret: "test-secret" });
 
   const exp = await run("export");
+  ok(Object.keys(exp.data).filter((k) => k.startsWith("alerts:")).reduce((n, k) => n + exp.data[k].length, 0) === 4, "export lists the wallet's four alert subscriptions");
   ok(!exp.failed && exp.data.memory_kv.length === 1 && exp.data.issued_receipts.length === 1 && exp.data.sale_feedback[0].reason === "it was slow today" && exp.data.sales.length === 1 && exp.data.refunds.length === 1 && exp.data["first-call-allowance"].length === 1 && exp.data.memory_grants.length === 1 && exp.data["payment-refusals"]?.length === 1 && exp.data["payment-refusals"][0].body.payer === W.toLowerCase(),
     `export returns the wallet's memory, receipts, feedback, grant and ledger rows (${exp.report.map((r) => `${r.store}=${r.count}`).join(" ")})`);
   ok(!JSON.stringify(exp.data).includes(O.toLowerCase().slice(2, 12)) || exp.data.memory_grants.every((g) => g.grantee === W.toLowerCase()), "export holds only rows that name the wallet");
@@ -143,6 +154,13 @@ if (!url) {
   ok((await count("sales")) === 2 && (await count("refunds")) === 2, "the sales and refund ledgers are kept");
   ok((await count("records", `WHERE collection = 'payment-refusals' AND body->>'payer' = '${W.toLowerCase()}'`)) === 0 && (await count("records", `WHERE collection = 'payment-refusals'`)) === 2,
     "refused payment records naming the wallet are deleted; the other wallet's and the overflow row stay");
+  {
+    const docs = (await q(`SELECT name, body FROM ${T("documents")} ORDER BY name`)).rows;
+    const mineLeft = docs.flatMap((d) => Object.values(d.body.subs).filter((x) => x.owner === own(W)));
+    const theirs = docs.flatMap((d) => Object.values(d.body.subs).filter((x) => x.owner === own(other.address)));
+    const queued = docs.flatMap((d) => d.body.queue.map((x) => x.sub));
+    ok(mineLeft.length === 0 && theirs.length === 4 && queued.every((id) => !id.includes(W.slice(2, 8))) && queued.length === 4, `alerts: every price webhook, coin alert and policy alert under the wallet's digest is deleted with its queued deliveries; the other wallet's stay (${mineLeft.length} left, ${theirs.length} kept)`);
+  }
   const key = S.allowanceRecordKey(W, "test-secret");
   ok((await count("records", `WHERE id = '${W}'`)) === 0 && (await count("records", `WHERE id = '${key}'`)) === 1, "first-call grant: the address is gone, the grant stays under a keyed hash");
   const kept = (await q(`SELECT body FROM ${T("records")} WHERE id = $1`, [key])).rows[0].body;
