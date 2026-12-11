@@ -300,6 +300,8 @@ import { isFredMaintenancePage, fredMaintenanceError } from "../src/tools/macro-
 import { dnsSourceVerdict, packOutageVerdict, upstreamOutageVerdict, bundleOutageVerdict, upstreamFailureLogPath, failuresBetween, directReadStatus, hollowAnswerVerdict, sourceAllowanceVerdict, declaredSourceVerdict, directReadAnswer, directReadWithin, pairedReadUrls, pairedReadWithin } from "./lib/upstream-outage.js";
 import { CG_API_HOSTS } from "../src/tools/coingecko-endpoint.js";
 import { BUNDLE_LEGS } from "../src/tools/bundle-kit.js";
+import { ratesUrl } from "../src/tools/frankfurter.js";
+import { ECB_READ_MS } from "../src/tools/crypto-markets-kit.js";
 import { waitUntil } from "./lib/wait-until.js";
 
 // WHICH TOOLS HAVE AN UPSTREAM. WALLET_ONLY_SLUGS (src/pow.js) is the egress
@@ -583,6 +585,33 @@ export async function hollowGrade(t, hollow, read) {
   const v = await hollowAnswerVerdict({ slug: t.slug, input: exampleInputOf(t.method, t.op), ...(read ? { read } : {}) });
   if (v?.verdict === "upstream") return { skip: `${t.slug}: ${head.slice(head.indexOf("documented"))}, and ${v.evidence} (upstream, not our defect)` };
   return { fail: `${head} (its own published input produces nothing)${v ? ` [not excused: ${v.reason}]` : ""}` };
+}
+
+// A REFERENCE THE ANSWER SAYS IT COULD NOT READ. A documented key the answer
+// leaves out is ours, unless the tool names that key as its reference's, the
+// answer itself says the reference could not be read, and the runner's own
+// read of the same reference request gets no answer within the tool's own
+// bound (or a refusal). A narrow named list: every other missing key fails.
+export const DEGRADED_REFERENCE_KEYS = Object.freeze({
+  "exchange-rates": Object.freeze({
+    keys: ["referenceBase", "referenceDate", "referenceSource"],
+    said: (body) => body?.check === "unavailable",
+    host: "api.frankfurter.dev",
+    url: ratesUrl({ base: "USD" }),
+    deadlineMs: ECB_READ_MS,
+  }),
+});
+/** { skip } when the missing keys are a named reference's and the runner's
+ *  read of it fails too, { fail } otherwise. */
+export async function degradedKeysGrade(t, body, missing, readWithin = directReadWithin) {
+  const head = `${t.method} ${t.path} → missing documented keys: ${missing.join(",")}`;
+  const e = Object.hasOwn(DEGRADED_REFERENCE_KEYS, t.slug) ? DEGRADED_REFERENCE_KEYS[t.slug] : null;
+  if (!e) return { fail: head };
+  if (!missing.every((k) => e.keys.includes(k))) return { fail: `${head} [not excused: not all of them are its reference's]` };
+  if (!e.said(body)) return { fail: `${head} [not excused: the answer does not say its reference could not be read]` };
+  const { status, ms } = await readWithin(e.url, e.deadlineMs);
+  if (status !== 0 && status < 400) return { fail: `${head} [not excused: ${e.host} answers the runner's read of the same request (HTTP ${status} in ${+(Number(ms || 0) / 1000).toFixed(1)} s, inside the tool's ${e.deadlineMs / 1000} s)]` };
+  return { skip: `${t.slug}: its answer says its reference could not be read, and ${e.host} ${status === 0 ? `gives the runner's read of the same request no answer within the tool's ${e.deadlineMs / 1000} s` : `refuses the runner's read (HTTP ${status})`} (upstream, not our defect)` };
 }
 
 // A DECLARED SOURCE'S REFUSAL, A SOURCE THAT REFUSED THE SERVER, OR AN
@@ -1167,6 +1196,21 @@ export async function runVerdictStubControls() {
     const rows = await hollowGrade(ct, ["subdomains", "certs"], reads(200, '[{"id":1}]'));
     ok(Boolean(rows.fail) && /with rows/.test(rows.fail), "control (stub): cert-transparency's empty example while crt.sh gives the runner rows FAILS (ours)");
     asked = null;
+    // A reference's keys left out: excused only for a named entry whose answer
+    // says so, while the runner's read of the reference fails too.
+    {
+      const er = { method: "get", path: "/api/exchange-rates", slug: "exchange-rates" };
+      const KEYS = ["referenceBase", "referenceDate", "referenceSource"];
+      let readUrl = null;
+      const within = (status, ms = 100) => async (u, d) => { readUrl = [u, d]; return { status, text: "", ms }; };
+      const down = await degradedKeysGrade(er, { check: "unavailable" }, KEYS, within(0, 2600));
+      ok(Boolean(down.skip) && /api\.frankfurter\.dev/.test(down.skip) && readUrl?.[0] === "https://api.frankfurter.dev/v2/rates?providers=ecb&base=USD" && readUrl?.[1] === 2500, `control (stub): exchange-rates says its reference was unavailable and the runner's read gets nothing within 2.5 s: excused, named (${down.skip || down.fail})`);
+      ok(Boolean((await degradedKeysGrade(er, { check: "unavailable" }, KEYS, within(200))).fail), "control (stub): the same answer while the reference answers the runner: FAILS");
+      ok(Boolean((await degradedKeysGrade(er, { check: "ecb-reference" }, KEYS, within(0))).fail), "control (stub): the keys missing from an answer that does not say its reference was unavailable: FAILS");
+      ok(Boolean((await degradedKeysGrade(er, { check: "unavailable" }, [...KEYS, "rates"], within(0))).fail), "control (stub): a missing key that is not the reference's: FAILS");
+      readUrl = null;
+      ok(Boolean((await degradedKeysGrade({ ...er, path: "/api/fx-rate", slug: "fx-rate" }, { check: "unavailable" }, KEYS, within(0))).fail) && readUrl === null, "control (stub): a tool with no named entry FAILS, and nothing is read");
+    }
     const noEntry = await hollowGrade({ ...ct, path: "/api/dns-lookup", slug: "dns-lookup" }, ["records"], reads(200, "[]"));
     ok(Boolean(noEntry.fail) && asked === null, "control (stub): a tool with no hollow-read entry and an empty example FAILS, and nothing is read");
   }
@@ -1365,7 +1409,10 @@ async function main() {
         }
       }
       const missing = binary ? [] : missingDocumentedKeys(t.path, t.op, r.body);
-      if (missing.length) shapeMismatches.push(`${t.method} ${t.path} → missing documented keys: ${missing.join(",")}`);
+      if (missing.length) {
+        const g = await degradedKeysGrade(t, r.body, missing);
+        if (g.skip) { skippedRunnerUnreachable++; console.log(`\nskip - ${g.skip}`); } else shapeMismatches.push(g.fail);
+      }
       // Present-but-empty is its own failure: a published example that returns
       // nothing teaches an agent the tool is broken (2026-08-29, sweep-shape.js).
       const hollow = binary ? [] : emptyPromisedArrays(t.path, t.op, r.body);
