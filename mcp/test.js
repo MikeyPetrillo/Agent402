@@ -74,6 +74,8 @@ await import("./test-first-run.js");
 await import("./test-init.js");
 // 0-help) `npx agent402-mcp --help`: usage, exit 0, no service call (./test-help.js).
 await import("./test-help.js");
+// 0-lazy) no payment library on the start-up path (./test-lazy-imports.js).
+await import("./test-lazy-imports.js");
 // 0-race) parallel paid calls against the spend caps (./test-spend-race.js).
 await import("./test-spend-race.js");
 // 0-pay) pay.fetch pays outside x402 sellers under their own caps (./test-pay-any.js).
