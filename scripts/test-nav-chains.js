@@ -76,6 +76,23 @@ setNavIndexProvider(null);
   ok(/<details class="ml-mm-d" open><summary class="ml-mm-h">Docs<\/summary>/.test(m2) && /<details class="ml-mm-d"><summary class="ml-mm-h">Tools<\/summary>/.test(m2), "the tap menu's groups are <details>, the current section's (Docs on /quickstart) open, the others shut");
 }
 
+// sectionFor: every path maps to one section or to none (top level), with
+// trailing slashes and queries ignored and odd values harmless; a page that
+// names no activePath lights its section from the request path.
+{
+  const { sectionFor, renderPathStore } = await import("../src/ledger-chrome.js");
+  const want = { "/tools": "tools", "/tools/hash": "tools", "/tools/category/llm/": "tools", "/skills/x": "tools", "/playground?slug=x": "tools", "/weather": "tools",
+    "/reports": "reports", "/reports/insider/TSLA": "reports", "/monitors": "reports", "/marketplace/tools": "marketplace", "/base": "marketplace", "/solana": "marketplace",
+    "/leaderboard": "marketplace", "/revenue": "marketplace", "/mpp-marketplace": "marketplace", "/sell": "sell", "/tollbooth": "sell", "/contribute": "sell",
+    "/docs/MCP": "docs", "/start": "docs", "/guides/x": "docs", "/blog/x": "docs", "/learn/x": "docs", "/glossary": "docs", "/changelog": "docs", "/decide": "decide",
+    "/pricing": null, "/company": null, "/privacy": null, "/": null, "/credits/account": null, "/toolsx": null, "": null, "tools": null };
+  const wrong = Object.entries(want).filter(([p, w]) => sectionFor(p) !== w).map(([p, w]) => `${p}: ${sectionFor(p)} (want ${w})`);
+  ok(wrong.length === 0, `sectionFor maps each path to its section (${wrong.join("; ") || "all right"})`);
+  ok([null, undefined, 42, {}, { toString: null }].every((v) => { try { return sectionFor(v) === null; } catch { return false; } }), "sectionFor never throws on an odd value");
+  const lit = renderPathStore.run("/tools/hash", () => ledgerShell({ title: "t", description: "d", canonical: "https://x/", baseUrl: "https://x", body: "", activePath: "__none__" }));
+  ok(/<a class="ml-nav-link ml-nav-link-on" href="\/tools" aria-current="true">Tools<\/a>/.test(lit), "a page that names no activePath lights its section from the request path");
+}
+
 // External links: a link off this site in the menus and the footer carries
 // rel="noopener" and the arrow; a link on this site carries no arrow.
 {
