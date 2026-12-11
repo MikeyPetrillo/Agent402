@@ -996,8 +996,14 @@ function memoryRedis() {
     lowByte: (s) => s.replace(/A/g, "Ł"),
   };
   const spelled = (s) => Object.values(spell).map((f) => f(s));
-  ok(spelled(g1[0]).every((x) => Buffer.from(x, "base64").equals(Buffer.from(g1[0], "base64"))) && spell.punct(g1[0]).length > 6000,
+  // Read through this server's one decoder (src/base64-bytes.js), which holds
+  // the low-byte reading on every Node version (24.24.0's own decoder skips a
+  // code unit past 0xFF instead).
+  const { base64BytesOf } = await import("../src/base64-bytes.js");
+  ok(spelled(g1[0]).every((x) => base64BytesOf(x).equals(Buffer.from(g1[0], "base64"))) && spell.punct(g1[0]).length > 6000,
     "padding: every spelling decodes to the signed entry's own bytes, and the punctuated one is past the former text cap");
+  ok(base64BytesOf("Q\u0155JD").equals(Buffer.from("QUJD", "base64")) && base64BytesOf("Q\u00d5JD").equals(Buffer.from("QJD", "base64")),
+    "the decoder reads a code unit past 0xFF by its low byte on any Node version; one in 0x80-0xFF is skipped");
   {
     const copies = await Promise.all(spelled(g1[0]).map((e) => avm({ paymentGroup: [e, g1[1]], paymentIndex: 0 })));
     const other = await Promise.all(spelled(g1[1]).map((e) => avm({ paymentGroup: [g1[0], e], paymentIndex: 0 })));

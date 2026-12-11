@@ -20,6 +20,10 @@
  */
 export function base64BytesOf(text) {
   if (typeof text !== "string" || !text) return null;
-  const bytes = Buffer.from(text, "base64");
+  // Each code unit is read by its low byte first ("latin1"), then decoded:
+  // the reading above, held whatever Node's own decoder does with a code unit
+  // past 0xFF (Node 24.24.0's skips it where earlier ones read its low byte),
+  // so one transaction keeps one identity on every Node this server runs.
+  const bytes = Buffer.from(Buffer.from(text, "latin1").toString("latin1"), "base64");
   return bytes.length ? bytes : null;
 }
