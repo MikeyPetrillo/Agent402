@@ -118,10 +118,6 @@
   "src/job-notify.js": [
    "/\\/+$/"
   ],
-  "src/ledger-chrome.js": [
-   "/<h1\\b[^>]*>([\\s\\S]*?)<\\/h1>/i",
-   "/<[^>]*>/g"
-  ],
   "src/ledger-home.js": [
    "/0+$/"
   ],
