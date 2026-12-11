@@ -1,6 +1,6 @@
 // The Agent402 Solana relay as the default RPC of a Solana payment build
 // (./solana-rpc.js): without AGENT402_SOLANA_RPC_URL, a Solana mainnet
-// payment in a listed mint is built from `<AGENT402_URL>/api/solana-rpc`;
+// payment in a listed mint is built from `<AGENT402_URL>/api/solana-relay`;
 // a relay that answers 404 or refuses a read is left for Solana's public
 // RPC (that build only is repeated, so the payment is sent once); with
 // AGENT402_SOLANA_RPC_URL set the relay is never called; AGENT402_SOLANA_RELAY

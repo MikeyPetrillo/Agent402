@@ -1,4 +1,4 @@
-// The narrow Solana RPC relay (src/solana-rpc-relay.js, POST /api/solana-rpc):
+// The narrow Solana RPC relay (src/solana-rpc-relay.js, POST /api/solana-relay):
 // it answers only the two reads an x402 exact payment build on Solana makes
 // (getLatestBlockhash, getAccountInfo of a listed mint), from cache, and
 // refuses everything else as a JSON-RPC error without reading upstream.
@@ -17,6 +17,7 @@ import { randomBytes } from "node:crypto";
 import express from "express";
 import { createSolanaRelay, solanaRelaySetting, solanaAcceptMints, SOLANA_RPC_RELAY_PATH, RELAY_BODY_MAX_BYTES, RELAY_BATCH_MAX, BLOCKHASH_TTL_MS, MINT_TTL_MS } from "../src/solana-rpc-relay.js";
 import { createLimiter } from "../src/rate-limit.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0;
 const fail = (msg) => { console.error("FAIL:", msg); process.exit(1); };
@@ -54,7 +55,7 @@ const MINTS = await solanaAcceptMints(MAINNET);
   ok(MINTS.length === 1 && MINTS[0] === getDefaultAsset(MAINNET).asset, `the listed mint is our accepts' asset (${MINTS.join(",")})`);
   const pay = readFileSync(new URL("../src/payments.js", import.meta.url), "utf8");
   ok(/server\.register\(caip2, new ExactSvmScheme\(\)\)/.test(pay) && !/new ExactSvmScheme\(\)\.registerMoneyParser/.test(pay), "our Solana accepts are built by the plain server scheme the list reads");
-  const srv = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const srv = serverSource();
   const at = srv.indexOf("app.post(SOLANA_RPC_RELAY_PATH");
   const parser = srv.indexOf('express.json({ limit: "100kb" })');
   ok(at > 0 && parser > 0 && at < parser, "server.js mounts the relay before the global body parser (it reads its own small body)");
@@ -62,6 +63,11 @@ const MINTS = await solanaAcceptMints(MAINNET);
   const { openapiSpec } = await import("../src/pages.js");
   ok(openapiSpec("https://example.test", {}, { solanaRelay: true }).paths[SOLANA_RPC_RELAY_PATH]?.post?.security?.length === 0, "on: /openapi.json lists the relay as free");
   ok(!openapiSpec("https://example.test", {}).paths[SOLANA_RPC_RELAY_PATH], "off: /openapi.json does not list it");
+  // A retired route keeps answering 410 with its note for old catalog copies,
+  // so the relay never takes a retired tool's path (the retired paid
+  // solana-rpc tool keeps /api/solana-rpc).
+  const { retiredEntryFor } = await import("../src/retired-tools.js");
+  ok(retiredEntryFor(SOLANA_RPC_RELAY_PATH) === null && retiredEntryFor("/api/solana-rpc") !== null, `the relay's path is no retired route (${SOLANA_RPC_RELAY_PATH}); CONTROL: the retired tool's path still is`);
 }
 
 const mintData = (() => { const b = Buffer.alloc(82); b.writeBigUInt64LE(1n, 36); b.writeUInt8(6, 44); b.writeUInt8(1, 45); return b.toString("base64"); })();

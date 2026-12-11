@@ -1778,7 +1778,7 @@ export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershi
     },
   };
   // The Solana RPC relay (src/solana-rpc-relay.js), listed only while it is on.
-  if (solanaRelay) paths["/api/solana-rpc"] = {
+  if (solanaRelay) paths["/api/solana-relay"] = {
     post: {
       operationId: "postSolanaRpcRelay",
       security: [],
