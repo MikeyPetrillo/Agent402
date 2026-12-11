@@ -252,8 +252,11 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
     settled: hasExternal ? Number(external.count) : null,
   }) : "";
   const extraCss = `${PAID_CALL_CSS}
-.hm-hero { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; align-items: start; }
-.hm-head-text { max-width: 900px; }
+/* The start band: the figures as one row, then the live panel across the full
+   width. Side by side, the panel stood beside a figure row a fifth its height. */
+.hm-hero { display: grid; grid-template-columns: minmax(0,1fr); gap: 28px; align-items: start; }
+/* The hero uses the page's width: the pay doors span it; the reading lines keep a measure. */
+.hm-head-text > .hm-lede, .hm-head-text > .hm-support { max-width: 860px; }
 .hm-live-stats { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 12px 10px; padding: 16px 22px 14px; border-top: 1px solid rgba(255,255,255,.07); }
 .hm-live-stats[hidden] { display: none; }
 .hm-own { display: grid; grid-template-columns: repeat(3, auto); justify-content: start; gap: 16px 40px; }

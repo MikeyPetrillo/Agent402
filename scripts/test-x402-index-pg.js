@@ -264,6 +264,11 @@ try {
   const GONE = "https://seller-bb.example";
   ok(m3.removeOrigin(GONE, { note: "test" })?.removed === true, "the fresh instance holds a removal");
   await sdb.records.put(COLLECTION, GONE, entry("/gone"));
+  // A row whose every route is offered only on a testnet, stored between A and
+  // C: the cache does not hold it either (IndexCache.set), and the warm start
+  // once threw on it the same way.
+  const TESTNET = "https://seller-bc.example";
+  await sdb.records.put(COLLECTION, TESTNET, entry("/sepolia", { tools: [{ route: "/sepolia", price: "$0.001", networks: ["eip155:84532"] }] }));
   let sawTrue = false, done = false;
   const p = m3.warmStartIndexFromStateDb().then((n) => { done = true; return n; });
   (function sample() { if (done) return; if (m3.indexWarmStartInProgress()) sawTrue = true; setImmediate(sample); })();
@@ -274,6 +279,7 @@ try {
   const s3 = m3.indexSnapshot(snapArgs).sellers.map((s) => s.origin);
   ok(has(s3, A) && has(s3, C) && !has(s3, B), "the fresh instance serves A and C and not the deleted B");
   ok(!has(s3, GONE) && !m3._cacheForTests().has(GONE), "the removed origin's stored row is not served");
+  ok(!has(s3, TESTNET) && !m3._cacheForTests().has(TESTNET), "a stored seller offered only on testnets is not served, and the warm start passes it");
   ok((await sdb.stateStoresReady()) === "ready", "no store is left pending");
 } finally {
   await sdb.__dropStateSchema();

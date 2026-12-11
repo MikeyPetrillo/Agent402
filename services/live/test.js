@@ -239,6 +239,8 @@ const A = "0x" + "a".repeat(40), B = "0x" + "b".repeat(40), C = "0x" + "c".repea
     const app = await (await fetch(base + "/app.js")).text();
     ok(/STREAM_WAIT_MS = 8000/.test(app) && /if \(!heard\) \{ es\.close\(\); poll\(""\); \}/.test(app) && /fetch\(`\/api\/poll\?after=/.test(app), "page: with no opening hour on the stream in 8 s, it closes the stream and polls");
     ok(/!seenIds\.has\(p\.id\)/.test(app), "page: a payment seen twice is taken once");
+    ok(/function frame\(now\) \{\s*(\/\/[^\n]*\n\s*)*requestAnimationFrame\(frame\);/.test(app), "page: each frame asks for the next one first, so a draw that throws never stops the animation");
+    ok(/k = Math\.max\(0, \(now - b\.t0\) \/ BURST_MS\)/.test(app), "page: a burst whose start is after the frame's timestamp draws at radius 6, never a negative radius");
     ok(/\$\("conn"\)\.textContent = link;/.test(app) && !/textContent = conn \|\|/.test(app), "page: the status label is the connection's state, not whether a payment arrived in the last 45 s");
   }
   server.close();

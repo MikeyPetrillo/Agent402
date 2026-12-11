@@ -84,8 +84,8 @@ const full = homeProofFigures({
   // paid-call figure's answer step instead of a fourth hero figure.
   ok(fig("latency") === "" && (h.match(/class="hm-own-fig"/g) || []).length === 3 && /data-pc-m="latency">p50 212 ms</.test(ledgerHomePage("https://agent402.tools", { ...catalog, "GET /api/answer": { name: "Answer", slug: "answer", category: "search", price: "$0.01", description: "Cited answer", tags: [] } }, {}, {}, [], { proof: full })), "the hero draws three figures; the median latency is on the paid-call figure");
   {
-    // The figures sit in the start band's first column, after the hero's text and
-    // before the live panel beside them, so the panel keeps the live view's height.
+    // The figures sit in the start band as one row, after the hero's text and
+    // before the live panel, which spans the band's width under them.
     const own = html.indexOf('class="hm-own"'), panel = html.indexOf('class="hm-obsidian receipt"'), headText = html.indexOf('class="ml-stagger hm-head-text"'), band = html.indexOf('<section class="hm-start"');
     ok(headText > -1 && band > headText && own > band && panel > -1 && own < panel, "the hero's own figures are in the start band's first column, after the hero's text, before the live panel");
   }
