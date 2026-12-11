@@ -264,9 +264,12 @@ const charged = (out, req) => {
   renderDelayMs = 60_000;
   fakeNow = 0; fetchCostMs = K.RUN.TOTAL_MS - K.RENDER_RESERVE_MS; // the reserve exactly is left: the render starts, and is aborted at the budget's end
   const slowReq = mkReq({ scheme: "upto", quote: round(PRICE + 2 * RENDER) });
-  const t0 = Date.now();
-  const slow = await run({ url: `${H}/`, pages: [`${H}/pets/`], topics: ["pets"], render: true }, slowReq, { now: fakeClock });
-  ok(renders.length === 1 && slow.pagesFound[0].renderSkipped === "time_budget" && slow.pricing.pagesRendered === 0 && slow.pricing.chargedUsd === round(PRICE) && Date.now() - t0 < K.RENDER_RESERVE_MS + 2000, `a render that outlives the budget is aborted and not charged (${Date.now() - t0} ms, ${JSON.stringify(slow.pricing)})`);
+  // A fake timer on the fake clock: the budget's end is reached by moving the
+  // clock, never by waiting for it.
+  const asked = [];
+  const fakeTimers = { setTimeout: (fn, ms) => { asked.push(ms); const h = setImmediate(() => { fakeNow += ms; fn(); }); return h; }, clearTimeout: (h) => clearImmediate(h) };
+  const slow = await run({ url: `${H}/`, pages: [`${H}/pets/`], topics: ["pets"], render: true }, slowReq, { now: fakeClock, timers: fakeTimers });
+  ok(renders.length === 1 && slow.pagesFound[0].renderSkipped === "time_budget" && slow.pricing.pagesRendered === 0 && slow.pricing.chargedUsd === round(PRICE) && asked.length === 1 && asked[0] === K.RENDER_RESERVE_MS - 500 && fakeNow === K.RUN.TOTAL_MS - 500, `a render that outlives the budget is aborted at the budget's end and not charged (timer ${asked.join()} ms, clock ${fakeNow}, ${JSON.stringify(slow.pricing)})`);
   renderDelayMs = 0;
   renders.length = 0;
   fakeNow = 0; fetchCostMs = K.RUN.TOTAL_MS - K.RENDER_RESERVE_MS + 1;

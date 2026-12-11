@@ -436,7 +436,7 @@ async function readPage(url, deps, { meta = {}, lastmod = null, polite, signal }
 // ---- the run ----------------------------------------------------------------------
 
 /** Run one call. `deps` are the network reads (realDeps in production). */
-export async function runPolicyFinder(input, req, { deps = realDeps, perPageUsd = POLICY_PAGE_USD, renderUsd = null, now = () => Date.now(), today = new Date() } = {}) {
+export async function runPolicyFinder(input, req, { deps = realDeps, perPageUsd = POLICY_PAGE_USD, renderUsd = null, now = () => Date.now(), today = new Date(), timers = { setTimeout, clearTimeout } } = {}) {
   const inp = policyInput(input, today);
   const kind = multiPaymentKindOf(req);
   if (kind === "final") throw bad(POLICY_PAYMENT_HINT, 402, { code: POLICY_PAYMENT_ERROR });
@@ -519,14 +519,15 @@ export async function runPolicyFinder(input, req, { deps = realDeps, perPageUsd 
       const ac = new AbortController();
       const stop = () => ac.abort();
       signal?.addEventListener?.("abort", stop, { once: true });
-      const timer = setTimeout(stop, Math.max(1_000, left() - 500));
+      // The run's budget end, on the run's own clock and timers (a test drives both).
+      const timer = timers.setTimeout(stop, Math.max(1_000, left() - 500));
       try {
         const r = await deps.render(p.url, { signal: ac.signal });
         read[i] = { ...withText(p, markdownText(r?.markdown || r?.text || "")), shell: false, rendered: true };
         rendered++;
       } catch (e) {
         p.renderSkipped = ac.signal.aborted ? "time_budget" : reasonOf(e);
-      } finally { clearTimeout(timer); signal?.removeEventListener?.("abort", stop); }
+      } finally { timers.clearTimeout(timer); signal?.removeEventListener?.("abort", stop); }
     }
   }
 
