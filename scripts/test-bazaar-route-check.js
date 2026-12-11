@@ -18,6 +18,7 @@ import { bootServer } from "./lib/boot-server.js";
 import { MCP_X402_SLUGS, MCP_X402_PREFIX } from "../src/mcp-x402-routes.js";
 import { FLAGSHIP_MCP_NAMES } from "../src/mcp-flagship.js";
 import { paymentRequiredOfResult } from "../src/mcp-x402.js";
+import { decodePaymentRequiredHeader } from "@x402/core/http";
 import { STOCK_SLUGS, stockToolServed } from "../src/tools/stock-provider.js";
 
 const BOOT_STOCK_ENV = { STOCK_DATA_PROVIDER: "databento", DATABENTO_API_KEY: "db-test-key-not-real" };
@@ -69,6 +70,24 @@ async function liveMcpSpecs() {
       if (!offer) continue;
       out.push({ route: `GET ${MCP_X402_PREFIX}${slug}`, toolName, extensions: offer?.extensions || null });
     }
+    // The HTTP routes' declarations as the same boot serves them: each
+    // priced route's unpaid 402 carries its route's bazaar declaration.
+    const pricing = await (await fetch(`${srv.url}/api/pricing`)).json();
+    const http = [];
+    const rows = (pricing.endpoints || []).filter((e) => typeof e.path === "string" && typeof e.method === "string");
+    for (let i = 0; i < rows.length; i += 16) {
+      await Promise.all(rows.slice(i, i + 16).map(async (e) => {
+        const m = e.method.toUpperCase();
+        const res = await fetch(`${srv.url}${e.path}`, { method: m, ...(m === "GET" ? {} : { headers: { "content-type": "application/json" }, body: "{}" }) }).catch(() => null);
+        const header = res?.headers.get("payment-required");
+        await res?.arrayBuffer().catch(() => {});
+        if (res?.status !== 402 || !header) return;
+        let decoded = null;
+        try { decoded = decodePaymentRequiredHeader(header); } catch { return; }
+        if (decoded?.extensions?.bazaar) http.push({ route: `${m} ${e.path}`, extensions: { bazaar: decoded.extensions.bazaar } });
+      }));
+    }
+    out.http = http;
     return out;
   } finally {
     try { await client?.close(); } catch { /* closed */ }
@@ -79,6 +98,7 @@ async function liveMcpSpecs() {
 }
 
 let pass = 0, fail = 0;
+let liveHttp = null;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const accepts = { scheme: "exact", network: "eip155:8453", payTo: "0x000000000000000000000000000000000000dEaD", price: "$0.001" };
@@ -118,6 +138,7 @@ try {
   warnings.length = 0;
   {
     const specs = await liveMcpSpecs();
+    liveHttp = specs.http;
     const routes = Object.fromEntries(specs.map((sp) => [sp.route, { accepts, description: sp.toolName, extensions: sp.extensions }]));
     const N = EXPECTED_MCP.length;
     ok(N >= 5 && !EXPECTED_MCP.includes("market.quote"), `the switch serves ${N} MCP tool declarations, market.quote not among them (${EXPECTED_MCP.join(", ")})`);
@@ -138,6 +159,55 @@ try {
     const bad = await checkBazaarRoutesInSlices({ [first.route]: { accepts, extensions: twin }, "GET /__mcp-x402/none": { accepts, extensions: noTool }, "POST /api/bad": makeRoutes()["POST /api/bad"] });
     ok(bad.routes === 3 && warnings.length === 3 && warnings.some((w) => w.includes(first.route) && /additional properties/.test(w)) && warnings.some((w) => /mcp-x402\/none.*invalid bazaar extension/.test(w)) && warnings.some((w) => /api\/bad/.test(w)),
       `an MCP declaration with an extra input property, one with no tool name, and an invalid HTTP one each still warn (${warnings.length})`);
+  }
+  // THE SAME VERDICTS AND WORDS AS THE VENDOR'S ROUTE CHECK, on one shared
+  // schema compiler (the vendor builds a compiler per route; that pass took
+  // the heap from about 470 MB to 1.7 GB on a paid boot). Every HTTP
+  // declaration the boot serves, and a corpus of bad ones, warn exactly as
+  // the vendor's own check warns, route by route, read in one pass and in
+  // reverse order (nothing one route leaves on the compiler changes the next).
+  {
+    const { validateBazaarRoute, bazaarSchemaCompilerState } = await import("../src/bazaar-route-check.js");
+    const live = liveHttp || [];
+    ok(live.length >= 400, `the boot serves its HTTP routes' declarations in their 402s (${live.length})`);
+    const ext = (info, schema) => ({ bazaar: { info, schema } });
+    const obj = (props, required = []) => ({ type: "object", properties: props, required });
+    const httpInput = (input) => obj({ input: obj({ type: { const: "http" }, method: { enum: ["GET", "POST"] }, ...Object.fromEntries(Object.keys(input).filter((k) => k !== "type" && k !== "method").map((k) => [k, {}])) }, ["type", "method"]) });
+    const corpus = {
+      "POST /api/c-good": { accepts, extensions: ext({ input: { type: "http", bodyType: "json", body: { a: 1 } } }, httpInput({ bodyType: 1, body: 1 })) },
+      "GET /api/c-synthetic-get": { accepts, extensions: ext({ input: { type: "http" } }, obj({ input: obj({ type: { const: "http" }, method: { const: "GET" } }, ["type", "method"]) })) },
+      "/api/c-no-verb-body": { accepts, extensions: ext({ input: { type: "http", body: {} } }, obj({ input: obj({ type: { const: "http" }, method: { const: "GET" }, body: {} }, ["method"]) })) },
+      "POST /api/c-wrong-type": { accepts, extensions: ext({ input: { type: "http", method: "POST", body: { n: 7 } } }, obj({ input: obj({ type: {}, method: {}, body: obj({ n: { type: "string" } }, ["n"]) }) })) },
+      "POST /api/c-external-ref": { accepts, extensions: ext({ input: { type: "http", method: "POST" } }, { $ref: "https://example.com/s.json" }) },
+      "POST /api/c-external-id": { accepts, extensions: ext({ input: { type: "http", method: "POST" } }, { $id: "https://example.com/s.json", type: "object" }) },
+      "POST /api/c-local-id-1": { accepts, extensions: ext({ input: { type: "http", method: "POST" } }, { $id: "#same", type: "object", required: ["input"] }) },
+      "POST /api/c-local-id-2": { accepts, extensions: ext({ input: { type: "http", method: "POST" } }, { $id: "#same", type: "object", required: ["output"] }) },
+      "POST /api/c-bad-schema": { accepts, extensions: ext({ input: { type: "http", method: "POST" } }, { type: 5 }) },
+      "POST /api/c-bad-method": { accepts, extensions: ext({ input: { type: "http", method: "TRACE" } }, obj({})) },
+      "POST /api/c-bad-bodytype": { accepts, extensions: ext({ input: { type: "http", method: "GET", bodyType: "json" } }, obj({})) },
+      "POST /api/c-no-info": { accepts, extensions: { bazaar: { schema: obj({}) } } },
+      "POST /api/c-not-object": { accepts, extensions: { bazaar: "yes" } },
+      "POST /api/c-unknown-format": { accepts, extensions: ext({ input: { type: "http", method: "POST" }, output: { example: "x" } }, obj({ output: obj({ example: { type: "string", format: "binary" } }) })) },
+      "POST /api/c-many-errors": { accepts, extensions: ext({ input: { type: "http", method: "POST", a: 1, b: "x" } }, obj({ input: { type: "object", additionalProperties: false, properties: { type: {}, method: {} } } })) },
+    };
+    const all = { ...Object.fromEntries(live.map((r) => [r.route, { accepts, extensions: r.extensions }])), ...corpus };
+    const warnsOf = (fn, route, cfg) => { warnings.length = 0; fn({ [route]: cfg }); return warnings.slice(); };
+    const forward = Object.entries(all).map(([route, cfg]) => [route, warnsOf(validateBazaarRoute, route, cfg)]);
+    const backward = new Map([...Object.entries(all)].reverse().map(([route, cfg]) => [route, warnsOf(validateBazaarRoute, route, cfg)]));
+    const differ = [], orderDiffer = [];
+    let vendorWarned = 0;
+    for (const [route, ours] of forward) {
+      const vendor = warnsOf(validateBazaarRouteExtensions, route, all[route]);
+      if (vendor.length) vendorWarned++;
+      if (JSON.stringify(vendor) !== JSON.stringify(ours)) differ.push(`${route}: vendor ${JSON.stringify(vendor).slice(0, 160)} ours ${JSON.stringify(ours).slice(0, 160)}`);
+      if (JSON.stringify(backward.get(route)) !== JSON.stringify(ours)) orderDiffer.push(route);
+    }
+    ok(differ.length === 0, `every HTTP declaration the boot serves and every corpus case warns exactly as the vendor's route check does (${forward.length} routes${differ.length ? `; differ: ${differ.slice(0, 3).join(" | ")}` : ""})`);
+    ok(vendorWarned >= Object.keys(corpus).length - 3, `the corpus holds cases the vendor warns on (${vendorWarned} routes warned)`);
+    ok(orderDiffer.length === 0, `read in reverse order, every route warns the same (${orderDiffer.slice(0, 3).join(", ") || "none differ"})`);
+    const state = bazaarSchemaCompilerState();
+    ok(state.instances === 1 && state.heldSchemas === 0, `the whole pass used one schema compiler, which holds no route's schema after it (${JSON.stringify(state)})`);
+    warnings.length = 0;
   }
   warnings.length = 0;
   {

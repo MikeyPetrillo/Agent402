@@ -77,6 +77,7 @@
     "@x402/stellar": "2.32.0",
     "@x402/svm": "^2.32.0",
     "@zxing/library": "^0.23.0",
+    "ajv": "^8.20.0",
     "algosdk": "^3.9.0",
     "better-sqlite3": "^13.2.0",
     "compression": "^1.8.2",
