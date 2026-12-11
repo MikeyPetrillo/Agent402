@@ -19,7 +19,8 @@
 //
 // No LLM, no network, no clock-dependent logic except the certificate's
 // issued-at/expiry. Covered by scripts/test-sql-guard.js.
-import { createHash, sign as edSign, verify as edVerify, createPrivateKey, createPublicKey } from "node:crypto";
+import { createHash, sign as edSign, verify as edVerify, createPrivateKey } from "node:crypto";
+import { publicKeyFromOutsidePem } from "../caller-pem-key.js";
 
 // ---------------------------------------------------------------------------
 // Scrubbing: literals and comments become same-length filler (a SPACE - which
@@ -212,7 +213,7 @@ export function verifyCertificate(sql, token, { publicKeyPem, now = Date.now() }
   } catch { return fail("malformed certificate payload"); }
   let ok = false;
   try {
-    const key = typeof publicKeyPem === "string" ? createPublicKey(publicKeyPem) : publicKeyPem;
+    const key = publicKeyFromOutsidePem(publicKeyPem);
     ok = edVerify(null, Buffer.from(canonical, "utf8"), key, unb64u(parts[1]));
   } catch { return fail("signature could not be checked", payload); }
   if (!ok) return fail("signature does not verify", payload);
