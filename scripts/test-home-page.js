@@ -44,8 +44,8 @@ const catalog = {
   const html = ledgerHomePage(BASE_URL, catalog, stats, leaderboardSnapshot, Array.from({ length: 42 }));
   for (const receipts of [true, false]) {
     const h = ledgerHomePage(BASE_URL, catalog, stats, leaderboardSnapshot, [], { receipts });
-    // The pay sentence links each wire name (src/positioning.js payLine).
-    ok(/over <a href="\/what-is-x402"[^>]*>x402<\/a> and <a href="\/what-is-mpp"[^>]*>MPP<\/a>\./.test(h), `the pay sentence links x402 and MPP to their pages (receipts ${receipts ? "on" : "off"})`);
+    const head = h.slice(h.indexOf("<header"), h.indexOf("</header>"));
+    ok(!/hm-obsidian/.test(head) && /<section class="hm-start"[\s\S]*hm-obsidian[\s\S]*<!--a402:fold-->/.test(h), "the live panel sits in the band after the hero, before the fold, not in the hero's header");
   }
 
   // The hero's paid figure is external payments only (src/home-proof.js); the
@@ -161,7 +161,7 @@ const catalog = {
   // stronger invariant now is its absence.
   ok(!/<script src="https?:\/\//.test(html), "homepage loads no third-party script (no CDN tags)");
   ok(html.includes('<script src="/js/home-hero.js">'), "homepage behavior script is first-party");
-  const heroText = stripTags(html.slice(html.indexOf("<header"), html.indexOf("</header>")), "").replace(/&#39;/g, "'").replace(/\s+/g, " ");
+  const heroText = stripTags(html.slice(html.indexOf("<header"), html.indexOf("<!--a402:fold-->")), "").replace(/&#39;/g, "'").replace(/\s+/g, " ");
   // The hero is the lead (src/positioning.js): the h1, the actions it names,
   // the fresh-read sentence, then how a call is paid, with the catalog's size
   // as the supporting line; the wallet door keeps the rail-scoped settle line.
@@ -176,11 +176,12 @@ const catalog = {
   ok(new RegExp(`<a id="hm-new-here" href="${NEW_HERE_HREF}"[^>]*>New here\\?</a>`).test(html), "New here is a text link to the /start path");
   // The hero's primary buttons: the wallet door's Add to your agent always, and
   // the card door's Buy credits beside it only while credits are on sale.
-  const heroHtml = html.slice(html.indexOf("<header"), html.indexOf("</header>"));
-  ok((heroHtml.match(/class="btn btn-[a-z]+"/g) || []).join() === 'class="btn btn-primary"' && /class="btn btn-primary" href="\/start">Add to your agent</.test(heroHtml) && !heroHtml.includes(PAY_BY_CARD_DOOR) && heroHtml.includes(PAY_FROM_WALLET_DOOR), "credits off: the hero's one action is Add to your agent, in the wallet door");
+  // The first screen (the hero and the start band under it, up to the fold marker).
+  const heroHtml = html.slice(html.indexOf("<header"), html.indexOf("<!--a402:fold-->"));
+  ok((heroHtml.match(/class="btn btn-[a-z]+"/g) || []).join() === 'class="btn btn-primary"' && /class="btn btn-primary" href="\/start">Add to your agent</.test(heroHtml) && !heroHtml.includes(PAY_BY_CARD_DOOR) && heroHtml.includes(PAY_FROM_WALLET_DOOR), "credits off: the first screen's one action is Add to your agent, in the wallet door");
   {
     const c = ledgerHomePage(BASE_URL, catalog, {}, {}, [], { credits: true, connector: false });
-    const ch = c.slice(c.indexOf("<header"), c.indexOf("</header>"));
+    const ch = c.slice(c.indexOf("<header"), c.indexOf("<!--a402:fold-->"));
     ok((ch.match(/class="btn btn-[a-z]+"/g) || []).join() === 'class="btn btn-primary",class="btn btn-primary"' && /class="btn btn-primary" id="hm-card-path" href="\/credits">Buy credits</.test(ch) && /class="btn btn-primary" href="\/start">Add to your agent</.test(ch) && ch.indexOf(PAY_BY_CARD_DOOR) < ch.indexOf(PAY_FROM_WALLET_DOOR), "credits on: two primary buttons, the card door's Buy credits and the wallet door's Add to your agent");
   }
   const agents = html.slice(html.indexOf('class="hm-obsidian hm-door hm-door-agents'), html.indexOf('class="hm-milled hm-door hm-door-people'));

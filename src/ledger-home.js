@@ -251,7 +251,8 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
     settled: hasExternal ? Number(external.count) : null,
   }) : "";
   const extraCss = `${PAID_CALL_CSS}
-.hm-hero { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; align-items: center; }
+.hm-hero { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; align-items: start; }
+.hm-head-text { max-width: 900px; }
 .hm-live-stats { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 12px 10px; padding: 16px 22px 14px; border-top: 1px solid rgba(255,255,255,.07); }
 .hm-live-stats[hidden] { display: none; }
 .hm-own { display: grid; grid-template-columns: repeat(3, auto); justify-content: start; gap: 16px 40px; }
@@ -348,24 +349,29 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
     </div>` : "";
 
   const body = `
-<header style="position:relative;overflow:hidden;">
+<header class="hm-head" style="position:relative;overflow:hidden;">
   <canvas class="hm-aura" aria-hidden="true"></canvas>
-  <div style="max-width:1180px;margin:0 auto;padding:84px 30px 56px;position:relative;">
-    <div class="hm-hero">
-      <div class="ml-stagger" style="display:flex;flex-direction:column;gap:26px;">
+  <div class="hm-head-in" style="max-width:1180px;margin:0 auto;padding:84px 30px 40px;position:relative;">
+    <div class="ml-stagger hm-head-text" style="display:flex;flex-direction:column;gap:26px;">
         <h1 class="ml-hero-h1" style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-hero);line-height:.98;margin:0;color:var(--ink);text-wrap:balance;">${esc(LEAD_H1)}</h1>
         <p class="hm-lede" id="hm-lead" style="margin:0;">${leadHtml}</p>
         <p class="hm-support" style="margin:0;font-size:var(--fs-base);line-height:1.55;color:var(--ink);text-wrap:pretty;">${payHtml} ${esc(SUPPORT_LINE)}</p>
-        <div class="hm-paydoors" style="--hm-doors-n:${lead.card ? 2 : 1};">
-          ${cardDoorHtml}
-          ${walletDoorHtml}
-        </div>${aws ? `
-        <p id="hm-pay-aws" style="margin:-12px 0 0;font-size:var(--fs-sm);line-height:1.5;color:var(--muted);">Or pay <a href="${esc(aws.guidePath)}" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--dash);white-space:nowrap;">on your AWS bill</a> through AWS Marketplace.</p>` : ""}
         <div class="ml-items" style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--muted);gap:8px 18px;align-items:center;">
           ${railCountLabel ? `<span style="display:inline-flex;align-items:center;gap:10px;white-space:nowrap;"><span class="ml-dot"></span>${railCountLabel}</span>` : ""}
           <a href="${REPO_URL}" class="ml-tap-up" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--dash);white-space:nowrap;">open source</a>
           <a id="hm-new-here" href="${NEW_HERE_HREF}" class="ml-tap-up" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--dash);white-space:nowrap;">${esc(NEW_HERE_LABEL)}</a>
         </div>
+    </div>
+  </div>
+</header>
+<section class="hm-start" aria-label="How to start" style="max-width:1180px;margin:0 auto;padding:0 30px;">
+    <div class="hm-hero">
+      <div style="display:flex;flex-direction:column;gap:22px;min-width:0;">
+        <div class="hm-paydoors" style="--hm-doors-n:${lead.card ? 2 : 1};">
+          ${cardDoorHtml}
+          ${walletDoorHtml}
+        </div>${aws ? `
+        <p id="hm-pay-aws" style="margin:-12px 0 0;font-size:var(--fs-sm);line-height:1.5;color:var(--muted);">Or pay <a href="${esc(aws.guidePath)}" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--dash);white-space:nowrap;">on your AWS bill</a> through AWS Marketplace.</p>` : ""}
         ${proofHtml}
       </div>
 
@@ -386,8 +392,7 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
         </div>
       </div>
     </div>
-  </div>
-</header>
+</section>
 ${FOLD_MARKER}
 
 <section style="max-width:1180px;margin:0 auto;padding:0 30px 20px;">
