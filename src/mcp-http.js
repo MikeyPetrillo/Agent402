@@ -1009,7 +1009,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         title: "Search the Agent402 tool catalog",
         annotations: { title: "Search the Agent402 tool catalog", ...SAFE },
         description:
-          `Keyword search over the Agent402 catalog of 500+ tools (${tools.size} loaded here). Returns { results, workflows }; run one with catalog.call. ${freeCount} pure-CPU tools run free (proof-of-work); the rest are paid per call${signedIn ? ", most from this account's credits." : inCallWires ? `, in the call over ${inCallWires} (payment in _meta) or via npx agent402-mcp with a wallet.` : ", via npx agent402-mcp with a wallet."}${adsOnNow() ? sponsoredToolSentence() : ""}`,
+          `Keyword search over the Agent402 catalog of 500+ tools (${tools.size} loaded here). Returns { results, workflows }; run one with catalog.call. ${freeCount} pure-CPU tools run free (proof-of-work); the rest are paid per call${signedIn ? ", most from this account's credits." : inCallWires ? `, payable here over ${inCallWires} (payment in _meta) or via npx agent402-mcp with a wallet.` : ", via npx agent402-mcp with a wallet."}${adsOnNow() ? sponsoredToolSentence() : ""}`,
         inputSchema: {
           type: "object",
           properties: {
