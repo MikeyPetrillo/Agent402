@@ -1,0 +1,309 @@
+// The public list of domains that block our page-reading tools
+// (GET /api/blocking-domains), off unless BLOCKING_DOMAINS=on.
+//
+// WHAT IS RECORDED. When a catalog tool's FINAL answer to a caller marks a
+// page blocked (pageStatus "blocked" with a blockedReason from
+// src/page-status.js BLOCKED_REASONS), the server notes the page's
+// registrable domain (src/operator-key.js, the public suffix list), the
+// reason, and the UTC day. Never the URL's path or query, the caller's
+// identity, wallet or address, or the request body.
+//
+// SEPARATE CALLERS, WITHOUT KEEPING WHO. A domain is published only once
+// BLOCKING_DOMAINS_MIN_CALLERS (default 3) separate callers met the same
+// block. To count them, each (domain, reason) holds a capped set of one-way
+// digests of the caller key the request already has (a credits key id, the
+// verified payer, else the client address as the server derives it): an
+// HMAC under a salt derived from a server-side secret and the current 30-day
+// window, cut to 16 hex. The set holds at most MIN_CALLERS - 1 digests; once
+// the threshold is met the digests are dropped and only `published: true`
+// is kept. When the window turns, the salt changes and every unpublished
+// set is cleared, so a digest never outlives its window. The salt itself is
+// never stored.
+//
+// RETENTION AND SIZE. An entry with no new block for 30 days is dropped. At
+// most BLOCKING_DOMAINS_MAX_ENTRIES (default 5000, at most 20000) entries are
+// held; past it the entries seen longest ago are evicted, unpublished first. Notes wait in
+// memory (at most PENDING_MAX) and are folded into one state document
+// (src/json-document.js: the state database, else BLOCKING_DOMAINS_FILE)
+// every minute and at the drain, so no call waits on the store.
+import { createHmac, randomBytes } from "node:crypto";
+import { join } from "node:path";
+import { dataRoot } from "./data-root.js";
+import { createJsonDocument } from "./json-document.js";
+import { BLOCKED_REASONS } from "./page-status.js";
+import { normalizeHost, registrableDomain } from "./operator-key.js";
+import { partialFields } from "./partial-answer.js";
+import { observeJsonAnswer } from "./answer-shape.js";
+import { responseOnce } from "./response-events.js";
+
+export const BLOCKING_DOMAINS_PATH = "/api/blocking-domains";
+export const BLOCKING_DOMAINS_DOC = "blocking-domains";
+/** Days an entry is kept after its last block; also the salt's window. */
+export const BLOCKING_DOMAINS_WINDOW_DAYS = 30;
+const DAY_MS = 86_400_000;
+const WINDOW_MS = BLOCKING_DOMAINS_WINDOW_DAYS * DAY_MS;
+const FLUSH_MS = 60_000;
+/** Notes held in memory between flushes; past it a note is counted and dropped. */
+export const PENDING_MAX = 2000;
+/** Blocked pages read from one answer (a multi-page answer's `pages`). */
+export const PAGES_READ_MAX = 50;
+/** Rows one answer of the route returns at most. */
+export const LIST_MAX = 1000;
+const REASONS = new Set(BLOCKED_REASONS);
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const DIGEST_RE = /^[0-9a-f]{16}$/;
+const HOST_RE = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?)+$/;
+
+const intIn = (v, dflt, lo, hi) => { const n = Number(v); return Number.isInteger(n) && n >= lo && n <= hi ? n : dflt; };
+/** Whether the record and the route are on (BLOCKING_DOMAINS=on; off by default). */
+export const blockingDomainsEnabled = (env = process.env) => String(env.BLOCKING_DOMAINS || "").trim().toLowerCase() === "on";
+/** Separate callers before a domain is published (2 to 20; default 3). */
+export const minCallers = (env = process.env) => intIn(env.BLOCKING_DOMAINS_MIN_CALLERS, 3, 2, 20);
+/** Entries held at most (100 to 20000; default 5000). */
+export const maxEntries = (env = process.env) => intIn(env.BLOCKING_DOMAINS_MAX_ENTRIES, 5000, 100, 20000);
+
+const utcDay = (now) => new Date(now).toISOString().slice(0, 10);
+export const windowOf = (now = Date.now()) => Math.floor(now / WINDOW_MS);
+
+// The salt: a server-side secret (the service's shared secret, so every
+// replica gives one caller one digest), domain-separated and bound to the
+// window. With no secret set, a per-process random one (one replica is still
+// right; a restart starts every count again).
+let processSecret = null;
+function secretBase(env = process.env) {
+  const s = String(env.BLOCKING_DOMAINS_SALT || env.HANGUP_FORGIVE_SALT || env.POW_SECRET || env.MPP_SECRET_KEY || "").trim();
+  if (s) return s;
+  if (!processSecret) processSecret = randomBytes(32).toString("hex");
+  return processSecret;
+}
+const saltOf = (window) => createHmac("sha256", secretBase()).update(`blocking-domains-salt|${window}`).digest();
+/** The one-way digest of a caller key in a window (16 hex), or null. */
+export function callerDigest(callerKey, window = windowOf()) {
+  const k = typeof callerKey === "string" ? callerKey.trim() : "";
+  if (!k) return null;
+  return createHmac("sha256", saltOf(window)).update(`caller|${k}`).digest("hex").slice(0, 16);
+}
+
+/** The registrable domain of an http(s) URL's host, or null (an IP address, a bare name or anything unreadable). */
+export function blockedDomainOf(rawUrl) {
+  if (typeof rawUrl !== "string" || rawUrl.length > 2048) return null;
+  let u;
+  try { u = new URL(rawUrl.trim()); } catch { return null; }
+  if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+  const host = normalizeHost(u.hostname);
+  if (!HOST_RE.test(host) || host.length > 253 || /^[\d.]+$/.test(host)) return null;
+  const d = registrableDomain(host);
+  return d && d.includes(".") && HOST_RE.test(d) ? d : null;
+}
+
+/**
+ * The blocked pages a final answer names: [{ domain, reason }], one per
+ * (domain, reason). Read from the answer's own fields only:
+ *  - an error answer (4xx other than 402, 429 and 499) whose top level reads
+ *    pageStatus "blocked" with a listed blockedReason: the page is its
+ *    robotsTxt address for robots_txt, else the input's `url`;
+ *  - a 200 whose `pages` list holds entries { url, pageStatus "blocked",
+ *    blockedReason } (the first PAGES_READ_MAX entries).
+ * Anything else names nothing.
+ */
+export function blockedPagesOf(status, body, inputUrl = null) {
+  const out = new Map();
+  const add = (url, reason) => {
+    if (!REASONS.has(reason)) return;
+    const domain = blockedDomainOf(url);
+    if (domain) out.set(`${domain}|${reason}`, { domain, reason });
+  };
+  try {
+    if (!body || typeof body !== "object" || Array.isArray(body)) return [];
+    if (status >= 400 && status < 500 && status !== 402 && status !== 429 && status !== 499) {
+      if (body.pageStatus === "blocked") {
+        const reason = body.blockedReason;
+        add(reason === "robots_txt" && typeof body.robotsTxt === "string" ? body.robotsTxt : inputUrl, reason);
+      }
+    } else if (status === 200 && Array.isArray(body.pages)) {
+      const n = Math.min(body.pages.length, PAGES_READ_MAX);
+      for (let i = 0; i < n; i++) {
+        const p = body.pages[i];
+        if (p && typeof p === "object" && p.pageStatus === "blocked") add(p.url, p.blockedReason);
+      }
+    }
+  } catch { return []; }
+  return [...out.values()];
+}
+
+// ---- the store ---------------------------------------------------------------
+
+let doc = null;
+const docOf = () => (doc ||= createJsonDocument({ name: BLOCKING_DOMAINS_DOC, file: process.env.BLOCKING_DOMAINS_FILE || join(dataRoot(), "blocking-domains.json"), log: () => {} }));
+const bodyOf = (b) => (b && typeof b === "object" && b.entries && typeof b.entries === "object" && !Array.isArray(b.entries) ? b : { window: null, entries: {} });
+
+let pending = []; // { domain, reason, digest, day, window }
+let dropped = 0, failures = 0;
+let timer = null, flushing = null, cached = null;
+
+/**
+ * Note the blocked pages of one final answer for one caller. Synchronous;
+ * never throws. `callerKey` is hashed here and not kept.
+ */
+export function noteBlockedPages(pages, callerKey, now = Date.now()) {
+  try {
+    if (!Array.isArray(pages) || !pages.length) return 0;
+    const window = windowOf(now);
+    const digest = callerDigest(callerKey, window);
+    if (!digest) return 0;
+    const day = utcDay(now);
+    let n = 0;
+    for (const p of pages) {
+      if (pending.length >= PENDING_MAX) { dropped++; continue; }
+      pending.push({ domain: p.domain, reason: p.reason, digest, day, window });
+      n++;
+    }
+    if (!timer) { timer = setInterval(() => { flushBlockingDomains().catch(() => {}); }, FLUSH_MS); timer.unref?.(); }
+    return n;
+  } catch { failures++; return 0; }
+}
+
+/** One entry, read back from storage with only the fields it may hold. */
+function cleanEntry(e) {
+  if (!e || typeof e !== "object") return null;
+  if (!HOST_RE.test(String(e.d)) || !REASONS.has(e.r) || !DAY_RE.test(String(e.f)) || !DAY_RE.test(String(e.l))) return null;
+  const out = { d: e.d, r: e.r, f: e.f, l: e.l };
+  if (e.p === true) out.p = true;
+  else out.c = (Array.isArray(e.c) ? e.c : []).filter((x) => typeof x === "string" && DIGEST_RE.test(x)).slice(0, 19);
+  return out;
+}
+
+/** Fold notes into a stored body: the window turn, the notes, the 30-day prune, the size cap. Pure. */
+export function foldNotes(body, notes, { now = Date.now(), min = minCallers(), cap = maxEntries() } = {}) {
+  const b = bodyOf(body);
+  const window = windowOf(now);
+  const entries = {};
+  for (const [k, e] of Object.entries(b.entries)) { const c = cleanEntry(e); if (c && k === `${c.d}|${c.r}`) entries[k] = c; }
+  // A new window: the salt changed, so every digest kept is from the old one.
+  if (b.window !== window) for (const e of Object.values(entries)) if (!e.p) e.c = [];
+  for (const n of notes) {
+    if (n.window !== window || !DIGEST_RE.test(n.digest)) continue;
+    const k = `${n.domain}|${n.reason}`;
+    const e = (entries[k] ||= { d: n.domain, r: n.reason, f: n.day, l: n.day, c: [] });
+    if (n.day > e.l) e.l = n.day;
+    if (n.day < e.f) e.f = n.day;
+    if (e.p) continue;
+    if (!e.c.includes(n.digest)) e.c.push(n.digest);
+    if (e.c.length >= min) { e.p = true; delete e.c; }
+  }
+  const cutoff = utcDay(now - WINDOW_MS);
+  let kept = Object.entries(entries).filter(([, e]) => e.l > cutoff);
+  // Past the cap the entries seen longest ago go first, unpublished ones
+  // before any published one, so a flood of new names cannot push the list out.
+  if (kept.length > cap) kept = kept.sort(([ka, a], [kb, b2]) => ((b2.p ? 1 : 0) - (a.p ? 1 : 0) || b2.l.localeCompare(a.l) || b2.f.localeCompare(a.f) || ka.localeCompare(kb))).slice(0, cap);
+  return { v: 1, window, entries: Object.fromEntries(kept) };
+}
+
+/** Fold the waiting notes into the document. Never throws; a failed write keeps them for the next flush. */
+export async function flushBlockingDomains({ now = Date.now() } = {}) {
+  if (flushing) { await flushing; if (!pending.length) return { ok: true, flushed: false }; }
+  if (!pending.length) return { ok: true, flushed: false };
+  const batch = pending;
+  pending = [];
+  flushing = (async () => {
+    try {
+      const r = await docOf().update((b) => foldNotes(b, batch, { now }), { fallback: null });
+      if (r?.ok) { cached = null; return { ok: true, flushed: true }; }
+      throw new Error("not written");
+    } catch {
+      failures++;
+      pending = batch.concat(pending).slice(-PENDING_MAX);
+      return { ok: false };
+    } finally { flushing = null; }
+  })();
+  return flushing;
+}
+
+/** The published list: rows { domain, reason, firstSeen, lastSeen }, newest lastSeen first. */
+export async function blockingDomainsList({ limit = LIST_MAX, now = Date.now() } = {}) {
+  let body = null;
+  if (cached && now - cached.at < 30_000 && now >= cached.at) body = cached.body;
+  else {
+    const r = await docOf().read({ quiet: true });
+    if (!r?.ok) return { ok: false };
+    body = foldNotes(r.exists ? r.body : null, [], { now });
+    cached = { at: now, body };
+  }
+  const rows = Object.values(body.entries).filter((e) => e.p === true)
+    .map((e) => ({ domain: e.d, reason: e.r, firstSeen: e.f, lastSeen: e.l }))
+    .sort((a, b) => b.lastSeen.localeCompare(a.lastSeen) || a.domain.localeCompare(b.domain) || a.reason.localeCompare(b.reason));
+  const n = Math.max(1, Math.min(LIST_MAX, Math.floor(Number(limit)) || LIST_MAX));
+  const shown = rows.slice(0, n);
+  return { ok: true, rows: shown, ...partialFields(rows.length, shown.length) };
+}
+
+/** The route's handler: GET /api/blocking-domains[?limit=N]. */
+export function createBlockingDomainsRoute({ limit: rateLimit = null } = {}) {
+  return async function blockingDomainsRoute(req, res) {
+    try {
+      if (rateLimit) {
+        const r = rateLimit(req);
+        if (r?.limited) {
+          res.setHeader("Retry-After", String(Math.max(1, Number(r.retryAfterSeconds) || 60)));
+          return res.status(429).json({ error: "Too many reads of this list from this address; retry after Retry-After seconds." });
+        }
+      }
+      const raw = typeof req.query?.limit === "string" ? req.query.limit : "";
+      if (raw && !/^\d{1,5}$/.test(raw)) return res.status(400).json({ error: `limit is a whole number from 1 to ${LIST_MAX}` });
+      const out = await blockingDomainsList({ limit: raw ? Number(raw) : LIST_MAX });
+      if (!out.ok) { res.setHeader("Retry-After", "30"); return res.status(503).json({ error: "The list could not be read right now; retry after Retry-After seconds." }); }
+      res.setHeader("Cache-Control", "public, max-age=300");
+      return res.json({
+        about: `Domains whose sites refused our page-reading tools (an HTTP 401 or 403, a bot check, or their robots.txt), each seen by at least ${minCallers()} separate callers in the last ${BLOCKING_DOMAINS_WINDOW_DAYS} days. A domain is dropped after ${BLOCKING_DOMAINS_WINDOW_DAYS} days with no new block.`,
+        reasons: [...BLOCKED_REASONS],
+        minCallers: minCallers(),
+        windowDays: BLOCKING_DOMAINS_WINDOW_DAYS,
+        domains: out.rows,
+        returned: out.returned, matched: out.matched, complete: out.complete, truncated: out.truncated,
+      });
+    } catch {
+      return res.status(503).json({ error: "The list could not be read right now; retry after Retry-After seconds." });
+    }
+  };
+}
+
+/**
+ * The record's middleware, mounted ahead of the catalog routes. For a catalog
+ * request it holds the JSON body handed to res.json (by reference,
+ * src/answer-shape.js) and, once the response has CLOSED, reads the blocked
+ * pages from that body and the status actually sent: a 200 whose settlement
+ * failed and was answered 402 names nothing, nor does a buyer gone before
+ * any byte. `defOf(req)`: the catalog entry or null. `inputUrlOf(req, def)`:
+ * the input's url. `isOurs(req)`: our own traffic, left out. `callerKeyOf(req,
+ * res)`: the caller key (a string, or a promise of one), hashed by
+ * noteBlockedPages and never kept. Nothing here delays or changes the answer.
+ */
+export function blockingDomainsMiddleware({ defOf, inputUrlOf, isOurs = () => false, callerKeyOf }) {
+  return function blockingDomainsRecord(req, res, next) {
+    let def = null;
+    try { def = defOf(req); } catch { def = null; }
+    if (!def) return next();
+    let answer = null;
+    try { answer = observeJsonAnswer(res); } catch { return next(); }
+    responseOnce(res, "close", () => {
+      try {
+        if (!res.headersSent || !answer.has()) return;
+        let inputUrl = null;
+        try { const u = inputUrlOf(req, def); inputUrl = typeof u === "string" ? u : null; } catch { inputUrl = null; }
+        const pages = blockedPagesOf(res.statusCode, answer.body(), inputUrl);
+        if (!pages.length || isOurs(req)) return;
+        Promise.resolve().then(() => callerKeyOf(req, res)).then((key) => { noteBlockedPages(pages, key); }, () => {});
+      } catch { /* the record never affects a call */ }
+    });
+    return next();
+  };
+}
+
+/** Counts for the operator (no domain, no digest). */
+export function blockingDomainsCounts() { return { pending: pending.length, dropped, failures }; }
+
+/** Test seam. */
+export function __resetBlockingDomainsForTest() {
+  pending = []; cached = null; doc = null; failures = 0; dropped = 0; flushing = null; processSecret = null;
+  if (timer) { clearInterval(timer); timer = null; }
+}
