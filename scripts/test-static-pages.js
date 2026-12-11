@@ -464,8 +464,8 @@ try {
     ok(/href="\/tools" class="mlc-fl">tools<\/a>/.test(footHtml), `${p} footer names /tools "tools"`);
     ok(!/>catalog</.test(chrome), `${p} nav/footer never label /tools "catalog"`);
     // Company is a plain top-level header link (with Pricing and Status), not a footer row.
-    ok(/<a class="ml-nav-link[^"]*" href="\/company">Company<\/a>/.test(navHtml) && !/href="\/company["#]/.test(footHtml), `${p} header links /company as a plain link; the footer does not repeat it`);
-    ok(/© \d{4} <a href="https:\/\/havok\.holdings" rel="noopener"[^>]*>Havok Holdings LLC<\/a>/.test(footHtml), `${p} footer links the copyright entity to https://havok.holdings`);
+    ok(/<a class="ml-nav-link[^"]*" href="\/company"(?: aria-current="page")?>Company<\/a>/.test(navHtml) && !/href="\/company["#]/.test(footHtml), `${p} header links /company as a plain link; the footer does not repeat it`);
+    ok(/© \d{4} <a href="https:\/\/havok\.holdings" rel="noopener"[^>]*>Havok Holdings LLC(?:<span class="ml-ext" aria-hidden="true"> ↗<\/span>)?<\/a>/.test(footHtml), `${p} footer links the copyright entity to https://havok.holdings`);
     // Reports stay a plain link; the header's one button is the primary action
     // (src/ledger-chrome.js NAV_PRIMARY_ACTION), left to the hero on the home page.
     const navButtons = [...navHtml.matchAll(/<a class="btn btn-primary[^"]*" href="([^"]+)">([^<]*)<\/a>/g)].map((m) => `${m[2]} ${m[1]}`);

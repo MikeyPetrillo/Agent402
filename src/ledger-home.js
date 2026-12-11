@@ -356,6 +356,11 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
         <h1 class="ml-hero-h1" style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-hero);line-height:.98;margin:0;color:var(--ink);text-wrap:balance;">${esc(LEAD_H1)}</h1>
         <p class="hm-lede" id="hm-lead" style="margin:0;">${leadHtml}</p>
         <p class="hm-support" style="margin:0;font-size:var(--fs-base);line-height:1.55;color:var(--ink);text-wrap:pretty;">${payHtml} ${esc(SUPPORT_LINE)}</p>
+        <div class="hm-paydoors" style="--hm-doors-n:${lead.card ? 2 : 1};">
+          ${cardDoorHtml}
+          ${walletDoorHtml}
+        </div>${aws ? `
+        <p id="hm-pay-aws" style="margin:-12px 0 0;font-size:var(--fs-sm);line-height:1.5;color:var(--muted);">Or pay <a href="${esc(aws.guidePath)}" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--dash);white-space:nowrap;">on your AWS bill</a> through AWS Marketplace.</p>` : ""}
         <div class="ml-items" style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--muted);gap:8px 18px;align-items:center;">
           ${railCountLabel ? `<span style="display:inline-flex;align-items:center;gap:10px;white-space:nowrap;"><span class="ml-dot"></span>${railCountLabel}</span>` : ""}
           <span style="white-space:nowrap;">open source</span>
@@ -367,11 +372,6 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
 <section class="hm-start" aria-label="How to start" style="max-width:1180px;margin:0 auto;padding:0 30px;">
     <div class="hm-hero">
       <div style="display:flex;flex-direction:column;gap:22px;min-width:0;">
-        <div class="hm-paydoors" style="--hm-doors-n:${lead.card ? 2 : 1};">
-          ${cardDoorHtml}
-          ${walletDoorHtml}
-        </div>${aws ? `
-        <p id="hm-pay-aws" style="margin:-12px 0 0;font-size:var(--fs-sm);line-height:1.5;color:var(--muted);">Or pay <a href="${esc(aws.guidePath)}" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--dash);white-space:nowrap;">on your AWS bill</a> through AWS Marketplace.</p>` : ""}
         ${proofHtml}
       </div>
 
