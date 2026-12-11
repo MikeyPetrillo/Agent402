@@ -28,6 +28,7 @@
 import { createHash } from "node:crypto";
 import { decodeBolt11 } from "./bolt11.js";
 import { x402LnbtcEnabled } from "./lightning-config.js";
+import { capAccepts } from "./accepts-cap.js";
 import { lightningRefundToken } from "./lightning-refunds.js";
 
 export const LNBTC_MAINNET = "lnbtc:000000000019d6689c085ae165831e93";
@@ -183,7 +184,7 @@ export function lnbtcOfferMiddleware({ baseUrl }) {
             // names the path alone, so a query string is added to it here, and
             // only when the lnbtc entry is offered.
             const same = pr.resource?.url === url || (typeof pr.resource?.url === "string" && url && url.startsWith(`${pr.resource.url}?`));
-            if (offer?.__lnbtcAccept && same) { pr.resource = { ...pr.resource, url }; pr.accepts = [...pr.accepts, offer.__lnbtcAccept]; }
+            if (offer?.__lnbtcAccept && same) { pr.resource = { ...pr.resource, url }; pr.accepts = capAccepts([...pr.accepts, offer.__lnbtcAccept]); }
             if (err) pr.error = err;
             res.setHeader("PAYMENT-REQUIRED", toB64(pr));
           }

@@ -23,6 +23,7 @@
 //
 //   node scripts/test-accepts-cap.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { readFileSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { createServer } from "node:http";
 import { bootServer } from "./lib/boot-server.js";
@@ -86,6 +87,16 @@ for (const [name, rails] of [["production's rails", prodRails], ["the widest rai
   ok(chat.filter((a) => a.extra?.name === "GatewayWalletBatched").length === 2, "and keeps both Gateway batched accepts (Base and Arc)");
   ok(!chat.some((a) => a.scheme === "exact" && a.network === "eip155:10" && !a.extra?.verifyingContract), "and gives up OP Mainnet's plain exact accept first (CAP_DROP_FIRST, the owner's choice)");
   ok(qr.some((a) => a.scheme === "exact" && a.network === "eip155:10"), "control: a fixed-price route at 16 keeps OP Mainnet");
+  // The Lightning entry is added AFTER the paywall builds its list
+  // (src/x402-lnbtc.js); the final header is held to the cap too.
+  {
+    const { capAccepts } = await import("../src/accepts-cap.js");
+    const ln = { scheme: "exact", network: "lnbtc:000000000019d6689c085ae165831e93" };
+    const withLn = capAccepts([...qr, ln]);
+    ok(withLn.length === 16 && withLn.some((a) => a.network === ln.network) && !withLn.some((a) => a.network === "eip155:10" && !a.extra?.verifyingContract), `a 16-accept route plus the Lightning entry stays at 16, keeps Lightning and gives up OP Mainnet's plain accept (${withLn.length})`);
+    const lnSrc = readFileSync(new URL("../src/x402-lnbtc.js", import.meta.url), "utf8");
+    ok(/capAccepts\(\[\.\.\.pr\.accepts, offer\.__lnbtcAccept\]\)/.test(lnSrc), "src/x402-lnbtc.js caps the list after adding its entry");
+  }
   const fixedWithUpto = defs.filter((d) => !offersUpto(d) && acceptsForItem(d, prodRails).some((a) => a.scheme === "upto")).map((d) => d.slug);
   ok(fixedWithUpto.length === 0, `no fixed-price route offers upto (${fixedWithUpto.slice(0, 8).join(", ")})`);
 }
