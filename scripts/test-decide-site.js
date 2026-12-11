@@ -34,7 +34,11 @@ ok(!sitemapXml(BASE, {}).includes("/decide<"), "sitemap.xml omits /decide when t
 setDecideLive(true);
 const s = shell();
 ok(s.includes('class="ml-nav-link" href="/decide">Decide</a>'), "top nav carries Decide");
-ok(s.includes("decide · a plan for any job"), "mobile menu carries Decide");
+{
+  // The tap menu is built from the header's items: Decide is a top row of it.
+  const mm = s.slice(s.indexOf('id="ml-mobile-menu"'), s.indexOf("</div>\n  </div>", s.indexOf('id="ml-mobile-menu"')) + 1);
+  ok(s.includes('id="ml-mobile-menu"') && /<a href="\/decide"[^>]*class="ml-mm-link[^"]*ml-mm-top">Decide<\/a>/.test(mm), "mobile menu carries Decide");
+}
 ok(/>decide<\/a>/.test(ledgerFooterCompact()), "footer carries decide");
 const h = home({});
 {
