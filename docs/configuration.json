@@ -176,6 +176,7 @@
     "AGENT402_TASK_DATA_DIR": "Agent402 task data directory.",
     "AGENT402_X402_V1_ACCEPTS": "Agent402 x402 v1 accepts.",
     "ALCHEMY_API_KEY": "Key for the on-chain data host behind chain reads (a credential, set on the host).",
+    "SOLANA_RPC_RELAY": "The narrow Solana RPC relay at /api/solana-rpc (a recent blockhash and the listed USDC mints only, read through the keyed Solana RPC and cached): on while ALCHEMY_API_KEY is set; off turns it off and the route answers 404.",
     "ALERT_5XX_RATE": "Alert 5xx rate.",
     "ALERT_LOOP_P99_MS": "Alert loop p99, in milliseconds.",
     "ALERT_PAID_ERROR_RATE": "Alert paid error rate.",
