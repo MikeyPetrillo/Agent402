@@ -2,6 +2,7 @@
 // version in mcp/package.json: the package's own AGENT402_MCP_VERSION and
 // every `agent402-mcp@x.y.z` pin in the shipped trees, docs and pages.
 // Changelog history is a record and is not read.
+import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
