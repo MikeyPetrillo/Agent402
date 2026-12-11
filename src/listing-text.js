@@ -509,7 +509,9 @@ export function warmListingScreens() {
   if (screensWarm) return false;
   screensWarm = true;
   for (let i = 0; i < 2; i++) {
-    for (const text of ["Weather data", "Wëather data (%20)"]) {
+    // The last form trips the routing hint ("every") so the routing-directive
+    // patterns, which run only behind it, are compiled here too.
+    for (const text of ["Weather data", "Wëather data (%20)", "Weather data for every city"]) {
       screenSellerNameForServe(`${text} ${i}`, "seller.example");
       listingFieldsFinding([`${text} for any city, read hourly. ${i}`, `${text} ${i}`]);
       neutralToolLabel("GET", `/v1/forecast/${i}`);
