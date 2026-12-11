@@ -895,7 +895,7 @@ import { ENRICH_TOOLS } from "./tools/enrich-kit.js";
 import { upstreamKeyFixtureTools } from "./tools/upstream-key-fixture-kit.js";
 import { WEB_TOOLS } from "./tools/web-kit.js";
 import { PAGE_CHANGE_TOOLS } from "./tools/page-change-kit.js";
-import { POLICY_FINDER_TOOLS } from "./tools/policy-finder-kit.js";
+import { POLICY_FINDER_TOOLS, setPolicyRenderer } from "./tools/policy-finder-kit.js";
 import { EMAIL_GUARD_TOOLS } from "./tools/email-guard-kit.js";
 import { PRICE_FEED_TOOLS } from "./tools/price-feed-kit.js";
 import { DEX_TOOLS } from "./tools/dex-kit.js";
@@ -3060,6 +3060,9 @@ applyHeroLeads(Object.values(CATALOG));
 // price. A metered route quotes from its body between the settlement floor
 // and the metered cap; a priced-by-model flat route quotes between its own
 // price and the dearest flat tier a model can be served under.
+// policy-finder's render: true reads a shell page in the browser the render tool
+// uses, each rendered page at the render tool's own list price.
+setPolicyRenderer((u, o) => (workerEnabled() ? runOnWorker("render", { url: u }, o) : renderArticle(u, o)), { perPageUsd: Number(String(CATALOG["POST /api/render"]?.price ?? "").replace(/[^0-9.]/g, "")) || 0 });
 const FLAT_TIER_MAX_USD = Math.max(0, ...Object.keys(TIERS).filter(isFlatTier).map((k) => Number(TIERS[k].price) || 0));
 for (const def of Object.values(CATALOG)) {
   const list = Number(String(def.price ?? "").replace(/[^0-9.]/g, "")) || 0;
