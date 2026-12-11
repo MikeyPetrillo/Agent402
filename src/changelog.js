@@ -85,6 +85,33 @@ const WEBHOOK_PER_WALLET = priceWebhookMaxPerRegistrant();
 const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
+    date: "2026-12-11",
+    title: "Policy finder, room types accuracy and site navigation",
+    items: [
+      "Tools: `policy-finder` finds a site's policy pages (refund, cancellation, cookie, privacy, terms, FAQ, fees, linked PDFs) from any page of it, dates every version, and reads the policy that is current as of a date as fields, each with its state, the exact quote and its URL; upcoming, superseded and conflicting statements are listed with their quotes. Fields come from fixed text patterns, robots.txt is honored, and it is priced per page read.",
+      "Tools: room-types names each page's `pageType` (`room_list`, `room_detail`, `policies` or `other`), and a page that lists no room type returns no rows. A term the page does not state reads `not_on_this_page` (formerly `not_posted`), which says nothing of the property's other pages; parking reads `included_in_resort_fee` where the page says the resort fee covers it.",
+      "Tools: room-types answers a page the site blocks with a 422 whose `errorCode` is `blocked`, with the reason (`http_403`, `bot_check`), never `invalid_input`; its photo questions run on one pinned vision model, with a closer look at a photo that shows the place but not clearly enough.",
+      "Tools: sql-guard reads the dollar-quoted body of a `CREATE FUNCTION` or `CREATE PROCEDURE` as SQL and judges every statement in it as a top-level one; a backslash in a string and any second statement inside a quoted span are judged as another dialect's reading.",
+      "Tools: name-records answers a retryable 503 when its source answers without a result list, and marks an empty list incomplete.",
+      "Tools: The registration lookups judge a call that carries a signed key or a credits key by that key alone for its daily share.",
+      "Index: The seller index lists mainnet routes only, whichever way a seller comes in, and the /sell FAQ answers testing, routing, hosts, retries, mainnet and fields.",
+      "MCP: Catalog text on the credits connector no longer carries wallet payment sentences.",
+      "Live view: Top sellers rank by dollars, by calls or by distinct buyers, and payments to Agent402 are drawn with the brand mark.",
+      "Site: One menu serves every width, the header lights the current section, each section has its own tabs, and every page carries a trail of Home, its section and the page.",
+      "Site: The home page hero holds three examples and at most six links; the live panel and the ways to pay move to a band after it.",
+      "Site: Buttons, cards and page columns share one set of classes and spacing tokens; any sideways scroller takes keyboard focus, the menu's tap action is a 44px target, and the main pages are checked against WCAG 2.2 AA.",
+      "Site: The footer says analytics are off when the browser sends Global Privacy Control, and the playground names a slug it does not know.",
+    ],
+  },
+  {
+    date: "2026-12-11",
+    title: "Federal contractor report rows",
+    shownWhen: contractorReportEnabled,
+    items: [
+      "Reports: On a server that sets `CONTRACTOR_REPORT=on`, contractor-report lists one row per sub-award id under one prime recipient and sub-awardee, and its largest awards only those recorded under the searched organization's own UEIs.",
+    ],
+  },
+  {
     date: "2026-12-10",
     title: "Pay other sellers from your own wallet, new tools and site fixes",
     items: [
@@ -317,14 +344,14 @@ const ENTRIES = [
     title: "Federal contractor report figures",
     shownWhen: contractorReportEnabled,
     items: [
-      "Reports: On a server that sets `CONTRACTOR_REPORT=on`, contractor-report reads exact-match figures, every fiscal year and deduplicated sub-awards.",
+      "Reports: On a server that sets `CONTRACTOR_REPORT=on`, contractor-report reads its totals for the exact-match organization's UEIs (their child records included) and every fiscal year.",
     ],
   },
   {
     date: "2026-12-07",
     title: "Markdown pages for agents, image options and seller lookups",
     items: [
-      "Site: Tool, guide, doc, catalog and category pages each have a markdown copy at the page's own path plus `.md`, also answered at the page URL to a request whose Accept header prefers text/markdown; every such page names its copy in a `<link rel=\"alternate\">` and a Link header. A tool whose slug is also a category's name answers at `/tools/<slug>/index.md`, so `/tools/<category>.md` keeps listing that category's tools.",
+      "Site: Tool, guide, catalog and category pages, and each doc page written in the docs wiki, have a markdown copy at the page's own path plus `.md`, also answered at the page URL to a request whose Accept header prefers text/markdown; every such page names its copy in a `<link rel=\"alternate\">` and a Link header. A tool whose slug is also a category's name answers at `/tools/<slug>/index.md`, so `/tools/<category>.md` keeps listing that category's tools.",
       "Tools: `bestsellers` ranks by counts only (distinct buyers, sales or the organic score) and carries no dollar figure per tool; `sort=usd` answers 400, uncharged, naming the accepted values.",
       "Tools: `csv-schema-map` maps a CSV's headers onto an import schema, one header per field, strongest match first, and names every mapped cell that would fail the import. Pure CPU.",
       "Tools: `weather-current` keeps a reading for at most 60 seconds, counted from when its data was read, so a reading is served at most about a minute after it was read; the other weather tools keep their own times.",

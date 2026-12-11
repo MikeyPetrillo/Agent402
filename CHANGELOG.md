@@ -7,6 +7,66 @@ carries its own version on npm.
 Older releases, v2.11.0 and earlier, are in
 [CHANGELOG-archive.md](CHANGELOG-archive.md).
 
+## v2.28.1 - 2026-12-11
+
+### 2026-12-11 (Policy finder, room types accuracy and site navigation)
+Tools:
+- `policy-finder` finds a site's policy pages (refund, cancellation, cookie,
+  privacy, terms, FAQ, fees, linked PDFs) from any page of it, dates every
+  version, and reads the policy that is current as of a date as fields, each
+  with its state, the exact quote and its URL; upcoming, superseded and
+  conflicting statements are listed with their quotes. Fields come from fixed
+  text patterns, robots.txt is honored, and it is priced per page read.
+- room-types names each page's `pageType` (`room_list`, `room_detail`,
+  `policies` or `other`), and a page that lists no room type returns no rows.
+  A term the page does not state reads `not_on_this_page` (formerly
+  `not_posted`), which says nothing of the property's other pages; parking
+  reads `included_in_resort_fee` where the page says the resort fee covers it.
+- room-types answers a page the site blocks with a 422 whose `errorCode` is
+  `blocked`, with the reason (`http_403`, `bot_check`), never
+  `invalid_input`; its photo questions run on one pinned vision model, with a
+  closer look at a photo that shows the place but not clearly enough.
+- sql-guard reads the dollar-quoted body of a `CREATE FUNCTION` or
+  `CREATE PROCEDURE` as SQL and judges every statement in it as a top-level
+  one; a backslash in a string and any second statement inside a quoted span
+  are judged as another dialect's reading.
+- name-records answers a retryable 503 when its source answers without a
+  result list, and marks an empty list incomplete.
+- The registration lookups judge a call that carries a signed key or a
+  credits key by that key alone for its daily share.
+
+Index:
+- The seller index lists mainnet routes only, whichever way a seller comes
+  in, and the /sell FAQ answers testing, routing, hosts, retries, mainnet and
+  fields.
+
+MCP:
+- Catalog text on the credits connector no longer carries wallet payment
+  sentences.
+
+Live view:
+- Top sellers rank by dollars, by calls or by distinct buyers, and payments
+  to Agent402 are drawn with the brand mark.
+
+Site:
+- One menu serves every width, the header lights the current section, each
+  section has its own tabs, and every page carries a trail of Home, its
+  section and the page.
+- The home page hero holds three examples and at most six links; the live
+  panel and the ways to pay move to a band after it.
+- Buttons, cards and page columns share one set of classes and spacing
+  tokens; any sideways scroller takes keyboard focus, the menu's tap action
+  is a 44px target, and the main pages are checked against WCAG 2.2 AA.
+- The footer says analytics are off when the browser sends Global Privacy
+  Control, and the playground names a slug it does not know.
+
+### 2026-12-11 (Federal contractor report rows; on a server that sets `CONTRACTOR_REPORT=on`)
+Reports:
+- On a server that sets `CONTRACTOR_REPORT=on`, contractor-report lists one
+  row per sub-award id under one prime recipient and sub-awardee, and its
+  largest awards only those recorded under the searched organization's own
+  UEIs.
+
 ## v2.28.0 - 2026-12-10
 
 ### 2026-12-10 (Pay other sellers from your own wallet, new tools and site fixes)
@@ -426,17 +486,19 @@ Credits:
 
 ### 2026-12-09 (Federal contractor report figures; on a server that sets `CONTRACTOR_REPORT=on`)
 Reports:
-- On a server that sets `CONTRACTOR_REPORT=on`, contractor-report reads
-  exact-match figures, every fiscal year and deduplicated sub-awards.
+- On a server that sets `CONTRACTOR_REPORT=on`, contractor-report reads its
+  totals for the exact-match organization's UEIs (their child records
+  included) and every fiscal year.
 
 ## v2.27.3 - 2026-12-07
 
 ### 2026-12-07 (Markdown pages for agents, image options and seller lookups)
 Site:
-- Tool, guide, doc, catalog and category pages each have a markdown copy at
-  the page's own path plus `.md`, also answered at the page URL to a request
-  whose Accept header prefers text/markdown; every such page names its copy
-  in a `<link rel="alternate">` and a Link header. A tool whose slug is also a
+- Tool, guide, catalog and category pages, and each doc page written in the
+  docs wiki, have a markdown copy at the page's own path plus `.md`, also
+  answered at the page URL to a request whose Accept header prefers
+  text/markdown; every such page names its copy in a `<link rel="alternate">`
+  and a Link header. A tool whose slug is also a
   category's name answers at `/tools/<slug>/index.md`, so
   `/tools/<category>.md` keeps listing that category's tools.
 
