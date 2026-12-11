@@ -164,7 +164,8 @@ Loaded when a connector or front-door file is read.
 - **Directory connector (`/mcp/claude`, `src/claude-directory.js`):** the connector listed in Claude's connector
   directory. The sign-in's reader asks for a token exactly as on `/mcp/credits` (same scope, token rules, daily cap,
   dynamic registration; its own protected-resource metadata and resource), and with no grant the mount is the
-  ordinary 404. It serves only `DIRECTORY_TOOLS` (one dotted name each, a listing lead plus the catalog's source
+  ordinary 404. A token is accepted only on the resource its grant names (`resolveBearer`): `/mcp` and `/mcp/credits`
+  are one resource, `/mcp/claude` another; a grant that names none belongs to `/mcp`. It serves only `DIRECTORY_TOOLS` (one dotted name each, a listing lead plus the catalog's source
   credits, only the inputs the entry names), `tools.search` over that list and `credits.balance`: no catalog.call,
   catalog.find, payment.info, server.describe, prompts, skills, tasks, ads (whatever SPONSORED_LISTINGS says) or payment
   in the call (credits pay). `directoryRefusal` leaves out, whatever the allowlist says, AI media generation, crypto,

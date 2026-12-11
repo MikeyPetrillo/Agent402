@@ -994,8 +994,8 @@ try {
   ok(c.status === 401 && /invalid_token/.test(c.headers.get("www-authenticate") || ""), "and the reuse ended the grant: its access token answers 401 invalid_token");
 
   // A fresh grant (the balance exists now: sign in by code).
-  async function grantFlow({ cap = "0.01", p = pkce(), email = "buyer@example.com" } = {}) {
-    const s = await start(p);
+  async function grantFlow({ cap = "0.01", p = pkce(), email = "buyer@example.com", extra = {} } = {}) {
+    const s = await start(p, extra);
     let h = (await page(s)).html;
     const before = codeMails(email).length;
     h = await (await post(s, { action: "email", email, csrf: csrfIn(h) })).text();
@@ -1058,10 +1058,25 @@ try {
   c = await mcp(B, rpc(5, "tools/list", {}), { token: T.access_token, path: "/mcp/credits" });
   ok(c.status === 200 && Array.isArray(c.json?.result?.tools) && c.json.result.tools.length > 3, "/mcp/credits serves the connector with a token");
   {
-    const d = await mcp(B, rpc(51, "tools/list", {}), { token: T.access_token, path: "/mcp/claude" });
+    // A token is accepted only on the resource its grant names: /mcp and
+    // /mcp/credits are one connector, the directory connector (/mcp/claude)
+    // another.
+    const wrong = await mcp(B, rpc(50, "tools/list", {}), { token: T.access_token, path: "/mcp/claude" });
+    ok(wrong.status === 401 && /invalid_token/.test(wrong.headers.get("www-authenticate") || ""), `a token granted for /mcp/credits is refused at /mcp/claude (${wrong.status})`);
+    const onMcp = await mcp(B, rpc(49, "tools/list", {}), { token: T.access_token, path: "/mcp" });
+    ok(onMcp.status === 200 && Array.isArray(onMcp.json?.result?.tools), "control: the same token is served at /mcp, the same connector");
+    const DG = await grantFlow({ extra: { resource: `${SITE}/mcp/claude` } });
+    const dt = await tok({ grant_type: "authorization_code", code: DG.code, code_verifier: DG.p.v, redirect_uri: REDIRECT, client_id: cr.client_id, resource: `${SITE}/mcp/claude` });
+    const D = await dt.json();
+    ok(dt.status === 200 && D.access_token, "a grant for the directory connector is issued");
+    for (const path of ["/mcp", "/mcp/credits"]) {
+      const r = await mcp(B, rpc(48, "tools/list", {}), { token: D.access_token, path });
+      ok(r.status === 401, `a token granted for /mcp/claude is refused at ${path} (${r.status})`);
+    }
+    const d = await mcp(B, rpc(51, "tools/list", {}), { token: D.access_token, path: "/mcp/claude" });
     const dn = (d.json?.result?.tools || []).map((x) => x.name);
-    ok(d.status === 200 && dn[0] === "tools.search" && dn.includes("weather.current") && dn.at(-1) === "credits.balance" && !dn.some((n) => /^catalog\.|^image\.|^video\./.test(n)), `/mcp/claude serves the directory listing with the same token (${dn.length} tools)`);
-    const cc = await mcp(B, rpc(52, "tools/call", { name: "catalog.call", arguments: { slug: "base64", params: { text: "hi" } } }), { token: T.access_token, path: "/mcp/claude" });
+    ok(d.status === 200 && dn[0] === "tools.search" && dn.includes("weather.current") && dn.at(-1) === "credits.balance" && !dn.some((n) => /^catalog\.|^image\.|^video\./.test(n)), `/mcp/claude serves the directory listing with its own token (${dn.length} tools)`);
+    const cc = await mcp(B, rpc(52, "tools/call", { name: "catalog.call", arguments: { slug: "base64", params: { text: "hi" } } }), { token: D.access_token, path: "/mcp/claude" });
     ok(cc.json?.result?.isError && /Unknown tool/.test(cc.json.result.content?.[0]?.text || ""), "and refuses catalog.call there");
   }
   // A chat app prints every prompt as a menu row, so a signed-in app is listed

@@ -397,7 +397,12 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
   const accessCache = new Map();
   const forgetGrant = (gid) => { for (const [k, v] of accessCache) if (v.grant.id === gid) accessCache.delete(k); };
 
-  function grantView(g, id) { return { id, keyId: g.keyId, capUsd: g.capUsd, clientId: g.clientId, scope: g.scope }; }
+  function grantView(g, id) { return { id, keyId: g.keyId, capUsd: g.capUsd, clientId: g.clientId, scope: g.scope, resource: g.resource ?? null }; }
+  // A token is accepted only on the resource its grant names: /mcp and
+  // /mcp/credits are one connector (one resource group), the directory
+  // connector (/mcp/claude) another. A grant that names no resource (its
+  // client sent none) belongs to the connector at /mcp.
+  const resourceGroupOf = (r) => (r === `${baseUrl}${CLAUDE_DIRECTORY_PATH}` || r === CLAUDE_DIRECTORY_PATH ? "directory" : "connector");
 
   function issueTokens(b, gid, fam) {
     const t = now();
@@ -418,7 +423,13 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
   }
 
   /** The grant behind a presented access token: { grant } or { invalid: true }; null when no token of ours is presented. */
-  async function resolveBearer(req) {
+  async function resolveBearer(req, path = "/mcp") {
+    const found = await resolveBearerAnywhere(req);
+    if (!found?.grant) return found;
+    if (resourceGroupOf(found.grant.resource) !== resourceGroupOf(path)) return { invalid: true, wrongResource: true };
+    return found;
+  }
+  async function resolveBearerAnywhere(req) {
     const tok = bearerShape(req.headers?.authorization);
     if (tok === null) return null;
     // A failed lookup is counted per client address. Every failed lookup is
@@ -1038,7 +1049,7 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
     // ---- /mcp: a token of ours pays from credits; /mcp/credits asks for one ----
     app.post("/mcp", async (req, res, next) => {
       if (!enabled()) return next();
-      const r = await resolveBearer(req);
+      const r = await resolveBearer(req, "/mcp");
       if (!r) return next();
       if (r.unavailable) return noStore(res).status(503).json({ jsonrpc: "2.0", error: { code: -32000, message: "Sign-in is unavailable right now; retry shortly. Nothing was charged." }, id: req.body?.id ?? null });
       if (r.invalid) return unauthorized(res, "/mcp", true, Boolean(r.slowed));
@@ -1058,7 +1069,7 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
         return noStore(res).redirect(302, START_APPS_PATH);
       }
       if (req.method !== "OPTIONS") {
-        const r = await resolveBearer(req);
+        const r = await resolveBearer(req, mcpPath);
         if (!r || r.invalid) return unauthorized(res, mcpPath, Boolean(r?.invalid), Boolean(r?.slowed));
         if (r.unavailable) return noStore(res).status(503).json({ jsonrpc: "2.0", error: { code: -32000, message: "Sign-in is unavailable right now; retry shortly. Nothing was charged." }, id: req.body?.id ?? null });
         req.mcpCreditsGrant = r.grant;
