@@ -185,12 +185,27 @@ try {
     const cache = idx._cacheForTests();
     const out = {};
     for (const o of JSON.parse(process.argv[1])) out[o] = { fetchedAt: cache.get(o)?.fetchedAt ?? null, served: idx.sellerEntry(o)?.fetchedAt ?? null, tools: cache.get(o)?.tools?.length ?? 0 };
+    // The boot's first persist over the unchanged table, then over one change.
+    const lines = [];
+    const log = console.log;
+    console.log = (...a) => { lines.push(String(a[0])); };
+    await idx.persistIndexCacheAsync();
+    const first = { rebuilt: Number(lines.find((l) => l.includes("persisted"))?.match(/for (\\d+) of/)?.[1] ?? -1), written: Number(lines.find((l) => l.includes("origin row(s) written"))?.match(/: (\\d+) origin row/)?.[1] ?? -1), bytes: idx.indexStampStats().lastRebuiltBytes };
+    lines.length = 0;
+    const e = cache.get(JSON.parse(process.argv[1])[0]);
+    cache.set("https://boot-added.example", { ...e, tools: e.tools.map((t) => ({ ...t, seller: "https://boot-added.example" })), fetchedAt: Date.now() });
+    await idx.persistIndexCacheAsync();
+    const second = { rebuilt: Number(lines.find((l) => l.includes("persisted"))?.match(/for (\\d+) of/)?.[1] ?? -1), written: Number(lines.find((l) => l.includes("origin row(s) written"))?.match(/: (\\d+) origin row/)?.[1] ?? -1) };
+    console.log = log;
+    out.__boot = { first, second };
     console.log(JSON.stringify(out));
     process.exit(0);
   `, JSON.stringify(all)], { env: { ...process.env }, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 120_000 });
   const warm = childJson(child);
   ok(all.every((o) => warm[o]?.fetchedAt === cache.get(o).fetchedAt), "a fresh process warm-started from the table reads every origin's current fetchedAt");
   ok(all.every((o) => warm[o]?.served === cache.get(o).fetchedAt), "its seller entry (what /api/index serves) reads the same stamp");
+  ok(warm.__boot?.first?.rebuilt === 0 && warm.__boot.first.written === 0, `the boot's first persist over the unchanged table rebuilds and writes no origin (${JSON.stringify(warm.__boot?.first)})`);
+  ok(warm.__boot?.second?.rebuilt === 1 && warm.__boot.second.written === 1, `control: a change after the boot is rebuilt and written alone (${JSON.stringify(warm.__boot?.second)})`);
   ok(warm[BIG]?.tools === 400, `the parted seller assembles whole after its header was stamped (${warm[BIG]?.tools})`);
 
   // ---- a full persist leaves the same bodies -----------------------------------

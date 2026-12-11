@@ -1025,6 +1025,11 @@ export function _cleanSellerEntryForTests(v) { return cleanSellerEntry(v); }
 // by the persist that starts after it and put back when that persist does not
 // record the row.
 const persistDirty = { origins: new Set(), all: true };
+// The boot's `all`: until a persist takes the marks, a warm start that read
+// the whole table may clear it (every origin it folded is held at its row's
+// hash, so a persist need rebuild none of them). A persist that took `all`
+// and failed gives it back as its own, and nothing clears that.
+let bootAllPending = true;
 /** Mark an origin's stored entry as changed since its row was written. */
 export function markIndexDirty(origin) { if (typeof origin === "string") persistDirty.origins.add(origin); }
 // STAMP-ONLY STORES. A scheduled read of a seller whose documents and rows did
@@ -11160,7 +11165,7 @@ export async function persistIndexCacheAsync(file = INDEX_CACHE_FILE) {
     // The files need every line, so a persist that writes them rebuilds all.
     const onlyChanged = stateDbEnabled() && !existsSync(dirname(ndFile)) && persistOnlyChanged();
     const taken = { origins: persistDirty.origins, all: persistDirty.all };
-    if (onlyChanged) { persistDirty.origins = new Set(); persistDirty.all = false; }
+    if (onlyChanged) { persistDirty.origins = new Set(); persistDirty.all = false; bootAllPending = false; }
     // The stamp-only stores since the last persist: each is written as a
     // stamp, or rebuilt in full when this container does not know the row
     // it would stamp. A persist that rebuilds every origin writes them all.
@@ -11957,7 +11962,18 @@ async function warmStartIndexOnce() {
         // what this container changed, never every row over a peer's newer one.
         // The hash of a large catalogue is taken in pieces across turns (the
         // largest seller's took 0.7 s in one call at boot); the same hash.
-        if (foldWarmEntry(id, body)) { n++; pgOriginHashes.set(id, noteCapOnFold(id, body) ? null : await persistedHashSliced(id, cache.get(id), tick)); pgRowHashes.set(id, typeof rowHash === "string" ? rowHash : null); await prewarmContractsSliced(id, tick); }
+        if (foldWarmEntry(id, body)) {
+          n++;
+          const capped = noteCapOnFold(id, body);
+          const folded = cache.get(id);
+          const h = capped ? null : await persistedHashSliced(id, folded, tick);
+          pgOriginHashes.set(id, h);
+          pgRowHashes.set(id, typeof rowHash === "string" ? rowHash : null);
+          // Held as the row stores it: its fold's mark is not a change. A
+          // store since the fold (another copy now held) keeps its mark.
+          if (h !== null && cache.get(id) === folded) persistDirty.origins.delete(id);
+          await prewarmContractsSliced(id, tick);
+        }
         else pgOriginHashes.set(id, null);
       }
       maxTurnMs = Math.max(maxTurnMs, performance.now() - turn0);
@@ -11975,6 +11991,9 @@ async function warmStartIndexOnce() {
     warmShared = null;
   }
   warmStartLastCount = n;
+  // The whole table is read: every origin it holds is held at its row's hash
+  // (or marked), so the boot's first persist rebuilds only what changed.
+  if (bootAllPending) { persistDirty.all = false; bootAllPending = false; }
   console.log(`[x402-index] warm-started ${n} sellers from the state database in ${Math.round(performance.now() - t0)}ms (${pages} page(s), longest turn ${Math.round(maxTurnMs)}ms` +
     (partStats.assembled || partStats.unreadable ? `, ${partStats.assembled} assembled from parts, ${partStats.unreadable} unreadable` : "") + ")");
   return n;

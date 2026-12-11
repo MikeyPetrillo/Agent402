@@ -152,7 +152,9 @@ Loaded when an index, discovery, router or buyer file is read.
   (the persist deletes rows the cache no longer holds). A save that fails gives back every mark it took (an origin whose row it was to delete included); one that finishes keeps marked each origin whose row it did not record. A
   new path that writes a stored entry's persisted field in place calls `markIndexDirty(origin)`
   (`scripts/test-index-persist-changed-pg.js`: the table equals what a full persist leaves).
-  `PERSIST_ONLY_CHANGED=off` rebuilds every origin as before. A store that moves only `fetchedAt` (the same
+  `PERSIST_ONLY_CHANGED=off` rebuilds every origin as before. A warm start that read the whole table
+  holds each folded origin at its row's hash and clears its fold's mark, so the boot's first persist
+  rebuilds only what changed since (`bootAllPending`). A store that moves only `fetchedAt` (the same
   row list, every other field the same value; `stampOnlyStore`) marks no rebuild, no directory rewrite, no
   row-text sharing and no serve prewarm: the persist writes the stamp alone (`writeIndexStamps`, an UPDATE
   guarded by the row hash this container holds; the row hash becomes a `!`-led stamp hash, which orders
