@@ -53,9 +53,13 @@ ok(CONTENTION_SHARES.contentionAt === 0.8 && registryContentionPoint(1000) === 8
   const v = await errOf(as("198.51.100.9", () => lim.admit(H)));
   const w = await errOf(as("198.51.100.10", () => lim.admit(H)));
   ok(!v && !w && lim._count(H) === 822, `other callers are served (${v?.statusCode ?? "sent"}, ${w?.statusCode ?? "sent"}); the day has room left (${lim._count(H)})`);
-  // A signed key is judged by itself alone: the attacker's address under a
-  // credits key of its own is that key's first lookup (Snare 2.28.0 final, LOW).
-  ok(!(await errOf(as("203.0.113.7", () => lim.admit(H), { creditsKeyId: "k1" }))), "the same address with a credits key of its own is judged by that key alone and served");
+  // A signed key is judged with the address it comes from, never the wider
+  // network: one address holding several keys (wallets, credits keys) takes
+  // one part of the reserve, and a signed caller behind a busy neighbor in the
+  // same /24 is served.
+  const again = await errOf(as("203.0.113.7", () => lim.admit(H), { creditsKeyId: "k1" }));
+  ok(again?.statusCode === 429, `the same address under a credits key of its own is still held to that address's part (${again?.statusCode ?? "sent"})`);
+  ok(!(await errOf(as("203.0.113.8", () => lim.admit(H), { creditsKeyId: "k-neighbor" }))), "a signed caller at a neighbor address in the same /24 is served");
   // One credits key from fresh addresses is one caller.
   for (let k = 0; k < 20; k++) await as(`192.0.2.${k + 1}`, () => lim.admit(H), { creditsKeyId: "k2" });
   ok((await errOf(as("192.0.2.99", () => lim.admit(H), { creditsKeyId: "k2" })))?.statusCode === 429, "one credits key from many addresses is one caller");

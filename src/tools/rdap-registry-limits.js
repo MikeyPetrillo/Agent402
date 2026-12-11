@@ -25,9 +25,10 @@
 // IPv4 address's /24). So one caller, or one delegation spread over many
 // addresses, never spends the whole day for every other buyer. A call that
 // carries a signed key (a verified payer, a credits key, a Tempo sender) is
-// judged by its signed keys alone: a neighbor's lookups from its /24 or /48
-// never refuse it. The address and network keys judge only a call that signs
-// nothing. A lookup past a caller's part answers a retryable 429 (attribution
+// judged by its signed keys and its own address, never the wider network: a
+// neighbor's lookups from its /24 or /48 never refuse it, and one address
+// holding several keys is one caller. The network keys judge only a call that
+// signs nothing. A lookup past a caller's part answers a retryable 429 (attribution
 // ours, nothing sent, not charged).
 //
 // The last part of the day (one caller's part, registryLastPart) is held: a
@@ -115,14 +116,17 @@ export function createRegistryLimits({ paceMs = PACE_MS, dailyMax = () => regist
     if (cur.count >= max) {
       throw Object.assign(new Error(`Lookups to this registry's RDAP service (${host}) reached this service's daily limit, so this one was not sent; retry after 00:00 UTC (in ${retryAfter}s)`), { statusCode: 503, retryAfter, attribution: "ours", registryDailyLimit: true, capRefusal: CAP_NAMES.rdapRegistryDay });
     }
-    // A call that carries a signed key is judged by its signed keys alone.
-    // One that signs nothing is judged by every key it carries and the wider
-    // networks of its client address (an IPv6 /64's /56 and /48, an IPv4
-    // address's /24): one delegation spread over many addresses takes one
-    // part of the reserve.
+    // A call that carries a signed key is judged by its signed keys and the
+    // address keys it carries beside them (its client address), never the
+    // wider networks: one address holding several wallets takes one part of
+    // the reserve, and a signed caller behind a busy neighbor is still
+    // served. One that signs nothing is judged by every key it carries and
+    // the wider networks of its client address (an IPv6 /64's /56 and /48, an
+    // IPv4 address's /24): one delegation spread over many addresses takes
+    // one part of the reserve.
     const own = (callerOf() || []).filter((k) => typeof k === "string" && k && k !== IN_PROCESS_CALLER);
     const signed = own.filter(isSignedCallerKey);
-    const keys = signed.length ? [...new Set(signed)] : [...new Set([...own, ...own.flatMap(networkGroupKeys)])];
+    const keys = signed.length ? [...new Set(own)] : [...new Set([...own, ...own.flatMap(networkGroupKeys)])];
     const unsigned = !signed.length && keys.length > 0;
     // Below the contention point a caller is counted but never refused for
     // its share; past it, each key is held to its part of the reserve.
