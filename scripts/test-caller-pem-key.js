@@ -37,7 +37,7 @@ const reachedEncrypted = () => calls.filter((c) => isEncryptedText(c.text));
 
 // The encrypted shapes a caller can send.
 const ed = generateKeyPairSync("ed25519");
-const rsa = generateKeyPairSync("rsa", { modulusLength: 1024 });
+const rsa = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const ENC_PKCS8 = ed.privateKey.export({ type: "pkcs8", format: "pem", cipher: "aes-256-cbc", passphrase: "x" });
 const ENC_TRADITIONAL = rsa.privateKey.export({ type: "pkcs1", format: "pem", cipher: "aes-128-cbc", passphrase: "x" });
 const PLAIN_PUB = ed.publicKey.export({ type: "spki", format: "pem" });
