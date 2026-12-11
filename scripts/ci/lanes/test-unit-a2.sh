@@ -179,6 +179,8 @@ t node scripts/test-index-persist-slices-pg.js
 t node scripts/test-index-large-row-pg.js
 # A 77k-tool seller is stored as a header and parts
 t node scripts/test-index-parts-pg.js
+# The boot's warm start at production size (9,881 sellers, about 358k tools, parted rows) never holds the loop past the offload bound; its log reports the hold
+t node scripts/test-index-warm-start-turns-pg.js
 # The tool directory from the state database
 t node scripts/test-index-listings-pg.js
 t node scripts/test-router-calls-pg.js
