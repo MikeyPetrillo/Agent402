@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (65 scripts, one process each)
+# @step 1: Offline suites (67 scripts, one process each)
 # "Router Sybil resistance (M6 — Attack IV: per-seller diversity cap, metadata-injection listings dropped)"
 t node scripts/test-router-sybil.js
 # Data-kit tests (barcode-lookup, fx-rate, weather-forecast — live keyless APIs)
@@ -27,6 +27,10 @@ t node scripts/test-upstream-outage.js
 t node scripts/test-shed-answer.js
 # Index self-serve registration tests (offline)
 t node scripts/test-index-register.js
+# Mainnet only: a testnet-only route is never stored, and a testnet-only registration is refused with the reason (offline)
+t node scripts/test-testnet-listings.js
+# Address poisoning: a file that moves money never reads an explorer's address history (offline)
+t node scripts/test-address-sources.js
 # Path-scoped sellers: an app under a prefix on a shared host (offline, crawl seam)
 t node scripts/test-path-scoped-sellers.js
 # Live probes go to the origin a seller's manifest is served from; a same-host https upgrade is re-asked once (offline, loopback)
