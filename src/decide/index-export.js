@@ -23,6 +23,7 @@ import { routeExcludedCategory } from "../route-category.js";
 import { sellerListedOnly } from "../router-listed-only.js";
 import { isExpensiveCompositeSlug } from "../composite-spend-guard.js";
 import { responseOff, responseOnce } from "../response-events.js";
+import { beginHeavy, heavyIdle } from "../heavy-turns.js";
 
 /** Whether POST /api/decide/execute can run this tool as a step: the router's
  *  dispatch rules, and no report product or per-request-priced tier (those
@@ -168,12 +169,15 @@ export function exportModeFor(since, now = Date.now()) {
 }
 
 let exporting = false;
+// How long an export waits for a running persist, and the retry it names past that.
+export const EXPORT_HEAVY_WAIT_MS = 60_000;
+const EXPORT_HEAVY_RETRY_S = 60;
 
 /** Express handler for GET /__internal/decide/tools.ndjson */
 /** `prepare`, when given, runs before the first row: the caller warms there,
  *  in slices, the whole-index views a row's verdict reads, so the first
  *  outside row does not rebuild them in one turn. */
-export function decideIndexExportHandler({ getCatalog, baseUrl, getNetworks, remoteExecutable = null, getReadiness = indexReadiness, prepare = null }) {
+export function decideIndexExportHandler({ getCatalog, baseUrl, getNetworks, remoteExecutable = null, getReadiness = indexReadiness, prepare = null, heavyWaitMs = EXPORT_HEAVY_WAIT_MS }) {
   return async (req, res) => {
     if (!fromPrivateNetwork(req) || !decideTokenOk(req)) return res.status(404).json({ error: "Not found" });
     if (exporting) return res.status(429).set("Retry-After", "60").json({ error: "export already running" });
@@ -185,7 +189,16 @@ export function decideIndexExportHandler({ getCatalog, baseUrl, getNetworks, rem
     if (!ready.ready) return markWarming(res).status(503).set("Retry-After", String(ready.retryAfterSeconds || 30)).json({ error: "index still loading", state: ready.state || null });
     exporting = true;
     let rows = 0;
+    let releaseHeavy = null;
     try {
+      // The crawl's persist allocates across the whole index too: the export
+      // waits for one that is running (bounded), else answers 503 and the
+      // service retries soon; while it runs it holds its own mark, so a
+      // persist waits for it (src/heavy-turns.js).
+      if (!(await heavyIdle("decide-export", heavyWaitMs))) {
+        return res.status(503).set("Retry-After", String(EXPORT_HEAVY_RETRY_S)).json({ error: "index persist running" });
+      }
+      releaseHeavy = beginHeavy("decide-export");
       // A warm that fails costs only its head start: the rows rebuild in line.
       if (typeof prepare === "function") { try { await prepare(); } catch { /* the rows read the same views either way */ } }
       if (res.destroyed) return;
@@ -234,6 +247,7 @@ export function decideIndexExportHandler({ getCatalog, baseUrl, getNetworks, rem
       if (!res.headersSent) res.status(500).json({ error: "export failed" });
       else res.destroy(e);
     } finally {
+      releaseHeavy?.();
       exporting = false;
     }
   };

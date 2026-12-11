@@ -139,7 +139,12 @@ Loaded when an index, discovery, router or buyer file is read.
   discovery's ticks sit half a crawl interval after the crawl's; every tick still runs once, and a tick
   that lands while its own run waits is that run. A run holds the turn at most its lease length
   (`TURN_MAX_MS`: crawl 60 minutes, discovery 20), so one that never settles cannot stop the other kind
-  (`scripts/test-index-work-turns.js`, a fake clock).
+  (`scripts/test-index-work-turns.js`, a fake clock). The crawl's persist and the decide export
+  (`/__internal/decide/tools.ndjson`) also take turns in-process (`src/heavy-turns.js`): a persist waits
+  up to 5 minutes for a running export, an export waits up to a minute for a running persist and then
+  answers 503 with Retry-After (the decide service retries soon). The export streams only the rows
+  changed since the cursor its reader sends (`?since=`), and the whole index without a known cursor or
+  once a day (`scripts/test-decide-export-changes.js`).
 - **Persist only what changed:** with the state database and no cache file to write through, a persist
   rebuilds and hashes only the origins marked since their row was written (`persistDirty`): a store
   through `IndexCache.set` marks the origin, and so does `enrichLiveQuotes` after its last write (its

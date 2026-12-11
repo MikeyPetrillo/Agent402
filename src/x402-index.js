@@ -435,6 +435,7 @@ import { registerMemoryStore, approxBytes } from "./memory-stores.js";
 import { contained } from "./contained-turn.js";
 import { noteTurn, timeSpan, runAsJob } from "./active-jobs.js";
 import { createTurns, scheduleIndexWork, TURN_MAX_MS } from "./index-work-turns.js";
+import { beginHeavy, heavyIdle } from "./heavy-turns.js";
 import { parsesOffLoop, parseOffLoop, inPlaceRefusal, crawlParseRecallMs, KEEP_PREVIOUS } from "./crawl-parse.js";
 import { sellerText, firstSellerText, resourceUrlText, malformedRoute } from "./seller-text.js";
 // A seller's host for a span name (bounded; the origin itself when it does not parse).
@@ -11136,10 +11137,19 @@ async function writeIndexStamps(stamps) {
   }
   return true;
 }
+// How long a persist waits for a running decide export to end before it
+// goes on beside it (src/heavy-turns.js).
+const PERSIST_HEAVY_WAIT_MS = 5 * 60_000;
 export async function persistIndexCacheAsync(file = INDEX_CACHE_FILE) {
   if (persistInFlight) return false;
   persistInFlight = true;
+  let releaseHeavy = null;
   try {
+    // The decide export allocates across the whole index too: the persist
+    // waits for one that is running (bounded), and holds its own mark while
+    // it runs, so the export does not start beside it.
+    await heavyIdle("index-persist", PERSIST_HEAVY_WAIT_MS);
+    releaseHeavy = beginHeavy("index-persist");
     // The other container's removals and newer entries first (no-op without a database).
     await pullIndexChanges();
     if (cache.size === 0) return false;
@@ -11230,6 +11240,7 @@ export async function persistIndexCacheAsync(file = INDEX_CACHE_FILE) {
   } catch { return false; }
   finally {
     if (marksHeld) { giveBackMarks(marksHeld); marksHeld = false; }
+    releaseHeavy?.();
     persistInFlight = false;
   }
 }

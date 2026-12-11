@@ -28,6 +28,8 @@ process.env.CRAWL_CYCLE_FILE = join(DIR, "crawl-cycle.json");
 const idx = await import("../src/x402-index.js");
 const ex = await import("../src/decide/index-export.js");
 const { syncIndex } = await import("../services/decide/sync.js");
+const heavy = await import("../src/heavy-turns.js");
+const { existsSync } = await import("node:fs");
 const { ToolIndex } = await import("../services/decide/tool-index.js");
 const { MemoryToolStore } = await import("../services/decide/tool-store.js");
 idx.loadRemovedOrigins?.();
@@ -43,15 +45,16 @@ const sellerOf = (s, desc = "Returns a value.") => {
 idx.__testSeedCache(Array.from({ length: 6 }, (_, s) => sellerOf(s)));
 const catalog = { "POST /api/hash": { slug: "hash", route: "POST /api/hash", price: "$0.001", description: "hash text", discovery: { bodyType: "json", inputSchema: { properties: { text: { type: "string" } } } }, handler: async () => ({}) } };
 let verdicts = 0;
-const handler = ex.decideIndexExportHandler({ getCatalog: () => catalog, baseUrl: "https://agent402.tools", getNetworks: () => [], getReadiness: () => ({ ready: true }), remoteExecutable: () => { verdicts++; return true; } });
+const handler = ex.decideIndexExportHandler({ getCatalog: () => catalog, baseUrl: "https://agent402.tools", getNetworks: () => [], getReadiness: () => ({ ready: true }), remoteExecutable: () => { verdicts++; return true; }, heavyWaitMs: 400 });
 
 async function pull(since, { cutAfter = Infinity } = {}) {
   const chunks = [];
   let destroyed = false;
-  const res = { headersSent: false, get destroyed() { return destroyed; }, status() { return res; }, set() { return res; }, json(b) { chunks.push(JSON.stringify(b)); return res; },
+  const res = { headersSent: false, get destroyed() { return destroyed; }, status(c) { if (c === 503) res.code503 = true; return res; }, set(h, v) { if (h === "Retry-After") res.retryAfter = v; return res; }, json(b) { chunks.push(JSON.stringify(b)); return res; },
     write(c) { if (chunks.length >= cutAfter) { destroyed = true; return false; } chunks.push(c); return true; }, end(c) { if (c) chunks.push(c); return res; }, on() { return res; }, once(ev, fn) { if (destroyed) fn(); return res; }, off() { return res; }, destroy() { destroyed = true; } };
   const req = { headers: { host: "agent402.railway.internal", authorization: "Bearer " + "t".repeat(32) }, query: since == null ? {} : { since } };
   await handler(req, res);
+  if (res.code503) return { status: 503, lines: [], rows: [], outside: [], removed: [], end: null, body: "" };
   const lines = chunks.join("").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l));
   return { lines, end: lines.find((l) => l.__end) || null, rows: lines.filter((l) => typeof l.id === "string"), outside: lines.filter((l) => typeof l.id === "string" && l.firstParty === false), removed: lines.filter((l) => Array.isArray(l.__removed)).flatMap((l) => l.__removed), body: chunks.join("") };
 }
@@ -125,6 +128,28 @@ const cut = await pull(cursor, { cutAfter: 0 });
 ok(!cut.end, "a stream cut before its end has no end line");
 const s10 = await sync();
 ok(s10.r.mode === "changes" && s10.got.outside.length === 1 && /Another change/.test(s10.got.outside[0].description), "the cut stream moved nothing: the next export with the same cursor still carries the change");
+
+// ---- the export and the crawl's persist take turns (src/heavy-turns.js) ----
+{
+  const release = heavy.beginHeavy("index-persist");
+  const t0 = Date.now();
+  const refused = await pull(cursor);
+  ok(refused.status === 503 && Date.now() - t0 >= 350, `an export asked for while a persist runs waits its bound, then answers 503 (${Date.now() - t0} ms)`);
+  setTimeout(release, 150);
+  const waited = await pull(cursor);
+  ok(waited.end?.__end === true, "an export whose wait sees the persist end streams as usual");
+  ok(heavy.heavyOthers("index-persist").length === 0, "the export's own mark is gone once it ends");
+  // A persist that comes due while an export runs waits for it.
+  const releaseExport = heavy.beginHeavy("decide-export");
+  const file = process.env.INDEX_CACHE_FILE;
+  let done = false;
+  const persist = idx.persistIndexCacheAsync().then(() => { done = true; });
+  await new Promise((r) => setTimeout(r, 600));
+  ok(!done && !existsSync(file) && idx.indexPersistRunning(), "a persist waits while the export runs and writes nothing yet");
+  releaseExport();
+  await persist;
+  ok(existsSync(file) && !idx.indexPersistRunning(), "and writes once the export has ended");
+}
 
 console.log(`test-decide-export-changes: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
