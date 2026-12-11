@@ -835,6 +835,7 @@ ${toolSections}
 - [GitHub repository](${REPO_URL}): full source, AGPL-3.0, self-hostable
 - [agent402-tollbooth](${baseUrl}/tollbooth): open-source, self-hostable x402 pay-per-crawl gate for your own site
 - [Skill packs JSON](${baseUrl}/api/skill-packs.json): machine-readable pack index
+- [Catalog changes](${baseUrl}/api/catalog-changes): tools and skill packs added, retired (with the replacement) and repriced, dated, newest first (\`?since=\`, \`?kind=\`, \`?slug=\`); each pack's example input and answer shape at \`/api/skill-packs/{slug}/fixture\`
 - [Tool docs](${baseUrl}/tools): human-readable documentation per tool
 - [Security](${baseUrl}/security): disclosure policy with safe harbor, what data is held, key handling, controls in the serving path and on the code
 - [Trust](${baseUrl}/trust): subprocessors, what is stored and where, encryption, nightly backups and restore tests, incident response

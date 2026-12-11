@@ -48,6 +48,8 @@ t node scripts/test-org-same-as.js
 t node scripts/test-canonical-host.js
 # The sitemap lastmod table matches git history (needs the full-depth checkout above)
 t node scripts/test-page-dates.js
+# /api/catalog-changes: addition days match the history of published-slugs.json (needs the full-depth checkout above); retired, repriced and query rules
+t node scripts/test-catalog-changes.js
 # Every route's 402 listing keeps its description and sample output against the merge base with main (two offline paid boots; needs the full-depth checkout above)
 t node scripts/test-bazaar-listing-parity.js
 # A published package whose shipped files changed since the merge base with main has a new version (git diff only, no registry; needs the full-depth checkout above)

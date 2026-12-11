@@ -421,6 +421,7 @@ export const META_OUTPUT_SCHEMAS = {
       missingATool: { type: "string" },
       docs: { type: "string" },
       toolFingerprints: { type: "string" },
+      catalogChanges: { type: "string", description: "Dated catalog changes: tools added, retired and repriced (free JSON)." },
     },
     required: ["service", "maintainer", "startHere"],
     additionalProperties: true,

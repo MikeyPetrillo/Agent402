@@ -3373,7 +3373,7 @@ ${packTool ? `
     <span class="sk-buy-unit">${e(packPriceUnit(pack))} &middot; one payment for the whole workflow</span>
   </div>
   <div class="sk-buy-route">${e(packTool.route)}</div>
-  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);margin:8px 0 0;"><a href="/tools/skill-${e(pack.slug)}" class="ml-tap" style="color:var(--muted);">Sample output + API docs &rarr;</a></div>
+  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);margin:8px 0 0;"><a href="/tools/skill-${e(pack.slug)}" class="ml-tap" style="color:var(--muted);">Sample output + API docs &rarr;</a> &middot; <a href="/skills/${e(pack.slug)}/fixture" class="ml-tap" style="color:var(--muted);">Fixture: example input and answer shape &rarr;</a></div>
   <p class="sk-buy-note">${pack.toolSlugs.length} tools run server-side in one request: one payment, one response, and a partial-success envelope if a step fails. ${isComputePayable(packTool) ? `Free with proof-of-work (no wallet), or ${e(packTool.price)} in USDC over x402${mpp ? " or MPP" : ""}.` : `Paid in USDC over x402${mpp ? " or MPP" : ""}; this pack has no proof-of-work tier.`}${copy.chargeNote ? ` ${e(copy.chargeNote)}` : ""}</p>
 </div>` : ""}
 
@@ -3425,6 +3425,84 @@ ${ledgerFooterCompact()}`;
     baseUrl,
     activePath: "/skills",
     jsonLd: [jsonLd, crumbs.ld],
+    extraCss: SKILLS_CSS,
+    body,
+  });
+}
+
+// A pack's fixture: the pack route's published example input and the shape of
+// its answer, with each step's result taken from that tool's own published
+// example in the served catalog. Nothing here is a live run and nothing is
+// typed: change a tool's example and the fixture follows. Served as a page
+// (/skills/<pack>/fixture) and as JSON (/api/skill-packs/<pack>/fixture), so a
+// caller can check its inputs and parser before it pays.
+export function skillPackFixture(baseUrl, slug, catalog) {
+  const pack = SKILL_PACKS.find((p) => p.slug === slug);
+  if (!pack) return null;
+  const ix = indexCatalog(catalog);
+  const packTool = ix.get(`skill-${pack.slug}`);
+  if (!packTool) return null;
+  const out = packTool.discovery?.output?.example;
+  const envelope = out && typeof out === "object" && !Array.isArray(out) ? out : {};
+  const steps = [...new Set(pack.toolSlugs)].map((s) => {
+    const t = ix.get(s);
+    const ex = t?.discovery?.output?.example;
+    return { slug: s, route: t?.route || null, exampleResult: ex === undefined ? null : ex };
+  });
+  const bySlug = new Map(steps.map((st) => [st.slug, st]));
+  const envSteps = Array.isArray(envelope.steps) ? envelope.steps : pack.toolSlugs.map((s) => ({ slug: s, ok: true }));
+  return {
+    pack: pack.slug,
+    title: pack.title,
+    route: packTool.route,
+    page: `${baseUrl}/skills/${pack.slug}`,
+    fixture: `${baseUrl}/skills/${pack.slug}/fixture`,
+    live: false,
+    note: "Published examples only: the input the pack's listing shows and each step's own published example result. Not a live run.",
+    exampleInput: packTool.discovery?.input ?? null,
+    answerKeys: Object.keys(envelope),
+    exampleAnswer: { ...envelope, steps: envSteps.map((st) => ({ ...st, result: bySlug.get(st.slug)?.exampleResult ?? st.result ?? null })) },
+    steps,
+  };
+}
+
+export function skillPackFixturePage(baseUrl, slug, catalog) {
+  const e = ledgerEsc;
+  const f = skillPackFixture(baseUrl, slug, catalog);
+  if (!f) return null;
+  const json = (v) => JSON.stringify(v, null, 2);
+  const H2 = `style="font-weight:700;font-size:var(--fs-xl);margin-top:40px;letter-spacing:-.01em;"`;
+  const P = `style="color:var(--muted);font-size:var(--fs-base);line-height:1.7;"`;
+  const stepHtml = f.steps.map((st, i) => `<h3 style="font-weight:600;font-size:var(--fs-lg);margin-top:28px;">${i + 1}. <a href="/tools/${e(st.slug)}" style="color:var(--accent);">${e(st.slug)}</a></h3>
+${st.exampleResult === null ? `<p ${P}>This tool publishes no example result.</p>` : codeBlock(e(json(st.exampleResult)), { name: `the ${st.slug} example result`, html: true, style: "margin-top:10px" })}`).join("\n");
+  const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Skill packs", "/skills"], [f.title, `/skills/${f.pack}`], ["Fixture", `/skills/${f.pack}/fixture`]]);
+  const body = `<div style="max-width:1180px;margin:0 auto;padding:56px 30px;">
+${crumbs.nav}
+<h1 class="sk-h1" style="font-family:var(--font-body);font-weight:800;line-height:1;letter-spacing:-.02em;margin-bottom:10px;">${e(f.title)}: fixture</h1>
+<p ${P}>The input this pack's listing publishes and the shape of its answer, with each step's result taken from that tool's own published example. It is not a live run: check your inputs and your parser here before you pay. The same data as JSON: <a href="/api/skill-packs/${e(f.pack)}/fixture" style="color:var(--accent);"><code>/api/skill-packs/${e(f.pack)}/fixture</code></a>.</p>
+
+<h2 ${H2}>Example input</h2>
+<p ${P}>The body for <code>${e(f.route)}</code>.</p>
+${codeBlock(e(json(f.exampleInput ?? {})), { name: "the example input", html: true, style: "margin-top:12px" })}
+
+<h2 ${H2}>Answer shape</h2>
+<p ${P}>Top-level keys: ${f.answerKeys.map((k) => `<code>${e(k)}</code>`).join(", ")}. <code>steps</code> holds each tool's own result or error.</p>
+${codeBlock(e(json(f.exampleAnswer)), { name: "the example answer", html: true, style: "margin-top:12px" })}
+
+<h2 ${H2}>Each step's published example</h2>
+${stepHtml}
+
+<p style="color:var(--faint);font-size:var(--fs-md);margin-top:36px;"><a href="/skills/${e(f.pack)}" style="color:var(--accent);text-decoration:none;">\u2190 ${e(f.title)}</a></p>
+</div>
+${ledgerFooterCompact()}`;
+  return ledgerShell({
+    title: `${f.title} fixture | Agent402 skill pack`,
+    description: `${f.title} skill pack fixture: the published example input and answer shape, with each step's example result. Not a live run.`,
+    canonical: `${baseUrl}/skills/${f.pack}/fixture`,
+    baseUrl,
+    activePath: "/skills",
+    robots: "noindex, follow",
+    jsonLd: [crumbs.ld],
     extraCss: SKILLS_CSS,
     body,
   });

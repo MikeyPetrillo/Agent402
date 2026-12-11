@@ -35,6 +35,8 @@ t node scripts/test-health-flags.js
 t node scripts/test-skill-page-contract.js
 # Pack page snippet: every pack's "Call it directly" arguments pass its own checks (optional args with no example left out)
 t node scripts/test-pack-snippets.js
+# Pack fixtures: /skills/<pack>/fixture input, steps and step results come from the catalog; no price, not a live run
+t node scripts/test-skill-fixtures.js
 # /skills/<slug> reading budget: lead at most 40 prose words, body at most 250, steps at most 20; price, derivation, proof-of-work fact, tool table and attribution kept (port-0 boot)
 t node scripts/test-pack-page-words.js
 # Discovery self-consistency route references: punctuation after a path is not part of it; a failure line says the route is not registered

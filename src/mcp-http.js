@@ -229,6 +229,7 @@ import { IDEM_MAX_BODY_BYTES } from "./idempotency-limits.js";
 import { openLoopbackCall, closeLoopbackCall, cutLoopbackCall, openGrantHandle, noteDelivered, onceCallerDone } from "./mcp-loopback.js";
 import { BASE_NO_GAS_SENTENCE } from "./base-no-gas.js";
 import { responseOn } from "./response-events.js";
+import { CATALOG_CHANGES_PATH } from "./catalog-changes.js";
 // The global parser's limit: a free tool's input through the connector
 // stays under it unless the tool declares largeInput.
 const MCP_FREE_BODY_MAX_KB = 100;
@@ -2358,6 +2359,9 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
             missingATool: "Call demand.request (or POST /api/wish) with what you needed. We cluster and track demand - repeated requests get built.",
             docs: `${baseUrl}/llms.txt`,
             toolFingerprints: `${baseUrl}${path}${FINGERPRINTS_SUBPATH}${grant ? "?signed_in=1" : ""}`,
+            // Dated catalog changes (src/catalog-changes.js): a URL, not a
+            // listed tool, so the connector's tool list stays its set.
+            catalogChanges: `${baseUrl}${CATALOG_CHANGES_PATH}`,
           });
         }
         if (name === "decide.feedback" && decideFeedback) {
