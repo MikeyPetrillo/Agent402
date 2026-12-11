@@ -810,11 +810,12 @@ p a:not([class]):not([style*="border"]):not([data-style*="border"]), li a:not([c
 .ml-faq-row { display: grid; grid-template-columns: minmax(0, 320px) minmax(0, 1fr); gap: 10px 40px; padding: 22px 0; border-bottom: 1px solid var(--hairline); }
 .ml-faq-row > p { max-width: 76ch; }
 @media (max-width: 900px) { .ml-faq-row { grid-template-columns: minmax(0, 1fr); } }
-/* A table's column heads (DESIGN.md components.table.head): 2xs mono uppercase in
-   --faint. Zero specificity, so a page's own th rule sets anything else it needs;
+/* A table's column heads (DESIGN.md components.table.head): 2xs mono uppercase.
+   No color here: a head keeps its table's (--faint on paper, --on-panel* on a
+   dark panel). Zero specificity, so a page's own th rule sets anything else;
    a header row is one in thead or one with no td; a row head beside its cells
    keeps its row's type. */
-:where(thead th, tr:not(:has(td)) > th) { font-family: var(--font-mono); font-size: var(--fs-2xs); font-weight: 500; letter-spacing: .08em; text-transform: uppercase; color: var(--faint); }
+:where(thead th, tr:not(:has(td)) > th) { font-family: var(--font-mono); font-size: var(--fs-2xs); font-weight: 500; letter-spacing: .08em; text-transform: uppercase; }
 /* --- controls and focus (DESIGN.md "Controls and focus") -------------------
    One focus ring for every interactive element, keyboard focus only: 2px of
    --accent, 2px off the element (6.2:1 or more on every page ground, both

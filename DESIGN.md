@@ -113,7 +113,7 @@ components:
   button-small: { class: btn-sm, font: "sm", padding: "9px 14px" }
   card: { bg: --card, border: 1px --hairline, radius: 4px, padding: 18-24px }
   receipt-edge: { class: receipt, what: "half-circle notches in --receipt-ground (default --paper) along the bottom edge plus a dashed tear line 13px above it; gradients only", where: "home live panel, report product cards on /reports, the pricing pair; nowhere else", needs: ">= 20px bottom padding" }
-  table: { head: "2xs mono uppercase --faint (the chrome sets it on every header row: a th in thead or in a row with no td)", body: "md", rule: 1px --hairline, zebra: --card-zebra, numbers: tabular }
+  table: { head: "2xs mono uppercase --faint (the chrome sets the type on every header row, a th in thead or in a row with no td; the color stays the table's, --on-panel* on a dark panel)", body: "md", rule: 1px --hairline, zebra: --card-zebra, numbers: tabular }
   chip: { bg: --chip-bg, border: 1px --hairline, radius: 4px, size: sm }
   segmented: { class: ml-seg, what: "toggle buttons in one 4px box, --control rules, Geist 500 sm, the chosen one --ink on --paper", use: "view toggles and in-page tab choices (revenue, quickstart); never navigation" }
   nav: { bg: --nav-bg (glass), link: "md --muted, active --ink with 1.5px underline", cta: button-primary, wrap: never, dropdown: "disclosure: the section word is a link, the caret a .mlnav-toggle button (aria-expanded, aria-controls)", tap-menu: "the burger; built from the header's own rows (navPanels), <details> groups, 44px rows; Escape and a tap outside close it, the page under it holds still" }
