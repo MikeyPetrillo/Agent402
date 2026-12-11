@@ -88,6 +88,17 @@ const table = async () => {
   return new Map(r.rows.map((x) => [x.id, JSON.parse(x.t)]));
 };
 const listings = () => idx._listingsStoreForTest();
+// The origins a step marks for a directory rewrite, read where the crawl marks
+// them: the store's own flush timer (2 s) may write some of them while a slow
+// cycle is still reading, so its pending count at the end is not the count marked.
+let marked = new Set();
+const markedBy = async (step) => {
+  const store = listings(), real = store.markDirty;
+  marked = new Set();
+  store.markDirty = (origin, opts) => { marked.add(origin); return real(origin, opts); };
+  try { await step(); } finally { store.markDirty = real; }
+  return marked.size;
+};
 async function cycle() {
   offset += 30 * 60_000;
   for (const o of all) await read(o);
@@ -113,8 +124,8 @@ try {
   // ---- control: the switch off, a cycle rewrites every origin ----------------
   process.env.INDEX_STAMP_ONLY = "off";
   const lw0 = listings()._statsForTest();
-  await cycle();
-  ok(listings().status().pending === all.length, `control (off): the cycle leaves every origin pending a directory rewrite (${listings().status().pending})`);
+  const markedOff = await markedBy(cycle);
+  ok(markedOff === all.length, `control (off): the cycle marks every origin for a directory rewrite (${markedOff})`);
   await idx.persistIndexCacheAsync();
   const before = logged.at(-1);
   ok(rebuiltBy(before) === all.length, `control (off): the persist rebuilds every origin (${before?.match(/for \d+ of \d+/)?.[0]})`);
@@ -128,10 +139,10 @@ try {
   // ---- on: the same cycle stores stamps alone ---------------------------------
   const s0 = idx.indexStampStats();
   const lw2 = listings()._statsForTest();
-  await cycle();
+  const markedOn = await markedBy(cycle);
   const s1 = idx.indexStampStats();
   ok(s1.stores - s0.stores === all.length && s1.pending === all.length, `every store of the cycle is stamp-only (${s1.stores - s0.stores} of ${all.length})`);
-  ok(listings().status().pending === 0, `no origin is pending a directory rewrite (${listings().status().pending})`);
+  ok(markedOn === 0 && listings().status().pending === 0, `no origin is marked or pending a directory rewrite (${markedOn}, ${listings().status().pending})`);
   await idx.persistIndexCacheAsync();
   const after = logged.at(-1);
   ok(rebuiltBy(after) === 0, `the persist rebuilds no origin (${after?.match(/for \d+ of \d+/)?.[0]})`);
@@ -162,9 +173,9 @@ try {
   serve(C, 3 + (1 % 5) * 20, "A changed description for this seller.");
   const lw4 = listings()._statsForTest();
   const s4 = idx.indexStampStats();
-  await read(C);
+  const markedC = await markedBy(() => read(C));
   ok(idx.indexStampStats().stores === s4.stores, "control: the changed read is not stamp-only");
-  ok(listings().status().pending === 1, `control: the changed origin is pending a directory rewrite (${listings().status().pending})`);
+  ok(markedC === 1 && marked.has(C), `control: the changed origin is marked for a directory rewrite (${markedC})`);
   await idx.persistIndexCacheAsync();
   ok(rebuiltBy(logged.at(-1)) === 1, `control: the persist rebuilds the changed origin (${logged.at(-1)?.match(/for \d+ of \d+/)?.[0]})`);
   const t2 = await table();
