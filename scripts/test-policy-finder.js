@@ -77,7 +77,7 @@ const H = "https://www.resort.example";
 const html = (title, body, head = "") => `<!doctype html><html><head><title>${title}</title>${head}</head><body>${body}</body></html>`;
 const SITE = {
   [`${H}/`]: html("Home", `<nav><a href="/policies/">Policies</a> <a href="/faq">FAQ</a> <a href="/terms/">Terms</a> <a href="/docs/2025-policies.pdf">2025 policies (PDF)</a>
-    <a href="/login">Sign in</a> <a href="https://other.example/policies/">Elsewhere</a> <a href="https://book.engine.example/policies">Booking policies</a> <a href="/rooms/">Rooms</a></nav><p>Welcome.</p>`),
+    <a href="/login">Sign in</a> <a href="https://other.example/policies/">Elsewhere</a> <a href="https://book.engine.example/policies">Booking policies</a> <a href="/rooms/">Rooms</a> <a href="/help/faq-old">Old FAQ</a></nav><p>Welcome.</p>`),
   [`${H}/policies/`]: html("Resort Policies", `<h1>Policies</h1><p>Last updated: November 24, 2026</p><p>Check-in after 4 pm, check-out before 11 am.</p>
     <p>A resort fee of $20 per night applies and includes parking.</p><p>Effective January 1, 2027, the resort fee rises to $25 per night.</p>
     <p>Guests must be 21 years or older.</p><h2>Balcony repairs</h2><p>Beginning Monday November 30th, we will repair balconies.</p><p>The work continues through December 31st.</p>`,
@@ -97,7 +97,7 @@ const deps = {
     reads.push(u);
     if (u.endsWith("/sitemap.xml")) return { finalUrl: u, buffer: Buffer.from(SITEMAP), contentType: "application/xml" };
     if (blocked.has(u)) throw Object.assign(new Error("refused"), { statusCode: 422, upstreamStatus: 403 });
-    const key = u === `${H}/faq` ? `${H}/faq/` : u; // a redirect to the slash form
+    const key = u === `${H}/faq` || u === `${H}/help/faq-old` ? `${H}/faq/` : u; // redirects to the FAQ
     if (!(key in SITE)) throw Object.assign(new Error("missing"), { statusCode: 422, upstreamStatus: 404 });
     const pdf = key.endsWith(".pdf");
     return { finalUrl: key, buffer: Buffer.from(SITE[key]), contentType: pdf ? "application/pdf" : "text/html", validators: { lastModified: pdf ? "Wed, 15 Jan 2025 10:00:00 GMT" : null } };
@@ -114,7 +114,8 @@ const run = (input, req = null) => runAsRouteCall(() => K.runPolicyFinder(input,
   const out = await run({ url: `${H}/`, topics: "lodging", asOf: "2026-12-10" });
   const byUrl = Object.fromEntries(out.pagesFound.map((p) => [p.url, p]));
   ok(!reads.some((u) => /other\.example|\/login|book\.engine/.test(u)), `discovery stays on the site: no other domain, no sign-in, no unlisted booking host (${reads.join(" ")})`);
-  ok(reads.filter((u) => /\/faq/.test(u)).length === 1, "a link and a sitemap entry for one page are one read");
+  ok(reads.filter((u) => /\/faq\/?$/.test(u)).length === 1, "a link and a sitemap entry for one page are one read");
+  ok(out.pagesFound.filter((p) => p.url === `${H}/faq/`).length === 1 && out.summary.duplicatesNotCharged === 1 && out.pricing.pagesRead === out.pagesFound.length, `a second address that lands on a page already read is not a second page, and is not charged (${JSON.stringify(out.summary)})`);
   ok(out.notReached.some((n) => n.url === `${H}/terms/` && n.reason === "robots_disallowed"), `robots.txt refusal is in notReached (${JSON.stringify(out.notReached)})`);
   const pol = byUrl[`${H}/policies/`];
   ok(pol?.kind === "policies" && pol.status === "current" && pol.dates.updated === "2026-11-24" && pol.dates.modified === "2026-11-24" && pol.dates.published === "2021-08-21" && pol.dates.lastmod === "2026-11-24", `the policies page with every date signal (${JSON.stringify(pol)})`);
