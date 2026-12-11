@@ -258,6 +258,12 @@ try {
   // ---- boot 3: a fresh instance warm-starts from the rows, in pages ------------
   process.env.INDEX_WARM_START_BATCH = "1"; // one row per page, so the in-progress flag is observable across turns
   const m3 = await import("../src/x402-index.js?boot=3");
+  // A row of an origin on the removed list, stored between A and C: the warm
+  // start passes it by (the cache refuses to hold it) and goes on to C, where
+  // it once threw on the missing entry and never finished.
+  const GONE = "https://seller-bb.example";
+  ok(m3.removeOrigin(GONE, { note: "test" })?.removed === true, "the fresh instance holds a removal");
+  await sdb.records.put(COLLECTION, GONE, entry("/gone"));
   let sawTrue = false, done = false;
   const p = m3.warmStartIndexFromStateDb().then((n) => { done = true; return n; });
   (function sample() { if (done) return; if (m3.indexWarmStartInProgress()) sawTrue = true; setImmediate(sample); })();
@@ -267,6 +273,7 @@ try {
   ok(m3.indexWarmStartInProgress() === false, "indexWarmStartInProgress() is false after the last page");
   const s3 = m3.indexSnapshot(snapArgs).sellers.map((s) => s.origin);
   ok(has(s3, A) && has(s3, C) && !has(s3, B), "the fresh instance serves A and C and not the deleted B");
+  ok(!has(s3, GONE) && !m3._cacheForTests().has(GONE), "the removed origin's stored row is not served");
   ok((await sdb.stateStoresReady()) === "ready", "no store is left pending");
 } finally {
   await sdb.__dropStateSchema();

@@ -12051,6 +12051,12 @@ async function prewarmContractsSliced(origin, tick) {
 }
 function foldWarmEntry(origin, v) {
   if (typeof origin !== "string" || !origin || cache.has(origin) || !v || typeof v !== "object") return false;
+  // A row of an origin removed at the owner's request is not folded or seeded:
+  // the cache would drop it on the store (IndexCache.set), and the warm start
+  // went on to hash an entry that was not there, so every boot's warm start
+  // threw on the first such row and the index served without its stored
+  // sellers. Its row is left for the persist to delete.
+  if (isRemovedOrigin(origin)) return false;
   // A stored tool's Bazaar quality is read in the shape the fold writes now
   // (a zero payer figure without the measured marker is unknown).
   const tools = Array.isArray(v.tools) ? v.tools.map((t) => (t && typeof t === "object" && t.quality && typeof t.quality === "object" ? { ...t, quality: qualityFromStored(t.quality) } : t)) : v.tools;
