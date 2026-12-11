@@ -288,7 +288,9 @@ export function parkingPassesOf(statements) {
     const count = numberOf(m[1]);
     if (!Number.isInteger(count) || count < 0 || count > 20) continue;
     // The unit the count is for: the words before it ("Two bedroom units: 2 passes"), or after "per"/"for".
-    const before = s.slice(0, m.index).replace(/[\s:,\-\u2013\u2014]+$/, "").replace(/^.*[.!?]\s+/, "").replace(/^parking(?: passes)?\s*:\s*/i, "").replace(/\s+(?:receive|receives|get|gets|include|includes|have|has|are allowed|is allowed|allowed)$/i, "").trim();
+    // Read from the 200 characters before the count (a unit's words sit next
+    // to it): the trailing patterns below stay linear on a long statement.
+    const before = s.slice(Math.max(0, m.index - 200), m.index).replace(/[\s:,\-\u2013\u2014]+$/, "").replace(/^.*[.!?]\s+/, "").replace(/^parking(?: passes)?\s*:\s*/i, "").replace(/\s+(?:receive|receives|get|gets|include|includes|have|has|are allowed|is allowed|allowed)$/i, "").trim();
     const after = /^\s*(?:per|for|with|in)\s+(?:each\s+|every\s+|a\s+|an\s+)?([^.,;]{1,60})/i.exec(s.slice(m.index + m[0].length));
     const unit = (after ? after[1] : before).trim().slice(0, 80);
     out.push({ count, ...(unit && TYPE.test(unit) ? { unit } : {}), quote: around(s, m.index) });
