@@ -34,12 +34,15 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
 {
   const d = parseLoadInputs({});
   ok(d.count === 10_000 && d.maxUsd === 25 && d.perSecond === 2 && d.maxMicros === 25_000_000, "defaults: 10000 calls, $25 cap, 2 a second");
-  ok(LOAD_DEFAULTS.maxUsd === 25 && HARD_MAX_USD === 30, "the hard cap is 30");
+  ok(LOAD_DEFAULTS.maxUsd === 25 && HARD_MAX_USD === 40, "the hard cap is 40");
   ok(!parseLoadInputs({ LOAD_MAX_USD: "30" }).error, "control: max_usd 30 is accepted");
-  ok(/hard cap/.test(parseLoadInputs({ LOAD_MAX_USD: "30.01" }).error || ""), "max_usd above 30 is refused");
+  ok(/hard cap/.test(parseLoadInputs({ LOAD_MAX_USD: "40.01" }).error || ""), "max_usd above 40 is refused");
   ok(parseLoadInputs({ LOAD_MAX_USD: "abc" }).error && parseLoadInputs({ LOAD_MAX_USD: "0" }).error && parseLoadInputs({ LOAD_MAX_USD: "-1" }).error, "a max_usd that is not a positive number is refused");
-  ok(parseLoadInputs({ LOAD_COUNT: "0" }).error && parseLoadInputs({ LOAD_COUNT: "10001" }).error && parseLoadInputs({ LOAD_COUNT: "1.5" }).error, "a count outside 1..10000 or not whole is refused");
-  ok(parseLoadInputs({ LOAD_PER_SECOND: "6" }).error && parseLoadInputs({ LOAD_PER_SECOND: "0" }).error && !parseLoadInputs({ LOAD_PER_SECOND: "5" }).error, "per_second is held above 0 and at most 5");
+  ok(parseLoadInputs({ LOAD_COUNT: "0" }).error && parseLoadInputs({ LOAD_COUNT: "30001", LOAD_PER_SECOND: "20" }).error && parseLoadInputs({ LOAD_COUNT: "1.5" }).error, "a count outside 1..30000 or not whole is refused");
+  ok(/fit 100 minutes/.test(parseLoadInputs({ LOAD_COUNT: "12001", LOAD_PER_SECOND: "2" }).error || "") && !parseLoadInputs({ LOAD_COUNT: "12000", LOAD_PER_SECOND: "2" }).error && !parseLoadInputs({ LOAD_COUNT: "24000", LOAD_PER_SECOND: "20" }).error, "a run planned past 100 minutes is refused; a 20-minute step at 20 a second is not");
+  ok(parseLoadInputs({ LOAD_PER_SECOND: "21" }).error && parseLoadInputs({ LOAD_PER_SECOND: "0" }).error && !parseLoadInputs({ LOAD_PER_SECOND: "20" }).error, "per_second is held above 0 and at most 20");
+  ok(/base only/.test(parseLoadInputs({ LOAD_PER_SECOND: "6", LOAD_NETWORK: "solana" }).error || "") && /base only/.test(parseLoadInputs({ LOAD_PER_SECOND: "6", LOAD_NETWORK: "both" }).error || "") && !parseLoadInputs({ LOAD_PER_SECOND: "5", LOAD_NETWORK: "solana" }).error, "above 5 a second is Base only");
+  ok(parseLoadInputs({}).maxP95Ms === 3000 && parseLoadInputs({ LOAD_MAX_P95_MS: "499" }).error && parseLoadInputs({ LOAD_MAX_P95_MS: "1.5" }).error && parseLoadInputs({ LOAD_MAX_P95_MS: "2000" }).maxP95Ms === 2000, "max_p95_ms defaults to 3000 and is held to 500..60000");
   // The network input.
   ok(d.network === "base" && JSON.stringify(d.networks) === JSON.stringify([BASE]) && parseLoadInputs({ LOAD_NETWORK: "" }).network === "base", "control: no network input pays on Base only");
   ok(JSON.stringify(parseLoadInputs({ LOAD_NETWORK: "solana" }).networks) === JSON.stringify([SOLANA]) && JSON.stringify(parseLoadInputs({ LOAD_NETWORK: " Both " }).networks) === JSON.stringify([BASE, SOLANA]), "network solana pays on Solana only, both on Base then Solana");
@@ -126,6 +129,14 @@ const paid = (status = 200) => async (tool, cap) => ({ status, settled: status =
   const turns = async () => (++reads >= 3 ? "gateway-status: toolFailures.status reads failing" : null);
   const sick = await runLoad({ tools, count: 1000, maxMicros: 1_000_000, perSecond: 2, callOnce: paid(), readHealth: turns, ...fast });
   ok(sick.stopReason === "gateway-status: toolFailures.status reads failing" && sick.started === 400 && reads === 4 && exitCodeOf(sick.stopReason) === 1, `health is read before the start and every 200 calls, and a bad read that stays bad on its re-read stops the run (started ${sick.started}, reads ${reads})`);
+  {
+    let k = 0;
+    const slowing = async () => ({ status: 200, settled: true, signedMicros: 1000, latencyMs: ++k > 300 ? 4000 : 800 });
+    const slow = await runLoad({ tools, count: 2000, maxMicros: 1_000_000_000, perSecond: 20, concurrency: 1, maxP95Ms: 3000, callOnce: slowing, readHealth: async () => null, ...fast });
+    ok(/^p95 latency 4000 ms over 3000 ms/.test(slow.stopReason) && slow.completed > 300 && slow.completed <= 320 && exitCodeOf(slow.stopReason) === 1, `a rolling p95 over max_p95_ms stops the run near where calls slowed (${slow.stopReason}, completed ${slow.completed})`);
+    const steady = await runLoad({ tools, count: 2000, maxMicros: 1_000_000_000, perSecond: 20, concurrency: 1, maxP95Ms: 3000, callOnce: async () => ({ status: 200, settled: true, signedMicros: 1000, latencyMs: 2900 }), readHealth: async () => null, ...fast });
+    ok(steady.stopReason === "completed" && steady.completed === 2000, "control: a p95 under max_p95_ms runs to its count");
+  }
   let reads2 = 0;
   const blip = async () => (++reads2 === 3 ? "gateway-status: xSearchAuthors.status reads unknown" : null);
   const once = await runLoad({ tools, count: 600, maxMicros: 1_000_000_000, perSecond: 2, callOnce: paid(), readHealth: blip, ...fast });
@@ -324,8 +335,8 @@ async function stubRun(env, opts = {}) {
   ok(sick.code === 1 && sick.signed.length === 0 && /stop reason: health before start: gateway-status: toolFailures.status reads failing/.test(sick.out), "an unhealthy production makes no paid call");
   const noSecret = await stubRun({ LOAD_COUNT: "4", POW_SECRET: "" });
   ok(noSecret.code === 2 && noSecret.signed.length === 0, "without POW_SECRET nothing is paid");
-  const tooMuch = await stubRun({ LOAD_MAX_USD: "31" });
-  ok(tooMuch.code === 2 && tooMuch.signed.length === 0 && tooMuch.requests.length === 0, "max_usd above 30 is refused before any request");
+  const tooMuch = await stubRun({ LOAD_MAX_USD: "41" });
+  ok(tooMuch.code === 2 && tooMuch.signed.length === 0 && tooMuch.requests.length === 0, "max_usd above 40 is refused before any request");
   // Base mode: every signature is on Base to the published Base address, though hash also offers Solana.
   ok(capped.signed.every(([, , n, to]) => n === BASE && to === BASE_PAYTO) && /network base: calls \d+, settled \d+, refused 0, failed 0/.test(capped.out) && !/network solana/.test(capped.out), "control: base mode pays only on Base and logs Base counts only");
   const noManifest = await stubRun({ LOAD_COUNT: "4", LOAD_MAX_USD: "1" }, { manifest: null });

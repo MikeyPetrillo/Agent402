@@ -28,11 +28,14 @@ on:
         description: "Paid calls to make (1 to 10000)."
         default: "10000"
       max_usd:
-        description: "Hard cap for the whole run in USD; refused above 30."
+        description: "Hard cap for the whole run in USD; refused above 40."
         default: "25"
       per_second:
-        description: "Calls started per second (above 0, at most 5)."
+        description: "Calls started per second (above 0, at most 20; above 5 on base only)."
         default: "2"
+      max_p95_ms:
+        description: "Stop when the p95 of the last 200 calls is over this many ms (500 to 60000)."
+        default: "3000"
       network:
         description: "The chain the calls pay on: base, solana, or both (alternating)."
         type: choice
@@ -95,6 +98,7 @@ jobs:
           LOAD_COUNT: ${{ inputs.count }}
           LOAD_MAX_USD: ${{ inputs.max_usd }}
           LOAD_PER_SECOND: ${{ inputs.per_second }}
+          LOAD_MAX_P95_MS: ${{ inputs.max_p95_ms }}
           LOAD_SUMMARY_FILE: ${{ runner.temp }}/load-run-summary.json
         run: |
           [ -n "$BURNER_KEY" ] && echo "::add-mask::$BURNER_KEY"

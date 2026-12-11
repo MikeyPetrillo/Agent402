@@ -63,11 +63,19 @@ import { WORD_KEYS, NON_WORD_FIELDS } from "../src/gateway-status-legend.js";
 
 export const LOAD_DEFAULTS = Object.freeze({ count: 10_000, maxUsd: 25, perSecond: 2 });
 /** The most one run may be asked to spend; a larger max_usd is refused. */
-export const HARD_MAX_USD = 30;
-/** The most calls one run makes (10,000 at 2 a second fits the job's timeout). */
-export const MAX_COUNT = 10_000;
-/** The fastest start rate a run may ask for. */
-export const MAX_PER_SECOND = 5;
+export const HARD_MAX_USD = 40;
+/** The most calls one run makes; count / per_second must also fit RUN_SECONDS_MAX. */
+export const MAX_COUNT = 30_000;
+/** The longest a run may be planned to last (the job step's 110-minute timeout, less margin). */
+export const RUN_SECONDS_MAX = 100 * 60;
+/** The fastest start rate a run may ask for, and the fastest on a network other than Base. */
+export const MAX_PER_SECOND = 20;
+export const MAX_PER_SECOND_NON_BASE = 5;
+/** A run stops when the p95 of its last LATENCY_WINDOW calls goes over max_p95_ms (default below). */
+export const LATENCY_WINDOW = 200;
+export const DEFAULT_MAX_P95_MS = 3_000;
+/** The most calls in flight at once. */
+export const MAX_CONCURRENCY = 64;
 /** The dearest tool in the load set. */
 export const LOAD_MAX_PRICE_USD = 0.005;
 export const HEALTH_EVERY = 200;
@@ -97,7 +105,11 @@ export function parseLoadInputs(env = process.env) {
   if (!(maxUsd > 0)) return { error: "max_usd must be a positive number" };
   if (maxUsd > HARD_MAX_USD) return { error: `max_usd is over the hard cap of ${HARD_MAX_USD}; refused` };
   if (!(perSecond > 0) || perSecond > MAX_PER_SECOND) return { error: `per_second must be above 0 and at most ${MAX_PER_SECOND}` };
-  return { count, maxUsd, perSecond, maxMicros: usdMicros(maxUsd), network, networks: [...NETWORK_CHOICES[network]] };
+  if (network !== "base" && perSecond > MAX_PER_SECOND_NON_BASE) return { error: `per_second above ${MAX_PER_SECOND_NON_BASE} is for network base only` };
+  if (count / perSecond > RUN_SECONDS_MAX) return { error: `count / per_second must fit ${RUN_SECONDS_MAX / 60} minutes` };
+  const maxP95Ms = positive(env.LOAD_MAX_P95_MS, DEFAULT_MAX_P95_MS);
+  if (!Number.isInteger(maxP95Ms) || maxP95Ms < 500 || maxP95Ms > 60_000) return { error: "max_p95_ms must be a whole number from 500 to 60000" };
+  return { count, maxUsd, perSecond, maxP95Ms, maxMicros: usdMicros(maxUsd), network, networks: [...NETWORK_CHOICES[network]] };
 }
 
 /** A fixed list price in micro-USD ("$0.002" -> 2000), or 0 when the price is not a plain figure. */
@@ -318,7 +330,7 @@ export function percentile(sorted, p) {
 export async function runLoad({
   tools, count, maxMicros, perSecond, callOnce, readHealth,
   networks = [BASE], toolsByNetwork = null,
-  concurrency = Math.min(16, Math.max(2, Math.ceil(perSecond * 4))),
+  concurrency = Math.min(MAX_CONCURRENCY, Math.max(2, Math.ceil(perSecond * 4))), maxP95Ms = Infinity,
   healthEvery = HEALTH_EVERY, maxConsecutiveFailures = MAX_CONSECUTIVE_FAILURES,
   random = Math.random, now = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
   onProgress = null, healthRecheckMs = 5_000,
@@ -338,6 +350,7 @@ export async function runLoad({
     if (!Array.isArray(pool) || !pool.length) { stop(networks.length > 1 ? `empty tool set on ${networkLabel(n)}` : "empty tool set"); return finish(); }
   }
 
+  const recent = [];
   const first = await readHealth();
   if (first) stop(`health before start: ${first}`);
   const t0 = now();
@@ -386,7 +399,15 @@ export async function runLoad({
       if (r?.status === 200 && r?.settled === true) nc.settled++;
       else if (r?.status === 402) nc.refused++;
       else if (r?.status !== 200) nc.failed++;
-      if (Number.isFinite(r?.latencyMs)) s.latencies.push(r.latencyMs);
+      if (Number.isFinite(r?.latencyMs)) {
+        s.latencies.push(r.latencyMs);
+        recent.push(r.latencyMs);
+        if (recent.length > LATENCY_WINDOW) recent.shift();
+        if (recent.length === LATENCY_WINDOW && !s.stopReason) {
+          const p95 = percentile([...recent].sort((a, b) => a - b), 95);
+          if (p95 > maxP95Ms) stop(`p95 latency ${p95} ms over ${maxP95Ms} ms (last ${LATENCY_WINDOW} calls)`);
+        }
+      }
       s.completed++;
       if (r?.status === 200) s.consecutiveFailures = 0;
       else if (++s.consecutiveFailures >= maxConsecutiveFailures) stop(`${maxConsecutiveFailures} failures in a row`);
@@ -537,7 +558,7 @@ export async function main(env = process.env) {
 
   const startedAt = new Date().toISOString();
   const out = await runLoad({
-    tools, toolsByNetwork, networks, count: inputs.count, maxMicros: inputs.maxMicros, perSecond: inputs.perSecond, callOnce, readHealth,
+    tools, toolsByNetwork, networks, count: inputs.count, maxMicros: inputs.maxMicros, perSecond: inputs.perSecond, maxP95Ms: inputs.maxP95Ms, callOnce, readHealth,
     onProgress: (s) => console.log(`progress: ${s.completed} done, by class ${JSON.stringify(s.byClass)}, settled ${s.settled}`),
   });
   const spent = microsToUsd(out.settledMicros);
@@ -553,7 +574,7 @@ export async function main(env = process.env) {
   const file = String(env.LOAD_SUMMARY_FILE || "").trim();
   if (file) {
     const summary = {
-      startedAt, endedAt: new Date().toISOString(), inputs: { count: inputs.count, perSecond: inputs.perSecond, network: inputs.network },
+      startedAt, endedAt: new Date().toISOString(), inputs: { count: inputs.count, perSecond: inputs.perSecond, maxP95Ms: inputs.maxP95Ms, network: inputs.network },
       toolCount: tools.length, stopReason: out.stopReason, started: out.started, completed: out.completed, settled: out.settled,
       byClass: out.byClass, transportCauses: out.transportCauses, byNetwork: out.byNetwork, skippedNoSolanaAccept, byTool: out.byTool, p50Ms: out.p50Ms, p95Ms: out.p95Ms,
       spentUsd: spent, signedUsd: microsToUsd(out.signedMicros), maxUsd: inputs.maxUsd,
