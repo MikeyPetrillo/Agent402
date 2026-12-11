@@ -14,7 +14,7 @@
 //
 //   node scripts/test-policy-alerts.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports
-import { mkdtempSync, rmSync, readFileSync, statSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync, statSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createJsonDocument } from "../src/json-document.js";
@@ -143,7 +143,12 @@ try {
     ok(WALLET_ONLY_SLUGS.has(def.slug) && !FREE_TIER_SLUGS.has(def.slug) && hasLastingEffect(def.slug), "wallet-only and a lasting effect");
     const r = rig();
     const out = await r.pa.register({ ...def.discovery.input }, { registrant: "payer:doc" });
-    ok(out.registered === false && out.delivers === false && r.reads.length === 0, "the published example is a documentation host: nothing read, stored or sent");
+    ok(out.registered === false && out.delivers === false && r.reads.length === 1 && out.watching?.resortFee?.amount === "$20" && r.sent.length === 0 && !existsSync(r.file), `the published example is a documentation host: the site is read for what it watches, nothing stored or sent (${r.reads.length} read)`);
+    // A site with nothing readable refuses the example too (src/tools/source-field.js's rule): uncharged.
+    r.blocked = true;
+    let e = null; try { await r.pa.register({ ...def.discovery.input }, { registrant: "payer:doc" }); } catch (x) { e = x; }
+    ok(e?.statusCode >= 400 && e.statusCode < 600, `a documentation-host alert over a site with no readable page is refused (${e?.statusCode})`);
+    r.blocked = false;
   }
 } finally {
   rmSync(dir, { recursive: true, force: true });

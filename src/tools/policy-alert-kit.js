@@ -29,7 +29,8 @@ export const POLICY_ALERT_TOOLS = [
     aliases: ["policy-change-alert", "policy-monitor", "terms-change-alert"],
     discovery: {
       bodyType: "json",
-      // A documentation host as the receiver: answered in full, nothing read, stored or sent.
+      // A documentation host as the receiver: the site is read for the values
+      // watched and the answer is given in full; nothing is stored or sent.
       input: { site: "https://agent402.tools/terms", topics: ["refunds", "terms"], url: "https://example.com/" },
       inputSchema: {
         properties: {

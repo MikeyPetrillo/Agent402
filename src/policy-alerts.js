@@ -69,6 +69,7 @@ const kindOf = ({ read }) => Object.freeze({
   event: EVENT_POLICY_CHANGED, unsubscribePath: POLICY_ALERT_CANCEL_PATH, renews: false, once: false,
   lifeMs: () => POLICY_ALERT_DAYS * DAY_MS, hardMax: policyAlertsMax,
   fields: parsePolicyAlert,
+  prepareOnDocHost: true,
   prepare: async ({ site, topics, maxPages }) => {
     const out = await read({ url: site, topics: topics ?? undefined, maxPages });
     return { base: valuesOf(out.current), pages: out.pagesFound.map((p) => p.url).slice(0, MAX_PAGES) };
