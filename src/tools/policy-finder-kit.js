@@ -661,21 +661,26 @@ export const POLICY_FINDER_TOOL = {
       required: ["url"],
     },
     output: {
+      // The tool's real answer to the example above (read 2026-12-11), as a
+      // paid upto call reports its pricing.
       example: {
         url: "https://agent402.tools/",
         site: "agent402.tools",
         asOf: "2026-12-11",
-        pagesFound: [{ url: "https://agent402.tools/terms", title: "Terms of Service", kind: "terms", status: "current", pageStatus: "ok", dates: { effective: null, updated: "2026-12-10", modified: null, published: null, lastmod: null, httpLastModified: "2026-12-10", inUrl: null } }],
-        current: { refunds: { value: { window: "7 days" }, state: "posted", quote: "An owed refund is reviewed within 7 days.", url: "https://agent402.tools/terms", effectiveFrom: null, effectiveTo: null }, governingLaw: { value: { law: "North Carolina" }, state: "posted", quote: "These terms are governed by the laws of the State of North Carolina and applicable U.S.", url: "https://agent402.tools/terms", effectiveFrom: null, effectiveTo: null }, arbitration: { value: null, state: "not_posted", quote: null, url: null } },
+        topics: {"fields": ["refunds", "refundOnCancel", "privacyContact", "dataSale", "governingLaw", "arbitration"]},
+        pagesFound: [{"url": "https://agent402.tools/terms", "title": "Terms of Service - Agent402", "kind": "terms", "status": "current", "pageStatus": "ok", "dates": {"effective": null, "updated": "2026-12-10", "modified": null, "published": null, "lastmod": null, "httpLastModified": "2026-12-10", "inUrl": null}}, {"url": "https://agent402.tools/privacy", "title": "Privacy - Agent402", "kind": "privacy", "status": "current", "pageStatus": "ok", "dates": {"effective": null, "updated": "2026-12-11", "modified": null, "published": null, "lastmod": null, "httpLastModified": "2026-12-11", "inUrl": null}}],
+        current: {"refunds": {"value": {"window": "7 days"}, "state": "posted", "quote": "An owed refund is reviewed within 7 days.", "url": "https://agent402.tools/terms", "effectiveFrom": null, "effectiveTo": null}, "refundOnCancel": {"value": null, "state": "not_posted", "quote": null, "url": null}, "privacyContact": {"value": {"email": "help@agent402.tools"}, "state": "posted", "quote": "In the EEA, the UK and Switzerland you can ask for access, correction or erasure at help@agent402.tools; we answer within one month.", "url": "https://agent402.tools/privacy", "effectiveFrom": null, "effectiveTo": null}, "dataSale": {"value": {"sold": false}, "state": "posted", "quote": "We do not sell payer data.", "url": "https://agent402.tools/terms", "effectiveFrom": null, "effectiveTo": null}, "governingLaw": {"value": {"law": "North Carolina"}, "state": "posted", "quote": "These terms are governed by the laws of the State of North Carolina and applicable U.S.", "url": "https://agent402.tools/terms", "effectiveFrom": null, "effectiveTo": null}, "arbitration": {"value": null, "state": "not_posted", "quote": null, "url": null}},
         upcoming: [],
         superseded: [],
         conflicts: [],
         notices: [],
         notReached: [],
-        summary: { pagesRead: 2, pagesNotReached: 0, fieldsPosted: 2, fieldsAsked: 6, conflicts: 0 },
+        summary: {"pagesRead": 2, "pagesNotReached": 0, "fieldsPosted": 4, "fieldsAsked": 6, "conflicts": 0},
         pricing: { perPageUsd: POLICY_PAGE_USD, pagesQuoted: 2, quotedUsd: usd6(2 * POLICY_PAGE_USD), pagesRead: 2, chargedUsd: usd6(2 * POLICY_PAGE_USD), payment: "upto", rule: PRICING_RULE },
-        partial: { returned: 2, matched: 2, complete: true, truncated: false },
+        partial: {"returned": 2, "matched": 2, "complete": true, "truncated": false},
         method: "deterministic",
+        elapsedMs: 341,
+
         untrustedContent: true,
       },
     },

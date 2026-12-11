@@ -318,7 +318,7 @@ const F = {
   lateReturnFee: { kw: /\blate return|\breturned late\b|\blate fee/i, get: (s, at) => { const a = moneyNear(s, at); return a ? { amount: a } : null; } },
   // The address a site names for privacy, or for a request to see or erase
   // one's data ("send access or deletion requests to ...").
-  privacyContact: { kw: /\bprivacy\b|\b(?:access|erasure|deletion|delete|correction)\b[^.]{0,60}\brequests?\b|\brequests?\b[^.]{0,40}\b(?:access|eras(?:e|ure)|delet(?:e|ion))\b/i, get: (s) => { const e = EMAIL_RE.exec(s); return e ? { email: e[0] } : null; } },
+  privacyContact: { kw: /\bprivacy\b|\b(?:access|erasure|deletion|delete|correction)\b[^.]{0,60}\brequests?\b|\b(?:requests?|ask(?:s|ing)?)\b[^.]{0,40}\b(?:access|eras(?:e|ure)|delet(?:e|ion))\b/i, get: (s) => { const e = EMAIL_RE.exec(s); return e ? { email: e[0] } : null; } },
   // "We do not sell personal data", "we never rent or sell customer
   // information", "Agent402 does not sell the data it keeps".
   dataSale: { kw: /\bsell(?:s|ing)?\b|\bsale of (?:your )?personal/i, get: (s) => {
