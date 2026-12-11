@@ -161,7 +161,7 @@ const run = (input, req = null, opts = {}) => runAsRouteCall(() => K.runPolicyFi
   robotsDeny = new Set();
   reads.length = 0;
   const out = await run({ url: `${H}/`, pages: [`${H}/policies/`, `${H}/faq/`, "https://book.engine.example/policies"], allowHosts: ["book.engine.example"], topics: ["cancellation", "checkin", "fees"] });
-  ok(reads.includes("https://book.engine.example/policies") && out.notReached.length === 0, "allowHosts lets the booking host be read");
+  ok(reads.some((u) => u === "https://book.engine.example/policies") && out.notReached.length === 0, "allowHosts lets the booking host be read");
   ok(out.current.cancellation.value?.window === "72 hours", `cancellation read from the booking host (${JSON.stringify(out.current.cancellation)})`);
   const all = await run({ url: `${H}/`, pages: [`${H}/policies/`], topics: ["lodging"] });
   ok(all.current.lateCheckoutFee.state === "not_posted" && all.current.smokingFee.state === "not_posted", "every page read and a policy page among them: a missing field is not_posted");

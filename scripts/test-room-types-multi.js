@@ -356,7 +356,7 @@ render.mapInput = realRender;
     ok(unpaid.status === 402 && (unpaid.pr?.accepts || []).every((a) => a.scheme === "upto") && unpaid.json?.paymentRefused === false, "an unpaid urls call is offered upto only too");
     // A client that cannot sign upto (agent402-mcp before UPTO_MCP_MIN_VERSION) learns from the 402 itself what to do.
     const { UPTO_MCP_MIN_VERSION } = await import("../src/tools/room-types-multi.js");
-    ok(new RegExp(`agent402-mcp package signs upto from version ${UPTO_MCP_MIN_VERSION.replace(/\./g, "\\.")}`).test(unpaid.json?.hint || "") && /Permit2/.test(unpaid.json?.hint || ""), `the unpaid 402 names the first agent402-mcp that signs upto and the one-time Permit2 approval (${unpaid.json?.hint})`);
+    ok(new RegExp(`agent402-mcp package signs upto from version ${UPTO_MCP_MIN_VERSION.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`).test(unpaid.json?.hint || "") && /Permit2/.test(unpaid.json?.hint || ""), `the unpaid 402 names the first agent402-mcp that signs upto and the one-time Permit2 approval (${unpaid.json?.hint})`);
     const mpp = await post(multi, { authorization: `Payment ${Buffer.from(JSON.stringify({ challenge: { method: "tempo", id: "x" }, payload: {} })).toString("base64url")}` });
     ok(mpp.status === 402 && mpp.json?.paymentRefused === true && !/^\s*Payment\s/i.test(mpp.www || ""), "an MPP credential on a urls call is dropped unread and no MPP challenge is offered");
     // The refusal record (src/payment-refusals.js) counts each refused paid
