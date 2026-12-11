@@ -18,7 +18,7 @@ process.env.AGENT402_MCP_REQ_PER_MIN = "1000000";
 process.env.AGENT402_MCP_REQ_PER_HOUR = "1000000";
 
 import express from "express";
-import { creditsDescription, CREDITS_PAY_WORDING } from "../src/credits-description.js";
+import { creditsDescription, CREDITS_PAY_WORDING, X402_SUBJECT } from "../src/credits-description.js";
 import { bootServer } from "./lib/boot-server.js";
 
 let pass = 0, fail = 0;
@@ -97,19 +97,37 @@ server.close();
   const srv = await bootServer({ env: { FREE_MODE: "true" }, stores: "credits-description" });
   try {
     const endpoints = (await (await fetch(`${srv.url}/api/pricing`)).json()).endpoints || [];
+    // The wallet phrases a signed-in app must never read, named, and the
+    // general pay wording, outside a sentence whose subject is x402 itself.
+    const WALLET_PHRASES = [/Pay the quote (?:over x402 )?exact/i, /an upto \(Permit2\) buyer settles/i, /per (?:call|request|image|picture) in USDC/i, /upto and credits payments cover/i, /a Tempo push payment is final/i, /except a Tempo transfer (?:you send|sent) before the call/i, /\bon x402\b/i, /\bx402 upto\b/i];
+    const sentencesOf = (t) => String(t).split(/(?<=[.!?])\s+(?=[A-Z("'`$])/);
     const left = [], changedClean = [];
     let changed = 0;
+    const out = new Map();
     for (const e of endpoints) {
-      const out = creditsDescription(e.description);
-      if (CREDITS_PAY_WORDING.test(out)) left.push(e.slug);
-      if (out !== e.description) changed++;
-      else if (CREDITS_PAY_WORDING.test(e.description)) changedClean.push(e.slug);
-      if (!CREDITS_PAY_WORDING.test(e.description) && !/one x402 payment|over x402|via x402|not charged on x402/i.test(e.description) && out !== e.description) changedClean.push(e.slug);
+      const o = creditsDescription(e.description);
+      out.set(e.slug, o);
+      const offending = sentencesOf(o).filter((x) => !X402_SUBJECT.test(x) && (CREDITS_PAY_WORDING.test(x) || WALLET_PHRASES.some((r) => r.test(x)) || /other rails keep the quote/.test(x)));
+      if (offending.length) left.push(`${e.slug}: ${offending[0].slice(0, 80)}`);
+      if (o !== e.description) changed++;
+      if (o !== e.description && !/pay|x402|USDC|MPP|EIP-?3009|EVM|\bupto\b|Tempo|Permit2|settle/i.test(e.description)) changedClean.push(e.slug);
     }
     ok(endpoints.length > 400, `the catalog is read (${endpoints.length} descriptions)`);
-    ok(left.length === 0, `no catalog description keeps pay wording after the rewrite (${left.slice(0, 8).join(", ")})`);
+    ok(left.length === 0, `no catalog description keeps a wallet phrase or pay wording after the rewrite (${left.slice(0, 6).join(" | ")})`);
     ok(changed > 50, `the rewrite reaches the descriptions that carry it (${changed})`);
     ok(changedClean.length === 0, `a description with no pay wording is unchanged (${changedClean.slice(0, 8).join(", ")})`);
+    // Sentences rewritten, never dropped: each keeps what it says about the tool.
+    const has = (slug, re) => (out.has(slug) ? re.test(out.get(slug)) : true);
+    const KEEP = [
+      ["policy-finder", /Priced per page read \([^)]*\), paid from credits; a rendered page adds/], ["policy-finder", /robots\.txt is honored/], ["policy-finder", /notReached lists each page not read and why/],
+      ["site-crawl-large", /credits are debited for the pages requested/], ["site-crawl-large", /Takes up to 3 minutes to answer[^.]*\(credits are debited only on a delivered result\)/], ["site-crawl-large", /A paid call with neither header is answered 400/],
+      ["onchain-sql", /on credits only the days read are debited/], ["multi-search", /a call where every query fails is not charged\./],
+      ["v1-chat-metered", /Credits are debited actual usage\./], ["v1-chat-metered-responses", /credits are debited actual usage/], ["image-describe", /credits cover only the images answered/],
+      ["v1-chat-nano", /\$0\.003 per call,/], ["v1-chat-grounded", /\$0\.03 per call, no API key/], ["video-join", /Credits are debited only when the joined video is answered/],
+      ["receipt-verify", /use x402-verify/], ["x402-audit", /Five Attacks on x402/], ["transfer-authorization", /transferWithAuthorization typed data/],
+    ];
+    const lost = KEEP.filter(([slug, re]) => !has(slug, re)).map(([slug, re]) => `${slug} ${re}`);
+    ok(lost.length === 0, `each named sentence is kept, rewritten for credits (${lost.join(" | ") || "all kept"})`);
   } finally { await srv.stop(); }
 }
 
