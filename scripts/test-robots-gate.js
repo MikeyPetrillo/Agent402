@@ -54,6 +54,8 @@ async function verdict(robots, url, opts) {
   const fields = toolErrorFields(v.err);
   ok(fields.reason === "robots_disallowed" && fields.rule === "Disallow: /private" && fields.robotsTxt === "https://a.example/robots.txt" && fields.hint === "robots-disallowed", `the answer carries reason, rule, robotsTxt and hint (${JSON.stringify(fields)})`);
   ok(typeof fields.fix === "string" && fields.fix.includes(FETCH_TOKEN), "the answer says what helps");
+  const { stableErrorCode } = await import("../src/stable-error-code.js");
+  ok(fields.pageStatus === "blocked" && fields.blockedReason === "robots_txt" && stableErrorCode(v.err.statusCode, fields) === "blocked", `the refusal reads pageStatus blocked, blockedReason robots_txt: errorCode blocked, never invalid_input (${fields.pageStatus} ${fields.blockedReason} ${stableErrorCode(v.err.statusCode, fields)})`);
   ok(REFUSAL_REASONS.includes("robots_disallowed") && refusalReason(v.err.message, 403, v.err) === "robots_disallowed" && refusalReason(v.err.message, 403) === "robots_disallowed", "the refusal classifies as robots_disallowed, with or without the error");
   ok((await verdict("User-agent: Agent402-Fetch\nDisallow: /private\n", "https://a.example/public")).allowed, "a path the rule does not cover is allowed");
 }
@@ -275,7 +277,7 @@ try {
       let e = null;
       try { await runAsRouteCall(() => tool.handler(input, null)); } catch (x) { e = x; }
       const fields = e ? toolErrorFields(e) : {};
-      ok(e?.statusCode === 403 && fields.reason === "robots_disallowed" && fields.rule === "Disallow: /", `${slug}: a disallowed picture URL answers 403 robots_disallowed (${e?.statusCode} ${fields.reason || String(e?.message).slice(0, 80)})`);
+      ok(e?.statusCode === 403 && fields.reason === "robots_disallowed" && fields.rule === "Disallow: /" && fields.pageStatus === "blocked" && fields.blockedReason === "robots_txt", `${slug}: a disallowed picture URL answers 403 robots_disallowed, pageStatus blocked, robots_txt (${e?.statusCode} ${fields.reason || String(e?.message).slice(0, 80)} ${fields.pageStatus})`);
       ok(fetched.length === 0, `${slug}: neither the picture nor the model upstream is fetched (${fetched.join(", ") || "none"})`);
     }
   } finally {

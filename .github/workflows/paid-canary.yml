@@ -125,6 +125,10 @@ jobs:
           elif [ "$STATE" = "operational" ] && [ "$AGE" -lt 64800000 ]; then
             echo "a real purchase settled within 18h - skipping this redundant attempt (not a failure)"
             echo "skip=true" >> "$GITHUB_OUTPUT"
+            # The run page says why every paid leg is skipped, without the log:
+            # the intended cadence (one buy per 18 h window, six attempts a day).
+            H=$(( AGE / 3600000 ))
+            { echo "### Paid legs skipped: the intended cadence"; echo; echo "The last canary purchase settled ${H} h ago (state operational), inside the 18 h window, and no rail it measures needs a new reading, so this attempt buys nothing. The first attempt past 18 h buys."; } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
           else
             echo "no proven purchase in the last 18h - this attempt will buy"
           fi
@@ -191,9 +195,9 @@ jobs:
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           (cd services/lightning-wallet && npm ci --ignore-scripts --no-audit --no-fund)
-      - name: Pay one call over Lightning (the canary's own wallet)
+      - name: Pay one call over each Lightning wire (the canary's own wallet)
         continue-on-error: true
-        timeout-minutes: 4
+        timeout-minutes: 7
         env:
           # The leg's own payer wallet (scripts/canary-lightning-leg.js); unset
           # skips the leg. Never printed.
@@ -213,13 +217,13 @@ jobs:
           rm -f "$OUT"
           node scripts/canary-lightning-result.js unseal "$HB" || echo '{}' > "$HB"
           CODE=0
-          LIGHTNING_LEG_HEARTBEAT_FILE="$HB" LIGHTNING_LEG_RESULT_FILE="$OUT" timeout -s KILL 150 node scripts/canary-lightning-child.js || CODE=$?
+          LIGHTNING_LEG_HEARTBEAT_FILE="$HB" LIGHTNING_LEG_RESULT_FILE="$OUT" timeout -s KILL 300 node scripts/canary-lightning-child.js || CODE=$?
           rm -f "$HB"
           # A leg stopped at its deadline is a warn, as before: whether an
           # invoice was paid is not known. Any other end with no result line is
           # read by the buy job as an errored leg.
           if [ "$CODE" = "137" ] && ! grep -q '^LIGHTNING_LEG_RESULT ' "$OUT" 2>/dev/null; then
-            printf 'LIGHTNING_LEG_RESULT {"kind":"warn","detail":"the leg did not finish within 150s and was stopped (whether an invoice was paid is not known)"}\n' > "$OUT"
+            printf 'LIGHTNING_LEG_RESULT {"kind":"warn","detail":"the leg did not finish within 300s and was stopped (whether an invoice was paid is not known)"}\n' > "$OUT"
           fi
           exit 0
       - name: Hand the result to the buy job

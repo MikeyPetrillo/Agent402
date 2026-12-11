@@ -116,6 +116,15 @@ COPY worker ./worker
 # Adding a runtime dependency on another script means adding it HERE too, and
 # scripts/test-image-runtime-scripts.js fails the build if one is missing.
 COPY scripts/demo-payment.js scripts/revenue-scan-solana.js ./scripts/
+# The operator scripts a runbook runs inside the production container (each
+# says so in its header: "Runs in the production image"), so an operator shell
+# on the service runs them in place, as the node user, against the service's
+# own variables: `gosu node node scripts/card-reversal-backfill.js`. Each
+# imports only src/ (copied above) and production dependencies; a marked
+# script left out, an unmarked one copied, or an import the image lacks fails
+# scripts/test-image-runtime-scripts.js. Small files in a late layer: a
+# change to one rebuilds only the layers after it.
+COPY scripts/card-reversal-backfill.js scripts/erase-subject.js ./scripts/
 # wiki/ is the source of truth for /docs (server-rendered) and is CI-synced
 # to the GitHub wiki. Must be in the image or /docs is empty.
 COPY wiki ./wiki

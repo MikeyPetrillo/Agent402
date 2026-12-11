@@ -74,15 +74,15 @@ export function operatorPage(baseUrl, data) {
 .op-sub{color:var(--muted);margin:0 0 22px;font-size:var(--fs-md);line-height:1.55}
 .op-sub a{color:var(--accent);text-decoration:none}
 .op-sub a:hover{text-decoration:underline}
-.op-sub code{font-family:var(--font-mono);font-size:var(--fs-xs);background:var(--panel);color:var(--on-panel);padding:2px 7px;border:1px solid var(--hairline)}
+.op-sub code{font-family:var(--font-mono);font-size:var(--fs-xs);background:var(--panel);color:var(--on-panel);padding:2px 7px;border:1px solid var(--hairline);border-radius:var(--radius);}
 .op-grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));margin:0 0 22px}
-.op-stat{background:var(--panel);border:1px solid var(--hairline);padding:16px}
+.op-stat{background:var(--panel);border:1px solid var(--hairline);padding:16px;border-radius:var(--radius);}
 .op-stat .op-k{color:var(--on-panel-dim);font-family:var(--font-mono);font-size:var(--fs-2xs);text-transform:uppercase;letter-spacing:.06em}
 .op-stat .op-v{font-family:var(--font-mono);font-size:var(--fs-xl);color:var(--on-panel);margin-top:4px}
 .op-stat .op-s{color:var(--on-panel-dim);font-family:var(--font-mono);font-size:var(--fs-xs);margin-top:3px}
 .op-layout{display:grid;gap:18px;grid-template-columns:1fr 320px}
 @media(max-width:880px){.op-layout{grid-template-columns:1fr}}
-.op-panel{background:var(--panel);border:1px solid var(--hairline);overflow:hidden}
+.op-panel{background:var(--panel);border:1px solid var(--hairline);overflow:hidden;border-radius:var(--radius);}
 .op-ph{padding:12px 16px;border-bottom:1px solid var(--panel-rule);display:flex;justify-content:space-between;align-items:center}
 .op-ph h2{margin:0;font-size:var(--fs-base);color:var(--accent);font-family:var(--font-body);font-weight:700}
 .op-ph input{background:var(--ink-panel);color:var(--on-panel);border:1px solid var(--panel-rule);padding:5px 8px;font-family:var(--font-mono);font-size:var(--fs-xs)}
@@ -109,7 +109,7 @@ td a:hover{color:var(--accent)}
 .op-badge{display:inline-block;font-family:var(--font-mono);font-size:var(--fs-2xs);font-weight:600;padding:1px 6px;margin-left:6px;letter-spacing:.04em;vertical-align:middle}
 .op-badge-pow{background:rgba(124,179,224,.12);color:var(--t-cyan);border:1px solid rgba(124,179,224,.3)}
 .op-badge-wallet{background:rgba(111,174,141,.12);color:var(--ok);border:1px solid rgba(111,174,141,.3)}
-@media(max-width:600px){.op-h1{font-size:var(--fs-3xl) !important}}
+@media(max-width:600px){.op-h1{font-family:var(--font-body);font-weight:800;letter-spacing:-.02em;font-size:var(--fs-3xl) !important}}
 `;
 
   // Auth is the /__operator session cookie (set by the POST login form),

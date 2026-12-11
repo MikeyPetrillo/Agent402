@@ -312,7 +312,8 @@ for (const kw of ["$ref", "allOf", "oneOf", "not"]) {
   IX._resetFlatCacheForTest();
   // The store queued the seller's sliced prewarm (a large seller's rows are
   // screened off the request turn); the first request comes after it.
-  ok(await withLoopWatch(() => IX.servePrewarmIdle()) < 20, "the prewarm screens the seller's rows in slices: no turn of it holds the loop 20 ms");
+  const prewarmTurn = await withLoopWatch(() => IX.servePrewarmIdle());
+  ok(prewarmTurn < 20, `the prewarm screens the seller's rows in slices: no turn of it holds the loop 20 ms (longest ${Number(prewarmTurn).toFixed(1)} ms)`);
   const built = lookups();
   ok(built.firstScreens === 0, `the first lookup of a stored large seller runs no listing, label or category screen on the request turn: every verdict was taken by the prewarm (ran ${built.firstScreens})`);
   ok(built.names === MAX_NAMES_PER_CONTRACT && built.best < 20 && built.first < 20, `a 500-operation x 96-name seller lookup holds the loop under 20 ms (first ${built.first.toFixed(1)} ms, fastest ${built.best.toFixed(1)} ms; ${built.names} names served per row, the cap)`);

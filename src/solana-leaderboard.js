@@ -41,6 +41,7 @@
 // from the newest saved cursors (its own or the other container's), and a read
 // that fails the same way scan after scan is skipped visibly instead of
 // holding that payTo's history open forever.
+import { runHeavy, heavyCheckpoint } from "./heavy-turns.js";
 import { createDocumentCache } from "./json-document.js";
 import { trackStoreReady, leased, leaseStillHeld } from "./state-db.js";
 // Each store is one JSON document: on the volume, or in the state database
@@ -356,6 +357,10 @@ export async function scanSolanaSellers(payTos, { readFn, concurrency = CONCURRE
       // payTo: a scan past its bound stops here, every row read so far has
       // moved its cursor, and the caller keeps the published board.
       if (signal?.aborted) { if (cursor < list.length) aborted = true; return; }
+      // A yield point: a persist, an export or another scan waiting gets the
+      // turn first (src/heavy-turns.js; a no-op outside a heavy run).
+      if (cursor < list.length) await heavyCheckpoint({ signal });
+      if (signal?.aborted) { if (cursor < list.length) aborted = true; return; }
       const entry = list[cursor++];
       if (!entry) return;
       const [payTo, origins] = entry;
@@ -401,7 +406,8 @@ export async function scanSolanaSellers(payTos, { readFn, concurrency = CONCURRE
     }
   };
   await Promise.all(Array.from({ length: Math.max(1, concurrency) }, worker));
-  if (aborted) return { aborted: true, read: rows.length, of: list.length, durationMs: Date.now() - started, rpcCalls, txReads };
+  // A cut scan hands back the rows it finished, so the pass they belong to keeps them.
+  if (aborted) return { aborted: true, read: rows.length, of: list.length, rows, durationMs: Date.now() - started, rpcCalls, txReads };
   return { at: Date.now(), rows, scanned: list.length, candidates, scanCap: maxPayTos, errors, heldForBudget: held, windowHours, durationMs: Date.now() - started, warm: false, rpcCalls, txReads };
 }
 
@@ -602,6 +608,7 @@ export function loadPersistedSolanaLeaderboard(file = SOLANA_LB_CACHE_FILE) {
 export function __setSolanaLeaderboardForTest(snap) { current = { ...current, ...snap }; }
 export function __resetSolanaLeaderboardForTest() { current = emptyBoard(); inFlight = null; inFlightRun = null; cutLeasedRun = null; }
 export function _stateForTest() { return current.state; }
+export function _passForTest() { return current.pass ?? null; }
 
 // THE RUN'S LIMIT. The scan's lease is taken for SOLANA_LB_LEASE_TTL_MS and
 // renewed while the scan runs, so nothing ended a run that never finished: one
@@ -613,6 +620,26 @@ export function _stateForTest() { return current.state; }
 // scans keep their state across scans.
 export const SOLANA_LB_LEASE_TTL_MS = 30 * 60_000;
 export const SOLANA_LB_RUN_MAX_MS = SOLANA_LB_LEASE_TTL_MS;
+// A PASS SPANS RUNS. With one read at a time on the paced public lane, a pass
+// over every payTo outgrew the run limit (2026-12-11: 815 payTos, every run
+// cut after about 660): each cut run published nothing, so the board's
+// snapshot stayed older than its slot and every boot (and its second pass)
+// started again from the first payTo, re-reading the same 660 and never
+// reaching the rest. A cut run now keeps the rows it finished in the open pass
+// (`current.pass`, saved with the cursors); the next run reads only the payTos
+// the pass has not read and publishes the whole board once none is left. A
+// run cut at its limit with payTos left asks for a continuation after
+// SOLANA_LB_CONTINUE_AFTER_MS (src/board-refresh-slots.js), so a pass ends
+// within the slot instead of at the next one. A pass older than
+// SOLANA_LB_PASS_MAX_AGE_MS is dropped and a new one starts.
+export const SOLANA_LB_PASS_MAX_AGE_MS = 12 * 3_600_000;
+export const SOLANA_LB_CONTINUE_AFTER_MS = 30 * 60_000;
+/** The open pass's rows by payTo, or null when there is none to resume. */
+function openPassRows(now = Date.now()) {
+  const p = current.pass;
+  if (!p || typeof p !== "object" || !Array.isArray(p.rows) || !(Number(p.startedAt) > 0) || now - Number(p.startedAt) >= SOLANA_LB_PASS_MAX_AGE_MS) return null;
+  return new Map(p.rows.filter((r) => r && typeof r.payTo === "string").map((r) => [r.payTo, r]));
+}
 /** Rebuild: list payTos, scan incrementally against the persisted per-payTo state, prime the gate, persist. Deduped in flight. */
 const refreshSolanaLeaderboardLeased = leased(LEASE_NAME, { ttlMs: SOLANA_LB_LEASE_TTL_MS, failOpen: true }, refreshSolanaLeaderboardUnleased);
 // The container without the lease skips the scan; it adopts the board the
@@ -797,7 +824,9 @@ async function refreshSolanaLeaderboardUnleased({ listPayTos, rpc, creditFromTx,
   };
   signal?.addEventListener?.("abort", onAbort, { once: true });
   inFlightRun = run;
-  inFlight = (async () => {
+  // The scan takes its turn among the heavy runs (src/heavy-turns.js) and
+  // gives way before each payTo while another kind waits.
+  inFlight = runHeavy("solana-board", async () => {
     try {
       // Start from the newest cursors in the store: a restart lands this
       // container on the board it loaded at boot, which a checkpoint of the
@@ -822,15 +851,35 @@ async function refreshSolanaLeaderboardUnleased({ listPayTos, rpc, creditFromTx,
         lastCheckpoint = Date.now();
         checkpointSolanaLeaderboard();
       };
-      const next = await scanSolanaSellers(payTos, { readFn: read, windowHours, onRow, signal });
+      // The open pass (see A PASS SPANS RUNS): its rows for payTos still
+      // listed stand, and this run reads only the others.
+      const passRows = openPassRows();
+      const passStartedAt = passRows ? Number(current.pass.startedAt) : Date.now();
+      const kept = [];
+      let toRead = payTos;
+      if (passRows) {
+        toRead = new Map();
+        for (const [p, o] of payTos) { const r = passRows.get(p); if (r) kept.push(r); else toRead.set(p, o); }
+        if (payTos.verified) toRead.verified = payTos.verified;
+      }
+      const next = await scanSolanaSellers(toRead, { readFn: read, windowHours, onRow, signal });
       if (next.aborted) {
-        // Cut short at its bound: the published board stays as it was and
-        // the cursors the rows read so far moved are saved with it, so the
-        // next scan resumes from them.
+        // Cut short at its bound: the published board stays as it was; the
+        // rows this run finished join the open pass, saved with the cursors
+        // they moved, so the next run reads only what the pass has not.
+        current.pass = { startedAt: passStartedAt, runs: (passRows ? Number(current.pass?.runs) || 1 : 0) + 1, rows: [...kept, ...(next.rows || [])] };
         await checkpointSolanaLeaderboard();
         const atLimit = limit.signal.aborted && !outerSignal?.aborted;
-        console.warn(`[solana-leaderboard] scan stopped at ${atLimit ? `its run limit (${Math.round(runMaxMs / 60_000)} min, the lease's length)` : "its bound"} after ${next.read} of ${next.of} payTos: board kept, cursors saved`);
-        return atLimit ? { aborted: true, limit: "run" } : { aborted: true };
+        const left = Math.max(0, payTos.size - current.pass.rows.length);
+        console.warn(`[solana-leaderboard] scan stopped at ${atLimit ? `its run limit (${Math.round(runMaxMs / 60_000)} min, the lease's length)` : "its bound"} after ${next.read} of ${next.of} payTos (pass: ${current.pass.rows.length} of ${payTos.size} read, ${left} left): board kept, cursors and pass saved`);
+        return atLimit ? { aborted: true, limit: "run", remaining: left, ...(left > 0 ? { continueAfterMs: SOLANA_LB_CONTINUE_AFTER_MS } : {}) } : { aborted: true, remaining: left };
+      }
+      if (kept.length) {
+        // The pass's earlier runs' rows, in the listed order, then counted whole.
+        const by = new Map([...kept, ...next.rows].map((r) => [r.payTo, r]));
+        next.rows = [...payTos.keys()].map((p) => by.get(p)).filter(Boolean);
+        next.scanned = next.rows.length;
+        next.candidates = payTos.size;
       }
       // Forget state for payTos no longer listed (bounded memory).
       for (const k of Object.keys(state)) if (!payTos.has(k)) delete state[k];
@@ -842,13 +891,14 @@ async function refreshSolanaLeaderboardUnleased({ listPayTos, rpc, creditFromTx,
         return;
       }
       current = { ...next, state };
+      delete current.pass;
       if (typeof prime === "function") for (const r of next.rows) if (!r.unreadable && !r.stale) { try { prime(r.payTo, r.credits); } catch { /* priming is a nicety */ } }
       await persistSolanaLeaderboard();
-      console.log(`[solana-leaderboard] scanned ${next.scanned} payTos in ${next.durationMs}ms with ${next.rpcCalls} RPC calls, ${next.txReads} tx reads: ${next.rows.filter((r) => r.credits > 0).length} active, ${next.errors} unreadable`);
+      console.log(`[solana-leaderboard] scanned ${next.scanned} payTos${kept.length ? ` (${kept.length} read by the pass's earlier runs)` : ""} in ${next.durationMs}ms with ${next.rpcCalls} RPC calls, ${next.txReads} tx reads: ${next.rows.filter((r) => r.credits > 0).length} active, ${next.errors} unreadable`);
     } catch (e) {
       console.warn(`[solana-leaderboard] rebuild failed (previous board kept): ${String(e?.message || e).slice(0, 120)}`);
     } finally { clearTimeout(limitTimer); inFlight = null; inFlightRun = null; signal?.removeEventListener?.("abort", onAbort); }
-  })();
+  });
   return inFlight;
 }
 

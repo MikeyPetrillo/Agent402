@@ -895,6 +895,9 @@ import { ENRICH_TOOLS } from "./tools/enrich-kit.js";
 import { upstreamKeyFixtureTools } from "./tools/upstream-key-fixture-kit.js";
 import { WEB_TOOLS } from "./tools/web-kit.js";
 import { PAGE_CHANGE_TOOLS } from "./tools/page-change-kit.js";
+import { POLICY_FINDER_TOOLS, setPolicyRenderer } from "./tools/policy-finder-kit.js";
+import { POLICY_ALERT_TOOLS } from "./tools/policy-alert-kit.js";
+import { policyAlerts, startPolicyAlerts, POLICY_ALERT_CANCEL_PATH } from "./policy-alerts.js";
 import { EMAIL_GUARD_TOOLS } from "./tools/email-guard-kit.js";
 import { PRICE_FEED_TOOLS } from "./tools/price-feed-kit.js";
 import { DEX_TOOLS } from "./tools/dex-kit.js";
@@ -1029,6 +1032,7 @@ import { toolPage, openapiSpec, toolList, CATEGORIES, faqPage, categoryPage, rel
 import { isBinaryListing, listingMimeTypeOf, responseTypesOf } from "./tool-media-type.js";
 import { createIdempotency, implicitReplayAllowed, chargedReplayVerdict, noteChargedAfterServe, RESEND_SERVED_NOTE } from "./idempotency.js";
 import { mountMcp, mcpClientsSeenSinceBoot } from "./mcp-http.js";
+import { directoryCatalog, CLAUDE_DIRECTORY_PATH } from "./claude-directory.js";
 import { guidesIndex, guidePage, guideTitles, guidesNaming, BUYING_AT_VOLUME_PATH, MOVED_GUIDES } from "./guides.js";
 // Tool pages link the guides whose text names their route.
 setToolGuidesProvider(guidesNaming);
@@ -1048,7 +1052,7 @@ import { workflowsPage } from "./workflows.js";
 import { badgeSvg } from "./badges.js";
 import { adapterDocsIndex, adapterRedirectTarget } from "./adapter-docs.js";
 import { webhooksPage } from "./webhooks.js";
-import { setOgImageVersion, setNavIndexProvider, setDecideLive, ledgerShell, ledgerFooterCompact, esc as escHtml, renderPathStore, ASSET_VERSION, breadcrumbLd, HOME_CRUMB } from "./ledger-chrome.js";
+import { setOgImageVersion, setNavIndexProvider, setDecideLive, ledgerShell, ledgerFooterCompact, esc as escHtml, renderPathStore, ASSET_VERSION, breadcrumbLd, HOME_CRUMB, NOT_FOUND_PATH } from "./ledger-chrome.js";
 import { ledgerHomePage, socialCardText } from "./ledger-home.js";
 import { proofCell, homeProofFigures } from "./home-proof.js";
 import { ledgerCatalogPage } from "./ledger-catalog.js";
@@ -1132,7 +1136,7 @@ const JUDGE_TOOLS_ENABLED = judgeEnabled() ? JUDGE_TOOLS : [];
 // status probe's mark) or a payer that is one of our wallets. Stats only.
 const decideOwnTraffic = (req) => isSyntheticRequest(req) || isOwnWallet(payerFromRequest(req)) || isOwnWallet(req?.mppTempoSender);
 const DECIDE_TOOLS_ENABLED = decideEnabled() && decideLedger() ? buildDecideTools({ getCatalog: () => CATALOG, ledger: decideLedger(), isOwnTraffic: decideOwnTraffic }) : [];
-const ALL_KIT = [...KIT, ...KIT2, ...SEARCH_TOOLS, ...PDF_TOOLS, ...PDF_SUMMARIZE_TOOLS, ...SUMMARIZE_TOOLS, ...SECOND_OPINION_TOOLS, ...IMAGE_DESCRIBE_TOOLS, ...DEMAND_TOOLS, ...MEDIA_TOOLS, ...BROWSER_MEASURE_TOOLS, ...BROWSER_SESSION_TOOLS, ...GOV_TOOLS, ...OCR_TOOLS, ...AGENT_TOOLS, ...BARCODE_TOOLS, ...DATA_TOOLS, ...HOLIDAY_TOOLS, ...VALIDATE_MORE_TOOLS, ...IMAGE_TOOLS, ...X402_TOOLS, ...B20_TOOLS, ...UTIL_TOOLS, ...API_TOOLS, ...MACRO_TOOLS, ...EDGAR_TOOLS, ...FINANCE_TOOLS, ...CRYPTO_TOOLS, ...NETWORK_TOOLS, ...NETWORK_TOOLS2, ...DOMAIN_AVAILABILITY_TOOLS, ...HTML_TOOLS, ...COMPRESSION_TOOLS, ...STATS_TOOLS, ...FORECAST_TOOLS, ...FINANCE_MATH_TOOLS, ...CHAIN_TOOLS, ...CONTRACT_TOOLS, ...ENRICH_TOOLS, ...LICENSED_MEDIA_TOOLS, ...LAUNCH_CHECK_TOOLS, ...OFFICIAL_SITE_TOOLS, ...WEB_TOOLS, ...PRICE_FEED_TOOLS, ...DEX_TOOLS, ...STOCK_TOKEN_TOOLS, ...PREDICTION_MARKET_TOOLS, ...MEV_AND_L2_TOOLS, ...ONCHAIN_IDENTITY_TOOLS, ...NFT_MARKET_TOOLS, ...WEATHER_TOOLS, ...WEATHER_PROBABILITY_TOOLS, ...WEATHER_PLAN_TOOLS, ...WEATHER_ENERGY_TOOLS, ...WEATHER_HAZARD_TOOLS, ...WEATHER_REPORT_TOOLS, ...WEATHER_CALC_TOOLS, ...DATE_TIME_TOOLS, ...PARSE_TOOLS, ...TEXT_ANALYSIS_TOOLS, ...VALIDATION_TOOLS, ...CRYPTO_HASH_TOOLS, ...CALENDAR_TOOLS, ...LLM_TOOLS, ...GATEWAY_TOOLS_ENABLED, ...RESEARCH_DEEP_TOOLS, ...DOSSIER_TOOLS, ...FUND_TOOLS, ...DOMAIN_AUDIT_TOOLS, ...RECALL_TOOLS, ...CONTRACTOR_TOOLS, ...IPO_TOOLS, ...INSIDER_TOOLS, ...TOKEN_RISK_TOOLS, ...TOKEN_SAFETY_TOOLS, ...IMAGE_GEN_TOOLS, ...TTS_TOOLS, ...STT_TOOLS, ...EMBED_TOOLS, ...MODERATE_TOOLS, ...CDP_TOOLS, ...USAGE_TOOLS, ...AUDIT_TOOLS, ...CAPTCHA_TOOLS, ...SQL_GUARD_TOOLS, ...ACTION_GATE_TOOLS, ...DERIVATIVES_TOOLS, ...SOLANA_INTEL_TOOLS, ...X_DATA_TOOLS_ENABLED, ...B2B_ENRICH_TOOLS_ENABLED, ...CRAWL_TOOLS, ...CRYPTO_SIGNALS_TOOLS, ...CRYPTO_SCREENS_TOOLS, ...LENDING_TOOLS, ...CVE_TOOLS, ...MCP_PACKAGE_TOOLS, ...CRYPTO_MARKETS_TOOLS, ...ALCHEMY_DATA_TOOLS, ...TOKEN_TRADERS_TOOLS, ...WALLET_PORTFOLIO_TOOLS, ...COMPANY_REGISTRY_TOOLS, ...NAMED_ENTITY_TOOLS, ...IMAGES_FAST_TOOLS, ...TOKEN_BRIEF_TOOLS, ...TICKER_PACK_TOOLS, ...FILING_WATCH_TOOLS, ...LLM_CONTEXT_TOOLS, ...LINKEDIN_TOOLS, ...ATTEST_TOOLS, ...SANCTIONS_TOOLS, ...FEEDBACK_TOOLS, ...PRICE_WEBHOOK_TOOLS, ...COIN_ALERT_TOOLS, ...CHAIN_RPC_TOOLS, ...JUDGE_TOOLS_ENABLED, ...LOOP_GATE_TOOLS, ...DECIDE_TOOLS_ENABLED, ...PAGE_CHANGE_TOOLS, ...EMAIL_GUARD_TOOLS, ...DUB_TOOLS, ...VIDEO_JOIN_TOOLS, ...REDACT_CHAT_TOOLS, ...OFFICE_TOOLS, ...SITE_FROM_DATA_TOOLS, ...BUNDLE_TOOLS, ...SIGNAL_FEED_TOOLS, ...CRAWL_LARGE_TOOLS, ...upstreamKeyFixtureTools()];
+const ALL_KIT = [...KIT, ...KIT2, ...SEARCH_TOOLS, ...PDF_TOOLS, ...PDF_SUMMARIZE_TOOLS, ...SUMMARIZE_TOOLS, ...SECOND_OPINION_TOOLS, ...IMAGE_DESCRIBE_TOOLS, ...DEMAND_TOOLS, ...MEDIA_TOOLS, ...BROWSER_MEASURE_TOOLS, ...BROWSER_SESSION_TOOLS, ...GOV_TOOLS, ...OCR_TOOLS, ...AGENT_TOOLS, ...BARCODE_TOOLS, ...DATA_TOOLS, ...HOLIDAY_TOOLS, ...VALIDATE_MORE_TOOLS, ...IMAGE_TOOLS, ...X402_TOOLS, ...B20_TOOLS, ...UTIL_TOOLS, ...API_TOOLS, ...MACRO_TOOLS, ...EDGAR_TOOLS, ...FINANCE_TOOLS, ...CRYPTO_TOOLS, ...NETWORK_TOOLS, ...NETWORK_TOOLS2, ...DOMAIN_AVAILABILITY_TOOLS, ...HTML_TOOLS, ...COMPRESSION_TOOLS, ...STATS_TOOLS, ...FORECAST_TOOLS, ...FINANCE_MATH_TOOLS, ...CHAIN_TOOLS, ...CONTRACT_TOOLS, ...ENRICH_TOOLS, ...LICENSED_MEDIA_TOOLS, ...LAUNCH_CHECK_TOOLS, ...OFFICIAL_SITE_TOOLS, ...WEB_TOOLS, ...PRICE_FEED_TOOLS, ...DEX_TOOLS, ...STOCK_TOKEN_TOOLS, ...PREDICTION_MARKET_TOOLS, ...MEV_AND_L2_TOOLS, ...ONCHAIN_IDENTITY_TOOLS, ...NFT_MARKET_TOOLS, ...WEATHER_TOOLS, ...WEATHER_PROBABILITY_TOOLS, ...WEATHER_PLAN_TOOLS, ...WEATHER_ENERGY_TOOLS, ...WEATHER_HAZARD_TOOLS, ...WEATHER_REPORT_TOOLS, ...WEATHER_CALC_TOOLS, ...DATE_TIME_TOOLS, ...PARSE_TOOLS, ...TEXT_ANALYSIS_TOOLS, ...VALIDATION_TOOLS, ...CRYPTO_HASH_TOOLS, ...CALENDAR_TOOLS, ...LLM_TOOLS, ...GATEWAY_TOOLS_ENABLED, ...RESEARCH_DEEP_TOOLS, ...DOSSIER_TOOLS, ...FUND_TOOLS, ...DOMAIN_AUDIT_TOOLS, ...RECALL_TOOLS, ...CONTRACTOR_TOOLS, ...IPO_TOOLS, ...INSIDER_TOOLS, ...TOKEN_RISK_TOOLS, ...TOKEN_SAFETY_TOOLS, ...IMAGE_GEN_TOOLS, ...TTS_TOOLS, ...STT_TOOLS, ...EMBED_TOOLS, ...MODERATE_TOOLS, ...CDP_TOOLS, ...USAGE_TOOLS, ...AUDIT_TOOLS, ...CAPTCHA_TOOLS, ...SQL_GUARD_TOOLS, ...ACTION_GATE_TOOLS, ...DERIVATIVES_TOOLS, ...SOLANA_INTEL_TOOLS, ...X_DATA_TOOLS_ENABLED, ...B2B_ENRICH_TOOLS_ENABLED, ...CRAWL_TOOLS, ...CRYPTO_SIGNALS_TOOLS, ...CRYPTO_SCREENS_TOOLS, ...LENDING_TOOLS, ...CVE_TOOLS, ...MCP_PACKAGE_TOOLS, ...CRYPTO_MARKETS_TOOLS, ...ALCHEMY_DATA_TOOLS, ...TOKEN_TRADERS_TOOLS, ...WALLET_PORTFOLIO_TOOLS, ...COMPANY_REGISTRY_TOOLS, ...NAMED_ENTITY_TOOLS, ...IMAGES_FAST_TOOLS, ...TOKEN_BRIEF_TOOLS, ...TICKER_PACK_TOOLS, ...FILING_WATCH_TOOLS, ...LLM_CONTEXT_TOOLS, ...LINKEDIN_TOOLS, ...ATTEST_TOOLS, ...SANCTIONS_TOOLS, ...FEEDBACK_TOOLS, ...PRICE_WEBHOOK_TOOLS, ...COIN_ALERT_TOOLS, ...CHAIN_RPC_TOOLS, ...JUDGE_TOOLS_ENABLED, ...LOOP_GATE_TOOLS, ...DECIDE_TOOLS_ENABLED, ...PAGE_CHANGE_TOOLS, ...POLICY_FINDER_TOOLS, ...POLICY_ALERT_TOOLS, ...EMAIL_GUARD_TOOLS, ...DUB_TOOLS, ...VIDEO_JOIN_TOOLS, ...REDACT_CHAT_TOOLS, ...OFFICE_TOOLS, ...SITE_FROM_DATA_TOOLS, ...BUNDLE_TOOLS, ...SIGNAL_FEED_TOOLS, ...CRAWL_LARGE_TOOLS, ...upstreamKeyFixtureTools()];
 // House style on every report tier's output (agents, card buyers, monitors
 // all reach the same handler object): no em or en dashes in what a person
 // reads. Wrapped in place so _premiumHandlers below sees the wrapped one.
@@ -3059,6 +3063,9 @@ applyHeroLeads(Object.values(CATALOG));
 // price. A metered route quotes from its body between the settlement floor
 // and the metered cap; a priced-by-model flat route quotes between its own
 // price and the dearest flat tier a model can be served under.
+// policy-finder's render: true reads a shell page in the browser the render tool
+// uses, each rendered page at the render tool's own list price.
+setPolicyRenderer((u, o) => (workerEnabled() ? runOnWorker("render", { url: u }, o) : renderArticle(u, o)), { perPageUsd: Number(String(CATALOG["POST /api/render"]?.price ?? "").replace(/[^0-9.]/g, "")) || 0 });
 const FLAT_TIER_MAX_USD = Math.max(0, ...Object.keys(TIERS).filter(isFlatTier).map((k) => Number(TIERS[k].price) || 0));
 for (const def of Object.values(CATALOG)) {
   const list = Number(String(def.price ?? "").replace(/[^0-9.]/g, "")) || 0;
@@ -4099,7 +4106,7 @@ const alertsSignupLimiter = createRateLimiter("alerts-signup", { perMin: 6, perH
 // source cannot flood one victim's inbox with confirmations by rotating IPs
 // or spellings.
 const alertsEmailLimiter = createRateLimiter("alerts-email", { perMin: 2, perHour: 5 });
-const alertPage = (title, body) => ledgerShell({ title: `${title} - Agent402`, description: "Free email alerts from Agent402.", canonical: `${BASE_URL}/reports`, baseUrl: BASE_URL, activePath: "/reports", robots: "noindex, nofollow", body: `<div class="wrap" style="padding:40px 30px;max-width:640px;"><h1 style="font-size:var(--fs-2xl);margin:0 0 12px;">${title}</h1>${body}</div>${ledgerFooterCompact()}` });
+const alertPage = (title, body) => ledgerShell({ title: `${title} - Agent402`, description: "Free email alerts from Agent402.", canonical: `${BASE_URL}/reports`, baseUrl: BASE_URL, activePath: "/reports", robots: "noindex, nofollow", body: `<div class="wrap ml-col" style="padding:40px 30px;max-width:640px;"><h1 style="font-size:var(--fs-2xl);margin:0 0 12px;">${title}</h1>${body}</div>${ledgerFooterCompact()}` });
 app.post("/api/alerts", express.json({ limit: "4kb" }), async (req, res) => {
   if (limitedWithRetryAfter(res, alertsSignupLimiter.check(clientIp(req)))) return res.status(429).json({ error: "Too many signups from this address. Try again in a few minutes." });
   const b = req.body || {};
@@ -5048,7 +5055,7 @@ function notFoundPage(res, { what = "Page", href = "/", label = "Home" } = {}) {
         <a class="btn btn-secondary" href="/">Home</a>
       </div>
     </div>${ledgerFooterCompact()}`;
-  return res.status(404).type("html").send(ledgerShell({ title: `${what} not found - Agent402`, description: `${what} not found`, canonical: null, baseUrl: BASE_URL, activePath: "__none__", robots: "noindex, nofollow", body }));
+  return res.status(404).type("html").send(ledgerShell({ title: `${what} not found - Agent402`, description: `${what} not found`, canonical: null, baseUrl: BASE_URL, activePath: NOT_FOUND_PATH, robots: "noindex, nofollow", body }));
 }
 // The page of a tool or skill pack we retired (src/retired-tools.js). With a
 // live replacement the HTML page answers a 301 to the replacement's page (a
@@ -9284,11 +9291,11 @@ function reputationKeyOf(raw) {
 // Remove a price webhook (src/price-webhooks.js) or a coin price alert
 // (src/coin-alerts.js): free, by the id and secret the registration returned.
 // An unknown id and a wrong secret read the same.
-app.post([PRICE_WEBHOOK_UNSUBSCRIBE_PATH, COIN_ALERT_CANCEL_PATH], express.json({ limit: "4kb" }), async (req, res) => {
-  const coin = req.path === COIN_ALERT_CANCEL_PATH;
+app.post([PRICE_WEBHOOK_UNSUBSCRIBE_PATH, COIN_ALERT_CANCEL_PATH, POLICY_ALERT_CANCEL_PATH], express.json({ limit: "4kb" }), async (req, res) => {
+  const coin = req.path === COIN_ALERT_CANCEL_PATH, policy = req.path === POLICY_ALERT_CANCEL_PATH;
   try {
-    const out = await (coin ? coinAlerts() : priceWebhooks()).unsubscribe(req.body);
-    res.set("Cache-Control", "no-store").status(out.removed ? 200 : 404).json(out.removed ? out : { removed: false, error: `no ${coin ? "coin price alert" : "price webhook"} with that id and secret` });
+    const out = await (coin ? coinAlerts() : policy ? policyAlerts() : priceWebhooks()).unsubscribe(req.body);
+    res.set("Cache-Control", "no-store").status(out.removed ? 200 : 404).json(out.removed ? out : { removed: false, error: `no ${coin ? "coin price alert" : policy ? "policy change alert" : "price webhook"} with that id and secret` });
   } catch (e) {
     const status = Number(e?.statusCode) >= 400 && Number(e?.statusCode) < 600 ? Number(e.statusCode) : 500;
     if (e?.retryAfterSeconds) res.set("Retry-After", String(e.retryAfterSeconds));
@@ -10583,6 +10590,25 @@ mountMcp(app, SEC_CATALOG, {
     metaTools: false,
     instructions: `SEC filings over MCP, pay per call, no account. Free-to-read EDGAR data: sec.company_lookup (ticker or name -> CIK), sec.filings (a company's recent filings), sec.search (full-text search), sec.insider_trades (Form 4s), sec.holdings_13f (a manager's 13F), sec.financials (XBRL concepts). Finished, grounded reports: sec.filing_report (the newest 10-K/10-Q/8-K read and summarized with verbatim excerpts), sec.insider_report (Form 4 flow, open-market buys and sells vs awards), sec.fund_report (a 13F portfolio with quarter-over-quarter changes and amendments folded in). Every tool is priced per call in USDC; an unpaid call answers a payment challenge (MPP on this connector, x402 on the HTTP routes at ${BASE_URL}). Reports run 30 s to 4 min and are served as MCP tasks. payment.info explains how to pay; server.describe names this host.`,
   },
+});
+
+// THE DIRECTORY CONNECTOR (/mcp/claude, src/claude-directory.js): the connector
+// listed in Claude's connector directory. Signed in to credits like
+// /mcp/credits (src/mcp-oauth.js asks for the token), it serves only the
+// allowlisted tools that pass the directory's policy, its search and
+// credits.balance, paid from credits only; no ads, no payment in the call.
+// The mount re-checks every allowlisted tool and names any it leaves out.
+mountMcp(app, directoryCatalog(CATALOG, { identityBound: isIdentityBoundRoute }).catalog, {
+  ...mcpMountOpts,
+  path: CLAUDE_DIRECTORY_PATH,
+  sponsoredFor: null,
+  mppLoopback: null,
+  x402Loopback: null,
+  decideFeedback: null,
+  getLeaderboard: null,
+  getMppLeaderboard: null,
+  externalServes: null,
+  profile: { directory: true },
 });
 
 // Editorial notes for the /v1 gateway tiers, keyed by path. Prices and the
@@ -13644,7 +13670,7 @@ function sendToolError(res, err, slug) {
     error: errorMessage || "request failed",
     ...(slug ? { tool: slug } : {}),
     ...toolErrorFields(err),
-    ...errorCodeField(status),
+    ...errorCodeField(status, err),
   });
 }
 
@@ -14278,7 +14304,7 @@ for (const tool of ALL_KIT) {
       }
       const provenance = toolErrorFields(err);
       // The stable code a caller branches on (src/stable-error-code.js).
-      Object.assign(provenance, errorCodeField(status));
+      Object.assign(provenance, errorCodeField(status, provenance));
       if (status >= 400 && status < 500 && !fromUpstream) {
         res.status(status).json({
           error: errorMessage,
@@ -14424,7 +14450,7 @@ app.use((req, res) => {
         <a class="btn btn-secondary" href="/api/find">Find a tool</a>
       </div>
     </div>${ledgerFooterCompact()}`;
-  res.status(404).type("html").send(ledgerShell({ title: "Page not found - Agent402", description: "Page not found", canonical: null, baseUrl: BASE_URL, activePath: "__none__", robots: "noindex, nofollow", body }));
+  res.status(404).type("html").send(ledgerShell({ title: "Page not found - Agent402", description: "Page not found", canonical: null, baseUrl: BASE_URL, activePath: NOT_FOUND_PATH, robots: "noindex, nofollow", body }));
 });
 app.use((err, req, res, _next) => {
   if (res.headersSent) return; // already started streaming — let it go
@@ -14648,6 +14674,8 @@ if (priceWebhookSigningKey()) {
 // Coin price alerts (src/coin-alerts.js): one leased poller for every alert,
 // idle while nobody has one.
 startCoinAlerts();
+// Policy change alerts (src/policy-alerts.js): one leased checker, idle while nobody has one.
+startPolicyAlerts();
 // Seller reputation (src/seller-reputation.js): recorded and computed only
 // where the production crawl runs (the same switch), never on a CI, test or
 // local boot unless X402_INDEX_CRAWL=on says so; SELLER_REPUTATION=off turns

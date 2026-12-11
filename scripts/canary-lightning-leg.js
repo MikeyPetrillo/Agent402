@@ -17,9 +17,24 @@
 //      naming the payment hash. A 402 or 5xx after a paid invoice pages: the
 //      payment was final, so a refused proof is a charged failure.
 // The canary's wallet is its own; it never holds the receive wallet's seed.
+//
+// Two more legs pay the same route over the other Lightning wires, with the
+// same wallet, in the same child process, one after the other:
+//   x402 `lnbtc` (runLnbtcLeg): the 402's PAYMENT-REQUIRED carries an exact
+//     accept on an lnbtc network; its invoice must be for exactly the accept's
+//     amount, signed by its payTo, and carry its request hash as the
+//     description hash. The PAYMENT-SIGNATURE names that accept and the
+//     preimage; the 200 must carry a PAYMENT-RESPONSE naming the payment hash.
+//   L402 (runL402Leg): the WWW-Authenticate L402 challenge's macaroon must
+//     name the invoice's payment hash; Authorization: L402 <macaroon>:<preimage>
+//     must be answered 200.
+// Each is skipped when production's 402 does not offer it, held to the same
+// cap, and pages on the same faults. Every call carries the heartbeat marker,
+// so each sale is booked as our own.
 import { Challenge, Credential, Receipt } from "mppx";
 import { createHash } from "node:crypto";
 import { decodeBolt11 } from "../src/bolt11.js";
+import { decodeMacaroon } from "../src/l402.js";
 import { LIGHTNING_LEG_PATH } from "./canary-lightning-result.js";
 
 // The leg runs in a workflow job of its own on its own runner
@@ -72,6 +87,105 @@ export async function runLightningLeg({ target, fetchImpl = fetch, walletOf, rat
   try { ref = Receipt.deserialize(String(res.headers.get("payment-receipt"))).reference; } catch { ref = null; }
   if (ref !== md.paymentHash) return { kind: "page", detail: "the 200 carries no receipt naming the payment hash" };
   return { kind: "ok", detail: `paid ${sats} sats, served, receipt names the payment hash`, paymentHash: md.paymentHash };
+}
+
+const sha256Hex = (hex) => createHash("sha256").update(Buffer.from(hex, "hex")).digest("hex");
+const b64json = (v) => { try { return JSON.parse(Buffer.from(String(v), "base64").toString("utf8")); } catch { return null; } };
+
+/** The x402 lnbtc accept in a PAYMENT-REQUIRED header value, with the
+ *  PaymentRequired it came from, or null. */
+export function lnbtcAcceptOf(header) {
+  const pr = header ? b64json(header) : null;
+  const accept = Array.isArray(pr?.accepts) ? pr.accepts.find((a) => a?.scheme === "exact" && String(a?.network || "").startsWith("lnbtc:")) : null;
+  return accept ? { pr, accept } : null;
+}
+
+/** The L402 challenge in a WWW-Authenticate value ({ macaroon, invoice }), or null. */
+export function l402ChallengeOf(www) {
+  const m = /(?:^|,\s*)(?:L402|LSAT)\s+macaroon="([A-Za-z0-9+/=_-]{8,4096})",\s*invoice="([a-z0-9]{20,4096})"/i.exec(String(www || ""));
+  return m ? { macaroon: m[1], invoice: m[2] } : null;
+}
+
+/** The payment hash a version 2 L402 macaroon's identifier names, or null
+ *  (the server's own decoder, src/l402.js; no key is needed to read it). */
+export function macaroonPaymentHash(b64) {
+  const m = decodeMacaroon(b64);
+  const id = m?.identifier;
+  return id && id.length === 66 && id[0] === 0 && id[1] === 0 ? Buffer.from(id.subarray(2, 34)).toString("hex") : null;
+}
+
+/** Pay `invoice` (already checked) with the canary wallet: { preimage } or a leg result. */
+async function payChecked(wallet, invoice, paymentHash) {
+  let paid;
+  try { paid = await wallet.payInvoice({ invoice, maxFeeSats: LIGHTNING_LEG_MAX_FEE_SATS, idempotencyKey: `canary:${paymentHash}` }); }
+  catch { return { result: { kind: "warn", detail: "the canary wallet could not pay (funding or routing); nothing was delivered" } }; }
+  if (paid?.status !== "paid" || !paid.preimage) return { result: { kind: "warn", detail: `the canary wallet's send is ${paid?.status || "unknown"}` } };
+  if (!/^[0-9a-f]{64}$/i.test(paid.preimage) || sha256Hex(paid.preimage) !== paymentHash) return { result: { kind: "page", detail: "the paid invoice's preimage does not hash to its payment hash" } };
+  return { preimage: paid.preimage.toLowerCase() };
+}
+
+/** The cap check shared by the legs: null when within it, else a leg result. */
+async function overCap(sats, rateUsd, maxUsd) {
+  const rate = await rateUsd?.();
+  if (!(rate > 0)) return { kind: "skip", detail: "no BTC/USD reading for the cap check" };
+  if ((sats / 1e8) * rate > maxUsd) return { kind: "page", detail: "the challenge asks more than the leg's cap" };
+  return null;
+}
+
+/**
+ * The x402 lnbtc leg. Same arguments and result shape as runLightningLeg.
+ */
+export async function runLnbtcLeg({ target, fetchImpl = fetch, walletOf, rateUsd, path = LIGHTNING_LEG_PATH, maxUsd = LIGHTNING_LEG_MAX_USD } = {}) {
+  const r402 = await fetchImpl(`${target}${path}`);
+  await r402.text().catch(() => "");
+  if (r402.status !== 402) return { kind: "warn", detail: `the unpaid call answered ${r402.status}, not 402` };
+  const found = lnbtcAcceptOf(r402.headers.get("payment-required"));
+  if (!found) return { kind: "skip", detail: "no x402 lnbtc accept on the 402 (off, rate stale, mint budget spent or the request is not bindable)" };
+  const wallet = await walletOf?.();
+  if (!wallet) return { kind: "skip", detail: "no canary Lightning wallet configured" };
+  const { pr, accept } = found;
+  const x = accept.extra || {};
+  const d = decodeBolt11(x.invoice);
+  const msat = /^[1-9][0-9]*$/.test(String(accept.amount)) ? BigInt(accept.amount) : null;
+  if (!d || msat === null || msat % 1000n !== 0n || d.amountMsat !== msat || d.payee !== accept.payTo || d.descriptionHashCount !== 1 || d.descriptionHash !== x.requestHash || !/^[0-9a-f]{64}$/.test(String(x.requestHash || "")) || accept.asset !== "BTC") {
+    return { kind: "page", detail: "the lnbtc accept's invoice does not match its amount, payee or request hash" };
+  }
+  const sats = Number(msat / 1000n);
+  const cap = await overCap(sats, rateUsd, maxUsd);
+  if (cap) return cap;
+  const p = await payChecked(wallet, x.invoice, d.paymentHash);
+  if (p.result) return p.result;
+  const sig = Buffer.from(JSON.stringify({ x402Version: pr.x402Version ?? 2, resource: pr.resource, accepted: accept, payload: { preimage: p.preimage } }), "utf8").toString("base64");
+  const res = await fetchImpl(`${target}${path}`, { headers: { "PAYMENT-SIGNATURE": sig } });
+  await res.text().catch(() => "");
+  if (res.status !== 200) return { kind: "page", detail: `a paid lnbtc proof was answered ${res.status} (charged: the server books it owed)` };
+  const pay = b64json(res.headers.get("payment-response"));
+  if (pay?.success !== true || pay?.transaction !== d.paymentHash || pay?.network !== accept.network) return { kind: "page", detail: "the 200 carries no PAYMENT-RESPONSE naming the payment hash" };
+  return { kind: "ok", detail: `paid ${sats} sats over x402 lnbtc, served, PAYMENT-RESPONSE names the payment hash`, paymentHash: d.paymentHash };
+}
+
+/**
+ * The L402 leg. Same arguments and result shape as runLightningLeg.
+ */
+export async function runL402Leg({ target, fetchImpl = fetch, walletOf, rateUsd, path = LIGHTNING_LEG_PATH, maxUsd = LIGHTNING_LEG_MAX_USD } = {}) {
+  const r402 = await fetchImpl(`${target}${path}`);
+  await r402.text().catch(() => "");
+  if (r402.status !== 402) return { kind: "warn", detail: `the unpaid call answered ${r402.status}, not 402` };
+  const ch = l402ChallengeOf(r402.headers.get("www-authenticate"));
+  if (!ch) return { kind: "skip", detail: "no L402 challenge on the 402 (off, rate stale or mint budget spent)" };
+  const wallet = await walletOf?.();
+  if (!wallet) return { kind: "skip", detail: "no canary Lightning wallet configured" };
+  const d = decodeBolt11(ch.invoice);
+  if (!d || d.amountMsat === null || d.amountMsat <= 0n || d.amountMsat % 1000n !== 0n || macaroonPaymentHash(ch.macaroon) !== d.paymentHash) return { kind: "page", detail: "the L402 challenge's macaroon does not name its invoice's payment hash, or the invoice has no whole-sat amount" };
+  const sats = Number(d.amountMsat / 1000n);
+  const cap = await overCap(sats, rateUsd, maxUsd);
+  if (cap) return cap;
+  const p = await payChecked(wallet, ch.invoice, d.paymentHash);
+  if (p.result) return p.result;
+  const res = await fetchImpl(`${target}${path}`, { headers: { Authorization: `L402 ${ch.macaroon}:${p.preimage}` } });
+  await res.text().catch(() => "");
+  if (res.status !== 200) return { kind: "page", detail: `a paid L402 proof was answered ${res.status} (charged: the server books it owed)` };
+  return { kind: "ok", detail: `paid ${sats} sats over L402, served`, paymentHash: d.paymentHash };
 }
 
 /** The canary's payer wallet from LIGHTNING_CANARY_MNEMONIC (its own seed),

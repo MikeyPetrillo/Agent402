@@ -36,6 +36,7 @@ import { readPageImages, pageImagesInput, shapeImages, photoRows, PAGE_IMAGES_LI
 import { judgePhotos, siteOf, statusOfAnswer, statusOfLoadError, retryAfterSeconds, allowHostsInput, PAGE_STATUSES } from "../src/page-status.js";
 import { POLITE, politeTurnFor, noteRefusal, __test as polite } from "../src/tools/polite-hosts.js";
 import { toolErrorFields } from "../src/tool-error-fields.js";
+import { stableErrorCode } from "../src/stable-error-code.js";
 import { __test as runner } from "../src/tools/skill-runner.js";
 import { ALL_SKILL_PACKS } from "../src/skills.js";
 import { FREE_TIER_SLUGS } from "../src/free-tier.js";
@@ -362,6 +363,18 @@ try {
     ok(closed?.statusCode === 403 && closed.pageStatus === "blocked" && !hits.some((h) => /closed/.test(h)), `a page robots.txt closes is refused before it is loaded, with pageStatus blocked (${closed?.statusCode})`);
     const moved = await thrown(readPageImages({ url: `${BASE}/moved` }));
     ok(moved?.statusCode === 403, `a redirect to a page robots.txt closes answers nothing (${moved?.statusCode})`);
+    // The robots refusal reads blocked, robots_txt: errorCode blocked, never
+    // invalid_input, on the direct route and in the room-types pack.
+    for (const [label, err] of [["closed", closed], ["redirected", moved]]) {
+      const f = toolErrorFields(err);
+      ok(f.pageStatus === "blocked" && f.blockedReason === "robots_txt" && stableErrorCode(err.statusCode, f) === "blocked", `the ${label} robots refusal reads pageStatus blocked, blockedReason robots_txt, errorCode blocked (${JSON.stringify({ ps: f.pageStatus, br: f.blockedReason, code: stableErrorCode(err.statusCode, f) })})`);
+    }
+    {
+      const ctx = { packIndex: new Map(ALL_SKILL_PACKS.map((p) => [p.slug, p])), catalog: {}, inlineHandlers: { "page-images": (input) => PAGE_IMAGES_TOOL.handler(input), "html-meta": () => ({ jsonLd: [] }), "image-describe": () => ({ results: [], overall: null }) } };
+      const e = await thrown(runner.runPack("room-types", { url: `${BASE}/closed/page`, question: "Is there a dishwasher?" }, ctx));
+      const f = e ? toolErrorFields(e) : {};
+      ok(e?.statusCode === 422 && f.pageStatus === "blocked" && f.blockedReason === "robots_txt" && stableErrorCode(e.statusCode, f) === "blocked", `the room-types pack on a page robots.txt closes answers blocked, robots_txt, never invalid_input (${e?.statusCode} ${f.pageStatus} ${f.blockedReason} ${e ? stableErrorCode(e.statusCode, f) : ""})`);
+    }
     const gone = await thrown(readPageImages({ url: `${BASE}/nope` }));
     ok(gone?.statusCode === 422 && gone.pageStatus === "not_found", `a page that answers 404 is an error, never an empty list (${gone?.statusCode})`);
     ok(PAGE_IMAGES_LIMITS.navTimeoutMs + PAGE_IMAGES_LIMITS.readMs < 30_000 && __test.state().active === 0, "a read is bounded under 30 s and every browser slot is free again");

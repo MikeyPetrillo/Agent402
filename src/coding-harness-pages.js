@@ -112,7 +112,7 @@ export function codingHarnessPage(baseUrl, slug) {
   const steps = setup.steps.map((s) => `${para(s.p)}${s.code ? pre(s.code) : ""}`).join("\n");
 
   const body = `
-  <div class="hp-wrap">
+  <div class="hp-wrap ml-col">
     ${crumbs.nav}
     <h1 class="hp-h1">Agent402 models in ${esc(platform.name)}</h1>
     <p class="hp-notice ml-mark-notice">${esc(setup.notice)}</p>

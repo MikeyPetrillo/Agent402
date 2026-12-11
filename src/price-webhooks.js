@@ -465,6 +465,10 @@ export function createPriceWebhooks({
     if (isDocumentationHost(target.host)) {
       // Nothing is kept for it, so with no signing key set the secret shown is
       // derived from a key of this process's own: the answer has every field.
+      // A kind whose answer is read from a source (`prepareOnDocHost`, the
+      // policy alert's baseline) reads it here too: the answer shows what a
+      // real one would, and a source with nothing in it refuses, uncharged.
+      if (kind.prepare && kind.prepareOnDocHost) fields = { ...fields, ...(await kind.prepare(fields)) };
       const id = `${kind.prefix}_${randomBytes(16).toString("hex")}`;
       const answer = { ...describe(id, { url: target.url, ...fields, exp: now() + kind.lifeMs(env) }, key || (processKey ||= randomBytes(32).toString("hex"))), registered: false, delivers: false, note: `${target.host} is a documentation host: the registration is answered as a real one would be, and nothing is stored or sent.` };
       return { answer, settle: async () => true };

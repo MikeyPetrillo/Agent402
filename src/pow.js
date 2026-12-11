@@ -227,6 +227,8 @@ export const WALLET_ONLY_SLUGS = new Set([
   "site-map", "site-crawl", "site-crawl-large",  // crawl-kit.js, crawl-large-kit.js (egress)
   "room-types-batch",  // room-types-multi.js (page reads and a model per page)
   "page-change",  // page-change-kit.js (one fetch of a caller URL: egress)
+  "policy-finder",  // policy-finder-kit.js (reads a caller site's pages: egress)
+  "policy-alert",  // policy-alert-kit.js (reads the site and later POSTs to the caller URL: egress)
   // derivatives-kit (Hyperliquid egress), x-data-kit (X API), b2b-enrich-kit (Hunter/Apollo) - 2026-08-22
   "perp-markets", "perp-funding", "perp-funding-screener", "perp-open-interest", "perp-klines", "perp-orderbook", "perp-basis",
   "perp-signal",  // signal-feed-kit: runs five perpetuals tools (Hyperliquid info egress)

@@ -16,7 +16,8 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs
 import { fileURLToPath } from "node:url";
 
 export const LIGHTNING_LEG_PATH = "/api/x402-trending";
-export const LIGHTNING_LEG_TIMEOUT_MS = 150_000;
+/** The leg's job pays up to three calls (MPP, x402 lnbtc, L402) in one child. */
+export const LIGHTNING_LEG_TIMEOUT_MS = 300_000;
 export const LIGHTNING_RESULT_PREFIX = "LIGHTNING_LEG_RESULT ";
 /** How far ahead the sealed tokens reach: they are made before the leg's job
  *  starts, so they cover that whole job (its timeout-minutes, held to this in

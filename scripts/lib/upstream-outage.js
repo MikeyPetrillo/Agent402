@@ -16,7 +16,11 @@
 //      CI holds no production key);
 //   4. the runner's own direct read of the same URL, right now, fails too (an
 //      answer of 500 or above, a 429, or no answer). If the upstream answers
-//      the runner, the tool failing is ours and it fails.
+//      the runner, the tool failing is ours and it fails. For a host with a
+//      content rule (RUNNER_SOURCE_READS `refuses`: crt.sh, whose degraded
+//      front end answers 200 with an empty list) the read's content is
+//      judged, not only its status: an answer the rule refuses (an empty
+//      list) fails too, and a 200 with rows answers the runner.
 //
 // An access refusal is read the same way, by exact status: our answer that
 // the host refused this server (a 422 naming HTTP 401 or 403, or a 503 naming
@@ -317,10 +321,21 @@ export function loggedUpstreamFailure({ shapeSlug, refused = null, hosts, t0, t1
   return { row };
 }
 
+/** A read's content in a few words for a verdict line: ", an empty list",
+ *  ", N rows", ", not JSON", or nothing for a read with no 200 body. */
+export function readContentWords(status, text) {
+  if (status !== 200) return "";
+  try {
+    const j = JSON.parse(text);
+    if (Array.isArray(j)) return j.length ? `, ${j.length} row${j.length === 1 ? "" : "s"}` : ", an empty list";
+    return j && typeof j === "object" ? ", an object, not a list" : "";
+  } catch { return ", not JSON"; }
+}
+
 /** The verdict on a failed answer: { verdict: "upstream", evidence } when the
  *  conditions above hold (an outage, or an access refusal the runner is given
  *  too), else { verdict: "fail", reason }. */
-export async function upstreamOutageVerdict({ slug, shapeSlug = slug, status, body, refused = accessRefusalStatus(status, body), t0, t1, logPath = upstreamFailureLogPath(), readFails = directReadFails, readStatus = directReadStatus, root = ROOT }) {
+export async function upstreamOutageVerdict({ slug, shapeSlug = slug, status, body, refused = accessRefusalStatus(status, body), t0, t1, logPath = upstreamFailureLogPath(), readFails = directReadFails, readStatus = directReadStatus, readAnswer = directReadAnswer, root = ROOT, reads = RUNNER_SOURCE_READS }) {
   if (!refused && !isUpstreamErrorShape(status, body)) return { verdict: "fail", reason: "not an upstream-error answer" };
   const hosts = upstreamHostsForSlug(slug, root);
   if (!hosts.size) return { verdict: "fail", reason: "no upstream host in the tool's definition" };
@@ -332,6 +347,14 @@ export async function upstreamOutageVerdict({ slug, shapeSlug = slug, status, bo
     const got = await readStatus(row.url, opts);
     if (got !== refused) return { verdict: "fail", reason: `${row.host} refused the server HTTP ${refused} but answers the runner's direct read of the same request ${got || "nothing"}` };
     return { verdict: "upstream", evidence: `${row.host} refused the server HTTP ${refused} and refuses the runner's direct read of the same request with HTTP ${refused} too` };
+  }
+  // A host with a content rule: the runner's read is judged by what it holds.
+  const rule = Object.hasOwn(reads, String(row.host).toLowerCase()) ? reads[String(row.host).toLowerCase()] : null;
+  if (rule?.refuses) {
+    const { status: got, text } = await readAnswer(row.url);
+    const what = readContentWords(got, text);
+    if (got !== 0 && !rule.refuses(got, text)) return { verdict: "fail", reason: `${row.host} answers the runner's direct read of the same request (HTTP ${got}${what})` };
+    return { verdict: "upstream", evidence: `${row.host} answered the server ${row.status || row.error} and refuses the runner's direct read of the same request too (HTTP ${got || "none"}${what})` };
   }
   if (!(await readFails(row.url, opts))) return { verdict: "fail", reason: `${row.host} answers the runner's direct read of the same request` };
   return { verdict: "upstream", evidence: `${row.host} answered the server ${row.status || row.error} and refuses the runner's direct read of the same request too` };
@@ -544,7 +567,7 @@ export async function declaredSourceVerdict({ slug, error = null, read = directR
       if (beside.status === 0 || reads[h].refuses(beside.status, beside.text)) {
         return { verdict: "upstream", hosts: [h], evidence: `${slug} declares ${h}, which ${beside.status === 0 ? "gives no answer to" : `refuses (HTTP ${beside.status})`} the runner's direct read of the same request too, read beside the call` };
       }
-      seen.push(`${h} HTTP ${beside.status}, read beside the call`);
+      seen.push(`${h} HTTP ${beside.status}${readContentWords(beside.status, beside.text)}, read beside the call`);
       continue;
     }
     const { status, text } = await read(reads[h].url);
@@ -553,7 +576,7 @@ export async function declaredSourceVerdict({ slug, error = null, read = directR
       try { const j = status === 200 ? JSON.parse(text) : null; said = j && !Array.isArray(j) && j.status ? `, status ${String(j.status).slice(0, 40)}` : (Array.isArray(j) && !j.length ? ", an empty list" : ""); } catch { said = status === 200 ? ", not JSON" : ""; }
       return { verdict: "upstream", hosts: [h], evidence: `${slug} declares ${h}, which refuses the runner's direct read too (HTTP ${status || "none"}${said})` };
     }
-    seen.push(`${h} HTTP ${status}`);
+    seen.push(`${h} HTTP ${status}${readContentWords(status, text)}`);
   }
   return { verdict: "fail", reason: `${slug}'s declared source answers the runner's direct read (${seen.join(", ")})` };
 }

@@ -11,6 +11,8 @@ paths:
   - "src/price-webhooks.js"
   - "src/tools/price-webhook-kit.js"
   - "src/coin-alerts.js"
+  - "src/policy-alerts.js"
+  - "src/tools/policy-alert-kit.js"
   - "src/feature-flags.js"
 ---
 
@@ -95,3 +97,12 @@ Loaded when an edge, job or fetch-guard file is read.
   `CHECK_EVERY_MS`, stops at the day's "screens" ceiling (then hourly), and reads nothing with no alert. An alert fires
   once and ends when delivered. Offered while `COINGECKO_API_KEY` is set and `COIN_ALERTS` is not `off`
   (`src/coin-alert-switch.js`). A dark source trips `containedTurns`. Suite: `scripts/test-coin-alerts.js`.
+- **Policy change alerts** (`src/policy-alerts.js`, `POST /api/policy-alert`, `src/tools/policy-alert-kit.js`): a third
+  store of `src/price-webhooks.js`. The alert reads its site once when made (policy-finder, no payment of its own; a
+  documentation-host receiver is read too, and nothing is stored or sent), keeps the values watched as its baseline, and
+  a leased turn each minute reads again at most `CHECKS_PER_TURN` alerts whose last check is `CHECK_EVERY_MS` (a day)
+  old, writing the document only when an alert is due or the sweep has work. A field the check did not reach (`not_on_pages_read`) is no change and keeps its
+  baseline; the answer's `watching` and every delivery carry `untrustedContent: true`. `POLICY_ALERT_MAX` (default 2000)
+  bounds the store; `POLICY_ALERTS_FILE` (default `/data/policy-alerts.json`) holds it on a build with no state database.
+  A wallet data request erases a registrant's alerts by their owner digest (`src/subject-wallet.js`). Suite:
+  `scripts/test-policy-alerts.js`.

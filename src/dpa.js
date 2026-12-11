@@ -52,7 +52,7 @@ export function dpaPage(baseUrl) {
 .dp-table{width:100%;border-collapse:collapse;font-size:var(--fs-sm)}
 .dp-table th,.dp-table td{text-align:left;vertical-align:top;padding:8px 10px;border-bottom:1px solid var(--hairline);color:var(--muted)}
 .dp-table th{color:var(--ink);font-weight:600}
-@media(max-width:600px){.dp-h1{font-size:var(--fs-3xl) !important}}
+@media(max-width:600px){.dp-h1{font-family:var(--font-body);font-weight:800;letter-spacing:-.02em;font-size:var(--fs-3xl) !important}}
 `;
   const body = `
 <div class="dp-wrap">

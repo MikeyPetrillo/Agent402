@@ -66,7 +66,7 @@ export function marketsPage(baseUrl, catalog) {
 .mk-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px}
 /* A group whose count leaves one card alone on a row of three takes four across instead. */
 .mk-grid.mk-4{grid-template-columns:repeat(auto-fill,minmax(240px,1fr))}
-.mk-card{display:block;background:var(--card);border:1px solid var(--hairline);padding:16px 18px;text-decoration:none;color:var(--ink)}
+.mk-card{display:block;background:var(--card);border:1px solid var(--hairline);padding:16px 18px;text-decoration:none;color:var(--ink);border-radius:var(--radius);}
 .mk-card:hover{border-color:var(--accent)}
 .mk-card .mk-name{font-family:var(--font-mono);font-size:var(--fs-sm);font-weight:700;margin:0 0 6px;display:flex;justify-content:space-between;gap:10px}
 .mk-card .mk-name>span:first-child{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -112,7 +112,7 @@ export function marketsPage(baseUrl, catalog) {
 </header>
 ${groupsHtml}
 <section style="max-width:1180px;margin:0 auto;padding:48px 30px 56px;">
-  <div class="ml-cta-panel" style="background:var(--panel);border:1px solid var(--hairline);padding:40px 40px;">
+  <div class="ml-cta-panel" style="background:var(--panel);border:1px solid var(--hairline);padding:40px 40px;border-radius:var(--radius);">
     <h2 style="font-weight:700;font-size:var(--fs-2xl);line-height:1.05;letter-spacing:-.025em;margin:0 0 12px;color:var(--on-panel);">Wire it into an agent.</h2>
     <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--on-panel-muted);margin:0 0 22px;max-width:640px;">Add the hosted MCP connector and these calls appear as tools, or call the routes directly with an x402 client.</p>
     <div style="display:flex;gap:11px;flex-wrap:wrap;">

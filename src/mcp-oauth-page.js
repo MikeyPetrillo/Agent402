@@ -130,7 +130,7 @@ export function consentPage(baseUrl, v) {
       <form method="post" action="${OAUTH_CONSENT_PATH}" class="oc-row">${hidden(rid, csrf, "deny")}<button class="btn btn-secondary" type="submit">Deny</button></form>`;
   }
   const body = `
-<div class="wrap" style="padding-top:28px;">
+<div class="wrap ml-col" style="padding-top:28px;">
   <section class="acct-signin oc-wrap"><div class="pcard"><h1 class="oc-h1">${esc(title)}</h1>${inner}</div></section>
 </div>
 ${MINIMAL_FOOTER}`;
@@ -144,7 +144,7 @@ const ERROR_CSS = `
 /** A sign-in step that cannot go on (an unknown app, a return address it did not register, an expired request). */
 export function consentErrorPage(baseUrl, title, text) {
   const body = `
-<div class="wrap" style="padding-top:28px;">
+<div class="wrap ml-col" style="padding-top:28px;">
   <div class="status"><h1>${esc(title)}</h1><p>${esc(text)}</p></div>
 </div>
 ${MINIMAL_FOOTER}`;

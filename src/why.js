@@ -146,7 +146,7 @@ export const WHY_SECTION_CSS = `
   .why-pt details p { font-size:var(--fs-sm);line-height:1.6;color:var(--muted);margin:0 0 8px;max-width:76ch; }
   .why-pt details p strong { color:var(--ink);font-weight:500; }
   @media (max-width:900px){ .why-pt { grid-template-columns:minmax(0,1fr);gap:8px; } }
-  .why-cmp-wrap { overflow-x:auto;border:1px solid var(--hairline);background:var(--card); }
+  .why-cmp-wrap { overflow-x:auto;border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius); }
   .why-cmp { width:100%;min-width:640px;border-collapse:collapse;margin:0;font-size:var(--fs-md); }
   .why-cmp th, .why-cmp td { text-align:left;vertical-align:top;padding:11px 16px;border-bottom:1px solid var(--hairline); }
   .why-cmp thead th { font-family:var(--font-mono);font-size:var(--fs-2xs);font-weight:500;letter-spacing:.12em;text-transform:uppercase;color:var(--faint);white-space:nowrap; }

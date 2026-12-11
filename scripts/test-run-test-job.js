@@ -13,7 +13,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { load } from "js-yaml";
 import { expandedDeployWorkflow, rawDeployWorkflow } from "./lib/ci-workflow.js";
-import { evalIf, fillExpressions, rewritePort, testCalls, runBash, serverStepEnv, ownBootStep, laneJobs, jobShards, rewriteServices, parseGithubEnv, isServerStep, startServices, selectedRuns, localNodeBin, planJob, SKIP_RULES, CI_HOST } from "./ci/run-test-job.js";
+import { evalIf, fillExpressions, rewritePort, testCalls, runBash, serverStepEnv, ownBootStep, laneJobs, jobShards, rewriteServices, parseGithubEnv, isServerStep, startServices, selectedRuns, localNodeBin, setupNodeVersion, planJob, SKIP_RULES, CI_HOST } from "./ci/run-test-job.js";
 import { waitUntil } from "./lib/wait-until.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -175,8 +175,10 @@ ok(isServerStep("node src/server.js &\nsleep 1") && isServerStep("PORT=3000 node
 {
   const floors = planJob("test-unit-a").steps.filter((x) => x.nodeVersion);
   const rawUa = (load(rawDeployWorkflow()) || {}).jobs["test-unit-a"].steps;
-  const want = rawUa.map((x, i) => [i, x]).filter(([, x]) => /^actions\/setup-node@/.test(String(x.uses || "")) && x.with?.["node-version"] !== undefined).map(([i, x]) => `${i}:${x.with["node-version"]}`);
-  ok(JSON.stringify(floors.map((x) => `${x.index}:${x.nodeVersion}`)) === JSON.stringify(want) && want.some((w) => w.endsWith(":22")), `every setup-node step's version is in the plan (${want.join(" ")})`);
+  const nvmrc = readFileSync(new URL("../.nvmrc", import.meta.url), "utf8").trim();
+  const want = rawUa.map((x, i) => [i, x]).filter(([, x]) => /^actions\/setup-node@/.test(String(x.uses || ""))).map(([i, x]) => `${i}:${x.with?.["node-version"] ?? (x.with?.["node-version-file"] === ".nvmrc" ? nvmrc : "none")}`);
+  ok(JSON.stringify(floors.map((x) => `${x.index}:${x.nodeVersion}`)) === JSON.stringify(want) && want.some((w) => w.endsWith(":22")) && want.some((w) => w.endsWith(`:${nvmrc}`)), `every setup-node step's version is in the plan, .nvmrc read as ${nvmrc} (${want.join(" ")})`);
+  ok(setupNodeVersion({ with: { "node-version-file": ".nvmrc" } }, { read: () => "v24.24.0\n" }) === "24.24.0" && setupNodeVersion({ with: { "node-version": 22 } }) === "22" && setupNodeVersion({ with: { "node-version-file": "missing" } }, { read: () => { throw new Error("no"); } }) === null && setupNodeVersion({}) === null, "a setup-node step's version: node-version, else its version file's contents, else none");
   const list = () => ["v22.1.0", "v22.10.2", "v22.9.9", "v20.0.0", "junk"];
   ok(localNodeBin("22", { nvmDir: "/n", current: "v24.0.0", execPath: "/x/bin/node", list }) === "/n/v22.10.2/bin", "the newest local patch of the asked major is chosen");
   ok(localNodeBin(24, { nvmDir: "/n", current: "v24.1.0", execPath: "/x/bin/node", list }) === "/x/bin", "the running Node's own major is the running Node");

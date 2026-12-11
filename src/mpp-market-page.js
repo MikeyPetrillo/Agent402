@@ -16,7 +16,7 @@ import { hostRowHtml } from "./host-entry.js";
 // (safeHref, from ledger-chrome.js, the rule market-page.js uses too).
 
 const CSS = `
-.mpr-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px;align-items:start;padding:14px 16px;border:1px solid var(--hairline);background:var(--card)}
+.mpr-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px;align-items:start;padding:14px 16px;border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);}
 .mpr-name{font-weight:700;font-size:var(--fs-base);color:var(--ink);text-decoration:none}
 .mpr-host{font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin-top:2px}
 .mpr-desc{font-size:var(--fs-md);line-height:1.5;color:var(--muted);margin:8px 0}
@@ -278,10 +278,10 @@ export function mppMarketPage(baseUrl, snapshot, leaderboard = null, { host = nu
 
   const statsHtml = `
   <div class="ml-2col ml-4col" style="display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:26px 0 0;">
-    <div style="border:1px solid var(--hairline);background:var(--card);padding:14px 16px;"><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);letter-spacing:.06em;">VERIFIED SELLERS</div><div style="font-size:var(--fs-2xl);font-weight:800;">${verifiedCount.toLocaleString("en-US")}</div><p style="font-size:var(--fs-xs);line-height:1.4;color:var(--faint);margin:2px 0 0;">probed live, not just listed</p></div>
-    <div style="border:1px solid var(--hairline);background:var(--card);padding:14px 16px;"><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);letter-spacing:.06em;">ENDPOINTS LISTED</div><div style="font-size:var(--fs-2xl);font-weight:800;">${totalEndpoints.toLocaleString("en-US")}</div><p style="font-size:var(--fs-xs);line-height:1.4;color:var(--faint);margin:2px 0 0;">advertised across verified sellers</p></div>
-    <div style="border:1px solid var(--hairline);background:var(--card);padding:14px 16px;"><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);letter-spacing:.06em;">CATEGORIES</div><div style="font-size:var(--fs-2xl);font-weight:800;">${categories.length}</div></div>
-    <div style="border:1px solid var(--hairline);background:var(--card);padding:14px 16px;"><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);letter-spacing:.06em;">DISCOVERED TOTAL</div><div style="font-size:var(--fs-2xl);font-weight:800;">${discoveredTotal.toLocaleString("en-US")}</div><div class="ml-meta" style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);margin:2px 0 0;"><span>verified included</span>${discoveredTotal > verifiedCount ? `<span>${(discoveredTotal - verifiedCount).toLocaleString("en-US")} pending or failed</span>` : ""}</div></div>
+    <div style="border:1px solid var(--hairline);background:var(--card);padding:14px 16px;border-radius:var(--radius);"><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);letter-spacing:.06em;">VERIFIED SELLERS</div><div style="font-size:var(--fs-2xl);font-weight:800;">${verifiedCount.toLocaleString("en-US")}</div><p style="font-size:var(--fs-xs);line-height:1.4;color:var(--faint);margin:2px 0 0;">probed live, not just listed</p></div>
+    <div style="border:1px solid var(--hairline);background:var(--card);padding:14px 16px;border-radius:var(--radius);"><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);letter-spacing:.06em;">ENDPOINTS LISTED</div><div style="font-size:var(--fs-2xl);font-weight:800;">${totalEndpoints.toLocaleString("en-US")}</div><p style="font-size:var(--fs-xs);line-height:1.4;color:var(--faint);margin:2px 0 0;">advertised across verified sellers</p></div>
+    <div style="border:1px solid var(--hairline);background:var(--card);padding:14px 16px;border-radius:var(--radius);"><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);letter-spacing:.06em;">CATEGORIES</div><div style="font-size:var(--fs-2xl);font-weight:800;">${categories.length}</div></div>
+    <div style="border:1px solid var(--hairline);background:var(--card);padding:14px 16px;border-radius:var(--radius);"><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);letter-spacing:.06em;">DISCOVERED TOTAL</div><div style="font-size:var(--fs-2xl);font-weight:800;">${discoveredTotal.toLocaleString("en-US")}</div><div class="ml-meta" style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);margin:2px 0 0;"><span>verified included</span>${discoveredTotal > verifiedCount ? `<span>${(discoveredTotal - verifiedCount).toLocaleString("en-US")} pending or failed</span>` : ""}</div></div>
   </div>`;
 
   const headerHtml = `
@@ -290,7 +290,7 @@ export function mppMarketPage(baseUrl, snapshot, leaderboard = null, { host = nu
     <p style="font-size:var(--fs-lg);color:var(--muted);margin:0;max-width:76ch;">A live-verified index of sellers on the MPP payment protocol - ${verifiedCount.toLocaleString("en-US")} confirmed by a real, unpaid probe of their actual endpoint, not just claimed by a registry.</p>
     ${chainsNote}
     ${tempoNote}
-    <div style="margin:18px 0 0;padding:16px 18px;border:1px solid var(--hairline);background:var(--paper);max-width:640px;">
+    <div style="margin:18px 0 0;padding:16px 18px;border:1px solid var(--hairline);background:var(--paper);max-width:640px;border-radius:var(--radius);">
       <div id="list-api">
         <div style="font-weight:800;font-size:var(--fs-base);margin-bottom:8px;color:var(--ink);">Register in one call</div>
         <label for="reg-origin" style="display:block;font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);text-transform:uppercase;letter-spacing:.08em;margin-bottom:6px;">Your API's origin</label>
@@ -307,7 +307,7 @@ export function mppMarketPage(baseUrl, snapshot, leaderboard = null, { host = nu
   </div>`;
 
   const methodSection = `
-  <div style="padding:26px;border:1px solid var(--hairline);background:var(--card);margin-top:48px;">
+  <div style="padding:26px;border:1px solid var(--hairline);background:var(--card);margin-top:48px;border-radius:var(--radius);">
     <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);margin-bottom:14px;">HOW THIS INDEX IS BUILT</div>
     <h2 style="font-weight:700;font-size:var(--fs-xl);margin:0 0 14px;color:var(--ink);">Crawled and verified, not curated</h2>
     <div style="display:flex;flex-direction:column;">${[
@@ -367,7 +367,7 @@ export function mppMarketPage(baseUrl, snapshot, leaderboard = null, { host = nu
   ];
 
   const body = `
-<div style="max-width:1080px;margin:0 auto;padding:36px 24px;">
+<div class="ml-col ml-col-1080">
   <section>${breadcrumbNavFromLd(baseUrl, jsonLd)}${headerHtml}</section>
   <section>${leaderboardHtml(leaderboard, host)}</section>
   <section>${rosterHtml}</section>

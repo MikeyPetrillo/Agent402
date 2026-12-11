@@ -19,7 +19,10 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
 const decode = (s) => s.replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 const canonOf = (html) => (html.match(/<link rel="canonical" href="([^"]*)"/) || [])[1] || null;
 function proseOf(html, wrapClass) {
-  const start = html.indexOf(`class="${wrapClass}"`);
+  // The wrap class may carry others beside it ("sl-wrap ml-col"); a page
+  // without it is no prose at all, never the whole page.
+  const start = html.search(new RegExp(`class="${wrapClass}[" ]`));
+  if (start < 0) return "";
   const end = html.indexOf("<footer", start);
   const part = stripElements(html.slice(start, end > start ? end : undefined), ["script", "style", "pre"]);
   return decode(stripTags(part, " ")).replace(/\s+/g, " ").trim();

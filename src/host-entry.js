@@ -159,7 +159,7 @@ export function hostCardNotes(f) {
 export function hostCardHtml(f) {
   if (!f) return "";
   return `
-  <div data-host-card style="border:1px solid var(--hairline);background:var(--card);padding:18px 20px;margin:0 0 22px;">
+  <div data-host-card style="border:1px solid var(--hairline);background:var(--card);padding:18px 20px;margin:0 0 22px;border-radius:var(--radius);">
     <div style="display:flex;justify-content:space-between;gap:14px;flex-wrap:wrap;align-items:baseline;">
       <div class="ml-meta" style="margin:0;font-size:var(--fs-2xs);letter-spacing:.08em;color:var(--accent);"><span>THIS SITE</span><span>HOST</span><span>NOT RANKED, NOT COUNTED</span></div>
       <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);white-space:nowrap;">${f.networkLabel ? `outside buyers on ${esc(f.networkLabel)} only` : "outside buyers only"}</div>
@@ -185,7 +185,7 @@ export function hostRowHtml(f, { dark = false } = {}) {
   const ink = dark ? "var(--on-panel)" : "var(--ink)";
   const faint = dark ? "var(--on-panel-faint)" : "var(--faint)";
   return `
-  <div data-host-row style="border:1px solid var(--hairline);${dark ? "background:var(--panel);" : "background:var(--card);"}padding:14px 18px;margin-top:12px;display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;align-items:baseline;">
+  <div data-host-row style="border:1px solid var(--hairline);${dark ? "background:var(--panel);" : "background:var(--card);"}padding:14px 18px;margin-top:12px;display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;align-items:baseline;border-radius:var(--radius);">
     <span style="font-family:var(--font-mono);font-size:var(--fs-sm);color:${ink};display:inline-flex;flex-wrap:wrap;align-items:baseline;column-gap:10px;"><span style="font-size:var(--fs-2xs);letter-spacing:.1em;color:var(--accent);white-space:nowrap;">HOST &middot; NOT RANKED</span><span style="white-space:nowrap;"><strong>Agent402</strong> <span style="color:${faint};">(this site)</span></span></span>
     <span class="ml-meta" style="margin:0;font-size:var(--fs-sm);color:${ink};font-variant-numeric:tabular-nums;"><span>${plural(f.external30d.settlements, "paid settlement", "paid settlements")}</span><span>${plural(f.external30d.buyers, "buyer", "buyers")}</span><span style="color:${faint};">30 days, outside buyers</span>${f.networkLabel ? `<span style="color:${faint};">on ${esc(f.networkLabel)}</span>` : ""}<span>${fmt(f.externalAllTime.settlements)} ${esc(wideLabel(f))}</span></span>
     <span style="flex-basis:100%;font-family:var(--font-body);font-size:var(--fs-sm);line-height:1.55;color:${faint};max-width:76ch;">${esc(HOST_EXCLUSION_NOTE)}${f.externalAllTime.since ? ` ${esc(HOST_LEDGER_START_NOTE(f.externalAllTime.since))}` : ""}</span>

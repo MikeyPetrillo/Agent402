@@ -23,8 +23,10 @@ try {
   // from (the input itself, or its focus-within wrapper)].
   const CASES = [
     { path: "/tools", input: "#cat-search", borderEl: ".cat-search-wrap", label: "/tools catalog search" },
-    { path: "/marketplace", input: "form.mkt-search-wrap input[name='q']", borderEl: "form.mkt-search-wrap", label: "/marketplace search" },
-    { path: "/base", input: "form.mkt-search-wrap input[name='q']", borderEl: "form.mkt-search-wrap", label: "/base (per-chain) search" },
+    // The market search's border is on its input (the Find button stands
+    // apart from it, src/market-page.js), so the input's own border is read.
+    { path: "/marketplace", input: "form.mkt-search-wrap input[name='q']", borderEl: "form.mkt-search-wrap input[name='q']", label: "/marketplace search" },
+    { path: "/base", input: "form.mkt-search-wrap input[name='q']", borderEl: "form.mkt-search-wrap input[name='q']", label: "/base (per-chain) search" },
   ];
 
   for (const c of CASES) {

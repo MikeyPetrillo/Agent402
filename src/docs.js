@@ -276,11 +276,11 @@ export const DOCS_LAYOUT_CSS = `
   .ml-docs-main p, .ml-docs-main li { color:var(--ink);font-size:var(--fs-prose);line-height:1.7; }
   .ml-docs-main .muted { color:var(--muted); }
   .ml-docs-main code { font-family:var(--font-mono); }
-  .ml-docs-main p > code, .ml-docs-main li > code, .ml-docs-main td > code, .ml-docs-main h3 > code { background:var(--card);border:1px solid var(--hairline);padding:1px 6px;font-size:var(--fs-code-inline); }
+  .ml-docs-main p > code, .ml-docs-main li > code, .ml-docs-main td > code, .ml-docs-main h3 > code { background:var(--card);border:1px solid var(--hairline);padding:1px 6px;font-size:var(--fs-code-inline);border-radius:var(--radius); }
   /* A wide table scrolls inside its own wrapper; its code names keep whole words. */
   .ml-docs-tw { overflow-x:auto;margin:18px 0; }
   .ml-docs-related { text-wrap:balance; }
-  @media (max-width:640px){ .ml-docs-main h1 { font-size:var(--fs-3xl); line-height:1.05; } }
+  @media (max-width:640px){ .ml-docs-main h1 {font-family:var(--font-body);font-weight:800;letter-spacing:-.02em; font-size:var(--fs-2xl); line-height:1.05; } }
   .ml-docs-main table { border-collapse:collapse;width:100%;margin:0;font-size:var(--fs-base); }
   .ml-docs-main th, .ml-docs-main td { border:1px solid var(--hairline);padding:8px 12px;text-align:left;vertical-align:top; }
   /* A row's first cell (its name or label) is never squeezed under a short phrase, and a name there stays whole. */
@@ -295,7 +295,7 @@ export const DOCS_LAYOUT_CSS = `
   .ml-docs-search { margin-bottom:14px; }
   .ml-docs-search input { width:100%;box-sizing:border-box;background:var(--card);border:1px solid var(--control);color:var(--ink);font-family:var(--font-mono);font-size:var(--fs-md);padding:8px 10px;outline:none; }
   .ml-docs-search input:focus { border-color:var(--accent); }
-  .ml-docs-mobile-toggle { display:block;width:100%;box-sizing:border-box;margin-bottom:16px;padding:11px 14px;background:var(--card);border:1px solid var(--ink);color:var(--ink);font-family:var(--font-mono);font-weight:700;font-size:var(--fs-sm);text-align:left;cursor:pointer; }
+  .ml-docs-mobile-toggle { display:block;width:100%;box-sizing:border-box;margin-bottom:16px;padding:11px 14px;background:var(--card);border:1px solid var(--control);border-radius:var(--radius);color:var(--ink);font-family:var(--font-body);font-weight:500;font-size:var(--fs-sm);text-align:left;cursor:pointer; }
   .ml-docs-side.ml-docs-side-open { display:block !important; }
   /* Reference rows: method, path, note. The note is prose in the body face, so it may wrap; at phone width it takes its own line under the path. */
   .ml-ref-row { display:grid;grid-template-columns:60px minmax(0,auto) minmax(0,1fr);gap:4px 14px;padding:12px 18px; }
@@ -322,7 +322,7 @@ export const DOCS_LAYOUT_CSS = `
   .ml-docs-main .ml-docs-api-t th { white-space:normal; }
   @media (max-width:640px){ .ml-docs-main .ml-docs-api-t td:first-child > code { display:table;margin-top:4px; } }
   .ml-docs-pn { display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:48px;padding-top:24px;border-top:1px solid var(--hairline); }
-  .ml-docs-pn-a { display:flex;flex-direction:column;gap:4px;padding:14px 16px;border:1px solid var(--hairline);background:var(--card);text-decoration:none; }
+  .ml-docs-pn-a { display:flex;flex-direction:column;gap:4px;padding:14px 16px;border:1px solid var(--hairline);background:var(--card);text-decoration:none;border-radius:var(--radius); }
   .ml-docs-pn-a:hover { border-color:var(--accent);text-decoration:none; }
   .ml-docs-pn-label { font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.1em;text-transform:uppercase;color:var(--faint); }
   .ml-docs-pn-title { color:var(--ink);font-weight:700;font-size:var(--fs-base); }

@@ -47,7 +47,23 @@
   // whenGranted keeps each fn for a later Allow; a loader guards itself so a
   // second call does nothing (each loads once).
 
-  if (gpc) { state = "denied"; return; }
+  // Under Global Privacy Control the footer control stays hidden (there is no
+  // choice to make), and a short status line beside it says why nothing loads.
+  if (gpc) {
+    state = "denied";
+    var gpcNote = function () {
+      var hosts = document.querySelectorAll("[data-analytics-choices]");
+      for (var i = 0; i < hosts.length; i++) {
+        if (hosts[i].nextSibling && hosts[i].nextSibling.className === "mlc-gpc") continue;
+        var note = document.createElement("span");
+        note.className = "mlc-gpc";
+        note.textContent = "Analytics off (Global Privacy Control)";
+        hosts[i].parentNode.insertBefore(note, hosts[i].nextSibling);
+      }
+    };
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", gpcNote); else gpcNote();
+    return;
+  }
 
   var open = null;
   function names() {

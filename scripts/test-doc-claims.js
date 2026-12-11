@@ -109,8 +109,9 @@ const PACKAGE_NODE_FLOOR = ">=22";
   ok(hits.length === 1, `one CI step runs the published packages on their Node floor (${hits.length})`);
   const h = hits[0];
   if (h) {
-    const nodeOf = (st) => (/actions\/setup-node@/.test(st?.uses || "") ? Number(st.with?.["node-version"]) : null);
-    ok(nodeOf(h.before) === floorMajor, `the step before it sets Node ${floorMajor}, the floor (got ${nodeOf(h.before)})`);
+    // A setup-node step's version: its node-version, or its node-version-file by name.
+    const nodeOf = (st) => (/actions\/setup-node@/.test(st?.uses || "") ? (st.with?.["node-version"] !== undefined ? String(st.with["node-version"]) : st.with?.["node-version-file"] ? `file:${st.with["node-version-file"]}` : null) : null);
+    ok(Number(nodeOf(h.before)) === floorMajor, `the step before it sets Node ${floorMajor}, the floor (got ${nodeOf(h.before)})`);
     ok(nodeOf(h.after) !== null && nodeOf(h.after) === nodeOf(h.first), `the step after it restores the lane's own Node (${nodeOf(h.after)} vs ${nodeOf(h.first)})`);
     const run = String(h.st.run || "");
     ok(run.includes(`grep -q '^v${floorMajor}\\.'`), "the step fails unless the running Node is on the floor line");

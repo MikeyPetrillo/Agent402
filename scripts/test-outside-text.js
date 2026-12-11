@@ -38,6 +38,7 @@ import { __testOutsideText as solidity } from "../src/tools/contract-kit.js";
 import { scrubSql } from "../src/tools/sql-guard.js";
 import { cappedSql, SQL_MAX_CHARS } from "../src/tools/cdp-kit.js";
 import { normDomain } from "../src/tools/domain-audit-kit.js";
+import { linksOf as policyLinks, faqLines as policyFaq, htmlDates as policyDates, pageKey as policyPageKey } from "../src/tools/policy-finder-kit.js";
 import { sellerFieldReadings } from "./lib/seller-fields.js";
 
 let pass = 0, fail = 0;
@@ -52,6 +53,10 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   ok(same(parseSitemap("<urlset><url><loc>https://a.example/?a=1&amp;b=2</loc></url></urlset>"), { index: false, locs: ["https://a.example/?a=1&b=2"] }), "entities are decoded once");
   ok(same(sitemapsDeclared("User-agent: *\r\n  Sitemap : https://a.example/s.xml\r\nsitemap:https://a.example/t.xml\n# sitemap: no"), ["https://a.example/s.xml", "https://a.example/t.xml"]), "robots.txt names its sitemaps");
   ok(same(extractLinks('<base href="/x/"><a class="b" href="y">1</a><a\nhref=\'/z\'>2</a>', "https://a.example/"), ["https://a.example/x/y", "https://a.example/z"]), "links are read against the page's base");
+  // policy-finder's links: a tag ends at its own ">" or the next "<", so an
+  // ordinary page's anchors (their text, spacing and quoting) read as before.
+  ok(same(policyLinks('<p><a href="/a" class=x>Refund <b>policy</b></a> <a\nhref=\'/b\'>Terms</a> <a href=/c >C</a><a\thref="/d">D', "https://a.example/"),
+    [{ href: "https://a.example/a", text: "Refund policy" }, { href: "https://a.example/b", text: "Terms" }, { href: "https://a.example/c", text: "C" }, { href: "https://a.example/d", text: "" }]), "policy-finder reads a page's anchors and their text");
   ok(withoutTags("a <b>c</b> < d") === "a  c  < d" && withoutTags("no tags <") === "no tags <", "tags are removed, an unclosed one is left");
   ok(withoutElements("a<script x>b</script>c<style>d", ["script", "style"]) === "a c<style>d", "whole elements are removed, an unclosed one is left");
   ok(withoutNestedTags("<scr<b>ipt>x</scr</b>ipt> 1 < 2 > 0") === "x 1 < 2 > 0", "a tag that appears once another is removed goes too");
@@ -104,13 +109,24 @@ const MB = 1_000_000;
     isPaymentVerdictReason: [isPaymentVerdictReason, MB], refusalReason: [(t) => refusalReason(t, 400), MB], upstreamRefusalText: [upstreamRefusalText, MB / 4],
     pageTech: [(t) => tech.detectTech({}, t), 2 * MB], pageIcons: [(t) => enrich.pickIcon(enrich.parseDeclaredIcons(t, U)), MB], scanSolidity: [solidity.scanSolidity, 512 * 1024],
     scrubSql: [scrubSql, 95_000], cappedSql: [cappedSql, SQL_MAX_CHARS], normDomain: [noThrow((t) => normDomain({ domain: t })), 95_000],
+    // policy-finder's page reads: a page up to its 3 MB cap, a link up to 2 KB.
+    policyLinks: [(t) => policyLinks(t, U), 3 * MB], policyFaq: [policyFaq, 3 * MB], policyDates: [policyDates, 3 * MB], policyPageKey: [(t) => policyPageKey(U + t), 2048],
   };
   // [before, repeated, after]
   const SHAPES = [
     ...["a", "1", "0", " ", "\n", ".", "/", "-", "#", "=", "<", ">", "\"", "[", "(", "{", "&", ",", ";", "`", "*", "\\", "$1 "].flatMap((u) => [["", u, ""], ["", u, " x"]]),
     ...["<a ", "<a href=\"", "<a href='x' ", "<link ", "<link rel=icon sizes=\"1", "<meta ", "<meta name=\"generator\" ", "<title>", "<script", "<script>", "<style>", "<!--", "<usage>", "</", "<a<", "id=\"app\"", "<url>", "<loc>", "<base ",
       "[a](", "![a](", "](", "][", "[[", "https://a.a/ ", "a@a.", "over the ", "balance ", "nonce ", "x-a-", "//", "/*", ".call{", "COPY ", "SET ", "ALTER TABLE ", "; ", "To learn more", "User-agent: *\n", "Disallow: /*a\n", "Sitemap: "].map((u) => ["", u, ""]),
-    ["<urlset><url><loc>", " ", "<</url></urlset>"], ["<link rel=icon href=/a sizes=\"", "1", "\">"], ["Sitemap:", "\n", ""], ["a.example", "/", "\nx"], ["SELECT 1;", " ", "x"],
+    ["<urlset><url><loc>", " ", "<</url></urlset>"], ["", "application/ld+json", ""], ["<a href=\"/p\">", "<a ", ""],
+    // Many anchors sharing one ">": each anchor's tag ends at the next "<".
+    ["", "<a\thref\t\t\t=\t\t\t ".repeat(132) + ">", ""], ["<link rel=icon href=/a sizes=\"", "1", "\">"], ["Sitemap:", "\n", ""], ["a.example", "/", "\nx"], ["SELECT 1;", " ", "x"],
+    // An anchor whose text (or tag) is a run of "<" with no ">": each window's
+    // tag strip fails every start at the next "<".
+    ["", "<a href=x>" + "<".repeat(600), "</a>"], ["", "<a href=x" + "<".repeat(600), "></a>"],
+    // Meta tags that never close and never name content=.
+    ["", "<meta og:updated_time ", ""], ["", "<meta article:published_time ", ""],
+    // FAQPage blocks whose question and answer are long runs of "<".
+    ["", `<script type="application/ld+json">${JSON.stringify({ "@type": "FAQPage", mainEntity: [{ "@type": "Question", name: "<".repeat(95_000), acceptedAnswer: { text: "<".repeat(95_000) } }] })}</script>`, ""],
   ];
   const slow = [];
   let worst = { ms: 0, label: "" };

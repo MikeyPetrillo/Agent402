@@ -382,7 +382,7 @@ if (sd) {
   // two rows turn the Celo legs on).
   {
     const { spawnSync } = await import("node:child_process");
-    const { mkdtempSync, readFileSync: rf } = await import("node:fs");
+    const { mkdtempSync, readFileSync: rf, writeFileSync } = await import("node:fs");
     const { tmpdir } = await import("node:os");
     const S = await import("../src/status.js");
     const lines = gateJob.split("\n");
@@ -429,6 +429,32 @@ if (sd) {
       ok(celoStale.buys && celoStale.celo, `control: a stale Celo rail buys with the Celo legs on (${celoStale.stale})`);
       const old = gate([{ component: "rail_lightning", ts: now - 20 * H, ok: false, detail: "failed" }], { settleH: 20 });
       ok(old.buys && old.stale === "rail_lightning", `past the 18h window a failing rail still names itself (${old.stale})`);
+      // The whole gate step, run as the workflow runs it (curl stubbed to the
+      // snapshot): a skipped attempt says why on the run page (the step
+      // summary), with the purchase's age, so a day of skipped paid legs reads
+      // as the intended cadence without opening the log; a buying attempt
+      // writes no such line.
+      {
+        const { load } = await import("js-yaml");
+        const run = load(wf).jobs?.gate?.steps?.[0]?.run || "";
+        const step = (settleH, extra = []) => {
+          const base = ["settlement", "rail_base", "rail_celo"].filter((c) => !extra.some((r) => r.component === c)).map((component) => ({ component, ts: now - settleH * H, ok: true }));
+          const all = [...base, ...extra];
+          const store = { probeRows: () => [], probeCounts: () => ({}), latestByComponent: () => all, latestBySource: () => [], earliestObservation: () => null, totalObservations: () => all.length, statusPersistent: () => true };
+          const snap = S.statusSnapshot({ nowMs: now, store, cashcatOn: false, switchedOn: switchedKeys });
+          const dir = mkdtempSync(join(tmpdir(), "canary-gate-step-"));
+          writeFileSync(join(dir, "snap.json"), JSON.stringify(snap));
+          writeFileSync(join(dir, "curl"), `#!/bin/sh\ncat "${join(dir, "snap.json")}"\n`, { mode: 0o755 });
+          const r = spawnSync("bash", ["-e", "-c", run], { env: { PATH: `${dir}:${process.env.PATH}`, TARGET_URL: "https://stub.invalid", GITHUB_OUTPUT: join(dir, "out"), GITHUB_STEP_SUMMARY: join(dir, "summary") }, encoding: "utf8" });
+          const read = (f) => { try { return rf(join(dir, f), "utf8"); } catch { return ""; } };
+          return { code: r.status, log: r.stdout, out: read("out"), summary: read("summary") };
+        };
+        const skip = step(5);
+        ok(skip.code === 0 && /skip=true/.test(skip.out) && /skipping this redundant attempt/.test(skip.log), `a purchase 5 h old skips the attempt (exit ${skip.code}: ${skip.log.trim().split("\n").pop()})`);
+        ok(/^### Paid legs skipped: the intended cadence$/m.test(skip.summary) && /settled 5 h ago/.test(skip.summary) && /The first attempt past 18 h buys\./.test(skip.summary), `the skipped attempt's run page says why, with the purchase's age (${skip.summary.replace(/\n/g, " ").slice(0, 160)})`);
+        const buy = step(20);
+        ok(buy.code === 0 && !/skip=true/.test(buy.out) && buy.summary === "" && /will buy/.test(buy.log), `control: a purchase 20 h old buys and writes no skip summary (${buy.log.trim().split("\n").pop()})`);
+      }
     } else ok(!process.env.CI, "jq and bash are on the runner to drive the gate (skipped only off CI)");
   }
   // The Lightning leg runs in a JOB of its own (lightning-leg), on a runner of

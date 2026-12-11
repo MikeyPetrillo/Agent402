@@ -28,49 +28,7 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
 const fixture = (f) => readFileSync(new URL(`./fixtures/room-pages/${f}`, import.meta.url), "utf8");
 const lines = (t) => t.split("\n").map((l) => l.trim()).filter(Boolean);
 
-// The page as page-images answers it: visible text with headings marked by #
-// (form controls left out, as its reader leaves them out), and each image with
-// its real address (a lazy image's base64 placeholder skipped for bv-img-url,
-// data-src or data-lazy-src). A stand-in for the browser, for these fixtures only.
-function pageOf(html, url) {
-  // One pass over the entities, so "&amp;lt;" reads "&lt;" and is never decoded twice.
-  const ENTITY = { amp: "&", "#39": "'", quot: '"', lt: "<", gt: ">" };
-  const decode = (s) => s.replace(/&(amp|#39|quot|lt|gt);/g, (_, e) => ENTITY[e]);
-  // Each removal runs until the text stops changing, so a removal never leaves a new tag behind.
-  const noTags = (s) => { let prev; do { prev = s; s = s.replace(/<[^>]+>/g, ""); } while (s !== prev); return s; };
-  // Comments are cut by position, not by a pattern: an unclosed "<!--" drops the rest.
-  const stripComments = (s) => { let out = "", i = 0; for (;;) { const a = s.indexOf("<!--", i); if (a < 0) return out + s.slice(i); out += s.slice(i, a); const b = s.indexOf("-->", a + 4); if (b < 0) return out; i = b + 3; } };
-  // script, style, form, select and head blocks are cut by position too: from "<tag"
-  // to the end of its "</tag ...>", or to the end of the text when it never closes.
-  const stripBlocks = (s) => {
-    for (const tag of ["script", "style", "form", "select", "head"]) {
-      let out = "", i = 0; const low = s.toLowerCase();
-      for (;;) {
-        let a = low.indexOf("<" + tag, i);
-        while (a >= 0 && /[a-z0-9-]/.test(low[a + tag.length + 1] || "")) a = low.indexOf("<" + tag, a + 1);
-        if (a < 0) { out += s.slice(i); break; }
-        out += s.slice(i, a);
-        const c = low.indexOf("</" + tag, a); if (c < 0) break;
-        const e = low.indexOf(">", c); if (e < 0) break;
-        i = e + 1;
-      }
-      s = out;
-    }
-    return s;
-  };
-  let body = html, prev;
-  do { prev = body; body = stripBlocks(stripComments(body)); } while (body !== prev);
-  const text = decode(noTags(body
-    .replace(/<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi, (_, n, t) => `\n${"#".repeat(Number(n))} ${noTags(t).trim()}\n`)
-    .replace(/<\/?(?:p|div|li|ul|ol|section|details|summary|br|tr|table)\b[^>]*>/gi, "\n"))).split("\n").map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean).join("\n");
-  const images = [...html.matchAll(/<img\b([^>]*)>/gi)].map(([, a]) => {
-    const attr = (n) => new RegExp(`\\b${n}="([^"]*)"`, "i").exec(a)?.[1] ?? null;
-    const src = [attr("bv-img-url"), attr("data-src"), attr("data-lazy-src"), attr("src")].find((s) => s && !/^data:/i.test(s));
-    return { url: new URL(src, url).href, alt: attr("alt") ? decode(attr("alt")) : null, width: Number(attr("width")) || null, height: Number(attr("height")) || null, inGallery: /gallery/i.test(attr("class") || ""), foundIn: "img" };
-  });
-  const title = /<title>([^<]*)<\/title>/i.exec(html)?.[1] ?? "";
-  return { url, finalUrl: url, title: decode(title), text, images, notReached: [], untrustedContent: true };
-}
+import { pageOf } from "./lib/room-page-of.js";
 
 const { __test: { runPack }, PACK_STEPS } = await import("../src/tools/skill-runner.js");
 const { ALL_SKILL_PACKS } = await import("../src/skills.js");
@@ -153,16 +111,16 @@ const IMG = "https://media.coralcrest.example/rooms/";
   ok(studio.sqFt.min === 395 && studio.sqFt.max === 395, "a single size is min and max");
   ok(queens.balcony === "no" && queens.refrigerator === "yes" && queens.sleeps === 4 && queens.bedrooms === NOT_LISTED && queens.view === NOT_LISTED, `"No balcony" is no; nothing stated reads not listed (${queens.balcony}, ${queens.bedrooms})`);
   ok(JSON.stringify(queens.sqFt) === JSON.stringify({ min: 344, max: 344, unit: "sq ft", sourceUnit: "m2" }), `32 m2 is converted to square feet and says so (${JSON.stringify(queens.sqFt)})`);
-  ok(out.resortFee.state === "not_posted" && out.parking.state === "not_posted" && out.rateOptions.length === 0 && out.discounts.length === 0, "a page that posts no fee, parking or rate says not_posted and lists nothing");
+  ok(out.resortFee.state === "not_on_this_page" && out.parking.state === "not_on_this_page" && out.resortFee.scope === "page" && out.parking.scope === "page" && out.rateOptions.length === 0 && out.discounts.length === 0, "a page that posts no fee, parking or rate says not_on_this_page (scope page) and lists nothing");
 }
 // --- 11, 12: the FAQ shapes ---
 {
   const grand = await runRooms("grand-dunes-faq.html");
   ok(grand.parking.state === "amount" && grand.parking.self?.amount === 18 && grand.parking.self.unit === "per day" && grand.parking.valet?.amount === 28 && grand.parking.valet.unit === "per day", `self-parking $18 a day and valet $28 a day, apart (${JSON.stringify(grand.parking)})`);
-  ok(grand.resortFee.state === "not_posted" && !("amount" in grand.resortFee), `a resort fee the page never names is not_posted, never a number (${JSON.stringify(grand.resortFee)})`);
+  ok(grand.resortFee.state === "not_on_this_page" && !("amount" in grand.resortFee), `a resort fee the page never names is not_on_this_page, never a number (${JSON.stringify(grand.resortFee)})`);
   ok(JSON.stringify(grand.rateOptions) === JSON.stringify(["government_military", "senior", "aaa", "corporate"]), `the booking box's options, from the HTML's form controls (${JSON.stringify(grand.rateOptions)})`);
   ok(grand.discounts.length === 1 && grand.discounts[0].label === "Teachers" && grand.discounts[0].amount === 10 && grand.discounts[0].unit === "USD per night" && grand.discounts[0].option === "teacher", `a posted discount carries its amount and unit (${JSON.stringify(grand.discounts)})`);
-  ok(grand.rows.length === 1 && grand.rateOptions.every((r) => RATE_OPTIONS.includes(r)), "rate options come from the fixed set");
+  ok(grand.rows.length === 0 && grand.pageType === "policies" && grand.rateOptions.every((r) => RATE_OPTIONS.includes(r)), `an FAQ page is pageType policies with no room row, and its rate options come from the fixed set (${grand.pageType}, ${grand.rows.map((r) => r.name)})`);
   const surf = await runRooms("surfside-faq.html");
   ok(surf.parking.state === "none" && /Free self parking/.test(surf.parking.self?.quote || surf.parking.quote || ""), `free parking is none, with the page's words (${JSON.stringify(surf.parking)})`);
   ok(surf.resortFee.state === "none" && /no resort fee/.test(surf.resortFee.quote), `"no resort fee" is none (${JSON.stringify(surf.resortFee)})`);
@@ -170,10 +128,10 @@ const IMG = "https://media.coralcrest.example/rooms/";
 // --- the property's terms, unit by unit ---
 {
   ok(resortFeeOf(lines("A resort fee of $35 per night applies.")).amount === 35 && resortFeeOf(lines("A resort fee of $35 per night applies.")).unit === "per night", "a posted resort fee is its amount and unit");
-  ok(resortFeeOf(lines("Resort fees may apply.")).state === "not_posted", "a resort fee with no amount is not_posted, never a number");
+  ok(resortFeeOf(lines("Resort fees may apply.")).state === "not_on_this_page", "a resort fee with no amount is not_on_this_page, never a number");
   ok(parkingOf(lines("Parking: $25/night")).state === "amount" && parkingOf(lines("Parking: $25/night")).unit === "per night", "one posted parking price, with its unit");
   ok(parkingOf(lines("No on-site parking.")).available === false && parkingOf(lines("No on-site parking.")).state === "none", "no parking at all is none, and says it is not available");
-  ok(parkingOf(lines("Parking is available nearby.")).state === "not_posted", "parking named with no price is not_posted");
+  ok(parkingOf(lines("Parking is available nearby.")).state === "not_on_this_page", "parking named with no price is not_on_this_page");
   ok(rateOptionsOf(lines("Military personnel and seniors visited the old fort, a short drive from the hotel and its scenic gardens across the bay."), "").length === 0, "a long sentence with no rate words in it is not a rate option");
   ok(JSON.stringify(rateOptionsOf([], "<option>Military</option><option>Government</option><option>AARP</option><option>First Responders</option>")) === '["military","government","first_responder","aarp"]', "military and government apart are their own options");
   ok(discountsOf(lines("Save 15% on stays of three nights.")).at(0)?.unit === "percent" && discountsOf(lines("Senior rate available.")).length === 0, "a discount needs a posted amount");
@@ -183,7 +141,8 @@ const IMG = "https://media.coralcrest.example/rooms/";
   ok(cleanRoomName("Oceanfront Suite | Coral Crest Resort") === "Oceanfront Suite" && cleanRoomName("King Room - Ocean View") === "King Room - Ocean View" && cleanRoomName("King Room - Coral Crest", "Rooms - Coral Crest") === "King Room", "a suffix is dropped only when it is the property's name");
   const r = (t, title) => roomRows({ text: t, title, sourcePage: "u" }).rows[0];
   ok(r("Accommodates up to six guests. Two-bedroom villa.").sleeps === 6 && r("Two-bedroom villa.").bedrooms === 2 && r("Lovely place.", "Cozy cabin").sleeps === NOT_LISTED, "words count, and no number is not listed, never the title's text");
-  ok(r("Lovely place.").sleeps === NOT_LISTED && typeof r("Sleeps 4.").sleeps === "number", "a value is a number or not listed");
+  ok(r("Lovely place.", "Cozy cabin").sleeps === NOT_LISTED && typeof r("Sleeps 4.").sleeps === "number", "a value is a number or not listed");
+  ok(roomRows({ text: "Lovely place.", title: "", sourcePage: "u" }).rows.length === 0, "a page that names no room type and states no room fact has no row");
   ok(photoKeys("https://A.example/x/Kitchen-sanbar-web.jpg?w=300").file === "kitchen-sanbar" && photoKeys("https://cdn.example/y/Kitchen-sanbar-600x400.jpg").file === "kitchen-sanbar" && photoKeys("https://h.example/image1.jpg").file === null, "the same file by name, size suffixes aside; a generic name is never a match");
   const t0 = performance.now();
   for (const f of [resortFeeOf, parkingOf, discountsOf, (s) => rateOptionsOf(s, "<option>".repeat(20_000))]) f(["$9".repeat(300) + " resort fee valet self-parking " + "9".repeat(300), "% off ".repeat(100)]);
@@ -201,7 +160,15 @@ const IMG = "https://media.coralcrest.example/rooms/";
   ok(king.balcony === "yes" && king.features.balcony.evidence === "listed" && /King Studio/.test(king.features.balcony.revealedBy) && king.sleeps === 3 && king.microwave === "yes", `a room dialog's text fills the row it names, as listed words with the control they were behind (${JSON.stringify(king.features.balcony)})`);
   ok(queen.balcony === NOT_LISTED && queen.sleeps === NOT_LISTED, "a panel naming one room type fills no other row");
   ok(shown.resortFee.state === "none" && shown.parking.state === "amount" && shown.revealed?.panels === 2 && shown.revealed.featuresFilled > 0, `the hotel information panel answers the resort fee and parking (${JSON.stringify(shown.resortFee)}, ${JSON.stringify(shown.parking)})`);
-  ok(hidden.rows.find((r) => /King Studio/.test(r.name)).balcony === NOT_LISTED && hidden.resortFee.state === "not_posted" && !("revealed" in hidden), "control: without the render step the same page reads not listed and not_posted");
+  ok(hidden.rows.find((r) => /King Studio/.test(r.name)).balcony === NOT_LISTED && hidden.resortFee.state === "not_on_this_page" && !("revealed" in hidden), "control: without the render step the same page reads not listed and not_on_this_page");
+}
+// --- a rule or a fee line is never a feature's or a count's evidence ---
+{
+  const rule = roomRows({ text: "### Sea Suite\nSleeps 4.\nNo smoking or vaping in units or on balconies.\nOne Bedroom – $24.95\n", title: "Sea Suite", sourcePage: "https://h.example/rooms/sea-suite/" }).rows[0];
+  ok(rule.balcony === NOT_LISTED && rule.features.balcony.evidence === "not_listed" && rule.bedrooms === NOT_LISTED, `a smoking rule naming balconies and a housekeeping price naming a bedroom are no evidence (${rule.balcony}, ${rule.bedrooms})`);
+  const own = roomRows({ text: "### Sea Suite\nSleeps 4. One bedroom with a private balcony.\n", title: "Sea Suite", sourcePage: "https://h.example/rooms/sea-suite/" }).rows[0];
+  ok(own.balcony === "yes" && own.bedrooms === 1, "control: the room's own words still read yes and 1");
+  ok(roomRows({ text: "# Terms and Conditions\n## Fees\nOne Bedroom – $24.95\n", title: "Policies", sourcePage: "https://h.example/policies/" }).pageType === "policies" && roomRows({ text: "## Oceanfront Suite\nSleeps 4.\n## Garden Suite\nSleeps 2.", title: "Rooms", sourcePage: "https://h.example/rooms/" }).pageType === "room_list", "pageType: a policies page and a room list");
 }
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

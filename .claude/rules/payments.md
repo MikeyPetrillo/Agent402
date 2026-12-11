@@ -58,12 +58,27 @@ paths:
   - "facilitator/**"
   - "src/sanctioned-regions.js"
   - "src/sanctions-events.js"
+  - "scripts/fund-*.js"
+  - "scripts/drain-burner.js"
+  - "scripts/gateway-withdraw.js"
+  - "scripts/refund-run.js"
+  - "scripts/canary-*.js"
+  - "scripts/paid-canary.js"
 ---
 
 # Payments: gates, settlement, facilitators, breakers
 
 Loaded when a payment-path file is read. The settlement-ordering rule in the root
 `CLAUDE.md` governs everything here.
+
+- **Recipient addresses come from configuration, never from explorer history.** A wallet's
+  explorer history holds lookalike addresses an attacker sent from (address poisoning: same first
+  and last characters as an address we pay; seen on the CI burner, nothing lost). Every script,
+  workflow or service that moves money takes each recipient from an environment variable, a
+  secret, a committed constant or a record we signed, and a person copying an address for a
+  transfer copies it from the same place, never from a transaction list.
+  `scripts/test-address-sources.js` fails a file that moves money and reads an explorer's address
+  history API.
 
 - **One settlement, one sale:** a Solana settlement signature stands behind one sale
   (`src/sale-repeats.js`). The ledger's writer does not write a second sale under one (file and
@@ -808,7 +823,18 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   and put back when it lists it again, a round with an unreadable client changes nothing, and a key
   not declared at boot is never added (its bytes were not fitted) (`createGasSponsoringRefresher`). Sponsorship moves the one-time Permit2
   approval's gas to the facilitator; the settled amount is still the meter's, capped at the quote
-  (`src/upto-gas-sponsoring.js`, `scripts/test-upto-gas-sponsoring.js`). An upto accept past the first
+  (`src/upto-gas-sponsoring.js`, `scripts/test-upto-gas-sponsoring.js`). A payment asks for
+  sponsorship when a sponsoring key's `info` carries any field of the signed approval (the 2612
+  permit's from, asset, spender, amount, nonce, deadline and signature; or `signedTransaction`)
+  with a value other than null, and one whose signed field is not a string is refused before x402
+  verification, so nothing settles (`gas_sponsoring_malformed`: the facilitator coerces such a field); a copied route declaration
+  asks for nothing. One that asks is refused before x402 verification, uncharged,
+  unless it pays on the upto scheme, the key is declared now and the day reads open (no place taken
+  there); after a verification that passed it holds one place of `X402_UPTO_GAS_SPONSOR_DAILY_MAX`
+  (default 50, rolling 24 h, shared store plus this process's copy), keyed to the verified payer,
+  booked by a passing note after the settle-sent mark and given back at once when the request ends
+  without a settle (a settle asked later still books); at the cap the
+  refresher stops declaring (`open`) (`src/upto-gas-budget.js`, `scripts/test-upto-gas-budget.js`). An upto accept past the first
   and the declaration are charged to the route's 402 budget (`uptoChallengeBytes`), so Arc upto and
   sponsoring on shrink about 320 listings; a route still over budget keeps every exact accept and one
   upto accept on the first network that is not explicit-only (Base; `uptoNetworkKept`), whatever the

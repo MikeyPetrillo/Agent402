@@ -222,6 +222,22 @@ export async function toBuffer(img, format, quality) {
   return { __binary: buffer, contentType: mime };
 }
 
+/** Crop-to-fill an exact w x h box without a large intermediate. jimp's
+ *  cover() scales the WHOLE source by the cover factor before it crops, so a
+ *  narrow, tall source (32x32768) asked for a 256 box scales to 256x262144
+ *  first. Here the source is cropped to the box's aspect at its own
+ *  resolution (the same centered framing, coverRect), then that crop is
+ *  resized to w x h: no bitmap along the way is larger than the source or the
+ *  box, and a box over maxPixels is refused before any work. */
+export function coverBox(img, w, h, maxPixels) {
+  if (w * h > maxPixels) throw bad(`the output ${w}x${h} is over ${maxPixels.toLocaleString("en-US")} pixels; ask for a smaller width or height`, 422);
+  const rect = img.coverRect({ w, h });
+  if (rect.w * rect.h > maxPixels) throw bad(`source image too large (${rect.w}x${rect.h})`);
+  img.crop(rect);
+  img.resize({ w, h });
+  return img;
+}
+
 /** Decode + transform + encode for the three compute-payable tools, as one unit
  *  of work. It is one function because the whole pipeline is synchronous CPU
  *  (decode, resize and encode alike), so splitting it across the worker boundary
@@ -236,8 +252,12 @@ export async function runImageOp({ op, buffer, maxPixels = FREE_MAX_SRC_PIXELS, 
     if (w && w > MAX_DIM) w = MAX_DIM;
     if (h && h > MAX_DIM) h = MAX_DIM;
     // One dimension → scale proportionally from the source aspect ratio.
-    if (w && !h) h = Math.max(1, Math.round(img.height * (w / img.width)));
-    if (h && !w) w = Math.max(1, Math.round(img.width * (h / img.height)));
+    // The derived side is held to MAX_DIM as well (a narrow source asked for
+    // a wide width derives a height far past it), and the output may hold no
+    // more pixels than the source cap this run reads with.
+    if (w && !h) h = Math.min(MAX_DIM, Math.max(1, Math.round(img.height * (w / img.width))));
+    if (h && !w) w = Math.min(MAX_DIM, Math.max(1, Math.round(img.width * (h / img.height))));
+    if (w * h > maxPixels) throw bad(`the output ${w}x${h} is over ${maxPixels.toLocaleString("en-US")} pixels; ask for a smaller width or height`, 422);
     img.resize({ w, h });
     return toBuffer(img, params.format, params.quality);
   }
@@ -263,12 +283,12 @@ export async function runImageOp({ op, buffer, maxPixels = FREE_MAX_SRC_PIXELS, 
     if (!w || !h) throw bad("cover needs width and height");
     if (w > MAX_DIM) w = MAX_DIM;
     if (h > MAX_DIM) h = MAX_DIM;
-    img.cover({ w, h });
+    coverBox(img, w, h, maxPixels);
     return toBuffer(img, params.format, params.quality);
   }
   if (op === "thumbnail") {
     const size = Math.min(Math.max(posInt(params.size) || 128, 1), 1024);
-    img.cover({ w: size, h: size });
+    coverBox(img, size, size, maxPixels);
     return toBuffer(img, params.format, params.quality);
   }
   if (op === "crop") {

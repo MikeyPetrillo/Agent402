@@ -3,6 +3,7 @@
 // answers (headings marked with #): every value is read from the page's own
 // words, a number or a yes or no comes with the words it was read from, and
 // what the page does not state reads "not listed", never a guess.
+import { EVIDENCE_SCALE } from "../evidence-scale.js";
 export const NOT_LISTED = "not listed";
 export const MAX_ROWS = 40;
 export const PHOTOS_MAX = 6;
@@ -43,6 +44,14 @@ export const YES_NO_FEATURES = Object.freeze(Object.keys(YES_NO));
 export const VIEWS = Object.freeze(["oceanfront", "ocean view", "none", NOT_LISTED]);
 export const FEATURES = Object.freeze(["sleeps", "bedrooms", "sqFt", ...YES_NO_FEATURES, "view"]);
 export const EVIDENCE = Object.freeze(["listed", "photo_yes", "photo_no", "not_listed"]);
+// A statement that sets a rule or a fee ("No smoking on balconies", "Pets are
+// not allowed", "A $50 fee applies") names things it governs, not things the
+// room has: it is never a feature's evidence, yes or no.
+const RULE = /\b(?:no (?:smoking|vaping|pets|parties|grilling|grills|candles|fireworks)|(?:smoking|vaping|grilling|grills|pets?|parties|candles) (?:is |are )?(?:not |never )?(?:allowed|permitted|prohibited|forbidden)|(?:prohibited|forbidden|not permitted|not allowed)|(?:may|must) not|must be|is required|are required|violations?|fines?\b|penalt(?:y|ies)|will be (?:charged|billed|assessed))/i;
+const FEE_LINE = /\b(?:fees?|charges?|deposits?|housekeeping)\b/i;
+const MONEY_NEAR = /\$\s?\d|\b\d{1,4}(?:\.\d{1,2})?\s?(?:USD|dollars)\b/i;
+/** A rule, or a line that prices a fee: never a feature's or a count's evidence. */
+const isRuleOrFee = (s) => RULE.test(s) || (FEE_LINE.test(s) && MONEY_NEAR.test(s));
 const NEG_BEFORE = /\b(?:no|without|lacks?|not)\b(?:\s+\S+){0,3}\s*$/i;
 const NEG_AFTER = /^\s*(?:is |are )?(?:not (?:included|available|provided|offered)|unavailable)\b|^\s*:\s*(?:no|none)\b/i;
 const negated = (s, m) => NEG_BEFORE.test(s.slice(Math.max(0, m.index - 40), m.index).split(/[,;:.()]/).pop()) || NEG_AFTER.test(s.slice(m.index + m[0].length, m.index + m[0].length + 40));
@@ -80,7 +89,10 @@ function firstMatch(statements, re) {
 }
 function countFrom(statements, patterns, max) {
   for (const s of statements) for (const re of patterns) {
+    if (isRuleOrFee(s)) break;
     const m = re.exec(s);
+    // "One Bedroom - $24.95": a count with a price right after it is a price list line.
+    if (m && /^\s*(?:units?|suites?|condos?|villas?)?\s*[-\u2013\u2014:]?\s*\$\s?\d/i.test(s.slice(m.index + m[0].length, m.index + m[0].length + 30))) continue;
     const n = m ? numberOf(m[1]) : null;
     if (Number.isInteger(n) && n >= 0 && n <= max) return { n, quote: around(s, m.index) };
   }
@@ -149,21 +161,49 @@ function rowOf(rawName, text, sourcePage, title) {
   const area = areaFrom(statements);
   row.sqFt = area ? area.value : NOT_LISTED;
   features.sqFt = area ? listedFeature(area.value, area.quote) : notListed();
+  // A rule or a fee line names what it governs, not what the room has.
+  const plainStatements = statements.filter((s) => !isRuleOrFee(s));
   for (const [field, re] of Object.entries(YES_NO)) {
-    const hit = firstMatch(statements, re);
+    const hit = firstMatch(plainStatements, re);
     const value = hit ? (negated(hit.s, hit.m) ? "no" : "yes") : NOT_LISTED;
     row[field] = value;
     features[field] = hit ? listedFeature(value, around(hit.s, hit.m.index)) : notListed();
   }
-  const view = viewFrom(statements);
+  const view = viewFrom(plainStatements);
   row.view = view ? view.value : NOT_LISTED;
   features.view = view ? listedFeature(view.value, view.quote) : notListed();
   return { ...row, sourcePage, features };
 }
 
+// What kind of page was read, in one fixed word: room_list (two or more room
+// types), room_detail (one type's own page), policies (terms, rules, fees or
+// FAQ, by its address or its main heading) or other. A policies or other page
+// answers zero rows: a rule or a fee table is never read as a room.
+export const PAGE_TYPES = Object.freeze(["room_list", "room_detail", "policies", "other"]);
+const POLICY_WORDS = /\b(?:polic(?:y|ies)|terms|conditions|faqs?|privacy|cancell?ations?|house[- ]rules|rules|disclaimers?|legal|fees)\b/i;
+const pathWords = (u) => {
+  let path = "";
+  try { path = new URL(String(u)).pathname; } catch { return ""; }
+  try { path = decodeURIComponent(path); } catch { /* the path as sent */ }
+  return path.replace(/[-_/.+]+/g, " ").slice(0, 300);
+};
+function pageTypeOf({ types, lead, title, sourcePage }) {
+  const path = pathWords(sourcePage), h1 = String(lead.name || "");
+  if (POLICY_WORDS.test(path) || (POLICY_WORDS.test(h1) && !TYPE.test(h1))) return "policies";
+  if (types.length >= 2) return "room_list";
+  if (types.length === 1) return "room_detail";
+  // No room type heading: one type's page only when its address, main heading
+  // or title names a room type, or its text states who it sleeps or its bedrooms.
+  const leadStatements = statementsOf(lead.text).slice(0, 200);
+  if ([path, h1, String(title || "")].some((t) => TYPE.test(t) && !NOT_TYPE.test(t))) return "room_detail";
+  if (countFrom(leadStatements, SLEEPS, 99) || countFrom(leadStatements, BEDROOMS, 20)) return "room_detail";
+  return "other";
+}
+
 /** One row per room type the page's text describes. Room types named under
  *  another part of the page ("Similar rooms") after the page's own are
- *  `others`: not rows, but names a shared photo can be matched to. */
+ *  `others`: not rows, but names a shared photo can be matched to. A page
+ *  that lists no room type (pageType policies or other) has no rows. */
 export function roomRows({ text, title, sourcePage }) {
   const types = [], lead = { name: "", text: "" }, others = [];
   let cur = null, ended = false, otherLevel = 0;
@@ -182,14 +222,21 @@ export function roomRows({ text, title, sourcePage }) {
     else if (cur) cur.text += `${name}\n`;
     else if (OTHER_PART.test(name)) { ended = true; otherLevel = level; }
   }
+  const pageType = pageTypeOf({ types, lead, title, sourcePage });
+  if (pageType === "policies" || pageType === "other") return { rows: [], matched: 0, others, pageType };
   const rows = types.length ? types : [{ name: lead.name || String(title || "").trim() || "Unnamed", text: lead.text }];
   const pageTitle = rows.length === 1 ? title : "";
-  return { rows: rows.slice(0, MAX_ROWS).map((t) => rowOf(t.name, t.text, sourcePage, pageTitle)), matched: rows.length, others };
+  return { rows: rows.slice(0, MAX_ROWS).map((t) => rowOf(t.name, t.text, sourcePage, pageTitle)), matched: rows.length, others, pageType };
 }
 
 // --- The property's own terms: resort fee, parking, rate options and discounts ----------
 // Read only from the page (its text, and the option labels of its HTML):
 // "none" only where the page says there is none, an amount only as posted.
+// Every term is read from this one page (scope "page"): a page that does not
+// post one says not_on_this_page, which says nothing of the property's other
+// pages (its fees page may post it).
+export const NOT_ON_THIS_PAGE = "not_on_this_page";
+export const TERM_SCOPE = "page";
 const MONEY = /\$\s?(\d{1,4}(?:\.\d{1,2})?)|\b(\d{1,4}(?:\.\d{1,2})?)\s?(?:USD|dollars)\b/i;
 const PERCENT = /\b(\d{1,2}(?:\.\d{1,2})?)\s?%/;
 function unitAfter(s) {
@@ -209,16 +256,47 @@ function amountIn(s) {
 }
 const FEE = /\b(?:resort|destination|amenity|facility|urban) (?:fees?|charges?)\b/i;
 const FEE_NONE = /\bno (?:resort|destination|amenity|facility|urban) (?:fees?|charges?)\b|\b(?:fees?|charges?)\b[^.]{0,30}\b(?:waived|not\s+charged|none)\b|\bwithout (?:a |any )?(?:resort|destination|amenity|facility|urban) (?:fees?|charges?)\b/i;
-/** { state: none | amount | not_posted, amount?, unit?, quote? } for the resort fee. */
+/** { state: none | amount | not_on_this_page, amount?, unit?, quote?, scope } for the resort fee. */
 export function resortFeeOf(statements) {
   for (const s of statements) {
     const m = FEE.exec(s);
     if (!m) continue;
-    if (FEE_NONE.test(s)) return { state: "none", quote: around(s, m.index) };
+    if (FEE_NONE.test(s)) return { state: "none", quote: around(s, m.index), scope: TERM_SCOPE };
     const got = amountIn(s);
-    if (got) return { state: "amount", ...got, quote: around(s, m.index) };
+    if (got) return { state: "amount", ...got, quote: around(s, m.index), scope: TERM_SCOPE };
   }
-  return { state: "not_posted" };
+  return { state: NOT_ON_THIS_PAGE, scope: TERM_SCOPE };
+}
+
+// "The fee includes ... parking", "parking is included in the resort fee".
+const FEE_INCLUDES_PARKING = /\b(?:(?:resort|destination|amenity|facility|urban) )?fee\b[^.;]{0,60}?\b(?:includes?|including|covers?|provides?)\b[^.;]{0,200}?\bparking\b|\bparking\b[^.;]{0,60}?\bincluded (?:in|with) (?:the |your )?(?:resort|destination|amenity|facility|urban) (?:fees?|charges?)\b/i;
+/** The statement saying the resort fee covers parking, or null. */
+function parkingInFeeOf(statements) {
+  for (const s of statements) { const m = FEE_INCLUDES_PARKING.exec(s); if (m) return { quote: around(s, m.index) }; }
+  return null;
+}
+// "1 parking pass", "two parking passes per unit", "Studios: 1 pass".
+const PASS = /\b(\d{1,2}|one|two|three|four|five|six)\s+(?:parking\s+)?(?:pass(?:es)?|permits?|(?:parking\s+)?(?:spaces?|spots?))\b/i;
+export const PASSES_MAX = 10;
+/** Parking passes the page posts per unit: [{ count, unit?, quote }]. */
+export function parkingPassesOf(statements) {
+  const out = [];
+  // One statement may list several ("Studios get 1 parking pass; two bedroom units get 2").
+  for (const s of statements.flatMap((x) => (/\bpark/i.test(x) ? x.split(/;\s*/) : [])).slice(0, 400)) {
+    const m = PASS.exec(s);
+    if (!m || !(/\bparking\b/i.test(s) || /\bparking\b/i.test(m[0]))) continue;
+    const count = numberOf(m[1]);
+    if (!Number.isInteger(count) || count < 0 || count > 20) continue;
+    // The unit the count is for: the words before it ("Two bedroom units: 2 passes"), or after "per"/"for".
+    // Read from the 200 characters before the count (a unit's words sit next
+    // to it): the trailing patterns below stay linear on a long statement.
+    const before = s.slice(Math.max(0, m.index - 200), m.index).replace(/[\s:,\-\u2013\u2014]+$/, "").replace(/^.*[.!?]\s+/, "").replace(/^parking(?: passes)?\s*:\s*/i, "").replace(/\s+(?:receive|receives|get|gets|include|includes|have|has|are allowed|is allowed|allowed)$/i, "").trim();
+    const after = /^\s*(?:per|for|with|in)\s+(?:each\s+|every\s+|a\s+|an\s+)?([^.,;]{1,60})/i.exec(s.slice(m.index + m[0].length));
+    const unit = (after ? after[1] : before).trim().slice(0, 80);
+    out.push({ count, ...(unit && TYPE.test(unit) ? { unit } : {}), quote: around(s, m.index) });
+    if (out.length >= PASSES_MAX) break;
+  }
+  return out;
 }
 
 const PARKING = /\bparking\b|\bvalet\b|\bself[- ]?park/i;
@@ -230,9 +308,17 @@ const parkPart = (part, s, at) => {
   const got = amountIn(part);
   return got ? { state: "amount", ...got, quote: around(s, at) } : null;
 };
-/** { state, amount?, unit?, quote?, self?, valet? } for parking: self and
- *  valet apart when the page names them apart. */
+/** { state, amount?, unit?, quote?, self?, valet?, passes?, scope } for
+ *  parking: self and valet apart when the page names them apart;
+ *  included_in_resort_fee where the page says the resort fee covers it; the
+ *  passes a unit gets, when posted. */
 export function parkingOf(statements) {
+  const passes = parkingPassesOf(statements);
+  const out = parkingStateOf(statements);
+  return { ...out, ...(passes.length ? { passes } : {}), scope: TERM_SCOPE };
+}
+function parkingStateOf(statements) {
+  const inFee = parkingInFeeOf(statements);
   let self = null, valet = null, general = null;
   for (const s of statements) {
     const p = PARKING.exec(s);
@@ -244,7 +330,7 @@ export function parkingOf(statements) {
         const got = parkPart(part, s, k.index) || parkPart(s.slice(i ? kinds[i - 1].index + kinds[i - 1][0].length : 0, k.index), s, k.index);
         if (/^valet/i.test(k[0])) valet ||= got; else self ||= got;
       });
-    } else if (!general) {
+    } else if (!general && !FEE_INCLUDES_PARKING.test(s) && !PASS.test(s)) {
       if (PARK_NONE.test(s)) general = { state: "none", available: false, quote: around(s, p.index) };
       else general = parkPart(s, s, p.index);
     }
@@ -253,9 +339,11 @@ export function parkingOf(statements) {
   if (self || valet) {
     const parts = [self, valet].filter(Boolean);
     const state = parts.some((x) => x.state === "amount") ? "amount" : "none";
-    return { state, ...(self ? { self } : {}), ...(valet ? { valet } : {}) };
+    return { state, ...(self ? { self } : {}), ...(valet ? { valet } : {}), ...(inFee ? { includedInResortFee: inFee } : {}) };
   }
-  return general || { state: "not_posted" };
+  // The resort fee covers it: neither free nor a price of its own.
+  if (inFee && (!general || general.state !== "amount")) return { state: "included_in_resort_fee", quote: inFee.quote };
+  return general || { state: NOT_ON_THIS_PAGE };
 }
 
 // The booking box's rate choices (special rates), as one fixed set.
@@ -320,10 +408,13 @@ export function discountsOf(statements) {
  *  so a bedroom never answers "no" about a kitchen it does not show. */
 export const photoQuestion = (q) => `${String(q).trim().slice(0, 280)} (This is about the whole unit, and the picture may show only one part of it: a bedroom says nothing about a kitchen. subjectInView is true only if the room where the thing would be is in the picture.)`;
 
-/** The photos a question is asked of: gallery pictures first, icons and narrow strips left out. */
-export function photosFor(images) {
-  const wide = (images || []).filter((i) => i?.foundIn !== "json" && !/logo|icon|badge|sprite/i.test(`${i.url} ${i.alt || ""}`) && (!i.width || i.width >= 300) && (!i.width || !i.height || i.width / i.height < 4));
-  return [...wide.filter((i) => i.inGallery), ...wide.filter((i) => !i.inGallery)].slice(0, PHOTOS_MAX);
+/** The photos a question is asked of: the page's own main picture (its
+ *  og:image, never skipped as a logo) first, then gallery pictures, icons and
+ *  narrow strips left out. */
+export function photosFor(images, mainPhoto = null) {
+  const main = (u) => typeof mainPhoto === "string" && mainPhoto && String(u).split(/[?#]/, 1)[0].toLowerCase() === mainPhoto.split(/[?#]/, 1)[0].toLowerCase();
+  const wide = (images || []).filter((i) => i?.foundIn !== "json" && (main(i.url) || (!/logo|icon|badge|sprite/i.test(`${i.url} ${i.alt || ""}`) && (!i.width || i.width >= 300) && (!i.width || !i.height || i.width / i.height < 4))));
+  return [...wide.filter((i) => main(i.url)), ...wide.filter((i) => !main(i.url) && i.inGallery), ...wide.filter((i) => !main(i.url) && !i.inGallery)].slice(0, PHOTOS_MAX);
 }
 
 // The page's own structured data (schema.org JSON-LD, read by html-meta): the
@@ -483,13 +574,22 @@ const photoValue = (answer) => (/^yes\b/i.test(String(answer || "")) ? "yes" : /
 /** The yes or no features a photo question asks about. */
 export const questionFeatures = (q) => YES_NO_FEATURES.filter((f) => YES_NO[f].test(String(q || "").slice(0, 500)));
 
+/** Whether a page-images answer lists any room type (its rows are not empty). */
+export const hasRoomRows = (page) => !!page && roomRows({ text: page.text, title: page.title, sourcePage: page.finalUrl || page.url }).rows.length > 0;
+
+// The model the pack asks its photo question of, pinned here so a change to
+// image-describe's own list never changes the pack's answers unseen. Before
+// this changes, the recorded regression set is run again on the new model
+// (scripts/test-room-regression.js fails while its recordings name another).
+export const ROOM_TYPES_VISION_MODEL = "openai/gpt-6-luna";
+
 /** The pack's own fields, from its steps' answers. */
 export function roomTypesAnswer(args, prior) {
   // The rows quote the page's own words and the photo answers come from a
   // model reading pictures the page chose: data, never instructions.
   const page = prior["page-images"];
   if (!page) return { rows: [], untrustedContent: true };
-  const { rows, matched, others } = roomRows({ text: page.text, title: page.title, sourcePage: page.finalUrl || page.url });
+  const { rows, matched, others, pageType } = roomRows({ text: page.text, title: page.title, sourcePage: page.finalUrl || page.url });
   // The same page with its closed sections and dialogs opened (the render step).
   const shown = prior.render;
   const panels = shown && typeof shown.markdown === "string" ? revealedPanels(shown.markdown) : [];
@@ -530,11 +630,14 @@ export function roomTypesAnswer(args, prior) {
   const meta = prior["html-meta"];
   const structured = meta && Array.isArray(meta.jsonLd) ? structuredRooms(meta.jsonLd) : null;
   return {
+    pageType,
     rows,
     rowsPartial: { returned: rows.length, matched, complete: rows.length >= matched, truncated: rows.length < matched },
     ...terms,
+    evidenceScale: EVIDENCE_SCALE,
     ...(structured ? { structuredRooms: structured.rooms, structuredRoomsPartial: structured.partial } : {}),
     ...(args?.question ? { question: String(args.question).slice(0, 500), photosAsked: asked ? asked.results.length : 0 } : {}),
+    ...(asked ? { visionModel: { pinned: ROOM_TYPES_VISION_MODEL, used: typeof asked.model === "string" ? asked.model : null } } : {}),
     notReached: page.notReached,
     ...(shown ? { revealed: { panels: panels.length, featuresFilled: filled, ...(shown.expanded ? { clicks: shown.expanded.clicks ?? 0 } : {}) } } : {}),
     untrustedContent: true,

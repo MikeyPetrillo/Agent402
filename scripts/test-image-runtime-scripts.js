@@ -81,6 +81,52 @@ for (const [file, where] of needed) {
     "the image boots without it and crashes in production");
 }
 
+// OPERATOR SCRIPTS. A script a runbook runs inside the production container
+// says so in its header ("Runs in the production image"); the image carries
+// exactly those beside the runtime set above. Each one's imports must resolve
+// in the image: a sibling or scripts/lib file is copied too, a src/ module
+// exists (src/ is copied whole), and a package is a production dependency
+// (the image installs with --omit=dev).
+const OPERATOR_MARK = /^\/\/ Runs in the production image\b/m;
+const scriptFiles = readdirSync(new URL("scripts/", root)).filter((f) => /\.(m?js)$/.test(f));
+const marked = scriptFiles.filter((f) => OPERATOR_MARK.test(readFileSync(new URL(`scripts/${f}`, root), "utf8").split("\n").slice(0, 60).join("\n")));
+ok(marked.includes("card-reversal-backfill.js") && marked.includes("erase-subject.js"), `the operator scripts a runbook runs in production are marked (${marked.join(", ")})`);
+const copied = [...dockerfile.matchAll(/^COPY ([^\n]*) \.\/scripts\/$/gm)].flatMap((m) => m[1].split(/\s+/)).filter((x) => x.startsWith("scripts/")).map((x) => x.slice("scripts/".length));
+for (const f of marked) ok(copied.includes(f), `scripts/${f} is marked to run in the production image but the Dockerfile does not COPY it`);
+const BUILD_TIME = new Set(["fetch-tessdata.js"]); // run by a RUN step while the image builds
+for (const f of copied) ok(needed.has(f) || marked.includes(f) || BUILD_TIME.has(f), `the Dockerfile copies scripts/${f}, which is neither a runtime dependency, a build step nor a marked operator script`);
+const pkg = JSON.parse(readFileSync(new URL("package.json", root), "utf8"));
+const prodDeps = new Set(Object.keys(pkg.dependencies || {}));
+const SPEC = /(?:from\s+|import\s*\(\s*|import\s+)["']([^"']+)["']/g;
+const operatorClosure = new Set();
+for (const queue = marked.map((f) => `scripts/${f}`); queue.length;) {
+  const file = queue.shift();
+  if (operatorClosure.has(file)) continue;
+  operatorClosure.add(file);
+  let text = "";
+  try { text = readFileSync(new URL(file, root), "utf8"); } catch { ok(false, `${file} is imported by an operator script and does not exist`); continue; }
+  for (const m of text.matchAll(SPEC)) {
+    const spec = m[1];
+    if (spec.startsWith("node:")) continue;
+    if (spec.startsWith(".")) {
+      const target = new URL(spec, new URL(file, root)).pathname.slice(new URL(".", root).pathname.length);
+      if (target.startsWith("src/")) { ok(existsSync(new URL(target, root)), `${file} imports ${target}, which does not exist`); continue; }
+      if (target.startsWith("scripts/")) {
+        ok(new RegExp(`COPY[^\\n]*${target.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`).test(dockerfile), `${file} imports ${target}, which the Dockerfile does not COPY`);
+        queue.push(target);
+        continue;
+      }
+      ok(false, `${file} imports ${target}, outside src/ and scripts/`);
+      continue;
+    }
+    const name = spec.startsWith("@") ? spec.split("/").slice(0, 2).join("/") : spec.split("/")[0];
+    ok(prodDeps.has(name), `${file} imports the package ${name}, which is not a production dependency (the image installs with --omit=dev)`);
+  }
+}
+// Mutation control for the closure: a script importing a scripts/lib file
+// the image lacks, or a dev-only package, would be caught.
+ok(!/COPY[^\n]*scripts\/lib\/offline-stores\.js/.test(dockerfile) && Object.keys(pkg.devDependencies || {}).some((d) => !prodDeps.has(d)), "control: the image lacks scripts/lib files and dev packages, so the closure check has something to catch");
+
 // And the wholesale copy must not come back: it is what made every test edit
 // invalidate the image.
 ok(!/COPY\s+scripts\s+\.\/scripts\s*$/m.test(dockerfile),

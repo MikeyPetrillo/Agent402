@@ -714,10 +714,10 @@ const normalize = (t) => String(t).replace(/127\.0\.0\.1:\d+/g, "HOST").replace(
 const off = await bootPaidServer({ label: "mcp-oauth-off", env: envFor(false), args: ARGS });
 const offAnswers = [];
 try {
-  for (const p of ["/.well-known/oauth-authorization-server", "/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp", "/oauth/authorize?client_id=x", "/oauth/consent?rid=x", "/credits/account/connected.json"]) {
+  for (const p of ["/.well-known/oauth-authorization-server", "/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-protected-resource/mcp/claude", "/oauth/authorize?client_id=x", "/oauth/consent?rid=x", "/credits/account/connected.json"]) {
     ok((await fetch(off.url + p)).status === 404, `switch off: GET ${p.split("?")[0]} is 404`);
   }
-  for (const p of ["/oauth/register", "/oauth/token", "/oauth/revoke", "/oauth/consent", "/mcp/credits"]) {
+  for (const p of ["/oauth/register", "/oauth/token", "/oauth/revoke", "/oauth/consent", "/mcp/credits", "/mcp/claude"]) {
     ok((await fetch(off.url + p, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).status === 404, `switch off: POST ${p} is 404`);
   }
   ok(!(await (await fetch(`${off.url}/privacy`)).text()).includes('id="connected-apps"'), "switch off: the privacy page says nothing about connected apps");
@@ -789,6 +789,10 @@ try {
   const prm = await (await fetch(`${B}/.well-known/oauth-protected-resource/mcp/credits`)).json();
   ok(prm.resource === `${SITE}/mcp/credits` && prm.authorization_servers[0] === SITE && prm.scopes_supported.join() === "credits:spend", "protected resource metadata names the connector and this server");
   ok((await (await fetch(`${B}/.well-known/oauth-protected-resource/mcp`)).json()).resource === `${SITE}/mcp`, "and /mcp has its own");
+  const dirPrm = await (await fetch(`${B}/.well-known/oauth-protected-resource/mcp/claude`)).json();
+  ok(dirPrm.resource === `${SITE}/mcp/claude` && dirPrm.scopes_supported.join() === "credits:spend", "and the directory connector (/mcp/claude) its own, under the same scope");
+  const dirAsk = await fetch(`${B}/mcp/claude`, { method: "POST", headers: MCP_H, body: JSON.stringify(UNAUTH_PROBES[1]) });
+  ok(dirAsk.status === 401 && /resource_metadata="https:\/\/agent402\.tools\/\.well-known\/oauth-protected-resource\/mcp\/claude"/.test(dirAsk.headers.get("www-authenticate") || ""), "/mcp/claude without a token answers 401 naming its metadata");
 
   // ---- /mcp/credits asks for sign-in ----
   const ask = await fetch(`${B}/mcp/credits`, { method: "POST", headers: MCP_H, body: JSON.stringify(UNAUTH_PROBES[1]) });
@@ -872,6 +876,10 @@ try {
   ok(refusedHere(r) && /invalid_target/.test(await r.text()), "a resource that is not this connector is refused on an error page");
   r = await get(authUrl({ code_challenge: p1.c, resource: `${SITE}/mcp?tool_names=underscore` }));
   ok(r.status === 303 && /\/oauth\/consent\?rid=/.test(r.headers.get("location") || ""), `the plain-names connector URL (/mcp?tool_names=underscore) is this connector's resource (${r.status})`);
+  r = await get(authUrl({ code_challenge: p1.c, resource: `${SITE}/mcp/claude` }));
+  ok(r.status === 303 && /\/oauth\/consent\?rid=/.test(r.headers.get("location") || ""), `the directory connector's URL (/mcp/claude) is a resource of this server (${r.status})`);
+  r = await get(authUrl({ code_challenge: p1.c, resource: `${SITE}/mcp/claude/x` }));
+  ok(refusedHere(r) && /invalid_target/.test(await r.text()), "a path under it is not");
   r = await get(authUrl({ code_challenge: p1.c, resource: `${SITE}/mcp?tool_names=other` }));
   ok(refusedHere(r) && /invalid_target/.test(await r.text()), "any other query on the connector URL is refused");
 
@@ -986,8 +994,8 @@ try {
   ok(c.status === 401 && /invalid_token/.test(c.headers.get("www-authenticate") || ""), "and the reuse ended the grant: its access token answers 401 invalid_token");
 
   // A fresh grant (the balance exists now: sign in by code).
-  async function grantFlow({ cap = "0.01", p = pkce(), email = "buyer@example.com" } = {}) {
-    const s = await start(p);
+  async function grantFlow({ cap = "0.01", p = pkce(), email = "buyer@example.com", extra = {} } = {}) {
+    const s = await start(p, extra);
     let h = (await page(s)).html;
     const before = codeMails(email).length;
     h = await (await post(s, { action: "email", email, csrf: csrfIn(h) })).text();
@@ -1049,6 +1057,28 @@ try {
   }
   c = await mcp(B, rpc(5, "tools/list", {}), { token: T.access_token, path: "/mcp/credits" });
   ok(c.status === 200 && Array.isArray(c.json?.result?.tools) && c.json.result.tools.length > 3, "/mcp/credits serves the connector with a token");
+  {
+    // A token is accepted only on the resource its grant names: /mcp and
+    // /mcp/credits are one connector, the directory connector (/mcp/claude)
+    // another.
+    const wrong = await mcp(B, rpc(50, "tools/list", {}), { token: T.access_token, path: "/mcp/claude" });
+    ok(wrong.status === 401 && /invalid_token/.test(wrong.headers.get("www-authenticate") || ""), `a token granted for /mcp/credits is refused at /mcp/claude (${wrong.status})`);
+    const onMcp = await mcp(B, rpc(49, "tools/list", {}), { token: T.access_token, path: "/mcp" });
+    ok(onMcp.status === 200 && Array.isArray(onMcp.json?.result?.tools), "control: the same token is served at /mcp, the same connector");
+    const DG = await grantFlow({ extra: { resource: `${SITE}/mcp/claude` } });
+    const dt = await tok({ grant_type: "authorization_code", code: DG.code, code_verifier: DG.p.v, redirect_uri: REDIRECT, client_id: cr.client_id, resource: `${SITE}/mcp/claude` });
+    const D = await dt.json();
+    ok(dt.status === 200 && D.access_token, "a grant for the directory connector is issued");
+    for (const path of ["/mcp", "/mcp/credits"]) {
+      const r = await mcp(B, rpc(48, "tools/list", {}), { token: D.access_token, path });
+      ok(r.status === 401, `a token granted for /mcp/claude is refused at ${path} (${r.status})`);
+    }
+    const d = await mcp(B, rpc(51, "tools/list", {}), { token: D.access_token, path: "/mcp/claude" });
+    const dn = (d.json?.result?.tools || []).map((x) => x.name);
+    ok(d.status === 200 && dn[0] === "tools.search" && dn.includes("weather.current") && dn.at(-1) === "credits.balance" && !dn.some((n) => /^catalog\.|^image\.|^video\./.test(n)), `/mcp/claude serves the directory listing with its own token (${dn.length} tools)`);
+    const cc = await mcp(B, rpc(52, "tools/call", { name: "catalog.call", arguments: { slug: "base64", params: { text: "hi" } } }), { token: D.access_token, path: "/mcp/claude" });
+    ok(cc.json?.result?.isError && /Unknown tool/.test(cc.json.result.content?.[0]?.text || ""), "and refuses catalog.call there");
+  }
   // A chat app prints every prompt as a menu row, so a signed-in app is listed
   // the everyday ones; any pack is still answered by name.
   const namesOf = (r) => (r.json?.result?.prompts || []).map((x) => x.name);

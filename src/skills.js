@@ -2107,7 +2107,7 @@ const SKILL_PACKS_ALL = [
     tagline:
       "One row per room or unit type on a hotel or rental page, ready to store: sleeps and bedrooms as numbers, each appliance, balcony, whirlpool and view as yes, no or \"not listed\" with the page's words beside it, the size in square feet, the resort fee, parking and special rates as posted, and one question answered from its photos (model-backed).",
     useCase:
-      "A travel, directory or rental agent needs room-level facts that pages word loosely or show only in photos: which suites have a dishwasher, a balcony or free parking. Send a page that lists room types for the whole table, or one type's own page to ask its photos a question. Each row's features object holds one { value, evidence } per feature (evidence listed, photo_yes, photo_no or not_listed, with the quote or the photo): listed text wins over a photo, and a photo answers only what the text does not list. A photo whose file is also used for another room type is flagged photoShared. Nothing is guessed: \"not listed\" and not_posted where the page is silent, and every row names its source page.",
+      "A travel, directory or rental agent needs room-level facts that pages word loosely or show only in photos: which suites have a dishwasher, a balcony or free parking. Send a page that lists room types for the whole table, or one type's own page to ask its photos a question. Each row's features object holds one { value, evidence } per feature (evidence listed, photo_yes, photo_no or not_listed, with the quote or the photo): listed text wins over a photo, and a photo answers only what the text does not list. A photo whose file is also used for another room type is flagged photoShared. Nothing is guessed: \"not listed\" and not_on_this_page where the page is silent (each term is read from that one page), and every row names its source page. pageType says what was read (room_list, room_detail, policies or other); a policies or other page has no rows, and a rule such as \"no smoking on balconies\" is never a feature.",
     searchTags: ["hotel", "rooms", "rental", "amenities", "units"],
     promptArgs: [
       { name: "url", description: "Page with the room or unit types, or one type's own page", required: true, substitute: `${FIXTURE_BASE}/fixtures/sample-rooms.html` },
@@ -2131,6 +2131,7 @@ const SKILL_PACKS_ALL = [
     // room-types-batch (src/tools/room-types-multi.js) charges it for each page it reads.
     priceUnit: "room page",
     answerExample: {
+      pageType: "room_list",
       rows: [{
         name: "Garden Studio", sleeps: 2, bedrooms: 0, beds: "One queen bed.", bathrooms: "not listed", size: "not listed",
         kitchen: "Full kitchen with a refrigerator, stove and oven.", parking: "Free parking.", sqFt: "not listed",
@@ -2154,8 +2155,8 @@ const SKILL_PACKS_ALL = [
         photoAnswer: { answer: "yes", confidence: "high", image: "https://agent402.tools/fixtures/sample-kitchen.png" },
         photoShared: false,
       }],
-      resortFee: { state: "not_posted" },
-      parking: { state: "none", quote: "Free parking." },
+      resortFee: { state: "not_on_this_page", scope: "page" },
+      parking: { state: "none", quote: "Free parking.", scope: "page" },
       rateOptions: [],
       discounts: [],
       structuredRooms: [
@@ -2167,7 +2168,7 @@ const SKILL_PACKS_ALL = [
     workflow: [
       "Call page-images with the page's URL and includeText: true for the page's visible text and every photo, galleries included.",
       "Read one row per room type from the text: sleeps and bedrooms as numbers, the size as { min, max } square feet, each appliance, balcony, whirlpool and view as a value from a fixed set with the page's words in features, \"not listed\" where it states nothing.",
-      "Read the resort fee and parking (none, amount or not_posted; self and valet apart), the booking box's rate options and any discount posted with an amount.",
+      "Read the resort fee and parking (none, amount, included_in_resort_fee for parking, or not_on_this_page; self and valet apart, and parking passes per unit), the booking box's rate options and any discount posted with an amount.",
       "Call html-meta on the page's HTML and list the room types its schema.org data publishes (occupancy, beds, size, amenities), as stated.",
       "Call render with expand: true to open the page's closed sections, tabs, \"View more\" buttons and room dialogs; what they reveal fills a feature or a term the visible text does not state.",
       "When a question is given, call image-describe with it on up to 6 of the page's photos; the answer is yes, no, can't tell or a short phrase, per photo, and a photo used for another room type is flagged photoShared.",
@@ -3011,7 +3012,7 @@ ${sepRowCss(".sk-flagship-tools", 6, { balance: true })}
 .sk-scroll table { min-width:640px; }
 .sk-h1 { font-size:var(--fs-3xl); }
 @media (max-width:640px){ .sk-h1 { font-size:var(--fs-2xl); line-height:1.1 !important; } }
-.sk-buy { border:1px solid var(--hairline); background:var(--card); padding:18px 20px; margin:24px 0 0; max-width:720px; }
+.sk-buy { border:1px solid var(--hairline); background:var(--card); padding:18px 20px; margin:24px 0 0; max-width:720px;border-radius:var(--radius); }
 .sk-buy-head { display:flex; align-items:baseline; gap:10px; flex-wrap:wrap; }
 .sk-buy-price { font-family:var(--font-mono); font-size:var(--fs-2xl); font-weight:700; color:var(--accent); }
 .sk-buy-unit { color:var(--muted); font-size:var(--fs-md); }
@@ -3034,13 +3035,6 @@ ${sepRowCss(".sk-flagship-tools", 6, { balance: true })}
 .sk-wf li::before { content:counter(step); position:absolute; left:14px; top:10px; width:26px; height:26px; background:var(--panel); color:var(--accent-lit); font-family:var(--font-mono); font-weight:700; font-size:var(--fs-sm); display:flex; align-items:center; justify-content:center; }
 `;
 
-const SKILLS_TABS = [
-  ["Tools", "/tools"],
-  ["Skill packs", "/skills"],
-  ["Playground", "/playground"],
-  ["Pricing", "/pricing"],
-  ["Integrations", "/integrations"],
-];
 
 // The six flagship packs, verbatim tool sequences. Checked against the live
 // SKILL_PACKS data before shipping (the design handoff's own README flagged
@@ -3104,11 +3098,6 @@ export function skillsIndex(baseUrl) {
   const flagshipSet = new Set(flagship.map((p) => p.slug));
   const rest = SKILL_PACKS.filter((p) => !flagshipSet.has(p.slug));
 
-  const tabsHtml = SKILLS_TABS.map(([label, href]) =>
-    href === "/skills"
-      ? `<span style="padding:13px 16px;color:var(--ink);font-weight:700;border-bottom:2px solid var(--accent);white-space:nowrap;">${e(label)}</span>`
-      : `<a href="${href}" style="padding:13px 16px;color:var(--muted);text-decoration:none;border-bottom:2px solid transparent;white-space:nowrap;">${e(label)}</a>`
-  ).join("") + `<a href="/marketplace/tools" style="padding:13px 16px;color:var(--faint);text-decoration:none;border-bottom:2px solid transparent;white-space:nowrap;">All indexed tools ↗</a>`;
 
   const comparisonRowsHtml = [
     ["signatures", "7", "1", false],
@@ -3135,10 +3124,6 @@ export function skillsIndex(baseUrl) {
 
   const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Tools", "/tools"], ["Skill packs", "/skills"]]);
   const body = `
-<div style="border-bottom:1px solid var(--hairline);background:var(--footer-bg);">
-  <div style="max-width:1180px;margin:0 auto;padding:0 30px;display:flex;gap:0;overflow-x:auto;font-family:var(--font-mono);font-size:var(--fs-sm);">${tabsHtml}</div>
-</div>
-
 <header style="border-bottom:1px solid var(--hairline);">
   <div style="max-width:1180px;margin:0 auto;padding:40px 30px 38px;">
     ${crumbs.nav}
@@ -3151,7 +3136,7 @@ export function skillsIndex(baseUrl) {
           <a class="btn btn-secondary ml-cta" href="#packs">Browse the packs →</a>
         </div>
       </div>
-      <div style="border:1px solid var(--hairline);background:var(--panel);">
+      <div style="border:1px solid var(--hairline);background:var(--panel);border-radius:var(--radius);">
         <div style="padding:12px 18px;border-bottom:1px solid var(--panel-rule-2);font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.08em;color:var(--on-panel-dim);display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;"><span style="white-space:nowrap;">THE SAME JOB, TWO WAYS</span><span style="color:var(--on-panel-faint);white-space:nowrap;">security-audit</span></div>
         <table class="sk-cmp" style="font-family:var(--font-mono);font-size:var(--fs-sm);">
           <thead><tr style="border-bottom:1px solid var(--panel-rule);color:var(--on-panel-faint);"><th scope="col" style="text-align:left;font-weight:400;padding:10px 18px;"></th><th scope="col" style="text-align:right;font-weight:400;padding:10px 18px;">yourself</th><th scope="col" style="text-align:right;font-weight:700;padding:10px 18px;color:var(--accent-lit);">one pack</th></tr></thead>
@@ -3166,7 +3151,7 @@ export function skillsIndex(baseUrl) {
   <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;">$ POST /api/skill/security-audit</div>
   <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 14px;color:var(--ink);">When a step fails</h2>
   <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);max-width:740px;margin:0 0 28px;">A pack returns the whole ledger in one response: what succeeded, what did not, and why.</p>
-  <div class="sk-scroll" style="border:1px solid var(--hairline);background:var(--panel);">
+  <div class="sk-scroll" style="border:1px solid var(--hairline);background:var(--panel);border-radius:var(--radius);">
     <table style="font-family:var(--font-body);font-size:var(--fs-md);">
       <caption style="text-align:left;font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.14em;text-transform:uppercase;color:var(--on-panel-faint);padding:14px 18px;border-bottom:1px solid var(--panel-rule);">One run · a step failed · the response is still usable</caption>
       <thead><tr style="border-bottom:1.5px solid var(--panel-rule-2);font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--on-panel-faint);"><th scope="col" style="text-align:left;font-weight:700;padding:12px 18px;width:44px;">step</th><th scope="col" style="text-align:left;font-weight:700;padding:12px 18px;">tool</th><th scope="col" style="text-align:left;font-weight:700;padding:12px 18px;">outcome</th><th scope="col" style="text-align:right;font-weight:700;padding:12px 18px;">status</th></tr></thead>
@@ -3221,7 +3206,7 @@ export function skillsIndex(baseUrl) {
 </section>
 
 <section style="max-width:1180px;margin:0 auto;padding:44px 30px 52px;">
-  <div class="ml-cta-panel" style="background:var(--panel);border:1px solid var(--hairline);padding:46px 40px;position:relative;overflow:hidden;">
+  <div class="ml-cta-panel" style="background:var(--panel);border:1px solid var(--hairline);padding:46px 40px;position:relative;overflow:hidden;border-radius:var(--radius);">
     <div style="position:relative;">
       <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 14px;color:var(--on-panel);">Run a pack from your agent</h2>
       <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--on-panel-muted);margin:0 0 26px;max-width:520px;">Connect the MCP server or call the route directly: describe the job and the pack runs the sequence.</p>

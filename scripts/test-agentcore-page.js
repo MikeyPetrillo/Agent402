@@ -34,7 +34,9 @@ const visible = (html) => {
   for (const el of doc.querySelectorAll("head, script, style")) el.remove();
   return (doc.body?.textContent || "").replace(/\s+/g, " ");
 };
-const main = (html) => { const v = visible(html); const a = v.indexOf("Home / Integrations"); const b = v.indexOf("All integrations", a); return v.slice(a, b + "All integrations".length); };
+// The page's own text: from its breadcrumb trail (Home, its section, then
+// Integrations) to the "All integrations" link that closes it.
+const main = (html) => { const v = visible(html); const a = v.search(/Home \/ (?:[A-Za-z]+ \/ )?Integrations \//); const b = v.indexOf("All integrations", a); return a < 0 || b < 0 ? "" : v.slice(a, b + "All integrations".length); };
 const render = (o) => main(agentcorePage(BASE, CATALOG, o));
 const OPT_IN = `${OFFER_REQUEST_HEADER}: mpp`;
 

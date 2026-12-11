@@ -41,6 +41,11 @@
   "src/crawl-cadence.js": [
    "/\\/+$/"
   ],
+  "src/credits-description.js": [
+   "/[;,]?\\s*(?:and\\s+)?pay (?:\\$[\\d.]+ )?per (?:call|request|image|picture)(?: in USDC)? (?:via|over|with) (?:x402|USDC)(?: or MPP)?(?: exact)?/gi",
+   "/[;,]?\\s*(?:and\\s+)?pay (?:\\$[\\d.]+ )?per (?:call|request|image|picture) in USDC/gi",
+   "/\\s+([,.;:])/g"
+  ],
   "src/credits-jobs.js": [
    "/\\s*\\([^()]*\\)$/",
    "/(\\.\\d\\d\\d*?)0+$/"
@@ -404,6 +409,10 @@
   ],
   "src/tools/redact.js": [
    "/((?:[A-Za-z0-9_-]+[ \\t]+){0,2}[A-Za-z0-9_-]+)[\\s:=\"'`]*$/"
+  ],
+  "src/tools/room-rows.js": [
+   "/[\\s:,\\-\\u2013\\u2014]+$/",
+   "/\\s+(?:receive|receives|get|gets|include|includes|have|has|are allowed|is allowed|allowed)$/i"
   ],
   "src/tools/seller-trust.js": [
    "/\\/.*$/"

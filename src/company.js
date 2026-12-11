@@ -102,7 +102,7 @@ ${officialRow}
 <div id="contact"></div>
 ${contactRow}
 <section style="max-width:1180px;margin:0 auto;padding:40px 30px 48px;">
-  <div class="co-form" style="max-width:640px;background:var(--card);border:1px solid var(--hairline);padding:28px 28px 24px;">
+  <div class="co-form" style="max-width:640px;background:var(--card);border:1px solid var(--hairline);padding:28px 28px 24px;border-radius:var(--radius);">
     <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);margin:0 0 6px;">Send a message.</h2>
     <p style="color:var(--muted);font-size:var(--fs-md);margin:0 0 20px;">Opens in your email app, pre-filled and ready to send.</p>
     <form id="contactForm" action="mailto:${esc(COMPANY_MAILBOXES.operator)}" method="POST" enctype="text/plain">

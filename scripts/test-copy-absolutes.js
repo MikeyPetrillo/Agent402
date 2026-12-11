@@ -994,6 +994,7 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
   // typed claim in a listed file fails here until it is converted or counted.
   const KEEP = new Map([
     ["src/not-charged.js", [2, "the shared sentence and the pattern that removes it from a delivered answer"]],
+    ["src/credits-description.js", [4, "the credits connector's rewrites of a catalog description's own scoped claim to its unscoped form, read only under a credits grant, where a failed call debits nothing"]],
     ["src/prepayment-refusal.js", [1, "the binder's rewrite of the shared sentence into its push form"]],
     ["src/push-refusal-body.js", [3, "the push gate's matchers for the claim"]],
     ["src/async-jobs.js", [2, "the job notice scoped to x402 with the settle-first sentence, and the unfinished-run summary, which says a paid and settled call is recorded as owed and only otherwise that nothing was charged"]],
@@ -1057,6 +1058,7 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
   ]);
   // file -> digest of its kept lines (digestOf below): the lines KEEP counts.
   const KEEP_TEXT = {
+    "src/credits-description.js": "9b8754fd01b9",
     "src/async-jobs.js": "9d56634172b6",
     "src/avm-validity.js": "edaedc34a4d5",
     "src/cdn-sync-window.js": "3a140c7b17d4",

@@ -43,13 +43,5 @@
   m.addEventListener('change', render);
   render();
 
-  document.querySelectorAll('.copy').forEach(function(btn){
-    btn.addEventListener('click', function(){
-      var el=document.getElementById(btn.getAttribute('data-target'));
-      if(!el) return;
-      var txt=el.innerText;
-      if(navigator.clipboard) navigator.clipboard.writeText(txt);
-      var old=btn.textContent; btn.textContent='copied'; setTimeout(function(){ btn.textContent=old; }, 1200);
-    });
-  });
+  // The copy buttons are the shared code block's (site-chrome.js).
 })();

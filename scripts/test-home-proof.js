@@ -16,7 +16,9 @@ import { readChangelogMd } from "./lib/changelog-md.js"; // CHANGELOG.md and CHA
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
-const hero = (html) => html.slice(html.indexOf("<header"), html.indexOf("</header>"));
+// The first screen: the hero and the start band under it (the proof figures
+// and the live panel), up to the fold marker, as scripts/test-home-page.js reads it.
+const hero = (html) => { const end = html.indexOf("<!--a402:fold-->"); return end === -1 ? "" : html.slice(html.indexOf("<header"), end); };
 // What a reader of the served hero (a crawler, an unfurl, no scripts) would see as a placeholder.
 const placeholders = (h) => [...h.matchAll(/>\s*(-|–|—|\.\.\.|…)\s*</g)].map((m) => m[1]).concat(/Settlement count loading|loading/i.test(h.replace(/<[^>]*>/g, " ")) ? ["loading"] : []);
 const catalog = { "POST /api/hash": { name: "Hash", slug: "hash", category: "encoding", price: "$0.001", description: "Hash text", tags: [] } };
@@ -82,10 +84,10 @@ const full = homeProofFigures({
   // paid-call figure's answer step instead of a fourth hero figure.
   ok(fig("latency") === "" && (h.match(/class="hm-own-fig"/g) || []).length === 3 && /data-pc-m="latency">p50 212 ms</.test(ledgerHomePage("https://agent402.tools", { ...catalog, "GET /api/answer": { name: "Answer", slug: "answer", category: "search", price: "$0.01", description: "Cited answer", tags: [] } }, {}, {}, [], { proof: full })), "the hero draws three figures; the median latency is on the paid-call figure");
   {
-    // The figures sit in the pitch column, before the live panel, so the panel keeps the live
-    // view's height and the headline is not centered beside a taller column.
-    const own = html.indexOf('class="hm-own"'), panel = html.indexOf('class="hm-obsidian receipt"'), stagger = html.indexOf('class="ml-stagger"');
-    ok(stagger > -1 && own > stagger && panel > -1 && own < panel, "the hero's own figures are in the pitch column, before the live panel");
+    // The figures sit in the start band's first column, after the hero's text and
+    // before the live panel beside them, so the panel keeps the live view's height.
+    const own = html.indexOf('class="hm-own"'), panel = html.indexOf('class="hm-obsidian receipt"'), headText = html.indexOf('class="ml-stagger hm-head-text"'), band = html.indexOf('<section class="hm-start"');
+    ok(headText > -1 && band > headText && own > band && panel > -1 && own < panel, "the hero's own figures are in the start band's first column, after the hero's text, before the live panel");
   }
   ok(placeholders(h).length === 0, `the served hero holds no dash or loading placeholder (found: ${placeholders(h).join(" ") || "none"})`);
   ok(/66 of our own test purchases are not counted above/.test(h) && /\$56\.78 external revenue/.test(h), "our own test purchases are footnoted under the external figure");

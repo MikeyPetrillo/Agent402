@@ -79,7 +79,7 @@ export function sdkPlaygroundPage(baseUrl) {
   .sp-label{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);text-transform:uppercase;letter-spacing:.04em;margin-bottom:.4rem}
   textarea.sp-code{width:100%;min-height:240px;background:var(--panel);border:1.5px solid var(--panel-rule);padding:1rem;color:var(--on-panel);font-family:var(--font-mono);font-size:var(--fs-sm);line-height:1.55;resize:vertical;outline:none}
   textarea.sp-code:focus{border-color:var(--accent)}
-  .sp-result{width:100%;min-height:240px;background:var(--panel);border:1.5px solid var(--panel-rule);padding:1rem;font-family:var(--font-mono);font-size:var(--fs-sm);line-height:1.55;white-space:pre-wrap;word-break:break-word;overflow:auto;color:var(--on-panel-dim)}
+  .sp-result{width:100%;min-height:240px;background:var(--panel);border:1.5px solid var(--panel-rule);padding:1rem;font-family:var(--font-mono);font-size:var(--fs-sm);line-height:1.55;white-space:pre-wrap;word-break:break-word;overflow:auto;color:var(--on-panel-dim);border-radius:var(--radius);}
   .sp-result .log{color:var(--on-panel)}
   .sp-result .err{color:var(--on-panel-bad)}
   .sp-actions{display:flex;gap:.75rem;align-items:center;margin-bottom:1.5rem}
@@ -89,7 +89,7 @@ export function sdkPlaygroundPage(baseUrl) {
   .sp-status{color:var(--faint);font-size:var(--fs-md);font-family:var(--font-mono)}
   .sp-status .spin{display:inline-block;width:14px;height:14px;border:2px solid var(--faint);border-top-color:var(--accent);border-radius:50%;animation:spin var(--dur-spin) linear infinite;vertical-align:middle;margin-right:6px}
   @keyframes spin{to{transform:rotate(360deg)}}
-  .sp-note{background:var(--card);border:1px solid var(--hairline);padding:1rem 1.25rem;color:var(--muted);font-size:var(--fs-md);margin-top:1.5rem}
+  .sp-note{background:var(--card);border:1px solid var(--hairline);padding:1rem 1.25rem;color:var(--muted);font-size:var(--fs-md);margin-top:1.5rem;border-radius:var(--radius);}
   .sp-note a{color:var(--accent)}
   .sp-note code{font-family:var(--font-mono);background:var(--panel);color:var(--on-panel);padding:.15rem .4rem;font-size:var(--fs-sm)}
   `;

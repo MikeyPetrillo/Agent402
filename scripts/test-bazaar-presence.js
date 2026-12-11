@@ -53,6 +53,9 @@ const keysOf = (paths) => ({ keys: new Set(paths) });
 const without = (...slugs) => ALL_PATHS.filter((p) => !slugs.some((s) => p === `/api/${s}`));
 const reading = (passPaths, pricing = PRICING) => ({ pricing, passes: passPaths.map(keysOf) });
 const slugsOf = (list) => list.map((r) => r.slug).sort();
+// A check a day and an hour after the first one: a repeat miss this old pages.
+const LATER = Date.now() + 25 * 3_600_000;
+const dayOld = (keys) => Object.fromEntries(keys.map((k) => [k, new Date(Date.now() - 25 * 3_600_000).toISOString()]));
 
 // --- missing from both passes is bought; missing from one is not ----------
 {
@@ -98,7 +101,7 @@ const slugsOf = (list) => list.map((r) => r.slug).sort();
   const d = decide({ reading: reading([paths, paths], withFloor), prev: null });
   ok(slugsOf(d.buy).join() === "quoted-floor", "a missing quoted route with a fromInput is bought (with that body, inside its list price)");
   ok(Object.fromEntries(d.exempt.map((e) => [e.slug, e.why]))["quoted-one"] === "quoted", "a missing quoted route with no fromInput is still not bought");
-  const again = decide({ reading: reading([paths, paths], withFloor), prev: d.state });
+  const again = decide({ reading: reading([paths, paths], withFloor), prev: d.state, now: LATER });
   const body = issueBody(again);
   ok(/- `POST \/api\/quoted-one`: not bought here: quoted route with no fromInput, which no keep-alive pass buys/.test(body), "the issue says no pass buys a quoted route with no fromInput");
   ok(/A quoted route is bought by these passes with its fromInput/.test(body) && /never pays over the list price/.test(body) && !/needs a hand pass[^.]*quoted/.test(body), "the issue names what happens to a quoted route, and never sends it to a pass that refuses it");
@@ -129,11 +132,11 @@ const slugsOf = (list) => list.map((r) => r.slug).sort();
 {
   const r = reading([without("cheap-a"), without("cheap-a")]);
   const first = decide({ reading: r, prev: null });
-  const second = decide({ reading: r, prev: first.state });
+  const second = decide({ reading: r, prev: first.state, now: LATER });
   ok(second.buy.length === 0, "a route still missing on the next check is not bought again");
-  ok(second.action === "open" && second.cause === "missing", "a route still missing on the next check opens the issue");
+  ok(second.action === "open" && second.cause === "missing", "a route still missing a day later opens the issue");
   ok(second.state.missing["POST /api/cheap-a"] === "bought", "the note of the first miss is kept");
-  const third = decide({ reading: r, prev: second.state, openIssue: true });
+  const third = decide({ reading: r, prev: second.state, openIssue: true, now: LATER + 4 * 3_600_000 });
   ok(third.action === "update" && third.buy.length === 0, "a third miss keeps the one issue and buys nothing");
   const back = decide({ reading: reading([ALL_PATHS, ALL_PATHS]), prev: third.state, openIssue: true });
   ok(back.action === "close" && Object.keys(back.state.missing).length === 0, "the route back in the listing closes the issue and clears the state");
@@ -147,6 +150,80 @@ const slugsOf = (list) => list.map((r) => r.slug).sort();
   ok(!/\b\d+\s+routes?\b/.test(body) && !DOLLAR_FIGURE.test(body), "the issue carries no count and no figure");
   ok(!/30 days|cull|removes? (?:a |any )?resource/i.test(body), "the issue states no rule of the listing's");
   ok(ISSUE_TITLE === "Scheduled check needs review: listing-presence", "the title is fixed");
+}
+
+// --- paging on absence age (#2091): a day absent, not two checks in a row ----------
+{
+  const { PAGE_AFTER_ABSENT_MS } = await import("./bazaar-presence.js");
+  ok(PAGE_AFTER_ABSENT_MS === 24 * 3_600_000, "a repeat miss pages once it has been absent 24 hours");
+  const T0 = Date.parse("2026-12-10T00:00:00Z");
+  const H = 3_600_000;
+  const r = reading([without("cheap-a"), without("cheap-a")]);
+  const first = decide({ reading: r, prev: null, now: T0 });
+  ok(slugsOf(first.buy).join() === "cheap-a" && first.action === "none" && first.state.absentSince["POST /api/cheap-a"] === new Date(T0).toISOString(), "the first check buys the route at once and records when it was first absent");
+  const two = decide({ reading: r, prev: first.state, now: T0 + 2 * H });
+  ok(two.repeat.length === 1 && two.buy.length === 0 && two.action === "none" && two.paging.length === 0, `a repeat miss 2 h after the first absence does not page (${two.action})`);
+  const twoOpen = decide({ reading: r, prev: first.state, now: T0 + 2 * H, openIssue: true });
+  ok(twoOpen.action === "none", `an open issue with a 2 h repeat miss stays open, unedited (${twoOpen.action})`);
+  const day = decide({ reading: r, prev: two.state, now: T0 + 25 * H });
+  ok(day.action === "open" && day.cause === "missing" && day.paging.map((m) => m.slug).join() === "cheap-a" && day.buy.length === 0, `25 h absent and missing on the check before: the issue opens, nothing bought again (${day.action})`);
+  ok(decide({ reading: r, prev: two.state, now: T0 + 25 * H, openIssue: true }).action === "update", "an open issue is updated by a day-old repeat miss");
+  const back = decide({ reading: reading([ALL_PATHS, ALL_PATHS]), prev: two.state, now: T0 + 3 * H, openIssue: true });
+  ok(back.action === "close" && !Object.keys(back.state.absentSince).length, "nothing missing closes the open issue and forgets the absence");
+  // The age is the absence's, not the checks': an unreadable stretch keeps it.
+  const blind = decide({ reading: null, prev: two.state, now: T0 + 10 * H });
+  ok(blind.state.absentSince["POST /api/cheap-a"] === new Date(T0).toISOString(), "an unreadable check keeps the first-absent time");
+  ok(decide({ reading: r, prev: blind.state, now: T0 + 26 * H }).action === "open", "a day-old absence across an unreadable check pages");
+  // A new absence starts a new clock.
+  const again = decide({ reading: r, prev: back.state, now: T0 + 30 * H });
+  ok(again.state.absentSince["POST /api/cheap-a"] === new Date(T0 + 30 * H).toISOString() && slugsOf(again.buy).join() === "cheap-a", "a route back and then missing again is bought once more and its clock starts over");
+  ok(decide({ reading: r, prev: again.state, now: T0 + 32 * H }).action === "none", "and its repeat miss 2 h later does not page");
+}
+
+// --- a buy step that fails: one retry, then no more ---------------------------------
+{
+  const { markBuyFailed, runMarkBuyFailed } = await import("./bazaar-presence.js");
+  const T0 = Date.parse("2026-12-10T00:00:00Z");
+  const H = 3_600_000;
+  const dear = { endpoints: [row("cheap-a", "$0.010"), row("cheap-b", "$0.05"), row("r1", "$0.85"), row("keep", "$0.001")] };
+  const paths = dear.endpoints.map((x) => x.path);
+  const minus = (...x) => paths.filter((p) => !x.some((y) => p === `/api/${y}`));
+  const rd = (...x) => reading([minus(...x), minus(...x)], dear);
+  const first = decide({ reading: rd("cheap-a", "r1"), prev: null, now: T0 });
+  ok(JSON.stringify(first.state.lastBuy) === JSON.stringify({ low: ["POST /api/cheap-a"], above: ["POST /api/r1"] }), "the state names the routes each buy step was handed");
+  const copy = (st) => JSON.parse(JSON.stringify(st));
+  const lowFailed = markBuyFailed(copy(first.state), ["low"]).state;
+  ok(lowFailed.missing["POST /api/cheap-a"] === "buy-failed" && lowFailed.missing["POST /api/r1"] === "bought", "a failed route buy marks its own routes only, never the buy above the ceiling's");
+  const retry = decide({ reading: rd("cheap-a", "r1"), prev: lowFailed, now: T0 + 4 * H });
+  ok(slugsOf(retry.buy).join() === "cheap-a" && retry.aboveBuy.length === 0 && retry.state.missing["POST /api/cheap-a"] === "bought-retry", "the next check buys the failed route once more; the bought one is not bought again");
+  ok(retry.action === "none", "a retry does not page on its own");
+  const retryLog = logLines(retry);
+  ok(retryLog.some((l) => l === "  still missing POST /api/cheap-a (absent 4 h; pages once absent 24 h; its failed buy is sent once more)"), "the log says the failed buy is sent once more");
+  const after = decide({ reading: rd("cheap-a", "r1"), prev: retry.state, now: T0 + 8 * H });
+  ok(after.buy.length === 0 && after.state.missing["POST /api/cheap-a"] === "bought-retry", "a retry that went through is not sent again");
+  const retryFailed = markBuyFailed(copy(retry.state), ["low"]).state;
+  ok(retryFailed.missing["POST /api/cheap-a"] === "retry-failed", "a retry that fails is marked retry-failed");
+  const noMore = decide({ reading: rd("cheap-a", "r1"), prev: retryFailed, now: T0 + 8 * H });
+  ok(noMore.buy.length === 0 && noMore.state.missing["POST /api/cheap-a"] === "retry-failed", "a failed retry is not bought again this absence");
+  const paged = decide({ reading: rd("cheap-a", "r1"), prev: noMore.state, now: T0 + 25 * H });
+  ok(paged.action === "open" && issueBody(paged).includes("`POST /api/cheap-a`: a buy and its one retry failed; not bought again"), "a day absent, it pages and the issue says both buys failed");
+  const aboveFailed = markBuyFailed(copy(first.state), ["above"]).state;
+  const aboveRetry = decide({ reading: rd("cheap-a", "r1"), prev: aboveFailed, now: T0 + 4 * H });
+  ok(slugsOf(aboveRetry.aboveBuy).join() === "r1" && aboveRetry.buy.length === 0, "a failed buy above the ceiling is retried by the buy above the ceiling");
+  const heldRetry = decide({ reading: rd("cheap-a", "r1"), prev: lowFailed, now: T0 + 4 * H, hold: true });
+  ok(heldRetry.buy.length === 0 && heldRetry.state.missing["POST /api/cheap-a"] === "buy-failed", "a held check keeps the retry for the next check");
+  // Controls: a route bought and back in the listing, and a state with no lastBuy, are left alone.
+  ok(markBuyFailed(copy({ missing: { "POST /api/cheap-a": "bought" } }), ["low"]).marked.length === 0, "a state that names no handed route marks nothing");
+  ok(markBuyFailed(copy(first.state), []).marked.length === 0, "no failed step marks nothing");
+  // The CLI mode the workflow runs after the buys.
+  const sdir = mkdtempSync(join(tmpdir(), "presence-mark-"));
+  const sf = join(sdir, "state.json");
+  writeFileSync(sf, JSON.stringify({ v: 1, ...first.state }));
+  const lines = [];
+  ok(runMarkBuyFailed({ env: { STATE_FILE: sf, BUY_FAILED: "low,bogus" }, log: (m) => lines.push(m) }) === 0, "the mark mode exits 0");
+  const marked = JSON.parse(readFileSync(sf, "utf8"));
+  ok(marked.missing["POST /api/cheap-a"] === "buy-failed" && marked.missing["POST /api/r1"] === "bought" && marked.v === 1, "the mark mode rewrites the saved state for the failed step only");
+  ok(lines.some((l) => l === "  POST /api/cheap-a: buy-failed") && !lines.some((l) => DOLLAR_FIGURE.test(l)), "it logs the marked route paths, with no figure");
 }
 
 // --- an unreadable listing ---------------------------------------------------------
@@ -163,7 +240,7 @@ const slugsOf = (list) => list.map((r) => r.slug).sort();
   ok(actions.slice(0, -1).every((a) => a === "none") && actions.at(-1) === "open", `the issue opens only on the ${UNREADABLE_PAGE_AFTER}rd unreadable check in a row (${actions.join(",")})`);
   ok(s.missing["POST /api/cheap-a"] === "bought", "an unreadable check keeps the previous missing set");
   ok(decide({ reading: null, prev: s, openIssue: true }).action === "none", "an unreadable check never closes or edits the issue");
-  const afterBlind = decide({ reading: reading([without("cheap-a"), without("cheap-a")]), prev: s });
+  const afterBlind = decide({ reading: reading([without("cheap-a"), without("cheap-a")]), prev: s, now: LATER });
   ok(afterBlind.buy.length === 0 && afterBlind.action === "open", "a route missing before and after unreadable checks is a repeat miss: no rebuy, a page");
   ok(afterBlind.state.unreadable === 0, "a readable check resets the unreadable streak");
   ok(issueBody(d).includes("could not complete a reading") && !DOLLAR_FIGURE.test(issueBody(d)), "the unreadable body says so, with no figure");
@@ -174,7 +251,7 @@ const slugsOf = (list) => list.map((r) => r.slug).sort();
 {
   const r = reading([without("cheap-a"), without("cheap-a")]);
   const first = decide({ reading: r, prev: null });
-  const second = decide({ reading: r, prev: first.state });
+  const second = decide({ reading: r, prev: first.state, now: LATER });
   const listed = issueListedKeys(issueBody(second));
   ok(listed.has("POST /api/cheap-a") && listed.size === 1, "the open issue's body is read back as the routes it lists");
   const lost = decide({ reading: r, prev: null, openIssue: true, issueListed: listed });
@@ -230,7 +307,7 @@ const slugsOf = (list) => list.map((r) => r.slug).sort();
   ok(slugsOf(first.buy).join() === "browser-session", `browser-session (a session opened and closed in one paid call) is bought (${slugsOf(first.buy).join()})`);
   ok(first.exempt.some((e) => e.slug === "memory-write" && e.why === "lasting-effect") && first.state.missing["POST /api/memory-write"] === "lasting-effect", "a lasting-effect route with no cleanup rule stays exempt and remembered");
   ok(logLines(first).some((l) => l === "  missing POST /api/memory-write (not buyable here: lasting-effect; never paged)"), "the log names it as not buyable here");
-  const second = decide({ reading: rd("browser-session", "memory-write"), prev: first.state });
+  const second = decide({ reading: rd("browser-session", "memory-write"), prev: first.state, now: LATER });
   ok(second.buy.length === 0 && second.repeat.map((m) => m.slug).join() === "browser-session" && second.action === "open", "browser-session still missing after its buy pages, like any bought route");
   ok(!issueBody(second).includes("/api/memory-write") && second.unbuyable.map((m) => m.slug).join() === "memory-write", "the route not buyable here is left out of the issue");
   // The production case: only a lasting-effect route with no cleanup rule is
@@ -247,7 +324,7 @@ const slugsOf = (list) => list.map((r) => r.slug).sort();
   ok(lostQuiet.action === "close", `lost state: an issue listing only a route not buyable here closes (${lostQuiet.action})`);
   // The state an older check left (browser-session unbought as lasting-effect)
   // buys it once now; it still pages until it is listed.
-  const legacy = decide({ reading: rd("browser-session"), prev: { missing: { "POST /api/browser-session": "lasting-effect" }, unreadable: 0 }, openIssue: true });
+  const legacy = decide({ reading: rd("browser-session"), prev: { missing: { "POST /api/browser-session": "lasting-effect" }, unreadable: 0, absentSince: dayOld(["POST /api/browser-session"]) }, openIssue: true });
   ok(slugsOf(legacy.buy).join() === "browser-session" && legacy.action === "update" && legacy.state.missing["POST /api/browser-session"] === "bought", "browser-session left unbought by an older check is bought once now, and still pages");
   ok(decide({ reading: rd("browser-session"), prev: legacy.state, openIssue: true }).buy.length === 0, "and not again on the check after");
   ok(decide({ reading: rd(), prev: legacy.state, openIssue: true }).action === "close", "listed again: the issue closes");
@@ -305,7 +382,7 @@ const slugsOf = (list) => list.map((r) => r.slug).sort();
   const first = decide({ reading: rd("/api/decide/execute", "/api/memory-write"), prev: null });
   ok(slugsOf(first.buy).join() === "decide-execute" && first.state.missing["POST /api/decide/execute"] === "bought", `decide-execute missing from every pass is bought (${slugsOf(first.buy).join()})`);
   ok(first.exempt.some((e) => e.slug === "memory-write" && e.why === "lasting-effect"), "control: memory-write in the same check stays exempt");
-  const legacy = decide({ reading: rd("/api/decide/execute"), prev: { missing: { "POST /api/decide/execute": "quoted" }, unreadable: 0 }, openIssue: true });
+  const legacy = decide({ reading: rd("/api/decide/execute"), prev: { missing: { "POST /api/decide/execute": "quoted" }, unreadable: 0, absentSince: dayOld(["POST /api/decide/execute"]) }, openIssue: true });
   ok(slugsOf(legacy.buy).join() === "decide-execute" && legacy.action === "update" && legacy.state.missing["POST /api/decide/execute"] === "bought", "left unbought as quoted by an older check (the open issue's case), it is bought once now and still pages");
   ok(decide({ reading: rd("/api/decide/execute"), prev: legacy.state, openIssue: true }).buy.length === 0, "and not again on the check after");
   const stillQuoted = { endpoints: [de({ fromInput: undefined }), row("keep", "$0.001")] };
@@ -410,7 +487,7 @@ const slugsOf = (list) => list.map((r) => r.slug).sort();
   ok(one.state.missing["POST /api/r1"] === "bought" && one.action === "none", "it is remembered as bought, and the first miss does not page");
   const onePass = decide({ reading: reading([minus("r1"), paths], dear), prev: null });
   ok(onePass.aboveBuy.length === 0 && onePass.newlyMissing.length === 0, "missing from one pass only: not planned");
-  const again = decide({ reading: rd("r1"), prev: one.state });
+  const again = decide({ reading: rd("r1"), prev: one.state, now: LATER });
   ok(again.aboveBuy.length === 0 && again.repeat.some((m) => m.slug === "r1") && again.action === "open", "still missing on the next check: not bought again, and the issue opens");
   const back = decide({ reading: rd(), prev: again.state, openIssue: true });
   const gone = decide({ reading: rd("r1"), prev: back.state });
@@ -512,7 +589,10 @@ const runOnce = async (name, fetchJson, extraEnv = {}, validate = unreadableVali
   const a = await runOnce("a", fetchFor({ walks: [pagesOf(without("cheap-a", "quoted-one"), [other]), pagesOf(without("cheap-a", "quoted-one"))] }));
   ok(a.code === 0 && /^slugs=cheap-a$/m.test(a.out) && /^max_price=0\.01$/m.test(a.out) && /^action=none$/m.test(a.out), "run(): the missing route goes to slugs=, another host's row does not count as ours");
   ok(a.lines.some((l) => l.includes("/api/quoted-one") && l.includes("quoted")), "run(): an exempt missing route is named in the log with its reason");
-  const b = await runOnce("a", fetchFor({ walks: [pagesOf(without("cheap-a", "quoted-one")), pagesOf(without("cheap-a", "quoted-one"))] }), { OPEN_ISSUE: "" });
+  const realNowB = Date.now;
+  Date.now = () => LATER;
+  let b;
+  try { b = await runOnce("a", fetchFor({ walks: [pagesOf(without("cheap-a", "quoted-one")), pagesOf(without("cheap-a", "quoted-one"))] }), { OPEN_ISSUE: "" }); } finally { Date.now = realNowB; }
   ok(/^slugs=$/m.test(lastRun(b.out)) && /^action=open$/m.test(b.out), "run(): the next check buys nothing and opens the issue");
   ok(b.body.includes("/api/cheap-a") && b.body.includes("/api/quoted-one"), "run(): the issue names both repeat misses");
   const u = await runOnce("u", fetchFor({ walks: [], failRegistry: true }));
@@ -593,18 +673,25 @@ const runOnce = async (name, fetchJson, extraEnv = {}, validate = unreadableVali
   const v = cdp({ "/api/cheap-a": recent, "/api/cheap-b": "not-indexed", "/api/at-ceiling": "unreadable" });
   const realNow = Date.now;
   Date.now = () => NOW;
-  let f1, f2;
+  let f1, f2, f3;
   try {
     f1 = await runOnce("feed", fetchFor({ walks }), {}, v.validate);
     // The next check: the same feed, the same validator answers.
     f2 = await runOnce("feed", fetchFor({ walks }), { OPEN_ISSUE: "" }, v.validate);
+    // A day later, the same feed: the real misses are a day old.
+    // (Its own copy of the state and its own validator stub, so the checks
+    // below read the first two runs only.)
+    writeFileSync(join(dir, "feed3.json"), readFileSync(join(dir, "feed.json")));
+    Date.now = () => NOW + 25 * 3_600_000;
+    f3 = await runOnce("feed3", fetchFor({ walks }), { OPEN_ISSUE: "" }, cdp({ "/api/cheap-a": recent, "/api/cheap-b": "not-indexed", "/api/at-ceiling": "unreadable" }).validate);
   } finally { Date.now = realNow; }
   ok(/^slugs=cheap-b,at-ceiling$/m.test(f1.out), `absent and validator-indexed is not bought; not-indexed and unreadable are bought as before (${f1.out.match(/^slugs=.*$/m)?.[0]})`);
   ok(!Object.hasOwn(JSON.parse(readFileSync(f1.env.STATE_FILE, "utf8")).missing, "POST /api/cheap-a"), "an indexed route is not remembered as missing");
   ok(f1.lines.some((l) => l === "  indexed by CDP 34 min ago, not yet in the public feed: POST /api/cheap-a"), "the indexed route is named in the log with its crawl's age");
   ok(!f1.lines.some((l) => /^  missing POST \/api\/cheap-a/.test(l)) && f1.lines.some((l) => /^  missing POST \/api\/cheap-b/.test(l)) && f1.lines.some((l) => /^  missing POST \/api\/at-ceiling/.test(l)), "the log names the real misses as missing, never the indexed route");
   ok(v.calls.every((c) => c.url === "https://api.cdp.coinbase.com/platform/v2/x402/validate" && c.method === "POST") && v.calls.length === 6 && new Set(v.calls.map((c) => c.path)).size === 3, `only the routes the feed lacks are asked (${v.calls.length} calls)`);
-  ok(/^action=open$/m.test(f2.out) && f2.body.includes("/api/cheap-b") && f2.body.includes("/api/at-ceiling") && !f2.body.includes("/api/cheap-a"), "two checks in a row page on the real misses only, never on the indexed route");
+  ok(/^action=none$/m.test(lastRun(f2.out)), "two checks in a row minutes apart do not page: the absence is not a day old");
+  ok(/^action=open$/m.test(lastRun(f3.out)) && f3.body.includes("/api/cheap-b") && f3.body.includes("/api/at-ceiling") && !f3.body.includes("/api/cheap-a"), "a day later the real misses page, never the route that was indexed");
   ok(/^slugs=$/m.test(lastRun(f2.out)), "a real miss is bought once per absence, not again on the next check");
   ok(![...f1.lines, ...f2.lines, ...f2.body.split("\n")].some((l) => /\b[45]\d\d\b|upstream busy|\$\s?\d/.test(l)), "no log line carries the validator's status, its message or a dollar figure");
 
@@ -633,7 +720,9 @@ const runOnce = async (name, fetchJson, extraEnv = {}, validate = unreadableVali
   ok(/^slugs=cheap-a$/m.test(long.out) && !long.lines.some((l) => /indexed by CDP/.test(l)), "first absent 7 h ago with a fresh crawl: missing and bought (a re-crawled route is not pending forever)");
   ok(JSON.parse(readFileSync(long.env.STATE_FILE, "utf8")).absentSince["POST /api/cheap-a"] === hoursAgo(7), "the first-absent time is kept, not reset, while the route stays absent");
   const longRepeat = await absentFor("since7r", 7, { "POST /api/cheap-a": "bought" });
-  ok(/^action=open$/m.test(longRepeat.out) && longRepeat.body.includes("/api/cheap-a"), "first absent 7 h ago and missing on the check before: paged as a repeat miss");
+  ok(/^action=none$/m.test(longRepeat.out) && longRepeat.lines.includes("  still missing POST /api/cheap-a (absent 7 h; pages once absent 24 h)"), "first absent 7 h ago and missing on the check before: a repeat miss, not yet paged, and the log says when it will be");
+  const dayRepeat = await absentFor("since25r", 25, { "POST /api/cheap-a": "bought" });
+  ok(/^action=open$/m.test(dayRepeat.out) && dayRepeat.body.includes("/api/cheap-a") && dayRepeat.lines.includes("  still missing POST /api/cheap-a (absent 25 h; pages)"), "first absent 25 h ago and missing on the check before: paged as a repeat miss");
   const short = await absentFor("since1", 1);
   ok(/^slugs=$/m.test(short.out) && short.lines.includes("  indexed by CDP 30 min ago, not yet in the public feed: POST /api/cheap-a"), "first absent 1 h ago with a fresh crawl: pending the feed, not bought");
   // A first absence is recorded at the check's time; a route back in the feed is dropped.
@@ -795,6 +884,13 @@ const runOnce = async (name, fetchJson, extraEnv = {}, validate = unreadableVali
   const save = (job.steps || []).find((s) => /actions\/cache\/save@[0-9a-f]{40}/.test(s.uses || ""));
   ok(restore && save && restore.with?.path === save.with?.path && /run_id/.test(save.with?.key || ""), "the state is restored and saved through the pinned cache action");
   ok(/always\(\)/.test(save?.if || "") && /steps\.check\.outcome == 'success'/.test(save?.if || ""), "the state is saved after a failed buy too, never after a failed check");
+  const markIdx = (job.steps || []).findIndex((s) => /--mark-buy-failed/.test(s.run || ""));
+  const mark = job.steps?.[markIdx];
+  const saveIdx = (job.steps || []).indexOf(save);
+  const buyIdx = (job.steps || []).findIndex((s) => s.id === "buy_above");
+  ok(markIdx > buyIdx && markIdx < saveIdx, "a failed buy is recorded after the buys and before the state is saved");
+  ok(/always\(\)/.test(mark?.if || "") && /steps\.check\.outcome == 'success'/.test(mark?.if || "") && /refs\/heads\/main/.test(mark?.if || "") && /steps\.buy\.outcome != 'success'/.test(mark?.if || "") && /steps\.buy_above\.outcome != 'success'/.test(mark?.if || ""), "it runs on main when a planned route buy or buy above the ceiling did not succeed");
+  ok(!JSON.stringify(mark || {}).includes("secrets."), "the record step holds no secret");
   // The issues are filed by the page job, which installs nothing, from the
   // check's outputs; the buying job's token only reads.
   const page = wf.jobs?.page || {};

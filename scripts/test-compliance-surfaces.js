@@ -35,11 +35,14 @@ const { priceUsd } = await import("../src/report-upgrade.js");
 const { COMPANY_PHONE } = await import("../src/company.js");
 const sec = await import("../src/security-headers.js");
 
-const strip = (h) => h.replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " ");
+// The page's text: its <style> and <script> bodies are not what a reader sees
+// (the shell's design tokens name sizes such as 18).
+const strip = (h) => stripScripts(h).replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " ");
 const terms = termsPage(BASE), termsText = strip(terms);
 const privacy = privacyPage(BASE), privacyText = strip(privacy);
 
 // 1. Age
+ok(/<style\b/.test(terms) && /--brand-mark/.test(terms) && !/--brand-mark/.test(termsText), "control: the shell's style text is in the page and out of its text");
 ok(/You must be 18 or older/.test(termsText) && (termsText.match(/\b18\b/g) || []).length <= 3 && !/at least 18/.test(termsText) && /not directed at children/.test(termsText) && /under 13/.test(termsText), "terms: 18 and older, not directed at children, nothing knowingly collected under 13");
 ok(/Google Analytics keeps its event and user data for 2 months/.test(privacyText) && /PostHog\) are kept for one year/.test(privacyText) && !/14 months/.test(privacyText), "privacy: the analytics retention periods set in each tool");
 ok(/IP address the request came from/.test(privacyText) && /sanctioned country or region code/.test(privacyText) && /kept privately for ten years/.test(privacyText), "privacy: every field the sanctions events store keeps, and for how long");

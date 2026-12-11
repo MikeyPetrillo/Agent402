@@ -106,6 +106,44 @@ const A = "0x" + "a".repeat(40), B = "0x" + "b".repeat(40), C = "0x" + "c".repea
   const st2 = makeStore({ now: () => t });
   for (const [i, dt] of [[1, 100], [2, 500], [3, 300], [4, 50]]) st2.add(e(i + 10, A, t - dt * 1000));
   ok(st2.recent().map((x) => x.ts).every((ts, i, a) => i === 0 || a[i - 1] <= ts), "store: events arriving newest first are kept in time order");
+  // Top sellers rank two ways: by dollars and by number of calls.
+  const st3 = makeStore({ now: () => t });
+  const big = { key: "x402:0x" + "b".repeat(40) }, many = { key: "x402:0x" + "c".repeat(40) };
+  st3.add({ ...e(50, A, t - 1000, 5), seller: big, payTo: "0x" + "b".repeat(40) });
+  for (let i = 0; i < 4; i++) st3.add({ ...e(60 + i, A, t - 2000 - i, 0.001), seller: many, payTo: "0x" + "c".repeat(40) });
+  const s3 = st3.stats((k) => ({ key: k, name: k })).x402.h1;
+  ok(s3.topSellers[0].key === big.key && s3.topSellersByCalls[0].key === many.key && s3.topSellersByCalls[0].payments === 4, "store: top sellers by dollars and by calls rank differently");
+  const wide = { key: "x402:0x" + "d".repeat(40) };
+  for (const [i, payer] of [A, C, "0x" + "e".repeat(40)].entries()) st3.add({ ...e(70 + i, payer, t - 3000 - i, 0.001), seller: wide, payTo: "0x" + "d".repeat(40) });
+  const s4 = st3.stats((k) => ({ key: k, name: k })).x402.h1;
+  const wideRow = s4.topSellersByBuyers.find((r) => r.key === wide.key);
+  ok(wideRow?.buyers === 3 && s4.topSellersByCalls[0].key === many.key && s4.topSellersByCalls[0].buyers === 1, "store: a seller's payers count each payer once per seller");
+  ok(JSON.stringify(s4.topSellersByBuyers.map((r) => r.key)) === JSON.stringify([big.key, many.key, wide.key]), "store: the payers board is ordered by what the counted payers paid, never by the count alone");
+  // Snare 2.28.1 final (LOW): sixty minted payers at the floor, paid to a
+  // seller's own address, do not outrank a seller with ten real buyers; the
+  // count is still shown beside each row.
+  {
+    const st6 = makeStore({ now: () => t });
+    const S = { key: "x402:0x" + "5".repeat(40) }, H = { key: "x402:0x" + "4".repeat(40) };
+    for (let i = 0; i < 10; i++) st6.add({ ...e(500 + i, "0x" + String(i + 1).padStart(40, "a"), t - 1000 - i, 1), seller: H, payTo: "0x" + "4".repeat(40) });
+    for (let i = 0; i < 60; i++) st6.add({ ...e(600 + i, "0x" + String(i + 1).padStart(40, "c"), t - 1000 - i, 0.001), seller: S, payTo: "0x" + "5".repeat(40) });
+    const top = st6.stats((k) => ({ key: k })).x402.h1.topSellersByBuyers;
+    ok(top[0]?.key === H.key && top[0].buyers === 10 && top[1]?.key === S.key && top[1].buyers === 60, `store: sixty payers at the floor rank below ten real buyers, their count shown (${JSON.stringify(top.map((r) => [r.key.slice(7, 11), r.buyers]))})`);
+  }
+  // Our own wallets are drawn and never a seller's buyer; a payer counts only
+  // with at least BUYER_MIN_USD paid to that seller in the window.
+  const ours = "0x" + "f".repeat(40);
+  const st5 = makeStore({ now: () => t, internalPayers: new Set([ours]) });
+  const sybil = { key: "x402:0x" + "5".repeat(40) }, real = { key: "x402:0x" + "4".repeat(40) };
+  for (let i = 0; i < 30; i++) st5.add({ ...e(100 + i, "0x" + String(i + 1).padStart(40, "c"), t - 1000 - i, 0.000001), seller: sybil, payTo: "0x" + "5".repeat(40) });
+  for (let i = 0; i < 3; i++) st5.add({ ...e(200 + i, "0x" + String(i + 1).padStart(40, "a"), t - 1000 - i, 1), seller: real, payTo: "0x" + "4".repeat(40) });
+  for (let i = 0; i < 5; i++) st5.add({ ...e(300 + i, ours, t - 1000 - i, 1), seller: sybil, payTo: "0x" + "5".repeat(40) });
+  // Small payments that add up past the floor count once.
+  for (let i = 0; i < 4; i++) st5.add({ ...e(400 + i, A, t - 60_000 * (i + 1), 0.0003), seller: real, payTo: "0x" + "4".repeat(40) });
+  const s5 = st5.stats((k) => ({ key: k, name: k })).x402.h1;
+  const bySel = Object.fromEntries(s5.topSellersByBuyers.map((r) => [r.key, r.buyers]));
+  ok(s5.topSellersByBuyers[0].key === real.key && bySel[real.key] === 4 && (bySel[sybil.key] || 0) === 0, `store: micro-payment payers and our own wallets are no seller's buyers (${JSON.stringify(bySel)})`);
+  ok(st5.recent().filter((x) => x.payer === ours).length === 5 && s5.payments === 42, "control: our own payments are still drawn and counted as payments");
 }
 
 // --- HTTP surface, booted offline

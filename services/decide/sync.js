@@ -34,12 +34,24 @@ export async function* ndjsonRows(body) {
   if (buf.trim()) yield JSON.parse(buf.trim());
 }
 
-export async function syncIndex({ index, store, source, embed, now = Date.now() }) {
+/** `cursor`: the one the last complete sync ended on, sent to the source so
+ *  the main app can answer with the rows changed since (src/decide/index-export.js).
+ *  An end line with mode "changes" holds only those rows and the removed ids
+ *  (`__removed` lines): nothing else is deleted. Any other complete stream is
+ *  the whole index: every row it did not stream is deleted. */
+export async function syncIndex({ index, store, source, embed, now = Date.now(), cursor = null }) {
   const seen = new Set();
   const changed = [];
-  let complete = false, total = 0, dupes = 0;
-  for await (const row of ndjsonRows(await source())) {
-    if (row && row.__end) { complete = true; total = row.rows; break; }
+  const removedIds = [];
+  let complete = false, total = 0, dupes = 0, mode = "full", nextCursor = null;
+  for await (const row of ndjsonRows(await source(cursor))) {
+    if (row && row.__end) {
+      complete = true; total = row.rows;
+      mode = row.mode === "changes" ? "changes" : "full";
+      nextCursor = typeof row.cursor === "string" && row.cursor.length <= 64 ? row.cursor : null;
+      break;
+    }
+    if (row && Array.isArray(row.__removed)) { for (const id of row.__removed) if (typeof id === "string") removedIds.push(id); continue; }
     if (!row || typeof row.id !== "string") continue;
     // An id seen earlier in this same stream is skipped: the first row wins,
     // and a batch never names one row twice (Postgres refuses an upsert that
@@ -64,7 +76,10 @@ export async function syncIndex({ index, store, source, embed, now = Date.now() 
   if (changed.length) await store.upsert(changed);
   let removed = 0;
   if (complete) {
-    const gone = [...index.rows.keys()].filter((id) => !seen.has(id));
+    // A changes stream deletes only the ids it names; a whole one, every row it did not stream.
+    const gone = mode === "changes"
+      ? removedIds.filter((id) => !seen.has(id) && index.rows.has(id))
+      : [...index.rows.keys()].filter((id) => !seen.has(id));
     for (const id of gone) index.delete(id);
     if (gone.length) await store.deleteIds(gone);
     removed = gone.length;
@@ -84,7 +99,7 @@ export async function syncIndex({ index, store, source, embed, now = Date.now() 
       break;
     }
   }
-  return { complete, streamed: seen.size, duplicates: dupes, declared: total, changed: changed.length, removed, embedded, embedError, rows: index.size, vectors: index.vectors.count, at: now };
+  return { complete, mode, cursor: complete ? nextCursor : null, streamed: seen.size, duplicates: dupes, declared: total, changed: changed.length, removed, embedded, embedError, rows: index.size, vectors: index.vectors.count, at: now };
 }
 
 /** Load a persisted index at boot. */

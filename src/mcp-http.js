@@ -1,6 +1,8 @@
 import { jobNotices, NOTIFY_META, NOTIFY_RESULT_META, NOTIFY_EMAIL_META, NOTIFY_EMAIL_FIELD } from "./job-notify.js";
 import { sponsoredListingsEnabled, sponsoredOptOut } from "./sponsored-switch.js";
 import { sponsoredToolSentence } from "./sponsored-listing-copy.js";
+import { directoryEntries, directoryDescription, directoryInputSchema, directoryInstructions, searchDirectory, DIRECTORY_SEARCH_NAME, DIRECTORY_SERVER_NAME, DIRECTORY_SERVER_DESCRIPTION } from "./claude-directory.js";
+import { creditsDescription } from "./credits-description.js";
 import { awsPresence } from "./aws-presence.js";
 import { monitorSalesEnabled } from "./wind-down.js";
 import { readOnLargePath } from "./mcp-large-body.js";
@@ -604,6 +606,30 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
   // boot with MPP_SECRET_KEY set takes no MPP credential anywhere.
   if (payWires?.mpp === false) mppLoopback = null;
   if (payWires?.x402 === false) x402Loopback = null;
+  // The directory connector (`profile.directory`, src/claude-directory.js):
+  // only the allowlisted tools that pass the directory policy, each under its
+  // own name, plus its search and credits.balance; paid from a connector
+  // grant's credits only (no payment in the call, no tasks, no ads, no
+  // skills, no prompts), and answered only under a grant.
+  const directory = profile?.directory === true;
+  let directoryServed = [];
+  if (directory) {
+    const { served, refused } = directoryEntries(catalog, { identityBound: isIdentityBoundRoute });
+    for (const r of refused) console.warn(`[mcp] ${path}: ${r.slug} is not served here (${r.reason})`);
+    const keep = new Set(served.map((e) => e.slug));
+    catalog = Object.fromEntries(Object.entries(catalog).filter(([, d]) => keep.has(d?.slug)));
+    directoryServed = served.map((e) => ({ ...e, description: directoryDescription(e, e.def), inputSchema: directoryInputSchema(e, e.def) }));
+    mppLoopback = null; x402Loopback = null; sponsoredFor = null; decideFeedback = null; getLeaderboard = null; getMppLeaderboard = null; externalServes = null;
+    profile = {
+      ...profile,
+      serverName: DIRECTORY_SERVER_NAME,
+      flagshipSlugs: served.map((e) => e.slug),
+      mcpNames: Object.fromEntries(served.map((e) => [e.slug, e.name])),
+      metaTools: false,
+      instructions: directoryInstructions(baseUrl, { names: served.map((e) => e.name) }),
+    };
+  }
+  const directoryEntryOf = (slug) => directoryServed.find((e) => e.slug === slug) || null;
   // sellers.list is listed and answered only when the connector opts in (AGENT402_SHOW_ROUTER=1).
   const sellersListed = Boolean(getLeaderboard) && process.env.AGENT402_SHOW_ROUTER === "1";
   const scoped = profile?.metaTools === false;
@@ -729,6 +755,13 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
   // it); a long call runs as a job (src/credits-jobs.js). A refusal's next step offers
   // the credits connector only where it would pay (src/next-step-copy.js).
   const creditsConnectorPays = (def) => !(Boolean(def?.identityBound) || isIdentityBoundRoute(def) || paysThirdParty(def));
+  // What a row tells an app signed in to credits: how this account pays, in
+  // the account's words, never a wallet wire (src/credits-description.js).
+  const signedInAccess = (def, free) => (free ? "free here (rate-limited)" : creditsConnectorPays(def) ? "paid from this account's credits" : "not payable from credits");
+  /** A catalog description as this caller reads it: an app signed in to
+   *  credits gets it without the wallet's pay sentences. */
+  const describedFor = (text, signedIn) => (signedIn ? creditsDescription(text) : String(text ?? ""));
+  const clip200 = (t) => (t.length > 200 ? `${t.slice(0, 200)}…` : t);
   const longCallNote = payX402
     ? `a tool whose run can outlast this connector's blocking wait (${Math.round(PAID_LOOPBACK_TIMEOUT_MS / 1000)} s) is not paid here over x402: ${payMpp ? "pay it here over MPP as an MCP task, or call" : "call"} its HTTP route with Prefer: respond-async`
     : "";
@@ -834,7 +867,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
   // match anything useful" check for the request_tool hint (see search_tools
   // below), and `matched` is how many tools scored at all, which is the number
   // the answer was silently withholding.
-  function searchTools(query, limit = 10) {
+  function searchTools(query, limit = 10, signedIn = false) {
     // Read as /api/find reads a task (src/find.js): the first SEARCH_QUERY_MAX
     // characters, each term once, at most SEARCH_TERMS_MAX terms, so the
     // scoring pass (terms x tools) is bounded whatever the caller sends.
@@ -879,8 +912,8 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
       ...quotedFields(def),
       // Credits are offered only where the credits gate would pay: a wallet-identity
       // route or one that buys from an outside seller is a wallet payment only.
-      access: free ? "free here (rate-limited)" : creditsConnectorPays(def) ? `paid (USDC via x402 / MPP - agent402-mcp with AGENT_KEY, or a prepaid credits key${creditsKeyQualifier()} as AGENT402_CREDITS_KEY)` : "paid (USDC via x402 / MPP from a wallet - agent402-mcp with AGENT_KEY; credits do not pay for this tool)",
-      description: def.description.length > 200 ? `${def.description.slice(0, 200)}…` : def.description,
+      access: signedIn ? signedInAccess(def, free) : free ? "free here (rate-limited)" : creditsConnectorPays(def) ? `paid (USDC via x402 / MPP - agent402-mcp with AGENT_KEY, or a prepaid credits key${creditsKeyQualifier()} as AGENT402_CREDITS_KEY)` : "paid (USDC via x402 / MPP from a wallet - agent402-mcp with AGENT_KEY; credits do not pay for this tool)",
+      description: clip200(describedFor(def.description, signedIn)),
       inputSchema: schemaOf(def),
     }));
     return { rows, topScore: scored[0]?.[0] ?? 0, matched: scored.length };
@@ -976,7 +1009,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         title: "Search the Agent402 tool catalog",
         annotations: { title: "Search the Agent402 tool catalog", ...SAFE },
         description:
-          `Keyword search over the Agent402 catalog of 500+ tools (${tools.size} loaded by this connector). Returns { results, workflows }; run one with catalog.call. ${freeCount} pure-CPU tools run free here (proof-of-work). The others are paid per call${signedIn ? ", most of them from this account's credits." : inCallWires ? `, payable here in the call over ${inCallWires} (the payment rides in _meta), or through npx agent402-mcp with a wallet.` : ", through npx agent402-mcp with a wallet."}${adsOnNow() ? sponsoredToolSentence() : ""}`,
+          `Keyword search over the Agent402 catalog of 500+ tools (${tools.size} loaded here). Returns { results, workflows }; run one with catalog.call. ${freeCount} pure-CPU tools run free (proof-of-work); the rest are paid per call${signedIn ? ", most from this account's credits." : inCallWires ? `, payable here over ${inCallWires} (payment in _meta) or via npx agent402-mcp with a wallet.` : ", via npx agent402-mcp with a wallet."}${adsOnNow() ? sponsoredToolSentence() : ""}`,
         inputSchema: {
           type: "object",
           properties: {
@@ -1056,7 +1089,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
           name: mcpNameOf(slug),
           title: def.name,
           annotations: { title: def.name, ...ann },
-          description: clipToolDescription(`${access} ${def.description}${returnsHint(def)}${walletNote}`),
+          description: clipToolDescription(`${access} ${describedFor(def.description, signedIn)}${returnsHint(def)}${walletNote}`),
           inputSchema: schemaOf(def),
           outputSchema: outSchema,
         };
@@ -1186,7 +1219,46 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
    *  for a ?tool_names=underscore listing), each with its definition
    *  fingerprint in _meta (src/mcp-fingerprints.js). tools/list and
    *  <path>/fingerprints.json both read this, so the two always agree. */
+  // The directory connector's listing (src/claude-directory.js): its search,
+  // each served tool under its own name and inputs, then credits.balance. A
+  // served tool reads and charges this account's credits, never writes
+  // anything of the person's: read-only and open-world, not idempotent (each
+  // call is a debit).
+  const DIRECTORY_READ = { readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: true };
+  const directorySearchTool = () => ({
+    name: DIRECTORY_SEARCH_NAME,
+    title: "Search this connector's tools",
+    annotations: { title: "Search this connector's tools", ...SAFE },
+    description: `[free] Search this connector's ${directoryServed.length} tools by keyword (for example "forecast", "pdf" or "treasury") and get the best matches, each with its name, what it does, its price from credits and its inputs. Returns { results }.`,
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: 'What you need, e.g. "hourly forecast" or "read a web page"' },
+        limit: { type: "number", description: `Max results (default 10, at most ${directoryServed.length})` },
+      },
+      required: ["query"],
+      additionalProperties: false,
+    },
+    outputSchema: {
+      type: "object",
+      properties: {
+        results: { type: "array", items: { type: "object", properties: { name: { type: "string" }, title: { type: "string" }, description: { type: "string" }, price: { type: "string" }, inputSchema: { type: "object" } } } },
+        matched: { type: "integer" },
+        message: { type: "string" },
+      },
+      required: ["results"],
+    },
+  });
+  const directoryTools = () => directoryServed.map((e) => ({
+    name: e.name,
+    title: e.title,
+    annotations: { title: e.title, ...DIRECTORY_READ },
+    description: clipToolDescription(`${e.description} ${callPriceLabel(e.def)} a call, paid from this account's credits.`),
+    inputSchema: e.inputSchema,
+    outputSchema: flagshipOutputSchemaOf(e.def),
+  }));
   const listingFor = (plain, signedIn = false) => {
+    if (directory) return withFingerprints([directorySearchTool(), ...directoryTools(), ...accountTools()], listedPriceOf);
     const base = signedIn ? [...listedTools(true), ...personTools(), ...accountTools()] : listedTools();
     const named = plain ? plainToolText(base.map((t) => ({ ...t, name: plainToolName(t.name) }))) : base;
     return withFingerprints(named, listedPriceOf);
@@ -1214,6 +1286,8 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
   }
 
   function buildServer(ip, signal, heartbeatToken = null, { skillsCaps = false, reqHeaders = {}, paymentCall = false, quiet = false, grant = null, plainNames = false, largeBody = false, ownTraffic = false } = {}) {
+    // The directory connector lists dotted names only (its host takes them).
+    if (directory) { plainNames = false; skillsCaps = false; }
     const plainText = (t) => (plainNames ? plainToolText(t) : t);
     // Per account when signed in, else per address (connectorLimitKey).
     const limitKey = connectorLimitKey(ip, grant);
@@ -1223,7 +1297,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         name: profile?.serverName || "agent402",
         version: VERSION,
         title: "Agent402",
-        description: plainText(mcpServerDescription({ mpp: payWires ? Boolean(payWires.mpp) : mppMethodsSummary().enabled, receipts: receiptsServed(), stock: stockQuoteEnabled(), card: creditsSalesEnabled() })),
+        description: directory ? DIRECTORY_SERVER_DESCRIPTION : plainText(mcpServerDescription({ mpp: payWires ? Boolean(payWires.mpp) : mppMethodsSummary().enabled, receipts: receiptsServed(), stock: stockQuoteEnabled(), card: creditsSalesEnabled() })),
         websiteUrl: baseUrl || MCP_SERVER_WEBSITE,
       },
       {
@@ -1266,7 +1340,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
     // prompt as a row of its own menu: it is listed the everyday ones
     // (PERSON_PROMPTS). prompts/get answers every pack either way.
     server.setRequestHandler("prompts/list", async () => ({
-      prompts: (grant ? SKILL_PACKS.filter((p) => PERSON_PROMPTS.has(p.slug)) : SKILL_PACKS).map((p) => ({
+      prompts: (directory ? [] : grant ? SKILL_PACKS.filter((p) => PERSON_PROMPTS.has(p.slug)) : SKILL_PACKS).map((p) => ({
         name: p.slug,
         title: p.title,
         description: p.tagline,
@@ -1279,7 +1353,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
     }));
     server.setRequestHandler("prompts/get", async (req) => {
       const { name, arguments: args = {} } = req.params;
-      const pack = SKILL_PACKS.find((p) => p.slug === name);
+      const pack = directory ? null : SKILL_PACKS.find((p) => p.slug === name);
       // A name the caller got wrong is the caller's error (-32602), not a
       // server fault (-32603): a client retries one and corrects the other.
       if (!pack) throw new McpError(ErrorCode.InvalidParams, `Unknown prompt ${quotedEcho(name)}. List available with prompts/list.`);
@@ -1312,6 +1386,34 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
     }
 
     server.setRequestHandler("tools/list", async () => ({ tools: listingFor(plainNames, Boolean(grant)) }));
+
+    /** The directory connector's refusal of a call, or null: it answers only
+     *  under a grant, only its own listed tools, only their listed inputs,
+     *  and takes no payment in the call (credits pay). */
+    function directoryCallRefusal(name, rawName, args, meta, g) {
+      const refuse = (text) => ({ content: [{ type: "text", text: `${text} Nothing was run or charged.` }], isError: true });
+      if (!g) return refuse("This connector answers an app signed in to Agent402 credits only.");
+      if (name === DIRECTORY_SEARCH_NAME || name === ACCOUNT_MCP_NAMES.credits_balance) return null;
+      const { isNamed, entry } = callTargetOf(name, args);
+      const listed = isNamed && entry ? directoryEntryOf(entry.def.slug) : null;
+      if (!listed) return refuse(`Unknown tool ${quotedEcho(rawName)}. ${DIRECTORY_SEARCH_NAME} lists this connector's tools.`);
+      if (meta && typeof meta === "object" && (Object.hasOwn(meta, "org.paymentauth/credential") || Object.hasOwn(meta, "x402/payment") || metaCarriesPayment(meta))) return refuse(`${listed.name} is paid from this account's credits here; a payment sent in the call is not taken.`);
+      const allowed = Object.keys(listed.inputSchema.properties || {});
+      const extra = args && typeof args === "object" && !Array.isArray(args) ? Object.keys(args).filter((k) => !allowed.includes(k)) : [];
+      if (extra.length) return refuse(`${listed.name} takes ${allowed.length ? allowed.join(", ") : "no inputs"} here; ${extra.slice(0, 5).map((k) => quotedEcho(k, 40)).join(", ")} is not offered on this connector.`);
+      return null;
+    }
+    /** tools.search: keyword search over the directory connector's own tools. */
+    function directorySearchResult(args) {
+      const q = String(args?.query ?? "").trim();
+      const { rows, matched } = searchDirectory(directoryServed, q, args?.limit);
+      const results = rows.map(([, e]) => ({ name: e.name, title: e.title, description: e.description, price: e.def.price, inputSchema: e.inputSchema }));
+      return mcpJsonResult({
+        results,
+        matched,
+        ...(results.length ? {} : { message: q ? `No tool here matched ${quotedEcho(q, 200)}. This connector's tools: ${directoryServed.map((e) => e.name).join(", ")}.` : `${DIRECTORY_SEARCH_NAME} needs a "query": what the tool should do, for example "hourly forecast".` }),
+      });
+    }
 
     /** credits.balance: the signed-in grant's own account, read by its key id
      *  and grant id only (never an argument, so no other account is
@@ -1965,6 +2067,11 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
       };
       const overBound = toolInputBoundRefusal(rawName, args, maxToolInputElements);
       if (overBound) throw new McpError(ErrorCode.InvalidParams, overBound);
+      if (directory) {
+        const refusal = directoryCallRefusal(name, rawName, args, req.params?._meta, grant);
+        if (refusal) return refusal;
+        if (name === DIRECTORY_SEARCH_NAME) return directorySearchResult(args);
+      }
       // A message over the global 100 KB parser's limit reaches a catalog tool
       // only (catalog.call or a flagship by name; below, a free one only when
       // it declares largeInput): the connector's own tools (search, find,
@@ -1991,7 +2098,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
           // surfaces emit in server.js; env-gated no-op without PostHog.
           capturePostHogDiscovery({ surface: "mcp:catalog.search" });
           const q = String(args.query ?? "").trim();
-          const { rows: results, topScore, matched } = searchTools(q, args.limit);
+          const { rows: results, topScore, matched } = searchTools(q, args.limit, Boolean(grant));
           // Multi-tool workflows that match the same query — surface them so an
           // agent asking "audit a domain" sees the whole security-audit pack
           // (callable in ONE payment via skill-<slug>, or step-by-step via
@@ -2040,8 +2147,8 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
             ...(adFields(q, results.map((r) => r.slug), weak || Boolean(seller), (row, def) => ({
               slug: def.slug,
               price: def.price,
-              access: tools.get(def.slug)?.free ? "free here (rate-limited)" : creditsConnectorPays(def) ? `paid (USDC via x402 / MPP - agent402-mcp with AGENT_KEY, or a prepaid credits key${creditsKeyQualifier()} as AGENT402_CREDITS_KEY)` : "paid (USDC via x402 / MPP from a wallet - agent402-mcp with AGENT_KEY; credits do not pay for this tool)",
-              description: def.description.length > 200 ? `${def.description.slice(0, 200)}…` : def.description,
+              access: grant ? signedInAccess(def, tools.get(def.slug)?.free) : tools.get(def.slug)?.free ? "free here (rate-limited)" : creditsConnectorPays(def) ? `paid (USDC via x402 / MPP - agent402-mcp with AGENT_KEY, or a prepaid credits key${creditsKeyQualifier()} as AGENT402_CREDITS_KEY)` : "paid (USDC via x402 / MPP from a wallet - agent402-mcp with AGENT_KEY; credits do not pay for this tool)",
+              description: clip200(describedFor(def.description, Boolean(grant))),
               inputSchema: schemaOf(def),
             })) || {}),
           });
@@ -2072,7 +2179,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
             slug: t.slug,
             price: t.price,
             ...(t.quoted === true ? { quoted: true, fromUsd: t.fromUsd } : {}),
-            access: t.computePayable ? "free here (rate-limited)" : grant && creditsConnectorPays(tools.get(t.slug)?.def) ? "paid from credits: catalog.call runs it" : "wallet required (USDC via x402 - use the agent402-mcp npm server)",
+            access: t.computePayable ? "free here (rate-limited)" : grant && creditsConnectorPays(tools.get(t.slug)?.def) ? "paid from credits: catalog.call runs it" : grant ? "not payable from credits" : "wallet required (USDC via x402 - use the agent402-mcp npm server)",
             // Discovery up top: same ordering as /api/find — the answer to
             // "how do I call this" (callWith / example / required) should be
             // visible before the verbose description/schema fields. `required`
@@ -2081,7 +2188,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
             example: t.example,
             required: Array.isArray(t.required) ? t.required : [],
             inputSchema: t.inputSchema,
-            description: t.description.length > 200 ? `${t.description.slice(0, 200)}…` : t.description,
+            description: clip200(describedFor(t.description, Boolean(grant))),
             ...(t.reversed ? { reversed: true } : {}),
             // What a successful answer holds (src/paid-answer-contract.js; on a listed tool while its switch is on).
             ...paidAnswerContractField(tools.get(t.slug)?.def, { baseUrl }),
@@ -2170,10 +2277,10 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
             ...(adFields(taskStr, results.map((x) => x.slug), weak || Boolean(plan || relatedSellers || seller || routeAcross), (row, def) => ({
               slug: def.slug,
               price: def.price,
-              access: tools.get(def.slug)?.free ? "free here (rate-limited)" : grant && creditsConnectorPays(def) ? "paid from credits: catalog.call runs it" : "wallet required (USDC via x402 - use the agent402-mcp npm server)",
+              access: tools.get(def.slug)?.free ? "free here (rate-limited)" : grant && creditsConnectorPays(def) ? "paid from credits: catalog.call runs it" : grant ? "not payable from credits" : "wallet required (USDC via x402 - use the agent402-mcp npm server)",
               callWith: { name: META_MCP_NAMES.call_tool, arguments: { slug: def.slug, params: row?.example ?? {} } },
               inputSchema: row?.inputSchema,
-              description: def.description.length > 200 ? `${def.description.slice(0, 200)}…` : def.description,
+              description: clip200(describedFor(def.description, Boolean(grant))),
             })) || {}),
           });
         }
@@ -2781,7 +2888,10 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
   // Stateless mode: a fresh server+transport per POST, no session table. Every
   // JSON-RPC message (including initialize) is self-contained, which survives
   // redeploys and needs no sticky routing.
-  app.post(path, async (req, res) => {
+  app.post(path, async (req, res, next) => {
+    // The directory connector answers a signed-in app only: with no grant
+    // (the sign-in off or not reached) it is the ordinary 404.
+    if (directory && !(creditsLoopback && req.mcpCreditsGrant)) return next();
     // req.ip is derived via the app's "trust proxy" setting (TRUST_PROXY_HOPS:
     // the edge-appended XFF hop behind a proxy, the socket address with none
     // trusted), NOT a spoofable client-supplied X-Forwarded-For value. This is the only abuse control on the free tier,

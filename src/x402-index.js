@@ -204,6 +204,7 @@ import { toolList } from "./pages.js";
 import { walkBazaarPages, isBazaarDiscoveryUrl } from "./bazaar-pager.js";
 import { RAILS } from "./rails.js";
 import { CHAIN_PAGES } from "./market-page.js";
+import { TESTNET_NET_RE, TESTNET_CAIP2, dropTestnetOnlyRows, testnetOnlyRow, TESTNET_ONLY_ERROR } from "./testnet-networks.js";
 import { WELL_KNOWN_PATH, discoveryNote } from "./discovery-note.js";
 import { judgeFreeResponse } from "./tool-judge.js";
 import { acceptsOfChallenge, challengeFromLive402, unfillableExtensionOf, quoteFromAccepts, probeMethodsFor, probeAttemptsFor, isQuoteResponse, joinSellerRoute } from "./x402-live-quote.js";
@@ -435,6 +436,7 @@ import { registerMemoryStore, approxBytes } from "./memory-stores.js";
 import { contained } from "./contained-turn.js";
 import { noteTurn, timeSpan, runAsJob } from "./active-jobs.js";
 import { createTurns, scheduleIndexWork, TURN_MAX_MS } from "./index-work-turns.js";
+import { acquireHeavy, runHeavy, heavyCheckpoint } from "./heavy-turns.js";
 import { parsesOffLoop, parseOffLoop, inPlaceRefusal, crawlParseRecallMs, KEEP_PREVIOUS } from "./crawl-parse.js";
 import { sellerText, firstSellerText, resourceUrlText, malformedRoute } from "./seller-text.js";
 // A seller's host for a span name (bounded; the origin itself when it does not parse).
@@ -1024,12 +1026,62 @@ export function _cleanSellerEntryForTests(v) { return cleanSellerEntry(v); }
 // by the persist that starts after it and put back when that persist does not
 // record the row.
 const persistDirty = { origins: new Set(), all: true };
+// The boot's `all`: until a persist takes the marks, a warm start that read
+// the whole table may clear it (every origin it folded is held at its row's
+// hash, so a persist need rebuild none of them). A persist that took `all`
+// and failed gives it back as its own, and nothing clears that.
+let bootAllPending = true;
 /** Mark an origin's stored entry as changed since its row was written. */
 export function markIndexDirty(origin) { if (typeof origin === "string") persistDirty.origins.add(origin); }
+// STAMP-ONLY STORES. A scheduled read of a seller whose documents and rows did
+// not change stores an entry equal to the one it replaces in every field but
+// its read stamp (fetchedAt): the rows are the previous objects
+// (keepUnchangedRows) and every other field holds the same values. Such a
+// store marks no persist rebuild, no directory rewrite, no row-text sharing
+// and no serve prewarm: the origin is noted here instead, and the persist
+// writes the stamp alone onto the stored row (writeIndexStamps: a small
+// UPDATE of fetchedAt and the row hash, guarded by the hash of the row this
+// container holds), so a restart reads the current stamp without the entry
+// being serialized again. The crawl rewrote 3,700 to 6,000 unchanged origins
+// per cycle before (65-150 MB). INDEX_STAMP_ONLY=off stores as before.
+const stampDirty = new Set();
+const stampStats = { stores: 0, written: 0, refused: 0, escalated: 0, bytes: 0, lastRebuiltBytes: 0 };
+const stampOnlyStoresOn = () => String(process.env.INDEX_STAMP_ONLY || "").trim().toLowerCase() !== "off";
+// The values one stamp check compares at most beyond the rows (which are
+// compared by identity): a manifest larger than this is stored as a change.
+const STAMP_COMPARE_VALUES = 20_000;
+/** Whether `v` differs from `prev` in its read stamp alone: the same rows
+ *  (the same list, or both empty), a later fetchedAt, and every other own
+ *  field holding the same value (a field undefined on one side and absent on
+ *  the other reads as absent). */
+function stampOnlyStore(prev, v) {
+  if (!prev || !v || typeof prev !== "object" || typeof v !== "object") return false;
+  const pt = prev.tools, vt = v.tools;
+  if (pt !== vt && !(Array.isArray(pt) && Array.isArray(vt) && pt.length === 0 && vt.length === 0)) return false;
+  const f = Number(v.fetchedAt), pf = Number(prev.fetchedAt);
+  if (typeof v.fetchedAt !== "number" || !Number.isFinite(f) || !Number.isFinite(pf) || !(f > pf)) return false;
+  compareLeft = STAMP_COMPARE_VALUES;
+  try {
+    for (const k in prev) {
+      if (!Object.hasOwn(prev, k) || k === "fetchedAt" || k === "tools" || prev[k] === undefined) continue;
+      if (!Object.hasOwn(v, k) || !sameValue(prev[k], v[k])) return false;
+    }
+    for (const k in v) {
+      if (!Object.hasOwn(v, k) || k === "fetchedAt" || k === "tools" || v[k] === undefined) continue;
+      if (!Object.hasOwn(prev, k) || prev[k] === undefined) return false;
+    }
+    return compareLeft >= 0;
+  } finally { compareLeft = Infinity; }
+}
+/** Counts of stamp-only stores and of the stamps written (tests, heap report). */
+export function indexStampStats() { return { ...stampStats, pending: stampDirty.size }; }
 
 // The screens every served seller row runs, compiled here at import rather
 // inside the first sliced step that serves one (src/listing-text.js).
 warmListingScreens();
+// Origins whose last stored read held only testnet-only rows (and so is not
+// listed): a registration answers them with the reason. One per origin read.
+const testnetOnlyOrigins = new Set();
 class IndexCache extends Map {
   set(origin, v) {
     if (isRemovedOrigin(origin)) { this.delete(origin); return this; }
@@ -1037,14 +1089,37 @@ class IndexCache extends Map {
     // (src/seller-tool-cap.js) and then cleaned, so the route index, the
     // persist, the replica and every reader hold the same list.
     v = cleanSellerEntry(capSellerEntry(v));
+    // Mainnet only (src/testnet-networks.js): a row offered only on testnets
+    // is never stored, and an entry left with no row is not listed at all,
+    // whichever path found the seller (a registration, the crawl, a registry).
+    const net = dropTestnetOnlyRows(v);
+    if (net.dropped) {
+      v = net.entry;
+      if (!v.tools.length) { testnetOnlyOrigins.add(origin); this.delete(origin); return this; }
+    }
+    testnetOnlyOrigins.delete(origin);
     const prev = super.get(origin);
     // A row equal in every field to the one it replaces stays that object
     // (see keepUnchangedRows): what readers built from it is kept with it.
     v = keepUnchangedRows(prev, v);
+    // Only the read stamp moved (see STAMP-ONLY STORES): the row's stamp is
+    // written on the next persist; nothing built from the rows is rebuilt.
+    const stampOnly = stampOnlyStoresOn() && stampOnlyStore(prev, v);
     cacheVersion++;
-    markIndexDirty(origin);
+    if (stampOnly) {
+      stampDirty.add(origin);
+      stampStats.stores++;
+      // The serve screens memoized on the entry stand for the same fields
+      // (each slot still checks its own inputs).
+      const memo = serveScreenMemo.get(prev);
+      if (memo && !serveScreenMemo.has(v)) serveScreenMemo.set(v, memo);
+    } else markIndexDirty(origin);
     routeIndexNoteSet(origin, prev, v);
     super.set(origin, v);
+    if (stampOnly) {
+      if (replicaObserver) replicaObserver("cache", "set", origin, v);
+      return this;
+    }
     if (INTERN_ROW_TEXTS) internToolTexts(origin, v?.tools);
     if (listings) listingsChanged(origin);
     if (replicaObserver) replicaObserver("cache", "set", origin, v);
@@ -2610,6 +2685,8 @@ async function registerOriginNow(origin, { crawl, replaces = null, deadlineAt = 
         // The seller asked us to look again: its paywall is re-probed on this
         // crawl, whatever the rotation or a stored verdict's age says.
         if (crawl) await crawl(origin, { deadlineAt, forcePaywall: true }); else await crawlSeller(origin, { deadlineAt, forcePaywall: true });
+        // The re-read found only testnet routes: the store did not keep it.
+        if (testnetOnlyOrigins.has(origin)) return { listed: false, origin, error: TESTNET_ONLY_ERROR };
       }
       const fresh = cache.get(origin);
       const tools = Array.isArray(fresh?.tools) && fresh.tools.length ? fresh.tools : existing.tools;
@@ -2686,12 +2763,15 @@ async function registerOriginNow(origin, { crawl, replaces = null, deadlineAt = 
   const doCrawl = crawl || (async (o, opts) => {
     const read = await crawlSeller(o, opts);
     if (read?.heldBy && !cache.has(o)) return { error: read.error, registrationHeldFor: read.retryAfterSeconds || 60, heldBy: read.heldBy };
-    return cache.get(o) || (read?.landingHeld || read?.keptPrevious ? { error: read.error } : undefined);
+    return cache.get(o) || (testnetOnlyOrigins.has(o) ? { error: TESTNET_ONLY_ERROR } : read?.landingHeld || read?.keptPrevious ? { error: read.error } : undefined);
   });
   let v;
   // A first registration reads the paywall on its first crawl, as a re-registration does.
   try { v = await doCrawl(origin, { deadlineAt, forcePaywall: true }); } catch (e) { v = { error: String(e?.message || e) }; }
   if (v?.registrationHeldFor > 0) return registrationHeld(origin, v.registrationHeldFor, v.heldBy);
+  // Mainnet only: an entry whose every row is offered only on testnets is not
+  // listed (the store refuses it too; an injected crawler's entry is read here).
+  if (v && !v.error && Array.isArray(v.tools) && v.tools.length && v.tools.every(testnetOnlyRow)) v = { error: TESTNET_ONLY_ERROR };
   // Injected test crawlers return the entry directly; the real path re-reads cache.
   if (v && !v.error && (v.tools?.length || v.manifest)) {
     submittedSeeds.add(origin);
@@ -3008,26 +3088,8 @@ function extractOrigin(rawUrl) {
 // origins the CDP Bazaar doesn't. A `strict` source drops both before they hit
 // the index. Testnet networks by CAIP-2/name; a listing offered ONLY on testnets
 // is skipped, but a mainnet+testnet listing still counts (via its mainnet leg).
-const TESTNET_NET_RE = /sepolia|testnet|devnet/i;
-const TESTNET_CAIP2 = new Set([
-  "eip155:84532", // base sepolia
-  "eip155:11155111", // ethereum sepolia
-  "eip155:80002", // polygon amoy
-  "eip155:421614", // arbitrum sepolia
-  "eip155:11155420", // optimism sepolia
-  // Added 2026-08-13: this set was never extended when Monad/Celo/Avalanche/Sei
-  // joined as rails (their mainnet ids were added to CHAIN_PAGES, but their
-  // testnet ids - none of which contain "sepolia"/"testnet"/"devnet", the
-  // only strings TESTNET_NET_RE above can see - were not added here). Latent
-  // gap: a strict-source listing whose only accept is one of these would have
-  // incorrectly passed itemHasMainnetAccept. Values per each chain's own
-  // isNetwork comment in src/market-page.js.
-  "eip155:10143", // monad testnet
-  "eip155:11142220", // celo sepolia
-  "eip155:43113", // avalanche fuji
-  "eip155:1328", // sei testnet (atlantic-2)
-  "eip155:5042002", // arc testnet
-]);
+// TESTNET_NET_RE and TESTNET_CAIP2 live in src/testnet-networks.js, shared
+// with the store's own rule (IndexCache.set drops testnet-only rows).
 export function itemHasMainnetAccept(item) {
   const accepts = Array.isArray(item?.accepts) ? item.accepts : [];
   if (!accepts.length) return true; // no accepts info → don't over-filter it out
@@ -3147,7 +3209,8 @@ async function discoverOneSource(source, selfOrigin) {
           pageSize: parseInt(process.env.BAZAAR_PAGE_SIZE || "1000", 10),
           maxPages: parseInt(process.env.BAZAAR_MAX_PAGES || "200", 10),
         },
-        discoveryFetchJson,
+        // A yield point before each page (src/heavy-turns.js).
+        async (...a) => { await heavyCheckpoint(); return discoveryFetchJson(...a); },
         fold
       );
       status.resources = count;
@@ -3167,6 +3230,7 @@ async function discoverOneSource(source, selfOrigin) {
       else {
         const from = { origin: source.url, doc: `registry-list ${list.length}-rows` };
         for (let i = 0; i < list.length; i += DISCOVERY_FOLD_TURN_ROWS) {
+          await heavyCheckpoint();
           await crawlLaneTurn();
           crawlWalk("registry-fold", from, () => fold(list.slice(i, i + DISCOVERY_FOLD_TURN_ROWS)));
         }
@@ -3225,7 +3289,9 @@ let selfOriginCache = null;
 const runDiscoveryLeased = leased("x402-index-discovery", { ttlMs: 20 * 60_000, failOpen: true }, (selfOrigin) => runDiscovery(selfOrigin));
 async function runDiscovery(selfOrigin) {
   selfOriginCache = selfOrigin || selfOriginCache;
-  await Promise.allSettled(DISCOVERY_SOURCES.map((s) => discoverOneSource(s, selfOriginCache)));
+  // The walk takes its turn among the heavy runs (src/heavy-turns.js) and
+  // gives way before each registry page while another kind waits.
+  await runHeavy("index-discovery", () => Promise.allSettled(DISCOVERY_SOURCES.map((s) => discoverOneSource(s, selfOriginCache))));
 }
 
 function parsePrice(p) {
@@ -10970,6 +11036,8 @@ export async function persistOriginToStateDb(origin) {
   if (!stateDbEnabled()) return false;
   const entry = persistedEntryOf(cache.get(origin));
   if (!entry) return false;
+  // This write carries the current stamp (a later stamp-only store marks again).
+  stampDirty.delete(origin);
   try {
     let h;
     if (isParted(entry)) {
@@ -10993,6 +11061,8 @@ export async function persistOriginToStateDb(origin) {
     return true;
   } catch (e) {
     console.warn(`[x402-index] state database write for one origin failed: ${String(e?.message || e).slice(0, 120)}`);
+    // The stamp it would have carried is written by the next persist.
+    if (cache.has(origin)) stampDirty.add(origin);
     return false;
   }
 }
@@ -11005,10 +11075,89 @@ export async function persistOriginToStateDb(origin) {
  *  container). Overlapping cycles never write twice. */
 let persistInFlight = false;
 let marksHeld = false;
+/** Whether a crawl cycle's persist is running now (the decide export waits it out). */
+export function indexPersistRunning() { return persistInFlight; }
+// The synthetic row hash of a stamped row: the hash of the row it stamped and
+// the new stamp, marked with a leading "!" so it orders below every line hash
+// (base64) at one revision. A full write of the same revision always wins
+// over a stamp, in the upsert and in the pull alike.
+const stampHashOf = (was, fetchedAt) => `!${lineHash(`${was}\n${fetchedAt}`)}`;
+/** The stamp-only stores to write, taken in one synchronous pass: an origin
+ *  this persist rebuilds anyway is left to it; one whose stored row this
+ *  container does not know (no row hash) is rebuilt instead (added to
+ *  `taken`, so a failed save gives the mark back as a rebuild). */
+function takeIndexStamps(taken) {
+  const out = [];
+  for (const o of stampDirty) {
+    if (taken.all || taken.origins.has(o)) continue;
+    const e = cache.get(o);
+    if (!e) continue;
+    const was = pgRowHashes.get(o);
+    const f = Number(e.fetchedAt);
+    if (typeof was !== "string" || !was || !pgOriginHashes.has(o) || !Number.isFinite(f)) { taken.origins.add(o); stampStats.escalated++; continue; }
+    out.push({ id: o, f, rev: entryRev(e), was, h: stampHashOf(was, f) });
+  }
+  stampDirty.clear();
+  return out;
+}
+// Stamps per statement: each is about 150 bytes of parameters.
+const STAMP_ROWS_PER_STATEMENT = 500;
+/** Write each taken stamp onto its stored row: fetchedAt and the row hash,
+ *  only where the row still holds the copy this container last wrote or read
+ *  (its row hash) at a revision no newer than the stamp's. An origin whose row
+ *  holds anything else is written in full at once (the newer-wins rule decides
+ *  there), or marked for the next persist when that write fails; a statement
+ *  that fails gives its stamps back. */
+async function writeIndexStamps(stamps) {
+  for (let i = 0; i < stamps.length; i += STAMP_ROWS_PER_STATEMENT) {
+    const batch = stamps.slice(i, i + STAMP_ROWS_PER_STATEMENT);
+    const param = JSON.stringify(batch.map(({ id, f, rev, was, h }) => ({ id, f, rev, was, h })));
+    let applied;
+    try {
+      const r = await stateQuery(
+        `UPDATE ${recordsTable()} AS r SET body = jsonb_set(jsonb_set(r.body, '{fetchedAt}', to_jsonb(s.f)), '{${ROW_HASH_KEY}}', to_jsonb(s.h)), updated_at = now()
+         FROM jsonb_to_recordset($2::jsonb) AS s(id text, f numeric, rev numeric, was text, h text)
+         WHERE r.collection = $1 AND r.id = s.id AND r.body->>'${ROW_HASH_KEY}' = s.was AND ${REV_SQL("r.body")} <= s.rev
+         RETURNING r.id`,
+        [INDEX_RECORDS, param],
+      );
+      applied = new Set(r.rows.map((x) => x.id));
+    } catch (e) {
+      console.warn(`[x402-index] state database stamp write failed, retried on the next save: ${String(e?.message || e).slice(0, 120)}`);
+      for (const st of stamps.slice(i)) stampDirty.add(st.id);
+      return false;
+    }
+    stampStats.bytes += param.length;
+    for (const st of batch) {
+      if (applied.has(st.id)) {
+        // The row holds this copy under the stamp's hash; the line hash of
+        // the copy held is not known without serializing it.
+        pgRowHashes.set(st.id, st.h);
+        pgOriginHashes.set(st.id, null);
+        stampStats.written++;
+      } else if (cache.has(st.id)) {
+        // The row holds another copy: this one is written in full now, under
+        // the newer-wins rule (rare: another writer, or a row changed by hand).
+        stampStats.refused++;
+        if (!(await persistOriginToStateDb(st.id))) markIndexDirty(st.id);
+      }
+    }
+    await new Promise((r) => setImmediate(r));
+  }
+  return true;
+}
+// How long a persist waits for a running decide export to end before it
+// goes on beside it (src/heavy-turns.js).
+const PERSIST_HEAVY_WAIT_MS = 5 * 60_000;
 export async function persistIndexCacheAsync(file = INDEX_CACHE_FILE) {
   if (persistInFlight) return false;
   persistInFlight = true;
+  let releaseHeavy = null;
   try {
+    // The decide export allocates across the whole index too: the persist
+    // waits for one that is running (bounded), and holds its own mark while
+    // it runs, so the export does not start beside it.
+    releaseHeavy = await acquireHeavy("index-persist", PERSIST_HEAVY_WAIT_MS, { goOn: true });
     // The other container's removals and newer entries first (no-op without a database).
     await pullIndexChanges();
     if (cache.size === 0) return false;
@@ -11019,13 +11168,17 @@ export async function persistIndexCacheAsync(file = INDEX_CACHE_FILE) {
     // The files need every line, so a persist that writes them rebuilds all.
     const onlyChanged = stateDbEnabled() && !existsSync(dirname(ndFile)) && persistOnlyChanged();
     const taken = { origins: persistDirty.origins, all: persistDirty.all };
-    if (onlyChanged) { persistDirty.origins = new Set(); persistDirty.all = false; }
+    if (onlyChanged) { persistDirty.origins = new Set(); persistDirty.all = false; bootAllPending = false; }
+    // The stamp-only stores since the last persist: each is written as a
+    // stamp, or rebuilt in full when this container does not know the row
+    // it would stamp. A persist that rebuilds every origin writes them all.
+    const stamps = onlyChanged ? takeIndexStamps(taken) : (stampDirty.clear(), []);
     const rebuild = (origin) => !onlyChanged || taken.all || taken.origins.has(origin) || !pgOriginHashes.has(origin);
     // Until the save has said which rows it recorded, the marks taken are
     // given back on any way out (finally below).
     marksHeld = onlyChanged ? taken : false;
     const entries = await persistedEntriesSliced(rebuild);
-    if (!entries.length) return false;
+    if (!entries.length) { for (const st of stamps) stampDirty.add(st.id); return false; }
     const savedAt = Date.now();
     const t0 = performance.now();
     const lines = new Array(entries.length);
@@ -11047,6 +11200,7 @@ export async function persistIndexCacheAsync(file = INDEX_CACHE_FILE) {
       await tick();
     }
     const ms = Math.round(performance.now() - t0);
+    stampStats.lastRebuiltBytes = bytes;
     // Always say how big it is, and which origins carry it: the file was 91 MB
     // before the slim projection and 48 MB after, and what remains is tool
     // arrays. Naming the five largest origins each cycle is how the next cut
@@ -11073,6 +11227,10 @@ export async function persistIndexCacheAsync(file = INDEX_CACHE_FILE) {
       // build that reads files alone warm-starts from a current one. A file
       // error is logged, never the verdict.
       const stored = await persistIndexCacheToStateDb(entries, lines, hashes);
+      if (stamps.length) {
+        if (stored) await writeIndexStamps(stamps);
+        else for (const st of stamps) stampDirty.add(st.id);
+      }
       // A save that failed gives back every mark it took (an origin whose row
       // it was to delete is in no entry, so only the taken set names it); a
       // save that finished keeps marked each rebuilt origin whose row it did
@@ -11090,6 +11248,7 @@ export async function persistIndexCacheAsync(file = INDEX_CACHE_FILE) {
   } catch { return false; }
   finally {
     if (marksHeld) { giveBackMarks(marksHeld); marksHeld = false; }
+    releaseHeavy?.();
     persistInFlight = false;
   }
 }
@@ -11255,6 +11414,8 @@ export async function pullIndexChanges({ pageSize = 1000, maxPages = 20 } = {}) 
         // kept from the held one, so both containers hold the same content.
         for (const k of ROW_OPTIONAL_KEYS) if (!(k in body)) delete next[k];
         cache.set(id, next);
+        // The row holds this copy's stamp already: nothing to write back.
+        stampDirty.delete(id);
         // Held as stored (the copy the cache keeps, cleaned), so this
         // container's next save does not write it back; a row the cap cut
         // on the way in is held as changed, so the save writes the capped copy.
@@ -11804,7 +11965,18 @@ async function warmStartIndexOnce() {
         // what this container changed, never every row over a peer's newer one.
         // The hash of a large catalogue is taken in pieces across turns (the
         // largest seller's took 0.7 s in one call at boot); the same hash.
-        if (foldWarmEntry(id, body)) { n++; pgOriginHashes.set(id, noteCapOnFold(id, body) ? null : await persistedHashSliced(id, cache.get(id), tick)); pgRowHashes.set(id, typeof rowHash === "string" ? rowHash : null); await prewarmContractsSliced(id, tick); }
+        if (foldWarmEntry(id, body)) {
+          n++;
+          const capped = noteCapOnFold(id, body);
+          const folded = cache.get(id);
+          const h = capped ? null : await persistedHashSliced(id, folded, tick);
+          pgOriginHashes.set(id, h);
+          pgRowHashes.set(id, typeof rowHash === "string" ? rowHash : null);
+          // Held as the row stores it: its fold's mark is not a change. A
+          // store since the fold (another copy now held) keeps its mark.
+          if (h !== null && cache.get(id) === folded) persistDirty.origins.delete(id);
+          await prewarmContractsSliced(id, tick);
+        }
         else pgOriginHashes.set(id, null);
       }
       maxTurnMs = Math.max(maxTurnMs, performance.now() - turn0);
@@ -11822,6 +11994,9 @@ async function warmStartIndexOnce() {
     warmShared = null;
   }
   warmStartLastCount = n;
+  // The whole table is read: every origin it holds is held at its row's hash
+  // (or marked), so the boot's first persist rebuilds only what changed.
+  if (bootAllPending) { persistDirty.all = false; bootAllPending = false; }
   console.log(`[x402-index] warm-started ${n} sellers from the state database in ${Math.round(performance.now() - t0)}ms (${pages} page(s), longest turn ${Math.round(maxTurnMs)}ms` +
     (partStats.assembled || partStats.unreadable ? `, ${partStats.assembled} assembled from parts, ${partStats.unreadable} unreadable` : "") + ")");
   return n;
@@ -15356,7 +15531,7 @@ export function indexMemoryFigures({ sampleBytes = false } = {}) {
       if (Array.isArray(r)) manifestResources += r.length;
     }
   }
-  const out = { entries, tools, toolCap: SELLER_TOOL_CAP, cappedSellers, toolsDropped, crawlDerivations: crawlDerivationStats(), openapiTools, openapiRoutes, openapiPacked, openapiPackedBytes, fullManifests, slimManifests, manifestResources, manifestBodies, manifestBodyBytes, internedTokens: tokenIntern.size, routeIndexedTools: routeIdx.indexedTools };
+  const out = { entries, tools, toolCap: SELLER_TOOL_CAP, cappedSellers, toolsDropped, crawlDerivations: crawlDerivationStats(), stampStores: indexStampStats(), openapiTools, openapiRoutes, openapiPacked, openapiPackedBytes, fullManifests, slimManifests, manifestResources, manifestBodies, manifestBodyBytes, internedTokens: tokenIntern.size, routeIndexedTools: routeIdx.indexedTools };
   if (!sampleBytes) return out;
   // Serialized size from the sample: a floor on what the heap holds (object
   // headers and hidden classes come on top), comparable across fields. Row
@@ -15962,8 +16137,11 @@ let listingsSelf = "";
 let listingsFlushTimer = null;
 const LISTINGS_FLUSH_MS = 2_000;
 function listingsOn() { return Boolean(listings) && listingsStoreEnabled(); }
-function listingRowsForOrigin(origin) {
-  if (origin === listings.oursOrigin) return listings.oursListing();
+/** One origin's directory rows, a step per row: the entry is read once at
+ *  the start, so a run spread over turns builds from one copy of it (a store
+ *  since marks the origin again, and its next flush writes the new rows). */
+function* listingRowsSteps(origin) {
+  if (listings && origin === listings.oursOrigin) return listings.oursListing();
   const v = cache.get(origin);
   if (!v) return null; // gone from the cache: its rows go too
   const sellerName = servedSellerNameOn(v, v?.manifest?.name, origin);
@@ -15972,15 +16150,40 @@ function listingRowsForOrigin(origin) {
   // origin keeps its place in insertion order, as the cache keeps it.
   if (!directoryListsEntry(origin, v, listingsSelf)) return out;
   const seen = new Set();
-  for (const t of v?.tools || []) {
+  const tools = Array.isArray(v?.tools) ? v.tools : [];
+  for (let i = 0; i < tools.length; i++) {
+    const t = tools[i];
     const route = t?.route || "/";
     const method = t?.method || "POST";
     const key = `${method} ${route}`;
     if (seen.has(key)) continue;
     seen.add(key);
     out.rows.push({ method, route, t, flat: flatRowOf(origin, t, sellerName, { memo: false }) });
+    yield;
   }
   return out;
+}
+function listingRowsForOrigin(origin) { return runSteps(listingRowsSteps(origin)); }
+// Each row is screened and flattened (up to SELLER_TOOL_CAP of them for one
+// seller): built whole, one origin's rows held the loop 1.5 s in production
+// inside a full collection's marking. Built in slices of this long, each slice
+// timed as an `index-listings-rows` turn.
+const LISTINGS_ROWS_SLICE_MS = 8;
+async function listingRowsForOriginSliced(origin, sliceMs = LISTINGS_ROWS_SLICE_MS) {
+  const gen = listingRowsSteps(origin);
+  let at = Date.now(), t0 = performance.now();
+  let r = gen.next();
+  while (!r.done) {
+    const ms = performance.now() - t0;
+    if (ms >= sliceMs) {
+      noteTurn("index-listings-rows", at, ms);
+      await yieldToLoop();
+      at = Date.now(); t0 = performance.now();
+    }
+    r = gen.next();
+  }
+  noteTurn("index-listings-rows", at, performance.now() - t0);
+  return r.value;
 }
 /** The warm load is over: no warm start is folding rows, and the state
  *  database's warm load (when this process started one) has landed. */
@@ -16034,9 +16237,9 @@ export function configureListingsStore({ excludeOrigin = "", ourTools = null } =
   listingsSelf = String(excludeOrigin || "").replace(/\/+$/, "").toLowerCase();
   if (!listings) {
     listings = createListingsStore({
-      // Timed as a span: one origin's rows are screened in one turn, and a
-      // stall inside it names the turn (src/active-jobs.js).
-      rowsForOrigin: (origin) => timeSpan("index-listings-rows", () => listingRowsForOrigin(origin)),
+      // Built in slices, each timed as an `index-listings-rows` turn: a stall
+      // inside one names it (src/active-jobs.js).
+      rowsForOrigin: (origin) => listingRowsForOriginSliced(origin),
       keyForOrigin: (origin) => {
         if (origin === listings?.oursOrigin) return listings.oursListing().sellerKey || null;
         const v = cache.get(origin);
@@ -16102,6 +16305,8 @@ export function directoryReadiness() {
 export function _listingsStoreForTest() { return listings; }
 export function _setWarmLoaderForTest(loader) { warmLoader = loader; }
 export function _listingRowsForOriginForTest(origin) { return listingRowsForOrigin(origin); }
+/** Test hook: the same rows built in slices of `sliceMs`. */
+export function _listingRowsForOriginSlicedForTest(origin, sliceMs) { return listingRowsForOriginSliced(origin, sliceMs); }
 /** How many times the in-memory flattened directory was built (the store keeps it at zero). */
 export function _flatBuildsForTest() { return flatBuilds; }
 

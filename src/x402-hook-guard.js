@@ -69,6 +69,9 @@ export const HOOK_NAMES = Object.freeze({
   clientGone: "client-gone",
   settleSent: "settle-sent",
   settleDeadline: "settle-deadline-context",
+  uptoGasBudget: "upto-gas-budget",
+  uptoGasPlace: "upto-gas-place",
+  uptoGasBook: "upto-gas-book",
 });
 export const ARC_CONTRACT_WALLET_CHECK_FAILED = "contract_wallet_check_failed";
 export const WALLET_CHECK_FAILED = "wallet_check_failed";

@@ -68,24 +68,24 @@ export function transparencyPage(baseUrl, traffic = null) {
 .tp-body a{color:var(--accent);text-decoration:none}
 .tp-body a:hover{text-decoration:underline}
 .tp-body b,.tp-body strong{color:var(--ink);font-weight:600}
-.tp-body code{font-family:var(--font-mono);font-size:var(--fs-sm);background:var(--panel);color:var(--on-panel);padding:2px 7px;border:1px solid var(--hairline)}
-.tp-ca{font-family:var(--font-mono);font-size:var(--fs-md);word-break:break-all;background:var(--panel);color:var(--on-panel);border:1px solid var(--hairline);padding:14px 16px;margin:0 0 8px}
+.tp-body code{font-family:var(--font-mono);font-size:var(--fs-sm);background:var(--panel);color:var(--on-panel);padding:2px 7px;border:1px solid var(--hairline);border-radius:var(--radius);}
+.tp-ca{font-family:var(--font-mono);font-size:var(--fs-md);word-break:break-all;background:var(--panel);color:var(--on-panel);border:1px solid var(--hairline);padding:14px 16px;margin:0 0 8px;border-radius:var(--radius);}
 .tp-ca-label{font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.1em;text-transform:uppercase;color:var(--faint);margin:18px 0 6px}
 .tp-receipts{width:100%;border-collapse:collapse;margin:14px 0 22px;font-family:var(--font-mono);font-size:var(--fs-sm)}
 .tp-receipts th{text-align:left;font-size:var(--fs-2xs);letter-spacing:.1em;text-transform:uppercase;color:var(--faint);font-weight:600;padding:6px 10px 6px 0;border-bottom:1px solid var(--hairline)}
 .tp-receipts td{padding:8px 10px 8px 0;border-bottom:1px solid var(--hairline);color:var(--muted);vertical-align:top}
 .tp-receipts td a{word-break:break-all}
-.tp-note{border:1px solid var(--hairline);background:var(--card);padding:16px 18px;margin:22px 0}
+.tp-note{border:1px solid var(--hairline);background:var(--card);padding:16px 18px;margin:22px 0;border-radius:var(--radius);}
 .tp-note p{margin:0}
-.tp-fold{border:1.5px solid var(--hairline);background:var(--card);padding:14px 18px;margin:0 0 26px}
+.tp-fold{border:1.5px solid var(--hairline);background:var(--card);padding:14px 18px;margin:0 0 26px;border-radius:var(--radius);}
 .tp-fold summary{cursor:pointer;font-size:var(--fs-base);color:var(--ink)}
 .tp-fold[open]{padding-bottom:20px}
 .tp-fold h3{font-size:var(--fs-lg) !important;margin:22px 0 8px !important}
-@media(max-width:600px){.tp-h1{font-size:var(--fs-3xl) !important}}
+@media(max-width:600px){.tp-h1{font-family:var(--font-body);font-weight:800;letter-spacing:-.02em;font-size:var(--fs-3xl) !important}}
 `;
 
   const body = `
-<div class="tp-wrap">
+<div class="tp-wrap ml-col">
 <section>
 <div class="tp-eyebrow">$ GET /transparency</div>
 <h1 class="tp-h1">Disclosures</h1>

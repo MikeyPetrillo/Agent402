@@ -20,7 +20,11 @@ const { verifyHeartbeatToken } = await import("../src/pow.js");
 const {
   parseLoadInputs, selectLoadTools, loadExclusion, healthVerdict, statusWords, markInternal, heartbeatToken,
   runLoad, statusClass, exitCodeOf, HARD_MAX_USD, LOAD_DEFAULTS,
+  BASE, SOLANA, NETWORK_CHOICES, publishedPayTos, samePayTo, guardPayTo, buildPayClient, makeCallOnce,
+  acceptsOfHeader, offersNetwork, solanaLoadSet,
 } = await import("./load-run.js");
+const { x402Client } = await import("@x402/core/client");
+const { wrapFetchWithPayment } = await import("@x402/fetch");
 const { examplesFromSpec } = await import("./refresh-bazaar.js");
 
 let pass = 0, fail = 0;
@@ -36,6 +40,11 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
   ok(parseLoadInputs({ LOAD_MAX_USD: "abc" }).error && parseLoadInputs({ LOAD_MAX_USD: "0" }).error && parseLoadInputs({ LOAD_MAX_USD: "-1" }).error, "a max_usd that is not a positive number is refused");
   ok(parseLoadInputs({ LOAD_COUNT: "0" }).error && parseLoadInputs({ LOAD_COUNT: "10001" }).error && parseLoadInputs({ LOAD_COUNT: "1.5" }).error, "a count outside 1..10000 or not whole is refused");
   ok(parseLoadInputs({ LOAD_PER_SECOND: "6" }).error && parseLoadInputs({ LOAD_PER_SECOND: "0" }).error && !parseLoadInputs({ LOAD_PER_SECOND: "5" }).error, "per_second is held above 0 and at most 5");
+  // The network input.
+  ok(d.network === "base" && JSON.stringify(d.networks) === JSON.stringify([BASE]) && parseLoadInputs({ LOAD_NETWORK: "" }).network === "base", "control: no network input pays on Base only");
+  ok(JSON.stringify(parseLoadInputs({ LOAD_NETWORK: "solana" }).networks) === JSON.stringify([SOLANA]) && JSON.stringify(parseLoadInputs({ LOAD_NETWORK: " Both " }).networks) === JSON.stringify([BASE, SOLANA]), "network solana pays on Solana only, both on Base then Solana");
+  ok(["ethereum", "constructor", "toString", "base,solana"].every((n) => /network must be one of base, solana, both/.test(parseLoadInputs({ LOAD_NETWORK: n }).error || "")), "any other network value is refused");
+  ok(SOLANA === "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp" && Object.isFrozen(NETWORK_CHOICES.both), "Solana is mainnet");
 }
 
 // --- the load set ---
@@ -131,6 +140,87 @@ const paid = (status = 200) => async (tool, cap) => ({ status, settled: status =
   ok(statusClass(null) === "transport" && statusClass(402) === "402" && statusClass(429) === "429" && statusClass(503) === "5xx" && statusClass(200) === "2xx", "status classes");
 }
 
+// --- networks in the run loop ---
+{
+  // both: calls alternate Base then Solana, each from its own network's set.
+  const seen = [];
+  const solOnly = [{ slug: "s", method: "POST", path: "/api/s", priceMicros: 1000 }];
+  const both = await runLoad({ tools, networks: [BASE, SOLANA], toolsByNetwork: { [BASE]: tools, [SOLANA]: solOnly }, count: 6, maxMicros: 1_000_000, perSecond: 2, concurrency: 1,
+    callOnce: async (tool, cap, network) => { seen.push([network, tool.slug]); return { status: 200, settled: true, signedMicros: cap, latencyMs: 1 }; }, readHealth: async () => null, ...fast });
+  ok(JSON.stringify(seen.map(([n]) => n)) === JSON.stringify([BASE, SOLANA, BASE, SOLANA, BASE, SOLANA]), "both: the calls alternate, Base first");
+  ok(seen.filter(([n]) => n === SOLANA).every(([, slug]) => slug === "s") && seen.filter(([n]) => n === BASE).every(([, slug]) => slug !== "s"), "each call picks from its own network's set");
+  ok(both.byNetwork.base.calls === 3 && both.byNetwork.solana.calls === 3 && both.byNetwork.solana.settled === 3 && both.byNetwork.base.settled === 3, "per-network counts of calls and settled");
+  // The money cap is one total: each network alone stays under it, together they do not.
+  const one = [{ slug: "a", method: "POST", path: "/api/a", priceMicros: 1000 }];
+  const capped = await runLoad({ tools: one, networks: [BASE, SOLANA], toolsByNetwork: { [BASE]: one, [SOLANA]: one }, count: 20, maxMicros: 10_000, perSecond: 2, callOnce: paid(), readHealth: async () => null, ...fast });
+  ok(capped.stopReason === "money cap" && capped.signedMicros === 10_000 && capped.started === 10 && capped.byNetwork.base.calls === 5 && capped.byNetwork.solana.calls === 5, `both: max_usd caps the two networks together (started ${capped.started}, signed ${capped.signedMicros})`);
+  const baseOnly = await runLoad({ tools: one, count: 10, maxMicros: 10_000, perSecond: 2, callOnce: paid(), readHealth: async () => null, ...fast });
+  ok(baseOnly.stopReason === "completed" && baseOnly.started === 10 && Object.keys(baseOnly.byNetwork).join() === "base", "control: base mode makes every call under the same cap, all on Base");
+  // Slow calls in flight: the reservation covers both networks.
+  const slow = async (tool, cap) => { await new Promise((r) => setTimeout(r, 2)); return { status: 200, settled: true, signedMicros: cap, latencyMs: 2 }; };
+  const inflight = await runLoad({ tools, networks: [BASE, SOLANA], toolsByNetwork: { [BASE]: tools, [SOLANA]: tools }, count: 10_000, maxMicros: 25_500, perSecond: 5, concurrency: 8, callOnce: slow, readHealth: async () => null, ...fast });
+  ok(inflight.stopReason === "money cap" && inflight.peakCommittedMicros <= 25_500 && inflight.signedMicros <= 25_500, `both: in-flight reservations hold the one cap (peak ${inflight.peakCommittedMicros})`);
+  let k = 0;
+  const mixed = await runLoad({ tools, networks: [SOLANA], toolsByNetwork: { [SOLANA]: tools }, count: 3, maxMicros: 1_000_000, perSecond: 2, concurrency: 1,
+    callOnce: async () => [{ status: 200, settled: true, signedMicros: 1000 }, { status: 402, settled: false, signedMicros: 0 }, { status: 502, settled: false, signedMicros: 0 }][k++], readHealth: async () => null, ...fast });
+  ok(JSON.stringify(mixed.byNetwork) === JSON.stringify({ solana: { calls: 3, settled: 1, refused: 1, failed: 1 } }), `a 402 is counted refused and any other non-200 failed (${JSON.stringify(mixed.byNetwork)})`);
+  const noSol = await runLoad({ tools, networks: [BASE, SOLANA], toolsByNetwork: { [BASE]: tools, [SOLANA]: [] }, count: 4, maxMicros: 1_000_000, perSecond: 2, callOnce: paid(), readHealth: async () => null, ...fast });
+  ok(noSol.started === 0 && noSol.stopReason === "empty tool set on solana", "both with no Solana tool makes no call");
+}
+
+// --- the Solana load set ---
+{
+  const sol = (extra = {}) => ({ scheme: "exact", network: SOLANA, amount: "1000", asset: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", payTo: "So1Pay", ...extra });
+  const base = { scheme: "exact", network: BASE, amount: "1000", asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", payTo: "0x000000000000000000000000000000000000dEaD" };
+  ok(offersNetwork([base, sol()], SOLANA) && !offersNetwork([base], SOLANA) && !offersNetwork([sol({ asset: "NotUsdc111111111111111111111111111" })], SOLANA) && !offersNetwork([sol({ scheme: "upto" })], SOLANA) && !offersNetwork(null, SOLANA), "a Solana accept is exact USDC on Solana mainnet");
+  const hdr = (accepts) => Buffer.from(JSON.stringify({ x402Version: 2, accepts })).toString("base64");
+  ok(acceptsOfHeader(hdr([sol()])).length === 1 && acceptsOfHeader("%%%") === null && acceptsOfHeader(undefined) === null, "the accepts are read from the PAYMENT-REQUIRED header");
+  const set = [{ slug: "both" }, { slug: "base-only" }, { slug: "unreadable" }, { slug: "throws" }];
+  const by = { both: [base, sol()], "base-only": [base], unreadable: null };
+  const out = await solanaLoadSet(set, async (t) => { if (t.slug === "throws") throw new Error("x"); return by[t.slug]; });
+  ok(JSON.stringify(out.tools.map((t) => t.slug)) === JSON.stringify(["both"]) && JSON.stringify(out.skipped) === JSON.stringify(["base-only", "unreadable", "throws"]), "a tool with no Solana accept, or an unreadable 402, is skipped and counted");
+}
+
+// --- the published payTo and the paying client ---
+const SOL_PAYTO = "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU";
+const BASE_PAYTO = "0x000000000000000000000000000000000000dEaD";
+const USDC_SOL = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+{
+  const m = { payment: { x402: { payTo: BASE_PAYTO, payToByNetwork: { evm: BASE_PAYTO, solana: SOL_PAYTO } } } };
+  const p = publishedPayTos(m);
+  ok(p[BASE] === BASE_PAYTO && p[SOLANA] === SOL_PAYTO, "the published payTo per network is read from /.well-known/x402");
+  ok(publishedPayTos({ payment: { x402: { payTo: "nope", payToByNetwork: { solana: "0OIl" } } } })[SOLANA] === null && publishedPayTos(null)[BASE] === null, "an unreadable published address is none");
+  ok(samePayTo(BASE, BASE_PAYTO.toLowerCase(), BASE_PAYTO) && !samePayTo(SOLANA, SOL_PAYTO.toLowerCase(), SOL_PAYTO) && samePayTo(SOLANA, SOL_PAYTO, SOL_PAYTO), "EVM addresses compare without case; a Solana address is never case-folded");
+}
+const fakeSvm = (record) => ({ scheme: "exact", createPaymentPayload: async (v, req) => { record.push(req); return { x402Version: v, payload: { transaction: `signed-${req.payTo}-${req.amount}` } }; } });
+const solAccept = (extra = {}) => ({ scheme: "exact", network: SOLANA, amount: "1000", asset: USDC_SOL, payTo: SOL_PAYTO, maxTimeoutSeconds: 60, extra: {}, ...extra });
+const baseAccept = (extra = {}) => ({ scheme: "exact", network: BASE, amount: "1000", asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", payTo: BASE_PAYTO, maxTimeoutSeconds: 60, extra: { name: "USD Coin", version: "2" }, ...extra });
+const pr = (accepts) => ({ x402Version: 2, resource: { url: "http://127.0.0.1/api/x", description: "", mimeType: "application/json" }, accepts });
+async function signWith(accepts, { capMicros = 1000, payTo = SOL_PAYTO } = {}) {
+  const record = [];
+  let signed = null;
+  const client = buildPayClient({ x402Client, network: SOLANA, capMicros, payTo, register: (c) => c.register(SOLANA, fakeSvm(record)), onSigned: (m) => { signed = m; } });
+  try { const payload = await client.createPaymentPayload(pr(accepts)); return { payload, record, signed }; }
+  catch (e) { return { error: String(e?.message || e), record, signed }; }
+}
+{
+  const good = await signWith([solAccept()]);
+  ok(good.payload && good.record.length === 1 && good.record[0].payTo === SOL_PAYTO && good.signed === 1000, `control: a Solana accept at the list price to the published address is signed (${good.error || "signed"})`);
+  const wrongPayTo = await signWith([solAccept({ payTo: "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM" })]);
+  ok(wrongPayTo.error && wrongPayTo.record.length === 0, `a Solana accept to another address is refused before signing (${wrongPayTo.error})`);
+  const folded = await signWith([solAccept({ payTo: SOL_PAYTO.toLowerCase() })]);
+  ok(folded.error && folded.record.length === 0, "a case-folded Solana address is another address and is refused");
+  const pick = await signWith([solAccept({ payTo: "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM" }), solAccept()]);
+  ok(pick.payload && pick.record.length === 1 && pick.record[0].payTo === SOL_PAYTO, "of two Solana accepts, only the one to the published address is signed");
+  const dear = await signWith([solAccept({ amount: "1001" })]);
+  ok(dear.error && dear.record.length === 0, "a Solana accept above the list price is refused before signing");
+  const baseOnly = await signWith([baseAccept()]);
+  ok(baseOnly.error && baseOnly.record.length === 0, "a Solana client never pays a Base accept");
+  let threw = false;
+  try { guardPayTo(new x402Client(), { network: SOLANA, payTo: null }); } catch { threw = true; }
+  ok(threw, "no payTo pin without a published address");
+}
+
 // --- the marker ---
 {
   const seen = [];
@@ -148,7 +238,8 @@ const paid = (status = 200) => async (tool, cap) => ({ status, settled: status =
 // --- the whole script against a loopback stub ---
 const USDC_BASE = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 const TX = `0x${"ab".repeat(32)}`;
-async function stubRun(env, { gateway = { status: "ok", toolFailures: { status: "ok" } } } = {}) {
+const MANIFEST = { payment: { x402: { payTo: BASE_PAYTO, payToByNetwork: { evm: BASE_PAYTO, solana: SOL_PAYTO } } } };
+async function stubServer({ gateway = { status: "ok", toolFailures: { status: "ok" } }, manifest = MANIFEST, solPayTo = SOL_PAYTO } = {}) {
   const endpoints = [row("hash", { price: "$0.001" }), row("echo-get", { method: "GET", price: "$0.002" }), row("egress", { computePayable: false, price: "$0.001" })];
   const spec = { paths: {
     "/api/hash": { post: { requestBody: { content: { "application/json": { example: { text: "hello" } } } } } },
@@ -164,27 +255,35 @@ async function stubRun(env, { gateway = { status: "ok", toolFailures: { status: 
     if (req.url === "/openapi.json") return json(200, spec);
     if (req.url === "/health") return json(200, { ok: true });
     if (req.url === "/api/gateway-status") return json(200, gateway);
+    if (req.url === "/.well-known/x402") return manifest ? json(200, manifest) : json(404, {});
     const slug = req.url.split("?")[0].replace("/api/", "");
     const r = endpoints.find((e) => e.slug === slug);
     if (!r) return json(404, {});
     const sig = req.headers["payment-signature"];
     if (sig) {
       const p = JSON.parse(Buffer.from(sig, "base64").toString());
-      signed.push([slug, Number(p.payload.authorization?.value)]);
-      return json(200, { ok: true }, { "payment-response": Buffer.from(JSON.stringify({ success: true, transaction: TX, network: "eip155:8453" })).toString("base64") });
+      const network = p.accepted?.network;
+      signed.push([slug, network === SOLANA ? Number(p.accepted.amount) : Number(p.payload.authorization?.value), network, p.accepted?.payTo]);
+      return json(200, { ok: true }, { "payment-response": Buffer.from(JSON.stringify({ success: true, transaction: TX, network })).toString("base64") });
     }
     const price = Number(String(r.price).slice(1)) * 1e6;
     const pr = { x402Version: 2, error: "payment required", resource: { url: `http://127.0.0.1${req.url}`, description: "", mimeType: "application/json" },
       accepts: [{ scheme: "exact", network: "eip155:8453", amount: String(price), asset: USDC_BASE, payTo: "0x000000000000000000000000000000000000dEaD", maxTimeoutSeconds: 60, extra: { name: "USD Coin", version: "2" } }] };
+    // Only hash offers a Solana accept; echo-get is Base only.
+    if (slug === "hash") pr.accepts.push({ scheme: "exact", network: SOLANA, amount: String(price), asset: USDC_SOL, payTo: solPayTo, maxTimeoutSeconds: 60, extra: { feePayer: "2wKupLR9q6wXYppw8Gr2NvWxKBUqm4PPJKkQfoxHDBg4" } });
     res.writeHead(402, { "content-type": "application/json", "payment-required": Buffer.from(JSON.stringify(pr)).toString("base64") }).end("{}");
   });
   await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  return { srv, requests, signed, endpoints, spec, target: `http://127.0.0.1:${srv.address().port}` };
+}
+async function stubRun(env, opts = {}) {
+  const { srv, requests, signed, target } = await stubServer(opts);
   const dir = mkdtempSync(join(tmpdir(), "load-run-"));
   const summaryFile = join(dir, "summary.json");
   const key = `0x${randomBytes(32).toString("hex")}`;
   const out = await new Promise((resolve) => {
     const p = spawn(process.execPath, [fileURLToPath(new URL("./load-run.js", import.meta.url))], {
-      env: { PATH: process.env.PATH, HOME: process.env.HOME, TARGET_URL: `http://127.0.0.1:${srv.address().port}`, BURNER_KEY: key, POW_SECRET: SECRET, LOAD_SUMMARY_FILE: summaryFile, ...env },
+      env: { PATH: process.env.PATH, HOME: process.env.HOME, TARGET_URL: target, BURNER_KEY: key, POW_SECRET: SECRET, LOAD_SUMMARY_FILE: summaryFile, ...env },
     });
     let o = "";
     p.stdout.on("data", (d) => (o += d)); p.stderr.on("data", (d) => (o += d));
@@ -213,6 +312,44 @@ async function stubRun(env, { gateway = { status: "ok", toolFailures: { status: 
   ok(noSecret.code === 2 && noSecret.signed.length === 0, "without POW_SECRET nothing is paid");
   const tooMuch = await stubRun({ LOAD_MAX_USD: "31" });
   ok(tooMuch.code === 2 && tooMuch.signed.length === 0 && tooMuch.requests.length === 0, "max_usd above 30 is refused before any request");
+  // Base mode: every signature is on Base to the published Base address, though hash also offers Solana.
+  ok(capped.signed.every(([, , n, to]) => n === BASE && to === BASE_PAYTO) && /network base: calls \d+, settled \d+, refused 0, failed 0/.test(capped.out) && !/network solana/.test(capped.out), "control: base mode pays only on Base and logs Base counts only");
+  const noManifest = await stubRun({ LOAD_COUNT: "4", LOAD_MAX_USD: "1" }, { manifest: null });
+  ok(noManifest.code === 2 && noManifest.signed.length === 0 && /receiving address for base could not be read/.test(noManifest.out), "without the published receiving address nothing is paid");
+  const otherBase = await stubRun({ LOAD_COUNT: "4", LOAD_MAX_USD: "1" }, { manifest: { payment: { x402: { payTo: "0x1111111111111111111111111111111111111111" } } } });
+  ok(otherBase.signed.length === 0 && /network base: calls 4, settled 0, refused 0, failed 4/.test(otherBase.out), `a Base accept to an address other than the published one is never signed (${otherBase.signed.length})`);
+  const noSolKey = await stubRun({ LOAD_COUNT: "4", LOAD_MAX_USD: "1", LOAD_NETWORK: "solana" });
+  ok(noSolKey.code === 2 && noSolKey.signed.length === 0 && /no SOLANA_BURNER_KEY/.test(noSolKey.out), "solana without SOLANA_BURNER_KEY pays nothing");
+  const noSolPayTo = await stubRun({ LOAD_COUNT: "4", LOAD_MAX_USD: "1", LOAD_NETWORK: "both", SOLANA_BURNER_KEY: "x" }, { manifest: { payment: { x402: { payTo: BASE_PAYTO } } } });
+  ok(noSolPayTo.code === 2 && noSolPayTo.signed.length === 0 && /receiving address for solana could not be read/.test(noSolPayTo.out), "both without a published Solana address pays nothing, on either network");
+  const badSolKey = await stubRun({ LOAD_COUNT: "4", LOAD_MAX_USD: "1", LOAD_NETWORK: "solana", SOLANA_BURNER_KEY: "not-a-key", PUBLIC_LOG: "1" });
+  ok(badSolKey.code === 2 && badSolKey.signed.length === 0 && /solana: 1 tools offer a Solana accept; skipped \(no Solana accept\) 1/.test(badSolKey.out) && !badSolKey.out.includes("not-a-key"), `solana reads each tool's 402, counts the skipped ones, and an unreadable key pays nothing and is not printed (exit ${badSolKey.code})`);
+  ok(/network base, count/.test(capped.out) && /network solana, count/.test(badSolKey.out), "the first line names the network");
+}
+
+// --- the Solana paid call, end to end over HTTP, with a stand-in SVM signer ---
+{
+  const st = await stubServer();
+  const examples = examplesFromSpec(st.spec);
+  const hash = { slug: "hash", method: "POST", path: "/api/hash", priceMicros: 1000 };
+  const echo = { slug: "echo-get", method: "GET", path: "/api/echo-get", priceMicros: 2000 };
+  const record = [];
+  const callOnce = makeCallOnce({ x402Client, wrapFetchWithPayment, fetchImpl: fetch, examples, target: st.target,
+    registerByNetwork: { [SOLANA]: (c) => c.register(SOLANA, fakeSvm(record)) }, payToByNetwork: { [SOLANA]: SOL_PAYTO } });
+  const r1 = await callOnce(hash, 1000, SOLANA);
+  ok(r1.status === 200 && r1.settled === true && r1.signedMicros === 1000 && st.signed.length === 1 && st.signed[0][2] === SOLANA && st.signed[0][3] === SOL_PAYTO, `a Solana call pays the Solana accept to the published address (${JSON.stringify(r1)})`);
+  const r2 = await callOnce(echo, 2000, SOLANA);
+  ok(r2.status === null && st.signed.length === 1 && record.length === 1, "a tool whose 402 offers no Solana accept is never paid on Base by a Solana call");
+  const r3 = await callOnce(hash, 1000, BASE);
+  ok(r3.status === null && r3.signedMicros === 0 && st.signed.length === 1, "a network with no registered signer pays nothing");
+  st.srv.close();
+  const wrong = await stubServer({ solPayTo: "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM" });
+  const rec2 = [];
+  const call2 = makeCallOnce({ x402Client, wrapFetchWithPayment, fetchImpl: fetch, examples, target: wrong.target,
+    registerByNetwork: { [SOLANA]: (c) => c.register(SOLANA, fakeSvm(rec2)) }, payToByNetwork: { [SOLANA]: SOL_PAYTO } });
+  const r4 = await call2(hash, 1000, SOLANA);
+  ok(r4.status === null && rec2.length === 0 && wrong.signed.length === 0, "a 402 whose Solana accept pays another address is never signed");
+  wrong.srv.close();
 }
 
 // --- the workflow ---
@@ -228,7 +365,12 @@ async function stubRun(env, { gateway = { status: "ok", toolFailures: { status: 
   const first = job.steps[0];
   ok(/refs\/heads\/main/.test(first.run) && /exit 1/.test(first.run) && first.env.REF === "${{ github.ref }}", "the first step refuses a run off main");
   const run = job.steps.find((s) => /scripts\/load-run\.js/.test(s.run || ""));
-  ok(run.env.BURNER_KEY === "${{ secrets.BURNER_KEY }}" && run.env.POW_SECRET === "${{ secrets.POW_SECRET }}" && !Object.values(run.env).some((v) => /secrets\.(?!BURNER_KEY|POW_SECRET)/.test(String(v))), "the run holds BURNER_KEY and POW_SECRET and no other secret");
+  ok(run.env.BURNER_KEY === "${{ inputs.network != 'solana' && secrets.BURNER_KEY || '' }}" && run.env.SOLANA_BURNER_KEY === "${{ (inputs.network == 'solana' || inputs.network == 'both') && secrets.SOLANA_BURNER_KEY || '' }}" && run.env.POW_SECRET === "${{ secrets.POW_SECRET }}" && !Object.values(run.env).some((v) => /secrets\.(?!BURNER_KEY\b|SOLANA_BURNER_KEY\b|POW_SECRET\b)/.test(String(v))), "the run holds BURNER_KEY only for a Base share, SOLANA_BURNER_KEY only for a Solana share, POW_SECRET, and no other secret");
+  ok(/add-mask::\$BURNER_KEY"/.test(run.run) && /add-mask::\$SOLANA_BURNER_KEY"/.test(run.run), "both keys are masked in the log");
+  const net = inputs.network;
+  ok(net && net.type === "choice" && net.default === "base" && JSON.stringify(net.options) === JSON.stringify(["base", "solana", "both"]) && run.env.LOAD_NETWORK === "${{ inputs.network }}", "the network input: base, solana or both, default base, passed through env");
+  const install = job.steps.find((s) => /npm ci/.test(s.run || ""));
+  ok(install.env?.NETWORK === "${{ inputs.network }}" && /"\$NETWORK" = "solana" \] \|\| \[ "\$NETWORK" = "both"/.test(install.run) && /@x402\/svm@2\.32\.0 "@solana\/kit@\$SOLKIT"/.test(install.run) && !/\$\{\{\s*inputs\./.test(install.run), "a Solana share installs the SVM client pinned as the paid canary pins it");
   ok(!/\$\{\{\s*inputs\./.test(run.run), "inputs reach the script through env, never the shell text");
 }
 

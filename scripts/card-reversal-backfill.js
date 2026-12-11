@@ -8,6 +8,9 @@
 //   STATE_DATABASE_URL=... STRIPE_SECRET_KEY=... node scripts/card-reversal-backfill.js [--write] [--limit N]
 //
 // Refused under CI: it reads the live card processor.
+//
+// Runs in the production image (Dockerfile): an operator shell on the service
+// runs it in place as the node user (`gosu node node scripts/card-reversal-backfill.js ...`).
 const args = process.argv.slice(2);
 const write = args.includes("--write");
 const li = args.indexOf("--limit");

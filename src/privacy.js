@@ -34,6 +34,7 @@ import { sponsoredPrivacyItem, withSponsoredDate } from "./sponsored-listing-cop
 import { lifetimeMs as priceWebhookLifetimeMs } from "./price-webhooks.js";
 import { onrampConfig } from "./onramp-session.js";
 import { COIN_ALERT_DAYS } from "./coin-alert-switch.js";
+import { POLICY_ALERT_DAYS } from "./policy-alerts.js";
 import { directUpstreamPrivacyText, directUpstreamThirdPartyText, directUpstreamLocationText, withDirectUpstreamDate } from "./gateway-direct-upstream.js";
 import { taskRetentionPublic } from "./mcp-tasks.js";
 import { solanaActivityStoreEnabled, solanaActivityMaxWallets, SOLANA_ACTIVITY_KEEP_DAYS } from "./solana-activity-store.js";
@@ -162,15 +163,15 @@ export function privacyPage(baseUrl) {
 .pv-body b,.pv-body strong{color:var(--ink);font-weight:600}
 .pv-body i{font-style:italic}
 .pv-body code{font-family:var(--font-mono);font-size:var(--fs-sm);background:var(--panel);color:var(--on-panel);padding:2px 7px;border:1px solid var(--hairline)}
-@media(max-width:600px){.pv-h1{font-size:var(--fs-3xl) !important}}
+@media(max-width:600px){.pv-h1{font-family:var(--font-body);font-weight:800;letter-spacing:-.02em;font-size:var(--fs-3xl) !important}}
 `;
 
   const body = `
-<div class="pv-wrap">
+<div class="pv-wrap ml-col">
 <section>
 <div class="pv-eyebrow">$ GET /privacy</div>
 <h1 class="pv-h1">Privacy policy</h1>
-<p class="pv-updated">Agent402 (agent402.tools) - last updated 2026-12-10.</p>
+<p class="pv-updated">Agent402 (agent402.tools) - last updated 2026-12-11.</p>
 <!--lg-top-->
 </section>
 
@@ -284,6 +285,11 @@ ${onrampConfig() !== null ? `<li id="onramp-session">when a payment our local in
     whether the price was above it and the same keyed digest of the registrant, until the alert is delivered, its
     delivery is given up, you cancel it or ${COIN_ALERT_DAYS} days pass (up to seven days more for a delivery still
     being tried), an ended one being deleted the next time alerts are checked or made;</li>
+    <li>a policy change alert made on <code>/api/policy-alert</code> keeps the URL you register, the site, the
+    topics, the policy values last read from the site's pages and the same keyed digest of the registrant, until you
+    cancel it or ${POLICY_ALERT_DAYS} days pass, an ended one being deleted, with any delivery still being tried, the next
+    time alerts are checked or made; a delivery sends your receiver the changed values and the alert's id, never who
+    registered it. A data request by wallet erases these subscriptions (and the price and coin ones) by that digest;</li>
     <li>for a paid call, the sales ledger keeps the tool's name and a SHA-256 hash of the response we
     served, so a receipt can prove what was delivered; the response itself is not kept. It also keeps
     how the call arrived: through our hosted MCP connector, from one of our client packages (its name

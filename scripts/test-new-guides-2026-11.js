@@ -22,7 +22,10 @@ const canonOf = (html) => (html.match(/<link rel="canonical" href="([^"]*)"/) ||
 const descOf = (html) => decode((html.match(/<meta name="description" content="([^"]*)"/) || [])[1] || "");
 /** The page's own prose: the main column with code blocks, scripts and styles removed. */
 function proseOf(html, wrapClass) {
-  const start = html.indexOf(`class="${wrapClass}"`);
+  // The wrap class may carry others beside it ("sl-wrap ml-col"); a page
+  // without it is no prose at all, never the whole page.
+  const start = html.search(new RegExp(`class="${wrapClass}[" ]`));
+  if (start < 0) return "";
   const end = html.indexOf("<footer", start);
   const part = stripElements(html.slice(start, end > start ? end : undefined), ["script", "style", "pre"]);
   return decode(stripTags(part, " ")).replace(/\s+/g, " ").trim();

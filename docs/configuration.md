@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1290 variables in 125 groups.
+1294 variables in 125 groups.
 
 ## Contents
 
@@ -509,7 +509,7 @@ holds it.
 | --- | --- | --- | --- |
 | `FREE_ALERTS` | Free alerts. |  | `src/server.js` |
 | `FREE_ALERTS_SECRET` | Free alerts secret (a credential, set on the host). |  | `src/server.js` |
-| `FREE_MODE` | true disables every payment gate (local development and tests only); identity-bound routes then have no verified payer. |  | `src/aws-marketplace-gate.js`, `src/connector-pay.js`, `src/managed-agents-page.js` and 13 more |
+| `FREE_MODE` | true disables every payment gate (local development and tests only); identity-bound routes then have no verified payer. |  | `src/aws-marketplace-gate.js`, `src/connector-pay.js`, `src/managed-agents-page.js` and 14 more |
 
 ## FUNDING
 
@@ -639,6 +639,7 @@ holds it.
 | `INDEX_ROW_INTERN` | off stores each crawled row as parsed; unset, a stored seller's rows hold each repeated short text (origin, method, networks, payTo addresses, tags) once. |  | `src/x402-index.js` |
 | `INDEX_SELLER_TOOL_CAP` | Index seller tool cap. |  | `src/seller-tool-cap.js` |
 | `INDEX_SETTLED_RELEASE_AFTER_DAYS` | Index settled release after, in days. | `90` | `src/x402-index.js` |
+| `INDEX_STAMP_ONLY` | off stores every crawl read as a change (a persist rebuild and a directory rewrite); unset, a read that moved only the seller's read time writes that time alone onto its stored row. |  | `src/x402-index.js` |
 | `INDEX_TUNNEL_RELEASE_AFTER_DAYS` | Index tunnel release after, in days. | `3` | `src/x402-index.js` |
 | `INDEX_TUNNEL_SUBMISSION_SHARE` | Index tunnel submission share. | `0.25` | `src/x402-index.js` |
 | `INDEX_WARM_START_BATCH` | Index warm start batch. | `250` | `src/x402-index.js` |
@@ -1773,7 +1774,8 @@ holds it.
 | `X402_UPSTREAM_BUYER_KEY` | Private key of the Base spending wallet route-execute buys with (a credential, set on the host). |  | `src/payee-totals.js`, `src/tools/attest-kit.js`, `src/upstream-buyer-status.js` and 1 more |
 | `X402_UPTO_GAS_REFRESH_MS` | How often the facilitators are read again for the upto gas sponsoring keys the 402s declare, in milliseconds. |  | `src/payments.js` |
 | `X402_UPTO_GAS_SPONSORING` | X402 upto gas sponsoring. |  | `src/upto-gas-sponsoring.js` |
-| `X402_UPTO_NETWORKS` | X402 upto networks. |  | `src/payments.js`, `src/tools/room-types-multi.js`, `src/upto-gas-sponsoring.js` |
+| `X402_UPTO_GAS_SPONSOR_DAILY_MAX` | Most sponsored Permit2 approvals in a rolling 24 hours, all payers together (default 50; 0 sponsors none). |  | `src/upto-gas-budget.js` |
+| `X402_UPTO_NETWORKS` | X402 upto networks. |  | `src/payments.js`, `src/tools/policy-finder-kit.js`, `src/tools/room-types-multi.js` and 1 more |
 
 ## Other
 
@@ -1876,6 +1878,8 @@ holds it.
 | `PAYEE_TOTALS_FILE` | Where the spending wallets' yearly totals per recipient keep their progress without a state database. |  | `src/payee-totals.js` |
 | `PAYEE_TOTALS_MARK_USD` | The yearly total at which the operator's recipient list marks an address (default 2000). |  | `src/server.js` |
 | `PERSIST_ONLY_CHANGED` | off rebuilds every seller origin on each index persist; unset, a persist with the state database and no cache file rebuilds only the origins written since their row. |  | `src/x402-index.js` |
+| `POLICY_ALERTS_FILE` | File for policy change alerts and their queued deliveries. | `/data/policy-alerts.json` | `src/policy-alerts.js` |
+| `POLICY_ALERT_MAX` | The most policy change alerts this server keeps; each is a site read once a day. | `2000` | `src/policy-alerts.js` |
 | `PORT` | TCP port the server listens on (0 asks the kernel for a free one; the bound port is printed in the listening line). | `3000` | `src/early-listener.js`, `src/server.js` |
 | `PRIVACY_EU_REPRESENTATIVE` | Our EU data protection representative, JSON (raw or base64) with name, address, email and an optional since date (YYYY-MM-DD); /privacy and /dpa print it only while set, and the operator view of /api/gateway-status reads privacyRepresentatives attention while it or the UK one is unset (src/privacy-representatives.js). |  | `src/privacy-representatives.js` |
 | `PRIVACY_UK_REPRESENTATIVE` | Our UK data protection representative, in the same JSON form as PRIVACY_EU_REPRESENTATIVE (src/privacy-representatives.js). |  | `src/privacy-representatives.js` |

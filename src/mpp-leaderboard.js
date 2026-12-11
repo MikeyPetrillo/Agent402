@@ -52,6 +52,7 @@ export function evidencePayerCount(payerSet, recipient, ours = OUR_EVM_WALLETS) 
 import { tempoFeedEnabled, emptyFeedState, syncTempoTransfers, feedStats, feedHistoryDays, persistFeedStateAsync, loadFeedState, feedCovers, loadFeedStateAsync, feedStateUnread } from "./tempo-transfers.js";
 import { registerMemoryStore } from "./memory-stores.js";
 import { scheduleBoardRefresh, SLOT_PEER_FRESH_MS, BOARD_REFRESH_MS, windDownUnlessAborted } from "./board-refresh-slots.js";
+import { runHeavy, heavyCheckpoint } from "./heavy-turns.js";
 
 // Transfer-feed window when the Tempo data API is the source (a time window,
 // not a block window): 24h. The RPC path keeps its ~15h block window.
@@ -258,6 +259,7 @@ export async function computeMppLeaderboard({ snapshot = mppIndexSnapshot(), rpc
     for (let a = from; a <= latest; a += CHUNK_BLOCKS) {
       // A rebuild past its bound stops before its next range (nothing here is kept: the scan reads the whole window).
       if (signal?.aborted) return { aborted: true };
+      await heavyCheckpoint({ signal });
       const b = Math.min(latest, a + CHUNK_BLOCKS - 1);
       const logs = await fetchLogsSplitting(rpcFn, topics, a, b);
       for (const log of logs) {
@@ -342,7 +344,10 @@ function _loadPersistedMppLeaderboard(file = MPP_LB_CACHE_FILE) {
  *  reads). On failure the previous snapshot stays, marked stale + lastError. */
 let feedState = null; // Tempo transfer-feed state (null until first load/sync)
 let feedStandIn = false; // feedState was started while the stored copy was unreadable
-const refreshMppLeaderboardLeased = leased("mpp-leaderboard-refresh", { ttlMs: 20 * 60_000, failOpen: true }, refreshMppLeaderboardUnleased);
+// The rebuild takes its turn among the heavy runs (src/heavy-turns.js), like
+// the Solana and Base boards: it waits while another kind holds the turn and
+// gives way before each RPC range and before it ranks.
+const refreshMppLeaderboardLeased = leased("mpp-leaderboard-refresh", { ttlMs: 20 * 60_000, failOpen: true }, (...args) => runHeavy("mpp-board", () => refreshMppLeaderboardUnleased(...args)));
 // The container without the lease adopts the board the other one saved, when newer.
 //
 // The lease serializes rebuilds; it does not share them: a tick that landed
@@ -433,6 +438,7 @@ function refreshMppLeaderboardUnleased({ peerFreshMs = 0, signal = null, ...opts
         }
       }
       if (run.cut) return stopped();
+      await heavyCheckpoint({ signal });
       const next = await computeMppLeaderboard({ ...opts, feed, history: opts.history ?? current?.history ?? null, signal });
       if (run.cut || next?.aborted) return stopped();
       current = next;

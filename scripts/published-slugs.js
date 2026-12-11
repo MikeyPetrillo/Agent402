@@ -77,6 +77,8 @@ export async function envGatedTools() {
     import("../src/tools/token-brief-kit.js").then((m) => m.TOKEN_BRIEF_TOOLS),
     // Listed only where x402 upto is offered (X402_UPTO_NETWORKS; src/tools/room-types-multi.js).
     import("../src/tools/room-types-multi.js").then((m) => [{ route: m.ROOM_TYPES_BATCH_ROUTE, slug: m.ROOM_TYPES_BATCH_SLUG }]),
+    // Listed only where x402 upto is offered, or on a free-mode server (src/tools/policy-finder-kit.js).
+    import("../src/tools/policy-finder-kit.js").then((m) => [m.POLICY_FINDER_TOOL]),
     // Listed only with TRANSCRIBE_LONG=on.
     import("../src/tools/stt-kit.js").then((m) => [m.STT_LONG_TOOL]),
     // Listed only with an active stock provider (STOCK_DATA_PROVIDER and its key).

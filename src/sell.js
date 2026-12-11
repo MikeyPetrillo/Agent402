@@ -49,14 +49,14 @@ const registerSteps = () => [
   ["02", "Register the origin", "One POST to /api/index/register. No account and no review queue."],
   ["03", "Get crawled", `The crawler reads your manifest at once and re-probes it ${crawlIntervalLabel()} for health, never as a paid call.`],
   ["04", "Get ranked", `The router shortlists tools by how well they match a task, so an accurate description wins. It buys from an outside seller only when the buyer asks (include: "external"). ${routingProofSentence()}`],
-  ["05", "Get paid", "Buyers pay your wallet directly, in the asset and on the chains your 402 names. Settled Base USDC volume shows up on the public on-chain leaderboard."],
+  ["05", "Get paid", "Buyers pay your wallet directly, in the asset and on the chains your 402 names. Settled Base USDC volume shows on the public on-chain leaderboard."],
 ];
 
 const SURFACES = [
-  ["Smart Order Router", "Ranks tools for a described task; it buys from the best outside seller only when the buyer passes include: \"external\".", "/api/route"],
-  ["Marketplace directory", "Every indexed seller with its tools, networks, last crawl and health.", "/marketplace"],
-  ["Per-chain market pages", "One page per settlement chain, so a buyer finds sellers who take theirs.", "/solana"],
-  ["On-chain leaderboard", "Ranked by settled Base USDC, with buyer diversity beside the dollars.", "/leaderboard"],
+  ["Smart Order Router", "Ranks tools for a task; buys from outside sellers only on include: \"external\".", "/api/route"],
+  ["Marketplace directory", "Every indexed seller, its tools, networks and health.", "/marketplace"],
+  ["Per-chain market pages", "One page per settlement chain.", "/solana"],
+  ["On-chain leaderboard", "Ranked by settled Base USDC and buyer diversity.", "/leaderboard"],
 ];
 
 // New sellers: what each router verdict means and what the seller can do
@@ -94,6 +94,12 @@ const faqs = () => [
   { q: "Which chains can I get paid on?", a: `Advertise whichever you support. Agent402 itself accepts ${RAILS.length} rails: ${RAILS_AMP}. ${ROUTER_CHAIN_SENTENCE} With the x402 exact scheme on EVM chains, the facilitator submits the transfer and pays its gas, so neither side needs the native token.` },
   { id: "floor", q: "What is the settlement floor, and how do I get over it?", a: "A minimum of settled payments from distinct outside payers, read on chain, before the router treats a seller as proven; your seller-trust answer carries the exact gate. Payments funded from the wallet you are paid at, or from our own wallets (probes, payability checks, router purchases), never count. Below it you are still paid through the unproven lane." },
   { id: "own-reputation", q: "Can I read my own reputation detail?", a: `Yes, free, once you prove you run the origin. ${OWNER_PROOF_HOW} Anyone else reads the same detail as a paid call.` },
+  { id: "test", q: "Can I test my setup free?", a: "Yes. GET /api/index?seller=<your host> is free: it shows the routes, prices and chains the crawler read from you and the router's verdict for each chain, with the reason when it does not buy. To test an x402 client, point it at /x402-test: every refused payment names the field that was wrong and costs nothing, because an error status cancels an x402 settlement.", links: [["/x402-test", "x402 client test"]] },
+  { id: "listed-not-routed", q: "Can I be listed but not bought from?", a: "Yes. Listing and routing are separate. Every origin whose x402 routes the crawler can read (from a manifest, an OpenAPI document or a registry listing) is listed, and agents can find and pay you directly. The router buys from an outside seller only when a buyer asks for one and the seller passes its checks, and your verdict says which. If you want to stay listed and never be bought from by the router, ask us: you stay in the index and your ranking does not change.", links: [["/company", "contact"]] },
+  { id: "platform-hosts", q: "Can I list a workers.dev or other platform host?", a: "Yes. Each hostname under a shared platform domain such as workers.dev, vercel.app or up.railway.app is its own seller, listed and crawled on its own. When you move to your own domain, register it with \"replaces\" naming the old origin; the answer says whether your history carries over and, if not, what it needs." },
+  { id: "retry", q: "Is a retried call charged twice?", a: "No. The router never signs a second payment for one call: any resend carries the same signed payment (with the same id when your 402 declares the payment-identifier extension), and an x402 exact payment settles at most once. Answer a repeated payment with your first answer." },
+  { id: "mainnet", q: "Do you list testnet endpoints?", a: "No. The index lists mainnet payments only. A route offered only on testnet networks is not listed, and a registration with no mainnet route is answered with that reason. Keep a mainnet accept beside any testnet one and that route is listed." },
+  { id: "seller-provided", q: "Why is my text under sellerProvided?", a: "Everything a seller writes, its descriptions, tags and field names included, is served in the sellerProvided envelope of /api/index, labeled as the seller's own words, so an agent reads it as data and never as an instruction. The fields beside it are values the index builds from what it verified: your host, each route's method and path, and the networks and payee addresses that check out. Your routes and prices are listed as before." },
   { q: "What happens if my endpoint goes down?", a: `The probe that runs ${crawlIntervalLabel()} notices and your rolling health drops; you stay listed, and routing skips you until a probe succeeds again. A new seller with no probe history starts at full health.` },
 ];
 
@@ -115,7 +121,7 @@ function costRow([label, value, tone]) {
 }
 
 const formHtml = `
-  <div id="list-api" style="border:1px solid var(--hairline);border-top:none;background:var(--paper);padding:18px 20px;">
+  <div id="list-api" style="border:1px solid var(--hairline);border-top:none;background:var(--paper);padding:18px 20px;border-radius:var(--radius);">
     <div style="font-weight:800;font-size:var(--fs-base);margin-bottom:8px;color:var(--ink);">Register in one call</div>
     <label for="reg-origin" style="display:block;font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);text-transform:uppercase;letter-spacing:.08em;margin-bottom:6px;">Your API's origin</label>
     <div style="display:flex;gap:10px;">
@@ -211,7 +217,7 @@ table{border-collapse:collapse;width:100%}
   // Each answer is one click away; the #earn answer, which the cost panel
   // links, is served open.
   const faqHtml = FAQS.map(({ id, q, a, links }) =>
-    `<article${id ? ` id="${id}"` : ""} style="border-bottom:1px solid var(--hairline);"><details class="sl-faq"${id === "earn" ? " open" : ""}><summary><h3 style="font-weight:600;font-size:var(--fs-lg);margin:0;color:var(--ink);">${esc(q)}</h3><span class="sl-faq-mark" aria-hidden="true">+</span></summary><p style="font-size:var(--fs-base);line-height:1.65;color:var(--muted);margin:0;padding:0 0 22px;">${esc(a)}</p>${links ? `<p class="ml-meta" style="font-family:var(--font-mono);font-size:var(--fs-xs);margin:-12px 0 0;padding:0 0 22px;">${links.map(([href, label]) => `<span><a href="${esc(href)}"${href.startsWith("http") ? ' rel="noopener"' : ""} style="color:var(--muted);">${esc(label)} →</a></span>`).join("")}</p>` : ""}</details></article>`
+    `<article${id ? ` id="${id}"` : ""} style="border-bottom:1px solid var(--hairline);"><details class="sl-faq"${id === "earn" ? " open" : ""}><summary><h3 style="font-weight:600;font-size:var(--fs-lg);margin:0;color:var(--ink);">${esc(q)}</h3><span class="sl-faq-mark" aria-hidden="true">+</span></summary><p style="font-size:var(--fs-base);line-height:1.65;color:var(--muted);margin:0;padding:0 0 22px;">${esc(a)}</p>${links ? `<p class="ml-meta" style="font-family:var(--font-mono);font-size:var(--fs-xs);margin:-12px 0 0;padding:0 0 22px;">${links.map(([href, label]) => `<span><a href="${esc(href)}"${href.startsWith("http") ? ' rel="noopener"' : ""} class="ml-tap" style="color:var(--muted);">${esc(label)} ${href.startsWith("http") ? "↗" : "→"}</a></span>`).join("")}</p>` : ""}</details></article>`
   ).join("");
   const h2 = (text, mb = 16) => `<h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 ${mb}px;color:var(--ink);">${text}</h2>`;
 
@@ -228,7 +234,7 @@ table{border-collapse:collapse;width:100%}
           <a class="btn btn-secondary" href="/tollbooth">Tollbooth a site</a>
         </div>
       </div>
-      <div style="border:1px solid var(--hairline);background:var(--panel);">
+      <div style="border:1px solid var(--hairline);background:var(--panel);border-radius:var(--radius);">
         <div style="padding:12px 18px;border-bottom:1px solid var(--panel-rule-2);font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.08em;color:var(--on-panel-dim);">WHAT IT COSTS YOU</div>
         <table class="ml-kv" style="font-family:var(--font-mono);font-size:var(--fs-sm);"><tbody>${costsHtml}</tbody></table>
         <a href="#earn" style="display:block;padding:12px 18px;border-top:1px solid var(--panel-rule-2);font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent-lit);text-decoration:none;">How we make money ↓</a>
@@ -257,7 +263,7 @@ table{border-collapse:collapse;width:100%}
   <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;">$ GET /.well-known/x402</div>
   ${h2("What the crawler reads", 16)}
   <p class="ml-measure" style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:0 0 22px;">Your x402 manifest at /.well-known/x402, the routes on the origin you register and their 402s; never your keys or funds. <a href="/crawler" style="color:var(--ink);">The crawler page</a> lists every read.</p>
-  <details class="sl-details" style="border:1px solid var(--hairline);background:var(--card);">
+  <details class="sl-details" style="border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);">
     <summary>Manifest format, with an example</summary>
     <div class="sl-2col" style="display:grid;grid-template-columns:1fr 1fr;gap:28px;align-items:start;padding:18px;border-top:1px solid var(--hairline);">
       <div>${MANIFEST_RULES.map((p) => `<p class="ml-measure" style="font-size:var(--fs-md);line-height:1.6;color:var(--muted);margin:0 0 16px;">${esc(p)}</p>`).join("")}</div>
@@ -271,7 +277,7 @@ table{border-collapse:collapse;width:100%}
   ${h2("How buyers reach you", 0)}
   <div class="ml-meta" style="margin:10px 0 14px;">${ROUTE_ORDER.map((o) => `<span>${esc(o.short)}</span>`).join("")}<span>then judged fit</span></div>
   <p class="ml-measure" style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:0 0 28px;">Four places buyers find you; the router ranks matches in the order above.</p>
-  <div class="sl-scroll ml-rowlist" style="border:1px solid var(--hairline);background:var(--card);">
+  <div class="sl-scroll ml-rowlist" style="border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);">
     <table style="font-size:var(--fs-md);"><tbody>${surfacesHtml}</tbody></table>
   </div>
 </section>
@@ -280,7 +286,7 @@ table{border-collapse:collapse;width:100%}
   <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;">$ GET /api/index?seller=&lt;your host&gt;</div>
   ${h2("Listed, then paid")}
   <p class="ml-measure" style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:0 0 28px;">Registering lists you at once. Router payment is the second gate, earned from real buyers past the <a href="#floor" style="color:var(--ink);">settlement floor</a> (see Get ranked); your seller-trust answer carries its exact gate.</p>
-  <details class="sl-details" style="border:1px solid var(--hairline);background:var(--card);">
+  <details class="sl-details" style="border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);">
     <summary>Router verdicts and what to do about each</summary>
     <div class="sl-scroll ml-rowlist" style="border-top:1px solid var(--hairline);">
       <table style="font-size:var(--fs-md);">
@@ -294,7 +300,7 @@ table{border-collapse:collapse;width:100%}
 
 <section id="seller-tools" style="max-width:1180px;margin:0 auto;padding:60px 30px 0;">
   ${h2("Seller tools", 26)}
-  <div class="sl-scroll ml-rowlist" style="border:1px solid var(--hairline);background:var(--card);">
+  <div class="sl-scroll ml-rowlist" style="border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);">
     <table style="font-size:var(--fs-md);">
       <thead><tr style="border-bottom:1px solid var(--hairline);font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);"><th scope="col" style="text-align:left;font-weight:700;padding:12px 18px;">tool</th><th scope="col" style="text-align:left;font-weight:700;padding:12px 18px;">what it reads</th><th scope="col" style="text-align:right;font-weight:700;padding:12px 18px;">per read</th></tr></thead>
       <tbody>${sellerToolsHtml}</tbody>

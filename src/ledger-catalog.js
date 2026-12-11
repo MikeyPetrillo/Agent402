@@ -33,13 +33,6 @@ export function toolFilterSets(tools, { cardCredits = creditsConnectorOn() } = {
 }
 
 
-const TABS = [
-  ["Tools", "/tools"],
-  ["Skill packs", "/skills"],
-  ["Playground", "/playground"],
-  ["Pricing", "/pricing"],
-  ["Integrations", "/integrations"],
-];
 
 export function ledgerCatalogPage(baseUrl, catalog, skillPacks, query = {}, { cardCredits = creditsConnectorOn() } = {}) {
   const tools = toolList(catalog);
@@ -162,11 +155,6 @@ table{border-collapse:collapse;width:100%}
 .cat-search-wrap:focus-within{border-color:var(--accent)}
 `;
 
-  const tabsHtml = TABS.map(([label, href]) =>
-    href === "/tools"
-      ? `<span style="padding:13px 16px;color:var(--ink);font-weight:700;border-bottom:2px solid var(--accent);white-space:nowrap;">${esc(label)}</span>`
-      : `<a href="${href}" style="padding:13px 16px;color:var(--muted);text-decoration:none;border-bottom:2px solid transparent;white-space:nowrap;">${esc(label)}</a>`
-  ).join("") + `<a href="/marketplace/tools" style="padding:13px 16px;color:var(--faint);text-decoration:none;border-bottom:2px solid transparent;white-space:nowrap;">All indexed tools ↗</a>`;
 
   // Weather has a page of its own: the first row, not a category (the stats and the category list leave it out).
   const weather = weatherTools(catalog);
@@ -176,10 +164,6 @@ table{border-collapse:collapse;width:100%}
   ).join("");
 
   const body = `
-<div style="border-bottom:1px solid var(--hairline);background:var(--footer-bg);">
-  <div style="max-width:1180px;margin:0 auto;padding:0 30px;display:flex;gap:0;overflow-x:auto;font-family:var(--font-mono);font-size:var(--fs-sm);">${tabsHtml}</div>
-</div>
-
 <header style="border-bottom:1px solid var(--hairline);">
   <div style="max-width:1180px;margin:0 auto;padding:36px 30px 34px;">
     ${crumbs.nav}
@@ -193,7 +177,7 @@ table{border-collapse:collapse;width:100%}
     </div>
     <p style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin:11px 0 0;">Searches every tool as you type - same free <span style="color:var(--muted);white-space:nowrap;">GET /api/find</span> agents call, no wallet.</p>
     <p id="cat-find-status" role="status" aria-live="polite" style="display:none;max-width:760px;margin:14px 0 0;font-size:var(--fs-md);line-height:1.5;color:var(--muted);"></p>
-    <div id="cat-results" style="display:none;max-width:760px;margin:14px 0 0;border:1px solid var(--hairline);background:var(--card);"></div>
+    <div id="cat-results" style="display:none;max-width:760px;margin:14px 0 0;border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);"></div>
 
     <div class="cat-stats">
       <div><div style="font-family:var(--font-mono);font-weight:700;font-size:var(--fs-xl);line-height:1;font-variant-numeric:tabular-nums;">${fmtNum(count)}</div><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin-top:6px;white-space:nowrap;">tools</div></div>
@@ -211,7 +195,7 @@ ${filterHtml}
   <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;">$ GET /api/pricing</div>
   <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0;color:var(--ink);">Browse by category.</h2>
   <div class="ml-meta" style="margin:10px 0 14px;"><span>counts from the live catalog</span></div>
-  <div class="cat-scroll" style="border:1px solid var(--hairline);background:var(--card);">
+  <div class="cat-scroll" style="border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);">
     <table style="font-size:var(--fs-md);">
       <thead>
         <tr style="border-bottom:1px solid var(--hairline);font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);">
@@ -251,7 +235,7 @@ ${filterHtml}
 </section>
 
 <section style="max-width:1180px;margin:0 auto;padding:44px 30px 52px;">
-  <div class="ml-cta-panel" style="background:var(--panel);border:1px solid var(--hairline);padding:46px 40px;position:relative;overflow:hidden;">
+  <div class="ml-cta-panel" style="background:var(--panel);border:1px solid var(--hairline);padding:46px 40px;position:relative;overflow:hidden;border-radius:var(--radius);">
     <div style="position:relative;">
       <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 14px;color:var(--on-panel);">Find a tool by task</h2>
       <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--on-panel-muted);margin:0 0 26px;max-width:64ch;">Paste the MCP URL and describe the job: the hosted connector picks the tool, solves the proof-of-work for the free tools and hands back the result. Install agent402-mcp with a wallet key and it signs the payment for every other tool too.</p>

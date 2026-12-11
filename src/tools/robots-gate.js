@@ -58,7 +58,7 @@ export const ROBOTS_GATED_SLUGS = Object.freeze([
   "pdf-info", "pdf-merge", "pdf-extract-pages", "pdf-rotate", "images-to-pdf",
   "media-info", "audio-convert", "audio-normalize", "transcribe", "transcribe-pro", "transcribe-long",
   "image-ocr", "image-describe", "page-images", "image-exif", "image-dominant-color", "image-crop",
-  "feed-parse", "fetch-json", "favicon-grab", "page-change", "page-speed", "html-frames", "site-map", "browser-session",
+  "feed-parse", "fetch-json", "favicon-grab", "page-change", "policy-finder", "page-speed", "html-frames", "site-map", "browser-session",
   "v1-images-edit", "v1-images-edit-pro", "image-animate", "image-animate-clip",
 ]);
 
@@ -170,6 +170,10 @@ export function robotsRefusal({ robotsUrl, rule, token = FETCH_TOKEN }) {
       statusCode: 403,
       hint: "robots-disallowed",
       robotsDisallowed: true,
+      // A page the site closed to us: errorCode blocked, blockedReason
+      // robots_txt (src/stable-error-code.js), on a route and in a pack.
+      pageStatus: "blocked",
+      blockedReason: "robots_txt",
       robotsRule: r,
       robotsUrl,
       fix: `The site asks ${token} not to read this path. Send a URL whose robots.txt allows ${token}.`,

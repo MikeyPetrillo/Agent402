@@ -51,7 +51,7 @@ export function operatorRevenueSourcesPage(baseUrl, bySource) {
 .rs-h2{font-family:var(--font-mono);font-size:var(--fs-xs);text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:28px 0 8px}
 .rs-p{color:var(--muted);font-size:var(--fs-md);line-height:1.55;margin:0 0 8px}
 .rs-p a{color:var(--accent)}
-.rs-win{background:var(--panel);border:1px solid var(--hairline)}
+.rs-win{background:var(--panel);border:1px solid var(--hairline);border-radius:var(--radius);}
 .rs-h2 + .rs-row{border-top:0}
 .rs-row{display:grid;grid-template-columns:minmax(0,2fr) 80px 110px minmax(0,2fr);gap:12px;padding:8px 14px;border-top:1px solid var(--panel-rule);font-size:var(--fs-sm);color:var(--on-panel)}
 .rs-num{font-family:var(--font-mono);text-align:right}

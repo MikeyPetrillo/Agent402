@@ -897,6 +897,11 @@ console.log("\n# image-describe - worst-case upstream vs its price, per model");
   ok(D.VISION_MODELS.reduce((n, m) => n + cost(m), 0) + fee < D.PRICE_PER_IMAGE_USD * MARGIN, "image-describe: every model asked once, plus one settlement, is inside the margin share of the price");
   ok(PHOTOS_MAX * cost(D.VISION_MODELS[0]) + fee < PACK_PRICES["room-types"] * MARGIN, `room-types: ${PHOTOS_MAX} pictures plus one settlement are inside the margin share of the pack's price`);
   ok(PHOTOS_MAX * cost(D.VISION_MODELS.at(-1)) + fee < PACK_PRICES["room-types"], "room-types: the same pictures on the second model are under the pack's price");
+  // closerLook: a picture may be asked once more (an enlarged crop) on the model that answered it.
+  const dearest = Math.max(...D.VISION_MODELS.map(cost));
+  ok(D.VISION_MODELS.reduce((n, m) => n + cost(m), 0) + dearest + fee < D.PRICE_PER_IMAGE_USD * MARGIN, "image-describe: every model asked once, a closer look on the dearest, plus one settlement, is inside the margin share of the price");
+  const { ROOM_TYPES_VISION_MODEL } = await import("../src/tools/room-rows.js");
+  ok(PHOTOS_MAX * 2 * cost(ROOM_TYPES_VISION_MODEL) + fee < PACK_PRICES["room-types"] * MARGIN, `room-types: ${PHOTOS_MAX} pictures each with a closer look on the pinned model, plus one settlement, are inside the margin share of the pack's price`);
 }
 
 // ---------------------------------------------------------------------------

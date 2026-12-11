@@ -1,17 +1,23 @@
-# Load run: N paid x402 calls to production from the CI burner (BURNER_KEY),
-# each to a random tool of the load set (pure-CPU tools at a fixed price at or
-# under the load ceiling, read from the live /api/pricing; scripts/load-run.js
-# names the filters). Dispatch only, never scheduled, and only from main.
+# Load run: N paid x402 calls to production from the CI burners, each to a
+# random tool of the load set (pure-CPU tools at a fixed price at or under the
+# load ceiling, read from the live /api/pricing; scripts/load-run.js names the
+# filters). Dispatch only, never scheduled, and only from main.
+#
+# network picks the chain: base (default; BURNER_KEY), solana (USDC on Solana
+# mainnet; SOLANA_BURNER_KEY, only to tools whose 402 offers a Solana accept)
+# or both (the calls alternate). Each key reaches the run only when its
+# network is picked, and every signature pays the receiving address
+# /.well-known/x402 publishes for its network.
 #
 # Caps (scripts/load-run.js): the money cap max_usd (refused above 30) is
 # checked before every call against what has been signed and what in-flight
-# calls may sign; 20 failures in a row stop the run; /health and every status
+# calls may sign, one total across both networks; 20 failures in a row stop the run; /health and every status
 # word on /api/gateway-status are read before the first call and every 200
 # calls, and any word other than a healthy one stops it. Every request carries
 # the signed X-Heartbeat-Token (POW_SECRET), so the buys are booked as ours.
 #
-# The log carries counts per status class, the settled count, latency and the
-# stop reason; PUBLIC_LOG=1 withholds the dollar figures. The summary JSON is
+# The log carries counts per status class, per network counts of calls,
+# settled, refused and failed, the settled count, latency and the stop reason; PUBLIC_LOG=1 withholds the dollar figures. The summary JSON is
 # uploaded as an artifact (written through forPublicFile).
 name: Load run
 
@@ -27,6 +33,14 @@ on:
       per_second:
         description: "Calls started per second (above 0, at most 5)."
         default: "2"
+      network:
+        description: "The chain the calls pay on: base, solana, or both (alternating)."
+        type: choice
+        options:
+          - base
+          - solana
+          - both
+        default: base
 
 permissions:
   contents: read
@@ -58,21 +72,32 @@ jobs:
         with:
           node-version: 24
       - name: Install the x402 client
+        env:
+          NETWORK: ${{ inputs.network }}
         run: |
           npm ci --ignore-scripts
-          VIEM=$(node -p "require('./package-lock.json').packages['node_modules/viem'].version")
-          npm install --no-save --ignore-scripts @x402/fetch@2.32.0 @x402/core@2.32.0 @x402/evm@2.32.0 "viem@$VIEM"
+          LOCKV() { node -p "require('./package-lock.json').packages['node_modules/$1'].version"; }
+          VIEM=$(LOCKV viem)
+          if [ "$NETWORK" = "solana" ] || [ "$NETWORK" = "both" ]; then
+            SOLKIT=$(LOCKV @solana/kit)
+            npm install --no-save --ignore-scripts @x402/fetch@2.32.0 @x402/core@2.32.0 @x402/evm@2.32.0 @x402/svm@2.32.0 "@solana/kit@$SOLKIT" "viem@$VIEM"
+          else
+            npm install --no-save --ignore-scripts @x402/fetch@2.32.0 @x402/core@2.32.0 @x402/evm@2.32.0 "viem@$VIEM"
+          fi
       - name: Load run (real USDC)
         timeout-minutes: 110
         env:
-          BURNER_KEY: ${{ secrets.BURNER_KEY }}
+          BURNER_KEY: ${{ inputs.network != 'solana' && secrets.BURNER_KEY || '' }}
+          SOLANA_BURNER_KEY: ${{ (inputs.network == 'solana' || inputs.network == 'both') && secrets.SOLANA_BURNER_KEY || '' }}
           POW_SECRET: ${{ secrets.POW_SECRET }}
+          LOAD_NETWORK: ${{ inputs.network }}
           LOAD_COUNT: ${{ inputs.count }}
           LOAD_MAX_USD: ${{ inputs.max_usd }}
           LOAD_PER_SECOND: ${{ inputs.per_second }}
           LOAD_SUMMARY_FILE: ${{ runner.temp }}/load-run-summary.json
         run: |
           [ -n "$BURNER_KEY" ] && echo "::add-mask::$BURNER_KEY"
+          [ -n "$SOLANA_BURNER_KEY" ] && echo "::add-mask::$SOLANA_BURNER_KEY"
           node scripts/load-run.js
       - name: Upload the summary
         if: always()

@@ -161,6 +161,22 @@ Loaded when a connector or front-door file is read.
   `role="alert"` tied to their field, a disabled form on lockout with a resend) are held by
   `scripts/test-mcp-oauth-pages.js`. Authorize errors are shown on this site, never redirected to the app's address. A refusal never
   names its check (`scripts/test-mcp-oauth.js`).
+- **Directory connector (`/mcp/claude`, `src/claude-directory.js`):** the connector listed in Claude's connector
+  directory. The sign-in's reader asks for a token exactly as on `/mcp/credits` (same scope, token rules, daily cap,
+  dynamic registration; its own protected-resource metadata and resource), and with no grant the mount is the
+  ordinary 404. A token is accepted only on the resource its grant names (`resolveBearer`): `/mcp` and `/mcp/credits`
+  are one resource, `/mcp/claude` another; a grant that names none belongs to `/mcp`. It serves only `DIRECTORY_TOOLS` (one dotted name each, a listing lead plus the catalog's source
+  credits, only the inputs the entry names), `tools.search` over that list and `credits.balance`: no catalog.call,
+  catalog.find, payment.info, server.describe, prompts, skills, tasks, ads (whatever SPONSORED_LISTINGS says) or payment
+  in the call (credits pay). `directoryRefusal` leaves out, whatever the allowlist says, AI media generation, crypto,
+  wallet and token tools, outside-seller purchases, wallet-identity tools and any tool whose terms are not cleared
+  (its kit's `resaleCleared` mark, or a stated basis on a caller-URL or caller-recording tool never marked barred).
+  Its data tools are annotated read-only and open-world (a call debits credits under the cap the person set at
+  sign-in; nothing of the person's is written), unlike `/mcp`, where only never-charging tools are read-only.
+  Unlisted on /start and /llms.txt until the listing is approved (`scripts/test-claude-directory.js`).
+  Under a grant on `/mcp` and `/mcp/credits`, every listed tool, catalog.search and catalog.find row reads its
+  description through `creditsDescription` (`src/credits-description.js`: no wallet pay wording) and an access word
+  of the account's own; the wallet connector keeps the catalog's text (`scripts/test-credits-description.js`).
 - **Registry namespace proof:** `src/mcp-registry-auth.js` serves `/.well-known/mcp-registry-auth` (text/plain, one
   line) while `MCP_REGISTRY_AUTH_PROOF` holds an MCP Registry proof record (`v=MCPv1; k=ed25519; p=<public key>`, a
   public value); unset or malformed it is the ordinary 404 and the malformed value is named at boot, never served. The

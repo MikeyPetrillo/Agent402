@@ -141,12 +141,12 @@ const C = await import("../src/leaderboard-log-cache.js");
   ok(r3?.aborted !== true && P.every((p) => count(snap3, p) === 25), `the run asked for during the wind-down waited and rebuilt: every payment once (${P.map((p) => count(snap3, p))})`);
   const p0reads = log.slice(abortedAt).filter((e) => e.payTo === P[0] && e.method === "getTransaction").length;
   ok(p0reads === 0, `the next run resumed from the saved cursor: none of the first payTo's payments read again (${p0reads})`);
-  // One scan at a time: the cut scan's last read of the second payTo comes
-  // before the rebuild's first read (of the first payTo's head).
+  // One scan at a time: after the signal the payTos are read in list order
+  // (two scans at once would interleave), and the first payTo, whose row the
+  // cut run finished and kept in its open pass, is not read again.
   const afterCut = log.slice(abortedAt);
-  const firstP0 = afterCut.findIndex((e) => e.payTo === P[0]);
-  const cutReads = afterCut.slice(0, firstP0 < 0 ? afterCut.length : firstP0);
-  ok(firstP0 >= 0 && cutReads.every((e) => e.payTo === P[1] && e.method !== "getTransaction") && !afterCut.slice(firstP0).some((e, i, a) => e.payTo === P[1] && a.slice(i).some((x) => x.payTo === P[0])), `no two scans at once: the cut scan read no transaction after its signal, then the rebuild read in order (${afterCut.map((e) => e.payTo?.slice(3, 4)).join("")})`);
+  const seq = afterCut.map((e) => P.indexOf(e.payTo));
+  ok(seq.length > 0 && !seq.includes(0) && seq.every((v, i) => i === 0 || v >= seq[i - 1]), `no two scans at once: after the signal the payTos are read in order, the pass's finished one not again (${afterCut.map((e) => e.payTo?.slice(3, 4)).join("")})`);
   void run2Settled;
 }
 

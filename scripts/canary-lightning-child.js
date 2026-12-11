@@ -6,11 +6,17 @@
 // which the job hands to the buy job as an output
 // (scripts/canary-lightning-result.js reads it there).
 //
+// The legs run one after the other with one wallet: the MPP `lightning` leg
+// (the line's own kind and detail, as before), then the x402 lnbtc and the
+// L402 legs (the line's `legs`). The line is written again after each leg,
+// and a leg is marked unfinished before it starts, so a leg stopped at the
+// deadline reads as a warn and the legs before it keep their results.
+//
 //   LIGHTNING_LEG_TARGET (or TARGET_URL)  the server to call
 //   LIGHTNING_LEG_HEARTBEAT_FILE          the tokens, unsealed by the job's step
 //   LIGHTNING_LEG_RESULT_FILE             where the result line goes
 import { existsSync, readFileSync } from "node:fs";
-import { runLightningLeg, canaryLightningWallet, canaryRateUsd } from "./canary-lightning-leg.js";
+import { runLightningLeg, runLnbtcLeg, runL402Leg, canaryLightningWallet, canaryRateUsd } from "./canary-lightning-leg.js";
 import { writeLightningLegResult } from "./canary-lightning-result.js";
 import { assertOwnPaidTarget } from "./lib/buyer-guard.js";
 
@@ -36,7 +42,21 @@ const fetchImpl = (input, init) => {
 try {
   // The same refusal the canary makes of a target that is not our service.
   const target = assertOwnPaidTarget(env.LIGHTNING_LEG_TARGET || env.TARGET_URL || "https://agent402.tools", "canary-lightning-leg", { env, throwOnRefuse: true });
-  const out = await runLightningLeg({ target, fetchImpl, walletOf: () => canaryLightningWallet(env), rateUsd: canaryRateUsd });
+  // One wallet for every leg (loaded on first use).
+  let walletP = null;
+  const walletOf = () => (walletP ||= canaryLightningWallet(env));
+  const args = { target, fetchImpl, walletOf, rateUsd: canaryRateUsd };
+  const UNFINISHED = { kind: "warn", detail: "the leg started and did not finish (whether an invoice was paid is not known)" };
+  const out = { ...UNFINISHED, legs: {} };
+  const write = () => { if (resultFile) writeLightningLegResult(resultFile, out); };
+  write();
+  Object.assign(out, await runLightningLeg(args).catch((e) => ({ kind: "warn", detail: `errored: ${String(e?.message || e).slice(0, 200)}` })));
+  for (const [name, run] of [["lnbtc", runLnbtcLeg], ["l402", runL402Leg]]) {
+    out.legs[name] = UNFINISHED;
+    write();
+    out.legs[name] = await run(args).catch((e) => ({ kind: "warn", detail: `errored: ${String(e?.message || e).slice(0, 200)}` }));
+    console.log(`lightning ${name} leg: ${out.legs[name].kind}: ${out.legs[name].detail}`);
+  }
   finish(out, 0);
 } catch (e) {
   finish({ error: String(e?.message || e).slice(0, 300) }, 1);

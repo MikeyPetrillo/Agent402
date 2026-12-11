@@ -186,6 +186,38 @@ export function scanHeadings(rel, src) {
   }
   // A display face anywhere else (an inline style on a non-heading element).
   for (const m of src.matchAll(/<(?!h[1-6]\b)([a-z0-9]+)\b[^>]*?\sstyle="[^"]*var\(--font-display\)/g)) out.push(`${rel}:${lineOf(m.index)}: the display serif is for h1 only (found on <${m[1]}>)`);
+  out.push(...scanSerifSizes(rel, src));
+  return out;
+}
+
+// The serif is for h1 at --fs-4xl and up only, at every width: a selector set
+// in the display face anywhere in a file may not take a smaller --fs-* step in
+// any rule of that file (a phone media query included), and an inline display
+// h1 may not either. A phone h1 under 4xl switches to Geist 800 instead.
+const SERIF_SIZES = new Set(["4xl", "5xl", "hero"]);
+export function scanSerifSizes(rel, src) {
+  const out = [];
+  const lineOf = (idx) => src.slice(0, idx).split("\n").length;
+  const rules = [];
+  for (const m of src.matchAll(/([^{}\n`]*)\{([^{}]*)\}/g)) {
+    const sel = m[1].trim();
+    if (!/^[\s.#a-zA-Z0-9_,>:\-\[\]="*()+~]+$/.test(sel) || /\b(return|const|let|if|function)\b|=>/.test(sel)) continue;
+    rules.push({ sels: sel.split(",").map((x) => x.trim()).filter(Boolean), decls: m[2], idx: m.index });
+  }
+  const serifSels = new Set();
+  for (const r of rules) if (/font-family\s*:\s*var\(--font-display\)/.test(r.decls)) r.sels.forEach((x) => serifSels.add(x));
+  for (const r of rules) {
+    const size = (r.decls.match(/font-size\s*:\s*var\(--fs-([a-z0-9]+)\)/) || [])[1];
+    if (!size || SERIF_SIZES.has(size)) continue;
+    // A rule that sets the body face back is the fix, not a finding.
+    if (/font-family\s*:\s*var\(--font-(body|mono)\)/.test(r.decls)) continue;
+    const hit = r.sels.find((x) => serifSels.has(x));
+    if (hit) out.push(`${rel}:${lineOf(r.idx)}: the display serif at --fs-${size} on "${hit.slice(0, 40)}" (serif only at --fs-4xl and up; use Geist 800 below it)`);
+  }
+  for (const m of src.matchAll(/<h1\b[^>]*?\sstyle="([^"]*var\(--font-display\)[^"]*)"/g)) {
+    const size = (m[1].match(/font-size\s*:\s*var\(--fs-([a-z0-9]+)\)/) || [])[1];
+    if (size && !SERIF_SIZES.has(size)) out.push(`${rel}:${lineOf(m.index)}: an inline display h1 at --fs-${size} (serif only at --fs-4xl and up)`);
+  }
   return out;
 }
 
@@ -239,6 +271,54 @@ function checkControlsAndFocus() {
     }
   }
   ok(/--fs-prose:\s*16px;/.test(LIGHT) && SCALE_PX.has(16), "the type scale has the 16px prose step (--fs-prose)");
+  // Cards: a surface drawn as a card (--card ground, 1px --hairline border) has
+  // the 4px radius (DESIGN.md "card"); table parts keep their square edges.
+  {
+    // A grid row drawn as a bordered box (.mlr-row) is a card; real table parts and code are not.
+    const TABLEISH = /\b(table|thead|tbody|tr|td|th|input|select|textarea|option|code)\b|-(cell|tr|td|th)\b/;
+    const isCard = (d) => /background:\s*var\(--(card|panel|card-zebra|paper)\)/.test(d) && /border:\s*1(\.5)?px solid var\(--(hairline|panel-rule)\)/.test(d) && !/radius/.test(d);
+    const squareCards = (rel, src) => {
+      const out = [];
+      for (const m of src.matchAll(/([.#\w][^{}\n`<>"]{0,80})\{([^{}]*)\}/g)) if (isCard(m[2]) && !TABLEISH.test(m[1])) out.push(`${rel}: ${m[1].trim().slice(0, 40)}`);
+      // A style attribute may carry a template expression with quotes inside (${dark ? "..." : "..."}).
+      for (const m of src.matchAll(/<([a-zA-Z0-9]+)\b[^<>]*?\sstyle="((?:[^"$]|\$(?!\{)|\$\{[^}]*\})*)"/g)) if (isCard(m[2]) && !TABLEISH.test(m[1])) out.push(`${rel}: <${m[1]} style>`);
+      return out;
+    };
+    ok(squareCards("x", `.mlr-row{display:grid;border:1px solid var(--hairline);background:var(--card)}`).length === 1 && squareCards("x", `<div style="border:1px solid var(--hairline);\${dark ? "background:var(--panel);" : "background:var(--card);"}padding:14px">`).length === 1 && squareCards("x", `<div style="margin:0;border:1px solid var(--hairline);background:var(--paper)">`).length === 1 && squareCards("x", `.f{border:1.5px solid var(--hairline);background:var(--card)}`).length === 1, "the square-card check reads a bordered grid row, a style holding a template expression, a --paper card and a 1.5px rule");
+    ok(squareCards("x", `.c{background:var(--card);border:1px solid var(--hairline)}`).length === 1 && squareCards("x", `.c{background:var(--card);border:1px solid var(--hairline);border-radius:var(--radius)}`).length === 0 && squareCards("x", `<td style="background:var(--card);border:1px solid var(--hairline)">`).length === 0, "the square-card check catches a card with no radius, passes one with it, and leaves a table cell alone");
+    const found = [];
+    for (const f of srcFiles()) if (f.endsWith(".js") && !EXEMPT_FILES[`src/${f}`] && !LITERAL_FILES[`src/${f}`]) found.push(...squareCards(`src/${f}`, readFileSync(new URL(`src/${f}`, ROOT), "utf8")));
+    ok(found.length === 0, `every card surface has the 4px radius (${found.slice(0, 6).join("; ") || "all do"})`);
+  }
+  // Buttons: no page styles its own button in bold or uppercase mono (DESIGN.md
+  // "Buttons": the shared .btn classes, Geist, sentence case).
+  {
+    const ownButtons = (rel, src) => {
+      const out = [];
+      const loud = (d) => /font-family:\s*var\(--font-mono\)/.test(d) && (/font-weight:\s*(700|800)/.test(d) || /uppercase/.test(d));
+      for (const m of src.matchAll(/([.#\w][^{}\n`<>"]{0,80})\{([^{}]*)\}/g)) if (/(^|[\s,>.])button\b|btn|toggle/.test(m[1]) && loud(m[2])) out.push(`${rel}: ${m[1].trim().slice(0, 40)}`);
+      for (const m of src.matchAll(/<button\b[^>]*style="([^"]*)"/g)) if (loud(m[1])) out.push(`${rel}: <button style>`);
+      return out;
+    };
+    ok(ownButtons("x", `.pg-btn{font-family:var(--font-mono);font-weight:700}`).length === 1 && ownButtons("x", `<button style="font-family:var(--font-mono);font-weight:700">FIND</button>`).length === 1 && ownButtons("x", `.pg-note{font-family:var(--font-mono);font-weight:700}`).length === 0, "the own-button check catches a bold mono button rule and inline button, and leaves other rules alone");
+    const found = [];
+    for (const f of srcFiles()) if (f.endsWith(".js") && !EXEMPT_FILES[`src/${f}`] && !LITERAL_FILES[`src/${f}`]) found.push(...ownButtons(`src/${f}`, readFileSync(new URL(`src/${f}`, ROOT), "utf8")));
+    ok(found.length === 0, `no page styles its own bold or uppercase mono button (${found.slice(0, 6).join("; ") || "none"})`);
+  }
+  // Spacing: the --sp-* steps in the token file are DESIGN.md's spacing tokens,
+  // value for value, and no module reads a spacing or layout token that is not declared.
+  {
+    const design = readFileSync(new URL("DESIGN.md", ROOT), "utf8");
+    const docSteps = Object.fromEntries([...((design.match(/\n  tokens: \{([^}]*)\}/) || [, ""])[1]).matchAll(/(sp-[0-9a-z]+):\s*(\d+)/g)].map((m) => [m[1], Number(m[2])]));
+    const codeSteps = Object.fromEntries([...LIGHT.matchAll(/--(sp-[0-9a-z]+):\s*(\d+)px;/g)].map((m) => [m[1], Number(m[2])]));
+    ok(Object.keys(codeSteps).length >= 9 && JSON.stringify(docSteps) === JSON.stringify(codeSteps), `DESIGN.md's spacing tokens are the token file's --sp-* steps (${JSON.stringify(docSteps)} vs ${JSON.stringify(codeSteps)})`);
+    const declared = new Set([...tokenSrc.matchAll(/(--[a-z0-9-]+):/g)].map((m) => m[1]));
+    const LAYOUT = /var\((--(?:sp-[0-9a-z]+|container|gutter|measure|section-gap|head-top|crumb-gap|h1-gap|head-bottom|tap-min|ctl-h))\)/g;
+    const unknown = [];
+    for (const f of srcFiles()) if (f.endsWith(".js")) for (const m of readFileSync(new URL(`src/${f}`, ROOT), "utf8").matchAll(LAYOUT)) if (!declared.has(m[1])) unknown.push(`src/${f}: ${m[1]}`);
+    ok(unknown.length === 0, `every spacing and layout token a module reads is declared (${unknown.slice(0, 5).join(", ") || "all declared"})`);
+    ok(/@media \(max-width: 600px\) \{\n  :root \{ --gutter: var\(--sp-4\);/.test(tokenSrc), "the phone gutter is one token override (16px)");
+  }
   const css = tokenSrc;
   ok(/\n:focus-visible \{ outline: 2px solid var\(--accent\) !important; outline-offset: 2px; \}/.test(css), "one 2px --accent focus ring for every interactive element");
   ok(/\.on-panel :focus-visible[^{]*\.ml-code :focus-visible[^{]*\{ outline-color: var\(--accent-lit\) !important; \}/.test(css), "on a panel or a code block the ring is --accent-lit");
@@ -282,17 +362,19 @@ function checkControlsAndFocus() {
   {
     const start = chromeJs.indexOf("(function(){function mark(){");
     const block = chromeJs.slice(start, chromeJs.indexOf("})();", start) + 5);
-    const dom = new JSDOM('<!doctype html><body><div class="tp-tw" id="a"></div><div class="sk-scroll" id="b"></div><div class="sk-tt-wrap" id="c"></div><div class="tp-tw" id="fits"></div></body>', { runScripts: "outside-only" });
+    const dom = new JSDOM('<!doctype html><body><main><div class="tp-tw" id="a" style="overflow-x:auto"></div><div class="sk-scroll" id="b" style="overflow-x:auto"></div><div class="sk-tt-wrap" id="c" style="overflow-x:auto"></div><div class="tp-tw" id="fits" style="overflow-x:auto"></div><div class="s101-table" id="d" style="overflow-x:auto"></div><div class="pg-agent" id="e" style="overflow-x:auto"></div><div class="hero-wrap" id="visible"></div></main></body>', { runScripts: "outside-only" });
     const w = dom.window;
-    for (const id of ["a", "b", "c", "fits"]) { const el = w.document.getElementById(id); Object.defineProperty(el, "scrollWidth", { value: id === "fits" ? 100 : 900 }); Object.defineProperty(el, "clientWidth", { value: 100 }); }
+    for (const id of ["a", "b", "c", "fits", "d", "e", "visible"]) { const el = w.document.getElementById(id); Object.defineProperty(el, "scrollWidth", { value: id === "fits" ? 100 : 900 }); Object.defineProperty(el, "clientWidth", { value: 100 }); }
     w.eval(block);
-    const got = ["a", "b", "c"].map((id) => w.document.getElementById(id));
+    const got = ["a", "b", "c", "d", "e"].map((id) => w.document.getElementById(id));
     const fits = w.document.getElementById("fits");
+    ok(!w.document.getElementById("visible").hasAttribute("tabindex"), "control: a wrapper in main that does not scroll sideways (overflow visible) takes no tabindex, however wide its content");
     ok(start > 0 && got.every((el) => el.getAttribute("tabindex") === "0" && el.getAttribute("role") === "region" && /scrolls sideways/.test(el.getAttribute("aria-label") || "")) && !fits.hasAttribute("tabindex") && !fits.hasAttribute("role"),
-      `an overflowing .tp-tw, .sk-scroll and .sk-tt-wrap get tabindex=0, role=region and a label; one that fits gets none (${got.map((el) => `${el.className}:${el.getAttribute("tabindex")}/${el.getAttribute("role")}`).join(", ")})`);
+      `an overflowing .tp-tw, .sk-scroll, .sk-tt-wrap, and a scroller in main whose class names no scroll (.pg-agent) get tabindex=0, role=region and a label; one that fits gets none (${got.map((el) => `${el.className}:${el.getAttribute("tabindex")}/${el.getAttribute("role")}`).join(", ")})`);
     const pageSrc = srcFiles().filter((f) => f.endsWith(".js")).map((f) => readFileSync(new URL(`src/${f}`, ROOT), "utf8"));
     const used = (cls) => pageSrc.some((t) => new RegExp(`class="${cls}"`).test(t));
-    const listed = (chromeJs.match(/querySelectorAll\('pre, ([^']+)'\)/) || [, ""])[1].split(",").map((x) => x.trim().replace(/^\./, "")).filter(Boolean);
+    // The named classes (the attribute and \`main [class*=...]\` selectors are the generic sweep).
+    const listed = (chromeJs.match(/querySelectorAll\('pre, ([^']+)'\)/) || [, ""])[1].split(",").map((x) => x.trim()).filter((x) => /^\.[\w-]+$/.test(x)).map((x) => x.slice(1));
     ok(listed.length > 0 && listed.filter((c) => c !== "pg-table-wrap" && c !== "gp-tw" && c !== "wx-scroll" && c !== "tablewrap").every(used), `every scroller class site-chrome.js reads is one a page renders (${listed.join(", ")})`);
   }
   ok(/window\.a402CodeBlocks=function/.test(chromeJs) && /setAttribute\('aria-live','polite'\)/.test(chromeJs) && /btn\.type='button'/.test(chromeJs), "site-chrome.js adds a real copy button and a polite live region to every code block");
@@ -346,6 +428,9 @@ if (process.argv.includes("--self-test")) {
   ok(scan("src/x.js", `<div style="font-family:var(--font-display)">`).length === 1, "the serif on a non-heading is caught");
   ok(scan("src/x.js", `<h1 style="font-family:var(--font-display);font-weight:800">`).length === 1, "a fake-bold serif h1 is caught");
   ok(scan("src/x.js", `<h1 style="font-family:var(--font-display);font-weight:400">`).length === 0, "a display h1 at 400 passes");
+  ok(scanSerifSizes("src/x.js", `.ix-h1{font-family:var(--font-display);font-weight:400;font-size:var(--fs-4xl)}\n@media(max-width:720px){.ix-h1{font-size:var(--fs-2xl)}}`).length === 1, "a serif h1 stepped under 4xl in a phone query is caught (D-13)");
+  ok(scanSerifSizes("src/x.js", `.ix-h1{font-family:var(--font-display);font-weight:400;font-size:var(--fs-4xl)}\n@media(max-width:720px){.ix-h1{font-family:var(--font-body);font-weight:800;font-size:var(--fs-2xl)}}`).length === 0, "control: the phone step that switches to Geist passes");
+  ok(scanSerifSizes("src/x.js", `<h1 style="font-family:var(--font-display);font-weight:400;font-size:var(--fs-2xl)">`).length === 1 && scanSerifSizes("src/x.js", `<h1 style="font-family:var(--font-display);font-weight:400;font-size:var(--fs-5xl)">`).length === 0, "an inline serif h1 under 4xl is caught; at 5xl it passes");
   ok(scan("src/x.js", `.x-h2{font-weight:800;font-size:var(--fs-xl)}`).length === 1, "an off-level heading weight is caught");
   ok(scan("src/x.js", `<h3 style="font-weight:600">`).length === 0, "the level weight passes");
   ok(controlRuleProblems("src/x.js", `.x-search input{padding:8px;border:1px solid var(--hairline);}`).length === 1, "a field bounded by the hairline is caught");

@@ -69,7 +69,7 @@ export function examplesJsonLd(baseUrl) {
 export const EXAMPLES_SECTION_CSS = `
   #examples { scroll-margin-top: 110px; }
   .ex-grid { display:grid;grid-template-columns:minmax(0,1fr);gap:14px;margin:0 0 44px; }
-  .ex-card { background:var(--card);border:1px solid var(--hairline);padding:18px 20px; }
+  .ex-card { background:var(--card);border:1px solid var(--hairline);padding:18px 20px;border-radius:var(--radius); }
   .ml-docs-main .ex-card h3 { font-family:var(--font-body);font-weight:600;font-size:var(--fs-lg);line-height:1.3;margin:0 0 8px;color:var(--ink); }
   .ml-docs-main .ex-card p { font-size:var(--fs-md);line-height:1.55;color:var(--muted);margin:0 0 10px; }
   .ml-docs-main .ex-card p:last-child { margin-bottom:0; }

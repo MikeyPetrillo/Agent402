@@ -250,10 +250,31 @@ export function createListingsStore({ rowsForOrigin, keyForOrigin = null, projec
    *  (src/listing-serve-version.js): an unchanged origin an older version
    *  wrote is left for the rewrite after the backfill (`reversion`), unless
    *  this write is that rewrite. Resolves "written", "skipped" or "deferred". */
-  async function writeOrigin(origin, listed, { reversion: rewrite = false } = {}) {
+  // A clock that yields a turn once `sliceMs` of work has run since the last.
+  const sliceClock = () => {
+    let until = performance.now() + sliceMs;
+    return async () => { if (performance.now() < until) return; await new Promise((r) => setImmediate(r)); until = performance.now() + sliceMs; };
+  };
+  /** sha(JSON.stringify([sellerKey, sellerName, rows.map(...)])), the text
+   *  hashed a row at a time with a yield when a slice is spent: the same
+   *  digest, never one call over a 5,000-row seller. */
+  async function listedHash(listed, rows, tick) {
+    const h = createHash("sha256");
+    h.update(`[${JSON.stringify(listed.sellerKey) ?? "null"},${JSON.stringify(listed.sellerName) ?? "null"},[`);
+    for (let i = 0; i < rows.length; i++) {
+      const x = rows[i];
+      h.update((i ? "," : "") + JSON.stringify([x.method, x.route, x.t, x.ours ? x.flat : null]));
+      await tick();
+    }
+    h.update("]]");
+    return h.digest("hex").slice(0, 32);
+  }
+  async function writeOrigin(origin, listedOrPromise, { reversion: rewrite = false } = {}) {
     const s = S();
+    const listed = await listedOrPromise;
     const rows = listed?.rows || [];
-    const hash = listed ? sha(JSON.stringify([listed.sellerKey, listed.sellerName, rows.map((x) => [x.method, x.route, x.t, x.ours ? x.flat : null])])) : null;
+    const tick = sliceClock();
+    const hash = listed ? await listedHash(listed, rows, tick) : null;
     let outcome = "written";
     await withStateTx(async (c) => {
       const prev = await c.query(`SELECT hash, seller_key, serve_version FROM ${s}.index_listing_origins WHERE origin = $1 FOR UPDATE`, [origin]);
@@ -279,22 +300,39 @@ export function createListingsStore({ rowsForOrigin, keyForOrigin = null, projec
       await c.query(`DELETE FROM ${s}.index_listings WHERE origin = $1`, [origin]);
       await c.query(`DELETE FROM ${s}.index_listing_bodies WHERE origin = $1`, [origin]);
       if (rows.length) {
-        const cols = { method: [], route: [], pos: [], ours: [], described: [], category: [], categoryServed: [], networks: [], hay: [], body: [] };
-        rows.forEach((x, i) => {
-          cols.method.push(x.method); cols.route.push(x.route); cols.pos.push(i); cols.ours.push(!!x.ours);
-          cols.described.push(!!x.flat.described); cols.category.push(String(x.flat.category || "").toLowerCase());
-          cols.categoryServed.push(String(x.flat.category || "other"));
-          cols.networks.push((x.flat.networks || []).map((n) => String(n).toLowerCase()).join("\n"));
-          cols.hay.push(hayOf(x.flat));
-          cols.body.push(JSON.stringify(x.ours ? { row: x.flat } : { t: x.t, sellerName: listed.sellerName }));
-        });
+        // The rows travel as two JSON texts, each built a row at a time with
+        // a yield once a slice is spent: as text[] parameters the driver
+        // escaped every element into array literals in one synchronous pass
+        // (tens of milliseconds for a 5,000-row seller's bodies).
+        // Each text is cleaned as the parameter cleaning cleaned a text[]
+        // element (src/state-db.js: NUL dropped, a lone surrogate read as
+        // U+FFFD), so the JSON carries no \u escape a json-to-text read
+        // refuses. A body is JSON already: its escapes are text here. Both
+        // parameters are sent as text and cast in SQL, so the parameter
+        // cleaning reads them as text (its JSON escape pass would walk the
+        // whole 16 MB of a large seller's bodies in one turn).
+        const wf = (v) => { const t = String(v ?? ""); return (t.indexOf("\u0000") === -1 ? t : t.replaceAll("\u0000", "")).toWellFormed(); };
+        const meta = [], bodies = [];
+        for (let i = 0; i < rows.length; i++) {
+          const x = rows[i];
+          meta.push(JSON.stringify({
+            m: wf(x.method), r: wf(x.route), o: !!x.ours, d: !!x.flat.described,
+            c: wf(String(x.flat.category || "").toLowerCase()), cs: wf(String(x.flat.category || "other")),
+            n: wf((x.flat.networks || []).map((n) => String(n).toLowerCase()).join("\n")), h: wf(hayOf(x.flat)),
+          }));
+          bodies.push(JSON.stringify(JSON.stringify(x.ours ? { row: x.flat } : { t: x.t, sellerName: listed.sellerName })));
+          await tick();
+        }
+        const metaText = `[${meta.join(",")}]`;
+        await tick();
+        const bodiesText = `[${bodies.join(",")}]`;
+        await tick();
         await c.query(`INSERT INTO ${s}.index_listings (origin, method, route, pos, ours, seller_key, described, category, category_served, networks, hay, seller_ord)
-          SELECT $1, u.method, u.route, u.pos, u.ours, $2, u.described, u.category, u.category_served, u.networks, u.hay, $3
-          FROM unnest($4::text[], $5::text[], $6::int[], $7::bool[], $8::bool[], $9::text[], $10::text[], $11::text[], $12::text[])
-            AS u(method, route, pos, ours, described, category, category_served, networks, hay)`,
-          [origin, listed.sellerKey, ord, cols.method, cols.route, cols.pos, cols.ours, cols.described, cols.category, cols.categoryServed, cols.networks, cols.hay]);
-        await c.query(`INSERT INTO ${s}.index_listing_bodies (origin, pos, body) SELECT $1, u.pos, u.body FROM unnest($2::int[], $3::text[]) AS u(pos, body)`,
-          [origin, cols.pos, cols.body]);
+          SELECT $1, u.m, u.r, (k - 1)::int, u.o, $2, u.d, u.c, u.cs, u.n, u.h, $3
+          FROM json_array_elements($4::text::json) WITH ORDINALITY AS e(v, k), json_to_record(e.v) AS u(m text, r text, o boolean, d boolean, c text, cs text, n text, h text)`,
+          [origin, listed.sellerKey, ord, metaText]);
+        await c.query(`INSERT INTO ${s}.index_listing_bodies (origin, pos, body) SELECT $1, (k - 1)::int, b FROM json_array_elements_text($2::text::json) WITH ORDINALITY AS e(b, k)`,
+          [origin, bodiesText]);
       }
       stats.writes++;
       if (rows.length) await rerank(listed.sellerKey, c);
@@ -314,7 +352,7 @@ export function createListingsStore({ rowsForOrigin, keyForOrigin = null, projec
     let rewritten = 0, failures = 0;
     let until = performance.now() + sliceMs;
     for (const { origin } of r.rows) {
-      const listed = rowsForOrigin(origin);
+      const listed = await rowsForOrigin(origin);
       if (listed) {
         try { if ((await writeOrigin(origin, listed, { reversion: true })) === "written") rewritten++; failures = 0; }
         catch (e) {

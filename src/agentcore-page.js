@@ -79,7 +79,7 @@ export function agentcorePage(baseUrl, catalog = {}, { tempo = tempoEnabled(), e
       ? `<p ${P}>To get the MPP challenges instead, send ${code(`${OFFER_REQUEST_HEADER}: mpp`)} with the request: the 402 then carries them as every other client gets them. ${tempoFunds}</p>${tempoConfig}`
       : `<p ${P}>The same 402 carries the MPP challenges. ${tempoFunds}</p>${tempoConfig}`;
 
-  const toolCards = tools.map((t) => `<a href="/tools/${esc(t.slug)}" style="display:block;border:1px solid var(--hairline);background:var(--card);padding:14px 16px;text-decoration:none;color:var(--ink);">
+  const toolCards = tools.map((t) => `<a href="/tools/${esc(t.slug)}" style="display:block;border:1px solid var(--hairline);background:var(--card);padding:14px 16px;text-decoration:none;color:var(--ink);border-radius:var(--radius);">
       <div style="display:flex;justify-content:space-between;gap:10px;align-items:baseline;"><span style="font-weight:700;font-size:var(--fs-base);">${esc(t.name || t.slug)}</span><span style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);">${esc(displayPrice(t.price))}</span></div>
       <div class="ml-meta" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin-top:4px;"><span>${esc(t.slug)}</span>${t.modelBacked ? "<span>model-backed</span>" : ""}</div>
     </a>`).join("\n");
@@ -95,7 +95,7 @@ export function agentcorePage(baseUrl, catalog = {}, { tempo = tempoEnabled(), e
   };
 
   const body = `
-  <div style="max-width:980px;margin:0 auto;padding:50px 30px 64px;">
+  <div class="ml-col ml-col-980">
     ${crumbs.nav}
     <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-4xl);line-height:1.02;margin:0 0 10px;">Agent402 with ${esc(AGENTCORE_NAME)}</h1>
     <p class="ml-mark-notice" style="color:var(--faint);font-size:var(--fs-xs);margin:0 0 18px;max-width:760px;">${esc(AWS_MARK_NOTICE)}</p>

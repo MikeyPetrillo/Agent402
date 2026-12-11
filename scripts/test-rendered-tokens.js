@@ -10,6 +10,9 @@
 //   size    the computed font-size of every element that shows text of its
 //           own is a --fs-* step resolved on :root, or the relative size the
 //           scale itself declares over a step (inline code's .88em)
+//   serif   text in the display serif computes to --fs-4xl or more (D-13)
+//   panel   text in --accent never sits on a dark panel ground (--panel,
+//           --obsidian-bg): there it is --accent-lit
 //   color   the computed color of that text, and every painted
 //           background-color, is the value of a color token. DESIGN.md allows
 //           an rgba() overlay and a color-mix() over a token: a color with
@@ -104,6 +107,11 @@ function audit() {
     // A gradient, a shadow or a border shorthand: each color inside it.
     for (const m of raw.matchAll(/#[0-9a-fA-F]{3,8}\b|rgba?\([^()]*\)/g)) { const c = spell(m[0]); if (c) palette.add(c); }
   }
+  // The serif's floor (--fs-4xl) and the accent and panel grounds, as resolved here.
+  const serifFloor = steps.get("--fs-4xl") || 48;
+  const tokenColor = (name) => { const raw = rootStyle.getPropertyValue(name).trim(); return raw ? spell(raw) : null; };
+  const accentColor = tokenColor("--accent");
+  const panelGrounds = new Set(["--panel", "--obsidian-bg"].map(tokenColor).filter(Boolean));
   probe.remove();
   const near = (a, b) => Math.abs(a - b) < 0.06;
   const onScale = (px) => stepPx.some((s) => near(s, px));
@@ -145,6 +153,8 @@ function audit() {
   };
   const problems = new Map();
   const note = (kind, value, el) => { const key = `${kind} ${value}`; const hit = problems.get(key); if (hit) hit.count++; else problems.set(key, { kind, value, count: 1, first: where(el) }); };
+  // The painted ground under an element: the nearest ancestor-or-self with an opaque background.
+  const groundOf = (el) => { for (let a = el; a && a !== document.documentElement; a = a.parentElement) { const bg = opaque(getComputedStyle(a).backgroundColor); if (bg) return bg; } return null; };
   let read = 0;
   for (const el of document.body.querySelectorAll("*")) {
     if (el.closest(SKIP)) continue;
@@ -155,8 +165,23 @@ function audit() {
       const px = parseFloat(cs.fontSize);
       if (!sizeOk(el, px)) note("size", `${Math.round(px * 100) / 100}px`, el);
       if (!colorOk(cs.color)) note("color", cs.color, el);
+      // DESIGN.md: the serif is for h1 at --fs-4xl and up only, at every width.
+      if (/^["']?Instrument Serif/i.test(cs.fontFamily) && px < serifFloor - 0.5) note("serif-size", `${Math.round(px)}px under --fs-4xl`, el);
+      // DESIGN.md: panels never borrow page tokens; accent text on a dark panel is --accent-lit.
+      if (accentColor && opaque(cs.color) === accentColor && panelGrounds.has(groundOf(el))) note("accent-on-panel", cs.color, el);
     }
     if (!colorOk(cs.backgroundColor)) note("background", cs.backgroundColor, el);
+  }
+  // One left edge: at a desktop width the page's h1 starts where the header's
+  // brand mark starts (the 1180px container and its gutter), except two
+  // templates of their own: the docs layout (its sidebar sits to the left, on
+  // /docs/* and /docs/webhooks) and a delivered report, whose h1 heads the
+  // report's own card (.report), one position on every report.
+  const h1 = document.querySelector("main h1");
+  const brand = document.querySelector(".mlc-brand");
+  if (h1 && brand && innerWidth >= 1200 && !h1.closest(".ml-docs-main, .ml-wh-grid, .report") && h1.getBoundingClientRect().width > 0) {
+    const dx = Math.round(h1.getBoundingClientRect().left - brand.getBoundingClientRect().left);
+    if (Math.abs(dx) > 2) note("left-edge", `h1 ${dx > 0 ? "+" : ""}${dx}px from the brand`, h1);
   }
   return { steps: stepPx.length, palette: palette.size, read, problems: [...problems.values()] };
 }
@@ -189,7 +214,7 @@ try {
         if (r.steps < 10 || r.palette < 20) { fail(`${path} @${width}: the token sets were not read from the stylesheet (${r.steps} steps, ${r.palette} colors)`); continue; }
         if (r.read < 10) { fail(`${path} @${width}: only ${r.read} text elements read`); continue; }
         pagesRead++; elements += r.read;
-        for (const p of r.problems) fail(`${path} @${width}: ${p.kind} ${p.value} is not a token value (${p.count} element${p.count === 1 ? "" : "s"}, first ${p.first})`);
+        for (const p of r.problems) fail(`${path} @${width}: ${p.kind} ${p.value} ${p.kind === "serif-size" ? "(the serif is for --fs-4xl and up)" : p.kind === "accent-on-panel" ? "(accent text on a dark panel: use --accent-lit)" : p.kind === "left-edge" ? "(an h1 starts at the container's left edge, under the brand)" : "is not a token value"} (${p.count} element${p.count === 1 ? "" : "s"}, first ${p.first})`);
       } catch (e) { fail(`${path} @${width}: ${String(e.message).split("\n")[0].slice(0, 160)}`); }
     }
     console.log(`@${width}: ${pagesRead} of ${PAGES.length} pages read, ${elements} text elements`);
@@ -200,12 +225,19 @@ try {
         const el = [...document.querySelectorAll("main h1, main p, h1, p")].find((x) => x.getBoundingClientRect().height > 0);
         if (!el) return null;
         el.style.fontSize = "13.5px"; el.style.color = "#123456"; el.style.backgroundColor = "#fedcba";
+        // A serif label under 4xl, and accent text on a panel: each must be reported.
+        const serif = document.createElement("p"); serif.textContent = "Serif control"; serif.style.cssText = "font-family:var(--font-display);font-size:var(--fs-3xl)"; document.body.appendChild(serif);
+        const panel = document.createElement("div"); panel.style.background = "var(--panel)"; const acc = document.createElement("p"); acc.textContent = "Accent control"; acc.style.color = "var(--accent)"; panel.appendChild(acc); document.body.appendChild(panel);
+        const mh = document.createElement("h1"); mh.textContent = "Edge control"; mh.style.cssText = "margin-left:40px;font-size:var(--fs-3xl)"; const mainEl = document.querySelector("main"); if (mainEl) mainEl.prepend(mh);
+        const lit = document.createElement("div"); lit.style.background = "var(--panel)"; const ok = document.createElement("p"); ok.textContent = "Lit control"; ok.style.color = "var(--accent-lit)"; lit.appendChild(ok); document.body.appendChild(lit);
         // eslint-disable-next-line no-new-func
-        return new Function(`return (${fn})()`)().problems.map((p) => `${p.kind} ${p.value}`);
+        return new Function(`return (${fn})()`)().problems.map((p) => `${p.kind} ${p.value} ${p.first}`);
       }, audit.toString());
       const seen = (control || []).join("; ");
       if (!control || !/size 13\.5px/.test(seen) || !/color rgb\(18, 52, 86\)/.test(seen) || !/background rgb\(254, 220, 186\)/.test(seen)) fail(`control @${width}: a literal size and literal colors set in the page were not reported (${seen || "nothing"})`);
-      else console.log(`ok - control @${width}: a literal size, color and background set in the page are each reported`);
+      else if (width >= 1200 && !/left-edge/.test(seen)) fail(`control @${width}: an h1 moved off the left edge was not reported (${seen})`);
+      else if (!/serif-size [^;]*Serif control/.test(seen) || !/accent-on-panel [^;]*Accent control/.test(seen) || /Lit control/.test(seen)) fail(`control @${width}: a small serif and accent text on a panel were not both reported, or --accent-lit on a panel was (${seen})`);
+      else console.log(`ok - control @${width}: a literal size, color and background, a small serif and accent text on a panel are each reported; --accent-lit on a panel is not`);
     } catch (e) { fail(`control @${width}: ${String(e.message).split("\n")[0].slice(0, 160)}`); }
     await ctx.close();
   }

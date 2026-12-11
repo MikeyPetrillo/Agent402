@@ -449,7 +449,16 @@ ok(/\?trial=1/.test(terms) && /\?trial=1/.test(privacy), "/terms and /privacy bo
   const WORDS = /\barbitration\b|\barbitrator|\bjury (?:trial|waiver)|\bclass arbitration/i;
   const walk = (d, out = []) => { for (const n of readdirSync(join(ROOT, d))) { if (n === "node_modules" || n === "generated") continue; const p = join(d, n); if (statSync(join(ROOT, p)).isDirectory()) walk(p, out); else if (/\.(js|mjs|md|json|txt|php|ya?ml)$/.test(n) && n !== "package-lock.json") out.push(p); } return out; };
   const files = [...["src", "wiki", "docs", "mcp", "client", "tollbooth", "adapters", "openclaw", "plugins", "skills", "facilitator", "services"].flatMap((d) => { try { return walk(d); } catch { return []; } }), "README.md", "llms-install.md"];
-  const hits = files.filter((p) => { try { return WORDS.test(readFileSync(join(ROOT, p), "utf8")); } catch { return false; } });
+  // policy-finder reads other sites' terms, and "arbitration" is one field it
+  // reports (a contract value): in those two files alone, that field's name as
+  // a quoted value, an object key and its keyword pattern are not read; any
+  // other wording there is read as everywhere else.
+  const FIELD_NAME = /(["'])arbitration\1|\barbitration(?=: \{)|\/\\barbitration\\b\/i/g;
+  const READS_OTHER_TERMS = new Set(["src/tools/policy-finder-kit.js", "src/tools/policy-finder-text.js"]);
+  const shipped = (p, text) => (READS_OTHER_TERMS.has(p.split("\\").join("/")) ? text.replace(FIELD_NAME, "") : text);
+  const hits = files.filter((p) => { try { return WORDS.test(shipped(p, readFileSync(join(ROOT, p), "utf8"))); } catch { return false; } });
+  ok(!WORDS.test(shipped("src/tools/policy-finder-text.js", 'arbitration: { kw: /\\barbitration\\b/i }, ["arbitration"]')) && WORDS.test(shipped("src/tools/policy-finder-text.js", "binding individual arbitration")) && WORDS.test(shipped("src/pages.js", '"arbitration"')),
+    "control: in policy-finder only the field's name is passed over; arbitration wording there, and the name anywhere else, is still found");
   ok(files.length > 500 && WORDS.test("binding individual arbitration") && WORDS.test("the right to a jury trial") && !WORDS.test("compare-and-swap arbitrates between processes") && !WORDS.test("personal injury"), `control: the sweep reads ${files.length} files and its pattern matches the clause that was removed`);
   ok(hits.length === 0, `no shipped file names arbitration or a jury waiver${hits.length ? ` (${hits.join(", ")})` : ""}`);
   ok(!WORDS.test(terms) && /decided by the state and federal courts located in North Carolina/.test(terms) && /To the extent the law allows, you and we each agree to bring claims only in an individual capacity/.test(terms), "/terms: disputes go to the North Carolina courts; the class waiver holds as far as the law allows");

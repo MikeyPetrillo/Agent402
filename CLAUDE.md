@@ -25,6 +25,9 @@ LLC: credit the entity, never a personal name.
 - `src/mcp-oauth.js`, `src/mcp-oauth-page.js`: connector sign-in (OAuth 2.1, off unless `MCP_OAUTH=on` and
   credits on sale): an app pays for tool calls from one credits key under a daily cap (`.claude/rules/mcp.md`).
 - `src/credits-jobs.js`: long tools paid from credits on the connector, as a job with a private link (`.claude/rules/mcp.md`).
+- `src/claude-directory.js`: the directory connector at `/mcp/claude` (signed in like `/mcp/credits`): a named allowlist of
+  cleared tools held to the connector directory's policy, its search and credits.balance; unlisted on /start and
+  /llms.txt (`.claude/rules/mcp.md`). `src/credits-description.js`: catalog text as a signed-in app reads it (no wallet pay wording).
 - `src/mcp-mpp.js`, `src/mcp-tasks.js`, `src/mcp-skills.js`, `src/mcp-x402.js`, `src/mcp-x402-routes.js`:
   connector payments, long calls as tasks, skill packs, the x402 MCP codec and the internal x402 twins of
   flagships (both wired to `/mcp` through `x402Loopback`, off in FREE_MODE; see `.claude/rules/mcp.md`).
@@ -91,6 +94,9 @@ LLC: credit the entity, never a personal name.
   `src/feature-flags.js` (runtime switches: a flag provider, then the variable, then the default).
 - `src/coin-alerts.js` (one signed POST when a coin's price crosses a level; a second store of
   `src/price-webhooks.js` with one shared price read; `.claude/rules/cdn.md`).
+- `src/policy-alerts.js` + `src/tools/policy-alert-kit.js` (`policy-alert`: a signed POST when a watched policy field
+  on a site changes, read daily for 30 days through policy-finder; a third store of `src/price-webhooks.js`;
+  `POLICY_ALERT_MAX`, `POLICY_ALERTS_FILE`; `.claude/rules/cdn.md`).
 - `src/returning-wallet.js` (a lower x402 EVM `exact` quote for the wallet a request names in
   `X-Agent402-Wallet` and proves in `X-Agent402-Wallet-Proof`, off unless `RETURNING_WALLET_PRICE=on`;
   an unproven hint is never read; the price is decided again from the payment's signer;
@@ -451,7 +457,8 @@ request, inside its 8-hour lifetime; a write carrying the session cookie needs S
   missing, bought or paged, and the log names it; an invalid route, an older or future crawl, a
   longer absence, or a failed or capped validator read leaves it missing. The repo variable
   `BAZAAR_PRESENCE_MAX_USD` caps one run's buy (default 2; more than 10 routes also refuses).
-  One issue opens on a route missing two checks in a row, or three unreadable checks in a row.
+  One issue opens on a route missing two checks in a row and absent 24 hours, or three unreadable checks in a row;
+  a buy step that fails is retried once on the next check that finds the route still missing.
 - `bazaar-mcp-listings.yml` buys the hosted connector's MCP tool listings (the fixed-price
   flagship tools the catalog serves: pdf.markdown, macro.series, weather.current, browser.render,
   memory.read; `scripts/lib/mcp-listings.js`) through the connector's x402 transport, once each:

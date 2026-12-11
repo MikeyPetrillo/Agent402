@@ -83,6 +83,10 @@ export async function makeApp(sessions, { slowMs = 150, onCharged = () => {}, on
   const served = [];
   let base = "";
   const hangups = [];
+  // Every session call whose buyer left before the first byte, counted when
+  // the server sees the close (with a verdict or without one), so a suite
+  // waits for the close itself rather than a fixed pause.
+  const earlyCloses = [];
   const decide = (req) => {
     const verdict = hangup(req);
     if (verdict) hangups.push({ req, decision: sessions.mppSessionHungUp(req, verdict), again: () => sessions.mppSessionHungUp(req, verdict) });
@@ -98,6 +102,7 @@ export async function makeApp(sessions, { slowMs = 150, onCharged = () => {}, on
         if (res.writableFinished || res.headersSent) return;
         closedEarly = true;
         req.__a402ClientGoneAt = Date.now();
+        if (sessions.mppSessionCallOf(req)) earlyCloses.push(req);
       });
       const realEnd = res.end;
       res.end = function rigHangupAwareEnd(...args) {
@@ -119,7 +124,9 @@ export async function makeApp(sessions, { slowMs = 150, onCharged = () => {}, on
   if (hangupAt !== "end") {
     app.use((req, res, next) => {
       res.on("close", () => {
-        if (res.headersSent || !sessions.mppSessionCallOf(req) || typeof hangup !== "function") return;
+        if (res.headersSent || !sessions.mppSessionCallOf(req)) return;
+        earlyCloses.push(req);
+        if (typeof hangup !== "function") return;
         decide(req);
       });
       next();
@@ -141,14 +148,16 @@ export async function makeApp(sessions, { slowMs = 150, onCharged = () => {}, on
   app.get("/api/stored", (req, res) => { served.push(req.path); res.setHeader("X-Idempotent-Replay", "true"); res.json({ ok: true, stored: true }); });
   app.post("/api/echo", (req, res) => { served.push(req.path); res.json({ echo: req.body }); });
   app.get("/api/fail", (req, res) => { served.push(req.path); res.status(500).json({ error: "boom" }); });
-  app.get("/api/slow", (req, res) => { served.push(req.path); setTimeout(() => res.json({ ok: true }), slowMs); });
+  // `slowEnds`: each /api/slow route that has ended its answer (sent or not).
+  const slowEnds = [];
+  app.get("/api/slow", (req, res) => { served.push(req.path); setTimeout(() => { res.json({ ok: true }); slowEnds.push(req); }, slowMs); });
   // A 200 whose headers and first bytes go out at once and whose end comes
   // `slowMs` later: a buyer can leave mid-answer.
   app.get("/api/partial", (req, res) => { served.push(req.path); res.status(200).setHeader("Content-Type", "text/plain"); res.write("part one\n"); setTimeout(() => { if (!res.destroyed) res.end("part two\n"); }, slowMs); });
   app.get("/api/slowfail", (req, res) => { served.push(req.path); setTimeout(() => res.status(500).json({ error: "boom" }), slowMs); });
   const server = await new Promise((r) => { const s = app.listen(0, "127.0.0.1", () => r(s)); });
   base = `http://127.0.0.1:${server.address().port}`;
-  return { base, served, hangups, mounted: { appender: Boolean(appender), gate: Boolean(gate) }, close: () => new Promise((r) => { server.closeAllConnections?.(); server.close(() => r()); }) };
+  return { base, served, hangups, earlyCloses, slowEnds, hangupAt, mounted: { appender: Boolean(appender), gate: Boolean(gate) }, close: () => new Promise((r) => { server.closeAllConnections?.(); server.close(() => r()); }) };
 }
 
 export { createFakeTempo };

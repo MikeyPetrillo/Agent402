@@ -40,6 +40,7 @@ import { createBlockClock, rpcHeaderReader } from "./block-clock.js";
 import { LEADERBOARD_REFRESH_MS } from "./refresh-cadence.js";
 import { scheduleBoardRefresh, SLOT_PEER_FRESH_MS, windDownUnlessAborted } from "./board-refresh-slots.js";
 import { registerMemoryStore } from "./memory-stores.js";
+import { runHeavy, heavyCheckpoint } from "./heavy-turns.js";
 // The board's window is a span of TIME (24h by default, 7d in production),
 // and the scan finds the block where it starts by BLOCK TIMESTAMP
 // (src/block-clock.js). It used to be a block count at an assumed 2 s per Base
@@ -1244,6 +1245,9 @@ export async function runLeaderboard(overrides = {}) {
       wallets, start, latest, chunkBlocks: opts.chunkBlocks, walletChunk: opts.walletChunk, pad,
       readLogs: async (from, to, chunk) => {
         if (cut()) throw cutError();
+        // A yield point: a persist, an export or another scan waiting gets the turn (src/heavy-turns.js).
+        await heavyCheckpoint({ signal });
+        if (cut()) throw cutError();
         const part = await rpcCall(opts.rpcs, "eth_getLogs", [{ fromBlock: "0x" + from.toString(16), toBlock: "0x" + to.toString(16), address: chain.token, topics: [TRANSFER, null, chunk] }]);
         // A kept range must be a real answer: anything but an array is a failed read.
         if (!Array.isArray(part)) throw new Error("eth_getLogs answered without a log list");
@@ -1264,6 +1268,8 @@ export async function runLeaderboard(overrides = {}) {
     for (const [from, to] of blockChunks) {
       for (const [chunkIdx, chunk] of walletChunks.entries()) {
         try {
+          if (cut()) throw cutError();
+          await heavyCheckpoint({ signal });
           if (cut()) throw cutError();
           const part = await rpcCall(opts.rpcs, "eth_getLogs", [{
             fromBlock: "0x" + from.toString(16),
@@ -1789,7 +1795,9 @@ export function leaderboardLogCacheStatus() {
 
 // Under a lease (see src/state-db.js): the old and the new container of a
 // deploy never scan at once, so the seller-funding cursors advance once.
-const refreshOnceLeased = leased("leaderboard-refresh", { ttlMs: 30 * 60_000, failOpen: true }, refreshOnceUnleased);
+// The scan takes its turn among the heavy runs (src/heavy-turns.js) and gives
+// way before each log range while another kind waits.
+const refreshOnceLeased = leased("leaderboard-refresh", { ttlMs: 30 * 60_000, failOpen: true }, (...args) => runHeavy("base-board", () => refreshOnceUnleased(...args)));
 // The container that does not hold the lease skips the scan, and used to keep
 // its boot snapshot for good: router evidence then differed by container. A
 // skipped tick adopts the snapshot the other container saved, when newer.

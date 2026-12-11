@@ -106,7 +106,7 @@ ok(text.includes("/api/index?seller=<your host>"), "the per-seller dispatch verd
   const spans = [...meta.matchAll(/<span>([^<]*)<\/span>/g)].map((m) => m[1]);
   ok(spans.slice(0, ROUTE_ORDER.length).join("|") === ROUTE_ORDER.map((o) => o.short).join("|"), `the router meta row is ROUTE_ORDER, in order (${ROUTE_ORDER.map((o) => o.short).join(" > ")})`);
 }
-ok(text.includes("Settled Base USDC volume shows up on the public on-chain leaderboard"), "the leaderboard claim is scoped to Base USDC (src/leaderboard.js)");
+ok(text.includes("Settled Base USDC volume shows on the public on-chain leaderboard"), "the leaderboard claim is scoped to Base USDC (src/leaderboard.js)");
 ok(!/Gas is sponsored by the facilitator on EVM chains/.test(text) && text.includes("x402 exact scheme on EVM chains"), "the gas claim is scoped to the x402 exact scheme");
 ok(!/Coinbase/.test(text), "no third-party company name in the copy");
 ok(!/never off the roster|on the next pass/.test(text), "listing and registration timing say what the crawler does");
@@ -222,6 +222,16 @@ ok(!html.includes("—"), "no em dashes anywhere in the page copy");
 }
 
 function FAQ_TEXT_OF(h) { const i = h.indexOf("What is the settlement floor"); return i < 0 ? "" : h.slice(i, i + 1500); }
+
+// The retry answer matches the buyer: any resend carries the same signed
+// payment (src/x402-buyer.js resends the same credential on an unreadable
+// answer, payment-identifier or not), never a second one.
+{
+  const ld = JSON.parse(html.split('<script type="application/ld+json">').slice(1).map((b) => b.slice(0, b.indexOf("</script>"))).find((b) => b.includes("FAQPage")) || "{}");
+  const nodes = (ld["@graph"] || [ld]).flatMap((n) => n.mainEntity || []);
+  const a = nodes.find((q) => /charged twice/.test(q.name))?.acceptedAnswer?.text || "";
+  ok(/never signs a second payment/.test(a) && /any resend carries the same signed payment/.test(a) && /settles at most once/.test(a) && !/only when your 402 declares/.test(a), `the /sell retry answer says a resend carries the same payment, never a second one ("${a.slice(0, 120)}")`);
+}
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

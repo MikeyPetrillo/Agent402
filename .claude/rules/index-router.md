@@ -139,7 +139,15 @@ Loaded when an index, discovery, router or buyer file is read.
   discovery's ticks sit half a crawl interval after the crawl's; every tick still runs once, and a tick
   that lands while its own run waits is that run. A run holds the turn at most its lease length
   (`TURN_MAX_MS`: crawl 60 minutes, discovery 20), so one that never settles cannot stop the other kind
-  (`scripts/test-index-work-turns.js`, a fake clock).
+  (`scripts/test-index-work-turns.js`, a fake clock). The crawl's persist and the decide export
+  (`/__internal/decide/tools.ndjson`), the Solana and Base board scans and the discovery walk take turns
+  in-process (`src/heavy-turns.js`): first come, first served, the turn taken in the same turn the wait
+  ends; the long runs give way at yield points (`heavyCheckpoint`: before each payTo, log range, registry
+  page, every 2,000 export rows) and take the turn back after; a persist waits up to 5 minutes, then goes
+  on; an export waits up to a minute, then answers 503 with Retry-After (the decide service retries soon);
+  a scan or the walk waits up to 10 minutes, then goes on (`scripts/test-heavy-turns.js`). The export streams only the rows
+  changed since the cursor its reader sends (`?since=`), and the whole index without a known cursor or
+  once a day (`scripts/test-decide-export-changes.js`).
 - **Persist only what changed:** with the state database and no cache file to write through, a persist
   rebuilds and hashes only the origins marked since their row was written (`persistDirty`): a store
   through `IndexCache.set` marks the origin, and so does `enrichLiveQuotes` after its last write (its
@@ -147,7 +155,14 @@ Loaded when an index, discovery, router or buyer file is read.
   (the persist deletes rows the cache no longer holds). A save that fails gives back every mark it took (an origin whose row it was to delete included); one that finishes keeps marked each origin whose row it did not record. A
   new path that writes a stored entry's persisted field in place calls `markIndexDirty(origin)`
   (`scripts/test-index-persist-changed-pg.js`: the table equals what a full persist leaves).
-  `PERSIST_ONLY_CHANGED=off` rebuilds every origin as before. The upsert sends a batch's bodies as one
+  `PERSIST_ONLY_CHANGED=off` rebuilds every origin as before. A warm start that read the whole table
+  holds each folded origin at its row's hash and clears its fold's mark, so the boot's first persist
+  rebuilds only what changed since (`bootAllPending`). A store that moves only `fetchedAt` (the same
+  row list, every other field the same value; `stampOnlyStore`) marks no rebuild, no directory rewrite, no
+  row-text sharing and no serve prewarm: the persist writes the stamp alone (`writeIndexStamps`, an UPDATE
+  guarded by the row hash this container holds; the row hash becomes a `!`-led stamp hash, which orders
+  below any line hash at one revision), and a row another writer changed is written in full at once
+  (`scripts/test-index-stamp-only-pg.js`; `INDEX_STAMP_ONLY=off` stores as before). The upsert sends a batch's bodies as one
   JSON array text (`jsonb_array_elements`), not a `jsonb[]`, whose literal the driver escapes at about
   ten bytes allocated per byte written.
 - **Repeated row texts held once:** after a store, `IndexCache.set` queues the stored rows so each one's

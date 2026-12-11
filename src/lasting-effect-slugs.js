@@ -17,6 +17,8 @@ const LASTING_EFFECT_SLUGS = new Set([
   "price-webhook",
   // An alert that is kept and later delivered to (src/coin-alerts.js).
   "coin-alert",
+  // A policy alert that is kept, read daily and delivered to (src/policy-alerts.js).
+  "policy-alert",
   // A browser session stays open after the answer, and a step's click or
   // submit acts on the remote site (src/tools/browser-session.js).
   "browser-session",

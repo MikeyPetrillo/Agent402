@@ -72,7 +72,7 @@ export function decidePage(baseUrl, catalog) {
 .dc-hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:34px;align-items:start}
 .dc-steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
 .dc-depths{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
-.dc-card{background:var(--card);border:1px solid var(--hairline);padding:20px 22px}
+.dc-card{background:var(--card);border:1px solid var(--hairline);padding:20px 22px;border-radius:var(--radius);}
 .dc-card h3{font-size:var(--fs-lg);font-weight:600;margin:0 0 8px;color:var(--ink)}
 .dc-card p{font-size:var(--fs-md);line-height:1.55;color:var(--muted);margin:0}
 .dc-num{font-family:var(--font-mono);font-size:var(--fs-xs);letter-spacing:.14em;text-transform:uppercase;color:var(--accent);margin-bottom:10px}
@@ -123,13 +123,13 @@ ${sec(`<h2 class="dc-h2">How it decides.</h2><p class="dc-lede">A plan is only u
   <div class="dc-steps">${steps.map(([n, h, t]) => `<div class="dc-card"><div class="dc-num">${esc(n)}</div><h3>${esc(h)}</h3><p>${esc(t)}</p></div>`).join("")}</div>`)}
 ${sec(`<h2 class="dc-h2">Three depths.</h2><p class="dc-lede">Priced by how much of the plan you want. Each decision's fee returns as a ${c.credit.percentOfFee}% credit, valid ${c.credit.ttlHours} hours, toward running it.</p>
   <div class="dc-depths">${depths.map(([d, pr, t]) => `<div class="dc-card"><div class="dc-num">depth "${esc(d)}"</div><div class="dc-price">${usd(pr)}</div><p>${esc(t)}</p></div>`).join("")}</div>`)}
-${sec(`<div style="background:var(--panel);border:1px solid var(--hairline);padding:40px;">
+${sec(`<div style="background:var(--panel);border:1px solid var(--hairline);padding:40px;border-radius:var(--radius);">
   <h2 class="dc-h2" style="color:var(--on-panel);">How a plan is priced.</h2>
   <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--on-panel-muted);margin:0 0 14px;max-width:760px;">Our tools and every outside seller's are scored on the same five signals with the same weights, and the formula has no term for who sells a tool. The model that judges fit sees the same bounded description for every tool, and every tool in a plan carries <code>firstParty</code>, so the source is disclosed.</p>
   <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--on-panel-muted);margin:0;max-width:760px;">What we charge is on the page: the decision fee by depth, our tools at list price when a plan runs through us, and outside tools at the seller's price plus a disclosed ${c.resaleMarginPct}% markup. Reliability counts what we observe, one observation per payer per day, and reports through <code>/api/decide/feedback</code> can move a tool only within a bounded range.</p>
 </div>`)}
 ${sec(`<div id="connect"><h2 class="dc-h2">Connect.</h2><p class="dc-lede">Three routes, the same on every surface.</p>
-  <div style="border:1px solid var(--hairline);background:var(--card);font-family:var(--font-mono);font-size:var(--fs-sm);">
+  <div style="border:1px solid var(--hairline);background:var(--card);font-family:var(--font-mono);font-size:var(--fs-sm);border-radius:var(--radius);">
     <div style="display:grid;grid-template-columns:70px 1fr auto;gap:14px;padding:12px 18px;border-bottom:1px solid var(--hairline);"><span style="color:var(--accent);font-weight:700;">POST</span><span>/api/decide</span><span style="color:var(--faint);">MCP: decide.plan · ${usd(p.quick)}-${usd(p.full)}</span></div>
     <div style="display:grid;grid-template-columns:70px 1fr auto;gap:14px;padding:12px 18px;border-bottom:1px solid var(--hairline);"><span style="color:var(--accent);font-weight:700;">POST</span><span>/api/decide/execute</span><span style="color:var(--faint);">MCP: decide.execute · plan budget less credit</span></div>
     <div style="display:grid;grid-template-columns:70px 1fr auto;gap:14px;padding:12px 18px;"><span style="color:var(--accent);font-weight:700;">POST</span><span>/api/decide/feedback</span><span style="color:var(--faint);">MCP: decide.feedback · free</span></div>

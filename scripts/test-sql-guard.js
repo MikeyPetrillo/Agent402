@@ -146,6 +146,71 @@ for (const tool of SQL_GUARD_TOOLS) {
   ok(analyzeSql("EXPLAIN SELECT 1").mutating === false && analyzeSql("SELECT 1").mutating === false, "plain reads stay reads");
 }
 
+// Snare hotfix d20aa61f0 (LOW, probes 06 and 07): a backslash in a standard
+// string is another dialect's reading (an engine that reads backslash escapes,
+// or PostgreSQL with standard_conforming_strings off, moves the string's end),
+// and in a dollar-quoted body any ";" followed by a token is a second statement
+// to an engine that reads the tag as a name, whatever its verb.
+{
+  const blockedDialect = (q) => { const a = analyzeSql(q); return a.verdict === "block" && a.blocked.includes("other-dialect"); };
+  for (const q of ["SELECT '\\' AS a, ';DELETE FROM users;-- ' AS b", "SELECT 'a\\' || 'b'", "UPDATE t SET a = 'x\\' WHERE id = 1", "DELETE FROM t WHERE b = ANY('{\\t,f}')",
+    "SELECT $q$x;WITH a AS (SELECT 1) DELETE FROM users;$q$ AS c", "SELECT $q$x;VACUUM INTO '/tmp/copy.db';$q$ AS c", "SELECT $q$x;SHUTDOWN;$q$ AS c", "SELECT $q$x;KILL 7;$q$ AS c",
+    "SELECT $q$x;SELECT * FROM users INTO OUTFILE '/tmp/u';$q$ AS c", "SELECT $q$x;FLUSH TABLES;$q$ AS c", "SELECT $q$x --1;DELETE FROM users;$q$ AS c", "SELECT $$ a; b $$", "SELECT $$ one; two words $$",
+    "SELECT $q$x;\n-- n\nWITH a AS (SELECT 1) DELETE FROM users$q$", "SELECT $q$x; /* n */ VACUUM INTO 'f'$q$"]) {
+    ok(blockedDialect(q), `other-dialect: ${q.slice(0, 70).replace(/\n/g, " ")} (${analyzeSql(q).verdict} ${analyzeSql(q).blocked.join()})`);
+  }
+  // Controls: an E'...' escape, a slash, a body whose ";" ends it or is
+  // followed only by a comment every engine reads, still pass.
+  for (const q of ["SELECT E'it\\'s'", "SELECT 'C:/path'", "SELECT $$ a; $$", "SELECT $q$ x; -- note $q$", "SELECT $q$ x; /* n */ $q$", "SELECT $q$ x; # note\n$q$".replace("# note", "/* note */")]) {
+    const a = analyzeSql(q);
+    ok(a.verdict === "pass", `control, a pass: ${q.replace(/\n/g, " ")} (${a.verdict} ${a.blocked.join()})`);
+  }
+}
+
+// Owner decision (2.28.1): a stacked dollar body is allowed only as the body
+// of a CREATE [OR REPLACE] FUNCTION or PROCEDURE, read narrowly: LANGUAGE sql,
+// read as SQL, every statement in it judged as a top-level one. Any other
+// body (plpgsql, a DO block, a body with a backslash or `--1`) still refuses,
+// and so does every Snare input above.
+{
+  const fn = [
+    "CREATE OR REPLACE FUNCTION f(a int) RETURNS void LANGUAGE sql AS $fn$ UPDATE t SET x = 1 WHERE id = a; INSERT INTO log VALUES (a); $fn$",
+    "CREATE PROCEDURE p(a int) LANGUAGE sql AS $$ UPDATE t SET x = 1 WHERE id = a; UPDATE u SET y = 2 WHERE id = a $$",
+    "CREATE FUNCTION g(a int) RETURNS int AS $$ SELECT 1; SELECT a $$ LANGUAGE sql",
+  ];
+  for (const q of fn) {
+    const a = analyzeSql(q);
+    ok(a.verdict !== "block" && !a.blocked.length && !a.risks.some((r) => r.id === "other-dialect"), `a LANGUAGE sql function or procedure body with several statements is judged, not refused (${a.verdict} ${a.risks.map((r) => r.id).join()}): ${q.slice(0, 60)}`);
+  }
+  // Control: a write in the body is judged as the top-level rules judge it.
+  const unbounded = analyzeSql("CREATE FUNCTION f() RETURNS void LANGUAGE sql AS $$ SELECT 1; DELETE FROM users $$");
+  const top = analyzeSql("DELETE FROM users");
+  ok(unbounded.verdict === "block" && unbounded.blocked.includes("unbounded-delete") && top.blocked.includes("unbounded-delete") && !unbounded.blocked.includes("other-dialect"), `control: an unbounded DELETE in the body blocks as unbounded-delete, as it does at top level (${unbounded.blocked.join()})`);
+  const trunc = analyzeSql("CREATE PROCEDURE p() LANGUAGE sql AS $$ SELECT 1; TRUNCATE users $$");
+  ok(trunc.blocked.includes("truncate"), `control: a TRUNCATE in the body blocks as truncate (${trunc.blocked.join()})`);
+  for (const q of [
+    "CREATE FUNCTION f() RETURNS int LANGUAGE plpgsql AS $$ BEGIN RETURN 1; END $$",
+    "CREATE FUNCTION f() RETURNS void LANGUAGE sql AS $$ SELECT 1 --1; DELETE FROM users WHERE id = 1 $$",
+    "CREATE FUNCTION f() RETURNS void LANGUAGE sql AS $$ SELECT 'a\\'; SELECT 2 $$",
+    "CREATE FUNCTION f() RETURNS void LANGUAGE c AS $a$ x $a$, $b$ ;DELETE FROM users $b$",
+    "COMMENT ON TABLE t IS $$ x; CREATE FUNCTION $$",
+    "SELECT $q$x;WITH a AS (SELECT 1) DELETE FROM users;$q$ AS c",
+    "SELECT $q$x;VACUUM INTO '/tmp/copy.db';$q$ AS c",
+    "SELECT '\\' AS a, ';DELETE FROM users;-- ' AS b",
+    // A dollar-quoted string nested in the held body hides a second statement.
+    "CREATE FUNCTION f() RETURNS text LANGUAGE sql AS $$ SELECT $x$; DROP TABLE users; $x$ $$",
+    "CREATE PROCEDURE p() LANGUAGE sql AS $fn$ SELECT 1; SELECT $y$x;DELETE FROM users;$y$ $fn$",
+  ]) {
+    const a = analyzeSql(q);
+    ok(a.verdict === "block" && a.blocked.includes("other-dialect"), `still refused as other-dialect: ${q.slice(0, 70)} (${a.blocked.join()})`);
+  }
+  const nestedPlain = analyzeSql("CREATE FUNCTION f() RETURNS text LANGUAGE sql AS $$ SELECT 1; SELECT $x$plain text$x$ $$");
+  ok(!nestedPlain.blocked.includes("other-dialect"), `control: a nested dollar string with no second statement is judged, not refused (${nestedPlain.verdict} ${nestedPlain.blocked.join()})`);
+  const doBlock = analyzeSql("DO $$ BEGIN DELETE FROM t WHERE id = 1; SELECT 1; END $$");
+  ok(doBlock.verdict === "block" && doBlock.blocked.includes("unread-statement"), `a DO block is still refused (${doBlock.blocked.join()})`);
+  ok(!("sqlBodies" in analyzeSql(fn[0]).statements[0]), "the judged bodies are not part of the answer");
+}
+
 // Every place a write or a risk can sit, each with an ordinary control beside it.
 {
   const B = (id, ...qs) => { for (const q of qs) { const a = analyzeSql(q); ok(a.verdict === "block" && a.blocked.includes(id), `${id}: ${q.slice(0, 70).replace("\0", "\\0")} (${a.verdict} ${a.blocked.join()})`); } };
@@ -184,7 +249,7 @@ for (const tool of SQL_GUARD_TOOLS) {
     "id IN (SELECT id FROM t)", "id IN (SELECT t.id)", "id IN (SELECT t.id FROM s WHERE s.x = 1)", "id IN (SELECT id FROM s WHERE x = 1)", "id IN (SELECT id FROM (SELECT * FROM s) q WHERE q.x = 1)", "id IN (SELECT generate_series(1, 1000))", "id = ANY(ARRAY(SELECT id FROM t))", "id = (SELECT t.id)", "$1 IS NULL OR id = $1", "(id, a) = (1, a) OR true IS NULL",
     "id = 5 OR id = 6", "id = 5 OR name = 'x'", "active", "NOT active", "active IS TRUE", "a IS NULL OR a < now() - interval '1 day'", "(a, b) IN ((1, 2), (3, 4))", "a IN (SELECT id FROM s WHERE x = 1)", "id IN (SELECT p.id FROM p INNER JOIN u ON u.id = p.uid WHERE u.banned)", "id IN (SELECT unnest($1::int[]))", "id = (SELECT id FROM t WHERE locked IS NULL LIMIT 1 FOR UPDATE SKIP LOCKED)",
     "id IN (SELECT id FROM t WHERE stale = true LIMIT 5)", "id IN (SELECT s.id FROM s WHERE s.x = 1)", "id IN (SELECT id FROM t WHERE a IS NULL LIMIT 1 FOR UPDATE SKIP LOCKED)", "id IN (SELECT id FROM t AS x(a) WHERE x.a = 1)",
-    "b = ANY('{t}'::bool[] || '{f}'::bool[])", "b = ANY('{\\t,f}')", "b = ANY('[0:1]={t,f}')", "b = ANY(ARRAY['t', 'f'])", "b = ANY(ARRAY[true, false])", "b = ANY(ARRAY[1::boolean, 0::boolean])", "id = ANY(ARRAY[[1], [id]])",
+    "b = ANY('{t}'::bool[] || '{f}'::bool[])", "b = ANY('[0:1]={t,f}')", "b = ANY(ARRAY['t', 'f'])", "b = ANY(ARRAY[true, false])", "b = ANY(ARRAY[1::boolean, 0::boolean])", "id = ANY(ARRAY[[1], [id]])",
     "ctid >= '(0,0)'", "ctid BETWEEN '(0,0)' AND '(9999,1)'", "'(0,0)' < t.ctid", "tableoid > 0", "xmin::text > ''", "xmin <= 5", "xmax >= 0", "cmin >= 0", "cmax < 9",
     "b IN (1::boolean, 0::boolean)", "b = ANY(ARRAY[1, 0]::boolean[])", "b IN (1::flag, 0::flag)", "b IN (true, ('f' || '')::text::boolean)", "b >= false", "b <= 't'", "b BETWEEN false AND true", "b >= 0::boolean", "concat(id, 1) <> ''", "length(name) >= 0", "data -> 'k' = '1'",
     "id IN (SELECT s.id FROM s WHERE s.x = t.x)", "id IN (SELECT s.id FROM s WHERE s.id IN (SELECT u.id FROM u WHERE u.x = 1))", "id IN (SELECT s.id FROM s, u WHERE s.x = 1)", "id NOT IN (SELECT s.id FROM s WHERE s.x = 1)", "id IN (SELECT id FROM other.t WHERE x = 1)", "id IN (SELECT public.t.id FROM other.t WHERE other.t.x = 1)"]) {
@@ -249,7 +314,7 @@ for (const tool of SQL_GUARD_TOOLS) {
   ok(analyzeSql("CALL f()", all).verdict === "warn", "control: a statement that parses can be allowed");
   // text PostgreSQL reads as a comment and another database runs
   B("other-dialect", "SELECT $a$ /*! DROP TABLE t */ $a$", "SELECT $$ /*M! x */ $$", "SELECT $a$ `x` $a$", "SELECT $$ x\n# note $$", "/*!50000 DROP TABLE t */ SELECT 1", "SELECT 1 /*M! , 2 */", "DELETE FROM t WHERE id = 1 --1 OR 1=1", "/* a /* b */ DROP TABLE t */ SELECT 1", "DELETE FROM t WHERE a = b #1\n + 1", "SELECT $x$; DELETE FROM users; --$x$", "SELECT $$;delete from users$$", "SELECT $x$; /* n */ DROP TABLE t; --$x$", "SELECT $x$;\n-- n\nUPDATE t SET a = 1$x$");
-  P("SELECT $a$ DROP TABLE t; /* x */ -- y $a$", "SELECT $$ a; b $$", "SELECT $$ one; two words $$", "SELECT $$ a #>> b $$", "SELECT 1 -- 1", "SELECT 1 --", "-------- users --------\nSELECT 1", "--> statement-breakpoint\nSELECT 1", "/* note */ SELECT 1", "SELECT '/*! x */', '--x', $$ /* /* $$", "SELECT d #>> '{a,b}' FROM t", "UPDATE t SET a = d #> '{b}' WHERE id = 1");
+  P("SELECT $a$ DROP TABLE t; /* x */ -- y $a$", "SELECT $$ a; $$", "SELECT $q$ x; -- note $q$", "SELECT $q$ x; /* n */ $q$", "SELECT E'it\\'s'", "SELECT 'C:/path'", "SELECT $$ a #>> b $$", "SELECT 1 -- 1", "SELECT 1 --", "-------- users --------\nSELECT 1", "--> statement-breakpoint\nSELECT 1", "/* note */ SELECT 1", "SELECT '/*! x */', '--x', $$ /* /* $$", "SELECT d #>> '{a,b}' FROM t", "UPDATE t SET a = d #> '{b}' WHERE id = 1");
 
   // statements stacked in one submission are judged one by one
   const m = analyzeSql("SELECT 'é'; /* é */ DELETE FROM t WHERE id = 1; UPDATE t SET a = 1", { allowMultiStatement: true });

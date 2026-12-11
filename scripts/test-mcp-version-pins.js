@@ -2,10 +2,12 @@
 // version in mcp/package.json: the package's own AGENT402_MCP_VERSION and
 // every `agent402-mcp@x.y.z` pin in the shipped trees, docs and pages.
 // Changelog history is a record and is not read.
+import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { AGENT402_MCP_VERSION } from "../mcp/output-schemas.js";
+import { AGENT402_MCP_VERSION as SITE_MCP_VERSION } from "../src/mcp-flagship.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -18,6 +20,21 @@ for (const f of files) {
   let s; try { s = readFileSync(root + f, "utf8"); } catch { continue; }
   for (const m of s.matchAll(/agent402-mcp@(\d+\.\d+\.\d+)/g)) if (m[1] !== version) stale.push(`${f}: ${m[0]}`);
 }
+// The site keeps its own copy of the constant (src/mcp-flagship.js: the
+// production image carries mcp/package.json, not mcp/output-schemas.js), and
+// every install line a page prints reads it. It and any other
+// `AGENT402_MCP_VERSION = "x.y.z"` literal in a tracked file name the package's version.
+ok(SITE_MCP_VERSION === version, `src/mcp-flagship.js AGENT402_MCP_VERSION (${SITE_MCP_VERSION}) matches mcp/package.json (${version})`);
+const CONST_RE = /AGENT402_MCP_VERSION\s*=\s*["'`](\d+\.\d+\.\d+)["'`]/g;
+ok([..."export const AGENT402_MCP_VERSION = \"0.0.1\";".matchAll(CONST_RE)].length === 1, "control: a version constant literal is matched");
+const constants = [];
+for (const f of files) {
+  let s; try { s = readFileSync(root + f, "utf8"); } catch { continue; }
+  for (const m of s.matchAll(CONST_RE)) constants.push({ f, v: m[1] });
+}
+ok(constants.some((c) => c.f === "src/mcp-flagship.js") && constants.some((c) => c.f === "mcp/output-schemas.js"), `the constant scan reads both copies (${constants.map((c) => c.f).join(", ")})`);
+const staleConst = constants.filter((c) => c.v !== version).map((c) => `${c.f}: ${c.v}`);
+ok(staleConst.length === 0, `every AGENT402_MCP_VERSION literal names ${version}${staleConst.length ? `; stale: ${staleConst.join(", ")}` : ""}`);
 ok(stale.length === 0, `every agent402-mcp install pin names ${version}${stale.length ? `; stale: ${stale.slice(0, 5).join(", ")}` : ""}`);
 // An install line with no pin at all is not seen by the scan above: in the
 // markdown trees and every JSON config (the repo's own .mcp.json among them)

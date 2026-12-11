@@ -63,6 +63,7 @@ import { sellablePacks } from "./credits.js";
 import { normEmail, validEmail, sameOriginWrite, readCookie, ACCOUNT_PATH, ACCOUNT_COOKIE } from "./credits-account.js";
 import { consentPage, consentErrorPage, OAUTH_CONSENT_PATH } from "./mcp-oauth-page.js";
 import { START_APPS_PATH } from "./next-step-copy.js";
+import { CLAUDE_DIRECTORY_PATH } from "./claude-directory.js";
 
 export const ACCESS_PREFIX = "a402m_";
 export const REFRESH_PREFIX = "a402r_";
@@ -258,7 +259,9 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
   // until then.
   const emailMacOf = (e) => (own && e ? mac("grant-email", String(e)) : null);
   const grantOwnedBy = (g, e) => Boolean(g && e) && ((typeof g.emailMac === "string" && g.emailMac === emailMacOf(e)) || (typeof g.email === "string" && g.email === e));
-  const resources = new Set([`${baseUrl}/mcp`, `${baseUrl}${AUTH_MCP_PATH}`]);
+  // The directory connector (/mcp/claude, src/claude-directory.js) is signed in
+  // the same way, under the same scope and token rules: its own resource.
+  const resources = new Set([`${baseUrl}/mcp`, `${baseUrl}${AUTH_MCP_PATH}`, `${baseUrl}${CLAUDE_DIRECTORY_PATH}`]);
   // The plain-names listing (/mcp?tool_names=underscore, src/mcp-flagship.js)
   // is the same connector: a host that registered that URL names it as the
   // resource, read as the URL without the query.
@@ -394,7 +397,12 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
   const accessCache = new Map();
   const forgetGrant = (gid) => { for (const [k, v] of accessCache) if (v.grant.id === gid) accessCache.delete(k); };
 
-  function grantView(g, id) { return { id, keyId: g.keyId, capUsd: g.capUsd, clientId: g.clientId, scope: g.scope }; }
+  function grantView(g, id) { return { id, keyId: g.keyId, capUsd: g.capUsd, clientId: g.clientId, scope: g.scope, resource: g.resource ?? null }; }
+  // A token is accepted only on the resource its grant names: /mcp and
+  // /mcp/credits are one connector (one resource group), the directory
+  // connector (/mcp/claude) another. A grant that names no resource (its
+  // client sent none) belongs to the connector at /mcp.
+  const resourceGroupOf = (r) => (r === `${baseUrl}${CLAUDE_DIRECTORY_PATH}` || r === CLAUDE_DIRECTORY_PATH ? "directory" : "connector");
 
   function issueTokens(b, gid, fam) {
     const t = now();
@@ -415,7 +423,13 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
   }
 
   /** The grant behind a presented access token: { grant } or { invalid: true }; null when no token of ours is presented. */
-  async function resolveBearer(req) {
+  async function resolveBearer(req, path = "/mcp") {
+    const found = await resolveBearerAnywhere(req);
+    if (!found?.grant) return found;
+    if (resourceGroupOf(found.grant.resource) !== resourceGroupOf(path)) return { invalid: true, wrongResource: true };
+    return found;
+  }
+  async function resolveBearerAnywhere(req) {
     const tok = bearerShape(req.headers?.authorization);
     if (tok === null) return null;
     // A failed lookup is counted per client address. Every failed lookup is
@@ -564,7 +578,7 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
   function mount(app, { express, clientIp }) {
     // Switches set, private table missing: the sign-in's own routes answer a
     // generic 503 (nothing names what is missing); /mcp itself is untouched.
-    const OWN = /^\/(oauth\/|\.well-known\/oauth-|mcp\/credits(\/|$))/;
+    const OWN = /^\/(oauth\/|\.well-known\/oauth-|mcp\/(credits|claude)(\/|$))/;
     app.use((req, res, next) => {
       if (!OWN.test(req.path) || !waiting()) return next();
       res.set("Cache-Control", "no-store").set("Retry-After", "300");
@@ -609,6 +623,7 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
     app.get("/.well-known/oauth-protected-resource", prm(`${baseUrl}/mcp`));
     app.get("/.well-known/oauth-protected-resource/mcp", prm(`${baseUrl}/mcp`));
     app.get(`/.well-known/oauth-protected-resource${AUTH_MCP_PATH}`, prm(`${baseUrl}${AUTH_MCP_PATH}`));
+    app.get(`/.well-known/oauth-protected-resource${CLAUDE_DIRECTORY_PATH}`, prm(`${baseUrl}${CLAUDE_DIRECTORY_PATH}`));
     app.get("/.well-known/oauth-authorization-server", (req, res, next) => {
       if (!enabled()) return next();
       cors(res).set("Cache-Control", "public, max-age=300").json({
@@ -1034,16 +1049,19 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
     // ---- /mcp: a token of ours pays from credits; /mcp/credits asks for one ----
     app.post("/mcp", async (req, res, next) => {
       if (!enabled()) return next();
-      const r = await resolveBearer(req);
+      const r = await resolveBearer(req, "/mcp");
       if (!r) return next();
       if (r.unavailable) return noStore(res).status(503).json({ jsonrpc: "2.0", error: { code: -32000, message: "Sign-in is unavailable right now; retry shortly. Nothing was charged." }, id: req.body?.id ?? null });
       if (r.invalid) return unauthorized(res, "/mcp", true, Boolean(r.slowed));
       req.mcpCreditsGrant = r.grant;
       next();
     });
-    app.all(AUTH_MCP_PATH, async (req, res, next) => {
+    // The directory connector (CLAUDE_DIRECTORY_PATH) asks for a token the
+    // same way; its own mount (src/mcp-http.js, profile.directory) answers the
+    // signed-in call there, so its request is not rewritten to /mcp.
+    for (const [mcpPath, rewrite] of [[AUTH_MCP_PATH, true], [CLAUDE_DIRECTORY_PATH, false]]) app.all(mcpPath, async (req, res, next) => {
       if (!enabled()) return next();
-      const rest = req.url.slice(AUTH_MCP_PATH.length);
+      const rest = req.url.slice(mcpPath.length);
       // A person who opens the connector address in a browser (a GET with an
       // HTML Accept, no token, no MCP session) is sent to the steps that add
       // it, as /mcp sends one to its setup page; a client keeps the 401.
@@ -1051,12 +1069,12 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
         return noStore(res).redirect(302, START_APPS_PATH);
       }
       if (req.method !== "OPTIONS") {
-        const r = await resolveBearer(req);
-        if (!r || r.invalid) return unauthorized(res, AUTH_MCP_PATH, Boolean(r?.invalid), Boolean(r?.slowed));
+        const r = await resolveBearer(req, mcpPath);
+        if (!r || r.invalid) return unauthorized(res, mcpPath, Boolean(r?.invalid), Boolean(r?.slowed));
         if (r.unavailable) return noStore(res).status(503).json({ jsonrpc: "2.0", error: { code: -32000, message: "Sign-in is unavailable right now; retry shortly. Nothing was charged." }, id: req.body?.id ?? null });
         req.mcpCreditsGrant = r.grant;
       }
-      req.url = `/mcp${rest}`;
+      if (rewrite) req.url = `/mcp${rest}`;
       next();
     });
 

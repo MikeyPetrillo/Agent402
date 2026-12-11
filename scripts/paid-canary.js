@@ -947,6 +947,7 @@ function noteRail(key, ok, detail) {
   railStatus.push({ key, ok, detail: detail ? String(detail).slice(0, 300) : undefined });
 }
 
+
 // Did a Stellar payment land AFTER we answered?
 //
 // Stellar closes a ledger roughly every 5s, and the facilitator returns
@@ -1299,6 +1300,17 @@ async function main() {
       else if (out.kind === "ok") { console.log(`\nOK    lightning  ${LIGHTNING_LEG_PATH}  → ${out.detail}`); noteRail("lightning", true); }
       else if (out.kind === "page") railFail("lightning", out.detail);
       else { noteRail("lightning", false, out.detail); console.warn(`\nWARN  lightning leg: ${out.detail}`); }
+      // The same job's x402 lnbtc and L402 legs (same wallet, same route),
+      // each recorded under its own key; a leg the line does not carry (a
+      // result from before they ran) records nothing, as a skip does.
+      for (const leg of [{ key: "lightning-lnbtc", wire: "lnbtc" }, { key: "lightning-l402", wire: "l402" }]) {
+        const r = out.legs?.[leg.wire];
+        if (!r || typeof r.kind !== "string") continue;
+        if (r.kind === "skip") console.log(`\nSKIP  ${leg.key}  ${LIGHTNING_LEG_PATH}  (skipped: ${r.detail})`);
+        else if (r.kind === "ok") { console.log(`\nOK    ${leg.key}  ${LIGHTNING_LEG_PATH}  → ${r.detail}`); noteRail(leg.key, true); }
+        else if (r.kind === "page") railFail(leg.key, r.detail);
+        else { noteRail(leg.key, false, r.detail); console.warn(`\nWARN  ${leg.key} leg: ${r.detail}`); }
+      }
     } catch (e) {
       noteRail("lightning", false, `errored: ${errText(e)}`);
       console.warn(`\nWARN  lightning leg errored: ${errText(e)}`);

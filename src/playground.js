@@ -65,7 +65,11 @@ export function playgroundPage(baseUrl, catalog, { variant = false, slug = null 
   // other tool's form is fetched when it is picked (PLAYGROUND_TOOL_PATH),
   // so the page no longer carries every schema in the catalog.
   const index = playgroundIndex(catalog);
-  const opening = (slug && playgroundToolEntry(catalog, String(slug)))
+  const asked = slug ? playgroundToolEntry(catalog, String(slug)) : null;
+  // A ?slug= no tool carries opens the default tool, and the page says so
+  // (escaped) instead of silently swapping the tool the link asked for.
+  const unknownSlug = slug && !asked ? String(slug) : null;
+  const opening = asked
     || playgroundToolEntry(catalog, DEFAULT_SLUG)
     || (index[0] ? playgroundToolEntry(catalog, index[0].slug) : null);
   const toolsPayload = { index, tool: opening, toolPath: PLAYGROUND_TOOL_PATH };
@@ -79,14 +83,17 @@ export function playgroundPage(baseUrl, catalog, { variant = false, slug = null 
   .pg-left{flex:0 0 60%;min-width:0}
   .pg-right{flex:1;min-width:0}
   @media(max-width:760px){.pg-wrap{flex-direction:column}.pg-left,.pg-right{flex:none;width:100%}}
-  .pg-search{width:100%;padding:10px 14px;border:1px solid var(--control);background:var(--card);color:var(--ink);font-size:var(--fs-base);outline:none;font-family:var(--font-body)}
+  .pg-label{display:block;font-size:var(--fs-sm);font-weight:500;color:var(--ink);margin:0 0 6px}
+  .pg-note{margin:0 0 14px;padding:12px 14px;border:1px solid var(--hairline);border-left:3px solid var(--warn);border-radius:var(--radius);background:var(--card);font-size:var(--fs-base);line-height:1.55;color:var(--ink)}
+  .pg-note a{color:var(--accent)}
+  .pg-search{width:100%;padding:10px 14px;border:1px solid var(--control);border-radius:var(--radius);background:var(--card);color:var(--ink);font-size:var(--fs-base);outline:none;font-family:var(--font-body)}
   .pg-search:focus{border-color:var(--accent)}
   .pg-search::placeholder{color:var(--faint)}
-  .pg-select{width:100%;margin-top:10px;padding:10px 14px;border:1px solid var(--control);background:var(--card);color:var(--ink);font-size:var(--fs-base);outline:none;font-family:var(--font-body);cursor:pointer}
+  .pg-select{width:100%;margin-top:10px;padding:10px 14px;border:1px solid var(--control);border-radius:var(--radius);background:var(--card);color:var(--ink);font-size:var(--fs-base);outline:none;font-family:var(--font-body);cursor:pointer}
   .pg-select:focus{border-color:var(--accent)}
   .pg-select optgroup{color:var(--faint);font-style:normal}
   .pg-select option{color:var(--ink);background:var(--card)}
-  .pg-info{margin-top:16px;padding:14px 16px;border:1px solid var(--hairline);background:var(--card)}
+  .pg-info{margin-top:16px;padding:14px 16px;border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);}
   .pg-info .tool-name{font-size:var(--fs-lg);font-weight:700}
   .pg-info .tool-desc{color:var(--muted);font-size:var(--fs-md);margin-top:4px}
   .pg-info .tool-meta{margin-top:8px;font-size:var(--fs-sm);color:var(--faint);font-family:var(--font-mono)}
@@ -94,21 +101,19 @@ export function playgroundPage(baseUrl, catalog, { variant = false, slug = null 
   .pg-fields{margin-top:14px}
   .pg-field{margin-bottom:10px}
   .pg-field label{display:block;font-size:var(--fs-md);color:var(--faint);margin-bottom:3px;font-family:var(--font-mono)}
-  .pg-field input[type="text"],.pg-field input[type="number"]{width:100%;padding:8px 12px;border:1px solid var(--control);background:var(--paper);color:var(--ink);font-size:var(--fs-md);font-family:var(--font-mono);outline:none}
+  .pg-field input[type="text"],.pg-field input[type="number"]{width:100%;padding:8px 12px;border:1px solid var(--control);border-radius:var(--radius);background:var(--paper);color:var(--ink);font-size:var(--fs-md);font-family:var(--font-mono);outline:none}
   .pg-field input:focus{border-color:var(--accent)}
   .pg-field .chk-wrap{display:flex;align-items:center;gap:8px}
   .pg-field input[type="checkbox"]{accent-color:var(--accent);width:16px;height:16px}
-  .pg-btn{margin-top:14px;padding:10px 22px;border:none;font-size:var(--fs-base);font-family:var(--font-mono);font-weight:700;cursor:pointer;transition:opacity var(--dur-fast)}
-  .pg-btn.run{background:var(--panel);color:var(--on-panel)}
-  .pg-btn.run:hover{opacity:.85}
-  .pg-btn.run:disabled{opacity:.5;cursor:not-allowed}
+  .pg-run{margin-top:14px}
+  .pg-run:disabled{opacity:.5;cursor:not-allowed}
   .pg-paid{margin:16px 0 0;font-size:var(--fs-base);line-height:1.55;color:var(--muted)}
   .pg-paid a{color:var(--accent);white-space:nowrap}
   .pg-status{margin-top:10px;font-size:var(--fs-md);color:var(--faint);font-family:var(--font-mono)}
   .pg-status.err{color:var(--bad)}
   .pg-status .spin{display:inline-block;width:14px;height:14px;border:2px solid var(--faint);border-top-color:var(--accent);border-radius:50%;animation:spin var(--dur-spin) linear infinite;vertical-align:middle;margin-right:6px}
   @keyframes spin{to{transform:rotate(360deg)}}
-  .pg-result{padding:16px;border:1px solid var(--hairline);background:var(--card);min-height:300px;position:sticky;top:80px}
+  .pg-result{padding:16px;border:1px solid var(--hairline);background:var(--card);min-height:300px;position:sticky;top:80px;border-radius:var(--radius);}
   .pg-result .placeholder{color:var(--faint);font-size:var(--fs-md);text-align:center;padding-top:100px}
   .pg-result pre{white-space:pre-wrap;word-break:break-word;font-family:var(--font-mono);font-size:var(--fs-sm);line-height:1.55;max-height:70vh;overflow:auto}
   .pg-result .timing{font-size:var(--fs-sm);color:var(--faint);margin-bottom:10px;font-family:var(--font-mono)}
@@ -132,7 +137,9 @@ export function playgroundPage(baseUrl, catalog, { variant = false, slug = null 
 <section>
 <div class="pg-wrap" data-base="${esc(baseUrl)}"${creditsSalesEnabled() ? ' data-credits="1"' : ""}>
   <div class="pg-left">
-    <input class="pg-search" id="pgSearch" type="text" placeholder="Search tools..." aria-label="Search tools" autocomplete="off">
+${unknownSlug ? `    <p class="pg-note" role="status">No tool is named <code>${esc(unknownSlug)}</code>. The playground opened on ${esc(opening ? opening.name : "its default tool")}; pick another below or <a href="/tools">browse every tool</a>.</p>
+` : ""}    <label class="pg-label" for="pgSearch">Search the free tools</label>
+    <input class="pg-search" id="pgSearch" type="text" placeholder="e.g. hash" autocomplete="off">
     <select class="pg-select" id="pgSelect" aria-label="Tool to try"><option value="">Loading tools...</option></select>
     <div id="pgForm"></div>
   </div>

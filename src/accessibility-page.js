@@ -27,10 +27,10 @@ export function accessibilityPage(baseUrl) {
 .ac-body a{color:var(--accent);text-decoration:none}
 .ac-body a:hover{text-decoration:underline}
 .ac-body b{color:var(--ink);font-weight:600}
-@media(max-width:600px){.ac-h1{font-size:var(--fs-3xl) !important}}
+@media(max-width:600px){.ac-h1{font-family:var(--font-body);font-weight:800;letter-spacing:-.02em;font-size:var(--fs-3xl) !important}}
 `;
   const body = `
-<div class="ac-wrap">
+<div class="ac-wrap ml-col">
 <section>
 <div class="ac-eyebrow">$ GET /accessibility</div>
 <h1 class="ac-h1">Accessibility statement</h1>
@@ -47,6 +47,7 @@ alone, magnification or high contrast. The standard we aim at is the
   <li><b>Text contrast:</b> the visible text on the served pages is measured in a real browser against the background it sits on, in the light and dark themes, at phone and desktop widths.</li>
   <li><b>Keyboard and focus:</b> a skip link is the first focusable element and lands on the main content, and every focusable control shows a visible focus ring with enough contrast against its background.</li>
   <li><b>Structure:</b> each page has one main landmark, and its headings run in order without skipped levels.</li>
+  <li><b>Automated rules:</b> the main pages are checked in a real browser with the axe rule set for WCAG 2.2 AA, at desktop width in the light theme and at phone width in the dark theme.</li>
   <li><b>Themes and motion:</b> pages follow the system light or dark setting, and animation is reduced when the system asks for reduced motion.</li>
 </ul>
 <p>These checks run on every change before it ships. Automated checks cannot find every barrier, so we also read
