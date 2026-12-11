@@ -274,14 +274,17 @@ function checkControlsAndFocus() {
   // Cards: a surface drawn as a card (--card ground, 1px --hairline border) has
   // the 4px radius (DESIGN.md "card"); table parts keep their square edges.
   {
-    const TABLEISH = /\b(table|thead|tbody|tr|td|th|input|select|textarea|option|code)\b|-(row|cell|tr|td|th)\b/;
-    const isCard = (d) => /background:\s*var\(--(card|panel|card-zebra)\)/.test(d) && /border:\s*1px solid var\(--(hairline|panel-rule)\)/.test(d) && !/radius/.test(d);
+    // A grid row drawn as a bordered box (.mlr-row) is a card; real table parts and code are not.
+    const TABLEISH = /\b(table|thead|tbody|tr|td|th|input|select|textarea|option|code)\b|-(cell|tr|td|th)\b/;
+    const isCard = (d) => /background:\s*var\(--(card|panel|card-zebra|paper)\)/.test(d) && /border:\s*1(\.5)?px solid var\(--(hairline|panel-rule)\)/.test(d) && !/radius/.test(d);
     const squareCards = (rel, src) => {
       const out = [];
       for (const m of src.matchAll(/([.#\w][^{}\n`<>"]{0,80})\{([^{}]*)\}/g)) if (isCard(m[2]) && !TABLEISH.test(m[1])) out.push(`${rel}: ${m[1].trim().slice(0, 40)}`);
-      for (const m of src.matchAll(/<([a-zA-Z0-9]+)\b[^<>]*?\sstyle="([^"]*)"/g)) if (isCard(m[2]) && !TABLEISH.test(m[1])) out.push(`${rel}: <${m[1]} style>`);
+      // A style attribute may carry a template expression with quotes inside (${dark ? "..." : "..."}).
+      for (const m of src.matchAll(/<([a-zA-Z0-9]+)\b[^<>]*?\sstyle="((?:[^"$]|\$(?!\{)|\$\{[^}]*\})*)"/g)) if (isCard(m[2]) && !TABLEISH.test(m[1])) out.push(`${rel}: <${m[1]} style>`);
       return out;
     };
+    ok(squareCards("x", `.mlr-row{display:grid;border:1px solid var(--hairline);background:var(--card)}`).length === 1 && squareCards("x", `<div style="border:1px solid var(--hairline);\${dark ? "background:var(--panel);" : "background:var(--card);"}padding:14px">`).length === 1 && squareCards("x", `<div style="margin:0;border:1px solid var(--hairline);background:var(--paper)">`).length === 1 && squareCards("x", `.f{border:1.5px solid var(--hairline);background:var(--card)}`).length === 1, "the square-card check reads a bordered grid row, a style holding a template expression, a --paper card and a 1.5px rule");
     ok(squareCards("x", `.c{background:var(--card);border:1px solid var(--hairline)}`).length === 1 && squareCards("x", `.c{background:var(--card);border:1px solid var(--hairline);border-radius:var(--radius)}`).length === 0 && squareCards("x", `<td style="background:var(--card);border:1px solid var(--hairline)">`).length === 0, "the square-card check catches a card with no radius, passes one with it, and leaves a table cell alone");
     const found = [];
     for (const f of srcFiles()) if (f.endsWith(".js") && !EXEMPT_FILES[`src/${f}`] && !LITERAL_FILES[`src/${f}`]) found.push(...squareCards(`src/${f}`, readFileSync(new URL(`src/${f}`, ROOT), "utf8")));

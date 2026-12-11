@@ -33,7 +33,7 @@ import { ALGORAND_MAINNET_CAIP2 } from "./avm-network.js";
 // CSS vars, same light/dark theme). The `.ml-roster-compact` hook is kept on the
 // row so the existing mobile media query still collapses the grid.
 const ROSTER_CSS = `
-.mlr-row{display:grid;grid-template-columns:1fr auto auto auto;gap:14px;align-items:center;padding:9px 14px;border:1px solid var(--hairline);background:var(--card);color:var(--ink);text-decoration:none}
+.mlr-row{display:grid;grid-template-columns:1fr auto auto auto;gap:14px;align-items:center;padding:9px 14px;border:1px solid var(--hairline);background:var(--card);color:var(--ink);text-decoration:none;border-radius:var(--radius);}
 .mlr-row.sel{border:2px solid var(--accent)}
 .mlr-name{font-weight:700;font-size:var(--fs-md)}
 .mlr-row>*{min-width:0}
