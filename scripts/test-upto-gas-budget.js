@@ -40,7 +40,35 @@ ok(B.sponsoredApprovalOf({ extensions: { [KEY]: { info: SIGNED_2612 } } }) === K
 // The route's own declaration copied onto a payment (an x402 client echoes
 // the 402's extensions) carries no signed field: it asks for nothing.
 const copied = S.gasSponsoringDeclarations([KEY, "erc20ApprovalGasSponsoring"]);
-ok(B.sponsoredApprovalOf({ extensions: copied }) === null && B.sponsoredApprovalOf({ extensions: { [KEY]: { info: {} } } }) === null && B.sponsoredApprovalOf({ extensions: { [KEY]: { info: { ...SIGNED_2612, signature: "" } } } }) === null && B.sponsoredApprovalOf({ extensions: { erc20ApprovalGasSponsoring: { info: { from: SIGNED_2612.from } } } }) === null, "a copied declaration, an empty info or a missing signed field asks for nothing");
+ok(B.sponsoredApprovalOf({ extensions: copied }) === null && B.sponsoredApprovalOf({ extensions: { [KEY]: { info: {} } } }) === null && B.sponsoredApprovalOf({ extensions: { [KEY]: { info: { description: "x", version: "1", nonce: null } } } }) === null && B.sponsoredApprovalOf({ extensions: { erc20ApprovalGasSponsoring: { info: { from: SIGNED_2612.from } } } }) === null, "a copied declaration, an empty info or signed fields that are all null or absent ask for nothing");
+// Any signed field given (not null) asks, whatever its type or how few are
+// given: the facilitator reads these fields by truthiness and coerces an
+// array, so a field this server cannot read never reads as "asks for nothing".
+{
+  const asks = (k, info) => B.sponsoredApprovalOf({ extensions: { [k]: { info } } }) === k;
+  const odd = [["0"], [], {}, 0, 1, true, ""];
+  ok(odd.every((v) => asks(KEY, { ...SIGNED_2612, nonce: v })) && odd.every((v) => asks(KEY, { signature: v })) && asks(KEY, { ...SIGNED_2612, signature: "" }), "eip2612GasSponsoring: a signed field of any type (an array, an object, a number, an empty string), or one field alone, asks");
+  ok(odd.every((v) => asks("erc20ApprovalGasSponsoring", { signedTransaction: v })), "erc20ApprovalGasSponsoring: a signedTransaction of any type asks");
+  const bad = (k, info) => B.sponsoredApprovalMalformed({ extensions: { [k]: { info } } });
+  ok([["0"], [], {}, 0, 1, true].every((v) => bad(KEY, { ...SIGNED_2612, nonce: v }) && bad(KEY, { ...SIGNED_2612, amount: v }) && bad("erc20ApprovalGasSponsoring", { signedTransaction: v })), "a signed field that is not a string is malformed, on either key");
+  ok(!bad(KEY, SIGNED_2612) && !bad(KEY, { ...SIGNED_2612, nonce: null }) && !bad("erc20ApprovalGasSponsoring", { from: SIGNED_2612.from, signedTransaction: "0x02f8" }) && !bad(KEY, { description: "x", version: 1 }), "control: string signed fields, a null one and a non-signed field are not malformed");
+  // The verify check refuses a malformed approval before verification, on
+  // either key and whether or not the key is declared; the string control
+  // with the key declared passes.
+  const budget = B.createUptoGasBudget({ max: () => 5, store: createMemoryLimits(), local: createMemoryLimits() });
+  const reqs = { scheme: "upto" };
+  for (const declared of [[], [KEY, "erc20ApprovalGasSponsoring"]]) {
+    const check = B.uptoGasVerifyCheck({ budget, declared: () => declared });
+    const r1 = await check({ paymentPayload: { extensions: { [KEY]: { info: { ...SIGNED_2612, nonce: ["0"] } } } }, requirements: reqs });
+    const r2 = await check({ paymentPayload: { extensions: { erc20ApprovalGasSponsoring: { info: { signedTransaction: ["0x02f8"] } } } }, requirements: reqs });
+    ok(r1?.abort && r1.reason === B.UPTO_GAS_MALFORMED && r2?.abort && r2.reason === B.UPTO_GAS_MALFORMED && /Nothing was charged/.test(r1.message), `an array-typed signed field is refused before verification, uncharged (declared: ${declared.length ? "both keys" : "none"}; ${r1?.reason}, ${r2?.reason})`);
+  }
+  const ctrl = await B.uptoGasVerifyCheck({ budget, declared: () => [KEY] })({ paymentPayload: { extensions: { [KEY]: { info: SIGNED_2612 } } }, requirements: reqs });
+  const undeclared = await B.uptoGasVerifyCheck({ budget, declared: () => [] })({ paymentPayload: { extensions: { [KEY]: { info: { nonce: ["0"].join("") } } } }, requirements: reqs });
+  ok(ctrl === undefined && undeclared?.reason === B.UPTO_GAS_NOT_OFFERED, `control: a string approval with the key declared passes; one string field alone with the key off is not offered (${undeclared?.reason})`);
+  const place = await B.uptoGasPlaceCheck({ budget, responseOnce: () => {} })({ result: { isValid: true, payer: SIGNED_2612.from }, paymentPayload: { extensions: { [KEY]: { info: { ...SIGNED_2612, deadline: 9999999999 } } } }, requirements: reqs });
+  ok(place?.reason === B.UPTO_GAS_MALFORMED && budget.state().held === 0, "the place check refuses a malformed approval too, and holds no place");
+}
 ok(B.sponsoredApprovalOf({ extensions: { bazaar: {} } }) === null && B.sponsoredApprovalOf({}) === null && B.sponsoredApprovalOf(null) === null, "control: no sponsoring key asks for nothing");
 ok(B.sponsoredApprovalId({ payload: { a: 1 } }, "0xAA") === B.sponsoredApprovalId({ payload: { a: 1 } }, "0xaa") && B.sponsoredApprovalId({ payload: { a: 1 } }, "0xaa") !== B.sponsoredApprovalId({ payload: { a: 1 } }, "0xbb"), "a place is keyed to the verified payer");
 

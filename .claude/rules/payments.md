@@ -824,9 +824,11 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   not declared at boot is never added (its bytes were not fitted) (`createGasSponsoringRefresher`). Sponsorship moves the one-time Permit2
   approval's gas to the facilitator; the settled amount is still the meter's, capped at the quote
   (`src/upto-gas-sponsoring.js`, `scripts/test-upto-gas-sponsoring.js`). A payment asks for
-  sponsorship only when a sponsoring key's `info` carries the signed approval (the 2612 permit's
-  from, asset, spender, amount, nonce, deadline and signature; or `signedTransaction`); a copied
-  route declaration asks for nothing. One that asks is refused before x402 verification, uncharged,
+  sponsorship when a sponsoring key's `info` carries any field of the signed approval (the 2612
+  permit's from, asset, spender, amount, nonce, deadline and signature; or `signedTransaction`)
+  with a value other than null, and one whose signed field is not a string is refused uncharged
+  (`gas_sponsoring_malformed`: the facilitator coerces such a field); a copied route declaration
+  asks for nothing. One that asks is refused before x402 verification, uncharged,
   unless it pays on the upto scheme, the key is declared now and the day reads open (no place taken
   there); after a verification that passed it holds one place of `X402_UPTO_GAS_SPONSOR_DAILY_MAX`
   (default 50, rolling 24 h, shared store plus this process's copy), keyed to the verified payer,
