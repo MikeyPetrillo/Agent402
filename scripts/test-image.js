@@ -889,5 +889,21 @@ const hex = (n) => (n >>> 0).toString(16).padStart(8, "0");
   ok(got?.stuck?.code === 503 && /timed out \(>150ms\)/.test(got.stuck.msg || "") && got.stuck.ms < 30_000, `a job stuck after it started is still ended at its own deadline (${JSON.stringify(got?.stuck) ?? r.stderr.slice(-300)})`);
 }
 
+// A narrow picture asked for a wide width: the derived side stops at MAX_DIM,
+// and an output over the source cap is refused before any bitmap is made.
+{
+  const { MAX_DIM, FREE_MAX_SRC_PIXELS } = await import("../src/tools/image-ops.js");
+  const tall = new Jimp({ width: 8, height: 400, color: 0x00ff00ff });
+  const tallB64 = (await tall.getBuffer(JimpMime.png)).toString("base64");
+  const resize = IMAGE_TOOLS.find((t) => t.slug === "image-resize");
+  const held = await Jimp.read((await resize.handler({ image: tallB64, width: 1000 })).__binary);
+  ok(held.width === 1000 && held.height === MAX_DIM, `a derived height past MAX_DIM is held to it (${held.width}x${held.height})`);
+  let e = null; try { await resize.handler({ image: tallB64, width: MAX_DIM }); } catch (x) { e = x; }
+  ok(e?.statusCode === 422 && /over 16,000,000 pixels/.test(e.message) && MAX_DIM * MAX_DIM > FREE_MAX_SRC_PIXELS, `an output over the source cap is refused before any bitmap is made (${e?.statusCode} ${String(e?.message).slice(0, 90)})`);
+  const ok2 = await resize.handler({ image: tallB64, width: 40 });
+  const back = await Jimp.read(ok2.__binary);
+  ok(back.width === 40 && back.height === 2000, `control: a derived height under the caps keeps the aspect ratio (${back.width}x${back.height})`);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
