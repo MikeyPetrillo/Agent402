@@ -65,6 +65,8 @@
   .seg { display: inline-flex; padding: 3px; gap: 2px; border: 1px solid var(--hairline); border-radius: 999px; background: var(--card); }
   .seg button { font: 12px var(--mono); padding: 6px 14px; border-radius: 999px; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
   .seg button[aria-pressed="true"] { background: var(--accent); color: #0B0C0E; }
+  .board-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .board-head .label { margin: 0; }
   .segs { display: flex; gap: 10px; flex-wrap: wrap; }
   .legend { display: flex; gap: 16px; font: 11px var(--mono); color: var(--t-dim); }
   .legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 0; }
@@ -160,7 +162,7 @@
   </div>
 
   <section class="board">
-    <p class="label" id="board-title">Top sellers · last hour</p>
+    <div class="board-head"><p class="label" id="board-title">Top sellers · last hour</p><div class="seg" role="group" aria-label="Rank by"><button data-rank="usd" aria-pressed="true">By $</button><button data-rank="calls" aria-pressed="false">By calls</button></div></div>
     <div class="cards" id="cards"></div>
   </section>
 </main>
