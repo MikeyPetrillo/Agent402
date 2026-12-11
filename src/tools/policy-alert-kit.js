@@ -7,7 +7,7 @@
 // each at most ALERT_MAX_PAGES pages), so a longer life, a closer check or
 // more pages means setting the price again.
 import { makePriceWebhookHandler } from "./price-webhook-kit.js";
-import { policyAlerts, POLICY_ALERT_SLUG, POLICY_ALERT_CANCEL_PATH, EVENT_POLICY_CHANGED, POLICY_ALERT_DAYS, CHECK_EVERY_MS, ALERT_MAX_PAGES, ALERT_DEFAULT_PAGES } from "../policy-alerts.js";
+import { policyAlerts, POLICY_ALERT_SLUG, POLICY_ALERT_CANCEL_PATH, EVENT_POLICY_CHANGED, POLICY_ALERT_DAYS, CHECK_EVERY_MS, ALERT_MAX_PAGES, ALERT_DEFAULT_PAGES, POLICY_ALERT_SITE_MAX_CHARS } from "../policy-alerts.js";
 import { SIGNATURE_HEADER, SIGNATURE_SCHEME, RETRY_DELAYS_MS, MAX_URL_CHARS, maxPerRegistrant } from "../price-webhooks.js";
 import { PACKS } from "./policy-finder-text.js";
 
@@ -34,7 +34,7 @@ export const POLICY_ALERT_TOOLS = [
       input: { site: "https://agent402.tools/terms", topics: ["refunds", "terms"], url: "https://example.com/" },
       inputSchema: {
         properties: {
-          site: { type: "string", maxLength: 2048, description: "Any page of the site whose policies to watch" },
+          site: { type: "string", maxLength: POLICY_ALERT_SITE_MAX_CHARS, description: "Any page of the site whose policies to watch" },
           topics: { description: `A pack (${Object.keys(PACKS).join(", ")}) or a list of topic words, as policy-finder takes them; default the common fields`, oneOf: [{ type: "string" }, { type: "array", items: { type: "string" }, maxItems: 20 }] },
           maxPages: { type: "integer", minimum: 1, maximum: ALERT_MAX_PAGES, description: `Pages one check reads at most (default ${ALERT_DEFAULT_PAGES})` },
           url: { type: "string", maxLength: MAX_URL_CHARS, description: "The https URL that receives the signed POST. No credentials in the URL; it must resolve to a public address." },

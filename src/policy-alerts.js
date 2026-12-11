@@ -44,11 +44,17 @@ const envInt = (name, dflt, env) => { const n = Number(env[name]); return Number
 export const policyAlertsMax = (env = process.env) => envInt("POLICY_ALERT_MAX", 2000, env);
 const bad = (message, statusCode = 400) => Object.assign(new Error(message), { statusCode });
 
+/** The longest "site" an alert takes (its inputSchema maxLength). */
+export const POLICY_ALERT_SITE_MAX_CHARS = 2048;
+
 export function parsePolicyAlert(input) {
   const raw = typeof input?.site === "string" ? input.site.trim() : "";
+  // Length first, whatever the value's form: one more character than the cap
+  // is refused as any longer value is.
+  if (raw.length > POLICY_ALERT_SITE_MAX_CHARS) throw bad(`"site" is longer than ${POLICY_ALERT_SITE_MAX_CHARS} characters`);
   let site;
   try { site = new URL(raw); } catch { throw bad('"site" is required: any page of the site whose policies to watch'); }
-  if ((site.protocol !== "https:" && site.protocol !== "http:") || raw.length > 2048) throw bad('"site" must be an http or https page');
+  if (site.protocol !== "https:" && site.protocol !== "http:") throw bad('"site" must be an http or https page');
   site.hash = "";
   const { fields } = fieldsForTopics(input?.topics);
   const topics = input?.topics === undefined || input?.topics === null ? null : [].concat(input.topics).map((t) => String(t).trim().toLowerCase());
