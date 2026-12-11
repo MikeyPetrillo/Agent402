@@ -125,6 +125,10 @@ jobs:
           elif [ "$STATE" = "operational" ] && [ "$AGE" -lt 64800000 ]; then
             echo "a real purchase settled within 18h - skipping this redundant attempt (not a failure)"
             echo "skip=true" >> "$GITHUB_OUTPUT"
+            # The run page says why every paid leg is skipped, without the log:
+            # the intended cadence (one buy per 18 h window, six attempts a day).
+            H=$(( AGE / 3600000 ))
+            { echo "### Paid legs skipped: the intended cadence"; echo; echo "The last canary purchase settled ${H} h ago (state operational), inside the 18 h window, and no rail it measures needs a new reading, so this attempt buys nothing. The first attempt past 18 h buys."; } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
           else
             echo "no proven purchase in the last 18h - this attempt will buy"
           fi
