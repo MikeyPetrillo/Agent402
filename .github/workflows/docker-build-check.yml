@@ -72,6 +72,13 @@ jobs:
               echo "PID 1 uid: $uid1 (node is $nodeuid)"
               [ -n "$uid1" ] && [ "$uid1" = "$nodeuid" ] || { echo "::error::PID 1 is not running as the node user"; exit 1; }
               docker logs a402 | grep -m1 '\[entrypoint\]' || true
+              # The operator scripts a runbook runs in this container are in
+              # the image and parse (scripts/test-image-runtime-scripts.js
+              # holds their imports to what the image carries).
+              for f in $(grep -l '^// Runs in the production image' scripts/*.js); do
+                docker exec -u node a402 node --check "/app/$f" || { echo "::error::$f is not in the image or does not parse"; exit 1; }
+                echo "operator script in the image: $f"
+              done
               exit 0
             fi
             sleep 2
