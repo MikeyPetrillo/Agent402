@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1290 variables in 125 groups.
+1292 variables in 125 groups.
 
 ## Contents
 
@@ -1876,6 +1876,8 @@ holds it.
 | `PAYEE_TOTALS_FILE` | Where the spending wallets' yearly totals per recipient keep their progress without a state database. |  | `src/payee-totals.js` |
 | `PAYEE_TOTALS_MARK_USD` | The yearly total at which the operator's recipient list marks an address (default 2000). |  | `src/server.js` |
 | `PERSIST_ONLY_CHANGED` | off rebuilds every seller origin on each index persist; unset, a persist with the state database and no cache file rebuilds only the origins written since their row. |  | `src/x402-index.js` |
+| `POLICY_ALERTS_FILE` | (no purpose line) | `/data/policy-alerts.json` | `src/policy-alerts.js` |
+| `POLICY_ALERT_MAX` | (no purpose line) | `2000` | `src/policy-alerts.js` |
 | `PORT` | TCP port the server listens on (0 asks the kernel for a free one; the bound port is printed in the listening line). | `3000` | `src/early-listener.js`, `src/server.js` |
 | `PRIVACY_EU_REPRESENTATIVE` | Our EU data protection representative, JSON (raw or base64) with name, address, email and an optional since date (YYYY-MM-DD); /privacy and /dpa print it only while set, and the operator view of /api/gateway-status reads privacyRepresentatives attention while it or the UK one is unset (src/privacy-representatives.js). |  | `src/privacy-representatives.js` |
 | `PRIVACY_UK_REPRESENTATIVE` | Our UK data protection representative, in the same JSON form as PRIVACY_EU_REPRESENTATIVE (src/privacy-representatives.js). |  | `src/privacy-representatives.js` |
