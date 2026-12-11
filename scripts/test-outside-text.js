@@ -53,6 +53,10 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   ok(same(parseSitemap("<urlset><url><loc>https://a.example/?a=1&amp;b=2</loc></url></urlset>"), { index: false, locs: ["https://a.example/?a=1&b=2"] }), "entities are decoded once");
   ok(same(sitemapsDeclared("User-agent: *\r\n  Sitemap : https://a.example/s.xml\r\nsitemap:https://a.example/t.xml\n# sitemap: no"), ["https://a.example/s.xml", "https://a.example/t.xml"]), "robots.txt names its sitemaps");
   ok(same(extractLinks('<base href="/x/"><a class="b" href="y">1</a><a\nhref=\'/z\'>2</a>', "https://a.example/"), ["https://a.example/x/y", "https://a.example/z"]), "links are read against the page's base");
+  // policy-finder's links: a tag ends at its own ">" or the next "<", so an
+  // ordinary page's anchors (their text, spacing and quoting) read as before.
+  ok(same(policyLinks('<p><a href="/a" class=x>Refund <b>policy</b></a> <a\nhref=\'/b\'>Terms</a> <a href=/c >C</a><a\thref="/d">D', "https://a.example/"),
+    [{ href: "https://a.example/a", text: "Refund policy" }, { href: "https://a.example/b", text: "Terms" }, { href: "https://a.example/c", text: "C" }, { href: "https://a.example/d", text: "" }]), "policy-finder reads a page's anchors and their text");
   ok(withoutTags("a <b>c</b> < d") === "a  c  < d" && withoutTags("no tags <") === "no tags <", "tags are removed, an unclosed one is left");
   ok(withoutElements("a<script x>b</script>c<style>d", ["script", "style"]) === "a c<style>d", "whole elements are removed, an unclosed one is left");
   ok(withoutNestedTags("<scr<b>ipt>x</scr</b>ipt> 1 < 2 > 0") === "x 1 < 2 > 0", "a tag that appears once another is removed goes too");
@@ -113,7 +117,9 @@ const MB = 1_000_000;
     ...["a", "1", "0", " ", "\n", ".", "/", "-", "#", "=", "<", ">", "\"", "[", "(", "{", "&", ",", ";", "`", "*", "\\", "$1 "].flatMap((u) => [["", u, ""], ["", u, " x"]]),
     ...["<a ", "<a href=\"", "<a href='x' ", "<link ", "<link rel=icon sizes=\"1", "<meta ", "<meta name=\"generator\" ", "<title>", "<script", "<script>", "<style>", "<!--", "<usage>", "</", "<a<", "id=\"app\"", "<url>", "<loc>", "<base ",
       "[a](", "![a](", "](", "][", "[[", "https://a.a/ ", "a@a.", "over the ", "balance ", "nonce ", "x-a-", "//", "/*", ".call{", "COPY ", "SET ", "ALTER TABLE ", "; ", "To learn more", "User-agent: *\n", "Disallow: /*a\n", "Sitemap: "].map((u) => ["", u, ""]),
-    ["<urlset><url><loc>", " ", "<</url></urlset>"], ["", "application/ld+json", ""], ["<a href=\"/p\">", "<a ", ""], ["<link rel=icon href=/a sizes=\"", "1", "\">"], ["Sitemap:", "\n", ""], ["a.example", "/", "\nx"], ["SELECT 1;", " ", "x"],
+    ["<urlset><url><loc>", " ", "<</url></urlset>"], ["", "application/ld+json", ""], ["<a href=\"/p\">", "<a ", ""],
+    // Many anchors sharing one ">": each anchor's tag ends at the next "<".
+    ["", "<a\thref\t\t\t=\t\t\t ".repeat(132) + ">", ""], ["<link rel=icon href=/a sizes=\"", "1", "\">"], ["Sitemap:", "\n", ""], ["a.example", "/", "\nx"], ["SELECT 1;", " ", "x"],
   ];
   const slow = [];
   let worst = { ms: 0, label: "" };

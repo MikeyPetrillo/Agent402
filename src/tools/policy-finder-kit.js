@@ -131,24 +131,29 @@ export function linksOf(html, base) {
   const s = String(html ?? "").slice(0, HTML_MAX_BYTES);
   const lower = s.toLowerCase();
   const out = [];
-  // Each search result is kept while it lies ahead (the next ">" or "</a"
-  // after one anchor is the same for every anchor before it), and a search
-  // that found nothing ends the scan: every position is read a bounded number
-  // of times, whatever the page holds (a page of "<a " with no ">" included).
-  let gt = -2, endA = -2;
+  // Each search result is kept while it lies ahead (the next ">", "<" or
+  // "</a" after one anchor is the same for every anchor before it), and a
+  // search that found nothing ends the scan. An anchor's tag ends at its own
+  // ">" or at the next "<", whichever comes first, so no two anchors read the
+  // same span (many "<a " sharing one ">" each read only up to the next):
+  // every position is read a bounded number of times, whatever the page holds.
+  let gt = -2, lt = -2, endA = -2;
   for (let i = lower.indexOf("<a"); i !== -1 && out.length < MAX_LINKS; i = lower.indexOf("<a", i + 2)) {
     const c = lower.charCodeAt(i + 2);
     if (!(c === 32 || c === 9 || c === 10 || c === 13)) continue;
     if (gt < i) gt = lower.indexOf(">", i);
     if (gt === -1) break;
-    const close = gt;
-    if (close - i > 2000) { i = Math.max(i, close - 2002); continue; }
-    const tag = s.slice(i, close + 1);
+    if (lt !== -1 && lt <= i) lt = lower.indexOf("<", i + 1);
+    // The tag's end (exclusive) and where its text starts.
+    const own = lt === -1 || gt < lt;
+    const tagEnd = own ? gt + 1 : lt;
+    if (tagEnd - i > 2002) continue;
+    const tag = s.slice(i, tagEnd);
     const m = /\shref\s{0,3}=\s{0,3}(?:"([^"]{1,2048})"|'([^']{1,2048})'|([^\s>"']{1,2048}))/i.exec(tag);
     if (!m) continue;
-    if (endA !== -1 && endA < close) endA = lower.indexOf("</a", close);
+    if (endA !== -1 && endA < tagEnd) endA = lower.indexOf("</a", tagEnd);
     const end = endA;
-    const inner = end === -1 ? "" : s.slice(close + 1, Math.min(end, close + 1 + 600));
+    const inner = end === -1 ? "" : s.slice(tagEnd, Math.min(end, tagEnd + 600));
     const text = inner.replace(/<[^>]{0,500}>/g, " ").replace(/&amp;/g, "&").replace(/&#?\w{1,8};/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
     let href;
     try { const u = new URL((m[1] ?? m[2] ?? m[3]).replace(/&amp;/g, "&"), base); if (u.protocol !== "http:" && u.protocol !== "https:") continue; u.hash = ""; href = u.href; } catch { continue; }
