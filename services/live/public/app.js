@@ -230,6 +230,9 @@
     floaters.push({ x: g.x - 10 - Math.random() * 30, y: w.ty - 20, t: 1, text: `+$${w.p.amountUsd < 0.01 ? w.p.amountUsd.toFixed(3) : w.p.amountUsd.toFixed(w.p.amountUsd < 1 ? 3 : 2)}`, c: rc.lit });
   }
   function frame(now) {
+    // The next frame is asked for first: a draw that throws ends this frame,
+    // never the animation (a frozen embed was one negative arc radius).
+    requestAnimationFrame(frame);
     ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
     ctx.clearRect(0, 0, W, H);
     for (const g of gates) { drawGate(g); if (g.hit > 0) g.hit--; }
@@ -237,7 +240,10 @@
     for (let i = walkers.length - 1; i >= 0; i--) { const w = walkers[i]; if (now - w.t0 >= w.dur) { arrive(w); walkers.splice(i, 1); } }
     for (const w of walkers) drawWalker(w, now);
     for (let i = bursts.length - 1; i >= 0; i--) {
-      const b = bursts[i], k = (now - b.t0) / BURST_MS;
+      // A burst starts at performance.now() inside arrive(), after this
+      // frame's own timestamp: its first frame reads k a little under 0,
+      // which drew a negative arc radius and threw. Held at 0 until it starts.
+      const b = bursts[i], k = Math.max(0, (now - b.t0) / BURST_MS);
       if (k >= 1) { bursts.splice(i, 1); continue; }
       const e = 1 - Math.pow(1 - k, 3);
       ctx.save(); ctx.strokeStyle = `rgba(${b.c},${(1 - k) * (1 - k) * 0.9})`; ctx.lineWidth = 2.5 - 1.5 * k;
@@ -256,7 +262,6 @@
       ctx.globalAlpha = f.t; ctx.fillStyle = f.c; ctx.fillText(f.text, f.x, f.y - (1 - f.t) * 22);
     }
     ctx.globalAlpha = 1;
-    requestAnimationFrame(frame);
   }
 
   // ---- replay when the feed is quiet ------------------------------------------
