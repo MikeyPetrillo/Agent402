@@ -10,7 +10,7 @@ import { readFileSync } from "node:fs";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
-const line = (reason, src) => `Agent402\nStatus: loaded\nTrust: reason=${reason}; registryPath="/x"; origin="global"; installSource="${src}"; installSpec=null\n`;
+const line = (reason, src, origin = "global") => `Agent402\nStatus: loaded\nTrust: reason=${reason}; registryPath="/x"; ${origin === null ? "" : `origin="${origin}"; `}installSource="${src}"; installSpec=null\n`;
 
 ok(judgeTrust(line("origin-path", "archive"), "archive").pass, "2026.12.6: an archive install read origin-path passes");
 ok(judgeTrust(line("provenance-invalid", "archive"), "archive").pass, "an archive install read provenance-invalid passes, as before");
@@ -22,6 +22,12 @@ for (const r of ["install-path-mismatch", "record-missing", "owner-ambiguous", "
   ok(!judgeTrust(line(r, "archive"), "archive").pass, `control: an archive install read ${r} fails`);
 }
 ok(!judgeTrust(line("origin-path", "npm"), "archive").pass, "control: a line naming another install source fails");
+// The host labels a workspace-loaded plugin origin-path too: origin-path
+// passes only with origin="global"; global stays the passing control.
+ok(!judgeTrust(line("origin-path", "archive", "workspace"), "archive").pass, "origin=workspace with installSource=archive read origin-path fails");
+ok(!judgeTrust(line("origin-path", "archive", "bundled"), "archive").pass && !judgeTrust(line("origin-path", "archive", null), "archive").pass, "origin-path with any other origin, or none, fails");
+ok(judgeTrust(line("origin-path", "archive", "global"), "archive").pass && /origin=global/.test(judgeTrust(line("origin-path", "archive"), "archive").verdict), "control: origin=global with installSource=archive read origin-path passes, and the verdict names the origin");
+ok(judgeTrust(line("provenance-invalid", "archive", "workspace"), "archive").pass, "control: the origin rule reads origin-path only (provenance-invalid passes from any origin, as before)");
 ok(judgeTrust("Status: loaded\n", "archive").verdict === "no trust line on this host", "a host that prints no trust line is not judged");
 ok(Object.isFrozen(TRUST_REASONS) && Object.isFrozen(TRUST_REASONS.archive), "the accepted reasons are frozen");
 // The caller path: the real-install test judges with this module, and its pin is the host this rule was read on.

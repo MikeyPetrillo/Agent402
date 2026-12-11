@@ -16,7 +16,10 @@
 // and install path match): the same untrusted verdict, labeled by its source,
 // and only for an archive install. Every other reason (install-path-mismatch,
 // record-missing, owner-ambiguous, provenance-missing, or origin-path on an npm
-// or ClawHub install, where it means a local override) fails.
+// or ClawHub install, where it means a local override) fails. The host also
+// labels a plugin loaded from a workspace origin-path, so origin-path passes
+// only on a line whose origin="global" (the install root an archive install
+// writes to); a workspace or any other origin fails, as does a line with none.
 export const TRUST_REASONS = Object.freeze({
   npm: Object.freeze(["provenance-invalid", "third-party-npm"]),
   archive: Object.freeze(["provenance-invalid", "origin-path"]),
@@ -25,8 +28,11 @@ export const TRUST_REASONS = Object.freeze({
 
 /** { pass, verdict } for inspect's output and the source the install used. */
 export function judgeTrust(out, installSource) {
-  const m = /^Trust: reason=([a-z-]+);.*installSource="([a-z]+)"/m.exec(String(out));
-  return !m
-    ? { pass: true, verdict: "no trust line on this host" }
-    : { pass: m[2] === installSource && (TRUST_REASONS[installSource] || []).includes(m[1]), verdict: `reason=${m[1]} installSource=${m[2]}` };
+  const line = /^Trust: reason=([a-z-]+);.*$/m.exec(String(out));
+  const m = line && /installSource="([a-z]+)"/.exec(line[0]);
+  if (!line || !m) return { pass: true, verdict: "no trust line on this host" };
+  const reason = line[1], source = m[1];
+  const origin = /(?:^|[;\s])origin="([^"]*)"/.exec(line[0])?.[1] ?? null;
+  const originOk = reason !== "origin-path" || origin === "global";
+  return { pass: source === installSource && (TRUST_REASONS[installSource] || []).includes(reason) && originOk, verdict: `reason=${reason} installSource=${source} origin=${origin ?? "none"}` };
 }
