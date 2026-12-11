@@ -787,9 +787,10 @@ a { color: inherit; }
 /* A breadcrumb link is told apart from the plain crumbs by more than color
    (WCAG 1.4.1): an underline, whatever the page's inline style says. */
 nav[aria-label="Breadcrumb"] a { text-decoration: underline !important; text-underline-offset: 3px; text-decoration-thickness: 1px; display: inline-block; padding: 4px 0; }
-/* The same rule for a plain link inside running text: underlined unless it
-   is a styled component (a class) or already carries a border underline. */
-p a:not([class]):not([style*="border"]):not([data-style*="border"]), li a:not([class]):not([style*="border"]):not([data-style*="border"]) { text-decoration: underline !important; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+/* The same rule for a plain link inside running text (a paragraph, a list
+   item, a table cell or a definition): underlined unless it is a styled
+   component (a class) or already carries a border underline. */
+p a:not([class]):not([style*="border"]):not([data-style*="border"]), li a:not([class]):not([style*="border"]):not([data-style*="border"]), td a:not([class]):not([style*="border"]):not([data-style*="border"]), dd a:not([class]):not([style*="border"]):not([data-style*="border"]) { text-decoration: underline !important; text-underline-offset: 3px; text-decoration-thickness: 1px; }
 /* Targets are 24px (DESIGN.md "Controls and focus", WCAG 2.5.8): .ml-tap on a
    link or summary that stands on its own (not inside a sentence) adds 4px of
    padding above and below and gives it back as an equal negative margin, so

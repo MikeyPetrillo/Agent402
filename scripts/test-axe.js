@@ -25,7 +25,9 @@ const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
 const FIXED = ["/", "/tools", "/skills", "/playground", "/pricing", "/reports", "/monitors", "/marketplace", "/marketplace/tools", "/mpp-marketplace",
   "/leaderboard", "/revenue", "/sell", "/tollbooth", "/docs", "/start", "/quickstart", "/company", "/status", "/privacy", "/terms", "/integrations", "/guides", "/blog", "/101", "/speech", "/weather", "/what-is-x402",
   // A hub whose agent line scrolls sideways on a phone under a class that names no scroll.
-  "/reports/fund"];
+  "/reports/fund",
+  // A docs page whose table cells hold links inside their sentences.
+  "/docs/Getting-Started"];
 // One generated page of each family, taken from the sitemap.
 const FAMILIES = [/^\/tools\/(?!category\/)[a-z0-9-]+$/, /^\/tools\/category\/[a-z0-9-]+$/, /^\/skills\/[a-z0-9-]+$/, /^\/docs\/[A-Za-z0-9-]+$/, /^\/guides\/[a-z0-9-]+$/, /^\/base$/];
 
