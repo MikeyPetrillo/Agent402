@@ -38,6 +38,7 @@ const ALLOW = [
   ["scripts/avm-canary-classify.js", "i < polls && v === \"pending\"", "a bounded number of chain reads is the classifier's contract (a still-pooled transaction after `polls` reads reads pending); its pause is injected"],
   ["scripts/bazaar-rank-monitor.js", "i < FETCH_TRIES", RETRY],
   ["scripts/check-builder-attribution.js", "attempt < 2", RETRY],
+  ["scripts/load-run.js", "i < count && !s.stopReason", "the paced load run: each turn is one new paid call at the operator's set rate, not a wait for an outcome; it stops on its cap, failures or health"],
   ["scripts/marker-base.js", "attempt < 3", RETRY],
   ["scripts/published-addresses.js", "hop < 6", "follows a published address's same-host redirects (at most six hops) and reads a 429 once more after its Retry-After; each turn is a new request to a remote host"],
   ["scripts/refresh-bazaar.js", "attempt < 3; attempt++) {", RETRY],
