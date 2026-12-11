@@ -89,6 +89,7 @@ jobs:
         env:
           BURNER_KEY: ${{ inputs.network != 'solana' && secrets.BURNER_KEY || '' }}
           SOLANA_BURNER_KEY: ${{ (inputs.network == 'solana' || inputs.network == 'both') && secrets.SOLANA_BURNER_KEY || '' }}
+          SOLANA_RPC_URL: ${{ (inputs.network == 'solana' || inputs.network == 'both') && secrets.SOLANA_RPC_URL || '' }}
           POW_SECRET: ${{ secrets.POW_SECRET }}
           LOAD_NETWORK: ${{ inputs.network }}
           LOAD_COUNT: ${{ inputs.count }}
@@ -98,6 +99,7 @@ jobs:
         run: |
           [ -n "$BURNER_KEY" ] && echo "::add-mask::$BURNER_KEY"
           [ -n "$SOLANA_BURNER_KEY" ] && echo "::add-mask::$SOLANA_BURNER_KEY"
+          [ -n "$SOLANA_RPC_URL" ] && echo "::add-mask::$SOLANA_RPC_URL"
           node scripts/load-run.js
       - name: Upload the summary
         if: always()

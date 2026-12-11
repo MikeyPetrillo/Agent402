@@ -20,7 +20,7 @@ const { verifyHeartbeatToken } = await import("../src/pow.js");
 const {
   parseLoadInputs, selectLoadTools, loadExclusion, healthVerdict, statusWords, markInternal, heartbeatToken,
   runLoad, statusClass, exitCodeOf, HARD_MAX_USD, LOAD_DEFAULTS,
-  BASE, SOLANA, NETWORK_CHOICES, publishedPayTos, samePayTo, guardPayTo, buildPayClient, makeCallOnce,
+  BASE, SOLANA, NETWORK_CHOICES, publishedPayTos, samePayTo, guardPayTo, buildPayClient, makeCallOnce, transportCause, solanaRpcConfig,
   acceptsOfHeader, offersNetwork, solanaLoadSet,
 } = await import("./load-run.js");
 const { x402Client } = await import("@x402/core/client");
@@ -125,7 +125,11 @@ const paid = (status = 200) => async (tool, cap) => ({ status, settled: status =
   let reads = 0;
   const turns = async () => (++reads >= 3 ? "gateway-status: toolFailures.status reads failing" : null);
   const sick = await runLoad({ tools, count: 1000, maxMicros: 1_000_000, perSecond: 2, callOnce: paid(), readHealth: turns, ...fast });
-  ok(sick.stopReason === "gateway-status: toolFailures.status reads failing" && sick.started === 400 && reads === 3 && exitCodeOf(sick.stopReason) === 1, `health is read before the start and every 200 calls, and a bad read stops the run (started ${sick.started}, reads ${reads})`);
+  ok(sick.stopReason === "gateway-status: toolFailures.status reads failing" && sick.started === 400 && reads === 4 && exitCodeOf(sick.stopReason) === 1, `health is read before the start and every 200 calls, and a bad read that stays bad on its re-read stops the run (started ${sick.started}, reads ${reads})`);
+  let reads2 = 0;
+  const blip = async () => (++reads2 === 3 ? "gateway-status: xSearchAuthors.status reads unknown" : null);
+  const once = await runLoad({ tools, count: 600, maxMicros: 1_000_000_000, perSecond: 2, callOnce: paid(), readHealth: blip, ...fast });
+  ok(once.stopReason === "completed" && once.started === 600 && reads2 === 4, `one unhealthy read that reads healthy again does not stop the run (${once.stopReason}, reads ${reads2})`);
   const before = await runLoad({ tools, count: 10, maxMicros: 1_000_000, perSecond: 2, callOnce: paid(), readHealth: async () => "health: not ok", ...fast });
   ok(before.started === 0 && /^health before start/.test(before.stopReason), "an unhealthy read before the start makes no call");
   const empty = await runLoad({ tools: [], count: 10, maxMicros: 1_000_000, perSecond: 2, callOnce: paid(), readHealth: async () => null, ...fast });
@@ -137,6 +141,16 @@ const paid = (status = 200) => async (tool, cap) => ({ status, settled: status =
   const starts = [];
   await runLoad({ tools, count: 5, maxMicros: 1_000_000, perSecond: 2, callOnce: async (t, c) => { starts.push(clock); return { status: 200, settled: true, signedMicros: c, latencyMs: 1 }; }, readHealth: async () => null, now: () => clock, sleep: async (ms) => { clock += ms; } });
   ok(JSON.stringify(starts) === JSON.stringify([0, 500, 1000, 1500, 2000]), `calls start at most per_second a second (${starts.join(",")})`);
+  {
+    const c = transportCause(Object.assign(new TypeError("fetch failed"), { cause: new Error("429 Too Many Requests from https://rpc.example/abc?key=SECRET for 0x" + "ab".repeat(20) + " and 4Nd1mZQ6bEZ4CY2vXk6xRuGnWQWjVt6YDcX9Mc5H8sTp") }));
+    ok(c.startsWith("TypeError: fetch failed <- Error: 429 Too Many Requests") && !/rpc\.example|SECRET|abab|4Nd1m/.test(c) && c.length <= 200, `a transport cause keeps the error and its status and drops URLs, keys and addresses (${c})`);
+    ok(solanaRpcConfig("https://rpc.example/k")?.rpcUrl === "https://rpc.example/k" && solanaRpcConfig("") === undefined && solanaRpcConfig("http://rpc.example") === undefined && solanaRpcConfig("not a url") === undefined, "the Solana scheme reads SOLANA_RPC_URL only when it is an https address");
+    const thrower = makeCallOnce({ x402Client: class { register() { return this; } }, wrapFetchWithPayment: () => async () => { throw new TypeError("fetch failed"); }, fetchImpl: fetch, examples: {}, target: "http://127.0.0.1:1", registerByNetwork: { [BASE]: () => {} }, payToByNetwork: { [BASE]: "0x" + "1".repeat(40) } });
+    const r = await thrower({ slug: "x", route: "/api/x", method: "GET", priceMicros: 1000 }, 1000, BASE);
+    ok(r.status === null && typeof r.cause === "string" && r.cause.length > 0, `a call that throws carries its cause (${r.cause})`);
+    const tally = await runLoad({ tools, count: 3, maxMicros: 1_000_000, perSecond: 2, concurrency: 1, callOnce: async () => ({ status: null, settled: false, signedMicros: 0, latencyMs: null, cause: "TypeError: fetch failed" }), readHealth: async () => null, ...fast });
+    ok(tally.transportCauses["TypeError: fetch failed"] === 3, "transport causes are counted in the summary");
+  }
   ok(statusClass(null) === "transport" && statusClass(402) === "402" && statusClass(429) === "429" && statusClass(503) === "5xx" && statusClass(200) === "2xx", "status classes");
 }
 
@@ -365,7 +379,8 @@ async function stubRun(env, opts = {}) {
   const first = job.steps[0];
   ok(/refs\/heads\/main/.test(first.run) && /exit 1/.test(first.run) && first.env.REF === "${{ github.ref }}", "the first step refuses a run off main");
   const run = job.steps.find((s) => /scripts\/load-run\.js/.test(s.run || ""));
-  ok(run.env.BURNER_KEY === "${{ inputs.network != 'solana' && secrets.BURNER_KEY || '' }}" && run.env.SOLANA_BURNER_KEY === "${{ (inputs.network == 'solana' || inputs.network == 'both') && secrets.SOLANA_BURNER_KEY || '' }}" && run.env.POW_SECRET === "${{ secrets.POW_SECRET }}" && !Object.values(run.env).some((v) => /secrets\.(?!BURNER_KEY\b|SOLANA_BURNER_KEY\b|POW_SECRET\b)/.test(String(v))), "the run holds BURNER_KEY only for a Base share, SOLANA_BURNER_KEY only for a Solana share, POW_SECRET, and no other secret");
+  ok(run.env.SOLANA_RPC_URL === "${{ (inputs.network == 'solana' || inputs.network == 'both') && secrets.SOLANA_RPC_URL || '' }}" && /add-mask::\$SOLANA_RPC_URL/.test(run.run), "the Solana RPC address is held only for a Solana share, and masked");
+  ok(run.env.BURNER_KEY === "${{ inputs.network != 'solana' && secrets.BURNER_KEY || '' }}" && run.env.SOLANA_BURNER_KEY === "${{ (inputs.network == 'solana' || inputs.network == 'both') && secrets.SOLANA_BURNER_KEY || '' }}" && run.env.POW_SECRET === "${{ secrets.POW_SECRET }}" && !Object.values(run.env).some((v) => /secrets\.(?!BURNER_KEY\b|SOLANA_BURNER_KEY\b|SOLANA_RPC_URL\b|POW_SECRET\b)/.test(String(v))), "the run holds BURNER_KEY only for a Base share, SOLANA_BURNER_KEY only for a Solana share, POW_SECRET, the Solana RPC address, and no other secret");
   ok(/add-mask::\$BURNER_KEY"/.test(run.run) && /add-mask::\$SOLANA_BURNER_KEY"/.test(run.run), "both keys are masked in the log");
   const net = inputs.network;
   ok(net && net.type === "choice" && net.default === "base" && JSON.stringify(net.options) === JSON.stringify(["base", "solana", "both"]) && run.env.LOAD_NETWORK === "${{ inputs.network }}", "the network input: base, solana or both, default base, passed through env");

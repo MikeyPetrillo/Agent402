@@ -42,7 +42,8 @@
 //
 // The log carries counts per status class, per network counts of calls,
 // settled, refused (402) and failed (any other non-200), the spend, the
-// p50/p95 latency and the stop reason. It runs under PUBLIC_LOG=1 in the
+// p50/p95 latency, the stop reason and, for calls that threw, a short
+// redacted cause (transportCauses). It runs under PUBLIC_LOG=1 in the
 // workflow (scripts/lib/public-log.js), which withholds the dollar figures;
 // no address or transaction hash is printed. The summary JSON goes to
 // LOAD_SUMMARY_FILE through forPublicFile.
@@ -281,6 +282,15 @@ export function markInternal(fetchImpl, secret, now = Date.now) {
   };
 }
 
+/** The Solana scheme's config: our own RPC when SOLANA_RPC_URL is an https
+ *  address, else none (the scheme's public default). */
+export function solanaRpcConfig(raw) {
+  const v = String(raw ?? "").trim();
+  if (!v) return undefined;
+  let u; try { u = new URL(v); } catch { return undefined; }
+  return u.protocol === "https:" ? { rpcUrl: v } : undefined;
+}
+
 /** The class a call's answer is counted under. */
 export function statusClass(status) {
   if (!Number.isInteger(status)) return "transport";
@@ -311,10 +321,10 @@ export async function runLoad({
   concurrency = Math.min(16, Math.max(2, Math.ceil(perSecond * 4))),
   healthEvery = HEALTH_EVERY, maxConsecutiveFailures = MAX_CONSECUTIVE_FAILURES,
   random = Math.random, now = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
-  onProgress = null,
+  onProgress = null, healthRecheckMs = 5_000,
 }) {
   const s = {
-    started: 0, completed: 0, settled: 0, byClass: {}, byTool: {}, byNetwork: {},
+    started: 0, completed: 0, settled: 0, byClass: {}, byTool: {}, byNetwork: {}, transportCauses: {},
     signedMicros: 0, settledMicros: 0, reservedMicros: 0, peakCommittedMicros: 0,
     latencies: [], consecutiveFailures: 0, stopReason: null,
   };
@@ -335,7 +345,11 @@ export async function runLoad({
 
   for (let i = 0; i < count && !s.stopReason; i++) {
     if (i > 0 && i % healthEvery === 0) {
-      const why = await readHealth();
+      // One unhealthy read is read again after a short wait: a status word
+      // that reads unknown for one request (its reader threw) does not end a
+      // run, a word that stays unhealthy does.
+      let why = await readHealth();
+      if (why) { await sleep(healthRecheckMs); why = await readHealth(); }
       if (why) { stop(why); break; }
     }
     if (s.stopReason) break;
@@ -361,6 +375,10 @@ export async function runLoad({
       if (r?.status === 200 && r?.settled === true) { s.settled++; s.settledMicros += signed; }
       const cls = statusClass(r?.status);
       s.byClass[cls] = (s.byClass[cls] || 0) + 1;
+      if (cls === "transport") {
+        const c = typeof r?.cause === "string" && r.cause ? r.cause : "unknown";
+        if (s.transportCauses[c] || Object.keys(s.transportCauses).length < 20) s.transportCauses[c] = (s.transportCauses[c] || 0) + 1;
+      }
       const t = (s.byTool[tool.slug] ||= {});
       t[cls] = (t[cls] || 0) + 1;
       const nc = s.byNetwork[networkLabel(network)];
@@ -385,7 +403,7 @@ export async function runLoad({
     const sorted = [...s.latencies].sort((a, b) => a - b);
     return {
       stopReason: s.stopReason, started: s.started, completed: s.completed, settled: s.settled,
-      byClass: s.byClass, byTool: s.byTool, byNetwork: s.byNetwork,
+      byClass: s.byClass, byTool: s.byTool, byNetwork: s.byNetwork, transportCauses: s.transportCauses,
       signedMicros: s.signedMicros, settledMicros: s.settledMicros, peakCommittedMicros: s.peakCommittedMicros,
       p50Ms: percentile(sorted, 50), p95Ms: percentile(sorted, 95),
     };
@@ -422,10 +440,26 @@ export function makeCallOnce({ x402Client, wrapFetchWithPayment, fetchImpl, exam
       const settled = Boolean(res.headers.get("payment-response") || res.headers.get("x-payment-response"));
       await res.arrayBuffer().catch(() => null);
       return { status: res.status, settled, signedMicros, latencyMs: Date.now() - started };
-    } catch {
-      return { status: null, settled: false, signedMicros, latencyMs: null };
+    } catch (e) {
+      return { status: null, settled: false, signedMicros, latencyMs: null, cause: transportCause(e) };
     }
   };
+}
+
+/** A short cause for a call that threw, safe for a public log: the error's
+ *  name and the first words of its message (and its cause's), with URLs,
+ *  long base58 or hex runs and digits beyond a status code removed. */
+export function transportCause(e) {
+  const part = (x) => {
+    if (!x) return "";
+    const name = String(x?.name || "Error").slice(0, 40);
+    const msg = String(x?.message ?? x).replace(/https?:\/\/\S+/g, "<url>").replace(/\b(0x)?[0-9a-fA-F]{16,}\b/g, "<hex>")
+      .replace(/\b[1-9A-HJ-NP-Za-km-z]{24,}\b/g, "<b58>").replace(/\s+/g, " ").trim().slice(0, 80);
+    return `${name}: ${msg}`;
+  };
+  const head = part(e);
+  const inner = e?.cause ? part(e.cause) : "";
+  return inner ? `${head} <- ${inner}`.slice(0, 200) : head;
 }
 
 /** The unpaid 402's accepts for one tool (its published example, no payment). */
@@ -486,10 +520,13 @@ export async function main(env = process.env) {
   if (networks.includes(SOLANA)) {
     let signer;
     try {
-      const [kit, { registerExactSvmScheme }] = await Promise.all([import("@solana/kit"), import("@x402/svm/exact/client")]);
+      const [kit, { ExactSvmScheme }] = await Promise.all([import("@solana/kit"), import("@x402/svm/exact/client")]);
       const bytes = solRaw.startsWith("[") ? Uint8Array.from(JSON.parse(solRaw)) : new Uint8Array(kit.getBase58Encoder().encode(solRaw));
       signer = await kit.createKeyPairSignerFromBytes(bytes);
-      registerByNetwork[SOLANA] = (client) => registerExactSvmScheme(client, { signer, networks: [SOLANA] });
+      // The scheme reads the mint and a recent blockhash for every payment; the
+      // public RPC refuses that pace, so a run reads SOLANA_RPC_URL when set.
+      const svmConfig = solanaRpcConfig(env.SOLANA_RPC_URL);
+      registerByNetwork[SOLANA] = (client) => client.register(SOLANA, new ExactSvmScheme(signer, svmConfig));
     } catch {
       console.error("load-run: SOLANA_BURNER_KEY could not be read as a Solana key, or the Solana client is not installed; nothing is paid");
       return 2;
@@ -512,12 +549,13 @@ export async function main(env = process.env) {
   console.log(`spent: $${figure(spent.toFixed(6), env)} (signed $${figure(microsToUsd(out.signedMicros).toFixed(6), env)})`);
   console.log(`latency: p50 ${out.p50Ms ?? "n/a"} ms, p95 ${out.p95Ms ?? "n/a"} ms`);
   console.log(`stop reason: ${out.stopReason}`);
+  if (out.transportCauses && Object.keys(out.transportCauses).length) console.log(`transport causes: ${JSON.stringify(out.transportCauses)}`);
   const file = String(env.LOAD_SUMMARY_FILE || "").trim();
   if (file) {
     const summary = {
       startedAt, endedAt: new Date().toISOString(), inputs: { count: inputs.count, perSecond: inputs.perSecond, network: inputs.network },
       toolCount: tools.length, stopReason: out.stopReason, started: out.started, completed: out.completed, settled: out.settled,
-      byClass: out.byClass, byNetwork: out.byNetwork, skippedNoSolanaAccept, byTool: out.byTool, p50Ms: out.p50Ms, p95Ms: out.p95Ms,
+      byClass: out.byClass, transportCauses: out.transportCauses, byNetwork: out.byNetwork, skippedNoSolanaAccept, byTool: out.byTool, p50Ms: out.p50Ms, p95Ms: out.p95Ms,
       spentUsd: spent, signedUsd: microsToUsd(out.signedMicros), maxUsd: inputs.maxUsd,
     };
     writeFileSync(file, JSON.stringify(forPublicFile(summary, env), null, 2) + "\n");
