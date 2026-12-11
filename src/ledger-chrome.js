@@ -408,7 +408,7 @@ body { transition: background-color var(--dur-fast) ease, color var(--dur-fast) 
 .ml-burger .ml-burger-close { display:none; }
 .ml-theme-toggle { display:inline-flex; align-items:center; justify-content:center; width:36px; height:34px; padding:0; border:1px solid var(--control); border-radius:var(--radius); background:var(--card); color:var(--ink); cursor:pointer; }
 .ml-theme-toggle .ml-moon { display:none; } :root[data-theme="dark"] .ml-theme-toggle .ml-moon { display:inline; } :root[data-theme="dark"] .ml-theme-toggle .ml-sun { display:none; }
-.ml-mobile-menu { display:none; border-top:1px solid var(--hairline); background:var(--paper); max-height:calc(100vh - 62px); overflow-y:auto; -webkit-overflow-scrolling:touch; }
+.ml-mobile-menu { display:none; border-top:1px solid var(--hairline); background:var(--paper); max-height:calc(100vh - 62px); overflow-y:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; }
 /* The tap menu's rows: one header word per row, a dropdown word as a
    collapsible group (<details>) whose rows sit indented under it. Every row and
    group heading is at least 44px tall (a touch target). */
@@ -459,8 +459,14 @@ body { transition: background-color var(--dur-fast) ease, color var(--dur-fast) 
   .ml-nav-links { display:none !important; }
   .ml-burger { display:inline-flex; }
   html.ml-menu-open .ml-mobile-menu { display:block; }
-  /* The page under an open menu holds still (site-chrome.js closes the menu on Escape and on a tap outside it). */
-  html.ml-menu-open body { overflow:hidden; }
+  /* The page under an open menu holds still (site-chrome.js closes the menu on Escape and on a tap outside it).
+     The lock is on the root: html's overflow-x:clip keeps a body overflow from reaching the viewport, and a
+     hidden body would only become a scroll box of its own while the viewport still scrolled under a wheel or
+     a touch. Locking the root keeps the scroll position, so closing the menu leaves the reader where they were.
+     A backdrop covers the viewport under the bar (the nav sits above it at z-index 50); a tap on it lands on
+     the body, outside the menu, and closes it. */
+  html.ml-menu-open { overflow:hidden; }
+  html.ml-menu-open body::after { content:""; position:fixed; top:0; right:0; bottom:0; left:0; z-index:49; background:color-mix(in srgb, var(--panel) 45%, transparent); }
   html.ml-menu-open .ml-burger-open { display:none; }
   html.ml-menu-open .ml-burger-close { display:inline; }
 }
