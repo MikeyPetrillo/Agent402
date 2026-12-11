@@ -276,5 +276,23 @@ const charged = (out, req) => {
   ok(!def.modelBacked && def.chargesActualSpend === true && def.discovery.input.url && /Deterministic/.test(def.description), "deterministic, per page read, with a published example");
 }
 
+// Long links and sitemap entries: a page key trims its trailing slashes in
+// one pass, and the ranking gives the event loop turns while it runs.
+{
+  const urls = Array.from({ length: 400 }, (_, i) => `https://ex.test/policy${"/".repeat(1960)}${i}`);
+  const t0 = performance.now();
+  for (const u of urls) K.pageKey(u);
+  const ms = performance.now() - t0;
+  ok(ms < 150, `400 page keys of 2 KB slash-run links take under 150 ms (${Math.round(ms)} ms)`);
+  ok(K.pageKey("https://www.Ex.test/a///?q=1") === "https://ex.test/a?q=1" && K.pageKey("https://ex.test///") === "https://ex.test/", "control: a page key keeps its host, path and query, trailing slashes trimmed");
+  const links = Array.from({ length: 3000 }, (_, i) => ({ href: `https://ex.test/refund-policy/${"x".repeat(1500)}${i}`, text: "refund policy" }));
+  const inp = K.policyInput({ url: "https://ex.test/" });
+  let turns = 0;
+  const opts = { inScope: inp.inScope, words: [], pack: null, startUrl: "https://ex.test/" };
+  const sliced = await K.rankCandidatesInSlices(links, [], opts, { sliceMs: 1, yieldTurn: async () => { turns++; } });
+  const whole = K.rankCandidates(links, [], opts);
+  ok(turns > 0 && JSON.stringify(sliced) === JSON.stringify(whole), `the ranking in slices gives way (${turns} turns) and ranks as the whole call does`);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

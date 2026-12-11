@@ -131,15 +131,23 @@ export function linksOf(html, base) {
   const s = String(html ?? "").slice(0, HTML_MAX_BYTES);
   const lower = s.toLowerCase();
   const out = [];
+  // Each search result is kept while it lies ahead (the next ">" or "</a"
+  // after one anchor is the same for every anchor before it), and a search
+  // that found nothing ends the scan: every position is read a bounded number
+  // of times, whatever the page holds (a page of "<a " with no ">" included).
+  let gt = -2, endA = -2;
   for (let i = lower.indexOf("<a"); i !== -1 && out.length < MAX_LINKS; i = lower.indexOf("<a", i + 2)) {
     const c = lower.charCodeAt(i + 2);
     if (!(c === 32 || c === 9 || c === 10 || c === 13)) continue;
-    const close = lower.indexOf(">", i);
-    if (close === -1 || close - i > 2000) continue;
+    if (gt < i) gt = lower.indexOf(">", i);
+    if (gt === -1) break;
+    const close = gt;
+    if (close - i > 2000) { i = Math.max(i, close - 2002); continue; }
     const tag = s.slice(i, close + 1);
     const m = /\shref\s{0,3}=\s{0,3}(?:"([^"]{1,2048})"|'([^']{1,2048})'|([^\s>"']{1,2048}))/i.exec(tag);
     if (!m) continue;
-    const end = lower.indexOf("</a", close);
+    if (endA !== -1 && endA < close) endA = lower.indexOf("</a", close);
+    const end = endA;
     const inner = end === -1 ? "" : s.slice(close + 1, Math.min(end, close + 1 + 600));
     const text = inner.replace(/<[^>]{0,500}>/g, " ").replace(/&amp;/g, "&").replace(/&#?\w{1,8};/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
     let href;
@@ -183,11 +191,39 @@ const NOISE = /\.(?:jpe?g|png|gif|webp|svg|css|js|ico|mp4|mp3|zip|xml)(?:$|\?)|\
 
 /** One key per page: host lowercased, no trailing slash, no fragment. */
 export function pageKey(u) {
-  try { const x = new URL(u); return `${x.protocol}//${x.host.toLowerCase().replace(/^www\./, "")}${x.pathname.replace(/\/+$/, "") || "/"}${x.search}`; } catch { return String(u ?? ""); }
+  try {
+    const x = new URL(u);
+    // Trailing slashes trimmed by a loop: a /\/+$/ replace is quadratic on a run of them.
+    const p = x.pathname;
+    let end = p.length;
+    while (end > 0 && p.charCodeAt(end - 1) === 47) end--;
+    return `${x.protocol}//${x.host.toLowerCase().replace(/^www\./, "")}${p.slice(0, end) || "/"}${x.search}`;
+  } catch { return String(u ?? ""); }
 }
 
 /** Ranked candidate pages: [{ url, text, score, pdf }]. */
-export function rankCandidates(links, sitemap, { inScope, words, pack, startUrl }) {
+export function rankCandidates(links, sitemap, opts) {
+  const it = rankSteps(links, sitemap, opts);
+  let r = it.next();
+  while (!r.done) r = it.next();
+  return r.value;
+}
+
+/** The same ranking in slices: it gives the event loop a turn about every
+ *  RANK_SLICE_MS (thousands of long links and sitemap entries took 170 ms in
+ *  one call). The run's handler awaits this one. */
+export const RANK_SLICE_MS = 8;
+export async function rankCandidatesInSlices(links, sitemap, opts, { sliceMs = RANK_SLICE_MS, yieldTurn = () => new Promise((r) => setImmediate(r)) } = {}) {
+  const it = rankSteps(links, sitemap, opts);
+  let t0 = performance.now();
+  for (let r = it.next(); ; r = it.next()) {
+    if (r.done) return r.value;
+    if (performance.now() - t0 >= sliceMs) { await yieldTurn(); t0 = performance.now(); }
+  }
+}
+
+// Yields after each entry ranked, so a caller may give way between entries.
+function* rankSteps(links, sitemap, { inScope, words, pack, startUrl }) {
   const asked = words.map((w) => w.replace(/s$/, ""));
   const strong = [...POLICY_WORDS, ...asked.filter((w) => !Object.hasOwn(PACK_WORDS, w)), ...(asked.some((w) => /privacy|cookie|terms/.test(w)) ? PRIVACY_WORDS : [])];
   const hints = [...HINT_WORDS, ...(pack ? PACK_WORDS[pack] : []), ...PRIVACY_WORDS.filter((w) => !strong.includes(w))];
@@ -212,8 +248,8 @@ export function rankCandidates(links, sitemap, { inScope, words, pack, startUrl 
     const prev = seen.get(key);
     if (!prev || prev.score < score) seen.set(key, { url: prev?.url || url, text: text || prev?.text || "", score, pdf, fromSitemap: fromSitemap || prev?.fromSitemap || false });
   };
-  for (const l of links) add(l.href, l.text, false);
-  for (const e of sitemap) add(e.loc, "", true);
+  for (const l of links) { add(l.href, l.text, false); yield; }
+  for (const e of sitemap) { add(e.loc, "", true); yield; }
   return [...seen.values()].sort((a, b) => b.score - a.score || a.url.length - b.url.length);
 }
 
@@ -251,9 +287,15 @@ export function faqLines(html) {
     for (const k of ["mainEntity", "@graph", "hasPart"]) if (node[k]) visit(node[k], depth + 1);
   };
   let blocks = 0;
+  // As in linksOf: a ">" or "</script" found ahead is kept for the next block,
+  // and a search that finds nothing ends the scan (linear on any page).
+  let gt = -2, endS = -2;
   for (let i = lower.indexOf("application/ld+json"); i !== -1 && blocks < MAX_FAQ; i = lower.indexOf("application/ld+json", i + 19)) {
-    const open = lower.indexOf(">", i), close = lower.indexOf("</script", i);
-    if (open === -1 || close === -1 || close < open || close - open > MAX_FAQ_BYTES) continue;
+    if (gt < i) gt = lower.indexOf(">", i);
+    if (endS !== -1 && endS < i) endS = lower.indexOf("</script", i);
+    if (gt === -1 || endS === -1) break;
+    const open = gt, close = endS;
+    if (close < open || close - open > MAX_FAQ_BYTES) { if (close < open) i = close; continue; }
     blocks++;
     const body = s.slice(open + 1, close);
     if (!/faqpage|"question"/i.test(body)) continue;
@@ -425,7 +467,7 @@ export async function runPolicyFinder(input, req, { deps = realDeps, perPageUsd 
     }
     const sm = await sitemapP;
     for (const e of sm.entries) if (e.lastmod) lastmods.set(e.loc, e.lastmod);
-    const ranked = rankCandidates(startLinks, sm.entries, { inScope: inp.inScope, words: inp.words, pack: inp.pack, startUrl: read[0]?.url || inp.url });
+    const ranked = await rankCandidatesInSlices(startLinks, sm.entries, { inScope: inp.inScope, words: inp.words, pack: inp.pack, startUrl: read[0]?.url || inp.url });
     queue = ranked.slice(0, Math.max(0, inp.maxPages - 1)).map((c) => ({ url: c.url, text: c.text }));
     discovery = { linksSeen: startLinks.length, sitemapRead: sm.read, sitemapUrls: sm.entries.length, candidates: ranked.length };
   }

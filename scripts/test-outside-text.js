@@ -38,6 +38,7 @@ import { __testOutsideText as solidity } from "../src/tools/contract-kit.js";
 import { scrubSql } from "../src/tools/sql-guard.js";
 import { cappedSql, SQL_MAX_CHARS } from "../src/tools/cdp-kit.js";
 import { normDomain } from "../src/tools/domain-audit-kit.js";
+import { linksOf as policyLinks, faqLines as policyFaq, pageKey as policyPageKey } from "../src/tools/policy-finder-kit.js";
 import { sellerFieldReadings } from "./lib/seller-fields.js";
 
 let pass = 0, fail = 0;
@@ -104,13 +105,15 @@ const MB = 1_000_000;
     isPaymentVerdictReason: [isPaymentVerdictReason, MB], refusalReason: [(t) => refusalReason(t, 400), MB], upstreamRefusalText: [upstreamRefusalText, MB / 4],
     pageTech: [(t) => tech.detectTech({}, t), 2 * MB], pageIcons: [(t) => enrich.pickIcon(enrich.parseDeclaredIcons(t, U)), MB], scanSolidity: [solidity.scanSolidity, 512 * 1024],
     scrubSql: [scrubSql, 95_000], cappedSql: [cappedSql, SQL_MAX_CHARS], normDomain: [noThrow((t) => normDomain({ domain: t })), 95_000],
+    // policy-finder's page reads: a page up to its 3 MB cap, a link up to 2 KB.
+    policyLinks: [(t) => policyLinks(t, U), 3 * MB], policyFaq: [policyFaq, 3 * MB], policyPageKey: [(t) => policyPageKey(U + t), 2048],
   };
   // [before, repeated, after]
   const SHAPES = [
     ...["a", "1", "0", " ", "\n", ".", "/", "-", "#", "=", "<", ">", "\"", "[", "(", "{", "&", ",", ";", "`", "*", "\\", "$1 "].flatMap((u) => [["", u, ""], ["", u, " x"]]),
     ...["<a ", "<a href=\"", "<a href='x' ", "<link ", "<link rel=icon sizes=\"1", "<meta ", "<meta name=\"generator\" ", "<title>", "<script", "<script>", "<style>", "<!--", "<usage>", "</", "<a<", "id=\"app\"", "<url>", "<loc>", "<base ",
       "[a](", "![a](", "](", "][", "[[", "https://a.a/ ", "a@a.", "over the ", "balance ", "nonce ", "x-a-", "//", "/*", ".call{", "COPY ", "SET ", "ALTER TABLE ", "; ", "To learn more", "User-agent: *\n", "Disallow: /*a\n", "Sitemap: "].map((u) => ["", u, ""]),
-    ["<urlset><url><loc>", " ", "<</url></urlset>"], ["<link rel=icon href=/a sizes=\"", "1", "\">"], ["Sitemap:", "\n", ""], ["a.example", "/", "\nx"], ["SELECT 1;", " ", "x"],
+    ["<urlset><url><loc>", " ", "<</url></urlset>"], ["", "application/ld+json", ""], ["<a href=\"/p\">", "<a ", ""], ["<link rel=icon href=/a sizes=\"", "1", "\">"], ["Sitemap:", "\n", ""], ["a.example", "/", "\nx"], ["SELECT 1;", " ", "x"],
   ];
   const slow = [];
   let worst = { ms: 0, label: "" };
