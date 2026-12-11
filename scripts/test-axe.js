@@ -23,7 +23,7 @@ import { bootServer } from "./lib/boot-server.js";
 const PAGE_DEADLINE_MS = Number(process.env.AXE_PAGE_DEADLINE_MS || 60_000);
 const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
 const FIXED = ["/", "/tools", "/skills", "/playground", "/pricing", "/reports", "/monitors", "/marketplace", "/marketplace/tools", "/mpp-marketplace",
-  "/leaderboard", "/revenue", "/sell", "/tollbooth", "/docs", "/start", "/quickstart", "/company", "/status", "/privacy", "/terms", "/integrations", "/guides", "/blog"];
+  "/leaderboard", "/revenue", "/sell", "/tollbooth", "/docs", "/start", "/quickstart", "/company", "/status", "/privacy", "/terms", "/integrations", "/guides", "/blog", "/101", "/speech", "/weather", "/what-is-x402"];
 // One generated page of each family, taken from the sitemap.
 const FAMILIES = [/^\/tools\/(?!category\/)[a-z0-9-]+$/, /^\/tools\/category\/[a-z0-9-]+$/, /^\/skills\/[a-z0-9-]+$/, /^\/docs\/[A-Za-z0-9-]+$/, /^\/guides\/[a-z0-9-]+$/, /^\/base$/];
 
@@ -66,6 +66,10 @@ try {
       try {
         const res = await page.goto(`${BASE}${path}`, { waitUntil: "load", timeout: PAGE_DEADLINE_MS });
         if (!res || res.status() !== 200) { fail(`${path} @${width} ${scheme}: answered ${res ? res.status() : "nothing"}`); continue; }
+        // Read the page as a visitor meets it: once site-chrome.js's passes are done
+        // (it marks a table that scrolls sideways focusable after fonts and wrap settle).
+        await page.waitForFunction(() => document.documentElement.getAttribute("data-wrap-passes") === "done", null, { timeout: PAGE_DEADLINE_MS }).catch(() => {});
+        await page.waitForTimeout(400);
         await page.addScriptTag({ content: axeSource });
         const result = await page.evaluate(async (tags) => {
           // eslint-disable-next-line no-undef
