@@ -96,7 +96,10 @@ const svc = ws.createWalletSignIn({ env, baseUrl: BASE, now });
   const forged = JSON.parse(Buffer.from(b, "base64url").toString());
   forged.sub = mallory.address.toLowerCase();
   ok(svc.sessionOf(`${a}.${Buffer.from(JSON.stringify(forged)).toString("base64url")}.${c}`).error === "bad_signature", "an altered token is refused");
-  ok(svc.sessionOf(s.token.slice(0, -2) + "AA").error === "bad_signature", "a token with another MAC is refused");
+  // Another MAC: the last two characters changed to a value they are not
+  // (a fixed "AA" was the real MAC about once in 4,096 runs).
+  const tail = s.token.slice(-2) === "AA" ? "BB" : "AA";
+  ok(svc.sessionOf(s.token.slice(0, -2) + tail).error === "bad_signature", "a token with another MAC is refused");
   const other = ws.createWalletSignIn({ env, baseUrl: "https://other.example.test", now });
   ok(other.sessionOf(s.token).error === "wrong_audience", "a token is bound to the host that issued it");
   const otherSecret = ws.createWalletSignIn({ env: { SIWE_SESSION_SECRET: randomBytes(32).toString("hex") }, baseUrl: BASE, now });
