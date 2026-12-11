@@ -6,11 +6,11 @@
 // scripts/test-script-page.js, which reads the snippets off the rendered page.
 // Prices come from the catalog, the credits wording from the switch that sells
 // them, and the failed-call sentence from its one source.
-import { ledgerShell, ledgerFooterCompact, breadcrumbTrail, HOME_CRUMB, esc } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, breadcrumbTrail, HOME_CRUMB, esc, codeBlock } from "./ledger-chrome.js";
 import { creditsSalesEnabled } from "./credits-sales.js";
 import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
 import { ACCOUNT_PATH } from "./credits-account.js";
-import { h2, h3, p, link, code, pre, section, td, row, table } from "./page-html.js";
+import { h2, h3, p, link, code, section, td, row, table } from "./page-html.js";
 
 export const SCRIPT_PAGE_PATH = "/docs/scripts";
 /** The tool the examples call: a fixed price, and no network read of its own. */
@@ -136,7 +136,9 @@ export function scriptPage(baseUrl, catalog = null) {
   const on = creditsSalesEnabled();
   const price = priceOf(catalog, SCRIPT_EXAMPLE_SLUG);
   const has = (slug) => Boolean(priceOf(catalog, slug));
-  const block = (id, label) => `<div data-snippet="${id}">${pre(label, s[id])}</div>`;
+  // A snippet spans the column, as the error table does; at the prose measure it
+  // stopped 300px short of the table beside it and wrapped lines it had room for.
+  const block = (id, label) => `<div data-snippet="${id}">${codeBlock(s[id], { label, wrap: true, size: "xs", style: "margin:0 0 22px" })}</div>`;
   const toolLine = `The examples call ${link(`/tools/${SCRIPT_EXAMPLE_SLUG}`, code(SCRIPT_EXAMPLE_SLUG))}${price ? ` (${esc(price)} a call)` : ""}. Every paid tool is called the same way; ${link("/api/pricing", "/api/pricing")} lists them.`;
 
   const error = (what, status, body, money) => row([td(`<strong style="color:var(--ink);font-weight:600;">${what}</strong>`), td(code(status)), td(body), td(money)]);

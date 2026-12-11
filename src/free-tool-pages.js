@@ -206,7 +206,7 @@ export function freeToolPage(baseUrl, catalog, path) {
   ${crumbs.nav}
   <h1 class="ft-h1">${esc(page.h1)}</h1>
   <p class="ft-intro">${esc(page.intro)}</p>
-  <div class="ft-grid">
+  <div class="ft-grid" data-layout-pair>
     <form class="ft-form" id="ftForm" novalidate>
       ${page.fields.map(fieldHtml).join("\n      ")}
       <div class="ft-actions"><button type="submit" class="btn btn-primary" id="ftRun">${page.run === "browser" ? "Decode" : "Calculate"}</button><p class="ft-status" id="ftStatus" role="status" aria-live="polite"></p></div>
@@ -251,7 +251,7 @@ export function x402TesterPage(baseUrl) {
   ${crumbs.nav}
   <h1 class="ft-h1">${esc(h1)}</h1>
   <p class="ft-intro">${esc(intro)}</p>
-  <div class="ft-grid">
+  <div class="ft-grid" data-layout-pair>
     <div>
       <form class="ft-form" id="ftForm" novalidate>
         <div class="ft-field ft-wide"><label for="ft-url">Endpoint address</label><input type="url" id="ft-url" data-key="url" data-type="string" placeholder="https://api.example.com/paid" autocomplete="off" spellcheck="false"></div>

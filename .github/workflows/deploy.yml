@@ -3420,6 +3420,12 @@ jobs:
       - name: Accessibility (axe-core, WCAG 2.2 AA, 1440 light + 375 dark; real browser)
         run: TARGET_URL=http://127.0.0.1:3000 node scripts/test-axe.js
 
+      # No page sets a short column beside a much taller one at 1440 px (the home
+      # start band and /decide hero class); /decide is rendered from its module
+      # when the decide tools are off.
+      - name: Layout balance (no blank column beside a tall one, 1440 px; real browser)
+        run: TARGET_URL=http://127.0.0.1:3000 node scripts/test-layout-balance.js
+
       - name: gov-data Catalog API v4 (retired CKAN v3 proxy 404s on catalog-old)
         run: node scripts/test-gov-data.js
       # The sweep server's own log (the boot step wrote it to a file), its last
