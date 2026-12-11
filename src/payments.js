@@ -24,6 +24,7 @@ import { UptoEvmScheme } from "@x402/evm/upto/server";
 import { pinFacilitatorSigners } from "./upto-signer.js";
 import { attributionTailOf, ATTRIBUTIONS, COINGECKO_ATTRIBUTION, withoutLicenseFields, withoutAnswerOnlyFields } from "./data-attribution.js";
 import { isBinaryListing, listingMimeTypeOf, binaryOutputExample, binaryOutputSchema, binaryListingsEnabled, withBinaryOutputType, JSON_MIME } from "./tool-media-type.js";
+import { createUptoGasBudget, uptoGasVerifyCheck, uptoGasBookNote, UPTO_GAS_CHECK_REFUSAL } from "./upto-gas-budget.js";
 import { uptoNetworksWanted, uptoListedByName, gasSponsoringWanted, gasSponsoringKeys, gasSponsoringDeclarations, isMeteredGatewayRoute, uptoNetworkKept, uptoExtensionsByNetwork as uptoExtensionsOf, createGasSponsoringRefresher } from "./upto-gas-sponsoring.js";
 import { installSettlePreference, registerSettlePreference } from "./settle-preference.js";
 import { createSvmFacilitatorSplit, parseSvmShare, SOLANA_MAINNET as SVM_SPLIT_NETWORK, SVM_REQUOTE_SENTENCE } from "./svm-facilitator-split.js";
@@ -84,6 +85,7 @@ import { isGatewayBatchedPayment, GATEWAY_KIND_NAME } from "./gateway-wire.js";
 import { GatewayNanopaymentsClient, createGatewayPendingBook, gatewayAcceptFields, gatewayKindAssetMatches, gatewayAcceptJsonBytes, GATEWAY_BUDGET_FREE_CAIP2, GATEWAY_EXTRA_RESERVE_BYTES, gatewayNanopaymentNetworks, gatewayNanopaymentsEnabled, gatewayPendingFile, installGatewayRouting, setGatewayOffer, startGatewayBalanceWatch, startGatewayPendingResolver, byTransferIdAnyCase, gatewayTransferId, GATEWAY_DOMAINS } from "./gateway-nanopayments.js";
 import { existsSync } from "node:fs";
 import { refusingHook, passingHook, HOOK_NAMES, ARC_CONTRACT_WALLET_CHECK_FAILED, WALLET_CHECK_FAILED } from "./x402-hook-guard.js";
+import { responseOnce } from "./response-events.js";
 import { verifyFailureLine, payerNamedBy } from "./verify-failure-log.js";
 import { createRailRecheck, railRecheckSettings } from "./rail-recheck.js";
 import { bootReadSettings, readSupportedAtBoot } from "./boot-supported-read.js";
@@ -2922,6 +2924,15 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   const uptoGasDeclarations = uptoGasKeys.length ? gasSponsoringDeclarations(uptoGasKeys) : null;
   // Each declaring route's extensions object, for the refresh below.
   const uptoGasRouteExtensions = [];
+  // The day's cap on sponsored approvals (src/upto-gas-budget.js,
+  // X402_UPTO_GAS_SPONSOR_DAILY_MAX): a payment that asks for sponsorship is
+  // admitted only while its key is declared now, booked when its settle is
+  // asked, and at the cap the 402s stop declaring. The declared keys follow
+  // the refresher below once it exists.
+  let uptoGasSync = () => {};
+  const uptoGasBudget = createUptoGasBudget({ onChange: () => uptoGasSync() });
+  let uptoGasLive = () => uptoGasKeys;
+  const uptoGasDeclaredNow = () => (uptoGasBudget.open() ? uptoGasLive() : []);
 
   // x402 `batch-settlement` (payment channels; src/batch-settlement.js).
   // Unset X402_BATCH_SETTLEMENT_NETWORKS registers nothing and every 402 is
@@ -3194,6 +3205,10 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   // The verified payment, kept on its request for the settle point of a run
   // that settles before its upstream work (src/settle-first.js).
   registerVerifiedPaymentStash(server);
+  // A payment that asks for its Permit2 approval's gas to be sponsored is
+  // admitted only while this server declares that key and the day's cap has
+  // room (src/upto-gas-budget.js); a throw refuses it, uncharged.
+  server.onBeforeVerify(refusingHook(HOOK_NAMES.uptoGasBudget, uptoGasVerifyCheck({ budget: uptoGasBudget, declared: uptoGasDeclaredNow, responseOnce }), UPTO_GAS_CHECK_REFUSAL));
   registerWalletBlocklistHook(server);
   registerClientGoneSettleHook(server);
   registerInflightCoverSettleHook(server);
@@ -3214,6 +3229,9 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   // authorization claims taken above are released at once, so the buyer's
   // retry with the same authorization is not refused as a duplicate.
   registerSettleSentHook(releasingClaimsOnRefusal(server, { sentBefore: settleSentWhileConnected }));
+  // A sponsored approval's place is booked once its settle is asked for
+  // (src/upto-gas-budget.js): after the mark, so an aborted settle books none.
+  server.onBeforeSettle(passingHook(HOOK_NAMES.uptoGasBook, uptoGasBookNote(uptoGasBudget)));
   registerSettlementClaimRelease(server);
   // A settle failure that names a transaction may still land: booked and
   // read from the chain, and owed if it did (src/late-settlements.js).
@@ -3649,11 +3667,17 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   // timer that never holds the process open.
   if (uptoGasKeys.length && uptoGasRouteExtensions.length) {
     const sponsoring = createGasSponsoringRefresher({
-      bootKeys: uptoGasKeys, uptoCaip2, declarations: uptoGasDeclarations, routeExtensions: uptoGasRouteExtensions,
+      bootKeys: uptoGasKeys, uptoCaip2, declarations: uptoGasDeclarations, routeExtensions: uptoGasRouteExtensions, open: () => uptoGasBudget.open(),
       // A request of its own per client, past the 60 s memo (its answer becomes the memo).
       readSupported: () => Promise.all(facilitatorClients.map(async (client) => { try { return await (typeof client.__a402FreshSupported === "function" ? client.__a402FreshSupported() : client.getSupported()); } catch { return null; } })),
     });
-    const t = setInterval(() => { sponsoring.refresh().catch(() => {}); }, UPTO_GAS_REFRESH_MS);
+    uptoGasLive = () => sponsoring.live();
+    uptoGasSync = () => sponsoring.sync();
+    // The day's window is read now and with every refresh, so bookings that
+    // age out of the 24 h bring the declaration back.
+    const readBudget = () => uptoGasBudget.readBooked().then(() => sponsoring.sync(), () => {});
+    readBudget();
+    const t = setInterval(() => { sponsoring.refresh().catch(() => {}).then(readBudget); }, UPTO_GAS_REFRESH_MS);
     if (typeof t.unref === "function") t.unref();
   }
   scheduleBazaarRouteCheck(routes);

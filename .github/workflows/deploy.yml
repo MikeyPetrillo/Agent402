@@ -3682,7 +3682,7 @@ jobs:
           TEST_PAYER_STELLAR_SECRET: ${{ secrets.TEST_PAYER_STELLAR_SECRET }}
           FACILITATOR_SCOPE: ${{ steps.facilitator-scope.outputs.run }}
 
-      - name: Offline suites (7 scripts, one process each)
+      - name: Offline suites (8 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-c 1
       - name: Runner kills and memory (on failure)
         if: failure()
