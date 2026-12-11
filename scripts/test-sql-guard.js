@@ -197,10 +197,15 @@ for (const tool of SQL_GUARD_TOOLS) {
     "SELECT $q$x;WITH a AS (SELECT 1) DELETE FROM users;$q$ AS c",
     "SELECT $q$x;VACUUM INTO '/tmp/copy.db';$q$ AS c",
     "SELECT '\\' AS a, ';DELETE FROM users;-- ' AS b",
+    // A dollar-quoted string nested in the held body hides a second statement.
+    "CREATE FUNCTION f() RETURNS text LANGUAGE sql AS $$ SELECT $x$; DROP TABLE users; $x$ $$",
+    "CREATE PROCEDURE p() LANGUAGE sql AS $fn$ SELECT 1; SELECT $y$x;DELETE FROM users;$y$ $fn$",
   ]) {
     const a = analyzeSql(q);
     ok(a.verdict === "block" && a.blocked.includes("other-dialect"), `still refused as other-dialect: ${q.slice(0, 70)} (${a.blocked.join()})`);
   }
+  const nestedPlain = analyzeSql("CREATE FUNCTION f() RETURNS text LANGUAGE sql AS $$ SELECT 1; SELECT $x$plain text$x$ $$");
+  ok(!nestedPlain.blocked.includes("other-dialect"), `control: a nested dollar string with no second statement is judged, not refused (${nestedPlain.verdict} ${nestedPlain.blocked.join()})`);
   const doBlock = analyzeSql("DO $$ BEGIN DELETE FROM t WHERE id = 1; SELECT 1; END $$");
   ok(doBlock.verdict === "block" && doBlock.blocked.includes("unread-statement"), `a DO block is still refused (${doBlock.blocked.join()})`);
   ok(!("sqlBodies" in analyzeSql(fn[0]).statements[0]), "the judged bodies are not part of the answer");

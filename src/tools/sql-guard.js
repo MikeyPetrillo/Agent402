@@ -41,7 +41,23 @@ const STACKED_STATEMENT = /;\s*[^\s;]/;
 const stackedWriteInSpan = (body) => body.includes(";") && STACKED_STATEMENT.test(body.replace(SPAN_COMMENTS, " "));
 const FILL = " ";
 
-export function scrubSql(sql) {
+/** Whether a body holds a form engines read differently: a backslash, or a
+ *  run of dashes followed by a character other than whitespace, "=", "*",
+ *  ">" or "-" (the /\\|--+[^\s=*>-]/ test, read in one pass). */
+function engineSplitForm(text) {
+  if (text.includes("\\")) return true;
+  for (let i = text.indexOf("--"); i !== -1; i = text.indexOf("--", i)) {
+    let j = i + 2;
+    while (text.charCodeAt(j) === 45) j++;
+    if (j < text.length && !/[\s=*>-]/.test(text[j])) return true;
+    i = j;
+  }
+  return false;
+}
+
+// How deep a held function body is read again for bodies inside it.
+const BODY_DEPTH_MAX = 4;
+export function scrubSql(sql, depth = 0) {
   const src = String(sql);
   let out = "";
   let i = 0;
@@ -100,8 +116,13 @@ export function scrubSql(sql) {
         const inner = src.slice(i + tag.length, close === -1 ? src.length : close);
         if (/\/\*M?!|`|#(?![>#=-])/.test(body)) dialect = true;
         else if (stackedWriteInSpan(inner)) {
-          if (close !== -1 && functionBodyAt(out) && !/\\|--+[^\s=*>-]/.test(inner)) functionBodies.push(inner);
-          else dialect = true;
+          if (close !== -1 && functionBodyAt(out) && !engineSplitForm(inner)) {
+            functionBodies.push(inner);
+            // The held body is read as this function reads the whole text: a
+            // dollar-quoted string inside it that hides a second statement
+            // ($x$; DROP TABLE t; $x$) is another dialect's reading too.
+            if (depth >= BODY_DEPTH_MAX || scrubSql(inner, depth + 1).dialect) dialect = true;
+          } else dialect = true;
         }
         out += FILL.repeat(end - i);
         i = end;
@@ -148,7 +169,7 @@ export function scrubSql(sql) {
  *  PROCEDURE statement's head at its AS: a dollar string here is its body. */
 function functionBodyAt(scrubbedSoFar) {
   const stmt = scrubbedSoFar.slice(scrubbedSoFar.lastIndexOf(";") + 1);
-  return /^\s*CREATE\s+(?:OR\s+REPLACE\s+)?(?:FUNCTION|PROCEDURE)\s/i.test(stmt) && /(?:^|\s)AS\s*$/i.test(stmt);
+  return /^\s*CREATE\s+(?:OR\s+REPLACE\s+)?(?:FUNCTION|PROCEDURE)\s/i.test(stmt) && /(?:^|\s)AS$/i.test(stmt.trimEnd());
 }
 
 /** Split on top-level semicolons using the scrubbed text, returning slices of
