@@ -1052,7 +1052,7 @@ import { workflowsPage } from "./workflows.js";
 import { badgeSvg } from "./badges.js";
 import { adapterDocsIndex, adapterRedirectTarget } from "./adapter-docs.js";
 import { webhooksPage } from "./webhooks.js";
-import { setOgImageVersion, setNavIndexProvider, setDecideLive, ledgerShell, ledgerFooterCompact, esc as escHtml, renderPathStore, ASSET_VERSION, breadcrumbLd, HOME_CRUMB } from "./ledger-chrome.js";
+import { setOgImageVersion, setNavIndexProvider, setDecideLive, ledgerShell, ledgerFooterCompact, esc as escHtml, renderPathStore, ASSET_VERSION, breadcrumbLd, HOME_CRUMB, NOT_FOUND_PATH } from "./ledger-chrome.js";
 import { ledgerHomePage, socialCardText } from "./ledger-home.js";
 import { proofCell, homeProofFigures } from "./home-proof.js";
 import { ledgerCatalogPage } from "./ledger-catalog.js";
@@ -5055,7 +5055,7 @@ function notFoundPage(res, { what = "Page", href = "/", label = "Home" } = {}) {
         <a class="btn btn-secondary" href="/">Home</a>
       </div>
     </div>${ledgerFooterCompact()}`;
-  return res.status(404).type("html").send(ledgerShell({ title: `${what} not found - Agent402`, description: `${what} not found`, canonical: null, baseUrl: BASE_URL, activePath: "__none__", robots: "noindex, nofollow", body }));
+  return res.status(404).type("html").send(ledgerShell({ title: `${what} not found - Agent402`, description: `${what} not found`, canonical: null, baseUrl: BASE_URL, activePath: NOT_FOUND_PATH, robots: "noindex, nofollow", body }));
 }
 // The page of a tool or skill pack we retired (src/retired-tools.js). With a
 // live replacement the HTML page answers a 301 to the replacement's page (a
@@ -14450,7 +14450,7 @@ app.use((req, res) => {
         <a class="btn btn-secondary" href="/api/find">Find a tool</a>
       </div>
     </div>${ledgerFooterCompact()}`;
-  res.status(404).type("html").send(ledgerShell({ title: "Page not found - Agent402", description: "Page not found", canonical: null, baseUrl: BASE_URL, activePath: "__none__", robots: "noindex, nofollow", body }));
+  res.status(404).type("html").send(ledgerShell({ title: "Page not found - Agent402", description: "Page not found", canonical: null, baseUrl: BASE_URL, activePath: NOT_FOUND_PATH, robots: "noindex, nofollow", body }));
 });
 app.use((err, req, res, _next) => {
   if (res.headersSent) return; // already started streaming — let it go

@@ -1207,12 +1207,18 @@ export function sectionTabs(path) {
 // activePath still lights its section.
 // Tabs read the request path first (a tool page passes activePath /tools, but
 // its tab is chosen from where it sits), else the page's activePath.
+// A page that is no page (a 404: NOT_FOUND_PATH) is rendered for no path at
+// all, never the request's: an unknown address under a section reads exactly
+// as any unknown address does (no section lit, no tabs).
+export const NOT_FOUND_PATH = "__notfound__";
 function tabsPath(activePath) {
+  if (activePath === NOT_FOUND_PATH) return "";
   let store = "";
   try { store = renderPathStore.getStore() || ""; } catch { /* no store in a unit render */ }
   return store || (activePath && activePath !== "__none__" ? activePath : "");
 }
 function currentPath(activePath) {
+  if (activePath === NOT_FOUND_PATH) return "";
   if (activePath && activePath !== "__none__") return activePath;
   try { return renderPathStore.getStore() || ""; } catch { return ""; }
 }
