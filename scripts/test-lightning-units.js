@@ -411,7 +411,23 @@ const L = await import("../src/lightning-rail.js");
   ok((await runLightningLeg({ target: "http://t", fetchImpl: site(b.c, { answer: 402 }), walletOf: async () => payer, rateUsd: async () => rate })).kind === "page", "a paid proof answered 402 pages (the payment was final)");
   const c = await mk(Math.ceil(0.5 / rate * 1e8));
   ok((await runLightningLeg({ target: "http://t", fetchImpl: site(c.c), walletOf: async () => payer, rateUsd: async () => rate })).kind === "page", "a challenge above the leg's cap pages and pays nothing");
-  ok((await runLightningLeg({ target: "http://t", fetchImpl: async () => new Response("{}", { status: 402, headers: { "www-authenticate": 'Payment id="e", realm="x", method="evm", intent="charge", request="e30"' } }), walletOf: async () => payer, rateUsd: async () => rate })).kind === "skip", "no lightning challenge: the leg skips");
+  ok((await runLightningLeg({ target: "http://t", fetchImpl: async () => new Response("{}", { status: 402, headers: { "www-authenticate": 'Payment id="e", realm="x", method="evm", intent="charge", request="e30"' } }), walletOf: async () => payer, rateUsd: async () => rate, readOpts: { waits: [0, 1, 1], sleep: async () => {} } })).kind === "skip", "no lightning challenge: the leg skips");
+  {
+    // A 402 sent while the invoice mint was slow (or the per-address mint
+    // window was full) carries no Lightning offer; the leg reads the 402 again
+    // after a wait and pays the one that carries it.
+    const d = await mk(UNDER_CAP);
+    let reads = 0; const waited = [];
+    const paySite = site(d.c, { receiptFor: d.o.paymentHash });
+    const flaky = async (url, init = {}) => {
+      if (!init.headers?.Authorization && ++reads < 3) return new Response("{}", { status: 402, headers: { "www-authenticate": 'Payment id="e", realm="x", method="evm", intent="charge", request="e30"' } });
+      return paySite(url, init);
+    };
+    const r = await runLightningLeg({ target: "http://t", fetchImpl: flaky, walletOf: async () => payer, rateUsd: async () => rate, readOpts: { waits: [0, 5, 7, 9], sleep: async (ms) => { waited.push(ms); } } });
+    ok(r.kind === "ok" && reads === 3 && waited.join(",") === "5,7", `a 402 with no Lightning offer is read again after a wait, and the leg pays the one that carries it (${r.kind}, ${reads} reads, waited ${waited.join(",")})`);
+    const { LIGHTNING_LEG_READ_WAITS_MS } = await import("./canary-lightning-leg.js");
+    ok(LIGHTNING_LEG_READ_WAITS_MS[0] === 0 && LIGHTNING_LEG_READ_WAITS_MS.length >= 3 && LIGHTNING_LEG_READ_WAITS_MS.reduce((x, y) => x + y, 0) >= 60_000, "the leg reads the 402 at least three times over at least a minute before it skips");
+  }
 }
 
 // ---- The paid canary's x402 lnbtc and L402 legs (same wallet, same child).
@@ -464,7 +480,7 @@ const L = await import("../src/lightning-rail.js");
   before = payer.paid.length;
   const tampered = await Promise.all([t1, t2, t3].map((t) => runLnbtcLeg({ target: "http://t", fetchImpl: t.fetchImpl, walletOf: async () => payer, rateUsd: async () => rate })));
   ok(tampered.every((r) => r.kind === "page") && payer.paid.length === before, `lnbtc: an invoice that is not for the accept's amount, request hash or payee pages and pays nothing (${tampered.map((r) => r.kind)})`);
-  ok((await runLnbtcLeg({ target: "http://t", fetchImpl: async () => new Response("{}", { status: 402, headers: { "payment-required": b64({ x402Version: 2, accepts: [{ scheme: "exact", network: "eip155:8453" }] }) } }), walletOf: async () => payer, rateUsd: async () => rate })).kind === "skip", "lnbtc: no lnbtc accept on the 402: the leg skips");
+  ok((await runLnbtcLeg({ target: "http://t", fetchImpl: async () => new Response("{}", { status: 402, headers: { "payment-required": b64({ x402Version: 2, accepts: [{ scheme: "exact", network: "eip155:8453" }] }) } }), walletOf: async () => payer, rateUsd: async () => rate, readOpts: { waits: [0], sleep: async () => {} } })).kind === "skip", "lnbtc: no lnbtc accept on the 402: the leg skips");
   ok(lnbtcAcceptOf("not base64 json") === null && lnbtcAcceptOf(null) === null, "lnbtc: an unreadable PAYMENT-REQUIRED offers nothing");
 
   // L402: the surface's own challenge; the proof passes the macaroon check.
@@ -496,7 +512,7 @@ const L = await import("../src/lightning-rail.js");
   const l3 = await l402Site(UNDER_CAP, { macaroonFor: "cd".repeat(32) });
   const l4 = await l402Site(Math.ceil(0.5 / rate * 1e8));
   ok((await runL402Leg({ target: "http://t", fetchImpl: l3.fetchImpl, walletOf: async () => payer, rateUsd: async () => rate })).kind === "page" && (await runL402Leg({ target: "http://t", fetchImpl: l4.fetchImpl, walletOf: async () => payer, rateUsd: async () => rate })).kind === "page" && payer.paid.length === before, "L402: a macaroon naming another payment hash, or an invoice above the cap, pages and pays nothing");
-  ok((await runL402Leg({ target: "http://t", fetchImpl: async () => new Response("{}", { status: 402, headers: { "www-authenticate": 'Payment id="e", realm="x", method="evm", intent="charge", request="e30"' } }), walletOf: async () => payer, rateUsd: async () => rate })).kind === "skip", "L402: no L402 challenge: the leg skips");
+  ok((await runL402Leg({ target: "http://t", fetchImpl: async () => new Response("{}", { status: 402, headers: { "www-authenticate": 'Payment id="e", realm="x", method="evm", intent="charge", request="e30"' } }), walletOf: async () => payer, rateUsd: async () => rate, readOpts: { waits: [0], sleep: async () => {} } })).kind === "skip", "L402: no L402 challenge: the leg skips");
   const noWallet = await l402Site(UNDER_CAP);
   ok((await runL402Leg({ target: "http://t", fetchImpl: noWallet.fetchImpl, walletOf: async () => null, rateUsd: async () => rate })).kind === "skip" && (await runLnbtcLeg({ target: "http://t", fetchImpl: (await lnSite(UNDER_CAP)).fetchImpl, walletOf: async () => null, rateUsd: async () => rate })).kind === "skip", "no canary wallet: both legs skip");
 }
@@ -521,7 +537,7 @@ const L = await import("../src/lightning-rail.js");
   const CHILD = fileURLToPath(new URL("./canary-lightning-child.js", import.meta.url));
   const RESULT = fileURLToPath(new URL("./canary-lightning-result.js", import.meta.url));
   const runChild = (env) => new Promise((resolve) => {
-    const c = spawn(process.execPath, [CHILD], { env, stdio: ["ignore", "pipe", "pipe"] });
+    const c = spawn(process.execPath, [CHILD], { env: { LIGHTNING_LEG_READ_WAITS: "0", ...env }, stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
     c.stdout.on("data", (d) => { out += d; });
     c.stderr.on("data", () => {});

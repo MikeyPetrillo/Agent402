@@ -55,15 +55,44 @@ export function lightningChallengeOf(www) {
   return null;
 }
 
+/** The waits before each read of the unpaid 402 (ms): a 402 can go out with
+ *  no Lightning offer when the invoice mint is slow or the per-address mint
+ *  window is full, so one bare read read as a skip for 42 hours on
+ *  2026-12-10/11 while every switch was on. Spread over a minute so a full
+ *  per-address window has passed by the last read. */
+export const LIGHTNING_LEG_READ_WAITS_MS = Object.freeze([0, 15_000, 20_000, 25_000]);
+// LIGHTNING_LEG_READ_WAITS (a comma list of ms) replaces them: the offline
+// suites set "0" so a skip case reads once.
+const readWaits = () => {
+  const raw = String(process.env.LIGHTNING_LEG_READ_WAITS || "").trim();
+  if (!raw) return LIGHTNING_LEG_READ_WAITS_MS;
+  const w = raw.split(",").map((x) => Number(x.trim())).filter((x) => Number.isFinite(x) && x >= 0 && x <= 120_000);
+  return w.length ? w : LIGHTNING_LEG_READ_WAITS_MS;
+};
+/** Read the route's unpaid 402 until `pick` finds the offer on it, or the
+ *  waits run out. Returns { r402, found }: the last answer and what `pick`
+ *  found on it (null when no read carried it). A non-402 answer ends at once. */
+export async function read402Offering(fetchImpl, url, pick, { waits = readWaits(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+  let r402 = null, found = null;
+  for (const ms of waits) {
+    if (ms > 0) await sleep(ms);
+    r402 = await fetchImpl(url);
+    await r402.clone().text().catch(() => "");
+    if (r402.status !== 402) return { r402, found: null };
+    found = pick(r402);
+    if (found) return { r402, found };
+  }
+  return { r402, found };
+}
+
 /**
  * Run the leg. `walletOf()` gives the canary's payer wallet (the adapter in
  * services/lightning-wallet/spark-adapter.js over the canary's own seed) or null; `rateUsd()` the
  * canary's own BTC/USD reading or null. Returns { kind: skip|ok|warn|page, detail }.
  */
-export async function runLightningLeg({ target, fetchImpl = fetch, walletOf, rateUsd, path = LIGHTNING_LEG_PATH, maxUsd = LIGHTNING_LEG_MAX_USD } = {}) {
-  const r402 = await fetchImpl(`${target}${path}`);
+export async function runLightningLeg({ target, fetchImpl = fetch, walletOf, rateUsd, path = LIGHTNING_LEG_PATH, maxUsd = LIGHTNING_LEG_MAX_USD, readOpts } = {}) {
+  const { r402, found: ch } = await read402Offering(fetchImpl, `${target}${path}`, (r) => lightningChallengeOf(r.headers.get("www-authenticate")), readOpts);
   if (r402.status !== 402) return { kind: "warn", detail: `the unpaid call answered ${r402.status}, not 402` };
-  const ch = lightningChallengeOf(r402.headers.get("www-authenticate"));
   if (!ch) return { kind: "skip", detail: "no lightning challenge on the 402 (off, rate stale or mint budget spent)" };
   const wallet = await walletOf?.();
   if (!wallet) return { kind: "skip", detail: "no canary Lightning wallet configured" };
@@ -135,11 +164,9 @@ async function overCap(sats, rateUsd, maxUsd) {
 /**
  * The x402 lnbtc leg. Same arguments and result shape as runLightningLeg.
  */
-export async function runLnbtcLeg({ target, fetchImpl = fetch, walletOf, rateUsd, path = LIGHTNING_LEG_PATH, maxUsd = LIGHTNING_LEG_MAX_USD } = {}) {
-  const r402 = await fetchImpl(`${target}${path}`);
-  await r402.text().catch(() => "");
+export async function runLnbtcLeg({ target, fetchImpl = fetch, walletOf, rateUsd, path = LIGHTNING_LEG_PATH, maxUsd = LIGHTNING_LEG_MAX_USD, readOpts } = {}) {
+  const { r402, found } = await read402Offering(fetchImpl, `${target}${path}`, (r) => lnbtcAcceptOf(r.headers.get("payment-required")), readOpts);
   if (r402.status !== 402) return { kind: "warn", detail: `the unpaid call answered ${r402.status}, not 402` };
-  const found = lnbtcAcceptOf(r402.headers.get("payment-required"));
   if (!found) return { kind: "skip", detail: "no x402 lnbtc accept on the 402 (off, rate stale, mint budget spent or the request is not bindable)" };
   const wallet = await walletOf?.();
   if (!wallet) return { kind: "skip", detail: "no canary Lightning wallet configured" };
@@ -167,11 +194,9 @@ export async function runLnbtcLeg({ target, fetchImpl = fetch, walletOf, rateUsd
 /**
  * The L402 leg. Same arguments and result shape as runLightningLeg.
  */
-export async function runL402Leg({ target, fetchImpl = fetch, walletOf, rateUsd, path = LIGHTNING_LEG_PATH, maxUsd = LIGHTNING_LEG_MAX_USD } = {}) {
-  const r402 = await fetchImpl(`${target}${path}`);
-  await r402.text().catch(() => "");
+export async function runL402Leg({ target, fetchImpl = fetch, walletOf, rateUsd, path = LIGHTNING_LEG_PATH, maxUsd = LIGHTNING_LEG_MAX_USD, readOpts } = {}) {
+  const { r402, found: ch } = await read402Offering(fetchImpl, `${target}${path}`, (r) => l402ChallengeOf(r.headers.get("www-authenticate")), readOpts);
   if (r402.status !== 402) return { kind: "warn", detail: `the unpaid call answered ${r402.status}, not 402` };
-  const ch = l402ChallengeOf(r402.headers.get("www-authenticate"));
   if (!ch) return { kind: "skip", detail: "no L402 challenge on the 402 (off, rate stale or mint budget spent)" };
   const wallet = await walletOf?.();
   if (!wallet) return { kind: "skip", detail: "no canary Lightning wallet configured" };
