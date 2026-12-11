@@ -27,7 +27,6 @@
   const MAX_WALKERS = 160, MAX_FLOATERS = 14, REPLAY_SPEED = 10, QUIET_MS = 45_000;
 
   // ---- images, colors ------------------------------------------------------
-  const mascot = new Image(); mascot.src = "/mascot.svg";
   const logos = new Map();        // seller key -> { img, ok, color }
   const hash = (s) => { let h = 2166136261; for (const c of String(s)) h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0; return h; };
   function sellerStyle(seller) {
@@ -37,7 +36,9 @@
       logos.set(seller.key, e);
     }
     // A logo can arrive on a later payment (the server publishes it once cached).
-    if (seller.logo && !e.loading) { e.loading = true; const img = new Image(); img.onload = () => { e.img = img; e.ok = img.naturalWidth > 0; const c = dominantColor(img); if (c) e.color = c; }; img.src = seller.logo; }
+    // Agent402's own payments wear the brand mark, as every seller wears its logo.
+    const logoUrl = seller.agent402 ? "/brand.svg" : seller.logo;
+    if (logoUrl && !e.loading) { e.loading = true; const img = new Image(); img.onload = () => { e.img = img; e.ok = img.naturalWidth > 0; const c = dominantColor(img); if (c) e.color = c; }; img.src = logoUrl; }
     return e;
   }
   function dominantColor(img) {
@@ -100,7 +101,7 @@
     walkers.push({
       p, gi: g.i, sx: geo.leftW + 6, sy: slotY(si), tx: g.x - 10, ty: g.y + 18 + ((h >> 4) % Math.max(4, g.h - 36)),
       t0: performance.now(), dur, gait, hat: p.amountUsd >= 0.1 ? "crown" : HATS[(h >> 8) % HATS.length],
-      bag: p.amountUsd >= 0.05, big: !!p.seller.agent402, scale: p.amountUsd >= 0.1 ? 1.25 : 1, phase: (h % 628) / 100,
+      bag: p.amountUsd >= 0.05, scale: p.amountUsd >= 0.1 ? 1.25 : 1, phase: (h % 628) / 100,
       quip: !REDUCED && ((h >> 12) % 14 === 0 || (p.seller.agent402 && (h >> 12) % 4 === 0)) ? (p.seller.agent402 ? "402!" : QUIPS[(h >> 16) % QUIPS.length]) : null,
     });
   }
@@ -179,13 +180,6 @@
       ctx.restore();
     }
     if (!REDUCED && lift > 0.02) { const s = 1 + lift * 0.14; ctx.translate(x, y); ctx.scale(s, s); ctx.translate(-x, -y); }
-    if (w.big) {
-      const s = 0.6;
-      ctx.shadowColor = "rgba(158,240,176,.85)"; ctx.shadowBlur = 16;
-      if (mascot.complete) ctx.drawImage(mascot, x - 32 * s, y - 80 * s, 64 * s, 80 * s);
-      ctx.shadowBlur = 0; if (w.quip && k > 0.25 && k < 0.6) bubble(w.quip, x, y - 54);
-      ctx.restore(); w.hit = { x: x - 20, y: y - 50, w: 40, h: 50 }; return;
-    }
     const st = sellerStyle(w.p.seller), r = 13 * w.scale, cy = y - 30 * w.scale, rc = RAIL[w.p.chain] || RAIL.x402;
     // legs and feet
     ctx.strokeStyle = "#9AA1A9"; ctx.lineWidth = 2.4; ctx.lineCap = "round";
@@ -240,8 +234,7 @@
     for (const g of gates) { drawGate(g); if (g.hit > 0) g.hit--; }
     drawSlots();
     for (let i = walkers.length - 1; i >= 0; i--) { const w = walkers[i]; if (now - w.t0 >= w.dur) { arrive(w); walkers.splice(i, 1); } }
-    for (const w of walkers) if (!w.big) drawWalker(w, now);
-    for (const w of walkers) if (w.big) drawWalker(w, now);
+    for (const w of walkers) drawWalker(w, now);
     for (let i = bursts.length - 1; i >= 0; i--) {
       const b = bursts[i], k = (now - b.t0) / BURST_MS;
       if (k >= 1) { bursts.splice(i, 1); continue; }
