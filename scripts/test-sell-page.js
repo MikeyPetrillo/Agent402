@@ -106,7 +106,7 @@ ok(text.includes("/api/index?seller=<your host>"), "the per-seller dispatch verd
   const spans = [...meta.matchAll(/<span>([^<]*)<\/span>/g)].map((m) => m[1]);
   ok(spans.slice(0, ROUTE_ORDER.length).join("|") === ROUTE_ORDER.map((o) => o.short).join("|"), `the router meta row is ROUTE_ORDER, in order (${ROUTE_ORDER.map((o) => o.short).join(" > ")})`);
 }
-ok(text.includes("Settled Base USDC volume shows up on the public on-chain leaderboard"), "the leaderboard claim is scoped to Base USDC (src/leaderboard.js)");
+ok(text.includes("Settled Base USDC volume shows on the public on-chain leaderboard"), "the leaderboard claim is scoped to Base USDC (src/leaderboard.js)");
 ok(!/Gas is sponsored by the facilitator on EVM chains/.test(text) && text.includes("x402 exact scheme on EVM chains"), "the gas claim is scoped to the x402 exact scheme");
 ok(!/Coinbase/.test(text), "no third-party company name in the copy");
 ok(!/never off the roster|on the next pass/.test(text), "listing and registration timing say what the crawler does");
