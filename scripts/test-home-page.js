@@ -44,7 +44,12 @@ const catalog = {
   const html = ledgerHomePage(BASE_URL, catalog, stats, leaderboardSnapshot, Array.from({ length: 42 }));
   for (const receipts of [true, false]) {
     const h = ledgerHomePage(BASE_URL, catalog, stats, leaderboardSnapshot, [], { receipts });
+    // The pay sentence keeps its words (src/positioning.js payLine), unlinked: the
+    // hero holds at most six links; the doors, nav and footer reach those pages.
     const head = h.slice(h.indexOf("<header"), h.indexOf("</header>"));
+    ok(/over x402 and MPP\./.test(head) && !/href="\/what-is-(x402|mpp)"/.test(head), `the pay sentence names x402 and MPP, unlinked in the hero (receipts ${receipts ? "on" : "off"})`);
+    const links = (head.match(/<a\b/g) || []).length;
+    ok(links >= 1 && links <= 6, `the hero (its <header>) holds at most six links (${links}, receipts ${receipts ? "on" : "off"})`);
     ok(!/hm-obsidian/.test(head) && /<section class="hm-start"[\s\S]*hm-obsidian[\s\S]*<!--a402:fold-->/.test(h), "the live panel sits in the band after the hero, before the fold, not in the hero's header");
   }
 

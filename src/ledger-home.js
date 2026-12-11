@@ -182,10 +182,10 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
   // linked. The two doors under it are the card path (only while credits are
   // on sale) and the wallet path.
   const lead = leadForSurface({ cards: credits, connector: credits && connector, mpp });
-  const wireLink = (href, t) => `<a href="${href}" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--dash);">${t}</a>`;
-  const payHtml = esc(lead.pay)
-    .replace("by card", wireLink("/credits", "by card"))
-    .replace(mpp ? "over x402 and MPP" : "over x402", `over ${wireLink("/what-is-x402", "x402")}${mpp ? ` and ${wireLink("/what-is-mpp", "MPP")}` : ""}`);
+  // The hero keeps at most six links (the lead's three examples, the door
+  // buttons below it and "New here?"): the pay line's words stay, unlinked;
+  // the doors, the nav and the footer reach /credits and /what-is-x402.
+  const payHtml = esc(lead.pay);
   const leadHtml = `${leadActionsHtml(tools)} ${esc(LEAD_FRESH)}`;
   const doorLink = 'class="hm-paydoor-link ml-tap" style="font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1px solid var(--dash);white-space:nowrap;"';
   const cardDoorHtml = lead.card ? `<div class="hm-card hm-paydoor" id="hm-pay-card">
@@ -358,7 +358,7 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
         <p class="hm-support" style="margin:0;font-size:var(--fs-base);line-height:1.55;color:var(--ink);text-wrap:pretty;">${payHtml} ${esc(SUPPORT_LINE)}</p>
         <div class="ml-items" style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--muted);gap:8px 18px;align-items:center;">
           ${railCountLabel ? `<span style="display:inline-flex;align-items:center;gap:10px;white-space:nowrap;"><span class="ml-dot"></span>${railCountLabel}</span>` : ""}
-          <a href="${REPO_URL}" class="ml-tap-up" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--dash);white-space:nowrap;">open source</a>
+          <span style="white-space:nowrap;">open source</span>
           <a id="hm-new-here" href="${NEW_HERE_HREF}" class="ml-tap-up" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--dash);white-space:nowrap;">${esc(NEW_HERE_LABEL)}</a>
         </div>
     </div>
