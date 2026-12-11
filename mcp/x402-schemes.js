@@ -83,18 +83,36 @@ export function unpayableSchemes(accepts, wallets, { version = "" } = {}) {
   return { offered, offeredSchemes, signs, unknownSchemes: unknown, keys, text: parts.join(" ") };
 }
 
+/** The one gas sponsoring key this package answers: an EIP-2612 permit of
+ *  Permit2 for the accept's amount, signed only when the wallet's allowance is
+ *  short of it (read on chain), so a wallet that never approved Permit2 can pay
+ *  an upto-only route without an approval transaction of its own. */
+export const EIP2612_GAS_SPONSORING_KEY = "eip2612GasSponsoring";
+/** Base mainnet's public RPC, read only for the token allowance; AGENT402_BASE_RPC_URL replaces it. */
+export const DEFAULT_BASE_RPC_URL = "https://mainnet.base.org";
+const BASE_CHAIN_ID = 8453;
+
 /** An upto scheme client that never signs the raw approve() transaction a
  *  402 may ask for (erc20ApprovalGasSponsoring signs an unlimited approval
- *  of Permit2 as a whole transaction) and never reads the chain: the gas
- *  sponsoring extensions are not passed to it, so it signs the Permit2
- *  authorization for the accept's amount and nothing else. */
-export function uptoClientOf(UptoEvmScheme, signer) {
-  const inner = new UptoEvmScheme(signer);
+ *  of Permit2 as a whole transaction): of the sponsoring extensions a 402
+ *  declares, only eip2612GasSponsoring is passed on. That one is a typed-data
+ *  permit for exactly the accept's amount (the ceiling every cap is held
+ *  against), signed only when the wallet's Permit2 allowance on that token is
+ *  below it; the allowance is read from Base's RPC (`rpcUrl`), the one chain
+ *  read this client makes. On any other network no chain is read and no permit
+ *  is signed. */
+export function uptoClientOf(UptoEvmScheme, signer, { rpcUrl = DEFAULT_BASE_RPC_URL } = {}) {
+  const inner = new UptoEvmScheme(signer, rpcUrl ? { [BASE_CHAIN_ID]: { rpcUrl } } : undefined);
   return {
     scheme: "upto",
     findDefaultAsset: typeof inner.findDefaultAsset === "function" ? inner.findDefaultAsset.bind(inner) : undefined,
-    createPaymentPayload: (x402Version, requirements, context) => inner.createPaymentPayload(x402Version, requirements, context ? { ...context, extensions: undefined } : context),
+    createPaymentPayload: (x402Version, requirements, context) => inner.createPaymentPayload(x402Version, requirements, context ? { ...context, extensions: onlyPermitSponsoring(context.extensions) } : context),
   };
+}
+/** A 402's extensions narrowed to the EIP-2612 sponsoring key, or undefined. */
+export function onlyPermitSponsoring(extensions) {
+  const e = extensions && typeof extensions === "object" ? extensions[EIP2612_GAS_SPONSORING_KEY] : undefined;
+  return e && typeof e === "object" ? { [EIP2612_GAS_SPONSORING_KEY]: e } : undefined;
 }
 
 /** True when a refused upto payment's answer says the wallet has not

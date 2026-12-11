@@ -25,7 +25,7 @@ import { pinFacilitatorSigners } from "./upto-signer.js";
 import { attributionTailOf, ATTRIBUTIONS, COINGECKO_ATTRIBUTION, withoutLicenseFields, withoutAnswerOnlyFields } from "./data-attribution.js";
 import { isBinaryListing, listingMimeTypeOf, binaryOutputExample, binaryOutputSchema, binaryListingsEnabled, withBinaryOutputType, JSON_MIME } from "./tool-media-type.js";
 import { createUptoGasBudget, uptoGasVerifyCheck, uptoGasPlaceCheck, uptoGasBookNote, UPTO_GAS_CHECK_REFUSAL } from "./upto-gas-budget.js";
-import { uptoNetworksWanted, uptoListedByName, gasSponsoringWanted, gasSponsoringKeys, gasSponsoringDeclarations, isMeteredGatewayRoute, uptoNetworkKept, uptoExtensionsByNetwork as uptoExtensionsOf, createGasSponsoringRefresher } from "./upto-gas-sponsoring.js";
+import { uptoNetworksWanted, uptoListedByName, gasSponsoringWanted, gasSponsoringKeys, gasSponsoringDeclarations, declaresUptoGasSponsoring, uptoNetworkKept, uptoExtensionsByNetwork as uptoExtensionsOf, createGasSponsoringRefresher } from "./upto-gas-sponsoring.js";
 import { installSettlePreference, registerSettlePreference } from "./settle-preference.js";
 import { createSvmFacilitatorSplit, parseSvmShare, SOLANA_MAINNET as SVM_SPLIT_NETWORK, SVM_REQUOTE_SENTENCE } from "./svm-facilitator-split.js";
 import { ExactSvmScheme } from "@x402/svm/exact/server";
@@ -3444,7 +3444,7 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
       // charged to this route's budget (uptoChallengeBytes), so switching
       // them on shrinks the listing instead of growing the 402's headers.
       const uptoNets = acceptsFor(item).filter((a) => a.scheme === "upto").length;
-      const declares = !!uptoGasDeclarations && isMeteredGatewayRoute(item) && uptoNets > 0;
+      const declares = !!uptoGasDeclarations && declaresUptoGasSponsoring(item) && uptoNets > 0;
       const uptoBytes = uptoChallengeBytes(uptoNets, declares ? uptoGasDeclarations : null);
       // A binary listing's declared block says output.type "binary"; the
       // same declare measures the fit and builds the extension.
@@ -3516,8 +3516,9 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
       // copy - the buyer echoes its chosen accept back in the payment).
       const firstAcceptSchema = acceptOutputSchemaEnabled() ? outputSchemaFromExtensions(ext) : null;
       acceptsBuilders.set(route, () => withOutputSchemaOnFirstAccept(acceptsFor(item), firstAcceptSchema));
-      // Permit2 gas sponsorship: a metered /v1 route that offers upto
-      // (src/upto-gas-sponsoring.js). Top level, one copy per 402.
+      // Permit2 gas sponsorship: a metered /v1 route, or a route that takes
+      // only upto for some bodies, that offers upto
+      // (src/upto-gas-sponsoring.js declaresUptoGasSponsoring). Top level, one copy per 402.
       if (declareGas) { Object.assign(ext, uptoGasDeclarations); uptoGasRouteExtensions.push(ext); }
       return [
         route,

@@ -815,7 +815,8 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   to the quote on verify and at or above the settle amount), and books a pending settle under its
   Permit2 nonce in 32-byte form. `X402_UPTO_GAS_SPONSORING` (`on` = `eip2612GasSponsoring`; or a CSV
   that may add `erc20ApprovalGasSponsoring`) declares the key in `PaymentRequired.extensions` on a
-  per-request priced `/v1` route that offers upto, only when the first facilitator advertising upto
+  per-request priced `/v1` route, or a route that takes only upto for some bodies (`paymentRefusal`:
+  room-types-batch, policy-finder; `declaresUptoGasSponsoring`), that offers upto, only when the first facilitator advertising upto
   on EVERY offered upto network lists the key in its `/supported` `extensions`; the declaration is
   the SDK helper's `info` without its schema (header budget). `/supported` is read again every
   `X402_UPTO_GAS_REFRESH_MS` (10 minutes; a fresh request past the memo): a key declared at boot is

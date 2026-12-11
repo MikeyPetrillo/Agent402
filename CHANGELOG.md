@@ -60,6 +60,10 @@ Index:
   refresh.
 
 MCP:
+- agent402-mcp 0.23.2 pays an upto-only route (room-types-batch,
+  policy-finder) from a wallet that never approved Permit2: those routes offer
+  to sponsor the approval, and the package signs an EIP-2612 permit for exactly
+  the call's ceiling, which the facilitator submits and pays the gas for.
 - The credits connector's catalog text says how a call is paid from credits
   where it named a wallet payment, and keeps every sentence about what each
   tool does.

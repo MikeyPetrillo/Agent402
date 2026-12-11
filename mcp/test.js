@@ -81,6 +81,8 @@ await import("./test-pay-any.js");
 // 0-upto) the x402 upto scheme: signed for the ceiling, caps held against it,
 // booked at the ceiling (the own host: its signed receipt); an unsignable scheme said in words (./test-upto.js).
 await import("./test-upto.js");
+// The sponsored Permit2 approval: an EIP-2612 permit for exactly the ceiling, only when the allowance is short (./test-upto-permit.js).
+await import("./test-upto-permit.js");
 // 0-session) pay.fetch pays MPP sessions: open, vouchers, close, under the caps (./test-mpp-session.js).
 await import("./test-mpp-session.js");
 // 0-mpp) pay.fetch pays MPP Tempo charges, card charges through Link (opt-in), and links funding when short (./test-pay-mpp.js).

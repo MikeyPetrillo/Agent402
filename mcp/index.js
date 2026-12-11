@@ -48,7 +48,7 @@ import { format } from "node:util";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { quoteOf, guardSigning, signedExpirySeconds, MAX_VALIDITY_SECONDS, knownAsset } from "./known-assets.js";
 import { sessionMode as sessionModeOf } from "./mpp-session-pay.js";
-import { exactBeforeUpto, unpayableSchemes, uptoClientOf, permit2ApprovalMissing, signedSchemes, ownUptoUsd, receiptKeysLoader, OWN_RECEIPT_HEADER } from "./x402-schemes.js";
+import { exactBeforeUpto, unpayableSchemes, uptoClientOf, DEFAULT_BASE_RPC_URL, permit2ApprovalMissing, signedSchemes, ownUptoUsd, receiptKeysLoader, OWN_RECEIPT_HEADER } from "./x402-schemes.js";
 import { parseNetworkPrefs, withNetworkPreference, distrustFetch } from "./networks.js";
 import { fetchDiscovery, discoveryFailure, getDiscoveryJson } from "./discovery.js";
 import { awaitJob, shouldRequestAsync, AsyncJobPendingError, DEFAULT_ASYNC_TIMEOUT_MS, jobState } from "./async-job.js";
@@ -600,7 +600,7 @@ const WALLETS = { evm: Boolean(AGENT_KEY), solana: Boolean(SOLANA_AGENT_KEY) };
  *  call may cost. */
 async function registerUpto(client, privateKeyToAccount) {
   const { UptoEvmScheme } = await import("@x402/evm/upto/client");
-  client.register("eip155:*", uptoClientOf(UptoEvmScheme, evmAccount(privateKeyToAccount)));
+  client.register("eip155:*", uptoClientOf(UptoEvmScheme, evmAccount(privateKeyToAccount), { rpcUrl: String(process.env.AGENT402_BASE_RPC_URL || "").trim() || DEFAULT_BASE_RPC_URL }));
   client.registerPolicy(exactBeforeUpto);
 }
 

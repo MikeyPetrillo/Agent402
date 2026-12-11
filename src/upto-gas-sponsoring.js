@@ -204,3 +204,12 @@ export function gasSponsoringDeclarations(keys) {
 export function isMeteredGatewayRoute(item) {
   return /^v1-/.test(String(item?.slug || "")) && (typeof item?.quote === "function" || typeof item?.tierQuote === "function");
 }
+
+/** A route whose 402 declares Permit2 gas sponsorship: a per-request priced
+ *  /v1 route, or a route that takes only upto (and credits) for some bodies
+ *  (`paymentRefusal`: room-types-batch, policy-finder). On those a buyer has no
+ *  exact payment to fall back on, so a wallet that never approved Permit2
+ *  could not pay at all without it. */
+export function declaresUptoGasSponsoring(item) {
+  return isMeteredGatewayRoute(item) || typeof item?.paymentRefusal === "function";
+}
