@@ -26,9 +26,12 @@
 # BAZAAR_PRESENCE_ABOVE_CEILING_MAX_USD (unset: the default in
 # scripts/lib/keepalive-plan.js), which is also the most that process may sign.
 #
-# ONE issue under a fixed title opens when a route is missing on two readable
-# checks in a row, and when the listing has been unreadable on three checks in
-# a row; it closes on a readable check with no repeat miss. An unreadable
+# ONE issue under a fixed title opens when a route missing on two readable
+# checks in a row has been absent for 24 hours (PAGE_AFTER_ABSENT_MS, counted
+# from the first check that found it absent), and when the listing has been
+# unreadable on three checks in a row; it closes on a readable check with no
+# repeat miss. A buy step that did not succeed marks its routes, and the next
+# check that finds one still missing buys it once more (one retry). An unreadable
 # listing never buys and never pages on its own first failure. The state
 # between checks (the routes missing last time, the unreadable streak) is a
 # small file in the Actions cache; a lost cache reads as a first check, except
@@ -276,6 +279,20 @@ jobs:
           [ -n "$POW_SECRET" ] && echo "::add-mask::$POW_SECRET"
           echo "::add-mask::$BURNER_KEY"
           node scripts/refresh-bazaar.js
+      # A route buy or a buy above the ceiling that was planned and did not
+      # succeed (failed, timed out, or never ran after a failed install) marks
+      # the routes it was handed: the next check that finds one still missing
+      # buys it once more, and a retry that fails is not sent again.
+      - name: Record a failed buy for one retry
+        if: "always() && steps.check.outcome == 'success' && github.ref == 'refs/heads/main' && ((steps.check.outputs.slugs != '' && steps.buy.outcome != 'success') || (steps.check.outputs.above_slugs != '' && steps.buy_above.outcome != 'success'))"
+        env:
+          LOW_FAILED: ${{ steps.check.outputs.slugs != '' && steps.buy.outcome != 'success' }}
+          ABOVE_FAILED: ${{ steps.check.outputs.above_slugs != '' && steps.buy_above.outcome != 'success' }}
+        run: |
+          G=""
+          [ "$LOW_FAILED" = "true" ] && G="low"
+          [ "$ABOVE_FAILED" = "true" ] && G="${G:+$G,}above"
+          BUY_FAILED="$G" node scripts/bazaar-presence.js --mark-buy-failed
       - name: Save the state for the next check
         if: always() && steps.check.outcome == 'success'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

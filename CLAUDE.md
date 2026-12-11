@@ -451,7 +451,8 @@ request, inside its 8-hour lifetime; a write carrying the session cookie needs S
   missing, bought or paged, and the log names it; an invalid route, an older or future crawl, a
   longer absence, or a failed or capped validator read leaves it missing. The repo variable
   `BAZAAR_PRESENCE_MAX_USD` caps one run's buy (default 2; more than 10 routes also refuses).
-  One issue opens on a route missing two checks in a row, or three unreadable checks in a row.
+  One issue opens on a route missing two checks in a row and absent 24 hours, or three unreadable checks in a row;
+  a buy step that fails is retried once on the next check that finds the route still missing.
 - `bazaar-mcp-listings.yml` buys the hosted connector's MCP tool listings (the fixed-price
   flagship tools the catalog serves: pdf.markdown, macro.series, weather.current, browser.render,
   memory.read; `scripts/lib/mcp-listings.js`) through the connector's x402 transport, once each:
