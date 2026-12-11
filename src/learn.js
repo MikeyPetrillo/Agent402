@@ -435,7 +435,7 @@ export function learnIndex(baseUrl) {
     name: "Learn",
     itemListElement: LEARN.map((l, i) => ({ "@type": "ListItem", position: i + 1, url: `${baseUrl}/learn/${l.slug}`, name: l.term })),
   };
-  const cards = LEARN.map((l) => `<a href="/learn/${l.slug}" style="display:block;border:1px solid var(--hairline);background:var(--card);padding:20px 22px;text-decoration:none;color:var(--ink);">
+  const cards = LEARN.map((l) => `<a href="/learn/${l.slug}" style="display:block;border:1px solid var(--hairline);background:var(--card);padding:20px 22px;text-decoration:none;color:var(--ink);border-radius:var(--radius);">
       <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);margin:0 0 8px;">${esc(l.term)}</h2>
       <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0;">${esc(l.summary)}</p>
     </a>`).join("\n");

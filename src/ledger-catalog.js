@@ -177,7 +177,7 @@ table{border-collapse:collapse;width:100%}
     </div>
     <p style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin:11px 0 0;">Searches every tool as you type - same free <span style="color:var(--muted);white-space:nowrap;">GET /api/find</span> agents call, no wallet.</p>
     <p id="cat-find-status" role="status" aria-live="polite" style="display:none;max-width:760px;margin:14px 0 0;font-size:var(--fs-md);line-height:1.5;color:var(--muted);"></p>
-    <div id="cat-results" style="display:none;max-width:760px;margin:14px 0 0;border:1px solid var(--hairline);background:var(--card);"></div>
+    <div id="cat-results" style="display:none;max-width:760px;margin:14px 0 0;border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);"></div>
 
     <div class="cat-stats">
       <div><div style="font-family:var(--font-mono);font-weight:700;font-size:var(--fs-xl);line-height:1;font-variant-numeric:tabular-nums;">${fmtNum(count)}</div><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin-top:6px;white-space:nowrap;">tools</div></div>
@@ -195,7 +195,7 @@ ${filterHtml}
   <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;">$ GET /api/pricing</div>
   <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0;color:var(--ink);">Browse by category.</h2>
   <div class="ml-meta" style="margin:10px 0 14px;"><span>counts from the live catalog</span></div>
-  <div class="cat-scroll" style="border:1px solid var(--hairline);background:var(--card);">
+  <div class="cat-scroll" style="border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);">
     <table style="font-size:var(--fs-md);">
       <thead>
         <tr style="border-bottom:1px solid var(--hairline);font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);">

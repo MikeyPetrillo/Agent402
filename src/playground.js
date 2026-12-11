@@ -93,7 +93,7 @@ export function playgroundPage(baseUrl, catalog, { variant = false, slug = null 
   .pg-select:focus{border-color:var(--accent)}
   .pg-select optgroup{color:var(--faint);font-style:normal}
   .pg-select option{color:var(--ink);background:var(--card)}
-  .pg-info{margin-top:16px;padding:14px 16px;border:1px solid var(--hairline);background:var(--card)}
+  .pg-info{margin-top:16px;padding:14px 16px;border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);}
   .pg-info .tool-name{font-size:var(--fs-lg);font-weight:700}
   .pg-info .tool-desc{color:var(--muted);font-size:var(--fs-md);margin-top:4px}
   .pg-info .tool-meta{margin-top:8px;font-size:var(--fs-sm);color:var(--faint);font-family:var(--font-mono)}
@@ -115,7 +115,7 @@ export function playgroundPage(baseUrl, catalog, { variant = false, slug = null 
   .pg-status.err{color:var(--bad)}
   .pg-status .spin{display:inline-block;width:14px;height:14px;border:2px solid var(--faint);border-top-color:var(--accent);border-radius:50%;animation:spin var(--dur-spin) linear infinite;vertical-align:middle;margin-right:6px}
   @keyframes spin{to{transform:rotate(360deg)}}
-  .pg-result{padding:16px;border:1px solid var(--hairline);background:var(--card);min-height:300px;position:sticky;top:80px}
+  .pg-result{padding:16px;border:1px solid var(--hairline);background:var(--card);min-height:300px;position:sticky;top:80px;border-radius:var(--radius);}
   .pg-result .placeholder{color:var(--faint);font-size:var(--fs-md);text-align:center;padding-top:100px}
   .pg-result pre{white-space:pre-wrap;word-break:break-word;font-family:var(--font-mono);font-size:var(--fs-sm);line-height:1.55;max-height:70vh;overflow:auto}
   .pg-result .timing{font-size:var(--fs-sm);color:var(--faint);margin-bottom:10px;font-family:var(--font-mono)}

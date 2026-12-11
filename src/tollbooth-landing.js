@@ -32,7 +32,7 @@ export function tollboothLandingPage(baseUrl) {
   .lede a { color:var(--accent); text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:1px; }
   .lede a:hover { text-decoration:underline; }
   h2 { font-family:var(--font-body);font-weight:700;font-size:var(--fs-3xl);line-height:1;letter-spacing:-.02em;margin:36px 0 12px;color:var(--accent); }
-  .config { background:var(--card); border:1px solid var(--hairline); padding:18px; margin:0 0 14px; display:grid; gap:14px; grid-template-columns:1fr 160px 1fr; align-items:end; }
+  .config { background:var(--card); border:1px solid var(--hairline); padding:18px; margin:0 0 14px; display:grid; gap:14px; grid-template-columns:1fr 160px 1fr; align-items:end;border-radius:var(--radius); }
   .config label { display:block; }
   .config .k { color:var(--faint); font-family:var(--font-mono); font-size:var(--fs-xs); letter-spacing:.06em; text-transform:uppercase; margin-bottom:6px; }
   .config input, .config select { width:100%; box-sizing:border-box; background:var(--paper); color:var(--ink); border:1px solid var(--control); padding:9px 11px; font:inherit; font-family:var(--font-mono); font-size:var(--fs-base); }
@@ -46,16 +46,16 @@ export function tollboothLandingPage(baseUrl) {
   .kw { color:var(--on-panel-violet); } .str { color:var(--accent-lit); } .com { color:var(--on-panel-faint); } .num { color:var(--on-panel-warn); }
   .phase { display:grid; gap:12px; grid-template-columns:repeat(3,1fr); margin:18px 0; }
   @media (max-width:720px){ .phase { grid-template-columns:1fr; } }
-  .step { background:var(--card); border:1px solid var(--hairline); padding:14px; }
+  .step { background:var(--card); border:1px solid var(--hairline); padding:14px;border-radius:var(--radius); }
   .step h3 { margin:0 0 4px; font-size:var(--fs-base); color:var(--ink); }
   .step .mode { font-family:var(--font-mono); color:var(--accent); font-size:var(--fs-md); }
   .step p { margin:6px 0 0; color:var(--muted); font-size:var(--fs-md); }
   .links { display:flex; flex-wrap:wrap; gap:8px; margin:14px 0 24px; }
-  .links a { background:var(--card); border:1px solid var(--hairline); padding:8px 12px; color:var(--ink); text-decoration:none; font-size:var(--fs-md); white-space:nowrap; }
+  .links a { background:var(--card); border:1px solid var(--hairline); padding:8px 12px; color:var(--ink); text-decoration:none; font-size:var(--fs-md); white-space:nowrap;border-radius:var(--radius); }
   .links a:hover { border-color:var(--accent); color:var(--accent); }
   .deploy { display:grid; gap:10px; grid-template-columns:repeat(2,1fr); }
   @media (max-width:720px){ .deploy { grid-template-columns:1fr; } }
-  .deploy a { background:var(--card); border:1px solid var(--hairline); padding:14px; color:var(--ink); text-decoration:none; }
+  .deploy a { background:var(--card); border:1px solid var(--hairline); padding:14px; color:var(--ink); text-decoration:none;border-radius:var(--radius); }
   .deploy a:hover { border-color:var(--accent); }
   .deploy a .t { font-weight:600; }
   .deploy a .s { color:var(--muted); font-size:var(--fs-md); display:block; margin-top:4px; }

@@ -51,14 +51,14 @@ function labelHtml(label) {
 function rowHtml(label, side, note) {
   const l = side.latest;
   if (!l) {
-    return `<div style="background:var(--card);border:1px solid var(--hairline);padding:22px 24px;">
+    return `<div style="background:var(--card);border:1px solid var(--hairline);padding:22px 24px;border-radius:var(--radius);">
   <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);margin-bottom:10px;">${labelHtml(label)}</div>
   <p style="margin:0;color:var(--muted);font-size:var(--fs-base);line-height:1.55;">No settlement recorded yet.${note ? ` ${esc(note)}` : ""}</p>
 </div>`;
   }
   const link = txLink(l.network, l.tx);
   const txCell = l.tx ? (link ? `<a href="${esc(link)}" rel="noopener" style="color:var(--ink);word-break:break-all;">${esc(l.tx)}</a>` : `<span style="word-break:break-all;">${esc(l.tx)}</span>`) : l.txWithheld ? `<span style="color:var(--muted);font-family:var(--font-body);">not published: a transaction hash names its payer on chain</span>` : "n/a";
-  return `<div style="background:var(--card);border:1px solid var(--hairline);padding:22px 24px;">
+  return `<div style="background:var(--card);border:1px solid var(--hairline);padding:22px 24px;border-radius:var(--radius);">
   <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);margin-bottom:12px;">${labelHtml(label)}</div>
   <dl style="display:grid;grid-template-columns:150px 1fr;gap:8px 16px;margin:0;font-size:var(--fs-base);line-height:1.5;">
     <dt style="color:var(--muted);">quoted ceiling</dt><dd style="margin:0;color:var(--ink);font-family:var(--font-mono);">${esc(usd(l.quoteUsd))}</dd>

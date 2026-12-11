@@ -271,6 +271,22 @@ function checkControlsAndFocus() {
     }
   }
   ok(/--fs-prose:\s*16px;/.test(LIGHT) && SCALE_PX.has(16), "the type scale has the 16px prose step (--fs-prose)");
+  // Cards: a surface drawn as a card (--card ground, 1px --hairline border) has
+  // the 4px radius (DESIGN.md "card"); table parts keep their square edges.
+  {
+    const TABLEISH = /\b(table|thead|tbody|tr|td|th|input|select|textarea|option)\b|-(row|cell|tr|td|th)\b/;
+    const isCard = (d) => /background:\s*var\(--card\)/.test(d) && /border:\s*1px solid var\(--hairline\)/.test(d) && !/radius/.test(d);
+    const squareCards = (rel, src) => {
+      const out = [];
+      for (const m of src.matchAll(/([.#\w][^{}\n`<>"]{0,80})\{([^{}]*)\}/g)) if (isCard(m[2]) && !TABLEISH.test(m[1])) out.push(`${rel}: ${m[1].trim().slice(0, 40)}`);
+      for (const m of src.matchAll(/<([a-zA-Z0-9]+)\b[^<>]*?\sstyle="([^"]*)"/g)) if (isCard(m[2]) && !TABLEISH.test(m[1])) out.push(`${rel}: <${m[1]} style>`);
+      return out;
+    };
+    ok(squareCards("x", `.c{background:var(--card);border:1px solid var(--hairline)}`).length === 1 && squareCards("x", `.c{background:var(--card);border:1px solid var(--hairline);border-radius:var(--radius)}`).length === 0 && squareCards("x", `<td style="background:var(--card);border:1px solid var(--hairline)">`).length === 0, "the square-card check catches a card with no radius, passes one with it, and leaves a table cell alone");
+    const found = [];
+    for (const f of srcFiles()) if (f.endsWith(".js") && !EXEMPT_FILES[`src/${f}`] && !LITERAL_FILES[`src/${f}`]) found.push(...squareCards(`src/${f}`, readFileSync(new URL(`src/${f}`, ROOT), "utf8")));
+    ok(found.length === 0, `every card surface has the 4px radius (${found.slice(0, 6).join("; ") || "all do"})`);
+  }
   // Spacing: the --sp-* steps in the token file are DESIGN.md's spacing tokens,
   // value for value, and no module reads a spacing or layout token that is not declared.
   {

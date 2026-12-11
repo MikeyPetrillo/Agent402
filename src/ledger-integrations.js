@@ -64,7 +64,7 @@ export function ledgerIntegrationsPage(baseUrl) {
 
   <!-- ADAPTERS -->
   <section style="max-width:1180px;margin:0 auto;padding:0 30px;">
-    <div style="border:1px solid var(--hairline);background:var(--card);">
+    <div style="border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);">
       ${ADAPTERS.map((a, i) => adapterRow(a, i === ADAPTERS.length - 1)).join("\n      ")}
     </div>
   </section>
@@ -72,7 +72,7 @@ export function ledgerIntegrationsPage(baseUrl) {
   <!-- PLATFORMS -->
   <section style="max-width:1180px;margin:0 auto;padding:56px 30px 0;">
     <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-3xl);line-height:1;letter-spacing:-.02em;margin:0 0 22px;">Agent platforms</h2>
-    <div style="border:1px solid var(--hairline);background:var(--card);">
+    <div style="border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);">
       ${platformRows().map((p, i, all) => adapterRow(p, i === all.length - 1)).join("\n      ")}
     </div>
   </section>
@@ -96,7 +96,7 @@ import { agent402Toolkit } from "agent402-function-calling";
 
   <!-- CTA -->
   <section style="max-width:1180px;margin:0 auto;padding:56px 30px 64px;">
-    <div style="border:1px solid var(--hairline);background:var(--card);padding:32px 30px;display:flex;align-items:center;justify-content:space-between;gap:24px;flex-wrap:wrap;">
+    <div style="border:1px solid var(--hairline);background:var(--card);padding:32px 30px;display:flex;align-items:center;justify-content:space-between;gap:24px;flex-wrap:wrap;border-radius:var(--radius);">
       <div>
         <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-2xl);line-height:1;letter-spacing:-.02em;margin:0 0 6px;">Wire it into your framework.</h2>
         <p class="ml-meta" style="color:var(--muted);margin:0;"><span>open source (MIT)</span><span>non-custodial</span><span>proof-of-work or USDC</span></p>

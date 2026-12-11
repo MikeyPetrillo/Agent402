@@ -551,7 +551,7 @@ export function marketFilterBar(chainKey, _baseUrl) {
       tab(k, CHAIN_PAGES[k].chainName, `/${k}`, k === chainKey)));
   const rowControls = chainKey == null;
   return `
-  <div class="mfb" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:22px 0 6px;padding:12px;border:1px solid var(--hairline);background:var(--card);">
+  <div class="mfb" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:22px 0 6px;padding:12px;border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);">
     <span class="mfb-label">Chain</span>
     <div class="mfb-tabs">${tabs.join("")}</div>${rowControls ? `
     <span class="mfb-label" style="margin-left:6px;">Sort</span>
@@ -728,7 +728,7 @@ export function marketActivityHtml(chainKey, activity, selected) {
       .join("")}</div>`;
   };
   const card = (label, value, key) => `
-    <div style="border:1px solid var(--hairline);background:var(--card);padding:14px 16px;">
+    <div style="border:1px solid var(--hairline);background:var(--card);padding:14px 16px;border-radius:var(--radius);">
       <div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);letter-spacing:.06em;">${label}</div>
       <div style="font-size:var(--fs-2xl);font-weight:800;">${value}</div>${bars(key)}
     </div>`;
@@ -1005,10 +1005,10 @@ function* marketPageChainSteps(chainKey, baseUrl, opts = {}) {
   const selHost = selectedSeller && !selectedSeller.local ? String(selectedSeller.host || "").toLowerCase() : null;
   const statsHtml = `
   <div class="ml-2col" style="display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:26px 0 0;">
-    <div style="border:1px solid var(--hairline);background:var(--card);padding:14px 16px;"><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);letter-spacing:.06em;">SELLERS LISTED</div><div style="font-size:var(--fs-2xl);font-weight:800;">${sellerCount.toLocaleString("en-US")}</div><div class="ml-meta" style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);margin:2px 0 0;">${sellersListedNote(measured, sellers.filter((s) => !s.local).length)}</div></div>
-    <div style="border:1px solid var(--hairline);background:var(--card);padding:14px 16px;"><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);letter-spacing:.06em;">OUR TOOLS</div><div style="font-size:var(--fs-2xl);font-weight:800;">${tools.length.toLocaleString("en-US")}</div></div>
-    <div style="border:1px solid var(--hairline);background:var(--card);padding:14px 16px;"><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);letter-spacing:.06em;">OUR LATEST SETTLE</div><div style="font-size:var(--fs-2xl);font-weight:800;">${latest && latest.usd != null ? usd(latest.usd) : "-"}</div><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);margin-top:2px;">our own canary or volume run</div></div>
-    <div style="border:1px solid var(--hairline);background:var(--card);padding:14px 16px;"><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);letter-spacing:.06em;">PRICE FLOOR</div><div style="font-size:var(--fs-2xl);font-weight:800;">${usdExact(low)}</div>${Number(premiumUsd) > 0 ? `<div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);margin-top:2px;">premium included</div>` : ""}</div>
+    <div style="border:1px solid var(--hairline);background:var(--card);padding:14px 16px;border-radius:var(--radius);"><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);letter-spacing:.06em;">SELLERS LISTED</div><div style="font-size:var(--fs-2xl);font-weight:800;">${sellerCount.toLocaleString("en-US")}</div><div class="ml-meta" style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);margin:2px 0 0;">${sellersListedNote(measured, sellers.filter((s) => !s.local).length)}</div></div>
+    <div style="border:1px solid var(--hairline);background:var(--card);padding:14px 16px;border-radius:var(--radius);"><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);letter-spacing:.06em;">OUR TOOLS</div><div style="font-size:var(--fs-2xl);font-weight:800;">${tools.length.toLocaleString("en-US")}</div></div>
+    <div style="border:1px solid var(--hairline);background:var(--card);padding:14px 16px;border-radius:var(--radius);"><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);letter-spacing:.06em;">OUR LATEST SETTLE</div><div style="font-size:var(--fs-2xl);font-weight:800;">${latest && latest.usd != null ? usd(latest.usd) : "-"}</div><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);margin-top:2px;">our own canary or volume run</div></div>
+    <div style="border:1px solid var(--hairline);background:var(--card);padding:14px 16px;border-radius:var(--radius);"><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);letter-spacing:.06em;">PRICE FLOOR</div><div style="font-size:var(--fs-2xl);font-weight:800;">${usdExact(low)}</div>${Number(premiumUsd) > 0 ? `<div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);margin-top:2px;">premium included</div>` : ""}</div>
   </div>`;
 
   const honesty = rosterSellers.length === 1 && rosterSellers[0]?.local
@@ -1033,7 +1033,7 @@ function* marketPageChainSteps(chainKey, baseUrl, opts = {}) {
   ];
 
   const formHtml = `
-  <div id="list-api" style="border:1px solid var(--hairline);background:var(--card);padding:18px 20px;margin-top:16px;">
+  <div id="list-api" style="border:1px solid var(--hairline);background:var(--card);padding:18px 20px;margin-top:16px;border-radius:var(--radius);">
     <div style="font-weight:800;font-size:var(--fs-base);margin-bottom:8px;">List your API</div>
     <label for="reg-origin" style="display:block;font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);text-transform:uppercase;letter-spacing:.08em;margin-bottom:6px;">Your API's origin</label>
     <div style="display:flex;gap:10px;">
@@ -1051,7 +1051,7 @@ function* marketPageChainSteps(chainKey, baseUrl, opts = {}) {
     ? `<div style="display:flex;flex-wrap:wrap;align-items:baseline;column-gap:8px;"><span style="color:var(--muted);flex:none;">${label}</span><span style="flex:1 1 16px;border-bottom:1.5px dotted var(--dash);transform:translateY(-4px);"></span><span style="font-weight:700;margin-left:auto;display:flex;flex-wrap:wrap;justify-content:flex-end;column-gap:.6em;">${value.map((p) => `<span style="white-space:nowrap;">${p}</span>`).join("")}</span></div>`
     : `<div style="display:flex;align-items:baseline;gap:8px;"><span style="color:var(--muted);flex:none;">${label}</span><span style="flex:1;border-bottom:1.5px dotted var(--dash);transform:translateY(-4px);"></span><span style="font-weight:700;min-width:0;overflow-wrap:anywhere;text-align:right;">${value}</span></div>`;
   const railManifestHtml = `
-    <div style="border:1px solid var(--hairline);background:var(--card);padding:18px 20px;">
+    <div style="border:1px solid var(--hairline);background:var(--card);padding:18px 20px;border-radius:var(--radius);">
       <div style="display:flex;flex-direction:column;gap:4px;font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.1em;color:var(--muted);border-bottom:1px dashed var(--dash);padding-bottom:10px;margin-bottom:12px;"><span>·· RAIL MANIFEST ··</span><span>${esc(C.tickerLabel)}</span></div>
       <div style="display:flex;flex-direction:column;gap:9px;font-family:var(--font-mono);font-size:var(--fs-sm);">
         ${manifestRow("network", esc(C.caip2))}
@@ -1085,7 +1085,7 @@ function* marketPageChainSteps(chainKey, baseUrl, opts = {}) {
         <p class="ml-chain-mark-notice" style="font-size:var(--fs-xs);color:var(--faint);margin:6px 0 0;max-width:76ch;">${esc(chainMarkNotice(C))}</p>
       </div>
       <p style="font-size:var(--fs-lg);color:var(--muted);margin:0;max-width:76ch;">${subheadHtml}</p>
-      <div style="margin:16px 0 0;padding:16px 18px;border:1px solid var(--hairline);background:var(--card);">
+      <div style="margin:16px 0 0;padding:16px 18px;border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);">
         <div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.1em;color:var(--faint);margin-bottom:10px;">START HERE · BUYER PATH</div>
         <form action="/tools" method="get" class="mkt-search-wrap" style="display:flex;gap:0;background:var(--paper);max-width:520px;margin-bottom:12px;">
           <input name="q" type="search" placeholder="e.g. pdf ocr" style="flex:1;min-width:0;border:none;background:transparent;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);padding:11px 14px;outline:none;" aria-label="What do you need?">
@@ -1271,7 +1271,7 @@ function economyStripHtml(economySnap) {
   const num = (v) => (v == null ? null : Number.isFinite(Number(v)) ? Number(v) : null);
   const fmt = (n) => n.toLocaleString("en-US");
   const cell = (label, value) => `
-    <div style="border:1px solid var(--hairline);background:var(--card);padding:14px 16px;"><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);letter-spacing:.06em;">${label}</div><div style="font-size:var(--fs-2xl);font-weight:800;font-variant-numeric:tabular-nums;">${value}</div></div>`;
+    <div style="border:1px solid var(--hairline);background:var(--card);padding:14px 16px;border-radius:var(--radius);"><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);letter-spacing:.06em;">${label}</div><div style="font-size:var(--fs-2xl);font-weight:800;font-variant-numeric:tabular-nums;">${value}</div></div>`;
   const cells = [];
   const s7 = num(t7.settlements);
   if (s7 != null) cells.push(cell("SETTLEMENTS · 7D", fmt(s7)));
@@ -1329,7 +1329,7 @@ async function runSlicedAsync(gen) {
  *  costs no build. The note goes above the page header; a page without that
  *  header takes it at the top of <main>. */
 export function sellerViewBusyPage(plainHtml, { chainName, sellerHost, retryHref }) {
-  const note = `<p class="ml-seller-busy" role="status" style="margin:0 0 16px;padding:10px 14px;border:1px solid var(--hairline);background:var(--card);font-size:var(--fs-sm);color:var(--muted);">The seller view for ${esc(sellerHost)} is busy, so this is the plain ${esc(chainName)} page. <a href="${esc(retryHref)}" rel="nofollow">Retry the seller view</a></p>`;
+  const note = `<p class="ml-seller-busy" role="status" style="margin:0 0 16px;padding:10px 14px;border:1px solid var(--hairline);background:var(--card);font-size:var(--fs-sm);color:var(--muted);border-radius:var(--radius);">The seller view for ${esc(sellerHost)} is busy, so this is the plain ${esc(chainName)} page. <a href="${esc(retryHref)}" rel="nofollow">Retry the seller view</a></p>`;
   const html = String(plainHtml);
   const header = html.indexOf('<div class="ml-2col"');
   if (header >= 0) return html.slice(0, header) + note + html.slice(header);
@@ -1536,10 +1536,10 @@ function* marketPageAllSteps(baseUrl, { snapshot, leaderboardSnap, economySnap, 
 
   const statsHtml = `
   <div class="ml-2col ml-4col" style="display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:26px 0 0;">
-    <div style="border:1px solid var(--hairline);background:var(--card);padding:14px 16px;"><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);letter-spacing:.06em;">SELLERS LISTED</div><div style="font-size:var(--fs-2xl);font-weight:800;">${sellersListed.toLocaleString("en-US")}</div><div class="ml-meta" style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);margin:2px 0 0;">${sellersListedNote(true, standingCounts.sellers)}</div></div>
-    <div style="border:1px solid var(--hairline);background:var(--card);padding:14px 16px;"><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);letter-spacing:.06em;">TOOL LISTINGS</div><div style="font-size:var(--fs-2xl);font-weight:800;">${totalToolListings.toLocaleString("en-US")}</div><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);margin-top:2px;">from other sellers</div></div>
-    <div style="border:1px solid var(--hairline);background:var(--card);padding:14px 16px;"><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);letter-spacing:.06em;">CHAINS SUPPORTED</div><div style="font-size:var(--fs-2xl);font-weight:800;">${Number.isFinite(Number(chainsOffered)) && chainsOffered !== null ? Number(chainsOffered) : Object.keys(CHAIN_PAGES).length}</div><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);margin-top:2px;">x402${tempo ? " + Tempo" : ""}</div></div>
-    <div style="border:1px solid var(--hairline);background:var(--card);padding:14px 16px;"><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);letter-spacing:.06em;">OUR TOOLS</div><div style="font-size:var(--fs-2xl);font-weight:800;">${(sellers.find((s) => s.local)?.toolCount || 0).toLocaleString("en-US")}</div></div>
+    <div style="border:1px solid var(--hairline);background:var(--card);padding:14px 16px;border-radius:var(--radius);"><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);letter-spacing:.06em;">SELLERS LISTED</div><div style="font-size:var(--fs-2xl);font-weight:800;">${sellersListed.toLocaleString("en-US")}</div><div class="ml-meta" style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);margin:2px 0 0;">${sellersListedNote(true, standingCounts.sellers)}</div></div>
+    <div style="border:1px solid var(--hairline);background:var(--card);padding:14px 16px;border-radius:var(--radius);"><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);letter-spacing:.06em;">TOOL LISTINGS</div><div style="font-size:var(--fs-2xl);font-weight:800;">${totalToolListings.toLocaleString("en-US")}</div><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);margin-top:2px;">from other sellers</div></div>
+    <div style="border:1px solid var(--hairline);background:var(--card);padding:14px 16px;border-radius:var(--radius);"><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);letter-spacing:.06em;">CHAINS SUPPORTED</div><div style="font-size:var(--fs-2xl);font-weight:800;">${Number.isFinite(Number(chainsOffered)) && chainsOffered !== null ? Number(chainsOffered) : Object.keys(CHAIN_PAGES).length}</div><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);margin-top:2px;">x402${tempo ? " + Tempo" : ""}</div></div>
+    <div style="border:1px solid var(--hairline);background:var(--card);padding:14px 16px;border-radius:var(--radius);"><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);letter-spacing:.06em;">OUR TOOLS</div><div style="font-size:var(--fs-2xl);font-weight:800;">${(sellers.find((s) => s.local)?.toolCount || 0).toLocaleString("en-US")}</div></div>
   </div>`;
 
   // "Sellers on Base" for the hero subhead - live, not the design's frozen
@@ -1551,7 +1551,7 @@ function* marketPageAllSteps(baseUrl, { snapshot, leaderboardSnap, economySnap, 
   <div>
     <h1 style="font-size:var(--fs-3xl);font-weight:800;letter-spacing:-.02em;margin:0 0 8px;">The x402 marketplace.</h1>
     <p style="font-size:var(--fs-lg);color:var(--muted);margin:0;max-width:76ch;">The open index of paid APIs for agentic commerce - ${baseSellerCount.toLocaleString("en-US")} independent sellers on Base alone besides this host, with what they charge and, on Base, what they have actually settled.</p>
-    <div style="margin:18px 0 0;padding:16px 18px;border:1px solid var(--hairline);background:var(--card);max-width:640px;">
+    <div style="margin:18px 0 0;padding:16px 18px;border:1px solid var(--hairline);background:var(--card);max-width:640px;border-radius:var(--radius);">
       <div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.1em;color:var(--faint);margin-bottom:10px;">START HERE · BUYER PATH</div>
       <form action="/tools" method="get" class="mkt-search-wrap" style="display:flex;gap:0;background:var(--paper);margin-bottom:12px;">
         <span aria-hidden="true" style="display:flex;align-items:center;padding:0 0 0 13px;color:var(--faint);"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="display:block;"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-4.5-4.5"></path></svg></span>

@@ -24,12 +24,12 @@ export function contributePage(baseUrl) {
 
 .ct-label{display:inline-block;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);margin-bottom:8px}
 
-.ct-note{background:var(--card);border:1px solid var(--hairline);padding:18px 22px;margin:16px 0 24px;font-size:var(--fs-md);line-height:1.55;color:var(--muted)}
+.ct-note{background:var(--card);border:1px solid var(--hairline);padding:18px 22px;margin:16px 0 24px;font-size:var(--fs-md);line-height:1.55;color:var(--muted);border-radius:var(--radius);}
 .ct-note strong{color:var(--accent);font-weight:700}
 
 .ct-divider{border:none;border-top:1px solid var(--hairline);margin:40px 0}
 
-.ct-bottom{background:var(--card);border:1px solid var(--hairline);padding:32px;text-align:center;margin-top:48px}
+.ct-bottom{background:var(--card);border:1px solid var(--hairline);padding:32px;text-align:center;margin-top:48px;border-radius:var(--radius);}
 .ct-bottom h3{font-family:var(--font-body);font-weight:600;font-size:var(--fs-xl);margin:0 0 12px;color:var(--ink)}
 .ct-bottom p{color:var(--muted);font-size:var(--fs-base);line-height:1.55;margin:0 0 6px}
 .ct-bottom a{color:var(--accent);text-decoration:none}

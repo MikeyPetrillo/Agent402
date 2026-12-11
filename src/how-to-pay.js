@@ -130,7 +130,7 @@ console.log(res.status, res.headers.get("payment-receipt"), await res.json());`;
   const extraCss = `
 .hp-scroll{overflow-x:auto;max-width:100%;margin:0 0 22px}
 .hp-scroll table{min-width:560px}
-.hp-more{border:1px solid var(--hairline);background:var(--card);margin:0 0 22px;max-width:820px}
+.hp-more{border:1px solid var(--hairline);background:var(--card);margin:0 0 22px;max-width:820px;border-radius:var(--radius);}
 .hp-more>summary{cursor:pointer;padding:14px 18px;font-weight:600;font-size:var(--fs-base);color:var(--ink)}
 .hp-more[open]>summary{border-bottom:1px solid var(--hairline)}
 .hp-more>p{padding:14px 18px}

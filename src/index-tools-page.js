@@ -35,19 +35,19 @@ const CSS = `
 .ix-wrap{max-width:1180px;margin:0 auto;padding:52px 30px}
 .ix-h1{font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-4xl);line-height:1;margin:0 0 12px}
 .ix-sub{color:var(--muted);margin:0 0 24px;font-size:var(--fs-base);line-height:1.6;max-width:760px}
-.ix-note{border:1px solid var(--hairline);background:var(--card);padding:18px 20px;margin:0 0 26px}
+.ix-note{border:1px solid var(--hairline);background:var(--card);padding:18px 20px;margin:0 0 26px;border-radius:var(--radius);}
 .ix-note h2{font-family:var(--font-body);font-weight:700;font-size:var(--fs-lg);margin:0 0 8px}
 .ix-note ul{margin:0;padding-left:18px}
 .ix-note li{color:var(--muted);font-size:var(--fs-md);line-height:1.65;margin:5px 0}
 .ix-note b{color:var(--ink)}
 .ix-stats{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 20px;padding:0;list-style:none}
-.ix-stats li{border:1px solid var(--hairline);background:var(--card);padding:9px 13px;font-family:var(--font-mono);font-size:var(--fs-sm)}
+.ix-stats li{border:1px solid var(--hairline);background:var(--card);padding:9px 13px;font-family:var(--font-mono);font-size:var(--fs-sm);border-radius:var(--radius);}
 .ix-stats b{font-family:var(--font-body)}
 .ix-search{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 16px}
 .ix-search input{flex:1;min-width:220px;border:1px solid var(--control);background:var(--paper);color:var(--ink);font-family:var(--font-mono);font-size:var(--fs-sm);padding:10px 12px}
 .ix-search button{border:1px solid var(--control);background:var(--ink);color:var(--paper);font-family:var(--font-mono);font-size:var(--fs-sm);font-weight:700;padding:10px 18px;cursor:pointer}
 .ix-chips{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 22px}
-.ix-chips a{border:1px solid var(--hairline);background:var(--card);color:var(--muted);font-family:var(--font-mono);font-size:var(--fs-xs);text-decoration:none;padding:5px 10px}
+.ix-chips a{border:1px solid var(--hairline);background:var(--card);color:var(--muted);font-family:var(--font-mono);font-size:var(--fs-xs);text-decoration:none;padding:5px 10px;border-radius:var(--radius);}
 .ix-chips a.on{background:var(--ink);color:var(--paper);border-color:var(--ink)}
 table.ix{width:100%;border-collapse:collapse;font-size:var(--fs-md)}
 table.ix th{text-align:left;font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.08em;text-transform:uppercase;color:var(--faint);padding:8px 10px;border-bottom:1px solid var(--hairline)}
@@ -67,7 +67,7 @@ table.ix tr.is-ours td:first-child{box-shadow:inset 3px 0 0 var(--accent)}
 .ix-pager{display:flex;gap:10px;align-items:center;justify-content:center;margin:26px 0 0;font-family:var(--font-mono);font-size:var(--fs-sm)}
 .ix-pager a{border:1px solid var(--hairline);color:var(--ink);text-decoration:none;padding:8px 16px}
 .ix-pager span{color:var(--faint)}
-.ix-empty{border:1px solid var(--hairline);background:var(--card);padding:26px;text-align:center;color:var(--muted)}
+.ix-empty{border:1px solid var(--hairline);background:var(--card);padding:26px;text-align:center;color:var(--muted);border-radius:var(--radius);}
 @media(max-width:720px){.ix-h1{font-family:var(--font-body);font-weight:800;letter-spacing:-.02em;font-size:var(--fs-2xl)}.ix-wrap{padding:34px 16px}table.ix th:nth-child(3),table.ix td:nth-child(3){display:none}}
 /* A phone reads each row as a card: the tool on top, then the seller and its route beside the price.
    The route keeps one line and scrolls inside its own cell when it is longer than the card. */

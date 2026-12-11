@@ -89,7 +89,7 @@ export function sdkPlaygroundPage(baseUrl) {
   .sp-status{color:var(--faint);font-size:var(--fs-md);font-family:var(--font-mono)}
   .sp-status .spin{display:inline-block;width:14px;height:14px;border:2px solid var(--faint);border-top-color:var(--accent);border-radius:50%;animation:spin var(--dur-spin) linear infinite;vertical-align:middle;margin-right:6px}
   @keyframes spin{to{transform:rotate(360deg)}}
-  .sp-note{background:var(--card);border:1px solid var(--hairline);padding:1rem 1.25rem;color:var(--muted);font-size:var(--fs-md);margin-top:1.5rem}
+  .sp-note{background:var(--card);border:1px solid var(--hairline);padding:1rem 1.25rem;color:var(--muted);font-size:var(--fs-md);margin-top:1.5rem;border-radius:var(--radius);}
   .sp-note a{color:var(--accent)}
   .sp-note code{font-family:var(--font-mono);background:var(--panel);color:var(--on-panel);padding:.15rem .4rem;font-size:var(--fs-sm)}
   `;

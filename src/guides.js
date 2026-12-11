@@ -3576,7 +3576,7 @@ const GUIDE_INDEX_CSS = `
 .gi-eyebrow{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:10px;}
 .gi-wrap h1{font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.96;margin:0 0 40px;}
 .gi-list{display:flex;flex-direction:column;gap:20px;}
-.gi-card{display:block;background:var(--card);border:1px solid var(--hairline);padding:24px 26px;text-decoration:none;transition:border-color var(--dur-fast);}
+.gi-card{display:block;background:var(--card);border:1px solid var(--hairline);padding:24px 26px;text-decoration:none;transition:border-color var(--dur-fast);border-radius:var(--radius);}
 .gi-card:hover{border-color:var(--accent);}
 .gi-card h2{font-family:var(--font-body);font-weight:700;font-size:var(--fs-lg);line-height:1.15;letter-spacing:-.02em;margin:0 0 8px;color:var(--ink);}
 .gi-card p{font-size:var(--fs-base);line-height:1.55;color:var(--muted);margin:0;}
@@ -3597,7 +3597,7 @@ const GUIDE_PAGE_CSS = `
 .gp-body em{font-style:italic;}
 .gp-body a{color:var(--accent);text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:1px;}
 .gp-body a:hover{text-decoration:underline;}
-.gp-body code{font-family:var(--font-mono);font-size:var(--fs-sm);background:var(--card);border:1px solid var(--hairline);padding:2px 6px;}
+.gp-body code{font-family:var(--font-mono);font-size:var(--fs-sm);background:var(--card);border:1px solid var(--hairline);padding:2px 6px;border-radius:var(--radius);}
 .gp-tw{overflow-x:auto;margin:0 0 16px;}
 .gp-back{display:inline-block;margin:24px 0 -4px;padding:4px 0;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);text-decoration:none;font-weight:700;}
 .gp-back:hover{text-decoration:underline;}

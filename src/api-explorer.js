@@ -20,7 +20,7 @@ export function apiExplorerPage(baseUrl) {
 .ae-cat-btn{background:transparent;border:1px solid var(--control);color:var(--ink);padding:5px 10px;font-family:var(--font-mono);font-size:var(--fs-xs);cursor:pointer;transition:var(--dur-fast)}
 .ae-cat-btn:hover{border-color:var(--accent);color:var(--accent)}
 .ae-cat-btn.active{background:var(--panel);color:var(--on-panel);border-color:var(--ink);font-weight:700}
-.ae-endpoint{background:var(--card);border:1px solid var(--hairline);margin-bottom:8px;overflow:hidden}
+.ae-endpoint{background:var(--card);border:1px solid var(--hairline);margin-bottom:8px;overflow:hidden;border-radius:var(--radius);}
 .ae-ep-head{display:flex;align-items:center;gap:12px;padding:12px 18px;cursor:pointer;user-select:none}
 .ae-ep-head:hover{background:var(--card-zebra)}
 .ae-method{font-family:var(--font-mono);font-size:var(--fs-xs);font-weight:700;padding:2px 8px;min-width:48px;text-align:center}

@@ -159,7 +159,7 @@ export function hostCardNotes(f) {
 export function hostCardHtml(f) {
   if (!f) return "";
   return `
-  <div data-host-card style="border:1px solid var(--hairline);background:var(--card);padding:18px 20px;margin:0 0 22px;">
+  <div data-host-card style="border:1px solid var(--hairline);background:var(--card);padding:18px 20px;margin:0 0 22px;border-radius:var(--radius);">
     <div style="display:flex;justify-content:space-between;gap:14px;flex-wrap:wrap;align-items:baseline;">
       <div class="ml-meta" style="margin:0;font-size:var(--fs-2xs);letter-spacing:.08em;color:var(--accent);"><span>THIS SITE</span><span>HOST</span><span>NOT RANKED, NOT COUNTED</span></div>
       <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);white-space:nowrap;">${f.networkLabel ? `outside buyers on ${esc(f.networkLabel)} only` : "outside buyers only"}</div>

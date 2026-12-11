@@ -3011,7 +3011,7 @@ ${sepRowCss(".sk-flagship-tools", 6, { balance: true })}
 .sk-scroll table { min-width:640px; }
 .sk-h1 { font-size:var(--fs-3xl); }
 @media (max-width:640px){ .sk-h1 { font-size:var(--fs-2xl); line-height:1.1 !important; } }
-.sk-buy { border:1px solid var(--hairline); background:var(--card); padding:18px 20px; margin:24px 0 0; max-width:720px; }
+.sk-buy { border:1px solid var(--hairline); background:var(--card); padding:18px 20px; margin:24px 0 0; max-width:720px;border-radius:var(--radius); }
 .sk-buy-head { display:flex; align-items:baseline; gap:10px; flex-wrap:wrap; }
 .sk-buy-price { font-family:var(--font-mono); font-size:var(--fs-2xl); font-weight:700; color:var(--accent); }
 .sk-buy-unit { color:var(--muted); font-size:var(--fs-md); }

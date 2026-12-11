@@ -257,7 +257,7 @@ table{border-collapse:collapse;width:100%}
   <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;">$ GET /.well-known/x402</div>
   ${h2("What the crawler reads", 16)}
   <p class="ml-measure" style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:0 0 22px;">Your x402 manifest at /.well-known/x402, the routes on the origin you register and their 402s; never your keys or funds. <a href="/crawler" style="color:var(--ink);">The crawler page</a> lists every read.</p>
-  <details class="sl-details" style="border:1px solid var(--hairline);background:var(--card);">
+  <details class="sl-details" style="border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);">
     <summary>Manifest format, with an example</summary>
     <div class="sl-2col" style="display:grid;grid-template-columns:1fr 1fr;gap:28px;align-items:start;padding:18px;border-top:1px solid var(--hairline);">
       <div>${MANIFEST_RULES.map((p) => `<p class="ml-measure" style="font-size:var(--fs-md);line-height:1.6;color:var(--muted);margin:0 0 16px;">${esc(p)}</p>`).join("")}</div>
@@ -271,7 +271,7 @@ table{border-collapse:collapse;width:100%}
   ${h2("How buyers reach you", 0)}
   <div class="ml-meta" style="margin:10px 0 14px;">${ROUTE_ORDER.map((o) => `<span>${esc(o.short)}</span>`).join("")}<span>then judged fit</span></div>
   <p class="ml-measure" style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:0 0 28px;">Four places buyers find you; the router ranks matches in the order above.</p>
-  <div class="sl-scroll ml-rowlist" style="border:1px solid var(--hairline);background:var(--card);">
+  <div class="sl-scroll ml-rowlist" style="border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);">
     <table style="font-size:var(--fs-md);"><tbody>${surfacesHtml}</tbody></table>
   </div>
 </section>
@@ -280,7 +280,7 @@ table{border-collapse:collapse;width:100%}
   <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;">$ GET /api/index?seller=&lt;your host&gt;</div>
   ${h2("Listed, then paid")}
   <p class="ml-measure" style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:0 0 28px;">Registering lists you at once. Router payment is the second gate, earned from real buyers past the <a href="#floor" style="color:var(--ink);">settlement floor</a> (see Get ranked); your seller-trust answer carries its exact gate.</p>
-  <details class="sl-details" style="border:1px solid var(--hairline);background:var(--card);">
+  <details class="sl-details" style="border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);">
     <summary>Router verdicts and what to do about each</summary>
     <div class="sl-scroll ml-rowlist" style="border-top:1px solid var(--hairline);">
       <table style="font-size:var(--fs-md);">
@@ -294,7 +294,7 @@ table{border-collapse:collapse;width:100%}
 
 <section id="seller-tools" style="max-width:1180px;margin:0 auto;padding:60px 30px 0;">
   ${h2("Seller tools", 26)}
-  <div class="sl-scroll ml-rowlist" style="border:1px solid var(--hairline);background:var(--card);">
+  <div class="sl-scroll ml-rowlist" style="border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);">
     <table style="font-size:var(--fs-md);">
       <thead><tr style="border-bottom:1px solid var(--hairline);font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);"><th scope="col" style="text-align:left;font-weight:700;padding:12px 18px;">tool</th><th scope="col" style="text-align:left;font-weight:700;padding:12px 18px;">what it reads</th><th scope="col" style="text-align:right;font-weight:700;padding:12px 18px;">per read</th></tr></thead>
       <tbody>${sellerToolsHtml}</tbody>
