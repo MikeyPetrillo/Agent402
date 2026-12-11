@@ -23,7 +23,7 @@
 // files, /proc).
 import {
   openSync, closeSync, fstatSync, fchmodSync, writeSync, fsyncSync, readFileSync,
-  renameSync, unlinkSync, linkSync, mkdirSync, createWriteStream, lstatSync, readlinkSync, constants as C,
+  renameSync, unlinkSync, linkSync, mkdirSync, createWriteStream, lstatSync, readlinkSync, readdirSync, rmdirSync, constants as C,
 } from "node:fs";
 import { open as openAsync, rename as renameAsync, unlink as unlinkAsync, mkdir as mkdirAsync } from "node:fs/promises";
 import { dirname, basename, resolve as resolvePath } from "node:path";
@@ -376,8 +376,23 @@ export function privateLockSync(lockPath, { waitMs = 2000, staleMs = 10_000, ste
   // past its bound. The turn only orders who tries; the lock file alone keeps
   // two holders out. A turn left by a process that is gone, or older than
   // twice the wait (at least 100 ms), is passed over.
+  //
+  // THE LINE. The turn is one place, and with several waiters it went to
+  // whichever claimed it first when it fell free: a process that had just
+  // released the lock and come back for it raced the waiters for the turn as
+  // an equal, so one waiter could lose turn after turn and wait past its
+  // bound (four processes booking spends back to back on a loaded runner
+  // read spend_ledger_unreadable that way, CI 2026-12-11). So a waiter also
+  // takes a ticket in the line beside the lock (`<lock>.q/`, one file per
+  // waiter named by its arrival time), and claims the turn only when its
+  // ticket is the oldest live one there: the turn goes to waiters in the
+  // order they came. A ticket of a process that is gone (on this host), or
+  // one older than `staleMs` from another host, is passed over and removed.
+  // A line that cannot be made (the directory refused) leaves the turn as it
+  // was: first claim wins.
   const next = `${lockPath}.next`;
   const turnStaleMs = Math.min(staleMs, Math.max(100, 2 * wait));
+  const line = waiterLine(lockPath, token, staleMs);
   let queued = false;
   const leaveTurn = () => {
     if (!queued) return;
@@ -387,6 +402,7 @@ export function privateLockSync(lockPath, { waitMs = 2000, staleMs = 10_000, ste
   try {
     for (;;) {
       if (turnIsOpen(next, token, turnStaleMs) && tryLock(lockPath, token, staleMs)) {
+        line.leave();
         leaveTurn();
         let released = false;
         const release = () => {
@@ -399,12 +415,62 @@ export function privateLockSync(lockPath, { waitMs = 2000, staleMs = 10_000, ste
       }
       if (Date.now() >= deadline) return null;
       // A turn just claimed is tried at once: the lock may be free already.
-      if (!queued && (queued = createLock(next, token))) continue;
+      if (!queued && line.first() && (queued = createLock(next, token))) continue;
       Atomics.wait(LOCK_SLEEP, 0, 0, Math.max(1, Math.min(stepMs, deadline - Date.now())));
     }
   } finally {
+    line.leave();
     leaveTurn();
   }
+}
+/** Test seam: a place in the line beside `lockPath` for `token`. */
+export function __waiterLineForTests(lockPath, token, staleMs = 10_000) { return waiterLine(lockPath, token, staleMs); }
+/** A waiter's place in the line beside `lockPath` (see privateLockSync).
+ *  `first()` joins the line on its first call and is true while this
+ *  waiter's ticket is the oldest live one; `leave()` removes the ticket. */
+function waiterLine(lockPath, token, staleMs) {
+  const dir = `${lockPath}.q`;
+  let ticket = null, broken = false;
+  const join = () => {
+    // Twice: the line's directory is removed by the last waiter to leave it,
+    // and may go between this waiter making it and writing its ticket.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        ensurePrivateDir(dir);
+        const name = `${String(Date.now()).padStart(15, "0")}.${token}`;
+        const fd = createExclusive(`${dir}/${name}`);
+        try { writeAll(fd, JSON.stringify({ token, pid: process.pid, host: privateLockHost(), at: Date.now() })); } finally { closeSync(fd); }
+        ticket = name;
+        return;
+      } catch (e) { if (e?.code !== "ENOENT") break; }
+    }
+    broken = true;
+  };
+  return {
+    first() {
+      if (broken) return true;
+      if (!ticket) { join(); if (broken) return true; }
+      let names;
+      try { names = readdirSync(dir).filter((n) => /^\d{15}\.[0-9a-f]{32}$/.test(n)).sort(); } catch { return true; }
+      if (!names.includes(ticket)) { ticket = null; join(); return broken; } // removed under us: join again, at the back
+      for (const n of names) {
+        if (n === ticket) return true;
+        const path = `${dir}/${n}`;
+        const text = lockText(path);
+        if (text == null) continue; // left in between
+        if (!lockStale(path, text, staleMs)) return false; // a live waiter came first
+        try { unlinkSync(path); } catch { /* another waiter removed it */ }
+      }
+      return true;
+    },
+    leave() {
+      if (!ticket) return;
+      try { unlinkSync(`${dir}/${ticket}`); } catch { /* gone */ }
+      ticket = null;
+      // The last waiter out removes the line; one still waiting keeps it.
+      try { rmdirSync(dir); } catch { /* not empty, or gone */ }
+    },
+  };
 }
 /** True when no other live waiter holds the turn at `next` (a stale turn is removed). */
 function turnIsOpen(next, token, turnStaleMs) {

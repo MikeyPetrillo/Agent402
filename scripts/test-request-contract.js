@@ -301,6 +301,11 @@ for (const kw of ["$ref", "allOf", "oneOf", "not"]) {
     return { first: ms[0], best: Math.min(...ms), names, firstScreens };
   };
   const cache = IX._cacheForTests();
+  // The lookup's own code (sellerDetail's rows, the served screen, the
+  // envelopes) was compiled at import on a synthetic seller that is never
+  // stored: the first lookup does not run it in the interpreter (CI read a
+  // first lookup of 22.5 ms against 4.5 ms warm before it).
+  ok(IX._sellerLookupWarmForTest() === true && IX.SELLER_LOOKUP_WARM_PASSES >= 10 && !cache.has("https://warm-up.invalid") && IX.sellerDetail("warm-up.invalid") === null, "the seller lookup's code is warmed at import, on a seller that is never stored or served");
   // Built in this process (the crawl's path): the contract's served form is taken when it is packed.
   cache.clear();
   cache.set(O, { manifest: { name: "Big" }, tools: rows((i) => packRequestContract(requestContractOf(op(i)))), fetchedAt: Date.now(), error: null, originResponded: true, history: [1, 1, 1] });
