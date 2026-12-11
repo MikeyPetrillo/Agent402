@@ -1,0 +1,368 @@
+// Form inboxes (src/form-inbox.js, src/tools/form-inbox-kit.js,
+// src/form-inbox-routes.js, src/form-inbox-copy.js), offline. Every rule here
+// has a control that is accepted beside the case that is refused.
+//
+//   1. The switch: on exactly with a usable key; closing keeps data served.
+//   2. The refusal lists: credential-shaped field names (create) and values
+//      (post), each with names and values that pass.
+//   3. The spec: origins, redirect, retention, field types, a password field.
+//   4. Create: the documentation example is answered and stored nowhere; a
+//      real one needs a credits key with a proven email; it is kept only when
+//      its call settles (the kit's req.__onSettled hook), and the sweep drops
+//      a pending one nothing settled.
+//   5. The bot-check secret: stored encrypted, never returned, never logged.
+//   6. Posts: origin, honeypot, the address limits (no address stored),
+//      credential refusal stores nothing, the bot check (pass, fail, outage),
+//      capacity, the post period.
+//   7. Reads: the key (and nobody else) reads, filters, pages with a cursor
+//      and exports CSV with formula cells neutralized.
+//   8. Deletion, takedown and the records hold.
+//   9. Retention and the digest (counts only, only to the proven email).
+//  10. The file store keeps its records 0600 across a restart.
+//  11. The routes, on an app of their own (port 0).
+//  12. The legal copy is empty off and present while data is served.
+import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { mkdtempSync, readdirSync, readFileSync, statSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const KEY = "5a".repeat(32);
+process.env.FORM_INBOX = "on";
+process.env.FORM_INBOX_KEY = KEY;
+const sw = await import("../src/form-inbox-switch.js");
+const fi = await import("../src/form-inbox.js");
+const kit = await import("../src/tools/form-inbox-kit.js");
+const copy = await import("../src/form-inbox-copy.js");
+
+let pass = 0, fail = 0;
+const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
+const rejects = async (p) => { try { await p; return null; } catch (e) { return e; } };
+const DAY = 86_400_000;
+
+// ---- 1. the switch ----
+ok(!sw.formInboxEnabled({}) && !sw.formInboxDataServed({}), "off by default");
+ok(sw.formInboxEnabled({ FORM_INBOX: "on", FORM_INBOX_KEY: KEY }), "control: on with a usable key");
+ok(!sw.formInboxEnabled({ FORM_INBOX: "on" }) && !sw.formInboxEnabled({ FORM_INBOX: "on", FORM_INBOX_KEY: "short" }), "on without a usable key is off");
+ok(["ON", " on", "yes", "1", "closing"].every((v) => !sw.formInboxEnabled({ FORM_INBOX: v, FORM_INBOX_KEY: KEY })), "only the exact word on takes posts");
+ok(sw.formInboxDataServed({ FORM_INBOX: "closing", FORM_INBOX_KEY: KEY }) && !sw.formInboxDataServed({ FORM_INBOX: "closing" }), "closing (with the key) keeps data served for reads and deletes");
+ok(sw.formInboxKeyOf({ FORM_INBOX_KEY: Buffer.alloc(32, 7).toString("base64url") })?.length === 32, "control: a base64url key of 32 bytes is read");
+
+// ---- 2. refusal lists ----
+const refusedNames = ["password", "confirmPassword", "user_pwd", "passcode", "pin", "cvv", "card_number", "cardNumber", "creditCard", "cc-number", "ssn", "social_security", "api_key", "apiKey", "secret_key", "private_key", "seed_phrase", "mnemonic", "iban", "routing_number", "bank_account", "otp", "taxId", "passport_number", "security_code"];
+const acceptedNames = ["name", "email", "message", "company", "username", "passport_country", "pinned", "spinner", "giftCardMessage", "card_message", "account_type", "phone", "subject", "postcode", "opinion", "keynote"];
+const badName = refusedNames.filter((n) => !fi.credentialFieldRule(n));
+ok(badName.length === 0, `every credential-shaped field name is refused (${refusedNames.length}; missed: ${badName.join(", ") || "none"})`);
+const wrongName = acceptedNames.filter((n) => fi.credentialFieldRule(n));
+ok(wrongName.length === 0, `control: ordinary field names pass (${acceptedNames.length}; refused: ${wrongName.join(", ") || "none"})`);
+const refusedValues = ["4111 1111 1111 1111", "card 4111-1111-1111-1111 exp", "5555555555554444", "my ssn is 123-45-6789", "-----BEGIN PRIVATE KEY-----\nMIIE", "-----BEGIN RSA PRIVATE KEY-----"];
+const acceptedValues = ["call me at (704) 555-0100", "4111 1111 1111 1112", "order 1234567890123", "2026-12-11", "0x" + "ab".repeat(32), "000-12-3456", "1111111111111111", "Hello, I would like a quote for 12 rooms.", "-----BEGIN PUBLIC KEY-----"];
+ok(refusedValues.every((v) => fi.credentialValueRule(v)), `every credential-shaped value is refused (${refusedValues.length})`);
+const wrongVal = acceptedValues.filter((v) => fi.credentialValueRule(v));
+ok(wrongVal.length === 0, `control: ordinary values pass (${acceptedValues.length}; refused: ${wrongVal.join(" | ") || "none"})`);
+{
+  const t0 = performance.now();
+  fi.credentialValueRule("4".repeat(5000)); fi.credentialValueRule("1-".repeat(2500)); fi.credentialValueRule("-----BEGIN ".repeat(450));
+  ok(performance.now() - t0 < 200, "the value rules stay linear on long hostile values");
+}
+
+// ---- 3. the spec ----
+const SPEC = { name: "Contact", fields: [{ name: "name", required: true }, { name: "email", type: "email", required: true }, { name: "message", maxLength: 2000 }, { name: "topic", type: "choice", options: ["sales", "support"] }], allowedOrigins: ["https://shop.test"] };
+const specErr = (b) => { try { fi.parseInboxSpec(b); return null; } catch (e) { return e; } };
+ok(specErr(SPEC) === null, "control: a plain spec is accepted");
+ok(specErr({ ...SPEC, fields: [{ name: "pw", type: "password" }] })?.statusCode === 400, "a password field type is refused");
+ok(/credentials/.test(specErr({ ...SPEC, fields: [{ name: "card_number" }] })?.message || ""), "a credential-shaped field name is refused at create, with the reason");
+ok(specErr({ ...SPEC, allowedOrigins: ["http://shop.test"] })?.statusCode === 400 && specErr({ ...SPEC, allowedOrigins: ["http://localhost:8080"] }) === null, "http origins are refused except localhost (control)");
+ok(specErr({ ...SPEC, allowedOrigins: ["https://shop.test/contact"] })?.statusCode === 400, "an origin with a path is refused");
+ok(specErr({ ...SPEC, redirect: "https://elsewhere.test/thanks" })?.statusCode === 400 && specErr({ ...SPEC, redirect: "https://shop.test/thanks" }) === null, "a redirect off the allowed origins is refused (control: one on them)");
+ok(specErr({ ...SPEC, retentionDays: 91 })?.statusCode === 400 && specErr({ ...SPEC, retentionDays: 0 })?.statusCode === 400 && specErr({ ...SPEC, retentionDays: 90 }) === null, "retention is held to 1..90 days");
+ok(specErr({ ...SPEC, fields: Array.from({ length: 21 }, (_, i) => ({ name: `f${i}` })) })?.statusCode === 400, "more than 20 fields is refused");
+
+// ---- a service on a clock of our own ----
+let clock = Date.parse("2026-12-11T12:00:00Z");
+const sent = [];
+const logged = [];
+let botAnswer = true;
+const botCalls = [];
+const emails = { k_owner: "owner@shop.test", k_other: "other@shop.test" };
+const mk = (store = fi.createMemoryStore()) => fi.createFormInboxes({
+  store, now: () => clock, baseUrl: "https://agent402.test",
+  ownerEmailOf: async (id) => emails[id] || null,
+  sendEmail: async (m) => { sent.push(m); return true; },
+  verifyBotCheck: async (a) => { botCalls.push(a); if (botAnswer === "down") throw new Error("down"); return botAnswer; },
+  log: (...a) => logged.push(a.join(" ")),
+});
+const svc = mk();
+const store = svc._store;
+
+// ---- 4. create ----
+{
+  const doc = await svc.create({ ...SPEC, allowedOrigins: ["https://example.com"] }, { owner: null, ownerEmail: null });
+  ok(doc.answer.registered === false && (await store.listInboxes()).length === 0 && doc.answer.postUrl && doc.answer.readKey, "the documentation example is answered in full and stores nothing");
+  ok((await rejects(svc.create(SPEC, { owner: null })))?.statusCode === 403, "a real inbox with no credits key is refused 403");
+  ok((await rejects(svc.create(SPEC, { owner: "k_none", ownerEmail: null })))?.error === "owner_email_unproven", "a credits key with no proven email is refused");
+  const made = await svc.create(SPEC, { owner: "k_owner", ownerEmail: "owner@shop.test" });
+  ok(made.answer.registered === true && made.answer.ownerEmail === "o***@shop.test", "control: with a proven email the inbox is made, the email shown masked");
+  const pend = await store.getInbox(made.answer.id);
+  ok(pend.pending && (await rejects(svc.post(made.answer.id, { origin: "https://shop.test", ip: "198.51.100.1", body: { name: "a", email: "a@b.co" } })))?.statusCode === 404, "a pending inbox takes no post");
+  ok(await made.settle(true) && !(await store.getInbox(made.answer.id)).pending, "a settled call activates it");
+  const lost = await svc.create(SPEC, { owner: "k_owner", ownerEmail: "owner@shop.test" });
+  await lost.settle(false);
+  ok(!(await store.getInbox(lost.answer.id)), "a call that did not settle removes it");
+  const stale = await svc.create(SPEC, { owner: "k_owner", ownerEmail: "owner@shop.test" });
+  clock += fi.PENDING_MS + 1000;
+  const sw1 = await svc.sweep();
+  ok(sw1.droppedPending === 1 && !(await store.getInbox(stale.answer.id)) && !!(await store.getInbox(made.answer.id)), "the sweep drops a pending inbox nothing settled (control: the settled one stays)");
+  ok(JSON.stringify(await store.getInbox(made.answer.id)).indexOf("owner@shop.test") < 0, "the stored inbox holds the key id, never the email");
+  ok(JSON.stringify(await store.getInbox(made.answer.id)).indexOf(made.answer.readKey) < 0, "the read key is stored only as a digest");
+  globalThis.MADE = made;
+}
+// The kit: the hook on the request, a switch check before anything.
+{
+  const calls = [];
+  const fake = () => ({ create: async (input, o) => { calls.push(o); return { answer: { registered: true }, settle: async (okv) => { calls.push({ settled: okv }); } }; } });
+  const h = kit.makeFormInboxHandler({ service: fake, emailOfKeyId: async () => "owner@shop.test" });
+  const req = { headers: {}, creditsKeyId: "k_owner", res: { once() {} } };
+  await h(SPEC, req);
+  ok(calls[0].owner === "k_owner" && calls[0].ownerEmail === "owner@shop.test" && calls[0].pending === true && req.__onSettled?.length === 1, "the kit makes the inbox pending under the paying key and leaves a settle hook");
+  await req.__onSettled[0](true);
+  ok(calls[1]?.settled === true, "the hook settles the inbox with the call's outcome");
+  const off = kit.makeFormInboxHandler({ service: fake, enabled: () => false });
+  ok((await rejects(off(SPEC, req)))?.statusCode === 503, "switch off: the handler answers 503 before anything");
+  const def = kit.FORM_INBOX_TOOLS_ALL[0];
+  ok(def.creditsOnly === true && def.route === "POST /api/form-inbox" && def.discovery.example.allowedOrigins[0] === "https://example.com", "the catalog entry is credits only and its example names a documentation host");
+  const { WALLET_ONLY_SLUGS } = await import("../src/pow.js");
+  const { hasLastingEffect } = await import("../src/lasting-effect-slugs.js");
+  const freeTier = readFileSync(new URL("../src/free-tier.js", import.meta.url), "utf8");
+  ok(WALLET_ONLY_SLUGS.has("form-inbox") && hasLastingEffect("form-inbox") && !freeTier.includes("form-inbox"), "never free (wallet-only, not in the free tier) and a lasting effect");
+}
+const made = globalThis.MADE;
+const ID = made.answer.id;
+const RK = made.answer.readKey;
+const ORIGIN = "https://shop.test";
+let ipSeq = 0;
+const post = (body, { ip = `198.51.100.${(ipSeq++ % 200) + 1}`, origin = ORIGIN } = {}) => svc.post(ID, { origin, ip, body });
+
+// ---- 5. the bot-check secret ----
+const SECRET = "0x4AAAAAAA-test-secret-value-1234567890";
+let tsId = null;
+{
+  const t = await svc.create({ ...SPEC, turnstileSecret: SECRET }, { owner: "k_owner", ownerEmail: "owner@shop.test" });
+  await t.settle(true);
+  tsId = t.answer.id;
+  const rec = await store.getInbox(tsId);
+  ok(!JSON.stringify(rec).includes(SECRET) && rec.turnstile?.ct && fi.openSecret(rec.turnstile) === SECRET, "the bot-check secret is stored encrypted and opens with the server key");
+  ok(!JSON.stringify(t.answer).includes(SECRET) && t.answer.botCheck === "turnstile", "the create answer never returns the secret (it says a bot check is set)");
+  const info = await svc.info(tsId, t.answer.readKey);
+  ok(!JSON.stringify(info).includes(SECRET), "the owner's view never returns it");
+  const exp = await svc.operatorExport(tsId);
+  ok(!JSON.stringify(exp).includes(SECRET), "the operator export never returns it");
+  ok((await rejects(Promise.resolve().then(() => fi.openSecret(rec.turnstile, { FORM_INBOX_KEY: "6b".repeat(32) })))) !== null, "another server key cannot open it");
+  botAnswer = false;
+  ok((await rejects(svc.post(tsId, { origin: ORIGIN, ip: "203.0.113.9", body: { name: "a", email: "a@b.co", "cf-turnstile-response": "tok" } })))?.error === "bot_check_failed", "a failed bot check is refused 403");
+  ok((await rejects(svc.post(tsId, { origin: ORIGIN, ip: "203.0.113.9", body: { name: "a", email: "a@b.co" } })))?.error === "bot_check_failed", "a post with no bot-check token is refused");
+  botAnswer = "down";
+  ok((await rejects(svc.post(tsId, { origin: ORIGIN, ip: "203.0.113.9", body: { name: "a", email: "a@b.co", "cf-turnstile-response": "tok" } })))?.statusCode === 503, "a bot check that cannot be asked is a 503 to retry, nothing stored");
+  botAnswer = true;
+  const okPost = await svc.post(tsId, { origin: ORIGIN, ip: "203.0.113.9", body: { name: "a", email: "a@b.co", "cf-turnstile-response": "tok" } });
+  ok(okPost.stored === true && botCalls.at(-1).secret === SECRET && botCalls.at(-1).token === "tok" && !("remoteip" in botCalls.at(-1)), "control: a passed check stores the post; the check is sent the secret and token, never the address");
+  ok(!logged.join("\n").includes(SECRET), "the secret never reaches a log line");
+}
+
+// ---- 6. posts ----
+{
+  ok((await rejects(post({ name: "x", email: "x@y.co" }, { origin: "https://evil.test" })))?.statusCode === 403, "a post from another origin is refused 403");
+  const hp = await post({ name: "bot", email: "b@b.co", _hp: "filled" });
+  ok(hp.ok === true && hp.stored === false && (await store.countSubs(ID)) === 0, "a filled honeypot is answered as a success and stores nothing");
+  const cred = await rejects(post({ name: "x", email: "x@y.co", message: "my card 4111 1111 1111 1111" }));
+  ok(cred?.statusCode === 422 && cred.field === "message" && (await store.countSubs(ID)) === 0, "a credential-shaped value is refused 422 naming the field, and nothing of the post is stored");
+  ok((await rejects(post({ name: "x", email: "not-an-email" })))?.field === "email", "a field of the wrong type is refused naming it");
+  ok((await rejects(post({ email: "x@y.co" })))?.field === "name", "a missing required field is refused naming it");
+  ok((await rejects(post({ name: "x", email: "x@y.co", topic: "other" })))?.field === "topic", "a choice outside the options is refused");
+  const good = await post({ name: "Ada", email: "ada@x.co", message: "Hi", extra: "dropped", topic: "sales" });
+  ok(good.stored === true && (await store.countSubs(ID)) === 1, "control: a good post is stored");
+  const [only] = await store.pageSubs(ID, {});
+  ok(!("extra" in only.fields) && Object.keys(only).sort().join(",") === "at,fields,id", "a submission keeps only the allowed fields and the time (no address, no agent)");
+  ok(!JSON.stringify(await store.listInboxes()).includes("198.51.100.") && !JSON.stringify(await store.pageSubs(ID, { limit: 500 })).includes("198.51.100."), "no visitor address is stored anywhere");
+  // the per-address limit: 5 a minute from one address, then 429; another address is served.
+  let limited = null;
+  for (let i = 0; i < 6; i++) { const e = await rejects(post({ name: `n${i}`, email: "a@b.co" }, { ip: "192.0.2.50" })); if (e) { limited = e; break; } }
+  ok(limited?.statusCode === 429 && limited.retryAfterSeconds > 0, "one address past 5 posts a minute is answered 429 with Retry-After");
+  ok((await post({ name: "z", email: "z@b.co" }, { ip: "192.0.2.51" })).stored === true, "control: another address is served");
+  ok((await rejects(post({ name: "z", email: "z@b.co" }, { ip: "2001:db8:1:2::9" }))) === null && (await rejects(post({ name: "z", email: "z@b.co" }, { ip: "2001:db8:1:2::a" }))) === null, "control: IPv6 posts are served");
+}
+// capacity and the post period
+{
+  const c = await svc.create(SPEC, { owner: "k_owner", ownerEmail: "owner@shop.test" });
+  await c.settle(true);
+  const cur = await store.getInbox(c.answer.id);
+  cur.posts = fi.MAX_POSTS_PER_INBOX;
+  await store.putInbox(cur);
+  ok((await rejects(svc.post(c.answer.id, { origin: ORIGIN, ip: "192.0.2.80", body: { name: "a", email: "a@b.co" } })))?.error === "inbox_full", "an inbox past its posts for the period is refused, nothing stored");
+  clock += (fi.FORM_INBOX_DAYS * DAY) + 1000;
+  ok((await rejects(svc.post(ID, { origin: ORIGIN, ip: "192.0.2.81", body: { name: "a", email: "a@b.co" } })))?.error === "inbox_closed", "after its 30 days an inbox takes no post (410)");
+  clock -= (fi.FORM_INBOX_DAYS * DAY) + 1000;
+}
+
+// ---- 7. reads ----
+{
+  ok((await rejects(svc.read(ID, "fir_" + "A".repeat(43))))?.statusCode === 404, "a wrong read key is a 404, as an unknown id is");
+  ok((await rejects(svc.read("fi_" + "0".repeat(24), RK)))?.statusCode === 404, "control: an unknown id is the same 404");
+  for (let i = 0; i < 5; i++) await post({ name: `p${i}`, email: `p${i}@x.co`, message: i === 0 ? "=HYPERLINK(\"http://x\")" : "ok", topic: i % 2 ? "support" : "sales" }, { ip: `198.51.100.${100 + i}` });
+  const all = await svc.read(ID, RK, { limit: 500 });
+  ok(all.untrustedContent === true && all.complete === true && all.submissions.length >= 6, `the key reads every submission, marked untrusted (${all.submissions.length})`);
+  const p1 = await svc.read(ID, RK, { limit: 2 });
+  const p2 = await svc.read(ID, RK, { limit: 2, cursor: p1.nextCursor });
+  ok(p1.truncated && p1.nextCursor && p2.submissions[0].id > p1.submissions[1].id, "a page past its limit says so and the cursor continues after it");
+  const f = await svc.read(ID, RK, { field: "topic", equals: "support", limit: 500 });
+  ok(f.submissions.length > 0 && f.submissions.every((s) => s.fields.topic === "support"), "field=equals filters");
+  const csv = svc.toCsv(all);
+  ok(csv.includes(`"'=HYPERLINK(""http://x"")"`) && csv.startsWith(`"id","at","name","email","message","topic"`), "CSV quotes every cell and prefixes a formula so a spreadsheet does not run it");
+  const since = await svc.read(ID, RK, { since: new Date(clock + 1000).toISOString() });
+  ok(since.submissions.length === 0, "since filters by arrival time");
+}
+
+// ---- 8. deletion, takedown, hold ----
+{
+  const page = await svc.read(ID, RK, { limit: 1 });
+  const sid = page.submissions[0].id;
+  ok((await rejects(svc.deleteSubmission(ID, "fir_" + "B".repeat(43), sid)))?.statusCode === 404, "only the key deletes");
+  ok((await svc.deleteSubmission(ID, RK, sid)).deleted === true && !(await svc.read(ID, RK, { limit: 500 })).submissions.some((s) => s.id === sid), "the owner deletes one submission at once");
+  await svc.operatorSet(ID, { hold: true, note: "legal request" });
+  ok((await rejects(svc.deleteSubmission(ID, RK, (await svc.read(ID, RK, { limit: 1 })).submissions[0].id)))?.error === "records_hold", "under a records hold a deletion is refused and nothing is deleted");
+  const held = await svc.deleteInbox(ID, RK);
+  ok(held.held === true && !!(await store.getInbox(ID)) && (await rejects(post({ name: "a", email: "a@b.co" }, { ip: "192.0.2.99" })))?.statusCode === 404, "an inbox delete under a hold is recorded, takes no more posts, and keeps the data");
+  clock += 200 * DAY;
+  await svc.sweep();
+  ok(!!(await store.getInbox(ID)) && (await store.countSubs(ID)) > 0, "the sweep deletes nothing under a hold, however old");
+  await svc.operatorSet(ID, { hold: false, note: "released" });
+  await svc.sweep();
+  ok(!(await store.getInbox(ID)) && (await store.countSubs(ID)) === 0, "once the hold ends the sweep carries out the owner's delete");
+  clock -= 200 * DAY;
+  // takedown
+  const t = await svc.create(SPEC, { owner: "k_owner", ownerEmail: "owner@shop.test" });
+  await t.settle(true);
+  await svc.post(t.answer.id, { origin: ORIGIN, ip: "192.0.2.120", body: { name: "a", email: "a@b.co" } });
+  await svc.operatorSet(t.answer.id, { takedown: true, note: "abuse report" });
+  ok((await rejects(svc.post(t.answer.id, { origin: ORIGIN, ip: "192.0.2.121", body: { name: "a", email: "a@b.co" } })))?.statusCode === 410, "a taken-down inbox takes no post");
+  ok((await rejects(svc.read(t.answer.id, t.answer.readKey)))?.statusCode === 410, "a taken-down inbox is not read");
+  ok((await svc.deleteInbox(t.answer.id, t.answer.readKey)).deleted === true && !(await store.getInbox(t.answer.id)), "control: its owner can still delete it");
+  const v = await svc.create(SPEC, { owner: "k_owner", ownerEmail: "owner@shop.test" });
+  await v.settle(true);
+  await svc.post(v.answer.id, { origin: ORIGIN, ip: "192.0.2.122", body: { name: "a", email: "a@b.co" } });
+  const vs = (await svc.read(v.answer.id, v.answer.readKey)).submissions[0].id;
+  ok((await svc.operatorDeleteSubmission(v.answer.id, vs)).status === "deleted" && (await store.countSubs(v.answer.id)) === 0, "the operator deletes one submission on a visitor's request");
+  globalThis.V = v;
+}
+
+// ---- 9. retention and the digest ----
+{
+  const r = await svc.create({ ...SPEC, retentionDays: 3, name: "Leads <b>" }, { owner: "k_owner", ownerEmail: "owner@shop.test" });
+  await r.settle(true);
+  await svc.post(r.answer.id, { origin: ORIGIN, ip: "192.0.2.130", body: { name: "Secret Person", email: "sp@x.co", message: "private words" } });
+  sent.length = 0;
+  clock += DAY + 1000;
+  await svc.sweep();
+  const digest = sent.find((m) => m.subject.includes("Leads"));
+  ok(digest && digest.to === "owner@shop.test", "the digest goes to the email of the credits key that paid");
+  ok(digest && !digest.text.includes("Secret Person") && !digest.text.includes("private words") && !digest.html.includes("<b>") && /1 new submission/.test(digest.text), "the digest counts and links; it carries no submitted value and escapes the inbox name");
+  sent.length = 0;
+  await svc.sweep();
+  ok(!sent.some((m) => m.subject.includes("Leads")), "no second digest without new submissions");
+  const o = await svc.create({ ...SPEC, name: "Other" }, { owner: "k_gone", ownerEmail: "gone@shop.test" });
+  await o.settle(true);
+  await svc.post(o.answer.id, { origin: ORIGIN, ip: "192.0.2.131", body: { name: "a", email: "a@b.co" } });
+  clock += DAY + 1000;
+  sent.length = 0;
+  const out = await svc.sweep();
+  ok(!sent.some((m) => m.subject.includes("Other")) && out.digestSkipped >= 1, "a key with no proven email now (refunded, disabled) gets no digest, and nothing goes elsewhere");
+  clock += 2 * DAY;
+  const pr = await svc.sweep();
+  ok(pr.prunedSubmissions >= 1 && (await store.countSubs(r.answer.id)) === 0, "a submission past its retention is deleted by the sweep");
+  clock += (fi.FORM_INBOX_DAYS + 3) * DAY;
+  await svc.sweep();
+  ok(!(await store.getInbox(r.answer.id)), "an inbox is deleted once its post period and retention have passed");
+}
+
+// ---- 10. the file store ----
+{
+  const dir = mkdtempSync(join(tmpdir(), "form-inbox-"));
+  try {
+    const s1 = fi.createMemoryStore({ dir });
+    const svc1 = mk(s1);
+    const c = await svc1.create(SPEC, { owner: "k_owner", ownerEmail: "owner@shop.test" });
+    await c.settle(true);
+    await svc1.post(c.answer.id, { origin: ORIGIN, ip: "192.0.2.140", body: { name: "Ada", email: "a@b.co" } });
+    const files = readdirSync(dir);
+    ok(files.length === 1 && (statSync(join(dir, files[0])).mode & 0o077) === 0, "the file store writes one private (0600) file per inbox");
+    const svc2 = mk(fi.createMemoryStore({ dir }));
+    ok((await svc2.read(c.answer.id, c.answer.readKey)).submissions.length === 1, "a restart reads the inbox and its submissions back");
+    await svc2.deleteInbox(c.answer.id, c.answer.readKey);
+    ok(readdirSync(dir).length === 0, "deleting the inbox deletes its file");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+// ---- 11. the routes (port 0) ----
+{
+  const express = (await import("express")).default;
+  const { mountFormInboxRoutes } = await import("../src/form-inbox-routes.js");
+  const app = express();
+  const rsvc = mk();
+  mountFormInboxRoutes(app, { express, clientIp: (req) => req.headers["x-test-ip"] || req.ip, operatorAuthed: (req) => req.headers["x-operator-token"] === "op", operatorNotFound: (_q, res) => res.status(404).end(), service: () => rsvc });
+  const srv = app.listen(0, "127.0.0.1");
+  await new Promise((r) => srv.once("listening", r));
+  const base = `http://127.0.0.1:${srv.address().port}`;
+  try {
+    const c = await rsvc.create({ ...SPEC, redirect: "https://shop.test/thanks" }, { owner: "k_owner", ownerEmail: "owner@shop.test" });
+    await c.settle(true);
+    const id = c.answer.id;
+    const form = await fetch(`${base}/forms/${id}`, { method: "POST", redirect: "manual", headers: { origin: ORIGIN, "content-type": "application/x-www-form-urlencoded", "x-test-ip": "192.0.2.150" }, body: "name=Ada&email=ada%40x.co&message=hello" });
+    ok(form.status === 303 && form.headers.get("location") === "https://shop.test/thanks" && form.headers.get("access-control-allow-origin") === ORIGIN, "a form post is stored and redirected (303) to the owner's page, with CORS for its origin");
+    const js = await fetch(`${base}/forms/${id}`, { method: "POST", headers: { origin: ORIGIN, "content-type": "application/json", "x-test-ip": "192.0.2.151" }, body: JSON.stringify({ name: "Bo", email: "bo@x.co" }) });
+    ok(js.status === 200 && (await js.json()).ok === true, "a fetch() JSON post is answered JSON");
+    const mp = await fetch(`${base}/forms/${id}`, { method: "POST", headers: { origin: ORIGIN, "content-type": "multipart/form-data; boundary=x" }, body: "--x--" });
+    ok(mp.status === 415, "a multipart (file) post is refused 415");
+    const evil = await fetch(`${base}/forms/${id}`, { method: "POST", headers: { origin: "https://evil.test", "content-type": "application/json" }, body: JSON.stringify({ name: "x", email: "x@y.co" }) });
+    ok(evil.status === 403 && !evil.headers.get("access-control-allow-origin"), "another origin is refused and given no CORS");
+    const pre = await fetch(`${base}/forms/${id}`, { method: "OPTIONS", headers: { origin: ORIGIN } });
+    ok(pre.status === 204 && pre.headers.get("access-control-allow-origin") === ORIGIN, "the preflight answers the allowed origin");
+    const nokey = await fetch(`${base}/api/form-inbox/${id}/submissions`);
+    ok(nokey.status === 404 && /private, no-store/.test(nokey.headers.get("cache-control") || ""), "a read without the key is a 404, never cached");
+    const auth = { authorization: `Bearer ${c.answer.readKey}` };
+    const list = await (await fetch(`${base}/api/form-inbox/${id}/submissions?limit=1`, { headers: auth })).json();
+    ok(list.submissions.length === 1 && list.nextCursor, "the key reads a page with a cursor");
+    const csv = await fetch(`${base}/api/form-inbox/${id}/submissions?format=csv&limit=1`, { headers: auth });
+    ok(csv.status === 200 && /text\/csv/.test(csv.headers.get("content-type")) && csv.headers.get("x-next-cursor"), "CSV export with X-Next-Cursor");
+    const del = await fetch(`${base}/api/form-inbox/${id}/submissions/${list.submissions[0].id}/delete`, { method: "POST", headers: auth });
+    ok(del.status === 200 && (await del.json()).deleted === true, "the owner deletes a submission by POST");
+    ok((await fetch(`${base}/__operator/form-inbox.json`)).status === 404, "the operator routes are 404 without the token");
+    const opv = await (await fetch(`${base}/__operator/form-inbox.json`, { headers: { "x-operator-token": "op" } })).json();
+    ok(opv.inboxes >= 1 && opv.switch?.posts === true, "control: with the token the operator reads counts");
+    const td = await fetch(`${base}/__operator/form-inbox/takedown`, { method: "POST", headers: { "x-operator-token": "op", "content-type": "application/json" }, body: JSON.stringify({ id, on: true, note: "abuse report" }) });
+    ok(td.status === 200 && (await td.json()).disabled === true, "the operator takes an inbox down");
+    const after = await fetch(`${base}/forms/${id}`, { method: "POST", headers: { origin: ORIGIN, "content-type": "application/json", "x-test-ip": "192.0.2.152" }, body: JSON.stringify({ name: "x", email: "x@y.co" }) });
+    ok(after.status === 410, "a taken-down inbox answers 410 to its form");
+    process.env.FORM_INBOX = "closing";
+    const closed = await fetch(`${base}/forms/${id}`, { method: "POST", headers: { origin: ORIGIN, "content-type": "application/json" }, body: "{}" });
+    const stillDel = await fetch(`${base}/api/form-inbox/${id}/delete`, { method: "POST", headers: auth });
+    ok(closed.status === 503 && stillDel.status === 200, "closing: no post is taken, while the owner still deletes");
+    process.env.FORM_INBOX = "";
+    ok((await fetch(`${base}/api/form-inbox/${id}`, { headers: auth })).status === 503, "unset: every route answers 503");
+    process.env.FORM_INBOX = "on";
+  } finally { srv.close(); }
+}
+
+// ---- 12. the legal copy ----
+{
+  const off = { FORM_INBOX: "", FORM_INBOX_KEY: KEY };
+  const on = { FORM_INBOX: "on", FORM_INBOX_KEY: KEY };
+  const fns = [copy.formInboxPrivacyItem, copy.formInboxRetentionSentence, copy.formInboxTermsItem, copy.formInboxDpaSubject, copy.formInboxDpaSubjects, copy.formInboxDpaDuration, copy.formInboxDpaRecipient];
+  ok(fns.every((f) => f(off) === ""), "off: every legal text is empty");
+  ok(fns.every((f) => f(on).length > 40) && fns.every((f) => f({ FORM_INBOX: "closing", FORM_INBOX_KEY: KEY }).length > 40), "on and closing: every legal text is present");
+  ok(/processor/.test(copy.formInboxPrivacyItem(on)) && /controller/.test(copy.formInboxTermsItem(on)) && /deleted/.test(copy.formInboxRetentionSentence(on)) && /take down|disable/i.test(copy.formInboxTermsItem(on)), "the texts name the roles, the retention and the takedown path");
+  ok(copy.withFormInboxDate("x last updated 2026-11-30. y", { env: on, today: "2026-12-11" }) === "x last updated 2026-12-11. y" && copy.withFormInboxDate("x last updated 2026-11-30. y", { env: off, today: "2026-12-11" }) === "x last updated 2026-11-30. y", "the printed date moves only while the text shows (control: off keeps it)");
+  const all = fns.map((f) => f(on)).join(" ");
+  ok(!/\u2014/.test(all), "no em dash in the legal texts");
+}
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

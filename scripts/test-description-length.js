@@ -101,7 +101,7 @@ ok(new Set(PAGE_SUMMARY).size === PAGE_SUMMARY.length, `the page-summary list na
   ok(keys + generated.length === PAGE_SUMMARY.length, `every pageSummary in src/tools is on the list (${keys} keys and ${generated.length} set per tier, ${PAGE_SUMMARY.length} listed)`);
 }
 
-const srv = await bootServer({ stores: "description-length", env: { FREE_MODE: "true", X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", MONITOR_SCHEDULER: "off", FREE_ALERTS: "off", FOLLOWUPS: "off", KALSHI_TOOLS: "on", RUGCHECK_TOOLS: "on" } });
+const srv = await bootServer({ stores: "description-length", env: { FREE_MODE: "true", X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", MONITOR_SCHEDULER: "off", FREE_ALERTS: "off", FOLLOWUPS: "off", KALSHI_TOOLS: "on", RUGCHECK_TOOLS: "on", FORM_INBOX: "on", FORM_INBOX_KEY: "3c".repeat(32), CREDITS_SALES: "on" } });
 try {
   const pricingText = await (await fetch(`${srv.url}/api/pricing`)).text();
   const tools = JSON.parse(pricingText).endpoints || [];

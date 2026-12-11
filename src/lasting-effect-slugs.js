@@ -19,6 +19,8 @@ const LASTING_EFFECT_SLUGS = new Set([
   "coin-alert",
   // A policy alert that is kept, read daily and delivered to (src/policy-alerts.js).
   "policy-alert",
+  // A form inbox is kept and takes posts after the answer (src/form-inbox.js).
+  "form-inbox",
   // A browser session stays open after the answer, and a step's click or
   // submit acts on the remote site (src/tools/browser-session.js).
   "browser-session",

@@ -725,6 +725,7 @@ import { recordWish, getWishesAggregate, annotateServedAsync, WISH_SERVED_MIN_SC
 import { setAlgorandCrawlSources, makeIndexerInboundCount, startAlgorandCatalogRefresh } from "./algorand-sellers.js";
 import { priceToMicroUsd, sellerRouteUrl, isUrlTemplateRoute, indexedRoutesAt } from "./x402-index.js";
 import { priceUsdOf } from "./price-usd.js";
+import { markPaymentRefusal } from "./refusal-mark.js";
 import { submissionSlotStatus, NETWORK_VALUE_MAX } from "./x402-index.js";
 import { sellerLoad, sellerLoadStatus, sendRouterProbe } from "./seller-load.js";
 import { ROUTER_UA } from "./user-agents.js";
@@ -1020,6 +1021,14 @@ import { coinAlertToolsEnabled } from "./tools/coin-alert-kit.js";
 import { COIN_ALERT_SLUGS, coinAlertsEnabled, coinAlertNotOffered } from "./coin-alert-switch.js";
 import { coinAlerts, startCoinAlerts, CANCEL_PATH as COIN_ALERT_CANCEL_PATH } from "./coin-alerts.js";
 const COIN_ALERT_TOOLS = coinAlertToolsEnabled();
+// Form inboxes: listed only with FORM_INBOX=on and its key, while credits are
+// on sale (src/form-inbox-switch.js, src/form-inbox-copy.js); credits only.
+import { formInboxToolsEnabled, setFormInboxOwnerEmail, FORM_INBOX_PAYMENT_ERROR, FORM_INBOX_PAYMENT_HINT } from "./tools/form-inbox-kit.js";
+import { FORM_INBOX_SLUGS, formInboxEnabled, formInboxDataServed, formInboxNotOffered } from "./form-inbox-switch.js";
+import { formInboxOffered } from "./form-inbox-copy.js";
+import { configureFormInboxes, startFormInboxSweep } from "./form-inbox.js";
+import { mountFormInboxRoutes } from "./form-inbox-routes.js";
+const FORM_INBOX_TOOLS = formInboxToolsEnabled();
 import { startRailwayFlags } from "./feature-flags-railway.js";
 import { priceWebhooks, startPriceWebhooks, signingKeyOf as priceWebhookSigningKey, UNSUBSCRIBE_PATH as PRICE_WEBHOOK_UNSUBSCRIBE_PATH } from "./price-webhooks.js";
 import { CHAIN_RPC_TOOLS } from "./tools/chain-rpc-kit.js";
@@ -1136,7 +1145,7 @@ const JUDGE_TOOLS_ENABLED = judgeEnabled() ? JUDGE_TOOLS : [];
 // status probe's mark) or a payer that is one of our wallets. Stats only.
 const decideOwnTraffic = (req) => isSyntheticRequest(req) || isOwnWallet(payerFromRequest(req)) || isOwnWallet(req?.mppTempoSender);
 const DECIDE_TOOLS_ENABLED = decideEnabled() && decideLedger() ? buildDecideTools({ getCatalog: () => CATALOG, ledger: decideLedger(), isOwnTraffic: decideOwnTraffic }) : [];
-const ALL_KIT = [...KIT, ...KIT2, ...SEARCH_TOOLS, ...PDF_TOOLS, ...PDF_SUMMARIZE_TOOLS, ...SUMMARIZE_TOOLS, ...SECOND_OPINION_TOOLS, ...IMAGE_DESCRIBE_TOOLS, ...DEMAND_TOOLS, ...MEDIA_TOOLS, ...BROWSER_MEASURE_TOOLS, ...BROWSER_SESSION_TOOLS, ...GOV_TOOLS, ...OCR_TOOLS, ...AGENT_TOOLS, ...BARCODE_TOOLS, ...DATA_TOOLS, ...HOLIDAY_TOOLS, ...VALIDATE_MORE_TOOLS, ...IMAGE_TOOLS, ...X402_TOOLS, ...B20_TOOLS, ...UTIL_TOOLS, ...API_TOOLS, ...MACRO_TOOLS, ...EDGAR_TOOLS, ...FINANCE_TOOLS, ...CRYPTO_TOOLS, ...NETWORK_TOOLS, ...NETWORK_TOOLS2, ...DOMAIN_AVAILABILITY_TOOLS, ...HTML_TOOLS, ...COMPRESSION_TOOLS, ...STATS_TOOLS, ...FORECAST_TOOLS, ...FINANCE_MATH_TOOLS, ...CHAIN_TOOLS, ...CONTRACT_TOOLS, ...ENRICH_TOOLS, ...LICENSED_MEDIA_TOOLS, ...LAUNCH_CHECK_TOOLS, ...OFFICIAL_SITE_TOOLS, ...WEB_TOOLS, ...PRICE_FEED_TOOLS, ...DEX_TOOLS, ...STOCK_TOKEN_TOOLS, ...PREDICTION_MARKET_TOOLS, ...MEV_AND_L2_TOOLS, ...ONCHAIN_IDENTITY_TOOLS, ...NFT_MARKET_TOOLS, ...WEATHER_TOOLS, ...WEATHER_PROBABILITY_TOOLS, ...WEATHER_PLAN_TOOLS, ...WEATHER_ENERGY_TOOLS, ...WEATHER_HAZARD_TOOLS, ...WEATHER_REPORT_TOOLS, ...WEATHER_CALC_TOOLS, ...DATE_TIME_TOOLS, ...PARSE_TOOLS, ...TEXT_ANALYSIS_TOOLS, ...VALIDATION_TOOLS, ...CRYPTO_HASH_TOOLS, ...CALENDAR_TOOLS, ...LLM_TOOLS, ...GATEWAY_TOOLS_ENABLED, ...RESEARCH_DEEP_TOOLS, ...DOSSIER_TOOLS, ...FUND_TOOLS, ...DOMAIN_AUDIT_TOOLS, ...RECALL_TOOLS, ...CONTRACTOR_TOOLS, ...IPO_TOOLS, ...INSIDER_TOOLS, ...TOKEN_RISK_TOOLS, ...TOKEN_SAFETY_TOOLS, ...IMAGE_GEN_TOOLS, ...TTS_TOOLS, ...STT_TOOLS, ...EMBED_TOOLS, ...MODERATE_TOOLS, ...CDP_TOOLS, ...USAGE_TOOLS, ...AUDIT_TOOLS, ...CAPTCHA_TOOLS, ...SQL_GUARD_TOOLS, ...ACTION_GATE_TOOLS, ...DERIVATIVES_TOOLS, ...SOLANA_INTEL_TOOLS, ...X_DATA_TOOLS_ENABLED, ...B2B_ENRICH_TOOLS_ENABLED, ...CRAWL_TOOLS, ...CRYPTO_SIGNALS_TOOLS, ...CRYPTO_SCREENS_TOOLS, ...LENDING_TOOLS, ...CVE_TOOLS, ...MCP_PACKAGE_TOOLS, ...CRYPTO_MARKETS_TOOLS, ...ALCHEMY_DATA_TOOLS, ...TOKEN_TRADERS_TOOLS, ...WALLET_PORTFOLIO_TOOLS, ...COMPANY_REGISTRY_TOOLS, ...NAMED_ENTITY_TOOLS, ...IMAGES_FAST_TOOLS, ...TOKEN_BRIEF_TOOLS, ...TICKER_PACK_TOOLS, ...FILING_WATCH_TOOLS, ...LLM_CONTEXT_TOOLS, ...LINKEDIN_TOOLS, ...ATTEST_TOOLS, ...SANCTIONS_TOOLS, ...FEEDBACK_TOOLS, ...PRICE_WEBHOOK_TOOLS, ...COIN_ALERT_TOOLS, ...CHAIN_RPC_TOOLS, ...JUDGE_TOOLS_ENABLED, ...LOOP_GATE_TOOLS, ...DECIDE_TOOLS_ENABLED, ...PAGE_CHANGE_TOOLS, ...POLICY_FINDER_TOOLS, ...POLICY_ALERT_TOOLS, ...EMAIL_GUARD_TOOLS, ...DUB_TOOLS, ...VIDEO_JOIN_TOOLS, ...REDACT_CHAT_TOOLS, ...OFFICE_TOOLS, ...SITE_FROM_DATA_TOOLS, ...BUNDLE_TOOLS, ...SIGNAL_FEED_TOOLS, ...CRAWL_LARGE_TOOLS, ...upstreamKeyFixtureTools()];
+const ALL_KIT = [...KIT, ...KIT2, ...SEARCH_TOOLS, ...PDF_TOOLS, ...PDF_SUMMARIZE_TOOLS, ...SUMMARIZE_TOOLS, ...SECOND_OPINION_TOOLS, ...IMAGE_DESCRIBE_TOOLS, ...DEMAND_TOOLS, ...MEDIA_TOOLS, ...BROWSER_MEASURE_TOOLS, ...BROWSER_SESSION_TOOLS, ...GOV_TOOLS, ...OCR_TOOLS, ...AGENT_TOOLS, ...BARCODE_TOOLS, ...DATA_TOOLS, ...HOLIDAY_TOOLS, ...VALIDATE_MORE_TOOLS, ...IMAGE_TOOLS, ...X402_TOOLS, ...B20_TOOLS, ...UTIL_TOOLS, ...API_TOOLS, ...MACRO_TOOLS, ...EDGAR_TOOLS, ...FINANCE_TOOLS, ...CRYPTO_TOOLS, ...NETWORK_TOOLS, ...NETWORK_TOOLS2, ...DOMAIN_AVAILABILITY_TOOLS, ...HTML_TOOLS, ...COMPRESSION_TOOLS, ...STATS_TOOLS, ...FORECAST_TOOLS, ...FINANCE_MATH_TOOLS, ...CHAIN_TOOLS, ...CONTRACT_TOOLS, ...ENRICH_TOOLS, ...LICENSED_MEDIA_TOOLS, ...LAUNCH_CHECK_TOOLS, ...OFFICIAL_SITE_TOOLS, ...WEB_TOOLS, ...PRICE_FEED_TOOLS, ...DEX_TOOLS, ...STOCK_TOKEN_TOOLS, ...PREDICTION_MARKET_TOOLS, ...MEV_AND_L2_TOOLS, ...ONCHAIN_IDENTITY_TOOLS, ...NFT_MARKET_TOOLS, ...WEATHER_TOOLS, ...WEATHER_PROBABILITY_TOOLS, ...WEATHER_PLAN_TOOLS, ...WEATHER_ENERGY_TOOLS, ...WEATHER_HAZARD_TOOLS, ...WEATHER_REPORT_TOOLS, ...WEATHER_CALC_TOOLS, ...DATE_TIME_TOOLS, ...PARSE_TOOLS, ...TEXT_ANALYSIS_TOOLS, ...VALIDATION_TOOLS, ...CRYPTO_HASH_TOOLS, ...CALENDAR_TOOLS, ...LLM_TOOLS, ...GATEWAY_TOOLS_ENABLED, ...RESEARCH_DEEP_TOOLS, ...DOSSIER_TOOLS, ...FUND_TOOLS, ...DOMAIN_AUDIT_TOOLS, ...RECALL_TOOLS, ...CONTRACTOR_TOOLS, ...IPO_TOOLS, ...INSIDER_TOOLS, ...TOKEN_RISK_TOOLS, ...TOKEN_SAFETY_TOOLS, ...IMAGE_GEN_TOOLS, ...TTS_TOOLS, ...STT_TOOLS, ...EMBED_TOOLS, ...MODERATE_TOOLS, ...CDP_TOOLS, ...USAGE_TOOLS, ...AUDIT_TOOLS, ...CAPTCHA_TOOLS, ...SQL_GUARD_TOOLS, ...ACTION_GATE_TOOLS, ...DERIVATIVES_TOOLS, ...SOLANA_INTEL_TOOLS, ...X_DATA_TOOLS_ENABLED, ...B2B_ENRICH_TOOLS_ENABLED, ...CRAWL_TOOLS, ...CRYPTO_SIGNALS_TOOLS, ...CRYPTO_SCREENS_TOOLS, ...LENDING_TOOLS, ...CVE_TOOLS, ...MCP_PACKAGE_TOOLS, ...CRYPTO_MARKETS_TOOLS, ...ALCHEMY_DATA_TOOLS, ...TOKEN_TRADERS_TOOLS, ...WALLET_PORTFOLIO_TOOLS, ...COMPANY_REGISTRY_TOOLS, ...NAMED_ENTITY_TOOLS, ...IMAGES_FAST_TOOLS, ...TOKEN_BRIEF_TOOLS, ...TICKER_PACK_TOOLS, ...FILING_WATCH_TOOLS, ...LLM_CONTEXT_TOOLS, ...LINKEDIN_TOOLS, ...ATTEST_TOOLS, ...SANCTIONS_TOOLS, ...FEEDBACK_TOOLS, ...PRICE_WEBHOOK_TOOLS, ...COIN_ALERT_TOOLS, ...FORM_INBOX_TOOLS, ...CHAIN_RPC_TOOLS, ...JUDGE_TOOLS_ENABLED, ...LOOP_GATE_TOOLS, ...DECIDE_TOOLS_ENABLED, ...PAGE_CHANGE_TOOLS, ...POLICY_FINDER_TOOLS, ...POLICY_ALERT_TOOLS, ...EMAIL_GUARD_TOOLS, ...DUB_TOOLS, ...VIDEO_JOIN_TOOLS, ...REDACT_CHAT_TOOLS, ...OFFICE_TOOLS, ...SITE_FROM_DATA_TOOLS, ...BUNDLE_TOOLS, ...SIGNAL_FEED_TOOLS, ...CRAWL_LARGE_TOOLS, ...upstreamKeyFixtureTools()];
 // House style on every report tier's output (agents, card buyers, monitors
 // all reach the same handler object): no em or en dashes in what a person
 // reads. Wrapped in place so _premiumHandlers below sees the wrapped one.
@@ -4108,6 +4117,9 @@ const alertsSignupLimiter = createRateLimiter("alerts-signup", { perMin: 6, perH
 // or spellings.
 const alertsEmailLimiter = createRateLimiter("alerts-email", { perMin: 2, perHour: 5 });
 const alertPage = (title, body) => ledgerShell({ title: `${title} - Agent402`, description: "Free email alerts from Agent402.", canonical: `${BASE_URL}/reports`, baseUrl: BASE_URL, activePath: "/reports", robots: "noindex, nofollow", body: `<div class="wrap ml-col" style="padding:40px 30px;max-width:640px;"><h1 style="font-size:var(--fs-2xl);margin:0 0 12px;">${title}</h1>${body}</div>${ledgerFooterCompact()}` });
+// Form inboxes' free routes: a site's form posts, the owner's reads and
+// deletes, and the operator's takedown, hold and export (src/form-inbox-routes.js).
+mountFormInboxRoutes(app, { express, clientIp, operatorAuthed, operatorNotFound, limiter: createRateLimiter("form-inbox-owner", { perMin: 60, perHour: 600 }) });
 app.post("/api/alerts", express.json({ limit: "4kb" }), async (req, res) => {
   if (limitedWithRetryAfter(res, alertsSignupLimiter.check(clientIp(req)))) return res.status(429).json({ error: "Too many signups from this address. Try again in a few minutes." });
   const b = req.body || {};
@@ -4346,6 +4358,11 @@ try {
     tagSecret: accountSecretFrom(process.env.STRIPE_SECRET_KEY),
   }) : null;
 } catch (e) { console.warn("[credits] init failed:", String(e?.message || e).slice(0, 200)); _credits = null; }
+// A form inbox's digest goes only to the email its credits key was bought
+// with (src/form-inbox.js), read from the credits record when it is sent.
+const formInboxOwnerEmail = async (keyId) => (_credits && typeof _credits.emailOfKeyId === "function" ? _credits.emailOfKeyId(keyId) : null);
+setFormInboxOwnerEmail(formInboxOwnerEmail);
+configureFormInboxes({ baseUrl: BASE_URL, ownerEmailOf: formInboxOwnerEmail, sendEmail: faSendEmail });
 // The card funnel's first step: a credits checkout started, from the balance
 // page (door "account") or the connector sign-in (door "connector"), each
 // caller naming its door; a refused start is its own step.
@@ -5027,6 +5044,17 @@ if (!contractorReportEnabled()) {
   });
 }
 
+// With form inboxes not offered (src/form-inbox-switch.js; credits off sale
+// included, read per request): the same free 503, ahead of every payment gate.
+{
+  const notOffered = new Map([...FORM_INBOX_SLUGS].map((slug) => [`/api/${slug}`, slug]));
+  app.use((req, res, next) => {
+    const slug = notOffered.get(String(req.path || "").toLowerCase().replace(/(?<!\/)\/+$/, ""));
+    if (!slug || (formInboxOffered() && CATALOG[`POST /api/${slug}`])) return next();
+    res.set("Cache-Control", "no-store");
+    return res.status(503).json({ ok: false, error: "not-offered", slug, message: formInboxNotOffered().message, list: `${BASE_URL}/api/pricing`, ...errorCodeField(503) });
+  });
+}
 // With coin price alerts not offered (src/coin-alert-switch.js): the same free 503.
 if (!coinAlertsEnabled()) {
   const notOffered = new Map([...COIN_ALERT_SLUGS].map((slug) => [`/api/${slug}`, slug]));
@@ -7220,7 +7248,8 @@ registerGuidePages(app, { BASE_URL, CATALOG, htmlCache, notFoundPage, retiredPag
 // offer, so its chain is named only after the boot offer kept it.
 const buildManifest = () => serviceManifest({
   baseUrl: BASE_URL, network: publicPrimaryNetwork(NETWORK), networks: publicNetworks(),
-  wallet: WALLET_ADDRESS, walletName: WALLET_ENS, catalog: CATALOG,
+  // The x402 resources: a credits-only route takes no x402 payment.
+  wallet: WALLET_ADDRESS, walletName: WALLET_ENS, catalog: x402CatalogOf(CATALOG),
   payToByNetwork: Object.fromEntries([
     ["evm", WALLET_ADDRESS], ["solana", (process.env.SOLANA_WALLET_ADDRESS || "").trim()],
     ["stellar", (process.env.STELLAR_WALLET_ADDRESS || "").trim()], ["algorand", (process.env.ALGORAND_WALLET_ADDRESS || "").trim()],
@@ -10797,6 +10826,9 @@ app.get("/api/pricing", (_req, res) => {
         // 402 itself is unchanged). Absent on routes every rail can pay.
         ...(x402EvmOnly(def) ? { networks: pricingNetworksFor(def) } : {}),
         ...(def.identityBound ? { identityBound: true } : {}),
+        // Paid from a prepaid credits key only (src/tools/form-inbox-kit.js):
+        // its 402 offers no x402, MPP or Lightning payment.
+        ...(def.creditsOnly === true ? { paymentMethods: ["credits"] } : {}),
         // The content type the published example answers with, on a tool
         // whose answer is raw bytes (the same field its x402 listing carries),
         // and every type a 200 can carry where there is more than one.
@@ -10970,6 +11002,25 @@ app.use((req, res, next) => {
   answerUptoOnly(req, res, def, refusal);
   next();
 });
+// A route paid from a prepaid credits key only (`creditsOnly` on its def: the
+// form inbox, src/tools/form-inbox-kit.js). Before every payment gate: a call
+// without a credits key is answered here with a 402 that offers nothing but
+// the credits key, so no other payment is verified, held, claimed or settled;
+// the route is also left out of the x402 offer (x402CatalogOf). In FREE_MODE,
+// where no payment is verified, the handler decides.
+app.use((req, res, next) => {
+  if (FREE_MODE || req.method !== "POST") return next();
+  const def = CATALOG[`POST ${req.path}`];
+  if (!def || def.creditsOnly !== true) return next();
+  // A credits key, or a connector grant paid from one (src/mcp-loopback.js).
+  if (/^Bearer a402_/.test(String(req.headers.authorization || "")) || loopbackGrantOf(req)) return next();
+  const presented = carriesPaymentAttempt(req) || Boolean(lightningProofOf(req)) || /^\s*(Payment|L402|LSAT)\s/i.test(String(req.headers.authorization || ""));
+  if (presented) markPaymentRefusal(req, def.paymentRefusalError || "credits_key_required");
+  res.set("Cache-Control", "no-store");
+  return res.status(402).json({ error: def.paymentRefusalError || "credits_key_required", hint: def.paymentRefusalHint || "", tool: def.slug, priceUsd: priceUsdOf(def.price), credits: `${BASE_URL}/credits`, charged: false, paymentRefused: presented });
+});
+/** The catalog the x402 offer and manifest are built from: every route but the credits-only ones. */
+function x402CatalogOf(catalog) { return Object.fromEntries(Object.entries(catalog).filter(([, d]) => d?.creditsOnly !== true)); }
 /** Drop this request's payment headers and make its 402 offer upto only. */
 function answerUptoOnly(req, res, def, { refused }) {
   // A payment this route does not take is a refused paid attempt: its rail and
@@ -12113,7 +12164,7 @@ if (FREE_MODE) {
     walletAddress: WALLET_ADDRESS,
     network: NETWORK,
     baseUrl: BASE_URL,
-    catalog: CATALOG,
+    catalog: x402CatalogOf(CATALOG),
     // The hosted connector's x402 twins of six flagships: the HTTP route's
     // accepts, resource /mcp, an MCP discovery extension. Not catalog entries.
     mcpRoutes: mcpX402PaymentSpecs(CATALOG),
@@ -14697,6 +14748,9 @@ if (priceWebhookSigningKey()) {
 startCoinAlerts();
 // Policy change alerts (src/policy-alerts.js): one leased checker, idle while nobody has one.
 startPolicyAlerts();
+// Form inboxes (src/form-inbox.js): the leased retention and digest sweep,
+// while inboxes may hold data (FORM_INBOX on or closing).
+startFormInboxSweep({ enabled: formInboxDataServed() });
 // Seller reputation (src/seller-reputation.js): recorded and computed only
 // where the production crawl runs (the same switch), never on a CI, test or
 // local boot unless X402_INDEX_CRAWL=on says so; SELLER_REPUTATION=off turns

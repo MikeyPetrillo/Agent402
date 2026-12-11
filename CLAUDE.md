@@ -119,6 +119,9 @@ LLC: credit the entity, never a personal name.
   copy and switch in `src/sponsored-listing-copy.js` and `src/sponsored-switch.js`), `src/charge-waiver.js` (the one
   rule a sponsored first call's waiving rails, credits and a Tempo pull, read before they take a charge;
   `.claude/rules/payments.md`).
+- `src/form-inbox.js` (hosted form inboxes: `form-inbox`, credits only, behind `FORM_INBOX`; credential-shaped
+  fields refused and never stored, the bot-check secret sealed, a takedown and a records hold, retention enforced by
+  a leased sweep; routes in `src/form-inbox-routes.js`, legal text in `src/form-inbox-copy.js`).
 - `src/onramp-session.js` (`POST /api/onramp-session`, off unless `CDP_ONRAMP_PROJECT_ID`, `CDP_ONRAMP_API_KEY_ID`
   and `CDP_ONRAMP_API_KEY_SECRET` are all set: a one-time buy link for a local wallet short of funds; the address is
   never kept, and no page names the route while it is off).
@@ -640,7 +643,8 @@ Actions secrets), never in the repo. Rollout switches are generally "key present
 `X_BEARER_TOKEN`). `STOCK_DATA_PROVIDER` (`off` default, `databento`) selects the stock data adapter
 (`src/tools/stock-provider.js`); it is active only with its own key, else the stock tools and packs are unlisted. `KALSHI_TOOLS=on`
 (`src/kalshi-switch.js`) lists the Kalshi tools; unset, they are unlisted and answer 503. `CONTRACTOR_REPORT=on`
-(`src/contractor-report-switch.js`) offers the federal contractor report; unset, it is unlisted, unsold and answers 503. `HEIC_DECODE=on`
+(`src/contractor-report-switch.js`) offers the federal contractor report; unset, it is unlisted, unsold and answers 503. `FORM_INBOX=on`
+(`src/form-inbox-switch.js`, with `FORM_INBOX_KEY`) offers hosted form inboxes, paid from a credits key with a proven email only; `closing` keeps owner reads and deletes; unset, the tool is unlisted, unsold and every form inbox route answers 503. `HEIC_DECODE=on`
 (`src/heic-switch.js`) decodes HEIC photos for the image tools when the optional decoder package is installed; unset, no HEVC decoder runs, a HEIC photo
 answers 415 and no listing or changelog line offers HEIC (image-exif reads its EXIF either way). `CREDITS_PERSONAL_US=on` (`src/credits-sales.js`)
 sells credits for personal use to US buyers; unset, credits are sold for business and builder use only. `CREDITS_PERSONAL_ALL=on` (with it)

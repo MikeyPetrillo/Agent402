@@ -16,6 +16,7 @@ import { svmStructureMode } from "./svm-structure-check.js";
 import { postQuantumPublished } from "./receipt-post-quantum.js";
 import { lightningAnyEnabled } from "./lightning-config.js";
 import { contractorReportEnabled } from "./contractor-report-switch.js";
+import { formInboxOffered } from "./form-inbox-copy.js";
 import { sponsoredListingsEnabled } from "./sponsored-switch.js";
 import { coinAlertsEnabled } from "./coin-alert-switch.js";
 import { rugcheckEnabled } from "./rugcheck-switch.js";
@@ -108,6 +109,14 @@ const ENTRIES = [
       "Site: The home page hero holds three examples and the ways to pay; the live panel moves to a band after it.",
       "Site: Buttons, cards and page columns share one set of classes and spacing tokens; any sideways scroller takes keyboard focus, the menu's tap action is a 44px target, and the main pages are checked with automated WCAG 2.2 AA rules.",
       "Site: The footer says analytics are off when the browser sends Global Privacy Control, and the playground names a slug it does not know.",
+    ],
+  },
+  {
+    date: "2026-12-11",
+    title: "Form inboxes",
+    shownWhen: formInboxOffered,
+    items: [
+      "Tools: On a server that sets `FORM_INBOX=on`, `form-inbox` gives a static site's form a POST address and a private read key, paid from a prepaid credits key: name the fields to keep and the site origins allowed to post; posts are taken for 30 days, each submission is deleted after its retention (30 days by default, 1 to 90), submissions are read, filtered and exported as JSON or CSV with the key and deleted one at a time or all at once, and a daily email counts new ones. Fields that ask for passwords, card numbers or government id numbers are refused, and so is a post holding a value shaped as one.",
     ],
   },
   {
