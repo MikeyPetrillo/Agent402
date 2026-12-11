@@ -67,6 +67,11 @@ const { ROBOTS_GATED_SLUGS } = await import("../src/tools/robots-gate.js");
   ok(f(["localResidents"], ["We do not authorize reservations to residents who reside in three counties."])[0] === 'localResidents={"accepted":false}', "local residents refused");
   ok(f(["pets"], ["Pets are welcome for $15 per night plus a $50 cleaning fee."])[0] === 'pets={"allowed":true,"fees":["$15","$50"]}', "pets allowed with fees");
   ok(f(["taxes"], ["Rates are subject to a 13% lodging tax."])[0] === 'taxes={"rate":"13%"}', "a tax rate");
+  // "do not sell ... data" in its common wordings, and a privacy address given for access or erasure requests.
+  for (const t of ["We do not sell customer data.", "Agent402 never rents or sells the data it keeps.", "We will not sell your information to anyone."]) ok(f(["dataSale"], [t])[0] === 'dataSale={"sold":false}', `data sale read from "${t}"`);
+  ok(f(["dataSale"], ["We sell gift cards and tickets."]).length === 0, "control: selling goods says nothing of data");
+  for (const t of ["Send access or deletion requests to data@example.com.", "To request erasure of your data, email help@example.com."]) ok(f(["privacyContact"], [t])[0] === `privacyContact=${JSON.stringify({ email: /\S+@\S+\.com/.exec(t)[0] })}`, `a privacy contact read from "${t}"`);
+  ok(f(["privacyContact"], ["Questions about your order? Email orders@example.com."]).length === 0, "control: an order address is no privacy contact");
   const merged = T.sentencesOf("Do you rent to locals?\nYes, with a $150 deposit per room.").sentences[0];
   ok(merged === "Do you rent to locals? Yes, with a $150 deposit per room.", "an FAQ question is read with its answer");
   let e = null; try { T.fieldsForTopics(["hovercraft"]); } catch (x) { e = x; }

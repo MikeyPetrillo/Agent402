@@ -316,10 +316,14 @@ const F = {
     const a = moneyNear(s, at); return a ? { charge: a } : null; } },
   fuel: { kw: /\bfuel\b|\bgas tank\b|\brefuel/i, get: (s, at) => { const a = moneyNear(s, at); return a ? { charge: a } : stated(); } },
   lateReturnFee: { kw: /\blate return|\breturned late\b|\blate fee/i, get: (s, at) => { const a = moneyNear(s, at); return a ? { amount: a } : null; } },
-  privacyContact: { kw: /\bprivacy\b/i, get: (s) => { const e = EMAIL_RE.exec(s); return e ? { email: e[0] } : null; } },
-  dataSale: { kw: /\bsell\b|\bsale of (?:your )?personal/i, get: (s) => {
-    if (!/personal (?:information|data)|your (?:information|data)/i.test(s)) return null;
-    return /(?:do not|don't|never|will not|won't) sell/i.test(s) ? { sold: false } : null; } },
+  // The address a site names for privacy, or for a request to see or erase
+  // one's data ("send access or deletion requests to ...").
+  privacyContact: { kw: /\bprivacy\b|\b(?:access|erasure|deletion|delete|correction)\b[^.]{0,60}\brequests?\b|\brequests?\b[^.]{0,40}\b(?:access|eras(?:e|ure)|delet(?:e|ion))\b/i, get: (s) => { const e = EMAIL_RE.exec(s); return e ? { email: e[0] } : null; } },
+  // "We do not sell personal data", "we never rent or sell customer
+  // information", "Agent402 does not sell the data it keeps".
+  dataSale: { kw: /\bsell(?:s|ing)?\b|\bsale of (?:your )?personal/i, get: (s) => {
+    if (!/\b(?:personal|your|customer|user|visitor|buyer|account)s?'? (?:information|data)\b|\bdata\b/i.test(s)) return null;
+    return /\b(?:do not|don't|does not|doesn't|never|will not|won't)\b[^.]{0,40}\bsells?\b/i.test(s) ? { sold: false } : null; } },
   cookieConsent: { kw: /\bcookies?\b/i, scalar: false, get: (s) => (/consent|accept|reject|manage|preferences|opt[- ]out|settings/i.test(s) ? stated() : null) },
   governingLaw: { kw: /\bgoverned by\b|\bgoverning law\b/i, get: (s) => {
     const m = /laws? of (?:the )?(?:[Ss]tate of )?([A-Z][A-Za-z]{2,20}(?:\s[A-Z][A-Za-z]{2,20}){0,2})/.exec(s); return m ? { law: m[1] } : null; } },
