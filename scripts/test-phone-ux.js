@@ -715,12 +715,13 @@ document.addEventListener('DOMContentLoaded',function(){
 
   // Touch targets: on a phone (a coarse pointer) the header's brand link, theme
   // toggle and burger, the footer links, a code block's copy button, a small
-  // button and the report alert's "Email me" button are each 44x44 px or more
-  // (--tap-min), on three pages that between them carry every one. Control: a
+  // button, the report alert's "Email me" button, a tab button, a text field and
+  // a select are each 44 px tall or more (--tap-min), on four pages that between
+  // them carry every one. Control: a
   // desktop mouse keeps the compact sizes, so the desktop look does not change.
   {
-    const TOUCH = { ".mlc-brand": "header brand link", ".ml-theme-toggle": "theme toggle", ".ml-burger": "menu button", ".ml-foot-links > a": "footer link", ".ml-foot-legal a": "footer legal link", ".ml-code-copy": "code Copy button", ".btn-sm": "small button", ".al-submit": "report Email me button" };
-    const PAGES = ["/what-is-x402", "/quickstart", "/reports/sample/fund-report"];
+    const TOUCH = { ".mlc-brand": "header brand link", ".ml-theme-toggle": "theme toggle", ".ml-burger": "menu button", ".ml-foot-links > a": "footer link", ".ml-foot-legal a": "footer legal link", ".ml-code-copy": "code Copy button", ".btn-sm": "small button", ".al-submit": "report Email me button", ".qs-tab": "quickstart tab", "main input[type=email]": "email field", "#pgSearch": "search field", "select.pg-select": "select" };
+    const PAGES = ["/what-is-x402", "/quickstart", "/reports/sample/fund-report", "/playground"];
     const measure = (sels) => Object.fromEntries(Object.keys(sels).map((sel) => [sel, [...document.querySelectorAll(sel)].filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== "hidden"; }).map((el) => { const r = el.getBoundingClientRect(); return [Math.round(r.width * 10) / 10, Math.round(r.height * 10) / 10, (el.textContent || el.getAttribute("aria-label") || "").trim().slice(0, 24)]; })]));
     const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
     const seen = new Set();
@@ -740,7 +741,7 @@ document.addEventListener('DOMContentLoaded',function(){
     }
     await phone.close();
     const missing = Object.keys(TOUCH).filter((sel) => !seen.has(sel));
-    ok(missing.length === 0, `the three pages carry every measured component (missing: ${missing.map((s) => TOUCH[s]).join(", ") || "none"})`);
+    ok(missing.length === 0, `the four pages carry every measured component (missing: ${missing.map((s) => TOUCH[s]).join(", ") || "none"})`);
     const desk = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     await desk.goto(`${BASE}/what-is-x402`, { waitUntil: "load" });
     const d = await desk.evaluate(() => ({ coarse: matchMedia("(pointer: coarse)").matches, sm: Math.round(document.querySelector(".btn-sm").getBoundingClientRect().height), toggle: Math.round(document.querySelector(".ml-theme-toggle").getBoundingClientRect().height) }));
