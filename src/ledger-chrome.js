@@ -426,12 +426,13 @@ body { transition: background-color var(--dur-fast) ease, color var(--dur-fast) 
 /* One left edge (DESIGN.md "Layout"): a page column narrower than the 1180px
    container keeps its reading width but starts where the container's content
    does, under the brand mark; on a phone it takes the 16px gutter. */
-.ml-col { margin-left:max(0px, calc((100% - var(--container)) / 2)) !important; margin-right:auto !important; padding-left:var(--gutter) !important; }
+.ml-col { margin-left:max(0px, calc((100% - var(--container)) / 2)) !important; margin-right:auto !important; }
+@media (min-width: 1181px) { .ml-col { padding-left:var(--gutter) !important; } }
 /* The page columns that used to set these inline. */
-.ml-col-980 { max-width:980px;padding-top:50px;padding-right:var(--gutter);padding-bottom:64px; }
-.ml-col-1100 { max-width:1100px;padding-top:56px;padding-right:var(--gutter);padding-bottom:56px; }
-.ml-col-1080 { max-width:1080px;padding-top:36px;padding-right:var(--gutter);padding-bottom:36px; }
-.ml-col-1000 { max-width:1000px;padding-top:50px;padding-right:var(--gutter);padding-bottom:60px; }
+.ml-col-980 { max-width:980px;padding:50px 30px 64px; }
+.ml-col-1100 { max-width:1100px;padding:56px 30px; }
+.ml-col-1080 { max-width:1080px;padding:36px 24px; }
+.ml-col-1000 { max-width:1000px;padding:50px 30px 60px; }
 /* Section tabs (sectionTabs): one strip under the header, 44px tabs, the current
    tab underlined in the accent; on a phone it scrolls sideways in place. */
 .ml-tabs { border-bottom:1px solid var(--hairline); background:var(--footer-bg); }
