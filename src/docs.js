@@ -280,7 +280,7 @@ export const DOCS_LAYOUT_CSS = `
   /* A wide table scrolls inside its own wrapper; its code names keep whole words. */
   .ml-docs-tw { overflow-x:auto;margin:18px 0; }
   .ml-docs-related { text-wrap:balance; }
-  @media (max-width:640px){ .ml-docs-main h1 { font-size:var(--fs-3xl); line-height:1.05; } }
+  @media (max-width:640px){ .ml-docs-main h1 {font-family:var(--font-body);font-weight:800;letter-spacing:-.02em; font-size:var(--fs-3xl); line-height:1.05; } }
   .ml-docs-main table { border-collapse:collapse;width:100%;margin:0;font-size:var(--fs-base); }
   .ml-docs-main th, .ml-docs-main td { border:1px solid var(--hairline);padding:8px 12px;text-align:left;vertical-align:top; }
   /* A row's first cell (its name or label) is never squeezed under a short phrase, and a name there stays whole. */

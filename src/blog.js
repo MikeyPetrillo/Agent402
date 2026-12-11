@@ -414,7 +414,7 @@ export function blogIndex(baseUrl) {
 .blog-card h2{font-family:var(--font-body);font-weight:700;font-size:var(--fs-lg);line-height:1.15;letter-spacing:-.02em;margin:4px 0 12px;color:var(--ink);}
 .blog-excerpt{font-size:var(--fs-base);line-height:1.55;color:var(--muted);margin:0 0 14px;}
 .blog-read{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);font-weight:700;}
-@media(max-width:600px){.bl-wrap h1{font-size:var(--fs-3xl);}}
+@media(max-width:600px){.bl-wrap h1{font-family:var(--font-body);font-weight:800;letter-spacing:-.02em;font-size:var(--fs-3xl);}}
 `;
 
   const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Blog", "/blog"]]);

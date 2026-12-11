@@ -83,7 +83,7 @@ export const REPORTS_CSS = `
   .mon-offer{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px 20px;margin-top:18px;padding:14px 18px;border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card)}
   .mon-offer p{flex:1 1 380px;margin:0;font-size:var(--fs-md);line-height:1.5;color:var(--muted)}.mon-offer b{color:var(--ink);font-weight:600}.dot{width:5px;height:5px;border-radius:50%;background:var(--accent)}
   .report{background:var(--card);border:1px solid var(--hairline);border-radius:var(--radius);padding:34px 38px;margin-top:24px}
-  .report h1{font-weight:800;font-size:var(--fs-2xl);letter-spacing:-.03em;margin:0 0 6px;color:var(--ink)}.report h2{font-weight:700;font-size:var(--fs-xl);letter-spacing:-.02em;margin:28px 0 8px;color:var(--ink)}.report h3{font-weight:600;font-size:var(--fs-lg);margin:20px 0 6px;color:var(--ink)}
+  .report h1{font-weight:800;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.02em;margin:0 0 6px;color:var(--ink)}.report h2{font-weight:700;font-size:var(--fs-xl);letter-spacing:-.02em;margin:28px 0 8px;color:var(--ink)}.report h3{font-weight:600;font-size:var(--fs-lg);margin:20px 0 6px;color:var(--ink)}
   .report p{color:var(--muted);margin:0 0 14px;line-height:1.65}.report a{word-break:break-word;color:var(--accent)}
   .report ol,.report ul{color:var(--muted);line-height:1.6}
   .cite{font-family:var(--font-mono);font-size:var(--fs-code-inline);font-weight:500;color:var(--accent);vertical-align:super}
@@ -93,7 +93,7 @@ export const REPORTS_CSS = `
   .status h2{font-weight:700;font-size:var(--fs-xl);letter-spacing:-.02em;margin:0 0 10px;color:var(--ink)}.status p{color:var(--muted);max-width:460px;margin:0 auto 8px;line-height:1.55}
   .report-actions{display:flex;gap:10px;align-items:center;margin:22px 0 4px;flex-wrap:wrap}
   .dl-csv>span{white-space:nowrap}
-  @media (max-width:600px){.dl-csv{display:inline-flex;flex-direction:column;align-items:flex-start;text-align:left}.report{padding:22px 18px}.report ol,.report ul{padding-left:22px}}
+  @media (max-width:600px){.report h1{font-size:var(--fs-2xl)}.dl-csv{display:inline-flex;flex-direction:column;align-items:flex-start;text-align:left}.report{padding:22px 18px}.report ol,.report ul{padding-left:22px}}
   .keep-hint{color:var(--muted);font-size:var(--fs-sm);margin-top:8px;line-height:1.5}
   .keep-hint ul{margin:6px 0 0;padding-left:18px}
   .rpt-head{border-bottom:1px solid var(--ink);padding-bottom:18px;margin-bottom:26px}

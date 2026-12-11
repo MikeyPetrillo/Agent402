@@ -46,7 +46,7 @@ const X402_TEST_CSS = `
 .xt-cta-h2{font-weight:700;font-size:var(--fs-2xl);line-height:1.05;letter-spacing:-.025em;margin:0 0 14px;color:var(--on-panel);}
 .xt-cta-p{font-size:var(--fs-lg);line-height:1.6;color:var(--on-panel-muted);margin:0 0 24px;max-width:640px;}
 .xt-cta-acts{display:flex;gap:11px;flex-wrap:wrap;}
-@media (max-width:900px){.xt-h1{font-size:var(--fs-3xl);}}
+@media (max-width:900px){.xt-h1{font-family:var(--font-body);font-weight:800;letter-spacing:-.02em;font-size:var(--fs-3xl);}}
 @media (max-width:600px){.xt-head-in,.xt-sec,.xt-sec.xt-sec-last{padding-left:16px;padding-right:16px;}}
 `;
 

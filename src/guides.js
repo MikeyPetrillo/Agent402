@@ -3580,7 +3580,7 @@ const GUIDE_INDEX_CSS = `
 .gi-card:hover{border-color:var(--accent);}
 .gi-card h2{font-family:var(--font-body);font-weight:700;font-size:var(--fs-lg);line-height:1.15;letter-spacing:-.02em;margin:0 0 8px;color:var(--ink);}
 .gi-card p{font-size:var(--fs-base);line-height:1.55;color:var(--muted);margin:0;}
-@media(max-width:600px){.gi-wrap h1{font-size:var(--fs-3xl);}}
+@media(max-width:600px){.gi-wrap h1{font-family:var(--font-body);font-weight:800;letter-spacing:-.02em;font-size:var(--fs-3xl);}}
 `;
 
 const GUIDE_PAGE_CSS = `

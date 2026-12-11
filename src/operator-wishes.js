@@ -124,7 +124,7 @@ tr:last-child td{border-bottom:0}
 .ow-note{color:var(--on-panel-dim);font-size:var(--fs-2xs);margin-top:3px}
 .ow-text{max-width:520px;word-break:break-word}
 .ow-empty{background:var(--card);border:1px solid var(--hairline);padding:30px;text-align:center;color:var(--faint)}
-@media(max-width:600px){.ow-h1{font-size:var(--fs-3xl) !important}}
+@media(max-width:600px){.ow-h1{font-family:var(--font-body);font-weight:800;letter-spacing:-.02em;font-size:var(--fs-3xl) !important}}
 `;
 
   // Auth is the /__operator session cookie (set at POST /__operator/login),

@@ -637,8 +637,8 @@ a { color: inherit; }
     scrollbar-width: thin;
   }
   .ml-nav-links > * { flex: none !important; }
-  .ml-h1      { font-size: var(--fs-3xl) !important; }
-  .ml-hero-h1 { font-size: var(--fs-3xl) !important; }
+  .ml-h1      { font-family: var(--font-body) !important; font-weight: 800 !important; letter-spacing: -.02em !important; font-size: var(--fs-3xl) !important; }
+  .ml-hero-h1 { font-family: var(--font-body) !important; font-weight: 800 !important; letter-spacing: -.02em !important; font-size: var(--fs-3xl) !important; }
   .ml-spec-cell { border-right: none !important; }
   .ml-hero-ctas a { flex: 1 1 100%; text-align: center; }
   .ml-hero-eyebrow { display: none !important; }
@@ -646,7 +646,7 @@ a { color: inherit; }
   .ml-proof-row { grid-template-columns: 1fr !important; row-gap: 6px !important; }
   .ml-proof-row code { justify-self: start !important; }
   .ml-roster-compact { grid-template-columns: 1fr !important; row-gap: 4px !important; }
-  .sl-h1      { font-size: var(--fs-3xl) !important; }
+  .sl-h1      { font-family: var(--font-body) !important; font-weight: 800 !important; letter-spacing: -.02em !important; font-size: var(--fs-3xl) !important; }
   .sl-steps   { grid-template-columns: 1fr !important; }
   /* Long unbreakable strings - seller hosts, payTo addresses, package names -
      must wrap on phones instead of forcing a fixed grid column (and the page)

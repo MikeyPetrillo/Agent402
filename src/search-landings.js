@@ -68,7 +68,7 @@ const CSS = `
 .sl-points b{color:var(--ink);display:block;margin-bottom:4px}
 @media(max-width:720px){
 .sl-wrap{padding:34px 16px 48px}
-.sl-wrap h1{font-size:var(--fs-3xl)}
+.sl-wrap h1{font-family:var(--font-body);font-weight:800;letter-spacing:-.02em;font-size:var(--fs-3xl)}
 .sl-table,.sl-table tbody,.sl-table tr,.sl-table td{display:block;width:100%}
 .sl-table thead{display:none}
 .sl-table tr{border-bottom:1px solid var(--hairline);padding:8px 0}

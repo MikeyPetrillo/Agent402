@@ -3822,7 +3822,7 @@ const CHANGELOG_CSS = `
 .tl-card ul{margin:0;padding-left:20px;color:var(--muted);font-size:var(--fs-base);line-height:1.55;}
 .tl-card li{margin-bottom:5px;}
 .tl-card li:last-child{margin-bottom:0;}
-@media(max-width:600px){.cl-wrap h1{font-size:var(--fs-3xl);}.tl-card{padding:16px 18px;}}
+@media(max-width:600px){.cl-wrap h1{font-family:var(--font-body);font-weight:800;letter-spacing:-.02em;font-size:var(--fs-3xl);}.tl-card{padding:16px 18px;}}
 `;
 
 export function changelogPage(baseUrl) {

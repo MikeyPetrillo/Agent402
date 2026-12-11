@@ -162,7 +162,7 @@ export function privacyPage(baseUrl) {
 .pv-body b,.pv-body strong{color:var(--ink);font-weight:600}
 .pv-body i{font-style:italic}
 .pv-body code{font-family:var(--font-mono);font-size:var(--fs-sm);background:var(--panel);color:var(--on-panel);padding:2px 7px;border:1px solid var(--hairline)}
-@media(max-width:600px){.pv-h1{font-size:var(--fs-3xl) !important}}
+@media(max-width:600px){.pv-h1{font-family:var(--font-body);font-weight:800;letter-spacing:-.02em;font-size:var(--fs-3xl) !important}}
 `;
 
   const body = `

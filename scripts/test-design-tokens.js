@@ -186,6 +186,38 @@ export function scanHeadings(rel, src) {
   }
   // A display face anywhere else (an inline style on a non-heading element).
   for (const m of src.matchAll(/<(?!h[1-6]\b)([a-z0-9]+)\b[^>]*?\sstyle="[^"]*var\(--font-display\)/g)) out.push(`${rel}:${lineOf(m.index)}: the display serif is for h1 only (found on <${m[1]}>)`);
+  out.push(...scanSerifSizes(rel, src));
+  return out;
+}
+
+// The serif is for h1 at --fs-4xl and up only, at every width: a selector set
+// in the display face anywhere in a file may not take a smaller --fs-* step in
+// any rule of that file (a phone media query included), and an inline display
+// h1 may not either. A phone h1 under 4xl switches to Geist 800 instead.
+const SERIF_SIZES = new Set(["4xl", "5xl", "hero"]);
+export function scanSerifSizes(rel, src) {
+  const out = [];
+  const lineOf = (idx) => src.slice(0, idx).split("\n").length;
+  const rules = [];
+  for (const m of src.matchAll(/([^{}\n`]*)\{([^{}]*)\}/g)) {
+    const sel = m[1].trim();
+    if (!/^[\s.#a-zA-Z0-9_,>:\-\[\]="*()+~]+$/.test(sel) || /\b(return|const|let|if|function)\b|=>/.test(sel)) continue;
+    rules.push({ sels: sel.split(",").map((x) => x.trim()).filter(Boolean), decls: m[2], idx: m.index });
+  }
+  const serifSels = new Set();
+  for (const r of rules) if (/font-family\s*:\s*var\(--font-display\)/.test(r.decls)) r.sels.forEach((x) => serifSels.add(x));
+  for (const r of rules) {
+    const size = (r.decls.match(/font-size\s*:\s*var\(--fs-([a-z0-9]+)\)/) || [])[1];
+    if (!size || SERIF_SIZES.has(size)) continue;
+    // A rule that sets the body face back is the fix, not a finding.
+    if (/font-family\s*:\s*var\(--font-(body|mono)\)/.test(r.decls)) continue;
+    const hit = r.sels.find((x) => serifSels.has(x));
+    if (hit) out.push(`${rel}:${lineOf(r.idx)}: the display serif at --fs-${size} on "${hit.slice(0, 40)}" (serif only at --fs-4xl and up; use Geist 800 below it)`);
+  }
+  for (const m of src.matchAll(/<h1\b[^>]*?\sstyle="([^"]*var\(--font-display\)[^"]*)"/g)) {
+    const size = (m[1].match(/font-size\s*:\s*var\(--fs-([a-z0-9]+)\)/) || [])[1];
+    if (size && !SERIF_SIZES.has(size)) out.push(`${rel}:${lineOf(m.index)}: an inline display h1 at --fs-${size} (serif only at --fs-4xl and up)`);
+  }
   return out;
 }
 
@@ -346,6 +378,9 @@ if (process.argv.includes("--self-test")) {
   ok(scan("src/x.js", `<div style="font-family:var(--font-display)">`).length === 1, "the serif on a non-heading is caught");
   ok(scan("src/x.js", `<h1 style="font-family:var(--font-display);font-weight:800">`).length === 1, "a fake-bold serif h1 is caught");
   ok(scan("src/x.js", `<h1 style="font-family:var(--font-display);font-weight:400">`).length === 0, "a display h1 at 400 passes");
+  ok(scanSerifSizes("src/x.js", `.ix-h1{font-family:var(--font-display);font-weight:400;font-size:var(--fs-4xl)}\n@media(max-width:720px){.ix-h1{font-size:var(--fs-2xl)}}`).length === 1, "a serif h1 stepped under 4xl in a phone query is caught (D-13)");
+  ok(scanSerifSizes("src/x.js", `.ix-h1{font-family:var(--font-display);font-weight:400;font-size:var(--fs-4xl)}\n@media(max-width:720px){.ix-h1{font-family:var(--font-body);font-weight:800;font-size:var(--fs-2xl)}}`).length === 0, "control: the phone step that switches to Geist passes");
+  ok(scanSerifSizes("src/x.js", `<h1 style="font-family:var(--font-display);font-weight:400;font-size:var(--fs-2xl)">`).length === 1 && scanSerifSizes("src/x.js", `<h1 style="font-family:var(--font-display);font-weight:400;font-size:var(--fs-5xl)">`).length === 0, "an inline serif h1 under 4xl is caught; at 5xl it passes");
   ok(scan("src/x.js", `.x-h2{font-weight:800;font-size:var(--fs-xl)}`).length === 1, "an off-level heading weight is caught");
   ok(scan("src/x.js", `<h3 style="font-weight:600">`).length === 0, "the level weight passes");
   ok(controlRuleProblems("src/x.js", `.x-search input{padding:8px;border:1px solid var(--hairline);}`).length === 1, "a field bounded by the hairline is caught");

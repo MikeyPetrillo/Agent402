@@ -109,7 +109,7 @@ td a:hover{color:var(--accent)}
 .op-badge{display:inline-block;font-family:var(--font-mono);font-size:var(--fs-2xs);font-weight:600;padding:1px 6px;margin-left:6px;letter-spacing:.04em;vertical-align:middle}
 .op-badge-pow{background:rgba(124,179,224,.12);color:var(--t-cyan);border:1px solid rgba(124,179,224,.3)}
 .op-badge-wallet{background:rgba(111,174,141,.12);color:var(--ok);border:1px solid rgba(111,174,141,.3)}
-@media(max-width:600px){.op-h1{font-size:var(--fs-3xl) !important}}
+@media(max-width:600px){.op-h1{font-family:var(--font-body);font-weight:800;letter-spacing:-.02em;font-size:var(--fs-3xl) !important}}
 `;
 
   // Auth is the /__operator session cookie (set by the POST login form),

@@ -1131,6 +1131,7 @@ export function faqPage(baseUrl) {
   .fq-item p { color:var(--muted); font-size:var(--fs-base); line-height:1.7; margin:0; padding:0 0 22px; max-width:760px; }
   .fq-item a { color:var(--accent); }
   .fq-item code { background:var(--panel); color:var(--on-panel); font-family:var(--font-mono); padding:2px 6px; font-size:var(--fs-sm); }
+  .fq-item code a { color:var(--accent-lit); }
   `;
 
   const item = (it, open) => `<details class="fq-item"${open ? " open" : ""}><summary><span>${e(it.q)}</span><span class="fq-mark">+</span></summary><p>${it.a}</p></details>`;

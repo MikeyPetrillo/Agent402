@@ -158,7 +158,8 @@ token value, so an unstyled control or a bare `<small>` fails as a literal would
   accent green as a status color: users read it as "fine".
 - **Panels never borrow page tokens.** Inside an obsidian panel (`--panel`, `--obsidian-bg`)
   text is `--on-panel*` and rules are `--panel-rule*`, because the panel is dark in both
-  themes. Page tokens (`--ink`, `--muted`, `--hairline`, `--footer-bg`) on a panel are
+  themes. Accent text there is `--accent-lit`, never `--accent`: `scripts/test-rendered-tokens.js`
+  fails any text computed in `--accent` whose painted ground is a panel, on every page it reads. Page tokens (`--ink`, `--muted`, `--hairline`, `--footer-bg`) on a panel are
   invisible in one theme.
 - New color: add a token to both theme blocks in `ledger-chrome.js` and to this file. A page
   never defines its own palette. `rgba()` overlays and `color-mix()` over a token are fine.
@@ -208,9 +209,11 @@ token value, so an unstyled control or a bare `<small>` fails as a literal would
 ## Type
 - Three families, each with one job: Geist for language, Geist Mono for things that are
   literal, Instrument Serif (`--font-display`) for the largest headline on a page.
-- **The serif is for h1 at `--fs-4xl` and up only**, at weight 400 with -0.01em tracking.
+- **The serif is for h1 at `--fs-4xl` and up only**, at weight 400 with -0.01em tracking, at
+  every width: a phone rule that steps a serif h1 under `--fs-4xl` sets it in Geist 800 too.
   Smaller h1s, every h2 and h3, and all UI stay Geist. The guard rejects the serif anywhere
-  but an h1.
+  but an h1, and a serif selector stepped under `--fs-4xl` in any rule of its file;
+  `scripts/test-rendered-tokens.js` reads the computed serif size on every page at 375 and 1440 px.
 - **Mono means literal**: routes, commands, prices in tables, hashes, addresses, numbers in a
   ledger, eyebrows. Prose is never mono, even short notes under a table.
 - **Numbers are tabular**: any column or stat of figures uses

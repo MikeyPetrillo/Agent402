@@ -134,7 +134,7 @@ export function workflowsPage(baseUrl, catalog = {}) {
 .wf-cta a{display:inline-block;background:var(--accent);color:var(--on-accent);font-family:var(--font-mono);font-weight:700;text-decoration:none;font-size:var(--fs-md);padding:14px 30px;border:1.5px solid var(--accent)}
 .wf-cta a:hover{opacity:.88}
 @media(max-width:740px){
-  .wf-h1{font-size:var(--fs-3xl) !important}
+  .wf-h1{font-family:var(--font-body);font-weight:800;letter-spacing:-.02em;font-size:var(--fs-3xl) !important}
   .wf-flow{flex-direction:column;align-items:stretch}
   .wf-step{max-width:none;flex-direction:row;gap:12px;justify-content:flex-start}
   .wf-step-desc{text-align:left}

@@ -82,7 +82,7 @@ code{font-family:var(--font-mono);font-size:var(--fs-xs);background:var(--panel)
 .an-winbar a{padding:6px 12px;border:1px solid var(--hairline);font-family:var(--font-mono);color:var(--faint);text-decoration:none;font-size:var(--fs-sm)}
 .an-winbar a.active{color:var(--accent);border-color:var(--accent)}
 .an-winbar a:hover{color:var(--ink)}
-@media(max-width:600px){.an-h1{font-size:var(--fs-3xl) !important}}
+@media(max-width:600px){.an-h1{font-family:var(--font-body);font-weight:800;letter-spacing:-.02em;font-size:var(--fs-3xl) !important}}
 `;
 
 export function analyticsPage(data, { baseUrl, toolHrefFor = null } = {}) {

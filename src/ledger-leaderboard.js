@@ -368,7 +368,7 @@ ${solanaSectionHtml(solana)}
 }
 @media (max-width: 600px) {
   .lb-2col > div { padding: 22px 16px !important; }
-  .lb-h1 { font-size: var(--fs-3xl) !important; }
+  .lb-h1 { font-family: var(--font-body) !important; font-weight: 800 !important; letter-spacing: -.02em !important; font-size: var(--fs-3xl) !important; }
   .lb-h2 { font-size: var(--fs-2xl) !important; }
 }`;
 

@@ -81,7 +81,7 @@ export function transparencyPage(baseUrl, traffic = null) {
 .tp-fold summary{cursor:pointer;font-size:var(--fs-base);color:var(--ink)}
 .tp-fold[open]{padding-bottom:20px}
 .tp-fold h3{font-size:var(--fs-lg) !important;margin:22px 0 8px !important}
-@media(max-width:600px){.tp-h1{font-size:var(--fs-3xl) !important}}
+@media(max-width:600px){.tp-h1{font-family:var(--font-body);font-weight:800;letter-spacing:-.02em;font-size:var(--fs-3xl) !important}}
 `;
 
   const body = `

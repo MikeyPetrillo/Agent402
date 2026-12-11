@@ -63,8 +63,9 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
   const description = `Two ways to pay: free via proof-of-work, or ${RAILS_SHORT} from ${floor}/call over ${wires}. No signup${credits ? " to pay from a wallet" : ""}, no minimum; card welcome for reports; monitors are the one subscription. ${fmtNum(freeCount)} tools free, all ${fmtNum(totalCount)} tools from ${floor}.`;
 
   // -- feature-list helpers --------------------------------------------------
-  const check = (text) =>
-    `<div style="display:flex;gap:9px;"><span style="color:var(--accent);font-family:var(--font-mono);font-weight:700;">\u2713</span> ${esc(text)}</div>`;
+  // On the dark paid card the tick is --accent-lit: panels never take the page accent.
+  const check = (text, onPanel = false) =>
+    `<div style="display:flex;gap:9px;"><span style="color:var(${onPanel ? "--accent-lit" : "--accent"});font-family:var(--font-mono);font-weight:700;">\u2713</span> ${esc(text)}</div>`;
   const dim = (text) =>
     `<div style="display:flex;gap:9px;"><span style="color:var(--faint);font-family:var(--font-mono);font-weight:700;">\u00b7</span> <span style="color:var(--faint);">${esc(text)}</span></div>`;
 
@@ -166,11 +167,11 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
         <p id="chains" style="font-size:var(--fs-sm);line-height:1.5;color:var(--on-panel-muted);margin:0 0 20px;">x402 takes ${esc(RAILS_OR)}${tempoEnabled() ? "; MPP also settles natively on Tempo" : ""}.</p>${lightning ? `
         <p id="lightning" style="font-size:var(--fs-sm);line-height:1.5;color:var(--on-panel-muted);margin:0 0 20px;">${lightning.pricing('style="color:var(--on-panel);"')}</p>` : ""}
         <div style="display:flex;flex-direction:column;gap:10px;font-size:var(--fs-md);color:var(--on-panel);border-top:1px solid var(--panel-rule-2);padding-top:18px;">
-          ${check(`All ${fmtNum(totalCount)} tools on an EVM chain, including browser & memory`)}
-          ${identityCount ? check(`${fmtNum(identityCount)} wallet-identity ${identityCount === 1 ? "tool takes" : "tools (memory among them) take"} an EVM payment only`) : ""}
-          ${check("A fixed price per tool call; an upto payment for a metered model call settles actual usage plus the per-request fixed part the quote carries")}
-          ${check("Non-custodial on this rail - you sign, we hold no balance")}
-          ${check("Spend caps refuse a runaway model before paying")}
+          ${check(`All ${fmtNum(totalCount)} tools on an EVM chain, including browser & memory`, true)}
+          ${identityCount ? check(`${fmtNum(identityCount)} wallet-identity ${identityCount === 1 ? "tool takes" : "tools (memory among them) take"} an EVM payment only`, true) : ""}
+          ${check("A fixed price per tool call; an upto payment for a metered model call settles actual usage plus the per-request fixed part the quote carries", true)}
+          ${check("Non-custodial on this rail - you sign, we hold no balance", true)}
+          ${check("Spend caps refuse a runaway model before paying", true)}
         </div>
       </div>
     </div>
