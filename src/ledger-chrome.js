@@ -393,6 +393,16 @@ body { transition: background-color var(--dur-fast) ease, color var(--dur-fast) 
 .ml-mm-plain { border-top:1px solid var(--hairline); }
 .ml-mm-link:hover, .ml-mm-link:active, .ml-mm-h:hover { background:var(--card-zebra); }
 .ml-ext { color:var(--faint); font-weight:400; }
+/* Section tabs (sectionTabs): one strip under the header, 44px tabs, the current
+   tab underlined in the accent; on a phone it scrolls sideways in place. */
+.ml-tabs { border-bottom:1px solid var(--hairline); background:var(--footer-bg); }
+.ml-tabs-in { max-width:1180px; margin:0 auto; padding:0 30px; display:flex; overflow-x:auto; scrollbar-width:none; }
+.ml-tabs-in::-webkit-scrollbar { display:none; }
+.ml-tabs a { display:flex; align-items:center; min-height:44px; box-sizing:border-box; padding:0 16px; font-family:var(--font-body); font-size:var(--fs-sm); font-weight:500; color:var(--muted); text-decoration:none; border-bottom:2px solid transparent; white-space:nowrap; flex:none; }
+.ml-tabs a:first-child { padding-left:0; }
+.ml-tabs a:hover { color:var(--ink); }
+.ml-tabs a[aria-current] { color:var(--ink); border-bottom-color:var(--accent); }
+@media (max-width:600px) { .ml-tabs-in { padding:0 16px; } }
 /* The header's primary action sits in the bar down to 600px, then first in the
    tap menu, so exactly one copy shows at any width. */
 .ml-mm-cta { display:none; padding:14px 20px; border-bottom:1px solid var(--hairline); }
@@ -1070,9 +1080,36 @@ export function sectionFor(path) {
   if (STATIC_CHAINS.some((c) => c.href === p) || chainRows().chains.some((c) => c.href === p)) return "marketplace";
   return null;
 }
+// Section tabs: a strip under the header on every page of a section that has
+// more than one page to move between (Tools, Reports, Marketplace, Sell; Docs has
+// its sidebar and Decide one page). The tabs are the section's own menu rows
+// (navPanels), so a tab never leaves its section and never names a page twice.
+// The tab whose page this is, or the nearest one above it (/tools for a tool
+// page, Sellers by chain for a chain page), is marked current.
+const REPORTS_TABS = [["/reports", "Reports"], ["/monitors", "Monitors"]];
+export function sectionTabs(path) {
+  const section = sectionFor(path);
+  const panel = section && section !== "docs" ? navPanels()[section] : null;
+  const rows = section === "reports" ? REPORTS_TABS : panel ? panel.cols.flat().flatMap((g) => g.rows).filter(([h]) => sectionFor(h) === section) : [];
+  if (rows.length < 2) return "";
+  const p = String(path).split(/[?#]/)[0].replace(/\/+$/, "") || "/";
+  const exact = rows.find(([h]) => h === p);
+  const near = exact || rows.filter(([h]) => p.startsWith(`${h}/`)).sort((a, b) => b[0].length - a[0].length)[0] || (section === "marketplace" ? rows.find(([h]) => h === "/marketplace") : null);
+  const name = { tools: "Tools", reports: "Reports", marketplace: "Marketplace", sell: "Sell" }[section];
+  const tabs = rows.map(([h, label]) => `<a href="${esc(h)}"${near && near[0] === h ? ` aria-current="${exact ? "page" : "true"}"` : ""}>${esc(label)}</a>`).join("");
+  return `<nav class="ml-tabs" aria-label="${esc(name)} pages"><div class="ml-tabs-in">${tabs}</div></nav>`;
+}
+
 // The path the page is rendered for: the page's own activePath when it names
 // one, else the request path (renderPathStore), so a module that passes no
 // activePath still lights its section.
+// Tabs read the request path first (a tool page passes activePath /tools, but
+// its tab is chosen from where it sits), else the page's activePath.
+function tabsPath(activePath) {
+  let store = "";
+  try { store = renderPathStore.getStore() || ""; } catch { /* no store in a unit render */ }
+  return store || (activePath && activePath !== "__none__" ? activePath : "");
+}
 function currentPath(activePath) {
   if (activePath && activePath !== "__none__") return activePath;
   try { return renderPathStore.getStore() || ""; } catch { return ""; }
@@ -1573,7 +1610,7 @@ ${analyticsSnippets(baseUrl, canonical)}
 <body class="mlc-body"><!--email_off-->
 <a class="ml-skip" href="#main">Skip to content</a>
 ${minimal ? minimalHeader() : nav(activePath, credits)}
-<main id="main" tabindex="-1">${content}</main>
+<main id="main" tabindex="-1">${minimal || operatorPage ? "" : sectionTabs(tabsPath(activePath))}${content}</main>
 ${afterMain}
 <!--/email_off--></body>
 </html>`;

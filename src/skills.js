@@ -3034,13 +3034,6 @@ ${sepRowCss(".sk-flagship-tools", 6, { balance: true })}
 .sk-wf li::before { content:counter(step); position:absolute; left:14px; top:10px; width:26px; height:26px; background:var(--panel); color:var(--accent-lit); font-family:var(--font-mono); font-weight:700; font-size:var(--fs-sm); display:flex; align-items:center; justify-content:center; }
 `;
 
-const SKILLS_TABS = [
-  ["Tools", "/tools"],
-  ["Skill packs", "/skills"],
-  ["Playground", "/playground"],
-  ["Pricing", "/pricing"],
-  ["Integrations", "/integrations"],
-];
 
 // The six flagship packs, verbatim tool sequences. Checked against the live
 // SKILL_PACKS data before shipping (the design handoff's own README flagged
@@ -3104,11 +3097,6 @@ export function skillsIndex(baseUrl) {
   const flagshipSet = new Set(flagship.map((p) => p.slug));
   const rest = SKILL_PACKS.filter((p) => !flagshipSet.has(p.slug));
 
-  const tabsHtml = SKILLS_TABS.map(([label, href]) =>
-    href === "/skills"
-      ? `<span style="padding:13px 16px;color:var(--ink);font-weight:700;border-bottom:2px solid var(--accent);white-space:nowrap;">${e(label)}</span>`
-      : `<a href="${href}" style="padding:13px 16px;color:var(--muted);text-decoration:none;border-bottom:2px solid transparent;white-space:nowrap;">${e(label)}</a>`
-  ).join("") + `<a href="/marketplace/tools" style="padding:13px 16px;color:var(--faint);text-decoration:none;border-bottom:2px solid transparent;white-space:nowrap;">All indexed tools ↗</a>`;
 
   const comparisonRowsHtml = [
     ["signatures", "7", "1", false],
@@ -3135,10 +3123,6 @@ export function skillsIndex(baseUrl) {
 
   const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Tools", "/tools"], ["Skill packs", "/skills"]]);
   const body = `
-<div style="border-bottom:1px solid var(--hairline);background:var(--footer-bg);">
-  <div style="max-width:1180px;margin:0 auto;padding:0 30px;display:flex;gap:0;overflow-x:auto;font-family:var(--font-mono);font-size:var(--fs-sm);">${tabsHtml}</div>
-</div>
-
 <header style="border-bottom:1px solid var(--hairline);">
   <div style="max-width:1180px;margin:0 auto;padding:40px 30px 38px;">
     ${crumbs.nav}

@@ -33,13 +33,6 @@ export function toolFilterSets(tools, { cardCredits = creditsConnectorOn() } = {
 }
 
 
-const TABS = [
-  ["Tools", "/tools"],
-  ["Skill packs", "/skills"],
-  ["Playground", "/playground"],
-  ["Pricing", "/pricing"],
-  ["Integrations", "/integrations"],
-];
 
 export function ledgerCatalogPage(baseUrl, catalog, skillPacks, query = {}, { cardCredits = creditsConnectorOn() } = {}) {
   const tools = toolList(catalog);
@@ -162,11 +155,6 @@ table{border-collapse:collapse;width:100%}
 .cat-search-wrap:focus-within{border-color:var(--accent)}
 `;
 
-  const tabsHtml = TABS.map(([label, href]) =>
-    href === "/tools"
-      ? `<span style="padding:13px 16px;color:var(--ink);font-weight:700;border-bottom:2px solid var(--accent);white-space:nowrap;">${esc(label)}</span>`
-      : `<a href="${href}" style="padding:13px 16px;color:var(--muted);text-decoration:none;border-bottom:2px solid transparent;white-space:nowrap;">${esc(label)}</a>`
-  ).join("") + `<a href="/marketplace/tools" style="padding:13px 16px;color:var(--faint);text-decoration:none;border-bottom:2px solid transparent;white-space:nowrap;">All indexed tools ↗</a>`;
 
   // Weather has a page of its own: the first row, not a category (the stats and the category list leave it out).
   const weather = weatherTools(catalog);
@@ -176,10 +164,6 @@ table{border-collapse:collapse;width:100%}
   ).join("");
 
   const body = `
-<div style="border-bottom:1px solid var(--hairline);background:var(--footer-bg);">
-  <div style="max-width:1180px;margin:0 auto;padding:0 30px;display:flex;gap:0;overflow-x:auto;font-family:var(--font-mono);font-size:var(--fs-sm);">${tabsHtml}</div>
-</div>
-
 <header style="border-bottom:1px solid var(--hairline);">
   <div style="max-width:1180px;margin:0 auto;padding:36px 30px 34px;">
     ${crumbs.nav}

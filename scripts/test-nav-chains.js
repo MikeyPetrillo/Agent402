@@ -93,6 +93,19 @@ setNavIndexProvider(null);
   ok(/<a class="ml-nav-link ml-nav-link-on" href="\/tools" aria-current="true">Tools<\/a>/.test(lit), "a page that names no activePath lights its section from the request path");
 }
 
+// Section tabs: each section's own pages, the current one (or the nearest
+// above it) marked; never a tab outside the section; none on Docs or top level.
+{
+  const { sectionTabs, sectionFor } = await import("../src/ledger-chrome.js");
+  const tabs = (p) => { const h = sectionTabs(p); return { h, hrefs: [...h.matchAll(/href="([^"]+)"/g)].map((m) => m[1]), cur: (h.match(/<a href="([^"]+)" aria-current="(page|true)"/) || []).slice(1).join(" ") }; };
+  for (const [p, cur] of [["/tools", "/tools page"], ["/tools/hash", "/tools true"], ["/tools/category/llm", "/tools/category/llm page"], ["/skills/x", "/skills true"], ["/base", "/marketplace true"], ["/marketplace/tools", "/marketplace/tools page"], ["/monitors", "/monitors page"], ["/reports/insider/TSLA", "/reports true"], ["/tollbooth", "/tollbooth page"]]) {
+    const t = tabs(p);
+    const outside = t.hrefs.filter((h) => sectionFor(h) !== sectionFor(p));
+    ok(t.cur === cur && outside.length === 0 && t.hrefs.length >= 2, `${p}: tabs mark ${t.cur || "nothing"} (want ${cur}); none outside the section (${outside.join(", ") || "none"})`);
+  }
+  ok(["/docs", "/start", "/pricing", "/", "/decide", "/credits/account"].every((p) => sectionTabs(p) === ""), "no tabs on Docs, Decide or a top-level page");
+}
+
 // External links: a link off this site in the menus and the footer carries
 // rel="noopener" and the arrow; a link on this site carries no arrow.
 {

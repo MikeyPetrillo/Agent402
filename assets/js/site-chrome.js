@@ -86,6 +86,12 @@ document.addEventListener('DOMContentLoaded', function(){
   document.addEventListener('click', function(e){
     groups.forEach(function(g){ if (!g.contains(e.target) && g.a402Close) g.a402Close(); });
   });
+  // Section tabs: on a phone the strip scrolls sideways; bring the current tab
+  // into view without moving the page.
+  try {
+    var tabsIn = document.querySelector('.ml-tabs-in'), cur = tabsIn && tabsIn.querySelector('[aria-current]');
+    if (cur && tabsIn.scrollWidth > tabsIn.clientWidth) tabsIn.scrollLeft = Math.max(0, cur.getBoundingClientRect().left - tabsIn.getBoundingClientRect().left + tabsIn.scrollLeft - (tabsIn.clientWidth - cur.offsetWidth) / 2);
+  } catch (e) {}
 });
 
 /* a402: reveal-on-scroll for every top-level header/section, site-wide. Was
