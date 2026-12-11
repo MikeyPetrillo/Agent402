@@ -36,8 +36,19 @@ const { createSessionStore } = await import("../src/mpp-session-store.js");
 
 let passed = 0;
 const failures = [];
+// Each check starts from a clean hold list. A durable store is shared by
+// every check of a run, and in Postgres the holds are one collection with no
+// key space per check (Redis takes a fresh prefix, memory a fresh store), so
+// a hold one check left (a failure mid-call) would read as the next check's.
+let holdsStore = null;
+async function cleanHolds() {
+  if (SUITE_STORE !== "pg") return;
+  holdsStore ??= createSessionStore({ mode: "pg" });
+  for (const h of await holdsStore.holds.list()) await holdsStore.holds.remove(h.id);
+  assert.deepEqual(await holdsStore.holds.list(), [], "a check starts from a clean hold list");
+}
 async function test(name, fn) {
-  try { await fn(); passed++; console.log(`ok   ${name}`); }
+  try { await cleanHolds(); await fn(); passed++; console.log(`ok   ${name}`); }
   catch (e) { failures.push(name); console.log(`FAIL ${name}\n     ${String(e?.stack || e).split("\n").slice(0, 6).join("\n     ")}`); }
 }
 const operator = privateKeyToAccount(operatorKey);
@@ -676,15 +687,26 @@ await test("a restart in the middle of a session: the next voucher lands on the 
   await again.app.close();
 });
 
-// A session call to /api/slow whose client leaves before the answer.
+// A session call to /api/slow whose client leaves before the answer. The
+// buyer leaves once the route is running (its hold is written before the
+// route runs), and the helper returns once the server has seen the close
+// (and, with the recorder at the close, the route has ended its answer):
+// waits on the events, never fixed pauses, so a loaded host (a slow store
+// read before the route) neither aborts before the hold nor returns before
+// the close is decided.
 async function hangUpOn(s) {
   const c = await s.buyer.credentialFor(`${s.app.base}/api/slow`);
   const ac = new AbortController();
+  const routeRuns = s.app.served.length, closes = s.app.earlyCloses.length, ends = s.app.slowEnds.length;
   const p = s.buyer.send(`${s.app.base}/api/slow`, c.credential, { signal: ac.signal }).catch(() => null);
-  await new Promise((r) => setTimeout(r, 120));
+  await waitUntil(() => s.app.served.length > routeRuns, { deadlineMs: 15_000 });
   ac.abort();
   await p;
-  await new Promise((r) => setTimeout(r, 500));
+  // The server saw the close. Where the recorder decides at the close, also
+  // until the route has ended its answer (the call's lease is renewed until
+  // then); where it decides at the answer's end, the route is left running:
+  // those checks act while it runs.
+  await waitUntil(() => s.app.earlyCloses.length > closes && (s.app.hangupAt === "end" || s.app.slowEnds.length > ends), { deadlineMs: 15_000 });
 }
 
 await test("a buyer gone before the first byte: credited on a forgiven ticket, owed otherwise, decided once", async () => {
@@ -779,7 +801,7 @@ await test("a hold whose process stopped mid-call is given back by the sweep, on
   const id = a.payload.channelId;
   // The keep is one atomic store step after the answer ends (it must find no
   // sweep's mark on the hold), so it lands just after the buyer reads the 200.
-  await new Promise((r) => setTimeout(r, 150));
+  await waitUntil(async () => (await s.store.holds.list()).length === 0, { deadlineMs: 15_000 });
   assert.deepEqual(await s.store.holds.list(), [], "a kept call leaves no hold");
   await hangUpOn(s); // nobody decides it: the process is gone as far as the hold knows
   assert.equal((await channelOf(s, id)).spent, U(0.02));
@@ -879,12 +901,15 @@ await test("a hold whose call is still running past the stale age is not given b
   const a = await s.buyer.pay(`${s.app.base}/api/ok`);
   const id = a.payload.channelId;
   const slow = s.buyer.pay(`${s.app.base}/api/slow`);
-  await new Promise((r) => setTimeout(r, 400));
+  // The hold is written before the route runs: read it once it is there.
+  await waitUntil(async () => (await s.store.holds.list()).length === 1, { deadlineMs: 15_000 });
   const [h] = await s.store.holds.list();
   assert.ok(h && typeof h.owner === "string" && h.owner.length > 0, "the hold names its owner");
   assert.ok(Number(h.leaseUntil) > Date.now(), "and carries a running lease");
-  await new Promise((r) => setTimeout(r, 1300));
-  // Past the stale age: the call is still running and renews its lease.
+  // Past the stale age (the hold's own age, read from the store): the call is
+  // still running and has renewed its lease. The call runs 2.6 s and renews
+  // every third of its 1 s lease, so both hold well before it ends.
+  await waitUntil(async () => { const [r] = await s.store.holds.list(); return Boolean(r) && Date.now() - Number(r.at) > 1000 && Number(r.leaseUntil) > Number(h.leaseUntil); }, { deadlineMs: 1_500 });
   const [renewed] = await s.store.holds.list();
   assert.ok(Date.now() - Number(renewed.at) > 1000, "the hold is older than the stale age");
   assert.ok(Number(renewed.leaseUntil) > Number(h.leaseUntil), "the running call renewed its lease");
