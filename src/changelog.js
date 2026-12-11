@@ -98,7 +98,7 @@ const ENTRIES = [
       "Tools: The registration lookups judge a call that carries a signed key or a credits key by that key alone for its daily share.",
       "Index: The seller index lists mainnet routes only, whichever way a seller comes in, and the /sell FAQ answers testing, routing, hosts, retries, mainnet and fields.",
       "Index: Response times hold steadier while the seller index and the seller boards refresh.",
-      "MCP: Catalog text on the credits connector no longer carries wallet payment sentences.",
+      "MCP: The credits connector's catalog text no longer carries any sentence about wallet payment.",
       "Live view: Top sellers rank by dollars, by calls or by distinct buyers, and payments to Agent402 are drawn with the brand mark.",
       "Site: One menu serves every width, the header lights the current section, each section has its own tabs, and every page carries a trail of Home, its section and the page.",
       "Site: The home page hero holds three examples and at most six links; the live panel and the ways to pay move to a band after it.",
