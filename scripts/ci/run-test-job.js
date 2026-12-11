@@ -276,7 +276,7 @@ export function planJob(jobName = "test", workflowText = rawDeployWorkflow(), ro
     const rule = SKIP_RULES.find((r) => r.match(s));
     // A setup-node step names the Node major the later steps run on (a lane
     // that tests the published packages on their floor switches to it and back).
-    const nodeVersion = rule && /^actions\/setup-node@/.test(String(s.uses || "")) && s.with?.["node-version"] !== undefined ? String(s.with["node-version"]) : null;
+    const nodeVersion = rule && /^actions\/setup-node@/.test(String(s.uses || "")) ? setupNodeVersion(s) : null;
     const pinned = rule?.id === "install" ? pinnedPackages(s.run) : [];
     if (rule) return { ...base, action: "skip", rule: rule.id, reason: rule.reason, ...(nodeVersion ? { nodeVersion } : {}), ...(pinned.length ? { pinned } : {}) };
     if (s.uses) throw new Error(`step ${index} (${name}) uses ${s.uses}, which no skip rule covers: add a rule with its reason to SKIP_RULES`);
@@ -495,6 +495,21 @@ async function waitHealthy(port, ms) {
     await new Promise((r) => setTimeout(r, 1000));
   }
   return false;
+}
+
+/**
+ * The Node version a setup-node step asks for: its `node-version`, or the
+ * contents of its `node-version-file` (CI reads .nvmrc, the version
+ * production runs), read from the repository root. Null when it names
+ * neither, or the file cannot be read.
+ */
+export function setupNodeVersion(step, { root = ROOT, read = readFileSync } = {}) {
+  const w = step?.with || {};
+  if (w["node-version"] !== undefined) return String(w["node-version"]);
+  if (typeof w["node-version-file"] === "string" && w["node-version-file"]) {
+    try { return String(read(join(root, w["node-version-file"]), "utf8")).trim().replace(/^v/, "") || null; } catch { return null; }
+  }
+  return null;
 }
 
 /**

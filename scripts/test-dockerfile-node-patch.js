@@ -69,6 +69,25 @@ ok(patches.size === 1, `every node base runs one Node patch (${[...patches].map(
     const le = lockEngineOf(lock);
     if (le !== null || dir === ".") ok(le === `>=${patch}`, `${lock}: the lockfile records the same engines.node (${le})`);
   }
+  // CI tests the Node production runs: every setup-node step of the CI
+  // workflow reads .nvmrc, except the one that runs the published packages on
+  // their Node floor (a whole major, scripts/test-doc-claims.js).
+  {
+    const { load } = await import("js-yaml");
+    const jobs = load(readFileSync(join(ROOT, ".github/workflows/deploy.yml"), "utf8"))?.jobs || {};
+    const odd = [];
+    let reads = 0;
+    for (const [id, job] of Object.entries(jobs)) {
+      (job.steps || []).forEach((st, i) => {
+        if (!/^actions\/setup-node@/.test(String(st.uses || ""))) return;
+        const w = st.with || {};
+        const floor = /^Published packages on their Node floor/.test(String(job.steps[i + 1]?.name || "")) && /^\d+$/.test(String(w["node-version"] ?? ""));
+        if (w["node-version-file"] === ".nvmrc" && w["node-version"] === undefined) reads++;
+        else if (!floor) odd.push(`${id}#${i}:${w["node-version"] ?? w["node-version-file"] ?? "none"}`);
+      });
+    }
+    ok(reads > 0 && odd.length === 0, `every CI setup-node step reads .nvmrc (${reads}), the package floor step aside (${odd.join(", ") || "none other"})`);
+  }
   for (const f of [".nvmrc", "services/live/.node-version"]) {
     let v = null; try { v = readFileSync(join(ROOT, f), "utf8").trim(); } catch {}
     ok(v === patch, `${f} names the images' exact patch (${v}; want ${patch})`);
