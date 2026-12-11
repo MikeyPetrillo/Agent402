@@ -116,7 +116,8 @@
     "AGENT402_OUTSIDE_MAX_PER_DAY": "agent402-mcp's outside-seller cap setting, named in the default-payer copy a page shows (read by the package, not this server)",
     "AGENT402_OUTSIDE_MAX_PER_SELLER_DAY": "agent402-mcp's outside-seller cap setting, named in the default-payer copy a page shows (read by the package, not this server)",
     "ANTHROPIC_AUTH_TOKEN": "named in setup copy a page shows (the reader's own coding agent settings)",
-    "ANTHROPIC_BASE_URL": "named in setup copy a page shows (the reader's own coding agent settings)"
+    "ANTHROPIC_BASE_URL": "named in setup copy a page shows (the reader's own coding agent settings)",
+    "AGENT402_SOLANA_RPC_URL": "A setting of the agent402-mcp package (mcp/), named in a changelog line; the server does not read it."
   },
   "patterns": {
     "EVM_RPC_<X>": "EVM RPC endpoint.",
