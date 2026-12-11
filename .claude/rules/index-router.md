@@ -147,7 +147,12 @@ Loaded when an index, discovery, router or buyer file is read.
   (the persist deletes rows the cache no longer holds). A save that fails gives back every mark it took (an origin whose row it was to delete included); one that finishes keeps marked each origin whose row it did not record. A
   new path that writes a stored entry's persisted field in place calls `markIndexDirty(origin)`
   (`scripts/test-index-persist-changed-pg.js`: the table equals what a full persist leaves).
-  `PERSIST_ONLY_CHANGED=off` rebuilds every origin as before. The upsert sends a batch's bodies as one
+  `PERSIST_ONLY_CHANGED=off` rebuilds every origin as before. A store that moves only `fetchedAt` (the same
+  row list, every other field the same value; `stampOnlyStore`) marks no rebuild, no directory rewrite, no
+  row-text sharing and no serve prewarm: the persist writes the stamp alone (`writeIndexStamps`, an UPDATE
+  guarded by the row hash this container holds; the row hash becomes a `!`-led stamp hash, which orders
+  below any line hash at one revision), and a row another writer changed is written in full at once
+  (`scripts/test-index-stamp-only-pg.js`; `INDEX_STAMP_ONLY=off` stores as before). The upsert sends a batch's bodies as one
   JSON array text (`jsonb_array_elements`), not a `jsonb[]`, whose literal the driver escapes at about
   ten bytes allocated per byte written.
 - **Repeated row texts held once:** after a store, `IndexCache.set` queues the stored rows so each one's

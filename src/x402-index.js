@@ -1026,6 +1026,48 @@ export function _cleanSellerEntryForTests(v) { return cleanSellerEntry(v); }
 const persistDirty = { origins: new Set(), all: true };
 /** Mark an origin's stored entry as changed since its row was written. */
 export function markIndexDirty(origin) { if (typeof origin === "string") persistDirty.origins.add(origin); }
+// STAMP-ONLY STORES. A scheduled read of a seller whose documents and rows did
+// not change stores an entry equal to the one it replaces in every field but
+// its read stamp (fetchedAt): the rows are the previous objects
+// (keepUnchangedRows) and every other field holds the same values. Such a
+// store marks no persist rebuild, no directory rewrite, no row-text sharing
+// and no serve prewarm: the origin is noted here instead, and the persist
+// writes the stamp alone onto the stored row (writeIndexStamps: a small
+// UPDATE of fetchedAt and the row hash, guarded by the hash of the row this
+// container holds), so a restart reads the current stamp without the entry
+// being serialized again. The crawl rewrote 3,700 to 6,000 unchanged origins
+// per cycle before (65-150 MB). INDEX_STAMP_ONLY=off stores as before.
+const stampDirty = new Set();
+const stampStats = { stores: 0, written: 0, refused: 0, escalated: 0, bytes: 0, lastRebuiltBytes: 0 };
+const stampOnlyStoresOn = () => String(process.env.INDEX_STAMP_ONLY || "").trim().toLowerCase() !== "off";
+// The values one stamp check compares at most beyond the rows (which are
+// compared by identity): a manifest larger than this is stored as a change.
+const STAMP_COMPARE_VALUES = 20_000;
+/** Whether `v` differs from `prev` in its read stamp alone: the same rows
+ *  (the same list, or both empty), a later fetchedAt, and every other own
+ *  field holding the same value (a field undefined on one side and absent on
+ *  the other reads as absent). */
+function stampOnlyStore(prev, v) {
+  if (!prev || !v || typeof prev !== "object" || typeof v !== "object") return false;
+  const pt = prev.tools, vt = v.tools;
+  if (pt !== vt && !(Array.isArray(pt) && Array.isArray(vt) && pt.length === 0 && vt.length === 0)) return false;
+  const f = Number(v.fetchedAt), pf = Number(prev.fetchedAt);
+  if (typeof v.fetchedAt !== "number" || !Number.isFinite(f) || !Number.isFinite(pf) || !(f > pf)) return false;
+  compareLeft = STAMP_COMPARE_VALUES;
+  try {
+    for (const k in prev) {
+      if (!Object.hasOwn(prev, k) || k === "fetchedAt" || k === "tools" || prev[k] === undefined) continue;
+      if (!Object.hasOwn(v, k) || !sameValue(prev[k], v[k])) return false;
+    }
+    for (const k in v) {
+      if (!Object.hasOwn(v, k) || k === "fetchedAt" || k === "tools" || v[k] === undefined) continue;
+      if (!Object.hasOwn(prev, k) || prev[k] === undefined) return false;
+    }
+    return compareLeft >= 0;
+  } finally { compareLeft = Infinity; }
+}
+/** Counts of stamp-only stores and of the stamps written (tests, heap report). */
+export function indexStampStats() { return { ...stampStats, pending: stampDirty.size }; }
 
 // The screens every served seller row runs, compiled here at import rather
 // inside the first sliced step that serves one (src/listing-text.js).
@@ -1041,10 +1083,24 @@ class IndexCache extends Map {
     // A row equal in every field to the one it replaces stays that object
     // (see keepUnchangedRows): what readers built from it is kept with it.
     v = keepUnchangedRows(prev, v);
+    // Only the read stamp moved (see STAMP-ONLY STORES): the row's stamp is
+    // written on the next persist; nothing built from the rows is rebuilt.
+    const stampOnly = stampOnlyStoresOn() && stampOnlyStore(prev, v);
     cacheVersion++;
-    markIndexDirty(origin);
+    if (stampOnly) {
+      stampDirty.add(origin);
+      stampStats.stores++;
+      // The serve screens memoized on the entry stand for the same fields
+      // (each slot still checks its own inputs).
+      const memo = serveScreenMemo.get(prev);
+      if (memo && !serveScreenMemo.has(v)) serveScreenMemo.set(v, memo);
+    } else markIndexDirty(origin);
     routeIndexNoteSet(origin, prev, v);
     super.set(origin, v);
+    if (stampOnly) {
+      if (replicaObserver) replicaObserver("cache", "set", origin, v);
+      return this;
+    }
     if (INTERN_ROW_TEXTS) internToolTexts(origin, v?.tools);
     if (listings) listingsChanged(origin);
     if (replicaObserver) replicaObserver("cache", "set", origin, v);
@@ -10970,6 +11026,8 @@ export async function persistOriginToStateDb(origin) {
   if (!stateDbEnabled()) return false;
   const entry = persistedEntryOf(cache.get(origin));
   if (!entry) return false;
+  // This write carries the current stamp (a later stamp-only store marks again).
+  stampDirty.delete(origin);
   try {
     let h;
     if (isParted(entry)) {
@@ -10993,6 +11051,8 @@ export async function persistOriginToStateDb(origin) {
     return true;
   } catch (e) {
     console.warn(`[x402-index] state database write for one origin failed: ${String(e?.message || e).slice(0, 120)}`);
+    // The stamp it would have carried is written by the next persist.
+    if (cache.has(origin)) stampDirty.add(origin);
     return false;
   }
 }
@@ -11005,6 +11065,77 @@ export async function persistOriginToStateDb(origin) {
  *  container). Overlapping cycles never write twice. */
 let persistInFlight = false;
 let marksHeld = false;
+/** Whether a crawl cycle's persist is running now (the decide export waits it out). */
+export function indexPersistRunning() { return persistInFlight; }
+// The synthetic row hash of a stamped row: the hash of the row it stamped and
+// the new stamp, marked with a leading "!" so it orders below every line hash
+// (base64) at one revision. A full write of the same revision always wins
+// over a stamp, in the upsert and in the pull alike.
+const stampHashOf = (was, fetchedAt) => `!${lineHash(`${was}\n${fetchedAt}`)}`;
+/** The stamp-only stores to write, taken in one synchronous pass: an origin
+ *  this persist rebuilds anyway is left to it; one whose stored row this
+ *  container does not know (no row hash) is rebuilt instead (added to
+ *  `taken`, so a failed save gives the mark back as a rebuild). */
+function takeIndexStamps(taken) {
+  const out = [];
+  for (const o of stampDirty) {
+    if (taken.all || taken.origins.has(o)) continue;
+    const e = cache.get(o);
+    if (!e) continue;
+    const was = pgRowHashes.get(o);
+    const f = Number(e.fetchedAt);
+    if (typeof was !== "string" || !was || !pgOriginHashes.has(o) || !Number.isFinite(f)) { taken.origins.add(o); stampStats.escalated++; continue; }
+    out.push({ id: o, f, rev: entryRev(e), was, h: stampHashOf(was, f) });
+  }
+  stampDirty.clear();
+  return out;
+}
+// Stamps per statement: each is about 150 bytes of parameters.
+const STAMP_ROWS_PER_STATEMENT = 500;
+/** Write each taken stamp onto its stored row: fetchedAt and the row hash,
+ *  only where the row still holds the copy this container last wrote or read
+ *  (its row hash) at a revision no newer than the stamp's. An origin whose row
+ *  holds anything else is written in full at once (the newer-wins rule decides
+ *  there), or marked for the next persist when that write fails; a statement
+ *  that fails gives its stamps back. */
+async function writeIndexStamps(stamps) {
+  for (let i = 0; i < stamps.length; i += STAMP_ROWS_PER_STATEMENT) {
+    const batch = stamps.slice(i, i + STAMP_ROWS_PER_STATEMENT);
+    const param = JSON.stringify(batch.map(({ id, f, rev, was, h }) => ({ id, f, rev, was, h })));
+    let applied;
+    try {
+      const r = await stateQuery(
+        `UPDATE ${recordsTable()} AS r SET body = jsonb_set(jsonb_set(r.body, '{fetchedAt}', to_jsonb(s.f)), '{${ROW_HASH_KEY}}', to_jsonb(s.h)), updated_at = now()
+         FROM jsonb_to_recordset($2::jsonb) AS s(id text, f numeric, rev numeric, was text, h text)
+         WHERE r.collection = $1 AND r.id = s.id AND r.body->>'${ROW_HASH_KEY}' = s.was AND ${REV_SQL("r.body")} <= s.rev
+         RETURNING r.id`,
+        [INDEX_RECORDS, param],
+      );
+      applied = new Set(r.rows.map((x) => x.id));
+    } catch (e) {
+      console.warn(`[x402-index] state database stamp write failed, retried on the next save: ${String(e?.message || e).slice(0, 120)}`);
+      for (const st of stamps.slice(i)) stampDirty.add(st.id);
+      return false;
+    }
+    stampStats.bytes += param.length;
+    for (const st of batch) {
+      if (applied.has(st.id)) {
+        // The row holds this copy under the stamp's hash; the line hash of
+        // the copy held is not known without serializing it.
+        pgRowHashes.set(st.id, st.h);
+        pgOriginHashes.set(st.id, null);
+        stampStats.written++;
+      } else if (cache.has(st.id)) {
+        // The row holds another copy: this one is written in full now, under
+        // the newer-wins rule (rare: another writer, or a row changed by hand).
+        stampStats.refused++;
+        if (!(await persistOriginToStateDb(st.id))) markIndexDirty(st.id);
+      }
+    }
+    await new Promise((r) => setImmediate(r));
+  }
+  return true;
+}
 export async function persistIndexCacheAsync(file = INDEX_CACHE_FILE) {
   if (persistInFlight) return false;
   persistInFlight = true;
@@ -11020,12 +11151,16 @@ export async function persistIndexCacheAsync(file = INDEX_CACHE_FILE) {
     const onlyChanged = stateDbEnabled() && !existsSync(dirname(ndFile)) && persistOnlyChanged();
     const taken = { origins: persistDirty.origins, all: persistDirty.all };
     if (onlyChanged) { persistDirty.origins = new Set(); persistDirty.all = false; }
+    // The stamp-only stores since the last persist: each is written as a
+    // stamp, or rebuilt in full when this container does not know the row
+    // it would stamp. A persist that rebuilds every origin writes them all.
+    const stamps = onlyChanged ? takeIndexStamps(taken) : (stampDirty.clear(), []);
     const rebuild = (origin) => !onlyChanged || taken.all || taken.origins.has(origin) || !pgOriginHashes.has(origin);
     // Until the save has said which rows it recorded, the marks taken are
     // given back on any way out (finally below).
     marksHeld = onlyChanged ? taken : false;
     const entries = await persistedEntriesSliced(rebuild);
-    if (!entries.length) return false;
+    if (!entries.length) { for (const st of stamps) stampDirty.add(st.id); return false; }
     const savedAt = Date.now();
     const t0 = performance.now();
     const lines = new Array(entries.length);
@@ -11047,6 +11182,7 @@ export async function persistIndexCacheAsync(file = INDEX_CACHE_FILE) {
       await tick();
     }
     const ms = Math.round(performance.now() - t0);
+    stampStats.lastRebuiltBytes = bytes;
     // Always say how big it is, and which origins carry it: the file was 91 MB
     // before the slim projection and 48 MB after, and what remains is tool
     // arrays. Naming the five largest origins each cycle is how the next cut
@@ -11073,6 +11209,10 @@ export async function persistIndexCacheAsync(file = INDEX_CACHE_FILE) {
       // build that reads files alone warm-starts from a current one. A file
       // error is logged, never the verdict.
       const stored = await persistIndexCacheToStateDb(entries, lines, hashes);
+      if (stamps.length) {
+        if (stored) await writeIndexStamps(stamps);
+        else for (const st of stamps) stampDirty.add(st.id);
+      }
       // A save that failed gives back every mark it took (an origin whose row
       // it was to delete is in no entry, so only the taken set names it); a
       // save that finished keeps marked each rebuilt origin whose row it did
@@ -11255,6 +11395,8 @@ export async function pullIndexChanges({ pageSize = 1000, maxPages = 20 } = {}) 
         // kept from the held one, so both containers hold the same content.
         for (const k of ROW_OPTIONAL_KEYS) if (!(k in body)) delete next[k];
         cache.set(id, next);
+        // The row holds this copy's stamp already: nothing to write back.
+        stampDirty.delete(id);
         // Held as stored (the copy the cache keeps, cleaned), so this
         // container's next save does not write it back; a row the cap cut
         // on the way in is held as changed, so the save writes the capped copy.
@@ -15356,7 +15498,7 @@ export function indexMemoryFigures({ sampleBytes = false } = {}) {
       if (Array.isArray(r)) manifestResources += r.length;
     }
   }
-  const out = { entries, tools, toolCap: SELLER_TOOL_CAP, cappedSellers, toolsDropped, crawlDerivations: crawlDerivationStats(), openapiTools, openapiRoutes, openapiPacked, openapiPackedBytes, fullManifests, slimManifests, manifestResources, manifestBodies, manifestBodyBytes, internedTokens: tokenIntern.size, routeIndexedTools: routeIdx.indexedTools };
+  const out = { entries, tools, toolCap: SELLER_TOOL_CAP, cappedSellers, toolsDropped, crawlDerivations: crawlDerivationStats(), stampStores: indexStampStats(), openapiTools, openapiRoutes, openapiPacked, openapiPackedBytes, fullManifests, slimManifests, manifestResources, manifestBodies, manifestBodyBytes, internedTokens: tokenIntern.size, routeIndexedTools: routeIdx.indexedTools };
   if (!sampleBytes) return out;
   // Serialized size from the sample: a floor on what the heap holds (object
   // headers and hidden classes come on top), comparable across fields. Row
