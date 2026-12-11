@@ -172,7 +172,8 @@ import { connectorNextStep, waitInWords, freeModeServer } from "./next-step-copy
 import { frontDoorLead, cardPaySentence, FEATURED_TOOLS } from "./front-door-copy.js";
 import { defaultPayerParagraph } from "./default-payer.js";
 import { taskTableRows } from "./task-table.js";
-import { attributionOf, notCallersInput, faultAdvice } from "./tool-error-fields.js";
+import { attributionOf, notCallersInput, faultAdvice, toolErrorFields } from "./tool-error-fields.js";
+import { noteConnectorAnswer } from "./blocking-domains.js";
 import { redactSecrets } from "./tools/redact.js";
 import { STOCK_SLUGS, stockNotOffered } from "./tools/stock-provider.js";
 import { KALSHI_SLUGS, kalshiNotOffered } from "./kalshi-switch.js";
@@ -2672,7 +2673,15 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
           if (tooDeep) throw Object.assign(new Error(tooDeep), { statusCode: 400 });
           const callReq = { headers: {}, query: params, body: params, ip, signal };
           result = await runAsCallerOf(callReq, () => runAsRouteCall(() => entry.def.handler(params, callReq)));
+          // The blocking-domains record (src/blocking-domains.js): a call served
+          // here never reaches the HTTP route, so its answer is read here, under
+          // the connector's own caller (limitKey), never one loopback caller.
+          if (!ownTraffic) noteConnectorAnswer({ slug: entry.def.slug, input: params, status: 200, body: result, limitKey });
         } catch (handlerErr) {
+          if (!ownTraffic) {
+            const st = Number(handlerErr?.statusCode) || 500;
+            noteConnectorAnswer({ slug: entry.def.slug, input: params, status: st, body: toolErrorFields(handlerErr), limitKey });
+          }
           // statusCode lets the analytics dispatcher split 4xx (bad input) from
           // 5xx (handler/upstream broke). errorMessage flows into the diagnostic
           // log so we can spot patterns like a single bad caller hammering one

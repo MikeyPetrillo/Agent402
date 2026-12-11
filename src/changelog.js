@@ -38,6 +38,7 @@ import { settleFirstCopyOn, SETTLE_FIRST_MARK, SETTLE_FIRST_HISTORY_2026_11_22 }
 import { lifetimeMs as priceWebhookLifetimeMs, maxPerRegistrant as priceWebhookMaxPerRegistrant } from "./price-webhooks.js";
 import { cheaperRetryEnabled } from "./cheaper-retry.js";
 import { burnEnabled } from "./tools/video-join-kit.js";
+import { blockingDomainsEnabled } from "./blocking-domains.js";
 import { REVISIT_CAP_MS, DAILY_BUDGET, REGISTRATION_HOURLY_MAX, REGISTRATION_HOST_HOURLY_MAX, REGISTRATION_PACE_MS, THROTTLE_DEFAULT_MS, THROTTLE_MAX_MS, REQUEST_LOG_KEEP_MS, revisitIntervalMs, probeShareLabel } from "./seller-load.js";
 
 // An entry about an offer that was removed before any server here sold it: kept
@@ -118,6 +119,14 @@ const ENTRIES = [
     shownWhen: formInboxOffered,
     items: [
       "Tools: On a server that sets `FORM_INBOX=on`, `form-inbox` gives a static site's form a POST address and a private read key, paid from a prepaid credits key: name the fields to keep and the site origins allowed to post; posts are taken for 30 days, each submission is deleted after its retention (30 days by default, 1 to 90), submissions are read, filtered and exported as JSON or CSV with the key and deleted one at a time or all at once, and a daily email counts new ones. Fields that ask for passwords, card numbers or government id numbers are refused, and so is a post holding a value shaped as one.",
+    ],
+  },
+  {
+    date: "2026-12-11",
+    title: "Blocking domains list",
+    shownWhen: blockingDomainsEnabled,
+    items: [
+      "Surfaces: On a server that sets `BLOCKING_DOMAINS=on`, new free `GET /api/blocking-domains` lists the domains whose sites refused its page-reading tools (an HTTP 401 or 403, a bot check, or robots.txt) for several separate callers (its `minCallers`, three by default), each with the reason and the first and last day seen, and drops a domain after 30 days with no new block. Only the registrable domain is kept, never a page's path or query or anything about who asked.",
     ],
   },
   {

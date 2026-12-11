@@ -69,6 +69,10 @@ export function toolErrorFields(err) {
     // A skill pack none of whose steps succeeded (src/tools/skill-runner.js):
     // the pack and each failed step, bounded.
     ...(packFailureOf(err) || {}),
+    // The pages a multi-page tool could not read, each with its word and,
+    // for a page the site refused, its blockedReason (policy-finder's
+    // notReached, room-types-batch's pageStatuses): bounded, checked fields.
+    ...pageListFieldsOf(err),
     // A caller-named URL its site's robots.txt disallows for our fetch token
     // (src/tools/robots-gate.js): the fixed reason, the rule that decided it
     // and the robots.txt it came from, both bounded printable text.
@@ -129,12 +133,35 @@ function robotsFieldsOf(err) {
     ...(typeof err.robotsUrl === "string" && ROBOTS_URL_RE.test(err.robotsUrl) ? { robotsTxt: err.robotsUrl } : {}),
   };
 }
+const PAGE_LIST_MAX = 50;
+const PAGE_WORD_RE = /^[a-z][a-z0-9_-]{0,39}$/;
+/** A page address an answer may carry: an http(s) URL of printable ASCII, at most 2048 characters. */
+function pageUrlField(u) {
+  if (typeof u !== "string" || u.length > 2048 || !/^https?:\/\/[\x21-\x7e]+$/.test(u)) return null;
+  return u;
+}
+function pageEntryOf(e, wordKey) {
+  if (!e || typeof e !== "object") return null;
+  const url = pageUrlField(e.url);
+  if (!url || typeof e[wordKey] !== "string" || !PAGE_WORD_RE.test(e[wordKey])) return null;
+  return { url, [wordKey]: e[wordKey], ...(BLOCKED_REASONS.includes(e.blockedReason) ? { blockedReason: e.blockedReason } : {}) };
+}
+function pageListFieldsOf(err) {
+  const out = {};
+  if (Number(err?.statusCode) !== 422) return out;
+  for (const [field, wordKey] of [["notReached", "reason"], ["pageStatuses", "pageStatus"]]) {
+    if (!Array.isArray(err?.[field])) continue;
+    const list = err[field].slice(0, PAGE_LIST_MAX).map((e) => pageEntryOf(e, wordKey)).filter(Boolean);
+    if (list.length) out[field] = list;
+  }
+  return out;
+}
 const isCount = (n) => Number.isSafeInteger(n) && n >= 0;
 const PACK_STEPS_MAX = 40, PACK_STEP_ERROR_CHARS = 400;
 const ATTRIBUTION_RE = /^[a-z][a-z-]{0,23}$/;
 /**
  * { pack, failedSteps } of a skill pack's all-steps-failed error, or null.
- * Each step: { slug, as?, statusCode, error, attribution?, upstreamStatus?, pageStatus?, blockedReason?,
+ * Each step: { slug, as?, statusCode, error, attribution?, upstreamStatus?, pageStatus?, blockedReason?, url? (a blocked step's page),
  * blocked?, starved?, after? }. `attribution` is the step's tool's own word
  * for whose failure it was (src/upstream-deadline.js). A step whose input was
  * mapped from the output of earlier steps of the chain that had failed
@@ -155,7 +182,7 @@ export function packFailureOf(err) {
     ...(typeof s.attribution === "string" && ATTRIBUTION_RE.test(s.attribution) ? { attribution: s.attribution } : {}),
     ...(Number.isInteger(s.upstreamStatus) ? { upstreamStatus: s.upstreamStatus } : {}),
     ...(isPageStatus(s.pageStatus) ? { pageStatus: s.pageStatus } : {}),
-    ...(s.pageStatus === "blocked" && BLOCKED_REASONS.includes(s.blockedReason) ? { blockedReason: s.blockedReason } : {}),
+    ...(s.pageStatus === "blocked" && BLOCKED_REASONS.includes(s.blockedReason) ? { blockedReason: s.blockedReason, ...(pageUrlField(s.url) ? { url: s.url } : {}) } : {}),
     ...(s.blocked === true || s.starved === true ? { [s.blocked === true ? "blocked" : "starved"]: true, after: (Array.isArray(s.after) ? s.after : []).filter(slugOk).slice(0, 8) } : {}),
   }));
   return failedSteps.length ? { pack: err.pack, failedSteps } : null;

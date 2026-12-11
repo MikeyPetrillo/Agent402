@@ -33,7 +33,7 @@ import { packAttributions, withAttributions } from "../data-attribution.js";
 import { safeFetch } from "./fetch-guard.js";
 import { photosFor, photoQuestion, rememberPageHtml, roomTypesAnswer, hasRoomRows, ROOM_TYPES_VISION_MODEL } from "./room-rows.js";
 import { politeTurnFor } from "./polite-hosts.js";
-import { blockedReasonOf } from "../page-status.js";
+import { blockedReasonOf, pageUrlOf } from "../page-status.js";
 import { roomTypesBatchDef, roomTypesBatchListed, listsPages, ROOM_TYPES_BATCH_SLUG, ROOM_TYPES_BATCH_ROUTE, ROOM_TYPES_BATCH_POINTER } from "./room-types-multi.js";
 import { assertRobotsAllow } from "./robots-gate.js";
 import { capturePostHogPackStep } from "../posthog.js";
@@ -2297,6 +2297,7 @@ async function runPack(packSlug, args, ctx) {
       if (!applies) return { slug: step.slug, ...tag(step), ok: true, skipped: true, reason: step.skipReason || "not applicable to this input" };
     }
     let stage = "lookup";
+    let lastInput = null; // the input of the step's last attempt (a blocked step names its page from it)
     const missing = new Set(); // failed earlier steps whose output this step's mapping asked for
     const priorView = failedBefore.size
       ? new Proxy(prior, { get(target, key, receiver) { if (typeof key === "string" && failedBefore.has(key)) missing.add(key); return Reflect.get(target, key, receiver); } })
@@ -2335,6 +2336,7 @@ async function runPack(packSlug, args, ctx) {
       stage = "run";
       let lastErr;
       for (const input of inputs) {
+        lastInput = input;
         try {
           const result = await runAsStep(() => handler(input));
           prior[keyOf(step)] = result;
@@ -2354,6 +2356,11 @@ async function runPack(packSlug, args, ctx) {
       throw lastErr;
     } catch (err) {
       capturePostHogPackStep({ pack: packSlug, slug: step.slug, ok: false, ms: Date.now() - startedAt });
+      // A step the site refused names its page (robots.txt's origin, else the
+      // page the step's input names) and why, so the pack's answer says which
+      // site blocked it (src/blocking-domains.js reads it from the answer).
+      const stepBlockedReason = err?.pageStatus === "blocked" || err?.robotsDisallowed === true ? blockedReasonOf(err) : null;
+      const stepPageUrl = stepBlockedReason ? (stepBlockedReason === "robots_txt" && typeof err?.robotsUrl === "string" ? err.robotsUrl : pageUrlOf(step.slug, lastInput)) : null;
       const failed = {
         slug: step.slug,
         ...tag(step),
@@ -2362,8 +2369,10 @@ async function runPack(packSlug, args, ctx) {
         // its own route call) would describe the wrong call here.
         error: withoutChargeClaim(err.message),
         statusCode: err.statusCode || 500,
+        ...(stepBlockedReason ? { pageStatus: "blocked", blockedReason: stepBlockedReason, ...(typeof stepPageUrl === "string" ? { url: stepPageUrl } : {}) } : {}),
       };
       failureFacts.set(failed, {
+        ...(typeof stepPageUrl === "string" ? { url: stepPageUrl } : {}),
         ...(typeof err?.attribution === "string" ? { attribution: err.attribution } : {}),
         ...(Number.isInteger(err?.upstreamStatus) ? { upstreamStatus: err.upstreamStatus } : {}),
         // The page a step read: blocked, rate_limited, server_error... (src/page-status.js).

@@ -1002,6 +1002,7 @@ import { noteRouteAnswer, noteRoutePurchase } from "./route-conversion.js";
 import { upstreamBudgetStatus, startUpstreamBudgetSync } from "./upstream-budgets.js";
 import { flushUpstreamCallDays, upstreamCallDaysReport } from "./upstream-call-days.js";
 import { flushAnswerUsage } from "./answer-usage.js";
+import { BLOCKING_DOMAINS_PATH, blockingDomainsEnabled, blockingDomainsMiddleware, createBlockingDomainsRoute, flushBlockingDomains, pageUrlOf, requestCallerKey } from "./blocking-domains.js";
 import { flushCreditsOps } from "./credits-ops-counts.js";
 import { hardCapStatus, startHardCapSync } from "./upstream-hard-caps.js";
 import { b2bEnrichEnabled } from "./tools/b2b-enrich-kit.js";
@@ -9366,6 +9367,13 @@ app.get(OWNER_DETAIL_PATH, createOwnerDetailRoute({
 // payment from the user's own wallet to an outside seller (src/payee-screen.js).
 const payeeScreenLimiter = createRateLimiter("payee-screen", { perMin: 30, perHour: 300 });
 app.get(PAYEE_SCREEN_PATH, createPayeeScreenRoute({ listed: (a) => sanctionsAddressListed(a), limit: (req) => payeeScreenLimiter.check(clientIp(req)) }));
+// The free list of domains that block our page-reading tools
+// (src/blocking-domains.js). Registered only while BLOCKING_DOMAINS=on: off,
+// the path is an unknown 404 and no surface names it.
+if (blockingDomainsEnabled()) {
+  const blockingDomainsLimiter = createRateLimiter("blocking-domains", { perMin: 30, perHour: 300 });
+  app.get(BLOCKING_DOMAINS_PATH, createBlockingDomainsRoute({ limit: (req) => blockingDomainsLimiter.check(clientIp(req)) }));
+}
 // The free one-time Onramp link pay.fetch prints when the local wallet is
 // short (src/onramp-session.js). Registered only while the Onramp key is set:
 // unset, the path is an unknown 404 and no surface names it.
@@ -13179,6 +13187,23 @@ import { toolMarkdownServer } from "./tool-markdown.js";
 import { markHtmlWithMarkdown, prefersMarkdown, sendMarkdown } from "./markdown-negotiation.js";
 import { pageRenderCache } from "./page-render-cache.js";
 import { registerRailReports } from "./server/rail-reports.js";
+// The blocking-domains record (src/blocking-domains.js, off unless
+// BLOCKING_DOMAINS=on): a catalog answer's blocked pages are read from the
+// FINAL response, once it has closed (its status as sent, so a 200 whose
+// settlement failed and became a 402 names nothing), and noted with a one-way
+// digest of the caller key the request already has: a credits key id, the
+// verified payer, else the client address as the limiter derives it. Our own
+// traffic is left out. Nothing here delays or changes the answer.
+if (blockingDomainsEnabled()) {
+  app.use(blockingDomainsMiddleware({
+    defOf: (req) => CATALOG[`${req.method} ${req.path}`] || null,
+    inputUrlOf: (req, def) => pageUrlOf(def.slug, handlerInputOf(req, def)),
+    isOurs: (req) => callIsOurs(req),
+    // A connector replay is counted by the connector's own caller: its grant's
+    // credits key, else the caller's address the replay carries (req.ip).
+    callerKeyOf: (req, res) => requestCallerKey(req, res, { freeMode: FREE_MODE, verifiedPayer: verifiedPayerOf, clientKey: (r) => limiterKey(clientIp(r)), grantOf: loopbackGrantOf }),
+  }));
+}
 if (!FREE_MODE) {
   try {
     const r = loadHangupForgiveness();
@@ -15000,7 +15025,7 @@ let drainDeadlineMs = DRAIN_DEADLINE_MS;
 // reads held; the flush round below waits on that write with the others.
 let boardSaveAtDrain = false;
 function flushStateQueues({ timeoutMs = 10_000 } = {}) {
-  const flushes = [() => TRAFFIC.flush(), salesLedgerFlush, refundLedgerFlush, flushSanctionsEvents, flushPaymentRefusals, flushJournals, statsFlush, statusStoreFlush, economyHistoryFlush, powReplayFlush, () => boardSaveAtDrain, () => Promise.all([flushSqlQueryStats(), flushXSearchStats(), flushDiscoveryRefusals(), flushSolanaActivityStore({ max: 100 }), flushEvmActivityStore({ max: 100 }), flushUpstreamCallDays(), flushAnswerUsage(), flushCreditsOps()]).then(() => flushJsonDocuments({ timeoutMs }))]
+  const flushes = [() => TRAFFIC.flush(), salesLedgerFlush, refundLedgerFlush, flushSanctionsEvents, flushPaymentRefusals, flushJournals, statsFlush, statusStoreFlush, economyHistoryFlush, powReplayFlush, () => boardSaveAtDrain, () => Promise.all([flushSqlQueryStats(), flushXSearchStats(), flushDiscoveryRefusals(), flushSolanaActivityStore({ max: 100 }), flushEvmActivityStore({ max: 100 }), flushUpstreamCallDays(), flushAnswerUsage(), flushBlockingDomains(), flushCreditsOps()]).then(() => flushJsonDocuments({ timeoutMs }))]
     .map((fn) => { try { return Promise.resolve(fn()); } catch (e) { return Promise.reject(e); } });
   let timer;
   const deadline = new Promise((resolve) => { timer = setTimeout(resolve, timeoutMs); timer.unref?.(); });
