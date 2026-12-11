@@ -193,6 +193,10 @@ LLC: credit the entity, never a personal name.
   `src/payee-screen.js` (`/api/payee-screen`: free OFAC SDN yes or no for one payee, nothing kept),
   `src/payer-checks.js` (a `purpose=pay` seller lookup counted with a one-way digest of the install id;
   `scripts/test-default-payer.js`).
+- `src/solana-rpc-relay.js` (`POST /api/solana-rpc`: the free Solana JSON-RPC relay the stdio package builds a
+  Solana payment from; only `getLatestBlockhash`, one cached single-flight answer, and `getAccountInfo` of a mint our
+  Solana accepts carry, read from the scheme that builds them; every other call is a JSON-RPC error with no upstream
+  read; reads the keyed Solana lane under its daily ceiling; `scripts/test-solana-rpc-relay.js`).
 - `src/status.js`, `src/status-store.js`: `/status`, measured from outside production.
 - `src/solana-history-rpc.js` (Solana transaction reads: public lane first, keyed lane behind it),
   `src/solana-activity-store.js` (the activity scans' state across restarts),
@@ -672,6 +676,8 @@ The direct inference upstream's daily spend alarm reads `DIRECT_UPSTREAM_DAILY_A
 refuses, caps or reroutes a call.
 `SPONSORED_LISTINGS=on` (`src/sponsored-switch.js`) turns sponsored listings on; unset, no surface adds an ad row and no
 copy mentions ads; `SPONSORED_LISTINGS_FILE` (unset = memory) holds the campaign document on a build with no state database.
+`SOLANA_RPC_RELAY` (`src/solana-rpc-relay.js`) is on while `ALCHEMY_API_KEY` is set and `off` turns it off; off, `/api/solana-rpc`
+answers 404, `/openapi.json` does not list it, and agent402-mcp builds Solana payments from Solana's public RPC.
 `CDP_ONRAMP_PROJECT_ID`, `CDP_ONRAMP_API_KEY_ID` and `CDP_ONRAMP_API_KEY_SECRET` (`src/onramp-session.js`; an
 Onramp-only key, never the settlement key) turn the Onramp link route on, all three or nothing; unset, the route is not
 registered and /privacy, /terms and /changelog say nothing of it. `X402_OWNERSHIP_PROOFS` (`src/ownership-proofs.js`;

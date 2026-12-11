@@ -1282,7 +1282,7 @@ const SKILL_PACK_PROMPT_SCHEMA = Object.freeze({
   },
 });
 
-export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershipProofs = [] } = {}) {
+export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershipProofs = [], solanaRelay = false } = {}) {
   const geoBlockOn = sanctionsGeoBlockEnabled();
   const paths = {};
   // MPP start-here set (src/mpp-flagship.js), already filtered to routes the
@@ -1773,6 +1773,22 @@ export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershi
         400: { description: "No seller named, or one longer than 512 characters." },
         404: { description: "The seller is not in this server's index (or names this server's own host)." },
         503: { description: "The index is still loading; retry after Retry-After seconds." },
+      },
+    },
+  };
+  // The Solana RPC relay (src/solana-rpc-relay.js), listed only while it is on.
+  if (solanaRelay) paths["/api/solana-rpc"] = {
+    post: {
+      operationId: "postSolanaRpcRelay",
+      security: [],
+      summary: "Solana JSON-RPC relay for building an x402 payment",
+      description: "Free. The two reads a Solana x402 exact payment is built from, served from cache: getLatestBlockhash (params ignored; one shared answer a couple of seconds old at most) and getAccountInfo for a payment mint this server's Solana accepts carry (base64 encoding). Any other method, address or option, a batch of more than 2 calls, or a body over 2048 bytes is a JSON-RPC error. Nothing is sent or simulated. The agent402-mcp package reads it by default for a Solana payment in a listed mint.",
+      tags: ["transparency"],
+      requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["jsonrpc", "method"], properties: { jsonrpc: { type: "string", enum: ["2.0"] }, id: { type: ["string", "integer", "null"] }, method: { type: "string", enum: ["getLatestBlockhash", "getAccountInfo"] }, params: { type: "array" } } }, example: { jsonrpc: "2.0", id: 1, method: "getLatestBlockhash", params: [] } } } },
+      responses: {
+        200: { description: "A JSON-RPC answer: the result, or an error for a call the relay does not serve.", content: { "application/json": { schema: { type: "object" } } } },
+        413: { description: "A body over 2048 bytes." },
+        429: { description: "Too many calls from this address; retry after Retry-After seconds." },
       },
     },
   };
