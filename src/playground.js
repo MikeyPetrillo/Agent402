@@ -65,7 +65,11 @@ export function playgroundPage(baseUrl, catalog, { variant = false, slug = null 
   // other tool's form is fetched when it is picked (PLAYGROUND_TOOL_PATH),
   // so the page no longer carries every schema in the catalog.
   const index = playgroundIndex(catalog);
-  const opening = (slug && playgroundToolEntry(catalog, String(slug)))
+  const asked = slug ? playgroundToolEntry(catalog, String(slug)) : null;
+  // A ?slug= no tool carries opens the default tool, and the page says so
+  // (escaped) instead of silently swapping the tool the link asked for.
+  const unknownSlug = slug && !asked ? String(slug) : null;
+  const opening = asked
     || playgroundToolEntry(catalog, DEFAULT_SLUG)
     || (index[0] ? playgroundToolEntry(catalog, index[0].slug) : null);
   const toolsPayload = { index, tool: opening, toolPath: PLAYGROUND_TOOL_PATH };
@@ -79,6 +83,9 @@ export function playgroundPage(baseUrl, catalog, { variant = false, slug = null 
   .pg-left{flex:0 0 60%;min-width:0}
   .pg-right{flex:1;min-width:0}
   @media(max-width:760px){.pg-wrap{flex-direction:column}.pg-left,.pg-right{flex:none;width:100%}}
+  .pg-label{display:block;font-size:var(--fs-sm);font-weight:500;color:var(--ink);margin:0 0 6px}
+  .pg-note{margin:0 0 14px;padding:12px 14px;border:1px solid var(--hairline);border-left:3px solid var(--warn);border-radius:var(--radius);background:var(--card);font-size:var(--fs-base);line-height:1.55;color:var(--ink)}
+  .pg-note a{color:var(--accent)}
   .pg-search{width:100%;padding:10px 14px;border:1px solid var(--control);background:var(--card);color:var(--ink);font-size:var(--fs-base);outline:none;font-family:var(--font-body)}
   .pg-search:focus{border-color:var(--accent)}
   .pg-search::placeholder{color:var(--faint)}
@@ -132,7 +139,9 @@ export function playgroundPage(baseUrl, catalog, { variant = false, slug = null 
 <section>
 <div class="pg-wrap" data-base="${esc(baseUrl)}"${creditsSalesEnabled() ? ' data-credits="1"' : ""}>
   <div class="pg-left">
-    <input class="pg-search" id="pgSearch" type="text" placeholder="Search tools..." aria-label="Search tools" autocomplete="off">
+${unknownSlug ? `    <p class="pg-note" role="status">No tool is named <code>${esc(unknownSlug)}</code>. The playground opened on ${esc(opening ? opening.name : "its default tool")}; pick another below or <a href="/tools">browse every tool</a>.</p>
+` : ""}    <label class="pg-label" for="pgSearch">Search the free tools</label>
+    <input class="pg-search" id="pgSearch" type="text" placeholder="e.g. hash" autocomplete="off">
     <select class="pg-select" id="pgSelect" aria-label="Tool to try"><option value="">Loading tools...</option></select>
     <div id="pgForm"></div>
   </div>

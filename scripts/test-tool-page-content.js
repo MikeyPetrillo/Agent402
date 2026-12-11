@@ -80,6 +80,17 @@ const h1Count = (html) => (html.match(/<h1\b/gi) || []).length;
   if (typeof playgroundPage === "function") {
     const html = playgroundPage("https://example.test", { "GET /api/fake-pg": def });
     ok(/data-credits="1"/.test(html) === creditsSalesEnabled(), `the playground page marks credits exactly while they are on sale (${creditsSalesEnabled()})`);
+    // An unknown ?slug= says so (escaped) instead of silently opening the default.
+    const freeDef = { ...def, route: "GET /api/hash", path: "/api/hash", slug: "hash", name: "Hash", price: "$0.001" };
+    const cat2 = { "GET /api/fake-pg": def, "GET /api/hash": freeDef };
+    const unknown = playgroundPage("https://example.test", cat2, { variant: true, slug: "<b>nope" });
+    ok(/<p class="pg-note" role="status">No tool is named <code>&lt;b&gt;nope<\/code>/.test(unknown) && !/<b>nope/.test(unknown), "an unknown ?slug= is named, escaped, in a status note");
+    ok(!/class="pg-note"/.test(playgroundPage("https://example.test", cat2, { variant: true, slug: "hash" })) && !/class="pg-note"/.test(playgroundPage("https://example.test", cat2)), "control: a known slug and the bare page carry no note");
+    ok(/<label class="pg-label" for="pgSearch">/.test(unknown), "the playground search has a visible label");
+    // A paid deep link keeps its tool in the picker (its own group), so the picker is never blank.
+    const paidPage = playgroundPage("https://example.test", cat2, { variant: true, slug: "fake-pg" });
+    ok(/"slug":"fake-pg"[^}]*"computePayable":false/.test(paidPage.replace(/\s/g, "")) || /"computePayable":false/.test(paidPage), "a paid deep link opens on that tool, marked paid");
+    ok(/paidOpen=\(open&&open\.slug&&!open\.computePayable\)\?open:null/.test(js) && /pgrp\.label='Paid: runs from your agent'/.test(js) && /if\(paidOpen\)\{/.test(js), "the playground script lists a paid deep link's tool in the picker");
   }
 }
 

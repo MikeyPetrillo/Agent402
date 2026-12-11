@@ -17,6 +17,7 @@
      time via the pg-tools-data JSON island; see playgroundPage). Any other
      tool's form data is fetched from the page's toolPath when it is picked. --- */
   var toolPath='';
+  var paidOpen=null;
   (function loadCatalog(){
     var dataEl=document.getElementById('pg-tools-data');
     var data=dataEl?JSON.parse(dataEl.textContent):{};
@@ -33,6 +34,9 @@
        can run. A deep link to a paid tool still shows its form and price. */
     var open=data&&data.tool;
     if(open&&open.slug){toolMap[open.slug]=open;full[open.slug]=true}
+    /* A deep link to a paid tool (not in the free list) keeps it in the
+       picker under its own group, so the picker never shows blank. */
+    paidOpen=(open&&open.slug&&!open.computePayable)?open:null;
     renderSelect(tools);
     if(open&&open.slug){selEl.value=open.slug;showTool(open.slug,true)}
   })();
@@ -80,6 +84,15 @@
       });
       selEl.appendChild(grp);
     });
+    if(paidOpen){
+      var pgrp=document.createElement('optgroup');
+      pgrp.label='Paid: runs from your agent';
+      var popt=document.createElement('option');
+      popt.value=paidOpen.slug;
+      popt.textContent=paidOpen.name||paidOpen.slug;
+      pgrp.appendChild(popt);
+      selEl.appendChild(pgrp);
+    }
   }
 
   /* --- search filter --- */
