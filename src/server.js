@@ -1029,6 +1029,7 @@ import { toolPage, openapiSpec, toolList, CATEGORIES, faqPage, categoryPage, rel
 import { isBinaryListing, listingMimeTypeOf, responseTypesOf } from "./tool-media-type.js";
 import { createIdempotency, implicitReplayAllowed, chargedReplayVerdict, noteChargedAfterServe, RESEND_SERVED_NOTE } from "./idempotency.js";
 import { mountMcp, mcpClientsSeenSinceBoot } from "./mcp-http.js";
+import { directoryCatalog, CLAUDE_DIRECTORY_PATH } from "./claude-directory.js";
 import { guidesIndex, guidePage, guideTitles, guidesNaming, BUYING_AT_VOLUME_PATH, MOVED_GUIDES } from "./guides.js";
 // Tool pages link the guides whose text names their route.
 setToolGuidesProvider(guidesNaming);
@@ -10583,6 +10584,25 @@ mountMcp(app, SEC_CATALOG, {
     metaTools: false,
     instructions: `SEC filings over MCP, pay per call, no account. Free-to-read EDGAR data: sec.company_lookup (ticker or name -> CIK), sec.filings (a company's recent filings), sec.search (full-text search), sec.insider_trades (Form 4s), sec.holdings_13f (a manager's 13F), sec.financials (XBRL concepts). Finished, grounded reports: sec.filing_report (the newest 10-K/10-Q/8-K read and summarized with verbatim excerpts), sec.insider_report (Form 4 flow, open-market buys and sells vs awards), sec.fund_report (a 13F portfolio with quarter-over-quarter changes and amendments folded in). Every tool is priced per call in USDC; an unpaid call answers a payment challenge (MPP on this connector, x402 on the HTTP routes at ${BASE_URL}). Reports run 30 s to 4 min and are served as MCP tasks. payment.info explains how to pay; server.describe names this host.`,
   },
+});
+
+// THE DIRECTORY CONNECTOR (/mcp/claude, src/claude-directory.js): the connector
+// listed in Claude's connector directory. Signed in to credits like
+// /mcp/credits (src/mcp-oauth.js asks for the token), it serves only the
+// allowlisted tools that pass the directory's policy, its search and
+// credits.balance, paid from credits only; no ads, no payment in the call.
+// The mount re-checks every allowlisted tool and names any it leaves out.
+mountMcp(app, directoryCatalog(CATALOG, { identityBound: isIdentityBoundRoute }).catalog, {
+  ...mcpMountOpts,
+  path: CLAUDE_DIRECTORY_PATH,
+  sponsoredFor: null,
+  mppLoopback: null,
+  x402Loopback: null,
+  decideFeedback: null,
+  getLeaderboard: null,
+  getMppLeaderboard: null,
+  externalServes: null,
+  profile: { directory: true },
 });
 
 // Editorial notes for the /v1 gateway tiers, keyed by path. Prices and the
