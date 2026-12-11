@@ -74,7 +74,7 @@ if (GA_ENABLED) {
 
 const directory = makeDirectory();
 const logos = makeLogoCache();
-const store = makeStore();
+const store = makeStore({ internalPayers: INTERNAL_PAYERS });
 const clients = new Set();
 let pending = [];
 const ingest = { base: null, tempo: null };

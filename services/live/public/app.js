@@ -299,7 +299,7 @@
       if (t.agent402 || t.logo) { const img = document.createElement("img"); img.alt = ""; img.src = t.agent402 ? "/brand.svg" : t.logo; img.onerror = fallback; tile.appendChild(img); } else fallback();
       const mid = document.createElement("div"); mid.style.minWidth = "0";
       const nm = document.createElement("div"); nm.className = "nm"; nm.textContent = t.name + (href ? " ↗" : "");
-      const sub = document.createElement("div"); sub.className = "sub"; sub.textContent = `×${t.payments.toLocaleString()}${t.buyers ? ` · ${t.buyers.toLocaleString()} ${t.buyers === 1 ? "buyer" : "buyers"}` : ""}${t.host ? ` · ${t.host}` : ""}`;
+      const sub = document.createElement("div"); sub.className = "sub"; sub.textContent = `×${t.payments.toLocaleString()}${t.buyers ? ` · ${t.buyers.toLocaleString()} ${t.buyers === 1 ? "payer" : "payers"}` : ""}${t.host ? ` · ${t.host}` : ""}`;
       mid.append(nm, sub);
       const usd = document.createElement("div"); usd.className = "usd"; usd.textContent = t.usd >= 1 ? fmtUsd(t.usd) : `$${t.usd.toFixed(3)}`;
       card.append(tile, mid, usd); cards.appendChild(card);
