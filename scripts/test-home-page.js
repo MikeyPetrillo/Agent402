@@ -45,11 +45,13 @@ const catalog = {
   for (const receipts of [true, false]) {
     const h = ledgerHomePage(BASE_URL, catalog, stats, leaderboardSnapshot, [], { receipts });
     // The pay sentence keeps its words (src/positioning.js payLine), unlinked: the
-    // hero holds at most six links; the doors, nav and footer reach those pages.
+    // hero's links are its examples, the pay doors and "New here?"; the doors, nav and footer reach those pages.
     const head = h.slice(h.indexOf("<header"), h.indexOf("</header>"));
     ok(/over x402 and MPP\./.test(head) && !/href="\/what-is-(x402|mpp)"/.test(head), `the pay sentence names x402 and MPP, unlinked in the hero (receipts ${receipts ? "on" : "off"})`);
     const links = (head.match(/<a\b/g) || []).length;
-    ok(links >= 1 && links <= 6, `the hero (its <header>) holds at most six links (${links}, receipts ${receipts ? "on" : "off"})`);
+    // Credits not on sale here: the three examples, the wallet door's two actions and "New here?".
+    ok(links >= 1 && links <= 6, `the hero (its <header>) holds at most six links with credits off (${links}, receipts ${receipts ? "on" : "off"})`);
+    ok(/btn-primary" href="\/start">Add to your agent</.test(head), "the hero's primary action is Add to your agent, to /start");
     ok(!/hm-obsidian/.test(head) && /<section class="hm-start"[\s\S]*hm-obsidian[\s\S]*<!--a402:fold-->/.test(h), "the live panel sits in the band after the hero, before the fold, not in the hero's header");
   }
 

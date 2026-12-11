@@ -182,9 +182,10 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
   // linked. The two doors under it are the card path (only while credits are
   // on sale) and the wallet path.
   const lead = leadForSurface({ cards: credits, connector: credits && connector, mpp });
-  // The hero keeps at most six links (the lead's three examples, the door
-  // buttons below it and "New here?"): the pay line's words stay, unlinked;
-  // the doors, the nav and the footer reach /credits and /what-is-x402.
+  // The hero's links are the lead's three examples, the pay doors' actions
+  // (two per door; the card door only while credits are on sale) and "New
+  // here?": the pay line's words stay, unlinked; the doors, the nav and the
+  // footer reach /credits and /what-is-x402.
   const payHtml = esc(lead.pay);
   const leadHtml = `${leadActionsHtml(tools)} ${esc(LEAD_FRESH)}`;
   const doorLink = 'class="hm-paydoor-link ml-tap" style="font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1px solid var(--dash);white-space:nowrap;"';
