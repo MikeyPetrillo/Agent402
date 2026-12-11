@@ -30,11 +30,15 @@ import { publicKeyFromOutsidePem } from "../caller-pem-key.js";
 // that flags `INSERT INTO log (msg) VALUES ('drop table users')` as a DROP is
 // worse than useless — it trains agents to ignore it.
 // ---------------------------------------------------------------------------
-// `;` then (spaces and comments) a verb that writes, read in a dollar-quoted
-// body. Comments are blanked first in one pass, so the test stays linear.
-const SPAN_COMMENTS = /\/\*[\s\S]*?(?:\*\/|$)|--[^\n]*|#[^\n]*/g;
-const STACKED_WRITE = /;\s*(?:DELETE|UPDATE|INSERT|REPLACE|DROP|TRUNCATE|ALTER|CREATE|RENAME|GRANT|REVOKE|CALL|LOAD|HANDLER|LOCK|SET|DO|EXECUTE|PREPARE)\b/i;
-const stackedWriteInSpan = (body) => body.includes(";") && STACKED_WRITE.test(body.replace(SPAN_COMMENTS, " "));
+// A second statement in a dollar-quoted body: another database reads the tag
+// as a name, so any `;` followed by a token there starts a statement of its
+// own, whatever its verb (WITH, VACUUM INTO, SHUTDOWN, KILL, FLUSH ...). Only
+// the comments every such engine reads are blanked first, in one linear pass:
+// a block comment, `#` to the end of the line, and `--` followed by
+// whitespace or the end of the line (`--1` is not a comment there).
+const SPAN_COMMENTS = /\/\*[\s\S]*?(?:\*\/|$)|--(?=\s|$)[^\r\n]*|#[^\r\n]*/g;
+const STACKED_STATEMENT = /;\s*[^\s;]/;
+const stackedWriteInSpan = (body) => body.includes(";") && STACKED_STATEMENT.test(body.replace(SPAN_COMMENTS, " "));
 const FILL = " ";
 
 export function scrubSql(sql) {
@@ -87,7 +91,7 @@ export function scrubSql(sql) {
         // tag as a name, so a statement separator followed by a writing verb
         // inside the body is a second statement there.
         const body = src.slice(i, end);
-        if (/\/\*M?!|`|#(?![>#=-])/.test(body) || stackedWriteInSpan(body)) dialect = true;
+        if (/\/\*M?!|`|#(?![>#=-])/.test(body) || stackedWriteInSpan(src.slice(i + tag.length, close === -1 ? src.length : close))) dialect = true;
         out += FILL.repeat(end - i);
         i = end;
         continue;
@@ -110,6 +114,12 @@ export function scrubSql(sql) {
         // is on by default since PostgreSQL 9.1). Treating it as an escape everywhere let
         // SELECT '\'; DELETE FROM users; --' certify as one read statement (2026-08-28).
         if (src[j] === "\\" && c === "'" && eLiteral) { j += 2; continue; }
+        // In a standard string a backslash is a plain character to
+        // PostgreSQL, but an escape to an engine that reads backslash
+        // escapes (or to PostgreSQL with standard_conforming_strings off),
+        // where it moves the string's end: SELECT '\' AS a, ';DELETE FROM
+        // users;-- ' AS b runs a DELETE there. Another dialect's reading.
+        if (src[j] === "\\" && c === "'") dialect = true;
         j++;
       }
       if (!closed) unterminated = unterminated || `${c === "'" ? "string" : "quoted identifier"} literal`;
@@ -154,7 +164,7 @@ export const RISK_CATALOGUE = {
   "disable-trigger-or-constraint": { severity: "block", why: "disabling triggers or constraints removes the integrity checks the schema relies on" },
   "system-catalog-write": { severity: "block", why: "writing to pg_catalog / information_schema corrupts the database's own metadata" },
   "unread-statement": { severity: "block", why: "the text does not parse as PostgreSQL (a ? or :name placeholder does not, $1 does) or nests too deep to read, or the statement runs code this check cannot see (DO, CALL, EXECUTE)" },
-  "other-dialect": { severity: "block", why: "this check reads PostgreSQL, and another database runs part of this text differently (/*! or nested comments, -- with no space after it, # or a backtick)" },
+  "other-dialect": { severity: "block", why: "this check reads PostgreSQL, and another database runs part of this text differently (/*! or nested comments, -- with no space after it, # or a backtick, a backslash in a standard string, a second statement inside a dollar-quoted string)" },
   "server-access": { severity: "block", why: "the statement reaches past its tables: a server file, another session, the server's configuration, or SQL held in a string (a named system function, COPY with a file, LOAD, ALTER SYSTEM)" },
   "drop-column": { severity: "block", why: "DROP COLUMN destroys the data in that column" },
   "ddl": { severity: "warn", why: "schema change - review that a migration path exists" },
