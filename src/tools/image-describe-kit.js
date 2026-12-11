@@ -302,7 +302,7 @@ export const IMAGE_DESCRIBE_TOOLS = [
     fromInput: { question: "Is there a refrigerator in this kitchen?", imageUrl: `${SITE}/sample-kitchen.png` },
     modelBacked: true,
     description:
-      `Image understanding: ask one question about a photo or picture, or about up to ${MAX_IMAGES_PER_CALL} at once, and get an answer for each: what is in this photo, is there a dishwasher in this picture, what color is the door. Each result carries answer, confidence (high, medium or low, the model's own word) and a short reason; "${CANT_TELL}" is an answer when the picture does not show enough. For a yes or no question, overall combines the pictures, and closerLook: true asks a picture that shows the place but not clearly enough once more about an enlarged crop of its lower part (closerLook in its result says what that saw). model picks which image-reading model is asked first. Send imageUrl, imageUrls or image (base64); PNG, JPEG, WebP or GIF up to ${IMAGE_MAX_BYTES / 1048576} MB. It is told never to identify a person, and an answer it flags as naming one is withheld. ${PRICE} per image, quoted in the 402. An image that failed is named in its result; upto and credits payments cover only the images answered. ${SETTLE_FIRST_SENTENCE} Model-backed: answers can be wrong. To read printed text use image-ocr; to list a page's photos use page-images.`,
+      `Image understanding: ask one question about a photo or picture, or about up to ${MAX_IMAGES_PER_CALL} at once, and get an answer for each: what is in this photo, is there a dishwasher in this picture, what color is the door. Each result carries answer, confidence (high, medium or low, the model's own word) and a short reason; "${CANT_TELL}" is an answer when the picture does not show enough. For a yes or no question, overall combines the pictures. Send imageUrl, imageUrls or image (base64); PNG, JPEG, WebP or GIF up to ${IMAGE_MAX_BYTES / 1048576} MB. closerLook: true asks a picture that shows the place but not clearly enough once more about an enlarged crop of its lower part (closerLook in its result says what that saw); model picks which image-reading model is asked first. It is told never to identify a person, and an answer it flags as naming one is withheld. ${PRICE} per image, quoted in the 402. An image that failed is named in its result; upto and credits payments cover only the images answered. ${SETTLE_FIRST_SENTENCE} Model-backed: answers can be wrong. To read printed text use image-ocr; to list a page's photos use page-images.`,
     tags: ["vision", "image-understanding", "photo", "picture", "describe", "visual-question-answering", "image-analysis", "ai"],
     discovery: {
       bodyType: "json",
@@ -313,8 +313,8 @@ export const IMAGE_DESCRIBE_TOOLS = [
           imageUrl: { type: "string", description: "Public http(s) URL of one image (robots.txt honored)" },
           imageUrls: { type: "array", items: { type: "string" }, maxItems: MAX_IMAGES_PER_CALL, description: `Several image URLs, up to ${MAX_IMAGES_PER_CALL} images a call` },
           image: { type: "string", description: "One image inline: base64 or a data: URL" },
-          model: { type: "string", enum: [...VISION_MODELS], description: `The model asked first (default ${VISION_MODELS[0]}); the answer's model field names the one that answered` },
-          closerLook: { type: "boolean", description: "true: a picture answered can't tell while the place is in view is asked once more about an enlarged crop of its lower part, on the same model (default false)" },
+          model: { type: "string", enum: [...VISION_MODELS] },
+          closerLook: { type: "boolean" },
         },
         required: ["question"],
       },
