@@ -66,6 +66,7 @@ const OWN = {
   "html-frames": { body: { html: "<p>x</p>", times: [0] }, basis: { renders: 1 } },
   "image-describe": { body: { question: TEXT, imageUrls: ["https://a.example/1.png", "https://a.example/2.png"] }, basis: { images: 2 } },
   "site-crawl-large": { body: { url: "https://a.example", maxPages: 37 }, basis: { pages: 37 } },
+  "policy-finder": { body: { url: "https://a.example/", maxPages: 3 }, basis: { pages: 3 } },
   "room-types-batch": { body: { urls: ["https://a.example/rooms/1", "https://a.example/rooms/2", "https://a.example/rooms/3"], question: TEXT }, basis: { pages: 3 } },
   "v1-chat-metered": { body: { messages: [{ role: "user", content: TEXT }], max_tokens: 7 }, basis: { maxOutputTokens: 7 } },
   "v1-chat-metered-messages": { body: { messages: [{ role: "user", content: TEXT }], max_tokens: 7 }, basis: { maxOutputTokens: 7 } },
