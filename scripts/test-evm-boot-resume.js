@@ -20,6 +20,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bootPaidServer } from "./lib/paid-boot.js";
 import { waitUntil } from "./lib/wait-until.js";
+import { quietSlotHours, quietSlotEnv, slotDistanceMs } from "./lib/quiet-slot-hours.js";
+import { boardSlotHours } from "../src/board-refresh-slots.js";
 
 // The -pg suite names its database here (the pin above clears the variable).
 const PG = globalThis.__evmBootResumePg || null;
@@ -30,6 +32,25 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const dir = mkdtempSync(join(tmpdir(), "evm-boot-resume-"));
 const T0 = String(Date.now());
+// The boards' slot hours, placed away from this run's clock: a slot passing
+// between the two boots (a Base slot hour is 08:00 or 20:00 UTC) rebuilds the
+// board on purpose, so with the shipped hours this suite failed when it ran
+// in the seconds before one. Every check below holds at any hour.
+const SLOT_ENV = quietSlotEnv(Number(T0));
+{
+  const hours = quietSlotHours(Number(T0));
+  const env = { BOARD_SLOT_HOURS_TEST: SLOT_ENV, NODE_ENV: "test" };
+  ok(["base", "solana", "mpp"].every((b) => boardSlotHours(b, env).join() === hours[b].join()), `the server reads the test slot hours (${SLOT_ENV})`);
+  ok(slotDistanceMs(hours, Number(T0)) > 2 * 300_000, "no board slot falls within twice the suite's time bound of its start");
+  // At every second around each shipped slot hour, and every minute of a day,
+  // the hours picked stay three hours clear (the clock injected, not read).
+  const day = Date.UTC(2026, 11, 11);
+  const at = [];
+  for (const h of [0, 8, 9, 10, 20, 21, 22, 23]) for (let s = -120; s <= 120; s++) at.push(day + h * 3_600_000 + s * 1000);
+  for (let m = 0; m < 24 * 60; m++) at.push(day + m * 60_000);
+  const worst = Math.min(...at.map((t) => slotDistanceMs(quietSlotHours(t), t)));
+  ok(worst >= 3 * 3_600_000, `the test slot hours are at least 3 h from the clock at every instant checked (closest ${Math.round(worst / 60_000)} min)`);
+}
 // Chain heads the stub starts from (its HEAD0 table): the revenue ledger
 // starts a few thousand blocks below, so its first boot is short.
 const HEADS = { base: 40_000_000, arbitrum: 300_000_000, polygon: 70_000_000, monad: 40_000_000, celo: 40_000_000, avalanche: 60_000_000, sei: 160_000_000, optimism: 140_000_000, arc: 30_000_000, ink: 62_000_000, robinhood: 50_000_000 };
@@ -50,7 +71,7 @@ async function boot(n) {
     label: `evm-boot-${n}`,
     args: ["--import", "./scripts/lib/evm-rpc-stub-preload.mjs"],
     env: {
-      EVM_STUB_LOG: log, EVM_STUB_T0: T0, EVM_STUB_STEP: "50000",
+      EVM_STUB_LOG: log, EVM_STUB_T0: T0, EVM_STUB_STEP: "50000", BOARD_SLOT_HOURS_TEST: SLOT_ENV,
       ALCHEMY_API_KEY: "stubkey",
       ...(PG ? { STATE_DATABASE_URL: PG.url, STATE_DB_SCHEMA: PG.schema } : {}),
       REVENUE_WARMUP: "", REVENUE_LEDGER: "true", X402_INDEX_CRAWL: "", MPP_INDEX_CRAWL: "off",
