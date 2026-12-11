@@ -113,7 +113,7 @@ function chainCard(html, slug) {
   // an author to bump a number rather than check the pairing - and the pairing
   // is what matters: a JSON-LD question with no visible answer is the shape
   // Google penalises. The floor keeps a collapsed FAQ from passing as "equal".
-  const faqVisibleCount = (html.match(/<article data-style="padding:22px 0/g) || []).length;
+  const faqVisibleCount = (html.match(/<article class="ml-faq-row"/g) || []).length;
   const faqLdCount = (html.match(/"@type":"Question"/g) || []).length;
   ok(faqVisibleCount >= 4, `visible FAQ is populated (got ${faqVisibleCount})`);
   ok(faqLdCount === faqVisibleCount, `FAQPage JSON-LD matches the visible content 1:1 (${faqLdCount} vs ${faqVisibleCount})`);
