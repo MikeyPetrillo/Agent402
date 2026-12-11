@@ -116,7 +116,20 @@ const A = "0x" + "a".repeat(40), B = "0x" + "b".repeat(40), C = "0x" + "c".repea
   const wide = { key: "x402:0x" + "d".repeat(40) };
   for (const [i, payer] of [A, C, "0x" + "e".repeat(40)].entries()) st3.add({ ...e(70 + i, payer, t - 3000 - i, 0.001), seller: wide, payTo: "0x" + "d".repeat(40) });
   const s4 = st3.stats((k) => ({ key: k, name: k })).x402.h1;
-  ok(s4.topSellersByBuyers[0].key === wide.key && s4.topSellersByBuyers[0].buyers === 3 && s4.topSellersByCalls[0].key === many.key && s4.topSellersByCalls[0].buyers === 1, "store: top sellers by distinct buyers count each payer once per seller");
+  const wideRow = s4.topSellersByBuyers.find((r) => r.key === wide.key);
+  ok(wideRow?.buyers === 3 && s4.topSellersByCalls[0].key === many.key && s4.topSellersByCalls[0].buyers === 1, "store: a seller's payers count each payer once per seller");
+  ok(JSON.stringify(s4.topSellersByBuyers.map((r) => r.key)) === JSON.stringify([big.key, many.key, wide.key]), "store: the payers board is ordered by what the counted payers paid, never by the count alone");
+  // Snare 2.28.1 final (LOW): sixty minted payers at the floor, paid to a
+  // seller's own address, do not outrank a seller with ten real buyers; the
+  // count is still shown beside each row.
+  {
+    const st6 = makeStore({ now: () => t });
+    const S = { key: "x402:0x" + "5".repeat(40) }, H = { key: "x402:0x" + "4".repeat(40) };
+    for (let i = 0; i < 10; i++) st6.add({ ...e(500 + i, "0x" + String(i + 1).padStart(40, "a"), t - 1000 - i, 1), seller: H, payTo: "0x" + "4".repeat(40) });
+    for (let i = 0; i < 60; i++) st6.add({ ...e(600 + i, "0x" + String(i + 1).padStart(40, "c"), t - 1000 - i, 0.001), seller: S, payTo: "0x" + "5".repeat(40) });
+    const top = st6.stats((k) => ({ key: k })).x402.h1.topSellersByBuyers;
+    ok(top[0]?.key === H.key && top[0].buyers === 10 && top[1]?.key === S.key && top[1].buyers === 60, `store: sixty payers at the floor rank below ten real buyers, their count shown (${JSON.stringify(top.map((r) => [r.key.slice(7, 11), r.buyers]))})`);
+  }
   // Our own wallets are drawn and never a seller's buyer; a payer counts only
   // with at least BUYER_MIN_USD paid to that seller in the window.
   const ours = "0x" + "f".repeat(40);

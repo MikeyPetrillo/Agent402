@@ -4,9 +4,11 @@
 const HOUR = 3600_000, DAY = 24 * HOUR;
 const MAX_EVENTS = 30_000;
 
-// A payer counts toward a seller's distinct buyers ("By buyers") only with at
-// least this much paid to that seller in the window: fresh addresses are free
-// to mint, and a micro-payment each must not rank a seller.
+// A payer counts toward a seller's distinct payers only with at least this
+// much paid to that seller in the window. The count alone never ranks a
+// seller: fresh addresses are free to mint and a seller can pay its own
+// address from many of them, so the "By payers" board is ordered by what the
+// counted payers paid that seller, with the payer count shown beside it.
 export const BUYER_MIN_USD = 0.001;
 
 export function makeStore({ now = () => Date.now(), internalPayers = new Set() } = {}) {
@@ -97,13 +99,13 @@ export function makeStore({ now = () => Date.now(), internalPayers = new Set() }
     }
     let unique = 0;
     for (const [k, ts] of buyers) if (t - ts <= ms && (scope === "all" || k.startsWith(scope + ":"))) unique++;
-    const rows = [...bySeller.entries()].map(([k, v]) => [k, { ...v, buyers: buyerCounts.get(k) || 0 }]);
+    const rows = [...bySeller.entries()].map(([k, v]) => { const b = buyerCounts.get(k); return [k, { ...v, buyers: b?.n || 0, buyersUsd: b?.usd || 0 }]; });
     const pick = (cmp) => [...rows].sort(cmp).slice(0, 8).map(([k, v]) => ({ ...sellerInfo(k), payments: v.n, usd: +v.usd.toFixed(4), buyers: v.buyers }));
     return {
       payments: n, usd: +usd.toFixed(4), buyers: unique,
       topSellers: pick((a, b) => b[1].usd - a[1].usd || b[1].n - a[1].n),
       topSellersByCalls: pick((a, b) => b[1].n - a[1].n || b[1].usd - a[1].usd),
-      topSellersByBuyers: pick((a, b) => b[1].buyers - a[1].buyers || b[1].usd - a[1].usd),
+      topSellersByBuyers: pick((a, b) => b[1].buyersUsd - a[1].buyersUsd || b[1].buyers - a[1].buyers || b[1].usd - a[1].usd),
     };
   }
 
@@ -119,20 +121,22 @@ export function makeStore({ now = () => Date.now(), internalPayers = new Set() }
     recent: (limit = 5000) => events.slice(-limit),
     stats(sellerInfo) {
       const out = { startedAt, coverage24hSince: Math.max(startedAt - HOUR, now() - DAY) };
-      // Each seller's distinct buyers in the hour and the day, read in one
-      // pass: a payer counts with at least BUYER_MIN_USD paid to that seller
-      // in the window. Minutes older than a day are dropped as they are read.
+      // Each seller's distinct buyers in the hour and the day, and what they
+      // paid it, read in one pass: a payer counts with at least BUYER_MIN_USD
+      // paid to that seller in the window. Minutes older than a day are
+      // dropped as they are read.
       const t = now(), b1 = new Map(), b24 = new Map();
       const hourCut = Math.floor((t - HOUR) / 60_000), dayCut = Math.floor((t - DAY) / 60_000);
       for (const [k, sb] of sellerBuyers) {
-        let h = 0, d = 0;
+        let h = 0, d = 0, paidH = 0, paidD = 0;
         for (const paid of sb.values()) {
           while (paid.length && paid[0][0] < dayCut) paid.shift();
           let usdH = 0, usdD = 0;
           for (const [m, usd] of paid) { usdD += usd; if (m >= hourCut) usdH += usd; }
-          if (usdD >= BUYER_MIN_USD - 1e-12) { d++; if (usdH >= BUYER_MIN_USD - 1e-12) h++; }
+          if (usdD >= BUYER_MIN_USD - 1e-12) { d++; paidD += usdD; }
+          if (usdH >= BUYER_MIN_USD - 1e-12) { h++; paidH += usdH; }
         }
-        if (h) b1.set(k, h); if (d) b24.set(k, d);
+        if (h) b1.set(k, { n: h, usd: paidH }); if (d) b24.set(k, { n: d, usd: paidD });
       }
       for (const scope of ["all", "x402", "mpp"]) out[scope] = { perMinute: perMinute(scope), h1: window(scope, HOUR, sellerInfo, b1), h24: window(scope, DAY, sellerInfo, b24) };
       return out;
