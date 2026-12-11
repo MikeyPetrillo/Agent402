@@ -826,8 +826,8 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   (`src/upto-gas-sponsoring.js`, `scripts/test-upto-gas-sponsoring.js`). A payment asks for
   sponsorship when a sponsoring key's `info` carries any field of the signed approval (the 2612
   permit's from, asset, spender, amount, nonce, deadline and signature; or `signedTransaction`)
-  with a value other than null, and one whose signed field is not a string is refused uncharged
-  (`gas_sponsoring_malformed`: the facilitator coerces such a field); a copied route declaration
+  with a value other than null, and one whose signed field is not a string is refused before x402
+  verification, so nothing settles (`gas_sponsoring_malformed`: the facilitator coerces such a field); a copied route declaration
   asks for nothing. One that asks is refused before x402 verification, uncharged,
   unless it pays on the upto scheme, the key is declared now and the day reads open (no place taken
   there); after a verification that passed it holds one place of `X402_UPTO_GAS_SPONSOR_DAILY_MAX`
