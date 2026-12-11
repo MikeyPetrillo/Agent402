@@ -165,7 +165,7 @@ OpenCode, in `~/.config/opencode/opencode.json`:
 { "mcp": { "agent402": { "type": "local", "command": ["npx", "-y", "agent402-mcp@0.23.0"], "enabled": true } } }
 ```
 
-**3. Clone and host the whole thing** (all 500+ tools as an HTTP API + MCP, free mode, no payments; Node.js 24.15.0 or later, the `engines` field in `package.json`):
+**3. Clone and host the whole thing** (all 500+ tools as an HTTP API + MCP, free mode, no payments; Node.js 24.24.0 or later, the `engines` field in `package.json`):
 
 ```bash
 git clone https://github.com/MikeyPetrillo/Agent402 && cd Agent402

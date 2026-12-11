@@ -102,7 +102,8 @@ quote) and the server settle what the call used plus the per-request fixed part 
 served call used and settle that under the ceiling, through the same meter and
 the same rules: an unknown usage settles the ceiling, an amount under the
 facilitator's settle minimum settles the ceiling, and a ceiling the minimum
-reaches is not metered. A `batch-settlement` voucher meters the same way: the
+reaches is not metered. A route whose settled amount cannot be lower than its
+price (a fixed-price route with no meter) offers no `upto` accept. A `batch-settlement` voucher meters the same way: the
 channel is charged the metered amount, never more than the voucher signed.
 
 ## MPP sessions

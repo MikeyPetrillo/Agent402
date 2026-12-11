@@ -45,6 +45,7 @@ import {
 import { declarePaymentIdentifierExtension, PAYMENT_IDENTIFIER } from "@x402/extensions/payment-identifier";
 import { normalizePayerAddress, paymentSchemeOf } from "./payer.js";
 import { x402EvmOnly, RAILS, GATED_RAILS, railKey } from "./rails.js";
+import { isUnreadShareSlug } from "./tools/crawl-large-price.js";
 import { networkPriceFloors, applyNetworkFloor, networkFloorUsd, robinhoodRelayerMinPriceUsd, inkRelayerMinPriceUsd, ownRelayerMinPriceUsd } from "./network-floors.js";
 import { installFacilitatorDiagnostics, labelFacilitatorErrors } from "./facilitator-diagnostics.js";
 import { isAlreadyOnChainSettleError, recoverAlreadyOnChain } from "./settle-onchain-proof.js";
@@ -800,6 +801,56 @@ export function payToOverridesForItem(item, rails) {
 let liveRails = null;
 export function paymentRailsLive() { return liveRails ? liveRails() : null; }
 
+// Coinbase's x402 validator (POST /platform/v2/x402/validate, the check the
+// Bazaar listing runs, scripts/bazaar-validate.js) refuses a 402 whose
+// `accepts` list holds more than 16 items: "payment-required OpenAPI
+// validation failed: accepts: maximum number of items is 16". Every route's
+// list is held to it (capAccepts below; scripts/test-accepts-cap.js).
+export const MAX_ACCEPTS_PER_402 = 16;
+
+/**
+ * Whether a route's 402 offers the `upto` accept: only where the amount
+ * settled can be lower than the amount signed, so the ceiling buys the buyer
+ * something. That is a route priced per request (`quote` or `tierQuote`), a
+ * route that settles what its run spent (`chargesActualSpend`), a route whose
+ * partial answer charges only the share read (the unread-share list,
+ * src/tools/crawl-large-price.js), and a route whose handler names a lower
+ * metered amount on an upto payment (`uptoSettles`: the /v1 chat wires, and
+ * the media meter's routes while METERED_MEDIA is on, a function read per
+ * build). A fixed-price route settles its price on upto exactly as on exact,
+ * so its upto accept added nothing and is not offered.
+ */
+export function offersUpto(item) {
+  if (!item || typeof item !== "object") return false;
+  if (typeof item.quote === "function" || typeof item.tierQuote === "function") return true;
+  if (item.chargesActualSpend === true) return true;
+  if (isUnreadShareSlug(item.slug)) return true;
+  const settles = item.uptoSettles;
+  if (typeof settles === "function") { try { return settles() === true; } catch { return false; } }
+  return settles === true;
+}
+
+/** The plain accepts a list over the cap gives up first, in order (owner's
+ *  choice, 2026-12-11): OP Mainnet's plain exact accept, which no outside buyer
+ *  has used. Only when the list is still over the cap is the tail cut. */
+export const CAP_DROP_FIRST = Object.freeze([{ scheme: "exact", network: "eip155:10" }]);
+
+/** A route's accepts held to MAX_ACCEPTS_PER_402. A list over the cap first
+ *  loses the accepts named in CAP_DROP_FIRST (a plain exact accept only; a
+ *  Gateway batched accept, which carries extra.verifyingContract, is kept),
+ *  then its tail: every
+ *  optional accept is built LAST (the Gateway batched accepts, the channel,
+ *  CASHCAT), so a cut keeps every plain accept a stock client takes first. */
+export function capAccepts(list) {
+  let out = list;
+  for (const d of CAP_DROP_FIRST) {
+    if (out.length <= MAX_ACCEPTS_PER_402) break;
+    const i = out.findIndex((a) => a && a.scheme === d.scheme && a.network === d.network && !a.extra?.verifyingContract);
+    if (i >= 0) out = [...out.slice(0, i), ...out.slice(i + 1)];
+  }
+  return out.length > MAX_ACCEPTS_PER_402 ? out.slice(0, MAX_ACCEPTS_PER_402) : out;
+}
+
 export function acceptsForItem(item, rails) {
   const { evmCaip2, svmCaip2, stellarCaip2, avmCaip2, solanaWallet, stellarWallet, algorandWallet } = rails;
   const payToFor = (caip2) => payToForRoute(item.slug, caip2, rails);
@@ -916,11 +967,11 @@ export function acceptsForItem(item, rails) {
   // what makes the upgrade additive: an exact-only buyer sees the entry it
   // always saw, at the amount it always saw, and negotiates unchanged.
   //
-  // For a fixed-price tool the ceiling IS the price, so `upto` currently buys
-  // the buyer nothing here beyond the option. It exists so the wire is proven
-  // before anything is priced variably; metered pricing is a separate change on
-  // top of a scheme that already settles.
-  const uptoNets = Array.isArray(rails.uptoCaip2) ? rails.uptoCaip2 : [];
+  // Offered only where the settled amount can be lower than the signed one
+  // (offersUpto): on a fixed-price route the ceiling IS the price, so the
+  // accept bought nothing and only lengthened the list past the validator's
+  // cap (MAX_ACCEPTS_PER_402).
+  const uptoNets = Array.isArray(rails.uptoCaip2) && offersUpto(item) ? rails.uptoCaip2 : [];
   const upto = uptoNets
     .filter((caip2) => evmCaip2.includes(caip2) && (!allowed || allowed.has(caip2)))
     .map((caip2) => ({ scheme: "upto", payTo: payToFor(caip2), price: priceOf(caip2, { upto: true }), network: caip2 }));
@@ -967,7 +1018,7 @@ export function acceptsForItem(item, rails) {
   // x402EvmOnly (src/rails.js) is this same rule, read by the docs surfaces.
   // The batched accept is an EVM exact authorization with a longer window, so
   // it stays on these routes.
-  if (x402EvmOnly(item)) return uptoFirst ? [...upto, ...evm, ...batched] : [...evm, ...batched];
+  if (x402EvmOnly(item)) return capAccepts(uptoFirst ? [...upto, ...evm, ...batched] : [...evm, ...batched]);
   // x402 `batch-settlement` (src/batch-settlement.js, off unless
   // X402_BATCH_SETTLEMENT_NETWORKS lists a network the boot gate kept): a
   // channel accept on each kept network, at the same price, to the treasury
@@ -984,7 +1035,7 @@ export function acceptsForItem(item, rails) {
   // order below. Nothing is added or removed, and every other route's list
   // is the one this builder always made.
   const order = isRepeatUseSlug(item.slug) ? baseSolanaFirst : (list) => list;
-  return order([
+  return order(capAccepts([
     ...(uptoFirst ? [...upto, ...evm] : [...evm, ...upto]),
     ...(solanaWallet ? svmCaip2.map((caip2) => ({ scheme: "exact", payTo: payToFor(caip2), price: priceOf(caip2), network: caip2 })) : []),
     ...(stellarWallet ? stellarCaip2.map((caip2) => ({ scheme: "exact", payTo: payToFor(caip2), price: priceOf(caip2), network: caip2 })) : []),
@@ -999,7 +1050,7 @@ export function acceptsForItem(item, rails) {
     // run's first-accept read keep the USDG accept. Priced from that accept's
     // own price on 4663; flat routes to the treasury only.
     ...cashcatAcceptsFor(item, evmCaip2, allowed, payToFor, priceOf, rails),
-  ]);
+  ]));
 }
 
 /** The CASHCAT accept for a route, as a list (empty while it is off or the

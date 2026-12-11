@@ -4,7 +4,7 @@
   "type": "module",
   "description": "The Lightning wallet service: holds the receive wallet's seed and SDK; reached by the main server over private networking with signed requests.",
   "license": "AGPL-3.0-or-later",
-  "engines": { "node": ">=24.22.3" },
+  "engines": { "node": ">=24.24.0" },
   "scripts": {
     "start": "node server.js",
     "test": "node test.js"

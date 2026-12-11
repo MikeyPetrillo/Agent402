@@ -12716,6 +12716,19 @@ function* sellerListingFieldsSteps(tools, bazaarRows) {
 // published on the response so the bound is never mistaken for the catalogue.
 export const SELLER_TOOLS_CAP = 500;
 
+// A detail row's own text fields, as sellerDetail serves them: the input of
+// its listing screen, shared with the store-time prewarm (prewarmSellerServe),
+// which reads them without building the whole detail.
+function detailRowText(t) {
+  return {
+    method: t.method || null,
+    route: t.route || null,
+    slug: t.slug || null,
+    name: t.name || null,
+    description: t.description || null,
+    tags: Array.isArray(t.tags) && t.tags.length ? t.tags : undefined,
+  };
+}
 export function sellerDetail(originOrHost) {
   // One matcher for every lookup (findSellerKey): an exact key, or a host. A
   // path seller is found by its prefixed URL.
@@ -12843,11 +12856,7 @@ export function sellerDetail(originOrHost) {
       toolsTruncated: (v.tools || []).length > SELLER_TOOLS_CAP,
       toolsCap: SELLER_TOOLS_CAP,
       tools: (v.tools || []).slice(0, SELLER_TOOLS_CAP).map((t) => ({
-        method: t.method || null,
-        route: t.route || null,
-        slug: t.slug || null,
-        name: t.name || null,
-        // The seller's OWN published text, echoed back. Omitted until
+        // The seller's OWN published text, echoed back (detailRowText). Omitted until
         // 2026-09-18, which made this view useless for the one thing a seller
         // uses it for: checking whether the description and tags they just
         // deployed reached our index. Measured that day - a seller deployed
@@ -12856,8 +12865,7 @@ export function sellerDetail(originOrHost) {
         // description ranked their route first on /api/route). We told them to
         // improve metadata and then showed them a surface that could not
         // confirm it landed. Nothing here is secret: it is their document.
-        description: t.description || null,
-        tags: Array.isArray(t.tags) && t.tags.length ? t.tags : undefined,
+        ...detailRowText(t),
         // A price is served only as a figure we parsed, as on /api/index/tools
         // and /api/route: a stored sentence reads null here too.
         price: servedListingPrice(t.price ?? null),
@@ -12976,15 +12984,26 @@ async function prewarmSellerServe(origin) {
   if (!Array.isArray(tools)) return;
   let t0 = performance.now();
   const tick = async () => { if (performance.now() - t0 >= SERVE_PREWARM_SLICE_MS) { await nextTurn(); t0 = performance.now(); } };
-  // The projection the lookup screens (its served text per row), read in
-  // slices of the stored rows.
-  const d = sellerDetail(origin);
-  await tick();
-  if (!Array.isArray(d?.tools) || cache.get(origin) !== entry) return;
-  const raw = new Map(tools.map((t) => [`${t?.method || ""} ${t?.route || ""}`, t]));
-  for (const t of d.tools) {
+  // The text the lookup screens (detailRowText of the rows sellerDetail
+  // serves, the first SELLER_TOOLS_CAP), each read against the crawled row
+  // the lookup pairs it with (the last stored row of its method and route).
+  // Never the whole sellerDetail in one turn: its seller-wide fields walk
+  // every stored row, and on a large seller that one call held the loop for
+  // the whole walk.
+  const raw = new Map();
+  for (let i = 0; i < tools.length; i++) {
+    const t = tools[i];
+    raw.set(`${t?.method || ""} ${t?.route || ""}`, t);
+    if ((i & 255) === 255) { await tick(); if (cache.get(origin) !== entry) return; }
+  }
+  const served = Math.min(tools.length, SELLER_TOOLS_CAP);
+  for (let i = 0; i < served; i++) {
     if (cache.get(origin) !== entry) return; // stored again: that store queued its own pass
-    if (t && typeof t === "object") detailListingScreen(t, raw.get(`${t.method || ""} ${t.route || ""}`), { keep: false });
+    const t = tools[i];
+    if (t && typeof t === "object") {
+      const row = detailRowText(t);
+      detailListingScreen(row, raw.get(`${row.method || ""} ${row.route || ""}`), { keep: false });
+    }
     await tick();
   }
   // The rest of the lookup's screens (the seller's name, its payees), each

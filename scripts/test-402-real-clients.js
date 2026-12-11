@@ -11,12 +11,14 @@
 //
 //   aiohttp    (Python) caps one header line at 8,190 bytes. At its own
 //              User-Agent it gets the compact PAYMENT-REQUIRED header
-//              (src/payment-required-compact.js); with another User-Agent it
-//              reads the 402 when it sends X-Payment-Compact: 1. Without the
-//              flag it reads a route's default 402 exactly when every header
-//              line, measured as `name: value`, is 8,190 bytes or less: the
-//              suite predicts the outcome per route from that measure, so
-//              the measure the guards use is checked against the real parser.
+//              (src/payment-required-compact.js) wherever the full one is
+//              7,500 bytes or more; with another User-Agent it reads the 402
+//              when it sends X-Payment-Compact: 1. Without the flag it reads
+//              a route's default 402 when every header line, measured as
+//              `name: value`, is 8,190 bytes or less: the suite predicts the
+//              outcome per route from that measure, and reads synthetic 402s
+//              a byte either side of it on aiohttp's stricter parser, so the
+//              measure the guards use is checked against the real parser.
 //   httpx      (Python, httpcore over h11, which holds a head to 100 KB).
 //   requests   (Python, http.client).
 //   undici     (Node's own fetch) holds a response head to 16 KB.
@@ -47,7 +49,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ownStoreEnv } from "./lib/own-stores.js";
-import { AIOHTTP_DEFAULT_LINE_BYTES, COMPACT_REQUEST_HEADER, FULL_OFFER_IN } from "../src/payment-required-compact.js";
+import { AIOHTTP_DEFAULT_LINE_BYTES, COMPACT_HEADER_MAX_BYTES, COMPACT_REQUEST_HEADER, FULL_OFFER_IN } from "../src/payment-required-compact.js";
 import { waitUntil } from "./lib/wait-until.js";
 
 const IN_CI = Boolean(process.env.CI);
@@ -194,7 +196,7 @@ const runChild = (cmd, args, env = process.env) => new Promise((resolve) => {
   child.on("close", (code) => resolve({ code, out, err }));
 });
 /** Run one client over `reqs`; { version, results[] } or { missing }. */
-async function runClient(kind, reqs) {
+async function runClient(kind, reqs, env = process.env) {
   const file = join(work, `reqs-${kind}-${Math.random().toString(36).slice(2)}.json`);
   writeFileSync(file, JSON.stringify(reqs));
   if (kind === "undici") {
@@ -208,7 +210,7 @@ async function runClient(kind, reqs) {
     }
     return { version: `node ${process.version} (head limit ${maxHeaderSize})`, results };
   }
-  const r = kind === "go" ? await runChild(GO, ["run", goFile, file], goEnv) : await runChild(PYTHON, ["-I", pyFile, kind, file]);
+  const r = kind === "go" ? await runChild(GO, ["run", goFile, file], goEnv) : await runChild(PYTHON, ["-I", pyFile, kind, file], env);
   const last = r.out.trim().split("\n").pop() || "";
   let j = null; try { j = JSON.parse(last); } catch { /* not JSON */ }
   if (j?.results) return j;
@@ -216,8 +218,8 @@ async function runClient(kind, reqs) {
 }
 const missing = [];
 /** Each client's run, or null (noted) when the client is not installed. */
-async function clientRun(kind, reqs) {
-  const r = await runClient(kind, reqs);
+async function clientRun(kind, reqs, env) {
+  const r = await runClient(kind, reqs, env);
   if (r.missing) { missing.push(`${kind} (${r.missing})`); return null; }
   return r;
 }
@@ -332,12 +334,15 @@ for (const kind of ["httpx", "requests", "undici", "go"]) {
 // ---------------------------------------------------------------------------
 // aiohttp: its own User-Agent, the flag, and the line measure
 // ---------------------------------------------------------------------------
-/** A header a line-capped client got: the full one when that fits, else the
- *  compact one (Base exact first, resource and Bazaar extension untouched). */
+/** A header a line-capped client got: the full one when it is under the
+ *  compact ceiling (COMPACT_HEADER_MAX_BYTES, the server's own rule, which sits
+ *  below the line limit), else the compact one (Base exact first, resource and
+ *  Bazaar extension untouched). Either way its line fits the limit. */
+const compactServed = (full) => Buffer.byteLength(full, "utf8") >= COMPACT_HEADER_MAX_BYTES;
 function compactOk(got, full) {
   if (typeof got !== "string") return false;
   if (lineBytes("PAYMENT-REQUIRED", got) > AIOHTTP_DEFAULT_LINE_BYTES) return false;
-  if (lineBytes("PAYMENT-REQUIRED", full) <= AIOHTTP_DEFAULT_LINE_BYTES) return got === full;
+  if (!compactServed(full)) return got === full;
   const c = dec(got), f = dec(full);
   return c.compact?.fullOfferIn === FULL_OFFER_IN && c.accepts?.[0]?.network === "eip155:8453" && c.accepts[0].scheme === "exact"
     && JSON.stringify(c.resource) === JSON.stringify(f.resource) && JSON.stringify(c.extensions?.bazaar) === JSON.stringify(f.extensions?.bazaar);
@@ -357,7 +362,11 @@ function compactOk(got, full) {
       return fits ? !(r.status === 402 && r.pr === e.pr) : !(r.err && /8190/.test(r.err));
     });
     ok(wrong.length === 0, `aiohttp with another User-Agent and no flag reads a 402 exactly when every \`name: value\` line is ${AIOHTTP_DEFAULT_LINE_BYTES} bytes or less (${chosen.filter((e) => e.longest > AIOHTTP_DEFAULT_LINE_BYTES).length} of ${chosen.length} over)${wrong.length ? `: ${wrong.slice(0, 2).map(({ r, e }) => `${e.slug} line ${e.longest}: ${r.err || r.status}`).join("; ")}` : ""}`);
-    ok(chosen.some((e) => e.longest <= AIOHTTP_DEFAULT_LINE_BYTES) && chosen.some((e) => e.longest > AIOHTTP_DEFAULT_LINE_BYTES), "control: the routes read include one whose header fits the line limit and one whose header does not");
+    // Both branches of compactOk are read on real routes. The line measure's
+    // other side (a line over the limit is refused) is read on the synthetic
+    // 402s below, at the exact boundary, so it holds whatever the catalog's
+    // largest line measures (the 16-accept cap can hold every route under it).
+    ok(chosen.some((e) => compactServed(e.pr)) && chosen.some((e) => !compactServed(e.pr)), `control: the routes read include one aiohttp gets the compact header on (full header ${COMPACT_HEADER_MAX_BYTES} bytes or more) and one it gets the full header on`);
   }
 }
 
@@ -378,6 +387,15 @@ function synthetic402(totalHead) {
   return { pairs, head: headBytes(pairs) };
 }
 const synthAt = { ceiling: synthetic402(MAX_TOTAL_HEADER_BYTES), over: synthetic402(MAX_TOTAL_HEADER_BYTES + 500) };
+// A 402 whose PAYMENT-REQUIRED line, measured as `name: value`, is exactly the
+// aiohttp line limit, and one a byte over: the line measure read on both sides.
+// aiohttp has two parsers: its C parser caps a field VALUE at 8190 bytes, its
+// pure-Python one (no wheel for the platform, or AIOHTTP_NO_EXTENSIONS) caps
+// the whole `name: value` line there. The measure is the stricter one, so the
+// boundary is read on the pure-Python parser, and the C parser must read
+// everything that one reads.
+const lineAt = (n) => ({ pairs: [["Content-Type", "application/json"], ["PAYMENT-REQUIRED", "L".repeat(n - "PAYMENT-REQUIRED: ".length)], ["Content-Length", "2"], ["Connection", "close"]] });
+Object.assign(synthAt, { lineAt: lineAt(AIOHTTP_DEFAULT_LINE_BYTES), lineOver: lineAt(AIOHTTP_DEFAULT_LINE_BYTES + 1) });
 ok(synthAt.ceiling.head === MAX_TOTAL_HEADER_BYTES && synthAt.over.head === MAX_TOTAL_HEADER_BYTES + 500, `the synthetic heads measure ${synthAt.ceiling.head} and ${synthAt.over.head} bytes by test-challenge-size's count`);
 synth = createServer((sock) => {
   let buf = "";
@@ -387,7 +405,7 @@ synth = createServer((sock) => {
     if (end < 0) return;
     const line = buf.slice(0, buf.indexOf("\r\n"));
     buf = "";
-    const which = /\/over\b/.test(line) ? synthAt.over : synthAt.ceiling;
+    const which = /\/line-over\b/.test(line) ? synthAt.lineOver : /\/line-at\b/.test(line) ? synthAt.lineAt : /\/over\b/.test(line) ? synthAt.over : synthAt.ceiling;
     sock.write(`HTTP/1.1 402 Payment Required\r\n${which.pairs.map(([k, v]) => `${k}: ${v}\r\n`).join("")}\r\n{}`);
     sock.end();
   });
@@ -402,6 +420,19 @@ for (const kind of ["httpx", "requests", "undici", "go"]) {
   const [atCeiling, overCeiling] = run.results;
   ok(atCeiling.status === 402 && atCeiling.pr === synthPR, `${kind} reads a 402 whose head is at the ${MAX_TOTAL_HEADER_BYTES}-byte ceiling${atCeiling.err ? ` (${atCeiling.err})` : ""}`);
   if (kind === "undici") ok(!overCeiling.status && !!overCeiling.err, `control: ${kind} refuses a head ${synthAt.over.head - MAX_TOTAL_HEADER_BYTES} bytes over the ceiling (the synthetic sits where its 16 KB limit bites)${overCeiling.err ? ` (${overCeiling.err.slice(0, 80)})` : ` (got ${overCeiling.status})`}`);
+}
+
+{
+  const lineReqs = ["line-at", "line-over"].map((p) => ({ method: "GET", url: `${S}/${p}`, headers: { "User-Agent": CUSTOM_UA }, body: null }));
+  const atPR = synthAt.lineAt.pairs.find(([k]) => k === "PAYMENT-REQUIRED")[1];
+  const py = await clientRun("aiohttp", lineReqs, { ...process.env, AIOHTTP_NO_EXTENSIONS: "1" });
+  if (py) {
+    const [at, overLine] = py.results;
+    ok(at.status === 402 && at.pr === atPR, `aiohttp's pure-Python parser, another User-Agent, reads a 402 whose PAYMENT-REQUIRED line is exactly ${AIOHTTP_DEFAULT_LINE_BYTES} bytes${at.err ? ` (${at.err})` : ""}`);
+    ok(!overLine.status && !!overLine.err && /8190/.test(overLine.err), `control: aiohttp's pure-Python parser, another User-Agent, refuses a 402 whose PAYMENT-REQUIRED line is ${AIOHTTP_DEFAULT_LINE_BYTES + 1} bytes (the line measure bites a byte over)${overLine.err ? ` (${overLine.err.slice(0, 80)})` : ` (got ${overLine.status})`}`);
+  }
+  const c = await clientRun("aiohttp", lineReqs.slice(0, 1));
+  if (c) ok(c.results[0].status === 402 && c.results[0].pr === atPR, `aiohttp's default parser reads the same ${AIOHTTP_DEFAULT_LINE_BYTES}-byte line (the measure is the stricter parser's)${c.results[0].err ? ` (${c.results[0].err})` : ""}`);
 }
 
 // ---------------------------------------------------------------------------

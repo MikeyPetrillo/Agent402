@@ -434,6 +434,25 @@ const digest = (r) => createHash("sha256").update(JSON.stringify([r.total, r.mat
     const unclocked = (sn) => ({ ...sn, asOf: 0, sellers: sn.sellers.map((s) => (s.local ? { ...s, fetchedAt: 0 } : s)) });
     ok(isDeepStrictEqual(unclocked(snap), unclocked(x.indexSnapshot(routeCtx))), "the sliced and one-turn listings are the same");
   }
+  {
+    // A store queues the seller's detail prewarm (src/x402-index.js,
+    // prewarmSellerServe): its pass over the 30000 rows runs in slices, and
+    // never builds the whole detail (whose seller-wide fields walk every row)
+    // in one turn. A re-crawled copy is stored, then the entry put back.
+    await x.servePrewarmIdle();
+    let worst = 0, last = performance.now(), lastOurs = oursMs();
+    const iv = setInterval(() => { const t = performance.now(), c = oursMs(); worst = Math.max(worst, Math.min(t - last, c - lastOurs)); last = t; lastOurs = c; }, 1);
+    cache.set(BIG, { ...v });
+    await x.servePrewarmIdle();
+    clearInterval(iv);
+    cache.set(BIG, v);
+    await drained();
+    await x.servePrewarmIdle();
+    ok(worst < GAP_MS, `the store-time detail prewarm of the ${N}-tool seller never held the loop past ${GAP_MS} ms (worst ${Math.round(worst)} ms)`);
+    const idx = indexSource();
+    const pass = idx.slice(idx.indexOf("async function prewarmSellerServe("), idx.indexOf("export function servePrewarmIdle("));
+    ok(pass.length > 0 && !/sellerDetail\(/.test(pass) && /detailRowText\(t\)/.test(pass) && /detailRowText\(t\)/.test(idx.slice(idx.indexOf("export function sellerDetail("))), "...and reads each served row's text (detailRowText, as sellerDetail serves it), never the whole detail in one call");
+  }
   // Rows read per step of a builder, counted by the walks themselves: the big
   // seller's 66k rows in one step is the one-turn row build this replaced.
   const maxRowsPerStep = (gen) => {

@@ -42,7 +42,12 @@ const RETIREMENT_KEY = /(["'`])[^"'`\n]+\1:\s*\{\s*until:/g;
 // An air-quality pollutant code ("o3" is ozone) is a contract value, not a
 // model id: a quoted value under a `pollutant` key is not read.
 const POLLUTANT_VALUE = /\bpollutant:\s*(["'`])[^"'`\n]+\1/g;
-const text = new Map(files.map((f) => [f, readFileSync(f, "utf8").replace(RETIREMENT_KEY, "").replace(POLLUTANT_VALUE, "")]));
+// The same codes as an air-quality form field's `key`, or as a quoted list made
+// only of pollutant codes (src/free-tool-pages.js's AQI calculator), are not read.
+const POLLUTANT_CODES = ["pm25", "pm10", "o3", "co", "so2", "no2", "nh3", "pb"];
+const POLLUTANT_KEY = new RegExp(`\\bkey:\\s*(["'\`])(?:${POLLUTANT_CODES.join("|")})\\1`, "g");
+const POLLUTANT_LIST = new RegExp(`\\[\\s*(?:(["'\`])(?:${POLLUTANT_CODES.join("|")})\\1\\s*,?\\s*)+\\]`, "g");
+const text = new Map(files.map((f) => [f, readFileSync(f, "utf8").replace(RETIREMENT_KEY, "").replace(POLLUTANT_VALUE, "").replace(POLLUTANT_KEY, "").replace(POLLUTANT_LIST, "")]));
 const NOW_OVERRIDE = process.env.MODEL_RETIREMENTS_NOW;
 const now = NOW_OVERRIDE ? Date.parse(NOW_OVERRIDE) : Date.now();
 if (!Number.isFinite(now)) { console.log(`FAIL MODEL_RETIREMENTS_NOW is not a date: ${NOW_OVERRIDE}`); process.exit(1); }

@@ -69,6 +69,7 @@
 //     shared store after everything else passes; a store that does not answer
 //     leaves the request unverified.
 import { createHash, createPublicKey, verify as cryptoVerify } from "node:crypto";
+import { publicKeyFromOutsidePem } from "./caller-pem-key.js";
 import { safeFetch } from "./tools/fetch-guard.js";
 import { noteWebBotAuth } from "./posthog-observability.js";
 import { shared } from "./shared-limits.js";
@@ -349,7 +350,7 @@ export function tapKeyFromListing(text, keyid, now = Date.now()) {
     try {
       const pem = Buffer.from(String(k.publicKey || ""), "base64").toString("utf8");
       if (pem.length > 1024 || !pem.includes("PUBLIC KEY")) continue;
-      const key = createPublicKey(pem);
+      const key = publicKeyFromOutsidePem(pem);
       const jwk = key.export({ format: "jwk" });
       if (jwk.kty !== "OKP" || jwk.crv !== "Ed25519" || ed25519Thumbprint(jwk.x) !== keyid) continue;
       const directoryOrigin = typeof k.directory?.directoryOrigin === "string" ? k.directory.directoryOrigin : null;

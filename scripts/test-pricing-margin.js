@@ -661,9 +661,11 @@ console.log("\n# cost floor rule: worst case plus a settlement, within the margi
   // no answer, served by the tier's default model, which fits the full caps.
   {
     const nano = TIERS["v1-chat-nano"];
-    const { RETIRING_MODELS, marginBudgetUsd, FIT_SUBSTITUTION_REASON } = await import("../src/tools/llm-gateway-kit.js");
+    const { RETIRING_MODELS, marginBudgetUsd, FIT_SUBSTITUTION_REASON, retirementPending } = await import("../src/tools/llm-gateway-kit.js");
     ok(nano.feeInMargin === true && Math.abs(marginBudgetUsd(nano) - (nano.price * MARGIN - fee)) < 1e-12, "v1-chat-nano: the clamp's budget is the margin share less one settlement");
-    const keptOn = Object.entries(RETIRING_MODELS).filter(([, v]) => (v.keepOn || []).includes("v1-chat-nano")).map(([k]) => k);
+    // A retiring id kept on this tier is served as itself only until its date;
+    // past it, the retirement swap (its own suite) serves it, not the fit swap.
+    const keptOn = Object.entries(RETIRING_MODELS).filter(([, v]) => (v.keepOn || []).includes("v1-chat-nano") && retirementPending(v)).map(([k]) => k);
     const models = [...new Set([...nano.prefixes.filter((p) => !p.endsWith("/")), ...nano.fallbacks, nano.defaultModel, ...keptOn])];
     const bodies = { plain: "the quick brown fox. ".repeat(Math.floor(nano.maxInputChars / 21)), dense: denseText(nano.maxInputChars) };
     let served = 0, swapped = 0, worstServed = 0;

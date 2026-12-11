@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (47 scripts, one process each)
+# @step 1: Offline suites (48 scripts, one process each)
 # Native MPP on /mcp (stock MCP SDK client + mppx McpClient pays a wallet-only tool via the real gates; stub facilitator; -32042 wire; RFC 9457 problem on tamper - offline)
 t node scripts/test-mcp-mpp.js
 # A binary tool answer through a real MCP tools/call on both result paths
@@ -61,6 +61,8 @@ t node scripts/test-mpp-sessions-server.js
 t node scripts/test-challenge-size-sessions.js
 # Every paid route's unpaid 402 with every rail and payment switch on (the three Lightning wires, card, sessions, signed offers, Gateway, upto) fits a Node client's 16,384-byte header read, measured on the wire with production's own bytes and a margin counted in; Node's fetch reads the largest one and the connector's loopback reads past the limit (boots a paid server - offline)
 t node scripts/test-402-header-budget.js
+# Every route's 402 holds at most 16 accepts (the x402 validator's cap) on production's rails and on the widest rail set, and upto is offered only where the settled amount can be lower than the signed one (boots a paid server - offline)
+t node scripts/test-accepts-cap.js
 t node scripts/test-402-proxy-buffers.js
 # Naming Gateway batched networks past arc and base, with every rail on: no offer leaves any route, every other accept is unchanged, every 402 stays in budget (boots two paid servers - offline)
 t node scripts/test-gateway-extra-networks-402.js

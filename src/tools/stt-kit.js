@@ -940,6 +940,8 @@ export const STT_TOOLS_BASE = [
     route: "POST /api/transcribe",
     name: "Speech-to-text",
     slug: "transcribe", aliases: ["speech-to-text", "stt", "transcription"],
+    // The media meter names the served call's amount on an upto payment while METERED_MEDIA is on: the 402 offers upto then (src/payments.js offersUpto).
+    uptoSettles: mediaMeterEnabled,
     category: "ai",
     price: "$0.020",
     description:
@@ -975,6 +977,8 @@ export const STT_TOOLS_BASE = [
     route: "POST /api/transcribe-pro",
     name: "Speech-to-text (Pro)",
     slug: "transcribe-pro",
+    // The media meter names the served call's amount on an upto payment while METERED_MEDIA is on: the 402 offers upto then (src/payments.js offersUpto).
+    uptoSettles: mediaMeterEnabled,
     category: "ai",
     price: "$0.100",
     description:
@@ -1010,6 +1014,8 @@ export const STT_TOOLS_BASE = [
     route: "POST /v1/audio/transcriptions",
     name: "Transcribe (OpenAI-compatible)",
     slug: "v1-audio-transcriptions",
+    // The media meter names the served call's amount on an upto payment while METERED_MEDIA is on: the 402 offers upto then (src/payments.js offersUpto).
+    uptoSettles: mediaMeterEnabled,
     category: "ai",
     price: "$0.020",
     description:
@@ -1027,6 +1033,8 @@ export const STT_TOOLS_BASE = [
     route: "POST /v1/pro/audio/transcriptions",
     name: "Speech-to-text, long audio (OpenAI transcription wire)",
     slug: "v1-audio-transcriptions-pro",
+    // The media meter names the served call's amount on an upto payment while METERED_MEDIA is on: the 402 offers upto then (src/payments.js offersUpto).
+    uptoSettles: mediaMeterEnabled,
     category: "ai",
     price: "$0.100",
     description:
@@ -1048,6 +1056,8 @@ export const STT_LONG_TOOL = {
   route: "POST /api/transcribe-long",
   name: "Speech-to-text (long recordings)",
   slug: "transcribe-long",
+  // The media meter names the served call's amount on an upto payment while METERED_MEDIA is on: the 402 offers upto then (src/payments.js offersUpto).
+  uptoSettles: mediaMeterEnabled,
   category: "ai",
   price: "$0.200",
   description:

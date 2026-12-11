@@ -581,6 +581,8 @@ export const TTS_TOOLS = [
     route: "POST /api/tts-lite",
     name: "Text-to-speech (lite)",
     slug: "tts-lite",
+    // The media meter names the served call's amount on an upto payment while METERED_MEDIA is on: the 402 offers upto then (src/payments.js offersUpto).
+    uptoSettles: mediaMeterEnabled,
     aliases: ["cheap-tts", "tts-cheap", "speech-lite"],
     category: "ai",
     price: TTS_LITE_PRICE,

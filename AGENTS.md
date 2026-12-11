@@ -13,8 +13,8 @@ mounted only with `STRIPE_SECRET_KEY`), and all x402 / MPP facilitators and rela
 are optional and no-op when their env vars are unset. `mcp/`, `tollbooth/`, and `client/` are separate npm packages
 (clients/SDKs), not backing services.
 
-- **Node version.** The repo requires `node >=24.15.0` on the Node 24 LTS line
-  (`jsdom` and others enforce it via EBADENGINE warnings; `.nvmrc` names 24, and CI
+- **Node version.** The repo requires `node >=24.24.0` on the Node 24 LTS line
+  (`jsdom` and others enforce it via EBADENGINE warnings; `.nvmrc` names the exact 24.x patch the images run, and CI
   and every Docker image run Node 24). If a command picks up an older Node (an
   `/exec-daemon/node` shim, or a login shell's default) and you hit engine/jsdom
   errors, install Node 24 with nvm (`nvm install 24`) and prepend its bin:

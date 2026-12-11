@@ -396,6 +396,8 @@ export const LLM_GEMINI_TOOLS = Object.entries(GEMINI_PATH_BY_TIER).map(([tierSl
     route: `POST ${path}`,
     name: `generateContent-format chat (${TIER_LABEL[tierSlug]} tier, Gemini wire format)`,
     slug: `${tierSlug}-gemini`,
+    // The handler carries the upstream cost (setMeterSentinel), so an upto payment settles the metered amount: the 402 offers upto (src/payments.js offersUpto).
+    uptoSettles: true,
     category: "llm",
     price: tier.metered ? `$${tier.price.toFixed(3)}` : `$${tier.price.toFixed(3)}`,
     ...(tier.metered ? { quote: (body) => meteredGeminiQuoteUsd(body).usd, fromInput: { contents: [{ role: "user", parts: [{ text: "hi" }] }], generationConfig: { maxOutputTokens: 1 } } } : {}),

@@ -4,7 +4,7 @@
 // the order the builder always made, and nothing is added or removed. Every
 // other route's list is unchanged (the control).
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { acceptsForItem } from "../src/payments.js";
+import { acceptsForItem, offersUpto } from "../src/payments.js";
 import { REPEAT_USE_SLUGS, baseSolanaFirst, isRepeatUseSlug } from "../src/repeat-use-tools.js";
 
 let pass = 0, fail = 0;
@@ -21,13 +21,17 @@ const rails = {
 const key = (a) => `${a.scheme}|${a.network}|${a.extra?.name || ""}`;
 const item = (slug) => ({ slug, price: "$0.001", category: "crypto" });
 
-// Control: a route off the list keeps the builder's order (EVM exact, upto, then Solana).
+// Control: a route off the list keeps the builder's order (EVM exact, then Solana).
 const control = acceptsForItem(item("hash"), rails).map(key);
 ok(control[0] === `exact|${BASE}|` && control.indexOf(`exact|${SOL}|`) > control.indexOf(`exact|${POLY}|`), "control: a route off the list keeps Base, the other EVM chains, then Solana");
 ok(!isRepeatUseSlug("hash"), "control: hash is not a repeat-use tool");
 
 for (const slug of REPEAT_USE_SLUGS) {
   const got = acceptsForItem(item(slug), rails).map(key);
+  // The same builder for a route off the list that offers upto exactly when
+  // this one does (src/payments.js offersUpto: onchain-sql charges an unread
+  // share less, so it keeps upto; a fixed-price route does not).
+  const control = acceptsForItem({ ...item("hash"), uptoSettles: offersUpto(item(slug)) }, rails).map(key);
   ok(got[0] === `exact|${BASE}|` && got[1] === `exact|${SOL}|`, `${slug}: Base first, Solana second (${got.slice(0, 3).join(", ")})`);
   ok(JSON.stringify([...got].sort()) === JSON.stringify([...control].sort()), `${slug}: the same accepts as any other route, none added or removed (${got.length})`);
   const rest = got.slice(2), want = control.filter((k) => k !== `exact|${BASE}|` && k !== `exact|${SOL}|`);

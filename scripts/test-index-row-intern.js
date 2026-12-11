@@ -6,7 +6,8 @@
 //     INDEX_ROW_INTERN=off gives (two module copies, one per setting);
 //   - the heap the rows take is smaller: large production-shaped sellers
 //     stored with the sharing take at least a tenth less than without
-//     (measured in a child per setting, after full collections);
+//     (measured in a child per setting, after full collections, with the
+//     sharing settled and the route index over the rows finished in both);
 //   - a frozen row, a non-plain object and a row whose field cannot be read
 //     are left as they are; the sharing runs after the store, in slices.
 // Offline.
@@ -46,6 +47,13 @@ if (process.env.ROW_INTERN_CHILD === "1") {
   const base = used();
   for (const [o, text] of docs) idx._cacheForTests().set(o, JSON.parse(text));
   await idx._internSettledForTests();
+  // Both settings are read in the same state: the route index drain runs
+  // beside the sharing, so at the moment the sharing settles a share of the
+  // rows is indexed with it on (how much is the runner's speed) and none with
+  // it off. The index is finished here, in this turn, before any later pass.
+  idx.warmRouteIndex();
+  const st = idx._routeIndexStatsForTest();
+  if (st.pending || st.partial || st.indexedTools !== 30000) throw new Error(`route index not settled: ${JSON.stringify(st)}`);
   const bytes = used() - base;
   // The store-time listing pass (servePrewarmIdle) runs after the sharing
   // and keeps no row's original strings: the saving holds once it is done.

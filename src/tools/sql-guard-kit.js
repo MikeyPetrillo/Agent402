@@ -18,6 +18,7 @@ import {
 import { analyzeSqlOffProcess } from "./sql-guard-pool.js";
 import { createPublicKey, createPrivateKey } from "node:crypto";
 import { markResaleCleared } from "../resale-terms.js";
+import { publicKeyFromOutsidePem, EncryptedPemError } from "../caller-pem-key.js";
 
 function bad(message) {
   const err = new Error(message);
@@ -151,8 +152,14 @@ export const SQL_GUARD_TOOLS = [
       if (!publicKeyPem) {
         return { valid: false, reason: "no public key: this deployment has no signing key configured and none was supplied", payload: null };
       }
-      try { createPublicKey(publicKeyPem); } catch { throw bad('"publicKey" is not a usable PEM public key'); }
-      return verifyCertificate(sql, i.certificate, { publicKeyPem });
+      // A caller's PEM is read once, through the encrypted-PEM refusal
+      // (src/caller-pem-key.js), and the KeyObject is what verifies.
+      let publicKey;
+      try { publicKey = publicKeyFromOutsidePem(publicKeyPem, { field: "publicKey" }); } catch (e) {
+        if (e instanceof EncryptedPemError) throw bad(e.message);
+        throw bad('"publicKey" is not a usable PEM public key');
+      }
+      return verifyCertificate(sql, i.certificate, { publicKeyPem: publicKey });
     },
   },
 ];
