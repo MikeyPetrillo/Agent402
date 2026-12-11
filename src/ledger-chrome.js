@@ -567,6 +567,7 @@ a { color: inherit; }
 .mlc-fl { color: var(--muted); text-decoration: none; }
 .mlc-fl-u { color: var(--muted); text-decoration: underline; }
 .mlc-fl.mlc-fl-icon { display: inline-flex; align-items: center; }
+.mlc-gpc { color: var(--faint); font-size: var(--fs-sm); white-space: nowrap; }
 .ml-foot-marks { margin: 12px 0 0; padding-top: 12px; border-top: 1px solid var(--hairline); font-family: var(--font-body); line-height: 1.5; }
 .mlc-minhead { border-bottom: 1px solid var(--hairline); background: var(--nav-bg); }
 .mlc-minhead-in { max-width: 1180px; margin: 0 auto; padding: 15px 30px; display: flex; align-items: center; gap: 11px; color: var(--ink); }
