@@ -184,11 +184,14 @@ export async function runSync() {
     console.log("[decide] sync", JSON.stringify(state.lastSync));
   } catch (e) {
     state.lastSync = { error: String(e?.message || e).slice(0, 200), at: Date.now() };
-    state.cursor = null;
+    // The source refused before it streamed anything (still loading, or busy):
+    // nothing was read, so the cursor of the last complete sync still holds.
+    // Any other failure sends no cursor next time (the whole index).
+    if (!(e?.status === 503 || e?.status === 429)) state.cursor = null;
     console.warn("[decide] sync failed:", state.lastSync.error);
     // The main app answers 503 while its index is still loading: try again
     // soon rather than at the next full period (bounded, at most 5 minutes).
-    if (e?.status === 503) setTimeout(runSync, Math.min(300, Math.max(15, e.retryAfterS || 30)) * 1000).unref();
+    if (e?.status === 503 || e?.status === 429) setTimeout(runSync, Math.min(300, Math.max(15, e.retryAfterS || 30)) * 1000).unref();
   } finally {
     state.syncing = false;
   }
