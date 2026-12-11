@@ -92,7 +92,7 @@ const reads = [];
 let robotsDeny = new Set([`${H}/terms/`]);
 let blocked = new Set();
 const deps = {
-  robots: async (u) => { if (robotsDeny.has(u)) throw Object.assign(new Error("robots"), { statusCode: 403, robotsDisallowed: true }); },
+  robots: async (u) => { if (robotsDeny.has(u) || robotsDeny.has("*")) throw Object.assign(new Error("robots"), { statusCode: 403, robotsDisallowed: true }); },
   fetch: async (u) => {
     reads.push(u);
     if (u.endsWith("/sitemap.xml")) return { finalUrl: u, buffer: Buffer.from(SITEMAP), contentType: "application/xml" };
@@ -160,9 +160,12 @@ const run = (input, req = null) => runAsRouteCall(() => K.runPolicyFinder(input,
   let e = null; try { await run({ url: `${H}/` }); } catch (x) { e = x; }
   ok(e?.statusCode === 422 && Array.isArray(e.notReached) && e.notReached[0].reason === "blocked", `no page read: a 422 naming why (${e?.message})`);
   blocked = new Set();
-  robotsDeny = new Set([`${H}/`]);
+  robotsDeny = new Set(["*"]);
   e = null; try { await run({ url: `${H}/` }); } catch (x) { e = x; }
-  ok(e?.statusCode === 403 && e.robotsDisallowed === true, `a start page robots.txt refuses: the gate's own 403 (${e?.statusCode})`);
+  ok(e?.statusCode === 403 && e.robotsDisallowed === true, `robots.txt refuses every page: the gate's own 403 (${e?.statusCode})`);
+  robotsDeny = new Set([`${H}/`]);
+  const rest = await run({ url: `${H}/` });
+  ok(rest.notReached.some((n) => n.url === `${H}/` && n.reason === "robots_disallowed") && rest.pagesFound.length > 0, "control: the start page refused alone, the sitemap's pages are still read");
   robotsDeny = new Set([`${H}/terms/`]);
 }
 
