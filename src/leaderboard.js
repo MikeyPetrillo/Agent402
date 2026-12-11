@@ -1246,7 +1246,7 @@ export async function runLeaderboard(overrides = {}) {
       readLogs: async (from, to, chunk) => {
         if (cut()) throw cutError();
         // A yield point: a persist, an export or another scan waiting gets the turn (src/heavy-turns.js).
-        await heavyCheckpoint();
+        await heavyCheckpoint({ signal });
         if (cut()) throw cutError();
         const part = await rpcCall(opts.rpcs, "eth_getLogs", [{ fromBlock: "0x" + from.toString(16), toBlock: "0x" + to.toString(16), address: chain.token, topics: [TRANSFER, null, chunk] }]);
         // A kept range must be a real answer: anything but an array is a failed read.
@@ -1269,7 +1269,7 @@ export async function runLeaderboard(overrides = {}) {
       for (const [chunkIdx, chunk] of walletChunks.entries()) {
         try {
           if (cut()) throw cutError();
-          await heavyCheckpoint();
+          await heavyCheckpoint({ signal });
           if (cut()) throw cutError();
           const part = await rpcCall(opts.rpcs, "eth_getLogs", [{
             fromBlock: "0x" + from.toString(16),

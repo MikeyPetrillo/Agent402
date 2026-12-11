@@ -259,7 +259,7 @@ export async function computeMppLeaderboard({ snapshot = mppIndexSnapshot(), rpc
     for (let a = from; a <= latest; a += CHUNK_BLOCKS) {
       // A rebuild past its bound stops before its next range (nothing here is kept: the scan reads the whole window).
       if (signal?.aborted) return { aborted: true };
-      await heavyCheckpoint();
+      await heavyCheckpoint({ signal });
       const b = Math.min(latest, a + CHUNK_BLOCKS - 1);
       const logs = await fetchLogsSplitting(rpcFn, topics, a, b);
       for (const log of logs) {
@@ -438,7 +438,7 @@ function refreshMppLeaderboardUnleased({ peerFreshMs = 0, signal = null, ...opts
         }
       }
       if (run.cut) return stopped();
-      await heavyCheckpoint();
+      await heavyCheckpoint({ signal });
       const next = await computeMppLeaderboard({ ...opts, feed, history: opts.history ?? current?.history ?? null, signal });
       if (run.cut || next?.aborted) return stopped();
       current = next;

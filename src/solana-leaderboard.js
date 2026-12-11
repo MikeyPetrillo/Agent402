@@ -359,7 +359,7 @@ export async function scanSolanaSellers(payTos, { readFn, concurrency = CONCURRE
       if (signal?.aborted) { if (cursor < list.length) aborted = true; return; }
       // A yield point: a persist, an export or another scan waiting gets the
       // turn first (src/heavy-turns.js; a no-op outside a heavy run).
-      if (cursor < list.length) await heavyCheckpoint();
+      if (cursor < list.length) await heavyCheckpoint({ signal });
       if (signal?.aborted) { if (cursor < list.length) aborted = true; return; }
       const entry = list[cursor++];
       if (!entry) return;
