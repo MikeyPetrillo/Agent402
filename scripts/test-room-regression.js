@@ -69,6 +69,13 @@ __setStepsForTest({
   fetch: async (u) => ({ finalUrl: u, buffer: pngOf(widthOf.get(fileOfUrl(u)) || 640) }),
 });
 const describe = IMAGE_DESCRIBE_TOOLS[0];
+// Every input the listing names carries its own description, the closer
+// look and the model choice included (the 402 budget holds them short).
+{
+  const props = describe.discovery.inputSchema.properties;
+  const bare = Object.entries(props).filter(([, p]) => !(typeof p.description === "string" && p.description.trim())).map(([k]) => k);
+  ok(bare.length === 0 && Object.keys(props).includes("closerLook") && Object.keys(props).includes("model"), `image-describe: every input field is described (${bare.join(", ") || "none bare"})`);
+}
 
 // The page as page-images answers it: the fixture's text and images, the photo
 // judgment page-images itself makes (src/page-status.js through photoRows).
