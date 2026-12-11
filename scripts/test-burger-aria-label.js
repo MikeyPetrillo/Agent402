@@ -90,6 +90,16 @@ try {
     await p.waitForFunction(() => Math.round(scrollY) !== 120, null, { timeout: 5000 }).catch(() => {});
     const moved = await p.evaluate(() => Math.round(scrollY));
     ok(moved !== 120, `${path}: control, a wheel over the closed page scrolls it (scrollY ${moved})`);
+    // And a touch drag, before the menu has ever opened: the gesture itself
+    // moves this page (the same drag under the open menu must not).
+    const cdp = await touchCtx.newCDPSession(p);
+    await p.evaluate(() => window.scrollTo(0, 120));
+    await p.waitForFunction(() => Math.round(scrollY) === 120);
+    await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    await cdp.send("Input.synthesizeScrollGesture", { x: 195, y: 700, yDistance: -300, gestureSourceType: "touch", speed: 1200 });
+    await p.waitForFunction(() => Math.round(scrollY) !== 120, null, { timeout: 5000 }).catch(() => {});
+    const dragged = await p.evaluate(() => Math.round(scrollY));
+    ok(dragged !== 120, `${path}: control, a touch drag on the page before the menu opens scrolls it (scrollY ${dragged})`);
     await p.evaluate(() => window.scrollTo(0, 120));
     await p.waitForFunction(() => Math.round(scrollY) === 120);
     await p.locator(".ml-burger").click();
@@ -111,7 +121,6 @@ try {
     await p.waitForTimeout(400);
     const afterWheel = await p.evaluate(() => Math.round(scrollY));
     ok(afterWheel === held, `${path}: a wheel under the open menu leaves the page still (scrollY ${afterWheel}, held at ${held})`);
-    const cdp = await touchCtx.newCDPSession(p);
     await cdp.send("Input.synthesizeScrollGesture", { x: 195, y: shade.y, yDistance: -300, gestureSourceType: "touch", speed: 1200 });
     await p.waitForTimeout(400);
     const afterTouch = await p.evaluate(() => Math.round(scrollY));
@@ -119,9 +128,14 @@ try {
     await p.keyboard.press("Escape");
     const back = await p.evaluate(() => ({ y: Math.round(scrollY), open: document.documentElement.classList.contains("ml-menu-open"), focused: document.activeElement === document.querySelector(".ml-burger") }));
     ok(!back.open && back.focused && back.y === 120, `${path}: Escape closes it at the same scroll position, focus on the burger (${JSON.stringify(back)})`);
-    // Control: once closed, a touch drag scrolls the page again.
+    // Control: once closed, a touch drag scrolls the page again. The drag is
+    // sent after the closed page has rendered two frames (the root's lock is
+    // lifted by a class change, and the compositor takes the unlocked root on
+    // its next frame; a reader's next touch comes long after it), and the
+    // scroll is read when it lands, up to 5 s.
+    await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     await cdp.send("Input.synthesizeScrollGesture", { x: 195, y: 700, yDistance: -300, gestureSourceType: "touch", speed: 1200 });
-    await p.waitForTimeout(400);
+    await p.waitForFunction(() => Math.round(scrollY) !== 120, null, { timeout: 5000 }).catch(() => {});
     const freed = await p.evaluate(() => Math.round(scrollY));
     ok(freed !== 120, `${path}: control, a touch drag on the closed page scrolls it (scrollY ${freed})`);
     await p.close();
