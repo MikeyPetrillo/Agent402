@@ -853,21 +853,24 @@
     },
     {
       "slug": "name-records",
-      "name": "a name with no Wikidata item answers an empty, complete list with the scope field",
+      "name": "a name with no Wikidata item answers an empty list, not complete, with its reason and the scope field",
       "input": {
         "name": "zzqx name records no such item 7731"
       },
       "expect": {
         "equals": {
           "found": false,
-          "complete": true
+          "complete": false,
+          "truncated": false,
+          "searchReads": 2
         },
         "empty": [
           "items"
         ],
         "populated": [
           "scope",
-          "note"
+          "note",
+          "partialReason"
         ]
       }
     },
