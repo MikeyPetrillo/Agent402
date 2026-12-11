@@ -474,11 +474,20 @@ async function nameRecords(input = {}) {
   }
   const image = nameRecordsImage(input.image);
 
-  const { data: search } = await getJson(
-    `${WD_API}?action=wbsearchentities&search=${encodeURIComponent(name)}&language=en&uselang=en&type=item&limit=${NAME_RECORDS_SEARCH_LIMIT}&format=json&origin=*`,
-    "Wikidata", {}, "search"
-  );
-  const candidates = (Array.isArray(search?.search) ? search.search : []).filter((m) => typeof m?.id === "string" && QID_RE.test(m.id));
+  // The search read must hold a result list: an answer without one (an
+  // error body Wikidata sends with HTTP 200, a 404) is no reading, answered
+  // 503 naming the source, never an empty list. An empty list is read once
+  // more; still empty, the answer says it found nothing and is not complete.
+  const searchUrl = `${WD_API}?action=wbsearchentities&search=${encodeURIComponent(name)}&language=en&uselang=en&type=item&limit=${NAME_RECORDS_SEARCH_LIMIT}&format=json&origin=*`;
+  const searchRead = async () => {
+    const { data } = await getJson(searchUrl, "Wikidata", {}, "search");
+    if (!Array.isArray(data?.search)) throw nameRecordsNoList("search", data);
+    return data;
+  };
+  let search = await searchRead();
+  let searchReads = 1;
+  if (!search.search.length) { search = await searchRead(); searchReads = 2; }
+  const candidates = search.search.filter((m) => typeof m?.id === "string" && QID_RE.test(m.id));
   const picked = candidates.slice(0, limit);
   const items = [];
   if (picked.length) {
@@ -486,6 +495,7 @@ async function nameRecords(input = {}) {
       `${WD_API}?action=wbgetentities&ids=${picked.map((m) => m.id).join("%7C")}&props=labels%7Cdescriptions%7Cclaims&languages=en&format=json&origin=*`,
       "Wikidata", {}, "entities"
     );
+    if (!data?.entities || typeof data.entities !== "object") throw nameRecordsNoList("entities", data);
     const readAt = new Date().toISOString();
     for (const m of picked) {
       const ent = data?.entities?.[m.id];
@@ -552,8 +562,24 @@ async function nameRecords(input = {}) {
     sources: NAME_RECORDS_SOURCES,
     ...(linksUspto ? { usptoCredit: USPTO_CREDIT } : {}),
     affiliation: NAME_RECORDS_AFFILIATION,
-    ...(items.length ? {} : { note: "No Wikidata item matched this name in the search read." }),
+    ...(items.length ? {} : {
+      complete: false,
+      partialReason: NAME_RECORDS_EMPTY_REASON,
+      searchReads,
+      note: "No Wikidata item matched this name in the search reads.",
+    }),
   };
+}
+
+/** Why an answer with no item is not complete: a search index read is not
+ *  proof that no record exists. */
+export const NAME_RECORDS_EMPTY_REASON = "Wikidata's search matched no item on this read. A search index can miss a name it holds while it updates, so no item here is not proof that no record exists.";
+
+/** Wikidata answered without the list a read needs: a retryable 503 that
+ *  names the source and, when Wikidata sent one, its error code. */
+function nameRecordsNoList(step, data) {
+  const code = typeof data?.error?.code === "string" && /^[\w.-]{1,60}$/.test(data.error.code) ? ` (${data.error.code})` : "";
+  return bad(`Wikidata's ${step} read answered without a result list${code} - retry shortly`, 503);
 }
 
 // ============================================================================

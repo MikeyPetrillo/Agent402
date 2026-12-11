@@ -20,7 +20,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { createHash } from "node:crypto";
 import { stubGuardResolver, offlineGuardAnswer } from "./lib/guard-resolver-stub.js";
 import { runAsCallerOf } from "../src/dispatch-caller.js";
-import { ENRICH_TOOLS, NAME_RECORDS_SCOPE, USPTO_CREDIT, usptoRecordUrl, NAME_RECORDS_IMAGE_MAX_BYTES, WIKIMEDIA_LANE, wikimediaLaneState } from "../src/tools/enrich-kit.js";
+import { ENRICH_TOOLS, NAME_RECORDS_EMPTY_REASON, NAME_RECORDS_SCOPE, USPTO_CREDIT, usptoRecordUrl, NAME_RECORDS_IMAGE_MAX_BYTES, WIKIMEDIA_LANE, wikimediaLaneState } from "../src/tools/enrich-kit.js";
 import { withRunCeiling } from "../src/run-ceiling.js";
 import { WALLET_ONLY_SLUGS } from "../src/pow.js";
 
@@ -80,6 +80,7 @@ const page = (title, m) => ({
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 let mode = {};
 let reads = [];
+let flakyReads = 0, entitiesError = false;
 let inFlight = 0, maxInFlight = 0;
 const hostInFlight = {}, hostMax = {};
 let hold = null; // a promise a stubbed read waits on, to keep it in flight
@@ -98,6 +99,12 @@ globalThis.fetch = async (input) => {
       if (q.get("action") === "wbsearchentities") {
         const term = q.get("search");
         if (term === "Nothing Here") return json({ search: [], success: 1 });
+        // Wikidata's error body with HTTP 200, and a 404 with no body: neither holds a list.
+        if (term === "Error Body") return json({ error: { code: "internal_api_error_DBQueryError", info: "x" }, servedby: "mw" });
+        if (term === "Not Found") return new Response("", { status: 404 });
+        // An index read that misses once, then finds the item.
+        if (term === "Flaky") { flakyReads++; return flakyReads === 1 ? json({ search: [], success: 1 }) : json({ search: [{ id: "Q102", label: "Example Character" }], success: 1 }); }
+        if (term === "No Entities") return json({ search: [{ id: "Q102", label: "Example Character" }], success: 1 });
         if (term === "Season Only") return json({ search: [{ id: "Q101", label: "Example Show, season 1" }], success: 1 });
         if (term === "Character") return json({ search: [{ id: "Q102", label: "Example Character" }], success: 1 });
         const hits = ["Q100", "Q101", "Q102", "Q103", "Q104", "Q105", "Q106", "Q107", "Q108", "Q109"].map((id) => ({ id, label: id, description: "x" }));
@@ -105,6 +112,7 @@ globalThis.fetch = async (input) => {
       }
       if (q.get("action") === "wbgetentities") {
         const ids = q.get("ids").split("|");
+        if (entitiesError) return json({ error: { code: "maxlag", info: "x" } });
         if (q.get("props") === "labels") return json({ entities: Object.fromEntries(ids.map((id) => [id, { labels: LABELS[id] ? { en: { value: LABELS[id] } } : {} }])) });
         return json({ entities: Object.fromEntries(ids.map((id) => [id, ENTITIES[id] ? { id, ...ENTITIES[id] } : { id, missing: "" }])) });
       }
@@ -178,8 +186,28 @@ try {
   reads = [];
   const s = await run({ name: "Season Only" });
   ok(s.items[0].image === null && s.items[0].commonsFile === null && !reads.some((x) => x.startsWith("commons")), "an item with no image: no Commons file and no Commons read");
+  reads = [];
   const none = await run({ name: "Nothing Here" });
-  ok(none.found === false && none.items.length === 0 && none.complete === true && /No Wikidata item matched/.test(none.note) && none.scope === NAME_RECORDS_SCOPE, "no match: found false, an empty complete list and the scope field");
+  ok(none.found === false && none.items.length === 0 && none.complete === false && none.truncated === false && none.partialReason === NAME_RECORDS_EMPTY_REASON && none.searchReads === 2 && /No Wikidata item matched/.test(none.note) && none.scope === NAME_RECORDS_SCOPE, "no match: found false, an empty list marked not complete with its reason, and the scope field");
+  ok(reads.filter((x) => x === "www.wikidata.org wbsearchentities").length === 2, `an empty search is read once more before the answer says so (${reads.join(", ")})`);
+  // A search answer that holds no list is no reading: a 503 naming the source, never an empty 200.
+  for (const [name, code] of [["Error Body", "internal_api_error_DBQueryError"], ["Not Found", ""]]) {
+    let err = null;
+    try { await run({ name }); } catch (e) { err = e; }
+    ok(err?.statusCode === 503 && /^Wikidata's search read answered without a result list/.test(err.message) && (!code || err.message.includes(`(${code})`)), `${name}: a search read with no result list answers 503 naming Wikidata (${err?.statusCode} ${err?.message})`);
+  }
+  entitiesError = true;
+  let entErr = null;
+  try { await run({ name: "No Entities" }); } catch (e) { entErr = e; }
+  entitiesError = false;
+  ok(entErr?.statusCode === 503 && /^Wikidata's entities read answered without a result list \(maxlag\)/.test(entErr.message), `an entities read with no entity map answers 503, never an empty list (${entErr?.statusCode} ${entErr?.message})`);
+  flakyReads = 0;
+  const flaky = await run({ name: "Flaky" });
+  ok(flaky.found === true && flaky.items[0]?.id === "Q102" && flaky.complete === true && !("partialReason" in flaky) && !("searchReads" in flaky), "an index read that misses once and then finds the item answers the item, complete");
+  // Control: a name that matches on the first read is read once.
+  reads = [];
+  const once = await run({ name: "Character" });
+  ok(once.found === true && once.complete === true && reads.filter((x) => x === "www.wikidata.org wbsearchentities").length === 1 && !("partialReason" in once), "control: a match on the first read is read once and complete");
   const cap = await run({ name: "Example", limit: 2 });
   ok(cap.returned === 2 && cap.matched === 10 && cap.truncated === true && cap.complete === false && cap.matchedIsLowerBound === true, `a capped list says so in fields (${JSON.stringify({ returned: cap.returned, matched: cap.matched, truncated: cap.truncated, lb: cap.matchedIsLowerBound })})`);
   const clamped = await run({ name: "Example", limit: 9 });
