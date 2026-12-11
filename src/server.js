@@ -13644,7 +13644,7 @@ function sendToolError(res, err, slug) {
     error: errorMessage || "request failed",
     ...(slug ? { tool: slug } : {}),
     ...toolErrorFields(err),
-    ...errorCodeField(status),
+    ...errorCodeField(status, err),
   });
 }
 
@@ -14278,7 +14278,7 @@ for (const tool of ALL_KIT) {
       }
       const provenance = toolErrorFields(err);
       // The stable code a caller branches on (src/stable-error-code.js).
-      Object.assign(provenance, errorCodeField(status));
+      Object.assign(provenance, errorCodeField(status, provenance));
       if (status >= 400 && status < 500 && !fromUpstream) {
         res.status(status).json({
           error: errorMessage,

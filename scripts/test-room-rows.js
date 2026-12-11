@@ -153,16 +153,16 @@ const IMG = "https://media.coralcrest.example/rooms/";
   ok(studio.sqFt.min === 395 && studio.sqFt.max === 395, "a single size is min and max");
   ok(queens.balcony === "no" && queens.refrigerator === "yes" && queens.sleeps === 4 && queens.bedrooms === NOT_LISTED && queens.view === NOT_LISTED, `"No balcony" is no; nothing stated reads not listed (${queens.balcony}, ${queens.bedrooms})`);
   ok(JSON.stringify(queens.sqFt) === JSON.stringify({ min: 344, max: 344, unit: "sq ft", sourceUnit: "m2" }), `32 m2 is converted to square feet and says so (${JSON.stringify(queens.sqFt)})`);
-  ok(out.resortFee.state === "not_posted" && out.parking.state === "not_posted" && out.rateOptions.length === 0 && out.discounts.length === 0, "a page that posts no fee, parking or rate says not_posted and lists nothing");
+  ok(out.resortFee.state === "not_on_this_page" && out.parking.state === "not_on_this_page" && out.resortFee.scope === "page" && out.parking.scope === "page" && out.rateOptions.length === 0 && out.discounts.length === 0, "a page that posts no fee, parking or rate says not_on_this_page (scope page) and lists nothing");
 }
 // --- 11, 12: the FAQ shapes ---
 {
   const grand = await runRooms("grand-dunes-faq.html");
   ok(grand.parking.state === "amount" && grand.parking.self?.amount === 18 && grand.parking.self.unit === "per day" && grand.parking.valet?.amount === 28 && grand.parking.valet.unit === "per day", `self-parking $18 a day and valet $28 a day, apart (${JSON.stringify(grand.parking)})`);
-  ok(grand.resortFee.state === "not_posted" && !("amount" in grand.resortFee), `a resort fee the page never names is not_posted, never a number (${JSON.stringify(grand.resortFee)})`);
+  ok(grand.resortFee.state === "not_on_this_page" && !("amount" in grand.resortFee), `a resort fee the page never names is not_on_this_page, never a number (${JSON.stringify(grand.resortFee)})`);
   ok(JSON.stringify(grand.rateOptions) === JSON.stringify(["government_military", "senior", "aaa", "corporate"]), `the booking box's options, from the HTML's form controls (${JSON.stringify(grand.rateOptions)})`);
   ok(grand.discounts.length === 1 && grand.discounts[0].label === "Teachers" && grand.discounts[0].amount === 10 && grand.discounts[0].unit === "USD per night" && grand.discounts[0].option === "teacher", `a posted discount carries its amount and unit (${JSON.stringify(grand.discounts)})`);
-  ok(grand.rows.length === 1 && grand.rateOptions.every((r) => RATE_OPTIONS.includes(r)), "rate options come from the fixed set");
+  ok(grand.rows.length === 0 && grand.pageType === "policies" && grand.rateOptions.every((r) => RATE_OPTIONS.includes(r)), `an FAQ page is pageType policies with no room row, and its rate options come from the fixed set (${grand.pageType}, ${grand.rows.map((r) => r.name)})`);
   const surf = await runRooms("surfside-faq.html");
   ok(surf.parking.state === "none" && /Free self parking/.test(surf.parking.self?.quote || surf.parking.quote || ""), `free parking is none, with the page's words (${JSON.stringify(surf.parking)})`);
   ok(surf.resortFee.state === "none" && /no resort fee/.test(surf.resortFee.quote), `"no resort fee" is none (${JSON.stringify(surf.resortFee)})`);
@@ -170,10 +170,10 @@ const IMG = "https://media.coralcrest.example/rooms/";
 // --- the property's terms, unit by unit ---
 {
   ok(resortFeeOf(lines("A resort fee of $35 per night applies.")).amount === 35 && resortFeeOf(lines("A resort fee of $35 per night applies.")).unit === "per night", "a posted resort fee is its amount and unit");
-  ok(resortFeeOf(lines("Resort fees may apply.")).state === "not_posted", "a resort fee with no amount is not_posted, never a number");
+  ok(resortFeeOf(lines("Resort fees may apply.")).state === "not_on_this_page", "a resort fee with no amount is not_on_this_page, never a number");
   ok(parkingOf(lines("Parking: $25/night")).state === "amount" && parkingOf(lines("Parking: $25/night")).unit === "per night", "one posted parking price, with its unit");
   ok(parkingOf(lines("No on-site parking.")).available === false && parkingOf(lines("No on-site parking.")).state === "none", "no parking at all is none, and says it is not available");
-  ok(parkingOf(lines("Parking is available nearby.")).state === "not_posted", "parking named with no price is not_posted");
+  ok(parkingOf(lines("Parking is available nearby.")).state === "not_on_this_page", "parking named with no price is not_on_this_page");
   ok(rateOptionsOf(lines("Military personnel and seniors visited the old fort, a short drive from the hotel and its scenic gardens across the bay."), "").length === 0, "a long sentence with no rate words in it is not a rate option");
   ok(JSON.stringify(rateOptionsOf([], "<option>Military</option><option>Government</option><option>AARP</option><option>First Responders</option>")) === '["military","government","first_responder","aarp"]', "military and government apart are their own options");
   ok(discountsOf(lines("Save 15% on stays of three nights.")).at(0)?.unit === "percent" && discountsOf(lines("Senior rate available.")).length === 0, "a discount needs a posted amount");
@@ -183,7 +183,8 @@ const IMG = "https://media.coralcrest.example/rooms/";
   ok(cleanRoomName("Oceanfront Suite | Coral Crest Resort") === "Oceanfront Suite" && cleanRoomName("King Room - Ocean View") === "King Room - Ocean View" && cleanRoomName("King Room - Coral Crest", "Rooms - Coral Crest") === "King Room", "a suffix is dropped only when it is the property's name");
   const r = (t, title) => roomRows({ text: t, title, sourcePage: "u" }).rows[0];
   ok(r("Accommodates up to six guests. Two-bedroom villa.").sleeps === 6 && r("Two-bedroom villa.").bedrooms === 2 && r("Lovely place.", "Cozy cabin").sleeps === NOT_LISTED, "words count, and no number is not listed, never the title's text");
-  ok(r("Lovely place.").sleeps === NOT_LISTED && typeof r("Sleeps 4.").sleeps === "number", "a value is a number or not listed");
+  ok(r("Lovely place.", "Cozy cabin").sleeps === NOT_LISTED && typeof r("Sleeps 4.").sleeps === "number", "a value is a number or not listed");
+  ok(roomRows({ text: "Lovely place.", title: "", sourcePage: "u" }).rows.length === 0, "a page that names no room type and states no room fact has no row");
   ok(photoKeys("https://A.example/x/Kitchen-sanbar-web.jpg?w=300").file === "kitchen-sanbar" && photoKeys("https://cdn.example/y/Kitchen-sanbar-600x400.jpg").file === "kitchen-sanbar" && photoKeys("https://h.example/image1.jpg").file === null, "the same file by name, size suffixes aside; a generic name is never a match");
   const t0 = performance.now();
   for (const f of [resortFeeOf, parkingOf, discountsOf, (s) => rateOptionsOf(s, "<option>".repeat(20_000))]) f(["$9".repeat(300) + " resort fee valet self-parking " + "9".repeat(300), "% off ".repeat(100)]);
@@ -201,7 +202,7 @@ const IMG = "https://media.coralcrest.example/rooms/";
   ok(king.balcony === "yes" && king.features.balcony.evidence === "listed" && /King Studio/.test(king.features.balcony.revealedBy) && king.sleeps === 3 && king.microwave === "yes", `a room dialog's text fills the row it names, as listed words with the control they were behind (${JSON.stringify(king.features.balcony)})`);
   ok(queen.balcony === NOT_LISTED && queen.sleeps === NOT_LISTED, "a panel naming one room type fills no other row");
   ok(shown.resortFee.state === "none" && shown.parking.state === "amount" && shown.revealed?.panels === 2 && shown.revealed.featuresFilled > 0, `the hotel information panel answers the resort fee and parking (${JSON.stringify(shown.resortFee)}, ${JSON.stringify(shown.parking)})`);
-  ok(hidden.rows.find((r) => /King Studio/.test(r.name)).balcony === NOT_LISTED && hidden.resortFee.state === "not_posted" && !("revealed" in hidden), "control: without the render step the same page reads not listed and not_posted");
+  ok(hidden.rows.find((r) => /King Studio/.test(r.name)).balcony === NOT_LISTED && hidden.resortFee.state === "not_on_this_page" && !("revealed" in hidden), "control: without the render step the same page reads not listed and not_on_this_page");
 }
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

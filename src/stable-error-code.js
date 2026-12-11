@@ -31,6 +31,8 @@ export const ERROR_CODES = Object.freeze([
   { status: 413, code: "input_too_large", meaning: "The input is over a size limit the body names.", retry: "fix-input", carried: true },
   { status: 415, code: "unsupported_media_type", meaning: "The body's content type is not one the route reads.", retry: "fix-input", carried: true },
   { status: 422, code: "input_not_resolvable", meaning: "The input is well formed but the source cannot resolve it (an unknown ticker, coin or place).", retry: "fix-input", carried: true },
+  // Read from the answer's pageStatus, not its status alone (stableErrorCode).
+  { status: 422, code: "blocked", meaning: "The site the input names refused to serve the page (HTTP 401 or 403, a bot check or its robots.txt): pageStatus is blocked and blockedReason names which. Sending the same request again will not help; read that page another way.", retry: "do-not-retry", carried: true, when: "pageStatus blocked" },
   { status: 429, code: "rate_limited", meaning: "Too many requests; wait the Retry-After seconds.", retry: "after-retry-after", carried: true },
   { status: 499, code: "client_closed", meaning: "The caller closed the connection before the answer.", retry: "same-request", carried: true },
   { status: 500, code: "internal_error", meaning: "A fault in our code.", retry: "later", carried: true },
@@ -39,21 +41,24 @@ export const ERROR_CODES = Object.freeze([
   { status: 504, code: "timeout", meaning: "The source did not answer in time.", retry: "later", carried: true },
 ]);
 
-const BY_STATUS = new Map(ERROR_CODES.filter((e) => e.carried).map((e) => [e.status, e.code]));
+const BY_STATUS = new Map(ERROR_CODES.filter((e) => e.carried && !e.when).map((e) => [e.status, e.code]));
 
 /** The stable code for an error answer's final status: the exact status's
  *  code, else the class fallback (other 4xx invalid_input, other 5xx
  *  internal_error). Null under 400, and null for a 402 (the payment-required
- *  answer carries no code). */
-export function stableErrorCode(status) {
+ *  answer carries no code). One exception read from the answer's own fields
+ *  (`fields`, the error or its JSON body): a 4xx that names a page the site
+ *  blocked (pageStatus blocked) reads blocked. */
+export function stableErrorCode(status, fields = null) {
   const s = Number(status);
   if (!Number.isInteger(s) || s < 400 || s === 402) return null;
+  if (s < 500 && fields?.pageStatus === "blocked") return "blocked";
   if (BY_STATUS.has(s)) return BY_STATUS.get(s);
   return s >= 500 ? "internal_error" : "invalid_input";
 }
 
 /** `{ errorCode }` for spreading into an error answer (empty under 400 and for a 402). */
-export function errorCodeField(status) {
-  const code = stableErrorCode(status);
+export function errorCodeField(status, fields = null) {
+  const code = stableErrorCode(status, fields);
   return code ? { errorCode: code } : {};
 }
