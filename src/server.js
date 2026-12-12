@@ -11028,10 +11028,13 @@ app.use((req, res, next) => {
 // without a credits key is answered here with a 402 that offers nothing but
 // the credits key, so no other payment is verified, held, claimed or settled;
 // the route is also left out of the x402 offer (x402CatalogOf). In FREE_MODE,
-// where no payment is verified, the handler decides.
+// where no payment is verified, the handler decides. The route is looked up
+// for every method the catalog serves it on (catalogDefForRefusal: a GET or
+// HEAD of a POST route is rewritten to POST further down), so no method
+// reaches the handler unpaid.
 app.use((req, res, next) => {
-  if (FREE_MODE || req.method !== "POST") return next();
-  const def = CATALOG[`POST ${req.path}`];
+  if (FREE_MODE) return next();
+  const def = catalogDefForRefusal(req);
   if (!def || def.creditsOnly !== true) return next();
   // A credits key, or a connector grant paid from one (src/mcp-loopback.js).
   if (/^Bearer a402_/.test(String(req.headers.authorization || "")) || loopbackGrantOf(req)) return next();

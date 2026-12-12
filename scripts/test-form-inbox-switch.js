@@ -124,6 +124,17 @@ try {
       const r = await postJson(srv.url, ROUTE, REAL);
       const b = await r.json().catch(() => ({}));
       ok(r.status === 402 && b.error === "credits_key_required" && b.charged === false && !r.headers.get("payment-required") && !r.headers.get("www-authenticate"), `unpaid: a 402 that offers only a credits key, no x402, MPP or Lightning challenge (${r.status} ${b.error})`);
+      // Every method and spelling the catalog serves the route on meets the
+      // same gate: a GET or HEAD is rewritten to POST after the gate, so the
+      // gate looks the route up for both (catalogDefForRefusal).
+      const q = `?fields=${encodeURIComponent(JSON.stringify(REAL.fields))}&allowedOrigins=https://shop.test`;
+      for (const [label, path, method] of [["GET", ROUTE, "GET"], ["GET with a query", `${ROUTE}${q}`, "GET"], ["HEAD", ROUTE, "HEAD"], ["POST trailing slash", `${ROUTE}/`, "POST"], ["POST upper case", ROUTE.toUpperCase(), "POST"], ["GET upper case, trailing slash", `${ROUTE.toUpperCase()}/`, "GET"]]) {
+        const v = method === "POST" ? await postJson(srv.url, path, REAL) : await fetch(`${srv.url}${path}`, { method });
+        const vb = method === "HEAD" ? null : await v.json().catch(() => ({}));
+        ok(v.status === 402 && !v.headers.get("payment-required") && (vb === null || vb.error === "credits_key_required"), `${label}: the credits-only 402, never the handler (${v.status} ${vb?.error || ""})`);
+      }
+      const otherGet = await fetch(`${srv.url}/api/crypto-price?coins=bitcoin`, { method: "HEAD" });
+      ok(otherGet.status === 402 && !!otherGet.headers.get("payment-required"), `control: another route's HEAD still gets its own x402 offer (${otherGet.status})`);
       const fake = Buffer.from(JSON.stringify({ x402Version: 2, accepted: { scheme: "exact", network: "eip155:8453" }, payload: { signature: "0x00", authorization: { from: "0x0000000000000000000000000000000000000001" } } })).toString("base64");
       const x = await postJson(srv.url, ROUTE, REAL, { "payment-signature": fake });
       const xb = await x.json().catch(() => ({}));
