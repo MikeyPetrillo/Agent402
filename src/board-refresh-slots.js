@@ -40,6 +40,7 @@
 // No store, no network: the boards hand in their own rebuild function.
 import { getHeapStatistics } from "node:v8";
 import { BOARD_SLOT_HOURS_UTC, BOARD_REFRESH_MS } from "./refresh-cadence.js";
+import { testSeam } from "./test-seams.js";
 
 export { BOARD_SLOT_HOURS_UTC, BOARD_REFRESH_MS };
 const HOUR_MS = 3_600_000;
@@ -163,13 +164,13 @@ export function __resetBoardRefresh() { running = null; runningToken = null; qui
  * BOARD_SLOT_HOURS_TEST names the board ("base=14,2;solana=15,3;mpp=16,4",
  * whole UTC hours 0 to 23). A suite that boots the server picks hours away
  * from its own clock, so whether a slot falls inside its run never depends on
- * the time of day (scripts/test-evm-boot-resume.js). Never read in production
- * (NODE_ENV=production), and a malformed entry keeps the board's own hours.
+ * the time of day (scripts/test-evm-boot-resume.js). Never read on a production
+ * boot (testSeam, src/test-seams.js), and a malformed entry keeps the board's own hours.
  */
 export function boardSlotHours(board, env = process.env) {
   const own = BOARD_SLOT_HOURS_UTC[board];
-  const raw = String(env.BOARD_SLOT_HOURS_TEST ?? "").trim();
-  if (!raw || env.NODE_ENV === "production") return own;
+  const raw = testSeam("BOARD_SLOT_HOURS_TEST", env).trim();
+  if (!raw) return own;
   for (const part of raw.split(";")) {
     const [name, list] = part.split("=").map((x) => String(x ?? "").trim());
     if (name !== board || !list) continue;
