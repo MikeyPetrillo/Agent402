@@ -268,6 +268,7 @@ const run = (input, req = null, opts = {}) => runAsRouteCall(() => K.runPolicyFi
   // Lodging, read from a real FAQ: a question read with its answer, a pet rule
   // stated across two sentences, a locals deposit past the cap of one page.
   const f = (fields, sentences) => T.fieldsOnPage(sentences, "https://x.example/p", fields);
+  ok(!f(["trial"], ["You waive any right to a trial by jury, and disputes go to small claims court."]).length && f(["trial"], ["New members may start with a 14-day free trial."])[0]?.value.length === "14 days", "a court's trial is no trial; a free trial is");
   ok(!f(["fees"], ["What is the security deposit and Worry Free Vacation fee? A refundable $100 security deposit is due at check-in."]).length, "an FAQ question's fee is not given the answer's deposit amount");
   ok(f(["fees"], ["How much is the cleaning fee? It is $50 per stay."])[0]?.value[0]?.amount === "$50", "control: an FAQ answer that states only the fee's amount gives it");
   for (const t of ["We are now accepting pets on the first 3 floors.", "Only cats and dogs are accepted.", "Pets Welcome (additional fees apply)"]) ok(f(["pets"], [t])[0]?.value.allowed === true, `pets allowed read from "${t}"`);
