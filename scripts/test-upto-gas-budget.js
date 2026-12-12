@@ -475,9 +475,15 @@ const settled = (h, want) => waitUntil(() => h.budget.state().held === want, { d
   ]) {
     const h = await harness({ max: 50, declared: () => [KEY], perNetworkDaily: 2, reserve: 10, waitMs: WAIT });
     try {
+      // As the proof that found it: 40 wallets on 20 networks (two each), then
+      // 10 on 10 fresh networks (the reserve's places), which without the
+      // block's bound hold all 50 places at once.
       const runs = [];
       let n = 0;
-      for (let i = 0; i < 30 && n < 50; i++) for (let j = 0; j < 2 && n < 50; j++, n++) runs.push(h.pay(`/api/slow-fail?ms=${WAIT * 4}`, { sponsored: true, from: "0x" + (0x1000 + n).toString(16).padStart(40, "0"), ip: attackerIp(i, j) }));
+      const run = (i, j) => runs.push(h.pay(`/api/slow-fail?ms=${WAIT * 4}`, { sponsored: true, from: "0x" + (0x1000 + n++).toString(16).padStart(40, "0"), ip: attackerIp(i, j) }));
+      for (let i = 0; i < 20; i++) for (let j = 0; j < 2; j++) run(i, j);
+      await waitUntil(() => h.budget.state().held + h.budget.state().waiting + h.budget.state().refusedFull >= 40, { deadlineMs: 5_000 });
+      for (let i = 20; i < 30; i++) run(i, 0);
       await waitUntil(() => h.budget.state().held + h.budget.state().waiting + h.budget.state().refusedFull >= 50, { deadlineMs: 5_000 });
       const held = h.budget.state().held;
       ok(held === B.uptoGasBlockHeld(50) && held === 5, `${label}: 50 wallets on 30 networks of one block hold ${held} places, the block's bound (${JSON.stringify(h.budget.state())})`);
