@@ -59,7 +59,7 @@ import { verifyReceipt as verifySignedReceipt } from "../client/receipt.js";
 import { MCP_SIGNED_RECEIPT_META, lenientMcpAccept } from "../src/mcp-http.js";
 import { waitUntil } from "./lib/wait-until.js";
 
-const MCP_CLIENT_VERSION = "2.32.0";
+const MCP_CLIENT_VERSION = "2.34.0";
 let x402MCPClient;
 try {
   ({ x402MCPClient } = await import("@x402/mcp"));
