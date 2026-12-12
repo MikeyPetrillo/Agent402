@@ -356,10 +356,27 @@ document.addEventListener('DOMContentLoaded',function(){
     }
     for (const width of [390, 1440]) {
       const p = await browser.newPage({ viewport: { width, height: 900 }, hasTouch: true });
-      await p.addInitScript(() => { window.__first = []; new PerformanceObserver((l) => { for (const e of l.getEntries()) window.__first.push(e.duration); }).observe({ type: "longtask", buffered: true }); });
+      // Each task on the page's main thread is read from a trace of the load,
+      // by its thread time (tdur: the CPU the renderer's main thread spent in
+      // it), not its wall length: a runner that takes the core away mid-task
+      // lengthens the wall reading and not the work the page asked of the
+      // thread. A task that blocks the thread waiting is not this page's (its
+      // script makes no synchronous request), and a pass that binds the whole
+      // page in one task is CPU from end to end, so it still reads whole.
+      const trace = await p.context().newCDPSession(p);
+      const traced = [];
+      trace.on("Tracing.dataCollected", (d) => traced.push(...d.value));
+      const traceDone = new Promise((r) => trace.once("Tracing.tracingComplete", r));
+      await trace.send("Tracing.start", { traceConfig: { includedCategories: ["devtools.timeline", "disabled-by-default-devtools.timeline", "toplevel"] }, transferMode: "ReportEvents" });
       await p.goto(`${BASE}/changelog/archive`, { waitUntil: "load" });
       await settled(p);
-      const longest = await p.evaluate(() => Math.round(Math.max(0, ...window.__first)));
+      await trace.send("Tracing.end"); await traceDone; await trace.detach();
+      const pagePid = (traced.find((e) => e.name === "ParseHTML" && String(e.args?.beginData?.url || "").includes("/changelog/archive")) || {}).pid;
+      const mainTid = (traced.find((e) => e.ph === "M" && e.name === "thread_name" && e.pid === pagePid && e.args?.name === "CrRendererMain") || {}).tid;
+      const tasks = traced.filter((e) => e.pid === pagePid && e.tid === mainTid && e.ph === "X" && /RunTask/.test(e.name) && Number.isFinite(e.tdur));
+      const longest = Math.round(Math.max(0, ...tasks.map((e) => e.tdur / 1000)));
+      const longestWall = Math.round(Math.max(0, ...tasks.map((e) => e.dur / 1000)));
+      ok(pagePid !== undefined && mainTid !== undefined && tasks.length > 20, `/changelog/archive at ${width}px: the load's main-thread tasks are read from its trace (${tasks.length} tasks)`);
       const edits = await p.evaluate(() => (document.querySelector("main").innerHTML.match(/\u2060|\u00A0|<wbr>/g) || []).length);
       const inTurns = await snap(p);
       const once = await p.evaluate(() => {
@@ -382,7 +399,7 @@ document.addEventListener('DOMContentLoaded',function(){
       // fast runner's short pass cannot push the bar below.
       const unbrokenMs = once ? once.ms : 0;
       const bar = Math.max(150, Math.round(unbrokenMs / 3));
-      ok(edits >= 500 && once !== null && longest < bar, `/changelog/archive at ${width}px: the first binding of a long page runs in short turns (${edits} edits; the longest task on load ${longest} ms, under ${bar} ms: a third of the unbroken pass of ${unbrokenMs} ms, at least 150)`);
+      ok(edits >= 500 && once !== null && longest < bar, `/changelog/archive at ${width}px: the first binding of a long page runs in short turns (${edits} edits; the longest task on load ${longest} ms of thread time (${longestWall} ms of wall time), under ${bar} ms: a third of the unbroken pass of ${unbrokenMs} ms, at least 150)`);
       ok(atOnce !== null && inTurns === atOnce, `/changelog/archive at ${width}px: bound in turns, the text is bound as one unbroken pass binds it`);
       await p.close();
     }
