@@ -852,7 +852,7 @@ export function createFormInboxes({
   // ---- the sweep: retention, pending, owner deletes under a released hold, digests ----
   async function sweep() {
     const t = now();
-    const out = { prunedSubmissions: 0, deletedInboxes: 0, droppedPending: 0, digests: 0, digestSkipped: 0 };
+    const out = { prunedSubmissions: 0, deletedInboxes: 0, droppedPending: 0, digests: 0, digestSkipped: 0, digestFailed: 0 };
     addrMinute.sweep(); addrDay.sweep(); inboxMinute.sweep(); readMinute.sweep();
     for (const rec of await store.listInboxes()) {
       await serial(rec.id, async () => {
@@ -871,14 +871,19 @@ export function createFormInboxes({
         if (cur.digest && !cur.disabled && (cur.newSinceDigest || 0) > 0 && t - (cur.lastDigestAt || 0) >= DIGEST_EVERY_MS) {
           const to = await ownerEmailOf(cur.owner).catch(() => null);
           const n = cur.newSinceDigest;
+          // The count is cleared only by a digest that was sent: with no
+          // recipient now, or a send that failed, it is kept and the next
+          // digest period counts it with what arrives meanwhile.
           cur.lastDigestAt = t;
-          cur.newSinceDigest = 0;
-          await store.putInbox(cur);
-          if (!to) { out.digestSkipped++; return; }
+          if (!to) { await store.putInbox(cur); out.digestSkipped++; return; }
           const label = cur.name ? `"${cur.name}"` : cur.id;
           // Counts and the read address only: no submitted value leaves this server by email.
           const text = `Your form inbox ${label} received ${n} new submission${n === 1 ? "" : "s"} since the last notice.\n\nRead them with your read key: GET ${apiUrlOf(cur.id)}/submissions (Authorization: Bearer <readKey>).\nEach submission is deleted ${cur.retentionDays} days after it arrives.\n\nAgent402.tools`;
-          try { await sendEmail({ to, subject: `Form inbox ${cur.name ? cur.name.slice(0, 60) : cur.id}: ${n} new submission${n === 1 ? "" : "s"}`, text, html: `<p>${text.split("\n\n").map((p) => p.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\n/g, "<br>")).join("</p><p>")}</p>` }); out.digests++; } catch { log("[form-inbox] a digest could not be sent"); }
+          let delivered = false;
+          try { delivered = (await sendEmail({ to, subject: `Form inbox ${cur.name ? cur.name.slice(0, 60) : cur.id}: ${n} new submission${n === 1 ? "" : "s"}`, text, html: `<p>${text.split("\n\n").map((p) => p.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\n/g, "<br>")).join("</p><p>")}</p>` })) !== false; } catch { delivered = false; }
+          if (delivered) { cur.newSinceDigest = Math.max(0, (cur.newSinceDigest || 0) - n); out.digests++; }
+          else { out.digestFailed++; log("[form-inbox] a digest could not be sent; its count is kept for the next one"); }
+          await store.putInbox(cur);
         }
       });
     }

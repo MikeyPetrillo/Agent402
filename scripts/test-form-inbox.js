@@ -449,6 +449,31 @@ let tsId = null;
   clock += (fi.FORM_INBOX_DAYS + 3) * DAY;
   await svc.sweep();
   ok(!(await store.getInbox(r.answer.id)), "an inbox is deleted once its post period and retention have passed");
+  // A failed send keeps the count: the next period's digest counts it.
+  {
+    const f = await svc.create({ ...SPEC, name: "Failing" }, { owner: "k_owner", ownerEmail: "owner@shop.test" });
+    await f.settle(true);
+    await svc.post(f.answer.id, { origin: ORIGIN, ip: "192.0.2.132", body: { name: "a", email: "a@b.co" } });
+    const fsvc = fi.createFormInboxes({ store, now: () => clock, baseUrl: "https://agent402.test", ownerEmailOf: async (id) => emails[id] || null, sendEmail: async (m) => { if (m.subject.includes("Failing")) return false; sent.push(m); return true; }, log: () => {} });
+    clock += DAY + 1000;
+    const r1 = await fsvc.sweep();
+    ok(r1.digestFailed >= 1 && (await store.getInbox(f.answer.id)).newSinceDigest === 1, "a digest whose send failed keeps the inbox's count");
+    await svc.post(f.answer.id, { origin: ORIGIN, ip: "192.0.2.133", body: { name: "b", email: "b@b.co" } });
+    sent.length = 0;
+    const r2 = await fsvc.sweep();
+    ok(r2.digests === 0 && !sent.some((m) => m.subject.includes("Failing")), "control: within the digest period no second send is tried");
+    clock += DAY + 1000;
+    sent.length = 0;
+    await svc.sweep();
+    const next = sent.find((m) => m.subject.includes("Failing"));
+    ok(next && /2 new submissions/.test(next.text) && (await store.getInbox(f.answer.id)).newSinceDigest === 0, `the next sent digest counts the kept post with the new one, then clears (${next?.subject})`);
+    const nos = await svc.create({ ...SPEC, name: "NoRecipient" }, { owner: "k_gone", ownerEmail: "gone@shop.test" });
+    await nos.settle(true);
+    await svc.post(nos.answer.id, { origin: ORIGIN, ip: "192.0.2.134", body: { name: "a", email: "a@b.co" } });
+    clock += DAY + 1000;
+    await svc.sweep();
+    ok((await store.getInbox(nos.answer.id)).newSinceDigest === 1, "with no recipient now, the count is kept too");
+  }
 }
 
 // ---- 10. the file store ----
