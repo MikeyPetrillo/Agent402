@@ -16,6 +16,7 @@
 //   - no railway.json or railway.toml sits at the root, where it would apply
 //     to the main service, whose build is not codified yet.
 // Offline.
+import "./lib/offline-stores.js"; // a stats store of its own (scripts/test-stats-store-hygiene.js)
 import { readFileSync, existsSync, readdirSync } from "node:fs";
 
 let pass = 0, fail = 0;

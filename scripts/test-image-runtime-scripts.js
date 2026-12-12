@@ -11,6 +11,7 @@
 //
 // So the required set is DERIVED from the source, never listed. Anything src/,
 // worker/ or start.js reaches for under scripts/ must be copied.
+import "./lib/offline-stores.js"; // a stats store of its own (scripts/test-stats-store-hygiene.js)
 import { readFileSync, readdirSync, statSync, existsSync } from "node:fs";
 
 let pass = 0, fail = 0;
