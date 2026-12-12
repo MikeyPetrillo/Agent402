@@ -65,6 +65,12 @@ function headIsInert(res, headArgs) {
 // that carries the first-party GA loader (src/ledger-chrome.js gaSnippet,
 // which leaves it off every bearer-link page) gets it in script-src.
 const GA_SCRIPT_HOST = "https://www.googletagmanager.com";
+// The CDN's cookieless page-speed beacon (its web analytics, injected at the
+// edge): the script's one host, and the one host it posts its timings to. The
+// connect host is named on its own so the policy states it whatever else
+// connect-src allows (scripts/test-security-headers.js pins both).
+export const CDN_RUM_SCRIPT_HOST = "https://static.cloudflareinsights.com";
+export const CDN_RUM_CONNECT_HOST = "https://cloudflareinsights.com";
 const GA_LOADER_MARK = "/js/ga-loader.js";
 function bodyCarriesGaLoader(body) {
   if (typeof body === "string") return body.includes(GA_LOADER_MARK);
@@ -115,8 +121,9 @@ export function securityHeaders() {
     if (typeof send === "function") {
       res.send = function (body) {
         // Only the site policy is widened; a route that set its own is left as it is.
-        if (!res.headersSent && res.getHeader("content-security-policy") === contentSecurityPolicy() && bodyCarriesGaLoader(body)) {
-          res.setHeader("Content-Security-Policy", contentSecurityPolicy({ analytics: true }));
+        const rum = cdnBeaconAllowed(req.path);
+        if (!res.headersSent && res.getHeader("content-security-policy") === contentSecurityPolicy({ rum }) && bodyCarriesGaLoader(body)) {
+          res.setHeader("Content-Security-Policy", contentSecurityPolicy({ analytics: true, rum }));
         }
         return send.apply(this, arguments);
       };
@@ -140,9 +147,17 @@ function setDocumentHeaders(res) {
   // XSS or third-party script accidentally probing for them.
   res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()");
   res.setHeader("X-Permitted-Cross-Domain-Policies", "none");
-  res.setHeader("Content-Security-Policy", contentSecurityPolicy());
+  res.setHeader("Content-Security-Policy", contentSecurityPolicy({ rum: cdnBeaconAllowed(res.req?.path) }));
 }
-export function contentSecurityPolicy({ analytics = false } = {}) {
+// The CDN's page-speed beacon is allowed on every page but a bearer-link page
+// or an operator page (BEARER_PAGE_PATH): the beacon reports the page's URL,
+// and those URLs are credentials, so there the policy names no outside host.
+export function cdnBeaconAllowed(path) {
+  return !BEARER_PAGE_PATH.test(String(path || ""));
+}
+export function contentSecurityPolicy({ analytics = false, rum = true } = {}) {
+  const scripts = ["'self'", ...(rum ? [CDN_RUM_SCRIPT_HOST] : []), ...(analytics ? [GA_SCRIPT_HOST] : [])].join(" ");
+  const connects = ["'self'", ...(rum ? [CDN_RUM_CONNECT_HOST] : []), "https:"].join(" ");
   return (
     // script-src drops 'unsafe-inline' (2026-08-16): every page-behavior
     // script site-wide now lives in a real file under /js/:file (strict
@@ -164,8 +179,10 @@ export function contentSecurityPolicy({ analytics = false } = {}) {
     // /company contact form opens the visitor's email app). Card checkout is
     // a redirect, never a form post to another origin.
     // scripts/test-csp-form-action.js keeps every form in the tree inside it.
-    "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'self'; connect-src 'self' https:; frame-src 'self' https://live.agent402.tools; object-src 'none'; base-uri 'self'; form-action 'self' mailto:; frame-ancestors 'self'"
-  ).replace("script-src 'self';", analytics ? `script-src 'self' ${GA_SCRIPT_HOST};` : "script-src 'self';");
+    // The CDN's page-speed beacon adds its script host to script-src and its
+    // collection host to connect-src (CDN_RUM_*), nothing wider.
+    `default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src ${scripts}; connect-src ${connects}; frame-src 'self' https://live.agent402.tools; object-src 'none'; base-uri 'self'; form-action 'self' mailto:; frame-ancestors 'self'`
+  );
 }
 
 export { DOCUMENT_HEADERS_SKIP, setDocumentHeaders, headIsHtml, headIsInert, SANDBOX_CSP, ALWAYS_HEADERS };

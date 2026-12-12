@@ -9,6 +9,21 @@ import { waitUntil } from "./lib/wait-until.js";
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
 
+// The CDN's page-speed beacon: exactly its script host in script-src and its
+// collection host in connect-src, with no wildcard, inline or eval beside them.
+{
+  const { contentSecurityPolicy, CDN_RUM_SCRIPT_HOST, CDN_RUM_CONNECT_HOST } = await import("../src/security-headers.js");
+  const dir = (csp, name) => (csp.split(";").map((d) => d.trim()).find((d) => d.startsWith(`${name} `)) || "").split(/\s+/).slice(1);
+  const csp = contentSecurityPolicy();
+  ok(CDN_RUM_SCRIPT_HOST === "https://static.cloudflareinsights.com" && CDN_RUM_CONNECT_HOST === "https://cloudflareinsights.com", "CSP: the beacon's two sources are the script host and the collection host, by exact origin");
+  ok(JSON.stringify(dir(csp, "script-src")) === JSON.stringify(["'self'", CDN_RUM_SCRIPT_HOST]), `CSP: script-src is this origin and the beacon's script host only (${dir(csp, "script-src").join(" ")})`);
+  ok(dir(csp, "connect-src").includes(CDN_RUM_CONNECT_HOST) && !dir(csp, "connect-src").some((v) => v === "*" || /\*/.test(v)), `CSP: connect-src names the beacon's collection host, with no wildcard (${dir(csp, "connect-src").join(" ")})`);
+  const priv = contentSecurityPolicy({ rum: false });
+  ok(JSON.stringify(dir(priv, "script-src")) === "[\"'self'\"]" && !priv.includes("cloudflareinsights"), "CSP: a bearer-link or operator page's policy names no beacon host (its URL is a credential)");
+  const ga = contentSecurityPolicy({ analytics: true });
+  ok(JSON.stringify(dir(ga, "script-src")) === JSON.stringify(["'self'", CDN_RUM_SCRIPT_HOST, "https://www.googletagmanager.com"]), "CSP: the analytics policy adds its tag host beside them and nothing else");
+}
+
 // PORT=0: the kernel picks the port and the child's listening line names it.
 let PORT = 0;
 let base = "";
@@ -151,7 +166,7 @@ const done = (code) => { try { child.kill("SIGKILL"); } catch { /* */ } process.
     const scriptSrc = (r) => (/script-src ([^;]*)/.exec(r.headers.get("content-security-policy") || "") || [])[1] ?? null;
     const homePage = await fetch(`${base}/`);
     const homeHtml = await homePage.text();
-    ok(homeHtml.includes("/js/ga-loader.js") && scriptSrc(homePage) === "'self' https://www.googletagmanager.com", `a public page with the GA loader allows its one script host (${scriptSrc(homePage)})`);
+    ok(homeHtml.includes("/js/ga-loader.js") && scriptSrc(homePage) === "'self' https://static.cloudflareinsights.com https://www.googletagmanager.com", `a public page with the GA loader allows its one script host (${scriptSrc(homePage)})`);
     for (const p of ["/r/cs_test_abc", "/m/mr_test", "/credits/thanks", "/monitors/manage", "/reports/public/rp_test", "/__operator/login", "/__operator"]) {
       const r = await fetch(`${base}${p}`, { redirect: "manual" });
       const body = await r.text();
