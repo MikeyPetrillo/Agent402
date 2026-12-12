@@ -257,7 +257,16 @@ const F = {
   fees: { kw: /\bfees?\b|\bcharges?\b|\bsurcharge\b/i, scalar: false, get: (s) => {
     const out = [];
     const re = /\b([a-z][a-z-]{2,20}(?:\s[a-z][a-z-]{2,20}){0,2})\s(?:fee|charge|surcharge)s?\b/gi;
-    for (const m of allOf(re, s)) { const amt = moneyNear(s, m.index, { after: 60, before: 40 }) || pctNear(s, m.index); if (amt) out.push({ name: m[1].toLowerCase(), amount: amt }); }
+    for (const m of allOf(re, s)) {
+      // An FAQ question read with its answer ("What is the security deposit
+      // and X fee? A refundable $100 security deposit is due"): an amount past
+      // the question mark is X's only when the answer names no other priced
+      // thing beside it (before it, or in the words right after it).
+      const at = nearest(money, s, m.index, { after: 60, before: 40 });
+      const q = at && at.index > m.index ? s.indexOf("?", m.index) : -1;
+      if (at && q > -1 && q < at.index && /\b(?:deposits?|fees?|charges?|surcharges?|rates?|holds?)\b/i.test(s.slice(q + 1, at.index + at[0].length + 30))) continue;
+      const amt = moneyNear(s, m.index, { after: 60, before: 40 }) || pctNear(s, m.index); if (amt) out.push({ name: m[1].toLowerCase(), amount: amt });
+    }
     return out.length ? out.slice(0, 8) : null; } },
   deposit: { kw: /\bdeposit/i, get: (s, at) => { const a = moneyNear(s, at, { after: 80, before: 40 }) || pctNear(s, at); return a ? { amount: a } : null; } },
   hold: { kw: /\bhold\b|\bauthori[sz]ation\b|\bincidental/i, get: (s, at) => { const a = moneyNear(s, at, { after: 60, before: 40 }); return a ? { amount: a } : null; } },
@@ -277,9 +286,11 @@ const F = {
     const parking = noParking ? false : /parking/i.test(s) ? true : null;
     return { amount, amountState: amount ? "posted" : "not_posted", ...(cov ? { covers: cov[1].trim().slice(0, 200) } : {}), includesParking: parking }; } },
   parking: { kw: /\bparking\b/i, get: (s, at) => { if (/free parking|parking is free|complimentary parking|parking is included/i.test(s)) return { amount: "$0" }; const a = moneyNear(s, at); return a ? { amount: a } : null; } },
-  pets: { kw: /\bpets?\b|\bdogs?\b|\bcats?\b|\banimals?\b/i, get: (s) => {
-    const allowed = /no pets|pets are not (?:allowed|permitted)|do not (?:allow|accept|permit) pets|pet[- ]free|animals are not/i.test(s) ? false
-      : /pets? (?:are |is )?(?:welcome|allowed|permitted|accepted)|pet[- ]friendly|dog[- ]friendly|accept(?:s)? pets/i.test(s) ? true : null;
+  // Pets, dogs or cats ("only cats and dogs are accepted", "we are now
+  // accepting pets"); a negation is read first.
+  pets: { fillFromPage: ["allowed"], kw: /\bpets?\b|\bdogs?\b|\bcats?\b|\banimals?\b/i, get: (s) => {
+    const allowed = /no pets|(?:pets?|dogs?|cats?|animals) (?:are |is )?not (?:allowed|permitted|accepted)|do not (?:allow|accept|permit) (?:pets|dogs|cats)|pet[- ]free|animals are not/i.test(s) ? false
+      : /(?:pets?|dogs?|cats?)(?: and (?:dogs?|cats?))? (?:are |is )?(?:welcome|allowed|permitted|accepted)|pet[- ]friendly|dog[- ]friendly|accept(?:s|ing)? (?:pets|dogs|cats)/i.test(s) ? true : null;
     const fees = allOf(money, s).slice(0, 4).map(usd);
     if (allowed === null && !fees.length) return null;
     return { allowed, ...(fees.length ? { fees } : {}) }; } },
@@ -299,7 +310,8 @@ const F = {
   finalSale: { kw: /\bfinal sale\b|\bnon[- ]returnable\b|\bcannot be returned\b|\bnot eligible for (?:a )?return/i, scalar: false, get: stated },
   priceMatch: { kw: /\bprice[- ]match|\bprice adjustment/i, get: (s) => ({ offered: !/(?:do not|don't|no|not) (?:offer )?price/i.test(s) }) },
   shippingCost: { kw: /\bshipping\b/i, get: (s, at) => {
-    const free = /free (?:standard )?shipping(?:[^.]{0,30}?\$\s?(\d+(?:\.\d{1,2})?))?/i.exec(s);
+    // "Free shipping", "free standard shipping", "free ground shipping on orders over $100".
+    const free = /free(?: [a-z][a-z-]{2,15}){0,2}? shipping(?:[^.]{0,30}?\$\s?(\d+(?:\.\d{1,2})?))?/i.exec(s);
     if (free) return { free: true, ...(free[1] ? { over: `$${free[1]}` } : {}) };
     const a = moneyNear(s, at); return a ? { amount: a } : null; } },
   autoRenew: { kw: /\bauto(?:matic(?:ally)?)?[- ]?renew/i, get: () => ({ autoRenews: true }) },
@@ -310,7 +322,8 @@ const F = {
     if (/no refunds?|non[- ]?refundable|not (?:be )?refund/i.test(s)) return { refund: "none" };
     if (/full refund/i.test(s)) return { refund: "full" };
     return null; } },
-  trial: { kw: /\btrial\b/i, get: (s, at) => { const w = durationNear(s, at); return w ? { length: w } : stated(); } },
+  // A free or promotional trial, never a court's ("trial by jury", "a jury trial").
+  trial: { kw: /\btrial\b/i, get: (s, at) => { if (/\bjury\b|\bbench trial\b|\bcourt\b/i.test(s)) return null; const w = durationNear(s, at); return w ? { length: w } : stated(); } },
   ticketRefunds: { kw: /\brefund/i, get: (s, at) => {
     if (/no refunds?|non[- ]?refundable|all (?:ticket )?sales are final/i.test(s)) return { refund: "none" };
     const w = durationNear(s, at); return w ? { window: w } : null; } },
@@ -454,24 +467,38 @@ export function tableRows(sentences, i) {
   return { amount: lo === hi ? `$${cents(String(lo))}` : `$${cents(String(lo))}-$${cents(String(hi))}`, rows };
 }
 
+// Fields a sentence read by a more specific field does not speak for.
+const GENERIC_FIELDS = new Set(["fees", "deposit", "hold", "taxes"]);
+
+/** The value one field reads in one sentence, or null: each place the field
+ *  is named, until one states a value. */
+function valueIn(def, s) {
+  const kwAll = def.kwAll || (def.kwAll = new RegExp(def.kw.source, "gi"));
+  kwAll.lastIndex = 0;
+  let value = null;
+  for (let k, tries = 0; !value && tries < 5 && (k = kwAll.exec(s)); tries++) {
+    const v = def.get(s, k.index);
+    if (v && !(Array.isArray(v) && !v.length)) value = v;
+  }
+  return value;
+}
+
 /** Every field candidate on one page: { field, value, quote, url, window }. */
 export function fieldsOnPage(sentences, url, fields, { family = "other" } = {}) {
   const out = [];
-  for (const field of fields) {
-    if ((family === "privacy" || family === "cookie") && !PRIVACY_FIELDS.has(field)) continue;
+  const asked = fields.filter((f) => !((family === "privacy" || family === "cookie") && !PRIVACY_FIELDS.has(f)));
+  const specific = asked.filter((f) => !GENERIC_FIELDS.has(f));
+  for (const field of asked) {
     const def = F[field];
     let found = 0;
     for (let i = 0; i < sentences.length; i++) {
       const s = sentences[i];
-      // Each place the field is named, until one states a value.
-      const kwAll = def.kwAll || (def.kwAll = new RegExp(def.kw.source, "gi"));
-      kwAll.lastIndex = 0;
-      let value = null;
-      for (let k, tries = 0; !value && tries < 5 && (k = kwAll.exec(s)); tries++) {
-        const v = def.get(s, k.index);
-        if (v && !(Array.isArray(v) && !v.length)) value = v;
-      }
+      let value = valueIn(def, s);
       if (!value) continue;
+      // A sentence an asked specific field reads ("locals pay a $150 deposit")
+      // is that field's, not a value of the generic one, whether or not the
+      // specific field kept it among its first candidates on this page.
+      if (GENERIC_FIELDS.has(field) && specific.some((f) => valueIn(F[f], s))) continue;
       let quote = s;
       // A rate table: "Housekeeping Fee: Standard Room – $15.95" then one row per line.
       const table = TABLE_FIELDS.has(field) ? tableRows(sentences, i) : null;
@@ -511,10 +538,22 @@ export function judgePages(pages, asOf) {
     const newest = group.map((p) => p.window.from).sort().at(-1);
     for (const p of group) if (p.window.from < newest) { p.status = "superseded"; p.supersededBy = group.find((q) => q.window.from === newest).url; }
   }
+  // An old version kept online: a page that states when it took effect, with
+  // no end, and whose newest date of any kind (its effective day, its PDF or
+  // HTTP modified date) is older than the newest date of another current page
+  // of its family (a 2024 house-rules PDF beside a policies page updated in
+  // 2026), is superseded by that page. A page that states no effective day is
+  // never superseded by this, and a version still being changed is not old.
+  for (const p of pages) {
+    if (p.status !== "current" || !p.window.from || p.window.to) continue;
+    const own = dateKeyOf(p.dates);
+    const newer = pages.filter((q) => q !== p && q.family === p.family && q.status === "current" && dateKeyOf(q.dates) > own)
+      .sort((a, b) => (dateKeyOf(b.dates) > dateKeyOf(a.dates) ? 1 : -1))[0];
+    if (newer) { p.status = "superseded"; p.supersededBy = newer.url; }
+  }
   return pages;
 }
 
-const GENERIC_FIELDS = new Set(["fees", "deposit", "hold", "taxes"]);
 // Which page speaks first for a field: the policy pages, then the FAQ, then the rest.
 const FAMILY_RANK = { policies: 0, refund: 0, terms: 1, shipping: 1, faq: 2, info: 3, privacy: 4, cookie: 4, other: 5 };
 
@@ -557,6 +596,26 @@ export function chooseCurrent(all, pages, fields, asOf, { complete, policyPageRe
       if (i === -1) perPage.push(c);
       else if (specificity(c.value) > specificity(perPage[i].value)) perPage[i] = c;
     }
+    // A field marked fillFromPage (pets: "a $15 pet rate" and "we accept
+    // pets" are two sentences of one rule) takes a NAMED key its page's chosen
+    // sentence leaves empty from another sentence of that page that states it,
+    // never over a value it states, and never an amount (a "$500 fine" beside
+    // "no pets" is no pet fee); the other sentence is quoted in `also`.
+    if (F[field].fillFromPage) {
+      for (let i = 0; i < perPage.length; i++) {
+        const lead = perPage[i];
+        if (!lead.value || typeof lead.value !== "object" || Array.isArray(lead.value)) continue;
+        const filled = { ...lead.value }, from = [];
+        for (const c of pool) {
+          if (c.url !== lead.url || c === lead || !c.value || typeof c.value !== "object" || disagree(filled, c.value)) continue;
+          const keys = F[field].fillFromPage.filter((k) => (filled[k] === null || filled[k] === undefined) && c.value[k] !== null && c.value[k] !== undefined);
+          if (!keys.length) continue;
+          for (const k of keys) filled[k] = c.value[k];
+          from.push({ value: c.value, quote: c.quote, url: c.url });
+        }
+        if (from.length) perPage[i] = { ...lead, value: filled, filledFrom: from };
+      }
+    }
     perPage.sort((a, b) => a.rank - b.rank || specificity(b.value) - specificity(a.value));
     const lead = perPage[0];
     const others = perPage.slice(1).filter((c) => normValue(c.value) !== normValue(lead.value));
@@ -567,7 +626,7 @@ export function chooseCurrent(all, pages, fields, asOf, { complete, policyPageRe
       current[field] = { value: null, state: "posted", evidence: statedEvidence(true), conflict: true, values, quote: null, url: null };
       continue;
     }
-    const also = others.slice(0, 4).map((c) => ({ value: c.value, quote: c.quote, url: c.url }));
+    const also = [...(lead.filledFrom || []), ...others.map((c) => ({ value: c.value, quote: c.quote, url: c.url }))].slice(0, 4);
     current[field] = { value: lead.value, state: "posted", evidence: statedEvidence(true), quote: lead.quote, url: lead.url, effectiveFrom: lead.w.from || null, effectiveTo: lead.w.to || null, ...(also.length ? { also } : {}) };
   }
   return { current, upcoming, superseded, conflicts };
