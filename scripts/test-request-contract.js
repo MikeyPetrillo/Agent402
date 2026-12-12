@@ -275,27 +275,28 @@ for (const kw of ["$ref", "allOf", "oneOf", "not"]) {
   const O = "https://big-seller.example";
   const rows = (pack) => Array.from({ length: 500 }, (_, i) => ({ seller: O, method: "POST", route: `/v1/t${i}`, slug: `t${i}`, name: `Tool ${i}`, description: "Does a thing.", category: "utility", tags: [], price: "$0.01",
     requestContract: pack(i), payToByNetwork: { "eip155:8453": "0x" + "11".repeat(20) }, payToSourceByNetwork: { "eip155:8453": "live" } }));
-  // The longest event-loop turn while `fn`'s promise runs (ms), each gap read
-  // as the lesser of its wall time and this thread's own time across it
-  // (oursMs, scripts/lib/ours-clock.js: wall less run-queue wait on Linux), so
-  // a host that deschedules the thread mid-turn is not read as the prewarm's
-  // hold (CI read a 20.2 ms gap with the slice at 4 ms). The collector's
-  // share is NOT subtracted: the prewarm's own allocation drives it, and a
-  // 30 ms slice read 12.6 ms with it subtracted, so it would hide a real hold.
-  const withLoopWatch = async (fn) => {
-    const { oursMs } = await import("./lib/ours-clock.js");
-    let longest = 0, last = performance.now(), lastOurs = oursMs(), on = true;
-    const beat = () => {
-      const now = performance.now(), c = oursMs();
-      longest = Math.max(longest, Math.min(now - last, c - lastOurs));
-      last = now; lastOurs = c;
-      if (on) setImmediate(beat);
-    };
-    setImmediate(beat);
-    await fn();
-    on = false;
-    return longest;
-  };
+  // Every turn while the prewarm runs, read on both platforms by watchTurns
+  // (scripts/lib/ours-clock.js): `hold` is a turn's own CPU (the lesser of its
+  // wall time and this thread's CPU time, so a runner that deschedules the
+  // thread, or the collector's helper threads the main thread waits on, is not
+  // read as the prewarm's hold: CI read 20.2 ms of wall time with the slice at
+  // 4 ms), and `offCpu` is the time the thread slept inside a turn (a blocking
+  // wait), which thread CPU alone cannot see. The collector's own work on this
+  // thread is CPU and stays in `hold`: the prewarm's allocation drives it.
+  const { watchTurns } = await import("./lib/ours-clock.js");
+  const TURN_HOLD_MS = 20, TURN_OFF_CPU_MS = 30;
+  // The meter itself, on this platform: a busy turn reads as a hold, a turn
+  // that sleeps reads as off-CPU, short turns read as neither.
+  {
+    const spin = (ms) => { const t = performance.now(); while (performance.now() - t < ms); };
+    const turnsOf = async (body) => { for (let i = 0; i < 6; i++) { await new Promise((r) => setImmediate(r)); body(i); } };
+    const busy = await watchTurns(() => turnsOf((i) => { if (i === 3) spin(TURN_HOLD_MS + 15); }));
+    const slept = await watchTurns(() => turnsOf((i) => { if (i === 3) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, TURN_OFF_CPU_MS + 30); }));
+    const short = await watchTurns(() => turnsOf(() => spin(1)));
+    ok(busy.hold >= TURN_HOLD_MS, `the turn meter reads a busy turn as a hold (${busy.hold.toFixed(1)} ms)`);
+    ok(slept.offCpu >= TURN_OFF_CPU_MS && slept.hold < TURN_HOLD_MS, `the turn meter reads a blocking wait inside a turn as off-CPU time, not CPU (${slept.offCpu.toFixed(1)} ms off, ${slept.hold.toFixed(1)} ms held; ${slept.offCpuReading})`);
+    ok(short.hold < TURN_HOLD_MS && short.turns >= 6, `control: short turns read under the hold bound (${short.hold.toFixed(1)} ms over ${short.turns} turns)`);
+  }
   const lookups = () => {
     const ms = [];
     let names = 0, firstScreens = null;
@@ -319,13 +320,24 @@ for (const kw of ["$ref", "allOf", "oneOf", "not"]) {
   // first lookup of 22.5 ms against 4.5 ms warm before it).
   ok(IX._sellerLookupWarmForTest() === true && IX.SELLER_LOOKUP_WARM_PASSES >= 10 && !cache.has("https://warm-up.invalid") && IX.sellerDetail("warm-up.invalid") === null, "the seller lookup's code is warmed at import, on a seller that is never stored or served");
   // Built in this process (the crawl's path): the contract's served form is taken when it is packed.
-  cache.clear();
-  cache.set(O, { manifest: { name: "Big" }, tools: rows((i) => packRequestContract(requestContractOf(op(i)))), fetchedAt: Date.now(), error: null, originResponded: true, history: [1, 1, 1] });
-  IX._resetFlatCacheForTest();
   // The store queued the seller's sliced prewarm (a large seller's rows are
-  // screened off the request turn); the first request comes after it.
-  const prewarmTurn = await withLoopWatch(() => IX.servePrewarmIdle());
-  ok(prewarmTurn < 20, `the prewarm screens the seller's rows in slices: no turn of it holds the loop 20 ms (longest ${Number(prewarmTurn).toFixed(1)} ms)`);
+  // screened off the request turn); the first request comes after it. Read up
+  // to three times, each on rows of fresh text (so every screen runs again):
+  // a hold or a blocking wait in the prewarm's code is in every run, while a
+  // host that took the core away once (off-CPU time where there is no
+  // schedstat) is not. Every run's figures are printed.
+  const runs = [];
+  for (let attempt = 0; attempt < 3; attempt++) {
+    cache.clear();
+    cache.set(O, { manifest: { name: "Big" }, tools: rows((i) => packRequestContract(requestContractOf(op(i)))).map((t) => ({ ...t, name: `${t.name} run ${attempt}`, description: `Does a thing, run ${attempt}.` })), fetchedAt: Date.now(), error: null, originResponded: true, history: [1, 1, 1] });
+    IX._resetFlatCacheForTest();
+    const w = await watchTurns(() => IX.servePrewarmIdle());
+    runs.push(w);
+    if (w.hold < TURN_HOLD_MS && w.offCpu < TURN_OFF_CPU_MS) break;
+  }
+  const best = runs[runs.length - 1];
+  const runText = runs.map((w) => `${w.hold.toFixed(1)} ms held, ${w.offCpu.toFixed(1)} ms off-CPU over ${w.turns} turns`).join("; ");
+  ok(best.hold < TURN_HOLD_MS && best.offCpu < TURN_OFF_CPU_MS, `the prewarm screens the seller's rows in slices: no turn of it holds the loop ${TURN_HOLD_MS} ms of CPU or sleeps ${TURN_OFF_CPU_MS} ms (${runText})`);
   const built = lookups();
   ok(built.firstScreens === 0, `the first lookup of a stored large seller runs no listing, label or category screen on the request turn: every verdict was taken by the prewarm (ran ${built.firstScreens})`);
   ok(built.names === MAX_NAMES_PER_CONTRACT && built.best < 20 && built.first < 20, `a 500-operation x 96-name seller lookup holds the loop under 20 ms (first ${built.first.toFixed(1)} ms, fastest ${built.best.toFixed(1)} ms; ${built.names} names served per row, the cap)`);

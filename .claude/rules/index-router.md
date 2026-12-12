@@ -167,11 +167,17 @@ Loaded when an index, discovery, router or buyer file is read.
   ten bytes allocated per byte written.
 - **Repeated row texts held once:** after a store, `IndexCache.set` queues the stored rows so each one's
   equal short texts (up to 256 characters, three levels down) point at one copy per list
-  (`internRowTexts`), a slice of rows per event-loop turn (`INTERN_SLICE_MS`), never in the store's own
+  (`internRowTexts`), a slice of rows per event-loop turn (the shared background turn below), never in the store's own
   turn; a frozen or non-plain object and a field that cannot be read are left alone, and a list the
   cache no longer holds is dropped. Values are unchanged, so every reader, answer and persisted line is
   the same (`scripts/test-index-row-intern.js`); a large warm start holds
   about a fifth less index heap. `INDEX_ROW_INTERN=off` stores rows as parsed.
+- **Background passes share one turn:** the row text sharing, the route index drain and its compaction,
+  and the store-time serve prewarm take their slices from `bgSliceUntil` (`src/x402-index.js`): the first
+  slice in an event-loop turn opens `BG_TURN_MS` (8) for every slice in that turn, and a later slice still
+  gets `BG_MIN_SLICE_MS` (1) of its own, so their slices no longer add up in one turn and every pass moves
+  each turn (`scripts/test-background-turn.js`, on a stepping clock). A new background pass in the index
+  takes its slice the same way.
 - **Our User-Agents:** `src/user-agents.js` is the one list of what each component sends to a
   seller, rendered on /crawler: `Agent402-Crawler` (document and registry reads; robots.txt is
   matched on it, and an `Agent402` group still applies), `Agent402-Probe` (paywall, quote and
