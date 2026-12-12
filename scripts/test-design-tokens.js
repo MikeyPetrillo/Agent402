@@ -226,14 +226,10 @@ export function scanSerifSizes(rel, src) {
 // --fs-3xl on a phone) and its Geist h1 .ml-h1 or a rule at --fs-3xl or under:
 // no module sets the display serif on an h1, or an h1 at --fs-4xl and up, in a
 // style of its own, so two sibling pages never draw their h1 at two sizes.
-// The named exceptions are templates of their own, each with its reason.
-export const H1_SCALE_EXEMPT = {
-  "src/ledger-home.js .ml-hero-h1": "the home hero, --fs-hero (DESIGN.md: home hero only)",
-  "src/docs.js .ml-docs-main h1": "the docs template: its h1 sits beside the sidebar and steps to --fs-2xl for a page name on a phone",
-  "src/human-reports-page.js .hero h1": "the report storefront family (reports, monitors, credits) shares one hero rule at --fs-4xl",
-  "src/search-landings.js .sl-wrap h1": "search landings, at --fs-4xl with their own phone step",
-  "src/changelog.js .cl-wrap h1": "the changelog page module is written by the release step",
-};
+// The one h1 outside the scale is the home hero (DESIGN.md: --fs-hero, home
+// hero only): its inline h1 in the home module at --fs-hero and nothing else.
+// There is no exception list: every other h1 takes the shell's classes.
+export const HOME_HERO = { rel: "src/ledger-home.js", cls: "ml-hero-h1" };
 export function h1ScaleProblems(rel, src) {
   if (rel === TOKEN_FILE) return [];
   const out = [];
@@ -245,7 +241,7 @@ export function h1ScaleProblems(rel, src) {
   for (const m of src.matchAll(/<h1\b([^>]*?)\sstyle="([^"]*)"/g)) {
     const cls = (m[1].match(/class="([^"]*)"/) || [, ""])[1].split(/\s+/).filter(Boolean);
     if (!(serif.test(m[2]) || big.test(m[2]))) continue;
-    if (cls.some((c) => H1_SCALE_EXEMPT[`${rel} .${c}`])) continue;
+    if (rel === HOME_HERO.rel && cls.includes(HOME_HERO.cls) && /font-size\s*:\s*var\(--fs-hero\)/.test(m[2])) continue;
     out.push(`${rel}:${lineOf(m.index)}: an h1 sets the display face or a display size in its own style (use class="ml-h1-display")`);
   }
   for (const m of src.matchAll(/([^{}\n`]*)\{([^{}]*)\}/g)) {
@@ -254,7 +250,7 @@ export function h1ScaleProblems(rel, src) {
     if (!(serif.test(m[2]) || big.test(m[2]))) continue;
     for (const one of sel.split(",").map((x) => x.trim()).filter(Boolean)) {
       const targetsH1 = /(^|[\s>+~])h1\b/.test(one) || [...one.matchAll(/\.([a-zA-Z0-9_-]+)/g)].some((c) => h1Classes.has(c[1]));
-      if (!targetsH1 || H1_SCALE_EXEMPT[`${rel} ${one}`]) continue;
+      if (!targetsH1) continue;
       out.push(`${rel}:${lineOf(m.index)}: "${one.slice(0, 40)}" sets an h1's display face or a display size (use class="ml-h1-display" or "ml-h1")`);
     }
   }

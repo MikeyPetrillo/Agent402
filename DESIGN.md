@@ -248,9 +248,9 @@ token value, so an unstyled control or a bare `<small>` fails as a literal would
 - **One h1 scale.** A display h1 is `class="ml-h1-display"` (the serif at `--fs-4xl`, Geist 800 at
   `--fs-3xl` on a phone), a Geist h1 `class="ml-h1"` (`--fs-3xl`) or a template rule at
   `--fs-3xl` (`--fs-2xl` on a phone for a template h1 that carries a catalog name: tool, skill
-  pack, guide). No module sets the serif or a size of `--fs-4xl` and up on an h1 itself; the home
-  hero (`--fs-hero`) and the named templates in `H1_SCALE_EXEMPT` (scripts/test-design-tokens.js)
-  are the exceptions.
+  pack, guide, docs page). No module sets the serif or a size of `--fs-4xl` and up on an h1
+  itself; the home hero (`--fs-hero`, `HOME_HERO` in scripts/test-design-tokens.js) is the one
+  exception, and the guard keeps no list of others.
 - **One page head.** The shell marks every page's head (`markPageHead`): the trail, the first h1
   and what lies between them. Trail to h1 is `--crumb-gap`, h1 to lede `--h1-gap`, at line height
   1.02, whatever a page column's own padding says; a trail that opens the page sits `--head-top`

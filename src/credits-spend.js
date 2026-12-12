@@ -73,7 +73,7 @@ export function creditsSpendPage(baseUrl, { salesOn = false } = {}) {
 <div class="wrap ml-col">
   <section class="hero">
     <div class="eyebrow">Prepaid credits · your spend</div>
-    <h1>Your credits <em>spend.</em></h1>
+    <h1 class="ml-h1-display">Your credits <em>spend.</em></h1>
     <p class="lede">Paste your credits key to see its balance, what it spent today against its limits, when they reset, its latest activity and each connected app's day. This page only reads.</p>
   </section>
   <div id="spend" data-api="${SPEND_API}"></div>

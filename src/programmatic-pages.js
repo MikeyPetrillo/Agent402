@@ -548,8 +548,7 @@ export const PROGRAMMATIC_CSS = `
   @media (max-width:600px){.pg-buy{padding:18px}.pg-buy h2{font-size:var(--fs-lg)}}
   /* A report landing page is a detail page: its h1 is Geist 800 like the report it sells (the sample's
      own h1), not the storefront's serif. The title carries a filer's or fund's name, so on a phone it
-     steps down to the catalog-name size (DESIGN.md "Wrap"). */
-  .hero h1{font-family:var(--font-body);font-weight:800;letter-spacing:-.02em;font-size:var(--fs-3xl)}
+     steps down to the catalog-name size (DESIGN.md "Wrap"). The h1 is the shell's .ml-h1. */
   @media (max-width:600px){.hero h1{font-size:var(--fs-2xl)}}
   .pg-agent{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--muted);background:var(--chip-bg);border:1px solid var(--hairline);border-radius:var(--radius);padding:12px 14px;margin-top:16px;line-height:1.7;overflow-x:auto;display:block}
   .pg-agent>span{white-space:nowrap;display:block}
@@ -681,7 +680,7 @@ export function insiderPage({ ticker, data, baseUrl, degraded = false }) {
   const body = `
 <section class="hero">
   <div class="eyebrow eyebrow-tags"><span>SEC Form 4</span><span>insider transactions</span><span>free</span></div>
-  <h1>${esc(name)} <em>insider buying and selling</em></h1>
+  <h1 class="ml-h1">${esc(name)} <em>insider buying and selling</em></h1>
   <p class="lede">${data ? `${esc(String(data.filingsInWindow))} Form 4 filings against ${esc(name)} (${esc(ticker)}) in the last ${esc(String(data.windowDays))} days. Below are the transactions from ${esc(String(data.filingsRead))} recent filings, one per insider where the window allows, as filed.` : `The latest SEC Form 4 filings against ${esc(ticker)}, as filed.`}</p>
   ${metaTags([data && `Window ${esc(data.startDate)} to ${esc(data.endDate)}`, data && `CIK ${esc(data.cik)}`, data?.latestFiledDate && `newest filing ${esc(data.latestFiledDate)}`, "source: SEC EDGAR, Form 4 XML"])}
 </section>
@@ -740,7 +739,7 @@ export function fundPage({ slug, data, baseUrl, degraded = false }) {
   const body = `
 <section class="hero">
   <div class="eyebrow eyebrow-tags"><span>SEC Form 13F-HR</span><span>institutional holdings</span><span>free</span></div>
-  <h1>${esc(name)} <em>13F holdings</em></h1>
+  <h1 class="ml-h1">${esc(name)} <em>13F holdings</em></h1>
   <p class="lede">${data ? `The latest 13F-HR filed by ${esc(name)} covers the period ending ${esc(data.reportDate || "")}${data.holdingsAvailable ? `, with ${esc(fmtInt(data.totalHoldings))} reported positions.` : "."} The largest positions by reported value are below, as filed.` : `The latest SEC 13F-HR portfolio filed by ${esc(name)}, as filed.`}</p>
   ${metaTags([data && `CIK ${esc(data.cik)}`, data && `accession ${esc(data.accession || "")}`, data && `<a href="${esc(data.filingUrl)}" rel="nofollow">view the filings on SEC EDGAR</a>`, "source: SEC EDGAR, 13F-HR table"])}
 </section>
@@ -823,7 +822,7 @@ export function dossierPage({ ticker, data, baseUrl, degraded = false }) {
   const body = `
 <section class="hero">
   <div class="eyebrow eyebrow-tags"><span>SEC EDGAR</span><span>company profile</span><span>free</span></div>
-  <h1>${esc(name)} <em>due diligence</em></h1>
+  <h1 class="ml-h1">${esc(name)} <em>due diligence</em></h1>
   <p class="lede">${data ? `Who ${esc(name)} (${esc(ticker)}) is on the public record: identity, annual results, what it filed in the last year and why, straight from SEC EDGAR.` : `Who ${esc(ticker)} is on the public record: identity, industry classification and the most recent periodic filings from SEC EDGAR.`}</p>
   ${metaTags([data && `${esc(String(data.filingsIndexed))} filings in EDGAR's recent index`, data?.form4Count && `${esc(String(data.form4Count))} of them Form 4 filings`, data && `<a href="https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&amp;CIK=${esc(data.cik)}&amp;type=10-K&amp;dateb=&amp;owner=include&amp;count=10" rel="nofollow">view the filings on SEC EDGAR</a>`, "source: SEC EDGAR, XBRL data"])}
 </section>
@@ -898,7 +897,7 @@ export function hubPage({ kind, baseUrl }) {
   const body = `
 <section class="hero">
   <div class="eyebrow eyebrow-tags">${h.eyebrow.split(" · ").map((t) => `<span>${esc(t)}</span>`).join("")}</div>
-  <h1>${esc(h.h1)} <em>${esc(h.em)}</em></h1>
+  <h1 class="ml-h1">${esc(h.h1)} <em>${esc(h.em)}</em></h1>
   <p class="lede">${esc(h.lede)}</p>
 </section>
 <section>

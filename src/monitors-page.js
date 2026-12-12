@@ -67,7 +67,7 @@ export function monitorsPage(baseUrl = "https://agent402.tools", prefill = null,
 <div class="wrap ml-col">
   <section class="hero">
     <div class="eyebrow eyebrow-tags"><span>Recurring monitoring</span><span>cancel anytime</span></div>
-    <h1>Set it once. <em>We watch it for you.</em></h1>
+    <h1 class="ml-h1-display">Set it once. <em>We watch it for you.</em></h1>
     <p class="lede">Standing reports that re-run on their own and email you when something changes. <b>No account</b> beyond your card${wallet ? " or wallet" : ""}, self-serve cancel any time.</p>
   </section>
   <section>
@@ -109,7 +109,7 @@ function monitorsClosedPage(baseUrl) {
 <div class="wrap ml-col">
   <section class="hero">
     <div class="eyebrow">Recurring monitoring</div>
-    <h1>Monitors are <em>closed.</em></h1>
+    <h1 class="ml-h1-display">Monitors are <em>closed.</em></h1>
     <p class="lede">${esc(MONITORS_CLOSED)}</p>
   </section>
   <section class="manage" id="manage">

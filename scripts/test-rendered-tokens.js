@@ -241,8 +241,7 @@ function audit() {
   // --fs-3xl or under, never at line height normal; the home hero is its own.
   const fs4 = steps.get("--fs-4xl") || 48, fs3 = steps.get("--fs-3xl") || 38;
   for (const h of document.body.querySelectorAll("main h1")) {
-    // The changelog page module is written by the release step (H1_SCALE_EXEMPT in test-design-tokens.js).
-    if (h.closest(SKIP) || h.matches(".ml-hero-h1, .cl-wrap h1")) continue;
+    if (h.closest(SKIP) || h.matches(".ml-hero-h1")) continue;
     const cs = getComputedStyle(h);
     if (!visible(h, cs)) continue;
     const px = parseFloat(cs.fontSize);
