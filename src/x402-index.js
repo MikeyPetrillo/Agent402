@@ -379,10 +379,10 @@ function keptAnswers(max) {
     /** Whether `key` holds a kept answer (nothing counted). */
     has: (key) => key != null && bound > 0 && m.has(key),
     /** Keep `v` for `key`, as read() keeps a computed answer (a screen run
-     *  elsewhere, for a key that holds none). */
+     *  elsewhere, for a key that holds none): true when kept. `runs` counts
+     *  the screens run here only. */
     seed(key, v) {
-      if (key == null || bound <= 0 || m.has(key)) return;
-      runs++;
+      if (key == null || bound <= 0 || m.has(key)) return false;
       while (m.size >= bound) {
         oldest ||= m.keys();
         const next = oldest.next();
@@ -390,6 +390,7 @@ function keptAnswers(max) {
         m.delete(next.value);
       }
       m.set(key, v === undefined ? null : v);
+      return true;
     },
     stats: () => ({ runs, hits, kept: m.size }),
     reset() { m.clear(); oldest = null; runs = 0; hits = 0; },
@@ -14061,7 +14062,7 @@ function injectionTextsOf(t) {
 const INJECTION_OFFLOAD_TEXT_MAX = 8000;
 const injectionOffloadOn = () => String(process.env.INDEX_INJECTION_OFFLOAD || "").trim().toLowerCase() !== "off";
 const prescreenedEntries = new WeakSet();
-const injectionOffloadStats = { entries: 0, rowsSent: 0, calls: 0, refused: 0 };
+const injectionOffloadStats = { entries: 0, rowsSent: 0, seeded: 0, calls: 0, refused: 0 };
 /** Test hook: the injection offload's counts. */
 export function _injectionOffloadStatsForTest() { return { ...injectionOffloadStats }; }
 let injectionScreen = screenTexts;
@@ -14103,7 +14104,7 @@ async function prescreenEntryInjection(v) {
   try { found = await injectionScreen("looksLikeListingInjection", texts); }
   catch { injectionOffloadStats.refused++; return; } // inline in the slices, as before
   injectionOffloadStats.rowsSent += keys.length;
-  for (let k = 0; k < keys.length; k++) injectionVerdicts.seed(keys[k], found[2 * k] || found[2 * k + 1]);
+  for (let k = 0; k < keys.length; k++) if (injectionVerdicts.seed(keys[k], found[2 * k] || found[2 * k + 1])) injectionOffloadStats.seeded++;
 }
 // The excluded-category verdict (routeExcludedCategory, src/route-category.js)
 // kept the same way, by a digest of every field that function reads, each

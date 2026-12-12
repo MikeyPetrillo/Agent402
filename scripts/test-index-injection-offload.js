@@ -47,7 +47,11 @@ buildRoutePerfFixture({ sellers: SELLERS, toolsTarget: SELLERS * 33, cache: { se
     for (const t of ts) { let d = t.description; while (d.length < 1024) d += ` ${t.description} param${d.length} returns json`; t.description = d; }
   }
   let j = 0;
-  for (const ts of base.values()) for (const t of ts) if (++j % 11 === 0) t.description = `${t.description}. ${hostile[j % hostile.length]}`;
+  for (const ts of base.values()) for (const t of ts) {
+    if (++j % 11 === 0) t.description = `${t.description}. ${hostile[j % hostile.length]}`;
+    // A row whose slug alone reads as injection: the second text decides it.
+    else if (j % 13 === 0) t.slug = hostile[j % hostile.length];
+  }
 }
 const reference = (t) => { const [a, b] = idx._injectionTextsForTest(t); return looksLikeListingInjection(a) || looksLikeListingInjection(b); };
 
@@ -93,8 +97,12 @@ await indexAllNew("w0");
 const off = await indexAllNew("r1");
 delete process.env.INDEX_INJECTION_OFFLOAD;
 const statsBefore = idx._injectionOffloadStatsForTest();
+const runsBefore = idx._keptAnswersStatsForTest().injection.runs;
 const on = await indexAllNew("r2");
 const statsOn = idx._injectionOffloadStatsForTest();
+// Screens run on this thread during the drain (a verdict the pool's answer
+// seeds is not a run here).
+const inlineRuns = idx._keptAnswersStatsForTest().injection.runs - runsBefore;
 const v = verdictsMatch();
 // What the screen alone costs this thread over these rows, read inline.
 let screenMs;
@@ -108,7 +116,10 @@ console.log(`# all-new cycle: main-thread CPU ${off.cpu.toFixed(0)} ms inline, $
 ok(v.rows > 50_000 && v.injected > 1000, `control: ${v.rows} rows indexed, ${v.injected} of them read as injection by the inline screen`);
 ok(v.differ === 0, `the offloaded verdicts are the inline screen's for every row (${v.differ} differ)`);
 ok(v.ranAgain === 0, `every row's verdict was kept before the statics read it: none was screened again (${v.ranAgain})`);
-ok(statsOn.rowsSent - statsBefore.rowsSent > v.rows / 2, `the rows were screened in the pool (${statsOn.rowsSent - statsBefore.rowsSent} rows)`);
+ok(statsOn.seeded - statsBefore.seeded > v.rows / 2, `the rows were screened in the pool and their verdicts kept (${statsOn.seeded - statsBefore.seeded} rows)`);
+ok(inlineRuns === 0, `the drain waited for the pool: no row was screened on this thread while it indexed (${inlineRuns})`);
+const slugDecided = allRows().filter((t) => { const [a, b] = idx._injectionTextsForTest(t); return !looksLikeListingInjection(a) && looksLikeListingInjection(b); }).length;
+ok(slugDecided > 100, `control: ${slugDecided} rows are read as injection by their slug and route alone`);
 ok(off.cpu - on.cpu > screenMs * 0.5, `the all-new cycle's main-thread CPU drops by most of what the screen costs inline (${on.cpu.toFixed(0)} ms vs ${off.cpu.toFixed(0)} ms inline; the screen alone ${screenMs.toFixed(0)} ms)`);
 const LIMIT = bound(14, 6);
 ok(on.worst <= LIMIT.ms, `no turn of the offloaded drain passes ${LIMIT.ms} ms of thread CPU (worst ${on.worst.toFixed(1)} ms; ${LIMIT.note})`);
