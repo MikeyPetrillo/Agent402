@@ -569,7 +569,7 @@ export const WALLET_ONLY_SLUGS = new Set([
   // it for free. onchain-sql burns real SQL engine quota (100GB reads / 30s
   // per query). wallet-balances reads our keyed RPC lanes; onchain-sql-schema
   // is served from a kept schema (wallet-only by policy, below).
-  "wallet-balances", "testnet-fund", "onramp-link", "onchain-sql", "onchain-sql-lean", "onchain-sql-schema",
+  "wallet-balances", "testnet-fund", "onramp-link", "onchain-sql", "onchain-sql-lean", "onchain-sql-v2", "onchain-sql-lean-v2", "onchain-sql-schema",
 ]);
 
 /** Wallet-only slugs that make no network call and read no stored state: they

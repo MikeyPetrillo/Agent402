@@ -302,7 +302,7 @@ const dayOld = (keys) => Object.fromEntries(keys.map((k) => [k, new Date(Date.no
   const paths = le.endpoints.map((r) => r.path);
   const minus = (...s) => paths.filter((p) => !s.some((x) => p === `/api/${x}`));
   const rd = (...s) => reading([minus(...s), minus(...s)], le);
-  ok(Object.keys(CLEANUP_BUYS).sort().join() === "browser-session,decide-execute" && cleanupBuyOf("browser-session") && cleanupBuyOf("decide-execute") && !cleanupBuyOf("memory-write") && !cleanupBuyOf("toString") && !cleanupBuyOf("__proto__"), "the cleanup allowlist is explicit: browser-session and decide-execute alone");
+  ok(Object.keys(CLEANUP_BUYS).sort().join() === "browser-session,coin-alert,decide-execute,policy-alert,price-webhook" && cleanupBuyOf("browser-session") && cleanupBuyOf("decide-execute") && cleanupBuyOf("policy-alert") && !cleanupBuyOf("memory-write") && !cleanupBuyOf("toString") && !cleanupBuyOf("__proto__"), "the cleanup allowlist is explicit: browser-session, decide-execute and the three documentation-host registrations alone");
   const first = decide({ reading: rd("browser-session", "memory-write"), prev: null });
   ok(slugsOf(first.buy).join() === "browser-session", `browser-session (a session opened and closed in one paid call) is bought (${slugsOf(first.buy).join()})`);
   ok(first.exempt.some((e) => e.slug === "memory-write" && e.why === "lasting-effect") && first.state.missing["POST /api/memory-write"] === "lasting-effect", "a lasting-effect route with no cleanup rule stays exempt and remembered");
@@ -366,6 +366,46 @@ const dayOld = (keys) => Object.fromEntries(keys.map((k) => [k, new Date(Date.no
   const r4 = results();
   await buyMissingRoute({ ...t, slug: "cheap-a", path: "/api/cheap-a" }, { payFetch: other.payFetch, examples: new Map([["POST /api/cheap-a", { a: 1 }]]), budget, results: r4, ...quietLog });
   ok(other.calls.length === 1 && r4.ok === 1 && r4.fail === 0, "control: a route with no cleanup rule is bought as before");
+}
+
+// --- the alert registrations: bought only at a documentation host, where nothing is stored or sent ---
+{
+  const { buyMissingRoute } = await import("./refresh-bazaar.js");
+  const { POLICY_ALERT_TOOLS } = await import("../src/tools/policy-alert-kit.js");
+  const { PRICE_WEBHOOK_TOOLS } = await import("../src/tools/price-webhook-kit.js");
+  const { COIN_ALERT_TOOLS } = await import("../src/tools/coin-alert-kit.js");
+  const defs = [...POLICY_ALERT_TOOLS, ...PRICE_WEBHOOK_TOOLS, ...COIN_ALERT_TOOLS];
+  const results = () => ({ ok: 0, fail: 0, errors: [], bought: new Set(), failedPaths: [] });
+  const quietLog = { log: () => {}, warn: () => {} };
+  const stub = (answer) => {
+    const calls = [];
+    const payFetch = async (url, init) => { calls.push({ url, body: JSON.parse(init.body) }); return new Response(JSON.stringify(answer), { status: 200, headers: { "content-type": "application/json" } }); };
+    return { calls, payFetch };
+  };
+  for (const slug of ["policy-alert", "price-webhook", "coin-alert"]) {
+    const def = defs.find((d) => d.slug === slug);
+    const path = def.route.split(" ")[1];
+    const key = `POST ${path}`;
+    const t = { slug, method: "POST", path, priceUsd: 0.01, asyncMaxSeconds: null };
+    const examplesWith = (body) => { const m = new Map([[key, body]]); m.multipart = new Map(); return m; };
+    const published = def.discovery.input;
+    ok(LASTING_EFFECT_SLUG_LIST.includes(slug) && exemptKind({ slug }) === "lasting-effect", `${slug}: still a lasting-effect kind (no scheduled pass takes it)`);
+    ok(presenceExemption(catalogRows({ endpoints: [{ slug, method: "POST", path, price: "$0.05" }] })[0]) === null, `${slug}: the presence check may buy it, through its cleanup rule`);
+    const real = stub(def.discovery.output.example);
+    const r1 = results();
+    await buyMissingRoute(t, { payFetch: real.payFetch, examples: examplesWith(published), budget: { refused: null }, results: r1, ...quietLog });
+    ok(real.calls.length === 1 && new URL(real.calls[0].body.url).hostname === "example.com" && r1.ok === 1 && r1.fail === 0, `${slug}: its published example (url ${published.url}) is bought once, and the answer confirms nothing was stored or sent`);
+    const kept = stub({ ...def.discovery.output.example, registered: true, delivers: true });
+    const r2 = results();
+    await buyMissingRoute(t, { payFetch: kept.payFetch, examples: examplesWith(published), budget: { refused: null }, results: r2, ...quietLog });
+    ok(r2.bought.has(path) && r2.fail === 1 && /did not confirm/.test(r2.errors.join()), `${slug}: an answer that says it registered fails the run`);
+    for (const url of ["https://hooks.agent402.tools/x", "http://example.com/", "https://user:pw@example.com/", "https://example.com.evil.net/", "https://notexample.com/"]) {
+      const leaky = stub(def.discovery.output.example);
+      const r3 = results();
+      await buyMissingRoute(t, { payFetch: leaky.payFetch, examples: examplesWith({ ...published, url }), budget: { refused: null }, results: r3, ...quietLog });
+      ok(leaky.calls.length === 0 && r3.fail === 1 && r3.ok === 0 && /cleanup rule/.test(r3.errors.join()), `${slug}: a receiver at ${url} is refused before anything is signed`);
+    }
+  }
 }
 
 // --- decide-execute: planned as buyable only with its fromInput, every other lasting-effect route still refused ---

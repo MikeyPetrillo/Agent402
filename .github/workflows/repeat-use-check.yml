@@ -58,8 +58,11 @@ jobs:
           if [ -z "$BURNER_KEY" ]; then echo "no BURNER_KEY: nothing bought"; echo "exit=noconfig" >> "$GITHUB_OUTPUT"; exit 0; fi
           echo "::add-mask::$BURNER_KEY"
           node scripts/repeat-use-check.js
-          echo "exit=$?" >> "$GITHUB_OUTPUT"
-          exit 0
+          CODE=$?
+          echo "exit=$CODE" >> "$GITHUB_OUTPUT"
+          # A FAIL line ends this job failed; the page job reads the output
+          # either way (it runs on always()).
+          exit "$CODE"
 
   # Files the issue. No install and no package code: a fresh checkout without
   # stored credentials, the runner's own node and gh, and the check's result

@@ -112,6 +112,28 @@ const DOLLAR_FIGURE = /\$\s?\d/;
   }
 }
 
+// --- the alert registrations: the documentation-host rule mirrors the server's ---
+// keepalive-plan.js may import nothing but the lasting-effect list, so it
+// carries its own copy of the server's documentation-host test; the two are
+// held equal here over a corpus, and a real registration's answer passes.
+{
+  const { isDocumentationHost, parseTarget } = await import("../src/price-webhooks.js");
+  const { documentationHostOf, DOC_HOST_CLEANUP_SLUGS } = await import("./lib/keepalive-plan.js");
+  const serverDoc = (raw) => { try { const t = parseTarget(raw); return isDocumentationHost(t.host) ? t.host : null; } catch { return null; } };
+  const corpus = ["https://example.com/", "https://EXAMPLE.org/x?y=1", "https://example.net", "https://a.b.example/", "https://example/", " https://example.com/ ",
+    "http://example.com/", "https://u:p@example.com/", "https://example.com.evil.net/", "https://notexample.com/", "https://example.co/", "https://hooks.agent402.tools/",
+    "https://xn--exmple-cua.com/", "https://example.com:8443/", "ftp://example.com/", "https://[::1]/", "", "not a url", `https://example.com/${"a".repeat(2100)}`];
+  const off = corpus.filter((u) => documentationHostOf(u) !== serverDoc(u));
+  ok(off.length === 0, `the plan's documentation-host test reads every corpus URL as the server does${off.length ? ` (differs: ${off.map((u) => u.slice(0, 40)).join(", ")})` : ""}`);
+  ok(documentationHostOf(42) === null && documentationHostOf(null) === null && documentationHostOf({ toString: () => "https://example.com/" }) === null, "a url that is not a string is not a documentation host");
+  ok(JSON.stringify(DOC_HOST_CLEANUP_SLUGS) === JSON.stringify(["price-webhook", "coin-alert", "policy-alert"]) && DOC_HOST_CLEANUP_SLUGS.every((x) => CLEANUP_BUYS[x] && LASTING_EFFECT_SLUG_LIST.includes(x)), "the documentation-host rule covers exactly the three alert registrations, each a lasting-effect route");
+  const { PRICE_WEBHOOK_TOOLS } = await import("../src/tools/price-webhook-kit.js");
+  const pw = PRICE_WEBHOOK_TOOLS.find((t) => t.slug === "price-webhook");
+  const answer = await pw.handler(pw.discovery.input, { headers: {} });
+  ok(CLEANUP_BUYS["price-webhook"].requestClean(pw.discovery.input) && CLEANUP_BUYS["price-webhook"].answerClean(answer), `the real price-webhook handler, given its published example, answers what the rule confirms (registered ${answer?.registered}, delivers ${answer?.delivers})`);
+  ok(!CLEANUP_BUYS["policy-alert"].answerClean({ ...answer, delivers: true }) && !CLEANUP_BUYS["policy-alert"].answerClean({ ...answer, url: "https://hooks.agent402.tools/" }) && !CLEANUP_BUYS["policy-alert"].answerClean(null), "an answer that delivers, names another receiver, or is not an object fails the rule");
+}
+
 // --- changed-price detection -----------------------------------------------
 {
   const before = priceSnapshot([row("same", "$0.02"), row("up", "$0.60"), row("down", "$0.85"), row("gone", "$0.10"), row("now-quoted", "$0.10"), row("was-unpriced", "free")]);
@@ -250,14 +272,19 @@ const DOLLAR_FIGURE = /\$\s?\d/;
 // recorded; nothing is settled or broadcast. The key is thrown away.
 // The burner's Permit2 allowance (an upto buy reads it first) is answered by
 // the same stub's /rpc: `allowance` in base units, max by default.
-async function signedPass({ routes, cap, maxPrice = "2", allowance = (1n << 256n) - 1n }) {
+// A 402 with `sponsoring` declares eip2612GasSponsoring (the extension
+// production sends on its upto-only routes); each permit a payment carries is
+// recorded in `permits`.
+async function signedPass({ routes, cap, maxPrice = "2", allowance = (1n << 256n) - 1n, sponsoring = null }) {
   const endpoints = routes.map((r) => ({ slug: r.slug, path: `/api/${r.slug}`, method: "POST", price: r.list }));
   const spec = { paths: Object.fromEntries(endpoints.map((r) => [r.path, { post: { requestBody: { content: { "application/json": { example: { q: "x" } } } } } }])) };
   const signed = [];
+  const permits = [];
   const seen = new Map();
   const rpcReads = [];
   const srv = createServer((req, res) => {
     if (req.url === "/rpc") {
+      if (allowance === "unreadable") { req.resume(); rpcReads.push("refused"); return res.writeHead(503).end("busy"); }
       let b = "";
       req.on("data", (d) => (b += d));
       req.on("end", () => {
@@ -277,6 +304,8 @@ async function signedPass({ routes, cap, maxPrice = "2", allowance = (1n << 256n
     if (sig) {
       const p = JSON.parse(Buffer.from(sig, "base64").toString());
       signed.push([slug, Number(p.payload.authorization?.value ?? p.payload.permit2Authorization?.permitted?.amount), p.accepted?.scheme]);
+      const permit = p.extensions?.eip2612GasSponsoring?.info;
+      if (permit?.signature) permits.push(permit);
       const n = (seen.get(slug) || 0) + 1;
       seen.set(slug, n);
       if (r.failFirst && n === 1) return res.writeHead(502, { "content-type": "application/json" }).end("{}");
@@ -287,7 +316,7 @@ async function signedPass({ routes, cap, maxPrice = "2", allowance = (1n << 256n
     const exactAccept = { scheme: "exact", network: "eip155:8453", amount: String(r.ask), asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", payTo: "0x000000000000000000000000000000000000dEaD", maxTimeoutSeconds: 60, extra: { name: "USD Coin", version: "2" } };
     const uptoAccept = { scheme: "upto", network: "eip155:8453", amount: String(r.ask), asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", payTo: "0x000000000000000000000000000000000000dEaD", maxTimeoutSeconds: 240, extra: { name: "USD Coin", version: "2", assetTransferMethod: "permit2", facilitatorAddress: "0x000000000000000000000000000000000000bEEF" } };
     const pr = { x402Version: 2, error: "payment required", resource: { url: `http://127.0.0.1${req.url}`, description: "", mimeType: "application/json" },
-      accepts: (r.schemes || ["exact"]).map((x) => (x === "upto" ? uptoAccept : exactAccept)) };
+      accepts: (r.schemes || ["exact"]).map((x) => (x === "upto" ? uptoAccept : exactAccept)), ...(sponsoring ? { extensions: sponsoring } : {}) };
     res.writeHead(402, { "content-type": "application/json", "payment-required": Buffer.from(JSON.stringify(pr)).toString("base64") }).end("{}");
   });
   await new Promise((r) => srv.listen(0, "127.0.0.1", r));
@@ -301,7 +330,7 @@ async function signedPass({ routes, cap, maxPrice = "2", allowance = (1n << 256n
     p.on("close", (code) => resolve({ code, out: o }));
   });
   srv.close();
-  return { ...out, signed, rpcReads, total: signed.reduce((s, [, v]) => s + v, 0) };
+  return { ...out, signed, permits, rpcReads, total: signed.reduce((s, [, v]) => s + v, 0) };
 }
 {
   // Raised mid-pass: listed at $0.60, the live 402 asks $2.00. The plan-time
@@ -336,7 +365,25 @@ async function signedPass({ routes, cap, maxPrice = "2", allowance = (1n << 256n
   ok(upto.rpcReads.includes("eth_call"), "the upto buy read the burner's Permit2 allowance first");
   // No Permit2 allowance: nothing is signed and the route fails with the reason.
   const noAllowance = await signedPass({ routes: [{ slug: "room-types-batch", list: "$0.06", ask: 60_000, schemes: ["upto"] }], cap: "1", allowance: 0n });
-  ok(noAllowance.code !== 0 && noAllowance.signed.length === 0 && /Permit2 allowance missing for upto buys; one-time approval needed/.test(noAllowance.out), `with no Permit2 allowance the upto route fails unsigned, naming it (exit ${noAllowance.code}, signed ${JSON.stringify(noAllowance.signed)})`);
+  ok(noAllowance.code !== 0 && noAllowance.signed.length === 0 && /Permit2 allowance missing for upto buys: the 402 declares no eip2612GasSponsoring on Base, so a one-time approval is needed/.test(noAllowance.out), `with no Permit2 allowance and no sponsoring declared, the upto route fails unsigned, naming both (exit ${noAllowance.code}, signed ${JSON.stringify(noAllowance.signed)})`);
+  // No allowance, and the 402 declares eip2612GasSponsoring (as production's
+  // upto-only routes do): the buy signs the sponsored permit (Permit2 as its
+  // spender) beside the Permit2 authorization for the list price, and pays.
+  const PERMIT2 = "0x000000000022D473030F116dDEE9F6B43aC78BA3";
+  const sponsored = await signedPass({ routes: [{ slug: "room-types-batch", list: "$0.06", ask: 60_000, schemes: ["upto"] }], cap: "1", allowance: 0n, sponsoring: { eip2612GasSponsoring: { info: { description: "permit", version: "1" } } } });
+  ok(sponsored.code === 0 && JSON.stringify(sponsored.signed) === JSON.stringify([["room-types-batch", 60_000, "upto"]]), `with no allowance and eip2612GasSponsoring declared, the upto route is bought once at its list price (exit ${sponsored.code}, signed ${JSON.stringify(sponsored.signed)})`);
+  ok(sponsored.permits.length === 1 && String(sponsored.permits[0].spender).toLowerCase() === PERMIT2.toLowerCase(), `the payment carries one EIP-2612 permit whose spender is Permit2 (permits ${sponsored.permits.length})`);
+  ok(sponsored.rpcReads.filter((m) => m === "eth_call").length >= 2, "the allowance and the permit nonce were read before signing");
+  // Control: only the raw approve sponsoring declared is still refused unsigned.
+  const approveOnly = await signedPass({ routes: [{ slug: "room-types-batch", list: "$0.06", ask: 60_000, schemes: ["upto"] }], cap: "1", allowance: 0n, sponsoring: { erc20ApprovalGasSponsoring: { info: { description: "approve", version: "1" } } } });
+  ok(approveOnly.code !== 0 && approveOnly.signed.length === 0 && approveOnly.permits.length === 0, `control: a 402 declaring only the raw approve sponsoring is refused unsigned (exit ${approveOnly.code})`);
+  // The RPC refuses the allowance read: the Permit2 authorization is signed
+  // alone (an approved burner pays), and the log names the status, not the URL.
+  const unreadable = await signedPass({ routes: [{ slug: "room-types-batch", list: "$0.06", ask: 60_000, schemes: ["upto"] }], cap: "1", allowance: "unreadable", sponsoring: { eip2612GasSponsoring: { info: { description: "permit", version: "1" } } } });
+  ok(unreadable.code === 0 && unreadable.signed.length === 1 && unreadable.permits.length === 0 && /allowance could not be read \(HTTP 503\)/.test(unreadable.out) && !/127\.0\.0\.1:\d+\/rpc/.test(unreadable.out), `an unreadable allowance signs the Permit2 authorization alone and logs the status only (exit ${unreadable.code}, signed ${JSON.stringify(unreadable.signed)})`);
+  // Control: allowance in place with sponsoring declared signs no permit.
+  const approved = await signedPass({ routes: [{ slug: "room-types-batch", list: "$0.06", ask: 60_000, schemes: ["upto"] }], cap: "1", sponsoring: { eip2612GasSponsoring: { info: { description: "permit", version: "1" } } } });
+  ok(approved.code === 0 && approved.signed.length === 1 && approved.permits.length === 0, `control: a wallet whose allowance covers the amount signs no permit (permits ${approved.permits.length})`);
   // Its maximum asked over the planned price is refused before signing.
   const uptoOver = await signedPass({ routes: [{ slug: "room-types-batch", list: "$0.06", ask: 2_000_000, schemes: ["upto"] }], cap: "5" });
   ok(uptoOver.signed.length === 0 && /over the cap/.test(uptoOver.out) && !DOLLAR_FIGURE.test(uptoOver.out), `an upto maximum over the route's planned price is refused, nothing signed (signed ${JSON.stringify(uptoOver.signed)})`);

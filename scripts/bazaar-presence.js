@@ -43,7 +43,10 @@
 //                         whose example opens a session and closes it in the
 //                         same paid step; decide-execute, whose fromInput runs
 //                         two of our own pure-CPU tools and buys from no
-//                         outside seller) is bought like any route, and
+//                         outside seller; price-webhook, coin-alert and
+//                         policy-alert, whose examples name a documentation
+//                         host, for which nothing is stored or sent) is
+//                         bought like any route, and
 //                         once more when a check before left it unbought as
 //                         lasting-effect. And when
 //                         the listing or our catalog has been unreadable on

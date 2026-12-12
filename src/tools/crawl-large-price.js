@@ -25,6 +25,7 @@ export const UNREAD_SHARE_CLASSES = Object.freeze({
   [CRAWL_LARGE_SLUG]: LARGE_CRAWL_UNREAD,
   "funding-screener": "funding-screener-unread",
   "onchain-sql": "onchain-sql-unread",
+  "onchain-sql-v2": "onchain-sql-v2-unread",
 });
 /** Whether a slug books its unread share under `<tx>#unread`. */
 export function isUnreadShareSlug(slug) { return typeof slug === "string" && Object.hasOwn(UNREAD_SHARE_CLASSES, slug); }

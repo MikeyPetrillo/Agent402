@@ -107,6 +107,39 @@ ok(adapterSteps >= 1, `the scan found the adapter step (${adapterSteps})`);
   }
   ok(REGISTRY_INSTALL_SCRIPTS.every((f) => seen.has(f)), `every registry-installing script was found in a step (${[...seen].join(", ")})`);
 }
+// The media suites' image (scripts/ci/image-ffmpeg.sh): building it is an apt
+// install, so a step that builds blanks every job-level secret, and the step
+// that holds the cost table only runs the built image (`run` never builds). A
+// call in any other form (the single step that built and ran with the secret
+// in its env) is refused, and so is a run with no build step before it.
+{
+  const wfParsed = load(text);
+  const calls = (run) => run.split("\n").filter((l) => !/^\s*#/.test(l)).flatMap((l) => [...l.matchAll(/scripts\/ci\/image-ffmpeg\.sh(?:\s+(\S+))?/g)].map((m) => m[1] || ""));
+  let builds = 0, runs = 0;
+  for (const [jn, job] of Object.entries(wfParsed.jobs || {})) {
+    const jobSecrets = Object.entries(job.env || {}).filter(([, v]) => /secrets\./.test(String(v))).map(([k]) => k);
+    let built = false;
+    for (const st of job.steps || []) {
+      for (const mode of calls(String(st.run || ""))) {
+        const name = String(st.name || "").slice(0, 48);
+        if (mode === "build") {
+          builds++;
+          const missing = jobSecrets.filter((k) => String(st.env?.[k] ?? "x") !== "");
+          ok(missing.length === 0, `${jn}: "${name}" builds the image-ffmpeg image (an apt install) with every job-level secret blanked${missing.length ? ` (missing: ${missing.join(", ")})` : ""}`);
+          if (!missing.length) built = true;
+        } else if (mode === "run") {
+          runs++;
+          ok(built, `${jn}: "${name}" runs the image-ffmpeg image after a secretless step built it`);
+        } else ok(false, `${jn}: "${name}" calls image-ffmpeg.sh as "${mode}": it is "build" (its own secretless step) or "run", never one call that installs beside the secrets`);
+      }
+    }
+  }
+  ok(builds >= 1 && runs >= 1, `the scan found the image-ffmpeg build and run steps (${builds} build, ${runs} run)`);
+  const src = readFileSync(new URL("./ci/image-ffmpeg.sh", import.meta.url), "utf8").split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
+  const runPart = src.slice(src.indexOf('docker image inspect "$tag"'));
+  ok(runPart.length > 0 && src.indexOf('docker image inspect "$tag"') > src.lastIndexOf("docker build") && !/docker build|apt-get|--build-arg/.test(runPart), "image-ffmpeg.sh: the run path never builds or installs");
+  ok(!/--build-arg|\bARG\b|\bENV\b/.test(src) && /-e UPSTREAM_COSTS_JSON\b(?!=)/.test(src) && !/UPSTREAM_COSTS_JSON=|\$UPSTREAM_COSTS_JSON|\$\{UPSTREAM_COSTS_JSON/.test(src), "image-ffmpeg.sh: the cost table reaches the container by name only, never as a value, a build argument or a layer");
+}
 ok(checkedSteps >= 10, `the scan found the secretless install steps (${checkedSteps}) - zero would mean it is blind`);
 
 // Package code in a job that holds a deploy-class secret (a job under the
@@ -244,7 +277,7 @@ const TOKEN_JOB_WIDE = new Map([
 const TOKEN_KEY = /^(GH_TOKEN|GITHUB_TOKEN)$/;
 const TOKEN_VALUE = /\bgithub\s*\.\s*token\b|\bsecrets\s*(?:\.\s*GITHUB_TOKEN\b|\[\s*['"]GITHUB_TOKEN['"]\s*\])/i;
 const tokenNames = (env) => (env && typeof env === "object" ? Object.entries(env) : []).filter(([k, v]) => TOKEN_KEY.test(k) || TOKEN_VALUE.test(String(v))).map(([k]) => k);
-const INSTALL_STEP_RUN = /\bnpm\s+(ci|install|i|rebuild|exec)\b|\bnpx\b|\byarn\b|\bpnpm\b|\bpip3?\s+install\b|\bapt(-get)?\s+(-\S+\s+)*install\b|ci-apt-install\.sh|playwright\s+install|\b(curl|wget)\b[^\n]*\|\s*(sudo\s+)?(ba|z)?sh\b/;
+const INSTALL_STEP_RUN = /image-ffmpeg\.sh\s+build\b|\bnpm\s+(ci|install|i|rebuild|exec)\b|\bnpx\b|\byarn\b|\bpnpm\b|\bpip3?\s+install\b|\bapt(-get)?\s+(-\S+\s+)*install\b|ci-apt-install\.sh|playwright\s+install|\b(curl|wget)\b[^\n]*\|\s*(sudo\s+)?(ba|z)?sh\b/;
 const INSTALL_STEP_USES = /^actions\/(setup-node|setup-python|cache)(\/\w+)?@/;
 const isInstallStep = (st) => INSTALL_STEP_RUN.test(String(st?.run || "")) || INSTALL_STEP_USES.test(String(st?.uses || ""));
 function tokenScopeFindings(wf, file) {

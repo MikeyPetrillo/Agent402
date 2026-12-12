@@ -39,6 +39,13 @@ Payments:
   and `X402_UPTO_GAS_SPONSOR_PER_PAYER_DAILY` sets one wallet's daily share on
   a self-hosted server.
 
+### 2026-12-12 (Corrected SQL examples)
+Tools:
+- onchain-sql and onchain-sql-lean publish their examples as served: an
+  integer column such as a count comes back as a JSON string, as it always
+  has, and their descriptions say so; onchain-sql-v2 and onchain-sql-lean-v2
+  give integer columns as JSON numbers.
+
 ## v2.28.2 - 2026-12-11
 
 ### 2026-12-11 (Permit2 approvals in the package, catalog changes and fixes)

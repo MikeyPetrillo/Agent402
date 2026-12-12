@@ -85,6 +85,8 @@ export const EMPTY_RESULT_OK = new Map([
   ["event-logs", true],
   ["onchain-sql", true],
   ["onchain-sql-lean", true],
+  ["onchain-sql-v2", true],
+  ["onchain-sql-lean-v2", true],
   ["search-suggest", true],
   // Keyed on the payer: a payer with no history, store or grants lists none.
   ["memory-grants", true],
