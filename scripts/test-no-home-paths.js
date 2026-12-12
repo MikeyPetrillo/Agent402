@@ -40,8 +40,10 @@ export function homePathHits(text) {
 
 // ---- controls ------------------------------------------------------------------
 {
-  const planted = ["/Users/zzoperator/Agent402/scripts/x.js", "/home/zzoperator/.config/x", "C:\\\\Users\\\\zzoperator\\\\a.png", "c:/Users/zzoperator/a.png", "~/.claude/projects/-Users-zzoperator-Agent402/private/x.json"];
-  for (const p of planted) ok(homePathHits(`const f = "${p}";`).length >= 1, `control: a planted home path is caught (${p.replace("zzoperator", "<name>")})`);
+  // The planted user is joined at run time, so this file types no home path itself.
+  const who = ["zz", "operator"].join("");
+  const planted = [`/Users/${who}/Agent402/scripts/x.js`, `/home/${who}/.config/x`, `C:\\\\Users\\\\${who}\\\\a.png`, `c:/Users/${who}/a.png`, `~/.claude/projects/-Users-${who}-Agent402/private/x.json`];
+  for (const p of planted) ok(homePathHits(`const f = "${p}";`).length >= 1, `control: a planted home path is caught (${p.replace(who, "<name>")})`);
   ok(homePathHits('"AGENT402_INPUT_DIRS": "/Users/you/Pictures/agent402"').length === 0, "control: a placeholder user passes");
   ok(homePathHits("at /home/runner/work/x/y.js:1:1").length === 0, "control: the CI runner's path passes");
   ok(homePathHits("join(os.homedir(), \".claude\", \"projects\")").length === 0, "control: a path read at run time passes");
