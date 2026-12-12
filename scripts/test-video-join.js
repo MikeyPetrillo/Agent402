@@ -11,6 +11,11 @@
 //   - settle first: an armed run reads and checks its clips, then settles,
 //     then calls the speech upstream, once; a clip refused before that point
 //     settles nothing;
+//   - the MP4 mux takes the picture size from MP4 segments through the concat
+//     demuxer, never from an MPEG-TS input (ffmpeg 5.1, the image's, writes no
+//     MP4 from MPEG-TS with the video decoder refused: "dimensions not set");
+//     clips from different encoders, frame rates and AAC layouts join;
+//   - an ffmpeg failure names its cause, not the bare last line;
 //   - the slot: one join at a time, a bounded queue, 503 past it;
 //   - price: the work plus the voiceover tier's price, read from its kit.
 //
@@ -120,6 +125,32 @@ if (haveFfmpeg) {
   ok(runs.every((r) => { const lists = r.args.flatMap((x, i) => (x === "-codec_whitelist" ? [r.args[i + 1]] : [])); return lists.every((l) => l === AUDIO_DECODERS || l === "webvtt"); }), "the copy path's lists are the audio decoders (and our own WebVTT)");
   ok(runs.some((r) => /Codec \(h264\) not on whitelist/.test(r.stderr)) && runs.every((r) => !/-c:v.?libx264/.test(r.args.join(" "))), "no video decoder opened: ffmpeg refused h264 itself, and nothing re-encoded the picture");
   ok(reads.join(",") === tool.discovery.input.clips.join(","), "the clips were read in order");
+  // The MP4 mux learns the picture size from a container that states it. An
+  // MPEG-TS input with the H.264 decoder refused states none on the
+  // production image's ffmpeg (5.1): the run ends "dimensions not set", the
+  // example answered 422 there and the route could not be bought. Read off the
+  // runs' arguments, so it holds on any ffmpeg this suite runs on.
+  const inputsOf = (a) => a.flatMap((x, i) => (x === "-i" ? [a.lastIndexOf("-f", i) >= 0 ? a[a.lastIndexOf("-f", i) + 1] : null] : []));
+  const muxRuns = runs.filter((r) => r.bin === "ffmpeg" && r.args.includes("-movflags"));
+  ok(muxRuns.length === 1 && inputsOf(muxRuns[0].args)[0] === "concat" && muxRuns[0].args.includes("-format_whitelist") && muxRuns[0].args[muxRuns[0].args.indexOf("-format_whitelist") + 1] === "concat,mov", `the MP4 mux reads the joined segments through the concat demuxer, its inputs readable only as MP4 (${muxRuns.map((r) => inputsOf(r.args).join("+")).join(", ")})`);
+  ok(runs.every((r) => !inputsOf(r.args).includes("mpegts")) && runs.filter((r) => r.args.includes("-video_track_timescale")).every((r) => inputsOf(r.args)[0] === "mov" && r.args.at(-2) === "mp4"), "no run reads MPEG-TS: each clip is copied to an MP4 segment on one timescale");
+  ok(K.ffmpegCause("[h264 @ 0x7c5d010380] Codec (h264) not on whitelist 'aac'\n    Last message repeated 1 times\n[mp4 @ 0xb195f0626160] dimensions not set\nCould not write header for output file #0 (incorrect codec parameters ?): Invalid argument\nError initializing output stream 0:0 -- \n") === "dimensions not set", "a failed run names its cause (the first line past the decoder refusals), not the bare last line");
+  ok(K.ffmpegCause("") === "" && K.ffmpegCause("only line") === "only line", "control: an empty stderr names nothing; a single line is itself");
+
+  // ---- clips from different encoders, frame rates and AAC layouts ----
+  {
+    clipsByUrl.set("https://x.test/base25.mp4", make("base25.mp4", ["-f", "lavfi", "-i", "testsrc=size=320x180:rate=25:duration=2", "-f", "lavfi", "-i", "sine=f=440:duration=2:sample_rate=44100", "-c:v", "libx264", "-profile:v", "baseline", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ac", "1", "-shortest"]));
+    clipsByUrl.set("https://x.test/high30.mp4", make("high30.mp4", ["-f", "lavfi", "-i", "testsrc2=size=320x180:rate=30:duration=1.5", "-f", "lavfi", "-i", "sine=f=660:duration=1.5:sample_rate=48000", "-c:v", "libx264", "-profile:v", "high", "-pix_fmt", "yuv420p", "-x264-params", "keyint=10", "-c:a", "aac", "-ac", "2", "-shortest"]));
+    const mixed = await runAsRouteCall(() => tool.handler({ clips: ["https://x.test/base25.mp4", "https://x.test/high30.mp4"] }));
+    const p = join(dir, "mixed.mp4");
+    writeFileSync(p, Buffer.from(mixed.video, "base64"));
+    const probe = JSON.parse(execFileSync("ffprobe", ["-v", "error", "-show_entries", "format=duration:stream=codec_type,nb_frames", "-of", "json", p], { encoding: "utf8" }));
+    const v = probe.streams.find((x) => x.codec_type === "video");
+    let decodeErrors = "";
+    try { decodeErrors = execFileSync("ffmpeg", ["-v", "error", "-i", p, "-f", "null", "-"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }); } catch (e) { decodeErrors = String(e.stderr || e.message); }
+    ok(mixed.audio === "clips" && Math.abs(Number(probe.format.duration) - 3.5) < 0.2 && Number(v?.nb_frames) === 95 && probe.streams.some((x) => x.codec_type === "audio"), `a 25 fps baseline clip and a 30 fps high-profile clip with different AAC layouts join into 3.5 s, 95 frames, with sound (${probe.format.duration} s, ${v?.nb_frames} frames, audio ${mixed.audio})`);
+    ok(decodeErrors.trim() === "", `the mixed join decodes with no error (${decodeErrors.trim().slice(0, 120)})`);
+  }
 
   // ---- soft captions and a voiceover ----
   const soft = await runAsRouteCall(() => tool.handler({ clips: tool.discovery.input.clips, voiceover: { text: "Hello there. This is the second line.", voice: "nova" }, captions: { mode: "soft" } }));
@@ -170,7 +201,7 @@ if (haveFfmpeg) {
     const gate = new Promise((r) => { release = r; });
     let held = false;
     K.__setExecFileForTest((bin, args, opts, cb) => {
-      if (!held && args.includes("mpegts") && args.includes("-output_ts_offset")) { held = true; gate.then(() => execFile(bin, args, opts, cb)); return; }
+      if (!held && args.includes("-video_track_timescale")) { held = true; gate.then(() => execFile(bin, args, opts, cb)); return; }
       execFile(bin, args, opts, cb);
     });
     K.__setClipReaderForTest(async (url) => clipsByUrl.get(url));
