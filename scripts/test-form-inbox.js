@@ -476,6 +476,28 @@ let tsId = null;
   }
 }
 
+// ---- 9b. retention whatever the switch says, and the word that reads it ----
+{
+  const ms = fi.createMemoryStore();
+  const dsvc = mk(ms);
+  ok((await fi.readFormInboxSweepWord({ store: ms, now: clock })) === "ok", "with no inbox stored the retention word reads ok");
+  const d = await dsvc.create({ ...SPEC, retentionDays: 2, name: "Unset" }, { owner: "k_owner", ownerEmail: "owner@shop.test" });
+  await d.settle(true);
+  await dsvc.post(d.answer.id, { origin: ORIGIN, ip: "192.0.2.140", body: { name: "a", email: "a@b.co" } });
+  ok((await fi.readFormInboxSweepWord({ store: ms, now: Date.now() + fi.SWEEP_STALE_MS + 1000 })) === "stale", "inboxes stored and no sweep in three periods: stale");
+  sent.length = 0;
+  clock += 3 * DAY;
+  const out = await dsvc.sweep({ deletionOnly: true });
+  ok(out.prunedSubmissions === 1 && (await ms.countSubs(d.answer.id)) === 0 && !sent.some((m) => m.subject.includes("Unset")), "a deletion-only sweep (FORM_INBOX unset) deletes past retention and sends no digest");
+  ok((await ms.sweptAt()) === clock && (await fi.readFormInboxSweepWord({ store: ms, now: clock + 1000 })) === "ok", "a finished sweep is marked and the word reads ok");
+  ok((await fi.readFormInboxSweepWord({ store: ms, now: clock + fi.SWEEP_STALE_MS + 1000 })) === "stale", "control: three sweep periods later with no sweep the word reads stale again");
+  const broken = { hasInboxes: async () => { throw new Error("down"); } };
+  ok((await fi.readFormInboxSweepWord({ store: broken, now: clock })) === "unknown", "an unreadable store reads unknown");
+  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  ok(/startFormInboxSweep\(\{ deletionOnly: \(\) => !formInboxDataServed\(\) \}\);/.test(server) && !/startFormInboxSweep\(\{ enabled/.test(server), "the server starts the sweep whatever the switch says, deletion only while the data is not served");
+  ok(/\.\.\.\(full \? \{ formInboxSweep: /.test(server), "the retention word is on the operator view only");
+}
+
 // ---- 10. the file store ----
 {
   const dir = mkdtempSync(join(tmpdir(), "form-inbox-"));

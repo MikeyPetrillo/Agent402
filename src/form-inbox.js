@@ -91,6 +91,8 @@ export const TURNSTILE_TIMEOUT_MS = 5000;
 /** An inbox made but not yet paid is removed after this. */
 export const PENDING_MS = 10 * 60_000;
 export const SWEEP_MS = 10 * 60_000;
+/** Past this with inboxes stored and no finished sweep, formInboxSweepWord reads stale. */
+export const SWEEP_STALE_MS = 3 * SWEEP_MS;
 /** How long a well-formed id with no inbox is answered "no inbox" from memory. */
 export const MISS_CACHE_MS = 30_000;
 /** Ids held in that memory at most (the oldest go first). */
@@ -423,10 +425,12 @@ export function csvCell(v) {
 
 const INBOX_COLL = "form-inbox";
 const subColl = (id) => `form-inbox-subs:${id}`;
+const META_COLL = "form-inbox-meta";
 
 export function createMemoryStore({ dir = null } = {}) {
   const inboxes = new Map();
   const subs = new Map(); // id -> array of { id, at, fields }, in id order
+  let sweptAt = null; // this process's last finished sweep (a file store is one process's)
   const file = (id) => join(dir, `${id}.json`);
   const save = (id) => {
     if (!dir) return;
@@ -464,6 +468,9 @@ export function createMemoryStore({ dir = null } = {}) {
     async delSub(id, sid) { const list = subs.get(id) || []; const i = list.findIndex((s) => s.id === sid); if (i < 0) return null; const [gone] = list.splice(i, 1); save(id); return gone; },
     async pruneSubs(id, before) { const list = subs.get(id) || []; const keep = list.filter((s) => s.at >= before); const gone = list.filter((s) => s.at < before); if (gone.length) { subs.set(id, keep); save(id); } return gone; },
     async countSubs(id) { return (subs.get(id) || []).length; },
+    async hasInboxes() { return inboxes.size > 0; },
+    async sweptAt() { return sweptAt; },
+    async markSwept(t) { sweptAt = t; return true; },
   };
 }
 
@@ -501,6 +508,9 @@ export function createPgStore() {
       return r.rows.map((x) => x.body);
     },
     async countSubs(id) { return records.count(subColl(id)); },
+    async hasInboxes() { const r = await stateQuery(`SELECT 1 FROM ${RT()} WHERE collection = $1 LIMIT 1`, [INBOX_COLL]); return r.rows.length > 0; },
+    async sweptAt() { const b = await records.get(META_COLL, "sweep"); return Number.isFinite(b?.at) ? b.at : null; },
+    async markSwept(t) { return records.put(META_COLL, "sweep", { at: t }); },
   };
 }
 
@@ -850,7 +860,10 @@ export function createFormInboxes({
   }
 
   // ---- the sweep: retention, pending, owner deletes under a released hold, digests ----
-  async function sweep() {
+  // `deletionOnly` (FORM_INBOX unset: the data is no longer served) runs
+  // every deletion and sends no digest. A finished sweep is marked in the
+  // store (markSwept), which formInboxSweepWord reads.
+  async function sweep({ deletionOnly = false } = {}) {
     const t = now();
     const out = { prunedSubmissions: 0, deletedInboxes: 0, droppedPending: 0, digests: 0, digestSkipped: 0, digestFailed: 0 };
     addrMinute.sweep(); addrDay.sweep(); inboxMinute.sweep(); readMinute.sweep();
@@ -868,7 +881,7 @@ export function createFormInboxes({
           releaseTags(cur, gone);
           await store.putInbox(cur);
         }
-        if (cur.digest && !cur.disabled && (cur.newSinceDigest || 0) > 0 && t - (cur.lastDigestAt || 0) >= DIGEST_EVERY_MS) {
+        if (!deletionOnly && cur.digest && !cur.disabled && (cur.newSinceDigest || 0) > 0 && t - (cur.lastDigestAt || 0) >= DIGEST_EVERY_MS) {
           const to = await ownerEmailOf(cur.owner).catch(() => null);
           const n = cur.newSinceDigest;
           // The count is cleared only by a digest that was sent: with no
@@ -887,6 +900,7 @@ export function createFormInboxes({
         }
       });
     }
+    try { await store.markSwept(t); } catch { /* the word reads the last mark that landed */ }
     return out;
   }
 
@@ -904,12 +918,43 @@ function storeFromEnv(env = process.env) {
 }
 export function formInboxes() { return (instance ||= createFormInboxes({ store: deps.store || storeFromEnv(), ...deps })); }
 let timer = null;
-/** Start the sweep (leased, so one replica runs it) while inboxes may hold data. */
-export function startFormInboxSweep({ intervalMs = SWEEP_MS, enabled = true } = {}) {
-  if (!enabled || timer) return false;
-  const turn = leased("form-inbox-sweep", { ttlMs: 5 * 60_000 }, () => formInboxes().sweep());
+/**
+ * Start the sweep (leased, so one replica runs it) whatever the switch says:
+ * stored submissions are deleted on their retention whether FORM_INBOX is
+ * on, closing or unset, so turning the switch off (or losing its key) never
+ * stops a deletion /privacy promises. `deletionOnly()` (default: the data is
+ * not served, FORM_INBOX unset) sends no digest. With no inbox stored a turn
+ * is one listing read.
+ */
+export function startFormInboxSweep({ intervalMs = SWEEP_MS, deletionOnly = () => false } = {}) {
+  if (timer) return false;
+  const turn = leased("form-inbox-sweep", { ttlMs: 5 * 60_000 }, () => formInboxes().sweep({ deletionOnly: Boolean(deletionOnly()) }));
   timer = setInterval(contained("form-inbox-sweep", () => turn()), intervalMs);
   timer.unref?.();
   return true;
 }
-export function __resetFormInboxesForTest() { if (timer) clearInterval(timer); timer = null; instance = null; deps = {}; }
+
+// The operator word: ok, stale (inboxes are stored and no sweep finished in
+// SWEEP_STALE_MS, so retention is not running), unknown (the store could not
+// be read). Read from a cache refreshed in the background at most every
+// WORD_REFRESH_MS, so a status read never waits on the store.
+const WORD_REFRESH_MS = 60_000;
+const bootAt = Date.now();
+let word = { status: "unknown", at: 0 };
+let wordReading = null;
+export async function readFormInboxSweepWord({ now = Date.now(), store = formInboxes()._store } = {}) {
+  try {
+    if (!(await store.hasInboxes())) return "ok";
+    const at = await store.sweptAt();
+    const since = Number.isFinite(at) ? at : bootAt;
+    return now - since > SWEEP_STALE_MS ? "stale" : "ok";
+  } catch { return "unknown"; }
+}
+/** One word, never a figure; starts a refresh when the cached one is old. */
+export function formInboxSweepWord({ now = Date.now() } = {}) {
+  if (!wordReading && now - word.at >= WORD_REFRESH_MS) {
+    wordReading = readFormInboxSweepWord({ now }).then((status) => { word = { status, at: Date.now() }; }, () => { word = { status: "unknown", at: Date.now() }; }).finally(() => { wordReading = null; });
+  }
+  return word.status;
+}
+export function __resetFormInboxesForTest() { if (timer) clearInterval(timer); timer = null; instance = null; deps = {}; word = { status: "unknown", at: 0 }; wordReading = null; }

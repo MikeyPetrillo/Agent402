@@ -1028,7 +1028,7 @@ const COIN_ALERT_TOOLS = coinAlertToolsEnabled();
 import { formInboxToolsEnabled, setFormInboxOwnerEmail, FORM_INBOX_PAYMENT_ERROR, FORM_INBOX_PAYMENT_HINT } from "./tools/form-inbox-kit.js";
 import { FORM_INBOX_SLUGS, formInboxEnabled, formInboxDataServed, formInboxNotOffered } from "./form-inbox-switch.js";
 import { formInboxOffered } from "./form-inbox-copy.js";
-import { configureFormInboxes, startFormInboxSweep } from "./form-inbox.js";
+import { configureFormInboxes, startFormInboxSweep, formInboxSweepWord } from "./form-inbox.js";
 import { mountFormInboxRoutes } from "./form-inbox-routes.js";
 const FORM_INBOX_TOOLS = formInboxToolsEnabled();
 import { startRailwayFlags } from "./feature-flags-railway.js";
@@ -5461,6 +5461,9 @@ app.get("/api/gateway-status", async (req, res) => {
     // Our EU and UK data protection representatives (src/privacy-representatives.js):
     // operator view only; attention while either setting is unset.
     ...(full ? { privacyRepresentatives: privacyRepresentativesStatus() } : {}),
+    // Form inbox retention (src/form-inbox.js): operator view only; stale
+    // while inboxes are stored and no sweep finished in three sweep periods.
+    ...(full ? { formInboxSweep: { status: (() => { try { return formInboxSweepWord(); } catch { return "unknown"; } })() } } : {}),
     sanctionsReport: (() => { try { const status = sanctionsReportWord(sanctionsReportStatus()); return full ? { status, geo: sanctionedRegionsView(), geoBlock: geoBlockProvenance() } : { status }; } catch { return { status: "unknown" }; } })(),
     mppEvmDomainFallback: full ? mppFallbackStatus() : publicFallback(mppFallbackStatus()),
     loopLag: full ? loopLagStatus() : publicLoopLag(loopLagStatus()),
@@ -14792,8 +14795,10 @@ startCoinAlerts();
 // Policy change alerts (src/policy-alerts.js): one leased checker, idle while nobody has one.
 startPolicyAlerts();
 // Form inboxes (src/form-inbox.js): the leased retention and digest sweep,
-// while inboxes may hold data (FORM_INBOX on or closing).
-startFormInboxSweep({ enabled: formInboxDataServed() });
+// whatever FORM_INBOX says, so stored submissions are always deleted on time;
+// unset, it deletes and sends no digest. formInboxSweep on the operator view
+// of /api/gateway-status reads stale when inboxes are stored and no sweep ran.
+startFormInboxSweep({ deletionOnly: () => !formInboxDataServed() });
 // Seller reputation (src/seller-reputation.js): recorded and computed only
 // where the production crawl runs (the same switch), never on a CI, test or
 // local boot unless X402_INDEX_CRAWL=on says so; SELLER_REPUTATION=off turns
