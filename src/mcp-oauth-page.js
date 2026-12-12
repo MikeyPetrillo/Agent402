@@ -7,7 +7,7 @@ import { ledgerShell, esc } from "./ledger-chrome.js";
 import { REPORTS_CSS } from "./human-reports-page.js";
 import { ACCOUNT_CSS, balanceName } from "./credits-account-page.js";
 import { ACCOUNT_PATH } from "./credits-account.js";
-import { creditsPayPhrase } from "./credits-sales.js";
+import { creditsPayPhrase, creditsPayShort } from "./credits-sales.js";
 
 export const OAUTH_CONSENT_PATH = "/oauth/consent";
 
@@ -59,9 +59,9 @@ export function consentPage(baseUrl, v) {
   const usable = balances.filter((b) => !b.disabled && !b.refund);
   const canBuy = salesOn && packs.length > 0;
   // How a balance is bought (src/credits-sales.js creditsPayPhrase); the
-  // button keeps it short. The directory connector's sign-in names card only,
-  // as the checkout it starts offers (the directory's policy: no crypto).
-  const pay = cardOnly ? "card" : creditsPayPhrase(), payShort = pay === "card" ? "card" : "card or crypto";
+  // button keeps it short. The directory connector's sign-in never names
+  // crypto, as the checkout it starts excludes it (the directory's policy).
+  const pay = creditsPayPhrase({ noCrypto: cardOnly }), payShort = creditsPayShort({ noCrypto: cardOnly });
   const buy = (label, { primary = false, errorHere = false } = {}) => canBuy ? `
       <form method="post" action="${OAUTH_CONSENT_PATH}">
         ${hidden(rid, csrf, "buy")}

@@ -103,10 +103,10 @@ try {
       ok(/<code>cardCredits<\/code>/.test(r.x402test), `${tag}: /x402-test describes the cardCredits field`);
       // The page sells on the terms /terms and the checkout state (src/terms.js, src/credits.js).
       const lede = (r.credits.match(/<p class="lede">([^<]*)<\/p>/) || [])[1] || "";
-      ok(/^Buy credits once by card and get a key, for business and builder use: /.test(lede), `${tag}: the /credits lede says credits are for business and builder use (${lede.slice(0, 90)})`);
+      ok(/^Buy credits once by card or another method the checkout offers and get a key, for business and builder use: /.test(lede), `${tag}: the /credits lede says credits are for business and builder use (${lede.slice(0, 90)})`);
       const meta = (r.credits.match(/<meta name="description" content="([^"]*)"/) || [])[1] || "";
       const want = cap === "50" ? "$2 to $50" : "$2 to $100";
-      ok(meta.startsWith(`Buy ${want} of credits by card,`) && meta.length <= 155 && /\.$/.test(meta), `${tag}: the /credits description names the range of packs on offer, whole, in ${meta.length} characters ("${meta}")`);
+      ok(meta.startsWith(`Buy ${want} of credits by card or another method the checkout offers,`) && meta.length <= 155 && /\.$/.test(meta), `${tag}: the /credits description names the range of packs on offer, whole, in ${meta.length} characters ("${meta}")`);
       const sells100 = /\$100/.test(meta) || r.credits.includes('data-pack-buy="credits-100"') || r.credits.includes(">Buy $100<");
       ok(sells100 === (cap === "100"), `${tag}: the $100 pack is ${cap === "100" ? "offered" : "absent from the description and the page"}`);
     } else {

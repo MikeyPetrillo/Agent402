@@ -5,8 +5,9 @@
 // to ask for help.
 //
 // Held to the same policy as the connector: no wallet, crypto, payment-wire
-// or ad wording in what it shows, and credits named as bought by card (the
-// sign-in's checkout for this connector offers card only, src/mcp-oauth.js).
+// or ad wording in what it shows, and credits named as bought by card or
+// another checkout method, never crypto (the sign-in's checkout for this
+// connector excludes it, src/mcp-oauth.js; creditsPayPhrase noCrypto).
 // Unlisted like the connector: served noindex, linked from no listing
 // surface (sitemap, /llms.txt, /start), and served only while the sign-in is
 // on (creditsConnectorOn); otherwise the ordinary 404.
@@ -18,7 +19,7 @@
 import { ledgerShell, esc } from "./ledger-chrome.js";
 import { directoryEntries, CLAUDE_DIRECTORY_PATH, CLAUDE_DIRECTORY_DOCS_PATH, DIRECTORY_SEARCH_NAME } from "./claude-directory.js";
 import { displayPrice } from "./integration-pages.js";
-import { creditsBalanceMaxCents, creditsUsePhrase } from "./credits-sales.js";
+import { creditsBalanceMaxCents, creditsUsePhrase, creditsPayPhrase } from "./credits-sales.js";
 import { ACCOUNT_PATH } from "./credits-account.js";
 import { COMPANY_MAILBOXES } from "./company-mailboxes.js";
 import { CLAUDE_NAME_NOTICE } from "./mark-notices.js";
@@ -70,14 +71,14 @@ export function claudeDirectoryPage(baseUrl, catalog, { identityBound = () => fa
   <ol style="margin:0 0 14px;padding-left:22px;max-width:760px;">
     <li ${LI}>Enter your email. A six-digit code is sent to it.</li>
     <li ${LI}>Enter the code.</li>
-    <li ${LI}>Pick the credits balance this app pays from, or buy one there by card.</li>
+    <li ${LI}>Pick the credits balance this app pays from, or buy one there by ${esc(creditsPayPhrase({ noCrypto: true }))}.</li>
     <li ${LI}>Set a daily spending cap for this app (US dollars, per UTC day, up to ${esc(capMax)}), then choose Allow.</li>
   </ol>
   <p ${P}>Claude gets permission to spend from that balance under the cap. It never receives your credits key, and it cannot read or move the balance.</p>
 
   <h2 ${H2} id="credits">Credits and the daily cap</h2>
   <ul style="margin:0 0 14px;padding-left:22px;max-width:760px;">
-    <li ${LI}>Credits are a prepaid balance, bought by card at ${link("/credits", "agent402.tools/credits")} ${esc(creditsUsePhrase())}.</li>
+    <li ${LI}>Credits are a prepaid balance, bought by ${esc(creditsPayPhrase({ noCrypto: true }))} at ${link("/credits", "agent402.tools/credits")} ${esc(creditsUsePhrase())}.</li>
     <li ${LI}>Each paid call is debited at its listed price only when it succeeds, and each answer says what it charged.</li>
     <li ${LI}>The app cannot spend more than its cap in one day, or more than the balance holds. A call that would pass either is refused and nothing is charged to your credits.</li>
     <li ${LI}>Finding a tool and checking the balance are free.</li>

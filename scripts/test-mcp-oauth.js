@@ -763,7 +763,7 @@ try {
   // The initialize instructions' card line (src/mcp-flagship.js cardConnector),
   // on only with the sign-in: set aside by its exact text as it rides in the
   // JSON body, asserted present once with the switch on and absent with it off.
-  const CARD_LINE = JSON.stringify(`\nNo wallet? Pay by card: connect ${SITE}/mcp/credits instead and sign in with your email; paid calls spend prepaid credits bought by card.`).slice(1, -1);
+  const CARD_LINE = JSON.stringify(`\nNo wallet? Pay by card: connect ${SITE}/mcp/credits instead and sign in with your email; paid calls spend prepaid credits bought by card or another method the checkout offers.`).slice(1, -1);
   const onAnswers = [];
   for (let i = 0; i < UNAUTH_PROBES.length; i++) {
     const r = await mcp(B, UNAUTH_PROBES[i]);
@@ -1250,10 +1250,10 @@ try {
     return { emailStep, choose, buy, excluded: sess ? excludedOf(sess.form) : null };
   }
   const con = await signIn(`${SITE}/mcp/credits`, "con-buyer@example.com");
-  ok(/buy a balance by card or crypto \(USDC\)/.test(con.emailStep) && /Buy by card or crypto</.test(con.choose), "control: with CREDITS_CRYPTO on, the /mcp/credits sign-in says card or crypto");
+  ok(/buy a balance by card, crypto \(USDC\) or another method the checkout offers/.test(con.emailStep) && /Buy by card or crypto</.test(con.choose), "control: with CREDITS_CRYPTO on, the /mcp/credits sign-in says card or crypto");
   ok(con.buy.status === 303 && Array.isArray(con.excluded) && !con.excluded.includes("crypto"), `control: and its checkout offers the stablecoin method (excluded: ${con.excluded})`);
   const dirSign = await signIn(`${SITE}/mcp/claude`, "dir-buyer@example.com");
-  ok(/buy a balance by card\./.test(dirSign.emailStep) && /Buy by card</.test(dirSign.choose) && /Buy a balance by card</.test(dirSign.choose), "the /mcp/claude sign-in says card on the email and purchase steps");
+  ok(/buy a balance by card or another method the checkout offers\./.test(dirSign.emailStep) && /Buy by card</.test(dirSign.choose) && /Buy a balance by card or another method the checkout offers</.test(dirSign.choose), "the /mcp/claude sign-in says card on the email and purchase steps");
   ok(![dirSign.emailStep, dirSign.choose].some((h) => /crypto|USDC|wallet/i.test(pageText(h))), "and names no crypto, USDC or wallet on either step");
   ok(dirSign.buy.status === 303 && Array.isArray(dirSign.excluded) && dirSign.excluded.includes("crypto"), `and its checkout excludes the stablecoin method whatever CREDITS_CRYPTO says (excluded: ${dirSign.excluded})`);
 } catch (e) {

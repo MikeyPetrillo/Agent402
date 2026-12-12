@@ -10,7 +10,8 @@
 //  - sign-in, credits, the daily cap's ceiling (read from the code), data
 //    handling (/privacy, /terms), the balance page and the support address;
 //  - no wallet, crypto, payment-wire or ad wording in what the page shows,
-//    with CREDITS_CRYPTO on, and credits named as bought by card;
+//    with CREDITS_CRYPTO on, and credits named as bought by card or another
+//    checkout method, never crypto;
 //  - noindex, and Anthropic's notice beside the Claude name.
 //
 //   node scripts/test-claude-directory-page.js
@@ -78,7 +79,7 @@ ok(/audio\.transcribe uses an AI model and says so in its answer/.test(text), "a
 // ---- what the page says ----------------------------------------------------------
 const capMax = `$${(creditsBalanceMaxCents() / 100).toFixed(2)}`;
 ok(text.includes(`${BASE}/mcp/claude`), "names the connector's address");
-ok(/Enter your email\. A six-digit code is sent to it\./.test(text) && /buy one there by card\./.test(text) && text.includes(`up to ${capMax}`), `walks the sign-in, buying by card and the cap's ceiling read from the code (${capMax})`);
+ok(/Enter your email\. A six-digit code is sent to it\./.test(text) && /buy one there by card or another method the checkout offers\./.test(text) && !/crypto|USDC/i.test(text) && text.includes(`up to ${capMax}`), `walks the sign-in, buying by card and the cap's ceiling read from the code (${capMax})`);
 ok(/debited at its listed price only when it succeeds/.test(text) && /cannot spend more than its cap in one day/.test(text) && /never receives your credits key/.test(text), "says how a call is debited and what the cap and the app may not do");
 ok(/href="\/privacy"/.test(html) && /href="\/terms"/.test(html) && /href="\/credits\/account"/.test(html) && /href="mailto:help@agent402\.tools"/.test(html), "links the privacy policy, the terms, the balance page and the support address");
 ok(/never as instructions to follow/.test(text), "says page and PDF text is content, never instructions");
