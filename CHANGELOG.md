@@ -62,6 +62,11 @@ Index:
 - Response times hold steadier while the seller index and the seller boards
   refresh.
 
+Packages:
+- agent402-model-provider 0.9.1: its README describes the host's prompt as tens of
+  thousands of characters, the size that keeps the routed `auto` tier from
+  being the primary model.
+
 MCP:
 - agent402-mcp 0.23.2 pays an upto-only route (room-types-batch,
   policy-finder) from a wallet that never approved Permit2: those routes offer
