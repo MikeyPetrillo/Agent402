@@ -42,6 +42,7 @@ import { bootPaidServer } from "./lib/paid-boot.js";
 import { guardsTable, useGuardsTable } from "./lib/credits-guards-table.js";
 import "./lib/credits-loose-checks.js"; // wide purchase checks: this suite tests the sign-in, not them
 import { waitUntil } from "./lib/wait-until.js";
+import { pageText } from "./lib/html-text.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -714,7 +715,7 @@ const normalize = (t) => String(t).replace(/127\.0\.0\.1:\d+/g, "HOST").replace(
 const off = await bootPaidServer({ label: "mcp-oauth-off", env: envFor(false), args: ARGS });
 const offAnswers = [];
 try {
-  for (const p of ["/.well-known/oauth-authorization-server", "/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-protected-resource/mcp/claude", "/oauth/authorize?client_id=x", "/oauth/consent?rid=x", "/credits/account/connected.json"]) {
+  for (const p of ["/.well-known/oauth-authorization-server", "/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-protected-resource/mcp/claude", "/oauth/authorize?client_id=x", "/oauth/consent?rid=x", "/credits/account/connected.json", "/connectors/claude"]) {
     ok((await fetch(off.url + p)).status === 404, `switch off: GET ${p.split("?")[0]} is 404`);
   }
   for (const p of ["/oauth/register", "/oauth/token", "/oauth/revoke", "/oauth/consent", "/mcp/credits", "/mcp/claude"]) {
@@ -791,6 +792,20 @@ try {
   ok((await (await fetch(`${B}/.well-known/oauth-protected-resource/mcp`)).json()).resource === `${SITE}/mcp`, "and /mcp has its own");
   const dirPrm = await (await fetch(`${B}/.well-known/oauth-protected-resource/mcp/claude`)).json();
   ok(dirPrm.resource === `${SITE}/mcp/claude` && dirPrm.scopes_supported.join() === "credits:spend", "and the directory connector (/mcp/claude) its own, under the same scope");
+  {
+    // Its documentation page: served, noindex, and named by its own resource
+    // metadata; no listing surface links it or the connector (unlisted).
+    const conPrm = await (await fetch(`${B}/.well-known/oauth-protected-resource/mcp`)).json();
+    ok(dirPrm.resource_documentation === `${SITE}/connectors/claude` && conPrm.resource_documentation === `${SITE}/llms.txt`, `the directory connector's metadata names its own documentation page; /mcp keeps /llms.txt (${dirPrm.resource_documentation}, ${conPrm.resource_documentation})`);
+    const docs = await fetch(`${B}/connectors/claude`);
+    const docsHtml = await docs.text();
+    ok(docs.status === 200 && /noindex/.test(docs.headers.get("x-robots-tag") || "") && /<meta name="robots" content="noindex/.test(docsHtml) && /Agent402 for Claude/.test(docsHtml), `GET /connectors/claude is served noindex (${docs.status}, ${docs.headers.get("x-robots-tag")})`);
+    for (const p of ["/llms.txt", "/llms-full.txt", "/sitemap.xml", "/start", "/integrations"]) {
+      const r = await fetch(B + p);
+      const t = await r.text();
+      ok(r.status === 200 && !t.includes("/connectors/claude") && !t.includes("/mcp/claude"), `${p} links neither the directory connector nor its page (${r.status})`);
+    }
+  }
   const dirAsk = await fetch(`${B}/mcp/claude`, { method: "POST", headers: MCP_H, body: JSON.stringify(UNAUTH_PROBES[1]) });
   ok(dirAsk.status === 401 && /resource_metadata="https:\/\/agent402\.tools\/\.well-known\/oauth-protected-resource\/mcp\/claude"/.test(dirAsk.headers.get("www-authenticate") || ""), "/mcp/claude without a token answers 401 naming its metadata");
 
@@ -1205,6 +1220,47 @@ try {
   console.error(`FAIL - booted half threw: ${e?.stack || e}\n${srv.log().slice(-3000)}`);
 } finally {
   await srv.stop();
+}
+
+// ---- the directory connector's sign-in names card only, and its checkout offers card only ----
+// With CREDITS_CRYPTO on, the /mcp/credits sign-in says card or crypto and its
+// checkout offers the stablecoin method (control); the /mcp/claude sign-in
+// (the directory's policy: no crypto) says card only on every step and its
+// checkout excludes the stablecoin method.
+const cryptoSrv = await bootPaidServer({ label: "mcp-oauth-crypto", env: { ...envFor(true), CREDITS_CRYPTO: "on" }, args: ARGS });
+try {
+  const C = cryptoSrv.url, SITE = "https://agent402.tools", REDIRECT = "https://claude.ai/api/mcp/auth_callback";
+  const client = await (await fetch(`${C}/oauth/register`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ redirect_uris: [REDIRECT], client_name: "Claude" }) })).json();
+  const csrfIn = (html) => (/name="csrf" value="([^"]+)"/.exec(html) || [])[1];
+  const excludedOf = (form) => [...form.entries()].filter(([k]) => k.startsWith("excluded_payment_method_types")).map(([, v]) => v);
+  async function signIn(resource, email) {
+    const v = randomBytes(32).toString("base64url");
+    const a = await fetch(`${C}/oauth/authorize?${new URLSearchParams({ response_type: "code", client_id: client.client_id, redirect_uri: REDIRECT, state: "st-c", code_challenge_method: "S256", code_challenge: createHash("sha256").update(v).digest("base64url"), resource, scope: "credits:spend" })}`, { redirect: "manual" });
+    const s = { cookie: (a.headers.get("set-cookie") || "").split(";")[0], rid: new URL(a.headers.get("location") || "", C).searchParams.get("rid") };
+    const post = async (fields) => fetch(`${C}/oauth/consent`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded", cookie: s.cookie, "sec-fetch-site": "same-origin" }, body: new URLSearchParams({ rid: s.rid, ...fields }).toString() });
+    const emailStep = await (await fetch(`${C}/oauth/consent?rid=${s.rid}`, { headers: { cookie: s.cookie } })).text();
+    const codeStep = await (await post({ action: "email", email, csrf: csrfIn(emailStep) })).text();
+    const m = await waitMail(email, 1);
+    const code = (/\b(\d{6})\b/.exec(m?.text || "") || [])[1];
+    const choose = await (await post({ action: "code", code, csrf: csrfIn(codeStep) })).text();
+    const before = sessions.size;
+    const pack = (/name="pack"><option value="([^"]+)"/.exec(choose) || [])[1];
+    const buy = await post({ action: "buy", pack, csrf: csrfIn(choose) });
+    const sess = sessions.size > before ? [...sessions.values()].at(-1) : null;
+    return { emailStep, choose, buy, excluded: sess ? excludedOf(sess.form) : null };
+  }
+  const con = await signIn(`${SITE}/mcp/credits`, "con-buyer@example.com");
+  ok(/buy a balance by card or crypto \(USDC\)/.test(con.emailStep) && /Buy by card or crypto</.test(con.choose), "control: with CREDITS_CRYPTO on, the /mcp/credits sign-in says card or crypto");
+  ok(con.buy.status === 303 && Array.isArray(con.excluded) && !con.excluded.includes("crypto"), `control: and its checkout offers the stablecoin method (excluded: ${con.excluded})`);
+  const dirSign = await signIn(`${SITE}/mcp/claude`, "dir-buyer@example.com");
+  ok(/buy a balance by card\./.test(dirSign.emailStep) && /Buy by card</.test(dirSign.choose) && /Buy a balance by card</.test(dirSign.choose), "the /mcp/claude sign-in says card on the email and purchase steps");
+  ok(![dirSign.emailStep, dirSign.choose].some((h) => /crypto|USDC|wallet/i.test(pageText(h))), "and names no crypto, USDC or wallet on either step");
+  ok(dirSign.buy.status === 303 && Array.isArray(dirSign.excluded) && dirSign.excluded.includes("crypto"), `and its checkout excludes the stablecoin method whatever CREDITS_CRYPTO says (excluded: ${dirSign.excluded})`);
+} catch (e) {
+  fail++;
+  console.error(`FAIL - crypto-on half threw: ${e?.stack || e}\n${cryptoSrv.log().slice(-3000)}`);
+} finally {
+  await cryptoSrv.stop();
   stripeStub.close(); mailSink.close();
 }
 

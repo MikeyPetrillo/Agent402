@@ -27,7 +27,7 @@ LLC: credit the entity, never a personal name.
 - `src/credits-jobs.js`: long tools paid from credits on the connector, as a job with a private link (`.claude/rules/mcp.md`).
 - `src/claude-directory.js`: the directory connector at `/mcp/claude` (signed in like `/mcp/credits`): a named allowlist of
   cleared tools held to the connector directory's policy, its search and credits.balance; unlisted on /start and
-  /llms.txt (`.claude/rules/mcp.md`). `src/credits-description.js`: catalog text as a signed-in app reads it (no wallet pay wording).
+  /llms.txt; its docs page is `src/claude-directory-page.js` (`/connectors/claude`, noindex) (`.claude/rules/mcp.md`). `src/credits-description.js`: catalog text as a signed-in app reads it (no wallet pay wording).
 - `src/mcp-mpp.js`, `src/mcp-tasks.js`, `src/mcp-skills.js`, `src/mcp-x402.js`, `src/mcp-x402-routes.js`:
   connector payments, long calls as tasks, skill packs, the x402 MCP codec and the internal x402 twins of
   flagships (both wired to `/mcp` through `x402Loopback`, off in FREE_MODE; see `.claude/rules/mcp.md`).

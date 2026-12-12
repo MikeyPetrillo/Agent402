@@ -114,8 +114,10 @@ export const creditsPayShort = () => (creditsCryptoOn() ? "card or crypto" : "ca
 export const CREDITS_EXCLUDED_PAY_LATER = Object.freeze(["affirm", "afterpay_clearpay", "alma", "billie", "klarna", "scalapay", "sequra", "sunbit", "zip"]);
 /** What a pack or top-up checkout sends Stripe about payment methods: the pay
  *  later methods are always excluded; off, the stablecoin method is excluded
- *  too, so no checkout offers what no page says. */
-export const creditsCheckoutMethodFields = () => ({ excluded_payment_method_types: [...(creditsCryptoOn() ? [] : ["crypto"]), ...CREDITS_EXCLUDED_PAY_LATER] });
+ *  too, so no checkout offers what no page says. `noCrypto` excludes it
+ *  whatever the switch says: the directory connector's sign-in, whose page
+ *  names card only (src/mcp-oauth-page.js cardOnly). */
+export const creditsCheckoutMethodFields = ({ noCrypto = false } = {}) => ({ excluded_payment_method_types: [...(creditsCryptoOn() && !noCrypto ? [] : ["crypto"]), ...CREDITS_EXCLUDED_PAY_LATER] });
 /** Whether a checkout offers personal use: the switch, and a buyer the CDN
  *  places in the US (src/buyer-location.js); with CREDITS_PERSONAL_ALL, any
  *  buyer the CDN does not place in a sanctioned region. */

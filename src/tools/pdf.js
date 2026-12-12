@@ -12,8 +12,11 @@ export const PDF_FETCH_MAX_BYTES = 20 * 1024 * 1024;
  * spin never holds the server's event loop.
  */
 export async function pdfToText(rawUrl) {
+  // The document's text is the caller's PDF, not ours: marked untrustedContent
+  // (src/tools/provenance.js) like a fetched page (src/tools/extract.js
+  // htmlToArticle), so an agent reads it as data, never as instructions.
   await assertRobotsAllow(rawUrl);
   const { finalUrl, buffer } = await safeFetch(rawUrl, { binary: true, maxBytes: PDF_FETCH_MAX_BYTES });
   const r = await runPdfText(buffer);
-  return { url: finalUrl, pages: r.pages, info: r.info, wordCount: r.wordCount, text: r.text, truncated: r.truncated };
+  return { url: finalUrl, pages: r.pages, info: r.info, wordCount: r.wordCount, text: r.text, truncated: r.truncated, untrustedContent: true };
 }

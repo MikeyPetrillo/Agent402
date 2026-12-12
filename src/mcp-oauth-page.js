@@ -27,7 +27,7 @@ const CONSENT_CSS = `
 
 // The sign-in pages close with the legal links and the help address only:
 // the site footer's dozens of links would lead away mid sign-in.
-const MINIMAL_FOOTER = `<footer style="border-top:1px solid var(--hairline);margin-top:40px;"><div style="max-width:1180px;margin:0 auto;padding:18px 30px;display:flex;flex-wrap:wrap;gap:8px 18px;font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);"><span>Agent402</span><a href="/privacy" style="color:var(--faint);display:inline-block;padding:4px 0;">Privacy</a><a href="/terms" style="color:var(--faint);display:inline-block;padding:4px 0;">Terms</a><a href="mailto:help@agent402.tools" style="color:var(--faint);display:inline-block;padding:4px 0;">help@agent402.tools</a></div></footer>`;
+export const MINIMAL_FOOTER = `<footer style="border-top:1px solid var(--hairline);margin-top:40px;"><div style="max-width:1180px;margin:0 auto;padding:18px 30px;display:flex;flex-wrap:wrap;gap:8px 18px;font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);"><span>Agent402</span><a href="/privacy" style="color:var(--faint);display:inline-block;padding:4px 0;">Privacy</a><a href="/terms" style="color:var(--faint);display:inline-block;padding:4px 0;">Terms</a><a href="mailto:help@agent402.tools" style="color:var(--faint);display:inline-block;padding:4px 0;">help@agent402.tools</a></div></footer>`;
 
 const usd = (n) => `$${Number(n || 0).toFixed(2)}`;
 const ERR_ID = "oc-err";
@@ -46,9 +46,11 @@ function appBlock(client) {
  * @param {"email"|"code"|"choose"} v.step
  * @param {{name:string, returnHost:string}} v.client
  * @param {boolean} [v.locked]  the email is locked out: the code form is disabled and a new code offered
+ * @param {boolean} [v.cardOnly]  the sign-in is for the directory connector (/mcp/claude): the page names
+ *   card only, whatever CREDITS_CRYPTO says, as its checkout offers (src/mcp-oauth.js)
  */
 export function consentPage(baseUrl, v) {
-  const { step, client, rid, csrf, message = "", error = "", email = "", balances = [], packs = [], capUsd = 5, capMaxUsd = 100, salesOn = false, locked = false } = v;
+  const { step, client, rid, csrf, message = "", error = "", email = "", balances = [], packs = [], capUsd = 5, capMaxUsd = 100, salesOn = false, locked = false, cardOnly = false } = v;
   // The error line sits under the field it is about, tied to it; a status
   // message sits under the heading.
   const errLine = error ? `<div class="err" id="${ERR_ID}" role="alert">${esc(error)}</div>` : "";
@@ -57,8 +59,9 @@ export function consentPage(baseUrl, v) {
   const usable = balances.filter((b) => !b.disabled && !b.refund);
   const canBuy = salesOn && packs.length > 0;
   // How a balance is bought (src/credits-sales.js creditsPayPhrase); the
-  // button keeps it short.
-  const pay = creditsPayPhrase(), payShort = pay === "card" ? "card" : "card or crypto";
+  // button keeps it short. The directory connector's sign-in names card only,
+  // as the checkout it starts offers (the directory's policy: no crypto).
+  const pay = cardOnly ? "card" : creditsPayPhrase(), payShort = pay === "card" ? "card" : "card or crypto";
   const buy = (label, { primary = false, errorHere = false } = {}) => canBuy ? `
       <form method="post" action="${OAUTH_CONSENT_PATH}">
         ${hidden(rid, csrf, "buy")}

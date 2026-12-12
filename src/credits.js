@@ -1033,7 +1033,9 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   // anything not on its list is dropped here, before the session is made.
   // `country`: the buyer's proven country (src/buyer-location.js); a buyer in
   // the US may also pick personal use (src/credits-sales.js personalUseOffered).
-  async function createCheckout(packKey, { email = null, ip = null, returnTo = null, revealDigest = null, source = null, country = null } = {}) {
+  // `noCrypto`: the checkout never offers the stablecoin method, whatever
+  // CREDITS_CRYPTO says (the directory connector's sign-in, src/mcp-oauth.js).
+  async function createCheckout(packKey, { email = null, ip = null, returnTo = null, revealDigest = null, source = null, country = null, noCrypto = false } = {}) {
     const from = cleanSaleSource(source);
     const personal = personalUseOffered(country);
     const p = Object.hasOwn(CREDIT_PACKS, String(packKey)) ? CREDIT_PACKS[packKey] : null;
@@ -1059,7 +1061,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       mode: "payment",
       ...(email ? { customer_email: email } : {}),
       payment_method_options: guard.payment_method_options,
-      ...creditsCheckoutMethodFields(),
+      ...creditsCheckoutMethodFields({ noCrypto }),
       line_items: [{ quantity: 1, price_data: { currency: "usd", unit_amount: p.cents, ...lineTaxFields(), product_data: creditsProductData(p, { personal, taxedAtSale: creditsPersonalAllOn() }) } }],
       // A billing location sources sales tax (src/nc-sales-tax.js); a business
       // may add its tax ID; the buyer confirms business or builder use and

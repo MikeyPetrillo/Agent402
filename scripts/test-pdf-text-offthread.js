@@ -82,6 +82,7 @@ async function inProcess(buffer, url) {
       wordCount: text.split(/\s+/).filter(Boolean).length,
       text,
       truncated: false,
+      untrustedContent: true,
     };
   } finally { await parser.destroy().catch(() => {}); }
 }
@@ -97,6 +98,20 @@ async function inProcess(buffer, url) {
   let err = null;
   try { await pdfToText("https://example.com/not.pdf"); } catch (e) { err = e; }
   ok(err?.statusCode === 422 && /^Could not parse PDF: /.test(err.message), `a file that is not a PDF is refused 422 with pdf.js's reason (${err?.statusCode} ${err?.message})`);
+}
+
+// ---- the document's text is marked untrusted on both readers ------------------
+// pdf (pdfToText) and pdf-to-markdown answer a caller's PDF: each answer carries
+// untrustedContent: true (src/tools/provenance.js), the field extract and
+// render carry, and pdf-to-markdown keeps the fields its answer contract names.
+{
+  const { DEMAND_TOOLS } = await import("../src/tools/demand-kit.js");
+  const p2m = DEMAND_TOOLS.find((t) => t.slug === "pdf-to-markdown");
+  const viaText = await pdfToText("https://example.com/doc.pdf");
+  const viaMd = await p2m.handler({ url: "https://example.com/doc.pdf" });
+  ok(viaText.untrustedContent === true, "pdf: the answer is marked untrustedContent");
+  ok(viaMd.untrustedContent === true && viaMd.pages === 2 && /Hello from page one/.test(viaMd.markdown), `pdf-to-markdown: the answer is marked untrustedContent and keeps pages and markdown (${Object.keys(viaMd).join(",")})`);
+  ok(p2m.discovery.output.example.untrustedContent === true && /untrustedContent/.test(p2m.description), "pdf-to-markdown: its example and description name the marker");
 }
 
 // ---- a PDF that makes pdf.js spin never holds the event loop ------------------

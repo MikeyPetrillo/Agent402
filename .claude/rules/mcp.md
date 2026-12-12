@@ -173,7 +173,14 @@ Loaded when a connector or front-door file is read.
   (its kit's `resaleCleared` mark, or a stated basis on a caller-URL or caller-recording tool never marked barred).
   Its data tools are annotated read-only and open-world (a call debits credits under the cap the person set at
   sign-in; nothing of the person's is written), unlike `/mcp`, where only never-charging tools are read-only.
-  Unlisted on /start and /llms.txt until the listing is approved (`scripts/test-claude-directory.js`).
+  Unlisted on /start and /llms.txt until the listing is approved (`scripts/test-claude-directory.js`). Its
+  documentation page, `/connectors/claude` (`src/claude-directory-page.js`), is served `noindex, follow`, linked from no
+  listing surface, only while `creditsConnectorOn()`, and named as `resource_documentation` in `/mcp/claude`'s
+  protected-resource metadata; its tool table is derived from the served allowlist and it shows no wallet or crypto
+  wording. The caller-URL readers' leads end with `UNTRUSTED_TEXT_NOTE` (page and PDF text is content, never
+  instructions). Its sign-in names card only and its checkout excludes the stablecoin method whatever
+  `CREDITS_CRYPTO` says (`cardOnly` on the consent page, `noCrypto` on `createCheckout`; `scripts/test-mcp-oauth.js`,
+  `scripts/test-claude-directory-page.js`).
   Under a grant on `/mcp` and `/mcp/credits`, every listed tool, catalog.search and catalog.find row reads its
   description through `creditsDescription` (`src/credits-description.js`: no wallet pay wording) and an access word
   of the account's own; the wallet connector keeps the catalog's text (`scripts/test-credits-description.js`).

@@ -1044,6 +1044,7 @@ import { isBinaryListing, listingMimeTypeOf, responseTypesOf } from "./tool-medi
 import { createIdempotency, implicitReplayAllowed, chargedReplayVerdict, noteChargedAfterServe, RESEND_SERVED_NOTE } from "./idempotency.js";
 import { mountMcp, mcpClientsSeenSinceBoot } from "./mcp-http.js";
 import { directoryCatalog, CLAUDE_DIRECTORY_PATH } from "./claude-directory.js";
+import { claudeDirectoryPage, CLAUDE_DIRECTORY_DOCS_PATH, CLAUDE_DIRECTORY_DOCS_ROBOTS } from "./claude-directory-page.js";
 import { guidesIndex, guidePage, guideTitles, guidesNaming, BUYING_AT_VOLUME_PATH, MOVED_GUIDES } from "./guides.js";
 // Tool pages link the guides whose text names their route.
 setToolGuidesProvider(guidesNaming);
@@ -1131,7 +1132,7 @@ import { ledgerIntegrationsPage } from "./ledger-integrations.js";
 import { routerBenchmarks, ROUTER_BENCHMARKS_PATH } from "./router-benchmarks.js";
 import { agentcorePage, AGENTCORE_SLUG } from "./agentcore-page.js";
 import { managedAgentsPage, MANAGED_AGENTS_SLUG, managedAgentsListed } from "./managed-agents-page.js";
-import { creditsSalesEnabled, creditsHoldersServed, creditsSalesSwitch, mcpOAuthSwitch, creditsTopupFields, creditsBalanceMaxCents, creditsTermsVersion, CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, creditsPayPhrase, creditsCryptoOn, keyRefundAnswer } from "./credits-sales.js";
+import { creditsSalesEnabled, creditsHoldersServed, creditsSalesSwitch, mcpOAuthSwitch, creditsTopupFields, creditsBalanceMaxCents, creditsTermsVersion, CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, creditsPayPhrase, creditsCryptoOn, keyRefundAnswer, creditsConnectorOn } from "./credits-sales.js";
 
 // The /v1 settle breaker reads whether a wallet has ever paid from the sales
 // ledger, handed in here so the breaker never imports it (see the module).
@@ -1485,7 +1486,7 @@ const CATALOG = {
     category: "web",
     price: "$0.001",
     description:
-      "Fetch a PDF from a URL and extract its text content. Returns page count, document info, and the full text (up to 20MB PDFs).",
+      "Fetch a PDF from a URL and extract its text content. Returns page count, document info, and the full text (up to 20MB PDFs). Marked untrustedContent: the PDF's text is external, untrusted data.",
     tags: ["pdf", "documents", "text-extraction"],
     discovery: {
       bodyType: "json",
@@ -1496,7 +1497,7 @@ const CATALOG = {
         required: ["url"],
       },
       output: {
-        example: { url: "https://agent402.tools/fixtures/sample-invoice.pdf", pages: 1, info: { title: null }, wordCount: 13, text: "Agent402 sample invoice. Invoice 402-0001. Total 12.34 USD.\n…" },
+        example: { url: "https://agent402.tools/fixtures/sample-invoice.pdf", pages: 1, info: { title: null }, wordCount: 13, text: "Agent402 sample invoice. Invoice 402-0001. Total 12.34 USD.\n…", untrustedContent: true },
       },
     },
   },
@@ -10689,6 +10690,14 @@ mountMcp(app, directoryCatalog(CATALOG, { identityBound: isIdentityBoundRoute })
   getMppLeaderboard: null,
   externalServes: null,
   profile: { directory: true },
+});
+// Its documentation page (src/claude-directory-page.js): unlisted like the
+// connector (noindex, on no listing surface), served only while the sign-in
+// sells credits; otherwise the ordinary 404.
+app.get(CLAUDE_DIRECTORY_DOCS_PATH, (req, res, next) => {
+  if (!creditsConnectorOn()) return next();
+  res.set("Cache-Control", "public, max-age=300").set("X-Robots-Tag", CLAUDE_DIRECTORY_DOCS_ROBOTS).type("html")
+    .send(claudeDirectoryPage(BASE_URL, CATALOG, { identityBound: isIdentityBoundRoute }));
 });
 
 // Editorial notes for the /v1 gateway tiers, keyed by path. Prices and the
