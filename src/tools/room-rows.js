@@ -4,6 +4,7 @@
 // words, a number or a yes or no comes with the words it was read from, and
 // what the page does not state reads "not listed", never a guess.
 import { EVIDENCE_SCALE, statedEvidence } from "../evidence-scale.js";
+import { overallOf, CANT_TELL } from "./photo-overall.js";
 export const NOT_LISTED = "not listed";
 export const MAX_ROWS = 40;
 export const PHOTOS_MAX = 6;
@@ -615,7 +616,9 @@ export function roomTypesAnswer(args, prior) {
       // row's when its alt text names that type.
       const own = rows.length === 1 ? asked.results : asked.results.filter((r) => altOf.get(r.image)?.includes(row.name.toLowerCase()));
       const got = own.filter((r) => r.answer);
-      const best = rows.length === 1 && asked.overall ? asked.overall : got.find((r) => r.answer !== "can't tell") || got[0];
+      // Several pictures of one row are combined by the one rule (photo-overall.js).
+      const ov = rows.length === 1 && asked.overall ? asked.overall : overallOf(got);
+      const best = ov ? (ov.answer === CANT_TELL ? { ...ov, image: ov.image || got[0]?.image || null } : ov) : got.find((r) => r.answer !== CANT_TELL) || got[0];
       row.photoAnswer = best ? { answer: best.answer, confidence: best.confidence, image: best.image } : { answer: "not asked", confidence: null, image: null };
       if (best?.image) {
         const shared = sharedFor(row, best.image, { rows, others, images });
