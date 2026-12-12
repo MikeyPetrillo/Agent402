@@ -1413,12 +1413,37 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     ok(/before any payment\b/i.test("refused with a 429 before any payment is settled.") && !/before any payment\b/i.test("refused with a 429 that says when to retry."), "control: the configuration claim rule reads the settled spelling");
     ok(lineOf("REPLAY_CLAIM_OP_MS") !== "" && !/payment is taken|charged/i.test(lineOf("REPLAY_CLAIM_OP_MS")) && claims.length === 0, `no configuration line claims a refusal takes no payment (${claims.join(", ") || "none"})`);
   }
+  // The read set of the two settle-first description checks below is built
+  // from the set server.js arms (settleFirstSlugs), never a second hand-kept
+  // list: the four tool lists AND every skill pack that inherits settle-first
+  // from a step. A slug armed but not read fails here, so a new armed family
+  // (packs, aliases) cannot fall outside the guard again.
+  let readSetOnce = null;
+  const settleFirstReadSet = () => (readSetOnce ||= buildSettleFirstReadSet());
+  async function buildSettleFirstReadSet() {
+    const sft = await import("../src/settle-first-tools.js");
+    const { buildSkillTools } = await import("../src/tools/skill-runner.js");
+    const armed = sft.settleFirstSlugs(sft.SETTLE_FIRST_GATEWAY_TOOLS);
+    const listed = [...sft.SETTLE_FIRST_GATEWAY_TOOLS, ...sft.SETTLE_FIRST_SHARED_TOOLS, ...sft.SETTLE_FIRST_CATALOG_TOOLS, ...sft.SETTLE_FIRST_REPORT_TOOLS];
+    const built = buildSkillTools({ getCatalog: () => ({}) });
+    const packs = built.filter((p) => armed.has(p.slug));
+    const read = [...listed, ...packs];
+    const readSlugs = new Set(read.map((t) => t.slug));
+    // A pack this build does not serve (an unlisted family, such as the stock
+    // packs while their provider is off) has no description to read.
+    const builtSlugs = new Set(built.map((p) => p.slug));
+    const { packRouteSlugs } = await import("../src/pack-step-guards.js");
+    const unserved = packRouteSlugs().filter((slug) => !builtSlugs.has(slug));
+    const unread = [...armed].filter((slug) => !readSlugs.has(slug) && !unserved.includes(slug));
+    ok(packs.length >= 10 && unread.length === 0, `the settle-first copy checks read every armed slug, packs included (${readSlugs.size} read, ${packs.length} packs, ${unserved.length} pack(s) not served on this build${unread.length ? `; armed but unread: ${unread.slice(0, 6).join(", ")}` : ""})`);
+    return read;
+  }
   // The tools that settle first (src/settle-first-tools.js, the lists
   // server.js arms from): a description that says a failure is not charged
   // carries the sentence too.
   {
     const sft = await import("../src/settle-first-tools.js");
-    const tools = [...sft.SETTLE_FIRST_GATEWAY_TOOLS, ...sft.SETTLE_FIRST_SHARED_TOOLS, ...sft.SETTLE_FIRST_CATALOG_TOOLS, ...sft.SETTLE_FIRST_REPORT_TOOLS];
+    const tools = await settleFirstReadSet();
     const srv = serverSource();
     ok(/const SETTLE_FIRST_SLUGS = settleFirstSlugs\(GATEWAY_TOOLS_ENABLED\);/.test(srv) && /settleFirstCountedSlugs\(GATEWAY_TOOLS_ENABLED\)/.test(srv)
       && ["v1-images-edit", "dub", "research", "dossier", "linkedin-article"].every((slug) => tools.some((t) => t.slug === slug)) && !tools.some((t) => t.slug === "decide-execute"),
@@ -1431,8 +1456,7 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
   // field's description is read by the same agents as the description): a
   // field that says a call is not charged carries the sentence beside it.
   {
-    const sft = await import("../src/settle-first-tools.js");
-    const tools = [...sft.SETTLE_FIRST_GATEWAY_TOOLS, ...sft.SETTLE_FIRST_SHARED_TOOLS, ...sft.SETTLE_FIRST_CATALOG_TOOLS, ...sft.SETTLE_FIRST_REPORT_TOOLS];
+    const tools = await settleFirstReadSet();
     const bareFields = [];
     let fieldClaims = 0;
     const walk = (o, path, depth) => {
