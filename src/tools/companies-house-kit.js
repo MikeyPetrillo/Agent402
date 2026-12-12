@@ -180,6 +180,8 @@ function paging(start, returned, total) {
   return { ...partialFields(remaining, returned), totalOnRegister: total, nextStart: start + returned < total && returned > 0 ? start + returned : null };
 }
 
+/** A corporate officer's or owner's registration details, as the register gives them. */
+const corporateId = (i) => ({ legalForm: str(i.legal_form), legalAuthority: str(i.legal_authority), countryRegistered: str(i.country_registered), placeRegistered: str(i.place_registered), registrationNumber: str(i.registration_number) });
 export function officerRow(o) {
   return {
     name: str(o.name),
@@ -191,6 +193,7 @@ export function officerRow(o) {
     occupation: str(o.occupation),
     birthMonth: birthMonth(o.date_of_birth),
     serviceAddress: address(o.address),
+    ...(o.identification && typeof o.identification === "object" ? { identification: corporateId(o.identification) } : {}),
   };
 }
 
@@ -224,8 +227,7 @@ export function pscRow(p) {
     Object.assign(row, { nationality: str(p.nationality), countryOfResidence: str(p.country_of_residence), birthMonth: birthMonth(p.date_of_birth) });
   }
   if (p.identification && typeof p.identification === "object") {
-    const i = p.identification;
-    row.identification = { legalForm: str(i.legal_form), legalAuthority: str(i.legal_authority), countryRegistered: str(i.country_registered), placeRegistered: str(i.place_registered), registrationNumber: str(i.registration_number) };
+    row.identification = corporateId(p.identification);
   }
   row.serviceAddress = address(p.address);
   return row;
@@ -359,23 +361,26 @@ export const COMPANIES_HOUSE_TOOLS = [
     slug: "uk-company-officers",
     category: "data",
     price: "$0.003",
-    description: `The officers on a UK company's register entry, by company number. Directors, secretaries and members, current ones by default, each with the name, role, appointment and resignation dates, nationality, country of residence, occupation, service address and month and year of birth, as the register publishes them (no day of birth). Paged. ?number=00445790. ${SOURCE_TAIL}`,
+    description: `The officers on a UK company's register entry, by company number. Directors, secretaries and members, current ones by default, each with the name, role, appointment and resignation dates, nationality, country of residence, occupation, service address and month and year of birth, as the register publishes them (no day of birth); a corporate officer adds its registration details. Paged. ?number=OC339865. ${SOURCE_TAIL}`,
     tags: [...TAGS, "officers", "directors", "company-officers"],
     aliases: ["companies-house-officers", "uk-company-directors"],
     upstreamHosts: ["api.company-information.service.gov.uk"],
     discovery: {
-      input: { number: "00445790", limit: 1 },
+      input: { number: "OC339865", limit: 1 },
       inputSchema: {
         properties: { number: NUMBER_PROP, limit: LIMIT_PROP, start: START_PROP, includeResigned: { type: "boolean", description: "Include resigned officers (default false: current officers only)" } },
         required: ["number"],
       },
       output: {
         example: {
-          number: "00445790", includeResigned: false, start: 0,
-          officers: [{ name: "TAYLOR, Christopher Jon", role: "secretary", appointedOn: "2025-04-14", resignedOn: null, nationality: null, countryOfResidence: null, occupation: null, birthMonth: null, serviceAddress: UK_ADDR }],
-          returned: 1, matched: 12, complete: false, truncated: true, totalOnRegister: 12, nextStart: 1,
-          counts: { active: 12, resigned: 63, inactive: 0 },
-          sourceUrl: "https://find-and-update.company-information.service.gov.uk/company/00445790/officers",
+          number: "OC339865", includeResigned: false, start: 0,
+          officers: [{
+            name: "BALMAIN ASSET MANAGEMENT LLP", role: "corporate-llp-designated-member", appointedOn: "2008-09-03", resignedOn: null, nationality: null, countryOfResidence: null, occupation: null, birthMonth: null,
+            serviceAddress: { lines: ["Hyde Park House", "5 Manfred Road"], locality: "London", region: null, postalCode: "SW15 2RS", country: "United Kingdom" },
+          }],
+          returned: 1, matched: 2, complete: false, truncated: true, totalOnRegister: 2, nextStart: 1,
+          counts: { active: 2, resigned: 0, inactive: 0 },
+          sourceUrl: "https://find-and-update.company-information.service.gov.uk/company/OC339865/officers",
           ...CH_LICENSE,
           fetchedAt: "2026-12-12T15:00:00.000Z",
         },

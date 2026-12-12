@@ -87,11 +87,14 @@ const OFFICERS = {
       date_of_birth: { day: 17, month: 3, year: 1963 }, person_number: "115149590001", address: { premises: "1", address_line_1: "High Street", locality: "London", postal_code: "EC1A 1AA" },
       links: { self: "/company/00445790/appointments/abc", officer: { appointments: "/officers/xyz/appointments" } }, etag: "e" },
     { name: "ROE, Sam", officer_role: "secretary", appointed_on: "2021-02-02", address: { address_line_1: "High Street" } },
+    { name: "EXAMPLE SECRETARIES LIMITED", officer_role: "corporate-secretary", appointed_on: "2022-03-03", identification: { legal_form: "Limited Company", registration_number: "01234567" } },
   ],
 };
 reply = (u) => (u.pathname === "/company/00445790/officers" ? { status: 200, json: OFFICERS } : { status: 404, json: {} });
 const off = await call(ukCompanyOfficers, { number: "00445790", limit: 2 });
 const offReq = seen.at(-1);
+const corpOff = (await call(ukCompanyOfficers, { number: "00445790", limit: 3 })).officers[2];
+ok(corpOff.identification?.registrationNumber === "01234567" && corpOff.birthMonth === null, "a corporate officer carries its registration details and no birth fields");
 ok(offReq.search.get("filter") === "active" && offReq.search.get("items_per_page") === "2" && offReq.search.get("start_index") === "0", "current officers by default (filter=active), paged");
 const jane = off.officers[0];
 ok(jane.birthMonth && jane.birthMonth.month === 3 && jane.birthMonth.year === 1963 && !("day" in jane.birthMonth), "an officer's birth is month and year only, even when the source sent a day");
