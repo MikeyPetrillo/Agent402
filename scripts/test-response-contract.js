@@ -24,6 +24,22 @@ const op = (responses) => ({ responses });
   ok(c.runtimeVerified === false, "and never claims the response was actually delivered");
 }
 
+// --- a required name the charset refuses reads partial ----------------------
+// The other paths are still guaranteed and still reported, but a contract
+// that dropped a required name it would not keep is not "declared".
+{
+  for (const bad of ["@type", "$schema", "24h_change", "dc:title", "user name"]) {
+    const c = responseContractOf(op({ 200: json(obj(["data", bad], { data: { type: "object" }, [bad]: { type: "string" } })) }));
+    ok(c.state === "partial" && c.guaranteedPaths.join() === "data", `a required ${JSON.stringify(bad)} beside data reads partial and keeps data (got ${c.state}, ${c.guaranteedPaths})`);
+    const n = responseContractOf(op({ 200: json(obj(["data"], { data: obj([bad], { [bad]: { type: "string" } }) })) }));
+    ok(n.state === "partial" && n.guaranteedPaths.join() === "data", `a nested required ${JSON.stringify(bad)} reads partial (got ${n.state})`);
+  }
+  const ctl = responseContractOf(op({ 200: json(obj(["data", "x-rate"], { data: { type: "object" }, "x-rate": { type: "number" }, "@type": { type: "string" } })) }));
+  ok(ctl.state === "declared" && ctl.guaranteedPaths.join() === "data,x-rate", `control: identifier names, and a refused name that is not required, read declared (got ${ctl.state})`);
+  const back = unpackResponseContract({ responseContract: packResponseContract(responseContractOf(op({ 200: json(obj(["data", "@type"], { data: { type: "object" }, "@type": { type: "string" } })) }))) });
+  ok(back?.state === "partial" && back.fieldsInSellerProvided === 1, `the partial contract is stored and served with its kept path (got ${back?.state}, ${back?.fieldsInSellerProvided})`);
+}
+
 // --- nesting, only through required objects --------------------------------
 {
   const c = responseContractOf(op({ 200: json(obj(["data"], { data: obj(["attributes"], { attributes: { type: "object" } }) })) }));

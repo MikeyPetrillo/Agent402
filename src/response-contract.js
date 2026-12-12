@@ -91,12 +91,14 @@ function requiredPaths(schema, prefix = "", depth = 0, out = [], state = { trunc
     // A field name is seller text: kept when it fits the identifier charset
     // (storableName), and served in the sellerProvided envelope by
     // the field-name rule on the way out (unpackResponseContract).
-    if (!storableName(name)) continue;
+    // A required name we will not keep is a guarantee we did not relay: the
+    // other paths are still guaranteed, but the contract reads partial.
+    if (!storableName(name)) { state.refused = true; continue; }
     const path = prefix ? `${prefix}.${name}` : name;
     out.push(path);
     if (typesOf(child).has("object")) requiredPaths(child, path, depth + 1, out, state);
   }
-  return { paths: out, truncated: state.truncated };
+  return { paths: out, truncated: state.truncated, refused: !!state.refused };
 }
 
 /** The JSON schema of one response variant, or null. */
@@ -126,17 +128,19 @@ export function responseContractOf(operation) {
   let allAdmissible = keys.length <= MAX_VARIANTS;
   let jsonSchemas = 0;
   let common = null;
+  let refused = false;
   for (const k of read) {
     const schema = jsonSchemaOf(operation.responses[k]);
     if (!schema || hasUnsupported(schema)) { allAdmissible = false; continue; }
     jsonSchemas++;
-    const { paths, truncated } = requiredPaths(schema);
+    const { paths, truncated, refused: r } = requiredPaths(schema);
     if (truncated) { allAdmissible = false; continue; }
+    if (r) refused = true;
     const set = new Set(paths);
     common = common === null ? set : new Set([...common].filter((p) => set.has(p)));
   }
   const guaranteedPaths = allAdmissible && common ? [...common].sort() : [];
-  const state = jsonSchemas === 0 ? "absent" : allAdmissible && guaranteedPaths.length ? "declared" : "partial";
+  const state = jsonSchemas === 0 ? "absent" : allAdmissible && !refused && guaranteedPaths.length ? "declared" : "partial";
   return report(state, keys.length, jsonSchemas, guaranteedPaths);
 }
 
