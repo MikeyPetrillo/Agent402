@@ -948,7 +948,7 @@ export function llmsTxt(baseUrl, catalog) {
   // The short index keeps each package's npm link (scripts/test-llms-packages.js)
   // and drops the rest of its line.
   const shortAdapters = (text) => {
-    const lines = text.split("\n").map((l) => l.replace(/^(- \[[^\]]+\]\([^)\s]+\)): ([^:]+): .+$/, "$1: $2").replace(/^(- \[[^\]]+\]\([^)\s]+\)): with (?:the )?/, "$1: "));
+    const lines = text.split("\n").map((l) => l.replace(/^(- \[[^\]]+\]\([^)\s]+\)): ([^:]+): .+$/, "$1: $2").replace(/^(- \[[^\]]+\]\([^)\s]+\)): with (?:the )?/, "$1: ").replace(/^(- \[[^\]]+\]\([^)\s]+\): [^(]+?) \([^)]*\)$/, "$1"));
     return lines.join("\n");
   };
   // The npm server's own Claude Code line and its init clause are in /llms-full.txt (the hosted one-liner above stays).
@@ -957,6 +957,10 @@ export function llmsTxt(baseUrl, catalog) {
   const shortPlatforms = (text) => text.split("\n").map((l) => { const head = l.slice(0, l.indexOf("): ") + 1); return platformLinks.has(head) ? head : l; }).join("\n");
   // The optional reading list lives in /llms-full.txt; the short index stays under 15 KB.
   // The model gateway follows the tools: the short index leads with the catalog.
+  // The machine surfaces and the chain pages link each page as a path on the
+  // Base URL line (this file's own origin), so those lists do not repeat the
+  // origin on every line; /llms-full.txt keeps every link whole.
+  const onBase = (text) => text.split(`](${baseUrl}/`).join("](/");
   const keep = ["Key machine surfaces", "Connect via MCP", "Framework adapters (zero-dependency npm)", "Settlement chains", "Call a model (metered, the default)"];
   // Key machine surfaces: the short index names each surface in one clause
   // and /llms-full.txt keeps every line whole. An entry below is that
@@ -1044,12 +1048,12 @@ export function llmsTxt(baseUrl, catalog) {
       .replace("Flat tiers stay as the predictable-price option: one price", "Flat tiers: one price")
       .replace(/\n# unpaid: HTTP 402 quoting this body[^\n]*/, "")
       .trimEnd();
-    if (name === "Settlement chains") return shortChains(full.slice(start, end).join("\n").trimEnd());
+    if (name === "Settlement chains") return onBase(shortChains(full.slice(start, end).join("\n").trimEnd()));
     if (name === "Framework adapters (zero-dependency npm)") return shortAdapters(full.slice(start, end).join("\n").trimEnd());
     // A platform page keeps its link here; its setup clause is in /llms-full.txt.
     if (name === "Connect via MCP") return shortPlatforms(shortHosts(full.slice(start, end).join("\n").trimEnd()));
     if (name !== "Key machine surfaces") return full.slice(start, end).join("\n").trimEnd();
-    return [full[start], "Each in one clause; in full in /llms-full.txt", ...full.slice(start + 1, end).map(surfaceBrief)].join("\n").trimEnd();
+    return [full[start], "Each in one clause; in full in /llms-full.txt", ...full.slice(start + 1, end).map((l) => onBase(surfaceBrief(l)))].join("\n").trimEnd();
   }).filter(Boolean);
   const identity = `## Identity and receiving wallet
 - Receiving wallet: agent402.base.eth on Base, verifiable on Basescan. Every stablecoin call settles to the payTo its 402 names.
@@ -1065,7 +1069,7 @@ export function llmsTxt(baseUrl, catalog) {
 
 ${summary}
 ${taskTableBlock(catalog)}
-Base URL: ${baseUrl}
+Base URL: ${baseUrl} (a link that starts with / is a path on it)
 
 The full text, every pack and tool by category: ${baseUrl}/llms-full.txt. Glossary: ${baseUrl}/glossary. Agentic Finance: ${baseUrl}/agentic-finance. x402 and MPP explained, for people: ${GUIDE_SITE}.
 
@@ -1077,11 +1081,11 @@ ${[
     // Lightning refund claim's fields and the withheld challenge's header
     // are in /llms-full.txt.
     mppMethodsProse({ short: true }),
-    mppMethodsSummary().enabled ? mppOfferGateSentence().replace(", with no `WWW-Authenticate: Payment` challenge,", ",") : "",
+    mppMethodsSummary().enabled ? mppOfferGateSentence().replace(", with no `WWW-Authenticate: Payment` challenge,", ",").replace(" or an `Accept-Payment` header naming an MPP method", "") : "",
     visaCliMppSentence(),
     // The block's first line; its routes and their catalog prices are in
     // /llms-full.txt and /openapi.json.
-    mppFlagshipLlmsBlock(catalog, { compact: true }).split("\n")[0].replace(" Prices are the catalog's; what each answers is in /llms-full.txt, and the list is", " Routes and prices: /llms-full.txt; the list is").replace(": a good first call for a new MPP client.", ": a first call for a new MPP client."),
+    mppFlagshipLlmsBlock(catalog, { compact: true }).split("\n")[0].replace(" Prices are the catalog's; what each answers is in /llms-full.txt, and the list is marked", " Listed in /llms-full.txt and marked").replace(": a good first call for a new MPP client.", ": a first call for a new MPP client."),
     // The deposit options and signed offers keep what each is and where to
     // start; /llms-full.txt keeps each paragraph whole.
     gatewayNanopaymentsLine({ short: true }),

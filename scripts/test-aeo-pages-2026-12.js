@@ -47,7 +47,7 @@ try {
   // are in /llms-full.txt, the /guides index and the sitemap.
   const llms = (await get("/llms.txt")).text;
   const llmsFull = (await get("/llms-full.txt")).text;
-  ok(llms.includes(`${SITE}/guides)`) && llmsFull.includes(`${SITE}/guides)`), "/llms.txt and /llms-full.txt link the guides index");
+  ok(llms.includes("- [/guides](/guides)") && llmsFull.includes(`${SITE}/guides)`), "/llms.txt and /llms-full.txt link the guides index");
   const index = (await get("/guides")).text;
 
   for (const slug of GUIDES) {

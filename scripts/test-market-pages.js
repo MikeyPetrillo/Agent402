@@ -405,7 +405,7 @@ for (const c of NEW_CHAINS) {
   }
   // llms.txt is a machine surface too — it must not point agents at the 301s.
   const llms = llmsTxt(BASE, {});
-  ok(!llms.includes(`${BASE}/index)`) && !llms.includes(`${BASE}/marketplaces)`), "llms.txt: no links to the legacy /index or /marketplaces URLs");
+  ok(![`${BASE}/index)`, `${BASE}/marketplaces)`, "](/index)", "](/marketplaces)"].some((l) => llms.includes(l)), "llms.txt: no links to the legacy /index or /marketplaces URLs");
 
   // The all-chains view is self-canonical to /marketplace; per-chain pages
   // stay self-canonical (spot-check /base).

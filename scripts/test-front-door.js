@@ -231,8 +231,11 @@ function assertAccess(label, text, powCount, wires) {
   const sectionOf = (t, name) => { const a = t.indexOf(`\n## ${name}\n`); if (a < 0) return ""; const b = t.indexOf("\n## ", a + 4); return t.slice(a + 1, b < 0 ? undefined : b); };
   const short = sectionOf(llmsTxt(B, {}), "Key machine surfaces"), full = sectionOf(llmsFullTxt(B, {}), "Key machine surfaces");
   const entries = (s) => s.split("\n").filter((l) => /^- \[/.test(l));
-  const linkOf = (l) => (l.match(/^- \[[^\]]+\]\([^)\s]+\)/) || [""])[0];
+  // The short list links each surface as a path on its Base URL line; the
+  // full one keeps the origin. Both name the same address.
+  const linkOf = (l) => (l.match(/^- \[[^\]]+\]\([^)\s]+\)/) || [""])[0].split(`](${B}/`).join("](/");
   const S = entries(short), F = entries(full);
+  ok(S.length > 0 && S.every((l) => /^- \[[^\]]+\]\(\/[^/)]/.test(l)) && /\nBase URL: https:\/\/agent402\.tools \(a link that starts with \/ is a path on it\)\n/.test(llmsTxt(B, {})), "unit: each /llms.txt surface links a path, and the Base URL line it resolves against is in the file");
   ok(F.length >= 20 && S.length === F.length && F.every((l, i) => linkOf(S[i]) === linkOf(l)), `unit: /llms.txt lists every machine surface /llms-full.txt does, in order (${S.length} of ${F.length})`);
   // Two briefs carry what other suites pin in the short index: the
   // leaderboard's method and readers, the route-execute tier prices.
@@ -261,8 +264,11 @@ const BASE_URL = "http://agent402.test";
 // /llms.txt's own bound: the deploy workflow fails production's file at
 // 16,384 bytes, and every boot here (switches off, MPP on, and every switch
 // production can turn on) stays at most this, about 1.4 KB under it, so the
-// next added line does not reach the cap unseen.
+// next added line does not reach the cap unseen. With every switch on, the
+// file also keeps LLMS_HEADROOM under the bound, so a release that adds a
+// few lines does not have to trim the index first.
 const LLMS_BOUND = 15_000;
+const LLMS_HEADROOM = 1_000;
 let proc = null;
 const stopProc = () => { try { proc?.kill("SIGKILL"); } catch {} proc = null; };
 process.on("exit", () => { stopProc(); try { fac.close(); } catch {} });
@@ -622,14 +628,14 @@ async function readSurfaces(B, tag, { mpp = false, door402 = true } = {}) {
   // The public index clause on each listed chain whose line this boot leaves
   // without it (a chain it does not serve), and CASHCAT beside USDG.
   const indexClause = `; the facilitator that settles it publishes each settlement on its public index (${PROD_ORIGIN}/privacy#public-settlement-index)`;
-  const chainLine = (key) => llms.split("\n").find((l) => l.includes(`](${BASE_URL}/${key}): `)) || "";
+  const chainLine = (key) => llms.split("\n").find((l) => l.includes(`](/${key}): `)) || "";
   const unindexed = PUBLIC_INDEX_CHAINS.split(",").filter((k) => chainLine(k) && !chainLine(k).includes("public index"));
   const stubGaps = unindexed.length * indexClause.length + (chainLine("robinhood").includes("CASHCAT") ? 0 : " or CASHCAT".length);
   const total = Buffer.byteLength(llms) + hostGrowth + gateway + channels + stubGaps;
   // This measures the tree under test with every switch production can turn
   // on; production's own served file is read by the deploy workflow's
   // surface check, at 16,384.
-  ok(total <= LLMS_BOUND, `prod: /llms.txt with every switch on stays at most ${LLMS_BOUND} bytes (${Buffer.byteLength(llms)} served here, ${total} on production's origin with the batched option, channels and ${unindexed.join(", ") || "no"} public index clause added)`);
+  ok(total <= LLMS_BOUND - LLMS_HEADROOM, `prod: /llms.txt with every switch on stays at most ${LLMS_BOUND - LLMS_HEADROOM} bytes, ${LLMS_HEADROOM} under its ${LLMS_BOUND}-byte bound (${Buffer.byteLength(llms)} served here, ${total} on production's origin with the batched option, channels and ${unindexed.join(", ") || "no"} public index clause added)`);
 }
 
 console.log(`\n${pass} passed, ${failed} failed`);
