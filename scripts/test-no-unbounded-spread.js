@@ -123,7 +123,8 @@ export function spreadSites(t) {
   const out = [];
   for (const m of t.matchAll(CALL)) {
     const lineStart = t.lastIndexOf("\n", m.index) + 1;
-    if (/\/\/|^\s*\*/.test(t.slice(lineStart, m.index))) continue; // a comment
+    if (/\/\/|^\s*\*/.test(t.slice(lineStart, m.index))) continue; // a line comment
+    if (t.lastIndexOf("/*", m.index) > t.lastIndexOf("*/", m.index)) continue; // inside a block comment
     let i = m.index + m[0].length, depth = 0, argStart = i;
     for (; i < t.length; i++) {
       const c = t[i];
@@ -150,7 +151,7 @@ export function spreadSites(t) {
 ok(spreadSites("const hi = Math.max(...rows.map((r) => r.ts));").length === 1 && spreadSites("out.push(...more);").length === 1
   && spreadSites("Math.min(0, ...xs)").length === 1 && spreadSites("String.fromCharCode(...bytes)").length === 1,
   "control: a spread into each listed call is read, first argument or later");
-ok(spreadSites("// lowest ts was taken with Math.min(...spread)\nconst y = 1;").length === 0 && spreadSites("const lo = minOf(xs);").length === 0,
+ok(spreadSites("// lowest ts was taken with Math.min(...spread)\nconst y = 1;").length === 0 && spreadSites("/** target.push(...list) without spreading */\nconst z = 1;").length === 0 && spreadSites("const lo = minOf(xs);").length === 0,
   "control: a comment and a helper call are not read");
 ok(provablySmall("[a, b]") && provablySmall("[DB_FILE, `${DB_FILE}-wal`].map((f) => f.length)") && !provablySmall("[...set]") && !provablySmall("[...set].map((x) => x)") && !provablySmall("rows"),
   "control: an array literal (alone or mapped) is small; a literal holding a spread and a bare list are not");
