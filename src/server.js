@@ -1003,7 +1003,7 @@ import { noteRouteAnswer, noteRoutePurchase } from "./route-conversion.js";
 import { upstreamBudgetStatus, startUpstreamBudgetSync } from "./upstream-budgets.js";
 import { flushUpstreamCallDays, upstreamCallDaysReport } from "./upstream-call-days.js";
 import { flushAnswerUsage } from "./answer-usage.js";
-import { BLOCKING_DOMAINS_PATH, blockingDomainsEnabled, blockingDomainsMiddleware, createBlockingDomainsRoute, flushBlockingDomains, pageUrlOf, requestCallerKey, startBlockingDomainsPrune } from "./blocking-domains.js";
+import { BLOCKING_DOMAINS_PATH, blockingDomainsCounts, blockingDomainsEnabled, blockingDomainsMiddleware, createBlockingDomainsRoute, flushBlockingDomains, pageUrlOf, requestCallerKey, startBlockingDomainsPrune } from "./blocking-domains.js";
 import { flushCreditsOps } from "./credits-ops-counts.js";
 import { hardCapStatus, startHardCapSync } from "./upstream-hard-caps.js";
 import { b2bEnrichEnabled } from "./tools/b2b-enrich-kit.js";
@@ -5463,6 +5463,9 @@ app.get("/api/gateway-status", async (req, res) => {
     ...(full ? { privacyRepresentatives: privacyRepresentativesStatus() } : {}),
     // Form inbox retention (src/form-inbox.js): operator view only; stale
     // while inboxes are stored and no sweep finished in three sweep periods.
+    // The blocking-domains record (src/blocking-domains.js): operator view
+    // only, while it is on; counts, no domain and no digest.
+    ...(full && blockingDomainsEnabled() ? { blockingDomains: (() => { try { return blockingDomainsCounts(); } catch { return { failures: null }; } })() } : {}),
     ...(full ? { formInboxSweep: { status: (() => { try { return formInboxSweepWord(); } catch { return "unknown"; } })() } } : {}),
     sanctionsReport: (() => { try { const status = sanctionsReportWord(sanctionsReportStatus()); return full ? { status, geo: sanctionedRegionsView(), geoBlock: geoBlockProvenance() } : { status }; } catch { return { status: "unknown" }; } })(),
     mppEvmDomainFallback: full ? mppFallbackStatus() : publicFallback(mppFallbackStatus()),

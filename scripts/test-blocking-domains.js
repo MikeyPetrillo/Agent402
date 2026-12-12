@@ -236,7 +236,7 @@ __resetBlockingDomainsForTest();
 
 // ---- the route, on and off, and where it is listed ------------------------------
 async function boot(on) {
-  return bootServer({ env: { FREE_MODE: "true", ...(on ? { BLOCKING_DOMAINS: "on" } : { BLOCKING_DOMAINS: "" }) }, stores: `blocking-domains-${on ? "on" : "off"}` });
+  return bootServer({ env: { FREE_MODE: "true", AGENT402_OPERATOR_TOKEN: "op-test-token-blocking", ...(on ? { BLOCKING_DOMAINS: "on" } : { BLOCKING_DOMAINS: "" }) }, stores: `blocking-domains-${on ? "on" : "off"}` });
 }
 {
   const s = await boot(true);
@@ -258,6 +258,10 @@ async function boot(on) {
     ok(full.includes(`dropped after ${M.BLOCKING_DOMAINS_WINDOW_DAYS} days with no new block`), "on: /llms-full.txt reads the window from BLOCKING_DOMAINS_WINDOW_DAYS");
     const short = await (await fetch(`${s.url}/llms.txt`)).text();
     ok(Buffer.byteLength(short) <= 15000, "on: /llms.txt stays within 15,000 bytes", String(Buffer.byteLength(short)));
+    const opv = await (await fetch(`${s.url}/api/gateway-status`, { headers: { "x-operator-token": "op-test-token-blocking" } })).json();
+    const pub = await (await fetch(`${s.url}/api/gateway-status`)).json();
+    const bd = opv.blockingDomains;
+    ok(bd && ["pending", "dropped", "failures"].every((k) => Number.isInteger(bd[k])) && bd.maxEntries === 5000 && !("blockingDomains" in pub), `on: the operator view carries the record's counts; the public answer does not (${JSON.stringify(bd)})`);
   } finally { await s.stop(); }
 }
 {
@@ -329,6 +333,15 @@ async function boot(on) {
   await new Promise((r) => s2.close(r));
   delete process.env.BLOCKING_DOMAINS;
   __resetBlockingDomainsForTest();
+}
+
+// ---- the entry ceiling: a flush folds the list in one turn ----------------------
+{
+  const m = (v) => M.maxEntries({ BLOCKING_DOMAINS_MAX_ENTRIES: v });
+  eq([m(undefined), m("20000"), m("10001"), m("10000"), m("100"), m("99"), m("x")], [5000, 10000, 10000, 10000, 100, 5000, 5000], "the entry setting: default 5000, held at the 10,000 ceiling, at least 100");
+  const many = Array.from({ length: 12_000 }, (_, i) => ({ domain: `example-cap${i}.com`, reason: "http_403", digest: "a".repeat(16), day: today, window: windowOf(Date.now()) }));
+  const folded = foldNotes(null, many, { cap: M.maxEntries({ BLOCKING_DOMAINS_MAX_ENTRIES: "20000" }) });
+  ok(Object.keys(folded.entries).length === M.MAX_ENTRIES_CEILING, `a 20000 setting folds at most ${M.MAX_ENTRIES_CEILING} entries`);
 }
 
 // ---- the scheduled prune, with no new note ---------------------------------

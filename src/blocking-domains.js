@@ -21,7 +21,8 @@
 // never stored.
 //
 // RETENTION AND SIZE. An entry with no new block for 30 days is dropped. At
-// most BLOCKING_DOMAINS_MAX_ENTRIES (default 5000, at most 20000) entries are
+// most BLOCKING_DOMAINS_MAX_ENTRIES (default 5000, at most MAX_ENTRIES_CEILING,
+// 10000: a flush folds the whole list in one turn, about 45 to 50 ms at 20000) entries are
 // held; past it the entries seen longest ago are evicted, unpublished first. Notes wait in
 // memory (at most PENDING_MAX) and are folded into one state document
 // (src/json-document.js: the state database, else BLOCKING_DOMAINS_FILE)
@@ -65,8 +66,14 @@ const intIn = (v, dflt, lo, hi) => { const n = Number(v); return Number.isIntege
 export const blockingDomainsEnabled = (env = process.env) => String(env.BLOCKING_DOMAINS || "").trim().toLowerCase() === "on";
 /** Separate callers before a domain is published (2 to 20; default 3). */
 export const minCallers = (env = process.env) => intIn(env.BLOCKING_DOMAINS_MIN_CALLERS, 3, 2, 20);
-/** Entries held at most (100 to 20000; default 5000). */
-export const maxEntries = (env = process.env) => intIn(env.BLOCKING_DOMAINS_MAX_ENTRIES, 5000, 100, 20000);
+/** The most entries any setting holds (a flush folds the list in one loop turn). */
+export const MAX_ENTRIES_CEILING = 10_000;
+/** Entries held at most (100 to MAX_ENTRIES_CEILING; default 5000; a larger setting holds the ceiling). */
+export const maxEntries = (env = process.env) => {
+  const n = Number(env.BLOCKING_DOMAINS_MAX_ENTRIES);
+  if (Number.isInteger(n) && n > MAX_ENTRIES_CEILING) return MAX_ENTRIES_CEILING;
+  return intIn(env.BLOCKING_DOMAINS_MAX_ENTRIES, 5000, 100, MAX_ENTRIES_CEILING);
+};
 
 const utcDay = (now) => new Date(now).toISOString().slice(0, 10);
 export const windowOf = (now = Date.now()) => Math.floor(now / WINDOW_MS);
@@ -404,8 +411,10 @@ export function blockingDomainsMiddleware({ defOf, inputUrlOf, isOurs = () => fa
   };
 }
 
-/** Counts for the operator (no domain, no digest). */
-export function blockingDomainsCounts() { return { pending: pending.length, dropped, failures }; }
+/** Counts for the operator (no domain, no digest): notes waiting, notes
+ *  dropped past PENDING_MAX, failed writes and prunes; on the operator view of
+ *  /api/gateway-status as `blockingDomains` while the record is on. */
+export function blockingDomainsCounts() { return { pending: pending.length, dropped, failures, maxEntries: maxEntries() }; }
 
 /** Test seam. */
 export function __resetBlockingDomainsForTest() {
