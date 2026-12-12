@@ -71,6 +71,7 @@ ok(onrampConfig({ CDP_API_KEY_ID: "x", CDP_API_KEY_SECRET: SECRET, [ONRAMP_ENV.p
 }
 
 // --- the route ------------------------------------------------------------------------
+const JSON_H = { "content-type": "application/json" };
 function fakeRes() {
   const r = { statusCode: 200, headers: {}, body: null };
   r.set = (k, v) => { r.headers[k.toLowerCase()] = v; return r; };
@@ -82,22 +83,22 @@ function fakeRes() {
   let mints = 0;
   const logs = [];
   const route = createOnrampSessionRoute({ config: onrampConfig(ON), mint: async () => { mints++; return "tok123456789"; }, log: (m) => logs.push(m) });
-  const good = fakeRes(); await route({ body: { address: ADDR, network: "base" } }, good);
+  const good = fakeRes(); await route({ headers: JSON_H, body: { address: ADDR, network: "base" } }, good);
   ok(good.statusCode === 200 && good.body.onrampUrl.startsWith("https://pay.coinbase.com/buy/select-asset?sessionToken=tok123456789") && good.body.singleUse === true && good.headers["cache-control"] === "no-store", "CONTROL: a base address gets the one-time hosted page link, never cached");
   ok(!JSON.stringify(good.body).includes(ADDR), "the answer does not echo the address");
-  const sol = fakeRes(); await route({ body: { address: SOL, network: "solana" } }, sol);
+  const sol = fakeRes(); await route({ headers: JSON_H, body: { address: SOL, network: "solana" } }, sol);
   ok(sol.statusCode === 200 && /defaultNetwork=solana/.test(sol.body.onrampUrl), "a Solana address on solana is served");
   const before = mints;
   for (const [label, body] of [["a Solana address on base", { address: SOL, network: "base" }], ["an EVM address on solana", { address: ADDR, network: "solana" }], ["an unknown network", { address: ADDR, network: "tempo" }], ["no address", { network: "base" }], ["an object address", { address: { toString: 1 }, network: "base" }], ["an array body", [ADDR]]]) {
-    const r = fakeRes(); await route({ body }, r);
+    const r = fakeRes(); await route({ headers: JSON_H, body }, r);
     ok(r.statusCode === 400, `${label}: 400`);
   }
   ok(mints === before, "no 400 minted anything");
   const limited = createOnrampSessionRoute({ config: onrampConfig(ON), limit: () => ({ limited: true, retryAfterSeconds: 30 }), mint: async () => { mints++; return "x"; } });
-  const r429 = fakeRes(); await limited({ body: { address: ADDR, network: "base" } }, r429);
+  const r429 = fakeRes(); await limited({ headers: JSON_H, body: { address: ADDR, network: "base" } }, r429);
   ok(r429.statusCode === 429 && r429.headers["retry-after"] === "30" && mints === before, "a limited caller: 429 with Retry-After, nothing minted");
   const down = createOnrampSessionRoute({ config: onrampConfig(ON), mint: async ({ address }) => { throw new Error(`upstream said no for ${address}`); }, log: (m) => logs.push(m) });
-  const r503 = fakeRes(); await down({ body: { address: ADDR, network: "base" } }, r503);
+  const r503 = fakeRes(); await down({ headers: JSON_H, body: { address: ADDR, network: "base" } }, r503);
   ok(r503.statusCode === 503 && !JSON.stringify(r503.body).includes(ADDR), "a failed mint: 503 naming no address");
   ok(logs.length === 1 && !logs[0].includes(ADDR) && !logs[0].includes(ADDR.slice(2)), `a failed mint is logged without the address (${logs[0]})`);
 }
@@ -126,6 +127,22 @@ let offSurfaces = null;
   try {
     const r = await fetch(`${srv.url}${ONRAMP_SESSION_PATH}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ address: "nope", network: "base" }) });
     ok(r.status === 400, `on: a bad address is a 400 before anything is minted (${r.status})`);
+    ok(r.headers.get("access-control-allow-origin") === null, `on: the token route sends no Access-Control-Allow-Origin (${r.headers.get("access-control-allow-origin")})`);
+    const pre = await fetch(`${srv.url}${ONRAMP_SESSION_PATH}`, { method: "OPTIONS", headers: { origin: "https://other.example", "access-control-request-method": "POST" } });
+    ok(pre.headers.get("access-control-allow-origin") === null, `on: a browser preflight from another site is not granted (${pre.status})`);
+    // A CORS-simple POST from another site (text/plain, or JSON naming another
+    // origin) is refused before the per-address limit counts it: after four of
+    // them, this address's own JSON call is still judged on its body (400), not 429.
+    const simple = { method: "POST", headers: { origin: "https://other.example", "sec-fetch-site": "cross-site", "content-type": "text/plain;charset=UTF-8" }, body: "{}" };
+    const s1 = await fetch(`${srv.url}${ONRAMP_SESSION_PATH}`, simple);
+    ok(s1.status === 415, `on: a text/plain POST is refused before anything is counted (${s1.status})`);
+    for (let i = 0; i < 3; i++) await fetch(`${srv.url}${ONRAMP_SESSION_PATH}`, simple);
+    const xo = await fetch(`${srv.url}${ONRAMP_SESSION_PATH}`, { method: "POST", headers: { origin: "https://other.example", "content-type": "application/json" }, body: JSON.stringify({ address: "nope", network: "base" }) });
+    ok(xo.status === 403, `on: a JSON POST naming another origin is refused (${xo.status})`);
+    const own = await fetch(`${srv.url}${ONRAMP_SESSION_PATH}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ address: "nope", network: "base" }) });
+    ok(own.status === 400, `CONTROL: after the refused cross-site calls, this address's own call is judged, not rate-limited (${own.status})`);
+    const ctl = await fetch(`${srv.url}/api/pricing`, { headers: { origin: "https://other.example" } });
+    ok(ctl.headers.get("access-control-allow-origin") === "*", "CONTROL: a public read route still answers every origin");
     const on = await read(srv);
     for (const p of Object.keys(on)) ok(on[p] === offSurfaces[p], `${p} reads byte for byte the same on and off`);
   } finally { await srv.stop(); }

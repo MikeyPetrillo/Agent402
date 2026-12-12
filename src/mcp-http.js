@@ -47,6 +47,7 @@ class McpError extends ProtocolError {
 // (initialize and the 2025-era stateless calls after it, 2024-10-07 through
 // 2025-11-25, including one whose envelope key names such a version) is served
 // by a per-request Node transport exactly as before.
+import { browserCrossSite, OWN_ORIGIN_ONLY_ERROR } from "./own-origin-only.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { Server, ProtocolError, ProtocolErrorCode as ErrorCode, createMcpHandler, isLegacyRequest, CLIENT_INFO_META_KEY, PROTOCOL_VERSION_META_KEY, SUPPORTED_PROTOCOL_VERSIONS } from "@modelcontextprotocol/server";
 import { NodeStreamableHTTPServerTransport, toWebRequest } from "@modelcontextprotocol/node";
@@ -956,6 +957,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
   /** The catalog entry a tools/call names: a flagship by any of its
    *  spellings, or catalog.call's slug. The dispatch and the payment-limit
    *  test below both read it, so they cannot disagree on the target. */
+  const OWN_ORIGIN = (() => { try { return new URL(baseUrl).origin; } catch { return ""; } })();
   function callTargetOf(name, args) {
     const namedSlug = namedToolSlugs.get(name) ?? namedToolSlugs.get(String(name).replace(/_/g, "-")) ?? null;
     const isNamed = namedSlug !== null;
@@ -2931,6 +2933,18 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
       // A client that is told when to come back waits; one that is not retries at once.
       res.setHeader("Retry-After", String(reqBudget.retryAfterSeconds));
       return res.status(429).json({ jsonrpc: "2.0", error: { code: -32000, message: reqLimitText(path, reqBudget.retryAfterSeconds, isAccountLimitKey(limitKey)) }, id: req.body?.id ?? null });
+    }
+    // A tool that mints on this server's own key (src/own-origin-only.js) is
+    // called by no page on another site: refused before any payment is read.
+    if (browserCrossSite(req, OWN_ORIGIN)) {
+      for (const m of Array.isArray(req.body) ? req.body : [req.body]) {
+        if (m?.method !== "tools/call") continue;
+        const p = m.params && typeof m.params === "object" ? m.params : {};
+        const args = p.arguments && typeof p.arguments === "object" ? p.arguments : {};
+        if (callTargetOf(resolveListedName(p.name), args).entry?.def?.ownOriginOnly === true) {
+          return res.status(403).json({ jsonrpc: "2.0", error: { code: -32000, message: OWN_ORIGIN_ONLY_ERROR }, id: m?.id ?? null });
+        }
+      }
     }
     // MCP Tasks (io.modelcontextprotocol/tasks). Answered here, ahead of the SDK
     // transport, for two reasons: polling must not consume a transport slot (it

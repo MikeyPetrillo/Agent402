@@ -41,6 +41,14 @@ export const CORS_PREFIXES = ["/api/", "/v1/", "/.well-known/"];
 // that gate is mounted: with it off, /ref gets no cross-origin answer, as any
 // unknown path).
 const EXTRA_CORS_PREFIXES = [];
+// Exact paths denied at boot (own-origin-only tools, src/own-origin-only.js):
+// lower-cased, without a trailing slash.
+const EXTRA_CORS_DENY = new Set();
+/** Deny `path` (and its trailing-slash spelling) any cross-origin answer. */
+export function denyCorsPath(path) {
+  const p = String(path || "").toLowerCase().replace(/\/$/, "");
+  if (p.startsWith("/")) EXTRA_CORS_DENY.add(p);
+}
 /** Give `prefix` (for example "/ref/") the API routes' cross-origin answer from now on. */
 export function allowCorsPrefix(prefix) {
   const p = String(prefix || "").toLowerCase();
@@ -59,7 +67,12 @@ export const CORS_EXACT = new Set(["/openapi.json", "/llms.txt", "/api", "/v1", 
  * credential-gated, so exposing them buys nothing and widens the blast radius
  * of a leaked token to "any page the operator visits".
  */
-export const CORS_DENY_PREFIXES = ["/__operator", "/api/status/probe", "/api/route/external-debug"];
+// `/api/onramp-session` and `/api/onramp-link` each mint an Onramp session on
+// this server's key: the provider forbids a token-minting endpoint that
+// answers every origin, so no page on another site may read either from a
+// browser (a server, an agent and the MCP client read them directly, with no
+// CORS involved).
+export const CORS_DENY_PREFIXES = ["/__operator", "/api/status/probe", "/api/route/external-debug", "/api/onramp-session", "/api/onramp-link"];
 
 /**
  * Response headers a cross-origin caller may READ. The payment four are the
@@ -147,6 +160,7 @@ export function corsAllowsPath(path) {
   // gated and this server sets no ambient-authority cookie outside
   // /__operator), but the deny list is supposed to mean what it says.
   const p = String(path || "").toLowerCase();
+  if (EXTRA_CORS_DENY.has(p.length > 1 && p.endsWith("/") ? p.slice(0, -1) : p)) return false;
   for (const deny of CORS_DENY_PREFIXES) if (p === deny || p.startsWith(`${deny}/`) || p.startsWith(deny)) return false;
   if (CORS_EXACT.has(p)) return true;
   return CORS_PREFIXES.some((prefix) => p.startsWith(prefix)) || EXTRA_CORS_PREFIXES.some((prefix) => p.startsWith(prefix));

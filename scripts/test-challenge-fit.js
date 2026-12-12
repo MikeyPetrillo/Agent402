@@ -136,7 +136,8 @@ try {
   check(endpoints.length >= 400, `the catalog lists ${endpoints.length} endpoints`);
 
   const rows = new Map();
-  let exposeWrong = [], exposeLacksPayment = [], withAsync = 0, asyncExposed = 0, inkMissing = [], sampled = null;
+  const OWN_ORIGIN_ONLY_SLUGS = ["onramp-link", "skill-wallet-readiness"];
+  let corsDenied = [], exposeWrong = [], exposeLacksPayment = [], withAsync = 0, asyncExposed = 0, inkMissing = [], sampled = null;
   const queue = [...endpoints];
   const worker = async () => {
     while (queue.length) {
@@ -147,9 +148,17 @@ try {
       if (r.statusCode !== 402 || !r.headers["payment-required"]) continue;
       rows.set(e.slug, headerBytes(r));
       const listed = exposeOf(r);
-      const present = CORS_EXPOSE_HEADERS.filter((h) => r.headers[h.toLowerCase()] !== undefined);
-      if (listed.join(",") !== present.join(",")) exposeWrong.push(`${e.slug}: [${listed.join(",")}] vs present [${present.join(",")}]`);
-      if (!listed.includes("PAYMENT-REQUIRED") || (r.headers["www-authenticate"] !== undefined && !listed.includes("WWW-Authenticate"))) exposeLacksPayment.push(e.slug);
+      // An own-origin-only route (src/own-origin-only.js) answers no other
+      // origin, so its 402 carries no CORS headers at all; which routes those
+      // are is a named list checked below, so no other route can drop them.
+      if (r.headers["access-control-allow-origin"] === undefined) {
+        corsDenied.push(e.slug);
+        if (listed.length) exposeWrong.push(`${e.slug}: exposes [${listed.join(",")}] with no cross-origin answer`);
+      } else {
+        const present = CORS_EXPOSE_HEADERS.filter((h) => r.headers[h.toLowerCase()] !== undefined);
+        if (listed.join(",") !== present.join(",")) exposeWrong.push(`${e.slug}: [${listed.join(",")}] vs present [${present.join(",")}]`);
+        if (!listed.includes("PAYMENT-REQUIRED") || (r.headers["www-authenticate"] !== undefined && !listed.includes("WWW-Authenticate"))) exposeLacksPayment.push(e.slug);
+      }
       if (r.headers["x-async-recommended"] !== undefined) { withAsync++; if (listed.includes("X-Async-Recommended")) asyncExposed++; }
       const pr = JSON.parse(Buffer.from(r.headers["payment-required"], "base64").toString("utf8"));
       if (!(pr.accepts || []).some((a) => a.network === INK) && !e.identityBound) inkMissing.push(e.slug);
@@ -157,6 +166,7 @@ try {
     }
   };
   await Promise.all(Array.from({ length: 8 }, worker));
+  check(corsDenied.sort().join(",") === OWN_ORIGIN_ONLY_SLUGS.join(","), `the 402s with no cross-origin answer are exactly the own-origin-only routes (${corsDenied.join(",") || "none"})`);
   check(rows.size >= 400, `${rows.size} routes answered a 402 with PAYMENT-REQUIRED`);
   check(inkMissing.length < rows.size * 0.1, `Ink is in the offer (missing on ${inkMissing.length} of ${rows.size}${inkMissing.length ? `: ${inkMissing.slice(0, 3).join(", ")}` : ""})`);
 

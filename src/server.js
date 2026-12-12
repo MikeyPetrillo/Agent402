@@ -635,6 +635,7 @@ import { configureWalletSignIn, mountWalletSignIn, resolveRouteIdentity, memoryS
 import { initPostHog, capturePostHogWrongMethod, capturePostHogToolError, capturePostHogToolCall, telemetryKeyOf, capturePostHogDiscovery, capturePostHogPaywall, capturePostHogPowChallenge, capturePostHogSettlement, capturePostHogChargedFailure, capturePostHogSettleFailed, capturePostHogToolGone, toolGoneSourceOf, capturePostHogHumanFunnel, capturePostHogCardFunnel, capturePostHogPayerCheck, setKnownCreditPacks, shutdownPostHog, posthogEnabled } from "./posthog.js";
 import { createPayeeScreenRoute, PAYEE_SCREEN_PATH } from "./payee-screen.js";
 import { createOnrampSessionRoute, onrampConfig, ONRAMP_SESSION_PATH } from "./onramp-session.js";
+import { ownOriginOnlyPaths, ownOriginOnlyKey, ownOriginOnlyRequestRefusal } from "./own-origin-only.js";
 import { notePayerCheck } from "./payer-checks.js";
 import { analyticsPage } from "./analytics-page.js";
 import { operatorPage, operatorLoginPage } from "./operator.js";
@@ -1034,7 +1035,7 @@ import { startRailwayFlags } from "./feature-flags-railway.js";
 import { priceWebhooks, startPriceWebhooks, signingKeyOf as priceWebhookSigningKey, UNSUBSCRIBE_PATH as PRICE_WEBHOOK_UNSUBSCRIBE_PATH } from "./price-webhooks.js";
 import { CHAIN_RPC_TOOLS } from "./tools/chain-rpc-kit.js";
 import { chainNamespaceMiddleware, chainNamespaceMap, chainVerbAliasesByRoute } from "./chain-namespace.js";
-import { corsMiddleware, allowCorsPrefix } from "./cors.js";
+import { corsMiddleware, allowCorsPrefix, denyCorsPath } from "./cors.js";
 import { WELL_KNOWN_SEARCH_PATH, wellKnownSearchBodyGate, wellKnownSearchHandler } from "./well-known-search.js";
 import { MODERATE_TOOLS } from "./tools/moderate-kit.js";
 import { CDP_TOOLS } from "./tools/cdp-kit.js";
@@ -4522,7 +4523,24 @@ app.all(/^\/e\/(.*)$/, express.raw({ type: () => true, limit: "2mb", inflate: fa
 // canonical-host redirect, before compression, the body parsers, every rate
 // limiter and every payment gate - so a browser preflight is answered without
 // spending a limiter token or being asked to pay. See src/cors.js.
+// Own-origin-only tools (src/own-origin-only.js): their routes and /ref
+// copies get no cross-origin answer, and a browser call from a page on
+// another site is refused here, before any limiter or payment gate.
+const OWN_ORIGIN_ONLY_PATHS = ownOriginOnlyPaths(CATALOG);
+for (const p of OWN_ORIGIN_ONLY_PATHS) denyCorsPath(p);
 app.use(corsMiddleware());
+app.use((req, res, next) => {
+  if (!OWN_ORIGIN_ONLY_PATHS.has(ownOriginOnlyKey(req.path))) return next();
+  // On a free-mode server (no payment gate before the handler), a JSON POST
+  // only: no GET, HEAD or text body (a redirect a URL-reading tool follows, a
+  // form, a beacon) can reach a minting handler. With payments on, such a
+  // request meets the route's own 402 and runs nothing, so a probe that sends
+  // no body still reads the price.
+  const refused = ownOriginOnlyRequestRefusal(req, new URL(BASE_URL).origin, { requireJsonPost: FREE_MODE });
+  if (!refused) return next();
+  if (refused.status === 405) res.set("Allow", "POST");
+  return res.status(refused.status).set("Cache-Control", "no-store").json({ error: refused.error });
+});
 // Every HTML page names /llms.txt in its head and a Link header (src/llms-link.js),
 // except the AWS Marketplace listing's own answers while that gate is mounted:
 // nothing under /aws points a buyer past the listing.
@@ -9393,7 +9411,7 @@ if (blockingDomainsEnabled()) {
 const ONRAMP_CONFIG = onrampConfig();
 if (ONRAMP_CONFIG) {
   const onrampLimiter = createRateLimiter("onramp-session", { perMin: 3, perHour: 20 });
-  app.post(ONRAMP_SESSION_PATH, createOnrampSessionRoute({ config: ONRAMP_CONFIG, limit: (req) => onrampLimiter.check(clientIp(req)), log: (m) => console.warn(m) }));
+  app.post(ONRAMP_SESSION_PATH, createOnrampSessionRoute({ config: ONRAMP_CONFIG, ownOrigin: new URL(BASE_URL).origin, limit: (req) => onrampLimiter.check(clientIp(req)), log: (m) => console.warn(m) }));
 }
 app.get("/api/reputation", (req, res) => {
   notePayerCheck(req, "reputation", capturePostHogPayerCheck);
