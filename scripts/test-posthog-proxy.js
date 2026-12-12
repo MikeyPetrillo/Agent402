@@ -72,6 +72,15 @@ const ok = (c, m) => { c ? pass++ : fail++; console.log(`${c ? "ok" : "FAIL"} - 
   ok(lines.length === 1, "...once per path, and never for a caller that is not a same-origin page");
   for (let i = 0; i < 100; i++) noteRefusedPosthogPath(`p${i}`, "same-origin", (l) => lines.push(l));
   ok(lines.length <= 32, `the log is bounded per process (${lines.length} lines)`);
+  // A full set starts again the next day: made-up paths never silence a real one for good.
+  {
+    _resetRefusedPosthogPathsForTest();
+    const t0 = 1_000_000_000_000, day = [];
+    for (let i = 0; i < 40; i++) noteRefusedPosthogPath(`fill${i}`, "same-origin", (l) => day.push(l), t0);
+    const sameDay = noteRefusedPosthogPath("i/v10/real", "same-origin", (l) => day.push(l), t0 + 3_600_000);
+    const nextDay = noteRefusedPosthogPath("i/v10/real", "same-origin", (l) => day.push(l), t0 + 86_400_000);
+    ok(day.length === 33 && sameDay === null && typeof nextDay === "string" && nextDay.includes("/e/i/v10/real"), `a full refused-path set holds for the day and frees the next (${day.length} lines)`);
+  }
   _resetRefusedPosthogPathsForTest();
   const ctl = noteRefusedPosthogPath("x\ny\u001b[2J", "same-origin", () => {});
   ok(typeof ctl === "string" && !/[\x00-\x1f]/.test(ctl), "a logged path carries no control characters");
