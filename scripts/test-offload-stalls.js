@@ -189,16 +189,18 @@ const digest = (r) => createHash("sha256").update(JSON.stringify([r.total, r.mat
     //            plus a fixed allowance, so a fixture that grows moves the
     //            bound with it while a structure holding more per row fails.
     // Measured 2026-12-12: import 107 MB; the fixture 392 MB for 112,860
-    // tools (3.56 KB a tool). The kept-answer stores' key lists of 2.28.0
-    // (removed: src/x402-index.js keptAnswers) were allocated at import and
-    // read 120 MB there; a planted 150 bytes a tool reads 425 MB of fixture.
+    // tools (3.56 KB a tool), then 370 MB (3.36 KB a tool) once the route
+    // index's postings were packed into row ids (PostingList). The
+    // kept-answer stores' key lists of 2.28.0 (removed: src/x402-index.js
+    // keptAnswers) were allocated at import and read 119 MB there; a planted
+    // 150 bytes a tool reads 403 MB of fixture, and the unpacked postings 392.
     await x._internSettledForTests(); await x.servePrewarmIdle();
     gc(); gc();
     const heapMb = process.memoryUsage().heapUsed / 1048576;
     const { tools } = x.indexMemoryFigures();
     const importMb = heapAfterImportMb - heapBeforeFixtureMb, fixtureMb = heapMb - heapAfterImportMb;
     const IMPORT_MB = Number(process.env.OFFLOAD_IMPORT_MB || 115);
-    const PER_TOOL_KB = Number(process.env.OFFLOAD_PER_TOOL_KB || 3.55), ALLOWANCE_MB = 12;
+    const PER_TOOL_KB = Number(process.env.OFFLOAD_PER_TOOL_KB || 3.35), ALLOWANCE_MB = 12;
     const boundMb = (tools * PER_TOOL_KB) / 1024 + ALLOWANCE_MB;
     ok(importMb < IMPORT_MB, `importing the index adds ${importMb.toFixed(0)} MB (its modules and import-time state), under ${IMPORT_MB} MB`);
     ok(tools > 100_000 && fixtureMb < boundMb, `the production-sized index, router and directory, settled after the warm start, add ${fixtureMb.toFixed(0)} MB over the imported module (${heapMb.toFixed(0)} MB in all), under ${boundMb.toFixed(0)} MB: ${PER_TOOL_KB} KB a tool for ${tools} tools plus ${ALLOWANCE_MB} MB`);

@@ -14379,10 +14379,70 @@ export function wholeTokenMatcher(term) {
 // lets a move be refused for a row a compaction may have removed anywhere: such
 // a row is posted again as a copy of its own, never twice as one object.
 // ---------------------------------------------------------------------------
+// PACKED POSTINGS. A token's posting list holds row ids (a Uint32Array), not
+// references: four bytes a posting instead of eight, and no array of objects
+// for the collector to trace (2.4 million postings on the production-sized
+// fixture). A row's id lives on its home record (`home.id`) and the row table
+// of the postings generation maps it back (`table[id]`). A list keeps the
+// table it was built against, so a query that holds a list across a reset
+// still reads the rows that list meant.
+// Ids are reused: a compaction frees the ids of the rows it removed, and a
+// freed id is handed out again only once every query that started before the
+// free has ended (a query reading an older list would otherwise read the new
+// row in the old one's place), or ROW_ID_REUSE_MAX_MS after it.
+const ROW_ID_REUSE_MAX_MS = 60_000;
+class PostingList {
+  constructor(table, ids = null, length = 0) { this.table = table; this.ids = ids || new Uint32Array(4); this.length = length; }
+  push(id) {
+    if (this.length === this.ids.length) {
+      // Grows by a quarter (at least 4), so a list holds at most a quarter
+      // more than its rows; a compaction writes each list it rewrites exact.
+      const next = new Uint32Array(this.ids.length + Math.max(4, this.ids.length >> 2));
+      next.set(this.ids);
+      this.ids = next;
+    }
+    this.ids[this.length++] = id;
+  }
+  /** The row at position i. */
+  at(i) { return this.table[this.ids[i]]; }
+  *[Symbol.iterator]() { for (let i = 0; i < this.length; i++) yield this.table[this.ids[i]]; }
+}
+const rowIds = {
+  table: [], // id -> row, for the current postings generation
+  free: [], // ids ready for reuse
+  held: [], // { ids, after, at }: freed ids waiting for the queries started before them
+  queriesStarted: 0,
+  active: new Map(), // query token -> { n: its start number, at }
+};
+function rowIdAlloc(t) {
+  rowIdsRelease();
+  const id = rowIds.free.length ? rowIds.free.pop() : rowIds.table.length;
+  rowIds.table[id] = t;
+  return id;
+}
+function rowIdsRelease(now = Date.now()) {
+  if (!rowIds.held.length) return;
+  let oldest = Infinity;
+  for (const [token, q] of rowIds.active) {
+    // A query driver that stopped calling its steps never ran their finally:
+    // past the reuse bound it no longer holds anything back.
+    if (now - q.at >= ROW_ID_REUSE_MAX_MS) { rowIds.active.delete(token); continue; }
+    if (q.n < oldest) oldest = q.n;
+  }
+  while (rowIds.held.length) {
+    const h = rowIds.held[0];
+    if (oldest <= h.after && now - h.at < ROW_ID_REUSE_MAX_MS) break;
+    rowIds.held.shift();
+    for (const id of h.ids) { rowIds.table[id] = undefined; rowIds.free.push(id); }
+  }
+}
+function rowIdsReset() { rowIds.table = []; rowIds.free = []; rowIds.held = []; }
+/** Test hook: the row id table's figures. */
+export function _rowIdStatsForTest() { return { table: rowIds.table.length, free: rowIds.free.length, held: rowIds.held.reduce((a, h) => a + h.ids.length, 0), active: rowIds.active.size }; }
 const ROUTE_INDEX_REBUILD_STALE_SHARE = 0.15;
 const ROUTE_INDEX_TERM_CACHE_MAX = 4096;
 const routeIdx = {
-  postings: new Map(), // token -> tool[] (decorated remote pool objects)
+  postings: new Map(), // token -> PostingList of row ids (decorated remote pool objects, through rowIds.table)
   indexed: new WeakSet(), // entries whose pool is in `postings`
   indexedTools: 0, // rows counted under an entry in rowsOf (live and stale)
   staleTools: 0, // of those, rows counted under a replaced or deleted entry
@@ -14473,6 +14533,7 @@ function routeIndexScheduleDrain() {
 }
 function routeIndexReset() {
   routeIdx.postings = new Map();
+  rowIdsReset();
   routeIdx.indexed = new WeakSet();
   routeIdx.indexedTools = 0;
   routeIdx.staleTools = 0;
@@ -14542,15 +14603,17 @@ function routeIndexAddEntry(origin, v, from = 0, until = Infinity) {
       t = pool[pos] = copy;
       routeIdx.rowsCopied++;
     }
-    if (!setHidden(t, TOOL_HOME, { origin, v, pos, gen })) continue;
+    if (!setHidden(t, TOOL_HOME, { origin, v, pos, gen, id: -1 })) continue;
+    const rowId = (t[TOOL_HOME].id = rowIdAlloc(t));
     // Tokens of the haystack (name, description, category, tags) plus those
     // of every scored name (slug, aliases, name-as-slug), deduplicated per
     // tool so one tool sits once in each posting.
     const seen = new Set(splitTokens(st.hay));
     for (const toks of st.nameToks) for (const tok of toks) seen.add(tok);
     for (const tok of seen) {
-      const list = postings.get(tok);
-      if (list) list.push(t); else postings.set(tok, [t]);
+      let list = postings.get(tok);
+      if (!list) postings.set(tok, (list = new PostingList(rowIds.table)));
+      list.push(rowId);
     }
     routeIdx.rowsPosted++;
   }
@@ -14595,7 +14658,7 @@ function routeIndexStartShadow() {
     if (isBrokenEntry(v) || (cache.get(rec.origin) !== v && !routeIndexAwaiting(rec.origin))) drop.add(v);
   }
   for (const v of drop) routeIdx.unmovable.add(v);
-  const shadow = { drop, tokens: [...routeIdx.postings.keys()], i: 0, cur: null };
+  const shadow = { drop, tokens: [...routeIdx.postings.keys()], i: 0, cur: null, freed: new Set(), table: rowIds.table };
   routeIdx.shadow = shadow;
   // Each slice runs contained: a throw abandons the pass (the lists it
   // rewrote stay rewritten, the entries it was removing stay unmovable and the
@@ -14618,13 +14681,14 @@ function routeIndexStartShadow() {
         // A long list runs across slices; the drain may append to it between
         // them (live rows), and those are read too.
         for (; c.j < c.list.length; c.j++) {
-          const t = c.list[c.j];
-          if (drop.has(t[TOOL_HOME]?.v)) { if (!c.out) c.out = c.list.slice(0, c.j); }
-          else if (c.out) c.out.push(t);
+          const id = c.list.ids[c.j], t = c.list.table[id];
+          if (drop.has(t[TOOL_HOME]?.v)) { if (!c.out) c.out = Array.from(c.list.ids.subarray(0, c.j)); shadow.freed.add(id); }
+          else if (c.out) c.out.push(id);
           if ((++checks & 4095) === 0 && performance.now() >= until) { c.j++; break; }
         }
         if (c.j < c.list.length) break; // out of time inside this list
-        if (c.out && postings.get(c.tok) === c.list) { if (c.out.length) postings.set(c.tok, c.out); else postings.delete(c.tok); }
+        // The kept ids, written exactly to their count.
+        if (c.out && postings.get(c.tok) === c.list) { if (c.out.length) postings.set(c.tok, new PostingList(c.list.table, Uint32Array.from(c.out), c.out.length)); else postings.delete(c.tok); }
         shadow.cur = null; shadow.i++;
         if (performance.now() >= until) break;
       }
@@ -14644,6 +14708,9 @@ function routeIndexStartShadow() {
         if (rec) { routeIdx.indexedTools -= rec.n; if (rec.dead) routeIdx.staleTools -= rec.n; routeIdx.rowsOf.delete(v); }
         routeIdx.unmovable.delete(v);
       }
+      // The removed rows' ids, held until every query that started before now
+      // has ended (a reset since the pass began made a new table: nothing to free).
+      if (shadow.freed.size && shadow.table === rowIds.table) rowIds.held.push({ ids: [...shadow.freed], after: rowIds.queriesStarted, at: Date.now() });
     } catch (e) {
       if (routeIdx.shadow === shadow) routeIdx.shadow = null;
       throw e;
@@ -14742,7 +14809,8 @@ export function _routeIndexStatsForTest() {
 export function _routeIndexAuditForTest() {
   let refs = 0, duplicates = 0, staleRefs = 0, homeless = 0, missing = 0, liveRows = 0;
   const member = new Map();
-  for (const [tok, list] of routeIdx.postings) {
+  for (const [tok, posting] of routeIdx.postings) {
+    const list = [...posting];
     const set = new Set(list);
     duplicates += list.length - set.size;
     refs += list.length;
@@ -14987,7 +15055,14 @@ function rowNamedForGap(gap, t) {
   return v;
 }
 
-function* routeQuerySteps({ query, top, include, networkFilter, strictNetwork = false, baseUrl, catalog, prices, network, toolCount, walletName, scoredMemo = null, drainBacklog = true }) {
+// Every query is counted while it runs, so a freed row id is not handed out
+// again under a list it may still be reading (rowIdsRelease).
+function* routeQuerySteps(args) {
+  const token = {};
+  rowIds.active.set(token, { n: ++rowIds.queriesStarted, at: Date.now() });
+  try { return yield* routeQueryStepsRun(args); } finally { rowIds.active.delete(token); }
+}
+function* routeQueryStepsRun({ query, top, include, networkFilter, strictNetwork = false, baseUrl, catalog, prices, network, toolCount, walletName, scoredMemo = null, drainBacklog = true }) {
   if (routeQueryFaultForTest) { const e = routeQueryFaultForTest; routeQueryFaultForTest = null; throw e; }
   const q = String(query || "").slice(0, 500);
   // Unicode-aware (src/query-terms.js): a CJK query used to tokenize to
@@ -15208,7 +15283,7 @@ function* routeQuerySteps({ query, top, include, networkFilter, strictNetwork = 
         const n = list.length;
         for (let i = 0; i < n; i++) {
           if ((++visited & ROUTE_COLLECT_YIELD_MASK) === 0) yield;
-          const t = list[i];
+          const t = list.at(i);
           const home = t[TOOL_HOME];
           if (!home || seen.has(t)) continue;
           seen.add(t);
@@ -16431,7 +16506,7 @@ registerMemoryStore("x402-index.routeIndex", null, {
     const sample = [];
     for (const list of routeIdx.postings.values()) {
       refs += list.length;
-      if (sample.length < 48 && list.length) sample.push(list[(refs * 7) % list.length]);
+      if (sample.length < 48 && list.length) sample.push(list.at((refs * 7) % list.length));
     }
     const perTool = sample.length ? sample.reduce((s, t) => s + approxBytes(t), 0) / sample.length : 0;
     const bytes = refs * 8 + routeIdx.postings.size * 64 + routeIdx.indexedTools * perTool;

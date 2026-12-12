@@ -172,6 +172,13 @@ Loaded when an index, discovery, router or buyer file is read.
   cache no longer holds is dropped. Values are unchanged, so every reader, answer and persisted line is
   the same (`scripts/test-index-row-intern.js`); a large warm start holds
   about a fifth less index heap. `INDEX_ROW_INTERN=off` stores rows as parsed.
+- **Packed postings:** a route index token's posting list is a `PostingList` of row ids in a `Uint32Array`
+  (`src/x402-index.js`), mapped back through the postings generation's row table (`rowIds.table`; a row's id is
+  on its home record, and a list keeps the table it was built against). A compaction writes each list it
+  rewrites exact and frees the removed rows' ids; a freed id is reused only once every query that started
+  before the free has ended (`rowIds.active`, counted in `routeQuerySteps`), or 60 s after it. Answers are
+  the reference lists' over a 1,788-answer corpus (`scripts/test-route-index-packed.js`,
+  `scripts/data/route-index-golden.json`); a new reader of a list reads `list.at(i)`, never `list[i]`.
 - **Background passes share one turn:** the row text sharing, the route index drain and its compaction,
   and the store-time serve prewarm take their slices from `bgSliceUntil` (`src/x402-index.js`): the first
   slice in an event-loop turn opens `BG_TURN_MS` (8) for every slice in that turn, and a later slice still
