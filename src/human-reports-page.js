@@ -95,6 +95,14 @@ export const REPORTS_CSS = `
   .dl-csv>span{white-space:nowrap}
   @media (max-width:600px){.report h1{font-size:var(--fs-2xl)}.dl-csv{display:inline-flex;flex-direction:column;align-items:flex-start;text-align:left}.report{padding:22px 18px}.report ol,.report ul{padding-left:22px}}
   .keep-hint{color:var(--muted);font-size:var(--fs-sm);margin-top:8px;line-height:1.5}
+  /* The detail page head (DESIGN.md page templates: crumb, h1, meta, lede): a sample or shared report page and the purchase confirmations. */
+  .page-head{margin:0}
+  .page-head h1{font-family:var(--font-body);font-weight:800;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.02em;margin:0;color:var(--ink);text-wrap:balance}
+  .page-head .rpt-meta{margin-top:12px}
+  .page-head .lede{font-size:var(--fs-base);margin-top:12px}
+  @media (max-width:600px){.page-head h1{font-size:var(--fs-2xl)}}
+  /* The document's own title prints in its letterhead; on a page with a page head it is shown only on paper. */
+  .rpt-title-print{display:none}
   .keep-hint ul{margin:6px 0 0;padding-left:18px}
   .rpt-head{border-bottom:1px solid var(--ink);padding-bottom:18px;margin-bottom:26px}
   .rpt-brand{display:flex;align-items:baseline;gap:9px;font-family:var(--font-mono);margin-bottom:14px}
@@ -121,6 +129,8 @@ export const REPORTS_CSS = `
     .rpt-head{border-bottom-color:#111315;margin-bottom:22px}
     .rpt-brand .n{color:#111315}.rpt-brand .s,.rpt-meta{color:#626970}
     .rpt-title,.report h1,.report h2,.report h3{color:#111315}
+    .rpt-title-print{display:block}
+    .page-head{display:none}
     .report p,.report ol,.report ul,.report .rpt-note{color:#3A3F45}
     .cite{color:#0F5E43}
     .report a{color:#0F5E43;text-decoration:none}
