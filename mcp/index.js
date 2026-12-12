@@ -49,7 +49,7 @@ import { readFileSync } from "node:fs";
 import { format } from "node:util";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { quoteOf, guardSigning, signedExpirySeconds, MAX_VALIDITY_SECONDS, knownAsset } from "./known-assets.js";
-import { sessionMode as sessionModeOf } from "./mpp-session-pay.js";
+import { sessionMode as sessionModeOf, otherServersHeld } from "./mpp-session-pay.js";
 import { exactBeforeUpto, unpayableSchemes, uptoClientOf, DEFAULT_BASE_RPC_URL, permit2ApprovalMissing, signedSchemes, ownUptoUsd, receiptKeysLoader, OWN_RECEIPT_HEADER } from "./x402-schemes.js";
 import { parseNetworkPrefs, withNetworkPreference, distrustFetch } from "./networks.js";
 import { fetchDiscovery, discoveryFailure, getDiscoveryJson } from "./discovery.js";
@@ -397,6 +397,15 @@ function signedValidUntilMs(paymentPayload, nowMs = Date.now()) {
 const pendingSpend = new Set();
 const signCtx = new AsyncLocalStorage();
 const pendingUsd = (except = null) => { let t = 0; for (const e of pendingSpend) if (e !== except) t += e.usd; return t; };
+// The EVM wallet's address, read once at start: the sessions file's rows a
+// stopped server left for this wallet count against the daily caps below
+// until a server takes them over (./mpp-session-pay.js otherServersHeld).
+let SESSION_PAYER = null;
+if (AGENT_KEY) import("viem/accounts").then(({ privateKeyToAccount }) => { try { SESSION_PAYER = evmAccount(privateKeyToAccount).address; } catch { SESSION_PAYER = null; } }).catch(() => {});
+/** What other servers on this computer hold in open session channels (their
+ *  own host's included): held against the daily and monthly caps, which they
+ *  share through the ledger file; the session budget is this process's own. */
+const otherServersHeldUsd = () => { let t = 0; try { for (const h of otherServersHeld({ dir: KEY_DIR, includeOwn: true, payer: () => SESSION_PAYER })) t += h.usd; } catch { t = 0; } return t; };
 /** The most the payment being signed may ask for: the per-call cap and what is
  *  left of the session budget after every other call in flight. */
 function signAllowance() {
@@ -404,13 +413,15 @@ function signAllowance() {
   // Rounded to a billionth of a dollar, so float residue (0.03 - 0.02 reads
   // 0.00999...) never refuses a payment the budget holds exactly.
   const left = (v) => (Number.isFinite(v) ? Number(v.toFixed(9)) : v);
-  return Math.max(0, Math.min(MAX_PER_CALL, left(BUDGET - spentUsd - others), left(ledgerLeft() - others)));
+  const dayLeft = ledgerLeft();
+  const shared = Number.isFinite(dayLeft) ? otherServersHeldUsd() : 0;
+  return Math.max(0, Math.min(MAX_PER_CALL, left(BUDGET - spentUsd - others), left(dayLeft - others - shared)));
 }
 
 // Outside sellers: pay.fetch (./pay-any.js) pays any x402 seller from this
 // computer's own wallet, under its own caps (./outside-caps.js). Agent402's
 // own services keep the caps above and are never held to the outside ones.
-const OUTSIDE_CAPS = outsideCapsFromEnv({ dir: KEY_DIR, warn: (m) => console.error(`[agent402-mcp] ${m}`) });
+const OUTSIDE_CAPS = outsideCapsFromEnv({ dir: KEY_DIR, warn: (m) => console.error(`[agent402-mcp] ${m}`), payer: () => SESSION_PAYER });
 // The own host's published receipt keys, read only when that host is the
 // default one or on this computer (./x402-schemes.js receiptKeysLoader).
 const OWN_RECEIPT_KEYS = receiptKeysLoader({ base: BASE, fetchImpl: ownFetch });

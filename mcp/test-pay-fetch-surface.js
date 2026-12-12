@@ -63,6 +63,17 @@ try {
     ok(otherServersHeld({ dir }).length === 0 && Math.abs(caps.leftFor(seller) - 2) < 1e-9, `control: ${label} is not counted (left ${caps.leftFor(seller)})`);
   }
   {
+    // A stopped server's row for this wallet stays held until a server takes
+    // it over; another wallet's is not this wallet's money (control).
+    const WALLET = "0x" + "12".repeat(20);
+    const dir = withRows([row({ pid: 2 ** 31 - 2, payer: WALLET.toUpperCase().replace("0X", "0x") })]);
+    ok(otherServersHeld({ dir, payer: WALLET }).length === 1, "a stopped server's row naming this wallet is counted");
+    ok(Math.abs(outsideCapsFromEnv({ env, dir, payer: () => WALLET }).leftFor(seller) - 0.5) < 1e-9, "and the outside caps hold it");
+    ok(otherServersHeld({ dir, payer: "0x" + "34".repeat(20) }).length === 0, "control: another wallet's stopped row is not counted");
+    const own = withRows([row({ own: true })]);
+    ok(otherServersHeld({ dir: own }).length === 0 && otherServersHeld({ dir: own, includeOwn: true }).length === 1, "a live server's own-host channel counts only where asked (the daily cap), never against the outside caps");
+  }
+  {
     const dir = tmp();
     ok(otherServersHeld({ dir }).length === 0 && Math.abs(outsideCapsFromEnv({ env, dir }).leftFor(seller) - 2) < 1e-9, "control: no sessions file, nothing held");
     writeFileSync(join(dir, SESSIONS_FILE), "{ not json");

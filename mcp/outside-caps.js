@@ -18,7 +18,8 @@
 // `outside`, so a restart or a second server on the machine reads the same
 // figures; calls in flight hold their amount in this process until they end,
 // and the session deposits another live server on this computer holds in an
-// open channel (its rows in sessions.json) are counted here too.
+// open channel (its rows in sessions.json), and those a stopped server left
+// for this wallet until a server takes them over, are counted here too.
 // A payment whose outcome is unknown is counted as spent (the safe direction).
 import { readFileSync, writeFileSync, renameSync, chmodSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -226,6 +227,6 @@ export class OutsideCaps {
 }
 
 /** The caps for this process's environment, kept in the config folder's spend.json. */
-export function outsideCapsFromEnv({ env = process.env, dir, warn = () => {} } = {}) {
-  return new OutsideCaps({ file: join(dir, "spend.json"), env, warn, externalHolds: () => otherServersHeld({ dir }) });
+export function outsideCapsFromEnv({ env = process.env, dir, warn = () => {}, payer = null } = {}) {
+  return new OutsideCaps({ file: join(dir, "spend.json"), env, warn, externalHolds: () => otherServersHeld({ dir, payer }) });
 }

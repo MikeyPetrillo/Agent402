@@ -685,17 +685,21 @@ export function createPayAny(d) {
   // amount is held again against the caps before anything else, then each is
   // closed (or its close confirmed on chain). A payment waits for both
   // (payFetch); a close that is not confirmed keeps its hold and is read again
-  // on a timer, and on the next start while the row stays.
+  // on a timer, and on the next start while the row stays. A server on this
+  // computer that stops while this one runs leaves rows too: the next payment
+  // here takes them over the same way (adoptOrphans), so a deposit in an open
+  // channel is never let go by a stop, whichever server stops.
   let holdsRestored = null, recovered = null;
-  function recoverSessions() {
-    if (recovered) return recovered;
+  /** One pass: take over the rows `adopt` returns, hold each one's amount
+   *  again, then close each. { holdsRestored, done } (two promises). */
+  function recoveryPass(adopt) {
     let restoredOk;
-    holdsRestored = new Promise((r) => { restoredOk = r; });
-    recovered = (async () => {
+    const restored = new Promise((r) => { restoredOk = r; });
+    const done = (async () => {
       let rows = [];
       try {
         const payer = (await d.sessions.account())?.address;
-        if (payer) rows = await store.adopt(payer);
+        if (payer) rows = await adopt(payer);
       } catch { rows = []; }
       const left = [];
       for (const r of rows) {
@@ -717,16 +721,45 @@ export function createPayAny(d) {
         await withChannelLock(ch.origin, () => closeChannel(ch, "recovered")).catch(() => {});
       }
     })().catch(() => { restoredOk?.(); });
+    return { holdsRestored: restored, done };
+  }
+  function recoverSessions() {
+    if (recovered) return recovered;
+    const pass = recoveryPass((payer) => store.adopt(payer));
+    holdsRestored = pass.holdsRestored;
+    recovered = pass.done;
     return recovered;
   }
   if (store && d.sessions) recoverSessions();
+  const recoveryWait = async (done) => {
+    const wait = d.sessionRecoveryWaitMs ?? 30_000;
+    let t; await Promise.race([done, new Promise((r) => { t = setTimeout(r, wait); t.unref?.(); })]); clearTimeout(t);
+  };
+  /** Rows another server on this computer left after this one started: taken
+   *  over by one pass at a time, their amounts held here before the payment
+   *  that found them goes on. A read of the sessions file when none is left. */
+  let orphanPass = null;
+  async function adoptOrphans() {
+    if (!store || !d.sessions || typeof store.hasOrphans !== "function") return;
+    if (!orphanPass) {
+      let payer = null;
+      try { payer = (await d.sessions.account())?.address || null; } catch { payer = null; }
+      if (!payer || orphanPass) { if (orphanPass) await orphanPass; return; }
+      let found = false;
+      try { found = store.hasOrphans(payer); } catch { found = false; }
+      if (!found || orphanPass) { if (orphanPass) await orphanPass; return; }
+      const pass = recoveryPass((p) => store.adopt(p, { atStart: false }));
+      orphanPass = (async () => { await pass.holdsRestored; await recoveryWait(pass.done); })().finally(() => { orphanPass = null; });
+    }
+    await orphanPass;
+  }
   /** Before a payment: the held amounts are back (always awaited), and the
    *  closes are sent (awaited up to sessionRecoveryWaitMs). */
   async function afterRecovery() {
     if (!recovered) return;
     await holdsRestored;
-    const wait = d.sessionRecoveryWaitMs ?? 30_000;
-    let t; await Promise.race([recovered, new Promise((r) => { t = setTimeout(r, wait); t.unref?.(); })]); clearTimeout(t);
+    await recoveryWait(recovered);
+    await adoptOrphans();
   }
 
   /** A fresh session challenge from the seller (for a close). */
@@ -970,5 +1003,5 @@ export function createPayAny(d) {
     return { receipts: readReceipts(d.dir, { limit: args.limit }), file: "receipts.jsonl", note: "Kept on this computer only; nothing in it is sent anywhere." };
   }
 
-  return { payFetch, receipts, closeSessions, _quotes: quotes, _linkRequests: linkRequests, _channels: channels, _recovered: () => recovered, _pendingCloses: pendingCloses };
+  return { payFetch, receipts, closeSessions, _quotes: quotes, _linkRequests: linkRequests, _channels: channels, _recovered: () => recovered, _adoptOrphans: adoptOrphans, _pendingCloses: pendingCloses };
 }

@@ -223,15 +223,18 @@ const pidAlive = (pid) => {
 
 /**
  * The deposits other servers on this computer still hold in open channels,
- * read from the sessions file: [{ usd, payTo, host }], one per row kept by
- * another process that is alive (a stopped server's rows are taken over at
- * the next start and held there again, ./pay-any.js recoverSessions). This
- * process's own rows are held in its memory and are not read here, and a
- * channel to Agent402's own host is never held to the outside caps. Read on
- * every cap check, so two servers on one wallet never spend one remainder
- * twice. [] when the file is missing or does not read.
+ * read from the sessions file: [{ usd, payTo, host, own }], one per row kept
+ * by another process that is alive, and one per row of this wallet (`payer`,
+ * when given) that a stopped server left and no live server has taken over
+ * yet (its deposit is still in the channel; the next payment on any server
+ * takes it over and holds it in memory there, ./pay-any.js adoptOrphans).
+ * This process's own rows are held in its memory and are not read here. A
+ * channel to Agent402's own host is left out unless `includeOwn` (the outside
+ * caps never hold it; the package's daily cap does). Read on every cap check,
+ * so two servers on one wallet never spend one remainder twice. [] when the
+ * file is missing or does not read.
  */
-export function otherServersHeld({ dir, pid = process.pid, alive = pidAlive, readFile = null } = {}) {
+export function otherServersHeld({ dir, pid = process.pid, alive = pidAlive, readFile = null, includeOwn = false, payer = null } = {}) {
   if (!dir) return [];
   let doc;
   try {
@@ -239,11 +242,14 @@ export function otherServersHeld({ dir, pid = process.pid, alive = pidAlive, rea
     doc = JSON.parse(read(join(dir, SESSIONS_FILE)));
   } catch { return []; }
   const rows = Array.isArray(doc?.channels) ? doc.channels : [];
+  const wallet = typeof payer === "function" ? payer() : payer;
   const out = [];
   for (const r of rows) {
-    if (!r || typeof r !== "object" || r.own || r.pid === pid || !alive(r.pid)) continue;
+    if (!r || typeof r !== "object" || (r.own && !includeOwn) || r.pid === pid) continue;
+    const left = !alive(r.pid);
+    if (left && !(wallet && String(r.payer || "").toLowerCase() === String(wallet).toLowerCase())) continue;
     const held = /^[0-9]{1,30}$/.test(String(r.heldRaw ?? "")) ? toUsd(String(r.heldRaw)) : 0;
-    if (held > 0 && ADDRESS.test(String(r.recipient || ""))) out.push({ usd: held, payTo: r.recipient, host: String(r.host || "") });
+    if (held > 0 && ADDRESS.test(String(r.recipient || ""))) out.push({ usd: held, payTo: r.recipient, host: String(r.host || ""), own: Boolean(r.own) });
   }
   return out;
 }
@@ -311,15 +317,25 @@ export function createSessionStore({ dir, pid = process.pid, alive = pidAlive, l
     put: (ch) => update((rows) => [...rows.filter((r) => r.key !== ch.key), sessionRowOf(ch, pid)]),
     /** Remove a channel's row (the chain shows it closed). */
     remove: (key) => update((rows) => rows.filter((r) => r.key !== key)),
+    /** Whether a stopped server (another pid, not alive) left a row for
+     *  this wallet that nobody has taken over: a read, no lock, no write. */
+    hasOrphans: (payer) => {
+      let doc;
+      try { doc = JSON.parse(readFileSync(file, "utf8")); } catch { return false; }
+      const rows = Array.isArray(doc?.channels) ? doc.channels : [];
+      return rows.some((r) => r && typeof r === "object" && String(r.payer || "").toLowerCase() === String(payer || "").toLowerCase() && r.pid !== pid && !alive(r.pid));
+    },
     /** The rows a stopped server left for this wallet: taken over by this
-     *  process in the same step, so two servers never close one channel. */
-    adopt: async (payer) => {
+     *  process in the same step, so two servers never close one channel.
+     *  `atStart` (the default) also takes rows under this pid: run once at
+     *  start, before this process writes a row, such a row is a stopped
+     *  server's whose pid was reused. Later (a server on this computer
+     *  stopped while this one runs) only other pids' rows are taken. */
+    adopt: async (payer, { atStart = true } = {}) => {
       let taken = [];
       await update((rows) => rows.map((r) => {
         const mine = String(r.payer || "").toLowerCase() === String(payer || "").toLowerCase();
-        // Run once at start, before this process writes a row: a row under this
-        // pid is a stopped server's whose pid was reused.
-        if (!mine || (r.pid !== pid && alive(r.pid))) return r;
+        if (!mine || (r.pid !== pid && alive(r.pid)) || (!atStart && r.pid === pid)) return r;
         const read = sessionRowRead(r);
         if (!read) return r;
         taken.push(read);
