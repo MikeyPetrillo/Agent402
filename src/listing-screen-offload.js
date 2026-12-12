@@ -24,14 +24,17 @@
 //   - off the main thread (a worker that imports a caller) it runs inline.
 import { Worker, isMainThread } from "node:worker_threads";
 import { fileURLToPath } from "node:url";
-import * as screen from "./listing-screen.js";
+import * as listingScreen from "./listing-screen.js";
+import { servedFieldsReadAsInstruction } from "./listing-text.js";
 import { createPoolAdmission, poolCaller } from "./pool-admission.js";
 import { threadEnv } from "./tools/child-env.js";
 
 /** Characters of screen work read inline; more goes to the worker pool. */
 export const SCREEN_INLINE_MAX_CHARS = 8192;
-// The functions offered: each takes one text and answers plain data.
-const NAMES = new Set(["looksLikeListingInjection", "matchesInjectionPhrase", "listingInjectionFinding"]);
+// The functions offered: each takes one text (servedFieldsReadAsInstruction: one
+// list of fields) and answers plain data. The worker offers the same table.
+const screen = { ...listingScreen, servedFieldsReadAsInstruction };
+const NAMES = new Set(["looksLikeListingInjection", "matchesInjectionPhrase", "listingInjectionFinding", "servedFieldsReadAsInstruction"]);
 // The screen's own oversized rule: these answer a longer text at once.
 const OVERSIZED_AT_ONCE = new Set(["looksLikeListingInjection", "listingInjectionFinding"]);
 const OVERSIZED = 8000;
@@ -66,6 +69,7 @@ function unavailable(message) {
 
 /** The characters of work `fn` does on `text`. */
 function costOf(fn, text) {
+  if (Array.isArray(text)) return text.reduce((n, f) => n + String(f ?? "").length, 0);
   const n = String(text || "").length;
   return OVERSIZED_AT_ONCE.has(fn) && n > OVERSIZED ? 0 : n;
 }
@@ -146,9 +150,12 @@ export async function screenTexts(fn, texts) {
   const list = Array.from(texts);
   let chars = 0;
   for (const t of list) chars += costOf(fn, t);
-  if (!isMainThread || chars <= inlineMax || list.length === 0) return list.map((t) => screen[fn](t));
+  // A list of fields holding a value that is not text is read here, as it is
+  // (the worker would receive a copy, not the value).
+  const plainFields = list.every((t) => !Array.isArray(t) || t.every((f) => f == null || typeof f === "string"));
+  if (!isMainThread || chars <= inlineMax || list.length === 0 || !plainFields) return list.map((t) => screen[fn](t));
   // The screen reads String(text || ""), so the worker gets that string.
-  const sent = list.map((t) => String(t || ""));
+  const sent = list.map((t) => (Array.isArray(t) ? t : String(t || "")));
   const who = poolCaller();
   const admitted = admission.admit(queue, who, chars * 2);
   if (admitted.refused) throw unavailable(admitted.refused === "own" ? "The listing screen is busy with this caller's earlier texts; send this one once one of them is answered" : "The listing screen is busy, retry shortly");

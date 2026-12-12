@@ -22,7 +22,7 @@ import { threadCpuMs } from "./lib/ours-clock.js";
 import { buildRoutePerfFixture } from "./lib/route-perf-fixture.js";
 
 const { buildSellerDossierTool, __setDossierRowsSlicedForTest } = await import("../src/tools/seller-dossier.js");
-const { looksLikeListingInjection } = await import("../src/listing-screen.js");
+const { looksLikeListingInjection, listingInjectionFinding } = await import("../src/listing-screen.js");
 
 let passed = 0, failed = 0;
 const ok = (c, m) => { if (c) { passed++; console.log(`ok - ${m}`); } else { failed++; console.error(`FAIL - ${m}`); } };
@@ -49,7 +49,7 @@ const toolFor = (tools) => {
   return buildSellerDossierTool({
     getSellerDetail: () => detail, getSellerEntry: () => ({ manifest: { description: "A seller" }, tools }),
     getDispatchRow: () => ({}), getSharedClaims: () => ({}),
-    helpers: { looksLikeListingInjection, quoteIsStale: () => false, priceDisagreesWithOrigin: () => false, networksNeedLiveVerify: () => false },
+    helpers: { looksLikeListingInjection, listingInjectionFinding, quoteIsStale: () => false, priceDisagreesWithOrigin: () => false, networksNeedLiveVerify: () => false },
     sorThreshold: 50, sorPayers: 3, sorCap: 0.005, selfHost: "agent402.tools", now: () => 1_765_000_000_000,
   });
 };

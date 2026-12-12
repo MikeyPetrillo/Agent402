@@ -4,9 +4,11 @@
 // dependency-free and synchronous, so the thread holds nothing between jobs
 // but the module itself.
 import { parentPort } from "node:worker_threads";
-import * as screen from "./listing-screen.js";
+import * as listingScreen from "./listing-screen.js";
+import { servedFieldsReadAsInstruction } from "./listing-text.js";
 
-const NAMES = new Set(["looksLikeListingInjection", "matchesInjectionPhrase", "listingInjectionFinding"]);
+const screen = { ...listingScreen, servedFieldsReadAsInstruction };
+const NAMES = new Set(["looksLikeListingInjection", "matchesInjectionPhrase", "listingInjectionFinding", "servedFieldsReadAsInstruction"]);
 
 parentPort.on("message", (job) => {
   let reply;
