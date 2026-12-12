@@ -269,23 +269,14 @@ function ssnInGroups(v, groups, cued) {
   return false;
 }
 // A wallet's secret key in hex: 64 hex digits standing alone, with or without
-// 0x. A transaction hash or digest has the same shape, so a value in a field
-// whose name says hash, transaction or id, or one whose words just before it
-// say so, passes.
-const HEX_KEY_RE = /(?<![0-9a-z])(?:0x)?[0-9a-f]{64}(?![0-9a-z])/gi;
-const HASH_WORDS = new Set(["hash", "tx", "txid", "txn", "txhash", "transaction", "id", "digest", "sha", "sha256", "checksum", "block", "commit", "receipt", "signature"]);
-const HASH_CUE_RE = /(?<![a-z])(?:hash|tx|txid|txn|txhash|transaction|digest|sha-?256|sha|checksum|block|commit|receipt|signature)(?![a-z])/i;
-const hashField = (fieldName) => nameWords(fieldName).some((w) => HASH_WORDS.has(w));
-const hashCued = (v, at) => HASH_CUE_RE.test(v.slice(Math.max(0, at - 40), at));
-function hexKeyIn(v, fieldName) {
-  if (hashField(fieldName)) return false;
-  for (const m of v.matchAll(HEX_KEY_RE)) if (!hashCued(v, m.index)) return true;
-  return false;
-}
+// 0x. A transaction hash or digest has the same shape and is refused too: the
+// inbox's owner names its fields and the visitor writes the words beside a
+// value, so neither a field's name nor a word can tell a hash from a key.
+const HEX_KEY_RE = /(?<![0-9a-z])(?:0x)?[0-9a-f]{64}(?![0-9a-z])/i;
+const hexKeyIn = (v) => HEX_KEY_RE.test(v);
 // A 64-byte secret key in base58 (a Solana keypair, 86 to 88 characters):
 // any token of the base58 alphabet of that length that decodes to 64 bytes. A
-// transaction signature is 64 bytes too, so the hash field and word rule
-// above lets it pass.
+// transaction signature is 64 bytes too and is refused the same way.
 const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 const B58_TOKEN_RE = /(?<![1-9A-HJ-NP-Za-km-z])[1-9A-HJ-NP-Za-km-z]{80,90}(?![1-9A-HJ-NP-Za-km-z])/g;
 function base58Bytes(s) {
@@ -295,9 +286,8 @@ function base58Bytes(s) {
   while (lead < s.length && s[lead] === "1") lead++;
   return lead + (n === 0n ? 0 : Math.ceil(n.toString(16).length / 2));
 }
-function base58KeyIn(v, fieldName) {
-  if (hashField(fieldName)) return false;
-  for (const m of v.matchAll(B58_TOKEN_RE)) if (base58Bytes(m[0]) === 64 && !hashCued(v, m.index)) return true;
+function base58KeyIn(v) {
+  for (const m of v.matchAll(B58_TOKEN_RE)) if (base58Bytes(m[0]) === 64) return true;
   return false;
 }
 // The same key as a list of 64 byte values ("[12,34,...]", the keypair file form).
@@ -342,7 +332,7 @@ export const CREDENTIAL_VALUE_RULES = Object.freeze([
   // An armor line of four or five dashes, any case, with or without a type
   // word or PGP's "block"; or the same words with no dashes, then key text.
   { what: "a private key", test: (v) => /-{4,5} ?begin [a-z0-9 ]{0,24}private key(?: block)? ?-{4,5}/i.test(v) || /(?<![a-z])begin [a-z0-9 ]{0,24}private key(?: block)?[\s-]{0,8}(?:[a-z0-9+/=]{16}|$)/i.test(v) },
-  { what: "a wallet secret key", test: (v, { fieldName = "" } = {}) => hexKeyIn(v, fieldName) || base58KeyIn(v, fieldName) || BYTE_ARRAY_KEY_RE.test(v) },
+  { what: "a wallet secret key", test: (v) => hexKeyIn(v) || base58KeyIn(v) || BYTE_ARRAY_KEY_RE.test(v) },
   { what: "a wallet recovery phrase", test: (v) => recoveryPhraseIn(v) },
 ]);
 /** The rule a posted value breaks, or null. `fieldName` is the field it was posted in. */
@@ -351,6 +341,24 @@ export function credentialValueRule(value, { fieldName = "" } = {}) {
   const groups = digitGroups(v);
   for (const r of CREDENTIAL_VALUE_RULES) if (r.test(v, { fieldName, groups })) return r.what;
   return null;
+}
+// Between two fields' values when the rules read a post whole: one space, a
+// boundary for words and keys, and a separator the card and SSN rules read, so
+// a card in four fields of four digits reads as "4111 1111 1111 1111".
+export const POST_JOIN = " ";
+/** The rule a whole post breaks, or null: every kept value in the inbox's
+ *  field order, joined with POST_JOIN, read once by every value rule. The
+ *  inbox's owner chooses the fields and their layout, so a value split across
+ *  fields (a recovery phrase one word per field, a card in four fields, an SSN
+ *  in three) is read as one. A wallet key is one token with no separator in
+ *  it, so the key rule also reads the values joined with nothing (a hex or
+ *  base58 key cut into fields). Bounded: at most MAX_FIELDS values of at most
+ *  MAX_FIELD_CHARS each, and every rule is linear in the text. */
+export function credentialPostRule(values) {
+  const spaced = credentialValueRule(values.join(POST_JOIN));
+  if (spaced) return spaced;
+  const glued = valueForRules(values.join(""));
+  return hexKeyIn(glued) || base58KeyIn(glued) ? "a wallet secret key" : null;
 }
 
 // ---- keys ------------------------------------------------------------------
@@ -545,6 +553,8 @@ export function checkPost(inbox, body) {
     kept[f.name] = v;
   }
   if (!Object.keys(kept).length) throw bad("the post holds none of this form's fields", 400);
+  const whole = credentialPostRule(Object.values(kept));
+  if (whole) throw bad(`the form's fields together hold what looks like ${whole}; this form does not take it and nothing was stored`, 422, { error: "credential_refused" });
   return kept;
 }
 export const postBytes = (fields) => Buffer.byteLength(JSON.stringify(fields), "utf8");

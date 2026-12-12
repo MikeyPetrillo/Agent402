@@ -21,8 +21,8 @@
 //  10. The file store keeps its records 0600 across a restart.
 //  11. The routes, on an app of their own (port 0).
 //  12. The legal copy is empty off and present while data is served.
-import { serverSource } from "./lib/server-source.js";
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { serverSource } from "./lib/server-source.js";
 import { mkdtempSync, readdirSync, readFileSync, statSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { randomBytes } from "node:crypto";
@@ -114,7 +114,8 @@ ok(wrongVal.length === 0, `control: ordinary values pass (${acceptedValues.lengt
 // separator stripped; a wallet's secret key in hex (with or without 0x), in
 // base58 (64 bytes decoded) or as a 64-byte array; a recovery phrase of BIP-39
 // English words; an unarmored private key header. Controls: dates, phones,
-// order numbers, hashes in a field or beside a word that names one, ids, prose.
+// order numbers, short hex ids, prose. A 64-hex transaction hash is refused
+// like a key in any field (no field name or nearby word exempts it).
 // Keys, phrases and armor are built at run time: none sits in this file.
 {
   const { BIP39_ENGLISH } = await import("../src/bip39-english.js");
@@ -130,16 +131,20 @@ ok(wrongVal.length === 0, `control: ordinary values pass (${acceptedValues.lengt
     ["4\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1"], ["41 11 11 11 11 11 11 11"], ["4111 1111 1111 1111 12/27"], ["3782 _ 822463 _ 10005"],
     ["123 -- 45 -- 6789"], ["123a45a6789 (ssn)"], ["123z45z6789"], ["ssn 123 / 456 / 789"],
     ["0x" + hex()], [hex()], [`my key is ${hex()} thanks`], [b58(randomBytes(64))], [`[${Array.from(randomBytes(64)).join(",")}]`],
+    // A hash and a key have one shape, and the owner names the field while the
+    // visitor writes the words beside it: a 64-hex or base58 64-byte value is
+    // refused in any field after any word (these passed before as hashes).
+    ["0x" + hex(), "txHash"], [hex(), "transactionId"], ["0x" + hex(), "blockHash"], [hex(), "tx_id"], [`tx hash: 0x${hex()}`], [`sha256 ${hex()}`], [`receipt ${hex()}`],
+    [b58(randomBytes(64)), "txSignature"], [b58(randomBytes(64)), "transaction"], [`signature ${b58(randomBytes(64))}`],
     [phrase(12)], [phrase(24)], [phrase(12, ", ")], [Array.from({ length: 12 }, (_, i) => `${i + 1}. ${BIP39_ENGLISH[(i * 97) % 2048]}`).join("\n")],
     [`${begin("RSA PRIVATE KEY")} ${"MIIEowIBAAKCAQEA"}`], [`${begin("OPENSSH PRIVATE KEY")}\n${"b3BlbnNzaC1rZXktdjE"}`],
   ];
-  const missedNew = refusedNew.filter(([v]) => !fi.credentialValueRule(v, { fieldName: "message" }));
+  const missedNew = refusedNew.filter(([v, f = "message"]) => !fi.credentialValueRule(v, { fieldName: f }));
   ok(missedNew.length === 0, `cards and SSNs with any repeated separator, wallet keys in hex, base58 and bytes, recovery phrases and unarmored key headers are refused (${refusedNew.length}; missed: ${missedNew.map(([v]) => JSON.stringify(v.slice(0, 40))).join(" | ") || "none"})`);
   const passedNew = [
     ["Order 4111-2231-0042"], ["+1 (704) 555-0182"], ["2026-12-11"], ["Mon 2026-12-11, 10:00-12:30, 14:00-16:30"], ["call 704 555 0182 or 704 555 0183"],
     ["IP 192.168.100.200"], ["room 2, floor 3, desk 45"], ["123 or 45 or 6789"], ["4111x1111"],
-    ["0x" + hex(), "txHash"], [hex(), "transactionId"], ["0x" + hex(), "blockHash"], [`tx hash: 0x${hex()}`], [`sha256 ${hex()}`],
-    [b58(randomBytes(64)), "txSignature"], [`signature ${b58(randomBytes(64))}`], [b58(randomBytes(32))],
+    [b58(randomBytes(32))], [randomBytes(16).toString("hex"), "txHash"],
     ["ref 9e956a58-e19a-4626-8597-27388d0df35a"], ["order 5E206476E23422E2"], ["order 493124C926903701"],
     ["We begin private key rotation next week."], [begin("PUBLIC KEY") + " MIIBIjANBgkqhkiG9w0B"],
     ["I would like to book a table for six people this Friday evening, ideally near the window, and we may need a high chair too."],
@@ -147,15 +152,51 @@ ok(wrongVal.length === 0, `control: ordinary values pass (${acceptedValues.lengt
     [`[${Array.from(randomBytes(32)).join(",")}]`],
   ];
   const wrongNew = passedNew.filter(([v, f = "message"]) => fi.credentialValueRule(v, { fieldName: f }));
-  ok(wrongNew.length === 0, `control: dates, phones, order numbers, ids, hashes in a hash field or beside a hash word, prose and public keys pass (${passedNew.length}; refused: ${wrongNew.map(([v]) => JSON.stringify(v.slice(0, 50))).join(" | ") || "none"})`);
-  // Hashes, ids and order codes (a fixed pseudo-random set, so the run is the
-  // same every time): none refused in their own fields.
-  let wrongRandom = 0;
+  ok(wrongNew.length === 0, `control: dates, phones, order numbers, ids, short hex ids, prose and public keys pass (${passedNew.length}; refused: ${wrongNew.map(([v]) => JSON.stringify(v.slice(0, 50))).join(" | ") || "none"})`);
+  // Ids and order codes (a fixed pseudo-random set, so the run is the same
+  // every time): none refused. A full 64-hex transaction hash is no longer a
+  // control: it is refused like a key, in a hash-named field too.
+  let wrongRandom = 0, hashPassed = 0;
   for (let i = 0; i < 3000; i++) {
     const h = createHash("sha256").update(`form-inbox control ${i}`).digest("hex");
-    if (fi.credentialValueRule("0x" + h, { fieldName: "txHash" }) || fi.credentialValueRule(`tx ${h}`) || fi.credentialValueRule(`ref ${h.slice(0, 32).replace(/^(.{8})(.{4})(.{4})(.{4})/, "$1-$2-$3-$4-")}`) || fi.credentialValueRule(`order ${h.slice(32, 48).toUpperCase()}`)) wrongRandom++;
+    if (fi.credentialValueRule(`ref ${h.slice(0, 32).replace(/^(.{8})(.{4})(.{4})(.{4})/, "$1-$2-$3-$4-")}`) || fi.credentialValueRule(`order ${h.slice(32, 48).toUpperCase()}`)) wrongRandom++;
+    if (i < 300 && !fi.credentialValueRule("0x" + h, { fieldName: "txHash" })) hashPassed++;
   }
-  ok(wrongRandom === 0, `control: 3000 transaction hashes, ids and order codes pass (${wrongRandom} refused)`);
+  ok(wrongRandom === 0, `control: 3000 ids and order codes pass (${wrongRandom} refused)`);
+  ok(hashPassed === 0, `a 64-hex value in a field named for a transaction hash is refused (${hashPassed} of 300 passed)`);
+  // A whole post: every kept value in field order, joined with one space, read
+  // by every rule, so a value the owner's layout splits across fields is read
+  // as one. Controls: an honest contact, order and booking post. Digit-only
+  // fields side by side that join into 13 to 19 digits passing the Luhn check
+  // are read as a card, as the same digits in one field are (the accepted cost
+  // of reading a split card).
+  {
+    const spec = (names) => fi.parseInboxSpec({ fields: names.map((name) => ({ name, maxLength: 5000 })), allowedOrigins: ["https://shop.test"] });
+    const post = (body) => { try { fi.checkPost(spec(Object.keys(body)), body); return null; } catch (e) { return e; } };
+    const words = phrase(12).split(" ");
+    const split = [
+      ["12 seed words, one field each", Object.fromEntries(words.map((w, i) => [`word${i + 1}`, w]))],
+      ["12 seed words, two fields of six", { first: words.slice(0, 6).join(" "), second: words.slice(6).join(" ") }],
+      ["a card in four fields of four", { a: "4111", b: "1111", c: "1111", d: "1111" }],
+      ["an SSN in three fields 3-2-4", { a: "123", b: "45", c: "6789" }],
+      ["a hex key in two halves", (() => { const k = hex(); return { left: k.slice(0, 32), right: k.slice(32) }; })()],
+      ["a base58 key in two halves", (() => { const k = b58(randomBytes(64)); return { left: k.slice(0, 40), right: k.slice(40) }; })()],
+    ];
+    const through = split.filter(([, body]) => { const e = post(body); return !(e?.statusCode === 422 && e.error === "credential_refused"); });
+    ok(through.length === 0, `a value split across fields is refused 422 (${split.length}; stored: ${through.map(([n]) => n).join(" | ") || "none"})`);
+    const honest = [
+      { name: "Dana Reyes", email: "dana@shop.test", phone: "(704) 555-0182", date: "2026-12-11", order: "123456789", message: "Please call about order 4111-2231-0042." },
+      { first: "Sam", last: "Lee", street: "12 Elm St", zip: "28202", guests: "4", time: "10:30", nights: "2", room: "45" },
+      { year: "2026", month: "12", day: "11", hour: "10", minute: "30", contact: "Sam", phone: "704 555 0100", ext: "12" },
+      { qty: "1", sku: "AB-1234", note: "I would like to book a table for six people this Friday evening, ideally near the window." },
+    ];
+    const wrongPost = honest.filter((b) => post(b));
+    ok(wrongPost.length === 0, `control: honest multi-field posts pass (${honest.length}; refused: ${wrongPost.map((b) => post(b).message).join(" | ") || "none"})`);
+    const t1 = performance.now();
+    post(Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`f${i}`, "4111 // ".repeat(600)])));
+    post(Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`f${i}`, "abandon ".repeat(600)])));
+    ok(performance.now() - t1 < 800, `the whole-post read stays linear on 20 long hostile values (${Math.round(performance.now() - t1)} ms)`);
+  }
   ok(fi.credentialValueRule("0x" + hex(), { fieldName: "message" }) === "a wallet secret key" && fi.credentialValueRule(phrase(12)) === "a wallet recovery phrase", "the refusal names the kind");
   const t0 = performance.now();
   for (const s of ["4x".repeat(2500), "4111 // ".repeat(600), "123a45a".repeat(700), "abandon ".repeat(600), "1".repeat(5000), "a".repeat(5000), "[1,".repeat(1600), "begin ".repeat(800), "9 ".repeat(2500), ("A".repeat(85) + " ").repeat(55)]) fi.credentialValueRule(s);
