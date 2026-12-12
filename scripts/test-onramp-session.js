@@ -126,6 +126,11 @@ let offSurfaces = null;
   try {
     const r = await fetch(`${srv.url}${ONRAMP_SESSION_PATH}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ address: "nope", network: "base" }) });
     ok(r.status === 400, `on: a bad address is a 400 before anything is minted (${r.status})`);
+    ok(r.headers.get("access-control-allow-origin") === null, `on: the token route sends no Access-Control-Allow-Origin (${r.headers.get("access-control-allow-origin")})`);
+    const pre = await fetch(`${srv.url}${ONRAMP_SESSION_PATH}`, { method: "OPTIONS", headers: { origin: "https://other.example", "access-control-request-method": "POST" } });
+    ok(pre.headers.get("access-control-allow-origin") === null, `on: a browser preflight from another site is not granted (${pre.status})`);
+    const ctl = await fetch(`${srv.url}/api/pricing`, { headers: { origin: "https://other.example" } });
+    ok(ctl.headers.get("access-control-allow-origin") === "*", "CONTROL: a public read route still answers every origin");
     const on = await read(srv);
     for (const p of Object.keys(on)) ok(on[p] === offSurfaces[p], `${p} reads byte for byte the same on and off`);
   } finally { await srv.stop(); }

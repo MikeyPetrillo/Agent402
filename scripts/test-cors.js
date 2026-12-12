@@ -44,6 +44,12 @@ ok(corsAllowsPath("/API/hash"), "a normal tool path still allows whatever its ca
 for (const p of ["/__operator", "/__operator/stats", "/__operator/credits.json", "/api/status/probe", "/api/route/external-debug"])
   ok(!corsAllowsPath(p), `operator surface denied: ${p}`);
 ok(!corsAllowsPath("/api/status/probe"), "the deny list is load-bearing for the probe writer");
+// The Onramp session route mints a token on our key: no browser origin may call it.
+{
+  const { ONRAMP_SESSION_PATH } = await import("../src/onramp-session.js");
+  for (const p of [ONRAMP_SESSION_PATH, ONRAMP_SESSION_PATH.toUpperCase()]) ok(!corsAllowsPath(p), `the Onramp token route answers no cross-origin call: ${p}`);
+  ok(corsAllowsPath("/api/onramp-rates") && corsAllowsPath("/api/hash"), "CONTROL: other /api/ paths still allow");
+}
 
 // The echo is bounded and validated, never reflected raw.
 ok(corsAllowHeaders("payment-signature, content-type") === "payment-signature, content-type", "well-formed request headers echo");
