@@ -23,9 +23,9 @@ t node scripts/test-mpp-sessions.js
 t node scripts/test-batch-settle-harness.js
 
 # @step 2: Media suites on the image's ffmpeg (5 scripts, one process each)
-# Each runs inside the Dockerfile's runtime base with that image's apt ffmpeg (scripts/ci/image-ffmpeg.sh; scripts/test-image-ffmpeg.js holds the two on one base), since the runner's ffmpeg is Ubuntu's
-t bash scripts/ci/image-ffmpeg.sh node scripts/test-video-join.js
-t bash scripts/ci/image-ffmpeg.sh node scripts/test-ffmpeg-novideo.js
-t bash scripts/ci/image-ffmpeg.sh node scripts/test-media.js
-t bash scripts/ci/image-ffmpeg.sh node scripts/test-answer-cap.js
-t bash scripts/ci/image-ffmpeg.sh node scripts/test-stt-cap.js
+# Each runs inside the Dockerfile's runtime base with that image's apt ffmpeg (scripts/ci/image-ffmpeg.sh run; the image is built by the secretless step before this one; scripts/test-image-ffmpeg.js holds the two on one base), since the runner's ffmpeg is Ubuntu's
+t bash scripts/ci/image-ffmpeg.sh run node scripts/test-video-join.js
+t bash scripts/ci/image-ffmpeg.sh run node scripts/test-ffmpeg-novideo.js
+t bash scripts/ci/image-ffmpeg.sh run node scripts/test-media.js
+t bash scripts/ci/image-ffmpeg.sh run node scripts/test-answer-cap.js
+t bash scripts/ci/image-ffmpeg.sh run node scripts/test-stt-cap.js

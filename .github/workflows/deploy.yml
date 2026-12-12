@@ -3699,6 +3699,16 @@ jobs:
       # The media suites again (test-unit-d runs them on the runner's ffmpeg), inside the Dockerfile's own runtime base with the
       # ffmpeg its apt installs (scripts/ci/image-ffmpeg.sh): the runner's ffmpeg is
       # Ubuntu's, and a join that passed on it answered 422 on the image's.
+      # The build is an apt install, so it is a step of its own with every
+      # job-level secret blanked; the suites' step only runs the built image.
+      - name: Build the image's ffmpeg (secretless)
+        timeout-minutes: 10
+        env:
+          UPSTREAM_COSTS_JSON: ""
+          BRAVE_API_KEY: ""
+          FRED_API_KEY: ""
+          FRED_API_KEY_V2: ""
+        run: bash scripts/ci/image-ffmpeg.sh build
       - name: Media suites on the image's ffmpeg (5 scripts, one process each)
         timeout-minutes: 15
         run: bash scripts/ci/run-step.sh test-unit-c 2
