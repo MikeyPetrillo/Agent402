@@ -70,7 +70,7 @@ import { configDir } from "./config-dir.js";
 import { ledgerFromEnv } from "./spend-ledger.js";
 import { outsideCapsFromEnv } from "./outside-caps.js";
 import { solanaRpcUrlOf, registerSolanaExact } from "./solana-rpc.js";
-import { createPayAny } from "./pay-any.js";
+import { createPayAny, payFetchDescription } from "./pay-any.js";
 import { createLinkPayer, linkPayEnabled } from "./link-pay.js";
 import { keyStoreKind, readStoredKey, keyFileProblem } from "./key-store.js";
 import { missingRequired, inputAliasesOf, inputSchemaOf, requiredCheckOf, servedInputOf } from "./required-fields.js";
@@ -1665,10 +1665,10 @@ server.setRequestHandler("tools/list", redacted(withCatalog(async () => {
     },
     {
       name: PAY_MCP_NAMES.fetch,
-      title: "Pay an x402 seller from this computer's wallet",
-      annotations: { title: "Pay an x402 seller from this computer's wallet", ...CALL_PAID },
+      title: "Pay an x402 or MPP seller from this computer's wallet",
+      annotations: { title: "Pay an x402 or MPP seller from this computer's wallet", ...CALL_PAID },
       description:
-        `Fetch a URL and, when it answers HTTP 402 with an x402 offer or an MPP Tempo charge, pay that seller directly from this computer's wallet and return its answer (untrustedContent). Checks the seller first; pays without asking only a known seller under $${OUTSIDE_CAPS.caps.auto.usd}, else asks or returns a quoteId to confirm. Outside caps: AGENT402_OUTSIDE_*. Agent402 is not a party to that sale.${linkPayEnabled(process.env) ? " A card seller is paid through your own Link account after you approve it in Link (linkSpendRequestId)." : ""}`,
+        payFetchDescription({ env: process.env, autoUsd: OUTSIDE_CAPS.caps.auto.usd, linkPay: linkPayEnabled(process.env) }),
 
       inputSchema: {
         type: "object",
