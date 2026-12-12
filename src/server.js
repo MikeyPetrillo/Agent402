@@ -635,7 +635,7 @@ import { configureWalletSignIn, mountWalletSignIn, resolveRouteIdentity, memoryS
 import { initPostHog, capturePostHogWrongMethod, capturePostHogToolError, capturePostHogToolCall, telemetryKeyOf, capturePostHogDiscovery, capturePostHogPaywall, capturePostHogPowChallenge, capturePostHogSettlement, capturePostHogChargedFailure, capturePostHogSettleFailed, capturePostHogToolGone, toolGoneSourceOf, capturePostHogHumanFunnel, capturePostHogCardFunnel, capturePostHogPayerCheck, setKnownCreditPacks, shutdownPostHog, posthogEnabled } from "./posthog.js";
 import { createPayeeScreenRoute, PAYEE_SCREEN_PATH } from "./payee-screen.js";
 import { createOnrampSessionRoute, onrampConfig, ONRAMP_SESSION_PATH } from "./onramp-session.js";
-import { browserCrossSite, ownOriginOnlyPaths, ownOriginOnlyKey, OWN_ORIGIN_ONLY_ERROR } from "./own-origin-only.js";
+import { ownOriginOnlyPaths, ownOriginOnlyKey, ownOriginOnlyRequestRefusal } from "./own-origin-only.js";
 import { notePayerCheck } from "./payer-checks.js";
 import { analyticsPage } from "./analytics-page.js";
 import { operatorPage, operatorLoginPage } from "./operator.js";
@@ -4531,8 +4531,15 @@ for (const p of OWN_ORIGIN_ONLY_PATHS) denyCorsPath(p);
 app.use(corsMiddleware());
 app.use((req, res, next) => {
   if (!OWN_ORIGIN_ONLY_PATHS.has(ownOriginOnlyKey(req.path))) return next();
-  if (!browserCrossSite(req, new URL(BASE_URL).origin)) return next();
-  return res.status(403).set("Cache-Control", "no-store").json({ error: OWN_ORIGIN_ONLY_ERROR });
+  // On a free-mode server (no payment gate before the handler), a JSON POST
+  // only: no GET, HEAD or text body (a redirect a URL-reading tool follows, a
+  // form, a beacon) can reach a minting handler. With payments on, such a
+  // request meets the route's own 402 and runs nothing, so a probe that sends
+  // no body still reads the price.
+  const refused = ownOriginOnlyRequestRefusal(req, new URL(BASE_URL).origin, { requireJsonPost: FREE_MODE });
+  if (!refused) return next();
+  if (refused.status === 405) res.set("Allow", "POST");
+  return res.status(refused.status).set("Cache-Control", "no-store").json({ error: refused.error });
 });
 // Every HTML page names /llms.txt in its head and a Link header (src/llms-link.js),
 // except the AWS Marketplace listing's own answers while that gate is mounted:

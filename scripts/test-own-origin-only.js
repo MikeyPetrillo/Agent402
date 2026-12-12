@@ -26,6 +26,13 @@ ok(browserCrossSite(h({ "x-agent402-relay": "1" }), OWN), "this server's relay o
 ok(inheritedDefFields([{ slug: "a" }, { slug: "b", ownOriginOnly: true }]).ownOriginOnly === true, "a pack with an own-origin-only step inherits the mark");
 ok(inheritedDefFields([{ slug: "a" }, { slug: "b" }]).ownOriginOnly === undefined, "CONTROL: a pack without one does not");
 ok(dispatchable({ slug: "x", handler: () => ({}), ownOriginOnly: true }).ok === false, "the router and plans never dispatch an own-origin-only tool");
+{
+  const { ownOriginOnlyRequestRefusal } = await import("../src/own-origin-only.js");
+  const get = { method: "GET", headers: {} };
+  ok(ownOriginOnlyRequestRefusal(get, OWN)?.status === 405, "with no payment gate, a GET is refused");
+  ok(ownOriginOnlyRequestRefusal(get, OWN, { requireJsonPost: false }) === null, "CONTROL: with payments on, an unpaid probe with no body still reaches the 402");
+  ok(ownOriginOnlyRequestRefusal({ method: "GET", headers: { origin: "https://other.example" } }, OWN, { requireJsonPost: false })?.status === 403, "with payments on, another site is still refused");
+}
 ok(ownOriginOnlyKey("/API/Onramp-Link/") === "/api/onramp-link", "a path is judged lower-cased without its trailing slash");
 
 // --- booted --------------------------------------------------------------------------
@@ -49,6 +56,14 @@ try {
   {
     const viaRouter = await fetch(`${srv.url}/api/onramp-link`, { method: "POST", headers: { "content-type": "application/json", "x-agent402-relay": "1" }, body });
     ok(viaRouter.status === 403, `the route refuses a request marked as our relay (${viaRouter.status})`);
+  }
+  // A redirect a URL-reading tool follows arrives as a GET with no mark: only
+  // a JSON POST reaches a minting handler.
+  for (const path of ["/api/onramp-link?address=nope&network=base", "/api/skill/wallet-readiness?address=nope"]) {
+    const g = await fetch(`${srv.url}${path}`);
+    ok(g.status === 405, `a GET is refused before the handler: ${path} (${g.status})`);
+    const t = await fetch(`${srv.url}${path}`, { method: "POST", headers: { "content-type": "text/plain" }, body });
+    ok(t.status === 415, `a text body is refused before the handler: ${path} (${t.status})`);
   }
   const ctl = await fetch(`${srv.url}/api/hash`, { method: "POST", headers: XS, body: JSON.stringify({ text: "a" }) });
   ok(ctl.status !== 403 && ctl.headers.get("access-control-allow-origin") === "*", `CONTROL: another tool still answers every origin (${ctl.status})`);

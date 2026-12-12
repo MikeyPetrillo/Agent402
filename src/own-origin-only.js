@@ -43,3 +43,16 @@ export function ownOriginOnlyKey(path) {
   const p = String(path || "").toLowerCase();
   return p.length > 1 && p.endsWith("/") ? p.slice(0, -1) : p;
 }
+
+/** Why a request to an own-origin-only route is refused, or null: a browser
+ *  page on another site or one of this server's relays is 403; with
+ *  `requireJsonPost` (a server with no payment gate), anything but a POST is
+ *  405 and a body that is not JSON is 415. */
+export function ownOriginOnlyRequestRefusal(req, ownOrigin, { requireJsonPost = true } = {}) {
+  if (!requireJsonPost) return browserCrossSite(req, ownOrigin) ? { status: 403, error: OWN_ORIGIN_ONLY_ERROR } : null;
+  if (String(req?.method || "").toUpperCase() !== "POST") return { status: 405, error: "send a POST with a JSON body" };
+  const type = String(req?.headers?.["content-type"] || "").split(";")[0].trim().toLowerCase();
+  if (type !== "application/json") return { status: 415, error: "send the request as JSON: Content-Type: application/json" };
+  if (browserCrossSite(req, ownOrigin)) return { status: 403, error: OWN_ORIGIN_ONLY_ERROR };
+  return null;
+}
