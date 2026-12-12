@@ -55,6 +55,8 @@ ok(/^# Using Agent402 with Cloudflare Agents$/m.test(read("docs/cloudflare-agent
   const catalog = Object.fromEntries([["edgar-filings", "GET /api/edgar-filings"], ["token-diligence", "POST /api/token-diligence"]].map(([s, r]) => [r, def(s, r)]));
   const t = text(claudeFilingsPage("https://agent402.tools", catalog));
   ok(t.includes(CLAUDE_NAME_NOTICE), "/sec-filings-and-crypto-stats-for-claude prints the Anthropic notice");
+  const { claudeDirectoryPage } = await import("../src/claude-directory-page.js");
+  ok(text(claudeDirectoryPage("https://agent402.tools", {})).includes(CLAUDE_NAME_NOTICE), "/connectors/claude prints the Anthropic notice");
 }
 }
 

@@ -63,7 +63,7 @@ import { sellablePacks } from "./credits.js";
 import { normEmail, validEmail, sameOriginWrite, readCookie, ACCOUNT_PATH, ACCOUNT_COOKIE } from "./credits-account.js";
 import { consentPage, consentErrorPage, OAUTH_CONSENT_PATH } from "./mcp-oauth-page.js";
 import { START_APPS_PATH } from "./next-step-copy.js";
-import { CLAUDE_DIRECTORY_PATH } from "./claude-directory.js";
+import { CLAUDE_DIRECTORY_PATH, CLAUDE_DIRECTORY_DOCS_PATH } from "./claude-directory.js";
 
 export const ACCESS_PREFIX = "a402m_";
 export const REFRESH_PREFIX = "a402r_";
@@ -592,7 +592,7 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
     const cors = (res) => res.set("Access-Control-Allow-Origin", "*").set("Access-Control-Allow-Headers", "Content-Type, Authorization, MCP-Protocol-Version").set("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
     const oauthErr = (res, status, error, description) => noStore(res).status(status).json({ error, ...(description ? { error_description: description } : {}) });
     const busy = (res) => { noStore(res).set("Retry-After", "60"); return res.status(429).json({ error: "invalid_request", error_description: "Too many requests. Try again later." }); };
-    const resourceMeta = (resource) => ({ resource, authorization_servers: [baseUrl], scopes_supported: [SCOPE], bearer_methods_supported: ["header"], resource_name: "Agent402 MCP connector", resource_documentation: `${baseUrl}/llms.txt` });
+    const resourceMeta = (resource) => ({ resource, authorization_servers: [baseUrl], scopes_supported: [SCOPE], bearer_methods_supported: ["header"], resource_name: "Agent402 MCP connector", resource_documentation: resource === `${baseUrl}${CLAUDE_DIRECTORY_PATH}` ? `${baseUrl}${CLAUDE_DIRECTORY_DOCS_PATH}` : `${baseUrl}/llms.txt` });
     const challenge = (path, invalid) => `Bearer realm="agent402", resource_metadata="${baseUrl}/.well-known/oauth-protected-resource${path}", scope="${SCOPE}"${invalid ? ', error="invalid_token"' : ""}`;
     const unauthorized = (res, path, invalid, slowed = false) => {
       noStore(res).set("WWW-Authenticate", challenge(path, invalid)).set("Access-Control-Allow-Origin", "*").set("Access-Control-Expose-Headers", slowed ? "WWW-Authenticate, Retry-After" : "WWW-Authenticate");
@@ -797,7 +797,7 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
       const packs = Object.entries(sellablePacks()).map(([id, x]) => ({ id, usd: x.cents / 100 }));
       pageHeaders(res, originOf(r.redirectUri)).status(status).type("html").send(consentPage(baseUrl, {
         step, rid, csrf: csrfOf(rid, cookie), client: { name: client.name, returnHost: hostOf(r.redirectUri) },
-        email: r.email || r.otp?.email || r.lastEmail || "", balances, packs, salesOn: creditsSalesEnabled(), capUsd: cfg.defaultCapUsd(), capMaxUsd: creditsBalanceMaxCents() / 100,
+        email: r.email || r.otp?.email || r.lastEmail || "", balances, packs, salesOn: creditsSalesEnabled(), cardOnly: resourceGroupOf(r.resource) === "directory", capUsd: cfg.defaultCapUsd(), capMaxUsd: creditsBalanceMaxCents() / 100,
         message: message || (step === "code" && !error && !isLocked ? "A six-digit code is on its way to this email." : ""), error: error || (isLocked ? LOCKED_TEXT : ""), locked: isLocked,
       }));
     }
@@ -912,7 +912,7 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
         if (!r.email) return render(res, rid, p, { error: "Sign in with your email first.", status: 400 });
         if (await over("buy", netKey(ip), cfg.sendsPerIp())) return render(res, rid, p, { error: "Too many requests. Try again later.", status: 429, retryAfter: cfg.windowMs() / 1000 });
         try {
-          const co = await credits.createCheckout(String(req.body?.pack || ""), { email: r.email, ip, returnTo: { success: `${baseUrl}${OAUTH_CONSENT_PATH}/bought?rid=${rid}&session={CHECKOUT_SESSION_ID}`, cancel: `${baseUrl}${OAUTH_CONSENT_PATH}?rid=${rid}` }, country: saleLocationOf(req).buyerCountry, door: "connector" });
+          const co = await credits.createCheckout(String(req.body?.pack || ""), { email: r.email, ip, returnTo: { success: `${baseUrl}${OAUTH_CONSENT_PATH}/bought?rid=${rid}&session={CHECKOUT_SESSION_ID}`, cancel: `${baseUrl}${OAUTH_CONSENT_PATH}?rid=${rid}` }, country: saleLocationOf(req).buyerCountry, door: "connector", noCrypto: resourceGroupOf(r.resource) === "directory" });
           return noStore(res).redirect(303, co.url);
         } catch (e) {
           if (e?.buyerSafe) return render(res, rid, p, { error: String(e.message).slice(0, 200), status: e.statusCode === 429 ? 429 : 400, retryAfter: e.retryAfter });

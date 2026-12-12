@@ -247,14 +247,19 @@ const SPT_API_VERSION = "2026-07-29.preview"; // the version mppx's stripe metho
  *  buy now, pay later (every type Stripe lists as one: `affirm`,
  *  `afterpay_clearpay`, `alma`, `billie`, `klarna`, `kriya`, `mondu`,
  *  `scalapay`, `sequra`, `sunbit`, `zip`). A token of one of these types is
- *  refused before the handler runs: the capture asks for a card and forbids
- *  redirects, so it would fail after the paid work. A narrow named list:
- *  `card` (Apple Pay, Google Pay and Link cards included), `link`, and a type
- *  that is absent or not on the list are answered exactly as before.
- *  `link` stays allowed on purpose: a token issued through a Link wallet may
- *  read `link` even when a card funds it, and refusing it could turn away the
- *  proven Link card path. Link funding is revisited once a real Link agent
- *  token's granted-token read has been seen. */
+ *  refused before the handler runs: the capture confirms at once with
+ *  redirects forbidden (mppx: automatic_payment_methods, allow_redirects
+ *  "never"), and a pay later method needs the buyer's redirect, so it would
+ *  fail after the paid work. A narrow named list: `card` (Apple Pay, Google
+ *  Pay and Link cards included), `link`, and a type that is absent or not on
+ *  the list are answered exactly as before.
+ *  `link` is accepted, decided on Stripe's own reference: the granted token's
+ *  `payment_method_details.type` enum is `affirm`, `card`, `klarna` and
+ *  `link`; a `link` PaymentMethod pays with the buyer's saved Link details
+ *  (a card, or a US bank account through Instant Bank Payments), and Instant
+ *  Bank Payments confirm at once with no redirect and settle on the card
+ *  timeline, so a `link` token captures like a card token after the handler.
+ *  scripts/test-mpp-stripe.js pins the documented enum to this split. */
 export const NON_CARD_SPT_TYPES = Object.freeze(new Set(["affirm", "afterpay_clearpay", "alma", "billie", "klarna", "kriya", "mondu", "scalapay", "sequra", "sunbit", "zip"]));
 /** The named non-card type of a granted token, or null when the token is
  *  card-backed, names no type, or names a type not on the list. */
@@ -278,7 +283,7 @@ export async function checkGrantedToken(spt, amountCents, { fetchImpl = fetch, s
   let t;
   try { t = await res.json(); } catch { return { ok: false, unavailable: true, reason: "Stripe returned an unreadable payment token" }; }
   const nonCard = nonCardTokenType(t);
-  if (nonCard) return { ok: false, notCard: nonCard, reason: `the payment token is not backed by a card (${nonCard}); card payments here take a card-backed token only. Nothing was charged` };
+  if (nonCard) return { ok: false, notCard: nonCard, reason: `the payment token is not backed by a card (${nonCard}); card payments here take a card or Link token only. Nothing was charged` };
   if (t?.deactivated_at || t?.deactivated_reason) return { ok: false, reason: `the payment token is no longer active (${String(t.deactivated_reason || "deactivated").slice(0, 20)})` };
   const lim = t?.usage_limits || {};
   if (Number.isFinite(lim.expires_at) && lim.expires_at * 1000 <= now) return { ok: false, reason: "the payment token has expired" };

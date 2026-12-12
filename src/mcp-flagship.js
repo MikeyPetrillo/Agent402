@@ -488,6 +488,7 @@ export const FLAGSHIP_OUTPUT_SCHEMAS = {
       title: { type: ["string", "null"] },
       wordCount: { type: "integer" },
       markdown: { type: "string" },
+      untrustedContent: { type: "boolean" },
     },
     additionalProperties: true,
   },

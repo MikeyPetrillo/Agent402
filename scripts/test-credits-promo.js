@@ -85,12 +85,12 @@ promoSwitch(false);
   delete process.env.CREDITS_CRYPTO;
   await cr.createCheckout(PACK, { email: "a@x.com", ip: "203.0.113.1" });
   const cOff = creates.pop();
-  ok(!creditsCryptoOn() && creditsPayPhrase() === "card", "crypto switch off: credits are bought by card");
+  ok(!creditsCryptoOn() && creditsPayPhrase() === "card or another method the checkout offers", "crypto switch off: credits are bought by card or another method the checkout offers, never card alone");
   same(cOff.excluded_payment_method_types, ["crypto", "affirm", "afterpay_clearpay", "alma", "billie", "klarna", "scalapay", "sequra", "sunbit", "zip"], "crypto switch off: the pack checkout excludes the stablecoin method and the pay later methods");
   const pageOff = creditsPage(B, true);
-  ok(/^Buy credits once by card and get a key/.test(ledeOf(pageOff)) && / by card, get a key/.test(metaOf(pageOff)) && !/crypto|USDC/.test(ledeOf(pageOff) + metaOf(pageOff)), "crypto switch off: the credits page says card only");
-  ok(/balance by card\./.test(consent()) && />Buy by card</.test(consent()) && !/crypto/.test(consent()), "crypto switch off: the connector sign-in says card only");
-  ok(/new keys are sold by card at /.test(skillMd(B, {})), "crypto switch off: SKILL.md says card");
+  ok(/^Buy credits once by card or another method the checkout offers and get a key/.test(ledeOf(pageOff)) && / by card or another method the checkout offers, get a key/.test(metaOf(pageOff)) && !/crypto|USDC/.test(ledeOf(pageOff) + metaOf(pageOff)), "crypto switch off: the credits page says card or another method, no crypto");
+  ok(/balance by card or another method the checkout offers\./.test(consent()) && />Buy by card</.test(consent()) && !/crypto/.test(consent()), "crypto switch off: the connector sign-in says card or another method, no crypto");
+  ok(/new keys are sold by card or another method the checkout offers at /.test(skillMd(B, {})), "crypto switch off: SKILL.md says card or another method");
   process.env.CREDITS_CRYPTO = "on";
   await cr.createCheckout(PACK, { email: "a@x.com", ip: "203.0.113.1" });
   const cOn = creates.pop();
@@ -100,13 +100,13 @@ promoSwitch(false);
   const { excluded_payment_method_types: _y, ...onRest } = cOn;
   same(onRest, offRest, "crypto switch on: every other session parameter is the one the switch-off checkout sends");
   const pageOn = creditsPage(B, true);
-  ok(/^Buy credits once by card or crypto \(USDC\) and get a key/.test(ledeOf(pageOn)), "crypto switch on: the credits lede says card or crypto (USDC)");
+  ok(/^Buy credits once by card, crypto \(USDC\) or another method the checkout offers and get a key/.test(ledeOf(pageOn)), "crypto switch on: the credits lede says card or crypto (USDC)");
   const meta = metaOf(pageOn);
-  ok(/ by card or crypto \(USDC\), get a key/.test(meta) && meta.length <= 155, `crypto switch on: the description says card or crypto (USDC) and fits the snippet (${meta.length} characters)`);
-  ok(/balance by card or crypto \(USDC\)\./.test(consent()) && />Buy by card or crypto</.test(consent()), "crypto switch on: the connector sign-in says card or crypto");
-  ok(/new keys are sold by card or crypto \(USDC\) at /.test(skillMd(B, {})), "crypto switch on: SKILL.md says card or crypto (USDC)");
+  ok(/ by card, crypto \(USDC\) or another method the checkout offers, get a key/.test(meta) && meta.length <= 155, `crypto switch on: the description says card or crypto (USDC) and fits the snippet (${meta.length} characters)`);
+  ok(/balance by card, crypto \(USDC\) or another method the checkout offers\./.test(consent()) && />Buy by card or crypto</.test(consent()), "crypto switch on: the connector sign-in says card or crypto");
+  ok(/new keys are sold by card, crypto \(USDC\) or another method the checkout offers at /.test(skillMd(B, {})), "crypto switch on: SKILL.md says card or crypto (USDC)");
   delete process.env.CREDITS_SALES;
-  ok(!creditsCryptoOn() && creditsPayPhrase() === "card", "crypto switch on with credits off sale: nothing says crypto");
+  ok(!creditsCryptoOn() && creditsPayPhrase() === "card or another method the checkout offers", "crypto switch on with credits off sale: nothing says crypto");
   process.env.CREDITS_SALES = "on";
   delete process.env.CREDITS_CRYPTO;
 }
@@ -651,9 +651,9 @@ ok((await cr.refundRequestsOwed()).includes(cf.keyId), "...and is listed owed fo
   // With the switch on, the moved sentences name crypto.
   process.env.CREDITS_CRYPTO = "on";
   const { creditsPayPhrase: cp, creditsPayShort: cs } = await import("../src/credits-sales.js");
-  ok(cp() === "card or crypto (USDC)" && cs() === "card or crypto", "crypto switch on: the long and short purchase phrases both name crypto");
+  ok(cp() === "card, crypto (USDC) or another method the checkout offers" && cs() === "card or crypto" && cp({ noCrypto: true }) === "card or another method the checkout offers" && cs({ noCrypto: true }) === "card", "crypto switch on: the long and short purchase phrases both name crypto");
   delete process.env.CREDITS_CRYPTO;
-  ok(cp() === "card" && cs() === "card", "crypto switch off: both phrases say card");
+  ok(cp() === "card or another method the checkout offers" && cs() === "card", "crypto switch off: the long phrase names card and the other checkout methods, the short one card");
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
