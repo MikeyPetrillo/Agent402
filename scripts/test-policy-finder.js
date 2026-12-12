@@ -17,6 +17,9 @@
 //      is an error;
 //   6. the catalog entry: wallet-only, robots-gated, listed where upto is
 //      offered or on a free-mode server.
+//   8. a retail site, a subscription site, and an old dated policy PDF kept
+//      online beside a newer page (superseded, with controls), plus lodging
+//      sentences read from real sites.
 //
 //   node scripts/test-policy-finder.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
@@ -70,6 +73,23 @@ const { ROBOTS_GATED_SLUGS } = await import("../src/tools/robots-gate.js");
   // "do not sell ... data" in its common wordings, and a privacy address given for access or erasure requests.
   for (const t of ["We do not sell customer data.", "Agent402 never rents or sells the data it keeps.", "We will not sell your information to anyone."]) ok(f(["dataSale"], [t])[0] === 'dataSale={"sold":false}', `data sale read from "${t}"`);
   ok(f(["dataSale"], ["We sell gift cards and tickets."]).length === 0, "control: selling goods says nothing of data");
+  // Read by clause: a negation never reaches past an exception word, a sale in
+  // the exception of a negated share is a sale, a negated sale with an exception says so.
+  const sale = [
+    ["We do not share your data, except that we sell it to advertisers.", '{"sold":true}'],
+    ["We do not share personal data except when we sell it to partners.", '{"sold":true}'],
+    ["We share your personal data with partners, except that we do not sell it.", '{"sold":false}'],
+    ["We do not sell your personal data, except to our affiliates.", '{"sold":false,"withExceptions":true}'],
+    ["We do not sell or share your personal information unless required by law.", '{"sold":false,"withExceptions":true}'],
+    ["We share and sell your personal information to advertising partners.", '{"sold":true}'],
+    ["We may sell your personal data to third parties.", '{"sold":true}'],
+    ["Your personal data may be sold to partners.", '{"sold":true}'],
+    ["Your data is never sold.", '{"sold":false}'],
+    ["We sell products, but we never sell your data.", '{"sold":false}'],
+    ["We do not share or sell your data.", '{"sold":false}'],
+  ];
+  for (const [t, want] of sale) ok(f(["dataSale"], [t])[0] === `dataSale=${want}`, `data sale read by clause from "${t}" (${f(["dataSale"], [t])[0] || "none"})`);
+  for (const t of ["We sell data plans and phones.", "We do not share your data except with vendors."]) ok(f(["dataSale"], [t]).length === 0, `control: "${t}" says nothing of a data sale`);
   for (const t of ["Send access or deletion requests to data@example.com.", "To request erasure of your data, email help@example.com.", "You can ask for access, correction or erasure at help@example.com."]) ok(f(["privacyContact"], [t])[0] === `privacyContact=${JSON.stringify({ email: /\S+@\S+\.com/.exec(t)[0] })}`, `a privacy contact read from "${t}"`);
   ok(f(["privacyContact"], ["Questions about your order? Email orders@example.com."]).length === 0, "control: an order address is no privacy contact");
   const merged = T.sentencesOf("Do you rent to locals?\nYes, with a $150 deposit per room.").sentences[0];
@@ -186,6 +206,100 @@ const run = (input, req = null, opts = {}) => runAsRouteCall(() => K.runPolicyFi
   const rest = await run({ url: `${H}/` });
   ok(rest.notReached.some((n) => n.url === `${H}/` && n.reason === "robots_disallowed") && rest.pagesFound.length > 0, "control: the start page refused alone, the sitemap's pages are still read");
   robotsDeny = new Set([`${H}/terms/`]);
+}
+
+// ---- 8. a retail site, a subscription site and an old dated policy PDF --------------
+// Shaped on sentences read from real sites on a local run (2026-12-12): a
+// retail returns page, a subscription's terms, a lodging FAQ, and a site that
+// keeps a 2024 house-rules PDF online beside a policies page updated in 2026.
+{
+  const site = (host, pages, pdf = null) => ({
+    robots: async () => {}, politeTurn: async () => {}, visibleText: K.realDeps.visibleText, render: async () => ({ markdown: "" }),
+    fetch: async (u) => {
+      if (u.endsWith("/sitemap.xml") || !(u in pages)) throw Object.assign(new Error("missing"), { statusCode: 422, upstreamStatus: 404 });
+      const isPdf = u.endsWith(".pdf");
+      return { finalUrl: u, buffer: Buffer.from(pages[u]), contentType: isPdf ? "application/pdf" : "text/html", validators: { lastModified: isPdf ? pdf?.httpLastModified || null : null } };
+    },
+    pdfText: async () => pdf?.text || { text: "" },
+  });
+  const go = (deps, input) => runAsRouteCall(() => K.runPolicyFinder(input, null, { deps, today, renderUsd: 0 }));
+
+  // Retail: return window, final sale, return shipping, free shipping over an amount.
+  const R = "https://shop.example";
+  const retail = await go(site(R, {
+    [`${R}/`]: html("Shop", `<a href="/pages/returns">Returns</a>`),
+    [`${R}/pages/returns`]: html("Returns & Exchanges", `<p>Our standard return policy is 30 days from delivery.</p><p>Final sale items cannot be returned or exchanged.</p>
+      <p>We provide a prepaid return label, so return shipping is free.</p><p>Free ground shipping on orders over $75.</p><p>A 15% restocking fee applies to opened electronics.</p>`),
+  }), { url: `${R}/`, topics: "retail", asOf: "2026-12-10" });
+  ok(retail.current.returnWindow.value?.window === "30 days" && retail.current.finalSale.state === "posted" && retail.current.returnShipping.value?.paidBy === "merchant", `retail: return window, final sale and who pays return shipping (${JSON.stringify([retail.current.returnWindow.value, retail.current.returnShipping.value])})`);
+  ok(JSON.stringify(retail.current.shippingCost.value) === '{"free":true,"over":"$75"}', `retail: "free ground shipping on orders over $75" is free shipping over $75, not a $75 charge (${JSON.stringify(retail.current.shippingCost.value)})`);
+  ok(retail.current.restockingFee.value?.amount === "15%" && retail.current.priceMatch.state === "not_posted", `retail: a restocking fee, and price match not posted (${JSON.stringify(retail.current.restockingFee.value)})`);
+
+  // Subscription: auto-renew, notice, refund on cancel, trial; a court's "trial" is no trial.
+  const S = "https://box.example";
+  const sub = await go(site(S, {
+    [`${S}/`]: html("Box", `<a href="/terms">Terms</a>`),
+    [`${S}/terms`]: html("Terms of Service", `<p>Last updated: October 2, 2026</p><p>Your subscription will automatically renew each month until you cancel.</p>
+      <p>You must cancel at least 5 days before your next delivery to avoid being charged.</p><p>If you cancel, you will receive a prorated refund for any unused weeks.</p>
+      <p>New members may start with a 14-day free trial.</p><p>You waive any right to a trial by jury, and disputes go to small claims court.</p>`),
+  }), { url: `${S}/`, topics: "subscription", asOf: "2026-12-10" });
+  ok(sub.current.autoRenew.value?.autoRenews === true && sub.current.noticePeriod.value?.notice === "5 days" && sub.current.refundOnCancel.value?.refund === "prorated", `subscription: auto-renew, notice and refund on cancel (${JSON.stringify([sub.current.noticePeriod.value, sub.current.refundOnCancel.value])})`);
+  ok(sub.current.trial.value?.length === "14 days" && !sub.current.trial.also?.length && !/jury/.test(JSON.stringify(sub.current.trial)), `subscription: the 14-day trial, never the jury trial (${JSON.stringify(sub.current.trial)})`);
+
+  // The old dated policy PDF: effective 2024, never changed since, beside a policies page updated in 2026.
+  const I = "https://www.inn.example";
+  const old = { text: "House Rules\nEffective January 1, 2024\nCheck-in after 3 pm.\nA resort fee of $10 per night applies.", info: { title: "House Rules", creationDate: "D:20231215000000Z" }, modDate: "D:20240105000000Z" };
+  const innPages = {
+    [`${I}/`]: html("Home", `<a href="/policies/">Policies</a> <a href="/files/house-rules.pdf">House rules (PDF)</a>`),
+    [`${I}/policies/`]: html("Policies", `<p>Last updated: March 1, 2026</p><p>Check-in after 4 pm.</p><p>A resort fee of $20 per night applies.</p>`),
+    [`${I}/files/house-rules.pdf`]: "%PDF-1.4 fixture",
+  };
+  const inn = await go(site(I, innPages, { text: old, httpLastModified: "Mon, 08 Jan 2024 10:00:00 GMT" }), { url: `${I}/`, topics: "lodging", asOf: "2026-12-10" });
+  const pdfPage = inn.pagesFound.find((p) => p.url.endsWith(".pdf"));
+  ok(pdfPage?.status === "superseded" && pdfPage.dates.effective === "2024-01-01", `the 2024 house-rules PDF, unchanged since, is superseded by the policies page updated in 2026 (${JSON.stringify(pdfPage)})`);
+  ok(inn.current.checkIn.value?.time === "4:00 pm" && inn.current.resortFee.value?.amount === "$20" && !inn.conflicts.length && inn.superseded.some((x) => x.field === "resortFee" && x.value.amount === "$10"), `the current page's 4 pm and $20 win; the PDF's $10 is listed superseded (${JSON.stringify([inn.current.checkIn.value, inn.current.resortFee.value])})`);
+  // Control: the same PDF modified in 2026 is a version still in force, so it stays current.
+  const kept = await go(site(I, innPages, { text: { ...old, modDate: "D:20260601000000Z" }, httpLastModified: "Mon, 01 Jun 2026 10:00:00 GMT" }), { url: `${I}/`, topics: "lodging", asOf: "2026-12-10" });
+  ok(kept.pagesFound.find((p) => p.url.endsWith(".pdf"))?.status === "current", "control: an effective-dated PDF modified after the page's update stays current");
+  // Control: a page that states no effective day is never superseded by this rule.
+  const plain = await go(site(I, { ...innPages, [`${I}/files/house-rules.pdf`]: "%PDF" }, { text: { ...old, text: "House Rules\nCheck-in after 3 pm." } }), { url: `${I}/`, topics: "lodging", asOf: "2026-12-10" });
+  ok(plain.pagesFound.find((p) => p.url.endsWith(".pdf"))?.status === "current", "control: an old PDF that states no effective day keeps its status");
+
+  // Lodging, read from a real FAQ: a question read with its answer, a pet rule
+  // stated across two sentences, a locals deposit past the cap of one page.
+  const f = (fields, sentences) => T.fieldsOnPage(sentences, "https://x.example/p", fields);
+  // Refunds: a penalty or a fee kept back is not a refund policy (Crown Reef, a retail returns page).
+  for (const t of ["There will be a charge of $250 and eviction with no refund if there is evidence of smoking.", "Paid shipping fees will not be refunded.", "A $100 fine applies, and violations are not refunded.", "The booking fee is non-refundable."]) ok(!f(["refunds"], [t]).length, `refunds: "${t}" is no refund policy`);
+  for (const [t, want] of [["Once registered, there are no refunds for early departure.", '{"rule":"no refund"}'], ["Cancellations 8 days or more before arrival receive a refund within 14 days.", '{"window":"14 days"}'], ["All sales are non-refundable.", '{"rule":"no refund"}']]) ok(JSON.stringify(f(["refunds"], [t])[0]?.value) === want, `control: refunds read from "${t}" (${JSON.stringify(f(["refunds"], [t])[0]?.value)})`);
+  // Deposit: a deposit stated for one product says so and yields to the deposit for every stay.
+  const dp = [{ url: "https://x.example/policies/", status: "current", window: { from: null, to: null }, family: "policies" }];
+  const dep = (ss, extra = []) => T.chooseCurrent([...f(["deposit"], ss).map((c) => ({ ...c, url: dp[0].url })), ...extra], [...dp, { url: "https://x.example/faq/", status: "current", window: { from: null, to: null }, family: "faq" }], ["deposit"], "2026-12-10", { complete: true, policyPageRead: true }).current.deposit;
+  const car = dep(["A deposit of $100.00 per person will be taken upon booking for all golf packages.", "A $100 security deposit is due at check-in and is refundable at check-out."]);
+  ok(/security deposit is due at check-in/.test(car.quote) && car.value.amount === "$100" && !car.value.appliesTo, `the deposit quotes the deposit for every stay, not the golf-package one (${car.quote})`);
+  ok(f(["deposit"], ["A deposit of $100.00 per person will be taken upon booking for all golf packages."])[0]?.value.appliesTo === "golf packages", "a product deposit names what it applies to");
+  const cross = dep(["A $50 security deposit is due at check-in."], f(["deposit"], ["A $300 deposit is required for wedding events."]).map((c) => ({ ...c, url: "https://x.example/faq/" })));
+  ok(cross.value?.amount === "$50" && !cross.conflict, `a product deposit on another page is no conflict with the stay deposit (${JSON.stringify(cross)})`);
+  const real = dep(["A $50 security deposit is due at check-in."], f(["deposit"], ["A $75 security deposit is due at check-in."]).map((c) => ({ ...c, url: "https://x.example/faq/" })));
+  ok(real.conflict === true, "control: two stay deposits that disagree are still a conflict");
+  // A bot check (a challenge header on the fetch) names itself and keeps the status; a plain 403 does not.
+  const nr = K.notReachedOf("https://x.example/p", Object.assign(new Error("challenge"), { statusCode: 422, upstreamStatus: 403, challenge: true, hint: "bot-challenge" }));
+  ok(nr.reason === "blocked" && nr.blockedReason === "bot_check" && nr.upstreamStatus === 403, `notReached says bot_check with HTTP 403 kept (${JSON.stringify(nr)})`);
+  const waf = K.notReachedOf("https://x.example/p", Object.assign(new Error("challenge"), { statusCode: 422, upstreamStatus: 202, challenge: true, hint: "bot-challenge" }));
+  ok(waf.reason === "blocked" && waf.blockedReason === "bot_check" && waf.upstreamStatus === 202, `a 202 challenge is blocked, not ok (${JSON.stringify(waf)})`);
+  const pl = K.notReachedOf("https://x.example/p", Object.assign(new Error("refused"), { statusCode: 422, upstreamStatus: 403 }));
+  ok(pl.reason === "blocked" && pl.blockedReason === "http_403" && !("upstreamStatus" in pl), `control: a plain 403 reads http_403 as before (${JSON.stringify(pl)})`);
+  ok(!f(["trial"], ["You waive any right to a trial by jury, and disputes go to small claims court."]).length && f(["trial"], ["New members may start with a 14-day free trial."])[0]?.value.length === "14 days", "a court's trial is no trial; a free trial is");
+  ok(!f(["fees"], ["What is the security deposit and Worry Free Vacation fee? A refundable $100 security deposit is due at check-in."]).length, "an FAQ question's fee is not given the answer's deposit amount");
+  ok(f(["fees"], ["How much is the cleaning fee? It is $50 per stay."])[0]?.value[0]?.amount === "$50", "control: an FAQ answer that states only the fee's amount gives it");
+  for (const t of ["We are now accepting pets on the first 3 floors.", "Only cats and dogs are accepted.", "Pets Welcome (additional fees apply)"]) ok(f(["pets"], [t])[0]?.value.allowed === true, `pets allowed read from "${t}"`);
+  ok(f(["pets"], ["Dogs are not accepted."])[0]?.value.allowed === false, "control: a negated acceptance is no pets");
+  const locals = [...Array(7)].map((_, i) => `Local guests are welcome in room block ${i + 1}.`).concat(["Please note: A $150 refundable cash security deposit is required at check-in for all local guest reservations."]);
+  ok(!f(["deposit", "localResidents"], locals).some((c) => c.field === "deposit"), "a locals deposit is never the generic deposit, even past the specific field's first six sentences on the page");
+  const pages = [{ url: "https://x.example/policies/", status: "current", window: { from: null, to: null }, family: "policies" }];
+  const two = T.chooseCurrent(f(["pets"], ["There is a nightly pet rate of $15 plus tax per pet.", "We are now accepting pets on the first 3 floors.", "A $500 fine applies to any unregistered dog."]).map((c) => ({ ...c, url: pages[0].url })), pages, ["pets"], "2026-12-10", { complete: true, policyPageRead: true });
+  ok(two.current.pets.value?.allowed === true && JSON.stringify(two.current.pets.value.fees) === '["$15"]' && two.current.pets.also?.some((a) => /accepting pets/.test(a.quote)), `a pet rate and "we accept pets" on one page read as one rule, with no fine taken as a fee (${JSON.stringify(two.current.pets)})`);
+  const no = T.chooseCurrent(f(["pets"], ["NO PETS ALLOWED.", "A $500 fine applies to any pet found in a room."]).map((c) => ({ ...c, url: pages[0].url })), pages, ["pets"], "2026-12-10", { complete: true, policyPageRead: true });
+  ok(no.current.pets.value?.allowed === false && !no.current.pets.value.fees, `control: "no pets" takes no fee from a fine sentence (${JSON.stringify(no.current.pets.value)})`);
 }
 
 // ---- 5. money ---------------------------------------------------------------------

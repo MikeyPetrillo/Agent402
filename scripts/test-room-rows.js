@@ -98,6 +98,12 @@ const IMG = "https://media.coralcrest.example/rooms/";
   ok(cant.features.dishwasher.evidence === "not_listed" && cant.features.dishwasher.value === NOT_LISTED, `"can't tell" from the photos is not_listed (${JSON.stringify(cant.features.dishwasher)})`);
   const two = roomTypesAnswer({ question: "Is there a dishwasher or a microwave?" }, { "page-images": page("### Sea Suite\nSleeps 2."), "image-describe": said("yes") }).rows[0];
   ok(two.features.dishwasher.evidence === "not_listed" && two.features.microwave.evidence === "not_listed" && two.photoAnswer.answer === "yes", "a question naming two features is kept as photoAnswer and answers neither feature");
+  // Several rows on a page: each row's pictures are combined by the one rule too.
+  const multi = { url: "u", finalUrl: "u", title: "t", text: "### Sea Suite\nSleeps 2.\n### Bay Suite\nSleeps 4.", images: [{ url: "https://h.example/b.jpg", alt: "Sea Suite bedroom" }, { url: "https://h.example/k.jpg", alt: "Sea Suite kitchen" }, { url: "https://h.example/k2.jpg", alt: "Bay Suite kitchen" }], notReached: [] };
+  const res = [{ image: "https://h.example/b.jpg", answer: "no", confidence: "medium" }, { image: "https://h.example/k.jpg", answer: "can't tell", confidence: "medium", closerLook: { region: "lower part", answer: "can't tell" } }, { image: "https://h.example/k2.jpg", answer: "no", confidence: "high" }];
+  const m = roomTypesAnswer({ question: KITCHEN_Q }, { "page-images": multi, "image-describe": { results: res } }).rows;
+  ok(m[0].features.dishwasher.evidence === "not_listed" && m[0].photoAnswer.answer === "can't tell", `a row whose only no is medium beside its unreadable kitchen photo is not a no (${JSON.stringify(m[0].features.dishwasher)})`);
+  ok(m[1].features.dishwasher.value === "no" && m[1].features.dishwasher.evidence === "photo_no", "control: a row whose kitchen photo reads a high no is no");
   ok(JSON.stringify(questionFeatures(KITCHEN_Q)) === '["dishwasher"]' && questionFeatures("Is there a hot tub?")[0] === "whirlpool", "a question's feature is read with the same words as the text");
   const fullKitchen = roomRows({ text: "### Sea Suite\nFully equipped kitchen.\nGourmet kitchen with all appliances.", title: "t", sourcePage: "u" }).rows[0];
   ok(fullKitchen.dishwasher === NOT_LISTED && APPLIANCES.every((a) => fullKitchen[a] === NOT_LISTED), "a fully equipped kitchen or \"all appliances\" lists no appliance by name");

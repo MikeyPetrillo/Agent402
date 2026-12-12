@@ -12,6 +12,7 @@ import { capByCeiling, ceilingPassed, ceilingLeftMs, assertBeforeCeiling } from 
 // router passes its own).
 import { FETCH_UA, PROBE_UA, CRAWLER_UA } from "../user-agents.js";
 import { noteHostRequest } from "../seller-load.js";
+import { challengeByHeaders } from "../page-status.js";
 
 const MAX_BYTES = 5 * 1024 * 1024;
 /** The size a fetch is held to when its caller names none. */
@@ -795,11 +796,18 @@ export async function safeFetch(rawUrl, { binary = false, maxBytes = MAX_BYTES, 
   // real upstream outage — surface as 502 and count it under server_errored. In
   // both cases the message names the upstream status so the agent knows what to
   // do next (fix the URL vs. retry later).
-  if (!response.ok) {
-    const failure = upstreamFailure(response.status, {
-      retryAfter: retryAfterSeconds(response.headers.get("retry-after")),
-      host: safeHostOf(response.url),
-    });
+  // A bot challenge the response's headers declare (src/page-status.js
+  // CHALLENGE_HEADERS) is a refusal whatever its status, kept as the status
+  // the site sent: never a page to read, and never retried as anyone else.
+  const challenged = challengeByHeaders((n) => response.headers.get(n));
+  if (!response.ok || challenged) {
+    const failure = !response.ok
+      ? upstreamFailure(response.status, {
+        retryAfter: retryAfterSeconds(response.headers.get("retry-after")),
+        host: safeHostOf(response.url),
+      })
+      : Object.assign(new Error(`The host answered a bot challenge (HTTP ${response.status}), so the page was not read`), { statusCode: 422, upstreamStatus: response.status, attribution: "upstream-access" });
+    if (challenged) Object.assign(failure, { challenge: true, hint: "bot-challenge" });
     // A caller that asked for it gets the head of the refusal's body, for its
     // own judgment of the refusal: non-enumerable, so no answer or log line
     // that spreads the error carries it.

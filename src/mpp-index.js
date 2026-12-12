@@ -1036,9 +1036,9 @@ const endpointForServe = (e, description, label, path) => {
 };
 // An endpoint in the envelope with its description cut to its descriptive
 // sentences, the count of the rest and, when none is left, the fixed note.
-const describedEndpoint = (out) => {
+const describedEndpoint = (out, names = null) => {
   if (!out || typeof out.description !== "string") return out;
-  const d = descriptiveSentences(out.description);
+  const d = descriptiveSentences(out.description, { names });
   if (!d.dropped) return out;
   return { ...out, description: d.text || null, [DESCRIPTION_DROPPED_FIELD]: d.dropped, ...(d.text ? {} : { descriptionNote: DESCRIPTION_ALL_DROPPED_NOTE }) };
 };
@@ -1104,11 +1104,13 @@ function screenMppSellerText(s, endpoints, tags, categories) {
     // descriptive sentences only (descriptiveSentences, src/listing-screen.js),
     // as an x402 row's is, with a count of the rest and a note when none is
     // left; search and routing read the snapshot's whole text.
-    const described = descriptiveSentences(descOf(s.description));
+    // The seller's own names are read as the listing itself (a brand self-reference).
+    const selfNames = [s.name, s.realm].filter((v) => typeof v === "string");
+    const described = descriptiveSentences(descOf(s.description), { names: selfNames });
     Object.assign(provided, {
       description: described.text || null, [DESCRIPTION_DROPPED_FIELD]: described.dropped || null,
       tags: text(tags).map((x) => cleanListingText(x, LISTING_NAME_MAX)), categories: text(categories).map((x) => cleanListingText(x, LISTING_NAME_MAX)),
-      endpoints: endpoints.map((e) => describedEndpoint(endpointForServe(e, descOf, own, ownPath))).filter(Boolean),
+      endpoints: endpoints.map((e) => describedEndpoint(endpointForServe(e, descOf, own, ownPath), selfNames)).filter(Boolean),
     });
     const env = sellerProvided(provided);
     return env ? { ...out, sellerProvided: env } : out;

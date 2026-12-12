@@ -113,6 +113,34 @@ for (const kw of ["$ref", "allOf", "oneOf", "not"]) {
   ok(c.state === "partial", "...and dropping it is recorded as partial, not silently as a clean read");
 }
 
+// --- a required BODY name the charset refuses reads partial too --------------
+// The parameter walk marked a refused name partial; the body walk dropped it
+// silently, so a body that requires "@type" (JSON-LD), "$schema", "24h" or a
+// name with a space read declared on a short list, and absent ("requires
+// nothing") when it was the only required name. Every class, both sources.
+{
+  const REFUSED = ["@type", "$schema", "24h_volume", "dc:title", "user name", "pr\u00e9nom", "items[*]"];
+  for (const bad of REFUSED) {
+    const only = requestContractOf({ requestBody: jsonBody(obj([bad], { [bad]: { type: "string" } })) });
+    ok(only.state === "partial" && !JSON.stringify(only).includes(bad), `a body whose only required name is ${JSON.stringify(bad)} reads partial, never absent (got ${only.state})`);
+    const mixed = requestContractOf({ requestBody: jsonBody(obj(["city", bad], { city: { type: "string" }, [bad]: { type: "string" } })) });
+    ok(mixed.state === "partial" && mixed.required.body?.join() === "city", `beside a kept name, ${JSON.stringify(bad)} makes the contract partial and the kept name stays (got ${mixed.state}, ${mixed.required.body})`);
+    const nested = requestContractOf({ requestBody: jsonBody(obj(["opts"], { opts: obj([bad], { [bad]: { type: "string" } }) })) });
+    ok(nested.state === "partial" && nested.required.body?.join() === "opts", `a nested required ${JSON.stringify(bad)} reads partial (got ${nested.state})`);
+    const manifest = requestContractFromInputSchema(obj(["city", bad], { city: { type: "string" }, [bad]: { type: "string" } }), "POST");
+    ok(manifest.state === "partial" && manifest.required.body?.join() === "city", `a manifest body requiring ${JSON.stringify(bad)} reads partial (got ${manifest.state})`);
+  }
+  // Controls: identifier names (dashes, dots, indexes, underscores, 64 chars)
+  // read declared exactly as before, and an optional refused name changes nothing.
+  const GOOD = ["city", "_id", "x-api-version", "items[0]", "a".repeat(64), "Content_Type2"];
+  const c = requestContractOf({ requestBody: jsonBody(obj(GOOD, Object.fromEntries(GOOD.map((n) => [n, { type: "string" }])))) });
+  ok(c.state === "declared" && c.required.body.join() === GOOD.join(), `control: identifier names read declared (got ${c.state})`);
+  const opt = requestContractOf({ requestBody: jsonBody(obj(["city"], { city: { type: "string" }, "@type": { type: "string" } })) });
+  ok(opt.state === "declared" && opt.required.body.join() === "city", `control: a refused OPTIONAL name leaves the contract declared (got ${opt.state})`);
+  const none = requestContractOf({ requestBody: jsonBody(obj([], { city: { type: "string" } })) });
+  ok(none.state === "absent", `control: a body that requires nothing is still absent (got ${none.state})`);
+}
+
 // --- bounded ---------------------------------------------------------------
 {
   const many = Array.from({ length: 400 }, (_, i) => ({ name: `q${i}`, in: "query", required: true }));

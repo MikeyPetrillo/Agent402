@@ -474,7 +474,7 @@ export const X_DATA_TOOLS = [
     // A body quoted at the listed price (no authors); the keep-alive buys it.
     fromInput: { query: "x402 -is:retweet", max_results: 10 },
     description:
-      `Search public tweets from the last 7 days on X (Twitter) by query, using X API v2 search operators (keywords, from:, #hashtag, lang:, -is:retweet). Returns up to 10 tweets per call with text, created time, language, engagement metrics (likes, retweets, replies, quotes, impressions) and the author's id (authorId; author fields null, link by status id), plus a next_token for paging. Add authors: true for each author's username, name and verification and a link by username; that call is quoted at ${usd3(X_SEARCH_AUTHORS_USD)} in its 402.`,
+      `Search public tweets from the last 7 days on X (Twitter) by query; each row names its author by id only (authorId) unless you add authors: true. Uses X API v2 search operators (keywords, from:, #hashtag, lang:, -is:retweet). Returns up to 10 tweets per call with text, created time, language, engagement metrics (likes, retweets, replies, quotes, impressions), authorId and a link by status id, plus a next_token for paging; authorsIncluded says whether author names were read. Add authors: true for each author's username, name and verification and a link by username; that call is quoted at ${usd3(X_SEARCH_AUTHORS_USD)} in its 402.`,
     tags: [...SHARED_TAGS, "search", "recent"],
     discovery: {
       bodyType: "json",
@@ -496,6 +496,7 @@ export const X_DATA_TOOLS = [
           query: "x402 -is:retweet",
           count: 1,
           tweets: [TWEET_NO_AUTHOR_EXAMPLE],
+          authorsIncluded: false,
           nextToken: "b26v89c19zqg8o3fpzbl7xxxxx",
         },
       },
@@ -534,12 +535,17 @@ export const X_DATA_TOOLS = [
       } catch { /* bookkeeping only */ }
       const index = authors ? authorIndex(data.includes) : null;
       const tweets = (Array.isArray(data.data) ? data.data : []).map((t) => shapeTweet(t, index)).filter(Boolean);
+      // Whether the rows carry author names, in fields: false without authors
+      // (each author's id only); with authors, authorsMissing counts the rows
+      // whose author X's expansion did not return (author null).
       return {
         source: "x-api-v2",
         fetchedAt: nowIso(),
         query,
         count: tweets.length,
         tweets,
+        authorsIncluded: authors,
+        ...(authors ? { authorsMissing: tweets.filter((t) => t.author === null).length } : {}),
         nextToken: data.meta?.next_token ?? null,
       };
     },

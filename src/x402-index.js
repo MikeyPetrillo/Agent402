@@ -9996,7 +9996,7 @@ export function screenListingForServe({ name, description, category, tags, slug,
   const keep = (v, field) => (finding && field != null && withheld(field, v) ? null : v);
   // An unflagged description is served as its descriptive sentences only
   // (descriptiveSentences, src/listing-screen.js), with a count of the rest.
-  const described = finding ? null : descriptiveSentences(own.description);
+  const described = finding ? null : descriptiveSentences(own.description, { names: [own.name] });
   served.provided = sellerProvided({
     name: keep(own.name, name),
     description: finding ? null : described.text || null,

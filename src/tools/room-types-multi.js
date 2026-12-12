@@ -48,6 +48,7 @@
 // size suffix), so a buyer can hold that answer for a person to check.
 import { siteOf, BLOCKED_REASONS } from "../page-status.js";
 import { photoKeys } from "./room-rows.js";
+import { EVIDENCE_SCALE } from "../evidence-scale.js";
 import { setActualCharge, chargesActualSpend } from "../actual-charge.js";
 import { paymentHeaderOf, paymentSchemeOf } from "../payer.js";
 import { carriesPaymentAttempt } from "../payment-attempt.js";
@@ -219,7 +220,9 @@ export async function runRoomTypesMulti(input, req, { runOne, perPageUsd }) {
     }
     const pageStatus = statusOfFailure(err);
     const blockedReason = pageStatus === "blocked" || pageStatus === "robots_disallowed" ? blockedReasonOfFailure(err) : null;
-    pages.push({ url, pageStatus, ...(blockedReason ? { blockedReason } : {}), error: failureText(err) });
+    // A bot check keeps the HTTP status the site answered it with.
+    const upStatus = (Array.isArray(err?.failedSteps) ? err.failedSteps : []).find((s) => s.slug === "page-images")?.upstreamStatus ?? err?.upstreamStatus;
+    pages.push({ url, pageStatus, ...(blockedReason ? { blockedReason } : {}), ...(blockedReason === "bot_check" && Number.isInteger(upStatus) ? { upstreamStatus: upStatus } : {}), error: failureText(err) });
     // Stop on a block: no further page of this site is requested.
     if (STOP_ON.has(pageStatus)) stoppedBy = `site-${pageStatus === "blocked" ? "blocked" : "rate-limited"}`;
   }
@@ -247,6 +250,8 @@ export async function runRoomTypesMulti(input, req, { runOne, perPageUsd }) {
     pricing: { perPageUsd, pagesQuoted: n, quotedUsd, pagesRead: read, chargedUsd: kind ? readUsd : 0, payment: kind || "none", rule: PRICING_RULE },
     // A list answer that stopped short says so in fields (src/partial-answer.js).
     partial: { returned: read, matched: n, complete: read === n, truncated: read < n },
+    // Each row's evidence words, on the one scale the extraction packs share.
+    evidenceScale: EVIDENCE_SCALE,
     polite: true,
     elapsedMs: now() - startedAt,
     untrustedContent: true,
@@ -339,6 +344,7 @@ export function roomTypesBatchDef({ perPageUsd, packDef, runOne }) {
           summary: { pagesListed: 1, pagesRead: 1, pagesSkipped: 0, pagesCharged: 1, byStatus: { ok: 1 }, photosSharedAcrossPages: 0 },
           pricing: { perPageUsd, pagesQuoted: 1, quotedUsd: usd(1), pagesRead: 1, chargedUsd: usd(1), payment: "upto", rule: PRICING_RULE },
           partial: { returned: 1, matched: 1, complete: true, truncated: false },
+          evidenceScale: EVIDENCE_SCALE,
           polite: true,
           untrustedContent: true,
         },

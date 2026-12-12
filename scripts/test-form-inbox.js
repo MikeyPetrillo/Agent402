@@ -281,6 +281,44 @@ ok(wrongVal.length === 0, `control: ordinary values pass (${acceptedValues.lengt
     ];
     const boxStored = boxes.filter(([, num, sizes]) => { const e = post(splitAt(num, sizes)); return !(e?.statusCode === 422 && e.error === "credential_refused"); });
     ok(boxStored.length === 0, `a card in adjacent digit boxes of any card layout is refused 422 (${boxes.length}; stored: ${boxStored.map(([n]) => n).join(" | ") || "none"})`);
+    // Boxes with a filler field between them (a field with no digit: "-", " ",
+    // "x", an email), boxes of mixed sizes in any number, and a part shaped
+    // like a bare phone: adjacency counts only the fields that hold a digit, and
+    // a run of boxes of mixed sizes is a card when it is an issuer's number
+    // (prefix and length) passing the Luhn check.
+    {
+      const withFill = (num, sizes, fill) => { const out = {}; let i = 0; sizes.forEach((n, j) => { out[`c${j}`] = num.slice(i, i + n); i += n; if (fill != null && j < sizes.length - 1) out[`f${j}`] = fill; }); return out; };
+      const filled = [];
+      for (const sizes of [[8, 8], [6, 10], [4, 12], [4, 4, 8], [8, 4, 4], [3, 5, 8], [2, 3, 4, 7], [5, 3, 4, 4], [1, 2, 3, 4, 6]]) for (const fill of [null, "-", " ", "x", "a@b.example"]) filled.push([`${sizes.join("+")} filler ${JSON.stringify(fill)}`, withFill("4111111111111111", sizes, fill)]);
+      filled.push(["6+10, the tail a bare phone", withFill("4111112345678909", [6, 10], null)]);
+      filled.push(["10+6, the head a bare phone", withFill("4111112345678909", [10, 6], "-")]);
+      filled.push(["3+5+8 Mastercard", withFill("5555555555554444", [3, 5, 8], " ")]);
+      filled.push(["4+6+5 Amex, filler", withFill("378282246310005", [4, 6, 5], "x")]);
+      const fillStored = filled.filter(([, body]) => { const e = post(body); return !(e?.statusCode === 422 && e.error === "credential_refused"); });
+      ok(fillStored.length === 0, `a card in boxes with filler fields between them or in mixed sizes is refused 422 (${filled.length}; stored: ${fillStored.map(([n]) => n).join(" | ") || "none"})`);
+      // Controls: a run that passes the Luhn check but is no issuer's number,
+      // a money amount, a marked phone beside an order number.
+      const notCard = [
+        { a: "5611111111", b: "111113" }, // passes Luhn, prefix 56: no issuer
+        { account: "411111111111", amount: "1,111.00" },
+        { order: "411112", phone: "(704) 555-0182" },
+      ];
+      const notCardRefused = notCard.filter((b) => post(b));
+      ok(notCardRefused.length === 0, `control: a run that is no issuer's number, an amount or a marked phone beside an order is stored (${notCardRefused.map((b) => JSON.stringify(b)).join(" | ") || "none"})`);
+      // The false refusal rate on honest pairs (fixed seed), held under bounds:
+      // an order number of 6 to 12 digits beside a quantity, and a 12-digit
+      // account beside a 4-digit number (the one pair shape a 12+4 card
+      // layout shares; issuer prefixes and lengths about halve what Luhn alone refused).
+      let seed3 = 99;
+      const rnd3 = (n) => { seed3 = (seed3 * 1103515245 + 12345) % 2147483648; return Math.floor(seed3 / 65536) % n; };
+      const dig3 = (n) => Array.from({ length: n }, () => rnd3(10)).join("");
+      let oq = 0, a12 = 0;
+      for (let i = 0; i < 20000; i++) {
+        if (fi.credentialPostRule(["Dana", dig3(6 + rnd3(7)), String(1 + rnd3([9, 99, 999, 9999][rnd3(4)]))])) oq++;
+        if (fi.credentialPostRule(["Dana", dig3(12), dig3(4)])) a12++;
+      }
+      ok(oq / 20000 < 0.005 && a12 / 20000 < 0.045, `control: honest pairs are rarely refused (order + quantity ${(100 * oq / 20000).toFixed(2)}%, under 0.5%; 12-digit account + 4 digits ${(100 * a12 / 20000).toFixed(2)}%, under 4.5%)`);
+    }
     // Controls for the two-or-three-box read: a phone (any format), a zip (5
     // or 9 digits) and a date with separators beside other numbers are each
     // read as what they are, not as a card's part. Each pair joins to 13 to
