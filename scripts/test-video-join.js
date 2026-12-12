@@ -101,7 +101,9 @@ if (haveFfmpeg) {
   K.__setClipReaderForTest(async (url, max) => { reads.push(url); const b = clipsByUrl.get(url); if (!b) throw Object.assign(new Error("no such clip"), { statusCode: 400 }); if (b.length > max) throw Object.assign(new Error("too large"), { statusCode: 413 }); return b; });
   // Every ffmpeg run's arguments and stderr, for the decoder checks.
   const runs = [];
-  K.__setExecFileForTest((bin, args, opts, cb) => execFile(bin, args, opts, (e, so, se) => { runs.push({ bin, args, stderr: String(se) }); cb(e, so, se); }));
+  // A run that reads a concat list keeps the list's text (the list is gone after the call).
+  const listOf = (args) => { const at = args.indexOf("concat"); return at === -1 ? null : readFileSync(args[args.indexOf("-i", at) + 1], "utf8"); };
+  K.__setExecFileForTest((bin, args, opts, cb) => { const list = listOf(args); execFile(bin, args, opts, (e, so, se) => { runs.push({ bin, args, list, stderr: String(se) }); cb(e, so, se); }); });
   const voiceMp3 = make("voice.mp3", ["-f", "lavfi", "-i", "sine=f=330:duration=3", "-c:a", "libmp3lame"]);
   const spoken = [];
   K.__setSpeakForTest(async (i) => { spoken.push(i); return { model: "hexgrad/kokoro-82m", voice: "af_alloy", format: "mp3", audio: voiceMp3.toString("base64"), chars: i.text.length }; });
@@ -133,6 +135,8 @@ if (haveFfmpeg) {
   const inputsOf = (a) => a.flatMap((x, i) => (x === "-i" ? [a.lastIndexOf("-f", i) >= 0 ? a[a.lastIndexOf("-f", i) + 1] : null] : []));
   const muxRuns = runs.filter((r) => r.bin === "ffmpeg" && r.args.includes("-movflags"));
   ok(muxRuns.length === 1 && inputsOf(muxRuns[0].args)[0] === "concat" && muxRuns[0].args.includes("-format_whitelist") && muxRuns[0].args[muxRuns[0].args.indexOf("-format_whitelist") + 1] === "concat,mov", `the MP4 mux reads the joined segments through the concat demuxer, its inputs readable only as MP4 (${muxRuns.map((r) => inputsOf(r.args).join("+")).join(", ")})`);
+  ok(muxRuns[0]?.list === "ffconcat version 1.0\nfile s0.mp4\nduration 2\nfile s1.mp4\nduration 2\n" && muxRuns[0].args[muxRuns[0].args.indexOf("-safe") + 1] === "1" && muxRuns[0].args.indexOf("-format_whitelist") < muxRuns[0].args.indexOf("-i"), `the list names each MP4 segment by relative name with its length, safe mode on (${JSON.stringify(muxRuns[0]?.list)})`);
+  ok(runs.filter((r) => r.bin === "ffmpeg" && inputsOf(r.args)[0] === "mov").every((r) => r.args.at(-1).endsWith(".mp4") && r.args.indexOf("0:v:0") < r.args.indexOf("-c:v")), "each clip is copied into an MP4 segment of its own, the picture mapped first");
   ok(runs.every((r) => !inputsOf(r.args).includes("mpegts")) && runs.filter((r) => r.args.includes("-video_track_timescale")).every((r) => inputsOf(r.args)[0] === "mov" && r.args.at(-2) === "mp4"), "no run reads MPEG-TS: each clip is copied to an MP4 segment on one timescale");
   ok(K.ffmpegCause("[h264 @ 0x7c5d010380] Codec (h264) not on whitelist 'aac'\n    Last message repeated 1 times\n[mp4 @ 0xb195f0626160] dimensions not set\nCould not write header for output file #0 (incorrect codec parameters ?): Invalid argument\nError initializing output stream 0:0 -- \n") === "dimensions not set", "a failed run names its cause (the first line past the decoder refusals), not the bare last line");
   ok(K.ffmpegCause("") === "" && K.ffmpegCause("only line") === "only line", "control: an empty stderr names nothing; a single line is itself");
@@ -402,7 +406,7 @@ if (haveFfmpeg) {
     const cap = K.ANSWER_MAX_BYTES;
     ok(e?.statusCode === 413 && /answer limit/.test(e.message), `a ${(2 * bomb.length / 1e6).toFixed(1)} MB pair whose samples repeat one frame is refused 413 (${e?.statusCode} ${String(e?.message).slice(0, 80)}, ${Date.now() - t0} ms)`);
     ok(disk < K.TOTAL_MAX_BYTES + 2 * cap, `the copy never wrote past the answer cap on disk (peak ${(disk / 1e6).toFixed(0)} MB)`);
-    ok(peak - rss0 < 400e6, `the copy is appended by stream, never read whole (RSS +${((peak - rss0) / 1e6).toFixed(0)} MB)`);
+    ok(peak - rss0 < 400e6, `the segments are never read whole (RSS +${((peak - rss0) / 1e6).toFixed(0)} MB)`);
     K.__setClipReaderForTest(async (url) => clipsByUrl.get(url));
   }
 

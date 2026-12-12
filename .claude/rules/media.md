@@ -99,8 +99,15 @@ Loaded when a media, document or worker-pool tool file is read.
   process (defense in depth: a same-user child can still read its parent's environment).
 - **Join clips (`video-join`, `src/tools/video-join-kit.js`):** 2 to 8 https H.264 MP4 clips read through the fetch
   guard (12 MB each, 24 MB and 60 s together, one picture size), each remuxed by stream copy (demuxer `mov` named,
-  `AUDIO_DECODERS` before every `-i`, `-c:v copy`) into an MPEG-TS segment at its offset, the segments joined as
-  bytes and muxed once into an MP4 (`-fs` one past its 48 MB answer cap, sized before it is read). No video decoder
+  `AUDIO_DECODERS` before every `-i`, `-c:v copy`, picture mapped first) into an MP4 segment of its own on one 90 kHz
+  timescale (each held to its clip's length and to what is left of the answer cap), the segments read in order by
+  the concat demuxer (an ffconcat list of relative names written through the private-file helper, safe mode on,
+  formats held to `concat,mov`; its auto_convert puts each segment's own SPS and PPS in band, so clips from different
+  encoders join) and muxed once into an MP4 (`-fs` one past its 48 MB answer cap, sized before it is read). Clip sound
+  is copied when every clip's AAC has one sample rate and channel count (the demuxer needs one time base per stream),
+  else encoded once to 48 kHz stereo AAC. Never MPEG-TS: ffmpeg 5.1 (the production image's) learns a TS stream's
+  picture size only by decoding, which the list refuses ("dimensions not set"). A failed run reports ffmpeg's cause
+  (`ffmpegCause`: the first line past the decoder refusals), never only the bare last line. No video decoder
   opens on that path (`scripts/test-ffmpeg-novideo.js` reads its three runs). A voiceover runs the `tts-lite`
   handler in process after every clip is read and checked, so its settle point comes after the buyer's own checks;
   captions are a WebVTT sidecar, a `mov_text` track (`soft`), or burned in (`burn`, off unless `VIDEO_JOIN_BURN=on`:
