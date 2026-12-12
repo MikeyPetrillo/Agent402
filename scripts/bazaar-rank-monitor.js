@@ -8,14 +8,15 @@
 // which separates "our metadata does not match" from "our routes match but do
 // not come back", two different fixes on our side.
 //
-// The query list, QUERY_TOTAL (18) queries: the fixed queries first (the
-// eight discovery queries our placement study read, in its order: web search,
-// scrape url to markdown, pdf to markdown, weather, crypto price, llm chat
-// completion, twitter, wallet portfolio; then the three weather queries:
-// weather forecast, historical weather, weather probability), then the top
-// tools by our own demand up to the total, read from the public `topTools`
-// ranking on /api/stats and phrased as each tool's catalog name from
-// /api/pricing.
+// The query list: QUERY_TOTAL (18) fixed queries. First the eight discovery
+// queries our placement study read, in its order (web search, scrape url to
+// markdown, pdf to markdown, weather, crypto price, llm chat completion,
+// twitter, wallet portfolio), then ten chosen from our own demand evidence
+// (DEMAND_FIXED: the tools of the public `topTools` call ranking on /api/stats
+// that the study does not cover and the catalog lists, then the most-polled
+// perp tools the repeat-use list records, src/repeat-use-tools.js), each
+// phrased as its catalog name. A query whose tool the catalog no longer lists
+// is skipped.
 //
 // Nothing about the search itself is kept, printed or published: no position,
 // no count, no other resource. Each row is reduced to "ours or not" (our exact
@@ -55,14 +56,26 @@ export const STUDY_QUERIES = Object.freeze([
   Object.freeze({ query: "twitter", slug: "x-search-recent" }),
   Object.freeze({ query: "wallet portfolio", slug: "wallet-positions" }),
 ]);
-export const FLAGSHIPS = Object.freeze([
-  ...STUDY_QUERIES,
-  Object.freeze({ query: "weather forecast", slug: "weather-daily" }),
-  Object.freeze({ query: "historical weather", slug: "weather-history" }),
-  Object.freeze({ query: "weather probability", slug: "weather-probability" }),
+// The ten from our own demand evidence (read 2026-12-12), in order: the
+// /api/stats topTools ranking (raw call volume) minus the tools the study's
+// queries already name (v1-chat-metered) and a tool the catalog does not list
+// (stock-history), which leaves eight; then the two perp routes buyers poll
+// most that the ranking does not show, from the repeat-use list. Each query is
+// the tool's catalog name as queryFromName phrases it.
+export const DEMAND_FIXED = Object.freeze([
+  Object.freeze({ query: "hash", slug: "hash" }),
+  Object.freeze({ query: "unique id generator", slug: "uuid" }),
+  Object.freeze({ query: "base64", slug: "base64" }),
+  Object.freeze({ query: "unit convert", slug: "unit-convert" }),
+  Object.freeze({ query: "perp premium and predicted funding", slug: "perp-basis" }),
+  Object.freeze({ query: "perp funding rate and history", slug: "perp-funding" }),
+  Object.freeze({ query: "onchain sql", slug: "onchain-sql" }),
+  Object.freeze({ query: "typed judgment", slug: "judge" }),
+  Object.freeze({ query: "perp open interest", slug: "perp-open-interest" }),
+  Object.freeze({ query: "perp order book", slug: "perp-orderbook" }),
 ]);
+export const FLAGSHIPS = Object.freeze([...STUDY_QUERIES, ...DEMAND_FIXED]);
 export const QUERY_TOTAL = 18;
-export const DEMAND_QUERIES = QUERY_TOTAL - FLAGSHIPS.length;
 
 // Fetch budget. Only a 5xx, a timeout or a network error is retried; a 4xx is
 // final. The run stops starting fetches at RUN_DEADLINE_MS, so its worst case
@@ -85,29 +98,12 @@ export function queryFromName(name) {
   return s.slice(0, 120);
 }
 
-// Flagships first, then the top tools by demand that are not flagships, up to
-// DEMAND_QUERIES, each phrased from its catalog name. A slug the catalog does
-// not list is skipped (retired or hidden), and two slugs that phrase the same
-// are kept once.
-export function buildQueries(topTools, endpoints, { demand = DEMAND_QUERIES } = {}) {
-  const bySlug = new Map((endpoints || []).filter((e) => e && e.slug).map((e) => [e.slug, e]));
-  const out = FLAGSHIPS.map((f) => ({ query: f.query, slug: f.slug, flagship: true }));
-  const seen = new Set(out.map((q) => q.query));
-  const flagshipSlugs = new Set(FLAGSHIPS.map((f) => f.slug));
-  let added = 0;
-  for (const row of topTools || []) {
-    if (added >= demand) break;
-    const slug = row && row.slug;
-    if (!slug || flagshipSlugs.has(slug)) continue;
-    const ep = bySlug.get(slug);
-    if (!ep) continue;
-    const query = queryFromName(ep.name);
-    if (!query || seen.has(query)) continue;
-    seen.add(query);
-    out.push({ query, slug, flagship: false });
-    added++;
-  }
-  return out;
+// The fixed queries, in order, each whose tool the catalog lists (a retired
+// or hidden tool's query is skipped, so its line in an open issue stays until
+// it is measured again or the issue closes on the rest).
+export function buildQueries(endpoints) {
+  const listed = new Set((endpoints || []).filter((e) => e && e.slug).map((e) => e.slug));
+  return FLAGSHIPS.filter((f) => listed.has(f.slug)).map((f) => ({ query: f.query, slug: f.slug, flagship: true }));
 }
 
 // The set of paths our catalog serves, from /api/pricing endpoints[].path.
@@ -301,18 +297,11 @@ async function main() {
   let result = { status: "unmeasured", lines: [], measured: new Set() };
   let covered = "Queries measured: none (our own catalog could not be read).\n";
   try {
-    // An unreadable ranking leaves the demand queries unmeasured (their
-    // lines stay as they are); the flagships are still measured.
-    let topTools = null;
-    try {
-      const stats = await getJson(`${base}/api/stats`, { deadline });
-      if (Array.isArray(stats?.topTools)) topTools = stats.topTools;
-    } catch { /* ranking unreadable */ }
     const pricing = await getJson(`${base}/api/pricing`, { deadline });
     const routes = ourRoutes(pricing.endpoints);
     if (routes.size) {
       const ack = parseAck(process.env.BAZAAR_RANK_ACK);
-      const rows = await measure(buildQueries(topTools, pricing.endpoints), routes, { deadline });
+      const rows = await measure(buildQueries(pricing.endpoints), routes, { deadline });
       covered = coverage(rows);
       result = keepUnmeasured(decide(rows, ack), openBody, ack);
     }
