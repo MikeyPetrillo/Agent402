@@ -234,16 +234,31 @@ const hexLetterGap = (gap) => /[a-f]/i.test(gap);
 const cardDigits = (d) => d.length >= 13 && d.length <= 19 && /^[2-6]/.test(d) && luhn(d) && !/^(\d)\1+$/.test(d);
 /** A card number written as groups with one separator repeated, any separator
  *  of up to four characters (a letter at most), all its digits read with every
- *  separator stripped: three or more groups from the run's start or to its
- *  end that hold 13 to 19 digits and stand alone (one or two groups are read
+ *  separator stripped: three or more groups of one printed size from the
+ *  run's start or to its end that hold 13 to 19 digits and stand alone (one
+ *  or two groups are read
  *  by the rules above). */
+const PRINTED_GROUP = new Set([1, 2, 4]);
 function cardInRuns(v, groups) {
   for (const [a, b] of sameSeparatorRuns(groups)) {
     if (b - a < 2 || hexLetterGap(groups[a + 1].gap)) continue;
+    // Groups of one printed size (one, two or four digits), the last no
+    // longer, the way a card is written: a list of numbers ("218,96,189,78")
+    // is not read as one.
+    const len = (i) => groups[i].digits.length;
     let d = "";
-    for (let i = a; i <= b && d.length <= 19; i++) { d += groups[i].digits; if (i - a >= 2 && cardDigits(d) && standsAlone(v, groups[a], groups[i])) return true; }
+    const size = len(a);
+    for (let i = a; i <= b && d.length <= 19; i++) {
+      if (!PRINTED_GROUP.has(size) || len(i) > size || (i > a + 1 && len(i - 1) !== size)) break;
+      d += groups[i].digits;
+      if (i - a >= 2 && cardDigits(d) && standsAlone(v, groups[a], groups[i])) return true;
+    }
     d = "";
-    for (let i = b; i >= a && d.length <= 19; i--) { d = groups[i].digits + d; if (b - i >= 2 && cardDigits(d) && standsAlone(v, groups[i], groups[b])) return true; }
+    for (let i = b; i >= a && d.length <= 19; i--) {
+      if (i < b && (!PRINTED_GROUP.has(len(i)) || len(i) !== len(b - 1) || len(i) < len(b))) break;
+      d = groups[i].digits + d;
+      if (b - i >= 2 && cardDigits(d) && standsAlone(v, groups[i], groups[b])) return true;
+    }
   }
   return false;
 }
@@ -346,19 +361,81 @@ export function credentialValueRule(value, { fieldName = "" } = {}) {
 // boundary for words and keys, and a separator the card and SSN rules read, so
 // a card in four fields of four digits reads as "4111 1111 1111 1111".
 export const POST_JOIN = " ";
-/** The rule a whole post breaks, or null: every kept value in the inbox's
- *  field order, joined with POST_JOIN, read once by every value rule. The
- *  inbox's owner chooses the fields and their layout, so a value split across
- *  fields (a recovery phrase one word per field, a card in four fields, an SSN
- *  in three) is read as one. A wallet key is one token with no separator in
- *  it, so the key rule also reads the values joined with nothing (a hex or
- *  base58 key cut into fields). Bounded: at most MAX_FIELDS values of at most
- *  MAX_FIELD_CHARS each, and every rule is linear in the text. */
+// THE WHOLE POST BY PART SHAPE. The inbox's owner lays out the fields and can
+// put an ordinary field (an email box, a hidden input) between the parts of a
+// split value, so the parts are read by their shape, not by standing side by
+// side:
+// - phrase: the words of every field whose every word is a BIP-39 word are
+//   counted together, wherever the fields stand; twelve or more is a phrase.
+//   A free-text field counts only when EVERY word in it is on the list, so a
+//   message of common words (nearly all hold a word that is not) adds nothing.
+// - digits: only the fields that are all digits (any separators, no letter),
+//   in field order. Two or more of those in a row whose digit groups are a
+//   card's printed groups (fours, the last one to four digits, or 4-6-5 and
+//   4-6-4) holding 13 to 19 digits that pass the card check are a card; groups
+//   of 3, 2 and 4 that pass the SSN checks are an SSN. The printed groups are
+//   what a visitor types into a card's boxes, and they keep a phone, a zip, an
+//   order number and a date side by side from reading as a card.
+// - keys: only the fields that are all hex (0x allowed) or all base58, in
+//   field order; two or more of those in a row that glue into 64 hex digits,
+//   or into a base58 token that decodes to 64 bytes, are a wallet key.
+// A window is whole fields (a visitor types one part per box). Bounded: at
+// most MAX_FIELDS fields, each window at most 19 digits or 90 characters.
+const WORD_RE = /\p{L}+/gu;
+function bip39WordCount(v) {
+  let n = 0;
+  for (const m of v.toLowerCase().matchAll(WORD_RE)) { if (!BIP39_ENGLISH_SET.has(m[0])) return 0; n++; }
+  return n;
+}
+const DIGIT_FIELD_RE = /^[^\p{L}]*[0-9][^\p{L}]*$/u;
+const HEX_FIELD_RE = /^(?:0x)?[0-9a-f]+$/i;
+const B58_FIELD_RE = /^[1-9A-HJ-NP-Za-km-z]+$/;
+// From each part, the runs of two or more whole parts after it whose size stays at most `cap`.
+function* fieldWindows(parts, size, cap) {
+  for (let i = 0; i < parts.length; i++) {
+    let n = size(parts[i]);
+    for (let j = i + 1; j < parts.length; j++) { n += size(parts[j]); if (n > cap) break; yield parts.slice(i, j + 1); }
+  }
+}
+// A card's printed groups: fours with a last group of one to four, or 4-6-5 and 4-6-4.
+const cardPrintGroups = (g) => g.slice(0, -1).every((x) => x.length === 4) && g[g.length - 1].length <= 4
+  || (g.length === 3 && g[0].length === 4 && g[1].length === 6 && (g[2].length === 5 || g[2].length === 4));
+/** The rule a post's parts break when read by shape, or null. `values` are
+ *  already read through valueForRules, in the inbox's field order. */
+export function credentialPartsRule(values) {
+  let words = 0;
+  for (const v of values) { words += bip39WordCount(v); if (words >= 12) return "a wallet recovery phrase"; }
+  const digitParts = values.filter((v) => DIGIT_FIELD_RE.test(v)).map((v) => v.match(/[0-9]+/g));
+  for (const w of fieldWindows(digitParts, (g) => g.join("").length, 19)) {
+    const g = w.flat();
+    if (cardPrintGroups(g) && cardDigits(g.join(""))) return "a payment card number";
+    if (g.length === 3 && ssnDigits(g[0], g[1], g[2])) return "a social security number";
+  }
+  const hexParts = values.map((v) => v.trim()).filter((v) => HEX_FIELD_RE.test(v)).map((v) => v.replace(/^0x/i, ""));
+  for (const w of fieldWindows(hexParts, (p) => p.length, 64)) if (w.join("").length === 64) return "a wallet secret key";
+  const b58Parts = values.map((v) => v.trim()).filter((v) => B58_FIELD_RE.test(v));
+  for (const w of fieldWindows(b58Parts, (p) => p.length, 90)) { const t = w.join(""); if (t.length >= 80 && base58Bytes(t) === 64) return "a wallet secret key"; }
+  return null;
+}
+// The value rules a whole post's joined text is read by: the card and SSN
+// rules read the parts by shape instead, since every digit field of a post
+// joined (a phone, a zip, an order number, a date) holds many 13 to 19 digit
+// runs and a tenth of them pass the card check.
+const JOINED_POST_RULES = CREDENTIAL_VALUE_RULES.filter((r) => r.what !== "a payment card number" && r.what !== "a social security number");
+/** The rule a whole post breaks, or null. Every kept value in the inbox's
+ *  field order, joined with POST_JOIN, is read once by the key, armor and
+ *  phrase rules (a value split across neighboring fields), and the values
+ *  joined with nothing by the key rule (a hex or base58 key cut into fields);
+ *  then the parts are read by shape (credentialPartsRule), so an ordinary
+ *  field placed between the parts does not hide them. Bounded: at most
+ *  MAX_FIELDS values of at most MAX_FIELD_CHARS each, and every rule is
+ *  linear in the text. */
 export function credentialPostRule(values) {
-  const spaced = credentialValueRule(values.join(POST_JOIN));
-  if (spaced) return spaced;
+  const spaced = valueForRules(values.join(POST_JOIN));
+  for (const r of JOINED_POST_RULES) if (r.test(spaced, {})) return r.what;
   const glued = valueForRules(values.join(""));
-  return hexKeyIn(glued) || base58KeyIn(glued) ? "a wallet secret key" : null;
+  if (hexKeyIn(glued) || base58KeyIn(glued)) return "a wallet secret key";
+  return credentialPartsRule(values.map((v) => valueForRules(v)));
 }
 
 // ---- keys ------------------------------------------------------------------

@@ -149,7 +149,7 @@ ok(wrongVal.length === 0, `control: ordinary values pass (${acceptedValues.lengt
     ["We begin private key rotation next week."], [begin("PUBLIC KEY") + " MIIBIjANBgkqhkiG9w0B"],
     ["I would like to book a table for six people this Friday evening, ideally near the window, and we may need a high chair too."],
     ["Please find attached the quarterly report; the budget review will happen after the board meeting on Tuesday."],
-    [`[${Array.from(randomBytes(32)).join(",")}]`],
+    [`[${Array.from(createHash("sha256").update("form-inbox list 0").digest()).join(",")}]`], // fixed: lists are read in bulk below
   ];
   const wrongNew = passedNew.filter(([v, f = "message"]) => fi.credentialValueRule(v, { fieldName: f }));
   ok(wrongNew.length === 0, `control: dates, phones, order numbers, ids, short hex ids, prose and public keys pass (${passedNew.length}; refused: ${wrongNew.map(([v]) => JSON.stringify(v.slice(0, 50))).join(" | ") || "none"})`);
@@ -163,6 +163,19 @@ ok(wrongVal.length === 0, `control: ordinary values pass (${acceptedValues.lengt
     if (i < 300 && !fi.credentialValueRule("0x" + h, { fieldName: "txHash" })) hashPassed++;
   }
   ok(wrongRandom === 0, `control: 3000 ids and order codes pass (${wrongRandom} refused)`);
+  // Lists of numbers ("218,96,189,78,..."): a card in a run is read only in
+  // groups of one printed size (one, two or four digits), so a list of mixed
+  // lengths is not a card (about one 32-byte list in five was refused before).
+  // What is still refused is a list whose first or last seven or more numbers
+  // are all two digits and pass the card check: the card-in-pairs shape itself
+  // ("41 11 11 11 11 11 11 11"), kept refused at this cost.
+  let listRefused = 0;
+  for (let i = 0; i < 2000; i++) {
+    const bytes = createHash("sha256").update(`form-inbox list ${i}`).digest();
+    if (fi.credentialValueRule(`[${Array.from(bytes).join(",")}]`)) listRefused++;
+    if (fi.credentialValueRule(Array.from(bytes.subarray(0, 12)).join(", "))) listRefused++;
+  }
+  ok(listRefused <= 20, `control: 4000 lists of numbers pass but for the card-in-pairs shape (${listRefused} refused, at most 20)`);
   ok(hashPassed === 0, `a 64-hex value in a field named for a transaction hash is refused (${hashPassed} of 300 passed)`);
   // A whole post: every kept value in field order, joined with one space, read
   // by every rule, so a value the owner's layout splits across fields is read
@@ -192,6 +205,53 @@ ok(wrongVal.length === 0, `control: ordinary values pass (${acceptedValues.lengt
     ];
     const wrongPost = honest.filter((b) => post(b));
     ok(wrongPost.length === 0, `control: honest multi-field posts pass (${honest.length}; refused: ${wrongPost.map((b) => post(b).message).join(" | ") || "none"})`);
+    // Parts read by shape: an ordinary field the owner places between the
+    // parts (an email box, a name, a hidden input) does not hide them. The
+    // phrase counts the words of every field whose every word is on the list;
+    // the card, SSN and key rules read only the fields of their own shape
+    // (all digits, all hex, all base58) in field order, a window of whole fields.
+    const k = hex(), s58 = b58(randomBytes(64));
+    const between = [
+      ["12 seed words, one field each, an email after word six", { ...Object.fromEntries(words.slice(0, 6).map((w, i) => [`word${i + 1}`, w])), email: "jane@mail.test", ...Object.fromEntries(words.slice(6).map((w, i) => [`word${i + 7}`, w])) }],
+      ["12 seed words, two fields of six, an email between", { part1: words.slice(0, 6).join(" "), email: "jane@mail.test", part2: words.slice(6).join(" ") }],
+      ["12 seed words in four fields, a name and a message between", { a: words.slice(0, 3).join(" "), name: "Jane Roe", b: words.slice(3, 6).join(" "), note: "hello there, see you", c: words.slice(6, 9).join(" "), d: words.slice(9).join(" ") }],
+      ["a card in four fields, a name after the second", { n1: "4111", n2: "1111", holder: "Jane", n3: "1111", n4: "1111" }],
+      ["a card 4-6-5 in three fields, an email between", { a: "3782", email: "jane@mail.test", b: "822463", c: "10005" }],
+      ["a hex key in two halves, a name between", { k1: k.slice(0, 32), holder: "Jane", k2: k.slice(32) }],
+      ["a hex key in four quarters with 0x, a message between", { k1: "0x" + k.slice(0, 16), note: "thanks!", k2: k.slice(16, 32), k3: k.slice(32, 48), k4: k.slice(48) }],
+      ["a base58 key in two halves, a message between", { left: s58.slice(0, 40), note: "see attached please", right: s58.slice(40) }],
+      ["an SSN 3-2-4 in three fields, a name between", { a: "123", holder: "Jane", b: "45", c: "6789" }],
+    ];
+    const hidden = between.filter(([, body]) => { const e = post(body); return !(e?.statusCode === 422 && e.error === "credential_refused"); });
+    ok(hidden.length === 0, `parts with an ordinary field between them are refused 422 (${between.length}; stored: ${hidden.map(([n]) => n).join(" | ") || "none"})`);
+    // Controls: ordinary posts with a phone, a zip, an order number, a date and
+    // common words that are on the list ("order", "call", "about") pass. A free-
+    // text field counts toward a phrase only when every word in it is on the
+    // list; of 3,506 sentences of three or more words read from this repo's
+    // wiki and docs and 60 ordinary contact messages, one was (0.03%), and none
+    // of four words or more.
+    const ordinary = [
+      { name: "Dana Reyes", email: "dana@shop.test", phone: "(704) 555-0182", zip: "28202", order: "100234", date: "2026-12-11", subject: "order", message: "please call me about the order" },
+      { topic: "support", subject: "order issue", reason: "damage", message: "Please call me about the order.", phone: "704 555 0100", zip: "28202-1234", qty: "2", when: "12/11/2026" },
+      { first: "Sam", city: "Denver", state: "CO", zip: "80202", phone: "303-555-0147", order: "4111", ref: "2231", invoice: "0042", note: "Good morning, I hope you are well." },
+      { year: "2026", month: "12", day: "11", order: "12345678", zip: "30301", phone: "4045550123", guests: "4", message: "Can I book a table for six people on Friday evening?" },
+      { house: "1208", unit: "4", zip: "28202", order: "5521", tracking: "9400111899223197428490", note: "The link in your email is broken." },
+    ];
+    const wrongOrd = ordinary.filter((b) => post(b));
+    ok(wrongOrd.length === 0, `control: ordinary posts with a phone, zip, order number, date and common listed words pass (${ordinary.length}; refused: ${wrongOrd.map((b) => post(b).message).join(" | ") || "none"})`);
+    // Generated contact posts (a fixed pseudo-random set): a phone, a zip, an
+    // order number of four to eight digits, a date and a quantity side by
+    // side. Reading every digit field joined as one text refused about one in
+    // five of these; read by printed card groups, none.
+    let seed = 7;
+    const rnd = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
+    const dig = (n) => Array.from({ length: n }, () => rnd(10)).join("");
+    let genRefused = 0;
+    for (let i = 0; i < 5000; i++) {
+      const b = { name: "Dana", email: "d@x.test", phone: `(${2 + rnd(8)}${dig(2)}) ${dig(3)}-${dig(4)}`, zip: dig(5), order: dig(4 + rnd(5)), date: `2026-${String(1 + rnd(12)).padStart(2, "0")}-${String(1 + rnd(28)).padStart(2, "0")}`, qty: String(1 + rnd(9)), message: "please call me about the order" };
+      if (fi.credentialPostRule(Object.values(b))) genRefused++;
+    }
+    ok(genRefused === 0, `control: 5000 generated contact posts with a phone, zip, order number and date pass (${genRefused} refused)`);
     const t1 = performance.now();
     post(Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`f${i}`, "4111 // ".repeat(600)])));
     post(Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`f${i}`, "abandon ".repeat(600)])));
