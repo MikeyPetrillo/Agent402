@@ -836,7 +836,11 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   and its client network (`clientNetworkOf`: IPv6 /48, IPv4 /24). A payer holds at most one place
   in flight (`gas_sponsoring_one_at_a_time`; never per network, so one wallet's runs never hold its
   neighbors' place) and books at most `perPayerDaily` (2) a day; a network books and holds at most
-  `perNetworkDaily` (10) together (`gas_sponsoring_used_today`). A place is booked by an afterSettle
+  `uptoGasNetworkDaily(cap)` together (a twenty-fifth of the cap, at least one: 2 of 50), and the
+  last `uptoGasReserve(cap)` places (a fifth) are kept for networks with no approval booked or held
+  today (`gas_sponsoring_used_today`). agent402-mcp signs the sponsored permit for uint256 max
+  (`PERMIT_ALLOWANCE`, `mcp/x402-schemes.js`), so a wallet needs one sponsored approval and its later
+  calls carry no extension (`mcp/test-upto-permit.js`). A place is booked by an afterSettle
   note only when the settle succeeded with a transaction, and given back the moment the response
   finishes or closes without one (a settle that succeeds later still books). Every refusal leaves the x402 payment unsettled and
   the route's offer (its upto accept included) as it is, and puts how to approve Permit2 and pay

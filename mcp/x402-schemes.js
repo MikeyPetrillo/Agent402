@@ -83,10 +83,12 @@ export function unpayableSchemes(accepts, wallets, { version = "" } = {}) {
   return { offered, offeredSchemes, signs, unknownSchemes: unknown, keys, text: parts.join(" ") };
 }
 
-/** The one gas sponsoring key this package answers: an EIP-2612 permit of
- *  Permit2 for the accept's amount, signed only when the wallet's allowance was
- *  read on chain and is short of it, so a wallet that never approved Permit2
- *  can pay an upto-only route without an approval transaction of its own. */
+/** The one gas sponsoring key this package answers: an EIP-2612 permit that
+ *  approves Permit2 for the token's whole range (uint256 max), signed only when
+ *  the wallet's allowance was read on chain and is short of the accept's
+ *  amount, so a wallet that never approved Permit2 can pay an upto-only route
+ *  without an approval transaction of its own, once: every later payment is
+ *  its own Permit2 signature, for that payment's amount, with no permit. */
 export const EIP2612_GAS_SPONSORING_KEY = "eip2612GasSponsoring";
 /** Base mainnet's public RPC, read only for the token allowance and the permit
  *  nonce; AGENT402_BASE_RPC_URL replaces it. */
@@ -98,6 +100,10 @@ const ALLOWANCE_ABI = [{ type: "function", name: "allowance", stateMutability: "
 const NONCES_ABI = [{ type: "function", name: "nonces", stateMutability: "view", inputs: [{ name: "owner", type: "address" }], outputs: [{ type: "uint256" }] }];
 // Permit2's canonical address, the same on every EVM chain.
 const PERMIT2 = "0x000000000022D473030F116dDEE9F6B43aC78BA3";
+/** The allowance a sponsored permit sets: uint256 max, so one approval serves
+ *  every later payment (Permit2 still takes only what each payment signs). */
+export const PERMIT_ALLOWANCE = (1n << 256n) - 1n;
+const PERMIT_TYPES = { Permit: [{ name: "owner", type: "address" }, { name: "spender", type: "address" }, { name: "value", type: "uint256" }, { name: "nonce", type: "uint256" }, { name: "deadline", type: "uint256" }] };
 
 /** The error a permit nonce that could not be read throws: it names the
  *  variable and never the address (an RPC library's own error quotes the URL,
@@ -111,10 +117,11 @@ export function baseRpcReadMessage(customRpc) {
 /** An upto scheme client that never signs the raw approve() transaction a
  *  402 may ask for (erc20ApprovalGasSponsoring signs an unlimited approval
  *  of Permit2 as a whole transaction): of the sponsoring extensions a 402
- *  declares, only eip2612GasSponsoring is passed on. That one is a typed-data
- *  permit for exactly the accept's amount (the ceiling every cap is held
- *  against), signed only when the wallet's Permit2 allowance on that token was
- *  READ and is below it. The allowance and the permit nonce are read here,
+ *  declares, only eip2612GasSponsoring is answered. That one is a typed-data
+ *  permit approving Permit2 (the only spender) for PERMIT_ALLOWANCE, signed
+ *  only when the wallet's Permit2 allowance on that token was READ and is
+ *  below the accept's amount; the Permit2 authorization beside it is for the
+ *  accept's amount, the ceiling every cap is held against, as always. The allowance and the permit nonce are read here,
  *  before anything is signed, from the signer's own readContract or else from
  *  Base's RPC (`rpcUrl`, Base only):
  *    - allowance unread (the RPC failed): the permit key is dropped and the
@@ -163,20 +170,20 @@ export function uptoClientOf(UptoEvmScheme, signer, { rpcUrl = DEFAULT_BASE_RPC_
       e.code = "BASE_RPC_READ_FAILED";
       throw e;
     }
-    // The library reads the same two values again; it is answered from what
-    // was read here, so it signs from these and makes no read of its own.
-    const answered = {
-      address: owner,
-      signTypedData: (msg) => signer.signTypedData(msg),
-      readContract: async ({ functionName }) => {
-        if (functionName === "allowance") return allowance;
-        if (functionName === "nonces") return nonce;
-        throw new Error("unexpected chain read");
-      },
-      getTransactionCount: async () => { throw new Error("unexpected chain read"); },
-      estimateFeesPerGas: async () => { throw new Error("unexpected chain read"); },
-    };
-    return new UptoEvmScheme(answered).createPaymentPayload(x402Version, requirements, { ...context, extensions: sponsoring });
+    // The Permit2 authorization for the accept's amount, then the permit,
+    // signed here from what was read: Permit2 as its spender, the whole range
+    // as its value, expiring with the authorization it rides with.
+    const result = await plain.createPaymentPayload(x402Version, requirements, bare);
+    const deadline = String(result?.payload?.permit2Authorization?.deadline ?? Math.floor(Date.now() / 1000 + Number(requirements.maxTimeoutSeconds || 300)));
+    const chainId = Number(String(requirements.network).split(":")[1]);
+    const signature = await signer.signTypedData({
+      domain: { name: requirements.extra.name, version: requirements.extra.version, chainId, verifyingContract: requirements.asset },
+      types: PERMIT_TYPES,
+      primaryType: "Permit",
+      message: { owner, spender: PERMIT2, value: PERMIT_ALLOWANCE, nonce, deadline: BigInt(deadline) },
+    });
+    const info = { from: owner, asset: requirements.asset, spender: PERMIT2, amount: PERMIT_ALLOWANCE.toString(), nonce: nonce.toString(), deadline, signature, version: "1" };
+    return { ...result, extensions: { [EIP2612_GAS_SPONSORING_KEY]: { info } } };
   };
   return {
     scheme: "upto",

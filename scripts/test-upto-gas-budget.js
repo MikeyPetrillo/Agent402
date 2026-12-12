@@ -85,14 +85,14 @@ const payloadFor = ({ sponsored = false, copied = false, from = "0x" + "ab".repe
   ...(sponsored ? { extensions: { [KEY]: { info: { from, asset: USDC_BASE, spender: "0x000000000022D473030F116dDEE9F6B43aC78BA3", amount: "1", nonce: "0", deadline: "9999999999", signature: "0x" + "22".repeat(65), version: "1" } } } } : copied ? { extensions: S.gasSponsoringDeclarations([KEY]) } : {}),
 });
 
-async function harness({ max, declared, store = createMemoryLimits(), verifyValid = () => true, scheme = "upto", settleOk = () => true, perPayerDaily, perNetworkDaily = 1000 }) {
+async function harness({ max, declared, store = createMemoryLimits(), verifyValid = () => true, scheme = "upto", settleOk = () => true, perPayerDaily, perNetworkDaily = 1000, reserve = 0 }) {
   const calls = { verify: 0, settle: 0, handler: 0, settledBodies: [] };
   const fac = {
     async getSupported() { return { kinds: [{ x402Version: 2, scheme: "exact", network: BASE_NET }, { x402Version: 2, scheme: "upto", network: BASE_NET }], extensions: [KEY], signers: {} }; },
     async verify(p) { calls.verify++; return verifyValid() ? { isValid: true, payer: p?.payload?.authorization?.from } : { isValid: false, invalidReason: "invalid_signature" }; },
     async settle(p, r) { calls.settle++; calls.settledBodies.push(p); return settleOk() ? { success: true, transaction: "0x" + "5e".repeat(32), network: r.network, payer: p?.payload?.authorization?.from } : { success: false, errorReason: "transaction_failed", transaction: "", network: r.network }; },
   };
-  const budget = B.createUptoGasBudget({ max: () => max, store, local: createMemoryLimits(), ...(perPayerDaily ? { perPayerDaily } : {}), ...(perNetworkDaily !== null ? { perNetworkDaily } : {}) });
+  const budget = B.createUptoGasBudget({ max: () => max, store, local: createMemoryLimits(), ...(perPayerDaily ? { perPayerDaily } : {}), ...(perNetworkDaily !== null ? { perNetworkDaily } : {}), ...(reserve !== null ? { reserve } : {}) });
   const server = new x402ResourceServer(fac).register(BASE_NET, new ExactEvmScheme()).register(BASE_NET, new UptoEvmScheme());
   // As src/payments.js registers them: the cheap check before verification,
   // the place after it, the booking once the settle succeeded.
@@ -256,15 +256,52 @@ const settled = (h, want) => waitUntil(() => h.budget.state().held === want, { d
     ok(a1.status === 200 && a2.status === 402 && a2.text.includes(B.UPTO_GAS_USED_TODAY) && b1.status === 200, `a payer past its day share is refused; another payer is admitted (${a1.status}, ${a2.status}, ${b1.status})`);
     const a3 = await d.pay("/api/uuid", { from: A });
     ok(a3.status === 200, "control: that payer paying with no sponsorship (its approval in place) is served");
+    ok(a2.text.includes("unlimited Permit2 allowance") && a2.text.includes("approve Permit2") && a2.text.includes("exact scheme"), "the day-share refusal says one sponsored approval sets an unlimited allowance, and how to approve once or pay with exact");
   } finally { d.close(); }
+  // A wallet whose sponsored permit set an unlimited allowance: its later
+  // calls carry no sponsoring extension (agent402-mcp reads the allowance and
+  // signs no permit, mcp/test-upto-permit.js) and are admitted with no place.
+  const m = await harness({ max: 10, declared: () => [KEY] });
+  try {
+    const W = "0x" + "9e".repeat(20);
+    const first = await m.pay("/api/uuid", { sponsored: true, from: W });
+    const second = await m.pay("/api/uuid", { from: W });
+    const third = await m.pay("/api/uuid", { from: W });
+    const lastBody = m.calls.settledBodies.at(-1);
+    ok(first.status === 200 && second.status === 200 && third.status === 200 && m.budget.state().booked === 1 && m.budget.state().admitted === 1 && !lastBody?.extensions, `after one sponsored approval the wallet's second and third calls carry no extension, are served and take no place (${first.status}, ${second.status}, ${third.status}; ${JSON.stringify(m.budget.state())})`);
+  } finally { m.close(); }
   const n = await harness({ max: 10, declared: () => [KEY], perNetworkDaily: 2 });
   try {
     const r = [];
     for (const w of ["e5", "f6", "a7"]) r.push(await n.pay("/api/uuid", { sponsored: true, from: "0x" + w.repeat(20) }));
     ok(r[0].status === 200 && r[1].status === 200 && r[2].status === 402 && r[2].text.includes(B.UPTO_GAS_USED_TODAY), `a client network past its day share is refused (${r.map((x) => x.status)})`);
   } finally { n.close(); }
+  // The defaults: a network's share is a twenty-fifth of the cap (2 of 50,
+  // at least 1), and a fifth of the pool waits for networks with no approval today.
+  ok(B.uptoGasNetworkDaily(50) === 2 && B.uptoGasNetworkDaily(10) === 1 && B.uptoGasReserve(50) === 10 && B.uptoGasReserve(1) === 1, "the network share and the reserve derive from the cap");
+  {
+    const v = B.createUptoGasBudget({ max: () => 50, local: createMemoryLimits(), store: createMemoryLimits() });
+    let booked = 0, usedToday = 0;
+    // five networks, five wallets each, two sponsored payments a wallet
+    for (let net = 0; net < 5; net++) for (let w = 0; w < 5; w++) for (let k = 0; k < 2; k++) {
+      const id = `f${net}-${w}-${k}`;
+      const a = await v.admit(id, { payer: `0x${net}${w}`, net: `n${net}` });
+      if (a.ok) { await v.book(id); booked++; } else if (a.reason === B.UPTO_GAS_USED_TODAY) usedToday++;
+    }
+    ok(booked === 10 && usedToday === 40 && v.open(), `five networks book ten of the fifty, the rest refused as their share (${booked} booked, ${usedToday} refused); the pool stays open`);
+    // many networks: each books its share until only the reserve is left, which new networks take
+    let more = 0;
+    for (let net = 5; net < 40; net++) for (let k = 0; k < 2; k++) { const id = `m${net}-${k}`; const a = await v.admit(id, { payer: `0xm${net}${k}`, net: `n${net}` }); if (a.ok) { await v.book(id); more++; } }
+    const st = v.state();
+    ok(st.booked === 50 && !v.open(), `networks with an approval today stop at the reserve; new networks take it (${st.booked} booked)`);
+    const fresh = B.createUptoGasBudget({ max: () => 50, local: createMemoryLimits(), store: createMemoryLimits() });
+    for (let i = 0; i < 40; i++) { await fresh.admit(`x${i}`, { payer: `0xx${i}`, net: `x${Math.floor(i / 2)}` }); await fresh.book(`x${i}`); }
+    const again = await fresh.admit("x-again", { payer: "0xnew1", net: "x0" });
+    const newNet = await fresh.admit("y0", { payer: "0xnew2", net: "y0" });
+    ok(again.reason === B.UPTO_GAS_USED_TODAY && newNet.ok, `with forty booked, a network that booked today is refused and a new network is admitted from the reserve (${again.reason}, ${newNet.ok})`);
+  }
   // The budget alone: networks and payers are kept apart.
-  const u = B.createUptoGasBudget({ max: () => 10, local: createMemoryLimits(), store: createMemoryLimits(), perNetworkDaily: 5 });
+  const u = B.createUptoGasBudget({ max: () => 10, local: createMemoryLimits(), store: createMemoryLimits(), perNetworkDaily: 5, reserve: 0 });
   const u1 = await u.admit("i1", { payer: "0xAA", net: "n1" });
   const u2 = await u.admit("i2", { payer: "0xaa", net: "n2" });
   const u3 = await u.admit("i3", { payer: "0xbb", net: "n1" });
