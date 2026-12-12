@@ -29,9 +29,12 @@ const entry = (name, tools) => ({ manifest: { name }, tools, fetchedAt: Date.now
 const tool = (origin, over) => ({ seller: origin, method: "POST", route: "/api/x7", price: "$0.002", category: "utility", tags: [], ...over });
 cache.clear();
 // Described: its own description and tags carry the task; its path does not.
-cache.set("https://described.example", entry("Doc Works", [tool("https://described.example", { slug: "x7", name: "Doc Works", description: "Converts a PDF file to markdown text.", tags: ["pdf", "markdown"] })]));
+cache.set("https://described.example", entry("Doc Works", [tool("https://described.example", { slug: "x7", name: "Doc Works", description: "Convert a PDF file to markdown text.", tags: ["pdf", "markdown"] })]));
 // Slug only: its own slug carries the task; its description and tags do not.
 cache.set("https://slugonly.example", entry("Q Labs", [tool("https://slugonly.example", { route: "/api/q9", slug: "pdf-markdown-convert", name: "Q", description: "Fast and reliable.", tags: [] })]));
+// Its task words sit only in a sentence the envelope does not serve (written to
+// the reader): the router and the directory search still match the whole text.
+cache.set("https://trimmed.example", entry("Tm", [tool("https://trimmed.example", { route: "/api/t3", slug: "t3", name: "Tm", description: "Fast and reliable. You get markdown text from any PDF file to convert.", tags: [] })]));
 // Control: nothing it wrote shares a word with the task.
 cache.set("https://unrelated.example", entry("Wx", [tool("https://unrelated.example", { route: "/api/w1", slug: "forecast", name: "Wx", description: "Hourly weather forecast for a city.", tags: ["weather"] })]));
 _resetFlatCacheForTest(); _resetIndexRowsForTest();
@@ -43,6 +46,22 @@ const d = at(rows, "described.example"), s = at(rows, "slugonly.example");
 ok(d && s, `/api/route ranks both rows on the seller's raw words (${rows.map((r) => r.seller).join(", ")})`);
 ok(d?.description === "" && JSON.stringify(d?.tags) === "[]" && d?.slug === "api-x7" && d?.sellerProvided?.description?.includes("markdown"),
   `the served row's visible fields are ours; its own words ride in sellerProvided (${JSON.stringify({ name: d?.name, slug: d?.slug, description: d?.description })})`);
+
+// The served envelope carries the descriptive sentences only; the router
+// matches the whole description (listedDescriptionFor through forRouter).
+{
+  const t = at(rows, "trimmed.example");
+  ok(t && t.sellerProvided?.description === "Fast and reliable." && t.sellerProvided?.descriptionSentencesDropped === 1 && !JSON.stringify(t).includes("markdown"),
+    `a sentence written to the reader is not served on /api/route (${JSON.stringify(t?.sellerProvided)})`);
+  const tr = at(forRouter(served).results, "trimmed.example");
+  ok(tr?.description?.includes("markdown") && routerRow(tr).description === tr.description,
+    `the router reads the whole description, once and again (${JSON.stringify(tr?.description)})`);
+  ok(routeMatchOrder(TASK, [tr]).items.length === 1, "a row matched only by a sentence the envelope leaves out is kept by the router");
+  const { allIndexedTools } = await import("../src/x402-index.js");
+  const found = allIndexedTools({ search: "markdown", limit: 50 });
+  const hit = (found.tools || found.rows || found.results || []).find((r) => String(r.seller || "").includes("trimmed.example"));
+  ok(hit && !JSON.stringify(hit).includes("markdown"), `the directory search matches the whole description and serves only the kept sentences (${hit ? "found" : "missing"})`);
+}
 
 // The legend says what why.matchedOn.slug scores, and it is true: the
 // slug-only row's visible slug shares no word with the task, its own does.

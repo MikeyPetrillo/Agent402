@@ -402,11 +402,12 @@ const ENVELOPE_FIELDS = Object.freeze({
 });
 export const SELLER_PROVIDED_FIELDS = Object.freeze(Object.keys(ENVELOPE_FIELDS));
 /** Beside the seller's description, two fields of ours: how many of its
- *  sentences were left out because they addressed the reader, read as an
- *  instruction or compared the listing with other tools (descriptiveSentences
- *  in src/listing-screen.js), and, when none was left, a fixed note. */
+ *  sentences were left out because they addressed the reader, compared the
+ *  listing with other tools or claimed a policy over the reader's requests
+ *  (descriptiveSentences in src/listing-screen.js), and, when none was left,
+ *  a fixed note. */
 export const DESCRIPTION_DROPPED_FIELD = "descriptionSentencesDropped";
-export const DESCRIPTION_ALL_DROPPED_NOTE = "Every sentence of the seller's description addressed its reader, read as an instruction or compared this listing with other tools, so none is served.";
+export const DESCRIPTION_ALL_DROPPED_NOTE = "Every sentence of the seller's description addressed its reader, compared this listing with other tools or claimed a policy over requests, so none is served.";
 /** An envelope that holds no seller text (every field withheld). */
 export const EMPTY_SELLER_PROVIDED = Object.freeze({ untrusted: true });
 const ENVELOPE_ITEMS_MAX = 32, ENVELOPE_KEYS_MAX = 16, ENVELOPE_DEPTH_MAX = 3;

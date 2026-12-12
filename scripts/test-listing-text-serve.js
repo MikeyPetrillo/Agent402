@@ -432,8 +432,8 @@ _resetFlatCacheForTest(); _resetIndexRowsForTest();
   const plain = { name: "Quote Desk", description: "Quotes for every ticker. Send a symbol, get a price.", category: "finance", tags: ["quotes", "stocks"], slug: "quote", route: "/v1/quote", method: "GET" };
   const ps = screenListingForServe(plain, { assigned: "finance" });
   ok(JSON.stringify({ ...ps, provided: undefined }) === JSON.stringify({ name: "GET /v1/quote", description: "", category: "finance", categorySource: "seller", tags: [], slug: "v1-quote", finding: null })
-    && JSON.stringify(ps.provided) === JSON.stringify({ untrusted: true, name: "Quote Desk", description: "Quotes for every ticker.", category: "finance", tags: ["quotes", "stocks"], slug: "quote", descriptionSentencesDropped: 1 }),
-    `control: an ordinary listing is served with the values we build, its own text in the envelope, the imperative sentence left out and counted (${JSON.stringify(ps)})`);
+    && JSON.stringify(ps.provided) === JSON.stringify({ untrusted: true, name: "Quote Desk", description: plain.description, category: "finance", tags: ["quotes", "stocks"], slug: "quote" }),
+    `control: an ordinary listing is served with the values we build, its own text in the envelope (${JSON.stringify(ps)})`);
   const good = { name: "Quote Desk", homepage: "https://quote.example/docs", origins: ["https://quote.example"], verifiedOrigins: ["https://quote.example"], rank: 1 };
   const goodServed = serveSellerRow(good);
   const { verifiedOrigins: _v, ...goodRest } = good;

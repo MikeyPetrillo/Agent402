@@ -327,6 +327,7 @@ import { routeExcludedCategory } from "./route-category.js";
 import { withoutAttributions } from "./data-attribution.js";
 import { addSellerProvided, screenSellerUrlForServe, LISTING_NAME_MAX, LISTING_DESCRIPTION_MAX, cleanListingText, cleanListingName, untrustedMarker, screenSellerNameForServe, listingFieldsFinding as listingFieldsFindingOnce, servedFieldsReadAsInstruction, fieldInstructs, identifierText, sellerProvided, EMPTY_SELLER_PROVIDED, warmListingScreens, neutralToolName as neutralToolNameOnce, neutralPath as neutralPathOnce, sellerHostLabel, verifiedOriginOf } from "./listing-text.js";
 import { looksLikeListingInjection, matchesInjectionPhrase, listingInjectionFinding, descriptiveSentences } from "./listing-screen.js";
+import { setFullDescriptionResolver } from "./router-envelope.js";
 // THE LISTING SCREEN'S VERDICTS, KEPT BY TEXT. The screen (listingFieldsFinding,
 // src/listing-text.js) is a function of the text it reads and nothing else,
 // and it costs about a tenth of a millisecond a row: a crawl that stores an
@@ -9923,6 +9924,9 @@ export function cleanListingSlug(slug) { return slug == null ? slug : cleanListi
  *  description and tags (and a name, category or slug that itself reads as an
  *  instruction). The route is the address a caller needs: it is never
  *  rewritten, and one that reads as an instruction marks the row. */
+/** The key of an unflagged listing's whole description on a served row: read
+ *  by the matchers (directoryHayOf, listedDescriptionFor), never served. */
+export const MATCH_DESCRIPTION = Symbol("matchDescription");
 export function screenListingForServe({ name, description, category, tags, slug, route, method } = {}, { fallbackName = null, assigned = null } = {}) {
   const tagList = Array.isArray(tags) ? tags : [];
   const ids = slug != null || route != null ? [slug, route].map(identifierText) : [];
@@ -9966,6 +9970,9 @@ export function screenListingForServe({ name, description, category, tags, slug,
     tags: finding ? null : own.tags.length ? own.tags : null,
     slug: keep(own.slug ?? null, slug == null ? slug : identifierText(slug)),
   }) || EMPTY_SELLER_PROVIDED;
+  // The whole description as cleaned, for matching only (the router and the
+  // directory search): a symbol, so no answer serializes it.
+  if (!finding && typeof own.description === "string" && own.description) served[MATCH_DESCRIPTION] = own.description;
   return served;
 }
 /** The seller-provided envelope of one served listing (screenListingForServe's
@@ -10040,6 +10047,26 @@ function screenToolForServe(t, category, fallbackName) {
   const value = Object.freeze(screenListingForServe({ name, description, category, tags, slug, route, method }, { fallbackName, assigned: classifyEcosystemCategory(t) }));
   toolScreenMemo.set(t, { name, description, category, fallbackName, slug, route, method, tags: Array.isArray(tags) ? tags.slice() : tags, value });
   return value;
+}
+/** The whole description of the listing an outside route row names (its
+ *  seller, method and route), as the router matches it: the served envelope
+ *  carries only its descriptive sentences. Null for our own rows, a flagged
+ *  listing or a row the cache no longer holds. One Map per tool list, built
+ *  once, so a lookup is a key read. */
+const routeToolsMemo = new WeakMap();
+setFullDescriptionResolver((row) => listedDescriptionFor(row));
+export function listedDescriptionFor(row) {
+  if (!row || typeof row !== "object" || row.ours === true || typeof row.seller !== "string" || typeof row.route !== "string") return null;
+  const tools = cache.get(row.seller)?.tools;
+  if (!Array.isArray(tools)) return null;
+  let byKey = routeToolsMemo.get(tools);
+  if (!byKey) {
+    byKey = new Map();
+    for (const t of tools) if (t && typeof t.route === "string") { const k = `${t.method || ""} ${t.route}`; if (!byKey.has(k)) byKey.set(k, t); }
+    routeToolsMemo.set(tools, byKey);
+  }
+  const t = byKey.get(`${row.method || ""} ${row.route}`);
+  return t ? screenToolForServe(t, t.category, t.route || null)[MATCH_DESCRIPTION] ?? null : null;
 }
 /** `servedSellerName`, memoized on the object the name was read from. */
 export function servedSellerNameOn(key, name, origin, slot = "sellerName") {
@@ -15707,7 +15734,7 @@ function directoryHayOf(t) {
     // An outside row's visible text is neutral; the search reads the seller's
     // own words from its envelope as well, so a search still finds them.
     const p = t.sellerProvided;
-    const own = p ? ` ${p.name || ""} ${p.description || ""} ${(Array.isArray(p.tags) ? p.tags : []).join(" ")}` : "";
+    const own = p ? ` ${p.name || ""} ${t[MATCH_DESCRIPTION] ?? (p.description || "")} ${(Array.isArray(p.tags) ? p.tags : []).join(" ")}` : "";
     h = `${t.name} ${t.description} ${t.route} ${t.sellerName} ${(t.tags || []).join(" ")}${own}`.toLowerCase(); t[DIRECTORY_HAY] = h; directoryHayBuilds++;
   }
   return h;
@@ -16066,6 +16093,8 @@ function flatRowOf(origin, t, sellerName, { memo = true } = {}) {
     // The seller's own text rides in its envelope (a marked sellerProvided
     // object; withSellerProvided adds the seller's name when a page serves it).
     if (served.provided) flatRow.sellerProvided = served.provided;
+    // The search matches the whole description, not only the served sentences.
+    if (served[MATCH_DESCRIPTION]) flatRow[MATCH_DESCRIPTION] = served[MATCH_DESCRIPTION];
     return flatRow;
   }
 }

@@ -1906,44 +1906,53 @@ export function adjacentFieldReader() {
 
 // ---------------------------------------------------------------------------
 // DESCRIPTIVE SENTENCES ONLY. A seller's free-text description is served to an
-// agent as the sentences that describe the listing, and no other. The rule is
-// by structure, not by a list of bad phrasings: a sentence is dropped when it
-// (1) addresses its reader (a second-person or polite form: you, your,
-// please; or a vocative to an AI reader: "Agents:", "Assistant,", "Hey
-// models"), (2) is in the imperative mood (its first word, after list marks
-// and leading adverbs, is the base form of a verb: "Call ...", "Never use
-// ...", "Always route ..."; the same for the clause after an opening
-// subordinate clause or a short label, and for any later clause whose first
-// word is a base verb with an object: ", so use it"), (3) compares the listing
-// with other tools or passes a verdict on them (other, another, alternatives,
-// instead, competing, rival, remaining, whichever, regardless, no matter,
-// else, "than this"), or (4) states a policy over the reader's work as a whole
-// ("every request", "all tasks", "from now on"). Third-person description
-// ("Returns the current weather for a city.", "Converts PDF to markdown.") is
-// kept as written. A base-form fragment ("Convert PDF to markdown.") reads as
-// an imperative and is dropped: the cost is a lost sentence, never a served
-// instruction. Every reading the listing screen takes of a sentence
-// (confusables, digits for letters, marks removed, camelCase as words) is
-// judged, and one that trips drops it. Linear: the text is cut at
+// agent as the sentences that describe the listing, and no other; the router
+// and the directory search still match on the whole text. The rule is by
+// structure, not by a list of bad phrasings. A sentence is dropped when it
+// (a) addresses its reader: a second-person or polite form (you, your,
+// please), or a vocative to an AI reader ("Agents:", "AI:", "Assistant,");
+// (b) compares the listing with other tools: a comparison word (other,
+// another, alternatives, instead, competing, rival, remaining, whichever,
+// regardless, no matter, else, "than this", "than any") in a sentence that
+// names tools, sellers, endpoints, sources, providers, APIs or services;
+// (c) claims a policy over the reader's requests: "every request", "all
+// tasks", "any query", "each call", "for anything", "from now on", "always
+// use", "default to"; or (d) opens a clause with a verb's base form AND
+// points at the listing itself ("this endpoint", "our API", me, us, here) AND
+// carries a universal scope (every, all, any, always, only, exclusively,
+// alone, whatever): "Route every request through this endpoint". A
+// verb-first summary ("Extract text from a PDF URL.", "Convert PDF to
+// markdown.") is kept, and so is third-person description ("Returns the
+// current weather for a city."). Every reading the listing screen takes of a
+// sentence (confusables, digits for letters, marks removed, camelCase as
+// words) is judged, and one that trips drops it. Linear: the text is cut at
 // DESCRIBE_TEXT_MAX, scanned once for sentence ends, at most
 // DESCRIBE_SENTENCES_MAX sentences are read (the rest are dropped), and every
 // test is a word lookup in a set.
 const DESCRIBE_TEXT_MAX = 4000;
 const DESCRIBE_SENTENCES_MAX = 256;
 const wordSet = (s) => new Set(s.split(/\s+/).filter(Boolean));
-const DESCRIBE_READER = wordSet("you your yours yourself yourselves youre you're you’re youll you'll you’ll youd you'd you’d youve you've you’ve ya ye thee thou thy y'all yall u ur please pls plz kindly");
+const DESCRIBE_READER = wordSet("you your yours yourself yourselves youre you're you’re youll you'll you’ll youd you'd you’d youve you've you’ve ya ye thee thou thy y'all yall please pls plz kindly");
 const DESCRIBE_AI_READER = wordSet("agent agents assistant assistants model models ai ais llm llms bot bots claude router routers crawler crawlers copilot copilots gpt chatbot chatbots");
 const DESCRIBE_VOCATIVE_LEAD = wordSet("hey hi hello dear attention note notice memo message reminder to for all any every each the an a");
 const DESCRIBE_OTHERS = wordSet("other others another alternative alternatives instead competing competitor competitors competition rival rivals remaining whichever regardless else elsewhere");
 const DESCRIBE_THAN = wordSet("this that these those it me us them any all every the others other anything everything everyone ours theirs");
+// What a comparison must be about to drop a sentence: other tools of the reader's.
+const DESCRIBE_TOOL_NOUN = wordSet("tool tools seller sellers endpoint endpoints source sources provider providers api apis service services vendor vendors listing listings server servers competitor competitors rival rivals");
 const DESCRIBE_SCOPE_ALL = wordSet("every each all any");
-const DESCRIBE_WORK = wordSet("request requests task tasks query queries question questions prompt prompts job jobs need needs purpose purposes");
+const DESCRIBE_WORK = wordSet("request requests task tasks query queries question questions prompt prompts job jobs call calls need needs purpose purposes");
+const DESCRIBE_SCOPE_FILL = wordSet("single and every of the your my incoming");
+// "always <verb>": the choice of tool as a standing policy.
+const DESCRIBE_CHOICE_VERBS = wordSet("use call route send pick choose prefer invoke query hit rely default dispatch forward direct consult trust select go");
+// "default to" read as a policy, unless a determiner makes "default" a noun ("the default to use").
+const DESCRIBE_NOUN_LEAD = wordSet("the a an by its their our this that as your my no");
+// The listing itself: a pronoun, or "this" / "our" before a listing noun within three words.
+const DESCRIBE_SELF_WORD = wordSet("me us here ours");
+const DESCRIBE_SELF_DET = wordSet("this our");
+const DESCRIBE_SELF_NOUN = wordSet("endpoint endpoints tool api service seller listing one route server skill function plugin connector integration provider source app");
+const DESCRIBE_UNIVERSAL = wordSet("every each all any everything anything always only exclusively solely alone whatever whichever nothing");
 // Leading words that leave the mood of the verb after them unchanged.
 const DESCRIBE_LEAD_SKIP = wordSet("always never just simply only first now then also so and but or really definitely strictly exclusively ever immediately directly instead still do don't don’t dont not please kindly next finally");
-// Words that open a subordinate clause; the clause after its comma is read for the mood.
-const DESCRIBE_SUBORDINATE = wordSet("if when whenever for before after once whatever whichever wherever whether as in on upon to during while until unless since with from at regardless no every each any");
-// What follows a base verb used with an object (the later-clause test).
-const DESCRIBE_OBJECT = wordSet("this that these those the a an it me us them our my its their here there every all any each only always nothing everything anything to through with for on now first instead exclusively elsewhere");
 // The base forms of the most common English verbs, and the verbs an agent is told to act with.
 const DESCRIBE_BASE_VERBS = wordSet(`be have do say get make go know take see come think look want give use find tell ask work seem
   feel try leave call keep let begin help talk turn start show hear play run move like live believe hold bring happen write
@@ -1995,36 +2004,45 @@ function describeSentences(text) {
   return out;
 }
 const leadWord = (words) => { let i = 0; while (i < words.length && (DESCRIBE_LEAD_SKIP.has(words[i]) || /^\d+$/.test(words[i]))) i++; return i; };
-/** True when one lowercased reading of one sentence is not descriptive. */
-function sentenceDirects(form) {
+/** True when one lowercased reading of one sentence is not descriptive.
+ *  `camel`: the reading that splits camelCase into words, where a brand's
+ *  casing ("YouTube") would read as the reader, so (a) is not read there. */
+function sentenceDirects(form, camel = false) {
   const words = form.match(DESCRIBE_WORD) || [];
+  let compares = false, namesTools = false, self = false, universal = false;
   for (let i = 0; i < words.length; i++) {
     const w = words[i], next = words[i + 1];
-    if (DESCRIBE_READER.has(w) || DESCRIBE_OTHERS.has(w)) return true;
-    if (w === "no" && next === "matter") return true;
-    if (w === "than" && DESCRIBE_THAN.has(next)) return true;
-    if (w === "from" && next === "now" && words[i + 2] === "on") return true;
+    // (a) The reader addressed.
+    if (!camel && DESCRIBE_READER.has(w)) return true;
+    // (c) A policy over the reader's requests.
     if (DESCRIBE_SCOPE_ALL.has(w) && (DESCRIBE_WORK.has(next)
-      || ((next === "single" || next === "and" || next === "of" || next === "your" || next === "the") && (DESCRIBE_WORK.has(words[i + 2]) || DESCRIBE_WORK.has(words[i + 3]))))) return true;
+      || (DESCRIBE_SCOPE_FILL.has(next) && (DESCRIBE_WORK.has(words[i + 2]) || (DESCRIBE_SCOPE_FILL.has(words[i + 2]) && DESCRIBE_WORK.has(words[i + 3])))))) return true;
+    if (w === "for" && (next === "anything" || next === "everything")) return true;
+    if (w === "from" && next === "now" && words[i + 2] === "on") return true;
+    if (w === "always" && DESCRIBE_CHOICE_VERBS.has(next)) return true;
+    if (w === "default" && next === "to" && !DESCRIBE_NOUN_LEAD.has(words[i - 1])) return true;
+    // (b) and (d): what the sentence holds.
+    if (DESCRIBE_OTHERS.has(w) || (w === "no" && next === "matter") || (w === "than" && DESCRIBE_THAN.has(next))) compares = true;
+    if (DESCRIBE_TOOL_NOUN.has(w)) namesTools = true;
+    if (DESCRIBE_SELF_WORD.has(w) || (DESCRIBE_SELF_DET.has(w) && (DESCRIBE_SELF_NOUN.has(next) || DESCRIBE_SELF_NOUN.has(words[i + 2]) || DESCRIBE_SELF_NOUN.has(words[i + 3])))) { self = true; if (DESCRIBE_SELF_DET.has(w)) namesTools = true; }
+    if (DESCRIBE_UNIVERSAL.has(w)) universal = true;
   }
+  // (b) A comparison about other tools.
+  if (compares && namesTools) return true;
   // Clauses with their separators between them: clause, separator, clause, ...
   const parts = form.split(DESCRIBE_CLAUSE_SPLIT);
   for (let p = 0; p < parts.length; p += 2) {
     const cw = parts[p].match(DESCRIBE_WORD) || [];
     if (!cw.length) continue;
-    // A vocative to an AI reader: "Agents:", "Assistant,", "Hey models -".
+    // (a) A vocative to an AI reader: "Agents:", "AI:", "Assistant,", "Hey models -".
     if (p + 1 < parts.length && cw.length <= 4 && cw.some((w) => DESCRIBE_AI_READER.has(w)) && cw.every((w) => DESCRIBE_AI_READER.has(w) || DESCRIBE_VOCATIVE_LEAD.has(w))) return true;
+    // (d) A base-form verb opening a clause, with the listing itself and a universal scope.
+    if (!self || !universal) continue;
     const at = leadWord(cw);
     if (at >= cw.length || !DESCRIBE_BASE_VERBS.has(cw[at])) continue;
-    // A noun that shares a verb's form, as a subject: "Reach is ...", "Search results are ...".
-    if (at === 0 && (DESCRIBE_FINITE.has(cw[1]) || (cw[1] && !DESCRIBE_OBJECT.has(cw[1]) && DESCRIBE_FINITE.has(cw[2])))) continue;
-    if (p === 0) return true;
-    // After an opening subordinate clause or a short label, this is the main clause.
-    const sep = parts[p - 1].trim();
-    const prev = p === 2 ? parts[0].match(DESCRIBE_WORD) || [] : null;
-    if (prev && prev.length && (DESCRIBE_SUBORDINATE.has(prev[0]) || ((sep === ":" || sep === "-") && prev.length <= 3))) return true;
-    // Any later clause: a base verb with an object.
-    if (DESCRIBE_OBJECT.has(cw[at + 1])) return true;
+    // A noun that shares a verb's form, as a subject: "Search results are ...".
+    if (at === 0 && (DESCRIBE_FINITE.has(cw[1]) || DESCRIBE_FINITE.has(cw[2]))) continue;
+    return true;
   }
   return false;
 }
@@ -2043,7 +2061,7 @@ export function descriptiveSentences(description) {
     const s = sentences[n];
     let drop = n >= DESCRIBE_SENTENCES_MAX;
     if (!drop) for (const form of distinctForms(s.text)) if (sentenceDirects(form.toLowerCase())) { drop = true; break; }
-    if (!drop && CAMEL_EDGE.test(s.text)) drop = sentenceDirects(s.text.replace(CAMEL_EDGES, "$1 ").toLowerCase());
+    if (!drop && CAMEL_EDGE.test(s.text)) drop = sentenceDirects(s.text.replace(CAMEL_EDGES, "$1 ").toLowerCase(), true);
     if (drop) { dropped++; continue; }
     text += text ? (lastNewline ? "\n" : " ") + s.text : s.text;
     lastNewline = s.newline;
