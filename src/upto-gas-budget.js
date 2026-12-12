@@ -57,7 +57,7 @@ import { GAS_SPONSORING_KEYS } from "./upto-gas-sponsoring.js";
 import { NOT_CHARGED } from "./not-charged.js";
 import { limiterKey, wideNetworkKey } from "./rate-limit.js";
 
-export const UPTO_GAS_SPONSOR_DEFAULTS = Object.freeze({ dailyMax: 50, perPayerDaily: 2, perNetworkDaily: 4 });
+export const UPTO_GAS_SPONSOR_DEFAULTS = Object.freeze({ dailyMax: 50, perPayerDaily: 2, perNetworkDaily: 10 });
 export const UPTO_GAS_SPONSOR_WINDOW_MS = 24 * 3_600_000;
 const NAME = "upto-gas-sponsor";
 const ALL = "all";

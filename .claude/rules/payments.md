@@ -835,7 +835,7 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   (default 50, rolling 24 h, shared store plus this process's copy), keyed to the verified payer
   and its client network (`clientNetworkOf`: IPv6 /48, IPv4 /24). A payer or network holds at most
   one place in flight (`gas_sponsoring_one_at_a_time`) and books at most `perPayerDaily` (2) and
-  `perNetworkDaily` (4) a day (`gas_sponsoring_used_today`). A place is booked by an afterSettle
+  `perNetworkDaily` (10) a day (`gas_sponsoring_used_today`). A place is booked by an afterSettle
   note only when the settle succeeded with a transaction, and given back at once when the request
   ends without one (a settle that succeeds later still books). Every refusal leaves the x402 payment unsettled and
   the route's offer (its upto accept included) as it is, and puts how to approve Permit2 and pay
