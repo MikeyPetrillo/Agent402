@@ -141,6 +141,15 @@ setNavIndexProvider(null);
   ok(/<a class="ml-nav-link ml-nav-link-on" href="\/reports" aria-current="true">Reports<\/a>/.test(shell("/monitors")), "/monitors lights the Reports nav link (in its section)");
   ok(/<a class="ml-nav-link ml-nav-link-on" href="\/reports" aria-current="page">Reports<\/a>/.test(shell("/reports")), "/reports lights Reports as the current page");
   ok(!/ml-nav-link-on" href="\/reports"/.test(shell("/pricing")), "control: another page does not light Reports");
+  // A page that lights its section through another path's activePath
+  // (/tollbooth passes "/sell") marks the section word "true" and only its own
+  // row as the page; the section's index itself is still "page" (control).
+  const { renderPathStore: rps } = await import("../src/ledger-chrome.js");
+  const toll = rps.run("/tollbooth", () => shell("/sell"));
+  const pageHrefs = (h) => [...h.matchAll(/<a\b[^>]*href="([^"]+)"[^>]*aria-current="page"/g)].map((m) => m[1]).concat([...h.matchAll(/<a\b[^>]*aria-current="page"[^>]*href="([^"]+)"/g)].map((m) => m[1]));
+  ok(/href="\/sell"[^>]*aria-current="true">Sell</.test(toll) && !pageHrefs(toll).includes("/sell") && pageHrefs(toll).includes("/tollbooth"), `/tollbooth marks Sell as its section and only Tollbooth as the page (page links: ${[...new Set(pageHrefs(toll))].join(", ") || "none"})`);
+  const sell = rps.run("/sell", () => shell("/sell"));
+  ok(/href="\/sell"[^>]*aria-current="page">Sell</.test(sell) && !pageHrefs(sell).includes("/tollbooth"), "control: /sell marks Sell as the page and not Tollbooth");
   const none = ["src/playground.js", "src/ledger-integrations.js", "src/guides.js", "src/blog.js", "src/changelog.js", "src/integration-pages.js"].filter((f) => /activePath: "__none__"/.test(readFileSync(new URL(`../${f}`, import.meta.url), "utf8")));
   ok(none.length === 0, `the section pages pass their own path to the nav (still "__none__": ${none.join(", ") || "none"})`);
   for (const [path, group] of [["/playground", "Tools"], ["/integrations", "Docs"], ["/guides", "Docs"], ["/blog", "Docs"], ["/changelog", "Docs"]]) {

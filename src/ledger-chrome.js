@@ -1247,13 +1247,23 @@ function currentPath(activePath) {
   if (activePath && activePath !== "__none__") return activePath;
   try { return renderPathStore.getStore() || ""; } catch { return ""; }
 }
+// The page a link names as current (aria-current="page"): the request path
+// when there is one, so a page that lights its section through another
+// path's activePath (/tollbooth passes "/sell") marks only its own row as the
+// page and the section word as "true"; the activePath in a unit render.
+function exactPath(activePath) {
+  if (activePath === NOT_FOUND_PATH) return "";
+  let store = "";
+  try { store = renderPathStore.getStore() || ""; } catch { /* no store in a unit render */ }
+  return store ? pathKey(store) : currentPath(activePath);
+}
 
 // A plain header link lights on its own page (aria-current="page") or, for a
 // word that is a section (Reports, Decide), anywhere in that section
 // (aria-current="true").
 function directLinkHtml(l, activePath) {
   const path = currentPath(activePath);
-  const exact = l.href === path;
+  const exact = l.href === exactPath(activePath);
   const inSection = !exact && l.section && sectionFor(path) === l.section;
   if (l.live) return `<a class="ml-nav-link ml-nav-live" href="${l.href}" rel="noopener"><span class="ml-live-dot" aria-hidden="true"></span>${l.label}<span class="ml-ext" aria-hidden="true"> ↗</span></a>`;
   return `<a class="ml-nav-link${exact || inSection ? " ml-nav-link-on" : ""}" href="${l.href}"${exact ? ' aria-current="page"' : inSection ? ' aria-current="true"' : ""}>${l.label}</a>`;
@@ -1287,7 +1297,7 @@ function groupTriggerHtml(item, active, panelHtml, current = "") {
 function navItemHtml(item, activePath) {
   if (!item.panel) return directLinkHtml(item, activePath);
   const path = currentPath(activePath);
-  return groupTriggerHtml(item, sectionFor(path) === item.panel, PANEL_HTML[item.panel](), path);
+  return groupTriggerHtml(item, sectionFor(path) === item.panel, PANEL_HTML[item.panel](), exactPath(activePath));
 }
 
 const mmLink = (href, label, active, extra = "") =>
@@ -1300,8 +1310,8 @@ const mmLink = (href, label, active, extra = "") =>
 // section's group open; then the plain links (Credits while on sale, Pricing,
 // Company, Status, Live). Every row is at least 44px tall.
 function mobileMenuHtml(activePath, credits = true) {
-  const path = currentPath(activePath);
-  const section = sectionFor(path);
+  const section = sectionFor(currentPath(activePath));
+  const path = exactPath(activePath);
   const panels = navPanels();
   const sub = (label) => label.charAt(0) + label.slice(1).toLowerCase();
   const item = (it) => {
