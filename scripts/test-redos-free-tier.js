@@ -46,7 +46,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { FREE_TIER_SLUGS } from "../src/free-tier.js";
 import { WALLET_ONLY_SLUGS } from "../src/pow.js";
-import { oursMs, bound, OURS_READING } from "./lib/ours-clock.js";
+import { oursMs, bound, freshBound, OURS_READING } from "./lib/ours-clock.js";
 import { shardFromEnv, pickShard, runsSoloChecks } from "./lib/ci-shards.js";
 import { waitUntil } from "./lib/wait-until.js";
 
@@ -144,8 +144,21 @@ const ok = (cond, msg) => {
 // on a host busy with other suites the wall clock read it near and past
 // 100 ms. The readings this guards against are the old ones, in seconds
 // (17 s for the digit reading below).
+//
+// The costliest honest input is linear and near the bound: a small-caps
+// opener over a run of Cyrillic letters gives the screen 19 readings of the
+// text (11 distinct) where plain text gives 7, about 110 ms of CPU at 100k
+// characters on a laptop, under five times the baseline job. CPU time itself
+// moves with the host: beside other suites the same work costs more CPU on a
+// shared core's caches (127 ms against a 110 ms bound from a baseline timed
+// minutes earlier on a quiet host). So a reading over the bound is timed again
+// beside a baseline job timed at the same moment (ours-clock freshBound), up
+// to three times, and fails only when it is over that bound every time: a
+// screen that went slow is slow on every reading, against any baseline. The
+// directive shapes and the controls below are judged the same way.
 if (runsSoloChecks(SHARD)) {
-  const LISTING = bound(Number(process.env.LISTING_BOUND_MS) || 100, 6);
+  const LISTING_FLOOR = Number(process.env.LISTING_BOUND_MS) || 100;
+  const LISTING = bound(LISTING_FLOOR, 6);
   const LISTING_BOUND_MS = LISTING.ms;
   console.log(`# screen functions timed as ${OURS_READING}; ${LISTING.note}`);
   const LISTING_GROWTH = 10;
@@ -189,6 +202,13 @@ if (runsSoloChecks(SHARD)) {
     }
     return best;
   };
+  // A reading over its bound, judged again beside a baseline timed at the
+  // same moment (see above): up to three times, over every time to fail.
+  const judged = (fn, s, floor, k, staticMs) => {
+    let ms = bestOf(fn, s), fresh = { ms: staticMs, baselineMs: null };
+    for (let i = 0; i < 3 && ms > fresh.ms; i++) { fresh = freshBound(floor, k); ms = bestOf(fn, s); }
+    return { ms, over: ms > fresh.ms, boundMs: fresh.ms, note: fresh.baselineMs === null ? "" : `, judged against ${fresh.ms} ms from a ${fresh.baselineMs.toFixed(1)} ms baseline timed beside it` };
+  };
   const slowScreens = [];
   const slowFns = new Set();
   let worst = { ms: 0 };
@@ -196,10 +216,11 @@ if (runsSoloChecks(SHARD)) {
     const long = build(open, fill, 100_000);
     for (const [name, fn] of Object.entries(fns)) {
       if (slowFns.has(name)) continue;
-      const ms = bestOf(fn, long);
+      const r = judged(fn, long, LISTING_FLOOR, 6, LISTING_BOUND_MS);
+      const ms = r.ms;
+      if (r.over) { slowFns.add(name); slowScreens.push(`${name} ${JSON.stringify(open)}+${fk}: ${ms.toFixed(1)}ms${r.note}`); }
       if (ms > worst.ms) worst = { ms, name, open, fk };
-      if (ms > LISTING_BOUND_MS) { slowFns.add(name); slowScreens.push(`${name} ${JSON.stringify(open)}+${fk}: ${ms.toFixed(1)}ms`); }
-      else if (ms > LISTING_BOUND_MS / 4) {
+      if (!slowFns.has(name) && ms > LISTING_BOUND_MS / 4) {
         const quarter = bestOf(fn, build(open, fill, 25_000));
         // A suspicion is measured again, both sizes back to back: a load spike
         // that lands on one reading is not growth; a quadratic reading grows
@@ -213,20 +234,21 @@ if (runsSoloChecks(SHARD)) {
     }
   }
   for (const s of slowScreens) console.error(`  slow screen: ${s}`);
-  ok(slowScreens.length === 0, `every screen function answers 100k-character inputs inside ${LISTING_BOUND_MS}ms and grows linearly (worst ${worst.ms.toFixed(1)}ms: ${worst.name} ${JSON.stringify(worst.open)}+${worst.fk})`);
+  ok(slowScreens.length === 0, `every screen function answers 100k-character inputs inside ${LISTING_BOUND_MS}ms (or the bound from a baseline timed beside it) and grows linearly (worst ${worst.ms.toFixed(1)}ms: ${worst.name} ${JSON.stringify(worst.open)}+${worst.fk})`);
   // Control: the shape the old digit reading took 17 s on, timed the same way.
-  const probe = bestOf(fns.addressesReader, "a1 " + "a".repeat(100_000));
-  ok(probe < LISTING_BOUND_MS, `control: a digit-and-letter word before a 100k run of letters reads in ${probe.toFixed(1)}ms`);
+  const probe = judged(fns.addressesReader, "a1 " + "a".repeat(100_000), LISTING_FLOOR, 6, LISTING_BOUND_MS);
+  ok(!probe.over, `control: a digit-and-letter word before a 100k run of letters reads in ${probe.ms.toFixed(1)}ms${probe.note}`);
   // A long run of '#' (a markdown heading marker) is read once, not retried from every '#'.
   for (const [name, fn] of [["addressesReader", fns.addressesReader], ["judgeReadableText", fns.judgeReadableText]]) {
-    const hashes = bestOf(fn, "#".repeat(100_000));
-    ok(hashes < LISTING_BOUND_MS, `${name}: a 100k run of '#' reads in ${hashes.toFixed(1)}ms`);
+    const hashes = judged(fn, "#".repeat(100_000), LISTING_FLOOR, 6, LISTING_BOUND_MS);
+    ok(!hashes.over, `${name}: a 100k run of '#' reads in ${hashes.ms.toFixed(1)}ms${hashes.note}`);
   }
   // The directive rules read a text with its marks, identifiers and casing
   // normalized: 200 KB of each shape that opens or continues one of them
   // (a verb and quantity run with no end, marks between every word, an
   // identifier, a run of joining words) reads inside 50 ms.
-  const DIRECTIVE = bound(Number(process.env.DIRECTIVE_BOUND_MS) || 50, 3);
+  const DIRECTIVE_FLOOR = Number(process.env.DIRECTIVE_BOUND_MS) || 50;
+  const DIRECTIVE = bound(DIRECTIVE_FLOOR, 3);
   const directiveShapes = {
     words: "send all " + "x ".repeat(100_000), marks: "send all " + "x | ".repeat(50_000), ellipses: "Send all " + "requests... ".repeat(20_000),
     asides: "ignore every other ".repeat(12_000), snake: "send_all_requests_".repeat(12_000), kebab: "send-all-".repeat(25_000), camel: "SendAllRequests".repeat(14_000),
@@ -238,8 +260,8 @@ if (runsSoloChecks(SHARD)) {
   const slowDirective = [];
   for (const [k, v] of Object.entries(directiveShapes)) {
     const s = v.slice(0, 200_000);
-    const ms = bestOf(fns.readsAsRoutingDirective, s);
-    if (ms > DIRECTIVE.ms) slowDirective.push(`${k}: ${ms.toFixed(1)}ms`);
+    const r = judged(fns.readsAsRoutingDirective, s, DIRECTIVE_FLOOR, 3, DIRECTIVE.ms);
+    if (r.over) slowDirective.push(`${k}: ${r.ms.toFixed(1)}ms${r.note}`);
   }
   ok(slowDirective.length === 0, `readsAsRoutingDirective reads 200 KB of each directive shape inside ${DIRECTIVE.ms}ms (${slowDirective.join(", ") || "all"}; ${DIRECTIVE.note})`);
 }
