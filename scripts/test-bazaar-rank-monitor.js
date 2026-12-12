@@ -30,7 +30,7 @@ const qs = buildQueries(endpoints);
 const F = FLAGSHIPS.length;
 ok(F === 18 && qs.length === 18 && qs.every((q) => q.flagship), `the fixed list is eighteen queries (${qs.length})`);
 ok(qs.slice(0, 8).map((q) => q.query).join("|") === "web search|scrape url to markdown|pdf to markdown|weather|crypto price|llm chat completion|twitter|wallet portfolio" && STUDY_QUERIES.length === 8, `the study's eight queries lead, in its order (${qs.slice(0, 8).map((q) => q.query).join("|")})`);
-ok(DEMAND_FIXED.length === 10 && qs.slice(8).map((q) => q.slug).join(",") === "hash,uuid,base64,unit-convert,perp-basis,perp-funding,onchain-sql,judge,perp-open-interest,perp-orderbook", `the ten from demand follow, ranking order then the polled perp routes (${qs.slice(8).map((q) => q.slug).join(",")})`);
+ok(DEMAND_FIXED.length === 10 && qs.slice(8).map((q) => q.slug).join(",") === "weather-daily,weather-history,weather-probability,unit-convert,perp-basis,perp-funding,onchain-sql,judge,perp-open-interest,perp-orderbook", `the three weather queries, then demand in ranking order, then the polled perp routes (${qs.slice(8).map((q) => q.slug).join(",")})`);
 ok(new Set(qs.map((q) => q.query)).size === 18 && new Set(qs.map((q) => q.slug)).size === 18, "no query or tool is listed twice");
 ok(!DEMAND_FIXED.some((d) => STUDY_QUERIES.some((q) => q.slug === d.slug)), "no demand query repeats a tool the study's queries name");
 {
@@ -43,14 +43,28 @@ ok(!DEMAND_FIXED.some((d) => STUDY_QUERIES.some((q) => q.slug === d.slug)), "no 
   const missingSlugs = FLAGSHIPS.filter((f) => !kits.includes(`slug: "${f.slug}"`)).map((f) => f.slug);
   ok(missingSlugs.length === 0, `every fixed query's slug is a catalog slug (${missingSlugs.join(", ") || "all"})`);
   const nameOf = (slug) => { const m = kits.match(new RegExp(`name: "([^"]+)",\\s*slug: "${slug}"`)) || kits.match(new RegExp(`slug: "${slug}",\\s*name: "([^"]+)"`)); return m ? m[1] : null; };
-  const drift = DEMAND_FIXED.filter((d) => { const n = nameOf(d.slug); return n !== null && queryFromName(n) !== d.query; }).map((d) => `${d.slug}: ${nameOf(d.slug)}`);
-  const found = DEMAND_FIXED.filter((d) => nameOf(d.slug) !== null).length;
-  ok(drift.length === 0 && found >= 8, `each demand query is its tool's catalog name, phrased (${drift.join("; ") || "all"}; ${found} of ${DEMAND_FIXED.length} names read from the kits)`);
+  const demandOnly = DEMAND_FIXED.filter((d) => !/^weather-/.test(d.slug));
+  const drift = demandOnly.filter((d) => { const n = nameOf(d.slug); return n !== null && queryFromName(n) !== d.query; }).map((d) => `${d.slug}: ${nameOf(d.slug)}`);
+  const found = demandOnly.filter((d) => nameOf(d.slug) !== null).length;
+  ok(drift.length === 0 && found === demandOnly.length, `each demand query is its tool's catalog name, phrased (${drift.join("; ") || "all"}; ${found} of ${demandOnly.length} names read from the kits)`);
+  ok(!FLAGSHIPS.some((f) => ["hash", "uuid", "base64"].includes(f.slug)), "the encoding utilities are not in the fixed list");
   // The perp routes are the polled ones the repeat-use list records.
   const { isRepeatUseSlug } = await import("../src/repeat-use-tools.js");
   ok(isRepeatUseSlug("perp-open-interest") && isRepeatUseSlug("perp-orderbook"), "the two perp queries name repeat-use tools");
 }
-ok(!buildQueries(endpoints.filter((e) => e.slug !== "hash")).some((q) => q.slug === "hash") && buildQueries(endpoints.filter((e) => e.slug !== "hash")).length === 17, "a query whose tool the catalog no longer lists is skipped");
+// The weather queries buyers type, each pinned to the route that should answer it.
+{
+  const pinned = Object.fromEntries(FLAGSHIPS.map((f) => [f.query, f.slug]));
+  ok(pinned["weather forecast"] === "weather-daily" && pinned["historical weather"] === "weather-history" && pinned["weather probability"] === "weather-probability", "the three weather queries are fixed, each with its slug");
+  const { WEATHER_TOOLS } = await import("../src/tools/weather-kit.js");
+  const { WEATHER_PROBABILITY_TOOLS } = await import("../src/tools/weather-probability-kit.js");
+  const bySlug = new Map([...WEATHER_TOOLS, ...WEATHER_PROBABILITY_TOOLS].map((t) => [t.slug, t]));
+  for (const f of FLAGSHIPS.filter((x) => /weather/.test(x.query) && x.query !== "weather")) {
+    const t = bySlug.get(f.slug);
+    ok(t && t.description.toLowerCase().startsWith(f.query), `${f.slug}: its description leads with the words of "${f.query}" (${t?.description.slice(0, 40)})`);
+  }
+}
+ok(!buildQueries(endpoints.filter((e) => e.slug !== "unit-convert")).some((q) => q.slug === "unit-convert") && buildQueries(endpoints.filter((e) => e.slug !== "unit-convert")).length === 17, "a query whose tool the catalog no longer lists is skipped");
 ok(buildQueries([]).length === 0 && buildQueries(undefined).length === 0, "an empty catalog measures nothing");
 
 // ---- ours: exact host AND a listed route -----------------------------------
@@ -135,29 +149,29 @@ ok(queryOfLine("- Absent: web search (our listing does not match this query)") =
 ok(queryOfLine("- Absent: a (b) (our listing matches this query but none of our routes comes back)") === "a (b)", "the query is read up to the fixed reason words");
 ok(queryOfLine("- Absent: x (something else)") === "" && queryOfLine("hello") === "", "a line that is not ours reads as no query");
 {
-  // Week one: the demand query "hash" is absent; the issue opens.
-  const wk1 = decide([row("web search", true), row("chat completion", true), row("hash", false)]);
+  // Week one: the demand query "unit convert" is absent; the issue opens.
+  const wk1 = decide([row("web search", true), row("chat completion", true), row("unit convert", false)]);
   ok(issueAction(keepUnmeasured(wk1, null), null) === "open", "week one: an absent demand query opens the issue");
   const open1 = issueBody(wk1.lines, RUN);
-  // Week two: the hash tool is not listed (retired or hidden), so its query is not measured.
-  const q2 = buildQueries(endpoints.filter((e) => e.slug !== "hash"));
-  ok(!q2.some((q) => q.query === "hash"), "week two's query list does not hold the query whose tool left the catalog");
+  // Week two: the unit-convert tool is not listed (retired or hidden), so its query is not measured.
+  const q2 = buildQueries(endpoints.filter((e) => e.slug !== "unit-convert"));
+  ok(!q2.some((q) => q.query === "unit convert"), "week two's query list does not hold the query whose tool left the catalog");
   let wk2 = keepUnmeasured(decide(q2.map((q) => row(q.query, true))), open1);
-  ok(wk2.lines.length === 1 && wk2.lines[0].includes("hash"), "a query not measured this run keeps its line");
+  ok(wk2.lines.length === 1 && wk2.lines[0].includes("unit convert"), "a query not measured this run keeps its line");
   ok(issueAction(wk2, open1) === "none", "an absent query that is not measured this run does not close or edit the issue");
-  // Every other query measured, the hash query unreadable: its line stays.
+  // Every other query measured, the unit convert query unreadable: its line stays.
   const q3 = q2;
-  wk2 = keepUnmeasured(decide([...q3.map((q) => row(q.query, true)), row("hash", undefined, false, false)]), open1);
+  wk2 = keepUnmeasured(decide([...q3.map((q) => row(q.query, true)), row("unit convert", undefined, false, false)]), open1);
   ok(issueAction(wk2, open1) === "none" && wk2.lines.length === 1, "an unreadable query leaves its line and does not close");
   // Measured again and present: now it clears.
-  wk2 = keepUnmeasured(decide([row("web search", true), row("chat completion", true), row("hash", true)]), open1);
+  wk2 = keepUnmeasured(decide([row("web search", true), row("chat completion", true), row("unit convert", true)]), open1);
   ok(issueAction(wk2, open1) === "close", "a measured query that is present clears its line and closes");
   // A measured flagship clears while an unmeasured demand line stays.
-  const open2 = issueBody(decide([row("web search", false), row("hash", false)]).lines, RUN);
+  const open2 = issueBody(decide([row("web search", false), row("unit convert", false)]).lines, RUN);
   wk2 = keepUnmeasured(decide(q3.map((q) => row(q.query, true))), open2);
-  ok(issueAction(wk2, open2) === "update" && wk2.lines.length === 1 && wk2.lines[0].includes("hash"), "a measured flagship clears its own line only");
+  ok(issueAction(wk2, open2) === "update" && wk2.lines.length === 1 && wk2.lines[0].includes("unit convert"), "a measured flagship clears its own line only");
   // An acknowledged query's kept line is dropped.
-  wk2 = keepUnmeasured(decide(q3.map((q) => row(q.query, true))), open1, parseAck("hash"));
+  wk2 = keepUnmeasured(decide(q3.map((q) => row(q.query, true))), open1, parseAck("unit convert"));
   ok(issueAction(wk2, open1) === "close", "an acknowledged query's unmeasured line does not hold the issue open");
   // An unmeasured run still changes nothing.
   ok(issueAction(keepUnmeasured(decide([row("web search", undefined, false, false)]), open1), open1) === "none", "an unmeasured run still changes nothing");

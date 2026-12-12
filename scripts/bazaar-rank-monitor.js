@@ -11,11 +11,10 @@
 // The query list: QUERY_TOTAL (18) fixed queries. First the eight discovery
 // queries our placement study read, in its order (web search, scrape url to
 // markdown, pdf to markdown, weather, crypto price, llm chat completion,
-// twitter, wallet portfolio), then ten chosen from our own demand evidence
-// (DEMAND_FIXED: the tools of the public `topTools` call ranking on /api/stats
-// that the study does not cover and the catalog lists, then the most-polled
-// perp tools the repeat-use list records, src/repeat-use-tools.js), each
-// phrased as its catalog name. A query whose tool the catalog no longer lists
+// twitter, wallet portfolio), then ten more (DEMAND_FIXED: the three weather
+// queries, then tools of the public `topTools` call ranking on /api/stats and
+// the most-polled perp tools the repeat-use list records,
+// src/repeat-use-tools.js, each phrased as its catalog name). A query whose tool the catalog no longer lists
 // is skipped.
 //
 // Nothing about the search itself is kept, printed or published: no position,
@@ -56,16 +55,17 @@ export const STUDY_QUERIES = Object.freeze([
   Object.freeze({ query: "twitter", slug: "x-search-recent" }),
   Object.freeze({ query: "wallet portfolio", slug: "wallet-positions" }),
 ]);
-// The ten from our own demand evidence (read 2026-12-12), in order: the
-// /api/stats topTools ranking (raw call volume) minus the tools the study's
-// queries already name (v1-chat-metered) and a tool the catalog does not list
-// (stock-history), which leaves eight; then the two perp routes buyers poll
-// most that the ranking does not show, from the repeat-use list. Each query is
-// the tool's catalog name as queryFromName phrases it.
+// The other ten, in order: the three weather queries (weather is the headline
+// feature), then five from our own demand evidence (read 2026-12-12): the
+// /api/stats topTools ranking (raw call volume) minus the study's tools
+// (v1-chat-metered), a tool the catalog does not list (stock-history) and the
+// encoding utilities (hash, uuid, base64); then the two perp routes buyers
+// poll most that the ranking does not show, from the repeat-use list. Each
+// demand query is the tool's catalog name as queryFromName phrases it.
 export const DEMAND_FIXED = Object.freeze([
-  Object.freeze({ query: "hash", slug: "hash" }),
-  Object.freeze({ query: "unique id generator", slug: "uuid" }),
-  Object.freeze({ query: "base64", slug: "base64" }),
+  Object.freeze({ query: "weather forecast", slug: "weather-daily" }),
+  Object.freeze({ query: "historical weather", slug: "weather-history" }),
+  Object.freeze({ query: "weather probability", slug: "weather-probability" }),
   Object.freeze({ query: "unit convert", slug: "unit-convert" }),
   Object.freeze({ query: "perp premium and predicted funding", slug: "perp-basis" }),
   Object.freeze({ query: "perp funding rate and history", slug: "perp-funding" }),
