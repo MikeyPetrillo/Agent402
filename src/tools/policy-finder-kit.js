@@ -376,7 +376,9 @@ function notAPage(type, buffer) {
 export function notReachedOf(url, err) {
   const reason = reasonOf(err);
   const blockedReason = reason === "blocked" || reason === "robots_disallowed" ? readBlockedReason(err) : null;
-  return { url, reason, ...(blockedReason ? { blockedReason } : {}) };
+  // A bot check keeps the HTTP status the site answered it with.
+  const up = Number(err?.upstreamStatus);
+  return { url, reason, ...(blockedReason ? { blockedReason } : {}), ...(blockedReason === "bot_check" && Number.isInteger(up) ? { upstreamStatus: up } : {}) };
 }
 
 /** A failed read's notReached reason. */
@@ -385,7 +387,7 @@ export function reasonOf(err) {
   if (err?.reason) return err.reason;
   if (/exceeds \d+MB limit/i.test(String(err?.message))) return "too_large";
   const up = Number(err?.upstreamStatus);
-  if (Number.isInteger(up)) return statusOfAnswer(up);
+  if (Number.isInteger(up)) return statusOfAnswer(up, { challenge: err?.challenge === true || err?.hint === "bot-challenge" });
   if (err?.hint === "source-timeout") return "timeout";
   if (err?.hint === "source-unreachable") return "unreachable";
   if (err?.hint === "polite-stop" || err?.hint === "polite-wait") return "rate_limited";

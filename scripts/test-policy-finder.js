@@ -281,6 +281,13 @@ const run = (input, req = null, opts = {}) => runAsRouteCall(() => K.runPolicyFi
   ok(cross.value?.amount === "$50" && !cross.conflict, `a product deposit on another page is no conflict with the stay deposit (${JSON.stringify(cross)})`);
   const real = dep(["A $50 security deposit is due at check-in."], f(["deposit"], ["A $75 security deposit is due at check-in."]).map((c) => ({ ...c, url: "https://x.example/faq/" })));
   ok(real.conflict === true, "control: two stay deposits that disagree are still a conflict");
+  // A bot check (a challenge header on the fetch) names itself and keeps the status; a plain 403 does not.
+  const nr = K.notReachedOf("https://x.example/p", Object.assign(new Error("challenge"), { statusCode: 422, upstreamStatus: 403, challenge: true, hint: "bot-challenge" }));
+  ok(nr.reason === "blocked" && nr.blockedReason === "bot_check" && nr.upstreamStatus === 403, `notReached says bot_check with HTTP 403 kept (${JSON.stringify(nr)})`);
+  const waf = K.notReachedOf("https://x.example/p", Object.assign(new Error("challenge"), { statusCode: 422, upstreamStatus: 202, challenge: true, hint: "bot-challenge" }));
+  ok(waf.reason === "blocked" && waf.blockedReason === "bot_check" && waf.upstreamStatus === 202, `a 202 challenge is blocked, not ok (${JSON.stringify(waf)})`);
+  const pl = K.notReachedOf("https://x.example/p", Object.assign(new Error("refused"), { statusCode: 422, upstreamStatus: 403 }));
+  ok(pl.reason === "blocked" && pl.blockedReason === "http_403" && !("upstreamStatus" in pl), `control: a plain 403 reads http_403 as before (${JSON.stringify(pl)})`);
   ok(!f(["trial"], ["You waive any right to a trial by jury, and disputes go to small claims court."]).length && f(["trial"], ["New members may start with a 14-day free trial."])[0]?.value.length === "14 days", "a court's trial is no trial; a free trial is");
   ok(!f(["fees"], ["What is the security deposit and Worry Free Vacation fee? A refundable $100 security deposit is due at check-in."]).length, "an FAQ question's fee is not given the answer's deposit amount");
   ok(f(["fees"], ["How much is the cleaning fee? It is $50 per stay."])[0]?.value[0]?.amount === "$50", "control: an FAQ answer that states only the fee's amount gives it");

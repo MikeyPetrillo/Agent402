@@ -216,7 +216,9 @@ export async function runRoomTypesMulti(input, req, { runOne, perPageUsd }) {
     }
     const pageStatus = statusOfFailure(err);
     const blockedReason = pageStatus === "blocked" || pageStatus === "robots_disallowed" ? blockedReasonOfFailure(err) : null;
-    pages.push({ url, pageStatus, ...(blockedReason ? { blockedReason } : {}), error: failureText(err) });
+    // A bot check keeps the HTTP status the site answered it with.
+    const upStatus = (Array.isArray(err?.failedSteps) ? err.failedSteps : []).find((s) => s.slug === "page-images")?.upstreamStatus ?? err?.upstreamStatus;
+    pages.push({ url, pageStatus, ...(blockedReason ? { blockedReason } : {}), ...(blockedReason === "bot_check" && Number.isInteger(upStatus) ? { upstreamStatus: upStatus } : {}), error: failureText(err) });
     // Stop on a block: no further page of this site is requested.
     if (STOP_ON.has(pageStatus)) stoppedBy = `site-${pageStatus === "blocked" ? "blocked" : "rate-limited"}`;
   }

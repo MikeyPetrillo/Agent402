@@ -27,6 +27,27 @@ export const isPageStatus = (v) => typeof v === "string" && STATUS_SET.has(v);
 
 export const SKIP_REASONS = Object.freeze(["tracking_pixel", "beacon", "below_min_width", "logo", "banner", "off_host"]);
 
+// A bot challenge the answer's own headers declare, never guessed from body
+// text: a narrow named list of the edge services that say so in a header.
+// Cloudflare sets cf-mitigated: challenge; Vercel's firewall sets
+// x-vercel-mitigated: challenge; AWS WAF sets x-amzn-waf-action: challenge or
+// captcha (that one answers 202, so an "ok" status can be a challenge too).
+export const CHALLENGE_HEADERS = Object.freeze([
+  ["cf-mitigated", /^challenge$/i],
+  ["x-vercel-mitigated", /^challenge$/i],
+  ["x-amzn-waf-action", /^(?:challenge|captcha)$/i],
+]);
+/** True when a response's headers declare a bot challenge. `get(name)` reads
+ *  one header (a Fetch Headers' get, or a lower-cased record's lookup). */
+export function challengeByHeaders(get) {
+  if (typeof get !== "function") return false;
+  return CHALLENGE_HEADERS.some(([name, re]) => {
+    let v = null;
+    try { v = get(name); } catch { v = null; }
+    return typeof v === "string" && re.test(v.trim());
+  });
+}
+
 // Why a site refused a page (pageStatus blocked), in one fixed word.
 export const BLOCKED_REASONS = Object.freeze(["http_401", "http_403", "bot_check", "robots_txt"]);
 /** The blocked reason an error carries: robots.txt, a bot check, else the HTTP status; null when it is not a block. */

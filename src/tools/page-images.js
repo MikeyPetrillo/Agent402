@@ -18,7 +18,7 @@ import { withPublicPage } from "./render.js";
 import { assertRobotsAllow } from "./robots-gate.js";
 import { partialFields } from "../partial-answer.js";
 import { responseOn } from "../response-events.js";
-import { judgePhotos, allowHostsInput, statusOfAnswer, statusOfLoadError, retryAfterSeconds, challengeCheck } from "../page-status.js";
+import { judgePhotos, allowHostsInput, statusOfAnswer, statusOfLoadError, retryAfterSeconds, challengeCheck, challengeByHeaders } from "../page-status.js";
 import { POLITE, politeTurnFor, noteRefusal, hostOfUrl } from "./polite-hosts.js";
 
 const bad = (message, statusCode = 400, extra = {}) => Object.assign(new Error(message), { statusCode, ...extra });
@@ -302,13 +302,15 @@ export async function readPageImages(input, { signal, limits = PAGE_IMAGES_LIMIT
   const { url, minWidth, includeText, allowHosts, polite } = pageImagesInput(input);
   try { await assertRobotsAllow(url); } catch (e) { throw withPageStatus(e); }
   if (polite) await politeTurnFor(url, signal);
-  let bytes = 0, locked = false, clicking = false, status = null, retryAfter = null, heldImages = 0, refused = 0;
+  let bytes = 0, locked = false, clicking = false, status = null, retryAfter = null, headerChallenge = false, heldImages = 0, refused = 0;
   try {
     return await withPublicPage(url, async (page, { cdp }) => {
       if (!cdp) throw bad("Browser unavailable", 503);
       // A bot check answers 200, 403 or 503 alike: read before the status decides.
       let run = null, challenge = false;
       try { run = await isolatedWorld(cdp, L); challenge = (await run(challengeCheck())) === true; } catch { /* a page that cannot be asked is judged by its status */ }
+      // A challenge the navigation's own headers declare counts whatever the page shows.
+      if (headerChallenge) challenge = true;
       const pageStatus = statusOfAnswer(status, { challenge, retryAfter });
       if (pageStatus !== "ok") {
         // A host-wide stop is written on the host whose own answer refused
@@ -383,7 +385,7 @@ export async function readPageImages(input, { signal, limits = PAGE_IMAGES_LIMIT
     }, {
       signal, waitUntil: "load", navTimeoutMs: L.navTimeoutMs,
       beforeGoto: async ({ page, cdp }) => {
-        page.on("response", (r) => { try { if (r.request().isNavigationRequest() && r.frame() === page.mainFrame()) { status = r.status(); retryAfter = retryAfterSeconds(r.headers()["retry-after"]); } } catch { /* frame gone */ } });
+        page.on("response", (r) => { try { if (r.request().isNavigationRequest() && r.frame() === page.mainFrame()) { status = r.status(); const h = r.headers(); retryAfter = retryAfterSeconds(h["retry-after"]); headerChallenge = challengeByHeaders((n) => h[n]); } } catch { /* frame gone */ } });
         cdp?.on("Network.dataReceived", (e) => { bytes += e.encodedDataLength || e.dataLength || 0; });
         // Falls through to the context's public-address check.
         await page.route("**/*", (route) => {
