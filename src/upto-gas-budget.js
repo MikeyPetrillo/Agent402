@@ -337,7 +337,10 @@ export function uptoGasPlaceCheck({ budget, responseOnce, remember = null }) {
     const res = req?.res;
     // No request to follow: nothing can book the place, so it is not kept.
     if (!req || !res || typeof responseOnce !== "function") { budget.release(id); return undefined; }
-    try { Object.defineProperty(req, "__uptoGasPlace", { value: id, configurable: true, writable: true }); } catch { budget.release(id); return undefined; }
+    try {
+      Object.defineProperty(req, "__uptoGasPlace", { value: id, configurable: true, writable: true });
+      Object.defineProperty(req, "__uptoGasBudget", { value: budget, configurable: true, writable: true });
+    } catch { budget.release(id); return undefined; }
     // Given back the moment the response ends (finished or its buyer gone): a
     // successful settle has booked it before the answer is written, so a run
     // that ends uncharged (an error answer, no settle, a failed settle) frees
@@ -362,4 +365,21 @@ export function uptoGasBookNote(budget) {
     const id = req && Object.hasOwn(req, "__uptoGasPlace") ? req.__uptoGasPlace : null;
     return id ? budget.book(id).then(() => undefined) : undefined;
   };
+}
+
+/**
+ * The same booking for a settle an onSettleFailure hook recovered (the settle
+ * fallback chain, a transfer read on chain): the x402 core returns such a
+ * result straight to the middleware with no afterSettle, so payments.js calls
+ * this on every recovered path, beside releaseCoverOnSettled. The budget is the
+ * one that admitted the request's place; a request that holds none books nothing.
+ */
+export function uptoGasBookRecovered(ctx, result) {
+  const req = reqOf(ctx);
+  const budget = req && Object.hasOwn(req, "__uptoGasBudget") ? req.__uptoGasBudget : null;
+  if (!budget) return undefined;
+  try {
+    const p = uptoGasBookNote(budget)({ ...ctx, result });
+    return p && typeof p.catch === "function" ? p.catch(() => undefined) : p;
+  } catch { return undefined; /* never break a settlement */ }
 }

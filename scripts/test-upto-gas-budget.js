@@ -85,7 +85,7 @@ const payloadFor = ({ sponsored = false, copied = false, from = "0x" + "ab".repe
   ...(sponsored ? { extensions: { [KEY]: { info: { from, asset: USDC_BASE, spender: "0x000000000022D473030F116dDEE9F6B43aC78BA3", amount: "1", nonce: "0", deadline: "9999999999", signature: "0x" + "22".repeat(65), version: "1" } } } } : copied ? { extensions: S.gasSponsoringDeclarations([KEY]) } : {}),
 });
 
-async function harness({ max, declared, store = createMemoryLimits(), verifyValid = () => true, scheme = "upto", settleOk = () => true, perPayerDaily, perNetworkDaily = 1000, reserve = 0 }) {
+async function harness({ max, declared, store = createMemoryLimits(), verifyValid = () => true, scheme = "upto", settleOk = () => true, perPayerDaily, perNetworkDaily = 1000, reserve = 0, recover = null }) {
   const calls = { verify: 0, settle: 0, handler: 0, settledBodies: [] };
   const fac = {
     async getSupported() { return { kinds: [{ x402Version: 2, scheme: "exact", network: BASE_NET }, { x402Version: 2, scheme: "upto", network: BASE_NET }], extensions: [KEY], signers: {} }; },
@@ -99,6 +99,15 @@ async function harness({ max, declared, store = createMemoryLimits(), verifyVali
   server.onBeforeVerify(refusingHook(HOOK_NAMES.uptoGasBudget, B.uptoGasVerifyCheck({ budget, declared: () => (budget.open() ? declared() : []), remember: VH.rememberHint }), B.UPTO_GAS_CHECK_REFUSAL));
   server.onAfterVerify(refusingHook(HOOK_NAMES.uptoGasPlace, B.uptoGasPlaceCheck({ budget, responseOnce: RE.responseOnce, remember: VH.rememberHint }), B.UPTO_GAS_CHECK_REFUSAL));
   server.onAfterSettle(passingHook(HOOK_NAMES.uptoGasBook, B.uptoGasBookNote(budget)));
+  // A settle recovered by an onSettleFailure hook (as payments.js's fallback
+  // chain and chain reads do): the core returns it with no afterSettle, so
+  // `recover(ctx, result)` is what the recovering path calls.
+  if (recover) server.onSettleFailure(async (ctx) => {
+    const result = { success: true, transaction: "0x" + "7a".repeat(32), network: ctx.requirements.network, payer: ctx.paymentPayload?.payload?.authorization?.from };
+    calls.recovered = (calls.recovered || 0) + 1;
+    await recover(ctx, result);
+    return { recovered: true, result };
+  });
   const accepts = [{ scheme, network: BASE_NET, payTo: PAYTO, price: { amount: "1000", asset: USDC_BASE, extra: { name: "USD Coin", version: "2" } }, maxTimeoutSeconds: 300 }];
   const routes = { "GET /api/uuid": { accepts, description: "uuid" }, "GET /api/fail": { accepts, description: "fails" }, "GET /api/slow": { accepts, description: "slow" } };
   const http = new x402HTTPResourceServer(server, routes);
@@ -226,6 +235,35 @@ const settled = (h, want) => waitUntil(() => h.budget.state().held === want, { d
   const lone = B.createUptoGasBudget({ max: () => 3, local: createMemoryLimits(), store: createMemoryLimits() });
   await B.uptoGasBookNote(lone)({ result: { success: true, transaction: "" }, paymentPayload: {} });
   ok(lone.state().booked === 0, "a success with no transaction books nothing");
+}
+
+// A settle recovered by an onSettleFailure hook skips afterSettle: every
+// recovering path in payments.js calls settledByRecovery, which books the
+// sponsored approval as afterSettle would have.
+{
+  const { settledByRecovery } = await import("../src/payments.js");
+  const r = await harness({ max: 10, declared: () => [KEY], settleOk: () => false, recover: (ctx, result) => settledByRecovery(ctx, result) });
+  try {
+    const a = await r.pay("/api/uuid", { sponsored: true, from: "0x" + "7b".repeat(20) });
+    await waitUntil(() => r.budget.state().booked === 1, { deadlineMs: 3_000 });
+    ok(a.status === 200 && r.calls.recovered === 1 && r.budget.state().booked === 1 && r.budget.state().held === 0, `a recovered sponsored settle is booked once (${a.status}; ${JSON.stringify(r.budget.state())})`);
+    const plain = await r.pay("/api/uuid", { from: "0x" + "7c".repeat(20) });
+    ok(plain.status === 200 && r.budget.state().booked === 1, "control: a recovered settle of a payment that asked for nothing books nothing");
+  } finally { r.close(); }
+  // Control: the same recovery that calls nothing leaves the place unbooked
+  // (the afterSettle hook never ran), which is why each path calls it.
+  const n = await harness({ max: 10, declared: () => [KEY], settleOk: () => false, recover: () => undefined });
+  try {
+    const a = await n.pay("/api/uuid", { sponsored: true, from: "0x" + "7d".repeat(20) });
+    await settled(n, 0);
+    ok(a.status === 200 && n.budget.state().booked === 0, `control: without the call a recovered settle books nothing (${JSON.stringify(n.budget.state())})`);
+  } finally { n.close(); }
+  // Every recovering return in payments.js is preceded by settledByRecovery.
+  const src = readFileSync(new URL("../src/payments.js", import.meta.url), "utf8");
+  const returns = [...src.matchAll(/return \{ recovered: true, result(?:: r\.result)? \};/g)];
+  const unbooked = returns.filter((m) => !/settledByRecovery\(ctx, (?:r\.result|result)\);[^]{0,600}$/.test(src.slice(Math.max(0, m.index - 600), m.index)));
+  ok(returns.length >= 4 && unbooked.length === 0, `every recovered settle in payments.js calls settledByRecovery (${returns.length} paths; missing ${unbooked.length})`);
+  ok([...src.matchAll(/releaseCoverOnSettled\(ctx, (?:r\.)?result\);/g)].length === 1, "no recovered path calls the cover release alone (its one call is inside settledByRecovery)");
 }
 
 // One place in flight per payer (never per network); a day share for each.
