@@ -578,7 +578,7 @@ t node scripts/test-barcode.js
 # Lazy tool dependencies stay out of the boot graph; first call of each tool still answers (boots a server)
 t node scripts/test-lazy-deps.js
 
-# @step 2: Offline suites (57 scripts, one process each)
+# @step 2: Offline suites (58 scripts, one process each)
 # Demand-radar seller intel (signalType, near-threshold, noise flag, wallet-only — offline)
 t node scripts/test-demand-radar.js
 # Correctness corpus harness (expectation checking + outcome classification, offline)
@@ -691,6 +691,8 @@ t node scripts/test-decision-one.js
 t node scripts/test-wish-hygiene.js
 # The seller index's background passes share one event-loop turn: their slices together stay within it, on a stepping clock (offline)
 t node scripts/test-background-turn.js
+# The seller index's retained heap, postings and vocabulary stay flat across repeated crawl cycles once its bounded stores are full (offline)
+t node scripts/test-index-cycle-growth.js
 
 # @step 3: Offline suites (4 scripts, one process each)
 # Chain names (a rail we take money on must not report as a hex id)
