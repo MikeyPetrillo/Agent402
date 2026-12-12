@@ -156,7 +156,6 @@ sessions and the skill packs built on them. When you use them:</p>
 
   const extraCss = `
 .tm-wrap{max-width:760px;margin:0 auto;padding:56px 30px}
-.tm-eyebrow{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:18px}
 .tm-updated{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);margin:0 0 32px}
 .tm-body p,.tm-body li{font-size:var(--fs-prose);line-height:1.6;color:var(--muted)}
 .tm-body p{margin:0 0 14px}
@@ -173,9 +172,8 @@ sessions and the skill packs built on them. When you use them:</p>
   const body = `
 <div class="tm-wrap ml-col">
 <section>
-<div class="tm-eyebrow">$ GET /terms</div>
 <h1 class="ml-h1-display tm-h1">Terms of Service</h1>
-<p class="tm-updated">Agent402 (agent402.tools) - last updated 2026-12-10.</p>
+<p class="tm-updated">Agent402 (agent402.tools) - last updated 2026-12-12.</p>
 <!--lg-top-->
 </section>
 
