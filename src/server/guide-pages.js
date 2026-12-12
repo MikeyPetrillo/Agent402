@@ -15,7 +15,7 @@ import { pageRenderCache } from "../page-render-cache.js";
 import { ledgerDocsPage } from "../ledger-docs.js";
 import { CATEGORIES } from "../pages.js";
 import { isComputePayable } from "../pow.js";
-import { retiredEntryFor, retiredEntryForSlug, retirementHeaders } from "../retired-tools.js";
+import { retiredDocFor, retiredEntryFor, retiredEntryForSlug, retirementHeaders } from "../retired-tools.js";
 import { SKILL_PACKS, buildPromptMessages, skillPackFixture, skillPackFixturePage, skillPackPage, skillPacksJson, skillsIndex } from "../skills.js";
 import { errorCodeField } from "../stable-error-code.js";
 
@@ -129,10 +129,17 @@ app.get("/docs/:slug", (req, res) => {
   if (asFile || prefersMarkdown(req)) {
     const md = asFile ? docMarkdownCopy(BASE_URL, slug) : pageRenderCache.rendered(req, "markdown", `/docs/${slug}`, () => docMarkdownCopy(BASE_URL, slug));
     if (md) return sendMarkdown(req, res, md, { negotiated: !asFile, pagePath: `/docs/${slug}`, canonical: `${BASE_URL}/docs/${slug}` });
+    const goneCopy = retiredDocFor(slug);
+    if (goneCopy) return retiredPage(res, goneCopy, { markdown: true, negotiated: !asFile });
     if (asFile) return res.status(404).type("text/plain").send(`No such doc. The list: ${BASE_URL}/docs\n`);
   }
   const html = pageRenderCache.rendered(req, "html", `/docs/${slug}`, () => docsPage(BASE_URL, slug));
-  if (!html) return notFoundPage(res, { what: "Doc", href: "/docs", label: "All docs" });
+  if (!html) {
+    // A docs page removed with what it described answers 410 (src/retired-tools.js RETIRED_DOCS).
+    const gone = retiredDocFor(slug);
+    if (gone) return retiredPage(res, gone);
+    return notFoundPage(res, { what: "Doc", href: "/docs", label: "All docs" });
+  }
   markHtmlWithMarkdown(res, `/docs/${slug}`);
   htmlCache(res, 300, 900).send(html);
 });

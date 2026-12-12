@@ -224,6 +224,24 @@ export const RETIRED_PACKS = Object.freeze({
   "math-suite": { retiredAt: "2026-07-06", replacement: null },
 });
 
+/** Docs pages (/docs/<Slug>) whose wiki page was removed with the product it
+ *  described: a 410 with the date, never the not-found page, so an index or
+ *  a link elsewhere reads "gone on purpose". `replacement` is a live docs
+ *  slug or null. A slug here must not be a wiki page again
+ *  (scripts/test-retired-hrefs.js). */
+export const RETIRED_DOCS = Object.freeze({
+  // 2026-11-23: with code-run and code-run-pro.
+  "Code-Execution": { retiredAt: "2026-11-23", replacement: null, note: "Code execution is no longer offered." },
+});
+
+/** The retired docs entry a /docs slug names, in any case, or null. */
+export function retiredDocFor(slug) {
+  const s = String(slug || "");
+  if (!/^[A-Za-z0-9-]{1,80}$/.test(s)) return null;
+  const key = Object.keys(RETIRED_DOCS).find((k) => k.toLowerCase() === s.toLowerCase());
+  return key ? { kind: "doc", slug: key, ...RETIRED_DOCS[key] } : null;
+}
+
 /** The pairwise convert-<from>-to-<to> routes (server.js, RETIRED_CONVERT_API_RE)
  *  were retired into POST /api/unit-convert on this date. */
 export const RETIRED_CONVERTERS_AT = "2026-07-13";
