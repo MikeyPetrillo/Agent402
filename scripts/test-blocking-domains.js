@@ -5,6 +5,7 @@
 // made up.
 //
 //   node scripts/test-blocking-domains.js
+import { serverSource } from "./lib/server-source.js";
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { mkdtempSync, readFileSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -368,7 +369,7 @@ async function boot(on) {
   const idle = await M.pruneBlockingDomains({ now: t0 + 31 * DAY });
   ok(idle.pruned === true && Object.keys(read().entries).length === 0, "after 31 idle days the stored list holds no entry", JSON.stringify(read().entries));
   ok(M.startBlockingDomainsPrune({ everyMs: 3_600_000 }) === true && M.startBlockingDomainsPrune() === false, "the prune schedule starts once");
-  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   ok(/if \(blockingDomainsEnabled\(\)\) \{[^]{0,600}startBlockingDomainsPrune\(\);/.test(src), "the server starts the prune schedule while the record is on");
   __resetBlockingDomainsForTest();
 }

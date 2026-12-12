@@ -21,6 +21,7 @@
 //  10. The file store keeps its records 0600 across a restart.
 //  11. The routes, on an app of their own (port 0).
 //  12. The legal copy is empty off and present while data is served.
+import { serverSource } from "./lib/server-source.js";
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { mkdtempSync, readdirSync, readFileSync, statSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -493,7 +494,7 @@ let tsId = null;
   ok((await fi.readFormInboxSweepWord({ store: ms, now: clock + fi.SWEEP_STALE_MS + 1000 })) === "stale", "control: three sweep periods later with no sweep the word reads stale again");
   const broken = { hasInboxes: async () => { throw new Error("down"); } };
   ok((await fi.readFormInboxSweepWord({ store: broken, now: clock })) === "unknown", "an unreadable store reads unknown");
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   ok(/startFormInboxSweep\(\{ deletionOnly: \(\) => !formInboxDataServed\(\) \}\);/.test(server) && !/startFormInboxSweep\(\{ enabled/.test(server), "the server starts the sweep whatever the switch says, deletion only while the data is not served");
   ok(/\.\.\.\(full \? \{ formInboxSweep: /.test(server), "the retention word is on the operator view only");
 }
