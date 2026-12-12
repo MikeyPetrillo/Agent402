@@ -20,7 +20,8 @@
 // calls per chain twice a day, at its own board slots (src/board-refresh-slots.js).
 // Off, the stats page names each of these chains as not read.
 import { liveRails } from "./rails.js";
-import { rankableChains, runLeaderboard } from "./leaderboard.js";
+import { rankableChains, runLeaderboard, DEFAULTS } from "./leaderboard.js";
+import { blocksForSeconds } from "./chain-block-time.js";
 import { OUR_EVM_WALLETS } from "./revenue-live.js";
 import { scheduleBoardRefresh, SLOT_PEER_FRESH_MS } from "./board-refresh-slots.js";
 import { createDocumentCache } from "./json-document.js";
@@ -75,6 +76,24 @@ export function withoutOwnWallets(map, own) {
   return out;
 }
 
+/** The scan's call figures: eth_getLogs calls, failed ones, and calls per answering host. */
+export function rpcFigures(snap) {
+  const r = snap?.rpcScan || {};
+  const hosts = r.hosts && typeof r.hosts === "object" ? Object.fromEntries(Object.entries(r.hosts).map(([h, v]) => [String(h).replace(/[^a-z0-9.:-]/gi, "").slice(0, 80), Number(v) || 0])) : {};
+  return { getLogsCalls: Number(r.getLogsCalls) || 0, failedCalls: Number(r.failedCalls) || 0, rpcHosts: hosts };
+}
+const rpcHostsWord = (hosts) => Object.keys(hosts).length ? Object.entries(hosts).map(([h, v]) => `${h} x${v}`).join(", ") : "no host";
+
+/**
+ * The eth_getLogs calls one full read of a chain makes: block ranges of the
+ * board's chunk size over the 7-day window at the chain's block time, times
+ * wallet chunks of the board's chunk size. The logged figure is the read's own.
+ */
+export function plannedGetLogsCalls(chainKey, wallets, { blocksFor = blocksForSeconds, chunkBlocks = DEFAULTS.chunkBlocks, walletChunk = DEFAULTS.walletChunk } = {}) {
+  const span = blocksFor(chainKey, EVM_CHAIN_BOARDS_WINDOW_SECONDS);
+  return Math.ceil((span + 1) / chunkBlocks) * Math.ceil(Math.max(0, wallets) / walletChunk);
+}
+
 let current = null; // { generatedAt, windowSeconds, chains: { [caip2]: {...counts, asOf} | { error } } }
 let slotSchedule = null;
 
@@ -88,50 +107,77 @@ export function evmChainBoardsSnapshot() {
  * scan fails keeps its previous counts (marked with the error) or reads the
  * error alone. Never throws.
  */
-export async function refreshEvmChainBoards({ payTosFor, prices = null, own = new Set(), signal = null, scan = runLeaderboard, chains = evmBoardChains().chains, now = () => Date.now() } = {}) {
+export async function refreshEvmChainBoards({ payTosFor, prices = null, own = new Set(), signal = null, scan = runLeaderboard, chains = evmBoardChains().chains, now = () => Date.now(), log = (line) => console.log(line) } = {}) {
   const prev = current?.chains || {};
   const next = { ...prev };
+  const summary = [];
   for (const c of chains) {
     if (signal?.aborted) return { aborted: true };
     try {
       const snap = await scan({
-        chain: c.key, bazaar: false, fundingScan: false, windowSeconds: EVM_CHAIN_BOARDS_WINDOW_SECONDS, signal,
+        chain: c.key, bazaar: false, fundingScan: false, reportRpc: true, windowSeconds: EVM_CHAIN_BOARDS_WINDOW_SECONDS, signal,
         crawledWallets: async () => withoutOwnWallets(await payTosFor(c.caip2), own),
         ...(prices ? { crawledPrices: () => prices(c.caip2) } : {}),
       });
       if (snap?.aborted) return { aborted: true };
-      next[c.caip2] = { ...chainCounts(snap), asOf: snap?.asOf || new Date(now()).toISOString() };
+      const rpc = rpcFigures(snap);
+      next[c.caip2] = { ...chainCounts(snap), ...rpc, asOf: snap?.asOf || new Date(now()).toISOString() };
+      summary.push(`${c.key} ${rpc.getLogsCalls} eth_getLogs${rpc.failedCalls ? ` (${rpc.failedCalls} failed)` : ""} via ${rpcHostsWord(rpc.rpcHosts)}`);
     } catch (e) {
       const error = redactSecrets(String(e?.message || e)).slice(0, 160);
       next[c.caip2] = prev[c.caip2] && !prev[c.caip2].error ? { ...prev[c.caip2], lastError: error } : { error };
+      summary.push(`${c.key} failed`);
     }
   }
+  // One line per rebuild: each chain's eth_getLogs calls and the hosts that
+  // answered them (host only, never a URL: an Alchemy URL carries its key).
+  log(`[evm-chain-boards] rebuild: ${summary.join("; ")}`);
   current = { generatedAt: now(), windowSeconds: EVM_CHAIN_BOARDS_WINDOW_SECONDS, chains: next };
   try { docFor(EVM_CHAIN_BOARDS_FILE).saveSync(current); } catch { /* the reading stays in memory */ }
   return current;
 }
 
 const wellFormed = (j) => Boolean(j && Number.isFinite(j.generatedAt) && j.chains && typeof j.chains === "object");
-function loadPersisted() {
+/**
+ * The saved reading, read once at start: the state database's row on a build
+ * with one (document `evm-chain-boards.json`; production has no /data
+ * volume), else the file. Resolves true when a reading was adopted.
+ */
+export function loadEvmChainBoards() {
   const d = docFor(EVM_CHAIN_BOARDS_FILE);
   if (d.backend === "pg") {
-    trackStoreReady(d.load(null, { onLoad: (j) => { if (wellFormed(j) && !current) current = j; } }));
-    return;
+    const p = d.load(null, { onLoad: (j) => { if (wellFormed(j) && !current) current = j; } }).then(() => current != null, () => false);
+    trackStoreReady(p);
+    return p;
   }
-  try { const j = d.loadSync(null); if (wellFormed(j)) current = j; } catch { /* cold start */ }
+  try { const j = d.loadSync(null); if (wellFormed(j)) { current = j; return Promise.resolve(true); } } catch { /* cold start */ }
+  return Promise.resolve(false);
 }
+/** Adopt the stored reading when it is newer than ours and inside the slot's freshness window. */
+export async function adoptFreshStored(now = Date.now()) {
+  let r;
+  try { r = await docFor(EVM_CHAIN_BOARDS_FILE).read({ quiet: true }); } catch { return false; }
+  const j = r?.ok && r.exists ? r.body : null;
+  if (!wellFormed(j) || now - j.generatedAt >= SLOT_PEER_FRESH_MS) return false;
+  if (!current || j.generatedAt > current.generatedAt) current = j;
+  return true;
+}
+/** Where the reading is kept: "pg" (the state database) or "file". */
+export function evmChainBoardsBackend() { return docFor(EVM_CHAIN_BOARDS_FILE).backend; }
+/** Resolves once the last save has landed (tests, shutdown). */
+export function flushEvmChainBoards() { return docFor(EVM_CHAIN_BOARDS_FILE).flush(); }
 
 /** Start the boards at their slots (no-op unless EVM_CHAIN_BOARDS=on). */
 export function startEvmChainBoards({ payTosFor, prices = null, ownWallets = [], delayMs = 240_000 } = {}) {
   if (!evmChainBoardsEnabled()) { console.log("[evm-chain-boards] off (EVM_CHAIN_BOARDS is not on)"); return; }
   if (slotSchedule) return;
-  loadPersisted();
+  loadEvmChainBoards();
   const own = new Set([...OUR_EVM_WALLETS, ...ownWallets].filter((w) => typeof w === "string" && w).map((w) => w.toLowerCase()));
   slotSchedule = scheduleBoardRefresh({
     board: "evm",
-    run: ({ slot, signal }) => {
-      // A peer container that rebuilt this slot already: nothing to do.
-      if (slot && current && Date.now() - current.generatedAt < SLOT_PEER_FRESH_MS) return Promise.resolve(current);
+    run: async ({ slot, signal }) => {
+      // A reading another container saved for this slot is adopted, not read again.
+      if (slot && await adoptFreshStored()) return current;
       return refreshEvmChainBoards({ payTosFor, prices, own, signal });
     },
     snapshotAt: () => Number(current?.generatedAt) || 0,

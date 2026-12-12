@@ -122,6 +122,48 @@ const gaps = Object.keys(SETTLEMENT_READER_GAPS).sort();
   } finally { globalThis.fetch = realFetch; }
 }
 
+// --- the rebuild's call count and its one summary line ---------------------------------
+{
+  B.__testReset();
+  const lines = [];
+  const scan = async (opts) => ({ asOf: "2026-12-12T01:00:00.000Z", walletsQueried: 1, walletEvidence: {}, rpcScan: { getLogsCalls: opts.chain === "polygon" ? 33 : 2, failedCalls: 0, hosts: opts.chain === "polygon" ? { "polygon-mainnet.g.alchemy.com": 30, "polygon.public.example": 3 } : { "rpc.example": 2 } } });
+  const chains = B.evmBoardChains().chains;
+  const snap = await B.refreshEvmChainBoards({ payTosFor: async () => new Map(), scan, chains, log: (l) => lines.push(l) });
+  ok(lines.length === 1 && lines[0].startsWith("[evm-chain-boards] rebuild: ") && lines[0].includes("polygon 33 eth_getLogs via polygon-mainnet.g.alchemy.com x30, polygon.public.example x3") && chains.every((c) => lines[0].includes(`${c.key} `)), `one summary line per rebuild names every chain's calls and hosts (${lines[0]})`);
+  ok(snap.chains["eip155:137"].getLogsCalls === 33 && snap.chains["eip155:137"].rpcHosts["polygon.public.example"] === 3, "the counts are kept beside the reading");
+  ok(!settlementChains({ evm: { enabled: true, snapshot: snap } }).some((r) => "getLogsCalls" in r || "rpcHosts" in r), "the call figures are not served on the stats rows");
+  ok(B.plannedGetLogsCalls("polygon", 150, { blocksFor: () => 288000 }) === 33 && B.plannedGetLogsCalls("polygon", 201, { blocksFor: () => 288000 }) === 66 && B.plannedGetLogsCalls("polygon", 0) === 0, "planned calls: block ranges times wallet chunks");
+  B.__testReset();
+}
+
+// --- the Alchemy ceiling (src/upstream-hard-caps.js) holds for the board's reads ----------
+// The same rule the Base board reads under: every fetch goes through the egress
+// meter, which refuses an Alchemy host past its daily ceiling before the call.
+{
+  const seen = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const u = new URL(String(url));
+    seen.push(u.host);
+    const { method } = JSON.parse(init.body);
+    const result = method === "eth_blockNumber" ? "0x1000" : method === "eth_getBlockByNumber" ? { number: "0x1000", timestamp: "0x" + Math.floor(Date.now() / 1000).toString(16) } : [];
+    return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result }), { headers: { "content-type": "application/json" } });
+  };
+  const { installEgressMeter } = await import("../src/egress-meter.js");
+  installEgressMeter();
+  process.env.HARDCAP_ALCHEMY_CALLS = "0";
+  try {
+    const wallet = "0x" + "d".repeat(40);
+    const r = await runLeaderboard({ chain: "polygon", bazaar: false, fundingScan: false, reportRpc: true, spanBlocks: 100, rpcs: ["https://polygon-mainnet.g.alchemy.com/v2/TESTKEY", "https://polygon.public.example"], crawledWallets: async () => new Map([[wallet, new Set(["https://s"])]]) });
+    ok(!seen.some((h) => h.endsWith("alchemy.com")) && seen.includes("polygon.public.example"), `past the Alchemy ceiling no read reaches Alchemy; the public host answers (${[...new Set(seen)].join(",")})`);
+    ok(r.rpcScan?.getLogsCalls === 1 && r.rpcScan.hosts["polygon.public.example"] === 1 && !JSON.stringify(r.rpcScan).includes("TESTKEY"), "the scan reports its eth_getLogs calls by answering host, never the key");
+    process.env.HARDCAP_ALCHEMY_CALLS = "off";
+    seen.length = 0;
+    await runLeaderboard({ chain: "polygon", bazaar: false, fundingScan: false, reportRpc: true, spanBlocks: 100, rpcs: ["https://polygon-mainnet.g.alchemy.com/v2/TESTKEY", "https://polygon.public.example"], crawledWallets: async () => new Map([[wallet, new Set(["https://s"])]]) });
+    ok(seen.some((h) => h.endsWith("alchemy.com")), "control: with the ceiling off the same scan reads Alchemy first");
+  } finally { delete process.env.HARDCAP_ALCHEMY_CALLS; globalThis.fetch = realFetch; }
+}
+
 ok(B.evmChainBoardsEnabled({}) === false && B.evmChainBoardsEnabled({ EVM_CHAIN_BOARDS: "on" }) === true && B.evmChainBoardsEnabled({ EVM_CHAIN_BOARDS: "1" }) === false, "the boards run only with EVM_CHAIN_BOARDS=on");
 
 console.log(`\n${pass} passed, ${fail} failed`);

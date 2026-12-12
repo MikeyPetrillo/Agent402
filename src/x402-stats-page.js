@@ -189,7 +189,7 @@ export function x402StatsPage(baseUrl, readings = {}) {
       <li>Sellers, chains, protocols and categories come from the open seller index, machine-readable at <code>/api/index</code>. Each origin is probed again on a schedule.</li>
       <li>Base settlements come from the chain itself, machine-readable at <code>/api/x402-economy</code>.</li>
       <li>Settlements on the other chains come from the chains too: Solana and Tempo are machine-readable at <code>/api/solana-leaderboard</code> and <code>/api/mpp-leaderboard</code>, and every chain's row is at <code>/api/x402-stats</code>.</li>
-      <li>No count here is split by tool: a settlement on chain names the payer, the payout address and the amount, never the route it paid for; any one seller's sales are not on this page either.</li>
+      <li>No count here is split by tool: a settlement on chain names the payer, the payout address and the amount, not the route it paid for; any one seller's sales are not on this page either.</li>
     </ul>
     <div class="xs-links"><a class="btn btn-secondary btn-sm" href="/marketplace">Marketplace</a><a class="btn btn-secondary btn-sm" href="/api/index">Index data</a><a class="btn btn-secondary btn-sm" href="/api/x402-economy">Base data</a></div>
   </section>

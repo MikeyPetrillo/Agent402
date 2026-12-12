@@ -193,6 +193,8 @@ t node scripts/test-index-side-stores-pg.js
 t node scripts/test-leaderboard-peer-adopt-pg.js
 # Two containers, one chain scan per cadence on the Base, Solana and MPP boards
 t node scripts/test-board-scan-once-pg.js
+# The other-chain boards keep their reading in the state database and serve it after a restart
+t node scripts/test-evm-chain-boards-pg.js
 # Two containers, one live rail scan: the real lease lets one scan, the snapshot is saved as a state document and adopted by the other and by a boot
 t node scripts/test-revenue-shared-scan-pg.js
 # The seller-funding operator switch set on one container applies on the other after one re-read.
