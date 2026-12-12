@@ -351,10 +351,14 @@ export function checkPost(inbox, body) {
 }
 export const postBytes = (fields) => Buffer.byteLength(JSON.stringify(fields), "utf8");
 
-/** CSV cell: quoted, and a value a spreadsheet would read as a formula is prefixed with '. */
+/** CSV cell: quoted, and a value a spreadsheet would read as a formula is
+ *  prefixed with '. A spreadsheet skips leading spaces and folds the
+ *  full-width forms (＝＋－＠), so the first character that is not a space
+ *  (any Unicode space, tab, CR or LF) decides, in either width. */
+const FORMULA_LEAD_RE = /^[\t\r\n\p{Zs}\u200b\ufeff]*[=+\-@\uff1d\uff0b\uff0d\uff20]|^[\t\r\n]/u;
 export function csvCell(v) {
   let s = String(v ?? "");
-  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  if (FORMULA_LEAD_RE.test(s)) s = `'${s}`;
   return `"${s.replace(/"/g, '""')}"`;
 }
 

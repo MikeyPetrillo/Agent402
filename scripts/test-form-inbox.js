@@ -289,6 +289,17 @@ let tsId = null;
   ok(f.submissions.length > 0 && f.submissions.every((s) => s.fields.topic === "support"), "field=equals filters");
   const csv = svc.toCsv(all);
   ok(csv.includes(`"'=HYPERLINK(""http://x"")"`) && csv.startsWith(`"id","at","name","email","message","topic"`), "CSV quotes every cell and prefixes a formula so a spreadsheet does not run it");
+  {
+    const leads = [" =1+1", "\u3000=cmd", "\t@SUM(A1)", "  +1", "\u00a0-2+3", "\uff1dHYPERLINK(\"x\")", " \uff0b1", "\uff0d1", "\uff20A1", "\ufeff=1", "\n=1"];
+    const missed = leads.filter((v) => !fi.csvCell(v).startsWith(`"'`));
+    ok(missed.length === 0, `a formula lead after spaces, or in its full-width form, is neutralized (${JSON.stringify(missed)})`);
+    const plain = ["hello = world", "a+b", "user@example.com", " plain text", "1-2", "\uff21bc", ""];
+    const touched = plain.filter((v) => fi.csvCell(v).startsWith(`"'`));
+    ok(touched.length === 0, `controls: text with a formula sign later on, or none, is left as written (${JSON.stringify(touched)})`);
+    const t0 = performance.now();
+    fi.csvCell(" ".repeat(100_000) + "x");
+    ok(performance.now() - t0 < 50, "a long run of spaces is read in linear time");
+  }
   const since = await svc.read(ID, RK, { since: new Date(clock + 1000).toISOString() });
   ok(since.submissions.length === 0, "since filters by arrival time");
 }
