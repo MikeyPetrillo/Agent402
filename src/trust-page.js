@@ -184,7 +184,7 @@ export function trustPage(baseUrl) {
 <header style="border-bottom:1px solid var(--hairline);">
   <div style="max-width:1180px;margin:0 auto;padding:52px 30px 44px;">
     ${crumbs.nav}
-    <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-4xl);line-height:.98;margin:0 0 18px;color:var(--ink);max-width:900px;">Trust at Agent402.</h1>
+    <h1 class="ml-h1-display" style="max-width:900px;">Trust at Agent402.</h1>
     <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:820px;margin:0;">How to verify a paid call end to end, and how the hosted service handles data and incidents. Each statement links to the page, the live surface or the code that shows it.</p>
   </div>
 </header>

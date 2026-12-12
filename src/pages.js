@@ -1147,7 +1147,7 @@ export function faqPage(baseUrl) {
   const body = `<div style="max-width:1180px;margin:0 auto;padding:56px 30px;">
   <section>
   <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:10px;">FAQ</div>
-  <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-4xl);line-height:.96;margin-bottom:14px;">Frequently asked questions</h1>
+  <h1 class="ml-h1-display">Frequently asked questions</h1>
   <p style="color:var(--muted);font-size:var(--fs-lg);line-height:1.6;max-width:720px;margin-bottom:32px;">Agent402 is the open-source payment and trust layer for x402 and MPP, with 500+ ready tools an AI agent pays for per call.</p>
   </section>
   ${groups}

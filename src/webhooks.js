@@ -39,7 +39,7 @@ export function webhooksPage(baseUrl) {
     <!-- CONTENT -->
     <div>
       ${crumbs.nav}
-      <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-4xl);line-height:1;margin:0 0 14px;">Webhooks &amp; Callbacks</h1>
+      <h1 class="ml-h1-display">Webhooks &amp; Callbacks</h1>
       <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:620px;margin:0 0 36px;">How to handle async workflows, retries, and long-running tool chains with Agent402.</p>
 
       <h2 id="patterns" style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);letter-spacing:-.02em;margin:0 0 12px;">Current async patterns</h2>

@@ -399,6 +399,8 @@ t node scripts/test-agent-kit.js
 t node scripts/test-bestsellers.js
 # Nav chain roster (every live rail in dropdown + mobile menu — offline)
 t node scripts/test-nav-chains.js
+# External links in page bodies: every off-site link carries the arrow and rel=noopener, no on-site link the arrow (the shell's pass, through ledgerShell, and the rendered pages of a port-0 free-mode boot)
+t node scripts/test-external-links.js
 # Sell hub page tests (offline, fixture snapshot)
 t node scripts/test-sell-page.js
 # Marketplace index page tests (offline, fixture snapshot)

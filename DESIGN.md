@@ -110,15 +110,16 @@ components:
   button-primary: { class: "btn btn-primary", bg: --btn-bg, fg: --btn-fg, radius: pill, shadow: --btn-shadow, font: "Geist 500 md", use: "the one main action of a view: buy, subscribe, add to your agent, list your API" }
   button-secondary: { class: "btn btn-secondary", bg: transparent, border: 1px --control, fg: --ink, radius: 4px, font: "Geist 500 md", use: "everything else: docs, quickstart, playground, browse, submit a form" }
   button-on-panel: { class: "on-panel (on the wrapper or the button)", primary: "--accent-lit on --on-accent-lit", secondary: "--on-panel text, --on-panel-faint border" }
-  button-small: { class: btn-sm, font: "sm", padding: "9px 14px" }
-  card: { bg: --card, border: 1px --hairline, radius: 4px, padding: 18-24px }
+  button-small: { class: btn-sm, font: "sm", padding: "0 14px", height: 36px }
+  control-height: { button: "44px (.btn), 36px (.btn-sm, a segmented choice, a code block's copy), 48px for a page's hero action; nothing else at a mouse", field: "21 to 48px (a text area grows)", touch: "44px floor on a coarse pointer", guard: "scripts/test-rendered-tokens.js" }
+  card: { bg: --card, border: 1px --hairline, radius: 4px, padding: 18-24px, pair: "ml-pair: two cards side by side, the grid gap between them, each its own border and radius" }
   receipt-edge: { class: receipt, what: "half-circle notches in --receipt-ground (default --paper) along the bottom edge plus a dashed tear line 13px above it; gradients only", where: "home live panel, report product cards on /reports, the pricing pair; nowhere else", needs: ">= 20px bottom padding" }
-  table: { head: "2xs mono uppercase --faint (the chrome sets the type on every header row, a th in thead or in a row with no td; the color stays the table's, --on-panel* on a dark panel)", body: "md", rule: 1px --hairline, zebra: --card-zebra, numbers: tabular }
+  table: { head: "2xs mono uppercase weight 500 --faint (the chrome sets the type on every header row, over any page rule, a th in thead or in a row with no td; the color stays the table's, --on-panel* on a dark panel)", body: "md", rule: 1px --hairline, zebra: --card-zebra, numbers: tabular }
   chip: { bg: --chip-bg, border: 1px --hairline, radius: 4px, size: sm }
-  segmented: { class: ml-seg, what: "toggle buttons in one 4px box, --control rules, Geist 500 sm, the chosen one --ink on --paper", use: "view toggles and in-page tab choices (revenue, quickstart); never navigation" }
-  nav: { bg: --nav-bg (glass), link: "md --muted, active --ink with 1.5px underline", cta: button-primary, wrap: never, dropdown: "disclosure: the section word is a link, the caret a .mlnav-toggle button (aria-expanded, aria-controls)", tap-menu: "the burger; built from the header's own rows (navPanels), <details> groups, 44px rows; Escape and a tap outside close it, the page under it holds still" }
+  segmented: { class: ml-seg, what: "toggle buttons, each 4px round, in one 4px box with a 2px inset, Geist 500 sm, the chosen one --ink on --paper", use: "view toggles and in-page tab choices (revenue, quickstart); never navigation" }
+  nav: { bg: --nav-bg (glass), link: "md --muted, active --ink with 1.5px underline", cta: button-primary, wrap: never, dropdown: "disclosure: the section word is a link (ArrowDown opens its panel), the caret a .mlnav-toggle button out of the Tab order (aria-expanded, aria-controls)", tap-menu: "the burger; built from the header's own rows (navPanels), <details> groups, 44px rows; Escape and a tap outside close it, the page under it holds still" }
   footer: { rows: "site links; then four labeled groups (help, trust, legal, source) as short columns; then for agents", external: "↗ and rel=noopener" }
-  code-block: { helper: "codeBlock() / wrapCodeBlocks() in ledger-chrome.js", class: ml-code, bg: --panel, border: 1px --panel-rule, fg: --on-panel, comment: --on-panel-faint, string: --accent-lit, number: --on-panel-warn, keyword: --on-panel-violet, size: "sm mono (xs for dense snippets)", copy: "button added by site-chrome.js, announced in a polite live region; no script = plain <pre>" }
+  code-block: { helper: "codeBlock() / wrapCodeBlocks() in ledger-chrome.js", class: ml-code, bg: --panel, border: 1px --panel-rule, fg: --on-panel, comment: --on-panel-faint, string: --accent-lit, number: --on-panel-warn, keyword: --on-panel-violet, size: "sm mono, one step for every block", copy: "button added by site-chrome.js, announced in a polite live region; no script = plain <pre>" }
   field: { class: "field (wrapper) or the input itself", border: 1px --control, label: "visible <label for>, sm 500 --ink", error: "line tied by aria-describedby, aria-live polite, --bad" }
   focus-ring: { rule: ":focus-visible", outline: "2px solid --accent, 2px offset", on-panel: --accent-lit }
   skip-link: { class: ml-skip, target: "main#main", where: "first focusable element of every page (ledgerShell)" }
@@ -185,9 +186,10 @@ token value, so an unstyled control or a bare `<small>` fails as a literal would
   that is shorter takes `.ml-tap` (or `.ml-tap-up` under a bottom border), which grows its target
   and moves nothing; an inline-block or chip states its own 24px size instead.
 - **Menus open on purpose.** A header dropdown is a disclosure: the section word is a plain link to
-  its index page and the caret beside it is a button (`aria-expanded`, `aria-controls`). Click,
-  Enter, Space or ArrowDown on the button, or hover, opens the panel; focus alone never does, so the
-  keyboard walks the bar word by word. Escape closes it and returns focus to the button; focus
+  its index page and the caret beside it is a button (`aria-expanded`, `aria-controls`) out of the
+  Tab order (`tabindex="-1"`), so Tab walks the bar one stop per section. Click, Enter, Space or
+  ArrowDown on the button, ArrowDown on the section word, or hover, opens the panel; focus alone
+  never does. Escape closes it and returns focus to the button; focus
   leaving the group or a click outside closes it. The tap menu closes on Escape (focus back on the
   burger) and on a tap outside it, and the page under it does not scroll while it is open.
 - **One menu, two widths.** The header's panels and the tap menu render the same rows
@@ -195,7 +197,9 @@ token value, so an unstyled control or a bare `<small>` fails as a literal would
   dropdown word is a `<details>` group (the current section's open) and every row is at least
   44px tall. A destination is listed once: Pricing and Status are header links, so no panel
   repeats them. A link off this site carries ` ↗` and `rel="noopener"`; a link on it never
-  carries the arrow (`scripts/test-nav-chains.js`).
+  carries the arrow (`scripts/test-nav-chains.js`). In a page body the shell adds both to every
+  off-site link a module writes (`markExternalLinks`; a trailing `→` becomes the `↗`), so no
+  module types them (`scripts/test-external-links.js` reads the rendered pages).
 - **Trails and tabs follow the sections.** Every trail runs Home / Section / [Category] / Page
   (`withSectionCrumb`, applied to the visible trail and the BreadcrumbList alike), and a page that
   renders no trail gets one from the shell. A section with more than one page (Tools, Reports,
@@ -209,9 +213,12 @@ token value, so an unstyled control or a bare `<small>` fails as a literal would
   `scripts/test-a11y-controls.js` measures all of this in a browser, both themes, at 1280 and 375 px.
 
 ## Code blocks
-- One component: `codeBlock(text, { label, name, wrap, size })` for a block a module writes, and
-  `wrapCodeBlocks(html)` for rendered markdown (guides, docs, blog). A page never styles its own
-  `<pre>`; it may set the block's margin or max width.
+- One component: `codeBlock(text, { label, name, wrap })` for a block a module writes, and
+  `wrapCodeBlocks(html)` for rendered markdown (guides, docs, blog), at one type step (`--fs-sm`)
+  everywhere. A page never styles its own `<pre>`; it may set the block's margin or max width.
+- A block never splits a word on a phone: a plain block scrolls inside its own box (its width is its
+  column's, `contain: inline-size`), a wrap block breaks at spaces, and a block that is one URL wraps
+  only after its `/` and `.` (`<wbr>` seams from `codeBlock`). `scripts/test-phone-ux.js` reads it at 390 px.
 - The copy button comes from `site-chrome.js`: a real button, named for what it copies ("Copy the
   request"), whose result ("Copied to the clipboard") is read out by a polite live region. With no
   script the block is a plain `<pre>`, with no dead button.
@@ -237,9 +244,20 @@ token value, so an unstyled control or a bare `<small>` fails as a literal would
 - **Numbers are tabular**: any column or stat of figures uses
   `font-variant-numeric: tabular-nums` (Geist Mono is already fixed-width).
 - Use only `var(--fs-*)`. Body text is `--fs-base`; running text on a long-form page (docs,
-  guides, blog, legal) is `--fs-prose` at line height 1.6; a lede is `--fs-lg`; inner-page h1 is
-  `--fs-3xl` to `--fs-5xl` (`--fs-2xl` on a phone for a template h1 that carries a catalog
-  name: tool, skill pack, guide).
+  guides, blog, legal) is `--fs-prose` at line height 1.6; a lede is `--fs-lg`.
+- **One h1 scale.** A display h1 is `class="ml-h1-display"` (the serif at `--fs-4xl`, Geist 800 at
+  `--fs-3xl` on a phone), a Geist h1 `class="ml-h1"` (`--fs-3xl`) or a template rule at
+  `--fs-3xl` (`--fs-2xl` on a phone for a template h1 that carries a catalog name: tool, skill
+  pack, guide, docs page). No module sets the serif or a size of `--fs-4xl` and up on an h1
+  itself; the home hero (`--fs-hero`, `HOME_HERO` in scripts/test-design-tokens.js) is the one
+  exception, and the guard keeps no list of others. No heading draws at line height normal: the shell sets
+  1.25 on an h1 to h4 a module leaves unset (`scripts/test-rendered-tokens.js` reads h1 to h4).
+- **One page head.** The shell marks every page's head (`markPageHead`): the trail, the first h1
+  and what lies between them. Trail to h1 is `--crumb-gap`, h1 to lede `--h1-gap`, at line height
+  1.02, whatever a page column's own padding says; a trail that opens the page sits `--head-top`
+  under the header. A line a module set above the h1 (an eyebrow, a date) is moved under it: a
+  date right under the h1, an eyebrow under the lede. A surface the h1 sits in (a card, a panel)
+  keeps its padding.
 - **One weight per heading level**: display h1 400 (serif), other h1 800, h2 700, h3 600.
   The guard reads inline `<hN style>` and any CSS rule whose selector names the level.
 - Eyebrows: `--fs-2xs` mono, uppercase, 0.12em tracking, `--faint`.
@@ -253,7 +271,9 @@ token value, so an unstyled control or a bare `<small>` fails as a literal would
   reads every page's h1 against the brand at 1440 px.
 - Spacing reads the `--sp-*` steps (4 to 80px) and the layout tokens (`--container`,
   `--gutter`, `--measure`, `--section-gap`, the page-head steps); new CSS uses them, never a
-  raw step. Container 1180px, 30px gutter (16px on phones). Sections 56px apart. A page module sets the
+  raw step. A module's raw px padding, margin and gap figures are counted against
+  `scripts/spacing-allowlist.json`, which only goes down (`scripts/test-design-tokens.js`;
+  `--write-spacing` after moving a module onto the steps). Container 1180px, 30px gutter (16px on phones). Sections 56px apart. A page module sets the
   container inline (`max-width:1180px` with a 30px side padding); the 16px phone gutter is one rule
   in `ledger-chrome.js` (a container set by a class, the tool page's `.tp-wrap`, states the same gutter itself), and a closing call-to-action panel (`.ml-cta-panel`) narrows its inset there too.
 - Nothing scrolls the page sideways at 360px; wide tables scroll inside their own wrapper. On a phone a
@@ -264,12 +284,14 @@ token value, so an unstyled control or a bare `<small>` fails as a literal would
 - A label/value table (a stat panel, a cost list) is `.ml-kv`: label and value stay whole, and on a
   phone a value that does not fit beside its label drops under it. A row of stats is `.ml-stat-row`:
   on a phone each figure stacks over its label.
-- No style attribute is served. A page module may still write `style="..."`; the shell
-  (`ledgerShell`, `src/style-attributes.js`) moves each one into the page's stylesheet as a rule on
-  `data-style` with the same text, weighted above every site rule, so a strict `style-src-attr`
-  policy holds and a selector that reads the inline text (`[style*=...]`) reads `[data-style*=...]`
-  too. A script that hides and shows an element uses the `hidden` attribute, not a cleared
-  `el.style` value.
+- No style attribute is served, and the page policy applies none: its `style-src` names only the
+  hash of each stylesheet the server wrote (`src/style-hash.js`; a template opens one with
+  `STYLE_OPEN`). A page module may still write `style="..."`; the shell (`ledgerShell`,
+  `src/style-attributes.js`) moves each one into the page's stylesheet as a rule on `data-style`
+  with the same text, weighted above every site rule, and a selector that reads the inline text
+  (`[style*=...]`) reads `[data-style*=...]` too. A page script writes classes into markup, never a
+  style attribute, and sets a computed value (a series color) through `el.style`. A script that
+  hides and shows an element uses the `hidden` attribute, not a cleared `el.style` value.
 - Radius: `var(--radius)` (4px) on every surface and control, `var(--radius-pill)` on the
   primary button alone, 50% for dots. The guard rejects any other radius.
 
@@ -292,15 +314,20 @@ lower counts; no count may exceed main's copy).
   site-chrome.js passes have finished (a page that never says so fails at the page deadline).
 - **Lines are shaped by CSS**: every block wraps with `text-wrap-style: pretty` (inherited from
   the body), and headings, table cells and short labels (buttons, chips, kickers, `th`, `dt`,
-  `label`) with `balance`. No script measures a line or binds a tail to a width, so no line ends short to hold
-  the next one together.
+  `label`) with `balance`. A script steps in only where the rules below still fail, and never
+  pulls a line short to hold the next one together.
 - **No rag**: a block of 2+ lines never ends on one word alone and its last line holds at least
   a quarter of its widest line (punctuation alone is not a word). Where pretty still leaves one,
   `assets/js/site-chrome.js` makes the gap before the last word a no-break space, then the next,
   reading the block back after each: a try is kept only when the rag is gone, the held words share
-  one line, the block's table is no wider and no other line ends short; otherwise it is taken back.
-  A prose cell of a scrolling table keeps a reading width and a short label cell stays on one
-  line. If a block still rags, shorten the words or widen the column.
+  one line, the block's table and the cell's box are no wider or moved, and no other line ends short
+  (a balanced cell may instead keep a hold that adds no line its words do not need); otherwise it is
+  taken back. A block outside a table that no hold mends, or one with a line that ends early, then
+  reflows whole: with its last two words held, then without; with plain line filling in place of
+  pretty, then narrowed 2.5% at a time up to a fifth of its width (through the style object, undone
+  when the width changes). The first shape with no rag, no early line, no more short lines and at
+  most a tenth more lines is kept. A prose cell of a scrolling table keeps a reading width and a
+  short label cell stays on one line. If a block still rags, shorten the words or widen the column.
 - **No early break**: a line never ends under 60% of its block although the next word would fit
   on it, and a balanced block never uses more lines than its words need.
 - **Words stay whole**: a hyphenated word of 20 characters or less in prose never splits at its

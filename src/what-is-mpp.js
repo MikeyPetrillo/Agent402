@@ -112,7 +112,7 @@ table{border-collapse:collapse;width:100%}
     ${crumbs.nav}
     <div class="wm-2col" style="display:grid;grid-template-columns:1.1fr .9fr;gap:50px;align-items:start;">
       <div>
-        <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.94;margin:0 0 24px;color:var(--ink);">What is <span style="color:var(--accent);">MPP</span>?</h1>
+        <h1 class="ml-h1-display">What is <span style="color:var(--accent);">MPP</span>?</h1>
         <p style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0 0 20px;"><strong style="color:var(--ink);font-weight:700;">MPP, the Machine Payments Protocol, is an open protocol, published as an IETF Internet-Draft,</strong> that lets software pay for web services per request through HTTP's native authentication headers. A paid endpoint answers with <span style="font-family:var(--font-mono);font-size:var(--fs-lg);">402 Payment Required</span> and a <span style="font-family:var(--font-mono);font-size:var(--fs-base);">WWW-Authenticate: Payment</span> challenge; the client answers with a signed stablecoin payment; the server verifies, settles on chain, and returns the result with a Payment-Receipt.</p>
         <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:0;">No accounts, no API keys, no subscriptions. For how x402 fits alongside MPP, see <a href="/what-is-x402" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">x402 and MPP on Agent402</a>. MPP is one of the two wires underneath <a href="/agentic-finance" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">Agentic Finance</a>; its vocabulary is defined in the <a href="/glossary" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">glossary</a>. For an explainer on MPP, read ${guideLink(GUIDE_EXPLAINERS.mpp, "What is MPP?")} on ${GUIDE_SITE_NAME}.</p>
       </div>
@@ -128,8 +128,8 @@ table{border-collapse:collapse;width:100%}
   <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;">01 / THE HANDSHAKE</div>
   <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 20px;color:var(--ink);">How one MPP payment works.</h2>
   <p style="font-size:var(--fs-lg);line-height:1.65;color:var(--muted);max-width:820px;margin:0 0 32px;">Two HTTP round trips, on the standard <span style="font-family:var(--font-mono);font-size:var(--fs-base);color:var(--ink);">WWW-Authenticate</span> / <span style="font-family:var(--font-mono);font-size:var(--fs-base);color:var(--ink);">Authorization</span> headers of RFC 9110.</p>
-  <div class="wm-2col" style="display:grid;grid-template-columns:1fr 1fr;gap:0;border:1px solid var(--hairline);">
-    <div style="background:var(--card);border-right:1px solid var(--hairline);">${stepsHtml}</div>
+  <div class="wm-2col ml-pair" style="display:grid;grid-template-columns:1fr 1fr;gap:var(--sp-4);">
+    <div style="background:var(--card);">${stepsHtml}</div>
     ${codeBlock(`<span style="color:var(--on-panel-faint);"># 1. the client asks, without paying
 </span>POST /api/hash
 
@@ -146,7 +146,7 @@ Authorization: Payment eyJjaGFsbGVuZ2UiOn&hellip;
 <span style="color:var(--on-panel-faint);"># 4. verified, the handler runs, then the payment settles
 </span><span style="color:var(--accent-lit);">HTTP/1.1 200 OK</span>
 Payment-Receipt: eyJtZXRob2QiOiJldm0i&hellip;
-<span style="color:var(--on-panel-faint);">{ "algo": "sha256", "hex": "&hellip;" }</span>`, { label: "on the wire", html: true, wrap: true, size: "xs", style: "margin:0;border:0" })}
+<span style="color:var(--on-panel-faint);">{ "algo": "sha256", "hex": "&hellip;" }</span>`, { label: "on the wire", html: true, wrap: true, style: "margin:0;border:0" })}
   </div>
   <p id="compare" class="ml-measure" style="font-size:var(--fs-base);line-height:1.65;color:var(--muted);margin:22px 0 0;">Header by header against x402, with each method's settlement: <a href="/what-is-x402#compare" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">the comparison table</a>. <a href="/glossary#facilitator" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">Facilitator</a> and <a href="/glossary#settlement" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">settlement</a> are defined in the glossary.</p>
 </section>
@@ -165,8 +165,8 @@ ${startHere}
   <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;">${startHere ? "04" : "03"} / ACCEPT IT</div>
   <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 20px;color:var(--ink);">How do I accept MPP payments on my own API?</h2>
   <p style="font-size:var(--fs-lg);line-height:1.65;color:var(--muted);max-width:820px;margin:0 0 30px;">If you already speak x402, add MPP as a translation layer in front of your existing verification path; the steps are in the last question below.</p>
-  <div class="wm-2col" style="display:grid;grid-template-columns:1fr 1fr;gap:0;border:1px solid var(--hairline);">
-    <div style="padding:26px;border-right:1px solid var(--hairline);background:var(--card);display:flex;flex-direction:column;">
+  <div class="wm-2col ml-pair" style="display:grid;grid-template-columns:1fr 1fr;gap:var(--sp-4);">
+    <div style="padding:26px;background:var(--card);display:flex;flex-direction:column;">
       <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);margin-bottom:16px;">SELL</div>
       <h3 style="font-weight:600;font-size:var(--fs-xl);margin:0 0 12px;color:var(--ink);">List your API, both wires included</h3>
       <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 18px;flex:1;">Serve x402 and register your origin to be listed. To answer MPP on your own endpoint too, put the tollbooth in front of it: it speaks both. No signup, nothing deducted from your price.</p>

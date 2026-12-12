@@ -97,7 +97,7 @@ export function agentcorePage(baseUrl, catalog = {}, { tempo = tempoEnabled(), e
   const body = `
   <div class="ml-col ml-col-980">
     ${crumbs.nav}
-    <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-4xl);line-height:1.02;margin:0 0 10px;">Agent402 with ${esc(AGENTCORE_NAME)}</h1>
+    <h1 class="ml-h1-display">Agent402 with ${esc(AGENTCORE_NAME)}</h1>
     <p class="ml-mark-notice" style="color:var(--faint);font-size:var(--fs-xs);margin:0 0 18px;max-width:760px;">${esc(AWS_MARK_NOTICE)}</p>
     <p style="color:var(--muted);font-size:var(--fs-lg);line-height:1.7;margin:0 0 34px;max-width:760px;">Agent402 serves an AgentCore agent two things: a tool catalog to add as an AgentCore Gateway target, and an x402 offer on every paid call. The sample on this page pays that offer through AgentCore Payments.</p>
 

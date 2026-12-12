@@ -142,8 +142,11 @@ html{scroll-behavior:smooth}
 .s101-wrap{scroll-snap-type:y proximity}
 .s101-slide{min-height:calc(100vh - 64px);scroll-snap-align:start;border-bottom:1px solid var(--hairline);display:flex;align-items:center}
 .s101-in{max-width:1080px;margin:0 auto;padding:56px 30px;width:100%}
+@media(max-width:600px){.s101-in{padding-left:var(--gutter);padding-right:var(--gutter)}.s101-in .s101-h2{font-size:var(--fs-2xl)}.s101-in .s101-analogy{text-wrap:balance}}
 .s101-kicker{font-family:var(--font-mono);font-size:var(--fs-sm);letter-spacing:.14em;text-transform:uppercase;color:var(--accent);margin-bottom:16px}
-.s101-h{font-weight:800;font-size:clamp(var(--fs-3xl),5vw,var(--fs-5xl));line-height:1.02;letter-spacing:-.03em;margin:0 0 26px;color:var(--ink)}
+.s101-h{color:var(--ink)}
+/* A slide's headline (every slide after the first; the first is the page's h1, .ml-h1). */
+.s101-h2{font-weight:700;font-size:clamp(var(--fs-3xl),5vw,var(--fs-5xl));line-height:1.02;letter-spacing:-.03em;margin:0 0 26px;text-wrap:balance}
 .s101-accent{color:var(--accent)}
 .s101-slide p{font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:0 0 16px;max-width:820px}
 .s101-lead{font-size:var(--fs-xl)!important;color:var(--ink)!important}
@@ -186,7 +189,7 @@ html{scroll-behavior:smooth}
 .s101-notes span{display:block;font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--accent);margin-bottom:6px}
 body.s101-show-notes .s101-notes{display:block}
 .s101-bar{position:sticky;bottom:0;z-index:5;background:var(--panel);color:var(--on-panel);font-family:var(--font-mono);font-size:var(--fs-xs);padding:8px 16px;display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap}
-.s101-bar button{background:transparent;border:1px solid var(--panel-rule-2);color:inherit;font-family:inherit;font-size:var(--fs-xs);padding:4px 10px;cursor:pointer}
+.s101-bar button{display:inline-flex;align-items:center;min-height:36px;background:transparent;border:1px solid var(--panel-rule-2);border-radius:var(--radius);color:inherit;font-family:inherit;font-size:var(--fs-xs);padding:0 10px;cursor:pointer}
 .s101-bar .s101-progress{color:var(--on-panel-dim)}
 .s101-bar>span:first-child{display:flex;flex:none;gap:4px}
 .s101-bar button{white-space:nowrap}
@@ -205,7 +208,7 @@ export function x402101Page(baseUrl, { demoTool = null } = {}) {
 <section class="s101-slide" id="${esc(s.id)}" data-index="${i}">
   <div class="s101-in ml-col">
     <div class="s101-kicker">${esc(s.kicker)}</div>
-    ${i === 0 ? `<h1 class="s101-h">${s.headline}</h1>` : `<h2 class="s101-h">${s.headline}</h2>`}
+    ${i === 0 ? `<h1 class="ml-h1 s101-h">${s.headline}</h1>` : `<h2 class="s101-h s101-h2">${s.headline}</h2>`}
     ${resolveRailCountTokens(s.body)}${s.id === "recap" ? recapFigure : ""}
     <aside class="s101-notes"><span>Speaker notes</span>${esc(s.notes)}</aside>
   </div>

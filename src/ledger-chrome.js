@@ -12,6 +12,7 @@ import { creditsSalesEnabled, creditsPayShort } from "./credits-sales.js";
 import { awsPresence } from "./aws-presence.js";
 import { AWS_MARK_NOTICE } from "./mark-notices.js";
 import { moveStyleAttributes, styleRulesCss } from "./style-attributes.js";
+import { STYLE_OPEN } from "./style-hash.js";
 // The path of the request a page is being rendered for. A page's canonical is
 // its SECTION (/reports for a paid report at /r/<id>), so analytics decisions
 // that depend on the URL being a bearer link read this instead (server.js runs
@@ -81,8 +82,8 @@ const GITHUB_ICON_SVG = `<svg width="19" height="19" viewBox="0 0 16 16" fill="c
 export const LEDGER_HEAD = `<link rel="preload" href="/fonts/geist-400-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/geist-500-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/geist-mono-400-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="/fonts/instrument-serif-400-latin.woff2" as="font" type="font/woff2" crossorigin>
-<style>
+<link rel="preload" href="/fonts/instrument-serif-400-latin.woff2" as="font" type="font/woff2" crossorigin media="(min-width: 641px)">
+${STYLE_OPEN}
 @font-face{font-family:'Geist';font-style:normal;font-weight:300;font-display:swap;src:url(/fonts/geist-300-latin.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
 @font-face{font-family:'Geist';font-style:normal;font-weight:300;font-display:swap;src:url(/fonts/geist-300-latin-ext.woff2) format('woff2');unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF}
 @font-face{font-family:'Geist';font-style:normal;font-weight:400;font-display:swap;src:url(/fonts/geist-400-latin.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
@@ -419,20 +420,22 @@ body { transition: background-color var(--dur-fast) ease, color var(--dur-fast) 
 .ml-mm-h::-webkit-details-marker { display:none; }
 .ml-mm-h::after { content:"\\25BE"; color:var(--faint); transition:transform var(--dur-fast) var(--ease-out); }
 .ml-mm-d[open] > .ml-mm-h::after { transform:rotate(180deg); }
-.ml-mm-sub { padding:12px 20px 4px 32px; font-family:var(--font-mono); font-size:var(--fs-2xs); letter-spacing:.12em; text-transform:uppercase; color:var(--faint); }
+.ml-mm-sub { padding:var(--sp-3) 20px var(--sp-1) 32px; font-family:var(--font-mono); font-size:var(--fs-2xs); letter-spacing:.12em; text-transform:uppercase; color:var(--faint); }
 .ml-mm-plain { border-top:1px solid var(--hairline); }
 .ml-mm-link:hover, .ml-mm-link:active, .ml-mm-h:hover { background:var(--card-zebra); }
 .ml-ext { color:var(--faint); font-weight:400; }
+/* The arrow the shell puts after a body link that leaves the site (markExternalLinks): the link's own color. */
+.ml-out { font-weight:400; text-decoration:none; display:inline; }
 /* One left edge (DESIGN.md "Layout"): a page column narrower than the 1180px
    container keeps its reading width but starts where the container's content
    does, under the brand mark; on a phone it takes the 16px gutter. */
 .ml-col { margin-left:max(0px, calc((100% - var(--container)) / 2)) !important; margin-right:auto !important; }
 @media (min-width: 1181px) { .ml-col { padding-left:var(--gutter) !important; } }
 /* The page columns that used to set these inline. */
-.ml-col-980 { max-width:980px;padding:50px 30px 64px; }
-.ml-col-1100 { max-width:1100px;padding:56px 30px; }
+.ml-col-980 { max-width:980px;padding:50px var(--sp-6) 64px; }
+.ml-col-1100 { max-width:1100px;padding:var(--sp-8) var(--sp-6); }
 .ml-col-1080 { max-width:1080px;padding:36px 24px; }
-.ml-col-1000 { max-width:1000px;padding:50px 30px 60px; }
+.ml-col-1000 { max-width:1000px;padding:50px var(--sp-6) 60px; }
 /* Section tabs (sectionTabs): one strip under the header, 44px tabs, the current
    tab underlined in the accent; on a phone it scrolls sideways in place. */
 .ml-tabs { border-bottom:1px solid var(--hairline); background:var(--footer-bg); }
@@ -478,7 +481,7 @@ body { transition: background-color var(--dur-fast) ease, color var(--dur-fast) 
    words at full width (the inline style), 10px from 1101px up to where the container's full width is free
    (at 1101px a Linux runner's text measured 4px over the container with 12px). */
 /* The narrowest desktop band: Live keeps its place in the bar, drawn without its off-site arrow and with a closer dot, so the words keep room before the toggle on any platform's text. */
-@media (min-width:1101px) and (max-width:1240px){ .ml-nav-in { gap:12px !important; } .ml-nav-links { gap:9px !important; } .ml-nav-links .ml-nav-live { gap:4px; } .ml-nav-live .ml-ext { display:none; } }
+@media (min-width:1101px) and (max-width:1240px){ .ml-nav-in { gap:var(--sp-3) !important; } .ml-nav-links { gap:9px !important; } .ml-nav-links .ml-nav-live { gap:var(--sp-1); } .ml-nav-live .ml-ext { display:none; } }
 *, *::before, *::after { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
 body { background: var(--paper); font-family: var(--font-body); color: var(--ink); -webkit-font-smoothing: antialiased; }
@@ -489,6 +492,8 @@ body { background: var(--paper); font-family: var(--font-body); color: var(--ink
    line. The shorthand line first is for browsers without the longhand. */
 p, li, dd, blockquote, figcaption, td, .lead, .tp-lead, .ml-lead { text-wrap: pretty; }
 h1, h2, h3 { text-wrap: balance; }
+/* No heading draws at line height normal (DESIGN.md "One h1 scale"): a heading a module leaves unset takes 1.25. */
+h1, h2, h3, h4 { line-height: 1.25; }
 body { text-wrap-style: pretty; }
 h1, h2, h3, h4, h5, h6, dt, th, td, label, legend, summary, button, .btn, [class*="kicker"], [class*="eyebrow"], [class*="label"], [class*="chip"], [class*="badge"] { text-wrap-style: balance; }
 /* Wrap rules (DESIGN.md "Wrap"). Prose takes its section's width up to a
@@ -505,8 +510,8 @@ body { overflow-wrap: break-word; }
 /* Notes a page shares with its siblings (legends, scope caveats): one collapsed block per page. */
 .ml-notes { margin: 18px 0 0; border-top: 1px solid var(--hairline); border-bottom: 1px solid var(--hairline); }
 .ml-notes > summary { cursor: pointer; padding: 10px 0; font-family: var(--font-mono); font-size: var(--fs-sm); color: var(--muted); white-space: nowrap; }
-.ml-notes-body { padding: 0 0 12px; }
-.ml-notes-body p { font-size: var(--fs-sm); line-height: 1.55; color: var(--muted); margin: 0 0 8px; }
+.ml-notes-body { padding: 0 0 var(--sp-3); }
+.ml-notes-body p { font-size: var(--fs-sm); line-height: 1.55; color: var(--muted); margin: 0 0 var(--sp-2); }
 .ml-nowrap { white-space: nowrap; }
 .ml-items { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: baseline; }
 .ml-items > * { white-space: nowrap; max-width: 100%; }
@@ -517,17 +522,17 @@ body { overflow-wrap: break-word; }
    and the submit button moves under it when the row is too narrow for both. */
 :has(> #reg-origin) { flex-wrap: wrap; }
 #reg-origin { flex: 1 1 220px !important; min-width: 0; }
-.ml-linkrow > * { display: inline-block; white-space: nowrap; margin-right: 16px; }
+.ml-linkrow > * { display: inline-block; white-space: nowrap; margin-right: var(--sp-4); }
 .ml-linkrow > :last-child { margin-right: 0; }
-.ml-meta { display: flex; flex-wrap: wrap; row-gap: 4px; margin: 10px 0 0; font-family: var(--font-mono); font-size: var(--fs-sm); color: var(--faint); }
+.ml-meta { display: flex; flex-wrap: wrap; row-gap: var(--sp-1); margin: 10px 0 0; font-family: var(--font-mono); font-size: var(--fs-sm); color: var(--faint); }
 .ml-meta > span { white-space: nowrap; }
 ${sepRowCss(".ml-meta", 10, { balance: true })}
 /* A row of chips of any count: on a phone it is one strip that scrolls sideways, so it never ends on one stray chip (a grid column holding one is minmax(0,1fr), so the strip scrolls instead of widening it). */
-@media (max-width: 600px) { .ml-strip { flex-wrap: nowrap !important; overflow-x: auto; max-width: 100%; padding-bottom: 4px; } .ml-strip > * { flex: none; } }
+@media (max-width: 600px) { .ml-strip { flex-wrap: nowrap !important; overflow-x: auto; max-width: 100%; padding-bottom: var(--sp-1); } .ml-strip > * { flex: none; } }
 /* Breadcrumbs: each link stays whole; on a phone the current page's name (the
    h1 right below repeats it) drops out, so the trail never wraps mid-label. */
 /* The shared trail (breadcrumbNav): the tool page's component, on every page that carries BreadcrumbList data. */
-.ml-crumb-nav { font-family: var(--font-mono); font-size: var(--fs-sm); color: var(--faint); margin: 0 0 18px; }
+.ml-crumb-nav { font-family: var(--font-mono); font-size: var(--fs-sm); color: var(--faint); margin: 0 0 var(--crumb-gap); }
 .ml-crumb-nav a { color: var(--accent); }
 .ml-crumb a { white-space: nowrap; text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:1px; }
 /* The current page's name is one line: a title longer than the row ends in an ellipsis. overflow: clip (not
@@ -539,27 +544,61 @@ ${sepRowCss(".ml-meta", 10, { balance: true })}
   .ml-crumb-nav a.ml-crumb-up::before { content: "\\2190\\00a0"; text-decoration: none; display: inline-block; }
 }
 /* A page that renders no trail of its own gets one from the shell (autoTrail). */
-.ml-crumb-auto { max-width: var(--container); margin: 0 auto; padding: var(--head-top) var(--gutter) 0; }
+.ml-crumb-auto { max-width: var(--container); margin: 0 auto; padding: var(--head-top) var(--gutter) var(--crumb-gap); }
 .ml-crumb-auto .ml-crumb-nav { margin: 0; }
+/* Component shapes (DESIGN.md "radius"): a pair of side-by-side cards is two
+   cards with the grid's gap between them (.ml-pair), and every text field,
+   select and text area takes the control radius (zero specificity: a page
+   rule that names one sets anything else). */
+.ml-pair > * { border: 1px solid var(--hairline); border-radius: var(--radius); }
+:where(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="hidden"]):not([type="color"]):not([type="file"]):not([type="image"]), select, textarea) { border-radius: var(--radius); }
+/* The page head (DESIGN.md "Page head"): one rhythm on every page with a
+   trail. The shell marks the head (markPageHead): each element that closes
+   between the trail and the h1 (.ml-ph-out), each element the h1 sits in
+   that opens after the trail (.ml-ph-in), the h1 (.ml-ph-h1) and the lede
+   right under it (.ml-ph-lede). Trail to h1 is --crumb-gap and h1 to lede
+   --h1-gap, whatever top padding a page column set for a page with no trail
+   (each class doubled, so it outweighs a page's own class rule). A surface (a
+   card, a panel) the h1 sits in keeps its padding. */
+.ml-ph-top.ml-ph-top { padding-top: var(--head-top) !important; margin-top: 0 !important; }
+.ml-ph-top0.ml-ph-top0 { padding-top: 0 !important; margin-top: 0 !important; }
+.ml-ph-trail.ml-ph-trail { margin-top: 0 !important; margin-bottom: var(--crumb-gap) !important; }
+.ml-ph-out.ml-ph-out { padding-bottom: 0 !important; margin-bottom: 0 !important; }
+.ml-ph-in.ml-ph-in { padding-top: 0 !important; margin-top: 0 !important; }
+.ml-ph-h1.ml-ph-h1 { margin-top: 0 !important; margin-bottom: var(--h1-gap) !important; line-height: 1.02 !important; }
+.ml-ph-lede.ml-ph-lede { margin-top: 0 !important; }
+.ml-ph-kept.ml-ph-kept { margin-top: 0 !important; margin-bottom: var(--crumb-gap) !important; padding-top: 0 !important; padding-bottom: 0 !important; }
+@media (max-width: 600px) {
+  .ml-ph-col.ml-ph-col { padding-left: var(--gutter) !important; padding-right: var(--gutter) !important; margin-left: 0 !important; }
+  .ml-ph-col0.ml-ph-col0 { padding-left: 0 !important; padding-right: 0 !important; margin-left: 0 !important; }
+}
+/* The h1 scale (DESIGN.md "Type"): the display serif at --fs-4xl, set in
+   Geist 800 at --fs-3xl on a phone (the serif never steps under 4xl), and the
+   Geist h1 at --fs-3xl. A page names one of the two classes; it never sets an
+   h1's family, size, weight, tracking or line height itself
+   (scripts/test-design-tokens.js). */
+.ml-h1-display { font-family: var(--font-display); font-weight: 400; letter-spacing: -.01em; font-size: var(--fs-4xl); line-height: 1.02; margin: 0 0 var(--h1-gap); color: var(--ink); text-wrap: balance; }
+.ml-h1 { font-family: var(--font-body); font-weight: 800; letter-spacing: -.02em; font-size: var(--fs-3xl); line-height: 1.02; margin: 0 0 var(--h1-gap); color: var(--ink); text-wrap: balance; }
+@media (max-width: 640px) { .ml-h1-display { font-family: var(--font-body); font-weight: 800; letter-spacing: -.02em; font-size: var(--fs-3xl); } }
 /* The legal pages' date line is a sentence, set in the body face so it wraps as prose. */
 .pv-updated, .tm-updated { font-family: var(--font-body) !important; }
 /* Footer link rows: whole links as inline atoms in a balanced text block, so a row that wraps splits into even
    lines (never one stray link under a full row), at every width. */
 .ml-foot-links { display: block; text-wrap: balance; line-height: 30px; }
-.ml-foot-links > a { white-space: nowrap; display: inline-flex; align-items: center; vertical-align: middle; min-height: 24px; min-width: 24px; margin-right: 16px; }
+.ml-foot-links > a { white-space: nowrap; display: inline-flex; align-items: center; vertical-align: middle; min-height: 24px; min-width: 24px; margin-right: var(--sp-4); }
 .ml-foot-links > :last-child { margin-right: 0; }
 .ml-foot-links > button { white-space: nowrap; font: inherit; color: var(--muted); background: none; border: 0; padding: 0; min-height: 24px; vertical-align: middle; cursor: pointer; text-align: left; }
 .ml-foot-links > button[hidden] { display: none; }
 @media (max-width: 600px) { .ml-foot-links { width: 100%; line-height: 34px; } .ml-foot-links > a { margin-right: 20px; } }
 /* The legal line: the entity and the contact address are two whole items, joined by a dot on one row and stacked when the row is too narrow, so neither breaks inside itself. */
-.ml-foot-legal { display: flex; flex-wrap: wrap; row-gap: 4px; }
+.ml-foot-legal { display: flex; flex-wrap: wrap; row-gap: var(--sp-1); }
 .ml-foot-legal > span { white-space: nowrap; }
 .ml-foot-legal a, .ml-foot-brand { display: inline-flex; align-items: center; min-height: 24px; }
 ${sepRowCss(".ml-foot-legal", 8)}
 @media (max-width: 600px) { .ml-foot-legal { flex-direction: column; } .ml-foot-legal > span::before { content: none; } }
 /* A table cell that is a list of code names (site-chrome.js marks it .ml-codelist): on a phone each name takes its own
    line and the separators between them take no space, so the list never ends on one stray name. */
-@media (max-width: 600px) { td.ml-codelist, th.ml-codelist { font-size: 0; } .ml-codelist > code, .ml-codelist > kbd, .ml-codelist > samp { display: table; margin: 0 0 4px; font-size: var(--fs-sm); } }
+@media (max-width: 600px) { td.ml-codelist, th.ml-codelist { font-size: 0; } .ml-codelist > code, .ml-codelist > kbd, .ml-codelist > samp { display: table; margin: 0 0 var(--sp-1); font-size: var(--fs-sm); } }
 /* A row-list table (a name, its sentence, maybe a reference; class on the scrolling wrapper): on a phone each row
    stacks, the name over its sentence, instead of scrolling sideways with the sentence out of view. */
 @media (max-width: 600px) {
@@ -567,8 +606,8 @@ ${sepRowCss(".ml-foot-legal", 8)}
   .ml-rowlist table { min-width: 0 !important; }
   .ml-rowlist table, .ml-rowlist caption, .ml-rowlist tbody, .ml-rowlist tr, .ml-rowlist th, .ml-rowlist td { display: block; width: auto !important; }
   .ml-rowlist thead { display: none; }
-  .ml-rowlist th { padding: 14px 16px 4px !important; }
-  .ml-rowlist td { padding: 0 16px 14px !important; text-align: left !important; }
+  .ml-rowlist th { padding: 14px var(--sp-4) var(--sp-1) !important; }
+  .ml-rowlist td { padding: 0 var(--sp-4) 14px !important; text-align: left !important; }
   .ml-rowlist td + td { margin-top: -6px; }
 }
 /* Market stat tiles: one per row on a narrow phone, so a tile's label never shares a half-width column. */
@@ -580,14 +619,14 @@ ${sepRowCss(".ml-foot-legal", 8)}
 @media (max-width: 600px) {
   .ml-kv, .ml-kv tbody { display: block; width: 100%; }
   .ml-kv tr { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; }
-  .ml-kv th, .ml-kv td { display: block; padding-left: 12px !important; padding-right: 12px !important; }
+  .ml-kv th, .ml-kv td { display: block; padding-left: var(--sp-3) !important; padding-right: var(--sp-3) !important; }
   .ml-kv td { margin-left: auto; }
 }
 /* A row of stats (a figure and its label): on a phone each stat stacks its figure over its label, so a long
    label ("paid settlements, since <date>") keeps one line under its number instead of breaking. */
-@media (max-width: 600px) { .ml-stat-row { row-gap: 12px !important; } .ml-stat-row > span { display: flex; flex-direction: column; gap: 2px; } .ml-stat-row > span > * { white-space: nowrap; } }
+@media (max-width: 600px) { .ml-stat-row { row-gap: var(--sp-3) !important; } .ml-stat-row > span { display: flex; flex-direction: column; gap: 2px; } .ml-stat-row > span > * { white-space: nowrap; } }
 .ml-ticks { list-style: none; margin: 0 0 18px; padding: 0; display: flex; flex-direction: column; gap: 7px; font-size: var(--fs-md); line-height: 1.45; color: var(--ink); }
-.ml-ticks li { position: relative; padding-left: 22px; }
+.ml-ticks li { position: relative; padding-left: var(--sp-5); }
 .ml-ticks li::before { content: "+"; position: absolute; left: 0; font-family: var(--font-mono); color: var(--accent); }
 ::selection { background: color-mix(in srgb, var(--accent) 27%, transparent); }
 a { color: inherit; }
@@ -601,19 +640,19 @@ a { color: inherit; }
 .ml-mark { display: block; flex: none; }
 /* The 404 and 410 pages (server.js notFoundPage, retiredPage). */
 /* Error pages (404, 410, 500) read like the rest: left-aligned in the page column, the h1 under the brand. */
-.ml-gone { max-width: 760px; margin-left: max(0px, calc((100% - var(--container)) / 2)); margin-right: auto; padding: 72px var(--gutter) 80px; }
+.ml-gone { max-width: 760px; margin-left: max(0px, calc((100% - var(--container)) / 2)); margin-right: auto; padding: 72px var(--gutter) var(--sp-9); }
 .ml-gone-code { font-family: var(--font-mono); font-weight: 500; font-size: var(--fs-hero); line-height: 1; letter-spacing: -.03em; color: var(--ink); margin-bottom: 14px; }
-.ml-gone-h1 { font-weight: 800; font-size: var(--fs-2xl); letter-spacing: -.02em; margin: 0 0 10px; color: var(--ink); }
+.ml-gone-h1 { font-weight: 800; font-size: var(--fs-3xl); line-height: 1.02; letter-spacing: -.02em; margin: 0 0 var(--h1-gap); color: var(--ink); }
 .ml-gone-p { color: var(--muted); margin: 0 0 28px; font-weight: 300; }
 .ml-gone-acts { display: flex; gap: 10px; flex-wrap: wrap; }
-.ml-gone-more { margin-top: 30px; color: var(--faint); font-size: var(--fs-md); font-family: var(--font-mono); }
+.ml-gone-more { margin-top: var(--sp-6); color: var(--faint); font-size: var(--fs-md); font-family: var(--font-mono); }
 .ml-gone-more a { color: var(--ink); }
 .mlc-nav { border-bottom: 1px solid var(--hairline); background: var(--nav-bg); backdrop-filter: saturate(1.4) blur(14px); -webkit-backdrop-filter: saturate(1.4) blur(14px); position: sticky; top: 0; z-index: 50; }
-.mlc-navin { max-width: 1180px; margin: 0 auto; padding: 15px 30px; display: flex; align-items: center; gap: 22px; }
+.mlc-navin { max-width: 1180px; margin: 0 auto; padding: 15px var(--sp-6); display: flex; align-items: center; gap: var(--sp-5); }
 .mlc-brand { display: flex; align-items: center; gap: 11px; text-decoration: none; color: var(--ink); }
 .mlc-brand-name { font-weight: 600; font-size: var(--fs-lg); letter-spacing: -.01em; }
-.mlc-navlinks { display: flex; align-items: center; gap: 16px; font-family: var(--font-body); font-size: var(--fs-md); }
-.mlc-navright { margin-left: auto; display: flex; align-items: center; gap: 12px; }
+.mlc-navlinks { display: flex; align-items: center; gap: var(--sp-4); font-family: var(--font-body); font-size: var(--fs-md); }
+.mlc-navright { margin-left: auto; display: flex; align-items: center; gap: var(--sp-3); }
 .mlc-divider { width: 1px; height: 15px; background: var(--hairline); flex: none; }
 .mlc-g { display: inline-flex; }
 .mlc-caret { font-size: var(--fs-2xs); }
@@ -621,18 +660,18 @@ a { color: inherit; }
 .mlc-w280 { width: 280px; } .mlc-w330 { width: 330px; } .mlc-w340 { width: 340px; } .mlc-w560 { width: 560px; }
 .mlc-col { display: block; }
 .mlc-b { font-weight: 700; }
-.mlnav-row.mlc-plain { display: block; padding: 9px 16px; text-decoration: none; color: var(--ink); font-weight: 700; }
+.mlnav-row.mlc-plain { display: block; padding: 9px var(--sp-4); text-decoration: none; color: var(--ink); font-weight: 700; }
 .mlc-pair { display: inline-flex; align-items: center; gap: 10px; }
 .mlc-health { display: inline-flex; align-items: center; gap: 6px; }
 .mlc-health.mlc-ok { color: var(--ok); } .mlc-health.mlc-faint { color: var(--faint); }
 .mlc-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; display: inline-block; }
-.mlc-panel-foot { display: flex; justify-content: space-between; gap: 12px; padding: 11px 16px; text-decoration: none; background: var(--panel); color: var(--on-panel); }
+.mlc-panel-foot { display: flex; justify-content: space-between; gap: var(--sp-3); padding: 11px var(--sp-4); text-decoration: none; background: var(--panel); color: var(--on-panel); }
 .mlc-arrow { opacity: .7; }
 .mlc-on-panel-dim { color: var(--on-panel-dim); }
 .mlc-foot { border-top: 1px solid var(--hairline); background: var(--footer-bg); }
-.mlc-foot-in { max-width: 1180px; margin: 0 auto; padding: 26px 30px; font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--faint); }
-.mlc-foot-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
-.mlc-foot-row.mlc-foot-rule { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--hairline); }
+.mlc-foot-in { max-width: 1180px; margin: 0 auto; padding: 26px var(--sp-6); font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--faint); }
+.mlc-foot-row { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); flex-wrap: wrap; }
+.mlc-foot-row.mlc-foot-rule { margin-top: var(--sp-3); padding-top: var(--sp-3); border-top: 1px solid var(--hairline); }
 .mlc-foot-row.mlc-foot-rule { align-items: flex-start; }
 .mlc-foot-row.mlc-foot-gap { margin-top: 10px; }
 .mlc-foot-brand { display: flex; align-items: center; gap: 10px; text-decoration: none; color: var(--ink); }
@@ -649,10 +688,10 @@ a { color: inherit; }
 .mlc-fg > .ml-foot-links > a, .mlc-fg > .ml-foot-links > button { margin-right: 0; }
 @media (max-width: 760px) { .mlc-fgroups { grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; gap: var(--sp-3h) var(--sp-5); } }
 .mlc-gpc { color: var(--faint); font-size: var(--fs-sm); white-space: nowrap; }
-.ml-foot-marks { margin: 12px 0 0; padding-top: 12px; border-top: 1px solid var(--hairline); font-family: var(--font-body); line-height: 1.5; }
+.ml-foot-marks { margin: var(--sp-3) 0 0; padding-top: var(--sp-3); border-top: 1px solid var(--hairline); font-family: var(--font-body); line-height: 1.5; }
 .mlc-minhead { border-bottom: 1px solid var(--hairline); background: var(--nav-bg); }
-.mlc-minhead-in { max-width: 1180px; margin: 0 auto; padding: 15px 30px; display: flex; align-items: center; gap: 11px; color: var(--ink); }
-@media (max-width: 600px) { .mlc-foot-in, .mlc-minhead-in { padding-left: 16px !important; padding-right: 16px !important; } }
+.mlc-minhead-in { max-width: 1180px; margin: 0 auto; padding: 15px var(--sp-6); display: flex; align-items: center; gap: 11px; color: var(--ink); }
+@media (max-width: 600px) { .mlc-foot-in, .mlc-minhead-in { padding-left: var(--sp-4) !important; padding-right: var(--sp-4) !important; } }
 .mlnav-g { position: relative; }
 .mlnav-g > .mlnav-dd { display: none; position: absolute; top: 100%; left: -18px; padding-top: 13px; z-index: 60; }
 .mlnav-g:hover > .mlnav-dd, .mlnav-g.mlnav-open > .mlnav-dd { display: block; }
@@ -665,9 +704,9 @@ a { color: inherit; }
 .mlnav-g.mlnav-shut > .mlnav-dd { display: none; }
 .mlnav-cols { display: grid; grid-template-columns: 1fr 1fr; }
 .mlnav-cols > span + span { border-left: 1px solid var(--hairline); }
-.mlnav-row { display:flex;justify-content:space-between;gap:12px;padding:9px 16px;text-decoration:none;color:var(--ink); }
+.mlnav-row { display:flex;justify-content:space-between;gap:var(--sp-3);padding:9px var(--sp-4);text-decoration:none;color:var(--ink); }
 .mlnav-row--sep { border-bottom: 1px solid var(--hairline); }
-.mlnav-label { display:block;padding:10px 16px 8px;font-size:var(--fs-2xs);letter-spacing:.1em;color:var(--faint);border-bottom:1px solid var(--hairline); }
+.mlnav-label { display:block;padding:10px var(--sp-4) var(--sp-2);font-size:var(--fs-2xs);letter-spacing:.1em;color:var(--faint);border-bottom:1px solid var(--hairline); }
 .mlnav-faint { color: var(--faint); }
 .mlnav-row:hover { background: var(--card-zebra); }
 /* nowrap: a dropdown trigger and its caret are one unit; at 1180px with the CTA the row is tight and the caret used to wrap under the label. */
@@ -705,13 +744,13 @@ a { color: inherit; }
   /* The page container's gutter (DESIGN.md "Layout": 30px, 16px on phones). Page modules set the
      container inline (max-width:1180px with a 30px side padding), so the phone gutter is one rule here;
      the shell moves that attribute to data-style (src/style-attributes.js), so the rule reads both. */
-  [style*="max-width:1180px"], [data-style*="max-width:1180px"] { padding-left: 16px !important; padding-right: 16px !important; }
+  [style*="max-width:1180px"], [data-style*="max-width:1180px"] { padding-left: var(--sp-4) !important; padding-right: var(--sp-4) !important; }
   /* A closing call-to-action panel keeps a phone-sized inset, so its heading and buttons get the width. */
   .ml-cta-panel { padding: 32px 20px !important; }
-  .ml-4col > div { padding: 12px !important; }
-  .ml-nav-in  { padding: 12px 16px !important; gap: 10px !important; }
+  .ml-4col > div { padding: var(--sp-3) !important; }
+  .ml-nav-in  { padding: var(--sp-3) var(--sp-4) !important; gap: 10px !important; }
   .ml-nav-links {
-    gap: 12px !important;
+    gap: var(--sp-3) !important;
     overflow-x: auto !important;
     flex-wrap: nowrap !important;
     min-width: 0;
@@ -719,7 +758,6 @@ a { color: inherit; }
     scrollbar-width: thin;
   }
   .ml-nav-links > * { flex: none !important; }
-  .ml-h1      { font-family: var(--font-body) !important; font-weight: 800 !important; letter-spacing: -.02em !important; font-size: var(--fs-3xl) !important; }
   .ml-hero-h1 { font-family: var(--font-body) !important; font-weight: 800 !important; letter-spacing: -.02em !important; font-size: var(--fs-3xl) !important; }
   .ml-spec-cell { border-right: none !important; }
   .ml-hero-ctas a { flex: 1 1 100%; text-align: center; }
@@ -727,7 +765,11 @@ a { color: inherit; }
   .ml-chain-strip-label { font-size: var(--fs-2xs) !important; }
   .ml-proof-row { grid-template-columns: 1fr !important; row-gap: 6px !important; }
   .ml-proof-row code { justify-self: start !important; }
-  .ml-roster-compact { grid-template-columns: 1fr !important; row-gap: 4px !important; }
+  .ml-roster-compact { grid-template-columns: 1fr !important; row-gap: var(--sp-1) !important; }
+  /* A seller's name, its marks and its host: the marks follow the name as whole items, on its line when they fit and on
+     the next line of their own when they do not (never a mark stranded under a wrapped name), and the host takes its own line. */
+  .ml-roster-compact > div:first-child { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--sp-2); }
+  .ml-roster-compact > div:first-child > .mlr-host { flex: 1 1 100%; min-width: 0; }
   .sl-h1      { font-family: var(--font-body) !important; font-weight: 800 !important; letter-spacing: -.02em !important; font-size: var(--fs-3xl) !important; }
   .sl-steps   { grid-template-columns: 1fr !important; }
   /* Long unbreakable strings - seller hosts, payTo addresses, package names -
@@ -736,7 +778,12 @@ a { color: inherit; }
      an unwrappable host in a 1fr column sets a min-content floor above 375px.
      .mlr-host stays on one line and ends in an ellipsis instead (market-page.js
      ROSTER_CSS); its title carries the whole host. */
-  .lb-name, .lb-addr, .mlr-name, .lb-addr a, :not(.ml-code-wrap) > pre, :not(.ml-code-wrap) > pre code { overflow-wrap: anywhere !important; word-break: break-word !important; }
+  .lb-name, .lb-addr, .mlr-name, .lb-addr a, :not(.ml-code) > pre, :not(.ml-code) > pre code { overflow-wrap: anywhere !important; word-break: break-word !important; }
+  /* The code block component never splits a word: a plain block scrolls inside its own box, a wrap block
+     breaks at its spaces and at the <wbr> seams codeBlock() puts after a URL's / and . (an address to paste).
+     Its width comes from its column, never from its longest line (inline-size containment), so a long
+     line cannot widen the page. */
+  .ml-code { contain: inline-size; }
   /* A wrap block (codeBlock wrap: a command to paste) breaks at its spaces
      only: a token split mid-word pastes broken, so a token wider than the
      phone scrolls inside its own block instead. */
@@ -748,7 +795,7 @@ a { color: inherit; }
   :not(pre) > code, :not(pre) > kbd, :not(pre) > samp { overflow-wrap: break-word !important; word-break: normal !important; }
   /* pre code blocks: wrap long unbreakable tokens (URLs, hashes, one-line
      commands) so they never widen a column past the phone viewport. */
-  pre { white-space: pre-wrap !important; }
+  :not(.ml-code) > pre { white-space: pre-wrap !important; }
   /* 4-up stat / method grids and the 8-chain market strip stack tighter so their
      cells never overflow. */
   .lb-totals, .lb-method { grid-template-columns: repeat(2, 1fr) !important; }
@@ -788,7 +835,7 @@ a { color: inherit; }
 [id] { scroll-margin-top: calc(var(--nav-h, 67px) + 16px); }
 /* A breadcrumb link is told apart from the plain crumbs by more than color
    (WCAG 1.4.1): an underline, whatever the page's inline style says. */
-nav[aria-label="Breadcrumb"] a { text-decoration: underline !important; text-underline-offset: 3px; text-decoration-thickness: 1px; display: inline-block; padding: 4px 0; }
+nav[aria-label="Breadcrumb"] a { text-decoration: underline !important; text-underline-offset: 3px; text-decoration-thickness: 1px; display: inline-block; padding: var(--sp-1) 0; }
 /* The same rule for a plain link inside running text (a paragraph, a list
    item, a table cell or a definition): underlined unless it is a styled
    component (a class) or already carries a border underline. */
@@ -800,22 +847,23 @@ p a:not([class]):not([style*="border"]):not([data-style*="border"]), li a:not([c
    sits inline, as a flex item or as a block. .ml-tap-up does the same upward
    only, for a link drawn with a bottom border, whose rule stays put. Neither
    goes on an inline-block element (its margin would shrink the line). */
-.ml-tap { padding-block: 4px; margin-block: -4px; }
+.ml-tap { padding-block: var(--sp-1); margin-block: -4px; }
 /* In a wrapping row of tags the lines sit close: a tapped link there is a 24px
    inline block of its own instead, so a row above or below never covers it. */
 .ml-meta a.ml-tap { display: inline-flex; align-items: center; min-height: 24px; padding-block: 0; margin-block: 0; }
 .ml-tap-up { padding-top: 6px; margin-top: -6px; }
 /* A FAQ list that spans its column: the question on the left, the answer at a
    reading measure on the right; one column under 900px. */
-.ml-faq-row { display: grid; grid-template-columns: minmax(0, 320px) minmax(0, 1fr); gap: 10px 40px; padding: 22px 0; border-bottom: 1px solid var(--hairline); }
+.ml-faq-row { display: grid; grid-template-columns: minmax(0, 320px) minmax(0, 1fr); gap: 10px var(--sp-7); padding: var(--sp-5) 0; border-bottom: 1px solid var(--hairline); }
 .ml-faq-row > p { max-width: 76ch; }
 @media (max-width: 900px) { .ml-faq-row { grid-template-columns: minmax(0, 1fr); } }
-/* A table's column heads (DESIGN.md components.table.head): 2xs mono uppercase.
+/* A table's column heads (DESIGN.md components.table.head): 2xs mono uppercase
+   at weight 500, one type on every table whatever a page's own th rule says.
    No color here: a head keeps its table's (--faint on paper, --on-panel* on a
-   dark panel). Zero specificity, so a page's own th rule sets anything else;
-   a header row is one in thead or one with no td; a row head beside its cells
-   keeps its row's type. */
-:where(thead th, tr:not(:has(td)) > th) { font-family: var(--font-mono); font-size: var(--fs-2xs); font-weight: 500; letter-spacing: .08em; text-transform: uppercase; }
+   dark panel), and a page's rule sets its padding and alignment; a header row
+   is one in thead or one with no td; a row head beside its cells keeps its
+   row's type. */
+:where(thead th, tr:not(:has(td)) > th) { font-family: var(--font-mono) !important; font-size: var(--fs-2xs) !important; font-weight: 500 !important; letter-spacing: .08em !important; text-transform: uppercase !important; }
 /* --- controls and focus (DESIGN.md "Controls and focus") -------------------
    One focus ring for every interactive element, keyboard focus only: 2px of
    --accent, 2px off the element (6.2:1 or more on every page ground, both
@@ -830,7 +878,7 @@ p a:not([class]):not([style*="border"]):not([data-style*="border"]), li a:not([c
 /* The skip link target: the main landmark takes focus from the skip link without a ring around the page. */
 main:focus, main:focus-visible { outline: none !important; }
 /* Skip link: the first focusable element of every page, shown when focused. */
-.ml-skip { position: absolute; left: 16px; top: -200px; z-index: 100; display: inline-flex; align-items: center; min-height: 24px; padding: 10px 16px; background: var(--card); color: var(--ink); border: 1px solid var(--control); border-radius: var(--radius); font-family: var(--font-body); font-size: var(--fs-md); font-weight: 500; text-decoration: none; }
+.ml-skip { position: absolute; left: 16px; top: -200px; z-index: 100; display: inline-flex; align-items: center; min-height: 24px; padding: 10px var(--sp-4); background: var(--card); color: var(--ink); border: 1px solid var(--control); border-radius: var(--radius); font-family: var(--font-body); font-size: var(--fs-md); font-weight: 500; text-decoration: none; }
 .ml-skip:focus { top: 12px; }
 /* A field, a select and a text area are bounded by --control unless a page sets its own control token. */
 :where(input:not([type=checkbox], [type=radio], [type=hidden], [type=submit], [type=button], [type=range], [type=color], [type=file]), select, textarea) { border-color: var(--control); }
@@ -838,17 +886,16 @@ main:focus, main:focus-visible { outline: none !important; }
    codeBlock() renders it: a panel holding one pre block. site-chrome.js adds the
    copy button and the live region that says the copy happened, so with no
    script it is a plain pre block. The right padding keeps the button off the text. */
-.ml-code { position: relative; margin: 0 0 16px; background: var(--panel); border: 1px solid var(--panel-rule);border-radius:var(--radius); }
-.ml-code > pre { margin: 0; padding: 16px 84px 16px 20px; background: transparent; border: 0; font-family: var(--font-mono); font-size: var(--fs-sm); line-height: 1.6; color: var(--on-panel); white-space: pre; overflow-x: auto; overflow-wrap: normal; word-break: normal; }
+.ml-code { position: relative; margin: 0 0 var(--sp-4); background: var(--panel); border: 1px solid var(--panel-rule);border-radius:var(--radius); }
+.ml-code > pre { margin: 0; padding: var(--sp-4) 84px var(--sp-4) 20px; background: transparent; border: 0; font-family: var(--font-mono); font-size: var(--fs-sm); line-height: 1.6; color: var(--on-panel); white-space: pre; overflow-x: auto; overflow-wrap: normal; word-break: normal; }
 .ml-code > pre code { font: inherit; color: inherit; background: none; border: 0; padding: 0; }
-.ml-code-xs > pre { font-size: var(--fs-xs); }
 .ml-code-wrap > pre { white-space: pre-wrap; overflow-wrap: normal; word-break: normal; overflow-x: auto; }
 .ml-code-labeled > pre { padding-right: 20px; }
 /* A labeled block carries its copy button in the header row, beside the label; the label stays on one line. */
-.ml-code-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; min-height: 36px; padding: 4px 8px 4px 20px; border-bottom: 1px solid var(--panel-rule-2); font-family: var(--font-mono); font-size: var(--fs-2xs); letter-spacing: .06em; color: var(--on-panel-dim); }
+.ml-code-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); min-height: 36px; padding: var(--sp-1) var(--sp-2) var(--sp-1) 20px; border-bottom: 1px solid var(--panel-rule-2); font-family: var(--font-mono); font-size: var(--fs-2xs); letter-spacing: .06em; color: var(--on-panel-dim); }
 .ml-code-head > span { white-space: nowrap; }
 .ml-code-head > .ml-code-copy { position: static; }
-.ml-code-copy { position: absolute; top: 7px; right: 8px; z-index: 1; display: inline-flex; align-items: center; justify-content: center; min-width: 24px; min-height: 28px; padding: 4px 10px; background: var(--panel); color: var(--on-panel); border: 1px solid var(--on-panel-faint); border-radius: var(--radius); font-family: var(--font-mono); font-size: var(--fs-xs); line-height: 1; cursor: pointer; }
+.ml-code-copy { position: absolute; top: 7px; right: 8px; z-index: 1; display: inline-flex; align-items: center; justify-content: center; min-width: 24px; min-height: 36px; padding: var(--sp-1) 10px; background: var(--panel); color: var(--on-panel); border: 1px solid var(--on-panel-faint); border-radius: var(--radius); font-family: var(--font-mono); font-size: var(--fs-xs); line-height: 1; cursor: pointer; }
 .ml-code-copy:hover { border-color: var(--on-panel); }
 .ml-code-copy.is-done { color: var(--accent-lit); border-color: var(--accent-lit); }
 /* Touch targets (DESIGN.md "Controls and focus"): on a coarse pointer the header's brand link, theme
@@ -859,7 +906,7 @@ main:focus, main:focus-visible { outline: none !important; }
   .ml-theme-toggle, .ml-burger { width: var(--tap-min); height: var(--tap-min); }
   .ml-foot-links > a, .ml-foot-links > button, .ml-foot-legal a, .mlc-foot-brand { min-height: var(--tap-min); min-width: var(--tap-min); }
   .ml-code-copy { min-width: var(--tap-min); min-height: var(--tap-min); }
-  .btn { min-height: var(--tap-min); }
+  .btn, .btn.btn-sm { min-height: var(--tap-min); }
   /* Every other control a finger presses: a button (a segmented choice, a tab, a toggle), a
      text field and a select, and the filter tabs drawn as links. A floor, so it outranks a
      page's compact min-height; the 4px box, the type and the desktop sizes are unchanged. */
@@ -903,17 +950,22 @@ main:focus, main:focus-visible { outline: none !important; }
    money (buy, subscribe, add to your agent, list your API). Everything else is
    secondary: 4px, transparent, no color. On an obsidian panel, wrap the
    buttons in .on-panel (or add it to the button). */
-.btn { display:inline-flex; align-items:center; justify-content:center; gap:8px; font-family:var(--font-body); font-weight:500; font-size:var(--fs-md); line-height:1.2; text-decoration:none; padding:11px 20px; border:1px solid transparent; cursor:pointer; white-space:nowrap; transition:transform var(--dur-fast) ease, border-color var(--dur-fast) ease; }
+.btn { display:inline-flex; align-items:center; justify-content:center; gap:var(--sp-2); font-family:var(--font-body); font-weight:500; font-size:var(--fs-md); line-height:1.2; text-decoration:none; min-height:44px; padding:11px 20px; border:1px solid transparent; cursor:pointer; white-space:nowrap; transition:transform var(--dur-fast) ease, border-color var(--dur-fast) ease; }
 .btn:hover { transform:translateY(-1px); }
 .btn:disabled { opacity:.5; cursor:default; transform:none; }
-.btn-sm { font-size:var(--fs-sm); padding:9px 14px; }
+/* Control heights (DESIGN.md components.button): a button is 44px, a small one 36px, a hero one 48px. */
+.btn-sm { font-size:var(--fs-sm); min-height:36px; height:36px; padding:0 14px; }
 /* Segmented control (DESIGN.md "segmented"): a row of toggle buttons in one
    4px box, --control rules, Geist 500, the chosen one inked. Used for view
    toggles and tab-like choices inside a page (never navigation). */
-.ml-seg { display:inline-flex; max-width:100%; overflow-x:auto; border:1px solid var(--control); border-radius:var(--radius); }
-.ml-seg > button { min-height:32px; padding:0 var(--sp-3); background:transparent; border:0; border-left:1px solid var(--control); color:var(--muted); font-family:var(--font-body); font-size:var(--fs-sm); font-weight:500; white-space:nowrap; cursor:pointer; }
-.ml-seg > button:first-child { border-left:0; }
+.ml-seg { display:inline-flex; gap:2px; padding:2px; max-width:100%; overflow-x:auto; border:1px solid var(--control); border-radius:var(--radius); }
+.ml-seg > button { min-height:36px; padding:0 var(--sp-3); background:transparent; border:0; border-radius:var(--radius); color:var(--muted); font-family:var(--font-body); font-size:var(--fs-sm); font-weight:500; white-space:nowrap; cursor:pointer; }
 .ml-seg > button:hover { color:var(--ink); }
+/* A tab bar that scrolls sideways fades at the edge that hides items (site-chrome.js sets the
+   classes from the scroll position; spec C-9). The mask reads only alpha. */
+.ml-cue-r { -webkit-mask-image: linear-gradient(to right, var(--ink) calc(100% - 40px), transparent); mask-image: linear-gradient(to right, var(--ink) calc(100% - 40px), transparent); }
+.ml-cue-l { -webkit-mask-image: linear-gradient(to left, var(--ink) calc(100% - 40px), transparent); mask-image: linear-gradient(to left, var(--ink) calc(100% - 40px), transparent); }
+.ml-cue-l.ml-cue-r { -webkit-mask-image: linear-gradient(to right, transparent, var(--ink) 40px, var(--ink) calc(100% - 40px), transparent); mask-image: linear-gradient(to right, transparent, var(--ink) 40px, var(--ink) calc(100% - 40px), transparent); }
 .ml-seg > button.on, .ml-seg > button.active, .ml-seg > button[aria-pressed="true"], .ml-seg > button[aria-selected="true"] { background:var(--ink); color:var(--paper); }
 .btn-primary { background:var(--btn-bg); color:var(--btn-fg); box-shadow:var(--btn-shadow); border-radius:var(--radius-pill); }
 .btn-secondary { background:transparent; color:var(--ink); border-color:var(--control); border-radius:var(--radius); }
@@ -933,9 +985,14 @@ main:focus, main:focus-visible { outline: none !important; }
    chain count wraps into even rows (never a last row of one tab). */
 .mfb-tabs{display:block;text-wrap:balance;flex:1 1 auto;min-width:0;line-height:2.15;}
 .mfb-tabs .mfb-tab{display:inline-block;margin:0 5px 5px 0;line-height:1.4;}
-@media (max-width:600px){.mfb-tabs{display:flex;flex-wrap:nowrap !important;overflow-x:auto;max-width:100%;padding-bottom:4px;gap:5px;}.mfb-tabs .mfb-tab{margin:0;}}
+@media (max-width:600px){.mfb-tabs{display:flex;flex-wrap:nowrap !important;overflow-x:auto;max-width:100%;padding-bottom:var(--sp-1);gap:5px;}.mfb-tabs .mfb-tab{margin:0;}}
 .mfb-sel,.mfb-search{font-family:var(--font-mono);font-size:var(--fs-xs);padding:6px 10px;border:1px solid var(--control);border-radius:var(--radius);background:var(--card);color:var(--ink);}
-.mfb-search{flex:1;min-width:120px;}
+/* The changelog archive's month links (src/changelog.js .cl-months): inline items in a balanced block, so any month count
+   wraps into even rows, never a last row of one month. */
+ul.cl-months{display:block;text-wrap:balance;}
+ul.cl-months>li{display:inline-block;margin:0 var(--sp-4) var(--sp-2) 0;}
+/* The search field is never narrower than its placeholder ("search sellers", in mono): it takes a row of its own before it would clip it. */
+.mfb-search{flex:1;min-width:calc(15ch + var(--sp-5));}
 `;
 
 // ---------------------------------------------------------------------------
@@ -1247,13 +1304,23 @@ function currentPath(activePath) {
   if (activePath && activePath !== "__none__") return activePath;
   try { return renderPathStore.getStore() || ""; } catch { return ""; }
 }
+// The page a link names as current (aria-current="page"): the request path
+// when there is one, so a page that lights its section through another
+// path's activePath (/tollbooth passes "/sell") marks only its own row as the
+// page and the section word as "true"; the activePath in a unit render.
+function exactPath(activePath) {
+  if (activePath === NOT_FOUND_PATH) return "";
+  let store = "";
+  try { store = renderPathStore.getStore() || ""; } catch { /* no store in a unit render */ }
+  return store ? pathKey(store) : currentPath(activePath);
+}
 
 // A plain header link lights on its own page (aria-current="page") or, for a
 // word that is a section (Reports, Decide), anywhere in that section
 // (aria-current="true").
 function directLinkHtml(l, activePath) {
   const path = currentPath(activePath);
-  const exact = l.href === path;
+  const exact = l.href === exactPath(activePath);
   const inSection = !exact && l.section && sectionFor(path) === l.section;
   if (l.live) return `<a class="ml-nav-link ml-nav-live" href="${l.href}" rel="noopener"><span class="ml-live-dot" aria-hidden="true"></span>${l.label}<span class="ml-ext" aria-hidden="true"> ↗</span></a>`;
   return `<a class="ml-nav-link${exact || inSection ? " ml-nav-link-on" : ""}" href="${l.href}"${exact ? ' aria-current="page"' : inSection ? ' aria-current="true"' : ""}>${l.label}</a>`;
@@ -1276,7 +1343,7 @@ function groupTriggerHtml(item, active, panelHtml, current = "") {
   const id = `mlnav-dd-${item.panel}`;
   const menuName = `${item.title || item.label} menu`;
   return `<span class="mlnav-g${item.align === "end" ? " mlnav-g--end" : ""} mlc-g">
-        <a class="ml-nav-link${active ? " ml-nav-link-on" : ""}${item.icon ? " ml-nav-link-market" : ""}" href="${item.href}"${title}${active ? ` aria-current="${current === item.href ? "page" : "true"}"` : ""}>${glyph}${item.label}</a><button type="button" class="mlnav-toggle" aria-expanded="false" aria-controls="${id}" aria-label="${esc(menuName)}"><span aria-hidden="true" class="mlc-caret">▾</span></button>
+        <a class="ml-nav-link${active ? " ml-nav-link-on" : ""}${item.icon ? " ml-nav-link-market" : ""}" href="${item.href}"${title}${active ? ` aria-current="${current === item.href ? "page" : "true"}"` : ""}>${glyph}${item.label}</a><button type="button" class="mlnav-toggle" tabindex="-1" aria-expanded="false" aria-controls="${id}" aria-label="${esc(menuName)}"><span aria-hidden="true" class="mlc-caret">▾</span></button>
         ${panelHtml.replace('<span class="mlnav-dd">', `<span class="mlnav-dd" id="${id}">`)}
       </span>`;
 }
@@ -1287,7 +1354,7 @@ function groupTriggerHtml(item, active, panelHtml, current = "") {
 function navItemHtml(item, activePath) {
   if (!item.panel) return directLinkHtml(item, activePath);
   const path = currentPath(activePath);
-  return groupTriggerHtml(item, sectionFor(path) === item.panel, PANEL_HTML[item.panel](), path);
+  return groupTriggerHtml(item, sectionFor(path) === item.panel, PANEL_HTML[item.panel](), exactPath(activePath));
 }
 
 const mmLink = (href, label, active, extra = "") =>
@@ -1300,8 +1367,8 @@ const mmLink = (href, label, active, extra = "") =>
 // section's group open; then the plain links (Credits while on sale, Pricing,
 // Company, Status, Live). Every row is at least 44px tall.
 function mobileMenuHtml(activePath, credits = true) {
-  const path = currentPath(activePath);
-  const section = sectionFor(path);
+  const section = sectionFor(currentPath(activePath));
+  const path = exactPath(activePath);
   const panels = navPanels();
   const sub = (label) => label.charAt(0) + label.slice(1).toLowerCase();
   const item = (it) => {
@@ -1427,13 +1494,21 @@ export function ledgerFooterCompact({ credits = true } = {}) {
  * @param {string} [o.name]       what the copy button copies, for its accessible name
  * @param {boolean} [o.html]      `text` is markup already escaped by the caller (syntax spans)
  * @param {boolean} [o.wrap]      soft-wrap long lines instead of scrolling sideways
- * @param {"sm"|"xs"} [o.size]    type step of the code
  * @param {string} [o.style]      inline layout for the block (margin, max-width)
  */
-export function codeBlock(text, { label = "", name = "", html = false, wrap = false, size = "sm", style = "" } = {}) {
-  const cls = `ml-code${label ? " ml-code-labeled" : ""}${wrap ? " ml-code-wrap" : ""}${size === "xs" ? " ml-code-xs" : ""}`;
+export function codeBlock(text, { label = "", name = "", html = false, wrap = false, style = "" } = {}) {
+  // One type step for every block (--fs-sm, DESIGN.md "Code blocks"): a block takes no size of its own.
+  // A block that is one address (a URL to paste, no spaces) wraps only at its seams: a <wbr> after each
+  // "/" (not inside "://") and each ".", so a narrow screen never splits a word of it; copying is unchanged.
+  const url = !html && /^https?:\/\/\S+$/.test(String(text));
+  const cls = `ml-code${label ? " ml-code-labeled" : ""}${wrap || url ? " ml-code-wrap" : ""}`;
   const named = name || label;
-  return `<div class="${cls}"${named ? ` data-name="${esc(named)}"` : ""}${style ? ` style="${esc(style)}"` : ""}>${label ? `<div class="ml-code-head"><span>${esc(label)}</span></div>` : ""}<pre>${html ? String(text) : esc(text)}</pre></div>`;
+  const body = url ? urlSeams(text) : html ? String(text) : esc(text);
+  return `<div class="${cls}"${named ? ` data-name="${esc(named)}"` : ""}${style ? ` style="${esc(style)}"` : ""}>${label ? `<div class="ml-code-head"><span>${esc(label)}</span></div>` : ""}<pre>${body}</pre></div>`;
+}
+/** An address with a <wbr> after each "/" that does not start "//" and each "." between word characters, escaped. */
+export function urlSeams(url) {
+  return String(url).split(/(?<=[^:/]\/|\/\/|\w\.)(?=\w)/).map(esc).join("<wbr>");
 }
 
 /** Rendered markdown: every <pre> block becomes the shared code block. A
@@ -1598,6 +1673,205 @@ export function h1Text(html) {
   }
   const t = text.replace(/&#39;|&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&nbsp;|&#160;/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
   return t && t.length <= 80 ? t : null;
+}
+// The page head (DESIGN.md "Page head"): the shell marks, once per page, the
+// trail, the page's first h1 and what lies between them (and the columns the
+// trail opens in, when it is the first thing on the page), so one rule set in
+// LEDGER_CSS gives every page the same rhythm whatever its module set: an
+// element that closes between the trail and the h1 (the trail's own wrapper)
+// takes .ml-ph-out, an element the h1 sits in that opens after the trail
+// takes .ml-ph-in, the h1 .ml-ph-h1 and a paragraph right under it
+// .ml-ph-lede. `trailBefore`: the shell drew the trail above the content
+// (autoTrail), so the content's start is the trail's end.
+// Marked only when the h1 sits right under the trail (at most
+// HEAD_GAP_TEXT_MAX characters of text between them), and a surface the h1
+// sits in (an element that paints a background, a shadow or a border on more
+// than its bottom edge) keeps its padding. One pass over the markup before the h1, linear in its length.
+const HEAD_SCAN_MAX = 400_000;
+const HEAD_GAP_TEXT_MAX = 240;
+const VOID_TAGS = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"]);
+const RAW_TAGS = new Set(["script", "style", "textarea", "title"]);
+const SURFACE_TAG = /\b(?:background(?:-color|-image)?|box-shadow|border(?:-top|-left|-right)?)\s*:|\bclass="[^"]*\b(?:report|receipt|on-panel|ml-card|ml-code|ml-cta-panel|ml-docs-main)\b/i;
+function withClass(tag, cls) {
+  const m = /\sclass="/i.exec(tag);
+  if (m) return `${tag.slice(0, m.index + m[0].length)}${cls} ${tag.slice(m.index + m[0].length)}`;
+  const name = /^<[a-zA-Z][a-zA-Z0-9-]*/.exec(tag)[0];
+  return `${name} class="${cls}"${tag.slice(name.length)}`;
+}
+// Read the markup up to the page's first h1: where the trail and the h1 are,
+// the h1's open ancestors, the trail's ancestors, and the elements that sit
+// whole between the trail and the h1 beside the h1 (its siblings). null when
+// the page has no h1 under a trail.
+function readPageHead(s, trailBefore) {
+  const h1m = /<h1(?=[\s>])[^>]*>/i.exec(s.length > HEAD_SCAN_MAX ? s.slice(0, HEAD_SCAN_MAX) : s);
+  if (!h1m) return null;
+  const h1At = h1m.index;
+  let trailStart = -1, trailEnd = 0;
+  if (!trailBefore) {
+    const at = s.lastIndexOf('aria-label="Breadcrumb"', h1At);
+    if (at < 0) return null;
+    trailStart = s.lastIndexOf("<nav", at);
+    const close = s.indexOf("</nav>", at);
+    if (trailStart < 0 || close < 0 || close > h1At) return null;
+    trailEnd = close + 6;
+  }
+  // The text between the trail and the h1: a page whose h1 is not right under its trail is left as it is.
+  let gapText = 0;
+  for (const part of s.slice(trailEnd, h1At).split(/<[^>]*>/)) { gapText += part.replace(/&[a-z#0-9]+;/gi, " ").trim().length; if (gapText > HEAD_GAP_TEXT_MAX) return null; }
+  const TAG = /<!--[\s\S]*?-->|<(\/?)([a-zA-Z][a-zA-Z0-9-]*)\b(?:"[^"]*"|'[^']*'|[^'">])*>/g;
+  const lower = s.toLowerCase();
+  const root = { name: "#root" };
+  const stack = [];
+  const outs = [];
+  const between = [];
+  let trailAncestors = trailBefore ? new Set() : null;
+  let t;
+  while ((t = TAG.exec(s)) && t.index < h1At) {
+    if (!t[2]) continue;
+    const name = t[2].toLowerCase();
+    if (!t[1]) {
+      if (t.index === trailStart) trailAncestors = new Set(stack);
+      if (RAW_TAGS.has(name)) { const end = lower.indexOf(`</${name}`, TAG.lastIndex); if (end < 0) return null; TAG.lastIndex = end; continue; }
+      if (VOID_TAGS.has(name) || t[0].endsWith("/>")) continue;
+      stack.push({ name, at: t.index, tag: t[0], parent: stack[stack.length - 1] || root });
+      continue;
+    }
+    let i = stack.length - 1;
+    while (i >= 0 && stack[i].name !== name) i--;
+    if (i < 0) continue;
+    for (const el of stack.splice(i)) {
+      if (el.name !== name) continue;
+      if (trailAncestors && trailAncestors.has(el) && t.index >= trailEnd) outs.push(el);
+      else if (trailAncestors && el.at >= trailEnd) between.push({ ...el, end: t.index + t[0].length });
+    }
+  }
+  if (!trailAncestors) return null;
+  const parent = stack[stack.length - 1] || root;
+  return { h1At, h1Tag: h1m[0], trailStart, trailEnd, trailAncestors: [...trailAncestors], outs, ins: stack.filter((el) => el.at >= trailEnd), h1Ancestors: [...stack], siblings: between.filter((el) => el.parent === parent) };
+}
+// A line set above the h1 (an eyebrow, a date) sits under it instead: a date
+// or other meta right under the h1, any other line under the lede (the spec's
+// head reads trail, h1, meta, lede, eyebrow). Only a short element beside the
+// h1 moves; anything else between the trail and the h1 stays where it is, and
+// so does all of it when one of them is a line of figures alone (a status code).
+const HEAD_META = /\bclass="[^"]*(?:date|updated|meta)/i;
+const PHONE_COL_EXEMPT = /<div class="[^"]*\bs101-wrap\b/;
+function moveAboveH1(s, head) {
+  const textOf = (el) => s.slice(el.at, el.end).replace(/<[^>]*>/g, "").trim();
+  // A bare number (an error page's status code over its h1) is the head itself and stays; a date moves.
+  if (head.siblings.some((el) => /^\d{1,4}$/.test(textOf(el)))) return s;
+  const moving = head.siblings.filter((el) => textOf(el).length <= 80);
+  if (!moving.length || moving.length !== head.siblings.length) return s;
+  const lower = s.toLowerCase();
+  const h1Close = lower.indexOf("</h1>", head.h1At);
+  if (h1Close < 0) return s;
+  const afterH1 = h1Close + 5;
+  const lede = /^\s*<p(?=[\s>])/i.exec(s.slice(afterH1, afterH1 + 2048));
+  const ledeClose = lede ? lower.indexOf("</p>", afterH1) : -1;
+  const afterLede = ledeClose > 0 ? ledeClose + 4 : afterH1;
+  const meta = moving.filter((el) => HEAD_META.test(el.tag)).map((el) => s.slice(el.at, el.end)).join("");
+  const rest = moving.filter((el) => !HEAD_META.test(el.tag)).map((el) => s.slice(el.at, el.end)).join("");
+  let out = "", last = 0;
+  for (const el of moving) { out += s.slice(last, el.at); last = el.end; }
+  out += s.slice(last);
+  // Everything moved sat before the h1, so the h1 and the lede move up by what was cut.
+  const shift = moving.reduce((n, el) => n + el.end - el.at, 0);
+  const a1 = afterH1 - shift, aL = afterLede - shift;
+  return out.slice(0, a1) + meta + out.slice(a1, aL) + rest + out.slice(aL);
+}
+export function markPageHead(html, { trailBefore = false } = {}) {
+  let s = String(html ?? "");
+  let head = readPageHead(s, trailBefore);
+  if (!head) return s;
+  // A page whose text is pinned to the date it prints (the legal pages: "last updated <date>.") keeps its
+  // reading order: a line above its h1 stays there, spaced like the trail (.ml-ph-kept).
+  const pinnedText = /last updated \d{4}-\d{2}-\d{2}\./.test(s);
+  if (head.siblings.length && !pinnedText) {
+    const moved = moveAboveH1(s, head);
+    if (moved !== s) { s = moved; head = readPageHead(s, trailBefore); if (!head) return s; }
+  }
+  const marks = [];
+  for (const el of head.outs) if (!SURFACE_TAG.test(el.tag)) marks.push([el.at, el.tag, "ml-ph-out"]);
+  for (const el of head.ins) if (!SURFACE_TAG.test(el.tag)) marks.push([el.at, el.tag, "ml-ph-in"]);
+  if (!trailBefore) {
+    // The trail itself, and the columns it opens in when nothing comes before
+    // it: the outermost starts the head at --head-top under the header (as
+    // the shell's own trail does), the ones inside it add nothing.
+    marks.push([head.trailStart, s.slice(head.trailStart, s.indexOf(">", head.trailStart) + 1), "ml-ph-trail"]);
+    const before = head.trailAncestors.filter((el) => !SURFACE_TAG.test(el.tag));
+    if (before.length === head.trailAncestors.length && !s.slice(0, head.trailStart).replace(/<[^>]*>/g, "").trim()) before.forEach((el, i) => marks.push([el.at, el.tag, i === 0 ? "ml-ph-top" : "ml-ph-top0"]));
+  }
+  // On a phone the h1 starts on the gutter the brand sits on: the outermost
+  // column the h1 sits in takes the gutter and the columns inside it no side
+  // padding of their own, up to the first surface (a card or panel keeps its
+  // inset, and so does everything inside it).
+  // The named exception: the /101 deck, whose slides each set their own column (.s101-in), so its wrapper
+  // must not take a gutter the other slides would add to theirs.
+  let colAt = 0;
+  for (const el of PHONE_COL_EXEMPT.test(s.slice(0, head.h1At)) ? [] : head.h1Ancestors) {
+    if (SURFACE_TAG.test(el.tag) || /^(?:table|tbody|tr|td|ul|ol|li|dl|details|figure)$/.test(el.name)) break;
+    marks.push([el.at, el.tag, colAt++ === 0 ? "ml-ph-col" : "ml-ph-col0"]);
+  }
+  for (const el of head.siblings) if (!SURFACE_TAG.test(el.tag)) marks.push([el.at, el.tag, "ml-ph-kept"]);
+  marks.push([head.h1At, head.h1Tag, "ml-ph-h1"]);
+  const close = s.toLowerCase().indexOf("</h1>", head.h1At);
+  if (close > 0) {
+    // The lede is the paragraph under the h1, after a date or meta line that sits between them.
+    const lede = /^\s*(?:<(span|div|time|p)\b[^>]*\bclass="[^"]*(?:date|updated|meta)[^"]*"[^>]*>[^<]*<\/\1>\s*)?(<p(?=[\s>])[^>]*>)/i.exec(s.slice(close + 5, close + 5 + 2048));
+    if (lede) marks.push([close + 5 + lede[0].length - lede[2].length, lede[2], "ml-ph-lede"]);
+  }
+  // One edit per tag (a tag may take two marks), applied from the end.
+  const byAt = new Map();
+  for (const [at, tag, cls] of marks) { const m = byAt.get(at); if (m) m.cls.push(cls); else byAt.set(at, { tag, cls: [cls] }); }
+  let out = s;
+  for (const at of [...byAt.keys()].sort((a, b) => b - a)) { const { tag, cls } = byAt.get(at); out = out.slice(0, at) + withClass(tag, cls.join(" ")) + out.slice(at + tag.length); }
+  return out;
+}
+// External links (DESIGN.md "Controls and focus", the spec's content rule 4):
+// a link in a page body that leaves this site carries the arrow (↗, after
+// its text, held to its last word) and rel="noopener", whatever module wrote
+// it; a link on this site never carries the arrow. One pass over the body at
+// the shell: an anchor that already shows the arrow, or that is an image or
+// an icon, gets rel alone, and one that ends in the on-site arrow (→) trades
+// it for this one. Text in a raw element (script, style, textarea,
+// pre) is not read. This site is the page's own origin and agent402.tools
+// (an absolute link a module typed for production); a subdomain such as the
+// live view is another site.
+const OWN_HOSTS = new Set(["agent402.tools", "www.agent402.tools"]);
+const EXT_SKIP = /<(script|style|textarea|title|pre)\b[^>]*>[\s\S]*?<\/\1\s*>|<!--[\s\S]*?-->/gi;
+const ANCHOR_OPEN = /<a\b(?:"[^"]*"|'[^']*'|[^'">])*>/gi;
+function hostOf(href) { try { return new URL(href).hostname.toLowerCase(); } catch { return ""; } }
+export function markExternalLinks(html, baseUrl = "") {
+  const s = String(html ?? "");
+  if (!/<a\b[^>]*\shref="https?:/i.test(s)) return s;
+  const own = new Set(OWN_HOSTS);
+  const base = hostOf(baseUrl);
+  if (base) own.add(base);
+  const lower = s.toLowerCase();
+  const skips = [];
+  for (const m of s.matchAll(EXT_SKIP)) skips.push([m.index, m.index + m[0].length]);
+  let out = "", last = 0, k = 0;
+  for (const m of s.matchAll(ANCHOR_OPEN)) {
+    while (k < skips.length && skips[k][1] <= m.index) k++;
+    if (k < skips.length && skips[k][0] <= m.index) continue;
+    const tag = m[0];
+    const href = (tag.match(/\shref="(https?:\/\/[^"]*)"/i) || [])[1];
+    if (!href) continue;
+    const host = hostOf(href.replace(/&amp;/g, "&"));
+    if (!host || own.has(host)) continue;
+    const close = lower.indexOf("</a>", m.index + tag.length);
+    if (close < 0) continue;
+    let inner = s.slice(m.index + tag.length, close);
+    const relM = tag.match(/\srel="([^"]*)"/i);
+    const newTag = relM ? (/\bnoopener\b/i.test(relM[1]) ? tag : tag.replace(relM[0], ` rel="${relM[1].trim() ? `${relM[1].trim()} ` : ""}noopener"`)) : tag.replace(/^<a\b/i, '<a rel="noopener"');
+    // A link that ends in the on-site arrow (→) trades it for the off-site one.
+    const trail = /(?:\s|&#160;|&nbsp;)*(?:→|&rarr;|&#8594;)(\s*(?:<\/[a-z]+>\s*)*)$/i.exec(inner);
+    if (trail) inner = inner.slice(0, trail.index) + trail[1];
+    const arrow = /↗|&#8599;|&#x2197;|<img\b|<svg\b/i.test(inner) || !inner.replace(/<[^>]*>/g, "").trim() ? "" : '<span class="ml-out" aria-hidden="true">&#160;↗</span>';
+    out += s.slice(last, m.index) + newTag + inner + arrow;
+    last = close;
+  }
+  return last ? out + s.slice(last) : s;
 }
 function autoTrail(baseUrl, canonical, content) {
   if (/aria-label="Breadcrumb"/.test(content)) return null;
@@ -1776,7 +2050,8 @@ export function ledgerShell({ title: rawTitle, description: rawDescription, cano
   // A page that moved its own body in steps (stylesMoved, with its rules)
   // is taken as it is.
   const styleRules = stylesMoved && movedRules instanceof Map ? movedRules : new Map();
-  const content = stylesMoved ? rawContent : moveStyleAttributes(rawContent, styleRules).html;
+  const moved = stylesMoved ? rawContent : moveStyleAttributes(rawContent, styleRules).html;
+  const content = minimal || operatorPage ? moved : markExternalLinks(markPageHead(moved, { trailBefore: !!autoCrumbs }), baseUrl);
   const afterMain = stylesMoved ? rawAfterMain : moveStyleAttributes(rawAfterMain, styleRules).html;
   return `<!DOCTYPE html>
 <html lang="en">
@@ -1804,7 +2079,7 @@ ${artPublished ? `<meta property="article:published_time" content="${esc(artPubl
 <meta name="twitter:image" content="${esc(og)}">
 <meta name="base:app_id" content="6a3dd86ca341d86b910769fb" />
 ${operatorPage ? "" : agentSearchMeta(baseUrl)}${LEDGER_HEAD}
-<style>${LEDGER_CSS}${extraCss}${styleRules.size ? `\n${styleRulesCss(styleRules)}` : ""}</style>
+${STYLE_OPEN}${LEDGER_CSS}${extraCss}${styleRules.size ? `\n${styleRulesCss(styleRules)}` : ""}</style>
 ${jsonLdBlock}
 ${analyticsSnippets(baseUrl, canonical)}
 </head>

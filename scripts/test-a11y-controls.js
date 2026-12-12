@@ -227,8 +227,10 @@ try {
       const short = starts.filter((b) => b.h < 44).map((b) => `"${b.t}" ${Math.round(b.h)}px`);
       ok(starts.length > 0 && short.length === 0, `/start at 375px: ${starts.length} buttons in the page body are at least 44px tall${short.length ? ` (${list(short)})` : ""}`);
       await page.goto(`${BASE}${TOOL}`, { waitUntil: "load" });
-      const plain = await page.evaluate(() => [...document.querySelectorAll("main .ml-code:not(.ml-code-wrap) > pre")].filter((p) => window.__a11y.visible(p)).map((p) => getComputedStyle(p).overflowWrap));
-      ok(plain.length > 0 && plain.every((w) => w === "anywhere"), `${TOOL} at 375px: a code block that is not a wrap block keeps overflow-wrap:anywhere (${JSON.stringify(plain)})`);
+      // A plain block never splits a word on a phone: it keeps its lines and scrolls inside its own box,
+      // and its longest line does not widen the page (the block is sized by its column).
+      const plain = await page.evaluate(() => ({ blocks: [...document.querySelectorAll("main .ml-code:not(.ml-code-wrap) > pre")].filter((p) => window.__a11y.visible(p)).map((p) => { const cs = getComputedStyle(p); return [cs.overflowWrap, cs.whiteSpace, cs.overflowX]; }), sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth }));
+      ok(plain.blocks.length > 0 && plain.blocks.every(([w, ws, ox]) => w !== "anywhere" && ws === "pre" && ox === "auto") && plain.sw <= plain.cw + 1, `${TOOL} at 375px: a code block that is not a wrap block scrolls inside its box, splits no word and does not widen the page (${JSON.stringify(plain)})`);
       await page.setViewportSize({ width: 1280, height: 900 });
     }
 
@@ -347,7 +349,17 @@ try {
     ok(s1.expanded === "true" && s1.shown && s2.expanded === "false" && !s2.shown, `dropdown: hover opens it and reads "true"; leaving reads "false" (${JSON.stringify([s1, s2])})`);
     await page.evaluate((sel) => document.querySelector(sel).previousElementSibling.focus(), TOGGLE); await settle();
     const s3 = await state();
+    // The caret is out of the Tab order: Tab from the word moves to the next section's word.
     await page.keyboard.press("Tab"); await settle();
+    const nextWord = await page.evaluate(() => { const a = document.activeElement; return { tag: a.tagName, href: a.getAttribute("href"), cls: a.className }; });
+    ok(nextWord.tag === "A" && /ml-nav-link/.test(nextWord.cls) && nextWord.href !== "/tools", `dropdown: Tab from the section word skips the caret to the next header link (${JSON.stringify(nextWord)})`);
+    // ArrowDown on the word opens its panel and moves to its first link; Escape shuts it.
+    await page.evaluate((sel) => document.querySelector(sel).previousElementSibling.focus(), TOGGLE); await settle();
+    await page.keyboard.press("ArrowDown"); await settle();
+    const s3b = await state();
+    ok(s3b.expanded === "true" && s3b.shown && s3b.inPanel, `dropdown: ArrowDown on the section word opens it and moves focus to its first link (${JSON.stringify(s3b)})`);
+    await page.keyboard.press("Escape"); await settle();
+    await page.focus(TOGGLE); await settle();
     const s4 = await state();
     ok(!s3.shown && s3.expanded === "false" && s4.focused && !s4.shown && s4.expanded === "false", `dropdown: keyboard focus on the word or the button leaves it shut (${JSON.stringify([s3, s4])})`);
     await page.keyboard.press("Enter"); await settle();
@@ -409,6 +421,53 @@ try {
     await page.keyboard.press("Tab");
     const at = await page.evaluate(() => { const a = document.activeElement; return { inMain: !!(a && a.closest("main")), tag: a && a.tagName, text: a && (a.textContent || "").trim().slice(0, 30) }; });
     ok(at.inMain && at.tag === "A", `/pricing: Tab, Enter on the skip link, Tab focuses the first link in <main> (${JSON.stringify(at)})`);
+    await ctx.close();
+  }
+
+  // Tab stops in the shared header (the spec's keyboard budget): from a fresh
+  // load, raw Tab presses reach a focusable element in main in fewer than 15,
+  // skip link aside, at desktop width where every header link shows.
+  {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await ctx.newPage();
+    await page.goto(`${BASE}/pricing`, { waitUntil: "load" });
+    let presses = 0, inMain = false;
+    while (presses < 40 && !inMain) { await page.keyboard.press("Tab"); presses++; inMain = await page.evaluate(() => !!document.activeElement && !!document.activeElement.closest("main")); }
+    ok(inMain && presses < 15, `header: Tab reaches main on /pricing in ${presses} presses (fewer than 15)`);
+    await ctx.close();
+  }
+
+  // Header at the widths between a laptop and the container (1024 to 1180 px):
+  // one row, no label wraps onto a second line, nothing past the viewport, and
+  // the links row clips nothing it holds.
+  for (const width of [1024, 1080, 1139, 1140, 1180]) {
+    const ctx = await browser.newContext({ viewport: { width, height: 800 } });
+    const page = await ctx.newPage();
+    await page.goto(`${BASE}/pricing`, { waitUntil: "load" });
+    const r = await page.evaluate(() => {
+      const links = document.querySelector(".ml-nav-links"); const bar = links && links.parentElement;
+      if (!bar) return null;
+      const items = [...bar.querySelectorAll("a, button")].filter((e) => e.offsetParent && e.getBoundingClientRect().width > 0 && !e.closest(".mlnav-dd"));
+      const wraps = items.filter((e) => { const w = document.createTreeWalker(e, NodeFilter.SHOW_TEXT); let n; while ((n = w.nextNode())) { if (!n.textContent.trim()) continue; const rg = document.createRange(); rg.selectNodeContents(n); if (new Set([...rg.getClientRects()].filter((q) => q.width > 0).map((q) => Math.round(q.top))).size > 1) return true; } return false; }).map((e) => e.innerText.trim().slice(0, 20));
+      const rows = new Set(items.map((e) => { const q = e.getBoundingClientRect(); return Math.round((q.top + q.height / 2) / 6); })).size;
+      return { n: items.length, wraps, rows, right: Math.max(...items.map((e) => e.getBoundingClientRect().right)), vw: document.documentElement.clientWidth, sw: document.documentElement.scrollWidth, clip: links.offsetParent ? links.scrollWidth - links.clientWidth : 0 };
+    });
+    ok(r && r.n >= 4 && r.rows === 1 && r.wraps.length === 0 && r.right <= r.vw && r.sw <= r.vw && r.clip <= 1, `header @${width}: one row, no label wraps, nothing past the edge or clipped (${JSON.stringify(r)})`);
+    await ctx.close();
+  }
+
+  // A tab bar that scrolls sideways on a phone fades at the edge that hides
+  // items (spec C-9), and the fade follows the scroll.
+  {
+    const ctx = await browser.newContext({ viewport: { width: 375, height: 800 } });
+    const page = await ctx.newPage();
+    await page.goto(`${BASE}/tools`, { waitUntil: "load" });
+    const read = () => page.evaluate(() => { const el = [...document.querySelectorAll(".ml-tabs-in, .ml-seg, .ml-strip, .mfb-tabs")].find((x) => x.scrollWidth - x.clientWidth > 1); if (!el) return null; return { cls: el.className, l: el.classList.contains("ml-cue-l"), r: el.classList.contains("ml-cue-r"), mask: getComputedStyle(el).maskImage || getComputedStyle(el).webkitMaskImage, at: el.scrollLeft, max: el.scrollWidth - el.clientWidth }; });
+    const c0 = await read();
+    await page.evaluate(() => { const el = [...document.querySelectorAll(".ml-tabs-in, .ml-seg, .ml-strip, .mfb-tabs")].find((x) => x.scrollWidth - x.clientWidth > 1); if (el) el.scrollLeft = el.scrollWidth; });
+    await page.waitForTimeout(80);
+    const c1 = await read();
+    ok(c0 && (c0.r || c0.l) && /gradient/.test(c0.mask || "") && c1 && c1.l && !c1.r, `tab bar @375: a bar that hides items fades at the hidden edge, and the fade moves when it scrolls to the end (${JSON.stringify([c0, c1])})`);
     await ctx.close();
   }
 

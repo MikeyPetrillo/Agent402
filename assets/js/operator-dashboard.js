@@ -31,7 +31,7 @@
         '<td class="num op-hb">'+esc(r.heartbeat||0)+'</td>'+
         '<td class="num op-rev">$'+esc(r.revenueUsd.toFixed(4))+'</td>'+
         '<td class="num op-muted">$'+esc(r.pricePerCall.toFixed(4))+'</td></tr>';
-    }).join('') : '<tr><td colspan="7" class="op-muted" style="padding:24px;text-align:center;">No matches.</td></tr>';
+    }).join('') : '<tr><td colspan="7" class="op-muted op-empty">No matches.</td></tr>';
     tbody.innerHTML = html; /* eslint-disable-line -- pre-existing AJAX table refresh; all values esc()-d */
   }
   document.getElementById('filter').addEventListener('input', renderRows);
@@ -60,7 +60,7 @@
       var feedHtml=(d.recentCalls||[]).map(function(x){
         var m=x.paidWith==='proof-of-work'?'PoW':x.paidWith==='heartbeat'?'HB':'$ USDC';
         return '<li><span class="op-rs">'+esc(x.slug)+'</span><span class="op-rm">'+m+'</span><span class="op-ra">'+esc(x.at)+'</span></li>';
-      }).join('') || '<li style="text-align:center;color:var(--on-panel-dim);padding:16px;">No recent activity.</li>';
+      }).join('') || '<li class="op-empty-li">No recent activity.</li>';
       feed.innerHTML = feedHtml; /* eslint-disable-line -- pre-existing AJAX feed refresh; all values esc()-d */
     } catch(e) { /* ignore */ }
   }

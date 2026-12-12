@@ -40,6 +40,8 @@ t node scripts/test-detail-page-heads.js
 t node scripts/test-free-tool-pages.js
 # The shell moves every page body's style attributes into the page's stylesheet; selectors that read inline text read data-style too (offline)
 t node scripts/test-style-attributes.js
+# The page policy names each stylesheet the server wrote by hash, never 'unsafe-inline'; no template writes a bare <style>, no page script a style attribute (offline)
+t node scripts/test-style-hash.js
 # Home, /sell and /docs read as short answers first: at most 50 words of paragraph above the first h2 and 700 words in view (boots FREE_MODE, offline)
 t node scripts/test-hub-page-words.js
 # The one word counter behind the page budgets, each mode pinned on fixed HTML (offline)

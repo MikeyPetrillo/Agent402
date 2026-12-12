@@ -109,7 +109,7 @@ export function badgesSectionHtml(baseUrl) {
     const svgUrl = `${baseUrl}/badges/${b.style}.svg`;
     const md = `[![Agent402](${svgUrl})](${baseUrl})`;
     const html = `<a href="${baseUrl}"><img src="${svgUrl}" alt="Agent402"></a>`;
-    const snippet = (label, code) => `<span class="bdg-label">${label}</span>${codeBlock(code, { name: `the ${label} snippet`, wrap: true, size: "xs" })}`;
+    const snippet = (label, code) => `<span class="bdg-label">${label}</span>${codeBlock(code, { name: `the ${label} snippet`, wrap: true })}`;
     return `
         <div class="bdg-row">
           <div><h3>${esc(b.label)}</h3><p>${esc(b.description)}</p><img src="/badges/${esc(b.style)}.svg" alt="${esc(b.label)} badge" loading="lazy"></div>

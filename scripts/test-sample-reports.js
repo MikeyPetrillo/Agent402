@@ -135,18 +135,21 @@ try {
     ok(j.status === "done" && j.sample === true && j.report === s.report && j.product === product, `${product}: JSON is the done bundle the viewer expects`);
     // Served already drawn: the report's own title as the page's one h1, its body, no loading spinner.
     const firstHeading = (String(s.report).match(/^## +(.+)$/m) || [])[1];
-    ok(/<div id="app"[^>]*data-rendered="1">/.test(html) && !/class="spin"/.test(html) && (html.match(/<h1[\s>]/g) || []).length === 1 && html.includes(`<header class="page-head"><h1>${escapeHtml(s.title)}</h1>`), `${product}: served drawn, with the report title as its one h1 and no spinner`);
+    ok(/<div (?:class="[^"]*" )?id="app"[^>]*data-rendered="1">/.test(html) && !/class="spin"/.test(html) && (html.match(/<h1[\s>]/g) || []).length === 1 && (html.match(/<header class="(?:ml-ph-in ml-ph-col0 )?page-head"><h1(?: class="ml-ph-h1")?>([^<]*)<\/h1>/) || [])[1] === escapeHtml(s.title), `${product}: served drawn, with the report title as its one h1 and no spinner`);
     // The detail page head (DESIGN.md page templates): the trail, then at once
     // the h1, its meta and a lede, at the column's left edge (outside the
     // document card); the actions, the buy box and the document come after it.
     // The card keeps its title for paper only, so the PDF reads as before.
     {
-      const crumbEnd = html.indexOf("</nav>", html.indexOf('<nav class="ml-crumb ml-crumb-nav"'));
-      const between = html.slice(crumbEnd + 6, html.indexOf('<header class="page-head">'));
-      const head = html.slice(html.indexOf('<header class="page-head">'), html.indexOf("</header>", html.indexOf('<header class="page-head">')));
-      ok(crumbEnd > 0 && /^\s*<div id="app"[^>]*>$/.test(between), `${product}: the page head follows the breadcrumb with nothing between (${JSON.stringify(between.slice(0, 80))})`);
+      // The shell's page head pass (markPageHead) marks the trail, the column and the head.
+      const navAt = html.search(/<nav class="(?:ml-ph-trail )?ml-crumb ml-crumb-nav"/);
+      const crumbEnd = navAt < 0 ? -1 : html.indexOf("</nav>", navAt);
+      const headAt = html.search(/<header class="(?:ml-ph-in ml-ph-col0 )?page-head">/);
+      const between = html.slice(crumbEnd + 6, headAt);
+      const head = html.slice(headAt, html.indexOf("</header>", headAt));
+      ok(crumbEnd > 0 && headAt > 0 && /^\s*<div (?:class="[^"]*" )?id="app"[^>]*>$/.test(between), `${product}: the page head follows the breadcrumb with nothing between (${JSON.stringify(between.slice(0, 80))})`);
       ok(/<div class="rpt-meta">/.test(head) && /<p class="lede">A real [^<]*generated for "/.test(head), `${product}: the page head holds the meta row and the lede`);
-      ok(html.indexOf('<header class="page-head">') < html.indexOf('class="report-actions') && html.indexOf('class="report-actions') < html.indexOf('id="report-body"'), `${product}: the actions and the document come after the page head`);
+      ok(headAt > 0 && headAt < html.indexOf('class="report-actions') && html.indexOf('class="report-actions') < html.indexOf('id="report-body"'), `${product}: the actions and the document come after the page head`);
       ok(html.includes(`<div class="rpt-title rpt-title-print" aria-hidden="true">${escapeHtml(s.title)}</div>`) && !html.includes('<h1 class="rpt-title">'), `${product}: the document card keeps its title for print only`);
     }
     ok(!firstHeading || html.includes(">" + escapeHtml(firstHeading).replace(/\*\*/g, "").slice(0, 20)), `${product}: the report body is in the served HTML ("${String(firstHeading).slice(0, 40)}")`);
@@ -182,8 +185,11 @@ try {
     const client = await run(drawnPage.html, (app) => { app.removeAttribute("data-rendered"); app.innerHTML = '<div class="status"><span class="spin"></span></div>'; });
     // The server serves no style attribute: each one moves to data-style with a
     // stylesheet rule of the same text (src/style-attributes.js), so a
-    // client-drawn style="..." reads as the same markup.
-    const norm = (h) => h.replace(/(January|February|March|April|May|June|July|August|September|October|November|December) \d{1,2}, \d{4}/g, "DATE").replace(/ style="/g, ' data-style="');
+    // client-drawn style="..." reads as the same markup. The shell's page head
+    // pass (markPageHead) adds its ml-ph-* marks to the served head; they are
+    // set aside the same way.
+    const unmark = (h) => h.replace(/\s+class="([^"]*)"/g, (m, c) => { const k = c.split(/\s+/).filter((x) => x && !/^ml-ph-/.test(x)).join(" "); return k ? ` class="${k}"` : ""; });
+    const norm = (h) => unmark(h.replace(/(January|February|March|April|May|June|July|August|September|October|November|December) \d{1,2}, \d{4}/g, "DATE").replace(/ style="/g, ' data-style="'));
     ok(client.app.getAttribute("data-rendered") === null && client.app.querySelector(".rpt-title") && norm(client.app.innerHTML) === norm(drawnHtml), "the server's markup is the viewer's own: a client-drawn copy of the same record matches it");
   }
   const nf = await fetch(`${B}/reports/sample/not-a-product`);

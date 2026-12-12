@@ -33,7 +33,6 @@ const fmtPrice = (p) => (typeof p === "number" && p > 0 ? `$${p < 0.01 ? p.toFix
 
 const CSS = `
 .ix-wrap{max-width:1180px;margin:0 auto;padding:52px 30px}
-.ix-h1{font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-4xl);line-height:1;margin:0 0 12px}
 .ix-sub{color:var(--muted);margin:0 0 24px;font-size:var(--fs-base);line-height:1.6;max-width:760px}
 .ix-note{border:1px solid var(--hairline);background:var(--card);padding:18px 20px;margin:0 0 26px;border-radius:var(--radius);}
 .ix-note h2{font-family:var(--font-body);font-weight:700;font-size:var(--fs-lg);margin:0 0 8px}
@@ -170,7 +169,7 @@ export function indexToolsPage(baseUrl, data, categories, params = {}) {
   const h1 = ownCategory ? `${catLabel} tools, indexed${pageSuffix}` : `Tool directory${pageSuffix}`;
 
   const body = `<div class="ix-wrap">
-<h1 class="ix-h1">${esc(h1)}</h1>
+<h1 class="ml-h1-display ix-h1">${esc(h1)}</h1>
 <p class="ix-sub">${fmtNum(data.total)} endpoints in one searchable list, one row per distinct endpoint from sellers whose last crawl over https succeeded: <b>${fmtNum(data.ours)} we build and operate ourselves</b>, and ${fmtNum(data.thirdParty)} run by other people. Every row says which is which. Ours are badged <span class="ix-badge ours">OURS</span> and tinted; everything else belongs to a third party. The tool listings on <a href="/marketplace">/marketplace</a> sum the tool count each indexed seller advertises, including sellers this list leaves out, so the two figures differ. A seller listing more than ${fmtNum(SELLER_TOOL_CAP)} tools is indexed with ${fmtNum(SELLER_TOOL_CAP)} of them, described tools first.</p>
 
 <div class="ix-note">

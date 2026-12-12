@@ -36,6 +36,7 @@ import { awsPresence } from "./aws-presence.js";
 import { SUPPORT_LINE, NEW_HERE_HREF, NEW_HERE_LABEL, LEAD_H1, LEAD_TITLE, LEAD_ACTIONS_LINE, LEAD_ACTION_LINKS, LEAD_FRESH, leadForSurface, PAY_BY_CARD_DOOR, PAY_FROM_WALLET_DOOR, FOLD_MARKER } from "./positioning.js";
 import { receiptsServed } from "./receipt-signing.js";
 import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
+import { STYLE_OPEN } from "./style-hash.js";
 // PRICES IN COPY ARE DERIVED, NEVER TYPED.
 //
 // These chips were hardcoded and went stale at the 2026-08-23 repricing: the
@@ -388,7 +389,7 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
           <a href="https://live.agent402.tools" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent-lit);text-decoration:none;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;margin:-12px -12px -12px 0;" aria-label="Open the live view full screen" title="Full screen">↗</a>
         </div>
         ${liveEmbed
-          ? `<link rel="preconnect" href="https://live.agent402.tools"><iframe id="hm-live" src="https://live.agent402.tools/embed" title="Live x402 and MPP payments, read from the chain" style="display:block;width:100%;height:400px;border:0;background:var(--panel);"></iframe>`
+          ? `<link rel="preconnect" href="https://live.agent402.tools"><iframe id="hm-live" src="https://live.agent402.tools/embed" loading="lazy" title="Live x402 and MPP payments, read from the chain" style="display:block;width:100%;height:400px;border:0;background:var(--panel);"></iframe>`
           : `<a id="hm-live-link" href="https://live.agent402.tools" style="display:flex;align-items:center;justify-content:center;height:400px;background:var(--panel);color:var(--accent-lit);font-family:var(--font-mono);font-size:var(--fs-sm);text-decoration:none;">watch every x402 and MPP payment, live ↗</a>`}
         <div class="hm-live-stats" id="hm-live-stats" hidden>
           <div class="ml-meta" style="grid-column:1/-1;font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--on-panel-dim);"><span>whole x402 + MPP ecosystem</span><span>last hour</span></div>
@@ -411,7 +412,7 @@ ${FOLD_MARKER}
       ${codeBlock(`<span style="color:var(--on-panel-faint);"># find the tool for a task: its input schema and its price (free)
 </span>curl "${esc(baseUrl)}/api/find?q=whois+lookup"
 <span style="color:var(--on-panel-faint);"># or connect any MCP client to
-</span>${esc(baseUrl)}/mcp`, { label: "terminal", name: "the first call", html: true, wrap: true, size: "xs" })}
+</span>${esc(baseUrl)}/mcp`, { label: "terminal", name: "the first call", html: true, wrap: true })}
       <p>Machines read <a href="/llms.txt" ${panelLink}>llms.txt</a>, <a href="/openapi.json" ${panelLink}>openapi.json</a> and <a href="/.well-known/x402" ${panelLink}>.well-known/x402</a>; every host's setup is in <a href="/guides/agent-hosts" ${panelLink}>the host guide</a>.</p>
       <div class="hm-ptable" style="font-family:var(--font-mono);display:flex;flex-direction:column;border:1px solid rgba(255,255,255,.08);border-radius:var(--radius);overflow:hidden;font-size:var(--fs-sm);">
         <a href="/tools/v1-chat-metered" ${rowStyle}><span>POST /v1/metered/chat/completions</span><span ${priceStyle}>from ${esc(slugPrice(tools, "v1-chat-metered"))}</span></a>
@@ -451,6 +452,7 @@ ${FOLD_MARKER}
 ${paidCallHtml ? `<section id="paid-call" style="max-width:1180px;margin:0 auto;padding:64px 30px 0;">
   <h2 class="hm-h2" style="margin:0 0 22px;">Watch a call get paid.</h2>
   ${paidCallHtml}
+  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);margin-top:18px;"><a href="/leaderboard" style="display:inline-flex;align-items:flex-end;min-height:24px;color:var(--ink);text-decoration:none;border-bottom:1px solid var(--ink);padding-bottom:1px;white-space:nowrap;">See the leaderboard →</a></div>
 </section>
 
 ` : ""}<section id="why" style="max-width:1180px;margin:0 auto;padding:64px 30px 0;scroll-margin-top:90px;">
@@ -471,7 +473,7 @@ ${paidCallHtml ? `<section id="paid-call" style="max-width:1180px;margin:0 auto;
   <h2 class="hm-h2" style="margin:0 0 22px;">Questions.</h2>
   <div style="display:flex;flex-direction:column;gap:0;border-top:1px solid var(--hairline);max-width:900px;">${faqHtml}</div>
   <p style="font-size:var(--fs-base);color:var(--muted);margin:20px 0 0;">More on <a href="/faq" style="color:var(--accent);font-weight:500;font-family:var(--font-mono);">/faq</a>, and what agentic finance means on <a href="/agentic-finance" style="color:var(--accent);font-weight:500;font-family:var(--font-mono);">/agentic-finance</a>.</p>
-  <style>section details > summary::-webkit-details-marker{display:none;} section details[open] .ml-faq-mark{transform:rotate(45deg);} .ml-faq-mark{transition:transform var(--dur-fast) ease;display:inline-block;}</style>
+  ${STYLE_OPEN}section details > summary::-webkit-details-marker{display:none;} section details[open] .ml-faq-mark{transform:rotate(45deg);} .ml-faq-mark{transition:transform var(--dur-fast) ease;display:inline-block;}</style>
 </section>
 
 ${ledgerFooterCompact()}

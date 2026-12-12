@@ -1197,7 +1197,7 @@ function* marketPageChainSteps(chainKey, baseUrl, opts = {}) {
   <span style="color:var(--on-panel-faint);">"amount"</span>: "${sampleAmount(C.decimals)}",
   <span style="color:var(--on-panel-faint);">"asset"</span>: "&lt;${esc(C.asset)} token ${C.caip2.startsWith("algorand:") ? "ASA id" : C.caip2.startsWith("solana:") ? "mint" : "contract address"}&gt;",
   <span style="color:var(--on-panel-faint);">"payTo"</span>: "&lt;your wallet&gt;"
-}`, { name: "the accept", html: true, wrap: true, size: "xs", style: "margin:0;border:0" })}
+}`, { name: "the accept", html: true, wrap: true, style: "margin:0;border:0" })}
       <p style="margin:0;padding:0 18px 14px;font-family:var(--font-mono);font-size:var(--fs-2xs);line-height:1.6;color:var(--on-panel-faint);">For a live accept on this chain: <code style="display:block;margin-top:4px;font:inherit;color:var(--on-panel);background:none;padding:0;">curl -i ${esc(baseUrl)}/api/hash?text=hi</code></p>
     </div>
   </div>`;
@@ -1624,13 +1624,13 @@ function* marketPageAllSteps(baseUrl, { snapshot, leaderboardSnap, economySnap, 
   <p style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin-top:12px;">The Smart Order Router can buy from outside sellers on ${esc(routerChainsProse(routerChains))}, paying on the chain you paid us on, and relays the result.</p>`;
 
   const routerAndMethodSection = `
-  <div class="ml-2col" style="display:grid;grid-template-columns:1fr 1fr;gap:0;border:1px solid var(--hairline);margin-top:48px;">
-    <div style="padding:26px;border-right:1px solid var(--hairline);background:var(--card);">
+  <div class="ml-2col ml-pair" style="display:grid;grid-template-columns:1fr 1fr;gap:var(--sp-4);margin-top:48px;">
+    <div style="padding:26px;background:var(--card);">
       <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);margin-bottom:14px;">$ GET /api/route</div>
       <h2 style="font-weight:700;font-size:var(--fs-xl);margin:0 0 14px;color:var(--ink);">Route a task instead</h2>
       <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 16px;">Describe the task and the Smart Order Router resolves it to a tool - from this index, ours or anyone else's - then runs it. Candidates are ranked by how well they match, then crawl health, buyers and price; a model can make the final pick (<a href="/guides/smart-order-router" style="color:var(--muted);">the full rule</a>). It buys from external sellers and resells the result to you.</p>
       ${codeBlock(`<span style="color:var(--on-panel-faint);"># free to resolve; running a result costs the router price in its executeVia
-</span>curl 'https://agent402.tools/api/route?q=ocr+an+image'`, { name: "the route call", html: true, wrap: true, size: "xs", style: "margin:0 0 14px" })}
+</span>curl 'https://agent402.tools/api/route?q=ocr+an+image'`, { name: "the route call", html: true, wrap: true, style: "margin:0 0 14px" })}
       <a href="/guides/smart-order-router" style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1.5px solid var(--accent);padding:6px 0 1px;margin-top:-6px;">how the router ranks →</a>
     </div>
     <div style="padding:26px;background:var(--card);">

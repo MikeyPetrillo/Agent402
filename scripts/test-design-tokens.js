@@ -37,7 +37,7 @@
 //      node scripts/test-design-tokens.js --self-test (proves it can fail)
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { pushAll } from "./lib/spread-safe.js";
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { stripTags } from "./lib/html-text.js";
 import { srcFiles } from "./lib/src-files.js";
 import { JSDOM } from "jsdom";
@@ -222,6 +222,76 @@ export function scanSerifSizes(rel, src) {
   return out;
 }
 
+// ---- the h1 scale (DESIGN.md "Type", the page head) ---------------------------
+// A page's display h1 is the shell's .ml-h1-display (--fs-4xl, Geist 800 at
+// --fs-3xl on a phone) and its Geist h1 .ml-h1 or a rule at --fs-3xl or under:
+// no module sets the display serif on an h1, or an h1 at --fs-4xl and up, in a
+// style of its own, so two sibling pages never draw their h1 at two sizes.
+// The one h1 outside the scale is the home hero (DESIGN.md: --fs-hero, home
+// hero only): its inline h1 in the home module at --fs-hero and nothing else.
+// There is no exception list: every other h1 takes the shell's classes.
+export const HOME_HERO = { rel: "src/ledger-home.js", cls: "ml-hero-h1" };
+export function h1ScaleProblems(rel, src) {
+  if (rel === TOKEN_FILE) return [];
+  const out = [];
+  const lineOf = (idx) => src.slice(0, idx).split("\n").length;
+  const big = /font-size\s*:\s*(?:var\(--fs-(?:4xl|5xl|hero)\)|clamp\([^;]*--fs-(?:4xl|5xl))/;
+  const serif = /font-family\s*:\s*var\(--font-display\)/;
+  const h1Classes = new Set();
+  for (const m of src.matchAll(/<h1\b[^>]*\sclass="([^"]*)"/g)) for (const c of m[1].split(/\s+/)) if (c && !c.startsWith("ml-h1")) h1Classes.add(c);
+  for (const m of src.matchAll(/<h1\b([^>]*?)\sstyle="([^"]*)"/g)) {
+    const cls = (m[1].match(/class="([^"]*)"/) || [, ""])[1].split(/\s+/).filter(Boolean);
+    if (!(serif.test(m[2]) || big.test(m[2]))) continue;
+    if (rel === HOME_HERO.rel && cls.includes(HOME_HERO.cls) && /font-size\s*:\s*var\(--fs-hero\)/.test(m[2])) continue;
+    out.push(`${rel}:${lineOf(m.index)}: an h1 sets the display face or a display size in its own style (use class="ml-h1-display")`);
+  }
+  for (const m of src.matchAll(/([^{}\n`]*)\{([^{}]*)\}/g)) {
+    const sel = m[1].trim();
+    if (!/^[\s.#a-zA-Z0-9_,>:\-\[\]="*()+~]+$/.test(sel) || /\b(return|const|let|if|function)\b|=>/.test(sel)) continue;
+    if (!(serif.test(m[2]) || big.test(m[2]))) continue;
+    for (const one of sel.split(",").map((x) => x.trim()).filter(Boolean)) {
+      const targetsH1 = /(^|[\s>+~])h1\b/.test(one) || [...one.matchAll(/\.([a-zA-Z0-9_-]+)/g)].some((c) => h1Classes.has(c[1]));
+      if (!targetsH1) continue;
+      out.push(`${rel}:${lineOf(m.index)}: "${one.slice(0, 40)}" sets an h1's display face or a display size (use class="ml-h1-display" or "ml-h1")`);
+    }
+  }
+  return out;
+}
+
+// ---- spacing (DESIGN.md "Spacing"; the spec's D-2) ------------------------------
+// Padding, margin and gap take var(--sp-*) (or a layout token), never a raw
+// pixel figure. Modules written before the scale hold a count of raw figures
+// in scripts/spacing-allowlist.json that may only go down: a module over its
+// count, or a module not on the list that writes one, fails. After moving a
+// module onto the tokens: node scripts/test-design-tokens.js --write-spacing
+export const SPACING_ALLOWLIST_FILE = "scripts/spacing-allowlist.json";
+export function rawSpacingCount(src) {
+  let n = 0;
+  for (const m of stripComments(src).matchAll(/(?:^|[\s;{"'`])(?:padding|margin|gap|row-gap|column-gap)(?:-(?:top|right|bottom|left|inline|block)(?:-(?:start|end))?)?\s*:\s*([^;"'`}<>]*)/g)) {
+    for (const px of m[1].matchAll(/(?<![\w.-])(\d+(?:\.\d+)?)px\b/g)) if (Number(px[1]) !== 0) n++;
+  }
+  return n;
+}
+function spacingProblems() {
+  let allow = {};
+  try { allow = JSON.parse(readFileSync(new URL(SPACING_ALLOWLIST_FILE, ROOT), "utf8")); } catch { /* none yet */ }
+  const counts = {};
+  for (const rel of pageModules()) { const c = rawSpacingCount(readFileSync(new URL(rel, ROOT), "utf8")); if (c) counts[rel] = c; }
+  if (process.argv.includes("--write-spacing")) {
+    writeFileSync(new URL(SPACING_ALLOWLIST_FILE, ROOT), `${JSON.stringify(Object.fromEntries(Object.entries(counts).sort()), null, 1)}\n`);
+    console.log(`wrote ${SPACING_ALLOWLIST_FILE}: ${Object.keys(counts).length} modules, ${Object.values(counts).reduce((a, b) => a + b, 0)} raw figures`);
+    return [];
+  }
+  const out = [];
+  for (const [rel, c] of Object.entries(counts)) {
+    const cap = allow[rel] || 0;
+    if (c > cap) out.push(`${rel}: ${c} raw px spacing figures, over its allowance of ${cap} (use var(--sp-*); the allowance only goes down)`);
+  }
+  const total = Object.values(counts).reduce((a, b) => a + b, 0), capTotal = Object.values(allow).reduce((a, b) => a + b, 0);
+  if (total < capTotal) console.log(`note - raw px spacing: ${total} of an allowance of ${capTotal}; tighten it with --write-spacing`);
+  return out;
+}
+
 // ---- controls, focus, prose step, skip link and code blocks (DESIGN.md "Controls and focus") ----
 // WCAG 1.4.11 asks 3:1 for the boundary of a control and for a focus
 // indicator, against every ground it sits on. Computed from the token file in
@@ -329,7 +399,9 @@ function checkControlsAndFocus() {
   ok(/\.ml-skip:focus \{ top: 12px; \}/.test(css), "the skip link shows when it has focus");
   ok(/\.ml-nav-link \{ display: inline-block; min-height: 24px;/.test(css) && /\.ml-foot-links > a \{[^}]*min-height: 24px; min-width: 24px;/.test(css), "nav and footer links are at least 24px targets");
   // Code blocks: the shared component, and no hand-made <pre> in the modules that moved to it.
-  ok(/\.ml-code \{ position: relative;[^}]*background: var\(--panel\)/.test(css) && /\.ml-code-copy \{[^}]*min-height: 28px/.test(css), "the code block component and its copy button are styled from tokens in the token file");
+  ok(/\.ml-code \{ position: relative;[^}]*background: var\(--panel\)/.test(css) && /\.ml-code-copy \{[^}]*min-height: 36px/.test(css), "the code block component and its copy button are styled from tokens in the token file");
+  // One type step for every block: the token file sets the size once and no class steps it down.
+  ok(/\.ml-code > pre \{[^}]*font-size: var\(--fs-sm\)/.test(css) && !/\.ml-code[a-z-]* > pre \{[^}]*font-size: var\(--fs-(?!sm\))/.test(css), "every code block reads at --fs-sm (no class steps it down)");
   for (const rel of ["src/pages.js", "src/ledger-docs.js", "src/badges.js", "src/page-html.js"]) {
     const src = stripComments(readFileSync(new URL(rel, ROOT), "utf8"));
     ok(!/<pre[\s>]/.test(src) && /codeBlock\(/.test(src), `${rel}: every code block is codeBlock() (no hand-made <pre>)`);
@@ -436,11 +508,37 @@ if (process.argv.includes("--self-test")) {
   ok(scan("src/x.js", `<h3 style="font-weight:600">`).length === 0, "the level weight passes");
   ok(controlRuleProblems("src/x.js", `.x-search input{padding:8px;border:1px solid var(--hairline);}`).length === 1, "a field bounded by the hairline is caught");
   ok(controlRuleProblems("src/x.js", `.x select{border:1px solid var(--control)} .x-card{border:1px solid var(--hairline)}`).length === 0, "a field on --control and a card on the hairline pass");
+  ok(h1ScaleProblems("src/x.js", `<h1 style="font-family:var(--font-display);font-weight:400;font-size:var(--fs-5xl)">T</h1>`).length === 1, "an inline display h1 is caught (use .ml-h1-display)");
+  ok(h1ScaleProblems("src/x.js", `.x-title{font-family:var(--font-body);font-weight:800;font-size:var(--fs-5xl)}<h1 class="x-title">T</h1>`).length === 1, "a Geist h1 at a display size set by its own class is caught");
+  ok(h1ScaleProblems("src/x.js", `.x-wrap h1{font-family:var(--font-display);font-size:var(--fs-4xl)}`).length === 1, "a display h1 set by a descendant rule is caught");
+  ok(h1ScaleProblems("src/x.js", `<h1 class="ml-h1-display x-h1">T</h1>.x-h1{color:var(--ink);max-width:900px}.x-big{font-size:var(--fs-5xl)}<span class="x-big">$0</span>`).length === 0, "control: the shared class, a color rule on the h1 and a big figure that is no h1 pass");
+  ok(h1ScaleProblems("src/ledger-home.js", `<h1 class="ml-hero-h1" style="font-family:var(--font-display);font-size:var(--fs-hero)">T</h1>`).length === 0, "control: a named exception (the home hero) passes");
+  ok(rawSpacingCount(`.x{padding:12px 18px;margin:0 0 10px}<div style="gap:6px;margin-top:var(--sp-4)">`) === 4, "raw px spacing figures are counted (padding, margin, gap; 0 and tokens are not)");
+  ok(rawSpacingCount(`.x{padding:var(--sp-3) var(--sp-4);margin:0;font-size:14px;width:320px;border:1px solid var(--hairline)}`) === 0, "control: tokens, zero, a size and a border are not spacing figures");
 } else {
   const problems = [];
   for (const rel of pageModules()) pushAll(problems, scan(rel, readFileSync(new URL(rel, ROOT), "utf8")));
   for (const rel of pageModules()) pushAll(problems, controlRuleProblems(rel, readFileSync(new URL(rel, ROOT), "utf8")));
   for (const rel of pageModules()) pushAll(problems, pseudoLabelProblems(rel, readFileSync(new URL(rel, ROOT), "utf8")));
+  for (const rel of pageModules()) pushAll(problems, h1ScaleProblems(rel, readFileSync(new URL(rel, ROOT), "utf8")));
+  pushAll(problems, spacingProblems());
+  // The page head pass (markPageHead, DESIGN.md "One page head"): the trail, the h1 under it and its lede are
+  // marked; a date set above the h1 moves under it; a bare status number stays; a page whose h1 is far from
+  // its trail, or that has no trail, is left as written (controls).
+  {
+    const { markPageHead } = await import("../src/ledger-chrome.js");
+    const trail = '<nav aria-label="Breadcrumb" class="ml-crumb-nav"><a href="/">Home</a></nav>';
+    const a = markPageHead(`<div class="x-wrap">${trail}<span class="bp-date">2026-10-21</span><h1>T</h1><p>Lede</p></div>`);
+    ok(/<h1 class="ml-ph-h1">T<\/h1><span class="bp-date">2026-10-21<\/span><p class="ml-ph-lede">Lede/.test(a) && /class="ml-ph-trail ml-crumb-nav"/.test(a) && /class="ml-ph-top ml-ph-col x-wrap"|class="ml-ph-col ml-ph-top x-wrap"/.test(a), `markPageHead: trail, h1 and lede are marked, a date moves under the h1, the column takes the phone gutter (${a.slice(0, 260)})`);
+    const b = markPageHead(`<div class="ml-gone">${trail}<div class="ml-gone-code">404</div><h1 class="ml-gone-h1">Gone</h1></div>`);
+    ok(b.indexOf("404") < b.indexOf("<h1"), "markPageHead: a bare status number over the h1 stays above it");
+    const far = `<div>${trail}<p>${"words ".repeat(80)}</p><h1>T</h1></div>`;
+    ok(markPageHead(far) === far && markPageHead("<div><h1>T</h1></div>") === "<div><h1>T</h1></div>", "control: an h1 far from its trail, and a page with no trail, are left as written");
+    const legal = markPageHead(`<div>${trail}<div class="tm-eyebrow">$ GET /terms</div><h1>Terms</h1><p class="tm-updated">last updated 2026-12-10.</p><p>Text</p></div>`);
+    ok(legal.indexOf("$ GET /terms") < legal.indexOf("<h1") && /class="ml-ph-kept tm-eyebrow"/.test(legal), "markPageHead: a page pinned to its printed date keeps its reading order (the line stays above the h1, spaced like the trail)");
+    const card = markPageHead(`<div>${trail}<div class="ml-card" style="background:var(--card)"><h1>T</h1></div></div>`);
+    ok(/<div class="ml-card"/.test(card), "control: a surface the h1 sits in keeps its own padding (not marked)");
+  }
   checkControlsAndFocus();
   ok(SCALE_PX.size >= 8, `the token file defines a type scale (${SCALE_PX.size} steps)`);
   ok(PALETTE.size >= 20, `the token file defines a palette (${PALETTE.size} values)`);

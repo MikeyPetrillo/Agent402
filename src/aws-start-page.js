@@ -22,6 +22,8 @@ import { AWS_JWKS_PATH, AWS_NETWORK, AWS_PREFIX } from "./aws-marketplace-gate.j
 import { AWS_UNANSWERED_SENTENCE } from "./aws-unanswered-copy.js";
 import { ELIGIBILITY_SENTENCE, AGE_SENTENCE } from "./eligibility-copy.js";
 import { AWS_MARK_NOTICE } from "./mark-notices.js";
+import { moveStyleAttributes, styleRulesCss } from "./style-attributes.js";
+import { STYLE_OPEN } from "./style-hash.js";
 
 export const AWS_START_PATH = `${AWS_PREFIX}/start`;
 export const AWS_OPENAPI_PATH = `${AWS_PREFIX}/openapi.json`;
@@ -192,6 +194,9 @@ ${groups.map(table).join("\n")}
 <p>Questions, billing and failed calls: <a href="mailto:${AWS_SUPPORT_EMAIL}">${AWS_SUPPORT_EMAIL}</a>. Security reports: <a href="mailto:${AWS_SECURITY_EMAIL}">${AWS_SECURITY_EMAIL}</a>.</p>
 </div>`;
 
+  // The body's style attributes become rules in the stylesheet (src/style-attributes.js).
+  const styleRules = new Map();
+  const movedBody = moveStyleAttributes(body, styleRules).html;
   const title = "Agent402 on AWS Marketplace";
   const description = "Set up Agent402 tools bought through AWS Marketplace: endpoints, tools, prices, data handling and refunds.";
   return `<!DOCTYPE html>
@@ -216,11 +221,11 @@ ${listingUrl ? `<meta property="og:url" content="${esc(`${origin}${AWS_START_PAT
 <meta name="twitter:description" content="${esc(description)}">
 <meta name="twitter:image" content="${esc(siteCardUrl(origin))}">
 ${LEDGER_HEAD}
-<style>${LEDGER_CSS}${CSS}</style>
+${STYLE_OPEN}${LEDGER_CSS}${CSS}${styleRules.size ? `\n${styleRulesCss(styleRules)}` : ""}body{overflow-x:clip}</style>
 </head>
-<body style="overflow-x:clip;">
+<body>
 <a class="ml-skip" href="#main">Skip to content</a>
-<main id="main" tabindex="-1">${body}</main>
+<main id="main" tabindex="-1">${movedBody}</main>
 </body>
 </html>`;
 }

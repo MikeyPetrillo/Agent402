@@ -48,6 +48,7 @@
 //
 //   FREE_MODE=true PORT=3000 node src/server.js
 //   TARGET_URL=http://127.0.0.1:3000 node scripts/test-phone-ux.js
+import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (it renders a code block from src/ in process)
 import { chromium } from "playwright";
 import { readFileSync } from "node:fs";
 import jsQR from "jsqr";
@@ -106,10 +107,59 @@ try {
     ok(small.length === 0, `${path} at 375 px: every arrow link is a 24 px tap target${small.length ? ` (${JSON.stringify(small.slice(0, 5))})` : ""}`);
     await p.close();
   }
+  // Code and addresses at 390 px (an iPhone 13's width): a URL or code token
+  // wraps only at its seams (after / . and the like) or scrolls inside its
+  // own box; no word of it is split across two lines, and no block widens the
+  // page. A hash or address of hex digits has no words and may break anywhere.
+  const splitWords = () => {
+    const out = [];
+    const hashLike = (w) => /^0x[0-9a-f]+$/i.test(w) || (w.length > 24 && w.replace(/[^0-9]/g, "").length * 10 >= w.length);
+    for (const el of document.querySelectorAll("main pre, main code")) {
+      if (el.closest("pre") !== el && el.tagName === "CODE" && el.closest("pre")) continue;
+      const cs = getComputedStyle(el);
+      if (cs.display === "none" || !el.getClientRects().length) continue;
+      const tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      for (let n = tw.nextNode(); n; n = tw.nextNode()) {
+        for (const m of n.data.matchAll(/[A-Za-z0-9]{2,}/g)) {
+          if (hashLike(m[0])) continue;
+          const rg = document.createRange(); rg.setStart(n, m.index); rg.setEnd(n, m.index + m[0].length);
+          const tops = new Set([...rg.getClientRects()].filter((q) => q.width > 0).map((q) => Math.round(q.top)));
+          if (tops.size > 1) out.push(m[0]);
+        }
+      }
+    }
+    return { split: out.slice(0, 6), sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth };
+  };
+  for (const path of ["/tools/weather-current", "/tools/image-thumbnail", "/start", "/quickstart", "/integrations/openai", "/docs/Getting-Started", "/sell", "/"]) {
+    const p = await open(path, 390);
+    const r = await p.evaluate(`(${splitWords})()`);
+    ok(r.split.length === 0 && r.sw <= r.cw + 1, `${path} at 390 px: no code or URL word splits across lines and the page does not scroll sideways (${JSON.stringify(r)})`);
+    await p.close();
+  }
+  {
+    // The component itself, with the long address production prints (the signed-in connector's): a block
+    // that is one URL breaks only at its seams, and a plain block holding a long unbroken command scrolls
+    // inside its box; neither splits a word or widens the page, even inside a grid column.
+    const { codeBlock } = await import("../src/ledger-chrome.js");
+    const url = codeBlock("https://agent402.tools/mcp/credits/connector-address-for-a-signed-in-app", { name: "the connector address" });
+    const cmd = codeBlock("npx-y-agent402-mcp-at-a-version-with-a-very-long-unbroken-command-token-here", { name: "a command" });
+    const p = await open("/start", 390);
+    const r = await p.evaluate(`(() => { const m = document.querySelector("main"); const g = document.createElement("div"); g.style.cssText = "display:grid;grid-template-columns:1fr"; g.innerHTML = '<div>' + ${JSON.stringify(url)} + ${JSON.stringify(cmd)} + '</div>'; m.prepend(g); return (${splitWords})(); })()`);
+    ok(/<wbr>/.test(url) && /ml-code-wrap/.test(url) && r.split.length === 0 && r.sw <= r.cw + 1, `the code block at 390 px: a long URL breaks at its seams and a long command scrolls in its box, no word split, no sideways page (${JSON.stringify(r)})`);
+    await p.close();
+  }
+  {
+    // Control: an address forced to break anywhere in a narrow box is reported.
+    const p = await open("/start", 390);
+    const r = await p.evaluate(`(() => { const m = document.querySelector("main"); const pre = document.createElement("pre"); pre.style.cssText = "width:120px;white-space:pre-wrap;word-break:break-all"; pre.textContent = "https://agent402.tools/mcp/credits"; m.prepend(pre); return (${splitWords})(); })()`);
+    ok(r.split.length > 0, `control: an address split mid-word in a narrow box is reported (${JSON.stringify(r.split)})`);
+    await p.close();
+  }
   for (const path of ["/reports", "/credits"]) {
     const p = await open(path);
-    const r = await p.evaluate(() => { const h = document.querySelector(".hero h1"); const probe = document.createElement("span"); probe.style.fontSize = "var(--fs-4xl)"; document.body.appendChild(probe); return { h: h ? getComputedStyle(h).fontSize : null, want: getComputedStyle(probe).fontSize, sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth }; });
-    ok(r.h && r.h === r.want && r.sw <= r.cw + 1, `${path} at 375 px: the hero h1 is --fs-4xl (${r.h}, want ${r.want}) and the page does not scroll sideways`);
+    const r = await p.evaluate(() => { const h = document.querySelector(".hero h1"); const probe = document.createElement("span"); probe.style.fontSize = "var(--fs-3xl)"; document.body.appendChild(probe); return { ff: h ? getComputedStyle(h).fontFamily : "", h: h ? getComputedStyle(h).fontSize : null, want: getComputedStyle(probe).fontSize, sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth }; });
+    // The phone h1 step (DESIGN.md "One h1 scale"): Geist 800 at --fs-3xl, the serif never under --fs-4xl.
+    ok(r.h && r.h === r.want && /^"?Geist/.test(r.ff) && r.sw <= r.cw + 1, `${path} at 375 px: the hero h1 is Geist at --fs-3xl (${r.h}, want ${r.want}) and the page does not scroll sideways`);
     await p.close();
   }
   {
@@ -193,8 +243,9 @@ try {
     ok(r.rows > 0 && r.shown.length === 0, `${path} at ${width}px: no row of tags begins with its dot (${r.rows} rows)${r.shown.length ? `: ${r.shown.join("; ")}` : ""}`);
     ok(r.text.length === 0, `${path} at ${width}px: no line of text begins with a separator dot or a period${r.text.length ? `: ${r.text.join("; ")}` : ""}`);
     if (path === "/sell") {
-      // Control: with the pull-back margin removed, the same measure finds the dots.
-      const seen = await p.evaluate(() => { const st = document.createElement("style"); st.textContent = ".ml-meta>span{margin-left:0 !important}"; document.head.append(st); let n = 0; for (const el of document.querySelectorAll("main .ml-meta > span")) { const prev = el.previousElementSibling, b = el.getBoundingClientRect(), a = el.parentElement.getBoundingClientRect(); if (prev && b.top > prev.getBoundingClientRect().top + 4 && b.left + parseFloat(getComputedStyle(el).paddingLeft) > a.left + 1) n++; } return n; });
+      // Control: with the pull-back margin removed, the same measure finds the dots. Removed through
+      // the style object: the page policy refuses a <style> element a script adds.
+      const seen = await p.evaluate(() => { for (const sp of document.querySelectorAll(".ml-meta>span")) sp.style.setProperty("margin-left", "0", "important"); let n = 0; for (const el of document.querySelectorAll("main .ml-meta > span")) { const prev = el.previousElementSibling, b = el.getBoundingClientRect(), a = el.parentElement.getBoundingClientRect(); if (prev && b.top > prev.getBoundingClientRect().top + 4 && b.left + parseFloat(getComputedStyle(el).paddingLeft) > a.left + 1) n++; } return n; });
       ok(seen > 0, `control: without the pull-back a wrapped tag shows its dot (${seen})`);
     }
     await p.close();

@@ -90,7 +90,7 @@ export function companyPage(baseUrl) {
 <header style="border-bottom:1px solid var(--hairline);">
   <div style="max-width:1180px;margin:0 auto;padding:52px 30px 44px;">
     ${crumbs.nav}
-    <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-4xl);line-height:.98;margin:0 0 18px;color:var(--ink);max-width:900px;text-wrap:balance;">Havok Holdings LLC, the company behind Agent402.</h1>
+    <h1 class="ml-h1-display" style="max-width:900px;">Havok Holdings LLC, the company behind Agent402.</h1>
     <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:820px;margin:0;">Agent402.Tools, the payment and trust layer for agentic commerce, is built and operated by <a href="https://havok.holdings" rel="noopener" style="color:var(--ink);">${LEGAL_ENTITY_NAME}</a> (formerly ${FORMER_LEGAL_NAME}), a North Carolina company. We run the hosted service at agent402.tools, publish the server under AGPL-3.0 and the client packages under MIT, and settle paid calls on public blockchains, or by card through Stripe.</p>
   </div>
 </header>

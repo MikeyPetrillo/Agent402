@@ -23,7 +23,7 @@ const header = (crumbNav, h1, lede) => `
 <header style="border-bottom:1px solid var(--hairline);">
   <div style="max-width:1180px;margin:0 auto;padding:52px 30px 44px;">
     ${crumbNav}
-    <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-4xl);line-height:.98;margin:0 0 18px;color:var(--ink);max-width:900px;">${esc(h1)}</h1>
+    <h1 class="ml-h1-display" style="max-width:900px;">${esc(h1)}</h1>
     <p style="${P}margin:0;">${lede}</p>
   </div>
 </header>`;

@@ -31,6 +31,9 @@
     function weekOf(day){var d=new Date(day+"T00:00:00Z");d.setUTCDate(d.getUTCDate()-((d.getUTCDay()+6)%7));return d.toISOString().slice(0,10)}
     function monthOf(day){return day.slice(0,7)+"-01"}
     var css=function(n){return getComputedStyle(document.getElementById("rvz")).getPropertyValue("--s"+n).trim()};
+    // A series swatch takes its color through the style object, never a style
+    // attribute (the page policy applies none).
+    var swatch=function(root){root.querySelectorAll("i[data-s]").forEach(function(e){e.style.background=css(e.getAttribute("data-s"))})};
     function slotOf(chain){return SLOTS[chain]||8}
     // Official chain names from the page (data-chains, src/rails.js); a key
     // the page does not name reads capitalized.
@@ -175,11 +178,11 @@
       svg.onmousemove=function(ev){var t=ev.target.closest("rect[data-i]");if(!t){tip.style.display="none";return}
         var d=data[+t.dataset.i],rows="",tot=0;
         for(var k=ORD.length-1;k>=0;k--){var s=ORD[k];var v=d.slots[s]||0;if(v<=0)continue;tot+=v;
-          rows+='<div><i style="display:inline-block;width:8px;height:8px;background:'+css(s)+';margin-right:5px"></i>'+NAMES[s]+" "+fmt(v)+"</div>";
+          rows+='<div><i class="rvz-tip-sw" data-s="'+s+'"></i>'+NAMES[s]+" "+fmt(v)+"</div>";
           if(s===8&&d.oth){Object.keys(d.oth).sort().forEach(function(c){if(d.oth[c]>0)
-            rows+='<div style="padding-left:13px;color:var(--muted)">'+chainName(c)+" "+fmt(d.oth[c])+"</div>"})}}
+            rows+='<div class="rvz-tip-sub">'+chainName(c)+" "+fmt(d.oth[c])+"</div>"})}}
         var edge=d.clipped?" (days in range only)":d.whole?" (whole "+(d.week?"week":"month")+", past the range edge)":"";
-        tip.innerHTML="<b>"+(d.week?"week of "+d.day+(d.partial?" (in progress)":""):d.month?d.day.slice(0,7)+(d.partial?" (in progress)":""):d.day)+edge+"</b>"+rows+"<div style='border-top:1px dashed var(--panel-rule-2);margin-top:3px'>total "+fmt(tot)+"</div>";
+        tip.innerHTML="<b>"+(d.week?"week of "+d.day+(d.partial?" (in progress)":""):d.month?d.day.slice(0,7)+(d.partial?" (in progress)":""):d.day)+edge+"</b>"+rows+"<div class='rvz-tip-total'>total "+fmt(tot)+"</div>";swatch(tip);
         var wr=document.querySelector(".rvz-wrap").getBoundingClientRect();
         tip.style.display="block";tip.style.left=Math.min(ev.clientX-wr.left+14,wr.width-270)+"px";tip.style.top=(ev.clientY-wr.top+10)+"px"};
       svg.onmouseleave=function(){tip.style.display="none"};
@@ -189,14 +192,14 @@
         var label=NAMES[s];
         // Name what "Other" holds - the fold is visual, never informational.
         if(String(s)==="8"&&Object.keys(othChains).length)label+=" ("+Object.keys(othChains).sort().map(chainName).join(", ")+")";
-        lg+='<span><i style="background:'+css(s)+'"></i>'+label+"</span>"});
+        lg+='<span><i data-s="'+s+'"></i>'+label+"</span>"});
       // An empty series under a wire filter is a real answer, not a broken
       // chart - say which filter emptied it rather than showing a blank grid.
       if(!Object.keys(present).length){
         lg='<span>no '+(state.metric==="buyers"?"buyers":state.traffic==="free"?"free-tier calls":
           (state.wire==="all"?"":state.wire==="mpp"?"MPP-wire ":"x402-wire ")+
           (state.scope==="ext"?"external":state.scope==="int"?"internal":"")+" settlements")+'</span><span>in this window</span>'}
-      document.getElementById("rvzLegend").innerHTML=lg;
+      document.getElementById("rvzLegend").innerHTML=lg;swatch(document.getElementById("rvzLegend"));
       // The chart defaults to External, which is right - the canary is our own
       // money recycling and must never inflate revenue. But that makes "no
       // canary today" and "canary hidden by the current filter" look identical,
@@ -227,9 +230,9 @@
       // Other column, so they never add to the row total).
       var othList=Object.keys(othChains).sort();
       var tb='<table><tr><th>'+(state.mode==="weekly"?"week of":state.mode==="monthly"?"month":"day")+'</th>';Object.keys(present).forEach(function(s){tb+="<th>"+NAMES[s]+"</th>";
-        if(String(s)==="8")othList.forEach(function(c){tb+='<th style="color:var(--muted)">· '+chainName(c)+"</th>"})});tb+="<th>total</th></tr>";
+        if(String(s)==="8")othList.forEach(function(c){tb+='<th class="rvz-muted">· '+chainName(c)+"</th>"})});tb+="<th>total</th></tr>";
       data.forEach(function(d){var tot=0;tb+="<tr><td>"+d.day+"</td>";Object.keys(present).forEach(function(s){var v=d.slots[s]||0;tot+=v;tb+="<td>"+fmt(v)+"</td>";
-        if(String(s)==="8")othList.forEach(function(c){tb+='<td style="color:var(--muted)">'+fmt((d.oth||{})[c]||0)+"</td>"})});tb+="<td>"+fmt(tot)+"</td></tr>"});
+        if(String(s)==="8")othList.forEach(function(c){tb+='<td class="rvz-muted">'+fmt((d.oth||{})[c]||0)+"</td>"})});tb+="<td>"+fmt(tot)+"</td></tr>"});
       document.getElementById("rvzTable").innerHTML=tb+"</table>";
     }
     function buyersTrend(){

@@ -94,7 +94,7 @@ for (const [name, html] of [["/terms", terms], ["/privacy", privacy], ["/monitor
 for (const analytics of [false, true]) {
   const csp = sec.contentSecurityPolicy({ analytics });
   ok(/(^|; )font-src 'self'(;|$)/.test(csp), `CSP (analytics ${analytics}): font-src is 'self' only`);
-  ok(/(^|; )style-src 'self' 'unsafe-inline'(;|$)/.test(csp), `CSP (analytics ${analytics}): style-src names no outside host`);
+  ok(/(^|; )style-src 'self'(;|$)/.test(csp), `CSP (analytics ${analytics}): style-src names no outside host and allows no inline style`);
 }
 
 // 3. Page analytics

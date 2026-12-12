@@ -11,6 +11,7 @@
 // off Content-Type as the head is written), so a page added under /api later
 // is covered without anyone remembering this rule.
 import { BEARER_PAGE_PATH } from "./bearer-paths.js";
+import { hashMarkedStyles, withStyleSources } from "./style-hash.js";
 
 const DOCUMENT_HEADERS_SKIP = /^\/(api|v1|mcp)(\/|$)/;
 // Path prefixes a deployment adds to the JSON API class at boot (the referral
@@ -65,6 +66,24 @@ function headIsInert(res, headArgs) {
 // that carries the first-party GA loader (src/ledger-chrome.js gaSnippet,
 // which leaves it off every bearer-link page) gets it in script-src.
 const GA_SCRIPT_HOST = "https://www.googletagmanager.com";
+// The host the analytics tag reports to, as measured: a page served with a
+// measurement id and consent granted loads the tag from GA_SCRIPT_HOST and
+// sends its hits to this one host and no other (scripts/test-csp-violations.js
+// records every host the tag contacts). Named only on an answer that carries
+// the loader; it loads nothing and reports nothing until consent allows it.
+export const GA_CONNECT_HOSTS = Object.freeze(["https://www.google-analytics.com"]);
+// The live view's figures: the home page reads them from the live service.
+export const LIVE_CONNECT_HOST = "https://live.agent402.tools";
+// The origin the pages print (BASE_URL): a page script reads its own API at
+// that address, which is this origin unless the page was opened at another
+// of the server's hostnames. Named when it is an https origin.
+const printedOrigin = () => { try { const u = new URL(process.env.BASE_URL || ""); return u.protocol === "https:" ? [u.origin] : []; } catch { return []; } };
+// The CDN's cookieless page-speed beacon (its web analytics, injected at the
+// edge): the script's one host, and the one host it posts its timings to. The
+// connect host is named on its own so the policy states it whatever else
+// connect-src allows (scripts/test-security-headers.js pins both).
+export const CDN_RUM_SCRIPT_HOST = "https://static.cloudflareinsights.com";
+export const CDN_RUM_CONNECT_HOST = "https://cloudflareinsights.com";
 const GA_LOADER_MARK = "/js/ga-loader.js";
 function bodyCarriesGaLoader(body) {
   if (typeof body === "string") return body.includes(GA_LOADER_MARK);
@@ -115,34 +134,67 @@ export function securityHeaders() {
     if (typeof send === "function") {
       res.send = function (body) {
         // Only the site policy is widened; a route that set its own is left as it is.
-        if (!res.headersSent && res.getHeader("content-security-policy") === contentSecurityPolicy() && bodyCarriesGaLoader(body)) {
-          res.setHeader("Content-Security-Policy", contentSecurityPolicy({ analytics: true }));
+        const rum = cdnBeaconAllowed(req.path);
+        if (!res.headersSent && res.getHeader("content-security-policy") === contentSecurityPolicy({ rum }) && bodyCarriesGaLoader(body)) {
+          res.setHeader("Content-Security-Policy", contentSecurityPolicy({ analytics: true, rum }));
+        }
+        // The stylesheets this server wrote are named by hash in the policy
+        // as the head is written (src/style-hash.js); their mark leaves here.
+        if (!res.headersSent) {
+          const text = Buffer.isBuffer(body) && body.includes(STYLE_MARK_PROBE) ? body.toString("utf8") : body;
+          if (typeof text === "string") {
+            const { html, hashes } = hashMarkedStyles(text);
+            if (hashes.length) {
+              res[STYLE_SOURCES] = hashes;
+              const args = [...arguments];
+              args[0] = Buffer.isBuffer(body) ? Buffer.from(html, "utf8") : html;
+              return send.apply(this, args);
+            }
+          }
         }
         return send.apply(this, arguments);
       };
     }
-    if (isApiPath(req.path)) {
-      const writeHead = res.writeHead;
-      res.writeHead = function (...args) {
+    const api = isApiPath(req.path);
+    const writeHead = res.writeHead;
+    res.writeHead = function (...args) {
+      if (api) {
         if (headIsHtml(res, args)) setDocumentHeaders(res);
         else if (!res.getHeader("content-security-policy") && !headIsInert(res, args)) res.setHeader("Content-Security-Policy", SANDBOX_CSP);
-        return writeHead.apply(this, args);
-      };
-      return next();
-    }
+      }
+      const sources = res[STYLE_SOURCES];
+      if (sources) {
+        res[STYLE_SOURCES] = null;
+        const policy = res.getHeader("content-security-policy");
+        if (typeof policy === "string") res.setHeader("Content-Security-Policy", withStyleSources(policy, sources));
+      }
+      return writeHead.apply(this, args);
+    };
+    if (api) return next();
     setDocumentHeaders(res);
     next();
   };
 }
+// The per-answer list of stylesheet hashes, read once as the head is written.
+const STYLE_SOURCES = Symbol("styleSources");
+const STYLE_MARK_PROBE = "data-own-style=";
 function setDocumentHeaders(res) {
   res.setHeader("X-Frame-Options", "SAMEORIGIN");
   // Disable browser features we never use — defense-in-depth against any future
   // XSS or third-party script accidentally probing for them.
   res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()");
   res.setHeader("X-Permitted-Cross-Domain-Policies", "none");
-  res.setHeader("Content-Security-Policy", contentSecurityPolicy());
+  res.setHeader("Content-Security-Policy", contentSecurityPolicy({ rum: cdnBeaconAllowed(res.req?.path) }));
 }
-export function contentSecurityPolicy({ analytics = false } = {}) {
+// The CDN's page-speed beacon is allowed on every page but a bearer-link page
+// or an operator page (BEARER_PAGE_PATH): the beacon reports the page's URL,
+// and those URLs are credentials, so there the policy names no outside host.
+export function cdnBeaconAllowed(path) {
+  return !BEARER_PAGE_PATH.test(String(path || ""));
+}
+export function contentSecurityPolicy({ analytics = false, rum = true } = {}) {
+  const scripts = ["'self'", ...(rum ? [CDN_RUM_SCRIPT_HOST] : []), ...(analytics ? [GA_SCRIPT_HOST] : [])].join(" ");
+  const connects = ["'self'", ...printedOrigin(), LIVE_CONNECT_HOST, ...(rum ? [CDN_RUM_CONNECT_HOST] : []), ...(analytics ? GA_CONNECT_HOSTS : [])].join(" ");
   return (
     // script-src drops 'unsafe-inline' (2026-08-16): every page-behavior
     // script site-wide now lives in a real file under /js/:file (strict
@@ -159,13 +211,25 @@ export function contentSecurityPolicy({ analytics = false } = {}) {
     // an answer whose body carries the GA loader (see securityHeaders); it
     // serves the Google Analytics tag loaded by assets/js/ga-loader.js when
     // GA_MEASUREMENT_ID is set, and its collection requests ride the
-    // existing connect-src/img-src https:.
+    // img-src https: and the hosts in GA_CONNECT_HOSTS, named in connect-src
+    // only on that answer.
     // form-action: a form submits only to this origin, or to mailto: (the
     // /company contact form opens the visitor's email app). Card checkout is
     // a redirect, never a form post to another origin.
     // scripts/test-csp-form-action.js keeps every form in the tree inside it.
-    "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'self'; connect-src 'self' https:; frame-src 'self' https://live.agent402.tools; object-src 'none'; base-uri 'self'; form-action 'self' mailto:; frame-ancestors 'self'"
-  ).replace("script-src 'self';", analytics ? `script-src 'self' ${GA_SCRIPT_HOST};` : "script-src 'self';");
+    // The CDN's page-speed beacon adds its script host to script-src and its
+    // collection host to connect-src (CDN_RUM_*), nothing wider.
+    // connect-src names the hosts the pages read (2026-12-12): this origin,
+    // the live view's service, the beacon's host and, with the analytics
+    // loader, its report hosts; no other host (scripts/test-csp-violations.js
+    // loads every page and reads each request a page makes to another host).
+    // Inline style is allowed by hash only (2026-12-12): style-src names 'self' here, and
+    // the send above adds the hash of each stylesheet this server wrote into
+    // the answer (src/style-hash.js), so no style attribute and no <style>
+    // element that reached a page some other way is applied. Scripts set
+    // el.style, which a policy never refuses.
+    `default-src 'self'; img-src 'self' data: https:; style-src 'self'; font-src 'self'; script-src ${scripts}; connect-src ${connects}; frame-src 'self' https://live.agent402.tools; object-src 'none'; base-uri 'self'; form-action 'self' mailto:; frame-ancestors 'self'`
+  );
 }
 
 export { DOCUMENT_HEADERS_SKIP, setDocumentHeaders, headIsHtml, headIsInert, SANDBOX_CSP, ALWAYS_HEADERS };

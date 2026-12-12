@@ -166,9 +166,10 @@ ok(/payerBalanceBucket/.test(posthog) && /coarse balance bucket/.test(privacy), 
 
 // CSP: no inline script on pages, except the one sandbox route the page names.
 {
-  const headers = src("src/security-headers.js");
-  const csp = (headers.match(/"default-src[^"]*; (script-src [^;"]*)/) || [])[1] || "";
-  ok(csp && !/unsafe-inline/.test(csp), `the page CSP's script-src allows no inline script (${csp})`);
+  const { contentSecurityPolicy } = await import("../src/security-headers.js");
+  const scriptSrc = (c) => (c.match(/(?:^|; )(script-src [^;]*)/) || [])[1] || "";
+  const csp = [contentSecurityPolicy(), contentSecurityPolicy({ rum: false }), contentSecurityPolicy({ analytics: true })].map(scriptSrc);
+  ok(csp.every((c) => c && !/unsafe-inline|unsafe-eval/.test(c)), `the page CSP's script-src allows no inline script (${csp.join(" | ")})`);
   ok(/sandboxed, network-less frame of the SDK playground/.test(security), "/security names the one route with its own looser CSP");
   ok(/sdk-playground\/sandbox[\s\S]{0,900}default-src 'none'/.test(src("src/server.js")), "control: that route's CSP denies every network fetch");
 }

@@ -102,7 +102,7 @@ try {
       ok(r.paidAccess.includes(CREDITS_URL), `${tag}: server.describe paidAccess names ${CREDITS_URL}`);
       ok(/<code>cardCredits<\/code>/.test(r.x402test), `${tag}: /x402-test describes the cardCredits field`);
       // The page sells on the terms /terms and the checkout state (src/terms.js, src/credits.js).
-      const lede = (r.credits.match(/<p class="lede">([^<]*)<\/p>/) || [])[1] || "";
+      const lede = (r.credits.match(/<p class="(?:ml-ph-lede )?lede">([^<]*)<\/p>/) || [])[1] || "";
       ok(/^Buy credits once by card or another method the checkout offers and get a key, for business and builder use: /.test(lede), `${tag}: the /credits lede says credits are for business and builder use (${lede.slice(0, 90)})`);
       const meta = (r.credits.match(/<meta name="description" content="([^"]*)"/) || [])[1] || "";
       const want = cap === "50" ? "$2 to $50" : "$2 to $100";

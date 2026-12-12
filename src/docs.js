@@ -270,7 +270,6 @@ export const DOCS_LAYOUT_CSS = `
   .ml-docs-layout { display:block; }
   .ml-docs-side { display:none; }
   .ml-docs-main { min-width:0; }
-  .ml-docs-main h1 {font-family:var(--font-display);font-weight:400;letter-spacing:-.01em; font-size:var(--fs-4xl);line-height:1;margin:0 0 18px;text-wrap:balance; }
   .ml-docs-main h2 { font-size:var(--fs-lg);margin-top:36px;color:var(--accent);font-weight:700; }
   .ml-docs-main h3 { font-size:var(--fs-lg);margin-top:26px;font-weight:600; }
   .ml-docs-main p, .ml-docs-main li { color:var(--ink);font-size:var(--fs-prose);line-height:1.7; }
@@ -280,7 +279,8 @@ export const DOCS_LAYOUT_CSS = `
   /* A wide table scrolls inside its own wrapper; its code names keep whole words. */
   .ml-docs-tw { overflow-x:auto;margin:18px 0; }
   .ml-docs-related { text-wrap:balance; }
-  @media (max-width:640px){ .ml-docs-main h1 {font-family:var(--font-body);font-weight:800;letter-spacing:-.02em; font-size:var(--fs-2xl); line-height:1.05; } }
+  /* A docs h1 is the shell's .ml-h1-display; beside the phone's docs toggle it carries a page name, so it steps to --fs-2xl there. */
+  @media (max-width:640px){ .ml-docs-main h1 { font-size:var(--fs-2xl); } }
   .ml-docs-main table { border-collapse:collapse;width:100%;margin:0;font-size:var(--fs-base); }
   .ml-docs-main th, .ml-docs-main td { border:1px solid var(--hairline);padding:8px 12px;text-align:left;vertical-align:top; }
   /* A row's first cell (its name or label) is never squeezed under a short phrase, and a name there stays whole. */
@@ -371,6 +371,8 @@ function shell(baseUrl, title, description, path, body, currentSlug) {
 const REPO_PATH_TEXT = new RegExp(`(<a [^>]*href="(https://github\\.com/${REPO_SLUG.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[^"]*)"[^>]*>)\\2</a>`, "gi");
 function renderMarkdown(md) {
   return wrapCodeBlocks(marked.parse(transformWikilinks(md)).replace(REPO_PATH_TEXT, "$1the repository</a>"))
+    // A page's h1 is the shell's display h1 (DESIGN.md "One h1 scale").
+    .replace(/<h1(?=[\s>])(?![^>]*\sclass=)/g, '<h1 class="ml-h1-display"')
     .replace(/<table>/g, '<div class="ml-docs-tw"><table>')
     .replace(/<\/table>/g, "</table></div>")
     // A row of related-page links wraps balanced, so it never ends on one stray link.
@@ -483,7 +485,7 @@ export function docsApi(baseUrl, catalog, categories = {}) {
     return `<tr><td style="min-width:8em;">${name} <code>${esc(cat)}</code></td><td class="ml-docs-api-n">${byCat.get(cat)}</td></tr>`;
   }).join("");
 
-  const body = `<h1>API Reference</h1>
+  const body = `<h1 class="ml-h1-display">API Reference</h1>
 <p class="muted">The catalog is served live as machine-readable references; this page points to each one. Call any tool over HTTP, the hosted MCP connector (<code>/mcp</code>) or the <code>agent402-mcp</code> npm server (both on <a href="/docs/MCP-Connector">MCP connector</a>).</p>
 <ul class="ml-docs-reflist">${refRows}</ul>
 <h2>Categories</h2>

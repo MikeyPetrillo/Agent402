@@ -2099,7 +2099,8 @@ x402 settlement on a block explorer.
 | Chain id | 4663 (CAIP-2: \`eip155:4663\`) |
 | RPC | \`https://rpc.mainnet.chain.robinhood.com\` |
 | Explorer | \`https://robinhoodchain.blockscout.com\` |
-| Stablecoin | USDG (Global Dollar) - \`0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168\`, 6 decimals |
+| Stablecoin | USDG (Global Dollar), 6 decimals |
+| Token contract | \`0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168\` |
 | EIP-712 domain | name \`"Global Dollar"\`, version \`"1"\` |
 
 ## How a payment works (same x402, different stablecoin)
@@ -3658,13 +3659,11 @@ A failed x402 call is not charged (a payment that lands late is repaid after on-
 const GUIDE_INDEX_CSS = `
 .gi-wrap{max-width:1180px;margin:0 auto;padding:56px 30px;}
 .gi-eyebrow{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:10px;}
-.gi-wrap h1{font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.96;margin:0 0 40px;}
 .gi-list{display:flex;flex-direction:column;gap:20px;}
 .gi-card{display:block;background:var(--card);border:1px solid var(--hairline);padding:24px 26px;text-decoration:none;transition:border-color var(--dur-fast);border-radius:var(--radius);}
 .gi-card:hover{border-color:var(--accent);}
 .gi-card h2{font-family:var(--font-body);font-weight:700;font-size:var(--fs-lg);line-height:1.15;letter-spacing:-.02em;margin:0 0 8px;color:var(--ink);}
 .gi-card p{font-size:var(--fs-base);line-height:1.55;color:var(--muted);margin:0;}
-@media(max-width:600px){.gi-wrap h1{font-family:var(--font-body);font-weight:800;letter-spacing:-.02em;font-size:var(--fs-3xl);}}
 `;
 
 const GUIDE_PAGE_CSS = `
@@ -3718,7 +3717,7 @@ export function guidesIndex(baseUrl) {
   ${crumbs.nav}
   <section>
   <div class="gi-eyebrow">$ GET /guides</div>
-  <h1>Guides</h1>
+  <h1 class="ml-h1-display">Guides</h1>
   </section>
   <section>
   <div class="gi-list">

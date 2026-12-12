@@ -253,7 +253,7 @@ export function scorecardPage(baseUrl, body) {
 <header style="border-bottom:1px solid var(--hairline);">
   <div style="max-width:1180px;margin:0 auto;padding:52px 30px 44px;">
     ${crumbs.nav}
-    <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-4xl);line-height:.98;margin:0 0 20px;color:var(--ink);max-width:900px;text-wrap:balance;">Who pays, month by month.</h1>
+    <h1 class="ml-h1-display" style="max-width:900px;">Who pays, month by month.</h1>
     <p class="ml-measure" style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:0;">Outside paying wallets per UTC month, how many came back, and what they settled, read from our sales ledger. Our own wallets, canary and test traffic are left out. Counts of 1 or 2 read &lt;3. Machine-readable: <a href="/api/scorecard" style="color:var(--ink);">/api/scorecard</a>.</p>
   </div>
 </header>

@@ -79,7 +79,7 @@ promoSwitch(false);
   const { creditsCryptoOn, creditsPayPhrase } = await import("../src/credits-sales.js");
   const { consentPage } = await import("../src/mcp-oauth-page.js");
   const { skillMd } = await import("../src/skill-md.js");
-  const ledeOf = (h) => (h.match(/<p class="lede">([^<]*)<\/p>/) || [])[1] || "";
+  const ledeOf = (h) => (h.match(/<p class="(?:ml-ph-lede )?lede">([^<]*)<\/p>/) || [])[1] || "";
   const metaOf = (h) => (h.match(/<meta name="description" content="([^"]*)"/) || [])[1] || "";
   const consent = () => consentPage(B, { step: "email", client: { name: "App" }, rid: "r", csrf: "c", salesOn: true, packs: [{ id: PACK, usd: CENTS / 100 }] }) + consentPage(B, { step: "approve", client: { name: "App" }, rid: "r", csrf: "c", email: "a@x.com", salesOn: true, packs: [{ id: PACK, usd: CENTS / 100 }] });
   delete process.env.CREDITS_CRYPTO;

@@ -54,13 +54,20 @@ export const PAGE_HEAD_CSS = `
   @media (max-width:600px){.page-head h1{font-size:var(--fs-2xl)}}
 `;
 export const REPORTS_CSS = `
-  .wrap{max-width:940px;margin:0 auto;padding:0 26px}
+  .wrap{max-width:940px;margin:0 auto;padding:0 var(--gutter)}
+  /* Classes the page scripts write (assets/js/credits-thanks.js, monitor-thanks.js,
+     report-view.js): the page policy applies no style attribute. */
+  .status-left{text-align:left}.status-h1-near{margin-top:var(--sp-3)}.status-act{margin-top:var(--sp-4)}
+  .mono{font-family:var(--font-mono)}.mono-wrap{overflow-wrap:anywhere}.break-all{word-break:break-all}.receipt-code{font-size:var(--fs-xs)}
+  .key-box{background:var(--panel);color:var(--on-panel);padding:var(--sp-3) var(--sp-4);border-radius:var(--radius);font-family:var(--font-mono);font-size:var(--fs-sm);overflow:auto;margin:var(--sp-4) 0;user-select:all}
+  .sample-buy{display:flex;gap:var(--sp-2);flex-wrap:wrap;align-items:center;margin:var(--sp-3) 0 var(--sp-5)}.sample-input{flex:1 1 240px}.sample-err{color:var(--muted);font-size:var(--fs-sm)}
+  .rpt-img-prev{max-width:100%;height:auto;border:1px solid var(--hairline)}
   @media screen{#app[data-api]{min-height:100vh}}
   .eyebrow{font-family:var(--font-mono);font-size:var(--fs-xs);font-weight:500;letter-spacing:.16em;text-transform:uppercase;color:var(--faint)}
   .eyebrow-tags{display:flex;flex-wrap:wrap;row-gap:4px}.eyebrow-tags>span{white-space:nowrap}${sepRowCss(".eyebrow-tags", 10, { balance: true })}
   .samples-list{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:8px 28px;font-size:var(--fs-md);line-height:1.45}
   .samples-list a{color:var(--ink);text-decoration:none;overflow-wrap:anywhere}.samples-list a:hover{color:var(--accent)}.samples-list b{font-weight:600}
-  .hero{padding:64px 0 20px}.hero h1{font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-4xl);line-height:1.02;margin:14px 0 0;color:var(--ink);text-wrap:balance}.hero h1 em{font-style:normal;color:var(--faint)}
+  .hero{padding:64px 0 20px}.hero h1 em{font-style:normal;color:var(--faint)}
   .lede{font-size:var(--fs-lg);line-height:1.5;color:var(--muted);max-width:76ch;margin:16px 0 0;font-weight:300}.lede b{color:var(--ink);font-weight:500}
   .products{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:18px;margin-top:8px}
   /* Cards are a flex column so the buy button sits on one baseline across a
@@ -104,6 +111,8 @@ export const REPORTS_CSS = `
   .status{background:var(--card);border:1px solid var(--hairline);border-radius:var(--radius);padding:44px 34px;text-align:center;margin-top:24px}
   .status h1{font-weight:800;font-size:var(--fs-xl);letter-spacing:-.02em;margin:0 0 10px;color:var(--ink)}.status h2{font-weight:700;font-size:var(--fs-xl);letter-spacing:-.02em;margin:0 0 10px;color:var(--ink)}.status p{color:var(--muted);max-width:460px;margin:0 auto 8px;line-height:1.55}
   .report-actions{display:flex;gap:10px;align-items:center;margin:22px 0 4px;flex-wrap:wrap}
+  /* Below a wide screen the actions fill their rows, so a row of one is a full-width action, never one left stranded. */
+  @media (max-width:900px){.report-actions>*{flex:1 1 auto;justify-content:center}}
   .dl-csv>span{white-space:nowrap}
   @media (max-width:600px){.report h1{font-size:var(--fs-2xl)}.dl-csv{display:inline-flex;flex-direction:column;align-items:flex-start;text-align:left}.report{padding:22px 18px}.report ol,.report ul{padding-left:22px}}
   .keep-hint{color:var(--muted);font-size:var(--fs-sm);margin-top:8px;line-height:1.5}
@@ -116,7 +125,11 @@ ${PAGE_HEAD_CSS}
   .rpt-brand .n{font-weight:500;color:var(--ink);font-size:var(--fs-base)}.rpt-brand .s{font-size:var(--fs-2xs);letter-spacing:.16em;text-transform:uppercase;color:var(--faint)}
   .rpt-title{font-weight:500;font-size:var(--fs-3xl);letter-spacing:-.03em;line-height:1.08;margin:0;color:var(--ink);text-wrap:balance}
   .rpt-rest{margin-top:26px;border-top:1px solid var(--hairline)}
-  .rpt-rest>summary{cursor:pointer;padding:14px 0;min-height:44px;font-weight:600;color:var(--accent)}
+  /* The disclosure mark sits in the summary's own padding, so the label's two words per line
+     balance in the width it really has (a list-item marker takes room the box does not show). */
+  .rpt-rest>summary{cursor:pointer;padding:var(--sp-3) 0 var(--sp-3) 1.25em;min-height:44px;font-weight:600;color:var(--accent);list-style:none;position:relative}
+  .rpt-rest>summary::-webkit-details-marker{display:none}
+  .rpt-rest>summary::before{content:"\\25B8";position:absolute;left:0;transition:transform var(--dur-fast) ease}.rpt-rest[open]>summary::before{transform:rotate(90deg)}
   .cite-run{white-space:nowrap}
   @media (max-width:600px){.cite-run{white-space:normal}.cite-gap::after{content:"\\200b"}}
   .report .rpt-note{font-size:var(--fs-sm);line-height:1.5;color:var(--muted);margin:12px 0 0;max-width:76ch}.report .rpt-note+.rpt-note{margin-top:4px}
@@ -179,7 +192,7 @@ export function humanReportsPage(baseUrl) {
   </div>
   <section class="hero">
     <div class="eyebrow eyebrow-tags"><span>one price per report</span></div>
-    <h1>Cited reports</h1>
+    <h1 class="ml-h1-display">Cited reports</h1>
     <p class="lede">Research, company due diligence, 13F breakdowns and domain audits from live data, cited to their sources, in ${REPORT_TURNAROUND}. <b>Pay once by card, nothing recurring.</b></p>
     <div class="trust"><span><span class="dot"></span> Auto-refunded if a report fails</span><span><span class="dot"></span> Secure card checkout</span><span><span class="dot"></span> PDF and data tables</span></div>
     <p class="note" id="model-note" style="margin-top:12px;max-width:76ch;">${esc(REPORT_MODEL_NOTE)}</p>

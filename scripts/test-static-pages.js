@@ -597,15 +597,17 @@ const MOVED = { "/use-cases": "/docs#examples", "/badges": "/docs#badges", "/com
 // swaps; the script's states use h2, so the page never holds two h1s. The
 // error pages (the catch-all 404, a section's 404) carry the trail too.
 {
-  const trailOf = (html) => { const m = /<nav class="ml-crumb ml-crumb-nav" aria-label="Breadcrumb">([\s\S]*?)<\/nav>/.exec(html); return m ? m[1] : null; };
+  const trailOf = (html) => { const m = /<nav class="(?:ml-ph-trail )?ml-crumb ml-crumb-nav" aria-label="Breadcrumb">([\s\S]*?)<\/nav>/.exec(html); return m ? m[1] : null; };
   for (const [p, parent, h1] of [["/credits/thanks?session=cs_test_x", "/credits", "Your credits key"], ["/monitors/thanks?session=cs_test_x", "/monitors", "Your monitor subscription"]]) {
     const res = await fetch(`${BASE}${p}`);
     const html = await res.text();
     const trail = trailOf(html);
     ok(res.status === 200 && trail && trail.includes('href="/"') && trail.includes(`href="${parent}"`), `${p}: a breadcrumb through ${parent}`);
     const h1s = html.match(/<h1[\s>]/g) || [];
-    const at = html.indexOf(`<header class="page-head"><h1>${h1}</h1></header>`);
-    ok(h1s.length === 1 && at > html.indexOf('class="ml-crumb ml-crumb-nav"') && at < html.indexOf('id="app"'), `${p}: one h1 in the page head, after the trail and before the swapped box (${h1s.length} h1)`);
+    // The shell's page head pass (markPageHead) may mark the head and its h1.
+    const headAt = /<header class="(?:ml-ph-in ml-ph-col0 )?page-head"><h1(?: class="ml-ph-h1")?>([^<]*)<\/h1><\/header>/.exec(html);
+    const at = headAt && headAt[1] === h1 ? headAt.index : -1;
+    ok(h1s.length === 1 && at > html.indexOf('ml-crumb ml-crumb-nav"') && html.indexOf('ml-crumb ml-crumb-nav"') > 0 && at < html.indexOf('id="app"'), `${p}: one h1 in the page head, after the trail and before the swapped box (${h1s.length} h1)`);
   }
   for (const f of ["assets/js/credits-thanks.js", "assets/js/monitor-thanks.js"]) {
     const src = (await import("node:fs")).readFileSync(join(ROOT, f), "utf8");

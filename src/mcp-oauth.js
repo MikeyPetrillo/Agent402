@@ -603,7 +603,7 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
     // checkout and the app's own return address.
     const pageHeaders = (res, returnOrigin = null) => {
       noStore(res).set("X-Frame-Options", "DENY").set("Referrer-Policy", "no-referrer");
-      res.set("Content-Security-Policy", `default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self' https://checkout.stripe.com${returnOrigin ? ` ${returnOrigin}` : ""}; frame-ancestors 'none'`);
+      res.set("Content-Security-Policy", `default-src 'self'; img-src 'self' data:; style-src 'self'; font-src 'self'; script-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self' https://checkout.stripe.com${returnOrigin ? ` ${returnOrigin}` : ""}; frame-ancestors 'none'`);
       return res;
     };
     const cookieOut = (v, maxAgeS) => `${CONSENT_COOKIE}=${v}; Path=/oauth; HttpOnly; SameSite=Lax; Max-Age=${maxAgeS}${secure ? "; Secure" : ""}`;

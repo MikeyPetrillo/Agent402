@@ -45,7 +45,7 @@ ok(FREE_TOOL_PAGES.every((p) => !(p.query || []).some((k) => ["token", "json"].i
 // --- each page --------------------------------------------------------------
 for (const p of freeToolPagesFor(CATALOG)) {
   const html = freeToolPage(BASE, CATALOG, p.path);
-  ok(typeof html === "string" && html.includes(`<h1 class="ft-h1">${p.h1.replace(/&/g, "&amp;")}</h1>`), `${p.path}: its h1`);
+  ok(typeof html === "string" && new RegExp(`<h1 class="(?:[a-z0-9-]+ )*ft-h1(?: [a-z0-9-]+)*">${p.h1.replace(/&/g, "&amp;").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}</h1>`).test(html), `${p.path}: its h1`);
   ok(html.includes(`href="/tools/${p.slug}"`), `${p.path}: links the tool's page (the API)`);
   ok(styleAttrs(html) === 0, `${p.path}: no style attribute anywhere in the page, chrome included (${styleAttrs(html)})`);
   ok(!/\$\d/.test(stripElements(html, ["script"], "")), `${p.path}: no price`);

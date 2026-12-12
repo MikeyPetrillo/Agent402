@@ -5,6 +5,7 @@ import "./tls-distrust-boot.js"; // refuse TLS chains through a distrusted inter
 import { SERVER_VERSION } from "./server-version.js";
 import { mtaStsPolicy } from "./mta-sts.js";
 import { securityHeaders, answerClientError, addApiHeaderPrefix } from "./security-headers.js";
+import { STYLE_OPEN } from "./style-hash.js";
 import { lastModifiedMiddleware } from "./last-modified.js";
 import { operatorRoutesOf } from "./operator-routes.js";
 import { createLargeBodyGate, largeBodyInflightMaxBytes, httpRequestTimeoutMs, unlessBodyUnread, UNPAID_LIMITS as LARGE_BODY_UNPAID_LIMITS } from "./large-body-gate.js";
@@ -10083,7 +10084,7 @@ app.get("/sdk-playground/sandbox", (req, res) => {
   res.type("text/html").send(buf);
 });
 
-const BRAND_FONT_STYLE = `<style>
+const BRAND_FONT_STYLE = `${STYLE_OPEN}
 @font-face{font-family:'Geist Mono';font-weight:400;src:url(data:font/woff2;base64,${fontB64("geist-mono-400-latin.woff2")}) format('woff2')}
 @font-face{font-family:'Geist Mono';font-weight:700;src:url(data:font/woff2;base64,${fontB64("geist-mono-700-latin.woff2")}) format('woff2')}
 @font-face{font-family:'Geist';font-weight:500;src:url(data:font/woff2;base64,${fontB64("geist-500-latin.woff2")}) format('woff2')}

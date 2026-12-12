@@ -3239,7 +3239,11 @@ jobs:
           # every tool (production keeps the default 20/min, 120/hr).
           # Failed upstream requests are logged for the live public-data check
           # (upstream-failure-log-preload.js, scripts/live-public-data-check.js).
-          AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
+          # The run's own operator token: the CSP check loads the operator pages with it.
+          token=$(openssl rand -hex 24)
+          echo "::add-mask::$token"
+          echo "SWEEP_OPERATOR_TOKEN=$token" >> "$GITHUB_ENV"
+          AGENT402_OPERATOR_TOKEN="$token" AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node --import ./scripts/lib/upstream-failure-log-preload.js src/server.js > "$RUNNER_TEMP/sweep-server.log" 2>&1 &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
       - name: Exercise tools against live sites
@@ -3365,8 +3369,8 @@ jobs:
       - name: Browser tools' published examples load this server's own pages, never production's (real Chromium, refusing proxy)
         run: node scripts/test-own-examples-browser.js
 
-      - name: CSP violations sitewide (real browser, every distinct page template + real interactions on click-gated pages - script-src has no 'unsafe-inline' since 2026-08-16)
-        run: TARGET_URL=http://127.0.0.1:3000 node scripts/test-csp-violations.js
+      - name: CSP violations sitewide (real browser, every sitemap page, private-link and operator pages + real interactions on click-gated pages; no 'unsafe-inline' in script-src or style-src)
+        run: TARGET_URL=http://127.0.0.1:3000 OPERATOR_TOKEN="$SWEEP_OPERATOR_TOKEN" node scripts/test-csp-violations.js
 
       - name: Static asset caching (versioned /js immutable, other /js short; fonts immutable woff2 behind an allowlist)
         run: TARGET_URL=http://127.0.0.1:3000 node scripts/test-static-asset-cache.js
@@ -3422,6 +3426,12 @@ jobs:
       # violation fails; a missing axe-core fails too.
       - name: Accessibility (axe-core, WCAG 2.2 AA, 1440 light + 375 dark; real browser)
         run: TARGET_URL=http://127.0.0.1:3000 node scripts/test-axe.js
+
+      # Page-speed budget: home, /pricing, a tool page and /start read as a phone
+      # (390 px, 4x CPU, slow 4G), LCP and total blocking time under budget, and
+      # nothing render-blocking in the head beyond the theme setter.
+      - name: Page-speed budget (LCP and TBT on a throttled phone; real browser)
+        run: TARGET_URL=http://127.0.0.1:3000 node scripts/test-page-speed-budget.js
 
       # No page sets a short column beside a much taller one at 1440 px (the home
       # start band and /decide hero class); /decide is rendered from its module

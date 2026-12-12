@@ -17,6 +17,7 @@ import { setOgImageVersion } from "../ledger-chrome.js";
 import { socialCardText } from "../ledger-home.js";
 import { ogSectionIds, sectionCardSvg } from "../og-cards.js";
 import { RAILS } from "../rails.js";
+import { hashMarkedStyles } from "../style-hash.js";
 import { MONITOR_PRODUCTS } from "../stripe-subscriptions.js";
 import { rasterizeSvg } from "../tools/render.js";
 
@@ -58,8 +59,10 @@ const cardSvg = (width = 1200, height = 630) => {
 };
 // The card URL's version (set at boot by tool count, above) also carries a
 // short hash of the card itself, so a crawler refetches when its text changes
-// (the card clause follows the sales switches) and not only its count.
-setOgImageVersion(`${Object.keys(CATALOG).length}.${createHash("sha256").update(cardSvg()).digest("hex").slice(0, 8)}`);
+// (the card clause follows the sales switches) and not only its count. It is
+// read over the card as served (its stylesheet mark stripped, src/style-hash.js),
+// so every process names the same version.
+setOgImageVersion(`${Object.keys(CATALOG).length}.${createHash("sha256").update(hashMarkedStyles(cardSvg()).html).digest("hex").slice(0, 8)}`);
 // X (Twitter) profile header, 1500x500 - the platform's own spec. Designed for
 // how X actually crops it: the avatar sits over the BOTTOM-LEFT, the sides are
 // shaved on narrow viewports, and the bottom strip is covered by profile text
