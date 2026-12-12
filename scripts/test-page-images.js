@@ -388,6 +388,10 @@ try {
 {
   for (const h of [{ "cf-mitigated": "challenge" }, { "x-vercel-mitigated": "challenge" }, { "x-amzn-waf-action": "captcha" }]) ok(loadChallenged({ headers: h }) === true, `a navigation with ${JSON.stringify(h)} is a bot check`);
   ok(loadChallenged({ shown: true }) === true, "the page's own check still counts");
+  // The browser read decides by this function on the navigation's headers (its
+  // live path needs a browser, so the wiring is read from the source).
+  const src = (await import("node:fs")).readFileSync(new URL("../src/tools/page-images.js", import.meta.url), "utf8");
+  ok(/challenge = loadChallenged\(\{ shown: challenge, headers: navHeaders \}\);/.test(src) && /navHeaders = r\.headers\(\)/.test(src), "the browser read judges its bot check by loadChallenged on the navigation's own headers");
   ok(loadChallenged({ headers: { server: "cloudflare", "cf-ray": "x" } }) === false && loadChallenged({ headers: { "cf-mitigated": "none" } }) === false && loadChallenged({ headers: null }) === false && loadChallenged() === false, "controls: other headers, other values and no headers are no bot check");
 }
 console.log(`\n${pass} passed, ${fail} failed`);
