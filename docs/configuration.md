@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1305 variables in 127 groups.
+1306 variables in 127 groups.
 
 ## Contents
 
@@ -1812,6 +1812,7 @@ holds it.
 | `BLS_DAILY_MAX` | Lowers the BLS API queries this server makes a UTC day (never raises it past the keyless or keyed limit); the CI sweep server sets it to the per-run cap. |  | `src/tools/us-macro-series.js` |
 | `BNB_PAYMENT_TOKENS` | The dollar token offered on BNB Chain: u or usd1 (no default); read the issuer's terms first. |  | `src/bnb-rail.js`, `src/changelog.js` |
 | `BNB_RAIL` | on offers x402 exact payments on BNB Chain (eip155:56), once the facilitator that settles it lists the chain; any other value is off. |  | `src/bnb-rail.js`, `src/payments.js` |
+| `BOARD_SLOT_HOURS_TEST` | Test suites only: the UTC hours the seller boards rebuild at, so a suite can keep a slot away from its own run; ignored in production and when malformed. |  | `src/board-refresh-slots.js` |
 | `BRAVE_ANSWERS_API_KEY` | Brave answers API key (a credential, set on the host). |  | `src/tools/search.js` |
 | `BRAVE_API_KEY` | Key for the web search tools (a credential, set on the host). |  | `src/selfcheck.js`, `src/tools/llm-context-kit.js`, `src/tools/search.js` |
 | `BUYER_REFUSAL_WINDOW_MS` | Buyer refusal window, in milliseconds. |  | `src/tool-failure-monitor.js` |
@@ -1886,7 +1887,7 @@ holds it.
 | `NAMED_AUDIO_MODELS` | Comma list of the named speech and transcription model ids to serve beside the default chains, or all (unset: none). Each also needs its cost row, inside the route's margin bound. |  | `src/changelog.js`, `src/speech-additions.js` |
 | `NETWORKS_VERIFY_AGE_MS` | Networks verify age, in milliseconds. |  | `src/crawl-cadence.js` |
 | `NEW_CATALOG_QUOTE_BURST` | New catalog quote burst. | `60` | `src/x402-index.js` |
-| `NODE_ENV` | Runtime mode; production turns on production-only behavior such as the index crawlers and the tweet queue. |  | `src/lightning-config.js`, `src/mcp-loopback.js`, `src/model-catalog.js` and 15 more |
+| `NODE_ENV` | Runtime mode; production turns on production-only behavior such as the index crawlers and the tweet queue. |  | `src/board-refresh-slots.js`, `src/lightning-config.js`, `src/mcp-loopback.js` and 16 more |
 | `NVD_API_KEY` | Nvd API key (a credential, set on the host). |  | `src/tools/cve-kit.js` |
 | `OFFICE_QUEUE_MAX` | Office queue maximum. |  | `src/tools/office-pool.js` |
 | `OFFICE_WORKERS_MAX` | Office workers maximum. |  | `src/tools/office-pool.js` |

@@ -257,6 +257,7 @@
     "BING_SITE_URL": "Bing site URL.",
     "BING_WEBMASTER_API_KEY": "Bing webmaster API key (a credential, set on the host).",
     "BLOCKING_DOMAINS": "on records the registrable domain and reason of each page a catalog tool's final answer marks blocked and serves GET /api/blocking-domains; unset, nothing is recorded and the route is not registered.",
+    "BOARD_SLOT_HOURS_TEST": "Test suites only: the UTC hours the seller boards rebuild at, so a suite can keep a slot away from its own run; ignored in production and when malformed.",
     "BLOCKING_DOMAINS_FILE": "File holding the blocking-domains record without a state database (default blocking-domains.json under the data root).",
     "BLOCKING_DOMAINS_MAX_ENTRIES": "Blocking-domains entries held at most, 100 to 20000 (default 5000); past it the entries seen longest ago are evicted, unpublished first.",
     "BLOCKING_DOMAINS_MIN_CALLERS": "Separate callers that must meet the same block before a domain is published, 2 to 20 (default 3).",
