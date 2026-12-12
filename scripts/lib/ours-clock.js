@@ -14,7 +14,7 @@
 // job timed on this clock, so a runner several times slower gets a bound
 // several times wider while a hold that is a multiple of the work still fails.
 import { readFileSync } from "node:fs";
-import { PerformanceObserver, constants } from "node:perf_hooks";
+import { PerformanceObserver } from "node:perf_hooks";
 
 export const threadCpuMs = () => { const u = process.threadCpuUsage(); return (u.user + u.system) / 1000; };
 const SCHEDSTAT = (() => { const p = `/proc/self/task/${process.pid}/schedstat`; try { return /^\d+ \d+ \d+/.test(readFileSync(p, "utf8")) ? p : null; } catch { return null; } })();
@@ -83,25 +83,12 @@ export function timeOurs(fn) {
 // processes beside this one read a 576 ms pause on a turn whose own work was
 // a few tens of ms). A pause's wall length is subtracted, never more than the
 // gap's reading; the pauses themselves are the caller's to report.
-//
-// With `markingApart` as well, a gap inside a full collection's marking
-// window is listed apart (`markingGaps`) and left out of `worstLessCollector`
-// (read then over our own gaps only, `worstOutsideMarking` the same figure).
-// While a full collection marks (from its first incremental gc entry to the
-// major pause that ends it), V8 runs marking steps on this thread inside
-// whatever turn allocates, and no gc entry reports them: a 187 ms gap read
-// here with 35 ms of reported pauses had 94% of its profile samples in the
-// collector. The rule is the crawl heap suite's
-// (scripts/test-crawl-cycle-heap-turns.js). `readings` and `readingsInMarking`
-// count every reading, so a caller can fail when the windows covered all of
-// them and the bound read nothing.
-export function gapMeter(everyMs = 2, { lessCollector = false, markingApart = false } = {}) {
+export function gapMeter(everyMs = 2, { lessCollector = false } = {}) {
   let worst = 0, worstWall = 0, last = performance.now(), lastOurs = oursMs();
   const long = []; // [start, end, reading] of each gap of LONG_GAP_MS or more
-  const pauses = []; // [start, end, kind] of each collector entry
-  const all = markingApart ? [] : null; // [start, end] of every reading
+  const pauses = []; // [start, end] of each collector pause
   const LONG_GAP_MS = 5;
-  const observer = lessCollector ? new PerformanceObserver((list) => { for (const e of list.getEntries()) pauses.push([e.startTime, e.startTime + e.duration, e.detail?.kind]); }) : null;
+  const observer = lessCollector ? new PerformanceObserver((list) => { for (const e of list.getEntries()) pauses.push([e.startTime, e.startTime + e.duration]); }) : null;
   observer?.observe({ entryTypes: ["gc"] });
   const iv = setInterval(() => {
     const now = performance.now(), c = oursMs();
@@ -109,39 +96,22 @@ export function gapMeter(everyMs = 2, { lessCollector = false, markingApart = fa
     const reading = Math.min(now - last, c - lastOurs);
     worst = Math.max(worst, reading);
     if (lessCollector && reading >= LONG_GAP_MS) long.push([last, now, reading]);
-    all?.push(last, now);
     last = now; lastOurs = c;
   }, everyMs);
   return {
     stop() {
       clearInterval(iv);
       if (!observer) return { worst, worstWall };
-      for (const e of observer.takeRecords()) pauses.push([e.startTime, e.startTime + e.duration, e.detail?.kind]);
+      for (const e of observer.takeRecords()) pauses.push([e.startTime, e.startTime + e.duration]);
       observer.disconnect();
-      const marking = []; // [from, to] of each full collection's marking
-      if (markingApart) {
-        let open = null;
-        for (const [p, q, kind] of [...pauses].sort((x, y) => x[0] - y[0])) {
-          if (kind === constants.NODE_PERFORMANCE_GC_INCREMENTAL) { if (open === null) open = p; }
-          else if (kind === constants.NODE_PERFORMANCE_GC_MAJOR) { marking.push([open ?? p, q]); open = null; }
-        }
-        if (open !== null) marking.push([open, Infinity]); // still marking when the meter stopped
-      }
-      const inMarking = (a, b) => marking.some(([from, to]) => b >= from && a <= to);
       let worstLessCollector = 0, collectorInWorst = 0;
-      const markingGaps = [];
       for (const [a, b, reading] of long) {
         let inGap = 0;
         for (const [p, q] of pauses) if (q > a && p < b) inGap += Math.min(b, q) - Math.max(a, p);
         const own = Math.max(0, reading - inGap);
-        if (markingApart && inMarking(a, b)) { markingGaps.push({ ms: reading, collector: inGap }); continue; }
         if (own > worstLessCollector) { worstLessCollector = own; collectorInWorst = inGap; }
       }
-      if (!markingApart) return { worst, worstWall, worstLessCollector, collectorInWorst };
-      let readingsInMarking = 0;
-      for (let i = 0; i < all.length; i += 2) if (inMarking(all[i], all[i + 1])) readingsInMarking++;
-      markingGaps.sort((x, y) => y.ms - x.ms);
-      return { worst, worstWall, worstLessCollector, collectorInWorst, worstOutsideMarking: worstLessCollector, markingGaps, markingWindows: marking.length, readings: all.length / 2, readingsInMarking };
+      return { worst, worstWall, worstLessCollector, collectorInWorst };
     },
   };
 }
