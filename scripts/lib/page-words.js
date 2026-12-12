@@ -222,15 +222,19 @@ export function toolProseWordList(html) {
 
 /** The tool's own paragraph under Details: its pageSummary, or its catalog
  *  description, less the sentence the page leads with. */
-const ABOUT = /<p class="tp-sub tp-about">[\s\S]*?<\/p\s*>/i;
+// The shell adds classes of its own to a page's head (markPageHead: ml-ph-*),
+// so the column and its Details paragraph are found by class, in any order.
+const ABOUT = /<p class="[^"]*\btp-about\b[^"]*">[\s\S]*?<\/p\s*>/i;
+const TOOL_COLUMN = /<div class="[^"]*\btp-wrap\b[^"]*">/i;
 
 /** { lead, body, about } prose word counts of a served tool page: `body` is
  *  the template's prose below the lead, `about` the tool's own description
  *  paragraph, counted apart (lead + body + about is every prose word). */
 export function toolPageWords(html) {
   const src = String(html ?? "");
-  const start = src.indexOf('<div class="tp-wrap">');
-  if (start < 0) return null;
+  const open = TOOL_COLUMN.exec(src);
+  if (!open) return null;
+  const start = open.index;
   const foot = src.indexOf("<footer", start);
   const col = src.slice(start, foot < 0 ? src.length : foot);
   const h2 = col.search(/<h2\b/);
