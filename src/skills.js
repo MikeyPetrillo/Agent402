@@ -3373,7 +3373,7 @@ ${packTool ? `
     <span class="sk-buy-unit">${e(packPriceUnit(pack))} &middot; one payment for the whole workflow</span>
   </div>
   <div class="sk-buy-route">${e(packTool.route)}</div>
-  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);margin:8px 0 0;"><a href="/tools/skill-${e(pack.slug)}" class="ml-tap" style="color:var(--muted);">Sample output + API docs &rarr;</a> &middot; <a href="/skills/${e(pack.slug)}/fixture" class="ml-tap" style="color:var(--muted);">Fixture: example input and answer shape &rarr;</a></div>
+  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);margin:8px 0 0;display:flex;flex-wrap:wrap;column-gap:16px;"><a href="/tools/skill-${e(pack.slug)}" class="ml-tap" style="color:var(--muted);">Sample output + API docs &rarr;</a><a href="/skills/${e(pack.slug)}/fixture" class="ml-tap" style="color:var(--muted);">Answer fixture &rarr;</a></div>
   <p class="sk-buy-note">${pack.toolSlugs.length} tools run server-side in one request: one payment, one response, and a partial-success envelope if a step fails. ${isComputePayable(packTool) ? `Free with proof-of-work (no wallet), or ${e(packTool.price)} in USDC over x402${mpp ? " or MPP" : ""}.` : `Paid in USDC over x402${mpp ? " or MPP" : ""}; this pack has no proof-of-work tier.`}${copy.chargeNote ? ` ${e(copy.chargeNote)}` : ""}</p>
 </div>` : ""}
 

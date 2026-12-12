@@ -13,6 +13,7 @@
 //
 //   node scripts/test-skill-fixtures.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { stripScripts } from "./lib/html-text.js";
 import { SKILL_PACKS, skillPackFixture, skillPackFixturePage, skillPackPage } from "../src/skills.js";
 import { buildSkillTools } from "../src/tools/skill-runner.js";
 
@@ -47,7 +48,7 @@ ok(checked >= SKILL_PACKS.length - 1, `every pack's fixture input, steps and ste
 const one = SKILL_PACKS.find((p) => packDefs.some((d) => d.slug === `skill-${p.slug}`));
 const page = skillPackFixturePage("https://example.test", one.slug, catalog);
 ok(typeof page === "string" && page.includes("It is not a live run"), "the fixture page says it is not a live run");
-ok(!page.includes("$0.001") && !/\$\d/.test(page.replace(/<script[\s\S]*?<\/script>/g, "").replace(/<style[\s\S]*?<\/style>/g, "")), "the fixture page quotes no price");
+ok(!page.includes("$0.001") && !/\$\d/.test(stripScripts(page)), "the fixture page quotes no price");
 ok(page.includes(`/api/skill-packs/${one.slug}/fixture`), "the fixture page links its JSON");
 ok(skillPackPage("https://example.test", one.slug, catalog).includes(`/skills/${one.slug}/fixture`), "the pack page links its fixture");
 ok(skillPackFixture("https://example.test", "no-such-pack", catalog) === null && skillPackFixturePage("https://example.test", "no-such-pack", catalog) === null, "an unknown pack has no fixture");

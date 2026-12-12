@@ -25,7 +25,7 @@ const ok = (cond, msg) => { if (!cond) fail(msg); pass++; };
 const PAYMENT_PACKAGES = ["viem", "ox", "mppx", "@x402/core", "@x402/evm", "@x402/fetch", "@x402/svm", "@solana/kit"];
 const packageOf = (spec) => (spec.startsWith("@") ? spec.split("/").slice(0, 2).join("/") : spec.split("/")[0]);
 
-const STATIC = /^[ \t]*(?:import|export)\b(?:[^;"'`]|\n)*?\bfrom\s*["']([^"']+)["']|^[ \t]*import\s*["']([^"']+)["']/gm;
+const STATIC = /^[ \t]*(?:import|export)\b[^;"'`]*?\bfrom\s*["']([^"']+)["']|^[ \t]*import\s*["']([^"']+)["']/gm;
 const DYNAMIC = /\bimport\(\s*["']([^"']+)["']\s*\)/g;
 const specsOf = (re, src) => [...src.matchAll(re)].map((m) => m[1] || m[2]);
 

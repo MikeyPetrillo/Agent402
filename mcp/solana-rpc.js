@@ -9,7 +9,7 @@
 //                            it is never printed.
 //
 // Without that variable, a payment on Solana mainnet in a mint the relay
-// lists is built from the Agent402 relay (`<AGENT402_URL>/api/solana-rpc`): it
+// lists is built from the Agent402 relay (`<AGENT402_URL>/api/solana-relay`): it
 // answers only the two reads a build makes (the mint and a recent blockhash),
 // from cache, so it is not refused for pace. Any other payment, and any build
 // the relay cannot answer (it is off and answers 404, or it refuses a read),
@@ -31,7 +31,7 @@
 
 export const SOLANA_RPC_VAR = "AGENT402_SOLANA_RPC_URL";
 export const SOLANA_RELAY_VAR = "AGENT402_SOLANA_RELAY";
-export const RELAY_PATH = "/api/solana-rpc";
+export const RELAY_PATH = "/api/solana-relay";
 // How long a relay that could not answer is left alone: longer when it said
 // it is not there (404), shorter for any other failure.
 export const RELAY_COOLDOWN_MS = Object.freeze({ absent: 10 * 60_000, failed: 30_000 });

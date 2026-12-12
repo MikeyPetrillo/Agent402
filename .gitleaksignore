@@ -95,3 +95,11 @@ d702873347ecc610badd431801b7ce202bebc6bb:scripts/test-seller-owner-proof.js:gene
 7be1fe354d7e86dce6532f9f294e1c00da16d18c:scripts/test-seller-owner-proof.js:generic-api-key:30
 89da1875c9eb8ed3d11fa51bd7b04dac2eb992c3:scripts/test-seller-owner-proof.js:generic-api-key:29
 89da1875c9eb8ed3d11fa51bd7b04dac2eb992c3:scripts/test-seller-owner-proof.js:generic-api-key:30
+# scripts/test-form-inbox.js: a refusal-rule fixture string holding only a PEM
+# armor line and four base64 characters, no key material; the file now builds
+# the marker at run time. Reported once per commit that carried the literal.
+5e26df9ad777f53e28dc4484ac6a9a707d0a3301:scripts/test-form-inbox.js:private-key:57
+9c6f2606935ae172c4a5ceba159cc7d9617fab21:scripts/test-form-inbox.js:private-key:57
+dbcc558ef61038fb7738824561e3463b043fec4c:scripts/test-form-inbox.js:private-key:57
+ca34674e6e575e51ce5d72ad8dc691dcefcea2db:scripts/test-form-inbox.js:private-key:57
+74921447147f108e52e70b05cc50d15946251eb6:scripts/test-form-inbox.js:private-key:57

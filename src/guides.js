@@ -3599,6 +3599,7 @@ const GUIDE_PAGE_CSS = `
 .gp-body a:hover{text-decoration:underline;}
 .gp-body code{font-family:var(--font-mono);font-size:var(--fs-sm);background:var(--card);border:1px solid var(--hairline);padding:2px 6px;border-radius:var(--radius);}
 .gp-tw{overflow-x:auto;margin:0 0 16px;}
+.gp-tw th{white-space:nowrap;}
 .gp-back{display:inline-block;margin:24px 0 -4px;padding:4px 0;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);text-decoration:none;font-weight:700;}
 .gp-back:hover{text-decoration:underline;}
 `;

@@ -1,4 +1,4 @@
-// POST /api/solana-rpc: a narrow Solana JSON-RPC relay for building an x402
+// POST /api/solana-relay: a narrow Solana JSON-RPC relay for building an x402
 // payment on Solana, so the stdio package (agent402-mcp) need not read
 // Solana's public RPC, which refuses a steady stream of reads with HTTP 429.
 //
@@ -36,7 +36,7 @@
 import { alchemySolanaRpc } from "./rpc-terms.js";
 import { egressCaller } from "./upstream-call-days.js";
 
-export const SOLANA_RPC_RELAY_PATH = "/api/solana-rpc";
+export const SOLANA_RPC_RELAY_PATH = "/api/solana-relay";
 export const RELAY_BODY_MAX_BYTES = 2048;
 export const RELAY_BATCH_MAX = 2;
 export const BLOCKHASH_TTL_MS = 2_000;
