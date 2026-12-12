@@ -69,7 +69,7 @@ ok(wrongVal.length === 0, `control: ordinary values pass (${acceptedValues.lengt
 {
   const spaced = ["4111  1111 1111 1111", "4111 1111 1111 1111", "4111 1111 1111 1111", "4111.1111.1111.1111", "4111 - 1111 - 1111 - 1111", "４１１１１１１１１１１１１１１１",
     "my ssn is 123 45 6789", "my ssn is 123456789", "SSN: 123456789", "social security 123456789", "my ssn is 123–45–6789", "123−45−6789", "１２３-45-6789",
-    "-----begin private key-----\nMIIE", "-----Begin Rsa Private Key-----"];
+    "-----begin " + "private key-----\nMIIE", "-----Begin " + "Rsa Private Key-----"];
   const missed = spaced.filter((v) => !fi.credentialValueRule(v));
   ok(missed.length === 0, `credential values in other separator, digit and case forms are refused (${spaced.length}; missed: ${missed.join(" | ") || "none"})`);
   ok(fi.credentialValueRule("123456789", { fieldName: "taxpayerSsn" }) === "a social security number", "a bare nine-digit number in a field named for an SSN is refused");

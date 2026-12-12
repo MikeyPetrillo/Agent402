@@ -174,11 +174,9 @@ regexes = [
   '''tempo-api-key-SECRET-123''',
   # 2026-12-12 batch 2.28.2 test fixtures with no live counterpart: a fake RPC
   # key in mcp/test-upto-permit.js and scripts/test-load-run.js (redaction
-  # tests), and the truncated fake PEM header scripts/test-form-inbox.js proves
-  # is refused (no key body follows it).
-  '''SECRETKEY0123456789abcdef''',
-  '''k3y-v4lue-SECRET''',
-  '''-----begin private key-----\\nMIIE"''',
+  # tests). Anchored: only a finding that is exactly the fake value.
+  '''^SECRETKEY0123456789abcdef$''',
+  '''^k3y-v4lue-SECRET$''',
   # scripts/test-mcp-x402-connector.js and scripts/test-gateway-withdraw.js:
   # made-up values in secret-named variables, set so the suites can prove the
   # connector and the withdraw script never print them. Not credentials;
