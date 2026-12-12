@@ -250,7 +250,8 @@ token value, so an unstyled control or a bare `<small>` fails as a literal would
   `--fs-3xl` (`--fs-2xl` on a phone for a template h1 that carries a catalog name: tool, skill
   pack, guide, docs page). No module sets the serif or a size of `--fs-4xl` and up on an h1
   itself; the home hero (`--fs-hero`, `HOME_HERO` in scripts/test-design-tokens.js) is the one
-  exception, and the guard keeps no list of others.
+  exception, and the guard keeps no list of others. No heading draws at line height normal: the shell sets
+  1.25 on an h1 to h4 a module leaves unset (`scripts/test-rendered-tokens.js` reads h1 to h4).
 - **One page head.** The shell marks every page's head (`markPageHead`): the trail, the first h1
   and what lies between them. Trail to h1 is `--crumb-gap`, h1 to lede `--h1-gap`, at line height
   1.02, whatever a page column's own padding says; a trail that opens the page sits `--head-top`

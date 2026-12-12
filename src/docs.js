@@ -371,7 +371,7 @@ const REPO_PATH_TEXT = new RegExp(`(<a [^>]*href="(https://github\\.com/${REPO_S
 function renderMarkdown(md) {
   return wrapCodeBlocks(marked.parse(transformWikilinks(md)).replace(REPO_PATH_TEXT, "$1the repository</a>"))
     // A page's h1 is the shell's display h1 (DESIGN.md "One h1 scale").
-    .replace(/<h1>/g, '<h1 class="ml-h1-display">')
+    .replace(/<h1(?=[\s>])(?![^>]*\sclass=)/g, '<h1 class="ml-h1-display"')
     .replace(/<table>/g, '<div class="ml-docs-tw"><table>')
     .replace(/<\/table>/g, "</table></div>")
     // A row of related-page links wraps balanced, so it never ends on one stray link.

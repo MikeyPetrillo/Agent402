@@ -249,6 +249,13 @@ function audit() {
     if (serifH ? !near(px, fs4) : px > fs3 + 0.5) note("h1-scale", `${serifH ? "serif" : "Geist"} ${Math.round(px)}px`, h);
     if (cs.lineHeight === "normal") note("h1-scale", "line height normal", h);
   }
+  // No h2, h3 or h4 at line height normal either: the shell sets one for a
+  // heading a module leaves unset, so only a module that sets normal fails.
+  for (const h of document.body.querySelectorAll("main h2, main h3, main h4")) {
+    if (h.closest(SKIP)) continue;
+    const cs = getComputedStyle(h);
+    if (visible(h, cs) && cs.lineHeight === "normal") note("h1-scale", `${h.tagName.toLowerCase()} line height normal`, h);
+  }
   // One page head (DESIGN.md "One page head"): where a trail sits right over
   // the page's first h1, the gap between them is --crumb-gap, whatever the
   // page's own padding (the shell's markPageHead), and a lede right under the

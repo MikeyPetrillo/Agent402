@@ -492,6 +492,8 @@ body { background: var(--paper); font-family: var(--font-body); color: var(--ink
    line. The shorthand line first is for browsers without the longhand. */
 p, li, dd, blockquote, figcaption, td, .lead, .tp-lead, .ml-lead { text-wrap: pretty; }
 h1, h2, h3 { text-wrap: balance; }
+/* No heading draws at line height normal (DESIGN.md "One h1 scale"): a heading a module leaves unset takes 1.25. */
+h1, h2, h3, h4 { line-height: 1.25; }
 body { text-wrap-style: pretty; }
 h1, h2, h3, h4, h5, h6, dt, th, td, label, legend, summary, button, .btn, [class*="kicker"], [class*="eyebrow"], [class*="label"], [class*="chip"], [class*="badge"] { text-wrap-style: balance; }
 /* Wrap rules (DESIGN.md "Wrap"). Prose takes its section's width up to a
