@@ -290,6 +290,14 @@ export function pageImagesInput(input = {}) {
   return { url, minWidth: w, includeText: t === true || t === "true", allowHosts: allowHostsInput(input.allowHosts), polite: p === true || p === "true" };
 }
 
+/** Whether a page load is a bot check: the page's own check (`shown`, read
+ *  in the page) or a challenge its navigation's headers declare (`headers`, a
+ *  lower-cased record), by the one header rule the fetch helper reads too
+ *  (src/page-status.js challengeByHeaders). Pure; the test calls it. */
+export function loadChallenged({ shown = false, headers = null } = {}) {
+  return shown === true || challengeByHeaders((n) => (headers && typeof headers === "object" ? headers[n] : undefined));
+}
+
 /** An error with the page's status word, when one can be named. */
 function withPageStatus(err) {
   if (err && typeof err === "object" && !err.pageStatus) { const ps = statusOfLoadError(err); if (ps) err.pageStatus = ps; }
@@ -302,7 +310,7 @@ export async function readPageImages(input, { signal, limits = PAGE_IMAGES_LIMIT
   const { url, minWidth, includeText, allowHosts, polite } = pageImagesInput(input);
   try { await assertRobotsAllow(url); } catch (e) { throw withPageStatus(e); }
   if (polite) await politeTurnFor(url, signal);
-  let bytes = 0, locked = false, clicking = false, status = null, retryAfter = null, headerChallenge = false, heldImages = 0, refused = 0;
+  let bytes = 0, locked = false, clicking = false, status = null, retryAfter = null, navHeaders = null, heldImages = 0, refused = 0;
   try {
     return await withPublicPage(url, async (page, { cdp }) => {
       if (!cdp) throw bad("Browser unavailable", 503);
@@ -310,7 +318,7 @@ export async function readPageImages(input, { signal, limits = PAGE_IMAGES_LIMIT
       let run = null, challenge = false;
       try { run = await isolatedWorld(cdp, L); challenge = (await run(challengeCheck())) === true; } catch { /* a page that cannot be asked is judged by its status */ }
       // A challenge the navigation's own headers declare counts whatever the page shows.
-      if (headerChallenge) challenge = true;
+      challenge = loadChallenged({ shown: challenge, headers: navHeaders });
       const pageStatus = statusOfAnswer(status, { challenge, retryAfter });
       if (pageStatus !== "ok") {
         // A host-wide stop is written on the host whose own answer refused
@@ -385,7 +393,7 @@ export async function readPageImages(input, { signal, limits = PAGE_IMAGES_LIMIT
     }, {
       signal, waitUntil: "load", navTimeoutMs: L.navTimeoutMs,
       beforeGoto: async ({ page, cdp }) => {
-        page.on("response", (r) => { try { if (r.request().isNavigationRequest() && r.frame() === page.mainFrame()) { status = r.status(); const h = r.headers(); retryAfter = retryAfterSeconds(h["retry-after"]); headerChallenge = challengeByHeaders((n) => h[n]); } } catch { /* frame gone */ } });
+        page.on("response", (r) => { try { if (r.request().isNavigationRequest() && r.frame() === page.mainFrame()) { status = r.status(); navHeaders = r.headers(); retryAfter = retryAfterSeconds(navHeaders["retry-after"]); } } catch { /* frame gone */ } });
         cdp?.on("Network.dataReceived", (e) => { bytes += e.encodedDataLength || e.dataLength || 0; });
         // Falls through to the context's public-address check.
         await page.route("**/*", (route) => {

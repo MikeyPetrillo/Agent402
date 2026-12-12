@@ -32,7 +32,7 @@ import { readFileSync } from "node:fs";
 import { PNG as pngjs } from "pngjs";
 import { __test } from "../src/tools/render.js";
 import { __test as robotsGate } from "../src/tools/robots-gate.js";
-import { readPageImages, pageImagesInput, shapeImages, photoRows, PAGE_IMAGES_LIMITS, PAGE_IMAGES_TOOL } from "../src/tools/page-images.js";
+import { readPageImages, pageImagesInput, shapeImages, photoRows, PAGE_IMAGES_LIMITS, PAGE_IMAGES_TOOL, loadChallenged } from "../src/tools/page-images.js";
 import { judgePhotos, siteOf, statusOfAnswer, statusOfLoadError, retryAfterSeconds, allowHostsInput, PAGE_STATUSES } from "../src/page-status.js";
 import { POLITE, politeTurnFor, noteRefusal, __test as polite } from "../src/tools/polite-hosts.js";
 import { toolErrorFields } from "../src/tool-error-fields.js";
@@ -382,6 +382,13 @@ try {
 } finally {
   __test.setNetworkGuard(null);
   server.close();
+}
+// A bot check by the navigation's own headers (the rule the fetch helper reads),
+// with no live browser: the browser hands over a lower-cased header record.
+{
+  for (const h of [{ "cf-mitigated": "challenge" }, { "x-vercel-mitigated": "challenge" }, { "x-amzn-waf-action": "captcha" }]) ok(loadChallenged({ headers: h }) === true, `a navigation with ${JSON.stringify(h)} is a bot check`);
+  ok(loadChallenged({ shown: true }) === true, "the page's own check still counts");
+  ok(loadChallenged({ headers: { server: "cloudflare", "cf-ray": "x" } }) === false && loadChallenged({ headers: { "cf-mitigated": "none" } }) === false && loadChallenged({ headers: null }) === false && loadChallenged() === false, "controls: other headers, other values and no headers are no bot check");
 }
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
