@@ -226,7 +226,10 @@ try {
     try {
       seen.fetchPaid = 0; seen.paySigned = 0;
       const pf = [0, 1].map((i) => c.callTool({ name: "pay.fetch", arguments: { url: `${STUB}/fetch/m${i}` } }));
-      await sleep(150);
+      // Both payments are in flight (signed and at the seller, which holds each
+      // 250 ms) before the catalog.call, however long a loaded machine takes to
+      // get them there; a fixed pause let the catalog.call win the race.
+      for (const end = Date.now() + 20_000; seen.fetchPaid < 2 && Date.now() < end; ) await sleep(5);
       const cc = await call(c, "pay");
       const out = await Promise.all(pf);
       ok(out.every((r) => statusOf(r) === "paid") && seen.fetchPaid === 2, `control: both pay.fetch calls are paid (${out.map(statusOf)})`);
