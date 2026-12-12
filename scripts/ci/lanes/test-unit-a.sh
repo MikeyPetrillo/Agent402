@@ -33,7 +33,7 @@ t node scripts/test-ci-apt-sources.js
 # Gateway settle-failure breaker (per-payer + global refusal before any upstream call, finish-listener outcomes, source pins - offline)
 t node scripts/test-gateway-settle-breaker.js
 
-# @step 2: Offline suites (10 scripts, one process each)
+# @step 2: Offline suites (11 scripts, one process each)
 # Economy history unit tests (daily upsert idempotency + week-over-week math — offline)
 t node scripts/test-x402-economy.js
 # The live CDP check excuses a kit failure only when the runner's direct read of CDP fails too (offline, stub reads)
