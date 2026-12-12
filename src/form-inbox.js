@@ -147,16 +147,44 @@ const luhn = (digits) => {
   }
   return sum % 10 === 0;
 };
-/** A value as the value rules read it: NFKC (full-width digits and letters to
- *  their plain forms, a no-break space to a space), every space form to one
- *  space and every dash form to "-". Linear; the stored value is never changed. */
-export function valueForRules(value) {
-  return String(value ?? "").normalize("NFKC").replace(/[\p{Zs}\t]/gu, " ").replace(/[\p{Pd}−]/gu, "-");
+// A decimal digit of any script (Unicode Nd) as its ASCII digit. Every Nd
+// block is a run of ten from zero, and runs that touch (the mathematical
+// digits, which NFKC already folds) are tens from zero too, so a digit's value
+// is its distance from the start of its run, mod ten. Looked up once per code
+// point, at most 60 steps back.
+const ND = /^\p{Nd}$/u;
+const ndValues = new Map();
+function asciiDigit(ch) {
+  let v = ndValues.get(ch);
+  if (v === undefined) {
+    const cp = ch.codePointAt(0);
+    let back = 0;
+    while (back < 60 && ND.test(String.fromCodePoint(cp - back - 1))) back++;
+    v = String(back % 10);
+    if (ndValues.size < 4096) ndValues.set(ch, v);
+  }
+  return v;
 }
+/** A value as the value rules read it: NFKC (full-width digits and letters to
+ *  their plain forms, a no-break space to a space), every format character
+ *  (Cf: zero-width spaces and joiners, bidi marks, the soft hyphen) removed,
+ *  every space form to one space, every dash form to "-" and every decimal
+ *  digit of any script to its ASCII digit. Linear; the stored value is never changed. */
+export function valueForRules(value) {
+  return String(value ?? "").normalize("NFKC").replace(/\p{Cf}/gu, "").replace(/[\p{Zs}\t]/gu, " ").replace(/[\p{Pd}−]/gu, "-")
+    .replace(/(?![0-9])\p{Nd}/gu, asciiDigit);
+}
+// A separator between digit groups: a run of one to three characters that are
+// neither letters nor digits (spaces, dots, dashes, slashes, underscores ...).
+const SEP = String.raw`[^\p{L}\p{N}]{1,3}`;
+// A card number written in its printed groups, any separator between them:
+// 4-4-4-4 (with a last group of one to three for 17 to 19 digits) or 4-6-4/5.
+const CARD_GROUPED_RE = new RegExp(String.raw`(?<![0-9])[2-6][0-9]{3}${SEP}(?:[0-9]{4}${SEP}[0-9]{4}${SEP}[0-9]{4}(?:${SEP}[0-9]{1,3})?|[0-9]{6}${SEP}[0-9]{4,5})(?![0-9])`, "gu");
 // Words in a value or a field name that say a bare nine-digit number is a social security number.
 const SSN_CONTEXT_RE = /(?<![a-z])s\.?s\.?n(?![a-z])|social\s?security/i;
 // The groups stand alone: no digit, dash or "digit space" before, no digit or separator-and-digit after.
-const SSN_DASHED_RE = /(?<![0-9-]|[0-9] )(?!000|666|9[0-9]{2})[0-9]{3}([- ])(?!00)[0-9]{2}\1(?!0000)[0-9]{4}(?![0-9]|[- ][0-9])/;
+// The separator is any run of one to three non-letter, non-digit characters, the same one both times.
+const SSN_DASHED_RE = new RegExp(String.raw`(?<![0-9]|[0-9]${SEP})(?!000|666|9[0-9]{2})[0-9]{3}(${SEP})(?!00)[0-9]{2}\1(?!0000)[0-9]{4}(?![0-9]|${SEP}[0-9])`, "u");
 const SSN_BARE_RE = /(?<![0-9])(?!000|666|9[0-9]{2})[0-9]{3}(?!00)[0-9]{2}(?!0000)[0-9]{4}(?![0-9])/;
 /** Posted values shaped as a credential. Each test reads the value through
  *  valueForRules and is linear in the value's length (values are cut to their
@@ -164,12 +192,12 @@ const SSN_BARE_RE = /(?<![0-9])(?!000|666|9[0-9]{2})[0-9]{3}(?!00)[0-9]{2}(?!000
 export const CREDENTIAL_VALUE_RULES = Object.freeze([
   {
     what: "a payment card number",
-    // Digits with any run of spaces, dots or dashes between them, then the Luhn check.
+    // Digits with any run of spaces, dots or dashes between them, or the
+    // printed groups with any separator between them, then the Luhn check.
     test: (v) => {
-      for (const m of v.matchAll(/(?<![0-9])[2-6](?:[ .-]*[0-9]){12,18}(?![0-9])/g)) {
-        const digits = m[0].replace(/[^0-9]/g, "");
-        if (digits.length >= 13 && digits.length <= 19 && luhn(digits) && !/^(\d)\1+$/.test(digits)) return true;
-      }
+      const passes = (m) => { const digits = m[0].replace(/[^0-9]/g, ""); return digits.length >= 13 && digits.length <= 19 && luhn(digits) && !/^(\d)\1+$/.test(digits); };
+      for (const m of v.matchAll(/(?<![0-9])[2-6](?:[ .-]*[0-9]){12,18}(?![0-9])/g)) if (passes(m)) return true;
+      for (const m of v.matchAll(CARD_GROUPED_RE)) if (passes(m)) return true;
       return false;
     },
   },
@@ -181,7 +209,8 @@ export const CREDENTIAL_VALUE_RULES = Object.freeze([
     test: (v, { fieldName = "" } = {}) => SSN_DASHED_RE.test(v)
       || ((SSN_CONTEXT_RE.test(v) || SSN_CONTEXT_RE.test(nameWords(fieldName).join(" "))) && SSN_BARE_RE.test(v)),
   },
-  { what: "a private key", test: (v) => /-----begin [a-z ]{0,20}private key-----/i.test(v) },
+  // An armor line of four or five dashes, any case, with or without a type word or PGP's "block".
+  { what: "a private key", test: (v) => /-{4,5} ?begin [a-z0-9 ]{0,24}private key(?: block)? ?-{4,5}/i.test(v) },
 ]);
 /** The rule a posted value breaks, or null. `fieldName` is the field it was posted in. */
 export function credentialValueRule(value, { fieldName = "" } = {}) {

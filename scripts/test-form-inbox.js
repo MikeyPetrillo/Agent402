@@ -77,6 +77,36 @@ ok(wrongVal.length === 0, `control: ordinary values pass (${acceptedValues.lengt
   ok(fi.credentialValueRule("123456789", { fieldName: "orderNumber" }) === null, "control: a bare nine-digit number in an ordinary field passes");
   ok(fi.valueForRules("４ –") === "4 -", "the rules read NFKC with every space and dash form folded");
 }
+// Generated: every separator run, every format character and every script's
+// digits, on a card, an SSN and a key armor line; controls are dates, times,
+// order and phone numbers written the same ways.
+{
+  const seps = [" ", "  ", ".", "-", "/", "_", "\\", "|", ":", ",", "~", "*", "+", " / ", " - ", ". ", " ", "–", "—"];
+  const cf = ["​", "‌", "‍", "⁠", "﻿", "­", "‎", "‪"];
+  // The zero of each decimal digit run Unicode lists (\p{Nd}), found by scan.
+  const zeros = [];
+  for (let cp = 0x80; cp < 0x20000; cp++) { const c = String.fromCodePoint(cp); if (/\p{Nd}/u.test(c) && !/\p{Nd}/u.test(String.fromCodePoint(cp - 1))) zeros.push(cp); }
+  const inScript = (s, z) => s.replace(/[0-9]/g, (d) => String.fromCodePoint(z + Number(d)));
+  const card = (sep) => ["4111", "1111", "1111", "1111"].join(sep);
+  const amex = (sep) => ["3782", "822463", "10005"].join(sep);
+  const directed = [];
+  for (const s of seps) directed.push(card(s), amex(s), `my ssn is ${["123", "45", "6789"].join(s)}`);
+  for (const c of cf) directed.push(["4111", "1111", "1111", "1111"].join(c), `4111${c} 1111 1111 1111`, `my ssn is 123${c}-45-6789`, `-----${["BE", "GIN"].join(c)} PRIVATE${c} KEY-----`);
+  for (const z of zeros) directed.push(inScript("4111 1111 1111 1111", z), inScript("my ssn is 123-45-6789", z));
+  for (const dashes of ["----", "-----"]) for (const label of ["PRIVATE KEY", "RSA PRIVATE KEY", "EC PRIVATE KEY", "OPENSSH PRIVATE KEY", "ENCRYPTED PRIVATE KEY", "PGP PRIVATE KEY BLOCK"]) for (const cased of [(x) => x, (x) => x.toLowerCase()]) directed.push(cased(`${dashes}${["BEGIN", label].join(" ")}${dashes}\nMIIE`));
+  const missed = directed.filter((v) => !fi.credentialValueRule(v));
+  ok(zeros.length > 50 && directed.length > 250 && missed.length === 0, `generated: cards, SSNs and key armor in ${seps.length} separators, ${cf.length} format characters and ${zeros.length} digit scripts are refused (${directed.length}; missed ${missed.length}: ${missed.slice(0, 5).map((v) => JSON.stringify(v)).join(" | ") || "none"})`);
+  const controls = [];
+  for (const s of seps) controls.push(["2026", "12", "11"].join(s), `${["2026", "12", "11"].join(s)} 10:30 to 12:30`, `order ${["2026", "1211", "0042"].join(s)}`, `call ${["704", "555", "0100"].join(s)}`, `+1 ${["704", "555", "0100"].join(s)} ext 12`, ["4111", "1111", "1111", "1112"].join(s), ["123", "45", "6789", "0"].join(s), `tracking ${["1Z999", "AA1", "0123456784"].join(s)}`);
+  for (const z of zeros.slice(0, 40)) controls.push(inScript("order 123456789", z), inScript("2026-12-11 10:30:45", z), inScript("call 704 555 0100", z));
+  controls.push("2026-12-11 10:30:45", "2026/12/11 10:30:45 UTC", "12/11/2026 at 10:30", "Mon 2026-12-11, 10:00-12:30, 14:00-16:30", "-----begin public key-----", "----BEGIN CERTIFICATE----", "room 2, floor 3, desk 45", "IP 192.168.100.200");
+  const wrongC = controls.filter((v) => fi.credentialValueRule(v));
+  ok(controls.length > 250 && wrongC.length === 0, `generated control: dates, times, order, phone and tracking numbers in the same forms pass (${controls.length}; refused ${wrongC.length}: ${wrongC.slice(0, 5).map((v) => JSON.stringify(v)).join(" | ") || "none"})`);
+  ok(fi.valueForRules("٤١​१") === "411", "valueForRules maps every script's digits to ASCII and drops format characters");
+  const t0 = performance.now();
+  fi.credentialValueRule("4/".repeat(2500)); fi.credentialValueRule("4111/".repeat(1000)); fi.credentialValueRule("123/45/".repeat(700)); fi.credentialValueRule("​".repeat(5000)); fi.credentialValueRule("٤".repeat(5000)); fi.credentialValueRule("---- begin ".repeat(450));
+  ok(performance.now() - t0 < 200, `the widened rules stay linear on long hostile values (${Math.round(performance.now() - t0)} ms)`);
+}
 {
   const t0 = performance.now();
   fi.credentialValueRule("4".repeat(5000)); fi.credentialValueRule("1-".repeat(2500)); fi.credentialValueRule("-----BEGIN ".repeat(450));
