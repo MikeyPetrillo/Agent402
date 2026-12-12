@@ -54,7 +54,7 @@
         "rowCount": "number",
         "rows": "array",
         "rows[]": "object",
-        "rows[].txs": "number",
+        "rows[].txs": "string",
         "truncated": "boolean"
       }
     },
@@ -68,7 +68,7 @@
         "rowCount": "number",
         "rows": "array",
         "rows[]": "object",
-        "rows[].txs": "number",
+        "rows[].txs": "string",
         "truncated": "boolean"
       }
     },

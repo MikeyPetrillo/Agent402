@@ -139,5 +139,18 @@ ok(exitCodeFor([{ ok: true }, { ok: true }]) === 0, "control: every tool whole e
   ok(page.if === "always()" && (page.needs === "check" || (Array.isArray(page.needs) && page.needs.includes("check"))) && doc.jobs?.check?.outputs?.exit, "the page job still runs when the check job fails, and reads its recorded exit");
 }
 
+// The v1 SQL routes, read against the answer production serves: the query
+// service's 64-bit count as JSON text (#2162). Their examples show that form.
+{
+  const { CDP_TOOLS } = await import("../src/tools/cdp-kit.js");
+  const live = { rows: [{ txs: "48213377" }], rowCount: 1, maxRows: 1000, returned: 1, matched: 1, complete: true, truncated: false };
+  for (const slug of ["onchain-sql", "onchain-sql-lean"]) {
+    const example = CDP_TOOLS.find((t) => t.slug === slug).discovery.output.example;
+    const v = verdictOf({ status: 200, settled: true, body: { ...live, maxRows: example.maxRows }, example, slug });
+    ok(v.ok, `${slug}: the live text form of a count passes the daily check${v.ok ? "" : ` (${v.why})`}`);
+    ok(!verdictOf({ status: 200, settled: true, body: { ...live, rows: [{ txs: 48213377 }] }, example, slug }).ok, `${slug}: a count that changed to a number in place reads degraded`);
+  }
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

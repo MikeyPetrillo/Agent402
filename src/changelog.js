@@ -86,6 +86,13 @@ const WEBHOOK_PER_WALLET = priceWebhookMaxPerRegistrant();
 const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
+    date: "2026-12-12",
+    title: "Corrected SQL examples",
+    items: [
+      "Tools: onchain-sql and onchain-sql-lean publish their examples as served: an integer column such as a count comes back as a JSON string, as it always has, and their descriptions say so; onchain-sql-v2 and onchain-sql-lean-v2 give integer columns as JSON numbers.",
+    ],
+  },
+  {
     date: "2026-12-11",
     title: "Permit2 approvals in the package, catalog changes and fixes",
     items: [
