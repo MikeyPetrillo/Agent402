@@ -702,7 +702,9 @@ t node scripts/test-metered-upstreams.js
 # Router gate needs breadth, not just a manufacturable count
 t node scripts/test-sor-breadth.js
 
-# @step 4: Offline suites (11 scripts, one process each)
+# @step 4: Offline suites (12 scripts, one process each)
+# The media suites' image-ffmpeg run builds on exactly the Dockerfile's runtime base and its apt ffmpeg, refuses an unpinned base and a missing engine (offline, recording docker)
+t node scripts/test-image-ffmpeg.js
 # Rate limits are per-process; replicas must not multiply them
 t node scripts/test-limiter-replicas.js
 # Every test script is wired into CI (no orphaned suites)

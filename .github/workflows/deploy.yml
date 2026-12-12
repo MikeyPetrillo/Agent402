@@ -2263,7 +2263,7 @@ jobs:
         if: matrix.shard == 2
         run: STATS_ALLOW_EPHEMERAL=true node scripts/test-charged-failure-honesty.js
 
-      - name: Offline suites (11 scripts, one process each)
+      - name: Offline suites (12 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-d 4
 
       - name: Multi-agent coordination demo (two wallets, one namespace)
@@ -3696,6 +3696,12 @@ jobs:
 
       - name: Offline suites (8 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-c 1
+      # The media suites again (test-unit-d runs them on the runner's ffmpeg), inside the Dockerfile's own runtime base with the
+      # ffmpeg its apt installs (scripts/ci/image-ffmpeg.sh): the runner's ffmpeg is
+      # Ubuntu's, and a join that passed on it answered 422 on the image's.
+      - name: Media suites on the image's ffmpeg (5 scripts, one process each)
+        timeout-minutes: 15
+        run: bash scripts/ci/run-step.sh test-unit-c 2
       - name: Runner kills and memory (on failure)
         if: failure()
         run: |
