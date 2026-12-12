@@ -53,7 +53,7 @@ const rowFor = async (ev) => { await ledger.refundLedgerFlush(); return ledger.r
 const flushHooks = () => new Promise((r) => setTimeout(r, 20));
 
 // 0. The named list and the price reader.
-ok(Object.keys(UNREAD_SHARE_CLASSES).join(",") === "site-crawl-large,funding-screener,onchain-sql", "the named list: the large crawl, the funding screener and onchain-sql");
+ok(Object.keys(UNREAD_SHARE_CLASSES).join(",") === "site-crawl-large,funding-screener,onchain-sql,onchain-sql-v2", "the named list: the large crawl, the funding screener, onchain-sql and onchain-sql-v2");
 ok(isUnreadShareSlug("onchain-sql") && !isUnreadShareSlug("onchain-sql-schema") && !isUnreadShareSlug("constructor") && !isUnreadShareSlug(undefined), "only a listed slug is on it (never an inherited key)");
 ok(listPriceUsdOf("$0.005") === 0.005 && listPriceUsdOf("$0.030") === 0.03 && listPriceUsdOf("free") === 0, "a catalog price string reads as USD");
 

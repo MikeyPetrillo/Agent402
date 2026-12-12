@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (297 scripts, one process each)
+# @step 1: Offline suites (298 scripts, one process each)
 # The example sweeps wait a browser-pool call out to the pool's own bound (offline)
 t node scripts/test-browser-call-budget.js
 # Buyer contact points by product: counts only, an unread store never reads empty, operator route on the app (offline)
@@ -347,6 +347,8 @@ t node scripts/test-invariants.js
 t node scripts/test-cdp-kit.js
 # onchain-sql-lean: one query sent at most, the lean row cap, the same input refusals as onchain-sql (offline, stubbed service)
 t node scripts/test-onchain-sql-lean.js
+# onchain-sql-v2 and onchain-sql-lean-v2: integer columns as JSON numbers by the service's column types, a value past 2^53 - 1 kept as text, the v1 answers unchanged (offline, stubbed service)
+t node scripts/test-onchain-sql-v2.js
 # onchain-sql day windows for a long-range select, against a stub query service (offline)
 t node scripts/test-onchain-sql-windows.js
 # onchain SQL reads sign with their own CDP key pair, the main pair when it is unset (offline)

@@ -116,6 +116,7 @@ for (const [name, rails] of [["production's rails", prodRails], ["the widest rai
   keep("v1-chat-auto-gemini", "its handler names the metered amount");
   keep("image-describe", "priced per request: quote");
   keep("onchain-sql", "an unread share is charged less");
+  keep("onchain-sql-v2", "an unread share is charged less");
   keep("funding-screener", "an unread share is charged less");
   // chargesActualSpend, as decide-execute declares it (built only with the
   // decide service configured; the boot below reads the live route).
@@ -233,7 +234,7 @@ if (srv) {
         if (!accepts) continue;
         read.push(t.slug);
         if (accepts.length > MAX_ACCEPTS_PER_402) over.push(`${t.slug}=${accepts.length}`);
-        if (accepts.some((a) => a.scheme === "upto") && !t.quoted && !/^v1-chat|^embed|^transcribe|^v1-audio-transcriptions|^tts|^onchain-sql$|^funding-screener$|^decide-execute$|^room-types-batch$|^image-describe$|^site-crawl-large$/.test(t.slug)) fixedUpto.push(t.slug);
+        if (accepts.some((a) => a.scheme === "upto") && !t.quoted && !/^v1-chat|^embed|^transcribe|^v1-audio-transcriptions|^tts|^onchain-sql$|^onchain-sql-v2$|^funding-screener$|^decide-execute$|^room-types-batch$|^image-describe$|^site-crawl-large$/.test(t.slug)) fixedUpto.push(t.slug);
       }
     }));
     ok(read.length >= 400, `read ${read.length} unpaid 402s`);

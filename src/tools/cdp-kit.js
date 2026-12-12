@@ -530,6 +530,8 @@ export const SQL_QUERY_BUDGET = 3;
 export const SQL_WINDOW_MAX_QUERIES = SQL_QUERY_BUDGET;
 const SQL_WINDOW_DAYS_PER_CALL = SQL_WINDOW_MAX_QUERIES - 1;
 // The per-call limit as the tool's descriptions state it.
+// What the v2 routes do differently, in the words both descriptions use.
+const SQL_V2_NUMBERS = "Integer columns the query service types as integers (counts, sums of integers, block numbers) come back as JSON numbers, named in integerColumns; a value too large for an exact JSON number (past 2^53 - 1) stays its exact text and its column is named in integersAsText. Columns the service types as text, such as value, transaction hashes and addresses, stay text.";
 const SQL_WINDOW_SENTENCE = `A plain row select on solana.instructions over more than a day whose whole range runs past the query service's time window is read one UTC day at a time and merged in order, at most ${SQL_WINDOW_MAX_QUERIES} queries per call including the whole-range send, so up to ${SQL_WINDOW_DAYS_PER_CALL} ${SQL_WINDOW_DAYS_PER_CALL === 1 ? "day" : "days"} per call; windowed.stoppedBy and the note give the next block_time range to send.`;
 // What a day-by-day read is charged, stated wherever a buyer reads before buying.
 // The page's short form of the rule (the full one is in the description).
@@ -813,6 +815,11 @@ async function cdpFetch(method, path, body, { idempotent = method === "GET", buy
     // complete result with no rows (or an empty schema), served and charged.
     // A real answer with no rows is JSON and is served as before.
     if (res.ok && !parsed && /\/data\/query\//.test(path)) throw unreadableAnswerError();
+    // The column types the query service names with a result (schema.columns:
+    // name and ClickHouse type) are kept on the call, in send order, for the
+    // routes that read integers as numbers (numberedSqlAnswer). Kept only;
+    // no route's answer reads them unless it asks.
+    if (res.ok && queries && isQuery && Array.isArray(json?.schema?.columns)) (queries.schemas ||= []).push(json.schema.columns);
     if (res.ok) return json;
     // A 5xx is logged with what identifies it on both sides: the attempt's
     // time, CDP's request id, the start of its body, and the query's shape
@@ -1247,6 +1254,9 @@ export const SQL_WINDOW_MAX_DAYS = 31;
 export const SQL_WINDOW_MIN_LEFT_MS = 4_000;
 // How the route reads a windowed query: its query limit.
 const SQL_ROUTE = Object.freeze({ maxQueries: SQL_WINDOW_MAX_QUERIES });
+// onchain-sql-v2 reads a windowed query the same way; a walk's unread share is
+// booked under its own slug (src/tools/crawl-large-price.js).
+const SQL_ROUTE_V2 = Object.freeze({ maxQueries: SQL_WINDOW_MAX_QUERIES, slug: "onchain-sql-v2" });
 // An aggregate or window function, read one call name at a time: each
 // `name(` is found by one linear scan and its name tested whole against the
 // list (a pattern that searched for the names inside the query backtracked
@@ -1409,7 +1419,8 @@ async function dayWindowAnswer(plan, body, queries, whole, route = SQL_ROUTE, re
   // not reach.
   if (complete || cut) return answer;
   const ofDays = Math.min(plan.spans.length, SQL_WINDOW_DAYS_PER_CALL);
-  const { fields, apply } = await unreadShare(req, { slug: "onchain-sql", listPriceUsd: listPriceUsdOf(CDP_TOOLS.find((t) => t.slug === "onchain-sql")?.price), read: Math.min(read, ofDays), of: ofDays, unit: "days", note: `walk stopped by ${stopped || "?"}` });
+  const slug = route.slug || "onchain-sql";
+  const { fields, apply } = await unreadShare(req, { slug, listPriceUsd: listPriceUsdOf(CDP_TOOLS.find((t) => t.slug === slug)?.price), read: Math.min(read, ofDays), of: ofDays, unit: "days", note: `walk stopped by ${stopped || "?"}` });
   return apply({ ...answer, ...fields });
 }
 
@@ -1599,12 +1610,14 @@ function sqlRun(route) {
 // cost floor rule for one query (scripts/test-pricing-margin.js).
 export const SQL_LEAN_MAX_ROWS = 100;
 export const SQL_LEAN_PRICE = "$0.015";
-const leanRefusal = (why, queries) => {
-  const e = bad(`${why} onchain-sql-lean sends one query and returns at most ${SQL_LEAN_MAX_ROWS} rows: narrow the query (a LIMIT, fewer or narrower columns, a shorter block_time range), or send it to onchain-sql, which can recover a large result and read a long solana.instructions range a day at a time.${notChargedHere()}`, 422);
+const leanRefusal = (why, queries, names = LEAN_V1) => {
+  const e = bad(`${why} ${names.self} sends one query and returns at most ${SQL_LEAN_MAX_ROWS} rows: narrow the query (a LIMIT, fewer or narrower columns, a shorter block_time range), or send it to ${names.full}, which can recover a large result and read a long solana.instructions range a day at a time.${notChargedHere()}`, 422);
   e.hint = "narrow-query"; e.leanLimit = true;
   return unchargedFields(e, queries);
 };
-function sqlLeanRun() {
+const LEAN_V1 = Object.freeze({ self: "onchain-sql-lean", full: "onchain-sql" });
+const LEAN_V2 = Object.freeze({ self: "onchain-sql-lean-v2", full: "onchain-sql-v2" });
+function sqlLeanRun(names = LEAN_V1) {
   return async (input, call) => {
     const { sql, body } = sqlCallInput(input);
     const capped = cappedSql(sql);
@@ -1618,10 +1631,10 @@ function sqlLeanRun() {
     try {
       res = await cdpFetch("POST", "/platform/v2/data/query/run", body, { idempotent: true, buyerQuery: true, attempts: 1, lineOffset: capped.lineOffset, queries });
     } catch (e) {
-      if (e?.pastTimeWindow) throw leanRefusal("This query ran past the query service's time window.", queries);
-      if (e?.resultTooLarge) throw leanRefusal("This result was too large for the query service to send.", queries);
-      if (e?.nestingTooDeep) throw leanRefusal("This query nests subqueries one level too deep for the row cap.", queries);
-      if (e?.queryBudgetSpent) throw leanRefusal("This query needs more than one send.", queries);
+      if (e?.pastTimeWindow) throw leanRefusal("This query ran past the query service's time window.", queries, names);
+      if (e?.resultTooLarge) throw leanRefusal("This result was too large for the query service to send.", queries, names);
+      if (e?.nestingTooDeep) throw leanRefusal("This query nests subqueries one level too deep for the row cap.", queries, names);
+      if (e?.queryBudgetSpent) throw leanRefusal("This query needs more than one send.", queries, names);
       throw e;
     } finally {
       if (!call.own) releaseBuyerPlace();
@@ -1634,11 +1647,78 @@ function sqlLeanRun() {
     return {
       rows: list, rowCount: list.length, maxRows: SQL_LEAN_MAX_ROWS,
       ...partialFields(all.length, list.length),
-      ...(cut ? { ...(capped.capped ? { matchedIsLowerBound: true } : {}), note: `More than ${SQL_LEAN_MAX_ROWS} rows matched; the first ${SQL_LEAN_MAX_ROWS} are returned. Add ORDER BY with a LIMIT, a block_number range or an aggregate, or send the query to onchain-sql for up to ${SQL_MAX_ROWS} rows.` } : {}),
+      ...(cut ? { ...(capped.capped ? { matchedIsLowerBound: true } : {}), note: `More than ${SQL_LEAN_MAX_ROWS} rows matched; the first ${SQL_LEAN_MAX_ROWS} are returned. Add ORDER BY with a LIMIT, a block_number range or an aggregate, or send the query to ${names.full} for up to ${SQL_MAX_ROWS} rows.` } : {}),
       ...(capped.capped ? {} : { rowCapApplied: false }),
       ...(Array.isArray(rows) ? {} : { raw: res }),
     };
   };
+}
+
+
+// INTEGERS AS NUMBERS (onchain-sql-v2, onchain-sql-lean-v2). The query
+// service sends a 64-bit or wider integer column (a count(), a sum of
+// integers, a block number) as JSON text, so a count arrives as "123456".
+// The v2 routes read the column types the service names with the result
+// (schema.columns) and give each value of an integer-typed column as a JSON
+// number when it is a safe integer (at most 2^53 - 1 either side). A value
+// past that stays its exact text, and the column is named in integersAsText.
+// A column the service types as text (value, hashes, addresses) is never
+// read, whatever its digits. With no column types for the rows, nothing is
+// read and columnTypesRead is false. The v1 routes keep their answers as
+// they are (src/repeat-use-tools.js: a shape never changes in place).
+const SQL_INTEGER_TYPE = /^u?int(?:8|16|32|64|128|256)$/i;
+const SQL_INTEGER_TEXT = /^-?\d{1,80}$/;
+/** A ClickHouse type with Nullable(...) and LowCardinality(...) taken off. */
+function sqlBaseType(type) {
+  let t = String(type ?? "").trim();
+  for (let i = 0; i < 4; i++) {
+    const m = /^(?:nullable|lowcardinality)\((.*)\)$/i.exec(t);
+    if (!m) break;
+    t = m[1].trim();
+  }
+  return t;
+}
+/** The integer columns of the latest schema that names every row key, or
+ *  null when no schema the call received does (a recovery's own measure
+ *  query has columns of its own and does not cover the buyer's rows). */
+function sqlIntegerColumns(rows, schemas) {
+  if (!Array.isArray(schemas) || !schemas.length) return null;
+  const keys = new Set();
+  for (const r of rows) if (r && typeof r === "object" && !Array.isArray(r)) for (const k of Object.keys(r)) keys.add(k);
+  for (let i = schemas.length - 1; i >= 0; i--) {
+    const cols = schemas[i].filter((c) => c && typeof c.name === "string");
+    const names = new Set(cols.map((c) => c.name));
+    let covers = true;
+    for (const k of keys) if (!names.has(k)) { covers = false; break; }
+    if (covers) return cols.filter((c) => SQL_INTEGER_TYPE.test(sqlBaseType(c.type))).map((c) => c.name);
+  }
+  return null;
+}
+/** An onchain-sql answer with its integer columns read as numbers, and the
+ *  fields that say what was read (integerColumns, integersAsText,
+ *  columnTypesRead). Every other field is kept as it is. */
+export function numberedSqlAnswer(answer, schemas) {
+  if (!answer || typeof answer !== "object" || !Array.isArray(answer.rows)) return answer;
+  const ints = sqlIntegerColumns(answer.rows, schemas);
+  if (ints === null) return { ...answer, integerColumns: [], integersAsText: [], columnTypesRead: false };
+  const asText = new Set();
+  const rows = ints.length ? answer.rows.map((r) => {
+    if (!r || typeof r !== "object" || Array.isArray(r)) return r;
+    let out = r;
+    for (const c of ints) {
+      const v = r[c];
+      if (typeof v !== "string" || !SQL_INTEGER_TEXT.test(v)) continue;
+      const n = Number(v);
+      if (Number.isSafeInteger(n)) { if (out === r) out = { ...r }; out[c] = n; }
+      else asText.add(c);
+    }
+    return out;
+  }) : answer.rows;
+  return { ...answer, rows, integerColumns: ints, integersAsText: ints.filter((c) => asText.has(c)), columnTypesRead: true };
+}
+/** A SQL run whose answer reads integer columns as numbers. */
+function numberedSqlRun(run) {
+  return async (input, call) => numberedSqlAnswer(await run(input, call), call.queries?.schemas);
 }
 
 export const CDP_TOOLS = [
@@ -1881,6 +1961,58 @@ export const CDP_TOOLS = [
       },
     },
     handler: countedSqlCall(sqlLeanRun(), { histogram: false }),
+  },
+  {
+    route: "POST /api/onchain-sql-v2",
+    name: "Onchain SQL v2 (integer columns as numbers)",
+    slug: "onchain-sql-v2",
+    category: "wallet",
+    price: "$0.030",
+    description:
+      `Version 2 of onchain-sql: the same read-only SQL over indexed, decoded Base and Solana data, with every integer column given as a JSON number. ${SQL_V2_NUMBERS} Tables: base.events, base.transactions, base.blocks, base.decoded_user_operations, base.transaction_attributions and solana.instructions (filter it by block_time). ClickHouse-dialect SELECTs, up to 1,000 rows per call (a larger result is cut at 1,000 and says so). ${SQL_WINDOW_SENTENCE} ${SQL_WALK_CHARGE}`,
+    pageSummary:
+      `Version 2 of onchain-sql: the same read-only SQL over decoded Base and Solana data, with integer columns such as counts given as JSON numbers. A value too large for an exact JSON number stays exact text and is named in integersAsText; text columns such as value stay text. Up to 1,000 rows per call; a long solana.instructions row select is read a day at a time. ${SQL_WALK_CHARGE_SHORT}`,
+    tags: [...SHARED_TAGS, "sql", "analytics", "onchain-data", "base", "events", "clickhouse", "data-science", "solana", "instructions", "v2"],
+    discovery: {
+      bodyType: "json",
+      input: { sql: "SELECT COUNT(*) AS txs FROM base.transactions WHERE block_number > 0 LIMIT 1" },
+      inputSchema: {
+        properties: {
+          sql: { type: "string", maxLength: 60000, description: `Read-only SELECT (ClickHouse dialect, max ${SQL_MAX_CHARS.toLocaleString("en-US")} chars), the same tables and rules as onchain-sql (fetch onchain-sql-schema once). Returns up to 1,000 rows; a larger result is cut and marked truncated. Integer columns come back as JSON numbers (integerColumns names them); a value past 2^53 - 1 stays exact text (integersAsText names its column).` },
+          cacheSeconds: { type: "number", description: "Accept cached results up to this old (max 900). Cheaper + faster for repeated analytics." },
+        },
+        required: ["sql"],
+      },
+      output: {
+        example: { rows: [{ txs: 123456 }], rowCount: 1, maxRows: 1000, returned: 1, matched: 1, complete: true, truncated: false, integerColumns: ["txs"], integersAsText: [], columnTypesRead: true },
+      },
+    },
+    handler: countedSqlCall(numberedSqlRun(sqlRun(SQL_ROUTE_V2))),
+  },
+  {
+    route: "POST /api/onchain-sql-lean-v2",
+    name: "Onchain SQL lean v2 (integer columns as numbers)",
+    slug: "onchain-sql-lean-v2",
+    category: "wallet",
+    price: SQL_LEAN_PRICE,
+    description:
+      `Version 2 of onchain-sql-lean: one query sent to the query service and up to ${SQL_LEAN_MAX_ROWS} rows per call, with every integer column given as a JSON number. ${SQL_V2_NUMBERS} The same read-only SQL over indexed, decoded Base and Solana data (base.events, base.transactions, base.blocks, base.decoded_user_operations, base.transaction_attributions, solana.instructions filtered by block_time); a larger result is cut at ${SQL_LEAN_MAX_ROWS} and says so. No recovery runs and no day windows: a query that would need one is answered 422 with what to change. For larger results or long solana.instructions ranges, use onchain-sql-v2.`,
+    tags: [...SHARED_TAGS, "sql", "analytics", "onchain-data", "base", "solana", "clickhouse", "lean", "v2"],
+    discovery: {
+      bodyType: "json",
+      input: { sql: "SELECT COUNT(*) AS txs FROM base.transactions WHERE block_number > 0 LIMIT 1" },
+      inputSchema: {
+        properties: {
+          sql: { type: "string", maxLength: 60000, description: `Read-only SELECT (ClickHouse dialect, max ${SQL_MAX_CHARS.toLocaleString("en-US")} chars), the same tables and rules as onchain-sql (fetch onchain-sql-schema once). Returns up to ${SQL_LEAN_MAX_ROWS} rows; a larger result is cut and marked truncated. One query is sent. Integer columns come back as JSON numbers (integerColumns names them); a value past 2^53 - 1 stays exact text (integersAsText names its column).` },
+          cacheSeconds: { type: "number", description: "Accept cached results up to this old (max 900)." },
+        },
+        required: ["sql"],
+      },
+      output: {
+        example: { rows: [{ txs: 123456 }], rowCount: 1, maxRows: SQL_LEAN_MAX_ROWS, returned: 1, matched: 1, complete: true, truncated: false, integerColumns: ["txs"], integersAsText: [], columnTypesRead: true },
+      },
+    },
+    handler: countedSqlCall(numberedSqlRun(sqlLeanRun(LEAN_V2)), { histogram: false }),
   },
   {
     route: "GET /api/onchain-sql-schema",
