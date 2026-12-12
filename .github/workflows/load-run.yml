@@ -90,9 +90,9 @@ jobs:
           VIEM=$(LOCKV viem)
           if [ "$NETWORK" = "solana" ] || [ "$NETWORK" = "both" ]; then
             SOLKIT=$(LOCKV @solana/kit)
-            npm install --no-save --ignore-scripts @x402/fetch@2.32.0 @x402/core@2.32.0 @x402/evm@2.32.0 @x402/svm@2.32.0 "@solana/kit@$SOLKIT" "viem@$VIEM"
+            npm install --no-save --ignore-scripts @x402/fetch@2.34.0 @x402/core@2.34.0 @x402/evm@2.34.0 @x402/svm@2.34.0 "@solana/kit@$SOLKIT" "viem@$VIEM"
           else
-            npm install --no-save --ignore-scripts @x402/fetch@2.32.0 @x402/core@2.32.0 @x402/evm@2.32.0 "viem@$VIEM"
+            npm install --no-save --ignore-scripts @x402/fetch@2.34.0 @x402/core@2.34.0 @x402/evm@2.34.0 "viem@$VIEM"
           fi
       - name: Load run (real USDC)
         timeout-minutes: 110

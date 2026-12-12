@@ -91,11 +91,11 @@
   "dependencies": {
     "@modelcontextprotocol/server": "2.5.0",
     "@solana/kit": "8.6.0",
-    "@x402/core": "2.32.0",
-    "@x402/evm": "2.32.0",
-    "@x402/fetch": "2.32.0",
-    "@x402/svm": "2.32.0",
-    "mppx": "0.22.3",
+    "@x402/core": "2.34.0",
+    "@x402/evm": "2.34.0",
+    "@x402/fetch": "2.34.0",
+    "@x402/svm": "2.34.0",
+    "mppx": "0.22.13",
     "viem": "2.58.10"
   },
   "overrides": {

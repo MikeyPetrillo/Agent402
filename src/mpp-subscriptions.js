@@ -122,6 +122,7 @@ import { screenAddresses, screenFunding, maskAddress, TEMPO_SCREEN_REFUSED_DETAI
 import { blockedWalletAmong, WALLET_BLOCKED_DETAIL } from "./wallet-blocklist-extra.js";
 import { recordSanctionsEvent } from "./sanctions-events.js";
 import { TEMPO_PATH_USD_ADDRESS, resolveTempoCurrency } from "./tempo-currencies.js";
+import { readSponsorPayingToken } from "./tempo-sponsor-fee-token.js";
 import { noteFundingReading } from "./funding-runway.js";
 import { windDownOn } from "./wind-down.js";
 import { assertReportSoldHere } from "./report-sale-region.js";
@@ -552,12 +553,12 @@ export function subscriptionFeePayerPolicy() {
 /**
  * Low-water status for the gas sponsor, for `/api/gateway-status` + heartbeat.
  *
- * Watches PATHUSD, not USDC.e, and that distinction is the whole point: a
- * sponsored transaction pays its fee in Tempo's default token, so a sponsor
- * holding plenty of USDC.e and no PathUSD is EMPTY for this purpose and the
- * chain reports it as `insufficient funds ... have 0`. Funding the wrong token
- * is the mistake this alarm exists to catch, because it looks identical to
- * having no wallet at all.
+ * Watches the token the sponsor will actually pay fees in (src/tempo-sponsor-fee-token.js),
+ * which is PathUSD while the wallet holds only PathUSD: a sponsor holding
+ * plenty of a token mppx passes over is EMPTY for this purpose and the chain
+ * reports it as `insufficient funds ... have 0`. Funding the wrong token is
+ * the mistake this alarm exists to catch, because it looks identical to
+ * having no wallet at all. No token covering a send reads "low".
  *
  * An empty sponsor does not error loudly: activations fail 402 (nobody is
  * charged, fine) but RENEWALS just go past_due, which means existing
@@ -581,28 +582,17 @@ export async function subscriptionFeePayerStatus() {
   const reserve = chargeSponsorReserveUsd();
   const low = reserve === null ? lowSetting : Math.max(lowSetting, reserve);
   const charge = { chargeSponsorship: chargeSponsorshipWord() };
-  const rpcUrl = (process.env.TEMPO_RPC_URL || "https://rpc.tempo.xyz").trim();
+  const chain = `eip155:${TEMPO_MAINNET_CHAIN_ID}`;
+  const word = (status, asset) => (async () => ({ status, ceiling: await sponsorCeilingWord(), asset, chain, ...charge }))();
   try {
-    const data = "0x70a08231" + acct.address.toLowerCase().slice(2).padStart(64, "0");
-    const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), 8000);
-    let hex;
-    try {
-      const res = await fetch(rpcUrl, {
-        method: "POST", signal: ctrl.signal,
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_call", params: [{ to: PATH_USD_ADDRESS, data }, "latest"] }),
-      });
-      const j = await res.json();
-      hex = j?.result;
-    } finally { clearTimeout(t); }
-    if (typeof hex !== "string" || !hex.startsWith("0x")) return { status: "unknown", ceiling: await sponsorCeilingWord(), asset: "PathUSD", chain: `eip155:${TEMPO_MAINNET_CHAIN_ID}`, ...charge };
-    const usd = Number(BigInt(hex)) / 1e6;
-    noteFundingReading("subscription-sponsor", usd, low);
-    // Bucketed, never the number: this rides a PUBLIC surface.
-    return { status: usd < low ? "low" : "ok", ceiling: await sponsorCeilingWord(), asset: "PathUSD", chain: `eip155:${TEMPO_MAINNET_CHAIN_ID}`, ...charge };
+    const paying = await readSponsorPayingToken(acct.address);
+    if (!paying) return word("unknown", "PathUSD");
+    noteFundingReading("subscription-sponsor", paying.usd, low);
+    // Bucketed, never the number: this rides a PUBLIC surface. No token
+    // covering a send reads low and names PathUSD, the token we fund.
+    return word(paying.none || paying.usd < low ? "low" : "ok", paying.label || "PathUSD");
   } catch {
-    return { status: "unknown", ceiling: await sponsorCeilingWord(), asset: "PathUSD", chain: `eip155:${TEMPO_MAINNET_CHAIN_ID}`, ...charge };
+    return word("unknown", "PathUSD");
   }
 }
 

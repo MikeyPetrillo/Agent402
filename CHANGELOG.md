@@ -46,6 +46,12 @@ Tools:
   has, and their descriptions say so; onchain-sql-v2 and onchain-sql-lean-v2
   give integer columns as JSON numbers.
 
+Site:
+- The docs hub, the API reference, the API explorer and the adapters, scripts
+  and webhooks pages each have a markdown copy at the page's own path plus
+  `.md`, also answered at the page URL to a request whose Accept header
+  prefers text/markdown.
+
 ## v2.28.2 - 2026-12-11
 
 ### 2026-12-11 (Permit2 approvals in the package, catalog changes and fixes)

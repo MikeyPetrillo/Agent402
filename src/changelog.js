@@ -95,6 +95,7 @@ const ENTRIES = [
       `Payments: A server sponsors up to ${UPTO_GAS_SPONSOR_DEFAULTS.dailyMax} Permit2 approvals in a rolling 24 hours by default, up to ${UPTO_GAS_SPONSOR_DEFAULTS.perPayerDaily} for one wallet, since each call from a wallet that has not approved Permit2 itself takes its own sponsored approval when its Permit2 allowance is short; a refused sponsorship is not charged.`,
       "Payments: Correction to the 2.28.2 entry below: the unlimited permit agent402-mcp 0.23.2 signed is one the payment contract refuses, so its sponsored payments were refused before settlement and not charged; update to agent402-mcp 0.23.3.",
       "Payments: A sponsored permit for an amount other than its payment's own is refused before verification and not charged, with the words to update agent402-mcp, and `X402_UPTO_GAS_SPONSOR_PER_PAYER_DAILY` sets one wallet's daily share on a self-hosted server.",
+      "Site: The docs hub, the API reference, the API explorer and the adapters, scripts and webhooks pages each have a markdown copy at the page's own path plus `.md`, also answered at the page URL to a request whose Accept header prefers text/markdown.",
     ],
   },
   {

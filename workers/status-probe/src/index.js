@@ -516,14 +516,14 @@ export const ALARMS = [
   },
   {
     title: "Scheduled check needs review: subscription-gas-sponsor",
-    // Watches PATHUSD, not USDC.e: a sponsored transaction pays its fee in
-    // Tempo's default token, so a sponsor full of USDC.e and empty of PathUSD
-    // is EMPTY for this purpose. An empty sponsor fails activations loudly but
+    // Watches the token the sponsor pays fees in (src/tempo-sponsor-fee-token.js:
+    // mppx's own order, PathUSD while the wallet holds only PathUSD), never a
+    // token mppx passes over. An empty sponsor fails activations loudly but
     // sends RENEWALS to past_due - existing subscribers are served for free
     // until their grace window ends.
     verdict: ({ gateway: b }) => lowOk(b.subscriptionFeePayer?.status),
     body: () =>
-      "The Tempo subscription gas sponsor (TEMPO_SUBSCRIPTION_FEE_PAYER_KEY) is below the low-water mark (TEMPO_SUBSCRIPTION_FEE_PAYER_LOW_USD, default $0.25) in PATHUSD - the token Tempo charges sponsored fees in, NOT the USDC.e the products are priced in. An empty sponsor fails subscription activations loudly (402, nobody charged) but sends RENEWALS to past_due, so existing subscribers keep being served for free until their grace window ends. Top up with fund-tempo-fee-payer.yml and token=pathusd.",
+      "The Tempo subscription gas sponsor (TEMPO_SUBSCRIPTION_FEE_PAYER_KEY) is below the low-water mark (TEMPO_SUBSCRIPTION_FEE_PAYER_LOW_USD, default $0.25) in the token it pays sponsored fees in (the asset /api/gateway-status names; PathUSD while it holds only PathUSD; mppx pays from USDC.e or OUSD first when the wallet holds them). An empty sponsor fails subscription activations loudly (402, nobody charged) but sends RENEWALS to past_due, so existing subscribers keep being served for free until their grace window ends. Top up with fund-tempo-fee-payer.yml and token=pathusd.",
   },
   {
     title: "Scheduled check needs review: subscription-gas-sponsor-limit",

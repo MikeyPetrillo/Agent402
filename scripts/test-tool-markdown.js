@@ -16,6 +16,9 @@
 //     still returns the category list; the tool's copy is /tools/<slug>/index.md,
 //     which its page's alternate, Link header and negotiation name
 //   - /tools, the category pages, every guide and every doc negotiate the same way
+//   - every docs page the sitemap lists answers a copy at its path plus .md:
+//     the wiki docs, and the pages rendered from code (src/page-markdown.js),
+//     whose copy is the page's <main> converted, negotiated the same way
 //   - /llms.txt and /llms-full.txt name the copies
 // Boots FREE_MODE on port 0.
 //
@@ -277,6 +280,64 @@ try {
     ok(docMarkdownCopy(SITE, PROBE) === null && docMarkdownCopy(SITE, "constructor") === null && docMarkdownCopy(SITE, "__proto__") === null, "a name the wiki does not hold has no doc copy");
     const own = docMarkdownCopy(SITE, wikiDocs[0]);
     ok(typeof own === "string" && own.endsWith(`Page: ${SITE}/docs/${wikiDocs[0]}\n`), "a wiki doc's copy names its own page");
+  }
+
+  // --- docs pages rendered from code (src/page-markdown.js) ------------------------
+  // Every docs page the sitemap lists has a copy: the wiki docs above, and the
+  // hub, the API reference, the explorer, the adapters, scripts and webhooks
+  // pages, whose copy is the page's own <main> converted. A new docs page
+  // without a copy fails here.
+  {
+    const { CONVERTED_DOC_PAGES, htmlToMarkdown, pageMarkdownCopy } = await import("../src/page-markdown.js");
+    const sitemap = await (await get("/sitemap.xml")).text();
+    const docPaths = [...new Set([...sitemap.matchAll(/<loc>https:\/\/agent402\.tools(\/docs(?:\/[^<]*)?)<\/loc>/g)].map((m) => m[1]))];
+    ok(CONVERTED_DOC_PAGES.every((p) => docPaths.includes(p)), `the sitemap lists every converted docs page (${CONVERTED_DOC_PAGES.filter((p) => !docPaths.includes(p)).join(", ") || "all"})`);
+    const missing = [];
+    for (const p of docPaths) {
+      const f = await get(`${p}.md`);
+      if (f.status !== 200 || !isMd(f)) missing.push(`${p} ${f.status}`);
+    }
+    ok(missing.length === 0, `every docs page in the sitemap answers a markdown copy at its path plus .md (${missing.join(", ") || `all ${docPaths.length}`})`);
+    const cbad = [];
+    for (const p of CONVERTED_DOC_PAGES) {
+      const f = await get(`${p}.md`);
+      const ft = await f.text();
+      const h = await get(p, BROWSER);
+      const ht = await h.text();
+      const h1 = /<h1[^>]*>([\s\S]*?)<\/h1>/.exec(ht.slice(ht.indexOf("<main")))?.[1].replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").trim();
+      if (f.status !== 200 || !isMd(f) || !/public/.test(f.headers.get("cache-control") || "")) cbad.push(`${p} file ${f.status}`);
+      if (!h1 || !ft.startsWith(`# ${h1}`)) cbad.push(`${p} title (${h1})`);
+      if (!ft.endsWith(`Page: ${SITE}${p}\n`)) cbad.push(`${p} page line`);
+      if (/\]\(\/[^/]/.test(ft) || /<\/?(div|span|p|a|nav|aside|script|style|button|input)\b/i.test(ft.replace(/```[\s\S]*?```/g, ""))) cbad.push(`${p} markup or relative link`);
+      if (/Filter docs|Browse docs|Loading\.\.\./.test(ft)) cbad.push(`${p} navigation or a placeholder in the copy`);
+      if (Buffer.byteLength(ft) > 64 * 1024) cbad.push(`${p} size ${Buffer.byteLength(ft)}`);
+      if (!(h.status === 200 && isHtml(h) && varies(h) && ht.includes(`<link rel="alternate" type="text/markdown" href="${SITE}${p}.md">`) && (h.headers.get("link") || "").includes(`<${p}.md>; rel="alternate"`))) cbad.push(`${p} head or Link header`);
+      const n = await get(p, MD);
+      const nt = await n.text();
+      if (!(n.status === 200 && isMd(n) && /^private/.test(n.headers.get("cache-control") || "") && n.headers.get("content-location") === `${p}.md` && nt === ft)) cbad.push(`${p} negotiated`);
+    }
+    ok(cbad.length === 0, `each converted docs page answers its copy (title, page line, no markup, no navigation, absolute links), names it, and negotiates the same bytes (${cbad.join("; ") || "all"})`);
+    const scripts = await (await get("/docs/scripts.md")).text();
+    ok(/```sh\ncurl https:\/\/agent402\.tools\/api\/sql-guard/.test(scripts) && /\| what happened \| answer \| what it carries \| your money \|/.test(scripts), "the scripts copy carries its snippets as fenced code and its error table as a table");
+    const webhooks = await (await get("/docs/webhooks.md")).text();
+    ok(webhooks.includes("## Idempotent retries in practice") && webhooks.includes('-H "X-Pow-Solution: <token>:<nonce>"'), "the webhooks copy carries its sections and decoded code");
+    const adapters = await (await get("/docs/adapters.md")).text();
+    ok(/### \[[^\]]+\]\(https:\/\/agent402\.tools\/integrations\/[a-z0-9-]+\)/.test(adapters) && !adapters.includes("View docs"), "a card that is one link reads as its linked heading");
+    ok((await get("/docs/no-such-page.md")).status === 404 && (await get("/docs/api/no-such.md")).status === 404, "control: an unknown docs copy is still a 404");
+    const pricingMd = await get("/pricing", MD);
+    ok(isHtml(pricingMd), "control: a page with no copy answers its HTML whatever the Accept");
+
+    // The converter, offline: our own HTML only, read in one pass.
+    const md = htmlToMarkdown(`<html><body><nav>skip me</nav><main><nav>crumbs</nav><h1>T &amp; U</h1><p>a <a href="/x">link</a>, <code>c\`d</code> &rarr; <a href="#s">here</a><span>note</span></p><aside>side</aside><div data-md="skip">Loading...</div><button>b</button><table><tr><th>k</th><th>v</th></tr><tr><td>a|b</td><td><b>x</b></td></tr></table><ul><li>one</li><li>two<br>lines</li></ul><div class="ml-code" data-name="curl"><div class="ml-code-head"><span>curl</span></div><pre>echo \`\`\` &lt;a&gt;</pre></div><script>bad()</script><style>.x{}</style><!-- c --></main><footer>foot</footer></body></html>`, { baseUrl: SITE, pagePath: "/docs/t" });
+    ok(md === [
+      "# T & U",
+      `a [link](${SITE}/x), \`\`c\`d\`\` \u2192 [here](${SITE}/docs/t#s) note`,
+      "| k | v |\n| --- | --- |\n| a\\|b | **x** |",
+      "- one\n- two  \n  lines",
+      "````sh\necho ``` <a>\n````",
+    ].join("\n\n"), `the converter keeps text, links, code, tables and lists and drops navigation, controls, scripts and skipped parts:\n${md}`);
+    ok(pageMarkdownCopy(SITE, "/docs/t", "<main><p>no title</p></main>", "Fallback") === `# Fallback\n\nno title\n\nPage: ${SITE}/docs/t\n`, "a page with no h1 is titled by its caller");
+    ok(htmlToMarkdown('<main><a href="javascript:alert(1)">x</a><p>unclosed <b>bold</main>') === "x\n\nunclosed **bold**", "a script link is kept as its text, and an unclosed tag ends with its parent");
   }
 
   // --- llms.txt ----------------------------------------------------------------------

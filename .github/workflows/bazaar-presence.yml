@@ -215,7 +215,7 @@ jobs:
       - name: Install the x402 client
         id: install
         if: (steps.check.outputs.slugs != '' || steps.check.outputs.above_slugs != '' || steps.check.outputs.mcp_slugs != '') && github.ref == 'refs/heads/main'
-        run: npm ci --ignore-scripts && npm install --no-save --ignore-scripts @x402/fetch@2.32.0 @x402/core@2.32.0 @x402/evm@2.32.0 viem@2.52.2
+        run: npm ci --ignore-scripts && npm install --no-save --ignore-scripts @x402/fetch@2.34.0 @x402/core@2.34.0 @x402/evm@2.34.0 viem@2.52.2
       - name: Buy each newly missing route once
         id: buy
         if: steps.check.outputs.slugs != '' && github.ref == 'refs/heads/main'

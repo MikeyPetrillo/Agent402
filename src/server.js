@@ -5130,11 +5130,13 @@ function notFoundPage(res, { what = "Page", href = "/", label = "Home" } = {}) {
 // 410 with the retirement date and a link to the catalog. The markdown copy
 // stays a 410 either way: it is a machine surface, like the route.
 function retiredPage(res, gone, { markdown = false, negotiated = false } = {}) {
-  const what = gone.kind === "pack" ? "Skill pack" : "Tool";
-  const rep = gone.replacement ? Object.values(CATALOG).find((d) => d.slug === gone.replacement) : null;
-  const repHref = rep ? `/tools/${rep.slug}` : null;
+  const doc = gone.kind === "doc";
+  const what = gone.kind === "pack" ? "Skill pack" : doc ? "Doc" : "Tool";
+  // A retired doc's replacement is a docs page; a tool's or a pack's is a catalog tool.
+  const rep = !gone.replacement ? null : doc ? { slug: gone.replacement, name: gone.replacement.replace(/-/g, " ") } : Object.values(CATALOG).find((d) => d.slug === gone.replacement);
+  const repHref = rep ? (doc ? `/docs/${rep.slug}` : `/tools/${rep.slug}`) : null;
   if (rep && !markdown) {
-    const pack = skillPackOfToolSlug(rep.slug);
+    const pack = doc ? null : skillPackOfToolSlug(rep.slug);
     res.set(retirementHeaders(gone.retiredAt, `${BASE_URL}${repHref}`));
     return res.redirect(301, pack ? `/skills/${pack}` : repHref);
   }
@@ -5142,9 +5144,9 @@ function retiredPage(res, gone, { markdown = false, negotiated = false } = {}) {
   // asked for markdown): the status, the retirement headers and the replacement.
   if (markdown) {
     res.set(retirementHeaders(gone.retiredAt, repHref ? `${BASE_URL}${repHref}` : null)).vary("Accept");
-    return res.status(410).type("text/markdown; charset=utf-8").set("Cache-Control", negotiated ? "private, max-age=300" : "public, max-age=300").send(`# ${what} retired\n\n\`${gone.slug}\` was retired on ${gone.retiredAt}.${rep ? ` ${rep.name} answers the nearest question: ${BASE_URL}${repHref}.md` : gone.note ? ` ${gone.note}` : ""}\n\nThe catalog in markdown: ${BASE_URL}/tools.md\n`);
+    return res.status(410).type("text/markdown; charset=utf-8").set("Cache-Control", negotiated ? "private, max-age=300" : "public, max-age=300").send(`# ${what} retired\n\n\`${gone.slug}\` was retired on ${gone.retiredAt}.${rep ? ` ${rep.name} answers the nearest question: ${BASE_URL}${repHref}.md` : gone.note ? ` ${gone.note}` : ""}\n\n${doc ? `The docs in markdown: ${BASE_URL}/docs.md` : `The catalog in markdown: ${BASE_URL}/tools.md`}\n`);
   }
-  const all = gone.kind === "pack" ? { href: "/skills", label: "All skill packs" } : { href: "/tools", label: "All tools" };
+  const all = gone.kind === "pack" ? { href: "/skills", label: "All skill packs" } : doc ? { href: "/docs", label: "All docs" } : { href: "/tools", label: "All tools" };
   const body = `<div class="ml-gone">
       <div class="ml-gone-code">410</div>
       <h1 class="ml-gone-h1">${escHtml(what)} retired</h1>

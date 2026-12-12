@@ -51,6 +51,7 @@ import { sponsoredFeeBound, sponsorCeilingWord } from "./tempo-sponsor-ceiling.j
 import { signingHalted } from "./signing-halt.js";
 import { sanctionsScreenStatus } from "./sanctions-screen.js";
 import { clientFingerprint } from "./mpp-fallback.js";
+import { readSponsorPayingToken } from "./tempo-sponsor-fee-token.js";
 
 export const PATH_USD_ADDRESS = "0x20c0000000000000000000000000000000000000";
 export const SPONSOR_WINDOW_MS = 24 * 3_600_000;
@@ -112,21 +113,11 @@ const declinedBy = {};
 let timer = null;
 let local = createMemoryLimits();
 
+// The balance of the token the sponsor will pay fees in (src/tempo-sponsor-fee-token.js),
+// null when it cannot be known; 0 when no token covers a send.
 async function readBalanceUsd(address, env = process.env) {
-  const rpcUrl = String(env.TEMPO_RPC_URL || "https://rpc.tempo.xyz").trim();
-  const data = "0x70a08231" + address.toLowerCase().slice(2).padStart(64, "0");
-  try {
-    // TEMPO_RPC_URL, an operator setting.
-    const res = await fetch(rpcUrl, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_call", params: [{ to: PATH_USD_ADDRESS, data }, "latest"] }),
-      signal: AbortSignal.timeout(8000),
-    });
-    const hex = (await res.json())?.result;
-    if (typeof hex !== "string" || !/^0x[0-9a-fA-F]*$/.test(hex)) return null;
-    return Number(BigInt(hex === "0x" ? "0x0" : hex)) / 1e6;
-  } catch { return null; }
+  const paying = await readSponsorPayingToken(address, env);
+  return paying ? paying.usd : null;
 }
 async function readWindow(key, now) {
   let r = await shared.windowRead(NAME, key, { windowMs: SPONSOR_WINDOW_MS, now });

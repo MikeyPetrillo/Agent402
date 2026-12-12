@@ -78,7 +78,7 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   secret, a committed constant or a record we signed, and a person copying an address for a
   transfer copies it from the same place, never from a transaction list.
   `scripts/test-address-sources.js` fails a file that moves money and reads an explorer's address
-  history API.
+  history API or an RPC provider's per-address transfer history.
 
 - **One settlement, one sale:** a Solana settlement signature stands behind one sale
   (`src/sale-repeats.js`). The ledger's writer does not write a second sale under one (file and

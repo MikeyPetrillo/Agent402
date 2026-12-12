@@ -360,8 +360,9 @@ function shell(baseUrl, title, description, path, body, currentSlug) {
     extraCss,
     jsonLd: crumbs.ld,
     body: pageBody,
-    // A doc page's markdown copy; the hub (/docs) has none.
-    alternates: path.startsWith("/docs/") && currentSlug && Object.hasOwn(WIKI, currentSlug) ? [{ type: "text/markdown", href: `${baseUrl}${path}.md` }] : [],
+    // A doc page's markdown copy: the wiki text, or for the API reference the
+    // page itself converted (src/page-markdown.js).
+    alternates: path.startsWith("/docs/") && currentSlug && (Object.hasOwn(WIKI, currentSlug) || path === "/docs/api") ? [{ type: "text/markdown", href: `${baseUrl}${path}.md` }] : [],
   });
 }
 

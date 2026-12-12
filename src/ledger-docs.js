@@ -30,6 +30,7 @@ import { meteredTimeoutSentence } from "./metered-lead.js";
 import { creditsSalesEnabled } from "./credits-sales.js";
 import { lightningAnyEnabled } from "./lightning-config.js";
 import { cashcatBuyerSentence } from "./cashcat-accept.js";
+import { markdownAlternate } from "./markdown-negotiation.js";
 
 // A link in the docs page's own style (the get-a-wallet step).
 const DOC_LINK = (href, label) => `<a href="${esc(href)}" style="color:var(--ink);text-decoration:underline;text-underline-offset:3px;">${esc(label)}</a>`;
@@ -263,5 +264,6 @@ ${gateway.rows}
     jsonLd,
     extraCss,
     body,
+    alternates: markdownAlternate(baseUrl, "/docs"),
   });
 }
