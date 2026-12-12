@@ -112,6 +112,28 @@ const DOLLAR_FIGURE = /\$\s?\d/;
   }
 }
 
+// --- the alert registrations: the documentation-host rule mirrors the server's ---
+// keepalive-plan.js may import nothing but the lasting-effect list, so it
+// carries its own copy of the server's documentation-host test; the two are
+// held equal here over a corpus, and a real registration's answer passes.
+{
+  const { isDocumentationHost, parseTarget } = await import("../src/price-webhooks.js");
+  const { documentationHostOf, DOC_HOST_CLEANUP_SLUGS } = await import("./lib/keepalive-plan.js");
+  const serverDoc = (raw) => { try { const t = parseTarget(raw); return isDocumentationHost(t.host) ? t.host : null; } catch { return null; } };
+  const corpus = ["https://example.com/", "https://EXAMPLE.org/x?y=1", "https://example.net", "https://a.b.example/", "https://example/", " https://example.com/ ",
+    "http://example.com/", "https://u:p@example.com/", "https://example.com.evil.net/", "https://notexample.com/", "https://example.co/", "https://hooks.agent402.tools/",
+    "https://xn--exmple-cua.com/", "https://example.com:8443/", "ftp://example.com/", "https://[::1]/", "", "not a url", `https://example.com/${"a".repeat(2100)}`];
+  const off = corpus.filter((u) => documentationHostOf(u) !== serverDoc(u));
+  ok(off.length === 0, `the plan's documentation-host test reads every corpus URL as the server does${off.length ? ` (differs: ${off.map((u) => u.slice(0, 40)).join(", ")})` : ""}`);
+  ok(documentationHostOf(42) === null && documentationHostOf(null) === null && documentationHostOf({ toString: () => "https://example.com/" }) === null, "a url that is not a string is not a documentation host");
+  ok(JSON.stringify(DOC_HOST_CLEANUP_SLUGS) === JSON.stringify(["price-webhook", "coin-alert", "policy-alert"]) && DOC_HOST_CLEANUP_SLUGS.every((x) => CLEANUP_BUYS[x] && LASTING_EFFECT_SLUG_LIST.includes(x)), "the documentation-host rule covers exactly the three alert registrations, each a lasting-effect route");
+  const { PRICE_WEBHOOK_TOOLS } = await import("../src/tools/price-webhook-kit.js");
+  const pw = PRICE_WEBHOOK_TOOLS.find((t) => t.slug === "price-webhook");
+  const answer = await pw.handler(pw.discovery.input, { headers: {} });
+  ok(CLEANUP_BUYS["price-webhook"].requestClean(pw.discovery.input) && CLEANUP_BUYS["price-webhook"].answerClean(answer), `the real price-webhook handler, given its published example, answers what the rule confirms (registered ${answer?.registered}, delivers ${answer?.delivers})`);
+  ok(!CLEANUP_BUYS["policy-alert"].answerClean({ ...answer, delivers: true }) && !CLEANUP_BUYS["policy-alert"].answerClean({ ...answer, url: "https://hooks.agent402.tools/" }) && !CLEANUP_BUYS["policy-alert"].answerClean(null), "an answer that delivers, names another receiver, or is not an object fails the rule");
+}
+
 // --- changed-price detection -----------------------------------------------
 {
   const before = priceSnapshot([row("same", "$0.02"), row("up", "$0.60"), row("down", "$0.85"), row("gone", "$0.10"), row("now-quoted", "$0.10"), row("was-unpriced", "free")]);
