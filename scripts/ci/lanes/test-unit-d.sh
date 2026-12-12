@@ -76,6 +76,7 @@ t node scripts/test-stock-token-price.js
 # Wallet positions and PnL (model chain: multicall batches, pool prices, Aave and LP reads, average-cost ledger, log walk splits and budget, lanes never PublicNode - offline)
 t node scripts/test-wallet-portfolio.js
 t node scripts/test-company-registry.js
+t node scripts/test-companies-house.js
 t node scripts/test-named-entities.js
 # Stock token swap bars (Swap log decode both orders, UTC day and hour edges, resume after restart with no double count or gap, bounded reads per tick and day, the lease, history partial fields, 24-hour fields null with the reason - offline)
 t node scripts/test-stock-token-history.js

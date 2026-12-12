@@ -1,0 +1,466 @@
+// UK company register lookups on the Companies House public data API
+// (api.company-information.service.gov.uk): a company's profile, a search by
+// name, its officers, its persons with significant control and its filing
+// history. One upstream read per call, paced under the API's own limit
+// (src/tools/companies-house-rate.js).
+//
+// TERMS (read 2026-12-12). Companies House: "We impose no rules or
+// requirements on how the information on the public register is used";
+// commercial reuse is allowed, and the reuser stays responsible for data
+// protection law. The API needs a key (HTTP Basic, the key as the user name
+// and an empty password) and allows 600 requests in five minutes per key.
+// Offered only while COMPANIES_HOUSE_API_KEY is set (src/companies-house-switch.js).
+//
+// PEOPLE. Officers and persons with significant control are personal data on
+// a public register. These tools answer only what the register publishes for
+// them, and less: a name, role, appointment and resignation dates,
+// nationality, country of residence, occupation, the service address the
+// register shows, and the month and year of birth (the register publishes no
+// day, and a day is never passed on even if one arrived). The register's
+// internal person numbers and appointment links are not passed on. A protected
+// (super-secure) person with significant control is answered as the register
+// shows it: the kind and the statement, with no name.
+import { getJson } from "./enrich-kit.js";
+import { partialFields } from "../partial-answer.js";
+import { sourceField } from "./source-field.js";
+import { markResaleCleared } from "../resale-terms.js";
+import { underBudgetAll, PAYMENT_WINDOW_BUDGET_MS } from "../upstream-deadline.js";
+import { chPaced, CH_API_HOST } from "./companies-house-rate.js";
+import { companiesHouseKey, companiesHouseNotOffered } from "../companies-house-switch.js";
+
+const bad = (message, statusCode = 400) => Object.assign(new Error(message), { statusCode });
+
+const API = `https://${CH_API_HOST}`;
+const SITE = "https://find-and-update.company-information.service.gov.uk";
+const UPSTREAM = "Companies House";
+export const CH_LICENSE = Object.freeze({
+  source: "Companies House public register (UK)",
+  sourceSite: "https://find-and-update.company-information.service.gov.uk",
+});
+
+export const LIMIT_MAX = 100;
+const LIMIT_DEFAULT = 25;
+const START_MAX = 10_000;
+const NUMBER_MAX = 8;
+
+const str = (v) => (typeof v === "string" && v.trim() !== "" ? v : null);
+const bool = (v) => (typeof v === "boolean" ? v : null);
+const int = (v) => (Number.isInteger(v) ? v : null);
+
+/** A company number as the register writes it: eight characters, digits
+ *  zero-padded; a two-letter prefix (SC, NI, OC, ...) keeps six digits. */
+export function takeCompanyNumber(raw) {
+  const given = typeof raw === "string" || typeof raw === "number" ? String(raw).trim() : "";
+  if (given.length > NUMBER_MAX) throw bad(`"number" is at most ${NUMBER_MAX} characters`);
+  const s = given.replace(/\s+/g, "").toUpperCase();
+  if (/^\d{1,8}$/.test(s)) return s.padStart(8, "0");
+  const m = /^([A-Z]{2})(\d{1,6})$/.exec(s);
+  if (m) return m[1] + m[2].padStart(6, "0");
+  if (/^[A-Z0-9]{8}$/.test(s)) return s;
+  throw bad('"number" must be a UK company number: up to 8 digits (00445790), or two letters and up to 6 digits (SC123456)');
+}
+function takeLimit(raw) {
+  if (raw === undefined || raw === null || raw === "") return LIMIT_DEFAULT;
+  const n = typeof raw === "number" ? raw : /^\d{1,3}$/.test(String(raw).trim()) ? Number(String(raw).trim()) : NaN;
+  if (!Number.isInteger(n) || n < 1 || n > LIMIT_MAX) throw bad(`"limit" must be a whole number from 1 to ${LIMIT_MAX}`);
+  return n;
+}
+function takeStart(raw) {
+  if (raw === undefined || raw === null || raw === "") return 0;
+  const n = typeof raw === "number" ? raw : /^\d{1,5}$/.test(String(raw).trim()) ? Number(String(raw).trim()) : NaN;
+  if (!Number.isInteger(n) || n < 0 || n > START_MAX) throw bad(`"start" must be a whole number from 0 to ${START_MAX}`);
+  return n;
+}
+function takeFlag(raw, name) {
+  if (raw === undefined || raw === null || raw === "") return false;
+  if (raw === true || raw === "true" || raw === "1") return true;
+  if (raw === false || raw === "false" || raw === "0") return false;
+  throw bad(`"${name}" must be true or false`);
+}
+const FILING_CATEGORIES = Object.freeze(["accounts", "address", "annual-return", "capital", "change-of-name", "confirmation-statement", "incorporation", "liquidation", "miscellaneous", "mortgage", "officers", "resolution", "persons-with-significant-control", "insolvency", "gazette", "dissolution"]);
+function takeCategory(raw) {
+  if (raw === undefined || raw === null || raw === "") return null;
+  const c = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  if (!FILING_CATEGORIES.includes(c)) throw bad(`"category" must be one of ${FILING_CATEGORIES.join(", ")}`);
+  return c;
+}
+
+/** One paced, authenticated read. A 404 is returned to the caller to judge. */
+async function read(path) {
+  const key = companiesHouseKey();
+  if (!key) throw companiesHouseNotOffered();
+  const auth = `Basic ${Buffer.from(`${key}:`).toString("base64")}`;
+  try {
+    return await chPaced(() => getJson(`${API}${path}`, UPSTREAM, { Authorization: auth }));
+  } catch (err) {
+    // The source's own rate limit: retryable, with the window's tail as the wait.
+    if (err?.statusCode === 503 && !err.retryAfter) err.retryAfter = 30;
+    throw err;
+  }
+}
+const notFound = (number) => bad(`No company with number ${number} is on the Companies House register.`, 404);
+
+const address = (a) => {
+  if (!a || typeof a !== "object") return null;
+  const lines = [a.care_of && `c/o ${a.care_of}`, a.po_box && `PO Box ${a.po_box}`, a.premises, a.address_line_1, a.address_line_2].filter((x) => typeof x === "string" && x.trim());
+  return { lines, locality: str(a.locality), region: str(a.region), postalCode: str(a.postal_code), country: str(a.country) };
+};
+/** Month and year of birth only: a day is never passed on. */
+const birthMonth = (d) => (d && typeof d === "object" && int(d.year) ? { month: int(d.month), year: int(d.year) } : null);
+const companyUrl = (number) => `${SITE}/company/${number}`;
+
+export function companyProfile(c) {
+  const acc = c.accounts && typeof c.accounts === "object" ? c.accounts : {};
+  const cs = c.confirmation_statement && typeof c.confirmation_statement === "object" ? c.confirmation_statement : null;
+  const ard = acc.accounting_reference_date;
+  return {
+    number: String(c.company_number),
+    name: str(c.company_name),
+    status: str(c.company_status),
+    statusDetail: str(c.company_status_detail),
+    type: str(c.type),
+    subtype: str(c.subtype),
+    jurisdiction: str(c.jurisdiction),
+    incorporatedOn: str(c.date_of_creation),
+    ceasedOn: str(c.date_of_cessation),
+    registeredOffice: address(c.registered_office_address),
+    registeredOfficeInDispute: bool(c.registered_office_is_in_dispute),
+    sicCodes: Array.isArray(c.sic_codes) ? c.sic_codes.filter((x) => typeof x === "string") : [],
+    previousNames: Array.isArray(c.previous_company_names)
+      ? c.previous_company_names.filter((p) => p && typeof p === "object").map((p) => ({ name: str(p.name), from: str(p.effective_from), to: str(p.ceased_on) }))
+      : [],
+    accounts: {
+      referenceDate: ard && typeof ard === "object" ? { day: Number(ard.day) || null, month: Number(ard.month) || null } : null,
+      lastMadeUpTo: str(acc.last_accounts?.made_up_to),
+      lastType: str(acc.last_accounts?.type),
+      nextMadeUpTo: str(acc.next_made_up_to),
+      nextDue: str(acc.next_due),
+      overdue: bool(acc.overdue),
+    },
+    confirmationStatement: cs ? { lastMadeUpTo: str(cs.last_made_up_to), nextMadeUpTo: str(cs.next_made_up_to), nextDue: str(cs.next_due), overdue: bool(cs.overdue) } : null,
+    hasCharges: bool(c.has_charges),
+    hasInsolvencyHistory: bool(c.has_insolvency_history),
+    sourceUrl: companyUrl(String(c.company_number)),
+  };
+}
+
+export async function ukCompany(input) {
+  const number = takeCompanyNumber(input?.number);
+  const { status, data } = await read(`/company/${number}`);
+  if (status === 404) throw notFound(number);
+  sourceField(data, "company_number", "text", UPSTREAM);
+  return { found: true, company: companyProfile(data), ...CH_LICENSE, fetchedAt: new Date().toISOString() };
+}
+
+export async function ukCompanySearch(input) {
+  const q = typeof input?.q === "string" ? input.q.trim() : "";
+  if (!q) throw bad('Missing "q": a company name, or part of one');
+  if (q.length > 160) throw bad('"q" is capped at 160 characters');
+  const limit = takeLimit(input?.limit);
+  const start = takeStart(input?.start);
+  const { status, data } = await read(`/search/companies?q=${encodeURIComponent(q)}&items_per_page=${limit}&start_index=${start}`);
+  const rows = status === 404 ? [] : sourceField(data, "items", "list", UPSTREAM);
+  const total = status === 404 ? 0 : int(data?.total_results) ?? rows.length;
+  const companies = rows.filter((r) => r && typeof r === "object" && typeof r.company_number === "string").slice(0, limit).map((r) => ({
+    number: r.company_number,
+    name: str(r.title),
+    status: str(r.company_status),
+    type: str(r.company_type),
+    incorporatedOn: str(r.date_of_creation),
+    ceasedOn: str(r.date_of_cessation),
+    address: str(r.address_snippet),
+    sourceUrl: companyUrl(r.company_number),
+  }));
+  return { query: q, start, companies, ...paging(start, companies.length, total), ...CH_LICENSE, fetchedAt: new Date().toISOString() };
+}
+
+/** The partial-answer fields for a page from `start`, with the next page's start. */
+function paging(start, returned, total) {
+  const remaining = Math.max(total - start, 0);
+  return { ...partialFields(remaining, returned), totalOnRegister: total, nextStart: start + returned < total && returned > 0 ? start + returned : null };
+}
+
+/** A corporate officer's or owner's registration details, as the register gives them. */
+const corporateId = (i) => ({ legalForm: str(i.legal_form), legalAuthority: str(i.legal_authority), countryRegistered: str(i.country_registered), placeRegistered: str(i.place_registered), registrationNumber: str(i.registration_number) });
+export function officerRow(o) {
+  return {
+    name: str(o.name),
+    role: str(o.officer_role),
+    appointedOn: str(o.appointed_on),
+    resignedOn: str(o.resigned_on),
+    nationality: str(o.nationality),
+    countryOfResidence: str(o.country_of_residence),
+    occupation: str(o.occupation),
+    birthMonth: birthMonth(o.date_of_birth),
+    serviceAddress: address(o.address),
+    ...(o.identification && typeof o.identification === "object" ? { identification: corporateId(o.identification) } : {}),
+  };
+}
+
+export async function ukCompanyOfficers(input) {
+  const number = takeCompanyNumber(input?.number);
+  const limit = takeLimit(input?.limit);
+  const start = takeStart(input?.start);
+  const includeResigned = takeFlag(input?.includeResigned, "includeResigned");
+  const { status, data } = await read(`/company/${number}/officers?items_per_page=${limit}&start_index=${start}${includeResigned ? "" : "&filter=active"}`);
+  // The register answers an unknown number with an empty list and no links.
+  if (status === 404 || (data && typeof data === "object" && !data.links?.self && !(int(data.total_results) > 0))) throw notFound(number);
+  const rows = sourceField(data, "items", "list", UPSTREAM);
+  const officers = rows.filter((r) => r && typeof r === "object").slice(0, limit).map(officerRow);
+  const total = int(data.total_results) ?? officers.length;
+  return {
+    number, includeResigned, start, officers,
+    ...paging(start, officers.length, total),
+    counts: { active: int(data.active_count), resigned: int(data.resigned_count), inactive: int(data.inactive_count) },
+    sourceUrl: `${companyUrl(number)}/officers`,
+    ...CH_LICENSE, fetchedAt: new Date().toISOString(),
+  };
+}
+
+const PSC_SECURE = "super-secure-person-with-significant-control";
+export function pscRow(p) {
+  const kind = str(p.kind);
+  const base = { kind, notifiedOn: str(p.notified_on), ceasedOn: str(p.ceased_on), ceased: bool(p.ceased) };
+  if (kind === PSC_SECURE || kind === "super-secure-beneficial-owner") return { ...base, statement: str(p.description) };
+  const row = { ...base, name: str(p.name), naturesOfControl: Array.isArray(p.natures_of_control) ? p.natures_of_control.filter((x) => typeof x === "string") : [] };
+  if (/^individual/.test(kind || "")) {
+    Object.assign(row, { nationality: str(p.nationality), countryOfResidence: str(p.country_of_residence), birthMonth: birthMonth(p.date_of_birth) });
+  }
+  if (p.identification && typeof p.identification === "object") {
+    row.identification = corporateId(p.identification);
+  }
+  row.serviceAddress = address(p.address);
+  return row;
+}
+
+export async function ukCompanyPsc(input) {
+  const number = takeCompanyNumber(input?.number);
+  const limit = takeLimit(input?.limit);
+  const start = takeStart(input?.start);
+  const { status, data } = await read(`/company/${number}/persons-with-significant-control?items_per_page=${limit}&start_index=${start}`);
+  if (status === 404 || (data && typeof data === "object" && !data.links?.self && !(int(data.total_results) > 0))) throw notFound(number);
+  const rows = sourceField(data, "items", "list", UPSTREAM);
+  const persons = rows.filter((r) => r && typeof r === "object").slice(0, limit).map(pscRow);
+  const total = int(data.total_results) ?? persons.length;
+  return {
+    number, start, persons,
+    ...paging(start, persons.length, total),
+    counts: { active: int(data.active_count), ceased: int(data.ceased_count) },
+    sourceUrl: `${companyUrl(number)}/persons-with-significant-control`,
+    ...CH_LICENSE, fetchedAt: new Date().toISOString(),
+  };
+}
+
+export function filingRow(number, f) {
+  const id = str(f.transaction_id);
+  return {
+    date: str(f.date),
+    type: str(f.type),
+    category: str(f.category),
+    subcategory: str(f.subcategory),
+    description: str(f.description),
+    descriptionValues: f.description_values && typeof f.description_values === "object" ? f.description_values : null,
+    actionDate: str(f.action_date),
+    pages: int(f.pages),
+    transactionId: id,
+    documentUrl: id && f.links?.document_metadata ? `${SITE}/company/${number}/filing-history/${encodeURIComponent(id)}/document?format=pdf&download=0` : null,
+  };
+}
+
+export async function ukCompanyFilings(input) {
+  const number = takeCompanyNumber(input?.number);
+  const limit = takeLimit(input?.limit);
+  const start = takeStart(input?.start);
+  const category = takeCategory(input?.category);
+  const { status, data } = await read(`/company/${number}/filing-history?items_per_page=${limit}&start_index=${start}${category ? `&category=${category}` : ""}`);
+  if (status === 404) throw notFound(number);
+  const rows = sourceField(data, "items", "list", UPSTREAM);
+  const filings = rows.filter((r) => r && typeof r === "object").slice(0, limit).map((f) => filingRow(number, f));
+  const total = int(data.total_count) ?? filings.length;
+  return {
+    number, category, start, filings,
+    ...paging(start, filings.length, total),
+    sourceUrl: `${companyUrl(number)}/filing-history`,
+    ...CH_LICENSE, fetchedAt: new Date().toISOString(),
+  };
+}
+
+const NUMBER_PROP = { type: "string", maxLength: NUMBER_MAX, description: "UK company number: up to 8 digits (zero-padded), or two letters and up to 6 digits (SC, NI, OC, ...)" };
+const LIMIT_PROP = { type: "number", description: `Most rows to return, 1-${LIMIT_MAX} (default ${LIMIT_DEFAULT})` };
+const START_PROP = { type: "number", description: "Row to start from, for the next page (default 0; nextStart in an answer)" };
+const TAGS = ["data", "company", "uk", "united-kingdom", "companies-house", "business-register", "company-register", "kyc", "kyb", "registry"];
+const SOURCE_TAIL = "Official register data from Companies House.";
+const UK_ADDR = { lines: ["Tesco House, Shire Park", "Kestrel Way"], locality: "Welwyn Garden City", region: null, postalCode: "AL7 1GA", country: "United Kingdom" };
+
+export const COMPANIES_HOUSE_TOOLS = [
+  {
+    route: "GET /api/uk-company",
+    name: "UK company profile (Companies House)",
+    slug: "uk-company",
+    category: "data",
+    price: "$0.003",
+    description: `A UK company's register profile by company number. Returns its name, status, type, jurisdiction, incorporation and cessation dates, registered office, SIC codes, previous names, accounts and confirmation statement dates (last, next due, overdue), and charge and insolvency flags, with a link to the register page. ?number=00445790. ${SOURCE_TAIL}`,
+    tags: [...TAGS, "company-profile", "sic"],
+    aliases: ["companies-house-company", "uk-company-profile"],
+    upstreamHosts: ["api.company-information.service.gov.uk"],
+    discovery: {
+      input: { number: "00445790" },
+      inputSchema: { properties: { number: NUMBER_PROP }, required: ["number"] },
+      output: {
+        example: {
+          found: true,
+          company: {
+            number: "00445790", name: "TESCO PLC", status: "active", statusDetail: null, type: "plc", subtype: null, jurisdiction: "england-wales",
+            incorporatedOn: "1947-11-27", ceasedOn: null, registeredOffice: UK_ADDR, registeredOfficeInDispute: false, sicCodes: ["47110"],
+            previousNames: [{ name: "TESCO STORES (HOLDINGS) PUBLIC LIMITED COMPANY", from: "1981-12-14", to: "1983-08-25" }, { name: "TESCO STORES (HOLDINGS) LIMITED", from: "1947-11-27", to: "1981-12-14" }],
+            accounts: { referenceDate: { day: 26, month: 2 }, lastMadeUpTo: "2026-02-28", lastType: "group", nextMadeUpTo: "2027-02-26", nextDue: "2027-08-26", overdue: false },
+            confirmationStatement: { lastMadeUpTo: "2026-06-18", nextMadeUpTo: "2027-06-18", nextDue: "2027-07-02", overdue: false },
+            hasCharges: false, hasInsolvencyHistory: false,
+            sourceUrl: "https://find-and-update.company-information.service.gov.uk/company/00445790",
+          },
+          ...CH_LICENSE,
+          fetchedAt: "2026-12-12T15:00:00.000Z",
+        },
+      },
+    },
+    handler: ukCompany,
+  },
+  {
+    route: "GET /api/uk-company-search",
+    name: "UK company search (Companies House)",
+    slug: "uk-company-search",
+    category: "data",
+    price: "$0.003",
+    description: `Search the UK company register by name. Returns matching companies, paged, each with its number, name, status, type, incorporation and cessation dates and address, and how many matched on the register. ?q=tesco&limit=10. ${SOURCE_TAIL}`,
+    tags: [...TAGS, "company-search", "search"],
+    aliases: ["companies-house-search"],
+    upstreamHosts: ["api.company-information.service.gov.uk"],
+    discovery: {
+      input: { q: "tesco", limit: 1 },
+      inputSchema: {
+        properties: { q: { type: "string", maxLength: 160, description: "A company name, or part of one" }, limit: LIMIT_PROP, start: START_PROP },
+        required: ["q"],
+      },
+      output: {
+        example: {
+          query: "tesco", start: 0,
+          companies: [
+            { number: "00445790", name: "TESCO PLC", status: "active", type: "plc", incorporatedOn: "1947-11-27", ceasedOn: null, address: "Tesco House, Shire Park, Kestrel Way, Welwyn Garden City, United Kingdom, AL7 1GA", sourceUrl: "https://find-and-update.company-information.service.gov.uk/company/00445790" },
+          ],
+          returned: 1, matched: 356, complete: false, truncated: true, totalOnRegister: 356, nextStart: 1,
+          ...CH_LICENSE,
+          fetchedAt: "2026-12-12T15:00:00.000Z",
+        },
+      },
+    },
+    handler: ukCompanySearch,
+  },
+  {
+    route: "GET /api/uk-company-officers",
+    name: "UK company officers (Companies House)",
+    slug: "uk-company-officers",
+    category: "data",
+    price: "$0.003",
+    description: `The officers on a UK company's register entry, by company number. Directors, secretaries and members, current ones by default, each with the name, role, appointment and resignation dates, nationality, country of residence, occupation, service address and month and year of birth, as the register publishes them (no day of birth); a corporate officer adds its registration details. Paged. ?number=OC339865. ${SOURCE_TAIL}`,
+    tags: [...TAGS, "officers", "directors", "company-officers"],
+    aliases: ["companies-house-officers", "uk-company-directors"],
+    upstreamHosts: ["api.company-information.service.gov.uk"],
+    discovery: {
+      input: { number: "OC339865", limit: 1 },
+      inputSchema: {
+        properties: { number: NUMBER_PROP, limit: LIMIT_PROP, start: START_PROP, includeResigned: { type: "boolean", description: "Include resigned officers (default false: current officers only)" } },
+        required: ["number"],
+      },
+      output: {
+        example: {
+          number: "OC339865", includeResigned: false, start: 0,
+          officers: [{
+            name: "BALMAIN ASSET MANAGEMENT LLP", role: "corporate-llp-designated-member", appointedOn: "2008-09-03", resignedOn: null, nationality: null, countryOfResidence: null, occupation: null, birthMonth: null,
+            serviceAddress: { lines: ["Hyde Park House", "5 Manfred Road"], locality: "London", region: null, postalCode: "SW15 2RS", country: "United Kingdom" },
+          }],
+          returned: 1, matched: 2, complete: false, truncated: true, totalOnRegister: 2, nextStart: 1,
+          counts: { active: 2, resigned: 0, inactive: 0 },
+          sourceUrl: "https://find-and-update.company-information.service.gov.uk/company/OC339865/officers",
+          ...CH_LICENSE,
+          fetchedAt: "2026-12-12T15:00:00.000Z",
+        },
+      },
+    },
+    handler: ukCompanyOfficers,
+  },
+  {
+    route: "GET /api/uk-company-psc",
+    name: "UK persons with significant control (Companies House)",
+    slug: "uk-company-psc",
+    category: "data",
+    price: "$0.003",
+    description: `A UK company's persons with significant control (beneficial owners), by company number. Each has its kind (an individual, a corporate entity or a legal person), name, natures of control, notified and ceased dates and service address; an individual adds nationality, country of residence and month and year of birth (no day), a company adds its registration details. Paged. ?number=00519500. ${SOURCE_TAIL}`,
+    tags: [...TAGS, "psc", "beneficial-ownership", "ubo", "ownership"],
+    aliases: ["companies-house-psc", "uk-beneficial-owners"],
+    upstreamHosts: ["api.company-information.service.gov.uk"],
+    discovery: {
+      input: { number: "00519500" },
+      inputSchema: { properties: { number: NUMBER_PROP, limit: LIMIT_PROP, start: START_PROP }, required: ["number"] },
+      output: {
+        example: {
+          number: "00519500", start: 0,
+          persons: [{
+            kind: "corporate-entity-person-with-significant-control", notifiedOn: "2016-04-06", ceasedOn: null, ceased: false,
+            name: "Tesco Holdings Limited", naturesOfControl: ["ownership-of-shares-75-to-100-percent", "voting-rights-75-to-100-percent", "right-to-appoint-and-remove-directors"],
+            identification: { legalForm: "Limited By Shares", legalAuthority: "United Kingdom (England)", countryRegistered: "England", placeRegistered: "Companies House", registrationNumber: "00243011" },
+            serviceAddress: { lines: ["Tesco House", "Shire Park", "Kestrel Way"], locality: "Welwyn Garden City", region: null, postalCode: "AL7 1GA", country: "United Kingdom" },
+          }],
+          returned: 1, matched: 1, complete: true, truncated: false, totalOnRegister: 1, nextStart: null,
+          counts: { active: 1, ceased: 0 },
+          sourceUrl: "https://find-and-update.company-information.service.gov.uk/company/00519500/persons-with-significant-control",
+          ...CH_LICENSE,
+          fetchedAt: "2026-12-12T15:00:00.000Z",
+        },
+      },
+    },
+    handler: ukCompanyPsc,
+  },
+  {
+    route: "GET /api/uk-company-filings",
+    name: "UK company filing history (Companies House)",
+    slug: "uk-company-filings",
+    category: "data",
+    price: "$0.003",
+    description: `A UK company's filing history by company number, newest first. Optionally one category (accounts, confirmation-statement, officers, ...); each filing has its date, form type, category, description code and values, page count and a link to the document on the register. Paged. ?number=00445790&category=accounts. ${SOURCE_TAIL}`,
+    tags: [...TAGS, "filings", "filing-history", "accounts"],
+    aliases: ["companies-house-filings", "uk-filing-history"],
+    upstreamHosts: ["api.company-information.service.gov.uk"],
+    discovery: {
+      input: { number: "00445790", category: "accounts", limit: 1 },
+      inputSchema: {
+        properties: { number: NUMBER_PROP, category: { type: "string", enum: [...FILING_CATEGORIES], description: "Only filings in this category" }, limit: LIMIT_PROP, start: START_PROP },
+        required: ["number"],
+      },
+      output: {
+        example: {
+          number: "00445790", category: "accounts", start: 0,
+          filings: [{
+            date: "2026-07-25", type: "AA", category: "accounts", subcategory: null, description: "accounts-with-accounts-type-group", descriptionValues: { made_up_date: "2026-02-28" },
+            actionDate: "2026-02-28", pages: 236, transactionId: "MzUzNDMwNDQ5M2FkaXF6a2N4",
+            documentUrl: "https://find-and-update.company-information.service.gov.uk/company/00445790/filing-history/MzUzNDMwNDQ5M2FkaXF6a2N4/document?format=pdf&download=0",
+          }],
+          returned: 1, matched: 55, complete: false, truncated: true, totalOnRegister: 55, nextStart: 1,
+          sourceUrl: "https://find-and-update.company-information.service.gov.uk/company/00445790/filing-history",
+          ...CH_LICENSE,
+          fetchedAt: "2026-12-12T15:00:00.000Z",
+        },
+      },
+    },
+    handler: ukCompanyFilings,
+  },
+];
+
+// Companies House: "We impose no rules or requirements on how the information
+// on the public register is used." The entity tools are cleared for a paid
+// answer through a third party; the two that answer people's details
+// (officers, persons with significant control) are not marked, so they are
+// sold on this server's own routes only.
+markResaleCleared(COMPANIES_HOUSE_TOOLS, ["uk-company", "uk-company-search", "uk-company-filings"], "the Companies House public register");
+
+// Every handler runs under one budget (src/upstream-deadline.js).
+underBudgetAll(COMPANIES_HOUSE_TOOLS, PAYMENT_WINDOW_BUDGET_MS);
