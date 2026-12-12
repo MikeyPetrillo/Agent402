@@ -58,6 +58,18 @@ import { sessionOption, sessionChallengeProblem, sessionMode, canonicalEscrow, d
 import { lockFile } from "./spend-ledger.js";
 import { ensureConfigDir } from "./config-dir.js";
 
+/**
+ * pay.fetch's tool description: every way it pays, as this code pays it. x402
+ * exact (EVM from AGENT_KEY, Solana from SOLANA_AGENT_KEY) and upto (EVM, the
+ * ceiling signed), an MPP Tempo charge, an MPP Tempo session unless
+ * AGENT402_OUTSIDE_SESSIONS=off, and a card through Link only while
+ * AGENT402_LINK_PAY=on.
+ */
+export function payFetchDescription({ env = process.env, autoUsd, linkPay = false } = {}) {
+  const sessions = sessionMode(env) !== "off";
+  return `Fetch a URL; on HTTP 402, pay the seller from this computer's wallet and return its answer (untrustedContent). Pays x402 exact (EVM, Solana) or upto (EVM, a signed ceiling), or an MPP Tempo charge${sessions ? " or session" : ""} in USDC.e. Checks the seller first; pays unasked only a known seller under $${autoUsd}, else asks or returns a quoteId. Caps: AGENT402_OUTSIDE_*. Agent402 is not a party to the sale.${linkPay ? " Card sellers: via your own Link account, approved there (linkSpendRequestId)." : ""}`;
+}
+
 export const QUOTE_TTL_MS = 120_000;
 export const ANSWER_MAX_BYTES = 1_000_000;
 /** How long a Link spend request made by pay.fetch may wait for approval (Link's own window). */

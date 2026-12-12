@@ -89,6 +89,8 @@ await import("./test-upto-permit.js");
 await import("./test-solana-rpc.js");
 // 0-session) pay.fetch pays MPP sessions: open, vouchers, close, under the caps (./test-mpp-session.js).
 await import("./test-mpp-session.js");
+// 0-surface) pay.fetch's description names every way it pays; another live server's session holds count against the caps (./test-pay-fetch-surface.js).
+await import("./test-pay-fetch-surface.js");
 // 0-mpp) pay.fetch pays MPP Tempo charges, card charges through Link (opt-in), and links funding when short (./test-pay-mpp.js).
 await import("./test-pay-mpp.js");
 // 0-bundle) the one-click desktop bundle and its manifest (./test-bundle.js).

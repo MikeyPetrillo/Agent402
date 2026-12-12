@@ -16,12 +16,15 @@
 //
 // The day's totals are kept in spend.json (./spend-ledger.js, mode 0600) under
 // `outside`, so a restart or a second server on the machine reads the same
-// figures; calls in flight hold their amount in this process until they end.
+// figures; calls in flight hold their amount in this process until they end,
+// and the session deposits another live server on this computer holds in an
+// open channel (its rows in sessions.json) are counted here too.
 // A payment whose outcome is unknown is counted as spent (the safe direction).
 import { readFileSync, writeFileSync, renameSync, chmodSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { ensureConfigDir } from "./config-dir.js";
 import { dayKey, nextDayStart, lockFile } from "./spend-ledger.js";
+import { otherServersHeld } from "./mpp-session-pay.js";
 
 export const OUTSIDE_ENV = Object.freeze({
   perCall: "AGENT402_OUTSIDE_MAX_PER_CALL",
@@ -59,9 +62,10 @@ export function sellerKeys({ payTo, host }) {
 }
 
 export class OutsideCaps {
-  constructor({ file, env = process.env, now = () => Date.now(), warn = () => {} }) {
+  constructor({ file, env = process.env, now = () => Date.now(), warn = () => {}, externalHolds = () => [] }) {
     this.file = file;
     this.now = now;
+    this.externalHolds = externalHolds; // () => [{ usd, payTo, host }]: amounts other live servers hold
     this.caps = Object.fromEntries(Object.keys(OUTSIDE_ENV).map((k) => [k, outsideCapOf(env, k, warn)]));
     this.inflight = new Set(); // { micro, keys }
   }
@@ -80,7 +84,10 @@ export class OutsideCaps {
 
   _inflight(keys = null) {
     let total = 0, seller = 0;
-    for (const h of this.inflight) {
+    let others = [];
+    try { others = this.externalHolds() || []; } catch { others = []; }
+    const held = [...this.inflight, ...others.map((o) => ({ micro: Math.max(0, toMicro(o.usd)), keys: sellerKeys(o) }))];
+    for (const h of held) {
       total += h.micro;
       if (keys && h.keys.some((k) => keys.includes(k))) seller += h.micro;
     }
@@ -220,5 +227,5 @@ export class OutsideCaps {
 
 /** The caps for this process's environment, kept in the config folder's spend.json. */
 export function outsideCapsFromEnv({ env = process.env, dir, warn = () => {} } = {}) {
-  return new OutsideCaps({ file: join(dir, "spend.json"), env, warn });
+  return new OutsideCaps({ file: join(dir, "spend.json"), env, warn, externalHolds: () => otherServersHeld({ dir }) });
 }

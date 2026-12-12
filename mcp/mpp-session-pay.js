@@ -24,6 +24,7 @@
 // Every value read here is a number, an address or an identifier of a fixed
 // shape; no text the seller wrote is passed on.
 import { join } from "node:path";
+import { readFileSync } from "node:fs";
 import { TEMPO_CHAIN_ID, TEMPO_CAIP2, TEMPO_USDC } from "./mpp-pay.js";
 
 export const SESSION_DECIMALS = 6;
@@ -219,6 +220,33 @@ const pidAlive = (pid) => {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try { process.kill(pid, 0); return true; } catch (e) { return e?.code === "EPERM"; }
 };
+
+/**
+ * The deposits other servers on this computer still hold in open channels,
+ * read from the sessions file: [{ usd, payTo, host }], one per row kept by
+ * another process that is alive (a stopped server's rows are taken over at
+ * the next start and held there again, ./pay-any.js recoverSessions). This
+ * process's own rows are held in its memory and are not read here, and a
+ * channel to Agent402's own host is never held to the outside caps. Read on
+ * every cap check, so two servers on one wallet never spend one remainder
+ * twice. [] when the file is missing or does not read.
+ */
+export function otherServersHeld({ dir, pid = process.pid, alive = pidAlive, readFile = null } = {}) {
+  if (!dir) return [];
+  let doc;
+  try {
+    const read = readFile || ((f) => readFileSync(f, "utf8"));
+    doc = JSON.parse(read(join(dir, SESSIONS_FILE)));
+  } catch { return []; }
+  const rows = Array.isArray(doc?.channels) ? doc.channels : [];
+  const out = [];
+  for (const r of rows) {
+    if (!r || typeof r !== "object" || r.own || r.pid === pid || !alive(r.pid)) continue;
+    const held = /^[0-9]{1,30}$/.test(String(r.heldRaw ?? "")) ? toUsd(String(r.heldRaw)) : 0;
+    if (held > 0 && ADDRESS.test(String(r.recipient || ""))) out.push({ usd: held, payTo: r.recipient, host: String(r.host || "") });
+  }
+  return out;
+}
 
 /** The row kept for one channel: every amount in base units, as a string. */
 export function sessionRowOf(ch, pid = process.pid) {
