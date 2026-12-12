@@ -8,6 +8,7 @@
 // a plain alternation or a bounded repeat with no nested quantifier, so a
 // hostile page costs time linear in its capped length.
 
+import { statedEvidence } from "../evidence-scale.js";
 export const MAX_TEXT_CHARS = 200_000;
 export const MAX_SENTENCE_CHARS = 600;
 export const QUOTE_CHARS = 300;
@@ -543,7 +544,7 @@ export function chooseCurrent(all, pages, fields, asOf, { complete, policyPageRe
       live.push({ ...c, w, explicit: !!(c.window || page.window.from || page.window.to), rank: FAMILY_RANK[page.family] ?? 5 });
     }
     if (!live.length) {
-      current[field] = { value: null, state: complete && policyPageRead ? "not_posted" : "not_on_pages_read", quote: null, url: null };
+      current[field] = { value: null, state: complete && policyPageRead ? "not_posted" : "not_on_pages_read", evidence: statedEvidence(false), quote: null, url: null };
       continue;
     }
     // A version whose window covers the date wins over an undated statement.
@@ -563,11 +564,11 @@ export function chooseCurrent(all, pages, fields, asOf, { complete, policyPageRe
     if (against.length) {
       const values = [lead, ...against].map((c) => ({ value: c.value, quote: c.quote, url: c.url }));
       conflicts.push({ field, values });
-      current[field] = { value: null, state: "posted", conflict: true, values, quote: null, url: null };
+      current[field] = { value: null, state: "posted", evidence: statedEvidence(true), conflict: true, values, quote: null, url: null };
       continue;
     }
     const also = others.slice(0, 4).map((c) => ({ value: c.value, quote: c.quote, url: c.url }));
-    current[field] = { value: lead.value, state: "posted", quote: lead.quote, url: lead.url, effectiveFrom: lead.w.from || null, effectiveTo: lead.w.to || null, ...(also.length ? { also } : {}) };
+    current[field] = { value: lead.value, state: "posted", evidence: statedEvidence(true), quote: lead.quote, url: lead.url, effectiveFrom: lead.w.from || null, effectiveTo: lead.w.to || null, ...(also.length ? { also } : {}) };
   }
   return { current, upcoming, superseded, conflicts };
 }

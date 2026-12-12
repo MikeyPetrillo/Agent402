@@ -41,6 +41,7 @@
 // Egress on a caller URL: wallet-only (src/pow.js), never on the free tier.
 // Covered offline by scripts/test-policy-finder.js.
 import { safeFetch } from "./fetch-guard.js";
+import { EVIDENCE_SCALE } from "../evidence-scale.js";
 import { assertRobotsAllow, isRobotsRefusal } from "./robots-gate.js";
 import { runHtml } from "./html-pool.js";
 import { runPdfText } from "./pdf-offthread.js";
@@ -588,6 +589,8 @@ export async function runPolicyFinder(input, req, { deps = realDeps, perPageUsd 
       ...(p.rendered ? { rendered: true } : p.shell ? { needsRender: true, ...(p.renderSkipped ? { renderSkipped: p.renderSkipped } : {}) } : {}),
     })),
     current,
+    // Each current field's evidence word, on the one scale the extraction packs share.
+    evidenceScale: EVIDENCE_SCALE,
     upcoming,
     superseded,
     conflicts,
@@ -689,7 +692,8 @@ export const POLICY_FINDER_TOOL = {
         asOf: "2026-12-11",
         topics: {"fields": ["refunds", "refundOnCancel", "privacyContact", "dataSale", "governingLaw", "arbitration"]},
         pagesFound: [{"url": "https://agent402.tools/terms", "title": "Terms of Service - Agent402", "kind": "terms", "status": "current", "pageStatus": "ok", "dates": {"effective": null, "updated": "2026-12-10", "modified": null, "published": null, "lastmod": null, "httpLastModified": "2026-12-10", "inUrl": null}}, {"url": "https://agent402.tools/privacy", "title": "Privacy - Agent402", "kind": "privacy", "status": "current", "pageStatus": "ok", "dates": {"effective": null, "updated": "2026-12-11", "modified": null, "published": null, "lastmod": null, "httpLastModified": "2026-12-11", "inUrl": null}}],
-        current: {"refunds": {"value": {"window": "7 days"}, "state": "posted", "quote": "An owed refund is reviewed within 7 days.", "url": "https://agent402.tools/terms", "effectiveFrom": null, "effectiveTo": null}, "refundOnCancel": {"value": null, "state": "not_posted", "quote": null, "url": null}, "privacyContact": {"value": {"email": "help@agent402.tools"}, "state": "posted", "quote": "In the EEA, the UK and Switzerland you can ask for access, correction or erasure at help@agent402.tools; we answer within one month.", "url": "https://agent402.tools/privacy", "effectiveFrom": null, "effectiveTo": null}, "dataSale": {"value": {"sold": false}, "state": "posted", "quote": "We do not sell payer data.", "url": "https://agent402.tools/terms", "effectiveFrom": null, "effectiveTo": null}, "governingLaw": {"value": {"law": "North Carolina"}, "state": "posted", "quote": "These terms are governed by the laws of the State of North Carolina and applicable U.S.", "url": "https://agent402.tools/terms", "effectiveFrom": null, "effectiveTo": null}, "arbitration": {"value": null, "state": "not_posted", "quote": null, "url": null}},
+        current: {"refunds": {"value": {"window": "7 days"}, "state": "posted", "evidence": "listed", "quote": "An owed refund is reviewed within 7 days.", "url": "https://agent402.tools/terms", "effectiveFrom": null, "effectiveTo": null}, "refundOnCancel": {"value": null, "state": "not_posted", "evidence": "not_listed", "quote": null, "url": null}, "privacyContact": {"value": {"email": "help@agent402.tools"}, "state": "posted", "evidence": "listed", "quote": "In the EEA, the UK and Switzerland you can ask for access, correction or erasure at help@agent402.tools; we answer within one month.", "url": "https://agent402.tools/privacy", "effectiveFrom": null, "effectiveTo": null}, "dataSale": {"value": {"sold": false}, "state": "posted", "evidence": "listed", "quote": "We do not sell payer data.", "url": "https://agent402.tools/terms", "effectiveFrom": null, "effectiveTo": null}, "governingLaw": {"value": {"law": "North Carolina"}, "state": "posted", "evidence": "listed", "quote": "These terms are governed by the laws of the State of North Carolina and applicable U.S.", "url": "https://agent402.tools/terms", "effectiveFrom": null, "effectiveTo": null}, "arbitration": {"value": null, "state": "not_posted", "evidence": "not_listed", "quote": null, "url": null}},
+        evidenceScale: [["listed"], ["photo_yes", "photo_no"], ["inferred"], ["not_listed"]],
         upcoming: [],
         superseded: [],
         conflicts: [],

@@ -123,6 +123,7 @@ async function runRooms(file, path, { question = Q, pageImages } = {}) {
   ok(reason("summer-tile.jpg") === "banner" && reason("crrlogo.png") === "logo", `a wide promo tile in the header is a banner and the logo is a logo (${reason("summer-tile.jpg")}, ${reason("crrlogo.png")})`);
   ok(out.resortFee.state === "not_on_this_page" && out.resortFee.scope === "page" && out.parking.state === "not_on_this_page" && out.parking.scope === "page", `a room page that posts no fee or parking says not_on_this_page, scope page (${JSON.stringify(out.resortFee)}, ${JSON.stringify(out.parking)})`);
   ok(Array.isArray(out.evidenceScale) && out.evidenceScale[0][0] === "listed" && out.evidenceScale.at(-1)[0] === "not_listed", "the answer carries the one evidence scale, strongest first");
+  ok(out.resortFee.evidence === "not_listed" && out.parking.evidence === "not_listed", `a term the page does not state carries evidence not_listed (${out.resortFee.evidence}, ${out.parking.evidence})`);
 }
 // Control: the same kitchen photo without a closer look stays can't tell (the old answer).
 {
@@ -147,6 +148,7 @@ async function runRooms(file, path, { question = Q, pageImages } = {}) {
   ok(out.pageType === "policies" && out.rows.length === 0 && out.rowsPartial.returned === 0, `a policies page has no room row (${out.pageType}, ${out.rows.map((r) => r.name)})`);
   ok(calls.length === 0 && out.steps.find((s) => s.slug === "image-describe")?.skipped === true, "no photo is asked about on a page with no room type");
   ok(out.resortFee.state === "amount" && out.resortFee.amount === 20 && /\$20/.test(out.resortFee.quote), `resort fee $20 with its words (${JSON.stringify(out.resortFee)})`);
+  ok(out.resortFee.evidence === "listed" && out.parking.evidence === "listed", `a term the page states carries evidence listed (${out.resortFee.evidence}, ${out.parking.evidence})`);
   ok(out.parking.state === "included_in_resort_fee" && /fee includes/.test(out.parking.quote), `parking is included in the resort fee, with the words (${JSON.stringify(out.parking)})`);
   ok(JSON.stringify(out.parking.passes?.map((p) => p.count)) === "[1,2,3]" && /Two Bedroom/.test(out.parking.passes[1].unit), `the passes per unit size (${JSON.stringify(out.parking.passes)})`);
 }

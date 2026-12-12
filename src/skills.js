@@ -2155,10 +2155,11 @@ const SKILL_PACKS_ALL = [
         photoAnswer: { answer: "yes", confidence: "high", image: "https://agent402.tools/fixtures/sample-kitchen.png" },
         photoShared: false,
       }],
-      resortFee: { state: "not_on_this_page", scope: "page" },
-      parking: { state: "none", quote: "Free parking.", scope: "page" },
+      resortFee: { state: "not_on_this_page", scope: "page", evidence: "not_listed" },
+      parking: { state: "none", quote: "Free parking.", scope: "page", evidence: "listed" },
       rateOptions: [],
       discounts: [],
+      evidenceScale: [["listed"], ["photo_yes", "photo_no"], ["inferred"], ["not_listed"]],
       structuredRooms: [
         { name: "Garden Studio", type: "HotelRoom", occupancy: "2", beds: "1 Queen", amenities: ["Full kitchen", "Free parking"] },
         { name: "Harbor Suite", type: "Suite", occupancy: "4", beds: "1 King; 1 Sleeper sofa", rooms: "1" },
