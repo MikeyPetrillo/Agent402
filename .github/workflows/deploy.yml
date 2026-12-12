@@ -3420,6 +3420,12 @@ jobs:
       - name: Accessibility (axe-core, WCAG 2.2 AA, 1440 light + 375 dark; real browser)
         run: TARGET_URL=http://127.0.0.1:3000 node scripts/test-axe.js
 
+      # Page-speed budget: home, /pricing, a tool page and /start read as a phone
+      # (390 px, 4x CPU, slow 4G), LCP and total blocking time under budget, and
+      # nothing render-blocking in the head beyond the theme setter.
+      - name: Page-speed budget (LCP and TBT on a throttled phone; real browser)
+        run: TARGET_URL=http://127.0.0.1:3000 node scripts/test-page-speed-budget.js
+
       # No page sets a short column beside a much taller one at 1440 px (the home
       # start band and /decide hero class); /decide is rendered from its module
       # when the decide tools are off.
