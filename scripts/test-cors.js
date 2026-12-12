@@ -47,7 +47,7 @@ ok(!corsAllowsPath("/api/status/probe"), "the deny list is load-bearing for the 
 // The Onramp session route mints a token on our key: no browser origin may call it.
 {
   const { ONRAMP_SESSION_PATH } = await import("../src/onramp-session.js");
-  for (const p of [ONRAMP_SESSION_PATH, ONRAMP_SESSION_PATH.toUpperCase()]) ok(!corsAllowsPath(p), `the Onramp token route answers no cross-origin call: ${p}`);
+  for (const p of [ONRAMP_SESSION_PATH, ONRAMP_SESSION_PATH.toUpperCase(), "/api/onramp-link", "/API/ONRAMP-LINK/"]) ok(!corsAllowsPath(p), `an Onramp minting route answers no cross-origin call: ${p}`);
   ok(corsAllowsPath("/api/onramp-rates") && corsAllowsPath("/api/hash"), "CONTROL: other /api/ paths still allow");
 }
 

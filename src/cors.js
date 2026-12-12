@@ -59,11 +59,12 @@ export const CORS_EXACT = new Set(["/openapi.json", "/llms.txt", "/api", "/v1", 
  * credential-gated, so exposing them buys nothing and widens the blast radius
  * of a leaked token to "any page the operator visits".
  */
-// `/api/onramp-session` mints a session token on this server's Onramp key:
-// the provider forbids a token-minting endpoint that answers every origin, so
-// no page on another site may call it from a browser (a server, an agent and
-// the MCP client read it directly, with no CORS involved).
-export const CORS_DENY_PREFIXES = ["/__operator", "/api/status/probe", "/api/route/external-debug", "/api/onramp-session"];
+// `/api/onramp-session` and `/api/onramp-link` each mint an Onramp session on
+// this server's key: the provider forbids a token-minting endpoint that
+// answers every origin, so no page on another site may read either from a
+// browser (a server, an agent and the MCP client read them directly, with no
+// CORS involved).
+export const CORS_DENY_PREFIXES = ["/__operator", "/api/status/probe", "/api/route/external-debug", "/api/onramp-session", "/api/onramp-link"];
 
 /**
  * Response headers a cross-origin caller may READ. The payment four are the

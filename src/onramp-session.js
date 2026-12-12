@@ -69,9 +69,26 @@ export async function mintOnrampToken({ address, network, config, fetchImpl = fe
  * The route handler. `limit(req)` is the limiter's verdict; `mint` is
  * injectable for tests.
  */
-export function createOnrampSessionRoute({ config, limit = () => ({ limited: false }), mint = mintOnrampToken, log = () => {} }) {
+// A browser on another site can send a CORS-simple POST (text/plain, no
+// preflight) that it cannot read but that would still count against the
+// visitor's own per-address limit. So a call is judged BEFORE the limiter:
+// only a JSON body, and no browser request from another origin (an Origin
+// other than this server's, or Sec-Fetch-Site naming another site). A server,
+// an agent or the local MCP client sends neither header and is served as before.
+export function crossSiteOrJsonRefusal(req, ownOrigin) {
+  const type = String(req.headers?.["content-type"] || "").split(";")[0].trim().toLowerCase();
+  if (type !== "application/json") return { status: 415, error: "send the request as JSON: Content-Type: application/json" };
+  const site = String(req.headers?.["sec-fetch-site"] || "").trim().toLowerCase();
+  const origin = String(req.headers?.origin || "").trim();
+  if ((site && site !== "same-origin" && site !== "none") || (origin && origin !== ownOrigin)) return { status: 403, error: "this route is not served to pages on other sites" };
+  return null;
+}
+
+export function createOnrampSessionRoute({ config, ownOrigin = "", limit = () => ({ limited: false }), mint = mintOnrampToken, log = () => {} }) {
   return async (req, res) => {
     res.set("Cache-Control", "no-store");
+    const refused = crossSiteOrJsonRefusal(req, ownOrigin);
+    if (refused) return res.status(refused.status).json({ error: refused.error });
     const rl = limit(req);
     if (rl?.limited) {
       res.set("Retry-After", String(Math.max(1, Number(rl.retryAfterSeconds) || 60)));

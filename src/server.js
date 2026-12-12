@@ -9393,7 +9393,7 @@ if (blockingDomainsEnabled()) {
 const ONRAMP_CONFIG = onrampConfig();
 if (ONRAMP_CONFIG) {
   const onrampLimiter = createRateLimiter("onramp-session", { perMin: 3, perHour: 20 });
-  app.post(ONRAMP_SESSION_PATH, createOnrampSessionRoute({ config: ONRAMP_CONFIG, limit: (req) => onrampLimiter.check(clientIp(req)), log: (m) => console.warn(m) }));
+  app.post(ONRAMP_SESSION_PATH, createOnrampSessionRoute({ config: ONRAMP_CONFIG, ownOrigin: new URL(BASE_URL).origin, limit: (req) => onrampLimiter.check(clientIp(req)), log: (m) => console.warn(m) }));
 }
 app.get("/api/reputation", (req, res) => {
   notePayerCheck(req, "reputation", capturePostHogPayerCheck);
