@@ -170,9 +170,8 @@ export function gapMeter(everyMs = 2, { lessCollector = false } = {}) {
 // came late says nothing more about the time before it. A turn with fewer
 // samples than one per MIN_SAMPLE_SPACING intervals of its reading (the
 // sampler starved) reads no collector time at all: the stricter reading,
-// never a guess that could excuse a hold. The profile's clock is the one
-// process.hrtime reads (both monotonic), mapped to performance.now() by
-// their fixed offset.
+// never a guess that could excuse a hold. The profile's clock is mapped to
+// performance.now() by the profile's end time, read beside the stop.
 //
 // start() and stop() may be called around each measured phase; the samples
 // accumulate. The gc entries are kept too, so a caller can still report the
@@ -185,7 +184,6 @@ export function collectorMeter({ intervalUs = 1000 } = {}) {
   const gc = []; // 1 where that sample's frame is the collector
   const entries = []; // { at, ms, kind } of each gc entry while started
   let session = null, observer = null, running = false, collectorSamples = 0;
-  const hrOrigin = () => Number(process.hrtime.bigint()) / 1e6 - performance.now();
   const firstAtOrAfter = (t) => { let lo = 0, hi = at.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (at[mid] < t) lo = mid + 1; else hi = mid; } return lo; };
   return {
     intervalUs,
@@ -206,10 +204,17 @@ export function collectorMeter({ intervalUs = 1000 } = {}) {
     async stop() {
       if (!running) return;
       running = false;
+      const before = performance.now();
       const { profile } = await session.post("Profiler.stop");
+      const after = performance.now();
       for (const e of observer.takeRecords()) entries.push({ at: e.startTime, ms: e.duration, kind: e.detail?.kind });
       observer.disconnect();
-      const offset = hrOrigin();
+      // The profile's clock mapped to performance.now() by the profile's own
+      // end, read beside the stop: process.hrtime is not the profiler's clock
+      // everywhere (on macOS the profiler counts time asleep and hrtime does
+      // not, so after a sleep the two drift apart by minutes and no sample
+      // lands in any turn).
+      const offset = profile.endTime / 1000 - (before + after) / 2;
       const gcIds = new Set(profile.nodes.filter((nd) => nd.callFrame.functionName === "(garbage collector)").map((nd) => nd.id));
       let ts = profile.startTime;
       for (let i = 0; i < profile.samples.length; i++) {
