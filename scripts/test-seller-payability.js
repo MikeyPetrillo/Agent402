@@ -32,11 +32,12 @@ const delay = (ms, signal) => new Promise((resolve, reject) => {
  *  unpaid call may take `bareDelayMs` of real time (honouring its abort
  *  signal) and move the tool's clock on by `bareAdvanceMs`. */
 function toolWith({ listingsOf, bare, pay, spendOk = true, bareDelayMs = 0, bareAdvanceMs = 0, wallet = async () => null } = {}) {
-  const spent = { may: [], note: [], adjust: [], payOpts: [] };
+  const spent = { may: [], note: [], adjust: [], payOpts: [], bareHeaders: [] };
   let clock = 1_757_000_000_000;
   const tool = buildSellerPayabilityTool({
     pay: pay || (async (u, o) => { spent.payOpts.push(o); return { result: { ok: true }, quote: { usd: 0.01, atomic: "10000" }, receipt: { network: "eip155:8453", payer: "0xpayer", transaction: "0xtx", success: true } }; }),
     fetchImpl: async (u, init) => {
+      spent.bareHeaders.push(init?.headers || {});
       if (bareDelayMs) await delay(bareDelayMs, init?.signal);
       clock += bareAdvanceMs;
       return wrap(bare || res402([accept()]));
@@ -77,6 +78,9 @@ function toolWith({ listingsOf, bare, pay, spendOk = true, bareDelayMs = 0, bare
   ok(spent.may[0]?.chain === "base" && spent.may[0].usd === 0.01, "every check asks the Base wallet's daily ceiling BEFORE any call, for the cap");
   ok(spent.note[0]?.usd === 0.01, "and books the cap against that ceiling up front");
   ok(spent.adjust[0] === 0.01, "then corrects the booking down to what payX402 actually SIGNED (out.quote.usd)");
+  // Both legs are marked as a relay of a caller-chosen URL, so this server's
+  // own-origin-only routes refuse them (src/own-origin-only.js).
+  ok(spent.bareHeaders[0]?.["X-Agent402-Relay"] === "1" && spent.payOpts[0]?.headers?.["X-Agent402-Relay"] === "1", "the unpaid and the paid call both carry the relay header");
   const blocked = toolWith({ spendOk: false });
   let e = null; try { await blocked.tool.handler({ url: "https://s.example" }, {}); } catch (x) { e = x; }
   ok(e?.statusCode === 429 && /daily ceiling/.test(e.message), "a wallet at its daily ceiling refuses 429 before spending, and says so");

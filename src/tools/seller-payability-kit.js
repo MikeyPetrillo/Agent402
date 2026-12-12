@@ -45,6 +45,7 @@
 //     the buyer's own authorization and turn a slow seller into a free check.
 // The target must also pass the SSRF guard and answer a real 402. The seller's
 // response body is third-party text, so it is truncated and marked untrusted.
+import { RELAY_HEADER } from "../own-origin-only.js";
 import { markUntrusted } from "./provenance.js";
 import { evmCredentialBudgetMs, evmCredentialSettleableMs, evmSellerSignBy, EVM_SELLER_ALLOWANCE_MS } from "../evm-validity.js";
 import { maySpend as realMaySpend, noteSpend as realNoteSpend, adjustSpend as realAdjustSpend, reserveSpend as realReserveSpend, composeReserve, spendRefusalFields } from "../external-spend-guard.js";
@@ -276,7 +277,10 @@ export function buildSellerPayabilityTool({
     try {
       const res = await fetchImpl(url, {
         method,
-        headers: { Accept: "application/json", ...(method === "POST" ? { "Content-Type": "application/json" } : {}) },
+        // Marked as a relay of a caller-chosen URL (both legs), so this
+        // server's own-origin-only routes refuse it as they refuse a page on
+        // another site (src/own-origin-only.js).
+        headers: { Accept: "application/json", [RELAY_HEADER]: "1", ...(method === "POST" ? { "Content-Type": "application/json" } : {}) },
         ...(method === "POST" ? { body: JSON.stringify(body ?? {}) } : {}),
         redirect: "manual",
         signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
@@ -325,6 +329,7 @@ export function buildSellerPayabilityTool({
         const out = await pay(url, {
           maxAtomic: BigInt(Math.round(maxUsd * 1e6)),
           method,
+          headers: { [RELAY_HEADER]: "1" },
           ...(method === "POST" ? { body: body ?? {} } : {}),
           chain: spendChain,
           // Both bounds carry the request's REMAINING budget, so no leg of the

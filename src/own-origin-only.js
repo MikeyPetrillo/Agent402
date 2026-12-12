@@ -6,13 +6,20 @@
 // call over a connector. A server, an agent or the local MCP client sends no
 // Origin and no Sec-Fetch-Site and is served as before.
 
-/** True when the request is a browser call from a page on another site: a
+/** The header this server's own relays of a caller-chosen URL send (the
+ *  seller payability check, both legs): an answer to it goes back to a caller
+ *  the route cannot see, so it is judged as a page on another site. Present
+ *  at all = a relay; a caller can only add refusals by sending it. */
+export const RELAY_HEADER = "X-Agent402-Relay";
+
+/** True when the request is a browser call from a page on another site (a
  *  Sec-Fetch-Site other than same-origin or none, or an Origin other than
- *  `ownOrigin`. */
+ *  `ownOrigin`), or one of this server's relays (RELAY_HEADER). */
 export function browserCrossSite(req, ownOrigin) {
   const site = String(req?.headers?.["sec-fetch-site"] || "").trim().toLowerCase();
   const origin = String(req?.headers?.origin || "").trim();
-  return Boolean((site && site !== "same-origin" && site !== "none") || (origin && origin !== ownOrigin));
+  const relayed = req?.headers?.[RELAY_HEADER.toLowerCase()] !== undefined;
+  return Boolean((site && site !== "same-origin" && site !== "none") || (origin && origin !== ownOrigin) || relayed);
 }
 
 export const OWN_ORIGIN_ONLY_ERROR = "this tool is not served to pages on other sites";

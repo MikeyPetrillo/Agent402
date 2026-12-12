@@ -22,6 +22,7 @@ ok(!browserCrossSite(h({ origin: OWN, "sec-fetch-site": "same-origin" }), OWN), 
 ok(!browserCrossSite(h({ "sec-fetch-site": "none" }), OWN), "CONTROL: a typed address (Sec-Fetch-Site none) is not cross-site");
 for (const [hd, why] of [[{ origin: "https://other.example" }, "another Origin"], [{ origin: "null" }, "Origin null"], [{ "sec-fetch-site": "cross-site" }, "Sec-Fetch-Site cross-site"], [{ "sec-fetch-site": "same-site" }, "Sec-Fetch-Site same-site"], [{ origin: OWN, "sec-fetch-site": "cross-site" }, "own Origin with cross-site fetch"]])
   ok(browserCrossSite(h(hd), OWN), `cross-site: ${why}`);
+ok(browserCrossSite(h({ "x-agent402-relay": "1" }), OWN), "this server's relay of a caller-chosen URL is refused like another site");
 ok(inheritedDefFields([{ slug: "a" }, { slug: "b", ownOriginOnly: true }]).ownOriginOnly === true, "a pack with an own-origin-only step inherits the mark");
 ok(inheritedDefFields([{ slug: "a" }, { slug: "b" }]).ownOriginOnly === undefined, "CONTROL: a pack without one does not");
 ok(dispatchable({ slug: "x", handler: () => ({}), ownOriginOnly: true }).ok === false, "the router and plans never dispatch an own-origin-only tool");
@@ -42,6 +43,12 @@ try {
     ok(pre.headers.get("access-control-allow-origin") === null, `its preflight is not granted: ${path} (${pre.status})`);
     const own = await fetch(`${srv.url}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body });
     ok(own.status !== 403, `CONTROL: a server-side call still reaches it: ${path} (${own.status})`);
+  }
+  // A relay of a caller-chosen URL: seller-payability pointed at this
+  // server's own minting route gets the refusal, never a minted answer.
+  {
+    const viaRouter = await fetch(`${srv.url}/api/onramp-link`, { method: "POST", headers: { "content-type": "application/json", "x-agent402-relay": "1" }, body });
+    ok(viaRouter.status === 403, `the route refuses a request marked as our relay (${viaRouter.status})`);
   }
   const ctl = await fetch(`${srv.url}/api/hash`, { method: "POST", headers: XS, body: JSON.stringify({ text: "a" }) });
   ok(ctl.status !== 403 && ctl.headers.get("access-control-allow-origin") === "*", `CONTROL: another tool still answers every origin (${ctl.status})`);
