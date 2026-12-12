@@ -450,6 +450,7 @@ ${FOLD_MARKER}
 ${paidCallHtml ? `<section id="paid-call" style="max-width:1180px;margin:0 auto;padding:64px 30px 0;">
   <h2 class="hm-h2" style="margin:0 0 22px;">Watch a call get paid.</h2>
   ${paidCallHtml}
+  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);margin-top:18px;"><a href="/leaderboard" style="display:inline-flex;align-items:flex-end;min-height:24px;color:var(--ink);text-decoration:none;border-bottom:1px solid var(--ink);padding-bottom:1px;white-space:nowrap;">See the leaderboard →</a></div>
 </section>
 
 ` : ""}<section id="why" style="max-width:1180px;margin:0 auto;padding:64px 30px 0;scroll-margin-top:90px;">

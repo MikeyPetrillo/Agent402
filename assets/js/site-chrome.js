@@ -43,6 +43,9 @@ document.addEventListener('DOMContentLoaded', function(){
   // Header dropdowns (a disclosure, groupTriggerHtml in ledger-chrome.js): the
   // section word is a link; the caret button beside it opens its panel on a
   // click, Enter or Space, and ArrowDown opens it and moves to its first link.
+  // The caret is out of the Tab order (tabindex -1, so the bar is one stop
+  // per section and main is reached in fewer presses): ArrowDown on the
+  // section word opens the panel and moves to its first link, as on the caret.
   // Hover shows the panel too (CSS); focus alone never does. The button's
   // aria-expanded follows whether the panel shows. Escape closes an open panel
   // and returns focus to the button (a hovered panel stays shut until the
@@ -64,13 +67,16 @@ document.addEventListener('DOMContentLoaded', function(){
     }
     g.a402Close = function(){ if (g.classList.contains('mlnav-open')) { g.classList.remove('mlnav-open'); sync(); } };
     t.addEventListener('click', function(){ if (g.classList.contains('mlnav-open')) close(); else open(); });
-    t.addEventListener('keydown', function(e){
+    function openToFirst(e){
       if (e.key !== 'ArrowDown') return;
       e.preventDefault();
       open();
       var first = dd.querySelector('a[href]');
       if (first) first.focus();
-    });
+    }
+    t.addEventListener('keydown', openToFirst);
+    var word = t.previousElementSibling;
+    if (word && word.tagName === 'A') word.addEventListener('keydown', openToFirst);
     g.addEventListener('mouseenter', function(){ g.classList.remove('mlnav-shut'); later(); });
     g.addEventListener('mouseleave', function(){ g.classList.remove('mlnav-shut'); later(); });
     g.addEventListener('focusout', function(e){
@@ -86,6 +92,19 @@ document.addEventListener('DOMContentLoaded', function(){
   document.addEventListener('click', function(e){
     groups.forEach(function(g){ if (!g.contains(e.target) && g.a402Close) g.a402Close(); });
   });
+  // Tab bars that scroll sideways (spec C-9): a bar holding more than it shows
+  // fades at the edge that hides items (ml-cue-r, ml-cue-l), so a reader sees
+  // there is more; the classes follow the scroll and the width.
+  try {
+    var cueBars = Array.prototype.slice.call(document.querySelectorAll('.ml-tabs-in, .ml-seg, .ml-strip, .mfb-tabs, [data-scroll-cue]'));
+    var cue = function(el){
+      var more = el.scrollWidth - el.clientWidth > 1;
+      el.classList.toggle('ml-cue-l', more && el.scrollLeft > 1);
+      el.classList.toggle('ml-cue-r', more && el.scrollLeft < el.scrollWidth - el.clientWidth - 1);
+    };
+    cueBars.forEach(function(el){ cue(el); el.addEventListener('scroll', function(){ cue(el); }, { passive: true }); });
+    window.addEventListener('resize', function(){ cueBars.forEach(cue); }, { passive: true });
+  } catch (e) {}
   // Section tabs: on a phone the strip scrolls sideways; bring the current tab
   // into view without moving the page.
   try {

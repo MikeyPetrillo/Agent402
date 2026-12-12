@@ -67,7 +67,7 @@ export function sdkPlaygroundPage(baseUrl) {
     .sp-sub{color:var(--muted);margin:0 0 1.5rem;font-size:var(--fs-base)}
   .sp-sub a{color:var(--accent)}
   .sp-examples{display:flex;flex-wrap:wrap;gap:.5rem;margin-bottom:1rem}
-  .sp-example{background:transparent;border:1px solid var(--hairline);border-radius:var(--radius);color:var(--faint);padding:.4rem .85rem;font-family:var(--font-mono);font-size:var(--fs-sm);cursor:pointer;transition:var(--dur-fast)}
+  .sp-example{display:inline-flex;align-items:center;min-height:36px;background:transparent;border:1px solid var(--hairline);border-radius:var(--radius);color:var(--faint);padding:.4rem .85rem;font-family:var(--font-mono);font-size:var(--fs-sm);cursor:pointer;transition:var(--dur-fast)}
   .sp-example:hover{border-color:var(--accent);color:var(--ink)}
   .sp-example.active{background:var(--panel);color:var(--on-panel);border-color:var(--ink);font-weight:700}
   .sp-editor-wrap{display:flex;gap:1rem;margin-bottom:1rem}
@@ -81,7 +81,7 @@ export function sdkPlaygroundPage(baseUrl) {
   .sp-result .log{color:var(--on-panel)}
   .sp-result .err{color:var(--on-panel-bad)}
   .sp-actions{display:flex;gap:.75rem;align-items:center;margin-bottom:1.5rem}
-  .sp-run{padding:.5rem 1.5rem;background:var(--panel);color:var(--on-panel);font-weight:700;font-size:var(--fs-md);border:none;border-radius:var(--radius);font-family:var(--font-mono);cursor:pointer}
+  .sp-run{min-height:36px;padding:.5rem 1.5rem;background:var(--panel);color:var(--on-panel);font-weight:700;font-size:var(--fs-md);border:none;border-radius:var(--radius);font-family:var(--font-mono);cursor:pointer}
   .sp-run:hover{opacity:.85}
   .sp-run:disabled{opacity:.5;cursor:not-allowed}
   .sp-status{color:var(--faint);font-size:var(--fs-md);font-family:var(--font-mono)}

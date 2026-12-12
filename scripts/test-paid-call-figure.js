@@ -58,6 +58,7 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
   ok(/<script src="\/js\/paid-call\.js\?v=[^"]+" defer><\/script>/.test(tp) && tp.includes(".pc-track{"), "a tool page loads the figure's styles and first-party script");
   const home = ledgerHomePage("http://127.0.0.1:3000", catalog, {}, {}, [], { chainsOffered: 12 });
   ok(/<section id="paid-call"[\s\S]*Watch a call get paid\.[\s\S]*<code class="pc-v">GET \/api\/answer<\/code>[\s\S]*\$0\.08 USDC/.test(home), "home shows the cited-answer call at its catalog price");
+  ok(/<section id="paid-call"[\s\S]*?<a href="\/leaderboard"[^>]*>See the leaderboard →<\/a>[\s\S]*?<\/section>/.test(home), "the home paid-call band links the leaderboard (spec D-4)");
   ok(/<code class="pc-v">on 12 chains<\/code>/.test(home), "home reads the chain count the server offers");
   const deck = x402101Page("https://agent402.tools", { demoTool: catalog["GET /api/uuid"] });
   ok(/<section class="s101-slide" id="recap"[\s\S]*?<figure class="pc" data-pc[\s\S]*?<\/section>/.test(deck) && /\$0\.001 USDC/.test(deck), "/101 shows the demo's call on the recap slide");

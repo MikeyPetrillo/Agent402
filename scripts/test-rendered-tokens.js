@@ -216,6 +216,20 @@ function audit() {
     if (!visible(th, cs) || !th.textContent.trim()) continue;
     if (!/Geist Mono/i.test(cs.fontFamily) || !near(parseFloat(cs.fontSize), fs2xs) || cs.fontWeight !== "500" || cs.textTransform !== "uppercase") note("table-head", `${cs.fontFamily.split(",")[0].replace(/["']/g, "")} ${cs.fontSize} ${cs.fontWeight} ${cs.textTransform}`, th);
   }
+  // Control heights (DESIGN.md components.control-height): at a mouse width a
+  // button that draws its edge is 36, 44 or 48px tall, and a text field or
+  // select 21 to 48px. The header's own controls are the chrome's (their sizes
+  // are held by test-a11y-controls.js); a phone's coarse floor is 44px.
+  if (innerWidth >= 1200) {
+    for (const el of document.body.querySelectorAll("button, .btn, select, input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=hidden]):not([type=color]):not([type=file]):not([type=image])")) {
+      if (el.closest(SKIP) || el.closest("header, nav, .ml-nav, .ml-mm, table")) continue;
+      const cs = getComputedStyle(el);
+      if (!visible(el, cs) || !drawsEdge(el, cs)) continue;
+      const h = Math.round(el.getBoundingClientRect().height);
+      const field = el.matches("select, input");
+      if (field ? h < 21 || h > 48 : ![36, 44, 48].includes(h)) note("height", `${el.tagName.toLowerCase()} ${h}px`, el);
+    }
+  }
   // One code size (DESIGN.md "Code blocks"): every code block reads at --fs-sm.
   const fsSm = steps.get("--fs-sm") || 13;
   for (const pre of document.body.querySelectorAll("main pre")) {
@@ -236,6 +250,28 @@ function audit() {
     if (serifH ? !near(px, fs4) : px > fs3 + 0.5) note("h1-scale", `${serifH ? "serif" : "Geist"} ${Math.round(px)}px`, h);
     if (cs.lineHeight === "normal") note("h1-scale", "line height normal", h);
   }
+  // One page head (DESIGN.md "One page head"): where a trail sits right over
+  // the page's first h1, the gap between them is --crumb-gap, whatever the
+  // page's own padding (the shell's markPageHead), and a lede right under the
+  // h1 starts --h1-gap below it.
+  {
+    const crumb = document.querySelector('main nav[aria-label="Breadcrumb"], .ml-crumb-auto nav[aria-label="Breadcrumb"]');
+    const hh = document.querySelector("main h1.ml-ph-h1");
+    const gapPx = parseFloat(rootStyle.getPropertyValue("--crumb-gap")) || 16;
+    const h1GapPx = parseFloat(rootStyle.getPropertyValue("--h1-gap")) || 16;
+    // The /101 deck centers each slide's headline in a full-screen slide (a template of its own).
+    if (crumb && hh && !hh.closest(".s101-slide") && crumb.getBoundingClientRect().height > 0 && hh.getBoundingClientRect().height > 0) {
+      // A line kept above the h1 (a page whose text is pinned to its date) is spaced like the trail.
+      const above = hh.previousElementSibling && hh.previousElementSibling.classList.contains("ml-ph-kept") ? hh.previousElementSibling : crumb;
+      const gap = Math.round(hh.getBoundingClientRect().top - above.getBoundingClientRect().bottom);
+      if (Math.abs(gap - gapPx) > 2) note("page-head", `trail to h1 ${gap}px (want ${gapPx})`, hh);
+      const lede = hh.nextElementSibling;
+      if (lede && lede.classList.contains("ml-ph-lede") && lede.getBoundingClientRect().height > 0) {
+        const lg = Math.round(lede.getBoundingClientRect().top - hh.getBoundingClientRect().bottom);
+        if (Math.abs(lg - h1GapPx) > 2) note("page-head", `h1 to lede ${lg}px (want ${h1GapPx})`, lede);
+      }
+    }
+  }
   // One left edge: at a desktop width the page's h1 starts where the header's
   // brand mark starts (the 1180px container and its gutter), except two
   // templates of their own: the docs layout (its sidebar sits to the left, on
@@ -243,7 +279,9 @@ function audit() {
   // report's own card (.report), one position on every report.
   const h1 = document.querySelector("main h1");
   const brand = document.querySelector(".mlc-brand");
-  if (h1 && brand && innerWidth >= 1200 && !h1.closest(".ml-docs-main, .ml-wh-grid, .report") && h1.getBoundingClientRect().width > 0) {
+  // On a phone the same edge is the 16px gutter the brand sits on: no page
+  // column keeps its desktop inset there (the left-edge rule at 375 px).
+  if (h1 && brand && (innerWidth >= 1200 || innerWidth <= 600) && !h1.closest(".ml-docs-main, .ml-wh-grid, .report") && h1.getBoundingClientRect().width > 0) {
     const dx = Math.round(h1.getBoundingClientRect().left - brand.getBoundingClientRect().left);
     if (Math.abs(dx) > 2) note("left-edge", `h1 ${dx > 0 ? "+" : ""}${dx}px from the brand`, h1);
   }
@@ -278,7 +316,7 @@ try {
         if (r.steps < 10 || r.palette < 20) { fail(`${path} @${width}: the token sets were not read from the stylesheet (${r.steps} steps, ${r.palette} colors)`); continue; }
         if (r.read < 10) { fail(`${path} @${width}: only ${r.read} text elements read`); continue; }
         pagesRead++; elements += r.read;
-        for (const p of r.problems) fail(`${path} @${width}: ${p.kind} ${p.value} ${p.kind === "serif-size" ? "(the serif is for --fs-4xl and up)" : p.kind === "accent-on-panel" ? "(accent text on a dark panel: use --accent-lit)" : p.kind === "left-edge" ? "(an h1 starts at the container's left edge, under the brand)" : p.kind === "radius" ? "(a control or card that draws its edge is round at --radius)" : p.kind === "table-head" ? "(a column head is 2xs mono uppercase at 500)" : p.kind === "code-size" ? "(a code block reads at --fs-sm)" : p.kind === "h1-scale" ? "(serif h1 at --fs-4xl, Geist h1 at --fs-3xl or under, line height set)" : "is not a token value"} (${p.count} element${p.count === 1 ? "" : "s"}, first ${p.first})`);
+        for (const p of r.problems) fail(`${path} @${width}: ${p.kind} ${p.value} ${p.kind === "serif-size" ? "(the serif is for --fs-4xl and up)" : p.kind === "accent-on-panel" ? "(accent text on a dark panel: use --accent-lit)" : p.kind === "left-edge" ? "(an h1 starts at the container's left edge, under the brand)" : p.kind === "radius" ? "(a control or card that draws its edge is round at --radius)" : p.kind === "table-head" ? "(a column head is 2xs mono uppercase at 500)" : p.kind === "page-head" ? "(trail to h1 is --crumb-gap, h1 to lede --h1-gap)" : p.kind === "height" ? "(a button is 36, 44 or 48px; a field 21 to 48px)" : p.kind === "code-size" ? "(a code block reads at --fs-sm)" : p.kind === "h1-scale" ? "(serif h1 at --fs-4xl, Geist h1 at --fs-3xl or under, line height set)" : "is not a token value"} (${p.count} element${p.count === 1 ? "" : "s"}, first ${p.first})`);
       } catch (e) { fail(`${path} @${width}: ${String(e.message).split("\n")[0].slice(0, 160)}`); }
     }
     console.log(`@${width}: ${pagesRead} of ${PAGES.length} pages read, ${elements} text elements`);
@@ -296,6 +334,7 @@ try {
         const sq = document.createElement("input"); sq.type = "text"; sq.setAttribute("aria-label", "Square control"); sq.style.cssText = "border:1px solid var(--control);border-radius:0"; document.body.appendChild(sq);
         const tb = document.createElement("table"); tb.innerHTML = "<thead><tr><th>Bold head control</th></tr></thead>"; tb.querySelector("th").style.setProperty("font-weight", "700", "important"); document.body.appendChild(tb);
         const mainEl2 = document.querySelector("main") || document.body; const cp = document.createElement("pre"); cp.textContent = "Small code control"; cp.style.fontSize = "var(--fs-xs)"; mainEl2.appendChild(cp);
+        const hb = document.createElement("button"); hb.textContent = "Short button control"; hb.style.cssText = "border:1px solid var(--control);border-radius:var(--radius);height:30px;min-height:0;padding:0 8px;line-height:1"; mainEl2.appendChild(hb);
         const bh = document.createElement("h1"); bh.textContent = "Big h1 control"; bh.style.cssText = "font-family:var(--font-display);font-size:var(--fs-5xl)"; mainEl2.appendChild(bh);
         const obs = document.createElement("div"); obs.style.background = "var(--obsidian-bg)"; const oacc = document.createElement("p"); oacc.textContent = "Obsidian control"; oacc.style.color = "var(--accent)"; obs.appendChild(oacc); document.body.appendChild(obs);
         const lit = document.createElement("div"); lit.style.background = "var(--panel)"; const ok = document.createElement("p"); ok.textContent = "Lit control"; ok.style.color = "var(--accent-lit)"; lit.appendChild(ok); document.body.appendChild(lit);
@@ -307,6 +346,7 @@ try {
       else if (width >= 1200 && !/left-edge/.test(seen)) fail(`control @${width}: an h1 moved off the left edge was not reported (${seen})`);
       else if (!/serif-size [^;]*Serif control/.test(seen) || !/accent-on-panel [^;]*Accent control/.test(seen) || /Lit control/.test(seen)) fail(`control @${width}: a small serif and accent text on a panel were not both reported, or --accent-lit on a panel was (${seen})`);
       else if (!/radius input at 0px/.test(seen) || !/table-head Geist Mono 11px 700 uppercase [^;]*Bold head control/.test(seen) || !/code-size 12px [^;]*Small code control/.test(seen) || !/h1-scale serif 58px [^;]*Big h1 control/.test(seen)) fail(`control @${width}: a square field, a bold column head, small code or a 58px serif h1 was not reported (${seen})`);
+      else if (width >= 1200 && !/height button 30px [^;]*Short button control/.test(seen)) fail(`control @${width}: a 30px button was not reported (${seen})`);
       else if (!/accent-on-panel [^;]*on a gradient panel [^;]*Obsidian control/.test(seen)) fail(`control @${width}: accent text on an obsidian (gradient) panel was not reported (${seen})`);
       else console.log(`ok - control @${width}: a literal size, color and background, a small serif, accent text on a panel (solid or obsidian), a square field, a bold column head, small code and a 58px serif h1 are each reported; --accent-lit on a panel is not`);
     } catch (e) { fail(`control @${width}: ${String(e.message).split("\n")[0].slice(0, 160)}`); }

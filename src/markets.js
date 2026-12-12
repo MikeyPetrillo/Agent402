@@ -117,7 +117,7 @@ ${groupsHtml}
     <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--on-panel-muted);margin:0 0 22px;max-width:640px;">Add the hosted MCP connector and these calls appear as tools, or call the routes directly with an x402 client.</p>
     <div style="display:flex;gap:11px;flex-wrap:wrap;">
       <a class="btn btn-primary" href="/start">Add to your agent →</a>
-      <a href="/tools/category/crypto" style="background:transparent;border:1.5px solid var(--panel-rule-2);color:var(--on-panel);font-family:var(--font-mono);font-weight:700;font-size:var(--fs-md);text-decoration:none;padding:13px 24px;">EVERY CRYPTO TOOL</a>
+      <a class="btn btn-secondary on-panel" href="/tools/category/crypto">Every crypto tool</a>
     </div>
   </div>
 </section>
