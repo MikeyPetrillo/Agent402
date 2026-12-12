@@ -71,7 +71,7 @@ export const HOOK_NAMES = Object.freeze({
   settleDeadline: "settle-deadline-context",
   uptoGasBudget: "upto-gas-budget",
   uptoGasPlace: "upto-gas-place",
-  uptoGasTake: "upto-gas-take",
+  uptoGasEnd: "upto-gas-end",
   uptoGasBook: "upto-gas-book",
 });
 export const ARC_CONTRACT_WALLET_CHECK_FAILED = "contract_wallet_check_failed";

@@ -24,7 +24,7 @@ import { UptoEvmScheme } from "@x402/evm/upto/server";
 import { pinFacilitatorSigners } from "./upto-signer.js";
 import { attributionTailOf, ATTRIBUTIONS, COINGECKO_ATTRIBUTION, withoutLicenseFields, withoutAnswerOnlyFields } from "./data-attribution.js";
 import { isBinaryListing, listingMimeTypeOf, binaryOutputExample, binaryOutputSchema, binaryListingsEnabled, withBinaryOutputType, JSON_MIME } from "./tool-media-type.js";
-import { createUptoGasBudget, uptoGasVerifyCheck, uptoGasPlaceCheck, uptoGasSettleTake, uptoGasBookNote, uptoGasBookRecovered, UPTO_GAS_CHECK_REFUSAL } from "./upto-gas-budget.js";
+import { createUptoGasBudget, uptoGasVerifyCheck, uptoGasPlaceCheck, uptoGasRunCanceled, uptoGasSettleFailed, uptoGasBookNote, uptoGasBookRecovered, UPTO_GAS_CHECK_REFUSAL } from "./upto-gas-budget.js";
 import { uptoNetworksWanted, uptoListedByName, gasSponsoringWanted, gasSponsoringKeys, gasSponsoringDeclarations, declaresUptoGasSponsoring, uptoNetworkKept, uptoExtensionsByNetwork as uptoExtensionsOf, createGasSponsoringRefresher } from "./upto-gas-sponsoring.js";
 import { installSettlePreference, registerSettlePreference } from "./settle-preference.js";
 import { createSvmFacilitatorSplit, parseSvmShare, SOLANA_MAINNET as SVM_SPLIT_NETWORK, SVM_REQUOTE_SENTENCE } from "./svm-facilitator-split.js";
@@ -60,7 +60,7 @@ import { returningWalletEnabled, returningWalletRouteRefusal, returningWalletQuo
 import { NOT_CHARGED } from "./not-charged.js";
 import { cheaperRetryEnabled, cheaperRetryRouteRefusal, cheaperRetryQuote, cheaperRetrySettleDecision, CHEAPER_RETRY_MISMATCH } from "./cheaper-retry.js";
 import { upstreamKeyOffered, upstreamKeyQuoteOf } from "./upstream-key.js";
-import { registerLateSettleHook } from "./late-settlements.js";
+import { lateSettleCandidates, registerLateSettleHook } from "./late-settlements.js";
 import { RAW_SETTLE_RECEIPT } from "./settle-fault.js";
 import { chargeCancelledForClientGone, registerSettleSentHook, settleSentWhileConnected, CLIENT_GONE_TEXT } from "./hangup-settlement.js";
 import { markCoveredRunSettled } from "./inflight-cover.js";
@@ -3208,14 +3208,19 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   // A payment that asks for its Permit2 approval's gas to be sponsored is
   // admitted only on the upto scheme while this server declares that key and
   // the day's cap reads open (src/upto-gas-budget.js), a cheap check that
-  // takes no place; a verified one is then judged on booked approvals only
-  // before the handler runs, holding no place in the pool or any share (only
-  // its own wallet's one run at a time). A throw in either refuses it, uncharged. A
+  // takes no place; a verified one is then admitted, before the handler runs,
+  // on booked approvals plus the places runs in flight hold (the only gate: a
+  // place admitted is never refused at the settle). A throw in either refuses it, uncharged. A
   // refusal's words reach the buyer through the verify hint (the core keeps
   // only the reason code): how to approve Permit2 and pay with no sponsorship.
   const { rememberHint: uptoGasRemember } = await import("./verify-hint.js");
   server.onBeforeVerify(refusingHook(HOOK_NAMES.uptoGasBudget, uptoGasVerifyCheck({ budget: uptoGasBudget, declared: uptoGasDeclaredNow, remember: uptoGasRemember }), UPTO_GAS_CHECK_REFUSAL));
   server.onAfterVerify(refusingHook(HOOK_NAMES.uptoGasPlace, uptoGasPlaceCheck({ budget: uptoGasBudget, responseOnce, remember: uptoGasRemember }), UPTO_GAS_CHECK_REFUSAL));
+  // A sponsored approval's place admitted after verification is never
+  // refused at the settle (src/upto-gas-budget.js): admission is its only
+  // gate. A run that ends with no settle (an error answer, a thrown handler,
+  // a later refusal, an aborted settle) gives its place back at once.
+  server.onVerifiedPaymentCanceled(passingHook(HOOK_NAMES.uptoGasEnd, uptoGasRunCanceled(uptoGasBudget)));
   registerWalletBlocklistHook(server);
   registerClientGoneSettleHook(server);
   registerInflightCoverSettleHook(server);
@@ -3223,14 +3228,6 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   // settle of its served 200: after the hooks that abort a settle, before the
   // authorization claim, so a skipped settle never holds that claim.
   registerFirstCallAllowanceSettleHook(server);
-  // A sponsored approval takes its place in the day at the settle, atomically
-  // (src/upto-gas-budget.js): after every hook that aborts or skips a settle
-  // for its own reasons, before the authorization claim, so a take that finds
-  // no room aborts the settle before the facilitator call (the permit is never
-  // submitted, nothing is charged) and never holds the authorization; a throw
-  // refuses the same way. A place taken and not booked is given back when the
-  // request ends.
-  server.onBeforeSettle(refusingHook(HOOK_NAMES.uptoGasTake, uptoGasSettleTake({ budget: uptoGasBudget, remember: uptoGasRemember }), UPTO_GAS_CHECK_REFUSAL));
   // One authorization, one answer (src/settlement-claims.js). The claim runs
   // after the hooks that may abort a settle, so an aborted settle never holds
   // the authorization; the release runs after the failure hooks, so it fires
@@ -3245,8 +3242,8 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   // retry with the same authorization is not refused as a duplicate.
   registerSettleSentHook(releasingClaimsOnRefusal(server, { sentBefore: settleSentWhileConnected }));
   // A sponsored approval's place is booked only once its settle succeeded
-  // with a transaction (src/upto-gas-budget.js): an aborted, skipped or
-  // failed settle books none, and a place it took is given back when the response ends.
+  // with a transaction (src/upto-gas-budget.js), under the place's own payer
+  // and network; a run that ends without one gives its place back.
   server.onAfterSettle(passingHook(HOOK_NAMES.uptoGasBook, uptoGasBookNote(uptoGasBudget)));
   registerSettlementClaimRelease(server);
   // A settle failure that names a transaction may still land: booked and
@@ -3254,6 +3251,10 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   // Registered after every hook that can recover the payment, so it sees
   // only failures nothing settled.
   registerLateSettleHook(server, lateSettleBook);
+  // A sponsored approval's settle that failed and that nothing recovered
+  // (after every recovering hook): booked when it may still land, its
+  // approval perhaps submitted; otherwise its place is given back.
+  server.onSettleFailure(passingHook(HOOK_NAMES.uptoGasEnd, uptoGasSettleFailed({ budget: uptoGasBudget, mayHaveLanded: (ctx) => lateSettleCandidates(ctx).length > 0 })));
   startLateSettleReconcile();
   // The settle deadlines' chain check reads the payment's settle context
   // (src/settle-deadlines.js). A note only: it never ends the chain.
