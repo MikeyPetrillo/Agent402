@@ -10,7 +10,15 @@
 //   - the MPP index (mppIndexSnapshot: verified MPP sellers);
 //   - the chain-wide Base settlement reading (economySnapshotCached, the
 //     /api/x402-economy answer), only when it is already in hand, so a visit
-//     never starts an on-chain read.
+//     never starts an on-chain read;
+//   - the Solana seller board (getSolanaLeaderboardSnapshot, the
+//     /api/solana-leaderboard answer: inbound USDC transfers into indexed
+//     sellers' payout addresses) and the Tempo MPP board (mppLeaderboardSnapshot,
+//     /api/mpp-leaderboard: USDC.e transfers into MPP sellers' recipients), both
+//     in memory. This host's own row (`self`) is left out of both counts.
+// A per-tool split of settlements is not on the page: a settlement transfer on
+// chain carries the payer, the payout address and the amount, never the
+// resource (the route) it paid for, so no public reading names the tool.
 // None of these carries a sale this server made or a split of one, and the
 // page names what it does not measure. A reading that is not in hand prints a
 // line saying so, never a zero.
@@ -24,7 +32,7 @@ const n = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 const int = (v) => Math.round(n(v)).toLocaleString("en-US");
 
 /** The figures the page prints, from the readings (pure, for tests). */
-export function x402StatsFigures({ snapshot = null, market = null, mpp = null, economy = null } = {}) {
+export function x402StatsFigures({ snapshot = null, market = null, mpp = null, economy = null, solana = null, tempo = null } = {}) {
   const sellers = Array.isArray(snapshot?.sellers) ? snapshot.sellers.filter((s) => s && !s.local) : null;
   const index = sellers && sellers.length ? (() => {
     const responded = sellers.filter((s) => s.originResponded !== false).length;
@@ -47,7 +55,17 @@ export function x402StatsFigures({ snapshot = null, market = null, mpp = null, e
     settlements30d: t30 && Number.isFinite(Number(t30.settlements)) ? n(t30.settlements) : null,
     asOf: economy.asOf || null,
   } : null;
-  return { index, categories, mppSellers, base, toolsCapPerSeller: market?.toolsCapPerSeller ?? null };
+  // Other chains: each board's own counts over 7 days, its own row left out.
+  const other = [];
+  const solRows = Array.isArray(solana?.rows) && solana.scannedAt && solana.window === "7d" ? solana.rows.filter((r) => r && !r.self) : null;
+  if (solRows && solRows.length) {
+    other.push({ chain: "Solana", asset: "USDC", transfers7d: solRows.reduce((s, r) => s + n(r.inboundTransfers), 0), payouts7d: solRows.filter((r) => n(r.inboundTransfers) > 0).length, scanned: solRows.length, complete: solana.windowComplete === true, asOf: solana.scannedAt, measure: "solana" });
+  }
+  const tt = tempo?.totals;
+  if (tempo && n(tempo.generatedAt) > 0 && tt && Number.isFinite(Number(tt.d7Transfers))) {
+    other.push({ chain: "Tempo (MPP)", asset: "USDC.e", transfers7d: n(tt.d7Transfers), payouts7d: Array.isArray(tempo.rows) ? tempo.rows.filter((r) => r && !r.self && n(r.d7?.transfers) > 0).length : null, scanned: Array.isArray(tempo.rows) ? tempo.rows.filter((r) => r && !r.self).length : 0, complete: true, asOf: new Date(n(tempo.generatedAt)).toISOString(), measure: "tempo" });
+  }
+  return { index, categories, mppSellers, base, other: other.length ? other : null, toolsCapPerSeller: market?.toolsCapPerSeller ?? null };
 }
 
 const STATS_CSS = `
@@ -91,7 +109,7 @@ export function x402StatsPage(baseUrl, readings = {}) {
   const f = x402StatsFigures(readings);
   const canonical = `${baseUrl}${X402_STATS_PATH}`;
   const h1 = "x402 ecosystem stats";
-  const intro = "The x402 ecosystem in figures: sellers, tools and chains from the open index our crawl keeps of x402 sellers, and chain-wide settlements on Base. The counts leave this server's own listing out.";
+  const intro = "The x402 ecosystem in figures: sellers, tools and chains from the open index our crawl keeps of x402 sellers, chain-wide settlements on Base, and settlements to indexed sellers on Solana and Tempo. The counts leave this server's own listing out.";
   const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Marketplace", "/marketplace"], [h1, X402_STATS_PATH]]);
 
   const idx = f.index;
@@ -110,6 +128,10 @@ export function x402StatsPage(baseUrl, readings = {}) {
   const baseSec = b ? `${tiles([["Settlements, 7 days", int(b.settlements7d)], ["Payers, 7 days", int(b.payers7d)], ["Wallets paid, 7 days", int(b.wallets7d)], ["Settlements, 30 days", b.settlements30d != null ? int(b.settlements30d) : "not read"]])}
     <p class="xs-note">Every gasless USDC transfer on Base made with the authorization x402 settles with, counted across the whole chain. Other payments use the same authorization, so this is an upper bound on x402 settlements, not x402 volume alone.</p>` : pending("The Base settlement reading");
 
+  const o = f.other;
+  const otherSec = o ? `${table(["Chain", "Asset", "Transfers, 7 days", "Payout addresses paid, 7 days", "Addresses read"], o.map((c) => [c.chain, c.asset, int(c.transfers7d), c.payouts7d != null ? int(c.payouts7d) : "not read", int(c.scanned)]), [false, false, true, true, true])}
+    <p class="xs-note">${o.some((c) => c.measure === "solana") ? `Solana: inbound USDC transfers into the payout addresses of sellers in the open index, read from the chain; a transfer may be a tool call or any other payment, and an address past the scan's cap is not read.${o.some((c) => c.measure === "solana" && !c.complete) ? " Some addresses are still reading back to the start of the window, so the count is a floor." : ""} ` : ""}${o.some((c) => c.measure === "tempo") ? "Tempo: USDC.e transfers into the recipients of MPP sellers our MPP index verified." : ""} This server's own address is left out of both.</p>` : pending("The settlement readings for other chains");
+
   const body = `
 <div class="xs-wrap">
   ${crumbs.nav}
@@ -120,11 +142,13 @@ export function x402StatsPage(baseUrl, readings = {}) {
   <section class="xs-sec" aria-labelledby="xs-rails"><h2 class="xs-h2" id="xs-rails">By payment protocol</h2>${rails}</section>
   <section class="xs-sec" aria-labelledby="xs-cats"><h2 class="xs-h2" id="xs-cats">By category</h2>${cats}</section>
   <section class="xs-sec" aria-labelledby="xs-base"><h2 class="xs-h2" id="xs-base">Settlements on Base</h2>${baseSec}</section>
+  <section class="xs-sec" aria-labelledby="xs-other"><h2 class="xs-h2" id="xs-other">Settlements on other chains</h2>${otherSec}</section>
   <section class="xs-sec xs-src" aria-labelledby="xs-src"><h2 class="xs-h2" id="xs-src">Sources and limits</h2>
     <ul class="xs-list">
       <li>Sellers, chains, protocols and categories come from the open seller index, machine-readable at <code>/api/index</code>. Each origin is probed again on a schedule.</li>
       <li>Base settlements come from the chain itself, machine-readable at <code>/api/x402-economy</code>.</li>
-      <li>Settlement counts for the other chains, and any one seller's sales, are not on this page.</li>
+      <li>Solana and Tempo settlements come from the chains too, machine-readable at <code>/api/solana-leaderboard</code> and <code>/api/mpp-leaderboard</code>. Settlement counts for the other EVM chains are not on this page.</li>
+      <li>No count here is split by tool: a settlement on chain names the payer, the payout address and the amount, never the route it paid for; any one seller's sales are not on this page either.</li>
     </ul>
     <div class="xs-links"><a class="btn btn-secondary btn-sm" href="/marketplace">Marketplace</a><a class="btn btn-secondary btn-sm" href="/api/index">Index data</a><a class="btn btn-secondary btn-sm" href="/api/x402-economy">Base data</a></div>
   </section>
@@ -136,6 +160,8 @@ ${ledgerFooterCompact()}`;
     distribution: [
       { "@type": "DataDownload", encodingFormat: "application/json", contentUrl: `${baseUrl}/api/index` },
       { "@type": "DataDownload", encodingFormat: "application/json", contentUrl: `${baseUrl}/api/x402-economy` },
+      { "@type": "DataDownload", encodingFormat: "application/json", contentUrl: `${baseUrl}/api/solana-leaderboard` },
+      { "@type": "DataDownload", encodingFormat: "application/json", contentUrl: `${baseUrl}/api/mpp-leaderboard` },
     ],
   }];
   return ledgerShell({ title: "x402 ecosystem stats: sellers, tools, chains and settlements", description: intro, canonical, baseUrl, activePath: "/marketplace", extraCss: STATS_CSS, jsonLd, body });

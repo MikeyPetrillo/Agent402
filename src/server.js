@@ -8995,7 +8995,7 @@ app.get("/marketplace", async (req, res) => {
   htmlCache(res, 120, 600).send(await memoSurfaceAsync(`market:all:${all}`, 60_000, () => buildMarketplacePage(all)));
 });
 // The x402 ecosystem in figures (src/x402-stats-page.js): the index snapshot,
-// the category mix and the MPP index, all in memory, and the Base settlement
+// the category mix, the MPP index and the Solana and Tempo seller boards, all in memory, and the Base settlement
 // reading only when it is already cached, so a visit starts no outside read.
 // The category mix reads the default limit, the one memo x402-market-pulse shares.
 app.get(X402_STATS_PATH, async (_req, res) => {
@@ -9004,7 +9004,11 @@ app.get(X402_STATS_PATH, async (_req, res) => {
     try { market = await ecosystemMarket(); } catch { /* the section says it is not in hand */ }
     let mpp = null;
     try { mpp = mppIndexSnapshot(); } catch { /* same */ }
-    return x402StatsPage(BASE_URL, { snapshot: getIndexSnapshot(), market, mpp, economy: economySnapshotCached() });
+    let solana = null;
+    try { solana = getSolanaLeaderboardSnapshot({ self: (process.env.SOLANA_WALLET_ADDRESS || "").trim() || null, window: "7d" }); } catch { /* same */ }
+    let tempo = null;
+    try { tempo = mppLeaderboardSnapshot(); } catch { /* same */ }
+    return x402StatsPage(BASE_URL, { snapshot: getIndexSnapshot(), market, mpp, economy: economySnapshotCached(), solana, tempo });
   }));
 });
 // The free tool pages (src/free-tool-pages.js): each runs a proof-of-work
