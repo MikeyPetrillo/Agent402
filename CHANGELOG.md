@@ -91,20 +91,6 @@ Tools:
   card number that passes the Luhn check, a US social security number or a PEM
   private key.
 
-### 2026-12-11 (Blocking domains list; on a server that sets `BLOCKING_DOMAINS=on`)
-Surfaces:
-- On a server that sets `BLOCKING_DOMAINS=on`, new free
-  `GET /api/blocking-domains` lists the domains where a page refused its
-  page-reading tools (an HTTP 401 or 403, a bot check, or robots.txt) for
-  several separate paying callers (its `minCallers`, three by default; only a
-  wallet that has settled a payment here, or a credits key that has spent,
-  counts), each with the reason and the first and last day seen, and drops a
-  domain after 30 days
-  with no new block. Only the registrable domain is kept, never a page's path
-  or query, and the list publishes nothing about who asked: to count separate
-  callers, each one is held as a salted one-way digest only until the domain
-  reaches the threshold or its 30-day window ends.
-
 ## v2.28.1 - 2026-12-11
 
 ### 2026-12-11 (Policy finder, room types accuracy and site navigation)

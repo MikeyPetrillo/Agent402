@@ -196,10 +196,10 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
-| `BLOCKING_DOMAINS` | on records the registrable domain and reason of each page a catalog tool's final answer marks blocked and serves GET /api/blocking-domains; unset, nothing is recorded and the route is not registered. |  | `src/blocking-domains.js` |
+| `BLOCKING_DOMAINS` | on records the registrable domain and reason of each page a catalog tool's final answer marks blocked and lists them to the operator only (GET /__operator/blocking-domains.json, never published); unset, nothing is recorded. |  | `src/blocking-domains.js` |
 | `BLOCKING_DOMAINS_FILE` | File holding the blocking-domains record without a state database (default blocking-domains.json under the data root). |  | `src/blocking-domains.js` |
-| `BLOCKING_DOMAINS_MAX_ENTRIES` | Blocking-domains entries held at most, 100 to 20000 (default 5000); past it the entries seen longest ago are evicted, unpublished first. |  | `src/blocking-domains.js` |
-| `BLOCKING_DOMAINS_MIN_CALLERS` | Separate callers that must meet the same block before a domain is published, 2 to 20 (default 3). |  | `src/blocking-domains.js` |
+| `BLOCKING_DOMAINS_MAX_ENTRIES` | Blocking-domains entries held at most, 100 to 20000 (default 5000); past it the entries seen longest ago are evicted, unlisted first. |  | `src/blocking-domains.js` |
+| `BLOCKING_DOMAINS_MIN_CALLERS` | Separate callers that must meet the same block before a domain is listed to the operator, 2 to 20 (default 3). |  | `src/blocking-domains.js` |
 | `BLOCKING_DOMAINS_SALT` | Secret the blocking-domains caller digests are salted from, rotated every 30 days (a credential, set on the host); unset, the service's shared secret, else a per-process random one. |  | `src/blocking-domains.js` |
 
 ## BROKEN

@@ -38,7 +38,6 @@ import { settleFirstCopyOn, SETTLE_FIRST_MARK, SETTLE_FIRST_HISTORY_2026_11_22 }
 import { lifetimeMs as priceWebhookLifetimeMs, maxPerRegistrant as priceWebhookMaxPerRegistrant } from "./price-webhooks.js";
 import { cheaperRetryEnabled } from "./cheaper-retry.js";
 import { burnEnabled } from "./tools/video-join-kit.js";
-import { blockingDomainsEnabled } from "./blocking-domains.js";
 import { solanaRelaySetting } from "./solana-rpc-relay.js";
 import { REVISIT_CAP_MS, DAILY_BUDGET, REGISTRATION_HOURLY_MAX, REGISTRATION_HOST_HOURLY_MAX, REGISTRATION_PACE_MS, THROTTLE_DEFAULT_MS, THROTTLE_MAX_MS, REQUEST_LOG_KEEP_MS, revisitIntervalMs, probeShareLabel } from "./seller-load.js";
 
@@ -119,14 +118,6 @@ const ENTRIES = [
     shownWhen: formInboxOffered,
     items: [
       "Tools: On a server that sets `FORM_INBOX=on`, `form-inbox` gives a static site's form a POST address and a private read key, paid from a prepaid credits key: name the fields to keep and the site origins allowed to post; posts are taken for 30 days, each submission is deleted after its retention (30 days by default, 1 to 90), submissions are read, filtered and exported as JSON or CSV with the key and deleted one at a time or all at once, and a daily email counts new ones. Fields that ask for passwords, card numbers or government id numbers are refused, and so is a post holding a value shaped as a payment card number that passes the Luhn check, a US social security number or a PEM private key.",
-    ],
-  },
-  {
-    date: "2026-12-11",
-    title: "Blocking domains list",
-    shownWhen: blockingDomainsEnabled,
-    items: [
-      "Surfaces: On a server that sets `BLOCKING_DOMAINS=on`, new free `GET /api/blocking-domains` lists the domains where a page refused its page-reading tools (an HTTP 401 or 403, a bot check, or robots.txt) for several separate paying callers (its `minCallers`, three by default; only a wallet that has settled a payment here, or a credits key that has spent, counts), each with the reason and the first and last day seen, and drops a domain after 30 days with no new block. Only the registrable domain is kept, never a page's path or query, and the list publishes nothing about who asked: to count separate callers, each one is held as a salted one-way digest only until the domain reaches the threshold or its 30-day window ends.",
     ],
   },
   {

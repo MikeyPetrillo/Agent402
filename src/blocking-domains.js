@@ -1,5 +1,9 @@
-// The public list of domains that block our page-reading tools
-// (GET /api/blocking-domains), off unless BLOCKING_DOMAINS=on.
+// The operator's record of domains that block our page-reading tools
+// (GET /__operator/blocking-domains.json, operator token only), off unless
+// BLOCKING_DOMAINS=on. The list is never published: a caller chooses which
+// page to ask for, and one settled call per wallet is a low bar, so a public
+// list would let a few cheap wallets name any domain. The route handler
+// below refuses (404) unless the server hands it its operator check.
 //
 // WHAT IS RECORDED. When a catalog tool's FINAL answer to a caller marks a
 // page blocked (pageStatus "blocked" with a blockedReason from
@@ -18,14 +22,14 @@
 // free identities. The check is handed in by the server
 // (setBlockingDomainsCallerCheck); with none set nobody counts.
 //
-// SEPARATE CALLERS, WITHOUT KEEPING WHO. A domain is published only once
+// SEPARATE CALLERS, WITHOUT KEEPING WHO. A domain is listed (to the operator) only once
 // BLOCKING_DOMAINS_MIN_CALLERS (default 3) separate counted callers met the
 // same block. To count them, each (domain, reason) holds a capped set of one-way
 // digests of the caller key the request already has (a credits key id, the
 // verified payer, else the client address as the server derives it): an
 // HMAC under a salt derived from a server-side secret and the current 30-day
 // window, cut to 16 hex. The set holds at most MIN_CALLERS - 1 digests; once
-// the threshold is met the digests are dropped and only `published: true`
+// the threshold is met the digests are dropped and only the listed mark (`p: true`)
 // is kept. When the window turns, the salt changes and every unpublished
 // set is cleared, so a digest never outlives its window. The salt itself is
 // never stored.
@@ -51,7 +55,7 @@ import { partialFields } from "./partial-answer.js";
 import { observeJsonAnswer } from "./answer-shape.js";
 import { responseOnce } from "./response-events.js";
 
-export const BLOCKING_DOMAINS_PATH = "/api/blocking-domains";
+export const BLOCKING_DOMAINS_PATH = "/__operator/blocking-domains.json";
 export const BLOCKING_DOMAINS_DOC = "blocking-domains";
 /** Days an entry is kept after its last block; also the salt's window. */
 export const BLOCKING_DOMAINS_WINDOW_DAYS = 30;
@@ -74,7 +78,7 @@ const HOST_RE = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{
 const intIn = (v, dflt, lo, hi) => { const n = Number(v); return Number.isInteger(n) && n >= lo && n <= hi ? n : dflt; };
 /** Whether the record and the route are on (BLOCKING_DOMAINS=on; off by default). */
 export const blockingDomainsEnabled = (env = process.env) => String(env.BLOCKING_DOMAINS || "").trim().toLowerCase() === "on";
-/** Separate callers before a domain is published (2 to 20; default 3). */
+/** Separate callers before a domain is listed (2 to 20; default 3). */
 export const minCallers = (env = process.env) => intIn(env.BLOCKING_DOMAINS_MIN_CALLERS, 3, 2, 20);
 /** The most entries any setting holds (a flush folds the list in one loop turn). */
 export const MAX_ENTRIES_CEILING = 10_000;
@@ -371,7 +375,7 @@ async function foldIntoDocument({ now }) {
   return flushing;
 }
 
-/** The published list: rows { domain, reason, firstSeen, lastSeen }, newest lastSeen first. */
+/** The operator list: rows { domain, reason, firstSeen, lastSeen }, newest lastSeen first. */
 export async function blockingDomainsList({ limit = LIST_MAX, now = Date.now() } = {}) {
   let body = null;
   if (cached && now - cached.at < 30_000 && now >= cached.at) body = cached.body;
@@ -389,24 +393,27 @@ export async function blockingDomainsList({ limit = LIST_MAX, now = Date.now() }
   return { ok: true, rows: shown, ...partialFields(rows.length, shown.length) };
 }
 
-/** The route's handler: GET /api/blocking-domains[?limit=N]. */
-export function createBlockingDomainsRoute({ limit: rateLimit = null } = {}) {
+/**
+ * The operator route's handler: GET /__operator/blocking-domains.json[?limit=N].
+ * `authorized(req)`: the server's operator check; `notFound(req, res)`: its
+ * operator 404. With no check handed in, every request is answered 404, so
+ * the list is never served to a caller without the operator token.
+ */
+export function createBlockingDomainsRoute({ authorized = null, notFound = null } = {}) {
+  const refuse = (req, res) => (typeof notFound === "function" ? notFound(req, res) : res.status(404).json({ ok: false, error: "not-found" }));
   return async function blockingDomainsRoute(req, res) {
+    let allowed = false;
+    try { allowed = typeof authorized === "function" && authorized(req) === true; } catch { allowed = false; }
+    if (!allowed) return refuse(req, res);
+    res.setHeader("Cache-Control", "private, no-store");
     try {
-      if (rateLimit) {
-        const r = rateLimit(req);
-        if (r?.limited) {
-          res.setHeader("Retry-After", String(Math.max(1, Number(r.retryAfterSeconds) || 60)));
-          return res.status(429).json({ error: "Too many reads of this list from this address; retry after Retry-After seconds." });
-        }
-      }
       const raw = typeof req.query?.limit === "string" ? req.query.limit : "";
       if (raw && !/^\d{1,5}$/.test(raw)) return res.status(400).json({ error: `limit is a whole number from 1 to ${LIST_MAX}` });
       const out = await blockingDomainsList({ limit: raw ? Number(raw) : LIST_MAX });
       if (!out.ok) { res.setHeader("Retry-After", "30"); return res.status(503).json({ error: "The list could not be read right now; retry after Retry-After seconds." }); }
-      res.setHeader("Cache-Control", "public, max-age=300");
       return res.json({
-        about: `Domains where a page refused our page-reading tools (an HTTP 401 or 403, a bot check, or the domain's robots.txt), each seen by at least ${minCallers()} separate paying callers (a wallet that has settled a payment here, or a credits key that has spent) in the last ${BLOCKING_DOMAINS_WINDOW_DAYS} days. A listing says a page on this domain refused, not that the whole site does. A domain is dropped after ${BLOCKING_DOMAINS_WINDOW_DAYS} days with no new block.`,
+        about: `Operator only, never published. Domains where a page refused our page-reading tools (an HTTP 401 or 403, a bot check, or the domain's robots.txt), each seen by at least ${minCallers()} separate callers with a settled paid call on record in the last ${BLOCKING_DOMAINS_WINDOW_DAYS} days. A row says a page on this domain refused, not that the whole site does; a caller chooses what to ask for, so a row is a lead to check, not a finding. A domain is dropped after ${BLOCKING_DOMAINS_WINDOW_DAYS} days with no new block.`,
+        enabled: blockingDomainsEnabled(),
         reasons: [...BLOCKED_REASONS],
         minCallers: minCallers(),
         windowDays: BLOCKING_DOMAINS_WINDOW_DAYS,

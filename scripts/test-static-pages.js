@@ -630,7 +630,9 @@ const MOVED = { "/use-cases": "/docs#examples", "/badges": "/docs#badges", "/com
 }
 
   // The blocking-domains record (src/blocking-domains-copy.js): /privacy names
-  // it only on a server that sets BLOCKING_DOMAINS=on, and serves either way.
+  // it only on a server that sets BLOCKING_DOMAINS=on, and says the list is
+  // not published; no public path serves it (the operator route answers 404
+  // without the token).
   {
     const PRIVACY_ITEM = /Domains where a page blocks our tools/;
     const offHtml = await (await fetch(`${BASE}/privacy`)).text();
@@ -639,8 +641,9 @@ const MOVED = { "/use-cases": "/docs#examples", "/badges": "/docs#badges", "/com
     try {
       const res = await fetch(`${on.url}/privacy`);
       const html = await res.text();
-      ok(res.status === 200 && PRIVACY_ITEM.test(html) && /\/api\/blocking-domains/.test(html), `on: /privacy -> 200 and names the blocking-domains record (got ${res.status})`);
-      ok((await fetch(`${on.url}/api/blocking-domains`)).status === 200, "on: the list it names is served");
+      ok(res.status === 200 && PRIVACY_ITEM.test(html) && /nothing in this record is published or shared/.test(html) && !/api\/blocking-domains|__operator/.test(html), `on: /privacy -> 200, names the blocking-domains record and says it is not published (got ${res.status})`);
+      ok((await fetch(`${on.url}/api/blocking-domains`)).status === 404, "on: no public route serves the list");
+      ok((await fetch(`${on.url}/__operator/blocking-domains.json`)).status === 404, "on: the operator list answers 404 without the token");
     } finally { await on.stop(); }
   }
 

@@ -9398,12 +9398,14 @@ app.get(OWNER_DETAIL_PATH, createOwnerDetailRoute({
 // payment from the user's own wallet to an outside seller (src/payee-screen.js).
 const payeeScreenLimiter = createRateLimiter("payee-screen", { perMin: 30, perHour: 300 });
 app.get(PAYEE_SCREEN_PATH, createPayeeScreenRoute({ listed: (a) => sanctionsAddressListed(a), limit: (req) => payeeScreenLimiter.check(clientIp(req)) }));
-// The free list of domains that block our page-reading tools
-// (src/blocking-domains.js). Registered only while BLOCKING_DOMAINS=on: off,
-// the path is an unknown 404 and no surface names it.
+// The operator's list of domains that block our page-reading tools
+// (src/blocking-domains.js, /__operator/blocking-domains.json): never public,
+// since a caller chooses the page it asks for. Registered on the app itself
+// so the operator route check lists it; without the token it is the same 404
+// as an unknown operator path. Off (BLOCKING_DOMAINS unset), nothing is
+// recorded and the list it reads is empty.
+app.get(BLOCKING_DOMAINS_PATH, createBlockingDomainsRoute({ authorized: (req) => operatorAuthed(req), notFound: operatorNotFound }));
 if (blockingDomainsEnabled()) {
-  const blockingDomainsLimiter = createRateLimiter("blocking-domains", { perMin: 30, perHour: 300 });
-  app.get(BLOCKING_DOMAINS_PATH, createBlockingDomainsRoute({ limit: (req) => blockingDomainsLimiter.check(clientIp(req)) }));
   // The 30-day drop and the window's digest clear run hourly with no new note.
   startBlockingDomainsPrune();
 }

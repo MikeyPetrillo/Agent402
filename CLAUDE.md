@@ -191,8 +191,9 @@ LLC: credit the entity, never a personal name.
 - `src/default-payer.js` (what the site says about the stdio package's `pay.fetch`: it pays other x402 sellers from
   the user's own wallet under default caps, never on the hosted connector; held equal to the package's caps),
   `src/payee-screen.js` (`/api/payee-screen`: free OFAC SDN yes or no for one payee, nothing kept),
-  `src/blocking-domains.js` (`/api/blocking-domains`, off unless `BLOCKING_DOMAINS=on`: domains that blocked the
-  page-reading tools for several separate callers, read from the final answer; domain, reason and dates only),
+  `src/blocking-domains.js` (`/__operator/blocking-domains.json`, operator only and never published, off unless
+  `BLOCKING_DOMAINS=on`: domains that blocked the page-reading tools for several separate callers, read from the
+  final answer; domain, reason and dates only),
   `src/payer-checks.js` (a `purpose=pay` seller lookup counted with a one-way digest of the install id;
   `scripts/test-default-payer.js`).
 - `src/solana-rpc-relay.js` (`POST /api/solana-relay`: the free Solana JSON-RPC relay the stdio package builds a
@@ -710,9 +711,9 @@ price stands. The route's per-call usage record (`src/answer-usage.js`: counts o
 read on `/__operator/stats` (`upstreamCalls.brave.answerFloor`); it lives in the state store, or in
 `ANSWER_USAGE_FILE` on a build with no state database.
 `BLOCKING_DOMAINS=on` (`src/blocking-domains.js`; unset = off) records the registrable domain and reason of each page
-a catalog tool's final answer marks blocked, and serves `GET /api/blocking-domains` (listed on `/openapi.json` and
-`/llms-full.txt` only while on); off, nothing is recorded, the path is an unknown 404 and no surface names it.
-`BLOCKING_DOMAINS_MIN_CALLERS` (default 3) separate callers publish a domain; callers are counted by salted digests
+a catalog tool's final answer marks blocked; the list is operator only (`GET /__operator/blocking-domains.json`, a 404
+without the token) and no public surface names it, since a caller chooses the page it asks for; off, nothing is recorded.
+`BLOCKING_DOMAINS_MIN_CALLERS` (default 3) separate callers list a domain; callers are counted by salted digests
 (the salt from `BLOCKING_DOMAINS_SALT`, else the service's shared secret, rotated every 30 days) dropped once the
 count is met; `BLOCKING_DOMAINS_MAX_ENTRIES` (default 5000) bounds the store; `BLOCKING_DOMAINS_FILE` holds it on a
 build with no state database (`scripts/test-blocking-domains.js`).

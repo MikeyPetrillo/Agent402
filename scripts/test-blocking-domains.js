@@ -1,12 +1,14 @@
-// The blocking-domains record and its free list (src/blocking-domains.js,
-// GET /api/blocking-domains, off unless BLOCKING_DOMAINS=on). Offline: the
-// record is driven through its own middleware on a local express app (port 0)
-// and the route through a free-mode boot, on and off. Every domain below is
-// made up.
+// The blocking-domains record and its operator-only list (src/blocking-domains.js,
+// GET /__operator/blocking-domains.json, off unless BLOCKING_DOMAINS=on). The
+// list is never public: no /api route, no listing on /openapi.json or the
+// llms files, and the operator route answers 404 without the token. Offline:
+// the record is driven through its own middleware on a local express app
+// (port 0) and the route through a free-mode boot, on and off. Every domain
+// below is made up.
 //
 //   node scripts/test-blocking-domains.js
-import { serverSource } from "./lib/server-source.js";
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { serverSource } from "./lib/server-source.js";
 import { mkdtempSync, readFileSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -264,31 +266,58 @@ for (const e2 of Object.values(parsed.entries)) {
 await new Promise((r) => srv.close(r));
 __resetBlockingDomainsForTest();
 
-// ---- the route, on and off, and where it is listed ------------------------------
+// ---- the operator route, on and off; never public ---------------------------------
+const OP = { "x-operator-token": "op-test-token-blocking" };
 async function boot(on) {
   return bootServer({ env: { FREE_MODE: "true", AGENT402_OPERATOR_TOKEN: "op-test-token-blocking", ...(on ? { BLOCKING_DOMAINS: "on" } : { BLOCKING_DOMAINS: "" }) }, stores: `blocking-domains-${on ? "on" : "off"}` });
+}
+ok(M.BLOCKING_DOMAINS_PATH === "/__operator/blocking-domains.json", "the list's path is an operator path", M.BLOCKING_DOMAINS_PATH);
+{
+  // The handler with no operator check handed in refuses every request: it never publishes.
+  const app0 = express();
+  app0.get(M.BLOCKING_DOMAINS_PATH, M.createBlockingDomainsRoute());
+  app0.get("/denied", M.createBlockingDomainsRoute({ authorized: () => false }));
+  app0.get("/allowed", M.createBlockingDomainsRoute({ authorized: () => true }));
+  const srv0 = await new Promise((r) => { const x = app0.listen(0, "127.0.0.1", () => r(x)); });
+  const b0 = `http://127.0.0.1:${srv0.address().port}`;
+  try {
+    const bare = await fetch(`${b0}${M.BLOCKING_DOMAINS_PATH}`);
+    const bareBody = await bare.text();
+    ok(bare.status === 404 && !bareBody.includes("example-blocker.com"), "the handler with no operator check answers 404 and lists nothing", String(bare.status));
+    ok((await fetch(`${b0}/denied`)).status === 404, "a refused operator check answers 404");
+    const al = await fetch(`${b0}/allowed`);
+    ok(al.status === 200 && /private, no-store/.test(al.headers.get("cache-control") || ""), "control: an accepted operator check answers 200, private and no-store", String(al.status));
+  } finally { await new Promise((r) => srv0.close(r)); }
 }
 {
   const s = await boot(true);
   try {
-    const r = await fetch(`${s.url}/api/blocking-domains`);
+    ok((await fetch(`${s.url}/api/blocking-domains`)).status === 404, "on: no public route serves the list");
+    const anon = await fetch(`${s.url}${M.BLOCKING_DOMAINS_PATH}`);
+    const anonBody = await anon.text();
+    ok(anon.status === 404 && !anonBody.includes("example-blocker.com"), "on: the operator route answers 404 without the token", String(anon.status));
+    const wrong = await fetch(`${s.url}${M.BLOCKING_DOMAINS_PATH}`, { headers: { "x-operator-token": "not-the-token" } });
+    ok(wrong.status === 404, "on: a wrong token is the same 404", String(wrong.status));
+    const r = await fetch(`${s.url}${M.BLOCKING_DOMAINS_PATH}`, { headers: OP });
     const j = await r.json();
-    ok(r.status === 200, "on: the route answers 200", String(r.status));
+    ok(r.status === 200 && /private, no-store/.test(r.headers.get("cache-control") || ""), "on: the operator reads the list, private and no-store", String(r.status));
     // The booted server reads the store the record above wrote (BLOCKING_DOMAINS_FILE).
-    eq([j.domains, j.minCallers, j.windowDays, j.complete, j.truncated, j.returned, j.matched], [[{ domain: "example-blocker.com", reason: "http_403", firstSeen: today, lastSeen: today }], 3, 30, true, false, 1, 1], "on: the stored list with its fields");
-    const one = await (await fetch(`${s.url}/api/blocking-domains?limit=1`)).json();
+    eq([j.domains, j.minCallers, j.windowDays, j.complete, j.truncated, j.returned, j.matched, j.enabled], [[{ domain: "example-blocker.com", reason: "http_403", firstSeen: today, lastSeen: today }], 3, 30, true, false, 1, 1, true], "on: the stored list with its fields");
+    const one = await (await fetch(`${s.url}${M.BLOCKING_DOMAINS_PATH}?limit=1`, { headers: OP })).json();
     ok(one.returned === 1 && one.complete === true, "limit=1 on one row is complete");
     console.log(`sample answer: ${JSON.stringify(j)}`);
-    const bad = await fetch(`${s.url}/api/blocking-domains?limit=abc`);
+    const bad = await fetch(`${s.url}${M.BLOCKING_DOMAINS_PATH}?limit=abc`, { headers: OP });
     ok(bad.status === 400, "a limit that is not a number is a 400");
+    const routes = await (await fetch(`${s.url}/__operator/routes.json`, { headers: OP })).json();
+    ok(JSON.stringify(routes).includes(M.BLOCKING_DOMAINS_PATH), "on: the route is registered on the app, so the operator route check lists it");
     const spec = await (await fetch(`${s.url}/openapi.json`)).json();
-    ok(!!spec.paths["/api/blocking-domains"]?.get, "on: listed on /openapi.json");
+    ok(!Object.keys(spec.paths).some((k) => k.includes("blocking-domains")), "on: not on /openapi.json");
     const full = await (await fetch(`${s.url}/llms-full.txt`)).text();
-    ok(full.includes("/api/blocking-domains"), "on: listed on /llms-full.txt");
-    ok(full.includes(`dropped after ${M.BLOCKING_DOMAINS_WINDOW_DAYS} days with no new block`), "on: /llms-full.txt reads the window from BLOCKING_DOMAINS_WINDOW_DAYS");
     const short = await (await fetch(`${s.url}/llms.txt`)).text();
-    ok(Buffer.byteLength(short) <= 15000, "on: /llms.txt stays within 15,000 bytes", String(Buffer.byteLength(short)));
-    const opv = await (await fetch(`${s.url}/api/gateway-status`, { headers: { "x-operator-token": "op-test-token-blocking" } })).json();
+    ok(!full.includes("blocking-domains") && !short.includes("blocking-domains"), "on: not on /llms.txt or /llms-full.txt");
+    const changelog = await (await fetch(`${s.url}/changelog`)).text();
+    ok(!changelog.includes("blocking-domains"), "on: no changelog line offers the list");
+    const opv = await (await fetch(`${s.url}/api/gateway-status`, { headers: OP })).json();
     const pub = await (await fetch(`${s.url}/api/gateway-status`)).json();
     const bd = opv.blockingDomains;
     ok(bd && ["pending", "dropped", "failures"].every((k) => Number.isInteger(bd[k])) && bd.maxEntries === 5000 && !("blockingDomains" in pub), `on: the operator view carries the record's counts; the public answer does not (${JSON.stringify(bd)})`);
@@ -297,12 +326,13 @@ async function boot(on) {
 {
   const s = await boot(false);
   try {
-    const r = await fetch(`${s.url}/api/blocking-domains`);
-    ok(r.status === 404, "off: the route is an unknown 404", String(r.status));
+    ok((await fetch(`${s.url}/api/blocking-domains`)).status === 404, "off: no public route");
+    ok((await fetch(`${s.url}${M.BLOCKING_DOMAINS_PATH}`)).status === 404, "off: the operator route answers 404 without the token");
+    const r = await fetch(`${s.url}${M.BLOCKING_DOMAINS_PATH}`, { headers: OP });
+    const j = await r.json();
+    ok(r.status === 200 && j.enabled === false, "off: the operator reads that the record is off", String(r.status));
     const spec = await (await fetch(`${s.url}/openapi.json`)).json();
-    ok(!spec.paths["/api/blocking-domains"], "off: not on /openapi.json");
-    const full = await (await fetch(`${s.url}/llms-full.txt`)).text();
-    ok(!full.includes("/api/blocking-domains"), "off: not on /llms-full.txt");
+    ok(!Object.keys(spec.paths).some((k) => k.includes("blocking-domains")), "off: not on /openapi.json");
   } finally { await s.stop(); }
 }
 
