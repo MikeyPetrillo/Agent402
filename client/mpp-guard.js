@@ -4,8 +4,10 @@
 // that challenge names, so the check is made before the signer runs: in push
 // mode the signer broadcasts the transfer itself, so a challenge over the cap
 // never reaches it. The credential that comes back must name the same
-// challenge (id, method, intent, currency, recipient and amount), or it is not
-// sent.
+// challenge (id, method, intent, currency, recipient and amount), and what it
+// signed must pay that: a pull-mode Tempo transaction is decoded (chain, one
+// transfer in the currency, to the recipient, of the amount, no native value)
+// and an EVM authorization's recipient and value are read, or it is not sent.
 //
 // `mppClient` is an mppx client (Mppx.create from mppx/client) or any signer
 // with the same `createCredential(response)`: it is given a 402 response whose
@@ -125,6 +127,85 @@ export function credentialProblem(credential, opt) {
   if (!req || String(req.amount) !== opt.amount) return "the credential signs another amount than the one checked";
   if (String(req.currency || "").toLowerCase() !== opt.currency.toLowerCase()) return "the credential pays in another currency than the one checked";
   if (String(req.recipient || "").toLowerCase() !== String(opt.recipient || "").toLowerCase()) return "the credential pays another recipient than the one checked";
+  // What was signed, not only the challenge echoed beside it: a pull-mode
+  // Tempo transaction is decoded, an EVM authorization's own fields are read.
+  return signedPayloadProblem(body.payload, opt);
+}
+
+// ---- the signed payload --------------------------------------------------
+// A Tempo transaction (type 0x76) is an RLP list: [chainId, maxPriorityFeePerGas,
+// maxFeePerGas, gas, calls, ...], each call [to, value, data]. A TIP-20
+// transfer(address,uint256) or transferWithMemo(address,uint256,bytes32) is
+// the one call a charge may make. Read here with no dependency.
+const TEMPO_TX_TYPE = 0x76;
+const MAX_TX_BYTES = 8_192;
+const SELECTOR_TRANSFER = "a9059cbb";
+const SELECTOR_TRANSFER_WITH_MEMO = "95777d59";
+
+/** RLP items of `buf` from `at`: { item, end }, item a Buffer or an array. Throws on a malformed or oversized item. */
+function rlpItem(buf, at, depth = 0) {
+  if (depth > 8 || at >= buf.length) throw new Error("rlp");
+  const p = buf[at];
+  const span = (lenAt, lenLen) => {
+    if (lenLen > 4 || lenAt + lenLen > buf.length) throw new Error("rlp");
+    let n = 0;
+    for (let i = 0; i < lenLen; i++) n = n * 256 + buf[lenAt + i];
+    return n;
+  };
+  let start, len, list;
+  if (p < 0x80) return { item: buf.subarray(at, at + 1), end: at + 1 };
+  if (p <= 0xb7) { start = at + 1; len = p - 0x80; list = false; }
+  else if (p <= 0xbf) { const ll = p - 0xb7; start = at + 1 + ll; len = span(at + 1, ll); list = false; }
+  else if (p <= 0xf7) { start = at + 1; len = p - 0xc0; list = true; }
+  else { const ll = p - 0xf7; start = at + 1 + ll; len = span(at + 1, ll); list = true; }
+  const end = start + len;
+  if (end > buf.length) throw new Error("rlp");
+  if (!list) return { item: buf.subarray(start, end), end };
+  const items = [];
+  for (let i = start; i < end;) { const r = rlpItem(buf, i, depth + 1); items.push(r.item); i = r.end; }
+  return { item: items, end };
+}
+
+const uintOf = (b) => (Buffer.isBuffer(b) && b.length ? BigInt(`0x${b.toString("hex")}`) : 0n);
+const sameAddress = (a, b) => String(a || "").toLowerCase() === String(b || "").toLowerCase();
+
+/** Why a pull-mode Tempo transaction does not pay exactly `opt`, or null when it does. */
+export function tempoTransactionProblem(serialized, opt) {
+  const hex = String(serialized || "");
+  if (!/^0x[0-9a-fA-F]+$/.test(hex) || hex.length % 2 || hex.length > 2 + 2 * MAX_TX_BYTES) return "the credential's transaction does not decode";
+  const buf = Buffer.from(hex.slice(2), "hex");
+  let fields;
+  try {
+    if (buf[0] !== TEMPO_TX_TYPE) return "the credential's transaction is not a Tempo transaction";
+    const r = rlpItem(buf, 1);
+    if (r.end !== buf.length || !Array.isArray(r.item)) return "the credential's transaction does not decode";
+    fields = r.item;
+  } catch { return "the credential's transaction does not decode"; }
+  if (fields.length < 13 || !Buffer.isBuffer(fields[0]) || !Array.isArray(fields[4])) return "the credential's transaction does not decode";
+  if (Number(uintOf(fields[0])) !== Number(opt.chainId)) return "the credential's transaction is for another chain than the one checked";
+  const calls = fields[4];
+  if (calls.length !== 1) return `the credential's transaction carries ${calls.length} calls, not one transfer`;
+  const [to, value, data] = Array.isArray(calls[0]) ? calls[0] : [];
+  if (!Buffer.isBuffer(to) || to.length !== 20 || !sameAddress(`0x${to.toString("hex")}`, opt.currency)) return "the credential's transfer is not in the currency checked";
+  if (uintOf(value) !== 0n) return "the credential's call carries native value";
+  const d = Buffer.isBuffer(data) ? data.toString("hex") : "";
+  const sel = d.slice(0, 8);
+  const want = sel === SELECTOR_TRANSFER ? 8 + 64 * 2 : sel === SELECTOR_TRANSFER_WITH_MEMO ? 8 + 64 * 3 : -1;
+  if (want < 0 || d.length !== want) return "the credential's call is not a transfer";
+  const recipientWord = d.slice(8, 72);
+  if (!/^0{24}/.test(recipientWord) || !sameAddress(`0x${recipientWord.slice(24)}`, opt.recipient)) return "the credential's transfer pays another recipient than the one checked";
+  if (BigInt(`0x${d.slice(72, 136)}`) !== BigInt(opt.amount)) return "the credential's transfer moves another amount than the one checked";
+  return null;
+}
+
+/** Why the signed payload does not pay exactly `opt`, or null when it does. */
+function signedPayloadProblem(payload, opt) {
+  const type = String(payload?.type || "");
+  if (opt.method === "tempo" && type === "transaction") return tempoTransactionProblem(payload.signature, opt);
+  if (opt.method === "evm" && type === "authorization") {
+    if (!sameAddress(payload.to, opt.recipient)) return "the credential's authorization pays another recipient than the one checked";
+    if (String(payload.value ?? "") !== opt.amount) return "the credential's authorization moves another amount than the one checked";
+  }
   return null;
 }
 
