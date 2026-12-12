@@ -1242,6 +1242,8 @@ ${ledgerFooterCompact()}`;
     jsonLd,
     extraCss: ROSTER_CSS + TERMINAL_CSS,
     body,
+    // A seller-scoped view is a variant of the chain page: never indexed.
+    ...(selHost ? { robots: SELLER_VIEW_ROBOTS } : {}),
   });
 }
 
@@ -1324,6 +1326,22 @@ async function runSlicedAsync(gen) {
   }
   return r.value;
 }
+/** What a `?seller=` request on a chain page reads, whichever page answers it
+ *  (the seller view, the plain page a name with no listed seller resolves
+ *  to, the busy note): the meta and the X-Robots-Tag header (server.js). */
+export const SELLER_VIEW_ROBOTS = "noindex, follow";
+const ROBOTS_META_OPEN = '<meta name="robots" content="';
+/** A rendered page with its robots meta set to SELLER_VIEW_ROBOTS: a string
+ *  edit found with indexOf (one pass), so the plain page's memo is reused. */
+export function withSellerViewRobots(html) {
+  const s = String(html);
+  const at = s.indexOf(ROBOTS_META_OPEN);
+  if (at < 0) return s;
+  const from = at + ROBOTS_META_OPEN.length;
+  const end = s.indexOf('"', from);
+  if (end < 0) return s;
+  return s.slice(0, from) + SELLER_VIEW_ROBOTS + s.slice(end);
+}
 /** The plain chain page with one line saying the asked-for seller view is
  *  busy and linking to it again: what a ?seller= request gets when the build
  *  cap is full (server.js). A string edit of an already rendered page, so it
@@ -1331,7 +1349,7 @@ async function runSlicedAsync(gen) {
  *  header takes it at the top of <main>. */
 export function sellerViewBusyPage(plainHtml, { chainName, sellerHost, retryHref }) {
   const note = `<p class="ml-seller-busy" role="status" style="margin:0 0 16px;padding:10px 14px;border:1px solid var(--hairline);background:var(--card);font-size:var(--fs-sm);color:var(--muted);border-radius:var(--radius);">The seller view for ${esc(sellerHost)} is busy, so this is the plain ${esc(chainName)} page. <a href="${esc(retryHref)}" rel="nofollow">Retry the seller view</a></p>`;
-  const html = String(plainHtml);
+  const html = withSellerViewRobots(plainHtml);
   const header = html.indexOf('<div class="ml-2col"');
   if (header >= 0) return html.slice(0, header) + note + html.slice(header);
   // The first <main> tag, found with indexOf: one pass over the page.

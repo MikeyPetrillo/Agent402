@@ -4,7 +4,7 @@
 // when the session cookie is good. Served only while credits are on sale
 // (src/credits-account.js). External JS (the site CSP drops inline script),
 // served from the page's own path so it too exists only while sales are on.
-import { ledgerShell, ledgerFooterCompact, esc } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, esc, breadcrumbNav, HOME_CRUMB } from "./ledger-chrome.js";
 import { REPORTS_CSS } from "./human-reports-page.js";
 import { ACCOUNT_PATH } from "./credits-account.js";
 import { signInLifeWords, lowBalanceWords } from "./credits-figures.js";
@@ -57,12 +57,12 @@ const shell = ({ title, description, body, baseUrl }) => ledgerShell({
 export function creditsAccountPage(baseUrl, { packs = [], payPhrase = "card" } = {}) {
   const listed = JSON.stringify((Array.isArray(packs) ? packs : []).filter((p) => p && typeof p.id === "string" && Number.isFinite(p.usd)).map((p) => ({ id: p.id, usd: p.usd })));
   const body = `
-<div class="wrap ml-col">
-  <section class="hero">
-    <div class="eyebrow">Prepaid credits · your balance</div>
-    <h1>Your credits <em>balance.</em></h1>
+<div class="wrap ml-col" style="padding-top:var(--head-top);">
+  ${breadcrumbNav([HOME_CRUMB, ["Credits", "/credits"], ["Your balance", ACCOUNT_PATH]])}
+  <header class="page-head">
+    <h1>Your credits balance</h1>
     <p class="lede">Buy credits, see what each balance holds and what it paid for, add to it, set its spending limits, download its history, ask for the unspent balance back, or issue a new key. Sign in by email; no key is needed.</p>
-  </section>
+  </header>
   <div id="app" data-api="${ACCOUNT_PATH}" data-packs="${esc(listed)}" data-pay="${esc(String(payPhrase || "card"))}"><div class="status"><h2><span class="spin"></span>Loading your balance</h2><p>One moment.</p></div></div>
   <template id="acct-signin">
     <section class="acct-signin">

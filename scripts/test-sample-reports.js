@@ -135,7 +135,20 @@ try {
     ok(j.status === "done" && j.sample === true && j.report === s.report && j.product === product, `${product}: JSON is the done bundle the viewer expects`);
     // Served already drawn: the report's own title as the page's one h1, its body, no loading spinner.
     const firstHeading = (String(s.report).match(/^## +(.+)$/m) || [])[1];
-    ok(/<div id="app"[^>]*data-rendered="1">/.test(html) && !/class="spin"/.test(html) && (html.match(/<h1[\s>]/g) || []).length === 1 && html.includes(`<h1 class="rpt-title">${escapeHtml(s.title)}</h1>`), `${product}: served drawn, with the report title as its one h1 and no spinner`);
+    ok(/<div id="app"[^>]*data-rendered="1">/.test(html) && !/class="spin"/.test(html) && (html.match(/<h1[\s>]/g) || []).length === 1 && html.includes(`<header class="page-head"><h1>${escapeHtml(s.title)}</h1>`), `${product}: served drawn, with the report title as its one h1 and no spinner`);
+    // The detail page head (DESIGN.md page templates): the trail, then at once
+    // the h1, its meta and a lede, at the column's left edge (outside the
+    // document card); the actions, the buy box and the document come after it.
+    // The card keeps its title for paper only, so the PDF reads as before.
+    {
+      const crumbEnd = html.indexOf("</nav>", html.indexOf('<nav class="ml-crumb ml-crumb-nav"'));
+      const between = html.slice(crumbEnd + 6, html.indexOf('<header class="page-head">'));
+      const head = html.slice(html.indexOf('<header class="page-head">'), html.indexOf("</header>", html.indexOf('<header class="page-head">')));
+      ok(crumbEnd > 0 && /^\s*<div id="app"[^>]*>$/.test(between), `${product}: the page head follows the breadcrumb with nothing between (${JSON.stringify(between.slice(0, 80))})`);
+      ok(/<div class="rpt-meta">/.test(head) && /<p class="lede">A real [^<]*generated for "/.test(head), `${product}: the page head holds the meta row and the lede`);
+      ok(html.indexOf('<header class="page-head">') < html.indexOf('class="report-actions') && html.indexOf('class="report-actions') < html.indexOf('id="report-body"'), `${product}: the actions and the document come after the page head`);
+      ok(html.includes(`<div class="rpt-title rpt-title-print" aria-hidden="true">${escapeHtml(s.title)}</div>`) && !html.includes('<h1 class="rpt-title">'), `${product}: the document card keeps its title for print only`);
+    }
     ok(!firstHeading || html.includes(">" + escapeHtml(firstHeading).replace(/\*\*/g, "").slice(0, 20)), `${product}: the report body is in the served HTML ("${String(firstHeading).slice(0, 40)}")`);
     if (product === SAMPLE_PRODUCTS[0]) drawnPage = { product, html, j };
   }
@@ -175,6 +188,12 @@ try {
   }
   const nf = await fetch(`${B}/reports/sample/not-a-product`);
   ok(nf.status === 404 && (await fetch(`${B}/api/reports/sample/not-a-product`)).status === 404, "unknown product -> 404 on both routes");
+  // A buyer's own delivery is the document itself: no page head, the title is the card's h1.
+  {
+    const { reportDeliveryPage } = await import("../src/human-reports-page.js");
+    const own = reportDeliveryPage("sess_x", { record: { ...drawnPage.j, sample: false, publicView: false } });
+    ok(!own.includes('class="page-head"') && (own.match(/<h1[\s>]/g) || []).length === 1 && own.includes('<h1 class="rpt-title">'), "control: a buyer's own delivered report keeps its title as the card's one h1, with no page head");
+  }
 
   const reports = await (await fetch(`${B}/reports`)).text();
   const links = reports.match(/href="\/reports\/sample\/[a-z-]+"/g) || [];

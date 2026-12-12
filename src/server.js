@@ -120,7 +120,7 @@ import { withHouseStyle } from "./house-style.js";
 import { withNextCall, nextCallFor } from "./next-call.js";
 import { lightningProofOf } from "./lightning-hold.js";
 import { createHumanCheckout, humanCheckoutEnabled, HUMAN_PRODUCTS, reportHeadline, readPublicReportFresh } from "./human-checkout.js";
-import { humanReportsPage, reportDeliveryPage } from "./human-reports-page.js";
+import { humanReportsPage, reportDeliveryPage, PAGE_HEAD_CSS } from "./human-reports-page.js";
 import { kitDisclaimer } from "./report-disclosure.js";
 import { shownGroundingNote } from "./report-grounding.js";
 import { createStripeSubscriptions, subscriptionsEnabled, MONITOR_PRODUCTS, MONITOR_PRODUCTS_ALL } from "./stripe-subscriptions.js";
@@ -1070,7 +1070,7 @@ import { workflowsPage } from "./workflows.js";
 import { badgeSvg } from "./badges.js";
 import { adapterDocsIndex, adapterRedirectTarget } from "./adapter-docs.js";
 import { webhooksPage } from "./webhooks.js";
-import { setOgImageVersion, setNavIndexProvider, setDecideLive, ledgerShell, ledgerFooterCompact, esc as escHtml, renderPathStore, ASSET_VERSION, breadcrumbLd, HOME_CRUMB, NOT_FOUND_PATH } from "./ledger-chrome.js";
+import { setOgImageVersion, setNavIndexProvider, setDecideLive, ledgerShell, ledgerFooterCompact, esc as escHtml, renderPathStore, ASSET_VERSION, breadcrumbLd, breadcrumbNav, HOME_CRUMB, NOT_FOUND_PATH } from "./ledger-chrome.js";
 import { ledgerHomePage, socialCardText } from "./ledger-home.js";
 import { proofCell, homeProofFigures } from "./home-proof.js";
 import { ledgerCatalogPage } from "./ledger-catalog.js";
@@ -1078,7 +1078,7 @@ import { ledgerPricingPage } from "./ledger-pricing.js";
 import { revenueSnapshot, revenueLiveStatus, revenueWarmupEnabled, withFreshRecent, revenueApiHandlers, revenuePage, railThroughput, stellarRail, stellarActivity, algorandRail, algorandActivity, evmActivity, solanaActivity, solanaActivityView, solanaActivityStatus, robinhoodActivity, baseActivityViaSql, evmActivityStatus, recentWindowStatus, EVM as EVM_CHAINS, rpcCall, getJsonAcross, ALGORAND_INDEXER_BASES, OUR_EVM_WALLETS, OUR_SOLANA_WALLETS, OUR_STELLAR_WALLETS, OUR_ALGORAND_WALLETS } from "./revenue-live.js";
 import { stellarPage, stellarSellers } from "./stellar-page.js";
 import { algorandPage, algorandSellers } from "./algorand-page.js";
-import { CHAIN_PAGES, marketSellers, marketOperatorCount, marketPage, marketPageAsync, marketPanelHtml, sellerViewBusyPage, catalogPayableOn, setChainPageFactsReader, setReputationKeyReader } from "./market-page.js";
+import { CHAIN_PAGES, marketSellers, marketOperatorCount, marketPage, marketPageAsync, marketPanelHtml, sellerViewBusyPage, SELLER_VIEW_ROBOTS, withSellerViewRobots, catalogPayableOn, setChainPageFactsReader, setReputationKeyReader } from "./market-page.js";
 import { sellPage } from "./sell.js";
 import { recordSellerVerification, sellerVerificationStatus } from "./seller-verification.js";
 import { setPayerDustFloorUsd, externalPaymentEventsForAsync, startRevenueLedger, ledgerRecent, ledgerNewestOwn, ledgerSummary, ledgerSummaryAsync, ledgerBuyerRepeat7, ledgerDailyAsync, ledgerBuyersDaily, ledgerBuyersWeekly, ledgerBuyersMonthly, ledgerBuyerConcentration, ledgerBuyerConcentrationIn, buyerDayCounts, ledgerBuyerRetention, ledgerSyncState } from "./revenue-ledger.js";
@@ -4125,7 +4125,19 @@ const alertsSignupLimiter = createRateLimiter("alerts-signup", { perMin: 6, perH
 // source cannot flood one victim's inbox with confirmations by rotating IPs
 // or spellings.
 const alertsEmailLimiter = createRateLimiter("alerts-email", { perMin: 2, perHour: 5 });
-const alertPage = (title, body) => ledgerShell({ title: `${title} - Agent402`, description: "Free email alerts from Agent402.", canonical: `${BASE_URL}/reports`, baseUrl: BASE_URL, activePath: "/reports", robots: "noindex, nofollow", body: `<div class="wrap ml-col" style="padding:40px 30px;max-width:640px;"><h1 style="font-size:var(--fs-2xl);margin:0 0 12px;">${title}</h1>${body}</div>${ledgerFooterCompact()}` });
+// The email notices (alert confirm, unsubscribe, stop links, the monitor
+// manage link pages) open with the detail page head: the trail, then the h1
+// on the template scale. `section` is the family the notice belongs to.
+const NOTICE_SECTIONS = { reports: { crumb: ["Reports", "/reports"], description: "Free email alerts from Agent402." }, monitors: { crumb: ["Monitors", "/monitors"], description: "Manage an Agent402 monitor subscription." } };
+const noticePage = (section, title, body) => {
+  const sec = NOTICE_SECTIONS[section];
+  return ledgerShell({ title: `${title} - Agent402`, description: sec.description, canonical: `${BASE_URL}${sec.crumb[1]}`, baseUrl: BASE_URL, activePath: sec.crumb[1], robots: "noindex, nofollow", extraCss: PAGE_HEAD_CSS, body: `<div class="wrap ml-col" style="padding:var(--head-top) var(--gutter) var(--sp-7);max-width:640px;">${breadcrumbNav([HOME_CRUMB, sec.crumb, [title, ""]])}<header class="page-head" style="margin-bottom:var(--sp-3);"><h1>${title}</h1></header>${body}</div>${ledgerFooterCompact()}` });
+};
+const alertPage = (title, body) => noticePage("reports", title, body);
+// A delivered report (/r/<session>, /m/<report>): its trail ends at the page
+// itself as plain text, so the bearer address is never written into a link.
+const DELIVERY_CRUMBS = { report: [HOME_CRUMB, ["Reports", "/reports"], ["Your report", ""]], monitor: [HOME_CRUMB, ["Monitors", "/monitors"], ["Your monitor report", ""]] };
+const monitorNoticePage = (title, body) => noticePage("monitors", title, body);
 // Form inboxes' free routes: a site's form posts, the owner's reads and
 // deletes, and the operator's takedown, hold and export (src/form-inbox-routes.js).
 mountFormInboxRoutes(app, { express, clientIp, operatorAuthed, operatorNotFound, limiter: createRateLimiter("form-inbox-owner", { perMin: 60, perHour: 600 }), postLimiter: createRateLimiter("form-inbox-post", { perMin: 30, perHour: 300 }) });
@@ -5110,8 +5122,14 @@ if (!companiesHouseEnabled()) {
 // public report...): the same shell as the catch-all, with the section's own
 // link as the way back. Bare "<p>Not found</p>" fragments used to leave the
 // design system on seven routes (review 2026-08-28).
+// The error pages carry the trail every other page opens with (Home / the
+// page's own name); the gap under it is the page head's, not the old 72px.
+function errorTrail(name) {
+  return `<div class="ml-crumb-auto">${breadcrumbNav([HOME_CRUMB, [name, ""]])}</div>`;
+}
+const ERROR_HEAD_STYLE = ' style="padding-top:var(--crumb-gap);"';
 function notFoundPage(res, { what = "Page", href = "/", label = "Home" } = {}) {
-  const body = `<div class="ml-gone">
+  const body = `${errorTrail("Not found")}<div class="ml-gone"${ERROR_HEAD_STYLE}>
       <div class="ml-gone-code">404</div>
       <h1 class="ml-gone-h1">${escHtml(what)} not found</h1>
       <p class="ml-gone-p">There is nothing at this address.</p>
@@ -5147,7 +5165,7 @@ function retiredPage(res, gone, { markdown = false, negotiated = false } = {}) {
     return res.status(410).type("text/markdown; charset=utf-8").set("Cache-Control", negotiated ? "private, max-age=300" : "public, max-age=300").send(`# ${what} retired\n\n\`${gone.slug}\` was retired on ${gone.retiredAt}.${rep ? ` ${rep.name} answers the nearest question: ${BASE_URL}${repHref}.md` : gone.note ? ` ${gone.note}` : ""}\n\n${doc ? `The docs in markdown: ${BASE_URL}/docs.md` : `The catalog in markdown: ${BASE_URL}/tools.md`}\n`);
   }
   const all = gone.kind === "pack" ? { href: "/skills", label: "All skill packs" } : doc ? { href: "/docs", label: "All docs" } : { href: "/tools", label: "All tools" };
-  const body = `<div class="ml-gone">
+  const body = `${errorTrail("Retired")}<div class="ml-gone"${ERROR_HEAD_STYLE}>
       <div class="ml-gone-code">410</div>
       <h1 class="ml-gone-h1">${escHtml(what)} retired</h1>
       <p class="ml-gone-p"><code>${escHtml(gone.slug)}</code> was retired on ${escHtml(gone.retiredAt)}.${rep ? ` ${escHtml(rep.name)} answers the nearest question.` : gone.note ? ` ${escHtml(gone.note)}` : ""}</p>
@@ -6613,7 +6631,7 @@ if (humanCheckoutEnabled()) {
       if (wantsJson(req)) { req.url = `/api/r/${encodeURIComponent(String(req.params.sessionId || ""))}`; return next(); }
       res.set("Link", `</api/r/${encodeURIComponent(String(req.params.sessionId || ""))}>; rel="alternate"; type="application/json"`);
       try { capturePostHogHumanFunnel({ step: "report_opened" }); } catch { /* telemetry never breaks the request */ }
-      res.set("Cache-Control", "no-store").set("X-Robots-Tag", "noindex, nofollow").type("html").send(reportDeliveryPage(String(req.params.sessionId || ""), { baseUrl: BASE_URL, robots: "noindex, nofollow" }));
+      res.set("Cache-Control", "no-store").set("X-Robots-Tag", "noindex, nofollow").type("html").send(reportDeliveryPage(String(req.params.sessionId || ""), { baseUrl: BASE_URL, robots: "noindex, nofollow", crumbs: DELIVERY_CRUMBS.report }));
     });
     // The session id is the bearer: only its holder can publish or unpublish.
     app.post("/api/r/:sessionId/public", express.json({ limit: "2kb" }), async (req, res) => {
@@ -6645,7 +6663,7 @@ app.post("/monitors/manage-link", express.urlencoded({ extended: false, limit: "
   send: faSendEmail,
   linkFor: (subId, exp) => `${BASE_URL}/monitors/manage?sub=${encodeURIComponent(subId)}&exp=${exp}&k=${_manageToken(subManageMessage(subId, exp))}`,
   labelOf: (product) => MONITOR_PRODUCTS_ALL[product]?.label || "monitor",
-  ipLimiter: manageLinkIpLimiter, emailLimiter: manageLinkEmailLimiter, clientIp, page: alertPage,
+  ipLimiter: manageLinkIpLimiter, emailLimiter: manageLinkEmailLimiter, clientIp, page: monitorNoticePage,
 }));
 // The one action on an expired manage link: email a fresh link to the address
 // on file for that subscription. Mounted with or without Stripe, like the form
@@ -6661,7 +6679,7 @@ app.post("/monitors/manage/fresh", express.urlencoded({ extended: false, limit: 
   send: faSendEmail,
   linkFor: (subId, exp) => `${BASE_URL}/monitors/manage?sub=${encodeURIComponent(subId)}&exp=${exp}&k=${_manageToken(subManageMessage(subId, exp))}`,
   labelOf: (product) => MONITOR_PRODUCTS_ALL[product]?.label || "monitor",
-  ipLimiter: freshLinkIpLimiter, subLimiter: freshLinkSubLimiter, emailLimiter: manageLinkEmailLimiter, clientIp, page: alertPage,
+  ipLimiter: freshLinkIpLimiter, subLimiter: freshLinkSubLimiter, emailLimiter: manageLinkEmailLimiter, clientIp, page: monitorNoticePage,
   mailOn: emailEnabled, supportEmail: COMPANY_MAILBOXES.operator,
 }));
 // Monitoring subscriptions - JSON routes + pages. The webhook is
@@ -6728,11 +6746,11 @@ if (_subs) {
       res.status(429).type("text").send("Too many requests");
       return true;
     },
-    page: alertPage, mailOn: emailEnabled, supportEmail: COMPANY_MAILBOXES.operator,
+    page: monitorNoticePage, mailOn: emailEnabled, supportEmail: COMPANY_MAILBOXES.operator,
   }));
   // Delivered monitor reports: same page + viewer as one-shot reports, served
   // from the scheduler's store (no Stripe session - the report id is the bearer).
-  app.get("/m/:reportId", (req, res) => res.set("Cache-Control", "no-store").set("X-Robots-Tag", "noindex, nofollow").type("html").send(reportDeliveryPage(String(req.params.reportId || ""), { api: "/api/m/", waitCopy: "Loading your monitor report.", baseUrl: BASE_URL, robots: "noindex, nofollow" })));
+  app.get("/m/:reportId", (req, res) => res.set("Cache-Control", "no-store").set("X-Robots-Tag", "noindex, nofollow").type("html").send(reportDeliveryPage(String(req.params.reportId || ""), { api: "/api/m/", waitCopy: "Loading your monitor report.", baseUrl: BASE_URL, robots: "noindex, nofollow", crumbs: DELIVERY_CRUMBS.monitor })));
   app.get("/api/m/:reportId", async (req, res) => {
     res.set("Cache-Control", "no-store");
     const id = String(req.params.reportId || "");
@@ -8833,12 +8851,16 @@ for (const chainKey of Object.keys(SNAPSHOT_RAIL_LABEL)) {
       const plainHtmlOf = () => memoSurfaceAsync(plainKey, 60_000, () => buildChainPage(chainKey, null, all));
       const plainPage = async () => htmlCache(res, 120, 600).send(await plainHtmlOf());
       if (!req.query.seller) return plainPage();
+      // Every ?seller= answer is a variant of the chain page, never indexed
+      // (robots.txt also disallows it): the header here, the meta in each page.
+      res.set("X-Robots-Tag", SELLER_VIEW_ROBOTS);
+      const plainSellerPage = async () => htmlCache(res, 120, 600).send(await memoSurfaceAsync(`${plainKey}:seller`, 60_000, async () => withSellerViewRobots(await plainHtmlOf())));
       // The seller is resolved first, against the index snapshot (a Map read).
       // A value that names no listed seller resolves to this host's own view,
       // which is the plain page, so it is served from the plain page's memo
       // and never starts a build.
       const { selectedSeller } = resolveMarketSeller(chainKey, getIndexSnapshot(), req.query.seller);
-      if (!selectedSeller || selectedSeller.local || !selectedSeller.host) return plainPage();
+      if (!selectedSeller || selectedSeller.local || !selectedSeller.host) return plainSellerPage();
       const host = selectedSeller.host;
       const html = await chainSellerViewMemo.get(`${chainKey}:${all}:${host}`, async () => {
         const releaseView = chainSellerViewsInFlight.enter({ chain: chainKey });
@@ -8859,7 +8881,7 @@ for (const chainKey of Object.keys(SNAPSHOT_RAIL_LABEL)) {
         const kept = surfaceMemo.get(plainKey);
         const plainHtml = kept ? kept.value : await plainHtmlOf();
         const retryHref = `/${chainKey}?seller=${encodeURIComponent(host)}${all ? "&all=1" : ""}`;
-        return res.set("Cache-Control", "no-store").set("X-Robots-Tag", "noindex").type("html")
+        return res.set("Cache-Control", "no-store").type("html")
           .send(sellerViewBusyPage(plainHtml, { chainName: CHAIN_PAGES[chainKey].chainName, sellerHost: host, retryHref }));
       }
       htmlCache(res, 120, 600).send(html);
@@ -14608,7 +14630,7 @@ app.use((req, res) => {
     }
     return operatorNotFound(req, res);
   }
-  const body = `<div class="ml-gone">
+  const body = `${errorTrail("Not found")}<div class="ml-gone"${ERROR_HEAD_STYLE}>
       <div class="ml-gone-code">404</div>
       <h1 class="ml-gone-h1">Page not found</h1>
       <p class="ml-gone-p">The page you're looking for doesn't exist.</p>
@@ -14626,7 +14648,7 @@ function errorPageHtml(status) {
     const is404 = status === 404;
     const t = is404 ? "Page not found" : `Error ${status}`;
     const m = is404 ? "The page you\u2019re looking for doesn\u2019t exist." : "Something went wrong. Try again in a moment.";
-    const errBody = `<div class="ml-gone">
+    const errBody = `${errorTrail(is404 ? "Not found" : "Error")}<div class="ml-gone"${ERROR_HEAD_STYLE}>
       <div class="ml-gone-code">${status}</div>
       <h1 class="ml-gone-h1">${t}</h1>
       <p class="ml-gone-p">${m}</p>

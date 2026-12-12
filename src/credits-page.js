@@ -4,7 +4,7 @@
 import { sellablePacks } from "./credits.js";
 import { coverageJobs, packCoverage, coverageSentence, PACES, DEFAULT_PACE, LAST_AT_LEAST_DAYS, readPick, recommendPack, recommendParts } from "./credits-coverage.js";
 import { creditsBalanceMaxCents, creditsConnectorOn, CREDITS_CONNECTOR_PATH, CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, creditsPersonalUsOn, creditsUsePhrase, personalUseNote, creditsPromoCodesOn, PROMO_CODE_NOTE, creditsPayPhrase, creditsCryptoOn } from "./credits-sales.js";
-import { ledgerShell, ledgerFooterCompact, esc } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, esc, breadcrumbNav, HOME_CRUMB } from "./ledger-chrome.js";
 import { ACCOUNT_PATH } from "./credits-account.js";
 import { REPORTS_CSS } from "./human-reports-page.js";
 
@@ -178,8 +178,10 @@ export function dollarRange(ps) {
 
 export function creditsThanksPage(sessionId, baseUrl, { connector = creditsConnectorOn() } = {}) {
   const body = `
-<div class="wrap ml-col" style="padding-top:28px;">
-  <div id="app" data-session="${esc(sessionId)}"${connector ? ` data-connector="${esc(baseUrl)}${CREDITS_CONNECTOR_PATH}"` : ""}><div class="status"><h1><span class="spin"></span>Minting your key…</h1><p>One moment.</p></div></div>
+<div class="wrap ml-col" style="padding-top:var(--head-top);">
+  ${breadcrumbNav([HOME_CRUMB, ["Credits", "/credits"], ["Your key", "/credits/thanks"]])}
+  <header class="page-head"><h1>Your credits key</h1></header>
+  <div id="app" data-session="${esc(sessionId)}"${connector ? ` data-connector="${esc(baseUrl)}${CREDITS_CONNECTOR_PATH}"` : ""}><div class="status"><h2><span class="spin"></span>Minting your key…</h2><p>One moment.</p></div></div>
 </div>
 ${ledgerFooterCompact()}
 <script src="/js/credits-thanks.js"></script>`;

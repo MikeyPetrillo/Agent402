@@ -12,7 +12,7 @@ import { sampleLinkFor, SAMPLES } from "./sample-reports.js";
 // A long unbroken input (a token mint, a wallet) shows as head…tail in the
 // samples list, so it never breaks mid-string; the sample page shows it whole.
 const shortInput = (v) => (/^\S{25,}$/.test(String(v)) ? `${String(v).slice(0, 6)}…${String(v).slice(-4)}` : String(v));
-import { ledgerShell, ledgerFooterCompact, esc, breadcrumbNavFromLd, breadcrumbTrail, HOME_CRUMB, sepRowCss } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, esc, breadcrumbNav, breadcrumbNavFromLd, breadcrumbTrail, HOME_CRUMB, sepRowCss } from "./ledger-chrome.js";
 import { monitorMapJson } from "./report-upgrade.js";
 import { priceUsdFor } from "./report-tiers.js";
 import { INSIDER_TIERS, INSIDER_DEFAULT_DAYS } from "./tools/insider-flow-kit.js";
@@ -42,6 +42,17 @@ const RECALL_PER_FEED = RECALL_TIERS["recall-report"].perFeed;
 const CONTRACTOR_TOP_AWARDS = CONTRACTOR_TIERS["contractor-report"].topAwards;
 
 // Shared by /reports, /r/:id, /m/:id and the monitors pages.
+/** The detail page head (DESIGN.md page templates: crumb, h1, meta, lede): a
+ *  sample or shared report page, the purchase confirmations, the credits
+ *  balance and spend pages, the connector sign-in and the email notices.
+ *  Part of REPORTS_CSS; a page without that stylesheet takes it alone. */
+export const PAGE_HEAD_CSS = `
+  .page-head{margin:0}
+  .page-head h1{font-family:var(--font-body);font-weight:800;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.02em;margin:0;color:var(--ink);text-wrap:balance}
+  .page-head .rpt-meta{margin-top:12px}
+  .page-head .lede{font-size:var(--fs-base);margin-top:12px}
+  @media (max-width:600px){.page-head h1{font-size:var(--fs-2xl)}}
+`;
 export const REPORTS_CSS = `
   .wrap{max-width:940px;margin:0 auto;padding:0 26px}
   @media screen{#app[data-api]{min-height:100vh}}
@@ -96,6 +107,9 @@ export const REPORTS_CSS = `
   .dl-csv>span{white-space:nowrap}
   @media (max-width:600px){.report h1{font-size:var(--fs-2xl)}.dl-csv{display:inline-flex;flex-direction:column;align-items:flex-start;text-align:left}.report{padding:22px 18px}.report ol,.report ul{padding-left:22px}}
   .keep-hint{color:var(--muted);font-size:var(--fs-sm);margin-top:8px;line-height:1.5}
+${PAGE_HEAD_CSS}
+  /* The document's own title prints in its letterhead; on a page with a page head it is shown only on paper. */
+  .rpt-title-print{display:none}
   .keep-hint ul{margin:6px 0 0;padding-left:18px}
   .rpt-head{border-bottom:1px solid var(--ink);padding-bottom:18px;margin-bottom:26px}
   .rpt-brand{display:flex;align-items:baseline;gap:9px;font-family:var(--font-mono);margin-bottom:14px}
@@ -122,6 +136,8 @@ export const REPORTS_CSS = `
     .rpt-head{border-bottom-color:#111315;margin-bottom:22px}
     .rpt-brand .n{color:#111315}.rpt-brand .s,.rpt-meta{color:#626970}
     .rpt-title,.report h1,.report h2,.report h3{color:#111315}
+    .rpt-title-print{display:block}
+    .page-head{display:none}
     .report p,.report ol,.report ul,.report .rpt-note{color:#3A3F45}
     .cite{color:#0F5E43}
     .report a{color:#0F5E43;text-decoration:none}
@@ -321,14 +337,14 @@ const sampleLink = (slug) => { const p = sampleLinkFor(slug); return p ? `<a hre
 
 // #app reserves a viewport of height while the report loads client-side, so
 // the blocks below it (alert form, note, footer) do not jump when it lands.
-export function reportDeliveryPage(sessionId, { api = "/api/r/", waitCopy = `Reports take ${REPORT_TURNAROUND}. Keep this page open, it appears here automatically.`, baseUrl = "https://agent402.tools", robots = "noindex, nofollow", title = "Your report - Agent402", description = "Your Agent402 report.", canonical = `${baseUrl}/reports`, note = "Your report is yours to keep - bookmark this page or use the link we emailed you.", jsonLd, extraHtml = "", extraScripts = "", record = null } = {}) {
+export function reportDeliveryPage(sessionId, { api = "/api/r/", waitCopy = `Reports take ${REPORT_TURNAROUND}. Keep this page open, it appears here automatically.`, baseUrl = "https://agent402.tools", robots = "noindex, nofollow", title = "Your report - Agent402", description = "Your Agent402 report.", canonical = `${baseUrl}/reports`, note = "Your report is yours to keep - bookmark this page or use the link we emailed you.", jsonLd, extraHtml = "", extraScripts = "", record = null, crumbs = null } = {}) {
   const monitors = monitorMapJson();
   const drawn = record && record.status === "done"
     ? reportDoneHtml(record, { modelNote: REPORT_MODEL_NOTE, codeKinds: CODE_WRITTEN_REPORT_KINDS, monitors: JSON.parse(monitors), origin: baseUrl })
     : null;
   const body = `
-<div class="wrap ml-col" style="padding-top:28px;">
-  ${jsonLd ? breadcrumbNavFromLd(baseUrl, jsonLd) : ""}
+<div class="wrap ml-col" style="padding-top:var(--head-top);">
+  ${jsonLd ? breadcrumbNavFromLd(baseUrl, jsonLd) : crumbs ? breadcrumbNav(crumbs) : ""}
   <div id="app" data-session="${esc(sessionId)}" data-api="${esc(api)}" data-monitors="${esc(monitors)}" data-model-note="${esc(REPORT_MODEL_NOTE)}" data-code-kinds="${esc(CODE_WRITTEN_REPORT_KINDS.join(","))}"${drawn ? ` data-rendered="1">${drawn}</div>` : `><div class="status">${/^index/.test(robots) ? `<h1>${esc(title)}</h1><p><span class="spin"></span>${esc(waitCopy)}</p>` : `<h2><span class="spin"></span>Preparing your report…</h2><p>${esc(waitCopy)}</p>`}<p id="rv-elapsed" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);"></p></div></div>`}
   ${extraHtml}
   ${note ? `<p class="note no-print">${esc(note)}</p>` : ""}

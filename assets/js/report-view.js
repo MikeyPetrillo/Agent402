@@ -319,12 +319,18 @@
     var sources = Array.isArray(s.sources) ? s.sources : [];
     var images = Array.isArray(s.images) ? s.images : [];
 
+    // A sample or a shared report is a page of its own: it opens with the
+    // page head every detail page has (crumb, h1, meta, lede), at the column's
+    // left edge, and the document's letterhead keeps its title for paper only.
+    // A buyer's own delivery reads as the document it is, title in the card.
+    var shown = s.sample === true || s.publicView === true;
+    var metaRow = '<div class="rpt-meta">' + String(reportLabel(s)).split(/:\s+/).map(function (x) { return "<span>" + esc(x) + "</span>"; }).join("") + (s.at ? "<span>" + esc(fmtDate(s.at, ctx)) + "</span>" : "") + "</div>";
     // Header / letterhead (prints too).
     var head =
       '<div class="rpt-head">' +
         '<div class="rpt-brand"><span class="n">agent402</span><span class="s">Report</span></div>' +
-        '<h1 class="rpt-title">' + esc(s.title || "Report") + "</h1>" +
-        '<div class="rpt-meta">' + String(reportLabel(s)).split(/:\s+/).map(function (x) { return "<span>" + esc(x) + "</span>"; }).join("") + (s.at ? "<span>" + esc(fmtDate(s.at, ctx)) + "</span>" : "") + "</div>" +
+        (shown ? '<div class="rpt-title rpt-title-print" aria-hidden="true">' + esc(s.title || "Report") + "</div>" : '<h1 class="rpt-title">' + esc(s.title || "Report") + "</h1>") +
+        metaRow +
         modelNote(s, ctx) +
       "</div>";
 
@@ -349,9 +355,8 @@
         (s.sample !== true && s.publicView !== true && s.status === "done" ? '<button class="btn btn-secondary" id="mk-public">' + (s.public === true ? "Make private" : "Make public") + "</button>" : "") +
       "</div>" +
       (s.sample !== true && s.publicView !== true && s.public === true && s.publicId ? '<div class="keep-hint no-print" id="public-note">Public at <a href="/reports/public/' + esc(s.publicId) + '">' + esc(((ctx && ctx.origin) || "") + "/reports/public/" + s.publicId) + "</a>. Anyone with that link can read it and search engines may index it; make it private again any time.</div>" : "") +
-      (s.sample === true || s.publicView === true
-        ? '<div class="keep-hint no-print">' + (s.publicView === true ? "A " + esc(midSentence(reportLabel(s))) + ' on "' + esc(s.input) + '" shared by its buyer' : "A real " + esc(midSentence(reportLabel(s))) + ' generated for "' + esc(s.input) + '"') + (s.at ? " on " + esc(fmtDate(s.at, ctx)) : "") + (included.length ? ". Includes " + included.join(" · ") : "") + ". Every report is generated fresh at request time from live sources.</div>" +
-          (s.cutShort === true ? '<div class="keep-hint no-print" id="cut-short-note">This sample\'s text stops mid-sentence: the writing step reached its length limit when this sample was generated.</div>' : "") +
+      (shown
+        ? (s.cutShort === true ? '<div class="keep-hint no-print" id="cut-short-note">This sample\'s text stops mid-sentence: the writing step reached its length limit when this sample was generated.</div>' : "") +
           '<form class="sample-buy no-print" id="sample-buy" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:14px 0 22px;">' +
             '<input id="sample-input" class="field" style="flex:1 1 240px;" placeholder="Your own ' + esc(inputNoun(s.kind)) + '" aria-label="Your own ' + esc(inputNoun(s.kind)) + '">' +
             '<button class="btn btn-primary" type="submit">Get this report, ' + "$" + esc(String(Math.round(s.priceUsd || 0))) + ' →</button>' +
@@ -383,7 +388,11 @@
       return '<div class="rpt-image"><div class="rpt-meta">' + esc(im.slot || "image") + (im.alt ? " · " + esc(im.alt) : "") + "</div>" + prev + '<div class="report-actions no-print">' + files + "</div></div>";
     }).join("") + "</div>" : "";
     var bodyHtml = mdToHtml(withoutLeadingTitle(s.report, s.title));
-    return actions + mon + '<div class="report" id="report-body">' + head + (s.sample === true ? sampleFold(bodyHtml) : bodyHtml) + imgHtml + "</div>" + upgradeBlock(s, ctx) + receiptBlock(s, ctx);
+    var pageHead = shown
+      ? '<header class="page-head"><h1>' + esc(s.title || "Report") + "</h1>" + metaRow +
+          '<p class="lede">' + (s.publicView === true ? "A " + esc(midSentence(reportLabel(s))) + ' on "' + esc(s.input) + '" shared by its buyer' : "A real " + esc(midSentence(reportLabel(s))) + ' generated for "' + esc(s.input) + '"') + (s.at ? " on " + esc(fmtDate(s.at, ctx)) : "") + (included.length ? ". Includes " + included.join(" · ") : "") + ". Every report is generated fresh at request time from live sources.</p></header>"
+      : "";
+    return pageHead + actions + mon + '<div class="report" id="report-body">' + head + (s.sample === true ? sampleFold(bodyHtml) : bodyHtml) + imgHtml + "</div>" + upgradeBlock(s, ctx) + receiptBlock(s, ctx);
   }
   g.a402ReportView = { doneHtml: doneHtml };
   if (!g.document) return;

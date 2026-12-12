@@ -174,9 +174,15 @@ async function main() {
     const v1 = await views();
     ok(unknown.every((r) => r.status === 200), `60 concurrent views naming no listed seller all answer 200 (${[...new Set(unknown.map((r) => r.status))].join(",")})`);
     ok(v1.builds === v0.builds && v1.size === v0.size, `they start no seller build and add no memo entry (builds ${v0.builds} -> ${v1.builds}, size ${v1.size})`);
-    ok(unknown.every((r) => r.html === plainHtml), "each is the plain page, byte for byte, as before");
+    // A ?seller= answer is never indexed: the plain page with its robots meta
+    // set to noindex (the one edit), and the X-Robots-Tag header.
+    const plainNoindex = plainHtml.replace(/<meta name="robots" content="[^"]*">/, '<meta name="robots" content="noindex, follow">');
+    ok(/<meta name="robots" content="index\b/.test(plainHtml), "control: the plain /base page is indexable");
+    ok(plainNoindex !== plainHtml && unknown.every((r) => r.html === plainNoindex), "each is the plain page, byte for byte, but for its robots meta, which reads noindex, follow");
     const ownHost = await fetch(`${base}/base?seller=agent402.tools`);
-    ok(ownHost.status === 200 && (await ownHost.text()) === plainHtml && (await views()).builds === v1.builds, "naming this host's own view is the plain page too");
+    ok(ownHost.status === 200 && /\bnoindex\b/.test(ownHost.headers.get("x-robots-tag") || "") && (await ownHost.text()) === plainNoindex && (await views()).builds === v1.builds, "naming this host's own view is the plain page too, noindex in the header and the meta");
+    const plainAgain = await fetch(`${base}/base`);
+    ok(!plainAgain.headers.get("x-robots-tag") && (await plainAgain.text()) === plainHtml, "control: the plain /base page after them is unchanged, with no X-Robots-Tag");
 
     // One listed seller, a burst: one build.
     const t0 = Date.now();
@@ -186,6 +192,7 @@ async function main() {
     ok(burst.every((r) => r.status === 200), `40 concurrent views of one listed seller all answer 200 (${[...new Set(burst.map((r) => r.status))].join(",")}, ${burstMs} ms)`);
     ok(v2.builds - v1.builds === 1 && (v2.joins - v1.joins) + (v2.hits - v1.hits) === 39, `they cause exactly one build (${v2.builds - v1.builds} build(s), ${v2.joins - v1.joins} joined it, ${v2.hits - v1.hits} hit the memo; page ${burst[0].html.length} bytes)`);
     ok(burst.every((r) => r.html === burst[0].html) && burst[0].html !== plainHtml && burst[0].html.includes("seller7.example"), "every caller gets the same seller view");
+    ok(burst[0].html.includes('<meta name="robots" content="noindex, follow">'), "a listed seller's view carries the noindex robots meta");
     const caseVariant = await fetch(`${base}/base?seller=SELLER7.EXAMPLE`);
     ok(caseVariant.status === 200 && (await views()).builds === v2.builds, "a spelling that resolves to the same seller reuses its entry");
     const t1 = Date.now();
@@ -275,7 +282,7 @@ async function main() {
       const coldPlain = await get("/polygon");
       const coldFallbacks = coldBurst.filter((r) => NOTE.test(r.html));
       ok(coldBurst.every((r) => r.status === 200), `a burst on a chain whose plain page was never built answers no 5xx (${[...new Set(coldBurst.map((r) => r.status))].join(",")})`);
-      ok(coldFallbacks.length >= 10 && coldFallbacks.every((r) => r.html.replace(NOTE, "") === coldPlain.html), `each cold fallback is the one shared plain page plus the note (${coldFallbacks.length} fallbacks)`);
+      ok(coldFallbacks.length >= 10 && coldFallbacks.every((r) => r.html.replace(NOTE, "") === coldPlain.html.replace(/<meta name="robots" content="[^"]*">/, '<meta name="robots" content="noindex, follow">')), `each cold fallback is the one shared plain page plus the note, its robots meta noindex (${coldFallbacks.length} fallbacks)`);
       await waitUntil(async () => (await perf()).chainSellerViews.pending === 0, { stepMs: 200 });
 
       const plainB = await get("/base");
@@ -288,14 +295,15 @@ async function main() {
       const fallbacks = burst.filter((r) => NOTE.test(r.html));
       const views2 = burst.filter((r) => !NOTE.test(r.html));
       ok(p1.chainSellerViews.builds - p0.chainSellerViews.builds <= 2 && fallbacks.length === SLOW - (p1.chainSellerViews.builds - p0.chainSellerViews.builds), `at most two seller views were built and every other request got the busy fallback (${p1.chainSellerViews.builds - p0.chainSellerViews.builds} built, ${fallbacks.length} of ${SLOW} fallbacks)`);
-      ok(fallbacks.length >= SLOW - 2 && fallbacks.every((r) => r.html.replace(NOTE, "") === plainB.html), "every fallback body is the plain /base page plus the note, byte for byte");
+      const plainBNoindex = plainB.html.replace(/<meta name="robots" content="[^"]*">/, '<meta name="robots" content="noindex, follow">');
+      ok(fallbacks.length >= SLOW - 2 && fallbacks.every((r) => r.html.replace(NOTE, "") === plainBNoindex), "every fallback body is the plain /base page plus the note, byte for byte, its robots meta noindex");
       ok(fallbacks.length >= SLOW - 2 && fallbacks.every((r) => {
         const host = /seller=([^&]+)/.exec(r.path)[1];
         const note = NOTE.exec(r.html)[1];
         return note.includes(host) && note.includes(`href="/base?seller=${host}"`);
       }), "each note names its seller and links back to that seller's view");
       ok(fallbacks.length >= SLOW - 2 && fallbacks.every((r) => /\bnoindex\b/.test(r.robots || "") && r.cache === "no-store"), "each fallback carries X-Robots-Tag noindex and Cache-Control no-store");
-      ok(views2.every((r) => r.status === 200 && /burst\d+\.example/.test(r.html) && !r.robots), `the admitted builds answered their own seller views (${views2.length})`);
+      ok(views2.every((r) => r.status === 200 && /burst\d+\.example/.test(r.html) && /\bnoindex\b/.test(r.robots || "")), `the admitted builds answered their own seller views, noindex (${views2.length})`);
       ok(p1.shed.chainSellerView - p0.shed.chainSellerView === fallbacks.length && p1.chainSellerViews.shed - p0.chainSellerViews.shed === fallbacks.length, `the fallbacks are counted in the existing chain-seller-view shed counter (${p1.shed.chainSellerView - p0.shed.chainSellerView})`);
 
       // Control (passes before and after the change): with the cap free, a
@@ -306,7 +314,8 @@ async function main() {
       const again = await get("/base?seller=burst49.example");
       const known = views2.find((r) => r.status === 200 && r.path === "/base?seller=burst49.example");
       ok(lone.status === 200 && !NOTE.test(lone.html) && lone.html.includes("burst49.example") && lone.html !== plainB.html && lone.html === again.html && (!known || known.html === lone.html), "a lone ?seller= request with the cap free returns that seller's own view, unchanged");
-      ok(!lone.robots && /^public, max-age=120/.test(lone.cache || ""), "the seller's own view keeps its cache headers and carries no noindex header");
+      ok(/\bnoindex\b/.test(lone.robots || "") && /^public, max-age=120/.test(lone.cache || ""), "the seller's own view keeps its cache headers and carries the noindex header");
+      ok(!plainB.robots, "control: the plain /base page carries no X-Robots-Tag");
     } finally {
       if (fail && srvC) console.error(srvC.log().slice(-3000));
       srvC?.child.kill("SIGKILL");

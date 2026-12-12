@@ -4,7 +4,7 @@
 // one-shot reports pages. External JS (site CSP drops inline script).
 import { maxOf, minOf } from "./spread-safe.js";
 import { MONITOR_PRODUCTS, RENEWAL_TERMS, CANCEL_EFFECT } from "./stripe-subscriptions.js";
-import { ledgerShell, ledgerFooterCompact, esc, codeBlock } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, esc, codeBlock, breadcrumbNav, HOME_CRUMB } from "./ledger-chrome.js";
 import { REPORTS_CSS, cardField, cardError, NO_SCRIPT_CHECKOUT } from "./human-reports-page.js";
 import { MAX_FULL_PER_SUB_30D, MIN_FULL_GAP_MS } from "./monitor-scheduler.js";
 import { monitorSalesEnabled, MONITORS_CLOSED } from "./wind-down.js";
@@ -141,8 +141,10 @@ const THANKS_CSS = `
 `;
 export function monitorThanksPage(sessionId, baseUrl = "https://agent402.tools") {
   const body = `
-<div class="wrap ml-col" style="padding-top:28px;">
-  <div id="app" data-session="${esc(sessionId)}"><div class="status"><h1><span class="spin"></span>Confirming your subscription…</h1><p>One moment.</p></div></div>
+<div class="wrap ml-col" style="padding-top:var(--head-top);">
+  ${breadcrumbNav([HOME_CRUMB, ["Monitors", "/monitors"], ["Your subscription", "/monitors/thanks"]])}
+  <header class="page-head"><h1>Your monitor subscription</h1></header>
+  <div id="app" data-session="${esc(sessionId)}"><div class="status"><h2><span class="spin"></span>Confirming your subscription…</h2><p>One moment.</p></div></div>
   <p class="renew-after">${esc(RENEWAL_TERMS)} ${esc(CANCEL_EFFECT)} <a href="/terms">Terms</a></p>
 </div>
 ${ledgerFooterCompact()}
