@@ -61,7 +61,7 @@ try {
   on = false;
   performance.now = realNow;
 }
-const worst = Math.max(...turns);
+const worst = turns.reduce((m, t) => (t > m ? t : m), -Infinity);
 // The shared turn, one floor for each of the two other passes, and a margin
 // for the work a pass does past its deadline before it next reads the clock
 // (on this clock, the reads inside one unit) and the beat's own reads.
