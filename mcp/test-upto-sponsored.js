@@ -4,17 +4,23 @@
 //      one after another (the wallet's sponsored turn is kept until the paid
 //      call ends), so none is refused for a permit nonce another call used;
 //      calls that need no permit are not serialized;
-//   2) a sponsored payment refused permit2_allowance_required (412) after a
-//      stale nonce read is paid once more with a fresh read and signature, its
-//      amount held once; one refused again is not paid a third time; a call
-//      that carried no permit is never paid again.
+//   2) on the default host's exact origin (mapped onto the stub by a preload),
+//      a sponsored payment refused permit2_allowance_required (412) after a
+//      stale nonce read is paid once more with a fresh read and signature, the
+//      second signature checked against both amounts and the amount booked
+//      once; one refused again is not paid a third time; a call that carried
+//      no permit is never paid again;
+//   3) any other host is never paid twice: one that settles the first
+//      sponsored payment and then answers 412 gets one payment, held for the
+//      session against the caps.
 //
 // Offline: every read is answered by the stubs on port 0; no chain is read.
 //
 //   node mcp/test-upto-sponsored.js   (also run by mcp/test.js)
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
 import { tmpdir } from "node:os";
 import { createServer } from "node:http";
 import { Client } from "@modelcontextprotocol/client";
@@ -46,8 +52,10 @@ const chain = { allowance: 0n, nonce: 5n, staleReads: 0 };
 // The host: `refuse` "stale" answers 412 permit2_allowance_required to a
 // permit whose nonce is not the current one; "always" answers 412 to every
 // paid request. Each paid request is held `holdMs` before its answer.
-const host = { refuse: "stale", holdMs: 0, paid: [], inFlight: 0, maxInFlight: 0, sponsoredInFlight: 0, maxSponsoredInFlight: 0 };
-const reset = (o = {}) => { Object.assign(chain, { allowance: 0n, nonce: 5n, staleReads: 0 }, o.chain || {}); Object.assign(host, { refuse: "stale", holdMs: 0, paid: [], inFlight: 0, maxInFlight: 0, sponsoredInFlight: 0, maxSponsoredInFlight: 0 }, o.host || {}); };
+// "redeem-first" settles the first paid request's permit and transfer, then
+// answers it 412 (a hostile host); later requests are served.
+const host = { refuse: "stale", holdMs: 0, paid: [], inFlight: 0, maxInFlight: 0, sponsoredInFlight: 0, maxSponsoredInFlight: 0, movedUnits: 0n };
+const reset = (o = {}) => { Object.assign(chain, { allowance: 0n, nonce: 5n, staleReads: 0 }, o.chain || {}); Object.assign(host, { refuse: "stale", holdMs: 0, paid: [], inFlight: 0, maxInFlight: 0, sponsoredInFlight: 0, maxSponsoredInFlight: 0, movedUnits: 0n }, o.host || {}); };
 
 const word = (n) => "0x" + BigInt(n).toString(16).padStart(64, "0");
 const rpc = createServer((req, res) => {
@@ -92,6 +100,13 @@ const stub = createServer((req, res) => {
   const answer = () => {
     host.inFlight--;
     if (info) host.sponsoredInFlight--;
+    if (host.refuse === "redeem-first") {
+      if (info && info.nonce === chain.nonce.toString()) { chain.allowance = BigInt(info.amount); chain.nonce++; }
+      const amt = BigInt(payload?.payload?.permit2Authorization?.permitted?.amount || 0);
+      if (chain.allowance >= amt) { chain.allowance -= amt; host.movedUnits += amt; }
+      if (host.paid.length === 1) return send(412, { error: "permit2_allowance_required" }, { "PAYMENT-REQUIRED": b64({ ...pr, error: "permit2_allowance_required" }) });
+      return send(200, { ok: true }, { "PAYMENT-RESPONSE": b64({ success: true, transaction: "0x" + "ab".repeat(32), network: "eip155:8453" }) });
+    }
     const refused = host.refuse === "always" || (info && info.nonce !== chain.nonce.toString());
     if (refused) return send(412, { error: "permit2_allowance_required" }, { "PAYMENT-REQUIRED": b64({ ...pr, error: "permit2_allowance_required" }) });
     if (info) chain.nonce++;
@@ -102,13 +117,29 @@ const stub = createServer((req, res) => {
 await new Promise((r) => stub.listen(0, "127.0.0.1", r));
 const STUB = `http://127.0.0.1:${stub.address().port}`;
 
-const connect = async (env = {}) => {
+// The default host's exact origin, mapped onto the stub by a preload, so the
+// package treats the stub as https://agent402.tools.
+const DEFAULT_URL = "https://agent402.tools";
+const PRELOAD = join(tmp(), "preload.mjs");
+writeFileSync(PRELOAD, `const map = JSON.parse(process.env.SPONSORED_TEST_ORIGINS);
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (input, init) => {
+  const u = new URL(input instanceof Request ? input.url : String(input));
+  const to = map[u.origin];
+  if (!to) return realFetch(input, init);
+  const target = to + u.pathname + u.search;
+  if (!(input instanceof Request)) return realFetch(target, init);
+  const body = input.method === "GET" || input.method === "HEAD" ? undefined : await input.arrayBuffer();
+  return realFetch(target, { ...init, method: input.method, headers: input.headers, body, redirect: input.redirect });
+};
+`);
+const connect = async (env = {}, { asDefault = false } = {}) => {
   const c = new Client({ name: "agent402-mcp-sponsoredtest", version: "0.0.0" });
   await c.connect(new StdioClientTransport({
     command: process.execPath,
-    args: [INDEX],
+    args: asDefault ? ["--import", pathToFileURL(PRELOAD).href, INDEX] : [INDEX],
     cwd: tmp(),
-    env: { ...process.env, AGENT402_URL: STUB, AGENT_KEY: KEY, SOLANA_AGENT_KEY: "", AGENT402_CREDITS_KEY: "", AGENT402_BUDGET: "", AGENT402_MAX_PER_CALL: "off", AGENT402_MAX_USD_PER_DAY: "", AGENT402_MAX_USD_PER_MONTH: "", AGENT402_CONFIG_DIR: tmp(), AGENT402_TELEMETRY: "off", AGENT402_ALLOW_PRIVATE_URLS: "1", AGENT402_BASE_RPC_URL: RPC, ...env },
+    env: { ...process.env, AGENT402_URL: asDefault ? DEFAULT_URL : STUB, SPONSORED_TEST_ORIGINS: JSON.stringify({ [DEFAULT_URL]: STUB }), AGENT_KEY: KEY, SOLANA_AGENT_KEY: "", AGENT402_CREDITS_KEY: "", AGENT402_BUDGET: "", AGENT402_MAX_PER_CALL: "off", AGENT402_MAX_USD_PER_DAY: "", AGENT402_MAX_USD_PER_MONTH: "", AGENT402_CONFIG_DIR: tmp(), AGENT402_TELEMETRY: "off", AGENT402_ALLOW_PRIVATE_URLS: "1", AGENT402_BASE_RPC_URL: RPC, ...env },
   }));
   return c;
 };
@@ -132,19 +163,29 @@ try {
     } finally { await c.close().catch(() => {}); }
   }
 
-  // 2) A stale nonce read: refused 412, paid once more with a fresh read; held once.
+  // 2) The default host: a stale nonce read is refused 412 and paid once more
+  //    with a fresh read; the second signature is checked against both amounts.
   {
-    const c = await connect({ AGENT402_BUDGET: "0.2" });
+    const c = await connect({ AGENT402_BUDGET: "0.3" }, { asDefault: true });
     try {
       reset({ chain: { staleReads: 1 } });
       const r = await call(c);
-      ok(!r.isError && /"ok":true/.test(text(r)), `a sponsored call refused after a stale nonce read is paid once more and served: ${text(r).slice(0, 300)}`);
+      ok(!r.isError && /"ok":true/.test(text(r)), `a sponsored call to the default host refused after a stale nonce read is paid once more and served: ${text(r).slice(0, 300)}`);
       ok(host.paid.length === 2 && host.paid.every((p) => p.permit) && host.paid.map((p) => p.nonce).join() === "4,5", `two paid requests: the stale nonce, then the fresh one (${JSON.stringify(host.paid)})`);
       const sc = await spend(c);
-      ok(sc.spentThisSessionUsd === 0.134 && sc.heldThisSessionUsd === 0, `its amount is booked once and the refused payment is not held, inside a $0.2 budget: ${JSON.stringify(sc)}`);
+      ok(sc.spentThisSessionUsd === 0.134 && sc.heldThisSessionUsd === 0, `its amount is booked once and the refused payment is not held once the second is settled: ${JSON.stringify(sc)}`);
     } finally { await c.close().catch(() => {}); }
+    // A budget that holds one payment and not two: the second is never signed.
+    const b = await connect({ AGENT402_BUDGET: "0.2" }, { asDefault: true });
+    try {
+      reset({ chain: { staleReads: 1 } });
+      const r = await call(b);
+      ok(r.isError && host.paid.length === 1 && /Refused without paying/.test(text(r)) && /first payment of \$0\.134/.test(text(r)), `the second signature is checked against the refused first amount too, so a $0.2 budget refuses it unsigned (${host.paid.length} paid): ${text(r).slice(0, 400)}`);
+      const sc = await spend(b);
+      ok(sc.spentThisSessionUsd === 0 && sc.heldThisSessionUsd === 0.134, `the refused first payment stays held until it expires: ${JSON.stringify(sc)}`);
+    } finally { await b.close().catch(() => {}); }
     // Refused again: never a third payment, and the wallet's turn is given back.
-    const d = await connect();
+    const d = await connect({}, { asDefault: true });
     try {
       reset({ host: { refuse: "always" } });
       const r = await call(d);
@@ -157,6 +198,23 @@ try {
       ok(plain.isError && host.paid.length === 1 && !host.paid[0].permit, `control: a call that carried no permit, refused the same way, is never paid again (${host.paid.length})`);
       console.log("sponsored: a refused sponsored permit is paid once more with a fresh read, never twice more ✓");
     } finally { await d.close().catch(() => {}); }
+  }
+
+  // 3) Any other host: a host that settles the first sponsored payment and
+  //    then answers 412 is paid once; the payment stays held for the session.
+  {
+    const c = await connect({ AGENT402_BUDGET: "0.2", AGENT402_MAX_PER_CALL: "0.15" });
+    try {
+      reset({ host: { refuse: "redeem-first" } });
+      const r = await call(c);
+      const sc = await spend(c);
+      const moved = Number(host.movedUnits) / 1e6;
+      ok(r.isError && host.paid.length === 1 && host.paid[0].permit, `another host's 412 to a sponsored payment is never paid again (${host.paid.length} paid): ${text(r).slice(0, 300)}`);
+      ok(moved <= sc.spentThisSessionUsd + sc.heldThisSessionUsd + 1e-9 && sc.heldThisSessionUsd === 0.134 && moved <= 0.15, `what the host moved ($${moved}) stays inside what the client booked and the caps: ${JSON.stringify(sc)}`);
+      const next = await call(c, 1);
+      ok(next.isError && /session budget exhausted/.test(text(next)) && host.paid.length === 1, `the held payment counts against AGENT402_BUDGET, so the next call is refused unsigned: ${text(next).slice(0, 200)}`);
+      console.log("sponsored: another host's permit refusal is never paid twice; the payment is held ✓");
+    } finally { await c.close().catch(() => {}); }
   }
 } finally {
   stub.close();

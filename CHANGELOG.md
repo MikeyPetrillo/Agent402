@@ -19,10 +19,11 @@ MCP:
   facilitator submits and pays the gas for. A wallet that approves Permit2
   itself needs no sponsorship.
 - agent402-mcp 0.23.3 runs one wallet's sponsored payments one after another,
-  so parallel calls from that wallet wait their turn instead of being refused,
-  and pays a sponsored call refused for a short Permit2 allowance once more,
-  with a fresh read and a fresh permit, since a public RPC can answer a nonce
-  from behind the latest block.
+  so parallel calls from that wallet in one session wait their turn instead of
+  being refused, and, on calls to the hosted server only, pays a sponsored call
+  refused for a short Permit2 allowance once more, with a fresh read and a
+  fresh permit, since a public RPC can answer a nonce from behind the latest
+  block.
 
 Payments:
 - A server sponsors up to 500 Permit2 approvals in a rolling 24 hours by

@@ -1088,6 +1088,8 @@ async function sendCall(tool, args = {}, { onProgress = null } = {}) {
     // with the amount it lets the wallet sign.
     const entry = { usd: price, signed: false, sent: false, refusal: null, payload: null };
     pendingSpend.add(entry);
+    // A refused sponsored payment's amount, committed while it is paid again.
+    let refusedHold = null;
     try {
       let hintHeaders = {};
       try {
@@ -1102,21 +1104,28 @@ async function sendCall(tool, args = {}, { onProgress = null } = {}) {
         }
         res = await collect(first);
         // A sponsored permit refused for the allowance: a load-balanced public
-        // RPC can answer a nonce or allowance from behind the latest block, and
-        // the refusal came before settlement, so nothing was charged. Once,
-        // never more and never for a payment that carried no permit: the
-        // wallet's sponsored turn is given back, a bounded wait (at most
-        // SPONSORED_RETRY_BOUND_MS) lets the nonce read fresh, and the call is
-        // paid again with a fresh read and a fresh signature. Its amount stays
-        // held once (this entry): the refused payment is not held.
-        if (entry.sent && entry.payload?.accepted?.scheme === "upto" && sponsoredPermitOf(entry.payload) && await permit2Refused(res)) {
+        // RPC can answer a nonce or allowance from behind the latest block.
+        // Only the default host (DEFAULT_ORIGIN, exact origin) is known to
+        // refuse an upto payment before settlement, so only a call to it is
+        // paid again; any other host keeps the refused payment held for the
+        // session (below) and is never paid twice. Once, never more and never
+        // for a payment that carried no permit: the wallet's sponsored turn is
+        // given back, a bounded wait (at most SPONSORED_RETRY_BOUND_MS) lets
+        // the nonce read fresh, and the call is paid again with a fresh read
+        // and a fresh signature. The refused payment's amount stays committed
+        // (refusedHold) until the second payment's outcome is known, so the
+        // second signature is checked against both amounts.
+        if (url.origin === DEFAULT_ORIGIN && entry.sent && entry.payload?.accepted?.scheme === "upto" && sponsoredPermitOf(entry.payload) && await permit2Refused(res)) {
           const refused = entry.payload;
+          refusedHold = { usd: entry.usd, until: entry.until };
+          pendingSpend.add(refusedHold);
           if (typeof entry.releaseSponsored === "function") { const r = entry.releaseSponsored; entry.releaseSponsored = null; r(); }
           await uptoClient?.awaitFreshPermitRead?.(refused).catch(() => false);
           Object.assign(entry, { signed: false, sent: false, payload: null, until: undefined, refusal: null, retriedPermit: true });
           const again = await signCtx.run(entry, () => payFetch(url, { ...paidInit, headers: { ...init.headers, ...asyncHeaders, ...hintHeaders } }));
           if (isRedirect(again)) {
             if (entry.sent) holdPayment(entry.usd);
+            else holdPayment(refusedHold.usd, refusedHold.until ?? Date.now() + OWN_HOST_BLIND_HOLD_MS);
             return redirectRefusal(again);
           }
           res = await collect(again);
@@ -1126,9 +1135,19 @@ async function sendCall(tool, args = {}, { onProgress = null } = {}) {
         // Once a payment was sent, any failure (a job still running, a dropped
         // connection) leaves its authorization redeemable, so it is held.
         if (entry.sent) holdPayment(entry.usd);
+        // A second payment refused before it was sent: the refused first one
+        // is held as the default host's failed answers are, until its
+        // authorization expires unused.
+        let firstHeld = "";
+        if (!entry.sent && refusedHold) {
+          const until = refusedHold.until ?? Date.now() + OWN_HOST_BLIND_HOLD_MS;
+          holdPayment(refusedHold.usd, until);
+          firstHeld = ` The first payment of $${refusedHold.usd}, sent with this request, was refused for its Permit2 allowance and ${new URL(DEFAULT_URL).host} does not settle a failed answer: it stays held against AGENT402_BUDGET until its authorization expires unused (${new Date(until).toISOString()}), then is released, never charged.`;
+        }
+        const withFirst = (r) => { if (firstHeld) r.content[0].text += firstHeld; return r; };
         if (e instanceof AsyncJobPendingError) return pendingJobResult(tool, e);
-        if (entry.refusal && !entry.sent) return signingRefusal(tool, entry.refusal);
-        if (entry.unpayable && !entry.sent) return unpayableResult(tool, entry.unpayable);
+        if (entry.refusal && !entry.sent) return withFirst(signingRefusal(tool, entry.refusal));
+        if (entry.unpayable && !entry.sent) return withFirst(unpayableResult(tool, entry.unpayable));
         throw e;
       }
       // A payment the seller settled BEFORE the call ran, whose run then
@@ -1170,6 +1189,7 @@ async function sendCall(tool, args = {}, { onProgress = null } = {}) {
     } finally {
       // Released only once its amount is booked as spent or held above.
       pendingSpend.delete(entry);
+      if (refusedHold) pendingSpend.delete(refusedHold);
       // The wallet's sponsored turn (./x402-schemes.js), if this call took one.
       if (typeof entry.releaseSponsored === "function") entry.releaseSponsored();
     }
