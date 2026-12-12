@@ -241,7 +241,8 @@ guard or skill step added.
   spelling beats it; serve seller text as values we build (allowlists, decoded fields, an
   envelope), as `scripts/test-seller-text-structural.js` does.
 - A capped map, slot set or pool with no eviction, or freed only on a long timer: say how a full
-  cap recovers and test that a new key gets a slot once the cap is full.
+  cap recovers and test that a new key gets a slot once the cap is full; a refuse-when-full
+  site is listed with its recovery in `scripts/test-capped-maps.js`.
 - A shared unpaid pool or queue one caller can fill (several cheap keys, rotation inside a
   block): bound each caller's share of it and test one caller holding many keys.
 - An identity, ownership or "self" read from a seller-written field (payTo, url, homepage, a
