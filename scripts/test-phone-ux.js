@@ -136,6 +136,18 @@ try {
     await p.close();
   }
   {
+    // The component itself, with the long address production prints (the signed-in connector's): a block
+    // that is one URL breaks only at its seams, and a plain block holding a long unbroken command scrolls
+    // inside its box; neither splits a word or widens the page, even inside a grid column.
+    const { codeBlock } = await import("../src/ledger-chrome.js");
+    const url = codeBlock("https://agent402.tools/mcp/credits/connector-address-for-a-signed-in-app", { name: "the connector address" });
+    const cmd = codeBlock("npx-y-agent402-mcp-at-a-version-with-a-very-long-unbroken-command-token-here", { name: "a command" });
+    const p = await open("/start", 390);
+    const r = await p.evaluate(`(() => { const m = document.querySelector("main"); const g = document.createElement("div"); g.style.cssText = "display:grid;grid-template-columns:1fr"; g.innerHTML = '<div>' + ${JSON.stringify(url)} + ${JSON.stringify(cmd)} + '</div>'; m.prepend(g); return (${splitWords})(); })()`);
+    ok(/<wbr>/.test(url) && /ml-code-wrap/.test(url) && r.split.length === 0 && r.sw <= r.cw + 1, `the code block at 390 px: a long URL breaks at its seams and a long command scrolls in its box, no word split, no sideways page (${JSON.stringify(r)})`);
+    await p.close();
+  }
+  {
     // Control: an address forced to break anywhere in a narrow box is reported.
     const p = await open("/start", 390);
     const r = await p.evaluate(`(() => { const m = document.querySelector("main"); const pre = document.createElement("pre"); pre.style.cssText = "width:120px;white-space:pre-wrap;word-break:break-all"; pre.textContent = "https://agent402.tools/mcp/credits"; m.prepend(pre); return (${splitWords})(); })()`);
