@@ -99,6 +99,7 @@ const ENTRIES = [
       "Tools: sql-guard reads the dollar-quoted body of a `CREATE FUNCTION` or `CREATE PROCEDURE` written in `LANGUAGE sql` as SQL and judges every statement in it as a top-level one; a body in another language that holds a second statement, a backslash in a string, and any second statement inside a quoted span are refused as another dialect's reading.",
       "Tools: A tool that honors robots.txt answers a page it closes with `pageStatus` `blocked` and `blockedReason` `robots_txt`, so its `errorCode` reads `blocked`.",
       "Tools: name-records answers a retryable 503 when its source answers without a result list, and marks an empty list incomplete.",
+      "Tools: mev-builder-share and mev-recent-blocks read the next relay when one holds fewer recent blocks than asked, and say so with `complete: false` when no relay holds them; mev-builder-share adds `requestedWindow`.",
       "Tools: The registration lookups judge a call that carries a signed key or a credits key by that key and its own address for its daily share, never by its neighbors' lookups.",
       "Index: The seller index lists mainnet routes only, whichever way a seller comes in, and the /sell FAQ answers testing, routing, hosts, retries, mainnet and fields.",
       "Index: Response times hold steadier while the seller index and the seller boards refresh.",

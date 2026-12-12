@@ -447,6 +447,8 @@ t node scripts/test-package-types.js
 t node scripts/test-package-renames.js
 # OpenClaw trust verdict: the reasons the real-install test accepts per install source (an archive install read origin-path from 2026.12.6), with controls that every other reason fails (offline)
 t node scripts/test-openclaw-trust-verdict.js
+# OpenClaw prompt rule: the real turn's prompt is over the routed auto tier's cap and within setup's primary threshold, never a fixed size, with controls that break each side (offline)
+t node scripts/test-openclaw-prompt-verdict.js
 # Coding-agent setup pages (/integrations/claude-code, codex-cli, aider, opencode): each page's config reaches the model provider's proxy on its wire, caps and port are the package's, listed in the index, sitemaps and llms.txt (offline)
 t node scripts/test-coding-harness-pages.js
 # Published packages against their registries: a repo version the registry lacks fails on main without its release tag or a publish run (warns elsewhere); every agent402-client floor is at the supported client (bounded reads; an unread registry is not measured)

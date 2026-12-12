@@ -122,6 +122,48 @@ if (stashedKey) process.env.ALCHEMY_API_KEY = stashedKey;
 }
 
 // ----------------------------------------------------------------------------
+// A relay's `limit` is an upper bound: the Flashbots relay answers only its own
+// recent range (17 rows for window=20 failed the corpus on 2026-12-11). A short
+// answer walks on to the next relay; the fullest single relay's answer is
+// served, and the partial-answer fields say when no relay held the window.
+// ----------------------------------------------------------------------------
+{
+  const realFetch = globalThis.fetch;
+  const mk = (n, base) => Array.from({ length: n }, (_, i) => ({ slot: String(base + i), block_number: String(base + i), block_hash: `0x${base + i}`, builder_pubkey: "0x" + (i % 2 ? "b" : "d").repeat(96), proposer_pubkey: "0x" + "c".repeat(96), value: "1000000000000000000", gas_used: "1", gas_limit: "2", num_tx: "3" }));
+  const stub = (counts) => {
+    const asked = [];
+    globalThis.fetch = async (url) => {
+      const u = new URL(String(url)); asked.push(u.host);
+      const n = counts[u.host];
+      if (n === "fail") return new Response("down", { status: 500 });
+      const lim = Number(u.searchParams.get("limit")) || 0;
+      return new Response(JSON.stringify(mk(Math.min(n, lim), 1000)), { status: 200, headers: { "content-type": "application/json" } });
+    };
+    return asked;
+  };
+  try {
+    let asked = stub({ "boost-relay.flashbots.net": 17, "relay.ultrasound.money": 200, "agnostic-relay.net": 200 });
+    let r = await h("mev-builder-share")({ window: 20 });
+    ok(r.windowBlocks === 20 && r.relay === "ultrasound" && r.complete === true && r.truncated === false && r.matched === 20 && r.requestedWindow === 20, `short first relay: the next relay's full window is served (windowBlocks=${r.windowBlocks}, relay=${r.relay}, complete=${r.complete}; asked ${asked.join(", ")})`);
+    asked = stub({ "boost-relay.flashbots.net": 200, "relay.ultrasound.money": 200, "agnostic-relay.net": 200 });
+    r = await h("mev-builder-share")({ window: 20 });
+    ok(r.windowBlocks === 20 && r.relay === "flashbots" && r.complete === true && asked.length === 1, `control: a full first relay is served with no other relay asked (asked ${asked.join(", ")})`);
+    asked = stub({ "boost-relay.flashbots.net": 17, "relay.ultrasound.money": 12, "agnostic-relay.net": "fail" });
+    r = await h("mev-builder-share")({ window: 20 });
+    ok(r.windowBlocks === 17 && r.relay === "flashbots" && r.complete === false && r.truncated === true && r.matched === 20 && r.returned === 17, `no relay holds the window: the fullest relay is served and says complete:false (windowBlocks=${r.windowBlocks}, relay=${r.relay}, returned=${r.returned}/${r.matched})`);
+    asked = stub({ "boost-relay.flashbots.net": 3, "relay.ultrasound.money": 200, "agnostic-relay.net": 200 });
+    const rb = await h("mev-recent-blocks")({ limit: 5 });
+    ok(rb.count === 5 && rb.relay === "ultrasound" && rb.complete === true && rb.matched === 5, `mev-recent-blocks: a short relay walks on too (count=${rb.count}, relay=${rb.relay})`);
+    asked = stub({ "boost-relay.flashbots.net": 3, "relay.ultrasound.money": 2, "agnostic-relay.net": 1 });
+    const rs = await h("mev-recent-blocks")({ limit: 5 });
+    ok(rs.count === 3 && rs.complete === false && rs.matched === 5 && rs.returned === 3, `mev-recent-blocks: all short serves the fullest with complete:false (count=${rs.count})`);
+    asked = stub({ "boost-relay.flashbots.net": 0, "relay.ultrasound.money": 0, "agnostic-relay.net": 0 });
+    const miss = await h("mev-block-payment")({ slot: 1 });
+    ok(miss.found === false && asked.length === 1, `control: a slot lookup asks for no row count and stops at the first answer (asked ${asked.join(", ")})`);
+  } finally { globalThis.fetch = realFetch; }
+}
+
+// ----------------------------------------------------------------------------
 // Live tests (opt-in)
 // ----------------------------------------------------------------------------
 if (process.env.MEV_LIVE_TEST === "1") {

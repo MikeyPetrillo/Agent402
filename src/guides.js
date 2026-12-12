@@ -3455,7 +3455,7 @@ export AGENT402_CREDITS_KEY=a402_…
 
 ## 2. Add the provider
 
-OpenClaw sends roughly 70k characters of system prompt and tool schemas before
+OpenClaw sends tens of thousands of characters of system prompt and tool schemas before
 your first word, so the model it talks to must accept that much input. The
 routed \`auto\` tier caps input at ${TIERS["v1-chat-auto"].maxInputChars.toLocaleString("en-US")} characters and OpenClaw refuses it
 as a context overflow before any call is made; the metered route

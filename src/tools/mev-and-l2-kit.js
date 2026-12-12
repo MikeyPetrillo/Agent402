@@ -99,8 +99,14 @@ async function fetchJson(url, label, init, step = "data", timeoutMs = RELAY_READ
 // NB: relays see different (partially overlapping) block sets, so a fallback
 // relay's aggregates (e.g. mev-builder-share) differ slightly from Flashbots' —
 // acceptable: availability over exact parity.
-async function fetchBidtraces(params) {
-  let lastErr = null;
+// `want` (the rows a "last N" read asked for): a relay's `limit` is an upper
+// bound, not a count. The Flashbots relay answers only the payloads in its own
+// recent range (46 rows for limit=200, read 2026-12-11), so a short answer
+// walks on to the next relay and the fullest single relay's answer is served,
+// never rows mixed across relays; the caller states the shortfall in
+// partial-answer fields.
+async function fetchBidtraces(params, { want = 0 } = {}) {
+  let lastErr = null, best = null;
   for (let i = 0; i < MEV_RELAYS.length; i++) {
     const { name, host } = MEV_RELAYS[i];
     // The walk stops when the handler budget cannot hold another relay read.
@@ -113,13 +119,18 @@ async function fetchBidtraces(params) {
         "bidtraces",
       );
       if (!Array.isArray(raw)) throw bad(`MEV relay ${host} returned non-array JSON`, 502);
-      return { relay: name, source: host, rows: raw };
+      const got = { relay: name, source: host, rows: raw };
+      if (raw.length >= want) return got;
+      if (!best || raw.length > best.rows.length) best = got;
+      const next = MEV_RELAYS[i + 1];
+      if (next) console.warn(`[mev] relay ${host} answered ${raw.length} of ${want} rows - trying ${next.host}`);
     } catch (e) {
       lastErr = e;
       const next = MEV_RELAYS[i + 1];
       if (next) console.warn(`[mev] relay ${host} failed (${e.message}) - trying ${next.host}`);
     }
   }
+  if (best) return best;
   // Every relay tried ended at its deadline or could not be reached: the
   // upstream's 503 class, not a 502 of ours.
   if (isUpstreamFailure(lastErr)) throw lastErr;
@@ -177,7 +188,7 @@ function shortPubkey(pk) {
 // ----------------------------------------------------------------------------
 async function mevRecentBlocks({ limit } = {}) {
   const lim = Math.max(1, Math.min(100, Number.parseInt(limit, 10) || 20));
-  const { relay, source, rows: arr } = await fetchBidtraces(`limit=${lim}`);
+  const { relay, source, rows: arr } = await fetchBidtraces(`limit=${lim}`, { want: lim });
   const blocks = arr.map((b) => ({
     slot: Number.parseInt(b.slot, 10),
     blockNumber: Number.parseInt(b.block_number, 10),
@@ -198,6 +209,8 @@ async function mevRecentBlocks({ limit } = {}) {
     count: blocks.length,
     totalEthToProposers: Math.round(totalEth * 1e6) / 1e6,
     avgEthPerBlock: blocks.length ? Math.round((totalEth / blocks.length) * 1e6) / 1e6 : 0,
+    // `limit` asked for; fewer when no relay holds that many recent payloads.
+    ...partialFields(lim, blocks.length),
     relay,
     source,
     blocks,
@@ -209,7 +222,7 @@ async function mevRecentBlocks({ limit } = {}) {
 // ----------------------------------------------------------------------------
 async function mevBuilderShare({ window } = {}) {
   const w = Math.max(10, Math.min(200, Number.parseInt(window, 10) || 100));
-  const { relay, source, rows: arr } = await fetchBidtraces(`limit=${w}`);
+  const { relay, source, rows: arr } = await fetchBidtraces(`limit=${w}`, { want: w });
   // Aggregate by builder pubkey: count blocks + sum ETH paid to proposers
   // (a builder's payment proxy for the value they extracted, minus their cut).
   // When a fallback relay serves, the aggregate covers THAT relay's block set —
@@ -234,7 +247,11 @@ async function mevBuilderShare({ window } = {}) {
     }))
     .sort((a, b) => b.blocks - a.blocks);
   return {
+    // windowBlocks is the blocks aggregated; the window asked for is
+    // `matched`, and `complete: false` says no relay held that many.
     windowBlocks: arr.length,
+    requestedWindow: w,
+    ...partialFields(w, arr.length),
     uniqueBuilders: rows.length,
     relay,
     source,
@@ -372,6 +389,10 @@ export const MEV_AND_L2_TOOLS = [
           count: 1,
           totalEthToProposers: 0.072345,
           avgEthPerBlock: 0.072345,
+          returned: 1,
+          matched: 1,
+          complete: true,
+          truncated: false,
           relay: "flashbots",
           source: "boost-relay.flashbots.net",
           blocks: [{
@@ -415,6 +436,11 @@ export const MEV_AND_L2_TOOLS = [
       output: {
         example: {
           windowBlocks: 100,
+          requestedWindow: 100,
+          returned: 100,
+          matched: 100,
+          complete: true,
+          truncated: false,
           uniqueBuilders: 5,
           relay: "flashbots",
           source: "boost-relay.flashbots.net",
