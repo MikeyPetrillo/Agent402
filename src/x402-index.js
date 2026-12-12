@@ -216,6 +216,7 @@ import { queryTerms, withoutFiller, isCjkTerm, splitTokens, caseRuns, substringM
 import { phraseAliasHits } from "./phrase-aliases.js";
 import { canonicalHost, getLeaderboardSnapshot, getLeaderboardCircularWallets } from "./leaderboard.js";
 import { routeExecuteCovers, routeExecuteHint } from "./tools/route-execute.js";
+import { screenTexts } from "./listing-screen-offload.js";
 import { payeeAddressOk, solanaAddressOk, stellarAddressOk, algorandAddressOk } from "./payee-address.js";
 import { servePayeeFields } from "./payee-proof.js";
 import { recordSellerRegistrationSeen, getSellerRegistrations, deleteSellerRegistration, ensureSellerRegistrations } from "./stats.js";
@@ -374,6 +375,21 @@ function keptAnswers(max) {
       }
       m.set(key, v === undefined ? null : v);
       return v;
+    },
+    /** Whether `key` holds a kept answer (nothing counted). */
+    has: (key) => key != null && bound > 0 && m.has(key),
+    /** Keep `v` for `key`, as read() keeps a computed answer (a screen run
+     *  elsewhere, for a key that holds none). */
+    seed(key, v) {
+      if (key == null || bound <= 0 || m.has(key)) return;
+      runs++;
+      while (m.size >= bound) {
+        oldest ||= m.keys();
+        const next = oldest.next();
+        if (next.done) { oldest = null; continue; }
+        m.delete(next.value);
+      }
+      m.set(key, v === undefined ? null : v);
     },
     stats: () => ({ runs, hits, kept: m.size }),
     reset() { m.clear(); oldest = null; runs = 0; hits = 0; },
@@ -14017,9 +14033,77 @@ function internToken(tok) {
 const INJECTION_VERDICT_MAX = LISTING_VERDICTS_MAX;
 const injectionVerdicts = keptAnswers(INJECTION_VERDICT_MAX);
 /** Whether either text reads as a listing injection (looksLikeListingInjection), kept by text. */
+const injectionKeyOf = (a, b) => textDigest(`${a.length}:${a}|${b}`);
 function screenedInjection(text, also) {
   const a = String(text), b = String(also);
-  return injectionVerdicts.read(textDigest(`${a.length}:${a}|${b}`), () => looksLikeListingInjection(a) || looksLikeListingInjection(b));
+  return injectionVerdicts.read(injectionKeyOf(a, b), () => looksLikeListingInjection(a) || looksLikeListingInjection(b));
+}
+// The two texts computeToolStatics screens a row by (its haystack, and its
+// slug beside its route), built from the row's fields the same way.
+function injectionTextsOf(t) {
+  const tags = Array.isArray(t.tags) ? t.tags.map(sellerText) : [];
+  const hay = `${sellerText(t.name)} ${sellerText(t.description)} ${sellerText(t.category)} ${tags.join(" ")}`.toLowerCase();
+  return [hay, `${sellerText(t.slug)} ${sellerText(t.route)}`];
+}
+// THE INJECTION SCREEN OFF THE LOOP. Indexing an entry screens every row's two
+// texts (screenedInjection); a cycle of all-new text screened 130,000 rows on
+// this thread, 1.4 to 2.5 ms for the worst row, one row past the slice in a
+// turn. Before the drain posts an entry, its rows whose verdicts are not kept
+// are screened in one call to the listing screen's pool (screenTexts, src/
+// listing-screen-offload.js; work of 8,192 characters or less answers inline)
+// and their verdicts kept by digest, so the statics read a kept answer. The
+// texts are built and hashed a slice at a time. A row with a text over 8,000
+// characters is left to the inline screen, which answers it at once. A 503
+// (busy, a timeout, a dead thread) leaves the entry to the inline path inside
+// the slices: indexing is never refused. Only the background drain waits on
+// it; a query that drains indexes inline, with the same verdicts.
+// INDEX_INJECTION_OFFLOAD=off screens every row inline as before.
+const INJECTION_OFFLOAD_TEXT_MAX = 8000;
+const injectionOffloadOn = () => String(process.env.INDEX_INJECTION_OFFLOAD || "").trim().toLowerCase() !== "off";
+const prescreenedEntries = new WeakSet();
+const injectionOffloadStats = { entries: 0, rowsSent: 0, calls: 0, refused: 0 };
+/** Test hook: the injection offload's counts. */
+export function _injectionOffloadStatsForTest() { return { ...injectionOffloadStats }; }
+let injectionScreen = screenTexts;
+/** Test seam: the pool call the offload makes (null restores screenTexts). */
+export function __setInjectionScreenForTest(fn) { injectionScreen = fn || screenTexts; }
+/** Test seams: a row's two screened texts, and the kept-or-run verdict for them. */
+export function _injectionTextsForTest(t) { return injectionTextsOf(t); }
+export function _screenedInjectionForTest(a, b) { return screenedInjection(a, b); }
+// Entries screened together: the entry the drain is about to post and the
+// next ones waiting, up to this many rows, so a seller of a few short rows is
+// not a call of its own (work of 8,192 characters or less would run inline).
+const INJECTION_BATCH_ROWS = 4000;
+async function prescreenEntryInjection(v) {
+  const rows = Array.isArray(v?.tools) ? v.tools.slice() : [];
+  for (const [origin, w] of routeIdx.pending) {
+    if (rows.length >= INJECTION_BATCH_ROWS) break;
+    if (prescreenedEntries.has(w) || cache.get(origin) !== w || !Array.isArray(w?.tools)) continue;
+    prescreenedEntries.add(w);
+    for (const t of w.tools) rows.push(t);
+  }
+  const texts = [], keys = [], taken = new Set();
+  let until = bgSliceUntil();
+  for (let i = 0; i < rows.length; i++) {
+    if ((i & 63) === 0 && i && performance.now() >= until) { await new Promise((r) => setImmediate(r)); until = bgSliceUntil(); }
+    const t = rows[i];
+    if (!t || typeof t !== "object") continue;
+    let a, b;
+    try { [a, b] = injectionTextsOf(t); } catch { continue; } // the statics meet the same throw inline
+    if (a.length > INJECTION_OFFLOAD_TEXT_MAX || b.length > INJECTION_OFFLOAD_TEXT_MAX) continue;
+    const key = injectionKeyOf(a, b);
+    if (key == null || taken.has(key) || injectionVerdicts.has(key)) continue;
+    taken.add(key);
+    texts.push(a, b); keys.push(key);
+  }
+  injectionOffloadStats.entries++;
+  if (!keys.length) return;
+  injectionOffloadStats.calls++;
+  let found;
+  try { found = await injectionScreen("looksLikeListingInjection", texts); }
+  catch { injectionOffloadStats.refused++; return; } // inline in the slices, as before
+  injectionOffloadStats.rowsSent += keys.length;
+  for (let k = 0; k < keys.length; k++) injectionVerdicts.seed(keys[k], found[2 * k] || found[2 * k + 1]);
 }
 // The excluded-category verdict (routeExcludedCategory, src/route-category.js)
 // kept the same way, by a digest of every field that function reads, each
@@ -14560,7 +14644,7 @@ let routeDrainScheduled = false;
 const ROUTE_INDEX_DRAIN_THREW = "indexing threw outside the entry step";
 const drainSlice = contained("route-index-drain", () => {
   const until = bgSliceUntil();
-  let clean = false;
+  let clean = false, waiting = false;
   try {
     while (performance.now() < until) {
       if (!routeIdx.partial) {
@@ -14570,13 +14654,23 @@ const drainSlice = contained("route-index-drain", () => {
         routeIdx.pending.delete(origin);
         if (cache.get(origin) !== v || routeIdx.indexed.has(v) || isBrokenEntry(v)) continue;
         routeIdx.partial = { origin, v, pos: 0 };
+        // Its rows' injection screen first, off the loop (see above): the
+        // drain waits for it and is scheduled again when it answers.
+        if (injectionOffloadOn() && !prescreenedEntries.has(v)) {
+          prescreenedEntries.add(v);
+          const p = routeIdx.partial;
+          p.screening = true;
+          prescreenEntryInjection(v).catch(() => {}).finally(() => { p.screening = false; routeIndexScheduleDrain(); });
+        }
       }
+      if (routeIdx.partial.screening) { waiting = true; break; }
       if (!routeIndexAdvancePartial(until)) break; // out of time inside one seller
     }
     clean = true;
   } finally {
     if (!clean && routeIdx.partial) { const p = routeIdx.partial; routeIdx.partial = null; brokenEntries.add(p.v); noteBrokenListing(p.origin, ROUTE_INDEX_DRAIN_THREW); }
-    if (routeIdx.partial || routeIdx.pending.size) setImmediate(drainSlice);
+    if (waiting && routeIdx.partial?.screening) routeDrainScheduled = false; // its screen's answer schedules the drain
+    else if (routeIdx.partial || routeIdx.pending.size) setImmediate(drainSlice);
     else { routeDrainScheduled = false; routeIndexCompactIfStale(); }
   }
 });
