@@ -111,6 +111,7 @@ import { usdMicros, passMicros, spendCapVerdict, fromInputOf, cleanupBuyOf, batc
 import { selectMcpListings, isMcpFeedRow, mcpOfferProblems, mcpListingSlugOf, publishedPayTo, usdText, MCP_LISTING_TOOLS } from "./lib/mcp-listings.js";
 import { connectMcp, askMcpOffer, buyMcpListing } from "./lib/mcp-x402-client.js";
 import { slowPreferOf, RESPOND_ASYNC } from "./lib/slow-route-buy.js";
+import { uptoClientOf, onlyPermitSponsoring, EIP2612_GAS_SPONSORING_KEY } from "../mcp/x402-schemes.js";
 // viem + @x402/* are loaded lazily so DRY_RUN works without them installed.
 
 const TARGET = process.env.TARGET_URL || "https://agent402.tools";
@@ -644,7 +645,8 @@ export async function buyMissingRoute(t, { payFetch, examples, budget, results, 
       // would meet the same 402 and the same cap.
       const capRefusal = budget.refused || /refused before sending|selected accept refused/.test(String(e?.message || ""));
       // No Permit2 allowance: every attempt would meet the same refusal.
-      if (String(e?.message || "").includes(PERMIT2_MISSING)) { failed(PERMIT2_MISSING); return; }
+      const why = String(e?.message || "");
+      if (why.includes(PERMIT2_MISSING)) { failed(why.slice(why.indexOf(PERMIT2_MISSING)).slice(0, 200)); return; }
       if (attempt < 2 && !capRefusal) {
         warn(`  RETRY ${key} → ${(e.message || "").slice(0, 80)} (attempt ${attempt + 1}/3, waiting 5s)`);
         await sleep(5000);
@@ -830,35 +832,96 @@ async function buildPayFetch(budget = null) {
 }
 
 // x402 upto moves the buyer's USDC through the canonical Permit2 contract, so
-// the paying wallet must have approved Permit2 once on Base, an on-chain
-// transaction this script never sends. Before an upto signature the allowance
-// is read (a view call, nothing sent); under the accept's amount, or unread,
-// the buy is aborted unsigned and its route fails with the reason.
+// the paying wallet's Permit2 allowance on the token must cover the accept's
+// amount. Before an upto signature the allowance is read (a view call,
+// nothing sent):
+//   - it covers the amount: the Permit2 authorization is signed alone;
+//   - it is short and the 402 declares eip2612GasSponsoring on Base: the
+//     package's sponsored-permit path signs it (mcp/x402-schemes.js
+//     uptoClientOf: an EIP-2612 permit with Permit2 as its only spender,
+//     submitted by the facilitator, which pays the gas), beside the Permit2
+//     authorization for the accept's amount, the figure every cap holds;
+//   - it is short with no such declaration: the buy is aborted unsigned and
+//     its route fails with the reason;
+//   - it could not be read (the RPC failed): the Permit2 authorization is
+//     signed alone, as the package does, so an approved wallet still pays and
+//     an unapproved one is refused by the seller, uncharged. Aborting here
+//     turned an RPC failure into a failed buy for a wallet that was approved.
+//     The line logged names the error's class or HTTP status, never its text
+//     (an RPC library's text quotes the URL, which may hold a key).
+// This script never sends the raw approve() transaction itself.
 export const PERMIT2_ADDRESS = "0x000000000022D473030F116dDEE9F6B43aC78BA3";
-export const PERMIT2_MISSING = "Permit2 allowance missing for upto buys; one-time approval needed";
-export async function readPermit2AllowanceOnBase({ token, owner, spender = PERMIT2_ADDRESS }) {
-  const { createPublicClient, http, erc20Abi, getAddress } = await import("viem");
+export const PERMIT2_MISSING = "Permit2 allowance missing for upto buys";
+export const PERMIT2_NO_SPONSORING = `${PERMIT2_MISSING}: the 402 declares no ${EIP2612_GAS_SPONSORING_KEY} on Base, so a one-time approval is needed`;
+const BASE_NETWORK = "eip155:8453";
+const NONCES_ABI = [{ type: "function", name: "nonces", stateMutability: "view", inputs: [{ name: "owner", type: "address" }], outputs: [{ type: "uint256" }] }];
+async function baseReadClient() {
+  const { createPublicClient, http, getAddress } = await import("viem");
   const { base } = await import("viem/chains");
   const client = createPublicClient({ chain: base, transport: http(process.env.BASE_RPC_URL || undefined, { timeout: 15_000 }) });
-  const addr = (a) => getAddress(String(a).toLowerCase());
+  return { client, addr: (a) => getAddress(String(a).toLowerCase()) };
+}
+export async function readPermit2AllowanceOnBase({ token, owner, spender = PERMIT2_ADDRESS }) {
+  const { erc20Abi } = await import("viem");
+  const { client, addr } = await baseReadClient();
   return client.readContract({ address: addr(token), abi: erc20Abi, functionName: "allowance", args: [addr(owner), addr(spender)] });
 }
-export function guardPermit2Allowance(client, { owner, readAllowance = readPermit2AllowanceOnBase }) {
-  client.onBeforePaymentCreation(async ({ selectedRequirements: r }) => {
+/** The token's EIP-2612 nonce for `owner` on Base (a view call). */
+export async function readPermitNonceOnBase({ token, owner }) {
+  const { client, addr } = await baseReadClient();
+  return client.readContract({ address: addr(token), abi: NONCES_ABI, functionName: "nonces", args: [addr(owner)] });
+}
+/** True when the 402 offers to sponsor a Permit2 approval for this accept
+ *  the way uptoClientOf answers it: eip2612GasSponsoring declared, the
+ *  accept on Base, with the token's EIP-712 name and version. */
+export function sponsoredPermitOffered(paymentRequired, r) {
+  return Boolean(onlyPermitSponsoring(paymentRequired?.extensions) && r?.network === BASE_NETWORK && r?.extra?.name && r?.extra?.version);
+}
+/** The class of a read error, never its text: an HTTP status, or the error's name. */
+export function readErrorClass(e) {
+  // viem wraps the transport's error (HttpRequestError, with its status) in
+  // a contract error: the status is read down the cause chain.
+  for (let c = e, i = 0; c && i < 6; c = c.cause, i++) {
+    const status = Number(c?.status);
+    if (Number.isInteger(status) && status > 0) return `HTTP ${status}`;
+  }
+  return /^[A-Za-z]{1,40}$/.test(String(e?.name || "")) ? e.name : "read error";
+}
+export function guardPermit2Allowance(client, { owner, readAllowance = readPermit2AllowanceOnBase, log = console.error }) {
+  client.onBeforePaymentCreation(async ({ paymentRequired, selectedRequirements: r }) => {
     if (r?.scheme !== "upto") return undefined;
     const need = String(r.amount ?? "");
     if (!/^\d+$/.test(need)) return { abort: true, reason: "upto accept with no readable amount; nothing signed" };
     let have;
     try { have = BigInt(await readAllowance({ token: r.asset, owner, spender: PERMIT2_ADDRESS, network: r.network })); }
-    catch (e) { return { abort: true, reason: `${PERMIT2_MISSING} (the allowance could not be read: ${String(e?.message || e).slice(0, 100)})` }; }
-    if (have < BigInt(need)) return { abort: true, reason: PERMIT2_MISSING };
-    return undefined;
+    catch (e) {
+      log(`  the Permit2 allowance could not be read (${readErrorClass(e)}); signing the Permit2 authorization alone, no permit`);
+      return undefined;
+    }
+    if (have >= BigInt(need)) return undefined;
+    if (sponsoredPermitOffered(paymentRequired, r)) return undefined;
+    return { abort: true, reason: PERMIT2_NO_SPONSORING };
   });
   return client;
 }
 
+/** The signer the upto scheme signs with: the account's own signatures, and
+ *  token reads answered by the same injectable readers the guard uses (Base
+ *  only), so the allowance uptoClientOf reads is the one the guard read. */
+export function uptoSignerOf(account, { readAllowance = readPermit2AllowanceOnBase, readNonce = readPermitNonceOnBase } = {}) {
+  return {
+    address: account.address,
+    signTypedData: (msg) => account.signTypedData(msg),
+    readContract: async ({ address, functionName, args }) => {
+      if (functionName === "allowance") return readAllowance({ token: address, owner: args[0], spender: args[1], network: BASE_NETWORK });
+      if (functionName === "nonces") return readNonce({ token: address, owner: args[0] });
+      throw new Error(`refresh-bazaar reads no ${String(functionName).slice(0, 40)}`);
+    },
+  };
+}
+
 // The capped x402 client behind it (MODE=mcp signs with it directly).
-export async function buildPayClient(budget = null, { key = null, readAllowance = readPermit2AllowanceOnBase } = {}) {
+export async function buildPayClient(budget = null, { key = null, readAllowance = readPermit2AllowanceOnBase, readNonce = readPermitNonceOnBase } = {}) {
   assertOwnPaidTarget(TARGET, "refresh-bazaar");
   const { x402Client } = await import("@x402/core/client");
   // Exact first: a route that offers exact beside upto (a metered route lists
@@ -908,8 +971,11 @@ export async function buildPayClient(budget = null, { key = null, readAllowance 
     // and what is left of the pass's cap, and the budget counts that maximum.
     // Registered under the same network key as exact ("eip155:*"): a key of
     // its own (eip155:8453) would be read first and hide exact on Base. The
-    // guard holds both schemes to Base.
-    client.register("eip155:*", new UptoEvmScheme(account));
+    // guard holds both schemes to Base. The scheme client is the package's
+    // (uptoClientOf): it answers a declared eip2612GasSponsoring with a
+    // permit only when the allowance it reads is short, never the raw
+    // approve() transaction.
+    client.register("eip155:*", uptoClientOf(UptoEvmScheme, uptoSignerOf(account, { readAllowance, readNonce }), { rpcUrl: null }));
     guardCappedSigning(client, { maxUsd, networks: ["eip155:8453"], schemes: ["exact", "upto"], log });
     guardPermit2Allowance(client, { owner: account.address, readAllowance });
     countSigned();
