@@ -3401,6 +3401,9 @@ jobs:
       - name: Tool page run control (free call solved in the page, a paid page shows its 402 quote; real browser, own paid-mode boot)
         run: node scripts/test-tool-run-button.js
 
+      - name: Consent strip (a New York time zone placed in Germany by cf-ipcountry is asked first; real browser, own port-0 boot)
+        run: node scripts/test-consent-strip-browser.js
+
       - name: Input labels (every text input has an accessible name; session replay stays off)
         run: TARGET_URL=http://127.0.0.1:3000 node scripts/test-input-labels.js
 
