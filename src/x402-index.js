@@ -342,31 +342,41 @@ import { setFullDescriptionResolver } from "./router-envelope.js";
 // kept, the oldest given up first (a miss only screens again).
 export const LISTING_VERDICTS_MAX = 400_000;
 // A bounded store of answers kept by key. Full, it gives up its oldest key,
-// one at a time (a ring of the keys in the order they came, so a removal is
-// one lookup: taking the first key of a Map that has had many removals walks
-// every removed slot before it). It never empties itself: a store that
-// cleared itself when full made every row of the next pass a miss. `max` 0
-// keeps nothing; setting it empties the store (a test's seam).
+// one at a time, through one iterator over the Map's keys kept from the first
+// removal on: a Map iterates in insertion order and its iterator follows the
+// Map's own changes, so each removal steps past the slots earlier removals
+// left once, in all (taking the first key of a fresh iterator each time
+// walked every removed slot before it). The iterator is opened only when the
+// store is first full, so it never holds the tables the Map outgrew while it
+// filled. No list of keys is kept beside the Map: a ring sized to the bound
+// held 3 MB per store whatever the store held (5 stores, 16 MB of the
+// production-sized heap, scripts/test-offload-stalls.js). It never empties
+// itself: a store that cleared itself when full made every row of the next
+// pass a miss. `max` 0 keeps nothing; setting it empties the store (a test's
+// seam).
 function keptAnswers(max) {
   const m = new Map();
-  let ring = null, at = 0, runs = 0, hits = 0, bound = max;
+  let oldest = null, runs = 0, hits = 0, bound = max;
   return {
     get max() { return bound; },
-    set max(v) { bound = Math.max(0, Math.floor(Number(v) || 0)); m.clear(); ring = null; at = 0; },
+    set max(v) { bound = Math.max(0, Math.floor(Number(v) || 0)); m.clear(); oldest = null; },
     read(key, compute) {
       if (key == null || bound <= 0) { runs++; return compute(); }
       const kept = m.get(key);
       if (kept !== undefined) { hits++; return kept; }
       runs++;
       const v = compute();
-      ring ||= new Array(bound);
-      if (m.size >= bound) m.delete(ring[at]);
-      ring[at] = key; at = (at + 1) % bound;
+      while (m.size >= bound) {
+        oldest ||= m.keys();
+        const next = oldest.next();
+        if (next.done) { oldest = null; continue; }
+        m.delete(next.value);
+      }
       m.set(key, v === undefined ? null : v);
       return v;
     },
     stats: () => ({ runs, hits, kept: m.size }),
-    reset() { m.clear(); ring = null; at = 0; runs = 0; hits = 0; },
+    reset() { m.clear(); oldest = null; runs = 0; hits = 0; },
   };
 }
 // A verdict is kept under the SHA-256 of its text's UTF-8 bytes, which tell

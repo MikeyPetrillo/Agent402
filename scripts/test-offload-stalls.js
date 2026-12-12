@@ -165,9 +165,16 @@ const digest = (r) => createHash("sha256").update(JSON.stringify([r.total, r.mat
     const v8 = await import("node:v8"); const vm = await import("node:vm");
     v8.setFlagsFromString("--expose-gc");
     const gc = globalThis.gc || vm.runInNewContext("gc");
+    // Read once the warm start's background passes have settled (the row
+    // text sharing and the serve prewarm), so the figure is what the process
+    // retains, not what a pass still holds. 512 MB: 2.27.6 read 465 MB here;
+    // the kept-answer stores of 2.28.0 (verdicts and labels kept by text) took
+    // it to 519, 16 MB of which was a list of keys sized to each store's bound
+    // (removed: src/x402-index.js keptAnswers); the rest is the answers kept.
+    await x._internSettledForTests(); await x.servePrewarmIdle();
     gc(); gc();
     const heapMb = Math.round(process.memoryUsage().heapUsed / 1048576);
-    ok(heapMb < Number(process.env.OFFLOAD_HEAP_MB || 520), `the production-sized index, router and directory fit under the heap ceiling (${heapMb} MB)`);
+    ok(heapMb < Number(process.env.OFFLOAD_HEAP_MB || 512), `the production-sized index, router and directory, settled after the warm start, fit under the retained heap ceiling (${heapMb} MB, under ${Number(process.env.OFFLOAD_HEAP_MB || 512)})`);
   }
 }
 
@@ -370,7 +377,7 @@ const digest = (r) => createHash("sha256").update(JSON.stringify([r.total, r.mat
   })();
   {
     // Primed by the route index drain, inside its slices. On a clock that
-    // moves 3 ms per read every 12 ms slice ends after a few reads, so the
+    // moves 3 ms per read every 8 ms background slice ends after a few reads, so the
     // turn count is the build's own: one turn is a key built in one call.
     const steps0 = x._serviceKeyStepsForTest();
     const { turns } = await steppingClock(() => turnsAdvancing(() => x._serviceKeyStepsForTest(), drained));
