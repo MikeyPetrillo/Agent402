@@ -203,18 +203,27 @@ try {
   // 3) Any other host: a host that settles the first sponsored payment and
   //    then answers 412 is paid once; the payment stays held for the session.
   {
-    const c = await connect({ AGENT402_BUDGET: "0.2", AGENT402_MAX_PER_CALL: "0.15" });
+    // A budget that would hold two payments: the per-call cap is what a
+    // second payment would break.
+    const c = await connect({ AGENT402_BUDGET: "1", AGENT402_MAX_PER_CALL: "0.15" });
     try {
       reset({ host: { refuse: "redeem-first" } });
       const r = await call(c);
       const sc = await spend(c);
       const moved = Number(host.movedUnits) / 1e6;
       ok(r.isError && host.paid.length === 1 && host.paid[0].permit, `another host's 412 to a sponsored payment is never paid again (${host.paid.length} paid): ${text(r).slice(0, 300)}`);
-      ok(moved <= sc.spentThisSessionUsd + sc.heldThisSessionUsd + 1e-9 && sc.heldThisSessionUsd === 0.134 && moved <= 0.15, `what the host moved ($${moved}) stays inside what the client booked and the caps: ${JSON.stringify(sc)}`);
-      const next = await call(c, 1);
+      ok(moved === 0.134 && moved <= sc.spentThisSessionUsd + sc.heldThisSessionUsd + 1e-9 && sc.heldThisSessionUsd === 0.134 && moved <= 0.15, `what the host moved ($${moved}) stays inside what the client booked and AGENT402_MAX_PER_CALL: ${JSON.stringify(sc)}`);
+    } finally { await c.close().catch(() => {}); }
+    // A budget that holds one payment: the held one counts against it.
+    const d = await connect({ AGENT402_BUDGET: "0.2", AGENT402_MAX_PER_CALL: "0.15" });
+    try {
+      reset({ host: { refuse: "redeem-first" } });
+      const r = await call(d);
+      ok(r.isError && host.paid.length === 1 && (await spend(d)).heldThisSessionUsd === 0.134, `inside a $0.2 budget the host is paid once and the payment is held (${host.paid.length} paid)`);
+      const next = await call(d, 1);
       ok(next.isError && /session budget exhausted/.test(text(next)) && host.paid.length === 1, `the held payment counts against AGENT402_BUDGET, so the next call is refused unsigned: ${text(next).slice(0, 200)}`);
       console.log("sponsored: another host's permit refusal is never paid twice; the payment is held ✓");
-    } finally { await c.close().catch(() => {}); }
+    } finally { await d.close().catch(() => {}); }
   }
 } finally {
   stub.close();
