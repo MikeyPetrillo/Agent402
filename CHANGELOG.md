@@ -70,8 +70,13 @@ Packages:
 MCP:
 - agent402-mcp 0.23.2 pays an upto-only route (room-types-batch,
   policy-finder) from a wallet that never approved Permit2: those routes offer
-  to sponsor the approval, and the package signs an EIP-2612 permit for exactly
-  the call's ceiling, which the facilitator submits and pays the gas for.
+  to sponsor the approval, and the package signs an EIP-2612 permit on Base for
+  exactly the call's ceiling, which the facilitator submits and pays the gas
+  for. It signs one only when the wallet's Permit2 allowance was read and is
+  short; when the Base RPC cannot be read it signs the Permit2 authorization
+  alone, and a permit nonce it cannot read is answered in a fixed sentence
+  that names `AGENT402_BASE_RPC_URL`, with nothing signed or sent. The RPC's
+  address is never printed.
 - agent402-mcp 0.23.2 builds a Solana payment from the https RPC named in
   `AGENT402_SOLANA_RPC_URL` when it is set, and tries again, up to twice and
   before anything is sent, when Solana's public RPC refuses for rate limit.

@@ -237,6 +237,9 @@ const SOLANA_AGENT_KEY = process.env.SOLANA_AGENT_KEY || "";
 // in AGENT402_SOLANA_RPC_URL, else Solana's public RPC. Read only with a
 // Solana key, and never printed (it can hold a key; SECRET_FORMS below).
 const SOLANA_RPC_URL = SOLANA_AGENT_KEY ? solanaRpcUrlOf(process.env) : null;
+// The Base RPC read before a sponsored Permit2 permit is signed (./x402-schemes.js
+// uptoClientOf). A keyed RPC's URL holds its key, so it is redacted like one.
+const BASE_RPC_URL = String(process.env.AGENT402_BASE_RPC_URL || "").trim();
 // Without it, a Solana mainnet payment in a mint the relay lists is built
 // from the Agent402 relay at AGENT402_URL (AGENT402_SOLANA_RELAY=off skips it).
 const SOLANA_RELAY_URL = SOLANA_AGENT_KEY && !SOLANA_RPC_URL ? solanaRelayUrlOf(process.env, BASE) : null;
@@ -260,7 +263,7 @@ const HAS_CREDITS = /^a402_[A-Za-z0-9_-]{32,64}$/.test(CREDITS_KEY);
 // input.
 const SECRET_FORMS = (() => {
   const out = new Set();
-  for (const raw of [AGENT_KEY, SOLANA_AGENT_KEY, CREDITS_KEY, SOLANA_RPC_URL]) {
+  for (const raw of [AGENT_KEY, SOLANA_AGENT_KEY, CREDITS_KEY, SOLANA_RPC_URL, BASE_RPC_URL]) {
     const v = String(raw || "").trim();
     if (v.length < 8) continue;
     out.add(v);
@@ -611,7 +614,7 @@ const WALLETS = { evm: Boolean(AGENT_KEY), solana: Boolean(SOLANA_AGENT_KEY) };
  *  call may cost. */
 async function registerUpto(client, privateKeyToAccount) {
   const { UptoEvmScheme } = await import("@x402/evm/upto/client");
-  client.register("eip155:*", uptoClientOf(UptoEvmScheme, evmAccount(privateKeyToAccount), { rpcUrl: String(process.env.AGENT402_BASE_RPC_URL || "").trim() || DEFAULT_BASE_RPC_URL }));
+  client.register("eip155:*", uptoClientOf(UptoEvmScheme, evmAccount(privateKeyToAccount), { rpcUrl: BASE_RPC_URL || DEFAULT_BASE_RPC_URL, customRpc: Boolean(BASE_RPC_URL) }));
   client.registerPolicy(exactBeforeUpto);
 }
 

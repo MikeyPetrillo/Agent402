@@ -1,18 +1,25 @@
 // The gas sponsoring this package answers on an upto payment (./x402-schemes.js
 // uptoClientOf): of the sponsoring keys a 402 declares, only the EIP-2612
 // permit is signed, for exactly the accept's amount, and only when the
-// wallet's Permit2 allowance on the token is below it. The raw approve()
-// transaction (erc20ApprovalGasSponsoring) is never signed.
+// wallet's Permit2 allowance on the token was read and is below it. The raw
+// approve() transaction (erc20ApprovalGasSponsoring) is never signed. An
+// allowance that cannot be read signs the Permit2 authorization alone; a
+// nonce that cannot be read is a fixed sentence that never quotes the RPC's
+// address, with nothing signed or sent.
 //
 // Offline: the real UptoEvmScheme with a throwaway key; the token reads
-// (allowance, nonces) are answered by a stub, so no chain is read.
+// (allowance, nonces) are answered by a stub, or by a local JSON-RPC stub on
+// port 0 for the RPC path, so no chain is read.
 //
 //   node mcp/test-upto-permit.js   (also run by mcp/test.js)
 import { verifyTypedData, getAddress } from "viem";
 import { privateKeyToAccount, generatePrivateKey } from "viem/accounts";
 import { PERMIT2_ADDRESS } from "@x402/evm";
 import { UptoEvmScheme } from "@x402/evm/upto/client";
-import { uptoClientOf, onlyPermitSponsoring, EIP2612_GAS_SPONSORING_KEY } from "./x402-schemes.js";
+import { createServer } from "node:http";
+import { x402Client } from "@x402/core/client";
+import { wrapFetchWithPayment } from "@x402/fetch";
+import { uptoClientOf, onlyPermitSponsoring, EIP2612_GAS_SPONSORING_KEY, baseRpcReadMessage, BASE_RPC_VAR } from "./x402-schemes.js";
 
 let pass = 0;
 const fail = (msg) => { console.error("FAIL:", msg); process.exit(1); };
@@ -34,28 +41,33 @@ const declared = {
   erc20ApprovalGasSponsoring: { info: { description: "approve", version: "1" } },
 };
 
-/** A signer whose token reads are answered here: the allowance given, nonce 7. */
-function signerWith(allowance) {
+/** A signer whose token reads are answered here: the allowance given, nonce 7;
+ *  a read given as an Error throws it. Counts what it signs. */
+function signerWith(allowance, nonce = 7n) {
   const reads = [];
+  const signed = [];
   return {
     reads,
+    signed,
     signer: {
       address: account.address,
-      signTypedData: (msg) => account.signTypedData(msg),
+      signTypedData: (msg) => { signed.push(msg.primaryType); return account.signTypedData(msg); },
       readContract: async ({ functionName, args }) => {
         reads.push(functionName);
-        if (functionName === "allowance") return BigInt(allowance);
-        if (functionName === "nonces") return 7n;
+        if (functionName === "allowance") { if (allowance instanceof Error) throw allowance; return BigInt(allowance); }
+        if (functionName === "nonces") { if (nonce instanceof Error) throw nonce; return nonce; }
         throw new Error(`unexpected read ${functionName} ${JSON.stringify(args)}`);
       },
     },
   };
 }
-const pay = (allowance, extensions) => {
-  const { signer, reads } = signerWith(allowance);
+const pay = (allowance, extensions, nonce) => {
+  const { signer, reads, signed } = signerWith(allowance, nonce);
   const client = uptoClientOf(UptoEvmScheme, signer, { rpcUrl: null });
-  return client.createPaymentPayload(2, requirements, { extensions }).then((p) => ({ p, reads }));
+  return client.createPaymentPayload(2, requirements, { extensions }).then((p) => ({ p, reads, signed }));
 };
+const SECRET = "SECRETKEY0123456789abcdef";
+const rpcError = () => new Error(`HTTP request failed.\n\nURL: http://127.0.0.1:1/v2/${SECRET}`);
 
 // --- 1. Only the EIP-2612 key is passed on.
 {
@@ -105,6 +117,80 @@ const pay = (allowance, extensions) => {
   const { signer } = signerWith(0);
   const p = await uptoClientOf(UptoEvmScheme, signer, { rpcUrl: null }).createPaymentPayload(2, requirements, undefined);
   ok(p.payload?.permit2Authorization && !p.extensions, "a call with no declared extensions signs the Permit2 authorization alone");
+}
+
+// --- 6. Allowance unread: no permit, the Permit2 authorization alone.
+{
+  const { p, reads, signed } = await pay(rpcError(), declared);
+  ok(p.payload?.permit2Authorization && !p.extensions, "a wallet whose allowance cannot be read signs the Permit2 authorization alone, as 0.23.1 did (an approved wallet still pays)");
+  ok(reads.join(",") === "allowance" && signed.join(",") === "PermitWitnessTransferFrom", `no nonce is read and no permit is signed when the allowance is unread (reads ${reads.join(",")}, signed ${signed.join(",")})`);
+}
+
+// --- 7. Allowance read and short, nonce unread: a fixed sentence, nothing signed.
+{
+  let err = null;
+  const { signer, signed } = signerWith(0, rpcError());
+  try { await uptoClientOf(UptoEvmScheme, signer, { rpcUrl: null, customRpc: true }).createPaymentPayload(2, requirements, { extensions: declared }); } catch (e) { err = e; }
+  ok(err && err.message === baseRpcReadMessage(true) && err.message.includes(BASE_RPC_VAR) && !err.message.includes(SECRET), `a nonce that cannot be read throws the fixed sentence naming ${BASE_RPC_VAR}, never the address (got ${err?.message})`);
+  ok(/nothing was signed or sent/.test(err.message) && signed.length === 0, "and nothing was signed");
+  ok(!baseRpcReadMessage(false).includes("http") && baseRpcReadMessage(false).includes(BASE_RPC_VAR), "the default-RPC sentence names the variable to set");
+}
+
+// --- 8. Allowance short: the permit is for exactly the amount (any shortfall).
+{
+  const { p } = await pay(BigInt(requirements.amount) - 1n, declared);
+  ok(p.extensions?.[EIP2612_GAS_SPONSORING_KEY]?.info?.amount === requirements.amount, "an allowance one unit short signs a permit for exactly the accept's amount");
+  const { p: p2, reads } = await pay(BigInt(requirements.amount) * 10n, declared);
+  ok(!p2.extensions && reads.join(",") === "allowance", "a larger allowance signs no permit and reads no nonce, so it is never overwritten down to the amount");
+}
+
+// --- 9. The RPC path (a viem account with no reader of its own) against a
+//        local RPC whose URL holds a key: no RPC error text ever leaves.
+{
+  let mode = "down";
+  const rpc = createServer((req, res) => {
+    let b = ""; req.on("data", (c) => { b += c; }); req.on("end", () => {
+      let msg = {}; try { msg = JSON.parse(b); } catch { /* malformed */ }
+      const data = String(msg?.params?.[0]?.data || msg?.params?.[0]?.input || "");
+      const answer = (result) => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result })); };
+      if (mode !== "down" && data.startsWith("0xdd62ed3e")) return answer("0x" + "0".repeat(64));
+      res.writeHead(429, { "content-type": "application/json" }); res.end('{"error":"rate"}');
+    });
+  });
+  await new Promise((r) => rpc.listen(0, "127.0.0.1", r));
+  const rpcUrl = `http://127.0.0.1:${rpc.address().port}/v2/${SECRET}`;
+  try {
+    const signed = [];
+    const acct = { ...account, signTypedData: (msg) => { signed.push(msg.primaryType); return account.signTypedData(msg); } };
+    const c = uptoClientOf(UptoEvmScheme, acct, { rpcUrl, customRpc: true });
+    const p = await c.createPaymentPayload(2, requirements, { extensions: declared });
+    ok(p.payload?.permit2Authorization && !p.extensions && signed.join(",") === "PermitWitnessTransferFrom", "an RPC that refuses every read: the Permit2 authorization alone, no error");
+
+    // End to end through @x402/fetch: the seller sees one paid request.
+    const pr = { x402Version: 2, resource: { url: "http://x/api/policy-finder" }, accepts: [requirements], extensions: declared };
+    let paidSeen = 0;
+    const seller = createServer((req, res) => {
+      req.resume();
+      if (req.headers["payment-signature"]) { paidSeen++; res.writeHead(200, { "content-type": "application/json" }); return res.end("{}"); }
+      res.writeHead(402, { "payment-required": Buffer.from(JSON.stringify(pr)).toString("base64"), "content-type": "application/json" }); res.end("{}");
+    });
+    await new Promise((r) => seller.listen(0, "127.0.0.1", r));
+    try {
+      const client = new x402Client();
+      client.register("eip155:*", c);
+      const r = await wrapFetchWithPayment(fetch, client)(`http://127.0.0.1:${seller.address().port}/api/policy-finder`, { method: "POST" });
+      ok(r.status === 200 && paidSeen === 1, `an approved wallet pays once while the RPC is down (status ${r.status}, paid ${paidSeen})`);
+
+      mode = "nonce-down";
+      signed.length = 0;
+      paidSeen = 0;
+      let err = null;
+      try { await wrapFetchWithPayment(fetch, client)(`http://127.0.0.1:${seller.address().port}/api/policy-finder`, { method: "POST" }); } catch (e) { err = e; }
+      const text = String(err?.message || "") + String(err?.cause?.message || "");
+      ok(err && text.includes(baseRpcReadMessage(true)) && !text.includes(SECRET) && !text.includes("127.0.0.1"), `a short allowance whose nonce cannot be read fails with the fixed sentence, never the URL (got ${text.slice(0, 300)})`);
+      ok(paidSeen === 0 && signed.length === 0, "and nothing was signed or sent");
+    } finally { seller.close(); }
+  } finally { rpc.close(); }
 }
 
 console.log(`test-upto-permit: ${pass} passed`);
