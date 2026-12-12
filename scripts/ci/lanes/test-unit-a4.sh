@@ -276,7 +276,7 @@ t node scripts/test-leaderboard-page.js
 # MPP index self-serve registration + snapshot honesty tests (offline)
 t node scripts/test-mpp-index.js
 
-# @step 3: Offline suites (56 scripts, one process each)
+# @step 3: Offline suites (57 scripts, one process each)
 # Ledger-backed rail transfers (empty ledger must fall back, never render zero)
 t node scripts/test-ledger-recent.js
 # The shared HTML escapers escape the single quote; leaderboard notes are escaped per note
@@ -346,6 +346,8 @@ t node scripts/test-changelog-dates-not-ahead.js
 t node scripts/test-page-curl-examples.js
 # Every refuse-when-full capped map in src/, mcp/ and services/ is listed with how a full cap recovers (offline)
 t node scripts/test-capped-maps.js
+# No list of unknown length is spread into Math.max/min, push, unshift or String.fromCharCode/fromCodePoint; bounded sites listed with a reason (offline)
+t node scripts/test-no-unbounded-spread.js
 # Self-listing exclusion (crawled agent402.tools origin never appears as an "external" seller — offline)
 t node scripts/test-self-listing-exclusion.js
 # OCR crash containment (A402-10 malformed image returns clean error, no uncaughtException — tesseract worker)
