@@ -24,16 +24,24 @@ MCP:
 - agent402-mcp 0.23.2 pays an upto-only route (room-types-batch,
   policy-finder) from a wallet that never approved Permit2: those routes offer
   to sponsor the approval, and the package signs an EIP-2612 permit on Base
-  that approves Permit2 for the token once, with no limit, which the
-  facilitator submits and pays the gas for; after it each payment is signed on
-  its own, for its own amount. It signs one only when the wallet's Permit2
+  that approves Permit2 (`0x000000000022D473030F116dDEE9F6B43aC78BA3`) to
+  move an unlimited amount of that token from the wallet, once, which the
+  facilitator submits and pays the gas for. Permit2 still moves only what each
+  payment's own signature allows: after the permit each payment is signed on
+  its own, for its own amount. The permit is signed for any Base `upto` offer
+  whose 402 declares that sponsoring, Agent402's own routes and, through
+  `pay.fetch`, other sellers'; its spender is always Permit2, whoever the
+  seller is. To revoke the approval, set the token's allowance for Permit2 to
+  0 with an approve transaction from the wallet, which needs a little ETH on
+  Base for gas. It signs one only when the wallet's Permit2
   allowance was read and is short; when the Base RPC cannot be read it signs the Permit2
   authorization alone, and a permit nonce it cannot read is answered in a
   fixed sentence that names `AGENT402_BASE_RPC_URL`, with nothing signed or
   sent. The RPC's address is never printed.
 - agent402-mcp 0.23.2 builds a Solana payment from the https RPC named in
-  `AGENT402_SOLANA_RPC_URL` when it is set, and tries again, up to twice and
-  before anything is sent, when Solana's public RPC refuses for rate limit.
+  `AGENT402_SOLANA_RPC_URL` when it is set, and otherwise from a public Solana
+  RPC endpoint whose terms allow automated use, and tries again, up to twice
+  and before anything is sent, when the RPC refuses for rate limit.
 
 Surfaces:
 - Free `GET /api/catalog-changes` lists the catalog's dated changes (tools and
@@ -51,14 +59,19 @@ Site:
 
 ### 2026-12-11 (Solana relay; on a server whose keyed Solana RPC is set)
 MCP:
-- agent402-mcp 0.23.2 builds a Solana mainnet payment in a listed mint from
-  `POST /api/solana-relay` when `AGENT402_SOLANA_RPC_URL` is unset, and from
-  Solana's public RPC when the relay cannot answer; with
-  `AGENT402_SOLANA_RELAY` set to `off` it never uses it.
+- agent402-mcp 0.23.2 builds a Solana mainnet payment to Agent402 itself (its
+  own catalog calls, never `pay.fetch` to another seller) in a listed mint
+  from `POST /api/solana-relay`, naming the payment's payTo, when
+  `AGENT402_SOLANA_RPC_URL` is unset, and from the public endpoint when the
+  relay cannot answer; with `AGENT402_SOLANA_RELAY` set to `off` it never uses
+  it.
 
 Surfaces:
 - On a server whose keyed Solana RPC is set, `POST /api/solana-relay` is a
-  free Solana JSON-RPC relay for building an x402 payment, served from cache:
+  free Solana JSON-RPC relay that serves only payments to Agent402: a request
+  names the payTo of the payment it builds in `X-Agent402-Pay-To` (or the
+  `payTo` query parameter), and one that names no payTo, or a payTo that is
+  not this server's own Solana address, is refused. It answers from cache:
   `getLatestBlockhash`, whose options are ignored and which is read at
   `confirmed`, and `getAccountInfo` for the payment mints our Solana accepts
   carry, in base64, which takes any commitment and is answered from its read
@@ -81,10 +94,12 @@ Tools:
 ### 2026-12-11 (Blocking domains list; on a server that sets `BLOCKING_DOMAINS=on`)
 Surfaces:
 - On a server that sets `BLOCKING_DOMAINS=on`, new free
-  `GET /api/blocking-domains` lists the domains whose sites refused its
+  `GET /api/blocking-domains` lists the domains where a page refused its
   page-reading tools (an HTTP 401 or 403, a bot check, or robots.txt) for
-  several separate callers (its `minCallers`, three by default), each with the
-  reason and the first and last day seen, and drops a domain after 30 days
+  several separate paying callers (its `minCallers`, three by default; only a
+  wallet that has settled a payment here, or a credits key that has spent,
+  counts), each with the reason and the first and last day seen, and drops a
+  domain after 30 days
   with no new block. Only the registrable domain is kept, never a page's path
   or query, and the list publishes nothing about who asked: to count separate
   callers, each one is held as a salted one-way digest only until the domain

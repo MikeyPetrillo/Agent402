@@ -1,20 +1,28 @@
 // The Solana payment signer's RPC. Building an x402 exact payment on Solana
 // reads the token mint and a recent blockhash from an RPC before anything is
-// signed or sent. By default that is Solana's public RPC, which refuses a
-// steady stream of reads with HTTP 429 (Too Many Requests).
+// signed or sent.
 //
 //   AGENT402_SOLANA_RPC_URL  an https Solana mainnet RPC the payment build
 //                            reads instead (anything else is ignored, with one
 //                            note on stderr). The address can hold a key, so
 //                            it is never printed.
 //
-// Without that variable, a payment on Solana mainnet in a mint the relay
-// lists is built from the Agent402 relay (`<AGENT402_URL>/api/solana-relay`): it
-// answers only the two reads a build makes (the mint and a recent blockhash),
-// from cache, so it is not refused for pace. Any other payment, and any build
+// Without that variable, a payment to Agent402 itself (the catalog client's
+// calls to AGENT402_URL's own routes, never pay.fetch to an outside seller)
+// on Solana mainnet in a mint the relay lists is built from the Agent402 relay
+// (`<AGENT402_URL>/api/solana-relay`): it answers only the two reads a build
+// makes (the mint and a recent blockhash), from cache, and only for a payment
+// to that server's own Solana payTo, which the build names in the relay
+// address (`?payTo=<address>`, the relay's X-Agent402-Pay-To) because the
+// payment library takes an RPC address and nothing else. Every other Solana
+// mainnet payment (pay.fetch to an outside seller included), and any build
 // the relay cannot answer (it is off and answers 404, or it refuses a read),
-// is built from Solana's public RPC as before; a relay that failed is left
-// alone for a while (RELAY_COOLDOWN_MS).
+// is built from PUBLIC_SOLANA_RPC_URL, a public endpoint whose operator's
+// terms allow automated access for production use (src/rpc-terms.js,
+// PERMITTED_RPC_SOURCES; scripts/test-solana-rpc-relay.js holds the two
+// equal), never the chain's own public RPC, whose terms bar commercial use
+// without approval. A relay that failed is left alone for a while
+// (RELAY_COOLDOWN_MS).
 //
 //   AGENT402_SOLANA_RELAY    `off` never uses the relay.
 //
@@ -32,6 +40,12 @@
 export const SOLANA_RPC_VAR = "AGENT402_SOLANA_RPC_URL";
 export const SOLANA_RELAY_VAR = "AGENT402_SOLANA_RELAY";
 export const RELAY_PATH = "/api/solana-relay";
+// The public Solana mainnet RPC a build reads when neither the user's own RPC
+// nor the relay builds it. Its operator's terms allow automated access for
+// development and production use (src/rpc-terms.js PUBLICNODE_RPCS.solana).
+export const PUBLIC_SOLANA_RPC_URL = "https://solana-rpc.publicnode.com";
+// The query parameter a relay build names its payTo in.
+export const RELAY_PAY_TO_PARAM = "payTo";
 // How long a relay that could not answer is left alone: longer when it said
 // it is not there (404), shorter for any other failure.
 export const RELAY_COOLDOWN_MS = Object.freeze({ absent: 10 * 60_000, failed: 30_000 });
@@ -50,7 +64,7 @@ export function solanaRpcUrlOf(env = process.env, warn = (m) => console.error(`[
   let u = null;
   try { u = new URL(raw); } catch { u = null; }
   if (!u || u.protocol !== "https:" || !u.hostname) {
-    try { warn(`${SOLANA_RPC_VAR} is not an https address, so it is ignored and Solana payments are built from Solana's public RPC.`); } catch { /* the note is best effort */ }
+    try { warn(`${SOLANA_RPC_VAR} is not an https address, so it is ignored and Solana payments are built from the default RPC.`); } catch { /* the note is best effort */ }
     return null;
   }
   return raw;
@@ -80,21 +94,30 @@ function isRpcAbsent(err) {
   return false;
 }
 
-/** A scheme that builds from the relay when the offer's asset is on `listed`
- *  and the relay is not resting, and from `fallback` otherwise or when the
- *  relay's build fails. Only builds are repeated: nothing is sent until a
- *  build has succeeded, so a payment goes out once. */
-export function relayRouted({ relay, fallback, listed, cooldown = RELAY_COOLDOWN_MS, now = () => Date.now(), onRelay = null }) {
+/** The relay address for one payment: the relay with the payment's payTo
+ *  named in it (the relay refuses a payTo that is not its server's own). */
+export function relayUrlForPayTo(relayUrl, payTo) {
+  const u = new URL(relayUrl);
+  u.searchParams.set(RELAY_PAY_TO_PARAM, String(payTo));
+  return u.href;
+}
+
+/** A scheme that builds from the relay when the offer's asset is on `listed`,
+ *  the offer names a payTo and the relay is not resting, and from `fallback`
+ *  otherwise or when the relay's build fails. `relayFor(payTo)` makes the
+ *  relay scheme for one payTo. Only builds are repeated: nothing is sent until
+ *  a build has succeeded, so a payment goes out once. */
+export function relayRouted({ relayFor, fallback, listed, cooldown = RELAY_COOLDOWN_MS, now = () => Date.now(), onRelay = null }) {
   let downUntil = 0;
   return {
     scheme: fallback.scheme,
     findDefaultAsset: fallback.findDefaultAsset,
-    relay,
     fallback,
     createPaymentPayload: async (x402Version, requirements, ...rest) => {
-      if (listed.has(requirements?.asset) && now() >= downUntil) {
+      const payTo = typeof requirements?.payTo === "string" && requirements.payTo ? requirements.payTo : null;
+      if (payTo && listed.has(requirements?.asset) && now() >= downUntil) {
         try {
-          const out = await relay.createPaymentPayload(x402Version, requirements, ...rest);
+          const out = await relayFor(payTo).createPaymentPayload(x402Version, requirements, ...rest);
           try { onRelay?.("relay"); } catch { /* a counter only */ }
           return out;
         } catch (e) {
@@ -126,7 +149,7 @@ export function isRpcRateLimited(err) {
 export function rateLimitMessage(customRpc) {
   return customRpc
     ? `the Solana RPC set in ${SOLANA_RPC_VAR} refused for rate limit (429) before payment, so nothing was sent or charged; try again or use another RPC`
-    : `Solana's public RPC refused for rate limit (429) before payment, so nothing was sent or charged; set ${SOLANA_RPC_VAR} to your own https Solana RPC`;
+    : `the public Solana RPC refused for rate limit (429) before payment, so nothing was sent or charged; set ${SOLANA_RPC_VAR} to your own https Solana RPC`;
 }
 
 /** Wraps `scheme.createPaymentPayload` (in place) so a rate-limited RPC read
@@ -155,15 +178,16 @@ export function withRpcRetry(scheme, { customRpc = false, delays = RPC_RETRY_DEL
 
 /** Registers the x402 exact scheme on Solana for `signer`, as
  *  registerExactSvmScheme does (v2 on every `solana:*` network, v1 on every
- *  v1 Solana network), with these changes: with `rpcUrl`, Solana mainnet (v2
- *  and v1) is built from that RPC (an exact network entry is matched before
- *  the `solana:*` pattern) and the relay is never used; without it and with
- *  `relayUrl`, Solana mainnet is built from the relay when the offer's asset
- *  is a listed mint (the library's default mainnet asset, the one our 402s
- *  carry) and from the public RPC otherwise or when the relay cannot answer
- *  (relayRouted); and every scheme that reads a public or named RPC retries
- *  a rate-limited read (withRpcRetry). Returns the registered schemes. */
-export async function registerSolanaExact(client, signer, { rpcUrl = null, relayUrl = null, retry = {}, relayCooldown = RELAY_COOLDOWN_MS, onRelay = null } = {}) {
+ *  v1 Solana network), with these changes: Solana mainnet (v2 and v1; an
+ *  exact network entry is matched before the `solana:*` pattern) is built
+ *  from `rpcUrl` when it is set, and the relay is never used; without it, from
+ *  PUBLIC_SOLANA_RPC_URL, and, with `relayUrl` (passed only for payments to
+ *  Agent402 itself), from the relay when the offer's asset is a listed mint
+ *  (the library's default mainnet asset, the one our 402s carry), falling back
+ *  to the public endpoint when the relay cannot answer (relayRouted); and
+ *  every scheme that reads a public or named RPC retries a rate-limited read
+ *  (withRpcRetry). Returns the registered schemes. */
+export async function registerSolanaExact(client, signer, { rpcUrl = null, relayUrl = null, publicRpcUrl = PUBLIC_SOLANA_RPC_URL, retry = {}, relayCooldown = RELAY_COOLDOWN_MS, onRelay = null } = {}) {
   const { ExactSvmScheme } = await import("@x402/svm/exact/client");
   const { ExactSvmSchemeV1, NETWORKS } = await import("@x402/svm/v1");
   const wrap = (scheme, customRpc) => withRpcRetry(scheme, { ...retry, customRpc });
@@ -173,18 +197,18 @@ export async function registerSolanaExact(client, signer, { rpcUrl = null, relay
     schemes.v1[network] = wrap(new ExactSvmSchemeV1(signer), false);
     client.registerV1(network, schemes.v1[network]);
   }
-  if (rpcUrl) {
-    schemes.mainnet = wrap(new ExactSvmScheme(signer, { rpcUrl }), true);
-    client.register(MAINNET_CAIP2, schemes.mainnet);
-    schemes.mainnetV1 = wrap(new ExactSvmSchemeV1(signer, { rpcUrl }), true);
-    client.registerV1(MAINNET_V1, schemes.mainnetV1);
-  } else if (relayUrl) {
+  const mainnetUrl = rpcUrl || publicRpcUrl;
+  const mainnet = wrap(new ExactSvmScheme(signer, { rpcUrl: mainnetUrl }), Boolean(rpcUrl));
+  const mainnetV1 = wrap(new ExactSvmSchemeV1(signer, { rpcUrl: mainnetUrl }), Boolean(rpcUrl));
+  schemes.mainnet = mainnet;
+  schemes.mainnetV1 = mainnetV1;
+  if (!rpcUrl && relayUrl) {
     const { getDefaultAsset } = await import("@x402/svm");
     const listed = new Set([getDefaultAsset(MAINNET_CAIP2).asset]);
-    schemes.mainnet = relayRouted({ relay: new ExactSvmScheme(signer, { rpcUrl: relayUrl }), fallback: schemes.any, listed, cooldown: relayCooldown, onRelay });
-    client.register(MAINNET_CAIP2, schemes.mainnet);
-    schemes.mainnetV1 = relayRouted({ relay: new ExactSvmSchemeV1(signer, { rpcUrl: relayUrl }), fallback: schemes.v1[MAINNET_V1], listed, cooldown: relayCooldown, onRelay });
-    client.registerV1(MAINNET_V1, schemes.mainnetV1);
+    schemes.mainnet = relayRouted({ relayFor: (payTo) => new ExactSvmScheme(signer, { rpcUrl: relayUrlForPayTo(relayUrl, payTo) }), fallback: mainnet, listed, cooldown: relayCooldown, onRelay });
+    schemes.mainnetV1 = relayRouted({ relayFor: (payTo) => new ExactSvmSchemeV1(signer, { rpcUrl: relayUrlForPayTo(relayUrl, payTo) }), fallback: mainnetV1, listed, cooldown: relayCooldown, onRelay });
   }
+  client.register(MAINNET_CAIP2, schemes.mainnet);
+  client.registerV1(MAINNET_V1, schemes.mainnetV1);
   return schemes;
 }

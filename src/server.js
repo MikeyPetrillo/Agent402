@@ -612,7 +612,7 @@ import { createTaskStore, taskDataDir } from "./mcp-tasks.js";
 import { admitCoveredRun, inflightCoverStatus, coverageReadsVerdict } from "./inflight-cover.js";
 import { answerHeadersGuard, setAnswerHeader } from "./answer-headers.js";
 import { routeRunSeconds } from "./challenge-life.js";
-import { setPaidRecordLedger } from "./paid-record.js";
+import { setPaidRecordLedger, paidRecordProven } from "./paid-record.js";
 import { paymentReplayKeyAsync, consumedHoldFor, createReplayGuard, replayGuardStoreStatus } from "./replay-guard.js";
 import { statusPage, statusSnapshot } from "./status.js";
 import { recordProbes, statusStoreFlush } from "./status-store.js";
@@ -1003,7 +1003,7 @@ import { noteRouteAnswer, noteRoutePurchase } from "./route-conversion.js";
 import { upstreamBudgetStatus, startUpstreamBudgetSync } from "./upstream-budgets.js";
 import { flushUpstreamCallDays, upstreamCallDaysReport } from "./upstream-call-days.js";
 import { flushAnswerUsage } from "./answer-usage.js";
-import { BLOCKING_DOMAINS_PATH, blockingDomainsCounts, blockingDomainsEnabled, blockingDomainsMiddleware, createBlockingDomainsRoute, flushBlockingDomains, pageUrlOf, requestCallerKey, startBlockingDomainsPrune } from "./blocking-domains.js";
+import { BLOCKING_DOMAINS_PATH, blockingDomainsCounts, blockingDomainsEnabled, blockingDomainsMiddleware, createBlockingDomainsRoute, flushBlockingDomains, pageUrlOf, requestCallerKey, setBlockingDomainsCallerCheck, startBlockingDomainsPrune } from "./blocking-domains.js";
 import { flushCreditsOps } from "./credits-ops-counts.js";
 import { hardCapStatus, startHardCapSync } from "./upstream-hard-caps.js";
 import { b2bEnrichEnabled } from "./tools/b2b-enrich-kit.js";
@@ -4123,14 +4123,16 @@ const alertPage = (title, body) => ledgerShell({ title: `${title} - Agent402`, d
 // deletes, and the operator's takedown, hold and export (src/form-inbox-routes.js).
 mountFormInboxRoutes(app, { express, clientIp, operatorAuthed, operatorNotFound, limiter: createRateLimiter("form-inbox-owner", { perMin: 60, perHour: 600 }), postLimiter: createRateLimiter("form-inbox-post", { perMin: 30, perHour: 300 }) });
 // The narrow Solana RPC relay a Solana x402 payment is built from (agent402-mcp):
-// getLatestBlockhash and the listed payment mints only, from cache
-// (src/solana-rpc-relay.js). Registered before the global body parser: it
+// getLatestBlockhash and the listed payment mints only, from cache, for a
+// payment to this server's own Solana payTo only (src/solana-rpc-relay.js). Registered before the global body parser: it
 // reads its own small body. Off (SOLANA_RPC_RELAY=off, or no keyed RPC): 404.
 const solanaRelaySet = solanaRelaySetting(process.env);
 const solanaRelayLimiter = createRateLimiter("solana-rpc-relay", { perMin: 60, perHour: 1200 });
 const solanaRelay = createSolanaRelay({
   upstreamUrl: solanaRelaySet.upstreamUrl,
   mints: solanaRelaySet.on ? await solanaAcceptMints(PAY_NETWORKS.solana).catch(() => []) : [],
+  // Only payments to this server's own Solana payTo are served.
+  payTos: solanaRelaySet.payTos,
   limit: (req) => solanaRelayLimiter.check(clientIp(req)),
 });
 app.post(SOLANA_RPC_RELAY_PATH, solanaRelay.handler);
@@ -13223,9 +13225,15 @@ import { registerRailReports } from "./server/rail-reports.js";
 // FINAL response, once it has closed (its status as sent, so a 200 whose
 // settlement failed and became a 402 names nothing), and noted with a one-way
 // digest of the caller key the request already has: a credits key id, the
-// verified payer, else the client address as the limiter derives it. Our own
-// traffic is left out. Nothing here delays or changes the answer.
+// verified payer, else the client address as the limiter derives it. Only a
+// caller with a settled paid call on record counts (a payer proven to have
+// settled here, or a credits key that has spent); an address-only caller never
+// does. Our own traffic is left out. Nothing here delays or changes the answer.
 if (blockingDomainsEnabled()) {
+  setBlockingDomainsCallerCheck({
+    payer: (address) => paidRecordProven(address),
+    credits: async (keyId) => (_credits ? (await _credits.keyHasSpent(keyId)) === true : false),
+  });
   app.use(blockingDomainsMiddleware({
     defOf: (req) => CATALOG[`${req.method} ${req.path}`] || null,
     inputUrlOf: (req, def) => pageUrlOf(def.slug, handlerInputOf(req, def)),

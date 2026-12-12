@@ -632,7 +632,7 @@ const MOVED = { "/use-cases": "/docs#examples", "/badges": "/docs#badges", "/com
   // The blocking-domains record (src/blocking-domains-copy.js): /privacy names
   // it only on a server that sets BLOCKING_DOMAINS=on, and serves either way.
   {
-    const PRIVACY_ITEM = /Sites that block our tools/;
+    const PRIVACY_ITEM = /Domains where a page blocks our tools/;
     const offHtml = await (await fetch(`${BASE}/privacy`)).text();
     ok(!PRIVACY_ITEM.test(offHtml) && !/api\/blocking-domains/.test(offHtml), "off: /privacy does not name the blocking-domains record");
     const on = await bootServer({ env: { FREE_MODE: "true", X402_SYNC_ON_START: "false", BLOCKING_DOMAINS: "on" }, stores: "static-pages-blocking" });

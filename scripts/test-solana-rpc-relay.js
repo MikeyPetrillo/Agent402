@@ -1,7 +1,12 @@
 // The narrow Solana RPC relay (src/solana-rpc-relay.js, POST /api/solana-relay):
 // it answers only the two reads an x402 exact payment build on Solana makes
 // (getLatestBlockhash, getAccountInfo of a listed mint), from cache, and
-// refuses everything else as a JSON-RPC error without reading upstream.
+// refuses everything else as a JSON-RPC error without reading upstream; and
+// it serves only a request that names, as the payment's payTo, one of this
+// server's own Solana addresses (X-Agent402-Pay-To or ?payTo=), so the keyed
+// upstream builds payments to us and nobody else. The package's fallback RPC
+// is an endpoint src/rpc-terms.js records as permitted, never the chain's own
+// public RPC.
 //
 // Offline, port 0: a stub upstream whose address holds a secret; the real
 // ExactSvmScheme (v2 and v1) builds payloads against the relay; the egress
@@ -15,7 +20,7 @@ import { readFileSync } from "node:fs";
 import { Readable } from "node:stream";
 import { randomBytes } from "node:crypto";
 import express from "express";
-import { createSolanaRelay, solanaRelaySetting, solanaAcceptMints, SOLANA_RPC_RELAY_PATH, RELAY_BODY_MAX_BYTES, RELAY_BATCH_MAX, BLOCKHASH_TTL_MS, MINT_TTL_MS, FAILURE_TTL_MS } from "../src/solana-rpc-relay.js";
+import { createSolanaRelay, solanaRelaySetting, solanaAcceptMints, requestPayTo, RELAY_PAY_TO_HEADER, SOLANA_RPC_RELAY_PATH, RELAY_BODY_MAX_BYTES, RELAY_BATCH_MAX, BLOCKHASH_TTL_MS, MINT_TTL_MS, FAILURE_TTL_MS } from "../src/solana-rpc-relay.js";
 import { createLimiter } from "../src/rate-limit.js";
 import { serverSource } from "./lib/server-source.js";
 
@@ -38,14 +43,31 @@ for (const k of ["log", "error", "warn", "info"]) {
 const listen = (handler) => new Promise((resolve) => { const srv = createServer(handler); srv.listen(0, "127.0.0.1", () => resolve(srv)); });
 const close = (srv) => new Promise((resolve) => { srv.closeAllConnections?.(); srv.close(() => resolve()); });
 
-// 1) The switch: on with the keyed RPC, off without it or with `off`.
+// 1) The switch: on with the keyed RPC and our Solana payTo, off without
+// either or with `off`.
+const W = "OurSoLanaPayTo1111111111111111111111111111";
 {
   ok(solanaRelaySetting({}).on === false, "no keyed RPC: off");
-  const on = solanaRelaySetting({ ALCHEMY_API_KEY: "k" });
-  ok(on.on === true && /solana-mainnet\.g\.alchemy\.com/.test(on.upstreamUrl), "keyed RPC present: on, reading the keyed Solana lane");
-  ok(solanaRelaySetting({ ALCHEMY_API_KEY: "k", SOLANA_RPC_RELAY: "off" }).on === false, "SOLANA_RPC_RELAY=off: off");
-  ok(solanaRelaySetting({ ALCHEMY_API_KEY: "k", SOLANA_RPC_RELAY: "OFF " }).on === false, "off is read case-blind");
-  ok(solanaRelaySetting({ ALCHEMY_API_KEY: "k", SOLANA_RPC_RELAY: "on" }).on === true, "control: another value leaves it on");
+  ok(solanaRelaySetting({ ALCHEMY_API_KEY: "k" }).on === false, "no Solana payTo of ours: off (there is no payment to us to build)");
+  const on = solanaRelaySetting({ ALCHEMY_API_KEY: "k", SOLANA_WALLET_ADDRESS: ` ${W} ` });
+  ok(on.on === true && /solana-mainnet\.g\.alchemy\.com/.test(on.upstreamUrl), "keyed RPC and payTo present: on, reading the keyed Solana lane");
+  ok(on.payTos.length === 1 && on.payTos[0] === W, "the payTo list is our Solana receiving address, trimmed, case kept");
+  ok(solanaRelaySetting({ ALCHEMY_API_KEY: "k", SOLANA_WALLET_ADDRESS: W, SOLANA_RPC_RELAY: "off" }).on === false, "SOLANA_RPC_RELAY=off: off");
+  ok(solanaRelaySetting({ ALCHEMY_API_KEY: "k", SOLANA_WALLET_ADDRESS: W, SOLANA_RPC_RELAY: "OFF " }).on === false, "off is read case-blind");
+  ok(solanaRelaySetting({ ALCHEMY_API_KEY: "k", SOLANA_WALLET_ADDRESS: W, SOLANA_RPC_RELAY: "on" }).on === true, "control: another value leaves it on");
+}
+
+// 1b) The package's fallback RPC is a host whose terms permit it, never one
+// marked non-commercial, and the package names the payTo the relay reads.
+{
+  const { PUBLIC_SOLANA_RPC_URL, RELAY_PAY_TO_PARAM, relayUrlForPayTo } = await import("../mcp/solana-rpc.js");
+  const { PUBLICNODE_RPCS, PERMITTED_RPC_SOURCES, NON_COMMERCIAL_RPC_HOSTS } = await import("../src/rpc-terms.js");
+  const host = new URL(PUBLIC_SOLANA_RPC_URL).hostname;
+  ok(PUBLIC_SOLANA_RPC_URL === PUBLICNODE_RPCS.solana, `the package's fallback is the recorded public endpoint (${PUBLIC_SOLANA_RPC_URL})`);
+  ok(PERMITTED_RPC_SOURCES.some((src) => src.hosts.test(host)) && !NON_COMMERCIAL_RPC_HOSTS.includes(host), "its host is in PERMITTED_RPC_SOURCES and not a non-commercial host");
+  ok(RELAY_PAY_TO_PARAM === "payTo" && new URL(relayUrlForPayTo("https://x.test/api/solana-relay", W)).searchParams.get("payTo") === W, "the package names the payTo in the query parameter the relay reads");
+  const pkg = readFileSync(new URL("../mcp/solana-rpc.js", import.meta.url), "utf8");
+  ok(!/api\.mainnet-beta\.solana\.com/.test(pkg), "the package never names the chain's own public RPC");
 }
 
 // 2) The mint list comes from the scheme that builds our Solana accepts.
@@ -60,6 +82,7 @@ const MINTS = await solanaAcceptMints(MAINNET);
   const parser = srv.indexOf('express.json({ limit: "100kb" })');
   ok(at > 0 && parser > 0 && at < parser, "server.js mounts the relay before the global body parser (it reads its own small body)");
   ok(/solanaAcceptMints\(PAY_NETWORKS\.solana\)/.test(srv), "server.js lists the mints of the network our Solana accepts name");
+  ok(/payTos: solanaRelaySet\.payTos/.test(srv), "server.js passes our own Solana payTo list to the relay");
   const { openapiSpec } = await import("../src/pages.js");
   ok(openapiSpec("https://example.test", {}, { solanaRelay: true }).paths[SOLANA_RPC_RELAY_PATH]?.post?.security?.length === 0, "on: /openapi.json lists the relay as free");
   ok(!openapiSpec("https://example.test", {}).paths[SOLANA_RPC_RELAY_PATH], "off: /openapi.json does not list it");
@@ -96,14 +119,14 @@ const upstreamHostPort = `127.0.0.1:${upSrv.address().port}`;
 let clock = 1_000_000_000;
 const mount = (opts) => {
   const app = express();
-  const relay = createSolanaRelay({ upstreamUrl, mints: MINTS, now: () => clock, ...opts });
+  const relay = createSolanaRelay({ upstreamUrl, mints: MINTS, payTos: [W], now: () => clock, ...opts });
   app.post(SOLANA_RPC_RELAY_PATH, relay.handler);
   app.use(express.json());
   return { app, relay };
 };
 const answers = [];
-const post = async (base, body, headers = {}) => {
-  const r = await fetch(`${base}${SOLANA_RPC_RELAY_PATH}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: typeof body === "string" ? body : JSON.stringify(body) });
+const post = async (base, body, headers = { [RELAY_PAY_TO_HEADER]: W }, query = "") => {
+  const r = await fetch(`${base}${SOLANA_RPC_RELAY_PATH}${query}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: typeof body === "string" ? body : JSON.stringify(body) });
   const text = await r.text();
   answers.push(text);
   let json = null; try { json = JSON.parse(text); } catch { /* left null */ }
@@ -125,13 +148,65 @@ try {
     const payTo = (await generateKeyPairSigner()).address;
     const feePayer = (await generateKeyPairSigner()).address;
     const req = { scheme: "exact", network: MAINNET, amount: "10000", asset: USDC, payTo, maxTimeoutSeconds: 60, extra: { feePayer } };
+    // The relay mounted for this case serves the payTo the offer names.
+    const own = mount({ payTos: [payTo] });
+    const ownSrv = await listen(own.app);
+    const ownUrl = `http://127.0.0.1:${ownSrv.address().port}${SOLANA_RPC_RELAY_PATH}?payTo=${payTo}`;
     up.reads = [];
-    const p2 = await new ExactSvmScheme(signer, { rpcUrl: `${base}${SOLANA_RPC_RELAY_PATH}` }).createPaymentPayload(2, req);
+    const p2 = await new ExactSvmScheme(signer, { rpcUrl: ownUrl }).createPaymentPayload(2, req);
     ok(typeof p2?.payload?.transaction === "string" && p2.payload.transaction.length > 100, "v2: the scheme built a signed payload from the relay");
     ok(up.reads.join(",") === "getAccountInfo,getLatestBlockhash", `v2: the relay read the mint and a blockhash upstream (${up.reads.join(",")})`);
-    const p1 = await new ExactSvmSchemeV1(signer, { rpcUrl: `${base}${SOLANA_RPC_RELAY_PATH}` }).createPaymentPayload(1, { ...req, network: "solana", maxAmountRequired: "10000" });
+    const p1 = await new ExactSvmSchemeV1(signer, { rpcUrl: ownUrl }).createPaymentPayload(1, { ...req, network: "solana", maxAmountRequired: "10000" });
     ok(typeof p1?.payload?.transaction === "string", "v1: the scheme built a signed payload from the relay");
     ok(up.reads.length === 2, `v1 inside the caches' life: no further upstream read (${up.reads.length})`);
+    // A build for a payment to anyone else is refused, with no upstream read.
+    const otherUrl = `http://127.0.0.1:${ownSrv.address().port}${SOLANA_RPC_RELAY_PATH}?payTo=${feePayer}`;
+    let refused = null;
+    try { await new ExactSvmScheme(signer, { rpcUrl: otherUrl }).createPaymentPayload(2, { ...req, payTo: feePayer }); } catch (e) { refused = e; }
+    ok(refused && up.reads.length === 2 && own.relay.counts.refusedPayTo >= 1, `a build for another payTo is refused before any read (${refused?.message?.slice(0, 80)})`);
+    await close(ownSrv);
+  }
+
+  // 3b) Payments to this server only: a request that names no payTo, or a
+  // payTo that is not ours, is refused as a JSON-RPC error before any read;
+  // the header and the query parameter are both read.
+  {
+    clock += MINT_TTL_MS + 1;
+    up.reads = [];
+    const call = { jsonrpc: "2.0", id: 1, method: "getLatestBlockhash" };
+    const cases = [
+      [{}, "", "no payTo named"],
+      [{ [RELAY_PAY_TO_HEADER]: "SomeOtherSeLLer111111111111111111111111111" }, "", "another seller's payTo in the header"],
+      [{}, "?payTo=SomeOtherSeLLer111111111111111111111111111", "another seller's payTo in the query"],
+      [{ [RELAY_PAY_TO_HEADER]: W.toLowerCase() }, "", "our payTo case-folded"],
+      [{}, `?payTo=${W}&payTo=${W}`, "the payTo named twice in the query"],
+      [{ [RELAY_PAY_TO_HEADER]: W + "x".repeat(64) }, "", "an over-long payTo"],
+      [{ [RELAY_PAY_TO_HEADER]: "Another1111111111111111111111111111111111" }, `?payTo=${W}`, "a foreign header beside our query (the header is read)"],
+    ];
+    const before = main.relay.counts.refusedPayTo;
+    for (const [headers, query, label] of cases) {
+      const r = await post(base, call, headers, query);
+      ok(r.status === 200 && r.json?.error?.code === -32003 && r.json.result === undefined && /only payments to this server/.test(r.json.error.message), `${label}: refused (${r.text.slice(0, 80)})`);
+      const m = await post(base, { jsonrpc: "2.0", id: 2, method: "getAccountInfo", params: [USDC, { encoding: "base64" }] }, headers, query);
+      ok(m.json?.error?.code === -32003, `${label}: the mint read is refused too`);
+    }
+    ok(up.reads.length === 0, `no refused request reached upstream (${up.reads.length})`);
+    ok(main.relay.counts.refusedPayTo - before === cases.length * 2, "each refusal is counted");
+    // Controls: our payTo in the header, and in the query, is served.
+    const h = await post(base, call);
+    ok(h.json?.result?.value?.blockhash, "control: our payTo in the header is served");
+    const q = await post(base, call, {}, `?payTo=${W}`);
+    ok(q.json?.result?.value?.blockhash, "control: our payTo in the query is served");
+    ok(requestPayTo({ headers: {}, url: `/api/solana-relay?payTo=${W}` }) === W && requestPayTo({ headers: { "x-agent402-pay-to": ` ${W} ` }, url: "/" }) === W, "requestPayTo reads the query and the trimmed header");
+    // A relay with no payTo of its own serves nobody.
+    const none = mount({ payTos: [] });
+    const noneSrv = await listen(none.app);
+    const n = await post(`http://127.0.0.1:${noneSrv.address().port}`, call);
+    await close(noneSrv);
+    ok(n.json?.error?.code === -32003, "a relay with no payTo list serves nobody");
+    // Warm the main relay's mint (the next cases read it from cache).
+    const warm = await post(base, { jsonrpc: "2.0", id: 3, method: "getAccountInfo", params: [USDC, { encoding: "base64" }] });
+    ok(warm.json?.result?.value?.owner === TOKEN_PROGRAM, "control: our payTo's mint read is served");
   }
 
   // 4) Every other method is refused, and refused without an upstream read.
@@ -203,7 +278,7 @@ try {
     const chunked = await new Promise((resolve) => {
       const r = new Readable({ read() {} });
       r.push(pad); r.push(pad); r.push(null);
-      fetch(`${base}${SOLANA_RPC_RELAY_PATH}`, { method: "POST", headers: { "content-type": "application/json" }, body: r, duplex: "half" })
+      fetch(`${base}${SOLANA_RPC_RELAY_PATH}`, { method: "POST", headers: { "content-type": "application/json", [RELAY_PAY_TO_HEADER]: W }, body: r, duplex: "half" })
         .then(async (res) => resolve({ status: res.status, text: await res.text() }), (e) => resolve({ status: 0, text: String(e) }));
     });
     answers.push(chunked.text);
@@ -244,7 +319,7 @@ try {
     const call = (i) => new Promise((resolve) => {
       const body = Buffer.from(JSON.stringify({ jsonrpc: "2.0", id: i, method: "getLatestBlockhash", params: [] }));
       const req = Readable.from([body]);
-      req.headers = { "content-length": String(body.length) };
+      req.headers = { "content-length": String(body.length), "x-agent402-pay-to": W };
       const res = { code: 200, set() { return res; }, status(c) { res.code = c; return res; }, json(o) { resolve({ code: res.code, o }); return res; } };
       relay.handler(req, res);
     });
@@ -358,11 +433,11 @@ try {
     const { installEgressMeter } = await import("../src/egress-meter.js");
     const { hardCapStatus } = await import("../src/upstream-hard-caps.js");
     installEgressMeter();
-    const keyed = solanaRelaySetting({ ALCHEMY_API_KEY: SECRET });
+    const keyed = solanaRelaySetting({ ALCHEMY_API_KEY: SECRET, SOLANA_WALLET_ADDRESS: W });
     const ask = () => new Promise((resolve) => {
-      const capped = createSolanaRelay({ upstreamUrl: keyed.upstreamUrl, mints: MINTS });
+      const capped = createSolanaRelay({ upstreamUrl: keyed.upstreamUrl, mints: MINTS, payTos: [W] });
       const body = Buffer.from(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getLatestBlockhash" }));
-      const req = Readable.from([body]); req.headers = {};
+      const req = Readable.from([body]); req.headers = { "x-agent402-pay-to": W };
       const r = { code: 200, set() { return r; }, status(c) { r.code = c; return r; }, json(o) { resolve(o); return r; } };
       capped.handler(req, r);
     });

@@ -173,7 +173,30 @@ eq(dirty.entries, { "x.com|http_403": { d: "x.com", r: "http_403", f: "2026-12-1
 __resetBlockingDomainsForTest();
 const app = express();
 app.use(express.json());
-const callers = ["ip:198.51.100.7", "payer:0xabcabcabcabcabcabcabcabcabcabcabcabcabca", "credits:ck_live_SECRETKEYID99"];
+// Who counts: the server's own check, a payer proven to have settled here
+// (src/paid-record.js paidRecordProven) or a credits key that has spent.
+const PR = await import("../src/paid-record.js");
+const SETTLED_LEDGER = "0xabcabcabcabcabcabcabcabcabcabcabcabcabca"; // a paid sale on the loaded ledger
+const SETTLED_HERE = "0x5e7713d0000000000000000000000000000000aa"; // a settlement this process saw
+const SPENT_KEYS = new Set(["ck_live_SECRETKEYID99"]);
+let ledgerLoaded = true;
+PR.setPaidRecordLedger({ payerHasPaidSale: (a) => a === SETTLED_LEDGER, salesLedgerLoaded: () => ledgerLoaded });
+PR.notePaidSettlement(SETTLED_HERE);
+M.setBlockingDomainsCallerCheck({ payer: (a) => PR.paidRecordProven(a), credits: async (k) => SPENT_KEYS.has(k) });
+const callers = [
+  `payer:${SETTLED_HERE}`, `payer:${SETTLED_LEDGER}`, "credits:ck_live_SECRETKEYID99", // 0-2: settled or spent
+  "payer:0x1111111111111111111111111111111111111111", "payer:0x2222222222222222222222222222222222222222", "payer:0x3333333333333333333333333333333333333333", // 3-5: throwaway wallets, never settled
+  "ip:198.51.100.7", "credits:ck_live_NEVERSPENT", // 6-7: an address only, a key that has not spent
+];
+eq(await Promise.all(callers.map((c) => M.callerCounts(c))), [true, true, true, false, false, false, false, false], "who counts: settled payers and a spent key; throwaway wallets, an address and an unspent key do not");
+ledgerLoaded = false;
+eq([await M.callerCounts(`payer:${SETTLED_LEDGER}`), await M.callerCounts(`payer:${SETTLED_HERE}`)], [false, true], "a ledger not yet loaded proves nobody (no err toward paid); a settlement this process saw still counts");
+ledgerLoaded = true;
+M.setBlockingDomainsCallerCheck(null);
+eq(await M.callerCounts(`payer:${SETTLED_HERE}`), false, "with no check set nobody counts");
+M.setBlockingDomainsCallerCheck({ payer: () => { throw new Error("read failed"); }, credits: async () => { throw new Error("read failed"); } });
+eq([await M.callerCounts(`payer:${SETTLED_HERE}`), await M.callerCounts("credits:ck_live_SECRETKEYID99")], [false, false], "a check that throws counts nobody");
+M.setBlockingDomainsCallerCheck({ payer: (a) => PR.paidRecordProven(a), credits: async (k) => SPENT_KEYS.has(k) });
 app.use(blockingDomainsMiddleware({
   defOf: (req) => (req.path.startsWith("/tool/") ? { slug: "t" } : null),
   inputUrlOf: (req) => req.body?.url,
@@ -207,6 +230,10 @@ for (let i = 0; i < 2; i++) await call("/tool/multi", i, "https://example-two-ca
 for (let i = 0; i < 3; i++) await call("/tool/multi", 0, "https://example-one-caller.com/x");
 for (let i = 0; i < 3; i++) await call("/tool/blocked", i, "https://example-ours.com/x", { "x-ours": "1" });
 for (let i = 0; i < 3; i++) await call("/other", i, "https://example-not-catalog.com/x");
+// Throwaway signers cannot list a site: three never-settled wallets, an address and an unspent key.
+for (const i of [3, 4, 5, 6, 7]) await call("/tool/blocked", i, "https://example-throwaway.com/x");
+// Two settled callers plus three throwaway wallets: still two, not published.
+for (const i of [0, 1, 3, 4, 5]) await call("/tool/blocked", i, "https://example-two-plus-throwaway.com/x");
 await settle();
 const fl = await flushBlockingDomains();
 ok(fl.ok && fl.flushed, "the notes were written", JSON.stringify(fl));
@@ -225,7 +252,9 @@ ok(!!parsed.entries["example-settle.com|bot_check"] === false, "a 200 that becam
 ok(!parsed.entries["example-ours.com|http_403"], "our own traffic is not recorded");
 ok(!parsed.entries["example-not-catalog.com|http_403"], "a route outside the catalog is not recorded");
 ok(parsed.entries["example-one-caller.com|bot_check"]?.c?.length === 1, "one caller three times is one digest");
-for (const raw of ["198.51.100.7", "0xabcabcabcabcabcabcabcabcabcabcabcabcabca", "abcabcabcabcabcabcabcabcabcabcabcabcabca", "SECRETKEYID99", "ck_live", "private/path", "QUERYSECRET", "token=", "deep.example-blocker.com", "ip:", "payer:", "credits:", "test-salt"]) {
+ok(!parsed.entries["example-throwaway.com|http_403"], "five callers with no settled paid call on record are not counted at all");
+ok(parsed.entries["example-two-plus-throwaway.com|http_403"]?.c?.length === 2 && parsed.entries["example-two-plus-throwaway.com|http_403"]?.p !== true, "two settled callers count as two and three throwaway wallets add nothing", JSON.stringify(parsed.entries["example-two-plus-throwaway.com|http_403"]));
+for (const raw of ["198.51.100.7", "0xabcabcabcabcabcabcabcabcabcabcabcabcabca", "abcabcabcabcabcabcabcabcabcabcabcabcabca", "5e7713d", "1111111111", "SECRETKEYID99", "NEVERSPENT", "ck_live", "private/path", "QUERYSECRET", "token=", "deep.example-blocker.com", "ip:", "payer:", "credits:", "test-salt"]) {
   ok(!stored.includes(raw), `no raw identity, path, query or salt stored (${raw})`);
 }
 for (const e2 of Object.values(parsed.entries)) {
@@ -291,6 +320,8 @@ async function boot(on) {
   app2.use(stripMcpMarker);
   app2.use(express.json());
   const sockets = new Set();
+  // Connector callers: an account key counts once it has spent; an address alone never does.
+  M.setBlockingDomainsCallerCheck({ payer: () => false, credits: async (k) => ["ck_one", "ck_two", "ck_same", "ck_three", "ck_four", "ck_five"].includes(k) });
   app2.use(blockingDomainsMiddleware({
     defOf: (req) => (req.path === "/api/conn-blocked" ? { slug: "conn-blocked" } : null),
     inputUrlOf: (req, def) => pageUrlOf(def.slug, req.body),
@@ -316,21 +347,22 @@ async function boot(on) {
   await flushBlockingDomains();
   const body2 = JSON.parse(readFileSync(process.env.BLOCKING_DOMAINS_FILE, "utf8"));
   const count = (d) => body2.entries[`${d}|bot_check`]?.c?.length ?? null;
-  eq(count("example-two-conn.com"), 2, "two connector callers at two addresses count as two");
-  eq(count("example-one-conn.com"), 1, "one connector caller three times counts once");
+  eq([count("example-two-conn.com"), count("example-one-conn.com")], [null, null], "connector callers known only by an address are not counted");
   eq(count("example-grants.com"), 2, "two connector accounts behind one address count as two");
   eq(count("example-one-grant.com"), 1, "one connector account from two addresses counts once");
   // A call the connector serves in process (no HTTP route): counted under the connector's own limit key.
   noteConnectorAnswer({ slug: "page-images", input: { url: "https://example-inproc.com/a" }, status: 422, body: { pageStatus: "blocked", blockedReason: "http_403" }, limitKey: connectorLimitKey("198.51.100.40") });
-  noteConnectorAnswer({ slug: "page-images", input: { url: "https://example-inproc.com/b" }, status: 422, body: { pageStatus: "blocked", blockedReason: "http_403" }, limitKey: connectorLimitKey("198.51.100.41") });
+  noteConnectorAnswer({ slug: "page-images", input: { url: "https://example-inproc.com/b" }, status: 422, body: { pageStatus: "blocked", blockedReason: "http_403" }, limitKey: connectorLimitKey("198.51.100.41", { keyId: "ck_four" }) });
+  noteConnectorAnswer({ slug: "page-images", input: { url: "https://example-inproc.com/e" }, status: 422, body: { pageStatus: "blocked", blockedReason: "http_403" }, limitKey: connectorLimitKey("198.51.100.43", { keyId: "ck_five" }) });
   noteConnectorAnswer({ slug: "page-images", input: { url: "https://example-inproc.com/c" }, status: 422, body: { pageStatus: "blocked", blockedReason: "http_403" }, limitKey: connectorLimitKey("198.51.100.40", { keyId: "ck_three" }) });
   noteConnectorAnswer({ slug: "page-images", input: { url: "https://example-inproc.com/d" }, status: 200, body: { pages: [] }, limitKey: connectorLimitKey("198.51.100.42") });
+  await settle();
   await flushBlockingDomains();
   const body3 = JSON.parse(readFileSync(process.env.BLOCKING_DOMAINS_FILE, "utf8"));
-  ok(body3.entries["example-inproc.com|http_403"]?.p === true, "three in-process connector callers (two addresses, one account) publish the domain", JSON.stringify(body3.entries["example-inproc.com|http_403"]));
+  ok(body3.entries["example-inproc.com|http_403"]?.p === true, "three in-process connector accounts that have spent publish the domain (an address alone adds nothing)", JSON.stringify(body3.entries["example-inproc.com|http_403"]));
   eq([connectorCallerKey("acct:ck_x"), connectorCallerKey("198.51.100.0")], ["credits:ck_x", "ip:198.51.100.0"], "a connector key reads in the namespace a direct call uses");
   const stored2 = readFileSync(process.env.BLOCKING_DOMAINS_FILE, "utf8");
-  for (const raw of ["198.51.100", "203.0.113", "ck_one", "ck_two", "ck_same", "ck_three"]) ok(!stored2.includes(raw), `connector: no raw address or key stored (${raw})`);
+  for (const raw of ["198.51.100", "203.0.113", "ck_one", "ck_two", "ck_same", "ck_three", "ck_four", "ck_five"]) ok(!stored2.includes(raw), `connector: no raw address or key stored (${raw})`);
   await new Promise((r) => s2.close(r));
   delete process.env.BLOCKING_DOMAINS;
   __resetBlockingDomainsForTest();
@@ -371,6 +403,7 @@ async function boot(on) {
   ok(M.startBlockingDomainsPrune({ everyMs: 3_600_000 }) === true && M.startBlockingDomainsPrune() === false, "the prune schedule starts once");
   const src = serverSource();
   ok(/if \(blockingDomainsEnabled\(\)\) \{[^]{0,600}startBlockingDomainsPrune\(\);/.test(src), "the server starts the prune schedule while the record is on");
+  ok(/setBlockingDomainsCallerCheck\(\{\s*payer: \(address\) => paidRecordProven\(address\),\s*credits: async \(keyId\) => \(_credits \? \(await _credits\.keyHasSpent\(keyId\)\) === true : false\),/.test(src), "the server counts only a payer proven to have settled and a credits key that has spent");
   __resetBlockingDomainsForTest();
 }
 
