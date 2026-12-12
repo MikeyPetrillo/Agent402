@@ -22,6 +22,7 @@ import { loadPostQuantumKeys, signPostQuantum, RECEIPT_PQ_TYP } from "../src/rec
 import { paymentRequiredBodyMiddleware, withoutPaymentRequired } from "../src/payment-required-body.js";
 import { parsePaymentRequired } from "@x402/core/schemas";
 import { verifyReceipt, signReceipt, loadReceiptKeys } from "../src/receipt-signing.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 let passed = 0;
 const failures = [];
@@ -315,9 +316,9 @@ await test("the cache: one signature per offer, renewed at half life, bounded; a
   // A miss (decode a full-size header, digest its accepts, sign):
   const wide = { ...PR, accepts: Array.from({ length: 12 }, (_, i) => ({ ...PR.accepts[0], network: `eip155:${i + 1}`, extra: { pad: "x".repeat(400) } })), extensions: { bazaar: { pad: "y".repeat(3000) } } };
   const M = 2000;
-  let t = process.hrtime.bigint();
+  let t = oursMs();
   for (let i = 0; i < M; i++) signedOfferFor("GET", headerOf({ ...wide, resource: { url: `https://example.test/api/w?n=${i}` } }), { now: T0 });
-  const missUs = Number(process.hrtime.bigint() - t) / 1e3 / M;
+  const missUs = (oursMs() - t) * 1e3 / M;
   console.log(`     cache miss (a 12-accept ${headerOf(wide).length}-byte header) ${missUs.toFixed(0)} us`);
   assert.ok(missUs < 1000, `a miss costs ${missUs.toFixed(0)} us (under 1 ms)`);
 });
@@ -451,9 +452,9 @@ await test("the second signature is cached with its offer; the free check report
   assert.deepEqual([c1.signed - c0.signed, c1.postQuantum - c0.postQuantum, c1.hits - c0.hits], [1, 1, 1]);
   assert.equal(signedOfferFor("GET", hv, { now: T0 + 2000 }), first.jws, "the Ed25519-only reader is unchanged");
   const M = 200;
-  let t = process.hrtime.bigint();
+  let t = oursMs();
   for (let i = 0; i < M; i++) signedOfferPartsFor("GET", headerOf({ ...PR, resource: { url: `https://example.test/api/pq?n=${i}` } }), { now: T0 });
-  const missUs = Number(process.hrtime.bigint() - t) / 1e3 / M;
+  const missUs = (oursMs() - t) * 1e3 / M;
   console.log(`     a miss with the second signature: ${missUs.toFixed(0)} us`);
   assert.ok(missUs < 5000, `a miss with the second signature costs ${missUs.toFixed(0)} us (under 5 ms)`);
   // The free check: postQuantum only while a key is published.

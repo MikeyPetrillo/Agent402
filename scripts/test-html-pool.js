@@ -11,6 +11,7 @@ import { pushAll } from "./lib/spread-safe.js";
 import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { oursMs } from "./lib/ours-clock.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -158,12 +159,12 @@ function scenario(name, env = {}, { waitMs = 120_000 } = {}) {
   const missed = Object.entries(real).filter(([, html]) => htmlNestingDepth(html) <= HTML_MAX_NESTING || built(html) <= HTML_MAX_NESTING);
   ok(missed.length === 0, `markup that is nested past the bound reads past it (${missed.map(([k]) => k).join(", ") || `${Object.keys(real).length} of ${Object.keys(real).length}`})`);
   ok(htmlNestingDepth("<div>".repeat(600)) === HTML_MAX_NESTING + 1 && htmlNestingDepth("<div>".repeat(500) + "</div>".repeat(500) + "<div>".repeat(500)) === 500 && htmlNestingDepth("") === 0 && htmlNestingDepth(null) === 0, "the pass stops one past the bound and closes what an end tag closes");
-  const t0 = performance.now();
+  const t0 = oursMs();
   htmlNestingDepth("<div>".repeat(511) + "</zz>".repeat(900_000));
   htmlNestingDepth(("<div class='x' data-y=\"1\"><p>hello <b>w</b></p></div>\n").repeat(90_000));
   htmlNestingDepth("<i>".repeat(500) + "<span></i>".repeat(400_000));
   htmlNestingDepth("<div>".repeat(500) + "<b></div><p>".repeat(300_000));
-  const passMs = Math.round(performance.now() - t0);
+  const passMs = Math.round(oursMs() - t0);
   ok(passMs < 3000, `the pass is linear in the text: four pages of 3 to 5 MB take ${passMs} ms`);
 
   const { result: r } = await scenario("nesting", { HTML_PARSE_TIMEOUT_MS: "6000" });

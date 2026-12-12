@@ -7,6 +7,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import "./lib/uncapped-sellers.js"; // every seeded tool is kept: the large sellers here are the point
 import assert from "node:assert";
 import { aggregateEcosystemSupply, ecosystemMarket, __testSeedCache, __setMarketMemoTtl } from "../src/x402-index.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 const mkTools = (n, over) => Array.from({ length: n }, () => ({ ...over }));
 
@@ -60,8 +61,8 @@ __testSeedCache(entries.map((e, i) => [`https://seller-${i}.example`, e]));
 const giant = { tools: Array.from({ length: 100000 }, (_, i) => ({ name: `zz thing ${i}`, description: "a generic utility that does assorted tasks for users and agents with some long description text here", route: `/v1/x/${i}` })) };
 __testSeedCache([["https://giant.example", giant]]);
 __setMarketMemoTtl(60_000);
-let ticks = 0, maxGap = 0, last = performance.now();
-const timer = setInterval(() => { const now = performance.now(); maxGap = Math.max(maxGap, now - last); last = now; ticks++; }, 1);
+let ticks = 0, maxGap = 0, last = oursMs();
+const timer = setInterval(() => { const now = oursMs(); maxGap = Math.max(maxGap, now - last); last = now; ticks++; }, 1);
 const pA = ecosystemMarket({ limit: 12 });
 const pB = ecosystemMarket({ limit: 12 });
 assert.ok(pA instanceof Promise, "a cold call answers with a promise, not a synchronous walk");

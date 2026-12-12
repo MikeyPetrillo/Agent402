@@ -4,6 +4,7 @@
 // response or hold the event loop; ordinary anchors and aliases still work.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { KIT } from "../src/tools/kit.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -18,11 +19,11 @@ for (let i = 1; i < levels.length; i++) {
   bomb += `${levels[i]}: &${levels[i]} [*${p},*${p},*${p},*${p},*${p},*${p},*${p},*${p},*${p}]\n`;
 }
 ok(bomb.length < 600, `the bomb is a small body (${bomb.length} bytes)`);
-const t0 = Date.now();
+const t0 = oursMs();
 const r = run(bomb);
 let bytes = 0;
 if (r.out) { try { bytes = JSON.stringify(r.out).length; } catch { bytes = Infinity; } }
-const ms = Date.now() - t0;
+const ms = oursMs() - t0;
 ok(r.err && r.err.statusCode === 400, `the alias bomb answers 400 (got ${r.err ? r.err.statusCode + " " + r.err.message : "200 with " + bytes + " bytes"})`);
 ok(r.err && /expands past/.test(r.err.message), "the refusal says the aliases expand past the cap");
 ok(ms < 1000, `refused quickly (${ms} ms)`);

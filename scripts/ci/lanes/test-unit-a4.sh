@@ -390,7 +390,7 @@ t node scripts/test-tempo-sponsor-fee-token.js
 t node scripts/test-tempo-credential-check.js
 t node scripts/test-mpp-interop-reference-seller.js
 
-# @step 4: Offline suites (55 scripts, one process each)
+# @step 4: Offline suites (56 scripts, one process each)
 # MPP leaderboard (live-offer recipients via mppx codec, one batched Tempo getLogs per chunk, grouping/ranking/priming, split-on-error + stale-keeps-previous, page badges - offline)
 t node scripts/test-mpp-leaderboard.js
 # Agent-kit tests (token-count, text-chunk, json-validate, jsonl)

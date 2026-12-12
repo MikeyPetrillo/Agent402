@@ -40,6 +40,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { childJson } from "./lib/child-json.js";
 import { ownStoreEnv } from "./lib/own-stores.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 const MB = 1024 * 1024;
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -153,8 +154,8 @@ if (process.env.CRAWL_CONTAINED_STAND_IN === "1") {
   // ---- at the caps ----
   let worstTurn = 0;
   async function atCap(name, text, { inPlace = true } = {}) {
-    let last = performance.now(), longest = 0;
-    const iv = setInterval(() => { const now = performance.now(); if (now - last > longest) longest = now - last; last = now; }, 1);
+    let last = oursMs(), longest = 0;
+    const iv = setInterval(() => { const now = oursMs(); if (now - last > longest) longest = now - last; last = now; }, 1);
     const before = crawlParseStats();
     const t0 = performance.now();
     let r, threw = null;

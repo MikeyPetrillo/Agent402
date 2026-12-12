@@ -27,6 +27,7 @@ import { mkdtempSync, readdirSync, readFileSync, statSync, rmSync } from "node:f
 import { tmpdir } from "node:os";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
+import { oursMs } from "./lib/ours-clock.js";
 
 const KEY = "5a".repeat(32);
 process.env.FORM_INBOX = "on";
@@ -105,9 +106,9 @@ ok(wrongVal.length === 0, `control: ordinary values pass (${acceptedValues.lengt
   const wrongC = controls.filter((v) => fi.credentialValueRule(v));
   ok(controls.length > 250 && wrongC.length === 0, `generated control: dates, times, order, phone and tracking numbers in the same forms pass (${controls.length}; refused ${wrongC.length}: ${wrongC.slice(0, 5).map((v) => JSON.stringify(v)).join(" | ") || "none"})`);
   ok(fi.valueForRules("٤١​१") === "411", "valueForRules maps every script's digits to ASCII and drops format characters");
-  const t0 = performance.now();
+  const t0 = oursMs();
   fi.credentialValueRule("4/".repeat(2500)); fi.credentialValueRule("4111/".repeat(1000)); fi.credentialValueRule("123/45/".repeat(700)); fi.credentialValueRule("​".repeat(5000)); fi.credentialValueRule("٤".repeat(5000)); fi.credentialValueRule("---- begin ".repeat(450));
-  ok(performance.now() - t0 < 200, `the widened rules stay linear on long hostile values (${Math.round(performance.now() - t0)} ms)`);
+  ok(oursMs() - t0 < 200, `the widened rules stay linear on long hostile values (${Math.round(oursMs() - t0)} ms)`);
 }
 // Any separator, any key form: a card or an SSN written with any repeated
 // separator of up to four characters (a letter at most) is read with every
@@ -258,9 +259,9 @@ ok(wrongVal.length === 0, `control: ordinary values pass (${acceptedValues.lengt
     {
       const longVals = Array.from({ length: 12 }, () => "1".repeat(4999) + "a");
       fi.credentialPartsRule(longVals);
-      const t2 = performance.now();
+      const t2 = oursMs();
       for (let i = 0; i < 5; i++) fi.credentialPartsRule(longVals);
-      const per = (performance.now() - t2) / 5;
+      const per = (oursMs() - t2) / 5;
       ok(per < 20, `twelve 5000-character digit fields ending in a letter are read in under 20 ms a post (${per.toFixed(2)} ms)`);
     }
     // A card split across adjacent digit-only boxes in the layouts card forms
@@ -359,21 +360,21 @@ ok(wrongVal.length === 0, `control: ordinary values pass (${acceptedValues.lengt
       if (fi.credentialPostRule(vals)) gen2Refused++;
     }
     ok(gen2Refused === 0, `control: 20000 generated contact posts in seven phone formats, shuffled, pass (${gen2Refused} refused)`);
-    const t1 = performance.now();
+    const t1 = oursMs();
     post(Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`f${i}`, "4111 // ".repeat(600)])));
     post(Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`f${i}`, "abandon ".repeat(600)])));
-    ok(performance.now() - t1 < 800, `the whole-post read stays linear on 20 long hostile values (${Math.round(performance.now() - t1)} ms)`);
+    ok(oursMs() - t1 < 800, `the whole-post read stays linear on 20 long hostile values (${Math.round(oursMs() - t1)} ms)`);
   }
   ok(fi.credentialValueRule("0x" + hex(), { fieldName: "message" }) === "a wallet secret key" && fi.credentialValueRule(phrase(12)) === "a wallet recovery phrase", "the refusal names the kind");
-  const t0 = performance.now();
+  const t0 = oursMs();
   for (const s of ["4x".repeat(2500), "4111 // ".repeat(600), "123a45a".repeat(700), "abandon ".repeat(600), "1".repeat(5000), "a".repeat(5000), "[1,".repeat(1600), "begin ".repeat(800), "9 ".repeat(2500), ("A".repeat(85) + " ").repeat(55)]) fi.credentialValueRule(s);
-  ok(performance.now() - t0 < 400, `the added rules stay linear on long hostile values (${Math.round(performance.now() - t0)} ms)`);
+  ok(oursMs() - t0 < 400, `the added rules stay linear on long hostile values (${Math.round(oursMs() - t0)} ms)`);
 }
 {
-  const t0 = performance.now();
+  const t0 = oursMs();
   fi.credentialValueRule("4".repeat(5000)); fi.credentialValueRule("1-".repeat(2500)); fi.credentialValueRule("-----BEGIN ".repeat(450));
   fi.credentialValueRule("4" + " ".repeat(4998) + "1"); fi.credentialValueRule("4 .-".repeat(1250)); fi.credentialValueRule("ssn " + "1".repeat(4996)); fi.credentialValueRule("ﷺ".repeat(5000));
-  ok(performance.now() - t0 < 200, "the value rules stay linear on long hostile values");
+  ok(oursMs() - t0 < 200, "the value rules stay linear on long hostile values");
 }
 
 // ---- 3. the spec ----
@@ -642,9 +643,9 @@ let tsId = null;
     const plain = ["hello = world", "a+b", "user@example.com", " plain text", "1-2", "\uff21bc", ""];
     const touched = plain.filter((v) => fi.csvCell(v).startsWith(`"'`));
     ok(touched.length === 0, `controls: text with a formula sign later on, or none, is left as written (${JSON.stringify(touched)})`);
-    const t0 = performance.now();
+    const t0 = oursMs();
     fi.csvCell(" ".repeat(100_000) + "x");
-    ok(performance.now() - t0 < 50, "a long run of spaces is read in linear time");
+    ok(oursMs() - t0 < 50, "a long run of spaces is read in linear time");
   }
   const since = await svc.read(ID, RK, { since: new Date(clock + 1000).toISOString() });
   ok(since.submissions.length === 0, "since filters by arrival time");

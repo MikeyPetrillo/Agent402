@@ -25,6 +25,7 @@ import { roomRows, photosFor, photoQuestion, roomTypesAnswer, structuredRooms, R
 import { SETTLE_FIRST_SHARED_TOOLS } from "../src/settle-first-tools.js";
 import { WALLET_ONLY_SLUGS } from "../src/pow.js";
 import { picturesAsked } from "../src/find.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -158,9 +159,9 @@ const K = "https://h.example/kitchen.png", B = "https://h.example/bed.png";
   ok(rows.map((r) => r.name).join() === "Sea Suite,Garden Room" && rows.every((r) => r.sourcePage === "https://h.example/rooms" && ROW_FIELDS.every((f) => typeof r[f] === "string" && r[f])), `one row per type, each naming its source page (${rows.map((r) => r.name)})`);
   ok(rows[0].dishwasher === "no" && rows[0].features.dishwasher.quote === "No dishwasher." && rows[0].washerDryer === NOT_LISTED && rows[0].parking === NOT_LISTED && rows[1].kitchen === NOT_LISTED && rows[1].parking === "Free parking" && rows[1].washerDryer === NOT_LISTED, `a value is read from the page's own words (kept in the feature's quote), a hair dryer is no dryer, and nothing leaks from another section (${JSON.stringify(rows[0])})`);
   ok(roomRows({ text: "Lovely place. Dishwasher and washer.", title: "Loft 9", sourcePage: "u" }).rows[0].washerDryer === "yes" && roomRows({ text: "", title: "", sourcePage: "u" }).rows.length === 0, "a page with no type headings whose title names a type is one row; an empty one has no row");
-  const t0 = performance.now();
+  const t0 = oursMs();
   roomRows({ text: `### Suite\n${"king bed up to ".repeat(2_700)}`, title: "x", sourcePage: "u" }); roomRows({ text: "### King suite\n".repeat(2_600), title: "x", sourcePage: "u" }); roomRows({ text: "9".repeat(40_000), title: "x", sourcePage: "u" });
-  ok(performance.now() - t0 < 250, `hostile page text is read in bounded time (${Math.round(performance.now() - t0)} ms)`);
+  ok(oursMs() - t0 < 250, `hostile page text is read in bounded time (${Math.round(oursMs() - t0)} ms)`);
   const img = (url, over = {}) => ({ url, alt: "", width: 800, height: 500, inGallery: false, foundIn: "img", ...over });
   const picked = photosFor([img("logo.png", { alt: "Logo" }), img("thin.png", { width: 1200, height: 90 }), img("small.png", { width: 80 }), ...Array.from({ length: 9 }, (_, i) => img(`p${i}`)), img("g", { inGallery: true })]);
   ok(picked.length === PHOTOS_MAX && picked[0].url === "g" && !picked.some((p) => /logo|thin|small/.test(p.url)), "a question is asked of gallery photos first, never of logos, strips or icons");

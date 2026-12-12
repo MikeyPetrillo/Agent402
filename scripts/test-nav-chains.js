@@ -6,6 +6,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { ledgerShell, setNavIndexProvider, h1Text } from "../src/ledger-chrome.js";
 import { RAILS as RAIL_TABLE, railKey } from "../src/rails.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 let failed = 0;
 const ok = (cond, msg) => {
@@ -169,9 +170,9 @@ setNavIndexProvider(null);
   ok(h1Text("<h1>Quote &amp;quot;here&amp;quot;</h1>") === "Quote &quot;here&quot;", `h1Text decodes &amp; last, so nothing is decoded twice (${h1Text("<h1>Quote &amp;quot;here&amp;quot;</h1>")})`);
   ok(h1Text("<h1>" + "word ".repeat(30) + "</h1>") === null, "h1Text gives no name over 80 characters (control)");
   const hostile = "<h1 " + "<h1".repeat(200000);
-  const t0 = performance.now();
+  const t0 = oursMs();
   const r = h1Text(hostile) ?? h1Text("<h1>" + "<".repeat(300000) + "</h1>") ?? h1Text("<h1>" + "<a ".repeat(100000));
-  const ms = performance.now() - t0;
+  const ms = oursMs() - t0;
   ok(r === null && ms < 200, `h1Text stays linear on unclosed and tag-heavy h1 runs (${ms.toFixed(1)} ms)`);
 }
 

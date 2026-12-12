@@ -16,6 +16,7 @@
 // scripts/test-page-markdown.js.
 import { markdownPathOf, prefersMarkdown, sendMarkdown, markHtmlWithMarkdown } from "./markdown-negotiation.js";
 import { pageRenderCache } from "./page-render-cache.js";
+import { maxOf } from "./spread-safe.js";
 
 /** The rendered pages that have a converted copy, by page path. */
 export const CONVERTED_DOC_PAGES = Object.freeze(["/docs", "/docs/api", "/docs/api/explorer", "/docs/adapters", "/docs/scripts", "/docs/webhooks"]);
@@ -204,7 +205,7 @@ export function htmlToMarkdown(html, { baseUrl = "", pagePath = "/" } = {}) {
       const walk = (x) => { for (const c of x.children) if (typeof c !== "string" && !skipped(c)) { if (c.tag === "tr") rows.push(c); else if (c.tag !== "table") walk(c); } };
       walk(n);
       const cells = rows.map((r) => r.children.filter((c) => typeof c !== "string" && (c.tag === "td" || c.tag === "th")).map((c) => clean(inline(c.children, ctx)).replace(/\s*\n\s*/g, " ").replace(/\|/g, "\\|")));
-      const width = Math.max(0, ...cells.map((r) => r.length));
+      const width = Math.max(0, maxOf(cells.map((r) => r.length)));
       if (!width) return "";
       const line = (r) => `| ${Array.from({ length: width }, (_, k) => r[k] || "").join(" | ")} |`;
       return [line(cells[0]), `|${" --- |".repeat(width)}`, ...cells.slice(1).map(line)].join("\n");

@@ -12,6 +12,7 @@
 // Offline, on the memory store, with an injected clock.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { maxOf, minOf } from "./lib/spread-safe.js";
+import { oursMs } from "./lib/ours-clock.js";
 const { createSellerLoad, revisitIntervalMs, bodyHash, REVISIT_CAP_MS, DAILY_BUDGET, THROTTLE_DEFAULT_MS, THROTTLE_MAX_MS, landingGate, runAsRegistrant, REGISTRATION_HOURLY_MAX, REGISTRATION_HOST_HOURLY_MAX, REGISTRATION_PACE_MS } = await import("../src/seller-load.js");
 const { operatorKey } = await import("../src/operator-key.js");
 const { createMemoryLimits } = await import("../src/shared-limits.js");
@@ -251,8 +252,8 @@ function fresh(opts = {}) {
   const turns = [];
   for (let run = 0; run < 3; run++) {
     const reader = createSellerLoad({ store, now: () => t });
-    let max = 0, last = performance.now(), done = false;
-    const tick = () => { const n = performance.now(); max = Math.max(max, n - last); last = n; if (!done) setImmediate(tick); };
+    let max = 0, last = oursMs(), done = false;
+    const tick = () => { const n = oursMs(); max = Math.max(max, n - last); last = n; if (!done) setImmediate(tick); };
     setImmediate(tick);
     const r = await reader.prefetch(origins, { waitMs: 60_000 });
     done = true;

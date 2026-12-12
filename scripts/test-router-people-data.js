@@ -32,6 +32,7 @@ import { personalDataMatch, routeExcludedCategory, PERSONAL_DATA_PATTERNS, segme
 import { dispatchEligibility, DISPATCH_REASONS } from "../src/dispatch-eligibility.js";
 import { buildRouteExecuteTool } from "../src/tools/route-execute.js";
 import { waitUntil } from "./lib/wait-until.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 let pass = 0;
 const procs = new Set();
@@ -200,9 +201,9 @@ for (const r of CONTROLS) ok(personalDataMatch(r) === null && routeExcludedCateg
     const run = "?.!".repeat(33_334) + "a";
     const words = (x) => x.replace(/[^\p{L}\p{N}]+/gu, " ").trim();
     segmentWords(run.slice(0, 300), words);
-    const t0 = process.hrtime.bigint();
+    const t0 = oursMs();
     segmentWords(run, words);
-    const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+    const ms = (oursMs() - t0);
     ok(ms < 50, `segmentWords reads a 100k-character punctuation run in under 50 ms (${ms.toFixed(1)} ms)`);
   }
   for (const r of realProducts) ok(routeExcludedCategory(r) === "personal_data", `a real person-data product still matches inside its own segment: ${r.slug} / ${JSON.stringify(r.name)} / ${r.route} (${personalDataMatch(r)})`);

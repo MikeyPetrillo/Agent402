@@ -16022,6 +16022,12 @@ export function _interleaveStepsForTest(rows) { return interleaveSteps(rows); }
 let flatRowsByOrigin = new Map();
 let flatRowsKept = 0; // test counter
 function flatRowsForEntry(origin, v, self, seen, out, next = null) {
+  runSteps(flatRowsForEntrySteps(origin, v, self, seen, out, next));
+}
+// One step per row, so the background flatten can yield inside a seller with
+// tens of thousands of rows (each row is screened for serving, flatRowOf), not
+// only between sellers.
+function* flatRowsForEntrySteps(origin, v, self, seen, out, next = null) {
   // Same bar as /api/index/register.
   if (!directoryListsEntry(origin, v, self)) return;
   const sellerName = servedSellerNameOn(v, v?.manifest?.name, origin);
@@ -16036,6 +16042,7 @@ function flatRowsForEntry(origin, v, self, seen, out, next = null) {
     if (w && sameValue(w, row)) { row = w; flatRowsKept++; }
     mine.push(row);
     out.push(row);
+    yield;
   }
   if (next && mine.length) next.set(origin, mine);
 }
@@ -16195,7 +16202,9 @@ function flattenedThirdPartyToolsAsync(excludeOrigin = "") {
       const next = new Map();
       let until = performance.now() + 8;
       for (const [origin, v] of [...cache.entries()]) {
-        flatRowsForEntry(origin, v, self, seen, out, next);
+        for (const _ of flatRowsForEntrySteps(origin, v, self, seen, out, next)) {
+          if (performance.now() >= until) { await yieldToLoop(); until = performance.now() + 8; }
+        }
         if (performance.now() >= until) { await yieldToLoop(); until = performance.now() + 8; }
       }
       await yieldToLoop();

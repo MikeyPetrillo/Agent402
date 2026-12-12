@@ -4,6 +4,7 @@
 // /api/transcribe-long's published example shows "en"; the answer used to be
 // null on every call. Offline: fetch is a stub; no vendor is called.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { oursMs } from "./lib/ours-clock.js";
 
 process.env.OPENAI_API_KEY = "sk-test-not-real";
 process.env.OPENROUTER_API_KEY = "or-test-not-real";
@@ -25,7 +26,7 @@ ok(answerLanguage(undefined, " FR ", "the and is the and you") === "fr", "then t
 ok(answerLanguage(null, "not a code", "the and is you this that") === "en", "a hint that is not a code is ignored");
 {
   const long = Array.from({ length: 5000 }, () => "le la les et the").join(" ");
-  const t0 = performance.now(); guessTextLanguage(long); const ms = performance.now() - t0;
+  const t0 = oursMs(); guessTextLanguage(long); const ms = oursMs() - t0;
   ok(ms < 50, `bounded on a long transcript (${ms.toFixed(1)} ms)`);
 }
 

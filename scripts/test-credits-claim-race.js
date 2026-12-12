@@ -30,6 +30,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { oursMs } from "./lib/ours-clock.js";
 
 const { createCredits, CREDIT_PACKS, emailKeyOf, hashKey } = await import("../src/credits.js");
 const SELF = fileURLToPath(import.meta.url);
@@ -249,10 +250,10 @@ try {
     const lock = join(ROOT, "seven", `k_${hashKey(k7.key)}.json.lock`);
     const died = await new Promise((resolve) => spawn(process.execPath, [SELF, "--lock-and-die", lock], { stdio: "inherit" }).on("close", resolve));
     ok(died === 0 && existsSync(lock), "a process that died holding the key's lock left its lock file");
-    let t0 = Date.now();
+    let t0 = oursMs();
     let a = null;
     try { a = c7.authorize(k7.key, 1); } catch { a = null; }
-    ok(a?.ok === true && Date.now() - t0 < 200 && !existsSync(lock), `the dead process's lock is taken over at once and the hold placed (${Date.now() - t0} ms)`);
+    ok(a?.ok === true && oursMs() - t0 < 200 && !existsSync(lock), `the dead process's lock is taken over at once and the hold placed (${oursMs() - t0} ms)`);
     if (a?.ok) c7.release(a.hash, a.heldMicro);
     const { privateLockHost } = await import("../src/private-file.js");
     writeFileSync(lock, JSON.stringify({ token: "old", pid: 1, host: "another-host", at: Date.now() - 60_000 }), { mode: 0o600 });
@@ -263,12 +264,12 @@ try {
     writeFileSync(lock, JSON.stringify({ token: "live", pid: process.pid, host: privateLockHost(), at: Date.now() }), { mode: 0o600 });
     const res = { code: 0, body: null, headers: {}, setHeader(k, v) { this.headers[k] = v; }, status(c) { this.code = c; return this; }, json(b) { this.body = b; return this; }, on() {}, getHeader() {} };
     let nexted = false;
-    t0 = Date.now();
+    t0 = oursMs();
     c7.gate(() => ({ priceUsd: 1, slug: "race" }))({ method: "POST", path: "/api/race", headers: { authorization: `Bearer ${k7.key}` } }, res, () => { nexted = true; });
     let threw = null;
     try { c7.charge(hashKey(k7.key), 1, "race"); } catch (e) { threw = e?.code; }
     const after = recOf(join(ROOT, "seven"), k7.key);
-    ok(!nexted && res.code === 503 && res.body?.reason === "unavailable" && res.headers["X-Credits-Error"] === "unavailable", `a lock a live holder keeps refuses the hold with the retryable 503 (${res.code}, after ${Date.now() - t0} ms)`);
+    ok(!nexted && res.code === 503 && res.body?.reason === "unavailable" && res.headers["X-Credits-Error"] === "unavailable", `a lock a live holder keeps refuses the hold with the retryable 503 (${res.code}, after ${oursMs() - t0} ms)`);
     ok(threw === "EINDEXLOCK" && after.balanceMicro === before.balanceMicro && (after.heldMicro || 0) === (before.heldMicro || 0) && after.spentMicro === before.spentMicro, `and nothing moves on the key while it is held (${threw})`);
     rmSync(lock, { force: true });
     try { a = c7.authorize(k7.key, 1); } catch { a = null; }

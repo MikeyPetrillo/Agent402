@@ -1062,6 +1062,7 @@ function injectionForms(text, leetHint = null) {
   return all;
 }
 const INVIS = /[\p{Default_Ignorable_Code_Point}\ufff9-\ufffb]/gu;
+const INVIS_ANY = new RegExp(INVIS.source, "u");
 const TAG_ANY = /[\u{e0000}-\u{e007f}]/u;
 const TAG_ALL = /[\u{e0000}-\u{e007f}]/gu;
 function formsOf(raw, leetHint, refsRead = false) {
@@ -1093,10 +1094,14 @@ function formsOf(raw, leetHint, refsRead = false) {
   // reads the same set.
   const unmark = (x) => x.replace(/[\u0000-\u001f\u007f-\u009f<>`*~|]/g, " ");
   const flatten = (x) => unmark(x).replace(/\s+/g, " ");
-  const deleted = decoded.replace(INVIS, "");
-  const forms = [deleted.replace(/\s+/g, " "), flatten(deleted), flatten(decoded.replace(INVIS, " "))];
-  let fullest = unmark(deleted);
-  if (CONFUSABLE_RE.test(decoded)) { CONFUSABLE_RE.lastIndex = 0; fullest = unmark(deleted.replace(CONFUSABLE_RE, (c) => CONFUSABLES[c])); forms.push(fullest.replace(/\s+/g, " ")); }
+  // With no invisible character the two flattened readings are one text:
+  // flattened once (the list keeps both entries, as before).
+  const invisible = INVIS_ANY.test(decoded);
+  const deleted = invisible ? decoded.replace(INVIS, "") : decoded;
+  const flatDeleted = flatten(deleted);
+  const forms = [deleted.replace(/\s+/g, " "), flatDeleted, invisible ? flatten(decoded.replace(INVIS, " ")) : flatDeleted];
+  let fullest = unmark(deleted), deletedMapped = null;
+  if (CONFUSABLE_RE.test(decoded)) { CONFUSABLE_RE.lastIndex = 0; deletedMapped = deleted.replace(CONFUSABLE_RE, (c) => CONFUSABLES[c]); fullest = unmark(deletedMapped); forms.push(fullest.replace(/\s+/g, " ")); }
   CONFUSABLE_RE.lastIndex = 0;
   // The fullest reading (invisible characters deleted, lookalikes mapped when
   // there are any) is the one the digit and spacing readings start from.
@@ -1113,8 +1118,13 @@ function formsOf(raw, leetHint, refsRead = false) {
   // The markup-keeping reading with lookalikes mapped and digits read as
   // letters, so a role token spelled "<|іm_stаrt|>" or "|1m_start|" is read
   // as the token it imitates (the other such readings have no markup left).
+  // Mapping lookalikes and collapsing spaces commute (no lookalike or its
+  // letters is a space: LOOKALIKES_SPACE_FREE), so the mapped text above,
+  // collapsed, is this reading: one pass over the text instead of a second
+  // mapping of it.
   const kept = forms[0];
-  const mapped = CONFUSABLE_ANY.test(kept) ? kept.replace(CONFUSABLE_RE, (c) => CONFUSABLES[c]) : kept;
+  const mapped = !LOOKALIKES_SPACE_FREE ? (CONFUSABLE_ANY.test(kept) ? kept.replace(CONFUSABLE_RE, (c) => CONFUSABLES[c]) : kept)
+    : deletedMapped === null ? kept : deletedMapped.replace(/\s+/g, " ");
   if (mapped !== kept) more.push(mapped);
   if (LEET_PAIR.test(mapped)) more.push(mapped.replace(FOLD_WORD, foldLeetWord));
   for (const f of more) if (!out.includes(f) && (!leetHint || leetHint.test(f))) out.push(f);
@@ -1130,6 +1140,9 @@ function formsOf(raw, leetHint, refsRead = false) {
 // seller-name rule in src/listing-text.js reads a name in every one of them).
 export const distinctForms = (text) => { const out = injectionForms(text); return out.length > 1 ? [...new Set(out)] : out; };
 const CONFUSABLE_ANY = new RegExp(CONFUSABLE_RE.source, "u");
+// Whether no lookalike and no letter it maps to is a space (formsOf reads the
+// mapped text collapsed instead of mapping it twice only when this holds).
+const LOOKALIKES_SPACE_FREE = Object.entries(CONFUSABLES).every(([c, a]) => !/\s/u.test(c) && !/\s/u.test(a));
 const MARKUP_REMOVED = /<!--[\s\S]*?(?:-->|$)|<\/?[a-z][^<>]{0,256}>|!\[[^\[\]\n]{0,200}\]\([^()\n]{0,400}\)/g;
 const MARKDOWN_LINK = /\[([^\[\]\n]{0,200})\]\([^()\n]{0,400}\)/g;
 // One alternation of every pattern: the same any-match answer as testing them

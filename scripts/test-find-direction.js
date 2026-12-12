@@ -15,6 +15,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { findTools, conversionPairs, _statedDirectionReads } from "../src/find.js";
 import { bootServer } from "./lib/boot-server.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -85,9 +86,9 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
   }
   // Bounded on a hostile string.
   {
-    const t0 = Date.now();
+    const t0 = oursMs();
     findTools(C, "to from into ".repeat(200) + "a to b ".repeat(200), { k: 5 });
-    ok(Date.now() - t0 < 500, `a query of direction words is bounded (${Date.now() - t0} ms)`);
+    ok(oursMs() - t0 < 500, `a query of direction words is bounded (${oursMs() - t0} ms)`);
   }
   // A tool's names are read for their directions once per catalog entry, not
   // once per scored tool per query; an entry that changes is read again.

@@ -7,7 +7,7 @@
 // This proves the fix stays fast on the pathological shape AND that normal
 // robots.txt behavior (0-3 wildcards) is completely unaffected.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { leastOurs } from "./lib/ours-clock.js";
+import { oursMs, leastOurs } from "./lib/ours-clock.js";
 import { parseRobots, robotsAllows } from "../src/tools/kit.js";
 
 let pass = 0;
@@ -43,9 +43,9 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else fail(m)
   const many = ["User-agent: *"];
   for (let i = 0; i < 4999; i++) many.push(`Disallow: /*a*a*a!${i}`);
   const big = parseRobots(many.join("\n"));
-  const t2 = Date.now();
+  const t2 = oursMs();
   robotsAllows(big, "test-agent", "/" + "a".repeat(2000));
-  const e2 = Date.now() - t2;
+  const e2 = oursMs() - t2;
   ok(e2 < 200, `thousands of three-wildcard rules against a 2000-char path resolve in <200ms (got ${e2}ms)`);
   const anchored = parseRobots("User-agent: *\nDisallow: /*.pdf$\nDisallow: /x*y*z\n");
   ok(robotsAllows(anchored, "t", "/a/b.pdf").allowed === false && robotsAllows(anchored, "t", "/a/b.pdf?x").allowed === true,

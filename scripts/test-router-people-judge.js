@@ -8,6 +8,7 @@
 //
 //   node scripts/test-router-people-judge.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { oursMs } from "./lib/ours-clock.js";
 // Hermetic: a developer shell's keys would reach a real backend.
 delete process.env.OPENROUTER_API_KEY; delete process.env.DECIDE_OPENROUTER_API_KEY;
 delete process.env.FREE_MODE; delete process.env.ROUTER_PEOPLE_JUDGE; delete process.env.ROUTER_PEOPLE_JUDGE_PROBABILITY;
@@ -138,12 +139,12 @@ ok(routeExcludedCategory(PLAIN) === null && !peopleAdjacent(PLAIN), "fixture: th
 
 // --- people-adjacent gate: bounded on long hostile input
 {
-  const t0 = process.hrtime.bigint();
+  const t0 = oursMs();
   for (const unit of ["person ", "a", "( ", "owner-", "x".repeat(99) + " "]) {
     const big = unit.repeat(Math.ceil(100_000 / unit.length));
     peopleAdjacent({ route: big, slug: big, name: big, tags: [big, big], description: big });
   }
-  const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+  const ms = (oursMs() - t0);
   ok(ms < 200, `five 100k-character listings read by the people-adjacent gate in under 200 ms (${ms.toFixed(1)} ms)`);
 }
 

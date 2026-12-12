@@ -7,6 +7,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { responseContractOf, packResponseContract, unpackResponseContract, responseContractProjection, responseContractPaths, responseContractPathsOf } from "../src/response-contract.js";
 import { indexSource } from "./lib/server-source.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { c ? pass++ : fail++; console.log(`${c ? "ok" : "FAIL"} - ${m}`); };
@@ -134,9 +135,9 @@ for (const kw of ["$ref", "allOf", "anyOf", "oneOf", "not", "if", "patternProper
   let deep = { type: "object" };
   const root = deep;
   for (let i = 0; i < 200; i++) { const next = { type: "object" }; deep.required = ["n"]; deep.properties = { n: next }; deep = next; }
-  const t0 = Date.now();
+  const t0 = oursMs();
   const c = responseContractOf(op({ 200: json(root) }));
-  ok(Date.now() - t0 < 500, "a 200-deep schema is bounded, not a hang");
+  ok(oursMs() - t0 < 500, "a 200-deep schema is bounded, not a hang");
   // Beyond the depth bound we REFUSE the schema rather than truncating it. A
   // truncated walk would report the first few levels as guaranteed, which is a
   // claim about a document we admittedly stopped reading. "≤ 64" would pass

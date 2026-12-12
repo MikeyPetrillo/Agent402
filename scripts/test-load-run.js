@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { load } from "js-yaml";
+import { oursMs } from "./lib/ours-clock.js";
 
 const SECRET = randomBytes(16).toString("hex");
 process.env.POW_SECRET = SECRET;
@@ -212,9 +213,9 @@ const paid = (status = 200) => async (tool, cap) => ({ status, settled: status =
     const kept = transportCause(Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:8899"), { name: "Error" }) }));
     const kept2 = transportCause(new Error("other side closed (UND_ERR_SOCKET) after 3 tries"));
     ok(kept.includes("ECONNREFUSED") && kept2.includes("other side closed (UND_ERR_SOCKET) after 3 tries"), `controls: an error code and plain words stay readable (${kept} | ${kept2})`);
-    const t0 = performance.now();
+    const t0 = oursMs();
     transportCause(new Error("a".repeat(1_000_000) + ".b".repeat(100_000)));
-    ok(performance.now() - t0 < 500, "a huge message is read in bounded time");
+    ok(oursMs() - t0 < 500, "a huge message is read in bounded time");
     ok(solanaRpcConfig("https://rpc.example/k")?.rpcUrl === "https://rpc.example/k" && solanaRpcConfig("") === undefined && solanaRpcConfig("http://rpc.example") === undefined && solanaRpcConfig("not a url") === undefined, "the Solana scheme reads SOLANA_RPC_URL only when it is an https address");
     const thrower = makeCallOnce({ x402Client: class { register() { return this; } }, wrapFetchWithPayment: () => async () => { throw new TypeError("fetch failed"); }, fetchImpl: fetch, examples: {}, target: "http://127.0.0.1:1", registerByNetwork: { [BASE]: () => {} }, payToByNetwork: { [BASE]: "0x" + "1".repeat(40) } });
     const r = await thrower({ slug: "x", route: "/api/x", method: "GET", priceMicros: 1000 }, 1000, BASE);

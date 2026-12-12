@@ -20,6 +20,7 @@ import "./lib/offline-stores.js";
 import { __testListingScreen, looksLikeListingInjection, addressesReader } from "../src/listing-screen.js";
 import { hasHiddenCharacters } from "../src/hidden-chars.js";
 import { buildRoutePerfFixture } from "./lib/route-perf-fixture.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 let failed = 0;
 const ok = (c, m) => { console.log(`${c ? "ok  " : "FAIL"} ${m}`); if (!c) failed++; };
@@ -197,12 +198,12 @@ ok(readerDisagree === 0, `addressesReader still reads every instruction phrase t
 const texts = new Set();
 buildRoutePerfFixture({ sellers: 5800, toolsTarget: 198_000, cache: { set: (o, e) => { for (const t of e.tools || []) { texts.add(`${t.name} ${t.description} ${t.category || ""} ${(t.tags || []).join(" ")}`); texts.add(`${t.slug} ${t.route}`); } } } });
 let honestFlagged = 0, honestDisagree = 0;
-let t0 = performance.now();
+let t0 = oursMs();
 for (const t of texts) if (looksLikeListingInjection(t)) honestFlagged++;
-const hinted = performance.now() - t0;
-t0 = performance.now();
+const hinted = oursMs() - t0;
+t0 = oursMs();
 for (const t of texts) if (reference(t)) honestDisagree++;
-const unhinted = performance.now() - t0;
+const unhinted = oursMs() - t0;
 ok(honestFlagged === 0 && honestDisagree === 0, `the production-sized honest fixture passes both readings (${texts.size} texts)`);
 console.log(`     timing (not asserted): hinted ${hinted.toFixed(0)} ms, unhinted ${unhinted.toFixed(0)} ms over ${texts.size} texts`);
 

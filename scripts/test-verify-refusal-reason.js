@@ -13,6 +13,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { verifyFailureLine, shortPayer, safeLogToken, safeLogText, payerNamedBy } from "../src/verify-failure-log.js";
 import { hintFor, noteVerifyFailure, needsOf, assetDecimalsFor, verifyHintMiddleware, _testResetForTest } from "../src/verify-hint.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 let pass = 0, failed = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { failed++; console.error(`FAIL - ${m}`); } };
@@ -71,9 +72,9 @@ const B58 = "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU"; // mixed case
   ok(/route=g{64} payer=7xKX: line one line two three\?four z+$/.test(long), "the slug and payer come before the reason, so a cut never drops them");
   ok(safeLogToken("a b\nc") === "a?b?c" && safeLogToken(12) === "12" && safeLogToken("") === "?" && safeLogText("  a \n b  ") === "a b", "tokens and text are flattened");
   // Linear on a hostile string.
-  const t0 = process.hrtime.bigint();
+  const t0 = oursMs();
   for (let i = 0; i < 200; i++) verifyFailureLine({ network: " ".repeat(100_000), scheme: "\n".repeat(100_000), reason: " \n".repeat(100_000), slug: "a ".repeat(50_000), payer: "A".repeat(100_000) });
-  ok(Number(process.hrtime.bigint() - t0) / 1e6 < 5_000, "200 lines over 100,000-character hostile fields finish well inside a bound no quadratic scan would");
+  ok((oursMs() - t0) < 5_000, "200 lines over 100,000-character hostile fields finish well inside a bound no quadratic scan would");
 }
 {
   // The payer a refused payment names, read without coercing anything.
@@ -140,12 +141,12 @@ const ALGO_PAYER = "A".repeat(58), ALGO_PAYTO = "B".repeat(58);
   }
   ok(threw === 0, `hintFor reads a value that cannot be coerced as absent (${threw} threw)`);
   // Linear on long hostile text.
-  const t0 = process.hrtime.bigint();
+  const t0 = oursMs();
   for (const text of ["trustline ".repeat(200_000), "asset 1 missing from ".repeat(100_000), "Error(Contract, ".repeat(100_000), "insufficient ".repeat(150_000)]) {
     hintFor({ reason: "invalid_exact_stellar_payload_simulation_failed", detail: text, balanceUsd: null, priceUsd: 0.005, network: STELLAR });
     hintFor({ reason: text, detail: text, balanceUsd: null, priceUsd: 0.005, network: ALGO, payTo: ALGO_PAYTO });
   }
-  ok(Number(process.hrtime.bigint() - t0) / 1e6 < 5_000, "megabyte refusal texts are classified inside a bound no quadratic scan would meet");
+  ok((oursMs() - t0) < 5_000, "megabyte refusal texts are classified inside a bound no quadratic scan would meet");
 }
 
 // ---- needs: what the call asked for, from our own requirements ---------------------------

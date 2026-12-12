@@ -22,6 +22,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { chromium } from "playwright";
 import { bootServer } from "./lib/boot-server.js";
+import { minOf } from "./lib/spread-safe.js";
 
 const LCP_BUDGET_MS = Number(process.env.LCP_BUDGET_MS || 2500);
 const TBT_BUDGET_MS = Number(process.env.TBT_BUDGET_MS || 300);
@@ -81,7 +82,7 @@ try {
     const runs = [];
     for (let i = 0; i < 2; i++) runs.push(await measure(browser, `${BASE}${path}`));
     if (runs.some((r) => r.status !== 200)) { fail(`${path}: answered ${runs.map((r) => r.status).join(", ")}`); continue; }
-    const best = { lcp: Math.min(...runs.map((r) => r.lcp || Infinity)), tbt: Math.min(...runs.map((r) => r.tbt)), fcp: Math.min(...runs.map((r) => r.fcp)) };
+    const best = { lcp: minOf(runs.map((r) => r.lcp || Infinity)), tbt: minOf(runs.map((r) => r.tbt)), fcp: minOf(runs.map((r) => r.fcp)) };
     const line = `${path} (390 px, 4x CPU, slow 4G): FCP ${best.fcp} ms, LCP ${best.lcp} ms (budget ${LCP_BUDGET_MS}), TBT ${best.tbt} ms (budget ${TBT_BUDGET_MS}); runs ${JSON.stringify(runs.map(({ lcp, tbt }) => [lcp, tbt]))}`;
     if (!Number.isFinite(best.lcp) || best.lcp > LCP_BUDGET_MS || best.tbt > TBT_BUDGET_MS) fail(line); else ok(line);
   }

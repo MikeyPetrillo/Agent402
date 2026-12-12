@@ -4,6 +4,7 @@
 // the dangerous shapes before compiling. Offline, deterministic.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { compileUserRegex, escapeRegex } from "../src/tools/safe-regex.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -36,10 +37,10 @@ ok(new RegExp(`^${escapeRegex("a.b")}$`).test("a.b") && !new RegExp(`^${escapeRe
     ok(threw, `quantified group / backreference refused: ${p}`);
   }
   ok(compileUserRegex("[a-z]+@[a-z]+\\.[a-z]{2,}").test("a@b.co"), "a plain character-class pattern still compiles and matches");
-  const t0 = Date.now(); let bounded = null;
+  const t0 = oursMs(); let bounded = null;
   const slow = new RegExp(Buffer.from("YSthK2I=", "base64").toString("utf8")); // a+a+b
   try { testUserRegex(slow, "a".repeat(10_000) + "!"); } catch (e) { bounded = e; }
-  ok(bounded?.statusCode === 400 && Date.now() - t0 < USER_REGEX_TIMEOUT_MS * 20, `a polynomial pattern on a long subject is cut off by the time bound (${Date.now() - t0} ms, 400)`);
+  ok(bounded?.statusCode === 400 && oursMs() - t0 < USER_REGEX_TIMEOUT_MS * 20, `a polynomial pattern on a long subject is cut off by the time bound (${oursMs() - t0} ms, 400)`);
   ok(testUserRegex(/^ok$/, "ok") === true && testUserRegex(/^ok$/, "no") === false, "testUserRegex returns the match result for a fast pattern");
 }
 

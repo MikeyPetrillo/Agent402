@@ -16,6 +16,7 @@ const F = (c) => requestContractFields(c);
 import { storableName } from "../src/field-name.js";
 import { responseContractOf, UNSUPPORTED } from "../src/response-contract.js";
 import { indexSource } from "./lib/server-source.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { c ? pass++ : fail++; console.log(`${c ? "ok" : "FAIL"} - ${m}`); };
@@ -150,9 +151,9 @@ for (const kw of ["$ref", "allOf", "oneOf", "not"]) {
 
   let deep = { type: "object" }; const root = deep;
   for (let i = 0; i < 100; i++) { const n = { type: "object" }; deep.required = ["n"]; deep.properties = { n }; deep = n; }
-  const t0 = Date.now();
+  const t0 = oursMs();
   const dc = requestContractOf({ requestBody: jsonBody(root) });
-  ok(Date.now() - t0 < 500, "a 100-deep body schema is bounded, not a hang");
+  ok(oursMs() - t0 < 500, "a 100-deep body schema is bounded, not a hang");
   ok(dc.state === "partial" && !dc.required.body, "and truncation refuses the body rather than reporting a prefix of it");
 }
 
@@ -332,9 +333,9 @@ for (const kw of ["$ref", "allOf", "oneOf", "not"]) {
     for (let k = 0; k < 4; k++) {
       IX._resetSellerLookupForTest?.();
       const runs = IX._listingVerdictStatsForTest().runs + IX._keptAnswersStatsForTest().labels.runs + IX._keptAnswersStatsForTest().categories.runs;
-      const t0 = performance.now();
+      const t0 = oursMs();
       const d = IX.screenSellerDetailForServe(IX.sellerDetail(O));
-      ms.push(performance.now() - t0);
+      ms.push(oursMs() - t0);
       if (firstScreens === null) firstScreens = IX._listingVerdictStatsForTest().runs + IX._keptAnswersStatsForTest().labels.runs + IX._keptAnswersStatsForTest().categories.runs - runs;
       const c = d.tools[0]?.requestContract;
       // Every name is held in the envelope.

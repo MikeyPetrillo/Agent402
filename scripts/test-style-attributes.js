@@ -22,6 +22,7 @@ import { fileURLToPath } from "node:url";
 import { moveStyleAttributes, styleRulesCss, STYLE_RULE_WEIGHT, movedTagsKept } from "../src/style-attributes.js";
 import { ledgerShell } from "../src/ledger-chrome.js";
 import { stripRawText } from "./lib/html-text.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 let pass = 0, fail = 0;
@@ -68,9 +69,9 @@ for (const v of ["color:red}body{display:none", "color:red;--x:{a}", "&lt;/style
   const two = moveStyleAttributes('<a title="has style=&quot;x&quot;" STYLE="color:var(--ink)" href="/">a</a>').html;
   ok(two === '<a title="has style=&quot;x&quot;" data-style="color:var(--ink)" href="/">a</a>', `the style attribute itself is moved wherever it sits in the tag, any case (${two})`);
   const long = "<a " + "b=c ".repeat(20000) + "d";
-  const t0 = process.hrtime.bigint();
+  const t0 = oursMs();
   moveStyleAttributes(long + long);
-  const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+  const ms = (oursMs() - t0);
   ok(ms < 500, `a long unclosed tag is read in bounded time (${ms.toFixed(1)} ms)`);
 }
 {
@@ -119,7 +120,7 @@ for (const v of ["color:red}body{display:none", "color:red;--x:{a}", "&lt;/style
   ok(r.includes('<script>a style="x"</script >') && r.includes('<!-- <b style="color:red"> -->') && r.includes('<textarea>style="y"</textarea>') && r.includes('<p data-style="color:var(--ink)">'), "raw spans pass through and a tag outside them moves its style");
   const unclosed = moveStyleAttributes('<script>x<p style="color:var(--ink)">y').html;
   ok(unclosed.includes('<p data-style="color:var(--ink)">'), "an opening with no closer is no raw span: the tags after it are read");
-  const timed = (s) => { const t = process.hrtime.bigint(); moveStyleAttributes(s); return Number(process.hrtime.bigint() - t) / 1e6; };
+  const timed = (s) => { const t = oursMs(); moveStyleAttributes(s); return (oursMs() - t); };
   const shapes = ["<script>", "<!---", "<!--", "<script", "<a a", " ", "<style x", "<a style=\"x\""];
   const slow = [];
   for (const sh of shapes) {

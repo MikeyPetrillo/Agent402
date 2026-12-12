@@ -14,6 +14,7 @@ import { analyzeSql } from "../src/tools/sql-judge.js";
 import { analyzeSqlOffProcess, sqlGuardPids } from "../src/tools/sql-guard-pool.js";
 import { runAsCallerOf } from "../src/dispatch-caller.js";
 import { SQL_GUARD_TOOLS } from "../src/tools/sql-guard-kit.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -342,8 +343,8 @@ for (const tool of SQL_GUARD_TOOLS) {
 
   // Thirty callers sending the slowest texts the tool takes, three each, and one sending an ordinary one.
   const as = (ip, sql) => runAsCallerOf({ ip, headers: {}, get: () => undefined, socket: { remoteAddress: ip } }, () => status(analyzeSqlOffProcess(sql)));
-  let last = performance.now(), longest = 0;
-  const tick = setInterval(() => { const n = performance.now(); longest = Math.max(longest, n - last); last = n; }, 5);
+  let last = oursMs(), longest = 0;
+  const tick = setInterval(() => { const n = oursMs(); longest = Math.max(longest, n - last); last = n; }, 5);
   const on = `t.id = s.id${" AND s.a = s.b".repeat(3000)}`;
   const merge = `MERGE INTO t USING s ON ${on}${" WHEN MATCHED THEN DELETE".repeat(2200)}`;
   ok(merge.length < 100_000, `the long MERGE fits the tool's cap (${merge.length})`);

@@ -21,6 +21,7 @@
 //   node scripts/test-external-links.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { bootServer } from "./lib/boot-server.js";
+import { oursMs } from "./lib/ours-clock.js";
 import { markExternalLinks, ledgerShell } from "../src/ledger-chrome.js";
 
 let pass = 0, fail = 0;
@@ -39,7 +40,7 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
   ok(controls.every((c) => one(c) === c), "controls: an on-site link (relative, the page's origin, agent402.tools), a link in a code block and a mailto are left as written");
   ok(/live\.agent402\.tools[^>]*>live<span class="ml-out"/.test(one(`<a href="https://live.agent402.tools">live</a>`)), "a subdomain (the live view) is another site");
   const big = `<p>${'<a href="/t">t</a> '.repeat(20000)}<a href="https://x.org">x</a></p>`;
-  const t0 = performance.now(); const r = one(big); const ms = performance.now() - t0;
+  const t0 = oursMs(); const r = one(big); const ms = oursMs() - t0;
   ok(/x<span class="ml-out"/.test(r) && ms < 500, `a page of 20,000 links is read in one pass (${ms.toFixed(0)} ms)`);
 }
 

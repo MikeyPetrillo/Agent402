@@ -34,7 +34,7 @@
 // It proposes. It writes no alias, changes no count, and cannot alter what
 // /api/find returns to anyone.
 import { logSafe } from "./log-safe.js";
-import { looksLikeListingInjection } from "./x402-index.js";
+import { screenTexts } from "./listing-screen-offload.js";
 import { stripFormattingCarriers } from "./hidden-chars.js";
 import { askOpenRouterJudge, openRouterJudgeModels } from "./decision-one.js";
 
@@ -156,12 +156,18 @@ export async function rerankMisses(rows, resolve, { fetchImpl = fetch, max = MAX
   const summary = { considered: 0, judged: 0, cached: 0, skipped: 0, skippedAdverts: 0, skippedInjection: 0, failed: 0, byKind: {} };
   if (!rerankEnabled() || !Array.isArray(rows) || !rows.length) return summary;
 
-  for (const row of rows) {
-    // Buyer text: the formatting carriers a pasted query brings along (a
-    // zero-width space, a soft hyphen, a bidi mark) are dropped before the
-    // screen and the model read it. TAG text and the other carriers stay, so
-    // a hidden instruction is still screened as hidden text.
-    const query = stripFormattingCarriers(String(row?.text || "")).trim();
+  // Buyer text: the formatting carriers a pasted query brings along (a
+  // zero-width space, a soft hyphen, a bidi mark) are dropped before the
+  // screen and the model read it. TAG text and the other carriers stay, so
+  // a hidden instruction is still screened as hidden text.
+  const queries = rows.map((row) => stripFormattingCarriers(String(row?.text || "")).trim());
+  // The screen below reads every query that reaches it in one call, so a long
+  // list is read off the serving thread (busy, it throws before any row is judged).
+  const toScreen = [...new Set(queries.filter((q, k) => q && rows[k]?.intent?.kind !== "advertisement"))];
+  const verdicts = await screenTexts("looksLikeListingInjection", toScreen);
+  const injected = new Map(toScreen.map((q, i) => [q, verdicts[i]]));
+  for (const [k, row] of rows.entries()) {
+    const query = queries[k];
     if (!query) continue;
     summary.considered++;
 
@@ -176,7 +182,7 @@ export async function rerankMisses(rows, resolve, { fetchImpl = fetch, max = MAX
 
     // Text written to steer the judgment is marked, never sent. Same screen the
     // crawler already runs on seller listings.
-    if (looksLikeListingInjection(query)) {
+    if (injected.get(query)) {
       row.rerank = { kind: "unscreened", confidence: null, note: "text matches the listing-injection screen; not sent to a model" };
       summary.skippedInjection++;
       continue;

@@ -450,7 +450,7 @@ try {
       const items = [...bar.querySelectorAll("a, button")].filter((e) => e.offsetParent && e.getBoundingClientRect().width > 0 && !e.closest(".mlnav-dd"));
       const wraps = items.filter((e) => { const w = document.createTreeWalker(e, NodeFilter.SHOW_TEXT); let n; while ((n = w.nextNode())) { if (!n.textContent.trim()) continue; const rg = document.createRange(); rg.selectNodeContents(n); if (new Set([...rg.getClientRects()].filter((q) => q.width > 0).map((q) => Math.round(q.top))).size > 1) return true; } return false; }).map((e) => e.innerText.trim().slice(0, 20));
       const rows = new Set(items.map((e) => { const q = e.getBoundingClientRect(); return Math.round((q.top + q.height / 2) / 6); })).size;
-      return { n: items.length, wraps, rows, right: Math.max(...items.map((e) => e.getBoundingClientRect().right)), vw: document.documentElement.clientWidth, sw: document.documentElement.scrollWidth, clip: links.offsetParent ? links.scrollWidth - links.clientWidth : 0 };
+      return { n: items.length, wraps, rows, right: items.reduce((m, e) => Math.max(m, e.getBoundingClientRect().right), -Infinity), vw: document.documentElement.clientWidth, sw: document.documentElement.scrollWidth, clip: links.offsetParent ? links.scrollWidth - links.clientWidth : 0 };
     });
     ok(r && r.n >= 4 && r.rows === 1 && r.wraps.length === 0 && r.right <= r.vw && r.sw <= r.vw && r.clip <= 1, `header @${width}: one row, no label wraps, nothing past the edge or clipped (${JSON.stringify(r)})`);
     await ctx.close();

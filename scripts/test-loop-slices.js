@@ -25,6 +25,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { oursMs, OURS_READING, blockingWaitVisible } from "./lib/ours-clock.js";
 const DIR = mkdtempSync(join(tmpdir(), "loop-slices-"));
 process.env.INDEX_CACHE_FILE = join(DIR, "x402-index-cache.json");
 process.env.CRAWL_CYCLE_FILE = join(DIR, "crawl-cycle.json");
@@ -43,15 +44,15 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
 // on a loaded host, landing in whichever slice was running, and no slicing of
 // ours shortens it.
 //
-// A gap is also capped at the main thread's CPU time inside it. On a host
+// A gap is also capped at the ours clock's advance inside it. On a host
 // whose cores are taken (a parallel suite, a background QoS class) the process
 // is descheduled for whole seconds inside one slice: 30 throttled runs measured
 // gaps of 3,095 and 4,657 ms whose main thread ran a fraction of that, while
 // every slice still yielded on time. That wait is the scheduler's, and no
 // slicing of ours shortens it either; a slice that really holds the loop runs
 // on the CPU for all of its gap and is counted whole (the control below burns
-// CPU, not wall time, for that reason). The cap would not see a hold spent in
-// a blocking call off the CPU; the work measured here makes none.
+// CPU, not wall time, for that reason). A hold spent in a blocking call off
+// the CPU is counted too (the ours clock reads it; a second control blocks).
 const { PerformanceObserver } = await import("node:perf_hooks");
 const gcPauses = [];
 new PerformanceObserver((list) => { for (const e of list.getEntries()) gcPauses.push([e.startTime, e.startTime + e.duration]); }).observe({ entryTypes: ["gc"] });
@@ -62,8 +63,12 @@ async function longestGap(fn) {
   const gaps = [];
   let last = performance.now();
   gcPauses.length = 0;
-  let lastCpu = threadCpu();
-  const cpuSince = () => { const c = threadCpu(); const ms = (c.user + c.system - lastCpu.user - lastCpu.system) / 1000; lastCpu = c; return ms; };
+  // The ours clock (scripts/lib/ours-clock.js): the main thread's CPU, plus
+  // its time blocked off the CPU (wall less run-queue wait on Linux; while
+  // the host's cores sat idle elsewhere), so a hold spent in a blocking call
+  // reads too.
+  let lastOurs = oursMs();
+  const cpuSince = () => { const c = oursMs(); const ms = c - lastOurs; lastOurs = c; return ms; };
   const iv = setInterval(() => { const now = performance.now(); gaps.push([last, now, cpuSince()]); last = now; }, 2);
   let out;
   // The gap still open when `fn` settles counts too: an `fn` that never
@@ -80,7 +85,7 @@ async function longestGap(fn) {
     if (b - a > worstWall) { worstWall = b - a; worstWallCpu = c; }
   }
   const r = { out, worst: Math.round(worst), raw: Math.round(raw), gc: Math.round(gc), cpu: Math.round(cpu) };
-  r.desc = `wall ${r.raw} ms, collector ${r.gc} ms, main-thread CPU ${r.cpu} ms; longest wall gap ${Math.round(worstWall)} ms with ${Math.round(worstWallCpu)} ms CPU`;
+  r.desc = `wall ${r.raw} ms, collector ${r.gc} ms, ours ${r.cpu} ms (${OURS_READING}); longest wall gap ${Math.round(worstWall)} ms with ${Math.round(worstWallCpu)} ms ours`;
   return r;
 }
 const spin = (ms) => { const end = performance.now() + ms; while (performance.now() < end) { /* a costly verdict */ } };
@@ -94,6 +99,11 @@ const PAY = "0x000000000000000000000000000000000000dEaD";
 {
   const r = await longestGap(async () => { await new Promise((ok) => setImmediate(ok)); spinCpu(2 * BOUND_MS); });
   ok(r.worst >= BOUND_MS, `a deliberate ${2 * BOUND_MS} ms hold measures past the ${BOUND_MS} ms bound (measured ${r.worst} ms: ${r.desc})`);
+  // A hold off the CPU: the thread blocked in a synchronous wait.
+  if (blockingWaitVisible()) {
+    const w = await longestGap(async () => { await new Promise((ok) => setImmediate(ok)); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2 * BOUND_MS); });
+    ok(w.worst >= BOUND_MS, `a deliberate ${2 * BOUND_MS} ms blocking wait measures past the ${BOUND_MS} ms bound (measured ${w.worst} ms: ${w.desc})`);
+  } else console.log("# the host's cores are saturated: a blocking wait cannot be told from a run-queue wait now, so the blocking-wait control does not run");
 }
 
 // ---------------------------------------------------------------- (a) the export
@@ -167,9 +177,9 @@ const PAY = "0x000000000000000000000000000000000000dEaD";
   });
   idx.__setProbeFetchForTest(async () => { throw new Error("no quote probes offline"); });
   const doc = openapiFor(origins[0], OPS);
-  const t0 = performance.now();
+  const t0 = oursMs();
   const direct = idx.normaliseOpenapiTools(doc, origins[0]);
-  const oneTurnMs = Math.round(performance.now() - t0);
+  const oneTurnMs = Math.round(oursMs() - t0);
   setImmediate(advance);
   const { worst, desc: crawlDesc } = await longestGap(() => Promise.all(origins.map((o) => idx.__crawlSellerForTest(o))));
   counting = false;
@@ -213,10 +223,10 @@ const PAY = "0x000000000000000000000000000000000000dEaD";
   const origin = "https://huge.example";
   const tick = S.sliceClock();
 
-  const t0 = performance.now();
+  const t0 = oursMs();
   const e1 = S.persistedEntryOf(v);
   const line1 = JSON.stringify([origin, e1]);
-  const oneProjectAndLine = performance.now() - t0;
+  const oneProjectAndLine = oursMs() - t0;
   const { out: e2, worst: wProject, cpu: cProject, desc: dProject } = await longestGap(() => S.persistedEntryOfSliced(v, tick));
   ok(JSON.stringify([origin, e2]) === line1, "the sliced projection of a large entry equals the one-call projection");
   const { out: pieces, worst: wPieces, cpu: cPieces } = await longestGap(() => S.linePieces(origin, e1, tick));
@@ -227,9 +237,9 @@ const PAY = "0x000000000000000000000000000000000000dEaD";
 
   // The pull parses a row as the database renders it ("key": value, ", ").
   const rendered = JSON.stringify(e1).replace(/("(?:[^"\\]|\\.)*")|([:,])/g, (m, str, punct) => (str ? str : punct + " "));
-  const t1 = performance.now();
+  const t1 = oursMs();
   const direct = JSON.parse(rendered);
-  const oneParse = performance.now() - t1;
+  const oneParse = oursMs() - t1;
   const { out: parsed, worst: wParse, cpu: cParse } = await longestGap(() => S.parseJsonSliced(rendered, tick));
   ok(JSON.stringify(parsed) === JSON.stringify(direct) && Object.keys(parsed).join() === Object.keys(direct).join(), "the sliced parse of a large rendered row equals JSON.parse (values and key order)");
   ok(Object.prototype.hasOwnProperty.call(parsed.tools[0].nested[1], "__proto__") && Object.getPrototypeOf(parsed.tools[0].nested[1]) === Object.prototype, "a \"__proto__\" key stays an own data property, as JSON.parse leaves it");

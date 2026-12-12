@@ -17,6 +17,7 @@ import { looksLikeListingInjection } from "../src/x402-index.js";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { serverSource } from "./lib/server-source.js";
+import { oursMs } from "./lib/ours-clock.js";
 // A request contract as the index serves it: its names only in its
 // sellerProvided envelope (src/request-contract.js unpackTuple's shape).
 const servedContract = (state, required = {}) => ({ state, ...(Object.keys(required).length ? { sellerProvided: { untrusted: true, fields: { required } } } : {}) });
@@ -294,7 +295,7 @@ for (const t of ["Detects prompt-injection patterns in text", "Web search for cu
   {
     let worst = 0, worstShape = "";
     for (const h of [":".repeat(8000), "a:".repeat(4000), "a ".repeat(4000), "(".repeat(4000) + ")".repeat(4000), "a".repeat(8000), "a)".repeat(4000), ("a" + " ".repeat(50)).repeat(156) + ":", "\u{1F916}".repeat(4000), "System".repeat(1333) + ":", "_".repeat(8000) + "a:", "(" + "a)".repeat(3999)]) {
-      const t0 = performance.now(); judgeReadableText(h); defuseLabels(h); const ms = performance.now() - t0;
+      const t0 = oursMs(); judgeReadableText(h); defuseLabels(h); const ms = oursMs() - t0;
       if (ms > worst) { worst = ms; worstShape = h.slice(0, 8); }
     }
     ok(worst < 250, `the label rule stays linear on 8,000-character hostile input (worst ${worst.toFixed(1)} ms, ${JSON.stringify(worstShape)})`);

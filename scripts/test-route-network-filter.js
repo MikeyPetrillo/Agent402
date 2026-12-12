@@ -10,6 +10,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { routeQuery, _cacheForTests } from "../src/x402-index.js";
 import { serverSource, indexSource } from "./lib/server-source.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { c ? pass++ : fail++; console.log(`${c ? "ok" : "FAIL"} - ${m}`); };
@@ -144,7 +145,7 @@ ok(echoed === SOL, "the response still echoes the resolved network");
 {
   const xi = await import("../src/x402-index.js");
   const hostile = "-".repeat(16_000) + "main" + "-".repeat(16_000) + "x";
-  const time = (fn) => { let best = Infinity; for (let i = 0; i < 3; i++) { const t = performance.now(); fn(); best = Math.min(best, performance.now() - t); } return best; };
+  const time = (fn) => { let best = Infinity; for (let i = 0; i < 3; i++) { const t = oursMs(); fn(); best = Math.min(best, oursMs() - t); } return best; };
   const a = time(() => xi.resolveNetworkParam(hostile));
   ok(a < 50, `resolveNetworkParam reads a 32,000-character value in under 50 ms (${a.toFixed(1)} ms)`);
   const b = time(() => xi.normalizeNetwork(hostile));
