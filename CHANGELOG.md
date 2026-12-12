@@ -7,6 +7,88 @@ carries its own version on npm.
 Older releases, v2.11.0 and earlier, are in
 [CHANGELOG-archive.md](CHANGELOG-archive.md).
 
+## v2.28.2 - 2026-12-11
+
+### 2026-12-11 (Permit2 approvals in the package, catalog changes and fixes)
+Tools:
+- mev-builder-share and mev-recent-blocks read the next relay when one holds
+  fewer recent blocks than asked, and say so with `complete: false` when no
+  relay holds them; mev-builder-share adds `requestedWindow`.
+
+Packages:
+- agent402-model-provider 0.9.1: its README describes the host's prompt as
+  tens of thousands of characters, the size that keeps the routed `auto` tier
+  from being the primary model.
+
+MCP:
+- agent402-mcp 0.23.2 pays an upto-only route (room-types-batch,
+  policy-finder) from a wallet that never approved Permit2: those routes offer
+  to sponsor the approval, and the package signs an EIP-2612 permit on Base
+  for exactly the call's ceiling, which the facilitator submits and pays the
+  gas for. It signs one only when the wallet's Permit2 allowance was read and
+  is short; when the Base RPC cannot be read it signs the Permit2
+  authorization alone, and a permit nonce it cannot read is answered in a
+  fixed sentence that names `AGENT402_BASE_RPC_URL`, with nothing signed or
+  sent. The RPC's address is never printed.
+- agent402-mcp 0.23.2 builds a Solana payment from the https RPC named in
+  `AGENT402_SOLANA_RPC_URL` when it is set, and tries again, up to twice and
+  before anything is sent, when Solana's public RPC refuses for rate limit.
+
+Surfaces:
+- Free `GET /api/catalog-changes` lists the catalog's dated changes (tools and
+  skill packs added, retired and repriced), filtered by `since`, `kind`,
+  `slug` and `limit`, so an agent knows when to run its own fixtures again.
+
+Site:
+- Each skill pack has a fixture at `/skills/<pack>/fixture`, and as JSON at
+  `/api/skill-packs/<pack>/fixture`: the pack's published example input and
+  each step's own published example result, not a live run.
+- /integrations/mcp prints the Windows entry, which starts `npx` through
+  `cmd /c`.
+- A page that fails answers the site's error page, with its navigation and
+  noindex.
+
+### 2026-12-11 (Solana relay; on a server whose keyed Solana RPC is set)
+MCP:
+- agent402-mcp 0.23.2 builds a Solana mainnet payment in a listed mint from
+  `POST /api/solana-relay` when `AGENT402_SOLANA_RPC_URL` is unset, and from
+  Solana's public RPC when the relay cannot answer; with
+  `AGENT402_SOLANA_RELAY` set to `off` it never uses it.
+
+Surfaces:
+- On a server whose keyed Solana RPC is set, `POST /api/solana-relay` is a
+  free Solana JSON-RPC relay for building an x402 payment, served from cache:
+  `getLatestBlockhash`, whose options are ignored and which is read at
+  `confirmed`, and `getAccountInfo` for the payment mints our Solana accepts
+  carry, in base64, which takes any commitment and is answered from its read
+  at `confirmed`. Every other method, address and option is refused;
+  `SOLANA_RPC_RELAY=off` turns it off.
+
+### 2026-12-11 (Form inboxes; on a server that sets `FORM_INBOX=on`)
+Tools:
+- On a server that sets `FORM_INBOX=on`, `form-inbox` gives a static site's
+  form a POST address and a private read key, paid from a prepaid credits key:
+  name the fields to keep and the site origins allowed to post; posts are
+  taken for 30 days, each submission is deleted after its retention (30 days
+  by default, 1 to 90), submissions are read, filtered and exported as JSON or
+  CSV with the key and deleted one at a time or all at once, and a daily email
+  counts new ones. Fields that ask for passwords, card numbers or government
+  id numbers are refused, and so is a post holding a value shaped as a payment
+  card number that passes the Luhn check, a US social security number or a PEM
+  private key.
+
+### 2026-12-11 (Blocking domains list; on a server that sets `BLOCKING_DOMAINS=on`)
+Surfaces:
+- On a server that sets `BLOCKING_DOMAINS=on`, new free
+  `GET /api/blocking-domains` lists the domains whose sites refused its
+  page-reading tools (an HTTP 401 or 403, a bot check, or robots.txt) for
+  several separate callers (its `minCallers`, three by default), each with the
+  reason and the first and last day seen, and drops a domain after 30 days
+  with no new block. Only the registrable domain is kept, never a page's path
+  or query, and the list publishes nothing about who asked: to count separate
+  callers, each one is held as a salted one-way digest only until the domain
+  reaches the threshold or its 30-day window ends.
+
 ## v2.28.1 - 2026-12-11
 
 ### 2026-12-11 (Policy finder, room types accuracy and site navigation)
@@ -48,9 +130,6 @@ Tools:
   `blocked`.
 - name-records answers a retryable 503 when its source answers without a
   result list, and marks an empty list incomplete.
-- mev-builder-share and mev-recent-blocks read the next relay when one holds
-  fewer recent blocks than asked, and say so with `complete: false` when no
-  relay holds them; mev-builder-share adds `requestedWindow`.
 - The registration lookups judge a call that carries a signed key or a credits
   key by that key and its own address for its daily share, never by its
   neighbors' lookups.
@@ -62,37 +141,10 @@ Index:
 - Response times hold steadier while the seller index and the seller boards
   refresh.
 
-Packages:
-- agent402-model-provider 0.9.1: its README describes the host's prompt as tens of
-  thousands of characters, the size that keeps the routed `auto` tier from
-  being the primary model.
-
 MCP:
-- agent402-mcp 0.23.2 pays an upto-only route (room-types-batch,
-  policy-finder) from a wallet that never approved Permit2: those routes offer
-  to sponsor the approval, and the package signs an EIP-2612 permit on Base for
-  exactly the call's ceiling, which the facilitator submits and pays the gas
-  for. It signs one only when the wallet's Permit2 allowance was read and is
-  short; when the Base RPC cannot be read it signs the Permit2 authorization
-  alone, and a permit nonce it cannot read is answered in a fixed sentence
-  that names `AGENT402_BASE_RPC_URL`, with nothing signed or sent. The RPC's
-  address is never printed.
-- agent402-mcp 0.23.2 builds a Solana payment from the https RPC named in
-  `AGENT402_SOLANA_RPC_URL` when it is set, and tries again, up to twice and
-  before anything is sent, when Solana's public RPC refuses for rate limit.
-- agent402-mcp 0.23.2 builds a Solana mainnet payment in a listed mint from
-  `POST /api/solana-relay` when `AGENT402_SOLANA_RPC_URL` is unset, and from
-  Solana's public RPC when the relay cannot answer; `AGENT402_SOLANA_RELAY=off`
-  never uses it.
 - The credits connector's catalog text says how a call is paid from credits
   where it named a wallet payment, and keeps every sentence about what each
   tool does.
-
-Surfaces:
-- `POST /api/solana-relay` is a free Solana JSON-RPC relay for building an x402
-  payment: it answers `getLatestBlockhash` and `getAccountInfo` for the
-  payment mints our Solana accepts carry, from cache, and refuses every other
-  method, address and option.
 
 Live view:
 - Top sellers rank by dollars, by calls or by distinct payers (each with at
@@ -114,28 +166,6 @@ Site:
   target, and the main pages are checked with automated WCAG 2.2 AA rules.
 - The footer says analytics are off when the browser sends Global Privacy
   Control, and the playground names a slug it does not know.
-
-### 2026-12-11 (Form inboxes; on a server that sets `FORM_INBOX=on`)
-Tools:
-- On a server that sets `FORM_INBOX=on`, `form-inbox` gives a static site's
-  form a POST address and a private read key, paid from a prepaid credits
-  key: name the fields to keep and the site origins allowed to post; posts
-  are taken for 30 days, each submission is deleted after its retention (30
-  days by default, 1 to 90), submissions are read, filtered and exported as
-  JSON or CSV with the key and deleted one at a time or all at once, and a
-  daily email counts new ones. Fields that ask for passwords, card numbers or
-  government id numbers are refused, and so is a post holding a value shaped
-  as one.
-
-### 2026-12-11 (Blocking domains list; on a server that sets `BLOCKING_DOMAINS=on`)
-Surfaces:
-- On a server that sets `BLOCKING_DOMAINS=on`, new free
-  `GET /api/blocking-domains` lists the domains whose sites refused its
-  page-reading tools (an HTTP 401 or 403, a bot check, or robots.txt) for
-  several separate callers (its `minCallers`, three by default), each with the
-  reason and the first and last day seen, and drops a domain after 30 days with no new block. Only the
-  registrable domain is kept, never a page's path or query or anything about
-  who asked.
 
 ### 2026-12-11 (Federal contractor report rows; on a server that sets `CONTRACTOR_REPORT=on`)
 Reports:

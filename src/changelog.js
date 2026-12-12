@@ -39,6 +39,7 @@ import { lifetimeMs as priceWebhookLifetimeMs, maxPerRegistrant as priceWebhookM
 import { cheaperRetryEnabled } from "./cheaper-retry.js";
 import { burnEnabled } from "./tools/video-join-kit.js";
 import { blockingDomainsEnabled } from "./blocking-domains.js";
+import { solanaRelaySetting } from "./solana-rpc-relay.js";
 import { REVISIT_CAP_MS, DAILY_BUDGET, REGISTRATION_HOURLY_MAX, REGISTRATION_HOST_HOURLY_MAX, REGISTRATION_PACE_MS, THROTTLE_DEFAULT_MS, THROTTLE_MAX_MS, REQUEST_LOG_KEEP_MS, revisitIntervalMs, probeShareLabel } from "./seller-load.js";
 
 // An entry about an offer that was removed before any server here sold it: kept
@@ -85,7 +86,49 @@ const WEBHOOK_PER_WALLET = priceWebhookMaxPerRegistrant();
 // the same item to a server that sets the switch).
 // The Onramp link route is registered only while its own key is set (server.js).
 const onrampSessionOffered = () => onrampConfig() !== null;
+// The Solana relay is served while the keyed Solana RPC is set and
+// SOLANA_RPC_RELAY is not off (src/solana-rpc-relay.js, server.js).
+export const solanaRelayShown = () => solanaRelaySetting().on;
 const ENTRIES = [
+  {
+    date: "2026-12-11",
+    title: "Permit2 approvals in the package, catalog changes and fixes",
+    items: [
+      "Tools: mev-builder-share and mev-recent-blocks read the next relay when one holds fewer recent blocks than asked, and say so with `complete: false` when no relay holds them; mev-builder-share adds `requestedWindow`.",
+      "Packages: agent402-model-provider 0.9.1: its README describes the host's prompt as tens of thousands of characters, the size that keeps the routed `auto` tier from being the primary model.",
+      "MCP: agent402-mcp 0.23.2 pays an upto-only route (room-types-batch, policy-finder) from a wallet that never approved Permit2: those routes offer to sponsor the approval, and the package signs an EIP-2612 permit on Base for exactly the call's ceiling, which the facilitator submits and pays the gas for. It signs one only when the wallet's Permit2 allowance was read and is short; when the Base RPC cannot be read it signs the Permit2 authorization alone, and a permit nonce it cannot read is answered in a fixed sentence that names `AGENT402_BASE_RPC_URL`, with nothing signed or sent. The RPC's address is never printed.",
+      "MCP: agent402-mcp 0.23.2 builds a Solana payment from the https RPC named in `AGENT402_SOLANA_RPC_URL` when it is set, and tries again, up to twice and before anything is sent, when Solana's public RPC refuses for rate limit.",
+      "Surfaces: Free `GET /api/catalog-changes` lists the catalog's dated changes (tools and skill packs added, retired and repriced), filtered by `since`, `kind`, `slug` and `limit`, so an agent knows when to run its own fixtures again.",
+      "Site: Each skill pack has a fixture at `/skills/<pack>/fixture`, and as JSON at `/api/skill-packs/<pack>/fixture`: the pack's published example input and each step's own published example result, not a live run.",
+      "Site: /integrations/mcp prints the Windows entry, which starts `npx` through `cmd /c`.",
+      "Site: A page that fails answers the site's error page, with its navigation and noindex.",
+    ],
+  },
+  {
+    date: "2026-12-11",
+    title: "Solana relay",
+    shownWhen: solanaRelayShown,
+    items: [
+      "MCP: agent402-mcp 0.23.2 builds a Solana mainnet payment in a listed mint from `POST /api/solana-relay` when `AGENT402_SOLANA_RPC_URL` is unset, and from Solana's public RPC when the relay cannot answer; with `AGENT402_SOLANA_RELAY` set to `off` it never uses it.",
+      "Surfaces: On a server whose keyed Solana RPC is set, `POST /api/solana-relay` is a free Solana JSON-RPC relay for building an x402 payment, served from cache: `getLatestBlockhash`, whose options are ignored and which is read at `confirmed`, and `getAccountInfo` for the payment mints our Solana accepts carry, in base64, which takes any commitment and is answered from its read at `confirmed`. Every other method, address and option is refused; `SOLANA_RPC_RELAY=off` turns it off.",
+    ],
+  },
+  {
+    date: "2026-12-11",
+    title: "Form inboxes",
+    shownWhen: formInboxOffered,
+    items: [
+      "Tools: On a server that sets `FORM_INBOX=on`, `form-inbox` gives a static site's form a POST address and a private read key, paid from a prepaid credits key: name the fields to keep and the site origins allowed to post; posts are taken for 30 days, each submission is deleted after its retention (30 days by default, 1 to 90), submissions are read, filtered and exported as JSON or CSV with the key and deleted one at a time or all at once, and a daily email counts new ones. Fields that ask for passwords, card numbers or government id numbers are refused, and so is a post holding a value shaped as a payment card number that passes the Luhn check, a US social security number or a PEM private key.",
+    ],
+  },
+  {
+    date: "2026-12-11",
+    title: "Blocking domains list",
+    shownWhen: blockingDomainsEnabled,
+    items: [
+      "Surfaces: On a server that sets `BLOCKING_DOMAINS=on`, new free `GET /api/blocking-domains` lists the domains whose sites refused its page-reading tools (an HTTP 401 or 403, a bot check, or robots.txt) for several separate callers (its `minCallers`, three by default), each with the reason and the first and last day seen, and drops a domain after 30 days with no new block. Only the registrable domain is kept, never a page's path or query, and the list publishes nothing about who asked: to count separate callers, each one is held as a salted one-way digest only until the domain reaches the threshold or its 30-day window ends.",
+    ],
+  },
   {
     date: "2026-12-11",
     title: "Policy finder, room types accuracy and site navigation",
@@ -99,38 +142,16 @@ const ENTRIES = [
       "Tools: sql-guard reads the dollar-quoted body of a `CREATE FUNCTION` or `CREATE PROCEDURE` written in `LANGUAGE sql` as SQL and judges every statement in it as a top-level one; a body in another language that holds a second statement, a backslash in a string, and any second statement inside a quoted span are refused as another dialect's reading.",
       "Tools: A tool that honors robots.txt answers a page it closes with `pageStatus` `blocked` and `blockedReason` `robots_txt`, so its `errorCode` reads `blocked`.",
       "Tools: name-records answers a retryable 503 when its source answers without a result list, and marks an empty list incomplete.",
-      "Tools: mev-builder-share and mev-recent-blocks read the next relay when one holds fewer recent blocks than asked, and say so with `complete: false` when no relay holds them; mev-builder-share adds `requestedWindow`.",
       "Tools: The registration lookups judge a call that carries a signed key or a credits key by that key and its own address for its daily share, never by its neighbors' lookups.",
       "Index: The seller index lists mainnet routes only, whichever way a seller comes in, and the /sell FAQ answers testing, routing, hosts, retries, mainnet and fields.",
       "Index: Response times hold steadier while the seller index and the seller boards refresh.",
-      "Packages: agent402-model-provider 0.9.1: its README describes the host's prompt as tens of thousands of characters, the size that keeps the routed `auto` tier from being the primary model.",
-      "MCP: agent402-mcp 0.23.2 pays an upto-only route (room-types-batch, policy-finder) from a wallet that never approved Permit2: those routes offer to sponsor the approval, and the package signs an EIP-2612 permit on Base for exactly the call's ceiling, which the facilitator submits and pays the gas for. It signs one only when the wallet's Permit2 allowance was read and is short; when the Base RPC cannot be read it signs the Permit2 authorization alone, and a permit nonce it cannot read is answered in a fixed sentence that names `AGENT402_BASE_RPC_URL`, with nothing signed or sent. The RPC's address is never printed.",
-      "MCP: agent402-mcp 0.23.2 builds a Solana payment from the https RPC named in `AGENT402_SOLANA_RPC_URL` when it is set, and tries again, up to twice and before anything is sent, when Solana's public RPC refuses for rate limit.",
-      "MCP: agent402-mcp 0.23.2 builds a Solana mainnet payment in a listed mint from `POST /api/solana-relay` when `AGENT402_SOLANA_RPC_URL` is unset, and from Solana's public RPC when the relay cannot answer; `AGENT402_SOLANA_RELAY=off` never uses it.",
       "MCP: The credits connector's catalog text says how a call is paid from credits where it named a wallet payment, and keeps every sentence about what each tool does.",
-      "Surfaces: `POST /api/solana-relay` is a free Solana JSON-RPC relay for building an x402 payment: it answers `getLatestBlockhash` and `getAccountInfo` for the payment mints our Solana accepts carry, from cache, and refuses every other method, address and option.",
       "Live view: Top sellers rank by dollars, by calls or by distinct payers (each with at least $0.001 paid to that seller, Agent402's own wallets apart), and payments to Agent402 are drawn with the brand mark.",
       "Privacy: A data request by wallet also erases the alert subscriptions that wallet registered.",
       "Site: One menu serves every width, the header lights the current section, each section has its own tabs, and every page carries a trail of Home, its section and the page.",
       "Site: The home page hero holds three examples and the ways to pay; the live panel moves to a band after it.",
       "Site: Buttons, cards and page columns share one set of classes and spacing tokens; any sideways scroller takes keyboard focus, the menu's tap action is a 44px target, and the main pages are checked with automated WCAG 2.2 AA rules.",
       "Site: The footer says analytics are off when the browser sends Global Privacy Control, and the playground names a slug it does not know.",
-    ],
-  },
-  {
-    date: "2026-12-11",
-    title: "Form inboxes",
-    shownWhen: formInboxOffered,
-    items: [
-      "Tools: On a server that sets `FORM_INBOX=on`, `form-inbox` gives a static site's form a POST address and a private read key, paid from a prepaid credits key: name the fields to keep and the site origins allowed to post; posts are taken for 30 days, each submission is deleted after its retention (30 days by default, 1 to 90), submissions are read, filtered and exported as JSON or CSV with the key and deleted one at a time or all at once, and a daily email counts new ones. Fields that ask for passwords, card numbers or government id numbers are refused, and so is a post holding a value shaped as one.",
-    ],
-  },
-  {
-    date: "2026-12-11",
-    title: "Blocking domains list",
-    shownWhen: blockingDomainsEnabled,
-    items: [
-      "Surfaces: On a server that sets `BLOCKING_DOMAINS=on`, new free `GET /api/blocking-domains` lists the domains whose sites refused its page-reading tools (an HTTP 401 or 403, a bot check, or robots.txt) for several separate callers (its `minCallers`, three by default), each with the reason and the first and last day seen, and drops a domain after 30 days with no new block. Only the registrable domain is kept, never a page's path or query or anything about who asked.",
     ],
   },
   {

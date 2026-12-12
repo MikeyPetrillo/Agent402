@@ -371,5 +371,30 @@ ok(CHANGELOG_ENTRIES.some((e) => !e.shownWhen) && changelogPage("https://example
   ok(!off.includes("AWS_MARKETPLACE_LISTING_URL") && !off.includes("link to the AWS Marketplace listing"), "listing not named (gate off in this process): /changelog and /changelog.xml do not offer the listing");
   ok(readFileSync(new URL("../CHANGELOG.md", import.meta.url), "utf8").includes("`AWS_MARKETPLACE_LISTING_URL`"), "the CHANGELOG.md item names AWS_MARKETPLACE_LISTING_URL");
 }
+// The Solana relay (src/solana-rpc-relay.js) is served while the keyed Solana
+// RPC is set and SOLANA_RPC_RELAY is not off: every entry that names the
+// route reads that setting, neither surface names it while it is off (no key,
+// or the key with SOLANA_RPC_RELAY=off), both do while it is on, and the
+// CHANGELOG.md items that name it sit under a heading scoped to that server.
+{
+  const { solanaRelayShown } = await import("../src/changelog.js");
+  const { SOLANA_RPC_RELAY_PATH } = await import("../src/solana-rpc-relay.js");
+  const entries = CHANGELOG_ENTRIES.filter((e) => e.items.some((i) => i.includes(SOLANA_RPC_RELAY_PATH)));
+  ok(entries.length > 0 && entries.every((e) => e.shownWhen === solanaRelayShown), `every entry that names ${SOLANA_RPC_RELAY_PATH} is shown only while the relay is on (${entries.length})`);
+  const prior = { ALCHEMY_API_KEY: process.env.ALCHEMY_API_KEY, SOLANA_RPC_RELAY: process.env.SOLANA_RPC_RELAY };
+  const both = () => `${changelogPage("https://example.test")}\n${changelogRss("https://example.test")}`;
+  delete process.env.ALCHEMY_API_KEY; delete process.env.SOLANA_RPC_RELAY;
+  ok(!solanaRelayShown() && !both().includes(SOLANA_RPC_RELAY_PATH), `no keyed Solana RPC: /changelog and /changelog.xml do not name ${SOLANA_RPC_RELAY_PATH}`);
+  process.env.ALCHEMY_API_KEY = "test-key";
+  for (const v of ["off", "OFF", " off "]) {
+    process.env.SOLANA_RPC_RELAY = v;
+    ok(!solanaRelayShown() && !both().includes(SOLANA_RPC_RELAY_PATH), `keyed RPC with SOLANA_RPC_RELAY=${JSON.stringify(v)}: neither surface names ${SOLANA_RPC_RELAY_PATH}`);
+  }
+  delete process.env.SOLANA_RPC_RELAY;
+  ok(solanaRelayShown() && changelogPage("https://example.test").includes(SOLANA_RPC_RELAY_PATH) && changelogRss("https://example.test").includes(SOLANA_RPC_RELAY_PATH), `keyed RPC, relay on: /changelog and /changelog.xml name ${SOLANA_RPC_RELAY_PATH}`);
+  for (const [k, v] of Object.entries(prior)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  const groups = readChangelogMd().split(/\n(?=### )/).filter((g) => g.includes(SOLANA_RPC_RELAY_PATH));
+  ok(groups.length > 0 && groups.every((g) => /^### \d{4}-\d{2}-\d{2} \([^)\n]*; on a server whose keyed Solana RPC is set\)/.test(g)), `every CHANGELOG.md group that names ${SOLANA_RPC_RELAY_PATH} is scoped to a server whose keyed Solana RPC is set (${groups.length})`);
+}
 console.log(`\ntest-changelog-switched: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
