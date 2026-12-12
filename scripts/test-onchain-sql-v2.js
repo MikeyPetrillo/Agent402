@@ -11,7 +11,8 @@
 //   - a column the service types as text (value, hashes) left as text, also
 //     when every character is a digit;
 //   - no column types for the rows: nothing read, columnTypesRead false;
-//   - the v1 routes' answers to the same replies unchanged, field for field;
+//   - the v1 routes: integer columns read the same way (their pinned
+//     example shows a count as a number), with none of v2's extra fields;
 //   - the catalog entries (prices equal to v1, wallet-only, metered,
 //     repeat-use, the unread share under their own slug).
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
@@ -88,19 +89,23 @@ ok(a2.columnTypesRead === true && a2.complete === true && a2.rowCount === 1 && a
 
 reply = () => J(200, SERVICE);
 const a1 = await v1(SQL);
-ok(JSON.stringify(a1) === JSON.stringify({ rows: SERVICE.result, rowCount: 1, maxRows: 1000, returned: 1, matched: 1, complete: true, truncated: false }), `control: onchain-sql answers the same reply exactly as before (${JSON.stringify(a1).slice(0, 120)})`);
+const V1_ROWS = [{ txs: 123456, big: SERVICE.result[0].big, value: "42" }];
+ok(JSON.stringify(a1) === JSON.stringify({ rows: V1_ROWS, rowCount: 1, maxRows: 1000, returned: 1, matched: 1, complete: true, truncated: false }), `onchain-sql: a count is a number as its pinned example shows, a 128-bit value and a text column stay text, and no field is added (${JSON.stringify(a1).slice(0, 160)})`);
 
 reply = () => J(200, SERVICE);
 const b2 = await lean2(SQL);
 ok(b2.rows[0].txs === 123456 && b2.maxRows === SQL_LEAN_MAX_ROWS && JSON.stringify(b2.integersAsText) === '["big"]' && b2.rows[0].value === "42", "onchain-sql-lean-v2: the same reading at the lean cap");
 reply = () => J(200, SERVICE);
 const b1 = await lean1(SQL);
-ok(JSON.stringify(b1) === JSON.stringify({ rows: SERVICE.result, rowCount: 1, maxRows: SQL_LEAN_MAX_ROWS, returned: 1, matched: 1, complete: true, truncated: false }), "control: onchain-sql-lean answers the same reply exactly as before");
+ok(JSON.stringify(b1) === JSON.stringify({ rows: V1_ROWS, rowCount: 1, maxRows: SQL_LEAN_MAX_ROWS, returned: 1, matched: 1, complete: true, truncated: false }), "onchain-sql-lean: the same reading, no field added");
 
 // A reply with no schema (an older answer form): served, nothing read.
 reply = () => J(200, { result: [{ txs: "9" }] });
 const c2 = await v2(SQL);
 ok(c2.rows[0].txs === "9" && c2.columnTypesRead === false, "onchain-sql-v2: a reply with no column types is served as sent, marked columnTypesRead false");
+reply = () => J(200, { result: [{ txs: "9" }] });
+const c1 = await v1(SQL);
+ok(c1.rows[0].txs === "9" && !("columnTypesRead" in c1), "onchain-sql: a reply with no column types is served as sent, no field added");
 
 // A solana.instructions range read a day at a time: every day's rows are
 // read by the column types that came with them.
@@ -114,7 +119,7 @@ const WALK = { sql: "SELECT block_time, stack_height, tx_id FROM solana.instruct
 const w2 = await v2(WALK);
 ok(w2.windowed?.by === "day" && w2.rows.length >= 2 && w2.rows.every((r) => r.stack_height === 2 && r.tx_id === "111"), `onchain-sql-v2: a day walk's rows read integers as numbers and leave text (${w2.rows.length} rows, ${JSON.stringify(w2.rows[0])})`);
 const w1 = await v1(WALK);
-ok(w1.windowed?.by === "day" && w1.rows.every((r) => r.stack_height === "2") && !("integerColumns" in w1), "control: onchain-sql's day walk answers as before");
+ok(w1.windowed?.by === "day" && w1.rows.every((r) => r.stack_height === 2 && r.tx_id === "111") && !("integerColumns" in w1), "onchain-sql: a day walk's rows read integers as numbers, leave text and add no field");
 globalThis.fetch = async () => reply();
 
 // The lean v2 refusal points at the v2 routes; v1's still at v1's.

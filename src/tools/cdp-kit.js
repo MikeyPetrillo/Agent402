@@ -1664,8 +1664,10 @@ function sqlLeanRun(names = LEAN_V1) {
 // past that stays its exact text, and the column is named in integersAsText.
 // A column the service types as text (value, hashes, addresses) is never
 // read, whatever its digits. With no column types for the rows, nothing is
-// read and columnTypesRead is false. The v1 routes keep their answers as
-// they are (src/repeat-use-tools.js: a shape never changes in place).
+// read and columnTypesRead is false. The v1 routes read integer columns the
+// same way and add no field: their published example, pinned in
+// scripts/repeat-use-shapes.json (a shape never changes in place), shows a
+// count as a number, and the service's text form had broken it.
 const SQL_INTEGER_TYPE = /^u?int(?:8|16|32|64|128|256)$/i;
 const SQL_INTEGER_TEXT = /^-?\d{1,80}$/;
 /** A ClickHouse type with Nullable(...) and LowCardinality(...) taken off. */
@@ -1697,10 +1699,10 @@ function sqlIntegerColumns(rows, schemas) {
 /** An onchain-sql answer with its integer columns read as numbers, and the
  *  fields that say what was read (integerColumns, integersAsText,
  *  columnTypesRead). Every other field is kept as it is. */
-export function numberedSqlAnswer(answer, schemas) {
+export function numberedSqlAnswer(answer, schemas, { fields = true } = {}) {
   if (!answer || typeof answer !== "object" || !Array.isArray(answer.rows)) return answer;
   const ints = sqlIntegerColumns(answer.rows, schemas);
-  if (ints === null) return { ...answer, integerColumns: [], integersAsText: [], columnTypesRead: false };
+  if (ints === null) return fields ? { ...answer, integerColumns: [], integersAsText: [], columnTypesRead: false } : answer;
   const asText = new Set();
   const rows = ints.length ? answer.rows.map((r) => {
     if (!r || typeof r !== "object" || Array.isArray(r)) return r;
@@ -1714,12 +1716,16 @@ export function numberedSqlAnswer(answer, schemas) {
     }
     return out;
   }) : answer.rows;
+  if (!fields) return { ...answer, rows };
   return { ...answer, rows, integerColumns: ints, integersAsText: ints.filter((c) => asText.has(c)), columnTypesRead: true };
 }
-/** A SQL run whose answer reads integer columns as numbers. */
-function numberedSqlRun(run) {
-  return async (input, call) => numberedSqlAnswer(await run(input, call), call.queries?.schemas);
+/** A SQL run whose answer reads integer columns as numbers; `fields: false`
+ *  (the v1 routes) adds none of the fields that say what was read. */
+function numberedSqlRun(run, opts) {
+  return async (input, call) => numberedSqlAnswer(await run(input, call), call.queries?.schemas, opts);
 }
+// The v1 routes: integer columns as numbers, the answer's fields as published.
+const V1_NUMBERS = Object.freeze({ fields: false });
 
 export const CDP_TOOLS = [
   {
@@ -1935,7 +1941,7 @@ export const CDP_TOOLS = [
         example: { rows: [{ txs: 123456 }], rowCount: 1, maxRows: 1000, returned: 1, matched: 1, complete: true, truncated: false },
       },
     },
-    handler: countedSqlCall(sqlRun(SQL_ROUTE)),
+    handler: countedSqlCall(numberedSqlRun(sqlRun(SQL_ROUTE), V1_NUMBERS)),
   },
   {
     route: "POST /api/onchain-sql-lean",
@@ -1960,7 +1966,7 @@ export const CDP_TOOLS = [
         example: { rows: [{ txs: 123456 }], rowCount: 1, maxRows: SQL_LEAN_MAX_ROWS, returned: 1, matched: 1, complete: true, truncated: false },
       },
     },
-    handler: countedSqlCall(sqlLeanRun(), { histogram: false }),
+    handler: countedSqlCall(numberedSqlRun(sqlLeanRun(), V1_NUMBERS), { histogram: false }),
   },
   {
     route: "POST /api/onchain-sql-v2",

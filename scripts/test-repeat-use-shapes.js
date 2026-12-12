@@ -104,7 +104,9 @@ for (const slug of Object.keys(tools)) ok(REPEAT_USE_SLUGS.includes(slug), `${sl
         default: return J(422, "bad type");
       }
     }
-    if (u.includes("/platform/v2/data/query/run")) return J(200, { result: [{ txs: 123456 }], schema: { columns: [{ name: "txs", type: "UInt64" }] } });
+    // The query service's own form: a 64-bit count as JSON text, typed in
+    // schema.columns (a number here hid the text form that broke the v1 pins).
+    if (u.includes("/platform/v2/data/query/run")) return J(200, { result: [{ txs: "123456" }], schema: { columns: [{ name: "txs", type: "UInt64" }] } });
     throw new Error(`unexpected egress in test: ${u}`);
   };
   const cdp = await import("../src/tools/cdp-kit.js");
