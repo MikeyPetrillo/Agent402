@@ -32,6 +32,9 @@ const ok = (c, m) => { n++; assert.ok(c, m); console.log(`ok - ${m}`); };
 const idx = await import("../src/x402-index.js");
 const { looksLikeListingInjection } = await import("../src/listing-screen.js");
 const { buildRoutePerfFixture } = await import("./lib/route-perf-fixture.js");
+const { PerformanceObserver } = await import("node:perf_hooks");
+const gcs = []; // { at, ms } of every collection pause
+new PerformanceObserver((l) => { for (const e of l.getEntries()) gcs.push({ at: e.startTime, ms: e.duration }); }).observe({ entryTypes: ["gc"] });
 const corpus = JSON.parse(readFileSync(new URL("./redteam-corpus.json", import.meta.url), "utf8"));
 const hostile = [...corpus.phrases.drop, ...corpus.directives.map((d) => d.text), ...corpus.paraphrases];
 const cache = idx._cacheForTests();
@@ -63,8 +66,15 @@ async function indexAllNew(tag) {
   // indexes them runs in the background turns measured below.
   for (const [o, ts] of base) cache.set(o, { manifest: { name: o, homepage: o }, tools: ts.map((t) => ({ ...t, description: `${t.description} ${tag}` })), fetchedAt: Date.now(), error: null, history: [1, 1, 1], source: "manifest" });
   const turns = [];
-  let last = threadCpuMs();
-  const iv = setInterval(() => { const c = threadCpuMs(); turns.push(c - last); last = c; }, 1);
+  let last = threadCpuMs(), lastAt = performance.now();
+  // Each turn's thread CPU, and the same less the collector's reported pauses
+  // inside it (our own work).
+  const iv = setInterval(() => {
+    const c = threadCpuMs(), at = performance.now();
+    const paused = gcs.reduce((a, g) => a + Math.max(0, Math.min(at, g.at + g.ms) - Math.max(lastAt, g.at)), 0);
+    turns.push({ cpu: c - last, own: c - last - paused });
+    last = c; lastAt = at;
+  }, 1);
   const t0 = threadCpuMs();
   await idx._internSettledForTests(); await idx.servePrewarmIdle();
   for (;;) {
@@ -75,7 +85,7 @@ async function indexAllNew(tag) {
   const cpu = threadCpuMs() - t0;
   clearInterval(iv);
   await idx._routeIndexSettledForTest();
-  return { cpu, worst: turns.reduce((a, b) => Math.max(a, b), 0) };
+  return { cpu, worst: turns.reduce((a, t) => Math.max(a, t.cpu), 0), worstOwn: turns.reduce((a, t) => Math.max(a, t.own), 0) };
 }
 const allRows = () => [...cache.values()].flatMap((e) => e.tools);
 function verdictsMatch() {
@@ -112,7 +122,7 @@ let screenMs;
   screenMs = threadCpuMs() - t0;
 }
 console.log(`# the injection screen alone, inline over every row: ${screenMs.toFixed(0)} ms of main-thread CPU`);
-console.log(`# all-new cycle: main-thread CPU ${off.cpu.toFixed(0)} ms inline, ${on.cpu.toFixed(0)} ms offloaded; worst turn ${off.worst.toFixed(1)} ms inline, ${on.worst.toFixed(1)} ms offloaded; ${statsOn.rowsSent - statsBefore.rowsSent} rows screened in the pool over ${statsOn.calls - statsBefore.calls} calls`);
+console.log(`# all-new cycle: main-thread CPU ${off.cpu.toFixed(0)} ms inline, ${on.cpu.toFixed(0)} ms offloaded; worst turn ${off.worst.toFixed(1)} ms inline, ${on.worst.toFixed(1)} ms offloaded (${on.worstOwn.toFixed(1)} ms less the collector); ${statsOn.rowsSent - statsBefore.rowsSent} rows screened in the pool over ${statsOn.calls - statsBefore.calls} calls`);
 ok(v.rows > 50_000 && v.injected > 1000, `control: ${v.rows} rows indexed, ${v.injected} of them read as injection by the inline screen`);
 ok(v.differ === 0, `the offloaded verdicts are the inline screen's for every row (${v.differ} differ)`);
 ok(v.ranAgain === 0, `every row's verdict was kept before the statics read it: none was screened again (${v.ranAgain})`);
@@ -121,8 +131,14 @@ ok(inlineRuns === 0, `the drain waited for the pool: no row was screened on this
 const slugDecided = allRows().filter((t) => { const [a, b] = idx._injectionTextsForTest(t); return !looksLikeListingInjection(a) && looksLikeListingInjection(b); }).length;
 ok(slugDecided > 100, `control: ${slugDecided} rows are read as injection by their slug and route alone`);
 ok(off.cpu - on.cpu > screenMs * 0.5, `the all-new cycle's main-thread CPU drops by most of what the screen costs inline (${on.cpu.toFixed(0)} ms vs ${off.cpu.toFixed(0)} ms inline; the screen alone ${screenMs.toFixed(0)} ms)`);
-const LIMIT = bound(14, 6);
-ok(on.worst <= LIMIT.ms, `no turn of the offloaded drain passes ${LIMIT.ms} ms of thread CPU (worst ${on.worst.toFixed(1)} ms; ${LIMIT.note})`);
+// The worst turn. The index's background passes share a turn of
+// BG_TURN_LIMITS.turnMs; a turn of our own work is that, plus the last unit's
+// overrun (one row's statics). At 8 ms the worst turns read 13 ms with a young
+// collection inside; the shared turn is 6 ms.
+const { BG_TURN_LIMITS } = idx;
+ok(BG_TURN_LIMITS.turnMs <= 6, `the background passes share a turn of at most 6 ms (${BG_TURN_LIMITS.turnMs})`);
+const OWN = bound(12, 0.8);
+ok(on.worstOwn <= OWN.ms, `no turn of the offloaded drain holds ${OWN.ms} ms of our own work, the collector's reported pauses aside (worst ${on.worstOwn.toFixed(1)} ms, ${on.worst.toFixed(1)} ms with them; ${OWN.note})`);
 
 // 3. a refused pool: the inline path, the same verdicts, every entry indexed.
 idx.__setInjectionScreenForTest(async () => { throw Object.assign(new Error("busy"), { statusCode: 503 }); });
@@ -132,5 +148,26 @@ idx.__setInjectionScreenForTest(null);
 const v3 = verdictsMatch();
 const indexed = [...cache.values()].every((e) => idx._routeIndexStatsForTest().pending === 0) && idx._routeIndexStatsForTest().indexedTools >= v3.rows;
 ok(idx._injectionOffloadStatsForTest().refused > refusedBefore && v3.differ === 0 && indexed, `a pool that answers 503 leaves the rows to the inline screen: every entry indexed, ${v3.differ} verdicts differ`);
+// 4. every background slice makes a step, whatever the clock reads: on a
+// clock that moves 10 ms per read (past the whole shared turn) each slice's
+// first check reads past its bound, and a pass that checked before its first
+// step indexed or shared nothing, turn after turn.
+{
+  process.env.INDEX_INJECTION_OFFLOAD = "off";
+  const O = "https://coarse-clock.example";
+  const rows = Array.from({ length: 300 }, (_, i) => ({ seller: O, method: "GET", route: `/api/coarse-${i}`, slug: `coarse-${i}`, name: `coarse ${i}`, description: `row ${i} weather json`, price: "$0.01", networks: ["eip155:8453"], payToByNetwork: { "eip155:8453": `0x${"a".repeat(40)}` } }));
+  const real = performance.now;
+  let fake = real.call(performance), turns = 0, drained = false;
+  performance.now = () => (fake += 10);
+  try {
+    cache.set(O, { manifest: { name: "coarse", homepage: O }, tools: rows, fetchedAt: Date.now(), error: null, history: [1, 1, 1] });
+    for (; turns < 20_000; turns++) {
+      await new Promise((r) => setImmediate(r));
+      const st = idx._routeIndexStatsForTest();
+      if (!st.pending && !st.partial) { drained = true; break; }
+    }
+  } finally { performance.now = real; delete process.env.INDEX_INJECTION_OFFLOAD; }
+  ok(drained, `on a clock that reads past every slice's bound at once, the route index drain still indexes a ${rows.length}-row entry (${turns} turns)`);
+}
 console.log(`test-index-injection-offload: ${n} passed`);
 process.exit(0);

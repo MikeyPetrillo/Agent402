@@ -952,6 +952,7 @@ const INTERN_MAX_CHARS = 256;
 // INDEX_ROW_INTERN=off stores rows as parsed (no text sharing).
 const INTERN_ROW_TEXTS = String(process.env.INDEX_ROW_INTERN || "").trim().toLowerCase() !== "off";
 const INTERN_DEPTH = 3;
+const INTERN_STEP_ROWS = 8;
 function internRowTexts(x, pool, depth) {
   if (Array.isArray(x)) {
     if (Object.isFrozen(x)) return;
@@ -984,7 +985,11 @@ function internRowTexts(x, pool, depth) {
 // and no pass waits behind another for good. A slice that starts outside the
 // check phase (a timer) opens a turn that the same iteration's check phase
 // closes.
-const BG_TURN_MS = 8;
+// 6 ms, not 8: a turn is the shared slice, the last unit's overrun (one
+// row's statics, up to 2 ms) and whatever young collection lands in it (3 to
+// 4 ms on the fixture), and at 8 ms the worst turns of an all-new cycle's
+// drain read 13 ms (scripts/test-index-injection-offload.js).
+const BG_TURN_MS = 6;
 const BG_MIN_SLICE_MS = 1;
 let bgTurnUntil = 0, bgTurnOpen = false;
 const closeBgTurn = () => { bgTurnOpen = false; };
@@ -1004,10 +1009,14 @@ const internQueue = []; // { origin, tools, i, pool }
 let internPumping = false, internIdle = null;
 function internPump() {
   const until = bgSliceUntil();
-  while (internQueue.length && performance.now() < until) {
+  // At least one step per slice (as the route index drain): a slice left only
+  // its floor could read past it at its first check and share nothing.
+  for (let first = true; internQueue.length && (first || performance.now() < until); first = false) {
     const job = internQueue[0];
     if (cache.get(job.origin)?.tools !== job.tools) { internQueue.shift(); continue; }
-    const end = Math.min(job.tools.length, job.i + 64);
+    // A clock read every INTERN_STEP_ROWS rows: 64 rows of nested payment
+    // objects ran a slice 2 to 4 ms past its turn's bound.
+    const end = Math.min(job.tools.length, job.i + INTERN_STEP_ROWS);
     for (; job.i < end; job.i++) {
       const t = job.tools[job.i];
       if (t && typeof t === "object") { try { internRowTexts(t, job.pool, 1); } catch { /* a field that cannot be read: left as is */ } }
@@ -13735,8 +13744,12 @@ function newDecorationFold(v) {
 // True once every row is folded, false when `until` passed first.
 function foldDecorationContext(f, until = Infinity) {
   const n = f.tools.length + f.bazaar.length;
+  // The clock is read only after a row of this call: a call that starts on a
+  // row number the check falls on, with its bound already passed, read it
+  // before folding anything and made no progress on any later call.
+  const from = f.j;
   for (; f.j < n; f.j++) {
-    if ((f.j & 15) === 0 && until !== Infinity && f.j > 0 && performance.now() >= until) return false;
+    if ((f.j & 15) === 0 && until !== Infinity && f.j > from && performance.now() >= until) return false;
     const t = f.j < f.tools.length ? f.tools[f.j] : f.bazaar[f.j - f.tools.length];
     const nets = t.networks || [];
     if (Array.isArray(nets)) { for (const net of nets) if (servableNetwork(net)) f.nets.add(net); } else if (servableNetwork(nets)) f.nets.add(nets); // flatMap's one level
@@ -13982,8 +13995,9 @@ function decorateRemoteToolsStep(v, until = Infinity, origin = null) {
       }
     }
     const tools = v.tools || [];
+    const from = p.i; // as the fold: the clock is read only after a row of this call
     for (; p.i < tools.length; p.i++) {
-      if ((p.i & 15) === 0 && until !== Infinity && p.i > 0 && performance.now() >= until) return null;
+      if ((p.i & 15) === 0 && until !== Infinity && p.i > from && performance.now() >= until) return null;
       const t = tools[p.i];
       // paid:false = the seller's own doc says this operation is free.
       // It lists on the marketplace, but it is never a BUY candidate:
@@ -14100,11 +14114,19 @@ async function prescreenEntryInjection(v) {
   injectionOffloadStats.entries++;
   if (!keys.length) return;
   injectionOffloadStats.calls++;
+  // The texts are copied into the message in the turn that sends it: a turn of
+  // its own, not the tail of the slice that built them.
+  await new Promise((r) => setImmediate(r));
   let found;
   try { found = await injectionScreen("looksLikeListingInjection", texts); }
   catch { injectionOffloadStats.refused++; return; } // inline in the slices, as before
   injectionOffloadStats.rowsSent += keys.length;
-  for (let k = 0; k < keys.length; k++) if (injectionVerdicts.seed(keys[k], found[2 * k] || found[2 * k + 1])) injectionOffloadStats.seeded++;
+  // Kept a slice at a time too: a batch is up to INJECTION_BATCH_ROWS digests.
+  until = bgSliceUntil();
+  for (let k = 0; k < keys.length; k++) {
+    if ((k & 63) === 0 && k && performance.now() >= until) { await new Promise((r) => setImmediate(r)); until = bgSliceUntil(); }
+    if (injectionVerdicts.seed(keys[k], found[2 * k] || found[2 * k + 1])) injectionOffloadStats.seeded++;
+  }
 }
 // The excluded-category verdict (routeExcludedCategory, src/route-category.js)
 // kept the same way, by a digest of every field that function reads, each
@@ -14647,7 +14669,10 @@ const drainSlice = contained("route-index-drain", () => {
   const until = bgSliceUntil();
   let clean = false, waiting = false;
   try {
-    while (performance.now() < until) {
+    // At least one step per slice, whatever the clock read: a slice that a
+    // turn's earlier slices left only its floor (BG_MIN_SLICE_MS) read past it
+    // at its first check on a coarse clock and indexed nothing, turn after turn.
+    for (let first = true; first || performance.now() < until; first = false) {
       if (!routeIdx.partial) {
         const first = routeIdx.pending.entries().next().value;
         if (!first) break;
@@ -14855,7 +14880,9 @@ function routeIndexStartShadow() {
           const id = c.list.ids[c.j], t = c.list.table[id];
           if (drop.has(t[TOOL_HOME]?.v)) { if (!c.out) { c.out = compactKeep(c.list.length); c.out.set(c.list.ids.subarray(0, c.j)); c.n = c.j; } shadow.freed.add(id); }
           else if (c.out) { if (c.n === c.out.length) c.out = compactKeep(c.list.length, c.out, c.n); c.out[c.n++] = id; }
-          if ((++checks & 4095) === 0 && performance.now() >= until) { c.j++; break; }
+          // A clock read every 512 ids: at 4,096 a long list's slice ran
+          // several milliseconds past the turn's bound.
+          if ((++checks & 511) === 0 && performance.now() >= until) { c.j++; break; }
         }
         if (c.j < c.list.length) break; // out of time inside this list
         // The kept ids, written exactly to their count.
@@ -14868,6 +14895,9 @@ function routeIndexStartShadow() {
       if (!clean && routeIdx.shadow === shadow) routeIdx.shadow = null;
     }
     if (shadow.cur || shadow.i < shadow.tokens.length) { setImmediate(step); return; }
+    // The finish runs in a turn of its own: after the last list's slice it
+    // added the freed ids and the removed entries' counts to that turn.
+    if (!shadow.finishing) { shadow.finishing = true; setImmediate(step); return; }
     // The finish: the removed entries leave the counts. A throw here abandons
     // the pass and clears routeIdx.shadow, which gates every later pass: left
     // set, no compaction would ever start again. contained() counts it.
