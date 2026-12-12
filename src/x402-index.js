@@ -9784,32 +9784,39 @@ const serviceKeyCarry = new Map(); // origin -> { digest, key }
 let serviceKeysCarried = 0, serviceKeysBuilt = 0;
 /** Test hook: keys carried by digest and keys built. */
 export function _serviceKeyCarryStatsForTest() { return { carried: serviceKeysCarried, built: serviceKeysBuilt, origins: serviceKeyCarry.size }; }
-const carryText = (x) => (typeof x === "string" ? `s${x.length}:${x}` : typeof x === "number" || typeof x === "boolean" ? `${typeof x}:${String(x)}` : x === null ? "n" : x === undefined ? "u" : null);
+// Each value written to the digest as its kind, its length and its text, a
+// piece per update (no text is built per row): false when the value is of a
+// kind the digest does not write.
+function carryUpdate(h, x) {
+  if (typeof x === "string") { h.update("s"); h.update(String(x.length)); h.update(":"); h.update(x); return true; }
+  if (typeof x === "number") { h.update("d"); h.update(String(x)); return true; }
+  if (typeof x === "boolean") { h.update(x ? "T" : "F"); return true; }
+  if (x === null) { h.update("n"); return true; }
+  if (x === undefined) { h.update("u"); return true; }
+  return false;
+}
 function* serviceKeyDigestSteps(tools) {
   if (!Array.isArray(tools)) return null;
   const h = createHash("sha256");
   for (let i = 0; i < tools.length; i++) {
     const t = tools[i];
     if (!t || typeof t !== "object") return null;
-    let row = "";
     const m = t.payToByNetwork;
     if (m) {
       if (typeof m !== "object") return null;
       for (const net in m) {
         if (!Object.hasOwn(m, net)) continue;
-        const a = carryText(m[net]);
-        if (a === null) return null;
-        row += `p${net.length}:${net}=${a}|`;
+        h.update("p"); carryUpdate(h, net);
+        if (!carryUpdate(h, m[net])) return null;
       }
     }
-    const cm = carryText(t.method), cr = carryText(t.route), cs = carryText(t.slug), cp = carryText(t.price);
-    if (cm === null || cr === null || cs === null || cp === null) return null;
-    row += `${cm}|${cr}|${cs}|${cp}|`;
-    row += t.paid === false ? "free|" : "paid|";
+    h.update("|");
+    if (!carryUpdate(h, t.method) || !carryUpdate(h, t.route) || !carryUpdate(h, t.slug) || !carryUpdate(h, t.price)) return null;
+    h.update(t.paid === false ? "F|" : "P|");
     const nets = t.networks;
-    if (Array.isArray(nets)) { row += `a${nets.length}|`; for (let j = 0; j < nets.length; j++) { const c = carryText(nets[j]); if (c === null) return null; row += `${c}|`; } }
+    if (Array.isArray(nets)) { h.update("a"); h.update(String(nets.length)); for (let j = 0; j < nets.length; j++) if (!carryUpdate(h, nets[j])) return null; }
     else if (nets !== null && nets !== undefined) return null;
-    h.update(row); h.update("\n");
+    h.update("\n");
     if (i % SERVICE_KEY_STEP === SERVICE_KEY_STEP - 1) { serviceKeySteps++; yield; }
   }
   return h.digest("base64");
