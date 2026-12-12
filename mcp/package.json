@@ -53,7 +53,8 @@
     "link-pay.js",
     "x402-schemes.js",
     "solana-rpc.js",
-    "mpp-session-pay.js"
+    "mpp-session-pay.js",
+    "held-payments.js"
   ],
   "engines": {
     "node": ">=22"

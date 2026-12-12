@@ -162,6 +162,7 @@ const ADDRESS_SHAPE = (caip, a) => (caip.startsWith("eip155:") ? /^0x[0-9a-fA-F]
  *   kept here against generalAllowance
  * @param {(usd: number) => void} [d.onSpent]
  * @param {(usd: number, untilMs: number|null) => void} [d.onHeld]
+ * @param {(usd: number, untilMs: number|null) => (() => void)} [d.onSent] a payment about to be sent: kept until the returned function runs
  * @param {(host: string) => Promise<string[]>} [d.resolve]
  * @param {(challenge: object, o: { recipient: string, amount: string }) => Promise<string>} [d.tempoCredential]
  *                                         mints a Tempo pull credential from the local EVM key (./mpp-pay.js)
@@ -489,6 +490,11 @@ export function createPayAny(d) {
       return refused("not-signed", `Nothing was signed: ${String(e?.message || e).replace(/^Payment creation aborted: /, "").slice(0, 200)}.`, quoteView);
     }
 
+    // From here the payment is outstanding: kept on disk until its outcome is
+    // booked below, so a restart in between holds it again (d.onSent).
+    const sentExp = chosen.kind === "tempo" ? now() + TEMPO_HOLD_MS : (() => { const e = signedExpirySeconds(signed.payload); return e ? e * 1000 : null; })();
+    let sentRow = null;
+    try { sentRow = d.onSent?.(chosen.usd, sentExp) || null; } catch { sentRow = null; }
     let res, answer = null;
     try { res = await send(url, req, signed.headers); answer = await readBody(res); } catch { res = null; }
     let settled = false, transaction = null, settledUsd = null;
@@ -515,8 +521,8 @@ export function createPayAny(d) {
     // A payment sent with no confirmed outcome may still settle: it counts as spent here.
     d.caps.finish(hold, { spent: true, usd: paidUsd });
     if (settled) d.onSpent?.(paidUsd);
-    else if (chosen.kind === "tempo") d.onHeld?.(chosen.usd, now() + TEMPO_HOLD_MS);
-    else { const exp = signedExpirySeconds(signed.payload); d.onHeld?.(chosen.usd, exp ? exp * 1000 : null); }
+    else d.onHeld?.(chosen.usd, chosen.kind === "tempo" ? now() + TEMPO_HOLD_MS : sentExp);
+    try { sentRow?.(); } catch { /* the row expires on its own */ }
     const receipt = appendReceipt(d.dir, {
       host, path: loggedPath(url), payTo: chosen.payTo, network: chosen.caip, amount: chosen.amount, usd: paidUsd,
       transaction, status: res ? res.status : null,

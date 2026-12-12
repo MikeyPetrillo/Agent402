@@ -69,6 +69,8 @@ import { normalizeEvmKey, evmKeyOrNull, walletKeyError } from "./wallet-key.js";
 import { configDir } from "./config-dir.js";
 import { ledgerFromEnv } from "./spend-ledger.js";
 import { outsideCapsFromEnv } from "./outside-caps.js";
+import { createHeldPayments } from "./held-payments.js";
+import { join as joinPath } from "node:path";
 import { solanaRpcUrlOf, registerSolanaExact } from "./solana-rpc.js";
 import { createPayAny, payFetchDescription } from "./pay-any.js";
 import { createLinkPayer, linkPayEnabled } from "./link-pay.js";
@@ -380,7 +382,13 @@ const HOLD_SLACK_MS = 10 * 60 * 1000;
 const OWN_HOST_BLIND_HOLD_MS = 15 * 60 * 1000;
 const DEFAULT_ORIGIN = new URL(DEFAULT_URL).origin;
 const holds = []; // [{ usd, until }], until Infinity = the rest of the session
-const holdPayment = (usd, until = Infinity) => { holds.push({ usd, until }); };
+// Each hold, and each payment sent and still waiting for its answer, is also
+// kept in the spend file (./held-payments.js), so a restart before its
+// authorization expires holds it again: the rows a stopped server left are
+// taken over here at start.
+const HELD = createHeldPayments({ file: joinPath(KEY_DIR, "spend.json"), warn: (m) => console.error(`[agent402-mcp] ${m}`) });
+const holdPayment = (usd, until = Infinity) => { holds.push({ usd, until }); HELD.add(usd, until); };
+for (const h of HELD.adopt()) holds.push({ usd: h.usd, until: h.until });
 const heldNow = () => { const now = Date.now(); let t = 0; for (const h of holds) if (h.until > now) t += h.usd; return t; };
 /** When a sent payload can no longer settle plus the clock slack: an EIP-3009
  *  validBefore or a Permit2 deadline, in seconds, never later than
@@ -405,7 +413,7 @@ if (AGENT_KEY) import("viem/accounts").then(({ privateKeyToAccount }) => { try {
 /** What other servers on this computer hold in open session channels (their
  *  own host's included): held against the daily and monthly caps, which they
  *  share through the ledger file; the session budget is this process's own. */
-const otherServersHeldUsd = () => { let t = 0; try { for (const h of otherServersHeld({ dir: KEY_DIR, includeOwn: true, payer: () => SESSION_PAYER })) t += h.usd; } catch { t = 0; } return t; };
+const otherServersHeldUsd = () => { let t = 0; try { for (const h of otherServersHeld({ dir: KEY_DIR, includeOwn: true, payer: () => SESSION_PAYER })) t += h.usd; t += HELD.othersUsd(); } catch { t = 0; } return t; };
 /** The most the payment being signed may ask for: the per-call cap and what is
  *  left of the session budget after every other call in flight. */
 function signAllowance() {
@@ -490,6 +498,10 @@ const PAY_ANY = createPayAny({
   } : null,
   onSpent: (usd) => addSpent(usd),
   onHeld: (usd, untilMs) => holdPayment(usd, untilMs ? untilMs + HOLD_SLACK_MS : Infinity),
+  // A pay.fetch payment about to leave this process is kept in the spend file
+  // until its outcome is booked (onSpent or onHeld), so a restart in between
+  // holds it again; the returned function removes it.
+  onSent: (usd, untilMs) => { const id = HELD.add(usd, untilMs ? untilMs + HOLD_SLACK_MS : Infinity); return () => HELD.remove(id); },
 });
 
 const DEFAULT_CURATED = [
@@ -580,7 +592,7 @@ function getPayFetch() {
     // for a payload about to be sent: from here the payment is outstanding.
     // The payload is kept, so a payment the seller took before a run that
     // failed can be sent once more as it was (never signed again).
-    client.onAfterPaymentCreation(async ({ paymentPayload } = {}) => { const e = signCtx.getStore(); if (e && e.signed) { e.sent = true; e.until = signedValidUntilMs(paymentPayload); e.payload = paymentPayload || null; } });
+    client.onAfterPaymentCreation(async ({ paymentPayload } = {}) => { const e = signCtx.getStore(); if (e && e.signed) { e.sent = true; e.until = signedValidUntilMs(paymentPayload); e.payload = paymentPayload || null; if (!e.heldRow) e.heldRow = HELD.add(e.usd, e.until ?? Infinity); } });
     if (AGENT_KEY) {
       const { registerExactEvmScheme } = await import("@x402/evm/exact/client");
       const { privateKeyToAccount } = await import("viem/accounts");
@@ -1021,7 +1033,7 @@ async function sendCall(tool, args = {}, { onProgress = null } = {}) {
     // this process an answer that never arrived (a dropped connection, a
     // timeout, a redirect) or a 5xx that does not say charged: false may
     // stand for a debit already made, so its amount is held.
-    const heldText = ` The request carried this credits key and its outcome is unknown, so $${price} stays held against AGENT402_BUDGET for this session.`;
+    const heldText = ` The request carried this credits key and its outcome is unknown, so $${price} stays held against AGENT402_BUDGET for this session (and, across a restart, for up to a day).`;
     try {
       let first;
       try { first = await ownFetch(url, { ...paidInit, headers: { ...init.headers, ...asyncHeaders, Authorization: `Bearer ${CREDITS_KEY}` } }); }
@@ -1069,7 +1081,7 @@ async function sendCall(tool, args = {}, { onProgress = null } = {}) {
     const heldUsd = heldNow();
     if (spentUsd + heldUsd + inFlight + price > BUDGET) {
       return {
-        content: [{ type: "text", text: `Refused without paying: session budget exhausted ($${spentUsd.toFixed(4)} of $${BUDGET} spent${heldUsd ? `, $${heldUsd.toFixed(4)} held for sent payments whose outcome is unknown` : ""}${inFlight ? `, $${inFlight.toFixed(4)} in flight` : ""}; "${tool.slug}" lists at ${tool.price}). Raise AGENT402_BUDGET (or set it to off) on this MCP server, or restart it, to continue.` }],
+        content: [{ type: "text", text: `Refused without paying: session budget exhausted ($${spentUsd.toFixed(4)} of $${BUDGET} spent${heldUsd ? `, $${heldUsd.toFixed(4)} held for sent payments whose outcome is unknown` : ""}${inFlight ? `, $${inFlight.toFixed(4)} in flight` : ""}; "${tool.slug}" lists at ${tool.price}). Raise AGENT402_BUDGET (or set it to off) on this MCP server, or restart it, to continue${heldUsd ? " (a restart keeps the held amount until each authorization can no longer settle)" : ""}.` }],
         isError: true,
       };
     }
@@ -1136,12 +1148,13 @@ async function sendCall(tool, args = {}, { onProgress = null } = {}) {
           const until = entry.until ?? Date.now() + OWN_HOST_BLIND_HOLD_MS;
           holdPayment(entry.usd, until);
           heldNote = ` A payment of $${entry.usd} was sent with this request and ${new URL(DEFAULT_URL).host} does not settle a failed answer: it stays held against AGENT402_BUDGET until its authorization expires unused (${new Date(until).toISOString()}), then is released, never charged.`;
-        } else { holdPayment(entry.usd); heldNote = ` A payment of $${entry.usd} was sent with this request, so its outcome is unknown: it stays held against AGENT402_BUDGET for this session.`; }
+        } else { holdPayment(entry.usd); heldNote = ` A payment of $${entry.usd} was sent with this request, so its outcome is unknown: it stays held against AGENT402_BUDGET for this session (and, across a restart, until its authorization can no longer settle).`; }
         if (res.status === 402 && entry.payload?.accepted?.scheme === "upto" && permit2ApprovalMissing(await res.clone().text().catch(() => ""))) heldNote += ` ${PERMIT2_NOTE}`;
       }
     } finally {
       // Released only once its amount is booked as spent or held above.
       pendingSpend.delete(entry);
+      if (entry.heldRow) HELD.remove(entry.heldRow);
     }
   } else if (tool.computePayable) {
     // No wallet: pay with compute up front, solving before the call skips the
