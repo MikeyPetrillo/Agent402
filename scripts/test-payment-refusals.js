@@ -127,6 +127,21 @@ const x402Header = (from) => b64({ x402Version: 2, accepted: { scheme: "exact", 
     const rres = fakeRes(402); rres.json({ success: false, errorReason: "invalid_exact_evm_payload_signature" });
     ok(PR.refusalOfResponse(rq, rres, { hadCredential })?.reason === "invalid_exact_evm_payload_signature", "the /ref gate's errorReason is read as the body's code");
   }
+  // x402 core answers a short Permit2 allowance with 412: recorded under
+  // permit2_allowance_required, read from the PAYMENT-REQUIRED header or the
+  // body; any other 412 is not a refusal.
+  {
+    const withHeader = (status, pr) => { const r = fakeRes(status); r.getHeader = (n) => (n === "payment-required" && pr ? b64(pr) : undefined); return r; };
+    const q = () => fakeReq({ "payment-signature": x402Header(EVM_A) });
+    const viaHeader = PR.refusalOfResponse(q(), withHeader(412, { x402Version: 2, error: "permit2_allowance_required", accepts: [] }), { hadCredential, slug: "room-types-batch" });
+    const bodyRes = withHeader(412, null); bodyRes.json({ error: "permit2_allowance_required" });
+    const viaBody = PR.refusalOfResponse(q(), bodyRes, { hadCredential, slug: "room-types-batch" });
+    ok(viaHeader?.reason === PR.PERMIT2_ALLOWANCE_REQUIRED && viaHeader.status === 412 && viaHeader.rail === "x402" && viaBody?.reason === "permit2_allowance_required", `a 412 permit2_allowance_required is recorded under that reason, from the header or the body (${JSON.stringify(viaHeader)}, ${viaBody?.reason})`);
+    const otherBody = withHeader(412, null); otherBody.json({ error: "precondition_failed" });
+    ok(PR.refusalOfResponse(q(), withHeader(412, { x402Version: 2, error: "other", accepts: [] }), { hadCredential }) === null && PR.refusalOfResponse(q(), otherBody, { hadCredential }) === null && PR.refusalOfResponse(fakeReq({}), withHeader(412, { error: "permit2_allowance_required" }), { hadCredential }) === null, "control: a 412 with another code, or with no credential, is not a refusal");
+    const plain402 = withHeader(402, { x402Version: 2, error: "permit2_allowance_required", accepts: [] });
+    ok(PR.refusalOfResponse(q(), plain402, { hadCredential })?.reason === "unclassified", "control: a 402 is classified as before");
+  }
   // A header refused unread, or for its version: its structure is kept, held
   // to its own words, with nothing from inside the payload.
   {

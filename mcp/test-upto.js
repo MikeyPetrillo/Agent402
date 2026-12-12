@@ -100,6 +100,7 @@ const OFFERS = new Map([
   ["both", () => [uptoAccept(), exactAccept()]],
   ["new-scheme", () => [{ ...exactAccept(), scheme: "batch-settlement" }]],
   ["permit-missing", () => [uptoAccept()]],
+  ["permit-missing-412", () => [uptoAccept()]],
 ]);
 const row = (slug, extra = {}) => ({ slug, method: "POST", path: `/api/${slug}`, price: "$0.067", description: slug, category: "util", computePayable: false, ...extra });
 const seen = { signed: [], valid: 0 };
@@ -107,7 +108,7 @@ const stub = createServer((req, res) => {
   const send = (status, obj, headers = {}) => { res.writeHead(status, { "Content-Type": "application/json", ...headers }); res.end(JSON.stringify(obj)); };
   const path = req.url.split("?")[0];
   req.resume();
-  if (path === "/api/pricing") return send(200, { endpoints: [row("upto-only"), row("both"), row("permit-missing"), row("new-scheme", { quoted: true, quoteRange: { minUsd: 0.067, maxUsd: 1 } }), row("upto-quoted", { quoted: true, quoteRange: { minUsd: 0.067, maxUsd: 1 } })], payment: { network: "base" } });
+  if (path === "/api/pricing") return send(200, { endpoints: [row("upto-only"), row("both"), row("permit-missing"), row("permit-missing-412"), row("new-scheme", { quoted: true, quoteRange: { minUsd: 0.067, maxUsd: 1 } }), row("upto-quoted", { quoted: true, quoteRange: { minUsd: 0.067, maxUsd: 1 } })], payment: { network: "base" } });
   if (path === "/openapi.json") return send(200, { paths: {} });
   if (path === "/api/skill-packs.json") return send(200, { packs: [] });
   if (path === "/api/index") return send(200, { seller: "x", tools: [] });
@@ -125,6 +126,8 @@ const stub = createServer((req, res) => {
   seen.signed.push({ slug, scheme: payload?.accepted?.scheme });
   return validUpto(payload, accepts.find((a) => a.scheme === "upto") || {}).then((valid) => {
     if (valid) seen.valid++;
+    // x402 core answers a short Permit2 allowance with 412 (its body the bare error).
+    if (slug === "permit-missing-412") return send(412, { error: "permit2_allowance_required" }, { "PAYMENT-REQUIRED": b64({ ...pr, error: "permit2_allowance_required" }) });
     if (slug === "permit-missing") return send(402, { x402Version: 2, error: "permit2_allowance_required", accepts }, { "PAYMENT-REQUIRED": b64({ ...pr, error: "permit2_allowance_required" }) });
     if (payload?.accepted?.scheme === "exact") return send(200, { ok: true, scheme: "exact" }, { "PAYMENT-RESPONSE": b64({ success: true, transaction: "0x" + "ee".repeat(32), network: "eip155:8453" }) });
     if (!valid) return send(402, { error: "invalid upto signature" }, { "PAYMENT-REQUIRED": b64(pr) });
@@ -240,12 +243,14 @@ try {
       reset();
       const r = await call(c, "permit-missing");
       ok(r.isError && /Permit2/.test(text(r)) && /one-time on-chain transaction/.test(text(r)), `a refused upto payment for a missing Permit2 approval says so: ${text(r).slice(-400)}`);
+      const r412 = await call(c, "permit-missing-412");
+      ok(r412.isError && /one-time on-chain transaction/.test(text(r412)), `the same refusal on x402 core's 412 says so too: ${text(r412).slice(-400)}`);
       const own = JSON.parse(text(await c.callTool({ name: "pay.fetch", arguments: { url: `${STUB}/fetch/upto-only`, method: "POST" } })));
       ok(own.status === "paid" && own.scheme === "upto" && own.settledUsd === 0.067 && own.priceUsd === 0.134, `pay.fetch pays an upto-only 402 on the own origin, booked settled: ${JSON.stringify(own).slice(0, 300)}`);
       const out = JSON.parse(text(await c.callTool({ name: "pay.fetch", arguments: { url: `http://localhost:${stub.address().port}/fetch/upto-only`, method: "POST" } })));
       ok(out.status === "quote" || out.status === "paid", `pay.fetch reaches an outside upto seller (${out.status}: ${out.message})`);
       const paid = out.status === "quote" ? JSON.parse(text(await c.callTool({ name: "pay.fetch", arguments: { url: `http://localhost:${stub.address().port}/fetch/upto-only`, method: "POST", quoteId: out.quoteId } }))) : out;
-      ok(paid.status === "paid" && paid.settledUsd === 0.134 && seen.valid === 3, `an outside upto seller is paid and booked at the $0.134 ceiling, whatever its PAYMENT-RESPONSE or receipt says (${paid.status}, ${paid.settledUsd}, valid ${seen.valid})`);
+      ok(paid.status === "paid" && paid.settledUsd === 0.134 && seen.valid === 4, `an outside upto seller is paid and booked at the $0.134 ceiling, whatever its PAYMENT-RESPONSE or receipt says (${paid.status}, ${paid.settledUsd}, valid ${seen.valid})`);
       const doc = JSON.parse(readFileSync(join(cfg, "spend.json"), "utf8"));
       ok(doc.outside?.totalMicro === 134000, `the outside day total counts the ceiling signed: ${JSON.stringify(doc.outside)}`);
       console.log("upto: the Permit2 note, and pay.fetch on own and outside upto sellers ✓");

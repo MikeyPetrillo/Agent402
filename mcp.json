@@ -4,7 +4,7 @@
     "agent402": {
       "type": "stdio",
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.23.2"]
+      "args": ["-y", "agent402-mcp@0.23.3"]
     }
   }
 }

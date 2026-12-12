@@ -342,31 +342,41 @@ import { setFullDescriptionResolver } from "./router-envelope.js";
 // kept, the oldest given up first (a miss only screens again).
 export const LISTING_VERDICTS_MAX = 400_000;
 // A bounded store of answers kept by key. Full, it gives up its oldest key,
-// one at a time (a ring of the keys in the order they came, so a removal is
-// one lookup: taking the first key of a Map that has had many removals walks
-// every removed slot before it). It never empties itself: a store that
-// cleared itself when full made every row of the next pass a miss. `max` 0
-// keeps nothing; setting it empties the store (a test's seam).
+// one at a time, through one iterator over the Map's keys kept from the first
+// removal on: a Map iterates in insertion order and its iterator follows the
+// Map's own changes, so each removal steps past the slots earlier removals
+// left once, in all (taking the first key of a fresh iterator each time
+// walked every removed slot before it). The iterator is opened only when the
+// store is first full, so it never holds the tables the Map outgrew while it
+// filled. No list of keys is kept beside the Map: a ring sized to the bound
+// held 3 MB per store whatever the store held (5 stores, 16 MB of the
+// production-sized heap, scripts/test-offload-stalls.js). It never empties
+// itself: a store that cleared itself when full made every row of the next
+// pass a miss. `max` 0 keeps nothing; setting it empties the store (a test's
+// seam).
 function keptAnswers(max) {
   const m = new Map();
-  let ring = null, at = 0, runs = 0, hits = 0, bound = max;
+  let oldest = null, runs = 0, hits = 0, bound = max;
   return {
     get max() { return bound; },
-    set max(v) { bound = Math.max(0, Math.floor(Number(v) || 0)); m.clear(); ring = null; at = 0; },
+    set max(v) { bound = Math.max(0, Math.floor(Number(v) || 0)); m.clear(); oldest = null; },
     read(key, compute) {
       if (key == null || bound <= 0) { runs++; return compute(); }
       const kept = m.get(key);
       if (kept !== undefined) { hits++; return kept; }
       runs++;
       const v = compute();
-      ring ||= new Array(bound);
-      if (m.size >= bound) m.delete(ring[at]);
-      ring[at] = key; at = (at + 1) % bound;
+      while (m.size >= bound) {
+        oldest ||= m.keys();
+        const next = oldest.next();
+        if (next.done) { oldest = null; continue; }
+        m.delete(next.value);
+      }
       m.set(key, v === undefined ? null : v);
       return v;
     },
     stats: () => ({ runs, hits, kept: m.size }),
-    reset() { m.clear(); ring = null; at = 0; runs = 0; hits = 0; },
+    reset() { m.clear(); oldest = null; runs = 0; hits = 0; },
   };
 }
 // A verdict is kept under the SHA-256 of its text's UTF-8 bytes, which tell
@@ -943,16 +953,40 @@ function internRowTexts(x, pool, depth) {
     else if (v && typeof v === "object" && depth < INTERN_DEPTH) internRowTexts(v, pool, depth + 1);
   }
 }
-// The sharing runs after the store, a slice of rows per event-loop turn
-// (INTERN_SLICE_MS): a store of a seller with tens of thousands of rows, or a
-// pull folding many, never pays for it in its own turn. A row whose field
-// cannot be read (a getter that throws) is left as it is. A list the cache no
-// longer holds when its turn comes is dropped.
-const INTERN_SLICE_MS = 4;
+// BACKGROUND SLICES SHARE ONE TURN. The index's background passes (the row
+// text sharing below, the route index drain and its compaction, the store-time
+// serve prewarm) each run in slices queued with setImmediate, and every
+// callback queued before the loop's check phase runs in that same phase: their
+// slices added up to one turn. Measured 2026-12-12 on a 500-row seller of
+// 96-name contracts: the drain's 12 ms slice, the sharing's 4 ms and the
+// prewarm's 4 ms ran back to back, a 14 to 17 ms turn of thread CPU locally and
+// 19.5 ms on CI against a 20 ms bound. Now the first slice of a turn opens
+// BG_TURN_MS for every slice in that turn (a setImmediate queued then closes
+// it before the next turn's slices run), and a later slice in the same turn
+// still gets BG_MIN_SLICE_MS of its own, so each pass moves forward every turn
+// and no pass waits behind another for good. A slice that starts outside the
+// check phase (a timer) opens a turn that the same iteration's check phase
+// closes.
+const BG_TURN_MS = 8;
+const BG_MIN_SLICE_MS = 1;
+let bgTurnUntil = 0, bgTurnOpen = false;
+const closeBgTurn = () => { bgTurnOpen = false; };
+function bgSliceUntil() {
+  const now = performance.now();
+  if (!bgTurnOpen) { bgTurnOpen = true; bgTurnUntil = now + BG_TURN_MS; setImmediate(closeBgTurn); }
+  return Math.max(bgTurnUntil, now + BG_MIN_SLICE_MS);
+}
+/** Test seam: the shared turn's length and each slice's floor (ms). */
+export const BG_TURN_LIMITS = Object.freeze({ turnMs: BG_TURN_MS, minSliceMs: BG_MIN_SLICE_MS });
+// The sharing runs after the store, a slice of rows per event-loop turn (the
+// shared background turn, bgSliceUntil): a store of a seller with tens of
+// thousands of rows, or a pull folding many, never pays for it in its own
+// turn. A row whose field cannot be read (a getter that throws) is left as it
+// is. A list the cache no longer holds when its turn comes is dropped.
 const internQueue = []; // { origin, tools, i, pool }
 let internPumping = false, internIdle = null;
 function internPump() {
-  const until = performance.now() + INTERN_SLICE_MS;
+  const until = bgSliceUntil();
   while (internQueue.length && performance.now() < until) {
     const job = internQueue[0];
     if (cache.get(job.origin)?.tools !== job.tools) { internQueue.shift(); continue; }
@@ -13188,7 +13222,6 @@ function detailListingScreen(t, rawRow, { keep = true } = {}) {
 // builds them from the kept verdicts. Main thread only (the router worker
 // serves no detail lookup).
 export const SERVE_PREWARM_MIN_ROWS = 64;
-const SERVE_PREWARM_SLICE_MS = 4;
 const servePrewarmQueue = new Set();
 let servePrewarmRun = null;
 function queueServePrewarm(origin, v) {
@@ -13267,8 +13300,9 @@ async function prewarmSellerServe(origin) {
   const entry = cache.get(origin);
   const tools = entry?.tools;
   if (!Array.isArray(tools)) return;
-  let t0 = performance.now();
-  const tick = async () => { if (performance.now() - t0 >= SERVE_PREWARM_SLICE_MS) { await nextTurn(); t0 = performance.now(); } };
+  // Its slices are the shared background turn's (bgSliceUntil).
+  let until = bgSliceUntil();
+  const tick = async () => { if (performance.now() >= until) { await nextTurn(); until = bgSliceUntil(); } };
   // The text the lookup screens (detailRowText of the rows sellerDetail
   // serves, the first SELLER_TOOLS_CAP), each read against the crawled row
   // the lookup pairs it with (the last stored row of its method and route).
@@ -14411,7 +14445,7 @@ let routeDrainScheduled = false;
 // (never retried as this object), and the next slice drains the next entry.
 const ROUTE_INDEX_DRAIN_THREW = "indexing threw outside the entry step";
 const drainSlice = contained("route-index-drain", () => {
-  const until = performance.now() + ROUTE_INDEX_SLICE_MS;
+  const until = bgSliceUntil();
   let clean = false;
   try {
     while (performance.now() < until) {
@@ -14536,13 +14570,13 @@ export function warmRouteIndex() { routeIndexSync({ sync: true }); return routeI
 // A pool this small rebuilds inline (a few ms); a larger one is compacted in
 // the background, in slices, while the current index keeps answering.
 const ROUTE_INDEX_INLINE_REBUILD_MAX_TOOLS = 20000;
-const ROUTE_INDEX_SLICE_MS = 12;
 // Every crawl cycle (30 min) replaces every entry, so the stale share passes
 // its threshold three or four times per cycle when the documents changed. A
 // synchronous rebuild of the prod pool is ~1 s here and 2 s+ on prod, and it
 // ran INSIDE whichever buyer query tripped it - blocking every other request,
 // payment relays included, for that long. The stale rows are now removed by a
-// compaction run in slices of ~12 ms between event-loop turns; queries keep
+// compaction run in slices of the shared background turn (bgSliceUntil, at
+// most BG_TURN_MS) between event-loop turns; queries keep
 // reading the posting lists (each list a compaction rewrites is replaced by
 // its copy, so a query part way through a list keeps the array it read).
 // A shadow index that tokenized and posted every live row again ran here
@@ -14570,7 +14604,7 @@ function routeIndexStartShadow() {
     if (routeIdx.shadow !== shadow) return; // reset or superseded
     let clean = false;
     try {
-      const until = performance.now() + ROUTE_INDEX_SLICE_MS;
+      const until = bgSliceUntil();
       const postings = routeIdx.postings;
       let checks = 0;
       while (shadow.i < shadow.tokens.length) {

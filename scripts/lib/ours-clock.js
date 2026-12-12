@@ -72,6 +72,38 @@ export function timeOurs(fn) {
   return { value, ms: oursMs() - t0 };
 }
 
+// Every event-loop turn while `fn`'s promise runs (a setImmediate beat between
+// turns), read two ways, on every platform:
+//   hold    the turn's own CPU: the lesser of its wall time and this thread's
+//           CPU time across it. A host that deschedules the thread, or the
+//           main thread waiting for the collector's helper threads, is not
+//           counted, so a loaded runner does not read as a long turn.
+//   offCpu  the turn's time off the CPU that was not run-queue wait: on Linux,
+//           wall time less run-queue wait (schedstat) less thread CPU, which is
+//           exactly the time the thread slept inside the turn; elsewhere
+//           (macOS, no schedstat) wall time less thread CPU, which also holds
+//           any preemption, so a caller judges it on the best of several runs.
+// A blocking wait inside a turn (Atomics.wait, a synchronous sleep or read)
+// reads as offCpu and not as hold; a busy turn reads as hold. A check that
+// bounds both catches either, on both platforms. Returns the worst of each,
+// with the turn count.
+export async function watchTurns(fn) {
+  let hold = 0, offCpu = 0, turns = 0, on = true;
+  let last = performance.now(), lastCpu = threadCpuMs(), lastQ = SCHEDSTAT ? queuedMs() : 0;
+  const beat = () => {
+    const now = performance.now(), cpu = threadCpuMs(), q = SCHEDSTAT ? queuedMs() : 0;
+    const wall = now - last, used = cpu - lastCpu, queued = q - lastQ;
+    turns++;
+    hold = Math.max(hold, Math.min(wall, used));
+    offCpu = Math.max(offCpu, Math.max(0, wall - queued - used));
+    last = now; lastCpu = cpu; lastQ = q;
+    if (on) setImmediate(beat);
+  };
+  setImmediate(beat);
+  try { await fn(); } finally { on = false; }
+  return { hold, offCpu, turns, offCpuReading: SCHEDSTAT ? "wall time less run-queue wait less thread CPU" : "wall time less thread CPU" };
+}
+
 // The longest event-loop gap while it runs, each gap read as the smaller of its
 // wall length and the ours-clock advance inside it: a gap stretched by the
 // scheduler is not a hold, a gap our code filled is.

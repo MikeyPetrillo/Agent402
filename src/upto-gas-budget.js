@@ -56,19 +56,23 @@
 //     with that approval pays the same upto accept with no place needed.
 //   - One payer cannot hold the pool. A verified payer runs or waits with at
 //     most one sponsored payment at a time, and books at most
-//     UPTO_GAS_SPONSOR_DEFAULTS.perPayerDaily sponsored approvals in the
-//     rolling 24 h. The permit agent402-mcp signs approves Permit2 with no
-//     limit (uint256 max), so one sponsored approval sets an unlimited Permit2
-//     allowance and every later payment from that wallet asks for nothing and
-//     is served as any other; a client whose permit names less needs another
-//     approval sooner, inside the same share.
+//     X402_UPTO_GAS_SPONSOR_PER_PAYER_DAILY sponsored approvals (default
+//     UPTO_GAS_SPONSOR_DEFAULTS.perPayerDaily) in the rolling 24 h. A
+//     sponsored EIP-2612 permit for an amount other than its payment's
+//     permitted amount is refused before verification, uncharged
+//     (gas_sponsoring_permit_amount): the payment contract would refuse it. The payment contract accepts a permit only for the
+//     amount its payment moves, so a sponsored approval lets Permit2 move up
+//     to that payment's amount and covers that one payment: each call from a
+//     wallet that has not approved Permit2 itself asks for its own, inside
+//     the same share, and a wallet that approves Permit2 once from its own
+//     wallet asks for nothing and is served as any other.
 //   - One network cannot hold the pool either. The client network a payment
 //     comes from (an IPv6 /48, an IPv4 /24: wideNetworkKey) books and holds
 //     at most perNetworkShare of the day's cap together (uptoGasNetworkDaily:
-//     2 of the default 50), and a part of the pool (reserveShare, a fifth) is
-//     kept for networks with no approval booked or held today, so a party
-//     with a handful of networks books a handful of approvals and a new
-//     network still finds a place. Nobody is refused a purchase: a
+//     20 of the default 500), and a part of the pool (reserveShare, a fifth,
+//     100 of the default) is kept for networks with no approval booked or
+//     held today, so a party with a handful of networks books a handful of
+//     networks' shares and a new network still finds a place. Nobody is refused a purchase: a
 //     refused sponsorship is uncharged and its answer says how to approve
 //     Permit2 from the wallet, and the route's 402 keeps offering the upto
 //     accept, which a wallet with that approval pays with no sponsorship.
@@ -86,7 +90,7 @@ import { GAS_SPONSORING_KEYS } from "./upto-gas-sponsoring.js";
 import { NOT_CHARGED } from "./not-charged.js";
 import { limiterKey, wideNetworkKey } from "./rate-limit.js";
 
-export const UPTO_GAS_SPONSOR_DEFAULTS = Object.freeze({ dailyMax: 50, perPayerDaily: 2, perNetworkShare: 1 / 25, reserveShare: 1 / 5 });
+export const UPTO_GAS_SPONSOR_DEFAULTS = Object.freeze({ dailyMax: 500, perPayerDaily: 20, perNetworkShare: 1 / 25, reserveShare: 1 / 5 });
 /** A client network's day share of a cap of `cap` approvals: perNetworkShare of it, at least one. */
 export const uptoGasNetworkDaily = (cap) => Math.max(1, Math.floor(cap * UPTO_GAS_SPONSOR_DEFAULTS.perNetworkShare));
 /** The places of a cap of `cap` kept for networks with no approval today. */
@@ -102,7 +106,8 @@ export const UPTO_GAS_MALFORMED = "gas_sponsoring_malformed";
 export const UPTO_GAS_ONE_AT_A_TIME = "gas_sponsoring_one_at_a_time";
 export const UPTO_GAS_USED_TODAY = "gas_sponsoring_used_today";
 export const UPTO_GAS_FULL_NOW = "gas_sponsoring_busy";
-/** Permit2's canonical address: the spender a wallet approves once. */
+export const UPTO_GAS_PERMIT_AMOUNT = "gas_sponsoring_permit_amount";
+/** Permit2's canonical address: the spender a wallet approves. */
 export const PERMIT2_ADDRESS = "0x000000000022D473030F116dDEE9F6B43aC78BA3";
 
 /** The day's cap on sponsored approvals: a whole number from
@@ -112,6 +117,36 @@ export function uptoGasSponsorDailyMax(env = process.env) {
   const raw = String(env.X402_UPTO_GAS_SPONSOR_DAILY_MAX ?? "").trim();
   const n = Number(raw);
   return raw && Number.isInteger(n) && n >= 0 ? n : UPTO_GAS_SPONSOR_DEFAULTS.dailyMax;
+}
+/** One wallet's day share of sponsored approvals: a whole number from
+ *  X402_UPTO_GAS_SPONSOR_PER_PAYER_DAILY (0 sponsors no wallet); anything
+ *  else reads the default. */
+export function uptoGasSponsorPerPayerDaily(env = process.env) {
+  const raw = String(env.X402_UPTO_GAS_SPONSOR_PER_PAYER_DAILY ?? "").trim();
+  const n = Number(raw);
+  return raw && Number.isInteger(n) && n >= 0 ? n : UPTO_GAS_SPONSOR_DEFAULTS.perPayerDaily;
+}
+
+/** The amount a payment's Permit2 authorization permits (its
+ *  permit2Authorization.permitted.amount, as a string), or null when it
+ *  cannot be read. */
+const permittedAmountOf = (paymentPayload) => {
+  const a = paymentPayload?.payload?.permit2Authorization?.permitted?.amount;
+  return typeof a === "string" || typeof a === "number" || typeof a === "bigint" ? String(a) : null;
+};
+/** Whether a sponsored EIP-2612 permit is for an amount other than the one
+ *  its payment's Permit2 authorization permits. The upto payment contract
+ *  takes a permit only when its value equals that amount, so such a payment
+ *  (agent402-mcp 0.23.2 signed the largest uint256) can never settle. Narrow:
+ *  only an eip2612GasSponsoring info whose amount is a string and a payment
+ *  whose permitted amount reads; everything else is judged as before. */
+export function sponsoredPermitAmountMismatch(paymentPayload) {
+  const ext = extensionsOf(paymentPayload);
+  const info = ext ? infoOf(ext, "eip2612GasSponsoring") : null;
+  if (!info || typeof info !== "object" || typeof info.amount !== "string") return false;
+  const permitted = permittedAmountOf(paymentPayload);
+  if (permitted === null) return false;
+  try { return BigInt(info.amount) !== BigInt(permitted); } catch { return true; }
 }
 
 // The signed fields each sponsoring key's info carries when a payment really
@@ -196,7 +231,7 @@ const MAX_WAITING = 512;
  * their places on in turn and never keep a waiting caller out. Only a
  * payment its booked counts can never admit today is refused at once.
  */
-export function createUptoGasBudget({ max = () => uptoGasSponsorDailyMax(), now = () => Date.now(), store = shared, local = createMemoryLimits(), onChange = () => {}, perPayerDaily = UPTO_GAS_SPONSOR_DEFAULTS.perPayerDaily, perNetworkDaily = null, reserve = null, waitMs = UPTO_GAS_WAIT_MS, holdMaxMs = UPTO_GAS_HOLD_MAX_MS, maxWaiting = MAX_WAITING } = {}) {
+export function createUptoGasBudget({ max = () => uptoGasSponsorDailyMax(), now = () => Date.now(), store = shared, local = createMemoryLimits(), onChange = () => {}, perPayerDaily = () => uptoGasSponsorPerPayerDaily(), perNetworkDaily = null, reserve = null, waitMs = UPTO_GAS_WAIT_MS, holdMaxMs = UPTO_GAS_HOLD_MAX_MS, maxWaiting = MAX_WAITING } = {}) {
   const running = new Set(); // places admitted whose run has not ended
   const waiting = []; // { place, read, seq, resolve, timer }: verified payments waiting for a place
   let seq = 0;
@@ -259,14 +294,24 @@ export function createUptoGasBudget({ max = () => uptoGasSponsorDailyMax(), now 
   // adds the places held by runs in flight in this process (admission's
   // judgment); without it, booked approvals alone (whether the payment could
   // be admitted today at all).
-  function judge(cap, pl, read, t, withHeld) {
+  // `pre` (a handoff's counts, countsNow): the same figures read from maps
+  // counted once, so a handoff never rescans the running set per waiter.
+  function judge(cap, pl, read, t, withHeld, pre = null) {
     if (read.all === null) return { ok: false, reason: UPTO_GAS_SPENT };
-    const add = (f) => (withHeld ? heldBy(f) : 0);
-    const all = Math.max(read.all, mineCount(() => true, t)) + add(() => true);
-    const payer = Math.max(read.payer, mineCount((m) => m.payer === pl.payer, t)) + add((p) => p.payer === pl.payer);
-    const network = Math.max(read.network, mineCount((m) => m.net === pl.net, t)) + add((p) => p.net === pl.net);
+    let all, payer, network;
+    if (pre) {
+      const h = withHeld ? pre.held : null;
+      all = Math.max(read.all, pre.mine.all) + (h ? h.all : 0);
+      payer = Math.max(read.payer, pre.mine.payer.get(pl.payer) || 0) + (h ? h.payer.get(pl.payer) || 0 : 0);
+      network = Math.max(read.network, pre.mine.net.get(pl.net) || 0) + (h ? h.net.get(pl.net) || 0 : 0);
+    } else {
+      const add = (f) => (withHeld ? heldBy(f) : 0);
+      all = Math.max(read.all, mineCount(() => true, t)) + add(() => true);
+      payer = Math.max(read.payer, mineCount((m) => m.payer === pl.payer, t)) + add((p) => p.payer === pl.payer);
+      network = Math.max(read.network, mineCount((m) => m.net === pl.net, t)) + add((p) => p.net === pl.net);
+    }
     const kept = reserve ?? uptoGasReserve(cap);
-    if (payer >= perPayerDaily || network >= netShareOf(cap)) return { ok: false, reason: UPTO_GAS_USED_TODAY };
+    if (payer >= (typeof perPayerDaily === "function" ? perPayerDaily() : perPayerDaily) || network >= netShareOf(cap)) return { ok: false, reason: UPTO_GAS_USED_TODAY };
     if (all >= cap) return { ok: false, reason: UPTO_GAS_SPENT };
     // The reserve: a network with an approval booked or held today takes no
     // place from the last `kept` of the pool; those wait for new networks.
@@ -306,15 +351,35 @@ export function createUptoGasBudget({ max = () => uptoGasSponsorDailyMax(), now 
   // Hand freed places on: waiters in order of the places their network holds
   // in flight (fewest first), then of arrival; a waiter its booked counts can
   // no longer admit today is refused, one that does not fit yet keeps waiting.
+  const bump = (m, k) => m.set(k, (m.get(k) || 0) + 1);
+  // One pass over the running set and this process's bookings in the window.
+  function countsNow(t) {
+    mineCount(() => false, t); // drops bookings past the window
+    const held = { all: running.size, payer: new Map(), net: new Map() };
+    for (const p of running) { bump(held.payer, p.payer); bump(held.net, p.net); }
+    const mineC = { all: mine.length, payer: new Map(), net: new Map() };
+    for (const m of mine) { bump(mineC.payer, m.payer); bump(mineC.net, m.net); }
+    return { held, mine: mineC };
+  }
   function pump() {
     if (!waiting.length) return;
     const cap = max();
     const t = now();
-    const order = [...waiting].sort((a, b) => heldBy((p) => p.net === a.place.net) - heldBy((p) => p.net === b.place.net) || a.seq - b.seq);
+    // The places held in flight and booked here, per payer and network,
+    // counted once per handoff (outside the sort and the judgments), and kept
+    // current as this handoff admits waiters.
+    const pre = countsNow(t);
+    const heldOf = new Map(pre.held.net);
+    const order = [...waiting].sort((a, b) => (heldOf.get(a.place.net) || 0) - (heldOf.get(b.place.net) || 0) || a.seq - b.seq);
     for (const w of order) {
-      const never = cap > 0 ? judge(cap, w.place, w.read, t, false) : { ok: false, reason: UPTO_GAS_SPENT };
+      const never = cap > 0 ? judge(cap, w.place, w.read, t, false, pre) : { ok: false, reason: UPTO_GAS_SPENT };
       if (!never.ok) settleWaiter(w, never);
-      else if (judge(cap, w.place, w.read, t, true).ok) settleWaiter(w, { ok: true });
+      else if (judge(cap, w.place, w.read, t, true, pre).ok) {
+        settleWaiter(w, { ok: true });
+        pre.held.all++;
+        bump(pre.held.payer, w.place.payer);
+        bump(pre.held.net, w.place.net);
+      }
     }
   }
 
@@ -411,17 +476,23 @@ export const UPTO_GAS_CHECK_REFUSAL = Object.freeze({ reason: UPTO_GAS_CHECK_FAI
 
 // How a wallet pays with no sponsorship: one approval of Permit2 from the wallet itself.
 export const APPROVE_PERMIT2_HOW = `To pay now, approve Permit2 (${PERMIT2_ADDRESS}) once as a spender of the payment's token from the paying wallet, one approve transaction it sends itself, then pay again with the upto scheme and no gas sponsoring extension; a wallet with that approval is served as any other. A route that also offers the exact scheme takes it with no approval.`;
-// What a sponsored approval allows and how it is undone, in every refusal
-// that names the approval's unlimited allowance (scripts/test-claim-registry.js).
-export const PERMIT2_ALLOWANCE_TERMS = `A sponsored approval lets Permit2 (${PERMIT2_ADDRESS}) move an unlimited amount of that token from the wallet on that network; Permit2 still moves only what each payment's own signature allows. To revoke it, set the token's allowance for Permit2 to 0 with an approve transaction from the wallet, which needs a little of that network's gas token.`;
+// What a sponsored approval allows and how what it leaves is undone, in every
+// refusal that speaks of a wallet's sponsored approvals
+// (scripts/test-claim-registry.js).
+export const PERMIT2_ALLOWANCE_TERMS = `A sponsored approval lets Permit2 (${PERMIT2_ADDRESS}) move up to that payment's amount of that token from the wallet on that network, and Permit2 moves only what the payment's own signature allows. To revoke what an approval leaves, set the token's allowance for Permit2 to 0 with an approve transaction from the wallet, which needs a little of that network's gas token.`;
+// Why a wallet needs a sponsored approval on a call whose Permit2 allowance is
+// short, until it approves Permit2 itself (a settle below the ceiling can leave
+// enough allowance for a cheaper next call, which then carries no permit).
+const EACH_CALL = "Each call from a wallet that has not approved Permit2 itself takes its own sponsored approval when its Permit2 allowance is short; a wallet that approves Permit2 once from its own wallet needs none.";
+const PERMIT_AMOUNT_MESSAGE = `This payment's sponsored Permit2 approval is for an amount other than the payment's own, and the payment contract takes a permit only for the payment's own amount. ${NOT_CHARGED} agent402-mcp 0.23.3 signs the permit for the payment's own amount: update with npx -y agent402-mcp@latest. ${APPROVE_PERMIT2_HOW}`;
 const NOT_OFFERED_MESSAGE = `This payment asks for its Permit2 approval's gas to be sponsored, which this server does not offer now. ${NOT_CHARGED} ${APPROVE_PERMIT2_HOW}`;
 const MALFORMED_MESSAGE = `This payment's sponsored Permit2 approval carries a signed field that is not a string. ${NOT_CHARGED} Send each signed field as a string. ${APPROVE_PERMIT2_HOW}`;
 const SPENT_MESSAGE = `Sponsored Permit2 approvals for today are used up. ${NOT_CHARGED} ${APPROVE_PERMIT2_HOW}`;
-const ONE_AT_A_TIME_MESSAGE = `This wallet already has a sponsored Permit2 approval in flight; one runs at a time. ${NOT_CHARGED} Retry when that call ends; once it settles the wallet's Permit2 allowance has no limit and its next payment needs no sponsorship. ${PERMIT2_ALLOWANCE_TERMS} ${APPROVE_PERMIT2_HOW}`;
-const USED_TODAY_MESSAGE = `This wallet, or the network it pays from, has had its share of sponsored Permit2 approvals for today. ${NOT_CHARGED} One sponsored approval sets an unlimited Permit2 allowance on the wallet's token, so a wallet that had one pays every later call with no gas sponsoring extension; any other wallet approves Permit2 once itself, or pays with the exact scheme where the route offers it. ${PERMIT2_ALLOWANCE_TERMS} ${APPROVE_PERMIT2_HOW}`;
+const ONE_AT_A_TIME_MESSAGE = `This wallet already has a sponsored Permit2 approval in flight; one runs at a time. ${NOT_CHARGED} Retry when that call ends. ${EACH_CALL} ${PERMIT2_ALLOWANCE_TERMS} ${APPROVE_PERMIT2_HOW}`;
+const USED_TODAY_MESSAGE = `This wallet, or the network it pays from, has had its share of sponsored Permit2 approvals for today. ${NOT_CHARGED} ${EACH_CALL} A wallet can approve Permit2 itself now, or pay with the exact scheme where the route offers it. ${PERMIT2_ALLOWANCE_TERMS} ${APPROVE_PERMIT2_HOW}`;
 const FULL_NOW_MESSAGE = `Every sponsored Permit2 approval this payment could take is held by calls in flight, and none came free while it waited. ${NOT_CHARGED} Retry shortly. ${APPROVE_PERMIT2_HOW}`;
 // Every refusal's words, for the claim registry's check.
-export const UPTO_GAS_MESSAGES = Object.freeze({ notOffered: NOT_OFFERED_MESSAGE, malformed: MALFORMED_MESSAGE, spent: SPENT_MESSAGE, oneAtATime: ONE_AT_A_TIME_MESSAGE, usedToday: USED_TODAY_MESSAGE, fullNow: FULL_NOW_MESSAGE });
+export const UPTO_GAS_MESSAGES = Object.freeze({ permitAmount: PERMIT_AMOUNT_MESSAGE, notOffered: NOT_OFFERED_MESSAGE, malformed: MALFORMED_MESSAGE, spent: SPENT_MESSAGE, oneAtATime: ONE_AT_A_TIME_MESSAGE, usedToday: USED_TODAY_MESSAGE, fullNow: FULL_NOW_MESSAGE });
 const MESSAGE_OF = Object.freeze({ [UPTO_GAS_SPENT]: SPENT_MESSAGE, [UPTO_GAS_ONE_AT_A_TIME]: ONE_AT_A_TIME_MESSAGE, [UPTO_GAS_USED_TODAY]: USED_TODAY_MESSAGE, [UPTO_GAS_FULL_NOW]: FULL_NOW_MESSAGE, [UPTO_GAS_CHECK_FAILED]: UPTO_GAS_CHECK_REFUSAL.message });
 /** The client network a request pays from, as the per-network places key it (an IPv6 /48, an IPv4 /24), or null. */
 export const clientNetworkOf = (req) => { const ip = req?.ip || req?.socket?.remoteAddress || ""; return ip ? wideNetworkKey(limiterKey(String(ip))) : null; };
@@ -453,6 +524,7 @@ export function uptoGasVerifyCheck({ budget, declared, remember = null }) {
     if (!key) return undefined;
     if (sponsoredApprovalMalformed(ctx?.paymentPayload)) return refusal(ctx, UPTO_GAS_MALFORMED, MALFORMED_MESSAGE, remember);
     if (schemeOf(ctx) !== "upto" || !declared().includes(key)) return refusal(ctx, UPTO_GAS_NOT_OFFERED, NOT_OFFERED_MESSAGE, remember);
+    if (sponsoredPermitAmountMismatch(ctx?.paymentPayload)) return refusal(ctx, UPTO_GAS_PERMIT_AMOUNT, PERMIT_AMOUNT_MESSAGE, remember);
     if (!budget.open()) return refusal(ctx, UPTO_GAS_SPENT, SPENT_MESSAGE, remember);
     return undefined;
   };
@@ -477,6 +549,7 @@ export function uptoGasPlaceCheck({ budget, responseOnce, remember = null }) {
     const key = sponsoredApprovalOf(ctx?.paymentPayload);
     if (key && sponsoredApprovalMalformed(ctx?.paymentPayload)) return refusal(ctx, UPTO_GAS_MALFORMED, MALFORMED_MESSAGE, remember);
     if (!key || schemeOf(ctx) !== "upto") return undefined;
+    if (sponsoredPermitAmountMismatch(ctx?.paymentPayload)) return refusal(ctx, UPTO_GAS_PERMIT_AMOUNT, PERMIT_AMOUNT_MESSAGE, remember);
     const req = reqOf(ctx);
     const res = req?.res;
     // No request to follow: no place can be booked or given back, so none is admitted.

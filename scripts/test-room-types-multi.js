@@ -38,6 +38,12 @@ import { waitUntil } from "./lib/wait-until.js";
   const index = readFileSync(new URL("../mcp/index.js", import.meta.url), "utf8");
   if (!(atLeast(pkg, UPTO_MCP_MIN_VERSION) && /@x402\/evm\/upto\/client/.test(index) && /registerUpto\(client/.test(index))) { console.error(`FAIL - agent402-mcp ${pkg} must register the upto client the 402 hint promises from ${UPTO_MCP_MIN_VERSION}`); process.exit(1); }
   console.log(`ok - agent402-mcp ${pkg} registers the upto client the 402 hint names from ${UPTO_MCP_MIN_VERSION}`);
+  // The sponsored permit the hint promises from UPTO_SPONSORED_MCP_MIN_VERSION
+  // is the payment's own amount (the one the payment contract accepts).
+  const { UPTO_SPONSORED_MCP_MIN_VERSION } = await import("../src/tools/room-types-multi.js");
+  const schemes = readFileSync(new URL("../mcp/x402-schemes.js", import.meta.url), "utf8");
+  if (!(atLeast(pkg, UPTO_SPONSORED_MCP_MIN_VERSION) && /const value = BigInt\(requirements\.amount\);/.test(schemes))) { console.error(`FAIL - agent402-mcp ${pkg} must sign the sponsored permit for the payment's amount the 402 hint promises from ${UPTO_SPONSORED_MCP_MIN_VERSION}`); process.exit(1); }
+  console.log(`ok - agent402-mcp ${pkg} signs the sponsored permit for the payment's amount, as the 402 hint says from ${UPTO_SPONSORED_MCP_MIN_VERSION}`);
 }
 
 let pass = 0, fail = 0;
@@ -356,7 +362,8 @@ render.mapInput = realRender;
     ok(unpaid.status === 402 && (unpaid.pr?.accepts || []).every((a) => a.scheme === "upto") && unpaid.json?.paymentRefused === false, "an unpaid urls call is offered upto only too");
     // A client that cannot sign upto (agent402-mcp before UPTO_MCP_MIN_VERSION) learns from the 402 itself what to do.
     const { UPTO_MCP_MIN_VERSION } = await import("../src/tools/room-types-multi.js");
-    ok(new RegExp(`agent402-mcp package signs upto from version ${UPTO_MCP_MIN_VERSION.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`).test(unpaid.json?.hint || "") && /Permit2/.test(unpaid.json?.hint || ""), `the unpaid 402 names the first agent402-mcp that signs upto and the one-time Permit2 approval (${unpaid.json?.hint})`);
+    ok(new RegExp(`agent402-mcp package signs upto from version ${UPTO_MCP_MIN_VERSION.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`).test(unpaid.json?.hint || "") && /Permit2/.test(unpaid.json?.hint || ""), `the unpaid 402 names the first agent402-mcp that signs upto and the Permit2 approval (${unpaid.json?.hint})`);
+    ok((unpaid.json?.hint || "").includes("a wallet that has not approved Permit2 pays with a sponsored approval from agent402-mcp 0.23.3 on; versions before it can only pay from a wallet that approved Permit2.") && !/approves once per network/.test(unpaid.json?.hint || ""), `the unpaid 402 says a wallet with no Permit2 approval pays from agent402-mcp 0.23.3, and earlier versions only from an approved wallet (${unpaid.json?.hint})`);
     const mpp = await post(multi, { authorization: `Payment ${Buffer.from(JSON.stringify({ challenge: { method: "tempo", id: "x" }, payload: {} })).toString("base64url")}` });
     ok(mpp.status === 402 && mpp.json?.paymentRefused === true && !/^\s*Payment\s/i.test(mpp.www || ""), "an MPP credential on a urls call is dropped unread and no MPP challenge is offered");
     // The refusal record (src/payment-refusals.js) counts each refused paid

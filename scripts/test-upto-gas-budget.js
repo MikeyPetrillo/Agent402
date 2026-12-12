@@ -74,6 +74,69 @@ ok(B.sponsoredApprovalOf({ extensions: copied }) === null && B.sponsoredApproval
   const place = await B.uptoGasPlaceCheck({ budget, responseOnce: () => {} })({ result: { isValid: true, payer: SIGNED_2612.from }, paymentPayload: { extensions: { [KEY]: { info: { ...SIGNED_2612, deadline: 9999999999 } } } }, requirements: reqs });
   ok(place?.reason === B.UPTO_GAS_MALFORMED && budget.state().held === 0, "the place check refuses a malformed approval too, and holds no place");
 }
+// The per-wallet share is a setting read like the day cap.
+ok(B.uptoGasSponsorPerPayerDaily({}) === B.UPTO_GAS_SPONSOR_DEFAULTS.perPayerDaily && B.uptoGasSponsorPerPayerDaily({ X402_UPTO_GAS_SPONSOR_PER_PAYER_DAILY: "3" }) === 3 && B.uptoGasSponsorPerPayerDaily({ X402_UPTO_GAS_SPONSOR_PER_PAYER_DAILY: "0" }) === 0 && B.uptoGasSponsorPerPayerDaily({ X402_UPTO_GAS_SPONSOR_PER_PAYER_DAILY: "x" }) === B.UPTO_GAS_SPONSOR_DEFAULTS.perPayerDaily, "the per-wallet share: a whole number from X402_UPTO_GAS_SPONSOR_PER_PAYER_DAILY (0 sponsors no wallet); anything else reads the default");
+{
+  const prev = process.env.X402_UPTO_GAS_SPONSOR_PER_PAYER_DAILY;
+  process.env.X402_UPTO_GAS_SPONSOR_PER_PAYER_DAILY = "1";
+  try {
+    const b = B.createUptoGasBudget({ max: () => 50, store: createMemoryLimits(), local: createMemoryLimits() });
+    const p1 = b.place({ payer: "0xpp", net: "n1" });
+    ok((await b.admit(p1)).ok && await b.book(p1), "with the per-wallet share set to 1, a wallet's first sponsored approval is admitted");
+    const p2 = await b.admit(b.place({ payer: "0xpp", net: "n2" }));
+    const other = await b.admit(b.place({ payer: "0xqq", net: "n3" }));
+    ok(!p2.ok && p2.reason === B.UPTO_GAS_USED_TODAY && other.ok, `the same wallet's second is refused for its share; another wallet is admitted (${p2.reason}, ${other.ok})`);
+  } finally { if (prev === undefined) delete process.env.X402_UPTO_GAS_SPONSOR_PER_PAYER_DAILY; else process.env.X402_UPTO_GAS_SPONSOR_PER_PAYER_DAILY = prev; }
+}
+// A sponsored permit for an amount other than its payment's permitted amount
+// (agent402-mcp 0.23.2 sent the largest uint256) is refused before
+// verification, uncharged; a permit equal to the amount, and a payment with
+// no sponsoring, are judged as before.
+{
+  const budget = B.createUptoGasBudget({ max: () => 5, store: createMemoryLimits(), local: createMemoryLimits() });
+  const check = B.uptoGasVerifyCheck({ budget, declared: () => [KEY] });
+  const reqs = { scheme: "upto" };
+  const MAX = (2n ** 256n - 1n).toString();
+  const withPermit = (amount, permitted = "250000") => ({ payload: { permit2Authorization: { permitted: { token: SIGNED_2612.asset, amount: permitted } } }, extensions: { [KEY]: { info: { ...SIGNED_2612, amount } } } });
+  const unlimited = await check({ paymentPayload: withPermit(MAX), requirements: reqs });
+  const other = await check({ paymentPayload: withPermit("1"), requirements: reqs });
+  ok(unlimited?.abort && unlimited.reason === B.UPTO_GAS_PERMIT_AMOUNT && other?.reason === B.UPTO_GAS_PERMIT_AMOUNT, `a permit for the largest uint256, or any other amount than the payment's, is refused before verification (${unlimited?.reason}, ${other?.reason})`);
+  const words = String(unlimited?.message || "");
+  ok(/Nothing was charged/.test(words) && words.includes("the payment contract takes a permit only for the payment's own amount") && words.includes("agent402-mcp 0.23.3 signs the permit for the payment's own amount: update with npx -y agent402-mcp@latest") && !/unlimited|no limit/.test(words), "its words: uncharged, the permit must be for the payment's own amount, and 0.23.3 signs it so");
+  const equal = await check({ paymentPayload: withPermit("250000"), requirements: reqs });
+  const none = await check({ paymentPayload: { payload: { permit2Authorization: { permitted: { amount: "250000" } } } }, requirements: reqs });
+  const unread = await check({ paymentPayload: { extensions: { [KEY]: { info: { ...SIGNED_2612, amount: MAX } } } }, requirements: reqs });
+  ok(equal === undefined && none === undefined && unread === undefined, `control: a permit equal to the amount, a payment with no sponsoring, and one whose permitted amount does not read pass this check (${equal?.reason}, ${none?.reason}, ${unread?.reason})`);
+  const place = await B.uptoGasPlaceCheck({ budget, responseOnce: () => {} })({ result: { isValid: true, payer: SIGNED_2612.from }, paymentPayload: withPermit(MAX), requirements: reqs });
+  ok(place?.reason === B.UPTO_GAS_PERMIT_AMOUNT && budget.state().held === 0, "the place check refuses it too, and holds no place");
+}
+// A handoff counts each network's places in flight once, outside the sort:
+// at 500 places held and 512 waiting, a freed place is handed on in bounded
+// CPU time (the sort that rescanned every place per comparison took several
+// milliseconds per handoff).
+{
+  const u = B.createUptoGasBudget({ max: () => 500, local: createMemoryLimits(), store: createMemoryLimits(), perPayerDaily: 1000, perNetworkDaily: 100000, reserve: 0, waitMs: 120_000, maxWaiting: 512 });
+  const held = Array.from({ length: 500 }, (_, i) => u.place({ payer: `0xh${i}`, net: `h${i % 50}` }));
+  for (const pl of held) await u.admit(pl);
+  const waiters = Array.from({ length: 512 }, (_, i) => u.place({ payer: `0xw${i}`, net: `w${i % 64}` }));
+  const verdicts = waiters.map((pl) => u.admit(pl));
+  await waitUntil(() => u.state().waiting === 512, { deadlineMs: 10_000 });
+  ok(u.state().held === 500 && u.state().waiting === 512, `500 places held, 512 waiting (${u.state().held}, ${u.state().waiting})`);
+  const times = [];
+  for (let i = 0; i < 40; i++) {
+    const c0 = process.cpuUsage();
+    u.end(held[i]);
+    const c = process.cpuUsage(c0);
+    times.push((c.user + c.system) / 1000);
+  }
+  times.sort((a, b) => a - b);
+  const median = times[Math.floor(times.length / 2)];
+  ok(u.state().held === 500 && u.state().waiting === 472, `each freed place went to a waiter (${u.state().held} held, ${u.state().waiting} waiting)`);
+  ok(median < 3, `a handoff at 500 places and 512 waiters takes bounded CPU time (median ${median.toFixed(2)} ms)`);
+  for (const pl of waiters) u.end(pl);
+  for (const pl of held) u.end(pl);
+  await Promise.all(verdicts);
+}
 ok(B.sponsoredApprovalOf({ extensions: { bazaar: {} } }) === null && B.sponsoredApprovalOf({}) === null && B.sponsoredApprovalOf(null) === null, "control: no sponsoring key asks for nothing");
 ok(B.sponsoredApprovalId({ payload: { a: 1 } }, "0xAA") === B.sponsoredApprovalId({ payload: { a: 1 } }, "0xaa") && B.sponsoredApprovalId({ payload: { a: 1 } }, "0xaa") !== B.sponsoredApprovalId({ payload: { a: 1 } }, "0xbb"), "a place is keyed to the verified payer");
 
@@ -305,19 +368,23 @@ const settled = (h, want) => waitUntil(() => h.budget.state().held === want, { d
     ok(a1.status === 200 && a2.status === 402 && a2.text.includes(B.UPTO_GAS_USED_TODAY) && b1.status === 200, `a payer past its day share is refused; another payer is admitted (${a1.status}, ${a2.status}, ${b1.status})`);
     const a3 = await d.pay("/api/uuid", { from: A });
     ok(a3.status === 200, "control: that payer paying with no sponsorship (its approval in place) is served");
-    ok(a2.text.includes("unlimited Permit2 allowance") && a2.text.includes("approve Permit2") && a2.text.includes("exact scheme"), "the day-share refusal says one sponsored approval sets an unlimited allowance, and how to approve once or pay with exact");
+    ok(a2.text.includes("takes its own sponsored approval when its Permit2 allowance is short") && a2.text.includes("move up to that payment's amount") && a2.text.includes("approve Permit2") && a2.text.includes("exact scheme") && !/unlimited|no limit/.test(a2.text), "the day-share refusal says each call takes its own sponsored approval for that payment's amount, and how to approve once or pay with exact");
+    ok(Object.values(B.UPTO_GAS_MESSAGES).every((t) => !/unlimited|no limit|every later/.test(t)), "no refusal says a sponsored approval is unlimited or serves later calls");
   } finally { d.close(); }
-  // A wallet whose sponsored permit set an unlimited allowance: its later
-  // calls carry no sponsoring extension (agent402-mcp reads the allowance and
-  // signs no permit, mcp/test-upto-permit.js) and are admitted with no place.
+  // A sponsored permit covers one payment (the payment contract takes a
+  // permit only for that payment's amount, mcp/test-upto-permit.js), so a
+  // wallet that has not approved Permit2 itself asks on every call: under the
+  // default per-payer share each call is admitted and booked. Once the wallet
+  // approves Permit2 itself, its calls carry no extension and take no place.
   const m = await harness({ max: 10, declared: () => [KEY] });
   try {
     const W = "0x" + "9e".repeat(20);
     const first = await m.pay("/api/uuid", { sponsored: true, from: W });
-    const second = await m.pay("/api/uuid", { from: W });
-    const third = await m.pay("/api/uuid", { from: W });
-    const lastBody = m.calls.settledBodies.at(-1);
-    ok(first.status === 200 && second.status === 200 && third.status === 200 && m.budget.state().booked === 1 && m.budget.state().admitted === 1 && !lastBody?.extensions, `after one sponsored approval the wallet's second and third calls carry no extension, are served and take no place (${first.status}, ${second.status}, ${third.status}; ${JSON.stringify(m.budget.state())})`);
+    const second = await m.pay("/api/uuid", { sponsored: true, from: W });
+    const third = await m.pay("/api/uuid", { sponsored: true, from: W });
+    ok(first.status === 200 && second.status === 200 && third.status === 200 && m.budget.state().booked === 3 && m.calls.settledBodies.every((b) => b.extensions?.[KEY]), `a wallet that has not approved Permit2 is sponsored on its first, second and third calls, each booked (${first.status}, ${second.status}, ${third.status}; ${JSON.stringify(m.budget.state())})`);
+    const own = await m.pay("/api/uuid", { from: W });
+    ok(own.status === 200 && m.budget.state().booked === 3 && !m.calls.settledBodies.at(-1)?.extensions, `control: after it approves Permit2 itself its call carries no extension and takes no place (${own.status})`);
   } finally { m.close(); }
   const n = await harness({ max: 10, declared: () => [KEY], perNetworkDaily: 2 });
   try {
@@ -325,8 +392,10 @@ const settled = (h, want) => waitUntil(() => h.budget.state().held === want, { d
     for (const w of ["e5", "f6", "a7"]) r.push(await n.pay("/api/uuid", { sponsored: true, from: "0x" + w.repeat(20) }));
     ok(r[0].status === 200 && r[1].status === 200 && r[2].status === 402 && r[2].text.includes(B.UPTO_GAS_USED_TODAY), `a client network past its day share is refused (${r.map((x) => x.status)})`);
   } finally { n.close(); }
-  // The defaults: a network's share is a twenty-fifth of the cap (2 of 50,
-  // at least 1), and a fifth of the pool waits for networks with no approval today.
+  // The defaults: 500 a day, 20 a payer; a network's share is a twenty-fifth
+  // of the cap (20 of 500, at least 1), and a fifth of the pool (100) waits
+  // for networks with no approval today.
+  ok(B.UPTO_GAS_SPONSOR_DEFAULTS.dailyMax === 500 && B.UPTO_GAS_SPONSOR_DEFAULTS.perPayerDaily === 20 && B.uptoGasNetworkDaily(B.UPTO_GAS_SPONSOR_DEFAULTS.dailyMax) === 20 && B.uptoGasReserve(B.UPTO_GAS_SPONSOR_DEFAULTS.dailyMax) === 100, "the default caps: 500 a day, 20 a payer, 20 a network, 100 kept in reserve");
   ok(B.uptoGasNetworkDaily(50) === 2 && B.uptoGasNetworkDaily(10) === 1 && B.uptoGasReserve(50) === 10 && B.uptoGasReserve(1) === 1, "the network share and the reserve derive from the cap");
   {
     const v = B.createUptoGasBudget({ max: () => 50, local: createMemoryLimits(), store: createMemoryLimits() });

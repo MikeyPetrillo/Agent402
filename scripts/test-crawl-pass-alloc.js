@@ -180,6 +180,52 @@ ok(warm.collections < cold.collections, `...and starts fewer collections (${warm
   ok(IX._listingVerdictStatsForTest().kept === 50, `past its bound the oldest verdict is given up (${IX._listingVerdictStatsForTest().kept} kept of 50)`);
   IX.__setListingVerdictsMaxForTest(was);
 }
+// Eviction cost: a full store keeps one iterator over its keys from the first
+// removal on, so N evictions open it about once, never once each (a fresh
+// iterator per eviction walks every slot the earlier removals left, a cost
+// that grows with the deletions). Counted as Map.prototype.keys calls on a Map
+// of the store's bound, so other maps the screen reads are not counted.
+{
+  const BOUND = 50, N = 2000;
+  const keptWas = IX.__setKeptAnswersMaxForTest(BOUND);
+  const realKeys = Map.prototype.keys;
+  let opened = 0;
+  Map.prototype.keys = function keys() { if (this.size === BOUND) opened++; return realKeys.call(this); };
+  try {
+    for (let i = 0; i < N; i++) IX.classifyEcosystemCategory({ name: `Evict ${i}`, description: "plain" });
+  } finally { Map.prototype.keys = realKeys; }
+  const st = IX._keptAnswersStatsForTest().categories;
+  IX.__setKeptAnswersMaxForTest(keptWas);
+  ok(st.kept === BOUND && opened >= 1 && opened <= 3, `${N - BOUND} evictions open the store's key iterator ${opened} time(s), not once per eviction (${JSON.stringify(st)})`);
+}
+// A full store gives up its OLDEST key: the last 50 kept are answered from the
+// store and the first one stored is screened again. And a store holds memory
+// for what it keeps, not for its bound: 5,000 answers in a store bounded at
+// the production size retain well under the 3 MB a list of keys sized to the
+// bound held per store (five stores held 16 MB of the production-sized heap,
+// scripts/test-offload-stalls.js).
+{
+  const keptWas = IX.__setKeptAnswersMaxForTest(50);
+  for (let i = 0; i < 200; i++) IX.classifyEcosystemCategory({ name: `Ring ${i}`, description: "plain" });
+  const s0 = IX._keptAnswersStatsForTest().categories;
+  IX.classifyEcosystemCategory({ name: "Ring 199", description: "plain" });
+  IX.classifyEcosystemCategory({ name: "Ring 150", description: "plain" });
+  const s1 = IX._keptAnswersStatsForTest().categories;
+  IX.classifyEcosystemCategory({ name: "Ring 149", description: "plain" });
+  const s2 = IX._keptAnswersStatsForTest().categories;
+  ok(s1.hits === s0.hits + 2 && s1.runs === s0.runs && s2.runs === s1.runs + 1 && s2.kept === 50, `a full store gives up its oldest answers first: the newest 50 are kept, the one before them is screened again (${JSON.stringify(s2)})`);
+  const vm = await import("node:vm");
+  v8.setFlagsFromString("--expose-gc");
+  const gc = globalThis.gc || vm.runInNewContext("gc");
+  IX.__setKeptAnswersMaxForTest(IX.LISTING_VERDICTS_MAX);
+  gc(); gc();
+  const h0 = process.memoryUsage().heapUsed;
+  for (let i = 0; i < 5000; i++) IX.classifyEcosystemCategory({ name: `Held ${i}`, description: "plain" });
+  gc(); gc();
+  const heldMb = (process.memoryUsage().heapUsed - h0) / 1048576;
+  ok(IX._keptAnswersStatsForTest().categories.kept === 5000 && heldMb < 1.5, `a store bounded at ${IX.LISTING_VERDICTS_MAX} holding 5,000 answers retains ${heldMb.toFixed(2)} MB (under 1.5 MB: no list sized to the bound)`);
+  IX.__setKeptAnswersMaxForTest(keptWas);
+}
 // The directory's per-origin projection runs in slices, each a named turn, so a stall inside one names it.
 {
   const src = indexSource();

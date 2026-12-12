@@ -218,7 +218,7 @@ const charged = (out, req) => {
   }
   reads.length = 0;
   let e = null; try { await run({ url: `${H}/` }, mkReq({ scheme: "exact", quote: PRICE })); } catch (x) { e = x; }
-  ok(e?.statusCode === 402 && e.code === "per_page_needs_upto_or_credits" && e.message.includes(UPTO_MCP_MIN_VERSION) && /Permit2 contract/.test(e.message) && reads.length === 0, `an exact payment is refused before any read (${e?.statusCode} ${e?.code})`);
+  ok(e?.statusCode === 402 && e.code === "per_page_needs_upto_or_credits" && e.message.includes(UPTO_MCP_MIN_VERSION) && /Permit2 contract/.test(e.message) && e.message.includes("a wallet that has not approved Permit2 pays with a sponsored approval from agent402-mcp 0.23.3 on; versions before it can only pay from a wallet that approved Permit2.") && reads.length === 0, `an exact payment is refused before any read (${e?.statusCode} ${e?.code})`);
   ok(def.paymentRefusal(mkReq({ scheme: "exact" }), { url: `${H}/` })?.refused === true && def.paymentRefusal(mkReq({ scheme: "upto" }), { url: `${H}/` }) === null, "the gate-side refusal drops exact and passes upto");
 }
 

@@ -84,11 +84,12 @@ export function unpayableSchemes(accepts, wallets, { version = "" } = {}) {
 }
 
 /** The one gas sponsoring key this package answers: an EIP-2612 permit that
- *  approves Permit2 for the token's whole range (uint256 max), signed only when
- *  the wallet's allowance was read on chain and is short of the accept's
- *  amount, so a wallet that never approved Permit2 can pay an upto-only route
- *  without an approval transaction of its own, once: every later payment is
- *  its own Permit2 signature, for that payment's amount, with no permit. */
+ *  approves Permit2 for exactly the accept's amount (the payment contract
+ *  accepts a permit only for the amount the payment moves), signed only when
+ *  the wallet's allowance was read on chain and is short of that amount, so a
+ *  wallet that never approved Permit2 can pay an upto-only route without an
+ *  approval transaction of its own. Each such payment carries its own permit;
+ *  a wallet that approves Permit2 from its own wallet signs none. */
 export const EIP2612_GAS_SPONSORING_KEY = "eip2612GasSponsoring";
 /** Base mainnet's public RPC, read only for the token allowance and the permit
  *  nonce; AGENT402_BASE_RPC_URL replaces it. */
@@ -100,9 +101,6 @@ const ALLOWANCE_ABI = [{ type: "function", name: "allowance", stateMutability: "
 const NONCES_ABI = [{ type: "function", name: "nonces", stateMutability: "view", inputs: [{ name: "owner", type: "address" }], outputs: [{ type: "uint256" }] }];
 // Permit2's canonical address, the same on every EVM chain.
 const PERMIT2 = "0x000000000022D473030F116dDEE9F6B43aC78BA3";
-/** The allowance a sponsored permit sets: uint256 max, so one approval serves
- *  every later payment (Permit2 still takes only what each payment signs). */
-export const PERMIT_ALLOWANCE = (1n << 256n) - 1n;
 const PERMIT_TYPES = { Permit: [{ name: "owner", type: "address" }, { name: "spender", type: "address" }, { name: "value", type: "uint256" }, { name: "nonce", type: "uint256" }, { name: "deadline", type: "uint256" }] };
 
 /** The error a permit nonce that could not be read throws: it names the
@@ -114,11 +112,39 @@ export function baseRpcReadMessage(customRpc) {
     : `Base's public RPC could not be read for the permit nonce, so nothing was signed or sent; try again, or set ${BASE_RPC_VAR} to your own Base RPC`;
 }
 
+// One sponsored payment per wallet at a time, in this process: a permit's
+// nonce is the token's, so a second permit signed while the first's payment is
+// still in flight carries a stale nonce, and the server sponsors one payment
+// per payer at a time. A payment that needs a permit takes the wallet's turn
+// and keeps it until its paid call ends (the `hold` option hands the release to
+// the caller, which calls it then); the next one starts after it. A payment
+// that needs no permit takes no turn.
+const SPONSORED_TURNS = new Map(); // lower-cased owner -> the tail of its queue
+// The most a turn is kept with no release: the authorization's own validity, capped.
+const TURN_BACKSTOP_MAX_MS = 600_000;
+function takeSponsoredTurn(owner, backstopMs) {
+  const k = String(owner).toLowerCase();
+  const prev = SPONSORED_TURNS.get(k);
+  let free;
+  const done = new Promise((r) => { free = r; });
+  const tail = (prev || Promise.resolve()).then(() => done);
+  SPONSORED_TURNS.set(k, tail);
+  tail.then(() => { if (SPONSORED_TURNS.get(k) === tail) SPONSORED_TURNS.delete(k); });
+  let released = false;
+  let timer = null;
+  const release = () => { if (released) return; released = true; clearTimeout(timer); free(); };
+  return (prev || Promise.resolve()).then(() => {
+    timer = setTimeout(release, Math.min(Math.max(1000, backstopMs), TURN_BACKSTOP_MAX_MS));
+    if (typeof timer?.unref === "function") timer.unref();
+    return { release, waited: Boolean(prev) };
+  });
+}
+
 /** An upto scheme client that never signs the raw approve() transaction a
  *  402 may ask for (erc20ApprovalGasSponsoring signs an unlimited approval
  *  of Permit2 as a whole transaction): of the sponsoring extensions a 402
  *  declares, only eip2612GasSponsoring is answered. That one is a typed-data
- *  permit approving Permit2 (the only spender) for PERMIT_ALLOWANCE, signed
+ *  permit approving Permit2 (the only spender) for the accept's amount, signed
  *  only when the wallet's Permit2 allowance on that token was READ and is
  *  below the accept's amount; the Permit2 authorization beside it is for the
  *  accept's amount, the ceiling every cap is held against, as always. The allowance and the permit nonce are read here,
@@ -133,8 +159,21 @@ export function baseRpcReadMessage(customRpc) {
  *      (baseRpcReadMessage), nothing signed or sent.
  *  No RPC error's own text (which quotes the URL) ever leaves this client. On
  *  any other network, with no reader, no chain is read and no permit is
- *  signed. `customRpc` says the URL came from AGENT402_BASE_RPC_URL. */
-export function uptoClientOf(UptoEvmScheme, signer, { rpcUrl = DEFAULT_BASE_RPC_URL, customRpc = false } = {}) {
+ *  signed. `customRpc` says the URL came from AGENT402_BASE_RPC_URL.
+ *  A payment that signs a permit takes the wallet's sponsored turn
+ *  (takeSponsoredTurn) and hands its release to `hold(release)`, which
+ *  returns true when it will call it once the paid call ends; with no `hold`,
+ *  or one that returns false, the turn is released at once. A payment that
+ *  waited for a turn reads the allowance again, since the call before it may
+ *  have left enough; when that read fails, it throws the unread-nonce
+ *  sentence and nothing is signed or sent. */
+/** The error an unread Base RPC answer throws: the fixed sentence, never the RPC's own text. */
+function baseRpcReadError(customRpc) {
+  const e = new Error(baseRpcReadMessage(customRpc));
+  e.code = "BASE_RPC_READ_FAILED";
+  return e;
+}
+export function uptoClientOf(UptoEvmScheme, signer, { rpcUrl = DEFAULT_BASE_RPC_URL, customRpc = false, hold = null } = {}) {
   const plain = new UptoEvmScheme(signer);
   let rpcRead = null;
   const readerFor = (network) => {
@@ -162,33 +201,73 @@ export function uptoClientOf(UptoEvmScheme, signer, { rpcUrl = DEFAULT_BASE_RPC_
       return plain.createPaymentPayload(x402Version, requirements, bare);
     }
     if (allowance >= BigInt(requirements.amount)) return plain.createPaymentPayload(x402Version, requirements, bare);
-    let nonce;
+    const turn = await takeSponsoredTurn(owner, Number(requirements.maxTimeoutSeconds || 300) * 1000);
+    let handed = false;
     try {
-      nonce = BigInt(await read({ address: requirements.asset, abi: NONCES_ABI, functionName: "nonces", args: [owner] }));
-    } catch {
-      const e = new Error(baseRpcReadMessage(customRpc));
-      e.code = "BASE_RPC_READ_FAILED";
-      throw e;
+      if (turn.waited) {
+        // The allowance read short before the wait: one that cannot be read
+        // again is answered like an unread nonce (nothing signed or sent),
+        // never with a payment that carries no permit.
+        try {
+          allowance = BigInt(await read({ address: requirements.asset, abi: ALLOWANCE_ABI, functionName: "allowance", args: [owner, PERMIT2] }));
+        } catch {
+          throw baseRpcReadError(customRpc);
+        }
+        if (allowance >= BigInt(requirements.amount)) return plain.createPaymentPayload(x402Version, requirements, bare);
+      }
+      let nonce;
+      try {
+        nonce = BigInt(await read({ address: requirements.asset, abi: NONCES_ABI, functionName: "nonces", args: [owner] }));
+      } catch {
+        throw baseRpcReadError(customRpc);
+      }
+      // The Permit2 authorization for the accept's amount, then the permit,
+      // signed here from what was read: Permit2 as its spender, the accept's
+      // amount as its value (the value the payment contract requires), expiring
+      // with the authorization it rides with.
+      const result = await plain.createPaymentPayload(x402Version, requirements, bare);
+      const deadline = String(result?.payload?.permit2Authorization?.deadline ?? Math.floor(Date.now() / 1000 + Number(requirements.maxTimeoutSeconds || 300)));
+      const value = BigInt(requirements.amount);
+      const chainId = Number(String(requirements.network).split(":")[1]);
+      const signature = await signer.signTypedData({
+        domain: { name: requirements.extra.name, version: requirements.extra.version, chainId, verifyingContract: requirements.asset },
+        types: PERMIT_TYPES,
+        primaryType: "Permit",
+        message: { owner, spender: PERMIT2, value, nonce, deadline: BigInt(deadline) },
+      });
+      const info = { from: owner, asset: requirements.asset, spender: PERMIT2, amount: value.toString(), nonce: nonce.toString(), deadline, signature, version: "1" };
+      try { handed = typeof hold === "function" && hold(turn.release) === true; } catch { handed = false; }
+      return { ...result, extensions: { [EIP2612_GAS_SPONSORING_KEY]: { info } } };
+    } finally {
+      if (!handed) turn.release();
     }
-    // The Permit2 authorization for the accept's amount, then the permit,
-    // signed here from what was read: Permit2 as its spender, the whole range
-    // as its value, expiring with the authorization it rides with.
-    const result = await plain.createPaymentPayload(x402Version, requirements, bare);
-    const deadline = String(result?.payload?.permit2Authorization?.deadline ?? Math.floor(Date.now() / 1000 + Number(requirements.maxTimeoutSeconds || 300)));
-    const chainId = Number(String(requirements.network).split(":")[1]);
-    const signature = await signer.signTypedData({
-      domain: { name: requirements.extra.name, version: requirements.extra.version, chainId, verifyingContract: requirements.asset },
-      types: PERMIT_TYPES,
-      primaryType: "Permit",
-      message: { owner, spender: PERMIT2, value: PERMIT_ALLOWANCE, nonce, deadline: BigInt(deadline) },
-    });
-    const info = { from: owner, asset: requirements.asset, spender: PERMIT2, amount: PERMIT_ALLOWANCE.toString(), nonce: nonce.toString(), deadline, signature, version: "1" };
-    return { ...result, extensions: { [EIP2612_GAS_SPONSORING_KEY]: { info } } };
+  };
+  /** After a payment whose sponsored permit was refused for the allowance
+   *  (permit2_allowance_required): a load-balanced RPC node behind the latest
+   *  block can answer a stale nonce or allowance. Waits, at most `boundMs`,
+   *  until the token's nonce for the owner reads other than the nonce the
+   *  refused permit was signed with (read every `stepMs`), then returns; a
+   *  read that fails counts as no change. Signs and sends nothing. */
+  const awaitFreshPermitRead = async (paymentPayload, { boundMs = SPONSORED_RETRY_BOUND_MS, stepMs = 250 } = {}) => {
+    const info = paymentPayload?.extensions?.[EIP2612_GAS_SPONSORING_KEY]?.info;
+    const read = info ? readerFor(paymentPayload?.accepted?.network) : null;
+    if (!read || typeof info.asset !== "string") return false;
+    const until = Date.now() + Math.max(0, boundMs);
+    for (;;) {
+      try {
+        const n = BigInt(await read({ address: info.asset, abi: NONCES_ABI, functionName: "nonces", args: [signer.address] }));
+        if (n.toString() !== String(info.nonce)) return true;
+      } catch { /* no change read */ }
+      const left = until - Date.now();
+      if (left <= 0) return false;
+      await new Promise((r) => { const t = setTimeout(r, Math.min(stepMs, left)); t.unref?.(); });
+    }
   };
   return {
     scheme: "upto",
     findDefaultAsset: typeof plain.findDefaultAsset === "function" ? plain.findDefaultAsset.bind(plain) : undefined,
     createPaymentPayload,
+    awaitFreshPermitRead,
   };
 }
 /** A 402's extensions narrowed to the EIP-2612 sponsoring key, or undefined. */
@@ -196,6 +275,14 @@ export function onlyPermitSponsoring(extensions) {
   const e = extensions && typeof extensions === "object" ? extensions[EIP2612_GAS_SPONSORING_KEY] : undefined;
   return e && typeof e === "object" ? { [EIP2612_GAS_SPONSORING_KEY]: e } : undefined;
 }
+
+/** The payment's sponsored permit (its EIP-2612 sponsoring info), or null. */
+export function sponsoredPermitOf(paymentPayload) {
+  const info = paymentPayload?.extensions?.[EIP2612_GAS_SPONSORING_KEY]?.info;
+  return info && typeof info === "object" && typeof info.signature === "string" ? info : null;
+}
+/** The longest a refused sponsored payment waits for a fresh nonce read before its one retry. */
+export const SPONSORED_RETRY_BOUND_MS = 2_000;
 
 /** True when a refused upto payment's answer says the wallet has not
  *  approved the Permit2 contract for the token (the reason a facilitator
