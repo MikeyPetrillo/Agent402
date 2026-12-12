@@ -44,6 +44,9 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
   ok(listed.length === 74 && new Set(listed).size === 74 && JSON.stringify([...AWS_DEFAULT_SLUGS]) === JSON.stringify(listed), "the default slug list is the 74 listed tools, each once");
   ok(listed.includes("settlement-calendar") && AWS_DEFAULT_SLUGS.includes("settlement-calendar"), "settlement-calendar, its rail rules cited to public sources, is on the AWS default list");
   ok(!listed.includes("edgar-insider-trades") && !listed.includes("fec-candidates"), "the held slugs are not listed");
+  const { awsStartPage } = await import("../src/aws-start-page.js");
+  const named = awsStartPage({ baseUrl: "https://example.test", defs: new Map(), config: {}, listingUrl: "https://aws.amazon.com/marketplace/pp/prodview-test" });
+  ok(named.includes('<meta property="og:url" content="https://example.test/aws/start">') && named.includes('<link rel="canonical" href="https://example.test/aws/start">'), "with the listing named, og:url is the canonical address");
 }
 
 // ---- booted ------------------------------------------------------------------
@@ -94,6 +97,20 @@ try {
   const others = [...html.matchAll(/\b(?:href|src|action)="([^"]*)"/g)].map((m) => m[1]).filter((h) => !anchors.includes(h.replace(/&amp;/g, "&")));
   ok(others.every((h) => /^\/(?:js|fonts)\/|^\/favicon\.|^\/logo\.png|^\/manifest\.webmanifest$/.test(h)), `the page's other references are its own assets (${others.filter((h) => !/^\/(?:js|fonts)\/|^\/favicon\.|^\/logo\.png|^\/manifest\.webmanifest$/.test(h)).join(", ") || "only assets"})`);
   ok(!/<nav\b|<footer\b|<form\b/.test(html), "no site navigation, footer or form");
+  {
+    // Step 1 sends the buyer to the listing and asks for no subscription (the listing sells per call).
+    const step1 = (/<ol>\s*<li>([\s\S]*?)<\/li>/.exec(html) || [])[1] || "";
+    const s1 = step1.replace(/<[^>]+>/g, " ");
+    ok(/Find the listing/.test(s1) && !/\bsubscribe\b/i.test(s1) && /No subscription is needed/.test(s1), `setup step 1 asks the buyer to open the listing, never to subscribe (${s1.trim().slice(0, 120)})`);
+    // A shared link shows a card: the Open Graph and Twitter tags every public page carries.
+    const meta = (attr, name) => (new RegExp(`<meta ${attr}="${name}" content="([^"]*)"`).exec(html) || [])[1];
+    const card = meta("property", "og:image");
+    ok(meta("property", "og:title") === "Agent402 on AWS Marketplace" && meta("property", "og:description") && meta("property", "og:type") === "website"
+      && card && card.startsWith(`${origin}/card.png`) && meta("name", "twitter:card") === "summary_large_image"
+      && meta("name", "twitter:title") === "Agent402 on AWS Marketplace" && meta("name", "twitter:image") === card,
+      `/aws/start carries the og and twitter card tags (${card})`);
+    ok(!meta("property", "og:url"), "no og:url while the page is unindexed and names no canonical");
+  }
   const text = html.replace(/<style>[\s\S]*?<\/style>/g, "").replace(/<[^>]+>/g, " ");
   // The tables quote each tool's own purpose (a stablecoin tool names USDC); the page's own copy names no other way to pay.
   const prose = html.replace(/<style>[\s\S]*?<\/style>/g, "").replace(/<table[\s\S]*?<\/table>/g, "").replace(/<[^>]+>/g, " ");
