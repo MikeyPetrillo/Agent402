@@ -29,7 +29,7 @@ const entry = (name, tools) => ({ manifest: { name }, tools, fetchedAt: Date.now
 const tool = (origin, over) => ({ seller: origin, method: "POST", route: "/api/x7", price: "$0.002", category: "utility", tags: [], ...over });
 cache.clear();
 // Described: its own description and tags carry the task; its path does not.
-cache.set("https://described.example", entry("Doc Works", [tool("https://described.example", { slug: "x7", name: "Doc Works", description: "Convert a PDF file to markdown text.", tags: ["pdf", "markdown"] })]));
+cache.set("https://described.example", entry("Doc Works", [tool("https://described.example", { slug: "x7", name: "Doc Works", description: "Converts a PDF file to markdown text.", tags: ["pdf", "markdown"] })]));
 // Slug only: its own slug carries the task; its description and tags do not.
 cache.set("https://slugonly.example", entry("Q Labs", [tool("https://slugonly.example", { route: "/api/q9", slug: "pdf-markdown-convert", name: "Q", description: "Fast and reliable.", tags: [] })]));
 // Control: nothing it wrote shares a word with the task.

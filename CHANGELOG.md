@@ -156,6 +156,11 @@ Index:
   fields.
 - Response times hold steadier while the seller index and the seller boards
   refresh.
+- An outside seller's description is served as its descriptive sentences
+  only: a sentence written to the reader, in the imperative mood, comparing
+  the listing with other tools or setting a policy over every request is left
+  out, and `sellerProvided.descriptionSentencesDropped` counts those sentences
+  (with `descriptionNote` when none is left).
 
 MCP:
 - The credits connector's catalog text says how a call is paid from credits

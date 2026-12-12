@@ -326,7 +326,7 @@ import { routeTiebreakLabels } from "./route-order.js";
 import { routeExcludedCategory } from "./route-category.js";
 import { withoutAttributions } from "./data-attribution.js";
 import { addSellerProvided, screenSellerUrlForServe, LISTING_NAME_MAX, LISTING_DESCRIPTION_MAX, cleanListingText, cleanListingName, untrustedMarker, screenSellerNameForServe, listingFieldsFinding as listingFieldsFindingOnce, servedFieldsReadAsInstruction, fieldInstructs, identifierText, sellerProvided, EMPTY_SELLER_PROVIDED, warmListingScreens, neutralToolName as neutralToolNameOnce, neutralPath as neutralPathOnce, sellerHostLabel, verifiedOriginOf } from "./listing-text.js";
-import { looksLikeListingInjection, matchesInjectionPhrase, listingInjectionFinding } from "./listing-screen.js";
+import { looksLikeListingInjection, matchesInjectionPhrase, listingInjectionFinding, descriptiveSentences } from "./listing-screen.js";
 // THE LISTING SCREEN'S VERDICTS, KEPT BY TEXT. The screen (listingFieldsFinding,
 // src/listing-text.js) is a function of the text it reads and nothing else,
 // and it costs about a tenth of a millisecond a row: a crawl that stores an
@@ -9955,9 +9955,13 @@ export function screenListingForServe({ name, description, category, tags, slug,
     finding,
   };
   const keep = (v, field) => (finding && field != null && withheld(field, v) ? null : v);
+  // An unflagged description is served as its descriptive sentences only
+  // (descriptiveSentences, src/listing-screen.js), with a count of the rest.
+  const described = finding ? null : descriptiveSentences(own.description);
   served.provided = sellerProvided({
     name: keep(own.name, name),
-    description: finding ? null : own.description || null,
+    description: finding ? null : described.text || null,
+    descriptionSentencesDropped: described?.dropped || null,
     category: keep(own.category ?? null, category),
     tags: finding ? null : own.tags.length ? own.tags : null,
     slug: keep(own.slug ?? null, slug == null ? slug : identifierText(slug)),
@@ -9968,7 +9972,7 @@ export function screenListingForServe({ name, description, category, tags, slug,
  *  answer), with the seller's own name. */
 export function listingEnvelope(served, sellerName = null) {
   const p = served?.provided || {};
-  return sellerProvided({ sellerName, name: p.name, description: p.description || null, category: p.category ?? null, tags: Array.isArray(p.tags) && p.tags.length ? p.tags : null, slug: p.slug ?? null });
+  return sellerProvided({ sellerName, name: p.name, description: p.description || null, descriptionSentencesDropped: p.descriptionSentencesDropped ?? null, category: p.category ?? null, tags: Array.isArray(p.tags) && p.tags.length ? p.tags : null, slug: p.slug ?? null });
 }
 /** A seller's display name for serving: the host we crawled, never the name
  *  the seller wrote (that rides in the envelope, sellerProvidedNameOn). */

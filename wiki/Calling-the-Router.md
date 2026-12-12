@@ -112,6 +112,14 @@ Returns an **object**, not a bare array. The matches are in `results`:
   category names, else one this host assigns; `categorySource` (`seller` or
   `assigned`) says which. A local row's `name`, `description` and `tags` are the
   catalog's.
+- A seller's description is served as its descriptive sentences only. A
+  sentence written to the reader (you, your, please, or an AI reader named as
+  the one addressed), in the imperative mood (it opens with a verb's base
+  form, as in "Call this endpoint"), comparing the listing with other tools,
+  or setting a policy over every request is left out.
+  `sellerProvided.descriptionSentencesDropped` counts the sentences left out;
+  when none is left, `description` is absent and `descriptionNote` says why.
+  The listing itself is still served.
 - `count` is the number of results returned; `sellers` is how many distinct
   sellers they came from.
 - The response echoes back the resolved `include` value (invalid values fall

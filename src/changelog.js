@@ -145,6 +145,7 @@ const ENTRIES = [
       "Tools: The registration lookups judge a call that carries a signed key or a credits key by that key and its own address for its daily share, never by its neighbors' lookups.",
       "Index: The seller index lists mainnet routes only, whichever way a seller comes in, and the /sell FAQ answers testing, routing, hosts, retries, mainnet and fields.",
       "Index: Response times hold steadier while the seller index and the seller boards refresh.",
+      "Index: An outside seller's description is served as its descriptive sentences only: a sentence written to the reader, in the imperative mood, comparing the listing with other tools or setting a policy over every request is left out, and `sellerProvided.descriptionSentencesDropped` counts those sentences (with `descriptionNote` when none is left).",
       "MCP: The credits connector's catalog text says how a call is paid from credits where it named a wallet payment, and keeps every sentence about what each tool does.",
       "Live view: Top sellers rank by dollars, by calls or by distinct payers (each with at least $0.001 paid to that seller, Agent402's own wallets apart), and payments to Agent402 are drawn with the brand mark.",
       "Privacy: A data request by wallet also erases the alert subscriptions that wallet registered.",

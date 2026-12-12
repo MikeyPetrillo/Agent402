@@ -401,6 +401,12 @@ const ENVELOPE_FIELDS = Object.freeze({
   fields: LISTING_DESCRIPTION_MAX,
 });
 export const SELLER_PROVIDED_FIELDS = Object.freeze(Object.keys(ENVELOPE_FIELDS));
+/** Beside the seller's description, two fields of ours: how many of its
+ *  sentences were left out because they addressed the reader, read as an
+ *  instruction or compared the listing with other tools (descriptiveSentences
+ *  in src/listing-screen.js), and, when none was left, a fixed note. */
+export const DESCRIPTION_DROPPED_FIELD = "descriptionSentencesDropped";
+export const DESCRIPTION_ALL_DROPPED_NOTE = "Every sentence of the seller's description addressed its reader, read as an instruction or compared this listing with other tools, so none is served.";
 /** An envelope that holds no seller text (every field withheld). */
 export const EMPTY_SELLER_PROVIDED = Object.freeze({ untrusted: true });
 const ENVELOPE_ITEMS_MAX = 32, ENVELOPE_KEYS_MAX = 16, ENVELOPE_DEPTH_MAX = 3;
@@ -448,13 +454,19 @@ export function sellerProvided(fields) {
     out[k] = v;
     n++;
   }
+  const dropped = fields[DESCRIPTION_DROPPED_FIELD];
+  if (Number.isSafeInteger(dropped) && dropped > 0) {
+    out[DESCRIPTION_DROPPED_FIELD] = dropped;
+    if (out.description === undefined) out.descriptionNote = DESCRIPTION_ALL_DROPPED_NOTE;
+    n++;
+  }
   return n ? Object.freeze(out) : null;
 }
 /** `env` (an envelope or null) with `fields` added: the result is one
  *  envelope built again by sellerProvided, so every value is read by its rule. */
 export function addSellerProvided(env, fields) {
   const base = {};
-  if (env && typeof env === "object") for (const k of SELLER_PROVIDED_FIELDS) if (Object.hasOwn(env, k)) base[k] = env[k];
+  if (env && typeof env === "object") for (const k of [...SELLER_PROVIDED_FIELDS, DESCRIPTION_DROPPED_FIELD]) if (Object.hasOwn(env, k)) base[k] = env[k];
   return sellerProvided({ ...base, ...fields });
 }
 /** The most nodes withSellerProvidedNote walks looking for an envelope; an
