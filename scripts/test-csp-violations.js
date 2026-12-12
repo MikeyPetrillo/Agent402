@@ -28,6 +28,7 @@ import { chromium } from "playwright";
 import { styleAttributesIn, STYLE_MARK_NAME } from "./lib/served-style-attributes.js";
 import { bootServer } from "./lib/boot-server.js";
 import { directReadFails } from "./lib/upstream-outage.js";
+import { analyticsTagVerdict } from "./lib/analytics-tag-verdict.js";
 
 const BASE = process.env.TARGET_URL || "http://127.0.0.1:3000";
 let pass = 0, fail = 0;
@@ -422,12 +423,19 @@ for (const { path, run } of interactions) {
   // then the host was out for everyone, and the run says so by name.
   const loaded = seen.has("script https://www.googletagmanager.com");
   const reported = [...seen.keys()].some((k) => k.endsWith(" https://www.google-analytics.com"));
-  if (loaded && reported) ok(true, "analytics pass: the tag loaded from www.googletagmanager.com and reported to www.google-analytics.com");
-  else {
-    const out = await directReadFails("https://www.googletagmanager.com/gtag/js?id=G-TEST000000", { accept: "*/*" });
-    if (out) console.log("  EXCUSED - analytics pass: the tag did not load or report, and the runner's own direct read of www.googletagmanager.com fails too (an outage of the tag's host, not of ours)");
-    ok(out, `analytics pass: the tag loaded and reported (loaded ${loaded}, reported ${reported}; the runner's direct read of www.googletagmanager.com ${out ? "fails too: excused" : "answers, so the pass checked less: not excused"})`);
-  }
+  const v = await analyticsTagVerdict({ loaded, reported, readFails: directReadFails });
+  if (v.excuse) console.log(`  ${v.excuse}`);
+  ok(v.pass, v.line);
+  // Controls: a blocked tag with a failing direct read is excused by name and
+  // passes; a blocked tag with a direct read that answers fails; a direct
+  // read is never made when the tag loaded and reported.
+  const blockedOut = await analyticsTagVerdict({ loaded: true, reported: false, readFails: async () => true });
+  ok(blockedOut.pass && blockedOut.excused && /^EXCUSED - /.test(blockedOut.excuse || ""), `control: a blocked tag with a failing direct read is excused and named (${blockedOut.excuse})`);
+  const blockedUp = await analyticsTagVerdict({ loaded: false, reported: false, readFails: async () => false });
+  ok(!blockedUp.pass && !blockedUp.excuse && /not excused/.test(blockedUp.line), "control: a blocked tag with a direct read that answers fails");
+  let read = false;
+  const fine = await analyticsTagVerdict({ loaded: true, reported: true, readFails: async () => { read = true; return true; } });
+  ok(fine.pass && !fine.excused && !read, "control: a tag that loaded and reported passes with no direct read");
 }
 
 await browser.close();
