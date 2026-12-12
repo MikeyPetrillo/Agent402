@@ -1090,7 +1090,7 @@ import { privacyRepresentativesStatus } from "./privacy-representatives.js";
 import { recordChildSafetyEvent, recordStepMinorsRefusal, childSafetyReportStatus, startChildSafetyEvents, refusalNamesMinors, minorsCategoryOf } from "./child-safety-events.js";
 import { evidenceWatchList, LOW_VOLUME_USD } from "./evidence-watch.js";
 import { outboundDestinationStore } from "./outbound-destinations.js";
-import { leased, stateStoresReady, stateStoresLoaded, stateDbStatus, stateDbEnabled, stopLeases, releaseHeldLeases, closeStateDb, setUnloadedStoresProbe, unloadedStateStores, stateQueryStats, stateQuery, stateDbSchema, withLease } from "./state-db.js";
+import { leased, stateStoresReady, stateStoresLoaded, stateDbStatus, stateDbEnabled, stopLeases, releaseHeldLeases, closeStateDb, setUnloadedStoresProbe, unloadedStateStores, stateQueryStats, stateQuery, stateDbSchema, withLease, stateDbPoolFigures } from "./state-db.js";
 import { verifySubjectRequest, walletSubjectRun } from "./subject-wallet.js";
 import { markAiGenerated, AI_GENERATED_HEADER, withReportAiMark } from "./ai-generated.js";
 import { ledgerDeadLetterStatus, flushJournals } from "./ledger-mirror.js";
@@ -5501,7 +5501,10 @@ app.get("/api/gateway-status", async (req, res) => {
     // heartbeat page on "reached".
     upstreamCaps: (() => { try { return upstreamCapsWord(); } catch { return "unknown"; } })(),
     // The state database (the stores that left the volume): one word.
-    stateDb: { status: stateDbStatus() },
+    // The operator view adds the pool's figures and the last connection
+    // fault's class (src/state-db.js stateDbPoolFigures; never a connection
+    // string), so a degraded read says whether the pool or the database was slow.
+    stateDb: full ? { status: stateDbStatus(), ...(() => { try { return { pool: stateDbPoolFigures() }; } catch { return {}; } })() } : { status: stateDbStatus() },
     // The live rail scan behind /revenue (src/revenue-live.js): fresh / due
     // (past its period or missing a newly offered rail, inside the grace a
     // refresh needs) / stale (the refresh is not landing) / cold. One word.

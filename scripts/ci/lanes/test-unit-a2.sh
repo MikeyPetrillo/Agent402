@@ -324,6 +324,7 @@ t node scripts/test-state-ledger-checksum-pg.js
 t node scripts/test-state-export-pg.js
 # The server through a Postgres outage and back, a burst, a clean drain; two processes on one schema.
 t node scripts/test-state-db-resilience.js
+t node scripts/test-status-read-why.js
 t node scripts/test-surface-memo-partial-pg.js
 t node scripts/test-index-unloaded-503-pg.js
 t node scripts/test-state-db-overlap.js

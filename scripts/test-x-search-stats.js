@@ -209,7 +209,50 @@ try {
     stats._resetXSearchStats();
     full = await stats.xSearchAuthorsStatus({ now: noon, full: true });
     ok(full.status === "ok" && full.scope === "stored", `control: a good read reads stored (${full.scope})`);
+    ok(full.readFailures && full.readFailures.counts.deadline === 0 && full.readFailures.counts.error === 0 && full.readFailures.recent.length === 0, `control: a good read records no failure (${JSON.stringify(full.readFailures)})`);
     stats._xSearchStatsDoc().read = realRead;
+  }
+
+  // Why a status read failed: each failure is recorded with its cause class,
+  // its phase and its timings, on the operator view only.
+  {
+    const noon = Date.parse(`${new Date().toISOString().slice(0, 10)}T12:00:00.000Z`);
+    stats._resetXSearchStats();
+    const d = stats._xSearchStatsDoc();
+    const realRead = d.read.bind(d);
+    const step = stats.X_SEARCH_STATUS_RETRY_MS + 1;
+    // deadline: the store never answers.
+    d.read = () => new Promise(() => {});
+    await stats.xSearchAuthorsStatus({ now: noon });
+    // error: the read throws.
+    d.read = () => Promise.reject(Object.assign(new Error("Connection terminated unexpectedly to postgres://user:secret@host/db"), {}));
+    await stats.xSearchAuthorsStatus({ now: noon + step });
+    // error: the store answers ok:false.
+    d.read = () => Promise.resolve({ ok: false, error: "postgres://user:secret@host/db" });
+    await stats.xSearchAuthorsStatus({ now: noon + 2 * step });
+    // deadline with the loop held during the wait: the hold shows as loop active time.
+    d.read = () => new Promise((r) => setTimeout(r, 5_000).unref());
+    setTimeout(() => { const until = Date.now() + 150; while (Date.now() < until) { /* hold the loop */ } }, 20);
+    await stats.xSearchAuthorsStatus({ now: noon + 3 * step });
+    const pub = await stats.xSearchAuthorsStatus({ now: noon + 3 * step + 1 });
+    ok(JSON.stringify(Object.keys(pub)) === '["status"]', `the public word carries no failure figures (${JSON.stringify(pub)})`);
+    const f = (await stats.xSearchAuthorsStatus({ now: noon + 3 * step + 2, full: true })).readFailures;
+    ok(f.counts.deadline === 2 && f.counts.error === 2, `failures are counted by cause class (${JSON.stringify(f.counts)})`);
+    const [hung, threw, notOk, held] = f.recent;
+    ok(hung.cause === "deadline" && hung.phase === "pending" && hung.wallMs >= stats.X_SEARCH_STATUS_READ_MS - 10 && !("errorClass" in hung), `a read that never answers is a deadline, its phase and wait named (${JSON.stringify(hung)})`);
+    ok(threw.cause === "error" && threw.errorClass === "terminated", `a read that throws is an error with its class, never its message (${JSON.stringify(threw)})`);
+    ok(notOk.cause === "error" && notOk.errorClass === "store", `a store that answers ok:false is an error of class store (${JSON.stringify(notOk)})`);
+    ok(held.cause === "deadline" && held.loopActiveMs >= 120, `the loop's held time during the wait is recorded (${held.loopActiveMs} ms)`);
+    ok(!JSON.stringify(f).includes("secret") && !JSON.stringify(f).includes("postgres://"), "no message or connection string reaches the figures");
+    ok(["connectMs", "queryMs", "statements", "poolWaitingAtConnect", "at"].every((k) => k in hung), "each failure carries the connection wait, the query time and the pool's waiters");
+    for (let i = 0; i < stats.READ_FAILURES_KEEP + 5; i++) {
+      d.read = () => Promise.reject(new Error("x"));
+      await stats.xSearchAuthorsStatus({ now: noon + (4 + i) * step });
+    }
+    const g = stats.xSearchReadFailures();
+    ok(g.recent.length === stats.READ_FAILURES_KEEP && g.counts.error === 2 + stats.READ_FAILURES_KEEP + 5 && g.recent.at(-1).errorClass === "other", `the last ${stats.READ_FAILURES_KEEP} failures are kept, the counts run on (${g.recent.length}, ${g.counts.error})`);
+    d.read = realRead;
+    stats._resetXSearchStats();
   }
 
   // A flush keeps the flushed reads in the word: no alert -> ok -> alert flap.
