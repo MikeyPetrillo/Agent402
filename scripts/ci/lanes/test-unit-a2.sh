@@ -179,6 +179,8 @@ t node scripts/test-index-stamp-only-pg.js
 t node scripts/test-index-persist-slices-pg.js
 # A row of tens of megabytes is written and warm-started under a statement limit it outlasts (the one-row fallback)
 t node scripts/test-index-large-row-pg.js
+# The state database's warm start and pull screen each folded row's request contracts before any lookup (counted)
+t node scripts/test-contract-prewarm-pg.js
 # A 77k-tool seller is stored as a header and parts
 t node scripts/test-index-parts-pg.js
 # The boot's warm start at production size (9,881 sellers, about 358k tools, parted rows) never holds the loop past the offload bound; its log reports the hold
