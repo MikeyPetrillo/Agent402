@@ -66,7 +66,8 @@ const { contentSecurityPolicy, securityHeaders } = await import("../src/security
 const csp = contentSecurityPolicy();
 const cspGa = contentSecurityPolicy({ analytics: true });
 ok(/script-src 'self' https:\/\/static\.cloudflareinsights\.com;/.test(csp), "CSP: the site policy allows scripts from this origin and the CDN's page-speed beacon host only");
-ok(/script-src 'self' https:\/\/static\.cloudflareinsights\.com https:\/\/www\.googletagmanager\.com;/.test(cspGa) && cspGa.replace(" https://www.googletagmanager.com", "") === csp, "CSP: the analytics policy adds exactly www.googletagmanager.com");
+ok(/script-src 'self' https:\/\/static\.cloudflareinsights\.com https:\/\/www\.googletagmanager\.com;/.test(cspGa) && cspGa.replace(" https://www.googletagmanager.com;", ";").replace(" https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com;", ";") === csp, "CSP: the analytics policy adds exactly www.googletagmanager.com to script-src and the tag's report hosts to connect-src");
+ok(!/connect-src[^;]*google/.test(csp), "CSP: the site policy names no analytics host in connect-src");
 ok(![csp, cspGa].some((c) => /script-src[^;]*('unsafe-inline'|'unsafe-eval'|\*)/.test(c)), "CSP: no unsafe-inline, unsafe-eval or wildcard in script-src");
 {
   // Per answer: only a body that carries the GA loader widens script-src.

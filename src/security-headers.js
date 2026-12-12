@@ -66,6 +66,16 @@ function headIsInert(res, headArgs) {
 // that carries the first-party GA loader (src/ledger-chrome.js gaSnippet,
 // which leaves it off every bearer-link page) gets it in script-src.
 const GA_SCRIPT_HOST = "https://www.googletagmanager.com";
+// The hosts the analytics tag reports to (Google's own list for a tag set
+// under a policy), named only on an answer that carries the loader; it
+// loads nothing and reports nothing until the visitor's consent allows it.
+export const GA_CONNECT_HOSTS = Object.freeze(["https://*.google-analytics.com", "https://*.analytics.google.com", "https://www.googletagmanager.com"]);
+// The live view's figures: the home page reads them from the live service.
+export const LIVE_CONNECT_HOST = "https://live.agent402.tools";
+// The origin the pages print (BASE_URL): a page script reads its own API at
+// that address, which is this origin unless the page was opened at another
+// of the server's hostnames. Named when it is an https origin.
+const printedOrigin = () => { try { const u = new URL(process.env.BASE_URL || ""); return u.protocol === "https:" ? [u.origin] : []; } catch { return []; } };
 // The CDN's cookieless page-speed beacon (its web analytics, injected at the
 // edge): the script's one host, and the one host it posts its timings to. The
 // connect host is named on its own so the policy states it whatever else
@@ -182,7 +192,7 @@ export function cdnBeaconAllowed(path) {
 }
 export function contentSecurityPolicy({ analytics = false, rum = true } = {}) {
   const scripts = ["'self'", ...(rum ? [CDN_RUM_SCRIPT_HOST] : []), ...(analytics ? [GA_SCRIPT_HOST] : [])].join(" ");
-  const connects = ["'self'", ...(rum ? [CDN_RUM_CONNECT_HOST] : []), "https:"].join(" ");
+  const connects = ["'self'", ...printedOrigin(), LIVE_CONNECT_HOST, ...(rum ? [CDN_RUM_CONNECT_HOST] : []), ...(analytics ? GA_CONNECT_HOSTS : [])].join(" ");
   return (
     // script-src drops 'unsafe-inline' (2026-08-16): every page-behavior
     // script site-wide now lives in a real file under /js/:file (strict
@@ -199,13 +209,18 @@ export function contentSecurityPolicy({ analytics = false, rum = true } = {}) {
     // an answer whose body carries the GA loader (see securityHeaders); it
     // serves the Google Analytics tag loaded by assets/js/ga-loader.js when
     // GA_MEASUREMENT_ID is set, and its collection requests ride the
-    // existing connect-src/img-src https:.
+    // img-src https: and the hosts in GA_CONNECT_HOSTS, named in connect-src
+    // only on that answer.
     // form-action: a form submits only to this origin, or to mailto: (the
     // /company contact form opens the visitor's email app). Card checkout is
     // a redirect, never a form post to another origin.
     // scripts/test-csp-form-action.js keeps every form in the tree inside it.
     // The CDN's page-speed beacon adds its script host to script-src and its
     // collection host to connect-src (CDN_RUM_*), nothing wider.
+    // connect-src names the hosts the pages read (2026-12-12): this origin,
+    // the live view's service, the beacon's host and, with the analytics
+    // loader, its report hosts; no other host (scripts/test-csp-violations.js
+    // loads every page and reads each request a page makes to another host).
     // Inline style is allowed by hash only (2026-12-12): style-src names 'self' here, and
     // the send above adds the hash of each stylesheet this server wrote into
     // the answer (src/style-hash.js), so no style attribute and no <style>

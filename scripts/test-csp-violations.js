@@ -142,6 +142,19 @@ async function freshPage({ operator = false } = {}) {
   return { page, violations };
 }
 
+// The network log: every host another than this origin a page connects to
+// (fetch, XHR, an event stream, a socket, a beacon), and the policies served.
+// connect-src names hosts, never a whole scheme: the log is the list it needs.
+const CONNECT_TYPES = new Set(["fetch", "xhr", "eventsource", "websocket", "ping"]);
+const connectHosts = new Map();
+const policies = new Set();
+function readConnect(r) {
+  if (!CONNECT_TYPES.has(r.resourceType())) return;
+  let u; try { u = new URL(r.url()); } catch { return; }
+  if (u.origin === new URL(BASE).origin) return;
+  connectHosts.set(u.origin, (connectHosts.get(u.origin) || 0) + 1);
+}
+
 // The served markup of each page loaded: style attributes and a leaked mark.
 const markupFindings = [];
 function readMarkup(path, html) {
@@ -211,11 +224,12 @@ const unloaded = [];
 const loadPage = async (path, navTimeoutMs, opts = {}) => {
   const { page, violations } = await freshPage(opts);
   const open = new Set();
-  page.on("request", (r) => open.add(r));
+  page.on("request", (r) => { open.add(r); readConnect(r); });
   page.on("requestfinished", (r) => open.delete(r));
   page.on("requestfailed", (r) => open.delete(r));
   try {
     const res = await page.goto(`${BASE}${path}`, { waitUntil: "networkidle", timeout: navTimeoutMs });
+    if (res) policies.add(res.headers()["content-security-policy"] || "");
     if (res && /text\/html/i.test(res.headers()["content-type"] || "")) readMarkup(path, await res.text().catch(() => null));
     await page.waitForTimeout(300); // let any deferred/polling script fire once
   } catch (e) {
@@ -236,6 +250,9 @@ ok(allViolations.length === 0, `zero CSP violations across ${loaded} page loads 
 ok(unloaded.length === 0, `every page reached network idle within its deadline (${unloaded.length} did not)`);
 for (const u of unloaded) console.error(`  ${u.path}: ${u.error}; requests still open: ${u.open.length ? u.open.join(", ") : "none"}`);
 ok(markupFindings.length === 0, `no served page carries a style attribute or the stylesheet mark (${markupFindings.length} do)`);
+console.log(`  hosts the pages connect to beyond this origin: ${[...connectHosts].map(([h, n]) => `${h} (${n})`).join(", ") || "none"}`);
+const connectSrc = [...policies].map((p) => (p.split(";").find((d) => /^\s*connect-src\b/.test(d)) || "").trim()).filter(Boolean);
+ok(connectSrc.length > 0 && connectSrc.every((d) => !/\s(https?:|\*)(\s|$)/.test(d)), `connect-src names hosts, never a whole scheme or a wildcard (${[...new Set(connectSrc)].join(" | ")})`);
 for (const m of markupFindings.slice(0, 40)) console.error(`  ${m}`);
 
 // Control: the detector reads a refused style. A page whose policy allows no
