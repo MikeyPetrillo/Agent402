@@ -8797,6 +8797,7 @@ registerMemoryStore("server.surfaceMemo", () => surfaceMemo, { note: "page and A
 registerMemoryStore("server.chainSellerViews", null, {
   note: "per-seller chain pages (bounded LRU)",
   figure: () => ({ rows: chainSellerViewMemo.size(), mb: chainSellerViewMemo.bytes() / 1048576 }),
+  count: () => ({ entries: chainSellerViewMemo.size(), mb: chainSellerViewMemo.bytes() / 1048576 }),
 });
 registerMemoryStore("server.externalServes", () => externalServesMemo, { note: "outside-seller matches per query" });
 registerMemoryStore("server.chainActivity", () => chainActivityByWallet, { note: "per-wallet chain activity" });

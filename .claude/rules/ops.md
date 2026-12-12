@@ -194,6 +194,16 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
   config file for the main service), whose `ENV NODE_OPTIONS` sets `--max-semi-space-size=64
   --max-old-space-size=6144`; the Railway variable `NODE_OPTIONS` carries the same flags. Both stay
   (the variable wins at run time); change them together (`scripts/test-heap-headroom.js`).
+- **Memory read by counts:** `/__operator/memory.json` (`src/process-memory.js`) is the read to take on
+  production after a deploy: `process.memoryUsage()`, `v8.getHeapStatistics()` and each V8 space, every
+  registered store's entry count (`memoryStoreCounts` in `src/memory-stores.js`: a collection's own size, or
+  the store's `count` function with an optional fixed `bytesPerEntry`; a store with only a sampling `figure`
+  is listed without a count), the index's counts (`indexMemoryFigures()` without sampled bytes), each pool
+  worker's own heap (`trackWorker` in the router, HTML, image, office and markdown pools) and child
+  processes' RSS from `/proc` (Linux; a browser or ffmpeg sits outside this process's RSS). One step per
+  store, no heap walk, sampler or snapshot (`scripts/test-process-memory.js` scans for them and bounds its
+  CPU on a production-sized index); private, no-store. A new long-lived store registers with
+  `registerMemoryStore`, and a store whose figure samples adds a `count`.
 - **Heap attribution:** `HEAP_SAMPLING=on` (exactly "on"; off by default) starts V8's sampling heap
   profiler at the first import (`src/boot-profile.js`); `/__operator/heap-sampling.json` reports
   live sampled bytes by function and file. A read holds the loop about a second on a large heap

@@ -16437,6 +16437,12 @@ registerMemoryStore("x402-index.routeIndex", null, {
     const bytes = refs * 8 + routeIdx.postings.size * 64 + routeIdx.indexedTools * perTool;
     return { rows: routeIdx.indexedTools, mb: bytes / 1048576, detail: { tokens: routeIdx.postings.size, postingRefs: refs, termCache: routeIdx.termCache.size, pending: routeIdx.pending.size } };
   },
+  // Counts only (memory.json): one length read per token's list, no record read.
+  count: () => {
+    let refs = 0;
+    for (const list of routeIdx.postings.values()) refs += list.length;
+    return { entries: routeIdx.indexedTools, detail: { tokens: routeIdx.postings.size, postingRefs: refs, staleTools: routeIdx.staleTools, termCache: routeIdx.termCache.size, pending: routeIdx.pending.size } };
+  },
 });
 registerMemoryStore("x402-index.directory", () => flatCache.rows, { note: "flattened tool directory rows" });
 registerMemoryStore("x402-index.sellerLookup", () => sellerLookupIdx?.index || null, { note: "seller lookup Maps for the search surfaces (host, parent, name, payTo -> origins)" });
@@ -16466,13 +16472,31 @@ registerMemoryStore("x402-index.bazaarTools", null, {
     const bytes = 32 + 24 * bazaarToolsByOrigin.size + bazaarToolsByOrigin.size * 16 + rows * (8 + perRow);
     return { rows: bazaarToolsByOrigin.size, mb: bytes / 1048576, detail: { registryRows: rows, largestOriginRows: largest } };
   },
+  count: () => {
+    let rows = 0;
+    for (const arr of bazaarToolsByOrigin.values()) rows += Array.isArray(arr) ? arr.length : 0;
+    return { entries: bazaarToolsByOrigin.size, detail: { registryRows: rows } };
+  },
 });
 registerMemoryStore("x402-index.sideSynced", () => sideSynced, { note: "side-store rows last synced (JSON per key)" });
 registerMemoryStore("x402-index.docs", () => docs, { note: "state documents held by the index" });
 registerMemoryStore("x402-index.probeExamples", null, {
   note: "probe examples by origin",
   figure: () => { const s = probeExampleMemo.stats(); return { rows: s.origins, mb: s.bytes / 1048576 }; },
+  count: () => { const s = probeExampleMemo.stats(); return { entries: s.origins, mb: s.bytes / 1048576 }; },
 });
+// The kept-answer stores (keptAnswers): entry counts, each at about 72 bytes an
+// entry (a 32-character digest key or the label key, its slot in the Map and a
+// shared value; measured 2026-12-12 on the production-sized fixture: 544,000
+// entries held 38 MB).
+const KEPT_ANSWER_BYTES = 72;
+for (const [name, st, note] of [["listingVerdicts", listingVerdicts, "listing screen verdicts by text"], ["pathLabels", pathLabels, "route path labels"], ["toolLabels", toolLabels, "route tool labels"], ["categoryVerdicts", categoryVerdicts, "category verdicts by text"], ["injectionVerdicts", injectionVerdicts, "injection verdicts by text"]]) {
+  registerMemoryStore(`x402-index.${name}`, null, {
+    note: `${note} (bounded at ${LISTING_VERDICTS_MAX})`,
+    figure: () => { const k = st.stats().kept; return { rows: k, mb: (k * KEPT_ANSWER_BYTES) / 1048576 }; },
+    count: () => ({ entries: st.stats().kept, bytesPerEntry: KEPT_ANSWER_BYTES }),
+  });
+}
 registerMemoryStore("x402-index.removedOrigins", () => removedOrigins, { note: "removed origins" });
 registerMemoryStore("x402-index.goneRoutes", () => goneRoutes, { note: "retired seller routes" });
 registerMemoryStore("x402-index.robotsCache", () => robotsCache, { note: "robots.txt reads" });

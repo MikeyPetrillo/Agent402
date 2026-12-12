@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (297 scripts, one process each)
+# @step 1: Offline suites (298 scripts, one process each)
 # The example sweeps wait a browser-pool call out to the pool's own bound (offline)
 t node scripts/test-browser-call-budget.js
 # Buyer contact points by product: counts only, an unread store never reads empty, operator route on the app (offline)
@@ -106,6 +106,8 @@ t node scripts/test-chain-page-cache.js
 t node scripts/test-chain-seller-view-memo.js
 # Operator heap read names every large store: sizes track the heap, the read stays bounded at production scale, operator-only (free-mode boot, offline)
 t node scripts/test-memory-stores.js
+# Operator memory read by counts: process and V8 figures, store entry counts, pool workers, child processes; no heap walk, sampler or snapshot; bounded CPU at production scale (free-mode boot, offline)
+t node scripts/test-process-memory.js
 # Operator demand-board page tests (verdict rendering, no double-escape, robots disallow — offline)
 t node scripts/test-operator-wishes.js
 # Rail self-heal (the facilitator map cannot silently drift)
