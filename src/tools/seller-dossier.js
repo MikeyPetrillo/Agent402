@@ -135,7 +135,8 @@ export function listingTextChunks(parts, { max = LISTING_TEXT_WHOLE_MAX, overlap
 }
 /** The listing text's finding from each chunk's (listingTextChunks). */
 export function listingTextFindingOf(findings, unread) {
-  return findings.find((f) => f && f !== "oversized") || (unread || findings.includes("oversized") ? "oversized" : null);
+  // Every chunk is within the screen's length, so a chunk's finding is a rule it matched.
+  return findings.find(Boolean) || (unread ? "oversized" : null);
 }
 /** The listing text's finding, read in the pool when it is long (the handler's path). */
 export async function screenListingText(detail, entry) {
@@ -223,7 +224,7 @@ export function composeSellerDossier(a) {
   // The listing text's finding (listingTextChunks): given by the handler, which
   // reads a long text in the pool, or read here through the helpers.
   const findingOf = typeof helpers.listingInjectionFinding === "function" ? helpers.listingInjectionFinding
-    : typeof helpers.looksLikeListingInjection === "function" ? (t) => (t.length > LISTING_TEXT_WHOLE_MAX ? "oversized" : helpers.looksLikeListingInjection(t) ? "instruction-phrase" : null)
+    : typeof helpers.looksLikeListingInjection === "function" ? (t) => (helpers.looksLikeListingInjection(t) ? "instruction-phrase" : null)
       : null;
   const listingFinding = a.listingFinding !== undefined ? a.listingFinding
     : findingOf ? ((c) => listingTextFindingOf(c.chunks.map(findingOf), c.unread))(listingTextChunks(listingParts(detail, entry))) : null;
