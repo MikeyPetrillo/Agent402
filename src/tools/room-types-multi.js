@@ -66,7 +66,7 @@ export const UPTO_MCP_MIN_VERSION = "0.23.0";
 // one pays these routes only from a wallet that approved Permit2 itself.
 export const UPTO_SPONSORED_MCP_MIN_VERSION = "0.23.3";
 /** What an upto payment asks of the wallet, said the same on every route that takes only upto. */
-export const UPTO_PERMIT2_SENTENCE = `An upto payment moves USDC through the Permit2 contract. Where this 402 offers to sponsor the approval (eip2612GasSponsoring), a wallet that has not approved Permit2 pays with no approval from agent402-mcp ${UPTO_SPONSORED_MCP_MIN_VERSION}; versions before it can only pay from a wallet that approved Permit2.`;
+export const UPTO_PERMIT2_SENTENCE = `An upto payment moves USDC through the Permit2 contract. Where this 402 offers to sponsor the approval (eip2612GasSponsoring), a wallet that has not approved Permit2 pays with a sponsored approval from agent402-mcp ${UPTO_SPONSORED_MCP_MIN_VERSION} on; versions before it can only pay from a wallet that approved Permit2.`;
 export const MULTI_PAGE_HINT = `A call that lists several room pages (urls) is paid with x402 upto or a prepaid credits key, for the pages it reads: sign one of the upto accepts in this 402 (PAYMENT-REQUIRED; its amount is a ceiling) or send a credits key. An exact payment, or any payment that is final before the run, is not taken here. The agent402-mcp package signs upto from version ${UPTO_MCP_MIN_VERSION}: an older one cannot pay this route, so update it. ${UPTO_PERMIT2_SENTENCE} The one-page pack (skill-room-types, "url") takes an exact payment, and there a blocked page answers an error that x402 does not settle.`;
 
 // Mutable only through the test seam, so the offline suite can drive the
