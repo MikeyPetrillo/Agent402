@@ -186,6 +186,12 @@ const TIME_RE = /\b(\d{1,2})(?::(\d{2}))?\s{0,2}(a\.?\s?m\.?|p\.?\s?m\.?)(?![a-z
 const PCT_RE = /(\d{1,2}(?:\.\d{1,3})?)\s{0,2}(?:%|percent\b)/gi;
 const DURATION_RE = /\b(\d{1,3})[\s-]{0,2}(hours?|hrs?|days?|weeks?|months?)\b/gi;
 
+// The named penalty words and the fee-kept shape the refunds field skips.
+const REFUND_PENALTY = /\bevict(?:ed|ion)?\b|\bfine[sd]?\b|\bpenalt(?:y|ies)\b|\bviolat(?:e|es|ed|ion|ions)\b/i;
+const REFUND_FEE_KEPT = /\b(?:fees?|charges?|surcharges?)\b[^.;]{0,30}\b(?:will not|won't|are not|is not|cannot) be refunded\b|\b(?:fees?|charges?|surcharges?) (?:are|is) non[- ]?refundable\b/i;
+// "for all golf packages", "for group bookings": the product a deposit is stated for.
+const DEPOSIT_SCOPE = /\bfor (?:all |any |each )?((?:[a-z]+ ){0,2}(?:packages?|groups?|group bookings|events?|weddings?|monthly rentals?))\b/i;
+
 function allOf(re, s) { re.lastIndex = 0; const out = []; for (let m; (m = re.exec(s)) && out.length < 20;) out.push(m); return out; }
 /** The match of `re` nearest after `at` (within `after` chars), else the nearest before it (within `before`). */
 function nearest(re, s, at, { after = 90, before = 50 } = {}) {
@@ -251,7 +257,11 @@ const F = {
   cancellation: { kw: /\bcancel(?:l?ation|l?ed|s|ing)?\b/i, get: (s, at) => {
     if (/non[- ]?refundable|no refunds?|cannot be cancell?ed|no cancell?ations/i.test(s)) return { window: null, rule: "non-refundable" };
     const w = durationNear(s, at); return w ? { window: w } : null; } },
+  // A refund policy, never a penalty ("a $250 charge and eviction with no
+  // refund") or a fee kept back ("paid shipping fees will not be refunded"):
+  // a named penalty word, or a fee or charge as what is not refunded.
   refunds: { kw: /\brefund/i, get: (s, at) => {
+    if (REFUND_PENALTY.test(s) || REFUND_FEE_KEPT.test(s)) return null;
     if (/non[- ]?refundable|no refunds?|not (?:be )?refund/i.test(s)) return { rule: "no refund" };
     const w = durationNear(s, at); return w ? { window: w } : null; } },
   fees: { kw: /\bfees?\b|\bcharges?\b|\bsurcharge\b/i, scalar: false, get: (s) => {
@@ -268,7 +278,13 @@ const F = {
       const amt = moneyNear(s, m.index, { after: 60, before: 40 }) || pctNear(s, m.index); if (amt) out.push({ name: m[1].toLowerCase(), amount: amt });
     }
     return out.length ? out.slice(0, 8) : null; } },
-  deposit: { kw: /\bdeposit/i, get: (s, at) => { const a = moneyNear(s, at, { after: 80, before: 40 }) || pctNear(s, at); return a ? { amount: a } : null; } },
+  // A deposit stated for one product ("for all golf packages") says so in
+  // appliesTo; a page's deposit for every stay is preferred over it.
+  deposit: { scopedBy: "appliesTo", kw: /\bdeposit/i, get: (s, at) => {
+    const a = moneyNear(s, at, { after: 80, before: 40 }) || pctNear(s, at);
+    if (!a) return null;
+    const scope = DEPOSIT_SCOPE.exec(s);
+    return { amount: a, ...(scope ? { appliesTo: scope[1].toLowerCase() } : {}) }; } },
   hold: { kw: /\bhold\b|\bauthori[sz]ation\b|\bincidental/i, get: (s, at) => { const a = moneyNear(s, at, { after: 60, before: 40 }); return a ? { amount: a } : null; } },
   minimumAge: { kw: /\bage\b|\bages\b|years (?:of age|old)|or older|\b21\+|\b18\+/i, get: (s) => { const n = ageNear(s); return n ? { age: n } : null; } },
   contact: { scalar: false, kw: /\bexceptions?\b|\bquestions?\b|\bcontact\b|\bcall us\b|\bemail us\b/i, get: (s) => {
@@ -594,8 +610,10 @@ export function chooseCurrent(all, pages, fields, asOf, { complete, policyPageRe
     const perPage = [];
     for (const c of pool) {
       const i = perPage.findIndex((x) => x.url === c.url);
+      const scoped = (x) => !!(F[field].scopedBy && x.value?.[F[field].scopedBy]);
       if (i === -1) perPage.push(c);
-      else if (specificity(c.value) > specificity(perPage[i].value)) perPage[i] = c;
+      else if (scoped(perPage[i]) && !scoped(c)) perPage[i] = c;
+      else if (scoped(perPage[i]) === scoped(c) && specificity(c.value) > specificity(perPage[i].value)) perPage[i] = c;
     }
     // A field marked fillFromPage (pets: "a $15 pet rate" and "we accept
     // pets" are two sentences of one rule) takes a NAMED key its page's chosen
@@ -620,7 +638,10 @@ export function chooseCurrent(all, pages, fields, asOf, { complete, policyPageRe
     perPage.sort((a, b) => a.rank - b.rank || specificity(b.value) - specificity(a.value));
     const lead = perPage[0];
     const others = perPage.slice(1).filter((c) => normValue(c.value) !== normValue(lead.value));
-    const against = F[field].scalar !== false ? others.filter((c) => disagree(lead.value, c.value)) : [];
+    // A value stated for one product (scopedBy) is not a second version of the
+    // value for every stay, so it never conflicts with it.
+    const by = F[field].scopedBy;
+    const against = F[field].scalar !== false ? others.filter((c) => disagree(lead.value, c.value) && !(by && !lead.value?.[by] !== !c.value?.[by])) : [];
     if (against.length) {
       const values = [lead, ...against].map((c) => ({ value: c.value, quote: c.quote, url: c.url }));
       conflicts.push({ field, values });

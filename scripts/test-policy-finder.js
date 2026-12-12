@@ -268,6 +268,19 @@ const run = (input, req = null, opts = {}) => runAsRouteCall(() => K.runPolicyFi
   // Lodging, read from a real FAQ: a question read with its answer, a pet rule
   // stated across two sentences, a locals deposit past the cap of one page.
   const f = (fields, sentences) => T.fieldsOnPage(sentences, "https://x.example/p", fields);
+  // Refunds: a penalty or a fee kept back is not a refund policy (Crown Reef, a retail returns page).
+  for (const t of ["There will be a charge of $250 and eviction with no refund if there is evidence of smoking.", "Paid shipping fees will not be refunded.", "A $100 fine applies, and violations are not refunded.", "The booking fee is non-refundable."]) ok(!f(["refunds"], [t]).length, `refunds: "${t}" is no refund policy`);
+  for (const [t, want] of [["Once registered, there are no refunds for early departure.", '{"rule":"no refund"}'], ["Cancellations 8 days or more before arrival receive a refund within 14 days.", '{"window":"14 days"}'], ["All sales are non-refundable.", '{"rule":"no refund"}']]) ok(JSON.stringify(f(["refunds"], [t])[0]?.value) === want, `control: refunds read from "${t}" (${JSON.stringify(f(["refunds"], [t])[0]?.value)})`);
+  // Deposit: a deposit stated for one product says so and yields to the deposit for every stay.
+  const dp = [{ url: "https://x.example/policies/", status: "current", window: { from: null, to: null }, family: "policies" }];
+  const dep = (ss, extra = []) => T.chooseCurrent([...f(["deposit"], ss).map((c) => ({ ...c, url: dp[0].url })), ...extra], [...dp, { url: "https://x.example/faq/", status: "current", window: { from: null, to: null }, family: "faq" }], ["deposit"], "2026-12-10", { complete: true, policyPageRead: true }).current.deposit;
+  const car = dep(["A deposit of $100.00 per person will be taken upon booking for all golf packages.", "A $100 security deposit is due at check-in and is refundable at check-out."]);
+  ok(/security deposit is due at check-in/.test(car.quote) && car.value.amount === "$100" && !car.value.appliesTo, `the deposit quotes the deposit for every stay, not the golf-package one (${car.quote})`);
+  ok(f(["deposit"], ["A deposit of $100.00 per person will be taken upon booking for all golf packages."])[0]?.value.appliesTo === "golf packages", "a product deposit names what it applies to");
+  const cross = dep(["A $50 security deposit is due at check-in."], f(["deposit"], ["A $300 deposit is required for wedding events."]).map((c) => ({ ...c, url: "https://x.example/faq/" })));
+  ok(cross.value?.amount === "$50" && !cross.conflict, `a product deposit on another page is no conflict with the stay deposit (${JSON.stringify(cross)})`);
+  const real = dep(["A $50 security deposit is due at check-in."], f(["deposit"], ["A $75 security deposit is due at check-in."]).map((c) => ({ ...c, url: "https://x.example/faq/" })));
+  ok(real.conflict === true, "control: two stay deposits that disagree are still a conflict");
   ok(!f(["trial"], ["You waive any right to a trial by jury, and disputes go to small claims court."]).length && f(["trial"], ["New members may start with a 14-day free trial."])[0]?.value.length === "14 days", "a court's trial is no trial; a free trial is");
   ok(!f(["fees"], ["What is the security deposit and Worry Free Vacation fee? A refundable $100 security deposit is due at check-in."]).length, "an FAQ question's fee is not given the answer's deposit amount");
   ok(f(["fees"], ["How much is the cleaning fee? It is $50 per stay."])[0]?.value[0]?.amount === "$50", "control: an FAQ answer that states only the fee's amount gives it");
