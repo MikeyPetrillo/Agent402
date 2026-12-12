@@ -377,6 +377,41 @@ try {
     await ctx.close();
   }
 
+  // A chain page never moves on load: the terminal roster marks its first row
+  // (the cursor) without scrolling to it, on a desktop and a phone, whatever
+  // the roster's length (a short roster is not windowed, and its first
+  // selection used to scrollIntoView). Control: a keyboard move still takes
+  // focus on a row.
+  for (const [w, h] of [[1440, 900], [390, 844]]) {
+    const ctx = await browser.newContext({ viewport: { width: w, height: h } });
+    const page = await ctx.newPage();
+    await page.goto(`${BASE}/base`, { waitUntil: "networkidle" });
+    await page.waitForTimeout(300);
+    const got = await page.evaluate(() => ({ y: Math.round(scrollY), rows: document.querySelectorAll("[data-t-row]").length, cursor: !!document.querySelector("[data-t-row].is-cursor") }));
+    ok(got.rows > 0 && got.cursor && got.y === 0, `/base at ${w}px: the roster marks its cursor row and the page stays at the top on load (${JSON.stringify(got)})`);
+    if (w === 1440) {
+      await page.locator("[data-t-row]").first().focus();
+      await page.keyboard.press("j");
+      const moved = await page.evaluate(() => { const a = document.activeElement; return !!(a && a.hasAttribute("data-t-row") && a.classList.contains("is-cursor")); });
+      ok(moved, "control: a keyboard move on the roster focuses the cursor row");
+    }
+    await ctx.close();
+  }
+
+  // The skip link reaches the page's own content in three keys on /pricing,
+  // past the whole header: Tab, Enter, Tab lands on the first link in <main>.
+  {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await ctx.newPage();
+    await page.goto(`${BASE}/pricing`, { waitUntil: "load" });
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Tab");
+    const at = await page.evaluate(() => { const a = document.activeElement; return { inMain: !!(a && a.closest("main")), tag: a && a.tagName, text: a && (a.textContent || "").trim().slice(0, 30) }; });
+    ok(at.inMain && at.tag === "A", `/pricing: Tab, Enter on the skip link, Tab focuses the first link in <main> (${JSON.stringify(at)})`);
+    await ctx.close();
+  }
+
   // The OS dark preference sets the theme when no choice is stored; a stored choice wins.
   for (const [stored, scheme, want] of [[null, "dark", "dark"], [null, "light", null], ["light", "dark", null], ["dark", "light", "dark"]]) {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: scheme });
