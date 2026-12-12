@@ -66,7 +66,7 @@ const BASELINE_MAX = 30;
 /** The refuse-when-full sites in one source text: [{ map, line }]. */
 export function cappedSites(text) {
   const out = [];
-  const re = /\b([A-Za-z_$][\w$]*)\.size\s*>=\s*[A-Za-z_$][\w$.]*\s*\)?\s*\{?\s*return\b/g;
+  const re = /\b([A-Za-z_$][\w$]*)\.size\s*>=\s*[\w$.]+\s*\)?\s*\{?\s*return\b/g;
   for (const m of String(text).matchAll(re)) out.push({ map: m[1], line: text.slice(0, m.index).split("\n").length });
   return out;
 }
@@ -74,7 +74,8 @@ export function cappedSites(text) {
 // Controls: the reader finds the shapes that shipped, and not a bounded push.
 ok(cappedSites("if (!m) { if (sellerFaults.size >= MAX_SELLERS) return; m = new Map(); }").map((s) => s.map).join() === "sellerFaults"
   && cappedSites("if (queue.size >= MAX_QUEUED) return null;").length === 1
-  && cappedSites("if (a.size >= b.max) { return false; }").length === 1,
+  && cappedSites("if (a.size >= b.max) { return false; }").length === 1
+  && cappedSites("if (slots.size >= 50) return false;").length === 1,
   "control: the scan reads a refuse-when-full site in each written form");
 ok(cappedSites("if (m.size >= MAX) m.delete(m.keys().next().value);\nm.set(k, v);").length === 0, "control: an evicting insert is not a refuse-when-full site");
 
