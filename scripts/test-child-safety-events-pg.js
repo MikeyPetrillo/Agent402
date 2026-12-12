@@ -41,6 +41,16 @@ const fresh = await C.recordChildSafetyEvent({ kind: "abuse-report", note: "mail
 ok((await C.pruneChildSafetyEvents({ now: t + C.CHILD_SAFETY_PRESERVE_MS + 1 })) === 1, "the prune removes the reported row past its year");
 const left = (await sdb.stateQuery(`SELECT id FROM ${S}.records WHERE collection = $1`, [C.CHILD_SAFETY_COLLECTION])).rows.map((r) => r.id);
 ok(left.length === 1 && left[0] === fresh.id, "a new row is never pruned");
+// A legal hold round-trips through the table and keeps a decided row past its year.
+{
+  await C.markChildSafetyEvent(fresh.id, { status: "not-reportable", reason: "no apparent violation", reviewer: "reviewer-a" }, { now: t });
+  await C.holdChildSafetyEvent(fresh.id, { until: new Date(t + 2 * C.CHILD_SAFETY_PRESERVE_MS).toISOString(), reason: "preservation request", reviewer: "reviewer-b" }, { now: t });
+  ok((await C.pruneChildSafetyEvents({ now: t + C.CHILD_SAFETY_PRESERVE_MS + 1 })) === 0, "a held row is not pruned past its year");
+  const body = (await sdb.stateQuery(`SELECT body FROM ${S}.records WHERE collection = $1 AND id = $2`, [C.CHILD_SAFETY_COLLECTION, fresh.id])).rows[0]?.body;
+  ok(body?.legalHold?.reason === "preservation request" && body.history?.length === 2, "the hold and the history are stored in the row");
+  await C.holdChildSafetyEvent(fresh.id, { release: true, reason: "withdrawn" }, { now: t });
+  ok((await C.pruneChildSafetyEvents({ now: t + C.CHILD_SAFETY_PRESERVE_MS + 1 })) === 1, "released, the row is pruned past its year");
+}
 if (prevList === undefined) delete process.env.WALLET_BLOCKLIST; else process.env.WALLET_BLOCKLIST = prevList;
 
 // A credits key payer on the shared store: a mark taken with one credits
