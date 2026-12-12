@@ -808,6 +808,14 @@ for (const seam of [true, false]) {
   const read = (body) => checkGrantedToken("spt_1", 500, { fetchImpl: async () => new Response(JSON.stringify(body), { status: 200 }), secretKey: "sk_test_x", now: NOW });
   const PAY_LATER = ["affirm", "afterpay_clearpay", "alma", "billie", "klarna", "kriya", "mondu", "scalapay", "sequra", "sunbit", "zip"];
   ok(NON_CARD_SPT_TYPES.size === PAY_LATER.length && PAY_LATER.every((t) => NON_CARD_SPT_TYPES.has(t)) && !NON_CARD_SPT_TYPES.has("link") && !NON_CARD_SPT_TYPES.has("card"), "non-card list: exactly Stripe's buy now, pay later types (link and card are not on it)");
+  // Stripe's reference for the granted token lists payment_method_details.type
+  // as exactly affirm, card, klarna and link: the two pay later types are
+  // refused, card and link are accepted (link pays with saved Link details,
+  // a card or an Instant Bank Payments account, confirmed with no redirect).
+  const DOCUMENTED_SPT_TYPES = { affirm: "refused", card: "accepted", klarna: "refused", link: "accepted" };
+  for (const [type, verdict] of Object.entries(DOCUMENTED_SPT_TYPES)) {
+    ok((nonCardTokenType({ payment_method_details: { type } }) !== null) === (verdict === "refused"), `documented type ${type} is ${verdict}`);
+  }
   for (const type of [...PAY_LATER, "Klarna", "AFTERPAY_CLEARPAY"]) {
     const r = await read(withPm({ type, [type.toLowerCase()]: {} }));
     ok(r.ok === false && !r.unavailable && r.notCard === type.toLowerCase() && /not backed by a card/.test(r.reason) && /Nothing was charged/.test(r.reason), `non-card: a ${type} token is refused with a clear reason`);

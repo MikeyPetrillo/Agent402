@@ -124,6 +124,23 @@ function assertAccess(label, text, powCount, wires) {
   process.env.FIRST_CALL_ALLOWANCE_MAX_USD = "0.6";
   const capped = frontDoorMarkdown(catOn, B);
   ok(capped.includes("to answer (at or under $0.60)") && !new RegExp(`call to [^(]*\\b${frontName}\\b`).test(capped), "unit: a tool over the cap is left out of the clause");
+  // The Link agent attestation clause rides the allowance clause only while
+  // LINK_IDENTITY_PERK=on (src/link-identity.js); off, or with the allowance
+  // off, no surface names the token.
+  const LINK_CLAUSE = "with a separate per-address count for a call that carries a Link agent attestation token (`Authorization: PrivateToken`)";
+  const savedPerk = process.env.LINK_IDENTITY_PERK;
+  delete process.env.LINK_IDENTITY_PERK;
+  ok(!frontDoorMarkdown(catOn, B).includes("Link agent attestation"), "unit: perk off, the allowance clause names no Link token");
+  process.env.LINK_IDENTITY_PERK = "on";
+  const perkOn = frontDoorMarkdown(catOn, B);
+  ok(perkOn.includes(LINK_CLAUSE) && JSON.stringify(frontDoorJson(catOn, B)).includes("Link agent attestation token (Authorization: PrivateToken)"), "unit: perk on, the markdown (llms.txt) and the memoized JSON name the Link token's separate count");
+  const { llmsTxt: llmsOf } = await import("../src/seo.js");
+  ok(llmsOf(B, catOn).includes("Link agent attestation token"), "unit: perk on, /llms.txt carries the Link token clause");
+  process.env.FIRST_CALL_ALLOWANCE = "off";
+  ok(!frontDoorMarkdown(catOn, B).includes("Link agent attestation") && !llmsOf(B, catOn).includes("Link agent attestation"), "unit: perk on with the allowance off, no surface names the Link token");
+  if (savedPerk === undefined) delete process.env.LINK_IDENTITY_PERK; else process.env.LINK_IDENTITY_PERK = savedPerk;
+  process.env.FIRST_CALL_ALLOWANCE = "on";
+  ok(!frontDoorMarkdown(catOn, B).includes("Link agent attestation"), "unit: perk back off, the Link clause is gone (the memo follows the switch)");
   process.env.FIRST_CALL_ALLOWANCE = "off";
   ok(!agentsMd(B, catOn).includes("free first call (a re-send"), "unit: switch off, the replay line does not mention a free first call");
   ok(!FIRST_CALL_FREE_COPY.test(frontDoorMarkdown(catOn, B)) && !FIRST_CALL_FREE_COPY.test(JSON.stringify(frontDoorJson(catOn, B))), "unit: switch back off, the clause is gone from markdown and the memoized JSON");
