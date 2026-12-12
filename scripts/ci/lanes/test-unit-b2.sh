@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (42 scripts, one process each)
+# @step 1: Offline suites (43 scripts, one process each)
 # Production image carries every script the server needs at runtime (derived from source, not listed)
 t node scripts/test-image-runtime-scripts.js
 # /api/pow/challenge envelope (free-tier gate — full shape + slug scoping + 404s)
@@ -84,3 +84,5 @@ t node scripts/test-doc-mpp-snippets.js
 t node scripts/test-facilitator-diagnostics.js
 # Facilitator access policy (open-mainnet startup warning, constant-time bearer compare; offline)
 t node scripts/test-facilitator-access-policy.js
+# Railway settings kept in the repo for the facilitator and worker match their Dockerfiles, health routes and watch paths (offline)
+t node scripts/test-railway-config.js
