@@ -315,7 +315,11 @@ export async function readPageImages(input, { signal, limits = PAGE_IMAGES_LIMIT
         // (the page the load ended on), never on a host that only redirected there.
         noteRefusal([hostOfUrl(page.url()) || hostOfUrl(url)], pageStatus, status, retryAfter, { challenge, polite, urls: [url, page.url()] });
         const why = challenge ? "The page is a bot check" : `The page answered HTTP ${status}`;
-        throw bad(`${why}, so it was not read (${pageStatus})`, 422, { upstreamStatus: status, attribution: "upstream", pageStatus, ...(retryAfter != null ? { retryAfter } : {}), ...(challenge ? { hint: "bot-challenge" } : {}) });
+        // The page that refused is the one the load ended on (after any
+        // redirect), named so a record of refusing sites blames its domain.
+        let refusedUrl = null;
+        try { refusedUrl = String(page.url() || "") || null; } catch { refusedUrl = null; }
+        throw bad(`${why}, so it was not read (${pageStatus})`, 422, { upstreamStatus: status, attribution: "upstream", pageStatus, ...(refusedUrl ? { refusedUrl } : {}), ...(retryAfter != null ? { retryAfter } : {}), ...(challenge ? { hint: "bot-challenge" } : {}) });
       }
       // The page the load ended on is the one read: its own robots.txt decides too.
       const finalUrl = page.url();
