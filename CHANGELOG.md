@@ -49,6 +49,14 @@ Surfaces:
   skill packs added, retired and repriced), filtered by `since`, `kind`,
   `slug` and `limit`, so an agent knows when to run its own fixtures again.
 
+Index:
+- An outside seller's description is served as its descriptive sentences
+  only: a sentence written to the reader, comparing the listing with other
+  tools, or claiming a policy over every request is left out, and
+  `sellerProvided.descriptionSentencesDropped` counts those sentences (with
+  `descriptionNote` when none is left). Search and routing still match the
+  whole description.
+
 Site:
 - Each skill pack has a fixture at `/skills/<pack>/fixture`, and as JSON at
   `/api/skill-packs/<pack>/fixture`: the pack's published example input and
@@ -68,8 +76,10 @@ Tools:
   CSV with the key and deleted one at a time or all at once, and a daily email
   counts new ones. Fields that ask for passwords, card numbers or government
   id numbers are refused, and so is a post holding a value shaped as a payment
-  card number that passes the Luhn check, a US social security number or a PEM
-  private key.
+  card number that passes the Luhn check, a US social security number, a
+  private key (a PEM key, or 64 hex digits or a 64-byte base58 value,
+  transaction hashes and signatures included) or a wallet recovery phrase,
+  read in each field and across the post's fields.
 
 ## v2.28.1 - 2026-12-11
 
@@ -122,12 +132,6 @@ Index:
   fields.
 - Response times hold steadier while the seller index and the seller boards
   refresh.
-- An outside seller's description is served as its descriptive sentences
-  only: a sentence written to the reader, comparing the listing with other
-  tools, or claiming a policy over every request is left out, and
-  `sellerProvided.descriptionSentencesDropped` counts those sentences (with
-  `descriptionNote` when none is left). Search and routing still match the
-  whole description.
 
 MCP:
 - The credits connector's catalog text says how a call is paid from credits
