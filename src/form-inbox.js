@@ -370,12 +370,16 @@ export const POST_JOIN = " ";
 //   A free-text field counts only when EVERY word in it is on the list, so a
 //   message of common words (nearly all hold a word that is not) adds nothing.
 // - digits: only the fields that are all digits (any separators, no letter),
-//   in field order. Two or more of those in a row whose digit groups are a
-//   card's printed groups (fours, the last one to four digits, or 4-6-5 and
-//   4-6-4) holding 13 to 19 digits that pass the card check are a card; groups
-//   of 3, 2 and 4 that pass the SSN checks are an SSN. The printed groups are
-//   what a visitor types into a card's boxes, and they keep a phone, a zip, an
-//   order number and a date side by side from reading as a card.
+//   in field order. A window of two or more of those whose digits join to 13
+//   to 19 digits passing the card check is a card when it is laid out the way
+//   card boxes are: its digit groups are a card's printed groups (fours, the
+//   last one to four digits, or 4-6-5 and 4-6-4); or its fields but the last
+//   each hold one size of one to four digits and the last one to four
+//   (sixteen boxes of one, eight of two, 3-3-3-3-4); or it is two or three
+//   fields side by side in the form (8+8, 6+10, 4+12, 4-4-8), none of them
+//   shaped like a phone, a zip or a date, so a phone beside a zip is not read
+//   as a card.
+//   Groups of 3, 2 and 4 that pass the SSN checks are an SSN.
 // - keys: only the fields that are all hex (0x allowed) or all base58, in
 //   field order; two or more of those in a row that glue into 64 hex digits,
 //   or into a base58 token that decodes to 64 bytes, are a wallet key.
@@ -403,15 +407,28 @@ function* fieldWindows(parts, size, cap) {
 // A card's printed groups: fours with a last group of one to four, or 4-6-5 and 4-6-4.
 const cardPrintGroups = (g) => g.slice(0, -1).every((x) => x.length === 4) && g[g.length - 1].length <= 4
   || (g.length === 3 && g[0].length === 4 && g[1].length === 6 && (g[2].length === 5 || g[2].length === 4));
+// Card boxes of one size: every field but the last one size of one to four digits, the last one to four (3-3-3-3-4).
+const sameSizeBoxes = (sizes) => sizes[0] <= 4 && sizes.slice(0, -1).every((n) => n === sizes[0]) && sizes[sizes.length - 1] <= 4;
+// A field whose own value is a phone (10 digits, or 11 after a 1, with an area
+// code that does not start with 0 or 1), a zip (5 or 9 digits) or a date with
+// separators: read beside another field, it is that, not a card's part.
+const DATE_SHAPE_RE = /^\s*(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.](?:\d{2}|\d{4}))\s*$/;
+const contactShaped = (v, d) => (d.length === 10 && /^[2-9]/.test(d)) || (d.length === 11 && /^1[2-9]/.test(d))
+  || d.length === 5 || d.length === 9 || DATE_SHAPE_RE.test(v);
 /** The rule a post's parts break when read by shape, or null. `values` are
  *  already read through valueForRules, in the inbox's field order. */
 export function credentialPartsRule(values) {
   let words = 0;
   for (const v of values) { words += bip39WordCount(v); if (words >= 12) return "a wallet recovery phrase"; }
-  const digitParts = values.filter(digitField).map((v) => v.match(/[0-9]+/g));
-  for (const w of fieldWindows(digitParts, (g) => g.join("").length, 19)) {
-    const g = w.flat();
-    if (cardPrintGroups(g) && cardDigits(g.join(""))) return "a payment card number";
+  // Each digit field: its digit groups, its digit count, its place in the form and its own shape.
+  const digitParts = [];
+  values.forEach((v, at) => { if (digitField(v)) { const groups = v.match(/[0-9]+/g), d = groups.join(""); digitParts.push({ groups, size: d.length, at, contact: contactShaped(v, d) }); } });
+  for (const w of fieldWindows(digitParts, (p) => p.size, 19)) {
+    const g = w.flatMap((p) => p.groups), d = g.join("");
+    if (cardDigits(d)) {
+      if (cardPrintGroups(g) || sameSizeBoxes(w.map((p) => p.size))) return "a payment card number";
+      if (w.length <= 3 && w.every((p, i) => !p.contact && (i === 0 || p.at === w[i - 1].at + 1))) return "a payment card number";
+    }
     if (g.length === 3 && ssnDigits(g[0], g[1], g[2])) return "a social security number";
   }
   const hexParts = values.map((v) => v.trim()).filter((v) => HEX_FIELD_RE.test(v)).map((v) => v.replace(/^0x/i, ""));

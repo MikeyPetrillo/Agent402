@@ -263,6 +263,64 @@ ok(wrongVal.length === 0, `control: ordinary values pass (${acceptedValues.lengt
       const per = (performance.now() - t2) / 5;
       ok(per < 20, `twelve 5000-character digit fields ending in a letter are read in under 20 ms a post (${per.toFixed(2)} ms)`);
     }
+    // A card split across adjacent digit-only boxes in the layouts card forms
+    // use: two or three boxes of any sizes side by side, or boxes of one size
+    // of one to four digits with a last box of one to four.
+    const splitAt = (num, sizes) => { const out = []; let i = 0; for (const n of sizes) { out.push(num.slice(i, i + n)); i += n; } return Object.fromEntries(out.map((p, j) => [`c${j + 1}`, p])); };
+    const boxes = [
+      ["two boxes of eight", "4111111111111111", [8, 8]],
+      ["two boxes of eight (another brand)", "5555555555554444", [8, 8]],
+      ["sixteen one-digit boxes", "4111111111111111", Array(16).fill(1)],
+      ["eight two-digit boxes", "4111111111111111", Array(8).fill(2)],
+      ["boxes 6 + 10", "4111111111111111", [6, 10]],
+      ["boxes 4 + 12", "4111111111111111", [4, 12]],
+      ["boxes 12 + 4", "4111111111111111", [12, 4]],
+      ["boxes 4-4-8", "4111111111111111", [4, 4, 8]],
+      ["boxes 3-3-3-3-4", "4111111111111111", [3, 3, 3, 3, 4]],
+      ["boxes 4 + 11 (15 digits)", "378282246310005", [4, 11]],
+    ];
+    const boxStored = boxes.filter(([, num, sizes]) => { const e = post(splitAt(num, sizes)); return !(e?.statusCode === 422 && e.error === "credential_refused"); });
+    ok(boxStored.length === 0, `a card in adjacent digit boxes of any card layout is refused 422 (${boxes.length}; stored: ${boxStored.map(([n]) => n).join(" | ") || "none"})`);
+    // Controls for the two-or-three-box read: a phone (any format), a zip (5
+    // or 9 digits) and a date with separators beside other numbers are each
+    // read as what they are, not as a card's part. Each pair joins to 13 to
+    // 19 digits that pass the card check, and every one is stored.
+    const cardLike = (d) => d.length >= 13 && d.length <= 19 && /^[2-6]/.test(d) && [...d].reverse().reduce((s, c, i) => { let x = +c; if (i % 2) { x *= 2; if (x > 9) x -= 9; } return s + x; }, 0) % 10 === 0;
+    const besideOk = [];
+    for (let i = 0; besideOk.length < 40 && i < 100000; i++) {
+      const h = createHash("sha256").update(`beside ${i}`).digest("hex").replace(/[a-f]/g, "").padEnd(20, "7");
+      const ph = `${2 + (+h[0] % 4)}${h.slice(1, 3)}${2 + (+h[3] % 7)}${h.slice(4, 10)}`;
+      const kinds = [
+        { name: "Dana", phone: ph, zip: h.slice(10, 15) },
+        { name: "Dana", phone: `(${ph.slice(0, 3)}) ${ph.slice(3, 6)}-${ph.slice(6)}`, qty: h.slice(10, 13) },
+        { name: "Dana", zip: `${h.slice(10, 15)}-${h.slice(15, 19)}`, order: `${2 + (+h[0] % 4)}${h.slice(1, 7)}` },
+        { name: "Dana", order: `${2 + (+h[0] % 4)}${h.slice(1, 8)}`, date: `2026-${String(1 + (+h[9] % 9)).padStart(2, "0")}-1${h[10]}`, qty: h.slice(11, 13) },
+      ];
+      const b = kinds[i % kinds.length];
+      if (cardLike(Object.values(b).slice(1).join("").replace(/[^0-9]/g, ""))) besideOk.push(b);
+    }
+    const besideRefused = besideOk.filter((b) => post(b));
+    ok(besideOk.length === 40 && besideRefused.length === 0, `control: a phone, zip or date beside another number is stored though the pair passes the card check (${besideOk.length}; refused: ${besideRefused.map((b) => JSON.stringify(b)).join(" | ") || "none"})`);
+    // 20,000 generated contact posts (fixed seed): a phone in seven formats, a
+    // zip of 5 or 9 digits, an order number, a date with separators and a
+    // quantity, a quarter of them in shuffled order and a third with a text
+    // field between: none refused.
+    let seed2 = 12345;
+    const rnd2 = (n) => { seed2 = (seed2 * 1103515245 + 12345) % 2147483648; return Math.floor(seed2 / 65536) % n; };
+    const dig2 = (n) => Array.from({ length: n }, () => rnd2(10)).join("");
+    const pick2 = (a) => a[rnd2(a.length)];
+    const area2 = () => { let a; do { a = `${2 + rnd2(8)}${rnd2(9)}${rnd2(10)}`; } while (/^.11$/.test(a)); return a; };
+    const phone2 = () => { const a = area2(), e = `${2 + rnd2(8)}${dig2(2)}`, l = dig2(4); return pick2([`(${a}) ${e}-${l}`, `${a}-${e}-${l}`, `${a}${e}${l}`, `${a} ${e} ${l}`, `+1 ${a} ${e} ${l}`, `1${a}${e}${l}`, `${a}.${e}.${l}`]); };
+    const date2 = () => { const y = 2020 + rnd2(8), m = String(1 + rnd2(12)).padStart(2, "0"), d = String(1 + rnd2(28)).padStart(2, "0"); return pick2([`${y}-${m}-${d}`, `${m}/${d}/${y}`, `${+m}/${+d}/${String(y).slice(2)}`, `${m}.${d}.${y}`]); };
+    let gen2Refused = 0;
+    for (let i = 0; i < 20000; i++) {
+      const df = [phone2(), pick2([dig2(5), dig2(5), `${dig2(5)}-${dig2(4)}`, dig2(9)]), pick2([dig2(4 + rnd2(9)), `#${dig2(6 + rnd2(5))}`, `${dig2(3)}-${dig2(7)}`]), date2(), String(1 + rnd2(pick2([9, 20, 250])))];
+      if (rnd2(4) === 0) for (let k = df.length - 1; k > 0; k--) { const j = rnd2(k + 1); [df[k], df[j]] = [df[j], df[k]]; }
+      const vals = ["Dana Reyes", "dana@mail.test", ...df, "please call me about the order"];
+      if (rnd2(3) === 0) vals.splice(3 + rnd2(4), 0, "Denver");
+      if (fi.credentialPostRule(vals)) gen2Refused++;
+    }
+    ok(gen2Refused === 0, `control: 20000 generated contact posts in seven phone formats, shuffled, pass (${gen2Refused} refused)`);
     const t1 = performance.now();
     post(Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`f${i}`, "4111 // ".repeat(600)])));
     post(Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`f${i}`, "abandon ".repeat(600)])));
