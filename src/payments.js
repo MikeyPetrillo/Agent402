@@ -60,7 +60,7 @@ import { returningWalletEnabled, returningWalletRouteRefusal, returningWalletQuo
 import { NOT_CHARGED } from "./not-charged.js";
 import { cheaperRetryEnabled, cheaperRetryRouteRefusal, cheaperRetryQuote, cheaperRetrySettleDecision, CHEAPER_RETRY_MISMATCH } from "./cheaper-retry.js";
 import { upstreamKeyOffered, upstreamKeyQuoteOf } from "./upstream-key.js";
-import { lateSettleCandidates, registerLateSettleHook } from "./late-settlements.js";
+import { registerLateSettleHook, settleMayStillLand } from "./late-settlements.js";
 import { base64BytesOf } from "./base64-bytes.js";
 import { RAW_SETTLE_RECEIPT } from "./settle-fault.js";
 import { chargeCancelledForClientGone, registerSettleSentHook, settleSentWhileConnected, CLIENT_GONE_TEXT } from "./hangup-settlement.js";
@@ -3254,8 +3254,10 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   registerLateSettleHook(server, lateSettleBook);
   // A sponsored approval's settle that failed and that nothing recovered
   // (after every recovering hook): booked when it may still land, its
-  // approval perhaps submitted; otherwise its place is given back.
-  server.onSettleFailure(passingHook(HOOK_NAMES.uptoGasEnd, uptoGasSettleFailed({ budget: uptoGasBudget, mayHaveLanded: (ctx) => lateSettleCandidates(ctx).length > 0 })));
+  // approval perhaps submitted (an entry for the late-settlement book, or a
+  // settlement_pending answer a pending book reconciles later); otherwise its
+  // place is given back.
+  server.onSettleFailure(passingHook(HOOK_NAMES.uptoGasEnd, uptoGasSettleFailed({ budget: uptoGasBudget, mayHaveLanded: settleMayStillLand })));
   startLateSettleReconcile();
   // The settle deadlines' chain check reads the payment's settle context
   // (src/settle-deadlines.js). A note only: it never ends the chain.

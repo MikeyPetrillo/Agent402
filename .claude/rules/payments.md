@@ -839,15 +839,22 @@ PLUS the places runs in flight hold in this process. A payer runs or waits with 
 (`gas_sponsoring_one_at_a_time`) and books at most `perPayerDaily` (2) a day; a network books and
 holds at most `uptoGasNetworkDaily(cap)` together (a twenty-fifth of the cap, at least one: 2 of 50),
 and the last `uptoGasReserve(cap)` places (a fifth) are kept for networks with none booked or held
-today (`gas_sponsoring_used_today`). A payment whose places are all held by runs in flight waits up
+today (`gas_sponsoring_used_today`). Runs in flight from one provider block (`clientBlockOf`, from the
+same limiter key: IPv6 /32, IPv4 /16; `providerBlockKey` in `src/rate-limit.js`) hold at most
+`uptoGasBlockHeld(cap)` places at once (a tenth of the cap, never under the network share: 5 of 50),
+however many networks inside it they use, so holding the whole pool with long uncharged runs takes ten
+blocks and a caller from another block is admitted at once; held places only, booked ones stay per
+network. A payment whose places are all held by runs in flight waits up
 to `UPTO_GAS_WAIT_MS` (20 s; then `gas_sponsoring_busy`); a freed place goes to the waiter whose
-network holds the fewest in flight, then the first to arrive, so runs that end uncharged never keep a
+block, then network, holds the fewest in flight, then the first to arrive, so runs that end uncharged never keep a
 waiting caller out. A place admitted is never refused at the settle (no settle-time hook judges the
 budget). agent402-mcp signs the sponsored permit for uint256 max
 (`PERMIT_ALLOWANCE`, `mcp/x402-schemes.js`), so a wallet needs one sponsored approval and its later
 calls carry no extension (`mcp/test-upto-permit.js`). A place is booked, once, under its own payer and
 network, by an afterSettle note when the settle succeeded with a transaction, by a recovered settle
-(`settledByRecovery`), or by an unrecovered failure that may still land (`lateSettleCandidates`); it is
+(`settledByRecovery`), or by an unrecovered failure that may still land (`settleMayStillLand` in
+`src/late-settlements.js`: a late-settlement entry, or a `settlement_pending` answer a pending book such as
+`src/circle-pending.js` reconciles later and may read landed); it is
 given back when its run ends unsettled (`onVerifiedPaymentCanceled`, an unrecovered failure, the
 response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it until the run ends,
 `UPTO_GAS_HOLD_MAX_MS` the backstop). Every refusal leaves the x402 payment unsettled and
