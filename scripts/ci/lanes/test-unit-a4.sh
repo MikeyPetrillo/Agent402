@@ -344,7 +344,7 @@ t node scripts/test-garbled-copy.js
 t node scripts/test-changelog-dates-not-ahead.js
 # Every paid curl example to a slow route on a page, doc or README is accepted by the route's own sync-window rule (offline)
 t node scripts/test-page-curl-examples.js
-# Every refuse-when-full capped map in src/, mcp/ and services/ is listed with how a full cap recovers; the unreviewed baseline only shrinks (offline)
+# Every refuse-when-full capped map in src/, mcp/ and services/ is listed with how a full cap recovers (offline)
 t node scripts/test-capped-maps.js
 # Self-listing exclusion (crawled agent402.tools origin never appears as an "external" seller — offline)
 t node scripts/test-self-listing-exclusion.js
