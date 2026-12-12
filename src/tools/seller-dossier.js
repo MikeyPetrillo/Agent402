@@ -31,7 +31,8 @@ import { routerLanes, exampleUnprovenLane } from "../router-lanes.js";
 import { servedSellerName, servedFieldsReadAsInstruction, screenListingForServe, listingEnvelope } from "../x402-index.js";
 import { screenSellerUrlForServe, screenSellerTemplateForServe, untrustedMarker, screenSellerNameForServe, sellerProvided, verifiedOriginOf } from "../listing-text.js";
 import { notChargedOn } from "../not-charged.js";
-import { listingInjectionFinding } from "../listing-screen.js";
+import { listingInjectionFinding, looksLikeListingInjection } from "../listing-screen.js";
+import { sellerText } from "../seller-text.js";
 import { screenTexts, screenText } from "../listing-screen-offload.js";
 import { splitPayees } from "../payee-proof.js";
 
@@ -64,6 +65,24 @@ const TOOL_ROWS_MAX = 50;
 /** One row the answer carries, in its served form: the same screen the index rows take. */
 const screenedRow = (t) => screenListingForServe({ name: t.name, description: t.description, tags: t.tags, slug: t.slug ?? null, route: t.route ?? null, method: t.method ?? null }, { fallbackName: t.route || null });
 
+// Whether the router's ranking (routeQuery: /api/route and
+// route-and-execute's seller pick) leaves this row out for its text: the rule the
+// index applies to each row on its own (computeToolStatics' `injected` in
+// src/x402-index.js: the row's name, description, category and tags, its slug
+// and route, and its fields as served), read off the stored row, whose fields
+// the router's copy keeps (scripts/test-seller-dossier-row-exclusion.js pins
+// the two equal). The listing text as a whole excludes nothing.
+const rowKey = (t) => `${String(t.method || "GET").toUpperCase()} ${t.route || t.path || ""}`;
+export function routerExcludesRow(t) {
+  const name = sellerText(t.name), slug = sellerText(t.slug), description = sellerText(t.description), category = sellerText(t.category);
+  const tags = Array.isArray(t.tags) ? t.tags.map(sellerText) : [];
+  const hay = `${name} ${description} ${category} ${tags.join(" ")}`.toLowerCase();
+  return looksLikeListingInjection(hay) || looksLikeListingInjection(`${slug} ${sellerText(t.route)}`)
+    || servedFieldsReadAsInstruction([name, description, category, ...tags, slug]);
+}
+const routerExcludedOf = (t, rawByKey) => routerExcludesRow(rawByKey.get(rowKey(t)) || t);
+const rawRowsOf = (entry) => new Map((Array.isArray(entry?.tools) ? entry.tools : []).map((t) => [rowKey(t), t]));
+
 // The rows' screen reads up to TOOL_ROWS_MAX descriptions of up to 2,000
 // characters each, about 19 ms of CPU for a seller of long descriptions: more
 // than one turn of the serving loop should hold. The handler reads them in
@@ -77,15 +96,16 @@ let rowsSliced = true;
 /** Tests: false has the handler leave the rows' screen to composeSellerDossier, in one turn. */
 export function __setDossierRowsSlicedForTest(on) { rowsSliced = on !== false; }
 const nextTurn = () => new Promise((r) => setImmediate(r));
-export async function screenDossierRows(tools, { sliceMs = ROWS_SLICE_MS } = {}) {
-  const screened = new Map();
+export async function screenDossierRows(tools, entry, { sliceMs = ROWS_SLICE_MS } = {}) {
+  const screened = new Map(), routerExcluded = new Map(), raw = rawRowsOf(entry);
   let since = performance.now();
   for (const t of (tools || []).slice(0, TOOL_ROWS_MAX)) {
     if (performance.now() - since >= sliceMs) { await nextTurn(); since = performance.now(); }
     screened.set(t, screenedRow(t));
+    routerExcluded.set(t, routerExcludedOf(t, raw));
   }
   await nextTurn();
-  return screened;
+  return { screened, routerExcluded };
 }
 
 // The listing text the dossier screens is every field of the listing joined:
@@ -231,6 +251,8 @@ export function composeSellerDossier(a) {
   // Each row the answer carries, in its served form: the same screen the index
   // rows take. The route is kept as the address it is, and the row is marked.
   const screened = a.screened ?? new Map((detail.tools || []).slice(0, TOOL_ROWS_MAX).map((t) => [t, screenedRow(t)]));
+  // The rows shown that the router leaves out of routing for their own text.
+  const routerExcluded = a.routerExcluded ?? ((raw) => new Map([...screened.keys()].map((t) => [t, routerExcludedOf(t, raw)])))(rawRowsOf(entry));
   // The fields as served are read only when the listing text matched nothing,
   // as before (given by the handler, which reads them in the pool).
   const screenOn = typeof helpers.looksLikeListingInjection === "function" || typeof helpers.listingInjectionFinding === "function";
@@ -282,7 +304,15 @@ export function composeSellerDossier(a) {
   // An oversized text was not read whole, so it matched nothing: it is
   // reported as unscreened, never as a match.
   if (unscreenedOnly) flags.push("listing text is too long to screen whole, so it is reported as unscreened, not as a match of our imperative-instruction pattern");
-  else if (injected) flags.push("listing text matches our imperative-instruction pattern (the shape a prompt injection takes); rows are excluded from routing as a precaution");
+  // The router screens each row on its own text (routerExcludesRow), so the
+  // flag names the rows shown that it leaves out, or that it leaves out none
+  // of them for this finding.
+  else if (injected) {
+    const shown = screened.size, out = [...routerExcluded.values()].filter(Boolean).length;
+    flags.push(`listing text matches our imperative-instruction pattern (the shape a prompt injection takes); ${out
+      ? `${out} of the ${shown} rows shown ${out === 1 ? "matches it on its own text" : "match it on their own text"}, and the router's ranking leaves ${out === 1 ? "that row" : "those rows"} out`
+      : "no row shown matches it on its own text, and the router's ranking screens each row on its own text, so this finding leaves none of them out"}`);
+  }
 
   // ------------------------------------------------------------------ health
   const paywall = detail.paywall || null;
@@ -754,15 +784,16 @@ export function buildSellerDossierTool({
         ? { indexLoading: true, indexState: readiness.state || "loading", retryAfterSeconds: Number(readiness.retryAfterSeconds) || 30,
             indexLoadingNote: `the seller index is still loading on this server (${readiness.state || "loading"}), so an absence below is a fact about this boot, not about ${host}` }
         : null;
-      // The rows' screen, read across turns (screenDossierRows).
-      const screened = detail && rowsSliced ? await screenDossierRows(detail.tools) : undefined;
+      // The rows' screens, read across turns (screenDossierRows).
+      const rowScreens = detail && rowsSliced ? await screenDossierRows(detail.tools, entry) : undefined;
       // A long listing text is read in the listing screen's pool (screenListingText).
       const pooled = detail && helpers.listingInjectionFinding === listingInjectionFinding;
       const listingFinding = pooled ? await screenListingText(detail, entry) : undefined;
       // The fields as served, read only when the listing text matched nothing.
       const fieldsInstruct = pooled && !listingFinding ? await screenText("servedFieldsReadAsInstruction", servedFieldsOf(detail, entry)) : undefined;
       return composeSellerDossier({
-        screened,
+        screened: rowScreens?.screened,
+        routerExcluded: rowScreens?.routerExcluded,
         listingFinding,
         fieldsInstruct,
         loading,

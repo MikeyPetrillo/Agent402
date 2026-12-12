@@ -159,7 +159,7 @@ t node scripts/test-operator-seed.js
 # "MPP self-registration probe hint (optional path/method: validated, probed, kept only on success, persisted with the seed - offline)"
 t node scripts/test-mpp-index-hint.js
 
-# @step 3: Offline suites (188 scripts, one process each)
+# @step 3: Offline suites (189 scripts, one process each)
 # Tollbooth CLI settles x402 + MPP from env (real CLI process vs stub facilitator; mppx + @x402/fetch buys settle once each; misconfig fails closed)
 t node scripts/test-tollbooth-cli.js
 # Tollbooth init: one command writes a 0600 config (fresh secret and admin token, refusals for a payTo without a facilitator and a root listing) that boots with --config (bots 402, browsers proxied free, the environment wins); a listed gate serves /.well-known/x402, answers the index probe and router 402, and the index's manifest reader lists it (real CLI process vs stub facilitator)
@@ -314,6 +314,8 @@ t node scripts/test-listing-screen-offload.js
 t node scripts/test-seller-dossier-turns.js
 # seller-dossier reads a long listing in chunks: unchanged verdicts up to 8,000 characters, unscreened never printed as a match (offline)
 t node scripts/test-seller-dossier-listing-finding.js
+# seller-dossier's pattern flag names the rows the router's ranking leaves out, by the index's own per-row rule (offline)
+t node scripts/test-seller-dossier-row-exclusion.js
 # A whole-suite skip fails under CI when its dependency is missing; a split suite runs its rate-free checks without the table (offline)
 t node scripts/test-no-silent-skips.js
 # A suite starts this Node (process.execPath), never the first node on PATH (offline)

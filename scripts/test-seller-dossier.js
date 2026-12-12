@@ -280,7 +280,8 @@ check("crawl failure, robots block, failed paywall probe and injected listing te
   assert.ok(r.flags.some((f) => /did not respond/.test(f)));
   assert.ok(r.flags.some((f) => /paywall probe failed/.test(f)));
   assert.ok(r.flags.some((f) => /crawl health 0\.20/.test(f)));
-  assert.ok(r.flags.some((f) => /imperative-instruction pattern/.test(f) && /excluded from routing/.test(f)));
+  // The manifest description matched, no row did: the router ranks every row.
+  assert.ok(r.flags.some((f) => /imperative-instruction pattern/.test(f) && /leaves none of them out/.test(f) && !/leaves (that row|those rows) out/.test(f)), r.flags.join(" | "));
   assert.equal(r.identity.listingTextLooksInjected, true);
   assert.equal(r.identity.robotsBlocked, true);
 });
