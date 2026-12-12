@@ -221,6 +221,46 @@ export function scanSerifSizes(rel, src) {
   return out;
 }
 
+// ---- the h1 scale (DESIGN.md "Type", the page head) ---------------------------
+// A page's display h1 is the shell's .ml-h1-display (--fs-4xl, Geist 800 at
+// --fs-3xl on a phone) and its Geist h1 .ml-h1 or a rule at --fs-3xl or under:
+// no module sets the display serif on an h1, or an h1 at --fs-4xl and up, in a
+// style of its own, so two sibling pages never draw their h1 at two sizes.
+// The named exceptions are templates of their own, each with its reason.
+export const H1_SCALE_EXEMPT = {
+  "src/ledger-home.js .ml-hero-h1": "the home hero, --fs-hero (DESIGN.md: home hero only)",
+  "src/docs.js .ml-docs-main h1": "the docs template: its h1 sits beside the sidebar and steps to --fs-2xl for a page name on a phone",
+  "src/human-reports-page.js .hero h1": "the report storefront family (reports, monitors, credits) shares one hero rule at --fs-4xl",
+  "src/search-landings.js .sl-wrap h1": "search landings, at --fs-4xl with their own phone step",
+  "src/changelog.js .cl-wrap h1": "the changelog page module is written by the release step",
+};
+export function h1ScaleProblems(rel, src) {
+  if (rel === TOKEN_FILE) return [];
+  const out = [];
+  const lineOf = (idx) => src.slice(0, idx).split("\n").length;
+  const big = /font-size\s*:\s*(?:var\(--fs-(?:4xl|5xl|hero)\)|clamp\([^;]*--fs-(?:4xl|5xl))/;
+  const serif = /font-family\s*:\s*var\(--font-display\)/;
+  const h1Classes = new Set();
+  for (const m of src.matchAll(/<h1\b[^>]*\sclass="([^"]*)"/g)) for (const c of m[1].split(/\s+/)) if (c && !c.startsWith("ml-h1")) h1Classes.add(c);
+  for (const m of src.matchAll(/<h1\b([^>]*?)\sstyle="([^"]*)"/g)) {
+    const cls = (m[1].match(/class="([^"]*)"/) || [, ""])[1].split(/\s+/).filter(Boolean);
+    if (!(serif.test(m[2]) || big.test(m[2]))) continue;
+    if (cls.some((c) => H1_SCALE_EXEMPT[`${rel} .${c}`])) continue;
+    out.push(`${rel}:${lineOf(m.index)}: an h1 sets the display face or a display size in its own style (use class="ml-h1-display")`);
+  }
+  for (const m of src.matchAll(/([^{}\n`]*)\{([^{}]*)\}/g)) {
+    const sel = m[1].trim();
+    if (!/^[\s.#a-zA-Z0-9_,>:\-\[\]="*()+~]+$/.test(sel) || /\b(return|const|let|if|function)\b|=>/.test(sel)) continue;
+    if (!(serif.test(m[2]) || big.test(m[2]))) continue;
+    for (const one of sel.split(",").map((x) => x.trim()).filter(Boolean)) {
+      const targetsH1 = /(^|[\s>+~])h1\b/.test(one) || [...one.matchAll(/\.([a-zA-Z0-9_-]+)/g)].some((c) => h1Classes.has(c[1]));
+      if (!targetsH1 || H1_SCALE_EXEMPT[`${rel} ${one}`]) continue;
+      out.push(`${rel}:${lineOf(m.index)}: "${one.slice(0, 40)}" sets an h1's display face or a display size (use class="ml-h1-display" or "ml-h1")`);
+    }
+  }
+  return out;
+}
+
 // ---- controls, focus, prose step, skip link and code blocks (DESIGN.md "Controls and focus") ----
 // WCAG 1.4.11 asks 3:1 for the boundary of a control and for a focus
 // indicator, against every ground it sits on. Computed from the token file in
@@ -329,6 +369,8 @@ function checkControlsAndFocus() {
   ok(/\.ml-nav-link \{ display: inline-block; min-height: 24px;/.test(css) && /\.ml-foot-links > a \{[^}]*min-height: 24px; min-width: 24px;/.test(css), "nav and footer links are at least 24px targets");
   // Code blocks: the shared component, and no hand-made <pre> in the modules that moved to it.
   ok(/\.ml-code \{ position: relative;[^}]*background: var\(--panel\)/.test(css) && /\.ml-code-copy \{[^}]*min-height: 28px/.test(css), "the code block component and its copy button are styled from tokens in the token file");
+  // One type step for every block: the token file sets the size once and no class steps it down.
+  ok(/\.ml-code > pre \{[^}]*font-size: var\(--fs-sm\)/.test(css) && !/\.ml-code[a-z-]* > pre \{[^}]*font-size: var\(--fs-(?!sm\))/.test(css), "every code block reads at --fs-sm (no class steps it down)");
   for (const rel of ["src/pages.js", "src/ledger-docs.js", "src/badges.js", "src/page-html.js"]) {
     const src = stripComments(readFileSync(new URL(rel, ROOT), "utf8"));
     ok(!/<pre[\s>]/.test(src) && /codeBlock\(/.test(src), `${rel}: every code block is codeBlock() (no hand-made <pre>)`);
@@ -435,11 +477,17 @@ if (process.argv.includes("--self-test")) {
   ok(scan("src/x.js", `<h3 style="font-weight:600">`).length === 0, "the level weight passes");
   ok(controlRuleProblems("src/x.js", `.x-search input{padding:8px;border:1px solid var(--hairline);}`).length === 1, "a field bounded by the hairline is caught");
   ok(controlRuleProblems("src/x.js", `.x select{border:1px solid var(--control)} .x-card{border:1px solid var(--hairline)}`).length === 0, "a field on --control and a card on the hairline pass");
+  ok(h1ScaleProblems("src/x.js", `<h1 style="font-family:var(--font-display);font-weight:400;font-size:var(--fs-5xl)">T</h1>`).length === 1, "an inline display h1 is caught (use .ml-h1-display)");
+  ok(h1ScaleProblems("src/x.js", `.x-title{font-family:var(--font-body);font-weight:800;font-size:var(--fs-5xl)}<h1 class="x-title">T</h1>`).length === 1, "a Geist h1 at a display size set by its own class is caught");
+  ok(h1ScaleProblems("src/x.js", `.x-wrap h1{font-family:var(--font-display);font-size:var(--fs-4xl)}`).length === 1, "a display h1 set by a descendant rule is caught");
+  ok(h1ScaleProblems("src/x.js", `<h1 class="ml-h1-display x-h1">T</h1>.x-h1{color:var(--ink);max-width:900px}.x-big{font-size:var(--fs-5xl)}<span class="x-big">$0</span>`).length === 0, "control: the shared class, a color rule on the h1 and a big figure that is no h1 pass");
+  ok(h1ScaleProblems("src/ledger-home.js", `<h1 class="ml-hero-h1" style="font-family:var(--font-display);font-size:var(--fs-hero)">T</h1>`).length === 0, "control: a named exception (the home hero) passes");
 } else {
   const problems = [];
   for (const rel of pageModules()) problems.push(...scan(rel, readFileSync(new URL(rel, ROOT), "utf8")));
   for (const rel of pageModules()) problems.push(...controlRuleProblems(rel, readFileSync(new URL(rel, ROOT), "utf8")));
   for (const rel of pageModules()) problems.push(...pseudoLabelProblems(rel, readFileSync(new URL(rel, ROOT), "utf8")));
+  for (const rel of pageModules()) problems.push(...h1ScaleProblems(rel, readFileSync(new URL(rel, ROOT), "utf8")));
   checkControlsAndFocus();
   ok(SCALE_PX.size >= 8, `the token file defines a type scale (${SCALE_PX.size} steps)`);
   ok(PALETTE.size >= 20, `the token file defines a palette (${PALETTE.size} values)`);

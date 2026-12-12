@@ -311,7 +311,7 @@ export const TERMINAL_CSS = `
 
 /* Roster */
 .t-toolbar{display:flex;align-items:center;gap:8px;padding:6px 10px;border-bottom:1px solid var(--t-rule);background:var(--t-panel-2);}
-.t-search{flex:1;min-width:0;background:var(--t-bg);border:1px solid var(--t-rule-2);color:var(--t-ink);font:inherit;padding:4px 7px;border-radius:0;}
+.t-search{flex:1;min-width:0;background:var(--t-bg);border:1px solid var(--t-rule-2);color:var(--t-ink);font:inherit;padding:4px 7px;border-radius:var(--radius);}
 .t-search:focus{outline:2px solid var(--t-sel-edge);outline-offset:-1px;}
 .t-search::placeholder{color:var(--t-ink-faint);}
 .t-count{color:var(--t-ink-faint);font-size:var(--fs-2xs);white-space:nowrap;}

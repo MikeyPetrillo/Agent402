@@ -10,7 +10,6 @@ export function contributePage(baseUrl) {
   const extraCss = `
 .ct-wrap{max-width:860px;margin:0 auto;padding:56px 30px}
 .ct-eyebrow{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:18px}
-.ct-title{font-family:var(--font-body);font-weight:800;font-size:var(--fs-5xl);line-height:.96;letter-spacing:-.03em;margin:0 0 10px}
 .ct-subtitle{font-size:var(--fs-base);line-height:1.55;color:var(--muted);margin:0 0 40px}
 
 .ct-section{margin-bottom:48px}
@@ -35,16 +34,13 @@ export function contributePage(baseUrl) {
 .ct-bottom a{color:var(--accent);text-decoration:none}
 .ct-bottom a:hover{text-decoration:underline}
 
-@media(max-width:600px){
-  .ct-title{font-size:var(--fs-3xl) !important}
-}
 `;
 
   const body = `
 <div class="ct-wrap ml-col">
 
 <div class="ct-eyebrow">$ GET /contribute</div>
-<h1 class="ct-title">Contribute to Agent402</h1>
+<h1 class="ml-h1 ct-title">Contribute to Agent402</h1>
 <p class="ct-subtitle">Add a tool kit, write a guide, or submit a skill pack. Every contribution ships in a catalog of 500+ tools that agents pay for per call.</p>
 
 <!-- Section 1: Add a tool kit -->

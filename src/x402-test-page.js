@@ -28,7 +28,7 @@ const PROBE_PRICE = "$0.001";
 const X402_TEST_CSS = `
 .xt-head{border-bottom:1px solid var(--hairline);}
 .xt-head-in{max-width:1180px;margin:0 auto;padding:52px 30px 44px;}
-.xt-h1{font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.96;margin:0 0 22px;color:var(--ink);max-width:900px;}
+.xt-h1{color:var(--ink);max-width:900px}
 .xt-lede{font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:820px;margin:0;}
 .xt-sec{max-width:1180px;margin:0 auto;padding:36px 30px 0;}
 .xt-sec.xt-sec-first{padding-top:44px;}
@@ -46,7 +46,6 @@ const X402_TEST_CSS = `
 .xt-cta-h2{font-weight:700;font-size:var(--fs-2xl);line-height:1.05;letter-spacing:-.025em;margin:0 0 14px;color:var(--on-panel);}
 .xt-cta-p{font-size:var(--fs-lg);line-height:1.6;color:var(--on-panel-muted);margin:0 0 24px;max-width:640px;}
 .xt-cta-acts{display:flex;gap:11px;flex-wrap:wrap;}
-@media (max-width:900px){.xt-h1{font-family:var(--font-body);font-weight:800;letter-spacing:-.02em;font-size:var(--fs-3xl);}}
 @media (max-width:600px){.xt-head-in,.xt-sec,.xt-sec.xt-sec-last{padding-left:16px;padding-right:16px;}}
 `;
 
@@ -73,7 +72,7 @@ export function x402TestPage(baseUrl) {
 <header class="xt-head">
   <div class="xt-head-in">
     ${crumbs.nav}
-    <h1 class="xt-h1">Test your x402 client against a real endpoint.</h1>
+    <h1 class="ml-h1-display xt-h1">Test your x402 client against a real endpoint.</h1>
     <p class="xt-lede">Every refusal here tells you what was actually wrong: which field differs from what was advertised, which schemes and networks the route offers, whether the amount or the validity window is the problem. Refusals are free, because an error status cancels an x402 settlement. A call that works costs ${esc(PROBE_PRICE)}.</p>
   </div>
 </header>

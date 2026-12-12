@@ -410,7 +410,7 @@ export function learnPage(baseUrl, slug) {
   const body = `
   <article class="ml-col ml-col-1000">
     ${crumbs.nav}
-    <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-4xl);line-height:1.02;margin:0 0 18px;max-width:860px;">${esc(l.term)}</h1>
+    <h1 class="ml-h1-display" style="max-width:860px;">${esc(l.term)}</h1>
     <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--ink);margin:0 0 8px;max-width:780px;">${esc(l.summary)}</p>
     ${l.guide ? `<p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 8px;max-width:780px;">For an explainer on ${esc(l.guide[1])}, read ${guideLink(GUIDE_EXPLAINERS[l.guide[0]], esc(l.guide[2]))} on ${GUIDE_SITE_NAME}.</p>` : ""}
     <div class="lp-body">
@@ -442,7 +442,7 @@ export function learnIndex(baseUrl) {
   const body = `
   <section style="max-width:1180px;margin:0 auto;padding:52px 30px 64px;">
     ${crumbs.nav}
-    <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-4xl);line-height:1;margin:0 0 16px;">How agents pay for APIs</h1>
+    <h1 class="ml-h1-display">How agents pay for APIs</h1>
     <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);max-width:720px;margin:0 0 34px;">Six explainers, each with a working example. For one-paragraph definitions of every term, see the <a href="/glossary" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">glossary</a>; to wire payments into a framework, see <a href="/integrations" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">integrations</a>. For an explainer on x402 and MPP, read ${guideLink(GUIDE_SITE, GUIDE_SITE_NAME)}.</p>
     <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px;">
 ${cards}

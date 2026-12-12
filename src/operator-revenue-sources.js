@@ -47,7 +47,6 @@ export function operatorRevenueSourcesPage(baseUrl, bySource) {
   const b = bySource || {};
   const extraCss = `
 .rs-wrap{max-width:1000px;margin:0 auto;padding:56px 30px}
-.rs-h1{font-family:var(--font-display);font-weight:400;font-size:var(--fs-4xl);margin:0 0 6px}
 .rs-h2{font-family:var(--font-mono);font-size:var(--fs-xs);text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:28px 0 8px}
 .rs-p{color:var(--muted);font-size:var(--fs-md);line-height:1.55;margin:0 0 8px}
 .rs-p a{color:var(--accent)}
@@ -69,7 +68,7 @@ export function operatorRevenueSourcesPage(baseUrl, bySource) {
 `;
   const body = `
 <div class="rs-wrap">
-  <h1 class="rs-h1">Revenue by payment source</h1>
+  <h1 class="ml-h1-display rs-h1">Revenue by payment source</h1>
   <p class="rs-p">${esc(b.allTime?.note || "")} ${esc(b.allTime?.creditsNote || "")}</p>
   <p class="rs-p"><a href="/__operator">Back to operator</a> &middot; <a href="/__operator/revenue-by-source.json">JSON</a></p>
   ${windowBlock(`Last ${b.recent?.days ?? 30} days`, b.recent)}

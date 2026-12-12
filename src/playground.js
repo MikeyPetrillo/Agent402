@@ -77,7 +77,6 @@ export function playgroundPage(baseUrl, catalog, { variant = false, slug = null 
   .crumb{max-width:1180px;margin:0 auto;padding:18px 30px 0}
   .crumb .ml-crumb-nav{margin:0}
   .pg-title{max-width:1180px;margin:0 auto;padding:10px 30px 0}
-  .pg-title h1{font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.96;margin:0 0 8px}
   .pg-title p{color:var(--muted);font-size:var(--fs-base);margin-top:4px}
   .pg-wrap{max-width:1180px;margin:24px auto 0;padding:0 30px;display:flex;gap:20px}
   .pg-left{flex:0 0 60%;min-width:0}
@@ -130,7 +129,7 @@ export function playgroundPage(baseUrl, catalog, { variant = false, slug = null 
 <section>
 <div class="crumb">${crumbs.nav}</div>
 <div class="pg-title">
-  <h1>Playground</h1>
+  <h1 class="ml-h1-display">Playground</h1>
   <p>Try any of Agent402's ${freeCount} free-tier tools directly in your browser. No signup, no wallet - proof-of-work pays automatically.</p>
 </div>
 </section>

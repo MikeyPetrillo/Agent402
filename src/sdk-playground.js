@@ -64,12 +64,10 @@ export function sdkPlaygroundPage(baseUrl) {
 
   const extraCss = `
   .sp-wrap{max-width:1180px;margin:0 auto;padding:56px 30px 60px}
-  .sp-title{font-family:var(--font-body);font-weight:800;font-size:var(--fs-5xl);line-height:.96;letter-spacing:-.03em;margin:0 0 .5rem}
-  @media (max-width:600px){.sp-title{font-size:var(--fs-3xl)}}
-  .sp-sub{color:var(--muted);margin:0 0 1.5rem;font-size:var(--fs-base)}
+    .sp-sub{color:var(--muted);margin:0 0 1.5rem;font-size:var(--fs-base)}
   .sp-sub a{color:var(--accent)}
   .sp-examples{display:flex;flex-wrap:wrap;gap:.5rem;margin-bottom:1rem}
-  .sp-example{background:transparent;border:1px solid var(--hairline);color:var(--faint);padding:.4rem .85rem;font-family:var(--font-mono);font-size:var(--fs-sm);cursor:pointer;transition:var(--dur-fast)}
+  .sp-example{background:transparent;border:1px solid var(--hairline);border-radius:var(--radius);color:var(--faint);padding:.4rem .85rem;font-family:var(--font-mono);font-size:var(--fs-sm);cursor:pointer;transition:var(--dur-fast)}
   .sp-example:hover{border-color:var(--accent);color:var(--ink)}
   .sp-example.active{background:var(--panel);color:var(--on-panel);border-color:var(--ink);font-weight:700}
   .sp-editor-wrap{display:flex;gap:1rem;margin-bottom:1rem}
@@ -83,7 +81,7 @@ export function sdkPlaygroundPage(baseUrl) {
   .sp-result .log{color:var(--on-panel)}
   .sp-result .err{color:var(--on-panel-bad)}
   .sp-actions{display:flex;gap:.75rem;align-items:center;margin-bottom:1.5rem}
-  .sp-run{padding:.5rem 1.5rem;background:var(--panel);color:var(--on-panel);font-weight:700;font-size:var(--fs-md);border:none;font-family:var(--font-mono);cursor:pointer}
+  .sp-run{padding:.5rem 1.5rem;background:var(--panel);color:var(--on-panel);font-weight:700;font-size:var(--fs-md);border:none;border-radius:var(--radius);font-family:var(--font-mono);cursor:pointer}
   .sp-run:hover{opacity:.85}
   .sp-run:disabled{opacity:.5;cursor:not-allowed}
   .sp-status{color:var(--faint);font-size:var(--fs-md);font-family:var(--font-mono)}
@@ -98,7 +96,7 @@ export function sdkPlaygroundPage(baseUrl) {
   const pageBody = `
 <div class="sp-wrap" data-base="${esc(baseUrl)}">
 ${crumbs.nav}
-<h1 class="sp-title">SDK Playground</h1>
+<h1 class="ml-h1 sp-title">SDK Playground</h1>
 <p class="sp-sub">Write code and run it against the live API. Proof-of-work handles payment automatically. Based on <a href="/docs/adapters">agent402-client</a>.</p>
 
 <div class="sp-examples ml-strip" id="spExamples">

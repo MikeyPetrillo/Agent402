@@ -102,7 +102,6 @@ export function operatorWishesPage(baseUrl, aggregate) {
 
   const extraCss = `
 .ow-wrap{max-width:1180px;margin:0 auto;padding:56px 30px}
-.ow-h1{font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.96;margin:0 0 6px}
 .ow-sub{color:var(--muted);margin:0 0 22px;font-size:var(--fs-md);line-height:1.55}
 .ow-sub a{color:var(--accent);text-decoration:none}
 .ow-sub a:hover{text-decoration:underline}
@@ -124,7 +123,6 @@ tr:last-child td{border-bottom:0}
 .ow-note{color:var(--on-panel-dim);font-size:var(--fs-2xs);margin-top:3px}
 .ow-text{max-width:520px;word-break:break-word}
 .ow-empty{background:var(--card);border:1px solid var(--hairline);padding:30px;text-align:center;color:var(--faint);border-radius:var(--radius);}
-@media(max-width:600px){.ow-h1{font-family:var(--font-body);font-weight:800;letter-spacing:-.02em;font-size:var(--fs-3xl) !important}}
 `;
 
   // Auth is the /__operator session cookie (set at POST /__operator/login),
@@ -132,7 +130,7 @@ tr:last-child td{border-bottom:0}
   // token in the URL or sessionStorage (audit A402-07).
   const body = `
 <div class="ow-wrap">
-  <h1 class="ow-h1">Agent demand</h1>
+  <h1 class="ml-h1-display ow-h1">Agent demand</h1>
   <p class="ow-sub">The full wish board, ranked - every cluster including single-source and below-threshold, which the public feed never shows ranked. A cluster auto-opens a GitHub issue only when <b>qualified</b> (count &ge; ${esc(threshold)} and either &ge;2 sources or sustained past ${esc(qualifyMinSpanHours)}h). Not public - gated by <code>AGENT402_OPERATOR_TOKEN</code>. <b>Intent</b> is blank unless you add <code>?intent=1</code>: it asks a paid model whether a row is a seller advertising rather than a request, and spends per uncached row. It annotates only - it can never change a count or a verdict. <b>Re-rank</b> (<code>?rerank=1</code>) asks the same model which catalog tool actually does the job: <b>build</b> means nothing we sell does it, so the row is real demand; <b>alias</b> means we DO sell it and /api/find ranked it below something else, so the fix is a curated alias rather than a new tool. Both propose only. <a href="/__operator">Back to operator</a> &middot; <form method="POST" action="/__operator/logout" style="display:inline;margin:0"><button type="submit" style="background:none;border:0;padding:0;color:var(--accent);font:inherit;cursor:pointer">Log out</button></form></p>
   ${summary}
   ${table}

@@ -29,7 +29,8 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
 const B = "https://agent402.tools";
 const doc = (html) => new JSDOM(html).window.document;
 const guideLinks = (d, scope = d) => [...scope.querySelectorAll("a[href]")].filter((a) => { try { return new URL(a.getAttribute("href"), B).hostname === new URL(GUIDE_SITE).hostname; } catch { return false; } });
-const text = (el) => el.textContent.replace(/\s+/g, " ").trim();
+// The text a reader hears: the shell's off-site arrow (.ml-out, aria-hidden) is decoration, not text.
+const text = (el) => { const c = el.cloneNode(true); for (const n of c.querySelectorAll(".ml-out")) n.remove(); return c.textContent.replace(/\s+/g, " ").trim(); };
 
 // ---- the addresses -------------------------------------------------------------------
 ok(GUIDE_SITE === "https://www.ask402.ai" && GUIDE_SITE_NAME === "ask402.ai", "the guide's address and name");

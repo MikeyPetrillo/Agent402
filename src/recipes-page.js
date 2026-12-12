@@ -92,7 +92,7 @@ export function recipesPage(baseUrl, catalog = {}, { connector = creditsConnecto
   const body = `
   <div style="max-width:1180px;margin:0 auto;padding:50px 30px 64px;">
     ${crumbs.nav}
-    <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-4xl);line-height:1.02;margin:0 0 20px;text-wrap:balance;">${esc(RECIPES_TITLE)}</h1>
+    <h1 class="ml-h1-display">${esc(RECIPES_TITLE)}</h1>
     <p class="ml-measure" ${P}>Copy a prompt into an app with Agent402 added (<a href="/start" ${A}>start here</a>, or <a href="${START_PHONE_PATH}" ${A}>on your phone</a>). Free tools run with no wallet; ${paidLine} Model-backed means a model writes the answer.</p>
     <div class="rc-grid" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:14px;margin-top:28px;">
       ${recipes.map(card).join("\n      ")}

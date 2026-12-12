@@ -12,7 +12,6 @@ export function quickstartPage(baseUrl) {
   const extraCss = `
 .qs-wrap{max-width:860px;margin:0 auto;padding:56px 30px}
 .qs-eyebrow{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:18px}
-.qs-title{font-family:var(--font-body);font-weight:800;font-size:var(--fs-5xl);line-height:.96;letter-spacing:-.03em;margin:0 0 10px}
 .qs-subtitle{font-size:var(--fs-base);line-height:1.55;color:var(--muted);margin:0 0 36px}
 
 /* tabs */
@@ -38,7 +37,6 @@ export function quickstartPage(baseUrl) {
 
 
 @media(max-width:600px){
-  .qs-title{font-size:var(--fs-3xl) !important}
   .qs-tab{font-size:var(--fs-xs);padding:6px 10px}
 }
 `;
@@ -48,7 +46,7 @@ export function quickstartPage(baseUrl) {
 
 <section>
 <div class="qs-eyebrow">$ GET /quickstart</div>
-<h1 class="qs-title">Your first Agent402 call in 60 seconds</h1>
+<h1 class="ml-h1 qs-title">Your first Agent402 call in 60 seconds</h1>
 <p class="qs-subtitle">Pick your stack and copy the snippet. The free proof-of-work tools answer right away with no wallet; paid tools need a wallet key holding USDC.</p>
 </section>
 

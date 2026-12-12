@@ -95,7 +95,7 @@ export function proofPage(baseUrl, feed, standing = null) {
 <header style="border-bottom:1px solid var(--hairline);">
   <div style="max-width:1180px;margin:0 auto;padding:52px 30px 44px;">
     ${crumbs.nav}
-    <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-4xl);line-height:.98;margin:0 0 20px;color:var(--ink);max-width:900px;">Never above the ceiling you saw first.</h1>
+    <h1 class="ml-h1-display" style="max-width:900px;">Never above the ceiling you saw first.</h1>
     <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);max-width:820px;margin:0;">Every call to the metered route (<code>POST /v1/metered/chat/completions</code>) is quoted from its own body before payment. A buyer whose client speaks the <code>upto</code> scheme settles what the call used plus the per-request fixed part the quote carries${creditsSalesEnabled() ? ", and a prepaid credits key is debited what the call used" : ""}, never more than the quote; an <code>exact</code> payment settles the quote itself. The ledger records both numbers per settlement. Our own canary row links its settle transaction on-chain; an outside buyer's transaction is not listed, because a hash names its payer. Machine-readable: <a href="/api/proof" style="color:var(--ink);">/api/proof</a>.</p>
   </div>
 </header>

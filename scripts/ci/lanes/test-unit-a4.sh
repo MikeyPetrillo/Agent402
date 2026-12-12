@@ -372,7 +372,7 @@ t node scripts/test-tempo-gas-sponsorship.js
 t node scripts/test-tempo-credential-check.js
 t node scripts/test-mpp-interop-reference-seller.js
 
-# @step 4: Offline suites (54 scripts, one process each)
+# @step 4: Offline suites (55 scripts, one process each)
 # MPP leaderboard (live-offer recipients via mppx codec, one batched Tempo getLogs per chunk, grouping/ranking/priming, split-on-error + stale-keeps-previous, page badges - offline)
 t node scripts/test-mpp-leaderboard.js
 # Agent-kit tests (token-count, text-chunk, json-validate, jsonl)
@@ -381,6 +381,8 @@ t node scripts/test-agent-kit.js
 t node scripts/test-bestsellers.js
 # Nav chain roster (every live rail in dropdown + mobile menu — offline)
 t node scripts/test-nav-chains.js
+# External links in page bodies: every off-site link carries the arrow and rel=noopener, no on-site link the arrow (the shell's pass, through ledgerShell, and the rendered pages of a port-0 free-mode boot)
+t node scripts/test-external-links.js
 # Sell hub page tests (offline, fixture snapshot)
 t node scripts/test-sell-page.js
 # Marketplace index page tests (offline, fixture snapshot)

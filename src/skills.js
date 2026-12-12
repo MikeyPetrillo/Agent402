@@ -3129,7 +3129,7 @@ export function skillsIndex(baseUrl) {
     ${crumbs.nav}
     <div class="sk-hero" style="grid-template-columns:1.05fr .95fr;gap:50px;align-items:start;">
       <div>
-        <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.96;margin:0 0 20px;color:var(--ink);">Skill packs</h1>
+        <h1 class="ml-h1-display">Skill packs</h1>
         <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);margin:0 0 16px;">Auditing a domain takes seven tools: run them yourself and that is seven payments, seven round trips and seven failure modes.</p>
         <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--faint);margin:0 0 30px;">A skill pack runs the sequence server-side: one request, one settlement, one response with every step in it. <strong style="color:var(--ink);font-weight:700;">${packCount} packs, ${PACK_PRICE_RANGE.text}, none priced above the sum of its tools.</strong></p>
         <div style="display:flex;flex-wrap:wrap;gap:11px;">
@@ -3179,15 +3179,15 @@ export function skillsIndex(baseUrl) {
 </section>
 
 <section style="max-width:1180px;margin:0 auto;padding:56px 30px 0;">
-  <div class="sk-2col" style="grid-template-columns:1fr 1fr;border:1px solid var(--hairline);">
-    <div style="padding:28px;border-right:1px solid var(--hairline);background:var(--card);">
+  <div class="sk-2col ml-pair" style="grid-template-columns:1fr 1fr;gap:var(--sp-4);">
+    <div style="padding:28px;background:var(--card);">
       <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);margin-bottom:14px;">IN CODE</div>
       <h2 style="font-weight:700;font-size:var(--fs-xl);margin:0 0 14px;color:var(--ink);">One POST, over x402 or MPP</h2>
       <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 16px;">The pack quotes its price in the 402 challenge, your client signs once, and the response carries every step. Nothing to install and no key to rotate.</p>
       ${codeBlock(`curl -X POST \\
   https://agent402.tools/api/skill/security-audit \\
   -H 'content-type: application/json' \\
-  -d '{"domain":"example.com"}'`, { name: "the request", html: true, wrap: true, size: "xs", style: "margin:0" })}
+  -d '{"domain":"example.com"}'`, { name: "the request", html: true, wrap: true, style: "margin:0" })}
     </div>
     <div style="padding:28px;background:var(--card);">
       <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);margin-bottom:14px;">IN CLAUDE</div>
@@ -3195,7 +3195,7 @@ export function skillsIndex(baseUrl) {
       <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 16px;">Through MCP a pack is a single tool the model can pick. Ask for the job in words - the connector chooses the pack, settles the payment, and returns the ledger.</p>
       ${codeBlock(`claude mcp add agent402 -s user -- npx -y agent402-mcp@0.23.2
 
-<span style="color:var(--on-panel-faint);">"run a security audit on example.com"</span>`, { name: "the install command", html: true, wrap: true, size: "xs", style: "margin:0" })}
+<span style="color:var(--on-panel-faint);">"run a security audit on example.com"</span>`, { name: "the install command", html: true, wrap: true, style: "margin:0" })}
     </div>
   </div>
 </section>

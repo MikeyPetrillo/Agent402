@@ -47,7 +47,8 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { faile
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const ORIGIN = "https://agent402.tools";
 // What a reader sees (scripts/lib/html-text.js: case-blind, stripped until stable).
-const plain = (html) => pageText(html);
+// The off-site arrow the shell adds after a body link (.ml-out, aria-hidden) is decoration, not the answer's text.
+const plain = (html) => pageText(String(html).replace(/<span class="ml-out" aria-hidden="true">[^<]*<\/span>/g, ""));
 
 // ---- offline renders ----------------------------------------------------------
 const catalog = {

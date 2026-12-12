@@ -423,6 +423,8 @@ body { transition: background-color var(--dur-fast) ease, color var(--dur-fast) 
 .ml-mm-plain { border-top:1px solid var(--hairline); }
 .ml-mm-link:hover, .ml-mm-link:active, .ml-mm-h:hover { background:var(--card-zebra); }
 .ml-ext { color:var(--faint); font-weight:400; }
+/* The arrow the shell puts after a body link that leaves the site (markExternalLinks): the link's own color. */
+.ml-out { font-weight:400; text-decoration:none; display:inline; }
 /* One left edge (DESIGN.md "Layout"): a page column narrower than the 1180px
    container keeps its reading width but starts where the container's content
    does, under the brand mark; on a phone it takes the 16px gutter. */
@@ -527,7 +529,7 @@ ${sepRowCss(".ml-meta", 10, { balance: true })}
 /* Breadcrumbs: each link stays whole; on a phone the current page's name (the
    h1 right below repeats it) drops out, so the trail never wraps mid-label. */
 /* The shared trail (breadcrumbNav): the tool page's component, on every page that carries BreadcrumbList data. */
-.ml-crumb-nav { font-family: var(--font-mono); font-size: var(--fs-sm); color: var(--faint); margin: 0 0 18px; }
+.ml-crumb-nav { font-family: var(--font-mono); font-size: var(--fs-sm); color: var(--faint); margin: 0 0 var(--crumb-gap); }
 .ml-crumb-nav a { color: var(--accent); }
 .ml-crumb a { white-space: nowrap; text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:1px; }
 /* The current page's name is one line: a title longer than the row ends in an ellipsis. overflow: clip (not
@@ -539,8 +541,37 @@ ${sepRowCss(".ml-meta", 10, { balance: true })}
   .ml-crumb-nav a.ml-crumb-up::before { content: "\\2190\\00a0"; text-decoration: none; display: inline-block; }
 }
 /* A page that renders no trail of its own gets one from the shell (autoTrail). */
-.ml-crumb-auto { max-width: var(--container); margin: 0 auto; padding: var(--head-top) var(--gutter) 0; }
+.ml-crumb-auto { max-width: var(--container); margin: 0 auto; padding: var(--head-top) var(--gutter) var(--crumb-gap); }
 .ml-crumb-auto .ml-crumb-nav { margin: 0; }
+/* Component shapes (DESIGN.md "radius"): a pair of side-by-side cards is two
+   cards with the grid's gap between them (.ml-pair), and every text field,
+   select and text area takes the control radius (zero specificity: a page
+   rule that names one sets anything else). */
+.ml-pair > * { border: 1px solid var(--hairline); border-radius: var(--radius); }
+:where(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="hidden"]):not([type="color"]):not([type="file"]):not([type="image"]), select, textarea) { border-radius: var(--radius); }
+/* The page head (DESIGN.md "Page head"): one rhythm on every page with a
+   trail. The shell marks the head (markPageHead): each element that closes
+   between the trail and the h1 (.ml-ph-out), each element the h1 sits in
+   that opens after the trail (.ml-ph-in), the h1 (.ml-ph-h1) and the lede
+   right under it (.ml-ph-lede). Trail to h1 is --crumb-gap and h1 to lede
+   --h1-gap, whatever top padding a page column set for a page with no trail
+   (each class doubled, so it outweighs a page's own class rule). A surface (a
+   card, a panel) the h1 sits in keeps its padding. */
+.ml-ph-top.ml-ph-top { padding-top: var(--head-top) !important; margin-top: 0 !important; }
+.ml-ph-top0.ml-ph-top0 { padding-top: 0 !important; margin-top: 0 !important; }
+.ml-ph-trail.ml-ph-trail { margin-top: 0 !important; margin-bottom: var(--crumb-gap) !important; }
+.ml-ph-out.ml-ph-out { padding-bottom: 0 !important; margin-bottom: 0 !important; }
+.ml-ph-in.ml-ph-in { padding-top: 0 !important; margin-top: 0 !important; }
+.ml-ph-h1.ml-ph-h1 { margin-top: 0 !important; margin-bottom: var(--h1-gap) !important; line-height: 1.02 !important; }
+.ml-ph-lede.ml-ph-lede { margin-top: 0 !important; }
+/* The h1 scale (DESIGN.md "Type"): the display serif at --fs-4xl, set in
+   Geist 800 at --fs-3xl on a phone (the serif never steps under 4xl), and the
+   Geist h1 at --fs-3xl. A page names one of the two classes; it never sets an
+   h1's family, size, weight, tracking or line height itself
+   (scripts/test-design-tokens.js). */
+.ml-h1-display { font-family: var(--font-display); font-weight: 400; letter-spacing: -.01em; font-size: var(--fs-4xl); line-height: 1.02; margin: 0 0 var(--h1-gap); color: var(--ink); text-wrap: balance; }
+.ml-h1 { font-family: var(--font-body); font-weight: 800; letter-spacing: -.02em; font-size: var(--fs-3xl); line-height: 1.02; margin: 0 0 var(--h1-gap); color: var(--ink); text-wrap: balance; }
+@media (max-width: 640px) { .ml-h1-display { font-family: var(--font-body); font-weight: 800; letter-spacing: -.02em; font-size: var(--fs-3xl); } }
 /* The legal pages' date line is a sentence, set in the body face so it wraps as prose. */
 .pv-updated, .tm-updated { font-family: var(--font-body) !important; }
 /* Footer link rows: whole links as inline atoms in a balanced text block, so a row that wraps splits into even
@@ -603,7 +634,7 @@ a { color: inherit; }
 /* Error pages (404, 410, 500) read like the rest: left-aligned in the page column, the h1 under the brand. */
 .ml-gone { max-width: 760px; margin-left: max(0px, calc((100% - var(--container)) / 2)); margin-right: auto; padding: 72px var(--gutter) 80px; }
 .ml-gone-code { font-family: var(--font-mono); font-weight: 500; font-size: var(--fs-hero); line-height: 1; letter-spacing: -.03em; color: var(--ink); margin-bottom: 14px; }
-.ml-gone-h1 { font-weight: 800; font-size: var(--fs-2xl); letter-spacing: -.02em; margin: 0 0 10px; color: var(--ink); }
+.ml-gone-h1 { font-weight: 800; font-size: var(--fs-3xl); line-height: 1.02; letter-spacing: -.02em; margin: 0 0 var(--h1-gap); color: var(--ink); }
 .ml-gone-p { color: var(--muted); margin: 0 0 28px; font-weight: 300; }
 .ml-gone-acts { display: flex; gap: 10px; flex-wrap: wrap; }
 .ml-gone-more { margin-top: 30px; color: var(--faint); font-size: var(--fs-md); font-family: var(--font-mono); }
@@ -719,7 +750,6 @@ a { color: inherit; }
     scrollbar-width: thin;
   }
   .ml-nav-links > * { flex: none !important; }
-  .ml-h1      { font-family: var(--font-body) !important; font-weight: 800 !important; letter-spacing: -.02em !important; font-size: var(--fs-3xl) !important; }
   .ml-hero-h1 { font-family: var(--font-body) !important; font-weight: 800 !important; letter-spacing: -.02em !important; font-size: var(--fs-3xl) !important; }
   .ml-spec-cell { border-right: none !important; }
   .ml-hero-ctas a { flex: 1 1 100%; text-align: center; }
@@ -810,12 +840,13 @@ p a:not([class]):not([style*="border"]):not([data-style*="border"]), li a:not([c
 .ml-faq-row { display: grid; grid-template-columns: minmax(0, 320px) minmax(0, 1fr); gap: 10px 40px; padding: 22px 0; border-bottom: 1px solid var(--hairline); }
 .ml-faq-row > p { max-width: 76ch; }
 @media (max-width: 900px) { .ml-faq-row { grid-template-columns: minmax(0, 1fr); } }
-/* A table's column heads (DESIGN.md components.table.head): 2xs mono uppercase.
+/* A table's column heads (DESIGN.md components.table.head): 2xs mono uppercase
+   at weight 500, one type on every table whatever a page's own th rule says.
    No color here: a head keeps its table's (--faint on paper, --on-panel* on a
-   dark panel). Zero specificity, so a page's own th rule sets anything else;
-   a header row is one in thead or one with no td; a row head beside its cells
-   keeps its row's type. */
-:where(thead th, tr:not(:has(td)) > th) { font-family: var(--font-mono); font-size: var(--fs-2xs); font-weight: 500; letter-spacing: .08em; text-transform: uppercase; }
+   dark panel), and a page's rule sets its padding and alignment; a header row
+   is one in thead or one with no td; a row head beside its cells keeps its
+   row's type. */
+:where(thead th, tr:not(:has(td)) > th) { font-family: var(--font-mono) !important; font-size: var(--fs-2xs) !important; font-weight: 500 !important; letter-spacing: .08em !important; text-transform: uppercase !important; }
 /* --- controls and focus (DESIGN.md "Controls and focus") -------------------
    One focus ring for every interactive element, keyboard focus only: 2px of
    --accent, 2px off the element (6.2:1 or more on every page ground, both
@@ -841,7 +872,6 @@ main:focus, main:focus-visible { outline: none !important; }
 .ml-code { position: relative; margin: 0 0 16px; background: var(--panel); border: 1px solid var(--panel-rule);border-radius:var(--radius); }
 .ml-code > pre { margin: 0; padding: 16px 84px 16px 20px; background: transparent; border: 0; font-family: var(--font-mono); font-size: var(--fs-sm); line-height: 1.6; color: var(--on-panel); white-space: pre; overflow-x: auto; overflow-wrap: normal; word-break: normal; }
 .ml-code > pre code { font: inherit; color: inherit; background: none; border: 0; padding: 0; }
-.ml-code-xs > pre { font-size: var(--fs-xs); }
 .ml-code-wrap > pre { white-space: pre-wrap; overflow-wrap: normal; word-break: normal; overflow-x: auto; }
 .ml-code-labeled > pre { padding-right: 20px; }
 /* A labeled block carries its copy button in the header row, beside the label; the label stays on one line. */
@@ -910,9 +940,8 @@ main:focus, main:focus-visible { outline: none !important; }
 /* Segmented control (DESIGN.md "segmented"): a row of toggle buttons in one
    4px box, --control rules, Geist 500, the chosen one inked. Used for view
    toggles and tab-like choices inside a page (never navigation). */
-.ml-seg { display:inline-flex; max-width:100%; overflow-x:auto; border:1px solid var(--control); border-radius:var(--radius); }
-.ml-seg > button { min-height:32px; padding:0 var(--sp-3); background:transparent; border:0; border-left:1px solid var(--control); color:var(--muted); font-family:var(--font-body); font-size:var(--fs-sm); font-weight:500; white-space:nowrap; cursor:pointer; }
-.ml-seg > button:first-child { border-left:0; }
+.ml-seg { display:inline-flex; gap:2px; padding:2px; max-width:100%; overflow-x:auto; border:1px solid var(--control); border-radius:var(--radius); }
+.ml-seg > button { min-height:32px; padding:0 var(--sp-3); background:transparent; border:0; border-radius:var(--radius); color:var(--muted); font-family:var(--font-body); font-size:var(--fs-sm); font-weight:500; white-space:nowrap; cursor:pointer; }
 .ml-seg > button:hover { color:var(--ink); }
 .ml-seg > button.on, .ml-seg > button.active, .ml-seg > button[aria-pressed="true"], .ml-seg > button[aria-selected="true"] { background:var(--ink); color:var(--paper); }
 .btn-primary { background:var(--btn-bg); color:var(--btn-fg); box-shadow:var(--btn-shadow); border-radius:var(--radius-pill); }
@@ -1437,11 +1466,11 @@ export function ledgerFooterCompact({ credits = true } = {}) {
  * @param {string} [o.name]       what the copy button copies, for its accessible name
  * @param {boolean} [o.html]      `text` is markup already escaped by the caller (syntax spans)
  * @param {boolean} [o.wrap]      soft-wrap long lines instead of scrolling sideways
- * @param {"sm"|"xs"} [o.size]    type step of the code
  * @param {string} [o.style]      inline layout for the block (margin, max-width)
  */
-export function codeBlock(text, { label = "", name = "", html = false, wrap = false, size = "sm", style = "" } = {}) {
-  const cls = `ml-code${label ? " ml-code-labeled" : ""}${wrap ? " ml-code-wrap" : ""}${size === "xs" ? " ml-code-xs" : ""}`;
+export function codeBlock(text, { label = "", name = "", html = false, wrap = false, style = "" } = {}) {
+  // One type step for every block (--fs-sm, DESIGN.md "Code blocks"): a block takes no size of its own.
+  const cls = `ml-code${label ? " ml-code-labeled" : ""}${wrap ? " ml-code-wrap" : ""}`;
   const named = name || label;
   return `<div class="${cls}"${named ? ` data-name="${esc(named)}"` : ""}${style ? ` style="${esc(style)}"` : ""}>${label ? `<div class="ml-code-head"><span>${esc(label)}</span></div>` : ""}<pre>${html ? String(text) : esc(text)}</pre></div>`;
 }
@@ -1606,6 +1635,188 @@ export function h1Text(html) {
   }
   const t = text.replace(/&#39;|&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&nbsp;|&#160;/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
   return t && t.length <= 80 ? t : null;
+}
+// The page head (DESIGN.md "Page head"): the shell marks, once per page, the
+// trail, the page's first h1 and what lies between them (and the columns the
+// trail opens in, when it is the first thing on the page), so one rule set in
+// LEDGER_CSS gives every page the same rhythm whatever its module set: an
+// element that closes between the trail and the h1 (the trail's own wrapper)
+// takes .ml-ph-out, an element the h1 sits in that opens after the trail
+// takes .ml-ph-in, the h1 .ml-ph-h1 and a paragraph right under it
+// .ml-ph-lede. `trailBefore`: the shell drew the trail above the content
+// (autoTrail), so the content's start is the trail's end.
+// Marked only when the h1 sits right under the trail (at most
+// HEAD_GAP_TEXT_MAX characters of text between them), and a surface the h1
+// sits in (an element that paints a background, a shadow or a border on more
+// than its bottom edge) keeps its padding. One pass over the markup before the h1, linear in its length.
+const HEAD_SCAN_MAX = 400_000;
+const HEAD_GAP_TEXT_MAX = 240;
+const VOID_TAGS = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"]);
+const RAW_TAGS = new Set(["script", "style", "textarea", "title"]);
+const SURFACE_TAG = /\b(?:background(?:-color|-image)?|box-shadow|border(?:-top|-left|-right)?)\s*:|\bclass="[^"]*\b(?:report|receipt|on-panel|ml-card|ml-code|ml-cta-panel|ml-docs-main)\b/i;
+function withClass(tag, cls) {
+  const m = /\sclass="/i.exec(tag);
+  if (m) return `${tag.slice(0, m.index + m[0].length)}${cls} ${tag.slice(m.index + m[0].length)}`;
+  const name = /^<[a-zA-Z][a-zA-Z0-9-]*/.exec(tag)[0];
+  return `${name} class="${cls}"${tag.slice(name.length)}`;
+}
+// Read the markup up to the page's first h1: where the trail and the h1 are,
+// the h1's open ancestors, the trail's ancestors, and the elements that sit
+// whole between the trail and the h1 beside the h1 (its siblings). null when
+// the page has no h1 under a trail.
+function readPageHead(s, trailBefore) {
+  const h1m = /<h1(?=[\s>])[^>]*>/i.exec(s.length > HEAD_SCAN_MAX ? s.slice(0, HEAD_SCAN_MAX) : s);
+  if (!h1m) return null;
+  const h1At = h1m.index;
+  let trailStart = -1, trailEnd = 0;
+  if (!trailBefore) {
+    const at = s.lastIndexOf('aria-label="Breadcrumb"', h1At);
+    if (at < 0) return null;
+    trailStart = s.lastIndexOf("<nav", at);
+    const close = s.indexOf("</nav>", at);
+    if (trailStart < 0 || close < 0 || close > h1At) return null;
+    trailEnd = close + 6;
+  }
+  // The text between the trail and the h1: a page whose h1 is not right under its trail is left as it is.
+  let gapText = 0;
+  for (const part of s.slice(trailEnd, h1At).split(/<[^>]*>/)) { gapText += part.replace(/&[a-z#0-9]+;/gi, " ").trim().length; if (gapText > HEAD_GAP_TEXT_MAX) return null; }
+  const TAG = /<!--[\s\S]*?-->|<(\/?)([a-zA-Z][a-zA-Z0-9-]*)\b(?:"[^"]*"|'[^']*'|[^'">])*>/g;
+  const lower = s.toLowerCase();
+  const root = { name: "#root" };
+  const stack = [];
+  const outs = [];
+  const between = [];
+  let trailAncestors = trailBefore ? new Set() : null;
+  let t;
+  while ((t = TAG.exec(s)) && t.index < h1At) {
+    if (!t[2]) continue;
+    const name = t[2].toLowerCase();
+    if (!t[1]) {
+      if (t.index === trailStart) trailAncestors = new Set(stack);
+      if (RAW_TAGS.has(name)) { const end = lower.indexOf(`</${name}`, TAG.lastIndex); if (end < 0) return null; TAG.lastIndex = end; continue; }
+      if (VOID_TAGS.has(name) || t[0].endsWith("/>")) continue;
+      stack.push({ name, at: t.index, tag: t[0], parent: stack[stack.length - 1] || root });
+      continue;
+    }
+    let i = stack.length - 1;
+    while (i >= 0 && stack[i].name !== name) i--;
+    if (i < 0) continue;
+    for (const el of stack.splice(i)) {
+      if (el.name !== name) continue;
+      if (trailAncestors && trailAncestors.has(el) && t.index >= trailEnd) outs.push(el);
+      else if (trailAncestors && el.at >= trailEnd) between.push({ ...el, end: t.index + t[0].length });
+    }
+  }
+  if (!trailAncestors) return null;
+  const parent = stack[stack.length - 1] || root;
+  return { h1At, h1Tag: h1m[0], trailStart, trailEnd, trailAncestors: [...trailAncestors], outs, ins: stack.filter((el) => el.at >= trailEnd), siblings: between.filter((el) => el.parent === parent) };
+}
+// A line set above the h1 (an eyebrow, a date) sits under it instead: a date
+// or other meta right under the h1, any other line under the lede (the spec's
+// head reads trail, h1, meta, lede, eyebrow). Only a short element beside the
+// h1 moves; anything else between the trail and the h1 stays where it is, and
+// so does all of it when one of them is a line of figures alone (a status code).
+const HEAD_META = /\bclass="[^"]*(?:date|updated|meta)/i;
+function moveAboveH1(s, head) {
+  const textOf = (el) => s.slice(el.at, el.end).replace(/<[^>]*>/g, "").trim();
+  // A line of figures alone (an error page's status code over its h1) is the head itself and stays.
+  if (head.siblings.some((el) => !/[a-z]/i.test(textOf(el)))) return s;
+  const moving = head.siblings.filter((el) => textOf(el).length <= 80);
+  if (!moving.length || moving.length !== head.siblings.length) return s;
+  const lower = s.toLowerCase();
+  const h1Close = lower.indexOf("</h1>", head.h1At);
+  if (h1Close < 0) return s;
+  const afterH1 = h1Close + 5;
+  const lede = /^\s*<p(?=[\s>])/i.exec(s.slice(afterH1, afterH1 + 2048));
+  const ledeClose = lede ? lower.indexOf("</p>", afterH1) : -1;
+  const afterLede = ledeClose > 0 ? ledeClose + 4 : afterH1;
+  const meta = moving.filter((el) => HEAD_META.test(el.tag)).map((el) => s.slice(el.at, el.end)).join("");
+  const rest = moving.filter((el) => !HEAD_META.test(el.tag)).map((el) => s.slice(el.at, el.end)).join("");
+  let out = "", last = 0;
+  for (const el of moving) { out += s.slice(last, el.at); last = el.end; }
+  out += s.slice(last);
+  // Everything moved sat before the h1, so the h1 and the lede move up by what was cut.
+  const shift = moving.reduce((n, el) => n + el.end - el.at, 0);
+  const a1 = afterH1 - shift, aL = afterLede - shift;
+  return out.slice(0, a1) + meta + out.slice(a1, aL) + rest + out.slice(aL);
+}
+export function markPageHead(html, { trailBefore = false } = {}) {
+  let s = String(html ?? "");
+  let head = readPageHead(s, trailBefore);
+  if (!head) return s;
+  if (head.siblings.length) {
+    const moved = moveAboveH1(s, head);
+    if (moved !== s) { s = moved; head = readPageHead(s, trailBefore); if (!head) return s; }
+  }
+  const marks = [];
+  for (const el of head.outs) if (!SURFACE_TAG.test(el.tag)) marks.push([el.at, el.tag, "ml-ph-out"]);
+  for (const el of head.ins) if (!SURFACE_TAG.test(el.tag)) marks.push([el.at, el.tag, "ml-ph-in"]);
+  if (!trailBefore) {
+    // The trail itself, and the columns it opens in when nothing comes before
+    // it: the outermost starts the head at --head-top under the header (as
+    // the shell's own trail does), the ones inside it add nothing.
+    marks.push([head.trailStart, s.slice(head.trailStart, s.indexOf(">", head.trailStart) + 1), "ml-ph-trail"]);
+    const before = head.trailAncestors.filter((el) => !SURFACE_TAG.test(el.tag));
+    if (before.length === head.trailAncestors.length && !s.slice(0, head.trailStart).replace(/<[^>]*>/g, "").trim()) before.forEach((el, i) => marks.push([el.at, el.tag, i === 0 ? "ml-ph-top" : "ml-ph-top0"]));
+  }
+  marks.push([head.h1At, head.h1Tag, "ml-ph-h1"]);
+  const close = s.toLowerCase().indexOf("</h1>", head.h1At);
+  if (close > 0) {
+    const lede = /^\s*(<p(?=[\s>])[^>]*>)/i.exec(s.slice(close + 5, close + 5 + 2048));
+    if (lede) marks.push([close + 5 + lede[0].length - lede[1].length, lede[1], "ml-ph-lede"]);
+  }
+  // One edit per tag (a tag may take two marks), applied from the end.
+  const byAt = new Map();
+  for (const [at, tag, cls] of marks) { const m = byAt.get(at); if (m) m.cls.push(cls); else byAt.set(at, { tag, cls: [cls] }); }
+  let out = s;
+  for (const at of [...byAt.keys()].sort((a, b) => b - a)) { const { tag, cls } = byAt.get(at); out = out.slice(0, at) + withClass(tag, cls.join(" ")) + out.slice(at + tag.length); }
+  return out;
+}
+// External links (DESIGN.md "Controls and focus", the spec's content rule 4):
+// a link in a page body that leaves this site carries the arrow (↗, after
+// its text, held to its last word) and rel="noopener", whatever module wrote
+// it; a link on this site never carries the arrow. One pass over the body at
+// the shell: an anchor that already shows the arrow, or that is an image or
+// an icon, gets rel alone, and one that ends in the on-site arrow (→) trades
+// it for this one. Text in a raw element (script, style, textarea,
+// pre) is not read. This site is the page's own origin and agent402.tools
+// (an absolute link a module typed for production); a subdomain such as the
+// live view is another site.
+const OWN_HOSTS = new Set(["agent402.tools", "www.agent402.tools"]);
+const EXT_SKIP = /<(script|style|textarea|title|pre)\b[^>]*>[\s\S]*?<\/\1\s*>|<!--[\s\S]*?-->/gi;
+const ANCHOR_OPEN = /<a\b(?:"[^"]*"|'[^']*'|[^'">])*>/gi;
+function hostOf(href) { try { return new URL(href).hostname.toLowerCase(); } catch { return ""; } }
+export function markExternalLinks(html, baseUrl = "") {
+  const s = String(html ?? "");
+  if (!/<a\b[^>]*\shref="https?:/i.test(s)) return s;
+  const own = new Set(OWN_HOSTS);
+  const base = hostOf(baseUrl);
+  if (base) own.add(base);
+  const lower = s.toLowerCase();
+  const skips = [];
+  for (const m of s.matchAll(EXT_SKIP)) skips.push([m.index, m.index + m[0].length]);
+  let out = "", last = 0, k = 0;
+  for (const m of s.matchAll(ANCHOR_OPEN)) {
+    while (k < skips.length && skips[k][1] <= m.index) k++;
+    if (k < skips.length && skips[k][0] <= m.index) continue;
+    const tag = m[0];
+    const href = (tag.match(/\shref="(https?:\/\/[^"]*)"/i) || [])[1];
+    if (!href) continue;
+    const host = hostOf(href.replace(/&amp;/g, "&"));
+    if (!host || own.has(host)) continue;
+    const close = lower.indexOf("</a>", m.index + tag.length);
+    if (close < 0) continue;
+    let inner = s.slice(m.index + tag.length, close);
+    const relM = tag.match(/\srel="([^"]*)"/i);
+    const newTag = relM ? (/\bnoopener\b/i.test(relM[1]) ? tag : tag.replace(relM[0], ` rel="${relM[1].trim() ? `${relM[1].trim()} ` : ""}noopener"`)) : tag.replace(/^<a\b/i, '<a rel="noopener"');
+    // A link that ends in the on-site arrow (→) trades it for the off-site one.
+    const trail = /(?:\s|&#160;|&nbsp;)*(?:→|&rarr;|&#8594;)(\s*(?:<\/[a-z]+>\s*)*)$/i.exec(inner);
+    if (trail) inner = inner.slice(0, trail.index) + trail[1];
+    const arrow = /↗|&#8599;|&#x2197;|<img\b|<svg\b/i.test(inner) || !inner.replace(/<[^>]*>/g, "").trim() ? "" : '<span class="ml-out" aria-hidden="true">&#160;↗</span>';
+    out += s.slice(last, m.index) + newTag + inner + arrow;
+    last = close;
+  }
+  return last ? out + s.slice(last) : s;
 }
 function autoTrail(baseUrl, canonical, content) {
   if (/aria-label="Breadcrumb"/.test(content)) return null;
@@ -1784,7 +1995,8 @@ export function ledgerShell({ title: rawTitle, description: rawDescription, cano
   // A page that moved its own body in steps (stylesMoved, with its rules)
   // is taken as it is.
   const styleRules = stylesMoved && movedRules instanceof Map ? movedRules : new Map();
-  const content = stylesMoved ? rawContent : moveStyleAttributes(rawContent, styleRules).html;
+  const moved = stylesMoved ? rawContent : moveStyleAttributes(rawContent, styleRules).html;
+  const content = minimal || operatorPage ? moved : markExternalLinks(markPageHead(moved, { trailBefore: !!autoCrumbs }), baseUrl);
   const afterMain = stylesMoved ? rawAfterMain : moveStyleAttributes(rawAfterMain, styleRules).html;
   return `<!DOCTYPE html>
 <html lang="en">

@@ -27,7 +27,6 @@ export function tollboothLandingPage(baseUrl) {
 
   const extraCss = `
   .tb-wrap { max-width:1180px; margin:0 auto; padding:56px 30px; }
-  h1 {font-family:var(--font-display);font-weight:400;letter-spacing:-.01em; font-size:var(--fs-5xl);line-height:.96;margin:0 0 12px; }
   .lede { color:var(--muted); margin:0 0 32px; font-size:var(--fs-lg); line-height:1.6; }
   .lede a { color:var(--accent); text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:1px; }
   .lede a:hover { text-decoration:underline; }
@@ -68,7 +67,7 @@ export function tollboothLandingPage(baseUrl) {
      pre-migration code and is safe against injection. */
   const body = `<div class="tb-wrap">
 
-<h1>Charge AI bots that crawl your site</h1>
+<h1 class="ml-h1-display">Charge AI bots that crawl your site</h1>
 <p class="lede"><b>agent402-tollbooth</b> is an open-source, self-hostable pay-per-crawl gate. Put it in front of a Node site and AI crawlers pay per request to read your content: in USDC on Base or another EVM chain your x402 facilitator settles, over MPP on the same 402, or by solving a proof-of-work. People browse free, and payments settle straight to your wallet with nothing taken. <a href="${repoUrl("wiki/Pay-per-crawl-Walkthrough")}" rel="noopener">30-min walkthrough →</a></p>
 
 <h2>1 · Configure</h2>

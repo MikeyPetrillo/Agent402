@@ -153,7 +153,6 @@ export function privacyPage(baseUrl) {
   const extraCss = `
 .pv-wrap{max-width:760px;margin:0 auto;padding:56px 30px}
 .pv-eyebrow{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:18px}
-.pv-h1{font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.96;margin:0 0 14px}
 .pv-updated{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);margin:0 0 32px}
 .pv-body p,.pv-body li{font-size:var(--fs-prose);line-height:1.6;color:var(--muted)}
 .pv-body p{margin:0 0 14px}
@@ -165,14 +164,13 @@ export function privacyPage(baseUrl) {
 .pv-body b,.pv-body strong{color:var(--ink);font-weight:600}
 .pv-body i{font-style:italic}
 .pv-body code{font-family:var(--font-mono);font-size:var(--fs-sm);background:var(--panel);color:var(--on-panel);padding:2px 7px;border:1px solid var(--hairline)}
-@media(max-width:600px){.pv-h1{font-family:var(--font-body);font-weight:800;letter-spacing:-.02em;font-size:var(--fs-3xl) !important}}
 `;
 
   const body = `
 <div class="pv-wrap ml-col">
 <section>
 <div class="pv-eyebrow">$ GET /privacy</div>
-<h1 class="pv-h1">Privacy policy</h1>
+<h1 class="ml-h1-display pv-h1">Privacy policy</h1>
 <p class="pv-updated">Agent402 (agent402.tools) - last updated 2026-12-11.</p>
 <!--lg-top-->
 </section>

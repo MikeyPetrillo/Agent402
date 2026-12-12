@@ -410,7 +410,7 @@ ${FOLD_MARKER}
       ${codeBlock(`<span style="color:var(--on-panel-faint);"># find the tool for a task: its input schema and its price (free)
 </span>curl "${esc(baseUrl)}/api/find?q=whois+lookup"
 <span style="color:var(--on-panel-faint);"># or connect any MCP client to
-</span>${esc(baseUrl)}/mcp`, { label: "terminal", name: "the first call", html: true, wrap: true, size: "xs" })}
+</span>${esc(baseUrl)}/mcp`, { label: "terminal", name: "the first call", html: true, wrap: true })}
       <p>Machines read <a href="/llms.txt" ${panelLink}>llms.txt</a>, <a href="/openapi.json" ${panelLink}>openapi.json</a> and <a href="/.well-known/x402" ${panelLink}>.well-known/x402</a>; every host's setup is in <a href="/guides/agent-hosts" ${panelLink}>the host guide</a>.</p>
       <div class="hm-ptable" style="font-family:var(--font-mono);display:flex;flex-direction:column;border:1px solid rgba(255,255,255,.08);border-radius:var(--radius);overflow:hidden;font-size:var(--fs-sm);">
         <a href="/tools/v1-chat-metered" ${rowStyle}><span>POST /v1/metered/chat/completions</span><span ${priceStyle}>from ${esc(slugPrice(tools, "v1-chat-metered"))}</span></a>

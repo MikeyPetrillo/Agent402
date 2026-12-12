@@ -57,7 +57,6 @@ export function transparencyPage(baseUrl, traffic = null) {
   const extraCss = `
 .tp-wrap{max-width:760px;margin:0 auto;padding:56px 30px}
 .tp-eyebrow{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:18px}
-.tp-h1{font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.96;margin:0 0 14px}
 .tp-updated{font-size:var(--fs-sm);color:var(--faint);margin:0 0 32px}
 .tp-body p,.tp-body li{font-size:var(--fs-base);line-height:1.55;color:var(--muted)}
 .tp-body p{margin:0 0 14px}
@@ -81,14 +80,13 @@ export function transparencyPage(baseUrl, traffic = null) {
 .tp-fold summary{cursor:pointer;font-size:var(--fs-base);color:var(--ink)}
 .tp-fold[open]{padding-bottom:20px}
 .tp-fold h3{font-size:var(--fs-lg) !important;margin:22px 0 8px !important}
-@media(max-width:600px){.tp-h1{font-family:var(--font-body);font-weight:800;letter-spacing:-.02em;font-size:var(--fs-3xl) !important}}
 `;
 
   const body = `
 <div class="tp-wrap ml-col">
 <section>
 <div class="tp-eyebrow">$ GET /transparency</div>
-<h1 class="tp-h1">Disclosures</h1>
+<h1 class="ml-h1-display tp-h1">Disclosures</h1>
 <p style="font-size:var(--fs-base);color:var(--muted);">What the company publishes about itself, in one place: uptime from two outside observers at <a href="/status">/status</a>, external payments and revenue by rail, with every settled transaction beside them, at <a href="/revenue">/revenue</a>, metered receipts against their quotes at <a href="/proof">/proof</a>, and how the service is secured at <a href="/security">/security</a>. The material disclosures below are kept verbatim, with on-chain receipts.</p>
 <p class="tp-updated">Agent402 (agent402.tools)${updated ? ` · last updated ${updated}.` : ""}</p>
 </section>

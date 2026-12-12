@@ -557,7 +557,6 @@ ${incidents
 
 const CSS = `
 .st-wrap{max-width:1180px;margin:0 auto;padding:56px 30px}
-.st-h1{font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.98;margin:0 0 10px}
 .st-sub{color:var(--muted);margin:0 0 26px;font-size:var(--fs-base);line-height:1.55}
 .st-sub a{color:var(--accent);text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:1px;}
 .st-sub a:hover{text-decoration:underline}
@@ -638,7 +637,7 @@ h2{font-family:var(--font-body);font-size:var(--fs-xl);font-weight:700;letter-sp
    deliberately stay ABOVE a hairline - the strip exists so that a bad day
    is visible, and one that fits by collapsing to invisible lines passes
    an overflow check while failing the reader. */
-@media(max-width:640px){table.rails td.rail-bars{width:auto}.st-h1{font-family:var(--font-body);font-weight:800;letter-spacing:-.02em;font-size:var(--fs-3xl)}.st-wrap{padding:36px 18px}.bars{height:26px;gap:1px}.bars .b{min-width:1.5px}.comp-s{margin-left:0;width:100%}
+@media(max-width:640px){table.rails td.rail-bars{width:auto}.st-wrap{padding:36px 18px}.bars{height:26px;gap:1px}.bars .b{min-width:1.5px}.comp-s{margin-left:0;width:100%}
 /* Incidents reflow to stacked cards on phones: no 520px min-width, no
    left-right scrolling - each row becomes a bordered card with per-cell
    labels (data-l), the timestamp wraps instead of forcing width. */
@@ -699,7 +698,7 @@ export function statusPage(baseUrl, stats, snap) {
 <div class="st-wrap">
 
 <section>
-<h1 class="st-h1">Service status</h1>
+<h1 class="ml-h1-display st-h1">Service status</h1>
 <p class="st-sub">Measured from outside this server. <a href="${esc(HEARTBEAT_RUNS)}" rel="noopener">Every heartbeat run is public</a>.</p>
 
 <div class="hero">

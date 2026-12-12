@@ -39,7 +39,6 @@ export function dpaPage(baseUrl) {
   const extraCss = `
 .dp-wrap{max-width:760px;margin:0 auto;padding:56px 30px}
 .dp-eyebrow{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:18px}
-.dp-h1{font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.96;margin:0 0 14px}
 .dp-updated{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);margin:0 0 32px}
 .dp-body p,.dp-body li{font-size:var(--fs-prose);line-height:1.6;color:var(--muted)}
 .dp-body p{margin:0 0 14px}
@@ -53,13 +52,12 @@ export function dpaPage(baseUrl) {
 .dp-table{width:100%;border-collapse:collapse;font-size:var(--fs-sm)}
 .dp-table th,.dp-table td{text-align:left;vertical-align:top;padding:8px 10px;border-bottom:1px solid var(--hairline);color:var(--muted)}
 .dp-table th{color:var(--ink);font-weight:600}
-@media(max-width:600px){.dp-h1{font-family:var(--font-body);font-weight:800;letter-spacing:-.02em;font-size:var(--fs-3xl) !important}}
 `;
   const body = `
 <div class="dp-wrap">
 <section>
 <div class="dp-eyebrow">$ GET /dpa</div>
-<h1 class="dp-h1">Data Processing Addendum</h1>
+<h1 class="ml-h1-display dp-h1">Data Processing Addendum</h1>
 <p class="dp-updated">Agent402 - last updated ${DPA_DATE}.</p>
 </section>
 <section>
