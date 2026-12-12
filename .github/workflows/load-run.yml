@@ -9,7 +9,11 @@
 # network is picked, and every signature pays the receiving address
 # /.well-known/x402 publishes for its network.
 #
-# Caps (scripts/load-run.js): the money cap max_usd (refused above 30) is
+# ramp_seconds (default 60, 0 = none) starts the calls at a quarter of
+# per_second and raises the rate in a straight line to per_second over that
+# many seconds.
+#
+# Caps (scripts/load-run.js): the money cap max_usd (refused above 40) is
 # checked before every call against what has been signed and what in-flight
 # calls may sign, one total across both networks; 20 failures in a row stop the run; /health and every status
 # word on /api/gateway-status are read before the first call and every 200
@@ -33,6 +37,9 @@ on:
       per_second:
         description: "Calls started per second (above 0, at most 20; above 5 on base only)."
         default: "2"
+      ramp_seconds:
+        description: "Seconds over which the start rate rises from a quarter of per_second to per_second (0 to 600; 0 = no ramp)."
+        default: "60"
       max_p95_ms:
         description: "Stop when the p95 of the last 200 calls is over this many ms (500 to 60000)."
         default: "3000"
@@ -98,6 +105,7 @@ jobs:
           LOAD_COUNT: ${{ inputs.count }}
           LOAD_MAX_USD: ${{ inputs.max_usd }}
           LOAD_PER_SECOND: ${{ inputs.per_second }}
+          LOAD_RAMP_SECONDS: ${{ inputs.ramp_seconds }}
           LOAD_MAX_P95_MS: ${{ inputs.max_p95_ms }}
           LOAD_SUMMARY_FILE: ${{ runner.temp }}/load-run-summary.json
         run: |
