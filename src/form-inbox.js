@@ -11,7 +11,8 @@
 //     arrived. No address, no user agent, no cookie, nothing else.
 //   - a visitor's address is read only to bound how often one address posts:
 //     a keyed hash of it (HMAC under a key derived from FORM_INBOX_KEY, the
-//     address folded to its /64 first) lives in this process's rate windows
+//     address folded to its network first: an IPv6 address to its /48, one
+//     provider allocation, an IPv4 address as it is) lives in this process's rate windows
 //     for at most a day and is never written to a store.
 //   - the owner is the credits key that paid (its id); its email is read from
 //     the credits record when a digest is sent, never copied here.
@@ -48,7 +49,7 @@ import { readdirSync, unlinkSync } from "node:fs";
 import { ensurePrivateDir, privateReadFile, privateWriteAtomic } from "./private-file.js";
 import { dataRoot } from "./data-root.js";
 import { stateDbEnabled, stateDbSchema, stateQuery, records, leased } from "./state-db.js";
-import { limiterKey } from "./rate-limit.js";
+import { limiterKey, wideNetworkKey } from "./rate-limit.js";
 import { contained } from "./contained-turn.js";
 import { formInboxKeyOf, FORM_INBOX_SLUG } from "./form-inbox-switch.js";
 
@@ -57,7 +58,8 @@ export { FORM_INBOX_SLUG };
 export const FORM_INBOX_DAYS = 30;
 export const DEFAULT_RETENTION_DAYS = 30;
 export const MAX_RETENTION_DAYS = 90;
-/** Posts one inbox stores in its period, and the bytes it holds at once. */
+/** Posts one inbox holds at once (an owner's delete and the retention sweep
+ *  give a place back), and the bytes it holds at once. */
 export const MAX_POSTS_PER_INBOX = 1000;
 export const MAX_INBOX_BYTES = 2 * 1024 * 1024;
 export const MAX_FIELDS = 20;
@@ -181,9 +183,16 @@ export function openSecret(sealed, env = process.env) {
   d.setAuthTag(Buffer.from(sealed.tag, "base64"));
   return Buffer.concat([d.update(Buffer.from(sealed.ct, "base64")), d.final()]).toString("utf8");
 }
-/** A visitor's address as the rate windows key it: a keyed hash of its /64, never the address. */
+/** The network a visitor's address is counted under: an IPv6 address by its
+ *  /48 (one tunnel or provider allocation holds 65,536 /64s, so a /64 key lets
+ *  one poster multiply the per-address limits), an IPv4 address as it is. */
+export function addressNetwork(ip) {
+  const k = limiterKey(String(ip || ""));
+  return k.endsWith("::/64") ? wideNetworkKey(k) : k;
+}
+/** A visitor's address as the rate windows key it: a keyed hash of its network, never the address. */
 export function addressHash(ip, env = process.env) {
-  return createHmac("sha256", derived("address", env)).update(limiterKey(String(ip || ""))).digest("hex").slice(0, 32);
+  return createHmac("sha256", derived("address", env)).update(addressNetwork(ip)).digest("hex").slice(0, 32);
 }
 const digestOf = (s) => createHash("sha256").update(String(s)).digest();
 export const newReadKey = () => `${READ_KEY_PREFIX}${randomBytes(32).toString("base64url")}`;
@@ -472,7 +481,7 @@ export function createFormInboxes({
       deletedBy: new Date(endsAt(rec)).toISOString(),
       postsThisPeriod: rec.posts || 0,
       ...(count === null ? {} : { stored: count }),
-      limits: { postsPerPeriod: MAX_POSTS_PER_INBOX, bytesStored: MAX_INBOX_BYTES, perAddressPerMinute: PER_ADDRESS_PER_MINUTE, perAddressPerDay: PER_ADDRESS_PER_DAY, perInboxPerMinute: PER_INBOX_PER_MINUTE },
+      limits: { postsStored: MAX_POSTS_PER_INBOX, bytesStored: MAX_INBOX_BYTES, perAddressPerMinute: PER_ADDRESS_PER_MINUTE, perAddressPerDay: PER_ADDRESS_PER_DAY, perInboxPerMinute: PER_INBOX_PER_MINUTE },
       status: rec.disabled ? "disabled" : now() > postsUntil(rec) ? "closed" : "open",
       ...(rec.hold ? { recordsHold: true } : {}),
     };
@@ -615,8 +624,9 @@ export function createFormInboxes({
     if (rec.disabled) throw bad("This form no longer takes posts.", 410, { error: "inbox_disabled" });
     if (now() > postsUntil(rec)) throw bad("This form no longer takes posts.", 410, { error: "inbox_closed" });
     if (!rec.allowedOrigins.includes(String(origin))) throw bad("This form takes posts only from its own site.", 403, { error: "origin_not_allowed" });
+    // The address windows are the poster's own: a refused post spends them.
     const h = addressHash(ip, env);
-    const wait = addrMinute.take(`${id}|${h}`) || addrDay.take(`${id}|${h}`) || inboxMinute.take(id);
+    const wait = addrMinute.take(`${id}|${h}`) || addrDay.take(`${id}|${h}`);
     if (wait) { counts.rateLimited++; throw bad("Too many posts; retry after Retry-After.", 429, { retryAfterSeconds: wait }); }
     const b = body && typeof body === "object" && !Array.isArray(body) ? body : {};
     // A filled honeypot is a bot: answered as a success, nothing stored.
@@ -631,11 +641,18 @@ export function createFormInboxes({
       try { passed = await verifyBotCheck({ secret: openSecret(rec.turnstile, env), token }); } catch { throw bad("The bot check could not be completed right now; try again shortly.", 503, { retryAfterSeconds: 5, error: "bot_check_unavailable" }); }
       if (!passed) { counts.botCheckFailed++; throw bad("The bot check did not pass; reload the page and try again.", 403, { error: "bot_check_failed" }); }
     }
+    // The inbox-wide window is shared by every visitor, so only a post that
+    // passed every check above takes a place in it: a refused post (a bad
+    // field, a credential, a failed bot check, a honeypot) never spends it.
+    const inboxWait = inboxMinute.take(id);
+    if (inboxWait) { counts.rateLimited++; throw bad("Too many posts; retry after Retry-After.", 429, { retryAfterSeconds: inboxWait }); }
     const size = postBytes(fields);
     return serial(id, async () => {
       const cur = await store.getInbox(id);
       if (!cur || cur.pending || cur.disabled || cur.deleteRequested) throw bad("no form inbox at this address", 404);
-      if ((cur.posts || 0) >= MAX_POSTS_PER_INBOX || (cur.bytes || 0) + size > MAX_INBOX_BYTES) { counts.full++; throw bad("This form is not taking more posts right now.", 429, { retryAfterSeconds: 3600, error: "inbox_full" }); }
+      // Counted from what the inbox holds now, so an owner who deletes posts
+      // (or the retention sweep) opens room again within the paid period.
+      if ((await store.countSubs(id)) >= MAX_POSTS_PER_INBOX || (cur.bytes || 0) + size > MAX_INBOX_BYTES) { counts.full++; throw bad("This form is not taking more posts right now.", 429, { retryAfterSeconds: 3600, error: "inbox_full" }); }
       const t = now();
       const sub = { id: newSubId(t), at: t, fields };
       await store.addSub(id, sub);

@@ -196,13 +196,50 @@ let tsId = null;
 {
   const c = await svc.create(SPEC, { owner: "k_owner", ownerEmail: "owner@shop.test" });
   await c.settle(true);
+  // Fill it to its stored cap directly (the post path's own windows are tested below).
+  for (let i = 0; i < fi.MAX_POSTS_PER_INBOX; i++) await store.addSub(c.answer.id, { id: `${(clock - 1e6 + i).toString(36).padStart(10, "0")}${"0".repeat(12)}`, at: clock - 1e6 + i, fields: { name: "x" } });
   const cur = await store.getInbox(c.answer.id);
-  cur.posts = fi.MAX_POSTS_PER_INBOX;
+  cur.posts = 5; // the received count is shown, not the cap: the cap reads what the inbox holds
   await store.putInbox(cur);
-  ok((await rejects(svc.post(c.answer.id, { origin: ORIGIN, ip: "192.0.2.80", body: { name: "a", email: "a@b.co" } })))?.error === "inbox_full", "an inbox past its posts for the period is refused, nothing stored");
+  ok((await rejects(svc.post(c.answer.id, { origin: ORIGIN, ip: "192.0.2.80", body: { name: "a", email: "a@b.co" } })))?.error === "inbox_full", "an inbox holding its most posts is refused, nothing stored");
+  const [first] = await store.pageSubs(c.answer.id, { limit: 1 });
+  await svc.deleteSubmission(c.answer.id, c.answer.readKey, first.id);
+  ok((await svc.post(c.answer.id, { origin: ORIGIN, ip: "192.0.2.82", body: { name: "a", email: "a@b.co" } })).stored === true, "an owner's delete gives a place back: the next post is stored inside the paid period");
+  ok((await rejects(svc.post(c.answer.id, { origin: ORIGIN, ip: "192.0.2.83", body: { name: "b", email: "b@b.co" } })))?.error === "inbox_full", "control: full again once that place is taken");
+  ok(fi.MAX_POSTS_PER_INBOX === (await svc.info(c.answer.id, c.answer.readKey)).limits.postsStored, "the owner's view names the cap as posts stored");
   clock += (fi.FORM_INBOX_DAYS * DAY) + 1000;
   ok((await rejects(svc.post(ID, { origin: ORIGIN, ip: "192.0.2.81", body: { name: "a", email: "a@b.co" } })))?.error === "inbox_closed", "after its 30 days an inbox takes no post (410)");
   clock -= (fi.FORM_INBOX_DAYS * DAY) + 1000;
+}
+
+// the shared windows: refused posts never spend the inbox-wide minute, and
+// the per-address limits count an IPv6 /48 as one poster.
+{
+  const W = fi.createFormInboxes({ store: fi.createMemoryStore(), now: () => clock, verifyBotCheck: async ({ token }) => token === "good" });
+  const A = await W.create({ ...SPEC, turnstileSecret: SECRET }, { owner: "k_w", ownerEmail: "w@shop.test", pending: false });
+  const idA = A.answer.id;
+  const v6 = (n) => `2001:db8:aaaa:${n.toString(16)}::1`; // the n-th /64 of one /48
+  let refused403 = 0, limited = 0;
+  for (let n = 0; n < 12; n++) for (let k = 0; k < 5; k++) { const e = await rejects(W.post(idA, { origin: ORIGIN, ip: `198.18.${n}.${k}`, body: { name: "x", email: "x@y.co", "cf-turnstile-response": "bad" } })); if (e?.statusCode === 403) refused403++; if (e?.statusCode === 429) limited++; }
+  ok(refused403 === 60 && limited === 0, `60 posts failing the bot check are each refused 403 (${refused403}, 429s ${limited})`);
+  ok((await W.post(idA, { origin: ORIGIN, ip: "203.0.113.200", body: { name: "Real", email: "r@y.co", "cf-turnstile-response": "good" } })).stored === true, "a real visitor after them is stored: refused posts never spend the inbox-wide minute");
+  // the same 60 refused through a bad field, a credential value and the honeypot
+  for (let i = 0; i < 20; i++) await rejects(W.post(idA, { origin: ORIGIN, ip: `198.19.${i}.1`, body: { email: "x@y.co" } }));
+  for (let i = 0; i < 20; i++) await rejects(W.post(idA, { origin: ORIGIN, ip: `198.19.${i}.2`, body: { name: "x", email: "x@y.co", message: "4111 1111 1111 1111", "cf-turnstile-response": "good" } }));
+  for (let i = 0; i < 20; i++) await W.post(idA, { origin: ORIGIN, ip: `198.19.${i}.3`, body: { name: "x", email: "x@y.co", _hp: "bot" } });
+  ok((await W.post(idA, { origin: ORIGIN, ip: "203.0.113.201", body: { name: "Real", email: "r@y.co", "cf-turnstile-response": "good" } })).stored === true, "nor do posts refused for a missing field, a credential value or a filled honeypot");
+  // control: accepted posts still meet the inbox-wide minute
+  let inboxLimited = null;
+  for (let i = 0; i < fi.PER_INBOX_PER_MINUTE + 2 && !inboxLimited; i++) { const e = await rejects(W.post(idA, { origin: ORIGIN, ip: `100.64.${i}.9`, body: { name: `ok${i}`, email: "a@y.co", "cf-turnstile-response": "good" } })); if (e) inboxLimited = e; }
+  ok(inboxLimited?.statusCode === 429 && inboxLimited.retryAfterSeconds > 0, "control: accepted posts past the inbox-wide minute are answered 429 with Retry-After");
+  clock += 61_000;
+  // an IPv6 /48 is one poster for the per-address limits
+  const B = await W.create(SPEC, { owner: "k_w", ownerEmail: "w@shop.test", pending: false });
+  let v6Limited = null, stored = 0;
+  for (let n = 0; n < 12 && !v6Limited; n++) { const e = await rejects(W.post(B.answer.id, { origin: ORIGIN, ip: v6(n), body: { name: "s", email: "s@y.co" } })); if (e) v6Limited = e; else stored++; }
+  ok(v6Limited?.statusCode === 429 && stored === fi.PER_ADDRESS_PER_MINUTE, `distinct /64s of one /48 share the per-address minute (${stored} stored, then 429)`);
+  ok((await rejects(W.post(B.answer.id, { origin: ORIGIN, ip: "2001:db8:bbbb:1::1", body: { name: "s", email: "s@y.co" } }))) === null, "control: an address in another /48 is served");
+  ok(fi.addressNetwork("2001:db8:aaaa:7::1") === fi.addressNetwork("2001:db8:aaaa:ffff::2") && fi.addressNetwork("192.0.2.7") !== fi.addressNetwork("192.0.2.8"), "IPv6 folds to its /48; control: an IPv4 address stays its own");
 }
 
 // ---- 7. reads ----
