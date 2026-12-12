@@ -39,6 +39,12 @@ Payments:
   and `X402_UPTO_GAS_SPONSOR_PER_PAYER_DAILY` sets one wallet's daily share on
   a self-hosted server.
 
+Site:
+- The docs hub, the API reference, the API explorer and the adapters, scripts
+  and webhooks pages each have a markdown copy at the page's own path plus
+  `.md`, also answered at the page URL to a request whose Accept header
+  prefers text/markdown.
+
 ## v2.28.2 - 2026-12-11
 
 ### 2026-12-11 (Permit2 approvals in the package, catalog changes and fixes)
