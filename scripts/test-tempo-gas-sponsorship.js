@@ -33,6 +33,8 @@ const sponsorAcct = privateKeyToAccount(SPONSOR_KEY);
 // The stub chain: answers the sponsor's PathUSD balance, records every
 // method, and answers a raw send with a transaction hash.
 let balanceMicro = 10_000_000n; // $10
+let usdcMicro = 0n;
+const USDC_E = "0x20c000000000000000000000b9537d11c60e8b50";
 const rpcSeen = [];
 const rpc = createServer((req, res) => {
   let body = "";
@@ -42,7 +44,10 @@ const rpc = createServer((req, res) => {
     rpcSeen.push(j.method);
     res.setHeader("content-type", "application/json");
     let result = "0x" + "ab".repeat(32);
+    // The sponsor holds PathUSD only (and USDC.e when a case sets it), with no fee-token preference.
     if (j.method === "eth_call" && String(j.params?.[0]?.to).toLowerCase() === PATH_USD) result = "0x" + balanceMicro.toString(16).padStart(64, "0");
+    else if (j.method === "eth_call" && String(j.params?.[0]?.to).toLowerCase() === USDC_E) result = "0x" + usdcMicro.toString(16).padStart(64, "0");
+    else if (j.method === "eth_call") result = "0x" + "0".repeat(64);
     else if (j.method === "eth_chainId") result = "0x1079";
     res.end(JSON.stringify({ jsonrpc: "2.0", id: j.id, result }));
   });
@@ -120,6 +125,17 @@ await C._resetChargeSponsor();
   delete process.env.TEMPO_GAS_SPONSORSHIP;
   ok((await subscriptionFeePayerStatus()).status === "ok", "CONTROL with the switch off the same balance reads ok (the subscription mark alone)");
   process.env.TEMPO_GAS_SPONSORSHIP = "on";
+  // mppx makes the sponsor pay fees in USDC.e when it holds any (src/tempo-sponsor-fee-token.js):
+  // the alarm and the reserve then read USDC.e, whatever PathUSD holds.
+  usdcMicro = 900_000n; // $0.90 of USDC.e beside $1.50 of PathUSD
+  const viaUsdc = await subscriptionFeePayerStatus();
+  ok(viaUsdc.status === "low" && viaUsdc.asset === "USDC.e", `a sponsor that holds USDC.e is watched on USDC.e, the token it pays with (${JSON.stringify(viaUsdc)})`);
+  balanceMicro = 10_000_000n;
+  ok((await subscriptionFeePayerStatus()).status === "low", "...so refilling PathUSD alone does not clear the word while USDC.e pays and runs low");
+  usdcMicro = 0n;
+  const back = await subscriptionFeePayerStatus();
+  ok(back.status === "ok" && back.asset === "PathUSD", `CONTROL with no USDC.e the word reads PathUSD again (${JSON.stringify(back)})`);
+  balanceMicro = 1_500_000n;
   balanceMicro = 10_000_000n;
   await C.refreshChargeSponsorState();
   ok(sponsoredOf(await challengeFor(reqOf())), "refilled: sponsored again");

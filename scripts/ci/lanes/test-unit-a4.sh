@@ -276,7 +276,7 @@ t node scripts/test-leaderboard-page.js
 # MPP index self-serve registration + snapshot honesty tests (offline)
 t node scripts/test-mpp-index.js
 
-# @step 3: Offline suites (49 scripts, one process each)
+# @step 3: Offline suites (50 scripts, one process each)
 # Ledger-backed rail transfers (empty ledger must fall back, never render zero)
 t node scripts/test-ledger-recent.js
 # The shared HTML escapers escape the single quote; leaderboard notes are escaped per note
@@ -368,6 +368,8 @@ t node scripts/test-mpp-subscription-retired-key.js
 t node scripts/test-tempo-sponsor-ceiling.js
 # Tempo gas sponsorship for per-call payments: decided per challenge, every limit yields the ordinary challenge, unproven senders declined, sends booked (offline, stub RPC)
 t node scripts/test-tempo-gas-sponsorship.js
+# Tempo gas sponsor fee token: the alarm and the reserve read the token the installed mppx makes the sponsor pay with (mppx resolveFeeToken against a stub chain, held equal case by case; offline)
+t node scripts/test-tempo-sponsor-fee-token.js
 # Tempo buyer: a minted credential must move exactly the capped quote to the checked recipient, refused before it is sent; our paying scripts sign tempo/charge under the per-call
 t node scripts/test-tempo-credential-check.js
 t node scripts/test-mpp-interop-reference-seller.js

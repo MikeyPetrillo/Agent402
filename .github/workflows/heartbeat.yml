@@ -1472,11 +1472,12 @@ jobs:
             gh issue close "$OPEN" --repo "$GITHUB_REPOSITORY" --comment "Closed by the scheduled check at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           fi
 
-      # Subscription gas sponsor - watches PATHUSD, not USDC.e. A sponsored
-      # Tempo transaction pays its fee in the default token, so a sponsor full
-      # of USDC.e and empty of PathUSD is EMPTY for this purpose and the chain
-      # says "insufficient funds ... have 0". Funding the wrong token looks
-      # exactly like having no wallet, which is why this alarm names the token.
+      # Subscription gas sponsor - watches the token the sponsor pays fees in
+      # (src/tempo-sponsor-fee-token.js, mppx's own order: PathUSD while the
+      # wallet holds only PathUSD). A sponsor full of a token mppx passes over
+      # is EMPTY for this purpose and the chain says "insufficient funds ...
+      # have 0". Funding the wrong token looks exactly like having no wallet,
+      # which is why the status names the token (asset).
       # It matters more than it looks: an empty sponsor fails ACTIVATIONS loudly
       # (402, nobody charged) but silently sends RENEWALS past_due, so existing
       # subscribers keep being served for free until their grace window ends.
