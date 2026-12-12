@@ -105,7 +105,7 @@
     "max_output_tokens": 1200
   },
   "POST /api/llm-premium": {
-    "model": "o3-mini",
+    "model": "gpt-5.6-terra",
     "messages": [
       {
         "role": "user",
