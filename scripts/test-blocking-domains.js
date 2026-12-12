@@ -272,9 +272,21 @@ async function boot(on) {
   return bootServer({ env: { FREE_MODE: "true", AGENT402_OPERATOR_TOKEN: "op-test-token-blocking", ...(on ? { BLOCKING_DOMAINS: "on" } : { BLOCKING_DOMAINS: "" }) }, stores: `blocking-domains-${on ? "on" : "off"}` });
 }
 ok(M.BLOCKING_DOMAINS_PATH === "/__operator/blocking-domains.json", "the list's path is an operator path", M.BLOCKING_DOMAINS_PATH);
-// Whether an answer body names the seeded blocked domain: a whole hostname
-// token equal to it (a substring test would also match a longer name).
-const namesBlockedDomain = (body) => (String(body).match(/[a-z0-9.-]+/gi) || []).some((t) => t.toLowerCase() === "example-blocker.com");
+// Whether an answer body names the seeded blocked domain: a hostname token,
+// its leading and trailing dots trimmed and lower-cased, that is the domain or
+// one of its subdomains (compared by equality and by a dot-bounded suffix, never
+// a substring, which would also match a longer name such as
+// notexample-blocker.com).
+const BLOCKED_DOMAIN = "example-blocker.com";
+const namesBlockedDomain = (body) => (String(body).match(/[a-z0-9.-]+/gi) || []).some((t) => {
+  const host = t.toLowerCase().replace(/^\.+|\.+$/g, "");
+  return host === BLOCKED_DOMAIN || host.endsWith(`.${BLOCKED_DOMAIN}`);
+});
+for (const [body, want] of [
+  ["example-blocker.com", true], ["Example-Blocker.COM", true], ["see example-blocker.com.", true], ["example-blocker.com..", true],
+  ["deep.example-blocker.com", true], ["https://a.b.example-blocker.com/x", true], ["{\"d\":\"example-blocker.com.\"}", true],
+  ["notexample-blocker.com", false], ["example-blocker.com.evil.test", false], ["example-blocker.co", false], ["xexample-blocker.com", false], ["", false],
+]) ok(namesBlockedDomain(body) === want, `the leak check reads ${JSON.stringify(body)} as ${want ? "naming" : "not naming"} the blocked domain`);
 {
   // The handler with no operator check handed in refuses every request: it never publishes.
   const app0 = express();
