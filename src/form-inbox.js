@@ -375,10 +375,15 @@ export const POST_JOIN = " ";
 //   card boxes are: its digit groups are a card's printed groups (fours, the
 //   last one to four digits, or 4-6-5 and 4-6-4); or its fields but the last
 //   each hold one size of one to four digits and the last one to four
-//   (sixteen boxes of one, eight of two, 3-3-3-3-4); or it is two or three
-//   fields side by side in the form (8+8, 6+10, 4+12, 4-4-8), none of them
-//   shaped like a phone, a zip or a date, so a phone beside a zip is not read
-//   as a card.
+//   (sixteen boxes of one, eight of two, 3-3-3-3-4); or it is any number of
+//   boxes of mixed sizes side by side (8+8, 6+10, 3-5-8, 2-3-4-7), counting
+//   only the fields that hold a digit (a filler field of "-", " " or "x"
+//   between boxes does not separate them), whose digits are an issuer's
+//   number (CARD_ISSUERS: prefix and length) passing the Luhn check. A box
+//   run holding a phone written as one (its groups set off) or a date with
+//   separators, a money amount, or two fields one of which is a bare zip
+//   (5 or 9 digits), is read as what it is: a bare zip beside one other
+//   number (5+11, 11+5, 9+7) is the accepted cost of storing contact posts.
 //   Groups of 3, 2 and 4 that pass the SSN checks are an SSN.
 // - keys: only the fields that are all hex (0x allowed) or all base58, in
 //   field order; two or more of those in a row that glue into 64 hex digits,
@@ -409,25 +414,60 @@ const cardPrintGroups = (g) => g.slice(0, -1).every((x) => x.length === 4) && g[
   || (g.length === 3 && g[0].length === 4 && g[1].length === 6 && (g[2].length === 5 || g[2].length === 4));
 // Card boxes of one size: every field but the last one size of one to four digits, the last one to four (3-3-3-3-4).
 const sameSizeBoxes = (sizes) => sizes[0] <= 4 && sizes.slice(0, -1).every((n) => n === sizes[0]) && sizes[sizes.length - 1] <= 4;
-// A field whose own value is a phone (10 digits, or 11 after a 1, with an area
-// code that does not start with 0 or 1), a zip (5 or 9 digits) or a date with
-// separators: read beside another field, it is that, not a card's part.
+// A field whose own value is a phone written as one (10 digits, or 11 after a
+// 1, with an area code that does not start with 0 or 1, its groups set off)
+// or a date with separators ("marked"), or a zip (5 or 9 digits, "bare"):
+// read beside another field, it is that, not a card's part.
 const DATE_SHAPE_RE = /^\s*(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.](?:\d{2}|\d{4}))\s*$/;
-const contactShaped = (v, d) => (d.length === 10 && /^[2-9]/.test(d)) || (d.length === 11 && /^1[2-9]/.test(d))
-  || d.length === 5 || d.length === 9 || DATE_SHAPE_RE.test(v);
+const contactShaped = (v, d) => ((d.length === 10 && /^[2-9]/.test(d)) || (d.length === 11 && /^1[2-9]/.test(d))) && PHONE_MARKED_RE.test(v.trim()) || DATE_SHAPE_RE.test(v) ? "marked"
+  : d.length === 5 || d.length === 9 ? "bare" : null;
+// A phone written as one: its groups set off (parentheses, a dash, a dot, a
+// space, a leading +). Ten or eleven bare digits are as much a card box.
+const PHONE_MARKED_RE = /[()\-.\s+]/;
+// An issuer's number: the prefix ranges and lengths card networks publish
+// (Visa, Mastercard, American Express, Discover, JCB, Diners Club, UnionPay,
+// Maestro, Mir). A run of digits split across boxes of mixed sizes is a card
+// only when it is one of these and passes the Luhn check, which about one in
+// forty random 16-digit runs and fewer of other lengths do.
+const CARD_ISSUERS = [
+  [/^4/, [13, 16, 19]],
+  [/^(?:5[1-5]|2(?:22[1-9]|2[3-9]\d|[3-6]\d\d|7[01]\d|720))/, [16]],
+  [/^3[47]/, [15]],
+  [/^(?:6011|64[4-9]|65)/, [16, 17, 18, 19]],
+  [/^35(?:2[89]|[3-8]\d)/, [16, 17, 18, 19]],
+  [/^3(?:0[0-5]|09|[689])/, [14, 15, 16, 17, 18, 19]],
+  [/^62/, [16, 17, 18, 19]],
+  [/^(?:5018|5020|5038|5893|6304|6759|676[1-3])/, [13, 14, 15, 16, 17, 18, 19]],
+  [/^220[0-4]/, [16, 17, 18, 19]],
+];
+const issuerNumber = (d) => CARD_ISSUERS.some(([re, lengths]) => lengths.includes(d.length) && re.test(d));
+// A money amount (thousands separators or two decimals): never a card box.
+const AMOUNT_SHAPE_RE = /^\s*[$\u20ac\u00a3]?\s*(?:\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+\.\d{2})\s*$/;
 /** The rule a post's parts break when read by shape, or null. `values` are
  *  already read through valueForRules, in the inbox's field order. */
 export function credentialPartsRule(values) {
   let words = 0;
   for (const v of values) { words += bip39WordCount(v); if (words >= 12) return "a wallet recovery phrase"; }
-  // Each digit field: its digit groups, its digit count, its place in the form and its own shape.
+  // Each digit field: its digit groups, its digit count, its own shape, and
+  // its place among the fields that hold a digit (a field with no digit, a
+  // filler such as "-", " " or "x" the owner puts between boxes, does not
+  // separate two boxes).
   const digitParts = [];
-  values.forEach((v, at) => { if (digitField(v)) { const groups = v.match(/[0-9]+/g), d = groups.join(""); digitParts.push({ groups, size: d.length, at, contact: contactShaped(v, d) }); } });
+  let digitRank = 0;
+  values.forEach((v) => {
+    if (!/[0-9]/.test(v)) return;
+    const rank = digitRank++;
+    if (digitField(v)) { const groups = v.match(/[0-9]+/g), d = groups.join(""); digitParts.push({ groups, size: d.length, rank, contact: contactShaped(v, d), amount: AMOUNT_SHAPE_RE.test(v) }); }
+  });
   for (const w of fieldWindows(digitParts, (p) => p.size, 19)) {
     const g = w.flatMap((p) => p.groups), d = g.join("");
     if (cardDigits(d)) {
       if (cardPrintGroups(g) || sameSizeBoxes(w.map((p) => p.size))) return "a payment card number";
-      if (w.length <= 3 && w.every((p, i) => !p.contact && (i === 0 || p.at === w[i - 1].at + 1))) return "a payment card number";
+      // Boxes of mixed sizes, any number of them side by side: an issuer's
+      // number. A pair that is a contact's own fields (a zip, a phone, a date,
+      // each read as what it is) and a money amount are not read as boxes.
+      if (w.every((p, i) => i === 0 || p.rank === w[i - 1].rank + 1) && issuerNumber(d) && !w.some((p) => p.amount)
+        && !w.some((p) => p.contact === "marked" || (p.contact === "bare" && w.length === 2))) return "a payment card number";
     }
     if (g.length === 3 && ssnDigits(g[0], g[1], g[2])) return "a social security number";
   }
