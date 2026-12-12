@@ -322,7 +322,8 @@ const F = {
     if (/no refunds?|non[- ]?refundable|not (?:be )?refund/i.test(s)) return { refund: "none" };
     if (/full refund/i.test(s)) return { refund: "full" };
     return null; } },
-  // A free or promotional trial, never a court's ("trial by jury", "a jury trial").
+  // A free or promotional trial, never a court proceeding (a sentence that
+  // names a court or its jury).
   trial: { kw: /\btrial\b/i, get: (s, at) => { if (/\bjury\b|\bbench trial\b|\bcourt\b/i.test(s)) return null; const w = durationNear(s, at); return w ? { length: w } : stated(); } },
   ticketRefunds: { kw: /\brefund/i, get: (s, at) => {
     if (/no refunds?|non[- ]?refundable|all (?:ticket )?sales are final/i.test(s)) return { refund: "none" };
