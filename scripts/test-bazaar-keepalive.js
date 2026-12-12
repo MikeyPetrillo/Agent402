@@ -298,5 +298,22 @@ try {
   ok(buys === 1 && results.fail === 1 && results.errors[0] === `/api/room-types-batch: ${PERMIT2_NO_SPONSORING}`, `a route refused for no Permit2 allowance fails once with that reason (${results.errors[0]}, ${buys} attempt)`);
 }
 
+// --- the sweep leaves out routes whose effect outlives the answer, as the presence buys do ---
+{
+  const { sweepExemption } = await import("./refresh-bazaar.js");
+  const { LASTING_EFFECT_SLUG_LIST } = await import("../src/lasting-effect-slugs.js");
+  const { CLEANUP_BUYS } = await import("./lib/keepalive-plan.js");
+  const r = (slug, extra = {}) => ({ slug, method: "POST", path: `/api/${slug}`, priceUsd: 0.01, ...extra });
+  const screened = LASTING_EFFECT_SLUG_LIST.filter((x) => !Object.hasOwn(CLEANUP_BUYS, x));
+  ok(screened.length >= 10 && screened.every((x) => sweepExemption(r(x)) !== null), `every lasting-effect route with no cleanup rule is left out of the sweep (${screened.length}, among them memory-write: ${sweepExemption(r("memory-write"))})`);
+  ok(sweepExemption(r("route-execute-pro")) === "route-execute", "a route-execute tier is left out");
+  ok(sweepExemption(r("own-tool", { spendsOwnWallet: true })) === "lasting-effect" && sweepExemption(r("own-tool", { paysThirdPartySeller: true })) === "lasting-effect" && sweepExemption(r("own-tool", { lastingEffect: true })) === "lasting-effect", "a row the server flags as spending our wallet, paying an outside seller or lasting is left out");
+  ok(Object.keys(CLEANUP_BUYS).every((x) => sweepExemption(r(x)) === null), `a lasting-effect route with a cleanup rule stays in, held to its rule by buyMissingRoute (${Object.keys(CLEANUP_BUYS).join(", ")})`);
+  ok(sweepExemption(r("hash")) === null && sweepExemption(r("brief", { quoted: true, fromInput: null })) === null, "control: an ordinary route, and a quoted one (its own handling), are swept as before");
+  const src = await readFile(new URL("./refresh-bazaar.js", import.meta.url), "utf8");
+  ok(/\.filter\(\(t\) => !sweep \|\| !sweepExemption\(t\)\)/.test(src), "the sweep's route selection applies the screen");
+  ok(/lastingEffect: t\.lastingEffect === true,/.test(src) && /spendsOwnWallet: t\.spendsOwnWallet === true,/.test(src) && /paysThirdPartySeller: t\.paysThirdPartySeller === true,/.test(src), "the catalog rows keep the server's lasting-effect flags for the screen");
+}
+
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

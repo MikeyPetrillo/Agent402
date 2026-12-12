@@ -107,7 +107,7 @@ import { readFileSync, existsSync, appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { chainOf, routeSellsOn, walkAgreed, BAZAAR_REGISTRY_URL } from "./listing-coverage.js";
 import { requestExampleOf, multipartBodyFrom, MULTIPART_TYPE } from "../src/openapi-request.js";
-import { usdMicros, passMicros, spendCapVerdict, fromInputOf, cleanupBuyOf, batchSignCapMicros, stalestFirst } from "./lib/keepalive-plan.js";
+import { usdMicros, passMicros, spendCapVerdict, fromInputOf, cleanupBuyOf, exemptKind, batchSignCapMicros, stalestFirst } from "./lib/keepalive-plan.js";
 import { selectMcpListings, isMcpFeedRow, mcpOfferProblems, mcpListingSlugOf, publishedPayTo, usdText, MCP_LISTING_TOOLS } from "./lib/mcp-listings.js";
 import { connectMcp, askMcpOffer, buyMcpListing } from "./lib/mcp-x402-client.js";
 import { slowPreferOf, RESPOND_ASYNC } from "./lib/slow-route-buy.js";
@@ -308,6 +308,11 @@ async function loadCatalog() {
     // signed-spend budget, which counts every signature, refuses the retry.
     prefer: slowPreferOf(t.async, { method: t.method }),
     asyncMaxSeconds: Number(t.async?.maxSeconds) || null,
+    // The server's flags for an effect that outlives the answer (the sweep's
+    // screen, sweepExemption, reads them with the slug).
+    lastingEffect: t.lastingEffect === true,
+    spendsOwnWallet: t.spendsOwnWallet === true,
+    paysThirdPartySeller: t.paysThirdPartySeller === true,
     // Whether the route sells on the --chain filter (always true without one).
     onChain: MISSING_CHAIN ? routeSellsOn(t, MISSING_CHAIN, rails) : true,
     // The server's own PoW-eligibility flag. A tool is compute-payable only
@@ -456,6 +461,17 @@ export function sweepVerdict({ ok = 0, fail = 0, failedPaths = [] }, freshness, 
   return { atRisk, exitCode: atRisk.length || (fail > 0 && ok === 0) ? 1 : 0 };
 }
 
+/** Why the scheduled sweep leaves a route out, or null when it may buy it.
+ *  A route whose effect outlives the answer (keepalive-plan.js exemptKind:
+ *  lasting-effect, the route-execute tiers) is left out, as the presence
+ *  buys leave it out, unless it has a cleanup rule (CLEANUP_BUYS), which
+ *  buyMissingRoute then holds the request and the answer to. */
+export function sweepExemption(t) {
+  const kind = exemptKind(t);
+  if ((kind === "lasting-effect" || kind === "route-execute") && !cleanupBuyOf(t?.slug)) return kind;
+  return null;
+}
+
 export async function runMissingMode({ sweep = false } = {}) {
   const needFeed = !sweep || STALE_DAYS > 0;
   const [catalog, feed, examples] = await Promise.all([
@@ -489,6 +505,7 @@ export async function runMissingMode({ sweep = false } = {}) {
     .filter((t) => t.priceUsd > MIN_PRICE_USD)
     .filter((t) => !SLUG_PREFIX || t.slug.startsWith(SLUG_PREFIX))
     .filter((t) => isStale(t))
+    .filter((t) => !sweep || !sweepExemption(t))
     .sort((a, b) => (sweep ? a.priceUsd - b.priceUsd : b.priceUsd - a.priceUsd))
     // Batch stride (applied after sort so each batch is a price-balanced slice).
     .filter((_, i) => inBatch(i, BATCH_COUNT, BATCH_INDEX));
