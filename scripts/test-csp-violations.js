@@ -26,6 +26,7 @@
 //   CSP_TEMPLATES_ONLY=1 ...   (one page per template family, a quick local run)
 import { chromium } from "playwright";
 import { styleAttributesIn, STYLE_MARK_NAME } from "./lib/served-style-attributes.js";
+import { bootServer } from "./lib/boot-server.js";
 
 const BASE = process.env.TARGET_URL || "http://127.0.0.1:3000";
 let pass = 0, fail = 0;
@@ -378,6 +379,42 @@ for (const { path, run } of interactions) {
   // reported as that, not as a violation.
   ok(notRun === null, `${path}: the page loaded and the interaction ran${notRun ? ` (${notRun})` : ""}`);
   ok(violations.length === 0, `${path}: zero CSP violations after interacting with the page`);
+}
+
+// --- Analytics pass: the pages that carry the analytics loader, with consent
+// granted. A server of its own runs with a placeholder measurement id, and a
+// US time zone starts consent granted (assets/js/analytics-consent.js), so the
+// tag loads and reports. Every host it contacts is recorded; the policy names
+// exactly those (src/security-headers.js GA_SCRIPT_HOST, GA_CONNECT_HOSTS) and
+// no load is refused.
+{
+  const ga = await bootServer({ stores: "csp-violations-ga", env: { FREE_MODE: "true", X402_SYNC_ON_START: "false", X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", X402_PAYWALL_PROBES_PER_CYCLE: "0", GA_MEASUREMENT_ID: "G-TEST000000" } });
+  const gaOrigin = new URL(ga.url).origin;
+  const ctx = await browser.newContext({ timezoneId: "America/New_York" });
+  const seen = new Map(), refused = [];
+  let policy = "";
+  try {
+    for (const path of ["/", "/pricing", "/credits"]) {
+      const page = await ctx.newPage();
+      await page.exposeFunction("__cspReport", (v) => refused.push({ path, ...v }));
+      await page.addInitScript(() => document.addEventListener("securitypolicyviolation", (e) => window.__cspReport({ directive: e.violatedDirective, blockedURI: e.blockedURI })));
+      page.on("console", (m) => { if (/Content Security Policy|Refused to (execute|load|apply|connect)/i.test(m.text())) refused.push({ path, directive: "(console)", blockedURI: m.text() }); });
+      page.on("request", (r) => { let u; try { u = new URL(r.url()); } catch { return; } if (/^https?:$/.test(u.protocol) && u.origin !== gaOrigin) seen.set(`${r.resourceType()} ${u.origin}`, (seen.get(`${r.resourceType()} ${u.origin}`) || 0) + 1); });
+      const res = await page.goto(`${ga.url}${path}`, { waitUntil: "networkidle", timeout: NAV_TIMEOUT_MS });
+      if (path === "/pricing" && res) policy = res.headers()["content-security-policy"] || "";
+      await page.waitForTimeout(2000);
+      await page.close();
+    }
+  } finally {
+    await ctx.close();
+    await ga.stop();
+  }
+  console.log(`  hosts the analytics pages contact: ${[...seen].map(([k, n]) => `${k} (${n})`).join(", ") || "none"}`);
+  ok(/script-src[^;]* https:\/\/www\.googletagmanager\.com/.test(policy) && /connect-src[^;]* https:\/\/www\.google-analytics\.com/.test(policy), "analytics pass: the page policy names the tag's script host and its report host");
+  ok(refused.length === 0, `analytics pass: zero CSP violations on /, /pricing and /credits with the tag loaded and consent granted (${refused.length}${refused.length ? `: ${refused.slice(0, 3).map((v) => `${v.path} [${v.directive}] ${v.blockedURI}`).join("; ")}` : ""})`);
+  const named = (type, origin) => { const d = (policy.split(";").find((x) => new RegExp(`^\\s*${type}\\b`).test(x)) || ""); return d.split(/\s+/).includes(origin); };
+  const outside = [...seen.keys()].filter((k) => { const [type, origin] = k.split(" "); return /google/.test(origin) && !named(type === "script" ? "script-src" : type === "image" ? "img-src" : "connect-src", origin) && !(type === "image" && /img-src[^;]* https:/.test(policy)); });
+  ok(outside.length === 0, `analytics pass: every host the tag contacted is named in the matching directive (${outside.join(", ") || "all named"})`);
 }
 
 await browser.close();

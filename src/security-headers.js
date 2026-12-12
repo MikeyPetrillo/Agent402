@@ -66,10 +66,12 @@ function headIsInert(res, headArgs) {
 // that carries the first-party GA loader (src/ledger-chrome.js gaSnippet,
 // which leaves it off every bearer-link page) gets it in script-src.
 const GA_SCRIPT_HOST = "https://www.googletagmanager.com";
-// The hosts the analytics tag reports to (Google's own list for a tag set
-// under a policy), named only on an answer that carries the loader; it
-// loads nothing and reports nothing until the visitor's consent allows it.
-export const GA_CONNECT_HOSTS = Object.freeze(["https://*.google-analytics.com", "https://*.analytics.google.com", "https://www.googletagmanager.com"]);
+// The host the analytics tag reports to, as measured: a page served with a
+// measurement id and consent granted loads the tag from GA_SCRIPT_HOST and
+// sends its hits to this one host and no other (scripts/test-csp-violations.js
+// records every host the tag contacts). Named only on an answer that carries
+// the loader; it loads nothing and reports nothing until consent allows it.
+export const GA_CONNECT_HOSTS = Object.freeze(["https://www.google-analytics.com"]);
 // The live view's figures: the home page reads them from the live service.
 export const LIVE_CONNECT_HOST = "https://live.agent402.tools";
 // The origin the pages print (BASE_URL): a page script reads its own API at
