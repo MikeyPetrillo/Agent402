@@ -16,12 +16,17 @@
 // work. Every string field of every free-tier tool (src/free-tier.js, less the
 // WALLET_ONLY_SLUGS overrides) and of every skill (/api/skill/*) is sent each
 // shape of the adversarial corpus below (inside an object and a list for an
-// object or array field), one call at a time, while /health is
-// polled. The longest /health wait during the call is how long the loop was
-// held; a call that holds it past the bound is re-run up to three times and
-// fails if it holds it every time (a pattern that goes quadratic on an input
-// holds the loop on every run of it; a host busy with other work does not
-// stretch four waits in a row the same way).
+// object or array field), one call at a time, while the server measures its
+// own event-loop turns from inside its process (scripts/lib/loop-gap-preload.js,
+// over the IPC channel). A turn is read on the ours clock
+// (scripts/lib/ours-clock.js): the time the thread was ours, so a host busy
+// with other suites, which leaves the thread waiting on the run queue in the
+// middle of a turn, does not read as a hold, while a regex that backtracks
+// (CPU) or a blocking wait (Atomics.wait, a synchronous read) does. The bound
+// is the larger of a floor and a multiple of a same-machine baseline job
+// (ours-clock bound). A call that holds a turn past it is re-run up to three
+// times and fails if it holds one every time (a pattern that goes quadratic
+// on an input holds the loop on every run of it).
 //
 // Two more corpora ride the same loop. The long corpus fills the body limit
 // with the runs whose cost shows only at that size (sentence punctuation
@@ -46,11 +51,13 @@ import { shardFromEnv, pickShard, runsSoloChecks } from "./lib/ci-shards.js";
 import { waitUntil } from "./lib/wait-until.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const BOUND_MS = Number(process.env.REDOS_BOUND_MS) || 250;
+// A turn reads a few tens of ms at most on a laptop for any input here; the
+// patterns this guards against held the loop for seconds.
+const LOOP = bound(Number(process.env.REDOS_BOUND_MS) || 250, 15);
+const BOUND_MS = LOOP.ms;
 // A call over the bound is run again this many times before it counts.
 const REPROBES = 3;
 const ONLY = process.env.REDOS_ONLY ? new Set(process.env.REDOS_ONLY.split(",").map((s) => s.trim())) : null;
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const SHARD = shardFromEnv();
 
 // The corpus: long runs of the shapes that make a backtracking regex or a
@@ -256,7 +263,7 @@ if (runsSoloChecks(SHARD)) {
   ok(slowPlans.length === 0, `the plan sketch splits a 500-character run of each separator inside ${PLAN_BOUND_MS}ms (${slowPlans.join(", ") || "all"})`);
 }
 
-const srv = spawn(process.execPath,["--import", "./scripts/offline-egress-preload.js", "src/server.js"], {
+const srv = spawn(process.execPath,["--import", "./scripts/offline-egress-preload.js", "--import", "./scripts/lib/loop-gap-preload.js", "src/server.js"], {
   cwd: ROOT,
   env: {
     ...process.env,
@@ -271,31 +278,33 @@ const srv = spawn(process.execPath,["--import", "./scripts/offline-egress-preloa
     // caller's `sponsored` opt-out, which the corpus below sends.
     SPONSORED_LISTINGS: "on",
   },
-  stdio: ["ignore", "pipe", "pipe"],
+  stdio: ["ignore", "pipe", "pipe", "ipc"],
 });
 let srvLog = "";
 srv.stdout.on("data", (d) => { srvLog += d; });
 srv.stderr.on("data", (d) => { srvLog += d; });
 
+// The loop meter inside the server: start before a call, read after it.
+const waiting = new Map();
+srv.on("message", (m) => { const w = m && waiting.get(`${m.loopGap}:${m.id}`); if (w) { waiting.delete(`${m.loopGap}:${m.id}`); w(m); } });
+let seq = 0;
+const meter = (verb, reply) => new Promise((resolve, reject) => {
+  const id = ++seq;
+  const t = setTimeout(() => { waiting.delete(`${reply}:${id}`); reject(new Error(`the server did not answer the loop meter (${verb}) within 60 s`)); }, 60_000);
+  waiting.set(`${reply}:${id}`, (m) => { clearTimeout(t); resolve(m); });
+  srv.send({ loopGap: verb, id });
+});
+
 async function timedCall(B, job) {
-  let inflight = true, maxWait = 0;
-  const pinger = (async () => {
-    while (inflight) {
-      const t = Date.now();
-      try { await (await fetch(`${B}/health`, { signal: AbortSignal.timeout(60_000) })).arrayBuffer(); } catch { /* counted by the wait */ }
-      maxWait = Math.max(maxWait, Date.now() - t);
-      await sleep(15);
-    }
-  })();
+  await meter("start", "started");
   let status = "ERR", bytes = 0;
   try {
     const r = await fetch(B + job.url, { method: job.method, headers: job.body ? { "content-type": "application/json" } : {}, body: job.body, signal: AbortSignal.timeout(60_000) });
     bytes = (await r.arrayBuffer()).byteLength;
     status = r.status;
-  } catch { /* a timeout is reported through the wait */ }
-  inflight = false;
-  await pinger;
-  return { maxWait, status, bytes };
+  } catch { /* a timeout is reported through the status */ }
+  const gap = await meter("stop", "result");
+  return { maxWait: Math.round(gap.worst), wall: Math.round(gap.worstWall), reading: gap.reading, status, bytes };
 }
 
 try {
@@ -308,7 +317,6 @@ try {
   if (!B) throw new Error(`server never came up inside the 120 s deadline:\n${srvLog.slice(-800)}`);
   await waitUntil(async () => { try { return (await fetch(`${B}/health`)).ok; } catch { return false; /* not yet */ } }, { deadlineMs: 120_000, stepMs: 500 });
   ok(true, `offline server booted at ${B}`);
-  await sleep(3000); // let boot-time work settle before measuring
 
   const [pricing, openapi] = await Promise.all([
     fetch(`${B}/api/pricing`).then((r) => r.json()),
@@ -453,13 +461,15 @@ try {
   jobs.splice(0, jobs.length, ...pickShard(jobs, SHARD));
   if (SHARD.total > 1) ok(jobs.length > 0, `shard ${SHARD.shard}/${SHARD.total} runs ${jobs.length} of the ${all} calls`);
 
-  // Baseline: a trivial call must leave /health well under the bound, or the
-  // bound is measuring the runner rather than the tools.
-  if (!ONLY) {
+  // Baseline: a trivial call must hold no turn near the bound, or the bound
+  // is measuring the server's own boot work rather than the tools. Boot-time
+  // work (warm starts, first compiles) settles on its own clock: the control
+  // is asked until it reads under the bound, inside a deadline.
+  {
     const ctlJob = { method: "POST", url: "/api/calc", body: JSON.stringify({ expression: "1+1" }) };
-    let ctl = await timedCall(B, ctlJob);
-    for (let again = 0; again < REPROBES && ctl.maxWait >= BOUND_MS; again++) ctl = await timedCall(B, ctlJob);
-    ok(ctl.maxWait < BOUND_MS, `control: a trivial call leaves /health answering (${ctl.maxWait}ms)`);
+    let ctl = null;
+    await waitUntil(async () => { ctl = await timedCall(B, ctlJob); return ctl.maxWait < BOUND_MS; }, { deadlineMs: 60_000, stepMs: 200 });
+    ok(ctl.maxWait < BOUND_MS, `control: a trivial call holds no turn past the bound (${ctl.maxWait} ms read as ${ctl.reading}, wall ${ctl.wall} ms; ${LOOP.note})`);
   }
 
   const slow = [], large = [], faults = [];
@@ -468,12 +478,12 @@ try {
   for (const job of jobs) {
     let r = await timedCall(B, job);
     for (let again = 0; again < REPROBES && r.maxWait > BOUND_MS; again++) r = await timedCall(B, job);
-    if (r.maxWait > BOUND_MS) slow.push(`${job.label}: loop held ${r.maxWait}ms (status ${r.status})`);
+    if (r.maxWait > BOUND_MS) slow.push(`${job.label}: a turn held ${r.maxWait} ms read as ${r.reading} (wall ${r.wall} ms, status ${r.status})`);
     if (r.bytes > MAX_ANSWER_BYTES) large.push(`${job.label}: ${r.bytes} bytes (status ${r.status})`);
     if (job.pure) { pureCalls++; if (r.status === 500 || r.status === 502 || r.status === "ERR") faults.push(`${job.label}: status ${r.status}`); }
   }
   for (const s of slow) console.error(`  slow: ${s}`);
-  ok(slow.length === 0, `no call holds the event loop past ${BOUND_MS}ms (${jobs.length} calls in ${Math.round((Date.now() - t0) / 1000)}s)`);
+  ok(slow.length === 0, `no call holds an event-loop turn past ${BOUND_MS} ms (${jobs.length} calls in ${Math.round((Date.now() - t0) / 1000)}s; ${LOOP.note})`);
   for (const s of large) console.error(`  large: ${s}`);
   ok(large.length === 0, `no call answers more than ${MAX_ANSWER_BYTES / 1_000_000} MB`);
   for (const s of faults.slice(0, 40)) console.error(`  fault: ${s}`);
