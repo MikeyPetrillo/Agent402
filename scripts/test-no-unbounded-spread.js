@@ -121,10 +121,17 @@ export function provablySmall(expr) {
 /** The spread arguments of the listed calls in one source text: [{ call, expr, line }]. */
 export function spreadSites(t) {
   const out = [];
+  // Comment spans, from one pass that steps over strings and regex literals.
+  const spans = [];
+  for (let i = 0; i < t.length; i++) {
+    const k = skipToken(t, i);
+    if (k < 0) continue;
+    if (t[i] === "/" && (t[i + 1] === "/" || t[i + 1] === "*")) spans.push([i, k]);
+    i = k;
+  }
+  const inComment = (at) => spans.some(([a, b]) => at >= a && at <= b);
   for (const m of t.matchAll(CALL)) {
-    const lineStart = t.lastIndexOf("\n", m.index) + 1;
-    if (/\/\/|^\s*\*/.test(t.slice(lineStart, m.index))) continue; // a line comment
-    if (t.lastIndexOf("/*", m.index) > t.lastIndexOf("*/", m.index)) continue; // inside a block comment
+    if (inComment(m.index)) continue;
     let i = m.index + m[0].length, depth = 0, argStart = i;
     for (; i < t.length; i++) {
       const c = t[i];
