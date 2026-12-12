@@ -343,7 +343,18 @@ function refreshStoredToday(d, now) {
 export async function xSearchAuthorsStatus({ now = Date.now(), full = false } = {}) {
   const d = utcDay(now);
   const reuse = storedToday.ok && !storedToday.lastGoodAt ? STATUS_READ_TTL_MS : X_SEARCH_STATUS_RETRY_MS;
-  if (storedToday.day !== d || now - storedToday.at >= reuse) await refreshStoredToday(d, now);
+  if (storedToday.day !== d || now - storedToday.at >= reuse) {
+    // A status request waits on the store only when it has no figure to
+    // answer with: today's figure from a good read, or from the last good
+    // read inside X_SEARCH_STATUS_LAST_GOOD_MS. Otherwise the read runs in the
+    // background and this request answers from the figure it has (the stored
+    // figure only grows within a day, and this process's own counts are added
+    // below), so a store that is slow under load never holds a status request
+    // (it read 400 ms deadlines under load, 2026-12-11).
+    const standing = storedToday.ok && storedToday.day === d && now - (storedToday.lastGoodAt ?? storedToday.at) <= X_SEARCH_STATUS_LAST_GOOD_MS;
+    const read = refreshStoredToday(d, now);
+    if (!standing) await read;
+  }
   // A batch being written counts too (the alarm errs toward alert while a
   // write is in flight), so a flush never dips the figure.
   const inflight = inflightId && !(storedToday.ok && storedToday.landed.has(inflightId)) ? readsOf(inflightBatch?.[d]) : 0;
@@ -355,6 +366,8 @@ export async function xSearchAuthorsStatus({ now = Date.now(), full = false } = 
   return { status, authorReadsToday: reads, alertAbove: mark, scope, ...(scope === "last-good" ? { lastGoodAgeMs: Math.max(0, now - storedToday.lastGoodAt) } : {}), readFailures: xSearchReadFailures() };
 }
 
+/** Test seam: the status read in flight, if any (resolves when it has landed). */
+export function _xSearchStatusReadForTest() { return statusRead || Promise.resolve(); }
 /** Test seam. */
 export function _resetXSearchStats() { readFailures.counts = { deadline: 0, error: 0 }; readFailures.recent = []; pending = {}; inflightBatch = null; inflightId = null; landedLocal.clear(); statusRead = null; lastGood = null; if (timer) { clearInterval(timer); timer = null; } doc = null; storedToday = { day: null, reads: 0, at: 0, ok: false, landed: new Set() }; }
 /** Test seam: the document the module reads and writes. */

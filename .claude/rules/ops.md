@@ -572,7 +572,10 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
   bounded at `X_SEARCH_STATUS_READ_MS` (400 ms of loop time). A read that fails or runs past it
   keeps the last good read's figure (plus this process's own counts) for up to
   `X_SEARCH_STATUS_LAST_GOOD_MS` (5 min; scope `last-good` on the operator view) and is retried
-  after 5 s; past that age, or with no good read since boot, the word reads `unknown`.
+  after 5 s; past that age, or with no good read since boot, the word reads `unknown`. A status
+  request waits on that read only when it has no standing figure (boot, or past the last-good age);
+  otherwise the read runs in the background and the request answers at once from the figure it has
+  (`scripts/test-x-search-stats.js` "under load").
   An alarm only: no call is refused or capped for it. Paged under "X search author reads OVER the
   daily alert", closed on `ok` (`scripts/test-x-search-stats.js`, `scripts/test-status-word-pagers.js`).
 - **Router per-minute spend word:** `routerSpendWindow` carries the same words (`over` serves,
