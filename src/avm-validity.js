@@ -14,6 +14,7 @@
 // decode/algod failure defers to the facilitator's verify as the authority.
 
 import algosdk from "algosdk";
+import { base64BytesOf } from "./base64-bytes.js";
 import { paymentHeaderOf } from "./payer.js";
 import { ALGORAND_ALGOD_BASES, getJsonAcross } from "./revenue-live.js";
 import { decodePaymentHeader } from "./payment-header.js";
@@ -87,7 +88,11 @@ export function lastValidFromPayload(payload) {
     const group = payload?.payload?.paymentGroup;
     if (!Array.isArray(group) || group.length === 0) return null;
     const idx = Number.isInteger(payload?.payload?.paymentIndex) ? payload.payload.paymentIndex : 0;
-    const bytes = new Uint8Array(Buffer.from(group[idx] ?? group[0], "base64"));
+    // The bytes the replay key reads (base64BytesOf), so every spelling of
+    // one transaction reads one lastValid.
+    const raw = base64BytesOf(group[idx] ?? group[0]);
+    if (!raw) return null;
+    const bytes = new Uint8Array(raw);
     // The buyer's txn in the group is signed; a sponsored fee-payer txn is not.
     try {
       return algosdk.decodeSignedTransaction(bytes).txn.lastValid ?? null;

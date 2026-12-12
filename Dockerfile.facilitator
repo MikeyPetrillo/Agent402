@@ -22,7 +22,7 @@ LABEL org.opencontainers.image.title="agent402-facilitator" \
       org.opencontainers.image.vendor="Havok Holdings LLC" \
       org.opencontainers.image.licenses="MIT"
 COPY facilitator/LICENSE ./LICENSE
-COPY facilitator/index.js facilitator/signer.js facilitator/shape.js facilitator/queue.js facilitator/timeout.js facilitator/rpc-diagnostics.js facilitator/rpc-timeout.js facilitator/rpc-failover.js facilitator/settle-poll.js facilitator/fee-bid.js facilitator/signer-reread.js facilitator/settle-deadline.js facilitator/access-policy.js ./
+COPY facilitator/index.js facilitator/signer.js facilitator/shape.js facilitator/queue.js facilitator/timeout.js facilitator/rpc-diagnostics.js facilitator/rpc-timeout.js facilitator/rpc-failover.js facilitator/settle-poll.js facilitator/fee-bid.js facilitator/signer-reread.js facilitator/settle-deadline.js facilitator/base64-bytes.js facilitator/access-policy.js ./
 
 # Strip setuid/setgid bits (same hardening as the main image).
 RUN find / -xdev -perm /6000 -type f -exec chmod a-s {} + 2>/dev/null || true

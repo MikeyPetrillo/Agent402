@@ -61,6 +61,7 @@ import { NOT_CHARGED } from "./not-charged.js";
 import { cheaperRetryEnabled, cheaperRetryRouteRefusal, cheaperRetryQuote, cheaperRetrySettleDecision, CHEAPER_RETRY_MISMATCH } from "./cheaper-retry.js";
 import { upstreamKeyOffered, upstreamKeyQuoteOf } from "./upstream-key.js";
 import { lateSettleCandidates, registerLateSettleHook } from "./late-settlements.js";
+import { base64BytesOf } from "./base64-bytes.js";
 import { RAW_SETTLE_RECEIPT } from "./settle-fault.js";
 import { chargeCancelledForClientGone, registerSettleSentHook, settleSentWhileConnected, CLIENT_GONE_TEXT } from "./hangup-settlement.js";
 import { markCoveredRunSettled } from "./inflight-cover.js";
@@ -5492,10 +5493,11 @@ async function stellarAuthExpiryLedgerOf(payload) {
     const xdr = payload?.payload?.transaction;
     if (typeof xdr !== "string" || !xdr || xdr.length > 40_000) return null;
     const sdk = await import("@stellar/stellar-sdk");
-    // Node's base64 reader, as stellar-sdk 16 decoded it (17 refuses a
-    // character outside the alphabet; the other Stellar readers decode the same way).
-    const bytes = Buffer.from(xdr, "base64");
-    if (!bytes.length) return null;
+    // This server's one reader of an encoded transaction (base64BytesOf), as
+    // the replay key reads it, so every spelling of one envelope reads one
+    // expiry (stellar-sdk 17's own reader refuses a character outside the alphabet).
+    const bytes = base64BytesOf(xdr);
+    if (!bytes) return null;
     const env = sdk.xdr.TransactionEnvelope.fromXdr(bytes);
     const kind = env.type;
     const inner = kind === "envelopeTypeTxFeeBump" ? env.feeBump.tx.innerTx : null;
