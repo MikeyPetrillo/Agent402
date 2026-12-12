@@ -11,7 +11,12 @@
 //     the buy step, a page job that installs nothing, the fixed issue title.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
-import { degradedPaths, checkPlan, planTotalUsd, verdictOf, installRunCap, RUN_MAX_USD_DEFAULT, CHAT_BUY_MAX_USD, BODY_OVERRIDES } from "./repeat-use-check.js";
+import { degradedPaths, checkPlan, planTotalUsd, verdictOf, installRunCap, exitCodeFor, RUN_MAX_USD_DEFAULT, CHAT_BUY_MAX_USD, BODY_OVERRIDES } from "./repeat-use-check.js";
+import { mkdtempSync, writeFileSync, chmodSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { load } from "js-yaml";
 import { REPEAT_USE_SLUGS } from "../src/repeat-use-tools.js";
 import { TITLE_RE } from "./lib/monitor-issue-text.js";
 
@@ -105,6 +110,34 @@ ok(!/npm (ci|install)/.test(pageJob) && /issues: write/.test(pageJob) && !/issue
 const title = (wf.match(/TITLE="([^"]+)"/) || [])[1] || "";
 ok(TITLE_RE.test(title) && /node scripts\/check-issue\.js --title "\$TITLE"/.test(pageJob), `the fixed issue title, filed through check-issue.js (${title})`);
 ok(/timeout-minutes: \d+/.test(checkJob) && /timeout-minutes: \d+/.test(pageJob), "every job is time-bound");
+
+// A FAIL line ends the job failed (issue: run 48975100764 logged two FAIL
+// lines and its check job read success). The script's exit code follows its
+// verdicts, and the buy step exits with it after recording it for the page job.
+ok(exitCodeFor([{ ok: true }, { ok: false, why: "degraded" }]) === 1, "one FAIL among passes exits 1");
+ok(exitCodeFor([]) === 1, "a run that checked nothing exits 1");
+ok(exitCodeFor([{ ok: true }, { ok: true }]) === 0, "control: every tool whole exits 0");
+{
+  const doc = load(wf);
+  const buy = (doc.jobs?.check?.steps || []).find((st) => /repeat-use-check\.js/.test(String(st.run || ""))) || {};
+  const runStep = (scriptExit) => {
+    const dir = mkdtempSync(join(tmpdir(), "repeat-use-step-"));
+    try {
+      writeFileSync(join(dir, "node"), `#!/bin/sh\necho "FAIL stub"\nexit ${scriptExit}\n`);
+      chmodSync(join(dir, "node"), 0o755);
+      const out = join(dir, "out");
+      writeFileSync(out, "");
+      const r = spawnSync("bash", ["-e", "-c", String(buy.run || "exit 99")], { env: { PATH: `${dir}:/usr/bin:/bin`, BURNER_KEY: "x", GITHUB_OUTPUT: out }, encoding: "utf8" });
+      return { code: r.status, output: readFileSync(out, "utf8") };
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  };
+  const failed = runStep(1);
+  ok(failed.code === 1 && /^exit=1$/m.test(failed.output), `the buy step run with a script that exits 1 ends 1 and records exit=1 (got ${failed.code}, ${failed.output.trim()})`);
+  const passed = runStep(0);
+  ok(passed.code === 0 && /^exit=0$/m.test(passed.output), `control: a script that exits 0 ends the step 0 and records exit=0 (got ${passed.code})`);
+  const page = doc.jobs?.page || {};
+  ok(page.if === "always()" && (page.needs === "check" || (Array.isArray(page.needs) && page.needs.includes("check"))) && doc.jobs?.check?.outputs?.exit, "the page job still runs when the check job fails, and reads its recorded exit");
+}
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
