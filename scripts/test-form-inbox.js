@@ -259,6 +259,22 @@ let tsId = null;
   ok(fi.addressNetwork("2001:db8:aaaa:7::1") === fi.addressNetwork("2001:db8:aaaa:ffff::2") && fi.addressNetwork("192.0.2.7") !== fi.addressNetwork("192.0.2.8"), "IPv6 folds to its /48; control: an IPv4 address stays its own");
 }
 
+// the caps under concurrent creates: count and write are one step, through the kit's handler as the paid route runs it.
+{
+  const capEnv = { ...process.env, FORM_INBOX_MAX: "30" };
+  const C = fi.createFormInboxes({ store: fi.createMemoryStore(), env: capEnv });
+  const h = kit.makeFormInboxHandler({ service: () => C, emailOfKeyId: async () => "owner@acme.test", enabled: () => true });
+  const input = { fields: [{ name: "message" }], allowedOrigins: ["https://acme-widgets.test"] };
+  const res = await Promise.allSettled(Array.from({ length: 40 }, () => h(input, { creditsKeyId: "key-1" })));
+  const made = res.filter((r) => r.status === "fulfilled" && r.value.registered).length;
+  const refused = res.filter((r) => r.status === "rejected" && r.reason.statusCode === 409).length;
+  const held = (await C._store.listInboxes()).filter((r) => r.owner === "key-1").length;
+  ok(made === fi.formInboxesPerOwner() && held === fi.formInboxesPerOwner() && refused === 40 - made, `40 concurrent creates from one key keep the per-owner cap (${held} kept, ${refused} refused 409)`);
+  ok((await h(input, { creditsKeyId: "key-2" })).registered === true, "control: another owner's create is made beside them");
+  const many = await Promise.allSettled(Array.from({ length: 12 }, (_, i) => h(input, { creditsKeyId: `key-x${i}` })));
+  ok((await C._store.listInboxes()).length === 30 && many.filter((r) => r.status === "rejected" && r.reason.statusCode === 503).length === 3, "concurrent creates from many owners keep the server cap (30 kept, the rest 503)");
+}
+
 // ---- 7. reads ----
 {
   ok((await rejects(svc.read(ID, "fir_" + "A".repeat(43))))?.statusCode === 404, "a wrong read key is a 404, as an unknown id is");

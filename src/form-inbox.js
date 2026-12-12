@@ -48,7 +48,7 @@ import { join } from "node:path";
 import { readdirSync, unlinkSync } from "node:fs";
 import { ensurePrivateDir, privateReadFile, privateWriteAtomic } from "./private-file.js";
 import { dataRoot } from "./data-root.js";
-import { stateDbEnabled, stateDbSchema, stateQuery, records, leased } from "./state-db.js";
+import { stateDbEnabled, stateDbSchema, stateQuery, records, leased, withStateTx } from "./state-db.js";
 import { limiterKey, wideNetworkKey } from "./rate-limit.js";
 import { contained } from "./contained-turn.js";
 import { formInboxKeyOf, FORM_INBOX_SLUG } from "./form-inbox-switch.js";
@@ -389,6 +389,15 @@ export function createMemoryStore({ dir = null } = {}) {
     backend: dir ? "file" : "memory",
     async getInbox(id) { const r = inboxes.get(id); return r ? structuredClone(r) : null; },
     async putInbox(rec) { inboxes.set(rec.id, structuredClone(rec)); save(rec.id); return true; },
+    // Count and write in one synchronous step, so no other create runs between them.
+    async createUnderCaps(rec, { max, perOwner }) {
+      if (inboxes.size >= max) return "server";
+      let owned = 0;
+      for (const r of inboxes.values()) if (r.owner === rec.owner) owned++;
+      if (owned >= perOwner) return "owner";
+      inboxes.set(rec.id, structuredClone(rec)); save(rec.id);
+      return null;
+    },
     async delInbox(id) { const had = inboxes.delete(id); subs.delete(id); save(id); return had; },
     async listInboxes() { return [...inboxes.values()].map((r) => structuredClone(r)); },
     async addSub(id, sub) { const list = subs.get(id) || []; let i = list.length; while (i > 0 && list[i - 1].id > sub.id) i--; list.splice(i, 0, structuredClone(sub)); subs.set(id, list); save(id); return true; },
@@ -405,6 +414,18 @@ export function createPgStore() {
     backend: "pg",
     async getInbox(id) { return ID_RE.test(id) ? records.get(INBOX_COLL, id) : null; },
     async putInbox(rec) { return records.put(INBOX_COLL, rec.id, rec); },
+    // Count and insert under one transaction-scoped advisory lock, so creates
+    // from every process (replicas, a deploy's overlap) take turns.
+    async createUnderCaps(rec, { max, perOwner }) {
+      return withStateTx(async (c) => {
+        await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`${INBOX_COLL}:create`]);
+        const r = await c.query(`SELECT count(*)::bigint AS n, count(*) FILTER (WHERE body ->> 'owner' = $2)::bigint AS mine FROM ${RT()} WHERE collection = $1`, [INBOX_COLL, String(rec.owner)]);
+        if (Number(r.rows[0].n) >= max) return "server";
+        if (Number(r.rows[0].mine) >= perOwner) return "owner";
+        await c.query(`INSERT INTO ${RT()} (collection, id, body) VALUES ($1, $2, $3::jsonb)`, [INBOX_COLL, rec.id, JSON.stringify(rec)]);
+        return null;
+      });
+    },
     async delInbox(id) {
       await stateQuery(`DELETE FROM ${RT()} WHERE collection = $1`, [subColl(id)]);
       return records.del(INBOX_COLL, id);
@@ -540,11 +561,12 @@ export function createFormInboxes({
     if (isDocumentationSpec(spec)) return { answer: answerOf(false), settle: async () => false };
     if (!owner) throw bad("A form inbox is paid from a prepaid credits key, whose signed-in email receives the inbox's digest: send the key as Authorization: Bearer <credits key>.", 403, { error: "credits_key_required" });
     if (!ownerEmail) throw bad("This credits key has no signed-in email on record to send the inbox's digest to; buy or top up credits signed in at /credits/account and use that key.", 403, { error: "owner_email_unproven" });
-    const all = await store.listInboxes();
-    if (all.length >= formInboxesMax(env)) throw bad("This server holds as many form inboxes as it keeps; try again later.", 503, { retryAfterSeconds: 3600 });
-    if (all.filter((r) => r.owner === owner).length >= formInboxesPerOwner(env)) throw bad(`One credits key holds at most ${formInboxesPerOwner(env)} form inboxes; delete one first.`, 409);
     if (pending) rec.pending = t;
-    await store.putInbox(rec);
+    // The caps are read and the record written as one step (createUnderCaps),
+    // so concurrent creates cannot all pass a count taken before any wrote.
+    const over = await store.createUnderCaps(rec, { max: formInboxesMax(env), perOwner: formInboxesPerOwner(env) });
+    if (over === "server") throw bad("This server holds as many form inboxes as it keeps; try again later.", 503, { retryAfterSeconds: 3600 });
+    if (over === "owner") throw bad(`One credits key holds at most ${formInboxesPerOwner(env)} form inboxes; delete one first.`, 409);
     const settle = (ok) => serial(id, async () => {
       const cur = await store.getInbox(id);
       if (!cur || !cur.pending) return false;

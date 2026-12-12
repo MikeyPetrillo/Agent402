@@ -122,6 +122,8 @@ t node scripts/test-state-db.js
 t node scripts/test-stores-pg.js
 # MPP session payments with their channel state on a REAL postgres (every scenario of the offline suite, the restart through a new store instance)
 t node scripts/test-mpp-sessions-pg.js
+# Form inbox creates on a REAL postgres: the per-owner and server caps hold under concurrent creates from two stores.
+t node scripts/test-form-inbox-pg.js
 # The Solana activity scans' stored state: one row a wallet, written in chunks under a lease, read one wallet at a time, bounded.
 t node scripts/test-solana-activity-store-pg.js
 # The stock token swap reader on the database: one replica walks under the lease, a restart resumes from the row, a tick saves nothing over a newer row.
