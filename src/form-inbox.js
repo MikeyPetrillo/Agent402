@@ -387,7 +387,10 @@ function bip39WordCount(v) {
   for (const m of v.toLowerCase().matchAll(WORD_RE)) { if (!BIP39_ENGLISH_SET.has(m[0])) return 0; n++; }
   return n;
 }
-const DIGIT_FIELD_RE = /^[^\p{L}]*[0-9][^\p{L}]*$/u;
+// All digits: no letter and at least one digit. Two linear scans (one
+// pattern with a digit between two open runs backtracks on a long field).
+const LETTER_RE = /\p{L}/u;
+const digitField = (v) => !LETTER_RE.test(v) && /[0-9]/.test(v);
 const HEX_FIELD_RE = /^(?:0x)?[0-9a-f]+$/i;
 const B58_FIELD_RE = /^[1-9A-HJ-NP-Za-km-z]+$/;
 // From each part, the runs of two or more whole parts after it whose size stays at most `cap`.
@@ -405,7 +408,7 @@ const cardPrintGroups = (g) => g.slice(0, -1).every((x) => x.length === 4) && g[
 export function credentialPartsRule(values) {
   let words = 0;
   for (const v of values) { words += bip39WordCount(v); if (words >= 12) return "a wallet recovery phrase"; }
-  const digitParts = values.filter((v) => DIGIT_FIELD_RE.test(v)).map((v) => v.match(/[0-9]+/g));
+  const digitParts = values.filter(digitField).map((v) => v.match(/[0-9]+/g));
   for (const w of fieldWindows(digitParts, (g) => g.join("").length, 19)) {
     const g = w.flat();
     if (cardPrintGroups(g) && cardDigits(g.join(""))) return "a payment card number";

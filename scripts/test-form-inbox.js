@@ -252,6 +252,17 @@ ok(wrongVal.length === 0, `control: ordinary values pass (${acceptedValues.lengt
       if (fi.credentialPostRule(Object.values(b))) genRefused++;
     }
     ok(genRefused === 0, `control: 5000 generated contact posts with a phone, zip, order number and date pass (${genRefused} refused)`);
+    // The digit-field shape read is linear: twelve fields of digits that end
+    // in a letter (a pattern with a digit between two open runs backtracks
+    // over each one). Read once to warm, then timed as a mean of five.
+    {
+      const longVals = Array.from({ length: 12 }, () => "1".repeat(4999) + "a");
+      fi.credentialPartsRule(longVals);
+      const t2 = performance.now();
+      for (let i = 0; i < 5; i++) fi.credentialPartsRule(longVals);
+      const per = (performance.now() - t2) / 5;
+      ok(per < 20, `twelve 5000-character digit fields ending in a letter are read in under 20 ms a post (${per.toFixed(2)} ms)`);
+    }
     const t1 = performance.now();
     post(Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`f${i}`, "4111 // ".repeat(600)])));
     post(Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`f${i}`, "abandon ".repeat(600)])));
