@@ -43,7 +43,11 @@ export async function avmSender(payload) {
     if (typeof raw !== "string" || !raw) return null;
     const { default: algosdk } = await import("algosdk");
     // Only a SIGNED transaction names its signer; a sponsored fee txn is unsigned.
-    const stx = algosdk.decodeSignedTransaction(new Uint8Array(Buffer.from(raw, "base64")));
+    // The bytes the replay key reads (base64BytesOf), so every spelling of
+    // one transaction names one signer.
+    const bytes = base64BytesOf(raw);
+    if (!bytes) return null;
+    const stx = algosdk.decodeSignedTransaction(new Uint8Array(bytes));
     if (!stx?.sig && !stx?.msig && !stx?.lsig) return null;
     const s = stx.txn?.sender;
     const addr = s == null ? null : (typeof s === "string" ? s : s.toString());

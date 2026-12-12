@@ -21,6 +21,7 @@
     "fee-bid.js",
     "signer-reread.js",
     "settle-deadline.js",
+    "base64-bytes.js",
     "access-policy.js",
     "README.md"
   ],

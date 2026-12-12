@@ -844,9 +844,14 @@ PLUS the places runs in flight hold in this process. A payer runs or waits with 
 (`gas_sponsoring_one_at_a_time`) and books at most `X402_UPTO_GAS_SPONSOR_PER_PAYER_DAILY` (default 20) a day; a network books and
 holds at most `uptoGasNetworkDaily(cap)` together (a twenty-fifth of the cap, at least one: 20 of 500),
 and the last `uptoGasReserve(cap)` places (a fifth: 100 of 500) are kept for networks with none booked or held
-today (`gas_sponsoring_used_today`). A payment whose places are all held by runs in flight waits up
+today (`gas_sponsoring_used_today`). Runs in flight from one provider block (`clientBlockOf`, from the
+same limiter key: IPv6 /32, IPv4 /16; `providerBlockKey` in `src/rate-limit.js`) hold at most
+`uptoGasBlockHeld(cap)` places at once (a tenth of the cap, never under the network share: 50 of 500),
+however many networks inside it they use, so holding the whole pool with long uncharged runs takes ten
+blocks and a caller from another block is admitted at once; held places only, booked ones stay per
+network. A payment whose places are all held by runs in flight waits up
 to `UPTO_GAS_WAIT_MS` (20 s; then `gas_sponsoring_busy`); a freed place goes to the waiter whose
-network holds the fewest in flight, then the first to arrive, so runs that end uncharged never keep a
+block, then network, holds the fewest in flight, then the first to arrive, so runs that end uncharged never keep a
 waiting caller out. A place admitted is never refused at the settle (no settle-time hook judges the
 budget). agent402-mcp signs the sponsored permit for the accept's amount
 (`mcp/x402-schemes.js`): the upto payment contract's settleWithPermit takes a permit only when its value
@@ -860,7 +865,9 @@ wallet (`takeSponsoredTurn`: the next starts after the previous paid call ends; 
 turn), and a sponsored payment refused `permit2_allowance_required` (402 or 412) is paid again once, after at most
 `SPONSORED_RETRY_BOUND_MS` (2 s) for the nonce to read fresh, with a fresh read and signature and its amount held once. A place is booked, once, under its own payer and
 network, by an afterSettle note when the settle succeeded with a transaction, by a recovered settle
-(`settledByRecovery`), or by an unrecovered failure that may still land (`lateSettleCandidates`); it is
+(`settledByRecovery`), or by an unrecovered failure that may still land (`settleMayStillLand` in
+`src/late-settlements.js`: a late-settlement entry, or a `settlement_pending` answer a pending book such as
+`src/circle-pending.js` reconciles later and may read landed); it is
 given back when its run ends unsettled (`onVerifiedPaymentCanceled`, an unrecovered failure, the
 response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it until the run ends,
 `UPTO_GAS_HOLD_MAX_MS` the backstop). Every refusal leaves the x402 payment unsettled and
@@ -938,7 +945,9 @@ response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it 
   `mpp-session`, settlement `<channelId>:<callId>`; `Payment-Receipt` on a 200 only. Never on
   identity-bound, lasting-effect, seller-paying, spends-before-settlement, settle-first, metered,
   long-running, model-backed or `x402EvmOnly` routes (`mppSessionEligible` in server.js), nor above
-  the channel cap; `MPP_SESSION_SLUGS` narrows it. Caps on spend accepted and not yet settled:
+  the channel cap; `MPP_SESSION_SLUGS`, when set, narrows it to its slugs plus the named polling list
+  (`MPP_SESSION_POLLING_SLUGS`, `src/mpp-session-slugs.js`: polling reads that pass the predicate and owe no unread
+  share; the server suite holds each one offered and every such repeat-use tool listed). Caps on spend accepted and not yet settled:
   `MPP_SESSION_CHANNEL_MAX_UNSETTLED_USD` (2; over it the gate settles in line, bounded),
   `MPP_SESSION_PAYER_MAX_UNSETTLED_USD` (5), `MPP_SESSION_PAYER_MAX_CHANNELS` (4),
   `MPP_SESSION_GLOBAL_MAX_UNSETTLED_USD` (50). The challenge suggests a deposit of

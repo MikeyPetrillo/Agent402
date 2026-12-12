@@ -63,7 +63,7 @@ import { rpc, evmTransferredInReceipt, verifyInboundPayment, SOLANA_RPCS, ALGORA
 import { evmRpcFor } from "./evm-rpcs.js";
 import { authorizationUsed, findAuthorizationTx, blockNear } from "./robinhood-outage.js";
 import { ownFirstAttemptOf } from "./robinhood-order.js";
-import { pendingNotedTxsFor, takePendingAnswers, peekPendingAnswers, receiptUsesAuthorization } from "./pending-settle.js";
+import { pendingNotedTxsFor, takePendingAnswers, peekPendingAnswers, receiptUsesAuthorization, SETTLEMENT_PENDING_REASON } from "./pending-settle.js";
 import { stripControlChars as oneLine } from "./prepayment-refusal.js";
 import { x402McpEntryOf, mcpX402SlugOfToolName } from "./mcp-x402-routes.js";
 import { isNonDollarAsset } from "./non-dollar-assets.js";
@@ -288,6 +288,21 @@ export function lateSettleCandidates(ctx) {
     if (base) out.push(pin({ ...base, tx, ...(viaOf.has(tx) ? { via: viaOf.get(tx) } : {}) }));
   }
   return out;
+}
+
+/**
+ * Whether a settle failure nothing recovered may still land on chain, so what
+ * it carried (a sponsored approval's gas, src/upto-gas-budget.js) is counted
+ * as spent now: one that leaves an entry for this book (lateSettleCandidates),
+ * or one the facilitator answered settlement_pending, which names no
+ * transaction and is reconciled later from that facilitator's own record
+ * (Circle's Arc settle: src/circle-pending.js, booked by paymentId before the
+ * failure reaches the hooks) and may read landed there.
+ */
+export function settleMayStillLand(ctx) {
+  if (lateSettleCandidates(ctx).length > 0) return true;
+  const reason = ctx?.error?.errorReason ?? ctx?.result?.errorReason;
+  return reason === SETTLEMENT_PENDING_REASON;
 }
 
 export function createLateSettleBook({

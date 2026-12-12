@@ -44,16 +44,24 @@
 //     payment that finds every place it could take held by runs in flight
 //     waits for one (at most UPTO_GAS_WAIT_MS, then gas_sponsoring_busy,
 //     uncharged); a freed place goes to the waiter whose network holds the
-//     fewest places in flight, then to the one that came first, so a holder's
-//     next run queues behind the callers already waiting. Only a payment its
-//     BOOKED counts can never admit today is refused at once. The bound: many
-//     payers on many networks whose runs each last longer than
-//     UPTO_GAS_WAIT_MS (and end unsettled, so nothing is booked) can hold
-//     every place for as long as they keep such runs going, and a caller who
-//     needs sponsorship meanwhile is refused gas_sponsoring_busy after the
-//     wait. What that caller loses is the sponsorship only: the refusal is
-//     uncharged, says how to approve Permit2 from the wallet, and a wallet
-//     with that approval pays the same upto accept with no place needed.
+//     fewest places in flight (its provider block's first, then its
+//     network's), then to the one that came first, so a holder's next run
+//     queues behind the callers already waiting. Only a payment its BOOKED
+//     counts can never admit today is refused at once.
+//   - One provider block cannot hold the pool with runs in flight. Runs from
+//     one block (providerBlockKey, from the same limiter key: an IPv6 /32,
+//     which holds 65,536 /48s, or an IPv4 /16) hold at most uptoGasBlockHeld
+//     places at once (a tenth of the cap, 50 of the default 500), however many
+//     networks and wallets inside it they come from; a further payment from
+//     the block waits like any other and, its place still held, is refused
+//     gas_sponsoring_busy after the wait. The bound: holding every place with
+//     runs that each outlast UPTO_GAS_WAIT_MS (and end unsettled, so nothing
+//     is booked) takes runs from cap / uptoGasBlockHeld blocks at once (ten
+//     IPv6 registry allocations or IPv4 /16s at the default), and a caller
+//     from a block those runs hold is the one kept waiting. What a caller
+//     refused loses is the sponsorship only: the refusal is uncharged, says
+//     how to approve Permit2 from the wallet, and a wallet with that approval
+//     pays the same upto accept with no place needed.
 //   - One payer cannot hold the pool. A verified payer runs or waits with at
 //     most one sponsored payment at a time, and books at most
 //     X402_UPTO_GAS_SPONSOR_PER_PAYER_DAILY sponsored approvals (default
@@ -88,11 +96,15 @@ import { createHash } from "node:crypto";
 import { shared, createMemoryLimits } from "./shared-limits.js";
 import { GAS_SPONSORING_KEYS } from "./upto-gas-sponsoring.js";
 import { NOT_CHARGED } from "./not-charged.js";
-import { limiterKey, wideNetworkKey } from "./rate-limit.js";
+import { limiterKey, wideNetworkKey, providerBlockKey } from "./rate-limit.js";
 
-export const UPTO_GAS_SPONSOR_DEFAULTS = Object.freeze({ dailyMax: 500, perPayerDaily: 20, perNetworkShare: 1 / 25, reserveShare: 1 / 5 });
+export const UPTO_GAS_SPONSOR_DEFAULTS = Object.freeze({ dailyMax: 500, perPayerDaily: 20, perNetworkShare: 1 / 25, reserveShare: 1 / 5, blockHeldShare: 1 / 10 });
 /** A client network's day share of a cap of `cap` approvals: perNetworkShare of it, at least one. */
 export const uptoGasNetworkDaily = (cap) => Math.max(1, Math.floor(cap * UPTO_GAS_SPONSOR_DEFAULTS.perNetworkShare));
+/** The places of a cap of `cap` that runs in flight from one provider block
+ *  (providerBlockKey: an IPv6 /32, an IPv4 /16) hold at once: blockHeldShare
+ *  of it, never under a network's day share (50 of the default 500). */
+export const uptoGasBlockHeld = (cap) => Math.max(uptoGasNetworkDaily(cap), Math.ceil(cap * UPTO_GAS_SPONSOR_DEFAULTS.blockHeldShare));
 /** The places of a cap of `cap` kept for networks with no approval today. */
 export const uptoGasReserve = (cap) => Math.ceil(cap * UPTO_GAS_SPONSOR_DEFAULTS.reserveShare);
 export const UPTO_GAS_SPONSOR_WINDOW_MS = 24 * 3_600_000;
@@ -231,7 +243,7 @@ const MAX_WAITING = 512;
  * their places on in turn and never keep a waiting caller out. Only a
  * payment its booked counts can never admit today is refused at once.
  */
-export function createUptoGasBudget({ max = () => uptoGasSponsorDailyMax(), now = () => Date.now(), store = shared, local = createMemoryLimits(), onChange = () => {}, perPayerDaily = () => uptoGasSponsorPerPayerDaily(), perNetworkDaily = null, reserve = null, waitMs = UPTO_GAS_WAIT_MS, holdMaxMs = UPTO_GAS_HOLD_MAX_MS, maxWaiting = MAX_WAITING } = {}) {
+export function createUptoGasBudget({ max = () => uptoGasSponsorDailyMax(), now = () => Date.now(), store = shared, local = createMemoryLimits(), onChange = () => {}, perPayerDaily = () => uptoGasSponsorPerPayerDaily(), perNetworkDaily = null, perBlockHeld = null, reserve = null, waitMs = UPTO_GAS_WAIT_MS, holdMaxMs = UPTO_GAS_HOLD_MAX_MS, maxWaiting = MAX_WAITING } = {}) {
   const running = new Set(); // places admitted whose run has not ended
   const waiting = []; // { place, read, seq, resolve, timer }: verified payments waiting for a place
   let seq = 0;
@@ -242,6 +254,8 @@ export function createUptoGasBudget({ max = () => uptoGasSponsorDailyMax(), now 
   const changed = () => { try { onChange(); } catch { /* a listener never breaks a payment */ } };
   const lower = (p) => (p ? String(p).toLowerCase() : null);
   const netShareOf = (cap) => perNetworkDaily ?? uptoGasNetworkDaily(cap);
+  // Never under the network share this budget runs with: a block holds at least what one of its networks may.
+  const blockHeldOf = (cap) => perBlockHeld ?? Math.max(netShareOf(cap), uptoGasBlockHeld(cap));
 
   function mineCount(pick, t) {
     while (mine.length && mine[0].at <= t - UPTO_GAS_SPONSOR_WINDOW_MS) mine.shift();
@@ -316,6 +330,12 @@ export function createUptoGasBudget({ max = () => uptoGasSponsorDailyMax(), now 
     // The reserve: a network with an approval booked or held today takes no
     // place from the last `kept` of the pool; those wait for new networks.
     if (network > 0 && all >= cap - kept) return { ok: false, reason: UPTO_GAS_USED_TODAY };
+    // One provider block's runs in flight hold at most blockHeldOf(cap) places
+    // at once, however many networks inside it they come from: past that a
+    // payment from the block waits (held places only; booked ones are judged
+    // per network above), so the rest of the pool stays open to other blocks.
+    const blockHeld = withHeld ? (pre ? pre.held.block.get(pl.block) || 0 : heldBy((p) => p.block === pl.block)) : 0;
+    if (withHeld && blockHeld >= blockHeldOf(cap)) return { ok: false, reason: UPTO_GAS_FULL_NOW };
     return { ok: true };
   }
   const tally = (reason) => {
@@ -355,8 +375,8 @@ export function createUptoGasBudget({ max = () => uptoGasSponsorDailyMax(), now 
   // One pass over the running set and this process's bookings in the window.
   function countsNow(t) {
     mineCount(() => false, t); // drops bookings past the window
-    const held = { all: running.size, payer: new Map(), net: new Map() };
-    for (const p of running) { bump(held.payer, p.payer); bump(held.net, p.net); }
+    const held = { all: running.size, payer: new Map(), net: new Map(), block: new Map() };
+    for (const p of running) { bump(held.payer, p.payer); bump(held.net, p.net); bump(held.block, p.block); }
     const mineC = { all: mine.length, payer: new Map(), net: new Map() };
     for (const m of mine) { bump(mineC.payer, m.payer); bump(mineC.net, m.net); }
     return { held, mine: mineC };
@@ -365,12 +385,13 @@ export function createUptoGasBudget({ max = () => uptoGasSponsorDailyMax(), now 
     if (!waiting.length) return;
     const cap = max();
     const t = now();
-    // The places held in flight and booked here, per payer and network,
-    // counted once per handoff (outside the sort and the judgments), and kept
-    // current as this handoff admits waiters.
+    // The places held in flight and booked here, per payer, network and
+    // provider block, counted once per handoff (outside the sort and the
+    // judgments), and kept current as this handoff admits waiters.
     const pre = countsNow(t);
     const heldOf = new Map(pre.held.net);
-    const order = [...waiting].sort((a, b) => (heldOf.get(a.place.net) || 0) - (heldOf.get(b.place.net) || 0) || a.seq - b.seq);
+    const blockOf = new Map(pre.held.block);
+    const order = [...waiting].sort((a, b) => (blockOf.get(a.place.block) || 0) - (blockOf.get(b.place.block) || 0) || (heldOf.get(a.place.net) || 0) - (heldOf.get(b.place.net) || 0) || a.seq - b.seq);
     for (const w of order) {
       const never = cap > 0 ? judge(cap, w.place, w.read, t, false, pre) : { ok: false, reason: UPTO_GAS_SPENT };
       if (!never.ok) settleWaiter(w, never);
@@ -379,13 +400,16 @@ export function createUptoGasBudget({ max = () => uptoGasSponsorDailyMax(), now 
         pre.held.all++;
         bump(pre.held.payer, w.place.payer);
         bump(pre.held.net, w.place.net);
+        bump(pre.held.block, w.place.block);
       }
     }
   }
 
-  /** A request's place: its verified payer (case folded) and the client network it pays from. */
-  function place({ payer = null, net = null } = {}) {
-    return { payer: lower(payer), net: net ? String(net) : null, state: "new", timer: null };
+  /** A request's place: its verified payer (case folded), the client network
+   *  it pays from and that network's provider block (the network itself when none is given). */
+  function place({ payer = null, net = null, block = null } = {}) {
+    const n = net ? String(net) : null;
+    return { payer: lower(payer), net: n, block: block ? String(block) : n, state: "new", timer: null };
   }
 
   /** After a verification: judge the place on approvals booked plus places
@@ -408,7 +432,8 @@ export function createUptoGasBudget({ max = () => uptoGasSponsorDailyMax(), now 
     if (!never.ok) { tally(never.reason); pl.state = "ended"; return never; }
     if (judge(cap, pl, read, t, true).ok) { start(pl); return { ok: true }; }
     const sameNet = waiting.filter((w) => w.place.net === pl.net).length;
-    if (waiting.length >= maxWaiting || sameNet >= netShareOf(cap) * 4) { tally(UPTO_GAS_FULL_NOW); pl.state = "ended"; return { ok: false, reason: UPTO_GAS_FULL_NOW }; }
+    const sameBlock = waiting.filter((w) => w.place.block === pl.block).length;
+    if (waiting.length >= maxWaiting || sameNet >= netShareOf(cap) * 4 || sameBlock >= blockHeldOf(cap) * 4) { tally(UPTO_GAS_FULL_NOW); pl.state = "ended"; return { ok: false, reason: UPTO_GAS_FULL_NOW }; }
     pl.state = "waiting";
     counts.waited++;
     return new Promise((resolve) => {
@@ -496,6 +521,8 @@ export const UPTO_GAS_MESSAGES = Object.freeze({ permitAmount: PERMIT_AMOUNT_MES
 const MESSAGE_OF = Object.freeze({ [UPTO_GAS_SPENT]: SPENT_MESSAGE, [UPTO_GAS_ONE_AT_A_TIME]: ONE_AT_A_TIME_MESSAGE, [UPTO_GAS_USED_TODAY]: USED_TODAY_MESSAGE, [UPTO_GAS_FULL_NOW]: FULL_NOW_MESSAGE, [UPTO_GAS_CHECK_FAILED]: UPTO_GAS_CHECK_REFUSAL.message });
 /** The client network a request pays from, as the per-network places key it (an IPv6 /48, an IPv4 /24), or null. */
 export const clientNetworkOf = (req) => { const ip = req?.ip || req?.socket?.remoteAddress || ""; return ip ? wideNetworkKey(limiterKey(String(ip))) : null; };
+/** The provider block a request pays from (an IPv6 /32, an IPv4 /16), from the same limiter key, or null. */
+export const clientBlockOf = (req) => { const ip = req?.ip || req?.socket?.remoteAddress || ""; return ip ? providerBlockKey(limiterKey(String(ip))) : null; };
 
 /**
  * A refusal, uncharged. The x402 core keeps only the reason code in the 402,
@@ -554,7 +581,7 @@ export function uptoGasPlaceCheck({ budget, responseOnce, remember = null }) {
     const res = req?.res;
     // No request to follow: no place can be booked or given back, so none is admitted.
     if (!req || !res || typeof responseOnce !== "function") return refusal(ctx, UPTO_GAS_CHECK_FAILED, UPTO_GAS_CHECK_REFUSAL.message, remember);
-    const pl = budget.place({ payer: ctx.result.payer || null, net: clientNetworkOf(req) });
+    const pl = budget.place({ payer: ctx.result.payer || null, net: clientNetworkOf(req), block: clientBlockOf(req) });
     try {
       Object.defineProperty(req, "__uptoGasPlace", { value: pl, configurable: true, writable: true });
       Object.defineProperty(req, "__uptoGasBudget", { value: budget, configurable: true, writable: true });

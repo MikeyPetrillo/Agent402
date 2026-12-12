@@ -28,12 +28,16 @@
 //  11. SIGTERM and SIGINT close the open channel before the process ends;
 //  12. a channel a stopped server left whose close the chain does not show:
 //      the next start holds the rest of the deposit against the caps and
-//      releases it only once the chain shows the channel closed.
+//      releases it only once the chain shows the channel closed;
+//  13. a server that stops while another on this computer keeps running: the
+//      running one counts the left remainder, takes the row over at its next
+//      payment, holds the rest and releases it once the chain shows it closed;
+//  14. the daily cap counts what another live server holds in an open channel.
 //
 //   node mcp/test-mpp-session.js   (also run by mcp/test.js)
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { mkdtempSync, rmSync, readFileSync, statSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createServer } from "node:http";
 import { Client } from "@modelcontextprotocol/client";
@@ -411,6 +415,75 @@ try {
         ok(await until(() => !(sessionRows(dir) || []).some((r) => r.channelId === id)), "and its row is removed from the sessions file");
         console.log("sessions: a left channel's remainder stays held until the chain shows it closed ✓");
       } finally { liar.swallowClose = false; await p2.closeSessions().catch(() => {}); }
+    }
+
+    // 13) A server on this computer stops while another keeps running: its
+    //     row is counted against the running server's caps (it names this
+    //     wallet), and the running server's next payment takes it over, holds
+    //     the rest of the deposit, closes the channel and releases the rest
+    //     once the chain shows it closed. In process; the stopped server's
+    //     rows carry a pid no process has.
+    {
+      liar.strip = false; liar.swallowClose = true; liar.captured = null; liar.held = null;
+      const { createPayAny } = await import("./pay-any.js");
+      const { OutsideCaps } = await import("./outside-caps.js");
+      const { createSessionStore, otherServersHeld } = await import("./mpp-session-pay.js");
+      const { lockFile } = await import("./spend-ledger.js");
+      const { ensureConfigDir } = await import("./config-dir.js");
+      const dir = tmp();
+      const cap = usd(PRICE * 4n);
+      const env = { AGENT402_ALLOW_PRIVATE_URLS: "1", AGENT402_TELEMETRY: "off", AGENT402_OUTSIDE_SESSIONS: "prefer", AGENT402_OUTSIDE_AUTO_USD: "5", AGENT402_OUTSIDE_MAX_PER_SELLER_DAY: String(cap), AGENT402_OUTSIDE_MAX_PER_DAY: String(cap), AGENT402_TEMPO_RPC_URL: rpc.url };
+      const account = privateKeyToAccount(generatePrivateKey());
+      const seller = { payTo: PAYEE, host: new URL(LIAR).host };
+      const GONE = 2 ** 31 - 2;
+      const mk = (caps, extra = {}) => createPayAny({ base: SERVICE, fetchImpl: fetch, dir, env, caps, wallets: { evm: true, solana: false }, registerSchemes: async () => {}, generalAllowance: () => 100, sessions: { account: async () => account, rpcUrl: rpc.url }, sessionIdleMs: 3_600_000, sessionCloseRecheckMs: 200, ...extra });
+      // The running server starts first, with nothing left to take over.
+      const caps2 = new OutsideCaps({ file: join(dir, "spend.json"), env, externalHolds: () => otherServersHeld({ dir, payer: account.address }) });
+      const p2 = mk(caps2);
+      await p2._recovered?.();
+      // The other server opens a channel, serves one call and stops.
+      const p1 = mk(new OutsideCaps({ file: join(dir, "spend.json"), env }), { sessionStore: createSessionStore({ dir, pid: GONE, lock: lockFile, ensureDir: ensureConfigDir }) });
+      const a = await p1.payFetch({ url: LIAR, method: "POST", body: BODY });
+      const id = a.session?.channelId;
+      ok(a.status === "paid" && a.session?.opened === true && chain.channel(id).deposit === PRICE * 4n, `the other server opens a channel on a $${cap} deposit with one call served: ${JSON.stringify(a.session)}`);
+      for (const ch of p1._channels.values()) clearTimeout(ch.timer); // it stops: never closes
+      ok((sessionRows(dir) || []).some((r) => r.channelId === id && r.pid === GONE), "its row stays in the sessions file under its pid");
+      ok(Math.abs(caps2.leftFor(seller)) < 1e-9, `the running server's caps count the stopped server's remainder for this wallet (left ${caps2.leftFor(seller)})`);
+      const blind = new OutsideCaps({ file: join(dir, "spend.json"), env, externalHolds: () => otherServersHeld({ dir }) });
+      ok(Math.abs(blind.leftFor(seller) - usd(PRICE * 3n)) < 1e-9, `control: read for no wallet, a stopped server's row is not counted (left ${blind.leftFor(seller)})`);
+      try {
+        const n = opens().length;
+        const r = await p2.payFetch({ url: LIAR, method: "POST", body: BODY });
+        ok(r.status === "refused" && /less than one call/.test(r.message || "") && opens().length === n, `the running server's next payment is refused while the remainder is held, and opens nothing: ${r.message}`);
+        ok((sessionRows(dir) || []).some((row) => row.channelId === id && row.pid === process.pid && row.state === "close-pending"), `the running server took the row over and sent its close, kept pending while the chain shows the channel open: ${JSON.stringify((sessionRows(dir) || []).map((row) => [row.pid, row.state]))}`);
+        ok(Math.abs(caps2.leftFor(seller)) < 1e-9, `the rest stays held, now in the running server (left ${caps2.leftFor(seller)})`);
+        const status = await flushClose();
+        ok(status >= 200 && status < 300 && await until(() => chain.channel(id).deposit === 0n), `the seller's close reaches the chain (${status})`);
+        ok(await until(() => Math.abs(caps2.leftFor(seller) - usd(PRICE * 3n)) < 1e-9), `once the chain shows it closed, the rest is released (left ${caps2.leftFor(seller)})`);
+        ok(await until(() => !(sessionRows(dir) || []).some((row) => row.channelId === id)), "and its row is removed from the sessions file");
+        console.log("sessions: a server that stops while another runs leaves its remainder held there ✓");
+      } finally { liar.swallowClose = false; await p2.closeSessions().catch(() => {}); }
+    }
+
+    // 14) The daily cap (AGENT402_MAX_USD_PER_DAY) is shared through the
+    //     ledger file, so it counts what other servers on this computer hold
+    //     in open channels, a channel to Agent402's own host included. The
+    //     MCP server is spawned; the other server's row names this test's own
+    //     process, which is alive.
+    {
+      const cap = usd(PRICE * 4n);
+      const rowOf = (over) => ({ key: "k-other", pid: process.pid, payer: null, own: true, recipient: PAYEE, escrow: PAYEE, host: "127.0.0.1", url: "http://127.0.0.1/", heldRaw: String(PRICE * 4n), priceRaw: String(PRICE), depositRaw: String(PRICE * 4n), signedRaw: "0", servedRaw: "0", ...over });
+      const withRow = (row) => { const d = tmp(); writeFileSync(join(d, "sessions.json"), JSON.stringify({ version: 1, unit: "base units", channels: row ? [row] : [] }), { mode: 0o600 }); return d; };
+      for (const [label, row, refusedWanted] of [["another live server's own-host channel", rowOf({}), true], ["control: no other server", null, false]]) {
+        const { c } = await connect({ AGENT402_MAX_USD_PER_DAY: String(cap) }, { dir: withRow(row) });
+        try {
+          const n = opens().length;
+          const r = await payFetch(c);
+          if (refusedWanted) ok(r.status === "refused" && /less than one call/.test(r.message || "") && opens().length === n, `${label}: the daily cap counts its $${cap} hold, so no channel opens: ${r.message}`);
+          else ok(r.status === "paid" && r.session?.opened === true, `${label}: the channel opens: ${JSON.stringify(r).slice(0, 300)}`);
+        } finally { await c.close().catch(() => {}); }
+      }
+      console.log("sessions: the daily cap counts what other servers hold ✓");
     }
   } finally { proxy.close(); }
 } finally {

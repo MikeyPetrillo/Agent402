@@ -150,8 +150,9 @@ export class SpendLedger {
       for (const k of [prevMonth, m]) if (Number(doc.months?.[k]) > 0) months[k] = Math.round(Number(doc.months[k]));
       days[d] = (days[d] || 0) + add;
       months[m] = (months[m] || 0) + add;
-      // The outside-seller totals (./outside-caps.js) share this file and are kept as they are.
-      const out = JSON.stringify({ version: 1, unit: "micro-USD", days, months, ...(doc.outside && typeof doc.outside === "object" ? { outside: doc.outside } : {}) }) + "\n";
+      // The outside-seller totals (./outside-caps.js) and the held payments
+      // (./held-payments.js) share this file and are kept as they are.
+      const out = JSON.stringify({ version: 1, unit: "micro-USD", days, months, ...(doc.outside && typeof doc.outside === "object" ? { outside: doc.outside } : {}), ...(Array.isArray(doc.held) ? { held: doc.held } : {}) }) + "\n";
       const tmp = `${target}.${process.pid}.tmp`;
       writeFileSync(tmp, out, { mode: 0o600 });
       if (process.platform !== "win32") { try { chmodSync(tmp, 0o600); } catch { /* umask applied */ } }

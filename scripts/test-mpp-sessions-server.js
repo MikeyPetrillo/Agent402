@@ -20,6 +20,9 @@ import { settlementKindOf } from "../src/gateway-wire.js";
 import { MPP_WIRES } from "../src/revenue-sources.js";
 import { MPP_SESSION_WIRE } from "../src/mpp-sessions.js";
 import { serverSource } from "./lib/server-source.js";
+import { MPP_SESSION_POLLING_SLUGS } from "../src/mpp-session-slugs.js";
+import { REPEAT_USE_SLUGS } from "../src/repeat-use-tools.js";
+import { isUnreadShareSlug } from "../src/tools/crawl-large-price.js";
 
 let passed = 0;
 const failures = [];
@@ -41,10 +44,12 @@ const salesOf = async (rig) => {
 
 const chain = createFakeTempo();
 const rpc = await chain.listen();
-let off = null, on = null;
+let off = null, on = null, narrow = null;
 try {
   off = await bootPaidWires({ label: "mpp-sessions-off", env: { ...RECEIPT_ENV, TEMPO_CURRENCY: "usdc" } });
-  on = await bootPaidWires({ label: "mpp-sessions-on", env: { ...RECEIPT_ENV, TEMPO_CURRENCY: "usdc", TEMPO_RPC_URL: rpc.url, TEMPO_SESSION_OPERATOR_KEY: operatorKey, MPP_SESSION_STORE: "memory", MPP_SESSION_SETTLE_MIN_USD: "0.000001", MPP_SESSION_SWEEP_SECONDS: "15" } });
+  on = await bootPaidWires({ label: "mpp-sessions-on", env: { ...RECEIPT_ENV, TEMPO_CURRENCY: "usdc", TEMPO_RPC_URL: rpc.url, TEMPO_SESSION_OPERATOR_KEY: operatorKey, MPP_SESSION_STORE: "memory", MPP_SESSION_SLUGS: "", MPP_SESSION_SETTLE_MIN_USD: "0.000001", MPP_SESSION_SWEEP_SECONDS: "15" } });
+  // The allowlist set (to a name no route has), so only the named polling list widens it.
+  narrow = await bootPaidWires({ label: "mpp-sessions-narrow", env: { TEMPO_CURRENCY: "usdc", TEMPO_RPC_URL: rpc.url, TEMPO_SESSION_OPERATOR_KEY: generatePrivateKey(), MPP_SESSION_STORE: "memory", MPP_SESSION_SLUGS: "hash-not-a-slug" } });
 
   await test("switch off: no session offer, no rails entry, no status word, no statement", async () => {
     const r = await fetch(`${off.url}/api/hash`, HASH);
@@ -222,12 +227,15 @@ try {
     const pricing = await (await fetch(`${on.url}/api/pricing`)).json();
     const list = pricing.endpoints || pricing.tools || [];
     const pathOf = (slug) => list.find((e) => e.slug === slug);
-    for (const slug of ["memory-set", "route-execute", "attest"]) {
+    // Identity-bound (the memory writer and reader, attest), seller-paying
+    // (route-execute) and model-backed (summarize): each must be served, so a
+    // renamed or retired slug fails here instead of passing unchecked.
+    for (const slug of ["memory-write", "memory-read", "attest", "route-execute", "summarize"]) {
       const e = pathOf(slug);
-      if (!e) continue;
+      assert.ok(e, `${slug} is in the catalog`);
       const [m, path] = String(e.route || `${e.method} ${e.path}`).split(" ");
       const r = await fetch(`${on.url}${path}`, { method: m, ...(m === "POST" ? { headers: { "Content-Type": "application/json" }, body: "{}" } : {}) });
-      if (r.status !== 402) continue;
+      assert.equal(r.status, 402, `${slug} answers 402 unpaid`);
       assert.equal(offersOf(r).some((c) => c.intent === "session"), false, `${slug} offers no session`);
       const { credential } = await buyer.credentialFor(`${on.url}/api/hash`, HASH);
       const paid = await fetch(`${on.url}${path}`, { method: m, headers: { Authorization: credential, "Content-Type": "application/json" }, ...(m === "POST" ? { body: "{}" } : {}) });
@@ -283,6 +291,40 @@ try {
     } finally { await client.close().catch(() => {}); }
   });
 
+  await test("the named polling list: every slug is served and offered a session while MPP_SESSION_SLUGS is set; every other route is as before", async () => {
+    const endpoints = (await (await fetch(`${narrow.url}/api/pricing`)).json()).endpoints;
+    const bySlug = new Map(endpoints.map((e) => [e.slug, e]));
+    const sessionOn = async (rig, slug) => {
+      const e = bySlug.get(slug);
+      assert.ok(e, `${slug} is served`);
+      const r = await fetch(`${rig.url}${e.path}`, { method: e.method });
+      assert.equal(r.status, 402, `${slug} answers 402 unpaid`);
+      return offersOf(r).some((c) => c.intent === "session");
+    };
+    assert.equal(new Set(MPP_SESSION_POLLING_SLUGS).size, MPP_SESSION_POLLING_SLUGS.length, "no slug twice");
+    for (const slug of MPP_SESSION_POLLING_SLUGS) {
+      assert.equal(isUnreadShareSlug(slug), false, `${slug} owes an unread share, so a session call could not repay it`);
+      assert.equal(await sessionOn(narrow, slug), true, `${slug}: listed, so its 402 carries the session offer with the allowlist set`);
+    }
+    // Controls: an eligible route on neither list takes no session while the
+    // allowlist is set, and takes one when it is unset, as before.
+    assert.equal(await sessionOn(narrow, "hash"), false);
+    assert.equal(await sessionOn(on, "hash"), true);
+    // The unread-share tools stay off the list, so the allowlist leaves them out.
+    for (const slug of ["onchain-sql", "funding-screener"]) {
+      assert.equal(await sessionOn(narrow, slug), false, `${slug} is not offered a session through the list`);
+      assert.equal(await sessionOn(on, slug), true, `${slug} still passes the predicate with the allowlist unset`);
+    }
+    // Ineligible routes stay without the offer whatever the list says.
+    assert.equal(await sessionOn(narrow, "memory-read"), false);
+    // Every repeat-use tool that takes a session with the allowlist unset,
+    // and owes no unread share, is on the list.
+    for (const slug of REPEAT_USE_SLUGS) {
+      if (!bySlug.has(slug) || isUnreadShareSlug(slug)) continue;
+      if (await sessionOn(on, slug)) assert.ok(MPP_SESSION_POLLING_SLUGS.includes(slug), `${slug} is a repeat-use tool that takes sessions: list it`);
+    }
+  });
+
   await test("the statement and the sweep: spend settles to the payTo and the totals agree", async () => {
     const st = await (await fetch(`${on.url}/api/mpp/session/${channelId}`)).json();
     assert.equal(st.status, "open");
@@ -308,6 +350,7 @@ try {
 } finally {
   await on?.stop();
   await off?.stop();
+  await narrow?.stop();
   await rpc.close();
 }
 console.log(`\n${passed} passed, ${failures.length} failed${failures.length ? `: ${failures.join("; ")}` : ""}`);

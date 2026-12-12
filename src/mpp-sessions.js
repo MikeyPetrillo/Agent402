@@ -99,6 +99,7 @@ import { mppChallengesSuppressed } from "./mpp-fallback.js";
 import { clientGoneBeforeFirstByte } from "./hangup-settlement.js";
 import { NOT_CHARGED } from "./not-charged.js";
 import { responseOnce } from "./response-events.js";
+import { isMppSessionPollingSlug } from "./mpp-session-slugs.js";
 
 export const MPP_SESSION_WIRE = "mpp-session";
 /** The guide page for buyers (src/guides.js), served while sessions are configured. */
@@ -375,12 +376,13 @@ export function mppSessionOfferPublic() {
 // The offer: a tempo/session challenge per currency.
 // ---------------------------------------------------------------------------
 /** Whether a route takes session payments: priced, marked eligible by the
- *  caller, under the per-channel cap, and on the allowlist when one is set. */
+ *  caller, under the per-channel cap, and, when MPP_SESSION_SLUGS is set, on
+ *  that list or on the named polling list (src/mpp-session-slugs.js). */
 export function mppSessionOfferedFor(item, cfg = mppSessionConfig()) {
   if (!item || item.sessionEligible !== true) return false;
   const price = Number(item.priceUsd);
   if (!(price > 0) || price > cfg.channelMaxUsd) return false;
-  if (cfg.slugs.length && !cfg.slugs.includes(item.slug)) return false;
+  if (cfg.slugs.length && !cfg.slugs.includes(item.slug) && !isMppSessionPollingSlug(item.slug)) return false;
   return true;
 }
 

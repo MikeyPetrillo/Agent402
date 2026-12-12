@@ -20,6 +20,7 @@
 // Calls with no settle context (verify, health) are untouched.
 import { Address, Networks, rpc, scValToNative, Transaction, xdr } from "@stellar/stellar-sdk";
 import { TimeoutError, withTimeout } from "./timeout.js";
+import { base64BytesOf } from "./base64-bytes.js";
 
 export const PRE_SUBMIT_METHODS = ["simulateTransaction", "getLatestLedger", "getAccount", "getLedgerEntries", "sendTransaction"];
 
@@ -106,9 +107,12 @@ export function payerOfPayload(paymentPayload, paymentRequirements) {
     const passphrase = PASSPHRASES[paymentRequirements?.network];
     const xdrB64 = paymentPayload?.payload?.transaction;
     if (!passphrase || typeof xdrB64 !== "string") return null;
-    // Node's base64 reader, as stellar-sdk 16 decoded the string (17 refuses
-    // a character outside the alphabet).
-    const ops = new Transaction(xdr.TransactionEnvelope.fromXdr(Buffer.from(xdrB64, "base64")), passphrase).operations;
+    // The one reader of an encoded transaction (base64BytesOf, the server's
+    // replay-key reading), so every spelling of one envelope names one payer
+    // (stellar-sdk 17's own reader refuses a character outside the alphabet).
+    const bytes = base64BytesOf(xdrB64);
+    if (!bytes) return null;
+    const ops = new Transaction(xdr.TransactionEnvelope.fromXdr(bytes), passphrase).operations;
     if (ops.length !== 1 || ops[0].type !== "invokeHostFunction") return null;
     const fn = ops[0].func;
     if (fn?.type !== "hostFunctionTypeInvokeContract") return null;

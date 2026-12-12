@@ -4,7 +4,7 @@
 // file the server imports, or the image builds and then fails to start.
 // Also checks the npm package's "files" list the same way.
 import { fileURLToPath } from "node:url";
-import { readFileSync } from "node:fs";
+import { readFileSync, existsSync } from "node:fs";
 import { join, dirname, normalize } from "node:path";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -12,15 +12,30 @@ let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.log(`FAIL - ${m}`); } };
 
 // Local imports of mcp/index.js, followed transitively.
+// Every import form counts: `import x from`, `export ... from`, a bare
+// side-effect `import "./x.js"`, a dynamic `import("./x.js")` and `require`,
+// with `./` or `../` paths. A local import outside mcp/ or to a file that does
+// not exist fails here, since neither image nor the package could carry it.
+const LOCAL_IMPORT = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)["'](\.\.?\/[^"']+)["']/g;
+const localImportsOf = (src) => [...src.matchAll(LOCAL_IMPORT)].map((m) => m[1]);
 const need = new Set();
+const unresolved = [];
 const visit = (rel) => {
   if (need.has(rel)) return;
+  if (rel.startsWith("..") || !existsSync(join(ROOT, "mcp", rel))) { unresolved.push(rel); return; }
   need.add(rel);
   const src = readFileSync(join(ROOT, "mcp", rel), "utf8");
-  for (const m of src.matchAll(/(?:from\s+|import\(\s*)["'](\.\/[^"']+)["']/g)) visit(normalize(join(dirname(rel), m[1])));
+  for (const spec of localImportsOf(src)) visit(normalize(join(dirname(rel), spec)));
 };
 visit("index.js");
 ok(need.size >= 1, `index.js and its local imports: ${[...need].join(", ")}`);
+ok(unresolved.length === 0, `every local import resolves to a file inside mcp/${unresolved.length ? ` (not: ${unresolved.join(", ")})` : ""}`);
+// The scanner itself reads each import form (so a new form cannot slip past).
+{
+  const forms = `import a from "./a.js";\nimport "./b.js";\nexport { c } from './c.js';\nconst d = await import("./d.js");\nconst e = require("../e.js");\nimport {\n  f,\n} from "./f.js";`;
+  const got = localImportsOf(forms).join(",");
+  ok(got === "./a.js,./b.js,./c.js,./d.js,../e.js,./f.js", `the import scan reads every import form (${got})`);
+}
 
 for (const df of ["Dockerfile.mcp", "mcp/Dockerfile"]) {
   const text = readFileSync(join(ROOT, df), "utf8");
@@ -49,14 +64,13 @@ for (const df of ["Dockerfile.mcp", "mcp/Dockerfile"]) {
 ok(bases[0] && bases[0] === bases[1], `both images use the same pinned base (${bases.join(" vs ")})`);
 
 const files = JSON.parse(readFileSync(join(ROOT, "mcp", "package.json"), "utf8")).files || [];
-const notShipped = [...need].filter((f) => !files.includes(f));
+const notShipped = [...need].filter((f) => !files.some((e) => e === f || (e.endsWith("/") ? f.startsWith(e) : f.startsWith(`${e}/`))));
 ok(notShipped.length === 0, `mcp/package.json "files" ships every imported file${notShipped.length ? ` (missing: ${notShipped.join(", ")})` : ""}`);
 
 // Every image says what license it is under (the package's own) and carries
 // the license text; each file it copies for that exists in the build context
 // and is not excluded from it.
 {
-  const { existsSync } = await import("node:fs");
   const ignored = readFileSync(join(ROOT, ".dockerignore"), "utf8").split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
   const IMAGES = [
     ["Dockerfile", "package.json", ["LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.txt"]],
