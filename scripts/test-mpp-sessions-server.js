@@ -227,12 +227,15 @@ try {
     const pricing = await (await fetch(`${on.url}/api/pricing`)).json();
     const list = pricing.endpoints || pricing.tools || [];
     const pathOf = (slug) => list.find((e) => e.slug === slug);
-    for (const slug of ["memory-set", "route-execute", "attest"]) {
+    // Identity-bound (the memory writer and reader, attest), seller-paying
+    // (route-execute) and model-backed (summarize): each must be served, so a
+    // renamed or retired slug fails here instead of passing unchecked.
+    for (const slug of ["memory-write", "memory-read", "attest", "route-execute", "summarize"]) {
       const e = pathOf(slug);
-      if (!e) continue;
+      assert.ok(e, `${slug} is in the catalog`);
       const [m, path] = String(e.route || `${e.method} ${e.path}`).split(" ");
       const r = await fetch(`${on.url}${path}`, { method: m, ...(m === "POST" ? { headers: { "Content-Type": "application/json" }, body: "{}" } : {}) });
-      if (r.status !== 402) continue;
+      assert.equal(r.status, 402, `${slug} answers 402 unpaid`);
       assert.equal(offersOf(r).some((c) => c.intent === "session"), false, `${slug} offers no session`);
       const { credential } = await buyer.credentialFor(`${on.url}/api/hash`, HASH);
       const paid = await fetch(`${on.url}${path}`, { method: m, headers: { Authorization: credential, "Content-Type": "application/json" }, ...(m === "POST" ? { body: "{}" } : {}) });
