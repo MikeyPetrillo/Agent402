@@ -39,8 +39,8 @@
   },
   "dependencies": {
     "@stellar/stellar-sdk": "17.5.0",
-    "@x402/core": "2.32.0",
-    "@x402/stellar": "2.32.0",
+    "@x402/core": "2.34.0",
+    "@x402/stellar": "2.34.0",
     "express": "^5.0.0"
   },
   "keywords": [

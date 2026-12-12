@@ -542,8 +542,8 @@ Packages: 97. Licenses: MIT 87, Apache-2.0 4, ISC 4, BSD-3-Clause 2.
   @stellar/js-xdr@5.0.0  Apache-2.0
   @stellar/stellar-sdk@17.5.0  Apache-2.0
   @types/json-schema@7.0.15  MIT
-  @x402/core@2.32.0  Apache-2.0
-  @x402/stellar@2.32.0  Apache-2.0
+  @x402/core@2.34.0  Apache-2.0
+  @x402/stellar@2.34.0  Apache-2.0
   accepts@2.0.0  MIT
   agent-base@6.0.2  MIT
   asynckit@0.4.0  MIT
