@@ -35,7 +35,8 @@ import { CRAWLER_UA } from "./user-agents.js";
 import { sellerLoad, landingGate, RequestHeld, SLOW_READ_INTERVAL_MS, runAsRegistrant } from "./seller-load.js";
 import { isSlowOrigin } from "./crawl-cadence.js";
 import { validateOriginInput, isMppChallenge, mppDualStackOrigins, listingFieldsFinding, servedSellerName, cleanListingText, untrustedMarker, LISTING_NAME_MAX, memoServeScreen } from "./x402-index.js";
-import { wordsDirect, neutralPath, screenSellerNameForServe, screenSellerTemplateForServe, sellerProvided, servableFieldName, verifiedOriginOf, LISTING_URL_MAX, LISTING_DESCRIPTION_MAX } from "./listing-text.js";
+import { wordsDirect, neutralPath, screenSellerNameForServe, screenSellerTemplateForServe, sellerProvided, servableFieldName, verifiedOriginOf, LISTING_URL_MAX, LISTING_DESCRIPTION_MAX, DESCRIPTION_DROPPED_FIELD, DESCRIPTION_ALL_DROPPED_NOTE } from "./listing-text.js";
+import { descriptiveSentences } from "./listing-screen.js";
 import { registerMemoryStore } from "./memory-stores.js";
 import { nameWords, NAME_MAX_WORDS } from "./request-contract.js";
 import { evmAddressOk, solanaAddressOk } from "./payee-address.js";
@@ -978,6 +979,14 @@ const endpointForServe = (e, description, label, path) => {
   if ("inputExample" in e) out.inputExample = label ? mppRecordForServe(e.inputExample, label) : null;
   return out;
 };
+// An endpoint in the envelope with its description cut to its descriptive
+// sentences, the count of the rest and, when none is left, the fixed note.
+const describedEndpoint = (out) => {
+  if (!out || typeof out.description !== "string") return out;
+  const d = descriptiveSentences(out.description);
+  if (!d.dropped) return out;
+  return { ...out, description: d.text || null, [DESCRIPTION_DROPPED_FIELD]: d.dropped, ...(d.text ? {} : { descriptionNote: DESCRIPTION_ALL_DROPPED_NOTE }) };
+};
 /** A docs or provider record in the envelope: its allowlisted fields only,
  *  each an address carried whole or a label like the seller's name, at most
  *  MPP_LABEL_FIELDS_MAX of them. */
@@ -1036,9 +1045,15 @@ function screenMppSellerText(s, endpoints, tags, categories) {
   // the envelope; its description only in the envelope.
   out.endpoints = endpoints.map((e) => endpointForServe(e, () => null, null, finding ? () => null : mppVisiblePath));
   if (!finding) {
+    // The seller's description and each endpoint's are served as their
+    // descriptive sentences only (descriptiveSentences, src/listing-screen.js),
+    // as an x402 row's is, with a count of the rest and a note when none is
+    // left; search and routing read the snapshot's whole text.
+    const described = descriptiveSentences(descOf(s.description));
     Object.assign(provided, {
-      description: descOf(s.description), tags: text(tags).map((x) => cleanListingText(x, LISTING_NAME_MAX)), categories: text(categories).map((x) => cleanListingText(x, LISTING_NAME_MAX)),
-      endpoints: endpoints.map((e) => endpointForServe(e, descOf, own, ownPath)).filter(Boolean),
+      description: described.text || null, [DESCRIPTION_DROPPED_FIELD]: described.dropped || null,
+      tags: text(tags).map((x) => cleanListingText(x, LISTING_NAME_MAX)), categories: text(categories).map((x) => cleanListingText(x, LISTING_NAME_MAX)),
+      endpoints: endpoints.map((e) => describedEndpoint(endpointForServe(e, descOf, own, ownPath))).filter(Boolean),
     });
     const env = sellerProvided(provided);
     return env ? { ...out, sellerProvided: env } : out;
