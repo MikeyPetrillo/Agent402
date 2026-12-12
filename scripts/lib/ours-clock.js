@@ -14,7 +14,7 @@
 // job timed on this clock, so a runner several times slower gets a bound
 // several times wider while a hold that is a multiple of the work still fails.
 import { readFileSync } from "node:fs";
-import { PerformanceObserver } from "node:perf_hooks";
+import { PerformanceObserver, constants } from "node:perf_hooks";
 
 export const threadCpuMs = () => { const u = process.threadCpuUsage(); return (u.user + u.system) / 1000; };
 const SCHEDSTAT = (() => { const p = `/proc/self/task/${process.pid}/schedstat`; try { return /^\d+ \d+ \d+/.test(readFileSync(p, "utf8")) ? p : null; } catch { return null; } })();
@@ -82,7 +82,9 @@ export function timeOurs(fn) {
 // else the host does to memory, not on the turn's own work (sixteen spinning
 // processes beside this one read a 576 ms pause on a turn whose own work was
 // a few tens of ms). A pause's wall length is subtracted, never more than the
-// gap's reading; the pauses themselves are the caller's to report.
+// gap's reading; the pauses themselves are the caller's to report. `long`
+// lists each gap of 5 ms or more as [start, end, reading], for a reading less
+// the sampled collector (`worstLessSampled`, below).
 export function gapMeter(everyMs = 2, { lessCollector = false } = {}) {
   let worst = 0, worstWall = 0, last = performance.now(), lastOurs = oursMs();
   const long = []; // [start, end, reading] of each gap of LONG_GAP_MS or more
@@ -111,9 +113,117 @@ export function gapMeter(everyMs = 2, { lessCollector = false } = {}) {
         const own = Math.max(0, reading - inGap);
         if (own > worstLessCollector) { worstLessCollector = own; collectorInWorst = inGap; }
       }
-      return { worst, worstWall, worstLessCollector, collectorInWorst };
+      return { worst, worstWall, worstLessCollector, collectorInWorst, long };
     },
   };
+}
+
+// The collector's share of a turn, sampled. The gc entries above report the
+// collector's pauses, but not the marking steps a full collection runs on
+// this thread while it marks: those land inside whichever turn allocates, a
+// few milliseconds each, and no entry names them (a 187 ms gap of a warm
+// start read 35 ms of reported pauses and 94% collector samples). Excusing a
+// whole turn because a collection was marking somewhere in it would excuse a
+// real hold that happened to land there too, so the share is measured
+// instead: a CPU sampling profiler (node:inspector) runs while the caller
+// measures, and a turn's collector time is its reading times the share of
+// the samples inside it whose frame is "(garbage collector)". A busy loop of
+// our own samples as our code, whatever the heap is doing, so a hold inside
+// a marking window still reads as ours. The share, not each sample's own
+// interval, because the sampler's ticks drift from the asked interval with
+// the host's load (1.5 ms apart on a laptop asked for 1 ms), and a tick that
+// came late says nothing more about the time before it. A turn with fewer
+// samples than one per MIN_SAMPLE_SPACING intervals of its reading (the
+// sampler starved) reads no collector time at all: the stricter reading,
+// never a guess that could excuse a hold. The profile's clock is the one
+// process.hrtime reads (both monotonic), mapped to performance.now() by
+// their fixed offset.
+//
+// start() and stop() may be called around each measured phase; the samples
+// accumulate. The gc entries are kept too, so a caller can still report the
+// marking windows (from an incremental entry to the full pause that ends it)
+// for diagnosis; they excuse nothing.
+const MIN_SAMPLE_SPACING = 4;
+export function collectorMeter({ intervalUs = 1000 } = {}) {
+  const intervalMs = intervalUs / 1000;
+  const at = []; // each sample's time on performance.now(), ascending
+  const gc = []; // 1 where that sample's frame is the collector
+  const entries = []; // { at, ms, kind } of each gc entry while started
+  let session = null, observer = null, running = false, collectorSamples = 0;
+  const hrOrigin = () => Number(process.hrtime.bigint()) / 1e6 - performance.now();
+  const firstAtOrAfter = (t) => { let lo = 0, hi = at.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (at[mid] < t) lo = mid + 1; else hi = mid; } return lo; };
+  return {
+    intervalUs,
+    async start() {
+      if (running) return;
+      if (!session) {
+        const { Session } = await import("node:inspector/promises");
+        session = new Session();
+        session.connect();
+        await session.post("Profiler.enable");
+        await session.post("Profiler.setSamplingInterval", { interval: intervalUs });
+      }
+      observer = new PerformanceObserver((list) => { for (const e of list.getEntries()) entries.push({ at: e.startTime, ms: e.duration, kind: e.detail?.kind }); });
+      observer.observe({ entryTypes: ["gc"] });
+      await session.post("Profiler.start");
+      running = true;
+    },
+    async stop() {
+      if (!running) return;
+      running = false;
+      const { profile } = await session.post("Profiler.stop");
+      for (const e of observer.takeRecords()) entries.push({ at: e.startTime, ms: e.duration, kind: e.detail?.kind });
+      observer.disconnect();
+      const offset = hrOrigin();
+      const gcIds = new Set(profile.nodes.filter((nd) => nd.callFrame.functionName === "(garbage collector)").map((nd) => nd.id));
+      let ts = profile.startTime;
+      for (let i = 0; i < profile.samples.length; i++) {
+        ts += profile.timeDeltas[i];
+        const isGc = gcIds.has(profile.samples[i]) ? 1 : 0;
+        at.push(ts / 1000 - offset); gc.push(isGc); collectorSamples += isGc;
+      }
+    },
+    async close() { await this.stop(); session?.disconnect(); session = null; },
+    /** The collector's sampled share of a turn [from, to] (performance.now())
+     *  whose reading is `reading` ms: { ms, samples, collectorSamples }. */
+    share(from, to, reading = to - from) {
+      const i0 = firstAtOrAfter(from), i1 = firstAtOrAfter(to + 1e-9);
+      let c = 0;
+      for (let i = i0; i < i1; i++) c += gc[i];
+      const n = i1 - i0;
+      const enough = n >= reading / (MIN_SAMPLE_SPACING * intervalMs);
+      return { ms: n && enough ? (reading * c) / n : 0, samples: n, collectorSamples: c, starved: !enough };
+    },
+    /** Full collections' marking windows, [from, to], for the log only. */
+    markingWindows() {
+      const out = [];
+      let open = null;
+      for (const g of [...entries].sort((x, y) => x.at - y.at)) {
+        if (g.kind === constants.NODE_PERFORMANCE_GC_INCREMENTAL) { if (open === null) open = g.at; }
+        else if (g.kind === constants.NODE_PERFORMANCE_GC_MAJOR) { out.push([open ?? g.at, g.at + g.ms]); open = null; }
+      }
+      if (open !== null) out.push([open, Infinity]);
+      return out;
+    },
+    stats: () => ({ samples: at.length, collectorSamples }),
+  };
+}
+
+// Each long gap of a gapMeter (its `long` list) read less the collector's
+// sampled share of it: the worst such reading, with the gap's own figures,
+// and every gap that fell in a marking window, for the log.
+export function worstLessSampled(long, meter) {
+  const windows = meter.markingWindows();
+  let worst = { own: 0, reading: 0, collector: 0, samples: 0, marking: false };
+  const inMarking = [];
+  for (const [a, b, reading] of long) {
+    const s = meter.share(a, b, reading);
+    const marking = windows.some(([p, q]) => b >= p && a <= q);
+    const g = { own: reading - s.ms, reading, collector: s.ms, samples: s.samples, starved: s.starved, marking, from: a };
+    if (marking) inMarking.push(g);
+    if (g.own > worst.own) worst = g;
+  }
+  return { worst, inMarking, windows };
 }
 
 // The least of `attempts` ours-clock timings of a synchronous fn(): what the
