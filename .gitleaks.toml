@@ -63,7 +63,7 @@ regexes = [
   # scripts/test-onramp-session.js: fake Onramp session tokens the stub
   # upstream returns (no Onramp key exists in the repo or CI). Exact values.
   '''ZWJjMTIzNDU2Nzg5''',
-  '''tok123456789''',
+  '''^tok123456789$''',
   '''^ebc123456789$''',
   # src/cashcat-quote.js: CASHCAT_TOKEN_CODE_HASH, the keccak-256 hash of the
   # CASHCAT token's public runtime bytecode on Robinhood Chain (anyone can
@@ -138,8 +138,11 @@ regexes = [
   # convention; a fake with no live counterpart, kept only so the full-history
   # scan stays clean.
   '''alch_TESTKEY_0123456789abcdef''',
-  # Placeholder KDF-output example in the crypto-hash tool docs.
-  '''a1b2c3d4e5f6''',
+  # Placeholder KDF-output example in the crypto-hash tool docs (history, as
+  # captured with its ellipsis), and the fake hex fixture in the buyer-location
+  # and sales-tax tests. Exact values.
+  '''^a1b2c3d4e5f6$''',
+  '''^a1b2c3d4e5f6\.\.\.$''',
   # test-backup.js's first encryption test key (2026-08-28, commit 4d456753): the
   # ascending hex pattern repeated four times, a fixture with no live
   # counterpart; the test now builds its key at runtime. Kept only so the
