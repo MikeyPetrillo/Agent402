@@ -296,6 +296,45 @@ try {
     ok(r.status === 404 && up.reads.length === 0, `off: 404 and no read (${r.status})`);
   }
 
+  // 11b) The relay's share of the keyed ceiling: a unit per upstream read (a
+  // cache hit takes none); past the share no read is made and the call gets a
+  // JSON-RPC error (HTTP 200) the package falls back from. The counts say so.
+  {
+    const { HARD_CAP_SHARES, hardCapShareStatus } = await import("../src/upstream-hard-caps.js");
+    ok(HARD_CAP_SHARES.some((sh) => sh.name === "solana-rpc-relay" && sh.of === "alchemy" && sh.env === "SOLANA_RPC_RELAY_KEYED_DAILY_MAX" && sh.fraction > 0 && sh.fraction <= 0.05), "the relay has its own small share of the keyed ceiling");
+    const used0 = hardCapShareStatus()["solana-rpc-relay"].usedToday;
+    process.env.SOLANA_RPC_RELAY_KEYED_DAILY_MAX = String(used0 + 1);
+    try {
+      clock += MINT_TTL_MS + 1;
+      up.reads = []; up.status = 200;
+      const sh = mount({ capName: "alchemy" });
+      const shSrv = await listen(sh.app);
+      const sb = `http://127.0.0.1:${shSrv.address().port}`;
+      const a1 = await post(sb, { jsonrpc: "2.0", id: 1, method: "getLatestBlockhash" });
+      const a2 = await post(sb, { jsonrpc: "2.0", id: 2, method: "getLatestBlockhash" });
+      ok(a1.json?.result?.value?.blockhash && a2.json?.result?.value?.blockhash && up.reads.length === 1 && sh.relay.counts.cached === 1, `inside the share: one read, the second call cached (reads ${up.reads.length}, cached ${sh.relay.counts.cached})`);
+      clock += BLOCKHASH_TTL_MS + 1;
+      const a3 = await post(sb, { jsonrpc: "2.0", id: 3, method: "getLatestBlockhash" });
+      ok(a3.status === 200 && a3.json?.error?.code === -32603 && /budget/.test(a3.json.error.message) && up.reads.length === 1, `past the share: no read, a JSON-RPC error with HTTP 200 (${a3.status}, ${a3.json?.error?.message})`);
+      const st = sh.relay.status();
+      ok(st.counts.served === 2 && st.counts.cached === 1 && st.counts.upstreamReads === 1 && st.counts.refusedByShare === 1 && st.counts.upstreamFailures === 0 && st.share?.refusedToday >= 1, `status counts: ${JSON.stringify(st.counts)}`);
+      // Control: the same relay with the share unset (default budget) reads again.
+      delete process.env.SOLANA_RPC_RELAY_KEYED_DAILY_MAX;
+      clock += FAILURE_TTL_MS + 1;
+      const a4 = await post(sb, { jsonrpc: "2.0", id: 4, method: "getLatestBlockhash" });
+      ok(a4.json?.result?.value?.blockhash && up.reads.length === 2, "control: with room in the share the next call reads and is served");
+      // A read that never left this process gives its unit back.
+      const before = hardCapShareStatus()["solana-rpc-relay"].usedToday;
+      const gone = mount({ capName: "alchemy", fetchImpl: async () => { throw Object.assign(new Error("refused"), { code: "ECONNREFUSED" }); } });
+      const goneSrv = await listen(gone.app);
+      await post(`http://127.0.0.1:${goneSrv.address().port}`, { jsonrpc: "2.0", id: 1, method: "getLatestBlockhash" });
+      await close(goneSrv);
+      ok(hardCapShareStatus()["solana-rpc-relay"].usedToday === before, "a read that never left gives its share unit back");
+      await close(shSrv);
+    } finally { delete process.env.SOLANA_RPC_RELAY_KEYED_DAILY_MAX; }
+    ok(BLOCKHASH_TTL_MS === 10_000, `the blockhash is cached 10 s (${BLOCKHASH_TTL_MS})`);
+  }
+
   // 12) Per-address limit like the other free routes (the real limiter).
   {
     const limiter = createLimiter("solana-rpc-relay-test", { perMin: 5, perHour: 50 });

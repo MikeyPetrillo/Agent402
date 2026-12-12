@@ -4134,6 +4134,13 @@ const solanaRelay = createSolanaRelay({
   limit: (req) => solanaRelayLimiter.check(clientIp(req)),
 });
 app.post(SOLANA_RPC_RELAY_PATH, solanaRelay.handler);
+// The relay's counts (served, cached, upstream reads, refused by its share,
+// failures) and its share of the keyed ceiling's day: operator only, counts only.
+app.get("/__operator/solana-relay.json", (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  res.set("Cache-Control", "private, no-store");
+  res.json(solanaRelay.status());
+});
 app.post("/api/alerts", express.json({ limit: "4kb" }), async (req, res) => {
   if (limitedWithRetryAfter(res, alertsSignupLimiter.check(clientIp(req)))) return res.status(429).json({ error: "Too many signups from this address. Try again in a few minutes." });
   const b = req.body || {};

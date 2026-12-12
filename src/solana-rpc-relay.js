@@ -11,7 +11,9 @@
 // The destination token account is derived, never read. So this relay answers
 // those two and nothing else:
 //   - getLatestBlockhash: params ignored; one shared answer, cached
-//     BLOCKHASH_TTL_MS and single-flight, so a burst makes one upstream read;
+//     BLOCKHASH_TTL_MS (10 s: a blockhash stays valid about 60 s, and the
+//     package reads again when a payment is refused as expired) and
+//     single-flight, so a burst makes one upstream read;
 //     a failed read is remembered FAILURE_TTL_MS, so a burst while the
 //     upstream fails makes one read too.
 //   - getAccountInfo: only for a mint on the fixed list (the assets our own
@@ -26,7 +28,13 @@
 // The upstream is the server's keyed Solana RPC (`alchemySolanaRpc`,
 // src/rpc-terms.js); its reads go through the global fetch, so the egress
 // meter counts them against the same daily ceiling (`alchemy`,
-// src/upstream-hard-caps.js) and refuses them past it. The upstream address
+// src/upstream-hard-caps.js) and refuses them past it. The relay also holds a
+// share of that ceiling of its own (`solana-rpc-relay` in HARD_CAP_SHARES,
+// SOLANA_RPC_RELAY_KEYED_DAILY_MAX, default a twentieth of it): a unit is
+// taken before each upstream read and given back when the read never left
+// this process; past the share no read is made and the call is answered a
+// JSON-RPC error (HTTP 200) the package falls back from to its other RPC, so a
+// free route never spends the ceiling paid tools need. The upstream address
 // is never logged or returned: an upstream failure is answered with a fixed
 // message. Free, no payment; counted per client address on its own limiter.
 // Memory is bounded: one blockhash entry and one entry per listed mint.
@@ -37,11 +45,13 @@
 
 import { alchemySolanaRpc } from "./rpc-terms.js";
 import { egressCaller } from "./upstream-call-days.js";
+import { hardCapNameForHost, takeHardCapShare, releaseHardCapShare, neverReachedUpstream, hardCapShareStatus } from "./upstream-hard-caps.js";
 
 export const SOLANA_RPC_RELAY_PATH = "/api/solana-relay";
 export const RELAY_BODY_MAX_BYTES = 2048;
 export const RELAY_BATCH_MAX = 2;
-export const BLOCKHASH_TTL_MS = 2_000;
+export const BLOCKHASH_TTL_MS = 10_000;
+export const RELAY_SHARE = "solana-rpc-relay";
 export const MINT_TTL_MS = 6 * 60 * 60 * 1000;
 export const UPSTREAM_TIMEOUT_MS = 5_000;
 // A failed upstream read is remembered this long: a burst while the upstream
@@ -66,23 +76,26 @@ export async function solanaAcceptMints(caip2) {
   return asset ? [String(asset)] : [];
 }
 
+const SHARE_SPENT_TEXT = "the relay's daily read budget is spent; use another RPC";
 const rpcError = (id, code, message) => ({ jsonrpc: "2.0", id, error: { code, message } });
 const validId = (id) => id === null || typeof id === "string" || (typeof id === "number" && Number.isFinite(id));
 
-/** One cached, single-flight read; a failure is remembered FAILURE_TTL_MS. */
-function cachedRead(ttlMs, read, now) {
-  let value = null, at = 0, inflight = null, failedAt = null;
+/** One cached, single-flight read; a failure is remembered FAILURE_TTL_MS.
+ *  `onShared()` is called for an answer that made no read of its own (the
+ *  cached value, or a read already in flight). */
+function cachedRead(ttlMs, read, now, onShared = () => {}) {
+  let value = null, at = 0, inflight = null, failedAt = null, failure = null;
   return () => {
-    if (value && now() - at < ttlMs) return Promise.resolve(value);
-    if (inflight) return inflight;
-    if (failedAt !== null && now() - failedAt < FAILURE_TTL_MS) return Promise.reject(new Error("upstream"));
+    if (value && now() - at < ttlMs) { onShared(); return Promise.resolve(value); }
+    if (inflight) { onShared(); return inflight; }
+    if (failedAt !== null && now() - failedAt < FAILURE_TTL_MS) return Promise.reject(failure || new Error("upstream"));
     inflight = (async () => {
       try {
         const v = await read();
         value = v; at = now(); failedAt = null;
         return v;
       } catch (e) {
-        failedAt = now();
+        failedAt = now(); failure = e;
         throw e;
       } finally { inflight = null; }
     })();
@@ -93,13 +106,25 @@ function cachedRead(ttlMs, read, now) {
 /**
  * The relay. `upstreamUrl`: the keyed RPC (null = off). `mints`: the fixed
  * list. `limit(req)`: the limiter's verdict. `fetchImpl`: for tests.
- * Returns { handler, counts }.
+ * `capName`: the capped upstream the reads count against (default: the one
+ * the upstream's host belongs to; tests name it for a stub host).
+ * Returns { handler, counts, status }.
  */
-export function createSolanaRelay({ upstreamUrl, mints = [], limit = () => ({ limited: false }), fetchImpl = (...a) => globalThis.fetch(...a), now = Date.now } = {}) {
+export function createSolanaRelay({ upstreamUrl, mints = [], limit = () => ({ limited: false }), fetchImpl = (...a) => globalThis.fetch(...a), now = Date.now, capName } = {}) {
   const listed = new Set((mints || []).map(String));
-  const counts = { served: 0, refused: 0, upstreamReads: 0, upstreamFailures: 0 };
+  // served: calls answered a result; cached: of those, answered with no read
+  // of their own; upstreamReads: reads sent; refusedByShare: reads not made
+  // because the day's share was spent; upstreamFailures: reads that failed.
+  const counts = { served: 0, cached: 0, refused: 0, upstreamReads: 0, refusedByShare: 0, upstreamFailures: 0 };
+  let cap = capName;
+  if (cap === undefined) { try { cap = upstreamUrl ? hardCapNameForHost(new URL(upstreamUrl).host) : null; } catch { cap = null; } }
 
   async function upstream(method, params) {
+    const takenAt = Date.now();
+    if (!takeHardCapShare(RELAY_SHARE, cap, takenAt)) {
+      counts.refusedByShare++;
+      throw Object.assign(new Error("share"), { shareSpent: true });
+    }
     counts.upstreamReads++;
     let res;
     try {
@@ -109,8 +134,9 @@ export function createSolanaRelay({ upstreamUrl, mints = [], limit = () => ({ li
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
         signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
       }));
-    } catch {
+    } catch (e) {
       counts.upstreamFailures++;
+      if (neverReachedUpstream(e) || e?.hardCap) releaseHardCapShare(RELAY_SHARE, cap, takenAt);
       throw new Error("upstream");
     }
     let j = null;
@@ -123,14 +149,14 @@ export function createSolanaRelay({ upstreamUrl, mints = [], limit = () => ({ li
     const r = await upstream("getLatestBlockhash", [{ commitment: "confirmed" }]);
     if (!r?.value?.blockhash) throw new Error("upstream");
     return r;
-  }, now);
+  }, now, () => { counts.cached++; });
   const mintReads = new Map();
   for (const m of listed) {
     mintReads.set(m, cachedRead(MINT_TTL_MS, async () => {
       const r = await upstream("getAccountInfo", [m, { encoding: "base64", commitment: "confirmed" }]);
       if (!r?.value) throw new Error("upstream");
       return r;
-    }, now));
+    }, now, () => { counts.cached++; }));
   }
 
   async function answer(call) {
@@ -141,7 +167,7 @@ export function createSolanaRelay({ upstreamUrl, mints = [], limit = () => ({ li
     const id = call.id ?? null;
     if (call.method === "getLatestBlockhash") {
       try { const r = await blockhash(); counts.served++; return { jsonrpc: "2.0", id, result: r }; }
-      catch { return rpcError(id, -32603, "the relay could not read a blockhash now; use another RPC"); }
+      catch (e) { return rpcError(id, -32603, e?.shareSpent ? SHARE_SPENT_TEXT : "the relay could not read a blockhash now; use another RPC"); }
     }
     if (call.method === "getAccountInfo") {
       const p = Array.isArray(call.params) ? call.params : null;
@@ -155,7 +181,7 @@ export function createSolanaRelay({ upstreamUrl, mints = [], limit = () => ({ li
         return rpcError(id, -32602, "this relay answers getAccountInfo only for the payment mints it lists, base64 encoded");
       }
       try { const r = await mintReads.get(addr)(); counts.served++; return { jsonrpc: "2.0", id, result: r }; }
-      catch { return rpcError(id, -32603, "the relay could not read the mint now; use another RPC"); }
+      catch (e) { return rpcError(id, -32603, e?.shareSpent ? SHARE_SPENT_TEXT : "the relay could not read the mint now; use another RPC"); }
     }
     counts.refused++;
     return rpcError(id, -32601, "method not served by this relay");
@@ -212,5 +238,13 @@ export function createSolanaRelay({ upstreamUrl, mints = [], limit = () => ({ li
     return res.status(200).json(await answer(msg));
   }
 
-  return { handler, counts };
+  /** Counts only, for the operator view: this process's counts and the
+   *  share's day (used, budget, refused). */
+  function status() {
+    let share = null;
+    try { share = hardCapShareStatus()[RELAY_SHARE] || null; } catch { share = null; }
+    return { on: Boolean(upstreamUrl), blockhashTtlMs: BLOCKHASH_TTL_MS, counts: { ...counts }, share };
+  }
+
+  return { handler, counts, status };
 }

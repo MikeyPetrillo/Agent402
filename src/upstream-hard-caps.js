@@ -93,6 +93,11 @@ export const HARD_CAPS = [
 // chainRpc), one unit per read: a call makes a fixed handful (the head block,
 // four per listed pool, two token flags), and past its share the call answers
 // the same uncharged 503 naming the next UTC day.
+//
+// `solana-rpc-relay`: the free Solana JSON-RPC relay's upstream reads
+// (src/solana-rpc-relay.js), one unit per read (cache hits take none). Past it
+// the relay makes no read and answers a JSON-RPC error the package falls back
+// from to its other RPC.
 export const HARD_CAP_SHARES = [
   { name: "cover-reads", of: "alchemy", env: "INFLIGHT_COVER_READS_DAILY_MAX", fraction: 0.2 },
   { name: "history-background", of: "alchemy", env: "SOLANA_HISTORY_BACKGROUND_KEYED_DAILY_MAX", fraction: 0.05 },
@@ -101,6 +106,7 @@ export const HARD_CAP_SHARES = [
   { name: "wallet-positions", of: "alchemy", env: "WALLET_POSITIONS_KEYED_DAILY_MAX", fraction: 0.1 },
   { name: "wallet-pnl", of: "alchemy", env: "WALLET_PNL_KEYED_DAILY_MAX", fraction: 0.1 },
   { name: "stock-token-price", of: "alchemy", env: "STOCK_TOKEN_PRICE_KEYED_DAILY_MAX", fraction: 0.05 },
+  { name: "solana-rpc-relay", of: "alchemy", env: "SOLANA_RPC_RELAY_KEYED_DAILY_MAX", fraction: 0.05 },
 ];
 
 const SYNC_MS = () => Math.max(1_000, Number(process.env.HARDCAP_SYNC_MS) || 5_000);

@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1306 variables in 127 groups.
+1307 variables in 127 groups.
 
 ## Contents
 
@@ -1433,6 +1433,7 @@ holds it.
 | `SOLANA_LEADERBOARD` | Solana leaderboard. | `on` | `src/solana-leaderboard.js` |
 | `SOLANA_RPCS` | Solana RPC endpoints. |  | `src/solana-history-rpc.js` |
 | `SOLANA_RPC_RELAY` | The narrow Solana RPC relay at /api/solana-relay (a recent blockhash and the listed USDC mints only, read through the keyed Solana RPC and cached): on while ALCHEMY_API_KEY is set; off turns it off and the route answers 404. |  | `src/solana-rpc-relay.js` |
+| `SOLANA_RPC_RELAY_KEYED_DAILY_MAX` | The Solana RPC relay's daily share of the keyed lane's shared call ceiling (upstream reads; a cached answer takes none; default one twentieth of HARDCAP_ALCHEMY_CALLS, a set value held to at most half of it). Past it the relay makes no read and answers a JSON-RPC error that agent402-mcp falls back from to its other RPC. |  | `src/upstream-hard-caps.js` |
 | `SOLANA_RPC_URL` | Solana RPC endpoint URL; unset, the keyed lane when ALCHEMY_API_KEY is set, else the public endpoint listed as the default. | `https://solana-rpc.publicnode.com` | `src/solana-buyer.js`, `src/solana-history-rpc.js`, `src/tools/solana-intel-kit.js` and 1 more |
 | `SOLANA_UPSTREAM_BUYER_ADDRESS` | Solana upstream buyer address (read by the yearly totals instead of deriving it from the key). |  | `src/payee-totals.js` |
 | `SOLANA_UPSTREAM_BUYER_KEY` | Private key of the Solana spending wallet route-execute buys with (a credential, set on the host). |  | `src/payee-totals.js`, `src/solana-buyer.js` |

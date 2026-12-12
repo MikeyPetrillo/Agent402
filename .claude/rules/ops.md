@@ -122,7 +122,9 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
   day): `TOKEN_TOP_TRADERS_KEYED_DAILY_MAX` (default 0.15 of the ceiling, token-top-traders),
   `WALLET_POSITIONS_KEYED_DAILY_MAX` and `WALLET_PNL_KEYED_DAILY_MAX` (default 0.1 each,
   wallet-positions and wallet-pnl), `STOCK_TOKEN_PRICE_KEYED_DAILY_MAX` (default 0.05,
-  stock-token-price, one unit per read), beside `STOCK_SWAP_READER_KEYED_DAILY_MAX` (0.03) above. The board
+  stock-token-price, one unit per read), `SOLANA_RPC_RELAY_KEYED_DAILY_MAX` (default 0.05, the free
+  Solana RPC relay's upstream reads; past it the relay answers a JSON-RPC error and reads nothing; its counts
+  on `/__operator/solana-relay.json`), beside `STOCK_SWAP_READER_KEYED_DAILY_MAX` (0.03) above. The board
   reads `SOLANA_LB_TX_CONCURRENCY` (default 2) transactions at a time so the paced lane's queue
   stays short for the other readers.
 - **Solana activity state:** the activity scan is incremental (a head cursor read with `until`, a
