@@ -48,6 +48,7 @@
 //
 //   FREE_MODE=true PORT=3000 node src/server.js
 //   TARGET_URL=http://127.0.0.1:3000 node scripts/test-phone-ux.js
+import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (it renders a code block from src/ in process)
 import { chromium } from "playwright";
 import { readFileSync } from "node:fs";
 import jsQR from "jsqr";
@@ -242,8 +243,9 @@ try {
     ok(r.rows > 0 && r.shown.length === 0, `${path} at ${width}px: no row of tags begins with its dot (${r.rows} rows)${r.shown.length ? `: ${r.shown.join("; ")}` : ""}`);
     ok(r.text.length === 0, `${path} at ${width}px: no line of text begins with a separator dot or a period${r.text.length ? `: ${r.text.join("; ")}` : ""}`);
     if (path === "/sell") {
-      // Control: with the pull-back margin removed, the same measure finds the dots.
-      const seen = await p.evaluate(() => { const st = document.createElement("style"); st.textContent = ".ml-meta>span{margin-left:0 !important}"; document.head.append(st); let n = 0; for (const el of document.querySelectorAll("main .ml-meta > span")) { const prev = el.previousElementSibling, b = el.getBoundingClientRect(), a = el.parentElement.getBoundingClientRect(); if (prev && b.top > prev.getBoundingClientRect().top + 4 && b.left + parseFloat(getComputedStyle(el).paddingLeft) > a.left + 1) n++; } return n; });
+      // Control: with the pull-back margin removed, the same measure finds the dots. Removed through
+      // the style object: the page policy refuses a <style> element a script adds.
+      const seen = await p.evaluate(() => { for (const sp of document.querySelectorAll(".ml-meta>span")) sp.style.setProperty("margin-left", "0", "important"); let n = 0; for (const el of document.querySelectorAll("main .ml-meta > span")) { const prev = el.previousElementSibling, b = el.getBoundingClientRect(), a = el.parentElement.getBoundingClientRect(); if (prev && b.top > prev.getBoundingClientRect().top + 4 && b.left + parseFloat(getComputedStyle(el).paddingLeft) > a.left + 1) n++; } return n; });
       ok(seen > 0, `control: without the pull-back a wrapped tag shows its dot (${seen})`);
     }
     await p.close();
