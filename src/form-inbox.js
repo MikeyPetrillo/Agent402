@@ -273,7 +273,20 @@ export function addressHash(ip, env = process.env) {
 }
 const digestOf = (s) => createHash("sha256").update(String(s)).digest();
 export const newReadKey = () => `${READ_KEY_PREFIX}${randomBytes(32).toString("base64url")}`;
-const newInboxId = () => `fi_${randomBytes(12).toString("hex")}`;
+// An inbox id is 16 random hex digits and an 8-digit tag keyed on
+// FORM_INBOX_KEY, so a post to an id this server never made is refused
+// before any store read (a flood of made-up ids costs no database turn).
+const idTag = (head, env) => createHmac("sha256", derived("inbox-id", env)).update(head).digest("hex").slice(0, 8);
+const newInboxId = (env = process.env) => { const head = randomBytes(8).toString("hex"); return `fi_${head}${idTag(head, env)}`; };
+/** A tagged id no inbox holds yet (tests and the create path). */
+export const newFormInboxId = (env = process.env) => newInboxId(env);
+/** Whether `id` carries the tag this server's key gives the ids it makes. */
+export function genuineInboxId(id, env = process.env) {
+  const s = String(id);
+  if (!ID_RE.test(s)) return false;
+  const want = Buffer.from(idTag(s.slice(3, 19), env)), got = Buffer.from(s.slice(19));
+  return want.length === got.length && timingSafeEqual(want, got);
+}
 // A submission id starts with its time in ms, base 36; this process never
 // gives two the same ms, so ids sort in arrival order and a cursor is stable.
 let lastSubMs = 0;
@@ -566,7 +579,7 @@ export function createFormInboxes({
   const misses = new Map(); // id -> when it was read missing
   /** The inbox at a form address, read once per request (the post and its CORS share it), or null. */
   async function lookup(id) {
-    if (!ID_RE.test(String(id))) return null;
+    if (!genuineInboxId(id, env)) return null;
     const t = now();
     const m = misses.get(id);
     if (m !== undefined) {
@@ -631,7 +644,7 @@ export function createFormInboxes({
   async function create(input, { owner = null, ownerEmail = null, pending = true } = {}) {
     const spec = parseInboxSpec(input);
     const t = now();
-    const id = newInboxId();
+    const id = newInboxId(env);
     misses.delete(id);
     const readKey = newReadKey();
     const rec = {
@@ -753,7 +766,7 @@ export function createFormInboxes({
    *  address; `rec` the inbox the route already read with lookup() (one read
    *  per request), else it is read here. */
   async function post(id, { origin = "", ip = "", body = {}, rec: given } = {}) {
-    if (!ID_RE.test(String(id))) throw bad("no form inbox at this address", 404);
+    if (!genuineInboxId(id, env)) throw bad("no form inbox at this address", 404);
     const rec = given !== undefined ? (given && given.id === id ? given : null) : await lookup(id);
     if (!rec || rec.pending || rec.deleteRequested) throw bad("no form inbox at this address", 404);
     if (rec.disabled) throw bad("This form no longer takes posts.", 410, { error: "inbox_disabled" });

@@ -583,7 +583,8 @@ let tsId = null;
   await new Promise((r) => srv.once("listening", r));
   const base = `http://127.0.0.1:${srv.address().port}`;
   const send = (id, ip, method = "POST") => fetch(`${base}/forms/${id}`, { method, headers: { origin: ORIGIN, "content-type": "application/json", "x-test-ip": ip }, body: method === "POST" ? JSON.stringify({ name: "x", email: "x@y.co" }) : undefined });
-  const rid = () => `fi_${randomBytes(12).toString("hex")}`;
+  const rid = () => `fi_${randomBytes(12).toString("hex")}`; // made up: no tag
+  const gid = () => fi.newFormInboxId(); // tagged by this key, held by no inbox
   try {
     const c = await fsvc.create(SPEC, { owner: "k_owner", ownerEmail: "owner@shop.test" });
     await c.settle(true);
@@ -598,9 +599,14 @@ let tsId = null;
     reads = 0;
     const statuses = [];
     for (let i = 0; i < 15; i++) statuses.push((await send(rid(), "198.51.77.9")).status);
-    ok(statuses.every((x) => x === 404) && reads === 15, `random ids each answer 404 with one read each, never two (${reads} reads for 15)`);
+    ok(statuses.every((x) => x === 404) && reads === 0, `made-up ids (no tag from this key) each answer 404 and read nothing (${reads} reads for 15)`);
+    ok(!fi.genuineInboxId(rid()) && fi.genuineInboxId(c.answer.id) && !fi.genuineInboxId(c.answer.id.slice(0, -1) + (c.answer.id.endsWith("0") ? "1" : "0")), "an id is genuine only with its tag (control: the real inbox's id; one changed digit is not)");
     reads = 0;
-    const same = rid();
+    const gs = [];
+    for (let i = 0; i < 15; i++) gs.push((await send(gid(), "198.51.76.9")).status);
+    ok(gs.every((x) => x === 404) && reads === 15, `tagged ids no inbox holds each answer 404 with one read each, never two (${reads} reads for 15)`);
+    reads = 0;
+    const same = gid();
     const rep = [];
     for (let i = 0; i < 4; i++) rep.push((await send(same, "198.51.78.9")).status, (await send(same, "198.51.78.9", "OPTIONS")).status);
     ok(rep.join() === "404,204,404,204,404,204,404,204" && reads === 1 && (await fsvc.status()).counts.missCached === 7, `one unknown id posted and preflighted again is read once, then answered from memory (${reads} reads, ${rep})`);
@@ -611,7 +617,7 @@ let tsId = null;
     // The per-address limit, before any read: one address past its bound is refused and reads nothing.
     reads = 0;
     const flood = [];
-    for (let i = 0; i < 40; i++) flood.push(send(rid(), "203.0.113.77", i % 2 ? "OPTIONS" : "POST"));
+    for (let i = 0; i < 40; i++) flood.push(send(gid(), "203.0.113.77", i % 2 ? "OPTIONS" : "POST"));
     const fl = await Promise.all(flood);
     const refused = fl.filter((r) => r.status === 429).length;
     ok(refused === 20 && reads === 40 - refused && fl.filter((r) => r.status === 429).every((r) => r.headers.get("retry-after")), `one address past the limit is answered 429 with Retry-After and reads nothing (${refused} refused, ${reads} reads)`);
