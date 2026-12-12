@@ -530,7 +530,7 @@ export const PROGRAMMATIC_CSS = `
 .pg-glance{margin:18px 0 22px;}
 .pg-glance h2{font-size:var(--fs-lg);margin:0 0 8px;}
 .pg-h2{font-size:var(--fs-lg);font-weight:700;margin:22px 0 8px;}
-.pg-glance p{margin:0 0 10px;line-height:1.6;}
+.pg-glance p{margin:0 0 10px;line-height:1.6;text-wrap:balance;}
 .pg-chg{color:var(--muted);font-size:var(--fs-xs);}
 
   .pg-meta{font-size:var(--fs-sm);color:var(--muted);margin-top:12px;line-height:1.55;max-width:76ch}.pg-meta-tags{display:flex;flex-wrap:wrap;row-gap:2px;font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);line-height:1.6;max-width:none}.pg-meta-tags>span{white-space:nowrap}${sepRowCss(".pg-meta-tags", 8, { balance: true })}
