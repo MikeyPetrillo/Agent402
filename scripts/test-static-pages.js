@@ -591,6 +591,36 @@ const MOVED = { "/use-cases": "/docs#examples", "/badges": "/docs#badges", "/com
   ok(bad.length === 0, `every one-line code block is the shared component too${bad.length ? ` (${bad.length} are not: ${bad.slice(0, 8).join(" | ")})` : ""}`);
 }
 
+// --- page heads on the confirmations and the error pages --------------------
+// The purchase confirmations open like every detail page: the trail (Home /
+// the product / this page), then the one h1, before the box their script
+// swaps; the script's states use h2, so the page never holds two h1s. The
+// error pages (the catch-all 404, a section's 404) carry the trail too.
+{
+  const trailOf = (html) => { const m = /<nav class="ml-crumb ml-crumb-nav" aria-label="Breadcrumb">([\s\S]*?)<\/nav>/.exec(html); return m ? m[1] : null; };
+  for (const [p, parent, h1] of [["/credits/thanks?session=cs_test_x", "/credits", "Your credits key"], ["/monitors/thanks?session=cs_test_x", "/monitors", "Your monitor subscription"]]) {
+    const res = await fetch(`${BASE}${p}`);
+    const html = await res.text();
+    const trail = trailOf(html);
+    ok(res.status === 200 && trail && trail.includes('href="/"') && trail.includes(`href="${parent}"`), `${p}: a breadcrumb through ${parent}`);
+    const h1s = html.match(/<h1[\s>]/g) || [];
+    const at = html.indexOf(`<header class="page-head"><h1>${h1}</h1></header>`);
+    ok(h1s.length === 1 && at > html.indexOf('class="ml-crumb ml-crumb-nav"') && at < html.indexOf('id="app"'), `${p}: one h1 in the page head, after the trail and before the swapped box (${h1s.length} h1)`);
+  }
+  for (const f of ["assets/js/credits-thanks.js", "assets/js/monitor-thanks.js"]) {
+    const src = (await import("node:fs")).readFileSync(join(ROOT, f), "utf8");
+    ok(!/<h1[\s>]/.test(src) && /<h2>/.test(src), `${f}: the states it draws use h2 under the page's h1`);
+  }
+  for (const [p, status] of [["/nonexistent-page-audit-404", 404], ["/reports/sample/not-a-product", 404]]) {
+    const res = await fetch(`${BASE}${p}`);
+    const html = await res.text();
+    const trail = trailOf(html);
+    ok(res.status === status && trail && trail.includes('href="/"') && trail.includes("Not found"), `${p}: ${status} with the breadcrumb Home / Not found`);
+  }
+  const home = await (await fetch(`${BASE}/`)).text();
+  ok(!/class="ml-gone"/.test(home), "control: the home page is not an error page");
+}
+
 // --- the weekly digest is retired ----------------------------------------------
 {
   const r = await fetch(`${BASE}/api/digest`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: "a@example.com", creditsKey: "a402_x" }) });

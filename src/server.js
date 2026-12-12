@@ -1063,7 +1063,7 @@ import { workflowsPage } from "./workflows.js";
 import { badgeSvg } from "./badges.js";
 import { adapterDocsIndex, adapterRedirectTarget } from "./adapter-docs.js";
 import { webhooksPage } from "./webhooks.js";
-import { setOgImageVersion, setNavIndexProvider, setDecideLive, ledgerShell, ledgerFooterCompact, esc as escHtml, renderPathStore, ASSET_VERSION, breadcrumbLd, HOME_CRUMB, NOT_FOUND_PATH } from "./ledger-chrome.js";
+import { setOgImageVersion, setNavIndexProvider, setDecideLive, ledgerShell, ledgerFooterCompact, esc as escHtml, renderPathStore, ASSET_VERSION, breadcrumbLd, breadcrumbNav, HOME_CRUMB, NOT_FOUND_PATH } from "./ledger-chrome.js";
 import { ledgerHomePage, socialCardText } from "./ledger-home.js";
 import { proofCell, homeProofFigures } from "./home-proof.js";
 import { ledgerCatalogPage } from "./ledger-catalog.js";
@@ -1071,7 +1071,7 @@ import { ledgerPricingPage } from "./ledger-pricing.js";
 import { revenueSnapshot, revenueLiveStatus, revenueWarmupEnabled, withFreshRecent, revenueApiHandlers, revenuePage, railThroughput, stellarRail, stellarActivity, algorandRail, algorandActivity, evmActivity, solanaActivity, solanaActivityView, solanaActivityStatus, robinhoodActivity, baseActivityViaSql, evmActivityStatus, recentWindowStatus, EVM as EVM_CHAINS, rpcCall, getJsonAcross, ALGORAND_INDEXER_BASES, OUR_EVM_WALLETS, OUR_SOLANA_WALLETS, OUR_STELLAR_WALLETS, OUR_ALGORAND_WALLETS } from "./revenue-live.js";
 import { stellarPage, stellarSellers } from "./stellar-page.js";
 import { algorandPage, algorandSellers } from "./algorand-page.js";
-import { CHAIN_PAGES, marketSellers, marketOperatorCount, marketPage, marketPageAsync, marketPanelHtml, sellerViewBusyPage, catalogPayableOn, setChainPageFactsReader, setReputationKeyReader } from "./market-page.js";
+import { CHAIN_PAGES, marketSellers, marketOperatorCount, marketPage, marketPageAsync, marketPanelHtml, sellerViewBusyPage, SELLER_VIEW_ROBOTS, withSellerViewRobots, catalogPayableOn, setChainPageFactsReader, setReputationKeyReader } from "./market-page.js";
 import { sellPage } from "./sell.js";
 import { recordSellerVerification, sellerVerificationStatus } from "./seller-verification.js";
 import { setPayerDustFloorUsd, externalPaymentEventsForAsync, startRevenueLedger, ledgerRecent, ledgerNewestOwn, ledgerSummary, ledgerSummaryAsync, ledgerBuyerRepeat7, ledgerDailyAsync, ledgerBuyersDaily, ledgerBuyersWeekly, ledgerBuyersMonthly, ledgerBuyerConcentration, ledgerBuyerConcentrationIn, buyerDayCounts, ledgerBuyerRetention, ledgerSyncState } from "./revenue-ledger.js";
@@ -5093,8 +5093,14 @@ if (!coinAlertsEnabled()) {
 // public report...): the same shell as the catch-all, with the section's own
 // link as the way back. Bare "<p>Not found</p>" fragments used to leave the
 // design system on seven routes (review 2026-08-28).
+// The error pages carry the trail every other page opens with (Home / the
+// page's own name); the gap under it is the page head's, not the old 72px.
+function errorTrail(name) {
+  return `<div class="ml-crumb-auto">${breadcrumbNav([HOME_CRUMB, [name, ""]])}</div>`;
+}
+const ERROR_HEAD_STYLE = ' style="padding-top:var(--crumb-gap);"';
 function notFoundPage(res, { what = "Page", href = "/", label = "Home" } = {}) {
-  const body = `<div class="ml-gone">
+  const body = `${errorTrail("Not found")}<div class="ml-gone"${ERROR_HEAD_STYLE}>
       <div class="ml-gone-code">404</div>
       <h1 class="ml-gone-h1">${escHtml(what)} not found</h1>
       <p class="ml-gone-p">There is nothing at this address.</p>
@@ -5128,7 +5134,7 @@ function retiredPage(res, gone, { markdown = false, negotiated = false } = {}) {
     return res.status(410).type("text/markdown; charset=utf-8").set("Cache-Control", negotiated ? "private, max-age=300" : "public, max-age=300").send(`# ${what} retired\n\n\`${gone.slug}\` was retired on ${gone.retiredAt}.${rep ? ` ${rep.name} answers the nearest question: ${BASE_URL}${repHref}.md` : gone.note ? ` ${gone.note}` : ""}\n\nThe catalog in markdown: ${BASE_URL}/tools.md\n`);
   }
   const all = gone.kind === "pack" ? { href: "/skills", label: "All skill packs" } : { href: "/tools", label: "All tools" };
-  const body = `<div class="ml-gone">
+  const body = `${errorTrail("Retired")}<div class="ml-gone"${ERROR_HEAD_STYLE}>
       <div class="ml-gone-code">410</div>
       <h1 class="ml-gone-h1">${escHtml(what)} retired</h1>
       <p class="ml-gone-p"><code>${escHtml(gone.slug)}</code> was retired on ${escHtml(gone.retiredAt)}.${rep ? ` ${escHtml(rep.name)} answers the nearest question.` : gone.note ? ` ${escHtml(gone.note)}` : ""}</p>
@@ -8814,12 +8820,16 @@ for (const chainKey of Object.keys(SNAPSHOT_RAIL_LABEL)) {
       const plainHtmlOf = () => memoSurfaceAsync(plainKey, 60_000, () => buildChainPage(chainKey, null, all));
       const plainPage = async () => htmlCache(res, 120, 600).send(await plainHtmlOf());
       if (!req.query.seller) return plainPage();
+      // Every ?seller= answer is a variant of the chain page, never indexed
+      // (robots.txt also disallows it): the header here, the meta in each page.
+      res.set("X-Robots-Tag", SELLER_VIEW_ROBOTS);
+      const plainSellerPage = async () => htmlCache(res, 120, 600).send(await memoSurfaceAsync(`${plainKey}:seller`, 60_000, async () => withSellerViewRobots(await plainHtmlOf())));
       // The seller is resolved first, against the index snapshot (a Map read).
       // A value that names no listed seller resolves to this host's own view,
       // which is the plain page, so it is served from the plain page's memo
       // and never starts a build.
       const { selectedSeller } = resolveMarketSeller(chainKey, getIndexSnapshot(), req.query.seller);
-      if (!selectedSeller || selectedSeller.local || !selectedSeller.host) return plainPage();
+      if (!selectedSeller || selectedSeller.local || !selectedSeller.host) return plainSellerPage();
       const host = selectedSeller.host;
       const html = await chainSellerViewMemo.get(`${chainKey}:${all}:${host}`, async () => {
         const releaseView = chainSellerViewsInFlight.enter({ chain: chainKey });
@@ -8840,7 +8850,7 @@ for (const chainKey of Object.keys(SNAPSHOT_RAIL_LABEL)) {
         const kept = surfaceMemo.get(plainKey);
         const plainHtml = kept ? kept.value : await plainHtmlOf();
         const retryHref = `/${chainKey}?seller=${encodeURIComponent(host)}${all ? "&all=1" : ""}`;
-        return res.set("Cache-Control", "no-store").set("X-Robots-Tag", "noindex").type("html")
+        return res.set("Cache-Control", "no-store").type("html")
           .send(sellerViewBusyPage(plainHtml, { chainName: CHAIN_PAGES[chainKey].chainName, sellerHost: host, retryHref }));
       }
       htmlCache(res, 120, 600).send(html);
@@ -14568,7 +14578,7 @@ app.use((req, res) => {
     }
     return operatorNotFound(req, res);
   }
-  const body = `<div class="ml-gone">
+  const body = `${errorTrail("Not found")}<div class="ml-gone"${ERROR_HEAD_STYLE}>
       <div class="ml-gone-code">404</div>
       <h1 class="ml-gone-h1">Page not found</h1>
       <p class="ml-gone-p">The page you're looking for doesn't exist.</p>
@@ -14586,7 +14596,7 @@ function errorPageHtml(status) {
     const is404 = status === 404;
     const t = is404 ? "Page not found" : `Error ${status}`;
     const m = is404 ? "The page you\u2019re looking for doesn\u2019t exist." : "Something went wrong. Try again in a moment.";
-    const errBody = `<div class="ml-gone">
+    const errBody = `${errorTrail(is404 ? "Not found" : "Error")}<div class="ml-gone"${ERROR_HEAD_STYLE}>
       <div class="ml-gone-code">${status}</div>
       <h1 class="ml-gone-h1">${t}</h1>
       <p class="ml-gone-p">${m}</p>
