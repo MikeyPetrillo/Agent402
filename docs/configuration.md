@@ -653,7 +653,7 @@ holds it.
 | `INDEX_PULL_MS` | Index pull, in milliseconds. |  | `src/x402-index.js` |
 | `INDEX_REGISTER_DEADLINE_MS` | Index register deadline, in milliseconds. |  | `src/x402-index.js` |
 | `INDEX_REGISTER_GLOBAL_MAX` | Index register global maximum. | `300` | `src/server.js` |
-| `INDEX_RELEASE_AFTER_DAYS` | Index release after, in days. | `30` | `src/x402-index.js` |
+| `INDEX_RELEASE_AFTER_DAYS` | Days without a successful probe before a self-submitted seller (x402 or MPP) gives its submission slot back to a new registration on a full list. | `30` | `src/mpp-index.js`, `src/x402-index.js` |
 | `INDEX_REPRICE_COOLDOWN_MS` | Index reprice cooldown, in milliseconds. | `600000` | `src/x402-index.js` |
 | `INDEX_REPRICE_MAX_PER_ORIGIN_HOUR` | Index reprice maximum per origin hour. | `240` | `src/x402-index.js` |
 | `INDEX_ROW_INTERN` | off stores each crawled row as parsed; unset, a stored seller's rows hold each repeated short text (origin, method, networks, payTo addresses, tags) once. |  | `src/x402-index.js` |
