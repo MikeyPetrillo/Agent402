@@ -932,7 +932,9 @@ response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it 
   `mpp-session`, settlement `<channelId>:<callId>`; `Payment-Receipt` on a 200 only. Never on
   identity-bound, lasting-effect, seller-paying, spends-before-settlement, settle-first, metered,
   long-running, model-backed or `x402EvmOnly` routes (`mppSessionEligible` in server.js), nor above
-  the channel cap; `MPP_SESSION_SLUGS` narrows it. Caps on spend accepted and not yet settled:
+  the channel cap; `MPP_SESSION_SLUGS`, when set, narrows it to its slugs plus the named polling list
+  (`MPP_SESSION_POLLING_SLUGS`, `src/mpp-session-slugs.js`: polling reads that pass the predicate and owe no unread
+  share; the server suite holds each one offered and every such repeat-use tool listed). Caps on spend accepted and not yet settled:
   `MPP_SESSION_CHANNEL_MAX_UNSETTLED_USD` (2; over it the gate settles in line, bounded),
   `MPP_SESSION_PAYER_MAX_UNSETTLED_USD` (5), `MPP_SESSION_PAYER_MAX_CHANNELS` (4),
   `MPP_SESSION_GLOBAL_MAX_UNSETTLED_USD` (50). The challenge suggests a deposit of

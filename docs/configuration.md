@@ -853,7 +853,7 @@ holds it.
 | `MPP_SESSION_PAYER_MAX_UNSETTLED_USD` | Most unsettled spend across one wallet's MPP session channels, in USD (default 5). |  | `src/mpp-sessions.js` |
 | `MPP_SESSION_SETTLE_INTERVAL_SECONDS` | Longest an MPP session channel's unsettled spend waits for a settlement, in seconds (default 600; at least 30). |  | `src/mpp-sessions.js` |
 | `MPP_SESSION_SETTLE_MIN_USD` | Unsettled spend at which the sweep settles an open MPP session channel, in USD (default 0.25). |  | `src/mpp-sessions.js` |
-| `MPP_SESSION_SLUGS` | Narrows MPP session payments to these tool slugs (comma list); unset offers them on every eligible tool. |  | `src/mpp-sessions.js` |
+| `MPP_SESSION_SLUGS` | Narrows MPP session payments to these tool slugs (comma list) plus the polling tools named in `src/mpp-session-slugs.js`; unset offers them on every eligible tool. |  | `src/mpp-sessions.js` |
 | `MPP_SESSION_STORE` | Store for MPP session channel state when no state database and no Redis is configured; memory names the single-process store (lost on restart). |  | `src/mpp-session-store.js` |
 | `MPP_SESSION_SUGGESTED_DEPOSIT_USD` | Deposit a session challenge suggests, in USD (default 1; ten calls' worth when that is more). |  | `src/mpp-sessions.js` |
 | `MPP_SESSION_SWEEP_SECONDS` | Interval between MPP session sweeps (close requests answered, channels settled), in seconds (default 120; 15 to 300, well inside the escrow's 900-second close grace). |  | `src/mpp-sessions.js` |
