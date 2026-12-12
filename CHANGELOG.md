@@ -24,9 +24,16 @@ MCP:
 - agent402-mcp 0.23.2 pays an upto-only route (room-types-batch,
   policy-finder) from a wallet that never approved Permit2: those routes offer
   to sponsor the approval, and the package signs an EIP-2612 permit on Base
-  that approves Permit2 for the token once, with no limit, which the
-  facilitator submits and pays the gas for; after it each payment is signed on
-  its own, for its own amount. It signs one only when the wallet's Permit2
+  that approves Permit2 (`0x000000000022D473030F116dDEE9F6B43aC78BA3`) to
+  move an unlimited amount of that token from the wallet, once, which the
+  facilitator submits and pays the gas for. Permit2 still moves only what each
+  payment's own signature allows: after the permit each payment is signed on
+  its own, for its own amount. The permit is signed for any Base `upto` offer
+  whose 402 declares that sponsoring, Agent402's own routes and, through
+  `pay.fetch`, other sellers'; its spender is always Permit2, whoever the
+  seller is. To revoke the approval, set the token's allowance for Permit2 to
+  0 with an approve transaction from the wallet, which needs a little ETH on
+  Base for gas. It signs one only when the wallet's Permit2
   allowance was read and is short; when the Base RPC cannot be read it signs the Permit2
   authorization alone, and a permit nonce it cannot read is answered in a
   fixed sentence that names `AGENT402_BASE_RPC_URL`, with nothing signed or
