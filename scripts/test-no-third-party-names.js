@@ -29,7 +29,12 @@ const h = (s) => createHash("sha256").update(s).digest("hex").slice(0, 20);
 // The first is the outside pull request reviewer retired on 2026-12-07 (its
 // login, comment markers and flag are now OUTSIDE_REVIEW_* settings).
 export const RETIRED_NAME_HASHES = ["18c293d7235eede43984"];
-const HOSTS = new Set(data.hosts), NAMES = new Set([...data.names, ...RETIRED_NAME_HASHES]);
+// Another party's mark that we once used to name something of our own (a
+// reviewer, a flag, a module). A thing of ours carries a name of ours; the
+// first is the security product name a pre-merge reviewer was given and
+// renamed from on 2026-12-07. Kept as hashes for the same reason.
+export const OUTSIDE_MARK_HASHES = ["8e8988ef42abd57a138e"];
+const HOSTS = new Set(data.hosts), NAMES = new Set([...data.names, ...RETIRED_NAME_HASHES, ...OUTSIDE_MARK_HASHES]);
 const HOST_RE = /[a-z0-9-]+(?:\.[a-z0-9-]+)+/gi;
 const WORD_RE = /[a-z0-9][a-z0-9-]{2,}/gi;
 
@@ -81,6 +86,14 @@ const ok = (c, m) => { c ? pass++ : fail++; console.log(`${c ? "ok" : "FAIL"} - 
     ok(findHits("scripts/x.sh", line).length === 1, `a retired name is caught: ${JSON.stringify(line.replace(new RegExp(retired, "gi"), "<retired>"))}`);
   }
   ok(findHits("scripts/x.sh", "scripts/merge-on-green.sh 1 --outside-review # OUTSIDE_REVIEW_BOT").length === 0, "control: the neutral outside-review flag and settings pass");
+  // An outside mark is caught as a name of ours would be: a bare word, a
+  // possessive and a hyphenated agent file name. Rebuilt from its letters.
+  const mark = String.fromCharCode(116, 114, 105, 112, 119, 105, 114, 101);
+  ok(OUTSIDE_MARK_HASHES.every((x) => NAMES.has(x)) && NAMES.has(h(mark)), "the outside marks are on the scanned list");
+  for (const line of [`Run the ${mark[0].toUpperCase()}${mark.slice(1)} review before merge`, `.claude/agents/${mark}-reviewer.md`, `${mark.toUpperCase()}_ROUNDS=2`]) {
+    ok(findHits(".claude/skills/x.md", line).length === 1, `an outside mark used as our name is caught: ${JSON.stringify(line.replace(new RegExp(mark, "gi"), "<mark>"))}`);
+  }
+  ok(findHits(".claude/skills/x.md", "Run the snare review before merge (.claude/agents/snare-reviewer.md)").length === 0, "control: our own reviewer name passes");
   ok(data.hosts.length > 100 && data.names.length > 10, `the hash list is populated (${data.hosts.length} hosts, ${data.names.length} names)`);
 }
 
