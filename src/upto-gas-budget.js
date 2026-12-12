@@ -40,13 +40,20 @@
 //     recovered (payments.js settledByRecovery) or a failure that may still
 //     land; it is given back the moment its run ends unsettled (an error
 //     answer, a canceled or failed settle).
-//   - Runs that end uncharged never keep a caller out. A payment that finds
-//     every place it could take held by runs in flight waits for one (at
-//     most UPTO_GAS_WAIT_MS, then gas_sponsoring_busy, uncharged); a freed
-//     place goes to the waiter whose network holds the fewest places in
-//     flight, then to the one that came first, so a holder's next run queues
-//     behind the callers already waiting. Only a payment its BOOKED counts
-//     can never admit today is refused at once.
+//   - Runs that end uncharged hold their places only while they run. A
+//     payment that finds every place it could take held by runs in flight
+//     waits for one (at most UPTO_GAS_WAIT_MS, then gas_sponsoring_busy,
+//     uncharged); a freed place goes to the waiter whose network holds the
+//     fewest places in flight, then to the one that came first, so a holder's
+//     next run queues behind the callers already waiting. Only a payment its
+//     BOOKED counts can never admit today is refused at once. The bound: many
+//     payers on many networks whose runs each last longer than
+//     UPTO_GAS_WAIT_MS (and end unsettled, so nothing is booked) can hold
+//     every place for as long as they keep such runs going, and a caller who
+//     needs sponsorship meanwhile is refused gas_sponsoring_busy after the
+//     wait. What that caller loses is the sponsorship only: the refusal is
+//     uncharged, says how to approve Permit2 from the wallet, and a wallet
+//     with that approval pays the same upto accept with no place needed.
 //   - One payer cannot hold the pool. A verified payer runs or waits with at
 //     most one sponsored payment at a time, and books at most
 //     UPTO_GAS_SPONSOR_DEFAULTS.perPayerDaily sponsored approvals in the
