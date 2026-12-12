@@ -255,6 +255,7 @@ async function boot(on) {
     ok(!!spec.paths["/api/blocking-domains"]?.get, "on: listed on /openapi.json");
     const full = await (await fetch(`${s.url}/llms-full.txt`)).text();
     ok(full.includes("/api/blocking-domains"), "on: listed on /llms-full.txt");
+    ok(full.includes(`dropped after ${M.BLOCKING_DOMAINS_WINDOW_DAYS} days with no new block`), "on: /llms-full.txt reads the window from BLOCKING_DOMAINS_WINDOW_DAYS");
     const short = await (await fetch(`${s.url}/llms.txt`)).text();
     ok(Buffer.byteLength(short) <= 15000, "on: /llms.txt stays within 15,000 bytes", String(Buffer.byteLength(short)));
   } finally { await s.stop(); }
@@ -327,6 +328,35 @@ async function boot(on) {
   for (const raw of ["198.51.100", "203.0.113", "ck_one", "ck_two", "ck_same", "ck_three"]) ok(!stored2.includes(raw), `connector: no raw address or key stored (${raw})`);
   await new Promise((r) => s2.close(r));
   delete process.env.BLOCKING_DOMAINS;
+  __resetBlockingDomainsForTest();
+}
+
+// ---- the scheduled prune, with no new note ---------------------------------
+// An idle list still loses unpublished digests when the window turns and
+// every entry 30 days after its last block; nothing is written when nothing changed.
+{
+  process.env.BLOCKING_DOMAINS_FILE = join(dir, "prune.json");
+  __resetBlockingDomainsForTest();
+  const W = M.BLOCKING_DOMAINS_WINDOW_DAYS * DAY;
+  const t0 = (windowOf(Date.UTC(2026, 11, 11)) + 1) * W + DAY; // a day into a window
+  for (const caller of ["c1", "c2", "c3"]) noteBlockedPages([{ domain: "example-pruned.com", reason: "http_403" }], `ip:${caller}`, t0);
+  noteBlockedPages([{ domain: "example-half.com", reason: "bot_check" }], "ip:c9", t0);
+  await flushBlockingDomains({ now: t0 });
+  const read = () => JSON.parse(readFileSync(process.env.BLOCKING_DOMAINS_FILE, "utf8"));
+  const before = readFileSync(process.env.BLOCKING_DOMAINS_FILE, "utf8");
+  ok(read().entries["example-pruned.com|http_403"]?.p === true && read().entries["example-half.com|bot_check"]?.c?.length === 1, "prune setup: one published entry and one holding a digest");
+  const same = await M.pruneBlockingDomains({ now: t0 + DAY });
+  ok(same.ok && same.pruned === false && readFileSync(process.env.BLOCKING_DOMAINS_FILE, "utf8") === before, "control: a prune that changes nothing writes nothing");
+  // The window turns (29 days on): the unpublished digest is dropped, both entries kept.
+  const turn = await M.pruneBlockingDomains({ now: t0 + W - DAY + 1000 });
+  const mid = read();
+  ok(turn.pruned === true && Array.isArray(mid.entries["example-half.com|bot_check"]?.c) && mid.entries["example-half.com|bot_check"].c.length === 0 && mid.entries["example-pruned.com|http_403"]?.p === true, "an idle window turn drops the old window's digests and keeps both entries", JSON.stringify(mid.entries));
+  // 31 days idle: every entry is gone from the store, with no new note.
+  const idle = await M.pruneBlockingDomains({ now: t0 + 31 * DAY });
+  ok(idle.pruned === true && Object.keys(read().entries).length === 0, "after 31 idle days the stored list holds no entry", JSON.stringify(read().entries));
+  ok(M.startBlockingDomainsPrune({ everyMs: 3_600_000 }) === true && M.startBlockingDomainsPrune() === false, "the prune schedule starts once");
+  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  ok(/if \(blockingDomainsEnabled\(\)\) \{[^]{0,600}startBlockingDomainsPrune\(\);/.test(src), "the server starts the prune schedule while the record is on");
   __resetBlockingDomainsForTest();
 }
 

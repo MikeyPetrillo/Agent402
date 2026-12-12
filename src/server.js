@@ -1003,7 +1003,7 @@ import { noteRouteAnswer, noteRoutePurchase } from "./route-conversion.js";
 import { upstreamBudgetStatus, startUpstreamBudgetSync } from "./upstream-budgets.js";
 import { flushUpstreamCallDays, upstreamCallDaysReport } from "./upstream-call-days.js";
 import { flushAnswerUsage } from "./answer-usage.js";
-import { BLOCKING_DOMAINS_PATH, blockingDomainsEnabled, blockingDomainsMiddleware, createBlockingDomainsRoute, flushBlockingDomains, pageUrlOf, requestCallerKey } from "./blocking-domains.js";
+import { BLOCKING_DOMAINS_PATH, blockingDomainsEnabled, blockingDomainsMiddleware, createBlockingDomainsRoute, flushBlockingDomains, pageUrlOf, requestCallerKey, startBlockingDomainsPrune } from "./blocking-domains.js";
 import { flushCreditsOps } from "./credits-ops-counts.js";
 import { hardCapStatus, startHardCapSync } from "./upstream-hard-caps.js";
 import { b2bEnrichEnabled } from "./tools/b2b-enrich-kit.js";
@@ -9386,6 +9386,8 @@ app.get(PAYEE_SCREEN_PATH, createPayeeScreenRoute({ listed: (a) => sanctionsAddr
 if (blockingDomainsEnabled()) {
   const blockingDomainsLimiter = createRateLimiter("blocking-domains", { perMin: 30, perHour: 300 });
   app.get(BLOCKING_DOMAINS_PATH, createBlockingDomainsRoute({ limit: (req) => blockingDomainsLimiter.check(clientIp(req)) }));
+  // The 30-day drop and the window's digest clear run hourly with no new note.
+  startBlockingDomainsPrune();
 }
 // The free one-time Onramp link pay.fetch prints when the local wallet is
 // short (src/onramp-session.js). Registered only while the Onramp key is set:
