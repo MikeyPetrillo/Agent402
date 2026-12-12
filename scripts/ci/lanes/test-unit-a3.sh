@@ -133,6 +133,8 @@ t node scripts/test-llms-packages.js
 t node scripts/test-ownership-statement.js
 # Seller text on the agent-read JSON surfaces is cleaned and capped at serve time; a flagged listing is marked and served without its description
 t env AGENT402_SHOW_ROUTER=1 node scripts/test-listing-text-serve.js
+# Imperatives aimed at the agent are withheld by structure; every real listing of the crawled-index fixture is served as before.
+t node scripts/test-listing-agent-imperatives.js
 # Seller text reaches agents only inside the sellerProvided envelope on every surface (rows, detail, snapshot, MPP, sellers.list fenced text, decide prompts)
 t env AGENT402_SHOW_ROUTER=1 node scripts/test-seller-provided-envelope.js
 t node scripts/test-router-envelope-readback.js
