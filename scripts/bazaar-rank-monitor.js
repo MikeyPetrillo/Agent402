@@ -8,11 +8,14 @@
 // which separates "our metadata does not match" from "our routes match but do
 // not come back", two different fixes on our side.
 //
-// The query list: the fixed flagship queries (web search, chat completion,
-// and the three weather queries: weather forecast, historical weather,
-// weather probability), then the next eight tools by our own demand, read from the public
-// `topTools` ranking on /api/stats and phrased as each tool's catalog name
-// from /api/pricing.
+// The query list, QUERY_TOTAL (18) queries: the fixed queries first (the
+// eight discovery queries our placement study read, in its order: web search,
+// scrape url to markdown, pdf to markdown, weather, crypto price, llm chat
+// completion, twitter, wallet portfolio; then the three weather queries:
+// weather forecast, historical weather, weather probability), then the top
+// tools by our own demand up to the total, read from the public `topTools`
+// ranking on /api/stats and phrased as each tool's catalog name from
+// /api/pricing.
 //
 // Nothing about the search itself is kept, printed or published: no position,
 // no count, no other resource. Each row is reduced to "ours or not" (our exact
@@ -41,14 +44,25 @@ export const SEARCH_LIMIT = 20; // the endpoint's maximum
 export const OUR_HOST = "agent402.tools";
 // The fixed flagship queries. `slug` is the tool's catalog slug, read only so
 // the demand list does not repeat a flagship.
-export const FLAGSHIPS = Object.freeze([
+// The study's eight queries, in its order, each with the route that should answer it.
+export const STUDY_QUERIES = Object.freeze([
   Object.freeze({ query: "web search", slug: "search" }),
-  Object.freeze({ query: "chat completion", slug: "v1-chat-metered" }),
+  Object.freeze({ query: "scrape url to markdown", slug: "extract" }),
+  Object.freeze({ query: "pdf to markdown", slug: "pdf-to-markdown" }),
+  Object.freeze({ query: "weather", slug: "weather-current" }),
+  Object.freeze({ query: "crypto price", slug: "crypto-price" }),
+  Object.freeze({ query: "llm chat completion", slug: "v1-chat-metered" }),
+  Object.freeze({ query: "twitter", slug: "x-search-recent" }),
+  Object.freeze({ query: "wallet portfolio", slug: "wallet-positions" }),
+]);
+export const FLAGSHIPS = Object.freeze([
+  ...STUDY_QUERIES,
   Object.freeze({ query: "weather forecast", slug: "weather-daily" }),
   Object.freeze({ query: "historical weather", slug: "weather-history" }),
   Object.freeze({ query: "weather probability", slug: "weather-probability" }),
 ]);
-export const DEMAND_QUERIES = 8;
+export const QUERY_TOTAL = 18;
+export const DEMAND_QUERIES = QUERY_TOTAL - FLAGSHIPS.length;
 
 // Fetch budget. Only a 5xx, a timeout or a network error is retried; a 4xx is
 // final. The run stops starting fetches at RUN_DEADLINE_MS, so its worst case

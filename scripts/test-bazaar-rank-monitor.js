@@ -31,8 +31,17 @@ const endpoints = [
 const top = ["hash", "v1-chat-metered", "base64", "gone", "dup", "uuid", "a", "b", "c", "d", "e", "f"].map((slug, i) => ({ slug, n: 100 - i }));
 const qs = buildQueries(top, endpoints);
 const F = FLAGSHIPS.length;
-ok(qs.length === F + 8, `the flagships plus eight by demand (${qs.length})`);
-ok(qs[0].query === "web search" && qs[1].query === "chat completion" && qs.slice(0, F).every((q) => q.flagship), "the fixed flagship queries lead");
+ok(qs.length === 18 && qs.length === F + 7, `the fixed queries plus seven by demand make eighteen (${qs.length})`);
+ok(qs.slice(0, 8).map((q) => q.query).join("|") === "web search|scrape url to markdown|pdf to markdown|weather|crypto price|llm chat completion|twitter|wallet portfolio" && qs.slice(0, F).every((q) => q.flagship), `the study's eight queries lead, in its order (${qs.slice(0, 8).map((q) => q.query).join("|")})`);
+{
+  // Each fixed query names a slug the catalog serves.
+  const { readdirSync, readFileSync } = await import("node:fs");
+  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const dir = new URL("../src/tools/", import.meta.url).pathname;
+  const kits = readdirSync(dir).filter((f) => f.endsWith(".js")).map((f) => readFileSync(dir + f, "utf8")).join("\n") + src;
+  const missingSlugs = FLAGSHIPS.filter((f) => !kits.includes(`slug: "${f.slug}"`)).map((f) => f.slug);
+  ok(missingSlugs.length === 0, `every fixed query's slug is a catalog slug (${missingSlugs.join(", ") || "all"})`);
+}
 // The weather queries buyers type, each pinned to the route that should answer it.
 const pinned = Object.fromEntries(FLAGSHIPS.map((f) => [f.query, f.slug]));
 ok(pinned["weather forecast"] === "weather-daily" && pinned["historical weather"] === "weather-history" && pinned["weather probability"] === "weather-probability", `the weather queries are fixed flagships with their slugs (${JSON.stringify(pinned)})`);
@@ -40,7 +49,7 @@ ok(pinned["weather forecast"] === "weather-daily" && pinned["historical weather"
   const { WEATHER_TOOLS } = await import("../src/tools/weather-kit.js");
   const { WEATHER_PROBABILITY_TOOLS } = await import("../src/tools/weather-probability-kit.js");
   const bySlug = new Map([...WEATHER_TOOLS, ...WEATHER_PROBABILITY_TOOLS].map((t) => [t.slug, t]));
-  for (const f of FLAGSHIPS.filter((x) => /weather/.test(x.query))) {
+  for (const f of FLAGSHIPS.filter((x) => /weather/.test(x.query) && x.query !== "weather")) {
     const t = bySlug.get(f.slug);
     ok(t && t.description.toLowerCase().startsWith(f.query), `${f.slug}: its description leads with the words of "${f.query}" (${t?.description.slice(0, 40)})`);
   }
@@ -49,7 +58,7 @@ ok(qs.slice(F).every((q) => !q.flagship), "the rest come from demand");
 ok(!qs.slice(F).some((q) => q.slug === "v1-chat-metered"), "a flagship slug in the demand list is not counted twice");
 ok(!qs.some((q) => q.slug === "gone"), "a slug the catalog no longer lists is skipped");
 ok(!qs.some((q) => q.slug === "dup"), "a slug that phrases like an earlier one is kept once");
-ok(qs.slice(F).map((q) => q.slug).join(",") === "hash,base64,uuid,a,b,c,d,e", `demand order follows the ranking (${qs.slice(F).map((q) => q.slug).join(",")})`);
+ok(qs.slice(F).map((q) => q.slug).join(",") === "hash,base64,uuid,a,b,c,d", `demand order follows the ranking (${qs.slice(F).map((q) => q.slug).join(",")})`);
 ok(buildQueries([], endpoints).length === F, "no demand data still checks the flagships");
 
 // ---- ours: exact host AND a listed route -----------------------------------

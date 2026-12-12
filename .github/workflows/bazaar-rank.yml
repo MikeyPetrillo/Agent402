@@ -1,8 +1,8 @@
 # Checks our own listing in the Bazaar's search, every week.
 #
-# scripts/bazaar-rank-monitor.js sends each of our queries (the two flagship
-# queries, web search and chat completion, then the next eight tools by our own
-# demand from /api/stats topTools) to the CDP discovery search and asks only
+# scripts/bazaar-rank-monitor.js sends each of our 18 queries (its fixed
+# discovery and weather queries, then the top tools by our own demand from
+# /api/stats topTools) to the CDP discovery search and asks only
 # whether a route of ours comes back. Nothing about the search is printed,
 # published or kept: no position, no count, no other resource, no history
 # between runs.
