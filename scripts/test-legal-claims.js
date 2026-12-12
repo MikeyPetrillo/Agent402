@@ -231,7 +231,7 @@ ok(/\?trial=1/.test(terms) && /\?trial=1/.test(privacy), "/terms and /privacy bo
   const { llmsTxt } = await import("../src/seo.js");
   const { CHAIN_PAGES } = await import("../src/market-page.js");
   const llms = llmsTxt("https://agent402.tools", {});
-  const lines = Object.entries(CHAIN_PAGES).map(([key, c]) => llms.split("\n").find((l) => l.startsWith(`- [${c.chainName}](https://agent402.tools/${key})`)) || "");
+  const lines = Object.entries(CHAIN_PAGES).map(([key, c]) => llms.split("\n").find((l) => l.startsWith(`- [${c.chainName}](/${key})`)) || "");
   ok(lines.every((l) => /^- \[[^\]]+\]\([^)]+\): [A-Z.]+ \(`[^`]+`\)$/.test(l)), `every llms.txt settlement line is chain: asset (CAIP-2) only (${lines.filter((l) => !/^- \[[^\]]+\]\([^)]+\): [A-Z.]+ \(`[^`]+`\)$/.test(l)).slice(0, 2).join(" | ") || "all clean"})`);
   const labels = [...new Set(Object.values(CHAIN_PAGES).map((c) => c.facilitatorLabel).filter(Boolean))];
   // The chain table no longer carries a settler label at all; if one comes

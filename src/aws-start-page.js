@@ -16,7 +16,7 @@
 // public listing (src/aws-presence.js): then it is indexed, canonical, in the
 // sitemap, and opens with a link to that listing.
 import { maxOf, minOf } from "./spread-safe.js";
-import { LEDGER_HEAD, LEDGER_CSS, esc, jsSrc, codeBlock } from "./ledger-chrome.js";
+import { LEDGER_HEAD, LEDGER_CSS, esc, jsSrc, codeBlock, siteCardUrl } from "./ledger-chrome.js";
 import { awsServedGroups, sentencesOf } from "./aws-listing.js";
 import { AWS_JWKS_PATH, AWS_NETWORK, AWS_PREFIX } from "./aws-marketplace-gate.js";
 import { AWS_UNANSWERED_SENTENCE } from "./aws-unanswered-copy.js";
@@ -137,7 +137,7 @@ ${listingUrl ? `<div class="aw-actions"><a class="btn btn-primary" id="aws-listi
 
 <h2 id="setup">Set up</h2>
 <ol>
-  <li><b>Subscribe.</b> ${listingUrl ? `Open the <a href="${esc(listingUrl)}" rel="noopener">Agent402 listing in AWS Marketplace</a>` : "Open the Agent402 listing in AWS Marketplace"} and subscribe.</li>
+  <li><b>Find the listing.</b> ${listingUrl ? `Open the <a href="${esc(listingUrl)}" rel="noopener">Agent402 listing in AWS Marketplace</a>` : "Open the Agent402 listing in AWS Marketplace"} to see the tools, their prices and the terms. No subscription is needed: your agent pays for each call as it makes it.</li>
   <li><b>Connect payments.</b> In Amazon Bedrock AgentCore Payments, give your agent a payment connection that uses the AWS Billing connector, and set the most its payment session may spend (<a href="${AWS_PAYMENTS_DOC}" rel="noopener">AgentCore Payments documentation</a>).</li>
   <li><b>Call a tool.</b> Your agent sends its request to <code>${esc(endpoint)}/&lt;tool&gt;</code>. The first answer is <code>402 Payment Required</code> with one x402 offer: scheme <code>exact</code> on network <code>${esc(AWS_NETWORK)}</code>, priced in US dollars, with a quote we sign (its keys are at the JWKS address below).</li>
   <li><b>Get the answer.</b> AgentCore Payments pays the offer and your agent sends the same request again with the payment. The answer is the tool's JSON.</li>
@@ -204,6 +204,17 @@ ${groups.map(table).join("\n")}
 <title>${esc(title)}</title>
 <meta name="description" content="${esc(description)}">
 ${listingUrl ? `<meta name="robots" content="index, follow">\n<link rel="canonical" href="${esc(`${origin}${AWS_START_PATH}`)}">` : `<meta name="robots" content="noindex, nofollow">`}
+<meta property="og:type" content="website">
+${listingUrl ? `<meta property="og:url" content="${esc(`${origin}${AWS_START_PATH}`)}">\n` : ""}<meta property="og:site_name" content="Agent402">
+<meta property="og:title" content="${esc(title)}">
+<meta property="og:description" content="${esc(description)}">
+<meta property="og:image" content="${esc(siteCardUrl(origin))}">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="${esc(title)}">
+<meta name="twitter:description" content="${esc(description)}">
+<meta name="twitter:image" content="${esc(siteCardUrl(origin))}">
 ${LEDGER_HEAD}
 <style>${LEDGER_CSS}${CSS}</style>
 </head>

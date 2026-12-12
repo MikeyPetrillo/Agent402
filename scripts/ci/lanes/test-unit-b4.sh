@@ -159,7 +159,7 @@ t node scripts/test-operator-seed.js
 # "MPP self-registration probe hint (optional path/method: validated, probed, kept only on success, persisted with the seed - offline)"
 t node scripts/test-mpp-index-hint.js
 
-# @step 3: Offline suites (183 scripts, one process each)
+# @step 3: Offline suites (184 scripts, one process each)
 # Tollbooth CLI settles x402 + MPP from env (real CLI process vs stub facilitator; mppx + @x402/fetch buys settle once each; misconfig fails closed)
 t node scripts/test-tollbooth-cli.js
 # Tollbooth init: one command writes a 0600 config (fresh secret and admin token, refusals for a payTo without a facilitator and a root listing) that boots with --config (bots 402, browsers proxied free, the environment wins); a listed gate serves /.well-known/x402, answers the index probe and router 402, and the index's manifest reader lists it (real CLI process vs stub facilitator)
@@ -211,6 +211,8 @@ DECIDE_TEST_PG_URL=postgres://decide@127.0.0.1:5432/decide_test t node scripts/t
 t node scripts/test-image-gen-kit.js
 # Leaderboard chain config (right token on the right rail; testnets excluded — offline)
 t node scripts/test-leaderboard-chains.js
+# /x402-stats settlements by chain: every rail a row, the other EVM rails read by src/evm-chain-boards.js (offline)
+t node scripts/test-evm-chain-boards.js
 # Discovery strict-source filters (testnet + junk origins)
 t node scripts/test-discovery-filter.js
 # Registry discovery folds each page as it arrives: same published maps as the whole-list fold, a failed walk publishes nothing, lower peak heap (offline)

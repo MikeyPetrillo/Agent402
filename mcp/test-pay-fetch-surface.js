@@ -36,6 +36,11 @@ try {
     const withLink = payFetchDescription({ env: {}, autoUsd: 0.05, linkPay: true });
     ok(/Link account/.test(withLink), "with Link on, the card seller is named");
     ok(d.length <= 400, `the default description fits the 400-character listing limit (${d.length})`);
+    // Every option on at once (sessions, Link) with a long threshold still fits.
+    for (const autoUsd of [0.05, 10.25, 0.0001, 999.99]) {
+      const all = payFetchDescription({ env: { AGENT402_OUTSIDE_SESSIONS: "prefer" }, autoUsd, linkPay: true });
+      ok(all.length <= 400 && /Link account/.test(all) && /or session/.test(all), `with sessions and Link on and a $${autoUsd} threshold, the description fits the 400-character limit (${all.length})`);
+    }
   }
 
   // ---- other servers' session holds -----------------------------------------

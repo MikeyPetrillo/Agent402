@@ -26,6 +26,7 @@
     "index.js",
     "index.d.ts",
     "known-assets.js",
+    "responses-tools.js",
     "spend.js",
     "provider.js",
     "models.js",

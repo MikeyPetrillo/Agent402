@@ -8,11 +8,14 @@
 // which separates "our metadata does not match" from "our routes match but do
 // not come back", two different fixes on our side.
 //
-// The query list: the fixed flagship queries (web search, chat completion,
-// and the three weather queries: weather forecast, historical weather,
-// weather probability), then the next eight tools by our own demand, read from the public
-// `topTools` ranking on /api/stats and phrased as each tool's catalog name
-// from /api/pricing.
+// The query list: QUERY_TOTAL (18) fixed queries. First the eight discovery
+// queries our placement study read, in its order (web search, scrape url to
+// markdown, pdf to markdown, weather, crypto price, llm chat completion,
+// twitter, wallet portfolio), then ten more (DEMAND_FIXED: the three weather
+// queries, then tools of the public `topTools` call ranking on /api/stats and
+// the most-polled perp tools the repeat-use list records,
+// src/repeat-use-tools.js, each phrased as its catalog name). A query whose tool the catalog no longer lists
+// is skipped.
 //
 // Nothing about the search itself is kept, printed or published: no position,
 // no count, no other resource. Each row is reduced to "ours or not" (our exact
@@ -41,14 +44,38 @@ export const SEARCH_LIMIT = 20; // the endpoint's maximum
 export const OUR_HOST = "agent402.tools";
 // The fixed flagship queries. `slug` is the tool's catalog slug, read only so
 // the demand list does not repeat a flagship.
-export const FLAGSHIPS = Object.freeze([
+// The study's eight queries, in its order, each with the route that should answer it.
+export const STUDY_QUERIES = Object.freeze([
   Object.freeze({ query: "web search", slug: "search" }),
-  Object.freeze({ query: "chat completion", slug: "v1-chat-metered" }),
+  Object.freeze({ query: "scrape url to markdown", slug: "extract" }),
+  Object.freeze({ query: "pdf to markdown", slug: "pdf-to-markdown" }),
+  Object.freeze({ query: "weather", slug: "weather-current" }),
+  Object.freeze({ query: "crypto price", slug: "crypto-price" }),
+  Object.freeze({ query: "llm chat completion", slug: "v1-chat-metered" }),
+  Object.freeze({ query: "twitter", slug: "x-search-recent" }),
+  Object.freeze({ query: "wallet portfolio", slug: "wallet-positions" }),
+]);
+// The other ten, in order: the three weather queries (weather is the headline
+// feature), then five from our own demand evidence (read 2026-12-12): the
+// /api/stats topTools ranking (raw call volume) minus the study's tools
+// (v1-chat-metered), a tool the catalog does not list (stock-history) and the
+// encoding utilities (hash, uuid, base64); then the two perp routes buyers
+// poll most that the ranking does not show, from the repeat-use list. Each
+// demand query is the tool's catalog name as queryFromName phrases it.
+export const DEMAND_FIXED = Object.freeze([
   Object.freeze({ query: "weather forecast", slug: "weather-daily" }),
   Object.freeze({ query: "historical weather", slug: "weather-history" }),
   Object.freeze({ query: "weather probability", slug: "weather-probability" }),
+  Object.freeze({ query: "unit convert", slug: "unit-convert" }),
+  Object.freeze({ query: "perp premium and predicted funding", slug: "perp-basis" }),
+  Object.freeze({ query: "perp funding rate and history", slug: "perp-funding" }),
+  Object.freeze({ query: "onchain sql", slug: "onchain-sql" }),
+  Object.freeze({ query: "typed judgment", slug: "judge" }),
+  Object.freeze({ query: "perp open interest", slug: "perp-open-interest" }),
+  Object.freeze({ query: "perp order book", slug: "perp-orderbook" }),
 ]);
-export const DEMAND_QUERIES = 8;
+export const FLAGSHIPS = Object.freeze([...STUDY_QUERIES, ...DEMAND_FIXED]);
+export const QUERY_TOTAL = 18;
 
 // Fetch budget. Only a 5xx, a timeout or a network error is retried; a 4xx is
 // final. The run stops starting fetches at RUN_DEADLINE_MS, so its worst case
@@ -71,29 +98,12 @@ export function queryFromName(name) {
   return s.slice(0, 120);
 }
 
-// Flagships first, then the top tools by demand that are not flagships, up to
-// DEMAND_QUERIES, each phrased from its catalog name. A slug the catalog does
-// not list is skipped (retired or hidden), and two slugs that phrase the same
-// are kept once.
-export function buildQueries(topTools, endpoints, { demand = DEMAND_QUERIES } = {}) {
-  const bySlug = new Map((endpoints || []).filter((e) => e && e.slug).map((e) => [e.slug, e]));
-  const out = FLAGSHIPS.map((f) => ({ query: f.query, slug: f.slug, flagship: true }));
-  const seen = new Set(out.map((q) => q.query));
-  const flagshipSlugs = new Set(FLAGSHIPS.map((f) => f.slug));
-  let added = 0;
-  for (const row of topTools || []) {
-    if (added >= demand) break;
-    const slug = row && row.slug;
-    if (!slug || flagshipSlugs.has(slug)) continue;
-    const ep = bySlug.get(slug);
-    if (!ep) continue;
-    const query = queryFromName(ep.name);
-    if (!query || seen.has(query)) continue;
-    seen.add(query);
-    out.push({ query, slug, flagship: false });
-    added++;
-  }
-  return out;
+// The fixed queries, in order, each whose tool the catalog lists (a retired
+// or hidden tool's query is skipped, so its line in an open issue stays until
+// it is measured again or the issue closes on the rest).
+export function buildQueries(endpoints) {
+  const listed = new Set((endpoints || []).filter((e) => e && e.slug).map((e) => e.slug));
+  return FLAGSHIPS.filter((f) => listed.has(f.slug)).map((f) => ({ query: f.query, slug: f.slug, flagship: true }));
 }
 
 // The set of paths our catalog serves, from /api/pricing endpoints[].path.
@@ -287,18 +297,11 @@ async function main() {
   let result = { status: "unmeasured", lines: [], measured: new Set() };
   let covered = "Queries measured: none (our own catalog could not be read).\n";
   try {
-    // An unreadable ranking leaves the demand queries unmeasured (their
-    // lines stay as they are); the flagships are still measured.
-    let topTools = null;
-    try {
-      const stats = await getJson(`${base}/api/stats`, { deadline });
-      if (Array.isArray(stats?.topTools)) topTools = stats.topTools;
-    } catch { /* ranking unreadable */ }
     const pricing = await getJson(`${base}/api/pricing`, { deadline });
     const routes = ourRoutes(pricing.endpoints);
     if (routes.size) {
       const ack = parseAck(process.env.BAZAAR_RANK_ACK);
-      const rows = await measure(buildQueries(topTools, pricing.endpoints), routes, { deadline });
+      const rows = await measure(buildQueries(pricing.endpoints), routes, { deadline });
       covered = coverage(rows);
       result = keepUnmeasured(decide(rows, ack), openBody, ack);
     }

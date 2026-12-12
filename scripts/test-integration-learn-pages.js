@@ -105,7 +105,7 @@ try {
   ok(missing.length === 0, `/llms-full.txt lists every catalog route${missing.length ? ` (missing ${missing.slice(0, 5).map((e) => `${e.method} ${e.path}`).join(", ")})` : ""}`);
   for (const l of LEARN) ok(full.body.includes(l.summary), `/llms-full.txt carries the ${l.slug} summary`);
   const llms = (await text("/llms.txt")).body;
-  ok(llms.includes(`${BASE_URL}/llms-full.txt`), "/llms.txt links /llms-full.txt");
+  ok(/(?:^|[\s(])\/llms-full\.txt\b/.test(llms) && /\nBase URL: [^\n]+\n/.test(llms), "/llms.txt links /llms-full.txt (a path on its Base URL line)");
   ok(full.body.startsWith(llms.trimEnd().split("\n")[0]), "/llms-full.txt opens with the /llms.txt content");
 
   const guide = (await text("/guides/agent-hosts")).body;

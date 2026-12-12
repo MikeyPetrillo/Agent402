@@ -113,7 +113,7 @@ for (const slug of EXPECTED) {
   for (const slug of EXPECTED) {
     const path = `/integrations/${slug}`;
     ok(sm.includes(`<loc>${BASE}${path}</loc>`) && mono.includes(`<loc>${BASE}${path}</loc>`), `${slug}: in the learn and integrations sitemap and the monolith`);
-    ok(llms.includes(`(${BASE}${path})`), `${slug}: in /llms.txt`);
+    ok(llms.includes(`](${path})`), `${slug}: in /llms.txt (a path on its Base URL)`);
     ok(index.includes(`/integrations/${slug}"`), `${slug}: linked from the integrations index`);
     ok(JSON.stringify(PAGE_SOURCES[path]) === JSON.stringify(["src/coding-harness-pages.js"]) && ARTICLE_PAGES.includes(path), `${slug}: dated from its own module`);
   }

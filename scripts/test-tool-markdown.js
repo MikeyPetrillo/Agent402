@@ -283,7 +283,7 @@ try {
   {
     const short = await (await get("/llms.txt")).text();
     const full = await (await get("/llms-full.txt")).text();
-    ok(short.includes(`[/tools/{slug}.md](${SITE}/tools.md)`) && /Accept: text\/markdown/.test(short), "/llms.txt names the markdown copies and the Accept header");
+    ok(short.includes("[/tools/{slug}.md](/tools.md)") && /Accept: text\/markdown/.test(short), "/llms.txt names the markdown copies and the Accept header");
     ok(full.includes("/guides/{slug}.md") && full.includes("/docs/{slug}.md"), "/llms-full.txt names every copy path");
   }
 } finally {

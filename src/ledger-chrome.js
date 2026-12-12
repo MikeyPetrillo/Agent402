@@ -1482,6 +1482,8 @@ export function wrapCodeBlocks(html) {
 // count change a new image URL, which busts those caches on the next crawl.
 let ogImageVersion = "";
 export function setOgImageVersion(v) { ogImageVersion = String(v || ""); }
+/** The site card's address with the current version stamp, for a page that writes its own head. */
+export function siteCardUrl(baseUrl) { return `${String(baseUrl || "").replace(/\/+$/, "")}/card.png${ogImageVersion ? `?v=${ogImageVersion}` : ""}`; }
 
 // Cookieless client-side analytics: $pageview + $pageleave (bounce/duration) +
 // $web_vitals, loaded and ingested FIRST-PARTY through /e (the reverse proxy in

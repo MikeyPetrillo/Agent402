@@ -6,7 +6,11 @@
 //              SDK pay from a wallet too (ANTHROPIC_BASE_URL=http://127.0.0.1:<port>).
 //   Responses  POST /v1/responses        -> the Responses route of the model's
 //              tier (the metered one for explicit models by default), for
-//              clients that speak only the OpenAI Responses wire.
+//              clients that speak only the OpenAI Responses wire. Custom
+//              (freeform) tools are served as one-string function tools and
+//              their calls come back as custom_tool_call items; any other
+//              non-function tool type is answered a 400 that names it, before
+//              any payment (./responses-tools.js).
 // The model id "default" names the gateway's own metered default model when it
 // holds a coding agent's prompt, else the cheapest listed model that does
 // (defaultPrimary), read from the same catalog at start.
@@ -57,6 +61,7 @@ import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { AUTO_ID, routesFromCatalog, stripTrailingSlashes, defaultPrimary } from "./models.js";
 import { DEFAULT_MAX_PER_CALL_USD, capValue, capsSet, createSpendBook, guardSpend } from "./spend.js";
+import { translateResponsesRequest, translateResponsesAnswer, createResponsesStreamTranslator } from "./responses-tools.js";
 
 export const DEFAULT_UPSTREAM = "https://agent402.tools";
 export const PKG_VERSION = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")).version;
@@ -261,7 +266,9 @@ export async function startProxy({ upstream = DEFAULT_UPSTREAM, creditsKey = nul
   // Pays and forwards one call. Streams pass through byte for byte; a refused
   // paid call's offer-carrying JSON body is answered in the client wire's own
   // error shape (wire.mapRefusal); every other upstream body is relayed as sent.
-  async function forward(req, res, endpoint, outbound, extraHeaders, wire) {
+  // `customNames` (Responses only): the custom tools sent up as functions,
+  // whose calls are turned back into custom_tool_call items on a 200.
+  async function forward(req, res, endpoint, outbound, extraHeaders, wire, customNames = null) {
     const clientIdem = typeof req.headers["idempotency-key"] === "string" && /^[\w.:-]{8,128}$/.test(req.headers["idempotency-key"]) ? req.headers["idempotency-key"] : null;
     const headers = { "content-type": "application/json", accept: req.headers.accept || "application/json", "idempotency-key": clientIdem || randomUUID(), "user-agent": USER_AGENT, ...extraHeaders };
     if (key) headers.authorization = `Bearer ${key}`;
@@ -290,6 +297,26 @@ export async function startProxy({ upstream = DEFAULT_UPSTREAM, creditsKey = nul
       }
       res.writeHead(up.status, passthrough);
       return res.end(raw);
+    }
+    if (customNames && customNames.size && up.ok && up.body) {
+      if (/text\/event-stream/i.test(passthrough["content-type"] || "")) {
+        res.writeHead(up.status, passthrough);
+        const tr = createResponsesStreamTranslator(customNames);
+        const dec = new TextDecoder();
+        const reader = up.body.getReader();
+        req.on("close", () => { reader.cancel().catch(() => {}); });
+        for (;;) { const { done, value } = await reader.read(); if (done) break; const out = tr.push(dec.decode(value, { stream: true })); if (out) res.write(out); }
+        const tail = tr.push(dec.decode()) + tr.end();
+        if (tail) res.write(tail);
+        return res.end();
+      }
+      if (/json/i.test(passthrough["content-type"] || "")) {
+        const raw = await up.text();
+        let doc = null;
+        try { doc = JSON.parse(raw); } catch { /* relayed as sent */ }
+        res.writeHead(up.status, passthrough);
+        return res.end(doc ? JSON.stringify(translateResponsesAnswer(doc, customNames)) : raw);
+      }
     }
     res.writeHead(up.status, passthrough);
     if (!up.body) return res.end();
@@ -349,11 +376,17 @@ export async function startProxy({ upstream = DEFAULT_UPSTREAM, creditsKey = nul
         if (!route || !path) {
           return json(res, 400, { error: { message: `Unknown model "${requested}". Use "${DEFAULT_MODEL_ALIAS}" or an id from GET /v1/models (${table.size} available).`, type: "invalid_request_error", code: "model_not_found" } });
         }
+        let translated;
+        try { translated = translateResponsesRequest(body); } catch (e) {
+          if (e?.statusCode === 400) return json(res, 400, { error: { message: e.message, type: "invalid_request_error", code: "unsupported_tool_type" } });
+          throw e;
+        }
+        body = translated.body;
         if (!paid) return json(res, 402, { error: { message: UNCONFIGURED, type: "payment_required", code: "agent402_unconfigured" }, topup: `${upstream}/credits`, priceUsd: route.priceUsd });
         if (signerMissing) return json(res, 402, OPENAI_WIRE.error("payment_required", SIGNER_MISSING, "x402_client_required"));
         const outbound = { ...body };
         if (route.id === AUTO_ID) delete outbound.model; else outbound.model = route.id;
-        return await forward(req, res, path, outbound, {}, OPENAI_WIRE);
+        return await forward(req, res, path, outbound, {}, OPENAI_WIRE, translated.customNames);
       }
       if (req.method === "POST" && url.pathname === "/v1/messages") {
         const raw = await readBody(req);

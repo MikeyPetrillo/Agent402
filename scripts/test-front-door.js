@@ -231,8 +231,11 @@ function assertAccess(label, text, powCount, wires) {
   const sectionOf = (t, name) => { const a = t.indexOf(`\n## ${name}\n`); if (a < 0) return ""; const b = t.indexOf("\n## ", a + 4); return t.slice(a + 1, b < 0 ? undefined : b); };
   const short = sectionOf(llmsTxt(B, {}), "Key machine surfaces"), full = sectionOf(llmsFullTxt(B, {}), "Key machine surfaces");
   const entries = (s) => s.split("\n").filter((l) => /^- \[/.test(l));
-  const linkOf = (l) => (l.match(/^- \[[^\]]+\]\([^)\s]+\)/) || [""])[0];
+  // The short list links each surface as a path on its Base URL line; the
+  // full one keeps the origin. Both name the same address.
+  const linkOf = (l) => (l.match(/^- \[[^\]]+\]\([^)\s]+\)/) || [""])[0].split(`](${B}/`).join("](/");
   const S = entries(short), F = entries(full);
+  ok(S.length > 0 && S.every((l) => /^- \[[^\]]+\]\(\/[^/)]/.test(l)) && /\nBase URL: https:\/\/agent402\.tools \(every path below is on it\)\n/.test(llmsTxt(B, {})), "unit: each /llms.txt surface links a path, and the Base URL line it resolves against is in the file");
   ok(F.length >= 20 && S.length === F.length && F.every((l, i) => linkOf(S[i]) === linkOf(l)), `unit: /llms.txt lists every machine surface /llms-full.txt does, in order (${S.length} of ${F.length})`);
   // Two briefs carry what other suites pin in the short index: the
   // leaderboard's method and readers, the route-execute tier prices.
@@ -261,8 +264,11 @@ const BASE_URL = "http://agent402.test";
 // /llms.txt's own bound: the deploy workflow fails production's file at
 // 16,384 bytes, and every boot here (switches off, MPP on, and every switch
 // production can turn on) stays at most this, about 1.4 KB under it, so the
-// next added line does not reach the cap unseen.
+// next added line does not reach the cap unseen. With every switch on, the
+// file also keeps LLMS_HEADROOM under the bound, so a release that adds a
+// few lines does not have to trim the index first.
 const LLMS_BOUND = 15_000;
+const LLMS_HEADROOM = 1_000;
 let proc = null;
 const stopProc = () => { try { proc?.kill("SIGKILL"); } catch {} proc = null; };
 process.on("exit", () => { stopProc(); try { fac.close(); } catch {} });
@@ -555,6 +561,18 @@ async function readSurfaces(B, tag, { mpp = false, door402 = true } = {}) {
     MPP_LIGHTNING: "on", X402_LNBTC: "on", L402: "on", LIGHTNING_NETWORK: "mainnet", LIGHTNING_WALLET_MNEMONIC: `test-fake:${randomBytes(6).toString("hex")}`, LIGHTNING_MEMORY_STORE: "on", LIGHTNING_TEST_RATE_USD: "90000",
     CREDITS_SALES: "on", MCP_OAUTH: "on", CREDITS_GUARDS_FILE: join(ROOT, "docs/example-credits-guards.json"), CREDITS_GUARDS_JSON: "",
     PROVIDER_REGIONS: "on", SANCTIONS_GEO_BLOCK: "on", UPSTREAM_KEY: "on", AGENT402_SHOW_ROUTER: "1",
+    // The other switch-gated clauses, all at once: the Link agent token perk
+    // (its access clause), sponsored listings (the ads paragraph), the AWS
+    // listing (the bill line: the /aws gate with a test key and the public
+    // listing address), the Onramp link, the returning-wallet and cheaper-retry
+    // prices, the answer contracts and every credits sales option.
+    LINK_IDENTITY_PERK: "on", SPONSORED_LISTINGS: "on",
+    AWS_MARKETPLACE_QUOTE_KEY: Buffer.from(generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey.export({ type: "pkcs8", format: "pem" })).toString("base64"),
+    AWS_MARKETPLACE_QUOTE_KEY_ID: "front-door-q1", AWS_MARKETPLACE_PRODUCT_ID: "prod-frontdoortest01", AWS_MARKETPLACE_SLUGS: "",
+    AWS_MARKETPLACE_LISTING_URL: "https://aws.amazon.com/marketplace/pp/prodview-77f44jq2e4kki",
+    CDP_ONRAMP_PROJECT_ID: "front-door-placeholder", CDP_ONRAMP_API_KEY_ID: "front-door-placeholder", CDP_ONRAMP_API_KEY_SECRET: "front-door-placeholder",
+    RETURNING_WALLET_PRICE: "on", CHEAPER_RETRY: "on", PAID_ANSWER_CONTRACT: "on",
+    CREDITS_PERSONAL_US: "on", CREDITS_PERSONAL_ALL: "on", CREDITS_PROMO_CODES: "on", CREDITS_CRYPTO: "on",
   }, ["--import", "./scripts/lib/loopback-only-preload.js"]);
   const llms = await (await fetch(`${B}/llms.txt`)).text();
   const { leadSentence } = await import("../src/positioning.js");
@@ -569,6 +587,7 @@ async function readSurfaces(B, tag, { mpp = false, door402 = true } = {}) {
   // bound below is read with every one of them in the text.
   ok(/\*\*MPP sessions, one deposit for many calls/.test(llms) && /\/guides\/mpp-sessions/.test(llms) && /\*\*Signed offers\.\*\*/.test(llms), "prod: /llms.txt carries the MPP sessions and signed offers lines");
   ok(/`lightning` charge/.test(llms) && /- Regions: /.test(llms) && /listed on the hosted connector/.test(llms), "prod: /llms.txt carries the Lightning method, the regions line and the hosted sellers.list");
+  ok(/Link agent attestation token/.test(llms) && /^Ads: /m.test(llms) && /AWS Marketplace/.test(llms), "prod: /llms.txt carries the Link token perk clause, the ads paragraph and the AWS bill line, so the bound is read with each of them in the text");
   // Bring your own key: the switch is on in this boot, but the line renders
   // only while a tool takes a key (upstreamKeyAnyTool, src/upstream-key.js).
   // This tree lists none, so neither index says anything about own keys; the
@@ -597,7 +616,8 @@ async function readSurfaces(B, tag, { mpp = false, door402 = true } = {}) {
     const init = await fetch(`${B}/mcp`, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "front-door-test", version: "0" } } }) });
     const it = await init.text();
     const ir = (init.headers.get("content-type") || "").startsWith("text/event-stream") ? JSON.parse(it.split("\n").filter((l) => l.startsWith("data:")).map((l) => l.slice(5).trim()).join("")) : JSON.parse(it);
-    ok(/\nNo wallet\? Pay by card: connect [^\n]*\/mcp\/credits instead/.test(ir.result?.instructions || ""), "prod: the hosted initialize instructions name the card sign-in");
+    // CREDITS_CRYPTO is on in this boot, so the method reads "card or crypto (USDC)".
+    ok(/\nNo wallet\? Pay by card[^:\n]*: connect [^\n]*\/mcp\/credits instead/.test(ir.result?.instructions || ""), "prod: the hosted initialize instructions name the card sign-in");
     const openapi = await (await fetch(`${B}/openapi.json`)).json();
     ok(String(openapi.info?.description || "").startsWith(`${frontDoorLead({ mpp: true, card: true })} ${card} First call:`), "prod: openapi info.description opens with the lead and the card sentence");
   }
@@ -622,14 +642,14 @@ async function readSurfaces(B, tag, { mpp = false, door402 = true } = {}) {
   // The public index clause on each listed chain whose line this boot leaves
   // without it (a chain it does not serve), and CASHCAT beside USDG.
   const indexClause = `; the facilitator that settles it publishes each settlement on its public index (${PROD_ORIGIN}/privacy#public-settlement-index)`;
-  const chainLine = (key) => llms.split("\n").find((l) => l.includes(`](${BASE_URL}/${key}): `)) || "";
+  const chainLine = (key) => llms.split("\n").find((l) => l.includes(`](/${key}): `)) || "";
   const unindexed = PUBLIC_INDEX_CHAINS.split(",").filter((k) => chainLine(k) && !chainLine(k).includes("public index"));
   const stubGaps = unindexed.length * indexClause.length + (chainLine("robinhood").includes("CASHCAT") ? 0 : " or CASHCAT".length);
   const total = Buffer.byteLength(llms) + hostGrowth + gateway + channels + stubGaps;
   // This measures the tree under test with every switch production can turn
   // on; production's own served file is read by the deploy workflow's
   // surface check, at 16,384.
-  ok(total <= LLMS_BOUND, `prod: /llms.txt with every switch on stays at most ${LLMS_BOUND} bytes (${Buffer.byteLength(llms)} served here, ${total} on production's origin with the batched option, channels and ${unindexed.join(", ") || "no"} public index clause added)`);
+  ok(total <= LLMS_BOUND - LLMS_HEADROOM, `prod: /llms.txt with every switch on stays at most ${LLMS_BOUND - LLMS_HEADROOM} bytes, ${LLMS_HEADROOM} under its ${LLMS_BOUND}-byte bound (${Buffer.byteLength(llms)} served here, ${total} on production's origin with the batched option, channels and ${unindexed.join(", ") || "no"} public index clause added)`);
 }
 
 console.log(`\n${pass} passed, ${failed} failed`);

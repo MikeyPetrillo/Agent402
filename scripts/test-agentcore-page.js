@@ -172,7 +172,7 @@ try {
     ok(/<lastmod>\d{4}-\d{2}-\d{2}/.test(row), `${sm} dates the page`);
   }
   const llms = await get("/llms.txt");
-  ok(llms.status === 200 && llms.text.split("\n").some((l) => l.startsWith(`- [${AGENTCORE_NAME}](`) && new URL(l.slice(l.indexOf("(") + 1, l.indexOf(")"))).pathname === `/integrations/${AGENTCORE_SLUG}`), "/llms.txt links the page");
+  ok(llms.status === 200 && llms.text.split("\n").some((l) => l.startsWith(`- [${AGENTCORE_NAME}](`) && new URL(l.slice(l.indexOf("(") + 1, l.indexOf(")")), "https://agent402.invalid").pathname === `/integrations/${AGENTCORE_SLUG}`), "/llms.txt links the page");
   eq((await get("/integrations/agentcore-nope")).status, 404, "an unknown slug is still a 404");
   eq((await get("/integrations/strands")).status, 200, "a package page still answers");
 } finally { await srv.stop(); }

@@ -111,7 +111,8 @@ try {
   const sitemaps = (await Promise.all(["/sitemap.xml", "/sitemap-pages.xml", "/sitemap-guides.xml"].map(get))).map((x) => x.text).join("\n");
   ok(sitemaps.includes(`<loc>${SITE}${PATH}</loc>`), `${PATH} is in the sitemap`);
   // The short index keeps what the page is and the credit; the full one adds the not-advice words.
-  const lineOf = (text) => text.split("\n").find((l) => l.startsWith(`- [${PATH}](${SITE}${PATH})`)) || "";
+  // The short index links the page as a path on its Base URL; the full one keeps the origin.
+  const lineOf = (text) => text.split("\n").find((l) => l.startsWith(`- [${PATH}](${SITE}${PATH})`) || l.startsWith(`- [${PATH}](${PATH})`)) || "";
   const short = lineOf((await get("/llms.txt")).text), full = lineOf((await get("/llms-full.txt")).text);
   const CREDIT = /Powered by CoinGecko \(https:\/\/www\.coingecko\.com\/en\/api\)/;
   ok(CREDIT.test(short) && /not a price series/.test(short), `${PATH} is listed in /llms.txt with what it is and the credit (${short})`);

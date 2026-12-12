@@ -52,7 +52,7 @@ try {
   // (scripts/test-front-door.js holds the short one to its byte budget).
   const llms = (await get("/llms.txt")).text;
   const llmsFull = (await get("/llms-full.txt")).text;
-  ok(llms.includes(`${SITE}/guides)`) && llmsFull.includes(`${SITE}/guides)`), "/llms.txt and /llms-full.txt link the guides index");
+  ok(llms.includes("- [/guides](/guides)") && llmsFull.includes(`${SITE}/guides)`), "/llms.txt and /llms-full.txt link the guides index");
   const inSitemap = (p) => sitemaps.includes(`<loc>${SITE}${p}</loc>`);
 
   // --- /insider-trades-api ------------------------------------------------

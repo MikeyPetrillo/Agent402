@@ -966,7 +966,7 @@ async function fetchAllBazaarItems(baseUrl, opts) {
 
 // Exported for scripts/test-leaderboard-redaction.js (the messages this
 // throws reach the public /api/leaderboard as cache.lastError).
-export async function rpcCall(rpcs, method, params, { passes = 2 } = {}) {
+export async function rpcCall(rpcs, method, params, { passes = 2, onHost = null } = {}) {
   let lastErr;
   for (let attempt = 0; attempt < passes; attempt++) {
     for (const url of rpcs) {
@@ -988,7 +988,7 @@ export async function rpcCall(rpcs, method, params, { passes = 2 } = {}) {
         // already apply — this file was the instance the fix never reached
         // (leak audit 2026-08-18).
         catch { lastErr = new Error(`${rpcHost(url)}: non-JSON (${r.status})`); continue; }
-        if (j.result !== undefined) return j.result;
+        if (j.result !== undefined) { if (onHost) onHost(rpcHost(url)); return j.result; }
         lastErr = new Error(`${rpcHost(url)}: ${redactSecrets(JSON.stringify(j.error ?? j)).slice(0, 160)}`);
       } catch (e) {
         lastErr = e;
@@ -1158,8 +1158,10 @@ export async function runLeaderboard(overrides = {}) {
   const cutError = () => Object.assign(new Error("board rebuild stopped at its bound"), { boardRunCut: true });
 
   // 1. Bazaar discovery (paginated) → per-item payTo for Base-mainnet USDC.
-  onProgress(`[1/3] Fetching Bazaar discovery (${opts.bazaarUrl})…`);
-  const { items, total } = await fetchAllBazaarItems(opts.bazaarUrl, opts);
+  // `bazaar: false` (the other-chain boards, src/evm-chain-boards.js) reads
+  // no registry: the scan's wallets are the crawl's alone.
+  onProgress(opts.bazaar === false ? "[1/3] No registry walk: the crawl's wallets only" : `[1/3] Fetching Bazaar discovery (${opts.bazaarUrl})…`);
+  const { items, total } = opts.bazaar === false ? { items: [], total: 0 } : await fetchAllBazaarItems(opts.bazaarUrl, opts);
   if (cut()) return { aborted: true };
   let sellers = await extractWalletsFromBazaarAsync({ items }, chain);
   onProgress(`      ${items.length}/${total ?? "?"} listings → ${sellers.length} unique ${chain.label}-mainnet wallets`);
@@ -1233,6 +1235,10 @@ export async function runLeaderboard(overrides = {}) {
   let transferCount = 0;
   let failedChunks = 0;
   let callCount = walletChunks.length * blockChunks.length;
+  // `reportRpc` (the other-chain boards): which RPC host answered each
+  // eth_getLogs, by host only (an Alchemy URL carries its key in the path).
+  const rpcHosts = opts.reportRpc === true ? {} : null;
+  const onHost = rpcHosts ? (h) => { rpcHosts[h] = (rpcHosts[h] || 0) + 1; } : null;
   // The first block a failed read left unread, per wallet: the seller-funding
   // pass never works a wallet's pools past it.
   const failedFromByWallet = new Map();
@@ -1276,7 +1282,7 @@ export async function runLeaderboard(overrides = {}) {
             toBlock: "0x" + to.toString(16),
             address: chain.token,
             topics: [TRANSFER, null, chunk],
-          }]);
+          }], { onHost });
           if (Array.isArray(part) && part.length) {
             const chunkTransfers = part.map((l) => ({
               wallet: ("0x" + l.topics[2].slice(-40)).toLowerCase(),
@@ -1451,6 +1457,8 @@ export async function runLeaderboard(overrides = {}) {
     ...(fundingScan ? { routerFundingScan: fundingScan } : {}),
     // Operator-only (removed from every served copy): how this scan read the window.
     ...(logCacheScan ? { logCacheScan } : {}),
+    // Asked for by the caller only (never on the Base board's served copy).
+    ...(rpcHosts ? { rpcScan: { getLogsCalls: callCount, failedCalls: failedChunks, blockChunks: blockChunks.length, walletChunks: walletChunks.length, hosts: rpcHosts } } : {}),
     // Honesty flags: a partial scan under-covers the window (missed ranges
     // mean some settlements aren't counted) — never render it as if it were
     // a complete scan. See ledger-leaderboard.js / x402-index.js for where

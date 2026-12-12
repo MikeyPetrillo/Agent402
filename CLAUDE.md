@@ -662,7 +662,11 @@ offers personal use everywhere outside sanctioned regions, with Stripe Tax compu
 host and key header for `COINGECKO_API_KEY` (`src/tools/coingecko-endpoint.js`, the only file
 that names them): a paid key needs `pro`, and a keyless call uses the public host whatever the
 tier. `OPEN_METEO_API_KEY` present = the weather tools read Open-Meteo's keyed
-hosts; unset = its public hosts. `RESEARCH_SUBQUESTION_RERANK` (a runtime switch, `src/feature-flags.js`; off by
+hosts; unset = its public hosts. `EVM_CHAIN_BOARDS=on` (`src/evm-chain-boards.js`) reads, at the board slots, 7-day per-call
+USDC transfers into indexed sellers' payout addresses on every EVM rail other than Base for the
+/x402-stats per-chain split; unset, those chains read `counted: false` and no chain read is made. Its
+reading is the state database row `evm-chain-boards.json`, else `EVM_CHAIN_BOARDS_FILE` (default
+`/data/evm-chain-boards.json`). `RESEARCH_SUBQUESTION_RERANK` (a runtime switch, `src/feature-flags.js`; off by
 default) ranks research-pro's and research-max's sources per sub-question and takes turns across them;
 off, every source is ranked against the question. Per-variable notes and thresholds live in `CLAUDE.local.md`. The backup
 bucket credentials (`BACKUP_S3_*`) live on Railway only, shown by `railway bucket credentials` and pasted by the operator

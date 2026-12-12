@@ -118,7 +118,7 @@ const sm = sitemapPages(BASE, {});
 ok(sm.includes(`${BASE}/glossary`), "sitemap-pages lists /glossary");
 ok(sm.includes(`${BASE}/blog/what-is-agentic-finance-aifi`), "sitemap-pages lists the AIFI post");
 const llms = llmsTxt(BASE, {});
-ok(llms.includes(`${BASE}/glossary`) && llms.includes(`${BASE}/agentic-finance`), "llms.txt points agents at /glossary and /agentic-finance");
+ok(llms.includes("Glossary: /glossary.") && llms.includes("Agentic Finance: /agentic-finance."), "llms.txt points agents at /glossary and /agentic-finance (paths on its Base URL)");
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
