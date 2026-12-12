@@ -650,7 +650,7 @@ Actions secrets), never in the repo. Rollout switches are generally "key present
 (`src/tools/stock-provider.js`); it is active only with its own key, else the stock tools and packs are unlisted. `KALSHI_TOOLS=on`
 (`src/kalshi-switch.js`) lists the Kalshi tools; unset, they are unlisted and answer 503. `CONTRACTOR_REPORT=on`
 (`src/contractor-report-switch.js`) offers the federal contractor report; unset, it is unlisted, unsold and answers 503. `FORM_INBOX=on`
-(`src/form-inbox-switch.js`, with `FORM_INBOX_KEY`) offers hosted form inboxes, paid from a credits key with a proven email only; `closing` keeps owner reads and deletes; unset, the tool is unlisted, unsold and every form inbox route answers 503. `HEIC_DECODE=on`
+(`src/form-inbox-switch.js`, with `FORM_INBOX_KEY`) offers hosted form inboxes, paid from a credits key with a proven email only; `closing` keeps owner reads and deletes; unset, the tool is unlisted, unsold and every form inbox route answers 503; `FORM_INBOX_MAX` (default 500) caps the inboxes the server holds, `FORM_INBOX_MAX_PER_OWNER` (default 20) those one credits key holds, and `FORM_INBOX_DIR` (unset = `form-inbox` under the data root) holds them on a build with no state database. `HEIC_DECODE=on`
 (`src/heic-switch.js`) decodes HEIC photos for the image tools when the optional decoder package is installed; unset, no HEVC decoder runs, a HEIC photo
 answers 415 and no listing or changelog line offers HEIC (image-exif reads its EXIF either way). `CREDITS_PERSONAL_US=on` (`src/credits-sales.js`)
 sells credits for personal use to US buyers; unset, credits are sold for business and builder use only. `CREDITS_PERSONAL_ALL=on` (with it)
