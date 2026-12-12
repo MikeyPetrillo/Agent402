@@ -90,7 +90,7 @@ const full = x402StatsPage(BASE, { snapshot, market: { categories: [{ category: 
 ok(styleAttrs(full) === 0 && full.includes(">crypto<") && full.includes(">120<") && full.includes(">400<"), "the stats page prints the figures, with no style attribute");
 ok(!/sales|revenue|\$\d/i.test(stripElements(full, ["script", "style", "nav", "footer"], "").replace(/any one seller's sales/, "")), "the stats page states no sale figure and no price");
 const empty = x402StatsPage(BASE, {});
-ok(!/<dd>0<\/dd>/.test(empty) && (empty.match(/is not in hand on this server right now/g) || []).length === 6, "with no readings every section says so, never a zero");
+ok(!/<dd>0<\/dd>/.test(empty) && (empty.match(/is not in hand on this server right now/g) || []).length === 5 && !/>0<\/td>/.test(empty) && /never counted as zero/.test(empty), "with no readings every section says so and every chain reads not read, never a zero");
 // Settlements on other chains: the Solana board's 7-day rows and the Tempo MPP
 // board's 7-day totals, each with this server's own row left out.
 {
@@ -101,13 +101,14 @@ ok(!/<dd>0<\/dd>/.test(empty) && (empty.match(/is not in hand on this server rig
     { recipient: "0xa", self: false, d7: { transfers: 30 } }, { recipient: "0xb", self: false, d7: { transfers: 0 } }, { recipient: "0xours", self: true, d7: { transfers: 1000 } },
   ] };
   const g = x402StatsFigures({ solana, tempo });
-  const sol2 = g.other?.find((c) => c.chain === "Solana"), tem = g.other?.find((c) => c.chain === "Tempo (MPP)");
-  ok(sol2?.transfers7d === 40 && sol2.payouts7d === 1 && sol2.scanned === 2 && tem?.transfers7d === 30 && tem.payouts7d === 1 && tem.scanned === 2, `other chains: 7-day transfers and paid payout addresses, this server's own row in neither (${JSON.stringify(g.other)})`);
+  const sol2 = g.chains.find((c) => c.chain === "Solana"), tem = g.chains.find((c) => c.chain === "Tempo (MPP)");
+  ok(sol2?.counted && sol2.transfers7d === 40 && sol2.addressesPaid7d === 1 && sol2.addressesRead === 2 && tem?.counted && tem.transfers7d === 30 && tem.addressesPaid7d === 1 && tem.addressesRead === 2, `other chains: 7-day transfers and paid payout addresses, this server's own row in neither (${JSON.stringify(g.chains)})`);
   const page = x402StatsPage(BASE, { solana, tempo });
-  ok(page.includes(">Settlements on other chains<") && page.includes(">40<") && page.includes(">30<") && !page.includes(">900<") && !page.includes(">1,000<") && page.includes("/api/solana-leaderboard") && page.includes("never the route it paid for"), "the page prints both chains' counts, links their data and says why no count is split by tool");
-  ok(x402StatsFigures({ solana: { ...solana, window: "24h" } }).other === null && x402StatsFigures({ solana: { ...solana, scannedAt: null } }).other === null && x402StatsFigures({ tempo: { ...tempo, generatedAt: 0 } }).other === null, "a Solana board on another window, an unscanned one or an unbuilt Tempo board prints nothing for that chain");
+  ok(page.includes(">Settlements by chain<") && page.includes(">40<") && page.includes(">30<") && !page.includes(">900<") && !page.includes(">1,000<") && page.includes("/api/solana-leaderboard") && page.includes("never the route it paid for"), "the page prints both chains' counts, links their data and says why no count is split by tool");
+  const counted = (r, chain) => r.chains.find((c) => c.chain === chain)?.counted;
+  ok(counted(x402StatsFigures({ solana: { ...solana, window: "24h" } }), "Solana") === false && counted(x402StatsFigures({ solana: { ...solana, scannedAt: null } }), "Solana") === false && counted(x402StatsFigures({ tempo: { ...tempo, generatedAt: 0 } }), "Tempo (MPP)") === false, "a Solana board on another window, an unscanned one or an unbuilt Tempo board reads not counted for that chain");
   const partial = x402StatsPage(BASE, { solana: { ...solana, windowComplete: false } });
-  ok(/count is a floor/.test(partial), "a Solana window still reading back says the count is a floor");
+  ok(/counts are floors/.test(partial), "a Solana window still reading back says the count is a floor");
 }
 ok(X402_STATS_PATH === "/x402-stats", "the stats page path");
 

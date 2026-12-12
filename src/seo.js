@@ -242,6 +242,7 @@ export function robotsTxt(baseUrl) {
     "Allow: /api/mpp-leaderboard",
     "Allow: /api/solana-leaderboard",
     "Allow: /api/x402-economy",
+    "Allow: /api/x402-stats",
     "Allow: /api/skill-packs.json",
     "Allow: /api/refunds",
     "Allow: /api/gateway-status",
@@ -770,6 +771,7 @@ ${flatTiersLine()}
 - [/api/leaderboard](${baseUrl}/api/leaderboard): public on-chain ranking of x402 sellers by Base USDC settled volume, served as the TOP N and never the whole board - 25 rows by default, 50 the ceiling, and \`totalSellers\` carries how many are ranked in all, so a seller you cannot see in the rows may simply rank below them. Only sellers that SETTLED inside \`windowServed\` rank at all (pipeline: public x402 discovery registry → \`eth_getLogs\` on Base USDC → per-call ceiling filter, reported as \`maxCallUsd\` → aggregate by payTo; params \`?sort=usd|calls\`, \`?top=N\`, \`?include=external|all\`) - same data as the MCP tool \`sellers.list\` (${sellersListWhere()}) and the \`agent402-client\` SDK method \`topSellers()\`
 - [/api/mpp-index](${baseUrl}/api/mpp-index): the MPP seller index (live-verified WWW-Authenticate: Payment sellers with the payment offers their real 402 makes: method, recipient, currency, chain)
 - [/api/mpp-leaderboard](${baseUrl}/api/mpp-leaderboard): on-chain ranking of MPP sellers by inbound USDC.e transfers on Tempo to their live recipient (window, distinct payers, volume; \`routable\` = the router will pay them)
+- [/api/x402-stats](${baseUrl}/api/x402-stats): the x402 ecosystem in figures as JSON (page: [/x402-stats](${baseUrl}/x402-stats)): sellers and tools from the open index, and \`chains\`, one row per chain we accept with its 7-day settlement count, or \`counted: false\` and a \`reason\` when no reading is in hand
 - [/.well-known/x402](${baseUrl}/.well-known/x402): one-fetch service manifest (identity, payment options, capability map, MCP, trust signals)
 - [/.well-known/agent-card.json](${baseUrl}/.well-known/agent-card.json): our A2A AgentCard (also at /.well-known/agent.json) - name, skills, transport. It declares HTTP+JSON rather than the spec's default JSONRPC because that is what we actually serve
 - [/mcp/server-card](${baseUrl}/mcp/server-card): our MCP server card (also at /.well-known/mcp/server-card.json) - name, version and the streamable HTTP endpoint at /mcp, as the connector reports them at initialize. Each listed tool's definition fingerprint (sha256, the same value as its tools/list \`_meta["tools.agent402/fingerprint"]\`) is at [/mcp/fingerprints.json](${baseUrl}/mcp/fingerprints.json), also linked from the card: pin it when a tool is approved and review the tool again when it changes

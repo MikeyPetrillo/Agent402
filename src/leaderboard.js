@@ -1158,8 +1158,10 @@ export async function runLeaderboard(overrides = {}) {
   const cutError = () => Object.assign(new Error("board rebuild stopped at its bound"), { boardRunCut: true });
 
   // 1. Bazaar discovery (paginated) → per-item payTo for Base-mainnet USDC.
-  onProgress(`[1/3] Fetching Bazaar discovery (${opts.bazaarUrl})…`);
-  const { items, total } = await fetchAllBazaarItems(opts.bazaarUrl, opts);
+  // `bazaar: false` (the other-chain boards, src/evm-chain-boards.js) reads
+  // no registry: the scan's wallets are the crawl's alone.
+  onProgress(opts.bazaar === false ? "[1/3] No registry walk: the crawl's wallets only" : `[1/3] Fetching Bazaar discovery (${opts.bazaarUrl})…`);
+  const { items, total } = opts.bazaar === false ? { items: [], total: 0 } : await fetchAllBazaarItems(opts.bazaarUrl, opts);
   if (cut()) return { aborted: true };
   let sellers = await extractWalletsFromBazaarAsync({ items }, chain);
   onProgress(`      ${items.length}/${total ?? "?"} listings → ${sellers.length} unique ${chain.label}-mainnet wallets`);

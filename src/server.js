@@ -656,7 +656,8 @@ import { speechPage } from "./speech-page.js";
 import { agenticFinancePage } from "./agentic-finance.js";
 import { x402TestPage } from "./x402-test-page.js";
 import { FREE_TOOLS_PATH, X402_TESTER_PATH, freeToolPage, freeToolsIndexPage, x402TesterPage } from "./free-tool-pages.js";
-import { X402_STATS_PATH, x402StatsPage } from "./x402-stats-page.js";
+import { X402_STATS_PATH, x402StatsPage, x402StatsFigures } from "./x402-stats-page.js";
+import { startEvmChainBoards, evmChainBoardsEnabled, evmChainBoardsSnapshot } from "./evm-chain-boards.js";
 import { securityPage } from "./security-page.js";
 import { accessibilityPage } from "./accessibility-page.js";
 import { trustPage } from "./trust-page.js";
@@ -8998,18 +8999,27 @@ app.get("/marketplace", async (req, res) => {
 // the category mix, the MPP index and the Solana and Tempo seller boards, all in memory, and the Base settlement
 // reading only when it is already cached, so a visit starts no outside read.
 // The category mix reads the default limit, the one memo x402-market-pulse shares.
+// The other EVM rails' settlement counts come from src/evm-chain-boards.js.
+// GET /api/x402-stats serves the same figures as JSON (one memo for both).
+async function x402StatsReadings() {
+  let market = null;
+  try { market = await ecosystemMarket(); } catch { /* the section says it is not in hand */ }
+  let mpp = null;
+  try { mpp = mppIndexSnapshot(); } catch { /* same */ }
+  let solana = null;
+  try { solana = getSolanaLeaderboardSnapshot({ self: (process.env.SOLANA_WALLET_ADDRESS || "").trim() || null, window: "7d" }); } catch { /* same */ }
+  let tempo = null;
+  try { tempo = mppLeaderboardSnapshot(); } catch { /* same */ }
+  const evm = { enabled: evmChainBoardsEnabled(), snapshot: evmChainBoardsSnapshot() };
+  return { snapshot: getIndexSnapshot(), market, mpp, economy: economySnapshotCached(), solana, tempo, evm };
+}
 app.get(X402_STATS_PATH, async (_req, res) => {
-  htmlCache(res, 120, 600).send(await memoSurfaceAsync("x402-stats", 60_000, async () => {
-    let market = null;
-    try { market = await ecosystemMarket(); } catch { /* the section says it is not in hand */ }
-    let mpp = null;
-    try { mpp = mppIndexSnapshot(); } catch { /* same */ }
-    let solana = null;
-    try { solana = getSolanaLeaderboardSnapshot({ self: (process.env.SOLANA_WALLET_ADDRESS || "").trim() || null, window: "7d" }); } catch { /* same */ }
-    let tempo = null;
-    try { tempo = mppLeaderboardSnapshot(); } catch { /* same */ }
-    return x402StatsPage(BASE_URL, { snapshot: getIndexSnapshot(), market, mpp, economy: economySnapshotCached(), solana, tempo });
-  }));
+  htmlCache(res, 120, 600).send(await memoSurfaceAsync("x402-stats", 60_000, async () => x402StatsPage(BASE_URL, await x402StatsReadings())));
+});
+app.get("/api/x402-stats", async (_req, res) => {
+  const f = await memoSurfaceAsync("x402-stats-json", 60_000, async () => x402StatsFigures(await x402StatsReadings()));
+  res.set("Cache-Control", "public, max-age=120, stale-while-revalidate=600");
+  res.json({ spec: "x402-stats/1", window: "7d", ...f });
 });
 // The free tool pages (src/free-tool-pages.js): each runs a proof-of-work
 // tool from the catalog in the browser, with no wallet. A page whose tool
@@ -15024,6 +15034,13 @@ bootStep("startLeaderboardRefresh", () => startLeaderboardRefresh({
   // The prices those wallets' own routes publish, so a transfer to a wallet
   // only our crawl knows can be matched to a listed price like a Bazaar one.
   crawledPrices: (chain) => allPayToPricesAsync(chain?.caip2 || "eip155:8453"),
+}));
+// The other EVM rails' settlement counts for /x402-stats (src/evm-chain-boards.js):
+// the crawl's payTo wallets per chain, at the board slots, while EVM_CHAIN_BOARDS=on.
+bootStep("startEvmChainBoards", () => startEvmChainBoards({
+  payTosFor: (caip2) => allPayToOriginsAsync(caip2),
+  prices: (caip2) => allPayToPricesAsync(caip2),
+  ownWallets: [WALLET_ADDRESS, process.env.X402_UPSTREAM_BUYER_ADDRESS].filter(Boolean),
 }));
 // Warm the on-chain economy snapshot once, off the boot path: the cache is
 // cold exactly once per deploy and only a cold cache blocks a visitor.

@@ -46,7 +46,7 @@ ok(cad.BOARD_REFRESH_MS === 12 * H && cad.LEADERBOARD_DEFAULT_REFRESH_MS === 12 
 ok(cad.cadenceWords(cad.LEADERBOARD_DEFAULT_REFRESH_MS) === "every 12 hours" && cad.cadenceBadge(cad.LEADERBOARD_DEFAULT_REFRESH_MS) === "EVERY 12H", "the pages' words and badge follow the constant");
 {
   const slots = cad.BOARD_SLOT_HOURS_UTC;
-  ok(JSON.stringify(Object.keys(slots).sort()) === '["base","mpp","solana"]', "one row of slots per board");
+  ok(JSON.stringify(Object.keys(slots).sort()) === '["base","evm","mpp","solana"]', "one row of slots per board");
   ok(Object.values(slots).every((h) => h.length === 2 && h[1] - h[0] === 12 && h.every((x) => Number.isInteger(x) && x >= 0 && x < 24)), "each board has two slots a day, 12 hours apart");
   const all = Object.values(slots).flat();
   ok(new Set(all).size === all.length && all.every((a) => all.every((b) => a === b || Math.abs(a - b) >= 1)), `no two boards share a slot hour (${JSON.stringify(slots)})`);

@@ -8,7 +8,7 @@
  *  (src/board-refresh-slots.js): 3, 4 and 5 in the morning and afternoon, US
  *  Eastern standard time, the quiet hours of the day's traffic. */
 export const BOARD_REFRESH_MS = 12 * 60 * 60_000;
-export const BOARD_SLOT_HOURS_UTC = Object.freeze({ base: Object.freeze([8, 20]), solana: Object.freeze([9, 21]), mpp: Object.freeze([10, 22]) });
+export const BOARD_SLOT_HOURS_UTC = Object.freeze({ base: Object.freeze([8, 20]), solana: Object.freeze([9, 21]), mpp: Object.freeze([10, 22]), evm: Object.freeze([11, 23]) });
 
 /** Base seller leaderboard (src/leaderboard.js). LEADERBOARD_REFRESH_MS overrides
  *  (the board then runs on a plain interval of that length). */
