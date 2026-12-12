@@ -58,7 +58,7 @@ import { fileURLToPath } from "node:url";
 import v8 from "node:v8";
 import { PerformanceObserver } from "node:perf_hooks";
 import { ownStoreEnv } from "./lib/own-stores.js";
-import { bound, oursMs, OURS_READING } from "./lib/ours-clock.js";
+import { bound, freshBound, oursMs, OURS_READING } from "./lib/ours-clock.js";
 import { buildRoutePerfFixture } from "./lib/route-perf-fixture.js";
 
 const MB = 1024 * 1024;
@@ -152,9 +152,14 @@ const ballast = globalThis.__crawlHeapBallast = [];
 // The bounds. A turn on this heap carries the collector's work for it, so the
 // bound is wider than the small-heap suites' and scales with the same baseline.
 const LIMIT = bound(Number(process.env.CRAWL_HEAP_TURN_MS || 150), 8);
-// A turn this long must say what it was: a named span inside it.
-const NAMED = bound(Number(process.env.CRAWL_HEAP_NAMED_MS || 60), 3);
-log(`# ${SELLERS} sellers on a ${HEAP_MB} MB heap; ${LIMIT.note}; named from ${NAMED.ms} ms`);
+// A turn this long must say what it was: a named span inside it. The bar is
+// the floor or 3x the baseline job, timed again when each phase ends
+// (freshBound), never once per process: one baseline read on a quiet moment
+// set the bar for every phase of a run (CI read 20.8 ms where its other runs
+// read 24 to 58, so one run's bar was 62 ms where the rest were 71 to 174).
+const NAMED_FLOOR_MS = Number(process.env.CRAWL_HEAP_NAMED_MS || 60);
+const NAMED_K = 3;
+log(`# ${SELLERS} sellers on a ${HEAP_MB} MB heap; ${LIMIT.note}; named from ${NAMED_FLOOR_MS} ms or ${NAMED_K}x a baseline timed as each phase ends`);
 
 // ---- documents ---------------------------------------------------------------
 const accepts = [{ scheme: "exact", network: "eip155:8453", amount: "5000", asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", payTo: "0x000000000000000000000000000000000000dEaD", maxTimeoutSeconds: 60, extra: { name: "USD Coin", version: "2" } }];
@@ -285,6 +290,7 @@ let phase = "setup", recording = false;
   iv.unref();
 }
 const phaseHeap = [];
+const namedBars = []; // { label, ms, baselineMs } per phase
 async function measured(label, fn) {
   await new Promise((r) => setTimeout(r, 5));
   phase = label; recording = true;
@@ -293,6 +299,10 @@ async function measured(label, fn) {
   await new Promise((r) => setTimeout(r, 5)); // the last stretch ends in the microtasks that resolved it
   recording = false;
   const mine = turns.filter((t) => t.phase === label);
+  // The naming bar for this phase's turns, timed beside them.
+  const bar = freshBound(NAMED_FLOOR_MS, NAMED_K);
+  for (const t of mine) t.namedMs = bar.ms;
+  namedBars.push({ label, ms: bar.ms, baselineMs: bar.baselineMs });
   const worst = mine.reduce((a, t) => Math.max(a, t.ms), 0);
   phaseHeap.push({ label, heapMb: v8.getHeapStatistics().used_heap_size / MB, rssMb: process.memoryUsage().rss / MB });
   log(`# ${label}: ${Date.now() - t0} ms; longest turn ${worst.toFixed(0)} ms (${OURS_READING}); turns of ${TURN_NOTE_MS} ms or more: ${mine.length}`);
@@ -547,8 +557,10 @@ for (const label of phaseHeap.map((p) => p.label)) {
 // turn names a span (the job covers the whole cycle, so it says nothing about
 // one turn); a turn of the save or the reputation pass names its job. The
 // readers are requests, which the line names by route.
-const unnamed = ours.filter((t) => t.ms - t.gc >= NAMED.ms && !t.named.length && !/^readers/.test(t.phase) && (/^(crawl cycle|discovery)/.test(t.phase) || !t.jobs.length));
-ok(unnamed.length === 0, `every turn with ${NAMED.ms} ms or more of our own work names a span or its job (${unnamed.length} did not${unnamed[0] ? `; first: ${unnamed[0].ms.toFixed(0)} ms in ${unnamed[0].phase}` : ""})`);
+log(`# naming bars: ${namedBars.map((b) => `${b.label} ${b.ms} ms (baseline ${b.baselineMs.toFixed(1)} ms)`).join("; ")}`);
+ok(namedBars.length > 0 && namedBars.every((b) => b.ms >= NAMED_FLOOR_MS), `every phase's naming bar is at least the ${NAMED_FLOOR_MS} ms floor`);
+const unnamed = ours.filter((t) => t.ms - t.gc >= t.namedMs && !t.named.length && !/^readers/.test(t.phase) && (/^(crawl cycle|discovery)/.test(t.phase) || !t.jobs.length));
+ok(unnamed.length === 0, `every turn past its phase's naming bar (${Math.min(...namedBars.map((b) => b.ms))} to ${Math.max(...namedBars.map((b) => b.ms))} ms) of our own work names a span or its job (${unnamed.length} did not${unnamed[0] ? `; first: ${unnamed[0].ms.toFixed(0)} ms in ${unnamed[0].phase}, bar ${unnamed[0].namedMs} ms` : ""})`);
 // The walk and parse spans name no seller: a count or a kind only (the
 // manifest passes' span is named with the host, as scripts/test-loop-lag.js pins).
 const names = turns.flatMap((t) => t.named).filter((x) => !x.startsWith("crawl-manifest-passes ")).join(" ");
