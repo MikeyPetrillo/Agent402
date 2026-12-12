@@ -345,6 +345,7 @@ import { SOLANA_ACTIVITY_STATE_VERSION, SOLANA_ACTIVITY_MAX_ENTRIES } from "./so
 import { setEvmActivityUidBlocks } from "./evm-activity-store.js";
 import { REVENUE_SNAPSHOT_TTL_MS, revenueSnapshotCadence, revenueLedgerCadence } from "./refresh-cadence.js";
 import { registerMemoryStore } from "./memory-stores.js";
+import { STYLE_OPEN } from "./style-hash.js";
 export { SOLANA_RPCS };
 
 // Stellar/Algorand REST endpoints. Alchemy doesn't serve these chains, so each
@@ -2575,7 +2576,7 @@ export function revenueChartSection(range = null) {
   // table; the series stay keyed on the chain key.
   const chainNames = Object.fromEntries(liveRails().map((r) => [railKey(r), r.name]));
   return `
-  <style>
+  ${STYLE_OPEN}
   /* design-tokens: off-start (categorical chart series, a data-viz palette pinned by test-theme.js) */
   .rvz{--s1:#3987e5;--s2:#d95926;--s3:#199e70;--s4:#c98500;--s5:#d55181;--s6:#008300;--s7:#9085e9;--s8:#e66767;--sfree:#9aa0aa;--stempo:#0ea5b8;--snewbuyers:#199e70;--sretbuyers:#9085e9;--scumbuyers:#3987e5;--vsurf:var(--card)}
   /* design-tokens: off-end */
@@ -2586,6 +2587,10 @@ export function revenueChartSection(range = null) {
   .rvz-legend{display:flex;gap:12px;flex-wrap:wrap;font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);margin:10px 0 0}
   .rvz-legend span{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
   .rvz-legend i{width:10px;height:10px;display:inline-block}
+  .rvz-tip-sw{display:inline-block;width:var(--sp-2);height:var(--sp-2);margin-right:var(--sp-1)}
+  .rvz-tip-sub{padding-left:var(--sp-3);color:var(--muted)}
+  .rvz-tip-total{border-top:1px dashed var(--panel-rule-2);margin-top:var(--sp-1)}
+  .rvz-muted{color:var(--muted)}
   .rvz-tip{position:absolute;pointer-events:none;background:var(--panel);color:var(--on-panel);border:1px solid var(--hairline);font-family:var(--font-mono);font-size:var(--fs-xs);line-height:1.6;padding:8px 11px;display:none;z-index:5;max-width:260px;border-radius:var(--radius);}
   .rvz-wrap{position:relative}
   .rvz-empty{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--muted);padding:30px 0;text-align:center}

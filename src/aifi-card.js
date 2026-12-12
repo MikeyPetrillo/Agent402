@@ -11,10 +11,11 @@
 import { readFileSync } from "node:fs";
 import { RAILS } from "./rails.js";
 import { brandMarkTile } from "./brand-mark.js";
+import { STYLE_OPEN } from "./style-hash.js";
 
 const fontB64 = (f) => readFileSync(new URL(`../assets/fonts/${f}`, import.meta.url)).toString("base64");
 let fontStyle = null;
-const FONT_STYLE = () => (fontStyle ??= `<style>
+const FONT_STYLE = () => (fontStyle ??= `${STYLE_OPEN}
 @font-face{font-family:'Geist Mono';font-weight:400;src:url(data:font/woff2;base64,${fontB64("geist-mono-400-latin.woff2")}) format('woff2')}
 @font-face{font-family:'Geist Mono';font-weight:700;src:url(data:font/woff2;base64,${fontB64("geist-mono-700-latin.woff2")}) format('woff2')}
 @font-face{font-family:'Geist';font-weight:600;src:url(data:font/woff2;base64,${fontB64("geist-600-latin.woff2")}) format('woff2')}

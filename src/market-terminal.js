@@ -284,9 +284,9 @@ export function terminalMetrics(activity, scopeLabel, noteText) {
     </div>`;
 }
 
-// The stylesheet. Served inline with the page (style-src allows inline style,
-// script-src does not allow inline script, which is why the behaviour lives in
-// a real file under assets/js).
+// The stylesheet. Served inline in the page's own stylesheet, which the page
+// policy names by hash (src/style-hash.js); script-src does not allow inline
+// script, which is why the behaviour lives in a real file under assets/js.
 export const TERMINAL_CSS = `
 .t-wrap{--t-row-h:26px;background:var(--t-bg);color:var(--t-ink);border:1px solid var(--t-rule);font-family:var(--font-mono);font-size:var(--fs-xs);line-height:1.35;font-variant-numeric:tabular-nums;font-feature-settings:"tnum" 1,"zero" 1;}
 .t-label{font-size:var(--fs-2xs);letter-spacing:.10em;color:var(--t-ink-faint);text-transform:uppercase;}

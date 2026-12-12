@@ -31,7 +31,7 @@
   var controller = null;
   function el(tag, style, text) {
     var n = document.createElement(tag);
-    if (style) n.setAttribute('style', style);
+    if (style) n.style.cssText = style; // through the style object: the page policy applies no style attribute
     if (text != null) n.textContent = text;
     return n;
   }

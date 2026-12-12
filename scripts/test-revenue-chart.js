@@ -155,7 +155,7 @@ console.log("revenue chart — free-tier lane");
     const m = html.match(/background:\s*([^;"]+)/);
     assert.ok(m, "legend swatch has no colour");
     // --sfree resolves to the neutral grey, never a chain slot colour.
-    assert.ok(!/#2a78d6|#eb6834|#1baf7a/i.test(html), "free lane used a chain colour");
+    assert.ok(!/#2a78d6|#eb6834|#1baf7a|rgb\(42, 120, 214\)|rgb\(235, 104, 52\)|rgb\(27, 175, 122\)/i.test(html), "free lane used a chain colour");
   });
 
   check("switching back to Revenue $ forces traffic back to Paid", () => {
@@ -417,8 +417,11 @@ console.log("revenue chart — Tempo lane (second data source, real dollars)");
 
   check("Tempo lane carries its own colour, not a chain hue or the free grey", () => {
     const html = w.document.getElementById("rvzLegend").innerHTML;
-    // --stempo resolves to a teal not used by any chain slot or --sfree.
-    assert.ok(html.includes("#0ea5b8"), `Tempo swatch should use --stempo, got: ${html}`);
+    // --stempo resolves to a teal not used by any chain slot or --sfree. The
+    // swatch takes it through the style object (the page policy applies no
+    // style attribute), which reads it back as rgb().
+    const sw = w.document.querySelector('#rvzLegend i[data-s="tempo"]');
+    assert.ok(sw && /^(#0ea5b8|rgb\(14, 165, 184\))$/.test(sw.style.background), `Tempo swatch should use --stempo, got: ${html}`);
   });
 
   check("cumulative external Tempo revenue is the running sum ($0.40 then $1.00)", () => {

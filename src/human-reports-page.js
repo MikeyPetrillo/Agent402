@@ -43,6 +43,13 @@ const CONTRACTOR_TOP_AWARDS = CONTRACTOR_TIERS["contractor-report"].topAwards;
 // Shared by /reports, /r/:id, /m/:id and the monitors pages.
 export const REPORTS_CSS = `
   .wrap{max-width:940px;margin:0 auto;padding:0 var(--gutter)}
+  /* Classes the page scripts write (assets/js/credits-thanks.js, monitor-thanks.js,
+     report-view.js): the page policy applies no style attribute. */
+  .status-left{text-align:left}.status-h1-near{margin-top:var(--sp-3)}.status-act{margin-top:var(--sp-4)}
+  .mono{font-family:var(--font-mono)}.mono-wrap{overflow-wrap:anywhere}.break-all{word-break:break-all}.receipt-code{font-size:var(--fs-xs)}
+  .key-box{background:var(--panel);color:var(--on-panel);padding:var(--sp-3) var(--sp-4);border-radius:var(--radius);font-family:var(--font-mono);font-size:var(--fs-sm);overflow:auto;margin:var(--sp-4) 0;user-select:all}
+  .sample-buy{display:flex;gap:var(--sp-2);flex-wrap:wrap;align-items:center;margin:var(--sp-3) 0 var(--sp-5)}.sample-input{flex:1 1 240px}.sample-err{color:var(--muted);font-size:var(--fs-sm)}
+  .rpt-img-prev{max-width:100%;height:auto;border:1px solid var(--hairline)}
   @media screen{#app[data-api]{min-height:100vh}}
   .eyebrow{font-family:var(--font-mono);font-size:var(--fs-xs);font-weight:500;letter-spacing:.16em;text-transform:uppercase;color:var(--faint)}
   .eyebrow-tags{display:flex;flex-wrap:wrap;row-gap:4px}.eyebrow-tags>span{white-space:nowrap}${sepRowCss(".eyebrow-tags", 10, { balance: true })}

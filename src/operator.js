@@ -96,6 +96,8 @@ td.op-pow{color:var(--t-cyan)}
 td.op-hb{color:var(--t-violet)}
 td.op-rev{color:var(--accent);font-weight:600}
 td.op-muted{color:var(--on-panel-dim)}
+td.op-empty{padding:var(--sp-5);text-align:center}
+.op-empty-li{text-align:center;color:var(--on-panel-dim);padding:var(--sp-4)}
 td a{color:var(--on-panel);text-decoration:none}
 td a:hover{color:var(--accent)}
 .op-tbody-scroll{max-height:560px;overflow:auto}

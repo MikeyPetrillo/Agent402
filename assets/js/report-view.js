@@ -301,7 +301,7 @@
     var verify = ((ctx && ctx.origin) || "") + "/api/receipts/verify";
     return '<details class="keep-hint no-print" id="purchase-receipt"><summary>Signed receipt for this purchase</summary>' +
       "<p>Signed by Agent402 over the checkout, the amount paid and this report's text. Check it with a POST to " + esc(verify) + ' sending { "receipt", "body": the report text }.</p>' +
-      '<code style="word-break:break-all;font-size:var(--fs-xs);">' + esc(s.receipt) + "</code></details>";
+      '<code class="break-all receipt-code">' + esc(s.receipt) + "</code></details>";
   }
 
   // A sample page shows the report's first two sections and keeps the rest,
@@ -352,10 +352,10 @@
       (s.sample === true || s.publicView === true
         ? '<div class="keep-hint no-print">' + (s.publicView === true ? "A " + esc(midSentence(reportLabel(s))) + ' on "' + esc(s.input) + '" shared by its buyer' : "A real " + esc(midSentence(reportLabel(s))) + ' generated for "' + esc(s.input) + '"') + (s.at ? " on " + esc(fmtDate(s.at, ctx)) : "") + (included.length ? ". Includes " + included.join(" · ") : "") + ". Every report is generated fresh at request time from live sources.</div>" +
           (s.cutShort === true ? '<div class="keep-hint no-print" id="cut-short-note">This sample\'s text stops mid-sentence: the writing step reached its length limit when this sample was generated.</div>' : "") +
-          '<form class="sample-buy no-print" id="sample-buy" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:14px 0 22px;">' +
-            '<input id="sample-input" class="field" style="flex:1 1 240px;" placeholder="Your own ' + esc(inputNoun(s.kind)) + '" aria-label="Your own ' + esc(inputNoun(s.kind)) + '">' +
+          '<form class="sample-buy no-print" id="sample-buy">' +
+            '<input id="sample-input" class="field sample-input" placeholder="Your own ' + esc(inputNoun(s.kind)) + '" aria-label="Your own ' + esc(inputNoun(s.kind)) + '">' +
             '<button class="btn btn-primary" type="submit">Get this report, ' + "$" + esc(String(Math.round(s.priceUsd || 0))) + ' →</button>' +
-            '<span id="sample-err" style="color:var(--muted);font-size:var(--fs-sm);"></span>' +
+            '<span id="sample-err" class="sample-err"></span>' +
           "</form>"
         : included.length ? '<div class="keep-hint no-print">Includes ' + included.join(" · ") + ". This page is yours to keep, bookmark it or use the link we emailed you.</div>"
                           : '<div class="keep-hint no-print">This page is yours to keep, bookmark it or use the link we emailed you.</div>');
@@ -376,7 +376,7 @@
       // Only an allowlisted image type with a well-formed base64 payload
       // becomes an img src; anything else gets no preview.
       var uri = first ? imageDataUri(first) : "";
-      var prev = uri ? '<img src="' + esc(uri) + '" alt="' + esc(im.alt || "") + '" style="max-width:100%;height:auto;border:1px solid var(--hairline);">' : "";
+      var prev = uri ? '<img src="' + esc(uri) + '" alt="' + esc(im.alt || "") + '" class="rpt-img-prev">' : "";
       var files = (im.files || []).map(function (f, j) {
         return '<button class="btn btn-secondary dl-img" data-i="' + i + '" data-j="' + j + '">' + esc(f.name) + " " + (Number(f.width) || 0) + "x" + (Number(f.height) || 0) + " (" + Math.round((Number(f.bytes) || 0) / 1024) + " KB)</button>";
       }).join(" ");

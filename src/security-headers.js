@@ -11,6 +11,7 @@
 // off Content-Type as the head is written), so a page added under /api later
 // is covered without anyone remembering this rule.
 import { BEARER_PAGE_PATH } from "./bearer-paths.js";
+import { hashMarkedStyles, withStyleSources } from "./style-hash.js";
 
 const DOCUMENT_HEADERS_SKIP = /^\/(api|v1|mcp)(\/|$)/;
 // Path prefixes a deployment adds to the JSON API class at boot (the referral
@@ -125,22 +126,46 @@ export function securityHeaders() {
         if (!res.headersSent && res.getHeader("content-security-policy") === contentSecurityPolicy({ rum }) && bodyCarriesGaLoader(body)) {
           res.setHeader("Content-Security-Policy", contentSecurityPolicy({ analytics: true, rum }));
         }
+        // The stylesheets this server wrote are named by hash in the policy
+        // as the head is written (src/style-hash.js); their mark leaves here.
+        if (!res.headersSent) {
+          const text = Buffer.isBuffer(body) && body.includes(STYLE_MARK_PROBE) ? body.toString("utf8") : body;
+          if (typeof text === "string") {
+            const { html, hashes } = hashMarkedStyles(text);
+            if (hashes.length) {
+              res[STYLE_SOURCES] = hashes;
+              const args = [...arguments];
+              args[0] = Buffer.isBuffer(body) ? Buffer.from(html, "utf8") : html;
+              return send.apply(this, args);
+            }
+          }
+        }
         return send.apply(this, arguments);
       };
     }
-    if (isApiPath(req.path)) {
-      const writeHead = res.writeHead;
-      res.writeHead = function (...args) {
+    const api = isApiPath(req.path);
+    const writeHead = res.writeHead;
+    res.writeHead = function (...args) {
+      if (api) {
         if (headIsHtml(res, args)) setDocumentHeaders(res);
         else if (!res.getHeader("content-security-policy") && !headIsInert(res, args)) res.setHeader("Content-Security-Policy", SANDBOX_CSP);
-        return writeHead.apply(this, args);
-      };
-      return next();
-    }
+      }
+      const sources = res[STYLE_SOURCES];
+      if (sources) {
+        res[STYLE_SOURCES] = null;
+        const policy = res.getHeader("content-security-policy");
+        if (typeof policy === "string") res.setHeader("Content-Security-Policy", withStyleSources(policy, sources));
+      }
+      return writeHead.apply(this, args);
+    };
+    if (api) return next();
     setDocumentHeaders(res);
     next();
   };
 }
+// The per-answer list of stylesheet hashes, read once as the head is written.
+const STYLE_SOURCES = Symbol("styleSources");
+const STYLE_MARK_PROBE = "data-own-style=";
 function setDocumentHeaders(res) {
   res.setHeader("X-Frame-Options", "SAMEORIGIN");
   // Disable browser features we never use — defense-in-depth against any future
@@ -181,7 +206,12 @@ export function contentSecurityPolicy({ analytics = false, rum = true } = {}) {
     // scripts/test-csp-form-action.js keeps every form in the tree inside it.
     // The CDN's page-speed beacon adds its script host to script-src and its
     // collection host to connect-src (CDN_RUM_*), nothing wider.
-    `default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src ${scripts}; connect-src ${connects}; frame-src 'self' https://live.agent402.tools; object-src 'none'; base-uri 'self'; form-action 'self' mailto:; frame-ancestors 'self'`
+    // Inline style is allowed by hash only (2026-12-12): style-src names 'self' here, and
+    // the send above adds the hash of each stylesheet this server wrote into
+    // the answer (src/style-hash.js), so no style attribute and no <style>
+    // element that reached a page some other way is applied. Scripts set
+    // el.style, which a policy never refuses.
+    `default-src 'self'; img-src 'self' data: https:; style-src 'self'; font-src 'self'; script-src ${scripts}; connect-src ${connects}; frame-src 'self' https://live.agent402.tools; object-src 'none'; base-uri 'self'; form-action 'self' mailto:; frame-ancestors 'self'`
   );
 }
 
