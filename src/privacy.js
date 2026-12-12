@@ -173,7 +173,7 @@ export function privacyPage(baseUrl) {
 <section>
 <div class="pv-eyebrow">$ GET /privacy</div>
 <h1 class="pv-h1">Privacy policy</h1>
-<p class="pv-updated">Agent402 (agent402.tools) - last updated 2026-12-11.</p>
+<p class="pv-updated">Agent402 (agent402.tools) - last updated 2026-12-12.</p>
 <!--lg-top-->
 </section>
 
@@ -609,7 +609,7 @@ ${walletSignInOn ? `  <li id="wallet-sign-in"><b>Wallet sign-in.</b> You can sig
   the result to you, that seller receives the request it needs to answer, sent and paid for by us.
   A candidate seller may receive a request's inputs unpaid before we pay it, sometimes more than once:
   to check that it can serve the request and to read its price.</li>
-  <li>Some tools return public information about people, such as posts on X. We keep those answers only in the short caches described above. If
+  <li>Some tools return public information about people, such as posts on X, or the officers and persons with significant control on the UK Companies House register (as the register publishes them, with a month and year of birth and never a day). We keep those answers only in the short caches described above. If
   you appear in one and want to object, write to <a href="mailto:help@agent402.tools">help@agent402.tools</a>.</li>
   <li>Card payments and subscriptions are processed by Stripe; transactional email (report links,
   monitor and free alerts) is sent through ZeptoMail, with Resend as a fallback. Report products read public sources named in each

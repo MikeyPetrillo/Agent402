@@ -192,9 +192,11 @@ const LANE = "sec";
  *  of a caller that has left, `paidOf()` whether the run is already paid for,
  *  `pendingOf()` the run's settlement in flight (a promise that ends with its
  *  outcome) or null, `armedOf()` whether the run is armed to settle and has
- *  not reached its settle point. */
+ *  not reached its settle point. `busyError()` builds the refusal's error
+ *  (another source paced the same way names itself; src/tools/companies-house-rate.js). */
 export function createSecPace({ perSecond = secStartsPerSecond(), lineLimit = null, windowMs = SEC_WINDOW_MS, maxWaitMs = SEC_MAX_WAIT_MS, queueMax = null, now = () => performance.now(),
-  callerOf = () => admissionCallerOf(null), leftSignalOf = currentCallerLeftSignal, paidOf = paidBeforeRunHere, pendingOf = settleInFlightHere, armedOf = settleArmedHere } = {}) {
+  callerOf = () => admissionCallerOf(null), leftSignalOf = currentCallerLeftSignal, paidOf = paidBeforeRunHere, pendingOf = settleInFlightHere, armedOf = settleArmedHere,
+  busyError = secBusyError } = {}) {
   // `perSecond` is a number, or a function read at every start (the process's
   // share as its presence sees it); `lineLimit` sizes the line for it.
   const limitNow = typeof perSecond === "function" ? () => { let v = 1; try { v = Number(perSecond()); } catch { v = 1; } return Math.max(1, Math.floor(v) || 1); } : null;
@@ -237,7 +239,7 @@ export function createSecPace({ perSecond = secStartsPerSecond(), lineLimit = nu
     }
     return at - t;
   };
-  const busyRefusal = () => { refused++; return secBusyError(); };
+  const busyRefusal = () => { refused++; return busyError(); };
   /** Start paid reads in the order they came while places are open, then
    *  hand the next place back to the line's holder. */
   const servePaid = () => {

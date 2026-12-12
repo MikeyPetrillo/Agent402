@@ -367,6 +367,8 @@ export const WALLET_ONLY_SLUGS = new Set([
   "lei-lookup", "wikidata-entity", "github-repo", "favicon-grab", "name-records",
   // Company register lookup: the French and Norwegian open registers (egress).
   "company-registry",
+  // UK company register: the Companies House API (egress, keyed).
+  "uk-company", "uk-company-search", "uk-company-officers", "uk-company-psc", "uk-company-filings",
   // Licensed media kit: a Wikimedia Commons search.
   "licensed-media-search",
   // Launch check: reads the site the caller names.
