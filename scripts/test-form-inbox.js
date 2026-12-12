@@ -58,7 +58,7 @@ ok(wrongName.length === 0, `control: ordinary field names pass (${acceptedNames.
 // PEM armor lines are built at run time: no literal private-key header sits in this file.
 const PEM = (label) => "-----" + ["BEGIN", label].join(" ") + "-----";
 const refusedValues = ["4111 1111 1111 1111", "card 4111-1111-1111-1111 exp", "5555555555554444", "my ssn is 123-45-6789", PEM("PRIVATE KEY") + "\nMIIE", PEM("RSA PRIVATE KEY")];
-const acceptedValues = ["call me at (704) 555-0100", "4111 1111 1111 1112", "order 1234567890123", "2026-12-11", "0x" + "ab".repeat(32), "000-12-3456", "1111111111111111", "Hello, I would like a quote for 12 rooms.", "-----BEGIN PUBLIC KEY-----"];
+const acceptedValues = ["call me at (704) 555-0100", "4111 1111 1111 1112", "order 1234567890123", "2026-12-11", "000-12-3456", "1111111111111111", "Hello, I would like a quote for 12 rooms.", "-----BEGIN PUBLIC KEY-----"];
 ok(refusedValues.every((v) => fi.credentialValueRule(v)), `every credential-shaped value is refused (${refusedValues.length})`);
 const wrongVal = acceptedValues.filter((v) => fi.credentialValueRule(v));
 ok(wrongVal.length === 0, `control: ordinary values pass (${acceptedValues.length}; refused: ${wrongVal.join(" | ") || "none"})`);
@@ -107,6 +107,58 @@ ok(wrongVal.length === 0, `control: ordinary values pass (${acceptedValues.lengt
   const t0 = performance.now();
   fi.credentialValueRule("4/".repeat(2500)); fi.credentialValueRule("4111/".repeat(1000)); fi.credentialValueRule("123/45/".repeat(700)); fi.credentialValueRule("​".repeat(5000)); fi.credentialValueRule("٤".repeat(5000)); fi.credentialValueRule("---- begin ".repeat(450));
   ok(performance.now() - t0 < 200, `the widened rules stay linear on long hostile values (${Math.round(performance.now() - t0)} ms)`);
+}
+// Any separator, any key form: a card or an SSN written with any repeated
+// separator of up to four characters (a letter at most) is read with every
+// separator stripped; a wallet's secret key in hex (with or without 0x), in
+// base58 (64 bytes decoded) or as a 64-byte array; a recovery phrase of BIP-39
+// English words; an unarmored private key header. Controls: dates, phones,
+// order numbers, hashes in a field or beside a word that names one, ids, prose.
+// Keys, phrases and armor are built at run time: none sits in this file.
+{
+  const { BIP39_ENGLISH } = await import("../src/bip39-english.js");
+  const { createHash } = await import("node:crypto");
+  ok(BIP39_ENGLISH.length === 2048 && createHash("sha256").update(BIP39_ENGLISH.join("\n") + "\n").digest("hex") === "2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda", "the shipped word list is the BIP-39 English standard file");
+  const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+  const b58 = (buf) => { let n = BigInt("0x" + buf.toString("hex")); let out = ""; while (n > 0n) { out = B58[Number(n % 58n)] + out; n /= 58n; } for (const x of buf) { if (x === 0) out = "1" + out; else break; } return out; };
+  const hex = () => randomBytes(32).toString("hex");
+  const phrase = (n, sep = " ") => Array.from({ length: n }, () => BIP39_ENGLISH[randomBytes(2).readUInt16BE() % 2048]).join(sep);
+  const begin = (label) => ["BEGIN", label].join(" ");
+  const refusedNew = [
+    ["4111 // 1111 // 1111 // 1111"], ["4111x1111x1111x1111"], ["④①①① ①①①① ①①①① ①①①①"], ["⁴¹¹¹ ¹¹¹¹ ¹¹¹¹ ¹¹¹¹"],
+    ["4\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1"], ["41 11 11 11 11 11 11 11"], ["4111 1111 1111 1111 12/27"], ["3782 _ 822463 _ 10005"],
+    ["123 -- 45 -- 6789"], ["123a45a6789 (ssn)"], ["123z45z6789"], ["ssn 123 / 456 / 789"],
+    ["0x" + hex()], [hex()], [`my key is ${hex()} thanks`], [b58(randomBytes(64))], [`[${Array.from(randomBytes(64)).join(",")}]`],
+    [phrase(12)], [phrase(24)], [phrase(12, ", ")], [Array.from({ length: 12 }, (_, i) => `${i + 1}. ${BIP39_ENGLISH[(i * 97) % 2048]}`).join("\n")],
+    [`${begin("RSA PRIVATE KEY")} ${"MIIEowIBAAKCAQEA"}`], [`${begin("OPENSSH PRIVATE KEY")}\n${"b3BlbnNzaC1rZXktdjE"}`],
+  ];
+  const missedNew = refusedNew.filter(([v]) => !fi.credentialValueRule(v, { fieldName: "message" }));
+  ok(missedNew.length === 0, `cards and SSNs with any repeated separator, wallet keys in hex, base58 and bytes, recovery phrases and unarmored key headers are refused (${refusedNew.length}; missed: ${missedNew.map(([v]) => JSON.stringify(v.slice(0, 40))).join(" | ") || "none"})`);
+  const passedNew = [
+    ["Order 4111-2231-0042"], ["+1 (704) 555-0182"], ["2026-12-11"], ["Mon 2026-12-11, 10:00-12:30, 14:00-16:30"], ["call 704 555 0182 or 704 555 0183"],
+    ["IP 192.168.100.200"], ["room 2, floor 3, desk 45"], ["123 or 45 or 6789"], ["4111x1111"],
+    ["0x" + hex(), "txHash"], [hex(), "transactionId"], ["0x" + hex(), "blockHash"], [`tx hash: 0x${hex()}`], [`sha256 ${hex()}`],
+    [b58(randomBytes(64)), "txSignature"], [`signature ${b58(randomBytes(64))}`], [b58(randomBytes(32))],
+    ["ref 9e956a58-e19a-4626-8597-27388d0df35a"], ["order 5E206476E23422E2"], ["order 493124C926903701"],
+    ["We begin private key rotation next week."], [begin("PUBLIC KEY") + " MIIBIjANBgkqhkiG9w0B"],
+    ["I would like to book a table for six people this Friday evening, ideally near the window, and we may need a high chair too."],
+    ["Please find attached the quarterly report; the budget review will happen after the board meeting on Tuesday."],
+    [`[${Array.from(randomBytes(32)).join(",")}]`],
+  ];
+  const wrongNew = passedNew.filter(([v, f = "message"]) => fi.credentialValueRule(v, { fieldName: f }));
+  ok(wrongNew.length === 0, `control: dates, phones, order numbers, ids, hashes in a hash field or beside a hash word, prose and public keys pass (${passedNew.length}; refused: ${wrongNew.map(([v]) => JSON.stringify(v.slice(0, 50))).join(" | ") || "none"})`);
+  // Hashes, ids and order codes (a fixed pseudo-random set, so the run is the
+  // same every time): none refused in their own fields.
+  let wrongRandom = 0;
+  for (let i = 0; i < 3000; i++) {
+    const h = createHash("sha256").update(`form-inbox control ${i}`).digest("hex");
+    if (fi.credentialValueRule("0x" + h, { fieldName: "txHash" }) || fi.credentialValueRule(`tx ${h}`) || fi.credentialValueRule(`ref ${h.slice(0, 32).replace(/^(.{8})(.{4})(.{4})(.{4})/, "$1-$2-$3-$4-")}`) || fi.credentialValueRule(`order ${h.slice(32, 48).toUpperCase()}`)) wrongRandom++;
+  }
+  ok(wrongRandom === 0, `control: 3000 transaction hashes, ids and order codes pass (${wrongRandom} refused)`);
+  ok(fi.credentialValueRule("0x" + hex(), { fieldName: "message" }) === "a wallet secret key" && fi.credentialValueRule(phrase(12)) === "a wallet recovery phrase", "the refusal names the kind");
+  const t0 = performance.now();
+  for (const s of ["4x".repeat(2500), "4111 // ".repeat(600), "123a45a".repeat(700), "abandon ".repeat(600), "1".repeat(5000), "a".repeat(5000), "[1,".repeat(1600), "begin ".repeat(800), "9 ".repeat(2500), ("A".repeat(85) + " ").repeat(55)]) fi.credentialValueRule(s);
+  ok(performance.now() - t0 < 400, `the added rules stay linear on long hostile values (${Math.round(performance.now() - t0)} ms)`);
 }
 {
   const t0 = performance.now();
