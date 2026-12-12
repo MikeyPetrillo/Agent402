@@ -831,6 +831,18 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
 - **Child safety events** (`src/child-safety-events.js`): the records table, else `CHILD_SAFETY_EVENTS_FILE`
   (default `/data/agent402-child-safety-events.json` when a /data volume exists, else this process only).
 
+## Form inbox retention
+- `src/form-inbox.js` runs its leased sweep (`form-inbox-sweep`, every `SWEEP_MS`) whatever `FORM_INBOX`
+  says: on or closing it deletes and sends digests, unset it deletes only (`deletionOnly`), so turning the
+  switch off or losing `FORM_INBOX_KEY` never stops a deletion /privacy promises. A finished sweep is
+  marked in the store (`form-inbox-meta` row `sweep`, or the file store's process). `formInboxSweep` on the
+  operator view of `/api/gateway-status` reads `stale` while inboxes are stored and no sweep finished in
+  `SWEEP_STALE_MS` (three periods), `unknown` when the store cannot be read; `heartbeat.yml` pages on stale
+  under "Scheduled check needs review: form-inbox-retention" and closes on ok.
+- **Before a rollback to a build without the form inbox:** set `FORM_INBOX=closing` and let retention
+  empty the store (`inboxes` 0 on `/__operator/form-inbox.json`) first; an older build has no sweep, so
+  rows it inherits are never deleted. A records hold suspends deletion: settle the hold first.
+
 ## Rolling back past batch 14
 A build from before batch 14 does not read several records batch 14 writes. Before rolling back:
 - **Child-safety wallet blocks:** a wallet blocked from a reported child-safety event lives only in

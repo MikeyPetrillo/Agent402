@@ -7,13 +7,16 @@
 // ROLES. For what a form's visitors submit, the inbox's owner is the
 // controller and we are its processor (/privacy, /terms, /dpa through
 // src/form-inbox-copy.js). So we keep the least that serves the owner:
-//   - a submission is the allowed fields only, as text, and the time it
-//     arrived. No address, no user agent, no cookie, nothing else.
-//   - a visitor's address is read only to bound how often one address posts:
+//   - a submission is the allowed fields only, as text, the time it arrived
+//     and a 16-bit network tag (networkTag: a keyed hash of the inbox id and
+//     the visitor's network, cut to 4 hex digits, so it cannot name an
+//     address), kept only to count one network's share of the inbox's places
+//     (MAX_POSTS_PER_NETWORK). No address, no user agent, no cookie, nothing else.
+//   - a visitor's address is read only to bound how often one network posts:
 //     a keyed hash of it (HMAC under a key derived from FORM_INBOX_KEY, the
 //     address folded to its network first: an IPv6 address to its /48, one
-//     provider allocation, an IPv4 address as it is) lives in this process's rate windows
-//     for at most a day and is never written to a store.
+//     provider allocation, an IPv4 address to its /24) lives in this process's
+//     rate windows for at most a day and is never written to a store.
 //   - the owner is the credits key that paid (its id); its email is read from
 //     the credits record when a digest is sent, never copied here.
 //   - an owner's bot-check secret is kept encrypted (AES-256-GCM under a key
@@ -61,6 +64,9 @@ export const MAX_RETENTION_DAYS = 90;
 /** Posts one inbox holds at once (an owner's delete and the retention sweep
  *  give a place back), and the bytes it holds at once. */
 export const MAX_POSTS_PER_INBOX = 1000;
+/** Places one visitor network (an IPv4 /24, an IPv6 /48, by its tag) holds in
+ *  one inbox at once: a tenth, so addresses of one network never fill it. */
+export const MAX_POSTS_PER_NETWORK = MAX_POSTS_PER_INBOX / 10;
 export const MAX_INBOX_BYTES = 2 * 1024 * 1024;
 export const MAX_FIELDS = 20;
 export const DEFAULT_FIELD_CHARS = 1000;
@@ -85,6 +91,12 @@ export const TURNSTILE_TIMEOUT_MS = 5000;
 /** An inbox made but not yet paid is removed after this. */
 export const PENDING_MS = 10 * 60_000;
 export const SWEEP_MS = 10 * 60_000;
+/** Past this with inboxes stored and no finished sweep, formInboxSweepWord reads stale. */
+export const SWEEP_STALE_MS = 3 * SWEEP_MS;
+/** How long a well-formed id with no inbox is answered "no inbox" from memory. */
+export const MISS_CACHE_MS = 30_000;
+/** Ids held in that memory at most (the oldest go first). */
+export const MISS_CACHE_MAX = 10_000;
 export const DIGEST_EVERY_MS = 24 * 60 * 60_000;
 export const POST_PATH_PREFIX = "/forms/";
 export const READ_KEY_PREFIX = "fir_";
@@ -141,16 +153,44 @@ const luhn = (digits) => {
   }
   return sum % 10 === 0;
 };
-/** A value as the value rules read it: NFKC (full-width digits and letters to
- *  their plain forms, a no-break space to a space), every space form to one
- *  space and every dash form to "-". Linear; the stored value is never changed. */
-export function valueForRules(value) {
-  return String(value ?? "").normalize("NFKC").replace(/[\p{Zs}\t]/gu, " ").replace(/[\p{Pd}−]/gu, "-");
+// A decimal digit of any script (Unicode Nd) as its ASCII digit. Every Nd
+// block is a run of ten from zero, and runs that touch (the mathematical
+// digits, which NFKC already folds) are tens from zero too, so a digit's value
+// is its distance from the start of its run, mod ten. Looked up once per code
+// point, at most 60 steps back.
+const ND = /^\p{Nd}$/u;
+const ndValues = new Map();
+function asciiDigit(ch) {
+  let v = ndValues.get(ch);
+  if (v === undefined) {
+    const cp = ch.codePointAt(0);
+    let back = 0;
+    while (back < 60 && ND.test(String.fromCodePoint(cp - back - 1))) back++;
+    v = String(back % 10);
+    if (ndValues.size < 4096) ndValues.set(ch, v);
+  }
+  return v;
 }
+/** A value as the value rules read it: NFKC (full-width digits and letters to
+ *  their plain forms, a no-break space to a space), every format character
+ *  (Cf: zero-width spaces and joiners, bidi marks, the soft hyphen) removed,
+ *  every space form to one space, every dash form to "-" and every decimal
+ *  digit of any script to its ASCII digit. Linear; the stored value is never changed. */
+export function valueForRules(value) {
+  return String(value ?? "").normalize("NFKC").replace(/\p{Cf}/gu, "").replace(/[\p{Zs}\t]/gu, " ").replace(/[\p{Pd}−]/gu, "-")
+    .replace(/(?![0-9])\p{Nd}/gu, asciiDigit);
+}
+// A separator between digit groups: a run of one to three characters that are
+// neither letters nor digits (spaces, dots, dashes, slashes, underscores ...).
+const SEP = String.raw`[^\p{L}\p{N}]{1,3}`;
+// A card number written in its printed groups, any separator between them:
+// 4-4-4-4 (with a last group of one to three for 17 to 19 digits) or 4-6-4/5.
+const CARD_GROUPED_RE = new RegExp(String.raw`(?<![0-9])[2-6][0-9]{3}${SEP}(?:[0-9]{4}${SEP}[0-9]{4}${SEP}[0-9]{4}(?:${SEP}[0-9]{1,3})?|[0-9]{6}${SEP}[0-9]{4,5})(?![0-9])`, "gu");
 // Words in a value or a field name that say a bare nine-digit number is a social security number.
 const SSN_CONTEXT_RE = /(?<![a-z])s\.?s\.?n(?![a-z])|social\s?security/i;
 // The groups stand alone: no digit, dash or "digit space" before, no digit or separator-and-digit after.
-const SSN_DASHED_RE = /(?<![0-9-]|[0-9] )(?!000|666|9[0-9]{2})[0-9]{3}([- ])(?!00)[0-9]{2}\1(?!0000)[0-9]{4}(?![0-9]|[- ][0-9])/;
+// The separator is any run of one to three non-letter, non-digit characters, the same one both times.
+const SSN_DASHED_RE = new RegExp(String.raw`(?<![0-9]|[0-9]${SEP})(?!000|666|9[0-9]{2})[0-9]{3}(${SEP})(?!00)[0-9]{2}\1(?!0000)[0-9]{4}(?![0-9]|${SEP}[0-9])`, "u");
 const SSN_BARE_RE = /(?<![0-9])(?!000|666|9[0-9]{2})[0-9]{3}(?!00)[0-9]{2}(?!0000)[0-9]{4}(?![0-9])/;
 /** Posted values shaped as a credential. Each test reads the value through
  *  valueForRules and is linear in the value's length (values are cut to their
@@ -158,12 +198,12 @@ const SSN_BARE_RE = /(?<![0-9])(?!000|666|9[0-9]{2})[0-9]{3}(?!00)[0-9]{2}(?!000
 export const CREDENTIAL_VALUE_RULES = Object.freeze([
   {
     what: "a payment card number",
-    // Digits with any run of spaces, dots or dashes between them, then the Luhn check.
+    // Digits with any run of spaces, dots or dashes between them, or the
+    // printed groups with any separator between them, then the Luhn check.
     test: (v) => {
-      for (const m of v.matchAll(/(?<![0-9])[2-6](?:[ .-]*[0-9]){12,18}(?![0-9])/g)) {
-        const digits = m[0].replace(/[^0-9]/g, "");
-        if (digits.length >= 13 && digits.length <= 19 && luhn(digits) && !/^(\d)\1+$/.test(digits)) return true;
-      }
+      const passes = (m) => { const digits = m[0].replace(/[^0-9]/g, ""); return digits.length >= 13 && digits.length <= 19 && luhn(digits) && !/^(\d)\1+$/.test(digits); };
+      for (const m of v.matchAll(/(?<![0-9])[2-6](?:[ .-]*[0-9]){12,18}(?![0-9])/g)) if (passes(m)) return true;
+      for (const m of v.matchAll(CARD_GROUPED_RE)) if (passes(m)) return true;
       return false;
     },
   },
@@ -175,7 +215,8 @@ export const CREDENTIAL_VALUE_RULES = Object.freeze([
     test: (v, { fieldName = "" } = {}) => SSN_DASHED_RE.test(v)
       || ((SSN_CONTEXT_RE.test(v) || SSN_CONTEXT_RE.test(nameWords(fieldName).join(" "))) && SSN_BARE_RE.test(v)),
   },
-  { what: "a private key", test: (v) => /-----begin [a-z ]{0,20}private key-----/i.test(v) },
+  // An armor line of four or five dashes, any case, with or without a type word or PGP's "block".
+  { what: "a private key", test: (v) => /-{4,5} ?begin [a-z0-9 ]{0,24}private key(?: block)? ?-{4,5}/i.test(v) },
 ]);
 /** The rule a posted value breaks, or null. `fieldName` is the field it was posted in. */
 export function credentialValueRule(value, { fieldName = "" } = {}) {
@@ -205,10 +246,26 @@ export function openSecret(sealed, env = process.env) {
 }
 /** The network a visitor's address is counted under: an IPv6 address by its
  *  /48 (one tunnel or provider allocation holds 65,536 /64s, so a /64 key lets
- *  one poster multiply the per-address limits), an IPv4 address as it is. */
+ *  one poster multiply the per-address limits) and an IPv4 address by its /24
+ *  (one host's or provider's block), the key the rate limiter's wide windows use. */
 export function addressNetwork(ip) {
-  const k = limiterKey(String(ip || ""));
-  return k.endsWith("::/64") ? wideNetworkKey(k) : k;
+  return wideNetworkKey(limiterKey(String(ip || "")));
+}
+/** The network tag kept with a submission: 16 bits of a keyed hash of this
+ *  inbox's id and the visitor's network. It counts one network's share of an
+ *  inbox's places (MAX_POSTS_PER_NETWORK) and cannot name an address: keyed
+ *  per inbox, and each of its 65,536 values stands for hundreds of networks. */
+export function networkTag(id, ip, env = process.env) {
+  return createHmac("sha256", derived("network-tag", env)).update(`${id}|${addressNetwork(ip)}`).digest("hex").slice(0, 4);
+}
+// A submission's tag given back to its inbox's count when it is deleted.
+function releaseTags(rec, gone) {
+  const nets = rec.nets;
+  if (!nets || typeof nets !== "object") return;
+  for (const s of gone) {
+    const t = s && typeof s.nt === "string" ? s.nt : null;
+    if (t && Object.hasOwn(nets, t)) { nets[t] -= 1; if (nets[t] <= 0) delete nets[t]; }
+  }
 }
 /** A visitor's address as the rate windows key it: a keyed hash of its network, never the address. */
 export function addressHash(ip, env = process.env) {
@@ -368,10 +425,12 @@ export function csvCell(v) {
 
 const INBOX_COLL = "form-inbox";
 const subColl = (id) => `form-inbox-subs:${id}`;
+const META_COLL = "form-inbox-meta";
 
 export function createMemoryStore({ dir = null } = {}) {
   const inboxes = new Map();
   const subs = new Map(); // id -> array of { id, at, fields }, in id order
+  let sweptAt = null; // this process's last finished sweep (a file store is one process's)
   const file = (id) => join(dir, `${id}.json`);
   const save = (id) => {
     if (!dir) return;
@@ -409,6 +468,9 @@ export function createMemoryStore({ dir = null } = {}) {
     async delSub(id, sid) { const list = subs.get(id) || []; const i = list.findIndex((s) => s.id === sid); if (i < 0) return null; const [gone] = list.splice(i, 1); save(id); return gone; },
     async pruneSubs(id, before) { const list = subs.get(id) || []; const keep = list.filter((s) => s.at >= before); const gone = list.filter((s) => s.at < before); if (gone.length) { subs.set(id, keep); save(id); } return gone; },
     async countSubs(id) { return (subs.get(id) || []).length; },
+    async hasInboxes() { return inboxes.size > 0; },
+    async sweptAt() { return sweptAt; },
+    async markSwept(t) { sweptAt = t; return true; },
   };
 }
 
@@ -446,6 +508,9 @@ export function createPgStore() {
       return r.rows.map((x) => x.body);
     },
     async countSubs(id) { return records.count(subColl(id)); },
+    async hasInboxes() { const r = await stateQuery(`SELECT 1 FROM ${RT()} WHERE collection = $1 LIMIT 1`, [INBOX_COLL]); return r.rows.length > 0; },
+    async sweptAt() { const b = await records.get(META_COLL, "sweep"); return Number.isFinite(b?.at) ? b.at : null; },
+    async markSwept(t) { return records.put(META_COLL, "sweep", { at: t }); },
   };
 }
 
@@ -493,7 +558,28 @@ export function createFormInboxes({
   const addrDay = windowLimiter({ max: PER_ADDRESS_PER_DAY, ms: DAY_MS, now });
   const inboxMinute = windowLimiter({ max: PER_INBOX_PER_MINUTE, ms: 60_000, maxKeys: 10_000, now });
   const readMinute = windowLimiter({ max: READS_PER_MINUTE, ms: 60_000, maxKeys: 10_000, now });
-  const counts = { posts: 0, refusedCredential: 0, honeypot: 0, botCheckFailed: 0, rateLimited: 0, full: 0 };
+  const counts = { posts: 0, refusedCredential: 0, honeypot: 0, botCheckFailed: 0, rateLimited: 0, full: 0, networkShare: 0, missCached: 0 };
+  // Well-formed ids with no inbox, read a moment ago: a form address that
+  // names nothing is answered from here, so repeated posts and preflights to
+  // it do not each reach the store. An id is new when made (random), so no
+  // inbox is created under an id remembered here; create() forgets it anyway.
+  const misses = new Map(); // id -> when it was read missing
+  /** The inbox at a form address, read once per request (the post and its CORS share it), or null. */
+  async function lookup(id) {
+    if (!ID_RE.test(String(id))) return null;
+    const t = now();
+    const m = misses.get(id);
+    if (m !== undefined) {
+      if (t - m < MISS_CACHE_MS && t >= m) { counts.missCached++; return null; }
+      misses.delete(id);
+    }
+    const rec = await store.getInbox(id);
+    if (!rec) {
+      if (misses.size >= MISS_CACHE_MAX) misses.delete(misses.keys().next().value);
+      misses.set(id, t);
+    }
+    return rec;
+  }
   // One change to an inbox at a time in this process (its counters and its submissions move together).
   const chains = new Map();
   const serial = (id, fn) => {
@@ -526,7 +612,7 @@ export function createFormInboxes({
       deletedBy: new Date(endsAt(rec)).toISOString(),
       postsThisPeriod: rec.posts || 0,
       ...(count === null ? {} : { stored: count }),
-      limits: { postsStored: MAX_POSTS_PER_INBOX, bytesStored: MAX_INBOX_BYTES, perAddressPerMinute: PER_ADDRESS_PER_MINUTE, perAddressPerDay: PER_ADDRESS_PER_DAY, perInboxPerMinute: PER_INBOX_PER_MINUTE },
+      limits: { postsStored: MAX_POSTS_PER_INBOX, postsStoredPerNetwork: MAX_POSTS_PER_NETWORK, bytesStored: MAX_INBOX_BYTES, perAddressPerMinute: PER_ADDRESS_PER_MINUTE, perAddressPerDay: PER_ADDRESS_PER_DAY, perInboxPerMinute: PER_INBOX_PER_MINUTE },
       status: rec.disabled ? "disabled" : now() > postsUntil(rec) ? "closed" : "open",
       ...(rec.hold ? { recordsHold: true } : {}),
     };
@@ -546,6 +632,7 @@ export function createFormInboxes({
     const spec = parseInboxSpec(input);
     const t = now();
     const id = newInboxId();
+    misses.delete(id);
     const readKey = newReadKey();
     const rec = {
       v: 1, id, at: t, name: spec.name, fields: spec.fields, allowedOrigins: spec.allowedOrigins,
@@ -644,7 +731,7 @@ export function createFormInboxes({
       const gone = await store.delSub(id, sid);
       if (!gone) throw bad("no submission with that id", 404);
       const cur = await store.getInbox(id);
-      if (cur) { cur.bytes = Math.max(0, (cur.bytes || 0) - postBytes(gone.fields)); await store.putInbox(cur); }
+      if (cur) { cur.bytes = Math.max(0, (cur.bytes || 0) - postBytes(gone.fields)); releaseTags(cur, [gone]); await store.putInbox(cur); }
       return { deleted: true, id: sid };
     });
   }
@@ -662,10 +749,12 @@ export function createFormInboxes({
     });
   }
 
-  /** One post from a form. `origin` the request's Origin, `ip` its client address. */
-  async function post(id, { origin = "", ip = "", body = {} } = {}) {
+  /** One post from a form. `origin` the request's Origin, `ip` its client
+   *  address; `rec` the inbox the route already read with lookup() (one read
+   *  per request), else it is read here. */
+  async function post(id, { origin = "", ip = "", body = {}, rec: given } = {}) {
     if (!ID_RE.test(String(id))) throw bad("no form inbox at this address", 404);
-    const rec = await store.getInbox(id);
+    const rec = given !== undefined ? (given && given.id === id ? given : null) : await lookup(id);
     if (!rec || rec.pending || rec.deleteRequested) throw bad("no form inbox at this address", 404);
     if (rec.disabled) throw bad("This form no longer takes posts.", 410, { error: "inbox_disabled" });
     if (now() > postsUntil(rec)) throw bad("This form no longer takes posts.", 410, { error: "inbox_closed" });
@@ -693,15 +782,21 @@ export function createFormInboxes({
     const inboxWait = inboxMinute.take(id);
     if (inboxWait) { counts.rateLimited++; throw bad("Too many posts; retry after Retry-After.", 429, { retryAfterSeconds: inboxWait }); }
     const size = postBytes(fields);
+    const tag = networkTag(id, ip, env);
     return serial(id, async () => {
       const cur = await store.getInbox(id);
       if (!cur || cur.pending || cur.disabled || cur.deleteRequested) throw bad("no form inbox at this address", 404);
       // Counted from what the inbox holds now, so an owner who deletes posts
       // (or the retention sweep) opens room again within the paid period.
       if ((await store.countSubs(id)) >= MAX_POSTS_PER_INBOX || (cur.bytes || 0) + size > MAX_INBOX_BYTES) { counts.full++; throw bad("This form is not taking more posts right now.", 429, { retryAfterSeconds: 3600, error: "inbox_full" }); }
+      // One network's share of the places: its posts held now, by their tag.
+      const nets = cur.nets && typeof cur.nets === "object" ? cur.nets : {};
+      if ((nets[tag] || 0) >= MAX_POSTS_PER_NETWORK) { counts.networkShare++; throw bad("This form is not taking more posts from this network right now.", 429, { retryAfterSeconds: 3600, error: "network_share" }); }
       const t = now();
-      const sub = { id: newSubId(t), at: t, fields };
+      const sub = { id: newSubId(t), at: t, fields, nt: tag };
       await store.addSub(id, sub);
+      nets[tag] = (nets[tag] || 0) + 1;
+      cur.nets = nets;
       cur.posts = (cur.posts || 0) + 1;
       cur.bytes = (cur.bytes || 0) + size;
       cur.newSinceDigest = (cur.newSinceDigest || 0) + 1;
@@ -743,6 +838,7 @@ export function createFormInboxes({
       const gone = await store.delSub(id, sid);
       if (!gone) return { status: "unknown" };
       cur.bytes = Math.max(0, (cur.bytes || 0) - postBytes(gone.fields));
+      releaseTags(cur, [gone]);
       await store.putInbox(cur);
       return { status: "deleted", id, submission: sid };
     });
@@ -753,6 +849,7 @@ export function createFormInboxes({
     return {
       backend: store.backend,
       inboxes: all.length,
+      missCache: misses.size,
       open: all.filter((r) => !r.pending && !r.disabled && t <= postsUntil(r)).length,
       pending: all.filter((r) => r.pending).length,
       disabled: all.filter((r) => r.disabled).length,
@@ -763,9 +860,12 @@ export function createFormInboxes({
   }
 
   // ---- the sweep: retention, pending, owner deletes under a released hold, digests ----
-  async function sweep() {
+  // `deletionOnly` (FORM_INBOX unset: the data is no longer served) runs
+  // every deletion and sends no digest. A finished sweep is marked in the
+  // store (markSwept), which formInboxSweepWord reads.
+  async function sweep({ deletionOnly = false } = {}) {
     const t = now();
-    const out = { prunedSubmissions: 0, deletedInboxes: 0, droppedPending: 0, digests: 0, digestSkipped: 0 };
+    const out = { prunedSubmissions: 0, deletedInboxes: 0, droppedPending: 0, digests: 0, digestSkipped: 0, digestFailed: 0 };
     addrMinute.sweep(); addrDay.sweep(); inboxMinute.sweep(); readMinute.sweep();
     for (const rec of await store.listInboxes()) {
       await serial(rec.id, async () => {
@@ -778,26 +878,33 @@ export function createFormInboxes({
         if (gone.length) {
           out.prunedSubmissions += gone.length;
           cur.bytes = Math.max(0, (cur.bytes || 0) - gone.reduce((a, s) => a + postBytes(s.fields), 0));
+          releaseTags(cur, gone);
           await store.putInbox(cur);
         }
-        if (cur.digest && !cur.disabled && (cur.newSinceDigest || 0) > 0 && t - (cur.lastDigestAt || 0) >= DIGEST_EVERY_MS) {
+        if (!deletionOnly && cur.digest && !cur.disabled && (cur.newSinceDigest || 0) > 0 && t - (cur.lastDigestAt || 0) >= DIGEST_EVERY_MS) {
           const to = await ownerEmailOf(cur.owner).catch(() => null);
           const n = cur.newSinceDigest;
+          // The count is cleared only by a digest that was sent: with no
+          // recipient now, or a send that failed, it is kept and the next
+          // digest period counts it with what arrives meanwhile.
           cur.lastDigestAt = t;
-          cur.newSinceDigest = 0;
-          await store.putInbox(cur);
-          if (!to) { out.digestSkipped++; return; }
+          if (!to) { await store.putInbox(cur); out.digestSkipped++; return; }
           const label = cur.name ? `"${cur.name}"` : cur.id;
           // Counts and the read address only: no submitted value leaves this server by email.
           const text = `Your form inbox ${label} received ${n} new submission${n === 1 ? "" : "s"} since the last notice.\n\nRead them with your read key: GET ${apiUrlOf(cur.id)}/submissions (Authorization: Bearer <readKey>).\nEach submission is deleted ${cur.retentionDays} days after it arrives.\n\nAgent402.tools`;
-          try { await sendEmail({ to, subject: `Form inbox ${cur.name ? cur.name.slice(0, 60) : cur.id}: ${n} new submission${n === 1 ? "" : "s"}`, text, html: `<p>${text.split("\n\n").map((p) => p.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\n/g, "<br>")).join("</p><p>")}</p>` }); out.digests++; } catch { log("[form-inbox] a digest could not be sent"); }
+          let delivered = false;
+          try { delivered = (await sendEmail({ to, subject: `Form inbox ${cur.name ? cur.name.slice(0, 60) : cur.id}: ${n} new submission${n === 1 ? "" : "s"}`, text, html: `<p>${text.split("\n\n").map((p) => p.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\n/g, "<br>")).join("</p><p>")}</p>` })) !== false; } catch { delivered = false; }
+          if (delivered) { cur.newSinceDigest = Math.max(0, (cur.newSinceDigest || 0) - n); out.digests++; }
+          else { out.digestFailed++; log("[form-inbox] a digest could not be sent; its count is kept for the next one"); }
+          await store.putInbox(cur);
         }
       });
     }
+    try { await store.markSwept(t); } catch { /* the word reads the last mark that landed */ }
     return out;
   }
 
-  return { create, info, read, toCsv, deleteSubmission, deleteInbox, post, operatorSet, operatorExport, operatorDeleteSubmission, status, sweep, shown, _store: store };
+  return { create, info, read, toCsv, deleteSubmission, deleteInbox, post, lookup, operatorSet, operatorExport, operatorDeleteSubmission, status, sweep, shown, _store: store };
 }
 
 let instance = null;
@@ -811,12 +918,43 @@ function storeFromEnv(env = process.env) {
 }
 export function formInboxes() { return (instance ||= createFormInboxes({ store: deps.store || storeFromEnv(), ...deps })); }
 let timer = null;
-/** Start the sweep (leased, so one replica runs it) while inboxes may hold data. */
-export function startFormInboxSweep({ intervalMs = SWEEP_MS, enabled = true } = {}) {
-  if (!enabled || timer) return false;
-  const turn = leased("form-inbox-sweep", { ttlMs: 5 * 60_000 }, () => formInboxes().sweep());
+/**
+ * Start the sweep (leased, so one replica runs it) whatever the switch says:
+ * stored submissions are deleted on their retention whether FORM_INBOX is
+ * on, closing or unset, so turning the switch off (or losing its key) never
+ * stops a deletion /privacy promises. `deletionOnly()` (default: the data is
+ * not served, FORM_INBOX unset) sends no digest. With no inbox stored a turn
+ * is one listing read.
+ */
+export function startFormInboxSweep({ intervalMs = SWEEP_MS, deletionOnly = () => false } = {}) {
+  if (timer) return false;
+  const turn = leased("form-inbox-sweep", { ttlMs: 5 * 60_000 }, () => formInboxes().sweep({ deletionOnly: Boolean(deletionOnly()) }));
   timer = setInterval(contained("form-inbox-sweep", () => turn()), intervalMs);
   timer.unref?.();
   return true;
 }
-export function __resetFormInboxesForTest() { if (timer) clearInterval(timer); timer = null; instance = null; deps = {}; }
+
+// The operator word: ok, stale (inboxes are stored and no sweep finished in
+// SWEEP_STALE_MS, so retention is not running), unknown (the store could not
+// be read). Read from a cache refreshed in the background at most every
+// WORD_REFRESH_MS, so a status read never waits on the store.
+const WORD_REFRESH_MS = 60_000;
+const bootAt = Date.now();
+let word = { status: "unknown", at: 0 };
+let wordReading = null;
+export async function readFormInboxSweepWord({ now = Date.now(), store = formInboxes()._store } = {}) {
+  try {
+    if (!(await store.hasInboxes())) return "ok";
+    const at = await store.sweptAt();
+    const since = Number.isFinite(at) ? at : bootAt;
+    return now - since > SWEEP_STALE_MS ? "stale" : "ok";
+  } catch { return "unknown"; }
+}
+/** One word, never a figure; starts a refresh when the cached one is old. */
+export function formInboxSweepWord({ now = Date.now() } = {}) {
+  if (!wordReading && now - word.at >= WORD_REFRESH_MS) {
+    wordReading = readFormInboxSweepWord({ now }).then((status) => { word = { status, at: Date.now() }; }, () => { word = { status: "unknown", at: Date.now() }; }).finally(() => { wordReading = null; });
+  }
+  return word.status;
+}
+export function __resetFormInboxesForTest() { if (timer) clearInterval(timer); timer = null; instance = null; deps = {}; word = { status: "unknown", at: 0 }; wordReading = null; }

@@ -42,6 +42,13 @@ try {
   ok(again.answer.registered === true && (await a._store.listInboxes()).length === 30, "control: a deleted inbox gives its place back");
   const pend = await a.create(SPEC, { owner: "key-4", ownerEmail: "o4@acme.test", pending: true }).catch((e) => e);
   ok(pend.statusCode === 503, "a pending create counts against the server cap like a kept one");
+  // The retention mark and the word, on the shared store: a sweep in one
+  // process is read by the other's word.
+  ok((await a._store.hasInboxes()) === true && (await b._store.sweptAt()) === null, "inboxes are seen and no sweep is marked yet");
+  const t = Date.now();
+  await a.sweep({ deletionOnly: true });
+  const at = await b._store.sweptAt();
+  ok(Number.isFinite(at) && at >= t && (await fi.readFormInboxSweepWord({ store: b._store, now: at + 1000 })) === "ok" && (await fi.readFormInboxSweepWord({ store: b._store, now: at + fi.SWEEP_STALE_MS + 1000 })) === "stale", "a sweep in one process marks the store; the other's word reads ok, then stale three periods on");
 } finally {
   try { await sdb.stateQuery(`DROP SCHEMA IF EXISTS ${sdb.stateDbSchema()} CASCADE`); } catch { /* best effort */ }
   sdb.stopLeases?.();

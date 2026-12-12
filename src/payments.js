@@ -24,7 +24,7 @@ import { UptoEvmScheme } from "@x402/evm/upto/server";
 import { pinFacilitatorSigners } from "./upto-signer.js";
 import { attributionTailOf, ATTRIBUTIONS, COINGECKO_ATTRIBUTION, withoutLicenseFields, withoutAnswerOnlyFields } from "./data-attribution.js";
 import { isBinaryListing, listingMimeTypeOf, binaryOutputExample, binaryOutputSchema, binaryListingsEnabled, withBinaryOutputType, JSON_MIME } from "./tool-media-type.js";
-import { createUptoGasBudget, uptoGasVerifyCheck, uptoGasPlaceCheck, uptoGasBookNote, UPTO_GAS_CHECK_REFUSAL } from "./upto-gas-budget.js";
+import { createUptoGasBudget, uptoGasVerifyCheck, uptoGasPlaceCheck, uptoGasBookNote, uptoGasBookRecovered, UPTO_GAS_CHECK_REFUSAL } from "./upto-gas-budget.js";
 import { uptoNetworksWanted, uptoListedByName, gasSponsoringWanted, gasSponsoringKeys, gasSponsoringDeclarations, declaresUptoGasSponsoring, uptoNetworkKept, uptoExtensionsByNetwork as uptoExtensionsOf, createGasSponsoringRefresher } from "./upto-gas-sponsoring.js";
 import { installSettlePreference, registerSettlePreference } from "./settle-preference.js";
 import { createSvmFacilitatorSplit, parseSvmShare, SOLANA_MAINNET as SVM_SPLIT_NETWORK, SVM_REQUOTE_SENTENCE } from "./svm-facilitator-split.js";
@@ -4259,6 +4259,17 @@ export function releaseCoverOnSettled(ctx, result) {
 }
 
 /**
+ * What every settlement RECOVERED by an onSettleFailure hook does in place of
+ * the afterSettle hooks the vendor skips for it: the in-flight cover's release
+ * and the sponsored approval's booking (src/upto-gas-budget.js). Each is
+ * idempotent, so a path the vendor also reaches books once.
+ */
+export function settledByRecovery(ctx, result) {
+  releaseCoverOnSettled(ctx, result);
+  if (result?.success === true) uptoGasBookRecovered(ctx, result);
+}
+
+/**
  * Make facilitator verify/settle failures LOUD — and optionally auto-recover a
  * failed settlement via PayAI.
  *
@@ -5157,7 +5168,7 @@ export function registerFacilitatorFailureHooks(server, payAiClient, solvadorCli
         console.warn(`[payments] already-on-chain settle on ${ctx?.requirements?.network} not recovered: ${r.reason}${lateAuth ? "; the authorization is booked until it is read on chain" : ""}`);
         return;
       }
-      releaseCoverOnSettled(ctx, r.result);
+      settledByRecovery(ctx, r.result);
       console.warn(`[payments] recovered ${r.result.network} settlement from chain proof: tx ${r.result.transaction}`);
       return { recovered: true, result: r.result };
     }
@@ -5262,7 +5273,7 @@ export function registerFacilitatorFailureHooks(server, payAiClient, solvadorCli
           return owedRecovery(ctx, result, heldBy);
         }
         // The in-flight cover's release is called here for the same reason.
-        releaseCoverOnSettled(ctx, result);
+        settledByRecovery(ctx, result);
         console.warn(
           `[payments] recovered ${ctx?.requirements?.network} settlement via ${name} fallback ` +
             `(PAYMENT_SETTLE_FALLBACK=true; ${ownRefusedFirst ? "own relayer refused, nothing sent" : passedOn ? `${passedOn.via} refused with no verdict and no transaction` : isPreBroadcastSettleRejection(ctx?.error) ? "primary rejected pre-broadcast" : "primary's transfer reverted, nothing moved"})`
@@ -5595,7 +5606,7 @@ async function settleAfterPending(ctx, { error = null, via = null } = {}) {
   }
   count("recovered");
   forgivePendingAnswers(takePendingAnswers(ctx?.paymentPayload), { network, facilitator, outcome: null });
-  releaseCoverOnSettled(ctx, r.result);
+  settledByRecovery(ctx, r.result);
   console.warn(`[payments] recovered ${network} settlement after a pending answer: tx ${r.result.transaction} (read on chain)`);
   return { recovered: true, result: r.result };
 }
@@ -5737,7 +5748,7 @@ async function settleAfterAmbiguous(ctx, err, via, outageFor) {
       console.warn(`[payments] ${network} after ${via}'s ambiguous failure: tx ${r.result.transaction} already ${heldBy === OWED_ELSEWHERE ? "booked owed" : "held by another request"}; not served`);
       return owedRecovery(ctx, r.result, heldBy);
     }
-    releaseCoverOnSettled(ctx, r.result);
+    settledByRecovery(ctx, r.result);
     console.warn(`[payments] recovered ${network} settlement after ${via}'s ambiguous failure: tx ${r.result.transaction} (read on chain)`);
     return { recovered: true, result: r.result };
   }

@@ -1,7 +1,9 @@
 // The gas sponsoring this package answers on an upto payment (./x402-schemes.js
 // uptoClientOf): of the sponsoring keys a 402 declares, only the EIP-2612
-// permit is signed, for exactly the accept's amount, and only when the
-// wallet's Permit2 allowance on the token was read and is below it. The raw
+// permit is signed: Permit2 as its only spender, uint256 max as its value (one
+// sponsored approval serves every later payment, each still its own Permit2
+// signature for its own amount), and only when the wallet's Permit2 allowance
+// on the token was read and is below the accept's amount. The raw
 // approve() transaction (erc20ApprovalGasSponsoring) is never signed. An
 // allowance that cannot be read signs the Permit2 authorization alone; a
 // nonce that cannot be read is a fixed sentence that never quotes the RPC's
@@ -19,7 +21,7 @@ import { UptoEvmScheme } from "@x402/evm/upto/client";
 import { createServer } from "node:http";
 import { x402Client } from "@x402/core/client";
 import { wrapFetchWithPayment } from "@x402/fetch";
-import { uptoClientOf, onlyPermitSponsoring, EIP2612_GAS_SPONSORING_KEY, baseRpcReadMessage, BASE_RPC_VAR } from "./x402-schemes.js";
+import { uptoClientOf, onlyPermitSponsoring, EIP2612_GAS_SPONSORING_KEY, baseRpcReadMessage, BASE_RPC_VAR, PERMIT_ALLOWANCE } from "./x402-schemes.js";
 
 let pass = 0;
 const fail = (msg) => { console.error("FAIL:", msg); process.exit(1); };
@@ -76,13 +78,14 @@ const rpcError = () => new Error(`HTTP request failed.\n\nURL: http://127.0.0.1:
   ok(onlyPermitSponsoring({ erc20ApprovalGasSponsoring: {} }) === undefined && onlyPermitSponsoring(undefined) === undefined && onlyPermitSponsoring({ eip2612GasSponsoring: "x" }) === undefined, "nothing is passed when the 402 declares no permit key");
 }
 
-// --- 2. No allowance: a permit for exactly the accept's amount, to Permit2.
+// --- 2. No allowance: a permit of Permit2 for the whole range (uint256 max).
 {
   const { p, reads } = await pay(0, declared);
   const ext = p.extensions || {};
   ok(Object.keys(ext).join(",") === EIP2612_GAS_SPONSORING_KEY, `a wallet with no Permit2 allowance signs the EIP-2612 permit and nothing else (got ${Object.keys(ext).join(",") || "none"})`);
   const info = ext[EIP2612_GAS_SPONSORING_KEY]?.info || {};
-  ok(info.amount === requirements.amount, `the permit is for the accept's amount, the ceiling every cap holds against (got ${info.amount})`);
+  ok(PERMIT_ALLOWANCE === 2n ** 256n - 1n && info.amount === PERMIT_ALLOWANCE.toString(), `the permit's value is uint256 max, so one sponsored approval serves every later payment (got ${info.amount})`);
+  ok(String(p.payload?.permit2Authorization?.permitted?.amount) === requirements.amount, `the Permit2 authorization beside it is for the accept's amount, the ceiling every cap holds against (got ${p.payload?.permit2Authorization?.permitted?.amount})`);
   ok(getAddress(info.spender) === getAddress(PERMIT2_ADDRESS) && getAddress(info.asset) === getAddress(USDC_BASE) && getAddress(info.from) === getAddress(account.address), "the permit approves Permit2 for the accept's token, from this wallet");
   const deadline = BigInt(info.deadline);
   const auth = p.payload?.permit2Authorization;
@@ -93,10 +96,19 @@ const rpcError = () => new Error(`HTTP request failed.\n\nURL: http://127.0.0.1:
     domain: { name: "USD Coin", version: "2", chainId: 8453, verifyingContract: USDC_BASE },
     types: { Permit: [{ name: "owner", type: "address" }, { name: "spender", type: "address" }, { name: "value", type: "uint256" }, { name: "nonce", type: "uint256" }, { name: "deadline", type: "uint256" }] },
     primaryType: "Permit",
-    message: { owner: account.address, spender: getAddress(PERMIT2_ADDRESS), value: BigInt(requirements.amount), nonce: 7n, deadline },
+    message: { owner: account.address, spender: getAddress(PERMIT2_ADDRESS), value: PERMIT_ALLOWANCE, nonce: 7n, deadline },
     signature: info.signature,
   });
-  ok(valid, "the permit's signature verifies for exactly that amount, spender and nonce");
+  ok(valid, "the permit's signature verifies for that value, Permit2 as the spender, and the nonce read");
+  const other = await verifyTypedData({
+    address: account.address,
+    domain: { name: "USD Coin", version: "2", chainId: 8453, verifyingContract: USDC_BASE },
+    types: { Permit: [{ name: "owner", type: "address" }, { name: "spender", type: "address" }, { name: "value", type: "uint256" }, { name: "nonce", type: "uint256" }, { name: "deadline", type: "uint256" }] },
+    primaryType: "Permit",
+    message: { owner: account.address, spender: getAddress(requirements.payTo), value: PERMIT_ALLOWANCE, nonce: 7n, deadline },
+    signature: info.signature,
+  });
+  ok(!other, "control: the same signature does not verify for any other spender (the payee)");
   ok(reads.join(",") === "allowance,nonces", `only the token's allowance and nonce are read (got ${reads.join(",")})`);
 }
 
@@ -136,12 +148,22 @@ const rpcError = () => new Error(`HTTP request failed.\n\nURL: http://127.0.0.1:
   ok(!baseRpcReadMessage(false).includes("http") && baseRpcReadMessage(false).includes(BASE_RPC_VAR), "the default-RPC sentence names the variable to set");
 }
 
-// --- 8. Allowance short: the permit is for exactly the amount (any shortfall).
+// --- 8. Allowance short by any amount: the permit sets the whole range.
 {
   const { p } = await pay(BigInt(requirements.amount) - 1n, declared);
-  ok(p.extensions?.[EIP2612_GAS_SPONSORING_KEY]?.info?.amount === requirements.amount, "an allowance one unit short signs a permit for exactly the accept's amount");
+  ok(p.extensions?.[EIP2612_GAS_SPONSORING_KEY]?.info?.amount === PERMIT_ALLOWANCE.toString(), "an allowance one unit short signs a permit for the whole range");
   const { p: p2, reads } = await pay(BigInt(requirements.amount) * 10n, declared);
-  ok(!p2.extensions && reads.join(",") === "allowance", "a larger allowance signs no permit and reads no nonce, so it is never overwritten down to the amount");
+  ok(!p2.extensions && reads.join(",") === "allowance", "a larger allowance signs no permit and reads no nonce, so it is never overwritten");
+}
+
+// --- 8b. After a sponsored max permit: the next calls carry no sponsoring.
+{
+  // The wallet's allowance once the first sponsored call settled, then less
+  // each payment Permit2 took (still far above any accept).
+  for (const [n, allowance] of [[2, PERMIT_ALLOWANCE], [3, PERMIT_ALLOWANCE - BigInt(requirements.amount)]]) {
+    const { p, reads, signed } = await pay(allowance, declared);
+    ok(!p.extensions && reads.join(",") === "allowance" && signed.join(",") === "PermitWitnessTransferFrom", `call ${n} after a sponsored max permit reads the allowance, signs only its own Permit2 authorization and carries no sponsoring extension (reads ${reads.join(",")}, signed ${signed.join(",")})`);
+  }
 }
 
 // --- 9. The RPC path (a viem account with no reader of its own) against a

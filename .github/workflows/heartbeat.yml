@@ -1642,6 +1642,38 @@ jobs:
               ;;
           esac
 
+      # Form inbox retention (src/form-inbox.js): one operator-only word on
+      # /api/gateway-status, read with the operator token (absent from the
+      # public answer, so no token reads unknown). stale (inboxes are stored
+      # and no retention sweep finished in three sweep periods) pages; ok
+      # closes; unknown does neither.
+      - name: Form inbox retention check (alarm while stored submissions are not swept)
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OP_TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}
+        run: |
+          WORD=$(curl -s --max-time 15 -H "X-Operator-Token: $OP_TOKEN" "$PROD/api/gateway-status" | jq -r '.formInboxSweep.status // "unknown"' 2>/dev/null || echo unknown)
+          case "$WORD" in ok|stale|unknown) ;; *) WORD=unknown ;; esac
+          echo "form inbox retention: $WORD"
+          TITLE="Scheduled check needs review: form-inbox-retention"
+          OPEN=$(ISSUE_TITLE="$TITLE" ISSUE_OWNER="${GITHUB_REPOSITORY%%/*}" gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$TITLE\"" --json number,title,author --jq '[.[] | select(.title == env.ISSUE_TITLE) | select((.author.login // "" | ascii_downcase) as $a | $a == "github-actions[bot]" or $a == "app/github-actions" or $a == (env.ISSUE_OWNER | ascii_downcase))][0].number // empty' 2>/dev/null || echo "")
+          case "$WORD" in
+            stale)
+              if [ -z "$OPEN" ]; then
+                node scripts/check-issue.js --title "$TITLE" --trust-owner >/dev/null 2>&1 || echo "issue create failed"
+              else
+                gh issue comment "$OPEN" --repo "$GITHUB_REPOSITORY" --body "Still needs review at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >/dev/null 2>&1 || true
+              fi
+              ;;
+            ok)
+              if [ -n "$OPEN" ]; then
+                gh issue close "$OPEN" --repo "$GITHUB_REPOSITORY" --comment "Closed by the scheduled check at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >/dev/null 2>&1 || true
+              fi
+              ;;
+          esac
+
       # Unclaimed refunds and credit balances (src/refund-dormancy.js): one
       # operator-only word on /api/gateway-status, read with the operator
       # token (absent from the public answer, so no token reads unknown). due (one an unclaimed-property report

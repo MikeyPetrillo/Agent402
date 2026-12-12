@@ -1003,7 +1003,7 @@ import { noteRouteAnswer, noteRoutePurchase } from "./route-conversion.js";
 import { upstreamBudgetStatus, startUpstreamBudgetSync } from "./upstream-budgets.js";
 import { flushUpstreamCallDays, upstreamCallDaysReport } from "./upstream-call-days.js";
 import { flushAnswerUsage } from "./answer-usage.js";
-import { BLOCKING_DOMAINS_PATH, blockingDomainsEnabled, blockingDomainsMiddleware, createBlockingDomainsRoute, flushBlockingDomains, pageUrlOf, requestCallerKey } from "./blocking-domains.js";
+import { BLOCKING_DOMAINS_PATH, blockingDomainsCounts, blockingDomainsEnabled, blockingDomainsMiddleware, createBlockingDomainsRoute, flushBlockingDomains, pageUrlOf, requestCallerKey, startBlockingDomainsPrune } from "./blocking-domains.js";
 import { flushCreditsOps } from "./credits-ops-counts.js";
 import { hardCapStatus, startHardCapSync } from "./upstream-hard-caps.js";
 import { b2bEnrichEnabled } from "./tools/b2b-enrich-kit.js";
@@ -1028,7 +1028,7 @@ const COIN_ALERT_TOOLS = coinAlertToolsEnabled();
 import { formInboxToolsEnabled, setFormInboxOwnerEmail, FORM_INBOX_PAYMENT_ERROR, FORM_INBOX_PAYMENT_HINT } from "./tools/form-inbox-kit.js";
 import { FORM_INBOX_SLUGS, formInboxEnabled, formInboxDataServed, formInboxNotOffered } from "./form-inbox-switch.js";
 import { formInboxOffered } from "./form-inbox-copy.js";
-import { configureFormInboxes, startFormInboxSweep } from "./form-inbox.js";
+import { configureFormInboxes, startFormInboxSweep, formInboxSweepWord } from "./form-inbox.js";
 import { mountFormInboxRoutes } from "./form-inbox-routes.js";
 const FORM_INBOX_TOOLS = formInboxToolsEnabled();
 import { startRailwayFlags } from "./feature-flags-railway.js";
@@ -4121,7 +4121,7 @@ const alertsEmailLimiter = createRateLimiter("alerts-email", { perMin: 2, perHou
 const alertPage = (title, body) => ledgerShell({ title: `${title} - Agent402`, description: "Free email alerts from Agent402.", canonical: `${BASE_URL}/reports`, baseUrl: BASE_URL, activePath: "/reports", robots: "noindex, nofollow", body: `<div class="wrap ml-col" style="padding:40px 30px;max-width:640px;"><h1 style="font-size:var(--fs-2xl);margin:0 0 12px;">${title}</h1>${body}</div>${ledgerFooterCompact()}` });
 // Form inboxes' free routes: a site's form posts, the owner's reads and
 // deletes, and the operator's takedown, hold and export (src/form-inbox-routes.js).
-mountFormInboxRoutes(app, { express, clientIp, operatorAuthed, operatorNotFound, limiter: createRateLimiter("form-inbox-owner", { perMin: 60, perHour: 600 }) });
+mountFormInboxRoutes(app, { express, clientIp, operatorAuthed, operatorNotFound, limiter: createRateLimiter("form-inbox-owner", { perMin: 60, perHour: 600 }), postLimiter: createRateLimiter("form-inbox-post", { perMin: 30, perHour: 300 }) });
 // The narrow Solana RPC relay a Solana x402 payment is built from (agent402-mcp):
 // getLatestBlockhash and the listed payment mints only, from cache
 // (src/solana-rpc-relay.js). Registered before the global body parser: it
@@ -5468,6 +5468,12 @@ app.get("/api/gateway-status", async (req, res) => {
     // Our EU and UK data protection representatives (src/privacy-representatives.js):
     // operator view only; attention while either setting is unset.
     ...(full ? { privacyRepresentatives: privacyRepresentativesStatus() } : {}),
+    // Form inbox retention (src/form-inbox.js): operator view only; stale
+    // while inboxes are stored and no sweep finished in three sweep periods.
+    // The blocking-domains record (src/blocking-domains.js): operator view
+    // only, while it is on; counts, no domain and no digest.
+    ...(full && blockingDomainsEnabled() ? { blockingDomains: (() => { try { return blockingDomainsCounts(); } catch { return { failures: null }; } })() } : {}),
+    ...(full ? { formInboxSweep: { status: (() => { try { return formInboxSweepWord(); } catch { return "unknown"; } })() } } : {}),
     sanctionsReport: (() => { try { const status = sanctionsReportWord(sanctionsReportStatus()); return full ? { status, geo: sanctionedRegionsView(), geoBlock: geoBlockProvenance() } : { status }; } catch { return { status: "unknown" }; } })(),
     mppEvmDomainFallback: full ? mppFallbackStatus() : publicFallback(mppFallbackStatus()),
     loopLag: full ? loopLagStatus() : publicLoopLag(loopLagStatus()),
@@ -9393,6 +9399,8 @@ app.get(PAYEE_SCREEN_PATH, createPayeeScreenRoute({ listed: (a) => sanctionsAddr
 if (blockingDomainsEnabled()) {
   const blockingDomainsLimiter = createRateLimiter("blocking-domains", { perMin: 30, perHour: 300 });
   app.get(BLOCKING_DOMAINS_PATH, createBlockingDomainsRoute({ limit: (req) => blockingDomainsLimiter.check(clientIp(req)) }));
+  // The 30-day drop and the window's digest clear run hourly with no new note.
+  startBlockingDomainsPrune();
 }
 // The free one-time Onramp link pay.fetch prints when the local wallet is
 // short (src/onramp-session.js). Registered only while the Onramp key is set:
@@ -14797,8 +14805,10 @@ startCoinAlerts();
 // Policy change alerts (src/policy-alerts.js): one leased checker, idle while nobody has one.
 startPolicyAlerts();
 // Form inboxes (src/form-inbox.js): the leased retention and digest sweep,
-// while inboxes may hold data (FORM_INBOX on or closing).
-startFormInboxSweep({ enabled: formInboxDataServed() });
+// whatever FORM_INBOX says, so stored submissions are always deleted on time;
+// unset, it deletes and sends no digest. formInboxSweep on the operator view
+// of /api/gateway-status reads stale when inboxes are stored and no sweep ran.
+startFormInboxSweep({ deletionOnly: () => !formInboxDataServed() });
 // Seller reputation (src/seller-reputation.js): recorded and computed only
 // where the production crawl runs (the same switch), never on a CI, test or
 // local boot unless X402_INDEX_CRAWL=on says so; SELLER_REPUTATION=off turns

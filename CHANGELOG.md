@@ -24,9 +24,10 @@ MCP:
 - agent402-mcp 0.23.2 pays an upto-only route (room-types-batch,
   policy-finder) from a wallet that never approved Permit2: those routes offer
   to sponsor the approval, and the package signs an EIP-2612 permit on Base
-  for exactly the call's ceiling, which the facilitator submits and pays the
-  gas for. It signs one only when the wallet's Permit2 allowance was read and
-  is short; when the Base RPC cannot be read it signs the Permit2
+  that approves Permit2 for the token once, with no limit, which the
+  facilitator submits and pays the gas for; after it each payment is signed on
+  its own, for its own amount. It signs one only when the wallet's Permit2
+  allowance was read and is short; when the Base RPC cannot be read it signs the Permit2
   authorization alone, and a permit nonce it cannot read is answered in a
   fixed sentence that names `AGENT402_BASE_RPC_URL`, with nothing signed or
   sent. The RPC's address is never printed.

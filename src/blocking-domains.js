@@ -21,15 +21,20 @@
 // never stored.
 //
 // RETENTION AND SIZE. An entry with no new block for 30 days is dropped. At
-// most BLOCKING_DOMAINS_MAX_ENTRIES (default 5000, at most 20000) entries are
+// most BLOCKING_DOMAINS_MAX_ENTRIES (default 5000, at most MAX_ENTRIES_CEILING,
+// 10000: a flush folds the whole list in one turn, about 45 to 50 ms at 20000) entries are
 // held; past it the entries seen longest ago are evicted, unpublished first. Notes wait in
 // memory (at most PENDING_MAX) and are folded into one state document
 // (src/json-document.js: the state database, else BLOCKING_DOMAINS_FILE)
-// every minute and at the drain, so no call waits on the store.
+// every minute and at the drain, so no call waits on the store. The prune
+// runs on its own schedule too (startBlockingDomainsPrune, every PRUNE_MS
+// while the record is on), with no new note: digests of a window that ended
+// and entries past the window are dropped, and the document is written only
+// when that changed something, so the retention above holds without traffic.
 import { createHmac, randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { dataRoot } from "./data-root.js";
-import { createJsonDocument } from "./json-document.js";
+import { createJsonDocument, SKIP_UPDATE } from "./json-document.js";
 import { BLOCKED_REASONS, PAGE_URL_FIELDS, pageUrlOf } from "./page-status.js";
 import { normalizeHost, registrableDomain } from "./operator-key.js";
 import { partialFields } from "./partial-answer.js";
@@ -43,6 +48,8 @@ export const BLOCKING_DOMAINS_WINDOW_DAYS = 30;
 const DAY_MS = 86_400_000;
 const WINDOW_MS = BLOCKING_DOMAINS_WINDOW_DAYS * DAY_MS;
 const FLUSH_MS = 60_000;
+/** How often the stored list is pruned with no new note. */
+export const PRUNE_MS = 3_600_000;
 /** Notes held in memory between flushes; past it a note is counted and dropped. */
 export const PENDING_MAX = 2000;
 /** Blocked pages read from one answer (a multi-page answer's `pages`). */
@@ -59,8 +66,14 @@ const intIn = (v, dflt, lo, hi) => { const n = Number(v); return Number.isIntege
 export const blockingDomainsEnabled = (env = process.env) => String(env.BLOCKING_DOMAINS || "").trim().toLowerCase() === "on";
 /** Separate callers before a domain is published (2 to 20; default 3). */
 export const minCallers = (env = process.env) => intIn(env.BLOCKING_DOMAINS_MIN_CALLERS, 3, 2, 20);
-/** Entries held at most (100 to 20000; default 5000). */
-export const maxEntries = (env = process.env) => intIn(env.BLOCKING_DOMAINS_MAX_ENTRIES, 5000, 100, 20000);
+/** The most entries any setting holds (a flush folds the list in one loop turn). */
+export const MAX_ENTRIES_CEILING = 10_000;
+/** Entries held at most (100 to MAX_ENTRIES_CEILING; default 5000; a larger setting holds the ceiling). */
+export const maxEntries = (env = process.env) => {
+  const n = Number(env.BLOCKING_DOMAINS_MAX_ENTRIES);
+  if (Number.isInteger(n) && n > MAX_ENTRIES_CEILING) return MAX_ENTRIES_CEILING;
+  return intIn(env.BLOCKING_DOMAINS_MAX_ENTRIES, 5000, 100, MAX_ENTRIES_CEILING);
+};
 
 const utcDay = (now) => new Date(now).toISOString().slice(0, 10);
 export const windowOf = (now = Date.now()) => Math.floor(now / WINDOW_MS);
@@ -199,7 +212,7 @@ const bodyOf = (b) => (b && typeof b === "object" && b.entries && typeof b.entri
 
 let pending = []; // { domain, reason, digest, day, window }
 let dropped = 0, failures = 0;
-let timer = null, flushing = null, cached = null;
+let timer = null, flushing = null, cached = null, pruneTimer = null;
 
 /**
  * Note the blocked pages of one final answer for one caller. Synchronous;
@@ -262,6 +275,45 @@ export function foldNotes(body, notes, { now = Date.now(), min = minCallers(), c
 /** Fold the waiting notes into the document. Never throws; a failed write keeps them for the next flush. */
 export async function flushBlockingDomains({ now = Date.now() } = {}) {
   if (flushing) { await flushing; if (!pending.length) return { ok: true, flushed: false }; }
+  if (!pending.length) return { ok: true, flushed: false };
+  return foldIntoDocument({ now });
+}
+
+// The stored body's entries and window as one comparable text.
+const storedForm = (b) => { const x = bodyOf(b); return JSON.stringify([x.window ?? null, x.entries]); };
+
+/**
+ * Prune the stored list with no new note: the window turn (unpublished
+ * digests of an ended window dropped) and the 30-day drop, written only when
+ * that changed the stored body. Waits for a flush in progress; never throws.
+ */
+export async function pruneBlockingDomains({ now = Date.now() } = {}) {
+  if (flushing) await flushing;
+  if (pending.length) return foldIntoDocument({ now });
+  let changed = false;
+  try {
+    const r = await docOf().update((b) => {
+      if (b == null) return SKIP_UPDATE;
+      const next = foldNotes(b, [], { now });
+      if (storedForm(next) === storedForm(b)) return SKIP_UPDATE;
+      changed = true;
+      return next;
+    }, { fallback: null });
+    if (!r?.ok) throw new Error("not written");
+    if (changed) cached = null;
+    return { ok: true, pruned: changed };
+  } catch { failures++; return { ok: false }; }
+}
+
+/** Start the scheduled prune (idempotent; the timer does not hold the process open). */
+export function startBlockingDomainsPrune({ everyMs = PRUNE_MS } = {}) {
+  if (pruneTimer) return false;
+  pruneTimer = setInterval(() => { pruneBlockingDomains().catch(() => {}); }, everyMs);
+  pruneTimer.unref?.();
+  return true;
+}
+
+async function foldIntoDocument({ now }) {
   if (!pending.length) return { ok: true, flushed: false };
   const batch = pending;
   pending = [];
@@ -359,11 +411,14 @@ export function blockingDomainsMiddleware({ defOf, inputUrlOf, isOurs = () => fa
   };
 }
 
-/** Counts for the operator (no domain, no digest). */
-export function blockingDomainsCounts() { return { pending: pending.length, dropped, failures }; }
+/** Counts for the operator (no domain, no digest): notes waiting, notes
+ *  dropped past PENDING_MAX, failed writes and prunes; on the operator view of
+ *  /api/gateway-status as `blockingDomains` while the record is on. */
+export function blockingDomainsCounts() { return { pending: pending.length, dropped, failures, maxEntries: maxEntries() }; }
 
 /** Test seam. */
 export function __resetBlockingDomainsForTest() {
   pending = []; cached = null; doc = null; failures = 0; dropped = 0; flushing = null; processSecret = null;
   if (timer) { clearInterval(timer); timer = null; }
+  if (pruneTimer) { clearInterval(pruneTimer); pruneTimer = null; }
 }

@@ -24,6 +24,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { mkdtempSync, readdirSync, readFileSync, statSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 
 const KEY = "5a".repeat(32);
@@ -76,6 +77,36 @@ ok(wrongVal.length === 0, `control: ordinary values pass (${acceptedValues.lengt
   ok(wrong.length === 0, `control: nine-digit order numbers and other ordinary values pass (${plain.length}; refused: ${wrong.join(" | ") || "none"})`);
   ok(fi.credentialValueRule("123456789", { fieldName: "orderNumber" }) === null, "control: a bare nine-digit number in an ordinary field passes");
   ok(fi.valueForRules("４ –") === "4 -", "the rules read NFKC with every space and dash form folded");
+}
+// Generated: every separator run, every format character and every script's
+// digits, on a card, an SSN and a key armor line; controls are dates, times,
+// order and phone numbers written the same ways.
+{
+  const seps = [" ", "  ", ".", "-", "/", "_", "\\", "|", ":", ",", "~", "*", "+", " / ", " - ", ". ", " ", "–", "—"];
+  const cf = ["​", "‌", "‍", "⁠", "﻿", "­", "‎", "‪"];
+  // The zero of each decimal digit run Unicode lists (\p{Nd}), found by scan.
+  const zeros = [];
+  for (let cp = 0x80; cp < 0x20000; cp++) { const c = String.fromCodePoint(cp); if (/\p{Nd}/u.test(c) && !/\p{Nd}/u.test(String.fromCodePoint(cp - 1))) zeros.push(cp); }
+  const inScript = (s, z) => s.replace(/[0-9]/g, (d) => String.fromCodePoint(z + Number(d)));
+  const card = (sep) => ["4111", "1111", "1111", "1111"].join(sep);
+  const amex = (sep) => ["3782", "822463", "10005"].join(sep);
+  const directed = [];
+  for (const s of seps) directed.push(card(s), amex(s), `my ssn is ${["123", "45", "6789"].join(s)}`);
+  for (const c of cf) directed.push(["4111", "1111", "1111", "1111"].join(c), `4111${c} 1111 1111 1111`, `my ssn is 123${c}-45-6789`, `-----${["BE", "GIN"].join(c)} PRIVATE${c} KEY-----`);
+  for (const z of zeros) directed.push(inScript("4111 1111 1111 1111", z), inScript("my ssn is 123-45-6789", z));
+  for (const dashes of ["----", "-----"]) for (const label of ["PRIVATE KEY", "RSA PRIVATE KEY", "EC PRIVATE KEY", "OPENSSH PRIVATE KEY", "ENCRYPTED PRIVATE KEY", "PGP PRIVATE KEY BLOCK"]) for (const cased of [(x) => x, (x) => x.toLowerCase()]) directed.push(cased(`${dashes}${["BEGIN", label].join(" ")}${dashes}\nMIIE`));
+  const missed = directed.filter((v) => !fi.credentialValueRule(v));
+  ok(zeros.length > 50 && directed.length > 250 && missed.length === 0, `generated: cards, SSNs and key armor in ${seps.length} separators, ${cf.length} format characters and ${zeros.length} digit scripts are refused (${directed.length}; missed ${missed.length}: ${missed.slice(0, 5).map((v) => JSON.stringify(v)).join(" | ") || "none"})`);
+  const controls = [];
+  for (const s of seps) controls.push(["2026", "12", "11"].join(s), `${["2026", "12", "11"].join(s)} 10:30 to 12:30`, `order ${["2026", "1211", "0042"].join(s)}`, `call ${["704", "555", "0100"].join(s)}`, `+1 ${["704", "555", "0100"].join(s)} ext 12`, ["4111", "1111", "1111", "1112"].join(s), ["123", "45", "6789", "0"].join(s), `tracking ${["1Z999", "AA1", "0123456784"].join(s)}`);
+  for (const z of zeros.slice(0, 40)) controls.push(inScript("order 123456789", z), inScript("2026-12-11 10:30:45", z), inScript("call 704 555 0100", z));
+  controls.push("2026-12-11 10:30:45", "2026/12/11 10:30:45 UTC", "12/11/2026 at 10:30", "Mon 2026-12-11, 10:00-12:30, 14:00-16:30", "-----begin public key-----", "----BEGIN CERTIFICATE----", "room 2, floor 3, desk 45", "IP 192.168.100.200");
+  const wrongC = controls.filter((v) => fi.credentialValueRule(v));
+  ok(controls.length > 250 && wrongC.length === 0, `generated control: dates, times, order, phone and tracking numbers in the same forms pass (${controls.length}; refused ${wrongC.length}: ${wrongC.slice(0, 5).map((v) => JSON.stringify(v)).join(" | ") || "none"})`);
+  ok(fi.valueForRules("٤١​१") === "411", "valueForRules maps every script's digits to ASCII and drops format characters");
+  const t0 = performance.now();
+  fi.credentialValueRule("4/".repeat(2500)); fi.credentialValueRule("4111/".repeat(1000)); fi.credentialValueRule("123/45/".repeat(700)); fi.credentialValueRule("​".repeat(5000)); fi.credentialValueRule("٤".repeat(5000)); fi.credentialValueRule("---- begin ".repeat(450));
+  ok(performance.now() - t0 < 200, `the widened rules stay linear on long hostile values (${Math.round(performance.now() - t0)} ms)`);
 }
 {
   const t0 = performance.now();
@@ -159,7 +190,7 @@ const ID = made.answer.id;
 const RK = made.answer.readKey;
 const ORIGIN = "https://shop.test";
 let ipSeq = 0;
-const post = (body, { ip = `198.51.100.${(ipSeq++ % 200) + 1}`, origin = ORIGIN } = {}) => svc.post(ID, { origin, ip, body });
+const post = (body, { ip = `198.51.${(ipSeq++ % 200) + 1}.7`, origin = ORIGIN } = {}) => svc.post(ID, { origin, ip, body });
 
 // ---- 5. the bot-check secret ----
 const SECRET = "0x4AAAAAAA-test-secret-value-1234567890";
@@ -200,13 +231,13 @@ let tsId = null;
   const good = await post({ name: "Ada", email: "ada@x.co", message: "Hi", extra: "dropped", topic: "sales" });
   ok(good.stored === true && (await store.countSubs(ID)) === 1, "control: a good post is stored");
   const [only] = await store.pageSubs(ID, {});
-  ok(!("extra" in only.fields) && Object.keys(only).sort().join(",") === "at,fields,id", "a submission keeps only the allowed fields and the time (no address, no agent)");
-  ok(!JSON.stringify(await store.listInboxes()).includes("198.51.100.") && !JSON.stringify(await store.pageSubs(ID, { limit: 500 })).includes("198.51.100."), "no visitor address is stored anywhere");
+  ok(!("extra" in only.fields) && Object.keys(only).sort().join(",") === "at,fields,id,nt" && /^[0-9a-f]{4}$/.test(only.nt), "a submission keeps only the allowed fields, the time and a 16-bit network tag (no address, no agent)");
+  ok(!JSON.stringify(await store.listInboxes()).includes("198.51.") && !JSON.stringify(await store.pageSubs(ID, { limit: 500 })).includes("198.51."), "no visitor address is stored anywhere");
   // the per-address limit: 5 a minute from one address, then 429; another address is served.
   let limited = null;
   for (let i = 0; i < 6; i++) { const e = await rejects(post({ name: `n${i}`, email: "a@b.co" }, { ip: "192.0.2.50" })); if (e) { limited = e; break; } }
   ok(limited?.statusCode === 429 && limited.retryAfterSeconds > 0, "one address past 5 posts a minute is answered 429 with Retry-After");
-  ok((await post({ name: "z", email: "z@b.co" }, { ip: "192.0.2.51" })).stored === true, "control: another address is served");
+  ok((await post({ name: "z", email: "z@b.co" }, { ip: "192.0.3.51" })).stored === true, "control: an address in another network is served");
   ok((await rejects(post({ name: "z", email: "z@b.co" }, { ip: "2001:db8:1:2::9" }))) === null && (await rejects(post({ name: "z", email: "z@b.co" }, { ip: "2001:db8:1:2::a" }))) === null, "control: IPv6 posts are served");
 }
 // capacity and the post period
@@ -256,7 +287,61 @@ let tsId = null;
   for (let n = 0; n < 12 && !v6Limited; n++) { const e = await rejects(W.post(B.answer.id, { origin: ORIGIN, ip: v6(n), body: { name: "s", email: "s@y.co" } })); if (e) v6Limited = e; else stored++; }
   ok(v6Limited?.statusCode === 429 && stored === fi.PER_ADDRESS_PER_MINUTE, `distinct /64s of one /48 share the per-address minute (${stored} stored, then 429)`);
   ok((await rejects(W.post(B.answer.id, { origin: ORIGIN, ip: "2001:db8:bbbb:1::1", body: { name: "s", email: "s@y.co" } }))) === null, "control: an address in another /48 is served");
-  ok(fi.addressNetwork("2001:db8:aaaa:7::1") === fi.addressNetwork("2001:db8:aaaa:ffff::2") && fi.addressNetwork("192.0.2.7") !== fi.addressNetwork("192.0.2.8"), "IPv6 folds to its /48; control: an IPv4 address stays its own");
+  ok(fi.addressNetwork("2001:db8:aaaa:7::1") === fi.addressNetwork("2001:db8:aaaa:ffff::2") && fi.addressNetwork("192.0.2.7") === fi.addressNetwork("192.0.2.200") && fi.addressNetwork("::ffff:192.0.2.9") === fi.addressNetwork("192.0.2.7"), "IPv6 folds to its /48 and IPv4 to its /24, a mapped address included");
+  ok(fi.addressNetwork("192.0.2.7") !== fi.addressNetwork("192.0.3.7") && fi.addressNetwork("2001:db8:aaaa::1") !== fi.addressNetwork("2001:db8:aaab::1"), "control: the next /24 and the next /48 are other networks");
+  // 20 addresses of one IPv4 /24 are one poster for the per-address limits
+  const C = await W.create(SPEC, { owner: "k_w", ownerEmail: "w@shop.test", pending: false });
+  let v4Limited = null, v4Stored = 0;
+  for (let n = 1; n <= 20 && !v4Limited; n++) { const e = await rejects(W.post(C.answer.id, { origin: ORIGIN, ip: `203.0.113.${n}`, body: { name: "s", email: "s@y.co" } })); if (e) v4Limited = e; else v4Stored++; }
+  ok(v4Limited?.statusCode === 429 && v4Stored === fi.PER_ADDRESS_PER_MINUTE, `distinct addresses of one /24 share the per-address minute (${v4Stored} stored, then 429)`);
+  ok((await rejects(W.post(C.answer.id, { origin: ORIGIN, ip: "203.0.114.1", body: { name: "s", email: "s@y.co" } }))) === null, "control: an address in the next /24 is served");
+}
+
+// one network's share of an inbox's places: an IPv4 /24 (or an IPv6 /48)
+// holds at most MAX_POSTS_PER_NETWORK of them, day after day; a delete, the
+// operator's delete and the retention sweep give its places back.
+{
+  let t = clock;
+  const S = fi.createFormInboxes({ store: fi.createMemoryStore(), now: () => t });
+  const I = await S.create({ ...SPEC, retentionDays: 2 }, { owner: "k_n", ownerEmail: "n@shop.test", pending: false });
+  const id = I.answer.id, key = I.answer.readKey;
+  const flood = async (ipOf, days) => {
+    let stored = 0, share = 0;
+    for (let d = 0; d < days; d++) {
+      for (let m = 0; m < 30; m++) { t += 61_000; for (let n = 0; n < 20; n++) { const e = await rejects(S.post(id, { origin: ORIGIN, ip: ipOf(n), body: { name: "s", email: "s@y.co" } })); if (!e) stored++; else if (e.error === "network_share") share++; } }
+      t += DAY;
+    }
+    return { stored, share };
+  };
+  const v4 = await flood((n) => `203.0.113.${n + 1}`, 4);
+  ok(v4.stored === fi.MAX_POSTS_PER_NETWORK && v4.share > 0, `20 addresses of one /24 over four days hold ${v4.stored} places (cap ${fi.MAX_POSTS_PER_NETWORK} of ${fi.MAX_POSTS_PER_INBOX}), then 429 network_share`);
+  const v6 = await flood((n) => `2001:db8:cccc:${(n + 1).toString(16)}::1`, 4);
+  ok(v6.stored === fi.MAX_POSTS_PER_NETWORK, `20 /64s of one /48 hold ${v6.stored} places`);
+  ok((await rejects(S.post(id, { origin: ORIGIN, ip: "198.51.100.7", body: { name: "Real", email: "r@y.co" } }))) === null, "control: a visitor from another network is stored beside them");
+  const shownInfo = await S.info(id, key);
+  ok(shownInfo.limits.postsStoredPerNetwork === fi.MAX_POSTS_PER_NETWORK && !JSON.stringify(shownInfo).includes("\"nets\""), "the owner's view names the per-network cap and shows no tag");
+  // the owner deletes one of the /24's posts: one place comes back to it
+  const page = await S.read(id, key, { limit: 500 });
+  ok(page.submissions.length > 0 && page.submissions.every((s) => !("nt" in s)), "a read answer carries no network tag");
+  const tag24 = fi.networkTag(id, "203.0.113.9");
+  const mine = (await S._store.pageSubs(id, { limit: 500 })).filter((s) => s.nt === tag24);
+  ok(mine.length === fi.MAX_POSTS_PER_NETWORK, `the /24's posts carry its tag (${mine.length})`);
+  await S.deleteSubmission(id, key, mine[0].id);
+  t += 61_000;
+  const back = await rejects(S.post(id, { origin: ORIGIN, ip: "203.0.113.50", body: { name: "s", email: "s@y.co" } }));
+  const after = await rejects(S.post(id, { origin: ORIGIN, ip: "203.0.113.51", body: { name: "s", email: "s@y.co" } }));
+  ok(back === null && after?.error === "network_share", "an owner's delete gives the network exactly one place back");
+  await S.operatorDeleteSubmission(id, mine[1].id);
+  t += 61_000;
+  ok((await rejects(S.post(id, { origin: ORIGIN, ip: "203.0.113.52", body: { name: "s", email: "s@y.co" } }))) === null, "so does the operator's delete");
+  // the retention sweep gives every pruned place back
+  t += 3 * DAY;
+  await S.sweep();
+  const rec = await S._store.getInbox(id);
+  ok(rec && (!rec.nets || Object.keys(rec.nets).length === 0), "the retention sweep gives every pruned place back (no count left)");
+  ok((await rejects(S.post(id, { origin: ORIGIN, ip: "203.0.113.60", body: { name: "s", email: "s@y.co" } }))) === null, "the /24 posts again once its places are back");
+  // the tag is keyed per inbox and is 16 bits
+  ok(/^[0-9a-f]{4}$/.test(fi.networkTag(id, "203.0.113.1")) && fi.networkTag(id, "203.0.113.1") === fi.networkTag(id, "203.0.113.77") && fi.networkTag(id, "203.0.113.1") !== fi.networkTag(I.answer.id.replace(/.$/, (c) => (c === "0" ? "1" : "0")), "203.0.113.1"), "the tag is 16 bits of a per-inbox keyed hash of the network");
 }
 
 // the caps under concurrent creates: count and write are one step, through the kit's handler as the paid route runs it.
@@ -364,6 +449,53 @@ let tsId = null;
   clock += (fi.FORM_INBOX_DAYS + 3) * DAY;
   await svc.sweep();
   ok(!(await store.getInbox(r.answer.id)), "an inbox is deleted once its post period and retention have passed");
+  // A failed send keeps the count: the next period's digest counts it.
+  {
+    const f = await svc.create({ ...SPEC, name: "Failing" }, { owner: "k_owner", ownerEmail: "owner@shop.test" });
+    await f.settle(true);
+    await svc.post(f.answer.id, { origin: ORIGIN, ip: "192.0.2.132", body: { name: "a", email: "a@b.co" } });
+    const fsvc = fi.createFormInboxes({ store, now: () => clock, baseUrl: "https://agent402.test", ownerEmailOf: async (id) => emails[id] || null, sendEmail: async (m) => { if (m.subject.includes("Failing")) return false; sent.push(m); return true; }, log: () => {} });
+    clock += DAY + 1000;
+    const r1 = await fsvc.sweep();
+    ok(r1.digestFailed >= 1 && (await store.getInbox(f.answer.id)).newSinceDigest === 1, "a digest whose send failed keeps the inbox's count");
+    await svc.post(f.answer.id, { origin: ORIGIN, ip: "192.0.2.133", body: { name: "b", email: "b@b.co" } });
+    sent.length = 0;
+    const r2 = await fsvc.sweep();
+    ok(r2.digests === 0 && !sent.some((m) => m.subject.includes("Failing")), "control: within the digest period no second send is tried");
+    clock += DAY + 1000;
+    sent.length = 0;
+    await svc.sweep();
+    const next = sent.find((m) => m.subject.includes("Failing"));
+    ok(next && /2 new submissions/.test(next.text) && (await store.getInbox(f.answer.id)).newSinceDigest === 0, `the next sent digest counts the kept post with the new one, then clears (${next?.subject})`);
+    const nos = await svc.create({ ...SPEC, name: "NoRecipient" }, { owner: "k_gone", ownerEmail: "gone@shop.test" });
+    await nos.settle(true);
+    await svc.post(nos.answer.id, { origin: ORIGIN, ip: "192.0.2.134", body: { name: "a", email: "a@b.co" } });
+    clock += DAY + 1000;
+    await svc.sweep();
+    ok((await store.getInbox(nos.answer.id)).newSinceDigest === 1, "with no recipient now, the count is kept too");
+  }
+}
+
+// ---- 9b. retention whatever the switch says, and the word that reads it ----
+{
+  const ms = fi.createMemoryStore();
+  const dsvc = mk(ms);
+  ok((await fi.readFormInboxSweepWord({ store: ms, now: clock })) === "ok", "with no inbox stored the retention word reads ok");
+  const d = await dsvc.create({ ...SPEC, retentionDays: 2, name: "Unset" }, { owner: "k_owner", ownerEmail: "owner@shop.test" });
+  await d.settle(true);
+  await dsvc.post(d.answer.id, { origin: ORIGIN, ip: "192.0.2.140", body: { name: "a", email: "a@b.co" } });
+  ok((await fi.readFormInboxSweepWord({ store: ms, now: Date.now() + fi.SWEEP_STALE_MS + 1000 })) === "stale", "inboxes stored and no sweep in three periods: stale");
+  sent.length = 0;
+  clock += 3 * DAY;
+  const out = await dsvc.sweep({ deletionOnly: true });
+  ok(out.prunedSubmissions === 1 && (await ms.countSubs(d.answer.id)) === 0 && !sent.some((m) => m.subject.includes("Unset")), "a deletion-only sweep (FORM_INBOX unset) deletes past retention and sends no digest");
+  ok((await ms.sweptAt()) === clock && (await fi.readFormInboxSweepWord({ store: ms, now: clock + 1000 })) === "ok", "a finished sweep is marked and the word reads ok");
+  ok((await fi.readFormInboxSweepWord({ store: ms, now: clock + fi.SWEEP_STALE_MS + 1000 })) === "stale", "control: three sweep periods later with no sweep the word reads stale again");
+  const broken = { hasInboxes: async () => { throw new Error("down"); } };
+  ok((await fi.readFormInboxSweepWord({ store: broken, now: clock })) === "unknown", "an unreadable store reads unknown");
+  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  ok(/startFormInboxSweep\(\{ deletionOnly: \(\) => !formInboxDataServed\(\) \}\);/.test(server) && !/startFormInboxSweep\(\{ enabled/.test(server), "the server starts the sweep whatever the switch says, deletion only while the data is not served");
+  ok(/\.\.\.\(full \? \{ formInboxSweep: /.test(server), "the retention word is on the operator view only");
 }
 
 // ---- 10. the file store ----
@@ -434,6 +566,60 @@ let tsId = null;
   } finally { srv.close(); }
 }
 
+// ---- 11b. the form address under a flood: a per-address limit before any
+// read, one store read per request, and a short memory of ids with no inbox ----
+{
+  const express = (await import("express")).default;
+  const { mountFormInboxRoutes } = await import("../src/form-inbox-routes.js");
+  const { createLimiter } = await import("../src/rate-limit.js");
+  const fstore = fi.createMemoryStore();
+  let reads = 0;
+  const realGet = fstore.getInbox.bind(fstore);
+  fstore.getInbox = async (id) => { reads++; return realGet(id); };
+  const fsvc = mk(fstore);
+  const app = express();
+  mountFormInboxRoutes(app, { express, clientIp: (req) => req.headers["x-test-ip"] || req.ip, operatorAuthed: () => false, operatorNotFound: (_q, res) => res.status(404).end(), service: () => fsvc, postLimiter: createLimiter("form-inbox-post-test", { perMin: 20, perHour: 200 }) });
+  const srv = app.listen(0, "127.0.0.1");
+  await new Promise((r) => srv.once("listening", r));
+  const base = `http://127.0.0.1:${srv.address().port}`;
+  const send = (id, ip, method = "POST") => fetch(`${base}/forms/${id}`, { method, headers: { origin: ORIGIN, "content-type": "application/json", "x-test-ip": ip }, body: method === "POST" ? JSON.stringify({ name: "x", email: "x@y.co" }) : undefined });
+  const rid = () => `fi_${randomBytes(12).toString("hex")}`;
+  try {
+    const c = await fsvc.create(SPEC, { owner: "k_owner", ownerEmail: "owner@shop.test" });
+    await c.settle(true);
+    reads = 0;
+    const good = await send(c.answer.id, "192.0.2.201");
+    ok(good.status === 200 && good.headers.get("access-control-allow-origin") === ORIGIN, "control: a post to a real inbox is stored with its CORS headers");
+    // The post's serial step reads the inbox again under its lock; the route itself reads once.
+    ok(reads === 2, `a stored post reads the inbox once in the route and once under its lock (${reads})`);
+    reads = 0;
+    const pre = await send(c.answer.id, "192.0.2.201", "OPTIONS");
+    ok(pre.status === 204 && pre.headers.get("access-control-allow-origin") === ORIGIN && reads === 1, `a preflight reads the inbox once (${reads})`);
+    reads = 0;
+    const statuses = [];
+    for (let i = 0; i < 15; i++) statuses.push((await send(rid(), "198.51.77.9")).status);
+    ok(statuses.every((x) => x === 404) && reads === 15, `random ids each answer 404 with one read each, never two (${reads} reads for 15)`);
+    reads = 0;
+    const same = rid();
+    const rep = [];
+    for (let i = 0; i < 4; i++) rep.push((await send(same, "198.51.78.9")).status, (await send(same, "198.51.78.9", "OPTIONS")).status);
+    ok(rep.join() === "404,204,404,204,404,204,404,204" && reads === 1 && (await fsvc.status()).counts.missCached === 7, `one unknown id posted and preflighted again is read once, then answered from memory (${reads} reads, ${rep})`);
+    clock += fi.MISS_CACHE_MS + 1;
+    reads = 0;
+    await send(same, "198.51.78.9");
+    ok(reads === 1, "the memory of a miss ends after MISS_CACHE_MS: the id is read again");
+    // The per-address limit, before any read: one address past its bound is refused and reads nothing.
+    reads = 0;
+    const flood = [];
+    for (let i = 0; i < 40; i++) flood.push(send(rid(), "203.0.113.77", i % 2 ? "OPTIONS" : "POST"));
+    const fl = await Promise.all(flood);
+    const refused = fl.filter((r) => r.status === 429).length;
+    ok(refused === 20 && reads === 40 - refused && fl.filter((r) => r.status === 429).every((r) => r.headers.get("retry-after")), `one address past the limit is answered 429 with Retry-After and reads nothing (${refused} refused, ${reads} reads)`);
+    const other = await send(c.answer.id, "192.0.2.202");
+    ok(other.status === 200, "control: another address is still served while the first is limited");
+  } finally { srv.close(); }
+}
+
 // ---- 12. the legal copy ----
 {
   const off = { FORM_INBOX: "", FORM_INBOX_KEY: KEY };
@@ -442,6 +628,7 @@ let tsId = null;
   ok(fns.every((f) => f(off) === ""), "off: every legal text is empty");
   ok(fns.every((f) => f(on).length > 40) && fns.every((f) => f({ FORM_INBOX: "closing", FORM_INBOX_KEY: KEY }).length > 40), "on and closing: every legal text is present");
   ok(/processor/.test(copy.formInboxPrivacyItem(on)) && /controller/.test(copy.formInboxTermsItem(on)) && /deleted/.test(copy.formInboxRetentionSentence(on)) && /take down|disable/i.test(copy.formInboxTermsItem(on)), "the texts name the roles, the retention and the takedown path");
+  ok(copy.formInboxPrivacyItem(on).replace(/\s+/g, " ").includes(`16-bit tag of a keyed hash of the visitor's network, which cannot name an address, only so one network holds at most ${fi.MAX_POSTS_PER_NETWORK} of an inbox's places`), "/privacy names the network tag kept with a submission and the share it counts");
   ok(copy.withFormInboxDate("x last updated 2026-11-30. y", { env: on, today: "2026-12-11" }) === "x last updated 2026-12-11. y" && copy.withFormInboxDate("x last updated 2026-11-30. y", { env: off, today: "2026-12-11" }) === "x last updated 2026-11-30. y", "the printed date moves only while the text shows (control: off keeps it)");
   const all = fns.map((f) => f(on)).join(" ");
   ok(!/\u2014/.test(all), "no em dash in the legal texts");

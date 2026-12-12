@@ -107,6 +107,7 @@ export const PREVIOUS_TITLES = Object.freeze({
   "refunds": ["Refunds owed to a buyer are waiting"],
   "sanctions-report": [],
   "child-safety-report": [],
+  "form-inbox-retention": [],
   "unclaimed-report": [],
   "seller-faults": [],
   "replay-store-marks": ["Replay store marks PENDING (Redis)"],
