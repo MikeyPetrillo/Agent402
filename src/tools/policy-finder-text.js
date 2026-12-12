@@ -239,6 +239,13 @@ const PHONE_RE = /(?:\+?1[\s.-]?)?\(?\b\d{3}\)?[\s.-]\d{3}[\s.-]\d{4}\b/;
 // sentence names the field and states no value we read), `scalar` whether two
 // different values from two current pages are a conflict.
 const stated = () => ({ stated: true });
+// The data sale field's clause reading (dataSale below).
+const DATA_SALE_DATA = /\b(?:personal|your|customer|user|visitor|buyer|account)s?'? (?:information|data)\b|\bdata\b/i;
+const DATA_SALE_PERSONAL = /\b(?:personal|your|customer|user|visitor|buyer|account|consumer|member|patient|subscriber)s?'? (?:information|data|details)\b|\bpersonal(?:ly identifiable)? (?:information|data)\b/i;
+const DATA_SALE_EXCEPT = /[,;:]?\s*\b(?:except|unless|other than|apart from|save for|but|however|aside from|excluding)\b/i;
+const DATA_SALE_NEG = /\b(?:do not|don't|does not|doesn't|never|will not|won't|not|no)\b[^.]{0,40}?\b(?:sell|sells|rent|rents|sold)\b/i;
+const DATA_SALE_YES = /\b(?:we|it|they|company|may|might|can|could|will|do|does|also|sometimes)\s+(?:also\s+)?(?:sell|sells|rent|rents)\b|\b(?:and|or)\s+(?:sell|sells|rent|rents)\b|\b(?:is|are|be|been|may be|can be)\s+sold\b|\bsells\b/i;
+const DATA_SALE_TOPIC = /\b(?:sell|sells|sold|rent|share|shares|shared|disclose|discloses|disclosed|transfer|transfers|provide|provides|affiliates?|partners?|third|parties|law|required|consent)\b/i;
 const F = {
   cancellation: { kw: /\bcancel(?:l?ation|l?ed|s|ing)?\b/i, get: (s, at) => {
     if (/non[- ]?refundable|no refunds?|cannot be cancell?ed|no cancell?ations/i.test(s)) return { window: null, rule: "non-refundable" };
@@ -320,10 +327,31 @@ const F = {
   // one's data ("send access or deletion requests to ...").
   privacyContact: { kw: /\bprivacy\b|\b(?:access|erasure|deletion|delete|correction)\b[^.]{0,60}\brequests?\b|\b(?:requests?|ask(?:s|ing)?)\b[^.]{0,40}\b(?:access|eras(?:e|ure)|delet(?:e|ion))\b/i, get: (s) => { const e = EMAIL_RE.exec(s); return e ? { email: e[0] } : null; } },
   // "We do not sell personal data", "we never rent or sell customer
-  // information", "Agent402 does not sell the data it keeps".
-  dataSale: { kw: /\bsell(?:s|ing)?\b|\bsale of (?:your )?personal/i, get: (s) => {
-    if (!/\b(?:personal|your|customer|user|visitor|buyer|account)s?'? (?:information|data)\b|\bdata\b/i.test(s)) return null;
-    return /\b(?:do not|don't|does not|doesn't|never|will not|won't)\b[^.]{0,40}\bsells?\b/i.test(s) ? { sold: false } : null; } },
+  // information", "Agent402 does not sell the data it keeps". Read by clause:
+  // the main clause up to an exception word (except, unless, other than, apart
+  // from, save, but, however), then the exception. A negation never reaches
+  // past an exception word ("We do not share data, except that we sell it to
+  // advertisers" is sold); a sale named in the exception of a negated share is
+  // a sale; a negated sale with an exception is { sold: false, withExceptions:
+  // true } ("We do not sell your data, except to our affiliates").
+  dataSale: { kw: /\bsell(?:s|ing)?\b|\bsold\b|\bsale of (?:your )?personal/i, get: (s) => {
+    if (!DATA_SALE_DATA.test(s)) return null;
+    const cut = DATA_SALE_EXCEPT.exec(s);
+    const main = cut ? s.slice(0, cut.index) : s, rest = cut ? s.slice(cut.index) : "";
+    // The main clause speaks for the data only when it names it; the exception
+    // of a clause that names it may say "it".
+    // A sale is read only of personal data ("We sell data plans" is goods).
+    const mainData = DATA_SALE_DATA.test(main), restData = mainData || DATA_SALE_DATA.test(rest);
+    const mainPersonal = DATA_SALE_PERSONAL.test(main), restPersonal = mainPersonal || DATA_SALE_PERSONAL.test(rest);
+    const neg = (t) => DATA_SALE_NEG.test(t), sale = (t) => DATA_SALE_YES.test(t) && !DATA_SALE_NEG.test(t);
+    if (mainData && neg(main)) {
+      if (rest && restPersonal && sale(rest)) return { sold: true };
+      return rest && DATA_SALE_TOPIC.test(rest) ? { sold: false, withExceptions: true } : { sold: false };
+    }
+    if (mainPersonal && sale(main)) return { sold: true };
+    if (rest && restData && neg(rest)) return { sold: false };
+    if (rest && restPersonal && sale(rest)) return { sold: true };
+    return null; } },
   cookieConsent: { kw: /\bcookies?\b/i, scalar: false, get: (s) => (/consent|accept|reject|manage|preferences|opt[- ]out|settings/i.test(s) ? stated() : null) },
   governingLaw: { kw: /\bgoverned by\b|\bgoverning law\b/i, get: (s) => {
     const m = /laws? of (?:the )?(?:[Ss]tate of )?([A-Z][A-Za-z]{2,20}(?:\s[A-Z][A-Za-z]{2,20}){0,2})/.exec(s); return m ? { law: m[1] } : null; } },

@@ -70,6 +70,23 @@ const { ROBOTS_GATED_SLUGS } = await import("../src/tools/robots-gate.js");
   // "do not sell ... data" in its common wordings, and a privacy address given for access or erasure requests.
   for (const t of ["We do not sell customer data.", "Agent402 never rents or sells the data it keeps.", "We will not sell your information to anyone."]) ok(f(["dataSale"], [t])[0] === 'dataSale={"sold":false}', `data sale read from "${t}"`);
   ok(f(["dataSale"], ["We sell gift cards and tickets."]).length === 0, "control: selling goods says nothing of data");
+  // Read by clause: a negation never reaches past an exception word, a sale in
+  // the exception of a negated share is a sale, a negated sale with an exception says so.
+  const sale = [
+    ["We do not share your data, except that we sell it to advertisers.", '{"sold":true}'],
+    ["We do not share personal data except when we sell it to partners.", '{"sold":true}'],
+    ["We share your personal data with partners, except that we do not sell it.", '{"sold":false}'],
+    ["We do not sell your personal data, except to our affiliates.", '{"sold":false,"withExceptions":true}'],
+    ["We do not sell or share your personal information unless required by law.", '{"sold":false,"withExceptions":true}'],
+    ["We share and sell your personal information to advertising partners.", '{"sold":true}'],
+    ["We may sell your personal data to third parties.", '{"sold":true}'],
+    ["Your personal data may be sold to partners.", '{"sold":true}'],
+    ["Your data is never sold.", '{"sold":false}'],
+    ["We sell products, but we never sell your data.", '{"sold":false}'],
+    ["We do not share or sell your data.", '{"sold":false}'],
+  ];
+  for (const [t, want] of sale) ok(f(["dataSale"], [t])[0] === `dataSale=${want}`, `data sale read by clause from "${t}" (${f(["dataSale"], [t])[0] || "none"})`);
+  for (const t of ["We sell data plans and phones.", "We do not share your data except with vendors."]) ok(f(["dataSale"], [t]).length === 0, `control: "${t}" says nothing of a data sale`);
   for (const t of ["Send access or deletion requests to data@example.com.", "To request erasure of your data, email help@example.com.", "You can ask for access, correction or erasure at help@example.com."]) ok(f(["privacyContact"], [t])[0] === `privacyContact=${JSON.stringify({ email: /\S+@\S+\.com/.exec(t)[0] })}`, `a privacy contact read from "${t}"`);
   ok(f(["privacyContact"], ["Questions about your order? Email orders@example.com."]).length === 0, "control: an order address is no privacy contact");
   const merged = T.sentencesOf("Do you rent to locals?\nYes, with a $150 deposit per room.").sentences[0];
