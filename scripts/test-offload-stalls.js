@@ -58,7 +58,22 @@ async function turnsAdvancing(counter, start) {
 }
 
 process.env.X402_INDEX_CRAWL = "off";
+// The heap before the index module is imported: the test's own modules. The
+// retained heap ceiling below (1b) bounds what the index adds over it (its
+// modules, its import-time state, and the fixture's rows), per stored tool
+// plus a fixed allowance. Read before the import, so a block the index
+// allocates at import, as on its first store, is counted.
+const heapBeforeFixtureMb = await (async () => {
+  const v8 = await import("node:v8"); const vm = await import("node:vm");
+  v8.setFlagsFromString("--expose-gc");
+  const gc = globalThis.gc || vm.runInNewContext("gc");
+  globalThis.gc ||= gc;
+  gc(); gc();
+  return process.memoryUsage().heapUsed / 1048576;
+})();
 const x = await import("../src/x402-index.js");
+// And after it: the index module's own import-time state, before the fixture.
+const heapAfterImportMb = (() => { const gc = globalThis.gc; gc(); gc(); return process.memoryUsage().heapUsed / 1048576; })();
 const { buildRoutePerfFixture } = await import("./lib/route-perf-fixture.js");
 const { servePayeeFields } = await import("../src/payee-proof.js");
 const cache = x._cacheForTests();
@@ -167,14 +182,26 @@ const digest = (r) => createHash("sha256").update(JSON.stringify([r.total, r.mat
     const gc = globalThis.gc || vm.runInNewContext("gc");
     // Read once the warm start's background passes have settled (the row
     // text sharing and the serve prewarm), so the figure is what the process
-    // retains, not what a pass still holds. 512 MB: 2.27.6 read 465 MB here;
-    // the kept-answer stores of 2.28.0 (verdicts and labels kept by text) took
-    // it to 519, 16 MB of which was a list of keys sized to each store's bound
-    // (removed: src/x402-index.js keptAnswers); the rest is the answers kept.
+    // retains, not what a pass still holds. Two bounds, each on its own part:
+    //   import   what importing the index adds (its modules and import-time
+    //            state, the warm passes' stores included), fixed: IMPORT_MB.
+    //   fixture  what storing the fixture adds over that, per stored tool
+    //            plus a fixed allowance, so a fixture that grows moves the
+    //            bound with it while a structure holding more per row fails.
+    // Measured 2026-12-12: import 107 MB; the fixture 392 MB for 112,860
+    // tools (3.56 KB a tool). The kept-answer stores' key lists of 2.28.0
+    // (removed: src/x402-index.js keptAnswers) were allocated at import and
+    // read 120 MB there; a planted 150 bytes a tool reads 425 MB of fixture.
     await x._internSettledForTests(); await x.servePrewarmIdle();
     gc(); gc();
-    const heapMb = Math.round(process.memoryUsage().heapUsed / 1048576);
-    ok(heapMb < Number(process.env.OFFLOAD_HEAP_MB || 512), `the production-sized index, router and directory, settled after the warm start, fit under the retained heap ceiling (${heapMb} MB, under ${Number(process.env.OFFLOAD_HEAP_MB || 512)})`);
+    const heapMb = process.memoryUsage().heapUsed / 1048576;
+    const { tools } = x.indexMemoryFigures();
+    const importMb = heapAfterImportMb - heapBeforeFixtureMb, fixtureMb = heapMb - heapAfterImportMb;
+    const IMPORT_MB = Number(process.env.OFFLOAD_IMPORT_MB || 115);
+    const PER_TOOL_KB = Number(process.env.OFFLOAD_PER_TOOL_KB || 3.55), ALLOWANCE_MB = 12;
+    const boundMb = (tools * PER_TOOL_KB) / 1024 + ALLOWANCE_MB;
+    ok(importMb < IMPORT_MB, `importing the index adds ${importMb.toFixed(0)} MB (its modules and import-time state), under ${IMPORT_MB} MB`);
+    ok(tools > 100_000 && fixtureMb < boundMb, `the production-sized index, router and directory, settled after the warm start, add ${fixtureMb.toFixed(0)} MB over the imported module (${heapMb.toFixed(0)} MB in all), under ${boundMb.toFixed(0)} MB: ${PER_TOOL_KB} KB a tool for ${tools} tools plus ${ALLOWANCE_MB} MB`);
   }
 }
 
