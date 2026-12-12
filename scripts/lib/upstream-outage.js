@@ -394,6 +394,13 @@ export const SOURCE_ALLOWANCES = Object.freeze([
     },
   },
 ]);
+/** A New York Fed Markets Data read the tool would refuse: no answer, 429,
+ *  5xx, or a 200 that is not JSON or holds no rate rows. */
+export function nyFedRefuses(status, text) {
+  if (status === 0 || status === 429 || status >= 500) return true;
+  if (status !== 200) return false;
+  try { const rows = JSON.parse(text)?.refRates; return !Array.isArray(rows) || rows.length === 0; } catch { return true; }
+}
 /** The runner's own keyless direct GET of `url`: { status, text }, status 0
  *  for no answer within 10 s. */
 export async function directReadAnswer(url) {
@@ -508,6 +515,11 @@ export async function hollowAnswerVerdict({ slug, input, read = directReadAnswer
 export const RUNNER_SOURCE_READS = Object.freeze({
   // The keyless BLS read SOURCE_ALLOWANCES makes, judged the same way.
   "api.bls.gov": { url: SOURCE_ALLOWANCES[0].url, refuses: SOURCE_ALLOWANCES[0].refuses },
+  // The New York Fed's EFFR read fed-funds and the EFFR series build
+  // (src/tools/us-macro-series.js: the whole history to today, the same
+  // request): no answer, a 429 or 5xx, a non-JSON answer or one with no rate
+  // rows is refused, as the tool answers its own `busy` sentence for each.
+  "markets.newyorkfed.org": { url: `https://markets.newyorkfed.org/api/rates/unsecured/effr/search.json?startDate=2000-01-01&endDate=${new Date().toISOString().slice(0, 10)}`, refuses: nyFedRefuses },
   // The crt.sh query cert-transparency builds for its published example
   // (HOLLOW_READS): a 404 (its front end's mislabelled backend failure), a
   // 5xx, a non-JSON or a non-list answer, or no rows, is refused.
