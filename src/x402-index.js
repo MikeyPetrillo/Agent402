@@ -1192,13 +1192,14 @@ class IndexCache extends Map {
       cacheVersion++;
       routeIndexNoteSet(origin, super.get(origin), null);
       decoratedByOrigin.delete(origin);
+      serviceKeyCarry.delete(origin);
       if (replicaObserver) replicaObserver("cache", "delete", origin);
     }
     const had = super.delete(origin);
     if (had && listings) listingsChanged(origin);
     return had;
   }
-  clear() { cacheVersion++; servePrewarmQueue.clear(); super.clear(); routeIndexReset(); decoratedByOrigin.clear(); if (replicaObserver) replicaObserver("cache", "clear"); }
+  clear() { cacheVersion++; servePrewarmQueue.clear(); super.clear(); routeIndexReset(); decoratedByOrigin.clear(); serviceKeyCarry.clear(); if (replicaObserver) replicaObserver("cache", "clear"); }
 }
 const cache = new IndexCache();
 // The Bazaar maps the router reads, observed the same way (keyed by name so
@@ -9765,8 +9766,69 @@ export function _serviceKeyStepsForTest() { return serviceKeySteps; }
 /** Test hooks: one entry's key (built in one turn when not memoized), and the
  *  memoized key alone (undefined when none is held yet). */
 export function _exactServiceKeyForTest(v) { return exactServiceKeyOf(v); }
+/** Test hook: the key built afresh in one call (no memo, no carry). */
+export function _freshServiceKeyForTest(v) { return runSteps(exactServiceKeyBuildSteps(v)); }
 export function _memoizedServiceKeyForTest(v) { return serviceKeyMemo.get(v); }
-function* exactServiceKeySteps(v) {
+// THE KEY CARRIED ACROSS STORES. Every store is a new entry object, so the
+// key was built again for every entry on every crawl cycle (about 150 MB of
+// short-lived text a cycle on the production-sized fixture), whatever its rows
+// held. The key is a function of exactly these fields of each row, in order:
+// each payee field of payToByNetwork (network and address, in key order), the
+// verb, route, slug, price, the free mark and the networks. A digest of those
+// fields, taken a step at a time, is kept beside the key per origin; a store
+// whose rows digest the same takes the kept key, and any change (a row
+// re-priced in place included) digests differently and builds afresh. A field
+// of a kind the digest does not write (an object where a text belongs) is not
+// carried: the key is built as before.
+const serviceKeyCarry = new Map(); // origin -> { digest, key }
+let serviceKeysCarried = 0, serviceKeysBuilt = 0;
+/** Test hook: keys carried by digest and keys built. */
+export function _serviceKeyCarryStatsForTest() { return { carried: serviceKeysCarried, built: serviceKeysBuilt, origins: serviceKeyCarry.size }; }
+const carryText = (x) => (typeof x === "string" ? `s${x.length}:${x}` : typeof x === "number" || typeof x === "boolean" ? `${typeof x}:${String(x)}` : x === null ? "n" : x === undefined ? "u" : null);
+function* serviceKeyDigestSteps(tools) {
+  if (!Array.isArray(tools)) return null;
+  const h = createHash("sha256");
+  for (let i = 0; i < tools.length; i++) {
+    const t = tools[i];
+    if (!t || typeof t !== "object") return null;
+    let row = "";
+    const m = t.payToByNetwork;
+    if (m) {
+      if (typeof m !== "object") return null;
+      for (const net in m) {
+        if (!Object.hasOwn(m, net)) continue;
+        const a = carryText(m[net]);
+        if (a === null) return null;
+        row += `p${net.length}:${net}=${a}|`;
+      }
+    }
+    const cm = carryText(t.method), cr = carryText(t.route), cs = carryText(t.slug), cp = carryText(t.price);
+    if (cm === null || cr === null || cs === null || cp === null) return null;
+    row += `${cm}|${cr}|${cs}|${cp}|`;
+    row += t.paid === false ? "free|" : "paid|";
+    const nets = t.networks;
+    if (Array.isArray(nets)) { row += `a${nets.length}|`; for (let j = 0; j < nets.length; j++) { const c = carryText(nets[j]); if (c === null) return null; row += `${c}|`; } }
+    else if (nets !== null && nets !== undefined) return null;
+    h.update(row); h.update("\n");
+    if (i % SERVICE_KEY_STEP === SERVICE_KEY_STEP - 1) { serviceKeySteps++; yield; }
+  }
+  return h.digest("base64");
+}
+function* exactServiceKeySteps(v, origin = null) {
+  if (typeof origin !== "string" || !origin) return yield* exactServiceKeyBuildSteps(v);
+  const digest = yield* serviceKeyDigestSteps(v.tools);
+  const held = serviceKeyCarry.get(origin);
+  if (digest !== null && held && held.digest === digest) {
+    serviceKeyMemo.set(v, held.key);
+    serviceKeysCarried++;
+    return held.key;
+  }
+  serviceKeysBuilt++;
+  const key = yield* exactServiceKeyBuildSteps(v);
+  if (digest !== null && cache.get(origin) === v) serviceKeyCarry.set(origin, { digest, key });
+  return key;
+}
+function* exactServiceKeyBuildSteps(v) {
   const tools = v.tools || [];
   // allPayTosByNetwork(tools), folded a step at a time (each row checks up to
   // 200 addresses per network).
@@ -9844,10 +9906,10 @@ function* stableSortSteps(arr, cmp) {
 // Prime one entry's key before `until`: true once it is memoized, false when
 // time ran out (the build resumes on the next call).
 const serviceKeyBuilds = new WeakMap(); // entry -> its key build in progress
-function primeServiceKey(v, until = Infinity) {
+function primeServiceKey(v, until = Infinity, origin = null) {
   if (!v || typeof v !== "object" || serviceKeyMemo.has(v)) return true;
   let gen = serviceKeyBuilds.get(v);
-  if (!gen) { gen = exactServiceKeySteps(v); serviceKeyBuilds.set(v, gen); }
+  if (!gen) { gen = exactServiceKeySteps(v, origin); serviceKeyBuilds.set(v, gen); }
   for (;;) {
     if (gen.next().done) { serviceKeyBuilds.delete(v); return true; }
     if (until !== Infinity && performance.now() >= until) return false;
@@ -9938,7 +10000,7 @@ function* computeAliasOriginsBaseSteps(entries) {
     if (aliases.has(origin) || v?.error) continue;
     let key;
     // An unbuilt key is built in steps: one entry may hold 100k tools.
-    if (v !== null && typeof v === "object" && !serviceKeyMemo.has(v)) key = yield* exactServiceKeySteps(v);
+    if (v !== null && typeof v === "object" && !serviceKeyMemo.has(v)) key = yield* exactServiceKeySteps(v, origin);
     else key = exactServiceKeyOf(v);
     if (key === null || key === undefined) continue;
     const same = originsByServiceKey.get(key);
@@ -14802,7 +14864,7 @@ function routeIndexAddEntry(origin, v, from = 0, until = Infinity) {
   }
   // Primes the alias-set memo off the query path, inside the same time budget:
   // out of time, the entry resumes past its last tool and finishes the key.
-  if (!primeServiceKey(v, until)) return pool.length;
+  if (!primeServiceKey(v, until, origin)) return pool.length;
   routeIdx.indexed.add(v);
   return -1;
 }

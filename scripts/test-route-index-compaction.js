@@ -38,7 +38,11 @@ const { ctx } = buildRoutePerfFixture({ cache, setBazaarQuality: xi._setBazaarQu
 xi.warmRouteIndex();
 const settle = async () => {
   await new Promise((r) => setTimeout(r, 5)); // the drain's last turn, which may start a compaction
-  for (let i = 0; i < 20000; i++) {
+  // Turns, and a wall-clock bound beside them: the drain waits on the listing
+  // screen's pool for an entry's injection verdicts (a worker thread), and
+  // turns that pass while it answers index nothing.
+  const deadline = performance.now() + 120_000;
+  for (let i = 0; i < 20000 || performance.now() < deadline; i++) {
     await new Promise((r) => setImmediate(r));
     const s = xi._routeIndexStatsForTest();
     if (!s.pending && !s.partial && !s.rebuilding) return s;
