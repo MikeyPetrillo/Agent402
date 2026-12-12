@@ -27,6 +27,7 @@
 import { chromium } from "playwright";
 import { styleAttributesIn, STYLE_MARK_NAME } from "./lib/served-style-attributes.js";
 import { bootServer } from "./lib/boot-server.js";
+import { directReadFails } from "./lib/upstream-outage.js";
 
 const BASE = process.env.TARGET_URL || "http://127.0.0.1:3000";
 let pass = 0, fail = 0;
@@ -415,6 +416,18 @@ for (const { path, run } of interactions) {
   const named = (type, origin) => { const d = (policy.split(";").find((x) => new RegExp(`^\\s*${type}\\b`).test(x)) || ""); return d.split(/\s+/).includes(origin); };
   const outside = [...seen.keys()].filter((k) => { const [type, origin] = k.split(" "); return /google/.test(origin) && !named(type === "script" ? "script-src" : type === "image" ? "img-src" : "connect-src", origin) && !(type === "image" && /img-src[^;]* https:/.test(policy)); });
   ok(outside.length === 0, `analytics pass: every host the tag contacted is named in the matching directive (${outside.join(", ") || "all named"})`);
+  // The pass reads the policy only when the tag actually loaded and reported.
+  // A run where it did not checks less, so it fails, unless the runner's own
+  // direct read of the tag's host fails too (scripts/lib/upstream-outage.js):
+  // then the host was out for everyone, and the run says so by name.
+  const loaded = seen.has("script https://www.googletagmanager.com");
+  const reported = [...seen.keys()].some((k) => k.endsWith(" https://www.google-analytics.com"));
+  if (loaded && reported) ok(true, "analytics pass: the tag loaded from www.googletagmanager.com and reported to www.google-analytics.com");
+  else {
+    const out = await directReadFails("https://www.googletagmanager.com/gtag/js?id=G-TEST000000", { accept: "*/*" });
+    if (out) console.log("  EXCUSED - analytics pass: the tag did not load or report, and the runner's own direct read of www.googletagmanager.com fails too (an outage of the tag's host, not of ours)");
+    ok(out, `analytics pass: the tag loaded and reported (loaded ${loaded}, reported ${reported}; the runner's direct read of www.googletagmanager.com ${out ? "fails too: excused" : "answers, so the pass checked less: not excused"})`);
+  }
 }
 
 await browser.close();
