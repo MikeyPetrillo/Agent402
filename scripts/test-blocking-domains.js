@@ -272,6 +272,9 @@ async function boot(on) {
   return bootServer({ env: { FREE_MODE: "true", AGENT402_OPERATOR_TOKEN: "op-test-token-blocking", ...(on ? { BLOCKING_DOMAINS: "on" } : { BLOCKING_DOMAINS: "" }) }, stores: `blocking-domains-${on ? "on" : "off"}` });
 }
 ok(M.BLOCKING_DOMAINS_PATH === "/__operator/blocking-domains.json", "the list's path is an operator path", M.BLOCKING_DOMAINS_PATH);
+// Whether an answer body names the seeded blocked domain: a whole hostname
+// token equal to it (a substring test would also match a longer name).
+const namesBlockedDomain = (body) => (String(body).match(/[a-z0-9.-]+/gi) || []).some((t) => t.toLowerCase() === "example-blocker.com");
 {
   // The handler with no operator check handed in refuses every request: it never publishes.
   const app0 = express();
@@ -283,7 +286,7 @@ ok(M.BLOCKING_DOMAINS_PATH === "/__operator/blocking-domains.json", "the list's 
   try {
     const bare = await fetch(`${b0}${M.BLOCKING_DOMAINS_PATH}`);
     const bareBody = await bare.text();
-    ok(bare.status === 404 && !bareBody.includes("example-blocker.com"), "the handler with no operator check answers 404 and lists nothing", String(bare.status));
+    ok(bare.status === 404 && !namesBlockedDomain(bareBody), "the handler with no operator check answers 404 and lists nothing", String(bare.status));
     ok((await fetch(`${b0}/denied`)).status === 404, "a refused operator check answers 404");
     const al = await fetch(`${b0}/allowed`);
     ok(al.status === 200 && /private, no-store/.test(al.headers.get("cache-control") || ""), "control: an accepted operator check answers 200, private and no-store", String(al.status));
@@ -295,7 +298,7 @@ ok(M.BLOCKING_DOMAINS_PATH === "/__operator/blocking-domains.json", "the list's 
     ok((await fetch(`${s.url}/api/blocking-domains`)).status === 404, "on: no public route serves the list");
     const anon = await fetch(`${s.url}${M.BLOCKING_DOMAINS_PATH}`);
     const anonBody = await anon.text();
-    ok(anon.status === 404 && !anonBody.includes("example-blocker.com"), "on: the operator route answers 404 without the token", String(anon.status));
+    ok(anon.status === 404 && !namesBlockedDomain(anonBody), "on: the operator route answers 404 without the token", String(anon.status));
     const wrong = await fetch(`${s.url}${M.BLOCKING_DOMAINS_PATH}`, { headers: { "x-operator-token": "not-the-token" } });
     ok(wrong.status === 404, "on: a wrong token is the same 404", String(wrong.status));
     const r = await fetch(`${s.url}${M.BLOCKING_DOMAINS_PATH}`, { headers: OP });
