@@ -376,6 +376,11 @@ export const MEV_AND_L2_TOOLS = [
       "Last N MEV-Boost-built blocks from a major MEV-Boost relay's public data API. For each block: slot, block number/hash, builder pubkey, proposer pubkey, gas used/limit, ETH paid to the proposer, and tx count. Use to monitor block-builder market share, proposer revenue, or to correlate an arbitrage opportunity with the block it landed in.",
     tags: ["mev", "mev-boost", "builder", "block-payment"],
     discovery: {
+      // The 402 has no room for the partial-answer fields beside the listing
+      // text it carried (scripts/test-bazaar-listing-parity.js): the answer
+      // and /openapi.json, the MCP listings and the tool page carry them
+      // (src/payments.js withoutListingOmittedOutputFields).
+      listingOmitsOutputFields: ["returned", "matched", "complete", "truncated"],
       bodyType: "json",
       input: { limit: 5 },
       inputSchema: {
