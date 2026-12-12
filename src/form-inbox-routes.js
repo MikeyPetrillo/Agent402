@@ -12,6 +12,10 @@
 //   POST /__operator/form-inbox/delete-submission  { id, sid }: a visitor's request through us
 // Posts are taken only while FORM_INBOX is on; owner reads, exports and
 // deletes while it is on or closing; unset, every route answers 503.
+// POST and OPTIONS /forms/:id meet a per-address limiter (`postLimiter`,
+// "form-inbox-post") before anything is read, and read the inbox once per
+// request (lookup(), which answers a well-formed id with no inbox from a
+// short memory, MISS_CACHE_MS), shared by the CORS headers and the post.
 import { formInboxes, FORM_INBOX_SLUG, MAX_POST_BYTES, PAGE_DEFAULT } from "./form-inbox.js";
 import { formInboxEnabled, formInboxDataServed } from "./form-inbox-switch.js";
 
@@ -28,26 +32,28 @@ function sendError(res, e, { json = true } = {}) {
   return res.status(status).json({ ok: false, error: e?.error || (status === 404 ? "not_found" : status === 429 ? "rate_limited" : "refused"), message, ...(e?.field ? { field: e.field } : {}), ...(e?.refusedField ? { field: e.refusedField } : {}) });
 }
 
-export function mountFormInboxRoutes(app, { express, clientIp, operatorAuthed, operatorNotFound, limiter, env = process.env, service = formInboxes } = {}) {
+export function mountFormInboxRoutes(app, { express, clientIp, operatorAuthed, operatorNotFound, limiter, postLimiter, env = process.env, service = formInboxes } = {}) {
   const parseForm = express.urlencoded({ extended: false, limit: MAX_POST_BYTES, parameterLimit: 100 });
   const parseJson = express.json({ limit: MAX_POST_BYTES });
   const parseOp = express.json({ limit: "4kb" });
   const ipOf = (req) => (typeof clientIp === "function" ? clientIp(req) : req.ip) || "";
-  const limited = (req, res) => {
-    const rl = limiter ? limiter.check(ipOf(req)) : { limited: false };
+  const limitedBy = (lim) => (req, res) => {
+    const rl = lim ? lim.check(ipOf(req)) : { limited: false };
     if (!rl.limited) return false;
     res.set("Retry-After", String(rl.retryAfterSeconds || 60));
+    res.set("Cache-Control", "no-store");
     res.status(429).json({ ok: false, error: "rate_limited", message: "Too many requests from this address; retry after Retry-After." });
     return true;
   };
+  const limited = limitedBy(limiter);
+  const postLimited = limitedBy(postLimiter);
 
   // ---- a site's form ----
-  const corsFor = async (req, res) => {
+  const lookup = async (req) => { try { return await service().lookup(String(req.params.id)); } catch { return null; } };
+  const corsFor = (req, res, rec) => {
     const origin = String(req.headers.origin || "");
     res.vary("Origin");
     if (!origin) return;
-    let rec = null;
-    try { rec = await service()._store.getInbox(String(req.params.id)); } catch { rec = null; }
     if (rec && !rec.pending && rec.allowedOrigins.includes(origin)) {
       res.set("Access-Control-Allow-Origin", origin);
       res.set("Access-Control-Allow-Methods", "POST, OPTIONS");
@@ -57,20 +63,23 @@ export function mountFormInboxRoutes(app, { express, clientIp, operatorAuthed, o
   };
   app.options("/forms/:id", async (req, res) => {
     if (!formInboxEnabled(env)) return res.status(503).json(NOT_OFFERED);
-    await corsFor(req, res);
+    if (postLimited(req, res)) return;
+    corsFor(req, res, req.headers.origin ? await lookup(req) : null);
     return res.status(204).end();
   });
   app.post("/forms/:id", (req, res, next) => {
     if (!formInboxEnabled(env)) return res.status(503).set("Cache-Control", "no-store").json(NOT_OFFERED);
+    if (postLimited(req, res)) return;
     const type = String(req.headers["content-type"] || "").toLowerCase();
     if (type.startsWith("multipart/")) return res.status(415).type("text/plain; charset=utf-8").send("This form takes text fields only: send it as application/x-www-form-urlencoded (the default) or JSON, with no file inputs.\n");
     return (type.includes("json") ? parseJson : parseForm)(req, res, next);
   }, async (req, res) => {
     const json = wantsJson(req);
-    await corsFor(req, res);
+    const rec = await lookup(req);
+    corsFor(req, res, rec);
     res.set("Cache-Control", "no-store");
     try {
-      const out = await service().post(String(req.params.id), { origin: String(req.headers.origin || ""), ip: ipOf(req), body: req.body });
+      const out = await service().post(String(req.params.id), { origin: String(req.headers.origin || ""), ip: ipOf(req), body: req.body, rec });
       if (!json && out.redirect) return res.redirect(303, out.redirect);
       if (json) return res.status(200).json({ ok: true });
       return res.status(200).type("text/plain; charset=utf-8").send("Thanks, your message was sent.\n");

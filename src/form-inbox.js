@@ -91,6 +91,10 @@ export const TURNSTILE_TIMEOUT_MS = 5000;
 /** An inbox made but not yet paid is removed after this. */
 export const PENDING_MS = 10 * 60_000;
 export const SWEEP_MS = 10 * 60_000;
+/** How long a well-formed id with no inbox is answered "no inbox" from memory. */
+export const MISS_CACHE_MS = 30_000;
+/** Ids held in that memory at most (the oldest go first). */
+export const MISS_CACHE_MAX = 10_000;
 export const DIGEST_EVERY_MS = 24 * 60 * 60_000;
 export const POST_PATH_PREFIX = "/forms/";
 export const READ_KEY_PREFIX = "fir_";
@@ -544,7 +548,28 @@ export function createFormInboxes({
   const addrDay = windowLimiter({ max: PER_ADDRESS_PER_DAY, ms: DAY_MS, now });
   const inboxMinute = windowLimiter({ max: PER_INBOX_PER_MINUTE, ms: 60_000, maxKeys: 10_000, now });
   const readMinute = windowLimiter({ max: READS_PER_MINUTE, ms: 60_000, maxKeys: 10_000, now });
-  const counts = { posts: 0, refusedCredential: 0, honeypot: 0, botCheckFailed: 0, rateLimited: 0, full: 0, networkShare: 0 };
+  const counts = { posts: 0, refusedCredential: 0, honeypot: 0, botCheckFailed: 0, rateLimited: 0, full: 0, networkShare: 0, missCached: 0 };
+  // Well-formed ids with no inbox, read a moment ago: a form address that
+  // names nothing is answered from here, so repeated posts and preflights to
+  // it do not each reach the store. An id is new when made (random), so no
+  // inbox is created under an id remembered here; create() forgets it anyway.
+  const misses = new Map(); // id -> when it was read missing
+  /** The inbox at a form address, read once per request (the post and its CORS share it), or null. */
+  async function lookup(id) {
+    if (!ID_RE.test(String(id))) return null;
+    const t = now();
+    const m = misses.get(id);
+    if (m !== undefined) {
+      if (t - m < MISS_CACHE_MS && t >= m) { counts.missCached++; return null; }
+      misses.delete(id);
+    }
+    const rec = await store.getInbox(id);
+    if (!rec) {
+      if (misses.size >= MISS_CACHE_MAX) misses.delete(misses.keys().next().value);
+      misses.set(id, t);
+    }
+    return rec;
+  }
   // One change to an inbox at a time in this process (its counters and its submissions move together).
   const chains = new Map();
   const serial = (id, fn) => {
@@ -597,6 +622,7 @@ export function createFormInboxes({
     const spec = parseInboxSpec(input);
     const t = now();
     const id = newInboxId();
+    misses.delete(id);
     const readKey = newReadKey();
     const rec = {
       v: 1, id, at: t, name: spec.name, fields: spec.fields, allowedOrigins: spec.allowedOrigins,
@@ -713,10 +739,12 @@ export function createFormInboxes({
     });
   }
 
-  /** One post from a form. `origin` the request's Origin, `ip` its client address. */
-  async function post(id, { origin = "", ip = "", body = {} } = {}) {
+  /** One post from a form. `origin` the request's Origin, `ip` its client
+   *  address; `rec` the inbox the route already read with lookup() (one read
+   *  per request), else it is read here. */
+  async function post(id, { origin = "", ip = "", body = {}, rec: given } = {}) {
     if (!ID_RE.test(String(id))) throw bad("no form inbox at this address", 404);
-    const rec = await store.getInbox(id);
+    const rec = given !== undefined ? (given && given.id === id ? given : null) : await lookup(id);
     if (!rec || rec.pending || rec.deleteRequested) throw bad("no form inbox at this address", 404);
     if (rec.disabled) throw bad("This form no longer takes posts.", 410, { error: "inbox_disabled" });
     if (now() > postsUntil(rec)) throw bad("This form no longer takes posts.", 410, { error: "inbox_closed" });
@@ -811,6 +839,7 @@ export function createFormInboxes({
     return {
       backend: store.backend,
       inboxes: all.length,
+      missCache: misses.size,
       open: all.filter((r) => !r.pending && !r.disabled && t <= postsUntil(r)).length,
       pending: all.filter((r) => r.pending).length,
       disabled: all.filter((r) => r.disabled).length,
@@ -856,7 +885,7 @@ export function createFormInboxes({
     return out;
   }
 
-  return { create, info, read, toCsv, deleteSubmission, deleteInbox, post, operatorSet, operatorExport, operatorDeleteSubmission, status, sweep, shown, _store: store };
+  return { create, info, read, toCsv, deleteSubmission, deleteInbox, post, lookup, operatorSet, operatorExport, operatorDeleteSubmission, status, sweep, shown, _store: store };
 }
 
 let instance = null;

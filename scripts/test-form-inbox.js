@@ -24,6 +24,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { mkdtempSync, readdirSync, readFileSync, statSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 
 const KEY = "5a".repeat(32);
@@ -515,6 +516,60 @@ let tsId = null;
     process.env.FORM_INBOX = "";
     ok((await fetch(`${base}/api/form-inbox/${id}`, { headers: auth })).status === 503, "unset: every route answers 503");
     process.env.FORM_INBOX = "on";
+  } finally { srv.close(); }
+}
+
+// ---- 11b. the form address under a flood: a per-address limit before any
+// read, one store read per request, and a short memory of ids with no inbox ----
+{
+  const express = (await import("express")).default;
+  const { mountFormInboxRoutes } = await import("../src/form-inbox-routes.js");
+  const { createLimiter } = await import("../src/rate-limit.js");
+  const fstore = fi.createMemoryStore();
+  let reads = 0;
+  const realGet = fstore.getInbox.bind(fstore);
+  fstore.getInbox = async (id) => { reads++; return realGet(id); };
+  const fsvc = mk(fstore);
+  const app = express();
+  mountFormInboxRoutes(app, { express, clientIp: (req) => req.headers["x-test-ip"] || req.ip, operatorAuthed: () => false, operatorNotFound: (_q, res) => res.status(404).end(), service: () => fsvc, postLimiter: createLimiter("form-inbox-post-test", { perMin: 20, perHour: 200 }) });
+  const srv = app.listen(0, "127.0.0.1");
+  await new Promise((r) => srv.once("listening", r));
+  const base = `http://127.0.0.1:${srv.address().port}`;
+  const send = (id, ip, method = "POST") => fetch(`${base}/forms/${id}`, { method, headers: { origin: ORIGIN, "content-type": "application/json", "x-test-ip": ip }, body: method === "POST" ? JSON.stringify({ name: "x", email: "x@y.co" }) : undefined });
+  const rid = () => `fi_${randomBytes(12).toString("hex")}`;
+  try {
+    const c = await fsvc.create(SPEC, { owner: "k_owner", ownerEmail: "owner@shop.test" });
+    await c.settle(true);
+    reads = 0;
+    const good = await send(c.answer.id, "192.0.2.201");
+    ok(good.status === 200 && good.headers.get("access-control-allow-origin") === ORIGIN, "control: a post to a real inbox is stored with its CORS headers");
+    // The post's serial step reads the inbox again under its lock; the route itself reads once.
+    ok(reads === 2, `a stored post reads the inbox once in the route and once under its lock (${reads})`);
+    reads = 0;
+    const pre = await send(c.answer.id, "192.0.2.201", "OPTIONS");
+    ok(pre.status === 204 && pre.headers.get("access-control-allow-origin") === ORIGIN && reads === 1, `a preflight reads the inbox once (${reads})`);
+    reads = 0;
+    const statuses = [];
+    for (let i = 0; i < 15; i++) statuses.push((await send(rid(), "198.51.77.9")).status);
+    ok(statuses.every((x) => x === 404) && reads === 15, `random ids each answer 404 with one read each, never two (${reads} reads for 15)`);
+    reads = 0;
+    const same = rid();
+    const rep = [];
+    for (let i = 0; i < 4; i++) rep.push((await send(same, "198.51.78.9")).status, (await send(same, "198.51.78.9", "OPTIONS")).status);
+    ok(rep.join() === "404,204,404,204,404,204,404,204" && reads === 1 && (await fsvc.status()).counts.missCached === 7, `one unknown id posted and preflighted again is read once, then answered from memory (${reads} reads, ${rep})`);
+    clock += fi.MISS_CACHE_MS + 1;
+    reads = 0;
+    await send(same, "198.51.78.9");
+    ok(reads === 1, "the memory of a miss ends after MISS_CACHE_MS: the id is read again");
+    // The per-address limit, before any read: one address past its bound is refused and reads nothing.
+    reads = 0;
+    const flood = [];
+    for (let i = 0; i < 40; i++) flood.push(send(rid(), "203.0.113.77", i % 2 ? "OPTIONS" : "POST"));
+    const fl = await Promise.all(flood);
+    const refused = fl.filter((r) => r.status === 429).length;
+    ok(refused === 20 && reads === 40 - refused && fl.filter((r) => r.status === 429).every((r) => r.headers.get("retry-after")), `one address past the limit is answered 429 with Retry-After and reads nothing (${refused} refused, ${reads} reads)`);
+    const other = await send(c.answer.id, "192.0.2.202");
+    ok(other.status === 200, "control: another address is still served while the first is limited");
   } finally { srv.close(); }
 }
 

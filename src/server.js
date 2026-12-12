@@ -4121,7 +4121,7 @@ const alertsEmailLimiter = createRateLimiter("alerts-email", { perMin: 2, perHou
 const alertPage = (title, body) => ledgerShell({ title: `${title} - Agent402`, description: "Free email alerts from Agent402.", canonical: `${BASE_URL}/reports`, baseUrl: BASE_URL, activePath: "/reports", robots: "noindex, nofollow", body: `<div class="wrap ml-col" style="padding:40px 30px;max-width:640px;"><h1 style="font-size:var(--fs-2xl);margin:0 0 12px;">${title}</h1>${body}</div>${ledgerFooterCompact()}` });
 // Form inboxes' free routes: a site's form posts, the owner's reads and
 // deletes, and the operator's takedown, hold and export (src/form-inbox-routes.js).
-mountFormInboxRoutes(app, { express, clientIp, operatorAuthed, operatorNotFound, limiter: createRateLimiter("form-inbox-owner", { perMin: 60, perHour: 600 }) });
+mountFormInboxRoutes(app, { express, clientIp, operatorAuthed, operatorNotFound, limiter: createRateLimiter("form-inbox-owner", { perMin: 60, perHour: 600 }), postLimiter: createRateLimiter("form-inbox-post", { perMin: 30, perHour: 300 }) });
 // The narrow Solana RPC relay a Solana x402 payment is built from (agent402-mcp):
 // getLatestBlockhash and the listed payment mints only, from cache
 // (src/solana-rpc-relay.js). Registered before the global body parser: it
