@@ -6,6 +6,7 @@
 // for the in-pass cap, signs with a throwaway key against a loopback stub that
 // records each signed authorization and settles nothing (no broadcast).
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { maxOf } from "./lib/spread-safe.js";
 import { readFileSync, writeFileSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -401,7 +402,7 @@ async function signedPass({ routes, cap, maxPrice = "2", allowance = (1n << 256n
   const crons = (wf.on?.schedule || []).map((x) => x.cron);
   const days = (crons[0] || "").split(/\s+/)[2]?.split(",").map(Number) || [];
   const gaps = days.map((d, i) => (i + 1 < days.length ? days[i + 1] - d : 31 - d + days[0]));
-  ok(crons.length === 1 && days.length >= 2 && Math.max(...gaps) <= 17 && wf.on.workflow_dispatch, `the tail pass is scheduled about every two weeks, at most 17 days apart, and can be dispatched (${crons.join(" | ")})`);
+  ok(crons.length === 1 && days.length >= 2 && maxOf(gaps) <= 17 && wf.on.workflow_dispatch, `the tail pass is scheduled about every two weeks, at most 17 days apart, and can be dispatched (${crons.join(" | ")})`);
   ok(wf.concurrency?.group === load(read(".github/workflows/bazaar-keepalive.yml")).concurrency?.group, "it shares the weekly keep-alive's concurrency group: one burner, one pass at a time");
   const steps = wf.jobs?.sweep?.steps || [];
   const planStep = steps.find((s) => s.id === "plan") || {};

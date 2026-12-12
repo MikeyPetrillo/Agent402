@@ -66,6 +66,7 @@
 // WTI and Brent spot prices EIA republishes from a licensed vendor
 // (DCOILWTICO, DCOILBRENTEU); and the Census Bureau's API and EIA's API, which
 // need a key this server does not hold.
+import { pushAll } from "../spread-safe.js";
 import { noteSourceRead } from "../read-time.js";
 import { safeFetch, retryTransient } from "./fetch-guard.js";
 import { CAP_NAMES } from "../upstream-cap-refusals.js";
@@ -505,8 +506,8 @@ async function treasuryYields(s, fromYear, toYear) {
   for (let y = Math.max(fromYear, first); y <= toYear; y++) years.push(y);
   if (years.length > TREASURY_YIELDS_MAX_YEARS) throw bad(`A window on a Treasury yield series may touch at most ${TREASURY_YIELDS_MAX_YEARS} calendar years; narrow startDate and endDate.`);
   const reads = [];
-  if (!s.real) reads.push(...years.map((y) => treasuryYieldsYear(y, false)));
-  if (real) reads.push(...years.map((y) => treasuryYieldsYear(y, true)));
+  if (!s.real) pushAll(reads, years.map((y) => treasuryYieldsYear(y, false)));
+  if (real) pushAll(reads, years.map((y) => treasuryYieldsYear(y, true)));
   const parts = await withinWait(Promise.all(reads), "The U.S. Treasury yield curve file");
   const rows = [];
   if (s.breakeven) {

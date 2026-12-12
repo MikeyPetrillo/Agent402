@@ -4,6 +4,7 @@
 // footer, tokens, fonts and SEO head like every other page; the page-level
 // classes below are consumed by assets/js/reports.js and report-view.js
 // (keep the class names stable - the scripts select on them).
+import { maxOf, minOf } from "./spread-safe.js";
 import { monitorSalesEnabled } from "./wind-down.js";
 import { HUMAN_PRODUCTS } from "./human-checkout.js";
 import { MONITOR_PRODUCTS } from "./stripe-subscriptions.js";
@@ -134,7 +135,7 @@ export const REPORTS_CSS = `
 function monitorPriceLabel() {
   const cents = Object.values(MONITOR_PRODUCTS || {}).map((m) => Number(m?.price)).filter((n) => Number.isFinite(n) && n > 0);
   if (!cents.length) return "Monthly";
-  const lo = Math.min(...cents);
+  const lo = minOf(cents);
   return `${lo % 100 === 0 ? `$${lo / 100}` : `$${(lo / 100).toFixed(2)}`} a month`;
 }
 
@@ -144,9 +145,9 @@ export function humanReportsPage(baseUrl) {
   // $1.10" for a full day after the 2026-08-23 repricing, because prices moved
   // in three places and the prose that quotes them was not one of them.
   const cardCents = Object.values(HUMAN_PRODUCTS).map((p) => p.price).filter((n) => Number.isFinite(n));
-  const cardLo = Math.min(...cardCents) / 100, cardHi = Math.max(...cardCents) / 100;
+  const cardLo = minOf(cardCents) / 100, cardHi = maxOf(cardCents) / 100;
   const agent = Object.values(HUMAN_PRODUCTS).map((p) => priceUsdFor(p.slug)).filter((n) => Number.isFinite(n));
-  const agentLo = Math.min(...agent).toFixed(2), agentHi = Math.max(...agent).toFixed(2);
+  const agentLo = minOf(agent).toFixed(2), agentHi = maxOf(agent).toFixed(2);
   const R = HUMAN_PRODUCTS;
     // Price on the BUTTON, from the product table. A card with a single tier had
   // no price anywhere until the Stripe page, which is the worst place to learn

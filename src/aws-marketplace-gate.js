@@ -51,6 +51,7 @@
 // since AWS Marketplace asks the registered URL itself to answer 402 unpaid.
 // The public key is served at /aws/.well-known/jwks.json, the JWKS URL
 // registered for the listing.
+import { maxOf } from "./spread-safe.js";
 import { binaryTypesOf } from "./tool-media-type.js";
 import { namesOwnHost } from "./referral-gate.js";
 import { withoutChargeSentences } from "./not-charged.js";
@@ -298,7 +299,7 @@ export function claimUntilMs(paymentToken, nowMs = Date.now()) {
   const quote = token ? decodeJwtClaims(token.quote_token) : null;
   const exps = [token?.exp, quote?.exp].map(Number).filter((n) => Number.isFinite(n) && n > 0);
   if (!exps.length) return nowMs + CLAIM_FALLBACK_MS;
-  return Math.min(Math.max(...exps) * 1000 + CLAIM_SKEW_MS, nowMs + 31 * 24 * 3600_000);
+  return Math.min(maxOf(exps) * 1000 + CLAIM_SKEW_MS, nowMs + 31 * 24 * 3600_000);
 }
 
 /**

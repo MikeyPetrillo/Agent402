@@ -1,4 +1,5 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { maxOf } from "./lib/spread-safe.js";
 import { readFileSync } from "node:fs";
 // scripts/test-crypto-markets-kit.js
 // Offline tests for src/tools/crypto-markets-kit.js. No network: globalThis.fetch
@@ -250,7 +251,7 @@ ok(__test.TTL.price === 60_000 && __test.TTL.list === 300_000 && __test.TTL.coin
   const DAY = 86_400_000;
   const windows = { ...__test.TTL, idList: M.ID_LIST_TTL_MS, historyMiss: M.HISTORY_MISS_TTL_MS, ...Object.fromEntries(Object.entries(S.SCREEN_TTL).map(([k, v]) => [`screen.${k}`, v])) };
   const over = Object.entries(windows).filter(([, ms]) => !(ms > 0 && ms <= DAY));
-  ok(Object.keys(windows).length >= 12 && over.length === 0, `no cache window on the market source is longer than 24 hours (${over.map(([k, ms]) => `${k}: ${ms}`).join(", ") || `${Object.keys(windows).length} windows, longest ${Math.max(...Object.values(windows)) / 3_600_000} h`})`);
+  ok(Object.keys(windows).length >= 12 && over.length === 0, `no cache window on the market source is longer than 24 hours (${over.map(([k, ms]) => `${k}: ${ms}`).join(", ") || `${Object.keys(windows).length} windows, longest ${maxOf(Object.values(windows)) / 3_600_000} h`})`);
 }
 {
   reset();

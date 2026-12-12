@@ -18,6 +18,7 @@
 // out, or extend this rule deliberately.
 //
 // Offline: reads .github/workflows only.
+import { pushAll } from "./lib/spread-safe.js";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -82,7 +83,7 @@ const totals = { jobs: 0, reusable: 0, pinned: 0 };
 const problems = [];
 for (const f of files) {
   const r = runnerProblems(readFileSync(join(DIR, f), "utf8"), f);
-  problems.push(...r.problems);
+  pushAll(problems, r.problems);
   for (const k of Object.keys(totals)) totals[k] += r.stats[k];
 }
 ok(totals.pinned > 90, `read the runs-on of every job (${totals.pinned} pinned, ${totals.reusable} reusable-workflow calls, ${totals.jobs} jobs)`);

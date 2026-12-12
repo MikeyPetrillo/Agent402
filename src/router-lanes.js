@@ -17,6 +17,7 @@
 // withDispatchFields, the same call /api/index?seller= and /api/route publish
 // and the resolver's Base gate runs), so a seller tool cannot disagree with
 // the router about a route. Pure; no state.
+import { minOf } from "./spread-safe.js";
 import { DISPATCH_REASONS, DISPATCH_DETAILS, unprovenLaneTerms } from "./dispatch-eligibility.js";
 import { baseUnprovenSellerDailyUsd, baseUnprovenLaneDailyUsd, BASE_UNPROVEN_DEFAULT_USD, BASE_UNPROVEN_SELLER_DAILY_DEFAULT_USD, BASE_UNPROVEN_LANE_DAILY_DEFAULT_USD } from "./base-unproven.js";
 import { priceUsdOf, isPricedAboveZero, usdFigure } from "./price-usd.js";
@@ -52,7 +53,7 @@ export function routerLanes({ toolVerdicts = [], unprovenMaxUsd = 0, unprovenSel
     .filter((t) => t && t.paid !== false && isPricedAboveZero(t.price))
     .map((t) => ({ usd: priceUsdOf(t.price), base: t.routerDispatchByChain?.base || null, reason: t.routerDispatchReason || null }));
   const onBase = paid.filter((t) => t.base);
-  const cheapest = (rows) => (rows.length ? Math.min(...rows.map((t) => t.usd)) : null);
+  const cheapest = (rows) => (rows.length ? minOf(rows.map((t) => t.usd)) : null);
 
   // ---- proven
   const provenAny = onBase.filter((t) => t.base.eligible === true);

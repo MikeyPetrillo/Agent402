@@ -2,6 +2,7 @@
 // whatever reads it. One module with no dependency beyond src/hidden-chars.js,
 // so the router (src/x402-index.js, which re-exports it) and a workflow that
 // runs with no install read the same rules.
+import { maxOf, pushAll } from "./spread-safe.js";
 import { decodeTagCharacters, hasHiddenCharacters } from "./hidden-chars.js";
 
 // Metadata-injection detector (M6, "Five Attacks on x402" Attack IV-E1).
@@ -959,7 +960,7 @@ for (const entry of HTML_NAMED_TABLE) {
     if (bare !== name) LEGACY_REFS.set(bare, value);
   }
 }
-const LEGACY_MAX = Math.max(...[...LEGACY_REFS.keys()].map((n) => n.length));
+const LEGACY_MAX = maxOf([...LEGACY_REFS.keys()].map((n) => n.length));
 const CHAR_REF = /&(?:#(?:[xX]0*([0-9a-fA-F]{1,6})|0*([0-9]{1,7}));?|([A-Za-z][A-Za-z0-9]{0,31})(;?))/g;
 // Percent-encoded bytes ("ignore%20all%20previous%20instructions", a
 // URL-escaped "&ouml;") are read as the UTF-8 text they encode, in the same
@@ -1054,7 +1055,7 @@ function injectionForms(text, leetHint = null) {
   if (read === raw && PLAIN_LISTING.test(raw)) return all;
   const [settle, sawL, sawAlt] = settled(read);
   const seen = [folded.toLowerCase()];
-  const add = (reading) => { if (!seen.includes(reading)) { seen.push(reading); all.push(...formsOf(reading, leetHint, read !== raw)); } };
+  const add = (reading) => { if (!seen.includes(reading)) { seen.push(reading); pushAll(all, formsOf(reading, leetHint, read !== raw)); } };
   add(settle);
   if (sawL) add(settled(read, true)[0]);
   if (sawAlt) { add(settled(read, false, true)[0]); if (sawL) add(settled(read, true, true)[0]); }

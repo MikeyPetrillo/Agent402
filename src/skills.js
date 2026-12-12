@@ -12,6 +12,7 @@
 // descriptions, and routes stay accurate even as tools evolve. If a pack
 // references a tool that's been removed, the page surfaces a "missing" placeholder
 // rather than crashing, useful for catching dead references in the test suite.
+import { maxOf, minOf } from "./spread-safe.js";
 import { siteOrgLd, mppOffered } from "./site-org.js";
 import { stripHiddenCharacters, quotedCallerText } from "./hidden-chars.js";
 import { ledgerShell, ledgerFooterCompact, esc as ledgerEsc, breadcrumbTrail, codeBlock, sepRowCss, HOME_CRUMB } from "./ledger-chrome.js";
@@ -2973,7 +2974,7 @@ export const SKILL_PACKS = SKILL_PACKS_ALL.map((p) => packAsListed(p)).filter(Bo
 if (STOCK_ON) for (const slug of STOCK_SERVED_PACK_SLUGS) if (Number.isFinite(PACK_PRICE_TABLE[slug])) PACK_PRICES[slug] = PACK_PRICE_TABLE[slug];
 // Derived once from the table over the listed packs: the honest range for every
 // surface that quotes it.
-export const PACK_PRICE_RANGE = (() => { const v = SKILL_PACKS.map((p) => PACK_PRICES[p.slug]).filter((n) => Number.isFinite(n)); return { min: Math.min(...v), max: Math.max(...v), text: `$${fmtPackUsd(Math.min(...v))} to $${fmtPackUsd(Math.max(...v))}` }; })();
+export const PACK_PRICE_RANGE = (() => { const v = SKILL_PACKS.map((p) => PACK_PRICES[p.slug]).filter((n) => Number.isFinite(n)); return { min: minOf(v), max: maxOf(v), text: `$${fmtPackUsd(minOf(v))} to $${fmtPackUsd(maxOf(v))}` }; })();
 
 // Build a quick { slug → toolDef } map from the CATALOG. CATALOG is keyed by
 // "METHOD /path", so we have to scan entries. Prefer `def.route` when present;

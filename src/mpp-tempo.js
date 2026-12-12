@@ -34,6 +34,7 @@
 // Scope: the one-shot `tempo.charge()` method only. Tempo also has a
 // stateful session/channel protocol (TIP-1034, for pay-per-token streaming)
 // — deliberately out of scope here; see the approved plan.
+import { pushAll } from "./spread-safe.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { chargeWaived } from "./charge-waiver.js";
 import { randomBytes } from "node:crypto";
@@ -218,7 +219,7 @@ export function isOwnTransportError(e) {
     if (OWN_TRANSPORT_NAMES.has(String(x.name || ""))) return true;
     if (OWN_TRANSPORT_CODES.has(String(x.code || ""))) return true;
     if (x instanceof TypeError && String(x.message || "") === "fetch failed") return true;
-    if (Array.isArray(x.errors)) queue.push(...x.errors.slice(0, 3));
+    if (Array.isArray(x.errors)) pushAll(queue, x.errors.slice(0, 3));
     queue.push(x.cause);
   }
   return false;

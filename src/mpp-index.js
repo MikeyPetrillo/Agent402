@@ -100,6 +100,16 @@ const submittedSeeds = new Set();
 // Persisted with the seed; a hint is only ever recorded once it verified.
 const submittedHints = new Map();
 const DEFAULT_MAX_SUBMITTED_SEEDS = 2000; // same ceiling/reasoning as the x402 side
+// A full list frees slots, as the x402 side does: a submitted origin whose
+// last successful probe is older than MPP_RELEASE_AFTER_MS, and whose latest
+// probe failed, gives its slot to a new registration. The last good probe
+// rides in the stored seed row (okAt), written at most once a day per origin,
+// so a restart keeps it. Released origins are remembered for this process so
+// a merge with the stored row does not bring them back.
+const MPP_RELEASE_AFTER_MS = (() => { const d = Number(process.env.INDEX_RELEASE_AFTER_DAYS); return (Number.isFinite(d) && d > 0 ? d : 30) * 86_400_000; })();
+const OK_AT_WRITE_EVERY_MS = 86_400_000;
+const submittedOkAt = new Map();
+const releasedSeeds = new Set();
 
 /** Validate a submitter-supplied probe path/method. Pure; exported for tests. */
 export function validateProbeHint({ path, method } = {}) {
@@ -143,9 +153,12 @@ function applySubmittedSeeds(arr) {
       if (submittedSeeds.size >= submittedSeedsCap) break;
       // Two on-disk shapes: the original bare origin string, and (since the
       // probe hint landed) { origin, path?, method? }. Both load.
-      if (typeof o === "string") { submittedSeeds.add(o); discoveredSeeds.add(o); continue; }
+      if (typeof o === "string") { if (releasedSeeds.has(o)) continue; submittedSeeds.add(o); discoveredSeeds.add(o); continue; }
       if (o && typeof o.origin === "string") {
+        if (releasedSeeds.has(o.origin)) continue;
         submittedSeeds.add(o.origin); discoveredSeeds.add(o.origin);
+        const at = Number(o.okAt);
+        if (Number.isFinite(at) && at > (submittedOkAt.get(o.origin) || 0)) submittedOkAt.set(o.origin, at);
         const h = validateProbeHint(o);
         if (!h.error && (h.path || h.method)) submittedHints.set(o.origin, h);
       }
@@ -157,11 +170,41 @@ let submittedUnsaved = false;
 const seedOriginOf = (row) => (typeof row === "string" ? row : row && typeof row.origin === "string" ? row.origin : null);
 /** The stored list with this container's submissions merged in: a seed (or
  *  hint) another container stored is kept, never replaced by this one's set. */
-export function mergeSubmittedSeedRows(stored, local) {
+export function mergeSubmittedSeedRows(stored, local, released = new Set()) {
   const out = new Map();
-  for (const row of Array.isArray(stored) ? stored : []) { const o = seedOriginOf(row); if (o && !out.has(o)) out.set(o, row); }
-  for (const row of local) { const o = seedOriginOf(row); if (!o) continue; if (!out.has(o) || typeof row !== "string") out.set(o, row); }
+  for (const row of Array.isArray(stored) ? stored : []) { const o = seedOriginOf(row); if (o && !released.has(o) && !out.has(o)) out.set(o, row); }
+  for (const row of local) {
+    const o = seedOriginOf(row); if (!o) continue;
+    const held = out.get(o);
+    // The later last-good-probe stamp wins, whichever container wrote it.
+    const okAt = Math.max(Number(held?.okAt) || 0, Number(row?.okAt) || 0);
+    if (!held || typeof row !== "string") out.set(o, okAt && typeof row === "object" ? { ...row, okAt } : row);
+  }
   return [...out.values()];
+}
+/** Submitted origins a full list may release (pure; exported for tests): the
+ *  latest probe failed and the last good one (the stored okAt, or the probe
+ *  stamp the cache holds) is older than the window. Nothing is released while
+ *  most submitted origins' latest probes failed (the failure is likely ours),
+ *  or for an origin the cache does not hold (not probed since boot). */
+export function selectReleasableMppSeeds({ submitted, entryOf, okAtOf, now = Date.now(), maxIdleMs = MPP_RELEASE_AFTER_MS }) {
+  let probed = 0, okNow = 0;
+  for (const o of submitted) { const e = entryOf(o); if (e && e.lastProbeAt) { probed++; if (e.lastProbeOk) okNow++; } }
+  if (!probed || okNow / probed < 0.5) return [];
+  const out = [];
+  for (const o of submitted) {
+    const e = entryOf(o);
+    if (!e || !e.lastProbeAt || e.lastProbeOk) continue;
+    const lastOk = Math.max(Number(okAtOf(o)) || 0, Number(e.verifiedAt) || 0);
+    if (lastOk && now - lastOk >= maxIdleMs) out.push(o);
+  }
+  return out;
+}
+function releaseOneMppSeed() {
+  const [o] = selectReleasableMppSeeds({ submitted: submittedSeeds, entryOf: (x) => cache.get(x), okAtOf: (x) => submittedOkAt.get(x) });
+  if (!o) return false;
+  submittedSeeds.delete(o); submittedHints.delete(o); submittedOkAt.delete(o); releasedSeeds.add(o);
+  return true;
 }
 // Saves started without a caller waiting on them (a registration's seed and
 // listing, a crawl's merged save). mppIndexSavesSettled() resolves once every
@@ -178,17 +221,20 @@ export async function mppIndexSavesSettled() {
 }
 function persistSubmittedSeeds() {
   try {
-    const rows = [...submittedSeeds].map((origin) => (submittedHints.has(origin) ? { origin, ...submittedHints.get(origin) } : origin));
+    const rows = [...submittedSeeds].map((origin) => {
+      const hint = submittedHints.get(origin), okAt = submittedOkAt.get(origin);
+      return hint || okAt ? { origin, ...(hint || {}), ...(okAt ? { okAt } : {}) } : origin;
+    });
     const d = docFor(MPP_SUBMITTED_SEEDS_FILE);
     if (d.backend === "pg" && (d.loadState === "loading" || d.loadState === "failed")) { submittedUnsaved = true; return; }
     // A read-modify-write of the row: two containers taking submissions at
     // once each keep the other's.
-    void trackSave(d.update((stored) => mergeSubmittedSeedRows(stored, rows), { fallback: [] }).then((r) => { if (!r.ok) submittedUnsaved = true; else applySubmittedSeeds(r.body); }));
+    void trackSave(d.update((stored) => mergeSubmittedSeedRows(stored, rows, releasedSeeds), { fallback: [] }).then((r) => { if (!r.ok) submittedUnsaved = true; else applySubmittedSeeds(r.body); }));
   } catch { /* best-effort - no volume in local/dev */ }
 }
 
 /** Test hook: clear submitted-seed state between test cases. */
-export function __testResetSubmitted() { submittedSeeds.clear(); submittedHints.clear(); }
+export function __testResetSubmitted() { submittedSeeds.clear(); submittedHints.clear(); submittedOkAt.clear(); releasedSeeds.clear(); }
 
 // ---------------------------------------------------------------------------
 // Registry discovery
@@ -561,6 +607,13 @@ export async function verifyMppSeller(origin, { probe, fetchText, fetchDoc, gate
   }
   noteHold(target.url, Number(result?.status), result?.retryAfter ?? null, gate);
   noteProbeOutcome(origin, result.ok);
+  // A submitted origin's last good probe, kept in its stored seed row (written
+  // at most once a day per origin) so a full list can release a dead one.
+  if (result.ok && submittedSeeds.has(origin)) {
+    const at = Number(result.at) || Date.now();
+    const was = submittedOkAt.get(origin) || 0;
+    if (at > was) { submittedOkAt.set(origin, at); if (at - was >= OK_AT_WRITE_EVERY_MS) persistSubmittedSeeds(); }
+  }
   const prior = cache.get(origin);
   const history = [...(prior?.history || []), result.ok ? 1 : 0].slice(-HEALTH_WINDOW);
   const scan = svc ? null : mppScanByOrigin.get(origin) || null;
@@ -616,8 +669,8 @@ export async function registerMppOrigin(origin, { registrant = null, ...opts } =
 async function registerMppOriginNow(origin, { verify, path, method } = {}) {
   const existing = cache.get(origin);
   if (existing?.verified) return { listed: true, origin, seller: mppSellerSummary(existing) };
-  if (!submittedSeeds.has(origin) && submittedSeeds.size >= submittedSeedsCap) {
-    return { listed: false, origin, error: "submission list is full - open a GitHub issue to get seeded" };
+  if (!submittedSeeds.has(origin) && submittedSeeds.size >= submittedSeedsCap && !releaseOneMppSeed()) {
+    return { listed: false, origin, error: `submission list is full - a slot frees up ${Math.round(MPP_RELEASE_AFTER_MS / 86400000)} days after a listed origin's last successful probe; open a GitHub issue to get seeded sooner` };
   }
   const hint = validateProbeHint({ path, method });
   if (hint.error) return { listed: false, origin, error: hint.error };
@@ -645,7 +698,9 @@ async function registerMppOriginNow(origin, { verify, path, method } = {}) {
   // "registerMppOrigin succeeded" must always mean "the snapshot can see it").
   cache.set(origin, { ...entry, origin });
   if (entry?.verified) {
+    releasedSeeds.delete(origin);
     submittedSeeds.add(origin);
+    submittedOkAt.set(origin, Number(entry.verifiedAt) || Date.now());
     discoveredSeeds.add(origin);
     persistSubmittedSeeds();
     // The listing itself reaches the other container's pull now, not after

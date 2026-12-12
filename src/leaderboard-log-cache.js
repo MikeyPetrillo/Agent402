@@ -52,6 +52,7 @@
 //     (touch()).
 //   * LEADERBOARD_LOG_CACHE=off turns the cache off: every scan is a full
 //     read, exactly as before.
+import { pushAll } from "./spread-safe.js";
 import { createHash } from "node:crypto";
 import { existsSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
@@ -381,7 +382,7 @@ export function createLogWindowCache({ store, token, segmentBlocks = LOG_CACHE_D
         const b = Math.min(a + chunkBlocks - 1, to);
         for (const [gi, g] of groups.entries()) {
           calls++; if (kind === "head") stats.headCalls++; else if (kind === "remainder") stats.remainderCalls++; else stats.backfillCalls++;
-          try { out.push(...await readLogs(a, b, g.map(pad))); }
+          try { pushAll(out, await readLogs(a, b, g.map(pad))); }
           catch (e) {
             failed = true; failedCalls++; stats.failedCalls++; failedGroups.add(gi);
             for (const w of g) failedFromByWallet.set(w, Math.min(failedFromByWallet.get(w) ?? Infinity, a));

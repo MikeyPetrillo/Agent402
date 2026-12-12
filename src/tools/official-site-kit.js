@@ -20,6 +20,7 @@
 // or a realty, rental, booking or travel business), is flagged
 // redirectsToOtherBusiness and never chosen. `site` is null and confidence
 // "none" when no candidate's own page names the business in full: no guess.
+import { pushAll } from "../spread-safe.js";
 import { siteSearchResults, SEARCH_TOOLS } from "./search.js";
 import { safeFetch } from "./fetch-guard.js";
 import { assertRobotsAllow, isRobotsRefusal } from "./robots-gate.js";
@@ -227,7 +228,7 @@ export async function findOfficialSite(input) {
   if (best) {
     site = `${new URL(best.finalUrl).origin}/`;
     confidence = confidenceOf(best, judged, ask);
-    reasons.push(...best.reasons);
+    pushAll(reasons, best.reasons);
     if (confidence === "medium" && judged.some((c) => c !== best && c.qualifies && siteDomain(c.finalUrl) !== siteDomain(best.finalUrl))) reasons.push("another site also names the business");
   } else {
     reasons.push(urls.length ? "no candidate's own page names the business in full" : mode === "search" ? "the search found no site outside listing sites" : "no candidate to judge");

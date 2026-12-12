@@ -12,6 +12,7 @@
 // was claimed), so the waiter is granted the lock before the hogs complete
 // more than one take each. Wall clocks appear only as safety caps in seconds.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { maxOf } from "./lib/spread-safe.js";
 import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -110,7 +111,7 @@ try {
   ok(hogTakes > WAITS, `the hogs kept taking the lock while the waiter ran (${hogTakes} hog takes)`);
   ok(w.contended >= WAITS / 4 && runs.length === w.contended, `the waiter found the lock held and waited for it (${w.contended} of ${WAITS} takes contended)`);
   ok(w.refused === 0, `every contended take was granted (${w.refused} refused)`);
-  const worst = Math.max(0, ...runs);
+  const worst = Math.max(0, maxOf(runs));
   ok(worst <= HOGS, `once the waiter holds its turn the hogs take at most once each before it (most hog takes inside one turn: ${worst}; per take: ${runs.join(",")})`);
   ok(!existsSync(`${lock}.next`), "no turn marker is left once every waiter has its lock");
 

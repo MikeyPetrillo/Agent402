@@ -50,6 +50,7 @@
 //    hash, which is public on chain and is what a buyer needs to trace a
 //    failed settle. A bare run named as a hash just before it (hash, digest,
 //    sha256, txid, tx, checksum) stays readable for the same reason.
+import { pushAll } from "../spread-safe.js";
 import { stripHiddenCharacters } from "../hidden-chars.js";
 
 const SECRET_NAME_RE = /(KEY|TOKEN|SECRET|PASSWORD|MNEMONIC|PRIVATE|SALT)/i;
@@ -162,7 +163,7 @@ function urlSecrets(name, value) {
       // A client prints the parsed form (trailing slash added, case folded).
       if (u && u.href !== entry) out.push(u.href);
     }
-    out.push(...parts);
+    pushAll(out, parts);
   }
   return out;
 }
@@ -229,10 +230,10 @@ function buildSecretValues() {
       named.push(value);
       for (const form of base64Forms(value)) encoded.add(form);
     }
-    if (endpointName(name)) plain.push(...urlSecrets(name, value));
+    if (endpointName(name)) pushAll(plain, urlSecrets(name, value));
   }
   const kept = plain.filter((v) => v.length >= MIN_SECRET_LEN);
-  for (const v of [...kept]) kept.push(...encodedForms(v));
+  for (const v of [...kept]) pushAll(kept, encodedForms(v));
   const all = [...new Set(kept).values()].map((v) => [v, false]);
   for (const form of encoded) if (form.length >= MIN_SECRET_LEN) all.push([form, true]);
   // A secret-named value long enough to be cut short and still identify it.

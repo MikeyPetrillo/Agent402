@@ -13,6 +13,7 @@
 // requires the union over shards to equal the lane's script list with no
 // script in two shards. The same check runs on mutated copies of the workflow
 // below, each of which must fail.
+import { pushAll } from "./lib/spread-safe.js";
 import { readFileSync, mkdtempSync, writeFileSync, chmodSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -85,7 +86,7 @@ function analyze(w) {
     const note = (s, k) => { if (!ran.has(s)) ran.set(s, []); ran.get(s).push(k); };
     for (const step of job.steps || []) {
       const refs = scriptRefs(step.run);
-      if (definesT(step.run)) expected.push(...refs.filter((r) => !SETUP.has(r)));
+      if (definesT(step.run)) pushAll(expected, refs.filter((r) => !SETUP.has(r)));
       else for (const r of refs) {
         if (SETUP.has(r) || SELF_SHARDED.has(r)) {
           if (step.if !== undefined) problems.push(`${key}: ${r} carries if: ${step.if}, but it runs in every shard`);

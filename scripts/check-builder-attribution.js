@@ -30,6 +30,7 @@
 // signal, not an attribution signal.
 //
 //   TARGET_URL=https://agent402.tools node scripts/check-builder-attribution.js
+import { pushAll } from "./lib/spread-safe.js";
 import { fileURLToPath } from "node:url";
 import { blocksForSeconds, refreshBlockMs } from "../src/chain-block-time.js";
 import { rpcHeaderReader } from "../src/block-clock.js";
@@ -216,7 +217,7 @@ async function main() {
     const logs = [];
     for (let to = latest; to > latest - SPAN; to -= CHUNK) {
       const from = Math.max(to - CHUNK + 1, latest - SPAN);
-      logs.push(...await rpc("eth_getLogs", [{
+      pushAll(logs, await rpc("eth_getLogs", [{
         fromBlock: "0x" + from.toString(16),
         toBlock: "0x" + to.toString(16),
         address: USDC,

@@ -14,6 +14,7 @@
 // or under the list price by the live 402 (the Bazaar keep-alive pays with it
 // and never over list); a quoted route without one is named in NO_FROM_INPUT.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { minOf } from "./lib/spread-safe.js";
 import { createServer } from "node:http";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -137,7 +138,7 @@ try {
       if (q.status === 402 && q.usd !== null) quotes.push(q.usd);
       else ok(false, `${row.slug}: ${JSON.stringify(b).slice(0, 60)} was not quoted (status ${q.status})`);
     }
-    const least = Math.min(...quotes);
+    const least = minOf(quotes);
     if (FLOOR_NEEDS_A_DECISION.has(row.slug)) ok(quotes.length > 0 && least >= row.fromUsd && row.fromUsd === EXECUTE_QUOTE_FLOOR_USD && row.fromUsd < Number(row.price.slice(1)), `${row.slug}: no 402 quotes under the from price, which is its quote floor, under its list price (${quotes.join(", ")} vs ${row.fromUsd}, list ${row.price})`);
     else ok(quotes.length > 0 && least === row.fromUsd, `${row.slug}: the 402's smallest quote is the from price (${quotes.join(", ")} vs ${row.fromUsd})`);
     ok(quotes.every((q) => q <= row.quoteRange.maxUsd + 1e-9), `${row.slug}: no quote passes the published ceiling`);
@@ -188,7 +189,7 @@ try {
 
   // decide: the floor comes from the depth prices its quote function reads.
   const decide = quoted.find((e) => e.slug === "decide");
-  const depthMin = Math.min(...DEPTHS.map((d) => priceForDepth(d)));
+  const depthMin = minOf(DEPTHS.map((d) => priceForDepth(d)));
   ok(decide?.fromUsd === depthMin && decide.quoteRange.maxUsd === priceForDepth("full") && Number(decide.price.slice(1)) === priceForDepth("plan"), `decide: from is the cheapest depth, the list price stays the default depth (${decide?.fromUsd}, ${decide?.price})`);
   for (const d of DEPTHS) {
     const q = await quote402("/api/decide", { task: "resolve an ENS name", depth: d });

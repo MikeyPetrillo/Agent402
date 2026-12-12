@@ -69,6 +69,7 @@
 //
 // A route's own parser still enforces its limit with a 413; a body declared
 // over that limit is left to it and reserves nothing.
+import { maxOf } from "./spread-safe.js";
 import { NOT_CHARGED } from "./not-charged.js";
 import { limiterKey } from "./rate-limit.js";
 import { responseOn, responseOnce } from "./response-events.js";
@@ -123,7 +124,7 @@ export function largeBodyInflightMaxBytes(env = process.env) {
  */
 export function createLargeBodyGate({ routes, isPaid, bodyQuoted = () => false, freeMode = false, unpaidLimiter = null, clientKey = (req) => limiterKey(String(req.ip || "")), maxInflightBytes = DEFAULT_INFLIGHT_MAX_BYTES, maxPerClientBytes, maxUnpaidBytes, unpaidPools = {}, pushException = (req, message) => message, now = Date.now, bytesReadOf = (req) => Number(req.socket?.bytesRead) || 0, readGraceMs = UNPAID_READ_GRACE_MS, minReadBytesPerSec = UNPAID_MIN_READ_BYTES_PER_SEC, requestTimeoutMs = httpRequestTimeoutMs() }) {
   const table = routes.map(([route, limit, o = {}]) => ({ route, limit, pool: o.unpaidPool || "default", factor: Number(o.reserveFactor) > 0 ? Number(o.reserveFactor) : 1, paymentInBody: o.paymentInBody === true }));
-  const largestOf = (rows) => Math.max(0, ...rows.map((r) => r.limit * r.factor));
+  const largestOf = (rows) => Math.max(0, maxOf(rows.map((r) => r.limit * r.factor)));
   const largest = largestOf(table);
   const perClientMax = maxPerClientBytes ?? Math.max(Math.floor(maxInflightBytes / 4), 2 * largest);
   const poolMax = new Map();

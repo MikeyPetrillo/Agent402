@@ -34,6 +34,7 @@
 // step's answer is a resolver failure and that read fails on every resolver
 // too. Its words decide nothing else: any other failure of such a tool is
 // ours. Each failed step is read on its own (the query differs by input).
+import { minOf } from "./spread-safe.js";
 import { dnsSourceVerdict, declaresUpstreamDns, runnerDnsRead, sourceAllowanceVerdict, declaredSourceVerdict, upstreamHostsForSlug, directReadAnswer, serverLogStepVerdict, packUpstreamHosts, upstreamFailureLogPath } from "./upstream-outage.js";
 
 // A pack none of whose steps succeeded answers one error naming each step's
@@ -46,7 +47,7 @@ export function firstStepOf(why, toolSlugs) {
   const m = NO_STEP.exec(String(why || ""));
   if (!m) return null;
   const ends = (toolSlugs || []).map((t) => m[2].indexOf(`; ${t}: `)).filter((i) => i >= 0);
-  return { slug: m[1], error: ends.length ? m[2].slice(0, Math.min(...ends)) : m[2] };
+  return { slug: m[1], error: ends.length ? m[2].slice(0, minOf(ends)) : m[2] };
 }
 
 /**

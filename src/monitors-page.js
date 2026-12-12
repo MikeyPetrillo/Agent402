@@ -2,6 +2,7 @@
 // storefront and the /monitors/thanks confirmation. Rendered through the
 // shared ledger shell (2026-08-22 redesign); shares REPORTS_CSS with the
 // one-shot reports pages. External JS (site CSP drops inline script).
+import { maxOf, minOf } from "./spread-safe.js";
 import { MONITOR_PRODUCTS, RENEWAL_TERMS, CANCEL_EFFECT } from "./stripe-subscriptions.js";
 import { ledgerShell, ledgerFooterCompact, esc, codeBlock } from "./ledger-chrome.js";
 import { REPORTS_CSS, cardField, cardError, NO_SCRIPT_CHECKOUT } from "./human-reports-page.js";
@@ -39,7 +40,7 @@ export function monitorsPage(baseUrl = "https://agent402.tools", prefill = null,
   // month" for a full day after the 2026-08-23 repricing moved every monitor to
   // $5, because the prose that quotes a price is not where prices live.
   const monthly = Object.values(MONITOR_PRODUCTS).map((p) => p.price / 100).filter((n) => Number.isFinite(n));
-  const monthlyLo = Math.min(...monthly), monthlyHi = Math.max(...monthly);
+  const monthlyLo = minOf(monthly), monthlyHi = maxOf(monthly);
   const wanted = prefill && Object.hasOwn(MONITOR_PRODUCTS, String(prefill.product || "")) ? String(prefill.product) : null;
   const wantedTarget = wanted ? String(prefill.target ?? "").trim().slice(0, 200) : "";
   const cards = Object.entries(MONITOR_PRODUCTS).map(([key, p]) => `

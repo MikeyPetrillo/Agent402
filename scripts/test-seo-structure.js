@@ -24,6 +24,7 @@
 //
 //   node scripts/test-seo-structure.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { pushAll } from "./lib/spread-safe.js";
 import { bootServer } from "./lib/boot-server.js";
 import { insiderPage, fundPage, dossierPage, hubPage, loadTeaser, teaserLastmod, entityLastmod } from "../src/programmatic-pages.js";
 import { sitemapXml, sitemapReports } from "../src/seo.js";
@@ -227,7 +228,7 @@ try {
     byType.get(t).push(p);
   }
   const sample = [];
-  for (const [t, ps] of byType) sample.push(...(/^(tools|skills):/.test(t) ? ps : ps.slice(0, 4)));
+  for (const [t, ps] of byType) pushAll(sample, (/^(tools|skills):/.test(t) ? ps : ps.slice(0, 4)));
   const seen = { html: 0, crumbs: 0 };
   const bad = [];
   let i = 0;

@@ -2,6 +2,7 @@
 // type each name, the published example, the type filter, the input checks,
 // and a bounded run on long hostile text (it is a proof-of-work tool).
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { maxOf } from "./lib/spread-safe.js";
 import { isDeepStrictEqual } from "node:util";
 import { NAMED_ENTITY_TOOLS, extractNamedEntities, TEXT_MAX_CHARS, ENTITY_MAX, SPAN_MAX_TOKENS, CPU_BUDGET_MS } from "../src/tools/named-entities-kit.js";
 import { WALLET_ONLY_SLUGS } from "../src/pow.js";
@@ -88,7 +89,7 @@ for (const [input, why] of [[{}, "missing text"], [{ text: "  " }, "blank text"]
 // A candidate span is a bounded window: no entity is longer than SPAN_MAX_TOKENS words.
 {
   const r = extractNamedEntities("Ab ".repeat(200) + "said.");
-  const longest = Math.max(...[...r.entities, ...r.unclassified].map((e) => e.text.split(" ").length));
+  const longest = maxOf([...r.entities, ...r.unclassified].map((e) => e.text.split(" ").length));
   ok(SPAN_MAX_TOKENS >= 8 && longest <= SPAN_MAX_TOKENS, `a 200-word capitalized run is read in windows of at most ${SPAN_MAX_TOKENS} words (longest ${longest})`);
   // Control: a person with an institution still splits inside one window.
   const s = extractNamedEntities("We met Dr. Jane Smith of Stanford University and John Brown of Acme Inc. today.");

@@ -41,6 +41,7 @@
 // directory once. While the directory exists, every row write is also written
 // to the key's file (best effort, never the verdict), so a rollback to the
 // previous build reads current balances.
+import { maxOf } from "./spread-safe.js";
 import { dataRoot } from "./data-root.js";
 import { chargeWaived } from "./charge-waiver.js";
 import { existsSync, readdirSync, statSync, unlinkSync } from "node:fs";
@@ -3927,7 +3928,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     if (!rec || typeof rec !== "object" || moneyOpen(rec)) return null;
     const last = creditRecordLastActivity(rec);
     if (!last) return null;
-    const remitAt = Math.max(0, ...(Array.isArray(rec.remitted) ? rec.remitted.map((r) => msOf(r?.at)) : []));
+    const remitAt = Math.max(0, maxOf((Array.isArray(rec.remitted) ? rec.remitted.map((r) => msOf(r?.at)) : [])));
     if (last <= yearsBack(t, CREDITS_STUB_YEARS) && remitAt <= yearsBack(t, CREDITS_REMIT_KEEP_YEARS)) return "delete";
     // A remitted balance keeps its owner's identity (email and digest) on the
     // record until CREDITS_REMIT_KEEP_YEARS after the report: the state can

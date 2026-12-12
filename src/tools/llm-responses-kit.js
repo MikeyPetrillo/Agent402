@@ -23,6 +23,7 @@
 // refused. Server-side tools (web_search*, file_search, computer, mcp,
 // code_interpreter, image_generation) are refused: their spend is bounded by
 // neither max_output_tokens nor provider.max_price. Function tools only.
+import { pushAll } from "../spread-safe.js";
 import {
   substitutedFrom, TIERS, AUTO_RANKINGS, classifyPrompt, canonicalModel, tierAllows, tierFor, meteredQuoteForProbe, meteredBoundFor,
   isFlatTier, flatTierQuoteUsd, servedTierFor, crossTierDisclosure, AUTO_MODEL, AUTO_TIER,
@@ -326,7 +327,7 @@ export function validateResponsesRequest(input, tierSlug) {
       // in the non-streamed output, as OpenAI's FunctionCall item carries it.
       if (t.type === "namespace") {
         const ns = flattenNamespaceForResponses(t, `tools[${i}]`);
-        flat.push(...ns.tools);
+        pushAll(flat, ns.tools);
         namespaceOf = { ...(namespaceOf || {}), ...ns.namespaceOf };
         continue;
       }

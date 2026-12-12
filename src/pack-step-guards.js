@@ -48,7 +48,7 @@ export function packRunSeconds(slug, secondsOf) {
   if (!p) return 0;
   const each = p.slugs.map((s) => Number(secondsOf(s)) || 0).filter((n) => n > 0);
   if (!each.length) return 0;
-  return p.mode === "chain" ? each.reduce((a, b) => a + b, 0) : Math.max(...each);
+  return p.mode === "chain" ? each.reduce((a, b) => a + b, 0) : each.reduce((a, b) => Math.max(a, b), -Infinity);
 }
 
 /** The definition fields a pack's route takes from its steps' definitions:

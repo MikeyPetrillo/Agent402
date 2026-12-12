@@ -15,6 +15,7 @@
 //
 // Both are pure functions of already-computed state - no network, no secrets.
 
+import { maxOf, minOf } from "./spread-safe.js";
 import { monitorSalesEnabled } from "./wind-down.js";
 import { frontDoorOneLine } from "./front-door.js";
 import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
@@ -73,8 +74,8 @@ function exactUsd(n) {
 function priceRange(prices) {
   const nums = prices.filter((n) => n > 0);
   if (!nums.length) return null;
-  const lo = Math.min(...nums);
-  const hi = Math.max(...nums);
+  const lo = minOf(nums);
+  const hi = maxOf(nums);
   const fmt = exactUsd;
   return lo === hi ? fmt(lo) : `${fmt(lo)}–${fmt(hi)}`;
 }

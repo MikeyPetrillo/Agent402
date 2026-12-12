@@ -22,6 +22,7 @@
 // when the quote is older than the refresh interval and none is running, and
 // never makes the caller wait. A 402 reads the last quote synchronously.
 
+import { minOf } from "./spread-safe.js";
 import { encodeFunctionData, decodeFunctionResult, parseAbi, getAddress, isAddressEqual, keccak256 } from "viem";
 import { V3_FEE_TIERS, priceFromSqrtPriceX96, findV3Pools } from "./onchain-pool-price.js";
 
@@ -142,7 +143,7 @@ export function quoteFromReadings({ direct = null, cashcatWeth = null, wethUsdg 
   const vals = Object.values(paths);
   if (!vals.length) return { usdPerToken: null, why: `direct: ${whyDirect}; hop: ${whyHop}` };
   if (vals.length === 2 && rel(paths.direct, paths.hop) > settings.maxSpread) return { usdPerToken: null, why: "the two price paths disagree" };
-  const usdPerToken = Math.min(...vals);
+  const usdPerToken = minOf(vals);
   return { usdPerToken, path: usdPerToken === paths.direct ? "direct" : "hop", paths };
 }
 

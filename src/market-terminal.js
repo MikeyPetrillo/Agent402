@@ -29,6 +29,7 @@
 // and a cycle between two render modules is the kind that resolves fine until
 // someone reorders an import and a const reads undefined at module scope. The
 // two fields needed from the chain descriptor are passed in instead.
+import { maxOf } from "./spread-safe.js";
 import { esc, fmtNum as num } from "./ledger-chrome.js";
 
 /** Compact money for a column: $1.2k / $12.3k / $1.23M, two significant
@@ -66,7 +67,7 @@ export function trendOf(values = []) {
 export function sparkline(values = [], { w = 120, h = 28 } = {}) {
   const v = values.map((x) => Number(x) || 0);
   if (v.length < 2) return `<svg class="t-spark" width="${w}" height="${h}" aria-hidden="true"></svg>`;
-  const max = Math.max(...v, 0);
+  const max = Math.max(maxOf(v), 0);
   const step = w / (v.length - 1);
   const y = (n) => (max > 0 ? h - 1 - (n / max) * (h - 2) : h - 1);
   const pts = v.map((n, i) => `${(i * step).toFixed(2)},${y(n).toFixed(2)}`);
@@ -179,7 +180,7 @@ export function rosterHref(r) {
 }
 export function terminalRoster(rows = [], selectedHost = null, { measured = true } = {}) {
   if (!rows.length) return `<div class="t-empty">no sellers indexed on this rail yet</div>`;
-  const maxCalls = Math.max(...rows.filter((r) => !r.local).map((r) => Number(r.calls) || 0), 1);
+  const maxCalls = Math.max(maxOf(rows.filter((r) => !r.local).map((r) => Number(r.calls) || 0)), 1);
   // The host row is pinned and labelled, never ranked: it carries no rank
   // number, its on-chain figures are marked as including our own runs, and
   // the ranks count the other sellers only.

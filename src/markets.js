@@ -7,6 +7,7 @@
 // the page cannot drift from /api/pricing (the rule test-price-prose enforces
 // on the product pages). Deliberately narrow: an agent that lands here should
 // leave with one curl, not a catalog.
+import { maxOf, minOf } from "./spread-safe.js";
 import { ledgerShell, ledgerFooterCompact, esc, codeBlock, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { failedCallFootnote } from "./settlement-footnote.js";
 import { toolLine } from "./pages.js";
@@ -48,8 +49,8 @@ export function marketsPage(baseUrl, catalog) {
   const bySlug = new Map(tools.map((t) => [t.slug, t]));
   const hero = bySlug.get(MARKETS_HERO_SLUG);
   const prices = tools.map(priceNum).filter((n) => n > 0);
-  const lo = prices.length ? Math.min(...prices) : 0;
-  const hi = prices.length ? Math.max(...prices) : 0;
+  const lo = prices.length ? minOf(prices) : 0;
+  const hi = prices.length ? maxOf(prices) : 0;
   const canonical = `${baseUrl}/markets`;
   const title = "Crypto market data for agents, one call at a time";
   const description = `${tools.length} keyless market-data calls - perps, DeFi, stablecoins and indicators - ${fmtUsd(lo)} to ${fmtUsd(hi)} each, paid per request in USDC over x402 or MPP. No API key, no account.`;

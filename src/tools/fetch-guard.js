@@ -1,3 +1,4 @@
+import { pushAll } from "../spread-safe.js";
 import dnsPromises, { Resolver } from "node:dns/promises";
 import { isIP } from "node:net";
 import { buildConnector } from "undici";
@@ -180,7 +181,7 @@ export async function resolveHostAddresses(host, { families = [4, 6] } = {}) {
   const out = [];
   let transient = null, other = null;
   for (const s of settled) {
-    if (s.status === "fulfilled") out.push(...s.value);
+    if (s.status === "fulfilled") pushAll(out, s.value);
     else if (isTransientLookupError(s.reason)) transient ??= s.reason;
     else other ??= s.reason;
   }

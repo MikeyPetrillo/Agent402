@@ -31,6 +31,7 @@
 // first pay later must still be read in its first scan. Offline, nothing is
 // spent.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { maxOf, pushAll } from "./lib/spread-safe.js";
 import { createServer } from "node:http";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -231,7 +232,7 @@ const srv = createServer((req, res) => {
     const out = getLogs(p);
     const parts = funding ? lazyParts(p) : [];
     if (funding && span > 2_000 && out.length + lazyCount(parts) > (chain.cap || 10_000)) return send({ jsonrpc: "2.0", id: j.id, error: { code: -32602, message: SIZE_REFUSAL } });
-    if (parts.length) { counter.namingMedium++; out.push(...lazyLogs(parts)); }
+    if (parts.length) { counter.namingMedium++; pushAll(out, lazyLogs(parts)); }
     return send({ jsonrpc: "2.0", id: j.id, result: out });
   });
 });
@@ -295,9 +296,9 @@ try {
     const calls = day1.map((r) => r.calls);
     console.log(`# ${K} heavy payTo(s): calls per refresh ${calls.join(",")}; the next day ${next.map((r) => r.calls).join(",")}`);
     ok(rows.every((r) => r.calls === r.stubCalls), `${K} heavy: the scan's own count of its funding calls is the RPC's (${sum(rows.map((r) => r.stubCalls))} in all)`);
-    ok(rows.every((r) => r.calls <= MAX_CALLS), `${K} heavy: every refresh within the scan's budget (at most ${Math.max(...rows.map((r) => r.calls))} of ${MAX_CALLS})`);
-    ok(rows.every((r) => r.retryDay <= DAY_MAX), `${K} heavy: the retries of every rolling day within the day's allowance (at most ${Math.max(...rows.map((r) => r.retryDay))} of ${DAY_MAX})`);
-    ok(Math.max(...rows.slice(6).map((r) => r.calls)) <= 3, `${K} heavy: the calls fall away once the heavy payTos are settled, within the first refreshes (from refresh 6 on, never over 3)`);
+    ok(rows.every((r) => r.calls <= MAX_CALLS), `${K} heavy: every refresh within the scan's budget (at most ${maxOf(rows.map((r) => r.calls))} of ${MAX_CALLS})`);
+    ok(rows.every((r) => r.retryDay <= DAY_MAX), `${K} heavy: the retries of every rolling day within the day's allowance (at most ${maxOf(rows.map((r) => r.retryDay))} of ${DAY_MAX})`);
+    ok(maxOf(rows.slice(6).map((r) => r.calls)) <= 3, `${K} heavy: the calls fall away once the heavy payTos are settled, within the first refreshes (from refresh 6 on, never over 3)`);
     // (isolating it from the light wallets packed with it, then narrowing
     // until what is left of its history needs more calls than a scan has)
     ok(sum(rows.map((r) => r.namingHeavy)) <= 12 * K && sum(next.map((r) => r.namingHeavy)) === 0, `${K} heavy: each heavy payTo costs a few calls once (${sum(rows.map((r) => r.namingHeavy))} in all, ${(sum(rows.map((r) => r.namingHeavy)) / K).toFixed(1)} each) and none the next day`);
@@ -318,7 +319,7 @@ try {
   const heavyPerDay = Array.from({ length: 8 }, (_, d) => sum(week.rows.slice(d * 24, d * 24 + 24).map((r) => r.namingHeavy)));
   console.log(`# 200 heavy payTos with 4 new payers each a day: calls per day ${perDay.join(",")}; naming a heavy payTo ${heavyPerDay.join(",")}`);
   ok(perDay.slice(1).every((c, d) => c <= perDay[d]), `every day costs no more than the day before (${perDay.join(", ")})`);
-  ok(heavyPerDay.slice(1).every((c) => c === 0) && Math.max(...week.rows.slice(6).map((r) => r.calls)) <= 3, `after the first day not one call names a heavy payTo, however many new payers they get, and no refresh makes more than 3 calls`);
+  ok(heavyPerDay.slice(1).every((c) => c === 0) && maxOf(week.rows.slice(6).map((r) => r.calls)) <= 3, `after the first day not one call names a heavy payTo, however many new payers they get, and no refresh makes more than 3 calls`);
   ok(week.rows.every((r) => r.retryDay <= DAY_MAX && r.calls === r.stubCalls), `...every rolling day's retries within the allowance, and every call counted`);
 
   // WALLETS WITH MANY NEW PAYERS: three wallets with 30,000 each (150 payer

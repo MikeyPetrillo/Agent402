@@ -47,6 +47,7 @@
 // not take is kept in a bounded queue (RECEIPT_STORE_PENDING_MAX, default
 // 5000) and retried; past the bound the oldest pending receipt is dropped
 // and counted, never the serving path.
+import { pushAll } from "./spread-safe.js";
 import { dataRoot } from "./data-root.js";
 import Database from "better-sqlite3";
 import { openPrivateDatabase } from "./private-file.js";
@@ -284,7 +285,7 @@ export async function receiptsForSettlements(payer, settlements) {
   } else {
     rows = [];
     const q = file().prepare(`SELECT receipt_id, ts, payer, rail, settlement, slug, replay, jws FROM issued_receipts WHERE settlement IN (SELECT value FROM json_each(?)) AND (payer = ? OR payer IS NULL) ORDER BY ts, id`);
-    for (let i = 0; i < list.length; i += 500) rows.push(...q.all(JSON.stringify(list.slice(i, i + 500)), p));
+    for (let i = 0; i < list.length; i += 500) pushAll(rows, q.all(JSON.stringify(list.slice(i, i + 500)), p));
   }
   for (const r of rows) {
     const row = fromRow(r);

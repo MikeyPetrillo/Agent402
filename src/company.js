@@ -2,6 +2,7 @@
 // and how to reach the right mailbox. The maintainer is always the company,
 // never a person (house rule), and every claim links to the surface that
 // shows it.
+import { maxOf, minOf } from "./spread-safe.js";
 import { ledgerShell, ledgerFooterCompact, esc, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { fitTitle } from "./seo-meta.js";
 import { HUMAN_PRODUCTS } from "./human-checkout.js";
@@ -28,9 +29,9 @@ export { LEGAL_ENTITY_SENTENCE } from "./legal-entity.js";
 export function companyPage(baseUrl) {
   const canonical = `${baseUrl}/company`;
   const cardCents = Object.values(HUMAN_PRODUCTS).map((p) => Number(p.price)).filter((n) => n > 0);
-  const lo = cardCents.length ? Math.min(...cardCents) : 200, hi = cardCents.length ? Math.max(...cardCents) : 500;
+  const lo = cardCents.length ? minOf(cardCents) : 200, hi = cardCents.length ? maxOf(cardCents) : 500;
   const mon = Object.values(MONITOR_PRODUCTS).map((p) => Number(p.price)).filter((n) => n > 0);
-  const monUsd = mon.length ? usd0(Math.min(...mon)) : "$5";
+  const monUsd = mon.length ? usd0(minOf(mon)) : "$5";
   // The on-chain identity is read through the same reader the registration
   // file publishes from, so this page and the chain cannot disagree.
   const agentId = erc8004AgentId(baseUrl);

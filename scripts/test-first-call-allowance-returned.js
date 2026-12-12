@@ -23,6 +23,7 @@
 // idx_sales_payer per pair and holds the event loop briefly, never one scan
 // of the outside sales per grant.
 import "./lib/offline-stores.js";
+import { minOf } from "./lib/spread-safe.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -59,7 +60,7 @@ function stubLedger(sales) {
     const out = new Map();
     for (const g of grants) {
       const hits = sales.filter((s) => s.payer === g.payer && !s.internal && s.ts > g.grantedAtMs).map((s) => s.ts);
-      if (hits.length) out.set(g.payer, Math.min(...hits));
+      if (hits.length) out.set(g.payer, minOf(hits));
     }
     return out;
   };

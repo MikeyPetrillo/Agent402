@@ -35,6 +35,7 @@
 //
 //   node scripts/test-onchain-sql-paid-path.js     (offline)
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { maxOf } from "./lib/spread-safe.js";
 import { createServer } from "node:http";
 import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { bootServer } from "./lib/boot-server.js";
@@ -222,7 +223,7 @@ try {
   const facilitatorBusyAt = (tag, re) => { const q = ev("query", tag); return !!q && events.some((e) => (e.kind === "verify" || e.kind === "settle") && re.test(e.tag || "") && e.t0 <= q.t0 && (e.t1 === null || e.t1 >= q.t0 - GAP)); };
   // A sequential call is sent a full send gap after the last query the
   // stand-in received: the pacer's next slot is then open whatever the load.
-  const pacerClear = async () => { const last = Math.max(0, ...events.filter((e) => e.kind === "query").map((e) => e.t0)); const wait = last + GAP + 75 - Date.now(); if (wait > 0) await sleep(wait); };
+  const pacerClear = async () => { const last = Math.max(0, maxOf(events.filter((e) => e.kind === "query").map((e) => e.t0))); const wait = last + GAP + 75 - Date.now(); if (wait > 0) await sleep(wait); };
   const describe = (calls) => calls.map((c) => `${c.status}${c.status === 200 ? "" : `:${String(c.body?.error || "").slice(0, 60)}`} wait ${waitOf(c.tag)} ms`).join("; ");
   const served = (calls) => calls.every((c) => c.status === 200 && c.charged);
   const prompt = (calls, bound = OWN_VERIFY_TO_QUERY_MS) => calls.every((c) => { const w = waitOf(c.tag); return w !== null && w <= bound; });

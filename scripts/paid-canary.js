@@ -18,6 +18,7 @@
 // Exit codes: 0 = buying works (warnings allowed) · 1 = buying broken · 2 = misconfig
 //   · 3 = underfunded (settlement proven; burner empty) · 4 = green but burner low
 //   · 5 = partial-rail (tools settled; one or more chain rail legs failed)
+import { minOf, pushAll } from "./lib/spread-safe.js";
 import { withConnRetry } from "./lib/conn-retry.js";
 import "../src/tls-distrust-boot.js"; // refuse TLS chains through a distrusted intermediate CA
 import { legRefusalVerdict } from "./canary-refusal-classify.js";
@@ -102,21 +103,21 @@ export const TOOLS = [
     kit: "edgar",
     path: "/api/edgar-company-lookup?ticker=AAPL",
     method: "GET",
-    priceUsd: 0.005,
+    priceUsd: 0.001,
     check: (r) => r.cik === "0000320193" || `expected cik 0000320193, got ${JSON.stringify(r).slice(0, 80)}`,
   },
   {
     kit: "search",
     path: "/api/search?q=bitcoin&count=1",
     method: "GET",
-    priceUsd: 0.01,
+    priceUsd: 0.009,
     check: (r) => (Array.isArray(r.results) && r.results.length > 0) || `expected non-empty results array, got ${JSON.stringify(r).slice(0, 80)}`,
   },
   {
     kit: "macro",
     path: "/api/treasury-yield-curve",
     method: "GET",
-    priceUsd: 0.005,
+    priceUsd: 0.001,
     check: (r) => (typeof r.yr10 === "number" && r.yr10 > 0 && r.yr10 < 25) || `expected yr10 in (0, 25), got ${JSON.stringify(r).slice(0, 80)}`,
   },
   {
@@ -134,7 +135,7 @@ export const TOOLS = [
     path: "/api/render",
     method: "POST",
     body: { url: "https://example.com" },
-    priceUsd: 0.02,
+    priceUsd: 0.003,
     check: (r) => (r.rendered === true && /Example Domain/i.test(r.title || "") && `${r.markdown || ""}${r.excerpt || ""}`.length > 0) || `expected rendered:true + title "Example Domain" + some content, got ${JSON.stringify(r).slice(0, 140)}`,
   },
   {
@@ -145,7 +146,7 @@ export const TOOLS = [
     kit: "gov",
     path: "/api/vin-decode?vin=1HGCM82633A004352",
     method: "GET",
-    priceUsd: 0.004,
+    priceUsd: 0.001,
     check: (r) => (r.vehicle?.make === "HONDA" && r.vehicle?.year === "2003") || `expected vehicle.make HONDA + year 2003, got ${JSON.stringify(r).slice(0, 100)}`,
   },
   {
@@ -221,7 +222,7 @@ export const TOOLS = [
     kit: "crypto",
     path: "/api/crypto-price?coins=BTC",
     method: "GET",
-    priceUsd: 0.005,
+    priceUsd: 0.001,
     check: (r) => (r.coins?.bitcoin?.price > 1000) || `expected bitcoin.price > 1000, got ${JSON.stringify(r).slice(0, 80)}`,
   },
   {
@@ -229,7 +230,7 @@ export const TOOLS = [
     path: "/api/gas-snapshot",
     method: "POST",
     body: { network: "base" },
-    priceUsd: 0.005,
+    priceUsd: 0.001,
     check: (r) => (
       typeof r.baseFeeGwei === "number" && r.baseFeeGwei > 0 && r.baseFeeGwei < 1000 &&
       r.fast && typeof r.fast.totalGwei === "number" && r.fast.totalGwei >= r.baseFeeGwei &&
@@ -514,7 +515,7 @@ export const TOOLS = [
     path: "/api/perp-funding",
     method: "POST",
     body: { coin: "BTC", points: 5 },
-    priceUsd: 0.002,
+    priceUsd: 0.001,
     // Real output shape (derivatives-kit perp-funding): {source, coin, markPx,
     // current:{hourly, per8h, aprPct, premiumPct}}. The first check named a
     // funding.hourlyPct field the tool never had, so this leg had warned on
@@ -565,7 +566,7 @@ export const TOOLS = [
     kit: "edgar",
     path: "/api/company-financials?ticker=AAPL",
     method: "GET",
-    priceUsd: 0.02,
+    priceUsd: 0.015,
     check: (r) => (Array.isArray(r.metrics) && r.metrics.length === 9 && r.metrics[0].label === "Revenue" && r.metrics[0].latestAnnual?.value > 1e9) || `expected 9 metrics with Revenue > $1B, got ${JSON.stringify(r).slice(0, 120)}`,
   },
   {
@@ -585,7 +586,7 @@ export const TOOLS = [
     path: "/api/skill/financial-analysis",
     method: "POST",
     body: { ticker: "AAPL" },
-    priceUsd: 0.033,
+    priceUsd: 0.019,
     check: (r) => (r.pack === "financial-analysis" && Array.isArray(r.steps) && r.steps.filter((s) => s.ok).length >= 2) || `expected pack=financial-analysis with >=2 ok steps, got ${JSON.stringify(r).slice(0, 120)}`,
   },
   {
@@ -593,7 +594,7 @@ export const TOOLS = [
     path: "/api/skill/market-brief",
     method: "POST",
     body: { coin: "bitcoin" },
-    priceUsd: 0.024,
+    priceUsd: 0.005,
     check: (r) => (r.pack === "market-brief" && Array.isArray(r.steps) && r.steps.filter((s) => s.ok).length >= 2) || `expected pack=market-brief with >=2 ok steps, got ${JSON.stringify(r).slice(0, 120)}`,
   },
   // Stellar (USDC on Stellar) settlement is tested via a separate mechanism —
@@ -607,7 +608,7 @@ export const TOOLS = [
     path: "/api/skill/domain-intel",
     method: "POST",
     body: { domain: "stripe.com" },
-    priceUsd: 0.018,
+    priceUsd: 0.008,
     check: (r) => (r.pack === "domain-intel" && r.steps?.every(s => s.ok)) || `expected ALL steps ok, got ${r.steps?.map(s=>s.ok?'✓':'✗ '+s.slug).join(',')}`,
   },
   {
@@ -619,7 +620,7 @@ export const TOOLS = [
     path: "/api/skill/company-dossier",
     method: "POST",
     body: { ticker: "AAPL" },
-    priceUsd: 0.064,
+    priceUsd: 0.028,
     check: (r) => (r.pack === "company-dossier" && r.steps?.every(s => s.ok)) || `expected ALL steps ok, got ${r.steps?.map(s=>s.ok?'✓':'✗ '+s.slug).join(',')}`,
   },
   {
@@ -627,7 +628,7 @@ export const TOOLS = [
     path: "/api/skill/crypto-dossier",
     method: "POST",
     body: { coin: "bitcoin" },
-    priceUsd: 0.30,
+    priceUsd: 0.027,
     check: (r) => (r.pack === "crypto-dossier" && r.steps?.every(s => s.ok)) || `expected ALL steps ok, got ${r.steps?.map(s=>s.ok?'✓':'✗ '+s.slug).join(',')}`,
   },
 ];
@@ -739,7 +740,7 @@ export function classifyCanaryFailure(decision, { balanceUsd = null } = {}) {
   if (!failed.length || !failed.every((r) => r.cls === "unsettled")) return "broken";
   if (decision.settled < 1) return "broken";
   if (balanceUsd == null || !Number.isFinite(balanceUsd)) return "broken";
-  const cheapestFailed = Math.min(...failed.map((r) => r.priceUsd || Infinity));
+  const cheapestFailed = minOf(failed.map((r) => r.priceUsd || Infinity));
   // No failed leg with a known price = no arithmetic proof possible. The only
   // exception is a balance below the platform's minimum price ($0.001), which
   // cannot afford ANY paid leg regardless of which one failed.
@@ -2112,7 +2113,7 @@ async function main() {
     const parts = [];
     if (baseLow) parts.push("Base under its low-water mark");
     for (const c of low) parts.push(`${c.label} under its low-water mark`);
-    parts.push(...cashcatLow);
+    pushAll(parts, cashcatLow);
     console.warn(
       `\nCANARY BURNER LOW — ${parts.join(" · ")}. ` +
         `Top up ${account.address} before the leg(s) starve. Exiting 4 (green, funding warning).`

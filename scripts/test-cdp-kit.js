@@ -6,6 +6,7 @@
 //
 //   node scripts/test-cdp-kit.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { maxOf } from "./lib/spread-safe.js";
 import { leastOurs } from "./lib/ours-clock.js";
 import { generateKeyPairSync, createVerify, verify as edVerify } from "node:crypto";
 import { runAsRouteCall } from "../src/not-charged.js";
@@ -609,7 +610,7 @@ await rejects(() => tool("onramp-link").handler({ address: "0x111111111111111111
         globalThis.fetch = async () => { realSent.push(Date.now()); return J(200, { result: [{ x: 1 }] }); };
         const began = Date.now();
         await Promise.all([sqlRun(), sqlRun(), sqlRun(), sqlRun()]);
-        ok(realSent.length === 4 && Math.max(...realSent) - began >= 2 * 150 - 5, `on the real clock the fourth of four is sent two gaps after the calls began or later (${Math.max(...realSent) - began} ms)`);
+        ok(realSent.length === 4 && maxOf(realSent) - began >= 2 * 150 - 5, `on the real clock the fourth of four is sent two gaps after the calls began or later (${maxOf(realSent) - began} ms)`);
         // A send waits for its slot as many slots out as 3 s holds at the
         // default gap (four), at any gap in force: at two replicas (one gap
         // per send) five queries at once are each sent, the fifth four gaps

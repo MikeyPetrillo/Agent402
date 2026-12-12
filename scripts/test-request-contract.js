@@ -9,6 +9,7 @@
 // that by signature is a losing game. Names are constrained by an allowlist
 // instead, which an attacker cannot write their way around.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { minOf } from "./lib/spread-safe.js";
 import { requestContractOf, packRequestContract, unpackRequestContract, requestContractFields, requestContractFromInputSchema, requestContractStrength } from "../src/request-contract.js";
 // A served contract names its fields only in its sellerProvided envelope; this reads them back.
 const F = (c) => requestContractFields(c);
@@ -311,7 +312,7 @@ for (const kw of ["$ref", "allOf", "oneOf", "not"]) {
       // Every name is held in the envelope.
       names = c?.fieldsInSellerProvided || 0;
     }
-    return { first: ms[0], best: Math.min(...ms), names, firstScreens };
+    return { first: ms[0], best: minOf(ms), names, firstScreens };
   };
   const cache = IX._cacheForTests();
   // The lookup's own code (sellerDetail's rows, the served screen, the

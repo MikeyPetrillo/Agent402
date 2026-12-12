@@ -8,6 +8,7 @@
 // schedule, GOV.UK substitute days, JPX's 2026-2027 list), long weekends,
 // the cross-border planner, the settlement rails and the exchange calendars.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { pushAll } from "./lib/spread-safe.js";
 import { HOLIDAY_TOOLS, t2Closed } from "../src/tools/holidays-kit.js";
 import { DATA_TOOLS } from "../src/tools/data-kit.js";
 import { __setHolidayReadForTests, __setNowForTests, __caches, MAX_ENTRIES, FRESH_MS, MAX_AGE_MS, toDay, HOLIDAY_API, V3_API, observedDates } from "../src/tools/holiday-source.js";
@@ -730,7 +731,7 @@ for (const t of [tool("public-holidays"), ...HOLIDAY_TOOLS]) {
         __setHolidayReadForTests(fixtureRead);
         reads.length = 0;
         try { await t.handler(input); } catch { /* a refusal still shows what was read */ }
-        (out[t.slug] ||= []).push(...reads.filter(isV3));
+        pushAll((out[t.slug] ||= []), reads.filter(isV3));
       }
     }
     return out;

@@ -6,6 +6,7 @@
 // calls, and drains cleanly on SIGTERM with no unhandled rejection in its log.
 // Requires STATE_DATABASE_URL (CI fails without it).
 import "./lib/own-stats.js"; // a stats store of this suite's own (see the file)
+import { pushAll } from "./lib/spread-safe.js";
 import { createServer, connect } from "node:net";
 import { Agent, request as httpRequest } from "node:http";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -110,7 +111,7 @@ try {
     req.end(body);
   });
   const opened = [];
-  for (let i = 0; i < BURST; i += OPEN_GROUP) opened.push(...await Promise.all(callers.slice(i, i + OPEN_GROUP).map((a) => callOn(a, "GET", "/health", null, 20_000))));
+  for (let i = 0; i < BURST; i += OPEN_GROUP) pushAll(opened, await Promise.all(callers.slice(i, i + OPEN_GROUP).map((a) => callOn(a, "GET", "/health", null, 20_000))));
   const notOpened = opened.filter((o) => o.status !== 200);
   ok(notOpened.length === 0, `${BURST} connections open and answer /health, ${OPEN_GROUP} at a time${notOpened.length ? `; ${notOpened.length} did not: ${JSON.stringify([...new Set(notOpened.map((o) => o.status))].slice(0, 4))}` : ""}`);
   const burstBody = JSON.stringify({ text: "resilience", algo: "sha256" });

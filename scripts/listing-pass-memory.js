@@ -24,6 +24,7 @@
 // never reaches the step that spends.
 //
 //   GH_TOKEN=... GITHUB_REPOSITORY=owner/repo node scripts/listing-pass-memory.js --out DIR [--days 14]
+import { pushAll } from "./lib/spread-safe.js";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -66,7 +67,7 @@ export async function fetchMemory({ repo, token, outDir, days = DEFAULT_MEMORY_D
     for (let page = 1; page <= 20; page++) {
       const j = await getJson(`/repos/${repo}/actions/artifacts?name=${encodeURIComponent(name)}&per_page=100&page=${page}`);
       const items = Array.isArray(j?.artifacts) ? j.artifacts : [];
-      listed.push(...items);
+      pushAll(listed, items);
       if (items.length < 100) break;
     }
   }

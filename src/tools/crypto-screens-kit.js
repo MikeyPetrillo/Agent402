@@ -32,6 +32,7 @@
 // Every tool carries the credit CoinGecko's terms require, in its description
 // and as the `credit` field of every answer (src/data-attribution.js).
 
+import { maxOf, minOf } from "../spread-safe.js";
 import { cgGet, knownIdGate, ID_LIST_TTL_MS } from "./crypto-markets-kit.js";
 import { cgScopeAll, cgReserveUnconfirmed } from "./coingecko-rate.js";
 import { attribute, creditAnswers, COINGECKO_CREDIT } from "../data-attribution.js";
@@ -78,7 +79,7 @@ export const SCREEN_TTL = Object.freeze({
 /** The oldest a market reading from these tools can be: the longest window of
  *  a document that carries prices, rates or volumes. The chain list is
  *  reference data (names and ids) and is left out. */
-export const SCREENS_MAX_TTL_MS = Math.max(...Object.entries(SCREEN_TTL).filter(([k]) => k !== "chainPlatforms").map(([, ms]) => ms));
+export const SCREENS_MAX_TTL_MS = maxOf(Object.entries(SCREEN_TTL).filter(([k]) => k !== "chainPlatforms").map(([, ms]) => ms));
 
 /** Documents one uncached call reads, per tool: [window key, how many]. The
  *  daily cost of one caller polling without pause is the sum over a tool's
@@ -424,7 +425,7 @@ async function readPerpPages(minOi, mayPage = null) {
   const lows = reads.map((r) => r.data.lowestOi).filter((v) => v != null);
   const scan = {
     pagesRead: reads.length, pageCap: FUNDING_PAGE_CAP, stoppedBy, complete,
-    ...(complete ? {} : { openInterestReachedUsd: lows.length ? edgeOf(Math.min(...lows)) : null }),
+    ...(complete ? {} : { openInterestReachedUsd: lows.length ? edgeOf(minOf(lows)) : null }),
   };
   // A ticker that moved across a page edge between two reads is counted once.
   const seen = new Set(), rows = [];
@@ -443,8 +444,8 @@ function fundingStats(rows) {
     oiTotal,
     weighted,
     median: median(f),
-    min: Math.min(...f),
-    max: Math.max(...f),
+    min: minOf(f),
+    max: maxOf(f),
     stdev: stdev(f),
     positiveShare: (f.filter((x) => x > 0).length / f.length) * 100,
   };
@@ -560,7 +561,7 @@ async function fundingScreenerAnswer(i) {
     const desc = [...rows].sort((x, y) => y.funding - x.funding);
     const per = Math.min(limit, rows.length);
     const oiShares = rows.map((r) => r.oi);
-    const topShare = share(Math.max(...oiShares), s.oiTotal);
+    const topShare = share(maxOf(oiShares), s.oiTotal);
     const dispersion = s.max - s.min;
     const flags = [];
     // Thresholds: a spread between venues above 0.05% per interval; at least a
@@ -578,7 +579,7 @@ async function fundingScreenerAnswer(i) {
         annualizedOiWeightedPct: annual(s.weighted), annualizedMedianPct: annual(s.median),
         annualizationAssumes: "8-hour funding intervals (3 a day); venues with other intervals differ",
       },
-      basis: b.length ? { oiWeightedPct: round(weightedMean(basisRows, (r) => r.basis, (r) => r.oi), 4), medianPct: round(basisMid, 4), rangePct: round(Math.max(...b) - Math.min(...b), 4) } : null,
+      basis: b.length ? { oiWeightedPct: round(weightedMean(basisRows, (r) => r.basis, (r) => r.oi), 4), medianPct: round(basisMid, 4), rangePct: round(maxOf(b) - minOf(b), 4) } : null,
       openInterest: { tier: tierOf(OPEN_INTEREST_TIERS, s.oiTotal), topVenueSharePct: round(topShare, 2), hhi: Math.round(hhi(oiShares)) },
       highest: desc.slice(0, per).map(slim),
       lowest: [...desc].reverse().slice(0, per).map(slim),
@@ -605,7 +606,7 @@ const reduceStables = {
       const series = (Array.isArray(c?.sparkline_in_7d?.price) ? c.sparkline_in_7d.price : []).filter((p) => typeof p === "number" && Number.isFinite(p) && p > 0);
       const has = series.length >= 24;
       return [c?.id ?? null, typeof c?.symbol === "string" ? c.symbol.toUpperCase() : null, c?.name ?? null, num(c?.current_price), num(c?.market_cap), num(c?.high_24h), num(c?.low_24h),
-        has ? Math.min(...series) : null, has ? Math.max(...series) : null, has ? median(series) : null];
+        has ? minOf(series) : null, has ? maxOf(series) : null, has ? median(series) : null];
     }).filter((r) => r[0] && r[3] != null && r[3] > 0 && r[4] != null && r[4] > 0);
   },
 };
@@ -806,7 +807,7 @@ const exchangeSpread = {
       coin, name: doc.name ?? null, quote, tickersRead: Math.min(doc.tickers.length, SPREAD_PAGE), venuesCompared: rows.length,
       ...partialFields(shaped.length, venues.length),
       volumeWeightedVsMedianBps: vwap == null ? null : round(devBps(vwap), 2),
-      spread: { highLowBps: round(Math.max(...devs) - Math.min(...devs), 2), interquartileBps: round(iqr, 2), stdevBps: round(stdev(devs), 2), medianBidAskPct: round(midQuote, 4) },
+      spread: { highLowBps: round(maxOf(devs) - minOf(devs), 2), interquartileBps: round(iqr, 2), stdevBps: round(stdev(devs), 2), medianBidAskPct: round(midQuote, 4) },
       highest: pick(byDev[0]), lowest: pick(byDev[byDev.length - 1]),
       venues,
       excluded: { stale, anomalous },
@@ -1239,16 +1240,16 @@ const dexPoolHealth = {
       const counts = [...perWallet.values()];
       const withWallet = sum(counts);
       const times = trades.map((t) => t.at).filter(Number.isFinite);
-      const largest = Math.max(...sizes);
+      const largest = maxOf(sizes);
       const mid = median(sizes);
       recent = {
         count: trades.length,
-        windowMinutes: times.length >= 2 ? Math.round((Math.max(...times) - Math.min(...times)) / 60_000) : null,
+        windowMinutes: times.length >= 2 ? Math.round((maxOf(times) - minOf(times)) / 60_000) : null,
         p90ToMedian: mid > 0 ? round(quantile(sizes, 0.9) / mid, 2) : null, largestToMedian: mid > 0 ? round(largest / mid, 2) : null,
         largestShareOfLiquidityPct: round(share(largest, liq), 4),
         buyVolumeSharePct: round(share(sum(trades.filter((t) => t.kind === "buy").map((t) => t.usd)), volRecent), 2),
         uniqueWallets: perWallet.size,
-        topWalletTradeSharePct: withWallet ? round(share(Math.max(...counts), withWallet), 2) : null,
+        topWalletTradeSharePct: withWallet ? round(share(maxOf(counts), withWallet), 2) : null,
         repeatWalletTradeSharePct: withWallet ? round(share(sum(counts.filter((c) => c >= 3)), withWallet), 2) : null,
         anomalous: trades.filter((t) => t.anomalous).length,
       };

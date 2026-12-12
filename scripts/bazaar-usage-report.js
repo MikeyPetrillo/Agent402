@@ -6,6 +6,7 @@
 // neutral issue text). No figure from the listing is printed.
 //
 // Read-only, keyless, spends nothing.
+import { pushAll } from "./lib/spread-safe.js";
 import { pathToFileURL } from "node:url";
 
 const HOST = process.env.HOST || "agent402.tools";
@@ -21,7 +22,7 @@ export async function listings({ fetchImpl = fetch, host = HOST } = {}) {
     const d = await r.json();
     const items = d.items || d.resources || [];
     if (!items.length) break;
-    out.push(...items.filter((i) => {
+    pushAll(out, items.filter((i) => {
       try { return new URL(String(i.resource || "")).hostname === host; } catch { return false; }
     }));
     if (items.length < 1000) break;

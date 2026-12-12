@@ -42,6 +42,7 @@
 // the run exits 4 (the workflow records a warning and pages nothing). Our own
 // failures (the pricing read, a refusal, a write that does not hold, the run
 // budget) still exit 1, and outrank it.
+import { pushAll } from "./lib/spread-safe.js";
 import { realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { mcpListingRoutes, MCP_ENDPOINT_PATH } from "./lib/mcp-listings.js";
@@ -211,7 +212,7 @@ async function main() {
       console.error("The index did not answer the listing read; nothing was written. Recorded as its outage, not a failure of ours.");
       process.exit(4);
     }
-    listings.push(...page);
+    pushAll(listings, page);
     if (page.length < 200) break;
   }
   const { updates, unknown } = planUpdates(listings, prices, domain, quotedPaths(pricing));

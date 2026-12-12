@@ -10,6 +10,7 @@
 // this large is normally stored as a header and parts (src/index-parts.js,
 // scripts/test-index-parts-pg.js), so the part size is raised past them.
 import "./lib/own-stats.js"; // a stats store of this suite's own (see the file)
+import { maxOf } from "./lib/spread-safe.js";
 import { mkdtempSync, writeFileSync, rmSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -236,7 +237,7 @@ try {
     const sizes = (await sdb.stateQuery(`SELECT pg_column_size(body) AS sz, octet_length(body::text) AS len FROM ${process.env.STATE_DB_SCHEMA}.records WHERE collection = $1 AND id LIKE 'https://seller-many-%'`, [COLLECTION])).rows;
     const totalText = sizes.reduce((n, r) => n + Number(r.len), 0);
     ok(sizes.length === many.length && sizes.every((r) => Number(r.sz) < 262_144 && Number(r.len) < 262_144) && totalText > 3 * 1_048_576,
-      `the rows are each under the chunked threshold stored and as text, ${(totalText / 1_048_576).toFixed(1)} MB of text in all (stored ${Math.max(...sizes.map((r) => Number(r.sz)))} bytes at most)`);
+      `the rows are each under the chunked threshold stored and as text, ${(totalText / 1_048_576).toFixed(1)} MB of text in all (stored ${maxOf(sizes.map((r) => Number(r.sz)))} bytes at most)`);
     const s0 = m1.__testPullBatchStats();
     const reads0 = m1.__testPullBodyReads();
     const folded = await m1.pullIndexChanges();

@@ -39,6 +39,7 @@
     "pow-solver.js",
     "listing-text.js",
     "listing-screen.js",
+    "spread-safe.js",
     "hidden-chars.js",
     "seller-text.js",
     "tool-fingerprint.js",

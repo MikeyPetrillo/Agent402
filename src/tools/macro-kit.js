@@ -20,6 +20,7 @@
 // Covers the cluster of macro/financial routes that show up across the x402
 // ecosystem (yield curves, FX time series, GDP/inflation indicators, CPI YoY,
 // fed funds, recession signals). Pure HTTP wrappers, deterministic.
+import { minOf } from "../spread-safe.js";
 import { noteSourceRead } from "../read-time.js";
 import { safeFetch, retryTransient } from "./fetch-guard.js";
 import { markEndsAtCeiling, ceilingLeftMs } from "../run-ceiling.js";
@@ -1077,7 +1078,7 @@ export function sahmFromMonthly(rows) {
   const cur = ma3(last);
   const prior = monthRange(addMonthsIso(last, -12), addMonthsIso(last, -1)).map(ma3).filter((v) => v !== null);
   if (cur === null || prior.length < 10) return null;
-  return { date: last, value: Math.round((cur - Math.min(...prior)) * 100) / 100, missing };
+  return { date: last, value: Math.round((cur - minOf(prior)) * 100) / 100, missing };
 }
 
 /** The last `days` calendar days through the latest business day of

@@ -8,6 +8,7 @@
 // instant and public RPCs see at most one scan a minute; a flaky chain shows
 // "unavailable" for that rail instead of breaking the page. Balances and
 // transfers are public on-chain data — this page just saves the tab-cycling.
+import { minOf, pushAll } from "./spread-safe.js";
 import { dataRoot } from "./data-root.js";
 import { tempoSelfRecipient, tempoDiscoveryInfo } from "./mpp-tempo.js";
 import { tempoTokenLabel } from "./tempo-currencies.js";
@@ -616,7 +617,7 @@ export async function recentInbound(c, wallet, latest, { prior = null, chainKey 
         // are the answer, as in a full scan, and cost no more than one.
         if (fresh.length >= RECENT_ROWS) break;
         freshLo = Math.max(resumeFrom, to - chunk + 1);
-        fresh.push(...await readChunk(freshLo, to));
+        pushAll(fresh, await readChunk(freshLo, to));
       }
       if (freshLo > resumeFrom) { rows = fresh; coveredLo = freshLo; }
       else {
@@ -633,7 +634,7 @@ export async function recentInbound(c, wallet, latest, { prior = null, chainKey 
     if (rows) {
       for (let to = coveredLo - 1; rows.length < RECENT_ROWS && to >= lowest && Date.now() < deadline; to -= chunk) {
         const from = Math.max(lowest, to - chunk + 1);
-        try { rows.push(...await readChunk(from, to)); coveredLo = from; }
+        try { pushAll(rows, await readChunk(from, to)); coveredLo = from; }
         catch (e) { missed++; noteFailure(e); break; }
       }
     }
@@ -650,7 +651,7 @@ export async function recentInbound(c, wallet, latest, { prior = null, chainKey 
       attempted++;
       const from = Math.max(0, plan.floor, to - chunk + 1);
       try {
-        rows.push(...await readChunk(from, to));
+        pushAll(rows, await readChunk(from, to));
         if (contiguous) coveredLo = from;
       } catch (e) {
         missed++;
@@ -2723,7 +2724,7 @@ export function revenuePage(baseUrl, snap) {
   // cycle; the oldest chain's read time is when every figure was current.
   // snap.asOf is only the rail scan behind the Status column.
   const synced = Object.values(at.perChain || {}).map((c) => Number(c?.oldestSyncedAt ?? c?.syncedAt)).filter((n) => n > 0);
-  const ledgerAsOf = synced.length ? new Date(Math.min(...synced) * 1000).toISOString() : null;
+  const ledgerAsOf = synced.length ? new Date(minOf(synced) * 1000).toISOString() : null;
   const railsSorted = [...snap.rails].sort((a, b) => (Number(perChainOf(b)?.inboundCount) || 0) - (Number(perChainOf(a)?.inboundCount) || 0));
   // Lightning over x402 (the lnbtc accept): a rail beside the chains, labeled
   // from the sale records, since there is no chain to read. Ranked among the

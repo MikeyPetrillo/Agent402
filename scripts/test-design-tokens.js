@@ -36,6 +36,7 @@
 // Run: node scripts/test-design-tokens.js            (repo tree)
 //      node scripts/test-design-tokens.js --self-test (proves it can fail)
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { pushAll } from "./lib/spread-safe.js";
 import { readFileSync, readdirSync } from "node:fs";
 import { stripTags } from "./lib/html-text.js";
 import { srcFiles } from "./lib/src-files.js";
@@ -157,7 +158,7 @@ export function scan(rel, src) {
       }
     }
   });
-  if (!EXEMPT_FILES[rel] && !LITERAL_FILES[rel] && rel !== TOKEN_FILE) problems.push(...scanHeadings(rel, stripComments(src)));
+  if (!EXEMPT_FILES[rel] && !LITERAL_FILES[rel] && rel !== TOKEN_FILE) pushAll(problems, scanHeadings(rel, stripComments(src)));
   return problems;
 }
 
@@ -186,7 +187,7 @@ export function scanHeadings(rel, src) {
   }
   // A display face anywhere else (an inline style on a non-heading element).
   for (const m of src.matchAll(/<(?!h[1-6]\b)([a-z0-9]+)\b[^>]*?\sstyle="[^"]*var\(--font-display\)/g)) out.push(`${rel}:${lineOf(m.index)}: the display serif is for h1 only (found on <${m[1]}>)`);
-  out.push(...scanSerifSizes(rel, src));
+  pushAll(out, scanSerifSizes(rel, src));
   return out;
 }
 
@@ -287,7 +288,7 @@ function checkControlsAndFocus() {
     ok(squareCards("x", `.mlr-row{display:grid;border:1px solid var(--hairline);background:var(--card)}`).length === 1 && squareCards("x", `<div style="border:1px solid var(--hairline);\${dark ? "background:var(--panel);" : "background:var(--card);"}padding:14px">`).length === 1 && squareCards("x", `<div style="margin:0;border:1px solid var(--hairline);background:var(--paper)">`).length === 1 && squareCards("x", `.f{border:1.5px solid var(--hairline);background:var(--card)}`).length === 1, "the square-card check reads a bordered grid row, a style holding a template expression, a --paper card and a 1.5px rule");
     ok(squareCards("x", `.c{background:var(--card);border:1px solid var(--hairline)}`).length === 1 && squareCards("x", `.c{background:var(--card);border:1px solid var(--hairline);border-radius:var(--radius)}`).length === 0 && squareCards("x", `<td style="background:var(--card);border:1px solid var(--hairline)">`).length === 0, "the square-card check catches a card with no radius, passes one with it, and leaves a table cell alone");
     const found = [];
-    for (const f of srcFiles()) if (f.endsWith(".js") && !EXEMPT_FILES[`src/${f}`] && !LITERAL_FILES[`src/${f}`]) found.push(...squareCards(`src/${f}`, readFileSync(new URL(`src/${f}`, ROOT), "utf8")));
+    for (const f of srcFiles()) if (f.endsWith(".js") && !EXEMPT_FILES[`src/${f}`] && !LITERAL_FILES[`src/${f}`]) pushAll(found, squareCards(`src/${f}`, readFileSync(new URL(`src/${f}`, ROOT), "utf8")));
     ok(found.length === 0, `every card surface has the 4px radius (${found.slice(0, 6).join("; ") || "all do"})`);
   }
   // Buttons: no page styles its own button in bold or uppercase mono (DESIGN.md
@@ -302,7 +303,7 @@ function checkControlsAndFocus() {
     };
     ok(ownButtons("x", `.pg-btn{font-family:var(--font-mono);font-weight:700}`).length === 1 && ownButtons("x", `<button style="font-family:var(--font-mono);font-weight:700">FIND</button>`).length === 1 && ownButtons("x", `.pg-note{font-family:var(--font-mono);font-weight:700}`).length === 0, "the own-button check catches a bold mono button rule and inline button, and leaves other rules alone");
     const found = [];
-    for (const f of srcFiles()) if (f.endsWith(".js") && !EXEMPT_FILES[`src/${f}`] && !LITERAL_FILES[`src/${f}`]) found.push(...ownButtons(`src/${f}`, readFileSync(new URL(`src/${f}`, ROOT), "utf8")));
+    for (const f of srcFiles()) if (f.endsWith(".js") && !EXEMPT_FILES[`src/${f}`] && !LITERAL_FILES[`src/${f}`]) pushAll(found, ownButtons(`src/${f}`, readFileSync(new URL(`src/${f}`, ROOT), "utf8")));
     ok(found.length === 0, `no page styles its own bold or uppercase mono button (${found.slice(0, 6).join("; ") || "none"})`);
   }
   // Spacing: the --sp-* steps in the token file are DESIGN.md's spacing tokens,
@@ -437,9 +438,9 @@ if (process.argv.includes("--self-test")) {
   ok(controlRuleProblems("src/x.js", `.x select{border:1px solid var(--control)} .x-card{border:1px solid var(--hairline)}`).length === 0, "a field on --control and a card on the hairline pass");
 } else {
   const problems = [];
-  for (const rel of pageModules()) problems.push(...scan(rel, readFileSync(new URL(rel, ROOT), "utf8")));
-  for (const rel of pageModules()) problems.push(...controlRuleProblems(rel, readFileSync(new URL(rel, ROOT), "utf8")));
-  for (const rel of pageModules()) problems.push(...pseudoLabelProblems(rel, readFileSync(new URL(rel, ROOT), "utf8")));
+  for (const rel of pageModules()) pushAll(problems, scan(rel, readFileSync(new URL(rel, ROOT), "utf8")));
+  for (const rel of pageModules()) pushAll(problems, controlRuleProblems(rel, readFileSync(new URL(rel, ROOT), "utf8")));
+  for (const rel of pageModules()) pushAll(problems, pseudoLabelProblems(rel, readFileSync(new URL(rel, ROOT), "utf8")));
   checkControlsAndFocus();
   ok(SCALE_PX.size >= 8, `the token file defines a type scale (${SCALE_PX.size} steps)`);
   ok(PALETTE.size >= 20, `the token file defines a palette (${PALETTE.size} values)`);

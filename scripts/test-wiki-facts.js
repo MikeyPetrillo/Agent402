@@ -9,6 +9,7 @@
 //   FREE_MODE=true PORT=3000 node src/server.js
 //   TARGET_URL=http://127.0.0.1:3000 node scripts/test-wiki-facts.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { maxOf, minOf } from "./lib/spread-safe.js";
 import { readFileSync, readdirSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -152,8 +153,8 @@ for (const [f, text] of wiki) {
       if (slugs.length >= 2 && range) {
         rowsSeen++;
         const ps = slugs.map((s) => priceBySlug.get(s));
-        ok(same(range[1], Math.min(...ps)) && same(range[2], Math.max(...ps)),
-          `${f}: row ${slugs.slice(0, 3).join(", ")}${slugs.length > 3 ? ", ..." : ""} says $${range[1]} to $${range[2]}, the catalog spans $${Math.min(...ps)} to $${Math.max(...ps)}`);
+        ok(same(range[1], minOf(ps)) && same(range[2], maxOf(ps)),
+          `${f}: row ${slugs.slice(0, 3).join(", ")}${slugs.length > 3 ? ", ..." : ""} says $${range[1]} to $${range[2]}, the catalog spans $${minOf(ps)} to $${maxOf(ps)}`);
       }
     }
     // 5. the router's order, wherever a page spells it out

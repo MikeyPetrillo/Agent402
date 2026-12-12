@@ -25,6 +25,7 @@
 //     bound for a translation at the cap, plus every speech link at the cap)
 //     stays within MARGIN of the summed price.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { maxOf } from "./lib/spread-safe.js";
 import { DUB_TOOLS, DUB_TIERS, DUB_MAX_CHARS, TRANSLATE_SLUG, dubPriceUsd, normalizeLanguage, parseTranslation, __setStepsForTest } from "../src/tools/dub-kit.js";
 import { TTS_TOOLS, TTS_TIERS, FORMAT_CONTENT_TYPES } from "../src/tools/tts-kit.js";
 import { LLM_GATEWAY_TOOLS, TIERS, MARGIN, validateRequest, worstCaseUpstreamCost } from "../src/tools/llm-gateway-kit.js";
@@ -226,7 +227,7 @@ const header = (r) => JSON.parse(Buffer.from(r.headers["X-Dub-Translation"], "ba
       const t = TTS_TIERS[DUB_TIERS[tier]];
       const rows = t.chain.map((m) => upstreamCosts().speech?.[m]);
       ok(rows.every((r) => Number.isFinite(r) && r > 0), `${tier}: a private per-char row exists for every speech link`);
-      const speechWorst = Math.max(...rows) * DUB_MAX_CHARS;
+      const speechWorst = maxOf(rows) * DUB_MAX_CHARS;
       ok(translateWorst + speechWorst <= dubPriceUsd(tier) * MARGIN + 1e-12, `${tier}: translation plus ${DUB_MAX_CHARS} chars on the dearest speech link stays within ${MARGIN * 100}% of the summed price`);
     }
   } else if (process.env.CI && process.env.UPSTREAM_COSTS_OPTIONAL !== "1") {

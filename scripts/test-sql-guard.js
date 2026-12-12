@@ -4,6 +4,7 @@
 // false positive trains agents to ignore it, and a false negative is the
 // production table it was supposed to save. Both directions are pinned here.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { maxOf } from "./lib/spread-safe.js";
 import { generateKeyPairSync } from "node:crypto";
 import {
   scrubSql, RISK_CATALOGUE, issueCertificate, verifyCertificate,
@@ -351,7 +352,7 @@ for (const tool of SQL_GUARD_TOOLS) {
   const hostile = Promise.all(Array.from({ length: 90 }, (_, i) => as(`203.0.113.${i % 30}`, slowest[i % 5])));
   const waits = [];
   for (let i = 0; i < 5; i++) { const t = performance.now(); if (await as("198.51.100.7", i % 2 ? ten : "UPDATE t SET a = 1 WHERE id = 1") !== "pass") waits.push(Infinity); waits.push(performance.now() - t); }
-  ok(Math.max(...waits) < 1000, `another caller is answered in under a second while thirty send hostile text (${waits.map(Math.round).join(", ")} ms)`);
+  ok(maxOf(waits) < 1000, `another caller is answered in under a second while thirty send hostile text (${waits.map(Math.round).join(", ")} ms)`);
   await hostile;
   clearInterval(tick);
   ok(longest < 500, `this process was never held (${Math.round(longest)} ms)`);

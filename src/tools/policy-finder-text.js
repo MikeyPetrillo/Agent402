@@ -7,6 +7,7 @@
 // runs, a sentence is capped (MAX_SENTENCE_CHARS), and every pattern below is
 // a plain alternation or a bounded repeat with no nested quantifier, so a
 // hostile page costs time linear in its capped length.
+import { maxOf, minOf } from "../spread-safe.js";
 
 export const MAX_TEXT_CHARS = 200_000;
 export const MAX_SENTENCE_CHARS = 600;
@@ -421,7 +422,7 @@ export function tableRows(sentences, i) {
   }
   if (rows.length < 2) return null;
   const nums = rows.map((r) => Number(r.amount.slice(1)));
-  const lo = Math.min(...nums), hi = Math.max(...nums);
+  const lo = minOf(nums), hi = maxOf(nums);
   return { amount: lo === hi ? `$${cents(String(lo))}` : `$${cents(String(lo))}-$${cents(String(hi))}`, rows };
 }
 

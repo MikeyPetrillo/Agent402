@@ -13,6 +13,7 @@
 // (a markdown link is written as a hyperlink and an image as its alt text plus
 // a hyperlink, never fetched), and the worker refuses every egress API before
 // a library loads. scripts/test-office-create.js reads each file back.
+import { maxOf, pushAll } from "../spread-safe.js";
 
 export function bad(message, statusCode = 400) {
   return Object.assign(new Error(message), { statusCode });
@@ -251,7 +252,7 @@ function autoWidth(data, ci, fmt = null, headerRow = false) {
   for (const [ri, r] of data.entries()) {
     const v = r[ci];
     if (v === null || v === undefined) continue;
-    const len = typeof v === "string" ? Math.max(...v.split("\n").map((l) => l.length)) : typeof v === "number" && !(headerRow && ri === 0) ? formattedLength(v, fmt) : String(v).length;
+    const len = typeof v === "string" ? maxOf(v.split("\n").map((l) => l.length)) : typeof v === "number" && !(headerRow && ri === 0) ? formattedLength(v, fmt) : String(v).length;
     if (len + 2 > w) w = len + 2;
     if (w >= 60) return 60;
   }
@@ -341,15 +342,15 @@ export async function buildDocx(spec) {
     if (depth > L.inlineNesting) throw bad(`"markdown" nests inline formatting more than ${L.inlineNesting} levels deep (cap inlineNesting)`);
     for (const t of toks) {
       switch (t.type) {
-        case "strong": out.push(...runsOf(t.tokens, { ...fmt, bold: true }, depth + 1)); break;
-        case "em": out.push(...runsOf(t.tokens, { ...fmt, italics: true }, depth + 1)); break;
-        case "del": out.push(...runsOf(t.tokens, { ...fmt, strike: true }, depth + 1)); break;
+        case "strong": pushAll(out, runsOf(t.tokens, { ...fmt, bold: true }, depth + 1)); break;
+        case "em": pushAll(out, runsOf(t.tokens, { ...fmt, italics: true }, depth + 1)); break;
+        case "del": pushAll(out, runsOf(t.tokens, { ...fmt, strike: true }, depth + 1)); break;
         case "codespan": out.push(new D.TextRun({ text: unescape(t.text), ...fmt, font: MONO, shading: { type: D.ShadingType.CLEAR, color: "auto", fill: "F2F2F2" } })); break;
         case "br": out.push(new D.TextRun({ break: 1 })); break;
         case "link": {
           const children = runsOf(t.tokens, { ...fmt, style: "Hyperlink" }, depth + 1);
           if (LINK_OK.test(t.href)) out.push(new D.ExternalHyperlink({ link: t.href, children: children.length ? children : [new D.TextRun({ text: t.href, style: "Hyperlink" })] }));
-          else out.push(...runsOf(t.tokens, fmt, depth + 1));
+          else pushAll(out, runsOf(t.tokens, fmt, depth + 1));
           break;
         }
         case "image": {
@@ -360,11 +361,11 @@ export async function buildDocx(spec) {
           break;
         }
         case "text":
-          if (t.tokens && t.tokens.length) out.push(...runsOf(t.tokens, fmt, depth + 1));
-          else out.push(...textRuns(unescape(t.text), fmt));
+          if (t.tokens && t.tokens.length) pushAll(out, runsOf(t.tokens, fmt, depth + 1));
+          else pushAll(out, textRuns(unescape(t.text), fmt));
           break;
         case "escape": out.push(new D.TextRun({ text: unescape(t.text), ...fmt })); break;
-        default: out.push(...textRuns(t.raw ?? t.text ?? "", fmt)); // html and anything else: literal text
+        default: pushAll(out, textRuns(t.raw ?? t.text ?? "", fmt)); // html and anything else: literal text
       }
     }
     return out;
@@ -428,7 +429,7 @@ export async function buildDocx(spec) {
           }
           const runs = [];
           if (item.task) runs.push(new D.TextRun({ text: item.checked ? "\u2611 " : "\u2610 " }));
-          inline.forEach((c, i) => { countLinks(c.tokens); if (i > 0) runs.push(new D.TextRun({ break: 1 })); runs.push(...(c.tokens ? runsOf(c.tokens) : textRuns(unescape(c.text), {}))); });
+          inline.forEach((c, i) => { countLinks(c.tokens); if (i > 0) runs.push(new D.TextRun({ break: 1 })); pushAll(runs, (c.tokens ? runsOf(c.tokens) : textRuns(unescape(c.text), {}))); });
           push(new D.Paragraph({
             children: runs,
             ...(t.ordered ? { numbering: { reference: "ordered", level, instance } } : { bullet: { level } }),

@@ -14,6 +14,7 @@
 // default seed list in src/x402-index.js (one seeded origin per line, with its
 // comment), and the paid canary's target origin.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { pushAll } from "./lib/spread-safe.js";
 import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -29,7 +30,12 @@ const h = (s) => createHash("sha256").update(s).digest("hex").slice(0, 20);
 // The first is the outside pull request reviewer retired on 2026-12-07 (its
 // login, comment markers and flag are now OUTSIDE_REVIEW_* settings).
 export const RETIRED_NAME_HASHES = ["18c293d7235eede43984"];
-const HOSTS = new Set(data.hosts), NAMES = new Set([...data.names, ...RETIRED_NAME_HASHES]);
+// Another party's mark that we once used to name something of our own (a
+// reviewer, a flag, a module). A thing of ours carries a name of ours; the
+// first is the security product name a pre-merge reviewer was given and
+// renamed from on 2026-12-07. Kept as hashes for the same reason.
+export const OUTSIDE_MARK_HASHES = ["8e8988ef42abd57a138e"];
+const HOSTS = new Set(data.hosts), NAMES = new Set([...data.names, ...RETIRED_NAME_HASHES, ...OUTSIDE_MARK_HASHES]);
 const HOST_RE = /[a-z0-9-]+(?:\.[a-z0-9-]+)+/gi;
 const WORD_RE = /[a-z0-9][a-z0-9-]{2,}/gi;
 
@@ -81,6 +87,14 @@ const ok = (c, m) => { c ? pass++ : fail++; console.log(`${c ? "ok" : "FAIL"} - 
     ok(findHits("scripts/x.sh", line).length === 1, `a retired name is caught: ${JSON.stringify(line.replace(new RegExp(retired, "gi"), "<retired>"))}`);
   }
   ok(findHits("scripts/x.sh", "scripts/merge-on-green.sh 1 --outside-review # OUTSIDE_REVIEW_BOT").length === 0, "control: the neutral outside-review flag and settings pass");
+  // An outside mark is caught as a name of ours would be: a bare word, a
+  // possessive and a hyphenated agent file name. Rebuilt from its letters.
+  const mark = String.fromCharCode(116, 114, 105, 112, 119, 105, 114, 101);
+  ok(OUTSIDE_MARK_HASHES.every((x) => NAMES.has(x)) && NAMES.has(h(mark)), "the outside marks are on the scanned list");
+  for (const line of [`Run the ${mark[0].toUpperCase()}${mark.slice(1)} review before merge`, `.claude/agents/${mark}-reviewer.md`, `${mark.toUpperCase()}_ROUNDS=2`]) {
+    ok(findHits(".claude/skills/x.md", line).length === 1, `an outside mark used as our name is caught: ${JSON.stringify(line.replace(new RegExp(mark, "gi"), "<mark>"))}`);
+  }
+  ok(findHits(".claude/skills/x.md", "Run the snare review before merge (.claude/agents/snare-reviewer.md)").length === 0, "control: our own reviewer name passes");
   ok(data.hosts.length > 100 && data.names.length > 10, `the hash list is populated (${data.hosts.length} hosts, ${data.names.length} names)`);
 }
 
@@ -91,7 +105,7 @@ for (const f of files) {
   let text;
   try { text = readFileSync(new URL(f, ROOT), "utf8"); } catch { continue; }
   if (text.includes("\u0000")) continue;
-  hits.push(...findHits(f, text));
+  pushAll(hits, findHits(f, text));
 }
 ok(hits.length === 0, `no tracked file names a third-party seller or counterparty (${files.length} files scanned)${hits.length ? ":\n    " + hits.join("\n    ") : ""}`);
 // --- counterparties named in settlement code, never in published prose -----
@@ -121,7 +135,7 @@ export function publicProseHits(file, text, names = PUBLIC_NAMES) {
   for (const f of files.filter(PUBLIC_PROSE)) {
     let text;
     try { text = readFileSync(new URL(f, ROOT), "utf8"); } catch { continue; }
-    proseHits.push(...publicProseHits(f, text));
+    pushAll(proseHits, publicProseHits(f, text));
   }
   ok(proseHits.length === 0, `no published prose names a settlement counterparty${proseHits.length ? ":\n    " + proseHits.join("\n    ") : ""}`);
 }

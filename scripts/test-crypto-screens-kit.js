@@ -1,4 +1,5 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { maxOf } from "./lib/spread-safe.js";
 // scripts/test-crypto-screens-kit.js
 // Offline tests for src/tools/crypto-screens-kit.js. No network and no key:
 // globalThis.fetch is a stub that answers each upstream path from a small
@@ -98,7 +99,7 @@ ok(ADVICE.test("a strong buy") && ADVICE.test("an arbitrage opportunity") && !AD
 ok(KEY_ONLY_SCREEN_SLUGS.length === 2 && KEY_ONLY_SCREEN_SLUGS.every((s) => METERED_SLUGS.has(s)), "the two key-only pool tools are in METERED_SLUGS (CI holds no key)");
 ok(SLUGS.filter((s) => !KEY_ONLY_SCREEN_SLUGS.includes(s)).every((s) => !METERED_SLUGS.has(s)), "the keyless tools are not in METERED_SLUGS");
 const MINUTE = 60_000;
-ok(SCREENS_MAX_TTL_MS === 30 * MINUTE && SCREENS_MAX_TTL_MS === Math.max(...Object.entries(SCREEN_TTL).filter(([k]) => k !== "chainPlatforms").map(([, ms]) => ms)), "the oldest market reading the kit reports is its longest market-data window (the chain list, reference data, is kept longer)");
+ok(SCREENS_MAX_TTL_MS === 30 * MINUTE && SCREENS_MAX_TTL_MS === maxOf(Object.entries(SCREEN_TTL).filter(([k]) => k !== "chainPlatforms").map(([, ms]) => ms)), "the oldest market reading the kit reports is its longest market-data window (the chain list, reference data, is kept longer)");
 // Each tool's documents are kept for as long as the data behind them moves, and
 // the windows together fit the key's daily budget: one caller per tool polling
 // without pause spends (documents read) x (1440 / window minutes) reads a day.

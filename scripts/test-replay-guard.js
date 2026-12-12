@@ -16,6 +16,7 @@
 // behavior has its own suite (scripts/test-replay-guard-redis.js); the
 // Redis code path here runs against an in-memory client (section A4).
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { pushAll } from "./lib/spread-safe.js";
 import express from "express";
 import { randomBytes } from "node:crypto";
 import { serverSource } from "./lib/server-source.js";
@@ -1380,7 +1381,7 @@ const { replayGuardStoreStatus } = await import("../src/replay-guard.js");
     const gets = [];
     const realGet = mem.get.bind(mem), realMGet = typeof mem.mGet === "function" ? mem.mGet.bind(mem) : null;
     mem.get = async (k) => { gets.push(k); return realGet(k); };
-    if (realMGet) mem.mGet = async (ks) => { gets.push(...ks); return realMGet(ks); };
+    if (realMGet) mem.mGet = async (ks) => { pushAll(gets, ks); return realMGet(ks); };
     ok(await g.held(k3) === null && await g.begin(k3) === "ok", "dated, from the read date: an untagged mark at the earlier name holds nothing");
     await g.release(k3);
     ok(await g.held(k4) === null && await g.begin(k4) === "ok", "dated, from the read date: nor does an untagged claim there");

@@ -27,6 +27,7 @@
 // served (rail, wire, served counter, settlement event, once per transfer).
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import "./lib/file-mode.js";
+import { maxOf } from "./lib/spread-safe.js";
 import { startSettleDeadlineHarness, BASE, CELO, CELO_ROW } from "./lib/settle-deadlines-harness.js";
 
 let pass = 0, failed = 0;
@@ -255,7 +256,7 @@ if (mod) {
       settles.push(client.settle(p, reqs(CELO)).catch(() => null));
     }
     await Promise.all(settles);
-    const most = Math.max(0, ...perSettle.values());
+    const most = Math.max(0, maxOf(perSettle.values()));
     ok(maxInFlight <= 4 && maxInFlight > 0, `log reads at once on one network stay at the cap (${maxInFlight} of ${N} settles)`);
     ok(heads <= 16, `one head read per check interval for every settle on the network (${heads} reads for ${N} settles over 500 ms)`);
     ok(headsSeen.size === 1 && headsSeen.has("number"), "each log read is handed the shared head");

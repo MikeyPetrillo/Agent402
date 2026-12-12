@@ -1,3 +1,4 @@
+import { pushAll } from "./spread-safe.js";
 import { isRepeatUseSlug, baseSolanaFirst } from "./repeat-use-tools.js";
 import { MAX_ACCEPTS_PER_402, CAP_DROP_FIRST, capAccepts } from "./accepts-cap.js";
 export { MAX_ACCEPTS_PER_402, CAP_DROP_FIRST, capAccepts };
@@ -2679,7 +2680,7 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
       const dropUnadvertised = (list) => {
         const dropped = list.filter((c) => !advertisedExact.has(c));
         if (dropped.length) {
-          if (failedReads.length) droppedOnFailedRead.push(...dropped);
+          if (failedReads.length) pushAll(droppedOnFailedRead, dropped);
           for (const c of dropped) railDropWords.set(c, dropWord);
           console.warn(
             `WARNING: dropping ${dropped.join(", ")} from the offered networks (${dropWord}) - no reachable ` +

@@ -3,6 +3,7 @@
 // points at a temp file, and the x402 identity is a hand-built EIP-3009
 // X-PAYMENT header (the same shape payerFromRequest verifies in prod).
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { pushAll } from "./lib/spread-safe.js";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -81,7 +82,7 @@ await tool.handler({ limit: 9999 }, reqWithPayment).then(
   const tools = [...USAGE_TOOLS];
   for (const f of KITS) {
     const mod = await import(`../src/tools/${f}`);
-    for (const v of Object.values(mod)) if (Array.isArray(v) && v.every((x) => x && typeof x === "object" && x.slug && x.route)) tools.push(...v);
+    for (const v of Object.values(mod)) if (Array.isArray(v) && v.every((x) => x && typeof x === "object" && x.slug && x.route)) pushAll(tools, v);
   }
   const catalogWith = (aliases) => Object.fromEntries(tools.map((x) => [x.route, x.slug === "receipts" ? { ...x, aliases } : x]));
   const before = catalogWith(["invoice", "invoices", "journal", "ledger-export", "accounts-payable"]);

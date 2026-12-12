@@ -19,6 +19,7 @@
 //   node scripts/test-stock-history-dbeq.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import "./lib/guard-dns-offline.js"; // the guard's name lookups answer here, not from the machine's resolver (see the file)
+import { pushAll } from "./lib/spread-safe.js";
 import { isHost } from "./lib/url-host.js";
 process.env.DATABENTO_API_KEY = "db-test-key-not-real";
 process.env.STOCK_DATA_PROVIDER = "databento";
@@ -59,10 +60,10 @@ globalThis.fetch = async (url, init) => {
     let i = 0;
     for (let t = Date.parse(params.get("start") + "T00:00:00Z"); t < Date.parse(params.get("end") + "T00:00:00Z"); t += DAY) {
       const wd = new Date(t).getUTCDay();
-      if (wd !== 0 && wd !== 6) rows.push(...venueRows(isoDay(t), i++));
+      if (wd !== 0 && wd !== 6) pushAll(rows, venueRows(isoDay(t), i++));
     }
     // An upstream that answers past the end it was asked for.
-    if (up.pastEnd) rows.push(...venueRows(today, 99));
+    if (up.pastEnd) pushAll(rows, venueRows(today, 99));
     return new Response(rows.join("\n") + "\n", { status: 200 });
   }
   throw new Error(`unstubbed path ${u}`);

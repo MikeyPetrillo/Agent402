@@ -3,6 +3,7 @@
 // live search, "browse by category" table with a real cpu/usdc/mixed
 // pays-with column, free-tier + paid-tools explainer, closing CTA.
 
+import { minOf } from "./spread-safe.js";
 import { siteOrgLd } from "./site-org.js";
 import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
 import { ledgerShell, ledgerFooterCompact, esc, fmtNum, codeBlock, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
@@ -43,7 +44,7 @@ export function ledgerCatalogPage(baseUrl, catalog, skillPacks, query = {}, { ca
   // strip and the paid-tools copy must not carry a typed floor).
   const floorUsd = (() => {
     const nums = tools.map((t) => Number(String(t?.price ?? "").replace(/[^0-9.]/g, ""))).filter((n) => Number.isFinite(n) && n > 0);
-    return nums.length ? Math.min(...nums) : 0;
+    return nums.length ? minOf(nums) : 0;
   })();
   const floorLabel = floorUsd ? String(floorUsd) : "-";
   const packCount = Array.isArray(skillPacks) ? skillPacks.length : 42;

@@ -5,6 +5,7 @@
 // the catalog entry the HTML page reads (the price the 402 quotes, the
 // description with its credits and markings, the published example), never
 // typed here, and the copy is bounded (TOOL_MD_BUDGET_BYTES).
+import { maxOf } from "./spread-safe.js";
 import { CATEGORIES, curlExample, displayPrice, exampleQueryString, priceWords, toolLine, toolList, toolMarkdownPath } from "./pages.js";
 import { binaryTypesOf } from "./tool-media-type.js";
 import { railsOrFor, x402EvmOnly } from "./rails.js";
@@ -42,7 +43,7 @@ const inline = (s) => oneLine(s).replace(/([\\`*_[\]<>|])/g, "\\$1");
 // A fence longer than any run of backticks in the code it holds.
 const fence = (code, lang = "") => {
   const runs = String(code).match(/`+/g) || [];
-  const n = Math.max(3, ...runs.map((r) => r.length + 1));
+  const n = Math.max(3, maxOf(runs.map((r) => r.length + 1)));
   return `${"`".repeat(n)}${lang}\n${code}\n${"`".repeat(n)}`;
 };
 

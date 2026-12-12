@@ -21,6 +21,7 @@
 // wrong (a ticker or coin the source does not know) answers 422 naming it, and
 // a leg that fails on the source's side answers 502 or 503: neither is
 // charged (x402 settles only an answer under 400).
+import { maxOf, minOf } from "../spread-safe.js";
 import { mapLimit } from "./map-limit.js";
 import { bad as weatherBad, resolveLocation, WEATHER_TOOLS } from "./weather-kit.js";
 import { WEATHER_PLAN_TOOLS } from "./weather-plan-kit.js";
@@ -225,12 +226,12 @@ export function weatherSiteRow(site, loc, { daily, thresholds, air, history, pro
     flags,
     forecast: {
       from: days[0]?.date ?? null, to: days[days.length - 1]?.date ?? null, days: days.length,
-      tempMax: days.length ? Math.max(...days.map((d) => Number(d.tempMax)).filter(Number.isFinite)) : null,
-      tempMin: days.length ? Math.min(...days.map((d) => Number(d.tempMin)).filter(Number.isFinite)) : null,
+      tempMax: days.length ? maxOf(days.map((d) => Number(d.tempMax)).filter(Number.isFinite)) : null,
+      tempMin: days.length ? minOf(days.map((d) => Number(d.tempMin)).filter(Number.isFinite)) : null,
       precipTotal: round(fcRain, 1),
       wettestDay: wettest ? { date: wettest.date, precipSum: wettest.precipSum, precipProbability: wettest.precipProbability ?? null } : null,
       gustiestDay: gustiest ? { date: gustiest.date, windGusts: gustiest.windGusts } : null,
-      uvMax: days.length ? Math.max(...days.map((d) => Number(d.uvIndex)).filter(Number.isFinite)) : null,
+      uvMax: days.length ? maxOf(days.map((d) => Number(d.uvIndex)).filter(Number.isFinite)) : null,
       unit: days[0]?.unit ?? null, windUnit: days[0]?.windUnit ?? null,
     },
     risks,

@@ -21,6 +21,7 @@
 //
 //   node scripts/test-mcp-protocol-input-bound.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { maxOf } from "./lib/spread-safe.js";
 import { readFileSync, readdirSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -102,7 +103,7 @@ ok(stdio.toolInputBoundRefusal("t", { v: series(MAX) }) === hosted.toolInputBoun
   // Every schema-declared array bound is far below it.
   const srcFiles = ["src/server.js", ...readdirSync(join(ROOT, "src/tools")).filter((f) => f.endsWith(".js")).map((f) => `src/tools/${f}`)];
   const declared = srcFiles.flatMap((f) => [...readFileSync(join(ROOT, f), "utf8").matchAll(/maxItems:\s*([\d_]+)/g)].map((x) => Number(x[1].replace(/_/g, ""))));
-  const maxItems = Math.max(0, ...declared);
+  const maxItems = Math.max(0, maxOf(declared));
   ok(maxItems < cap && cap < MAX, `the largest inputSchema maxItems (${maxItems}, ${declared.length} declared) is below the handler caps, which are below the bound`);
 }
 

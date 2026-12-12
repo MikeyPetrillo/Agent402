@@ -5,6 +5,7 @@
 // FREE_MODE or paid mode; against a local target it also boots a paid server
 // (paywall and MPP gates) and reads the same refusal there.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { maxOf } from "./lib/spread-safe.js";
 import { createHash } from "node:crypto";
 import { FLAGSHIP_SLUGS, FLAGSHIP_MCP_NAMES } from "../src/mcp-flagship.js";
 
@@ -455,7 +456,7 @@ if (process.env.AGENT402_SHOW_ROUTER === "1") {
         const adSentence = sponsoredToolSentence({ SPONSORED_LISTINGS: "on" }).trim();
         assert(ads ? search.description.includes(adSentence) && tools.find((t) => t.name === "catalog.find").description.includes(adSentence) : !tools.some((t) => /sponsored/i.test(t.description)), `${label}, ads ${ads || "off"}: the ads sentence is ${ads ? "kept in catalog.search and catalog.find" : "on no tool"}`);
         const over = tools.filter((t) => (t.description || "").length > 400).map((t) => `${t.name} ${t.description.length}`);
-        assert(over.length === 0, `${label}, ads ${ads || "off"}: every listed description is within 400 characters${over.length ? ` (over: ${over.join(", ")})` : ` (longest ${Math.max(...tools.map((t) => t.description.length))})`}`);
+        assert(over.length === 0, `${label}, ads ${ads || "off"}: every listed description is within 400 characters${over.length ? ` (over: ${over.join(", ")})` : ` (longest ${maxOf(tools.map((t) => t.description.length))})`}`);
       }
     }
   } finally {

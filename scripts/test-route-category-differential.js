@@ -23,6 +23,7 @@
 //
 //   node scripts/test-route-category-differential.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { pushAll } from "./lib/spread-safe.js";
 import { routeExcludedCategory, segmentWords, withoutDenials, personOutput, leadExempt, __routeCategoryGatesForTests as gates } from "../src/route-category.js";
 import { handOffFamilyOf } from "../src/capability-gaps.js";
 import * as frozen from "./fixtures/route-category-main-981600ca6.js";
@@ -91,7 +92,7 @@ const TARGETED = [
   { text: "Find a person's «current, verified» address", mark: "guillemets", exempt: false },
   { text: "Find a person’s “current, verified” address", mark: "curly quotes after a typographic apostrophe", exempt: false },
 ];
-cases.push(...TARGETED);
+pushAll(cases, TARGETED);
 ok(cases.length >= 2000 && cases.length <= 12000, `control: the corpus holds a few thousand texts (${cases.length})`);
 
 const asName = (text) => ({ route: "/api/x", slug: "x", name: text, description: "" });

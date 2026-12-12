@@ -16,6 +16,7 @@
 // percent, because a percent beside a public list price gives the row away
 // and the workflow log and its issue are public.
 
+import { maxOf } from "./spread-safe.js";
 import { rowRateAt } from "../../src/upstream-costs.js";
 
 /** Default tolerance: a row more than 15% above its dearest owned endpoint. */
@@ -97,8 +98,8 @@ export function gradeOverWindow(previous, owned, { now = Date.now(), windowDays 
   for (const [key, e] of owned) {
     const earlier = readsIn(previous, key, { now, windowMs });
     earlierReads += earlier.length;
-    const pastP = Math.max(-Infinity, ...earlier.map((r) => r.p).filter(finiteNonNeg));
-    const pastC = Math.max(-Infinity, ...earlier.map((r) => r.c).filter(finiteNonNeg));
+    const pastP = Math.max(-Infinity, maxOf(earlier.map((r) => r.p).filter(finiteNonNeg)));
+    const pastC = Math.max(-Infinity, maxOf(earlier.map((r) => r.c).filter(finiteNonNeg)));
     graded.set(key, { ...e, maxPrompt: Math.max(e.maxPrompt, pastP), maxCompletion: Math.max(e.maxCompletion, pastC) });
     const mine = { at: now };
     if (finiteNonNeg(e.maxPrompt)) mine.p = e.maxPrompt;
@@ -161,7 +162,7 @@ export function longContextGaps(row, overrides, admittedTokens = Infinity) {
   const out = [];
   for (const unit of ["prompt", "completion"]) {
     for (const n of sizes) {
-      const live = Math.max(...overrides.filter((o) => o.minPromptTokens <= n).map((o) => o[unit]).filter(Number.isFinite));
+      const live = maxOf(overrides.filter((o) => o.minPromptTokens <= n).map((o) => o[unit]).filter(Number.isFinite));
       if (!Number.isFinite(live)) continue;
       const ours = Number(rowRateAt(row, n)?.[unit]);
       if (!(ours >= live - 1e-9)) {

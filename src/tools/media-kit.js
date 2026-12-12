@@ -10,6 +10,7 @@
 //   • at most 2 concurrent jobs (busy callers get 429 + Retry-After)
 // Transforms are pure functions over Buffers (unit-testable); the catalog
 // handlers fetch then delegate.
+import { minOf } from "../spread-safe.js";
 import { execFile } from "node:child_process";
 import { childEnv } from "./child-env.js";
 import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
@@ -236,7 +237,7 @@ async function assertEncodeFits(input, bytes, bitrate, { fixedBitrate = false, r
   if (!(Number.isFinite(seconds) && seconds > 0)) return;
   const rates = (probed.streams || []).filter((s) => s.type === "audio").map((s) => s.sampleRate).filter((r) => Number.isFinite(r) && r > 0);
   if (!rates.length) return;
-  const kbps = mp3Kbps(bitrate, resampled ? 320 : mp3CeilingKbps(Math.min(...rates)));
+  const kbps = mp3Kbps(bitrate, resampled ? 320 : mp3CeilingKbps(minOf(rates)));
   if (projectedAudioBytes(seconds, kbps) > AUDIO_ANSWER_MAX_BYTES) throw mp3TooLarge(kbps, { fixedBitrate, seconds });
 }
 function mp3TooLarge(kbps, { fixedBitrate = false, seconds = null } = {}) {

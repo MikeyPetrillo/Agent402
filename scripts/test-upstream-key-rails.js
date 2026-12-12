@@ -15,6 +15,7 @@
 //   node scripts/test-upstream-key-rails.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports
 import "./lib/file-mode.js";
+import { minOf } from "./lib/spread-safe.js";
 import { bootPaidWires, sleep, SOL } from "./lib/paid-wires-rig.js";
 
 let pass = 0, fail = 0, rig = null;
@@ -40,7 +41,7 @@ try {
   const rows = Array.isArray(pricing.endpoints) ? pricing.endpoints : [];
   const usd = (p) => Number(String(p).replace(/^\$/, ""));
   const LIST = usd(rows.find((t) => t.slug === "key-fixture")?.price);
-  const FEE = Math.min(...rows.filter((t) => typeof t.price === "string" && /^\$\d+(\.\d+)?$/.test(t.price) && !t.quoted && !t.pricedByModel).map((t) => usd(t.price)));
+  const FEE = minOf(rows.filter((t) => typeof t.price === "string" && /^\$\d+(\.\d+)?$/.test(t.price) && !t.quoted && !t.pricedByModel).map((t) => usd(t.price)));
   ok(FEE > 0 && FEE < LIST, `the own-key price (${FEE}) is under key-fixture's list price (${LIST})`);
   const ghSales = async () => (((await rig.operator("/__operator/sales.json")) || {}).recentExternal || []).filter((r) => r.slug === "key-fixture");
   const owed = async () => (((await rig.operator("/__operator/refunds.json?status=all")) || {}).refunds || []).filter((r) => r.slug === "key-fixture");

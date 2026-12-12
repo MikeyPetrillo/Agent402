@@ -40,6 +40,7 @@
 // by the coordinator in src/pow.js). Covered offline by
 // scripts/test-solana-intel-kit.js (stubbed fetch).
 
+import { maxOf } from "../spread-safe.js";
 import { markUntrusted } from "./provenance.js";
 import { sourceList } from "./source-field.js";
 import { partialFields } from "../partial-answer.js";
@@ -646,10 +647,10 @@ function pairsAnalysis(rows) {
   for (const r of rows) for (const f of r.signals?.flags || []) flagged[f] = (flagged[f] || 0) + 1;
   return {
     dexCount: new Set(rows.map((r) => r.dex).filter(Boolean)).size,
-    topPairSharePct: shares.length ? round(Math.max(...shares) * 100, 1) : null,
+    topPairSharePct: shares.length ? round(maxOf(shares) * 100, 1) : null,
     concentration: shares.length ? round(shares.reduce((a, x) => a + x * x, 0), 3) : null,
     deepPairs: rows.filter((r) => r.signals?.liquidityBand === "deep").length,
-    oldestPairAgeHours: ages.length ? Math.max(...ages) : null,
+    oldestPairAgeHours: ages.length ? maxOf(ages) : null,
     flaggedPairs: flagged,
   };
 }

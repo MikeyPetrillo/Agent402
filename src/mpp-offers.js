@@ -20,6 +20,7 @@
 // A client whose tempo credential the relay just refused sees evm first for a
 // while (src/mpp-tempo.js tempoLeads); discovery documents the default order.
 
+import { pushAll } from "./spread-safe.js";
 import { tempoDiscoveryInfo, tempoOfferedFor } from "./mpp-tempo.js";
 import { tempoTokenLabel, TEMPO_OUSD_ADDRESS } from "./tempo-currencies.js";
 import { mppEvmDiscoveryRails } from "./mpp-shim.js";
@@ -79,7 +80,7 @@ export function mppOffersFor(item = {}) {
   }
   // MPP sessions (src/mpp-sessions.js), last as in the 402, where the caller
   // passes the catalog definition (`def`) the route's eligibility is read from.
-  if (item.def) out.push(...mppSessionRouteOffers(item.def, item.priceUsd));
+  if (item.def) pushAll(out, mppSessionRouteOffers(item.def, item.priceUsd));
   return out;
 }
 

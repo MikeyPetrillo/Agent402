@@ -7,6 +7,7 @@
 //   csv-schema-map  map a CSV's headers onto an import schema and check every mapped cell
 // All pure CPU: no network, no key, no model -> proof-of-work eligible
 // (src/free-tier.js). Every reader is one pass over a capped input.
+import { pushAll } from "../spread-safe.js";
 import { gunzipSync, inflateSync } from "node:zlib";
 import { parseCsv, csvDelimiterOf, csvAnswerTooLarge, CSV_CELL_MAX } from "./kit.js";
 import { partialFields } from "../partial-answer.js";
@@ -244,7 +245,7 @@ function decodePercent(s) {
     const c = s[i];
     if (c === "%" && /^[0-9a-fA-F]{2}$/.test(s.slice(i + 1, i + 3))) { bytes.push(parseInt(s.slice(i + 1, i + 3), 16)); i += 2; escapes++; }
     else if (c === "+") bytes.push(0x20);
-    else bytes.push(...Buffer.from(c, "utf8"));
+    else pushAll(bytes, Buffer.from(c, "utf8"));
   }
   return escapes ? Buffer.from(bytes) : null;
 }
@@ -257,7 +258,7 @@ function decodeQuotedPrintable(s) {
     if (c === "=" && /^[0-9A-F]{2}$/.test(s.slice(i + 1, i + 3))) { bytes.push(parseInt(s.slice(i + 1, i + 3), 16)); i += 2; escapes++; }
     else if (c === "=" && (s[i + 1] === "\n" || (s[i + 1] === "\r" && s[i + 2] === "\n"))) { i += s[i + 1] === "\r" ? 2 : 1; escapes++; }
     else if (c === "=") return null;
-    else bytes.push(...Buffer.from(c, "utf8"));
+    else pushAll(bytes, Buffer.from(c, "utf8"));
   }
   return escapes ? Buffer.from(bytes) : null;
 }

@@ -12,6 +12,7 @@
 //   - one sweep at a time in a process, with no lease;
 //   - one failed write never fails the rest of its batch.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { maxOf, minOf } from "./lib/spread-safe.js";
 import { randomBytes } from "node:crypto";
 
 const bookMod = await import("../src/referral-book.js");
@@ -73,7 +74,7 @@ const entry = (tag, i, validBefore = nowS() + 900) => ({ key: `referral:${tag}-$
   const nonces = b.droppedRefused().records.map((r) => r.nonce);
   for (let i = 0; i < 8; i++) await b.sweep({ chain, bookSale: async () => true, payTo: PAY_TO });
   const counts = nonces.map((n) => reads.get(n) || 0);
-  ok(nonces.length === 40 && Math.min(...counts) === 5 && Math.max(...counts) === 5, `forty dropped records read 25 a pass, eight passes in one millisecond: each is read five times, by the book's own read order, not the clock (fewest ${Math.min(...counts)}, most ${Math.max(...counts)})`);
+  ok(nonces.length === 40 && minOf(counts) === 5 && maxOf(counts) === 5, `forty dropped records read 25 a pass, eight passes in one millisecond: each is read five times, by the book's own read order, not the clock (fewest ${minOf(counts)}, most ${maxOf(counts)})`);
 }
 {
   let skew = 0;

@@ -143,13 +143,12 @@ ok(!legFor("/v1/ox/chat/completions"), "no canary leg on the retired preview cha
 
 // The render leg is the only one that exercises the secretless browser/media
 // worker (F02/F04/F06) on the paid path — lock it so it can't silently drop.
-// Its advertised price ($0.02) lives in src/server.js's catalog (not a *_TOOLS
-// export this test imports), so the price is pinned as a literal here.
+// Its price is held to the catalog's (src/server.js inline entry) by
+// scripts/test-canary-leg-prices.js, with every other leg's.
 const rn = legFor("/api/render");
 ok(!!rn, "canary has a render leg (exercises the secretless browser/media worker)");
 if (rn) {
   ok(rn.method === "POST" && !!rn.body?.url, "render leg POSTs a { url } body to /api/render");
-  ok(rn.priceUsd === 0.02, `render leg priceUsd (${rn?.priceUsd}) matches the advertised $0.02`);
   ok(rn.check({ rendered: true, title: "Example Domain", markdown: "# Example Domain\nThis domain is for use in illustrative examples." }) === true, "render leg check accepts the documented happy-path shape");
   ok(typeof rn.check({ rendered: false }) === "string", "render leg check rejects a non-rendered response");
   ok(typeof rn.check({ rendered: true, title: "Something Else", markdown: "x" }) === "string", "render leg check rejects an unexpected page (title mismatch)");
@@ -163,7 +162,6 @@ const sd = legFor("/api/seller-dossier");
 ok(!!sd, "canary has a seller-dossier leg (proves the assembled answer on prod, where the index is warm)");
 if (sd) {
   ok(sd.method === "POST" && typeof sd.body?.origin === "string" && sd.body.origin.includes("."), "seller-dossier leg POSTs a real { origin }");
-  ok(sd.priceUsd === 0.05, `seller-dossier leg priceUsd (${sd?.priceUsd}) matches the advertised $0.05`);
   ok(sd.check({ listed: true, catalog: { paidToolCount: 3 }, flags: [], settlementEvidence: { base: { callsSettled: 12 }, bazaar: { observed: false } } }) === true, "seller-dossier check accepts an indexed dossier with evidence");
   ok(typeof sd.check({ listed: false, reason: "not in our index", flags: ["x"] }) === "string", "seller-dossier check refuses the unindexed shape (a cold index on prod would be a real defect)");
   ok(typeof sd.check({ listed: true, catalog: { paidToolCount: 0 }, flags: [], settlementEvidence: { base: { callsSettled: 1 } } }) === "string", "seller-dossier check refuses an indexed dossier with no priced catalog");

@@ -23,6 +23,7 @@
 // node:crypto — the @coinbase/cdp-sdk dependency tree (axios/viem/solana-kit)
 // is far heavier than the three REST calls we make. Claim structure mirrors
 // the SDK's auth/utils/jwt.ts exactly.
+import { minOf } from "../spread-safe.js";
 import { createPrivateKey, createSign, randomBytes, sign as edSign, createHash } from "node:crypto";
 import { redactSecrets } from "./redact.js";
 import { partialFields } from "../partial-answer.js";
@@ -1327,7 +1328,7 @@ export function dayWindowPlan(sql, now = Date.now()) {
     if (!(limit > 0)) return null;
   }
   const clauseEnds = [order?.at, limitAt?.at].filter((v) => Number.isInteger(v) && v > where.at);
-  const whereEnd = clauseEnds.length ? Math.min(...clauseEnds) : s.length;
+  const whereEnd = clauseEnds.length ? minOf(clauseEnds) : s.length;
   const bounds = blockTimeBounds(s, now);
   if (!bounds) return null;
   const hi = bounds.hi === null ? now : bounds.hi;

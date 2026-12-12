@@ -19,6 +19,7 @@
 // A catalog price is public (/api/pricing) and is not refused; a route path
 // is public and is not refused. A count of missing routes is a status, not a
 // sale, and is not refused.
+import { pushAll } from "./lib/spread-safe.js";
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./lib/shipped-files.js";
@@ -173,7 +174,7 @@ for (const f of workflows) {
   for (const [name, job] of Object.entries(doc?.jobs || {})) {
     jobs++;
     const text = dump(job, { lineWidth: -1 });
-    hits.push(...workflowHits(`${f} (${name})`, text));
+    pushAll(hits, workflowHits(`${f} (${name})`, text));
     const jobPublic = wfPublic || String(job?.env?.PUBLIC_LOG ?? "") === "1";
     const uploads = /actions\/upload-artifact@/.test(text);
     const code = text.split("\n").filter((l) => !/^\s*#/.test(l));

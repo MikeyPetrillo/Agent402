@@ -9,6 +9,7 @@
 // bespoke route's error answer is logged as a "[tool-error]" line.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import "./lib/file-mode.js";
+import { pushAll } from "./lib/spread-safe.js";
 import assert from "node:assert/strict";
 import { bootServer } from "./lib/boot-server.js";
 import { readFileSync } from "node:fs";
@@ -1112,9 +1113,9 @@ const srv = await bootServer({ stores: "tool-failure-monitor", readyPath: null,
 });
 const child = srv.child;
 await new Promise((res) => worker.close(res)); // the server is bound; the cold-start check starts refused
-log.push(...srv.log().split("\n"));
-child.stdout.on("data", (d) => log.push(...String(d).split("\n")));
-child.stderr.on("data", (d) => log.push(...String(d).split("\n")));
+pushAll(log, srv.log().split("\n"));
+child.stdout.on("data", (d) => pushAll(log, String(d).split("\n")));
+child.stderr.on("data", (d) => pushAll(log, String(d).split("\n")));
 const base = srv.url;
 try {
   let up = false;

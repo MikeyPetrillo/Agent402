@@ -8,6 +8,7 @@
 // key, payer attribution, the payer screen's address list and the signed
 // amount.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { maxOf } from "./lib/spread-safe.js";
 import { decodePaymentHeader, canonicalizePaymentHeaders, dropUnsignedAuthorization, isEvmNetworkName, canonicalNonce } from "../src/payment-header.js";
 import { paymentReplayKey } from "../src/replay-guard.js";
 import { payerFromRequest, paymentNonceIdentityOf } from "../src/payer.js";
@@ -111,7 +112,7 @@ ok(dropUnsignedAuthorization({ payload: "text" }).payload === "text" && dropUnsi
       const longHex = "0x" + "0".repeat(50_000) + "ab".repeat(25_000), longDec = "0".repeat(40_000) + "9".repeat(60_000);
       const t = performance.now();
       const big = [canonicalNonce(longHex), canonicalNonce(longDec), canonicalNonce("0x" + "0".repeat(100_000) + "aB")];
-      out = { padded, zeros, big, ms: performance.now() - t, most: Math.max(0, ...parsed), calls: parsed.length };
+      out = { padded, zeros, big, ms: performance.now() - t, most: Math.max(0, maxOf(parsed)), calls: parsed.length };
     } finally { globalThis.BigInt = real; }
     ok(out.padded.every((k) => k === keys[0]), "a Permit2 nonce padded with 5,000 zeros, decimal or hex, is the bare nonce's payment to the replay guard");
     ok(out.zeros.every((z) => z === "0"), `an all-zero nonce of any length, decimal or hex, reads as 0 (${[...new Set(out.zeros.map((z) => z.slice(0, 8)))].join()})`);

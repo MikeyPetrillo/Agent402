@@ -21,6 +21,7 @@
 // public surfaces, and a kill in the middle of a settle. No payment leaves
 // this machine: every key is made here and every upstream is local.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { maxOf, pushAll } from "./lib/spread-safe.js";
 import { createServer, request as httpRequest } from "node:http";
 import { createHash, createHmac } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync, readFileSync, readdirSync, copyFileSync } from "node:fs";
@@ -4086,7 +4087,7 @@ try {
         fac.mode.settle = (c) => {
           const auth = c.json.paymentPayload.payload.authorization;
           const t = fac.land(auth, fac.nextTx(), "paid", { bps: built.length === 0 ? 1234n : 2000n });
-          built.push(...fac.receipts.get(t).logs);
+          pushAll(built, fac.receipts.get(t).logs);
           // Both payments in the one receipt, log indexes in order; each nonce reads as spent by that transaction.
           fac.receipts.set(TXB, { transactionHash: TXB, status: "0x1", to: PAY_TO, logs: built.map((l, i) => ({ ...l, logIndex: `0x${i.toString(16)}` })) });
           fac.used.set(`${String(auth.from).toLowerCase()}|${String(auth.nonce).toLowerCase()}`, { tx: TXB, block: fac.chainState.head });
@@ -4255,7 +4256,7 @@ try {
         fac.mode.settle = (c) => {
           const auth = c.json.paymentPayload.payload.authorization;
           const t = fac.land(auth, fac.nextTx(), "paid");
-          built.push(...fac.receipts.get(t).logs);
+          pushAll(built, fac.receipts.get(t).logs);
           fac.receipts.set(TXR, { transactionHash: TXR, status: "0x1", to: PAY_TO, logs: built.map((l, i) => ({ ...l, logIndex: `0x${i.toString(16)}` })) });
           fac.used.set(`${String(auth.from).toLowerCase()}|${String(auth.nonce).toLowerCase()}`, { tx: TXR, block: fac.chainState.head });
           return { status: 200, body: { success: true, transaction: TXR, network: REFERRAL_NETWORK } };
@@ -4297,7 +4298,7 @@ try {
         const early = await rowsOf();
         // The receipt arrives: the contract took 2000 bps of each.
         const logs = [];
-        for (const { auth } of auths) { const t = fac.land(auth, fac.nextTx(), "paid", { bps: 2000n }); logs.push(...fac.receipts.get(t).logs); fac.used.set(`${String(auth.from).toLowerCase()}|${String(auth.nonce).toLowerCase()}`, { tx: TXA, block: fac.chainState.head }); }
+        for (const { auth } of auths) { const t = fac.land(auth, fac.nextTx(), "paid", { bps: 2000n }); pushAll(logs, fac.receipts.get(t).logs); fac.used.set(`${String(auth.from).toLowerCase()}|${String(auth.nonce).toLowerCase()}`, { tx: TXA, block: fac.chainState.head }); }
         fac.receipts.set(TXA, { transactionHash: TXA, status: "0x1", to: PAY_TO, logs: logs.map((l, i) => ({ ...l, logIndex: `0x${i.toString(16)}` })) });
         await app.gate.sweepOnce();
         await wait(120);
@@ -4315,7 +4316,7 @@ try {
       fac.mode.settle = (c) => {
         const auth = c.json.paymentPayload.payload.authorization;
         const t = fac.land(auth, fac.nextTx(), "paid");
-        built.push(...fac.receipts.get(t).logs);
+        pushAll(built, fac.receipts.get(t).logs);
         fac.receipts.set(TXS, { transactionHash: TXS, status: "0x1", to: PAY_TO, logs: built.map((l, i) => ({ ...l, logIndex: `0x${i.toString(16)}` })) });
         fac.used.set(`${String(auth.from).toLowerCase()}|${String(auth.nonce).toLowerCase()}`, { tx: TXS, block: fac.chainState.head });
         return { status: 200, body: { success: true, transaction: TXS, network: REFERRAL_NETWORK } };
@@ -4909,7 +4910,7 @@ try {
           const readsEach = afterOutage.records.map((r) => asks.get(String(r.nonce).toLowerCase()) || 0);
           up = true;
           for (let i = 0; i < 6; i++) { await sweepO(); skew.ms += 60_000; }
-          ok(afterOutage.count === 125 && afterOutage.unresolved === 0 && Math.max(...readsEach) === 1 && readsEach.filter((x) => x === 1).length === 125 && booked.length === 1 && to.get(landedOne.key)?.state === "charged-undelivered" && to.droppedRefused().count === 0 && to.droppedRefused().unresolved === 0, `125 dropped records through a five-pass chain outage: none is given up, each is read once (the least recently read of the expired ones first), and when the chain answers the payment that landed is found and booked (${afterOutage.count} kept, most reads on one record ${Math.max(...readsEach)}; ${booked.length} booked)`);
+          ok(afterOutage.count === 125 && afterOutage.unresolved === 0 && maxOf(readsEach) === 1 && readsEach.filter((x) => x === 1).length === 125 && booked.length === 1 && to.get(landedOne.key)?.state === "charged-undelivered" && to.droppedRefused().count === 0 && to.droppedRefused().unresolved === 0, `125 dropped records through a five-pass chain outage: none is given up, each is read once (the least recently read of the expired ones first), and when the chain answers the payment that landed is found and booked (${afterOutage.count} kept, most reads on one record ${maxOf(readsEach)}; ${booked.length} booked)`);
         }
         // A give-up whose write does not stand is neither counted nor logged until it does, and then once; it raises the word until acknowledged.
         {
@@ -5102,7 +5103,7 @@ try {
             const ran1 = runs.echo;
             const r2 = await round();
             const ran2 = runs.echo;
-            const later = []; for (let i = 0; i < 4; i++) later.push(...await round());
+            const later = []; for (let i = 0; i < 4; i++) pushAll(later, await round());
             const st = app.gate.stats().storeHold;
             ok(b.writeStats().timedOut >= 2 && wordAfter1.some((x) => /missed its deadline|failed or were late/.test(x)) && st.held === true && runs.echo === ran2 && later.every((c) => c.status === 503 && c.reason === "settlement_store_down") && ran2 - ran0 <= 8 && storeWord(app).some((x) => /store is not taking writes/.test(x)), `d1. writes of 180 ms against a 300 ms deadline, four calls 20 ms apart: held after the second late write (${ran1 - ran0} runs in round one, ${ran2 - ran1} in round two, 0 in the next four rounds; ${[...r1, ...r2].filter((c) => c.status === 200).length} paid), and the word reads attention from the first late write`);
           } finally { await app.close(); }
@@ -5898,7 +5899,7 @@ try {
     const took = Date.now() - t0;
     await wait(200);
     const cut = [...srv.log().matchAll(/\[hang-fetch\] \S+ aborted after (\d+) ms/g)].map((m) => Number(m[1]));
-    ok(q.status === 402 && r.status >= 500 && took < 5500 && fac.of("/settle").length === settlesBefore && /\[hang-fetch\] \S+ called/.test(srv.log()) && cut.length >= 1 && Math.max(...cut) <= 4200, `a budgeted data tool whose upstream never answers is cut off at the deadline, not left running, and is not settled (${r.status} after ${took} ms; upstream aborted after ${cut.join(", ")} ms; ${r.text.slice(0, 200)})`);
+    ok(q.status === 402 && r.status >= 500 && took < 5500 && fac.of("/settle").length === settlesBefore && /\[hang-fetch\] \S+ called/.test(srv.log()) && cut.length >= 1 && maxOf(cut) <= 4200, `a budgeted data tool whose upstream never answers is cut off at the deadline, not left running, and is not settled (${r.status} after ${took} ms; upstream aborted after ${cut.join(", ")} ms; ${r.text.slice(0, 200)})`);
   }
   const garbage = await call(`${srv.url}/ref/hash`, { body: { text: "abc" }, headers: { ...xff(), "payment-signature": "!!!not-base64!!!" } });
   const garbageX = await call(`${srv.url}/ref/hash`, { body: { text: "abc" }, headers: { ...xff(), "x-payment": "!!!not-base64!!!" } });

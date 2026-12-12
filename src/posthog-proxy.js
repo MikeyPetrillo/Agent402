@@ -89,17 +89,21 @@ export function posthogProxyTypeAllowed(contentType) {
 // (Sec-Fetch-Site: same-origin) is the library asking for a path this list
 // does not hold: logged once per distinct path, a bounded number per process,
 // so a library change shows up in the logs instead of as missing analytics.
-// Scanners and other callers do not send the header, so they cannot fill it.
+// The header can be sent by any caller, so the set starts again each day: a
+// day filled with made-up paths never silences a later real one for good.
 const REFUSED_SEEN_MAX = 32;
+const REFUSED_SEEN_WINDOW_MS = 86_400_000;
 const refusedSeen = new Set();
+let refusedSeenSince = 0;
 /** Note a refused path; returns the log line written, or null. */
-export function noteRefusedPosthogPath(sub, fetchSite, log = console.warn) {
+export function noteRefusedPosthogPath(sub, fetchSite, log = console.warn, now = Date.now()) {
   if (String(fetchSite || "").toLowerCase() !== "same-origin") return null;
   const key = String(sub ?? "").replace(/[\x00-\x1f\x7f-\x9f]/g, "").slice(0, 120);
+  if (now - refusedSeenSince >= REFUSED_SEEN_WINDOW_MS) { refusedSeen.clear(); refusedSeenSince = now; }
   if (refusedSeen.has(key) || refusedSeen.size >= REFUSED_SEEN_MAX) return null;
   refusedSeen.add(key);
   const line = `[posthog-proxy] refused a same-origin library path not on the allowlist: /e/${key}`;
   log(line);
   return line;
 }
-export function _resetRefusedPosthogPathsForTest() { refusedSeen.clear(); }
+export function _resetRefusedPosthogPathsForTest() { refusedSeen.clear(); refusedSeenSince = 0; }

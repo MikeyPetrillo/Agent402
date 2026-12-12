@@ -8,6 +8,7 @@
 // When analytics is disabled (no ANALYTICS_DATABASE_URL / DATABASE_URL) the
 // page renders a clean empty state explaining how to enable it on a self-hosted
 // instance — same fail-soft behavior as /api/analytics.
+import { maxOf } from "./spread-safe.js";
 import { ledgerShell, ledgerFooterCompact, esc, codeBlock } from "./ledger-chrome.js";
 
 import { REPO_URL } from "./repo-link.js";
@@ -35,7 +36,7 @@ const fmtTs = (ts) => {
 function sparkline(series, { width = 720, height = 80 } = {}) {
   const pts = (series || []).map((r) => Number(r.calls || 0));
   if (!pts.length) return "";
-  const max = Math.max(1, ...pts);
+  const max = Math.max(1, maxOf(pts));
   const stepX = pts.length > 1 ? width / (pts.length - 1) : 0;
   const path = pts
     .map((v, i) => `${(i * stepX).toFixed(1)},${(height - (v / max) * (height - 4) - 2).toFixed(1)}`)

@@ -22,6 +22,7 @@
 //     its place back;
 //   * X402_PAYWALL_PROBES_PER_CYCLE=0 still stops every probe (a child).
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { maxOf } from "./lib/spread-safe.js";
 import { ownStoreEnv } from "./lib/own-stores.js";
 Object.assign(process.env, ownStoreEnv("paywall-scoring"));
 process.env.X402_INDEX_CRAWL = "off";
@@ -143,7 +144,7 @@ const fleetOf = () => {
   ok(fullScoring.length === 0, `a seller at the minimum takes no scoring read (${fullScoring.length})`);
   const none = reads.get("https://none.example.test");
   ok(!none.length || none[0].kind === "rotation", `a seller with no reading is left to the rotation for its first one (${JSON.stringify(none.slice(0, 2).map((r) => r.kind))})`);
-  ok(Math.max(...cycleCaps) <= PAYWALL_SCORING_PER_CYCLE, `no cycle exceeds the budget (${Math.max(...cycleCaps)})`);
+  ok(maxOf(cycleCaps) <= PAYWALL_SCORING_PER_CYCLE, `no cycle exceeds the budget (${maxOf(cycleCaps)})`);
 
   // The same fleet with no scoring budget: the full sellers' reads are identical.
   const base = simulate({ fleet: fleetOf(), days: 6, scoringPerCycle: 0, t0 });
@@ -163,7 +164,7 @@ const fleetOf = () => {
   for (let i = 0; i < 400; i++) fleet.push({ origin: `https://pad${i}.pad.test`, readings: [1, 2, 3, 4, 5].map((d) => t0 - d * DAY) });
   const { reads, cycleCaps } = simulate({ fleet, days: 1, scoringPerCycle: PAYWALL_SCORING_PER_CYCLE, t0 });
   ok(cycleCaps.slice(0, 7).every((n) => n === PAYWALL_SCORING_PER_CYCLE), `with 40 eligible sellers each early cycle spends exactly the budget (${cycleCaps.slice(0, 7).join(",")})`);
-  ok(Math.max(...cycleCaps) <= PAYWALL_SCORING_PER_CYCLE, `and none exceeds it (${Math.max(...cycleCaps)})`);
+  ok(maxOf(cycleCaps) <= PAYWALL_SCORING_PER_CYCLE, `and none exceeds it (${maxOf(cycleCaps)})`);
   // A seller the rotation happened to read that day needs no scoring read.
   const reached = [...reads].filter(([o, rs]) => o.includes("many") && rs.length > 0).length;
   const byScoring = [...reads].filter(([o, rs]) => o.includes("many") && rs.some((r) => r.kind === "scoring")).length;

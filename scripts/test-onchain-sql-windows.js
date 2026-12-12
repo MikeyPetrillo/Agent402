@@ -14,6 +14,7 @@
 //
 //   node scripts/test-onchain-sql-windows.js     (offline)
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { minOf } from "./lib/spread-safe.js";
 import { generateKeyPairSync } from "node:crypto";
 
 const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
@@ -64,7 +65,7 @@ globalThis.fetch = async (url, init = {}) => {
   if (failDay === day) return new Promise((r) => setTimeout(() => r(J(502, { errorMessage: "Bad Gateway" })), 60));
   const desc = /ORDER BY "?block_time"? DESC/i.test(q);
   const limits = [...q.matchAll(/\bLIMIT (\d+)/g)].map((m) => Number(m[1]));
-  const cap = limits.length ? Math.min(...limits) : Infinity;
+  const cap = limits.length ? minOf(limits) : Infinity;
   const rows = [];
   for (let i = 0; i < rowsPerDay; i++) rows.push({ block_time: new Date(from + Math.floor((i + 0.5) * DAY / rowsPerDay)).toISOString(), day });
   if (desc) rows.reverse();
