@@ -374,8 +374,16 @@ document.addEventListener('DOMContentLoaded',function(){
       const pagePid = (traced.find((e) => e.name === "ParseHTML" && String(e.args?.beginData?.url || "").includes("/changelog/archive")) || {}).pid;
       const mainTid = (traced.find((e) => e.ph === "M" && e.name === "thread_name" && e.pid === pagePid && e.args?.name === "CrRendererMain") || {}).tid;
       const tasks = traced.filter((e) => e.pid === pagePid && e.tid === mainTid && e.ph === "X" && /RunTask/.test(e.name) && Number.isFinite(e.tdur));
-      const longest = Math.round(Math.max(0, ...tasks.map((e) => e.tdur / 1000)));
+      // Each task is read less the HTML parse inside it: the parse of this
+      // long document is the browser's work, fixed by the page's length, and
+      // no binding decides it; every other part of a task (script, style,
+      // layout, the binding's own relayout) stays counted. A binding pass in
+      // one task is script and relayout, so it reads whole.
+      const parses = traced.filter((e) => e.pid === pagePid && e.tid === mainTid && e.ph === "X" && e.name === "ParseHTML" && Number.isFinite(e.tdur));
+      const ownMs = (t) => (t.tdur - parses.filter((x) => x.ts >= t.ts && x.ts < t.ts + t.dur).reduce((a, x) => a + x.tdur, 0)) / 1000;
+      const longest = Math.round(Math.max(0, ...tasks.map(ownMs)));
       const longestWall = Math.round(Math.max(0, ...tasks.map((e) => e.dur / 1000)));
+      const longestAny = Math.round(Math.max(0, ...tasks.map((e) => e.tdur / 1000)));
       ok(pagePid !== undefined && mainTid !== undefined && tasks.length > 20, `/changelog/archive at ${width}px: the load's main-thread tasks are read from its trace (${tasks.length} tasks)`);
       const edits = await p.evaluate(() => (document.querySelector("main").innerHTML.match(/\u2060|\u00A0|<wbr>/g) || []).length);
       const inTurns = await snap(p);
@@ -391,15 +399,20 @@ document.addEventListener('DOMContentLoaded',function(){
       // The longest task on load also holds the browser's own parse, style and
       // layout of this long page, so a fixed bar reads the runner's speed. The
       // bar is the unbroken pass timed on the same page and runner (from the
-      // undone page, the relayout it leaves included). A first binding made
-      // one unbroken pass (site-chrome.js mutated so) was a load task of about
-      // 0.6 to 1.3 times this figure across the two widths in local runs, so a
-      // third of it still fails that defect with room, while the shipped
-      // turns' longest load task stays well under it; 150 ms is the floor a
-      // fast runner's short pass cannot push the bar below.
+      // undone page, the relayout it leaves included).
+      // Read on thread time, the bar no longer has to absorb a runner that
+      // deschedules the renderer. Measured 2026-12-12 over four local runs: the
+      // shipped turns' longest load task 42 to 69 ms of thread time at either
+      // width; a first binding planted as one unbroken pass (site-chrome.js
+      // a402Turns given an endless slice) 155 to 191 ms at 390px and 276 to
+      // 289 ms at 1440px, against unbroken passes of 133 to 154 ms and 214 to
+      // 253 ms. The bar is 60% of the unbroken pass on the same page and
+      // runner, held between 100 and 150 ms: the planted pass fails it by half
+      // again at 390px and twice at 1440px, and the real turns pass it with
+      // half again to spare; both figures scale with the runner's speed.
       const unbrokenMs = once ? once.ms : 0;
-      const bar = Math.max(150, Math.round(unbrokenMs / 3));
-      ok(edits >= 500 && once !== null && longest < bar, `/changelog/archive at ${width}px: the first binding of a long page runs in short turns (${edits} edits; the longest task on load ${longest} ms of thread time (${longestWall} ms of wall time), under ${bar} ms: a third of the unbroken pass of ${unbrokenMs} ms, at least 150)`);
+      const bar = Math.min(150, Math.max(100, Math.round(unbrokenMs * 0.6)));
+      ok(edits >= 500 && once !== null && longest < bar, `/changelog/archive at ${width}px: the first binding of a long page runs in short turns (${edits} edits; the longest task on load ${longest} ms of thread time less its HTML parse (${longestAny} ms with it, ${longestWall} ms of wall time), under ${bar} ms: 60% of the unbroken pass of ${unbrokenMs} ms, held to 100 to 150)`);
       ok(atOnce !== null && inTurns === atOnce, `/changelog/archive at ${width}px: bound in turns, the text is bound as one unbroken pass binds it`);
       await p.close();
     }
