@@ -27,7 +27,8 @@ export function formInboxPrivacyItem(env = process.env) {
   we read the visitor's address and keep only a keyed hash of its network, in memory, for at most a day; the address itself is never stored. With
   each submission we keep a 16-bit tag of a keyed hash of the visitor's network, which cannot name an address, only so one network holds at most
   ${MAX_POSTS_PER_NETWORK} of an inbox's places; nothing else about the visitor is kept. A form inbox refuses fields that ask for passwords, payment card numbers or government id numbers, and refuses a
-  post holding a value shaped as a card number, a US social security number or a private key; a refused post is not stored. If the owner turned on a
+  post holding a value shaped as a card number, a US social security number, a private key (an armored key, or a wallet's secret key in hex or
+  base58) or a wallet recovery phrase; a refused post is not stored. If the owner turned on a
   bot check, the visitor's check token goes to Cloudflare, under the owner's own Turnstile account, to verify it; the visitor's address is not sent
   with it. The owner's Turnstile secret is kept encrypted and is never shown again. A visitor who wants a submission removed should ask the site that
   showed the form; if that site cannot be reached, write to us at the address below with the form's address and the time you submitted, and we

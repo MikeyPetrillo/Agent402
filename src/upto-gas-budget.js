@@ -25,18 +25,25 @@
 //     (X402_UPTO_GAS_SPONSORING on, the settling facilitator lists it, and the
 //     day has room). So a wallet that merely appears, or a client that adds
 //     the extension to an offer that never carried it, gets nothing sponsored.
-//   - After a verification that passed, and before the handler runs, it takes
-//     one place in the day, keyed to the verified payer and the payment; at
-//     the cap it is refused there, uncharged. An unverified payment never
-//     holds a place. The place is booked into the rolling 24 h window only
-//     when the payment's settle succeeds with a transaction (the approval was
-//     submitted with it), and given back at once when the request ends
-//     without that: a handler error (no settle), a failed settle, a buyer
-//     gone. A settle that succeeds after the place was given back is still
-//     booked.
-//   - One payer cannot hold the pool. A verified payer holds at most one place
-//     in flight at a time (a place is per payer only: one wallet's runs never
-//     hold a place for its neighbors on the same network), and books at most
+//   - After a verification that passed, and before the handler runs, it is
+//     judged on approvals already BOOKED only (the pool, its payer's share,
+//     its network's share, the reserve) and refused there, uncharged, when
+//     they leave no room. A run in flight takes no place in the pool or any
+//     share, so a run that never settles (an error answer, a failed settle, a
+//     buyer gone) holds nothing another payer is judged by. An unverified
+//     payment holds nothing at all.
+//   - At the settle, before the facilitator call, the payment takes its place
+//     atomically (booked approvals plus the settles taken in this process,
+//     with no await between the last reading and the taking), and the place
+//     is booked into the rolling 24 h window when the settle succeeds with a
+//     transaction (the approval was submitted with it); a settle the take
+//     refuses is aborted, uncharged, so the permit is never submitted, and a
+//     taken place that books nothing is given back when the request ends. A
+//     settle that succeeds after its request ended is still booked, and so
+//     is one a settle-failure hook recovered (payments.js settledByRecovery).
+//   - One payer cannot hold the pool. A verified payer runs at most one
+//     sponsored payment at a time (that place is its own: no other wallet,
+//     on its network or elsewhere, is judged by it), and books at most
 //     UPTO_GAS_SPONSOR_DEFAULTS.perPayerDaily sponsored approvals in the
 //     rolling 24 h. The permit agent402-mcp signs approves Permit2 with no
 //     limit (uint256 max), so one sponsored approval sets an unlimited Permit2
@@ -44,22 +51,24 @@
 //     is served as any other; a client whose permit names less needs another
 //     approval sooner, inside the same share.
 //   - One network cannot hold the pool either. The client network a payment
-//     comes from (an IPv6 /48, an IPv4 /24: wideNetworkKey) books and holds
-//     at most perNetworkShare of the day's cap together (uptoGasNetworkDaily:
-//     2 of the default 50), and a part of the pool (reserveShare, a fifth) is
-//     kept for networks with no approval booked or held today, so a party
+//     comes from (an IPv6 /48, an IPv4 /24: wideNetworkKey) books at most
+//     perNetworkShare of the day's cap together (uptoGasNetworkDaily: 2 of
+//     the default 50), and a part of the pool (reserveShare, a fifth) is kept
+//     for networks with no approval booked today, so a party
 //     with a handful of networks books a handful of approvals and a new
 //     network still finds a place. Nobody is refused a purchase: a
 //     refused sponsorship is uncharged and its answer says how to approve
 //     Permit2 from the wallet, and the route's 402 keeps offering the upto
 //     accept, which a wallet with that approval pays with no sponsorship.
 //   - At most X402_UPTO_GAS_SPONSOR_DAILY_MAX approvals (default
-//     UPTO_GAS_SPONSOR_DEFAULTS.dailyMax) are booked or held in a rolling 24 h,
-//     all payers together; at the cap the 402s stop declaring the keys
-//     (open() reads false) and a payment that asks anyway is refused. `0`
-//     sponsors nothing. The windows are shared across replicas and restarts
-//     through the shared store, with this process's own copy beside them;
-//     the in-flight places are this process's.
+//     UPTO_GAS_SPONSOR_DEFAULTS.dailyMax) are booked in a rolling 24 h, all
+//     payers together; at the cap the 402s stop declaring the keys (open()
+//     reads false) and a payment that asks anyway is refused. `0` sponsors
+//     nothing. The windows are shared across replicas and restarts through
+//     the shared store, with this process's own copy beside them; the settle
+//     take is atomic within one process, so with several replicas the pool
+//     can be passed by at most the settles the other replicas take at the
+//     same moment.
 import { createHash } from "node:crypto";
 import { shared, createMemoryLimits } from "./shared-limits.js";
 import { GAS_SPONSORING_KEYS } from "./upto-gas-sponsoring.js";
@@ -155,34 +164,52 @@ export function sponsoredApprovalId(paymentPayload, payer = "") {
 /**
  * The day's budget. `max()` the cap, `now()` the clock, `store` the shared
  * window (local: this process's copy, used when the shared one cannot answer).
+ *
+ * Only booked approvals count against the pool, a payer's share or a
+ * network's share. A run in flight holds one thing: its payer's own place
+ * (one sponsored run at a time per wallet), which no other payer reads. The
+ * settle takes the payment's place atomically in this process (booked plus
+ * the settles taken and not yet ended, judged with no await between the
+ * last reading and the taking) and the settle's success books it; a settle
+ * the take refuses is aborted before the facilitator call (uptoGasSettleTake).
  */
 export function createUptoGasBudget({ max = () => uptoGasSponsorDailyMax(), now = () => Date.now(), store = shared, local = createMemoryLimits(), onChange = () => {}, perPayerDaily = UPTO_GAS_SPONSOR_DEFAULTS.perPayerDaily, perNetworkDaily = null, reserve = null } = {}) {
-  const held = new Map(); // id -> { at, payer, net } (admitted, not yet booked or given back)
-  const owners = new Map(); // id -> { payer, net }, kept a while for a settle that books after its place was given back
+  const running = new Map(); // id -> { payer } (admitted, its run not ended): read only for the same payer
+  const settling = new Map(); // id -> { payer, net } (its settle taken, not booked or ended)
+  const owners = new Map(); // id -> { payer, net }, kept a while for a settle that books after its run ended
   const bookedIds = new Set(); // ids booked lately (a place is booked once)
+  const mine = []; // { at, payer, net } booked by this process in the window: read with no await
   let booked = 0; // the window's count at the last read or booking
   let readAt = 0;
-  const counts = { admitted: 0, refusedSpent: 0, refusedBusy: 0, refusedUsed: 0, booked: 0, released: 0 };
+  const counts = { admitted: 0, taken: 0, refusedSpent: 0, refusedBusy: 0, refusedUsed: 0, refusedAtSettle: 0, booked: 0, released: 0 };
   const changed = () => { try { onChange(); } catch { /* a listener never breaks a payment */ } };
+  const lower = (p) => (p ? String(p).toLowerCase() : null);
 
-  // The larger of the shared window and this process's copy: a booking the
+  function mineCount(pick, t) {
+    while (mine.length && mine[0].at <= t - UPTO_GAS_SPONSOR_WINDOW_MS) mine.shift();
+    let n = 0;
+    for (const m of mine) if (pick(m)) n++;
+    return n;
+  }
+
+  // The larger of the shared window and this process's copies: a booking the
   // shared store missed while it could not answer still counts here.
   async function readBooked(t = now()) {
     const args = { windowMs: UPTO_GAS_SPONSOR_WINDOW_MS, now: t };
     let r = null;
     try { r = await store.windowRead(NAME, ALL, args); } catch { r = null; }
-    const mine = await local.windowRead(NAME, ALL, args);
+    const own = await local.windowRead(NAME, ALL, args);
     const of = (x) => (x?.ok ? Number(x.count) || 0 : null);
-    const a = of(r), b = of(mine);
-    const n = a === null && b === null ? null : Math.max(a ?? 0, b ?? 0);
+    const a = of(r), b = of(own);
+    const n = a === null && b === null ? null : Math.max(a ?? 0, b ?? 0, mineCount(() => true, t));
     if (n !== null) { booked = n; readAt = t; }
     return n;
   }
 
-  /** Whether the day has room for one more sponsored approval (sync; the last reading). */
+  /** Whether the day has room for one more sponsored approval (sync; booked only, at the last reading). */
   function open() {
     const cap = max();
-    return cap > 0 && booked + held.size < cap;
+    return cap > 0 && booked < cap;
   }
 
   // One key's booked count in the window: the larger of the shared store's and this process's.
@@ -190,81 +217,124 @@ export function createUptoGasBudget({ max = () => uptoGasSponsorDailyMax(), now 
     const args = { windowMs: UPTO_GAS_SPONSOR_WINDOW_MS, now: t };
     let r = null;
     try { r = await store.windowRead(NAME, key, args); } catch { r = null; }
-    const mine = await local.windowRead(NAME, key, args);
-    return Math.max(r?.ok ? Number(r.count) || 0 : 0, mine?.ok ? Number(mine.count) || 0 : 0);
+    const own = await local.windowRead(NAME, key, args);
+    return Math.max(r?.ok ? Number(r.count) || 0 : 0, own?.ok ? Number(own.count) || 0 : 0);
   }
   const payerKey = (p) => (p ? `payer:${p}` : null);
   const netKey = (n) => (n ? `net:${n}` : null);
 
-  /** Take one place for the payment `id` after its verification, for the
-   *  verified `payer` and the client network `net` it came from:
-   *  { ok } or { ok: false, reason }. */
+  // The booked counts (pool, payer, network), read from the windows.
+  async function readCounts(who, net, t) {
+    const all = await readBooked(t);
+    const payer = who ? await readKey(payerKey(who), t) : 0;
+    const network = net ? await readKey(netKey(net), t) : 0;
+    return { all, payer, network };
+  }
+
+  // The one rule, on counts: { ok } or { ok: false, reason }. `withSettling`
+  // adds the settles taken in this process (the settle's atomic take only).
+  function judge(cap, who, net, read, t, withSettling) {
+    if (read.all === null) return { ok: false, reason: UPTO_GAS_SPENT };
+    const add = (f) => (withSettling ? [...settling.values()].filter(f).length : 0);
+    const all = Math.max(read.all, mineCount(() => true, t)) + add(() => true);
+    const payer = who ? Math.max(read.payer, mineCount((m) => m.payer === who, t)) + add((m) => m.payer === who) : 0;
+    const network = net ? Math.max(read.network, mineCount((m) => m.net === net, t)) + add((m) => m.net === net) : 0;
+    const netShare = perNetworkDaily ?? uptoGasNetworkDaily(cap);
+    const kept = reserve ?? uptoGasReserve(cap);
+    if ((who && payer >= perPayerDaily) || (net && network >= netShare)) return { ok: false, reason: UPTO_GAS_USED_TODAY };
+    if (all >= cap) return { ok: false, reason: UPTO_GAS_SPENT };
+    // The reserve: a network with an approval booked today takes no place
+    // from the last `kept` of the pool; those wait for new networks.
+    const seen = network > 0 || (!net && all > 0);
+    if (seen && all >= cap - kept) return { ok: false, reason: UPTO_GAS_USED_TODAY };
+    return { ok: true };
+  }
+  const tally = (reason) => { if (reason === UPTO_GAS_SPENT) { counts.refusedSpent++; changed(); } else counts.refusedUsed++; };
+
+  /** After a verification: judge the payment `id` on booked approvals only,
+   *  for the verified `payer` and the client network `net` it came from, and
+   *  hold its payer's own place (one sponsored run in flight per wallet):
+   *  { ok } or { ok: false, reason }. Nothing held here counts for anyone else. */
   async function admit(id, { payer = null, net = null } = {}) {
     const cap = max();
     if (!(cap > 0)) { counts.refusedSpent++; return { ok: false, reason: UPTO_GAS_SPENT }; }
-    if (held.has(id)) return { ok: true };
-    const who = payer ? String(payer).toLowerCase() : null;
-    const netShare = perNetworkDaily ?? uptoGasNetworkDaily(cap);
-    const kept = reserve ?? uptoGasReserve(cap);
-    // One place in flight per payer: a run that never settles holds one
-    // place, never the pool, and never its network neighbors' places.
-    const busy = () => who && [...held.values()].some((h) => h.payer === who);
-    const heldOnNet = () => (net ? [...held.values()].filter((h) => h.net === net).length : 0);
+    if (running.has(id)) return { ok: true };
+    const who = lower(payer);
+    const busy = () => who && [...running.entries()].some(([k, h]) => k !== id && h.payer === who);
     if (busy()) { counts.refusedBusy++; return { ok: false, reason: UPTO_GAS_ONE_AT_A_TIME }; }
     const t = now();
-    const netBooked = net ? await readKey(netKey(net), t) : 0;
-    if ((who && (await readKey(payerKey(who), t)) >= perPayerDaily) || (net && netBooked + heldOnNet() >= netShare)) {
-      counts.refusedUsed++;
-      return { ok: false, reason: UPTO_GAS_USED_TODAY };
-    }
-    const n = await readBooked(t);
-    if (n === null || n + held.size >= cap) { counts.refusedSpent++; changed(); return { ok: false, reason: UPTO_GAS_SPENT }; }
-    // Read again after the awaits: another payment of the same payer or network may have taken its place meanwhile.
+    const v = judge(cap, who, net, await readCounts(who, net, t), t, false);
+    if (!v.ok) { tally(v.reason); return v; }
+    // Read again after the awaits: another run of the same payer may have started meanwhile.
     if (busy()) { counts.refusedBusy++; return { ok: false, reason: UPTO_GAS_ONE_AT_A_TIME }; }
-    // The reserve: a network with an approval booked or held today takes no
-    // place from the last `kept` of the pool; those wait for new networks.
-    const seen = netBooked + heldOnNet() > 0 || (!net && n > 0);
-    if (seen && n + held.size >= cap - kept) { counts.refusedUsed++; return { ok: false, reason: UPTO_GAS_USED_TODAY }; }
-    if (net && netBooked + heldOnNet() >= netShare) { counts.refusedUsed++; return { ok: false, reason: UPTO_GAS_USED_TODAY }; }
-    if (held.has(id)) return { ok: true };
-    held.set(id, { at: t, payer: who, net });
+    running.set(id, { payer: who });
     owners.set(id, { payer: who, net });
     if (owners.size > 4096) owners.delete(owners.keys().next().value);
     counts.admitted++;
-    if (!open()) changed();
+    return { ok: true };
+  }
+
+  /** At the settle, before the facilitator call: take the payment's place
+   *  atomically (booked plus the settles taken in this process, judged with
+   *  no await between the last reading and the taking): { ok } or
+   *  { ok: false, reason }. A refused take means the settle must not run. */
+  async function take(id, { payer = null, net = null } = {}) {
+    const cap = max();
+    if (!(cap > 0)) { counts.refusedSpent++; counts.refusedAtSettle++; return { ok: false, reason: UPTO_GAS_SPENT }; }
+    if (settling.has(id) || bookedIds.has(id)) return { ok: true };
+    const own = owners.get(id) || {};
+    const who = lower(payer ?? own.payer);
+    const where = net ?? own.net ?? null;
+    const read = await readCounts(who, where, now());
+    // From here to the set: no await, so two settles in this process never both take the last place.
+    if (settling.has(id) || bookedIds.has(id)) return { ok: true };
+    const v = judge(cap, who, where, read, now(), true);
+    if (!v.ok) { tally(v.reason); counts.refusedAtSettle++; return v; }
+    settling.set(id, { payer: who, net: where });
+    if (!owners.has(id)) owners.set(id, { payer: who, net: where });
+    counts.taken++;
+    if (booked + settling.size >= cap) changed();
     return { ok: true };
   }
 
   /** The payment `id` settled with a transaction: its place is booked into the windows. */
   async function book(id) {
-    // A place given back (its buyer left) whose settle went through anyway is
-    // still booked: the approval's gas was spent. Booked once per id.
-    if (!held.delete(id) && bookedIds.has(id)) return false;
+    // A settle that succeeded after its run ended (its buyer left) is still
+    // booked: the approval's gas was spent. Booked once per id.
+    if (bookedIds.has(id)) { settling.delete(id); return false; }
     bookedIds.add(id);
     if (bookedIds.size > 4096) bookedIds.delete(bookedIds.values().next().value);
     const t = now();
-    const args = { windowMs: UPTO_GAS_SPONSOR_WINDOW_MS, member: id, weight: 1, now: t };
-    const own = owners.get(id) || {};
+    const own = owners.get(id) || settling.get(id) || {};
+    // Counted in this process's own window in the same tick it leaves the settling set.
+    mine.push({ at: t, payer: own.payer || null, net: own.net || null });
+    if (mine.length > 4096) mine.shift();
+    settling.delete(id);
+    running.delete(id);
     owners.delete(id);
+    booked++;
+    counts.booked++;
+    const args = { windowMs: UPTO_GAS_SPONSOR_WINDOW_MS, member: id, weight: 1, now: t };
     for (const key of [ALL, payerKey(own.payer), netKey(own.net)]) {
       if (!key) continue;
       await local.windowAdd(NAME, key, args);
       try { await store.windowAdd(NAME, key, args); } catch { /* this process's copy keeps it */ }
     }
-    booked++;
-    counts.booked++;
+    if (!open()) changed();
     return true;
   }
 
-  /** The request ended without a settle: the place is given back. */
+  /** The request ended: its payer's place, and a settle it took that booked nothing, are given back. */
   function release(id) {
-    if (!held.delete(id)) return false;
+    const a = running.delete(id);
+    const b = settling.delete(id);
+    if (!a && !b) return false;
     counts.released++;
     changed();
     return true;
   }
 
-  return { admit, book, release, open, readBooked, state: () => ({ max: max(), booked, held: held.size, readAt, ...counts }) };
+  return { admit, take, book, release, open, readBooked, state: () => ({ max: max(), booked, held: running.size, settling: settling.size, readAt, ...counts }) };
 }
 
 const reqOf = (ctx) => ctx?.transportContext?.request?.adapter?.req || null;
@@ -321,13 +391,15 @@ export function uptoGasVerifyCheck({ budget, declared, remember = null }) {
 }
 
 /**
- * The afterVerify place (payments.js wraps it in refusingHook; it runs before
- * the handler): a verified payment that asks for sponsorship takes one place,
- * keyed to its verified payer and the client network it pays from, or is
- * refused, uncharged: at the cap, while that payer or network holds a place
- * in flight, or past its share of the day. The place is given back at once
- * when the response ends with no successful settle; `responseOnce` is the
- * response-end helper (src/response-events.js).
+ * The afterVerify check (payments.js wraps it in refusingHook; it runs before
+ * the handler): a verified payment that asks for sponsorship is judged on
+ * approvals already booked (the pool, its payer's share, its client network's
+ * share, the reserve) and refused, uncharged, when they leave no room. It
+ * takes no place in the pool or any share: the one thing it holds is its
+ * payer's own place (one sponsored run in flight per wallet), which no other
+ * wallet reads, given back the moment the response ends; `responseOnce` is
+ * the response-end helper (src/response-events.js). A run that never settles
+ * holds nothing anyone else is judged by.
  */
 export function uptoGasPlaceCheck({ budget, responseOnce, remember = null }) {
   return async (ctx) => {
@@ -340,18 +412,44 @@ export function uptoGasPlaceCheck({ budget, responseOnce, remember = null }) {
     const a = await budget.admit(id, { payer: ctx.result.payer || null, net: clientNetworkOf(req) });
     if (!a.ok) return refusal(ctx, a.reason, MESSAGE_OF[a.reason] || SPENT_MESSAGE, remember);
     const res = req?.res;
-    // No request to follow: nothing can book the place, so it is not kept.
+    // No request to follow: nothing can take or book a place, so none is kept.
     if (!req || !res || typeof responseOnce !== "function") { budget.release(id); return undefined; }
     try {
       Object.defineProperty(req, "__uptoGasPlace", { value: id, configurable: true, writable: true });
       Object.defineProperty(req, "__uptoGasBudget", { value: budget, configurable: true, writable: true });
     } catch { budget.release(id); return undefined; }
-    // Given back the moment the response ends (finished or its buyer gone): a
-    // successful settle has booked it before the answer is written, so a run
-    // that ends uncharged (an error answer, no settle, a failed settle) frees
-    // its place at once; one that settles later still books.
+    // Given back the moment the response ends (finished or its buyer gone),
+    // with any settle place the request took that booked nothing; a settle
+    // that succeeds later still books.
     responseOnce(res, "finish", () => { budget.release(id); });
     responseOnce(res, "close", () => { budget.release(id); });
+    return undefined;
+  };
+}
+
+const AT_SETTLE_MESSAGE = (reason) => `Sponsored Permit2 approvals were taken by other payments while this call ran, so this payment was not settled and its answer was not sent. ${NOT_CHARGED} ${reason === UPTO_GAS_USED_TODAY ? "This wallet, or the network it pays from, has had its share of sponsored approvals for today. " : ""}${APPROVE_PERMIT2_HOW}`;
+
+/**
+ * The beforeSettle take (payments.js wraps it in refusingHook and registers
+ * it after every hook that may abort or skip a settle for its own reasons,
+ * before the authorization claim): the request's place is taken atomically
+ * against approvals booked and settles already taken in this process. A take
+ * that finds no room aborts the settle before the facilitator call, so a
+ * permit we will not sponsor is never submitted: the x402 core cancels the
+ * payment (nothing charged, no settle-failure hook runs) and the middleware
+ * answers a 402 in place of the buffered body, with the words to approve
+ * Permit2 from the wallet. Concurrent settles never pass the pool or a share;
+ * the price of that bound is a run the handler served that is not sold, which
+ * happens only when other settles took the last places while it ran. A
+ * request that holds no place (it asked for no sponsorship) passes untouched.
+ */
+export function uptoGasSettleTake({ budget, remember = null }) {
+  return async (ctx) => {
+    const req = reqOf(ctx);
+    const id = req && Object.hasOwn(req, "__uptoGasPlace") ? req.__uptoGasPlace : null;
+    if (!id) return undefined;
+    const t = await budget.take(id);
+    if (!t.ok) return refusal(ctx, t.reason, AT_SETTLE_MESSAGE(t.reason), remember);
     return undefined;
   };
 }
@@ -360,7 +458,7 @@ export function uptoGasPlaceCheck({ budget, responseOnce, remember = null }) {
  * The afterSettle note (payments.js wraps it in passingHook): the payment's
  * place is booked only when its settle succeeded with a transaction, the one
  * that submitted the sponsored approval. A failed or skipped settle books
- * nothing, and the place is given back when the response ends.
+ * nothing, and any place it took is given back when the response ends.
  */
 export function uptoGasBookNote(budget) {
   return (ctx) => {

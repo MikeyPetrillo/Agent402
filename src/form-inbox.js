@@ -55,6 +55,7 @@ import { stateDbEnabled, stateDbSchema, stateQuery, records, leased, withStateTx
 import { limiterKey, wideNetworkKey } from "./rate-limit.js";
 import { contained } from "./contained-turn.js";
 import { formInboxKeyOf, FORM_INBOX_SLUG } from "./form-inbox-switch.js";
+import { BIP39_ENGLISH_SET } from "./bip39-english.js";
 
 export { FORM_INBOX_SLUG };
 /** Days an inbox takes posts: its price covers this period. */
@@ -185,43 +186,170 @@ export function valueForRules(value) {
 const SEP = String.raw`[^\p{L}\p{N}]{1,3}`;
 // A card number written in its printed groups, any separator between them:
 // 4-4-4-4 (with a last group of one to three for 17 to 19 digits) or 4-6-4/5.
-const CARD_GROUPED_RE = new RegExp(String.raw`(?<![0-9])[2-6][0-9]{3}${SEP}(?:[0-9]{4}${SEP}[0-9]{4}${SEP}[0-9]{4}(?:${SEP}[0-9]{1,3})?|[0-9]{6}${SEP}[0-9]{4,5})(?![0-9])`, "gu");
+const CARD_GROUPED_RE = new RegExp(String.raw`(?<![\p{L}\p{N}])[2-6][0-9]{3}${SEP}(?:[0-9]{4}${SEP}[0-9]{4}${SEP}[0-9]{4}(?:${SEP}[0-9]{1,3})?|[0-9]{6}${SEP}[0-9]{4,5})(?![\p{L}\p{N}])`, "gu");
 // Words in a value or a field name that say a bare nine-digit number is a social security number.
 const SSN_CONTEXT_RE = /(?<![a-z])s\.?s\.?n(?![a-z])|social\s?security/i;
 // The groups stand alone: no digit, dash or "digit space" before, no digit or separator-and-digit after.
 // The separator is any run of one to three non-letter, non-digit characters, the same one both times.
-const SSN_DASHED_RE = new RegExp(String.raw`(?<![0-9]|[0-9]${SEP})(?!000|666|9[0-9]{2})[0-9]{3}(${SEP})(?!00)[0-9]{2}\1(?!0000)[0-9]{4}(?![0-9]|${SEP}[0-9])`, "u");
+const SSN_DASHED_RE = new RegExp(String.raw`(?<![\p{L}\p{N}]|[0-9]${SEP})(?!000|666|9[0-9]{2})[0-9]{3}(${SEP})(?!00)[0-9]{2}\1(?!0000)[0-9]{4}(?![\p{L}\p{N}]|${SEP}[0-9])`, "u");
 const SSN_BARE_RE = /(?<![0-9])(?!000|666|9[0-9]{2})[0-9]{3}(?!00)[0-9]{2}(?!0000)[0-9]{4}(?![0-9])/;
+// DIGIT GROUPS. A value's runs of digits, and the text between neighbors. A
+// gap is a separator when it is one to four characters with at most one
+// letter in it ("4111 // 1111", "4111x1111", one digit per line); a chain is
+// groups joined by separators, and a run is groups joined by one and the same
+// separator, the way a card or an SSN is written. Linear: one pass over the
+// value, each run read at most 19 groups from either end.
+const GAP_MAX = 4;
+const isSeparator = (gap) => gap.length >= 1 && gap.length <= GAP_MAX && (gap.match(/\p{L}/gu) || []).length <= 1;
+function digitGroups(v) {
+  const groups = [];
+  for (const m of v.matchAll(/[0-9]+/g)) {
+    const g = { start: m.index, end: m.index + m[0].length, digits: m[0], gap: null };
+    const prev = groups[groups.length - 1];
+    if (prev) { const gap = v.slice(prev.end, g.start); g.gap = isSeparator(gap) ? gap : null; }
+    groups.push(g);
+    if (groups.length > 20_000) break;
+  }
+  return groups;
+}
+// Runs: [first, last] index pairs over groups joined by one identical separator.
+function sameSeparatorRuns(groups) {
+  const runs = [];
+  let a = 0;
+  for (let i = 1; i <= groups.length; i++) {
+    const g = groups[i];
+    const joins = g && g.gap !== null && (i - 1 === a || g.gap === groups[a + 1].gap);
+    if (!joins) { if (i - 1 > a) runs.push([a, i - 1]); a = i; }
+  }
+  return runs;
+}
+// The groups from `first` to `last` stand alone: no letter or digit touches
+// them on either side, so digits inside a word, a hash or an id are not read.
+const alnumAt = (v, i) => i >= 0 && i < v.length && /[\p{L}\p{N}]/u.test(v[i]);
+const standsAlone = (v, first, last) => !alnumAt(v, first.start - 1) && !alnumAt(v, last.end);
+// A separator holding a letter that can be a hex digit (a to f) is a hash's or
+// an id's own text more often than a separator someone typed: a card is not
+// read across it, and an SSN only beside a word that names one.
+const hexLetterGap = (gap) => /[a-f]/i.test(gap);
+const cardDigits = (d) => d.length >= 13 && d.length <= 19 && /^[2-6]/.test(d) && luhn(d) && !/^(\d)\1+$/.test(d);
+/** A card number written as groups with one separator repeated, any separator
+ *  of up to four characters (a letter at most), all its digits read with every
+ *  separator stripped: three or more groups from the run's start or to its
+ *  end that hold 13 to 19 digits and stand alone (one or two groups are read
+ *  by the rules above). */
+function cardInRuns(v, groups) {
+  for (const [a, b] of sameSeparatorRuns(groups)) {
+    if (b - a < 2 || hexLetterGap(groups[a + 1].gap)) continue;
+    let d = "";
+    for (let i = a; i <= b && d.length <= 19; i++) { d += groups[i].digits; if (i - a >= 2 && cardDigits(d) && standsAlone(v, groups[a], groups[i])) return true; }
+    d = "";
+    for (let i = b; i >= a && d.length <= 19; i--) { d = groups[i].digits + d; if (b - i >= 2 && cardDigits(d) && standsAlone(v, groups[i], groups[b])) return true; }
+  }
+  return false;
+}
+const ssnDigits = (area, group, serial) => area.length === 3 && group.length === 2 && serial.length === 4 && !/^(?:000|666|9)/.test(area) && group !== "00" && serial !== "0000";
+/** An SSN in the separated 3-2-4 shape, one separator repeated (any separator
+ *  of up to four characters, a letter at most), standing alone: no other group
+ *  is joined to it by a separator. Beside a word that names an SSN (or in a
+ *  field named for one), any chain of separated groups holding nine digits. */
+function ssnInGroups(v, groups, cued) {
+  for (const [a, b] of sameSeparatorRuns(groups)) {
+    if (b - a !== 2 || !standsAlone(v, groups[a], groups[b]) || (hexLetterGap(groups[a + 1].gap) && !cued)) continue;
+    if (groups[a].gap !== null || (groups[b + 1] && groups[b + 1].gap !== null)) continue;
+    if (ssnDigits(groups[a].digits, groups[a + 1].digits, groups[b].digits)) return true;
+  }
+  if (!cued) return false;
+  let start = 0;
+  for (let i = 1; i <= groups.length; i++) {
+    if (groups[i] && groups[i].gap !== null) continue;
+    const d = groups.slice(start, i).map((g) => g.digits).join("");
+    if (i - start > 1 && d.length === 9 && standsAlone(v, groups[start], groups[i - 1]) && ssnDigits(d.slice(0, 3), d.slice(3, 5), d.slice(5))) return true;
+    start = i;
+  }
+  return false;
+}
+// A wallet's secret key in hex: 64 hex digits standing alone, with or without
+// 0x. A transaction hash or digest has the same shape, so a value in a field
+// whose name says hash, transaction or id, or one whose words just before it
+// say so, passes.
+const HEX_KEY_RE = /(?<![0-9a-z])(?:0x)?[0-9a-f]{64}(?![0-9a-z])/gi;
+const HASH_WORDS = new Set(["hash", "tx", "txid", "txn", "txhash", "transaction", "id", "digest", "sha", "sha256", "checksum", "block", "commit", "receipt", "signature"]);
+const HASH_CUE_RE = /(?<![a-z])(?:hash|tx|txid|txn|txhash|transaction|digest|sha-?256|sha|checksum|block|commit|receipt|signature)(?![a-z])/i;
+const hashField = (fieldName) => nameWords(fieldName).some((w) => HASH_WORDS.has(w));
+const hashCued = (v, at) => HASH_CUE_RE.test(v.slice(Math.max(0, at - 40), at));
+function hexKeyIn(v, fieldName) {
+  if (hashField(fieldName)) return false;
+  for (const m of v.matchAll(HEX_KEY_RE)) if (!hashCued(v, m.index)) return true;
+  return false;
+}
+// A 64-byte secret key in base58 (a Solana keypair, 86 to 88 characters):
+// any token of the base58 alphabet of that length that decodes to 64 bytes. A
+// transaction signature is 64 bytes too, so the hash field and word rule
+// above lets it pass.
+const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+const B58_TOKEN_RE = /(?<![1-9A-HJ-NP-Za-km-z])[1-9A-HJ-NP-Za-km-z]{80,90}(?![1-9A-HJ-NP-Za-km-z])/g;
+function base58Bytes(s) {
+  let n = 0n;
+  for (const c of s) { const i = B58.indexOf(c); if (i < 0) return -1; n = n * 58n + BigInt(i); }
+  let lead = 0;
+  while (lead < s.length && s[lead] === "1") lead++;
+  return lead + (n === 0n ? 0 : Math.ceil(n.toString(16).length / 2));
+}
+function base58KeyIn(v, fieldName) {
+  if (hashField(fieldName)) return false;
+  for (const m of v.matchAll(B58_TOKEN_RE)) if (base58Bytes(m[0]) === 64 && !hashCued(v, m.index)) return true;
+  return false;
+}
+// The same key as a list of 64 byte values ("[12,34,...]", the keypair file form).
+const BYTE_ARRAY_KEY_RE = /\[\s*(?:[0-9]{1,3}\s*,\s*){63}[0-9]{1,3}\s*\]/;
+// A recovery phrase: twelve or more words in a row, each on the BIP-39
+// English list, whatever stands between them (spaces, commas, numbering).
+function recoveryPhraseIn(v) {
+  let run = 0;
+  for (const m of v.toLowerCase().matchAll(/[a-z]+/g)) {
+    run = BIP39_ENGLISH_SET.has(m[0]) ? run + 1 : 0;
+    if (run >= 12) return true;
+  }
+  return false;
+}
 /** Posted values shaped as a credential. Each test reads the value through
  *  valueForRules and is linear in the value's length (values are cut to their
  *  field's length first). */
 export const CREDENTIAL_VALUE_RULES = Object.freeze([
   {
     what: "a payment card number",
-    // Digits with any run of spaces, dots or dashes between them, or the
-    // printed groups with any separator between them, then the Luhn check.
-    test: (v) => {
+    // Digits with any run of spaces, dots or dashes between them, the printed
+    // groups with any separator between them, or groups with one separator
+    // repeated (any separator of up to four characters), then the Luhn check.
+    test: (v, { groups = digitGroups(v) } = {}) => {
       const passes = (m) => { const digits = m[0].replace(/[^0-9]/g, ""); return digits.length >= 13 && digits.length <= 19 && luhn(digits) && !/^(\d)\1+$/.test(digits); };
-      for (const m of v.matchAll(/(?<![0-9])[2-6](?:[ .-]*[0-9]){12,18}(?![0-9])/g)) if (passes(m)) return true;
+      for (const m of v.matchAll(/(?<![\p{L}\p{N}])[2-6](?:[ .-]*[0-9]){12,18}(?![\p{L}\p{N}])/gu)) if (passes(m)) return true;
       for (const m of v.matchAll(CARD_GROUPED_RE)) if (passes(m)) return true;
-      return false;
+      return cardInRuns(v, groups);
     },
   },
   {
     what: "a social security number",
-    // 123-45-6789 or 123 45 6789 (one separator form throughout); a bare
-    // 123456789 only beside words that name it or in a field named for it, so
-    // an ordinary nine-digit order or account number is not refused.
-    test: (v, { fieldName = "" } = {}) => SSN_DASHED_RE.test(v)
-      || ((SSN_CONTEXT_RE.test(v) || SSN_CONTEXT_RE.test(nameWords(fieldName).join(" "))) && SSN_BARE_RE.test(v)),
+    // 123-45-6789 or 123 45 6789 (one separator throughout, any separator of
+    // up to four characters); a bare 123456789, or nine digits in separated
+    // groups, only beside words that name it or in a field named for it, so an
+    // ordinary nine-digit order or account number is not refused.
+    test: (v, { fieldName = "", groups = digitGroups(v) } = {}) => {
+      const cued = SSN_CONTEXT_RE.test(v) || SSN_CONTEXT_RE.test(nameWords(fieldName).join(" "));
+      return SSN_DASHED_RE.test(v) || (cued && SSN_BARE_RE.test(v)) || ssnInGroups(v, groups, cued);
+    },
   },
-  // An armor line of four or five dashes, any case, with or without a type word or PGP's "block".
-  { what: "a private key", test: (v) => /-{4,5} ?begin [a-z0-9 ]{0,24}private key(?: block)? ?-{4,5}/i.test(v) },
+  // An armor line of four or five dashes, any case, with or without a type
+  // word or PGP's "block"; or the same words with no dashes, then key text.
+  { what: "a private key", test: (v) => /-{4,5} ?begin [a-z0-9 ]{0,24}private key(?: block)? ?-{4,5}/i.test(v) || /(?<![a-z])begin [a-z0-9 ]{0,24}private key(?: block)?[\s-]{0,8}(?:[a-z0-9+/=]{16}|$)/i.test(v) },
+  { what: "a wallet secret key", test: (v, { fieldName = "" } = {}) => hexKeyIn(v, fieldName) || base58KeyIn(v, fieldName) || BYTE_ARRAY_KEY_RE.test(v) },
+  { what: "a wallet recovery phrase", test: (v) => recoveryPhraseIn(v) },
 ]);
 /** The rule a posted value breaks, or null. `fieldName` is the field it was posted in. */
 export function credentialValueRule(value, { fieldName = "" } = {}) {
   const v = valueForRules(value);
-  for (const r of CREDENTIAL_VALUE_RULES) if (r.test(v, { fieldName })) return r.what;
+  const groups = digitGroups(v);
+  for (const r of CREDENTIAL_VALUE_RULES) if (r.test(v, { fieldName, groups })) return r.what;
   return null;
 }
 

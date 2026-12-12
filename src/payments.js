@@ -24,7 +24,7 @@ import { UptoEvmScheme } from "@x402/evm/upto/server";
 import { pinFacilitatorSigners } from "./upto-signer.js";
 import { attributionTailOf, ATTRIBUTIONS, COINGECKO_ATTRIBUTION, withoutLicenseFields, withoutAnswerOnlyFields } from "./data-attribution.js";
 import { isBinaryListing, listingMimeTypeOf, binaryOutputExample, binaryOutputSchema, binaryListingsEnabled, withBinaryOutputType, JSON_MIME } from "./tool-media-type.js";
-import { createUptoGasBudget, uptoGasVerifyCheck, uptoGasPlaceCheck, uptoGasBookNote, uptoGasBookRecovered, UPTO_GAS_CHECK_REFUSAL } from "./upto-gas-budget.js";
+import { createUptoGasBudget, uptoGasVerifyCheck, uptoGasPlaceCheck, uptoGasSettleTake, uptoGasBookNote, uptoGasBookRecovered, UPTO_GAS_CHECK_REFUSAL } from "./upto-gas-budget.js";
 import { uptoNetworksWanted, uptoListedByName, gasSponsoringWanted, gasSponsoringKeys, gasSponsoringDeclarations, declaresUptoGasSponsoring, uptoNetworkKept, uptoExtensionsByNetwork as uptoExtensionsOf, createGasSponsoringRefresher } from "./upto-gas-sponsoring.js";
 import { installSettlePreference, registerSettlePreference } from "./settle-preference.js";
 import { createSvmFacilitatorSplit, parseSvmShare, SOLANA_MAINNET as SVM_SPLIT_NETWORK, SVM_REQUOTE_SENTENCE } from "./svm-facilitator-split.js";
@@ -3208,8 +3208,9 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   // A payment that asks for its Permit2 approval's gas to be sponsored is
   // admitted only on the upto scheme while this server declares that key and
   // the day's cap reads open (src/upto-gas-budget.js), a cheap check that
-  // takes no place; a verified one then takes its place, keyed to its payer,
-  // before the handler runs. A throw in either refuses it, uncharged. A
+  // takes no place; a verified one is then judged on booked approvals only
+  // before the handler runs, holding no place in the pool or any share (only
+  // its own wallet's one run at a time). A throw in either refuses it, uncharged. A
   // refusal's words reach the buyer through the verify hint (the core keeps
   // only the reason code): how to approve Permit2 and pay with no sponsorship.
   const { rememberHint: uptoGasRemember } = await import("./verify-hint.js");
@@ -3222,6 +3223,14 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   // settle of its served 200: after the hooks that abort a settle, before the
   // authorization claim, so a skipped settle never holds that claim.
   registerFirstCallAllowanceSettleHook(server);
+  // A sponsored approval takes its place in the day at the settle, atomically
+  // (src/upto-gas-budget.js): after every hook that aborts or skips a settle
+  // for its own reasons, before the authorization claim, so a take that finds
+  // no room aborts the settle before the facilitator call (the permit is never
+  // submitted, nothing is charged) and never holds the authorization; a throw
+  // refuses the same way. A place taken and not booked is given back when the
+  // request ends.
+  server.onBeforeSettle(refusingHook(HOOK_NAMES.uptoGasTake, uptoGasSettleTake({ budget: uptoGasBudget, remember: uptoGasRemember }), UPTO_GAS_CHECK_REFUSAL));
   // One authorization, one answer (src/settlement-claims.js). The claim runs
   // after the hooks that may abort a settle, so an aborted settle never holds
   // the authorization; the release runs after the failure hooks, so it fires
@@ -3237,7 +3246,7 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   registerSettleSentHook(releasingClaimsOnRefusal(server, { sentBefore: settleSentWhileConnected }));
   // A sponsored approval's place is booked only once its settle succeeded
   // with a transaction (src/upto-gas-budget.js): an aborted, skipped or
-  // failed settle books none, and its place is given back when the response ends.
+  // failed settle books none, and a place it took is given back when the response ends.
   server.onAfterSettle(passingHook(HOOK_NAMES.uptoGasBook, uptoGasBookNote(uptoGasBudget)));
   registerSettlementClaimRelease(server);
   // A settle failure that names a transaction may still land: booked and

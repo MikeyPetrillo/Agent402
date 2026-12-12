@@ -9,10 +9,12 @@
 //   - a payment asks only when its extension carries the signed approval: a
 //     copied route declaration asks for nothing; only the upto scheme is
 //     admitted;
-//   - declared, a verified one takes a place in the day after verification
-//     (an unverified one never holds a place), keyed to its verified payer,
-//     booked when its settle is asked for, given back at once when the
-//     request ends without one (a handler error, a buyer gone);
+//   - declared, a verified one is judged after verification on approvals
+//     already booked only (an unverified one holds nothing); a run in flight
+//     holds only its own wallet's place, never a place in the pool or a
+//     share, so runs that end uncharged keep nobody else out; the settle
+//     takes the place atomically and its success books it, and a settle the
+//     take refuses is aborted before the facilitator call, uncharged;
 //   - at X402_UPTO_GAS_SPONSOR_DAILY_MAX the next is refused, the 402s stop
 //     declaring the key, and a restart reads the same window;
 //   - a payment that asks for nothing is served exactly as before.
@@ -85,19 +87,21 @@ const payloadFor = ({ sponsored = false, copied = false, from = "0x" + "ab".repe
   ...(sponsored ? { extensions: { [KEY]: { info: { from, asset: USDC_BASE, spender: "0x000000000022D473030F116dDEE9F6B43aC78BA3", amount: "1", nonce: "0", deadline: "9999999999", signature: "0x" + "22".repeat(65), version: "1" } } } } : copied ? { extensions: S.gasSponsoringDeclarations([KEY]) } : {}),
 });
 
-async function harness({ max, declared, store = createMemoryLimits(), verifyValid = () => true, scheme = "upto", settleOk = () => true, perPayerDaily, perNetworkDaily = 1000, reserve = 0, recover = null }) {
+async function harness({ max, declared, store = createMemoryLimits(), verifyValid = () => true, scheme = "upto", settleOk = () => true, perPayerDaily, perNetworkDaily = 1000, reserve = 0, recover = null, settleMs = 0 }) {
   const calls = { verify: 0, settle: 0, handler: 0, settledBodies: [] };
   const fac = {
     async getSupported() { return { kinds: [{ x402Version: 2, scheme: "exact", network: BASE_NET }, { x402Version: 2, scheme: "upto", network: BASE_NET }], extensions: [KEY], signers: {} }; },
     async verify(p) { calls.verify++; return verifyValid() ? { isValid: true, payer: p?.payload?.authorization?.from } : { isValid: false, invalidReason: "invalid_signature" }; },
-    async settle(p, r) { calls.settle++; calls.settledBodies.push(p); return settleOk() ? { success: true, transaction: "0x" + "5e".repeat(32), network: r.network, payer: p?.payload?.authorization?.from } : { success: false, errorReason: "transaction_failed", transaction: "", network: r.network }; },
+    async settle(p, r) { calls.settle++; calls.settledBodies.push(p); if (settleMs) await new Promise((res) => setTimeout(res, settleMs)); return settleOk() ? { success: true, transaction: "0x" + "5e".repeat(32), network: r.network, payer: p?.payload?.authorization?.from } : { success: false, errorReason: "transaction_failed", transaction: "", network: r.network }; },
   };
   const budget = B.createUptoGasBudget({ max: () => max, store, local: createMemoryLimits(), ...(perPayerDaily ? { perPayerDaily } : {}), ...(perNetworkDaily !== null ? { perNetworkDaily } : {}), ...(reserve !== null ? { reserve } : {}) });
   const server = new x402ResourceServer(fac).register(BASE_NET, new ExactEvmScheme()).register(BASE_NET, new UptoEvmScheme());
   // As src/payments.js registers them: the cheap check before verification,
-  // the place after it, the booking once the settle succeeded.
+  // the booked-only check after it, the atomic take at the settle, the
+  // booking once the settle succeeded.
   server.onBeforeVerify(refusingHook(HOOK_NAMES.uptoGasBudget, B.uptoGasVerifyCheck({ budget, declared: () => (budget.open() ? declared() : []), remember: VH.rememberHint }), B.UPTO_GAS_CHECK_REFUSAL));
   server.onAfterVerify(refusingHook(HOOK_NAMES.uptoGasPlace, B.uptoGasPlaceCheck({ budget, responseOnce: RE.responseOnce, remember: VH.rememberHint }), B.UPTO_GAS_CHECK_REFUSAL));
+  server.onBeforeSettle(refusingHook(HOOK_NAMES.uptoGasTake, B.uptoGasSettleTake({ budget, remember: VH.rememberHint }), B.UPTO_GAS_CHECK_REFUSAL));
   server.onAfterSettle(passingHook(HOOK_NAMES.uptoGasBook, B.uptoGasBookNote(budget)));
   // A settle recovered by an onSettleFailure hook (as payments.js's fallback
   // chain and chain reads do): the core returns it with no afterSettle, so
@@ -109,14 +113,16 @@ async function harness({ max, declared, store = createMemoryLimits(), verifyVali
     return { recovered: true, result };
   });
   const accepts = [{ scheme, network: BASE_NET, payTo: PAYTO, price: { amount: "1000", asset: USDC_BASE, extra: { name: "USD Coin", version: "2" } }, maxTimeoutSeconds: 300 }];
-  const routes = { "GET /api/uuid": { accepts, description: "uuid" }, "GET /api/fail": { accepts, description: "fails" }, "GET /api/slow": { accepts, description: "slow" } };
+  const routes = { "GET /api/uuid": { accepts, description: "uuid" }, "GET /api/fail": { accepts, description: "fails" }, "GET /api/slow": { accepts, description: "slow" }, "GET /api/slow-fail": { accepts, description: "slow 422" } };
   const http = new x402HTTPResourceServer(server, routes);
   await http.initialize();
   const app = express();
+  app.set("trust proxy", 1); // as production: req.ip is the edge-appended client address
   app.use(VH.verifyHintMiddleware());
   app.use(paymentMiddlewareFromHTTPServer(http, undefined, undefined, false));
   app.get("/api/uuid", (_req, res) => { calls.handler++; res.json({ uuid: randomUUID() }); });
   app.get("/api/fail", (_req, res) => { calls.handler++; res.status(500).json({ error: "upstream" }); });
+  app.get("/api/slow-fail", (req, res) => { calls.handler++; setTimeout(() => res.status(422).json({ error: "no page read" }), Number(req.query.ms || 400)); });
   app.get("/api/slow", (_req, res) => { calls.handler++; calls.heldWhileRunning = budget.state().held; setTimeout(() => { if (!res.headersSent) res.json({ ok: true }); }, 400); });
   const listener = await new Promise((r) => { const l = app.listen(0, "127.0.0.1", () => r(l)); });
   const base = `http://127.0.0.1:${listener.address().port}`;
@@ -130,7 +136,7 @@ async function harness({ max, declared, store = createMemoryLimits(), verifyVali
       try { await fetch(`${base}${path}`, { signal: ac.signal, headers: { "payment-signature": Buffer.from(JSON.stringify(p)).toString("base64") } }); } catch { /* the buyer left */ }
       return { status: 0, text: "" };
     }
-    const r = await fetch(`${base}${path}`, { headers: { "payment-signature": Buffer.from(JSON.stringify(p)).toString("base64") } });
+    const r = await fetch(`${base}${path}`, { headers: { "payment-signature": Buffer.from(JSON.stringify(p)).toString("base64"), ...(opts.ip ? { "x-forwarded-for": opts.ip } : {}) } });
     const text = await r.text();
     const pr = r.headers.get("payment-required");
     return { status: r.status, text: `${text} ${pr ? Buffer.from(pr, "base64").toString() : ""}` };
@@ -367,6 +373,70 @@ const settled = (h, want) => waitUntil(() => h.budget.state().held === want, { d
   ok(B.APPROVE_PERMIT2_HOW.includes("0x000000000022D473030F116dDEE9F6B43aC78BA3") && /approve/.test(B.APPROVE_PERMIT2_HOW), "the approval words name Permit2's address and the approve step");
 }
 
+// Runs in flight hold no place in the pool or any share: only booked
+// approvals are judged after verification. Runs that end uncharged (slow
+// 422s, nothing settled) keep no other wallet out, on their network or off it.
+{
+  // (a) two wallets on one /24 run uncharged 422s back to back; other wallets
+  // on that /24 are sponsored meanwhile, up to the network's BOOKED share.
+  const h = await harness({ max: 50, declared: () => [KEY], perNetworkDaily: 2, reserve: 10 });
+  try {
+    let stop = false;
+    const loop = async (from, ip) => { const out = []; while (!stop) out.push(await h.pay("/api/slow-fail?ms=300", { sponsored: true, from, ip })); return out; };
+    const l1 = loop("0x" + "a1".repeat(20), "198.51.100.10"), l2 = loop("0x" + "a2".repeat(20), "198.51.100.11");
+    await waitUntil(() => h.budget.state().held === 2, { deadlineMs: 5_000 });
+    const v = [];
+    for (let i = 0; i < 3; i++) v.push(await h.pay("/api/uuid", { sponsored: true, from: "0x" + (0xb0 + i).toString(16).repeat(20), ip: `198.51.100.${50 + i}` }));
+    stop = true;
+    const runs = [...(await l1), ...(await l2)];
+    ok(runs.length >= 2 && runs.every((r) => r.status === 422 || r.text.includes(B.UPTO_GAS_USED_TODAY)) && h.budget.state().booked === 2, `uncharged runs settle and book nothing (${runs.length} runs; booked ${h.budget.state().booked})`);
+    ok(v[0].status === 200 && v[1].status === 200, `two other wallets on the same /24 are sponsored while two wallets there hold uncharged runs (${v[0].status}, ${v[1].status})`);
+    ok(v[2].status === 402 && v[2].text.includes(B.UPTO_GAS_USED_TODAY), `control: the /24's booked share still holds the third (${v[2].status})`);
+  } finally { h.close(); }
+  // (b) many wallets on many /48s each hold one slow uncharged run at once:
+  // the pool stays open and a fresh wallet on a fresh /48 is sponsored.
+  const p = await harness({ max: 6, declared: () => [KEY], perNetworkDaily: 2, reserve: 1 });
+  try {
+    const held = [];
+    for (let i = 0; i < 10; i++) held.push(p.pay("/api/slow-fail?ms=900", { sponsored: true, from: "0x" + (0x10 + i).toString(16).repeat(20), ip: `2001:db8:${(0x100 + i).toString(16)}::1` }));
+    await waitUntil(() => p.budget.state().held === 10, { deadlineMs: 5_000 });
+    const openDuring = p.budget.open();
+    const probe = await p.pay("/api/uuid", { sponsored: true, from: "0x" + "fe".repeat(20), ip: "2001:db8:ffff::1" });
+    const done = await Promise.all(held);
+    ok(openDuring && probe.status === 200, `ten uncharged runs in flight leave the pool open and a fresh wallet sponsored (${openDuring}, ${probe.status})`);
+    ok(done.every((r) => r.status === 422) && p.budget.state().booked === 1 && p.calls.settle === 1, `the ten runs settled nothing and booked nothing (${p.budget.state().booked} booked, ${p.calls.settle} settles)`);
+  } finally { p.close(); }
+}
+
+// The settle takes the place atomically: a burst of concurrent sponsored
+// settles never passes the pool; a settle the take refuses is aborted before
+// the facilitator call (the permit is never submitted, nothing is charged)
+// and its 402 says how to approve Permit2. Controls: the ones that took a
+// place settle and are booked, and a payment that asks for nothing is served.
+{
+  const h = await harness({ max: 3, declared: () => [KEY], settleMs: 150 });
+  try {
+    const burst = await Promise.all(Array.from({ length: 8 }, (_, i) => h.pay("/api/uuid", { sponsored: true, from: "0x" + (0x40 + i).toString(16).repeat(20) })));
+    const paid = burst.filter((r) => r.status === 200).length;
+    const refused = burst.filter((r) => r.status === 402 && r.text.includes(B.UPTO_GAS_SPENT.replace(/_/g, "-")));
+    ok(h.calls.handler === 8 && paid === 3 && refused.length === 5, `eight concurrent sponsored runs: three take the pool's places at the settle, five are refused there (${paid} paid, ${refused.length} refused)`);
+    ok(h.calls.settle === 3 && h.calls.settledBodies.every((b) => b.extensions?.[KEY]) && h.budget.state().booked === 3 && h.budget.state().settling === 0, `only the three are sent to the facilitator and booked; the pool is never passed (${h.calls.settle} settles, ${h.budget.state().booked} booked)`);
+    ok(refused.every((r) => r.text.includes("was not settled") && r.text.includes("approve Permit2") && r.text.includes("rebuild-payment")), "a settle refused at the take says it was not settled and how to approve Permit2");
+    const plain = await h.pay("/api/uuid", { from: "0x" + "4f".repeat(20) });
+    ok(plain.status === 200 && h.calls.settle === 4 && h.budget.state().booked === 3, `control: a payment that asks for nothing is served with the pool spent (${plain.status})`);
+  } finally { h.close(); }
+  // The budget alone: admitted runs hold nothing in the pool; taken settles do.
+  const u = B.createUptoGasBudget({ max: () => 2, local: createMemoryLimits(), store: createMemoryLimits(), perNetworkDaily: 2, reserve: 0 });
+  for (let i = 0; i < 20; i++) await u.admit(`r${i}`, { payer: `0xr${i}`, net: "n1" });
+  ok(u.open() && u.state().held === 20 && u.state().booked === 0, "twenty admitted runs hold no place in the pool: it reads open");
+  const t1 = await u.take("r0"), t2 = await u.take("r1"), t3 = await u.take("r2");
+  ok(t1.ok && t2.ok && !t3.ok && t3.reason === B.UPTO_GAS_USED_TODAY, `the take counts settles in flight: the network's share of two is full at the third (${t3.reason})`);
+  u.release("r1");
+  ok((await u.take("r3")).ok, "a taken place that booked nothing is given back when its request ends");
+  await u.book("r0"); await u.book("r3");
+  ok(u.state().booked === 2 && !u.open() && !(await u.take("r4")).ok, "booked at the cap: the pool reads closed and a further take is refused");
+}
+
 // Zero sponsors nothing, and a place is never booked twice.
 {
   const z = B.createUptoGasBudget({ max: () => 0, local: createMemoryLimits(), store: createMemoryLimits() });
@@ -411,7 +481,11 @@ const settled = (h, want) => waitUntil(() => h.budget.state().held === want, { d
   const bookAt = src.indexOf("server.onAfterSettle(passingHook(HOOK_NAMES.uptoGasBook, uptoGasBookNote(uptoGasBudget)));");
   const placeAt = src.indexOf("server.onAfterVerify(refusingHook(HOOK_NAMES.uptoGasPlace, uptoGasPlaceCheck({ budget: uptoGasBudget, responseOnce, remember: uptoGasRemember }), UPTO_GAS_CHECK_REFUSAL));");
   ok(verifyAt > 0 && /declared: uptoGasDeclaredNow, remember: uptoGasRemember \}\), UPTO_GAS_CHECK_REFUSAL\)\);/.test(src.slice(verifyAt, verifyAt + 200)), "payments.js refuses before verification with the cheap check, on the keys declared now, a throw refusing");
-  ok(placeAt > verifyAt, "payments.js takes the place after verification, a throw refusing");
+  ok(placeAt > verifyAt, "payments.js judges the payment after verification, a throw refusing");
+  const takeAt = src.indexOf("server.onBeforeSettle(refusingHook(HOOK_NAMES.uptoGasTake, uptoGasSettleTake({ budget: uptoGasBudget, remember: uptoGasRemember }), UPTO_GAS_CHECK_REFUSAL));");
+  const allowanceAt = src.indexOf("registerFirstCallAllowanceSettleHook(server);", verifyAt);
+  const claimAt = src.indexOf("registerSettlementClaimHooks(server);", verifyAt);
+  ok(takeAt > allowanceAt && allowanceAt > 0 && claimAt > takeAt, "payments.js takes the place at the settle: after the hooks that abort or skip a settle, before the authorization claim");
   ok(bookAt > 0 && !src.includes("onBeforeSettle(passingHook(HOOK_NAMES.uptoGasBook"), "payments.js books after a settle, never when the settle is only asked for");
   ok(/routeExtensions: uptoGasRouteExtensions, open: \(\) => uptoGasBudget\.open\(\)/.test(src) && /uptoGasDeclaredNow = \(\) => \(uptoGasBudget\.open\(\) \? uptoGasLive\(\) : \[\]\)/.test(src), "the declaration follows the budget's word");
 }
