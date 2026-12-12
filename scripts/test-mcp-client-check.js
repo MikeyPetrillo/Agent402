@@ -43,6 +43,19 @@ const TMP = mkdtempSync(join(tmpdir(), "a402-mcp-client-check-"));
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
 
+// The scheduled workflow's alarm proof: a manual dispatch with force_fail
+// reads the check as failed without running it, so its issue path
+// (scripts/check-issue.js) can be proven by hand. The input reaches the shell
+// only through an env value set on dispatch, and the scheduled run never sets it.
+{
+  const wf = readFileSync(join(ROOT, ".github", "workflows", "mcp-clients.yml"), "utf8");
+  const step = wf.slice(wf.indexOf("- name: Independent client check against production"), wf.indexOf("  page:"));
+  ok(/workflow_dispatch:\n\s+inputs:\n\s+force_fail:[\s\S]*?type: boolean\n\s+default: false/.test(wf), "mcp-clients.yml: a dispatch takes force_fail, a boolean that defaults to false");
+  ok(step.includes("FORCE_FAIL: ${{ github.event_name == 'workflow_dispatch' && inputs.force_fail == true }}") && !/run: \|[\s\S]*\$\{\{\s*inputs\./.test(step), "the input reaches the step as an env value on a dispatch only, never written into the script");
+  ok(/if \[ "\$FORCE_FAIL" = "true" \]; then[\s\S]*?echo "exit=1" >> "\$GITHUB_OUTPUT"[\s\S]*?exit 0\n\s+fi/.test(step) && step.indexOf("FORCE_FAIL\" = \"true\"") < step.indexOf("node scripts/mcp-client-check.js"), "a forced run reads exit 1 before the client runs, so the page job files the issue");
+  ok(/node scripts\/check-issue\.js --title "\$TITLE"/.test(wf), "control: the page job files through scripts/check-issue.js");
+}
+
 // Asynchronous on purpose: the stub connectors below live in THIS process, so
 // a blocking spawnSync would starve them and every check would time out.
 const PROTOCOLS = ["2025-11-25", "2026-07-28"];

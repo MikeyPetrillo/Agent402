@@ -6,6 +6,9 @@
 # a real client validates schemas and answer shapes, so this is the view a
 # host gets, and the one a drift in names, descriptions or shapes breaks first.
 #
+# A dispatch with force_fail reads the check as failed without running it, so
+# the issue path can be proven by hand on main (the next clean run closes it).
+#
 # Schedule and dispatch only, never on a push: the CI lane runs the same check
 # against a local boot on every push (scripts/test-mcp-client-check.js). A
 # failure opens (or updates) ONE issue with the check lines and the next clean
@@ -17,6 +20,15 @@ on:
   schedule:
     - cron: "41 */6 * * *" # every 6 hours, at :41
   workflow_dispatch:
+    inputs:
+      force_fail:
+        # Proves the alarm path by hand (after a deploy, on main): the check
+        # job reads as failed without running the client, so the page job
+        # files the fixed-text issue through scripts/check-issue.js; the next
+        # clean run closes it. Nothing is read or spent.
+        description: "Read the check as failed without running it (proves the issue path)"
+        type: boolean
+        default: false
 
 # The job that installs packages and runs their code holds no GitHub token;
 # the page job, which installs nothing, holds issues: write and files.
@@ -52,8 +64,14 @@ jobs:
         env:
           MCP_CHECK_TARGET: prod
           MCP_CHECK_OUT: mcp-client-check.json
+          FORCE_FAIL: ${{ github.event_name == 'workflow_dispatch' && inputs.force_fail == true }}
         run: |
           set +e
+          if [ "$FORCE_FAIL" = "true" ]; then
+            echo "::notice::forced failure (manual dispatch with force_fail): the page job files the check's issue"
+            echo "exit=1" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           node scripts/mcp-client-check.js 2>&1 | tee check.log
           code=${PIPESTATUS[0]}
           MCP_CHECK_PROTOCOL=2026-07-28 MCP_CHECK_OUT=mcp-client-check-2026-07-28.json node scripts/mcp-client-check.js 2>&1 | tee -a check.log
