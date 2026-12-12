@@ -4,6 +4,7 @@
 // prints its result as the last JSON line. The parent passes data only.
 import { HTML_TOOLS } from "../../src/tools/html-kit.js";
 import { htmlPoolState } from "../../src/tools/html-pool.js";
+import { oursMs } from "./ours-clock.js";
 
 const strip = HTML_TOOLS.find((t) => t.slug === "html-strip");
 // Blocks nested as deep as the tools read (src/tools/html-nesting.js), many
@@ -16,8 +17,8 @@ const outcome = (p) => p.then((r) => ({ ok: true, chars: r.chars }), (e) => ({ o
 // Largest gap between 20 ms timer ticks while `p` runs: how long the main
 // thread was unavailable to anything else.
 async function lagWhile(p) {
-  let last = performance.now(), worst = 0, done = false;
-  const tick = setInterval(() => { const n = performance.now(); worst = Math.max(worst, n - last - 20); last = n; }, 20);
+  let last = oursMs(), worst = 0, done = false;
+  const tick = setInterval(() => { const n = oursMs(); worst = Math.max(worst, n - last - 20); last = n; }, 20);
   const r = await p.finally(() => { done = true; });
   clearInterval(tick);
   return { r, worstLagMs: Math.round(worst), done };

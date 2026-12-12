@@ -56,9 +56,12 @@ if (process.argv[2] === "--perf") {
   const sl = await import("../src/sales-ledger.js");
   const { monitorEventLoopDelay } = await import("node:perf_hooks");
   const h = monitorEventLoopDelay({ resolution: 5 });
-  // A timer that measures the longest turn directly, beside the histogram.
-  let last = performance.now(), maxGap = 0;
-  const tick = setInterval(() => { const t = performance.now(); maxGap = Math.max(maxGap, t - last); last = t; }, 2);
+  // A timer that measures the longest turn directly, on the ours clock
+  // (scripts/lib/ours-clock.js: a loaded host's run-queue wait is not a turn,
+  // a blocking wait is); the histogram beside it is wall time, printed only.
+  const { oursMs } = await import("./lib/ours-clock.js");
+  let last = oursMs(), maxGap = 0;
+  const tick = setInterval(() => { const t = oursMs(); maxGap = Math.max(maxGap, t - last); last = t; }, 2);
   global.gc?.();
   const heap0 = process.memoryUsage().heapUsed;
   h.enable();
@@ -68,9 +71,9 @@ if (process.argv[2] === "--perf") {
   h.disable();
   clearInterval(tick);
   const heapMb = (process.memoryUsage().heapUsed - heap0) / 1e6;
-  const sync0 = performance.now();
+  const sync0 = oursMs();
   sl.funnelLedger({ days: 30, weekDays: 7, now });
-  const syncMs = performance.now() - sync0;
+  const syncMs = oursMs() - sync0;
   console.log(JSON.stringify({ rows: ROWS, ms: Math.round(ms), syncMs: Math.round(syncMs), maxTurnMs: Math.round(maxGap), loopDelayMaxMs: Math.round(h.max / 1e6), heapMb: +heapMb.toFixed(1), wallets: out.week.outsidePayingWallets, days: out.byDay.length }));
   process.exit(0);
 }

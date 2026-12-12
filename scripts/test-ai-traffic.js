@@ -21,6 +21,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AI_AGENTS, AI_KINDS, AI_CLASS_OF_KIND, UA_SCAN_CHARS, aiAgentFor, aiClassFor } from "../src/ai-agents.js";
 import { classify, createTrafficStore, indexerFor, pageReadPath, CLASSES } from "../src/traffic-classifier.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 let pass = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { console.error(`FAIL: ${m}`); process.exit(1); } };
@@ -48,9 +49,9 @@ ok(aiAgentFor(`${"x".repeat(UA_SCAN_CHARS)} GPTBot/1.0`) === null && aiAgentFor(
 {
   // A hostile header: linear time, far under a millisecond per kilobyte.
   const hostile = "Claude-".repeat(4000) + "a".repeat(40_000);
-  const t = performance.now();
+  const t = oursMs();
   for (let i = 0; i < 200; i++) aiAgentFor(hostile);
-  const ms = performance.now() - t;
+  const ms = oursMs() - t;
   ok(ms < 200, `200 reads of a hostile 68 KB header take ${ms.toFixed(1)} ms`);
 }
 ok(aiClassFor("ChatGPT-User/1.0") === "ai-agent" && aiClassFor("OAI-SearchBot/1.0") === "ai-crawler" && aiClassFor("CCBot/2.0") === "ai-crawler" && aiClassFor("curl/8") === null, "the class of each kind");

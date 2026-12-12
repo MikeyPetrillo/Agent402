@@ -24,6 +24,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { serverSource } from "./lib/server-source.js";
+import { oursMs } from "./lib/ours-clock.js";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const { SKILL_PACKS } = await import("../src/skills.js");
 const { EXEC_TIERS } = await import("../src/tools/route-execute.js");
@@ -100,9 +101,9 @@ for (const q of ["current gold price", "current stock price", "current price", "
   "", "   ", "the of a"]) ok(phraseAliasHits(q) === null, `"${q}" writes no phrase`);
 ok(phraseAliasHits(null) === null && phraseAliasHits(undefined) === null && phraseAliasHits({ toString: 1 }) === null, "a value that is no query writes no phrase");
 {
-  const t0 = performance.now();
+  const t0 = oursMs();
   for (const s of ["current ".repeat(600), "bitcoin price ".repeat(300), "volatility of ".repeat(300) + "bitcoin", "current bitcoin ".repeat(200) + "price"]) phraseAliasHits(s);
-  ok(performance.now() - t0 < 50, "hostile repeats are read in bounded time");
+  ok(oursMs() - t0 < 50, "hostile repeats are read in bounded time");
 }
 
 // ---- the table ----
@@ -259,9 +260,9 @@ for (const q of ["5 plus", "plus 7", "a plus b", "c plus plus", "3 times a day",
   ok(arithmeticAsk(q) === null, `"${q}" is no expression`);
 }
 {
-  const t0 = performance.now();
+  const t0 = oursMs();
   for (const s of ["5 plus ".repeat(70), "1".repeat(400) + " plus 2", "seven ".repeat(80) + "plus", "5 multiplied ".repeat(40)]) arithmeticAsk(s);
-  ok(performance.now() - t0 < 50, "hostile arithmetic text is read in bounded time");
+  ok(oursMs() - t0 < 50, "hostile arithmetic text is read in bounded time");
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

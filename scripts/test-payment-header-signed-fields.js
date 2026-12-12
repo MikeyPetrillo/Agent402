@@ -14,6 +14,7 @@ import { payerFromRequest, paymentNonceIdentityOf } from "../src/payer.js";
 import { x402ScreenedAddressesOf } from "../src/x402-payer-screen.js";
 import { signedEvmAmountUsd } from "../src/paid-price.js";
 import { NETWORKS } from "../src/payments.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -109,9 +110,9 @@ ok(dropUnsignedAuthorization({ payload: "text" }).payload === "text" && dropUnsi
       const padded = [pad + "7", "0x" + pad + "7", "0X" + pad + "7"].map((n) => id(paymentReplayKey(req(evmP2(n)))));
       const zeros = ["0", "00", "0".repeat(601), "0".repeat(100_000), "0x0", "0x" + "0".repeat(100_000)].map(canonicalNonce);
       const longHex = "0x" + "0".repeat(50_000) + "ab".repeat(25_000), longDec = "0".repeat(40_000) + "9".repeat(60_000);
-      const t = performance.now();
+      const t = oursMs();
       const big = [canonicalNonce(longHex), canonicalNonce(longDec), canonicalNonce("0x" + "0".repeat(100_000) + "aB")];
-      out = { padded, zeros, big, ms: performance.now() - t, most: Math.max(0, ...parsed), calls: parsed.length };
+      out = { padded, zeros, big, ms: oursMs() - t, most: Math.max(0, ...parsed), calls: parsed.length };
     } finally { globalThis.BigInt = real; }
     ok(out.padded.every((k) => k === keys[0]), "a Permit2 nonce padded with 5,000 zeros, decimal or hex, is the bare nonce's payment to the replay guard");
     ok(out.zeros.every((z) => z === "0"), `an all-zero nonce of any length, decimal or hex, reads as 0 (${[...new Set(out.zeros.map((z) => z.slice(0, 8)))].join()})`);

@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { stripTags } from "./lib/html-text.js";
 import { serverSource } from "./lib/server-source.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 const DIR = mkdtempSync(join(tmpdir(), "child-safety-"));
 process.env.CHILD_SAFETY_EVENTS_FILE = join(DIR, "events.json");
@@ -52,8 +53,8 @@ ok(!C.refusalNamesMinors(filtered("safety_violations=[minor_violence]")), "a cat
   ok(JSON.stringify([...C.PROHIBITED_CONTENT_SUPPORT_CODES].sort()) === JSON.stringify([...fx.videoSupportCodes["Prohibited content"]].sort()) && JSON.stringify([...C.CHILD_DEPICTION_SUPPORT_CODES].sort()) === JSON.stringify([...fx.videoSupportCodes.Child].sort()), "the module's code lists are the documented ones");
   ok(/^\d{4}-\d{2}-\d{2}$/.test(fx.checked) && /^https:\/\//.test(fx.sources.image) && /^https:\/\//.test(fx.sources.video), "the fixture names the day it was read and its two sources");
   const long = "Support codes: " + "12345678, ".repeat(5000);
-  const t0 = Date.now(); C.refusalSupportCodesOf(long); C.refusalNamesMinors(filtered(long));
-  ok(Date.now() - t0 < 100, "a long list of codes is read in bounded time");
+  const t0 = oursMs(); C.refusalSupportCodesOf(long); C.refusalNamesMinors(filtered(long));
+  ok(oursMs() - t0 < 100, "a long list of codes is read in bounded time");
 }
 // The refusal text never rides out with the error.
 ok(!JSON.stringify(MINORS).includes("sexual_minors") && !Object.keys(MINORS).includes("providerRefusal"), "the provider's refusal text is not serialized with the error");

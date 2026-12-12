@@ -4,6 +4,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { KIT, _setMxLookupForTest } from "../src/tools/kit.js";
 import { mailboxProviderOf, MAILBOX_PROVIDER_TYPES, __mailboxProviders } from "../src/tools/mailbox-provider.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 let fail = 0, pass = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`ASSERT FAIL - ${m}`); } };
@@ -46,9 +47,9 @@ ok(idOf(["us-smtp-inbound-1.mimecast.com", "example-org.mail.protection.outlook.
 ok(__mailboxProviders.PROVIDERS.every(([id, name, type, sfx]) => /^[a-z0-9-]+$/.test(id) && name && MAILBOX_PROVIDER_TYPES.includes(type) && sfx.length && sfx.every((x) => x === x.toLowerCase() && !x.startsWith(".") && !x.endsWith("."))), "every table row is well formed");
 ok(new Set(__mailboxProviders.PROVIDERS.map((r) => r[0])).size === __mailboxProviders.PROVIDERS.length, "provider ids are unique");
 {
-  const t0 = Date.now();
+  const t0 = oursMs();
   mailboxProviderOf(Array.from({ length: 100_000 }, (_, k) => `mx${k}.${"a".repeat(200)}.example`), "example.org");
-  ok(Date.now() - t0 < 500, `a long MX list is read in bounded time (${Date.now() - t0} ms)`);
+  ok(oursMs() - t0 < 500, `a long MX list is read in bounded time (${oursMs() - t0} ms)`);
 }
 
 // --- the tool --------------------------------------------------------------------

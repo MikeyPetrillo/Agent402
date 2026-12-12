@@ -16,6 +16,7 @@ import { PNG } from "pngjs";
 import jpeg from "jpeg-js";
 import { stubGuardResolver, stubGuardLookup } from "./lib/guard-resolver-stub.js";
 import { bootServer } from "./lib/boot-server.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log("ok -", m); } else { fail++; console.error("FAIL -", m); } };
@@ -87,9 +88,9 @@ const OPTS = { tool: "test", formats: ["png", "jpeg"], maxBytes: 64 * 1024, maxP
   const big = { ...OPTS, maxBytes: 9_000_000 };
   let best = Infinity, err = null;
   for (let i = 0; i < 3; i++) {
-    const t = performance.now();
+    const t = oursMs();
     try { readInlineImage(alt, big); } catch (e) { err = e; }
-    best = Math.min(best, performance.now() - t);
+    best = Math.min(best, oursMs() - t);
   }
   ok(err?.statusCode === 400 && /whitespace/.test(err.message), `a text that is half whitespace is refused 400 (got ${err?.statusCode}: ${String(err?.message).slice(0, 80)})`);
   // The bound is read against this machine: one regex pass over the same
@@ -98,12 +99,12 @@ const OPTS = { tool: "test", formats: ["png", "jpeg"], maxBytes: 64 * 1024, maxP
   // costs about two.
   let scan = Infinity, copy = Infinity;
   for (let i = 0; i < 3; i++) {
-    let t = performance.now();
+    let t = oursMs();
     /[^A-Za-z0-9+/=\s]/.test(alt);
-    scan = Math.min(scan, performance.now() - t);
-    t = performance.now();
+    scan = Math.min(scan, oursMs() - t);
+    t = oursMs();
     alt.split(" ").join("");
-    copy = Math.min(copy, performance.now() - t);
+    copy = Math.min(copy, oursMs() - t);
   }
   const bound = Math.max(30, 4 * scan);
   ok(best < bound, `...within one short loop turn (${best.toFixed(1)} ms on 11.8 MB, under ${bound.toFixed(1)}: 30 ms or 4x one ${scan.toFixed(1)} ms scan)`);

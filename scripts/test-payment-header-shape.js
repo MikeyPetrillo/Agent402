@@ -20,6 +20,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { paymentHeaderShape, paymentHeaderShapeOf, paymentHeaderStructure, headerLengthBand, HEADER_SHAPES, HEADER_LENGTH_BANDS, HEADER_ENCODINGS } from "../src/payment-header-shape.js";
 import { canonicalizePaymentHeaders, parsePaymentHeaderVariant, isWellFormedPayment, encodePaymentHeader, decodePaymentHeader } from "../src/payment-header.js";
 import { classifyPaymentRejection } from "../src/payment-reject.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -61,9 +62,9 @@ ok(Object.keys(s).join(",") === "shape,lengthBand" && HEADER_SHAPES.includes(s.s
   `the shape holds two closed-set words and nothing of the value (${JSON.stringify(s)})`);
 // A long hostile value is read in bounded time.
 {
-  const t0 = performance.now();
+  const t0 = oursMs();
   for (const v of ["a".repeat(300_000) + "!", "Bearer " + "a ".repeat(100_000), "a.".repeat(100_000), "%".repeat(200_000), "0x" + "a".repeat(200_001)]) paymentHeaderShape(v);
-  const ms = performance.now() - t0;
+  const ms = oursMs() - t0;
   ok(ms < 500, `long hostile values are shaped in bounded time (${ms.toFixed(1)} ms)`);
 }
 
@@ -174,9 +175,9 @@ for (const [name, value] of Object.entries(notPayments)) {
   const hostile = paymentHeaderStructure(JSON.stringify({ x402Version: "2; drop", scheme: "<b>", network: "x".repeat(200), ["bad key"]: 1, ["$k"]: 1, ...Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`k${String(i).padStart(2, "0")}`, i])) }), { header: "authorization" });
   ok(hostile.header === null && hostile.x402Version === "other" && hostile.scheme === null && hostile.network === null && hostile.keys.length === 12 && hostile.otherKeys === 13, `caller-chosen words outside the patterns are not kept (${JSON.stringify(hostile)})`);
   ok(paymentHeaderStructure(null).encoding === "other" && paymentHeaderStructure({ toString: null }).keys.length === 0, "a value that is not text reads as other, never throws");
-  const t0 = performance.now();
+  const t0 = oursMs();
   for (const v of ["{" + "\"a\":1,".repeat(50_000), "%7B".repeat(50_000), "\"" + "a".repeat(200_000) + "\""]) paymentHeaderStructure(v);
-  ok(performance.now() - t0 < 500, "long hostile values are read in bounded time");
+  ok(oursMs() - t0 < 500, "long hostile values are read in bounded time");
   // The classifier reads by the intake's rules: a quoted junk value is malformed, not "unclassified".
   const PRH = Buffer.from(JSON.stringify({ x402Version: 2, accepts: [PAY.accepted] })).toString("base64");
   ok(classifyPaymentRejection({ paymentHeader: `"${STD}x"`, paymentRequiredHeader: PRH })?.reason === "malformed-header", "a value the intake could not read is malformed-header to the classifier too");

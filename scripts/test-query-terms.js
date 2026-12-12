@@ -4,6 +4,7 @@
 // router split on [^a-z0-9]+, so a CJK query produced zero terms and zero rows
 // while its English twin ranked three sellers. Offline, synthetic catalog.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { oursMs } from "./lib/ours-clock.js";
 process.env.X402_INDEX_CRAWL = "off";
 import { queryTerms, termMatcher, splitTokens, isCjkTerm, caseParts, caseRuns, CASE_SPLIT_MAX_CHARS, FILLER_TERMS, withoutFiller } from "../src/query-terms.js";
 const { routeQuery, _cacheForTests, allIndexedTools } = await import("../src/x402-index.js");
@@ -29,7 +30,7 @@ ok(eq(splitTokens("Gzip, HTML-strip"), ["gzip", "html", "strip"]), "splitTokens 
 ok(eq(splitTokens("GitHub OpenAI DeFi webPageToMarkdown"), ["github", "openai", "defi", "webpagetomarkdown"]), "splitTokens folds every run whole, brand-cased or camelCase");
 {
   const huge = "getTokenPrice".repeat(80000); // ~1 MB of camelCase
-  const t0 = performance.now(); const r = caseRuns(huge); const ms = performance.now() - t0;
+  const t0 = oursMs(); const r = caseRuns(huge); const ms = oursMs() - t0;
   ok(r.toks.length === 1 && r.parts === null && ms < 50, `a name longer than ${CASE_SPLIT_MAX_CHARS} characters is folded whole, not case-read (${ms.toFixed(1)} ms)`);
   const atLimit = "getTokenPrice".padEnd(CASE_SPLIT_MAX_CHARS, "x");
   const overLimit = "getTokenPrice".padEnd(CASE_SPLIT_MAX_CHARS + 1, "x");

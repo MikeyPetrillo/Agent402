@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadSnapshot, envGatedSegments, segmentsOf, accountFor, historySegments, historyPaths } from "./published-slugs.js";
 import { serverSource } from "./lib/server-source.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 let pass = 0;
 let proc = null; // the booted server, stopped on a failure so it never outlives the test
@@ -155,9 +156,9 @@ ok(retiredEntryFor("/v1/judge/vision")?.slug === "judge-vision" && retiredEntryF
 {
   // A long run of interior slashes is read in linear time (no end-anchored regex backtracking).
   const hostile = `/v1${"/".repeat(100000)}x`;
-  const t0 = process.hrtime.bigint();
+  const t0 = oursMs();
   const got = retiredEntryFor(hostile);
-  const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+  const ms = (oursMs() - t0);
   ok(got === null && ms < 200, `a path with 100k interior slashes resolves fast (${ms.toFixed(1)} ms)`);
   ok(retiredEntryFor(`/v1/judge/vision${"/".repeat(50000)}`)?.slug === "judge-vision", "a long trailing-slash run still resolves the retired route");
 }

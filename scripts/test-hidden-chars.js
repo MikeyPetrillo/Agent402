@@ -20,6 +20,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { hiddenCharacters, decodeTagCharacters } from "../src/hidden-chars.js";
 import { inlinedModules } from "./lib/server-source.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
@@ -124,15 +125,15 @@ ok(stale.length === 0, stale.length ? `ALLOW names a file outside the set: ${sta
   for (const [label, fn] of [["src", scan], ["mcp", scanMcp]]) {
     for (const mark of ["\u200e", "\u200f", "\u061c"]) {
       const inWord = "a" + mark.repeat(32000) + "b";
-      let t0 = performance.now();
+      let t0 = oursMs();
       const found = fn(inWord);
-      const ms = performance.now() - t0;
+      const ms = oursMs() - t0;
       ok(found.length === 32000, `${label}: a run of 32000 ${JSON.stringify(mark)} inside a word is 32000 findings (${found.length})`);
       ok(ms < 250, `${label}: that run is judged in ${ms.toFixed(1)} ms (bound 250)`);
       const between = "a " + mark.repeat(32000) + " b";
-      t0 = performance.now();
+      t0 = oursMs();
       const none = fn(between);
-      const ms2 = performance.now() - t0;
+      const ms2 = oursMs() - t0;
       ok(none.length === 0, `${label}: the same run between two words is not hidden text (${none.length})`);
       ok(ms2 < 250, `${label}: judged in ${ms2.toFixed(1)} ms (bound 250)`);
     }

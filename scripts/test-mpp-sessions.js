@@ -25,6 +25,7 @@ import { Session } from "mppx/tempo";
 import { privateKeyToAccount, generatePrivateKey } from "viem/accounts";
 import { sessionEnv, clientOn, makeBuyer, makeApp, createFakeTempo, TREASURY, SECRET } from "./lib/mpp-session-rig.js";
 import { waitUntil } from "./lib/wait-until.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 const SUITE_STORE = String(process.env.MPP_SESSION_SUITE_STORE || "memory");
 const { env, operatorKey } = sessionEnv(SUITE_STORE === "memory" ? { MPP_SESSION_STORE: "memory" } : {});
@@ -196,9 +197,9 @@ await test("the challenge carries the request mppx's own hook resolves", async (
   assert.notEqual(m2, m1);
   assert.ok(Date.parse(Challenge.deserializeList(m2)[0].expires) - (t0 + 21_000) >= 299_000, "a reused challenge has nearly its whole life left");
   for (let i = 0; i < 300; i++) sessions.mintSessionChallenge({ priceUsd: 0.5, description: "d", realm: "localhost", secretKey: SECRET, now: t0 + 21_000 });
-  const N = 100_000; let t = process.hrtime.bigint();
+  const N = 100_000; let t = oursMs();
   for (let i = 0; i < N; i++) sessions.mintSessionChallenge({ priceUsd: 0.5, description: "d", realm: "localhost", secretKey: SECRET, now: t0 + 21_000 });
-  const us = Number(process.hrtime.bigint() - t) / 1e3 / N;
+  const us = (oursMs() - t) * 1e3 / N;
   assert.ok(us < 10, `a reused challenge costs ${us.toFixed(2)} us`);
   // A 402 whose headers are nearly full keeps its other offers and leaves the session one out.
   const big = await fetch(`${s.app.base}/api/big`);

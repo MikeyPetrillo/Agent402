@@ -6,7 +6,7 @@
 //
 //   node scripts/test-cdp-kit.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { leastOurs } from "./lib/ours-clock.js";
+import { oursMs, leastOurs } from "./lib/ours-clock.js";
 import { generateKeyPairSync, createVerify, verify as edVerify } from "node:crypto";
 import { runAsRouteCall } from "../src/not-charged.js";
 import { serverSource } from "./lib/server-source.js";
@@ -1093,9 +1093,9 @@ await rejects(() => tool("onramp-link").handler({ address: "0x111111111111111111
         const hostile = ["'" + "\\'".repeat(SQL_MAX_CHARS / 2), "(".repeat(SQL_MAX_CHARS), "(SELECT ".repeat(Math.floor(SQL_MAX_CHARS / 8)), "limit ".repeat(SQL_MAX_CHARS / 6), "/**/".repeat(SQL_MAX_CHARS / 4),
           // An unterminated literal of escaped quotes ending in a lone backslash: the shape that was quadratic.
           "SELECT 1 FROM solana.instructions WHERE block_time >= \"" + "\\\"".repeat(SQL_MAX_CHARS / 2 - 40) + "\\", "'" + "\\'".repeat(SQL_MAX_CHARS / 2 - 1) + "\\", "`" + "\\`".repeat(SQL_MAX_CHARS / 2 - 1) + "\\"];
-        const t0 = performance.now();
+        const t0 = oursMs();
         for (const h of hostile) { sqlCode(h); subqueryDepth(h); cappedSql(h); hasOuterOrderBy(h); solanaRangeRefusal(h); }
-        const took = performance.now() - t0;
+        const took = oursMs() - t0;
         ok(took < 400, `the query readers stay linear on eight hostile queries at the cap (${took.toFixed(0)} ms)`);
       }
       ok(cappedSql(deep + " LIMIT" + " ".repeat(60) + "5000").sql === deep + " LIMIT" + " ".repeat(60) + String(SQL_MAX_ROWS + 1) && cappedSql(deep + " LIMIT\n\n  5000").sql === deep + ` LIMIT\n\n  ${SQL_MAX_ROWS + 1}`, "a count far from its LIMIT (spaces, lines) is still the outer LIMIT");

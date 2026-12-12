@@ -84,9 +84,9 @@ const fetcher = (body) => async () => { hits++; if (body instanceof Error) throw
 
   // --- we reuse kit.js's hardened parser, not a second one ----------------
   const evil = parseRobots("User-agent: *\nDisallow: /a*a*a*a*a*a*a*a*!\n");
-  const t0 = Date.now();
+  const t0 = oursMs();
   robotsAllows(evil, "Agent402", "/" + "a".repeat(400));
-  ok(Date.now() - t0 < 500,
+  ok(oursMs() - t0 < 500,
     "the shared parser's wildcard cap still bounds a catastrophic-backtracking rule (both sides third-party text)");
 }
 
@@ -212,3 +212,5 @@ const fetcher = (body) => async () => { hits++; if (body instanceof Error) throw
 
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
+
+import { oursMs } from "./lib/ours-clock.js";

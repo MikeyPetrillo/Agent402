@@ -19,7 +19,7 @@
 //   node scripts/test-audio-probe-bound.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { probeDurationSeconds } from "../src/tools/stt-kit.js";
-import { gapMeter, bound } from "./lib/ours-clock.js";
+import { oursMs, gapMeter, bound } from "./lib/ours-clock.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -81,9 +81,9 @@ const crafted = {
   "M4A (ilst items in udta/meta)": Buffer.concat([ftyp(), box("moov", box("udta", box("meta", Buffer.concat([Buffer.alloc(4), box("ilst", empties("\xa9nam", OVER))]))))]),
 };
 for (const [name, buf] of Object.entries(crafted)) {
-  const t0 = performance.now();
+  const t0 = oursMs();
   const c = containerHeaderCount(buf);
-  const ms = performance.now() - t0;
+  const ms = oursMs() - t0;
   ok(c.over && c.headers === CONTAINER_HEADERS_MAX + 1, `${name}: ${OVER} headers are counted past the bound and the walk stops there (${c.kind}, ${c.headers}, ${ms.toFixed(1)} ms)`);
 }
 const ordinary = {

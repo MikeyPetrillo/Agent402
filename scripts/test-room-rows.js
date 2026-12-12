@@ -22,6 +22,7 @@ import {
   resortFeeOf, parkingOf, rateOptionsOf, discountsOf,
   NOT_LISTED, APPLIANCES, FEATURES, EVIDENCE, RATE_OPTIONS, VIEWS,
 } from "../src/tools/room-rows.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -144,10 +145,10 @@ const IMG = "https://media.coralcrest.example/rooms/";
   ok(r("Lovely place.", "Cozy cabin").sleeps === NOT_LISTED && typeof r("Sleeps 4.").sleeps === "number", "a value is a number or not listed");
   ok(roomRows({ text: "Lovely place.", title: "", sourcePage: "u" }).rows.length === 0, "a page that names no room type and states no room fact has no row");
   ok(photoKeys("https://A.example/x/Kitchen-sanbar-web.jpg?w=300").file === "kitchen-sanbar" && photoKeys("https://cdn.example/y/Kitchen-sanbar-600x400.jpg").file === "kitchen-sanbar" && photoKeys("https://h.example/image1.jpg").file === null, "the same file by name, size suffixes aside; a generic name is never a match");
-  const t0 = performance.now();
+  const t0 = oursMs();
   for (const f of [resortFeeOf, parkingOf, discountsOf, (s) => rateOptionsOf(s, "<option>".repeat(20_000))]) f(["$9".repeat(300) + " resort fee valet self-parking " + "9".repeat(300), "% off ".repeat(100)]);
   roomRows({ text: `### Suite\n${"682 to ".repeat(5_000)}square feet\n${"no ".repeat(10_000)}dishwasher`, title: "x", sourcePage: "u" });
-  ok(performance.now() - t0 < 500, `hostile text is read in bounded time (${Math.round(performance.now() - t0)} ms)`);
+  ok(oursMs() - t0 < 500, `hostile text is read in bounded time (${Math.round(oursMs() - t0)} ms)`);
 }
 
 // --- render's expand: what the page keeps behind its controls fills what its visible text leaves not listed ---

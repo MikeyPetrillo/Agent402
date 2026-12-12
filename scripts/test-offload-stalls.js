@@ -215,9 +215,9 @@ const digest = (r) => createHash("sha256").update(JSON.stringify([r.total, r.mat
   // that only a runner several times slower than usual reaches.
   i = 0;
   for (const [o, v] of [...cache]) if (i++ % 2 === 0) cache.set(o, { ...v, tools: v.tools.map((t) => ({ ...t, description: `${t.description} again` })) });
-  const t0 = performance.now();
+  const t0 = oursMs();
   x.routeQuery({ query: Q, top: 25, ...routeCtx });
-  const inlineMs = performance.now() - t0;
+  const inlineMs = oursMs() - t0;
   const bound = Math.min(1000, Math.max(GAP_MS, inlineMs * 0.4));
   ok(pendingBefore > 1000 && worst < bound, `a route query over a ${pendingBefore}-entry index backlog never holds the loop long (worst ${Math.round(worst)} ms, collector subtracted; bound ${Math.round(bound)} ms: ${GAP_MS} ms or 40% of the ${Math.round(inlineMs)} ms inline drain, under 1000 ms)`);
   // A row's first statics run the listing screen: the scan of a pending
@@ -641,9 +641,9 @@ const digest = (r) => createHash("sha256").update(JSON.stringify([r.total, r.mat
     const sliced = await mp.marketPageAsync("base", "https://agent402.tools", opts);
     let steps = 0, longest = 0;
     const g = mp._marketPageChainStepsForTest("base", "https://agent402.tools", opts);
-    let t = performance.now(), r = g.next();
-    while (!r.done) { const now = performance.now(); longest = Math.max(longest, now - t); steps++; t = performance.now(); r = g.next(); }
-    longest = Math.max(longest, performance.now() - t);
+    let t = oursMs(), r = g.next();
+    while (!r.done) { const now = oursMs(); longest = Math.max(longest, now - t); steps++; t = oursMs(); r = g.next(); }
+    longest = Math.max(longest, oursMs() - t);
     ok(base > 1000 && one === sliced && r.value === one, `the /base page${all ? " (?all=1)" : ""} built in steps equals the one-pass build (${base} sellers, ${one.length} bytes)`);
     ok(steps >= Math.floor(base / 250) * 3, `...in ${steps} steps (at least three per 250 sellers: the count, the stat join and the roster walk)`);
     ok(longest < GAP_MS, `...none longer than ${GAP_MS} ms (longest ${Math.round(longest)} ms)`);

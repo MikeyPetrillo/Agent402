@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 import { NAMED_ENTITY_TOOLS, extractNamedEntities, TEXT_MAX_CHARS, ENTITY_MAX, SPAN_MAX_TOKENS, CPU_BUDGET_MS } from "../src/tools/named-entities-kit.js";
 import { WALLET_ONLY_SLUGS } from "../src/pow.js";
 import { FREE_TIER_SLUGS } from "../src/free-tier.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 let pass = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { console.error("FAIL:", m); process.exit(1); } };
@@ -78,9 +79,9 @@ for (const [input, why] of [[{}, "missing text"], [{ text: "  " }, "blank text"]
     Array.from({ length: 4000 }, (_, i) => `Dr Q${i.toString(36)} met Zed${i.toString(36)}.`).join(" "),
   ];
   for (const s of shapes) {
-    const t0 = performance.now();
+    const t0 = oursMs();
     const r = tool.handler({ text: s.slice(0, TEXT_MAX_CHARS) });
-    const ms = performance.now() - t0;
+    const ms = oursMs() - t0;
     ok(ms < 250 && r.entities.length <= ENTITY_MAX && r.unclassified.length <= 50 && JSON.stringify(r).length < 200_000, `hostile shape ${JSON.stringify(s.slice(0, 12))}: ${ms.toFixed(0)} ms, bounded answer`);
   }
 }

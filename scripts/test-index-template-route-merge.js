@@ -24,6 +24,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { ownStoreEnv } from "./lib/own-stores.js";
 import { readFileSync } from "node:fs";
+import { oursMs } from "./lib/ours-clock.js";
 Object.assign(process.env, ownStoreEnv("template-route-merge"));
 process.env.X402_INDEX_CRAWL = "off";
 process.env.SELLER_PROBE_DAILY_BUDGET = "off";
@@ -71,9 +72,9 @@ const SOL = "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T";
   for (const [input, want] of cases) ok(unescapeTemplateSegments(input) === want, `rule: ${input.slice(0, 60)} -> ${want.slice(0, 60)} (got ${unescapeTemplateSegments(input).slice(0, 60)})`);
   ok(unescapeTemplateSegments(undefined) === "" && unescapeTemplateSegments(null) === "", "rule: a missing path reads as empty");
   const long = "/%7B".repeat(200_000);
-  const t0 = performance.now();
+  const t0 = oursMs();
   unescapeTemplateSegments(long);
-  ok(performance.now() - t0 < 500, "rule: a long hostile path is read in linear time");
+  ok(oursMs() - t0 < 500, "rule: a long hostile path is read in linear time");
 }
 
 // The crawl, with stub documents.

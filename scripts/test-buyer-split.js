@@ -18,6 +18,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { oursMs } from "./lib/ours-clock.js";
 
 process.env.SALES_LEDGER_DB = join(mkdtempSync(join(tmpdir(), "buyer-split-")), "sales.db");
 const { buyerSplitReport, buyerSplitReportAsync, RETURN_WINDOW_MS } = await import("../src/buyer-split.js");
@@ -97,8 +98,8 @@ ok(got.length === 1 && got[0].slug === "search" && got[0].payer === A && Number(
   raw.transaction(() => { for (let i = 0; i < N; i++) ins.run(now - 3 * DAY + i * 10, `tool-${i % 40}`, `0x${(i % 700).toString(16).padStart(40, "0")}`, `0xpage${i}`); })();
   raw.close();
   const sync = ledger.x402SalesSlugWindow(now - 4 * DAY, now + DAY);
-  let turns = 0, gap = 0, last = performance.now(), on = true;
-  const tick = () => { const t = performance.now(); gap = Math.max(gap, t - last); last = t; turns++; if (on) setImmediate(tick); };
+  let turns = 0, gap = 0, last = oursMs(), on = true;
+  const tick = () => { const t = oursMs(); gap = Math.max(gap, t - last); last = t; turns++; if (on) setImmediate(tick); };
   setImmediate(tick);
   ledger._setSummaryPageCostForTests(() => { const end = performance.now() + 15; while (performance.now() < end); });
   const paged = await ledger.x402SalesSlugWindowAsync(now - 4 * DAY, now + DAY);
@@ -108,7 +109,7 @@ ok(got.length === 1 && got[0].slug === "search" && got[0].payer === A && Number(
   ok(paged.length === sync.length && paged.length >= N && [...paged].map(key).sort().join() === [...sync].map(key).sort().join(), `the paged read answers the one-query read's rows (${paged.length} of ${sync.length})`);
   ok(turns >= 4 && gap < 50, `the paged read yields between pages of row ids (${turns} turns, longest ${gap.toFixed(0)} ms with a 15 ms page cost)`);
   const many = Array.from({ length: 200_000 }, (_, i) => ({ ts: w.fromMs + (i % 29) * DAY + i, payer: `0x${(i % 3000).toString(16).padStart(40, "0")}`, internal: i % 10 === 0 ? 1 : 0, slug: `tool-${i % 400}` }));
-  turns = 0; gap = 0; last = performance.now(); on = true; setImmediate(tick);
+  turns = 0; gap = 0; last = oursMs(); on = true; setImmediate(tick);
   const t0 = performance.now();
   const asyncReport = await buyerSplitReportAsync(many, new Set(), w);
   const asyncMs = performance.now() - t0;

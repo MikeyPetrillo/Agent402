@@ -16,6 +16,7 @@
 //
 // Run: node scripts/test-seller-provided-envelope.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { oursMs } from "./lib/ours-clock.js";
 process.env.AGENT402_SHOW_ROUTER ??= "1";
 import express from "express";
 import {
@@ -312,9 +313,9 @@ const toolRow = (origin, over) => ({ seller: origin, method: "POST", route: "/v1
   }
   const big = {};
   for (let i = 0; i < 5000; i++) big[`k${i}`] = `v${i}`;
-  const t0 = performance.now();
+  const t0 = oursMs();
   const wide = screenMppSellerForServe({ origin: "https://w.example.test", name: "W", docs: big, provider: big, endpoints: [{ method: "GET", path: "/x", payment: big, inputExample: big }] });
-  const ms = performance.now() - t0;
+  const ms = oursMs() - t0;
   ok(wide.docs === null && Object.keys(wide.sellerProvided.endpoints[0].payment).length <= 16 && ms < 500, `a record of many names is read in bounded work (${ms.toFixed(1)} ms)`);
 }
 

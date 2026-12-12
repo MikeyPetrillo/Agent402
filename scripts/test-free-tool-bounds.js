@@ -58,8 +58,8 @@ const bestOf = async (fn) => {
 const loopHold = async (fn) => {
   let best = null;
   for (let attempt = 0; attempt < 3; attempt++) {
-    let hold = 0, turns = 0, last = performance.now(), running = true;
-    const tick = () => { if (!running) return; const now = performance.now(); hold = Math.max(hold, now - last); last = now; turns++; setImmediate(tick); };
+    let hold = 0, turns = 0, last = oursMs(), running = true;
+    const tick = () => { if (!running) return; const now = oursMs(); hold = Math.max(hold, now - last); last = now; turns++; setImmediate(tick); };
     setImmediate(tick);
     const t = performance.now();
     let out, err;

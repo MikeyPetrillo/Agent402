@@ -17,8 +17,8 @@
 //      serve equal a direct read of the ledger.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import assert from "node:assert/strict";
-import { schedstatRequired } from "./lib/ours-clock.js"; // under CI on Linux only (see the file)
-import { mkdtempSync, readFileSync as readProcFile, rmSync, writeFileSync } from "node:fs";
+import { oursMs, OURS_READING, schedstatRequired, blockingWaitVisible } from "./lib/ours-clock.js";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -43,16 +43,15 @@ const ok = (c, m) => { n++; assert.ok(c, m); console.log(`ok - ${m}`); };
 // that queue and is ours: a buyer waits through it as through CPU work, and
 // a reading of thread CPU alone saw a 200 ms Atomics.wait as 0 ms. The queue
 // wait is the second field of the thread's schedstat (Linux, where CI runs);
-// where that file is missing the hold is the thread's CPU time, which misses
-// a blocking wait, so under CI the file is required.
+// where that file is missing the shared ours clock (scripts/lib/ours-clock.js)
+// adds the thread's time off the CPU while the host's cores sat idle, so a
+// blocking wait still reads there unless the host is saturated; under CI the
+// file is required.
 const threadCpuMs = () => { const u = process.threadCpuUsage(); return (u.user + u.system) / 1000; };
-const SCHEDSTAT = (() => { const p = `/proc/self/task/${process.pid}/schedstat`; try { return /^\d+ \d+ \d+/.test(readProcFile(p, "utf8")) ? p : null; } catch { return null; } })();
-const queuedMs = () => Number(readProcFile(SCHEDSTAT, "utf8").split(" ")[1]) / 1e6;
-// A clock that advances only while the time is ours; a hold is its advance.
-const oursMs = SCHEDSTAT ? () => performance.now() - queuedMs() : threadCpuMs;
-const HOLD_READING = SCHEDSTAT ? "wall time less run-queue wait" : "thread CPU";
-console.log(`# loop holds read as ${HOLD_READING}${SCHEDSTAT ? "" : " (no schedstat here: a blocking wait reads as 0)"}`);
-if (schedstatRequired()) assert.ok(SCHEDSTAT, "under CI the main thread's schedstat must be readable, so a blocking wait is measured");
+const HOLD_READING = OURS_READING;
+const BLOCKING_SEEN = blockingWaitVisible();
+console.log(`# loop holds read as ${HOLD_READING}${BLOCKING_SEEN ? "" : " (the host's cores are saturated: a blocking wait cannot be told from a run-queue wait now, so the blocking-wait controls do not run)"}`);
+if (schedstatRequired()) assert.ok(OURS_READING === "wall time less run-queue wait", "under CI the main thread's schedstat must be readable, so a blocking wait is measured");
 // Same-machine baseline: a fixed job of the kind the builders do (objects
 // built, serialized, parsed, sorted), the fastest of three runs so one
 // collector pause does not decide it. Every loop-hold bound below is the
@@ -203,7 +202,7 @@ const blockFor = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 
     ok(!heldUnder(r.ms, limit), `a deliberate ${5 * limit} ms hold fails the ${name} pin (measured ${r.ms} ms; ${note})`);
   }
   // A hold that is not CPU work: the thread blocked in a synchronous wait.
-  if (SCHEDSTAT) {
+  if (BLOCKING_SEEN) {
     const r = await blockOf(async () => blockFor(2 * GAP_MS));
     ok(!heldUnder(r.ms, GAP_MS), `a deliberate ${2 * GAP_MS} ms blocking wait fails the GAP pin (measured ${r.ms} ms ours; longest gap ${r.raw} ms)`);
   }
@@ -263,7 +262,7 @@ async function longestStep(makeSteps, walks = 3) {
   ok(!heldUnder(once.single, STEP_BOUND_MS) && heldUnder(once.longest, STEP_BOUND_MS), `${3 * STEP_BOUND_MS} ms of runtime work in one walk's step is not the step's (that walk read ${once.single.toFixed(1)} ms; the step's least over three walks ${once.longest.toFixed(1)} ms)`);
   const every = await longestStep(walk(10, () => cpuSpin(2 * STEP_BOUND_MS)));
   ok(!heldUnder(every.longest, STEP_BOUND_MS), `${2 * STEP_BOUND_MS} ms of work the step does on every walk fails the step pin (read ${every.longest.toFixed(1)} ms; ${STEP.note})`);
-  if (SCHEDSTAT) {
+  if (BLOCKING_SEEN) {
     const waits = await longestStep(walk(10, () => blockFor(2 * STEP_BOUND_MS)));
     ok(!heldUnder(waits.longest, STEP_BOUND_MS), `a ${2 * STEP_BOUND_MS} ms blocking wait the step makes on every walk fails the step pin (read ${waits.longest.toFixed(1)} ms; ${STEP.note})`);
   }
@@ -632,9 +631,9 @@ const mp = await import("../src/market-page.js");
   const economySnap = null;
   for (const all of [false, true]) {
     const opts = { snapshot: labelled, leaderboardSnap, economySnap, all, wallet: "0x" + "9".repeat(40), host: null, routerChains: ["base", "solana"], chainsOffered: 12, tempo: true };
-    const t0 = performance.now();
+    const t0 = oursMs();
     const whole = mp.marketPage(null, "https://agent402.tools", opts);
-    const oneTurnMs = Math.round(performance.now() - t0);
+    const oneTurnMs = Math.round(oursMs() - t0);
     const sliced = await blockOf(() => mp.marketPageAsync(null, "https://agent402.tools", opts));
     ok(sliced.value === whole && whole.length > 100_000, `/marketplace${all ? "?all=1" : ""}: the sliced page is the one-turn page, byte for byte (${whole.length} chars, ${labelled.sellers.length} sellers)`);
     // The page's own work per step, timed step by step: no step is more than

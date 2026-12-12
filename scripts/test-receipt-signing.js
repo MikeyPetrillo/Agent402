@@ -31,6 +31,7 @@ import { verifyReceipt as clientVerify, receiptRequestDigest } from "../client/r
 import { paidToOf } from "../src/paid-price.js";
 import { CONFORMANCE_PATH } from "../src/conformance.js";
 import { LEAD_SENTENCE, leadSentence, LEAD_ACTIONS_LINE, LEAD_FRESH } from "../src/positioning.js";
+import { oursMs } from "./lib/ours-clock.js";
 // Page text for the copy checks (not a sanitizer): drop tags to a fixed point.
 const textOf = (html) => { let s = String(html), prev; do { prev = s; s = s.replace(/<[^<>]*>/g, ""); } while (s !== prev); return s; };
 const ledeOf = (html) => textOf((html.match(/<p class="hm-lede"[^>]*>([\s\S]*?)<\/p>/) || [])[1] || "").replace(/\s+/g, " ").replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").trim();
@@ -162,9 +163,9 @@ const xOf = (kp) => kp.publicKey.export({ format: "jwk" }).x;
   // Cost per paid call: record, digests of a 2 KB answer, sign.
   const body2k = Buffer.alloc(2048, 7);
   for (let i = 0; i < 200; i++) signReceipt(rec, signer);
-  const N = 3000, t0 = process.hrtime.bigint();
+  const N = 3000, t0 = oursMs();
   for (let i = 0; i < N; i++) signReceipt(buildReceiptRecord({ ...rec, requestSha256: requestDigest("POST", "/api/hash", reqBody), responseSha256: responseDigest(body2k) }), signer);
-  const perCallMs = Number(process.hrtime.bigint() - t0) / 1e6 / N;
+  const perCallMs = (oursMs() - t0) / N;
   await ok(perCallMs < 1, `building and signing a receipt costs ${perCallMs.toFixed(3)} ms a call (under 1 ms)`);
 
   // The middleware alone: no receipt unless describe says settled and the

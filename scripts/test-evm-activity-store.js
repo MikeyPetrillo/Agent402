@@ -15,6 +15,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { mkdtempSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { oursMs } from "./lib/ours-clock.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -159,10 +160,10 @@ if (store) {
     expand: (b) => (b && typeof b === "object" && Number.isInteger(b.n) ? { n: b.n } : null),
   });
   for (let i = 0; i < KEYS; i++) s.note(`k${i}`, { n: i });
-  let longest = 0, last = performance.now();
-  const mon = setInterval(() => { const t = performance.now(); longest = Math.max(longest, t - last); last = t; }, 1);
+  let longest = 0, last = oursMs();
+  const mon = setInterval(() => { const t = oursMs(); longest = Math.max(longest, t - last); last = t; }, 1);
   await new Promise((r) => setTimeout(r, 20));
-  longest = 0; last = performance.now();
+  longest = 0; last = oursMs();
   const r = await s.flush({ max: 100 });
   await new Promise((r2) => setTimeout(r2, 20));
   clearInterval(mon);

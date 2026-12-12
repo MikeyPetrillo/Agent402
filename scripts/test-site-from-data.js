@@ -23,6 +23,7 @@ import zlib from "node:zlib";
 import { SITE_FROM_DATA_TOOLS, SITE_LIMITS, buildSiteZip, compileTemplate } from "../src/tools/site-from-data-kit.js";
 import { FREE_TIER_SLUGS } from "../src/free-tier.js";
 import { WALLET_ONLY_SLUGS } from "../src/pow.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -254,7 +255,7 @@ const base = { baseUrl: "https://example.com", template: "<p>{{title}}</p>", row
 
 // 5. Linear on adversarial templates.
 {
-  const time = (fn) => { const t0 = performance.now(); try { fn(); } catch { /* refusals are fine */ } return performance.now() - t0; };
+  const time = (fn) => { const t0 = oursMs(); try { fn(); } catch { /* refusals are fine */ } return oursMs() - t0; };
   const n = SITE_LIMITS.templateChars;
   const cases = { braces: "{".repeat(n), openPh: "{{a".repeat(n / 3), tags: "<a".repeat(n / 2), raw: "<script></script>".repeat(n / 17), comments: "<!--".repeat(n / 4), quotes: '<a b="'.repeat(n / 6), attrs: "<a b=c ".repeat(n / 7) };
   // Ten times the cap, straight to the compiler: a search that is not windowed goes quadratic here.

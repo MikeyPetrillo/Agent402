@@ -9,6 +9,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import dns from "node:dns";
 import dnsP from "node:dns/promises";
 import { syncBuiltinESMExports } from "node:module";
+import { oursMs } from "./lib/ours-clock.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -66,9 +67,9 @@ for (const [n, want] of canon) {
   ok(got === want && canonicalDnsName(got) === got && internalNameReason(got) === null, `(control) ${JSON.stringify(n)} is allowed and queried as ${want} (${got})`);
 }
 {
-  const t0 = Date.now();
+  const t0 = oursMs();
   internalNameReason(`${".".repeat(200_000)}x`); internalNameReason(`x${".".repeat(200_000)}`); internalNameReason("a.".repeat(100_000));
-  ok(Date.now() - t0 < 500, `a long run of dots is judged in bounded time (${Date.now() - t0} ms)`);
+  ok(oursMs() - t0 < 500, `a long run of dots is judged in bounded time (${oursMs() - t0} ms)`);
 }
 
 // --- every caller refuses before the query ---------------------------------------------

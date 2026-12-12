@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import { bootServer } from "./lib/boot-server.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 const ms = await import("../src/memory-stores.js");
 let pass = 0, fail = 0;
@@ -55,15 +56,15 @@ for (let k = 0; k < 60; k++) {
 // sampling avoids. A slow runner slows both, so the time bounds and the read
 // budget are a share of it (never under the 40-50 ms they were), under an
 // absolute cap; a read that walked whole stores would take about all of it.
-const t00 = performance.now();
+const t00 = oursMs();
 JSON.stringify(flat);
-const fullMs = performance.now() - t00;
+const fullMs = oursMs() - t00;
 const READ_BOUND = Math.min(250, Math.max(50, fullMs * 0.5));
 // The skip check gets room past a collector pause; only a read that walks
 // whole stores would still run out of it.
 const BUDGET = Math.min(500, Math.max(100, fullMs));
 // The fastest of three reads: one collector pause does not decide the bound.
-const timedRead = (opts) => { let best = null; for (let k = 0; k < 3; k++) { const t0 = performance.now(); const r = ms.memoryStoreFigures(opts); const wall = performance.now() - t0; if (!best || wall < best.wall) best = { r, wall }; } return best; };
+const timedRead = (opts) => { let best = null; for (let k = 0; k < 3; k++) { const t0 = oursMs(); const r = ms.memoryStoreFigures(opts); const wall = oursMs() - t0; if (!best || wall < best.wall) best = { r, wall }; } return best; };
 {
   const { r, wall } = timedRead({ budgetMs: BUDGET });
   ok(wall < READ_BOUND && r.readMs < READ_BOUND, `the whole read stays bounded at production scale (${wall.toFixed(1)} ms, ${Object.keys(r.stores).length} stores; bound ${Math.round(READ_BOUND)} ms: 50 ms or half of the ${Math.round(fullMs)} ms whole-store serialize)`);

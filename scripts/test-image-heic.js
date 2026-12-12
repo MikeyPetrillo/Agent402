@@ -26,6 +26,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PNG } from "pngjs";
+import { oursMs } from "./lib/ours-clock.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log("ok -", m); } else { fail++; console.error("FAIL -", m); } };
@@ -335,7 +336,7 @@ function grid({ rows, columns, outW = columns * 512, outH = rows * 512, tileW = 
     const start = ftyp.length + 8 + body(mkIloc(0, 0)).length + 8;
     return Buffer.concat([ftyp, box("meta", body(mkIloc(start, start + 8))), box("mdat", Buffer.from([0, 0, 0, 0, 2, 0, 2, 0]), Buffer.alloc(8))]);
   };
-  const timed = (buf) => { const t = performance.now(); let e = null; try { heifLayout(buf); } catch (x) { e = x; } return { e, ms: performance.now() - t }; };
+  const timed = (buf) => { const t = oursMs(); let e = null; try { heifLayout(buf); } catch (x) { e = x; } return { e, ms: oursMs() - t }; };
   const many = timed(hostile({ repeats: 34000, ipmaBoxes: 1, links: 1 }));
   ok(many.e?.statusCode === 400 && /do not match its layout/.test(many.e.message) && many.ms < 100, `a grid whose tile list far exceeds its layout is refused 400 before per-tile work (${Math.round(many.ms)} ms)`);
   const links = timed(hostile({ repeats: 4, ipmaBoxes: 15 }));

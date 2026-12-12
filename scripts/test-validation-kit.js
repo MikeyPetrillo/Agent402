@@ -2,6 +2,7 @@
 // phone-format, xml-validate, base-detect and ipv6-expand were retired 2026-08-25.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { VALIDATION_TOOLS } from "../src/tools/validation-kit.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 const tool = (slug) => VALIDATION_TOOLS.find((t) => t.slug === slug);
 let pass = 0, fail = 0;
@@ -115,9 +116,9 @@ for (const [input, field] of [[{}, "vat"], [{ vat: "" }, "vat"], [{ vat: " .- " 
 }
 // Bounded work: the longest accepted input and a hostile one answer fast.
 {
-  const t0 = process.hrtime.bigint();
+  const t0 = oursMs();
   for (let i = 0; i < 2000; i++) { try { vat({ vat: "DE" + " -".repeat(19) }); } catch {} try { vat({ vat: "x".repeat(100000) }); } catch {} }
-  const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+  const ms = (oursMs() - t0);
   ok(ms < 2000, `vat 4000 hostile calls in ${ms.toFixed(0)} ms`);
 }
 
