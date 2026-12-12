@@ -4,6 +4,7 @@
 
 import { ledgerShell, ledgerFooterCompact, breadcrumbTrail, codeBlock, HOME_CRUMB } from "./ledger-chrome.js";
 import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
+import { markdownAlternate } from "./markdown-negotiation.js";
 
 import { REPO_URL } from "./repo-link.js";
 export function webhooksPage(baseUrl) {
@@ -133,5 +134,6 @@ await paid.call("memory-write", { key: "example-title", value: page.title });`, 
     extraCss,
     jsonLd: crumbs.ld,
     body,
+    alternates: markdownAlternate(baseUrl, "/docs/webhooks"),
   });
 }

@@ -10,6 +10,7 @@
 import { docMarkdownCopy, docsApi, docsPage } from "../docs.js";
 import { MOVED_GUIDES, guideMarkdown, guidePage, guidesIndex } from "../guides.js";
 import { markHtmlWithMarkdown, prefersMarkdown, sendMarkdown } from "../markdown-negotiation.js";
+import { registerConvertedPage } from "../page-markdown.js";
 import { pageRenderCache } from "../page-render-cache.js";
 import { ledgerDocsPage } from "../ledger-docs.js";
 import { CATEGORIES } from "../pages.js";
@@ -117,8 +118,10 @@ app.get("/api/skill-packs/:slug/prompt", (req, res) => {
 // syncs to the GitHub wiki via CI). /docs/api is registered *before* the
 // parameterized /docs/:slug so the literal "api" path doesn't get captured
 // as a wiki slug lookup.
-app.get("/docs", (_req, res) => htmlCache(res, 300, 900).send(ledgerDocsPage(BASE_URL, CATALOG)));
-app.get("/docs/api", (_req, res) => htmlCache(res, 300, 900).send(docsApi(BASE_URL, Object.values(CATALOG), CATEGORIES)));
+// The hub and the API reference have a markdown copy converted from the page
+// (src/page-markdown.js), registered before /docs/:slug takes "api.md".
+registerConvertedPage(app, { path: "/docs", baseUrl: BASE_URL, htmlCache, render: () => ledgerDocsPage(BASE_URL, CATALOG) });
+registerConvertedPage(app, { path: "/docs/api", baseUrl: BASE_URL, htmlCache, render: () => docsApi(BASE_URL, Object.values(CATALOG), CATEGORIES) });
 app.get("/docs/:slug", (req, res) => {
   // A doc's markdown copy, by its own path or by Accept, as for a guide.
   const asFile = /^([A-Za-z0-9-]+)\.md$/.exec(req.params.slug);

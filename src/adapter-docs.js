@@ -1,6 +1,7 @@
 import { repoUrl } from "./repo-link.js";
 import { ledgerShell, ledgerFooterCompact, esc, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { INTEGRATIONS, adapterConfig } from "./integration-pages.js";
+import { markdownAlternate } from "./markdown-negotiation.js";
 
 // /docs/adapters is the docs section's index of the framework adapters. Each
 // adapter has one page, /integrations/<slug> (src/integration-pages.js):
@@ -47,7 +48,7 @@ export function adapterDocsIndex(baseUrl) {
       <h3 style="margin:0 0 6px;font-size:var(--fs-lg);font-weight:600;color:var(--ink);">${esc(a.name)}</h3>
       <code style="display:inline-block;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:8px;">${esc(a.pkg)}</code>
       <p style="margin:0 0 10px;color:var(--muted);font-size:var(--fs-md);line-height:1.5;">${esc(a.tagline)}</p>
-      <span style="color:var(--accent);font-size:var(--fs-md);font-weight:600;">View docs &rarr;</span>
+      <span data-md="skip" style="color:var(--accent);font-size:var(--fs-md);font-weight:600;">View docs &rarr;</span>
     </a>`).join("\n");
 
   const extraCss = `
@@ -81,6 +82,7 @@ ${cards}
     extraCss,
     jsonLd: crumbs.ld,
     body,
+    alternates: markdownAlternate(baseUrl, "/docs/adapters"),
   });
 }
 

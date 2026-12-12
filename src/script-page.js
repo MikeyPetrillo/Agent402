@@ -9,6 +9,7 @@
 import { ledgerShell, ledgerFooterCompact, breadcrumbTrail, HOME_CRUMB, esc, codeBlock } from "./ledger-chrome.js";
 import { creditsSalesEnabled } from "./credits-sales.js";
 import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
+import { markdownAlternate } from "./markdown-negotiation.js";
 import { ACCOUNT_PATH } from "./credits-account.js";
 import { h2, h3, p, link, code, section, td, row, table } from "./page-html.js";
 
@@ -207,7 +208,7 @@ ${section("many", `
 ${ledgerFooterCompact()}`;
 
   return ledgerShell({
-    title, description, canonical, baseUrl, activePath: "/docs", jsonLd: [crumbs.ld], body,
+    title, description, canonical, baseUrl, activePath: "/docs", jsonLd: [crumbs.ld], body, alternates: markdownAlternate(baseUrl, SCRIPT_PAGE_PATH),
     extraCss: ".sc-scroll{overflow-x:auto;max-width:100%;margin:0 0 22px}.sc-scroll table{min-width:720px}main [id]{scroll-margin-top:90px}",
   });
 }
