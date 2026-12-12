@@ -1081,7 +1081,7 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     "src/mcp-oauth.js": "d6e99eb92b8e",
     "src/mcp-tasks.js": "b47407f605f5",
     "src/model-catalog.js": "f96f3dd01c15",
-    "src/mpp-stripe.js": "ba4249c26124",
+    "src/mpp-stripe.js": "343ce1f0a63b",
     "src/mpp-subscriptions.js": "ce60c531e336",
     "src/mpp-tempo.js": "797013141e0e",
     "src/not-charged.js": "fc818bcb71aa",

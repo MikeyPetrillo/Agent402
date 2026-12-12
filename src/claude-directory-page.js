@@ -79,7 +79,7 @@ export function claudeDirectoryPage(baseUrl, catalog, { identityBound = () => fa
   <ul style="margin:0 0 14px;padding-left:22px;max-width:760px;">
     <li ${LI}>Credits are a prepaid balance, bought by card at ${link("/credits", "agent402.tools/credits")} ${esc(creditsUsePhrase())}.</li>
     <li ${LI}>Each paid call is debited at its listed price only when it succeeds, and each answer says what it charged.</li>
-    <li ${LI}>The app cannot spend more than its cap in one day, or more than the balance holds. A call that would pass either is refused and nothing is charged.</li>
+    <li ${LI}>The app cannot spend more than its cap in one day, or more than the balance holds. A call that would pass either is refused and nothing is charged to your credits.</li>
     <li ${LI}>Finding a tool and checking the balance are free.</li>
     <li ${LI}>See what the app spent today, change its cap or disconnect it at any time on your ${link(ACCOUNT_PATH, "balance page")}.</li>
   </ul>
