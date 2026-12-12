@@ -204,6 +204,18 @@ try {
     const d0 = stats._xSearchStatsDoc();
     d0.read = () => Promise.reject(new Error("statement timeout"));
     ok((await stats.xSearchAuthorsStatus({ now: noon })).status === "unknown", "with no good read since boot, a failed read reads unknown");
+    // The first read after boot opens the store's connection: it alone gets
+    // the cold budget, so a first read slower than the warm deadline still
+    // answers from the store instead of unknown; a later read as slow is cut.
+    stats._resetXSearchStats();
+    const dc = stats._xSearchStatsDoc();
+    const slow = (ms) => (...a) => new Promise((r) => setTimeout(r, ms)).then(() => realRead(...a));
+    dc.read = slow(stats.X_SEARCH_STATUS_READ_MS + 600);
+    const cold = await stats.xSearchAuthorsStatus({ now: noon, full: true });
+    ok(stats.X_SEARCH_STATUS_COLD_READ_MS > stats.X_SEARCH_STATUS_READ_MS + 600 && cold.status === "ok" && cold.scope === "stored",
+      `the first read after a cold start, slower than the warm deadline, answers from the store (${cold.status}, ${cold.scope})`);
+    const warm = await stats.xSearchAuthorsStatus({ now: noon + 31_000, full: true });
+    ok(warm.status === "ok" && warm.scope === "last-good" && warm.readFailures.counts.deadline === 1, `control: a later read as slow is cut at the warm deadline; the cold read stands (${warm.scope}, ${JSON.stringify(warm.readFailures.counts)})`);
     // Control: a good read after failures returns the stored scope.
     d0.read = realRead;
     stats._resetXSearchStats();

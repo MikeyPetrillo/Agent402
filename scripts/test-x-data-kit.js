@@ -148,8 +148,12 @@ globalThis.fetch = async (url, init) => { fetchCalls++; lastUrl = new URL(String
   ok(lastUrl.searchParams.get("expansions") === "author_id" && lastUrl.searchParams.get("user.fields") === "username,name,verified" && lastUrl.searchParams.get("max_results") === "10", "search authors: the author expansion is on the wire, the page still 10");
   ok(named.tweets[0].author?.username === "example_dev" && named.tweets[0].author.name === "Example Dev" && named.tweets[0].url === "https://x.com/example_dev/status/1800000000000000001", "search authors: the row carries the author's name and a link by username");
   ok(named.tweets[1].author === null && named.tweets[1].url === "https://x.com/i/status/1800000000000000002", "search authors: an author the expansion did not return is null");
-  await h("x-search-recent")({ query: "x402", authors: false });
+  ok(named.authorsIncluded === true && named.authorsMissing === 1, `search authors: the answer says names were read and counts the rows whose author X did not return (${named.authorsIncluded}, ${named.authorsMissing})`);
+  const plain = await h("x-search-recent")({ query: "x402", authors: false });
   ok(lastUrl.searchParams.get("expansions") === null, "search: authors false reads no author");
+  ok(plain.authorsIncluded === false && !("authorsMissing" in plain) && plain.tweets.every((t) => t.author?.username === null), "search: without authors the answer says in a field that author names were not read");
+  const sdef = X_DATA_TOOLS.find((t) => t.slug === "x-search-recent");
+  ok(/^[^.]*\bauthor by id only\b[^.]*\bauthors: true\b/.test(sdef.description) && sdef.discovery.output.example.authorsIncluded === false, "search: the description's first sentence says rows name the author by id unless authors: true; the example carries authorsIncluded");
   let badAuthors = null; try { await h("x-search-recent")({ query: "x402", authors: "yes" }); } catch (e) { badAuthors = e; }
   ok(badAuthors?.statusCode === 400 && /"authors"/.test(badAuthors.message), "search: an authors value that is not a boolean is a 400");
 }

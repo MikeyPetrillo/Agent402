@@ -223,6 +223,13 @@ export const X_SEARCH_STATUS_READ_MS = 400;
 // store is asked again after X_SEARCH_STATUS_RETRY_MS instead of the 30 s reuse.
 // Past that age, or with no good read since boot, the word reads unknown.
 export const X_SEARCH_STATUS_LAST_GOOD_MS = 5 * 60_000;
+// The first read after boot opens the store's connection (a pool connection,
+// a TLS handshake), which a warm read never waits on, so it alone is given
+// X_SEARCH_STATUS_COLD_READ_MS: the first word after a cold start is read from
+// the store instead of reading unknown because the connection was still
+// opening. Every later read keeps X_SEARCH_STATUS_READ_MS.
+export const X_SEARCH_STATUS_COLD_READ_MS = 2_500;
+let coldReadDone = false;
 export const X_SEARCH_STATUS_RETRY_MS = 5_000;
 let storedToday = { day: null, reads: 0, at: 0, ok: false, landed: new Set() };
 // The last read the store answered: its time, each day's stored reads and the batch ids it listed.
@@ -293,7 +300,9 @@ function refreshStoredToday(d, now) {
   const elu0 = performance.eventLoopUtilization();
   const { promise, timing } = measureStateDbRead(() => docOf().read({ quiet: true }));
   let thrown = null;
-  statusRead = withLoopDeadline(promise, X_SEARCH_STATUS_READ_MS, DEADLINE)
+  const budget = coldReadDone ? X_SEARCH_STATUS_READ_MS : X_SEARCH_STATUS_COLD_READ_MS;
+  coldReadDone = true;
+  statusRead = withLoopDeadline(promise, budget, DEADLINE)
     .catch((e) => { thrown = e; return null; })
     .then((r) => {
       statusRead = null;
@@ -356,6 +365,6 @@ export async function xSearchAuthorsStatus({ now = Date.now(), full = false } = 
 }
 
 /** Test seam. */
-export function _resetXSearchStats() { readFailures.counts = { deadline: 0, error: 0 }; readFailures.recent = []; pending = {}; inflightBatch = null; inflightId = null; landedLocal.clear(); statusRead = null; lastGood = null; if (timer) { clearInterval(timer); timer = null; } doc = null; storedToday = { day: null, reads: 0, at: 0, ok: false, landed: new Set() }; }
+export function _resetXSearchStats() { readFailures.counts = { deadline: 0, error: 0 }; readFailures.recent = []; pending = {}; inflightBatch = null; inflightId = null; landedLocal.clear(); statusRead = null; lastGood = null; coldReadDone = false; if (timer) { clearInterval(timer); timer = null; } doc = null; storedToday = { day: null, reads: 0, at: 0, ok: false, landed: new Set() }; }
 /** Test seam: the document the module reads and writes. */
 export function _xSearchStatsDoc() { return docOf(); }
