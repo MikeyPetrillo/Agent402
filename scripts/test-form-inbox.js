@@ -61,9 +61,26 @@ const acceptedValues = ["call me at (704) 555-0100", "4111 1111 1111 1112", "ord
 ok(refusedValues.every((v) => fi.credentialValueRule(v)), `every credential-shaped value is refused (${refusedValues.length})`);
 const wrongVal = acceptedValues.filter((v) => fi.credentialValueRule(v));
 ok(wrongVal.length === 0, `control: ordinary values pass (${acceptedValues.length}; refused: ${wrongVal.join(" | ") || "none"})`);
+// The same values in the forms a visitor's keyboard or a copy from a page gives:
+// doubled and no-break spaces, dots, full-width digits, an en dash, no
+// separators beside the word that names it, a lowercase key header.
+{
+  const spaced = ["4111  1111 1111 1111", "4111 1111 1111 1111", "4111 1111 1111 1111", "4111.1111.1111.1111", "4111 - 1111 - 1111 - 1111", "４１１１１１１１１１１１１１１１",
+    "my ssn is 123 45 6789", "my ssn is 123456789", "SSN: 123456789", "social security 123456789", "my ssn is 123–45–6789", "123−45−6789", "１２３-45-6789",
+    "-----begin private key-----\nMIIE", "-----Begin Rsa Private Key-----"];
+  const missed = spaced.filter((v) => !fi.credentialValueRule(v));
+  ok(missed.length === 0, `credential values in other separator, digit and case forms are refused (${spaced.length}; missed: ${missed.join(" | ") || "none"})`);
+  ok(fi.credentialValueRule("123456789", { fieldName: "taxpayerSsn" }) === "a social security number", "a bare nine-digit number in a field named for an SSN is refused");
+  const plain = ["order 123456789", "invoice 987654321 is late", "tracking 123456789012", "123 45 6789 0", "1 123 45 6789", "123-45-6789-1", "4111.1111.1111.1112", "call 704 555 0100", "v1.2.3 build 4.5.6", "room 12. 2 nights. 3 guests.", "-----begin public key-----", "１２３４５"];
+  const wrong = plain.filter((v) => fi.credentialValueRule(v));
+  ok(wrong.length === 0, `control: nine-digit order numbers and other ordinary values pass (${plain.length}; refused: ${wrong.join(" | ") || "none"})`);
+  ok(fi.credentialValueRule("123456789", { fieldName: "orderNumber" }) === null, "control: a bare nine-digit number in an ordinary field passes");
+  ok(fi.valueForRules("４ –") === "4 -", "the rules read NFKC with every space and dash form folded");
+}
 {
   const t0 = performance.now();
   fi.credentialValueRule("4".repeat(5000)); fi.credentialValueRule("1-".repeat(2500)); fi.credentialValueRule("-----BEGIN ".repeat(450));
+  fi.credentialValueRule("4" + " ".repeat(4998) + "1"); fi.credentialValueRule("4 .-".repeat(1250)); fi.credentialValueRule("ssn " + "1".repeat(4996)); fi.credentialValueRule("ﷺ".repeat(5000));
   ok(performance.now() - t0 < 200, "the value rules stay linear on long hostile values");
 }
 

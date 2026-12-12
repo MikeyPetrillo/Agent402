@@ -141,26 +141,46 @@ const luhn = (digits) => {
   }
   return sum % 10 === 0;
 };
-/** Posted values shaped as a credential. Each test is linear in the value's
- *  length (values are cut to their field's length first). */
+/** A value as the value rules read it: NFKC (full-width digits and letters to
+ *  their plain forms, a no-break space to a space), every space form to one
+ *  space and every dash form to "-". Linear; the stored value is never changed. */
+export function valueForRules(value) {
+  return String(value ?? "").normalize("NFKC").replace(/[\p{Zs}\t]/gu, " ").replace(/[\p{Pd}−]/gu, "-");
+}
+// Words in a value or a field name that say a bare nine-digit number is a social security number.
+const SSN_CONTEXT_RE = /(?<![a-z])s\.?s\.?n(?![a-z])|social\s?security/i;
+// The groups stand alone: no digit, dash or "digit space" before, no digit or separator-and-digit after.
+const SSN_DASHED_RE = /(?<![0-9-]|[0-9] )(?!000|666|9[0-9]{2})[0-9]{3}([- ])(?!00)[0-9]{2}\1(?!0000)[0-9]{4}(?![0-9]|[- ][0-9])/;
+const SSN_BARE_RE = /(?<![0-9])(?!000|666|9[0-9]{2})[0-9]{3}(?!00)[0-9]{2}(?!0000)[0-9]{4}(?![0-9])/;
+/** Posted values shaped as a credential. Each test reads the value through
+ *  valueForRules and is linear in the value's length (values are cut to their
+ *  field's length first). */
 export const CREDENTIAL_VALUE_RULES = Object.freeze([
   {
     what: "a payment card number",
+    // Digits with any run of spaces, dots or dashes between them, then the Luhn check.
     test: (v) => {
-      for (const m of v.matchAll(/(?<![0-9])[2-6](?:[ -]?[0-9]){12,18}(?![0-9])/g)) {
+      for (const m of v.matchAll(/(?<![0-9])[2-6](?:[ .-]*[0-9]){12,18}(?![0-9])/g)) {
         const digits = m[0].replace(/[^0-9]/g, "");
         if (digits.length >= 13 && digits.length <= 19 && luhn(digits) && !/^(\d)\1+$/.test(digits)) return true;
       }
       return false;
     },
   },
-  { what: "a social security number", test: (v) => /(?<![0-9-])(?!000|666|9[0-9]{2})[0-9]{3}-(?!00)[0-9]{2}-(?!0000)[0-9]{4}(?![0-9-])/.test(v) },
-  { what: "a private key", test: (v) => /-----BEGIN [A-Z ]{0,20}PRIVATE KEY-----/.test(v) },
+  {
+    what: "a social security number",
+    // 123-45-6789 or 123 45 6789 (one separator form throughout); a bare
+    // 123456789 only beside words that name it or in a field named for it, so
+    // an ordinary nine-digit order or account number is not refused.
+    test: (v, { fieldName = "" } = {}) => SSN_DASHED_RE.test(v)
+      || ((SSN_CONTEXT_RE.test(v) || SSN_CONTEXT_RE.test(nameWords(fieldName).join(" "))) && SSN_BARE_RE.test(v)),
+  },
+  { what: "a private key", test: (v) => /-----begin [a-z ]{0,20}private key-----/i.test(v) },
 ]);
-/** The rule a posted value breaks, or null. */
-export function credentialValueRule(value) {
-  const v = String(value ?? "");
-  for (const r of CREDENTIAL_VALUE_RULES) if (r.test(v)) return r.what;
+/** The rule a posted value breaks, or null. `fieldName` is the field it was posted in. */
+export function credentialValueRule(value, { fieldName = "" } = {}) {
+  const v = valueForRules(value);
+  for (const r of CREDENTIAL_VALUE_RULES) if (r.test(v, { fieldName })) return r.what;
   return null;
 }
 
@@ -322,7 +342,7 @@ export function checkPost(inbox, body) {
     if (f.type === "tel" && !TEL_RE.test(v)) throw bad(`"${f.name}" must be a phone number`, 400, { field: f.name });
     if (f.type === "choice" && !f.options.includes(v)) throw bad(`"${f.name}" must be one of the listed choices`, 400, { field: f.name });
     if (f.type === "checkbox") v = "on";
-    const rule = credentialValueRule(v);
+    const rule = credentialValueRule(v, { fieldName: f.name });
     if (rule) throw bad(`"${f.name}" holds what looks like ${rule}; this form does not take it and nothing was stored`, 422, { field: f.name, error: "credential_refused" });
     kept[f.name] = v;
   }
