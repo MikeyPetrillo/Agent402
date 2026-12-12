@@ -11,7 +11,9 @@
 // The destination token account is derived, never read. So this relay answers
 // those two and nothing else:
 //   - getLatestBlockhash: params ignored; one shared answer, cached
-//     BLOCKHASH_TTL_MS and single-flight, so a burst makes one upstream read.
+//     BLOCKHASH_TTL_MS and single-flight, so a burst makes one upstream read;
+//     a failed read is remembered FAILURE_TTL_MS, so a burst while the
+//     upstream fails makes one read too.
 //   - getAccountInfo: only for a mint on the fixed list (the assets our own
 //     Solana mainnet accepts carry, read from the scheme that builds them,
 //     `solanaAcceptMints`), base64 encoding, no other option; cached
@@ -42,6 +44,9 @@ export const RELAY_BATCH_MAX = 2;
 export const BLOCKHASH_TTL_MS = 2_000;
 export const MINT_TTL_MS = 6 * 60 * 60 * 1000;
 export const UPSTREAM_TIMEOUT_MS = 5_000;
+// A failed upstream read is remembered this long: a burst while the upstream
+// fails (or refuses past its ceiling) makes one read, not one per call.
+export const FAILURE_TTL_MS = 2_000;
 const COMMITMENTS = new Set(["processed", "confirmed", "finalized"]);
 
 /** The relay's setting: { on, upstreamUrl }. Never logs the address. */
@@ -64,17 +69,21 @@ export async function solanaAcceptMints(caip2) {
 const rpcError = (id, code, message) => ({ jsonrpc: "2.0", id, error: { code, message } });
 const validId = (id) => id === null || typeof id === "string" || (typeof id === "number" && Number.isFinite(id));
 
-/** One cached, single-flight read. */
+/** One cached, single-flight read; a failure is remembered FAILURE_TTL_MS. */
 function cachedRead(ttlMs, read, now) {
-  let value = null, at = 0, inflight = null;
+  let value = null, at = 0, inflight = null, failedAt = null;
   return () => {
     if (value && now() - at < ttlMs) return Promise.resolve(value);
     if (inflight) return inflight;
+    if (failedAt !== null && now() - failedAt < FAILURE_TTL_MS) return Promise.reject(new Error("upstream"));
     inflight = (async () => {
       try {
         const v = await read();
-        value = v; at = now();
+        value = v; at = now(); failedAt = null;
         return v;
+      } catch (e) {
+        failedAt = now();
+        throw e;
       } finally { inflight = null; }
     })();
     return inflight;
