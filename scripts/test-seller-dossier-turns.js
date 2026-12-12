@@ -13,10 +13,12 @@
 //   1. the answer is the same, byte for byte, sliced or read in one turn, for
 //      every seller shape below;
 //   2. the longest turn while the handler runs, read on this thread's CPU
-//      clock (scripts/lib/ours-clock.js), is under the bound, and read in one
-//      turn (the control) the same work is over it.
+//      clock (scripts/lib/ours-clock.js), is inside the index's 8 ms
+//      background turn budget, and read in one turn (the control) the same
+//      work is over it;
+//   3. the answer is composed in a later turn than the last row's screen.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { threadCpuMs, bound } from "./lib/ours-clock.js";
+import { threadCpuMs } from "./lib/ours-clock.js";
 import { buildRoutePerfFixture } from "./lib/route-perf-fixture.js";
 
 const { buildSellerDossierTool, __setDossierRowsSlicedForTest } = await import("../src/tools/seller-dossier.js");
@@ -80,7 +82,13 @@ async function longestTurn(t) {
   await new Promise((r) => setImmediate(r));
   return worst;
 }
-const LIMIT = bound(12, 0.5);
+// The index's background passes take 8 ms a turn (DIRECTORY_SLICE_MS,
+// LISTINGS_ROWS_SLICE_MS in src/x402-index.js); the rows' slices start no row
+// past 6 ms, and the answer is composed in a turn of its own, so every turn
+// stays inside that budget on this thread's CPU clock. CPU, not wall time:
+// a loaded host stretches wall time, not the work a turn holds.
+const LIMIT = { ms: Number(process.env.DOSSIER_TURN_MS) || 8 };
+LIMIT.note = `bound ${LIMIT.ms} ms of this thread's CPU, the index's background turn budget`;
 const t = toolFor(sellers["the tool cap, long descriptions"]);
 await t.handler({ origin: "big.example" }); // compiled before it is timed
 let sliced = Infinity, whole = 0;
@@ -90,6 +98,22 @@ for (let i = 0; i < 3; i++) whole = Math.max(whole, await longestTurn(t));
 __setDossierRowsSlicedForTest(true);
 ok(whole > LIMIT.ms, `control: read in one turn, the rows hold the loop ${whole.toFixed(1)} ms (over the ${LIMIT.ms} ms bound)`);
 ok(sliced <= LIMIT.ms, `sliced, the longest turn is ${sliced.toFixed(1)} ms of CPU (${LIMIT.note})`);
+
+// The answer is composed in a turn of its own: the last row the dossier
+// carries is read by the rows' screen and then by the composition (its
+// listing text), and the two reads land in different turns of the loop.
+{
+  const tools = sellers["the tool cap, long descriptions"].slice();
+  const last = tools[49], reads = [];
+  let turn = 0, alive = true;
+  const tick = () => { turn++; if (alive) setImmediate(tick); };
+  setImmediate(tick);
+  tools[49] = Object.defineProperty({ ...last }, "description", { enumerable: true, get() { reads.push(turn); return last.description; } });
+  await new Promise((r) => setImmediate(r));
+  await toolFor(tools).handler({ origin: "big.example" });
+  alive = false;
+  ok(reads.length >= 2 && reads[1] > reads[0], `the composition reads the last row in a later turn than its screen (turns ${reads.slice(0, 2).join(", ")})`);
+}
 
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
