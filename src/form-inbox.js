@@ -7,13 +7,16 @@
 // ROLES. For what a form's visitors submit, the inbox's owner is the
 // controller and we are its processor (/privacy, /terms, /dpa through
 // src/form-inbox-copy.js). So we keep the least that serves the owner:
-//   - a submission is the allowed fields only, as text, and the time it
-//     arrived. No address, no user agent, no cookie, nothing else.
-//   - a visitor's address is read only to bound how often one address posts:
+//   - a submission is the allowed fields only, as text, the time it arrived
+//     and a 16-bit network tag (networkTag: a keyed hash of the inbox id and
+//     the visitor's network, cut to 4 hex digits, so it cannot name an
+//     address), kept only to count one network's share of the inbox's places
+//     (MAX_POSTS_PER_NETWORK). No address, no user agent, no cookie, nothing else.
+//   - a visitor's address is read only to bound how often one network posts:
 //     a keyed hash of it (HMAC under a key derived from FORM_INBOX_KEY, the
 //     address folded to its network first: an IPv6 address to its /48, one
-//     provider allocation, an IPv4 address as it is) lives in this process's rate windows
-//     for at most a day and is never written to a store.
+//     provider allocation, an IPv4 address to its /24) lives in this process's
+//     rate windows for at most a day and is never written to a store.
 //   - the owner is the credits key that paid (its id); its email is read from
 //     the credits record when a digest is sent, never copied here.
 //   - an owner's bot-check secret is kept encrypted (AES-256-GCM under a key
@@ -61,6 +64,9 @@ export const MAX_RETENTION_DAYS = 90;
 /** Posts one inbox holds at once (an owner's delete and the retention sweep
  *  give a place back), and the bytes it holds at once. */
 export const MAX_POSTS_PER_INBOX = 1000;
+/** Places one visitor network (an IPv4 /24, an IPv6 /48, by its tag) holds in
+ *  one inbox at once: a tenth, so addresses of one network never fill it. */
+export const MAX_POSTS_PER_NETWORK = MAX_POSTS_PER_INBOX / 10;
 export const MAX_INBOX_BYTES = 2 * 1024 * 1024;
 export const MAX_FIELDS = 20;
 export const DEFAULT_FIELD_CHARS = 1000;
@@ -205,10 +211,26 @@ export function openSecret(sealed, env = process.env) {
 }
 /** The network a visitor's address is counted under: an IPv6 address by its
  *  /48 (one tunnel or provider allocation holds 65,536 /64s, so a /64 key lets
- *  one poster multiply the per-address limits), an IPv4 address as it is. */
+ *  one poster multiply the per-address limits) and an IPv4 address by its /24
+ *  (one host's or provider's block), the key the rate limiter's wide windows use. */
 export function addressNetwork(ip) {
-  const k = limiterKey(String(ip || ""));
-  return k.endsWith("::/64") ? wideNetworkKey(k) : k;
+  return wideNetworkKey(limiterKey(String(ip || "")));
+}
+/** The network tag kept with a submission: 16 bits of a keyed hash of this
+ *  inbox's id and the visitor's network. It counts one network's share of an
+ *  inbox's places (MAX_POSTS_PER_NETWORK) and cannot name an address: keyed
+ *  per inbox, and each of its 65,536 values stands for hundreds of networks. */
+export function networkTag(id, ip, env = process.env) {
+  return createHmac("sha256", derived("network-tag", env)).update(`${id}|${addressNetwork(ip)}`).digest("hex").slice(0, 4);
+}
+// A submission's tag given back to its inbox's count when it is deleted.
+function releaseTags(rec, gone) {
+  const nets = rec.nets;
+  if (!nets || typeof nets !== "object") return;
+  for (const s of gone) {
+    const t = s && typeof s.nt === "string" ? s.nt : null;
+    if (t && Object.hasOwn(nets, t)) { nets[t] -= 1; if (nets[t] <= 0) delete nets[t]; }
+  }
 }
 /** A visitor's address as the rate windows key it: a keyed hash of its network, never the address. */
 export function addressHash(ip, env = process.env) {
@@ -493,7 +515,7 @@ export function createFormInboxes({
   const addrDay = windowLimiter({ max: PER_ADDRESS_PER_DAY, ms: DAY_MS, now });
   const inboxMinute = windowLimiter({ max: PER_INBOX_PER_MINUTE, ms: 60_000, maxKeys: 10_000, now });
   const readMinute = windowLimiter({ max: READS_PER_MINUTE, ms: 60_000, maxKeys: 10_000, now });
-  const counts = { posts: 0, refusedCredential: 0, honeypot: 0, botCheckFailed: 0, rateLimited: 0, full: 0 };
+  const counts = { posts: 0, refusedCredential: 0, honeypot: 0, botCheckFailed: 0, rateLimited: 0, full: 0, networkShare: 0 };
   // One change to an inbox at a time in this process (its counters and its submissions move together).
   const chains = new Map();
   const serial = (id, fn) => {
@@ -526,7 +548,7 @@ export function createFormInboxes({
       deletedBy: new Date(endsAt(rec)).toISOString(),
       postsThisPeriod: rec.posts || 0,
       ...(count === null ? {} : { stored: count }),
-      limits: { postsStored: MAX_POSTS_PER_INBOX, bytesStored: MAX_INBOX_BYTES, perAddressPerMinute: PER_ADDRESS_PER_MINUTE, perAddressPerDay: PER_ADDRESS_PER_DAY, perInboxPerMinute: PER_INBOX_PER_MINUTE },
+      limits: { postsStored: MAX_POSTS_PER_INBOX, postsStoredPerNetwork: MAX_POSTS_PER_NETWORK, bytesStored: MAX_INBOX_BYTES, perAddressPerMinute: PER_ADDRESS_PER_MINUTE, perAddressPerDay: PER_ADDRESS_PER_DAY, perInboxPerMinute: PER_INBOX_PER_MINUTE },
       status: rec.disabled ? "disabled" : now() > postsUntil(rec) ? "closed" : "open",
       ...(rec.hold ? { recordsHold: true } : {}),
     };
@@ -644,7 +666,7 @@ export function createFormInboxes({
       const gone = await store.delSub(id, sid);
       if (!gone) throw bad("no submission with that id", 404);
       const cur = await store.getInbox(id);
-      if (cur) { cur.bytes = Math.max(0, (cur.bytes || 0) - postBytes(gone.fields)); await store.putInbox(cur); }
+      if (cur) { cur.bytes = Math.max(0, (cur.bytes || 0) - postBytes(gone.fields)); releaseTags(cur, [gone]); await store.putInbox(cur); }
       return { deleted: true, id: sid };
     });
   }
@@ -693,15 +715,21 @@ export function createFormInboxes({
     const inboxWait = inboxMinute.take(id);
     if (inboxWait) { counts.rateLimited++; throw bad("Too many posts; retry after Retry-After.", 429, { retryAfterSeconds: inboxWait }); }
     const size = postBytes(fields);
+    const tag = networkTag(id, ip, env);
     return serial(id, async () => {
       const cur = await store.getInbox(id);
       if (!cur || cur.pending || cur.disabled || cur.deleteRequested) throw bad("no form inbox at this address", 404);
       // Counted from what the inbox holds now, so an owner who deletes posts
       // (or the retention sweep) opens room again within the paid period.
       if ((await store.countSubs(id)) >= MAX_POSTS_PER_INBOX || (cur.bytes || 0) + size > MAX_INBOX_BYTES) { counts.full++; throw bad("This form is not taking more posts right now.", 429, { retryAfterSeconds: 3600, error: "inbox_full" }); }
+      // One network's share of the places: its posts held now, by their tag.
+      const nets = cur.nets && typeof cur.nets === "object" ? cur.nets : {};
+      if ((nets[tag] || 0) >= MAX_POSTS_PER_NETWORK) { counts.networkShare++; throw bad("This form is not taking more posts from this network right now.", 429, { retryAfterSeconds: 3600, error: "network_share" }); }
       const t = now();
-      const sub = { id: newSubId(t), at: t, fields };
+      const sub = { id: newSubId(t), at: t, fields, nt: tag };
       await store.addSub(id, sub);
+      nets[tag] = (nets[tag] || 0) + 1;
+      cur.nets = nets;
       cur.posts = (cur.posts || 0) + 1;
       cur.bytes = (cur.bytes || 0) + size;
       cur.newSinceDigest = (cur.newSinceDigest || 0) + 1;
@@ -743,6 +771,7 @@ export function createFormInboxes({
       const gone = await store.delSub(id, sid);
       if (!gone) return { status: "unknown" };
       cur.bytes = Math.max(0, (cur.bytes || 0) - postBytes(gone.fields));
+      releaseTags(cur, [gone]);
       await store.putInbox(cur);
       return { status: "deleted", id, submission: sid };
     });
@@ -778,6 +807,7 @@ export function createFormInboxes({
         if (gone.length) {
           out.prunedSubmissions += gone.length;
           cur.bytes = Math.max(0, (cur.bytes || 0) - gone.reduce((a, s) => a + postBytes(s.fields), 0));
+          releaseTags(cur, gone);
           await store.putInbox(cur);
         }
         if (cur.digest && !cur.disabled && (cur.newSinceDigest || 0) > 0 && t - (cur.lastDigestAt || 0) >= DIGEST_EVERY_MS) {

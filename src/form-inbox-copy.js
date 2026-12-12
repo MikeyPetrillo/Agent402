@@ -8,7 +8,7 @@
 // Unset, every function here returns the empty string and no page names it.
 import { formInboxEnabled, formInboxDataServed } from "./form-inbox-switch.js";
 import { creditsSalesEnabled } from "./credits-sales.js";
-import { FORM_INBOX_DAYS, DEFAULT_RETENTION_DAYS, MAX_RETENTION_DAYS, PER_ADDRESS_PER_DAY } from "./form-inbox.js";
+import { FORM_INBOX_DAYS, DEFAULT_RETENTION_DAYS, MAX_RETENTION_DAYS, MAX_POSTS_PER_NETWORK, PER_ADDRESS_PER_DAY } from "./form-inbox.js";
 
 export const FORM_INBOX_TERMS_DATE = "2026-12-11";
 
@@ -24,8 +24,9 @@ export function formInboxPrivacyItem(env = process.env) {
   inbox's owner allowed, as text) and the time it arrived. For this data the inbox's owner is the controller and we are its processor: we keep it
   only to show it to whoever holds the inbox's read key, and we send the owner a daily notice that counts new submissions, with no submitted
   value in it, to the email the owner signed in with to buy credits. To limit how often one network address can post (at most ${PER_ADDRESS_PER_DAY} a day),
-  we read the visitor's address and keep only a keyed hash of it, in memory, for at most a day; the address itself is never stored, and nothing
-  else about the visitor is kept. A form inbox refuses fields that ask for passwords, payment card numbers or government id numbers, and refuses a
+  we read the visitor's address and keep only a keyed hash of its network, in memory, for at most a day; the address itself is never stored. With
+  each submission we keep a 16-bit tag of a keyed hash of the visitor's network, which cannot name an address, only so one network holds at most
+  ${MAX_POSTS_PER_NETWORK} of an inbox's places; nothing else about the visitor is kept. A form inbox refuses fields that ask for passwords, payment card numbers or government id numbers, and refuses a
   post holding a value shaped as a card number, a US social security number or a private key; a refused post is not stored. If the owner turned on a
   bot check, the visitor's check token goes to Cloudflare, under the owner's own Turnstile account, to verify it; the visitor's address is not sent
   with it. The owner's Turnstile secret is kept encrypted and is never shown again. A visitor who wants a submission removed should ask the site that
