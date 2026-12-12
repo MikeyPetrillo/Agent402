@@ -311,7 +311,8 @@ Surfaces:
 - On a server that sets its own Onramp key (`CDP_ONRAMP_PROJECT_ID`,
   `CDP_ONRAMP_API_KEY_ID` and `CDP_ONRAMP_API_KEY_SECRET`), new free
   `POST /api/onramp-session` returns a one-time Coinbase Onramp link for a
-  local wallet short of funds.
+  local wallet short of funds. A page on another site cannot call it from a
+  browser.
 
 ### 2026-12-10 (Lightning refund claims; on a server with Lightning payments on)
 Payments:
