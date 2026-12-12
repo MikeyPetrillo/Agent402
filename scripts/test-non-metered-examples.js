@@ -1088,6 +1088,18 @@ export async function runVerdictStubControls() {
     ok(/not excused: stats-summary does not declare api\.bls\.gov/.test(g?.fail || ""), "control (stub): the same answer from a tool that declares no BLS host FAILS");
     ok(Boolean((await sourceRefusalGrade(cpi, { status: 500, body: { error: "Internal error" } }, blsRefuses))?.skip), "control (stub): a BLS-only tool is graded by the runner's read of BLS whatever its words");
     ok((await sourceRefusalGrade({ slug: "us-macro-series", method: "get", path: "/api/us-macro-series" }, { status: 500, body: { error: "Internal error" } }, blsRefuses)) === null, "control (stub): another answer of a several-source tool is not read by the source rules");
+    // The New York Fed: fed-funds declares only its host, so its refusal is
+    // graded by the runner's own read of the same EFFR request.
+    const NYF_BUSY = "The New York Fed Markets Data API did not answer or refused the read (the publisher's own limit or outage); retry shortly. Nothing was charged.";
+    const ff = { slug: "fed-funds", method: "get", path: "/api/fed-funds" };
+    const nyfDown = async () => ({ status: 503, text: "<html>unavailable</html>" });
+    const nyfEmpty = async () => ({ status: 200, text: JSON.stringify({ refRates: [] }) });
+    const nyfAnswers = async () => ({ status: 200, text: JSON.stringify({ refRates: [{ effectiveDate: "2026-12-10", percentRate: 4.14 }] }) });
+    g = await sourceRefusalGrade(ff, { status: 503, body: { error: NYF_BUSY } }, nyfDown);
+    ok(/^fed-funds: answered 503 .*markets\.newyorkfed\.org,? (?:which )?refuses the runner's direct read too \(HTTP 503\)/.test(g?.skip || ""), `control (stub): the New York Fed refusing the server is excused and named when it refuses the runner's direct read too (${g?.skip || g?.fail})`);
+    ok(Boolean((await sourceRefusalGrade(ff, { status: 503, body: { error: NYF_BUSY } }, nyfEmpty))?.skip), "control (stub): a New York Fed answer with no rate rows refuses the runner too");
+    g = await sourceRefusalGrade(ff, { status: 503, body: { error: NYF_BUSY } }, nyfAnswers);
+    ok(/not excused: .*answers the runner's direct read/.test(g?.fail || ""), `control (stub): the New York Fed refusing the server FAILS when it answers the runner with rows (${g?.fail || g?.skip})`);
     // crt.sh: its mislabelled 404 and a 502 get one verdict, the runner's read of crt.sh.
     const ct = { slug: "cert-transparency", method: "post", path: "/api/cert-transparency" };
     const crtRefuses = async () => ({ status: 404, text: "<html>404</html>" });
@@ -1204,7 +1216,7 @@ export async function runVerdictStubControls() {
       let readUrl = null;
       const within = (status, ms = 100) => async (u, d) => { readUrl = [u, d]; return { status, text: "", ms }; };
       const down = await degradedKeysGrade(er, { check: "unavailable" }, KEYS, within(0, 2600));
-      ok(Boolean(down.skip) && /api\.frankfurter\.dev/.test(down.skip) && readUrl?.[0] === "https://api.frankfurter.dev/v2/rates?providers=ecb&base=USD" && readUrl?.[1] === 2500, `control (stub): exchange-rates says its reference was unavailable and the runner's read gets nothing within 2.5 s: excused, named (${down.skip || down.fail})`);
+      ok(Boolean(down.skip) && /api\.frankfurter\.dev/.test(down.skip) && readUrl?.[0] === "https://api.frankfurter.dev/v2/rates?providers=ecb&base=USD" && readUrl?.[1] === ECB_READ_MS, `control (stub): exchange-rates says its reference was unavailable and the runner's read gets nothing within its cap (${ECB_READ_MS} ms): excused, named (${down.skip || down.fail})`);
       ok(Boolean((await degradedKeysGrade(er, { check: "unavailable" }, KEYS, within(200))).fail), "control (stub): the same answer while the reference answers the runner: FAILS");
       ok(Boolean((await degradedKeysGrade(er, { check: "ecb-reference" }, KEYS, within(0))).fail), "control (stub): the keys missing from an answer that does not say its reference was unavailable: FAILS");
       ok(Boolean((await degradedKeysGrade(er, { check: "unavailable" }, [...KEYS, "rates"], within(0))).fail), "control (stub): a missing key that is not the reference's: FAILS");

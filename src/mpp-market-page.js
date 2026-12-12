@@ -326,9 +326,9 @@ export function mppMarketPage(baseUrl, snapshot, leaderboard = null, { host = nu
     { q: "How is the MPP leaderboard ranked?", a: "By what the chain shows: for every verified seller we take the recipient address its live MPP challenge names, then count inbound USDC.e transfers to that address on Tempo over the most recent read window (24 hours from Tempo's own transfer index when it is available, otherwise about fifteen hours of blocks read from the RPC, its per-query cap), plus distinct payers and volume." },
     { q: "Why do discovered and verified counts differ?", a: "Discovery finds candidate origins; verification is our own probe of each one. A gap is normal: a fresh discovery awaiting its first probe, or a listing that no longer answers." },
   ];
-  const faqHtml = MPP_FAQS.map((f) => `<article style="padding:22px 0;border-bottom:1px solid var(--hairline);"><h3 style="font-weight:600;font-size:var(--fs-lg);margin:0 0 10px;color:var(--ink);">${esc(f.q)}</h3><p style="font-size:var(--fs-base);line-height:1.65;color:var(--muted);margin:0;">${esc(f.a)}</p></article>`).join("");
+  const faqHtml = MPP_FAQS.map((f) => `<article class="ml-faq-row"><h3 style="font-weight:600;font-size:var(--fs-lg);margin:0;color:var(--ink);">${esc(f.q)}</h3><p style="font-size:var(--fs-base);line-height:1.65;color:var(--muted);margin:0;">${esc(f.a)}</p></article>`).join("");
   const faqSection = `
-  <div style="max-width:760px;margin:56px 0 0;">
+  <div style="margin:56px 0 0;">
     <h2 style="font-weight:700;font-size:var(--fs-2xl);letter-spacing:-.02em;margin:0 0 20px;color:var(--ink);">About this index.</h2>
     <div style="display:flex;flex-direction:column;gap:0;border-top:1px solid var(--hairline);">${faqHtml}</div>
   </div>`;

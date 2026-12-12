@@ -24,10 +24,13 @@
 // WHAT THE LIST SHOWS. On this heap the long turns are the collector's: a
 // full collection marks for about half a second, and while it does, V8 runs
 // marking steps on this thread inside whichever turn allocates, a few
-// milliseconds each, one after another, reported by no gc entry. Those turns
-// are listed apart ("while marking") and not bounded here: nothing in the
-// crawl's code ends them, only fewer or cheaper full collections would.
-// Outside them the crawl's own work is what the pins hold:
+// milliseconds each, one after another, reported by no gc entry. A sampling
+// CPU profiler runs while each phase is measured and counts those steps as
+// the collector's ("(garbage collector)" samples, scripts/lib/ours-clock.js
+// collectorMeter); a turn is read less its sampled share, never excused whole,
+// so a hold of our own inside a marking window still reads as ours. Turns
+// inside a window are still marked "while marking" in the list. The crawl's
+// own work is what the pins hold:
 //   - no turn of our own work passes a bound on the ours clock
 //     (scripts/lib/ours-clock.js), and one past the naming threshold names a
 //     span (a crawl turn) or its job (the save, the reputation pass);
@@ -58,7 +61,7 @@ import { fileURLToPath } from "node:url";
 import v8 from "node:v8";
 import { PerformanceObserver } from "node:perf_hooks";
 import { ownStoreEnv } from "./lib/own-stores.js";
-import { bound, oursMs, OURS_READING } from "./lib/ours-clock.js";
+import { bound, collectorMeter, freshBound, oursMs, OURS_READING } from "./lib/ours-clock.js";
 import { buildRoutePerfFixture } from "./lib/route-perf-fixture.js";
 
 const MB = 1024 * 1024;
@@ -152,9 +155,14 @@ const ballast = globalThis.__crawlHeapBallast = [];
 // The bounds. A turn on this heap carries the collector's work for it, so the
 // bound is wider than the small-heap suites' and scales with the same baseline.
 const LIMIT = bound(Number(process.env.CRAWL_HEAP_TURN_MS || 150), 8);
-// A turn this long must say what it was: a named span inside it.
-const NAMED = bound(Number(process.env.CRAWL_HEAP_NAMED_MS || 60), 3);
-log(`# ${SELLERS} sellers on a ${HEAP_MB} MB heap; ${LIMIT.note}; named from ${NAMED.ms} ms`);
+// A turn this long must say what it was: a named span inside it. The bar is
+// the floor or 3x the baseline job, timed again when each phase ends
+// (freshBound), never once per process: one baseline read on a quiet moment
+// set the bar for every phase of a run (CI read 20.8 ms where its other runs
+// read 24 to 58, so one run's bar was 62 ms where the rest were 71 to 174).
+const NAMED_FLOOR_MS = Number(process.env.CRAWL_HEAP_NAMED_MS || 60);
+const NAMED_K = 3;
+log(`# ${SELLERS} sellers on a ${HEAP_MB} MB heap; ${LIMIT.note}; named from ${NAMED_FLOOR_MS} ms or ${NAMED_K}x a baseline timed as each phase ends`);
 
 // ---- documents ---------------------------------------------------------------
 const accepts = [{ scheme: "exact", network: "eip155:8453", amount: "5000", asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", payTo: "0x000000000000000000000000000000000000dEaD", maxTimeoutSeconds: 60, extra: { name: "USD Coin", version: "2" } }];
@@ -285,14 +293,22 @@ let phase = "setup", recording = false;
   iv.unref();
 }
 const phaseHeap = [];
+const namedBars = []; // { label, ms, baselineMs } per phase
+const sampler = collectorMeter({ intervalUs: 1000 }); // the collector's share of each turn, sampled while a phase is measured
 async function measured(label, fn) {
+  await sampler.start();
   await new Promise((r) => setTimeout(r, 5));
   phase = label; recording = true;
   const t0 = Date.now();
   const value = await within(fn(), label);
   await new Promise((r) => setTimeout(r, 5)); // the last stretch ends in the microtasks that resolved it
   recording = false;
+  await sampler.stop();
   const mine = turns.filter((t) => t.phase === label);
+  // The naming bar for this phase's turns, timed beside them.
+  const bar = freshBound(NAMED_FLOOR_MS, NAMED_K);
+  for (const t of mine) t.namedMs = bar.ms;
+  namedBars.push({ label, ms: bar.ms, baselineMs: bar.baselineMs });
   const worst = mine.reduce((a, t) => Math.max(a, t.ms), 0);
   phaseHeap.push({ label, heapMb: v8.getHeapStatistics().used_heap_size / MB, rssMb: process.memoryUsage().rss / MB });
   log(`# ${label}: ${Date.now() - t0} ms; longest turn ${worst.toFixed(0)} ms (${OURS_READING}); turns of ${TURN_NOTE_MS} ms or more: ${mine.length}`);
@@ -450,13 +466,17 @@ gcObserver.disconnect();
 
 // ---- the ranked list ----------------------------------------------------------------
 const gcIn = (t) => gcs.reduce((a, g) => a + Math.max(0, Math.min(t.to, g.at + g.ms) - Math.max(t.from, g.at)), 0);
-for (const t of turns) t.gc = Math.min(t.ms, gcIn(t));
-// MARKING. The pauses above are the collector's reported ones. While a full
-// collection is marking (from its start, a gc entry of the incremental kind,
-// to the pause that ends it), V8 also does marking work on this thread inside
-// whatever turn allocates, in steps of a few milliseconds one after another;
-// no gc entry reports those. A turn inside such a window is the collector's
-// as much as ours, and is listed apart.
+// The collector's share of a turn is what the sampled meter found in it
+// (scripts/lib/ours-clock.js, collectorMeter): the reported pauses, and the
+// marking steps no gc entry reports. `paused` is the reported part, for the log.
+for (const t of turns) { const s = sampler.share(t.from, t.to, t.ms); t.gc = Math.min(t.ms, s.ms); t.samples = s.samples; t.paused = Math.min(t.ms, gcIn(t)); }
+await sampler.close();
+// MARKING, for the log only. While a full collection is marking (from its
+// start, a gc entry of the incremental kind, to the pause that ends it), V8
+// also does marking work on this thread inside whatever turn allocates, in
+// steps of a few milliseconds one after another; no gc entry reports those.
+// The samples above count them; a turn inside a window is marked so the list
+// shows where the collector's time fell, and is bounded like any other.
 const { constants: PERF } = await import("node:perf_hooks");
 const marking = []; // [from, to]
 {
@@ -507,7 +527,7 @@ const ranked = [...turns].sort((a, b) => b.ms - a.ms);
 log(`# turns of ${TURN_NOTE_MS} ms or more: ${turns.length}; the longest ${Math.min(ranked.length, Number(process.env.CRAWL_HEAP_RANK || 25))}:`);
 for (const t of ranked.slice(0, Number(process.env.CRAWL_HEAP_RANK || 25))) {
   const f = frames ? frames(t) : null;
-  log(`#   ${t.ms.toFixed(0)} ms (collector pause ${t.gc.toFixed(0)} ms${t.marking ? ", while marking" : ""}) | ${t.phase} | named: ${t.named.join(", ") || "nothing"}${f ? ` | in: ${f.own} | leaf: ${f.leaf}` : ""}`);
+  log(`#   ${t.ms.toFixed(0)} ms (collector ${t.gc.toFixed(0)} ms sampled of ${t.samples} samples, ${t.paused.toFixed(0)} ms reported${t.marking ? ", while marking" : ""}) | ${t.phase} | named: ${t.named.join(", ") || "nothing"}${f ? ` | in: ${f.own} | leaf: ${f.leaf}` : ""}`);
 }
 // Grouped: which stretch, how often, how long at most.
 {
@@ -537,18 +557,21 @@ ok(reads > 1000 && halfStates === 0, `a reader between the turns of the cycles n
   const inside = turns.filter((t) => t.marking), longest = inside.reduce((a, t) => Math.max(a, t.ms), 0);
   log(`# ${marking.length} full collections marked for ${windows.toFixed(0)} ms in all; ${inside.length} of the ${turns.length} recorded turns fell inside one (longest ${longest.toFixed(0)} ms, ${inside.reduce((a, t) => a + t.ms, 0).toFixed(0)} ms in all)`);
 }
-// Our own work: the turns no full collection was marking in.
-const ours = turns.filter((t) => !t.marking);
+// Our own work: every turn, less the collector's sampled share.
+log(`# collector samples: ${sampler.stats().collectorSamples} of ${sampler.stats().samples} at ${sampler.intervalUs} us`);
+const ours = turns;
 for (const label of phaseHeap.map((p) => p.label)) {
-  const worst = ours.filter((t) => t.phase === label).reduce((a, t) => (t.ms > (a?.ms || 0) ? t : a), null);
-  ok(!worst || worst.ms - worst.gc <= LIMIT.ms, `${label}: outside a marking collection no turn held the loop past ${LIMIT.ms} ms (longest ${(worst?.ms || 0).toFixed(0)} ms${worst ? `, collector pause ${worst.gc.toFixed(0)} ms, named: ${worst.named.join(", ") || "nothing"}` : ""})`);
+  const worst = ours.filter((t) => t.phase === label).reduce((a, t) => (t.ms - t.gc > (a ? a.ms - a.gc : 0) ? t : a), null);
+  ok(!worst || worst.ms - worst.gc <= LIMIT.ms, `${label}: no turn held the loop past ${LIMIT.ms} ms less the sampled collector (longest ${worst ? (worst.ms - worst.gc).toFixed(0) : 0} ms${worst ? `, read ${worst.ms.toFixed(0)} ms, collector ${worst.gc.toFixed(0)} ms${worst.marking ? ", while marking" : ""}, named: ${worst.named.join(", ") || "nothing"}` : ""})`);
 }
 // A turn of our own work says what it was in the [loop-lag] line: a crawl's
 // turn names a span (the job covers the whole cycle, so it says nothing about
 // one turn); a turn of the save or the reputation pass names its job. The
 // readers are requests, which the line names by route.
-const unnamed = ours.filter((t) => t.ms - t.gc >= NAMED.ms && !t.named.length && !/^readers/.test(t.phase) && (/^(crawl cycle|discovery)/.test(t.phase) || !t.jobs.length));
-ok(unnamed.length === 0, `every turn with ${NAMED.ms} ms or more of our own work names a span or its job (${unnamed.length} did not${unnamed[0] ? `; first: ${unnamed[0].ms.toFixed(0)} ms in ${unnamed[0].phase}` : ""})`);
+log(`# naming bars: ${namedBars.map((b) => `${b.label} ${b.ms} ms (baseline ${b.baselineMs.toFixed(1)} ms)`).join("; ")}`);
+ok(namedBars.length > 0 && namedBars.every((b) => b.ms >= NAMED_FLOOR_MS), `every phase's naming bar is at least the ${NAMED_FLOOR_MS} ms floor`);
+const unnamed = ours.filter((t) => t.ms - t.gc >= t.namedMs && !t.named.length && !/^readers/.test(t.phase) && (/^(crawl cycle|discovery)/.test(t.phase) || !t.jobs.length));
+ok(unnamed.length === 0, `every turn past its phase's naming bar (${Math.min(...namedBars.map((b) => b.ms))} to ${Math.max(...namedBars.map((b) => b.ms))} ms) of our own work names a span or its job (${unnamed.length} did not${unnamed[0] ? `; first: ${(unnamed[0].ms - unnamed[0].gc).toFixed(0)} ms less the sampled collector (read ${unnamed[0].ms.toFixed(0)} ms${unnamed[0].marking ? ", while marking" : ""}) in ${unnamed[0].phase}, bar ${unnamed[0].namedMs} ms` : ""})`);
 // The walk and parse spans name no seller: a count or a kind only (the
 // manifest passes' span is named with the host, as scripts/test-loop-lag.js pins).
 const names = turns.flatMap((t) => t.named).filter((x) => !x.startsWith("crawl-manifest-passes ")).join(" ");

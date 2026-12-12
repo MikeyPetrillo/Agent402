@@ -605,7 +605,7 @@ const CSS = `
 .lrow .lb{grid-column:2/4;margin:2px 0 0;font-size:var(--fs-sm);color:var(--faint)}
 table.inc{width:100%;border-collapse:collapse;margin:12px 0 30px;font-size:var(--fs-md)}
 table.inc th,table.inc td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--hairline);vertical-align:top}
-table.inc th{font-size:var(--fs-2xs);text-transform:uppercase;letter-spacing:.06em;color:var(--faint)}
+table.inc th{font-family:var(--font-mono);font-size:var(--fs-2xs);text-transform:uppercase;letter-spacing:.06em;color:var(--faint)}
 .mono{font-family:var(--font-mono);font-size:var(--fs-sm);white-space:nowrap}
 .faint{color:var(--faint)}
 .lead{color:var(--muted);margin:0 0 14px;font-size:var(--fs-md);line-height:1.6}

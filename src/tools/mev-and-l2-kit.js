@@ -97,29 +97,81 @@ async function fetchJson(url, label, init, step = "data", timeoutMs = RELAY_READ
 // a single relay's per-IP rate limit never takes the tools down. Returns the
 // rows plus WHICH relay served them; throws 502 only when every relay failed.
 // NB: relays see different (partially overlapping) block sets, so a fallback
-// relay's aggregates (e.g. mev-builder-share) differ slightly from Flashbots' —
+// relay's aggregates (e.g. mev-builder-share) differ slightly from Flashbots' -
 // acceptable: availability over exact parity.
-async function fetchBidtraces(params) {
-  let lastErr = null;
+// `want` (the rows a "last N" read asked for): a relay's `limit` is an upper
+// bound, not a count. The Flashbots relay answers only the payloads in its own
+// recent range (46 rows for limit=200, read 2026-12-11), so a short answer
+// walks on to the next relay and the fullest single relay's answer is served,
+// never rows mixed across relays; the caller states the shortfall in
+// partial-answer fields.
+//
+// THE WALK AFTER A SHORT ANSWER IS BOUNDED. Once a relay has answered (short),
+// the call already holds an answer to serve, so the reads of later relays
+// share SHORT_WALK_BUDGET_MS in all (each read's own cap is what is left of
+// it), never one RELAY_READ_MS per relay: a later relay that hangs costs the
+// buyer that budget, not 12 to 24 s. And a relay a walk found short for a
+// want (or failed or hung during one) is remembered SHORT_MEMORY_MS: while
+// remembered with fewer rows than a call wants, a walk after a short answer
+// skips it, so a steady stream of calls makes one read each, not three. The
+// memory is consulted only when an answer is already held: a call whose first
+// relay fails still walks every relay for availability. The note that a relay
+// answered short is logged once per relay per memory window.
+const SHORT_WALK_BUDGET_MS = 2_500;
+const SHORT_MEMORY_MS = 10 * 60 * 1000;
+const shortRelays = new Map(); // host -> { rows (-1: failed in a walk), until }
+
+function rememberedShort(host, want, now = Date.now()) {
+  const m = shortRelays.get(host);
+  if (!m) return false;
+  if (now >= m.until) { shortRelays.delete(host); return false; }
+  return m.rows < want;
+}
+function rememberShort(host, rows, now = Date.now()) {
+  const fresh = !shortRelays.has(host) || now >= shortRelays.get(host).until;
+  shortRelays.set(host, { rows, until: now + SHORT_MEMORY_MS });
+  return fresh;
+}
+
+async function fetchBidtraces(params, { want = 0 } = {}) {
+  let lastErr = null, best = null, walkStart = 0;
   for (let i = 0; i < MEV_RELAYS.length; i++) {
     const { name, host } = MEV_RELAYS[i];
     // The walk stops when the handler budget cannot hold another relay read.
     if (i > 0 && budgetSpent()) break;
+    let timeoutMs = RELAY_READ_MS;
+    if (best) {
+      if (rememberedShort(host, want)) continue;
+      const left = SHORT_WALK_BUDGET_MS - (Date.now() - walkStart);
+      if (left < 100) break;
+      timeoutMs = Math.min(RELAY_READ_MS, left);
+    }
     try {
       const raw = await fetchJson(
         `https://${host}/relay/v1/data/bidtraces/proposer_payload_delivered?${params}`,
         `MEV relay ${host}`,
         undefined,
         "bidtraces",
+        timeoutMs,
       );
       if (!Array.isArray(raw)) throw bad(`MEV relay ${host} returned non-array JSON`, 502);
-      return { relay: name, source: host, rows: raw };
+      const got = { relay: name, source: host, rows: raw };
+      if (raw.length >= want) { shortRelays.delete(host); return got; }
+      const firstNote = rememberShort(host, raw.length);
+      if (!best || raw.length > best.rows.length) best = got;
+      if (!walkStart) walkStart = Date.now();
+      if (firstNote) console.warn(`[mev] relay ${host} answered ${raw.length} of ${want} rows; walks past it skip it for ${SHORT_MEMORY_MS / 60000} min`);
     } catch (e) {
       lastErr = e;
-      const next = MEV_RELAYS[i + 1];
-      if (next) console.warn(`[mev] relay ${host} failed (${e.message}) - trying ${next.host}`);
+      if (best) {
+        if (rememberShort(host, -1)) console.warn(`[mev] relay ${host} failed after a short answer (${e.message}); walks past it skip it for ${SHORT_MEMORY_MS / 60000} min`);
+      } else {
+        const next = MEV_RELAYS[i + 1];
+        if (next) console.warn(`[mev] relay ${host} failed (${e.message}) - trying ${next.host}`);
+      }
     }
   }
+  if (best) return best;
   // Every relay tried ended at its deadline or could not be reached: the
   // upstream's 503 class, not a 502 of ours.
   if (isUpstreamFailure(lastErr)) throw lastErr;
@@ -177,7 +229,7 @@ function shortPubkey(pk) {
 // ----------------------------------------------------------------------------
 async function mevRecentBlocks({ limit } = {}) {
   const lim = Math.max(1, Math.min(100, Number.parseInt(limit, 10) || 20));
-  const { relay, source, rows: arr } = await fetchBidtraces(`limit=${lim}`);
+  const { relay, source, rows: arr } = await fetchBidtraces(`limit=${lim}`, { want: lim });
   const blocks = arr.map((b) => ({
     slot: Number.parseInt(b.slot, 10),
     blockNumber: Number.parseInt(b.block_number, 10),
@@ -198,6 +250,8 @@ async function mevRecentBlocks({ limit } = {}) {
     count: blocks.length,
     totalEthToProposers: Math.round(totalEth * 1e6) / 1e6,
     avgEthPerBlock: blocks.length ? Math.round((totalEth / blocks.length) * 1e6) / 1e6 : 0,
+    // `limit` asked for; fewer when no relay holds that many recent payloads.
+    ...partialFields(lim, blocks.length),
     relay,
     source,
     blocks,
@@ -209,7 +263,7 @@ async function mevRecentBlocks({ limit } = {}) {
 // ----------------------------------------------------------------------------
 async function mevBuilderShare({ window } = {}) {
   const w = Math.max(10, Math.min(200, Number.parseInt(window, 10) || 100));
-  const { relay, source, rows: arr } = await fetchBidtraces(`limit=${w}`);
+  const { relay, source, rows: arr } = await fetchBidtraces(`limit=${w}`, { want: w });
   // Aggregate by builder pubkey: count blocks + sum ETH paid to proposers
   // (a builder's payment proxy for the value they extracted, minus their cut).
   // When a fallback relay serves, the aggregate covers THAT relay's block set —
@@ -234,7 +288,11 @@ async function mevBuilderShare({ window } = {}) {
     }))
     .sort((a, b) => b.blocks - a.blocks);
   return {
+    // windowBlocks is the blocks aggregated; the window asked for is
+    // `matched`, and `complete: false` says no relay held that many.
     windowBlocks: arr.length,
+    requestedWindow: w,
+    ...partialFields(w, arr.length),
     uniqueBuilders: rows.length,
     relay,
     source,
@@ -359,6 +417,11 @@ export const MEV_AND_L2_TOOLS = [
       "Last N MEV-Boost-built blocks from a major MEV-Boost relay's public data API. For each block: slot, block number/hash, builder pubkey, proposer pubkey, gas used/limit, ETH paid to the proposer, and tx count. Use to monitor block-builder market share, proposer revenue, or to correlate an arbitrage opportunity with the block it landed in.",
     tags: ["mev", "mev-boost", "builder", "block-payment"],
     discovery: {
+      // The 402 has no room for the partial-answer fields beside the listing
+      // text it carried (scripts/test-bazaar-listing-parity.js): the answer
+      // and /openapi.json, the MCP listings and the tool page carry them
+      // (src/payments.js withoutListingOmittedOutputFields).
+      listingOmitsOutputFields: ["returned", "matched", "complete", "truncated"],
       bodyType: "json",
       input: { limit: 5 },
       inputSchema: {
@@ -372,6 +435,10 @@ export const MEV_AND_L2_TOOLS = [
           count: 1,
           totalEthToProposers: 0.072345,
           avgEthPerBlock: 0.072345,
+          returned: 1,
+          matched: 1,
+          complete: true,
+          truncated: false,
           relay: "flashbots",
           source: "boost-relay.flashbots.net",
           blocks: [{
@@ -415,6 +482,11 @@ export const MEV_AND_L2_TOOLS = [
       output: {
         example: {
           windowBlocks: 100,
+          requestedWindow: 100,
+          returned: 100,
+          matched: 100,
+          complete: true,
+          truncated: false,
           uniqueBuilders: 5,
           relay: "flashbots",
           source: "boost-relay.flashbots.net",
@@ -519,6 +591,9 @@ export const MEV_AND_L2_TOOLS = [
 export const __test = {
   MEV_RELAYS,
   fetchBidtraces,
+  SHORT_WALK_BUDGET_MS,
+  SHORT_MEMORY_MS,
+  resetRelayMemory: () => shortRelays.clear(),
   weiToEth,
   hexToInt,
   hexToBigNumber,

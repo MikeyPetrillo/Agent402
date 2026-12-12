@@ -634,13 +634,22 @@ worker = agent402_worker_config(x402_fetch=my_signed_fetch, x402_client=my_x402_
     pkg: "agent402-mcp",
     dir: "mcp",
     what: "An MCP server for any MCP client (Claude Desktop, Claude Code, Cursor and others). Flagship tools are listed as first-class MCP tools and the rest of the catalog is reachable through `catalog.search`, `catalog.find` and `catalog.call`, with skill packs surfaced as MCP prompts. The hosted connector at /mcp needs no install at all.",
-    install: "npx -y agent402-mcp@0.23.1",
+    install: "npx -y agent402-mcp@0.23.2",
     lang: "json",
     example: `{
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.23.1"],
+      "args": ["-y", "agent402-mcp@0.23.2"],
+      "env": { "AGENT_KEY": "0xYOUR_EVM_PRIVATE_KEY" }
+    }
+  }
+}`,
+    windowsExample: `{
+  "mcpServers": {
+    "agent402": {
+      "command": "cmd",
+      "args": ["/c", "npx", "-y", "agent402-mcp@0.23.2"],
       "env": { "AGENT_KEY": "0xYOUR_EVM_PRIVATE_KEY" }
     }
   }
@@ -654,8 +663,8 @@ claude mcp add --transport http -s user agent402 https://agent402.tools/mcp
 # Claude Code, local server paying from a wallet
 # Use a new wallet holding only a few dollars of USDC. Never your main wallet.
 # setup asks for the key once (hidden) and stores it in the OS keychain
-npx -y agent402-mcp@0.23.1 setup
-claude mcp add agent402 -s user -- npx -y agent402-mcp@0.23.1
+npx -y agent402-mcp@0.23.2 setup
+claude mcp add agent402 -s user -- npx -y agent402-mcp@0.23.2
 
 # no stored key: the local server still runs the pure-CPU tools by proof-of-work`,
     exposes: [
@@ -932,6 +941,8 @@ export function integrationPage(baseUrl, slug, catalog, guideTitles = {}) {
     <section style="margin-bottom:34px;">
       <h2 ${H2}>Example</h2>
       ${pre(esc(i.example))}
+      ${i.windowsExample ? `<p style="color:var(--muted);font-size:var(--fs-base);line-height:1.6;margin:16px 0 10px;"><strong style="color:var(--ink);">On Windows,</strong> <code>npx</code> is a <code>.cmd</code> script a client cannot start directly, so the same entry runs through <code>cmd</code>:</p>
+      ${pre(esc(i.windowsExample))}` : ""}
       ${i.noWalletExample ? `<p style="color:var(--muted);font-size:var(--fs-base);line-height:1.6;margin:16px 0 10px;"><strong style="color:var(--ink);">No wallet yet?</strong> ${inline(NO_WALLET_NOTE)}</p>
       ${pre(esc(i.noWalletExample))}` : ""}
     </section>

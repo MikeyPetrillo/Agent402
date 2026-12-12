@@ -15,7 +15,7 @@ import { ledgerDocsPage } from "../ledger-docs.js";
 import { CATEGORIES } from "../pages.js";
 import { isComputePayable } from "../pow.js";
 import { retiredEntryFor, retiredEntryForSlug, retirementHeaders } from "../retired-tools.js";
-import { SKILL_PACKS, buildPromptMessages, skillPackPage, skillPacksJson, skillsIndex } from "../skills.js";
+import { SKILL_PACKS, buildPromptMessages, skillPackFixture, skillPackFixturePage, skillPackPage, skillPacksJson, skillsIndex } from "../skills.js";
 import { errorCodeField } from "../stable-error-code.js";
 
 export function registerGuidePages(app, ctx) {
@@ -59,6 +59,19 @@ app.get("/skills/:slug", (req, res) => {
     return notFoundPage(res, { what: "Skill pack", href: "/skills", label: "All skill packs" });
   }
   htmlCache(res, 300, 900).send(html);
+});
+// A pack's fixture: its published example input and answer shape, each step's
+// result from that tool's own published example (src/skills.js). Not a run.
+app.get("/skills/:slug/fixture", (req, res) => {
+  const html = skillPackFixturePage(BASE_URL, req.params.slug, CATALOG);
+  if (!html) return notFoundPage(res, { what: "Skill pack", href: "/skills", label: "All skill packs" });
+  htmlCache(res, 300, 900).send(html);
+});
+app.get("/api/skill-packs/:slug/fixture", (req, res) => {
+  const f = skillPackFixture(BASE_URL, req.params.slug, CATALOG);
+  if (!f) return res.status(404).json({ ok: false, error: "not_found", hint: `Unknown skill pack "${req.params.slug}". List: /api/skill-packs.json`, ...errorCodeField(404) });
+  res.set("Cache-Control", "public, max-age=300, s-maxage=900");
+  res.json(f);
 });
 // Machine-readable skill packs — the canonical source for the `agent402-mcp`
 // npm package's prompts surface (and any future discovery aggregator). The

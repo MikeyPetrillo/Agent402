@@ -579,6 +579,15 @@ Loaded when an index, discovery, router or buyer file is read.
   `screenListingForServe` for a tool row, `indexSnapshot` and `mppIndexServed` already hold it. The text
   judged is the text served. `scripts/test-seller-text-readers.js` puts hostile sellers in every store and
   reads every public GET route in the source, so a new reader that serves one raw fails there.
+  An unflagged description is served as its descriptive sentences only (`descriptiveSentences`,
+  `src/listing-screen.js`, by structure: a sentence that addresses the reader, compares the listing with
+  other tools, claims a policy over the reader's requests, or opens with a verb and points at the listing
+  under a universal scope is dropped; a verb-first summary is kept), counted in
+  `sellerProvided.descriptionSentencesDropped`, with `descriptionNote` when none is left; the listing is
+  still served. The matchers read the whole text: the directory search through `MATCH_DESCRIPTION` on the
+  flat row, the router through `listedDescriptionFor` (`routerRow`, `src/router-envelope.js`), and
+  routeQuery's own scoring reads the crawled row (`scripts/test-listing-agent-imperatives.js`,
+  `scripts/test-router-envelope-readback.js`).
   The screen's verdict (`listingFieldsFinding`) is kept by a SHA-256 digest of the fields as written and as
   served (`LISTING_VERDICTS_MAX`, oldest given up first), so a crawl that stores the same text again screens
   nothing (`scripts/test-crawl-pass-alloc.js`).

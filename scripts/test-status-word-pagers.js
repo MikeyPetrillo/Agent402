@@ -974,6 +974,7 @@ await rm(dir, { recursive: true, force: true });
     mppEvmDomainFallback: "a flag ({ enabled }), not a status word; its hold schedule stays on the operator view",
     inflightCover: "operator view only: the in-flight coverage counts behind coverageReads, which pages",
     privacyRepresentatives: "operator view only: a setup reading (which representative setting is unset or unreadable, src/privacy-representatives.js); an unset one prints nothing on /privacy and /dpa, so no call or page fails while it reads attention",
+    blockingDomains: "operator view only, while BLOCKING_DOMAINS=on: counts of the record's waiting notes, notes dropped past PENDING_MAX and failed writes (src/blocking-domains.js); a lost note is one caller less toward a public list entry, never a call answered differently",
     fundingRunway: "operator view only: a forecast from readings the low-water words already take, each of which pages on its own word (src/funding-runway.js)",
   };
   const server = serverSource();

@@ -145,6 +145,7 @@ const DEFAULTS = {
   "src/evm-authorization-state.js": { n: 1, cls: "fixed" },
   "src/facilitator-gas.js": { n: 2, cls: "fixed", note: "the listed facilitators' /supported, the chain RPC and the Solana RPC list, all configured; AbortSignal timeout" },
   "src/facilitator-diagnostics.js": { n: 1, cls: "wrapper" },
+  "src/form-inbox.js": { n: 1, cls: "fixed", note: "verifyTurnstile: the bot-check verify endpoint, a constant host; the visitor's address is never sent; redirect refused, AbortSignal timeout" },
   "src/guides.js": { n: 1, cls: "snippet", note: "the agent loop sample's pay default (pay = fetch) inside a guide's code block; the page prints it, nothing runs it" },
   "src/indexnow.js": { n: 2, cls: "fixed" },
   "src/late-settlements.js": { n: 1, cls: "fixed", note: "the configured chain RPC (evmRpcFor), through rpc() with its timeout" },

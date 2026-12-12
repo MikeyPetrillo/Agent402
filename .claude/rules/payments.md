@@ -815,7 +815,8 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   to the quote on verify and at or above the settle amount), and books a pending settle under its
   Permit2 nonce in 32-byte form. `X402_UPTO_GAS_SPONSORING` (`on` = `eip2612GasSponsoring`; or a CSV
   that may add `erc20ApprovalGasSponsoring`) declares the key in `PaymentRequired.extensions` on a
-  per-request priced `/v1` route that offers upto, only when the first facilitator advertising upto
+  per-request priced `/v1` route, or a route that takes only upto for some bodies (`paymentRefusal`:
+  room-types-batch, policy-finder; `declaresUptoGasSponsoring`), that offers upto, only when the first facilitator advertising upto
   on EVERY offered upto network lists the key in its `/supported` `extensions`; the declaration is
   the SDK helper's `info` without its schema (header budget). `/supported` is read again every
   `X402_UPTO_GAS_REFRESH_MS` (10 minutes; a fresh request past the memo): a key declared at boot is
@@ -830,10 +831,29 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   verification, so nothing settles (`gas_sponsoring_malformed`: the facilitator coerces such a field); a copied route declaration
   asks for nothing. One that asks is refused before x402 verification, uncharged,
   unless it pays on the upto scheme, the key is declared now and the day reads open (no place taken
-  there); after a verification that passed it holds one place of `X402_UPTO_GAS_SPONSOR_DAILY_MAX`
-  (default 50, rolling 24 h, shared store plus this process's copy), keyed to the verified payer,
-  booked by a passing note after the settle-sent mark and given back at once when the request ends
-  without a settle (a settle asked later still books); at the cap the
+  there); after a verification that passed comes admission, the only gate: the request's own place
+(`__uptoGasPlace`: its verified payer and client network, `clientNetworkOf`: IPv6 /48, IPv4 /24; a
+payment with neither, or with no request to follow, is refused there) is judged on approvals booked in
+`X402_UPTO_GAS_SPONSOR_DAILY_MAX` (default 50, rolling 24 h, shared store plus this process's copy)
+PLUS the places runs in flight hold in this process. A payer runs or waits with one at a time
+(`gas_sponsoring_one_at_a_time`) and books at most `perPayerDaily` (2) a day; a network books and
+holds at most `uptoGasNetworkDaily(cap)` together (a twenty-fifth of the cap, at least one: 2 of 50),
+and the last `uptoGasReserve(cap)` places (a fifth) are kept for networks with none booked or held
+today (`gas_sponsoring_used_today`). A payment whose places are all held by runs in flight waits up
+to `UPTO_GAS_WAIT_MS` (20 s; then `gas_sponsoring_busy`); a freed place goes to the waiter whose
+network holds the fewest in flight, then the first to arrive, so runs that end uncharged never keep a
+waiting caller out. A place admitted is never refused at the settle (no settle-time hook judges the
+budget). agent402-mcp signs the sponsored permit for uint256 max
+(`PERMIT_ALLOWANCE`, `mcp/x402-schemes.js`), so a wallet needs one sponsored approval and its later
+calls carry no extension (`mcp/test-upto-permit.js`). A place is booked, once, under its own payer and
+network, by an afterSettle note when the settle succeeded with a transaction, by a recovered settle
+(`settledByRecovery`), or by an unrecovered failure that may still land (`lateSettleCandidates`); it is
+given back when its run ends unsettled (`onVerifiedPaymentCanceled`, an unrecovered failure, the
+response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it until the run ends,
+`UPTO_GAS_HOLD_MAX_MS` the backstop). Every refusal leaves the x402 payment unsettled and
+  the route's offer (its upto accept included) as it is, and puts how to approve Permit2 and pay
+  with no sponsorship in the 402 body through the verify hint (`remember`, retry
+  `rebuild-payment`); a wallet with its own allowance is always served. At the cap the
   refresher stops declaring (`open`) (`src/upto-gas-budget.js`, `scripts/test-upto-gas-budget.js`). An upto accept past the first
   and the declaration are charged to the route's 402 budget (`uptoChallengeBytes`), so Arc upto and
   sponsoring on shrink about 320 listings; a route still over budget keeps every exact accept and one

@@ -2607,6 +2607,7 @@ export function revenueChartSection(range = null) {
   .rvr-window,.rvr-totals,.rvr-note{font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);margin:0 0 8px}
   .rvr-totals{color:var(--ink);font-variant-numeric:tabular-nums;display:flex;flex-wrap:wrap;row-gap:4px}
   .rvr-totals>span{white-space:nowrap}${sepRowCss(".rvr-totals", 8)}.rvr-totals>span::before{color:var(--muted)}
+  @media (max-width:359px){.rvr-totals>span,.rvr-window strong{white-space:normal}}
   /* The label and the first figure carry no dot; the label sits 6px before the figure. */
   .rvr-totals>span:first-child{margin-left:0;padding-left:0;margin-right:calc(6px - 16px - 1ch)}.rvr-totals>span:first-child::before,.rvr-totals>span:nth-child(2)::before{content:none}
   .rvr-note{color:var(--warn)}

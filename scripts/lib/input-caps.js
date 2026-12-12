@@ -51,7 +51,7 @@ const PLACEHOLDER_KEYS = ["COINGECKO_API_KEY", "OPENROUTER_API_KEY", "OPENAI_API
 // Switches that put a tool on, and the day's spend alarms set out of reach:
 // the measurement's own calls book estimates in this process, and a day
 // ceiling met halfway through would answer the rest before their checks.
-const SWITCHES_ON = { KALSHI_TOOLS: "on", CONTRACTOR_REPORT: "on", X_DATA_DAILY_MAX_USD: "1000000" };
+const SWITCHES_ON = { KALSHI_TOOLS: "on", CONTRACTOR_REPORT: "on", FORM_INBOX: "on", FORM_INBOX_KEY: "6d".repeat(32), X_DATA_DAILY_MAX_USD: "1000000" };
 
 /**
  * One configuration for the measurement, whatever the caller's shell or the

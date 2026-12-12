@@ -734,8 +734,8 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   // --- MCP usage.
   const mcpArgs = JSON.stringify({ slug: tool.slug, params: input }, null, 2);
   const mcpNote = computePayable
-    ? `Hosted connector (<code>${e(baseUrl)}/mcp</code>): free, rate-limited. Stdio package: <code>npx -y agent402-mcp@0.23.1</code>.`
-    : `Hosted connector (<code>${e(baseUrl)}/mcp</code>): paid in the call. Stdio package (<code>npx -y agent402-mcp@0.23.1</code>): pays from a wallet${tool.identityBound || paysThirdParty(tool) ? "" : creditsSalesEnabled() ? " or <code>AGENT402_CREDITS_KEY</code>" : " or an <code>AGENT402_CREDITS_KEY</code> issued earlier"}.`;
+    ? `Hosted connector (<code>${e(baseUrl)}/mcp</code>): free, rate-limited. Stdio package: <code>npx -y agent402-mcp@0.23.2</code>.`
+    : `Hosted connector (<code>${e(baseUrl)}/mcp</code>): paid in the call. Stdio package (<code>npx -y agent402-mcp@0.23.2</code>): pays from a wallet${tool.identityBound || paysThirdParty(tool) ? "" : creditsSalesEnabled() ? " or <code>AGENT402_CREDITS_KEY</code>" : " or an <code>AGENT402_CREDITS_KEY</code> issued earlier"}.`;
 
   const aliases = (Array.isArray(tool.aliases) ? tool.aliases : []).filter((a) => a && a !== tool.slug);
   const tagsLine = (tool.tags || []).length ? (tool.tags || []).slice(0, 8).map((t) => `<code>${e(t)}</code>`).join(" ") : "";
@@ -790,7 +790,7 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   .tp-h2 { font-weight:700; font-size:var(--fs-xl); margin:40px 0 10px; letter-spacing:-.01em; }
   .tp-table { border-collapse:collapse; width:100%; font-size:var(--fs-md); }
   .tp-table td, .tp-table th { border:1px solid var(--hairline); padding:10px 12px; text-align:left; vertical-align:top; }
-  .tp-table th { background:var(--card); font-weight:700; }
+  .tp-table th { background:var(--card); }
   .tp-hash { overflow-wrap:anywhere; }
   @media (max-width:600px){ .tp-hash { word-break:break-all; } }
   .tp-tw { overflow-x:auto; }
@@ -1629,6 +1629,59 @@ export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershi
       },
     },
   };
+  paths["/api/catalog-changes"] = {
+    get: {
+      operationId: "getCatalogChanges",
+      security: [],
+      summary: "Dated catalog changes: tools and packs added, retired and repriced",
+      description: "Free. Newest first. added: the day a route was first published; routes published by the first day of that record are counted in addedOnOrBefore, not listed. retired: the day and replacement each retired route's 410 names. repriced: changelog items under Pricing that name the tool, with today's list price. Re-run your fixtures for a tool when it appears here; /api/tool-fingerprints tells you whether its definition changed.",
+      parameters: [
+        { name: "since", in: "query", required: false, description: "Only changes on or after this day.", schema: { type: "string", format: "date" } },
+        { name: "kind", in: "query", required: false, schema: { type: "string", enum: ["added", "retired", "repriced"] } },
+        { name: "slug", in: "query", required: false, schema: { type: "string", maxLength: 120 } },
+        { name: "limit", in: "query", required: false, schema: { type: "integer", minimum: 1, maximum: 1000, default: 200 } },
+      ],
+      responses: {
+        200: {
+          description: "The changes.",
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["document", "changes", "returned", "matched", "complete", "truncated"],
+                properties: {
+                  document: { type: "string", const: "agent402-catalog-changes" },
+                  addedOnOrBefore: { type: ["object", "null"], properties: { date: { type: "string", format: "date" }, liveTools: { type: "integer" } } },
+                  undatedLiveTools: { type: "integer" },
+                  liveTools: { type: "integer" },
+                  returned: { type: "integer" }, matched: { type: "integer" }, complete: { type: "boolean" }, truncated: { type: "boolean" },
+                  changes: {
+                    type: "array",
+                    items: {
+                      type: "object",
+                      required: ["date", "kind", "slug", "route", "source"],
+                      properties: {
+                        date: { type: "string", format: "date" },
+                        kind: { type: "string", enum: ["added", "retired", "repriced"] },
+                        slug: { type: "string" },
+                        route: { type: "string" },
+                        price: { type: ["string", "null"], description: "Today's list price (added and repriced rows)." },
+                        replacement: { type: ["object", "null"], properties: { slug: { type: "string" }, route: { type: "string" } } },
+                        note: { type: "string" },
+                        text: { type: "string", description: "The changelog item (repriced rows)." },
+                        source: { type: "string", enum: ["published-slugs", "retired-tools", "changelog"] },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+        400: { description: "A malformed since, kind, slug or limit." },
+      },
+    },
+  };
   paths["/api/refunds"] = { get: refundLookupOp("getRefundStatus") };
   paths["/api/refunds/lookup"] = { get: refundLookupOp("lookupRefund") };
   // Document the skill-pack discovery surface so SDK generators and agent
@@ -1650,6 +1703,20 @@ export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershi
           description: "All skill packs.",
           content: { "application/json": { schema: SKILL_PACK_LIST_SCHEMA } },
         },
+      },
+    },
+  };
+  paths["/api/skill-packs/{slug}/fixture"] = {
+    get: {
+      operationId: "getSkillPackFixture",
+      security: [],
+      summary: "A skill pack's published example input and answer shape",
+      description: "Free. The input the pack's listing publishes and its answer envelope, with each step's result taken from that tool's own published example. Not a live run: check inputs and a parser before paying. The same data as a page at /skills/{slug}/fixture.",
+      tags: ["workflows"],
+      parameters: [{ name: "slug", in: "path", required: true, schema: { type: "string", enum: SKILL_PACKS.map((p) => p.slug) }, example: SKILL_PACKS[0]?.slug }],
+      responses: {
+        200: { description: "The fixture.", content: { "application/json": { schema: { type: "object", required: ["pack", "route", "live", "exampleInput", "exampleAnswer", "steps"], properties: { pack: { type: "string" }, title: { type: "string" }, route: { type: "string" }, live: { type: "boolean", const: false }, exampleInput: { type: ["object", "null"] }, answerKeys: { type: "array", items: { type: "string" } }, exampleAnswer: { type: "object" }, steps: { type: "array", items: { type: "object", properties: { slug: { type: "string" }, route: { type: ["string", "null"] }, exampleResult: {} } } } } } } } },
+        404: { description: "Unknown slug. Use /api/skill-packs.json to list." },
       },
     },
   };

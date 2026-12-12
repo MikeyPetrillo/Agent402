@@ -77,7 +77,7 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
     return at < 0 ? esc(label) : `${esc(label.slice(0, at))}<span class="pr-note"><span class="pr-sep"> - </span>${esc(label.slice(at + 3))}</span>`;
   };
   const receiptRow = (label, price, isLast) =>
-    `<div style="display:flex;align-items:baseline;gap:8px;padding:12px 18px;${isLast ? "" : "border-bottom:1px solid var(--hairline);"}"><span>${rowLabel(label)}</span><span style="flex:1;border-bottom:1.5px dotted var(--dash);transform:translateY(-4px);"></span><span style="font-weight:700;color:var(--accent);">${esc(price)}</span></div>`;
+    `<div class="pr-row" style="display:flex;align-items:baseline;gap:8px;padding:12px 18px;${isLast ? "" : "border-bottom:1px solid var(--hairline);"}"><span>${rowLabel(label)}</span><span style="flex:1;border-bottom:1.5px dotted var(--dash);transform:translateY(-4px);"></span><span style="font-weight:700;color:var(--accent);">${esc(price)}</span></div>`;
 
   const CHEAP_CATEGORIES = new Set(["text", "math", "encoding", "time", "validation", "conversion"]);
   const receiptRows = [
@@ -109,9 +109,11 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
   ].filter((r) => r[1]);
 
   const extraCss = `
+/* Under 360px a row puts its price under its label, with no leader between. */
+@media (max-width:359px){.pr-row{flex-wrap:wrap}.pr-row > span:nth-child(2){display:none}}
 @media (max-width:600px){.pr-note{display:block;color:var(--muted);font-family:var(--font-body);font-size:var(--fs-sm);line-height:1.45}.pr-sep{display:none}}
 @media (max-width: 900px) {
-  .ml-pricing-plans { grid-template-columns: 1fr !important; }
+  .ml-pricing-plans { grid-template-columns: minmax(0,1fr) !important; }
   .ml-pricing-plans > div:first-child { border-right: none !important; border-bottom: 1px solid var(--hairline) !important; }
 }
 `;
@@ -141,7 +143,7 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
       <!-- FREE -->
       <div style="padding:30px;border-right:1px solid var(--hairline);background:var(--card);">
         <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);letter-spacing:.08em;margin-bottom:12px;">FREE \u00b7 PROOF-OF-WORK</div>
-        <div style="display:flex;align-items:baseline;gap:8px;margin-bottom:6px;">
+        <div style="display:flex;flex-wrap:wrap;align-items:baseline;gap:0 8px;margin-bottom:6px;">
           <span style="font-family:var(--font-body);font-weight:900;font-size:var(--fs-5xl);letter-spacing:-.03em;">$0.00</span>
           <span style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);">/ call</span>
         </div>
@@ -159,7 +161,7 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
           <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--on-panel-dim);letter-spacing:.08em;white-space:nowrap;">PAID \u00b7 STABLECOIN OVER ${mpp ? "x402 OR MPP" : "x402"}</div>
           <div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;color:var(--accent-lit);border:1.5px solid var(--accent-lit);padding:3px 8px;">x402</div>
         </div>
-        <div style="display:flex;align-items:baseline;gap:8px;margin-bottom:6px;">
+        <div style="display:flex;flex-wrap:wrap;align-items:baseline;gap:0 8px;margin-bottom:6px;">
           <span style="font-family:var(--font-body);font-weight:900;font-size:var(--fs-5xl);letter-spacing:-.03em;color:var(--on-panel);">${esc(floor)}</span>
           <span style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--on-panel-dim);white-space:nowrap;">/ call &amp; up</span>
         </div>

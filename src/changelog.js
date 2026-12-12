@@ -16,6 +16,7 @@ import { svmStructureMode } from "./svm-structure-check.js";
 import { postQuantumPublished } from "./receipt-post-quantum.js";
 import { lightningAnyEnabled } from "./lightning-config.js";
 import { contractorReportEnabled } from "./contractor-report-switch.js";
+import { formInboxOffered } from "./form-inbox-copy.js";
 import { sponsoredListingsEnabled } from "./sponsored-switch.js";
 import { coinAlertsEnabled } from "./coin-alert-switch.js";
 import { rugcheckEnabled } from "./rugcheck-switch.js";
@@ -84,6 +85,29 @@ const WEBHOOK_PER_WALLET = priceWebhookMaxPerRegistrant();
 // The Onramp link route is registered only while its own key is set (server.js).
 const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
+  {
+    date: "2026-12-11",
+    title: "Permit2 approvals in the package, catalog changes and fixes",
+    items: [
+      "Tools: mev-builder-share and mev-recent-blocks read the next relay when one holds fewer recent blocks than asked, and say so with `complete: false` when no relay holds them; mev-builder-share adds `requestedWindow`.",
+      "Packages: agent402-model-provider 0.9.1: its README describes the host's prompt as tens of thousands of characters, the size that keeps the routed `auto` tier from being the primary model.",
+      "MCP: agent402-mcp 0.23.2 pays an upto-only route (room-types-batch, policy-finder) from a wallet that never approved Permit2: those routes offer to sponsor the approval, and the package signs an EIP-2612 permit on Base that approves Permit2 (`0x000000000022D473030F116dDEE9F6B43aC78BA3`) to move an unlimited amount of that token from the wallet, once, which the facilitator submits and pays the gas for. Permit2 still moves only what each payment's own signature allows: after the permit each payment is signed on its own, for its own amount. The permit is signed for any Base `upto` offer whose 402 declares that sponsoring, Agent402's own routes and, through `pay.fetch`, other sellers'; its spender is always Permit2, whoever the seller is. To revoke the approval, set the token's allowance for Permit2 to 0 with an approve transaction from the wallet, which needs a little ETH on Base for gas. It signs one only when the wallet's Permit2 allowance was read and is short; when the Base RPC cannot be read it signs the Permit2 authorization alone, and a permit nonce it cannot read is answered in a fixed sentence that names `AGENT402_BASE_RPC_URL`, with nothing signed or sent. The RPC's address is never printed.",
+      "MCP: agent402-mcp 0.23.2 builds a Solana payment from the https RPC named in `AGENT402_SOLANA_RPC_URL` when it is set, and otherwise from a public Solana RPC endpoint whose terms allow automated use, for its catalog calls and `pay.fetch` alike, and tries again, up to twice and before anything is sent, when the RPC refuses for rate limit or does not answer.",
+      "Surfaces: Free `GET /api/catalog-changes` lists the catalog's dated changes (tools and skill packs added, retired and repriced), filtered by `since`, `kind`, `slug` and `limit`, so an agent knows when to run its own fixtures again.",
+      "Index: An outside seller's description is served as its descriptive sentences only: a sentence written to the reader, comparing the listing with other tools, or claiming a policy over every request is left out, and `sellerProvided.descriptionSentencesDropped` counts those sentences (with `descriptionNote` when none is left). Search and routing still match the whole description.",
+      "Site: Each skill pack has a fixture at `/skills/<pack>/fixture`, and as JSON at `/api/skill-packs/<pack>/fixture`: the pack's published example input and each step's own published example result, not a live run.",
+      "Site: /integrations/mcp prints the Windows entry, which starts `npx` through `cmd /c`.",
+      "Site: A page that fails answers the site's error page, with its navigation and noindex.",
+    ],
+  },
+  {
+    date: "2026-12-11",
+    title: "Form inboxes",
+    shownWhen: formInboxOffered,
+    items: [
+      "Tools: On a server that sets `FORM_INBOX=on`, `form-inbox` gives a static site's form a POST address and a private read key, paid from a prepaid credits key: name the fields to keep and the site origins allowed to post; posts are taken for 30 days, each submission is deleted after its retention (30 days by default, 1 to 90), submissions are read, filtered and exported as JSON or CSV with the key and deleted one at a time or all at once, and a daily email counts new ones. Fields that ask for passwords, card numbers or government id numbers are refused, and so is a post holding a value shaped as a payment card number that passes the Luhn check, a US social security number, a private key (a PEM key, or 64 hex digits or a 64-byte base58 value, transaction hashes and signatures included) or a wallet recovery phrase, read in each field and across the post's fields.",
+    ],
+  },
   {
     date: "2026-12-11",
     title: "Policy finder, room types accuracy and site navigation",

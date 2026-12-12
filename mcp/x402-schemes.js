@@ -83,18 +83,118 @@ export function unpayableSchemes(accepts, wallets, { version = "" } = {}) {
   return { offered, offeredSchemes, signs, unknownSchemes: unknown, keys, text: parts.join(" ") };
 }
 
+/** The one gas sponsoring key this package answers: an EIP-2612 permit that
+ *  approves Permit2 for the token's whole range (uint256 max), signed only when
+ *  the wallet's allowance was read on chain and is short of the accept's
+ *  amount, so a wallet that never approved Permit2 can pay an upto-only route
+ *  without an approval transaction of its own, once: every later payment is
+ *  its own Permit2 signature, for that payment's amount, with no permit. */
+export const EIP2612_GAS_SPONSORING_KEY = "eip2612GasSponsoring";
+/** Base mainnet's public RPC, read only for the token allowance and the permit
+ *  nonce; AGENT402_BASE_RPC_URL replaces it. */
+export const DEFAULT_BASE_RPC_URL = "https://mainnet.base.org";
+export const BASE_RPC_VAR = "AGENT402_BASE_RPC_URL";
+const BASE_CHAIN_ID = 8453;
+const BASE_NETWORK = `eip155:${BASE_CHAIN_ID}`;
+const ALLOWANCE_ABI = [{ type: "function", name: "allowance", stateMutability: "view", inputs: [{ name: "owner", type: "address" }, { name: "spender", type: "address" }], outputs: [{ type: "uint256" }] }];
+const NONCES_ABI = [{ type: "function", name: "nonces", stateMutability: "view", inputs: [{ name: "owner", type: "address" }], outputs: [{ type: "uint256" }] }];
+// Permit2's canonical address, the same on every EVM chain.
+const PERMIT2 = "0x000000000022D473030F116dDEE9F6B43aC78BA3";
+/** The allowance a sponsored permit sets: uint256 max, so one approval serves
+ *  every later payment (Permit2 still takes only what each payment signs). */
+export const PERMIT_ALLOWANCE = (1n << 256n) - 1n;
+const PERMIT_TYPES = { Permit: [{ name: "owner", type: "address" }, { name: "spender", type: "address" }, { name: "value", type: "uint256" }, { name: "nonce", type: "uint256" }, { name: "deadline", type: "uint256" }] };
+
+/** The error a permit nonce that could not be read throws: it names the
+ *  variable and never the address (an RPC library's own error quotes the URL,
+ *  which may hold a key), and says nothing was signed or sent. */
+export function baseRpcReadMessage(customRpc) {
+  return customRpc
+    ? `the Base RPC set in ${BASE_RPC_VAR} could not be read for the permit nonce, so nothing was signed or sent; try again or use another RPC`
+    : `Base's public RPC could not be read for the permit nonce, so nothing was signed or sent; try again, or set ${BASE_RPC_VAR} to your own Base RPC`;
+}
+
 /** An upto scheme client that never signs the raw approve() transaction a
  *  402 may ask for (erc20ApprovalGasSponsoring signs an unlimited approval
- *  of Permit2 as a whole transaction) and never reads the chain: the gas
- *  sponsoring extensions are not passed to it, so it signs the Permit2
- *  authorization for the accept's amount and nothing else. */
-export function uptoClientOf(UptoEvmScheme, signer) {
-  const inner = new UptoEvmScheme(signer);
+ *  of Permit2 as a whole transaction): of the sponsoring extensions a 402
+ *  declares, only eip2612GasSponsoring is answered. That one is a typed-data
+ *  permit approving Permit2 (the only spender) for PERMIT_ALLOWANCE, signed
+ *  only when the wallet's Permit2 allowance on that token was READ and is
+ *  below the accept's amount; the Permit2 authorization beside it is for the
+ *  accept's amount, the ceiling every cap is held against, as always. The allowance and the permit nonce are read here,
+ *  before anything is signed, from the signer's own readContract or else from
+ *  Base's RPC (`rpcUrl`, Base only):
+ *    - allowance unread (the RPC failed): the permit key is dropped and the
+ *      Permit2 authorization is signed alone, as a call that declared no
+ *      sponsoring is, so an approved wallet still pays and an unapproved one
+ *      is answered by the seller as before;
+ *    - allowance covers the amount: no permit;
+ *    - allowance short, nonce unread: a fixed sentence naming the variable
+ *      (baseRpcReadMessage), nothing signed or sent.
+ *  No RPC error's own text (which quotes the URL) ever leaves this client. On
+ *  any other network, with no reader, no chain is read and no permit is
+ *  signed. `customRpc` says the URL came from AGENT402_BASE_RPC_URL. */
+export function uptoClientOf(UptoEvmScheme, signer, { rpcUrl = DEFAULT_BASE_RPC_URL, customRpc = false } = {}) {
+  const plain = new UptoEvmScheme(signer);
+  let rpcRead = null;
+  const readerFor = (network) => {
+    if (typeof signer?.readContract === "function") return (args) => signer.readContract(args);
+    if (network !== BASE_NETWORK || !rpcUrl) return null;
+    return async (args) => {
+      rpcRead ??= (async () => {
+        const { createPublicClient, http } = await import("viem");
+        const c = createPublicClient({ transport: http(rpcUrl, { timeout: 10_000, retryCount: 1 }) });
+        return (a) => c.readContract(a);
+      })();
+      return (await rpcRead)(args);
+    };
+  };
+  const createPaymentPayload = async (x402Version, requirements, context) => {
+    const sponsoring = context ? onlyPermitSponsoring(context.extensions) : undefined;
+    const bare = context ? { ...context, extensions: undefined } : context;
+    const read = sponsoring ? readerFor(requirements?.network) : null;
+    if (!sponsoring || !read || !requirements?.extra?.name || !requirements?.extra?.version) return plain.createPaymentPayload(x402Version, requirements, bare);
+    const owner = signer.address;
+    let allowance;
+    try {
+      allowance = BigInt(await read({ address: requirements.asset, abi: ALLOWANCE_ABI, functionName: "allowance", args: [owner, PERMIT2] }));
+    } catch {
+      return plain.createPaymentPayload(x402Version, requirements, bare);
+    }
+    if (allowance >= BigInt(requirements.amount)) return plain.createPaymentPayload(x402Version, requirements, bare);
+    let nonce;
+    try {
+      nonce = BigInt(await read({ address: requirements.asset, abi: NONCES_ABI, functionName: "nonces", args: [owner] }));
+    } catch {
+      const e = new Error(baseRpcReadMessage(customRpc));
+      e.code = "BASE_RPC_READ_FAILED";
+      throw e;
+    }
+    // The Permit2 authorization for the accept's amount, then the permit,
+    // signed here from what was read: Permit2 as its spender, the whole range
+    // as its value, expiring with the authorization it rides with.
+    const result = await plain.createPaymentPayload(x402Version, requirements, bare);
+    const deadline = String(result?.payload?.permit2Authorization?.deadline ?? Math.floor(Date.now() / 1000 + Number(requirements.maxTimeoutSeconds || 300)));
+    const chainId = Number(String(requirements.network).split(":")[1]);
+    const signature = await signer.signTypedData({
+      domain: { name: requirements.extra.name, version: requirements.extra.version, chainId, verifyingContract: requirements.asset },
+      types: PERMIT_TYPES,
+      primaryType: "Permit",
+      message: { owner, spender: PERMIT2, value: PERMIT_ALLOWANCE, nonce, deadline: BigInt(deadline) },
+    });
+    const info = { from: owner, asset: requirements.asset, spender: PERMIT2, amount: PERMIT_ALLOWANCE.toString(), nonce: nonce.toString(), deadline, signature, version: "1" };
+    return { ...result, extensions: { [EIP2612_GAS_SPONSORING_KEY]: { info } } };
+  };
   return {
     scheme: "upto",
-    findDefaultAsset: typeof inner.findDefaultAsset === "function" ? inner.findDefaultAsset.bind(inner) : undefined,
-    createPaymentPayload: (x402Version, requirements, context) => inner.createPaymentPayload(x402Version, requirements, context ? { ...context, extensions: undefined } : context),
+    findDefaultAsset: typeof plain.findDefaultAsset === "function" ? plain.findDefaultAsset.bind(plain) : undefined,
+    createPaymentPayload,
   };
+}
+/** A 402's extensions narrowed to the EIP-2612 sponsoring key, or undefined. */
+export function onlyPermitSponsoring(extensions) {
+  const e = extensions && typeof extensions === "object" ? extensions[EIP2612_GAS_SPONSORING_KEY] : undefined;
+  return e && typeof e === "object" ? { [EIP2612_GAS_SPONSORING_KEY]: e } : undefined;
 }
 
 /** True when a refused upto payment's answer says the wallet has not

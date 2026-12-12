@@ -122,6 +122,94 @@ if (stashedKey) process.env.ALCHEMY_API_KEY = stashedKey;
 }
 
 // ----------------------------------------------------------------------------
+// A relay's `limit` is an upper bound: the Flashbots relay answers only its own
+// recent range (17 rows for window=20 failed the corpus on 2026-12-11). A short
+// answer walks on to the next relay; the fullest single relay's answer is
+// served, and the partial-answer fields say when no relay held the window.
+// ----------------------------------------------------------------------------
+{
+  const realFetch = globalThis.fetch;
+  const mk = (n, base) => Array.from({ length: n }, (_, i) => ({ slot: String(base + i), block_number: String(base + i), block_hash: `0x${base + i}`, builder_pubkey: "0x" + (i % 2 ? "b" : "d").repeat(96), proposer_pubkey: "0x" + "c".repeat(96), value: "1000000000000000000", gas_used: "1", gas_limit: "2", num_tx: "3" }));
+  const stub = (counts, { keep = false } = {}) => {
+    if (!keep) __test.resetRelayMemory();
+    const asked = [];
+    globalThis.fetch = async (url, init) => {
+      const u = new URL(String(url)); asked.push(u.host);
+      const n = counts[u.host];
+      if (n === "fail") return new Response("down", { status: 500 });
+      if (n === "hang") return new Promise((_, rej) => { const sg = init?.signal; if (sg) sg.addEventListener("abort", () => rej(sg.reason || new Error("aborted"))); });
+      const lim = Number(u.searchParams.get("limit")) || 0;
+      return new Response(JSON.stringify(mk(Math.min(n, lim), 1000)), { status: 200, headers: { "content-type": "application/json" } });
+    };
+    return asked;
+  };
+  try {
+    let asked = stub({ "boost-relay.flashbots.net": 17, "relay.ultrasound.money": 200, "agnostic-relay.net": 200 });
+    let r = await h("mev-builder-share")({ window: 20 });
+    ok(r.windowBlocks === 20 && r.relay === "ultrasound" && r.complete === true && r.truncated === false && r.matched === 20 && r.requestedWindow === 20, `short first relay: the next relay's full window is served (windowBlocks=${r.windowBlocks}, relay=${r.relay}, complete=${r.complete}; asked ${asked.join(", ")})`);
+    asked = stub({ "boost-relay.flashbots.net": 200, "relay.ultrasound.money": 200, "agnostic-relay.net": 200 });
+    r = await h("mev-builder-share")({ window: 20 });
+    ok(r.windowBlocks === 20 && r.relay === "flashbots" && r.complete === true && asked.length === 1, `control: a full first relay is served with no other relay asked (asked ${asked.join(", ")})`);
+    asked = stub({ "boost-relay.flashbots.net": 17, "relay.ultrasound.money": 12, "agnostic-relay.net": "fail" });
+    r = await h("mev-builder-share")({ window: 20 });
+    ok(r.windowBlocks === 17 && r.relay === "flashbots" && r.complete === false && r.truncated === true && r.matched === 20 && r.returned === 17, `no relay holds the window: the fullest relay is served and says complete:false (windowBlocks=${r.windowBlocks}, relay=${r.relay}, returned=${r.returned}/${r.matched})`);
+    asked = stub({ "boost-relay.flashbots.net": 3, "relay.ultrasound.money": 200, "agnostic-relay.net": 200 });
+    const rb = await h("mev-recent-blocks")({ limit: 5 });
+    ok(rb.count === 5 && rb.relay === "ultrasound" && rb.complete === true && rb.matched === 5, `mev-recent-blocks: a short relay walks on too (count=${rb.count}, relay=${rb.relay})`);
+    asked = stub({ "boost-relay.flashbots.net": 3, "relay.ultrasound.money": 2, "agnostic-relay.net": 1 });
+    const rs = await h("mev-recent-blocks")({ limit: 5 });
+    ok(rs.count === 3 && rs.complete === false && rs.matched === 5 && rs.returned === 3, `mev-recent-blocks: all short serves the fullest with complete:false (count=${rs.count})`);
+    asked = stub({ "boost-relay.flashbots.net": 0, "relay.ultrasound.money": 0, "agnostic-relay.net": 0 });
+    const miss = await h("mev-block-payment")({ slot: 1 });
+    ok(miss.found === false && asked.length === 1, `control: a slot lookup asks for no row count and stops at the first answer (asked ${asked.join(", ")})`);
+
+    // The walk after a short answer has its own short budget: a later relay
+    // that hangs costs SHORT_WALK_BUDGET_MS in all, not one 12 s read each.
+    // (upstreamFetch's deadline timer is unref'd; hold the loop open meanwhile.)
+    const keepAlive = setInterval(() => {}, 1000);
+    asked = stub({ "boost-relay.flashbots.net": 46, "relay.ultrasound.money": "hang", "agnostic-relay.net": 46 });
+    let t0 = performance.now();
+    r = await h("mev-builder-share")({ window: 100 });
+    let ms = performance.now() - t0;
+    clearInterval(keepAlive);
+    ok(r.windowBlocks === 46 && r.complete === false && ms < __test.SHORT_WALK_BUDGET_MS + 1000, `a hung relay after a short answer: served within the walk budget, complete:false (${Math.round(ms)} ms, asked ${asked.join(", ")})`);
+    // Remembered: the hung relay is not read again; the relay the budget did
+    // not reach is read once, then remembered too, so a later call makes one read.
+    asked = stub({ "boost-relay.flashbots.net": 46, "relay.ultrasound.money": "hang", "agnostic-relay.net": 46 }, { keep: true });
+    t0 = performance.now();
+    r = await h("mev-builder-share")({ window: 100 });
+    ms = performance.now() - t0;
+    ok(!asked.includes("relay.ultrasound.money") && r.windowBlocks === 46 && r.complete === false && ms < 1000, `a relay that hung after a short answer is not walked to again (asked ${asked.join(", ")}, ${Math.round(ms)} ms)`);
+    asked = stub({ "boost-relay.flashbots.net": 46, "relay.ultrasound.money": "hang", "agnostic-relay.net": 46 }, { keep: true });
+    r = await h("mev-builder-share")({ window: 100 });
+    ok(asked.length === 1 && r.windowBlocks === 46 && r.complete === false && r.truncated === true, `remembered short relays are not walked again: one read, still complete:false (asked ${asked.join(", ")})`);
+    // Control: a want a remembered relay held still walks to it.
+    asked = stub({ "boost-relay.flashbots.net": 46, "relay.ultrasound.money": 46, "agnostic-relay.net": 46 });
+    await h("mev-builder-share")({ window: 100 });
+    asked = stub({ "boost-relay.flashbots.net": 3, "relay.ultrasound.money": 200, "agnostic-relay.net": 46 }, { keep: true });
+    r = await h("mev-builder-share")({ window: 40 });
+    ok(r.windowBlocks === 40 && r.complete === true && asked.join(",") === "boost-relay.flashbots.net,relay.ultrasound.money", `control: a remembered relay is skipped only for a want above what it answered (asked ${asked.join(", ")}, relay=${r.relay})`);
+    // Control: a call whose first relay fails still reads a remembered relay
+    // (no answer is held yet).
+    asked = stub({ "boost-relay.flashbots.net": 46, "relay.ultrasound.money": 10, "agnostic-relay.net": 10 });
+    await h("mev-builder-share")({ window: 100 });
+    asked = stub({ "boost-relay.flashbots.net": "fail", "relay.ultrasound.money": 10, "agnostic-relay.net": 100 }, { keep: true });
+    r = await h("mev-builder-share")({ window: 100 });
+    ok(r.windowBlocks === 10 && r.relay === "ultrasound" && r.complete === false && asked.includes("relay.ultrasound.money"), `control: with no answer held the walk reads a remembered relay (asked ${asked.join(", ")})`);
+    // The memory ends after SHORT_MEMORY_MS: the walk is made again.
+    asked = stub({ "boost-relay.flashbots.net": 46, "relay.ultrasound.money": 10, "agnostic-relay.net": 10 });
+    await h("mev-builder-share")({ window: 100 });
+    const realNow = Date.now;
+    try {
+      Date.now = () => realNow() + __test.SHORT_MEMORY_MS + 1;
+      asked = stub({ "boost-relay.flashbots.net": 46, "relay.ultrasound.money": 10, "agnostic-relay.net": 10 }, { keep: true });
+      await h("mev-builder-share")({ window: 100 });
+      ok(asked.length === 3, `after SHORT_MEMORY_MS the walk is made again (asked ${asked.join(", ")})`);
+    } finally { Date.now = realNow; }
+  } finally { globalThis.fetch = realFetch; }
+}
+
+// ----------------------------------------------------------------------------
 // Live tests (opt-in)
 // ----------------------------------------------------------------------------
 if (process.env.MEV_LIVE_TEST === "1") {

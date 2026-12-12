@@ -326,7 +326,8 @@ import { routeTiebreakLabels } from "./route-order.js";
 import { routeExcludedCategory } from "./route-category.js";
 import { withoutAttributions } from "./data-attribution.js";
 import { addSellerProvided, screenSellerUrlForServe, LISTING_NAME_MAX, LISTING_DESCRIPTION_MAX, cleanListingText, cleanListingName, untrustedMarker, screenSellerNameForServe, listingFieldsFinding as listingFieldsFindingOnce, servedFieldsReadAsInstruction, fieldInstructs, identifierText, sellerProvided, EMPTY_SELLER_PROVIDED, warmListingScreens, neutralToolName as neutralToolNameOnce, neutralPath as neutralPathOnce, sellerHostLabel, verifiedOriginOf } from "./listing-text.js";
-import { looksLikeListingInjection, matchesInjectionPhrase, listingInjectionFinding } from "./listing-screen.js";
+import { looksLikeListingInjection, matchesInjectionPhrase, listingInjectionFinding, descriptiveSentences } from "./listing-screen.js";
+import { setFullDescriptionResolver } from "./router-envelope.js";
 // THE LISTING SCREEN'S VERDICTS, KEPT BY TEXT. The screen (listingFieldsFinding,
 // src/listing-text.js) is a function of the text it reads and nothing else,
 // and it costs about a tenth of a millisecond a row: a crawl that stores an
@@ -9923,6 +9924,9 @@ export function cleanListingSlug(slug) { return slug == null ? slug : cleanListi
  *  description and tags (and a name, category or slug that itself reads as an
  *  instruction). The route is the address a caller needs: it is never
  *  rewritten, and one that reads as an instruction marks the row. */
+/** The key of an unflagged listing's whole description on a served row: read
+ *  by the matchers (directoryHayOf, listedDescriptionFor), never served. */
+export const MATCH_DESCRIPTION = Symbol("matchDescription");
 export function screenListingForServe({ name, description, category, tags, slug, route, method } = {}, { fallbackName = null, assigned = null } = {}) {
   const tagList = Array.isArray(tags) ? tags : [];
   const ids = slug != null || route != null ? [slug, route].map(identifierText) : [];
@@ -9955,20 +9959,27 @@ export function screenListingForServe({ name, description, category, tags, slug,
     finding,
   };
   const keep = (v, field) => (finding && field != null && withheld(field, v) ? null : v);
+  // An unflagged description is served as its descriptive sentences only
+  // (descriptiveSentences, src/listing-screen.js), with a count of the rest.
+  const described = finding ? null : descriptiveSentences(own.description);
   served.provided = sellerProvided({
     name: keep(own.name, name),
-    description: finding ? null : own.description || null,
+    description: finding ? null : described.text || null,
+    descriptionSentencesDropped: described?.dropped || null,
     category: keep(own.category ?? null, category),
     tags: finding ? null : own.tags.length ? own.tags : null,
     slug: keep(own.slug ?? null, slug == null ? slug : identifierText(slug)),
   }) || EMPTY_SELLER_PROVIDED;
+  // The whole description as cleaned, for matching only (the router and the
+  // directory search): a symbol, so no answer serializes it.
+  if (!finding && typeof own.description === "string" && own.description) served[MATCH_DESCRIPTION] = own.description;
   return served;
 }
 /** The seller-provided envelope of one served listing (screenListingForServe's
  *  answer), with the seller's own name. */
 export function listingEnvelope(served, sellerName = null) {
   const p = served?.provided || {};
-  return sellerProvided({ sellerName, name: p.name, description: p.description || null, category: p.category ?? null, tags: Array.isArray(p.tags) && p.tags.length ? p.tags : null, slug: p.slug ?? null });
+  return sellerProvided({ sellerName, name: p.name, description: p.description || null, descriptionSentencesDropped: p.descriptionSentencesDropped ?? null, category: p.category ?? null, tags: Array.isArray(p.tags) && p.tags.length ? p.tags : null, slug: p.slug ?? null });
 }
 /** A seller's display name for serving: the host we crawled, never the name
  *  the seller wrote (that rides in the envelope, sellerProvidedNameOn). */
@@ -10036,6 +10047,26 @@ function screenToolForServe(t, category, fallbackName) {
   const value = Object.freeze(screenListingForServe({ name, description, category, tags, slug, route, method }, { fallbackName, assigned: classifyEcosystemCategory(t) }));
   toolScreenMemo.set(t, { name, description, category, fallbackName, slug, route, method, tags: Array.isArray(tags) ? tags.slice() : tags, value });
   return value;
+}
+/** The whole description of the listing an outside route row names (its
+ *  seller, method and route), as the router matches it: the served envelope
+ *  carries only its descriptive sentences. Null for our own rows, a flagged
+ *  listing or a row the cache no longer holds. One Map per tool list, built
+ *  once, so a lookup is a key read. */
+const routeToolsMemo = new WeakMap();
+setFullDescriptionResolver((row) => listedDescriptionFor(row));
+export function listedDescriptionFor(row) {
+  if (!row || typeof row !== "object" || row.ours === true || typeof row.seller !== "string" || typeof row.route !== "string") return null;
+  const tools = cache.get(row.seller)?.tools;
+  if (!Array.isArray(tools)) return null;
+  let byKey = routeToolsMemo.get(tools);
+  if (!byKey) {
+    byKey = new Map();
+    for (const t of tools) if (t && typeof t.route === "string") { const k = `${t.method || ""} ${t.route}`; if (!byKey.has(k)) byKey.set(k, t); }
+    routeToolsMemo.set(tools, byKey);
+  }
+  const t = byKey.get(`${row.method || ""} ${row.route}`);
+  return t ? screenToolForServe(t, t.category, t.route || null)[MATCH_DESCRIPTION] ?? null : null;
 }
 /** `servedSellerName`, memoized on the object the name was read from. */
 export function servedSellerNameOn(key, name, origin, slot = "sellerName") {
@@ -11928,11 +11959,30 @@ export function _setWarmListForTests(fn) {
   warmList = fn ? (o) => fn(o, real) : real;
 }
 let warmStartLastCount = 0;
+// What the warm start's log line reports about the loop. A page's rows are
+// folded across many turns (each row's hash and contract screen yield on the
+// slice clock, a parted row reads its parts), so the time from a page's first
+// row to its last is the page's wall time, other work's turns included, not a
+// hold: "longest page" says so. The hold is read by a timer that runs while
+// the warm start does: the longest gap between its firings, less its own
+// period, is the longest the loop was held while the warm start ran (its own
+// turns or any other work's). Kept for the suite that bounds it.
+const WARM_HOLD_SAMPLE_MS = 5;
+function loopHoldSampler(everyMs = WARM_HOLD_SAMPLE_MS) {
+  let last = performance.now(), worst = 0;
+  const iv = setInterval(() => { const now = performance.now(); worst = Math.max(worst, now - last - everyMs); last = now; }, everyMs);
+  iv.unref?.();
+  return { stop() { clearInterval(iv); worst = Math.max(worst, performance.now() - last - everyMs); return Math.max(0, worst); } };
+}
+let warmStartTiming = null;
+/** Test hook: the last warm start's { sellers, pages, longestPageMs, longestHoldMs }. */
+export function _warmStartTimingForTest() { return warmStartTiming; }
 /** One warm start that THROWS on a database error (after logging what it folded). */
 async function warmStartIndexOnce() {
   warmStartInProgress = true;
   const t0 = performance.now();
-  let n = 0, pages = 0, maxTurnMs = 0;
+  let n = 0, pages = 0, maxPageMs = 0, holdMs = 0;
+  const holds = loopHoldSampler();
   try {
     const imp = await importOnce(INDEX_IMPORT_NAME, { source: INDEX_CACHE_NDJSON_FILE, run: importIndexCacheFile });
     if (imp.imported && imp.source && imp.source !== "none") console.log(`[x402-index] cache file imported once (${imp.rows} origin(s), ${imp.source})`);
@@ -11979,7 +12029,7 @@ async function warmStartIndexOnce() {
         }
         else pgOriginHashes.set(id, null);
       }
-      maxTurnMs = Math.max(maxTurnMs, performance.now() - turn0);
+      maxPageMs = Math.max(maxPageMs, performance.now() - turn0);
       pages++;
       after = page[page.length - 1].id;
       if (!single && page.length < WARM_START_BATCH) break;
@@ -11990,6 +12040,8 @@ async function warmStartIndexOnce() {
     console.warn(`[x402-index] state database warm-start stopped after ${n} seller(s): ${String(e?.message || e).slice(0, 120)}`);
     throw e;
   } finally {
+    holdMs = holds.stop();
+    warmStartTiming = { sellers: n, pages, longestPageMs: maxPageMs, longestHoldMs: holdMs };
     warmStartInProgress = false;
     warmShared = null;
   }
@@ -11997,7 +12049,7 @@ async function warmStartIndexOnce() {
   // The whole table is read: every origin it holds is held at its row's hash
   // (or marked), so the boot's first persist rebuilds only what changed.
   if (bootAllPending) { persistDirty.all = false; bootAllPending = false; }
-  console.log(`[x402-index] warm-started ${n} sellers from the state database in ${Math.round(performance.now() - t0)}ms (${pages} page(s), longest turn ${Math.round(maxTurnMs)}ms` +
+  console.log(`[x402-index] warm-started ${n} sellers from the state database in ${Math.round(performance.now() - t0)}ms (${pages} page(s), longest page ${Math.round(maxPageMs)}ms across turns, longest loop hold while it ran ${Math.round(holdMs)}ms` +
     (partStats.assembled || partStats.unreadable ? `, ${partStats.assembled} assembled from parts, ${partStats.unreadable} unreadable` : "") + ")");
   return n;
 }
@@ -15682,7 +15734,7 @@ function directoryHayOf(t) {
     // An outside row's visible text is neutral; the search reads the seller's
     // own words from its envelope as well, so a search still finds them.
     const p = t.sellerProvided;
-    const own = p ? ` ${p.name || ""} ${p.description || ""} ${(Array.isArray(p.tags) ? p.tags : []).join(" ")}` : "";
+    const own = p ? ` ${p.name || ""} ${t[MATCH_DESCRIPTION] ?? (p.description || "")} ${(Array.isArray(p.tags) ? p.tags : []).join(" ")}` : "";
     h = `${t.name} ${t.description} ${t.route} ${t.sellerName} ${(t.tags || []).join(" ")}${own}`.toLowerCase(); t[DIRECTORY_HAY] = h; directoryHayBuilds++;
   }
   return h;
@@ -16041,6 +16093,8 @@ function flatRowOf(origin, t, sellerName, { memo = true } = {}) {
     // The seller's own text rides in its envelope (a marked sellerProvided
     // object; withSellerProvided adds the seller's name when a page serves it).
     if (served.provided) flatRow.sellerProvided = served.provided;
+    // The search matches the whole description, not only the served sentences.
+    if (served[MATCH_DESCRIPTION]) flatRow[MATCH_DESCRIPTION] = served[MATCH_DESCRIPTION];
     return flatRow;
   }
 }

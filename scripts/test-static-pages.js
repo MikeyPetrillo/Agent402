@@ -30,6 +30,7 @@ import { REPO_SLUG } from "../src/repo-link.js";
 import { vendorHits, loadVendorData } from "./lib/vendor-names.js";
 import { stripScripts, stripTags, stripRawText } from "./lib/html-text.js";
 import { waitUntil } from "./lib/wait-until.js";
+import { bootServer } from "./lib/boot-server.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 // Port 0: the kernel assigns a free port, read back from the server's
@@ -92,7 +93,7 @@ const proc = spawn(process.execPath, [join(ROOT, "src", "server.js")], {
   cwd: ROOT,
   // Its own file stores: a switch another run left in a shared default file
   // (the wind-down state among them) is never read by this server.
-  env: { ...process.env, ...ownStoreEnv("static-pages"), FREE_MODE: "true", PORT: "0", X402_SYNC_ON_START: "false" },
+  env: { ...process.env, ...ownStoreEnv("static-pages"), FREE_MODE: "true", PORT: "0", X402_SYNC_ON_START: "false", BLOCKING_DOMAINS: "" },
   stdio: ["ignore", "pipe", "ignore"],
 });
 let bootLog = "";
@@ -627,6 +628,24 @@ const MOVED = { "/use-cases": "/docs#examples", "/badges": "/docs#badges", "/com
   }
   ok(offers.length === 0, `no served page offers the weekly digest${offers.length ? ` - ${offers.join(" | ")}` : ""}`);
 }
+
+  // The blocking-domains record (src/blocking-domains-copy.js): /privacy names
+  // it only on a server that sets BLOCKING_DOMAINS=on, and says the list is
+  // not published; no public path serves it (the operator route answers 404
+  // without the token).
+  {
+    const PRIVACY_ITEM = /Domains where a page blocks our tools/;
+    const offHtml = await (await fetch(`${BASE}/privacy`)).text();
+    ok(!PRIVACY_ITEM.test(offHtml) && !/api\/blocking-domains/.test(offHtml), "off: /privacy does not name the blocking-domains record");
+    const on = await bootServer({ env: { FREE_MODE: "true", X402_SYNC_ON_START: "false", BLOCKING_DOMAINS: "on" }, stores: "static-pages-blocking" });
+    try {
+      const res = await fetch(`${on.url}/privacy`);
+      const html = await res.text();
+      ok(res.status === 200 && PRIVACY_ITEM.test(html) && /nothing in this record is published or shared/.test(html) && !/api\/blocking-domains|__operator/.test(html), `on: /privacy -> 200, names the blocking-domains record and says it is not published (got ${res.status})`);
+      ok((await fetch(`${on.url}/api/blocking-domains`)).status === 404, "on: no public route serves the list");
+      ok((await fetch(`${on.url}/__operator/blocking-domains.json`)).status === 404, "on: the operator list answers 404 without the token");
+    } finally { await on.stop(); }
+  }
 
   console.log(`\n${pass} passed (${PAGES.length} pages + error template)`);
   proc.kill("SIGKILL");

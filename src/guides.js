@@ -363,7 +363,7 @@ const res = await fetch("https://agent402.tools/api/hash", {
 
 Or skip all of this: paste \`https://agent402.tools/mcp\` into Claude as a
 custom connector and the free tier just works, or run
-\`npx -y agent402-mcp@0.23.1\` with an \`AGENT_KEY\` for the full catalog with spend
+\`npx -y agent402-mcp@0.23.2\` with an \`AGENT_KEY\` for the full catalog with spend
 caps enforced before any payment is signed.
 
 ## Check it yourself
@@ -3009,8 +3009,8 @@ claude mcp add --transport http -s user agent402 https://agent402.tools/mcp
 Paid tools from a wallet, through the stdio server:
 
 \`\`\`bash
-npx -y agent402-mcp@0.23.1 setup   # asks for the key once (hidden), stores it in the OS keychain
-claude mcp add agent402 -s user -- npx -y agent402-mcp@0.23.1
+npx -y agent402-mcp@0.23.2 setup   # asks for the key once (hidden), stores it in the OS keychain
+claude mcp add agent402 -s user -- npx -y agent402-mcp@0.23.2
 \`\`\`
 
 Or in \`.mcp.json\` at the project root:
@@ -3020,7 +3020,7 @@ Or in \`.mcp.json\` at the project root:
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.23.1"],
+      "args": ["-y", "agent402-mcp@0.23.2"],
       "env": { "AGENT_KEY": "\${AGENT_KEY}" }
     }
   }
@@ -3042,7 +3042,7 @@ Paid tools from a wallet:
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.23.1"],
+      "args": ["-y", "agent402-mcp@0.23.2"],
       "env": { "AGENT_KEY": "0x..." }
     }
   }
@@ -3260,7 +3260,7 @@ Paid tools from a wallet, the key in a prompted input:
     "agent402": {
       "type": "stdio",
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.23.1"],
+      "args": ["-y", "agent402-mcp@0.23.2"],
       "env": { "AGENT_KEY": "\${input:agent402-key}" }
     }
   }
@@ -3282,7 +3282,7 @@ Paid tools from a wallet, the key read from the environment:
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.23.1"],
+      "args": ["-y", "agent402-mcp@0.23.2"],
       "env": { "AGENT_KEY": "\${env:AGENT_KEY}" }
     }
   }
@@ -3308,7 +3308,7 @@ Paid tools from a wallet:
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.23.1"],
+      "args": ["-y", "agent402-mcp@0.23.2"],
       "env": { "AGENT_KEY": "0x..." },
       "disabled": false,
       "autoApprove": []
@@ -3342,7 +3342,7 @@ Paid tools from a wallet:
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.23.1"],
+      "args": ["-y", "agent402-mcp@0.23.2"],
       "env": { "AGENT_KEY": "0x..." },
       "alwaysAllow": [],
       "disabled": false
@@ -3364,7 +3364,7 @@ Paid tools from a wallet, in \`~/.codex/config.toml\`:
 \`\`\`toml
 [mcp_servers.agent402]
 command = "npx"
-args = ["-y", "agent402-mcp@0.23.1"]
+args = ["-y", "agent402-mcp@0.23.2"]
 env = { AGENT_KEY = "0x..." }
 \`\`\`
 
@@ -3405,7 +3405,7 @@ Paid tools from a wallet, in \`~/.gemini/settings.json\`:
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.23.1"],
+      "args": ["-y", "agent402-mcp@0.23.2"],
       "env": { "AGENT_KEY": "0x..." }
     }
   }
@@ -3455,7 +3455,7 @@ export AGENT402_CREDITS_KEY=a402_…
 
 ## 2. Add the provider
 
-OpenClaw sends roughly 70k characters of system prompt and tool schemas before
+OpenClaw sends tens of thousands of characters of system prompt and tool schemas before
 your first word, so the model it talks to must accept that much input. The
 routed \`auto\` tier caps input at ${TIERS["v1-chat-auto"].maxInputChars.toLocaleString("en-US")} characters and OpenClaw refuses it
 as a context overflow before any call is made; the metered route
@@ -3599,6 +3599,7 @@ const GUIDE_PAGE_CSS = `
 .gp-body a:hover{text-decoration:underline;}
 .gp-body code{font-family:var(--font-mono);font-size:var(--fs-sm);background:var(--card);border:1px solid var(--hairline);padding:2px 6px;border-radius:var(--radius);}
 .gp-tw{overflow-x:auto;margin:0 0 16px;}
+.gp-tw th{white-space:nowrap;}
 .gp-back{display:inline-block;margin:24px 0 -4px;padding:4px 0;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);text-decoration:none;font-weight:700;}
 .gp-back:hover{text-decoration:underline;}
 `;

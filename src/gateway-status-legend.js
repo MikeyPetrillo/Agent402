@@ -51,6 +51,7 @@ export const STATUS_FIELD_WORDS = Object.freeze({
   sanctionsReport: { status: ["clear", "due", "attention", "unknown"] },
   childSafetyReport: { status: ["clear", "pending", "due", "unknown"] },
   privacyRepresentatives: { status: ["ok", "attention"] },
+  formInboxSweep: { status: ["ok", "stale", "unknown"] },
   crawlParse: { status: ["ok", "fallback", "paused", "registry-kept", "off", "unknown"] },
   mppReconcile: { status: ["ok", "mismatch", "unknown"], run: ["ok", "off", "stale", "unknown"], window7d: ["ok", "mismatch", "unknown"], chargedFailedStatus: ["ok", "charged_failed", "unknown"] },
   tweetQueue: { status: ["ok", "off", "no_credentials", "halted", "in_doubt", "refused", "held", "lost", "retrying", "unknown"] },

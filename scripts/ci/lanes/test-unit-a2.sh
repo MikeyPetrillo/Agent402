@@ -122,6 +122,8 @@ t node scripts/test-state-db.js
 t node scripts/test-stores-pg.js
 # MPP session payments with their channel state on a REAL postgres (every scenario of the offline suite, the restart through a new store instance)
 t node scripts/test-mpp-sessions-pg.js
+# Form inbox creates on a REAL postgres: the per-owner and server caps hold under concurrent creates from two stores.
+t node scripts/test-form-inbox-pg.js
 # The Solana activity scans' stored state: one row a wallet, written in chunks under a lease, read one wallet at a time, bounded.
 t node scripts/test-solana-activity-store-pg.js
 # The stock token swap reader on the database: one replica walks under the lease, a restart resumes from the row, a tick saves nothing over a newer row.
@@ -179,6 +181,8 @@ t node scripts/test-index-persist-slices-pg.js
 t node scripts/test-index-large-row-pg.js
 # A 77k-tool seller is stored as a header and parts
 t node scripts/test-index-parts-pg.js
+# The boot's warm start at production size (9,881 sellers, about 358k tools, parted rows) never holds the loop past the offload bound; its log reports the hold
+t node scripts/test-index-warm-start-turns-pg.js
 # The tool directory from the state database
 t node scripts/test-index-listings-pg.js
 t node scripts/test-router-calls-pg.js
@@ -320,6 +324,7 @@ t node scripts/test-state-ledger-checksum-pg.js
 t node scripts/test-state-export-pg.js
 # The server through a Postgres outage and back, a burst, a clean drain; two processes on one schema.
 t node scripts/test-state-db-resilience.js
+t node scripts/test-status-read-why.js
 t node scripts/test-surface-memo-partial-pg.js
 t node scripts/test-index-unloaded-503-pg.js
 t node scripts/test-state-db-overlap.js

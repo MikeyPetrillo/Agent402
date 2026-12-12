@@ -92,6 +92,8 @@ const LIMITERS = {
   "payee-screen": { identity: "network", driven: "here" }, // the free payee screen (createRateLimiter on clientIp)
   "onramp-session": { identity: "network", driven: "here" }, // the Onramp link route (createRateLimiter on clientIp, folded through limiterKey: an IPv6 /64 is one client)
   "reputation-owner": { identity: "network", driven: "here" },
+  "form-inbox-owner": { identity: "network", driven: "here" }, // the form inbox owner routes (createRateLimiter on clientIp, src/form-inbox-routes.js)
+  "form-inbox-post": { identity: "network", driven: "test-form-inbox.js" }, // POST and OPTIONS /forms/:id, before any read (createRateLimiter on clientIp, src/form-inbox-routes.js)
   "payer-check": { identity: "network", driven: "test-default-payer.js" }, // the payer_check event count (src/payer-checks.js, on the client address)
   "programmatic-pages": { identity: "network", driven: "here" }, "manage-link": { identity: "network", driven: "here" }, "manage-link-email": { identity: "caller-text", driven: "test-monitor-manage-link.js" },
   "manage-fresh": { identity: "network", driven: "here" }, "manage-fresh-sub": { identity: "caller-text", driven: "test-monitor-manage-link.js" },

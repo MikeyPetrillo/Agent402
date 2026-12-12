@@ -172,12 +172,14 @@ import { connectorNextStep, waitInWords, freeModeServer } from "./next-step-copy
 import { frontDoorLead, cardPaySentence, FEATURED_TOOLS } from "./front-door-copy.js";
 import { defaultPayerParagraph } from "./default-payer.js";
 import { taskTableRows } from "./task-table.js";
-import { attributionOf, notCallersInput, faultAdvice } from "./tool-error-fields.js";
+import { attributionOf, notCallersInput, faultAdvice, toolErrorFields } from "./tool-error-fields.js";
+import { noteConnectorAnswer } from "./blocking-domains.js";
 import { redactSecrets } from "./tools/redact.js";
 import { STOCK_SLUGS, stockNotOffered } from "./tools/stock-provider.js";
 import { KALSHI_SLUGS, kalshiNotOffered } from "./kalshi-switch.js";
 import { CONTRACTOR_REPORT_SLUGS } from "./contractor-report-switch.js";
 import { COIN_ALERT_SLUGS } from "./coin-alert-switch.js";
+import { FORM_INBOX_SLUGS } from "./form-inbox-switch.js";
 import {
   FLAGSHIP_SLUGS,
   FLAGSHIP_MCP_NAMES,
@@ -229,6 +231,7 @@ import { IDEM_MAX_BODY_BYTES } from "./idempotency-limits.js";
 import { openLoopbackCall, closeLoopbackCall, cutLoopbackCall, openGrantHandle, noteDelivered, onceCallerDone } from "./mcp-loopback.js";
 import { BASE_NO_GAS_SENTENCE } from "./base-no-gas.js";
 import { responseOn } from "./response-events.js";
+import { CATALOG_CHANGES_PATH } from "./catalog-changes.js";
 // The global parser's limit: a free tool's input through the connector
 // stays under it unless the tool declares largeInput.
 const MCP_FREE_BODY_MAX_KB = 100;
@@ -2358,6 +2361,9 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
             missingATool: "Call demand.request (or POST /api/wish) with what you needed. We cluster and track demand - repeated requests get built.",
             docs: `${baseUrl}/llms.txt`,
             toolFingerprints: `${baseUrl}${path}${FINGERPRINTS_SUBPATH}${grant ? "?signed_in=1" : ""}`,
+            // Dated catalog changes (src/catalog-changes.js): a URL, not a
+            // listed tool, so the connector's tool list stays its set.
+            catalogChanges: `${baseUrl}${CATALOG_CHANGES_PATH}`,
           });
         }
         if (name === "decide.feedback" && decideFeedback) {
@@ -2556,7 +2562,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
           return { content: [{ type: "text", text: `${stockNotOffered().message} (${unlistedStock})` }], isError: true };
         }
         // Same for a Kalshi tool while KALSHI_TOOLS is off (src/kalshi-switch.js).
-        const unlistedKalshi = name === "catalog.call" && !entry && (KALSHI_SLUGS.has(resolvedSlug) || CONTRACTOR_REPORT_SLUGS.has(resolvedSlug) || COIN_ALERT_SLUGS.has(resolvedSlug)) ? resolvedSlug : null;
+        const unlistedKalshi = name === "catalog.call" && !entry && (KALSHI_SLUGS.has(resolvedSlug) || CONTRACTOR_REPORT_SLUGS.has(resolvedSlug) || COIN_ALERT_SLUGS.has(resolvedSlug) || FORM_INBOX_SLUGS.has(resolvedSlug)) ? resolvedSlug : null;
         if (unlistedKalshi) {
           return { content: [{ type: "text", text: `${kalshiNotOffered().message} (${unlistedKalshi})` }], isError: true };
         }
@@ -2667,7 +2673,15 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
           if (tooDeep) throw Object.assign(new Error(tooDeep), { statusCode: 400 });
           const callReq = { headers: {}, query: params, body: params, ip, signal };
           result = await runAsCallerOf(callReq, () => runAsRouteCall(() => entry.def.handler(params, callReq)));
+          // The blocking-domains record (src/blocking-domains.js): a call served
+          // here never reaches the HTTP route, so its answer is read here, under
+          // the connector's own caller (limitKey), never one loopback caller.
+          if (!ownTraffic) noteConnectorAnswer({ slug: entry.def.slug, input: params, status: 200, body: result, limitKey });
         } catch (handlerErr) {
+          if (!ownTraffic) {
+            const st = Number(handlerErr?.statusCode) || 500;
+            noteConnectorAnswer({ slug: entry.def.slug, input: params, status: st, body: toolErrorFields(handlerErr), limitKey });
+          }
           // statusCode lets the analytics dispatcher split 4xx (bad input) from
           // 5xx (handler/upstream broke). errorMessage flows into the diagnostic
           // log so we can spot patterns like a single bad caller hammering one

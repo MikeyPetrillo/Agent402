@@ -612,7 +612,7 @@ import { createTaskStore, taskDataDir } from "./mcp-tasks.js";
 import { admitCoveredRun, inflightCoverStatus, coverageReadsVerdict } from "./inflight-cover.js";
 import { answerHeadersGuard, setAnswerHeader } from "./answer-headers.js";
 import { routeRunSeconds } from "./challenge-life.js";
-import { setPaidRecordLedger } from "./paid-record.js";
+import { setPaidRecordLedger, paidRecordProven } from "./paid-record.js";
 import { paymentReplayKeyAsync, consumedHoldFor, createReplayGuard, replayGuardStoreStatus } from "./replay-guard.js";
 import { statusPage, statusSnapshot } from "./status.js";
 import { recordProbes, statusStoreFlush } from "./status-store.js";
@@ -725,6 +725,7 @@ import { recordWish, getWishesAggregate, annotateServedAsync, WISH_SERVED_MIN_SC
 import { setAlgorandCrawlSources, makeIndexerInboundCount, startAlgorandCatalogRefresh } from "./algorand-sellers.js";
 import { priceToMicroUsd, sellerRouteUrl, isUrlTemplateRoute, indexedRoutesAt } from "./x402-index.js";
 import { priceUsdOf } from "./price-usd.js";
+import { markPaymentRefusal } from "./refusal-mark.js";
 import { submissionSlotStatus, NETWORK_VALUE_MAX } from "./x402-index.js";
 import { sellerLoad, sellerLoadStatus, sendRouterProbe } from "./seller-load.js";
 import { ROUTER_UA } from "./user-agents.js";
@@ -1001,6 +1002,7 @@ import { noteRouteAnswer, noteRoutePurchase } from "./route-conversion.js";
 import { upstreamBudgetStatus, startUpstreamBudgetSync } from "./upstream-budgets.js";
 import { flushUpstreamCallDays, upstreamCallDaysReport } from "./upstream-call-days.js";
 import { flushAnswerUsage } from "./answer-usage.js";
+import { BLOCKING_DOMAINS_PATH, blockingDomainsCounts, blockingDomainsEnabled, blockingDomainsMiddleware, createBlockingDomainsRoute, flushBlockingDomains, pageUrlOf, requestCallerKey, setBlockingDomainsCallerCheck, startBlockingDomainsPrune } from "./blocking-domains.js";
 import { flushCreditsOps } from "./credits-ops-counts.js";
 import { hardCapStatus, startHardCapSync } from "./upstream-hard-caps.js";
 import { b2bEnrichEnabled } from "./tools/b2b-enrich-kit.js";
@@ -1020,6 +1022,14 @@ import { coinAlertToolsEnabled } from "./tools/coin-alert-kit.js";
 import { COIN_ALERT_SLUGS, coinAlertsEnabled, coinAlertNotOffered } from "./coin-alert-switch.js";
 import { coinAlerts, startCoinAlerts, CANCEL_PATH as COIN_ALERT_CANCEL_PATH } from "./coin-alerts.js";
 const COIN_ALERT_TOOLS = coinAlertToolsEnabled();
+// Form inboxes: listed only with FORM_INBOX=on and its key, while credits are
+// on sale (src/form-inbox-switch.js, src/form-inbox-copy.js); credits only.
+import { formInboxToolsEnabled, setFormInboxOwnerEmail, FORM_INBOX_PAYMENT_ERROR, FORM_INBOX_PAYMENT_HINT } from "./tools/form-inbox-kit.js";
+import { FORM_INBOX_SLUGS, formInboxEnabled, formInboxDataServed, formInboxNotOffered } from "./form-inbox-switch.js";
+import { formInboxOffered } from "./form-inbox-copy.js";
+import { configureFormInboxes, startFormInboxSweep, formInboxSweepWord } from "./form-inbox.js";
+import { mountFormInboxRoutes } from "./form-inbox-routes.js";
+const FORM_INBOX_TOOLS = formInboxToolsEnabled();
 import { startRailwayFlags } from "./feature-flags-railway.js";
 import { priceWebhooks, startPriceWebhooks, signingKeyOf as priceWebhookSigningKey, UNSUBSCRIBE_PATH as PRICE_WEBHOOK_UNSUBSCRIBE_PATH } from "./price-webhooks.js";
 import { CHAIN_RPC_TOOLS } from "./tools/chain-rpc-kit.js";
@@ -1079,7 +1089,7 @@ import { privacyRepresentativesStatus } from "./privacy-representatives.js";
 import { recordChildSafetyEvent, recordStepMinorsRefusal, childSafetyReportStatus, startChildSafetyEvents, refusalNamesMinors, minorsCategoryOf } from "./child-safety-events.js";
 import { evidenceWatchList, LOW_VOLUME_USD } from "./evidence-watch.js";
 import { outboundDestinationStore } from "./outbound-destinations.js";
-import { leased, stateStoresReady, stateStoresLoaded, stateDbStatus, stateDbEnabled, stopLeases, releaseHeldLeases, closeStateDb, setUnloadedStoresProbe, unloadedStateStores, stateQueryStats, stateQuery, stateDbSchema, withLease } from "./state-db.js";
+import { leased, stateStoresReady, stateStoresLoaded, stateDbStatus, stateDbEnabled, stopLeases, releaseHeldLeases, closeStateDb, setUnloadedStoresProbe, unloadedStateStores, stateQueryStats, stateQuery, stateDbSchema, withLease, stateDbPoolFigures } from "./state-db.js";
 import { verifySubjectRequest, walletSubjectRun } from "./subject-wallet.js";
 import { markAiGenerated, AI_GENERATED_HEADER, withReportAiMark } from "./ai-generated.js";
 import { ledgerDeadLetterStatus, flushJournals } from "./ledger-mirror.js";
@@ -1136,7 +1146,7 @@ const JUDGE_TOOLS_ENABLED = judgeEnabled() ? JUDGE_TOOLS : [];
 // status probe's mark) or a payer that is one of our wallets. Stats only.
 const decideOwnTraffic = (req) => isSyntheticRequest(req) || isOwnWallet(payerFromRequest(req)) || isOwnWallet(req?.mppTempoSender);
 const DECIDE_TOOLS_ENABLED = decideEnabled() && decideLedger() ? buildDecideTools({ getCatalog: () => CATALOG, ledger: decideLedger(), isOwnTraffic: decideOwnTraffic }) : [];
-const ALL_KIT = [...KIT, ...KIT2, ...SEARCH_TOOLS, ...PDF_TOOLS, ...PDF_SUMMARIZE_TOOLS, ...SUMMARIZE_TOOLS, ...SECOND_OPINION_TOOLS, ...IMAGE_DESCRIBE_TOOLS, ...DEMAND_TOOLS, ...MEDIA_TOOLS, ...BROWSER_MEASURE_TOOLS, ...BROWSER_SESSION_TOOLS, ...GOV_TOOLS, ...OCR_TOOLS, ...AGENT_TOOLS, ...BARCODE_TOOLS, ...DATA_TOOLS, ...HOLIDAY_TOOLS, ...VALIDATE_MORE_TOOLS, ...IMAGE_TOOLS, ...X402_TOOLS, ...B20_TOOLS, ...UTIL_TOOLS, ...API_TOOLS, ...MACRO_TOOLS, ...EDGAR_TOOLS, ...FINANCE_TOOLS, ...CRYPTO_TOOLS, ...NETWORK_TOOLS, ...NETWORK_TOOLS2, ...DOMAIN_AVAILABILITY_TOOLS, ...HTML_TOOLS, ...COMPRESSION_TOOLS, ...STATS_TOOLS, ...FORECAST_TOOLS, ...FINANCE_MATH_TOOLS, ...CHAIN_TOOLS, ...CONTRACT_TOOLS, ...ENRICH_TOOLS, ...LICENSED_MEDIA_TOOLS, ...LAUNCH_CHECK_TOOLS, ...OFFICIAL_SITE_TOOLS, ...WEB_TOOLS, ...PRICE_FEED_TOOLS, ...DEX_TOOLS, ...STOCK_TOKEN_TOOLS, ...PREDICTION_MARKET_TOOLS, ...MEV_AND_L2_TOOLS, ...ONCHAIN_IDENTITY_TOOLS, ...NFT_MARKET_TOOLS, ...WEATHER_TOOLS, ...WEATHER_PROBABILITY_TOOLS, ...WEATHER_PLAN_TOOLS, ...WEATHER_ENERGY_TOOLS, ...WEATHER_HAZARD_TOOLS, ...WEATHER_REPORT_TOOLS, ...WEATHER_CALC_TOOLS, ...DATE_TIME_TOOLS, ...PARSE_TOOLS, ...TEXT_ANALYSIS_TOOLS, ...VALIDATION_TOOLS, ...CRYPTO_HASH_TOOLS, ...CALENDAR_TOOLS, ...LLM_TOOLS, ...GATEWAY_TOOLS_ENABLED, ...RESEARCH_DEEP_TOOLS, ...DOSSIER_TOOLS, ...FUND_TOOLS, ...DOMAIN_AUDIT_TOOLS, ...RECALL_TOOLS, ...CONTRACTOR_TOOLS, ...IPO_TOOLS, ...INSIDER_TOOLS, ...TOKEN_RISK_TOOLS, ...TOKEN_SAFETY_TOOLS, ...IMAGE_GEN_TOOLS, ...TTS_TOOLS, ...STT_TOOLS, ...EMBED_TOOLS, ...MODERATE_TOOLS, ...CDP_TOOLS, ...USAGE_TOOLS, ...AUDIT_TOOLS, ...CAPTCHA_TOOLS, ...SQL_GUARD_TOOLS, ...ACTION_GATE_TOOLS, ...DERIVATIVES_TOOLS, ...SOLANA_INTEL_TOOLS, ...X_DATA_TOOLS_ENABLED, ...B2B_ENRICH_TOOLS_ENABLED, ...CRAWL_TOOLS, ...CRYPTO_SIGNALS_TOOLS, ...CRYPTO_SCREENS_TOOLS, ...LENDING_TOOLS, ...CVE_TOOLS, ...MCP_PACKAGE_TOOLS, ...CRYPTO_MARKETS_TOOLS, ...ALCHEMY_DATA_TOOLS, ...TOKEN_TRADERS_TOOLS, ...WALLET_PORTFOLIO_TOOLS, ...COMPANY_REGISTRY_TOOLS, ...NAMED_ENTITY_TOOLS, ...IMAGES_FAST_TOOLS, ...TOKEN_BRIEF_TOOLS, ...TICKER_PACK_TOOLS, ...FILING_WATCH_TOOLS, ...LLM_CONTEXT_TOOLS, ...LINKEDIN_TOOLS, ...ATTEST_TOOLS, ...SANCTIONS_TOOLS, ...FEEDBACK_TOOLS, ...PRICE_WEBHOOK_TOOLS, ...COIN_ALERT_TOOLS, ...CHAIN_RPC_TOOLS, ...JUDGE_TOOLS_ENABLED, ...LOOP_GATE_TOOLS, ...DECIDE_TOOLS_ENABLED, ...PAGE_CHANGE_TOOLS, ...POLICY_FINDER_TOOLS, ...POLICY_ALERT_TOOLS, ...EMAIL_GUARD_TOOLS, ...DUB_TOOLS, ...VIDEO_JOIN_TOOLS, ...REDACT_CHAT_TOOLS, ...OFFICE_TOOLS, ...SITE_FROM_DATA_TOOLS, ...BUNDLE_TOOLS, ...SIGNAL_FEED_TOOLS, ...CRAWL_LARGE_TOOLS, ...upstreamKeyFixtureTools()];
+const ALL_KIT = [...KIT, ...KIT2, ...SEARCH_TOOLS, ...PDF_TOOLS, ...PDF_SUMMARIZE_TOOLS, ...SUMMARIZE_TOOLS, ...SECOND_OPINION_TOOLS, ...IMAGE_DESCRIBE_TOOLS, ...DEMAND_TOOLS, ...MEDIA_TOOLS, ...BROWSER_MEASURE_TOOLS, ...BROWSER_SESSION_TOOLS, ...GOV_TOOLS, ...OCR_TOOLS, ...AGENT_TOOLS, ...BARCODE_TOOLS, ...DATA_TOOLS, ...HOLIDAY_TOOLS, ...VALIDATE_MORE_TOOLS, ...IMAGE_TOOLS, ...X402_TOOLS, ...B20_TOOLS, ...UTIL_TOOLS, ...API_TOOLS, ...MACRO_TOOLS, ...EDGAR_TOOLS, ...FINANCE_TOOLS, ...CRYPTO_TOOLS, ...NETWORK_TOOLS, ...NETWORK_TOOLS2, ...DOMAIN_AVAILABILITY_TOOLS, ...HTML_TOOLS, ...COMPRESSION_TOOLS, ...STATS_TOOLS, ...FORECAST_TOOLS, ...FINANCE_MATH_TOOLS, ...CHAIN_TOOLS, ...CONTRACT_TOOLS, ...ENRICH_TOOLS, ...LICENSED_MEDIA_TOOLS, ...LAUNCH_CHECK_TOOLS, ...OFFICIAL_SITE_TOOLS, ...WEB_TOOLS, ...PRICE_FEED_TOOLS, ...DEX_TOOLS, ...STOCK_TOKEN_TOOLS, ...PREDICTION_MARKET_TOOLS, ...MEV_AND_L2_TOOLS, ...ONCHAIN_IDENTITY_TOOLS, ...NFT_MARKET_TOOLS, ...WEATHER_TOOLS, ...WEATHER_PROBABILITY_TOOLS, ...WEATHER_PLAN_TOOLS, ...WEATHER_ENERGY_TOOLS, ...WEATHER_HAZARD_TOOLS, ...WEATHER_REPORT_TOOLS, ...WEATHER_CALC_TOOLS, ...DATE_TIME_TOOLS, ...PARSE_TOOLS, ...TEXT_ANALYSIS_TOOLS, ...VALIDATION_TOOLS, ...CRYPTO_HASH_TOOLS, ...CALENDAR_TOOLS, ...LLM_TOOLS, ...GATEWAY_TOOLS_ENABLED, ...RESEARCH_DEEP_TOOLS, ...DOSSIER_TOOLS, ...FUND_TOOLS, ...DOMAIN_AUDIT_TOOLS, ...RECALL_TOOLS, ...CONTRACTOR_TOOLS, ...IPO_TOOLS, ...INSIDER_TOOLS, ...TOKEN_RISK_TOOLS, ...TOKEN_SAFETY_TOOLS, ...IMAGE_GEN_TOOLS, ...TTS_TOOLS, ...STT_TOOLS, ...EMBED_TOOLS, ...MODERATE_TOOLS, ...CDP_TOOLS, ...USAGE_TOOLS, ...AUDIT_TOOLS, ...CAPTCHA_TOOLS, ...SQL_GUARD_TOOLS, ...ACTION_GATE_TOOLS, ...DERIVATIVES_TOOLS, ...SOLANA_INTEL_TOOLS, ...X_DATA_TOOLS_ENABLED, ...B2B_ENRICH_TOOLS_ENABLED, ...CRAWL_TOOLS, ...CRYPTO_SIGNALS_TOOLS, ...CRYPTO_SCREENS_TOOLS, ...LENDING_TOOLS, ...CVE_TOOLS, ...MCP_PACKAGE_TOOLS, ...CRYPTO_MARKETS_TOOLS, ...ALCHEMY_DATA_TOOLS, ...TOKEN_TRADERS_TOOLS, ...WALLET_PORTFOLIO_TOOLS, ...COMPANY_REGISTRY_TOOLS, ...NAMED_ENTITY_TOOLS, ...IMAGES_FAST_TOOLS, ...TOKEN_BRIEF_TOOLS, ...TICKER_PACK_TOOLS, ...FILING_WATCH_TOOLS, ...LLM_CONTEXT_TOOLS, ...LINKEDIN_TOOLS, ...ATTEST_TOOLS, ...SANCTIONS_TOOLS, ...FEEDBACK_TOOLS, ...PRICE_WEBHOOK_TOOLS, ...COIN_ALERT_TOOLS, ...FORM_INBOX_TOOLS, ...CHAIN_RPC_TOOLS, ...JUDGE_TOOLS_ENABLED, ...LOOP_GATE_TOOLS, ...DECIDE_TOOLS_ENABLED, ...PAGE_CHANGE_TOOLS, ...POLICY_FINDER_TOOLS, ...POLICY_ALERT_TOOLS, ...EMAIL_GUARD_TOOLS, ...DUB_TOOLS, ...VIDEO_JOIN_TOOLS, ...REDACT_CHAT_TOOLS, ...OFFICE_TOOLS, ...SITE_FROM_DATA_TOOLS, ...BUNDLE_TOOLS, ...SIGNAL_FEED_TOOLS, ...CRAWL_LARGE_TOOLS, ...upstreamKeyFixtureTools()];
 // House style on every report tier's output (agents, card buyers, monitors
 // all reach the same handler object): no em or en dashes in what a person
 // reads. Wrapped in place so _premiumHandlers below sees the wrapped one.
@@ -1220,6 +1230,7 @@ import { payTempo, tempoBuyerConfigured, tempoBuyerStatus, tempoRpc } from "./te
 import { withCallerInputErrors, readableAsText } from "./caller-input-errors.js";
 import { withPaidAnswerContract, paidAnswerContractField } from "./paid-answer-contract.js";
 import { catalogFingerprintsDocument, CATALOG_FINGERPRINTS_PATH } from "./mcp-fingerprints.js";
+import { buildCatalogChanges, catalogChangesAnswer, parseCatalogChangesQuery, CATALOG_CHANGES_PATH } from "./catalog-changes.js";
 import { createSpendStatement, SPEND_STATEMENT_PATH, STATEMENT_WALLET_HEADER, STATEMENT_PROOF_HEADER } from "./spend-statement.js";
 import { withCapRefusalCount, upstreamCapsWord, upstreamCapRefusals } from "./upstream-cap-refusals.js";
 import { issueChallenge, verifySolution, isComputePayable, powInfo, POW_DIFFICULTY, verifyHeartbeatToken, PROBE_POW_SLUG, powReplayFlush, WALLET_ONLY_SLUGS } from "./pow.js";
@@ -4107,6 +4118,9 @@ const alertsSignupLimiter = createRateLimiter("alerts-signup", { perMin: 6, perH
 // or spellings.
 const alertsEmailLimiter = createRateLimiter("alerts-email", { perMin: 2, perHour: 5 });
 const alertPage = (title, body) => ledgerShell({ title: `${title} - Agent402`, description: "Free email alerts from Agent402.", canonical: `${BASE_URL}/reports`, baseUrl: BASE_URL, activePath: "/reports", robots: "noindex, nofollow", body: `<div class="wrap ml-col" style="padding:40px 30px;max-width:640px;"><h1 style="font-size:var(--fs-2xl);margin:0 0 12px;">${title}</h1>${body}</div>${ledgerFooterCompact()}` });
+// Form inboxes' free routes: a site's form posts, the owner's reads and
+// deletes, and the operator's takedown, hold and export (src/form-inbox-routes.js).
+mountFormInboxRoutes(app, { express, clientIp, operatorAuthed, operatorNotFound, limiter: createRateLimiter("form-inbox-owner", { perMin: 60, perHour: 600 }), postLimiter: createRateLimiter("form-inbox-post", { perMin: 30, perHour: 300 }) });
 app.post("/api/alerts", express.json({ limit: "4kb" }), async (req, res) => {
   if (limitedWithRetryAfter(res, alertsSignupLimiter.check(clientIp(req)))) return res.status(429).json({ error: "Too many signups from this address. Try again in a few minutes." });
   const b = req.body || {};
@@ -4345,6 +4359,11 @@ try {
     tagSecret: accountSecretFrom(process.env.STRIPE_SECRET_KEY),
   }) : null;
 } catch (e) { console.warn("[credits] init failed:", String(e?.message || e).slice(0, 200)); _credits = null; }
+// A form inbox's digest goes only to the email its credits key was bought
+// with (src/form-inbox.js), read from the credits record when it is sent.
+const formInboxOwnerEmail = async (keyId) => (_credits && typeof _credits.emailOfKeyId === "function" ? _credits.emailOfKeyId(keyId) : null);
+setFormInboxOwnerEmail(formInboxOwnerEmail);
+configureFormInboxes({ baseUrl: BASE_URL, ownerEmailOf: formInboxOwnerEmail, sendEmail: faSendEmail });
 // The card funnel's first step: a credits checkout started, from the balance
 // page (door "account") or the connector sign-in (door "connector"), each
 // caller naming its door; a refused start is its own step.
@@ -5026,6 +5045,17 @@ if (!contractorReportEnabled()) {
   });
 }
 
+// With form inboxes not offered (src/form-inbox-switch.js; credits off sale
+// included, read per request): the same free 503, ahead of every payment gate.
+{
+  const notOffered = new Map([...FORM_INBOX_SLUGS].map((slug) => [`/api/${slug}`, slug]));
+  app.use((req, res, next) => {
+    const slug = notOffered.get(String(req.path || "").toLowerCase().replace(/(?<!\/)\/+$/, ""));
+    if (!slug || (formInboxOffered() && CATALOG[`POST /api/${slug}`])) return next();
+    res.set("Cache-Control", "no-store");
+    return res.status(503).json({ ok: false, error: "not-offered", slug, message: formInboxNotOffered().message, list: `${BASE_URL}/api/pricing`, ...errorCodeField(503) });
+  });
+}
 // With coin price alerts not offered (src/coin-alert-switch.js): the same free 503.
 if (!coinAlertsEnabled()) {
   const notOffered = new Map([...COIN_ALERT_SLUGS].map((slug) => [`/api/${slug}`, slug]));
@@ -5418,6 +5448,12 @@ app.get("/api/gateway-status", async (req, res) => {
     // Our EU and UK data protection representatives (src/privacy-representatives.js):
     // operator view only; attention while either setting is unset.
     ...(full ? { privacyRepresentatives: privacyRepresentativesStatus() } : {}),
+    // Form inbox retention (src/form-inbox.js): operator view only; stale
+    // while inboxes are stored and no sweep finished in three sweep periods.
+    // The blocking-domains record (src/blocking-domains.js): operator view
+    // only, while it is on; counts, no domain and no digest.
+    ...(full && blockingDomainsEnabled() ? { blockingDomains: (() => { try { return blockingDomainsCounts(); } catch { return { failures: null }; } })() } : {}),
+    ...(full ? { formInboxSweep: { status: (() => { try { return formInboxSweepWord(); } catch { return "unknown"; } })() } } : {}),
     sanctionsReport: (() => { try { const status = sanctionsReportWord(sanctionsReportStatus()); return full ? { status, geo: sanctionedRegionsView(), geoBlock: geoBlockProvenance() } : { status }; } catch { return { status: "unknown" }; } })(),
     mppEvmDomainFallback: full ? mppFallbackStatus() : publicFallback(mppFallbackStatus()),
     loopLag: full ? loopLagStatus() : publicLoopLag(loopLagStatus()),
@@ -5443,7 +5479,10 @@ app.get("/api/gateway-status", async (req, res) => {
     // heartbeat page on "reached".
     upstreamCaps: (() => { try { return upstreamCapsWord(); } catch { return "unknown"; } })(),
     // The state database (the stores that left the volume): one word.
-    stateDb: { status: stateDbStatus() },
+    // The operator view adds the pool's figures and the last connection
+    // fault's class (src/state-db.js stateDbPoolFigures; never a connection
+    // string), so a degraded read says whether the pool or the database was slow.
+    stateDb: full ? { status: stateDbStatus(), ...(() => { try { return { pool: stateDbPoolFigures() }; } catch { return {}; } })() } : { status: stateDbStatus() },
     // The live rail scan behind /revenue (src/revenue-live.js): fresh / due
     // (past its period or missing a newly offered rail, inside the grace a
     // refresh needs) / stale (the refresh is not landing) / cold. One word.
@@ -5812,6 +5851,17 @@ app.get(CATALOG_FINGERPRINTS_PATH, (req, res) => {
   if (slug && !Object.values(CATALOG).some((d) => d.slug === slug)) return res.status(404).json({ error: `No tool with slug ${JSON.stringify(slug)}.`, reason: "unknown-slug", list: `${BASE_URL}${CATALOG_FINGERPRINTS_PATH}` });
   res.set("Cache-Control", "public, max-age=300");
   return res.json(catalogFingerprintsDocument({ catalog: CATALOG, baseUrl: BASE_URL, slug, signed: catalogFingerprintSigned, rowsCache: catalogFingerprintRows }));
+});
+// The catalog's dated changes (src/catalog-changes.js): tools and packs added,
+// retired and repriced, from the changelog and the retirement registry. Free;
+// the rows are built once, on the first read, and filtered per request.
+let catalogChangesBuilt = null;
+app.get(CATALOG_CHANGES_PATH, (req, res) => {
+  const q = parseCatalogChangesQuery(req.query);
+  if (q.error) return res.status(400).json({ ok: false, error: "invalid_input", hint: q.error, list: `${BASE_URL}${CATALOG_CHANGES_PATH}` });
+  catalogChangesBuilt ||= buildCatalogChanges(CATALOG);
+  res.set("Cache-Control", "public, max-age=300");
+  return res.json(catalogChangesAnswer(catalogChangesBuilt, q, BASE_URL));
 });
 // Signed offers: the public keys as a JWK Set and as a did:web document, and
 // a free check. The routes exist only with a usable key, so a server without
@@ -6241,7 +6291,7 @@ app.get("/revenue", async (req, res) => {
     if (e?.snapshotWarming) {
       res.status(200).type("html").send('<!doctype html><meta http-equiv="refresh" content="6"><title>Transactions</title><body style="font-family:system-ui,sans-serif;max-width:560px;margin:12vh auto;padding:0 24px;color:#111315"><h2 style="font-weight:700">Warming up…</h2><p style="color:#626970">The live on-chain transaction view is loading for the first time since a deploy. It refreshes here automatically in a few seconds.</p><p><a href="/" style="color:#0F5E43">Home</a></p></body>'); // design-tokens: literal (standalone fallback page, no stylesheet)
     } else {
-      res.status(500).type("html").send('<p>Revenue view temporarily unavailable. <a href="/">Home</a></p>');
+      sendErrorPage(res, 500);
     }
   }
 });
@@ -7208,7 +7258,8 @@ registerGuidePages(app, { BASE_URL, CATALOG, htmlCache, notFoundPage, retiredPag
 // offer, so its chain is named only after the boot offer kept it.
 const buildManifest = () => serviceManifest({
   baseUrl: BASE_URL, network: publicPrimaryNetwork(NETWORK), networks: publicNetworks(),
-  wallet: WALLET_ADDRESS, walletName: WALLET_ENS, catalog: CATALOG,
+  // The x402 resources: a credits-only route takes no x402 payment.
+  wallet: WALLET_ADDRESS, walletName: WALLET_ENS, catalog: x402CatalogOf(CATALOG),
   payToByNetwork: Object.fromEntries([
     ["evm", WALLET_ADDRESS], ["solana", (process.env.SOLANA_WALLET_ADDRESS || "").trim()],
     ["stellar", (process.env.STELLAR_WALLET_ADDRESS || "").trim()], ["algorand", (process.env.ALGORAND_WALLET_ADDRESS || "").trim()],
@@ -8320,7 +8371,7 @@ app.get("/stellar", async (req, res) => {
       : null;
     htmlCache(res, 120, 600).send(stellarPage(BASE_URL, { snapshot: await labelledSnapshotAsync(snapshot), rail, activity, selectedSeller, stellarWallet: selfWallet || undefined, host: hostEntryFigures("stellar"), payable: chainPayable("stellar"), ...chainPageExtras("stellar") }));
   } catch (e) {
-    res.status(500).type("text/plain").send("temporarily unavailable");
+    sendErrorPage(res, 500);
   }
 });
 // /algorand's receipt strip reuses algorandRail with the same 60s cache
@@ -8413,7 +8464,7 @@ app.get("/algorand", async (req, res) => {
       : null;
     htmlCache(res, 120, 600).send(algorandPage(BASE_URL, { snapshot: await labelledSnapshotAsync(snapshot), rail, activity, selectedSeller, algorandWallet: selfWallet || undefined, host: hostEntryFigures("algorand"), payable: chainPayable("algorand"), ...chainPageExtras("algorand") }));
   } catch (e) {
-    res.status(500).type("text/plain").send("temporarily unavailable");
+    sendErrorPage(res, 500);
   }
 });
 // 30-day activity scan (Transactions/Volume/Buyers cards) for the five
@@ -8776,7 +8827,7 @@ for (const chainKey of Object.keys(SNAPSHOT_RAIL_LABEL)) {
       }
       htmlCache(res, 120, 600).send(html);
     } catch (e) {
-      res.status(500).type("text/plain").send("temporarily unavailable");
+      sendErrorPage(res, 500);
     }
   });
 }
@@ -9053,7 +9104,7 @@ app.get("/mpp-marketplace", (_req, res) => {
   try {
     htmlCache(res, 120, 600).send(mppMarketPage(BASE_URL, mppIndexServed(), mppLeaderboardSnapshot(), { host: mppHostFigures() }));
   } catch (e) {
-    res.status(500).type("text/plain").send("temporarily unavailable");
+    sendErrorPage(res, 500);
   }
 });
 // Machine-readable MPP index + leaderboard (the JSON behind /mpp-marketplace;
@@ -9096,7 +9147,7 @@ app.get("/sell", (_req, res) => {
   try {
     htmlCache(res, 120, 600).send(sellPage(BASE_URL, CATALOG));
   } catch (e) {
-    res.status(500).type("text/plain").send("temporarily unavailable");
+    sendErrorPage(res, 500);
   }
 });
 app.get("/api/index", (req, res) => {
@@ -9325,6 +9376,17 @@ app.get(OWNER_DETAIL_PATH, createOwnerDetailRoute({
 // payment from the user's own wallet to an outside seller (src/payee-screen.js).
 const payeeScreenLimiter = createRateLimiter("payee-screen", { perMin: 30, perHour: 300 });
 app.get(PAYEE_SCREEN_PATH, createPayeeScreenRoute({ listed: (a) => sanctionsAddressListed(a), limit: (req) => payeeScreenLimiter.check(clientIp(req)) }));
+// The operator's list of domains that block our page-reading tools
+// (src/blocking-domains.js, /__operator/blocking-domains.json): never public,
+// since a caller chooses the page it asks for. Registered on the app itself
+// so the operator route check lists it; without the token it is the same 404
+// as an unknown operator path. Off (BLOCKING_DOMAINS unset), nothing is
+// recorded and the list it reads is empty.
+app.get(BLOCKING_DOMAINS_PATH, createBlockingDomainsRoute({ authorized: (req) => operatorAuthed(req), notFound: operatorNotFound }));
+if (blockingDomainsEnabled()) {
+  // The 30-day drop and the window's digest clear run hourly with no new note.
+  startBlockingDomainsPrune();
+}
 // The free one-time Onramp link pay.fetch prints when the local wallet is
 // short (src/onramp-session.js). Registered only while the Onramp key is set:
 // unset, the path is an unknown 404 and no surface names it.
@@ -10785,6 +10847,9 @@ app.get("/api/pricing", (_req, res) => {
         // 402 itself is unchanged). Absent on routes every rail can pay.
         ...(x402EvmOnly(def) ? { networks: pricingNetworksFor(def) } : {}),
         ...(def.identityBound ? { identityBound: true } : {}),
+        // Paid from a prepaid credits key only (src/tools/form-inbox-kit.js):
+        // its 402 offers no x402, MPP or Lightning payment.
+        ...(def.creditsOnly === true ? { paymentMethods: ["credits"] } : {}),
         // The content type the published example answers with, on a tool
         // whose answer is raw bytes (the same field its x402 listing carries),
         // and every type a 200 can carry where there is more than one.
@@ -10958,6 +11023,28 @@ app.use((req, res, next) => {
   answerUptoOnly(req, res, def, refusal);
   next();
 });
+// A route paid from a prepaid credits key only (`creditsOnly` on its def: the
+// form inbox, src/tools/form-inbox-kit.js). Before every payment gate: a call
+// without a credits key is answered here with a 402 that offers nothing but
+// the credits key, so no other payment is verified, held, claimed or settled;
+// the route is also left out of the x402 offer (x402CatalogOf). In FREE_MODE,
+// where no payment is verified, the handler decides. The route is looked up
+// for every method the catalog serves it on (catalogDefForRefusal: a GET or
+// HEAD of a POST route is rewritten to POST further down), so no method
+// reaches the handler unpaid.
+app.use((req, res, next) => {
+  if (FREE_MODE) return next();
+  const def = catalogDefForRefusal(req);
+  if (!def || def.creditsOnly !== true) return next();
+  // A credits key, or a connector grant paid from one (src/mcp-loopback.js).
+  if (/^Bearer a402_/.test(String(req.headers.authorization || "")) || loopbackGrantOf(req)) return next();
+  const presented = carriesPaymentAttempt(req) || Boolean(lightningProofOf(req)) || /^\s*(Payment|L402|LSAT)\s/i.test(String(req.headers.authorization || ""));
+  if (presented) markPaymentRefusal(req, def.paymentRefusalError || "credits_key_required");
+  res.set("Cache-Control", "no-store");
+  return res.status(402).json({ error: def.paymentRefusalError || "credits_key_required", hint: def.paymentRefusalHint || "", tool: def.slug, priceUsd: priceUsdOf(def.price), credits: `${BASE_URL}/credits`, charged: false, paymentRefused: presented });
+});
+/** The catalog the x402 offer and manifest are built from: every route but the credits-only ones. */
+function x402CatalogOf(catalog) { return Object.fromEntries(Object.entries(catalog).filter(([, d]) => d?.creditsOnly !== true)); }
 /** Drop this request's payment headers and make its 402 offer upto only. */
 function answerUptoOnly(req, res, def, { refused }) {
   // A payment this route does not take is a refused paid attempt: its rail and
@@ -12101,7 +12188,7 @@ if (FREE_MODE) {
     walletAddress: WALLET_ADDRESS,
     network: NETWORK,
     baseUrl: BASE_URL,
-    catalog: CATALOG,
+    catalog: x402CatalogOf(CATALOG),
     // The hosted connector's x402 twins of six flagships: the HTTP route's
     // accepts, resource /mcp, an MCP discovery extension. Not catalog entries.
     mcpRoutes: mcpX402PaymentSpecs(CATALOG),
@@ -13116,6 +13203,29 @@ import { toolMarkdownServer } from "./tool-markdown.js";
 import { markHtmlWithMarkdown, prefersMarkdown, sendMarkdown } from "./markdown-negotiation.js";
 import { pageRenderCache } from "./page-render-cache.js";
 import { registerRailReports } from "./server/rail-reports.js";
+// The blocking-domains record (src/blocking-domains.js, off unless
+// BLOCKING_DOMAINS=on): a catalog answer's blocked pages are read from the
+// FINAL response, once it has closed (its status as sent, so a 200 whose
+// settlement failed and became a 402 names nothing), and noted with a one-way
+// digest of the caller key the request already has: a credits key id, the
+// verified payer, else the client address as the limiter derives it. Only a
+// caller with a settled paid call on record counts (a payer proven to have
+// settled here, or a credits key that has spent); an address-only caller never
+// does. Our own traffic is left out. Nothing here delays or changes the answer.
+if (blockingDomainsEnabled()) {
+  setBlockingDomainsCallerCheck({
+    payer: (address) => paidRecordProven(address),
+    credits: async (keyId) => (_credits ? (await _credits.keyHasSpent(keyId)) === true : false),
+  });
+  app.use(blockingDomainsMiddleware({
+    defOf: (req) => CATALOG[`${req.method} ${req.path}`] || null,
+    inputUrlOf: (req, def) => pageUrlOf(def.slug, handlerInputOf(req, def)),
+    isOurs: (req) => callIsOurs(req),
+    // A connector replay is counted by the connector's own caller: its grant's
+    // credits key, else the caller's address the replay carries (req.ip).
+    callerKeyOf: (req, res) => requestCallerKey(req, res, { freeMode: FREE_MODE, verifiedPayer: verifiedPayerOf, clientKey: (r) => limiterKey(clientIp(r)), grantOf: loopbackGrantOf }),
+  }));
+}
 if (!FREE_MODE) {
   try {
     const r = loadHangupForgiveness();
@@ -14452,6 +14562,29 @@ app.use((req, res) => {
     </div>${ledgerFooterCompact()}`;
   res.status(404).type("html").send(ledgerShell({ title: "Page not found - Agent402", description: "Page not found", canonical: null, baseUrl: BASE_URL, activePath: NOT_FOUND_PATH, robots: "noindex, nofollow", body }));
 });
+// The site's error page (nav, footer, the way back): the generic handler's
+// answer, and a page route's own 5xx, so no error page is a bare line of text.
+function errorPageHtml(status) {
+    const is404 = status === 404;
+    const t = is404 ? "Page not found" : `Error ${status}`;
+    const m = is404 ? "The page you\u2019re looking for doesn\u2019t exist." : "Something went wrong. Try again in a moment.";
+    const errBody = `<div class="ml-gone">
+      <div class="ml-gone-code">${status}</div>
+      <h1 class="ml-gone-h1">${t}</h1>
+      <p class="ml-gone-p">${m}</p>
+      <div class="ml-gone-acts">
+        <a class="btn btn-secondary" href="/">Home</a>
+        <a class="btn btn-secondary" href="/tools">Browse tools</a>
+        <a class="btn btn-secondary" href="/api/find">Find a tool</a>
+      </div>
+      <div class="ml-gone-more">or try: <a href="/playground">playground</a> · <a href="/docs">docs</a> · <a href="/quickstart">quickstart</a></div>
+    </div>${ledgerFooterCompact()}`;
+    return ledgerShell({ title: `${t} - Agent402`, description: t, canonical: `${BASE_URL}/`, baseUrl: BASE_URL, activePath: "__none__", robots: "noindex, nofollow", body: errBody });
+}
+/** A page route that fails answers the site's error page, never a bare line. */
+function sendErrorPage(res, status = 500) {
+  res.status(status).set("Cache-Control", "no-store").type("html").send(errorPageHtml(status));
+}
 app.use((err, req, res, _next) => {
   if (res.headersSent) return; // already started streaming — let it go
   const status = err && typeof err.statusCode === "number" ? err.statusCode
@@ -14482,21 +14615,7 @@ app.use((err, req, res, _next) => {
     const tooLarge = status === 413 ? { hint: `Body over the ${req.path.startsWith("/v1/") ? "100 KB" : "size"} limit for ${req.path}. ${req.path.startsWith("/v1/") && !req.path.startsWith("/v1/metered") ? "The metered tier accepts 1 MB and prices from the body: POST /v1/metered/chat/completions (or /messages, /responses)." : "Split the input or use the route's documented size cap."}`, ...(req.path.startsWith("/v1/") && !req.path.startsWith("/v1/metered") ? { metered: `${BASE_URL}/v1/metered/chat/completions` } : {}) } : {};
     res.status(status).json({ ok: false, error: status === 400 ? "bad-request" : status === 413 ? "payload-too-large" : status === 429 ? "rate-limited" : "internal", ...tooLarge, ...errorCodeField(status) });
   } else {
-    const is404 = status === 404;
-    const t = is404 ? "Page not found" : `Error ${status}`;
-    const m = is404 ? "The page you\u2019re looking for doesn\u2019t exist." : "Something went wrong. Try again in a moment.";
-    const errBody = `<div class="ml-gone">
-      <div class="ml-gone-code">${status}</div>
-      <h1 class="ml-gone-h1">${t}</h1>
-      <p class="ml-gone-p">${m}</p>
-      <div class="ml-gone-acts">
-        <a class="btn btn-secondary" href="/">Home</a>
-        <a class="btn btn-secondary" href="/tools">Browse tools</a>
-        <a class="btn btn-secondary" href="/api/find">Find a tool</a>
-      </div>
-      <div class="ml-gone-more">or try: <a href="/playground">playground</a> · <a href="/docs">docs</a> · <a href="/quickstart">quickstart</a></div>
-    </div>${ledgerFooterCompact()}`;
-    res.status(status).type("html").send(ledgerShell({ title: `${t} - Agent402`, description: t, canonical: `${BASE_URL}/`, baseUrl: BASE_URL, activePath: "__none__", body: errBody }));
+    res.status(status).type("html").send(errorPageHtml(status));
   }
 });
 
@@ -14676,6 +14795,11 @@ if (priceWebhookSigningKey()) {
 startCoinAlerts();
 // Policy change alerts (src/policy-alerts.js): one leased checker, idle while nobody has one.
 startPolicyAlerts();
+// Form inboxes (src/form-inbox.js): the leased retention and digest sweep,
+// whatever FORM_INBOX says, so stored submissions are always deleted on time;
+// unset, it deletes and sends no digest. formInboxSweep on the operator view
+// of /api/gateway-status reads stale when inboxes are stored and no sweep ran.
+startFormInboxSweep({ deletionOnly: () => !formInboxDataServed() });
 // Seller reputation (src/seller-reputation.js): recorded and computed only
 // where the production crawl runs (the same switch), never on a CI, test or
 // local boot unless X402_INDEX_CRAWL=on says so; SELLER_REPUTATION=off turns
@@ -14925,7 +15049,7 @@ let drainDeadlineMs = DRAIN_DEADLINE_MS;
 // reads held; the flush round below waits on that write with the others.
 let boardSaveAtDrain = false;
 function flushStateQueues({ timeoutMs = 10_000 } = {}) {
-  const flushes = [() => TRAFFIC.flush(), salesLedgerFlush, refundLedgerFlush, flushSanctionsEvents, flushPaymentRefusals, flushJournals, statsFlush, statusStoreFlush, economyHistoryFlush, powReplayFlush, () => boardSaveAtDrain, () => Promise.all([flushSqlQueryStats(), flushXSearchStats(), flushDiscoveryRefusals(), flushSolanaActivityStore({ max: 100 }), flushEvmActivityStore({ max: 100 }), flushUpstreamCallDays(), flushAnswerUsage(), flushCreditsOps()]).then(() => flushJsonDocuments({ timeoutMs }))]
+  const flushes = [() => TRAFFIC.flush(), salesLedgerFlush, refundLedgerFlush, flushSanctionsEvents, flushPaymentRefusals, flushJournals, statsFlush, statusStoreFlush, economyHistoryFlush, powReplayFlush, () => boardSaveAtDrain, () => Promise.all([flushSqlQueryStats(), flushXSearchStats(), flushDiscoveryRefusals(), flushSolanaActivityStore({ max: 100 }), flushEvmActivityStore({ max: 100 }), flushUpstreamCallDays(), flushAnswerUsage(), flushBlockingDomains(), flushCreditsOps()]).then(() => flushJsonDocuments({ timeoutMs }))]
     .map((fn) => { try { return Promise.resolve(fn()); } catch (e) { return Promise.reject(e); } });
   let timer;
   const deadline = new Promise((resolve) => { timer = setTimeout(resolve, timeoutMs); timer.unref?.(); });

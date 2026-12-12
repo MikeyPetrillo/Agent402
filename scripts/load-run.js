@@ -25,6 +25,12 @@
 //     route-execute tiers, and the rows the server flags);
 //   - a fixed list price above zero and at or under LOAD_MAX_PRICE_USD.
 //
+// Ramp: the start rate begins at RAMP_START_FRACTION of per_second and rises
+// in a straight line to per_second over LOAD_RAMP_SECONDS (default 60, 0 = no
+// ramp, at most RAMP_SECONDS_MAX), so production meets the full rate only
+// after a warm-up; the run's planned length (ramp included) must fit
+// RUN_SECONDS_MAX (startOffsetMs).
+//
 // Caps, each checked before a call starts:
 //   - money: what has been signed plus what in-flight calls may sign plus the
 //     next call's price must stay at or under max_usd (refused above
@@ -42,7 +48,8 @@
 //
 // The log carries counts per status class, per network counts of calls,
 // settled, refused (402) and failed (any other non-200), the spend, the
-// p50/p95 latency and the stop reason. It runs under PUBLIC_LOG=1 in the
+// p50/p95 latency, the stop reason and, for calls that threw, a short
+// redacted cause (transportCauses). It runs under PUBLIC_LOG=1 in the
 // workflow (scripts/lib/public-log.js), which withholds the dollar figures;
 // no address or transaction hash is printed. The summary JSON goes to
 // LOAD_SUMMARY_FILE through forPublicFile.
@@ -62,11 +69,23 @@ import { WORD_KEYS, NON_WORD_FIELDS } from "../src/gateway-status-legend.js";
 
 export const LOAD_DEFAULTS = Object.freeze({ count: 10_000, maxUsd: 25, perSecond: 2 });
 /** The most one run may be asked to spend; a larger max_usd is refused. */
-export const HARD_MAX_USD = 30;
-/** The most calls one run makes (10,000 at 2 a second fits the job's timeout). */
-export const MAX_COUNT = 10_000;
-/** The fastest start rate a run may ask for. */
-export const MAX_PER_SECOND = 5;
+export const HARD_MAX_USD = 40;
+/** The most calls one run makes; count / per_second must also fit RUN_SECONDS_MAX. */
+export const MAX_COUNT = 30_000;
+/** The longest a run may be planned to last (the job step's 110-minute timeout, less margin). */
+export const RUN_SECONDS_MAX = 100 * 60;
+/** The fastest start rate a run may ask for, and the fastest on a network other than Base. */
+export const MAX_PER_SECOND = 20;
+export const MAX_PER_SECOND_NON_BASE = 5;
+/** The ramp: seconds to reach per_second (0 = none), and the start rate as a share of it. */
+export const DEFAULT_RAMP_SECONDS = 60;
+export const RAMP_SECONDS_MAX = 600;
+export const RAMP_START_FRACTION = 0.25;
+/** A run stops when the p95 of its last LATENCY_WINDOW calls goes over max_p95_ms (default below). */
+export const LATENCY_WINDOW = 200;
+export const DEFAULT_MAX_P95_MS = 3_000;
+/** The most calls in flight at once. */
+export const MAX_CONCURRENCY = 64;
 /** The dearest tool in the load set. */
 export const LOAD_MAX_PRICE_USD = 0.005;
 export const HEALTH_EVERY = 200;
@@ -85,6 +104,23 @@ const positive = (raw, fallback) => {
   return Number.isFinite(n) ? n : NaN;
 };
 
+/**
+ * When call i (from 0) is due, in ms after the run's start. Without a ramp,
+ * i / perSecond. With one, the rate rises linearly from RAMP_START_FRACTION
+ * of perSecond to perSecond over rampSeconds: calls started by time t are
+ * r0 t + (R - r0) t^2 / 2T inside the ramp, then R a second after it.
+ */
+export function startOffsetMs(i, { perSecond, rampSeconds = 0, startFraction = RAMP_START_FRACTION }) {
+  const R = perSecond, T = rampSeconds;
+  if (!(T > 0)) return (i / R) * 1000;
+  const r0 = R * startFraction;
+  const inRamp = (T * (r0 + R)) / 2;
+  if (i >= inRamp) return (T + (i - inRamp) / R) * 1000;
+  const a = (R - r0) / T;
+  const t = a > 0 ? (-r0 + Math.sqrt(r0 * r0 + 2 * a * i)) / a : i / r0;
+  return t * 1000;
+}
+
 /** The run's inputs from the environment, or { error } naming the one refused. */
 export function parseLoadInputs(env = process.env) {
   const count = positive(env.LOAD_COUNT, LOAD_DEFAULTS.count);
@@ -96,7 +132,13 @@ export function parseLoadInputs(env = process.env) {
   if (!(maxUsd > 0)) return { error: "max_usd must be a positive number" };
   if (maxUsd > HARD_MAX_USD) return { error: `max_usd is over the hard cap of ${HARD_MAX_USD}; refused` };
   if (!(perSecond > 0) || perSecond > MAX_PER_SECOND) return { error: `per_second must be above 0 and at most ${MAX_PER_SECOND}` };
-  return { count, maxUsd, perSecond, maxMicros: usdMicros(maxUsd), network, networks: [...NETWORK_CHOICES[network]] };
+  if (network !== "base" && perSecond > MAX_PER_SECOND_NON_BASE) return { error: `per_second above ${MAX_PER_SECOND_NON_BASE} is for network base only` };
+  const rampSeconds = positive(env.LOAD_RAMP_SECONDS, DEFAULT_RAMP_SECONDS);
+  if (!Number.isInteger(rampSeconds) || rampSeconds < 0 || rampSeconds > RAMP_SECONDS_MAX) return { error: `ramp_seconds must be a whole number from 0 to ${RAMP_SECONDS_MAX}` };
+  if (startOffsetMs(count - 1, { perSecond, rampSeconds }) / 1000 > RUN_SECONDS_MAX) return { error: `count / per_second (with the ramp) must fit ${RUN_SECONDS_MAX / 60} minutes` };
+  const maxP95Ms = positive(env.LOAD_MAX_P95_MS, DEFAULT_MAX_P95_MS);
+  if (!Number.isInteger(maxP95Ms) || maxP95Ms < 500 || maxP95Ms > 60_000) return { error: "max_p95_ms must be a whole number from 500 to 60000" };
+  return { count, maxUsd, perSecond, rampSeconds, maxP95Ms, maxMicros: usdMicros(maxUsd), network, networks: [...NETWORK_CHOICES[network]] };
 }
 
 /** A fixed list price in micro-USD ("$0.002" -> 2000), or 0 when the price is not a plain figure. */
@@ -281,6 +323,15 @@ export function markInternal(fetchImpl, secret, now = Date.now) {
   };
 }
 
+/** The Solana scheme's config: our own RPC when SOLANA_RPC_URL is an https
+ *  address, else none (the scheme's public default). */
+export function solanaRpcConfig(raw) {
+  const v = String(raw ?? "").trim();
+  if (!v) return undefined;
+  let u; try { u = new URL(v); } catch { return undefined; }
+  return u.protocol === "https:" ? { rpcUrl: v } : undefined;
+}
+
 /** The class a call's answer is counted under. */
 export function statusClass(status) {
   if (!Number.isInteger(status)) return "transport";
@@ -302,19 +353,20 @@ export function percentile(sorted, p) {
  *   readHealth() -> null when healthy, else the reason.
  * Call i pays on networks[i % networks.length] and picks its tool from that
  * network's set (toolsByNetwork[network], else `tools`). One money total
- * covers every network. Calls start at most perSecond a second, at most
+ * covers every network. Calls start at most perSecond a second (rising to it
+ * over rampSeconds from RAMP_START_FRACTION of it; 0 = no ramp), at most
  * `concurrency` at once.
  */
 export async function runLoad({
-  tools, count, maxMicros, perSecond, callOnce, readHealth,
+  tools, count, maxMicros, perSecond, callOnce, readHealth, rampSeconds = 0,
   networks = [BASE], toolsByNetwork = null,
-  concurrency = Math.min(16, Math.max(2, Math.ceil(perSecond * 4))),
+  concurrency = Math.min(MAX_CONCURRENCY, Math.max(2, Math.ceil(perSecond * 4))), maxP95Ms = Infinity,
   healthEvery = HEALTH_EVERY, maxConsecutiveFailures = MAX_CONSECUTIVE_FAILURES,
   random = Math.random, now = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
-  onProgress = null,
+  onProgress = null, healthRecheckMs = 5_000,
 }) {
   const s = {
-    started: 0, completed: 0, settled: 0, byClass: {}, byTool: {}, byNetwork: {},
+    started: 0, completed: 0, settled: 0, byClass: {}, byTool: {}, byNetwork: {}, transportCauses: {},
     signedMicros: 0, settledMicros: 0, reservedMicros: 0, peakCommittedMicros: 0,
     latencies: [], consecutiveFailures: 0, stopReason: null,
   };
@@ -328,14 +380,18 @@ export async function runLoad({
     if (!Array.isArray(pool) || !pool.length) { stop(networks.length > 1 ? `empty tool set on ${networkLabel(n)}` : "empty tool set"); return finish(); }
   }
 
+  const recent = [];
   const first = await readHealth();
   if (first) stop(`health before start: ${first}`);
   const t0 = now();
-  const gapMs = 1000 / perSecond;
 
   for (let i = 0; i < count && !s.stopReason; i++) {
     if (i > 0 && i % healthEvery === 0) {
-      const why = await readHealth();
+      // One unhealthy read is read again after a short wait: a status word
+      // that reads unknown for one request (its reader threw) does not end a
+      // run, a word that stays unhealthy does.
+      let why = await readHealth();
+      if (why) { await sleep(healthRecheckMs); why = await readHealth(); }
       if (why) { stop(why); break; }
     }
     if (s.stopReason) break;
@@ -344,7 +400,7 @@ export async function runLoad({
     const tool = pool[Math.min(pool.length - 1, Math.floor(random() * pool.length))];
     const committed = s.signedMicros + s.reservedMicros;
     if (committed + tool.priceMicros > maxMicros) { stop("money cap"); break; }
-    const due = t0 + i * gapMs - now();
+    const due = t0 + startOffsetMs(i, { perSecond, rampSeconds }) - now();
     if (due > 0) await sleep(due);
     while (inflight.size >= concurrency) await Promise.race(inflight);
     if (s.stopReason) break;
@@ -361,6 +417,10 @@ export async function runLoad({
       if (r?.status === 200 && r?.settled === true) { s.settled++; s.settledMicros += signed; }
       const cls = statusClass(r?.status);
       s.byClass[cls] = (s.byClass[cls] || 0) + 1;
+      if (cls === "transport") {
+        const c = typeof r?.cause === "string" && r.cause ? r.cause : "unknown";
+        if (s.transportCauses[c] || Object.keys(s.transportCauses).length < 20) s.transportCauses[c] = (s.transportCauses[c] || 0) + 1;
+      }
       const t = (s.byTool[tool.slug] ||= {});
       t[cls] = (t[cls] || 0) + 1;
       const nc = s.byNetwork[networkLabel(network)];
@@ -368,7 +428,15 @@ export async function runLoad({
       if (r?.status === 200 && r?.settled === true) nc.settled++;
       else if (r?.status === 402) nc.refused++;
       else if (r?.status !== 200) nc.failed++;
-      if (Number.isFinite(r?.latencyMs)) s.latencies.push(r.latencyMs);
+      if (Number.isFinite(r?.latencyMs)) {
+        s.latencies.push(r.latencyMs);
+        recent.push(r.latencyMs);
+        if (recent.length > LATENCY_WINDOW) recent.shift();
+        if (recent.length === LATENCY_WINDOW && !s.stopReason) {
+          const p95 = percentile([...recent].sort((a, b) => a - b), 95);
+          if (p95 > maxP95Ms) stop(`p95 latency ${p95} ms over ${maxP95Ms} ms (last ${LATENCY_WINDOW} calls)`);
+        }
+      }
       s.completed++;
       if (r?.status === 200) s.consecutiveFailures = 0;
       else if (++s.consecutiveFailures >= maxConsecutiveFailures) stop(`${maxConsecutiveFailures} failures in a row`);
@@ -385,7 +453,7 @@ export async function runLoad({
     const sorted = [...s.latencies].sort((a, b) => a - b);
     return {
       stopReason: s.stopReason, started: s.started, completed: s.completed, settled: s.settled,
-      byClass: s.byClass, byTool: s.byTool, byNetwork: s.byNetwork,
+      byClass: s.byClass, byTool: s.byTool, byNetwork: s.byNetwork, transportCauses: s.transportCauses,
       signedMicros: s.signedMicros, settledMicros: s.settledMicros, peakCommittedMicros: s.peakCommittedMicros,
       p50Ms: percentile(sorted, 50), p95Ms: percentile(sorted, 95),
     };
@@ -422,10 +490,44 @@ export function makeCallOnce({ x402Client, wrapFetchWithPayment, fetchImpl, exam
       const settled = Boolean(res.headers.get("payment-response") || res.headers.get("x-payment-response"));
       await res.arrayBuffer().catch(() => null);
       return { status: res.status, settled, signedMicros, latencyMs: Date.now() - started };
-    } catch {
-      return { status: null, settled: false, signedMicros, latencyMs: null };
+    } catch (e) {
+      return { status: null, settled: false, signedMicros, latencyMs: null, cause: transportCause(e) };
     }
   };
+}
+
+/** A short cause for a call that threw, safe for a public log: the error's
+ *  name and the first words of its message (and its cause's), with URLs (a
+ *  bare host and path too, written with no scheme), key parameters, long
+ *  base58, hex or token runs and digits beyond a status code removed. Three
+ *  general rules close the class: everything after a credential label
+ *  (`API key:`, `Authorization:`, `token=`, `password:` and the like, and the
+ *  word after `Bearer`) is dropped, and any word that holds a slash, a
+ *  question mark or an `@` (a path, a query, an IP address and port with a
+ *  path, a user and password before a host) is dropped whole. */
+export function transportCause(e) {
+  const part = (x) => {
+    if (!x) return "";
+    const name = String(x?.name || "Error").slice(0, 40);
+    const msg = String(x?.message ?? x).slice(0, 2000)
+      // A credential label: the rest of the message is the credential.
+      .replace(/\b(api[-_ ]?key|x-api-key|access[-_ ]?token|authorization|auth|token|secret|password|passwd|credentials?|key)\s*[:=][^]*$/i, "$1: <key>")
+      .replace(/\bbearer\s+\S+/gi, "Bearer <key>")
+      .replace(/\b[a-z][a-z0-9+.-]{0,15}:\/\/\S+/gi, "<url>")
+      // A host and path with no scheme (an RPC address whose path holds its key).
+      .replace(/\b[a-z0-9](?:[a-z0-9-]{0,62}\.)+[a-z]{2,63}(?::\d{1,5})?[/?]\S*/gi, "<url>")
+      .replace(/\b(?:api[-_]?key|access[-_]?token|token|key|secret|auth)=[^\s&]+/gi, "<key>")
+      // Any word holding a path, a query or a user before a host, with no scheme.
+      .replace(/[^\s/?@]*[/?@]\S*/g, "<url>")
+      .replace(/\b(0x)?[0-9a-fA-F]{16,}\b/g, "<hex>")
+      .replace(/\b[1-9A-HJ-NP-Za-km-z]{24,}\b/g, "<b58>")
+      .replace(/(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{24,}(?![A-Za-z0-9_-])/g, "<token>")
+      .replace(/\s+/g, " ").trim().slice(0, 80);
+    return `${name}: ${msg}`;
+  };
+  const head = part(e);
+  const inner = e?.cause ? part(e.cause) : "";
+  return inner ? `${head} <- ${inner}`.slice(0, 200) : head;
 }
 
 /** The unpaid 402's accepts for one tool (its published example, no payment). */
@@ -463,7 +565,7 @@ export async function main(env = process.env) {
   const examples = examplesFromSpec(spec);
   const tools = selectLoadTools(pricing.endpoints, { examples });
   if (!tools.length) { console.error("load-run: the load set is empty; nothing is paid"); return 2; }
-  console.log(`load-run: ${tools.length} tools in the load set (pure CPU, fixed price at or under ${LOAD_MAX_PRICE_USD} USD); network ${inputs.network}, count ${inputs.count}, ${inputs.perSecond}/s, cap $${figure(inputs.maxUsd, env)}`);
+  console.log(`load-run: ${tools.length} tools in the load set (pure CPU, fixed price at or under ${LOAD_MAX_PRICE_USD} USD); network ${inputs.network}, count ${inputs.count}, ${inputs.perSecond}/s${inputs.rampSeconds ? ` (ramp ${inputs.rampSeconds} s from ${inputs.perSecond * RAMP_START_FRACTION}/s)` : ""}, cap $${figure(inputs.maxUsd, env)}`);
 
   const toolsByNetwork = {};
   let skippedNoSolanaAccept = 0;
@@ -486,10 +588,13 @@ export async function main(env = process.env) {
   if (networks.includes(SOLANA)) {
     let signer;
     try {
-      const [kit, { registerExactSvmScheme }] = await Promise.all([import("@solana/kit"), import("@x402/svm/exact/client")]);
+      const [kit, { ExactSvmScheme }] = await Promise.all([import("@solana/kit"), import("@x402/svm/exact/client")]);
       const bytes = solRaw.startsWith("[") ? Uint8Array.from(JSON.parse(solRaw)) : new Uint8Array(kit.getBase58Encoder().encode(solRaw));
       signer = await kit.createKeyPairSignerFromBytes(bytes);
-      registerByNetwork[SOLANA] = (client) => registerExactSvmScheme(client, { signer, networks: [SOLANA] });
+      // The scheme reads the mint and a recent blockhash for every payment; the
+      // public RPC refuses that pace, so a run reads SOLANA_RPC_URL when set.
+      const svmConfig = solanaRpcConfig(env.SOLANA_RPC_URL);
+      registerByNetwork[SOLANA] = (client) => client.register(SOLANA, new ExactSvmScheme(signer, svmConfig));
     } catch {
       console.error("load-run: SOLANA_BURNER_KEY could not be read as a Solana key, or the Solana client is not installed; nothing is paid");
       return 2;
@@ -500,7 +605,7 @@ export async function main(env = process.env) {
 
   const startedAt = new Date().toISOString();
   const out = await runLoad({
-    tools, toolsByNetwork, networks, count: inputs.count, maxMicros: inputs.maxMicros, perSecond: inputs.perSecond, callOnce, readHealth,
+    tools, toolsByNetwork, networks, count: inputs.count, maxMicros: inputs.maxMicros, perSecond: inputs.perSecond, rampSeconds: inputs.rampSeconds, maxP95Ms: inputs.maxP95Ms, callOnce, readHealth,
     onProgress: (s) => console.log(`progress: ${s.completed} done, by class ${JSON.stringify(s.byClass)}, settled ${s.settled}`),
   });
   const spent = microsToUsd(out.settledMicros);
@@ -512,12 +617,13 @@ export async function main(env = process.env) {
   console.log(`spent: $${figure(spent.toFixed(6), env)} (signed $${figure(microsToUsd(out.signedMicros).toFixed(6), env)})`);
   console.log(`latency: p50 ${out.p50Ms ?? "n/a"} ms, p95 ${out.p95Ms ?? "n/a"} ms`);
   console.log(`stop reason: ${out.stopReason}`);
+  if (out.transportCauses && Object.keys(out.transportCauses).length) console.log(`transport causes: ${JSON.stringify(out.transportCauses)}`);
   const file = String(env.LOAD_SUMMARY_FILE || "").trim();
   if (file) {
     const summary = {
-      startedAt, endedAt: new Date().toISOString(), inputs: { count: inputs.count, perSecond: inputs.perSecond, network: inputs.network },
+      startedAt, endedAt: new Date().toISOString(), inputs: { count: inputs.count, perSecond: inputs.perSecond, rampSeconds: inputs.rampSeconds, maxP95Ms: inputs.maxP95Ms, network: inputs.network },
       toolCount: tools.length, stopReason: out.stopReason, started: out.started, completed: out.completed, settled: out.settled,
-      byClass: out.byClass, byNetwork: out.byNetwork, skippedNoSolanaAccept, byTool: out.byTool, p50Ms: out.p50Ms, p95Ms: out.p95Ms,
+      byClass: out.byClass, transportCauses: out.transportCauses, byNetwork: out.byNetwork, skippedNoSolanaAccept, byTool: out.byTool, p50Ms: out.p50Ms, p95Ms: out.p95Ms,
       spentUsd: spent, signedUsd: microsToUsd(out.signedMicros), maxUsd: inputs.maxUsd,
     };
     writeFileSync(file, JSON.stringify(forPublicFile(summary, env), null, 2) + "\n");

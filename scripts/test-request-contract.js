@@ -275,10 +275,22 @@ for (const kw of ["$ref", "allOf", "oneOf", "not"]) {
   const O = "https://big-seller.example";
   const rows = (pack) => Array.from({ length: 500 }, (_, i) => ({ seller: O, method: "POST", route: `/v1/t${i}`, slug: `t${i}`, name: `Tool ${i}`, description: "Does a thing.", category: "utility", tags: [], price: "$0.01",
     requestContract: pack(i), payToByNetwork: { "eip155:8453": "0x" + "11".repeat(20) }, payToSourceByNetwork: { "eip155:8453": "live" } }));
-  // The longest event-loop turn while `fn`'s promise runs (ms).
+  // The longest event-loop turn while `fn`'s promise runs (ms), each gap read
+  // as the lesser of its wall time and this thread's own time across it
+  // (oursMs, scripts/lib/ours-clock.js: wall less run-queue wait on Linux), so
+  // a host that deschedules the thread mid-turn is not read as the prewarm's
+  // hold (CI read a 20.2 ms gap with the slice at 4 ms). The collector's
+  // share is NOT subtracted: the prewarm's own allocation drives it, and a
+  // 30 ms slice read 12.6 ms with it subtracted, so it would hide a real hold.
   const withLoopWatch = async (fn) => {
-    let longest = 0, last = performance.now(), on = true;
-    const beat = () => { const now = performance.now(); longest = Math.max(longest, now - last); last = now; if (on) setImmediate(beat); };
+    const { oursMs } = await import("./lib/ours-clock.js");
+    let longest = 0, last = performance.now(), lastOurs = oursMs(), on = true;
+    const beat = () => {
+      const now = performance.now(), c = oursMs();
+      longest = Math.max(longest, Math.min(now - last, c - lastOurs));
+      last = now; lastOurs = c;
+      if (on) setImmediate(beat);
+    };
     setImmediate(beat);
     await fn();
     on = false;

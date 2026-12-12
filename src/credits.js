@@ -3565,6 +3565,15 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const rec = await readRec(hashKey(keyString));
     return rec && !rec.disabled && !rec.refundRequest && typeof rec.email === "string" && rec.email ? rec.email : null;
   }
+  /** The email a key id was bought with (the balance page's signed-in email),
+   *  under the same rule as emailOfKey: null for an unknown, disabled or
+   *  frozen key, or one with a refund asked. The form inbox digest
+   *  (src/form-inbox.js) is sent only to this address. */
+  async function emailOfKeyId(keyId) {
+    if (typeof keyId !== "string" || !keyId) return null;
+    const rec = (await keysByKeyId(keyId))[0]?.rec;
+    return rec && rec.keyId === keyId && !rec.disabled && !rec.refundRequest && typeof rec.email === "string" && rec.email ? rec.email : null;
+  }
   /** A presented key -> its id (null for an unknown key): presenting the key is the proof. */
   function keyIdOf(keyString) {
     if (typeof keyString !== "string" || !KEY_RE.test(keyString)) return answer(null);
@@ -3895,6 +3904,14 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const hit = (await keysByKeyId(keyId))[0];
     return hit ? { found: true, disabled: hit.rec.disabled === true, reason: hit.rec.disabled ? hit.rec.disabledReason || null : null } : { found: false, disabled: false, reason: null };
   }
+  // Whether a key id has spent anything (a debit landed on it), read from the
+  // store by its index; false for an unknown id. The blocking-domains record
+  // counts only such keys (src/blocking-domains.js).
+  async function keyHasSpent(keyId) {
+    if (typeof keyId !== "string" || !keyId) return false;
+    const hit = (await keysByKeyId(keyId))[0];
+    return Boolean(hit && (Number(hit.rec?.spentMicro) || 0) > 0);
+  }
   function balanceById(keyId) {
     const pick = (xs) => { const hit = xs.find((x) => x.rec && x.rec.keyId === keyId); return hit ? microToUsd(hit.rec.balanceMicro) : null; };
     return usePg ? allKeys().then(pick) : pick(allKeys());
@@ -3956,5 +3973,5 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     return { due, reduced, removed };
   }
 
-  return { pruneRetention, migrateBuyerDigests: () => (usePg ? readyP().then(migrateBuyerDigestsPg) : migrateBuyerDigestsFile()), endRun, authorizeGrant, grantSpentToday, grantAccount, sessionOwner, emailOfKey, refundsOwedWord, createCheckout, createTopupCheckout, claim, authorize, settle, release, charge, balance, balanceRecords, balanceRecordsShared, remitDormant, repayDebt, fundCampaign, returnCampaignFunds, campaignDisputeShare, windDownPlan, windDownRefund, windDownSettle, status, setDisabled, disableByPaymentIntent, enableByPaymentIntent, gate, keyIdOf, balanceById, keyDisabledById, billingByKeyId, chargesBetween, refusalsToRefund, markRefusalRefunded, taxIdUpdated, requestRefund, refundRequestsOwed, settleRefund, noteBadKey, balancesForEmail, historyFor, spendView, requestRefundFor, issueNewKey, setLowNotice, fraudWarning, approveFraudRefund, fraudReviews, disputeClosed, disputeLostByPaymentIntent, disputesToReview, resolveDispute, revokeByKey, revokeFor, setLimits, notePaymentFailed, sourceTag, badKeyHeld, badKeyRetryAfter, failedLookup, _internals: { boughtInDayCents, refuseAndRefund, refuseSession, purchasesIn, failNextRefusalWrites: (n) => { refusalWriteFailures = Math.max(0, Number(n) || 0); }, heldLocally: (id) => heldRefusals.has(String(id)) }, badKeyStats: () => ({ ...badKeyStats, clientsTracked: badKeys.size }), _dir: dir, ready: () => readyP(), sweepAbandonedHolds, sweepReveals, backend: usePg ? "pg" : "file" };
+  return { pruneRetention, migrateBuyerDigests: () => (usePg ? readyP().then(migrateBuyerDigestsPg) : migrateBuyerDigestsFile()), endRun, authorizeGrant, grantSpentToday, grantAccount, sessionOwner, emailOfKey, emailOfKeyId, refundsOwedWord, createCheckout, createTopupCheckout, claim, authorize, settle, release, charge, balance, balanceRecords, balanceRecordsShared, remitDormant, repayDebt, fundCampaign, returnCampaignFunds, campaignDisputeShare, windDownPlan, windDownRefund, windDownSettle, status, setDisabled, disableByPaymentIntent, enableByPaymentIntent, gate, keyIdOf, balanceById, keyHasSpent, keyDisabledById, billingByKeyId, chargesBetween, refusalsToRefund, markRefusalRefunded, taxIdUpdated, requestRefund, refundRequestsOwed, settleRefund, noteBadKey, balancesForEmail, historyFor, spendView, requestRefundFor, issueNewKey, setLowNotice, fraudWarning, approveFraudRefund, fraudReviews, disputeClosed, disputeLostByPaymentIntent, disputesToReview, resolveDispute, revokeByKey, revokeFor, setLimits, notePaymentFailed, sourceTag, badKeyHeld, badKeyRetryAfter, failedLookup, _internals: { boughtInDayCents, refuseAndRefund, refuseSession, purchasesIn, failNextRefusalWrites: (n) => { refusalWriteFailures = Math.max(0, Number(n) || 0); }, heldLocally: (id) => heldRefusals.has(String(id)) }, badKeyStats: () => ({ ...badKeyStats, clientsTracked: badKeys.size }), _dir: dir, ready: () => readyP(), sweepAbandonedHolds, sweepReveals, backend: usePg ? "pg" : "file" };
 }

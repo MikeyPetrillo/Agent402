@@ -20,8 +20,8 @@ const { verifyHeartbeatToken } = await import("../src/pow.js");
 const {
   parseLoadInputs, selectLoadTools, loadExclusion, healthVerdict, statusWords, markInternal, heartbeatToken,
   runLoad, statusClass, exitCodeOf, HARD_MAX_USD, LOAD_DEFAULTS,
-  BASE, SOLANA, NETWORK_CHOICES, publishedPayTos, samePayTo, guardPayTo, buildPayClient, makeCallOnce,
-  acceptsOfHeader, offersNetwork, solanaLoadSet,
+  BASE, SOLANA, NETWORK_CHOICES, publishedPayTos, samePayTo, guardPayTo, buildPayClient, makeCallOnce, transportCause, solanaRpcConfig,
+  acceptsOfHeader, offersNetwork, solanaLoadSet, startOffsetMs, DEFAULT_RAMP_SECONDS, RAMP_START_FRACTION,
 } = await import("./load-run.js");
 const { x402Client } = await import("@x402/core/client");
 const { wrapFetchWithPayment } = await import("@x402/fetch");
@@ -34,12 +34,19 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
 {
   const d = parseLoadInputs({});
   ok(d.count === 10_000 && d.maxUsd === 25 && d.perSecond === 2 && d.maxMicros === 25_000_000, "defaults: 10000 calls, $25 cap, 2 a second");
-  ok(LOAD_DEFAULTS.maxUsd === 25 && HARD_MAX_USD === 30, "the hard cap is 30");
+  ok(LOAD_DEFAULTS.maxUsd === 25 && HARD_MAX_USD === 40, "the hard cap is 40");
   ok(!parseLoadInputs({ LOAD_MAX_USD: "30" }).error, "control: max_usd 30 is accepted");
-  ok(/hard cap/.test(parseLoadInputs({ LOAD_MAX_USD: "30.01" }).error || ""), "max_usd above 30 is refused");
+  ok(/hard cap/.test(parseLoadInputs({ LOAD_MAX_USD: "40.01" }).error || ""), "max_usd above 40 is refused");
   ok(parseLoadInputs({ LOAD_MAX_USD: "abc" }).error && parseLoadInputs({ LOAD_MAX_USD: "0" }).error && parseLoadInputs({ LOAD_MAX_USD: "-1" }).error, "a max_usd that is not a positive number is refused");
-  ok(parseLoadInputs({ LOAD_COUNT: "0" }).error && parseLoadInputs({ LOAD_COUNT: "10001" }).error && parseLoadInputs({ LOAD_COUNT: "1.5" }).error, "a count outside 1..10000 or not whole is refused");
-  ok(parseLoadInputs({ LOAD_PER_SECOND: "6" }).error && parseLoadInputs({ LOAD_PER_SECOND: "0" }).error && !parseLoadInputs({ LOAD_PER_SECOND: "5" }).error, "per_second is held above 0 and at most 5");
+  ok(parseLoadInputs({ LOAD_COUNT: "0" }).error && parseLoadInputs({ LOAD_COUNT: "30001", LOAD_PER_SECOND: "20" }).error && parseLoadInputs({ LOAD_COUNT: "1.5" }).error, "a count outside 1..30000 or not whole is refused");
+  ok(/fit 100 minutes/.test(parseLoadInputs({ LOAD_COUNT: "12002", LOAD_PER_SECOND: "2", LOAD_RAMP_SECONDS: "0" }).error || "") && !parseLoadInputs({ LOAD_COUNT: "12001", LOAD_PER_SECOND: "2", LOAD_RAMP_SECONDS: "0" }).error && !parseLoadInputs({ LOAD_COUNT: "24000", LOAD_PER_SECOND: "20" }).error, "a run planned past 100 minutes is refused; a 20-minute step at 20 a second is not");
+  // The ramp: default 60 s, 0 to 600 whole seconds, and its slower start counts toward the 100 minutes.
+  ok(d.rampSeconds === 60 && DEFAULT_RAMP_SECONDS === 60 && parseLoadInputs({ LOAD_RAMP_SECONDS: "0" }).rampSeconds === 0 && parseLoadInputs({ LOAD_RAMP_SECONDS: "600" }).rampSeconds === 600, "ramp_seconds defaults to 60 and takes 0 (no ramp) to 600");
+  ok(["-1", "601", "1.5", "abc"].every((v) => /ramp_seconds must be a whole number from 0 to 600/.test(parseLoadInputs({ LOAD_RAMP_SECONDS: v }).error || "")), "a ramp_seconds outside 0..600 or not whole is refused");
+  ok(/with the ramp\) must fit 100 minutes/.test(parseLoadInputs({ LOAD_COUNT: "12001", LOAD_PER_SECOND: "2" }).error || "") && !parseLoadInputs({ LOAD_COUNT: "11955", LOAD_PER_SECOND: "2" }).error, "the ramp's slower start counts toward the 100 minutes (12001 at 2/s fits only without it)");
+  ok(parseLoadInputs({ LOAD_PER_SECOND: "21" }).error && parseLoadInputs({ LOAD_PER_SECOND: "0" }).error && !parseLoadInputs({ LOAD_PER_SECOND: "20" }).error, "per_second is held above 0 and at most 20");
+  ok(/base only/.test(parseLoadInputs({ LOAD_PER_SECOND: "6", LOAD_NETWORK: "solana" }).error || "") && /base only/.test(parseLoadInputs({ LOAD_PER_SECOND: "6", LOAD_NETWORK: "both" }).error || "") && !parseLoadInputs({ LOAD_PER_SECOND: "5", LOAD_NETWORK: "solana" }).error, "above 5 a second is Base only");
+  ok(parseLoadInputs({}).maxP95Ms === 3000 && parseLoadInputs({ LOAD_MAX_P95_MS: "499" }).error && parseLoadInputs({ LOAD_MAX_P95_MS: "1.5" }).error && parseLoadInputs({ LOAD_MAX_P95_MS: "2000" }).maxP95Ms === 2000, "max_p95_ms defaults to 3000 and is held to 500..60000");
   // The network input.
   ok(d.network === "base" && JSON.stringify(d.networks) === JSON.stringify([BASE]) && parseLoadInputs({ LOAD_NETWORK: "" }).network === "base", "control: no network input pays on Base only");
   ok(JSON.stringify(parseLoadInputs({ LOAD_NETWORK: "solana" }).networks) === JSON.stringify([SOLANA]) && JSON.stringify(parseLoadInputs({ LOAD_NETWORK: " Both " }).networks) === JSON.stringify([BASE, SOLANA]), "network solana pays on Solana only, both on Base then Solana");
@@ -125,7 +132,19 @@ const paid = (status = 200) => async (tool, cap) => ({ status, settled: status =
   let reads = 0;
   const turns = async () => (++reads >= 3 ? "gateway-status: toolFailures.status reads failing" : null);
   const sick = await runLoad({ tools, count: 1000, maxMicros: 1_000_000, perSecond: 2, callOnce: paid(), readHealth: turns, ...fast });
-  ok(sick.stopReason === "gateway-status: toolFailures.status reads failing" && sick.started === 400 && reads === 3 && exitCodeOf(sick.stopReason) === 1, `health is read before the start and every 200 calls, and a bad read stops the run (started ${sick.started}, reads ${reads})`);
+  ok(sick.stopReason === "gateway-status: toolFailures.status reads failing" && sick.started === 400 && reads === 4 && exitCodeOf(sick.stopReason) === 1, `health is read before the start and every 200 calls, and a bad read that stays bad on its re-read stops the run (started ${sick.started}, reads ${reads})`);
+  {
+    let k = 0;
+    const slowing = async () => ({ status: 200, settled: true, signedMicros: 1000, latencyMs: ++k > 300 ? 4000 : 800 });
+    const slow = await runLoad({ tools, count: 2000, maxMicros: 1_000_000_000, perSecond: 20, concurrency: 1, maxP95Ms: 3000, callOnce: slowing, readHealth: async () => null, ...fast });
+    ok(/^p95 latency 4000 ms over 3000 ms/.test(slow.stopReason) && slow.completed > 300 && slow.completed <= 320 && exitCodeOf(slow.stopReason) === 1, `a rolling p95 over max_p95_ms stops the run near where calls slowed (${slow.stopReason}, completed ${slow.completed})`);
+    const steady = await runLoad({ tools, count: 2000, maxMicros: 1_000_000_000, perSecond: 20, concurrency: 1, maxP95Ms: 3000, callOnce: async () => ({ status: 200, settled: true, signedMicros: 1000, latencyMs: 2900 }), readHealth: async () => null, ...fast });
+    ok(steady.stopReason === "completed" && steady.completed === 2000, "control: a p95 under max_p95_ms runs to its count");
+  }
+  let reads2 = 0;
+  const blip = async () => (++reads2 === 3 ? "gateway-status: xSearchAuthors.status reads unknown" : null);
+  const once = await runLoad({ tools, count: 600, maxMicros: 1_000_000_000, perSecond: 2, callOnce: paid(), readHealth: blip, ...fast });
+  ok(once.stopReason === "completed" && once.started === 600 && reads2 === 4, `one unhealthy read that reads healthy again does not stop the run (${once.stopReason}, reads ${reads2})`);
   const before = await runLoad({ tools, count: 10, maxMicros: 1_000_000, perSecond: 2, callOnce: paid(), readHealth: async () => "health: not ok", ...fast });
   ok(before.started === 0 && /^health before start/.test(before.stopReason), "an unhealthy read before the start makes no call");
   const empty = await runLoad({ tools: [], count: 10, maxMicros: 1_000_000, perSecond: 2, callOnce: paid(), readHealth: async () => null, ...fast });
@@ -137,6 +156,72 @@ const paid = (status = 200) => async (tool, cap) => ({ status, settled: status =
   const starts = [];
   await runLoad({ tools, count: 5, maxMicros: 1_000_000, perSecond: 2, callOnce: async (t, c) => { starts.push(clock); return { status: 200, settled: true, signedMicros: c, latencyMs: 1 }; }, readHealth: async () => null, now: () => clock, sleep: async (ms) => { clock += ms; } });
   ok(JSON.stringify(starts) === JSON.stringify([0, 500, 1000, 1500, 2000]), `calls start at most per_second a second (${starts.join(",")})`);
+  // The ramp: the rate starts at a quarter of per_second and rises in a line to it.
+  ok(RAMP_START_FRACTION === 0.25 && startOffsetMs(0, { perSecond: 4, rampSeconds: 60 }) === 0 && startOffsetMs(1, { perSecond: 4, rampSeconds: 60 }) > 900 && startOffsetMs(1, { perSecond: 4, rampSeconds: 60 }) < 1000, `the first gap is about 1 / (a quarter of per_second) (${startOffsetMs(1, { perSecond: 4, rampSeconds: 60 })} ms)`);
+  const inRamp = 60 * (1 + 4) / 2; // 150 calls by the end of a 60 s ramp from 1/s to 4/s
+  ok(Math.abs(startOffsetMs(inRamp, { perSecond: 4, rampSeconds: 60 }) - 60_000) < 1e-6 && Math.abs(startOffsetMs(inRamp + 4, { perSecond: 4, rampSeconds: 60 }) - 61_000) < 1e-6, "the ramp reaches per_second at its end and holds it after");
+  const gaps = [];
+  for (let i = 1; i < inRamp; i++) gaps.push(startOffsetMs(i, { perSecond: 4, rampSeconds: 60 }) - startOffsetMs(i - 1, { perSecond: 4, rampSeconds: 60 }));
+  ok(gaps.every((g, k) => k === 0 || g <= gaps[k - 1] + 1e-9) && gaps[gaps.length - 1] > 250 && gaps[gaps.length - 1] < 260, `gaps shrink through the ramp toward 1 / per_second (last ${gaps[gaps.length - 1].toFixed(1)} ms)`);
+  ok(startOffsetMs(7, { perSecond: 2, rampSeconds: 0 }) === 3500, "control: no ramp is i / per_second");
+  clock = 0;
+  const rampStarts = [];
+  await runLoad({ tools, count: 160, maxMicros: 1_000_000_000, perSecond: 4, rampSeconds: 60, concurrency: 64, callOnce: async (t, c) => { rampStarts.push(clock); return { status: 200, settled: true, signedMicros: c, latencyMs: 1 }; }, readHealth: async () => null, now: () => clock, sleep: async (ms) => { clock += ms; } });
+  const firstTen = rampStarts.filter((t) => t < 10_000).length, lastTen = rampStarts.filter((t) => t >= 50_000 && t < 60_000).length;
+  ok(rampStarts.length === 160 && firstTen >= 10 && firstTen <= 16 && lastTen >= 36 && lastTen <= 40, `runLoad follows the ramp: ${firstTen} starts in the first 10 s, ${lastTen} in the last 10 s of it`);
+  {
+    const c = transportCause(Object.assign(new TypeError("fetch failed"), { cause: new Error("429 Too Many Requests from https://rpc.example/abc?key=SECRET for 0x" + "ab".repeat(20) + " and 4Nd1mZQ6bEZ4CY2vXk6xRuGnWQWjVt6YDcX9Mc5H8sTp") }));
+    ok(c.startsWith("TypeError: fetch failed <- Error: 429 Too Many Requests") && !/rpc\.example|SECRET|abab|4Nd1m/.test(c) && c.length <= 200, `a transport cause keeps the error and its status and drops URLs, keys and addresses (${c})`);
+    const bare = ["connect ECONNREFUSED solana-mainnet.rpc-host.example/v2/AbCdEf0123456789xyzQWERTY", "getaddrinfo ENOTFOUND mainnet.rpc-host.example:8899/?api-key=k3y-v4lue-SECRET", "429 from rpc-host.example/k/Zz9_SECRETxSECRETxSECRETx", "request to wss://ws.rpc-host.example/SECRET failed", "bad key=SECRETVALUE sent"];
+    const leaked = bare.map((m) => transportCause(Object.assign(new TypeError("fetch failed"), { cause: new Error(m) }))).filter((c) => /rpc-host|SECRET|k3y|AbCdEf/.test(c));
+    ok(leaked.length === 0, `a bare host and path, a key parameter and a long token are dropped (${JSON.stringify(leaked)})`);
+    // The class: a key after any credential label, in any address written
+    // with no scheme (an IP and port with a path, a user and password before a
+    // host), at any length, in the message or its cause, never reaches the log.
+    {
+      const keys = ["k3Yq9PzR2mVb7XcW1t", "Zq81xw", "a-b_c.d~e9", "S3cr3tS3cr3tS3cr3tS3cr3tS3cr3t"];
+      const shapes = [
+        (k) => `request to 203.0.113.9:8545/${k} failed, reason: connect ECONNREFUSED`,
+        (k) => `request to 203.0.113.9/${k} failed`,
+        (k) => `request to [2001:db8::1]:8545/${k} failed`,
+        (k) => `connect ECONNREFUSED localhost:8545/${k}`,
+        (k) => `getaddrinfo ENOTFOUND u:${k}@rpc.example-rpc.io`,
+        (k) => `getaddrinfo ENOTFOUND ${k}@rpc.example-rpc.io`,
+        (k) => `fetch rpc.example-rpc.io?apikey=${k} failed`,
+        (k) => `Invalid API key: ${k}`,
+        (k) => `invalid api-key=${k}`,
+        (k) => `Authorization: Bearer ${k}`,
+        (k) => `authorization:${k}`,
+        (k) => `Bearer ${k} rejected`,
+        (k) => `x-api-key: ${k}`,
+        (k) => `token: ${k}`,
+        (k) => `secret=${k}`,
+        (k) => `password: ${k}`,
+        (k) => `Credentials: ${k}`,
+      ];
+      const leaks = [];
+      for (const k of keys) for (const shape of shapes) for (const wrap of [(m) => new Error(m), (m) => Object.assign(new TypeError("fetch failed"), { cause: new Error(m) })]) {
+        const out = transportCause(wrap(shape(k)));
+        if (out.includes(k)) leaks.push(out);
+      }
+      ok(leaks.length === 0, `no credential shape reaches the cause (${keys.length * shapes.length * 2} cases; ${JSON.stringify(leaks.slice(0, 3))})`);
+      const ctl = ["connect ECONNREFUSED 127.0.0.1:8899", "other side closed (UND_ERR_SOCKET) after 3 tries", "Status: 429 Too Many Requests", "unexpected token in JSON at position 5", "socket hang up", "The operation was aborted due to timeout"];
+      const changed = ctl.filter((m) => !transportCause(new Error(m)).endsWith(m));
+      ok(changed.length === 0, `controls: plain causes read whole (${JSON.stringify(changed)})`);
+    }
+    const kept = transportCause(Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:8899"), { name: "Error" }) }));
+    const kept2 = transportCause(new Error("other side closed (UND_ERR_SOCKET) after 3 tries"));
+    ok(kept.includes("ECONNREFUSED") && kept2.includes("other side closed (UND_ERR_SOCKET) after 3 tries"), `controls: an error code and plain words stay readable (${kept} | ${kept2})`);
+    const t0 = performance.now();
+    transportCause(new Error("a".repeat(1_000_000) + ".b".repeat(100_000)));
+    ok(performance.now() - t0 < 500, "a huge message is read in bounded time");
+    ok(solanaRpcConfig("https://rpc.example/k")?.rpcUrl === "https://rpc.example/k" && solanaRpcConfig("") === undefined && solanaRpcConfig("http://rpc.example") === undefined && solanaRpcConfig("not a url") === undefined, "the Solana scheme reads SOLANA_RPC_URL only when it is an https address");
+    const thrower = makeCallOnce({ x402Client: class { register() { return this; } }, wrapFetchWithPayment: () => async () => { throw new TypeError("fetch failed"); }, fetchImpl: fetch, examples: {}, target: "http://127.0.0.1:1", registerByNetwork: { [BASE]: () => {} }, payToByNetwork: { [BASE]: "0x" + "1".repeat(40) } });
+    const r = await thrower({ slug: "x", route: "/api/x", method: "GET", priceMicros: 1000 }, 1000, BASE);
+    ok(r.status === null && typeof r.cause === "string" && r.cause.length > 0, `a call that throws carries its cause (${r.cause})`);
+    const tally = await runLoad({ tools, count: 3, maxMicros: 1_000_000, perSecond: 2, concurrency: 1, callOnce: async () => ({ status: null, settled: false, signedMicros: 0, latencyMs: null, cause: "TypeError: fetch failed" }), readHealth: async () => null, ...fast });
+    ok(tally.transportCauses["TypeError: fetch failed"] === 3, "transport causes are counted in the summary");
+  }
   ok(statusClass(null) === "transport" && statusClass(402) === "402" && statusClass(429) === "429" && statusClass(503) === "5xx" && statusClass(200) === "2xx", "status classes");
 }
 
@@ -304,14 +389,17 @@ async function stubRun(env, opts = {}) {
   ok(!/\$\d/.test(capped.out) && /\$\[withheld\]/.test(capped.out), "under PUBLIC_LOG=1 the log withholds every dollar figure");
   ok(/by class: \{"2xx":\d+\}/.test(capped.out) && /settled: \d+ of \d+/.test(capped.out) && /latency: p50 \d+ ms, p95 \d+ ms/.test(capped.out), "the log carries counts per class, the settled count and p50/p95 latency");
   ok(capped.summary && capped.summary.stopReason === "money cap" && capped.summary.settled === capped.signed.length && !("spentUsd" in capped.summary) && !("signedUsd" in capped.summary), "the summary file is written, without its money figures under PUBLIC_LOG=1");
+  ok(/5\/s \(ramp 60 s from 1\.25\/s\)/.test(capped.out) && capped.summary?.inputs?.rampSeconds === 60, "the first line and the summary name the ramp");
   const byHand = await stubRun({ LOAD_COUNT: "4", LOAD_MAX_USD: "1", LOAD_PER_SECOND: "5" });
+  const badRamp = await stubRun({ LOAD_COUNT: "4", LOAD_MAX_USD: "1", LOAD_RAMP_SECONDS: "601" });
+  ok(badRamp.code === 2 && badRamp.signed.length === 0 && badRamp.requests.length === 0, "a ramp_seconds over 600 is refused before any request");
   ok(byHand.code === 0 && /stop reason: completed/.test(byHand.out) && byHand.signed.length === 4 && byHand.summary?.spentUsd === byHand.total / 1e6, `control: by hand a run under its cap makes every call and reports its spend (exit ${byHand.code})`);
   const sick = await stubRun({ LOAD_COUNT: "4", LOAD_MAX_USD: "1" }, { gateway: { status: "ok", toolFailures: { status: "failing" } } });
   ok(sick.code === 1 && sick.signed.length === 0 && /stop reason: health before start: gateway-status: toolFailures.status reads failing/.test(sick.out), "an unhealthy production makes no paid call");
   const noSecret = await stubRun({ LOAD_COUNT: "4", POW_SECRET: "" });
   ok(noSecret.code === 2 && noSecret.signed.length === 0, "without POW_SECRET nothing is paid");
-  const tooMuch = await stubRun({ LOAD_MAX_USD: "31" });
-  ok(tooMuch.code === 2 && tooMuch.signed.length === 0 && tooMuch.requests.length === 0, "max_usd above 30 is refused before any request");
+  const tooMuch = await stubRun({ LOAD_MAX_USD: "41" });
+  ok(tooMuch.code === 2 && tooMuch.signed.length === 0 && tooMuch.requests.length === 0, "max_usd above 40 is refused before any request");
   // Base mode: every signature is on Base to the published Base address, though hash also offers Solana.
   ok(capped.signed.every(([, , n, to]) => n === BASE && to === BASE_PAYTO) && /network base: calls \d+, settled \d+, refused 0, failed 0/.test(capped.out) && !/network solana/.test(capped.out), "control: base mode pays only on Base and logs Base counts only");
   const noManifest = await stubRun({ LOAD_COUNT: "4", LOAD_MAX_USD: "1" }, { manifest: null });
@@ -359,19 +447,22 @@ async function stubRun(env, opts = {}) {
   ok(Object.keys(on).length === 1 && on.workflow_dispatch, "dispatch only: no schedule and no push");
   const inputs = on.workflow_dispatch.inputs;
   ok(inputs.count.default === "10000" && inputs.max_usd.default === "25" && inputs.per_second.default === "2", "inputs default to 10000 calls, a $25 cap and 2 a second");
+  ok(inputs.ramp_seconds?.default === String(DEFAULT_RAMP_SECONDS) && /0 to 600/.test(inputs.ramp_seconds.description || ""), "a ramp_seconds input, default 60, described with its bounds");
   ok(wf.concurrency?.group === "load-run" && wf.concurrency["cancel-in-progress"] === false, "a concurrency group of its own");
   const job = wf.jobs.load;
   ok(job["timeout-minutes"] === 120 && job.env.PUBLIC_LOG === "1", "a 120-minute timeout, and PUBLIC_LOG=1");
   const first = job.steps[0];
   ok(/refs\/heads\/main/.test(first.run) && /exit 1/.test(first.run) && first.env.REF === "${{ github.ref }}", "the first step refuses a run off main");
   const run = job.steps.find((s) => /scripts\/load-run\.js/.test(s.run || ""));
-  ok(run.env.BURNER_KEY === "${{ inputs.network != 'solana' && secrets.BURNER_KEY || '' }}" && run.env.SOLANA_BURNER_KEY === "${{ (inputs.network == 'solana' || inputs.network == 'both') && secrets.SOLANA_BURNER_KEY || '' }}" && run.env.POW_SECRET === "${{ secrets.POW_SECRET }}" && !Object.values(run.env).some((v) => /secrets\.(?!BURNER_KEY\b|SOLANA_BURNER_KEY\b|POW_SECRET\b)/.test(String(v))), "the run holds BURNER_KEY only for a Base share, SOLANA_BURNER_KEY only for a Solana share, POW_SECRET, and no other secret");
+  ok(run.env.SOLANA_RPC_URL === "${{ (inputs.network == 'solana' || inputs.network == 'both') && secrets.SOLANA_RPC_URL || '' }}" && /add-mask::\$SOLANA_RPC_URL/.test(run.run), "the Solana RPC address is held only for a Solana share, and masked");
+  ok(run.env.BURNER_KEY === "${{ inputs.network != 'solana' && secrets.BURNER_KEY || '' }}" && run.env.SOLANA_BURNER_KEY === "${{ (inputs.network == 'solana' || inputs.network == 'both') && secrets.SOLANA_BURNER_KEY || '' }}" && run.env.POW_SECRET === "${{ secrets.POW_SECRET }}" && !Object.values(run.env).some((v) => /secrets\.(?!BURNER_KEY\b|SOLANA_BURNER_KEY\b|SOLANA_RPC_URL\b|POW_SECRET\b)/.test(String(v))), "the run holds BURNER_KEY only for a Base share, SOLANA_BURNER_KEY only for a Solana share, POW_SECRET, the Solana RPC address, and no other secret");
   ok(/add-mask::\$BURNER_KEY"/.test(run.run) && /add-mask::\$SOLANA_BURNER_KEY"/.test(run.run), "both keys are masked in the log");
   const net = inputs.network;
   ok(net && net.type === "choice" && net.default === "base" && JSON.stringify(net.options) === JSON.stringify(["base", "solana", "both"]) && run.env.LOAD_NETWORK === "${{ inputs.network }}", "the network input: base, solana or both, default base, passed through env");
   const install = job.steps.find((s) => /npm ci/.test(s.run || ""));
   ok(install.env?.NETWORK === "${{ inputs.network }}" && /"\$NETWORK" = "solana" \] \|\| \[ "\$NETWORK" = "both"/.test(install.run) && /@x402\/svm@2\.32\.0 "@solana\/kit@\$SOLKIT"/.test(install.run) && !/\$\{\{\s*inputs\./.test(install.run), "a Solana share installs the SVM client pinned as the paid canary pins it");
   ok(!/\$\{\{\s*inputs\./.test(run.run), "inputs reach the script through env, never the shell text");
+  ok(run.env.LOAD_RAMP_SECONDS === "${{ inputs.ramp_seconds }}", "ramp_seconds reaches the script as LOAD_RAMP_SECONDS, validated there like the other inputs");
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

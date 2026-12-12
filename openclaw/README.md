@@ -41,7 +41,7 @@ or `--credits-key -` on stdin).
 does not link its CLI, hence `npx`.) `setup` stores a credits key under
 `~/.openclaw/agent402/credits.key` (0600) and prints the `openclaw.json` block;
 add `--write` to merge it in. The primary model it writes is the cheapest
-metered model that can hold OpenClaw's own prompt: OpenClaw sends roughly 70k
+metered model that can hold OpenClaw's own prompt: OpenClaw sends tens of thousands of
 characters of system prompt and tool schemas before your first word, and the
 routed `auto` tier caps input at 16k, so `auto` stays listed for short one-off
 prompts but is never made primary (OpenClaw would refuse every turn as a

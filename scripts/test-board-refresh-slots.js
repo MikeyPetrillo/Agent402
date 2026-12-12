@@ -53,6 +53,14 @@ ok(cad.cadenceWords(cad.LEADERBOARD_DEFAULT_REFRESH_MS) === "every 12 hours" && 
   ok(S.nextSlotAt([8, 20], DAY0) === DAY0 + 8 * H && S.nextSlotAt([8, 20], DAY0 + 8 * H) === DAY0 + 20 * H && S.nextSlotAt([8, 20], DAY0 + 21 * H) === DAY0 + 32 * H, "the next slot is strictly after now, across midnight");
   ok(S.lastSlotAt([8, 20], DAY0 + 8 * H) === DAY0 + 8 * H && S.lastSlotAt([8, 20], DAY0 + 7 * H) === DAY0 - 4 * H && S.lastSlotAt([8, 20], DAY0 + 23 * H) === DAY0 + 20 * H, "the last slot is at or before now, across midnight");
 }
+// The test seam: BOARD_SLOT_HOURS_TEST moves a board's hours outside production only.
+{
+  const v = "base=14,2;solana=15,3;mpp=16,4";
+  ok(S.boardSlotHours("base", { BOARD_SLOT_HOURS_TEST: v, NODE_ENV: "test" }).join() === "14,2" && S.boardSlotHours("mpp", { BOARD_SLOT_HOURS_TEST: v }).join() === "16,4", "BOARD_SLOT_HOURS_TEST names a board's hours outside production");
+  ok(S.boardSlotHours("base", { BOARD_SLOT_HOURS_TEST: v, NODE_ENV: "production" }) === cad.BOARD_SLOT_HOURS_UTC.base, "BOARD_SLOT_HOURS_TEST is never read in production");
+  ok(S.boardSlotHours("base", {}) === cad.BOARD_SLOT_HOURS_UTC.base && S.boardSlotHours("solana", { BOARD_SLOT_HOURS_TEST: "base=1,2" }) === cad.BOARD_SLOT_HOURS_UTC.solana, "control: unset, or naming another board, keeps the shipped hours");
+  ok(["base=24", "base=", "base=8,", "base=a,b", "base=-1"].every((x) => S.boardSlotHours("base", { BOARD_SLOT_HOURS_TEST: x }) === cad.BOARD_SLOT_HOURS_UTC.base), "a malformed entry keeps the shipped hours");
+}
 // Each board module takes its cadence from the one constant and starts through the schedule.
 {
   const sol = await import("../src/solana-leaderboard.js");

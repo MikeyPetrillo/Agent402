@@ -68,9 +68,31 @@ export function isConnectionError(e) {
   if (CONN_CODES.has(code) || /^08/.test(code)) return true;
   return CONN_MSG.test(String(e.message || e));
 }
-function noteFailure(e) {
+// A connection-class failure's class: the error code (a driver or Postgres
+// code), else a short label for the message shape. Never the message itself,
+// so no host, user or connection string can reach a status view.
+const CONN_MSG_CLASSES = [
+  [/timeout exceeded when trying to connect/i, "connect-timeout"],
+  [/Query read timeout/i, "read-timeout"],
+  [/Connection terminated|terminating connection/i, "terminated"],
+  [/Connection ended/i, "ended"],
+  [/not queryable/i, "not-queryable"],
+  [/encountered a connection error/i, "connection-error"],
+];
+/** A failure's class for the operator view: a code, a message-shape label, "statement" or "other". Never the message. */
+export function stateDbErrorClass(e) {
+  if (!e) return "other";
+  const code = String(e.code || "");
+  if (CONN_CODES.has(code) || /^08/.test(code)) return code;
+  const msg = String(e.message || e);
+  for (const [re, label] of CONN_MSG_CLASSES) if (re.test(msg)) return label;
+  if (/^[0-9A-Z]{5}$/.test(code)) return "statement";
+  return "other";
+}
+let lastConnFault = null; // { class, at, source }: the cause of the last connection-class failure
+function noteFailure(e, source = "statement") {
   lastError = String(e?.message || e).slice(0, 160);
-  if (isConnectionError(e)) markConnFault();
+  if (isConnectionError(e)) { lastConnFault = { class: stateDbErrorClass(e), at: Date.now(), source }; markConnFault(); }
 }
 // While a connection-class failure stands, one cheap read every
 // STATE_DB_RECOVERY_PROBE_MS (default 2 s) finds the moment the database
@@ -222,8 +244,85 @@ export function stateQueryStats(limit = 15) {
     .map(([statement, e]) => ({ statement, count: e.count, totalMs: Math.round(e.totalMs), maxMs: Math.round(e.maxMs), meanMs: Math.round(e.totalMs / e.count) }));
 }
 
+// ---- pool figures and per-read timing (measurement only) ---------------------
+// Each connection taken from the pool for a statement notes how long it waited
+// and how many waiters the pool held when it asked, in one-minute buckets kept
+// POOL_WINDOW_MINUTES; the operator view of /api/gateway-status reads them
+// (stateDbPoolFigures). A caller that wants to know where its own read spent
+// its time runs it under measureStateDbRead: each statement inside it writes
+// its connection wait, its query time and its phase into the caller's record.
+// Figures only: never a statement's parameters, a row or a connection string.
+const POOL_WINDOW_MINUTES = 5;
+const poolBuckets = []; // { minute, maxConnectMs, maxWaiting, connects }
+let maxWaitingEver = 0;
+function poolBucket(now = Date.now()) {
+  const minute = Math.floor(now / 60_000);
+  let b = poolBuckets[poolBuckets.length - 1];
+  if (!b || b.minute !== minute) {
+    b = { minute, maxConnectMs: 0, maxWaiting: 0, connects: 0 };
+    poolBuckets.push(b);
+    while (poolBuckets.length && poolBuckets[0].minute <= minute - POOL_WINDOW_MINUTES) poolBuckets.shift();
+  }
+  return b;
+}
+const readTiming = new AsyncLocalStorage();
+/** Run `fn` with a timing record its statements fill: { phase, statements, connectMs, queryMs, waitingAtConnect, errorClass }. The record is live: a caller that stops waiting reads the phase the read was in. */
+export function measureStateDbRead(fn) {
+  const timing = { phase: "pending", statements: 0, connectMs: 0, queryMs: 0, waitingAtConnect: 0, errorClass: null };
+  let promise;
+  try { promise = readTiming.run(timing, fn); } catch (e) { promise = Promise.reject(e); }
+  return { promise: Promise.resolve(promise), timing };
+}
+/** p.connect() with its wait noted in the pool window and the caller's timing record. */
+async function timedConnect(p) {
+  const t = readTiming.getStore();
+  const t0 = performance.now();
+  if (t) { t.phase = "connect"; t.statements++; }
+  const pending = p.connect();
+  // pg-pool queues the request synchronously when no client is free.
+  const waiting = Number(p.waitingCount) || 0;
+  if (waiting > maxWaitingEver) maxWaitingEver = waiting;
+  const b = poolBucket();
+  if (waiting > b.maxWaiting) b.maxWaiting = waiting;
+  if (t && waiting > t.waitingAtConnect) t.waitingAtConnect = waiting;
+  try {
+    const client = await pending;
+    const ms = performance.now() - t0;
+    const nb = poolBucket();
+    nb.connects++;
+    if (ms > nb.maxConnectMs) nb.maxConnectMs = ms;
+    if (t) { t.connectMs += ms; t.phase = "query"; }
+    return client;
+  } catch (e) {
+    if (t) { t.connectMs += performance.now() - t0; t.phase = "connect-failed"; t.errorClass = stateDbErrorClass(e); }
+    throw e;
+  }
+}
+/** The pool's figures and the last connection fault's class, for the operator view only. */
+export function stateDbPoolFigures({ now = Date.now() } = {}) {
+  const p = pool;
+  const minute = Math.floor(now / 60_000);
+  const recent = poolBuckets.filter((b) => b.minute > minute - POOL_WINDOW_MINUTES);
+  return {
+    max: p ? p.options?.max ?? null : null,
+    totalCount: p ? p.totalCount : 0,
+    idleCount: p ? p.idleCount : 0,
+    waitingCount: p ? p.waitingCount : 0,
+    windowMinutes: POOL_WINDOW_MINUTES,
+    maxWaitingInWindow: recent.reduce((a, b) => Math.max(a, b.maxWaiting), 0),
+    maxWaitingSinceBoot: maxWaitingEver,
+    longestConnectWaitMs: Math.round(recent.reduce((a, b) => Math.max(a, b.maxConnectMs), 0)),
+    connectsInWindow: recent.reduce((a, b) => a + b.connects, 0),
+    connFault: Boolean(connFault),
+    lastConnFault: lastConnFault ? { ...lastConnFault } : null,
+  };
+}
+/** Tests only: clear the pool window and the last fault's cause. */
+export function __resetPoolFigures() { poolBuckets.length = 0; maxWaitingEver = 0; lastConnFault = null; }
+
 async function pooledQuery(p, text, values, ms = stateDbTimeouts().queryMs) {
-  const client = await p.connect();
+  const client = await timedConnect(p);
+  const timing = readTiming.getStore();
   let released = false;
   const release = (err) => {
     if (released) return;
@@ -236,12 +335,17 @@ async function pooledQuery(p, text, values, ms = stateDbTimeouts().queryMs) {
   client.on("error", onError);
   try {
     const t0 = Date.now();
-    const r = await withReadTimeout(() => client.query(text, values), ms, (e) => release(e));
+    const q0 = performance.now();
+    let r;
+    try { r = await withReadTimeout(() => client.query(text, values), ms, (e) => release(e)); }
+    finally { if (timing) timing.queryMs += performance.now() - q0; }
     noteQuery(text, Date.now() - t0);
     if (failWith) throw failWith;
     release();
+    if (timing) timing.phase = "answered";
     return r;
   } catch (e) {
+    if (timing) { timing.phase = "query-failed"; timing.errorClass = stateDbErrorClass(e); }
     release(e instanceof Error ? e : new Error(String(e)));
     throw e;
   }
@@ -406,7 +510,11 @@ export async function stateDb() {
   const p = getPool();
   if (!p) return null;
   if (!ready) {
-    ready = setupSchema(p).then(() => p).catch((e) => { ready = null; noteFailure(e); markConnFault(); throw e; });
+    ready = setupSchema(p).then(() => p).catch((e) => {
+      ready = null; noteFailure(e, "setup");
+      if (!isConnectionError(e)) lastConnFault = { class: stateDbErrorClass(e), at: Date.now(), source: "setup" };
+      markConnFault(); throw e;
+    });
   }
   return ready;
 }

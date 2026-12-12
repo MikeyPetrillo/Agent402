@@ -34,7 +34,7 @@ import { x402Client } from "@x402/core/client";
 import { UptoEvmScheme as UptoClient } from "@x402/evm/upto/client";
 import { declareEip2612GasSponsoringExtension, declareErc20ApprovalGasSponsoringExtension } from "@x402/extensions";
 import {
-  gasSponsoringWanted, uptoNetworksWanted, uptoListedByName, gasSponsoringKeys, gasSponsoringDeclarations, isMeteredGatewayRoute,
+  gasSponsoringWanted, uptoNetworksWanted, uptoListedByName, gasSponsoringKeys, gasSponsoringDeclarations, isMeteredGatewayRoute, declaresUptoGasSponsoring,
 } from "../src/upto-gas-sponsoring.js";
 import { usdcKindsFromSupported, ARC_PROFILE } from "../src/circle-supported.js";
 import { CircleFacilitatorClient, CIRCLE_FACILITATOR_BASE, preflightUptoPayment, pendingNonceOf, CIRCLE_EVM_FALLBACK_PROFILES } from "../src/circle-facilitator.js";
@@ -111,7 +111,17 @@ const buyer = privateKeyToAccount(`0x${"4b".repeat(32)}`);
     && JSON.stringify(d[ERC].info) === JSON.stringify(declareErc20ApprovalGasSponsoringExtension()[ERC].info), "the declared info is the SDK helper's, word for word");
   ok(!("schema" in d[EIP]) && JSON.stringify(d).length < 400, `the declaration carries no JSON schema, so the challenge stays small (${JSON.stringify(d).length} bytes for both keys)`);
   ok(isMeteredGatewayRoute({ slug: "v1-chat-metered", quote: () => 1 }) && isMeteredGatewayRoute({ slug: "v1-chat", tierQuote: () => 1 })
-    && !isMeteredGatewayRoute({ slug: "tts", quote: () => 1 }) && !isMeteredGatewayRoute({ slug: "v1-models" }), "only per-request priced /v1 routes carry the declaration");
+    && !isMeteredGatewayRoute({ slug: "tts", quote: () => 1 }) && !isMeteredGatewayRoute({ slug: "v1-models" }), "only per-request priced /v1 routes are metered gateway routes");
+  ok(declaresUptoGasSponsoring({ slug: "v1-chat-metered", quote: () => 1 }) && declaresUptoGasSponsoring({ slug: "room-types-batch", quote: () => 1, paymentRefusal: () => null })
+    && !declaresUptoGasSponsoring({ slug: "tts", quote: () => 1 }) && !declaresUptoGasSponsoring({ slug: "decide-execute", quote: () => 1, uptoQuote: () => 1, chargesActualSpend: true })
+    && !declaresUptoGasSponsoring({ slug: "v1-models" }), "the declaration rides the metered /v1 routes and the routes that take only upto for some bodies, and no route that takes exact for every body");
+  {
+    // The catalog's own upto-only routes carry the field the rule reads.
+    const { readFileSync } = await import("node:fs");
+    for (const f of ["src/tools/room-types-multi.js", "src/tools/policy-finder-kit.js"]) {
+      ok(/paymentRefusal: \(req, body\) => multiPagePaymentRefusal\(/.test(readFileSync(new URL(`../${f}`, import.meta.url), "utf8")), `${f} takes only upto for its bodies (paymentRefusal), so its 402 declares gas sponsorship`);
+    }
+  }
 }
 
 // --- 2. Circle's /supported read: upto on Arc only when asked ----------------

@@ -36,6 +36,7 @@ import { getFreePort } from "./lib/free-port.js";
 import { REPO_ROOT, inlinedModules } from "./lib/server-source.js";
 import { RETIRED_TOOLS, RETIRED_PACKS } from "../src/retired-tools.js";
 import { waitUntil } from "./lib/wait-until.js";
+import { ownStoreEnv } from "./lib/own-stores.js";
 
 export const SNAPSHOT_URL = new URL("./published-slugs.json", import.meta.url);
 
@@ -87,6 +88,8 @@ export async function envGatedTools() {
     import("../src/tools/contractor-report-kit.js").then((m) => m.CONTRACTOR_TOOLS),
     // Listed only while the market data key is set (src/coin-alert-switch.js).
     import("../src/tools/coin-alert-kit.js").then((m) => m.COIN_ALERT_TOOLS),
+    // Listed only with FORM_INBOX=on and credits on sale (src/form-inbox-switch.js).
+    import("../src/tools/form-inbox-kit.js").then((m) => m.FORM_INBOX_TOOLS_ALL),
     // Listed only with KALSHI_TOOLS=on (src/kalshi-switch.js).
     import("../src/tools/prediction-market-kit.js").then((m) => m.PREDICTION_MARKET_TOOLS),
     // Listed only when FLIGHT_SELLERS_JSON names sellers; built here with a
@@ -134,7 +137,8 @@ export async function liveSegments() {
   const port = await getFreePort();
   const proc = spawn(process.execPath, ["src/server.js"], {
     cwd: new URL("..", import.meta.url),
-    env: { ...process.env, FREE_MODE: "true", PORT: String(port), X402_INDEX_CRAWL: "off", X402_SYNC_ON_START: "false", MPP_INDEX_CRAWL: "off", MONITOR_SCHEDULER: "off", FREE_ALERTS: "off", FOLLOWUPS: "off" },
+    // Stores of its own: a server in another checkout or suite never shares its SQLite files.
+    env: { ...process.env, ...ownStoreEnv("published-slugs"), FREE_MODE: "true", PORT: String(port), X402_INDEX_CRAWL: "off", X402_SYNC_ON_START: "false", MPP_INDEX_CRAWL: "off", MONITOR_SCHEDULER: "off", FREE_ALERTS: "off", FOLLOWUPS: "off" },
     stdio: ["ignore", "ignore", "inherit"],
   });
   try {
@@ -176,12 +180,24 @@ async function main() {
     };
     writeFileSync(SNAPSHOT_URL, JSON.stringify(out, null, 2) + "\n");
     console.log(`published-slugs: wrote ${out.tools.length} tools and ${out.packs.length} packs`);
+    // The day each one was first published (/api/catalog-changes) follows the
+    // snapshot's history: regenerated here so the two never drift apart.
+    try { const { writeTable } = await import("./gen-catalog-added.js"); console.log(`published-slugs: ${writeTable()}`); } catch (e) { console.error(`published-slugs: run node scripts/gen-catalog-added.js --write (${e.message})`); }
   }
   const { unaccounted, missingFromSnapshot } = accountFor({ snapshot: loadSnapshot(), live, gated });
   if (missingFromSnapshot.length) console.error(`published-slugs: live or retired but missing from the snapshot (run --write): ${missingFromSnapshot.join(", ")}`);
   if (unaccounted.length) console.error(`published-slugs: published, not live, and not in src/retired-tools.js (add each with its retirement date): ${unaccounted.join(", ")}`);
-  if (missingFromSnapshot.length || unaccounted.length) process.exit(1);
-  console.log("published-slugs: every published route is live, key-gated, or retired");
+  // The dated table follows the snapshot's history: a snapshot edited by hand
+  // (or merged from a branch that never regenerated it) leaves it stale, and
+  // the check says so here rather than only in the catalog-changes suite.
+  let tableDrift = [];
+  try {
+    const { isShallow, readTable, buildTable, diffTables } = await import("./gen-catalog-added.js");
+    if (!isShallow()) tableDrift = diffTables(readTable(), buildTable());
+  } catch (e) { tableDrift = [`could not read the history (${e.message})`]; }
+  if (tableDrift.length) console.error(`published-slugs: src/generated/catalog-added.json is stale (run --write, or node scripts/gen-catalog-added.js --write): ${tableDrift.join("; ")}`);
+  if (missingFromSnapshot.length || unaccounted.length || tableDrift.length) process.exit(1);
+  console.log("published-slugs: every published route is live, key-gated, or retired, and the dated table matches history");
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {

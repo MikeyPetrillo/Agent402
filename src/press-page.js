@@ -21,7 +21,7 @@ const row = (h, inner) => `
   </div>
 </section>`;
 const para = (html) => `<p class="ml-measure" style="font-size:var(--fs-lg);line-height:1.65;color:var(--muted);margin:0 0 14px;">${html}</p>`;
-const links = (pairs) => `<div class="pr-links" style="display:flex;gap:18px;flex-wrap:wrap;">${pairs.map(([href, label]) => `<a href="${esc(href)}" style="${LINK}">${esc(label)} →</a>`).join("")}</div>`;
+const links = (pairs) => `<div class="pr-links ml-taprow" style="display:flex;gap:18px;flex-wrap:wrap;">${pairs.map(([href, label]) => `<a href="${esc(href)}" style="${LINK}">${esc(label)} →</a>`).join("")}</div>`;
 
 export function pressPage(baseUrl, { mpp = mppOffered() } = {}) {
   const canonical = `${baseUrl}/press`;
@@ -41,7 +41,7 @@ export function pressPage(baseUrl, { mpp = mppOffered() } = {}) {
     ["/card.png", "Social card, PNG, 1200 by 630"],
     ["/card-1280.png", "Social card, PNG, 1280 by 640"],
   ];
-  const table = (rows, code) => `<table class="pr-table" style="border-collapse:collapse;margin:0 0 14px;"><tbody>${rows.map(([k, v]) => `<tr><th scope="row">${code ? `<a href="${esc(k)}" style="color:var(--ink);">${esc(k)}</a>` : esc(k)}</th><td>${esc(v)}</td></tr>`).join("")}</tbody></table>`;
+  const table = (rows, code) => `<table class="pr-table" style="border-collapse:collapse;margin:0 0 14px;"><tbody>${rows.map(([k, v]) => `<tr><th scope="row">${code ? `<a href="${esc(k)}" class="ml-cell-link" style="color:var(--ink);">${esc(k)}</a>` : esc(k)}</th><td>${esc(v)}</td></tr>`).join("")}</tbody></table>`;
   const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Press", "/press"]]);
   const body = `
 <header style="border-bottom:1px solid var(--hairline);">

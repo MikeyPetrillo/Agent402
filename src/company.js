@@ -102,7 +102,8 @@ ${officialRow}
 <div id="contact"></div>
 ${contactRow}
 <section style="max-width:1180px;margin:0 auto;padding:40px 30px 48px;">
-  <div class="co-form" style="max-width:640px;background:var(--card);border:1px solid var(--hairline);padding:28px 28px 24px;border-radius:var(--radius);">
+  <div class="co-2col" style="display:grid;grid-template-columns:220px 1fr;gap:30px;">
+  <div class="co-form" style="grid-column:2;max-width:820px;background:var(--card);border:1px solid var(--hairline);padding:28px 28px 24px;border-radius:var(--radius);">
     <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);margin:0 0 6px;">Send a message.</h2>
     <p style="color:var(--muted);font-size:var(--fs-md);margin:0 0 20px;">Opens in your email app, pre-filled and ready to send.</p>
     <form id="contactForm" action="mailto:${esc(COMPANY_MAILBOXES.operator)}" method="POST" enctype="text/plain">
@@ -112,9 +113,10 @@ ${contactRow}
       <button type="submit" class="btn btn-secondary co-submit">Send message &rarr;</button>
     </form>
   </div>
+  </div>
 </section>
 ${ledgerFooterCompact()}`;
-  const extraCss = `@media (max-width:900px){.co-2col{grid-template-columns:minmax(0,1fr)!important}}@media (max-width:600px){.co-links{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 28px!important}.co-links>:last-child:nth-child(odd){grid-column:1/-1}}
+  const extraCss = `@media (max-width:900px){.co-2col{grid-template-columns:minmax(0,1fr)!important}.co-form{grid-column:auto!important}}@media (max-width:600px){.co-links{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 28px!important}.co-links>:last-child:nth-child(odd){grid-column:1/-1}}
 .co-field{display:block;margin-bottom:16px}
 .co-field label{display:block;font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--ink);margin-bottom:6px;font-weight:700}
 .co-field input,.co-field textarea{width:100%;padding:11px 14px;background:var(--paper);border:1px solid var(--control);color:var(--ink);font-family:var(--font-body);font-size:var(--fs-md);outline:none}

@@ -49,6 +49,7 @@ import { notChargedHere } from "../not-charged.js";
 import { partialFields } from "../partial-answer.js";
 const SOURCE = "coingecko";
 import { upstreamFetch, bodyUnderDeadline, underBudgetAll, PAYMENT_WINDOW_BUDGET_MS, budgetSpent, currentBudget } from "../upstream-deadline.js";
+import { ceilingPassed } from "../run-ceiling.js";
 // DEADLINES (src/upstream-deadline.js): each read under its own cap and the
 // handler budget, the one retry included; a read that outlives it is a 503
 // naming the upstream and the step, never a 504.
@@ -78,12 +79,36 @@ export function clearCryptoMarketsCache() { cache.clear(); historyMisses.clear()
 export const ECB_CHECK = "ecb-reference";
 // The citation the answer carries (the ECB asks to be named as the source).
 export const ECB_REFERENCE_SOURCE = "European Central Bank reference rates (via Frankfurter)";
-export const ECB_READ_MS = 2_500;
+// The read's own cap, per attempt: the reference host's answer has taken
+// about 2.2 s on a slow day, which a 2.5 s cap with no second attempt turned
+// into `check: "unavailable"` while the host was answering. Each attempt
+// gets 4 s, and an attempt that timed out, could not connect or met a 5xx is
+// tried once more (ECB_READ_ATTEMPTS) while the handler's budget still holds
+// an optional read (budgetSpent). Both attempts go through upstreamFetch, so
+// a run's ceiling (src/run-ceiling.js, through the handler budget) still
+// ends them. A 4xx or an unusable body is not retried.
+export const ECB_READ_MS = 4_000;
+export const ECB_READ_ATTEMPTS = 2;
 export const ECB_TABLE_TTL_MS = 30 * 60_000;
 export const ECB_BACKOFF_MS = 30_000;
 let ecbTable = null; // { at, date, rates: { EUR: 0.85, ... } } per 1 USD
 let ecbDownUntil = 0;
 let ecbInFlight = null;
+/** One read of the reference table: { res, ctx }; throws with `retry` set when another attempt may answer. */
+async function ecbAttempt() {
+  const ctx = { label: "Reference rates", step: "reference rates", timeoutMs: ECB_READ_MS, tag: "[crypto-markets]" };
+  let res;
+  try {
+    res = await upstreamFetch(ratesUrl({ base: "USD" }), { headers: { "User-Agent": userAgent(), Accept: "application/json" } }, ctx);
+  } catch (e) {
+    // A daily ceiling or a spent budget is the answer; a timeout or a transport failure may not be.
+    throw Object.assign(e instanceof Error ? e : new Error(String(e)), { retry: !e?.hardCap && !e?.ceilingCut && !e?.budgetSpent });
+  }
+  if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { retry: res.status >= 500 });
+  const shaped = latestShape(JSON.parse(await bodyUnderDeadline(res.text(), ctx)), "USD");
+  if (!shaped || !Object.keys(shaped.rates).length) throw new Error("no rates");
+  return shaped;
+}
 /** The USD-based reference table, or null. Never throws. */
 async function readEcbTable() {
   const now = Date.now();
@@ -91,11 +116,12 @@ async function readEcbTable() {
   if (now < ecbDownUntil) return null;
   ecbInFlight ||= (async () => {
     try {
-      const ctx = { label: "Reference rates", step: "reference rates", timeoutMs: ECB_READ_MS, tag: "[crypto-markets]" };
-      const res = await upstreamFetch(ratesUrl({ base: "USD" }), { headers: { "User-Agent": userAgent(), Accept: "application/json" } }, ctx);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const shaped = latestShape(JSON.parse(await bodyUnderDeadline(res.text(), ctx)), "USD");
-      if (!shaped || !Object.keys(shaped.rates).length) throw new Error("no rates");
+      let shaped = null;
+      for (let n = 1; ; n++) {
+        try { shaped = await ecbAttempt(); break; } catch (e) {
+          if (!e?.retry || n >= ECB_READ_ATTEMPTS || budgetSpent() || ceilingPassed()) throw e;
+        }
+      }
       ecbTable = { at: Date.now(), date: shaped.date, rates: shaped.rates };
       return ecbTable;
     } catch {

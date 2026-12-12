@@ -225,7 +225,7 @@ export async function runRoomTypesMulti(input, req, { runOne, perPageUsd }) {
   if (!read) {
     const clientOnly = pages.every((p) => ["robots_disallowed", "not_found", "http_error", "dns"].includes(p.pageStatus));
     throw bad(`No listed room page could be read (${Object.entries(byStatus).map(([k, v]) => `${v} ${k}`).join(", ")}), so there is nothing to return.${notChargedHere()}`, clientOnly ? 422 : 502,
-      { pageStatuses: pages.map((p) => ({ url: p.url, pageStatus: p.pageStatus })) });
+      { pageStatuses: pages.map((p) => ({ url: p.url, pageStatus: p.pageStatus, ...(p.blockedReason ? { blockedReason: p.blockedReason } : {}) })) });
   }
   const sharedMarked = markSharedAcrossPages(pages);
   for (const p of pages) delete p.photos;

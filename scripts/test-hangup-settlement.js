@@ -57,6 +57,7 @@ import express from "express";
 import { randomBytes } from "node:crypto";
 import { bootServer } from "./lib/boot-server.js";
 import { ownStoreEnv } from "./lib/own-stores.js";
+import { FORM_INBOX_SLUG, FORM_INBOX_SLUGS, formInboxEnabled } from "../src/form-inbox-switch.js";
 // Part 1 drives the IN-PROCESS budget: its calls are synchronous and inject
 // their own clocks, and it resets the module between cases. A REDIS_URL in
 // the caller's environment would put the module in shared mode at import,
@@ -827,8 +828,17 @@ try {
     const slugs = new Set(((await (await fetch(`${B}/api/pricing`)).json()).endpoints || []).map((e) => e.slug));
     // decide-execute is served only while the decision service is configured
     // (DECIDE_SERVICE_URL): absent here exactly when its sibling decide is.
-    const switched = (sl) => sl === "decide-execute" && !slugs.has("decide");
+    // A form inbox is listed only while FORM_INBOX is on with its key and
+    // credits are on sale (src/form-inbox-switch.js); off, its route answers
+    // the free 503 not-offered, read below, so the slug is switched, not lost.
+    const formInboxOff = !slugs.has(FORM_INBOX_SLUG) && !formInboxEnabled(process.env);
+    const switched = (sl) => (sl === "decide-execute" && !slugs.has("decide")) || (FORM_INBOX_SLUGS.has(sl) && formInboxOff);
     const missing = LASTING_EFFECT_SLUG_LIST.filter((sl) => !slugs.has(sl) && !switched(sl));
+    if (formInboxOff) {
+      const r = await fetch(`${B}/api/${FORM_INBOX_SLUG}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+      const j = await r.json().catch(() => ({}));
+      ok(r.status === 503 && j.error === "not-offered", `a switched-off lasting-effect slug answers the free 503 not-offered (${FORM_INBOX_SLUG}: ${r.status} ${j.error})`);
+    }
     ok(slugs.size > 100 && missing.length === 0, `every lasting-effect slug is a live catalog route (missing: ${JSON.stringify(missing)})`);
     const tiers = [...slugs].filter((sl) => sl.startsWith("route-execute"));
     ok(tiers.length >= 4 && tiers.every(hasLastingEffect), `every route-execute tier is on the list (${JSON.stringify(tiers)})`);

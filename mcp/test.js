@@ -74,6 +74,8 @@ await import("./test-first-run.js");
 await import("./test-init.js");
 // 0-help) `npx agent402-mcp --help`: usage, exit 0, no service call (./test-help.js).
 await import("./test-help.js");
+// 0-lazy) no payment library on the start-up path (./test-lazy-imports.js).
+await import("./test-lazy-imports.js");
 // 0-race) parallel paid calls against the spend caps (./test-spend-race.js).
 await import("./test-spend-race.js");
 // 0-pay) pay.fetch pays outside x402 sellers under their own caps (./test-pay-any.js).
@@ -81,6 +83,10 @@ await import("./test-pay-any.js");
 // 0-upto) the x402 upto scheme: signed for the ceiling, caps held against it,
 // booked at the ceiling (the own host: its signed receipt); an unsignable scheme said in words (./test-upto.js).
 await import("./test-upto.js");
+// The sponsored Permit2 approval: one EIP-2612 permit of Permit2 with no limit, only when the allowance is short (./test-upto-permit.js).
+await import("./test-upto-permit.js");
+// A Solana payment's RPC: AGENT402_SOLANA_RPC_URL, and a rate-limited build tried again before anything is sent (./test-solana-rpc.js).
+await import("./test-solana-rpc.js");
 // 0-session) pay.fetch pays MPP sessions: open, vouchers, close, under the caps (./test-mpp-session.js).
 await import("./test-mpp-session.js");
 // 0-mpp) pay.fetch pays MPP Tempo charges, card charges through Link (opt-in), and links funding when short (./test-pay-mpp.js).

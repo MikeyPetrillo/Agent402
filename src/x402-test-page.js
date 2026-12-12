@@ -114,7 +114,7 @@ export function x402TestPage(baseUrl) {
   <h2 class="xt-h2">3. When it works</h2>
   <p class="xt-p">You get a 200, the tool's answer, and a <code>PAYMENT-RESPONSE</code> receipt naming the settlement transaction, verifiable on the chain you paid on without asking us. At that point your client is integrated with the whole catalog: the same credential pays for 500+ tools, flat model tiers and a metered tier on four wires, embeddings, images, speech and finished reports.</p>
   <p class="xt-p">If a receipt says a payment settled and the call still failed to deliver, that payment is recorded as owed and repaid to the paying wallet after review. Check any payment by its settlement transaction at <code>GET /api/refunds/lookup?tx=&lt;hash&gt;</code>: free, and it answers with the refund status and, once sent, our refund transaction.</p>
-  <div class="xt-links">
+  <div class="xt-links ml-taprow">
     <a href="/api/pricing" class="xt-link">every route and price →</a>
     <a href="/.well-known/x402" class="xt-link">the service manifest →</a>
     <a href="/guides/x402-and-mpp" class="xt-link">how the paywall settles →</a>
