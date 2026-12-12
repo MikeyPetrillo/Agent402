@@ -147,8 +147,9 @@ const ok = (cond, msg) => {
 //
 // The costliest honest input is linear and near the bound: a small-caps
 // opener over a run of Cyrillic letters gives the screen 19 readings of the
-// text (11 distinct) where plain text gives 7, about 110 ms of CPU at 100k
-// characters on a laptop, under five times the baseline job. CPU time itself
+// text (11 distinct) where plain ASCII gives 2: addressesReader reads it in
+// about 90 ms of thread CPU at 100k characters on a laptop (22 ms at 25k,
+// 204 ms at 200k: linear), under five times the baseline job. CPU time itself
 // moves with the host: beside other suites the same work costs more CPU on a
 // shared core's caches (127 ms against a 110 ms bound from a baseline timed
 // minutes earlier on a quiet host). So a reading over the bound is timed again
