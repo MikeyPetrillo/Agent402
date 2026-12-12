@@ -794,6 +794,7 @@ ${flatTiersLine()}
 - [/guides/charge-ai-crawlers](${baseUrl}/guides/charge-ai-crawlers): pay-per-crawl for site owners with agent402-tollbooth - people browse free, AI crawlers pay per request in USDC or with proof-of-work
 - [/guides/usdc-model-gateway](${baseUrl}/guides/usdc-model-gateway): the model gateway on the OpenAI-compatible wire format, paid per call in USDC from a wallet; model-backed
 - [/guides/x402-vs-mpp](${baseUrl}/guides/x402-vs-mpp): x402 vs MPP - use both; one 402 carries both offers and the client pays whichever it speaks
+- [/guides/proof-of-work-free-tier](${baseUrl}/guides/proof-of-work-free-tier): the proof-of-work free tier - pure-CPU tools free with no signup, key or wallet, paid with a small sha256 puzzle per request
 ${mppSessionsConfigured() ? `- [/guides/${MPP_SESSIONS_GUIDE_SLUG}](${baseUrl}/guides/${MPP_SESSIONS_GUIDE_SLUG}): MPP sessions on Tempo - one deposit in a payment channel, a signed voucher per call, open, top up and close, the limits and when a call is counted\n` : ""}- [/sec-filings-and-crypto-stats-for-claude](${baseUrl}/sec-filings-and-crypto-stats-for-claude): SEC filings, company financials and computed crypto statistics in Claude through one connector, each call priced in the 402; information only, not investment advice
 
 ## Connect via MCP
