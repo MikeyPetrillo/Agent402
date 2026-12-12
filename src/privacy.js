@@ -719,14 +719,15 @@ an email address or other information, write to the address below and we will de
 <h2 id="abuse">Abuse &amp; legal requests</h2>
 <p>Wallet addresses associated with <a href="/terms">terms</a> violations may be blocked and retained
 on a blocklist for as long as needed to enforce the block. We disclose information and preserve
-records in response to valid legal process, and report content where the law requires it. When a model
+records in response to valid legal process, and report content where the law requires it. We act on abuse
+reports, including reports from the model providers we use. When a model
 provider refuses an image or video request in a category about minors, or someone reports such content to
 us, we keep a private record for a person to review: the route, the paying wallet or key, the network
 address the request came from, the time, the settlement transaction if any, and the request's text and any
 link it named (no image or other media is kept). The record is kept for one year, or one year from a report
 we make, and the wallet on a reported record is blocked. Requests
 and abuse reports: <a href="mailto:help@agent402.tools">help@agent402.tools</a>. Report child sexual exploitation to
-<a href="mailto:safety@agent402.tools">safety@agent402.tools</a>.</p>
+<a href="mailto:safety@agent402.tools">safety@agent402.tools</a>. A report is most useful with the time of the request, the paying wallet or transaction, and the route it used. Never send a wallet key, a password, or a copy of an image or file showing child sexual exploitation: describe it and tell us where you saw it.</p>
 
 <h2 id="contact">Operator &amp; contact</h2>
 <p>Agent402.Tools is operated by <strong><a href="https://havok.holdings" rel="noopener">${LEGAL_ENTITY_NAME}</a></strong> (formerly ${FORMER_LEGAL_NAME}). Contact: <a href="mailto:help@agent402.tools">help@agent402.tools</a>,

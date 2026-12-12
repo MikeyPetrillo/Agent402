@@ -250,7 +250,7 @@ repeated violations may be blocked permanently. We cooperate with law enforcemen
 information and preserve records in response to valid legal process, and report content where the law
 requires it. To report abuse, infringement, or illegal content involving this service, email
 <a href="mailto:help@agent402.tools">help@agent402.tools</a> - reports are reviewed promptly. Report child sexual exploitation to
-<a href="mailto:safety@agent402.tools">safety@agent402.tools</a>.</p>
+<a href="mailto:safety@agent402.tools">safety@agent402.tools</a>. A report is most useful with the time of the request, the paying wallet or transaction, and the route it used. Never send a wallet key, a password, or a copy of an image or file showing child sexual exploitation: describe it and tell us where you saw it.</p>
 
 <h2 id="published-index">The published index</h2>
 <p>We publish an index of services that advertise machine payments over x402 or MPP. It is built by

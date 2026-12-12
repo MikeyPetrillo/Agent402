@@ -105,6 +105,32 @@ const pruned = await C.pruneChildSafetyEvents({ now: t + C.CHILD_SAFETY_PRESERVE
 const left = (await C.childSafetyOperatorView(t)).rows.map((r) => r.id);
 ok(pruned === 2 && left.length === 1 && left[0] === r3.id, `past the year the decided rows are pruned and a new row never is (${pruned}, ${left.join()})`);
 
+// A legal hold keeps a decided row past its preserve date; a release lets
+// the next prune remove it. Every mark, hold and release is in the history.
+{
+  const h1 = await C.recordChildSafetyEvent({ kind: "abuse-report", note: "hold case", clientIp: "198.51.100.7" }, { now: t });
+  const h2 = await C.recordChildSafetyEvent({ kind: "abuse-report", note: "control case", clientIp: "198.51.100.8" }, { now: t });
+  for (const r of [h1, h2]) await C.markChildSafetyEvent(r.id, { status: "not-reportable", reason: "no apparent violation", reviewer: "reviewer-a" }, { now: t });
+  let bad = 0;
+  for (const body of [{}, { until: new Date(t + 1000).toISOString() }, { reason: "preservation request", until: new Date(t - 1000).toISOString() }, { reason: "x", until: "not a time" }, { reason: "x", until: new Date(t + C.CHILD_SAFETY_HOLD_MAX_MS + 86_400_000).toISOString() }, { reason: "x", release: true }]) {
+    try { await C.holdChildSafetyEvent(h1.id, body, { now: t }); } catch (e) { if (e.statusCode === 400) bad++; }
+  }
+  ok(bad === 6, `a hold needs a reason and a future time inside ten years; a release needs a hold (${bad}/6 refused)`);
+  const until = new Date(t + 3 * C.CHILD_SAFETY_PRESERVE_MS).toISOString();
+  const held = await C.holdChildSafetyEvent(h1.id, { until, reason: "preservation request PR-1", reviewer: "reviewer-b" }, { now: t });
+  ok(held.legalHold?.until === until && held.status === "not-reportable", "the hold is kept on the row and the status is unchanged");
+  ok((await C.childSafetyOperatorView(t)).legalHolds === 1, "the operator view counts rows under a hold");
+  const past = t + C.CHILD_SAFETY_PRESERVE_MS + 1000;
+  await C.pruneChildSafetyEvents({ now: past });
+  const ids = (await C.childSafetyOperatorView(past)).rows.map((r) => r.id);
+  ok(ids.includes(h1.id) && !ids.includes(h2.id), "past the year the held row stays and the unheld control is pruned");
+  const rel = await C.holdChildSafetyEvent(h1.id, { release: true, reason: "request withdrawn", reviewer: "reviewer-b" }, { now: past });
+  ok(rel.legalHold === null, "a release clears the hold");
+  await C.pruneChildSafetyEvents({ now: past + 1000 });
+  ok(!(await C.childSafetyOperatorView(past)).rows.some((r) => r.id === h1.id), "after the release the next prune removes it");
+  ok(JSON.stringify(rel.history.map((e) => [e.action, e.reviewer])) === JSON.stringify([["not-reportable", "reviewer-a"], ["hold", "reviewer-b"], ["hold-released", "reviewer-b"]]), `the history names each decision and who made it (${JSON.stringify(rel.history.map((e) => e.action))})`);
+}
+
 // A boot blocks every reported wallet again.
 {
   const r4 = await C.recordChildSafetyEvent({ kind: "operator", payer: OTHER }, { now: t });
@@ -162,7 +188,7 @@ if (prevList === undefined) delete process.env.WALLET_BLOCKLIST; else process.en
   ok(mw.blockedWallet === OTHER && mw.enforcement?.kind === "wallet-blocked" && mw.frozenCreditsKey === null, "a wallet payer is still blocked as a wallet, with no key frozen");
   // The mark route answers what was enforced.
   const money = readFileSync(new URL("../src/server/operator-money.js", import.meta.url), "utf8");
-  ok(money.includes("{ status, reportId, reason }, { credits: _credits })") && /frozenCreditsKey: row\.frozenCreditsKey \|\| null, enforcement: row\.enforcement/.test(money) && /childSafetyOperatorView\(Date\.now\(\), \{ credits: _credits \}\)/.test(money), "the mark route and the operator view are handed the credits module and answer the enforcement");
+  ok(money.includes("{ status, reportId, reason, reviewer }, { credits: _credits })") && /frozenCreditsKey: row\.frozenCreditsKey \|\| null, enforcement: row\.enforcement/.test(money) && /childSafetyOperatorView\(Date\.now\(\), \{ credits: _credits \}\)/.test(money), "the mark route and the operator view are handed the credits module and answer the enforcement");
 }
 
 // The wiring: the dispatcher records before it answers; the operator routes
@@ -170,7 +196,7 @@ if (prevList === undefined) delete process.env.WALLET_BLOCKLIST; else process.en
 {
   const server = serverSource();
   ok(/if \(refusalNamesMinors\(err\)\) \{\s*try \{\s*void recordChildSafetyEvent\(\{ kind: "provider-refusal-minors"/.test(server), "the kit dispatcher records a refusal that names minors (driven end to end in scripts/test-child-safety-async.js)");
-  for (const r of ['app.get("/__operator/child-safety-events.json"', 'app.post("/__operator/child-safety-events"', 'app.post("/__operator/child-safety-events/mark"']) ok(server.includes(r), `${r.slice(4)} is registered on the app`);
+  for (const r of ['app.get("/__operator/child-safety-events.json"', 'app.post("/__operator/child-safety-events"', 'app.post("/__operator/child-safety-events/mark"', 'app.post("/__operator/child-safety-events/hold"']) ok(server.includes(r), `${r.slice(4)} is registered on the app`);
   ok(/\.\.\.\(full \|\| probeRead \? \{ childSafetyReport: \{ status:/.test(server), "the word is on /api/gateway-status, for the operator and probe tokens only");
   const kits = ["tools/image-gen-kit.js", "tools/llm-images-fast-kit.js"].map((f) => readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8")).join("\n");
   ok((kits.match(/withProviderRefusal\(/g) || []).length >= 4, "every content-filter refusal the image and video kits throw keeps the provider's text");

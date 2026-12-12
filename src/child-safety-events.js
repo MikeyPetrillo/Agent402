@@ -53,7 +53,14 @@
 //
 // RETENTION. A row is kept until its preserveUntil: one year from the event,
 // moved to one year from the report when reported. A daily prune removes rows
-// past it; a new row is never pruned.
+// past it; a new row is never pruned. A legal hold (POST
+// /__operator/child-safety-events/hold: until, reason) keeps a row past its
+// preserveUntil until the hold ends or is released (release, reason); the
+// prune never removes a row under a hold that has not ended.
+//
+// HISTORY. Every mark, hold and release appends { at, action, reviewer,
+// detail } to the row's history (the last CHILD_SAFETY_HISTORY_MAX), so a row
+// names who decided what and when; reviewer is the name the operator sends.
 //
 // BOUNDS. One row per (kind, route, payer or client) per day: a repeat adds
 // to the row's attempts. At most CHILD_SAFETY_ROWS_PER_DAY new rows a day;
@@ -77,6 +84,8 @@ export const CHILD_SAFETY_PRESERVE_MS = 365 * 24 * 60 * 60 * 1000;
 export const CHILD_SAFETY_DEDUPE_MS = 24 * 60 * 60 * 1000;
 export const CHILD_SAFETY_ROWS_PER_DAY = 500;
 export const CHILD_SAFETY_BLOCK_REFRESH_MS = 30_000;
+export const CHILD_SAFETY_HOLD_MAX_MS = 10 * 365 * 24 * 60 * 60 * 1000;
+export const CHILD_SAFETY_HISTORY_MAX = 50;
 const INPUT_TEXT_MAX = 2000;
 const URL_MAX = 500;
 const TEXT_FIELDS = new Set(["prompt", "negative_prompt", "text", "input", "instructions", "query", "messages"]);
@@ -273,11 +282,12 @@ export async function recordChildSafetyEvent({ kind, route = null, slug = null, 
  * { status: "not-reportable", reason }. Reported blocks the payer wallet and
  * keeps the row a year from the report. Answers the row, or null when absent.
  */
-export async function markChildSafetyEvent(id, { status, reportId = null, reason = null } = {}, { now = Date.now(), credits = null } = {}) {
+export async function markChildSafetyEvent(id, { status, reportId = null, reason = null, reviewer = null } = {}, { now = Date.now(), credits = null } = {}) {
   const row = await getRow(String(id || ""));
   if (!row) return null;
   if (status === "reported") {
     if (!reportId) throw Object.assign(new Error("reportId is required"), { statusCode: 400 });
+    noteHistory(row, now, "reported", reviewer, clip(reportId, 120));
     row.status = "reported"; row.reportId = clip(reportId, 120); row.reportedAt = new Date(now).toISOString();
     row.preserveUntil = new Date(now + CHILD_SAFETY_PRESERVE_MS).toISOString();
     row.blockedWallet = normalizePayerAddress(row.payer);
@@ -295,9 +305,44 @@ export async function markChildSafetyEvent(id, { status, reportId = null, reason
   } else if (status === "not-reportable") {
     if (!reason) throw Object.assign(new Error("reason is required"), { statusCode: 400 });
     row.status = "not-reportable"; row.reason = clip(reason, 500); row.decidedAt = new Date(now).toISOString();
+    noteHistory(row, now, "not-reportable", reviewer, row.reason);
   } else throw Object.assign(new Error("status must be reported or not-reportable"), { statusCode: 400 });
   await putRow(row);
   wordCache.at = 0;
+  return row;
+}
+
+function noteHistory(row, now, action, reviewer, detail) {
+  const h = Array.isArray(row.history) ? row.history : [];
+  h.push({ at: new Date(now).toISOString(), action, reviewer: clip(reviewer, 80), detail: clip(detail, 500) });
+  row.history = h.slice(-CHILD_SAFETY_HISTORY_MAX);
+}
+
+/** True while a row's legal hold has not ended. */
+export const underLegalHold = (row, now = Date.now()) => Boolean(row?.legalHold?.until) && Date.parse(row.legalHold.until) > now;
+
+/**
+ * A legal hold on one row: { until, reason } keeps it past its preserveUntil
+ * until that time (in the future, at most CHILD_SAFETY_HOLD_MAX_MS ahead);
+ * { release: true, reason } ends a hold. Status and enforcement are not
+ * touched. Answers the row, or null when absent.
+ */
+export async function holdChildSafetyEvent(id, { until = null, reason = null, release = false, reviewer = null } = {}, { now = Date.now() } = {}) {
+  const row = await getRow(String(id || ""));
+  if (!row) return null;
+  if (!reason || typeof reason !== "string" || !reason.trim()) throw Object.assign(new Error("reason is required"), { statusCode: 400 });
+  if (release === true) {
+    if (!row.legalHold) throw Object.assign(new Error("the row has no legal hold"), { statusCode: 400 });
+    row.legalHold = null;
+    noteHistory(row, now, "hold-released", reviewer, reason);
+  } else {
+    const t = typeof until === "string" ? Date.parse(until) : NaN;
+    if (!Number.isFinite(t) || t <= now) throw Object.assign(new Error("until must be a future ISO time"), { statusCode: 400 });
+    if (t - now > CHILD_SAFETY_HOLD_MAX_MS) throw Object.assign(new Error("until is more than ten years ahead"), { statusCode: 400 });
+    row.legalHold = { until: new Date(t).toISOString(), reason: clip(reason, 500), at: new Date(now).toISOString() };
+    noteHistory(row, now, "hold", reviewer, `${row.legalHold.until}: ${row.legalHold.reason}`);
+  }
+  await putRow(row);
   return row;
 }
 
@@ -368,13 +413,14 @@ export async function childSafetyOperatorView(now = Date.now(), { credits = null
   // be blocked for them.
   const notBlockable = reported.filter((r) => !normalizePayerAddress(r.payer) && !creditsKeyIdOf(r.payer)).map((r) => ({ id: r.id, reason: r.payer ? "the payer is neither a wallet nor a credits key" : "no payer was proven for this event" }));
   const block = { enforcing: runtimeBlockedWalletCount(), refreshMs: blockRead.refreshMs, lastReadAt: blockRead.at ? new Date(blockRead.at).toISOString() : null, readFailures: blockRead.failures, notEnforced, keysNotFrozen, notBlockable };
-  return { word: wordOf(rows, now), backend: useDb() ? "pg" : "file", counts: { ...counts }, dayCap: CHILD_SAFETY_ROWS_PER_DAY, block, rows };
+  const legalHolds = rows.filter((r) => underLegalHold(r, now)).length;
+  return { word: wordOf(rows, now), backend: useDb() ? "pg" : "file", counts: { ...counts }, dayCap: CHILD_SAFETY_ROWS_PER_DAY, legalHolds, block, rows };
 }
 
 /** Remove rows past their preserveUntil (never a new row). Answers how many. */
 export async function pruneChildSafetyEvents({ now = Date.now(), dry = false } = {}) {
   const rows = await allRows();
-  const gone = rows.filter((r) => r.status !== "new" && Date.parse(r.preserveUntil) < now);
+  const gone = rows.filter((r) => r.status !== "new" && Date.parse(r.preserveUntil) < now && !underLegalHold(r, now));
   if (dry || !gone.length) return gone.length;
   if (useDb()) await stateQuery(`DELETE FROM ${T()} WHERE collection = $1 AND id = ANY($2::text[])`, [CHILD_SAFETY_COLLECTION, gone.map((r) => r.id)]);
   else { for (const r of gone) loadFile().delete(r.id); saveFile(); }

@@ -11,7 +11,7 @@
 // scripts read them inlined back into server.js through
 // scripts/lib/server-source.js.
 import express from "express";
-import { childSafetyOperatorView, markChildSafetyEvent, recordChildSafetyEvent } from "../child-safety-events.js";
+import { childSafetyOperatorView, holdChildSafetyEvent, markChildSafetyEvent, recordChildSafetyEvent } from "../child-safety-events.js";
 import { LOW_VOLUME_USD, evidenceWatchList } from "../evidence-watch.js";
 import { firstCallAllowanceStatus } from "../first-call-allowance.js";
 import { conversionBySource, noPaymentReasonsOf } from "../funnel-sources.js";
@@ -359,11 +359,23 @@ app.post("/__operator/child-safety-events", express.json({ limit: "64kb" }), asy
 });
 app.post("/__operator/child-safety-events/mark", express.json(), async (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
-  const { id, status, reportId = null, reason = null } = req.body || {};
+  const { id, status, reportId = null, reason = null, reviewer = null } = req.body || {};
   try {
-    const row = await markChildSafetyEvent(String(id || ""), { status, reportId, reason }, { credits: _credits });
+    const row = await markChildSafetyEvent(String(id || ""), { status, reportId, reason, reviewer }, { credits: _credits });
     if (!row) return res.status(404).json({ error: "no event with that id" });
     res.set("Cache-Control", "private, no-store").json({ ok: true, id: row.id, status: row.status, blockedWallet: row.blockedWallet || null, frozenCreditsKey: row.frozenCreditsKey || null, enforcement: row.enforcement || null });
+  } catch (e) { res.status(Number(e?.statusCode) || 503).json({ error: redactSecrets(String(e?.message || e)).slice(0, 200) }); }
+});
+// A legal hold on one child-safety row ({ id, until, reason } or
+// { id, release: true, reason }): the daily prune keeps a held row past its
+// preserve date. Status and the wallet block are not touched.
+app.post("/__operator/child-safety-events/hold", express.json(), async (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  const { id, until = null, reason = null, release = false, reviewer = null } = req.body || {};
+  try {
+    const row = await holdChildSafetyEvent(String(id || ""), { until, reason, release, reviewer });
+    if (!row) return res.status(404).json({ error: "no event with that id" });
+    res.set("Cache-Control", "private, no-store").json({ ok: true, id: row.id, legalHold: row.legalHold || null });
   } catch (e) { res.status(Number(e?.statusCode) || 503).json({ error: redactSecrets(String(e?.message || e)).slice(0, 200) }); }
 });
 // EU and UK VAT on consumer sales (src/vat-report.js): card and wallet sales
