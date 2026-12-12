@@ -180,6 +180,24 @@ ok(warm.collections < cold.collections, `...and starts fewer collections (${warm
   ok(IX._listingVerdictStatsForTest().kept === 50, `past its bound the oldest verdict is given up (${IX._listingVerdictStatsForTest().kept} kept of 50)`);
   IX.__setListingVerdictsMaxForTest(was);
 }
+// Eviction cost: a full store keeps one iterator over its keys from the first
+// removal on, so N evictions open it about once, never once each (a fresh
+// iterator per eviction walks every slot the earlier removals left, a cost
+// that grows with the deletions). Counted as Map.prototype.keys calls on a Map
+// of the store's bound, so other maps the screen reads are not counted.
+{
+  const BOUND = 50, N = 2000;
+  const keptWas = IX.__setKeptAnswersMaxForTest(BOUND);
+  const realKeys = Map.prototype.keys;
+  let opened = 0;
+  Map.prototype.keys = function keys() { if (this.size === BOUND) opened++; return realKeys.call(this); };
+  try {
+    for (let i = 0; i < N; i++) IX.classifyEcosystemCategory({ name: `Evict ${i}`, description: "plain" });
+  } finally { Map.prototype.keys = realKeys; }
+  const st = IX._keptAnswersStatsForTest().categories;
+  IX.__setKeptAnswersMaxForTest(keptWas);
+  ok(st.kept === BOUND && opened >= 1 && opened <= 3, `${N - BOUND} evictions open the store's key iterator ${opened} time(s), not once per eviction (${JSON.stringify(st)})`);
+}
 // A full store gives up its OLDEST key: the last 50 kept are answered from the
 // store and the first one stored is screened again. And a store holds memory
 // for what it keeps, not for its bound: 5,000 answers in a store bounded at

@@ -165,7 +165,14 @@ function takeSponsoredTurn(owner, backstopMs) {
  *  returns true when it will call it once the paid call ends; with no `hold`,
  *  or one that returns false, the turn is released at once. A payment that
  *  waited for a turn reads the allowance again, since the call before it may
- *  have left enough. */
+ *  have left enough; when that read fails, it throws the unread-nonce
+ *  sentence and nothing is signed or sent. */
+/** The error an unread Base RPC answer throws: the fixed sentence, never the RPC's own text. */
+function baseRpcReadError(customRpc) {
+  const e = new Error(baseRpcReadMessage(customRpc));
+  e.code = "BASE_RPC_READ_FAILED";
+  return e;
+}
 export function uptoClientOf(UptoEvmScheme, signer, { rpcUrl = DEFAULT_BASE_RPC_URL, customRpc = false, hold = null } = {}) {
   const plain = new UptoEvmScheme(signer);
   let rpcRead = null;
@@ -198,10 +205,13 @@ export function uptoClientOf(UptoEvmScheme, signer, { rpcUrl = DEFAULT_BASE_RPC_
     let handed = false;
     try {
       if (turn.waited) {
+        // The allowance read short before the wait: one that cannot be read
+        // again is answered like an unread nonce (nothing signed or sent),
+        // never with a payment that carries no permit.
         try {
           allowance = BigInt(await read({ address: requirements.asset, abi: ALLOWANCE_ABI, functionName: "allowance", args: [owner, PERMIT2] }));
         } catch {
-          return plain.createPaymentPayload(x402Version, requirements, bare);
+          throw baseRpcReadError(customRpc);
         }
         if (allowance >= BigInt(requirements.amount)) return plain.createPaymentPayload(x402Version, requirements, bare);
       }
@@ -209,9 +219,7 @@ export function uptoClientOf(UptoEvmScheme, signer, { rpcUrl = DEFAULT_BASE_RPC_
       try {
         nonce = BigInt(await read({ address: requirements.asset, abi: NONCES_ABI, functionName: "nonces", args: [owner] }));
       } catch {
-        const e = new Error(baseRpcReadMessage(customRpc));
-        e.code = "BASE_RPC_READ_FAILED";
-        throw e;
+        throw baseRpcReadError(customRpc);
       }
       // The Permit2 authorization for the accept's amount, then the permit,
       // signed here from what was read: Permit2 as its spender, the accept's

@@ -163,6 +163,35 @@ const rpcError = () => new Error(`HTTP request failed.\n\nURL: http://127.0.0.1:
   ok(!baseRpcReadMessage(false).includes("http") && baseRpcReadMessage(false).includes(BASE_RPC_VAR), "the default-RPC sentence names the variable to set");
 }
 
+// --- 7b. A payment that waited for the wallet's sponsored turn and then
+// cannot read the allowance again: the same fixed sentence, nothing signed.
+{
+  let releaseA = null;
+  const a = signerWith(0);
+  await uptoClientOf(UptoEvmScheme, a.signer, { rpcUrl: null, hold: (r) => { releaseA = r; return true; } }).createPaymentPayload(2, requirements, { extensions: declared });
+  ok(typeof releaseA === "function", "the first payment keeps the wallet's sponsored turn");
+  let allowanceReads = 0;
+  const signedB = [];
+  const b = {
+    address: account.address,
+    signTypedData: (msg) => { signedB.push(msg.primaryType); return account.signTypedData(msg); },
+    readContract: async ({ functionName }) => {
+      if (functionName === "allowance") { allowanceReads++; if (allowanceReads > 1) throw rpcError(); return 0n; }
+      if (functionName === "nonces") return 8n;
+      throw new Error(`unexpected read ${functionName}`);
+    },
+  };
+  let err = null;
+  const waiting = uptoClientOf(UptoEvmScheme, b, { rpcUrl: null, customRpc: true }).createPaymentPayload(2, requirements, { extensions: declared }).catch((e) => { err = e; });
+  for (let i = 0; i < 1000 && allowanceReads < 1; i++) await new Promise((r) => setImmediate(r));
+  for (let i = 0; i < 50; i++) await new Promise((r) => setImmediate(r));
+  ok(allowanceReads === 1 && err === null, "the second payment waits for the turn after its first allowance read");
+  releaseA();
+  await waiting;
+  ok(err?.code === "BASE_RPC_READ_FAILED" && err.message === baseRpcReadMessage(true) && !err.message.includes(SECRET), `an allowance unread after the wait throws the fixed sentence (got ${err?.code} ${err?.message})`);
+  ok(allowanceReads === 2 && signedB.length === 0, `and nothing is signed, no payment without a permit (signed ${signedB.join(",")})`);
+}
+
 // --- 8. Allowance short by any amount: a permit for the accept's amount.
 {
   const { p } = await pay(BigInt(requirements.amount) - 1n, declared);
