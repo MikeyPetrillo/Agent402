@@ -944,7 +944,7 @@ export function llmsTxt(baseUrl, catalog) {
   // colon, without a leading "with" (each package page says the rest); the
   // host guide link keeps its
   // list and shortlinks in the guide.
-  const shortChains = (text) => text.replace(/(\nPrices by chain: [^\n]*?\.) \/api\/pricing lists [^\n]*\./, "$1");
+  const shortChains = (text) => text.replace(/(\nPrices by chain: [^\n]*?\.) \/api\/pricing lists [^\n]*\./, "$1").replace(" (the settlement premium its 402 carries)", "");
   // The short index keeps each package's npm link (scripts/test-llms-packages.js)
   // and drops the rest of its line.
   const shortAdapters = (text) => {
@@ -1051,14 +1051,16 @@ export function llmsTxt(baseUrl, catalog) {
     if (name === "Settlement chains") return onBase(shortChains(full.slice(start, end).join("\n").trimEnd()));
     if (name === "Framework adapters (zero-dependency npm)") return shortAdapters(full.slice(start, end).join("\n").trimEnd());
     // A platform page keeps its link here; its setup clause is in /llms-full.txt.
-    if (name === "Connect via MCP") return shortPlatforms(shortHosts(full.slice(start, end).join("\n").trimEnd()));
+    // The Cursor block is on the agent-hosts guide; the section's own pages
+    // (platform pages too) are paths on the Base URL.
+    if (name === "Connect via MCP") return shortPlatforms(shortHosts(full.slice(start, end).join("\n").trimEnd())).split("\n").filter((l) => !/^\s+- Cursor: /.test(l)).map(onBase).join("\n");
     if (name !== "Key machine surfaces") return full.slice(start, end).join("\n").trimEnd();
     return [full[start], "Each in one clause; in full in /llms-full.txt", ...full.slice(start + 1, end).map((l) => onBase(surfaceBrief(l)))].join("\n").trimEnd();
   }).filter(Boolean);
   const identity = `## Identity and receiving wallet
 - Receiving wallet: agent402.base.eth on Base, verifiable on Basescan. Every stablecoin call settles to the payTo its 402 names.
 - Identity-bound tools (${identityBoundListOf(catalog)}): keyed on the signed EVM payer, EVM-exact only, refused on the Tempo and credits gates.
-- Replays: a re-sent signed payment (same nonce, route and body) inside the replay window (answers up to ${IDEM_MAX_BODY_LABEL}) is answered from its first answer, with no second settlement (identity-bound routes, routes with a lasting effect and streamed calls excepted).` + (sanctionsGeoBlockEnabled() ? "\n- Regions: a request from a region this service does not serve is answered `451` (reason `unavailable_in_region`) before any payment is verified or settled, as is a paid request whose region cannot be read (`location_unreadable`); no payment is charged and no push transfer is claimed." : "");
+- Replays: the same signed payment re-sent (same nonce, route and body; answers up to ${IDEM_MAX_BODY_LABEL}) in the replay window gets its first answer, with no second settlement (identity-bound routes, routes with a lasting effect and streamed calls excepted).` + (sanctionsGeoBlockEnabled() ? "\n- Regions: a request from a region this service does not serve is answered `451` (reason `unavailable_in_region`), as is a paid request whose region cannot be read (`location_unreadable`); no payment is charged and no push transfer is claimed." : "");
 
   // The llms.txt order (the llms.txt spec: title, summary blockquote, then
   // plain paragraphs before the first H2): the base URL and the full-text
@@ -1069,9 +1071,9 @@ export function llmsTxt(baseUrl, catalog) {
 
 ${summary}
 ${taskTableBlock(catalog)}
-Base URL: ${baseUrl} (a link that starts with / is a path on it)
+Base URL: ${baseUrl} (every path below is on it)
 
-The full text, every pack and tool by category: ${baseUrl}/llms-full.txt. Glossary: ${baseUrl}/glossary. Agentic Finance: ${baseUrl}/agentic-finance. x402 and MPP explained, for people: ${GUIDE_SITE}.
+The full text, every pack and tool by category: /llms-full.txt. Glossary: /glossary. Agentic Finance: /agentic-finance. x402 and MPP explained, for people: ${GUIDE_SITE}.
 
 ${[
     // The Tempo currencies are named in the MPP methods line just below.
@@ -1085,7 +1087,7 @@ ${[
     visaCliMppSentence(),
     // The block's first line; its routes and their catalog prices are in
     // /llms-full.txt and /openapi.json.
-    mppFlagshipLlmsBlock(catalog, { compact: true }).split("\n")[0].replace(" Prices are the catalog's; what each answers is in /llms-full.txt, and the list is marked", " Listed in /llms-full.txt and marked").replace(": a good first call for a new MPP client.", ": a first call for a new MPP client."),
+    mppFlagshipLlmsBlock(catalog, { compact: true }).split("\n")[0].replace(" Prices are the catalog's; what each answers is in /llms-full.txt, and the list is marked", " Marked").replace(": a good first call for a new MPP client.", ": a first call for a new MPP client."),
     // The deposit options and signed offers keep what each is and where to
     // start; /llms-full.txt keeps each paragraph whole.
     gatewayNanopaymentsLine({ short: true }),
@@ -1094,9 +1096,10 @@ ${[
     signedOffersLine(baseUrl, { short: true }),
     // Nothing about own keys while no tool takes one (the switch on with no tool advertises nothing).
     upstreamKeyAnyTool() ? upstreamKeyBrief(catalog) : "",
-    awsBillLine(baseUrl),
+    // The AWS line keeps what it is and where to start (the guide is a path on the Base URL).
+    awsPresence() ? `**${AWS_BILL_HEADING}.** Agent402 tools are also sold in AWS Marketplace, paid per call through AgentCore Payments on your AWS bill. Setup guide: ${awsPresence().guidePath}.` : "",
     // Ads in tool search (src/sponsored-listing.js): only while the switch is on.
-    sponsoredLlmsParagraph(baseUrl),
+    sponsoredLlmsParagraph(baseUrl, process.env, { short: true }),
     ...sections,
     identity,
   ].map((b) => String(b || "").replace(/^\n+|\n+$/g, "")).filter(Boolean).join("\n\n")}

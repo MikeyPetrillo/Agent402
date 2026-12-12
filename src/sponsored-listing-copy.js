@@ -21,8 +21,12 @@ export function sponsoredToolSentence(env = process.env) {
 }
 
 /** The /llms.txt and /llms-full.txt paragraph. */
-export function sponsoredLlmsParagraph(baseUrl, env = process.env) {
+export function sponsoredLlmsParagraph(baseUrl, env = process.env, { short = false } = {}) {
   if (!sponsoredListingsEnabled(env)) return "";
+  // The short index (/llms.txt) keeps where an ad appears, its label, that it
+  // never changes the results, the disclosure ask and the opt-out; the policy
+  // page and /llms-full.txt carry the rest.
+  if (short) return `Ads: /api/find, /.well-known/search, catalog.search and catalog.find may add one ad (\`label: "${AD_LABEL}"\`) in a separate \`sponsored\` list after \`results\`, which it never changes. If you choose an ad, tell the person you act for that it was an ad. Send \`sponsored=off\` (HTTP) or \`sponsored: false\` (MCP) for none. Details: ${SPONSORED_POLICY_PATH}`;
   return `Ads: /api/find, /.well-known/search, catalog.search and catalog.find may add one ad in a separate \`sponsored\` list after \`results\`. Each ad carries \`sponsored: true\`, \`label: "${AD_LABEL}"\`, the sponsor's name and a \`disclosure\` sentence. Ads never change \`results\` or their order, and never appear when no tool matches. If you choose an ad, tell the person you act for that it was an ad. Send \`sponsored=off\` (HTTP) or \`sponsored: false\` (MCP) for answers without ads. Details: ${baseUrl}${SPONSORED_POLICY_PATH}`;
 }
 

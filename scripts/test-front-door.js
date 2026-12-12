@@ -235,7 +235,7 @@ function assertAccess(label, text, powCount, wires) {
   // full one keeps the origin. Both name the same address.
   const linkOf = (l) => (l.match(/^- \[[^\]]+\]\([^)\s]+\)/) || [""])[0].split(`](${B}/`).join("](/");
   const S = entries(short), F = entries(full);
-  ok(S.length > 0 && S.every((l) => /^- \[[^\]]+\]\(\/[^/)]/.test(l)) && /\nBase URL: https:\/\/agent402\.tools \(a link that starts with \/ is a path on it\)\n/.test(llmsTxt(B, {})), "unit: each /llms.txt surface links a path, and the Base URL line it resolves against is in the file");
+  ok(S.length > 0 && S.every((l) => /^- \[[^\]]+\]\(\/[^/)]/.test(l)) && /\nBase URL: https:\/\/agent402\.tools \(every path below is on it\)\n/.test(llmsTxt(B, {})), "unit: each /llms.txt surface links a path, and the Base URL line it resolves against is in the file");
   ok(F.length >= 20 && S.length === F.length && F.every((l, i) => linkOf(S[i]) === linkOf(l)), `unit: /llms.txt lists every machine surface /llms-full.txt does, in order (${S.length} of ${F.length})`);
   // Two briefs carry what other suites pin in the short index: the
   // leaderboard's method and readers, the route-execute tier prices.
@@ -561,6 +561,18 @@ async function readSurfaces(B, tag, { mpp = false, door402 = true } = {}) {
     MPP_LIGHTNING: "on", X402_LNBTC: "on", L402: "on", LIGHTNING_NETWORK: "mainnet", LIGHTNING_WALLET_MNEMONIC: `test-fake:${randomBytes(6).toString("hex")}`, LIGHTNING_MEMORY_STORE: "on", LIGHTNING_TEST_RATE_USD: "90000",
     CREDITS_SALES: "on", MCP_OAUTH: "on", CREDITS_GUARDS_FILE: join(ROOT, "docs/example-credits-guards.json"), CREDITS_GUARDS_JSON: "",
     PROVIDER_REGIONS: "on", SANCTIONS_GEO_BLOCK: "on", UPSTREAM_KEY: "on", AGENT402_SHOW_ROUTER: "1",
+    // The other switch-gated clauses, all at once: the Link agent token perk
+    // (its access clause), sponsored listings (the ads paragraph), the AWS
+    // listing (the bill line: the /aws gate with a test key and the public
+    // listing address), the Onramp link, the returning-wallet and cheaper-retry
+    // prices, the answer contracts and every credits sales option.
+    LINK_IDENTITY_PERK: "on", SPONSORED_LISTINGS: "on",
+    AWS_MARKETPLACE_QUOTE_KEY: Buffer.from(generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey.export({ type: "pkcs8", format: "pem" })).toString("base64"),
+    AWS_MARKETPLACE_QUOTE_KEY_ID: "front-door-q1", AWS_MARKETPLACE_PRODUCT_ID: "prod-frontdoortest01", AWS_MARKETPLACE_SLUGS: "",
+    AWS_MARKETPLACE_LISTING_URL: "https://aws.amazon.com/marketplace/pp/prodview-77f44jq2e4kki",
+    CDP_ONRAMP_PROJECT_ID: "front-door-placeholder", CDP_ONRAMP_API_KEY_ID: "front-door-placeholder", CDP_ONRAMP_API_KEY_SECRET: "front-door-placeholder",
+    RETURNING_WALLET_PRICE: "on", CHEAPER_RETRY: "on", PAID_ANSWER_CONTRACT: "on",
+    CREDITS_PERSONAL_US: "on", CREDITS_PERSONAL_ALL: "on", CREDITS_PROMO_CODES: "on", CREDITS_CRYPTO: "on",
   }, ["--import", "./scripts/lib/loopback-only-preload.js"]);
   const llms = await (await fetch(`${B}/llms.txt`)).text();
   const { leadSentence } = await import("../src/positioning.js");
@@ -575,6 +587,7 @@ async function readSurfaces(B, tag, { mpp = false, door402 = true } = {}) {
   // bound below is read with every one of them in the text.
   ok(/\*\*MPP sessions, one deposit for many calls/.test(llms) && /\/guides\/mpp-sessions/.test(llms) && /\*\*Signed offers\.\*\*/.test(llms), "prod: /llms.txt carries the MPP sessions and signed offers lines");
   ok(/`lightning` charge/.test(llms) && /- Regions: /.test(llms) && /listed on the hosted connector/.test(llms), "prod: /llms.txt carries the Lightning method, the regions line and the hosted sellers.list");
+  ok(/Link agent attestation token/.test(llms) && /^Ads: /m.test(llms) && /AWS Marketplace/.test(llms), "prod: /llms.txt carries the Link token perk clause, the ads paragraph and the AWS bill line, so the bound is read with each of them in the text");
   // Bring your own key: the switch is on in this boot, but the line renders
   // only while a tool takes a key (upstreamKeyAnyTool, src/upstream-key.js).
   // This tree lists none, so neither index says anything about own keys; the
@@ -603,7 +616,8 @@ async function readSurfaces(B, tag, { mpp = false, door402 = true } = {}) {
     const init = await fetch(`${B}/mcp`, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "front-door-test", version: "0" } } }) });
     const it = await init.text();
     const ir = (init.headers.get("content-type") || "").startsWith("text/event-stream") ? JSON.parse(it.split("\n").filter((l) => l.startsWith("data:")).map((l) => l.slice(5).trim()).join("")) : JSON.parse(it);
-    ok(/\nNo wallet\? Pay by card: connect [^\n]*\/mcp\/credits instead/.test(ir.result?.instructions || ""), "prod: the hosted initialize instructions name the card sign-in");
+    // CREDITS_CRYPTO is on in this boot, so the method reads "card or crypto (USDC)".
+    ok(/\nNo wallet\? Pay by card[^:\n]*: connect [^\n]*\/mcp\/credits instead/.test(ir.result?.instructions || ""), "prod: the hosted initialize instructions name the card sign-in");
     const openapi = await (await fetch(`${B}/openapi.json`)).json();
     ok(String(openapi.info?.description || "").startsWith(`${frontDoorLead({ mpp: true, card: true })} ${card} First call:`), "prod: openapi info.description opens with the lead and the card sentence");
   }
